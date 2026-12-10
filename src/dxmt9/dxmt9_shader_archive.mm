@@ -82,6 +82,33 @@ bool useAirShaderBackend() {
   return env != nullptr && std::string_view(env) == "1";
 }
 
+bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibData) {
+  if (metallibData.empty()) {
+    return false;
+  }
+  @autoreleasepool {
+    id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+    if (!dev) {
+      return false;
+    }
+    dispatch_data_t data = dispatch_data_create(
+        metallibData.data(), metallibData.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    if (!data) {
+      [dev release];
+      return false;
+    }
+    NSError* error = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithData:data error:&error];
+    const bool ok = (lib != nil);
+    if (lib) {
+      [lib release];
+    }
+    dispatch_release(data);
+    [dev release];
+    return ok;
+  }
+}
+
 WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path) {
   id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
   if (!mtlDev) {

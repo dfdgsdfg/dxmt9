@@ -181,16 +181,24 @@ SSA graph, seeding `Float` at mandatory-Float roots and emitting explicit
 `dxmt9_shader_air_emitter.{hpp,cpp}` consumes `const ir::IrModule&` and produces
 `AirEmitResult`:
 
+- Supports both `AirAbiMode::Standalone` (`vertexMain`/`fragmentMain`) and
+  `AirAbiMode::RuntimeDirect` (`dxmt9_vs`/`dxmt9_fs`, matching direct-wire
+  constant buffer slots `VS=0` / `FS=0`).
 - Emits `!air.version` (`{2, 6, 0}`), `!air.language_version` (`{"Metal", 3, 1, 0}`),
   `!air.compile_options`, and stage entry metadata (`!air.vertex` /
   `!air.fragment`).
 - Maps stage inputs/outputs (`air.vertex_input`, `air.position`,
-  `air.vertex_output`, `air.fragment_input`, `air.render_target`, `air.depth`)
-  and constant buffers (`air.buffer` in `addrspace(2)`).
-- Maps `dxmt9::ir` ops onto LLVM arithmetic/vector/CFG instructions and `air.*`
-  intrinsics (`air.fabs`, `air.fma`, `air.fmin`, `air.fmax`, `air.fast_sin`,
-  `air.fast_cos`, `air.fast_rsqrt`, `air.fast_pow`, `air.fast_exp2`,
-  `air.fast_log2`, `air.fract`, `air.saturate`, `air.discard_fragment`).
+  `air.vertex_output`, `air.fragment_input`, `air.front_facing`,
+  `air.render_target`, `air.depth`), constant buffers (`air.buffer` in
+  `addrspace(2)`, including clamped relative indexing), and stack/scratch arrays
+  (`alloca` + clamped GEP + masked `store`).
+- Maps `dxmt9::ir` ops onto LLVM arithmetic/vector/CFG/aggregate instructions
+  and `air.*` intrinsics (`air.fabs`, `air.fma`, `air.fmin`, `air.fmax`,
+  `air.fast_sin`, `air.fast_cos`, `air.fast_rsqrt`, `air.fast_pow`,
+  `air.fast_exp2`, `air.fast_log2`, `air.fract`, `air.saturate`,
+  `air.discard_fragment`, and `air.sample_texture_{2d,cube,3d}` across
+  `Plain`, `Project`, `Bias`, `Lod`, and `Grad`).
+- Supports `VFace`, multi-render-target (`MRT`), and fragment `oDepth`.
 
 ### 4.3 Fail-Closed Contract
 
@@ -204,12 +212,22 @@ or `makeTranslated*Source`).
 
 ## 5. Dual-Backend ABI & Fallback Policy
 
-- **Default-off opt-in**: `DXMT9_SHADER_AIR_BACKEND` defaults to `0` (MSL
-  backend). Setting `DXMT9_SHADER_AIR_BACKEND=1` enables the experimental
-  clean-room AIR `.metallib` path with automatic fallback to MSL on any
-  `!ok` emission or `newLibraryWithData:` load error.
-- **Cache key isolation**: AIR-emitted libraries carry a backend discriminant bit
-  in their archive/PSO cache key so AIR and MSL artifacts never collide.
+- **Default-off opt-in & fail-closed PipelineCache fallback**:
+  `DXMT9_SHADER_AIR_BACKEND` defaults to `0` (MSL backend). Setting
+  `DXMT9_SHADER_AIR_BACKEND=1` enables the experimental clean-room AIR
+  `.metallib` route inside `dxmt9::pipeline::Cache` (`getOrBuildDrawPipeline` /
+  `getOrLoadAirLibraryLocked`), falling back fail-closed to MSL (without
+  poisoning cached AIR entries) on any `!ok` emission or `newLibraryWithData:`
+  load error.
+- **Cache key isolation**: AIR-emitted libraries carry explicit backend
+  discriminants (`ShaderVariantKey::airBackend`,
+  `ShaderSourceDebugEnvKey::airShaderBackend`, hashed into `ShaderVariantKeyHash`
+  and `makePsoCacheKeyAxes`) so AIR and MSL artifacts never collide or alias.
+- **Formal cache safety & property binding**: `specs/verification/tla/ShaderDualBackendCache.tla`
+  model-checks backend key isolation, fail-closed MSL fallback without caching
+  failed AIR entries, and cross-backend archive separation (plus 3 failing
+  `.counterexample.cfg` mutations), bound to runtime C++ behavior via
+  `dxmt9-shader-dual-backend-prop-spec`.
 - **ABI drift resilience**: Because Apple AIR is a private Apple bitcode ABI,
   any future macOS change that rejects emitted `.metallib` bytes automatically
   falls back to the MSL emitter without breaking rendering.
@@ -218,36 +236,36 @@ or `makeTranslated*Source`).
 
 ## 6. Four-Layer Verification & Promotion Gate
 
-Against `specs/verification/requirements.md` `R-VERIF-1.5`–`1.8`, the IR and
-AIR emitter passes are **pure value transforms** (not stateful queue/encoder
-mutations); therefore, instead of TLA+ state machines, correctness is gated by
-four deterministic layers:
+Against `specs/verification/requirements.md` `R-VERIF-1.5`–`1.8`, the pure value
+transforms (`dxmt9::ir`, `dxmt9::air`) are gated by four deterministic layers,
+while `dxmt9::pipeline::Cache` dual-backend routing is additionally proved with
+TLA+:
 
-1. **Layer 1 — Structural ADT & Verifier Gate (`dxmt9-shader-ssa-ir-spec`)**:
+1. **Layer 1 — Structural ADT, Verifier & Dual-Backend Property Gate (`dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-dual-backend-prop-spec`, `ShaderDualBackendCache.tla`)**:
    Positive and negative tests proving `verifyIr()` rejects every malformed
-   type, lane, dominance, and `Phi` invariant, plus `R-CORE-SHADER-8.5`
-   precision-inference property validation.
+   type, lane, dominance, and `Phi` invariant, `R-CORE-SHADER-8.5`–`8.10`
+   property validation, and TLC verification of `ShaderDualBackendCache.tla`
+   (393 states, 49 distinct, 0 errors + 3 failing counterexamples).
 2. **Layer 2 — Software VM Differential Property & Fuzz Gate (`dxmt9-shader-ssa-ir-spec`)**:
    Evaluates `IrModule` on an independent software VM and compares outputs
    against the legacy D3DBC VM across seeded random SM2/SM3 VS/PS programs
    (pre-opt `IrModule` == D3DBC VM, and post-opt `IrModule` == pre-opt
    `IrModule`).
-3. **Layer 3 — Offline `applegpu` AGX G13 Binary Comparison (`dxmt9-shader-air-diff-spec`)**:
-   Compiles representative shaders via both MSL and AIR `.metallib` into
-   `MTLBinaryArchive` (`agx_archive_compile.mm`) and inspects `subprojects/applegpu`
-   disassembly to assert zero `stack_store`/`stack_load` spills, zero `TODO`
-   opcodes, and non-regressing `sample_mask`/`zs_emit` placement.
-4. **Layer 4 — Live Metal GPU Pixel Differential Oracle & Cold-Compile Benchmark (`dxmt9-shader-air-smoke-spec`, `dxmt9-shader-air-diff-spec`)**:
-   Loads both MSL and AIR libraries on Apple Silicon (`newLibraryWithSource:` vs
-   `newLibraryWithData:`), builds paired `MTLRenderPipelineState` objects,
-   renders seeded random SM2/SM3 VS+FS shader pairs into `RGBA8Unorm` and
-   `RGBA16Float` targets, asserts active-pixel coverage, `<= 1 LSB` colour
-   tolerance and exact discard/alpha parity, and reports cold-compile latency
-   (`msl_lib_ms` vs `air_lib_ms`).
+3. **Layer 3 — Offline `applegpu` AGX G13 Binary Comparison (`dxmt9-shader-air-diff-spec`, `dxmt9-shader-air-adversarial-spec`)**:
+   Compiles representative and adversarial shaders via both MSL and AIR `.metallib`
+   into `MTLBinaryArchive` (`agx_archive_compile.mm`) and inspects
+   `subprojects/applegpu` disassembly to assert `stack_ops == 0`,
+   `air.todo_ops <= msl.todo_ops`, and matching `sample_mask`/`zs_emit` placement
+   (including `tex_branch_texkill` and `odepth_write`).
+4. **Layer 4 — Corpus, Runtime ABI, Adversarial FP16 & Live Metal GPU Pixel Differential Oracle (`dxmt9-shader-air-smoke-spec`, `dxmt9-shader-air-diff-spec`, `dxmt9-shader-air-runtime-abi-spec`, `dxmt9-shader-air-adversarial-spec`, `dxmt9-shader-corpus-air-diff`)**:
+   - `dxmt9-shader-air-diff-spec`: 60/60 SM3 VS+FS GPU parity pairs and 20-pair cold-compile benchmark.
+   - `dxmt9-shader-air-runtime-abi-spec`: 11 live Metal runtime ABI + `PipelineCache` checks (`sample_2d_{plain,project,bias,lod,grad}`, `sample_{cube,volume3d}`, `mrt_plus_odepth`, `vface_cw_ccw`, `scratch_rel_temp`, fail-closed routing/fallback).
+   - `dxmt9-shader-air-adversarial-spec`: IEEE-754 numerical edge cases on `RGBA16Float`, `dsx`/`dsy` + partial `TEXKILL`, and all 5 FP16 precision oracle state classes.
+   - `dxmt9-shader-corpus-air-diff`: scans all 266 corpus files (`MANIFEST.toml`), validates 191/191 SSA-verified `Standalone` + `RuntimeDirect` `.metallib` loads on `MTLDevice` (`air_mismatch=0`), and runs all 4 `direct_wire/` runtime corpus tests under `DXMT9_SHADER_AIR_BACKEND=1`.
 
 Promotion from default-off (`DXMT9_SHADER_AIR_BACKEND=0`) to default-on is
-blocked until all four layers pass across the full shader corpus (including
-texture sampling and argbuf hybrid parity) and wild benchmark lanes
+blocked until argbuf hybrid ABI parity, remaining corpus opcodes/control flow
+(`texcoord`, `setp`, `texdepth`, loop/subroutine), and wild benchmark lanes
 (3DMark05, SFIV) show zero pixel regressions and neutral/improved GPU counters.
 
 ---

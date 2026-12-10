@@ -55,26 +55,9 @@ std::string pixelPositionExpression(const std::string& pixelInputs) {
          ".position.xy - float2(0.5f), " + pixelInputs + ".position.zw)";
 }
 
-std::string texcoordInputExpression(const std::string& pixelInputs, u32 index,
-                                    bool castStageInTexcoord) {
-  std::string expr = pixelInputs + ".texcoord" +
-                     std::to_string(std::min<u32>(index, kMaxTextureStages - 1u));
-  return castStageInTexcoord ? "float4(" + expr + ")" : expr;
-}
-
-std::string vsoutFloat4Write(const ShaderSourceContext& context,
-                             const std::string& expr) {
-  return context.enableHalfVSOut ? "half4(" + expr + ")" : expr;
-}
-
-std::string vsoutFloatWrite(const ShaderSourceContext& context,
-                            const std::string& expr) {
-  return context.enableHalfVSOut ? "half(" + expr + ")" : expr;
-}
-
-std::string stageInFloatRead(const ShaderSourceContext& context,
-                             const std::string& expr) {
-  return context.enableHalfVSOut ? "float(" + expr + ")" : expr;
+std::string texcoordInputExpression(const std::string& pixelInputs, u32 index) {
+  return pixelInputs + ".texcoord" +
+         std::to_string(std::min<u32>(index, kMaxTextureStages - 1u));
 }
 
 std::string formatFloatLiteral(f32 value) {
@@ -1294,8 +1277,7 @@ void emitPredicateBindings(std::ostringstream& out, bool usesPredicateRegisters)
 
 std::string readPixelInputSemanticExpression(const PixelInputSemantic& semantic,
                                              const std::string& pixelInputs,
-                                             u32 fallbackTexcoordIndex,
-                                             bool castStageInTexcoord) {
+                                             u32 fallbackTexcoordIndex) {
   switch (semantic.usage) {
     case kD3DDeclUsagePosition:
     case kD3DDeclUsagePositionT:
@@ -1303,8 +1285,7 @@ std::string readPixelInputSemanticExpression(const PixelInputSemantic& semantic,
     case kD3DDeclUsagePSize:
       return "float4(" + pixelInputs + ".pointSize)";
     case kD3DDeclUsageTexcoord:
-      return texcoordInputExpression(pixelInputs, semantic.usageIndex,
-                                     castStageInTexcoord);
+      return texcoordInputExpression(pixelInputs, semantic.usageIndex);
     case kD3DDeclUsageColor:
       if (semantic.usageIndex == 0) {
         return "float4(" + pixelInputs + ".color)";
@@ -1318,8 +1299,7 @@ std::string readPixelInputSemanticExpression(const PixelInputSemantic& semantic,
     default:
       break;
   }
-  return texcoordInputExpression(pixelInputs, fallbackTexcoordIndex,
-                                 castStageInTexcoord);
+  return texcoordInputExpression(pixelInputs, fallbackTexcoordIndex);
 }
 
 std::string readPixelInputFallbackExpression(u32 index, const std::string& pixelInputs) {
@@ -1378,7 +1358,6 @@ ShaderPreludeOptions makePreludeOptions(const SpirvModule& module,
   ShaderPreludeOptions options;
   options.withClipDistances = context.clipPlaneMask != 0;
   options.vsOutLayout = context.vsOutLayout;
-  options.halfVSOut = context.enableHalfVSOut;
   if (vertex) {
     return options;
   }
@@ -1536,19 +1515,17 @@ shaders::VSOutLayout collectFragmentVaryingLiveness(const SpirvModule& module,
 
 std::string readPixelInputExpression(u32 token,
                                      const std::string& pixelInputs,
-                                     const PixelInputSemantics& semantics,
-                                     bool castStageInTexcoord) {
+                                     const PixelInputSemantics& semantics) {
   const u32 type = decodeRegisterType(token);
   const u32 index = decodeRegisterIndex(token);
   switch (type) {
     case kD3DSPR_INPUT:
       if (index < semantics.size() && semantics[index].valid) {
-        return readPixelInputSemanticExpression(semantics[index], pixelInputs, index,
-                                                castStageInTexcoord);
+        return readPixelInputSemanticExpression(semantics[index], pixelInputs, index);
       }
       break;
     case kD3DSPR_ADDR:
-      return texcoordInputExpression(pixelInputs, index, castStageInTexcoord);
+      return texcoordInputExpression(pixelInputs, index);
     case kD3DSPR_RASTOUT:
       if (index == 0) {
         return pixelPositionExpression(pixelInputs);
@@ -1944,24 +1921,20 @@ std::string translateSpirvToMsl(const SpirvModule& module,
     if (::dxmt9::debug::forceFullscreenVertexShader()) {
       out << "  out.position = outPosition;\n";
       if (shaders::vsoutEmitColor(context.vsOutLayout)) {
-        out << "  out.color = " << vsoutFloat4Write(context, "outColor") << ";\n";
+        out << "  out.color = outColor;\n";
       }
       if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
-        out << "  out.secondaryColor = "
-            << vsoutFloat4Write(context, "outSecondaryColor") << ";\n";
+        out << "  out.secondaryColor = outSecondaryColor;\n";
       }
       for (size_t i = 0; i < kMaxTextureStages; ++i) {
         if (!shaders::vsoutEmitTexcoord(context.vsOutLayout, i)) continue;
         const std::string srcExpr =
             useTexcoordArray ? ("outTexcoord[" + std::to_string(i) + "]")
                              : "float4(0.0f, 0.0f, 0.0f, 1.0f)";
-        out << "  out.texcoord" << i << " = "
-            << vsoutFloat4Write(context, srcExpr)
-            << ";\n";
+        out << "  out.texcoord" << i << " = " << srcExpr << ";\n";
       }
       if (shaders::vsoutEmitFogFactor(context.vsOutLayout)) {
-        out << "  out.fogFactor = " << vsoutFloatWrite(context, "outFogFactor")
-            << ";\n";
+        out << "  out.fogFactor = outFogFactor;\n";
       }
       if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
         out << "  out.pointSize = clamp(outPointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
@@ -2971,11 +2944,10 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       out << "  out.position.y = -out.position.y;\n";
     }
     if (shaders::vsoutEmitColor(context.vsOutLayout)) {
-      out << "  out.color = " << vsoutFloat4Write(context, "outColor") << ";\n";
+      out << "  out.color = outColor;\n";
     }
     if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
-      out << "  out.secondaryColor = "
-          << vsoutFloat4Write(context, "outSecondaryColor") << ";\n";
+      out << "  out.secondaryColor = outSecondaryColor;\n";
     }
     {
       for (size_t i = 0; i < kMaxTextureStages; ++i) {
@@ -2985,14 +2957,11 @@ std::string translateSpirvToMsl(const SpirvModule& module,
                              : ((scratchUsage.texcoordMask & (1u << i)) != 0u
                                     ? ("outTexcoord" + std::to_string(i))
                                     : "float4(0.0f, 0.0f, 0.0f, 1.0f)");
-        out << "  out.texcoord" << i << " = "
-            << vsoutFloat4Write(context, srcExpr)
-            << ";\n";
+        out << "  out.texcoord" << i << " = " << srcExpr << ";\n";
       }
     }
     if (shaders::vsoutEmitFogFactor(context.vsOutLayout)) {
-      out << "  out.fogFactor = " << vsoutFloatWrite(context, "outFogFactor")
-          << ";\n";
+      out << "  out.fogFactor = outFogFactor;\n";
     }
     if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
       out << "  out.pointSize = clamp(outPointSize, ffpVs.pointSizeMin, ffpVs.pointSizeMax);\n";
@@ -3424,8 +3393,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       if (module.major == 1u && module.minor < 4u && decodeRegisterType(token) == kD3DSPR_ADDR) {
         expr = "outTexcoord[" + std::to_string(std::min<u32>(decodeRegisterIndex(token), kMaxTextureStages - 1u)) + "]";
       } else if (reg.kind == D3DRegisterKind::Input) {
-        expr = readPixelInputExpression(token, "in", pixelInputSemantics,
-                                        context.enableHalfVSOut);
+        expr = readPixelInputExpression(token, "in", pixelInputSemantics);
       } else {
         expr = readOperandExpression(instruction, reg, "float4(0.0f)", "in", false, false, "outPosition",
                                      "outColor", "outSecondaryColor", "outTexcoord", "outFogFactor",
@@ -3456,8 +3424,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         if (module.major == 1u && module.minor < 4u && decodeRegisterType(token) == kD3DSPR_ADDR) {
           expr = "outTexcoord[" + std::to_string(std::min<u32>(decodeRegisterIndex(token), kMaxTextureStages - 1u)) + "]";
         } else if (reg.kind == D3DRegisterKind::Input) {
-          expr = readPixelInputExpression(token, "in", pixelInputSemantics,
-                                          context.enableHalfVSOut);
+          expr = readPixelInputExpression(token, "in", pixelInputSemantics);
         } else {
           expr = readOperandExpression(instruction, reg, "float4(0.0f)", "in", false, false, "outPosition",
                                        "outColor", "outSecondaryColor", "outTexcoord", "outFogFactor",
@@ -3609,7 +3576,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       return std::min<u32>(decodeRegisterIndex(instruction.operands[0]), kMaxTextureStages - 1u);
     };
     auto legacyTexcoordInput = [&](u32 stage) {
-      return texcoordInputExpression("in", stage, context.enableHalfVSOut);
+      return texcoordInputExpression("in", stage);
     };
     auto legacySample = [&](u32 stage, const std::string& coord) {
       return sampleTexture(stage, coord);
@@ -4001,8 +3968,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
         std::string value;
         if (reg.kind == D3DRegisterKind::Input) {
           value = readPixelInputExpression(instruction.operands[0], "in",
-                                           pixelInputSemantics,
-                                           context.enableHalfVSOut);
+                                           pixelInputSemantics);
         } else {
           value = readOperandExpression(instruction, reg, "float4(0.0f)", "in", false, false, "outPosition",
                                         "outColor", "outSecondaryColor", "outTexcoord", "outFogFactor",
@@ -4498,8 +4464,7 @@ std::string translateSpirvToMsl(const SpirvModule& module,
       out << "  if (dxmt9_fc_fog) {\n";
     }
 		  out << "  if (ffpPs.fogMode != 0u) {\n";
-		  out << "    color = dxmt9_apply_fog(color, ffpPs, in.position.z, "
-          << stageInFloatRead(context, "in.fogFactor") << ");\n";
+		  out << "    color = dxmt9_apply_fog(color, ffpPs, in.position.z, in.fogFactor);\n";
 		  out << "  }\n";
     if (fcFogEligible) {
       out << "  }\n";

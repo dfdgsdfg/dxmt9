@@ -52,10 +52,13 @@ constexpr u32 kTypeVoid = 2u;
 constexpr u32 kTypeFloat = 3u;
 constexpr u32 kTypeInteger = 7u;
 constexpr u32 kTypePointer = 8u;
+constexpr u32 kTypeStructOpaque = 10u;
+constexpr u32 kTypeArray = 11u;
 constexpr u32 kTypeHalf = 10u;
 constexpr u32 kTypeVector = 12u;
 constexpr u32 kTypeMetadata = 16u;
 constexpr u32 kTypeStructAnon = 18u;
+constexpr u32 kTypeStructName = 19u;
 constexpr u32 kTypeFunction = 21u;
 
 constexpr u32 kCstSetType = 1u;
@@ -74,17 +77,20 @@ constexpr u32 kFuncInstShuffleVec = 8u;
 constexpr u32 kFuncInstRet = 10u;
 constexpr u32 kFuncInstBr = 11u;
 constexpr u32 kFuncInstPhi = 16u;
+constexpr u32 kFuncInstAlloca = 19u;
 constexpr u32 kFuncInstLoad = 20u;
+constexpr u32 kFuncInstExtractVal = 26u;
 constexpr u32 kFuncInstInsertVal = 27u;
 constexpr u32 kFuncInstCmp2 = 28u;
 constexpr u32 kFuncInstVSelect = 29u;
 constexpr u32 kFuncInstCall = 34u;
 constexpr u32 kFuncInstGep = 43u;
+constexpr u32 kFuncInstStore = 44u;
 
 constexpr u32 kBinopAdd = 0u;
 constexpr u32 kBinopSub = 1u;
 constexpr u32 kBinopMul = 2u;
-constexpr u32 kBinopFDiv = 3u;
+constexpr u32 kBinopFDiv = 4u;
 constexpr u32 kBinopAnd = 10u;
 constexpr u32 kBinopOr = 11u;
 constexpr u32 kBinopXor = 12u;
@@ -100,6 +106,9 @@ constexpr u32 kFcmpOlt = 4u;
 constexpr u32 kFcmpOle = 5u;
 constexpr u32 kFcmpOne = 6u;
 
+constexpr u32 kIcmpSgt = 38u;
+constexpr u32 kIcmpSlt = 40u;
+
 constexpr u32 kMdStringOld = 1u;
 constexpr u32 kMdValue = 2u;
 constexpr u32 kMdNode = 3u;
@@ -108,6 +117,7 @@ constexpr u32 kMdNamedNode = 10u;
 
 constexpr u32 kStrtabBlob = 1u;
 
+constexpr u64 kAddrSpaceDevice = 1ull;
 constexpr u64 kAddrSpaceConstant = 2ull;
 
 u64 fnv1a64(std::span<const u8> bytes, u64 seed = 14695981039346656037ull) {
@@ -167,6 +177,7 @@ struct LlvmInstrRecord {
 class AirLlvmBuilder {
  public:
   std::vector<LlvmTypeDesc> types;
+  std::unordered_map<u32, std::string> namedStructTypeNames;
   std::vector<LlvmConstantDesc> constants;
   std::vector<LlvmFunctionDecl> functions;
   std::vector<LlvmMetadataEntry> metadata;
@@ -174,6 +185,7 @@ class AirLlvmBuilder {
 
   u32 voidTy = 0;
   u32 i1Ty = 0;
+  u32 i8Ty = 0;
   u32 i32Ty = 0;
   u32 f16Ty = 0;
   u32 f32Ty = 0;
@@ -182,6 +194,7 @@ class AirLlvmBuilder {
   AirLlvmBuilder() {
     voidTy = internType({kTypeVoid, {}});
     i1Ty = internType({kTypeInteger, {1u}});
+    i8Ty = internType({kTypeInteger, {8u}});
     i32Ty = internType({kTypeInteger, {32u}});
     f16Ty = internType({kTypeHalf, {}});
     f32Ty = internType({kTypeFloat, {}});
@@ -205,6 +218,22 @@ class AirLlvmBuilder {
 
   u32 getPointerTy(u32 pointeeTy, u64 addrSpace) {
     return internType({kTypePointer, {pointeeTy, addrSpace}});
+  }
+
+  u32 getArrayTy(u32 elemTy, u64 count) {
+    return internType({kTypeArray, {count, elemTy}});
+  }
+
+  u32 getOpaqueStructTy(const std::string& name) {
+    for (const auto& [idx, n] : namedStructTypeNames) {
+      if (n == name) {
+        return idx;
+      }
+    }
+    const u32 id = static_cast<u32>(types.size());
+    types.push_back(LlvmTypeDesc{kTypeStructOpaque, {0u}});
+    namedStructTypeNames[id] = name;
+    return id;
   }
 
   u32 getStructTy(std::span<const u32> fields, bool packed = false) {
@@ -379,8 +408,11 @@ class AirLlvmBuilder {
     {
       const u64 cntOps[] = {types.size()};
       w.emitUnabbrevRecord(kTypeNumEntry, cntOps);
-      for (const auto& t : types) {
-        w.emitUnabbrevRecord(t.code, t.ops);
+      for (u32 i = 0; i < types.size(); ++i) {
+        if (auto it = namedStructTypeNames.find(i); it != namedStructTypeNames.end()) {
+          w.emitUnabbrevStringRecord(kTypeStructName, it->second);
+        }
+        w.emitUnabbrevRecord(types[i].code, types[i].ops);
       }
     }
     w.exitBlock();
@@ -629,23 +661,94 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     result.error = "SSA IR verification failed: " + vr.error;
     return result;
   }
-  if (!inputMod.samplers.empty() || !inputMod.scratches.empty()) {
-    result.error = "samplers and relative-indexed scratch arrays are outside the clean-room AIR subset";
-    return result;
+  // Reject loops / backward branches (outside DAG AIR subset).
+  for (u32 bIdx = 0; bIdx < inputMod.blocks.size(); ++bIdx) {
+    const auto& term = inputMod.blocks[bIdx].terminator;
+    if (const auto* br = std::get_if<Branch>(&term)) {
+      if (br->target.id <= bIdx) {
+        result.error = "loop backedges are outside the clean-room AIR subset";
+        return result;
+      }
+    } else if (const auto* cbr = std::get_if<CondBranch>(&term)) {
+      if (cbr->thenBlock.id <= bIdx || cbr->elseBlock.id <= bIdx) {
+        result.error = "loop backedges are outside the clean-room AIR subset";
+        return result;
+      }
+    }
   }
   const IrModule mod = expandConditionalDiscards(inputMod);
 
   const bool isVs = (mod.stage == D3DShaderStage::Vertex);
   const std::string entryName = !opts.entryName.empty()
                                     ? opts.entryName
-                                    : (isVs ? "vertexMain" : "fragmentMain");
+                                    : (opts.abiMode == AirAbiMode::RuntimeDirect
+                                           ? (isVs ? "dxmt9_vs" : "dxmt9_fs")
+                                           : (isVs ? "vertexMain" : "fragmentMain"));
   result.entryName = entryName;
 
   AirLlvmBuilder b;
+  const u32 f32x2Ty = b.getVectorTy(b.f32Ty, 2u);
+  const u32 f32x3Ty = b.getVectorTy(b.f32Ty, 3u);
   const u32 f32x4Ty = b.getVectorTy(b.f32Ty, 4u);
+  const u32 i32x2Ty = b.getVectorTy(b.i32Ty, 2u);
+  const u32 i32x3Ty = b.getVectorTy(b.i32Ty, 3u);
   const u32 i32x4Ty = b.getVectorTy(b.i32Ty, 4u);
   const u32 boolx4Ty = b.getVectorTy(b.i1Ty, 4u);
   const u32 f32x4ConstPtrTy = b.getPointerTy(f32x4Ty, kAddrSpaceConstant);
+  const u32 sampleResultTy = b.getStructTy(std::array<u32, 2>{f32x4Ty, b.i8Ty}, false);
+  const u32 samplerStructTy = b.getOpaqueStructTy("struct._sampler_t");
+  const u32 samplerPtrTy = b.getPointerTy(samplerStructTy, kAddrSpaceConstant);
+  const u32 tex2dStructTy = b.getOpaqueStructTy("struct._texture_2d_t");
+  const u32 tex2dPtrTy = b.getPointerTy(tex2dStructTy, kAddrSpaceDevice);
+  const u32 tex3dStructTy = b.getOpaqueStructTy("struct._texture_3d_t");
+  const u32 tex3dPtrTy = b.getPointerTy(tex3dStructTy, kAddrSpaceDevice);
+  const u32 texCubeStructTy = b.getOpaqueStructTy("struct._texture_cube_t");
+  const u32 texCubePtrTy = b.getPointerTy(texCubeStructTy, kAddrSpaceDevice);
+
+  auto llvmTexPtrTy = [&](core::TextureType tt) -> u32 {
+    switch (tt) {
+      case core::TextureType::Cube: return texCubePtrTy;
+      case core::TextureType::Volume: return tex3dPtrTy;
+      case core::TextureType::TwoD:
+      case core::TextureType::Array2D:
+      default:
+        return tex2dPtrTy;
+    }
+  };
+  auto airTexSuffix = [&](core::TextureType tt) -> const char* {
+    switch (tt) {
+      case core::TextureType::Cube: return "texture_cube";
+      case core::TextureType::Volume: return "texture_3d";
+      case core::TextureType::TwoD:
+      case core::TextureType::Array2D:
+      default:
+        return "texture_2d";
+    }
+  };
+  auto airTexArgTypeName = [&](core::TextureType tt) -> const char* {
+    switch (tt) {
+      case core::TextureType::Cube: return "texturecube<float, access::sample>";
+      case core::TextureType::Volume: return "texture3d<float, access::sample>";
+      case core::TextureType::TwoD:
+      case core::TextureType::Array2D:
+      default:
+        return "texture2d<float, access::sample>";
+    }
+  };
+
+  // Pre-register scratch array types in builder type table.
+  std::vector<u32> scratchArrayTys(mod.scratches.size(), kInvalidId);
+  for (size_t s = 0; s < mod.scratches.size(); ++s) {
+    if (mod.scratches[s].count == 0u) {
+      result.error = "zero-sized scratch array in SSA IR";
+      return result;
+    }
+    scratchArrayTys[s] = b.getArrayTy(f32x4Ty, mod.scratches[s].count);
+    (void)b.getPointerTy(scratchArrayTys[s], 0ull);
+  }
+  if (!mod.scratches.empty()) {
+    (void)b.getPointerTy(f32x4Ty, 0ull);
+  }
 
   auto llvmTypeForIr = [&](ValueType t) -> u32 {
     switch (t.scalar) {
@@ -683,6 +786,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
       fragPosParamIndex = static_cast<u32>(paramTypes.size());
       inputParamIndices[i] = fragPosParamIndex;
       paramTypes.push_back(f32x4Ty);
+    } else if (!isVs && in.semantic == InputSemantic::VFace) {
+      inputParamIndices[i] = static_cast<u32>(paramTypes.size());
+      paramTypes.push_back(b.i1Ty);
     } else {
       inputParamIndices[i] = static_cast<u32>(paramTypes.size());
       paramTypes.push_back(llvmTypeForIr(in.type));
@@ -702,6 +808,15 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   if (usesConsts) {
     constPtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
+  }
+
+  std::vector<u32> texParamIndices(mod.samplers.size(), kInvalidId);
+  std::vector<u32> smpParamIndices(mod.samplers.size(), kInvalidId);
+  for (size_t s = 0; s < mod.samplers.size(); ++s) {
+    texParamIndices[s] = static_cast<u32>(paramTypes.size());
+    paramTypes.push_back(llvmTexPtrTy(mod.samplers[s].textureType));
+    smpParamIndices[s] = static_cast<u32>(paramTypes.size());
+    paramTypes.push_back(samplerPtrTy);
   }
 
   std::vector<u32> outFieldTypes;
@@ -836,6 +951,34 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             getOrDeclareIntrinsic("air.dot.v2f32", b.f32Ty, {v2Ty, v2Ty});
           }
         },
+        [&](const SampleTex& st) {
+          const auto tt = mod.samplers[st.sampler.id].textureType;
+          const u32 tPtr = llvmTexPtrTy(tt);
+          const std::string base = std::string("air.sample_") + airTexSuffix(tt);
+          if (st.kind == SampleKind::Grad) {
+            if (tt == core::TextureType::Cube) {
+              getOrDeclareIntrinsic(base + "_grad.v4f32", sampleResultTy,
+                                    {tPtr, samplerPtrTy, f32x3Ty, f32x3Ty, f32x3Ty, b.f32Ty, b.i32Ty});
+            } else if (tt == core::TextureType::Volume) {
+              getOrDeclareIntrinsic(base + "_grad.v4f32", sampleResultTy,
+                                    {tPtr, samplerPtrTy, f32x3Ty, f32x3Ty, f32x3Ty, b.f32Ty, b.i1Ty, i32x3Ty, b.i32Ty});
+            } else {
+              getOrDeclareIntrinsic(base + "_grad.v4f32", sampleResultTy,
+                                    {tPtr, samplerPtrTy, f32x2Ty, f32x2Ty, f32x2Ty, b.f32Ty, b.i1Ty, i32x2Ty, b.i32Ty});
+            }
+          } else {
+            if (tt == core::TextureType::Cube) {
+              getOrDeclareIntrinsic(base + ".v4f32", sampleResultTy,
+                                    {tPtr, samplerPtrTy, f32x3Ty, b.i1Ty, b.f32Ty, b.f32Ty, b.i32Ty});
+            } else if (tt == core::TextureType::Volume) {
+              getOrDeclareIntrinsic(base + ".v4f32", sampleResultTy,
+                                    {tPtr, samplerPtrTy, f32x3Ty, b.i1Ty, i32x3Ty, b.i1Ty, b.f32Ty, b.f32Ty, b.i32Ty});
+            } else {
+              getOrDeclareIntrinsic(base + ".v4f32", sampleResultTy,
+                                    {tPtr, samplerPtrTy, f32x2Ty, b.i1Ty, i32x2Ty, b.i1Ty, b.f32Ty, b.f32Ty, b.i32Ty});
+            }
+          }
+        },
         [&](const Discard&) {
           getOrDeclareIntrinsic("air.discard_fragment", b.voidTy, {});
         },
@@ -849,6 +992,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cNegZeroF32 = b.getOrAddConstFloat(-0.0f);
   const u32 cZeroF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
   const u32 cOneF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f});
+  const u32 cNegOneF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{-1.0f, -1.0f, -1.0f, -1.0f});
   const u32 cHalfF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.5f, 0.5f, 0.5f, 0.5f});
   const u32 cNegZeroF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{-0.0f, -0.0f, -0.0f, -0.0f});
   const u32 cPosInitF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f});
@@ -858,15 +1002,27 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cOneI32 = b.getOrAddConstInt(b.i32Ty, 1);
   const u32 cTwoI32 = b.getOrAddConstInt(b.i32Ty, 2);
   const u32 cThreeI32 = b.getOrAddConstInt(b.i32Ty, 3);
+  const u32 cZeroI32x2 = b.getOrAddConstIntVec(std::array<i32, 2>{0, 0});
+  const u32 cZeroI32x3 = b.getOrAddConstIntVec(std::array<i32, 3>{0, 0, 0});
   const u32 cMaxConstIdxI32 = b.getOrAddConstInt(b.i32Ty, 255);
   const u32 cTrueI1 = b.getOrAddConstInt(b.i1Ty, 1);
   const u32 cFalseI1 = b.getOrAddConstInt(b.i1Ty, 0);
+  std::vector<u32> scratchMaxIdxConstIdx(mod.scratches.size(), kInvalidId);
+  for (size_t s = 0; s < mod.scratches.size(); ++s) {
+    scratchMaxIdxConstIdx[s] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(mod.scratches[s].count - 1u));
+    for (u32 j = 0; j < mod.scratches[s].count; ++j) {
+      (void)b.getOrAddConstInt(b.i32Ty, static_cast<i64>(j));
+    }
+  }
   (void)i32x4Ty;
   (void)boolx4Ty;
   (void)cZeroF32x4;
+  (void)cNegOneF32x4;
   (void)cOneI32;
   (void)cTwoI32;
   (void)cThreeI32;
+  (void)cZeroI32x2;
+  (void)cZeroI32x3;
   (void)cMaxConstIdxI32;
 
   auto laneConstI32 = [&](u32 idx) -> u32 {
@@ -926,6 +1082,23 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         [&](const TernaryOp& t) {
           if (t.op == TernaryKind::Dp2Add) {
             crsShuffleCache[2] = b.getOrAddConstIntVec(std::array<i32, 2>{0, 1});
+          }
+        },
+        [&](const StoreScratch& ss) {
+          if (ss.writeMask != 0u && ss.writeMask != 0xfu) {
+            std::array<i32, 4> mask{};
+            for (u8 c = 0; c < 4u; ++c) {
+              mask[c] = ((ss.writeMask & (1u << c)) != 0u) ? static_cast<i32>(4u + c) : static_cast<i32>(c);
+            }
+            writeMaskShuffleConstIdx[i] = b.getOrAddConstIntVec(mask);
+          }
+        },
+        [&](const SampleTex& st) {
+          const auto tt = mod.samplers[st.sampler.id].textureType;
+          if (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) {
+            crsShuffleCache[2] = b.getOrAddConstIntVec(std::array<i32, 2>{0, 1});
+          } else {
+            crsShuffleCache[3] = b.getOrAddConstIntVec(std::array<i32, 3>{0, 1, 2});
           }
         },
         [&](const auto&) {},
@@ -1045,6 +1218,13 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             b.mdString("air.arg_type_name"), b.mdString("float4"),
             b.mdString("air.arg_name"), b.mdString("position"),
         }));
+      } else if (in.semantic == InputSemantic::VFace) {
+        inMds.push_back(b.mdTuple({
+            b.mdInt32(pIdx),
+            b.mdString("air.front_facing"),
+            b.mdString("air.arg_type_name"), b.mdString("bool"),
+            b.mdString("air.arg_name"), b.mdString("frontFacing"),
+        }));
       } else {
         inMds.push_back(b.mdTuple({
             b.mdInt32(pIdx),
@@ -1058,7 +1238,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
       }
     }
     if (usesConsts) {
-      const u32 bufSlot = isVs ? 0u : 3u;
+      const u32 bufSlot = (opts.abiMode == AirAbiMode::RuntimeDirect || isVs) ? 0u : 3u;
       inMds.push_back(b.mdTuple({
           b.mdInt32(constPtrParamIndex),
           b.mdString("air.buffer"),
@@ -1076,6 +1256,32 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
           b.mdString("float4"),
           b.mdString("air.arg_name"),
           b.mdString("cConsts"),
+      }));
+    }
+    for (size_t s = 0; s < mod.samplers.size(); ++s) {
+      const auto& smpDecl = mod.samplers[s];
+      inMds.push_back(b.mdTuple({
+          b.mdInt32(texParamIndices[s]),
+          b.mdString("air.texture"),
+          b.mdString("air.location_index"),
+          b.mdInt32(smpDecl.index),
+          b.mdInt32(1u),
+          b.mdString("air.sample"),
+          b.mdString("air.arg_type_name"),
+          b.mdString(airTexArgTypeName(smpDecl.textureType)),
+          b.mdString("air.arg_name"),
+          b.mdString("tex" + std::to_string(smpDecl.index)),
+      }));
+      inMds.push_back(b.mdTuple({
+          b.mdInt32(smpParamIndices[s]),
+          b.mdString("air.sampler"),
+          b.mdString("air.location_index"),
+          b.mdInt32(smpDecl.index),
+          b.mdInt32(1u),
+          b.mdString("air.arg_type_name"),
+          b.mdString("sampler"),
+          b.mdString("air.arg_name"),
+          b.mdString("smp" + std::to_string(smpDecl.index)),
       }));
     }
 
@@ -1173,6 +1379,36 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     return vec;
   };
 
+  auto clampIntRange = [&](u32 bbIdx, u32 valAbs, u32 minAbs, u32 maxAbs) -> u32 {
+    const u32 ltMin = emitInstr(bbIdx, kFuncInstCmp2, true,
+                                {valAbs, minAbs, kIcmpSlt}, {true, true, false});
+    const u32 lowClamped = emitSelect(bbIdx, ltMin, minAbs, valAbs);
+    const u32 gtMax = emitInstr(bbIdx, kFuncInstCmp2, true,
+                                {lowClamped, maxAbs, kIcmpSgt}, {true, true, false});
+    return emitSelect(bbIdx, gtMax, maxAbs, lowClamped);
+  };
+
+  std::vector<u32> scratchAllocaVals(mod.scratches.size(), kInvalidId);
+  if (!mod.scratches.empty()) {
+    for (size_t s = 0; s < mod.scratches.size(); ++s) {
+      const u32 allocaVal = emitInstr(
+          0u, kFuncInstAlloca, true,
+          {scratchArrayTys[s], b.i32Ty, b.constValueId(cOneI32), 69u},
+          {false, false, false, false});
+      scratchAllocaVals[s] = allocaVal;
+      for (u32 j = 0; j < mod.scratches[s].count; ++j) {
+        const u32 gep = emitInstr(
+            0u, kFuncInstGep, true,
+            {1u, scratchArrayTys[s], allocaVal, b.constValueId(cZeroI32),
+             b.constValueId(laneConstI32(j))},
+            {false, false, true, true, true});
+        (void)emitInstr(0u, kFuncInstStore, false,
+                        {gep, b.constValueId(cZeroF32x4), 5u, 0u},
+                        {true, true, false, false});
+      }
+    }
+  }
+
   for (u32 bbIdx = 0; bbIdx < mod.blocks.size(); ++bbIdx) {
     const auto& bb = mod.blocks[bbIdx];
     u32 outAggVal = b.constValueId(cUndefOutStruct);
@@ -1204,6 +1440,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               // VPos in D3D9 is integer center: float4(pos.xy - 0.5, pos.zw).
               const u32 halfC = b.constValueId(cVPosOffsetF32x4);
               irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopSub, pVal, halfC);
+            } else if (!isVs && mod.inputs[x.input.id].semantic == InputSemantic::VFace) {
+              irValToLlvmVal[instIdx] = emitSelect(
+                  bbIdx, pVal, b.constValueId(cOneF32x4), b.constValueId(cNegOneF32x4));
             } else {
               irValToLlvmVal[instIdx] = pVal;
             }
@@ -1213,6 +1452,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
             if (x.relAddr.has_value()) {
               idxAbs = emitBinop(bbIdx, kBinopAdd, idxAbs, irValToLlvmVal[x.relAddr->id]);
+              idxAbs = clampIntRange(bbIdx, idxAbs, b.constValueId(cZeroI32),
+                                     b.constValueId(cMaxConstIdxI32));
             }
             const u32 gepVal = emitInstr(bbIdx, kFuncInstGep, true,
                                          {1u, f32x4Ty, ptrParam, idxAbs},
@@ -1226,6 +1467,39 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
           },
           [&](const LoadConstBool&) {
             irValToLlvmVal[instIdx] = b.constValueId(cFalseI1);
+          },
+          [&](const LoadScratch& x) {
+            const u32 clampedIdx = clampIntRange(bbIdx, irValToLlvmVal[x.index.id],
+                                                 b.constValueId(cZeroI32),
+                                                 b.constValueId(scratchMaxIdxConstIdx[x.scratch.id]));
+            const u32 gepVal = emitInstr(
+                bbIdx, kFuncInstGep, true,
+                {1u, scratchArrayTys[x.scratch.id], scratchAllocaVals[x.scratch.id],
+                 b.constValueId(cZeroI32), clampedIdx},
+                {false, false, true, true, true});
+            irValToLlvmVal[instIdx] = emitInstr(
+                bbIdx, kFuncInstLoad, true, {gepVal, f32x4Ty, 5u, 0u}, {true, false, false, false});
+          },
+          [&](const StoreScratch& x) {
+            if (x.writeMask == 0u) return;
+            const u32 clampedIdx = clampIntRange(bbIdx, irValToLlvmVal[x.index.id],
+                                                 b.constValueId(cZeroI32),
+                                                 b.constValueId(scratchMaxIdxConstIdx[x.scratch.id]));
+            const u32 gepVal = emitInstr(
+                bbIdx, kFuncInstGep, true,
+                {1u, scratchArrayTys[x.scratch.id], scratchAllocaVals[x.scratch.id],
+                 b.constValueId(cZeroI32), clampedIdx},
+                {false, false, true, true, true});
+            u32 storeVal = irValToLlvmVal[x.value.id];
+            if (x.writeMask != 0xfu) {
+              const u32 cur = emitInstr(bbIdx, kFuncInstLoad, true,
+                                        {gepVal, f32x4Ty, 5u, 0u}, {true, false, false, false});
+              storeVal = emitInstr(bbIdx, kFuncInstShuffleVec, true,
+                                   {cur, storeVal, b.constValueId(writeMaskShuffleConstIdx[instIdx])},
+                                   {true, true, true});
+            }
+            (void)emitInstr(bbIdx, kFuncInstStore, false,
+                            {gepVal, storeVal, 5u, 0u}, {true, true, false, false});
           },
           [&](const UnaryOp& u) {
             const u32 s = irValToLlvmVal[u.src.id];
@@ -1466,20 +1740,71 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstShuffleVec, true,
                                                 {bv, vv, maskVal}, {true, true, true});
           },
+          [&](const SampleTex& st) {
+            const auto tt = mod.samplers[st.sampler.id].textureType;
+            const u32 texArg = paramBaseValId + texParamIndices[st.sampler.id];
+            const u32 smpArg = paramBaseValId + smpParamIndices[st.sampler.id];
+            u32 coord = irValToLlvmVal[st.coord.id];
+            if (st.kind == SampleKind::Project && tt != core::TextureType::Cube) {
+              const u32 w = emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                      {coord, b.constValueId(cThreeI32)}, {true, true});
+              const u32 wVec = emitSplatFloat(bbIdx, w, mod.instructions[st.coord.id].type.lanes);
+              coord = emitBinop(bbIdx, kBinopFDiv, coord, wVec);
+            }
+            const u32 needLanes = (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) ? 2u : 3u;
+            const u32 coordLanes = mod.instructions[st.coord.id].type.lanes;
+            const u32 sliceMask = b.constValueId(crsShuffleCache[needLanes]);
+            auto sliceVec = [&](u32 v, u32 vLanes) -> u32 {
+              if (vLanes == needLanes) return v;
+              return emitInstr(bbIdx, kFuncInstShuffleVec, true,
+                               {v, v, sliceMask}, {true, true, true});
+            };
+            const u32 coordVec = sliceVec(coord, coordLanes);
+            const std::string fnBase = std::string("air.sample_") + airTexSuffix(tt);
+            u32 callAgg = kInvalidId;
+            if (st.kind == SampleKind::Grad) {
+              const u32 ddx = sliceVec(irValToLlvmVal[st.ddx->id], mod.instructions[st.ddx->id].type.lanes);
+              const u32 ddy = sliceVec(irValToLlvmVal[st.ddy->id], mod.instructions[st.ddy->id].type.lanes);
+              const u32 fnIdx = intrinsicFnIndices[fnBase + "_grad.v4f32"];
+              if (tt == core::TextureType::Cube) {
+                callAgg = emitCall(bbIdx, fnIdx, true,
+                                   {texArg, smpArg, coordVec, ddx, ddy,
+                                    b.constValueId(cZeroF32), b.constValueId(cZeroI32)});
+              } else {
+                const u32 zeroOff = b.constValueId(tt == core::TextureType::Volume ? cZeroI32x3 : cZeroI32x2);
+                callAgg = emitCall(bbIdx, fnIdx, true,
+                                   {texArg, smpArg, coordVec, ddx, ddy,
+                                    b.constValueId(cZeroF32), b.constValueId(cTrueI1),
+                                    zeroOff, b.constValueId(cZeroI32)});
+              }
+            } else {
+              u32 args1 = b.constValueId(cZeroF32);
+              if (st.biasOrLod.has_value()) {
+                const u32 rawArg = irValToLlvmVal[st.biasOrLod->id];
+                args1 = (mod.instructions[st.biasOrLod->id].type.lanes > 1u)
+                            ? emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                        {rawArg, b.constValueId(cZeroI32)}, {true, true})
+                            : rawArg;
+              }
+              const u32 isLod = b.constValueId((st.kind == SampleKind::Lod) ? cTrueI1 : cFalseI1);
+              const u32 fnIdx = intrinsicFnIndices[fnBase + ".v4f32"];
+              if (tt == core::TextureType::Cube) {
+                callAgg = emitCall(bbIdx, fnIdx, true,
+                                   {texArg, smpArg, coordVec, isLod, args1,
+                                    b.constValueId(cZeroF32), b.constValueId(cZeroI32)});
+              } else {
+                const u32 zeroOff = b.constValueId(tt == core::TextureType::Volume ? cZeroI32x3 : cZeroI32x2);
+                callAgg = emitCall(bbIdx, fnIdx, true,
+                                   {texArg, smpArg, coordVec, b.constValueId(cTrueI1), zeroOff,
+                                    isLod, args1, b.constValueId(cZeroF32), b.constValueId(cZeroI32)});
+              }
+            }
+            irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstExtractVal, true,
+                                                {callAgg, 0u}, {true, false});
+          },
           [&](const Discard& d) {
-            // Note: conditional discard must branch into a small discard block if condition is set,
-            // OR for simplicity in single-block emission we require unconditional/pre-branched?
-            // Wait: we can emit `air.discard_fragment()` unconditionally ONLY when !d.condition!
-            // If d.condition is set, we can't add new basic blocks mid-loop without updating
-            // `mod.blocks.size()` — so let's handle conditional Discard by pre-splitting OR
-            // check: let's split/emit cleanly or handle unconditional discard here and check!
-            // Even better: if we pre-count conditional Discards or support them via helper blocks,
-            // wait: let's check how easy it is to add auxiliary LLVM basic blocks after `mod.blocks`!
             if (!d.condition.has_value()) {
               (void)emitCall(bbIdx, intrinsicFnIndices["air.discard_fragment"], false, {});
-            } else {
-              // Handled right after `bb` loop if we use a deferred split or pre-pass!
-              // Let's handle conditional Discard cleanly below!
             }
           },
           [&](const StoreOutput& so) {
@@ -1529,35 +1854,6 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                           {false, false, true});
         },
     }, bb.terminator);
-  }
-
-  // Handle conditional `Discard` (`TEXKILL`) cleanly by splitting the LLVM block
-  // where a conditional `Discard` occurs into `(cond ? discard_bb : cont_bb)`!
-  // Wait: let's check if any conditional `Discard` was present and handle it cleanly:
-  bool hasCondDiscard = false;
-  for (const auto& inst : mod.instructions) {
-    if (!inst.dead) {
-      if (const auto* d = std::get_if<Discard>(&inst.payload)) {
-        if (d->condition.has_value()) {
-          hasCondDiscard = true;
-          break;
-        }
-      }
-    }
-  }
-  if (hasCondDiscard) {
-    // Re-run lowering with block splitting? Or fail-closed? No! Wait — conditional Discard
-    // is `TEXKILL`, which is one of our key Step 2/3 test cases! Let's handle it cleanly
-    // by inserting `discard` + `br` in an extra block right inside the block emitter OR
-    // note: in `fnBlocks`, adding a new block shifts NO `Phi` edges if we append the new
-    // `discard_bb` + `cont_bb` at the end — wait: `Phi` references `predBb.id`! If the block
-    // with `Discard` had an outgoing edge to `mergeBlock`, `mergeBlock`'s `Phi` would point
-    // to `cont_bb` instead of `bbIdx`.
-    // EVEN SIMPLER: in `lowerD3dbcToSsaIr`, OR right here before emitting `fnBlocks`:
-    // pre-pass a local copy of `IrModule` that expands every conditional `Discard{cond}`
-    // into `CondBranch{cond, discardBb, contBb}` inside `IrModule` itself!
-    // Wait: expanding `Discard{cond}` into `CondBranch` on a local `IrModule` copy takes ~20 lines
-    // and guarantees 100% valid `Phi` predecessors, valid `verifyIr`, and valid `fnBlocks`!
   }
 
   if (b.constants.size() != numConstants) {

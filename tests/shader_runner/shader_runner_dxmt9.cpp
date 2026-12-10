@@ -27,6 +27,11 @@
 #include "dxmt9/winemetal.h"
 #include "device_c_common.hpp"
 #include "dxmt9/dxmt9_device.hpp"
+#include "../../src/dxmt9/dxmt9_d3d9_bytecode.hpp"
+#include "../../src/dxmt9/dxmt9_shader_air_emitter.hpp"
+#include "../../src/dxmt9/dxmt9_shader_sources.hpp"
+#include "../../src/dxmt9/dxmt9_shader_ssa_ir.hpp"
+#include "../../src/dxmt9/dxmt9_shader_translator.hpp"
 
 using namespace dxmt9::core;
 
@@ -2708,12 +2713,162 @@ int runManifest(const std::string& manifestPath) {
   return 0;
 }
 
+int runDiffAirManifest(const std::string& manifestPath) {
+  const auto baseDir = std::filesystem::path(manifestPath).parent_path();
+  const auto files = manifestFiles(manifestPath);
+
+  u64 totalFiles = 0;
+  u64 parseSkipped = 0;
+  u64 decodeEmpty = 0;
+  u64 programmableShaders = 0;
+  u64 ssaVerified = 0;
+  u64 airEmitted = 0;
+  u64 airMetalLoaded = 0;
+  u64 airMismatch = 0;
+  std::unordered_map<std::string, u64> fallbackCounts;
+  std::vector<std::string> directWirePaths;
+
+  auto auditSection = [&](const std::string& file, const ShaderSection& section) {
+    dxmt9::core::ShaderRef ref{};
+    ref.kind = dxmt9::core::ShaderRef::Kind::Bytecode;
+    ref.bytecode.bytes = section.bytecode;
+    ref.bytecode.hash = hashBytes(std::as_bytes(std::span(section.bytecode)));
+    ref.hash = ref.bytecode.hash;
+
+    const bool isVertex = (section.kind == ShaderSection::Kind::Vertex);
+    const auto decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        ref, isVertex, dxmt9::core::fixture::DrawDesc{});
+    if (decoded.instructions.empty()) {
+      ++decodeEmpty;
+      return;
+    }
+    ++programmableShaders;
+
+    auto ir = dxmt9::ir::lowerD3dbcToSsaIr(decoded);
+    dxmt9::ir::optimizeSsaIr(ir);
+    const auto vr = dxmt9::ir::verifyIr(ir);
+    if (!vr.ok) {
+      const auto sFail = dxmt9::air::emitSsaIrToMetallib(
+          ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
+      const auto rFail = dxmt9::air::emitSsaIrToMetallib(
+          ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
+      if (sFail.ok || rFail.ok || !sFail.metallibBytes.empty() || !rFail.metallibBytes.empty()) {
+        std::cerr << "AIR fail-closed violation on invalid SSA IR in " << file << "\n";
+        ++airMismatch;
+      }
+      const std::string key = std::string("ssa_verify:") + (vr.error.empty() ? "unknown" : vr.error);
+      ++fallbackCounts[key];
+      return;
+    }
+    ++ssaVerified;
+
+    const auto standalone = dxmt9::air::emitSsaIrToMetallib(
+        ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
+    const auto runtimeDirect = dxmt9::air::emitSsaIrToMetallib(
+        ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
+
+    if (!standalone.ok && !standalone.metallibBytes.empty()) {
+      std::cerr << "AIR fail-closed non-empty bytes (Standalone) in " << file << "\n";
+      ++airMismatch;
+    }
+    if (!runtimeDirect.ok && !runtimeDirect.metallibBytes.empty()) {
+      std::cerr << "AIR fail-closed non-empty bytes (RuntimeDirect) in " << file << "\n";
+      ++airMismatch;
+    }
+    if (!standalone.ok || !runtimeDirect.ok) {
+      const std::string reason = !standalone.ok ? standalone.error : runtimeDirect.error;
+      ++fallbackCounts[reason.empty() ? "air_fallback_unspecified" : reason];
+      return;
+    }
+
+    ++airEmitted;
+    const bool okStandalone = dxmt9::shaders::validateMetallibLoadOnSystemDevice(standalone.metallibBytes);
+    const bool okRuntime = dxmt9::shaders::validateMetallibLoadOnSystemDevice(runtimeDirect.metallibBytes);
+    if (okStandalone && okRuntime) {
+      ++airMetalLoaded;
+    } else {
+      std::cerr << "MTLDevice newLibraryWithData rejected AIR metallib for " << file
+                << " (" << (isVertex ? "VS" : "PS")
+                << ", standalone=" << okStandalone << ", runtime=" << okRuntime << ")\n";
+      ++airMismatch;
+    }
+  };
+
+  for (const auto& file : files) {
+    ++totalFiles;
+    const auto path = (baseDir / file).string();
+    std::optional<CorpusTest> parsed;
+    try {
+      parsed = parseCorpusFile(path);
+    } catch (const std::exception&) {
+      ++parseSkipped;
+      continue;
+    }
+    if (parsed->vertexShader) {
+      auditSection(file, *parsed->vertexShader);
+    }
+    if (parsed->pixelShader) {
+      auditSection(file, *parsed->pixelShader);
+    }
+    if (std::string_view(file).starts_with("direct_wire/")) {
+      directWirePaths.push_back(file);
+    }
+  }
+
+  // Run supported direct_wire/ runtime corpus tests under DXMT9_SHADER_AIR_BACKEND=1.
+  const char* prevEnv = std::getenv("DXMT9_SHADER_AIR_BACKEND");
+  std::string savedEnv = prevEnv ? std::string(prevEnv) : std::string();
+  setenv("DXMT9_SHADER_AIR_BACKEND", "1", 1);
+  u64 directWireRun = 0;
+  for (const auto& file : directWirePaths) {
+    const auto path = (baseDir / file).string();
+    runCorpusFile(path);
+    ++directWireRun;
+  }
+  if (prevEnv) {
+    setenv("DXMT9_SHADER_AIR_BACKEND", savedEnv.c_str(), 1);
+  } else {
+    unsetenv("DXMT9_SHADER_AIR_BACKEND");
+  }
+
+  std::cout << "air-diff summary:"
+            << " total_files=" << totalFiles
+            << " parse_skipped=" << parseSkipped
+            << " decode_empty=" << decodeEmpty
+            << " programmable_shaders=" << programmableShaders
+            << " ssa_verified=" << ssaVerified
+            << " air_emitted=" << airEmitted
+            << " air_metal_loaded=" << airMetalLoaded
+            << " air_mismatch=" << airMismatch
+            << " direct_wire_air_run=" << directWireRun
+            << "\n";
+
+  std::vector<std::pair<u64, std::string>> sortedFallbacks;
+  sortedFallbacks.reserve(fallbackCounts.size());
+  for (const auto& [reason, count] : fallbackCounts) {
+    sortedFallbacks.emplace_back(count, reason);
+  }
+  std::sort(sortedFallbacks.begin(), sortedFallbacks.end(),
+            [](const auto& a, const auto& b) {
+              if (a.first != b.first) return a.first > b.first;
+              return a.second < b.second;
+            });
+  for (const auto& [count, reason] : sortedFallbacks) {
+    std::cout << "  air_fallback[" << count << "]: " << reason << "\n";
+  }
+
+  if (programmableShaders == 0 || airMetalLoaded == 0 || directWireRun == 0 || airMismatch != 0) {
+    return 1;
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   try {
     if (argc < 2) {
-      std::cerr << "usage: shader_runner_dxmt9 [--manifest manifest.toml | file.shader_test ...]\n";
+      std::cerr << "usage: shader_runner_dxmt9 [--manifest manifest.toml | --diff-air-manifest manifest.toml | file.shader_test ...]\n";
       return 1;
     }
 
@@ -2723,6 +2878,14 @@ int main(int argc, char** argv) {
         return 1;
       }
       return runManifest(argv[2]);
+    }
+
+    if (std::string_view(argv[1]) == "--diff-air-manifest") {
+      if (argc != 3) {
+        std::cerr << "usage: shader_runner_dxmt9 --diff-air-manifest manifest.toml\n";
+        return 1;
+      }
+      return runDiffAirManifest(argv[2]);
     }
 
     for (int i = 1; i < argc; ++i) {

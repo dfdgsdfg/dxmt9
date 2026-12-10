@@ -80,6 +80,8 @@ struct SpirvModule {
   std::vector<D3DDecodedInstruction> instructions;
 };
 
+using ShaderIR = SpirvModule;
+
 // SM2/SM3 shader opcodes (D3DSIO_*). Only the opcode space reachable from
 // D3D9 vertex/pixel shaders is listed.
 inline constexpr u32 kD3DSIO_NOP = 0;

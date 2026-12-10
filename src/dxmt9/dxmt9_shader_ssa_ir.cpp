@@ -1792,6 +1792,12 @@ VerifyResult verifyIr(const IrModule& mod) {
                   err = "Crs requires >=3 float lanes and 4-lane result"; return false;
                 }
                 return true;
+              case BinaryKind::Add:
+              case BinaryKind::Sub:
+                if ((!lt.isFloat() && lt.scalar != ScalarType::Int32) || inst.type != lt) {
+                  err = "Add/Sub BinaryOp requires matching float or Int32 types"; return false;
+                }
+                return true;
               default:
                 if (!lt.isFloat() || inst.type != lt) {
                   err = "arithmetic BinaryOp requires matching float types"; return false;
@@ -2786,7 +2792,29 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
   const std::string entry = !opts.entryName.empty()
                                 ? opts.entryName
                                 : (isVs ? "vertexMain" : "fragmentMain");
-  const u32 constSlot = isVs ? 0u : 3u;
+  const u32 constSlot = (opts.entryName.empty() && !isVs) ? 3u : 0u;
+  const ShaderPrecisionPlan precPlan =
+      opts.emitHalfPrecision ? inferPrecision(mod, true) : ShaderPrecisionPlan{};
+  auto effScalarForInst = [&](u32 instIdx) -> ScalarType {
+    const auto base = mod.instructions[instIdx].type.scalar;
+    if (opts.emitHalfPrecision && base == ScalarType::Float32 &&
+        instIdx < precPlan.valuePrecision.size() &&
+        precPlan.valuePrecision[instIdx] == Precision::Half) {
+      return ScalarType::Float16;
+    }
+    return base;
+  };
+  auto effTypeName = [&](u32 instIdx) -> const char* {
+    return scalarTypeMslName(effScalarForInst(instIdx), mod.instructions[instIdx].type.lanes);
+  };
+  auto castExpr = [&](ValueId v, ScalarType dstScalar) -> std::string {
+    const std::string name = "v" + std::to_string(v.id);
+    const ScalarType srcScalar = effScalarForInst(v.id);
+    if (srcScalar == dstScalar || !mod.instructions[v.id].type.isFloat()) {
+      return name;
+    }
+    return std::string(scalarTypeMslName(dstScalar, mod.instructions[v.id].type.lanes)) + "(" + name + ")";
+  };
 
   bool usesConsts = false;
   u32 maxConstIdx = 0u;
@@ -2836,10 +2864,13 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
   } else {
     out << "struct FSIn {\n";
     bool hasPos = false;
+    bool hasVFace = false;
     for (const auto& in : mod.inputs) {
       if (in.semantic == InputSemantic::VPos) {
         hasPos = true;
         out << "  float4 position [[position]];\n";
+      } else if (in.semantic == InputSemantic::VFace) {
+        hasVFace = true;
       } else {
         out << "  float4 in" << in.id.id << " [[user(locn" << in.locationIndex << ")]]"
             << (in.centroid ? " [[centroid_perspective]]" : "") << ";\n";
@@ -2861,10 +2892,24 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
       out << "  float4 color0 [[color(0)]];\n";
     }
     out << "};\n\n";
+    (void)hasVFace;
+  }
+
+  bool needsFrontFacingParam = false;
+  if (!isVs) {
+    for (const auto& in : mod.inputs) {
+      if (in.semantic == InputSemantic::VFace) {
+        needsFrontFacingParam = true;
+        break;
+      }
+    }
   }
 
   out << (isVs ? "vertex VSOut " : "fragment FSOut ") << entry << "(\n";
   out << (isVs ? "    VSIn in [[stage_in]]" : "    FSIn in [[stage_in]]");
+  if (needsFrontFacingParam) {
+    out << ",\n    bool frontFacing [[front_facing]]";
+  }
   if (usesConsts) {
     out << ",\n    constant float4* cConsts [[buffer(" << constSlot << ")]]";
   }
@@ -2883,7 +2928,7 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
   }
   for (const auto& inst : mod.instructions) {
     if (std::holds_alternative<Phi>(inst.payload)) {
-      out << "  " << scalarTypeMslName(inst.type.scalar, inst.type.lanes)
+      out << "  " << effTypeName(inst.result.id)
           << " v" << inst.result.id << " = {};\n";
     }
   }
@@ -2917,16 +2962,21 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
     if (std::holds_alternative<Phi>(inst.payload)) {
       return;
     }
+    const ScalarType dstScalar = effScalarForInst(instIdx);
+    const std::string dstTypeStr = effTypeName(instIdx);
     const std::string decl = inst.type.isVoid()
                                  ? std::string{}
-                                 : std::string(scalarTypeMslName(inst.type.scalar, inst.type.lanes)) +
-                                       " " + vname(inst.result) + " = ";
+                                 : dstTypeStr + " " + vname(inst.result) + " = ";
     std::visit(Overloaded{
         [&](const ConstFloat& x) {
-          out << indent << decl << formatFloatLiteral(x.value) << ";\n";
+          if (dstScalar == ScalarType::Float16) {
+            out << indent << decl << "half(" << formatFloatLiteral(x.value) << ");\n";
+          } else {
+            out << indent << decl << formatFloatLiteral(x.value) << ";\n";
+          }
         },
         [&](const ConstFloat4& x) {
-          out << indent << decl << "float4(" << formatFloatLiteral(x.value[0]) << ", "
+          out << indent << decl << dstTypeStr << "(" << formatFloatLiteral(x.value[0]) << ", "
               << formatFloatLiteral(x.value[1]) << ", " << formatFloatLiteral(x.value[2]) << ", "
               << formatFloatLiteral(x.value[3]) << ");\n";
         },
@@ -2939,18 +2989,23 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
         [&](const LoadInput& x) {
           const auto& inDecl = mod.inputs[x.input.id];
           if (inDecl.semantic == InputSemantic::VPos) {
-            out << indent << decl << "float4(in.position.xy - 0.5f, in.position.zw);\n";
+            out << indent << decl << dstTypeStr << "(in.position.xy - 0.5f, in.position.zw);\n";
+          } else if (inDecl.semantic == InputSemantic::VFace) {
+            out << indent << decl << dstTypeStr << "(frontFacing ? 1.0f : -1.0f);\n";
           } else {
-            out << indent << decl << "in.in" << x.input.id << ";\n";
+            out << indent << decl << dstTypeStr << "(in.in" << x.input.id << ");\n";
           }
         },
         [&](const LoadConstFloat& x) {
-          if (x.relAddr.has_value()) {
-            out << indent << decl << "cConsts[clamp(" << static_cast<i32>(x.index) << " + "
-                << vname(*x.relAddr) << ", 0, " << static_cast<i32>(maxConstIdx) << ")];\n";
-          } else {
-            out << indent << decl << "cConsts[" << x.index << "];\n";
+          std::string expr = x.relAddr.has_value()
+                                 ? ("cConsts[clamp(" + std::to_string(static_cast<i32>(x.index)) +
+                                    " + " + vname(*x.relAddr) + ", 0, " +
+                                    std::to_string(static_cast<i32>(maxConstIdx)) + ")]")
+                                 : ("cConsts[" + std::to_string(x.index) + "]");
+          if (dstScalar == ScalarType::Float16) {
+            expr = dstTypeStr + "(" + expr + ")";
           }
+          out << indent << decl << expr << ";\n";
         },
         [&](const LoadConstInt&) {
           out << indent << decl << "int4(0);\n";
@@ -2979,12 +3034,12 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
           }
         },
         [&](const UnaryOp& x) {
-          const std::string s = vname(x.src);
+          const std::string s = castExpr(x.src, dstScalar);
           std::string expr;
           switch (x.op) {
             case UnaryKind::Neg: expr = "-(" + s + ")"; break;
             case UnaryKind::Abs: expr = "abs(" + s + ")"; break;
-            case UnaryKind::Rcp: expr = "1.0f / (" + s + ")"; break;
+            case UnaryKind::Rcp: expr = std::string(dstScalar == ScalarType::Float16 ? "1.0h" : "1.0f") + " / (" + s + ")"; break;
             case UnaryKind::Rsq: expr = "rsqrt(" + s + ")"; break;
             case UnaryKind::Exp2: expr = "exp2(" + s + ")"; break;
             case UnaryKind::Log2: expr = "log2(" + s + ")"; break;
@@ -2997,15 +3052,29 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
             case UnaryKind::Sgn: expr = "sign(" + s + ")"; break;
             case UnaryKind::Ddx: expr = "dfdx(" + s + ")"; break;
             case UnaryKind::Ddy: expr = "dfdy(" + s + ")"; break;
-            case UnaryKind::CastF32ToF16: expr = std::string(scalarTypeMslName(ScalarType::Float16, inst.type.lanes)) + "(" + s + ")"; break;
-            case UnaryKind::CastF16ToF32: expr = std::string(scalarTypeMslName(ScalarType::Float32, inst.type.lanes)) + "(" + s + ")"; break;
-            case UnaryKind::FloatToInt: expr = std::string(scalarTypeMslName(ScalarType::Int32, inst.type.lanes)) + "(round(" + s + "))"; break;
-            case UnaryKind::Not: expr = "!(" + s + ")"; break;
+            case UnaryKind::CastF32ToF16: expr = std::string(scalarTypeMslName(ScalarType::Float16, inst.type.lanes)) + "(" + vname(x.src) + ")"; break;
+            case UnaryKind::CastF16ToF32: expr = std::string(scalarTypeMslName(ScalarType::Float32, inst.type.lanes)) + "(" + vname(x.src) + ")"; break;
+            case UnaryKind::FloatToInt: expr = std::string(scalarTypeMslName(ScalarType::Int32, inst.type.lanes)) + "(round(float4(" + vname(x.src) + ")))"; break;
+            case UnaryKind::Not: expr = "!(" + vname(x.src) + ")"; break;
+          }
+          if (x.op == UnaryKind::FloatToInt) {
+            expr = std::string(scalarTypeMslName(ScalarType::Int32, inst.type.lanes)) +
+                   "(round(" + castExpr(x.src, ScalarType::Float32) + "))";
           }
           out << indent << decl << expr << ";\n";
         },
         [&](const BinaryOp& x) {
-          const std::string a = vname(x.lhs), b = vname(x.rhs);
+          const ScalarType opScalar = mod.instructions[x.lhs.id].type.isFloat()
+                                          ? ((dstScalar == ScalarType::Float16 &&
+                                              mod.instructions[x.lhs.id].type.scalar == ScalarType::Float32 &&
+                                              effScalarForInst(x.lhs.id) == ScalarType::Float16 &&
+                                              effScalarForInst(x.rhs.id) == ScalarType::Float16)
+                                                 ? ScalarType::Float16
+                                                 : (dstScalar == ScalarType::Float16 ? ScalarType::Float16 : ScalarType::Float32))
+                                          : mod.instructions[x.lhs.id].type.scalar;
+          const std::string a = castExpr(x.lhs, opScalar), b = castExpr(x.rhs, opScalar);
+          const std::string zero4 = opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
+          const std::string one4 = opScalar == ScalarType::Float16 ? "half4(1.0h)" : "float4(1.0f)";
           std::string expr;
           switch (x.op) {
             case BinaryKind::Add: expr = a + " + " + b; break;
@@ -3015,8 +3084,8 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
             case BinaryKind::Min: expr = "min(" + a + ", " + b + ")"; break;
             case BinaryKind::Max: expr = "max(" + a + ", " + b + ")"; break;
             case BinaryKind::Pow: expr = "pow(" + a + ", " + b + ")"; break;
-            case BinaryKind::Slt: expr = "select(float4(0.0f), float4(1.0f), " + a + " < " + b + ")"; break;
-            case BinaryKind::Sge: expr = "select(float4(0.0f), float4(1.0f), " + a + " >= " + b + ")"; break;
+            case BinaryKind::Slt: expr = "select(" + zero4 + ", " + one4 + ", " + a + " < " + b + ")"; break;
+            case BinaryKind::Sge: expr = "select(" + zero4 + ", " + one4 + ", " + a + " >= " + b + ")"; break;
             case BinaryKind::Eq: expr = "(" + a + " == " + b + ")"; break;
             case BinaryKind::Ne: expr = "(" + a + " != " + b + ")"; break;
             case BinaryKind::Gt: expr = "(" + a + " > " + b + ")"; break;
@@ -3026,20 +3095,27 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
             case BinaryKind::Dp2: expr = "dot((" + a + ").xy, (" + b + ").xy)"; break;
             case BinaryKind::Dp3: expr = "dot((" + a + ").xyz, (" + b + ").xyz)"; break;
             case BinaryKind::Dp4: expr = "dot(" + a + ", " + b + ")"; break;
-            case BinaryKind::Crs: expr = "float4(cross((" + a + ").xyz, (" + b + ").xyz), 0.0f)"; break;
+            case BinaryKind::Crs: expr = std::string(opScalar == ScalarType::Float16 ? "half4" : "float4") + "(cross((" + a + ").xyz, (" + b + ").xyz), 0.0f)"; break;
             case BinaryKind::And: expr = "(" + a + " && " + b + ")"; break;
             case BinaryKind::Or: expr = "(" + a + " || " + b + ")"; break;
+          }
+          if (inst.type.isFloat() && opScalar != dstScalar) {
+            expr = dstTypeStr + "(" + expr + ")";
           }
           out << indent << decl << expr << ";\n";
         },
         [&](const TernaryOp& x) {
-          const std::string a = vname(x.a), b = vname(x.b), c = vname(x.c);
+          const ScalarType opScalar = mod.instructions[x.b.id].type.isFloat() ? dstScalar : mod.instructions[x.b.id].type.scalar;
+          const std::string a = (x.op == TernaryKind::Select) ? vname(x.a) : castExpr(x.a, opScalar);
+          const std::string b = castExpr(x.b, opScalar), c = castExpr(x.c, opScalar);
+          const std::string zero4 = opScalar == ScalarType::Float16 ? "half4(0.0h)" : "float4(0.0f)";
+          const std::string half4 = opScalar == ScalarType::Float16 ? "half4(0.5h)" : "float4(0.5f)";
           std::string expr;
           switch (x.op) {
             case TernaryKind::Mad: expr = "fma(" + a + ", " + b + ", " + c + ")"; break;
             case TernaryKind::Lrp: expr = "mix(" + c + ", " + b + ", " + a + ")"; break;
-            case TernaryKind::Cmp: expr = "select(" + c + ", " + b + ", " + a + " >= float4(0.0f))"; break;
-            case TernaryKind::Cnd: expr = "select(" + c + ", " + b + ", " + a + " > float4(0.5f))"; break;
+            case TernaryKind::Cmp: expr = "select(" + c + ", " + b + ", " + a + " >= " + zero4 + ")"; break;
+            case TernaryKind::Cnd: expr = "select(" + c + ", " + b + ", " + a + " > " + half4 + ")"; break;
             case TernaryKind::Dp2Add: expr = "dot((" + a + ").xy, (" + b + ").xy) + (" + c + ").x"; break;
             case TernaryKind::Select: expr = "select(" + c + ", " + b + ", " + a + ")"; break;
           }
@@ -3048,23 +3124,23 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
         [&](const Swizzle& x) {
           std::string swz;
           for (u8 i = 0; i < x.outLanes; ++i) swz += laneChar(x.lanes[i]);
-          out << indent << decl << vname(x.src) << "." << swz << ";\n";
+          out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << swz << ";\n";
         },
         [&](const ExtractLane& x) {
-          out << indent << decl << vname(x.src) << "." << laneChar(x.lane) << ";\n";
+          out << indent << decl << "(" << castExpr(x.src, dstScalar) << ")." << laneChar(x.lane) << ";\n";
         },
         [&](const ConstructVec& x) {
-          out << indent << decl << scalarTypeMslName(inst.type.scalar, inst.type.lanes) << "(";
+          out << indent << decl << dstTypeStr << "(";
           for (u8 i = 0; i < x.count; ++i) {
             if (i > 0u) out << ", ";
-            out << vname(x.elems[i]);
+            out << castExpr(x.elems[i], dstScalar);
           }
           out << ");\n";
         },
         [&](const WriteMaskMerge& x) {
-          std::string base = vname(x.base);
-          std::string val = vname(x.value);
-          out << indent << decl << "float4(";
+          const std::string base = castExpr(x.base, dstScalar);
+          const std::string val = castExpr(x.value, dstScalar);
+          out << indent << decl << dstTypeStr << "(";
           for (u8 c = 0; c < 4u; ++c) {
             if (c > 0u) out << ", ";
             out << (((x.mask & (1u << c)) != 0u) ? val : base) << "." << laneChar(c);
@@ -3073,7 +3149,7 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
         },
         [&](const SampleTex& x) {
           const auto& sDecl = mod.samplers[x.sampler.id];
-          std::string coordExpr = vname(x.coord);
+          std::string coordExpr = castExpr(x.coord, ScalarType::Float32);
           if (x.kind == SampleKind::Project && sDecl.textureType != core::TextureType::Cube) {
             coordExpr = "((" + coordExpr + ") / (" + coordExpr + ").w)";
           }
@@ -3081,22 +3157,30 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                                   sDecl.textureType == core::TextureType::Array2D)
                                      ? "(" + coordExpr + ").xy"
                                      : "(" + coordExpr + ").xyz";
-          out << indent << decl << "tex" << sDecl.index << ".sample(smp" << sDecl.index << ", " << coordArg;
+          std::string sampleCall = "tex" + std::to_string(sDecl.index) + ".sample(smp" +
+                                   std::to_string(sDecl.index) + ", " + coordArg;
           if (x.kind == SampleKind::Bias && x.biasOrLod) {
-            out << ", bias(" << vname(*x.biasOrLod) << ")";
+            sampleCall += ", bias(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
           } else if (x.kind == SampleKind::Lod && x.biasOrLod) {
-            out << ", level(" << vname(*x.biasOrLod) << ")";
+            sampleCall += ", level(" + castExpr(*x.biasOrLod, ScalarType::Float32) + ")";
           } else if (x.kind == SampleKind::Grad && x.ddx && x.ddy) {
             if (sDecl.textureType == core::TextureType::TwoD ||
                 sDecl.textureType == core::TextureType::Array2D) {
-              out << ", gradient2d((" << vname(*x.ddx) << ").xy, (" << vname(*x.ddy) << ").xy)";
+              sampleCall += ", gradient2d((" + castExpr(*x.ddx, ScalarType::Float32) + ").xy, (" +
+                            castExpr(*x.ddy, ScalarType::Float32) + ").xy)";
             } else if (sDecl.textureType == core::TextureType::Volume) {
-              out << ", gradient3d((" << vname(*x.ddx) << ").xyz, (" << vname(*x.ddy) << ").xyz)";
+              sampleCall += ", gradient3d((" + castExpr(*x.ddx, ScalarType::Float32) + ").xyz, (" +
+                            castExpr(*x.ddy, ScalarType::Float32) + ").xyz)";
             } else {
-              out << ", gradientcube((" << vname(*x.ddx) << ").xyz, (" << vname(*x.ddy) << ").xyz)";
+              sampleCall += ", gradientcube((" + castExpr(*x.ddx, ScalarType::Float32) + ").xyz, (" +
+                            castExpr(*x.ddy, ScalarType::Float32) + ").xyz)";
             }
           }
-          out << ");\n";
+          sampleCall += ")";
+          if (dstScalar == ScalarType::Float16) {
+            sampleCall = dstTypeStr + "(" + sampleCall + ")";
+          }
+          out << indent << decl << sampleCall << ";\n";
         },
         [&](const Discard& x) {
           if (x.condition) {
@@ -3107,17 +3191,18 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
         },
         [&](const StoreOutput& x) {
           const auto& o = mod.outputs[x.output.id];
+          const std::string outVal = castExpr(x.value, o.type.scalar);
           if (isVs) {
             if (o.semantic == OutputSemantic::Position) {
-              out << indent << "out.position = " << vname(x.value) << ";\n";
+              out << indent << "out.position = " << outVal << ";\n";
             } else {
-              out << indent << "out.out" << o.id.id << " = " << vname(x.value) << ";\n";
+              out << indent << "out.out" << o.id.id << " = " << outVal << ";\n";
             }
           } else {
             if (o.semantic == OutputSemantic::Depth) {
-              out << indent << "out.depth = " << vname(x.value) << ";\n";
+              out << indent << "out.depth = " << outVal << ";\n";
             } else {
-              out << indent << "out.color" << o.registerIndex << " = " << vname(x.value) << ";\n";
+              out << indent << "out.color" << o.registerIndex << " = " << outVal << ";\n";
             }
           }
         },
@@ -3132,12 +3217,14 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
     if (auto it = edgePhiCopies.find(blockId); it != edgePhiCopies.end()) {
       const auto& copies = it->second;
       if (copies.size() == 1u) {
-        out << indent << vname(copies[0].first) << " = " << vname(copies[0].second) << ";\n";
+        out << indent << vname(copies[0].first) << " = "
+            << castExpr(copies[0].second, effScalarForInst(copies[0].first.id)) << ";\n";
       } else if (copies.size() > 1u) {
         for (size_t i = 0; i < copies.size(); ++i) {
-          const auto& ty = mod.instructions[copies[i].first.id].type;
-          out << indent << scalarTypeMslName(ty.scalar, ty.lanes)
-              << " dxmt9_phi_tmp_" << blockId << "_" << i << " = " << vname(copies[i].second) << ";\n";
+          const ScalarType dstS = effScalarForInst(copies[i].first.id);
+          out << indent << effTypeName(copies[i].first.id)
+              << " dxmt9_phi_tmp_" << blockId << "_" << i << " = "
+              << castExpr(copies[i].second, dstS) << ";\n";
         }
         for (size_t i = 0; i < copies.size(); ++i) {
           out << indent << vname(copies[i].first) << " = dxmt9_phi_tmp_" << blockId << "_" << i << ";\n";

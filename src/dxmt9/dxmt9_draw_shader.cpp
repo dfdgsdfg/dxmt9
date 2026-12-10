@@ -241,7 +241,6 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
   context.sampleCount = std::max(1u, hot.colorAttachments[0].sampleCount);
   context.clipPlaneMask = layout.clipPlaneMask;
   context.unboundTextureFallback = true;
-  context.enableHalfVSOut = shaders::vsoutProbeHalfEnabled();
   // H224 + Early-Z gating — resolve the compile-time fog and alpha-test tail
   // gates from the same flat render state that feeds FfpPsConsts / FsVolatile
   // uploads (single-source predicates in dxmt9_draw_state), keeping emitted MSL,
@@ -272,7 +271,6 @@ ShaderSourceContext makeShaderSourceContext(const fixture::DrawDesc& desc) {
   }
   context.sampleCount = std::max(1u, desc.rts.color[0].sampleCount);
   context.clipPlaneMask = layout.clipPlaneMask;
-  context.enableHalfVSOut = shaders::vsoutProbeHalfEnabled();
   // Mirror the production flat-state overload so fixture-generated sources
   // carry the same compile-time fog and alpha-test tail gates for the same
   // logical draw state.

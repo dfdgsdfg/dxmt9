@@ -163,6 +163,14 @@ if host_machine.system() == 'darwin'
     endif
   endforeach
 
+  test('dxmt9-shader-corpus-air-diff',
+       shader_runner,
+       args: ['--diff-air-manifest', shader_manifest],
+       env: shader_corpus_direct_wire_env,
+       is_parallel: false,
+       suite: ['shader', 'shader-corpus'],
+       timeout: 120)
+
 
 endif
 
