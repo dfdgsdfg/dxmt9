@@ -773,3 +773,13 @@ wave6_metal4_backend_prop_spec = executable(
 test('dxmt9-wave6-metal4-backend-prop-spec', wave6_metal4_backend_prop_spec,
   env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
   is_parallel: false, timeout: 60)
+
+tbdr_barrier_tracker_prop_spec = executable(
+  'dxmt9-tbdr-barrier-tracker-prop-spec',
+  'tbdr_barrier_tracker_prop_spec.cpp',
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../../src/dxmt9'),
+  ],
+)
+test('dxmt9-tbdr-barrier-tracker-prop-spec', tbdr_barrier_tracker_prop_spec)

@@ -21,6 +21,10 @@ struct PassDagHints {
   bool deferDsStore = false;
   bool passUsesDepth = true;
   bool passUsesStencil = true;
+  bool readsAllTextures = false;
+  bool hasVertexSampledTex = false;
+  std::uint8_t sampledTexCount = 0u;
+  std::array<std::uint64_t, 20> sampledTexIds{};
   bool valid = false;
 };
 
@@ -37,6 +41,7 @@ public:
     Clear = 1,
     Barrier = 2,
     Present = 3,
+    SurfaceOp = 4,
   };
 
   struct DagEvent {
@@ -49,6 +54,8 @@ public:
     std::uint64_t presentSourceOwningTex = 0u;
     std::uint64_t presentSourceHandle = 0u;
     std::uint64_t autoDsHandle = 0u;
+    std::uint64_t surfSrcOwningTex = 0u;
+    std::uint64_t surfDstOwningTex = 0u;
     bool presentSourceIsMsaa = false;
     bool discardDepthStencilOnPresent = false;
     bool discardBackbufferOnPresent = true;
@@ -62,6 +69,7 @@ public:
     bool splitByPerN = false;
     bool hitQuery = false;
     bool readsAllTextures = false;
+    bool hasVertexSampledTex = false;
     bool openAtChunkEnd = false;
     bool isLookahead = false;
     PassDagHints hints{};
@@ -228,6 +236,9 @@ public:
         const unsigned slot = static_cast<unsigned>(std::countr_zero(m));
         m &= (m - 1u);
         if (slot >= textures.size() || !textures[slot]) continue;
+        if (slot >= core::kMaxFragmentSamplers) {
+          passEv.hasVertexSampledTex = true;
+        }
         const std::uint64_t texId = resolveSampledTexOwningId(textures[slot]);
         // Only track sampled textures whose owning texture was written by a render/clear
         // node in this DAG; read-only asset textures never alias earlier attachments.
@@ -722,10 +733,82 @@ public:
             drawsInWindow >= perNMidChunkCap) {
           drawsInWindow = 0u;
         }
-        DagEvent barrier{};
-        barrier.kind = EventKind::Barrier;
-        barrier.isLookahead = inLookahead;
-        if (pushEvent(barrier) == kInvalidIndex) return false;
+        // For decodable SurfaceOp records, track only the touched source and
+        // destination owning textures instead of emitting a global Barrier
+        // that nukes TBDR DontCare/Memoryless liveness on unrelated targets.
+        bool emittedTargetedSurfaceOp = false;
+        if (kind == DirectWireOpcodeClass::SurfaceOp && !curHandles.empty()) {
+          auto resolveSurfaceIdx = [&](std::uint32_t idx) noexcept -> std::uint64_t {
+            if (idx == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || idx >= curHandles.size()) return 0u;
+            const core::Handle h = curHandles[idx].handle;
+            return h ? resolveOwningTexId(h) : 0u;
+          };
+          auto resolveTexIdx = [&](std::uint32_t idx) noexcept -> std::uint64_t {
+            if (idx == D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX || idx >= curHandles.size()) return 0u;
+            const core::Handle h = curHandles[idx].handle;
+            return h ? resolveSampledTexOwningId(h) : 0u;
+          };
+          std::uint64_t srcId = 0u;
+          std::uint64_t dstId = 0u;
+          bool decoded = false;
+          if (rec.type == D9C_COMMAND_RECORD_STRETCH_RECT &&
+              payload.size() >= sizeof(D9CCommandChunkWireStretchRect)) {
+            D9CCommandChunkWireStretchRect w{};
+            std::memcpy(&w, payload.data(), sizeof(w));
+            srcId = resolveSurfaceIdx(w.srcHandleIndex);
+            dstId = resolveSurfaceIdx(w.dstHandleIndex);
+            decoded = (srcId != 0u || dstId != 0u);
+          } else if (rec.type == D9C_COMMAND_RECORD_COLOR_FILL &&
+                     payload.size() >= sizeof(D9CCommandChunkWireColorFill)) {
+            D9CCommandChunkWireColorFill w{};
+            std::memcpy(&w, payload.data(), sizeof(w));
+            dstId = resolveSurfaceIdx(w.surfaceHandleIndex);
+            decoded = (dstId != 0u);
+          } else if (rec.type == D9C_COMMAND_RECORD_UPDATE_SURFACE &&
+                     payload.size() >= sizeof(D9CCommandChunkWireUpdateSurface)) {
+            D9CCommandChunkWireUpdateSurface w{};
+            std::memcpy(&w, payload.data(), sizeof(w));
+            srcId = resolveSurfaceIdx(w.srcHandleIndex);
+            dstId = resolveSurfaceIdx(w.dstHandleIndex);
+            decoded = (srcId != 0u || dstId != 0u);
+          } else if (rec.type == D9C_COMMAND_RECORD_UPDATE_TEXTURE &&
+                     payload.size() >= sizeof(D9CCommandChunkWireUpdateTexture)) {
+            D9CCommandChunkWireUpdateTexture w{};
+            std::memcpy(&w, payload.data(), sizeof(w));
+            srcId = resolveTexIdx(w.srcHandleIndex);
+            dstId = resolveTexIdx(w.dstHandleIndex);
+            decoded = (srcId != 0u || dstId != 0u);
+          } else if (rec.type == D9C_COMMAND_RECORD_GENERATE_MIPMAPS &&
+                     payload.size() >= sizeof(D9CCommandChunkWireGenerateMipmaps)) {
+            D9CCommandChunkWireGenerateMipmaps w{};
+            std::memcpy(&w, payload.data(), sizeof(w));
+            srcId = resolveTexIdx(w.textureHandleIndex);
+            dstId = srcId;
+            decoded = (srcId != 0u);
+          } else if (rec.type == D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE &&
+                     payload.size() >= sizeof(D9CCommandChunkWireReszDepthResolve)) {
+            D9CCommandChunkWireReszDepthResolve w{};
+            std::memcpy(&w, payload.data(), sizeof(w));
+            srcId = resolveSurfaceIdx(w.msaaDepthHandleIndex);
+            dstId = resolveTexIdx(w.intzDestHandleIndex);
+            decoded = (srcId != 0u || dstId != 0u);
+          }
+          if (decoded) {
+            DagEvent surfEv{};
+            surfEv.kind = EventKind::SurfaceOp;
+            surfEv.surfSrcOwningTex = srcId;
+            surfEv.surfDstOwningTex = dstId;
+            surfEv.isLookahead = inLookahead;
+            if (pushEvent(surfEv) == kInvalidIndex) return false;
+            emittedTargetedSurfaceOp = true;
+          }
+        }
+        if (!emittedTargetedSurfaceOp) {
+          DagEvent barrier{};
+          barrier.kind = EventKind::Barrier;
+          barrier.isLookahead = inLookahead;
+          if (pushEvent(barrier) == kInvalidIndex) return false;
+        }
       }
       return true;
     };
@@ -853,6 +936,15 @@ private:
         setAllLive();
         continue;
       }
+      if (ev.kind == EventKind::SurfaceOp) {
+        if (ev.surfSrcOwningTex != 0u) {
+          setLiveByOwningId(ev.surfSrcOwningTex, 0x7u);
+        }
+        if (ev.surfDstOwningTex != 0u) {
+          setLiveByOwningId(ev.surfDstOwningTex, 0x7u);
+        }
+        continue;
+      }
       if (ev.kind == EventKind::Clear) {
         for (std::size_t s = 0u; s < ev.rtHandles.size(); ++s) {
           if (ev.rtHandles[s] == 0u) continue;
@@ -875,6 +967,10 @@ private:
       ev.hints.valid = true;
       ev.hints.passUsesDepth = ev.usesDepth;
       ev.hints.passUsesStencil = ev.usesStencil;
+      ev.hints.readsAllTextures = ev.readsAllTextures;
+      ev.hints.hasVertexSampledTex = ev.hasVertexSampledTex;
+      ev.hints.sampledTexCount = ev.sampledTexCount;
+      ev.hints.sampledTexIds = ev.sampledTexIds;
 
       if (!ev.splitByPerN) {
         for (std::size_t s = 0u; s < ev.rtHandles.size(); ++s) {

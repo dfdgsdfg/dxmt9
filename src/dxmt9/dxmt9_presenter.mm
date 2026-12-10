@@ -1,3 +1,4 @@
+#import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -90,15 +91,25 @@ bool disableVsyncEnv() {
   return value;
 }
 
+double queryMainDisplayRefreshHz() noexcept {
+  CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+  if (!mode) {
+    return 60.0;
+  }
+  const double hz = CGDisplayModeGetRefreshRate(mode);
+  CGDisplayModeRelease(mode);
+  return (hz >= 24.0 && hz <= 480.0) ? hz : 60.0;
+}
+
 double presentRefreshHz() {
   static const double value = [] {
     const char* env = std::getenv("DXMT9_PRESENT_REFRESH_HZ");
     if (!env || env[0] == '\0') {
-      return 60.0;
+      return queryMainDisplayRefreshHz();
     }
     char* end = nullptr;
     const double parsed = std::strtod(env, &end);
-    return end != env && parsed > 0.0 ? parsed : 60.0;
+    return end != env && parsed > 0.0 ? parsed : queryMainDisplayRefreshHz();
   }();
   return value;
 }
@@ -921,6 +932,9 @@ Presenter::EncodeResult Presenter::encodeCommands(WMT::CommandBuffer& commandBuf
   } // @autoreleasepool
 
   result.encoded = true;
+  if (!output_ && policy_ == AcquirePolicy::PreAcquire) {
+    preAcquireNextDrawable(params.seqId + 1u);
+  }
   presentimpl::traceEvent("scheduled", params.seqId, hwnd_);
   return result;
 }
@@ -1085,8 +1099,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
           [sourceMtlTex pixelFormat] == [drawableMtlTex pixelFormat]) {
         if (id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder]) {
           if (!barrierConsumed) {
-            [comp barrierAfterQueueStages:MTLStageAll
-                             beforeStages:MTLStageAll
+            [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
+                             beforeStages:MTLStageBlit
                         visibilityOptions:MTL4VisibilityOptionDevice];
             barrierConsumed = true;
           }
@@ -1128,8 +1142,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
           return result;
         }
         if (!barrierConsumed) {
-          [enc barrierAfterQueueStages:MTLStageAll
-                          beforeStages:MTLStageAll
+          [enc barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
+                          beforeStages:MTLStageFragment
                      visibilityOptions:MTL4VisibilityOptionDevice];
           barrierConsumed = true;
         }
@@ -1216,6 +1230,9 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
     }
 
     result.encoded = true;
+    if (!output_ && policy_ == AcquirePolicy::PreAcquire) {
+      preAcquireNextDrawable(params.seqId + 1u);
+    }
     presentimpl::traceEvent("scheduled", params.seqId, hwnd_);
     return result;
   }

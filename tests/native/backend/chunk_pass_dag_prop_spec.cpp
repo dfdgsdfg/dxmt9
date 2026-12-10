@@ -443,8 +443,19 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
     require(sutMem[3] == refMem[3], where);
   }
 
-  bool emitSurfaceOp(std::uint32_t, std::span<const std::byte>,
-                     std::span<const DirectWireHandleRef>) override {
+  bool emitSurfaceOp(std::uint32_t type, std::span<const std::byte> payload,
+                     std::span<const DirectWireHandleRef> handles) override {
+    if (type == D9C_COMMAND_RECORD_COLOR_FILL &&
+        payload.size() >= sizeof(D9CCommandChunkWireColorFill)) {
+      D9CCommandChunkWireColorFill w{};
+      std::memcpy(&w, payload.data(), sizeof(w));
+      if (w.surfaceHandleIndex < handles.size()) {
+        const auto h = handles[w.surfaceHandleIndex].handle.value;
+        if (h == 100u) require(sutMem[0] == refMem[0], "ColorFill(RT0) observed garbage");
+        else if (h == 200u) require(sutMem[1] == refMem[1], "ColorFill(RT1) observed garbage");
+        return true;
+      }
+    }
     verifyAllSurfacesMatchReference("SurfaceOp observed garbage");
     return true;
   }
@@ -613,7 +624,8 @@ void testSafetyGuards() {
             "partial clear must block store elision");
   }
 
-  // 2) SurfaceOp barrier blocks cross-barrier store elision
+  // 2) Targeted SurfaceOp blocks store elision on the touched surface (RT0)
+  //    while allowing unrelated surfaces (DS0) to discard before Clear(7).
   {
     DirectMetalEncoder enc;
     enc.state().bindToCurrentThread();
@@ -627,8 +639,8 @@ void testSafetyGuards() {
     b.seal();
     const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
     require(r.succeeded && ops.openedHints[0].colorDiscardMask == 0u &&
-                ops.openedHints[0].dsDiscardMask == 0u,
-            "SurfaceOp barrier must block prior store elision");
+                ops.openedHints[0].dsDiscardMask == 6u,
+            "Targeted SurfaceOp(RT0) must protect RT0 while permitting unrelated DS0 discard");
   }
 
   // 3) PerNRecords split suppresses eager store elision

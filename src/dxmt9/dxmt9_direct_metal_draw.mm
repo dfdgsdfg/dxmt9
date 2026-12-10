@@ -2952,6 +2952,20 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           if (texGpuId == 0u && texture.handle) {
             texGpuId = metal_direct::textureGpuResourceId(texture);
           }
+          const bool isVertStage = i >= kMaxFragmentSamplers;
+          const std::uint64_t texOwningId = s.textures[i].value;
+          const auto texHazardPlan =
+              cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
+          if (texHazardPlan.waitNeeded) {
+            if (activeMetal4RenderEncoder_) {
+              waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_, texHazardPlan);
+            } else if (activeRenderEncoder_) {
+              waitIntraCbFenceRenderPlan(
+                  (__bridge void*)metal_direct::mtlRenderEncoder(activeRenderEncoder_),
+                  texHazardPlan);
+            }
+          }
+          cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage);
         }
         if (i < kMaxFragmentSamplers) {
           if (i < shaders::kArgbufResourceArrayStageCount) {

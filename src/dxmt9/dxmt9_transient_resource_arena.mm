@@ -74,13 +74,20 @@ void ResourceArena::purgeAll() noexcept {
         residencySet_->removeAllocation(rb.buffer.handle);
       }
     }
+    for (const auto& fs : freeSlabs_) {
+      if (fs.buffer) {
+        residencySet_->removeAllocation(fs.buffer.handle);
+      }
+    }
   }
   slabAllocations_.clear();
   slab_ = nullptr;
   slabContents_ = nullptr;
   slabCapacity_ = 0;
   slabCursor_ = 0;
+  highWaterSlabCapacity_ = 0;
   retainedBuffers_.clear();
+  freeSlabs_.clear();
   retainedSamplers_.clear();
 }
 
@@ -93,12 +100,21 @@ void ResourceArena::reclaimUnlocked(std::uint64_t completedSeqId) {
     slabCursor_ = 0;
   }
 
+  constexpr std::size_t kMaxPooledSlabs = 2u;
   while (!retainedBuffers_.empty() &&
          retainedBuffers_.front().seqId <= completedSeqId) {
-    if (residencySet_ && retainedBuffers_.front().buffer) {
-      residencySet_->removeAllocation(retainedBuffers_.front().buffer.handle);
-    }
+    auto rb = std::move(retainedBuffers_.front());
     retainedBuffers_.pop_front();
+    if (rb.reusableSlab && rb.buffer && rb.contents &&
+        rb.capacity >= kInitialSlabCapacity && freeSlabs_.size() < kMaxPooledSlabs) {
+      freeSlabs_.push_back(PooledSlab{
+          .buffer = std::move(rb.buffer),
+          .contents = rb.contents,
+          .capacity = rb.capacity,
+      });
+    } else if (residencySet_ && rb.buffer) {
+      residencySet_->removeAllocation(rb.buffer.handle);
+    }
   }
 
   while (!retainedSamplers_.empty() &&
@@ -112,13 +128,48 @@ void ResourceArena::reclaim(std::uint64_t completedSeqId) {
   reclaimUnlocked(completedSeqId);
 }
 
+bool ResourceArena::canPlaceO1Unlocked(
+    std::size_t offset, std::size_t alignedSize) const noexcept {
+  if (alignedSize > slabCapacity_ || offset > slabCapacity_ - alignedSize) {
+    return false;
+  }
+  if (slabAllocations_.empty()) {
+    return true;
+  }
+  const std::size_t head = slabAllocations_.front().offset;
+  const std::size_t backOffset = slabAllocations_.back().offset;
+  const std::size_t tailEnd = backOffset + slabAllocations_.back().size;
+  if (head <= backOffset) {
+    // Non-wrapped live interval [head, tailEnd).
+    return offset >= tailEnd || (offset + alignedSize) <= head;
+  }
+  // Wrapped live intervals [head, slabCapacity_) U [0, tailEnd).
+  return offset >= tailEnd && (offset + alignedSize) <= head;
+}
+
 bool ResourceArena::ensureSlabUnlocked(std::size_t minimumCapacity) {
   if (slab_) {
     return slabCapacity_ >= minimumCapacity && slabContents_ != nullptr;
   }
 
-  const std::size_t capacity =
-      nextPowerOfTwo(std::max(kInitialSlabCapacity, minimumCapacity));
+  constexpr std::size_t kMaxGeometricSlab = 64u * 1024u * 1024u;
+  const std::size_t targetFloor =
+      std::max(kInitialSlabCapacity, std::min(kMaxGeometricSlab, highWaterSlabCapacity_));
+  const std::size_t desiredCapacity =
+      nextPowerOfTwo(std::max(targetFloor, minimumCapacity));
+
+  for (auto it = freeSlabs_.begin(); it != freeSlabs_.end(); ++it) {
+    if (it->capacity >= minimumCapacity && it->buffer && it->contents) {
+      slab_ = std::move(it->buffer);
+      slabContents_ = it->contents;
+      slabCapacity_ = it->capacity;
+      slabCursor_ = 0;
+      freeSlabs_.erase(it);
+      return true;
+    }
+  }
+
+  const std::size_t capacity = desiredCapacity;
   void* contents = nullptr;
   auto buffer = metal_direct::newBufferDirect(
       device_, capacity,
@@ -142,16 +193,28 @@ bool ResourceArena::ensureSlabUnlocked(std::size_t minimumCapacity) {
   }
   slabContents_ = static_cast<std::byte*>(contents);
   slabCapacity_ = capacity;
+  highWaterSlabCapacity_ = std::max(highWaterSlabCapacity_, capacity);
   slabCursor_ = 0;
   return true;
 }
 
 bool ResourceArena::rotateSlabUnlocked(std::size_t minimumCapacity, std::uint64_t seqId) {
+  constexpr std::size_t kMaxGeometricSlab = 64u * 1024u * 1024u;
+  const std::size_t prevCap = slabCapacity_;
   if (slab_) {
     if (!slabAllocations_.empty()) {
       retainedBuffers_.push_back(RetainedBuffer{
           .buffer = std::move(slab_),
+          .contents = slabContents_,
+          .capacity = slabCapacity_,
           .seqId = seqId,
+          .reusableSlab = true,
+      });
+    } else if (slabCapacity_ >= kInitialSlabCapacity && freeSlabs_.size() < 2u) {
+      freeSlabs_.push_back(PooledSlab{
+          .buffer = std::move(slab_),
+          .contents = slabContents_,
+          .capacity = slabCapacity_,
       });
     } else {
       if (residencySet_) {
@@ -164,6 +227,10 @@ bool ResourceArena::rotateSlabUnlocked(std::size_t minimumCapacity, std::uint64_
   slabCapacity_ = 0;
   slabCursor_ = 0;
   slabAllocations_.clear();
+  if (prevCap > 0u && prevCap < kMaxGeometricSlab) {
+    highWaterSlabCapacity_ = std::max(
+        highWaterSlabCapacity_, std::min(kMaxGeometricSlab, prevCap * 2u));
+  }
   return ensureSlabUnlocked(minimumCapacity);
 }
 
@@ -174,8 +241,11 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
   if (!device_ || bytes.empty()) {
     return {};
   }
-  const auto uploadStarted = std::chrono::steady_clock::now();
+  const bool measure = perf::enabled();
+  const auto uploadStarted = measure ? std::chrono::steady_clock::now()
+                                     : std::chrono::steady_clock::time_point{};
   const auto recordUploadTime = [&] {
+    if (!measure) return;
     const auto elapsed = std::chrono::steady_clock::now() - uploadStarted;
     perf::countTransientUploadCpuTime(
         static_cast<std::uint64_t>(
@@ -234,42 +304,15 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes,
     return uploadDedicated();
   }
 
-  auto canPlace = [&](std::size_t offset) {
-    if (offset + alignedSize > slabCapacity_) {
-      return false;
-    }
-    for (const auto& allocation : slabAllocations_) {
-      const std::size_t begin = allocation.offset;
-      const std::size_t end = allocation.offset + allocation.size;
-      const std::size_t newBegin = offset;
-      const std::size_t newEnd = offset + alignedSize;
-      if (!(newEnd <= begin || newBegin >= end)) {
-        return false;
-      }
-    }
-    return true;
-  };
-  auto canAppendWithoutScan = [&](std::size_t offset) {
-    if (offset + alignedSize > slabCapacity_) {
-      return false;
-    }
-    // In the common non-wrapped state, slabCursor_ is past every live
-    // allocation, so appending cannot overlap. Only fall back to the O(n)
-    // overlap scan after the ring has wrapped and live high-offset
-    // allocations may still exist.
-    return slabAllocations_.empty() ||
-           slabAllocations_.front().offset <= slabAllocations_.back().offset;
-  };
-
   std::size_t offset = alignUp(slabCursor_, alignment);
-  if (!canAppendWithoutScan(offset) && !canPlace(offset)) {
+  if (!canPlaceO1Unlocked(offset, alignedSize)) {
     offset = 0;
-    if (!canPlace(offset)) {
+    if (!canPlaceO1Unlocked(offset, alignedSize)) {
       if (!rotateSlabUnlocked(alignedSize, seqId)) {
         return uploadDedicated();
       }
       offset = alignUp(slabCursor_, alignment);
-      if (!canPlace(offset)) {
+      if (!canPlaceO1Unlocked(offset, alignedSize)) {
         return uploadDedicated();
       }
     }
@@ -311,9 +354,13 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
   }
   result.reserve(payloads.size());
 
-  const auto uploadStarted = std::chrono::steady_clock::now();
+  const bool measure = perf::enabled();
+  const auto uploadStarted = measure ? std::chrono::steady_clock::now()
+                                     : std::chrono::steady_clock::time_point{};
   std::size_t totalBytes = 0;
-  for (const auto& p : payloads) totalBytes += p.size();
+  if (measure) {
+    for (const auto& p : payloads) totalBytes += p.size();
+  }
 
   std::lock_guard lock(mutex_);
   reclaimUnlocked(completedSeqId);
@@ -327,30 +374,11 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
     }
     const std::size_t alignedSize = alignUp(bytes.size(), alignment);
 
-    auto canPlace = [&](std::size_t offset) {
-      if (offset + alignedSize > slabCapacity_) return false;
-      for (const auto& a : slabAllocations_) {
-        const std::size_t begin = a.offset;
-        const std::size_t end = a.offset + a.size;
-        const std::size_t newBegin = offset;
-        const std::size_t newEnd = offset + alignedSize;
-        if (!(newEnd <= begin || newBegin >= end)) return false;
-      }
-      return true;
-    };
-    auto canAppendWithoutScan = [&](std::size_t offset) {
-      if (offset + alignedSize > slabCapacity_) return false;
-      return slabAllocations_.empty() ||
-             slabAllocations_.front().offset <= slabAllocations_.back().offset;
-    };
-
     auto uploadDedicated = [&]() -> BufferSlice {
       auto buffer = metal_direct::newBufferWithBytesDirect(
           device_, bytes.data(), bytes.size(),
           MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
       if (!buffer) return {};
-      // See the single-upload path: the implicit Metal transfer is counted,
-      // but allocation/driver latency is deliberately excluded from copy_ns.
       if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
               dxmt9::core::CopyMaterializationOwner::Unix)) {
         ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
@@ -385,15 +413,15 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
       continue;
     }
     std::size_t offset = alignUp(slabCursor_, alignment);
-    if (!canAppendWithoutScan(offset) && !canPlace(offset)) {
+    if (!canPlaceO1Unlocked(offset, alignedSize)) {
       offset = 0;
-      if (!canPlace(offset)) {
+      if (!canPlaceO1Unlocked(offset, alignedSize)) {
         if (!rotateSlabUnlocked(alignedSize, seqId)) {
           result.push_back(uploadDedicated());
           continue;
         }
         offset = alignUp(slabCursor_, alignment);
-        if (!canPlace(offset)) {
+        if (!canPlaceO1Unlocked(offset, alignedSize)) {
           result.push_back(uploadDedicated());
           continue;
         }
@@ -418,11 +446,13 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
     });
   }
 
-  const auto elapsed = std::chrono::steady_clock::now() - uploadStarted;
-  perf::countTransientUploadCpuTime(
-      static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()),
-      totalBytes);
+  if (measure) {
+    const auto elapsed = std::chrono::steady_clock::now() - uploadStarted;
+    perf::countTransientUploadCpuTime(
+        static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()),
+        totalBytes);
+  }
   return result;
 }
 
@@ -492,38 +522,15 @@ BufferReservation ResourceArena::reserveBuffer(std::size_t size,
     return reserveDedicated();
   }
 
-  auto canPlace = [&](std::size_t offset) {
-    if (offset + alignedSize > slabCapacity_) {
-      return false;
-    }
-    for (const auto& a : slabAllocations_) {
-      const std::size_t begin = a.offset;
-      const std::size_t end = a.offset + a.size;
-      const std::size_t newBegin = offset;
-      const std::size_t newEnd = offset + alignedSize;
-      if (!(newEnd <= begin || newBegin >= end)) {
-        return false;
-      }
-    }
-    return true;
-  };
-  auto canAppendWithoutScan = [&](std::size_t offset) {
-    if (offset + alignedSize > slabCapacity_) {
-      return false;
-    }
-    return slabAllocations_.empty() ||
-           slabAllocations_.front().offset <= slabAllocations_.back().offset;
-  };
-
   std::size_t offset = alignUp(slabCursor_, alignment);
-  if (!canAppendWithoutScan(offset) && !canPlace(offset)) {
+  if (!canPlaceO1Unlocked(offset, alignedSize)) {
     offset = 0;
-    if (!canPlace(offset)) {
+    if (!canPlaceO1Unlocked(offset, alignedSize)) {
       if (!rotateSlabUnlocked(alignedSize, seqId)) {
         return reserveDedicated();
       }
       offset = alignUp(slabCursor_, alignment);
-      if (!canPlace(offset)) {
+      if (!canPlaceO1Unlocked(offset, alignedSize)) {
         return reserveDedicated();
       }
     }

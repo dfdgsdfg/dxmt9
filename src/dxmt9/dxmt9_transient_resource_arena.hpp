@@ -74,7 +74,16 @@ class ResourceArena {
 
   struct RetainedBuffer {
     WMT::Reference<WMT::Buffer> buffer{};
+    std::byte* contents = nullptr;
+    std::size_t capacity = 0;
     std::uint64_t seqId = 0;
+    bool reusableSlab = false;
+  };
+
+  struct PooledSlab {
+    WMT::Reference<WMT::Buffer> buffer{};
+    std::byte* contents = nullptr;
+    std::size_t capacity = 0;
   };
 
   struct RetainedSampler {
@@ -82,6 +91,7 @@ class ResourceArena {
     std::uint64_t seqId = 0;
   };
 
+  bool canPlaceO1Unlocked(std::size_t offset, std::size_t alignedSize) const noexcept;
   bool ensureSlabUnlocked(std::size_t minimumCapacity);
   bool rotateSlabUnlocked(std::size_t minimumCapacity, std::uint64_t seqId);
   void reclaimUnlocked(std::uint64_t completedSeqId);
@@ -93,8 +103,10 @@ class ResourceArena {
   std::byte* slabContents_ = nullptr;
   std::size_t slabCapacity_ = 0;
   std::size_t slabCursor_ = 0;
+  std::size_t highWaterSlabCapacity_ = 0;
   std::deque<BufferAllocation> slabAllocations_{};
   std::deque<RetainedBuffer> retainedBuffers_{};
+  std::vector<PooledSlab> freeSlabs_{};
   std::deque<RetainedSampler> retainedSamplers_{};
 };
 

@@ -65,6 +65,11 @@ bool MetalDirectBackendOps::copySurfaceWithFence(WMT::CommandBuffer cb,
   id<MTLTexture> srcTex = metal_direct::mtlTexture(
       WMT::Texture{resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle});
   id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst.texture.handle});
+  const std::uint64_t srcOwnerId =
+      src.aliasTexture ? src.aliasTexture.value : static_cast<std::uint64_t>(src.texture.handle);
+  const std::uint64_t dstOwnerId =
+      dst.aliasTexture ? dst.aliasTexture.value : static_cast<std::uint64_t>(dst.texture.handle);
+  const auto blitPlan = cbHazardTracker_.planBlit(srcOwnerId, dstOwnerId);
   if (queue_.usesMetal4()) {
     if (@available(macOS 26.0, *)) {
       @autoreleasepool {
@@ -72,11 +77,7 @@ bool MetalDirectBackendOps::copySurfaceWithFence(WMT::CommandBuffer cb,
             (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
         id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
         if (comp) {
-          if (activeCbNeedsIntraFenceWait_) {
-            [comp barrierAfterQueueStages:MTLStageAll
-                             beforeStages:MTLStageAll
-                        visibilityOptions:MTL4VisibilityOptionDevice];
-          }
+          waitMetal4ComputeBarrierPlan((__bridge void*)comp, blitPlan);
           [comp copyFromTexture:srcTex
                     sourceSlice:src.slice
                     sourceLevel:src.level
@@ -89,6 +90,7 @@ bool MetalDirectBackendOps::copySurfaceWithFence(WMT::CommandBuffer cb,
               destinationOrigin:MTLOriginMake(std::uint64_t(to.left), std::uint64_t(to.top), 0)];
           activeCbNeedsIntraFenceWait_ = true;
           [comp endEncoding];
+          cbHazardTracker_.recordBlit(srcOwnerId, dstOwnerId);
           ok = true;
         }
       }
@@ -98,7 +100,7 @@ bool MetalDirectBackendOps::copySurfaceWithFence(WMT::CommandBuffer cb,
   @autoreleasepool {
     id<MTLBlitCommandEncoder> blit = [metal_direct::mtlCommandBuffer(cb) blitCommandEncoder];
     if (blit) {
-      waitIntraCbFenceBlit((__bridge void*)blit);
+      waitIntraCbFenceBlitPlan((__bridge void*)blit, blitPlan);
       useSurfaceHeap(blit, pool, texHandleCache_, src);
       useSurfaceHeap(blit, pool, texHandleCache_, dst);
       [blit copyFromTexture:srcTex
@@ -113,6 +115,7 @@ bool MetalDirectBackendOps::copySurfaceWithFence(WMT::CommandBuffer cb,
           destinationOrigin:MTLOriginMake(std::uint64_t(to.left), std::uint64_t(to.top), 0)];
       updateIntraCbFenceBlit((__bridge void*)blit);
       [blit endEncoding];
+      cbHazardTracker_.recordBlit(srcOwnerId, dstOwnerId);
       ok = true;
     }
   }
@@ -364,15 +367,13 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
                 (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
             id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
             if (comp) {
-              if (activeCbNeedsIntraFenceWait_) {
-                [comp barrierAfterQueueStages:MTLStageAll
-                                 beforeStages:MTLStageAll
-                            visibilityOptions:MTL4VisibilityOptionDevice];
-              }
+              const auto mipPlan = cbHazardTracker_.planBlit(h.value, h.value);
+              waitMetal4ComputeBarrierPlan((__bridge void*)comp, mipPlan);
               [comp generateMipmapsForTexture:
                   metal_direct::mtlTexture(WMT::Texture{record->texture.handle})];
               activeCbNeedsIntraFenceWait_ = true;
               [comp endEncoding];
+              cbHazardTracker_.recordBlit(h.value, h.value);
               ok = true;
             }
           }
@@ -382,12 +383,16 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
       activeCbHasEncodedWork_ = true;
       return true;
     }
+    const auto mipPlan = cbHazardTracker_.planBlit(h.value, h.value);
     bool updatedFence = false;
     if (!encoders::encodeGenerateMipmaps(
             activeCommandBuffer_, pool, {h}, ensureIntraCbFenceRaw(),
-            activeCbNeedsIntraFenceWait_, &updatedFence))
+            mipPlan.waitNeeded, &updatedFence))
       return false;
-    if (updatedFence) activeCbNeedsIntraFenceWait_ = true;
+    if (updatedFence) {
+      activeCbNeedsIntraFenceWait_ = true;
+      cbHazardTracker_.recordBlit(h.value, h.value);
+    }
     activeCbHasEncodedWork_ = true;
     return true;
   }
@@ -407,6 +412,12 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     const auto levels = std::min({src->desc.levels, dst->desc.levels,
         src->physicalMipLevels, dst->physicalMipLevels});
     const auto slices = src->desc.type == core::TextureType::Cube ? 6u : 1u;
+    const auto srcTexH = handleAt(handles, w.srcHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    const auto dstTexH = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    const auto updPlan = cbHazardTracker_.planBlit(srcTexH.value, dstTexH.value);
+    const bool needAutoGenMip =
+        (dst->desc.usage & core::UsageAutoGenMipmap) != 0u && dst->physicalMipLevels > 1u;
+    bool metal4GeneratedMips = false;
     if (useMetal4) {
       if (@available(macOS 26.0, *)) {
         @autoreleasepool {
@@ -414,11 +425,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
               (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
           id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
           if (comp) {
-            if (activeCbNeedsIntraFenceWait_) {
-              [comp barrierAfterQueueStages:MTLStageAll
-                               beforeStages:MTLStageAll
-                          visibilityOptions:MTL4VisibilityOptionDevice];
-            }
+            waitMetal4ComputeBarrierPlan((__bridge void*)comp, updPlan);
             for (std::uint32_t s = 0; s < slices; ++s)
               for (std::uint32_t l = 0; l < levels; ++l)
                 [comp copyFromTexture:from
@@ -432,8 +439,18 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
                      destinationSlice:s
                      destinationLevel:l
                     destinationOrigin:MTLOriginMake(0, 0, 0)];
+            if (needAutoGenMip) {
+              // Reuse the same MTL4ComputeCommandEncoder with an intra-encoder
+              // blit->blit barrier instead of closing and opening a second encoder.
+              [comp barrierAfterEncoderStages:MTLStageBlit
+                           beforeEncoderStages:MTLStageBlit
+                             visibilityOptions:MTL4VisibilityOptionDevice];
+              [comp generateMipmapsForTexture:to];
+              metal4GeneratedMips = true;
+            }
             activeCbNeedsIntraFenceWait_ = true;
             [comp endEncoding];
+            cbHazardTracker_.recordBlit(srcTexH.value, dstTexH.value);
             blitOk = true;
           }
         }
@@ -443,7 +460,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
         id<MTLBlitCommandEncoder> blit =
             [metal_direct::mtlCommandBuffer(activeCommandBuffer_) blitCommandEncoder];
         if (blit) {
-          waitIntraCbFenceBlit((__bridge void*)blit);
+          waitIntraCbFenceBlitPlan((__bridge void*)blit, updPlan);
           if (!pool.heapManager().usesResidencySet()) {
             if (src->isHeapBacked && src->heap.handle)
               metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(src->heap));
@@ -465,49 +482,26 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
                   destinationOrigin:MTLOriginMake(0, 0, 0)];
           updateIntraCbFenceBlit((__bridge void*)blit);
           [blit endEncoding];
+          cbHazardTracker_.recordBlit(srcTexH.value, dstTexH.value);
           blitOk = true;
         }
       }
     }
     if (!blitOk) return logDirectWireFailure(activeSeqId_);
     activeCbHasEncodedWork_ = true;
-    if (dst->desc.usage & core::UsageAutoGenMipmap) {
-      if (useMetal4) {
-        auto dstTexH = handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
-        auto* record = pool.findTexture(dstTexH.value);
-        if (!record || !record->texture) return logDirectWireFailure(activeSeqId_);
-        if (record->physicalMipLevels > 1u) {
-          bool mipOk = false;
-          if (@available(macOS 26.0, *)) {
-            @autoreleasepool {
-              id<MTL4CommandBuffer> cb4 =
-                  (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
-              id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
-              if (comp) {
-                if (activeCbNeedsIntraFenceWait_) {
-                  [comp barrierAfterQueueStages:MTLStageAll
-                                   beforeStages:MTLStageAll
-                              visibilityOptions:MTL4VisibilityOptionDevice];
-                }
-                [comp generateMipmapsForTexture:
-                    metal_direct::mtlTexture(WMT::Texture{record->texture.handle})];
-                activeCbNeedsIntraFenceWait_ = true;
-                [comp endEncoding];
-                mipOk = true;
-              }
-            }
-          }
-          if (!mipOk) return logDirectWireFailure(activeSeqId_);
-        }
-      } else {
+    if ((dst->desc.usage & core::UsageAutoGenMipmap) && !metal4GeneratedMips) {
+      if (!useMetal4) {
+        const auto mipPlan = cbHazardTracker_.planBlit(dstTexH.value, dstTexH.value);
         bool updatedFence = false;
         if (!encoders::encodeGenerateMipmaps(
-                activeCommandBuffer_, pool,
-                {handleAt(handles, w.dstHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE)},
-                ensureIntraCbFenceRaw(), activeCbNeedsIntraFenceWait_, &updatedFence)) {
+                activeCommandBuffer_, pool, {dstTexH},
+                ensureIntraCbFenceRaw(), mipPlan.waitNeeded, &updatedFence)) {
           return false;
         }
-        if (updatedFence) activeCbNeedsIntraFenceWait_ = true;
+        if (updatedFence) {
+          activeCbNeedsIntraFenceWait_ = true;
+          cbHazardTracker_.recordBlit(dstTexH.value, dstTexH.value);
+        }
       }
     }
     return true;
@@ -548,6 +542,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
     D9CCommandChunkWireReszDepthResolve w{};
     if (!decode(payload, w)) return logDirectWireFailure(activeSeqId_);
     const auto srcH = handleAt(handles, w.msaaDepthHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
+    const auto dstH = handleAt(handles, w.intzDestHandleIndex, D9C_CHUNK_HANDLE_KIND_TEXTURE);
     auto* src = surface(w.msaaDepthHandleIndex);
     auto* dst = texture(w.intzDestHandleIndex);
     if (!validSurface(src) || !dst || !dst->texture || !src->desc.depthStencil ||
@@ -578,13 +573,14 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
                 [cb4 renderCommandEncoderWithDescriptor:desc4];
             [desc4 release];
             if (encoder) {
-              if (activeCbNeedsIntraFenceWait_) {
-                [encoder barrierAfterQueueStages:MTLStageAll
-                                    beforeStages:MTLStageAll
-                               visibilityOptions:MTL4VisibilityOptionDevice];
-              }
+              const std::array<std::uint64_t, 2> reszWrites{
+                  resolveOwningTextureId(srcH), dstH.value};
+              const auto reszPlan = cbHazardTracker_.planRenderPass(
+                  reszWrites, {}, false, false);
+              waitMetal4RenderBarrierPlan((__bridge void*)encoder, reszPlan);
               activeCbNeedsIntraFenceWait_ = true;
               [encoder endEncoding];
+              cbHazardTracker_.recordRenderPass(reszWrites, {}, false, false);
               pool.updateSurfaceUndefinedAspectMask(srcH, 2u, 0u);
               activeCbHasEncodedWork_ = true;
               ok = true;
@@ -605,9 +601,14 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
               [metal_direct::mtlCommandBuffer(activeCommandBuffer_) renderCommandEncoderWithDescriptor:desc];
           [desc release];
           if (encoder) {
-            waitIntraCbFenceRender((__bridge void*)encoder);
+            const std::array<std::uint64_t, 2> reszWrites{
+                resolveOwningTextureId(srcH), dstH.value};
+            const auto reszPlan = cbHazardTracker_.planRenderPass(
+                reszWrites, {}, false, false);
+            waitIntraCbFenceRenderPlan((__bridge void*)encoder, reszPlan);
             updateIntraCbFenceRender((__bridge void*)encoder);
             [encoder endEncoding];
+            cbHazardTracker_.recordRenderPass(reszWrites, {}, false, false);
             pool.updateSurfaceUndefinedAspectMask(srcH, 2u, 0u);
             activeCbHasEncodedWork_ = true;
             ok = true;
@@ -680,11 +681,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
                 [cb4 renderCommandEncoderWithDescriptor:desc4];
             [desc4 release];
             if (encoder) {
-              if (activeCbNeedsIntraFenceWait_) {
-                [encoder barrierAfterQueueStages:MTLStageAll
-                                    beforeStages:MTLStageAll
-                               visibilityOptions:MTL4VisibilityOptionDevice];
-              }
+              const std::uint64_t fillWriteId = resolveOwningTextureId(dstH);
+              const auto fillPlan = cbHazardTracker_.planRenderPass(
+                  std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false);
+              waitMetal4RenderBarrierPlan((__bridge void*)encoder, fillPlan);
               if (!fullRectFill) {
                 id<MTL4ArgumentTable> fsTable =
                     (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
@@ -698,6 +698,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
               }
               activeCbNeedsIntraFenceWait_ = true;
               [encoder endEncoding];
+              cbHazardTracker_.recordRenderPass(
+                  std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false);
               pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
               activeCbHasEncodedWork_ = true;
               ok = true;
@@ -722,7 +724,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
               [metal_direct::mtlCommandBuffer(activeCommandBuffer_) renderCommandEncoderWithDescriptor:desc];
           [desc release];
           if (encoder) {
-            waitIntraCbFenceRender((__bridge void*)encoder);
+            const std::uint64_t fillWriteId = resolveOwningTextureId(dstH);
+            const auto fillPlan = cbHazardTracker_.planRenderPass(
+                std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false);
+            waitIntraCbFenceRenderPlan((__bridge void*)encoder, fillPlan);
             if (!fullRectFill) {
               const float rgba[4] = {color.r, color.g, color.b, color.a};
               [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
@@ -734,6 +739,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
             }
             updateIntraCbFenceRender((__bridge void*)encoder);
             [encoder endEncoding];
+            cbHazardTracker_.recordRenderPass(
+                std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false);
             pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
             activeCbHasEncodedWork_ = true;
             ok = true;
@@ -850,11 +857,12 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
                 [cb4 renderCommandEncoderWithDescriptor:desc4];
             [desc4 release];
             if (encoder) {
-              if (activeCbNeedsIntraFenceWait_) {
-                [encoder barrierAfterQueueStages:MTLStageAll
-                                    beforeStages:MTLStageAll
-                               visibilityOptions:MTL4VisibilityOptionDevice];
-              }
+              const std::uint64_t stretchWriteId = resolveOwningTextureId(dstH);
+              const std::uint64_t stretchReadId = resolveOwningTextureId(srcH);
+              const auto stretchPlan = cbHazardTracker_.planRenderPass(
+                  std::span<const std::uint64_t>(&stretchWriteId, 1u),
+                  std::span<const std::uint64_t>(&stretchReadId, 1u), false, false);
+              waitMetal4RenderBarrierPlan((__bridge void*)encoder, stretchPlan);
               id<MTL4ArgumentTable> fsTable =
                   (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
               [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
@@ -868,6 +876,9 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
               [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
               activeCbNeedsIntraFenceWait_ = true;
               [encoder endEncoding];
+              cbHazardTracker_.recordRenderPass(
+                  std::span<const std::uint64_t>(&stretchWriteId, 1u),
+                  std::span<const std::uint64_t>(&stretchReadId, 1u), false, false);
               pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
               activeCbHasEncodedWork_ = true;
               ok = true;
@@ -891,7 +902,12 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
               [metal_direct::mtlCommandBuffer(activeCommandBuffer_) renderCommandEncoderWithDescriptor:desc];
           [desc release];
           if (encoder) {
-            waitIntraCbFenceRender((__bridge void*)encoder);
+            const std::uint64_t stretchWriteId = resolveOwningTextureId(dstH);
+            const std::uint64_t stretchReadId = resolveOwningTextureId(srcH);
+            const auto stretchPlan = cbHazardTracker_.planRenderPass(
+                std::span<const std::uint64_t>(&stretchWriteId, 1u),
+                std::span<const std::uint64_t>(&stretchReadId, 1u), false, false);
+            waitIntraCbFenceRenderPlan((__bridge void*)encoder, stretchPlan);
             [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
             [encoder setFragmentTexture:srcTex atIndex:0];
             [encoder setFragmentSamplerState:sampObj atIndex:0];
@@ -905,6 +921,9 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type,
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             updateIntraCbFenceRender((__bridge void*)encoder);
             [encoder endEncoding];
+            cbHazardTracker_.recordRenderPass(
+                std::span<const std::uint64_t>(&stretchWriteId, 1u),
+                std::span<const std::uint64_t>(&stretchReadId, 1u), false, false);
             pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
             activeCbHasEncodedWork_ = true;
             ok = true;
@@ -1046,6 +1065,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
           copyPayload();
         }
 
+        const auto inlinePlan = cbHazardTracker_.planBlit(0u, handle.value);
         bool blitOk = false;
         id<MTLTexture> destMtl =
             metal_direct::mtlTexture(WMT::Texture{target.texture.handle});
@@ -1056,11 +1076,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
                   (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
               id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
               if (comp) {
-                if (activeCbNeedsIntraFenceWait_) {
-                  [comp barrierAfterQueueStages:MTLStageAll
-                                   beforeStages:MTLStageAll
-                              visibilityOptions:MTL4VisibilityOptionDevice];
-                }
+                waitMetal4ComputeBarrierPlan((__bridge void*)comp, inlinePlan);
                 [comp copyFromBuffer:metal_direct::mtlBuffer(ringBuf)
                         sourceOffset:static_cast<NSUInteger>(ringOffset)
                    sourceBytesPerRow:static_cast<NSUInteger>(alignedRowBytes)
@@ -1072,6 +1088,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
                    destinationOrigin:MTLOriginMake(0, 0, 0)];
                 activeCbNeedsIntraFenceWait_ = true;
                 [comp endEncoding];
+                cbHazardTracker_.recordBlit(0u, handle.value);
                 blitOk = true;
               }
             }
@@ -1081,7 +1098,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
             id<MTLBlitCommandEncoder> blit =
                 [metal_direct::mtlCommandBuffer(activeCommandBuffer_) blitCommandEncoder];
             if (blit) {
-              waitIntraCbFenceBlit((__bridge void*)blit);
+              waitIntraCbFenceBlitPlan((__bridge void*)blit, inlinePlan);
               if (!pool.heapManager().usesResidencySet() &&
                   target.isHeapBacked && target.heap.handle) {
                 metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(target.heap));
@@ -1097,6 +1114,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
                  destinationOrigin:MTLOriginMake(0, 0, 0)];
               updateIntraCbFenceBlit((__bridge void*)blit);
               [blit endEncoding];
+              cbHazardTracker_.recordBlit(0u, handle.value);
               blitOk = true;
             }
           }
@@ -1138,6 +1156,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
     return false;
   }
   auto sc = std::move(*staged.staging);
+  const auto fbPlan = cbHazardTracker_.planBlit(0u, handle.value);
   bool blitOk = false;
   id<MTLTexture> stagingMtl =
       metal_direct::mtlTexture(WMT::Texture{sc.stagingTexture.handle});
@@ -1149,11 +1168,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
             (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
         id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
         if (comp) {
-          if (activeCbNeedsIntraFenceWait_) {
-            [comp barrierAfterQueueStages:MTLStageAll
-                             beforeStages:MTLStageAll
-                        visibilityOptions:MTL4VisibilityOptionDevice];
-          }
+          waitMetal4ComputeBarrierPlan((__bridge void*)comp, fbPlan);
           [comp copyFromTexture:stagingMtl
                     sourceSlice:0
                     sourceLevel:0
@@ -1165,6 +1180,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
               destinationOrigin:MTLOriginMake(0, 0, 0)];
           activeCbNeedsIntraFenceWait_ = true;
           [comp endEncoding];
+          cbHazardTracker_.recordBlit(0u, handle.value);
           blitOk = true;
         }
       }
@@ -1174,7 +1190,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
       id<MTLBlitCommandEncoder> blit =
           [metal_direct::mtlCommandBuffer(activeCommandBuffer_) blitCommandEncoder];
       if (blit) {
-        waitIntraCbFenceBlit((__bridge void*)blit);
+        waitIntraCbFenceBlitPlan((__bridge void*)blit, fbPlan);
         if (!pool.heapManager().usesResidencySet() && sc.destIsHeapBacked && sc.destHeap.handle) {
           metal_direct::blitUseHeap(blit, metal_direct::mtlHeap(sc.destHeap));
         }
@@ -1189,6 +1205,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(
             destinationOrigin:MTLOriginMake(0, 0, 0)];
         updateIntraCbFenceBlit((__bridge void*)blit);
         [blit endEncoding];
+        cbHazardTracker_.recordBlit(0u, handle.value);
         blitOk = true;
       }
     }
