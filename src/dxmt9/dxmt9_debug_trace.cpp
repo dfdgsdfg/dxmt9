@@ -382,22 +382,6 @@ ScissorRectOverride makeScissorRectOverride(std::string_view spec) noexcept {
   };
 }
 
-CullModeOverride makeCullModeOverride(std::string_view spec) noexcept {
-  std::size_t pos = 0;
-  skipSpaces(spec, pos);
-  spec = spec.substr(pos);
-  if (spec == "none") {
-    return CullModeOverride::None;
-  }
-  if (spec == "front") {
-    return CullModeOverride::Front;
-  }
-  if (spec == "back") {
-    return CullModeOverride::Back;
-  }
-  return CullModeOverride::Disabled;
-}
-
 bool renderEncoderSelectorMatches(RenderEncoderSelector selector,
                                   u64 seqId,
                                   u64 encoderIndex) noexcept {

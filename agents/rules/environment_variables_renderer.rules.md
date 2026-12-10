@@ -1,26 +1,23 @@
 # dxmt9 Environment Variables - Renderer / DirectWireEncode
 
 Part of the [`environment_variables.rules.md`](environment_variables.rules.md)
-index. DirectWireEncode is the sole documented backend execution architecture;
-single-architecture runtime cutover is in progress. Legacy renderer mode,
-partition, identity, offload, tape and frame-graph optimizer/debug selectors
-are retired policy surfaces and must not be used to qualify the new architecture.
+index. DirectWireEncode is the sole backend execution architecture. Legacy
+renderer mode, execution-lane, partition, identity, offload, tape, and
+frame-graph optimizer/debug selectors have been removed.
 
-## Direct wire execution
+## Metal backend selection
 
-| Var | Purpose | Cutover status |
+| Var | Purpose | Default |
 |---|---|---|
-| `DXMT9_EXECUTION_LANE` | Transitional device-immutable routing request. Exact `direct-wire` requests validated V2 ingress and the bounded chunk/mutation FIFO consumed directly by Encode. The pre-cutover implementation still resolves absence or unsupported requests/conflicts to its old route; that behavior is not a supported second architecture and must disappear with runtime cutover. | Transitional selector; do not infer a default-on flip from documentation deletion. |
+| `DXMT9_METAL4` | Opt in to the native Metal 4 (`MTL4CommandQueue` / `MTL4CommandBuffer` / `MTL4CommandAllocator` / `MTL4ArgumentTable` / `MTL4RenderCommandEncoder`) execution backend on macOS 26+ Apple Silicon devices supporting `MTLGPUFamilyMetal4`. Falls back to Metal 3 when unset, `0`, or unsupported by the host OS/GPU. | `0` |
 
 See [DirectWireEncode requirements](../../specs/backend/direct-wire-encode/requirements.md)
 and [qualification gaps](../../specs/backend/direct-wire-encode/gap.md).
-T17 Wine wild correctness and T18 matched observer-off performance are next;
-selecting the direct route alone does not supply that evidence.
 
 ## General renderer controls
 
 Shader, Metal encoding, caches and debug controls remain owned by their domain
-files; removing retired execution modes must not silently change these knobs:
+files:
 
 | Domain | Active control documentation |
 |---|---|
@@ -33,5 +30,4 @@ files; removing retired execution modes must not silently change these knobs:
 
 Range-upload arena serialization, bounded captured-backing stamp batches and
 immutable preparation remain unconditional synchronization contracts. See
-[lock-scope refinement](../../specs/backend/lock-scope-refinement.md); this is
-not a renderer mode or permission to retain a retired final-slot pipeline.
+[lock-scope refinement](../../specs/backend/lock-scope-refinement.md).

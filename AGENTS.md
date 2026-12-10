@@ -104,13 +104,13 @@ meson compile -C build
 meson test -C build
 
 # Run a single test target by name:
-meson test -C build dxmt9-core-spec
+meson test -C build dxmt9-core-device-coverage-spec
 
 # Setup a fresh native build dir if missing:
 meson setup build
 ```
 
-Test target names are stable and prefixed `dxmt9-` (e.g. `dxmt9-core-spec`,
+Test target names are stable and prefixed `dxmt9-` (e.g. `dxmt9-core-device-coverage-spec`,
 `dxmt9-shader-transform-spec`, `dxmt9-verify-tla`, `dxmt9-smoke`). Pick the
 smallest relevant target for the change. For queue / resource-lifetime / present
 / encoder / query changes, run `dxmt9-verify-tla` or

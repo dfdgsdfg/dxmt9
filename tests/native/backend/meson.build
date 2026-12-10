@@ -156,14 +156,6 @@ test('dxmt9-metal-shader-compile-profile-spec', metal_shader_compile_profile_spe
   is_parallel: false,
   timeout: 30)
 
-vertex_position_probe_policy_spec = executable(
-  'dxmt9-vertex-position-probe-policy-spec',
-  'vertex_position_probe_policy_spec.cpp',
-  include_directories: [dxmt9_inc, include_directories('../../../src')],
-)
-test('dxmt9-vertex-position-probe-policy-spec', vertex_position_probe_policy_spec,
-     env: dxmt9_native_test_env)
-
 partial_clear_spec = executable(
   'dxmt9-partial-clear-spec',
   ['partial_clear_spec.cpp', 'partial_clear_metal_helper.mm'],
@@ -554,7 +546,6 @@ tracing_runtime_spec = executable(
   'dxmt9-tracing-runtime-spec', 'tracing_runtime_spec.cpp',
   '../../../src/dxmt9/dxmt9_cpu_supply_trace.cpp',
   '../../../src/dxmt9/dxmt9_wait_trace.cpp',
-  '../../../src/dxmt9/dxmt9_append_diag.cpp',
   '../../../src/dxmt9/dxmt9_perf_counters.cpp',
   '../../../src/dxmt9/dxmt9_perf_counters_report.cpp',
   '../../../src/d3d9/device_c_trace.cpp',

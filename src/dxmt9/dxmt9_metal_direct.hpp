@@ -66,11 +66,6 @@ inline id<MTLRenderCommandEncoder> mtlRenderEncoder(
   return (__bridge id<MTLRenderCommandEncoder>)(void*)enc.handle;
 }
 
-inline id<MTLBlitCommandEncoder> mtlBlitEncoder(
-    WMT::BlitCommandEncoder enc) noexcept {
-  return (__bridge id<MTLBlitCommandEncoder>)(void*)enc.handle;
-}
-
 inline id<MTLRenderPipelineState> mtlRenderPipeline(
     WMT::RenderPipelineState pso) noexcept {
   return (__bridge id<MTLRenderPipelineState>)(void*)pso.handle;

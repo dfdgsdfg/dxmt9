@@ -7,8 +7,8 @@ the index for global notes.
 
 ## Present policy
 
-Acquire policy and the non-deferred boundary alternatives are stable Presenter
-policy modes under `specs/backend/render-provider/spec.md`. The current multiple
+Acquire policy and the non-deferred boundary alternatives are Presenter
+policy modes. The current multiple
 boolean spellings are a legacy configuration surface resolved into one typed
 value. `DeferredPresentCompletion` remains an experimental candidate;
 the disabled-boundary and synchronous-flush overrides remain diagnostic rather
@@ -39,9 +39,6 @@ others are ignored. See `dxmt9::resolveAcquirePolicy` in
 | `DXMT9_LAYER_DISPLAY_SYNC` | Experimental CAMetalLayer display-sync candidate. When enabled, Presenter sets `displaySyncEnabled` from the D3D9 PresentationInterval; the stable default keeps it off and enforces per-present minimum duration through `presentDrawableAfterMinimumDuration`. | `0` |
 | `DXMT9_DISABLE_VSYNC` | Runtime "vsync off" override. When set non-zero, the presenter forces both `CAMetalLayer.displaySyncEnabled = NO` and the software `minimumPresentDuration = 0` regardless of the D3D9 PresentationInterval the app requested. Production-side counterpart to per-swapchain `D3DPRESENT_INTERVAL_IMMEDIATE`. Useful for perf triage and user-controlled "vsync off" without modifying the D3D9 app. If the app already requests Immediate, this is expected to be a no-op; verify with `present_schedule_requested_immediate`, `present_schedule_after_minimum_duration`, and `present_schedule_immediate` before claiming a perf delta. Resolver: `resolveDisableVsync()` in `dxmt9_presenter.hpp`. Tested by `dxmt9-present-disable-vsync-spec` | `0` |
 | `DXMT9_DISABLE_PRESENT_BOUNDARY` | Skip the present-boundary wait entirely (selects `BoundaryPolicy::Disabled`) | `0` |
-| `DXMT9_SPLIT_STRETCH_CHUNK` | Experimental candidate that splits StretchRect chunks; default remains the ordered unsplit path pending surface-op ordering and submission-locality evidence. | `0` |
-| `DXMT9_DRAW_CHUNK_COMMAND_LIMIT` | Max commands per chunk (numeric) | derived |
-| `DXMT9_CHUNK_DRAW_PAYLOAD_ARENA_LIMIT_BYTES` | Cap (numeric bytes) on the per-chunk draw-payload arena; `0`/unset/unparseable disables the cap | `0` |
 | `DXMT9_CAP_FRAME_LATENCY_TO_BACKBUFFERS` | Limit max frame latency to backbuffer count | `0` |
 | `DXMT9_MAX_FRAME_LATENCY` | Override max frame latency (numeric). When unset and an Immediate present carries the engine-default maximum of `4`, the scheduler applies the R-BACK-6.10 effective boundary of `1` without changing the public maximum. Explicit non-default values remain authoritative; synchronized presents retain the normal default. | unset |
 | `DXMT9_SYNC_PRESENT_FLUSH` | Flush synchronously after present for present-path triage | `0` |

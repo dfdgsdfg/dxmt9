@@ -47,35 +47,6 @@ WINEMETAL_API obj_handle_t MacdrvMetalDevice_create();
 
 WINEMETAL_API void MacdrvMetalDevice_release(obj_handle_t device);
 
-enum WMTStringEncoding : uint64_t {
-  WMTASCIIStringEncoding = 1,
-  WMTNEXTSTEPStringEncoding = 2,
-  WMTJapaneseEUCStringEncoding = 3,
-  WMTUTF8StringEncoding = 4,
-  WMTWMTISOLatin1StringEncoding = 5,
-  SymbolStringEncoding = 6,
-  WMTNonLossyASCIIStringEncoding = 7,
-  WMTShiftJISStringEncoding = 8,
-  WMTISOLatin2StringEncoding = 9,
-  WMTUnicodeStringEncoding = 10,
-  WMTWindowsCP1251StringEncoding = 11,
-  WMTWindowsCP1252StringEncoding = 12,
-  WMTWindowsCP1253StringEncoding = 13,
-  WMTWindowsCP1254StringEncoding = 14,
-  WMTWindowsCP1250StringEncoding = 15,
-  WMTISO2022JPStringEncoding = 21,
-  WMTMacOSRomanStringEncoding = 30,
-
-  WMTUTF16StringEncoding = WMTUnicodeStringEncoding,
-
-  WMTUTF16BigEndianStringEncoding = 0x90000100,
-  WMTUTF16LittleEndianStringEncoding = 0x94000100,
-
-  WMTUTF32StringEncoding = 0x8c000100,
-  WMTUTF32BigEndianStringEncoding = 0x98000100,
-  WMTUTF32LittleEndianStringEncoding = 0x9c000100
-};
-
 enum WMTCommandBufferStatus : uint64_t {
   WMTCommandBufferStatusNotEnqueued = 0,
   WMTCommandBufferStatusEnqueued = 1,
@@ -203,8 +174,6 @@ struct WMTBufferInfo {
 };
 
 STATIC_ASSERT(sizeof(WMTBufferInfo) == 32);
-
-typedef void (*WMTBufferDeallocator)(void *pointer, uint64_t length, void *context);
 
 enum WMTSamplerBorderColor : uint8_t {
   WMTSamplerBorderColorTransparentBlack = 0,
@@ -508,63 +477,6 @@ struct WMTTextureInfo {
   uint64_t gpu_resource_id; // out
 };
 
-enum WMTAttributeFormat : uint32_t {
-  WMTAttributeFormatInvalid = 0,
-  WMTAttributeFormatUChar2 = 1,
-  WMTAttributeFormatUChar3 = 2,
-  WMTAttributeFormatUChar4 = 3,
-  WMTAttributeFormatChar2 = 4,
-  WMTAttributeFormatChar3 = 5,
-  WMTAttributeFormatChar4 = 6,
-  WMTAttributeFormatUChar2Normalized = 7,
-  WMTAttributeFormatUChar3Normalized = 8,
-  WMTAttributeFormatUChar4Normalized = 9,
-  WMTAttributeFormatChar2Normalized = 10,
-  WMTAttributeFormatChar3Normalized = 11,
-  WMTAttributeFormatChar4Normalized = 12,
-  WMTAttributeFormatUShort2 = 13,
-  WMTAttributeFormatUShort3 = 14,
-  WMTAttributeFormatUShort4 = 15,
-  WMTAttributeFormatShort2 = 16,
-  WMTAttributeFormatShort3 = 17,
-  WMTAttributeFormatShort4 = 18,
-  WMTAttributeFormatUShort2Normalized = 19,
-  WMTAttributeFormatUShort3Normalized = 20,
-  WMTAttributeFormatUShort4Normalized = 21,
-  WMTAttributeFormatShort2Normalized = 22,
-  WMTAttributeFormatShort3Normalized = 23,
-  WMTAttributeFormatShort4Normalized = 24,
-  WMTAttributeFormatHalf2 = 25,
-  WMTAttributeFormatHalf3 = 26,
-  WMTAttributeFormatHalf4 = 27,
-  WMTAttributeFormatFloat = 28,
-  WMTAttributeFormatFloat2 = 29,
-  WMTAttributeFormatFloat3 = 30,
-  WMTAttributeFormatFloat4 = 31,
-  WMTAttributeFormatInt = 32,
-  WMTAttributeFormatInt2 = 33,
-  WMTAttributeFormatInt3 = 34,
-  WMTAttributeFormatInt4 = 35,
-  WMTAttributeFormatUInt = 36,
-  WMTAttributeFormatUInt2 = 37,
-  WMTAttributeFormatUInt3 = 38,
-  WMTAttributeFormatUInt4 = 39,
-  WMTAttributeFormatInt1010102Normalized = 40,
-  WMTAttributeFormatUInt1010102Normalized = 41,
-  WMTAttributeFormatUChar4Normalized_BGRA = 42,
-  WMTAttributeFormatUChar = 45,
-  WMTAttributeFormatChar = 46,
-  WMTAttributeFormatUCharNormalized = 47,
-  WMTAttributeFormatCharNormalized = 48,
-  WMTAttributeFormatUShort = 49,
-  WMTAttributeFormatShort = 50,
-  WMTAttributeFormatUShortNormalized = 51,
-  WMTAttributeFormatShortNormalized = 52,
-  WMTAttributeFormatHalf = 53,
-  WMTAttributeFormatFloatRG11B10 = 54,
-  WMTAttributeFormatFloatRGB9E5 = 55,
-};
-
 enum WMTLoadAction {
   WMTLoadActionDontCare = 0,
   WMTLoadActionLoad = 1,
@@ -757,13 +669,6 @@ enum WMTPrimitiveTopologyClass {
   WMTPrimitiveTopologyClassTriangle = 3,
 };
 
-struct WMTRenderPipelineBlendInfo {
-  struct WMTColorAttachmentBlendInfo colors[8];
-  bool alpha_to_coverage_enabled;
-  bool logic_operation_enabled;
-  enum WMTLogicOperation logic_operation;
-};
-
 struct WMTRenderPipelineInfo {
   struct WMTColorAttachmentBlendInfo colors[8];
   bool alpha_to_coverage_enabled;
@@ -789,198 +694,10 @@ struct WMTRenderPipelineInfo {
   uint8_t padding[6];
 };
 
-struct WMTSize {
-  uint64_t width;
-  uint64_t height;
-  uint64_t depth;
-};
-
-struct WMTOrigin {
-  uint64_t x;
-  uint64_t y;
-  uint64_t z;
-};
-
-enum WMTBlitCommandType : uint16_t {
-  WMTBlitCommandNop,
-  WMTBlitCommandCopyFromBufferToBuffer,
-  WMTBlitCommandCopyFromBufferToTexture,
-  WMTBlitCommandCopyFromTextureToBuffer,
-  WMTBlitCommandCopyFromTextureToTexture,
-  WMTBlitCommandGenerateMipmaps,
-  WMTBlitCommandWaitForFence,
-  WMTBlitCommandUpdateFence,
-  WMTBlitCommandFillBuffer,
-  WMTBlitCommandResolveCounters,
-};
-
-struct wmtcmd_base {
-  uint16_t type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-};
-
-struct wmtcmd_blit_nop {
-  enum WMTBlitCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-};
-
-struct wmtcmd_blit_copy_from_buffer_to_buffer {
-  enum WMTBlitCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t src;
-  uint64_t src_offset;
-  obj_handle_t dst;
-  uint64_t dst_offset;
-  uint64_t copy_length;
-};
-
-struct wmtcmd_blit_copy_from_buffer_to_texture {
-  enum WMTBlitCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t src;
-  uint64_t src_offset;
-  uint32_t bytes_per_row;
-  uint32_t bytes_per_image;
-  struct WMTSize size;
-  obj_handle_t dst;
-  uint32_t slice;
-  uint32_t level;
-  struct WMTOrigin origin;
-};
-
-struct wmtcmd_blit_copy_from_texture_to_texture {
-  enum WMTBlitCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t src;
-  uint32_t src_slice;
-  uint32_t src_level;
-  struct WMTOrigin src_origin;
-  struct WMTSize src_size;
-  obj_handle_t dst;
-  uint32_t dst_slice;
-  uint32_t dst_level;
-  struct WMTOrigin dst_origin;
-};
-
-struct wmtcmd_blit_copy_from_texture_to_buffer {
-  enum WMTBlitCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t src;
-  uint32_t slice;
-  uint32_t level;
-  struct WMTOrigin origin;
-  struct WMTSize size;
-  obj_handle_t dst;
-  uint64_t offset;
-  uint32_t bytes_per_row;
-  uint32_t bytes_per_image;
-};
-
-struct wmtcmd_blit_generate_mipmaps {
-  enum WMTBlitCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t texture;
-};
-
-struct wmtcmd_blit_fence_op {
-  enum WMTBlitCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t fence;
-};
-
-struct wmtcmd_blit_fillbuffer {
-  enum WMTBlitCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t buffer;
-  uint64_t offset;
-  uint64_t length;
-  uint8_t value;
-};
-
-struct wmtcmd_blit_resolvecounters {
-  enum WMTBlitCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t sample_buffer;
-  uint32_t start;
-  uint32_t len;
-  obj_handle_t dst_buffer;
-  uint64_t dst_offset;
-};
-
 enum WMTResourceUsage {
   WMTResourceUsageRead = 1,
   WMTResourceUsageWrite = 2,
   WMTResourceUsageSample = 4,
-};
-
-enum WMTBarrierScope : uint8_t {
-  WMTBarrierScopeBuffers = 1,
-  WMTBarrierScopeTextures = 2,
-  WMTBarrierScopeRenderTargets = 4,
-};
-
-enum WMTRenderCommandType : uint16_t {
-  WMTRenderCommandNop,
-  WMTRenderCommandUseResource,
-  WMTRenderCommandSetVertexBuffer,
-  WMTRenderCommandSetVertexBufferOffset,
-  WMTRenderCommandSetFragmentBuffer,
-  WMTRenderCommandSetFragmentBufferOffset,
-  WMTRenderCommandSetMeshBuffer,
-  WMTRenderCommandSetMeshBufferOffset,
-  WMTRenderCommandSetObjectBuffer,
-  WMTRenderCommandSetObjectBufferOffset,
-  WMTRenderCommandSetFragmentTexture,
-  WMTRenderCommandSetFragmentBytes,
-  WMTRenderCommandSetVertexBytes,
-  WMTRenderCommandSetRasterizerState,
-  WMTRenderCommandSetViewports,
-  WMTRenderCommandSetScissorRects,
-  WMTRenderCommandSetPSO,
-  WMTRenderCommandSetDSSO,
-  WMTRenderCommandSetBlendFactorAndStencilRef,
-  WMTRenderCommandSetVisibilityMode,
-  WMTRenderCommandDraw,
-  WMTRenderCommandDrawIndexed,
-  WMTRenderCommandDrawIndirect,
-  WMTRenderCommandDrawIndexedIndirect,
-  WMTRenderCommandDrawMeshThreadgroups,
-  WMTRenderCommandDrawMeshThreadgroupsIndirect,
-  WMTRenderCommandMemoryBarrier,
-  WMTRenderCommandSetVertexTexture,
-  WMTRenderCommandSetVertexSamplerState,
-  Unused2,
-  WMTRenderCommandDXMTGeometryDraw,
-  WMTRenderCommandDXMTGeometryDrawIndexed,
-  WMTRenderCommandDXMTGeometryDrawIndirect,
-  WMTRenderCommandDXMTGeometryDrawIndexedIndirect,
-  WMTRenderCommandWaitForFence,
-  WMTRenderCommandUpdateFence,
-  WMTRenderCommandSetViewport,
-  WMTRenderCommandSetScissorRect,
-  WMTRenderCommandDXMTTessellationMeshDraw,
-  WMTRenderCommandDXMTTessellationMeshDrawIndexed,
-  WMTRenderCommandDXMTTessellationMeshDrawIndirect,
-  WMTRenderCommandDXMTTessellationMeshDrawIndexedIndirect,
-  WMTRenderCommandDispatchThreadsPerTile,
-  WMTRenderCommandSetFragmentSamplerState,
-  WMTRenderCommandSetStencilReferenceValue,
-};
-
-struct wmtcmd_render_nop {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
 };
 
 enum WMTRenderStages : uint8_t {
@@ -990,49 +707,6 @@ enum WMTRenderStages : uint8_t {
   WMTRenderStageObject = 8,
   WMTRenderStageMesh = 16,
   WMTRenderStagePreRaster = WMTRenderStageVertex | WMTRenderStageObject | WMTRenderStageMesh,
-};
-
-struct wmtcmd_render_useresource {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t resource;
-  enum WMTResourceUsage usage;
-  enum WMTRenderStages stages;
-};
-
-struct wmtcmd_render_setbuffer {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t buffer;
-  uint64_t offset;
-  uint8_t index;
-};
-
-struct wmtcmd_render_setbytes {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  struct WMTMemoryPointer bytes;
-  uint64_t length;
-  uint8_t index;
-};
-
-struct wmtcmd_render_settexture {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t texture;
-  uint8_t index;
-};
-
-struct wmtcmd_render_setbufferoffset {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  uint64_t offset;
-  uint8_t index;
 };
 
 enum WMTTriangleFillMode : uint8_t {
@@ -1051,40 +725,6 @@ enum WMTDepthClipMode : uint8_t {
   WMTDepthClipModeClamp = 1,
 };
 
-struct wmtcmd_render_setrasterizerstate {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  enum WMTTriangleFillMode fill_mode;
-  enum WMTCullMode cull_mode;
-  enum WMTDepthClipMode depth_clip_mode;
-  enum WMTWinding winding;
-  float depth_bias;
-  float scole_scale;
-  float depth_bias_clamp;
-};
-
-struct wmtcmd_render_setpso {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t pso;
-};
-
-enum WMTVisibilityResultMode : uint8_t {
-  WMTVisibilityResultModeDisabled = 0,
-  WMTVisibilityResultModeBoolean = 1,
-  WMTVisibilityResultModeCounting = 2,
-};
-
-struct wmtcmd_render_setvisibilitymode {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  uint64_t offset;
-  enum WMTVisibilityResultMode mode;
-};
-
 enum WMTIndexType : uint8_t {
   WMTIndexTypeUInt16 = 0,
   WMTIndexTypeUInt32 = 1,
@@ -1098,79 +738,6 @@ enum WMTPrimitiveType : uint8_t {
   WMTPrimitiveTypeTriangleStrip = 4,
 };
 
-struct wmtcmd_render_draw {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  enum WMTPrimitiveType primitive_type;
-  uint64_t vertex_start;
-  uint64_t vertex_count;
-  uint32_t instance_count;
-  uint32_t base_instance;
-};
-
-struct wmtcmd_render_draw_indirect {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  enum WMTPrimitiveType primitive_type;
-  obj_handle_t indirect_args_buffer;
-  uint64_t indirect_args_offset;
-};
-
-struct wmtcmd_render_draw_indexed {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  enum WMTPrimitiveType primitive_type;
-  enum WMTIndexType index_type;
-  uint64_t index_count;
-  obj_handle_t index_buffer;
-  uint64_t index_buffer_offset;
-  uint32_t instance_count;
-  int32_t base_vertex;
-  uint32_t base_instance;
-};
-
-struct wmtcmd_render_draw_indexed_indirect {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  enum WMTPrimitiveType primitive_type;
-  enum WMTIndexType index_type;
-  obj_handle_t index_buffer;
-  uint64_t index_buffer_offset;
-  obj_handle_t indirect_args_buffer;
-  uint64_t indirect_args_offset;
-};
-
-struct wmtcmd_render_draw_meshthreadgroups {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  struct WMTSize threadgroup_per_grid;
-  struct WMTSize object_threadgroup_size;
-  struct WMTSize mesh_threadgroup_size;
-};
-struct wmtcmd_render_draw_meshthreadgroups_indirect {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t indirect_args_buffer;
-  uint64_t indirect_args_offset;
-  struct WMTSize object_threadgroup_size;
-  struct WMTSize mesh_threadgroup_size;
-};
-
-struct wmtcmd_render_memory_barrier {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  enum WMTBarrierScope scope;
-  enum WMTRenderStages stages_before;
-  enum WMTRenderStages stages_after;
-};
-
 struct WMTViewport {
   double originX;
   double originY;
@@ -1180,21 +747,6 @@ struct WMTViewport {
   double zfar;
 };
 
-struct wmtcmd_render_setviewports {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  struct WMTMemoryPointer viewports;
-  uint8_t viewport_count;
-};
-
-struct wmtcmd_render_setviewport {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  struct WMTViewport viewport;
-};
-
 struct WMTScissorRect {
   uint64_t x;
   uint64_t y;
@@ -1202,200 +754,9 @@ struct WMTScissorRect {
   uint64_t height;
 };
 
-struct wmtcmd_render_setscissorrects {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  struct WMTMemoryPointer scissor_rects;
-  uint8_t rect_count;
-};
-
-struct wmtcmd_render_setscissorrect {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  struct WMTScissorRect scissor_rect;
-};
-
-struct wmtcmd_render_setdsso {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t dsso;
-  uint8_t stencil_ref;
-};
-
-struct wmtcmd_render_setblendcolor {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  float red;
-  float green;
-  float blue;
-  float alpha;
-  uint8_t stencil_ref;
-};
-
-struct wmtcmd_render_dxmt_geometry_draw {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  uint64_t draw_arguments_offset;
-  uint32_t warp_count;
-  uint32_t instance_count;
-  uint32_t vertex_per_warp;
-};
-
-struct wmtcmd_render_dxmt_geometry_draw_indexed {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  uint64_t draw_arguments_offset;
-  obj_handle_t index_buffer;
-  uint64_t index_buffer_offset;
-  uint32_t warp_count;
-  uint32_t instance_count;
-  uint32_t vertex_per_warp;
-};
-
-struct wmtcmd_render_dxmt_geometry_draw_indirect {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t imm_draw_arguments;
-  obj_handle_t indirect_args_buffer;
-  uint64_t indirect_args_offset;
-  obj_handle_t dispatch_args_buffer;
-  uint64_t dispatch_args_offset;
-  uint32_t vertex_per_warp;
-};
-
-struct wmtcmd_render_dxmt_geometry_draw_indexed_indirect {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t index_buffer;
-  uint64_t index_buffer_offset;
-  obj_handle_t imm_draw_arguments;
-  obj_handle_t indirect_args_buffer;
-  uint64_t indirect_args_offset;
-  obj_handle_t dispatch_args_buffer;
-  uint64_t dispatch_args_offset;
-  uint32_t vertex_per_warp;
-};
-
-struct wmtcmd_render_fence_op {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t fence;
-  enum WMTRenderStages stages;
-};
-
-struct wmtcmd_render_dxmt_tessellation_mesh_draw {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  uint64_t draw_arguments_offset;
-  uint32_t instance_count;
-  uint32_t threads_per_patch;
-  uint32_t patch_per_group;
-  uint32_t patch_per_mesh_instance;
-};
-
-struct wmtcmd_render_dxmt_tessellation_mesh_draw_indexed {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  uint64_t draw_arguments_offset;
-  obj_handle_t index_buffer;
-  uint64_t index_buffer_offset;
-  uint32_t instance_count;
-  uint32_t threads_per_patch;
-  uint32_t patch_per_group;
-  uint32_t patch_per_mesh_instance;
-};
-
-struct wmtcmd_render_dxmt_tessellation_mesh_draw_indirect {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t imm_draw_arguments;
-  obj_handle_t indirect_args_buffer;
-  uint64_t indirect_args_offset;
-  obj_handle_t dispatch_args_buffer;
-  uint64_t dispatch_args_offset;
-  uint32_t threads_per_patch;
-  uint32_t patch_per_group;
-};
-
-struct wmtcmd_render_dxmt_tessellation_mesh_draw_indexed_indirect {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t imm_draw_arguments;
-  obj_handle_t indirect_args_buffer;
-  uint64_t indirect_args_offset;
-  obj_handle_t dispatch_args_buffer;
-  uint64_t dispatch_args_offset;
-  obj_handle_t index_buffer;
-  uint64_t index_buffer_offset;
-  uint32_t threads_per_patch;
-  uint32_t patch_per_group;
-};
-
-struct wmtcmd_render_dispatch_threads_per_tile {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  uint32_t width;
-  uint32_t height;
-};
-
-struct wmtcmd_render_setsamplerstate {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  obj_handle_t sampler_state;
-  uint8_t index;
-};
-
-struct wmtcmd_render_setstencilref {
-  enum WMTRenderCommandType type;
-  uint16_t reserved[3];
-  struct WMTMemoryPointer next;
-  uint8_t stencil_ref;
-};
-
-enum WMTGPUFamily {
-  WMTGPUFamilyApple1 = 1001,
-  WMTGPUFamilyApple2 = 1002,
-  WMTGPUFamilyApple3 = 1003,
-  WMTGPUFamilyApple4 = 1004,
-  WMTGPUFamilyApple5 = 1005,
-  WMTGPUFamilyApple6 = 1006,
-  WMTGPUFamilyApple7 = 1007,
-  WMTGPUFamilyApple8 = 1008,
-  WMTGPUFamilyApple9 = 1009,
-  WMTGPUFamilyMac1 = 2001,
-  WMTGPUFamilyMac2 = 2002,
-  WMTGPUFamilyCommon1 = 3001,
-  WMTGPUFamilyCommon2 = 3002,
-  WMTGPUFamilyCommon3 = 3003,
-  WMTGPUFamilyMacCatalyst1 = 4001,
-  WMTGPUFamilyMacCatalyst2 = 4002,
-  WMTGPUFamilyMetal3 = 5001,
-};
-
 enum WMTCaptureDestination : uint8_t {
   WMTCaptureDestinationDeveloperTools = 1,
   WMTCaptureDestinationGPUTraceDocument = 2,
-};
-
-struct WMTCaptureInfo {
-  obj_handle_t capture_object;
-  struct WMTConstMemoryPointer output_url;
-  enum WMTCaptureDestination destination;
 };
 
 struct WMTLayerProps {
@@ -1415,101 +776,11 @@ WINEMETAL_API void ReleaseMetalView(obj_handle_t view);
 
 // M6 — counter-sampling capability discovery. Mirrors Apple's
 // MTLCounterSamplingPoint.
-enum WMTCounterSamplingPoint : uint64_t {
-  WMTCounterSamplingPointAtStageBoundary = 0,
-  WMTCounterSamplingPointAtDrawBoundary = 1,
-  WMTCounterSamplingPointAtBlitBoundary = 2,
-  WMTCounterSamplingPointAtDispatchBoundary = 3,
-  WMTCounterSamplingPointAtTileDispatchBoundary = 4,
-};
-
-enum WMTDataType : uint16_t {
-  WMTDataTypeNone = 0,
-
-  WMTDataTypeStruct = 1,
-  WMTDataTypeArray = 2,
-
-  WMTDataTypeFloat = 3,
-  WMTDataTypeFloat2 = 4,
-  WMTDataTypeFloat3 = 5,
-  WMTDataTypeFloat4 = 6,
-
-  WMTDataTypeFloat2x2 = 7,
-  WMTDataTypeFloat2x3 = 8,
-  WMTDataTypeFloat2x4 = 9,
-
-  WMTDataTypeFloat3x2 = 10,
-  WMTDataTypeFloat3x3 = 11,
-  WMTDataTypeFloat3x4 = 12,
-
-  WMTDataTypeFloat4x2 = 13,
-  WMTDataTypeFloat4x3 = 14,
-  WMTDataTypeFloat4x4 = 15,
-
-  WMTDataTypeHalf = 16,
-  WMTDataTypeHalf2 = 17,
-  WMTDataTypeHalf3 = 18,
-  WMTDataTypeHalf4 = 19,
-
-  WMTDataTypeHalf2x2 = 20,
-  WMTDataTypeHalf2x3 = 21,
-  WMTDataTypeHalf2x4 = 22,
-
-  WMTDataTypeHalf3x2 = 23,
-  WMTDataTypeHalf3x3 = 24,
-  WMTDataTypeHalf3x4 = 25,
-
-  WMTDataTypeHalf4x2 = 26,
-  WMTDataTypeHalf4x3 = 27,
-  WMTDataTypeHalf4x4 = 28,
-
-  WMTDataTypeInt = 29,
-  WMTDataTypeInt2 = 30,
-  WMTDataTypeInt3 = 31,
-  WMTDataTypeInt4 = 32,
-
-  WMTDataTypeUInt = 33,
-  WMTDataTypeUInt2 = 34,
-  WMTDataTypeUInt3 = 35,
-  WMTDataTypeUInt4 = 36,
-
-  WMTDataTypeShort = 37,
-  WMTDataTypeShort2 = 38,
-  WMTDataTypeShort3 = 39,
-  WMTDataTypeShort4 = 40,
-
-  WMTDataTypeUShort = 41,
-  WMTDataTypeUShort2 = 42,
-  WMTDataTypeUShort3 = 43,
-  WMTDataTypeUShort4 = 44,
-
-  WMTDataTypeChar = 45,
-  WMTDataTypeChar2 = 46,
-  WMTDataTypeChar3 = 47,
-  WMTDataTypeChar4 = 48,
-
-  WMTDataTypeUChar = 49,
-  WMTDataTypeUChar2 = 50,
-  WMTDataTypeUChar3 = 51,
-  WMTDataTypeUChar4 = 52,
-
-  WMTDataTypeBool = 53,
-  WMTDataTypeBool2 = 54,
-  WMTDataTypeBool3 = 55,
-  WMTDataTypeBool4 = 56,
-};
 
 enum WMTMetalVersion : uint32_t {
   WMTMetal310 = 310,
   WMTMetal320 = 320,
   WMTMetalVersionMax = WMTMetal320,
-};
-
-enum WMTCommandBufferProperty : uint32_t {
-  WMTCommandBufferPropertyKernelStartTime,
-  WMTCommandBufferPropertyKernelEndTime,
-  WMTCommandBufferPropertyGPUStartTime,
-  WMTCommandBufferPropertyGPUEndTime,
 };
 
 // ----------------------------------------------------------------------------
@@ -1530,12 +801,6 @@ enum WMTCommandBufferProperty : uint32_t {
 // MTLHeapDescriptor convention.
 // ----------------------------------------------------------------------------
 
-enum WMTHeapType : uint32_t {
-  WMTHeapTypeAutomatic = 0,
-  WMTHeapTypePlacement = 1,
-  WMTHeapTypeSparse    = 2,
-};
-
 // Numeric values match the corresponding bits in WMTResourceOptions so that
 // either packed or individual configuration produces the same MTLHeapDescriptor.
 enum WMTResourceStorageMode : uint32_t {
@@ -1545,35 +810,10 @@ enum WMTResourceStorageMode : uint32_t {
   WMTStorageModeMemoryless = 3,
 };
 
-enum WMTResourceCpuCacheMode : uint32_t {
-  WMTCpuCacheModeDefault       = 0,
-  WMTCpuCacheModeWriteCombined = 1,
-};
-
-enum WMTResourceHazardTrackingMode : uint32_t {
-  WMTHazardTrackingModeDefault   = 0,
-  WMTHazardTrackingModeUntracked = 1,
-  WMTHazardTrackingModeTracked   = 2,
-};
-
-struct WMTHeapDescriptor {
-  uint64_t                              size;
-  enum WMTHeapType                      type;
-  enum WMTResourceOptions               resourceOptions;
-  enum WMTResourceStorageMode           storageMode;
-  enum WMTResourceCpuCacheMode          cpuCacheMode;
-  enum WMTResourceHazardTrackingMode    hazardTrackingMode;
-};
-
 // -- Argument buffer / argument encoder --
 // MTLResourceID is a 64-bit GPU-resolvable handle in Metal; we expose it as
 // uint64_t so the bridge stays opaque-integer. The value is what writes into a
 // Tier 2 argument buffer slot.
-
-enum WMTArgumentBuffersTier : uint32_t {
-  WMTArgumentBuffersTier1 = 0,
-  WMTArgumentBuffersTier2 = 1,
-};
 
 // -- Tile-stage pipeline + encoder ops (R-BACK-13.* prerequisite) --
 //

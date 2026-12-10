@@ -1,7 +1,5 @@
 #include "device_c_provider_api.hpp"
 #include "device_c_direct_queue.hpp"
-#include "device_c_query_poll_observer.hpp"
-#include "device_c_query_poll_policy.hpp"
 
 #define DXMT9_DRAIN_OR_RETURN(...)                                      \
   do {                                                                  \

@@ -13,3 +13,4 @@ index for global notes.
 | `DXMT9_ARCHIVE_MAX_PREWARM_MB` | Size guard for `full` prewarm (numeric MiB): an archive larger than this demotes to the lazy path with one warn and a counter instead of loading. `0`/unparseable falls back to the default | `512` |
 | `DXMT9_CACHE_DIR` | Override dxmt9 cache root for shader archives | platform cache dir |
 | `DXMT9_PSO_COMPILE_THREADS` | Override the PSO compile thread-pool worker count (numeric); `0`/unparseable falls back to the hardware-concurrency default | derived |
+| `DXMT9_PSO_PREFETCH_CAP` | Maximum number of in-flight lookahead async PSO prefetch jobs queued at once (numeric; `0` disables prefetch) | `16` |

@@ -5,7 +5,6 @@
 
 #include "../../../src/dxmt9/dxmt9_query_poll_observer.hpp"
 #include "../../../src/d3d9/device_c_query_receipt_observer.hpp"
-#include "../../../src/dxmt9/dxmt9_append_diag.hpp"
 #include "../../../src/dxmt9/observations/perf_snapshot.hpp"
 
 #include "../../../src/dxmt9/observations/diagnostic_sink.hpp"
@@ -88,7 +87,6 @@ int main(int argc, char** argv) {
   setenv("DXMT_PERF_COUNTERS", "1", 1);
   setenv("DXMT_TRACE_QUEUE", "1", 1);
   setenv("DXMT9_PERF_PROCESS_MEMORY_PRESENTS", "1", 1);
-  setenv("DXMT9_COMPAT_APPEND_DIAGNOSTICS", "2", 1);
   if (argc > 2) return 2;
   const bool preserve_artifacts = argc == 2;
   const auto parent = preserve_artifacts
@@ -229,12 +227,6 @@ int main(int argc, char** argv) {
     current.encodeDrawCpuNs = 1234;
     current.renderEncoderGpuLastPso = UINT64_MAX;
     dxmt9::observations::project_frame(123, previous, current);
-    {
-      dxmt9::append_diag::Scope parent(dxmt9::append_diag::Phase::Batch);
-      dxmt9::append_diag::Scope child(dxmt9::append_diag::Phase::Append);
-    }
-    const auto acquired = dxmt9::append_diag::snapshot();
-    assert(acquired[0].calls == 1 && acquired[2].calls == 1);
   }
   {
     using namespace dxmt9::observations;

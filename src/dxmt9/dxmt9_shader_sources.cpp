@@ -650,14 +650,6 @@ std::string makeShaderPreludeArgbufHybrid(bool withClipDistances) {
   return makeShaderPreludeArgbufHybrid(options);
 }
 
-bool argbufResourceArrayEnabled() {
-  static const bool value = [] {
-    const char* env = std::getenv("DXMT9_ARGBUF_RESOURCE_ARRAY");
-    return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-  }();
-  return value;
-}
-
 std::string makeShaderPreludeArgbufResourceArray(const ShaderPreludeOptions& options) {
   // Reuse the constants-only Stage 2 prelude verbatim for the five uniform
   // struct definitions + helper inlines, then re-emit the ArgbufLayout

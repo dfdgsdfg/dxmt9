@@ -92,7 +92,6 @@ IndexedTriangleClassFilter makeIndexedTriangleClassFilter(
 IndexedTriangleClassFilterList makeIndexedTriangleClassFilterList(
     std::string_view spec) noexcept;
 ScissorRectOverride makeScissorRectOverride(std::string_view spec) noexcept;
-CullModeOverride makeCullModeOverride(std::string_view spec) noexcept;
 
 DrawSeqRange makeDrawSeqRange(std::optional<u64> min, std::optional<u64> max) noexcept;
 bool drawSeqRangeEnabled(DrawSeqRange range) noexcept;

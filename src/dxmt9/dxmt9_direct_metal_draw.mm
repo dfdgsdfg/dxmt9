@@ -1784,7 +1784,6 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         }
         key.argbufHybridMode = useArgbuf;
         key.argbufResourceArray = drawUsesResourceArray;
-        key.argbufDirectCbufMode = false;
         const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
         if (localPsoCache_.find(probeKey) == localPsoCache_.end() &&
             !cache.findCachedDrawPipeline(key) &&
@@ -1833,7 +1832,6 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           source.samplerLodBias = key.samplerLodBias;
           source.argbufHybridMode = key.argbufHybridMode;
           source.argbufResourceArray = key.argbufResourceArray;
-          source.argbufDirectCbufMode = false;
           auto& archive = queue_.shaderArchive();
           auto dev = WMT::Reference<WMT::Device>(queue_.device());
           if (cache.prefetchDrawPipeline(dev, key, std::move(source), &archive.reference())) {
@@ -2293,7 +2291,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     }
     key.argbufHybridMode = useArgbuf;
     key.argbufResourceArray = drawUsesResourceArray;
-    key.argbufDirectCbufMode = false;
     lastPsoArgbufResourceArray_ = drawUsesResourceArray;
     const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
     lodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
@@ -2327,7 +2324,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
           source.samplerLodBias = key.samplerLodBias;
           source.argbufHybridMode = key.argbufHybridMode;
           source.argbufResourceArray = key.argbufResourceArray;
-          source.argbufDirectCbufMode = false;
           auto& archive = queue_.shaderArchive();
           auto device = WMT::Reference<WMT::Device>(queue_.device());
           builtPso = cache.getOrBuildDrawPipeline(device, key, std::move(source),

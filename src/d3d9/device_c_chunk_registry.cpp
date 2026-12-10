@@ -163,14 +163,14 @@ bool WireObjectRegistry::resolveAndRetain(
   for (std::size_t i = 0; i < entries.size(); ++i) {
     const auto* slot = findLocked(entries[i].objectId);
     if (!slot || !identityMatches(*slot, entries[i].kind, entries[i].generation)) {
-      std::fill(objects.begin(), objects.begin() + i, nullptr);
       return false;
     }
-    objects[i] = slot->object;
   }
 
   WireRegistryRetainCallbackScope callbackScope;
   for (std::size_t i = 0; i < entries.size(); ++i) {
+    const auto* slot = findLocked(entries[i].objectId);
+    objects[i] = slot->object;
     retain(entries[i].kind, objects[i]);
   }
   return true;

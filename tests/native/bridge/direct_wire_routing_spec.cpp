@@ -155,7 +155,7 @@ int main() {
   assert(static_cast<const unsigned char*>(record->contents)[15] == 0x5a);
   // Hold the encode worker on CPU-only work: bypasses return while a true
   // drain waits. Always release the gate before asserting to keep failures bounded.
-  auto checkDrain = [&](auto operation, [[maybe_unused]] bool bypass) {
+  auto checkDrain = [&](auto operation, [[maybe_unused]] bool bypass, int line = 0) {
     struct Gate { std::atomic<bool> entered{false}, release{false}; } gate;
     DirectManagedMutationTask task;
     task.size = 1;
@@ -173,6 +173,9 @@ int main() {
     [[maybe_unused]] const bool ready = result.wait_for(std::chrono::milliseconds(100)) == std::future_status::ready;
     gate.release.store(true);
     assert(result.get());
+    if (ready != bypass) {
+      std::fprintf(stderr, "checkDrain mismatch at line %d: ready=%d bypass=%d\n", line, ready ? 1 : 0, bypass ? 1 : 0);
+    }
     assert(ready == bypass);
     assert(d3d9::drainDirectQueue(device));
   };
@@ -332,17 +335,17 @@ int main() {
   auto* sysmemSurf = dxmt9c_device_create_offscreen_surface(device, 4, 4, 21, 2, nullptr);
   assert(managedTex && managedSurf && sysmemSurf);
   D9CLockedRect texLr{};
-  checkDrain([&] { return dxmt9c_texture_lock_rect(managedTex, 0, &texLr, nullptr, 0) == core::D3D_OK; }, true);
-  checkDrain([&] { return dxmt9c_texture_unlock_rect(managedTex, 0) == core::D3D_OK; }, true);
-  checkDrain([&] { return dxmt9c_surface_lock_rect(managedSurf, &texLr, nullptr, 0) == core::D3D_OK; }, true);
-  checkDrain([&] { return dxmt9c_surface_unlock_rect(managedSurf) == core::D3D_OK; }, true);
-  checkDrain([&] { return dxmt9c_surface_lock_rect(sysmemSurf, &texLr, nullptr, 0) == core::D3D_OK; }, true);
-  checkDrain([&] { return dxmt9c_surface_unlock_rect(sysmemSurf) == core::D3D_OK; }, true);
+  checkDrain([&] { return dxmt9c_texture_lock_rect(managedTex, 0, &texLr, nullptr, 0) == core::D3D_OK; }, true, __LINE__);
+  checkDrain([&] { return dxmt9c_texture_unlock_rect(managedTex, 0) == core::D3D_OK; }, true, __LINE__);
+  checkDrain([&] { return dxmt9c_surface_lock_rect(managedSurf, &texLr, nullptr, 0) == core::D3D_OK; }, true, __LINE__);
+  checkDrain([&] { return dxmt9c_surface_unlock_rect(managedSurf) == core::D3D_OK; }, true, __LINE__);
+  checkDrain([&] { return dxmt9c_surface_lock_rect(sysmemSurf, &texLr, nullptr, 0) == core::D3D_OK; }, true, __LINE__);
+  checkDrain([&] { return dxmt9c_surface_unlock_rect(sysmemSurf) == core::D3D_OK; }, true, __LINE__);
   checkDrain([&] {
     if (dxmt9c_surface_lock_rect(rt, &texLr, nullptr, 0) != core::D3D_OK) return false;
     return true;
-  }, false);
-  checkDrain([&] { return dxmt9c_surface_unlock_rect(rt) == core::D3D_OK; }, true);
+  }, false, __LINE__);
+  checkDrain([&] { return dxmt9c_surface_unlock_rect(rt) == core::D3D_OK; }, true, __LINE__);
   // Admitting managedTex in a chunk arms per-resource GPU idle gating on unlock.
   {
     D9CCommandChunkWireDrawHeader bindState{};
@@ -378,10 +381,18 @@ int main() {
     assert(d3d9::drainDirectQueue(device, "admit-managed-tex"));
   }
   assert(managedTex->everAdmittedToDirectWire.load());
-  checkDrain([&] { return d3d9::drainDirectQueueForTextureLock(managedTex, 0); }, true);
-  checkDrain([&] { return d3d9::drainDirectQueueForTextureUnlock(managedTex); }, false);
-  checkDrain([&] { return d3d9::drainDirectQueueForSurfaceLock(managedSurf, 0); }, true);
-  checkDrain([&] { return d3d9::drainDirectQueueForSurfaceUnlock(managedSurf); }, false);
+  checkDrain([&] { return d3d9::drainDirectQueueForTextureLock(managedTex, 0); }, true, __LINE__);
+  // Eligible <=16 MiB non-RT/DS textures with a valid level bypass GPU-idle drain via inline staging.
+  checkDrain([&] { return d3d9::drainDirectQueueForTextureUnlock(managedTex, 0); }, true, __LINE__);
+  // Unknown level (~0u) falls back to per-resource GPU-idle gating.
+  checkDrain([&] { return d3d9::drainDirectQueueForTextureUnlock(managedTex); }, false, __LINE__);
+  checkDrain([&] { return d3d9::drainDirectQueueForSurfaceLock(managedSurf, 0); }, true, __LINE__);
+  checkDrain([&] { return d3d9::drainDirectQueueForSurfaceUnlock(managedSurf); }, true, __LINE__);
+  // Ineligible (e.g. sharedOpened) admitted textures still arm per-resource GPU-idle gating.
+  managedTex->sharedOpened = true;
+  checkDrain([&] { return d3d9::drainDirectQueueForTextureUnlock(managedTex, 0); }, false, __LINE__);
+  checkDrain([&] { return d3d9::drainDirectQueueForSurfaceUnlock(managedSurf); }, false, __LINE__);
+  managedTex->sharedOpened = false;
   upper->directEncodeQueue()->enterFailStop();
   assert(dxmt9c_device_get_caps(device, &caps) == core::D3DERR_DEVICELOST);
   assert(dxmt9c_device_check_device_multisample(device, 21, 0, 1) == core::D3DERR_DEVICELOST);

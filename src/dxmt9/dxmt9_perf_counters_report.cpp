@@ -553,7 +553,7 @@ constexpr CounterEntry kCounterTable[] = {
     {"render_pass_store_action_stencil_dontcare", CounterEntry::Kind::UnsignedCount, &Counters::renderPassStoreActionStencilDontCare, nullptr, nullptr, 0.0},
     // Historical boundary B2 — whole commit_chunk bridge-call latency in raw
     // nanoseconds. Sum + max + 3 percentiles.
-    // Commit-replay offload path (DXMT9_OFFLOAD_COMMIT_REPLAY).
+    // Commit-replay offload path.
     {"sync_waits", CounterEntry::Kind::UnsignedCount, &Counters::syncWaits, nullptr, nullptr, 0.0},
     {"sync_wait_ms", CounterEntry::Kind::Milliseconds, &Counters::syncWaitNs, nullptr, nullptr, 0.0},
     {"sync_wait_max_ms", CounterEntry::Kind::Milliseconds, &Counters::syncWaitMaxNs, nullptr, nullptr, 0.0},

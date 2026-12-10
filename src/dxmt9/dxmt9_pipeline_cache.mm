@@ -94,7 +94,6 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(
   modeBits = mix(modeBits, static_cast<u64>(key.tileFfpMode));
   modeBits = mix(modeBits, static_cast<u64>(key.tileFfpBaseColor));
   modeBits = mix(modeBits, static_cast<u64>(key.argbufHybridMode));
-  modeBits = mix(modeBits, static_cast<u64>(key.argbufDirectCbufMode));
   modeBits = mix(modeBits, static_cast<u64>(key.argbufResourceArray));
   modeBits = mix(modeBits, static_cast<u64>(key.samplerLodBias));
   modeBits = mix(modeBits, static_cast<u64>(key.fragmentlessDepthOnly));
@@ -157,7 +156,7 @@ void traceDrawPipelineBuild(const char* stage,
   }
   util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",
              "draw-pso %s variant=0x%llx source=0x%llx tile=%u tile_base=%u "
-             "argbuf=%u argbuf_direct_cbuf=%u resource_array=%u fetch4=0x%x "
+             "argbuf=%u resource_array=%u fetch4=0x%x "
              "sampled_depth=0x%x fragmentless=%u sample=%u "
              "color0=%u depth=%u stencil=%u vsout=0x%x alpha_to_coverage=%u",
              stage ? stage : "unknown",
@@ -166,7 +165,6 @@ void traceDrawPipelineBuild(const char* stage,
              key.tileFfpMode ? 1u : 0u,
              key.tileFfpBaseColor ? 1u : 0u,
              key.argbufHybridMode ? 1u : 0u,
-             key.argbufDirectCbufMode ? 1u : 0u,
              key.argbufResourceArray ? 1u : 0u,
              static_cast<unsigned>(key.fetch4SamplerMask),
              static_cast<unsigned>(key.sampledDepthTextureMask),
@@ -184,10 +182,9 @@ bool probeDisableAlphaBlendEnabled() {
   return enabled;
 }
 
-// R-BACK-13.* tile-FFP ↔ portable equality escape hatch. Mirrors the
-// DXMT9_DISABLE_ARGBUF_HYBRID one-shot-static pattern: read once at first
-// use (process-init semantics — env changes after dxmt9 load do not take
-// effect, like the other DXMT9 knobs).
+// R-BACK-13.* tile-FFP ↔ portable equality escape hatch. One-shot static
+// read at first use (process-init semantics — env changes after dxmt9 load do
+// not take effect, like the other DXMT9 knobs).
 //   off   — never take the tile path; always route the genuine portable lane.
 //           THIS IS THE DEFAULT (value unset / empty / unrecognized) as an
 //           invariant-preserving fallback while the candidate lacks fragment
@@ -389,14 +386,13 @@ void logPipelineBuildFailureOnce(const char* stage,
     return;
   }
   util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-             "draw pipeline build failed: stage=%s variant=0x%llx source=0x%llx tile=%u tile_base=%u argbuf=%u argbuf_direct_cbuf=%u resource_array=%u color0fmt=%u depthfmt=%u stencilfmt=%u",
+             "draw pipeline build failed: stage=%s variant=0x%llx source=0x%llx tile=%u tile_base=%u argbuf=%u resource_array=%u color0fmt=%u depthfmt=%u stencilfmt=%u",
              stage ? stage : "unknown",
              static_cast<unsigned long long>(key.hash),
              static_cast<unsigned long long>(sourceHash),
              key.tileFfpMode ? 1u : 0u,
              key.tileFfpBaseColor ? 1u : 0u,
              key.argbufHybridMode ? 1u : 0u,
-             key.argbufDirectCbufMode ? 1u : 0u,
              key.argbufResourceArray ? 1u : 0u,
              static_cast<unsigned>(key.colorFormats[0]),
              static_cast<unsigned>(key.depthFormat),
@@ -813,7 +809,6 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // hash so Stage 1 and Stage 2 PSOs of the same shader live in
   // distinct cache slots.
   hash = mix(hash, static_cast<u64>(key.argbufHybridMode));
-  hash = mix(hash, static_cast<u64>(key.argbufDirectCbufMode));
   // R-BACK-12.22..12.26 (resource-array sub-mode): the texture/sampler
   // resource-array sub-bit participates in the key hash so a Stage 2
   // constants-only PSO and a Stage 2 resource-array PSO of the same

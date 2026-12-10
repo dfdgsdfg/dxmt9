@@ -17,15 +17,8 @@ template<class T> T load(const std::byte* bytes) {
   return value;
 }
 
-bool chunkPassDagEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_CHUNK_PASS_DAG");
-    if (!env || !*env) {
-      return true;
-    }
-    return dxmt9::util::getenvFlag("DXMT9_CHUNK_PASS_DAG");
-  }();
-  return enabled;
+constexpr bool chunkPassDagEnabled() noexcept {
+  return true;
 }
 bool drawNeedsDepthStencil(const DirectEncodeState& state) noexcept {
   return state.renderStates[core::RS_Z_ENABLE] != 0u ||

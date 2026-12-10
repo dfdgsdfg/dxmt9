@@ -38,9 +38,7 @@
 namespace dxmt9::resources {
 
 bool dynamicBufferRenameEnabled() noexcept {
-  static const bool enabled =
-      !dxmt9::util::getenvFlag("DXMT9_DISABLE_DYNAMIC_BUFFER_RENAME");
-  return enabled;
+  return true;
 }
 
 bool directMapDynamicBuffersEnabled() noexcept {

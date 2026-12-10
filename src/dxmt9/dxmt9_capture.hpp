@@ -76,7 +76,7 @@ class MetalCaptureController {
 };
 
 // Per-draw Metal debug groups ("Draw[seq=,prim=]") are read only inside a GPU
-// capture, but cost a string format, a bridged WMT::String allocation, and a
+// capture, but cost a string format, an NSString allocation, and a
 // pushDebugGroup/popDebugGroup pair on EVERY draw -- 2.7ms/present on GT2
 // (state-churn-encode-append-decomposition.16). So they are emitted only when
 // this process is set up to capture, or when explicitly forced with

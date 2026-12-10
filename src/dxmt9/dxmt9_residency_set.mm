@@ -8,25 +8,13 @@
 
 namespace dxmt9 {
 
-namespace {
-
-bool residencySetDisabled() noexcept {
-  static const bool disabled = []() noexcept {
-    const char* value = std::getenv("DXMT9_DISABLE_RESIDENCY_SET");
-    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
-  }();
-  return disabled;
-}
-
-}  // namespace
-
 ResidencySetTracker::~ResidencySetTracker() {
   shutdown();
 }
 
 void ResidencySetTracker::init(WMT::Device device, WMT::CommandQueue queue) noexcept {
   shutdown();
-  if (!device || !queue || residencySetDisabled()) {
+  if (!device || !queue) {
     return;
   }
   if (@available(macOS 15.0, *)) {

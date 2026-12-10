@@ -193,14 +193,9 @@ bool useDirectAsyncMetalCompile() noexcept {
       !envFlag("DXMT9_SYNC_PSO_COMPILE") &&
       !envFlag("MTL_CAPTURE_ENABLED") &&
       !envFlag("METAL_CAPTURE_ENABLED") &&
-      !envFlag("DXMT9_CAPTURE_LAYER_PSO_ON_MAIN") &&
-      !envFlag("DXMT9_CAPTURE_LAYER_FRAGMENT_FIRST") &&
       !envFlag("DXMT9_TRACE_PIPELINE_BUILD") &&
       !envFlag("DXMT_TRACE_QUEUE") &&
-      !envFlag("DXMT_DUMP_SHADER_DIR") &&
-      !envFlag("DXMT9_PROBE_NO_CONTRACT_SOURCE_SHA256") &&
-      !envFlag("DXMT9_PIPELINE_LINEAGE") &&
-      !envFlag("DXMT9_VERTEX_POSITION_PROBE");
+      !envFlag("DXMT_DUMP_SHADER_DIR");
   return enabled;
 }
 

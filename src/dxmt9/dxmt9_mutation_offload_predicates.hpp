@@ -69,7 +69,7 @@ inline constexpr bool isPlainWritableLock(std::uint32_t lockFlags) noexcept {
 //
 // All five conjuncts are load-bearing, and the two mode conjuncts come first
 // because they are the rollback contract: with the mode off, or with inline
-// replay selected (`DXMT9_OFFLOAD_COMMIT_REPLAY=0`), there is no worker to
+// replay selected, there is no worker to
 // carry the task and the unlock must stay byte-identical to the synchronous
 // path. `hasVersionedBacking` is the pool record's own rename-ring test: a
 // non-versioned record has no second entry to rotate to, so R-BACK-44.2 step 2
