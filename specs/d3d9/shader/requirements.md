@@ -631,3 +631,103 @@ audit complements source-contract tests by verifying compiler-emitted machine
 code shape (zero stack spills, no unintended `sample_mask`/`zs_emit`, zero
 unrecognized opcodes) and does NOT substitute for `R-CORE-SHADER-8.3`'s
 runtime correctness oracle or Xcode GPU counter gates.
+
+---
+
+## 9. Typed SSA ShaderIR (`dxmt9::ir`)
+
+**R-CORE-SHADER-9.1** The translator must provide an ADT-based typed SSA/CFG
+intermediate representation (`dxmt9::ir::IrModule`) using strongly typed handle
+IDs (`ValueId`, `BlockId`, `InputId`, `OutputId`, `SamplerId`, `ScratchId`),
+explicit scalar/vector `ValueType`s, and closed `std::variant` instruction and
+terminator payloads. The IR must remain a copyable value type free of raw
+external pointers.
+
+**R-CORE-SHADER-9.2** `lowerD3dbcToSsaIr()` must promote non-indexed temporary
+(`r0..r31`) and output registers plus compile-time `DEF` constants to SSA
+values (`mem2reg`) across structured `IF/ELSE/ENDIF` blocks with explicit `Phi`
+nodes, while isolating relative-indexed register accesses into explicit
+`ScratchId` storage rather than forcing unindexed registers into arrays.
+
+**R-CORE-SHADER-9.3** A total structural verifier (`verifyIr()`) must validate
+SSA single-definition, dominator-tree reachability/dominance, exact operand and
+result `ValueType` contracts, lane/swizzle bounds, `Phi` predecessor matching,
+and mandatory-Float output invariants (`Position`, `Depth`). Verification
+failures must return a structured error without invoking code emitters.
+
+**R-CORE-SHADER-9.4** SSA optimization passes (`optimizeSsaIr()`: constant
+folding, algebraic simplification, dominator-scoped CSE, dead-branch folding,
+and worklist DCE) must be deterministic pure value transforms that preserve
+`verifyIr()` invariants and observable shader semantics.
+
+**R-CORE-SHADER-9.5** `inferPrecision()` must execute the `{Float, Half}`
+dataflow lattice (`R-CORE-SHADER-3.1`–`3.7`) over the SSA IR without modifying
+IR validity, and `emitSsaIrToMsl()` must emit deterministic, valid MSL from
+`IrModule`.
+
+**R-CORE-SHADER-9.6** All `dxmt9::ir` lowering, verification, optimization,
+precision, and emission modules must compile and pass native tests without
+Wine, Metal, Objective-C++, or external LLVM dependencies.
+
+---
+
+## 10. Clean-Room Direct AIR / `.metallib` Backend (`dxmt9::air`)
+
+**R-CORE-SHADER-10.1** The clean-room AIR backend must serialize `IrModule` into
+standard LLVM Bitcode v2 wrapped in an `MTLB` container using pure MIT-licensed
+C++20 code (`dxmt9_air_bitcode_writer.*`, `dxmt9_shader_air_emitter.*`), with
+zero external LLVM/Clang library dependencies and zero LGPL code imports.
+
+**R-CORE-SHADER-10.2** `emitSsaIrToMetallib()` must be deterministic: equal
+`(IrModule, AirEmitOptions)` inputs must produce byte-identical `.metallib`
+outputs across calls and processes, including exact FIPS 180-4 SHA-256 bitcode
+hashes and `MTLB` section offsets.
+
+**R-CORE-SHADER-10.3** AIR emission must fail closed: invalid IR or any
+unsupported opcode/abi feature must return `AirEmitResult{ .ok = false }` with
+empty `metallibBytes` and a diagnostic message, allowing callers to fall back
+to the MSL emitter cleanly.
+
+**R-CORE-SHADER-10.4** Valid `.metallib` payloads emitted for supported SM2/SM3
+shaders must load cleanly via `MTLDevice newLibraryWithData:` and build valid
+`MTLRenderPipelineState` objects on Apple Silicon Metal without driver errors.
+
+**R-CORE-SHADER-10.5** The direct AIR backend must remain opt-in and
+default-off behind `DXMT9_SHADER_AIR_BACKEND` (`0` default) until all
+differential correctness, AGX binary audit, and runtime benchmark promotion
+gates pass. `DXMT9_SHADER_AIR_BACKEND` must be documented in
+`agents/rules/environment_variables_encoder.rules.md`.
+
+**R-CORE-SHADER-10.6** Any runtime or archive cache consuming AIR-emitted
+libraries must isolate AIR cache keys from MSL cache keys so artifacts never
+collide across backend modes.
+
+---
+
+## 11. Differential Verification, AGX Binary Audit, and Cold-Compile Benchmark
+
+**R-CORE-SHADER-11.1** `dxmt9-shader-ssa-ir-spec` must include positive and
+negative `verifyIr()` tests for every invariant in `R-CORE-SHADER-9.3` as well
+as `R-CORE-SHADER-8.5` precision-inference lattice property checks.
+
+**R-CORE-SHADER-11.2** `dxmt9-shader-ssa-ir-spec` must run a software VM
+differential property suite comparing decoded D3DBC semantics against pre-opt
+and post-opt `IrModule` execution across seeded random SM2/SM3 shaders and
+corner-case inputs.
+
+**R-CORE-SHADER-11.3** `dxmt9-shader-air-diff-spec` must run grammar-based
+differential fuzzing on Apple Silicon hardware, compiling paired VS+FS programs
+through both MSL (`newLibraryWithSource:`) and AIR `.metallib`
+(`newLibraryWithData:`), rendering to `RGBA8Unorm` and `RGBA16Float` targets,
+and asserting active-pixel coverage, `<= 1 LSB` colour parity, and exact
+alpha/discard parity.
+
+**R-CORE-SHADER-11.4** `agx_archive_compile.mm` and `dxmt9-shader-air-diff-spec`
+must extract compiled `MTLBinaryArchive` machine code for both MSL and AIR
+variants and verify via `subprojects/applegpu` G13 disassembly that AIR output
+exhibits zero `stack_store`/`stack_load` spills, zero `TODO` opcodes, and
+non-regressing `sample_mask`/`zs_emit` behaviour.
+
+**R-CORE-SHADER-11.5** `dxmt9-shader-air-diff-spec` must measure and report
+cold-compile latency comparing `newLibraryWithSource:` (MSL) against
+`newLibraryWithData:` (AIR `.metallib`) across distinct shader pairs.

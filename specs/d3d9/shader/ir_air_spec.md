@@ -1,0 +1,260 @@
+---
+type: "Spec"
+title: "Typed SSA ShaderIR and Direct AIR Backend Spec"
+description: "ADT-typed SSA/CFG ShaderIR, clean-room LLVM Bitcode / MTLB emitter, dual-backend fallback, and differential AGX verification."
+tags: [specs, d3d9, shader, ir, air, spec]
+---
+
+# Typed SSA ShaderIR and Direct AIR Backend Spec
+
+This document specifies the typed SSA/CFG intermediate representation
+(`dxmt9::ir`) and the clean-room direct Apple Intermediate Representation (AIR)
+/ `.metallib` emitter (`dxmt9::air`) defined by `R-CORE-SHADER-9.*` through
+`R-CORE-SHADER-11.*` in [requirements.md](requirements.md). It extends
+[spec.md](spec.md) without replacing the existing MSL oracle and fallback path.
+
+Two architectural principles govern this subsystem:
+
+1. **Algebraic Data Type (ADT) safety at compile time.** Instructions,
+   terminators, and structured CFG regions are closed `std::variant` sums
+   indexed by strongly typed IDs (`ValueId`, `BlockId`, `InputId`, `OutputId`,
+   `SamplerId`, `ScratchId`). Structural invariants are enforced by a total
+   `verifyIr()` pass before emission.
+2. **Clean-room zero-dependency AIR emission with live MSL differential oracle.**
+   The AIR backend emits standard LLVM Bitcode v2 wrapped in an `MTLB`
+   container directly in pure C++20 without linking LLVM, Clang, or any
+   external LGPL code. The existing MSL emitter remains an independent
+   correctness oracle and automatic fallback whenever AIR lowering is
+   unsupported or disabled.
+
+---
+
+## 1. Overview & Dual-Backend Pipeline
+
+```mermaid
+flowchart LR
+    BC["D3D9 bytecode / FFP"] --> DEC["Decoder\ndxmt9_shader_decoder.cpp"]
+    DEC -->|"Decoded SM1/2/3"| LOW["SSA Lowering\ndxmt9_shader_ssa_ir.cpp"]
+    LOW --> IR[["ADT Typed SSA ShaderIR\n(dxmt9::ir::IrModule)"]]
+    IR --> VER1["Structural Verifier\n(verifyIr)"]
+    VER1 --> OPT["Pure SSA Opt & Precision\n(fold, CSE, DCE, FP16 plan)"]
+    OPT --> VER2["Post-Opt Verifier\n(verifyIr)"]
+    VER2 -->|"Oracle / Fallback"| MSL["MSL Emitter\n(emitSsaIrToMsl)"]
+    VER2 -->|"Opt-In DXMT9_SHADER_AIR_BACKEND=1"| AIR["Clean-Room AIR Emitter\n(dxmt9_shader_air_emitter.cpp)"]
+    AIR --> BCW["Bitcode + MTLB Writer\n(dxmt9_air_bitcode_writer.cpp)"]
+    MSL -->|"newLibraryWithSource:"| LIB["MTLLibrary / BinaryArchive"]
+    BCW -->|"newLibraryWithData:"| LIB
+    LIB --> AGX["Apple AGX PSO / Hardware"]
+```
+
+Ownership map:
+
+| Stage | File | Owns |
+|---|---|---|
+| Typed SSA IR, lowering, verifier, opt, precision, MSL emit | `src/dxmt9/dxmt9_shader_ssa_ir.{hpp,cpp}` | `dxmt9::ir` ADT types, D3DBC-to-SSA mem2reg lowering, dominance/type verification, optimization passes, precision plan, and SSA-to-MSL emitter |
+| Clean-room LLVM Bitcode & `MTLB` container | `src/dxmt9/dxmt9_air_bitcode_writer.{hpp,cpp}` | Bitstream encoding, FIPS 180-4 SHA-256, `MTLB` header and section tags |
+| SSA IR to AIR bitcode lowering | `src/dxmt9/dxmt9_shader_air_emitter.{hpp,cpp}` | LLVM Bitcode v2 module construction, `air.*` intrinsics, AIR metadata schema, fail-closed `AirEmitResult` |
+| Metal library loading | `src/dxmt9/dxmt9_shader_archive.{hpp,mm}` | `makeLibraryFromData()` (`newLibraryWithData:`), archive integration |
+
+Boundary rules:
+
+- All files in `dxmt9_shader_pipeline_srcs` (`dxmt9_shader_ssa_ir.cpp`,
+  `dxmt9_air_bitcode_writer.cpp`, `dxmt9_shader_air_emitter.cpp`) must remain
+  pure C++20 value transforms free of Wine, Metal, Objective-C++, and external
+  LLVM headers (`R-CORE-SHADER-9.6`, `R-CORE-SHADER-10.1`).
+- Objective-C++ `MTLDevice` calls (`newLibraryWithData:`) stay strictly inside
+  `.mm` files (`dxmt9_shader_archive.mm`).
+
+---
+
+## 2. ADT Typed SSA/CFG ShaderIR (`dxmt9::ir`)
+
+### 2.1 Strongly Typed Handles and Types
+
+Handles use distinct wrapper structs (`u32 id = kInvalid`, `valid()`,
+`<=>`) so value, block, input, output, sampler, and scratch indices cannot be
+accidentally mixed:
+
+- `ValueId`, `BlockId`, `InputId`, `OutputId`, `SamplerId`, `ScratchId`.
+- `ScalarType`: `{ Void, Bool, Int32, UInt32, Float16, Float32 }`.
+- `ValueType`: `(ScalarType scalar, u8 lanes)` where `lanes` is `0` for `Void`
+  and `1..4` for scalar/vector values.
+- `PrecisionHint`: `{ Full, Partial }` (preserves D3D9 `_pp` permission).
+
+### 2.2 Closed Instruction and Terminator ADTs
+
+`InstPayload` is a closed `std::variant` over typed instruction nodes:
+
+- Constants: `ConstFloat`, `ConstFloat4`, `ConstInt`, `ConstBool`.
+- Stage/resource reads: `LoadInput`, `LoadConstFloat` (direct or relative
+  `c[relAddr + index]`), `LoadConstInt`, `LoadConstBool`.
+- Relative-indexed scratch fallback: `LoadScratch`, `StoreScratch`.
+- Pure math & vector ops: `UnaryOp`, `BinaryOp`, `TernaryOp`, `Swizzle`,
+  `ExtractLane`, `ConstructVec`, `WriteMaskMerge`.
+- Texture & side effects: `SampleTex`, `Discard` (`TEXKILL` / alpha-test),
+  `StoreOutput`.
+- SSA merge: `Phi` (`std::vector<std::pair<BlockId, ValueId>>`).
+
+`Terminator` is a closed `std::variant`:
+
+- `Return{}`
+- `Branch{ BlockId target }`
+- `CondBranch{ ValueId cond, BlockId thenBlock, BlockId elseBlock }`
+
+### 2.3 Structured CFG Regions & SSA Mem2Reg Promotion
+
+- Non-indexed D3D9 temporary registers (`r0..r31`) and stage output slots are
+  promoted to pure SSA values (`mem2reg`) during `lowerD3dbcToSsaIr()`.
+- Relative-indexed temporary or output registers fall back explicitly to a
+  declared `ScratchId` (`LoadScratch` / `StoreScratch`) rather than forcing
+  non-indexed registers into stack arrays.
+- `DEF` float constant declarations are captured in `defFloats` and propagated
+  as compile-time SSA constants; relative reads over constants overlay any
+  affected `DEF` entries without materializing a `float4[256]` local array.
+- Structured control flow (`IfNode`, `LoopNode`, `BlockNode`) is recorded in
+  `IrModule::structuredBody` alongside explicit CFG blocks and `Phi` nodes so
+  emitters can traverse structured blocks directly without heuristic relooping.
+
+---
+
+## 3. Structural IR Verifier & Pure Passes
+
+### 3.1 `verifyIr(const IrModule&)`
+
+`verifyIr()` checks and returns a deterministic `VerifyResult` (`ok`, `error`,
+`badBlock`, `badInst`):
+
+1. Module has a valid entry block (`BlockId{0}`) and every block has a valid
+   terminator referencing valid target `BlockId`s.
+2. Every `ValueId` is defined exactly once by a live instruction in a reachable
+   block and referenced only by instructions it dominates (with `Phi` incoming
+   values checked at their corresponding predecessor blocks).
+3. Operand `ValueType` scalar kinds and lane counts match each `InstPayload`
+   contract; `Swizzle` and `ExtractLane` indices are strictly `< src.lanes`.
+4. `Phi` incoming predecessor sets match the CFG predecessors of the owning
+   block and every incoming `ValueId` matches the `Phi` result type.
+5. Mandatory-Float outputs (vertex `Position`, pixel `Depth`) retain `Float32`
+   scalar type.
+
+### 3.2 Pure Transformation Pass Order
+
+`optimizeSsaIr()` runs deterministic pure value passes and must preserve
+`verifyIr(mod).ok`:
+
+1. Constant folding and algebraic simplification (scalar/vector ALU, `Swizzle`,
+   `ExtractLane(ConstructVec(...))`, `WriteMaskMerge` full-mask collapse,
+   `Select` on constant `Bool`).
+2. Dominator-scoped Common Subexpression Elimination (CSE) on pure nodes.
+3. Dead-branch simplification (`CondBranch` on constant `Bool` collapsed to
+   `Branch` with single-predecessor `Phi` cleanup).
+4. Worklist Dead-Code Elimination (DCE) seeded by side-effecting roots
+   (`StoreOutput`, `StoreScratch`, `Discard`, `CondBranch` conditions).
+
+`inferPrecision()` implements the monotone `{Float, Half}` dataflow lattice
+specified in [spec.md](spec.md) §4 (`R-CORE-SHADER-3.1`–`3.7`) over the typed
+SSA graph, seeding `Float` at mandatory-Float roots and emitting explicit
+`ShaderPrecisionPlan` boundary cast sites.
+
+---
+
+## 4. Clean-Room AIR Bitcode & `.metallib` Backend (`dxmt9::air`)
+
+### 4.1 Zero-Dependency Bitstream & Container
+
+`dxmt9_air_bitcode_writer.{hpp,cpp}` implements:
+
+- **LLVM Bitstream writer**: standard magic (`0x42 0x43 0xC0 0xDE`), fixed-width
+  and VBR fields, `Char6` strings, 32-bit word alignment, sub-block enter/exit
+  length patching, unabbreviated records, and blobs.
+- **LLVM Bitcode v2 layout**: `IDENTIFICATION_BLOCK`, `MODULE_BLOCK` (version 2,
+  `air64-apple-macosx14.0.0` triple and data layout), `STRTAB_BLOCK`,
+  `TYPE_BLOCK`, `CONSTANTS_BLOCK`, `FUNCTION_BLOCK`, `METADATA_BLOCK`, and
+  `METADATA_KIND_BLOCK`.
+- **Clean-room FIPS 180-4 SHA-256** over the emitted bitcode stream.
+- **`MTLB` container writer**: 88-byte `MTLB` header followed by function entries
+  (`NAME`, `TYPE`, `HASH`, `MDSZ`, `OFFT`, `VERS`, `ENDT`), public metadata
+  (`VATT` and `VATY` omitted when a vertex shader has zero attributes, followed
+  by `ENDT`), private metadata (`ENDT`), and raw LLVM bitcode payload.
+
+### 4.2 Apple AIR Lowering & Metadata Schema
+
+`dxmt9_shader_air_emitter.{hpp,cpp}` consumes `const ir::IrModule&` and produces
+`AirEmitResult`:
+
+- Emits `!air.version` (`{2, 6, 0}`), `!air.language_version` (`{"Metal", 3, 1, 0}`),
+  `!air.compile_options`, and stage entry metadata (`!air.vertex` /
+  `!air.fragment`).
+- Maps stage inputs/outputs (`air.vertex_input`, `air.position`,
+  `air.vertex_output`, `air.fragment_input`, `air.render_target`, `air.depth`)
+  and constant buffers (`air.buffer` in `addrspace(2)`).
+- Maps `dxmt9::ir` ops onto LLVM arithmetic/vector/CFG instructions and `air.*`
+  intrinsics (`air.fabs`, `air.fma`, `air.fmin`, `air.fmax`, `air.fast_sin`,
+  `air.fast_cos`, `air.fast_rsqrt`, `air.fast_pow`, `air.fast_exp2`,
+  `air.fast_log2`, `air.fract`, `air.saturate`, `air.discard_fragment`).
+
+### 4.3 Fail-Closed Contract
+
+If `mod.hasUnsupportedLowering`, `!verifyIr(mod).ok`, or an instruction lies
+outside the supported AIR lowering subset, `emitSsaIrToMetallib()` must return
+`AirEmitResult{ .ok = false, .metallibBytes = {}, .error = ... }` without
+emitting partial `.metallib` bytes. Callers fall back to MSL (`emitSsaIrToMsl`
+or `makeTranslated*Source`).
+
+---
+
+## 5. Dual-Backend ABI & Fallback Policy
+
+- **Default-off opt-in**: `DXMT9_SHADER_AIR_BACKEND` defaults to `0` (MSL
+  backend). Setting `DXMT9_SHADER_AIR_BACKEND=1` enables the experimental
+  clean-room AIR `.metallib` path with automatic fallback to MSL on any
+  `!ok` emission or `newLibraryWithData:` load error.
+- **Cache key isolation**: AIR-emitted libraries carry a backend discriminant bit
+  in their archive/PSO cache key so AIR and MSL artifacts never collide.
+- **ABI drift resilience**: Because Apple AIR is a private Apple bitcode ABI,
+  any future macOS change that rejects emitted `.metallib` bytes automatically
+  falls back to the MSL emitter without breaking rendering.
+
+---
+
+## 6. Four-Layer Verification & Promotion Gate
+
+Against `specs/verification/requirements.md` `R-VERIF-1.5`–`1.8`, the IR and
+AIR emitter passes are **pure value transforms** (not stateful queue/encoder
+mutations); therefore, instead of TLA+ state machines, correctness is gated by
+four deterministic layers:
+
+1. **Layer 1 — Structural ADT & Verifier Gate (`dxmt9-shader-ssa-ir-spec`)**:
+   Positive and negative tests proving `verifyIr()` rejects every malformed
+   type, lane, dominance, and `Phi` invariant, plus `R-CORE-SHADER-8.5`
+   precision-inference property validation.
+2. **Layer 2 — Software VM Differential Property & Fuzz Gate (`dxmt9-shader-ssa-ir-spec`)**:
+   Evaluates `IrModule` on an independent software VM and compares outputs
+   against the legacy D3DBC VM across seeded random SM2/SM3 VS/PS programs
+   (pre-opt `IrModule` == D3DBC VM, and post-opt `IrModule` == pre-opt
+   `IrModule`).
+3. **Layer 3 — Offline `applegpu` AGX G13 Binary Comparison (`dxmt9-shader-air-diff-spec`)**:
+   Compiles representative shaders via both MSL and AIR `.metallib` into
+   `MTLBinaryArchive` (`agx_archive_compile.mm`) and inspects `subprojects/applegpu`
+   disassembly to assert zero `stack_store`/`stack_load` spills, zero `TODO`
+   opcodes, and non-regressing `sample_mask`/`zs_emit` placement.
+4. **Layer 4 — Live Metal GPU Pixel Differential Oracle & Cold-Compile Benchmark (`dxmt9-shader-air-smoke-spec`, `dxmt9-shader-air-diff-spec`)**:
+   Loads both MSL and AIR libraries on Apple Silicon (`newLibraryWithSource:` vs
+   `newLibraryWithData:`), builds paired `MTLRenderPipelineState` objects,
+   renders seeded random SM2/SM3 VS+FS shader pairs into `RGBA8Unorm` and
+   `RGBA16Float` targets, asserts active-pixel coverage, `<= 1 LSB` colour
+   tolerance and exact discard/alpha parity, and reports cold-compile latency
+   (`msl_lib_ms` vs `air_lib_ms`).
+
+Promotion from default-off (`DXMT9_SHADER_AIR_BACKEND=0`) to default-on is
+blocked until all four layers pass across the full shader corpus (including
+texture sampling and argbuf hybrid parity) and wild benchmark lanes
+(3DMark05, SFIV) show zero pixel regressions and neutral/improved GPU counters.
+
+---
+
+## 7. License & Provenance Boundary
+
+All files implementing `dxmt9::ir` and `dxmt9::air` (`dxmt9_shader_ssa_ir.*`,
+`dxmt9_air_bitcode_writer.*`, `dxmt9_shader_air_emitter.*`) must remain 100%
+clean-room MIT-licensed dxmt9 code. No source code may be copied from Wine or
+from LGPL-licensed files in external repositories.

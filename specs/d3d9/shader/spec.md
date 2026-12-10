@@ -23,6 +23,10 @@ Two themes run through every section:
    exercisable without Wine, Metal, or GPU timing. This is the
    `codebase_conventions` rule applied to the shader layer.
 
+For the typed ADT SSA/CFG `ShaderIR` (`dxmt9::ir`) and the clean-room direct
+AIR / `.metallib` backend (`dxmt9::air`, `R-CORE-SHADER-9.*`–`11.*`), see the
+companion specification [ir_air_spec.md](ir_air_spec.md).
+
 ---
 
 ## 1. Pipeline Overview
@@ -912,6 +916,7 @@ refactoring; pinning it as a property forecloses that drift.
 | R-CORE-SHADER-7.1..7.4 | env-var documentation audit; dump-shader path exercised by `scripts/tools/finalize_3dmark05_perf_probe.sh` shader-dump matching |
 | R-CORE-SHADER-8.1..8.11 | meson `dxmt9-shader-*` targets above; formal/property suites in §9.5 (including SM 1.x clamp gating 8.10); `specs/d3d9/gap.md` rows for any unimplemented item |
 | R-CORE-SHADER-8.12 | `dxmt9-applegpu-pin`, `dxmt9-shader-agx-manifest-check`, `dxmt9-test-check-shader-agx-manifest`, and `dxmt9-shader-agx-audit` (`tests/native/shader/agx/MANIFEST.toml`, `subprojects/applegpu/`), emitting `agx_audit_receipt.json` (`dxmt9.agx_audit_receipt.v1`) |
+| R-CORE-SHADER-9.1..11.5 | Specified in [ir_air_spec.md](ir_air_spec.md); verified by `dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-air-smoke-spec`, and `dxmt9-shader-air-diff-spec` |
 | Cache observability cross-link | The backend / perf-attribution layer must surface `pipeline_build_*`, `pipeline_hit`, `pipeline_miss`, and `cold_compile_count_after_warm` counters keyed by the cache hash composed in §7.1. The shader spec defines the key composition; the backend spec defines counter publication. A backend change that breaks attribution from a hash bucket back to the spec axis that produced it is a regression. |
 
 Open gaps (live in `specs/d3d9/gap.md`):
