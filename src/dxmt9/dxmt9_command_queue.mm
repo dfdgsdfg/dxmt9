@@ -372,7 +372,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   }();
   static const std::uint32_t kDeferredCbTimeoutMs = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_TIMEOUT_MS");
-    return (val && *val >= 1u) ? *val : 10u;
+    return (val && *val >= 1u) ? *val : 3u;
   }();
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
@@ -487,16 +487,15 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
     } else if (auto* texUpload = std::get_if<direct_wire::DirectTextureUploadTask>(&item.payload)) {
       if (texUpload->inlineApplyFn) {
-        const bool hadComputeEnc = ops.hasActiveComputeEncoder();
         succeeded =
             texUpload->inlineApplyFn(texUpload->applyCtx, &encodeInlineTextureTrampoline, &ops);
         if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
           encoder.noteExternalRenderPassClosed();
         }
         if (succeeded && ops.hasActiveCommandBuffer()) {
-          if (!hadComputeEnc) {
-            ++passesInOpenCb;
-          }
+          // Bound coalesced inline uploads per CB so level-loading storms (1000+
+          // textures) flush incrementally instead of exceeding the GPU watchdog.
+          ++passesInOpenCb;
           if (lastDeferredSeq == 0) {
             orphanCbActive_.store(true, std::memory_order_release);
           }

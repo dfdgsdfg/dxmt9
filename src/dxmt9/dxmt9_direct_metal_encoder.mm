@@ -281,9 +281,16 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     }
     return true;
   }
-  // Coalesce Present directly into the active frame Metal 4 CB so each frame
-  // submits 1 CB instead of splitting Scene + Present across 2 CBs and an extra
-  // MTLEvent round-trip.
+  // Keep Present in its own Metal 4 CB so `[q waitForDrawable:]` /
+  // `[q signalDrawable:]` never wraps multi-pass scene/upload work on Apple
+  // Silicon Metal 4 (coalescing Scene+Present triggers MTL4CommandQueueErrorTimeout
+  // code=1 on CoP).
+  if (stagedPresentPending_ && activeMetal4_.valid() &&
+      (activeCbHasEncodedWork_ || activeCbNeedsIntraFenceWait_)) {
+    if (!commitSubCommandBuffer(false, seq, false, 0)) {
+      return false;
+    }
+  }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
   Presenter::Metal4PresentOutput presentOut{};
   if (stagedPresentPending_) {
