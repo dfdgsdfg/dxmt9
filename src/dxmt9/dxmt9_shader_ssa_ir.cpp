@@ -308,15 +308,40 @@ class SsaBuilder {
     }
     InputId id{static_cast<u32>(mod.inputs.size())};
     u32 loc = regIndex;
+    auto isInputLocUsed = [&](u32 candidate) {
+      for (const auto& existing : mod.inputs) {
+        if (mod.stage == D3DShaderStage::Pixel &&
+            (existing.semantic == InputSemantic::VPos || existing.semantic == InputSemantic::VFace)) {
+          continue;
+        }
+        if (existing.locationIndex == candidate) {
+          return true;
+        }
+      }
+      return false;
+    };
     if (mod.stage == D3DShaderStage::Pixel && kind == D3DRegisterKind::TexCoordOut) {
-      loc = 2u + regIndex;
+      loc = (regIndex < 8u) ? (2u + regIndex) : (12u + (regIndex - 8u));
     } else if (mod.stage == D3DShaderStage::Pixel && kind == D3DRegisterKind::Input) {
       if (sem == InputSemantic::Color) {
-        loc = regIndex;
+        loc = (mod.major >= 3u) ? usageIndex : regIndex;
       } else if (sem == InputSemantic::Texcoord) {
-        loc = 2u + usageIndex;
-      } else {
-        loc = regIndex;
+        loc = (usageIndex < 8u) ? (2u + usageIndex) : (12u + (usageIndex - 8u));
+      } else if (sem == InputSemantic::Fog) {
+        loc = 10u;
+      } else if (sem == InputSemantic::PointSize) {
+        loc = 11u;
+      } else if (sem != InputSemantic::VPos && sem != InputSemantic::VFace) {
+        loc = 20u + usageIndex;
+      }
+    }
+    if (mod.stage == D3DShaderStage::Pixel &&
+        sem != InputSemantic::VPos && sem != InputSemantic::VFace) {
+      if (isInputLocUsed(loc)) {
+        loc = std::max(loc + 1u, 20u);
+        while (isInputLocUsed(loc)) {
+          ++loc;
+        }
       }
     }
     InputDecl decl;
@@ -345,15 +370,34 @@ class SsaBuilder {
     }
     OutputId id{static_cast<u32>(mod.outputs.size())};
     u32 loc = 0u;
+    auto isOutputLocUsed = [&](u32 candidate) {
+      for (const auto& existing : mod.outputs) {
+        if (existing.semantic == OutputSemantic::Position) {
+          continue;
+        }
+        if (existing.locationIndex == candidate) {
+          return true;
+        }
+      }
+      return false;
+    };
     if (mod.stage == D3DShaderStage::Vertex) {
       switch (sem) {
         case OutputSemantic::Position: loc = 0u; break;
         case OutputSemantic::Color: loc = 0u; break;
         case OutputSemantic::SecondaryColor: loc = 1u; break;
-        case OutputSemantic::Texcoord: loc = 2u + usageIndex; break;
+        case OutputSemantic::Texcoord:
+          loc = (usageIndex < 8u) ? (2u + usageIndex) : (12u + (usageIndex - 8u));
+          break;
         case OutputSemantic::Fog: loc = 10u; break;
         case OutputSemantic::PointSize: loc = 11u; break;
-        default: loc = regIndex; break;
+        default: loc = 20u + usageIndex; break;
+      }
+      if (sem != OutputSemantic::Position && isOutputLocUsed(loc)) {
+        loc = std::max(loc + 1u, 20u);
+        while (isOutputLocUsed(loc)) {
+          ++loc;
+        }
       }
     } else {
       loc = regIndex;
@@ -1954,6 +1998,54 @@ VerifyResult verifyIr(const IrModule& mod) {
       }
     }
   }
+
+  {
+    std::set<u32> usedLocs;
+    if (mod.stage == D3DShaderStage::Pixel) {
+      for (const auto& in : mod.inputs) {
+        if (in.semantic == InputSemantic::VPos || in.semantic == InputSemantic::VFace) {
+          continue;
+        }
+        if (!usedLocs.insert(in.locationIndex).second) {
+          return {false, "duplicate pixel input locationIndex", kInvalidId, kInvalidId};
+        }
+      }
+    } else {
+      for (const auto& outDecl : mod.outputs) {
+        if (outDecl.semantic == OutputSemantic::Position) {
+          continue;
+        }
+        if (!usedLocs.insert(outDecl.locationIndex).second) {
+          return {false, "duplicate vertex output locationIndex", kInvalidId, kInvalidId};
+        }
+      }
+    }
+  }
+
+  auto checkStructured = [&](auto& self, const std::vector<StructuredNode>& nodes) -> VerifyResult {
+    for (const auto& node : nodes) {
+      if (const auto* ifn = std::get_if<IfNode>(&node)) {
+        if (!ifn->condBlock.valid() || ifn->condBlock.id >= numBlocks) {
+          return {false, "IfNode condBlock out of range", kInvalidId, kInvalidId};
+        }
+        const auto* cbr = std::get_if<CondBranch>(&mod.blocks[ifn->condBlock.id].terminator);
+        if (!cbr) {
+          return {false, "IfNode condBlock terminator must be CondBranch", ifn->condBlock.id, kInvalidId};
+        }
+        if (!ifn->cond.valid() || ifn->cond.id >= numInsts || ifn->cond != cbr->cond) {
+          return {false, "IfNode condition out of sync with CondBranch", ifn->condBlock.id, kInvalidId};
+        }
+        if (auto r = self(self, ifn->thenBody); !r.ok) return r;
+        if (auto r = self(self, ifn->elseBody); !r.ok) return r;
+      } else if (const auto* ln = std::get_if<LoopNode>(&node)) {
+        if (auto r = self(self, ln->body); !r.ok) return r;
+      }
+    }
+    return {true, {}, kInvalidId, kInvalidId};
+  };
+  if (auto r = checkStructured(checkStructured, mod.structuredBody); !r.ok) {
+    return r;
+  }
   return {true, {}, kInvalidId, kInvalidId};
 }
 
@@ -2009,7 +2101,9 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
         const u32 usage = (semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
         const u32 usageIdx = (semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
         const bool centroid = (decodeDestModifier(inst.operands[1]) & 0x4u) != 0u;
-        const auto sem = classifyInputSemantic(decoded.stage, reg.kind, reg.index, usage, usageIdx, true);
+        const auto sem = classifyInputSemantic(
+            decoded.stage, reg.kind, reg.index, usage, usageIdx,
+            decoded.stage == D3DShaderStage::Vertex || decoded.major >= 3u);
         b.ensureInput(reg.index, reg.kind, sem, usage, usageIdx, centroid);
       } else if (decoded.stage == D3DShaderStage::Pixel &&
                  (reg.kind == D3DRegisterKind::TexCoordOut || reg.kind == D3DRegisterKind::MiscType)) {
@@ -2479,12 +2573,31 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
     }
   }
 
+  auto syncStructuredIfConds = [&](auto& self, std::vector<StructuredNode>& nodes) -> void {
+    for (auto& node : nodes) {
+      if (auto* ifn = std::get_if<IfNode>(&node)) {
+        if (ifn->condBlock.valid() && ifn->condBlock.id < mod.blocks.size()) {
+          if (const auto* cbr = std::get_if<CondBranch>(&mod.blocks[ifn->condBlock.id].terminator)) {
+            ifn->cond = cbr->cond;
+          }
+        }
+        self(self, ifn->thenBody);
+        self(self, ifn->elseBody);
+      } else if (auto* ln = std::get_if<LoopNode>(&node)) {
+        self(self, ln->body);
+      }
+    }
+  };
+  syncStructuredIfConds(syncStructuredIfConds, mod.structuredBody);
+
   // Pass 3: Dead-branch folding for CondBranch on constant Bool.
   if (opts.enableDeadBranchElimination) {
     bool foldedAny = false;
+    std::map<u32, bool> foldedIfDecision;
     for (u32 b = 0; b < mod.blocks.size(); ++b) {
       if (auto* cbr = std::get_if<CondBranch>(&mod.blocks[b].terminator)) {
         if (auto cb = asConstBool(mod, cbr->cond)) {
+          foldedIfDecision[b] = *cb;
           const BlockId liveTarget = *cb ? cbr->thenBlock : cbr->elseBlock;
           const BlockId deadTarget = *cb ? cbr->elseBlock : cbr->thenBlock;
           mod.blocks[b].terminator = Branch{liveTarget};
@@ -2496,31 +2609,30 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
     }
     if (foldedAny) {
       const CfgAnalysis cfg = analyzeCfg(mod);
-      std::map<u32, bool> foldedIfDecision;
-      for (u32 b = 0; b < mod.blocks.size(); ++b) {
-        if (auto* br = std::get_if<Branch>(&mod.blocks[b].terminator)) {
-          // Record any block whose CondBranch was folded by comparing against structured IfNodes.
-          (void)br;
-        }
-      }
       auto simplifyNodes = [&](auto& self, std::vector<StructuredNode>& nodes) -> void {
         std::vector<StructuredNode> outNodes;
         outNodes.reserve(nodes.size());
         for (auto& node : nodes) {
-          if (auto* ifn = std::get_if<IfNode>(&node)) {
+          if (auto* bn = std::get_if<BlockNode>(&node)) {
+            if (bn->block.valid() && bn->block.id < cfg.reachable.size() &&
+                !cfg.reachable[bn->block.id]) {
+              continue;
+            }
+          } else if (auto* ifn = std::get_if<IfNode>(&node)) {
+            if (ifn->condBlock.valid() && ifn->condBlock.id < cfg.reachable.size() &&
+                !cfg.reachable[ifn->condBlock.id]) {
+              continue;
+            }
             self(self, ifn->thenBody);
             self(self, ifn->elseBody);
-            if (ifn->condBlock.valid() && ifn->condBlock.id < mod.blocks.size() &&
-                std::holds_alternative<Branch>(mod.blocks[ifn->condBlock.id].terminator)) {
-              const auto& br = std::get<Branch>(mod.blocks[ifn->condBlock.id].terminator);
-              const bool tookThen = !ifn->thenBody.empty() &&
-                                    std::holds_alternative<BlockNode>(ifn->thenBody.front()) &&
-                                    std::get<BlockNode>(ifn->thenBody.front()).block == br.target;
-              auto& chosen = tookThen ? ifn->thenBody : ifn->elseBody;
-              for (auto& ch : chosen) {
-                outNodes.push_back(std::move(ch));
+            if (ifn->condBlock.valid()) {
+              if (auto dit = foldedIfDecision.find(ifn->condBlock.id); dit != foldedIfDecision.end()) {
+                auto& chosen = dit->second ? ifn->thenBody : ifn->elseBody;
+                for (auto& ch : chosen) {
+                  outNodes.push_back(std::move(ch));
+                }
+                continue;
               }
-              continue;
             }
           } else if (auto* ln = std::get_if<LoopNode>(&node)) {
             self(self, ln->body);
@@ -2596,6 +2708,7 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
       }
     }
   }
+  syncStructuredIfConds(syncStructuredIfConds, mod.structuredBody);
 
   // Pass 4: Worklist DCE from side-effecting roots.
   if (opts.enableDce) {

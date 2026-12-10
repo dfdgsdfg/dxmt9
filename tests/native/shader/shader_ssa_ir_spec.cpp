@@ -13,6 +13,7 @@
 #include <iostream>
 #include <map>
 #include <random>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -734,6 +735,82 @@ void runDifferentialVmPropertyTests() {
   check(totalStats.dceEliminated > 0u, "expected DCE eliminations in SSA optimizer");
 }
 
+void testPs30FogAndTexcoordLocationNoCollision() {
+  // Reproduces SFIV ps_3_0 pattern where v4=TEXCOORD3 (locn5) and v5=FOG previously
+  // both received locationIndex 5, producing invalid duplicated [[user(locn5)]] in MSL.
+  std::vector<u32> words = {
+      makeVersionToken(false, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u), makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 1u), makeDst(kD3DSPR_INPUT, 2u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 2u), makeDst(kD3DSPR_INPUT, 3u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 3u), makeDst(kD3DSPR_INPUT, 4u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(11u, 0u), makeDst(kD3DSPR_INPUT, 5u),
+      makeInst(kD3DSIO_ADD, 3u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_INPUT, 0u), makeSrc(kD3DSPR_INPUT, 4u),
+      makeInst(kD3DSIO_ADD, 3u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_INPUT, 5u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  const SpirvModule decoded =
+      dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x9100u, words), false, DrawDesc{});
+  IrModule ir = lowerD3dbcToSsaIr(decoded);
+  optimizeSsaIr(ir);
+  const VerifyResult vr = verifyIr(ir);
+  check(vr.ok, "SFIV fog+texcoord ps_3_0 IR must verify: " + vr.error);
+
+  std::set<u32> locs;
+  bool sawFogAt10 = false;
+  for (const auto& in : ir.inputs) {
+    check(locs.insert(in.locationIndex).second, "duplicate locationIndex in PS inputs");
+    if (in.semantic == InputSemantic::Fog && in.locationIndex == 10u) {
+      sawFogAt10 = true;
+    }
+  }
+  check(sawFogAt10, "expected ps_3_0 Fog input to map to canonical locn10");
+  const std::string msl = emitSsaIrToMsl(ir);
+  const auto p5 = msl.find("[[user(locn5)]]");
+  check(p5 != std::string::npos && msl.find("[[user(locn5)]]", p5 + 1u) == std::string::npos,
+        "[[user(locn5)]] must appear exactly once in emitted MSL");
+  check(msl.find("[[user(locn10)]]") != std::string::npos, "expected [[user(locn10)]] in MSL");
+}
+
+void testCseAndDeadBranchKeepIfNodeCondValid() {
+  // Reproduces SFIV ps_3_0 pattern where two identical IFC conditions trigger CSE on
+  // CondBranch::cond while DCE + compactInstructions previously left IfNode::cond as kInvalidId.
+  std::vector<u32> words = {
+      makeVersionToken(false, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_IFC, 2u, 2u), makeSrc(kD3DSPR_INPUT, 0u, 0x00u), makeSrc(kD3DSPR_CONST, 0u, 0x00u),
+      makeInst(kD3DSIO_ADD, 3u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_CONST, 1u),
+      makeInst(kD3DSIO_ENDIF, 0u),
+      makeInst(kD3DSIO_IFC, 2u, 2u), makeSrc(kD3DSPR_INPUT, 0u, 0x00u), makeSrc(kD3DSPR_CONST, 0u, 0x00u),
+      makeInst(kD3DSIO_MUL, 3u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_CONST, 2u),
+      makeInst(kD3DSIO_ENDIF, 0u),
+      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  const SpirvModule decoded =
+      dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x9200u, words), false, DrawDesc{});
+  IrModule ir = lowerD3dbcToSsaIr(decoded);
+  optimizeSsaIr(ir);
+  const VerifyResult vr = verifyIr(ir);
+  check(vr.ok, "duplicate-IFC CSE IR must verify: " + vr.error);
+  const std::string msl = emitSsaIrToMsl(ir);
+  check(msl.find("v4294967295") == std::string::npos,
+        "emitted MSL must never reference kInvalidId (v4294967295)");
+
+  // Mutate IfNode::cond to invalid and assert verifyIr rejects it.
+  if (!ir.structuredBody.empty()) {
+    for (auto& node : ir.structuredBody) {
+      if (auto* ifn = std::get_if<IfNode>(&node)) {
+        ifn->cond = ValueId{};
+        check(!verifyIr(ir).ok, "verifyIr must reject stale/invalid IfNode::cond");
+        break;
+      }
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -741,6 +818,8 @@ int main() {
     runVerifierNegativeTests();
     runPrecisionLatticePropertyTests();
     runDifferentialVmPropertyTests();
+    testPs30FogAndTexcoordLocationNoCollision();
+    testCseAndDeadBranchKeepIfNodeCondValid();
     std::cout << "dxmt9-shader-ssa-ir-spec: PASS\n";
     return 0;
   } catch (const std::exception& e) {
