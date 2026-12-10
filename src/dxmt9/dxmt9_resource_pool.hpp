@@ -1053,7 +1053,8 @@ struct Pool {
       std::size_t ringCapacity,
       u64 completedSeqId,
       std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
-      std::uint64_t& outOffloadBytes);
+      std::uint64_t& outOffloadBytes,
+      std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr);
 
 private:
   bool uploadBufferDataRangesImpl(
@@ -1063,7 +1064,8 @@ private:
       std::size_t dataBytes,
       u64 completedSeqId,
       std::vector<direct_wire::DirectBufferUploadCopy>* outOffloadCopies,
-      std::uint64_t* outOffloadBytes);
+      std::uint64_t* outOffloadBytes,
+      std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr);
 public:
 
   // R-BACK-44.1 — the pool record's own rename-ring test, exposed so the

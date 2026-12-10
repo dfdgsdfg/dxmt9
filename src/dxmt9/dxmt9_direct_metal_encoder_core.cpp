@@ -185,7 +185,11 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(ValidatedWireChunk& 
               static_cast<std::size_t>(upload.totalBytes));
         }
       }
-      if (upload.advanceConsumerOffset < upload.ringCapacity &&
+      if (!upload.overrides.empty()) {
+        ops.applyInStreamBufferOverrides(upload.overrides, state_);
+      }
+      if (!upload.deferConsumerAdvanceToGpu &&
+          upload.advanceConsumerOffset < upload.ringCapacity &&
           upload.ringHeader) {
         __atomic_store_n(&upload.ringHeader->consumerOffset,
                          upload.advanceConsumerOffset, __ATOMIC_RELEASE);

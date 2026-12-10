@@ -1987,8 +1987,11 @@ bool prepareSharedUploadRingRangesForIngress(
     std::uint32_t rangeCount,
     std::uint32_t newProducerOffset,
     std::uint32_t recordIndex,
-    dxmt9::direct_wire::DirectInStreamUpload& outUpload) noexcept {
+    dxmt9::direct_wire::DirectInStreamUpload& outUpload,
+    std::span<const std::uint8_t> zeroCopyEligible,
+    bool* outUsedZeroCopy) noexcept {
   outUpload = {};
+  if (outUsedZeroCopy) *outUsedZeroCopy = false;
   if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
       !device->sharedUploadRing->data || rangeCount == 0u || !ranges) {
     return false;
@@ -2025,12 +2028,57 @@ bool prepareSharedUploadRingRangesForIngress(
             objectsSpan, specsSpan, totalBytes)) {
       return false;
     }
-    std::vector<dxmt9::direct_wire::DirectBufferUploadCopy> copies;
-    std::uint64_t offloadBytes = 0u;
-    if (!upper->prepareOffloadedBufferDataRanges(
-            specsSpan, ring->data, ring->capacity, copies, offloadBytes)) {
-      return false;
+
+    const bool canZeroCopyRing =
+        ring->metalBufferHandle != 0u && ring->metalGpuAddress != 0u &&
+        !zeroCopyEligible.empty() && zeroCopyEligible.size() == rangeCount;
+    std::vector<dxmt9::core::BufferRangeUploadSpec> copySpecs;
+    std::vector<dxmt9::direct_wire::DirectBufferUploadOverride> overrides;
+    bool usedZeroCopy = false;
+    if (canZeroCopyRing) {
+      copySpecs.reserve(rangeCount);
+      for (std::uint32_t i = 0u; i < rangeCount; ++i) {
+        const auto& s = specsSpan[i];
+        const bool isZeroCopyDiscard =
+            zeroCopyEligible[i] != 0u &&
+            (s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u &&
+            s.dstOffset == 0u && s.size > 0u;
+        if (isZeroCopyDiscard) {
+          overrides.push_back(dxmt9::direct_wire::DirectBufferUploadOverride{
+              .buffer = dxmt9::core::Handle{s.handleValue},
+              .backingIdentity = ring->metalBufferHandle,
+              .gpuAddress = ring->metalGpuAddress,
+              .contentsAddress = static_cast<std::uint64_t>(
+                  reinterpret_cast<std::uintptr_t>(ring->data + s.srcOffset)),
+              .offset = static_cast<std::uint64_t>(ring->dataBaseOffset) + s.srcOffset,
+              .size = s.size,
+              .sharedResidency = ring,
+              .zeroCopyRing = true,
+          });
+          usedZeroCopy = true;
+        } else {
+          copySpecs.push_back(s);
+        }
+      }
     }
+
+    std::vector<dxmt9::direct_wire::DirectBufferUploadCopy> copies;
+    std::vector<dxmt9::direct_wire::DirectBufferUploadOverride> poolOverrides;
+    std::uint64_t offloadBytes = 0u;
+    const std::span<const dxmt9::core::BufferRangeUploadSpec> effectiveSpecs =
+        usedZeroCopy ? std::span<const dxmt9::core::BufferRangeUploadSpec>(copySpecs)
+                     : std::span<const dxmt9::core::BufferRangeUploadSpec>(specsSpan);
+    if (!effectiveSpecs.empty()) {
+      if (!upper->prepareOffloadedBufferDataRanges(
+              effectiveSpecs, ring->data, ring->capacity, copies, offloadBytes,
+              &poolOverrides)) {
+        return false;
+      }
+    }
+    for (auto& ov : poolOverrides) {
+      overrides.push_back(std::move(ov));
+    }
+
     outUpload.recordIndex = recordIndex;
     outUpload.ringOwner = ring;
     outUpload.ringHeader = ring->header;
@@ -2038,7 +2086,10 @@ bool prepareSharedUploadRingRangesForIngress(
     outUpload.ringCapacity = ring->capacity;
     outUpload.advanceConsumerOffset = newProducerOffset;
     outUpload.totalBytes = offloadBytes;
+    outUpload.deferConsumerAdvanceToGpu = usedZeroCopy;
     outUpload.copies = std::move(copies);
+    outUpload.overrides = std::move(overrides);
+    if (outUsedZeroCopy) *outUsedZeroCopy = usedZeroCopy;
     return true;
   } catch (...) {
     return false;

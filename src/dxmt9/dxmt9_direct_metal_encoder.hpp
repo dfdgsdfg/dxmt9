@@ -137,6 +137,12 @@ public:
   // T09: draw/constant/binding adapter. Apply state deltas before this call;
   // consume stateDirty | encoderDirty, clearing only successfully bound domains.
   // Versioned buffers use captured snapshots, never mutable current backings.
+  virtual void applyInStreamBufferOverrides(
+      std::span<const DirectBufferUploadOverride> overrides,
+      DirectEncodeState& state) {
+    (void)overrides;
+    (void)state;
+  }
   virtual bool flushDirtyBindingsAndDraw(DirectEncodeState& state,
       std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,

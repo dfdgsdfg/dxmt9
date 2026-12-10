@@ -292,10 +292,9 @@ lockPeBuffer(D9CBuffer *buffer, D3D9PeBufferContext *recorder,
       (flags & D3DLOCK_NOOVERWRITE) == 0u &&
       actualSize > 0u &&
       (size != 0u || actualSize <= kPeDiscardWholeBufferMaxBytes)) {
-    const HRESULT hazardHr =
-        flushChildRecorderForBufferLock(recorder, wireObject, flags);
-    if (FAILED(hazardHr))
-      return hazardHr;
+    // In-stream DISCARD rename executes at record order inside the Unix
+    // encoder (and binds zero-copy from the UMA upload ring when superseded),
+    // so DISCARD no longer needs to flush or fragment the open PE chunk.
     std::uint32_t stagedSrcOffset = 0u;
     void *stagedPtr = nullptr;
     if (recorder->TryAcquireStagedDynamicForChild(

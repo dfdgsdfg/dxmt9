@@ -87,6 +87,9 @@ public:
       std::uint32_t currentRecordCount,
       const DirectEncodeState& currentState,
       std::span<const ChunkLookaheadView> lookaheadChunks) override;
+  void applyInStreamBufferOverrides(
+      std::span<const DirectBufferUploadOverride> overrides,
+      DirectEncodeState& state) override;
   bool flushDirtyBindingsAndDraw(DirectEncodeState& state,
       std::uint32_t recordType,
       const D9CCommandChunkWireDrawHeader& drawHeader,
@@ -283,6 +286,7 @@ private:
   void* lastMetadataUserdata_ = nullptr;
   std::uint64_t lastMetadataEpoch_ = 0u;
   bool chunkSnapshotsBound_ = false;
+  std::vector<DirectBufferUploadOverride> inStreamBufferOverrides_{};
   core::Handle cachedVsHandle_{}, cachedPsHandle_{}, cachedDeclHandle_{}, cachedIbHandle_{};
   core::ShaderRef cachedVsRef_{}, cachedPsRef_{};
   CachedShaderUsage cachedVsUsage_{}, cachedPsUsage_{};

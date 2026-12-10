@@ -172,12 +172,23 @@ class Device {
     }
     return true;
   }
+  struct WrappedSharedRingBuffer {
+    std::uint64_t metalHandle = 0u;
+    std::uint64_t gpuAddress = 0u;
+    std::shared_ptr<void> bufferOwner;
+  };
+  virtual bool wrapSharedMemoryAsMetalBuffer(void* /*pageAlignedPtr*/,
+                                             std::size_t /*byteLength*/,
+                                             WrappedSharedRingBuffer& /*out*/) {
+    return false;
+  }
   virtual bool prepareOffloadedBufferDataRanges(
       std::span<const core::BufferRangeUploadSpec> /*ranges*/,
       const std::uint8_t* /*ringData*/,
       std::size_t /*ringCapacity*/,
       std::vector<direct_wire::DirectBufferUploadCopy>& /*outOffloadCopies*/,
-      std::uint64_t& /*outOffloadBytes*/) {
+      std::uint64_t& /*outOffloadBytes*/,
+      std::vector<direct_wire::DirectBufferUploadOverride>* /*outOverrides*/ = nullptr) {
     return false;
   }
   // R-BACK-44.x — Managed buffer mutation offload. Defaulted to "not

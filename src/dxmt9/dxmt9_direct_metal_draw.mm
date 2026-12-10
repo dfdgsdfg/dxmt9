@@ -1264,7 +1264,15 @@ struct BufferView {
   const std::byte* contents = nullptr;
 };
 bool bufferView(resources::Pool& pool, resources::BufferHandleCache& bufCache,
-    Handle handle, std::span<const DirectWireBufferSnapshot> snapshots, BufferView& out) {
+    Handle handle, std::span<const DirectWireBufferSnapshot> snapshots,
+    std::span<const DirectBufferUploadOverride> overrides, BufferView& out) {
+  for (const auto& ov : overrides) {
+    if (ov.buffer != handle) continue;
+    if (!ov.backingIdentity || ov.offset > std::numeric_limits<u64>::max() - ov.size) return false;
+    out = {WMT::Buffer{ov.backingIdentity}, ov.offset, ov.size, ov.gpuAddress,
+        reinterpret_cast<const std::byte*>(ov.contentsAddress)};
+    return true;
+  }
   for (const auto& b : snapshots) {
     if (b.buffer != handle) continue;
     if (!b.backingIdentity || b.offset > std::numeric_limits<u64>::max() - b.size) return false;
@@ -1889,6 +1897,30 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
   }
 }
 
+void MetalDirectBackendOps::applyInStreamBufferOverrides(
+    std::span<const DirectBufferUploadOverride> overrides,
+    DirectEncodeState& state) {
+  if (overrides.empty()) return;
+  for (const auto& ov : overrides) {
+    bool replaced = false;
+    for (auto& existing : inStreamBufferOverrides_) {
+      if (existing.buffer == ov.buffer) {
+        existing = ov;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      inStreamBufferOverrides_.push_back(ov);
+    }
+  }
+  cachedIbViewValid_ = false;
+  cachedStageInValid_ = false;
+  state.encoderDirty =
+      state.encoderDirty | DirectDirtyMask::Streams | DirectDirtyMask::IndexBuffer;
+  state.dirtyStreamMask = 0xffffu;
+}
+
 bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
     u32 recordType, const D9CCommandChunkWireDrawHeader& draw,
     std::span<const DirectWireHandleRef> resolvedHandles,
@@ -2055,7 +2087,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
         }
         BufferView checkView;
         if (s.streams[i].handle &&
-            bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots, checkView) &&
+            bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
+                       inStreamBufferOverrides_, checkView) &&
             s.streams[i].offset <= checkView.size) {
           streamFacts.nonNullMask |= (1u << i);
           if (((checkView.offset + s.streams[i].offset) & 3u) == 0u) {
@@ -3289,7 +3322,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       if (!(consumedStreams & (1u << i)) || (up && i == 0)) continue;
       if (!(s.dirtyStreamMask & (1u << i)) && !has(s.encoderDirty, DirectDirtyMask::Streams)) continue;
       BufferView b;
-      if (s.streams[i].handle && (!bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots, b) ||
+      if (s.streams[i].handle && (!bufferView(pool, bufHandleCache_, s.streams[i].handle,
+          snapshots, inStreamBufferOverrides_, b) ||
           s.streams[i].offset > b.size)) return logDirectWireFailure(activeSeqId_);
       const unsigned slot = ffp::vertexShaderStreamBufferSlot(i);
       const u64 streamOffset = b.offset + s.streams[i].offset;
@@ -3325,7 +3359,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(DirectEncodeState& s,
       if (!s.indexBuffer) return logDirectWireFailure(activeSeqId_);
       if (!cachedIbViewValid_ || s.indexBuffer != cachedIbHandle_ ||
           has(dirty, DirectDirtyMask::IndexBuffer)) {
-        if (!bufferView(pool, bufHandleCache_, s.indexBuffer, snapshots, indices))
+        if (!bufferView(pool, bufHandleCache_, s.indexBuffer, snapshots,
+                        inStreamBufferOverrides_, indices))
           return logDirectWireFailure(activeSeqId_);
         if (s.indexBuffer != cachedIbHandle_) {
           if (!adapter.resolveIndexType ||

@@ -421,8 +421,11 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           }
         }
         {
-          const std::size_t ringBytes =
+          constexpr std::size_t kPageAlign = 16384u;
+          const std::size_t rawRingBytes =
               sizeof(D9CSharedUploadRingHeader) + D9CSharedUploadRingStorage::kDefaultCapacity;
+          const std::size_t ringBytes =
+              (rawRingBytes + kPageAlign - 1u) & ~(kPageAlign - 1u);
           auto ringLow = allocateLow4GB(ringBytes);
           D9CSharedUploadRingHeader* rawHdr = nullptr;
           std::shared_ptr<void> ringMemOwner;
@@ -431,8 +434,19 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             rawHdr = static_cast<D9CSharedUploadRingHeader*>(ringLow.ptr);
             ringMemOwner = std::shared_ptr<void>(
                 ringLow.ptr, [ringLow](void*) noexcept { freeLow4GB(ringLow); });
-          } else if (ringLow) {
-            freeLow4GB(ringLow);
+          } else {
+            if (ringLow) {
+              freeLow4GB(ringLow);
+            }
+            if constexpr (sizeof(void*) == 8u) {
+              void* fallbackMem = nullptr;
+              if (::posix_memalign(&fallbackMem, kPageAlign, ringBytes) == 0 && fallbackMem) {
+                std::memset(fallbackMem, 0, sizeof(D9CSharedUploadRingHeader));
+                rawHdr = static_cast<D9CSharedUploadRingHeader*>(fallbackMem);
+                ringMemOwner = std::shared_ptr<void>(
+                    fallbackMem, [](void* p) noexcept { std::free(p); });
+              }
+            }
           }
           if (rawHdr && ringMemOwner) {
             rawHdr->capacity = D9CSharedUploadRingStorage::kDefaultCapacity;
@@ -443,7 +457,15 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             ringStorage->header = rawHdr;
             ringStorage->data = reinterpret_cast<std::uint8_t*>(rawHdr + 1);
             ringStorage->capacity = D9CSharedUploadRingStorage::kDefaultCapacity;
+            ringStorage->dataBaseOffset =
+                static_cast<std::uint32_t>(sizeof(D9CSharedUploadRingHeader));
             ringStorage->memoryOwner = std::move(ringMemOwner);
+            dxmt9::Device::WrappedSharedRingBuffer wrapped{};
+            if (upper->wrapSharedMemoryAsMetalBuffer(rawHdr, ringBytes, wrapped)) {
+              ringStorage->metalBufferHandle = wrapped.metalHandle;
+              ringStorage->metalGpuAddress = wrapped.gpuAddress;
+              ringStorage->metalBufferOwner = std::move(wrapped.bufferOwner);
+            }
             d->sharedUploadRing = std::move(ringStorage);
             d->sharedQueueProgress->sharedUploadRingAddr =
                 static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawHdr));
