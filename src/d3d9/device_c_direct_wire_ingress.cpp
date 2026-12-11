@@ -1221,83 +1221,8 @@ std::int32_t commitDirectWireSharedCommandSlot(
     queue.notifyConsumer();
     return hr;
   }
-  // If producer published via producerSeq, drain in strict FIFO order first.
-  if (__atomic_load_n(&ring->header->producerSeq, __ATOMIC_ACQUIRE) >
-      __atomic_load_n(&ring->header->consumerSeq, __ATOMIC_ACQUIRE)) {
-    const std::int32_t hr =
-        ingestPendingSharedCommandSlots(device, waitIfFull, outPresentOrdinal, nullptr);
-    queue.notifyConsumer();
-    if (hr != core::D3D_OK) return hr;
-    if (slotIndex >= ring->slotCount ||
-        __atomic_load_n(&ring->header->slots[slotIndex].state, __ATOMIC_ACQUIRE) != 1u) {
-      return core::D3D_OK;
-    }
-  }
-  if (slotIndex >= ring->slotCount || wireBytes == 0u || wireBytes > ring->slotCapacity) {
-    return core::D3DERR_INVALIDCALL;
-  }
-  auto& slotMeta = ring->header->slots[slotIndex];
-  if (__atomic_load_n(&slotMeta.state, __ATOMIC_ACQUIRE) != 1u || slotMeta.byteSize != wireBytes) {
-    return core::D3DERR_INVALIDCALL;
-  }
-  std::byte* slotPtr = reinterpret_cast<std::byte*>(
-      ring->data + static_cast<std::size_t>(slotIndex) * ring->slotCapacity);
-  DirectWireSlab adopted =
-      DirectWireSlab::adoptExternal(slotPtr, wireBytes, ring->slotCapacity, slotIndex,
-                                    &releaseSharedCommandSlot, ring.get(), ring);
-  if (adopted.empty()) {
-    return core::D3DERR_INVALIDCALL;
-  }
-  const std::span<const std::byte> blob(slotPtr, wireBytes);
-  const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, slotMeta.recordCount,
-                                      slotMeta.handleCount, producerIdentity};
-  const bool fullValidate = validateInternalChunksEnabled();
-  const bool isPayloadFirst = (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST) != 0u;
-  const bool hasSharedHandles =
-      (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_SHARED_HANDLES) != 0u;
-  const bool hasUploadCommit =
-      (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT) != 0u;
-  const bool skipRecordScan =
-      !fullValidate && (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY) != 0u &&
-      (slotMeta.flags & (D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED |
-                         D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT |
-                         D9C_SHARED_COMMAND_SLOT_FLAG_HAS_QUERY_ISSUE)) == 0u;
-  ImportedChunkView view;
-  const bool validIngress =
-      !fullValidate
-          ? importPrevalidatedCommandChunk(blob, envelope, view)
-          : (isPayloadFirst
-                 ? validatePayloadFirstCommandChunk(blob, envelope, &view, hasSharedHandles).valid()
-                 : (deferredSectionValidation
-                        ? validateContiguousChunkIngressHeader(blob, envelope, &view).valid()
-                        : validateCommandChunk(blob, envelope, &view).valid()));
-  if (!validIngress) {
-    return core::D3DERR_INVALIDCALL;
-  }
-  __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
-  std::uint64_t observedPresentOrd = 0u;
-  const auto hr = commitPrepared(
-      wireBytes, nullptr, queue, waitIfFull, outPresentOrdinal,
-      [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
-        const auto status = captureValidatedView(
-            view, device->wireObjects, directHooks(device), nullptr, owned, queryIssues, &adopted,
-            &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots,
-            hasUploadCommit ? device : nullptr, skipRecordScan);
-        if (status != DirectWireIngressStatus::Accepted) return status;
-        if (fullValidate && deferredSectionValidation && !isPayloadFirst) {
-          owned.sectionsValidated = false;
-          owned.producerIdentity = producerIdentity;
-          owned.deferredValidateFn = &validateDeferredChunkSections;
-        } else {
-          owned.sectionsValidated = true;
-          owned.deferredValidateFn = nullptr;
-        }
-        return status;
-      },
-      &device->warmPinCache, &observedPresentOrd);
-  if (hr == core::D3D_OK && observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
-    device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
-  }
-  return hr;
+  (void)producerIdentity;
+  (void)deferredSectionValidation;
+  return core::D3DERR_INVALIDCALL;
 }
 }  // namespace dxmt9::d3d9

@@ -450,7 +450,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   hasPendingUploads_.store(false, std::memory_order_release);
   for (const auto& u : *pinnedUploads) {
     if (u.stagingTexture.handle) {
-      residency.addAllocation(u.stagingTexture.handle);
+      residency.addTransientAllocation(u.stagingTexture.handle);
     }
     if (u.destIsHeapBacked && u.destHeap.handle) {
       residency.addAllocation(u.destHeap.handle);
@@ -511,7 +511,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
               auto& res = qPtr->residencySet();
               for (const auto& u : *pinnedUploads) {
                 if (u.stagingTexture.handle) {
-                  res.removeAllocation(u.stagingTexture.handle);
+                  res.removeTransientAllocation(u.stagingTexture.handle);
                 }
                 if (u.destIsHeapBacked && u.destHeap.handle) {
                   res.removeAllocation(u.destHeap.handle);
@@ -531,7 +531,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   }
   if (!ok) {
     for (const auto& u : *pinnedUploads) {
-      if (u.stagingTexture.handle) residency.removeAllocation(u.stagingTexture.handle);
+      if (u.stagingTexture.handle) residency.removeTransientAllocation(u.stagingTexture.handle);
       if (u.destIsHeapBacked && u.destHeap.handle)
         residency.removeAllocation(u.destHeap.handle);
       else if (u.destTexture.handle)

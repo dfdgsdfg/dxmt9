@@ -1137,7 +1137,8 @@ void Cache::shutdown() noexcept {
   alive_->store(false, std::memory_order_release);
   pipelineCompileQueue().cancelPendingPrefetch();
   std::unique_lock lock(prefetchWaitMutex_);
-  prefetchWaitCv_.wait(lock, [this] { return activePrefetches_ == 0u; });
+  prefetchWaitCv_.wait(lock,
+                       [this] { return activePrefetches_ == 0u && activeAsyncBuilds_ == 0u; });
 }
 
 WMT::Reference<WMT::RenderPipelineState> Cache::findCachedDrawPipeline(
@@ -1562,11 +1563,25 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       return stages;
     };
     if (useAsyncDirect) {
+      {
+        std::lock_guard asyncLock(prefetchWaitMutex_);
+        ++activeAsyncBuilds_;
+      }
+      struct AsyncBuildSlot {
+        Cache* owner = nullptr;
+        ~AsyncBuildSlot() {
+          if (!owner) return;
+          std::lock_guard asyncLock(owner->prefetchWaitMutex_);
+          if (owner->activeAsyncBuilds_ > 0u) --owner->activeAsyncBuilds_;
+          if (owner->activeAsyncBuilds_ == 0u) owner->prefetchWaitCv_.notify_all();
+        }
+      };
+      auto asyncSlot = std::make_shared<AsyncBuildSlot>(AsyncBuildSlot{this});
       auto promise = std::make_shared<std::promise<WMT::Reference<WMT::RenderPipelineState>>>();
       shared = promise->get_future().share();
       pipelineCompileQueue().submitDetached([device, sourceKey, vertexLibrary, fragmentLibrary,
                                              archiveSnapshot, allowPrewarmArchive, vdOpt,
-                                             makeDrawStages,
+                                             makeDrawStages, asyncSlot = std::move(asyncSlot),
                                              promise = std::move(promise)]() mutable {
         auto vsLib = vertexLibrary.get();
         WMT::Reference<WMT::Library> fsLib{};
@@ -1591,8 +1606,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
                                sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
         metal_async::compileRenderPipelineAsync(
             device, std::move(stages), info, std::move(resolvedArchive),
-            [sourceKey, promise = std::move(promise)](WMT::Reference<WMT::RenderPipelineState> pso,
-                                                      bool archiveHit) mutable {
+            [sourceKey, asyncSlot = std::move(asyncSlot), promise = std::move(promise)](
+                WMT::Reference<WMT::RenderPipelineState> pso, bool archiveHit) mutable {
               if (!archiveHit) {
                 perf::countColdCompileAfterWarm();
                 if (pso) {
@@ -2000,8 +2015,9 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.hash = input.vertexShader.hash ^ (pixelBackendIdentity << 1) ^ input.clipPlaneMask ^
              input.depthFormat ^ (input.stencilFormat << 1) ^ (input.declLayoutHash << 1) ^
              input.fvf;
+  const u32 maskedNonNullTex = input.nonNullTextureMask & input.psUsedSamplerMask;
   key.textureMask =
-      drawshader::activeFragmentTextureMaskForShader(input.pixelShader, input.nonNullTextureMask);
+      drawshader::activeFragmentTextureMaskForShader(input.pixelShader, maskedNonNullTex);
   key.textured = key.textureMask != 0;
   key.linear = false;
   key.clipPlanes = input.clipPlaneMask != 0;
@@ -2022,6 +2038,9 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
       lodBiasNonzero = true;
     } else if (input.samplerStates) {
       for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
+        if ((input.psUsedSamplerMask & (1u << stage)) == 0u) {
+          continue;
+        }
         const u32 rawBias = (*input.samplerStates)[stage][core::SAMP_MIPMAP_LOD_BIAS];
         if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {
           continue;
@@ -2044,7 +2063,8 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
     key.multisampleMaskActive = key.sampleCount > 1u && ((msMask & allBits) != allBits);
   }
   for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
-    if (input.boundTexShapes) {
+    if (input.psUsesTextureTypes && input.boundTexShapes &&
+        (input.psUsedSamplerMask & (1u << i)) != 0u) {
       const std::uint8_t shape = (*input.boundTexShapes)[i];
       key.textureTypes[i] =
           (shape & 1u) != 0u ? static_cast<u32>(static_cast<core::TextureType>((shape >> 1) & 0x7u))

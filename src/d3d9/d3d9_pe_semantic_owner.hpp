@@ -3562,9 +3562,9 @@ public:
 
       const auto checkpoint = checkpointState();
       retainedCheckpoint_ = checkpoint.retained;
-      std::array<D9CCommandChunkWireHandleEntry, kPeSemanticMaxBindingOccurrences> localHandles{};
-      std::array<const void*, kPeSemanticMaxBindingOccurrences> localObjects{};
-      std::array<std::uint32_t*, kPeSemanticMaxBindingOccurrences> assignedPinWireIndices{};
+      std::array<D9CCommandChunkWireHandleEntry, kPeSemanticMaxBindingOccurrences> localHandles;
+      std::array<const void*, kPeSemanticMaxBindingOccurrences> localObjects;
+      std::array<std::uint32_t*, kPeSemanticMaxBindingOccurrences> assignedPinWireIndices;
       std::uint32_t localHandleCount = 0u;
       std::uint32_t assignedPinWireCount = 0u;
       bool capacityRejected = false;

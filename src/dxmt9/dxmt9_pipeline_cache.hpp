@@ -279,6 +279,8 @@ struct DirectShaderVariantKeyInput {
   bool tileFfpMode = false;
   bool useStageInVertexFetch = false;
   u64 vertexDescriptorHash = 0;
+  u32 psUsedSamplerMask = 0xffffu;
+  bool psUsesTextureTypes = true;
 };
 
 ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& input);
@@ -457,6 +459,7 @@ public:
   std::mutex prefetchWaitMutex_{};
   std::condition_variable prefetchWaitCv_{};
   std::size_t activePrefetches_ = 0u;
+  std::size_t activeAsyncBuilds_ = 0u;
 };
 
 // Build the textured blit (present) pipeline on a background task. Used by

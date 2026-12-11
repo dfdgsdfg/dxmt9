@@ -226,7 +226,9 @@ private:
   std::uint64_t lastSeenResetGeneration_ = 0;
   std::array<std::uint64_t, 2> boundConstVersion_{}, boundConstBytes_{}, uploadedConstVersion_{},
       uploadedConstBytes_{}, uploadedConstSeq_{}, absorbedConstVersion_{};
-  std::array<std::array<std::uint64_t, 4>, 2> staleConstFloatMask_{};
+  std::array<std::array<std::uint64_t, 4>, 2> staleBankConstFloatMask_{};
+  std::array<std::array<std::uint64_t, 4>, 2> staleFlatConstFloatMask_{};
+  std::array<std::array<std::uint64_t, 4>, 2> everWrittenConstFloatMask_{};
   std::array<bool, 2> staleConstInt_{};
   std::array<bool, 2> uploadedConstIsCompactInt_{};
   // Non-owning slices: reuse only in the CB epoch that owns the reservation.
@@ -239,7 +241,6 @@ private:
   std::array<std::size_t, uniform::kVsDirectBankCount> uploadedVsBankBytes_{};
   std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankSeq_{};
   std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankCbEpoch_{};
-  std::uint16_t everWrittenVsBankMask_ = 0u;
   static constexpr std::size_t kPsConstBankCount = 7u;
   std::array<WMT::Buffer, kPsConstBankCount> uploadedPsBankBuffer_{};
   std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankOffset_{};
@@ -247,7 +248,6 @@ private:
   std::array<std::size_t, kPsConstBankCount> uploadedPsBankBytes_{};
   std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankSeq_{};
   std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankCbEpoch_{};
-  std::uint8_t everWrittenPsBankMask_ = 0u;
   std::array<std::uint64_t, 2> uploadedConstCbEpoch_{};
   std::array<std::uint64_t, 2> fastConstShaderHash_{};
   std::array<std::uint64_t, 2> fastConstWrapEpoch_{};
@@ -256,6 +256,7 @@ private:
   std::array<bool, 2> fastConstClean_{};
   std::array<uniform::ConstBankSliceCache, uniform::kVsDirectBankCount> vsBankSliceCache_{};
   std::array<uniform::ConstBankSliceCache, uniform::kPsConstBankCount> psBankSliceCache_{};
+  std::array<uniform::ConstBankSliceCache, 2> flatSliceCache_{};
   std::uint64_t lastConstShadowWrapEpoch_ = 0u;
   bool lastDrawVolatileWasStageIn_ = false;
   // Persistent CB-watermark bump ring shared between D3D9 constants / UP
@@ -544,7 +545,8 @@ private:
                                    std::uint64_t destTexId) noexcept;
   void closeComputeEncoder() noexcept;
   void onCommandBufferCommitted() noexcept {
-    cbHazardTracker_.onCommandBufferCommitted();
+    const std::uint64_t completedSeq = queue_.metal4() ? queue_.metal4()->queryCompletedSeq() : 0u;
+    cbHazardTracker_.onCommandBufferCommitted(lastCommittedMetal4Seq_, completedSeq);
     clearAuxPassDesc4Attachments();
   }
   void resetQueueHazardState() noexcept {

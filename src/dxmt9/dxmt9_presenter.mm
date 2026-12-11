@@ -717,8 +717,13 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           perf::countPresentPreAcquireMiss();
         }
         if (!drawable) {
-          drawable = WMT::MetalDrawable{static_cast<obj_handle_t>(
-              reinterpret_cast<std::uintptr_t>([metal_direct::mtlLayer(layer_) nextDrawable]))};
+          @autoreleasepool {
+            prefetchedDrawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
+                [metal_direct::mtlLayer(layer_) nextDrawable]);
+          }
+          if (prefetchedDrawable) {
+            drawable = WMT::MetalDrawable{prefetchedDrawable.handle};
+          }
         }
       }
     }
@@ -792,6 +797,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                destinationSlice:0
                destinationLevel:0
               destinationOrigin:MTLOriginMake(0, 0, 0)];
+          if (sync.updateFence) {
+            [comp updateFence:(__bridge id<MTLFence>)sync.updateFence
+                afterEncoderStages:MTLStageBlit];
+            outPresent.fenceUpdated = true;
+          }
           [comp endEncoding];
           encodedPrimary = true;
           outPresent.usedBlit = true;
@@ -858,6 +868,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         [enc setViewport:MTLViewport{0.0, 0.0, width, height, 0.0, 1.0}];
         [enc setScissorRect:MTLScissorRect{0, 0, targetWidth, targetHeight}];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        if (sync.updateFence) {
+          [enc updateFence:(__bridge id<MTLFence>)sync.updateFence
+              afterEncoderStages:MTLStageFragment];
+          outPresent.fenceUpdated = true;
+        }
         [enc endEncoding];
       }
 

@@ -79,10 +79,15 @@ public:
     activeComputeHasWork_ = false;
     globalReadStages_ = cb_stage::None;
     anyFenceUpdated_ = false;
+    committedCbHead_ = 0u;
+    committedCbCount_ = 0u;
+    gpuCompletedEpoch_ = 0u;
   }
 
   bool anyFenceUpdated() const noexcept { return anyFenceUpdated_; }
   std::uint64_t currentEpoch() const noexcept { return currentEpoch_; }
+  std::uint64_t gpuCompletedEpoch() const noexcept { return gpuCompletedEpoch_; }
+  std::size_t trackedEntryCount() const noexcept { return count_; }
 
   std::uint64_t waitedEpochForStagePair(std::uint8_t consumerStage,
                                         std::uint8_t producerStage) const noexcept {
@@ -93,11 +98,41 @@ public:
   }
 
   // Called when a Metal 4 command buffer commits on the single MTL4CommandQueue.
-  // Because `barrierAfterQueueStages:` synchronizes across CB boundaries on the
-  // same queue without MTLEvent drains, live unwaited resource epochs MUST
-  // persist across CB commits. Compact entries whose recorded producer stages
-  // have already been waited by all three consumer stages.
-  void onCommandBufferCommitted() noexcept {
+  // Tracks `(submittedMetal4Seq, currentEpoch_)` and advances all consumer
+  // `waited_[c][p]` watermarks whenever prior CBs have retired on the GPU
+  // (`cbSeq <= completedMetal4Seq`), allowing static upload / completed pass
+  // entries to compact out of `entries_[128]` cleanly instead of saturating and
+  // degrading the 128-slot MTLFence pool into queue-wide device barriers.
+  void onCommandBufferCommitted(std::uint64_t submittedMetal4Seq = 0u,
+                                std::uint64_t completedMetal4Seq = 0u) noexcept {
+    if (submittedMetal4Seq != 0u && currentEpoch_ > 0u) {
+      if (committedCbCount_ < kMaxCommittedCbHistory) {
+        const std::size_t tail =
+            (committedCbHead_ + committedCbCount_) & (kMaxCommittedCbHistory - 1u);
+        committedCbSeq_[tail] = submittedMetal4Seq;
+        committedCbEpoch_[tail] = currentEpoch_;
+        ++committedCbCount_;
+      } else if (committedCbSeq_[committedCbHead_] <= completedMetal4Seq) {
+        gpuCompletedEpoch_ = std::max(gpuCompletedEpoch_, committedCbEpoch_[committedCbHead_]);
+        committedCbSeq_[committedCbHead_] = submittedMetal4Seq;
+        committedCbEpoch_[committedCbHead_] = currentEpoch_;
+        committedCbHead_ = (committedCbHead_ + 1u) & (kMaxCommittedCbHistory - 1u);
+      }
+    }
+    if (completedMetal4Seq != 0u) {
+      while (committedCbCount_ > 0u && committedCbSeq_[committedCbHead_] <= completedMetal4Seq) {
+        gpuCompletedEpoch_ = std::max(gpuCompletedEpoch_, committedCbEpoch_[committedCbHead_]);
+        committedCbHead_ = (committedCbHead_ + 1u) & (kMaxCommittedCbHistory - 1u);
+        --committedCbCount_;
+      }
+      if (gpuCompletedEpoch_ > 0u) {
+        for (auto& row : waited_) {
+          for (auto& w : row) {
+            if (gpuCompletedEpoch_ > w) w = gpuCompletedEpoch_;
+          }
+        }
+      }
+    }
     if (count_ == 0u) return;
     std::size_t writeIdx = 0u;
     for (std::size_t i = 0u; i < count_; ++i) {
@@ -444,13 +479,17 @@ private:
     return true;
   }
 
-  bool allConsumersWaitedRead(const Entry& e) const noexcept {
-    if (e.lastReadStages == cb_stage::None || e.lastReadEpoch == 0u) return true;
+  bool allConsumersWaitedStageMask(std::uint8_t prodMask, std::uint64_t epoch) const noexcept {
+    if (prodMask == cb_stage::None || epoch == 0u) return true;
     for (std::size_t c = 0u; c < kNumStages; ++c) {
       const std::uint8_t cBit = static_cast<std::uint8_t>(1u << c);
-      if (!consumerWaitedProducers(cBit, e.lastReadStages, e.lastReadEpoch)) return false;
+      if (!consumerWaitedProducers(cBit, prodMask, epoch)) return false;
     }
     return true;
+  }
+
+  bool allConsumersWaitedRead(const Entry& e) const noexcept {
+    return allConsumersWaitedStageMask(e.lastReadStages, e.lastReadEpoch);
   }
 
   void recordEntryRead(Entry& e, std::uint8_t rstage, std::uint64_t epoch,
@@ -478,6 +517,21 @@ private:
           }
         }
         if (!merged) {
+          if (e.readEpochCount == kMaxTrackedReadEpochs) {
+            // Prune any read epochs already satisfied by global/GPU completion
+            // watermarks before spilling to queue-wide barrier fallback.
+            std::uint8_t kept = 0u;
+            for (std::uint8_t i = 0u; i < e.readEpochCount; ++i) {
+              if (!allConsumersWaitedStageMask(e.readEpochStages[i], e.readEpochs[i])) {
+                if (kept != i) {
+                  e.readEpochs[kept] = e.readEpochs[i];
+                  e.readEpochStages[kept] = e.readEpochStages[i];
+                }
+                ++kept;
+              }
+            }
+            e.readEpochCount = kept;
+          }
           if (e.readEpochCount < kMaxTrackedReadEpochs) {
             e.readEpochs[e.readEpochCount] = epoch;
             e.readEpochStages[e.readEpochCount] = rstage;
@@ -745,6 +799,12 @@ private:
   std::uint64_t lastRenderReadEpoch_ = 0u;
   std::uint8_t activePassReadStages_ = cb_stage::None;
   std::uint8_t globalReadStages_ = cb_stage::None;
+  static constexpr std::size_t kMaxCommittedCbHistory = 32u;
+  std::array<std::uint64_t, kMaxCommittedCbHistory> committedCbSeq_{};
+  std::array<std::uint64_t, kMaxCommittedCbHistory> committedCbEpoch_{};
+  std::size_t committedCbHead_ = 0u;
+  std::size_t committedCbCount_ = 0u;
+  std::uint64_t gpuCompletedEpoch_ = 0u;
 };
 
 }  // namespace dxmt9::direct_wire

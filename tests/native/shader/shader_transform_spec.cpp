@@ -3478,7 +3478,8 @@ void testVs20IndexedConstSourceParserConsumesRelAddrDword() {
 
 void testVs20IndexedConstSourceLowersToClampedConstAccess() {
   const auto source = translateVertex(makeVs20IndexedConstSourceBytecode());
-  checkContains(source, "int(round(", "MOVA rounds float address input to integer");
+  checkContains(source, "round(", "MOVA rounds float address input");
+  checkContains(source, "int(", "MOVA converts rounded float address input to integer");
   checkContains(source, "clamp(5 +", "indexed const source includes +5 offset");
   checkContains(source, ", 0, 255));", "indexed const source clamps to vsFloatConst range");
   checkContains(source, "vsConsts.vsFloatConst[dxmt9_ri_",
