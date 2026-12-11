@@ -675,18 +675,11 @@ struct WMTRenderPipelineInfo {
   enum WMTPixelFormat stencil_pixel_format;
   obj_handle_t vertex_function;
   obj_handle_t fragment_function;
-  uint32_t immutable_vertex_buffers;
-  uint32_t immutable_fragment_buffers;
   enum WMTPrimitiveTopologyClass input_primitive_topology;
   enum WMTTessellationPartitionMode tessellation_partition_mode;
   uint8_t max_tessellation_factor;
   enum WMTWinding tessellation_output_winding_order;
   enum WMTTessellationFactorStepFunction tessellation_factor_step;
-  obj_handle_t binary_archive_for_serialization;
-  struct WMTConstMemoryPointer binary_archives_for_lookup;
-  uint8_t num_binary_archives_for_lookup;
-  bool fail_on_binary_archive_miss;
-  uint8_t padding[6];
 };
 
 enum WMTResourceUsage {
