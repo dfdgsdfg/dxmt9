@@ -271,7 +271,89 @@ flowchart LR
 
 ---
 
-## 9. Verification Mapping
+## 9. Source Tree Boundary And Domain Layout
+
+Directory layout must mirror binary ownership and domain boundaries
+(`R-ARCH-9.1`–`R-ARCH-9.6`) rather than relying solely on filename prefixes in
+large flat directories. `src/winemetal/unix/`, `src/dxmt9/tracing/`, and
+`src/dxmt9/observations/` already follow this pattern; the remaining flat trees
+under `src/d3d9/` and `src/dxmt9/` converge incrementally toward the acyclic
+structure below.
+
+```mermaid
+flowchart TD
+    UTIL["src/util/ (Bottom-Layer Foundation)"]
+    INC["include/dxmt9/ (Public C ABI and Shared Wire Contracts)"]
+    D3D9_WIRE["src/d3d9/wire/ (Shared POD Schemas and Format Tables)"]
+    D3D9_PE["src/d3d9/pe/ (d3d9.dll Windows PE Frontend)"]
+    WIN32["src/win32/ (d3d9.dll PE Entry)"]
+    WM_PE["src/winemetal/ (PE Bridge and Marshalling)"]
+    D3D9_CORE["src/d3d9/core/ (D3D9 Domain Model)"]
+    D3D9_PROV["src/d3d9/provider/ (Unix Provider Ingress)"]
+    SHADER["src/dxmt9/shader/ (Pure C++ Shader IR, AIR, MSL, FFP)"]
+    RT["src/dxmt9/{encode,resource,pipeline,wsi,runtime,perf,tracing,observations}/"]
+    WM_UX["src/winemetal/unix/ (winemetal_dxmt9.so Unixlib)"]
+
+    D3D9_WIRE --> INC
+    D3D9_WIRE --> UTIL
+    D3D9_PE --> D3D9_WIRE
+    D3D9_PE --> INC
+    D3D9_PE --> UTIL
+    WIN32 --> D3D9_PE
+    WM_PE --> INC
+    WM_PE --> UTIL
+    D3D9_CORE --> INC
+    D3D9_CORE --> UTIL
+    D3D9_PROV --> D3D9_WIRE
+    D3D9_PROV --> D3D9_CORE
+    D3D9_PROV --> RT
+    SHADER --> INC
+    SHADER --> UTIL
+    RT --> SHADER
+    RT --> D3D9_CORE
+    RT --> INC
+    RT --> UTIL
+    WM_UX --> D3D9_PROV
+    WM_UX --> RT
+    WM_UX --> SHADER
+```
+
+### Target Directory Ownership
+
+| Directory | Owning Binary | Allowed Dependencies | Requirements |
+|---|---|---|---|
+| `include/dxmt9/` | Shared contract surface | `<stdint.h>` / pure C ABI + explicit cross-boundary POD contracts only; no private `src/dxmt9/` namespace collision | `R-ARCH-9.3` |
+| `src/util/` | Shared static foundation | Standard library / OS primitives only; zero upward includes of `core.hpp`, `device_c.h`, or Metal headers | `R-ARCH-9.4` |
+| `src/d3d9/pe/` | `d3d9.dll` (PE) | `include/dxmt9/`, `src/d3d9/wire/`, `src/util/`, Win32 PE SDK; never Metal/ObjC or provider internals | `R-ARCH-9.1`, `R-ARCH-9.2` |
+| `src/d3d9/wire/` | `d3d9.dll` + `winemetal_dxmt9.so` | `include/dxmt9/`, `src/util/`; pure POD schemas, format tables, and trace records only | `R-ARCH-9.1`, `R-ARCH-9.2` |
+| `src/d3d9/provider/` | `winemetal_dxmt9.so` (Unix) | `include/dxmt9/`, `src/d3d9/wire/`, `src/d3d9/core/`, `src/dxmt9/`, `src/util/`; never PE COM wrappers | `R-ARCH-9.1`, `R-ARCH-9.2` |
+| `src/d3d9/core/` | `winemetal_dxmt9.so` / native tests | `include/dxmt9/`, `src/util/` (and narrow runtime interfaces); pure D3D9 state/resource semantics | `R-ARCH-9.2`, `R-ARCH-9.3` |
+| `src/dxmt9/shader/` | `winemetal_dxmt9.so` / host shader tests | `include/dxmt9/`, `src/util/`; pure C++ only, zero `.mm` or Metal/Apple framework includes | `R-ARCH-9.2`, `R-ARCH-9.5` |
+| `src/dxmt9/{encode,resource,pipeline,wsi,runtime,perf,tracing,observations}/` | `winemetal_dxmt9.so` (Unix) | Domain-scoped runtime subsystems plus `src/dxmt9/shader/`, `include/dxmt9/`, `src/util/` | `R-ARCH-9.2`, `R-ARCH-9.3` |
+| `src/winemetal/` & `src/winemetal/unix/` | `winemetal_dxmt9.dll` (PE) / `winemetal_dxmt9.so` (Unix) | `src/winemetal/` owns PE bridge & marshalling; `src/winemetal/unix/` owns Wine unixlib dispatch and macOS private API glue | `R-ARCH-9.1`, `R-ARCH-9.4` |
+| `src/win32/` | `d3d9.dll` (PE) | `src/d3d9/pe/`, `include/dxmt9/` | `R-ARCH-9.1` |
+
+### Incremental Migration Order
+
+Directory reorganization proceeds one cohesive domain at a time so Meson
+targets, PE ABI/codegen audits (`scripts/check/audit_d3d9_pe_abi_codegen.py`),
+style audits (`scripts/check/audit_code_style.py`), and TLA+ checks stay green
+at every step (`R-ARCH-9.6`):
+
+1. Remove upward includes from `src/util/` (`unixcall_marshal.hpp` to the
+   winemetal bridge; `util_bmp.hpp` and `util_hash.cpp` decoupled from
+   `include/dxmt9/core.hpp`).
+2. Extract pure-C++ shader compilation into `src/dxmt9/shader/` and isolate it
+   from `.mm` / Metal headers.
+3. Split flat `src/d3d9/` into `pe/`, `wire/`, `provider/`, and `core/` with
+   narrow Meson `include_directories`.
+4. Partition remaining `src/dxmt9/` domains (`encode/`, `resource/`,
+   `pipeline/`, `wsi/`, `runtime/`, `perf/`) and eliminate the `src/`
+   include-path collision with `include/dxmt9/`.
+
+---
+
+## 10. Verification Mapping
 
 | Requirement area | Evidence |
 |---|---|
@@ -282,3 +364,4 @@ flowchart LR
 | `R-ARCH-5.*`–`6.*` Concurrency & pacing | `SharedRingTransport.tla` (`R-VERIF-2.26`), `DirectWireEncodeLifecycle.tla`, `ConcurrentProgressSignals.tla`, `PresentFrameLatency.tla`, `ResourceLifetime.tla`, `EncoderLifecycle.tla` |
 | `R-ARCH-7.*` Minimal-copy & promotion | Boundary-isolated B1–B3 benchmarks (`docs/research/boundary-benchmarks.md`), deterministic GPU oracles, supervised wild Wine gates |
 | `R-ARCH-8.*` ARM64 / ARM64EC readiness | Cross-arch POD layout/`DXMT9_WINEMETAL_CALL_ABI_HASH` parity checks, preprocessor/intrinsic hygiene checks, TLA+ weak-ordering/doorbell verification, page-size alignment tests, and future ARM64EC + WoW64 FEX runtime smoke (tracked in [`gap.md`](gap.md)) |
+| `R-ARCH-9.*` Source tree boundary & domain layout | Narrow Meson `include_directories` / target ownership, `scripts/check/audit_code_style.py` (`dxmt9-code-style-audit`), follow-on include-graph audit, and domain migration tracking in [`gap.md`](gap.md) |
