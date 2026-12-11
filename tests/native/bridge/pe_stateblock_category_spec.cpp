@@ -305,14 +305,14 @@ void testCandidateAbaAndDomains() {
             stateBlockCaptureDispositionFromType(3u) == StateBlockCaptureDisposition::VertexState,
         "state-block type disposition mapping");
   check(stateBlockApplyPublication(StateBlockCaptureDisposition::All) ==
-                StateBlockApplyPublication::BackendAuthoritative &&
+                StateBlockApplyPublication::PeReplayRequired &&
             stateBlockApplyPublication(StateBlockCaptureDisposition::PixelState) ==
-                StateBlockApplyPublication::BackendAuthoritative &&
+                StateBlockApplyPublication::PeReplayRequired &&
             stateBlockApplyPublication(StateBlockCaptureDisposition::VertexState) ==
-                StateBlockApplyPublication::BackendAuthoritative &&
+                StateBlockApplyPublication::PeReplayRequired &&
             stateBlockApplyPublication(StateBlockCaptureDisposition::Explicit) ==
                 StateBlockApplyPublication::PeReplayRequired,
-        "recorded state blocks require PE replay publication");
+        "all state blocks use PE-native replay publication under DirectWire");
   check(stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::All,
                                           StateBlockCaptureCategory::Texture) &&
             stateBlockCaptureCategorySelected(StateBlockCaptureDisposition::Explicit,

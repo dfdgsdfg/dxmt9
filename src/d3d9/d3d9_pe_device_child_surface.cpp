@@ -632,9 +632,17 @@ inline void fillX8AlphaInPlace(void* ptr, std::uint32_t width, std::uint32_t hei
                                std::uint32_t rowPitch) noexcept {
   if (!ptr || width == 0u || height == 0u) return;
   auto* base = static_cast<std::uint8_t*>(ptr);
+  constexpr std::uint64_t kAlphaMask64 = 0xff000000ff000000ull;
   for (std::uint32_t y = 0u; y < height; ++y) {
     std::uint8_t* row = base + static_cast<std::size_t>(y) * rowPitch;
-    for (std::uint32_t x = 0u; x < width; ++x) {
+    std::uint32_t x = 0u;
+    for (; x + 2u <= width; x += 2u) {
+      std::uint64_t px2 = 0u;
+      std::memcpy(&px2, row + static_cast<std::size_t>(x) * 4u, sizeof(px2));
+      px2 |= kAlphaMask64;
+      std::memcpy(row + static_cast<std::size_t>(x) * 4u, &px2, sizeof(px2));
+    }
+    if (x < width) {
       row[static_cast<std::size_t>(x) * 4u + 3u] = 0xffu;
     }
   }

@@ -540,8 +540,13 @@ public:
       if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
-    const HRESULT flushHr = flushChildRecorder(context_);
-    if (FAILED(flushHr)) return flushHr;
+    const bool peOnlyCapture = context_ && context_->IsChunkRecorderEnabledForChild() &&
+                               stateBlockApplyPublication(captureDisposition_) ==
+                                   StateBlockApplyPublication::PeReplayRequired;
+    if (!peOnlyCapture) {
+      const HRESULT flushHr = flushChildRecorder(context_);
+      if (FAILED(flushHr)) return flushHr;
+    }
     D3D9StateBlockShadow candidate{};
     if (context_) {
       try {
@@ -569,7 +574,7 @@ public:
       if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
-    const HRESULT hr = hr32(dxmt9c_stateblock_capture(sb_));
+    const HRESULT hr = peOnlyCapture ? S_OK : hr32(dxmt9c_stateblock_capture(sb_));
     if (context_ && SUCCEEDED(hr) &&
         dxmt9PeConsumeStateBlockEnteredFault(PeStateBlockFaultPoint::CaptureEntered, injectedHr)) {
       if (diagnostics_) diagnostics_->notifyStateBlockFault(true, injectedHr);

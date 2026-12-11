@@ -421,6 +421,12 @@ private:
     WMT::Reference<WMT::SamplerState> state{};
     std::uint64_t gpuResourceId = 0u;
   };
+  static constexpr std::size_t kFastPsoL0Slots = 64u;
+  struct FastPsoL0Entry {
+    pipeline::ShaderVariantKey key{};
+    obj_handle_t psoHandle = NULL_OBJECT_HANDLE;
+  };
+  std::array<FastPsoL0Entry, kFastPsoL0Slots> fastPsoL0_{};
   std::unordered_map<pipeline::ShaderVariantKey, WMT::Reference<WMT::RenderPipelineState>,
                      pipeline::ShaderVariantKeyHash>
       localPsoCache_;

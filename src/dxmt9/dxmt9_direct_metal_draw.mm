@@ -2684,11 +2684,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     } else {
       WMT::RenderPipelineState pso{};
       WMT::Reference<WMT::RenderPipelineState> builtPso{};
-      if (auto it = localPsoCache_.find(probeKey); it != localPsoCache_.end()) {
+      auto& l0Slot = fastPsoL0_[probeKey.hash & (kFastPsoL0Slots - 1u)];
+      if (l0Slot.psoHandle != NULL_OBJECT_HANDLE && l0Slot.key == probeKey) {
+        if (perf::psoCacheDiagnosticsEnabled())
+          perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
+        perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+        pso = WMT::RenderPipelineState{l0Slot.psoHandle};
+      } else if (auto it = localPsoCache_.find(probeKey); it != localPsoCache_.end()) {
         if (perf::psoCacheDiagnosticsEnabled())
           perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
         perf::countPipelineCacheHit(perf::PipelineKind::Draw);
         pso = WMT::RenderPipelineState{it->second.handle};
+        l0Slot.key = probeKey;
+        l0Slot.psoHandle = pso.handle;
       } else {
         builtPso = cache.findCachedDrawPipeline(key);
         if (!builtPso) {
@@ -2718,6 +2726,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         if (builtPso) {
           pso = WMT::RenderPipelineState{builtPso.handle};
           localPsoCache_.emplace(probeKey, std::move(builtPso));
+          l0Slot.key = probeKey;
+          l0Slot.psoHandle = pso.handle;
         }
       }
       if (!pso) return logDirectWireFailure(activeSeqId_);

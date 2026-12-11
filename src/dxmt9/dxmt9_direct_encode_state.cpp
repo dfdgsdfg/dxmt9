@@ -6,6 +6,9 @@
 #include <bit>
 #include <cstring>
 #include <type_traits>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 namespace dxmt9::direct_wire {
 namespace {
@@ -321,6 +324,22 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   bool anyChanged = false;
   if (bank == 0 || bank == 3) {
     const unsigned stage = bank == 0 ? 0u : 1u;
+#if defined(__aarch64__)
+    for (std::uint32_t r = 0; r < range.registerCount; ++r) {
+      alignas(16) std::uint32_t curArr[4];
+      alignas(16) std::uint32_t nxtArr[4];
+      std::memcpy(curArr, dst + r * 16u, 16u);
+      std::memcpy(nxtArr, srcBytes + r * 16u, 16u);
+      const uint32x4_t cur = vld1q_u32(curArr);
+      const uint32x4_t nxt = vld1q_u32(nxtArr);
+      if (vminvq_u32(vceqq_u32(cur, nxt)) != 0xffffffffu) {
+        std::memcpy(dst + r * 16u, nxtArr, 16u);
+        const std::uint32_t reg = range.startRegister + r;
+        dirtyConstFloatMask[stage][reg >> 6] |= (1ull << (reg & 63u));
+        anyChanged = true;
+      }
+    }
+#else
     for (std::uint32_t r = 0; r < range.registerCount; ++r) {
       std::uint64_t a0, a1, b0, b1;
       std::memcpy(&a0, dst + r * 16u, 8u);
@@ -335,6 +354,7 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
         anyChanged = true;
       }
     }
+#endif
   } else {
     const std::size_t totalBytes = static_cast<std::size_t>(range.registerCount) * width;
     if (std::memcmp(dst, srcBytes, totalBytes) != 0) {
