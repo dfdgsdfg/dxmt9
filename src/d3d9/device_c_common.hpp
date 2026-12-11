@@ -533,6 +533,13 @@ struct D9CBuffer {
   std::uint32_t directRingSlabSize = 0u;
   std::size_t directRingReservedVaBytes = 0u;
 
+  bool mayHaveVersionedBacking() const noexcept {
+    // Matches Pool::BufferRecord::hasVersionedBacking() (Managed or Default+Dynamic).
+    return desc.pool == static_cast<uint32_t>(dxmt9::core::Pool::Managed) ||
+           (desc.pool == static_cast<uint32_t>(dxmt9::core::Pool::Default) &&
+            (desc.usage & dxmt9::core::UsageDynamic) != 0u);
+  }
+
   explicit D9CBuffer(std::shared_ptr<dxmt9::core::Buffer> o, D9CDevice* d = nullptr)
       : obj(std::move(o)), device(d) {
     if (device) {

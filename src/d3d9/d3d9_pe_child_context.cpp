@@ -127,6 +127,13 @@ HRESULT D3D9PeSurfaceTextureContext::CommitPeTextureUmaUploadForChild(
 void D3D9PeSurfaceTextureContext::AbortPeTextureUmaUploadForChild() noexcept {
   if (device) device->AbortPeTextureUmaUploadForChild();
 }
+std::uint64_t D3D9PeSurfaceTextureContext::CurrentSharedCommandProducerSeqForChild()
+    const noexcept {
+  return device ? device->CurrentSharedCommandProducerSeqForChild() : 0u;
+}
+std::uint64_t D3D9PeSurfaceTextureContext::CompletedSharedCommandSeqForChild() const noexcept {
+  return device ? device->CompletedSharedCommandSeqForChild() : 0u;
+}
 
 void D3D9PeSurfaceTextureContext::AddDefaultPoolResourceRefForChild() noexcept {
   if (device) device->AddDefaultPoolResourceRefForChild();

@@ -705,11 +705,11 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   // together: the frozen stable cadence estimates make the byte precheck
   // bind near 53 draw records at the old byte cap, so raising only
   // the record cap is inert.
-  static constexpr UINT kDefaultMaxPendingCommandRecords = 2048;
+  static constexpr UINT kDefaultMaxPendingCommandRecords = 4096;
   // Keep default pending command bytes below D9C_SHARED_COMMAND_RING_SLOT_SIZE
-  // (1024 KB) with headroom for wire record/handle tables so normal chunks publish
-  // lock-free into SharedCommandRing without bounce-copying to segmented fallback.
-  static constexpr size_t kDefaultMaxPendingCommandBytes = 896u * 1024u;
+  // (2048 KB) with headroom for wire record/handle tables so whole frames publish
+  // lock-free into SharedCommandRing in a single chunk without segmented fallback.
+  static constexpr size_t kDefaultMaxPendingCommandBytes = 1792u * 1024u;
   static constexpr UINT kAbsoluteMaxPendingCommandRecords = 4096;
   static constexpr size_t kAbsoluteMaxPendingCommandBytes = 16 * 1024 * 1024;
   static UINT maxPendingCommandRecords() {
@@ -2063,6 +2063,8 @@ public:
                                            std::uint32_t ringOffset,
                                            std::uint32_t byteSize) noexcept;
   void AbortPeTextureUmaUploadForChild() noexcept;
+  std::uint64_t CurrentSharedCommandProducerSeqForChild() const noexcept;
+  std::uint64_t CompletedSharedCommandSeqForChild() const noexcept;
   bool IsStateBlockRecordingForChild() const noexcept;
   void InvalidateStateBlockShadowForChild() noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;

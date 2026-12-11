@@ -90,12 +90,13 @@ normal_models=(
   ChunkSharedHandlesAndRingCacheLine
   MultiSubpassTbdrFusion
   DualMaskConstUploadAndHazardRetirement
+  SharedRingPresentPacingAndLazyArena
 )
 
-expected_normal_count=80
+expected_normal_count=81
 expected_progress_count=4
-expected_counterexample_count=212
-expected_cfg_count=296
+expected_counterexample_count=215
+expected_cfg_count=300
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -351,6 +352,9 @@ counterexample_models=(
   "DualMaskConstUploadAndHazardRetirement|.shared_stale_mask.counterexample|Invariant NoStaleConstOrDroppedHazard is violated"
   "DualMaskConstUploadAndHazardRetirement|.premature_hazard_retire.counterexample|Invariant NoStaleConstOrDroppedHazard is violated"
   "DualMaskConstUploadAndHazardRetirement|.skip_present_fence.counterexample|Invariant NoStaleConstOrDroppedHazard is violated"
+  "SharedRingPresentPacingAndLazyArena|.pace_zero_wirebytes.counterexample|Invariant NoPacingUmaOrSnapshotFault is violated"
+  "SharedRingPresentPacingAndLazyArena|.stale_uma_seq_skip.counterexample|Invariant NoPacingUmaOrSnapshotFault is violated"
+  "SharedRingPresentPacingAndLazyArena|.skip_versioned_snapshot.counterexample|Invariant NoPacingUmaOrSnapshotFault is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

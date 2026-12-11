@@ -497,8 +497,9 @@ typedef struct D9CWireObjectIdentity {
 #define D9C_SHARED_PROGRESS_FLAG_COMMAND_RING 4u
 #define D9C_SHARED_QUERY_INVALID_SLOT 0xffffffffu
 #define D9C_SHARED_COMMAND_RING_SLOTS 16u
-#define D9C_SHARED_COMMAND_RING_SLOT_SIZE (1024u * 1024u)
+#define D9C_SHARED_COMMAND_RING_SLOT_SIZE (2048u * 1024u)
 #define D9C_SHARED_COMMAND_RING_DOORBELL 0xffffffffu
+#define D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT 2u
 #define D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED 1u
 #define D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST 2u
 #define D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT 4u
@@ -565,7 +566,8 @@ typedef struct D9CSharedCommandRingHeader {
   uint64_t producerSeq;
   uint64_t doorbellRings;
   uint64_t requestedFlushProducerSeq;
-  uint64_t padProducer[11];
+  uint64_t producerPresentOrdinal;
+  uint64_t padProducer[10];
   uint32_t consumerSleeping;
   uint32_t padConsumer0;
   uint64_t consumerSeq;

@@ -44,6 +44,12 @@ void test128FenceHashTrackerAndRingLayout() {
                 "producerOffset and consumerOffset must be on disjoint 128B cache lines");
   static_assert(offsetof(D9CSharedCommandRingHeader, consumerSeq) >= 128u,
                 "producerSeq and consumerSeq must be on disjoint 128B cache lines");
+  static_assert(offsetof(D9CSharedCommandRingHeader, producerPresentOrdinal) < 128u,
+                "producerPresentOrdinal must stay on producer cache line");
+  static_assert(D9C_SHARED_COMMAND_RING_SLOT_SIZE == 2048u * 1024u,
+                "Cycle 2 expanded shared command ring slot size to 2 MB for single-chunk frames");
+  static_assert(D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT == 2u,
+                "Cycle 2 PACE_PRESENT doorbell mode must be 2u");
   static_assert(offsetof(D9CSharedCommandRingHeader, completedProducerSeq) >= 256u,
                 "completedProducerSeq must sit on its own 128B completion cache line");
   static_assert(sizeof(D9CSharedCommandSlotMeta) == 128u,

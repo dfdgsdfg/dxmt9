@@ -2001,8 +2001,24 @@ struct PeSemanticBatchStorage {
   static constexpr std::size_t maxWireBytes = wirePayloadBase + maxWirePayloadBytes;
   std::array<D9CCommandChunkWireRecordHeader, maxWireRecords> wireRecords{};
   std::array<D9CCommandChunkWireHandleEntry, maxWireHandles> wireHandles{};
-  alignas(16) std::array<std::byte, maxWirePayloadBytes> canonicalPayload{};
-  alignas(16) std::array<std::byte, maxWireBytes> wire{};
+  // Lazily allocated on first non-shared-ring fallback so normal SharedCommandRing
+  // devices never fault tens of MB of 32-bit WoW64 VA.
+  mutable std::unique_ptr<std::byte[]> canonicalPayload{};
+  mutable std::unique_ptr<std::byte[]> wire{};
+
+  std::byte* ensureCanonicalPayload() const noexcept {
+    if (!canonicalPayload) {
+      canonicalPayload.reset(new (std::nothrow) std::byte[maxWirePayloadBytes]);
+    }
+    return canonicalPayload.get();
+  }
+
+  std::byte* ensureWire() const noexcept {
+    if (!wire) {
+      wire.reset(new (std::nothrow) std::byte[maxWireBytes]);
+    }
+    return wire.get();
+  }
 };
 
 // The template capacities make overflow tests cheap while the defaults cover
@@ -4131,8 +4147,12 @@ public:
           capacityRejected = true;
           return abortMaterialization(AdmissionFailure::Capacity);
         }
-        std::memcpy(storage_->canonicalPayload.data(), directSlotBase_ + kPayloadFirstArenaOffset,
-                    nextPayload);
+        std::byte* const fallbackPayload = storage_->ensureCanonicalPayload();
+        if (!fallbackPayload) {
+          capacityRejected = true;
+          return abortMaterialization(AdmissionFailure::Capacity);
+        }
+        std::memcpy(fallbackPayload, directSlotBase_ + kPayloadFirstArenaOffset, nextPayload);
         clearDirectRingSlot();
       }
 
@@ -4248,7 +4268,9 @@ public:
       return false;
     }
     if (emissionPayloadBytes_ != 0u) {
-      std::memcpy(storage_->canonicalPayload.data(), directSlotBase_ + kPayloadFirstArenaOffset,
+      std::byte* const fallbackPayload = storage_->ensureCanonicalPayload();
+      if (!fallbackPayload) return false;
+      std::memcpy(fallbackPayload, directSlotBase_ + kPayloadFirstArenaOffset,
                   emissionPayloadBytes_);
     }
     clearDirectRingSlot();
@@ -5165,7 +5187,9 @@ public:
   }
 
   bool emitExactFixed(PeSemanticExactFixedEmission& out) const noexcept {
-    if (!emitExactFixed(std::span<std::byte>(storage_->wire), out)) return false;
+    std::byte* const wireBuf = storage_->ensureWire();
+    if (!wireBuf) return false;
+    if (!emitExactFixed(std::span<std::byte>(wireBuf, Storage::maxWireBytes), out)) return false;
     auto* ledger = LedgerAccess::resolve(dxmt9::core::CopyMaterializationOwner::Pe);
     if (!ledger) return true;
     if (exactWireLedger_ && exactWireRetainedBytes_ != 0u) {
@@ -5343,12 +5367,12 @@ private:
 
   std::byte* payloadArenaPtr() noexcept {
     return directSlotBase_ != nullptr ? directSlotBase_ + kPayloadFirstArenaOffset
-                                      : storage_->canonicalPayload.data();
+                                      : storage_->ensureCanonicalPayload();
   }
 
   const std::byte* payloadArenaPtr() const noexcept {
     return directSlotBase_ != nullptr ? directSlotBase_ + kPayloadFirstArenaOffset
-                                      : storage_->canonicalPayload.data();
+                                      : storage_->ensureCanonicalPayload();
   }
 
   static bool fitsStagedWire(std::size_t handleCount, std::size_t payloadBytes) noexcept {

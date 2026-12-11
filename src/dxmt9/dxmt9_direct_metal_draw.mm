@@ -2116,6 +2116,8 @@ void MetalDirectBackendOps::applyInStreamBufferOverrides(
       // NOOVERWRITE range slice: append alongside earlier slices of the same generation.
       inStreamBufferOverrides_.push_back(ov);
       hasAnySliceOverride_ = true;
+      const std::uint64_t h = ov.buffer.value * 0x9e3779b97f4a7c15ull;
+      sliceOverrideBloomMask_ |= (1ull << (h & 63u)) | (1ull << ((h >> 32u) & 63u));
     }
     if (state.indexBuffer == ov.buffer) {
       anyIbMatched = true;
@@ -4073,10 +4075,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   bool shiftedBaseVertexToStreams = false;
   bool shiftedStartVertexToStreams = false;
-  if (hasAnySliceOverride_ && !inStreamBufferOverrides_.empty()) {
+  if (hasAnySliceOverride_ && sliceOverrideBloomMask_ != 0u && !inStreamBufferOverrides_.empty()) {
     for (u32 m = consumedStreams; m != 0u; m &= m - 1u) {
       const unsigned i = static_cast<unsigned>(std::countr_zero(m));
       if ((up && i == 0) || !s.streams[i].handle) continue;
+      const std::uint64_t bh = s.streams[i].handle.value * 0x9e3779b97f4a7c15ull;
+      const std::uint64_t bmask = (1ull << (bh & 63u)) | (1ull << ((bh >> 32u) & 63u));
+      if ((sliceOverrideBloomMask_ & bmask) != bmask) continue;
       for (const auto& ov : inStreamBufferOverrides_) {
         if (ov.buffer == s.streams[i].handle && ov.isSliceOverride) {
           s.dirtyStreamMask |= static_cast<std::uint16_t>(1u << i);
@@ -4158,11 +4163,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     } else {
       if (!s.indexBuffer) return logDirectWireFailure(activeSeqId_);
       bool ibHasSliceOverride = false;
-      if (hasAnySliceOverride_) {
-        for (const auto& ov : inStreamBufferOverrides_) {
-          if (ov.buffer == s.indexBuffer && ov.isSliceOverride) {
-            ibHasSliceOverride = true;
-            break;
+      if (hasAnySliceOverride_ && sliceOverrideBloomMask_ != 0u) {
+        const std::uint64_t ibh = s.indexBuffer.value * 0x9e3779b97f4a7c15ull;
+        const std::uint64_t ibMask = (1ull << (ibh & 63u)) | (1ull << ((ibh >> 32u) & 63u));
+        if ((sliceOverrideBloomMask_ & ibMask) == ibMask) {
+          for (const auto& ov : inStreamBufferOverrides_) {
+            if (ov.buffer == s.indexBuffer && ov.isSliceOverride) {
+              ibHasSliceOverride = true;
+              break;
+            }
           }
         }
       }

@@ -27,6 +27,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   lastMetadataEpoch_ = newEpoch;
   chunkSnapshotsBound_ = false;
   hasAnySliceOverride_ = false;
+  sliceOverrideBloomMask_ = 0u;
   inStreamBufferOverrides_.clear();
   if (!retainMetadata) {
     cachedVsHandle_ = cachedPsHandle_ = cachedDeclHandle_ = cachedIbHandle_ = {};

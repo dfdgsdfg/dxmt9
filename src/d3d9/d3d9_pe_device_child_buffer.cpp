@@ -359,7 +359,7 @@ struct D3D9PeBufferLockState {
     }
   }
 
-  constexpr UINT kPeDiscardWholeBufferMaxBytes = 2u * 1024u * 1024u;
+  constexpr UINT kPeDiscardWholeBufferMaxBytes = 4u * 1024u * 1024u;
   if (dynamicMutable && recorder != nullptr && wireObject.valid() &&
       (flags & D3DLOCK_DISCARD) != 0u && (flags & D3DLOCK_NOOVERWRITE) == 0u && actualSize > 0u &&
       (size != 0u || actualSize <= kPeDiscardWholeBufferMaxBytes)) {
