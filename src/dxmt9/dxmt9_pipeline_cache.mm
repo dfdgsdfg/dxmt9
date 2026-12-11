@@ -18,6 +18,7 @@
 #include "dxmt9_shader_runtime_abi.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
+#include "dxmt9_vs_const_banks.hpp"
 #include "util/log/log.hpp"
 
 #include <algorithm>
@@ -249,7 +250,9 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info, const ShaderVariant
   // constant loads to uniform registers / preloads. Each draw binds a fresh
   // monotonic ring slice or inline set*Bytes payload, never mutated in-flight.
   info.immutable_vertex_buffers =
-      (1u << 0u) | (1u << 3u) | (1u << 5u) | (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
+      (1u << 0u) | (1u << 3u) | (1u << 5u) |
+      (sourceKey.vsDirectBankedFloat ? (0xffu << uniform::kVsConstBankDirectBaseSlot) : 0u) |
+      (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
   if (fragmentFunction != NULL_OBJECT_HANDLE) {
     info.immutable_fragment_buffers = (1u << 0u) | (1u << 3u) | (1u << 5u) |
                                       (sourceKey.samplerLodBias ? (1u << 4u) : 0u) |

@@ -189,17 +189,10 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
   f.viewportCoversAttachment = true;
   f.scissorCoversAttachment = true;
   f.preservesUnclearedAspects = true;
-  const resources::SurfaceRecord* first = nullptr;
+  const resources::SurfaceRecord* firstColor = nullptr;
   bool compatible = true;
-  auto inspect = [&](const resources::SurfaceRecord& s) {
-    f.viewportCoversAttachment &= viewportCovers(viewport, s);
-    if (first) {
-      compatible &= first->desc.width == s.desc.width && first->desc.height == s.desc.height &&
-                    core::sampleCount(first->desc.multiSampleType) ==
-                        core::sampleCount(s.desc.multiSampleType);
-    } else
-      first = &s;
-  };
+  const bool wantColor = (f.requestedAspects & 1u) != 0u;
+  const bool wantDs = (f.requestedAspects & 6u) != 0u;
   bool hasColor = false, allColor = true;
   for (auto h : rts) {
     if (!h) continue;
@@ -209,11 +202,36 @@ PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
       continue;
     }
     hasColor = true;
-    inspect(*s);
+    if (wantColor) {
+      f.viewportCoversAttachment &= viewportCovers(viewport, *s);
+    }
+    if (firstColor) {
+      compatible &= firstColor->desc.width == s->desc.width &&
+                    firstColor->desc.height == s->desc.height &&
+                    core::sampleCount(firstColor->desc.multiSampleType) ==
+                        core::sampleCount(s->desc.multiSampleType);
+    } else {
+      firstColor = s;
+    }
   }
   if (hasColor && allColor) f.backingPresentAspects |= 1u;
   if (const auto* s = findCachedSurface(ds.value); s && s->texture && s->desc.depthStencil) {
-    inspect(*s);
+    if (wantDs) {
+      f.viewportCoversAttachment &= viewportCovers(viewport, *s);
+    }
+    if (firstColor) {
+      // D3D9 allows a DS larger than color RTs; exact match is only required
+      // when clearing DS alongside a smaller color RT.
+      const bool sampleMatch = core::sampleCount(firstColor->desc.multiSampleType) ==
+                               core::sampleCount(s->desc.multiSampleType);
+      if (wantDs) {
+        compatible &= sampleMatch && firstColor->desc.width == s->desc.width &&
+                      firstColor->desc.height == s->desc.height;
+      } else {
+        compatible &= sampleMatch && s->desc.width >= firstColor->desc.width &&
+                      s->desc.height >= firstColor->desc.height;
+      }
+    }
     if (convert::formatHasDepthAspect(s->desc.format)) f.backingPresentAspects |= 2u;
     if (convert::formatHasStencilAspect(s->desc.format)) f.backingPresentAspects |= 4u;
   }
@@ -538,11 +556,38 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           if (scope) scope->fail();
           return logDirectWireFailure(activeSeqId_);
         }
+        ActivePassWriteTextures hazardWrites{};
+        for (std::size_t s = 0u; s < 4u; ++s) {
+          if (rts[s] && hazardWrites.count < hazardWrites.owningTextures.size()) {
+            hazardWrites.owningTextures[hazardWrites.count++] = resolveOwningTextureId(rts[s]);
+          }
+        }
+        const bool dsWrittenInPass = ds && (dsClearDepth || dsClearStencil || !hints.valid ||
+                                            hints.passWritesDepth || hints.passWritesStencil);
+        std::uint64_t hazardDsReadId = 0u;
+        if (ds) {
+          const std::uint64_t dsOwnId = resolveOwningTextureId(ds);
+          if (dsWrittenInPass && hazardWrites.count < hazardWrites.owningTextures.size()) {
+            hazardWrites.owningTextures[hazardWrites.count++] = dsOwnId;
+          } else if (!dsWrittenInPass && (dsHasDepth || dsHasStencil)) {
+            hazardDsReadId = dsOwnId;
+          }
+        }
+        std::array<std::uint64_t, 21> passReads{};
+        std::size_t passReadCount = 0u;
+        for (std::uint8_t k = 0u; k < hints.sampledTexCount && k < 20u; ++k) {
+          passReads[passReadCount++] = hints.sampledTexIds[k];
+        }
+        if (hazardDsReadId != 0u) {
+          passReads[passReadCount++] = hazardDsReadId;
+        }
         const auto barrierPlan = cbHazardTracker_.planRenderPass(
-            std::span<const std::uint64_t>(writes.owningTextures.data(), writes.count),
-            std::span<const std::uint64_t>(hints.sampledTexIds.data(), hints.sampledTexCount),
+            std::span<const std::uint64_t>(hazardWrites.owningTextures.data(), hazardWrites.count),
+            std::span<const std::uint64_t>(passReads.data(), passReadCount),
             !hints.valid || hints.readsAllTextures, hints.hasVertexSampledTex);
         waitMetal4RenderBarrierPlan((__bridge void*)rawEnc4, barrierPlan);
+        activeHazardWrites_ = hazardWrites;
+        activeHazardDsReadId_ = hazardDsReadId;
         [rawEnc4 setArgumentTable:(__bridge id<MTL4ArgumentTable>)activeMetal4_.vsTable
                          atStages:MTLRenderStageVertex];
         [rawEnc4 setArgumentTable:(__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable
@@ -592,6 +637,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   activePassHints_ = hints;
   writesOut = activeWriteTextures_ = writes;
   passTexRevalidateMask_ |= suppressedAliasTexMask_ | boundWritableTexMask_;
+  passDeferredTexHazardMask_ = 0u;
   resetPerPassEncoderBindings();
   renderPassOpen_ = true;
   activeCbHasEncodedWork_ = true;
@@ -647,7 +693,6 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   lastPsoArgbufResourceArray_ = false;
   hasBoundDepthState_ = false;
   lastBoundSamplerLodBias_ = false;
-  hasBoundVolatile_ = false;
   hasBoundArgbuf_ = false;
   lastArgbufSlotCount_ = 0;
   lastDrawUsedResourceArray_ = false;
@@ -713,11 +758,18 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
         activeCbNeedsIntraFenceWait_ = true;
         [enc4 endEncoding];
         [enc4 release];
+        std::array<std::uint64_t, 21> closeReads{};
+        std::size_t closeReadCount = 0u;
+        for (std::uint8_t k = 0u; k < activePassHints_.sampledTexCount && k < 20u; ++k) {
+          closeReads[closeReadCount++] = activePassHints_.sampledTexIds[k];
+        }
+        if (activeHazardDsReadId_ != 0u) {
+          closeReads[closeReadCount++] = activeHazardDsReadId_;
+        }
         cbHazardTracker_.recordRenderPass(
-            std::span<const std::uint64_t>(activeWriteTextures_.owningTextures.data(),
-                                           activeWriteTextures_.count),
-            std::span<const std::uint64_t>(activePassHints_.sampledTexIds.data(),
-                                           activePassHints_.sampledTexCount),
+            std::span<const std::uint64_t>(activeHazardWrites_.owningTextures.data(),
+                                           activeHazardWrites_.count),
+            std::span<const std::uint64_t>(closeReads.data(), closeReadCount),
             !activePassHints_.valid || activePassHints_.readsAllTextures,
             activePassHints_.hasVertexSampledTex);
       }
@@ -728,6 +780,9 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   resetPerPassEncoderBindings();
   activePassHints_ = {};
   activeWriteTextures_ = {};
+  activeHazardWrites_ = {};
+  activeHazardDsReadId_ = 0u;
+  passDeferredTexHazardMask_ = 0u;
   activeColorFormats_ = {};
   activeDepthFormat_ = activeStencilFormat_ = WMTPixelFormatInvalid;
   activeWidth_ = activeHeight_ = 0;

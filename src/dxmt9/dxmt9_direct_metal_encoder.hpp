@@ -162,6 +162,8 @@ public:
   virtual bool emitQueryIssue(std::span<const std::byte> payload,
                               std::span<const DirectWireHandleRef> resolvedHandles,
                               std::uint64_t chunkSeqId) = 0;
+  virtual bool supportsInPassQueries() const noexcept { return false; }
+  virtual bool preservesMetal4TablesOnPassOpen() const noexcept { return false; }
   virtual InPassQueryResult tryEmitInPassQueryIssue(
       std::span<const std::byte> payload, std::span<const DirectWireHandleRef> resolvedHandles,
       std::uint64_t chunkSeqId) {

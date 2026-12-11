@@ -149,7 +149,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         },
         options.lookaheadChunks, [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); },
         [&](core::Handle h) { return ops.resolveSurfaceIsDiscardable(h); },
-        [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); });
+        [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); },
+        ops.supportsInPassQueries());
   }
   bool deferredPassFromPrevChunk = state_.passOpen;
   ops.prefetchLookaheadShaders(std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
@@ -372,7 +373,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           if ((effHints.dsDiscardMask & 4u) != 0u) ++result.discardedStencilStores;
           if (pending) ++result.pendingClearsFlushed;
           state_.pendingClear.reset();
-          state_.onRenderPassOpened(state_.renderTargets, passDs, writes, stencilAttached);
+          state_.onRenderPassOpened(state_.renderTargets, passDs, writes, stencilAttached,
+                                    ops.preservesMetal4TablesOnPassOpen());
           ++result.openedPasses;
         }
         std::span<const std::byte> vertex, index;

@@ -687,6 +687,7 @@ void MetalDirectBackendOps::retireCbRingSpans(std::uint64_t committedSeq, bool t
   hasBoundFfpVs_ = false;
   hasBoundFfpPs_ = false;
   hasBoundLodBias_ = false;
+  hasBoundVolatile_ = false;
 }
 
 bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size_t bytes,
@@ -3001,15 +3002,22 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           if (texGpuId == 0u && texture.handle) {
             texGpuId = metal_direct::textureGpuResourceId(texture);
           }
-          const bool isVertStage = i >= kMaxFragmentSamplers;
-          const std::uint64_t texOwningId = s.textures[i].value;
-          const auto texHazardPlan =
-              cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
-          if (texHazardPlan.waitNeeded) {
-            waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_, texHazardPlan);
+          if ((sampledMask & bit) != 0u) {
+            const bool isVertStage = i >= kMaxFragmentSamplers;
+            const std::uint64_t texOwningId = s.textures[i].value;
+            const auto texHazardPlan =
+                cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
+            if (texHazardPlan.waitNeeded) {
+              waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_, texHazardPlan);
+            }
+            cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage,
+                                                            isWritableAttachment);
+            passDeferredTexHazardMask_ &= ~bit;
+          } else if (isWritableAttachment) {
+            passDeferredTexHazardMask_ |= bit;
+          } else {
+            passDeferredTexHazardMask_ &= ~bit;
           }
-          cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage,
-                                                          isWritableAttachment);
         }
         if (i < kMaxFragmentSamplers) {
           if (i < shaders::kArgbufResourceArrayStageCount) {
@@ -3089,6 +3097,23 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           }
         }
         s.dirtySamplerMask &= ~bit;
+      }
+    }
+    if (u32 deferredSampled = passDeferredTexHazardMask_ & sampledMask; deferredSampled != 0u) {
+      passDeferredTexHazardMask_ &= ~deferredSampled;
+      while (deferredSampled) {
+        const unsigned i = std::countr_zero(deferredSampled);
+        deferredSampled &= deferredSampled - 1u;
+        if (s.textures[i]) {
+          const bool isVertStage = i >= kMaxFragmentSamplers;
+          const std::uint64_t texOwningId = s.textures[i].value;
+          const auto texHazardPlan =
+              cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
+          if (texHazardPlan.waitNeeded) {
+            waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_, texHazardPlan);
+          }
+          cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage, true);
+        }
       }
     }
     if (needDirectResync) {

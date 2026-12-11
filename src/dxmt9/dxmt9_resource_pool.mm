@@ -408,11 +408,21 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
   }
   const auto handle = bufferArena_.insert(std::move(record));
   if (auto* stored = bufferArena_.find(handle.value); stored && stored->buffer) {
-    @autoreleasepool {
-      [metal_direct::mtlBuffer(WMT::Buffer{stored->buffer.handle})
-          setLabel:[NSString stringWithFormat:@"pool_buf_h0x%llx_len%llu",
-                                              static_cast<unsigned long long>(handle.value),
-                                              static_cast<unsigned long long>(desc.size)]];
+    static const bool kResourceLabels = []() noexcept {
+      const char* cap = std::getenv("DXMT_METAL_CAPTURE_DESTINATION");
+      const char* dbg = std::getenv("MTL_DEBUG_LAYER");
+      const char* tr = std::getenv("DXMT_TRACE_RENDER");
+      return (cap && cap[0] != '\0') || (dbg && dbg[0] != '\0' && std::strcmp(dbg, "0") != 0) ||
+             (tr && tr[0] != '\0' && std::strcmp(tr, "0") != 0) ||
+             util::shouldLog(util::LogLevel::Debug);
+    }();
+    if (kResourceLabels) {
+      @autoreleasepool {
+        [metal_direct::mtlBuffer(WMT::Buffer{stored->buffer.handle})
+            setLabel:[NSString stringWithFormat:@"pool_buf_h0x%llx_len%llu",
+                                                static_cast<unsigned long long>(handle.value),
+                                                static_cast<unsigned long long>(desc.size)]];
+      }
     }
     if (stored->isHeapBacked) {
       heapManager_.retainHeapMember(stored->heap.handle, 0);
@@ -569,26 +579,37 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
   }
   const auto handle = textureArena_.insert(std::move(record));
   auto* stored = textureArena_.find(handle.value);
-  @autoreleasepool {
-    if (stored && stored->texture) {
-      [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
-          setLabel:[NSString stringWithFormat:@"pool_tex_h0x%llx_fmt%u_%ux%ux%u_l%u",
-                                              static_cast<unsigned long long>(handle.value),
-                                              static_cast<unsigned>(desc.format),
-                                              std::max(1u, desc.width), std::max(1u, desc.height),
-                                              std::max(1u, desc.depth), stored->physicalMipLevels]];
-    }
-    if (stored && stored->shaderReadTexture) {
-      [metal_direct::mtlTexture(WMT::Texture{stored->shaderReadTexture.handle})
-          setLabel:[NSString stringWithFormat:@"pool_tex_shader_view_h0x%llx_fmt%u",
-                                              static_cast<unsigned long long>(handle.value),
-                                              static_cast<unsigned>(desc.format)]];
-    }
-    if (stored && stored->srgbShaderReadTexture) {
-      [metal_direct::mtlTexture(WMT::Texture{stored->srgbShaderReadTexture.handle})
-          setLabel:[NSString stringWithFormat:@"pool_tex_srgb_shader_view_h0x%llx_fmt%u",
-                                              static_cast<unsigned long long>(handle.value),
-                                              static_cast<unsigned>(desc.format)]];
+  static const bool kTexLabels = []() noexcept {
+    const char* cap = std::getenv("DXMT_METAL_CAPTURE_DESTINATION");
+    const char* dbg = std::getenv("MTL_DEBUG_LAYER");
+    const char* tr = std::getenv("DXMT_TRACE_RENDER");
+    return (cap && cap[0] != '\0') || (dbg && dbg[0] != '\0' && std::strcmp(dbg, "0") != 0) ||
+           (tr && tr[0] != '\0' && std::strcmp(tr, "0") != 0) ||
+           util::shouldLog(util::LogLevel::Debug);
+  }();
+  if (kTexLabels) {
+    @autoreleasepool {
+      if (stored && stored->texture) {
+        [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
+            setLabel:[NSString stringWithFormat:@"pool_tex_h0x%llx_fmt%u_%ux%ux%u_l%u",
+                                                static_cast<unsigned long long>(handle.value),
+                                                static_cast<unsigned>(desc.format),
+                                                std::max(1u, desc.width), std::max(1u, desc.height),
+                                                std::max(1u, desc.depth),
+                                                stored->physicalMipLevels]];
+      }
+      if (stored && stored->shaderReadTexture) {
+        [metal_direct::mtlTexture(WMT::Texture{stored->shaderReadTexture.handle})
+            setLabel:[NSString stringWithFormat:@"pool_tex_shader_view_h0x%llx_fmt%u",
+                                                static_cast<unsigned long long>(handle.value),
+                                                static_cast<unsigned>(desc.format)]];
+      }
+      if (stored && stored->srgbShaderReadTexture) {
+        [metal_direct::mtlTexture(WMT::Texture{stored->srgbShaderReadTexture.handle})
+            setLabel:[NSString stringWithFormat:@"pool_tex_srgb_shader_view_h0x%llx_fmt%u",
+                                                static_cast<unsigned long long>(handle.value),
+                                                static_cast<unsigned>(desc.format)]];
+      }
     }
   }
   if (stored && stored->isHeapBacked) {
@@ -741,24 +762,34 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
   const auto handle = surfaceArena_.insert(std::move(record));
   auto* stored = surfaceArena_.find(handle.value);
   if (stored) {
-    @autoreleasepool {
-      if (stored->texture) {
-        [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
-            setLabel:[NSString
-                         stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u%s",
-                                          static_cast<unsigned long long>(handle.value),
-                                          static_cast<unsigned>(desc.format),
-                                          std::max(1u, desc.width), std::max(1u, desc.height),
-                                          std::max(1u, core::sampleCount(desc.multiSampleType)),
-                                          stored->isMemoryless ? "_ml" : ""]];
-      }
-      if (stored->resolveTexture) {
-        [metal_direct::mtlTexture(WMT::Texture{stored->resolveTexture.handle})
-            setLabel:[NSString stringWithFormat:@"pool_rt_resolve_h0x%llx_fmt%u_%ux%u",
-                                                static_cast<unsigned long long>(handle.value),
-                                                static_cast<unsigned>(desc.format),
-                                                std::max(1u, desc.width),
-                                                std::max(1u, desc.height)]];
+    static const bool kSurfLabels = []() noexcept {
+      const char* cap = std::getenv("DXMT_METAL_CAPTURE_DESTINATION");
+      const char* dbg = std::getenv("MTL_DEBUG_LAYER");
+      const char* tr = std::getenv("DXMT_TRACE_RENDER");
+      return (cap && cap[0] != '\0') || (dbg && dbg[0] != '\0' && std::strcmp(dbg, "0") != 0) ||
+             (tr && tr[0] != '\0' && std::strcmp(tr, "0") != 0) ||
+             util::shouldLog(util::LogLevel::Debug);
+    }();
+    if (kSurfLabels) {
+      @autoreleasepool {
+        if (stored->texture) {
+          [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
+              setLabel:[NSString
+                           stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u%s",
+                                            static_cast<unsigned long long>(handle.value),
+                                            static_cast<unsigned>(desc.format),
+                                            std::max(1u, desc.width), std::max(1u, desc.height),
+                                            std::max(1u, core::sampleCount(desc.multiSampleType)),
+                                            stored->isMemoryless ? "_ml" : ""]];
+        }
+        if (stored->resolveTexture) {
+          [metal_direct::mtlTexture(WMT::Texture{stored->resolveTexture.handle})
+              setLabel:[NSString stringWithFormat:@"pool_rt_resolve_h0x%llx_fmt%u_%ux%u",
+                                                  static_cast<unsigned long long>(handle.value),
+                                                  static_cast<unsigned>(desc.format),
+                                                  std::max(1u, desc.width),
+                                                  std::max(1u, desc.height)]];
+        }
       }
     }
     if (residencySet_) {
