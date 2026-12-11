@@ -805,3 +805,25 @@ dense_resource_id_spsc_prop_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-dense-resource-id-spsc-prop-spec', dense_resource_id_spsc_prop_spec)
+
+tier1234_structural_opt_prop_spec = executable(
+  'dxmt9-tier1234-structural-opt-prop-spec',
+  'tier1234_structural_opt_prop_spec.mm',
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../../src/d3d9'),
+    include_directories('../../../src/dxmt9'),
+  ],
+  dependencies: [
+    dxmt9_dep,
+    dxmt9_frontend_dep,
+    dxmt9_winemetal_dep,
+    dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+  ],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-tier1234-structural-opt-prop-spec',
+     tier1234_structural_opt_prop_spec,
+     env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
+     is_parallel: false,
+     timeout: 60)

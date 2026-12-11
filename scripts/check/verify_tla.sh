@@ -77,12 +77,15 @@ normal_models=(
   UnifiedShaderIrPipeline
   Metal4PassFenceAndVisibility
   ConstRingCrossCbRetentionAndPresentPacing
+  MultiReaderFenceAndPresentSync
+  UmaTextureUploadAndDynamicStream
+  Metal4ArchiveAndCrossFrameElision
 )
 
-expected_normal_count=67
+expected_normal_count=70
 expected_progress_count=4
-expected_counterexample_count=173
-expected_cfg_count=244
+expected_counterexample_count=182
+expected_cfg_count=256
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -299,6 +302,15 @@ counterexample_models=(
   "ConstRingCrossCbRetentionAndPresentPacing|.bad-no-extend-span.counterexample|Invariant NoConstSliceOverwriteWhileInFlight is violated"
   "ConstRingCrossCbRetentionAndPresentPacing|.bad-no-wrap-epoch.counterexample|Invariant NoStaleCrossEpochReuse is violated"
   "ConstRingCrossCbRetentionAndPresentPacing|.bad-sync-bypass.counterexample|Invariant PresentLatencyBoundedAndSyncPreserved is violated"
+  "MultiReaderFenceAndPresentSync|.drop-reader-fence.counterexample|Invariant NoWarHazardFault is violated"
+  "MultiReaderFenceAndPresentSync|.skip-present-fence.counterexample|Invariant NoPresentRaceFault is violated"
+  "MultiReaderFenceAndPresentSync|.bypass-readback-sync.counterexample|Invariant NoReadbackSyncBypassFault is violated"
+  "UmaTextureUploadAndDynamicStream|.early-consumer-advance.counterexample|Invariant NoUmaDataRaceFault is violated"
+  "UmaTextureUploadAndDynamicStream|.overwrite-active-slice.counterexample|Invariant NoActiveSliceOverwriteFault is violated"
+  "UmaTextureUploadAndDynamicStream|.skip-present-waterline.counterexample|Invariant NoPresentOrderingFault is violated"
+  "Metal4ArchiveAndCrossFrameElision|.elide-read-before-clear.counterexample|Invariant NoCorruptedElisionFault is violated"
+  "Metal4ArchiveAndCrossFrameElision|.overwrite-base-archive.counterexample|Invariant NoBaseArchiveLossFault is violated"
+  "Metal4ArchiveAndCrossFrameElision|.recycle-heap-before-resolve.counterexample|Invariant NoTimestampUseAfterRecycleFault is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

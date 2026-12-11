@@ -743,7 +743,11 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
   abi.isPointPrimitive = ctx.isPointPrimitive;
   abi.fragmentlessDepthOnly = ctx.fragmentlessDepthOnly;
   if (abi.fragmentlessDepthOnly && mod.stage == D3DShaderStage::Vertex) {
-    abi.vsOutLayout = {};
+    abi.vsOutLayout.texcoordMask = 0u;
+    abi.vsOutLayout.color = false;
+    abi.vsOutLayout.secondaryColor = false;
+    abi.vsOutLayout.fogFactor = false;
+    abi.vsOutLayout.pointSize = false;
   }
   abi.stripAlphaTestForDebug = ctx.stripAlphaTestForDebug;
   abi.stripFogForDebug = ctx.stripFogForDebug;
