@@ -577,11 +577,11 @@ void runFunctionConstantDedupTests() {
   base.vsOutLayout = dxmt9::shaders::fullVSOutLayout();
 
   std::string translatedRef;
-  for (u32 bits = 0u; bits < 8u; ++bits) {
+  for (u32 bits = 0u; bits < 4u; ++bits) {
     auto ctx = base;
-    ctx.x8AlphaOneTextureMask = (bits & 1u) ? 1u : 0u;
-    ctx.alphaTestActive = (bits & 2u) != 0u;
-    ctx.fogActive = (bits & 4u) != 0u;
+    ctx.x8AlphaOneTextureMask = 0u;
+    ctx.alphaTestActive = (bits & 1u) != 0u;
+    ctx.fogActive = (bits & 2u) != 0u;
     const auto dec =
         dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
     IrModule ir = lowerD3dbcToSsaIr(dec);
@@ -591,7 +591,8 @@ void runFunctionConstantDedupTests() {
     const std::string msl = emitRuntimeMsl(ir);
     if (bits == 0u) {
       translatedRef = msl;
-      checkContains(msl, "dxmt9_fc_x8_mask [[function_constant(0)]]", "translated FC0");
+      check(msl.find("dxmt9_fc_x8_mask") == std::string::npos,
+            "dead dxmt9_fc_x8_mask must not be emitted when hardware X8 swizzle is active");
       checkContains(msl, "dxmt9_fc_alpha_test [[function_constant(1)]]", "translated FC1");
       checkContains(msl, "dxmt9_fc_fog [[function_constant(2)]]", "translated FC2");
     } else {

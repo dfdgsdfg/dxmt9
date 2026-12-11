@@ -240,7 +240,7 @@ WMT::Reference<WMT::BinaryArchive> resolveArchiveForWorker(
     return {};
   }
   if (archive_prewarm::archiveLoadInFlight()) {
-    archive_prewarm::waitForInFlightLoad(500u);
+    archive_prewarm::waitForInFlightLoad(2000u);
   }
   return archive_prewarm::loadedArchiveForDevice(device);
 }
@@ -1550,7 +1550,6 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
         stages.fragmentLibrary = std::move(fsLib);
         if (!sk.airBackend && !sk.tileFfpMode && !sk.tileFfpBaseColor) {
           stages.fragmentConstants.active = true;
-          stages.fragmentConstants.x8AlphaOneTextureMask = sk.x8AlphaOneTextureMask;
           stages.fragmentConstants.alphaTestFunc =
               sk.alphaTestFunc != 0u ? static_cast<std::uint32_t>(sk.alphaTestFunc)
                                      : (sk.alphaTestActive ? 8u : 0u);

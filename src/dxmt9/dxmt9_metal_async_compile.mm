@@ -238,10 +238,8 @@ MTL4FunctionDescriptor* makeMetal4FunctionDescriptor(id<MTLLibrary> lib, const s
     return baseDesc;
   }
   MTLFunctionConstantValues* cv = [[MTLFunctionConstantValues alloc] init];
-  const std::uint32_t x8Mask = fc->x8AlphaOneTextureMask;
   const std::uint32_t alphaTest = fc->alphaTestFunc;
   const std::uint32_t fog = fc->fogConfig;
-  [cv setConstantValue:&x8Mask type:MTLDataTypeUInt atIndex:0];
   [cv setConstantValue:&alphaTest type:MTLDataTypeUInt atIndex:1];
   [cv setConstantValue:&fog type:MTLDataTypeUInt atIndex:2];
   MTL4SpecializedFunctionDescriptor* specDesc = [[MTL4SpecializedFunctionDescriptor alloc] init];

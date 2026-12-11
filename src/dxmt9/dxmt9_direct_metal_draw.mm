@@ -2449,8 +2449,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         blend[i].pixelFormat = formats[i];
         blend[i] = pipeline::detail::canonicalizeBlendAttachmentKey(blend[i]);
       }
-      key = pipeline::makeShaderVariantKey(view, formats, blend, activeDepthFormat(),
-                                           activeStencilFormat(), false);
+      // Metal 4 decouples depth/stencil pixel formats from PSOs, matching the
+      // fast path below so diagnostic/non-fast draws never fork PSO keys.
+      key = pipeline::makeShaderVariantKey(view, formats, blend, 0u, 0u, false);
       key.useStageInVertexFetch = useStageIn;
       key.vertexDescriptorHash = stageInHash;
       key.sampleCount = activeSampleCount();
