@@ -611,9 +611,12 @@ void Presenter::runPreAcquireLoop() {
   }
 }
 
-Presenter::EncodeResult Presenter::encodeCommandsMetal4(
-    metal4::Metal4ActiveRecording& rec, metal4::Metal4Context& m4ctx, const EncodeParams& params,
-    bool needsBarrier, const UploadBytesFn& uploadBytes, Metal4PresentOutput& outPresent) {
+Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveRecording& rec,
+                                                        metal4::Metal4Context& m4ctx,
+                                                        const EncodeParams& params,
+                                                        const Metal4PresentSync& sync,
+                                                        const UploadBytesFn& uploadBytes,
+                                                        Metal4PresentOutput& outPresent) {
   outPresent = {};
   EncodeResult result{};
   if ((!layer_ && !output_) || !rec.valid()) {
@@ -755,18 +758,27 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
       const auto targetHeight = drawableHeight ? drawableHeight : fallbackHeight;
 
       bool encodedPrimary = false;
-      bool barrierConsumed = !needsBarrier;
+      bool syncConsumed = (!sync.needsBarrier && sync.fenceCount == 0u);
       id<MTLTexture> sourceMtlTex = metal_direct::mtlTexture(params.source);
       if (!output_ && !layerFramebufferOnlyEnabled() && !applyGamma && !params.opaqueAlpha &&
           sourceMtlTex && drawableMtlTex && [sourceMtlTex width] == targetWidth &&
           [sourceMtlTex height] == targetHeight &&
           [sourceMtlTex pixelFormat] == [drawableMtlTex pixelFormat]) {
         if (id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder]) {
-          if (!barrierConsumed) {
-            [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
-                             beforeStages:MTLStageBlit
-                        visibilityOptions:MTL4VisibilityOptionDevice];
-            barrierConsumed = true;
+          if (!syncConsumed) {
+            for (std::uint8_t fi = 0u; fi < sync.fenceCount; ++fi) {
+              if (sync.waitFences[fi]) {
+                [comp waitForFence:(__bridge id<MTLFence>)sync.waitFences[fi]
+                    beforeEncoderStages:MTLStageBlit];
+              }
+            }
+            if (sync.needsBarrier) {
+              [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
+                               beforeStages:MTLStageBlit
+                          visibilityOptions:sync.needsDeviceVisibility ? MTL4VisibilityOptionDevice
+                                                                       : MTL4VisibilityOptionNone];
+            }
+            syncConsumed = true;
           }
           [comp setLabel:[NSString stringWithFormat:@"PresentBlit4[seq=%llu]",
                                                     static_cast<unsigned long long>(params.seqId)]];
@@ -812,11 +824,20 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
           presentimpl::traceEvent("encoder.nil", params.seqId, hwnd_);
           return result;
         }
-        if (!barrierConsumed) {
-          [enc barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
-                          beforeStages:MTLStageFragment
-                     visibilityOptions:MTL4VisibilityOptionDevice];
-          barrierConsumed = true;
+        if (!syncConsumed) {
+          for (std::uint8_t fi = 0u; fi < sync.fenceCount; ++fi) {
+            if (sync.waitFences[fi]) {
+              [enc waitForFence:(__bridge id<MTLFence>)sync.waitFences[fi]
+                  beforeEncoderStages:MTLStageFragment];
+            }
+          }
+          if (sync.needsBarrier) {
+            [enc barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
+                            beforeStages:MTLStageFragment
+                       visibilityOptions:sync.needsDeviceVisibility ? MTL4VisibilityOptionDevice
+                                                                    : MTL4VisibilityOptionNone];
+          }
+          syncConsumed = true;
         }
         [enc setLabel:@"Present4"];
         [enc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
@@ -939,7 +960,7 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec, metal4::Metal4Conte
                          resources::Pool& pool, Presenter* presenter,
                          std::shared_ptr<PresentDrawableToken> drawableToken,
                          const core::SwapDesc& present, core::Handle sourceHandle,
-                         std::uint64_t seqId, bool needsBarrier,
+                         std::uint64_t seqId, const Presenter::Metal4PresentSync& sync,
                          const Presenter::UploadBytesFn& uploadBytes,
                          Presenter::Metal4PresentOutput& outPresent) {
   outPresent = {};
@@ -996,7 +1017,7 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec, metal4::Metal4Conte
   params.gammaRampIsIdentity = present.gammaRampIsIdentity;
 
   const auto presentResult =
-      presenter->encodeCommandsMetal4(rec, *m4ctx, params, needsBarrier, uploadBytes, outPresent);
+      presenter->encodeCommandsMetal4(rec, *m4ctx, params, sync, uploadBytes, outPresent);
   if (presentResult.encoded) {
     perf::countPresentEncoded();
   } else {

@@ -264,6 +264,13 @@ public:
     bool encoded = false;   // render encoder was opened + committed
   };
 
+  struct Metal4PresentSync {
+    bool needsBarrier = false;
+    bool needsDeviceVisibility = true;
+    std::uint8_t fenceCount = 0u;
+    std::array<void*, 8> waitFences{};
+  };
+
   struct Metal4PresentOutput {
     WMT::Reference<WMT::MetalDrawable> drawable{};
     double minPresentDuration = 0.0;
@@ -295,7 +302,7 @@ public:
   std::shared_ptr<PresentDrawableToken> beginAcquireDrawable(const AcquireParams& params);
   EncodeResult encodeCommandsMetal4(metal4::Metal4ActiveRecording& rec,
                                     metal4::Metal4Context& m4ctx, const EncodeParams& params,
-                                    bool needsBarrier, const UploadBytesFn& uploadBytes,
+                                    const Metal4PresentSync& sync, const UploadBytesFn& uploadBytes,
                                     Metal4PresentOutput& outPresent);
   void preAcquireNextDrawable(uint64_t seqId);
   bool reservePresentMirror(PresentOutputTarget target,
@@ -397,7 +404,7 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec, metal4::Metal4Conte
                          resources::Pool& pool, Presenter* presenter,
                          std::shared_ptr<PresentDrawableToken> drawableToken,
                          const core::SwapDesc& present, core::Handle sourceHandle,
-                         std::uint64_t seqId, bool needsBarrier,
+                         std::uint64_t seqId, const Presenter::Metal4PresentSync& sync,
                          const Presenter::UploadBytesFn& uploadBytes,
                          Presenter::Metal4PresentOutput& outPresent);
 

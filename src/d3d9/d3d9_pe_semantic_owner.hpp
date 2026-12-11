@@ -4531,7 +4531,9 @@ public:
   // entries without another AddRef. Mid-frame flushes can pass
   // `advanceRetainerEpoch == false` to keep the warm set live until Present
   // unless headroom drops below a single chunk's worst-case retention delta.
-  bool hasPresentOrReadback() const noexcept { return hasPresentOrReadback_; }
+  bool hasPresent() const noexcept { return hasPresent_; }
+  bool hasReadback() const noexcept { return hasReadback_; }
+  bool hasPresentOrReadback() const noexcept { return hasPresent_ || hasReadback_; }
   bool hasQueryIssue() const noexcept { return hasQueryIssue_; }
 
   bool willAdvanceRetainerEpoch(bool advanceRetainerEpoch) const noexcept {
@@ -4613,7 +4615,8 @@ private:
     emissionHandleCount_ = 0u;
     emissionPayloadBytes_ = 0u;
     rectCount_ = 0u;
-    hasPresentOrReadback_ = false;
+    hasPresent_ = false;
+    hasReadback_ = false;
     hasQueryIssue_ = false;
     sparseCounts_ = {};
     surfaceCount_ = textureCount_ = bufferCount_ = shaderCount_ = declarationCount_ = queryCount_ =
@@ -6378,8 +6381,10 @@ private:
         .reserved0 = 0u,
         .reserved1 = 0u,
     };
-    if (recordType == D9C_COMMAND_RECORD_PRESENT || recordType == D9C_COMMAND_RECORD_READBACK) {
-      hasPresentOrReadback_ = true;
+    if (recordType == D9C_COMMAND_RECORD_PRESENT) {
+      hasPresent_ = true;
+    } else if (recordType == D9C_COMMAND_RECORD_READBACK) {
+      hasReadback_ = true;
     } else if (recordType == D9C_COMMAND_RECORD_QUERY_ISSUE) {
       hasQueryIssue_ = true;
     }
@@ -6653,17 +6658,21 @@ private:
                                   Storage::maxWirePayloadBytes - checkpoint.emissionPayloadBytes);
       std::fill_n(payloadArenaPtr() + checkpoint.emissionPayloadBytes, count, std::byte{0});
     }
-    bool anySyncRecord = false;
+    bool anyPresent = false;
+    bool anyReadback = false;
     bool anyQueryIssue = false;
     for (std::size_t k = 0u; k < recordCount_; ++k) {
       const auto t = storage_->wireRecords[k].type;
-      if (t == D9C_COMMAND_RECORD_PRESENT || t == D9C_COMMAND_RECORD_READBACK) {
-        anySyncRecord = true;
+      if (t == D9C_COMMAND_RECORD_PRESENT) {
+        anyPresent = true;
+      } else if (t == D9C_COMMAND_RECORD_READBACK) {
+        anyReadback = true;
       } else if (t == D9C_COMMAND_RECORD_QUERY_ISSUE) {
         anyQueryIssue = true;
       }
     }
-    hasPresentOrReadback_ = anySyncRecord;
+    hasPresent_ = anyPresent;
+    hasReadback_ = anyReadback;
     hasQueryIssue_ = anyQueryIssue;
     rebuildPinIndexes();
   }
@@ -7691,7 +7700,8 @@ private:
   std::size_t emissionHandleCount_ = 0u;
   std::size_t emissionPayloadBytes_ = 0u;
   std::size_t rectCount_ = 0u;
-  bool hasPresentOrReadback_ = false;
+  bool hasPresent_ = false;
+  bool hasReadback_ = false;
   bool hasQueryIssue_ = false;
   std::size_t lastClearedBytes_ = 0u;
   std::uint32_t pinIndexGeneration_ = 1u;

@@ -659,20 +659,25 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
     ring.currentCbRetired.clear();
     ring.cbStart = ring.cursor;
     ring.cbHasSpan = false;
-    ring.cbReusedEarlierSlice = false;
+    ring.cbHasReusedSpan = false;
+    ring.cbReusedMin = 0u;
+    ring.cbReusedMax = 0u;
     ++ring.wrapEpoch;
     recomputeRingSafeEnd(ring);
     return;
   }
   if (!tailCommit) {
-    if (ring.cbReusedEarlierSlice && ring.cursor > 0u) {
-      ring.currentCbSpans.push_back({0u, ring.cursor, 0u});
-    } else if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
+    if (ring.cbHasReusedSpan && ring.cbReusedMax > ring.cbReusedMin) {
+      ring.currentCbSpans.push_back({ring.cbReusedMin, ring.cbReusedMax, 0u});
+    }
+    if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
       ring.currentCbSpans.push_back({ring.cbStart, ring.cursor, 0u});
     }
     ring.cbStart = ring.cursor;
     ring.cbHasSpan = false;
-    ring.cbReusedEarlierSlice = false;
+    ring.cbHasReusedSpan = false;
+    ring.cbReusedMin = 0u;
+    ring.cbReusedMax = 0u;
     recomputeRingSafeEnd(ring);
     return;
   }
@@ -682,9 +687,10 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
         ring.inFlight.push_back({span.begin, span.end, committedSeq});
       }
     }
-    if (ring.cbReusedEarlierSlice && ring.cursor > 0u) {
-      ring.inFlight.push_back({0u, ring.cursor, committedSeq});
-    } else if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
+    if (ring.cbHasReusedSpan && ring.cbReusedMax > ring.cbReusedMin) {
+      ring.inFlight.push_back({ring.cbReusedMin, ring.cbReusedMax, committedSeq});
+    }
+    if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
       ring.inFlight.push_back({ring.cbStart, ring.cursor, committedSeq});
     }
     for (auto& oldBuf : ring.currentCbRetired) {
@@ -698,7 +704,9 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
   ring.currentCbRetired.clear();
   ring.cbStart = ring.cursor;
   ring.cbHasSpan = false;
-  ring.cbReusedEarlierSlice = false;
+  ring.cbHasReusedSpan = false;
+  ring.cbReusedMin = 0u;
+  ring.cbReusedMax = 0u;
   recomputeRingSafeEnd(ring);
 }
 
@@ -757,6 +765,9 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     for (const auto& s : ring.currentCbSpans) {
       if (begin < s.end && end > s.begin) return true;
     }
+    if (ring.cbHasReusedSpan && begin < ring.cbReusedMax && end > ring.cbReusedMin) {
+      return true;
+    }
     if (ring.cbHasSpan && begin < ring.cursor && end > ring.cbStart) {
       return true;
     }
@@ -767,15 +778,18 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
                   overlapsAny(cand, cand + alignedBytes);
   if (needGrow && ring.contents && requiredTail <= ring.capacity &&
       !overlapsAny(0u, alignedBytes)) {
-    if (ring.cbReusedEarlierSlice && ring.cursor > 0u) {
-      ring.currentCbSpans.push_back({0u, ring.cursor, 0u});
-    } else if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
+    if (ring.cbHasReusedSpan && ring.cbReusedMax > ring.cbReusedMin) {
+      ring.currentCbSpans.push_back({ring.cbReusedMin, ring.cbReusedMax, 0u});
+    }
+    if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
       ring.currentCbSpans.push_back({ring.cbStart, ring.cursor, 0u});
     }
     ring.cursor = 0u;
     ring.cbStart = 0u;
     ring.cbHasSpan = false;
-    ring.cbReusedEarlierSlice = false;
+    ring.cbHasReusedSpan = false;
+    ring.cbReusedMin = 0u;
+    ring.cbReusedMax = 0u;
     ++ring.wrapEpoch;
     cand = 0u;
     needGrow = false;
@@ -798,7 +812,7 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     }
     [newBuf setLabel:[NSString stringWithUTF8String:ring.label]];
     if (ring.buffer) {
-      if (ring.cbHasSpan || ring.cbReusedEarlierSlice || !ring.currentCbSpans.empty()) {
+      if (ring.cbHasSpan || ring.cbHasReusedSpan || !ring.currentCbSpans.empty()) {
         ring.currentCbRetired.push_back(std::move(ring.buffer));
       } else {
         const std::uint64_t retireSeq =
@@ -820,7 +834,9 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     ring.cursor = 0u;
     ring.cbStart = 0u;
     ring.cbHasSpan = false;
-    ring.cbReusedEarlierSlice = false;
+    ring.cbHasReusedSpan = false;
+    ring.cbReusedMin = 0u;
+    ring.cbReusedMax = 0u;
     ++ring.wrapEpoch;
     cand = 0u;
   }
@@ -1788,6 +1804,9 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         if (allColorWritesMasked && psSideEffectFree &&
             (activeDepthFormat() != 0u || activeStencilFormat() != 0u)) {
           key.fragmentlessDepthOnly = true;
+          resolvedVsOut = shaders::positionOnlyVSOutLayout();
+          resolvedVsOut.pointSize = (drawHdr.primitiveType == 1u);
+          key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
         }
         const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
         if (localPsoCache_.find(probeKey) == localPsoCache_.end() &&
@@ -2296,7 +2315,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                            cachedLastDeclLayoutFvf_ == cachedDeclSnapshot_.fvf;
         if (strideMatch) {
           for (unsigned i = 0; i < kMaxStreams; ++i) {
-            const u32 effStride = (up && i == 0) ? draw.stride : s.streams[i].stride;
+            const u32 effStride =
+                useStageIn ? 0u : ((up && i == 0) ? draw.stride : s.streams[i].stride);
             if (cachedLastDeclLayoutStrides_[i] != effStride) {
               strideMatch = false;
               break;
@@ -2308,7 +2328,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         } else {
           VertexDeclSnapshot tmpDecl = cachedDeclSnapshot_;
           for (unsigned i = 0; i < kMaxStreams; ++i) {
-            tmpDecl.streams[i].stride = (up && i == 0) ? draw.stride : s.streams[i].stride;
+            tmpDecl.streams[i].stride =
+                useStageIn ? 0u : ((up && i == 0) ? draw.stride : s.streams[i].stride);
             cachedLastDeclLayoutStrides_[i] = tmpDecl.streams[i].stride;
           }
           declHash = ffp::hashVertexDeclaration(tmpDecl);
@@ -2446,6 +2467,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (allColorWritesMasked && psSideEffectFree &&
         (activeDepthFormat() != 0u || activeStencilFormat() != 0u)) {
       key.fragmentlessDepthOnly = true;
+      resolvedVsOut = shaders::positionOnlyVSOutLayout();
+      resolvedVsOut.pointSize = isPointPrim;
+      key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
     }
     lastPsoArgbufResourceArray_ = drawUsesResourceArray;
     const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
@@ -2659,6 +2683,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   std::array<WMT::Buffer, shaders::kArgbufVsBankCount> activeVsBankBuf{};
   std::array<u64, shaders::kArgbufVsBankCount> activeVsBankOff{};
   std::array<u64, shaders::kArgbufVsBankCount> activeVsBankGpuAddr{};
+  std::array<WMT::Buffer, 2> activeConstBuf{};
+  std::array<u64, 2> activeConstOff{};
+  std::array<u64, 2> activeConstGpuAddr{};
   auto constants = [&](bool vertex) {
     // Bools travel via DrawVolatile.vsBoolMask / FsVolatile.psBoolMask (slot 5),
     // so buffer 0 only tracks float and int constant dirty/upload state.
@@ -2725,29 +2752,38 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           continue;
         }
         if (dec.needUpload) {
+          const u32 prevFloats =
+              sliceValidInEpoch ? static_cast<u32>(uploadedVsBankBytes_[b] / 16u) : 0u;
+          const u32 uploadFloats =
+              std::min<u32>(uniform::kVsConstBankRegs, std::max(dec.floatCount, prevFloats));
+          const u64 uploadBytes = static_cast<u64>(uploadFloats) * 16u;
           WMT::Buffer dstBuf{};
           u64 dstOffset = 0;
           std::byte* dst = nullptr;
-          if (!reserveConstBump(dec.uploadBytes, state::kConstantBufferOffsetAlignment,
+          if (!reserveConstBump(uploadBytes, state::kConstantBufferOffsetAlignment,
                                 uniform::kVsConstBankMaxBytes, dstBuf, dstOffset, dst)) {
             return logDirectWireFailure(activeSeqId_);
           }
-          std::memcpy(dst, &s.vsConstF[b * uniform::kVsConstBankRegs], dec.uploadBytes);
-          uniform::clearVsBankMaskPrefix(staleConstFloatMask_[0], b, dec.floatCount);
+          std::memcpy(dst, &s.vsConstF[b * uniform::kVsConstBankRegs], uploadBytes);
+          uniform::clearVsBankMaskPrefix(staleConstFloatMask_[0], b, uploadFloats);
           uploadedVsBankBuffer_[b] = dstBuf;
           uploadedVsBankOffset_[b] = dstOffset;
           uploadedVsBankGpuAddr_[b] =
               (dstBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
                   ? (constRing_.gpuAddress + dstOffset)
                   : (metal_direct::bufferGpuAddress(dstBuf) + dstOffset);
-          uploadedVsBankBytes_[b] = dec.uploadBytes;
+          uploadedVsBankBytes_[b] = uploadBytes;
           uploadedVsBankSeq_[b] = constRing_.wrapEpoch;
           uploadedVsBankCbEpoch_[b] = activeCbEpoch_;
           if (countersEnabled_) {
-            perf::countUniformVsConsts(dec.uploadBytes);
+            perf::countUniformVsConsts(uploadBytes);
           }
-        } else if (uploadedVsBankCbEpoch_[b] != activeCbEpoch_) {
-          constRing_.cbReusedEarlierSlice = true;
+        } else if (uploadedVsBankCbEpoch_[b] != activeCbEpoch_ &&
+                   uploadedVsBankBuffer_[b].handle == constRing_.buffer.handle) {
+          constexpr std::size_t kConstAlign = state::kConstantBufferOffsetAlignment;
+          const std::size_t alignedSlice = std::max<std::size_t>(
+              kConstAlign, (uploadedVsBankBytes_[b] + kConstAlign - 1u) & ~(kConstAlign - 1u));
+          constRing_.noteReusedSlice(uploadedVsBankOffset_[b], alignedSlice);
         }
         activeVsBankBuf[b] = uploadedVsBankBuffer_[b];
         activeVsBankOff[b] = uploadedVsBankOffset_[b];
@@ -2795,9 +2831,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           uploadedConstSeq_[0] = constRing_.wrapEpoch;
           uploadedConstCbEpoch_[0] = activeCbEpoch_;
           if (countersEnabled_) perf::countUniformVsConsts(intBytes);
-        } else if (uploadedConstCbEpoch_[0] != activeCbEpoch_) {
-          constRing_.cbReusedEarlierSlice = true;
+        } else if (uploadedConstCbEpoch_[0] != activeCbEpoch_ &&
+                   uploadedConstBuffer_[0].handle == constRing_.buffer.handle) {
+          constexpr std::size_t kConstAlign = state::kConstantBufferOffsetAlignment;
+          const std::size_t alignedSlice = std::max<std::size_t>(
+              kConstAlign, (uploadedConstBytes_[0] + kConstAlign - 1u) & ~(kConstAlign - 1u));
+          constRing_.noteReusedSlice(uploadedConstOffset_[0], alignedSlice);
         }
+        activeConstBuf[0] = uploadedConstBuffer_[0];
+        activeConstOff[0] = uploadedConstOffset_[0];
+        activeConstGpuAddr[0] = uploadedConstGpuAddr_[0];
         if (useDirectVsBanks) {
           const u64 constOffset = uploadedConstOffset_[0];
           const u64 constBaseGpuAddr = uploadedConstGpuAddr_[0] >= constOffset
@@ -2840,29 +2883,38 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           continue;
         }
         if (dec.needUpload) {
+          const u32 prevFloats =
+              sliceValidInEpoch ? static_cast<u32>(uploadedPsBankBytes_[b] / 16u) : 0u;
+          const u32 uploadFloats =
+              std::min<u32>(uniform::kPsConstBankRegs, std::max(dec.floatCount, prevFloats));
+          const u64 uploadBytes = static_cast<u64>(uploadFloats) * 16u;
           WMT::Buffer dstBuf{};
           u64 dstOffset = 0;
           std::byte* dst = nullptr;
-          if (!reserveConstBump(dec.uploadBytes, state::kConstantBufferOffsetAlignment,
+          if (!reserveConstBump(uploadBytes, state::kConstantBufferOffsetAlignment,
                                 uniform::kPsConstBankMaxBytes, dstBuf, dstOffset, dst)) {
             return logDirectWireFailure(activeSeqId_);
           }
-          std::memcpy(dst, &s.psConstF[b * uniform::kPsConstBankRegs], dec.uploadBytes);
-          uniform::clearVsBankMaskPrefix(staleConstFloatMask_[1], b, dec.floatCount);
+          std::memcpy(dst, &s.psConstF[b * uniform::kPsConstBankRegs], uploadBytes);
+          uniform::clearVsBankMaskPrefix(staleConstFloatMask_[1], b, uploadFloats);
           uploadedPsBankBuffer_[b] = dstBuf;
           uploadedPsBankOffset_[b] = dstOffset;
           uploadedPsBankGpuAddr_[b] =
               (dstBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
                   ? (constRing_.gpuAddress + dstOffset)
                   : (metal_direct::bufferGpuAddress(dstBuf) + dstOffset);
-          uploadedPsBankBytes_[b] = dec.uploadBytes;
+          uploadedPsBankBytes_[b] = uploadBytes;
           uploadedPsBankSeq_[b] = constRing_.wrapEpoch;
           uploadedPsBankCbEpoch_[b] = activeCbEpoch_;
           if (countersEnabled_) {
-            perf::countUniformPsConsts(dec.uploadBytes);
+            perf::countUniformPsConsts(uploadBytes);
           }
-        } else if (uploadedPsBankCbEpoch_[b] != activeCbEpoch_) {
-          constRing_.cbReusedEarlierSlice = true;
+        } else if (uploadedPsBankCbEpoch_[b] != activeCbEpoch_ &&
+                   uploadedPsBankBuffer_[b].handle == constRing_.buffer.handle) {
+          constexpr std::size_t kConstAlign = state::kConstantBufferOffsetAlignment;
+          const std::size_t alignedSlice = std::max<std::size_t>(
+              kConstAlign, (uploadedPsBankBytes_[b] + kConstAlign - 1u) & ~(kConstAlign - 1u));
+          constRing_.noteReusedSlice(uploadedPsBankOffset_[b], alignedSlice);
         }
         if (bindingShadow_.decidePsBankBind(b, uploadedPsBankGpuAddr_[b])) {
           encoder.setFragmentBufferAddress(uploadedPsBankGpuAddr_[b],
@@ -2900,9 +2952,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           uploadedConstSeq_[1] = constRing_.wrapEpoch;
           uploadedConstCbEpoch_[1] = activeCbEpoch_;
           if (countersEnabled_) perf::countUniformPsConsts(intBytes);
-        } else if (uploadedConstCbEpoch_[1] != activeCbEpoch_) {
-          constRing_.cbReusedEarlierSlice = true;
+        } else if (uploadedConstCbEpoch_[1] != activeCbEpoch_ &&
+                   uploadedConstBuffer_[1].handle == constRing_.buffer.handle) {
+          constexpr std::size_t kConstAlign = state::kConstantBufferOffsetAlignment;
+          const std::size_t alignedSlice = std::max<std::size_t>(
+              kConstAlign, (uploadedConstBytes_[1] + kConstAlign - 1u) & ~(kConstAlign - 1u));
+          constRing_.noteReusedSlice(uploadedConstOffset_[1], alignedSlice);
         }
+        activeConstBuf[1] = uploadedConstBuffer_[1];
+        activeConstOff[1] = uploadedConstOffset_[1];
+        activeConstGpuAddr[1] = uploadedConstGpuAddr_[1];
         const u64 constOffset = uploadedConstOffset_[1];
         const u64 constBaseGpuAddr =
             uploadedConstGpuAddr_[1] >= constOffset ? (uploadedConstGpuAddr_[1] - constOffset) : 0u;
@@ -3007,9 +3066,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           else
             perf::countUniformPsConsts(bytes);
         }
-      } else if (uploadedConstCbEpoch_[stage] != activeCbEpoch_) {
-        constRing_.cbReusedEarlierSlice = true;
+      } else if (uploadedConstCbEpoch_[stage] != activeCbEpoch_ &&
+                 uploadedConstBuffer_[stage].handle == constRing_.buffer.handle) {
+        constexpr std::size_t kConstAlign = state::kConstantBufferOffsetAlignment;
+        const std::size_t alignedSlice = std::max<std::size_t>(
+            kConstAlign, (uploadedConstBytes_[stage] + kConstAlign - 1u) & ~(kConstAlign - 1u));
+        constRing_.noteReusedSlice(uploadedConstOffset_[stage], alignedSlice);
       }
+      activeConstBuf[stage] = uploadedConstBuffer_[stage];
+      activeConstOff[stage] = uploadedConstOffset_[stage];
+      activeConstGpuAddr[stage] = uploadedConstGpuAddr_[stage];
       const u64 constOffset = uploadedConstOffset_[stage];
       if (!useArgbuf) {
         const u64 constBaseGpuAddr = uploadedConstGpuAddr_[stage] >= constOffset
@@ -3380,25 +3446,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     const WMT::Buffer dummyBuf{argbufDummyBuffer_.handle};
     constexpr u32 kCbufCount = shaders::kArgbufHybridConstantBufferCount;
     std::array<WMT::Buffer, kCbufCount> cbufs{
-        (uploadedConstSeq_[0] == constRing_.wrapEpoch && boundConstBytes_[0] > 0 &&
-         uploadedConstBuffer_[0])
-            ? uploadedConstBuffer_[0]
-            : dummyBuf,
+        (boundConstBytes_[0] > 0 && activeConstBuf[0]) ? activeConstBuf[0] : dummyBuf,
         (uploadedFfpVsSeq_ == activeCbEpoch_ && hasBoundFfpVs_ && uploadedFfpVsBuffer_)
             ? uploadedFfpVsBuffer_
             : dummyBuf,
-        (uploadedConstSeq_[1] == constRing_.wrapEpoch && boundConstBytes_[1] > 0 &&
-         uploadedConstBuffer_[1])
-            ? uploadedConstBuffer_[1]
-            : dummyBuf,
+        (boundConstBytes_[1] > 0 && activeConstBuf[1]) ? activeConstBuf[1] : dummyBuf,
         (uploadedFfpPsSeq_ == activeCbEpoch_ && hasBoundFfpPs_ && uploadedFfpPsBuffer_)
             ? uploadedFfpPsBuffer_
             : dummyBuf,
     };
     std::array<u64, kCbufCount> coffs{
-        (cbufs[0].handle != dummyBuf.handle) ? uploadedConstOffset_[0] : 0u,
+        (cbufs[0].handle != dummyBuf.handle) ? activeConstOff[0] : 0u,
         (cbufs[1].handle != dummyBuf.handle) ? uploadedFfpVsOffset_ : 0u,
-        (cbufs[2].handle != dummyBuf.handle) ? uploadedConstOffset_[1] : 0u,
+        (cbufs[2].handle != dummyBuf.handle) ? activeConstOff[1] : 0u,
         (cbufs[3].handle != dummyBuf.handle) ? uploadedFfpPsOffset_ : 0u,
     };
     for (u32 b = 0u; b < shaders::kArgbufVsBankCount; ++b) {
@@ -3431,14 +3491,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (argbufChanged) {
       std::array<std::uint64_t, DirectArgbufTableCache::kMaxSlots> slots{};
       std::array<std::uint64_t, kCbufCount> cbufGpuAddrs{
-          (cbufs[0].handle != dummyBuf.handle && uploadedConstGpuAddr_[0] != 0u)
-              ? uploadedConstGpuAddr_[0]
+          (cbufs[0].handle != dummyBuf.handle && activeConstGpuAddr[0] != 0u)
+              ? activeConstGpuAddr[0]
               : argbufDummyBufferGpuAddr_,
           (cbufs[1].handle != dummyBuf.handle && uploadedFfpVsGpuAddr_ != 0u)
               ? uploadedFfpVsGpuAddr_
               : argbufDummyBufferGpuAddr_,
-          (cbufs[2].handle != dummyBuf.handle && uploadedConstGpuAddr_[1] != 0u)
-              ? uploadedConstGpuAddr_[1]
+          (cbufs[2].handle != dummyBuf.handle && activeConstGpuAddr[1] != 0u)
+              ? activeConstGpuAddr[1]
               : argbufDummyBufferGpuAddr_,
           (cbufs[3].handle != dummyBuf.handle && uploadedFfpPsGpuAddr_ != 0u)
               ? uploadedFfpPsGpuAddr_
@@ -3480,6 +3540,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if (argbufTableCache_.lookup(slots.data(), slotCount, slotHash, cachedBufHandle,
                                    abufOffset)) {
         abuf = WMT::Buffer{static_cast<obj_handle_t>(cachedBufHandle)};
+        if (abuf.handle == constRing_.buffer.handle) {
+          constRing_.noteReusedSlice(abufOffset,
+                                     static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t));
+        }
       } else {
         std::byte* abufPtr = nullptr;
         const std::size_t abufBytes = static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t);

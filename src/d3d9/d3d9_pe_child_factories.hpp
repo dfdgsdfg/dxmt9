@@ -38,7 +38,9 @@ IDirect3DPixelShader9* CreatePePixelShader(D9CShader*, IDirect3DDevice9*, std::u
 IDirect3DVertexDeclaration9* CreatePeVertexDecl(D9CVertexDecl*, IDirect3DDevice9*,
                                                 D3D9PeShaderDeclarationContext* = nullptr) noexcept;
 IDirect3DQuery9* CreatePeQuery(D9CQuery*, IDirect3DDevice9*, D3D9PeQueryContext* = nullptr,
-                               D3D9PeDiagnosticObserver* = nullptr) noexcept;
+                               D3D9PeDiagnosticObserver* = nullptr,
+                               D3DQUERYTYPE knownType = static_cast<D3DQUERYTYPE>(0),
+                               std::uint32_t knownDataSize = 0u) noexcept;
 IDirect3DStateBlock9* CreatePeStateBlock(
     D9CStateBlock*, IDirect3DDevice9*, D3D9PeStateBlockContext* = nullptr,
     D3D9PeDiagnosticObserver* = nullptr,

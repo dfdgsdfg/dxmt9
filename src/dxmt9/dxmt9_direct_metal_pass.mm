@@ -878,10 +878,15 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
                                                core::Handle ds, const D9CViewport& viewport,
                                                const D9CRect& scissor, bool scissorEnabled) {
   if (failed_ || clearRects.size() != clear.rectCount) return logDirectWireFailure(activeSeqId_);
+  (void)scissorEnabled;
   closeRenderPass();
   closeComputeEncoder();
-  const auto facts =
-      resolveAttachmentClearFacts(rts, ds, clear.flags, viewport, scissor, scissorEnabled);
+  // D3D9 Clear ignores the draw scissor (only viewport and pRects clip it).
+  // Pass scissorEnabled=false for this standalone clear pass so scissored
+  // full-viewport clears take hardware MTLLoadActionClear instead of the
+  // legacy Load+Store fill-triangle pipeline.
+  const auto facts = resolveAttachmentClearFacts(rts, ds, clear.flags, viewport, scissor,
+                                                 /*scissorEnabled=*/false);
   if (clearRects.empty() && canCoalescePendingClear(facts)) {
     PendingClearState pending{};
     pending.aspects = static_cast<std::uint8_t>(clear.flags & 7u);
@@ -892,7 +897,17 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     pending.depthStencil = ds;
     ActivePassWriteTextures writes{};
     const core::Handle clearDs = (pending.aspects & (2u | 4u)) == 0u ? core::Handle{} : ds;
-    if (!openRenderPass(rts, clearDs, &pending, writes)) return logDirectWireFailure(activeSeqId_);
+    PassDagHints clearHints{};
+    clearHints.valid = true;
+    clearHints.passUsesDepth = (pending.aspects & 2u) != 0u;
+    clearHints.passUsesStencil = (pending.aspects & 4u) != 0u;
+    clearHints.passWritesDepth = clearHints.passUsesDepth;
+    clearHints.passWritesStencil = clearHints.passUsesStencil;
+    clearHints.readsAllTextures = false;
+    clearHints.sampledTexCount = 0u;
+    bool ignoredStencil = false;
+    if (!openRenderPassWithHints(rts, clearDs, &pending, writes, clearHints, ignoredStencil))
+      return logDirectWireFailure(activeSeqId_);
     closeRenderPass();
     return true;
   }

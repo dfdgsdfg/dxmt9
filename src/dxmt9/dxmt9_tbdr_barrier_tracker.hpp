@@ -272,7 +272,7 @@ public:
         globalReadStages_ |= rstage;
         lastRenderReadEpoch_ = currentEpoch_;
         if (Entry* e = findOrInsert(id)) {
-          recordEntryRead(*e, rstage, currentEpoch_);
+          recordEntryRead(*e, rstage, currentEpoch_, emitFence);
         } else {
           bumpStageWatermarks(untrackedReadEpoch_, rstage, currentEpoch_);
         }
@@ -362,7 +362,7 @@ public:
     if (readId != 0u) {
       globalReadStages_ |= cb_stage::Blit;
       if (Entry* e = findOrInsert(readId)) {
-        recordEntryRead(*e, cb_stage::Blit, currentEpoch_);
+        recordEntryRead(*e, cb_stage::Blit, currentEpoch_, emitFence);
       } else {
         untrackedReadEpoch_[0] = std::max(untrackedReadEpoch_[0], currentEpoch_);
       }
@@ -386,13 +386,18 @@ public:
   }
 
 private:
+  static constexpr std::size_t kMaxTrackedReadEpochs = 8u;
+
   struct Entry {
     std::uint64_t id = 0u;
     std::uint64_t lastWriteEpoch = 0u;
     std::uint64_t lastReadEpoch = 0u;
     std::uint8_t lastWriteStages = cb_stage::None;
     std::uint8_t lastReadStages = cb_stage::None;
-    bool readSingleEpoch = false;
+    std::uint8_t readEpochCount = 0u;
+    bool readFallbackNeeded = false;
+    std::array<std::uint64_t, kMaxTrackedReadEpochs> readEpochs{};
+    std::array<std::uint8_t, kMaxTrackedReadEpochs> readEpochStages{};
   };
 
   static constexpr int stageIndex(std::uint8_t stage) noexcept {
@@ -440,17 +445,42 @@ private:
     return true;
   }
 
-  void recordEntryRead(Entry& e, std::uint8_t rstage, std::uint64_t epoch) noexcept {
-    if (e.lastReadEpoch == epoch) {
-      e.lastReadStages |= rstage;
-    } else if (e.lastReadEpoch != 0u && !allConsumersWaitedRead(e)) {
-      e.readSingleEpoch = false;
-      e.lastReadStages |= rstage;
-    } else {
-      e.readSingleEpoch = true;
+  void recordEntryRead(Entry& e, std::uint8_t rstage, std::uint64_t epoch,
+                       bool hasFence = true) noexcept {
+    if (e.lastReadEpoch == 0u || allConsumersWaitedRead(e)) {
+      e.readEpochCount = 0u;
+      e.readFallbackNeeded = !hasFence;
       e.lastReadStages = rstage;
+      if (hasFence) {
+        e.readEpochs[0] = epoch;
+        e.readEpochStages[0] = rstage;
+        e.readEpochCount = 1u;
+      }
+    } else {
+      e.lastReadStages |= rstage;
+      if (!hasFence) {
+        e.readFallbackNeeded = true;
+      } else if (!e.readFallbackNeeded) {
+        bool merged = false;
+        for (std::uint8_t i = 0u; i < e.readEpochCount; ++i) {
+          if (e.readEpochs[i] == epoch) {
+            e.readEpochStages[i] |= rstage;
+            merged = true;
+            break;
+          }
+        }
+        if (!merged) {
+          if (e.readEpochCount < kMaxTrackedReadEpochs) {
+            e.readEpochs[e.readEpochCount] = epoch;
+            e.readEpochStages[e.readEpochCount] = rstage;
+            ++e.readEpochCount;
+          } else {
+            e.readFallbackNeeded = true;
+          }
+        }
+      }
     }
-    e.lastReadEpoch = epoch;
+    e.lastReadEpoch = std::max(e.lastReadEpoch, epoch);
   }
 
   bool tryAddFenceWait(CbBarrierPlan& plan, std::uint8_t consStage, std::uint64_t eventEpoch,
@@ -496,8 +526,46 @@ private:
     if (consumerWaitedProducers(consStage, e.lastReadStages, e.lastReadEpoch)) {
       return;
     }
-    if (e.readSingleEpoch && tryAddFenceWait(plan, consStage, e.lastReadEpoch, e.lastReadStages)) {
-      return;
+    if (fencePoolEnabled_ && !e.readFallbackNeeded && e.readEpochCount > 0u) {
+      // Check if every unwaited reader epoch has a valid fence slot and fits in plan.fenceWaits.
+      const int c = stageIndex(consStage);
+      bool allFenceable = (c >= 0);
+      std::uint8_t newSlotsNeeded = 0u;
+      std::uint32_t seenNewMask = 0u;
+      for (std::uint8_t i = 0u; allFenceable && i < e.readEpochCount; ++i) {
+        if (consumerWaitedProducers(consStage, e.readEpochStages[i], e.readEpochs[i])) {
+          continue;
+        }
+        const std::uint8_t slot =
+            static_cast<std::uint8_t>(e.readEpochs[i] & (kFencePoolSize - 1u));
+        if (fenceSlotEpoch_[slot] != e.readEpochs[i] ||
+            (fenceSlotStages_[slot] & e.readEpochStages[i]) != e.readEpochStages[i]) {
+          allFenceable = false;
+          break;
+        }
+        if ((activeEncoderFenceMask_[c] & (1u << slot)) != 0u) continue;
+        bool alreadyInPlan = false;
+        for (std::uint8_t j = 0u; j < plan.fenceWaitCount; ++j) {
+          if (plan.fenceWaits[j].fenceSlot == slot) {
+            alreadyInPlan = true;
+            break;
+          }
+        }
+        if (!alreadyInPlan && (seenNewMask & (1u << slot)) == 0u) {
+          seenNewMask |= (1u << slot);
+          ++newSlotsNeeded;
+        }
+      }
+      if (allFenceable && static_cast<std::size_t>(plan.fenceWaitCount) + newSlotsNeeded <=
+                              plan.fenceWaits.size()) {
+        for (std::uint8_t i = 0u; i < e.readEpochCount; ++i) {
+          if (consumerWaitedProducers(consStage, e.readEpochStages[i], e.readEpochs[i])) {
+            continue;
+          }
+          (void)tryAddFenceWait(plan, consStage, e.readEpochs[i], e.readEpochStages[i]);
+        }
+        return;
+      }
     }
     addUnwaited(plan, consStage, e.lastReadStages, e.lastReadEpoch, /*needsVis=*/false);
   }
