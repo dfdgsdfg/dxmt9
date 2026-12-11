@@ -254,6 +254,8 @@ private:
   std::array<std::uint64_t, 2> fastConstCbEpoch_{};
   std::array<std::uint8_t, 2> fastConstMode_{};
   std::array<bool, 2> fastConstClean_{};
+  std::array<uniform::ConstBankSliceCache, uniform::kVsDirectBankCount> vsBankSliceCache_{};
+  std::array<uniform::ConstBankSliceCache, uniform::kPsConstBankCount> psBankSliceCache_{};
   std::uint64_t lastConstShadowWrapEpoch_ = 0u;
   bool lastDrawVolatileWasStageIn_ = false;
   // Persistent CB-watermark bump ring shared between D3D9 constants / UP

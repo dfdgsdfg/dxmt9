@@ -834,11 +834,11 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
                             allStageInSupported && !abi.forceFullscreenVertex;
     abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
     abi.usesProgVsFixup = true;
-    abi.usesDrawVolatile = true;
     abi.usesVsBankedFloat = argbufAny || ctx.vsDirectBankedFloat;
     const bool directSubBanks = !argbufAny && ctx.vsDirectBankedFloat;
     u16 bankMask = 0u;
     bool hasRuntimeIntConst = false;
+    bool hasRuntimeBoolConst = false;
     for (const auto& inst : mod.instructions) {
       if (inst.dead) continue;
       if (const auto* cf = std::get_if<LoadConstFloat>(&inst.payload)) {
@@ -854,8 +854,13 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
         if (!mod.defInts.contains(ci->index)) {
           hasRuntimeIntConst = true;
         }
+      } else if (const auto* cb = std::get_if<LoadConstBool>(&inst.payload)) {
+        if (!mod.defBools.contains(cb->index)) {
+          hasRuntimeBoolConst = true;
+        }
       }
     }
+    abi.usesDrawVolatile = (abi.vertexFetchMode != VertexFetchMode::StageIn) || hasRuntimeBoolConst;
     if (mod.hasRelativeConstReads) {
       bankMask = directSubBanks ? static_cast<u16>((1u << uniform::kVsDirectBankCount) - 1u)
                                 : static_cast<u16>(0xffu);
