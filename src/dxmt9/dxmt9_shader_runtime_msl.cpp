@@ -62,17 +62,18 @@ std::string scalarTypeMslName(ScalarType s, u8 lanes) {
   return base + std::to_string(lanes);
 }
 
-std::string textureTypeName(core::TextureType tt, bool depth) {
+std::string textureTypeName(core::TextureType tt, bool depth, bool useHalf = false) {
   if (depth && tt == core::TextureType::TwoD) return "depth2d<float>";
+  const char* elem = useHalf ? "half" : "float";
   switch (tt) {
     case core::TextureType::Cube:
-      return "texturecube<float>";
+      return std::string("texturecube<") + elem + ">";
     case core::TextureType::Volume:
-      return "texture3d<float>";
+      return std::string("texture3d<") + elem + ">";
     case core::TextureType::TwoD:
     case core::TextureType::Array2D:
     default:
-      return "texture2d<float>";
+      return std::string("texture2d<") + elem + ">";
   }
 }
 
@@ -568,8 +569,11 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
         for (u32 s = 0u; s < core::kMaxSamplers; ++s) {
           if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
           const bool depth = (abi.sampledDepthUsedMask & (1u << s)) != 0u;
-          out << "                     " << textureTypeName(textureTypeForStage(mod, s), depth)
-              << " tex" << s << " [[texture(" << s << ")]], "
+          const bool useHalfTex = !depth && ((abi.fetch4SamplerMask & (1u << s)) == 0u) &&
+                                  ((abi.halfSampleSafeMask & (1u << s)) != 0u);
+          out << "                     "
+              << textureTypeName(textureTypeForStage(mod, s), depth, useHalfTex) << " tex" << s
+              << " [[texture(" << s << ")]], "
               << "sampler samp" << s << " [[sampler(" << s << ")]],\n";
         }
       }
@@ -619,23 +623,23 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
           dbgExpr = "float4(saturate(dxmt9_select_texcoord(in, 0u).xy), 0.0f, 1.0f)";
           break;
         case 3u:
-          if (textured) dbgExpr = "tex0.sample(samp0, float2(0.5f, 0.5f))";
+          if (textured) dbgExpr = "float4(tex0.sample(samp0, float2(0.5f, 0.5f)))";
           break;
         case 4u:
-          if (textured) dbgExpr = "tex0.sample(samp0, dxmt9_select_texcoord(in, 0u).xy)";
+          if (textured) dbgExpr = "float4(tex0.sample(samp0, dxmt9_select_texcoord(in, 0u).xy))";
           break;
         case 5u:
           if (textured) {
             dbgExpr =
-                "tex0.sample(samp0, clamp(dxmt9_select_texcoord(in, 0u).xy, float2(0.0f), "
-                "float2(1.0f)))";
+                "float4(tex0.sample(samp0, clamp(dxmt9_select_texcoord(in, 0u).xy, float2(0.0f), "
+                "float2(1.0f))))";
           }
           break;
         case 6u:
           if (textured) {
             dbgExpr =
-                "tex0.sample(samp0, float2(dxmt9_select_texcoord(in, 0u).x, 1.0f - "
-                "dxmt9_select_texcoord(in, 0u).y))";
+                "float4(tex0.sample(samp0, float2(dxmt9_select_texcoord(in, 0u).x, 1.0f - "
+                "dxmt9_select_texcoord(in, 0u).y)))";
           }
           break;
         default:
@@ -1184,11 +1188,23 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                   }
                 }
                 sampleCall += ")";
-                if (stage < 16u && ((abi.sampledDepthUsedMask & (1u << stage)) != 0u)) {
+                const bool isDepthSample =
+                    stage < 16u && ((abi.sampledDepthUsedMask & (1u << stage)) != 0u);
+                const bool isHalfTex = !isVs && !argbufHybrid && stage < 16u && !isDepthSample &&
+                                       ((abi.fetch4SamplerMask & (1u << stage)) == 0u) &&
+                                       ((abi.halfSampleSafeMask & (1u << stage)) != 0u);
+                if (isDepthSample) {
                   sampleCall = "float4(" + sampleCall + ")";
+                } else if (isHalfTex && dstScalar != ScalarType::Float16) {
+                  sampleCall = dstTypeStr + "(" + sampleCall + ")";
                 }
               }
-              if (dstScalar == ScalarType::Float16) {
+              const bool alreadyHalf = !isVs && !argbufHybrid && stage < 16u &&
+                                       x.kind != SampleKind::Fetch4 &&
+                                       ((abi.sampledDepthUsedMask & (1u << stage)) == 0u) &&
+                                       ((abi.fetch4SamplerMask & (1u << stage)) == 0u) &&
+                                       ((abi.halfSampleSafeMask & (1u << stage)) != 0u);
+              if (dstScalar == ScalarType::Float16 && !alreadyHalf) {
                 sampleCall = dstTypeStr + "(" + sampleCall + ")";
               }
               out << indent << decl << sampleCall << ";\n";

@@ -541,6 +541,7 @@ struct IrAbiContract {
   bool fcFogEligible = false;
   VsOutLayoutContract vsOutLayout{};
   u8 halfColorOutputMask = 0u;
+  u16 halfSampleSafeMask = 0u;
   u8 clipPlaneMask = 0u;
   bool isPointPrimitive = false;
   bool fragmentlessDepthOnly = false;

@@ -53,7 +53,7 @@ constexpr u32 kTypeVoid = 2u;
 constexpr u32 kTypeFloat = 3u;
 constexpr u32 kTypeInteger = 7u;
 constexpr u32 kTypePointer = 8u;
-constexpr u32 kTypeStructOpaque = 10u;
+constexpr u32 kTypeStructOpaque = 6u;
 constexpr u32 kTypeArray = 11u;
 constexpr u32 kTypeHalf = 10u;
 constexpr u32 kTypeVector = 12u;
@@ -1124,12 +1124,18 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 case UnaryKind::Ddy:
                   getOrDeclareIntrinsic("air.dfdy" + suffix, irTy, {irTy});
                   break;
+                case UnaryKind::FloatToInt: {
+                  const u32 srcLanes = mod.instructions[u.src.id].type.lanes;
+                  const u32 srcF32Ty = b.getVectorTy(b.f32Ty, srcLanes);
+                  const std::string srcSuffix = srcLanes == 1u ? ".f32" : ".v4f32";
+                  getOrDeclareIntrinsic("air.fast_rint" + srcSuffix, srcF32Ty, {srcF32Ty});
+                  break;
+                }
                 case UnaryKind::Sgn:
                 case UnaryKind::Neg:
                 case UnaryKind::Rcp:
                 case UnaryKind::CastF32ToF16:
                 case UnaryKind::CastF16ToF32:
-                case UnaryKind::FloatToInt:
                 case UnaryKind::IntToFloat:
                 case UnaryKind::Not:
                   break;
@@ -2338,10 +2344,16 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                     irValToLlvmVal[instIdx] = emitInstr(
                         bbIdx, kFuncInstCast, true, {s, irTy, kCastFpExt}, {true, false, false});
                     break;
-                  case UnaryKind::FloatToInt:
-                    irValToLlvmVal[instIdx] = emitInstr(
-                        bbIdx, kFuncInstCast, true, {s, irTy, kCastFpToSi}, {true, false, false});
+                  case UnaryKind::FloatToInt: {
+                    const u32 srcLanes = mod.instructions[u.src.id].type.lanes;
+                    const std::string srcSuffix = srcLanes == 1u ? ".f32" : ".v4f32";
+                    const u32 rounded =
+                        emitCall(bbIdx, intrinsicFnIndices["air.fast_rint" + srcSuffix], true, {s});
+                    irValToLlvmVal[instIdx] =
+                        emitInstr(bbIdx, kFuncInstCast, true, {rounded, irTy, kCastFpToSi},
+                                  {true, false, false});
                     break;
+                  }
                   case UnaryKind::IntToFloat: {
                     const u32 castOp =
                         (mod.instructions[u.src.id].type.scalar == ScalarType::UInt32)
