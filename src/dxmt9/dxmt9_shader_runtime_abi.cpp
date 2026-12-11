@@ -59,6 +59,7 @@ bool isSanitizeNonFiniteDebugMode() noexcept {
 VsOutLayoutContract toContractLayout(const shaders::VSOutLayout& layout) noexcept {
   VsOutLayoutContract c;
   c.texcoordMask = layout.texcoordMask;
+  c.texcoordWidth = layout.texcoordWidth;
   c.color = layout.color;
   c.secondaryColor = layout.secondaryColor;
   c.fogFactor = layout.fogFactor;
@@ -649,14 +650,49 @@ void remapPhisAndControlFlow(IrModule& mod, const std::vector<ValueId>& remap) {
 }  // namespace
 
 shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool includeFogTail) {
-  auto layout = shaders::minimalVSOutLayout();
+  auto layout = shaders::positionOnlyVSOutLayout();
   if (mod.stage != D3DShaderStage::Pixel) {
     return layout;
   }
 
-  for (const auto& in : mod.inputs) {
+  // Compute exact backward demanded-lane masks per input declaration so
+  // texcoord varyings narrow to float/float2/float3 instead of always float4.
+  const std::vector<u8> demanded = computeIrDemandedLaneMasks(mod);
+  std::vector<u8> inputDemanded(mod.inputs.size(), 0u);
+  bool anyInputLoadSeen = false;
+  for (u32 idx = 0u; idx < mod.instructions.size(); ++idx) {
+    const auto& inst = mod.instructions[idx];
+    if (inst.dead) continue;
+    if (const auto* li = std::get_if<LoadInput>(&inst.payload)) {
+      if (li->input.valid() && li->input.id < inputDemanded.size()) {
+        const u8 dmask = idx < demanded.size() ? demanded[idx] : 0xfu;
+        inputDemanded[li->input.id] |= dmask;
+        anyInputLoadSeen = true;
+      }
+    }
+  }
+  auto widthFromMask = [](u8 mask) noexcept -> std::uint8_t {
+    if (mask & 0x8u) return 4u;
+    if (mask & 0x4u) return 3u;
+    if (mask & 0x2u) return 2u;
+    if (mask & 0x1u) return 1u;
+    return 0u;
+  };
+  std::array<std::uint8_t, 8> tcWidths{};
+  auto noteTexcoord = [&](u32 index, u8 mask) {
+    if (index >= core::kMaxTextureStages) return;
+    const std::uint8_t w = widthFromMask(mask);
+    if (w == 0u) return;
+    markTexcoord(layout, index);
+    tcWidths[index] = std::max(tcWidths[index], w);
+  };
+
+  for (u32 i = 0u; i < mod.inputs.size(); ++i) {
+    const auto& in = mod.inputs[i];
+    const u8 dmask = anyInputLoadSeen ? inputDemanded[i] : 0xfu;
     switch (in.semantic) {
       case InputSemantic::Color:
+        if (dmask == 0u) break;
         if (mod.major >= 3u) {
           if (in.usageIndex == 0u) {
             layout.color = true;
@@ -667,34 +703,40 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
           if (in.registerIndex == 0u) {
             layout.color = true;
           } else if (in.registerIndex == 1u) {
-            markTexcoord(layout, 0u);
+            noteTexcoord(0u, dmask);
             layout.secondaryColor = true;
           } else if (in.registerIndex == 2u) {
             layout.secondaryColor = true;
           } else if (in.registerIndex == 3u) {
             layout.fogFactor = true;
           } else {
-            markTexcoord(layout, in.registerIndex);
+            noteTexcoord(in.registerIndex, dmask);
           }
         }
         break;
       case InputSemantic::Texcoord:
-        markTexcoord(layout, mod.major >= 3u ? in.usageIndex : in.registerIndex);
+        noteTexcoord(mod.major >= 3u ? in.usageIndex : in.registerIndex, dmask);
         break;
       case InputSemantic::Fog:
-        layout.fogFactor = true;
+        if (dmask != 0u) layout.fogFactor = true;
         break;
       case InputSemantic::PointSize:
-        layout.pointSize = true;
+        if (dmask != 0u) layout.pointSize = true;
         break;
       case InputSemantic::Other:
-        markTexcoord(layout, in.registerIndex);
+        noteTexcoord(in.registerIndex, dmask);
         break;
       case InputSemantic::VPos:
       case InputSemantic::VFace:
       case InputSemantic::Position:
       case InputSemantic::Normal:
         break;
+    }
+  }
+
+  for (u32 s = 0u; s < core::kMaxTextureStages; ++s) {
+    if ((layout.texcoordMask & (1u << s)) != 0u && tcWidths[s] >= 1u && tcWidths[s] <= 4u) {
+      layout.texcoordWidth[s] = tcWidths[s];
     }
   }
 
@@ -705,6 +747,7 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
   const u8 dbg = parseFragmentDebugMode();
   if (dbg == 1u || dbg == 2u || dbg == 4u || dbg == 5u || dbg == 6u) {
     markTexcoord(layout, 0u);
+    layout.texcoordWidth[0] = std::max<std::uint8_t>(layout.texcoordWidth[0], 2u);
   }
   return layout;
 }
