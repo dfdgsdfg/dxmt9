@@ -34,6 +34,73 @@ inline constexpr bool inPassOcclusionEnabled() noexcept {
 
 class MetalDirectBackendOps final : public DirectMetalBackendOps {
 public:
+  struct RingSpan {
+    std::size_t begin = 0;
+    std::size_t end = 0;
+    std::uint64_t seqId = 0;
+  };
+  struct RetiredRingBuffer {
+    WMT::Reference<WMT::Buffer> buffer{};
+    std::uint64_t seqId = 0;
+  };
+  struct SharedBumpRingState {
+    const char* label = "direct_wire_const_ring";
+    std::size_t initialCapacity = 2u * 1024u * 1024u;
+    WMT::Reference<WMT::Buffer> buffer{};
+    std::byte* contents = nullptr;
+    std::uint64_t gpuAddress = 0;
+    std::size_t capacity = 0;
+    std::size_t cursor = 0;
+    std::size_t safeEnd = 0;
+    std::size_t cbStart = 0;
+    bool cbHasSpan = false;
+    static constexpr std::size_t kMaxReusedSpans = 8u;
+    std::array<RingSpan, kMaxReusedSpans> cbReusedSpans{};
+    std::uint32_t cbReusedSpanCount = 0u;
+    std::uint64_t wrapEpoch = 1u;
+    std::uint64_t lastCommittedSeq = 0;
+    std::vector<RingSpan> currentCbSpans{};
+    std::deque<RingSpan> inFlight{};
+    std::vector<WMT::Reference<WMT::Buffer>> currentCbRetired{};
+    std::deque<RetiredRingBuffer> retired{};
+
+    // Track up to 8 disjoint reused intervals (merging nearby intervals within
+    // 64 KiB) instead of collapsing all reused slices into one whole-ring
+    // bounding box that pins the entire 8 MiB constRing_ in-flight.
+    void noteReusedSlice(std::size_t off, std::size_t bytes) noexcept {
+      if (bytes == 0u || capacity == 0u) return;
+      const std::size_t end = std::min(off + bytes, capacity);
+      if (end <= off) return;
+      constexpr std::size_t kMergeGap = 64u * 1024u;
+      std::uint32_t bestIdx = cbReusedSpanCount;
+      std::size_t bestGap = std::numeric_limits<std::size_t>::max();
+      for (std::uint32_t i = 0u; i < cbReusedSpanCount; ++i) {
+        const auto& sp = cbReusedSpans[i];
+        std::size_t gap = 0u;
+        if (end < sp.begin) {
+          gap = sp.begin - end;
+        } else if (off > sp.end) {
+          gap = off - sp.end;
+        }
+        if (gap <= kMergeGap) {
+          cbReusedSpans[i].begin = std::min(sp.begin, off);
+          cbReusedSpans[i].end = std::max(sp.end, end);
+          return;
+        }
+        if (gap < bestGap) {
+          bestGap = gap;
+          bestIdx = i;
+        }
+      }
+      if (cbReusedSpanCount < kMaxReusedSpans) {
+        cbReusedSpans[cbReusedSpanCount++] = RingSpan{off, end, 0u};
+      } else if (bestIdx < cbReusedSpanCount) {
+        cbReusedSpans[bestIdx].begin = std::min(cbReusedSpans[bestIdx].begin, off);
+        cbReusedSpans[bestIdx].end = std::max(cbReusedSpans[bestIdx].end, end);
+      }
+    }
+  };
+
   explicit MetalDirectBackendOps(CommandQueue& queue) : queue_(queue) {
     localPsoCache_.reserve(256u);
     localSamplerCache_.reserve(64u);
@@ -190,74 +257,8 @@ private:
   std::uint64_t lastConstShadowWrapEpoch_ = 0u;
   bool lastDrawVolatileWasStageIn_ = false;
   // Persistent CB-watermark bump ring shared between D3D9 constants / UP
-  // vertices (`constRing_`, 2 MB initial) and inline texture uploads
+  // vertices (`constRing_`, 8 MB initial) and inline texture uploads
   // (`texUploadRing_`, 16 MB initial).
-  struct RingSpan {
-    std::size_t begin = 0;
-    std::size_t end = 0;
-    std::uint64_t seqId = 0;
-  };
-  struct RetiredRingBuffer {
-    WMT::Reference<WMT::Buffer> buffer{};
-    std::uint64_t seqId = 0;
-  };
-  struct SharedBumpRingState {
-    const char* label = "direct_wire_const_ring";
-    std::size_t initialCapacity = 2u * 1024u * 1024u;
-    WMT::Reference<WMT::Buffer> buffer{};
-    std::byte* contents = nullptr;
-    std::uint64_t gpuAddress = 0;
-    std::size_t capacity = 0;
-    std::size_t cursor = 0;
-    std::size_t safeEnd = 0;
-    std::size_t cbStart = 0;
-    bool cbHasSpan = false;
-    static constexpr std::size_t kMaxReusedSpans = 8u;
-    std::array<RingSpan, kMaxReusedSpans> cbReusedSpans{};
-    std::uint32_t cbReusedSpanCount = 0u;
-    std::uint64_t wrapEpoch = 1u;
-    std::uint64_t lastCommittedSeq = 0;
-    std::vector<RingSpan> currentCbSpans{};
-    std::deque<RingSpan> inFlight{};
-    std::vector<WMT::Reference<WMT::Buffer>> currentCbRetired{};
-    std::deque<RetiredRingBuffer> retired{};
-
-    // Track up to 8 disjoint reused intervals (merging nearby intervals within
-    // 64 KiB) instead of collapsing all reused slices into one whole-ring
-    // bounding box that pins the entire 8 MiB constRing_ in-flight.
-    void noteReusedSlice(std::size_t off, std::size_t bytes) noexcept {
-      if (bytes == 0u || capacity == 0u) return;
-      const std::size_t end = std::min(off + bytes, capacity);
-      if (end <= off) return;
-      constexpr std::size_t kMergeGap = 64u * 1024u;
-      std::uint32_t bestIdx = cbReusedSpanCount;
-      std::size_t bestGap = std::numeric_limits<std::size_t>::max();
-      for (std::uint32_t i = 0u; i < cbReusedSpanCount; ++i) {
-        const auto& sp = cbReusedSpans[i];
-        std::size_t gap = 0u;
-        if (end < sp.begin) {
-          gap = sp.begin - end;
-        } else if (off > sp.end) {
-          gap = off - sp.end;
-        }
-        if (gap <= kMergeGap) {
-          cbReusedSpans[i].begin = std::min(sp.begin, off);
-          cbReusedSpans[i].end = std::max(sp.end, end);
-          return;
-        }
-        if (gap < bestGap) {
-          bestGap = gap;
-          bestIdx = i;
-        }
-      }
-      if (cbReusedSpanCount < kMaxReusedSpans) {
-        cbReusedSpans[cbReusedSpanCount++] = RingSpan{off, end, 0u};
-      } else if (bestIdx < cbReusedSpanCount) {
-        cbReusedSpans[bestIdx].begin = std::min(cbReusedSpans[bestIdx].begin, off);
-        cbReusedSpans[bestIdx].end = std::max(cbReusedSpans[bestIdx].end, end);
-      }
-    }
-  };
   SharedBumpRingState constRing_{"direct_wire_const_ring", 8u * 1024u * 1024u};
   SharedBumpRingState texUploadRing_{"direct_wire_tex_upload_ring", 16u * 1024u * 1024u};
   void recomputeRingSafeEnd(SharedBumpRingState& ring) noexcept;
