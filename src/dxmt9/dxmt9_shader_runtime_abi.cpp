@@ -1061,11 +1061,11 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
   mod.abiContract = abi;
   remapPhisAndControlFlow(mod, remap);
 
-  // Strip dead pre-ABI SampleTex/LoadInput/StoreOutput nodes cleanly.
+  // Strip dead pre-ABI nodes and fold/CSE post-ABI constants & uniform loads.
   optimizeSsaIr(mod, IrOptOptions{
-                         .enableConstantFolding = false,
-                         .enableAlgebraicSimplification = false,
-                         .enableCse = false,
+                         .enableConstantFolding = true,
+                         .enableAlgebraicSimplification = true,
+                         .enableCse = true,
                          .enableDeadBranchElimination = false,
                          .enableDce = true,
                      });

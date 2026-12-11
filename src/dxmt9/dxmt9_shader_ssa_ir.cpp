@@ -1198,29 +1198,39 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
           BinaryOp{BinaryKind::Sge, b.readSrc(inst, 1u, hint), b.readSrc(inst, 2u, hint)}, hint));
       return;
 
-    case kD3DSIO_RCP:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Rcp, b.readSrc(inst, 1u, hint)}, hint));
+    case kD3DSIO_RCP: {
+      ValueId s0 =
+          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+      ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, s0}, hint);
+      emitFinalWrite(b.splat4(r));
       return;
+    }
 
     case kD3DSIO_RSQ: {
-      ValueId a = b.emitValue(ValueType::f32Ty(4u),
-                              UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Rsq, a}, hint));
+      ValueId s0 =
+          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+      ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
+      ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, a}, hint);
+      emitFinalWrite(b.splat4(r));
       return;
     }
 
     case kD3DSIO_EXP:
-    case kD3DSIO_EXPP:
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 UnaryOp{UnaryKind::Exp2, b.readSrc(inst, 1u, hint)}, hint));
+    case kD3DSIO_EXPP: {
+      ValueId s0 =
+          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+      ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, s0}, hint);
+      emitFinalWrite(b.splat4(r));
       return;
+    }
 
     case kD3DSIO_LOG:
     case kD3DSIO_LOGP: {
-      ValueId a = b.emitValue(ValueType::f32Ty(4u),
-                              UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Log2, a}, hint));
+      ValueId s0 =
+          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+      ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
+      ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Log2, a}, hint);
+      emitFinalWrite(b.splat4(r));
       return;
     }
 
@@ -1301,10 +1311,13 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
     }
 
     case kD3DSIO_POW: {
-      ValueId a = b.emitValue(ValueType::f32Ty(4u),
-                              UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
-      emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
-                                 BinaryOp{BinaryKind::Pow, a, b.readSrc(inst, 2u, hint)}, hint));
+      ValueId s0 =
+          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+      ValueId s1 =
+          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 2u, hint), 0u}, hint);
+      ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
+      ValueId r = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, a, s1}, hint);
+      emitFinalWrite(b.splat4(r));
       return;
     }
 
@@ -3319,7 +3332,7 @@ VerifyResult verifyIr(const IrModule& mod) {
                 }
                 return true;
               },
-              [&](const LoadFunctionConstant& p) {
+              [&](const LoadFunctionConstant&) {
                 if (!mod.abiContract || !mod.abiContract->useFunctionConstants) {
                   err =
                       "LoadFunctionConstant requires abiContract with useFunctionConstants enabled";
@@ -4003,6 +4016,15 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
         rewriteUses(inst);
 
         if (opts.enableAlgebraicSimplification && !inst.type.isVoid()) {
+          auto isAllVal = [&](ValueId v, float target) -> bool {
+            const auto cv = asConstFloatVec(mod, v);
+            if (!cv) return false;
+            const u8 lanes = mod.instructions[v.id].type.lanes;
+            for (u8 c = 0u; c < lanes && c < 4u; ++c) {
+              if ((*cv)[c] != target) return false;
+            }
+            return true;
+          };
           if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
             if (swz->outLanes == mod.instructions[swz->src.id].type.lanes && swz->lanes[0] == 0u &&
                 swz->lanes[1] == 1u && swz->lanes[2] == 2u && swz->lanes[3] == 3u) {
@@ -4021,7 +4043,25 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
               ++stats.simplifiedAlgebra;
               continue;
             }
-          } else if (const auto* ex = std::get_if<ExtractLane>(&inst.payload)) {
+          } else if (auto* ex = std::get_if<ExtractLane>(&inst.payload)) {
+            // Chase through WriteMaskMerge and Swizzle chains to expose direct ConstructVec lanes.
+            bool forwarded = true;
+            for (u32 hop = 0u; hop < 8u && forwarded; ++hop) {
+              forwarded = false;
+              const auto& srcPayload = mod.instructions[ex->src.id].payload;
+              if (const auto* wm = std::get_if<WriteMaskMerge>(&srcPayload)) {
+                ex->src = ((wm->mask & (1u << ex->lane)) != 0u) ? wm->value : wm->base;
+                forwarded = true;
+                ++stats.simplifiedAlgebra;
+              } else if (const auto* swz = std::get_if<Swizzle>(&srcPayload)) {
+                if (ex->lane < swz->outLanes) {
+                  ex->lane = swz->lanes[ex->lane];
+                  ex->src = swz->src;
+                  forwarded = true;
+                  ++stats.simplifiedAlgebra;
+                }
+              }
+            }
             if (const auto* cv = std::get_if<ConstructVec>(&mod.instructions[ex->src.id].payload)) {
               if (ex->lane < cv->count) {
                 replacement[instIdx] = cv->elems[ex->lane];
@@ -4029,10 +4069,61 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
                 continue;
               }
             }
+          } else if (const auto* un = std::get_if<UnaryOp>(&inst.payload)) {
+            if (const auto* inner = std::get_if<UnaryOp>(&mod.instructions[un->src.id].payload)) {
+              if (un->op == UnaryKind::Neg && inner->op == UnaryKind::Neg) {
+                replacement[instIdx] = inner->src;
+                ++stats.simplifiedAlgebra;
+                continue;
+              }
+              if ((un->op == UnaryKind::Abs && inner->op == UnaryKind::Abs) ||
+                  (un->op == UnaryKind::Saturate && inner->op == UnaryKind::Saturate)) {
+                replacement[instIdx] = un->src;
+                ++stats.simplifiedAlgebra;
+                continue;
+              }
+            }
+          } else if (const auto* bin = std::get_if<BinaryOp>(&inst.payload)) {
+            if (inst.type.isFloat()) {
+              if (bin->op == BinaryKind::Add) {
+                if (isAllVal(bin->rhs, 0.0f)) {
+                  replacement[instIdx] = bin->lhs;
+                  ++stats.simplifiedAlgebra;
+                  continue;
+                }
+                if (isAllVal(bin->lhs, 0.0f)) {
+                  replacement[instIdx] = bin->rhs;
+                  ++stats.simplifiedAlgebra;
+                  continue;
+                }
+              } else if (bin->op == BinaryKind::Sub) {
+                if (isAllVal(bin->rhs, 0.0f)) {
+                  replacement[instIdx] = bin->lhs;
+                  ++stats.simplifiedAlgebra;
+                  continue;
+                }
+              } else if (bin->op == BinaryKind::Mul) {
+                if (isAllVal(bin->rhs, 1.0f)) {
+                  replacement[instIdx] = bin->lhs;
+                  ++stats.simplifiedAlgebra;
+                  continue;
+                }
+                if (isAllVal(bin->lhs, 1.0f)) {
+                  replacement[instIdx] = bin->rhs;
+                  ++stats.simplifiedAlgebra;
+                  continue;
+                }
+              }
+            }
           } else if (const auto* tern = std::get_if<TernaryOp>(&inst.payload)) {
             if (tern->op == TernaryKind::Select) {
               if (auto cb = asConstBool(mod, tern->a)) {
                 replacement[instIdx] = *cb ? tern->b : tern->c;
+                ++stats.simplifiedAlgebra;
+                continue;
+              }
+              if (tern->b == tern->c) {
+                replacement[instIdx] = tern->b;
                 ++stats.simplifiedAlgebra;
                 continue;
               }
@@ -4290,8 +4381,7 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
       }
       for (u32 instIdx : mod.blocks[b].instIndices) {
         const auto& inst = mod.instructions[instIdx];
-        if (inst.type.isVoid() || std::holds_alternative<LoadScratch>(inst.payload) ||
-            std::holds_alternative<SampleTex>(inst.payload)) {
+        if (inst.type.isVoid() || std::holds_alternative<LoadScratch>(inst.payload)) {
           alive[instIdx] = true;
           worklist.push(instIdx);
         }
@@ -4352,15 +4442,27 @@ ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecis
   // Initialize values that have Partial precision hint (`_pp`) as Half candidates;
   // constants start optimistic (Half) only when feeding `_pp` ops and converge
   // monotonically toward Float if any Float consumer reads them.
+  auto fitsFp16NormalRange = [](float v) noexcept -> bool {
+    if (v == 0.0f) return true;
+    const float a = std::fabs(v);
+    return std::isfinite(a) && a >= 6.103515625e-5f && a <= 65504.0f;
+  };
   for (u32 i = 0; i < mod.instructions.size(); ++i) {
     const auto& inst = mod.instructions[i];
     if (!inst.type.isFloat()) {
       continue;
     }
-    if (inst.precision == PrecisionHint::Partial ||
-        std::holds_alternative<ConstFloat>(inst.payload) ||
-        std::holds_alternative<ConstFloat4>(inst.payload)) {
+    if (inst.precision == PrecisionHint::Partial) {
       plan.valuePrecision[i] = Precision::Half;
+    } else if (const auto* cf = std::get_if<ConstFloat>(&inst.payload)) {
+      if (fitsFp16NormalRange(cf->value)) {
+        plan.valuePrecision[i] = Precision::Half;
+      }
+    } else if (const auto* cf4 = std::get_if<ConstFloat4>(&inst.payload)) {
+      if (fitsFp16NormalRange(cf4->value[0]) && fitsFp16NormalRange(cf4->value[1]) &&
+          fitsFp16NormalRange(cf4->value[2]) && fitsFp16NormalRange(cf4->value[3])) {
+        plan.valuePrecision[i] = Precision::Half;
+      }
     }
   }
 
