@@ -4399,6 +4399,78 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
   }
   syncStructuredIfConds(syncStructuredIfConds, mod.structuredBody);
 
+  // Pass 3.5: Single-use Mul + Add/Sub -> FMA (TernaryKind::Mad) fusion.
+  if (opts.enableAlgebraicSimplification) {
+    std::vector<u32> useCount(mod.instructions.size(), 0u);
+    std::vector<ValueId> ops;
+    for (u32 b = 0; b < mod.blocks.size(); ++b) {
+      for (u32 instIdx : mod.blocks[b].instIndices) {
+        const auto& inst = mod.instructions[instIdx];
+        if (inst.dead) continue;
+        ops.clear();
+        collectOperands(inst.payload, ops);
+        for (ValueId v : ops) {
+          if (v.valid() && v.id < useCount.size()) {
+            ++useCount[v.id];
+          }
+        }
+      }
+      if (const auto* cbr = std::get_if<CondBranch>(&mod.blocks[b].terminator)) {
+        if (cbr->cond.valid() && cbr->cond.id < useCount.size()) {
+          ++useCount[cbr->cond.id];
+        }
+      }
+    }
+    auto matchSingleUseMul = [&](ValueId v, const IrInstruction& user, ValueId& outA,
+                                 ValueId& outB) -> bool {
+      if (!v.valid() || v.id >= mod.instructions.size() || useCount[v.id] != 1u) {
+        return false;
+      }
+      const auto& prod = mod.instructions[v.id];
+      if (prod.dead || prod.type != user.type || prod.precision != user.precision) {
+        return false;
+      }
+      const auto* bin = std::get_if<BinaryOp>(&prod.payload);
+      if (!bin || bin->op != BinaryKind::Mul) {
+        return false;
+      }
+      outA = bin->lhs;
+      outB = bin->rhs;
+      return true;
+    };
+    for (u32 b = 0; b < mod.blocks.size(); ++b) {
+      for (u32 instIdx : mod.blocks[b].instIndices) {
+        auto& inst = mod.instructions[instIdx];
+        if (inst.dead || !inst.type.isFloat()) continue;
+        const auto* bin = std::get_if<BinaryOp>(&inst.payload);
+        if (!bin) continue;
+        ValueId a{};
+        ValueId bm{};
+        if (bin->op == BinaryKind::Add) {
+          if (matchSingleUseMul(bin->lhs, inst, a, bm)) {
+            useCount[bin->lhs.id] = 0u;
+            inst.payload = TernaryOp{TernaryKind::Mad, a, bm, bin->rhs};
+            ++stats.simplifiedAlgebra;
+          } else if (matchSingleUseMul(bin->rhs, inst, a, bm)) {
+            useCount[bin->rhs.id] = 0u;
+            inst.payload = TernaryOp{TernaryKind::Mad, a, bm, bin->lhs};
+            ++stats.simplifiedAlgebra;
+          }
+        } else if (bin->op == BinaryKind::Sub && matchSingleUseMul(bin->lhs, inst, a, bm) &&
+                   bin->rhs.valid() && bin->rhs.id < mod.instructions.size()) {
+          const auto& rhsInst = mod.instructions[bin->rhs.id];
+          const auto* neg = std::get_if<UnaryOp>(&rhsInst.payload);
+          if (!rhsInst.dead && neg && neg->op == UnaryKind::Neg && rhsInst.type == inst.type &&
+              rhsInst.precision == inst.precision) {
+            useCount[bin->lhs.id] = 0u;
+            inst.payload = TernaryOp{TernaryKind::Mad, a, bm, neg->src};
+            ++stats.simplifiedAlgebra;
+          }
+        }
+      }
+    }
+  }
+
   // Pass 4: Worklist DCE from side-effecting roots.
   if (opts.enableDce) {
     const CfgAnalysis cfg = analyzeCfg(mod);

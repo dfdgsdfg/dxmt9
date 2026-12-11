@@ -242,6 +242,8 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
   std::array<RegionVal, 4> refTile{};
 
   bool passOpen = false;
+  bool openDsHasDepth = false;
+  bool openDsHasStencil = false;
   std::array<core::Handle, 4> openRts{};
   core::Handle openDs{};
   PassDagHints activeHints{};
@@ -324,11 +326,15 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     passOpen = true;
     openRts = rts;
     openDs = ds;
+    openDsHasDepth = false;
+    openDsHasStencil = false;
     activeHints = hints;
-    outStencilAttached = static_cast<bool>(ds);
+    outStencilAttached = false;
     writesOut = {};
+    bool hasAnyRt = false;
     for (auto rt : rts) {
       if (!rt) continue;
+      hasAnyRt = true;
       const int idx = rtIndex(rt);
       if (idx >= 0) {
         const bool cleared = clear && (clear->aspects & 1u);
@@ -343,13 +349,26 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     if (ds) {
       const bool clrD = clear && (clear->aspects & 2u);
       const bool clrS = clear && (clear->aspects & 4u);
-      tile[2] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : sutMem[2];
-      refTile[2] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : refMem[2];
-      if (!clrD) require(sutMem[2] == refMem[2], "Depth Load saw discarded memory");
-      tile[3] = clrS ? RegionVal{clear->stencil, clear->stencil} : sutMem[3];
-      refTile[3] = clrS ? RegionVal{clear->stencil, clear->stencil} : refMem[3];
-      if (!clrS) require(sutMem[3] == refMem[3], "Stencil Load saw discarded memory");
-      writesOut.owningTextures[writesOut.count++] = resolveOwningTextureId(ds);
+      const bool canOmit = hints.valid && !hints.openAtChunkEnd;
+      const bool omitD =
+          canOmit && !hints.passUsesDepth && !clrD && (hasAnyRt || hints.passUsesStencil || clrS);
+      const bool omitS = canOmit && !hints.passUsesStencil && !clrS && (hasAnyRt || !omitD);
+      openDsHasDepth = !omitD;
+      openDsHasStencil = !omitS;
+      outStencilAttached = openDsHasStencil;
+      if (openDsHasDepth) {
+        tile[2] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : sutMem[2];
+        refTile[2] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : refMem[2];
+        if (!clrD) require(sutMem[2] == refMem[2], "Depth Load saw discarded memory");
+      }
+      if (openDsHasStencil) {
+        tile[3] = clrS ? RegionVal{clear->stencil, clear->stencil} : sutMem[3];
+        refTile[3] = clrS ? RegionVal{clear->stencil, clear->stencil} : refMem[3];
+        if (!clrS) require(sutMem[3] == refMem[3], "Stencil Load saw discarded memory");
+      }
+      if (openDsHasDepth || openDsHasStencil) {
+        writesOut.owningTextures[writesOut.count++] = resolveOwningTextureId(ds);
+      }
     }
     return true;
   }
@@ -372,12 +391,18 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
       refMem[idx] = refTile[idx];
     }
     if (openDs) {
-      sutMem[2] = (effDsDiscard & 2u) ? RegionVal{kGarbage, kGarbage} : tile[2];
-      refMem[2] = refTile[2];
-      sutMem[3] = (effDsDiscard & 4u) ? RegionVal{kGarbage, kGarbage} : tile[3];
-      refMem[3] = refTile[3];
+      if (openDsHasDepth) {
+        sutMem[2] = (effDsDiscard & 2u) ? RegionVal{kGarbage, kGarbage} : tile[2];
+        refMem[2] = refTile[2];
+      }
+      if (openDsHasStencil) {
+        sutMem[3] = (effDsDiscard & 4u) ? RegionVal{kGarbage, kGarbage} : tile[3];
+        refMem[3] = refTile[3];
+      }
     }
     passOpen = false;
+    openDsHasDepth = false;
+    openDsHasStencil = false;
     openRts = {};
     openDs = {};
   }
@@ -448,11 +473,20 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
       }
     }
     if (openDs) {
-      if (state.renderStates[core::RS_Z_ENABLE]) {
+      const bool zEn = state.renderStates[core::RS_Z_ENABLE] != 0u;
+      const bool zWrite = state.renderStates[core::RS_Z_WRITE_ENABLE] != 0u;
+      const bool zUses =
+          zEn && (zWrite || state.renderStates[core::RS_Z_FUNC] !=
+                                static_cast<std::uint32_t>(core::CompareFunc::Always));
+      if (zUses) {
+        require(openDsHasDepth, "Z draw without depth attachment");
+      }
+      if (zEn && zWrite) {
         tile[2] = {v, tile[2].edge};
         refTile[2] = {v, refTile[2].edge};
       }
       if (state.renderStates[core::RS_STENCIL_ENABLE]) {
+        require(openDsHasStencil, "Stencil draw without stencil attachment");
         tile[3] = {v, tile[3].edge};
         refTile[3] = {v, refTile[3].edge};
       }
@@ -468,6 +502,7 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
                       std::uint64_t) override {
     return true;
   }
+  bool supportsInPassQueries() const noexcept override { return true; }
   InPassQueryResult tryEmitInPassQueryIssue(std::span<const std::byte>,
                                             std::span<const DirectWireHandleRef>,
                                             std::uint64_t) override {

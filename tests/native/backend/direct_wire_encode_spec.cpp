@@ -802,7 +802,8 @@ void eagerDepthStencilStoreElision() {
     require(fake.openEagerDiscards.size() == 2 && fake.openEagerDiscards[0] == 6u &&
             fake.openEagerDiscards[1] == 0u);
   }
-  // 5) RT switch followed by a Draw splits the pass -> first pass must NOT discard DS eagerly.
+  // 5) RT switch followed by a Draw splits the pass -> first pass must NOT discard active
+  //    depth eagerly (stencil bit 4 may be discarded when pass 2 has STENCILENABLE=0).
   {
     DirectMetalEncoder encoder;
     encoder.state().bindToCurrentThread();
@@ -816,7 +817,7 @@ void eagerDepthStencilStoreElision() {
     b.seal();
     const auto r = encoder.encodeWireChunk(b.chunk, fake, options);
     require(r.succeeded);
-    require(fake.openEagerDiscards.size() == 3 && fake.openEagerDiscards[0] == 0u &&
+    require(fake.openEagerDiscards.size() == 3 && (fake.openEagerDiscards[0] & 2u) == 0u &&
             fake.openEagerDiscards[1] == 6u && fake.openEagerDiscards[2] == 0u);
   }
   // 6) Hybrid cross-chunk DS elision: Chunk1 Draw -> chunk end opens with deferDsStore=true
@@ -890,7 +891,7 @@ void eagerDepthStencilStoreElision() {
     c3.seal();
     const auto r3 = enc3.encodeWireChunk(c3.chunk, fake3, nonDeferred);
     require(r3.succeeded && !fake3.passOpen);
-    require(fake3.openEagerDiscards.size() == 3 && fake3.openEagerDiscards[0] == 0u &&
+    require(fake3.openEagerDiscards.size() == 3 && (fake3.openEagerDiscards[0] & 2u) == 0u &&
             fake3.openEagerDiscards[1] == 6u && fake3.openEagerDiscards[2] == 0u);
     require(fake3.openDeferredDsStores.size() == 3 && fake3.openDeferredDsStores[0] &&
             !fake3.openDeferredDsStores[1] && !fake3.openDeferredDsStores[2]);

@@ -440,7 +440,6 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     if (any) {
       if (depthSamples != samples || s->desc.width < width || s->desc.height < height)
         return logDirectWireFailure(activeSeqId_);
-      writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
     } else if (!include(*s, ds))
       return logDirectWireFailure(activeSeqId_);
     id<MTLTexture> probedDsTex = metal_direct::mtlTexture(s->texture);
@@ -451,9 +450,10 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     const bool hasStencilAspect = convert::formatHasStencilAspect(s->desc.format);
     const bool candidateClearDepth = match && (clear->aspects & 2u);
     const bool candidateClearStencil = match && (clear->aspects & 4u);
-    const bool omitDepth = hasDepthAspect && hints.valid && !hints.passUsesDepth &&
-                           !candidateClearDepth &&
-                           (hasStencilAspect && (hints.passUsesStencil || candidateClearStencil));
+    const bool canOmitDsAspect = hints.valid && !hints.openAtChunkEnd;
+    const bool omitDepth =
+        hasDepthAspect && canOmitDsAspect && !hints.passUsesDepth && !candidateClearDepth &&
+        (any || (hasStencilAspect && (hints.passUsesStencil || candidateClearStencil)));
     if (hasDepthAspect && !omitDepth) {
       dsHasDepth = true;
       depthFormat = dsFmt;
@@ -468,8 +468,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
                        : (depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
     }
     if (hasStencilAspect) {
-      const bool omitStencil =
-          hints.valid && !hints.passUsesStencil && !candidateClearStencil && dsHasDepth;
+      const bool omitStencil = canOmitDsAspect && !hints.passUsesStencil &&
+                               !candidateClearStencil && (any || dsHasDepth);
       if (!omitStencil) {
         dsHasStencil = true;
         stencilFormat = dsFmt;
@@ -483,6 +483,9 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
                            ? MTLStoreActionUnknown
                            : (stencilEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
       }
+    }
+    if (any && (dsHasDepth || dsHasStencil) && writes.count < writes.owningTextures.size()) {
+      writes.owningTextures[writes.count++] = resolveOwningTextureId(ds);
     }
     const bool dsNeedsPrivate =
         (dsHasDepth && (depthLoad == MTLLoadActionLoad || depthStore != MTLStoreActionDontCare)) ||
@@ -633,8 +636,9 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
             hazardWrites.owningTextures[hazardWrites.count++] = resolveOwningTextureId(rts[s]);
           }
         }
-        const bool dsWrittenInPass = ds && (dsClearDepth || dsClearStencil || !hints.valid ||
-                                            hints.passWritesDepth || hints.passWritesStencil);
+        const bool dsWrittenInPass = ds && (dsHasDepth || dsHasStencil) &&
+                                     (dsClearDepth || dsClearStencil || !hints.valid ||
+                                      hints.passWritesDepth || hints.passWritesStencil);
         std::uint64_t hazardDsReadId = 0u;
         if (ds) {
           const std::uint64_t dsOwnId = resolveOwningTextureId(ds);

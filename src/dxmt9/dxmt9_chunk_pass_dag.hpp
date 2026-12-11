@@ -1086,15 +1086,25 @@ private:
           setLiveByOwningId(ev.rtOwningTex[s], 1u);
         }
       }
+      bool hasColorRt = false;
+      for (std::uint64_t rtH : ev.rtHandles) {
+        if (rtH != 0u) {
+          hasColorRt = true;
+          break;
+        }
+      }
       if (ev.dsHandle != 0u) {
+        const bool passMayReadDepth = !hasColorRt || ev.openAtChunkEnd || ev.usesDepth;
+        const bool passMayReadStencil =
+            (!hasColorRt && !ev.usesDepth) || ev.openAtChunkEnd || ev.usesStencil;
         if ((ev.pendingClearAspects & 2u) != 0u) {
           clearLiveByHandle(ev.dsHandle, 2u);
-        } else {
+        } else if (passMayReadDepth) {
           setLiveByOwningId(ev.dsOwningTex, 2u);
         }
         if ((ev.pendingClearAspects & 4u) != 0u) {
           clearLiveByHandle(ev.dsHandle, 4u);
-        } else {
+        } else if (passMayReadStencil) {
           setLiveByOwningId(ev.dsOwningTex, 4u);
         }
       }
