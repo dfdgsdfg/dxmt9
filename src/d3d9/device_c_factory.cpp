@@ -423,7 +423,11 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           // the low-4GB VA range via mach_vm_remap. Unlike newBufferWithBytesNoCopy,
           // genuine Metal pages do not trigger Rosetta 2 write traps on x86 stores,
           // enabling true zero-copy UMA ring reads on both ARM64 and WoW64/Rosetta.
-          if (upper->allocateSharedMetalRingBuffer(ringBytes, umaRing) && umaRing.cpuPtr) {
+          // Always try allocateLow4GB BEFORE falling back to a >4GB address so 32-bit
+          // WoW64 PE clients never reject sharedUploadRingAddr (>0xffffffff).
+          const bool hasMetalRing =
+              upper->allocateSharedMetalRingBuffer(ringBytes, umaRing) && umaRing.cpuPtr;
+          if (hasMetalRing) {
             if (pointerFits32Bit(umaRing.cpuPtr)) {
               std::memset(umaRing.cpuPtr, 0, sizeof(D9CSharedUploadRingHeader));
               rawHdr = static_cast<D9CSharedUploadRingHeader*>(umaRing.cpuPtr);
@@ -439,17 +443,12 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                     unmapLow4GBRemap(p, ringBytes);
                   });
               umaRingReady = true;
-            } else if (!requiresWow64PointerShadow()) {
-              std::memset(umaRing.cpuPtr, 0, sizeof(D9CSharedUploadRingHeader));
-              rawHdr = static_cast<D9CSharedUploadRingHeader*>(umaRing.cpuPtr);
-              ringMemOwner = umaRing.bufferOwner;
-              umaRingReady = true;
             }
           }
           if (!umaRingReady) {
-            umaRing = {};
             auto ringLow = allocateLow4GB(ringBytes);
             if (ringLow.ptr && pointerFits32Bit(ringLow.ptr)) {
+              umaRing = {};
               std::memset(ringLow.ptr, 0, sizeof(D9CSharedUploadRingHeader));
               rawHdr = static_cast<D9CSharedUploadRingHeader*>(ringLow.ptr);
               ringMemOwner = std::shared_ptr<void>(
@@ -458,17 +457,27 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               if (ringLow) {
                 freeLow4GB(ringLow);
               }
+              if (hasMetalRing) {
+                // Native 64-bit host (e.g. macOS with __PAGEZERO occupying 0..4GB):
+                // use the 64-bit GPU-visible StorageModeShared MTLBuffer directly.
+                std::memset(umaRing.cpuPtr, 0, sizeof(D9CSharedUploadRingHeader));
+                rawHdr = static_cast<D9CSharedUploadRingHeader*>(umaRing.cpuPtr);
+                ringMemOwner = umaRing.bufferOwner;
+                umaRingReady = true;
+              } else {
+                umaRing = {};
 #if !defined(_WIN32)
-              if constexpr (sizeof(void*) == 8u) {
-                void* fallbackMem = nullptr;
-                if (::posix_memalign(&fallbackMem, kPageAlign, ringBytes) == 0 && fallbackMem) {
-                  std::memset(fallbackMem, 0, sizeof(D9CSharedUploadRingHeader));
-                  rawHdr = static_cast<D9CSharedUploadRingHeader*>(fallbackMem);
-                  ringMemOwner =
-                      std::shared_ptr<void>(fallbackMem, [](void* p) noexcept { std::free(p); });
+                if constexpr (sizeof(void*) == 8u) {
+                  void* fallbackMem = nullptr;
+                  if (::posix_memalign(&fallbackMem, kPageAlign, ringBytes) == 0 && fallbackMem) {
+                    std::memset(fallbackMem, 0, sizeof(D9CSharedUploadRingHeader));
+                    rawHdr = static_cast<D9CSharedUploadRingHeader*>(fallbackMem);
+                    ringMemOwner =
+                        std::shared_ptr<void>(fallbackMem, [](void* p) noexcept { std::free(p); });
+                  }
                 }
-              }
 #endif
+              }
             }
           }
           if (rawHdr && ringMemOwner) {
