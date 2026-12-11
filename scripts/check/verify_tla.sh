@@ -281,7 +281,7 @@ counterexample_models=(
   "TbdrBarrierLiveness|.skip-raw-wait.counterexample|Invariant NoRawHazardViolation is violated"
   "TbdrBarrierLiveness|.skip-war-wait.counterexample|Invariant NoWarHazardViolation is violated"
   "TbdrBarrierLiveness|.conflate-producer-stages.counterexample|Invariant NoRawHazardViolation is violated"
-  "TbdrBarrierLiveness|.reset-on-commit.counterexample|Invariant NoWawHazardViolation is violated"
+  "TbdrBarrierLiveness|.reset-on-commit.counterexample|Invariant No(Raw|War|Waw)HazardViolation is violated"
   "TbdrBarrierLiveness|.skip-watermark-wait.counterexample|Invariant NoWawHazardViolation is violated"
   "ZeroCopyUmaRingAndRename|.advance-before-gpu.counterexample|Invariant NoOverwriteGpuVisibleRingSlice is violated"
   "ZeroCopyUmaRingAndRename|.capture-after-upload.counterexample|Invariant InStreamRenameMatchesSerialOrder is violated"
