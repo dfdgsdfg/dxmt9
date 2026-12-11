@@ -100,12 +100,14 @@ std::unique_ptr<Metal4Context> Metal4Context::create(WMT::Device device,
       for (std::size_t i = 0; i < kInitialAllocators; ++i) {
         id<MTL4CommandAllocator> alloc = [mtlDev newCommandAllocator];
         id<MTL4CommandBuffer> cb = [mtlDev newCommandBuffer];
-        if (!alloc || !cb) {
+        id<MTLSharedEvent> doneEv = [mtlDev newSharedEvent];
+        if (!alloc || !cb || !doneEv) {
           if (alloc) [alloc release];
           if (cb) [cb release];
+          if (doneEv) [doneEv release];
           return nullptr;
         }
-        ctx->allocators_.push_back({(void*)alloc, (void*)cb});
+        ctx->allocators_.push_back({(void*)alloc, (void*)cb, (void*)doneEv, 0u});
       }
 
       if (residencySet) {
@@ -137,6 +139,9 @@ Metal4Context::~Metal4Context() {
         attachedLayers_.clear();
       }
       for (const auto& slot : allocators_) {
+        if (slot.doneEvent) {
+          [(__bridge id<MTLSharedEvent>)slot.doneEvent release];
+        }
         if (slot.commandBuffer) {
           [(__bridge id<MTL4CommandBuffer>)slot.commandBuffer release];
         }
@@ -234,21 +239,35 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
         void* cbPtr = nullptr;
         {
           std::lock_guard lock(allocMutex_);
-          const std::uint64_t done =
-              waitedOnGpu ? queryCompletedSeq() : completedSeq_.load(std::memory_order_acquire);
+          std::uint64_t done = completedSeq_.load(std::memory_order_acquire);
+          if (waitedOnGpu) {
+            const std::uint64_t submitted = submittedSeq_.load(std::memory_order_acquire);
+            std::uint64_t minInFlight = submitted + 1u;
+            for (const auto& s : allocators_) {
+              if (s.lastSubmittedSeq == 0u || !s.doneEvent) continue;
+              const std::uint64_t sig = [(__bridge id<MTLSharedEvent>)s.doneEvent signaledValue];
+              if (sig < s.lastSubmittedSeq && s.lastSubmittedSeq < minInFlight) {
+                minInFlight = s.lastSubmittedSeq;
+              }
+            }
+            const std::uint64_t hwContiguous = (minInFlight > 0u) ? (minInFlight - 1u) : 0u;
+            done = std::max({done, gpuCompletedSeq_.load(std::memory_order_acquire), hwContiguous});
+          }
           acquired = ringPolicy_.tryAcquire(done, needsReset, grew);
           if (acquired) {
             if (grew) {
               id<MTLDevice> dev = (__bridge id<MTLDevice>)device_;
               id<MTL4CommandAllocator> alloc = [dev newCommandAllocator];
               id<MTL4CommandBuffer> cb = [dev newCommandBuffer];
-              if (!alloc || !cb) {
+              id<MTLSharedEvent> doneEv = [dev newSharedEvent];
+              if (!alloc || !cb || !doneEv) {
                 if (alloc) [alloc release];
                 if (cb) [cb release];
+                if (doneEv) [doneEv release];
                 ringPolicy_.abortRecording(*acquired);
                 return {};
               }
-              allocators_.push_back({(void*)alloc, (void*)cb});
+              allocators_.push_back({(void*)alloc, (void*)cb, (void*)doneEv, 0u});
             }
             allocPtr = allocators_[*acquired].allocator;
             cbPtr = allocators_[*acquired].commandBuffer;
@@ -302,7 +321,8 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
                                                  double minPresentDuration,
                                                  CommitCompletionFn onComplete,
                                                  obj_handle_t extraSignalEvent,
-                                                 std::uint64_t extraSignalValue) noexcept {
+                                                 std::uint64_t extraSignalValue,
+                                                 bool serializeWithPrevious) noexcept {
   if (!rec.valid() || !queue_) {
     return 0;
   }
@@ -320,7 +340,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
       if (residencySet_) {
         residencySet_->noteSubmittedSeq(seq);
       }
-      if (seq > 1u && compEvent) {
+      if (serializeWithPrevious && seq > 1u && compEvent) {
         [q waitForEvent:compEvent value:seq - 1u];
       }
 
@@ -371,10 +391,23 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
       if (extraSignalEvent && extraSignalValue) {
         [q signalEvent:metal_direct::mtlEvent(extraSignalEvent) value:extraSignalValue];
       }
+      id<MTLSharedEvent> slotDoneEv = nil;
+      {
+        std::lock_guard lock(allocMutex_);
+        if (slot < allocators_.size() && allocators_[slot].doneEvent) {
+          slotDoneEv = (__bridge id<MTLSharedEvent>)allocators_[slot].doneEvent;
+        }
+      }
+      if (slotDoneEv) {
+        [q signalEvent:slotDoneEv value:seq];
+      }
       [q signalEvent:compEvent value:seq];
 
       {
         std::lock_guard lock(allocMutex_);
+        if (slot < allocators_.size()) {
+          allocators_[slot].lastSubmittedSeq = seq;
+        }
         ringPolicy_.markSubmitted(slot, seq);
       }
       if (residencySet_) {
@@ -390,6 +423,34 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
 
 void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
                                          CommitCompletionFn& onComplete) noexcept {
+  // Advance the contiguous GPU-completion watermark BEFORE invoking onComplete
+  // so allocator reclamation (beginCommandBuffer -> waitForGpuSeq) never blocks
+  // on external locks acquired inside onComplete (avoiding AB-BA deadlock),
+  // while still strictly preventing out-of-order allocator reuse.
+  {
+    std::lock_guard lock(completionMutex_);
+    if (seq == gpuContiguousCompletedSeq_ + 1u) {
+      ++gpuContiguousCompletedSeq_;
+      for (;;) {
+        auto it = std::find(gpuOutOfOrderCompleted_.begin(), gpuOutOfOrderCompleted_.end(),
+                            gpuContiguousCompletedSeq_ + 1u);
+        if (it == gpuOutOfOrderCompleted_.end()) {
+          break;
+        }
+        *it = gpuOutOfOrderCompleted_.back();
+        gpuOutOfOrderCompleted_.pop_back();
+        ++gpuContiguousCompletedSeq_;
+      }
+    } else if (seq > gpuContiguousCompletedSeq_ + 1u) {
+      gpuOutOfOrderCompleted_.push_back(seq);
+    }
+    gpuCompletedSeq_.store(gpuContiguousCompletedSeq_, std::memory_order_release);
+    if (residencySet_) {
+      residencySet_->noteCompletedSeq(gpuContiguousCompletedSeq_);
+    }
+  }
+  completionCv_.notify_all();
+
   if (onComplete) {
     onComplete(ok, gpuStart, gpuEnd);
   }
@@ -411,20 +472,30 @@ void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuS
       outOfOrderCompleted_.push_back(seq);
     }
     completedSeq_.store(contiguousCompletedSeq_, std::memory_order_release);
-    if (residencySet_) {
-      residencySet_->noteCompletedSeq(contiguousCompletedSeq_);
-    }
   }
   completionCv_.notify_all();
 }
 
 std::uint64_t Metal4Context::queryCompletedSeq() const noexcept {
-  std::uint64_t seq = completedSeq_.load(std::memory_order_acquire);
-  if (completionEvent_) {
-    if (@available(macOS 26.0, *)) {
-      const std::uint64_t gpuVal = [(__bridge id<MTLSharedEvent>)completionEvent_ signaledValue];
-      seq = std::max(seq, gpuVal);
+  // Compute the exact hardware contiguous GPU-completion watermark across all
+  // per-allocator MTLSharedEvents so out-of-order GPU completion never reclaims
+  // an in-flight allocator slot or residency allocation prematurely, while
+  // never blocking on CPU addFeedbackHandler callbacks.
+  std::uint64_t seq = std::max(completedSeq_.load(std::memory_order_acquire),
+                               gpuCompletedSeq_.load(std::memory_order_acquire));
+  if (@available(macOS 26.0, *)) {
+    std::lock_guard lock(allocMutex_);
+    const std::uint64_t submitted = submittedSeq_.load(std::memory_order_acquire);
+    std::uint64_t minInFlight = submitted + 1u;
+    for (const auto& s : allocators_) {
+      if (s.lastSubmittedSeq == 0u || !s.doneEvent) continue;
+      const std::uint64_t sig = [(__bridge id<MTLSharedEvent>)s.doneEvent signaledValue];
+      if (sig < s.lastSubmittedSeq && s.lastSubmittedSeq < minInFlight) {
+        minInFlight = s.lastSubmittedSeq;
+      }
     }
+    const std::uint64_t hwContiguous = (minInFlight > 0u) ? (minInFlight - 1u) : 0u;
+    seq = std::max(seq, hwContiguous);
   }
   return seq;
 }
@@ -433,16 +504,30 @@ bool Metal4Context::waitForGpuSeq(std::uint64_t targetSeq) noexcept {
   if (targetSeq == 0 || queryCompletedSeq() >= targetSeq) {
     return true;
   }
-  if (completionEvent_) {
-    if (@available(macOS 26.0, *)) {
-      id<MTLSharedEvent> ev = (__bridge id<MTLSharedEvent>)completionEvent_;
-      while (queryCompletedSeq() < targetSeq) {
-        if ([ev waitUntilSignaledValue:targetSeq timeoutMS:50]) {
-          break;
+  if (@available(macOS 26.0, *)) {
+    while (queryCompletedSeq() < targetSeq) {
+      id<MTLSharedEvent> waitEv = nil;
+      std::uint64_t waitVal = targetSeq;
+      {
+        std::lock_guard lock(allocMutex_);
+        for (const auto& s : allocators_) {
+          if (s.lastSubmittedSeq == 0u || !s.doneEvent || s.lastSubmittedSeq > targetSeq) continue;
+          const std::uint64_t sig = [(__bridge id<MTLSharedEvent>)s.doneEvent signaledValue];
+          if (sig < s.lastSubmittedSeq) {
+            waitEv = [(__bridge id<MTLSharedEvent>)s.doneEvent retain];
+            waitVal = s.lastSubmittedSeq;
+            break;
+          }
         }
       }
-      return true;
+      if (waitEv) {
+        [waitEv waitUntilSignaledValue:waitVal timeoutMS:50];
+        [waitEv release];
+      } else {
+        break;
+      }
     }
+    return true;
   }
   return waitForSeq(targetSeq);
 }

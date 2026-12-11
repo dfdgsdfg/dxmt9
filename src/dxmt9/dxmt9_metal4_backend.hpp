@@ -172,13 +172,15 @@ public:
   using CommitCompletionFn = std::function<void(bool ok, double gpuStart, double gpuEnd)>;
 
   /// Commits `rec` onto the single `MTL4CommandQueue`. Thread-safe (serialized
-  /// via `commitMutex_`): orders consecutive CBs via `completionEvent_`
-  /// (`waitForEvent:seq-1` / `signalEvent:seq`) while intra-CB multi-pass
-  /// hazards use `barrierAfterQueueStages:` in encoders.
+  /// via `commitMutex_`): when `serializeWithPrevious` is false (DirectWire
+  /// passes tracked by `CbHazardTracker`), CBs overlap on GPU with per-resource
+  /// `barrierAfterQueueStages:` synchronization instead of full-queue drains;
+  /// `queryCompletedSeq()` strictly follows `contiguousCompletedSeq_`.
   std::uint64_t commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
                                     double minPresentDuration, CommitCompletionFn onComplete,
                                     obj_handle_t extraSignalEvent = NULL_OBJECT_HANDLE,
-                                    std::uint64_t extraSignalValue = 0u) noexcept;
+                                    std::uint64_t extraSignalValue = 0u,
+                                    bool serializeWithPrevious = true) noexcept;
 
   std::uint64_t queryCompletedSeq() const noexcept;
   std::uint64_t submittedSeq() const noexcept {
@@ -194,6 +196,8 @@ private:
   struct AllocatorObj {
     void* allocator = nullptr;      // retained id<MTL4CommandAllocator>
     void* commandBuffer = nullptr;  // retained id<MTL4CommandBuffer>
+    void* doneEvent = nullptr;      // retained id<MTLSharedEvent>
+    std::uint64_t lastSubmittedSeq = 0;
   };
 
   void* device_ = nullptr;           // retained id<MTLDevice>
@@ -212,7 +216,10 @@ private:
   std::vector<AllocatorObj> allocators_;
 
   std::atomic<std::uint64_t> submittedSeq_{0};
+  std::atomic<std::uint64_t> gpuCompletedSeq_{0};
   std::atomic<std::uint64_t> completedSeq_{0};
+  std::uint64_t gpuContiguousCompletedSeq_{0};
+  std::vector<std::uint64_t> gpuOutOfOrderCompleted_;
   std::uint64_t contiguousCompletedSeq_{0};
   std::vector<std::uint64_t> outOfOrderCompleted_;
   std::mutex completionMutex_;
