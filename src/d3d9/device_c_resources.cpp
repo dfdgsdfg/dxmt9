@@ -1059,7 +1059,7 @@ bool tryEnqueueOffloadedTextureUnlock(D9CTexture* tex, uint32_t level, ShadowLoc
                                       bool isDynamic) {
   (void)isDynamic;
   if (!tex || !tex->obj || !tex->device || !tex->device->directWireEnabled || tex->palettized ||
-      tex->sharedOpened || tex->obj->desc().pool == dxmt9::core::Pool::SystemMem) {
+      tex->sharedOpened) {
     return false;
   }
   const auto upper = tex->device->dev().upperDevice();
