@@ -1882,8 +1882,8 @@ void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
   // across all 8 compare funcs, and MSAA (sampleCount > 1) emits [[sample_mask]].
   const auto inactive = translatePixel(makePs20ColorInputBytecode());
   const auto inactiveBody = inactive.substr(inactive.find("fragment FSOut dxmt9_fs"));
-  checkContains(inactiveBody, "constant FsVolatile& fsVolatile [[buffer(5)]]",
-                "translated PS still accepts the FsVolatile immediate param");
+  checkNotContains(inactiveBody, "constant FsVolatile& fsVolatile [[buffer(5)]]",
+                   "opaque non-bool PS omits the unused FsVolatile buffer(5) param");
   checkNotContains(inactiveBody, "fsVolatile.alphaTest",
                    "opaque single-sample PS omits the runtime alpha-test guard for Early-Z");
   checkNotContains(inactiveBody, "discard_fragment()",

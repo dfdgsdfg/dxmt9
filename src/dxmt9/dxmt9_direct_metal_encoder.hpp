@@ -80,8 +80,10 @@ public:
   virtual bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                        const PendingClearState* pendingClear,
                                        ActivePassWriteTextures& writesOut,
-                                       const PassDagHints& hints, bool& outStencilAttached) {
+                                       const PassDagHints& hints, bool& outStencilAttached,
+                                       bool* outDepthAttached = nullptr) {
     outStencilAttached = static_cast<bool>(ds);
+    if (outDepthAttached) *outDepthAttached = static_cast<bool>(ds);
     return openRenderPass(rts, ds, pendingClear, writesOut, hints.dsDiscardMask,
                           hints.deferDsStore);
   }

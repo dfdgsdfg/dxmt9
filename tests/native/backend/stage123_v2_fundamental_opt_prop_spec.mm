@@ -773,6 +773,136 @@ void testCycle1HazardRetirementAndMslGuards() {
           "FloatToInt(Round(x)) must not emit a redundant second round()");
 }
 
+// ---------------------------------------------------------------------------
+// Suite 7: Cycle 3 — Fixed-Point SSA Opts (Min/Max->Saturate, Mad/Lrp,
+//          Single-Use FMA), Post-ABI VS Dead-Lane Pruning & Exact FsVolatile
+// ---------------------------------------------------------------------------
+void testCycle3FixedPointSsaPostAbiTrimAndFsVolatile() {
+  namespace ir = dxmt9::ir;
+
+  // 1) Min(Max(x, 0), 1) -> Saturate(x) + Lrp(0, b, c) -> c + multi-use Mul preserved!
+  ir::IrModule psMod{};
+  psMod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  psMod.major = 3u;
+  psMod.minor = 0u;
+  psMod.hash = 0xC3C3E301u;
+  psMod.inputs.push_back(ir::InputDecl{
+      .id = ir::InputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::InputSemantic::Texcoord,
+      .usageIndex = 0u,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  psMod.outputs.push_back(ir::OutputDecl{
+      .id = ir::OutputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::OutputSemantic::Color,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  psMod.blocks.push_back(ir::BasicBlock{.id = ir::BlockId{0u}, .label = "entry"});
+  auto addPs = [&](ir::ValueType ty, ir::InstPayload p) -> ir::ValueId {
+    const std::uint32_t id = static_cast<std::uint32_t>(psMod.instructions.size());
+    const ir::ValueId res = ty.isVoid() ? ir::ValueId{} : ir::ValueId{id};
+    psMod.instructions.push_back(
+        ir::IrInstruction{.result = res, .type = ty, .payload = std::move(p)});
+    psMod.blocks[0].instIndices.push_back(id);
+    return res;
+  };
+  const auto inV = addPs(ir::ValueType::f32Ty(4u), ir::LoadInput{ir::InputId{0u}});
+  const auto c0 = addPs(ir::ValueType::f32Ty(4u), ir::ConstFloat4{{0.0f, 0.0f, 0.0f, 0.0f}});
+  const auto c1 = addPs(ir::ValueType::f32Ty(4u), ir::ConstFloat4{{1.0f, 1.0f, 1.0f, 1.0f}});
+  const auto mx = addPs(ir::ValueType::f32Ty(4u), ir::BinaryOp{ir::BinaryKind::Max, inV, c0});
+  const auto mn = addPs(ir::ValueType::f32Ty(4u), ir::BinaryOp{ir::BinaryKind::Min, mx, c1});
+  const auto lrp =
+      addPs(ir::ValueType::f32Ty(4u), ir::TernaryOp{ir::TernaryKind::Lrp, c0, inV, mn});
+  addPs(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, lrp});
+  psMod.blocks[0].terminator = ir::Return{};
+  psMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
+  require(ir::verifyIr(psMod).ok, "Cycle 3 synthetic PS IR must verify");
+  const auto optStats = ir::optimizeSsaIr(psMod);
+  require(optStats.simplifiedAlgebra >= 2u, "Min(Max(x,0),1) and Lrp(0,b,c) must simplify");
+  bool sawSaturate = false;
+  for (const auto& inst : psMod.instructions) {
+    if (!inst.dead) {
+      if (const auto* uo = std::get_if<ir::UnaryOp>(&inst.payload);
+          uo && uo->op == ir::UnaryKind::Saturate) {
+        sawSaturate = true;
+      }
+    }
+  }
+  require(sawSaturate, "Min(Max(x,0),1) must lower to UnaryKind::Saturate");
+
+  // 2) Exact abi.usesFsVolatile omission when alpha-test/sample-mask/bools are absent!
+  dxmt9::drawshader::ShaderSourceContext psCtx{};
+  psCtx.useFunctionConstants = false;
+  psCtx.alphaTestActive = false;
+  psCtx.multisampleMaskActive = false;
+  psCtx.fogActive = false;
+  ir::lowerRuntimeAbi(psMod, nullptr, psCtx);
+  require(psMod.abiContract.has_value() && !psMod.abiContract->usesFsVolatile,
+          "opaque non-FC PS without alpha-test/sample-mask/bools must not require FsVolatile");
+  const std::string psMsl = ir::emitRuntimeMsl(psMod);
+  require(psMsl.find("constant FsVolatile& fsVolatile [[buffer(5)]]") == std::string::npos,
+          "omitted usesFsVolatile must not emit FsVolatile buffer(5) parameter");
+
+  // 3) Post-ABI VS StoreOutput dead-lane zeroing prunes dead .z/.w VS ALU!
+  ir::IrModule vsMod{};
+  vsMod.stage = dxmt9::d3d9bc::D3DShaderStage::Vertex;
+  vsMod.major = 3u;
+  vsMod.minor = 0u;
+  vsMod.hash = 0xC3C3E302u;
+  vsMod.inputs.push_back(ir::InputDecl{
+      .id = ir::InputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::InputSemantic::Position,
+      .usageIndex = 0u,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  vsMod.outputs.push_back(ir::OutputDecl{
+      .id = ir::OutputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::OutputSemantic::Position,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  vsMod.outputs.push_back(ir::OutputDecl{
+      .id = ir::OutputId{1u},
+      .registerIndex = 0u,
+      .semantic = ir::OutputSemantic::Texcoord,
+      .usageIndex = 0u,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  vsMod.blocks.push_back(ir::BasicBlock{.id = ir::BlockId{0u}, .label = "entry"});
+  auto addVs = [&](ir::ValueType ty, ir::InstPayload p) -> ir::ValueId {
+    const std::uint32_t id = static_cast<std::uint32_t>(vsMod.instructions.size());
+    const ir::ValueId res = ty.isVoid() ? ir::ValueId{} : ir::ValueId{id};
+    vsMod.instructions.push_back(
+        ir::IrInstruction{.result = res, .type = ty, .payload = std::move(p)});
+    vsMod.blocks[0].instIndices.push_back(id);
+    return res;
+  };
+  const auto pIn = addVs(ir::ValueType::f32Ty(4u), ir::LoadInput{ir::InputId{0u}});
+  const auto px = addVs(ir::ValueType::f32Ty(1u), ir::ExtractLane{pIn, 0u});
+  const auto py = addVs(ir::ValueType::f32Ty(1u), ir::ExtractLane{pIn, 1u});
+  const auto pz = addVs(ir::ValueType::f32Ty(1u), ir::ExtractLane{pIn, 2u});
+  // Dead transcendental on Z lane only (should be pruned when texcoordWidth[0] == 2)!
+  const auto deadSin = addVs(ir::ValueType::f32Ty(1u), ir::UnaryOp{ir::UnaryKind::Sin, pz});
+  const auto tcOut =
+      addVs(ir::ValueType::f32Ty(4u), ir::ConstructVec{{px, py, deadSin, deadSin}, 4u});
+  addVs(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, pIn});
+  addVs(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{1u}, tcOut});
+  vsMod.blocks[0].terminator = ir::Return{};
+  vsMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
+  require(ir::verifyIr(vsMod).ok, "Cycle 3 synthetic VS IR must verify");
+  dxmt9::drawshader::ShaderSourceContext vsCtx{};
+  vsCtx.vsOutLayout = dxmt9::shaders::positionOnlyVSOutLayout();
+  vsCtx.vsOutLayout.texcoordMask = 0x1u;
+  vsCtx.vsOutLayout.texcoordWidth[0] = 2u;
+  ir::lowerRuntimeAbi(vsMod, nullptr, vsCtx);
+  const std::string vsMsl = ir::emitRuntimeMsl(vsMod);
+  require(vsMsl.find("sin(") == std::string::npos,
+          "post-ABI VS StoreOutput dead-lane zeroing must DCE unused .z/.w sin()");
+}
+
 }  // namespace
 
 int main() {
@@ -782,6 +912,7 @@ int main() {
   testStage3ShaderIrVsOutHalfAndAir();
   testMultiSubpassTbdrFusionAndLiveMetal4GpuOracle();
   testCycle1HazardRetirementAndMslGuards();
+  testCycle3FixedPointSsaPostAbiTrimAndFsVolatile();
   std::printf("PASS: stage123_v2_fundamental_opt_prop_spec\n");
   return 0;
 }

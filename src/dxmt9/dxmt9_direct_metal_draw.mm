@@ -1930,8 +1930,9 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         if (shaders::vsoutTrimEnabled() &&
             drawshader::vsoutTrimAllowlistMatches(vsRef.hash, psRef.hash) &&
             psUsage.hasPsLiveness) {
-          resolvedVsOut = (key.fogActive && !debug::disableFog()) ? psUsage.psLivenessWithFog
-                                                                  : psUsage.psLivenessNoFog;
+          resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
+                              ? psUsage.psLivenessWithFog
+                              : psUsage.psLivenessNoFog;
           resolvedVsOut.pointSize = (drawHdr.primitiveType == 1u);
         }
         key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
@@ -2629,8 +2630,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (shaders::vsoutTrimEnabled() &&
         drawshader::vsoutTrimAllowlistMatches(vsRefPtr->hash, psRefPtr->hash)) {
       if (s.pixelShader && cachedPsUsage_.hasPsLiveness) {
-        resolvedVsOut = (key.fogActive && !debug::disableFog()) ? cachedPsUsage_.psLivenessWithFog
-                                                                : cachedPsUsage_.psLivenessNoFog;
+        resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
+                            ? cachedPsUsage_.psLivenessWithFog
+                            : cachedPsUsage_.psLivenessNoFog;
         resolvedVsOut.pointSize = isPointPrim;
       } else if (!s.pixelShader && psRefPtr->pixelKey.has_value()) {
         resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(

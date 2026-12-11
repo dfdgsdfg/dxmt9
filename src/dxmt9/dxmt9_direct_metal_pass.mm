@@ -350,17 +350,19 @@ bool MetalDirectBackendOps::openRenderPassWithHints(const std::array<core::Handl
                                                     core::Handle ds, const PendingClearState* clear,
                                                     ActivePassWriteTextures& writesOut,
                                                     const PassDagHints& hints,
-                                                    bool& outStencilAttached) {
-  return openRenderPassImpl(rts, ds, clear, writesOut, hints, outStencilAttached);
+                                                    bool& outStencilAttached,
+                                                    bool* outDepthAttached) {
+  return openRenderPassImpl(rts, ds, clear, writesOut, hints, outStencilAttached, outDepthAttached);
 }
 
 bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>& rts,
                                                core::Handle ds, const PendingClearState* clear,
                                                ActivePassWriteTextures& writesOut,
-                                               const PassDagHints& hints,
-                                               bool& outStencilAttached) {
+                                               const PassDagHints& hints, bool& outStencilAttached,
+                                               bool* outDepthAttached) {
   writesOut = {};
   outStencilAttached = false;
+  if (outDepthAttached) *outDepthAttached = false;
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
   closeComputeEncoder();
   std::array<WMTPixelFormat, 4> formats{};
@@ -479,7 +481,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     const bool hasStencilAspect = convert::formatHasStencilAspect(s->desc.format);
     const bool candidateClearDepth = match && (clear->aspects & 2u);
     const bool candidateClearStencil = match && (clear->aspects & 4u);
-    const bool canOmitDsAspect = hints.valid && !hints.openAtChunkEnd;
+    const bool canOmitDsAspect = hints.valid;
     const bool omitDepth =
         hasDepthAspect && canOmitDsAspect && !hints.passUsesDepth && !candidateClearDepth &&
         (any || (hasStencilAspect && (hints.passUsesStencil || candidateClearStencil)));
@@ -530,6 +532,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     }
     dsMtlTex = metal_direct::mtlTexture(s->texture);
     outStencilAttached = dsHasStencil;
+    if (outDepthAttached) *outDepthAttached = dsHasDepth;
     const std::uint64_t dsOwnerId = resolveOwningTextureId(ds);
     if (dsHasDepth) {
       if (dsClearDepth || depthLoad == MTLLoadActionDontCare) {

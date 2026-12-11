@@ -24,9 +24,13 @@ T load(const std::byte* bytes) {
 constexpr bool chunkPassDagEnabled() noexcept {
   return true;
 }
+bool drawActuallyUsesDepth(const DirectEncodeState& state) noexcept {
+  if (state.renderStates[core::RS_Z_ENABLE] == 0u) return false;
+  if (state.renderStates[core::RS_Z_WRITE_ENABLE] != 0u) return true;
+  return state.renderStates[core::RS_Z_FUNC] != 8u /* D3DCMP_ALWAYS */;
+}
 bool drawNeedsDepthStencil(const DirectEncodeState& state) noexcept {
-  return state.renderStates[core::RS_Z_ENABLE] != 0u ||
-         state.renderStates[core::RS_STENCIL_ENABLE] != 0u;
+  return drawActuallyUsesDepth(state) || state.renderStates[core::RS_STENCIL_ENABLE] != 0u;
 }
 }  // namespace
 
@@ -258,12 +262,15 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
           passHazardFree = !hazard;
         }
+        const bool depthIncompatible =
+            state_.openDs && !state_.openDsHasDepth && drawActuallyUsesDepth(state_);
         const bool stencilIncompatible = state_.openDs && !state_.openDsHasStencil &&
                                          (state_.renderStates[core::RS_STENCIL_ENABLE] != 0u);
         const bool needDs = drawNeedsDepthStencil(state_);
         const bool dsIncompatible =
-            state_.openDs ? (state_.openDs != state_.depthStencil || stencilIncompatible)
-                          : (needDs && static_cast<bool>(state_.depthStencil));
+            state_.openDs
+                ? (state_.openDs != state_.depthStencil || depthIncompatible || stencilIncompatible)
+                : (needDs && static_cast<bool>(state_.depthStencil));
         const bool changed =
             state_.passOpen && (state_.openRts != state_.renderTargets || dsIncompatible);
         if (hazard || changed) {
@@ -372,8 +379,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             effHints.passUsesStencil = true;
           }
           bool stencilAttached = static_cast<bool>(passDs);
+          bool depthAttached = static_cast<bool>(passDs);
           if (!ops.openRenderPassWithHints(state_.renderTargets, passDs, pending, writes, effHints,
-                                           stencilAttached))
+                                           stencilAttached, &depthAttached))
             return false;
           activePassEagerDiscard = effHints.dsDiscardMask;
           activePassEagerColorDiscard = effHints.colorDiscardMask;
@@ -387,7 +395,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           if (pending) ++result.pendingClearsFlushed;
           state_.pendingClear.reset();
           state_.onRenderPassOpened(state_.renderTargets, passDs, writes, stencilAttached,
-                                    ops.preservesMetal4TablesOnPassOpen());
+                                    ops.preservesMetal4TablesOnPassOpen(), depthAttached);
           ++result.openedPasses;
         }
         std::span<const std::byte> vertex, index;

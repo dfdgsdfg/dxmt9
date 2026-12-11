@@ -348,7 +348,9 @@ struct SsaBuilder {
     if (inst && inst->type.lanes == 4u) {
       return scalar;
     }
-    return emitValue(ValueType::f32Ty(4u), ConstructVec{{scalar, scalar, scalar, scalar}, 4u});
+    const PrecisionHint hint = inst ? inst->precision : PrecisionHint::Full;
+    return emitValue(ValueType::f32Ty(4u), ConstructVec{{scalar, scalar, scalar, scalar}, 4u},
+                     hint);
   }
 
   InputId ensureInput(u32 regIndex, D3DRegisterKind kind, InputSemantic sem, u32 usage,
@@ -594,8 +596,16 @@ struct SsaBuilder {
       if (allSame && firstVal.valid()) {
         merged[k] = firstVal;
       } else {
+        PrecisionHint phiHint = PrecisionHint::Partial;
+        for (const auto& [_, inV] : phiIn) {
+          const auto* inInst = mod.getInst(inV);
+          if (!inInst || inInst->precision != PrecisionHint::Partial) {
+            phiHint = PrecisionHint::Full;
+            break;
+          }
+        }
         setInsertBlock(targetBlock);
-        merged[k] = emitPhi(targetBlock, regKeyValueType(k), std::move(phiIn));
+        merged[k] = emitPhi(targetBlock, regKeyValueType(k), std::move(phiIn), phiHint);
       }
     }
     activeBlock = savedActive;
@@ -3845,7 +3855,7 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod) {
 
 // --- SSA Optimizer ----------------------------------------------------------
 
-IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
+IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
   IrOptStats stats{};
   if (mod.hasUnsupportedLowering || mod.blocks.empty()) {
     return stats;
@@ -4390,57 +4400,59 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
                   ++stats.simplifiedAlgebra;
                   continue;
                 }
-                // Fuse (a * b) + c or c + (a * b) into Mad(a, b, c) for single-cycle AGX FMA.
-                auto tryFuseAddMul = [&](ValueId maybeMul, ValueId addend) -> bool {
-                  const auto& mInst = mod.instructions[maybeMul.id];
-                  if (mInst.type != inst.type) return false;
-                  if (const auto* mul = std::get_if<BinaryOp>(&mInst.payload)) {
-                    if (mul->op == BinaryKind::Mul) {
-                      inst.payload = TernaryOp{TernaryKind::Mad, mul->lhs, mul->rhs, addend};
-                      ++stats.simplifiedAlgebra;
-                      return true;
-                    }
-                  }
-                  return false;
-                };
-                if (!tryFuseAddMul(bin->lhs, bin->rhs)) {
-                  (void)tryFuseAddMul(bin->rhs, bin->lhs);
-                }
               } else if (bin->op == BinaryKind::Sub) {
                 if (isAllVal(bin->rhs, 0.0f)) {
                   replacement[instIdx] = bin->lhs;
                   ++stats.simplifiedAlgebra;
                   continue;
                 }
-                // Fuse c - (-a * b) or (a * b) - (-c) into Mad(a, b, c) in-place.
-                const auto& rInst = mod.instructions[bin->rhs.id];
-                const auto& lInst = mod.instructions[bin->lhs.id];
-                if (rInst.type == inst.type) {
-                  if (const auto* rMul = std::get_if<BinaryOp>(&rInst.payload);
-                      rMul && rMul->op == BinaryKind::Mul) {
-                    if (const auto* negA =
-                            std::get_if<UnaryOp>(&mod.instructions[rMul->lhs.id].payload);
-                        negA && negA->op == UnaryKind::Neg &&
-                        mod.instructions[negA->src.id].type == inst.type) {
-                      inst.payload = TernaryOp{TernaryKind::Mad, negA->src, rMul->rhs, bin->lhs};
+              } else if (bin->op == BinaryKind::Min) {
+                // Min(Max(x, 0), 1) -> Saturate(x) (free .sat modifier on Apple AGX).
+                auto tryMinMaxSat = [&](ValueId maybeMax, ValueId maybeOne) -> bool {
+                  if (!isAllVal(maybeOne, 1.0f)) return false;
+                  const auto& mInst = mod.instructions[maybeMax.id];
+                  if (mInst.type != inst.type) return false;
+                  if (const auto* mx = std::get_if<BinaryOp>(&mInst.payload);
+                      mx && mx->op == BinaryKind::Max) {
+                    if (isAllVal(mx->rhs, 0.0f)) {
+                      inst.payload = UnaryOp{UnaryKind::Saturate, mx->lhs};
                       ++stats.simplifiedAlgebra;
-                    } else if (const auto* negB =
-                                   std::get_if<UnaryOp>(&mod.instructions[rMul->rhs.id].payload);
-                               negB && negB->op == UnaryKind::Neg &&
-                               mod.instructions[negB->src.id].type == inst.type) {
-                      inst.payload = TernaryOp{TernaryKind::Mad, rMul->lhs, negB->src, bin->lhs};
-                      ++stats.simplifiedAlgebra;
+                      return true;
                     }
-                  } else if (const auto* rNeg = std::get_if<UnaryOp>(&rInst.payload);
-                             rNeg && rNeg->op == UnaryKind::Neg &&
-                             mod.instructions[rNeg->src.id].type == inst.type &&
-                             lInst.type == inst.type) {
-                    if (const auto* lMul = std::get_if<BinaryOp>(&lInst.payload);
-                        lMul && lMul->op == BinaryKind::Mul) {
-                      inst.payload = TernaryOp{TernaryKind::Mad, lMul->lhs, lMul->rhs, rNeg->src};
+                    if (isAllVal(mx->lhs, 0.0f)) {
+                      inst.payload = UnaryOp{UnaryKind::Saturate, mx->rhs};
                       ++stats.simplifiedAlgebra;
+                      return true;
                     }
                   }
+                  return false;
+                };
+                if (!tryMinMaxSat(bin->lhs, bin->rhs)) {
+                  (void)tryMinMaxSat(bin->rhs, bin->lhs);
+                }
+              } else if (bin->op == BinaryKind::Max) {
+                // Max(Min(x, 1), 0) -> Saturate(x).
+                auto tryMaxMinSat = [&](ValueId maybeMin, ValueId maybeZero) -> bool {
+                  if (!isAllVal(maybeZero, 0.0f)) return false;
+                  const auto& mInst = mod.instructions[maybeMin.id];
+                  if (mInst.type != inst.type) return false;
+                  if (const auto* mn = std::get_if<BinaryOp>(&mInst.payload);
+                      mn && mn->op == BinaryKind::Min) {
+                    if (isAllVal(mn->rhs, 1.0f)) {
+                      inst.payload = UnaryOp{UnaryKind::Saturate, mn->lhs};
+                      ++stats.simplifiedAlgebra;
+                      return true;
+                    }
+                    if (isAllVal(mn->lhs, 1.0f)) {
+                      inst.payload = UnaryOp{UnaryKind::Saturate, mn->rhs};
+                      ++stats.simplifiedAlgebra;
+                      return true;
+                    }
+                  }
+                  return false;
+                };
+                if (!tryMaxMinSat(bin->lhs, bin->rhs)) {
+                  (void)tryMaxMinSat(bin->rhs, bin->lhs);
                 }
               } else if (bin->op == BinaryKind::Pow) {
                 if (isAllVal(bin->rhs, 1.0f)) {
@@ -4473,6 +4485,27 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
                 continue;
               }
               if (tern->b == tern->c) {
+                replacement[instIdx] = tern->b;
+                ++stats.simplifiedAlgebra;
+                continue;
+              }
+            } else if (tern->op == TernaryKind::Mad) {
+              if (isAllVal(tern->a, 0.0f) || isAllVal(tern->b, 0.0f)) {
+                replacement[instIdx] = tern->c;
+                ++stats.simplifiedAlgebra;
+                continue;
+              }
+              if (isAllVal(tern->c, 0.0f)) {
+                inst.payload = BinaryOp{BinaryKind::Mul, tern->a, tern->b};
+                ++stats.simplifiedAlgebra;
+              }
+            } else if (tern->op == TernaryKind::Lrp) {
+              if (isAllVal(tern->a, 0.0f)) {
+                replacement[instIdx] = tern->c;
+                ++stats.simplifiedAlgebra;
+                continue;
+              }
+              if (isAllVal(tern->a, 1.0f) || tern->b == tern->c) {
                 replacement[instIdx] = tern->b;
                 ++stats.simplifiedAlgebra;
                 continue;
@@ -4779,6 +4812,24 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
             inst.payload = TernaryOp{TernaryKind::Mad, a, bm, neg->src};
             ++stats.simplifiedAlgebra;
           }
+        } else if (bin->op == BinaryKind::Sub && matchSingleUseMul(bin->rhs, inst, a, bm)) {
+          const auto& aInst = mod.instructions[a.id];
+          const auto& bInst = mod.instructions[bm.id];
+          if (const auto* negA = std::get_if<UnaryOp>(&aInst.payload);
+              !aInst.dead && negA && negA->op == UnaryKind::Neg &&
+              mod.instructions[negA->src.id].type == inst.type &&
+              aInst.precision == inst.precision) {
+            useCount[bin->rhs.id] = 0u;
+            inst.payload = TernaryOp{TernaryKind::Mad, negA->src, bm, bin->lhs};
+            ++stats.simplifiedAlgebra;
+          } else if (const auto* negB = std::get_if<UnaryOp>(&bInst.payload);
+                     !bInst.dead && negB && negB->op == UnaryKind::Neg &&
+                     mod.instructions[negB->src.id].type == inst.type &&
+                     bInst.precision == inst.precision) {
+            useCount[bin->rhs.id] = 0u;
+            inst.payload = TernaryOp{TernaryKind::Mad, a, negB->src, bin->lhs};
+            ++stats.simplifiedAlgebra;
+          }
         }
       }
     }
@@ -4969,6 +5020,24 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
 
   compactDeadInstructions(mod);
   return stats;
+}
+
+IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
+  IrOptStats total{};
+  for (int iter = 0; iter < 2; ++iter) {
+    const IrOptStats s = optimizeSsaIrOnce(mod, opts);
+    total.foldedConstants += s.foldedConstants;
+    total.simplifiedAlgebra += s.simplifiedAlgebra;
+    total.cseEliminated += s.cseEliminated;
+    total.deadBranchesFolded += s.deadBranchesFolded;
+    total.deadLanesPruned += s.deadLanesPruned;
+    total.dceEliminated += s.dceEliminated;
+    if (s.foldedConstants == 0u && s.simplifiedAlgebra == 0u && s.cseEliminated == 0u &&
+        s.deadBranchesFolded == 0u && s.deadLanesPruned == 0u && s.dceEliminated == 0u) {
+      break;
+    }
+  }
+  return total;
 }
 
 // --- Monotone {Float, Half} Precision Inference (spec.md §4) ----------------
