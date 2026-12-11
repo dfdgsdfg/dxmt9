@@ -1,6 +1,5 @@
 #pragma once
 
-#include "dxmt9/core_compat_draw_batch.hpp"
 
 #include <array>
 #include <cstddef>
@@ -160,11 +159,6 @@ enum class RingArenaKind : std::uint8_t {
   CopyTemp,
 };
 
-enum class D3D9SnapshotUniformBuildContext : std::uint8_t {
-  None = 0,
-  BatchMiss,
-};
-
 enum class DrawUniformPayloadMaterializeSite : std::uint8_t {
   Other = 0,
   DrawEncoderCommand,
@@ -207,19 +201,6 @@ enum class ChunkPublishTailCommandKind : std::uint8_t {
   ColorFill,
   DepthResolve,
   Present,
-};
-
-class ScopedD3D9SnapshotUniformBuildContext {
-public:
-  explicit ScopedD3D9SnapshotUniformBuildContext(D3D9SnapshotUniformBuildContext context) noexcept;
-  ~ScopedD3D9SnapshotUniformBuildContext();
-
-  ScopedD3D9SnapshotUniformBuildContext(const ScopedD3D9SnapshotUniformBuildContext&) = delete;
-  ScopedD3D9SnapshotUniformBuildContext& operator=(const ScopedD3D9SnapshotUniformBuildContext&) =
-      delete;
-
-private:
-  D3D9SnapshotUniformBuildContext previous_;
 };
 
 // R-BACK-2.10 / 2.27: chunk admit/reject + ring arena heap fallback
@@ -284,9 +265,6 @@ struct ReplayEmissionPlanObservation {
 // Compatibility-lane draw-run island batching (see
 // include/dxmt9/core_compat_draw_batch.hpp). `published` counts queue
 // acquisitions: one per island, however many draws it folded.
-void countCompatibilityDrawBatchPublished(std::uint64_t draws);
-void countCompatibilityDrawBatchDecision(core::CompatibilityDrawBatchAdmission admission,
-                                         core::CompatibilityDrawBatchCut cut);
 void countRingArenaHeapFallback(RingArenaKind kind, std::uint64_t bytes);
 
 void countStretchBlitCopy();
@@ -637,116 +615,10 @@ void countPipelineBuildFailPso();
 void countShaderVariantKeyHashCpuTime(std::uint64_t nanoseconds);
 void countRenderPassBegin();
 void countRenderPassEnd(EncoderSplitReason reason);
-void countD3D9DrawStateCacheLookup(bool hit, bool includeIndexBuffer);
-void countD3D9DrawStateCacheDirectLookup(bool hit, bool includeIndexBuffer);
-void countD3D9DrawStateCacheBatchLookup(bool hit);
-void countD3D9DrawStateCacheUniformRefresh();
-void countD3D9DrawStateCacheMissReason(std::uint32_t reasonMask);
-void countD3D9DrawStateCacheBatchMissReason(std::uint32_t reasonMask);
-void countD3D9SnapshotCacheHitCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheMissCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheDirectHitCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheDirectMissCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchHitCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBindingLayoutCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheUniformRefreshCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheUniformBuildCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheUniformHashCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheMissShaderLayoutCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheMissUniformBuildCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheMissHotBuildCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheDirectMissShaderLayoutCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheDirectMissUniformBuildCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheDirectMissHotBuildCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissShaderLayoutCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissShaderLayoutCompatible(bool compatible);
-void countD3D9SnapshotCacheBatchMissShaderLayoutReuse(bool reused);
-void countD3D9SnapshotCacheBatchMissUniformBuildCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildZeroInitCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeyCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeyZeroInitCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeyStreamCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeyShaderCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeyConstantCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeyTextureCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeySamplerCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeyRenderStateCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeyAttachmentCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildKeyUniformCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildBindingCopyCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildRenderStateCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildTextureStageStateCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildSamplerStateCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildTailCopyCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotCacheBatchMissHotBuildFlatRenderReuse(bool reused);
-void countD3D9SnapshotCacheBatchMissHotBuildFlatTssReuse(bool reused);
-void countD3D9SnapshotCacheBatchMissHotBuildFlatSamplerReuse(bool reused);
-void countD3D9SnapshotCacheBatchMissUniformNonConstHashReuse(bool reused);
-void countD3D9SnapshotCacheBatchMissUniformPayloadPath(bool reusedFullPayload,
-                                                       bool reusedNonConstantPayload);
-void countD3D9SnapshotCacheBatchMissUniformVsConstHashPath(bool reused);
-void countD3D9SnapshotCacheBatchMissUniformPsConstHashPath(bool reused);
-void countD3D9SnapshotCacheBatchMissUniformVsConstHashMemoProbe(bool hit);
-void countD3D9SnapshotCacheBatchMissUniformPsConstHashMemoProbe(bool hit);
-void countD3D9SnapshotCacheBatchMissUniformVsConstHashMemoStore();
-void countD3D9SnapshotCacheBatchMissUniformPsConstHashMemoStore();
-void countD3D9SnapshotCacheBatchMissSemanticReuseProbe(bool hit, std::uint32_t distance);
 // Opt-in semantic classification of a batch snapshot-cache miss. These
 // counters are intentionally separate from the reuse-probe history: this
 // observer compares the previous lane snapshot with the rebuilt snapshot and
 // reports which semantic dimensions changed, without affecting cache use.
-void countD3D9SnapshotCacheBatchMissSemanticObservation(bool sameSemantic, bool shaderLayoutChanged,
-                                                        bool uniformGenerationChanged,
-                                                        bool uniformPayloadChanged,
-                                                        bool resourceIdentityChanged);
-void countD3D9SnapshotCacheStateBlockEffectObservation(bool sameCanonical, bool shaderLayoutChanged,
-                                                       bool keyChanged,
-                                                       bool uniformGenerationChanged,
-                                                       bool uniformPayloadChanged,
-                                                       bool resourceIdentityChanged);
-void countD3D9SnapshotUniformBuildCall();
-void countD3D9SnapshotUniformBuildVsConstCopyCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildPsConstCopyCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildFfpMatrixCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildFfpMaterialLightCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildTextureTransformCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildClipPlaneCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildHashCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildVsConstHashCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildPsConstHashCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildNonConstHashCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildNonConstHashWorldViewProjCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildNonConstHashFfpWorldViewCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildNonConstHashFfpNormalMatrixCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildNonConstHashMaterialCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildNonConstHashLightsCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildNonConstHashFfpBlendWvpCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildNonConstHashTextureTransformsCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildNonConstHashClipPlanesCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildPayloadCombineHashCpuTime(std::uint64_t nanoseconds);
-void countD3D9SnapshotUniformBuildVsConstHashFull();
-void countD3D9SnapshotUniformBuildPsConstHashFull();
-void countD3D9SnapshotUniformBuildVsConstHashFullNoUsage();
-void countD3D9SnapshotUniformBuildPsConstHashFullNoUsage();
-void countD3D9SnapshotUniformBuildVsConstHashFullUnknown();
-void countD3D9SnapshotUniformBuildPsConstHashFullUnknown();
-void countD3D9SnapshotUniformBuildVsConstHashFullUnknownBytecode();
-void countD3D9SnapshotUniformBuildPsConstHashFullUnknownBytecode();
-void countD3D9SnapshotUniformBuildVsConstHashFullUnknownNonBytecode();
-void countD3D9SnapshotUniformBuildPsConstHashFullUnknownNonBytecode();
-void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloat();
-void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloatMinSafeBytes(std::uint64_t bytes);
-void countD3D9SnapshotUniformBuildVsConstHashFullIndexedFloatPotentialSavedBytes(
-    std::uint64_t bytes);
-void countD3D9SnapshotUniformBuildPsConstHashFullIndexedFloat();
-void countD3D9SnapshotUniformBuildVsConstHashFullIndexedInt();
-void countD3D9SnapshotUniformBuildPsConstHashFullIndexedInt();
-void countD3D9SnapshotUniformBuildVsConstHashFullIndexedBool();
-void countD3D9SnapshotUniformBuildPsConstHashFullIndexedBool();
-void countD3D9SnapshotUniformBuildVsConstHashBytes(std::uint64_t bytes);
-void countD3D9SnapshotUniformBuildPsConstHashBytes(std::uint64_t bytes);
 // Extended skip-tracking for the seven bind classes that previously had
 // no _skipped counter. Added 2026-06-05 per the present-pacing
 // encode-budget attribution; the encoder calls these from each

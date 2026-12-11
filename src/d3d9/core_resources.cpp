@@ -748,7 +748,6 @@ void Device::initializeDefaultSwapChain() {
   state_.depthStencil = depth
                             ? RenderTargetAttachment{depth->handle(), 0, depth->multiSampleCount()}
                             : RenderTargetAttachment{};
-  invalidateDrawStateCache(DrawStateInvalidationSwapChain);
 }
 
 std::shared_ptr<SwapChain> Device::swapChain(size_t index) const {
@@ -783,10 +782,6 @@ HResult Device::clear(const ClearDesc& desc) {
   // fails, Clear must be externally visible as failure and must not leave a
   // shadow mutation whose GPU command was never submitted.
   if (deviceLost_ || !upperDevice_) {
-    deviceLost_ = true;
-    return D3DERR_DEVICELOST;
-  }
-  if (flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed) {
     deviceLost_ = true;
     return D3DERR_DEVICELOST;
   }
@@ -942,10 +937,6 @@ HResult Device::issueQuery(const std::shared_ptr<Query>& query, bool begin) {
   // synchronous policy is selected for other query kinds.
   const bool async = upperDevice_ && (upperDevice_->usesAsyncQueryFences() || gpuOcclusion);
   if (async && deviceLost_) return D3DERR_DEVICELOST;
-  if (async && flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed) {
-    query->failedIssue_ = true;
-    return D3DERR_DEVICELOST;
-  }
   if (gpuOcclusion) {
     try {
       auto next = std::make_shared<query::OcclusionScope>();
@@ -1111,15 +1102,10 @@ void Device::invalidateDefaultPoolResources() {
 }
 
 HResult Device::submitClearInternal(const ClearDesc& desc) {
-  // `clear` publishes the compatibility island before mutating attachment
-  // shadows. Replay likewise cuts before dispatching a Clear record.
-  if (deviceLost_ ||
-      flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed ||
-      !upperDevice_) {
+  if (deviceLost_ || !upperDevice_) {
     deviceLost_ = true;
     return D3DERR_DEVICELOST;
   }
-  DXMT_ASSERT(!compatibilityReplayDrawBatchPending());
   if (detail::renderTraceEnabled()) {
     detail::emitRenderTrace(
         "clear seq=%llu color=%d depth=%d stencil=%d color0=0x%llx "

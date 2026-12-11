@@ -9,16 +9,6 @@ query_poll_snapshot_spec = executable(
 test('dxmt9-query-poll-snapshot-spec', query_poll_snapshot_spec,
      env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
-uniform_dependencies_spec = executable(
-  'dxmt9-uniform-dependencies-spec',
-  'uniform_dependencies_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-uniform-dependencies-spec', uniform_dependencies_spec,
-     env: dxmt9_native_test_env)
-
 # R-CORE-REC-7.42–7.43/7.46: production constant writers, interval clear and
 # flush dispatch refine the six-family reference without Wine or a GPU.
 pe_const_flush_spec = executable(
@@ -209,10 +199,6 @@ state_draw_transform_spec = executable(
 
 test('dxmt9-state-draw-transform-spec', state_draw_transform_spec,
      env: dxmt9_native_test_env_vars)
-
-test('dxmt9-uniform-hash-observer-spec', python3,
-     args: [files('uniform_hash_observer_spec.py'), state_draw_transform_spec],
-     env: dxmt9_native_test_env_vars, timeout: 180)
 
 draw_uniforms_layout_spec = executable(
   'dxmt9-draw-uniforms-layout-spec',

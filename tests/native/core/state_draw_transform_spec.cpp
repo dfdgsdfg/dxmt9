@@ -1,6 +1,5 @@
 #include "dxmt9/core.hpp"
 #include "core_spec_fixtures.hpp"
-#include "../../../src/d3d9/d3d9_uniform_hash_observer.hpp"
 #include "../../../src/dxmt9/dxmt9_draw_state.hpp"
 
 #include <algorithm>
@@ -39,25 +38,6 @@ void checkNear(float actual, float expected, std::string_view message) {
   if (std::fabs(actual - expected) > 0.0001f) {
     std::cerr << "FAIL: " << message << " actual=" << actual << " expected=" << expected << '\n';
     std::exit(1);
-  }
-}
-
-void testUniformHashObserverModes() {
-  using namespace dxmt9::d3d9;
-  for (const auto value : {"", "full", "invalid", "0", "COUNTS"}) {
-    checkEq(parseUniformHashObserverMode(value), UniformHashObserverMode::Full,
-            "unset/unknown diagnostic mode preserves existing observation");
-  }
-  checkEq(parseUniformHashObserverMode("counts"), UniformHashObserverMode::Counts,
-          "counts mode parsed exactly");
-  checkEq(parseUniformHashObserverMode("parent"), UniformHashObserverMode::Parent,
-          "parent mode parsed exactly");
-  for (const auto mode : {UniformHashObserverMode::Full, UniformHashObserverMode::Counts,
-                          UniformHashObserverMode::Parent}) {
-    checkEq(uniformHashObserverTimes(mode), mode == UniformHashObserverMode::Full,
-            "only full mode enters child timer scopes");
-    checkEq(uniformHashObserverCounts(mode), mode != UniformHashObserverMode::Parent,
-            "parent mode omits only child count publication");
   }
 }
 
@@ -1796,7 +1776,6 @@ void testReszDepthResolveSentinelClassification() {
 }  // namespace
 
 int main() {
-  testUniformHashObserverModes();
   testStateValueTableDirtyHashContract();
   testStateDrawTransform();
   testFlatDrawStateTracksNonIdentityTextureTransformMask();
