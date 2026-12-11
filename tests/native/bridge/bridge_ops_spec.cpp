@@ -46,7 +46,7 @@ void testBridgeOpcodeCountMatchesEnumSpan() {
           "device_c bridge starts after shader unix-call slots");
   // SegmentedTransportV1 is an additional bridge operation; canonical D9C V2
   // remains the payload grammar used by both commit entries.
-  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 170u, "generated bridge opcode count");
+  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 117u, "generated bridge opcode count");
   check(last >= first, "bridge opcode enum is monotonic");
   checkEq(last - first + 1u, dxmt9::bridge::kBridgeOpcodeCount,
           "bridge opcode count matches enum span");
@@ -97,12 +97,12 @@ void testDodChunkBridgeOpsStaySingleCallShape() {
   const auto count = dxmt9::bridge::kBridgeOpcodeCount;
 
   const auto commitChunk = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_commit_chunk);
-  const auto legacyDraw = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_draw_primitive);
+  const auto presentOp = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_device_present);
 
   check(commitChunk >= first && commitChunk < first + count,
         "DOD commit chunk opcode is inside generated bridge range");
-  check(commitChunk != legacyDraw,
-        "DOD commit chunk remains distinct from legacy per-draw bridge op");
+  check(commitChunk != presentOp,
+        "DOD commit chunk remains distinct from present bridge op");
 }
 
 void testWow64OpaqueHandleRegistryKeepsRetainedTokensAlive() {

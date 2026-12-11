@@ -42,7 +42,7 @@ IDirect3DQuery9* CreatePeQuery(D9CQuery*, IDirect3DDevice9*, D3D9PeQueryContext*
                                D3DQUERYTYPE knownType = static_cast<D3DQUERYTYPE>(0),
                                std::uint32_t knownDataSize = 0u) noexcept;
 IDirect3DStateBlock9* CreatePeStateBlock(
-    D9CStateBlock*, IDirect3DDevice9*, D3D9PeStateBlockContext* = nullptr,
+    IDirect3DDevice9*, D3D9PeStateBlockContext* = nullptr,
     D3D9PeDiagnosticObserver* = nullptr,
     StateBlockCaptureDisposition = StateBlockCaptureDisposition::All) noexcept;
 

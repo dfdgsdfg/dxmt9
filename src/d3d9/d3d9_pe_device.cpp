@@ -97,10 +97,7 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
       !semanticTokens->canRecord(ScalarSemanticCategory::RenderState, stateKey, 0u)) {
     return E_OUTOFMEMORY;
   }
-  if (plan.directOrderedCall()) {
-    const HRESULT hr = hr32(dxmt9c_device_set_render_state(dev_, stateKey, value));
-    if (FAILED(hr)) return hr;
-  }
+  DXMT_ASSERT(!plan.directOrderedCall());
   if (plan.writeRecorded()) {
     recorderState_.stateBlockTransaction.withRecordingWriter(
         [&](auto& writer) noexcept { writer.renderStates().set(renderKey, value); });
@@ -214,11 +211,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTextureStageState(DWORD stage,
             !semanticTokens->canRecord(ScalarSemanticCategory::TextureStageState, stage, type)) {
           return E_OUTOFMEMORY;
         }
-        if (plan.directOrderedCall()) {
-          const HRESULT hr = hr32(dxmt9c_device_set_texture_stage_state(
-              dev_, stage, static_cast<std::uint32_t>(type), value));
-          if (FAILED(hr)) return hr;
-        }
+        DXMT_ASSERT(!plan.directOrderedCall());
         if (plan.writeRecorded()) {
           recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
             writer.textureStageStates().set(stageKey, typeKey, value);
@@ -304,11 +297,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSamplerState(DWORD sampler, D3DSAMP
                                        static_cast<std::uint32_t>(rawSlot(stateTypeKeyVal)))) {
           return E_OUTOFMEMORY;
         }
-        if (plan.directOrderedCall()) {
-          const HRESULT hr = hr32(dxmt9c_device_set_sampler_state(
-              dev_, rawSlot(samplerIndexKeyVal), static_cast<std::uint32_t>(type), value));
-          if (FAILED(hr)) return hr;
-        }
+        DXMT_ASSERT(!plan.directOrderedCall());
         if (plan.writeRecorded()) {
           recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
             writer.samplerStates().set(samplerIndexKeyVal, stateTypeKeyVal, value);

@@ -272,7 +272,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
   using dxmt9::bridge::BridgeOpcode;
   switch (static_cast<BridgeOpcode>(code)) {
     case BridgeOpcode::dxmt9c_factory_create:
-    case BridgeOpcode::dxmt9c_factory_addref:
     case BridgeOpcode::dxmt9c_factory_release:
     case BridgeOpcode::dxmt9c_factory_adapter_count:
     case BridgeOpcode::dxmt9c_factory_get_adapter_identifier:
@@ -281,7 +280,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_factory_get_adapter_display_mode:
     case BridgeOpcode::dxmt9c_factory_get_adapter_monitor:
     case BridgeOpcode::dxmt9c_factory_check_device_type:
-    case BridgeOpcode::dxmt9c_factory_check_device_format:
     case BridgeOpcode::dxmt9c_factory_check_device_format2:
     case BridgeOpcode::dxmt9c_factory_check_device_multisample:
     case BridgeOpcode::dxmt9c_factory_get_caps:
@@ -290,56 +288,25 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_factory_create_device2:
       return BridgeClass::Factory;
 
-    case BridgeOpcode::dxmt9c_device_addref:
     case BridgeOpcode::dxmt9c_device_release:
     case BridgeOpcode::dxmt9c_device_get_caps:
     case BridgeOpcode::dxmt9c_device_test_cooperative_level:
     case BridgeOpcode::dxmt9c_device_check_device_state:
     case BridgeOpcode::dxmt9c_device_reset:
     case BridgeOpcode::dxmt9c_device_reset_ex:
-    case BridgeOpcode::dxmt9c_device_begin_scene:
-    case BridgeOpcode::dxmt9c_device_end_scene:
     case BridgeOpcode::dxmt9c_device_set_gamma_ramp:
     case BridgeOpcode::dxmt9c_device_check_device_multisample:
     case BridgeOpcode::dxmt9c_device_negotiate_command_chunk:
     case BridgeOpcode::dxmt9c_device_get_shared_progress:
       return BridgeClass::Lifecycle;
 
-    case BridgeOpcode::dxmt9c_device_set_viewport:
-    case BridgeOpcode::dxmt9c_device_get_viewport:
-    case BridgeOpcode::dxmt9c_device_set_scissor_rect:
-    case BridgeOpcode::dxmt9c_device_get_scissor_rect:
     case BridgeOpcode::dxmt9c_device_set_transform:
     case BridgeOpcode::dxmt9c_device_get_transform:
-    case BridgeOpcode::dxmt9c_device_set_material:
-    case BridgeOpcode::dxmt9c_device_get_material:
     case BridgeOpcode::dxmt9c_device_set_light:
     case BridgeOpcode::dxmt9c_device_light_enable:
-    case BridgeOpcode::dxmt9c_device_set_render_state:
     case BridgeOpcode::dxmt9c_device_get_render_state:
-    case BridgeOpcode::dxmt9c_device_set_texture_stage_state:
     case BridgeOpcode::dxmt9c_device_get_texture_stage_state:
-    case BridgeOpcode::dxmt9c_device_set_sampler_state:
     case BridgeOpcode::dxmt9c_device_get_sampler_state:
-    case BridgeOpcode::dxmt9c_device_set_clip_plane:
-    case BridgeOpcode::dxmt9c_device_get_clip_plane:
-    case BridgeOpcode::dxmt9c_device_set_fvf:
-    case BridgeOpcode::dxmt9c_device_get_fvf:
-    case BridgeOpcode::dxmt9c_device_set_vertex_declaration:
-    case BridgeOpcode::dxmt9c_device_set_stream_source:
-    case BridgeOpcode::dxmt9c_device_set_stream_source_freq:
-    case BridgeOpcode::dxmt9c_device_set_indices:
-    case BridgeOpcode::dxmt9c_device_set_texture:
-    case BridgeOpcode::dxmt9c_device_set_vertex_shader:
-    case BridgeOpcode::dxmt9c_device_set_pixel_shader:
-    case BridgeOpcode::dxmt9c_device_set_vs_const_f:
-    case BridgeOpcode::dxmt9c_device_get_vs_const_f:
-    case BridgeOpcode::dxmt9c_device_set_ps_const_f:
-    case BridgeOpcode::dxmt9c_device_get_ps_const_f:
-    case BridgeOpcode::dxmt9c_device_set_vs_const_i:
-    case BridgeOpcode::dxmt9c_device_set_ps_const_i:
-    case BridgeOpcode::dxmt9c_device_set_vs_const_b:
-    case BridgeOpcode::dxmt9c_device_set_ps_const_b:
     case BridgeOpcode::dxmt9c_device_set_render_target:
     case BridgeOpcode::dxmt9c_device_get_render_target:
     case BridgeOpcode::dxmt9c_device_set_depth_stencil:
@@ -349,32 +316,21 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_device_commit_chunk:
     case BridgeOpcode::dxmt9c_device_commit_chunk_segmented:
     case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
-    case BridgeOpcode::dxmt9c_device_draw_primitive:
-    case BridgeOpcode::dxmt9c_device_draw_indexed_primitive:
-    case BridgeOpcode::dxmt9c_device_draw_primitive_up:
-    case BridgeOpcode::dxmt9c_device_draw_indexed_primitive_up:
       return BridgeClass::Draw;
 
-    case BridgeOpcode::dxmt9c_device_clear:
     case BridgeOpcode::dxmt9c_device_update_surface:
     case BridgeOpcode::dxmt9c_device_update_texture:
-    case BridgeOpcode::dxmt9c_device_stretch_rect:
-    case BridgeOpcode::dxmt9c_device_color_fill:
-    case BridgeOpcode::dxmt9c_device_get_render_target_data:
       return BridgeClass::Surface;
 
     case BridgeOpcode::dxmt9c_device_present:
-    case BridgeOpcode::dxmt9c_device_wait_for_pending_work:
     case BridgeOpcode::dxmt9c_swapchain_present:
     case BridgeOpcode::dxmt9c_device_get_swap_chain:
     case BridgeOpcode::dxmt9c_device_get_swap_chain_count:
     case BridgeOpcode::dxmt9c_device_create_additional_swap_chain:
     case BridgeOpcode::dxmt9c_swapchain_adopt_wsi_surface:
     case BridgeOpcode::dxmt9c_swapchain_teardown_wsi_surface:
-    case BridgeOpcode::dxmt9c_swapchain_addref:
     case BridgeOpcode::dxmt9c_swapchain_release:
     case BridgeOpcode::dxmt9c_swapchain_get_back_buffer:
-    case BridgeOpcode::dxmt9c_swapchain_get_depth_stencil:
     case BridgeOpcode::dxmt9c_swapchain_get_present_params:
       return BridgeClass::Present;
 
@@ -422,7 +378,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_surface_lock_rect:
     case BridgeOpcode::dxmt9c_surface_unlock_rect:
     case BridgeOpcode::dxmt9c_surface_get_desc:
-    case BridgeOpcode::dxmt9c_surface_get_container_texture:
     case BridgeOpcode::dxmt9c_surface_get_wire_identity:
       return BridgeClass::Resource;
 
@@ -442,7 +397,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_device_create_query:
     case BridgeOpcode::dxmt9c_query_addref:
     case BridgeOpcode::dxmt9c_query_release:
-    case BridgeOpcode::dxmt9c_query_issue:
     case BridgeOpcode::dxmt9c_query_get_data:
     case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
     case BridgeOpcode::dxmt9c_query_get_shared_slot:
@@ -451,13 +405,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_query_get_wire_identity:
       return BridgeClass::Query;
 
-    case BridgeOpcode::dxmt9c_device_create_state_block:
-    case BridgeOpcode::dxmt9c_device_begin_state_block:
-    case BridgeOpcode::dxmt9c_device_end_state_block:
-    case BridgeOpcode::dxmt9c_stateblock_addref:
-    case BridgeOpcode::dxmt9c_stateblock_release:
-    case BridgeOpcode::dxmt9c_stateblock_capture:
-    case BridgeOpcode::dxmt9c_stateblock_apply:
       return BridgeClass::StateBlock;
 
     case BridgeOpcode::dxmt9c_trace_clock_probe:
@@ -482,16 +429,12 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
 
   using dxmt9::bridge::BridgeOpcode;
   switch (static_cast<BridgeOpcode>(code)) {
-    case BridgeOpcode::dxmt9c_device_set_render_state:
       detail = BridgeDetail::SetRenderState;
       return true;
-    case BridgeOpcode::dxmt9c_device_set_texture:
       detail = BridgeDetail::SetTexture;
       return true;
-    case BridgeOpcode::dxmt9c_device_set_stream_source:
       detail = BridgeDetail::SetStreamSource;
       return true;
-    case BridgeOpcode::dxmt9c_device_set_fvf:
       detail = BridgeDetail::SetFVF;
       return true;
     case BridgeOpcode::dxmt9c_device_commit_chunk:
@@ -499,28 +442,22 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
     case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
       detail = BridgeDetail::CommitChunk;
       return true;
-    case BridgeOpcode::dxmt9c_device_draw_primitive:
       detail = BridgeDetail::DrawPrimitive;
       return true;
-    case BridgeOpcode::dxmt9c_device_draw_indexed_primitive:
       detail = BridgeDetail::DrawIndexedPrimitive;
       return true;
-    case BridgeOpcode::dxmt9c_device_draw_primitive_up:
       detail = BridgeDetail::DrawPrimitiveUP;
       return true;
-    case BridgeOpcode::dxmt9c_device_draw_indexed_primitive_up:
       detail = BridgeDetail::DrawIndexedPrimitiveUP;
       return true;
     case BridgeOpcode::dxmt9c_device_present:
       detail = BridgeDetail::Present;
       return true;
-    case BridgeOpcode::dxmt9c_device_wait_for_pending_work:
       detail = BridgeDetail::Present;
       return true;
     case BridgeOpcode::dxmt9c_swapchain_present:
       detail = BridgeDetail::SwapchainPresent;
       return true;
-    case BridgeOpcode::dxmt9c_device_clear:
       detail = BridgeDetail::Clear;
       return true;
     case BridgeOpcode::dxmt9c_device_create_texture:

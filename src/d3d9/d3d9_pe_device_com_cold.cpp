@@ -2104,15 +2104,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateStateBlock(D3DSTATEBLOCKTYPE typ
       diagnosticObserverForChild()->notifyStateBlockFault(false, injectedHr);
     return hr32(injectedHr);
   }
-  // State-block creation needs current server state.
-  // flushPeRecorder() routes pending PE state through chunk records.
-  const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::StateBlock);
-  if (FAILED(flushHr)) return flushHr;
   dxmt9DeviceDebugLog("device_create_state_block device=%p type=%u", this, (unsigned)type);
-  D9CStateBlock* sb = dxmt9c_device_create_state_block(dev_, (uint32_t)type);
-  if (!sb) return D3DERR_INVALIDCALL;
   *ppSB =
-      CreatePeStateBlock(sb, this, stateBlockContext(), diagnosticObserverForChild(),
+      CreatePeStateBlock(this, stateBlockContext(), diagnosticObserverForChild(),
                          stateBlockCaptureDispositionFromType(static_cast<std::uint32_t>(type)));
   if (!*ppSB) return E_OUTOFMEMORY;
   return S_OK;
@@ -2126,25 +2120,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginStateBlock() noexcept {
   if (recorderState_.stateBlockTransaction.isRecording()) {
     return D3DERR_INVALIDCALL;
   }
-  const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::StateBlock);
-  if (FAILED(flushHr)) {
-    recorderState_.stateBlockTransaction.beginFailed();
-    return flushHr;
-  }
   dxmt9DeviceDebugLog("device_begin_state_block device=%p", this);
-  const HRESULT hr = hr32(dxmt9c_device_begin_state_block(dev_));
-  if (SUCCEEDED(hr)) {
-    if (!recorderState_.stateBlockTransaction.beginAccepted(d3d9PeReleaseStateBlockRef)) {
-      // The recording epoch is monotonic and intentionally fails closed
-      // on exhaustion; do not expose a backend-accepted Begin without a
-      // fresh capability witness.
-      return D3DERR_DEVICELOST;
-    }
-  } else {
-    recorderState_.stateBlockTransaction.beginFailed();
+  if (!recorderState_.stateBlockTransaction.beginAccepted(d3d9PeReleaseStateBlockRef)) {
+    // The recording epoch is monotonic and intentionally fails closed
+    // on exhaustion; do not expose a Begin without a fresh capability witness.
+    return D3DERR_DEVICELOST;
   }
-  dxmt9DeviceDebugLog("device_begin_state_block -> hr=0x%08x", (unsigned)hr);
-  return hr;
+  dxmt9DeviceDebugLog("device_begin_state_block -> hr=0x00000000");
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndStateBlock(IDirect3DStateBlock9** ppSB) noexcept {
@@ -2175,67 +2158,39 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndStateBlock(IDirect3DStateBlock9** p
     recorderState_.stateBlockTransaction.endPreEffectFailed();
     return hr32(injectedHr);
   }
-  const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::StateBlock);
-  if (FAILED(flushHr)) {
-    recorderState_.stateBlockTransaction.endPreEffectFailed();
-    return flushHr;
-  }
   dxmt9DeviceDebugLog("device_end_state_block device=%p", this);
-  D9CStateBlock* sb = nullptr;
   if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::BridgePre, injectedHr)) {
     if (diagnosticObserverForChild())
       diagnosticObserverForChild()->notifyStateBlockFault(false, injectedHr);
     recorderState_.stateBlockTransaction.endPreEffectFailed();
     return hr32(injectedHr);
   }
-  HRESULT hr = hr32(dxmt9c_device_end_state_block(dev_, &sb));
-  if (SUCCEEDED(hr) &&
-      dxmt9PeConsumeStateBlockEnteredFault(PeStateBlockFaultPoint::EndEntered, injectedHr)) {
+  if (dxmt9PeConsumeStateBlockEnteredFault(PeStateBlockFaultPoint::EndEntered, injectedHr)) {
     if (diagnosticObserverForChild())
       diagnosticObserverForChild()->notifyStateBlockFault(true, injectedHr);
-    if (sb) {
-      dxmt9c_stateblock_release(sb);
-      sb = nullptr;
-    }
     recorderState_.stateBlockTransaction.failEnd(d3d9PeReleaseStateBlockRef);
     return hr32(injectedHr);
   }
-  if (FAILED(hr)) {
-    DXMT_ASSERT(peStateBlockEndTransition(PeStateBlockEndPhase::Backend, false) ==
-                PeStateBlockEndAction::Poison);
-    // The unix End implementation consumes its recording flag before its
-    // remaining fallible work. A failed bridge call therefore cannot be
-    // retried safely: leave Recording, discard the unpublished PE
-    // candidate, and fail-stop all later recorder writes until Reset.
-    recorderState_.stateBlockTransaction.failEnd(d3d9PeReleaseStateBlockRef);
-    dxmt9DeviceDebugLog("device_end_state_block -> hr=0x%08x sb=%p out=%p", (unsigned)hr,
-                        static_cast<void*>(sb), *ppSB);
-    return hr;
-  }
 
   recorderState_.stateBlockTransaction.enterEndPublication();
-  if (sb) {
-    // Mark Begin/End context so the new stateblock's ctor
-    // takes its tracked-keys set from
-    // stateBlockTransformRecorded (which may be empty if all
-    // recording was MultiplyTransform) instead of falling
-    // back to a full transformShadow capture.
-    *ppSB = CreatePeStateBlock(sb, this, stateBlockContext(), diagnosticObserverForChild(),
-                               StateBlockCaptureDisposition::Explicit);
-  }
+  // Mark Begin/End context so the new stateblock's ctor
+  // takes its tracked-keys set from
+  // stateBlockTransformRecorded (which may be empty if all
+  // recording was MultiplyTransform) instead of falling
+  // back to a full transformShadow capture.
+  *ppSB = CreatePeStateBlock(this, stateBlockContext(), diagnosticObserverForChild(),
+                             StateBlockCaptureDisposition::Explicit);
   if (!*ppSB) {
     DXMT_ASSERT(peStateBlockEndTransition(PeStateBlockEndPhase::Wrapper, false) ==
                 PeStateBlockEndAction::Poison);
-    // Backend End already accepted, so wrapper publication failure is
-    // also fail-stop rather than a retryable End.
+    // Wrapper publication failure is fail-stop rather than a retryable End.
     recorderState_.stateBlockTransaction.finishEndPublication(false, d3d9PeReleaseStateBlockRef);
     return E_OUTOFMEMORY;
   }
   // Clear only after the immutable child snapshot has been published.
   recorderState_.stateBlockTransaction.finishEndPublication(true, d3d9PeReleaseStateBlockRef);
-  dxmt9DeviceDebugLog("device_end_state_block -> hr=0x%08x sb=%p out=%p", (unsigned)hr,
-                      static_cast<void*>(sb), *ppSB);
-  return hr;
+  dxmt9DeviceDebugLog("device_end_state_block -> hr=0x00000000 out=%p", *ppSB);
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTextureStageState(DWORD stage,

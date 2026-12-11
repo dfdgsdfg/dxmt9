@@ -4,10 +4,6 @@ extern "C" D9CFactory* dxmt9c_factory_create(void) {
   return dxmt9p_factory_create();
 }
 
-extern "C" void dxmt9c_factory_addref(D9CFactory* arg0) {
-  dxmt9p_factory_addref(arg0);
-}
-
 extern "C" uint32_t dxmt9c_factory_release(D9CFactory* arg0) {
   return dxmt9p_factory_release(arg0);
 }
@@ -48,11 +44,6 @@ extern "C" int32_t dxmt9c_factory_check_device_type(D9CFactory* arg0, uint32_t a
                                                     uint32_t devType, uint32_t adapterFmt,
                                                     uint32_t backFmt, uint32_t windowed) {
   return dxmt9p_factory_check_device_type(arg0, adapter, devType, adapterFmt, backFmt, windowed);
-}
-
-extern "C" int32_t dxmt9c_factory_check_device_format(D9CFactory* arg0, uint32_t adapter,
-                                                      uint32_t fmt, uint32_t usage) {
-  return dxmt9p_factory_check_device_format(arg0, adapter, fmt, usage);
 }
 
 extern "C" int32_t dxmt9c_factory_check_device_format2(D9CFactory* arg0, uint32_t adapter,

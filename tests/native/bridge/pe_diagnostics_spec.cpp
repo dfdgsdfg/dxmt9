@@ -1009,8 +1009,10 @@ void testSourceContracts(const std::filesystem::path& root) {
   checkContains(misc, "const ULONG refs = refs_.fetch_sub(1) - 1;",
                 "StateBlock Release stays atomic");
   checkContains(fault, "DXMT9_PE_STATEBLOCK_FAULT", "StateBlock fault seam is explicitly named");
-  checkBefore(misc, "dxmt9c_stateblock_capture(sb_)", "dxmt9PeConsumeStateBlockEnteredFault(",
-              "CaptureEntered is sampled only after the backend call");
+  checkNotContains(misc, "dxmt9c_stateblock_",
+                   "PE-native StateBlock makes zero legacy unix stateblock RPC calls");
+  checkNotContains(deviceCold, "dxmt9c_device_end_state_block",
+                   "PE-native EndStateBlock makes zero legacy unix stateblock RPC calls");
   check(countOccurrences(
             misc, "if (diagnostics_)\n        diagnostics_->notifyStateBlockFault(true") >= 2u,
         "Capture and Apply entered observability tolerate a null observer");
@@ -1019,45 +1021,35 @@ void testSourceContracts(const std::filesystem::path& root) {
   check(captureBegin != std::string::npos && captureEnd != std::string::npos,
         "Capture source contract is present");
   const auto captureBody = std::string_view(misc).substr(captureBegin, captureEnd - captureBegin);
-  checkBefore(captureBody, "PeStateBlockFaultPoint::CapturePre", "dxmt9c_stateblock_capture(sb_)",
-              "CapturePre precedes the sole backend call");
-  checkBefore(captureBody, "PeStateBlockFaultPoint::BridgePre", "dxmt9c_stateblock_capture(sb_)",
-              "generic bridge pre-effect fault precedes Capture entry");
-  check(countOccurrences(misc, "dxmt9c_stateblock_capture(sb_)") == 1u,
-        "Capture has one backend call site");
-  checkBefore(misc, "hr = hr32(dxmt9c_stateblock_apply(sb_));",
+  checkBefore(captureBody, "PeStateBlockFaultPoint::CapturePre",
               "dxmt9PeConsumeStateBlockEnteredFault(",
-              "ApplyEntered is sampled only after the backend call");
+              "CapturePre precedes CaptureEntered");
+  checkBefore(captureBody, "PeStateBlockFaultPoint::BridgePre",
+              "dxmt9PeConsumeStateBlockEnteredFault(",
+              "BridgePre precedes CaptureEntered");
   const auto applyBegin = misc.find("HRESULT STDMETHODCALLTYPE Apply()");
   const auto applyEnd = misc.find("/* ── SwapChain", applyBegin);
   check(applyBegin != std::string::npos && applyEnd != std::string::npos,
         "Apply source contract is present");
   const auto applyBody = std::string_view(misc).substr(applyBegin, applyEnd - applyBegin);
-  checkBefore(applyBody, "PeStateBlockFaultPoint::ApplyPre", "dxmt9c_stateblock_apply(sb_)",
-              "ApplyPre precedes the sole backend call");
+  checkBefore(applyBody, "PeStateBlockFaultPoint::ApplyPre",
+              "dxmt9PeConsumeStateBlockEnteredFault(",
+              "ApplyPre precedes ApplyEntered");
   checkBefore(applyBody, "PeStateBlockFaultPoint::BridgePre",
               "context_->PrepareStateBlockApplyForChild(saved_)",
               "generic bridge pre-effect fault precedes Apply ref staging");
-  checkBefore(applyBody, "PeStateBlockFaultPoint::BridgePre", "dxmt9c_stateblock_apply(sb_)",
-              "generic bridge pre-effect fault precedes Apply entry");
-  check(countOccurrences(misc, "dxmt9c_stateblock_apply(sb_)") == 1u,
-        "Apply has one backend call site");
-  checkBefore(deviceCold, "HRESULT hr = hr32(dxmt9c_device_end_state_block(dev_, &sb));",
-              "dxmt9PeConsumeStateBlockEnteredFault(",
-              "EndEntered is sampled only after the backend call");
   const auto endBegin = deviceCold.find("HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndStateBlock(");
   const auto endEnd =
       deviceCold.find("HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTextureStageState(", endBegin);
   check(endBegin != std::string::npos && endEnd != std::string::npos,
         "End source contract is present");
   const auto endBody = std::string_view(deviceCold).substr(endBegin, endEnd - endBegin);
-  checkBefore(endBody, "PeStateBlockFaultPoint::EndPre", "dxmt9c_device_end_state_block(dev_, &sb)",
-              "EndPre precedes the sole backend call");
+  checkBefore(endBody, "PeStateBlockFaultPoint::EndPre",
+              "dxmt9PeConsumeStateBlockEnteredFault(",
+              "EndPre precedes EndEntered");
   checkBefore(endBody, "PeStateBlockFaultPoint::BridgePre",
-              "dxmt9c_device_end_state_block(dev_, &sb)",
-              "generic bridge pre-effect fault precedes End entry");
-  check(countOccurrences(deviceCold, "dxmt9c_device_end_state_block(dev_, &sb)") == 1u,
-        "End has one backend call site");
+              "dxmt9PeConsumeStateBlockEnteredFault(",
+              "BridgePre precedes EndEntered");
   checkContains(misc, "ULONG refs_ = 1;",
                 "ordinary child COM wrappers retain non-atomic ownership");
   checkContains(deviceSource, "std::atomic<ULONG> refs_{1};",

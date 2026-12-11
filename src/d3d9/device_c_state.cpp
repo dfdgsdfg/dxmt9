@@ -101,12 +101,6 @@ void writeBoolConstants(Constants& constants, uint32_t start, const uint32_t* da
 
 }  // namespace
 
-extern "C" void dxmt9c_device_addref(D9CDevice* d) {
-  if (d) {
-    d->refs.fetch_add(1);
-  }
-}
-
 extern "C" uint32_t dxmt9c_device_release(D9CDevice* d) {
   if (!d) {
     return 0;
@@ -205,44 +199,6 @@ extern "C" int32_t dxmt9c_device_get_shared_progress(D9CDevice* d, uint64_t* out
   return dxmt9::core::D3D_OK;
 }
 
-extern "C" int32_t dxmt9c_device_set_viewport(D9CDevice* d, const D9CViewport* vp) {
-  if (!vp) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  return d->iface->SetViewport({vp->x, vp->y, vp->width, vp->height, vp->minZ, vp->maxZ});
-}
-
-extern "C" void dxmt9c_device_get_viewport(D9CDevice* d, D9CViewport* vp) {
-  if (!d || !vp) {
-    return;
-  }
-  const auto value = d->iface->GetViewport();
-  vp->x = value.x;
-  vp->y = value.y;
-  vp->width = value.width;
-  vp->height = value.height;
-  vp->minZ = value.minZ;
-  vp->maxZ = value.maxZ;
-}
-
-extern "C" int32_t dxmt9c_device_set_scissor_rect(D9CDevice* d, const D9CRect* r) {
-  if (!r) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  return d->iface->SetScissorRect({r->left, r->top, r->right, r->bottom});
-}
-
-extern "C" void dxmt9c_device_get_scissor_rect(D9CDevice* d, D9CRect* r) {
-  if (!d || !r) {
-    return;
-  }
-  const auto value = d->iface->GetScissorRect();
-  r->left = value.left;
-  r->top = value.top;
-  r->right = value.right;
-  r->bottom = value.bottom;
-}
-
 extern "C" int32_t dxmt9c_device_set_transform(D9CDevice* d, uint32_t state, const D9CMatrix* m) {
   if (!m) {
     return dxmt9::core::D3DERR_INVALIDCALL;
@@ -264,25 +220,6 @@ extern "C" int32_t dxmt9c_device_get_transform(D9CDevice* d, uint32_t state, D9C
   const auto key = transformStateFromD3D(state);
   const auto matrix = d->dev().state().transforms.valueOr(key, identity);
   std::memcpy(m->m, matrix.m.data(), sizeof(m->m));
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_set_material(D9CDevice* d, const D9CMaterial* m) {
-  if (!m) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  dxmt9::core::Material mat;
-  std::memcpy(&mat.diffuse, &m->diffuse, sizeof(dxmt9::core::ColorRGBA));
-  std::memcpy(&mat.ambient, &m->ambient, sizeof(dxmt9::core::ColorRGBA));
-  std::memcpy(&mat.specular, &m->specular, sizeof(dxmt9::core::ColorRGBA));
-  std::memcpy(&mat.emissive, &m->emissive, sizeof(dxmt9::core::ColorRGBA));
-  mat.power = m->power;
-  return d->iface->SetMaterial(mat);
-}
-
-extern "C" int32_t dxmt9c_device_get_material(D9CDevice* d, D9CMaterial* m) {
-  (void)d;
-  (void)m;
   return dxmt9::core::D3D_OK;
 }
 
@@ -311,22 +248,8 @@ extern "C" int32_t dxmt9c_device_light_enable(D9CDevice* d, uint32_t i, uint32_t
   return d->iface->LightEnable(i, en != 0);
 }
 
-extern "C" int32_t dxmt9c_device_set_render_state(D9CDevice* d, uint32_t s, uint32_t v) {
-  if (d && d->stateBlockRecording) {
-    d->stateBlockRenderStates.insert(s);
-    d->stateBlockRenderStateValues[s] = v;
-    return dxmt9::core::D3D_OK;
-  }
-  return d->iface->SetRenderState(s, v);
-}
-
 extern "C" uint32_t dxmt9c_device_get_render_state(D9CDevice* d, uint32_t s) {
   return d->iface->GetRenderState(s);
-}
-
-extern "C" int32_t dxmt9c_device_set_texture_stage_state(D9CDevice* d, uint32_t st, uint32_t type,
-                                                         uint32_t val) {
-  return d->iface->SetTextureStageState(st, type, val);
 }
 
 extern "C" uint32_t dxmt9c_device_get_texture_stage_state(D9CDevice* d, uint32_t st,
@@ -334,18 +257,8 @@ extern "C" uint32_t dxmt9c_device_get_texture_stage_state(D9CDevice* d, uint32_t
   return d->iface->GetTextureStageState(st, type);
 }
 
-extern "C" int32_t dxmt9c_device_set_sampler_state(D9CDevice* d, uint32_t s, uint32_t type,
-                                                   uint32_t val) {
-  return d->iface->SetSamplerState(s, type, val);
-}
-
 extern "C" uint32_t dxmt9c_device_get_sampler_state(D9CDevice* d, uint32_t s, uint32_t type) {
   return d->iface->GetSamplerState(s, type);
-}
-
-extern "C" int32_t dxmt9c_device_set_clip_plane(D9CDevice* d, uint32_t idx, const float plane[4]) {
-  dxmt9::core::ClipPlane cp{plane[0], plane[1], plane[2], plane[3]};
-  return d->iface->SetClipPlane(idx, cp);
 }
 
 extern "C" void dxmt9c_device_set_gamma_ramp(D9CDevice* d, const uint16_t* ramp) {
@@ -355,104 +268,6 @@ extern "C" void dxmt9c_device_set_gamma_ramp(D9CDevice* d, const uint16_t* ramp)
   if (!d || !ramp) return;
   const auto* typed = reinterpret_cast<const dxmt9::core::GammaRamp*>(ramp);
   d->dev().setGammaRamp(typed);
-}
-
-extern "C" int32_t dxmt9c_device_get_clip_plane(D9CDevice* d, uint32_t idx, float plane[4]) {
-  (void)d;
-  (void)idx;
-  (void)plane;
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_set_fvf(D9CDevice* d, uint32_t fvf) {
-  return d->iface->SetFVF(fvf);
-}
-
-extern "C" uint32_t dxmt9c_device_get_fvf(D9CDevice* d) {
-  (void)d;
-  return 0;
-}
-
-extern "C" int32_t dxmt9c_device_set_vs_const_f(D9CDevice* d, uint32_t s, const float* data,
-                                                uint32_t cnt) {
-  return setShaderFloatConst(d, s, data, cnt, false);
-}
-
-extern "C" int32_t dxmt9c_device_get_vs_const_f(D9CDevice* d, uint32_t s, float* data,
-                                                uint32_t cnt) {
-  auto& consts = d->dev().state().vsConst;
-  for (uint32_t i = 0; i < cnt && (s + i) < consts.float4.size(); ++i) {
-    data[i * 4 + 0] = consts.float4[s + i][0];
-    data[i * 4 + 1] = consts.float4[s + i][1];
-    data[i * 4 + 2] = consts.float4[s + i][2];
-    data[i * 4 + 3] = consts.float4[s + i][3];
-  }
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_set_ps_const_f(D9CDevice* d, uint32_t s, const float* data,
-                                                uint32_t cnt) {
-  return setShaderFloatConst(d, s, data, cnt, true);
-}
-
-extern "C" int32_t dxmt9c_device_get_ps_const_f(D9CDevice* d, uint32_t s, float* data,
-                                                uint32_t cnt) {
-  auto& consts = d->dev().state().psConst;
-  for (uint32_t i = 0; i < cnt && (s + i) < consts.float4.size(); ++i) {
-    data[i * 4 + 0] = consts.float4[s + i][0];
-    data[i * 4 + 1] = consts.float4[s + i][1];
-    data[i * 4 + 2] = consts.float4[s + i][2];
-    data[i * 4 + 3] = consts.float4[s + i][3];
-  }
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_set_vs_const_i(D9CDevice* d, uint32_t s, const int32_t* data,
-                                                uint32_t cnt) {
-  const auto& current = d->dev().state().vsConst;
-  const auto effectiveCount = clampedIntConstantCount(current, s, cnt);
-  if (effectiveCount == 0u || intConstantsMatch(current, s, data, effectiveCount)) {
-    return dxmt9::core::D3D_OK;
-  }
-  auto& consts = d->dev().mutableVertexShaderIntConstantsState(s, effectiveCount).vsConst;
-  writeIntConstants(consts, s, data, effectiveCount);
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_set_ps_const_i(D9CDevice* d, uint32_t s, const int32_t* data,
-                                                uint32_t cnt) {
-  const auto& current = d->dev().state().psConst;
-  const auto effectiveCount = clampedIntConstantCount(current, s, cnt);
-  if (effectiveCount == 0u || intConstantsMatch(current, s, data, effectiveCount)) {
-    return dxmt9::core::D3D_OK;
-  }
-  auto& consts = d->dev().mutablePixelShaderIntConstantsState(s, effectiveCount).psConst;
-  writeIntConstants(consts, s, data, effectiveCount);
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_set_vs_const_b(D9CDevice* d, uint32_t s, const uint32_t* data,
-                                                uint32_t cnt) {
-  const auto& current = d->dev().state().vsConst;
-  const auto effectiveCount = clampedBoolConstantCount(current, s, cnt);
-  if (effectiveCount == 0u || boolConstantsMatch(current, s, data, effectiveCount)) {
-    return dxmt9::core::D3D_OK;
-  }
-  auto& consts = d->dev().mutableVertexShaderBoolConstantsState(s, effectiveCount).vsConst;
-  writeBoolConstants(consts, s, data, effectiveCount);
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_set_ps_const_b(D9CDevice* d, uint32_t s, const uint32_t* data,
-                                                uint32_t cnt) {
-  const auto& current = d->dev().state().psConst;
-  const auto effectiveCount = clampedBoolConstantCount(current, s, cnt);
-  if (effectiveCount == 0u || boolConstantsMatch(current, s, data, effectiveCount)) {
-    return dxmt9::core::D3D_OK;
-  }
-  auto& consts = d->dev().mutablePixelShaderBoolConstantsState(s, effectiveCount).psConst;
-  writeBoolConstants(consts, s, data, effectiveCount);
-  return dxmt9::core::D3D_OK;
 }
 
 extern "C" int32_t dxmt9c_device_set_maximum_frame_latency(D9CDevice* d, uint32_t l) {

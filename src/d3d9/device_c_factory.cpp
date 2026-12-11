@@ -116,12 +116,6 @@ extern "C" D9CFactory* dxmt9c_factory_create(void) {
   return new D9CFactory(ex);
 }
 
-extern "C" void dxmt9c_factory_addref(D9CFactory* f) {
-  if (f) {
-    f->refs.fetch_add(1);
-  }
-}
-
 extern "C" uint32_t dxmt9c_factory_release(D9CFactory* f) {
   if (!f) {
     return 0;
@@ -235,20 +229,6 @@ extern "C" int32_t dxmt9c_factory_check_device_type(D9CFactory* f, uint32_t adap
                                                     uint32_t backFmt, uint32_t windowed) {
   return f->iface->CheckDeviceType(adapter, static_cast<dxmt9::core::DeviceType>(devType),
                                    fmtFromD3D(adapterFmt), fmtFromD3D(backFmt), windowed != 0);
-}
-
-extern "C" int32_t dxmt9c_factory_check_device_format(D9CFactory* f, uint32_t adapter,
-                                                      uint32_t d3dFmt, uint32_t usage) {
-  // Wine d3d9: vendor FOURCC GET4 (fetch4) is not implemented anywhere
-  // dxmt9 ships; report NOTAVAILABLE so app paths take the fallback.
-  // vendor_policy_fetch4_caps.
-  if (d3dFmt == 0x34544547u /*'GET4'*/) return dxmt9::core::D3DERR_NOTAVAILABLE;
-  if ((d3dFmt == kD3DFmtP8 || d3dFmt == kD3DFmtA8P8) &&
-      (usage & (kD3DUsageRenderTarget | kD3DUsageDepthStencil)) == 0) {
-    return dxmt9::core::D3D_OK;
-  }
-  return f->iface->CheckDeviceFormat(adapter, fmtFromD3D(d3dFmt),
-                                     checkDeviceFormatUsageFromD3D(usage));
 }
 
 extern "C" int32_t dxmt9c_factory_check_device_format2(D9CFactory* f, uint32_t adapter,
