@@ -380,8 +380,7 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       out << "  }\n";
       out << "}\n";
     }
-    out << "vertex VSOut dxmt9_vs(uint vid [[vertex_id]],\n";
-    out << "                     uint iid [[instance_id]],\n";
+    out << "vertex VSOut dxmt9_vs(uint iid [[instance_id]],\n";
     if (abi.vertexFetchMode == VertexFetchMode::StageIn) {
       out << "                     VSIn stageIn [[stage_in]],\n";
     }
@@ -414,7 +413,10 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(3)]],\n";
     }
     emitVsSamplers();
-    out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
+    if (abi.usesDrawVolatile) {
+      out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]],\n";
+    }
+    out << "                     uint vid [[vertex_id]]) {\n";
     if (argbufHybrid) {
       out << "  constant VsConsts& vsConsts = *abuf.vsConsts;\n";
       out << "  constant ProgVsFixupConsts& ffpVs = *reinterpret_cast<constant "
@@ -430,7 +432,9 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
     out << "  (void)ffpVs;\n";
     out << "  (void)vid;\n";
     out << "  (void)iid;\n";
-    out << "  (void)drawVolatile;\n";
+    if (abi.usesDrawVolatile) {
+      out << "  (void)drawVolatile;\n";
+    }
     out << "  VSOut out;\n";
     out << "  float2 dxmt9_positions[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), "
            "float2(-1.0f, 3.0f) };\n";

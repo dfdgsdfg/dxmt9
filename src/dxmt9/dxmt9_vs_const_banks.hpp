@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace dxmt9::uniform {
 
@@ -187,5 +188,99 @@ constexpr void clearVsBankMaskPrefix(std::array<std::uint64_t, 4>& mask, std::ui
       .uploadBytes = uploadBytes,
   };
 }
+
+// 16-entry (4 sets x 4 ways) content-hash ring-slice cache for hot constant banks.
+// Because `constRing_` is CPU-readable UMA memory and monotonically bump-allocated
+// within a single `wrapEpoch`, hits verify bit-exact equality via `std::memcmp`
+// (zero hash-collision risk) and reuse the existing GPU slice without allocating
+// or copying. Callers MUST invoke `constRing_.noteReusedSlice(...)` whenever a
+// hit's `cbEpoch != activeCbEpoch_`.
+class ConstBankSliceCache {
+public:
+  static constexpr std::size_t kNumSets = 4u;
+  static constexpr std::size_t kWays = 4u;
+
+  struct Hit {
+    std::uint64_t offset = 0u;
+    std::uint64_t gpuAddr = 0u;
+    std::uint32_t bytes = 0u;
+    std::uint64_t cbEpoch = 0u;
+    std::size_t setIdx = 0u;
+    std::size_t wayIdx = 0u;
+  };
+
+  void clear() noexcept {
+    for (auto& set : sets_) {
+      for (auto& e : set) {
+        e = {};
+      }
+    }
+    wayCursor_.fill(0u);
+  }
+
+  static std::uint64_t hashBytes(const void* data, std::size_t bytes) noexcept {
+    const auto* p = static_cast<const std::byte*>(data);
+    std::uint64_t h = 14695981039346656037ull ^ bytes;
+    const std::size_t words = bytes >> 3u;
+    for (std::size_t i = 0u; i < words; ++i) {
+      std::uint64_t w = 0u;
+      std::memcpy(&w, p + (i << 3u), sizeof(w));
+      h ^= w;
+      h *= 1099511628211ull;
+    }
+    return h ^ (h >> 33u);
+  }
+
+  bool lookup(std::uint64_t wrapEpoch, std::uint64_t hash, const void* srcData,
+              std::size_t uploadBytes, const std::byte* ringContents, std::size_t ringCapacity,
+              Hit& outHit) const noexcept {
+    if (!ringContents || uploadBytes == 0u) return false;
+    const std::size_t setIdx = static_cast<std::size_t>(hash & (kNumSets - 1u));
+    const auto& set = sets_[setIdx];
+    for (std::size_t w = 0u; w < kWays; ++w) {
+      const auto& e = set[w];
+      if (e.wrapEpoch == wrapEpoch && e.hash == hash && e.bytes >= uploadBytes &&
+          e.offset <= ringCapacity && uploadBytes <= ringCapacity - e.offset &&
+          std::memcmp(ringContents + e.offset, srcData, uploadBytes) == 0) {
+        outHit = Hit{e.offset, e.gpuAddr, e.bytes, e.cbEpoch, setIdx, w};
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void updateHitCbEpoch(const Hit& hit, std::uint64_t cbEpoch) noexcept {
+    if (hit.setIdx < kNumSets && hit.wayIdx < kWays) {
+      sets_[hit.setIdx][hit.wayIdx].cbEpoch = cbEpoch;
+    }
+  }
+
+  void insert(std::uint64_t wrapEpoch, std::uint64_t hash, std::uint64_t offset,
+              std::uint64_t gpuAddr, std::uint32_t bytes, std::uint64_t cbEpoch) noexcept {
+    const std::size_t setIdx = static_cast<std::size_t>(hash & (kNumSets - 1u));
+    const std::size_t wayIdx = wayCursor_[setIdx]++ & (kWays - 1u);
+    sets_[setIdx][wayIdx] = Entry{
+        .hash = hash,
+        .wrapEpoch = wrapEpoch,
+        .offset = offset,
+        .gpuAddr = gpuAddr,
+        .cbEpoch = cbEpoch,
+        .bytes = bytes,
+    };
+  }
+
+private:
+  struct Entry {
+    std::uint64_t hash = 0u;
+    std::uint64_t wrapEpoch = 0u;
+    std::uint64_t offset = 0u;
+    std::uint64_t gpuAddr = 0u;
+    std::uint64_t cbEpoch = 0u;
+    std::uint32_t bytes = 0u;
+  };
+
+  std::array<std::array<Entry, kWays>, kNumSets> sets_{};
+  std::array<std::uint8_t, kNumSets> wayCursor_{};
+};
 
 }  // namespace dxmt9::uniform
