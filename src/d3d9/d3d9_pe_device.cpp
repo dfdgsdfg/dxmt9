@@ -177,6 +177,20 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTextureStageState(DWORD stage,
         std::uint32_t liveValue = 0u;
         const bool liveContains =
             recorderState_.peState.tssShadowTyped().get(stageKey, typeKey, liveValue);
+        auto* const semanticTokens = scalarSemanticObserver();
+        if (!recorderState_.stateBlockTransaction.isRecording() && !semanticTokens) {
+          if (liveContains && liveValue == value) {
+            return S_OK;
+          }
+          if (!recorderState_.peState.pendingTssTyped().contains(stageKey, typeKey) &&
+              recorderState_.peState.pendingTssTyped().size() >= D9C_DRAW_PACKET_MAX_TSS) {
+            const HRESULT barrierHr = chunkBarrierFlush();
+            if (FAILED(barrierHr)) return barrierHr;
+          }
+          recorderState_.peState.transition().setTextureStageState(stageKey, typeKey, value);
+          hotSetter.markDirty();
+          return S_OK;
+        }
         const StateWritePlan plan = planRecorderStateWrite(StateWriteFacts{
             .phase = recorderState_.stateBlockTransaction.isRecording() ? RecorderPhase::Recording
                                                                         : RecorderPhase::Live,
@@ -196,7 +210,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTextureStageState(DWORD stage,
           const HRESULT barrierHr = chunkBarrierFlush();
           if (FAILED(barrierHr)) return barrierHr;
         }
-        auto* const semanticTokens = scalarSemanticObserver();
         if (plan.writePending() && semanticTokens &&
             !semanticTokens->canRecord(ScalarSemanticCategory::TextureStageState, stage, type)) {
           return E_OUTOFMEMORY;
@@ -2379,6 +2392,10 @@ D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurface9* pSurf) noexcept {
       PeHotStateSetterFamily::DepthStencil, "SetDepthStencilSurface", nullptr, nullptr,
       [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
         dxmt9DeviceDebugLog("device_set_depth_stencil device=%p surf=%p", this, pSurf);
+        if (!recorderState_.stateBlockTransaction.isRecording() && dsSurfaceExplicit_ &&
+            dsSurface_ == pSurf) {
+          return S_OK;
+        }
         D3D9PeValidatedSurface validatedSurface{};
         const HRESULT membershipHr =
             D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &validatedSurface);

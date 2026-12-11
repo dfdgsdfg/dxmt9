@@ -6795,7 +6795,7 @@ void productionAndScopedOwnerLedgerPolicies() {
       PeSemanticBatchOwner<22u, 8u, 128u, 8u, 8u, ProductionCopyMaterializationLedgerAccess>;
   static_assert(sizeof(LiveOwner) == sizeof(Owner));
   static_assert(std::is_same_v<PeProductionSemanticBatchOwner,
-                               PeSemanticBatchOwner<1024u, 1024u, 5242880u, 2048u, 4096u,
+                               PeSemanticBatchOwner<2048u, 2048u, 5242880u, 4096u, 8192u,
                                                     ProductionCopyMaterializationLedgerAccess>>);
   constexpr auto admission = CopyMaterializationClass::PeSemanticOwnerAdmission;
   constexpr auto finalWire = CopyMaterializationClass::PeWireFinal;
