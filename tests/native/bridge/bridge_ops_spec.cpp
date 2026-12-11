@@ -46,7 +46,7 @@ void testBridgeOpcodeCountMatchesEnumSpan() {
           "device_c bridge starts after shader unix-call slots");
   // SegmentedTransportV1 is an additional bridge operation; canonical D9C V2
   // remains the payload grammar used by both commit entries.
-  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 169u, "generated bridge opcode count");
+  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 170u, "generated bridge opcode count");
   check(last >= first, "bridge opcode enum is monotonic");
   checkEq(last - first + 1u, dxmt9::bridge::kBridgeOpcodeCount,
           "bridge opcode count matches enum span");

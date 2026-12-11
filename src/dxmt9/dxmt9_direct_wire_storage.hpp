@@ -188,7 +188,7 @@ public:
   bool empty() const noexcept { return !pending_; }
   std::span<const DirectWireHandleRef> handles() const noexcept { return handles_; }
   std::span<const DirectWireBufferSnapshot> bufferSnapshots() const noexcept { return snapshots_; }
-  std::uint64_t chunkSeqId = 0, presentOrdinal = 0;
+  std::uint64_t chunkSeqId = 0, presentOrdinal = 0, producerSeq = 0;
   bool hasPresent = false, terminalFailure = false, prefixDrained = false;
 
 private:
@@ -214,7 +214,7 @@ struct ValidatedWireChunk {
   std::vector<DirectWireOwner> fallbackOwners;
   std::vector<DirectWireBufferSnapshot> bufferSnapshots;
   std::vector<DirectInStreamUpload> inStreamUploads;
-  std::uint64_t chunkSeqId = 0, presentOrdinal = 0;
+  std::uint64_t chunkSeqId = 0, presentOrdinal = 0, producerSeq = 0;
   bool hasPresent = false, hasReadback = false;
   std::uint32_t recordCount = 0, handleCount = 0;
   using DeferredValidateFn = bool (*)(

@@ -332,6 +332,9 @@ struct BufferRecord {
   bool isDynamicRename = false;
   bool isManagedVersioned = false;
   u32 renameActiveIndex = 0;
+  // Number of leading renameRing slots [0..directRingSlabCount) exclusively
+  // managed by the PE direct-mapped dynamic buffer ring protocol.
+  u32 directRingSlabCount = 0;
   std::vector<BufferRenameRingEntry> renameRing;
   std::vector<ReorderedIndexBufferCacheEntry> reorderedIndexCache;
 
@@ -1082,6 +1085,9 @@ struct Pool {
       std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
       std::uint64_t& outOffloadBytes,
       std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr);
+  bool enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u32 requestedSlabs,
+                                     std::array<void*, 4>& outContents, u32& outSlabCount,
+                                     u32& outSlabSize, u32& outActiveSlab);
 
 private:
   bool uploadBufferDataRangesImpl(

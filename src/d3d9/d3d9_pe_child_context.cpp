@@ -79,6 +79,17 @@ void D3D9PeBufferContext::CommitStagedNoOverwriteForChild(const dxmt9::d3d9::pe:
     device->CommitStagedNoOverwriteForChild(buffer, dstOffset, srcOffset, size);
   }
 }
+bool D3D9PeBufferContext::QueryDirectRingCommandSeqsForChild(
+    std::uint64_t& outProducerSeq, std::uint64_t& outCompletedProducerSeq) noexcept {
+  return device &&
+         device->QueryDirectRingCommandSeqsForChild(outProducerSeq, outCompletedProducerSeq);
+}
+void D3D9PeBufferContext::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                         std::uint32_t slabIndex) noexcept {
+  if (device) {
+    device->CommitDirectSlabSwitchForChild(buffer, slabIndex);
+  }
+}
 HRESULT D3D9PeBufferContext::FlushStagedBufferUploadsIfPendingForChild() noexcept {
   return device ? device->FlushStagedBufferUploadsIfPendingForChild() : S_OK;
 }

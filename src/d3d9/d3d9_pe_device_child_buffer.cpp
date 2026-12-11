@@ -152,9 +152,23 @@ static void untrackDefaultPoolResource(D3D9PeBufferContext* recorder, bool& trac
   recorder->ReleaseDefaultPoolResourceRefForChild();
 }
 
+struct D3D9PeBufferDirectRingState {
+  bool probed = false;
+  bool enabled = false;
+  bool active = false;
+  std::uint32_t slabCount = 0u;
+  std::uint32_t slabSize = 0u;
+  std::uint32_t activeSlab = 0u;
+  std::array<void*, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabPtrs{};
+  std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> slabLastProducerSeq{};
+};
+
 struct D3D9PeBufferLockState {
   bool locked = false;
   bool servedFromReadonlyCache = false;
+  bool servedFromDirectRing = false;
+  bool directRingSwitchPending = false;
+  std::uint32_t directRingSwitchSlab = 0u;
   bool servedFromStagedNoOverwrite = false;
   bool stagedIsDiscard = false;
   bool descValid = false;
@@ -165,6 +179,7 @@ struct D3D9PeBufferLockState {
   UINT size = 0;
   std::uint32_t stagedSrcOffset = 0;
   D3D9PeBufferReadonlyCache readonlyCache{};
+  D3D9PeBufferDirectRingState directRing{};
 };
 
 [[nodiscard]] static HRESULT validateBufferLockArgs(D9CBuffer* buffer,
@@ -218,6 +233,110 @@ struct D3D9PeBufferLockState {
                               (flags & D3DLOCK_READONLY) == 0u;
   const bool dynamicWriteOnly = dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
   const UINT actualSize = descValid ? (size != 0u ? size : desc.size - off) : size;
+
+  // Phase 1A: Direct-mapped 4-slab GPU-visible ring for DEFAULT+DYNAMIC+WRITEONLY
+  // buffers (4 KiB..4 MiB). NOOVERWRITE writes straight into the active MTLBuffer
+  // slab with zero staging copy, zero upload wire record, and zero Unix lock;
+  // DISCARD switches in-stream to the next GPU-retired slab with zero chunk flush.
+  if (dynamicWriteOnly && recorder != nullptr && wireObject.valid() && actualSize > 0u &&
+      desc.size >= 4096u && desc.size <= 4u * 1024u * 1024u) {
+    const bool isNoOverwrite =
+        (flags & D3DLOCK_NOOVERWRITE) != 0u && (flags & D3DLOCK_DISCARD) == 0u;
+    const bool isDiscard = (flags & D3DLOCK_DISCARD) != 0u && (flags & D3DLOCK_NOOVERWRITE) == 0u;
+    if (isNoOverwrite || isDiscard) {
+      std::uint64_t curProducerSeq = 0u;
+      std::uint64_t completedProducerSeq = 0u;
+      if (recorder->QueryDirectRingCommandSeqsForChild(curProducerSeq, completedProducerSeq)) {
+        if (!state.directRing.probed) {
+          state.directRing.probed = true;
+          D9CBufferDirectRingDesc ringDesc{};
+          if (SUCCEEDED(hr32(dxmt9c_buffer_try_enable_direct_ring(buffer, &ringDesc))) &&
+              ringDesc.slabCount >= 2u && ringDesc.slabCount <= D9C_BUFFER_DIRECT_RING_MAX_SLABS &&
+              ringDesc.slabSize >= desc.size) {
+            bool allValid = true;
+            for (std::uint32_t i = 0u; i < ringDesc.slabCount; ++i) {
+              if (ringDesc.slabAddrs[i] == 0u ||
+                  (sizeof(void*) == 4u && ringDesc.slabAddrs[i] > 0xffffffffull)) {
+                allValid = false;
+                break;
+              }
+              state.directRing.slabPtrs[i] =
+                  reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[i]));
+            }
+            if (allValid) {
+              state.directRing.enabled = true;
+              state.directRing.active = true;
+              state.directRing.slabCount = ringDesc.slabCount;
+              state.directRing.slabSize = ringDesc.slabSize;
+              state.directRing.activeSlab =
+                  ringDesc.activeSlab < ringDesc.slabCount ? ringDesc.activeSlab : 0u;
+            }
+          }
+        }
+        if (state.directRing.enabled) {
+          if (isNoOverwrite && state.directRing.active) {
+            void* directPtr =
+                static_cast<std::byte*>(state.directRing.slabPtrs[state.directRing.activeSlab]) +
+                off;
+            *pp = directPtr;
+            state.locked = true;
+            state.servedFromReadonlyCache = false;
+            state.servedFromDirectRing = true;
+            state.directRingSwitchPending = false;
+            state.servedFromStagedNoOverwrite = false;
+            state.stagedIsDiscard = false;
+            state.descValid = descValid;
+            state.desc = desc;
+            state.flags = flags;
+            state.data = directPtr;
+            state.offset = off;
+            state.size = actualSize;
+            state.stagedSrcOffset = 0u;
+            return S_OK;
+          }
+          if (isDiscard) {
+            if (state.directRing.active) {
+              state.directRing.slabLastProducerSeq[state.directRing.activeSlab] =
+                  curProducerSeq + 1u;
+            }
+            std::uint32_t chosen = D9C_BUFFER_DIRECT_RING_MAX_SLABS;
+            for (std::uint32_t step = 1u; step <= state.directRing.slabCount; ++step) {
+              const std::uint32_t cand =
+                  (state.directRing.activeSlab + step) % state.directRing.slabCount;
+              if (state.directRing.active && cand == state.directRing.activeSlab) continue;
+              if (completedProducerSeq >= state.directRing.slabLastProducerSeq[cand]) {
+                chosen = cand;
+                break;
+              }
+            }
+            if (chosen < state.directRing.slabCount) {
+              state.directRing.activeSlab = chosen;
+              state.directRing.active = true;
+              void* directPtr = static_cast<std::byte*>(state.directRing.slabPtrs[chosen]) + off;
+              *pp = directPtr;
+              state.locked = true;
+              state.servedFromReadonlyCache = false;
+              state.servedFromDirectRing = true;
+              state.directRingSwitchPending = true;
+              state.directRingSwitchSlab = chosen;
+              state.servedFromStagedNoOverwrite = false;
+              state.stagedIsDiscard = false;
+              state.descValid = descValid;
+              state.desc = desc;
+              state.flags = flags;
+              state.data = directPtr;
+              state.offset = off;
+              state.size = actualSize;
+              state.stagedSrcOffset = 0u;
+              return S_OK;
+            }
+            // All direct slabs are still in-flight on GPU: fall back without stalling.
+            state.directRing.active = false;
+          }
+        }
+      }
+    }
+  }
   if (dynamicWriteOnly && recorder != nullptr && wireObject.valid() &&
       (flags & D3DLOCK_NOOVERWRITE) != 0u && (flags & D3DLOCK_DISCARD) == 0u && actualSize > 0u) {
     std::uint32_t stagedSrcOffset = 0u;
@@ -311,6 +430,27 @@ struct D3D9PeBufferLockState {
                                             const dxmt9::d3d9::pe::BufferRef& wireObject,
                                             D3D9PeBufferLockState& state) noexcept {
   if (!state.locked) return D3DERR_INVALIDCALL;
+  if (state.servedFromDirectRing) {
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    if (state.directRingSwitchPending && recorder) {
+      recorder->CommitDirectSlabSwitchForChild(wireObject, state.directRingSwitchSlab);
+    }
+    state.locked = false;
+    state.servedFromReadonlyCache = false;
+    state.servedFromDirectRing = false;
+    state.directRingSwitchPending = false;
+    state.directRingSwitchSlab = 0u;
+    state.servedFromStagedNoOverwrite = false;
+    state.stagedIsDiscard = false;
+    state.descValid = false;
+    state.desc = {};
+    state.flags = 0;
+    state.data = nullptr;
+    state.offset = 0;
+    state.size = 0;
+    state.stagedSrcOffset = 0;
+    return S_OK;
+  }
   if (state.servedFromStagedNoOverwrite) {
     if (recorder) {
       recorder->CommitStagedDynamicForChild(wireObject, state.offset, state.stagedSrcOffset,

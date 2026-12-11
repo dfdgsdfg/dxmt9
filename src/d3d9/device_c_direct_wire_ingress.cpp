@@ -1160,6 +1160,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
           if (status != DirectWireIngressStatus::Accepted) return status;
           owned.sectionsValidated = true;
           owned.deferredValidateFn = nullptr;
+          owned.producerSeq = cons + 1u;
           return status;
         },
         &device->warmPinCache, &observedPresentOrd);

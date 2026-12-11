@@ -1548,6 +1548,14 @@ extern "C" void dxmt9c_buffer_addref(D9CBuffer* b) {
   }
 }
 
+namespace {
+std::atomic<std::size_t>& directDynamicRingVaBudgetUsed() noexcept {
+  static std::atomic<std::size_t> used{0u};
+  return used;
+}
+constexpr std::size_t kDirectDynamicRingVaBudgetMax = 48u * 1024u * 1024u;
+}  // namespace
+
 extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
   if (!b) {
     return 0;
@@ -1555,6 +1563,18 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
   const uint32_t refs = b->refs.fetch_sub(1) - 1;
   if (refs == 0) {
     releaseShadowLock(b->wow64Lock);
+    for (std::uint32_t i = 0u; i < b->directRingSlabCount && i < D9C_BUFFER_DIRECT_RING_MAX_SLABS;
+         ++i) {
+      if (b->directRingRemaps[i]) {
+        unmapLow4GBRemap(b->directRingRemaps[i]);
+        b->directRingRemaps[i] = {};
+      }
+    }
+    if (b->directRingReservedVaBytes != 0u) {
+      directDynamicRingVaBudgetUsed().fetch_sub(b->directRingReservedVaBytes,
+                                                std::memory_order_relaxed);
+      b->directRingReservedVaBytes = 0u;
+    }
     delete b;
   }
   return refs;
@@ -1833,8 +1853,15 @@ bool resolveBufferRangeUploadSpecs(D9CDevice* device, const D9CBufferRangeUpload
       return false;
     }
     const auto& r = ranges[i];
-    if ((r.flags & ~D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u || r.srcOffset > dataBytes ||
-        r.size > dataBytes - r.srcOffset || (r.size != 0u && !dataPtrPresent)) {
+    const bool isDirectSlabSwitch =
+        (r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH) != 0u;
+    if (isDirectSlabSwitch) {
+      if (r.flags != D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH || r.size != 0u ||
+          r.srcOffset >= D9C_BUFFER_DIRECT_RING_MAX_SLABS) {
+        return false;
+      }
+    } else if ((r.flags & ~D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u || r.srcOffset > dataBytes ||
+               r.size > dataBytes - r.srcOffset || (r.size != 0u && !dataPtrPresent)) {
       return false;
     }
     specsSpan[i] = {
@@ -2036,6 +2063,14 @@ bool prepareSharedUploadRingChunkBatchForIngress(
                          rec.zeroCopyEligible.size() == rec.rangeCount;
       for (std::uint32_t i = 0u; i < rec.rangeCount; ++i) {
         const auto& s = allSpecs[recOffsets[ri] + i];
+        const bool isDirectSlabSwitch =
+            (s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH) != 0u;
+        if (isDirectSlabSwitch) {
+          batchedCopySpecs.push_back(s);
+          copySpecOwnerRec.push_back(static_cast<std::uint32_t>(ri));
+          dxmt9::perf::countUmaRingBufZeroCopyHit();
+          continue;
+        }
         const bool isDiscard = (s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u;
         const std::uint8_t zcMode = canZc ? rec.zeroCopyEligible[i] : 0u;
         const bool isZeroCopyFull = zcMode == 1u && isDiscard && s.dstOffset == 0u && s.size > 0u;
@@ -2083,7 +2118,8 @@ bool prepareSharedUploadRingChunkBatchForIngress(
       for (std::size_t si = 0u; si < batchedCopySpecs.size(); ++si) {
         const auto& s = batchedCopySpecs[si];
         auto& dstUp = outUploads[baseOutIdx + copySpecOwnerRec[si]];
-        if ((s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u &&
+        if ((s.flags & (D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD |
+                        D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH)) != 0u &&
             ovIdx < allPoolOverrides.size() &&
             allPoolOverrides[ovIdx].buffer.value == s.handleValue) {
           dstUp.overrides.push_back(std::move(allPoolOverrides[ovIdx++]));
@@ -2292,6 +2328,99 @@ extern "C" int32_t dxmt9c_buffer_get_desc(D9CBuffer* b, D9CBufferDesc* out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   *out = b->desc;
+  return dxmt9::core::D3D_OK;
+}
+
+extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
+                                                        D9CBufferDirectRingDesc* out) {
+  if (!b || !out || !b->obj || !b->device) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  *out = {};
+  if (b->directRingSlabCount >= 2u) {
+    for (std::uint32_t i = 0u; i < b->directRingSlabCount; ++i) {
+      out->slabAddrs[i] = b->directRingSlabAddrs[i];
+    }
+    out->slabCount = b->directRingSlabCount;
+    out->slabSize = b->directRingSlabSize;
+    out->activeSlab = 0u;
+    return dxmt9::core::D3D_OK;
+  }
+  const auto& desc = b->obj->desc();
+  if (desc.pool != dxmt9::core::Pool::Default || (desc.usage & dxmt9::core::UsageDynamic) == 0u ||
+      (desc.usage & dxmt9::core::UsageWriteOnly) == 0u || desc.size < 4096u ||
+      desc.size > 4u * 1024u * 1024u) {
+    return dxmt9::core::D3DERR_NOTAVAILABLE;
+  }
+  const auto upper = b->device->dev().upperDevice();
+  if (!upper) {
+    return dxmt9::core::D3DERR_NOTAVAILABLE;
+  }
+  // 16 KiB satisfies both Apple Silicon native 16 KiB and x86_64/Rosetta 4 KiB VM pages.
+  constexpr std::size_t pageSize = 16384u;
+  const std::size_t alignedSlabBytes =
+      (static_cast<std::size_t>(desc.size) + pageSize - 1u) & ~(pageSize - 1u);
+  const std::uint32_t wantSlabs = D9C_BUFFER_DIRECT_RING_MAX_SLABS;
+  const std::size_t totalVaBytes = alignedSlabBytes * wantSlabs;
+  auto& budget = directDynamicRingVaBudgetUsed();
+  std::size_t prevUsed = budget.load(std::memory_order_relaxed);
+  while (prevUsed + totalVaBytes <= kDirectDynamicRingVaBudgetMax) {
+    if (budget.compare_exchange_weak(prevUsed, prevUsed + totalVaBytes, std::memory_order_acq_rel,
+                                     std::memory_order_relaxed)) {
+      break;
+    }
+  }
+  if (prevUsed + totalVaBytes > kDirectDynamicRingVaBudgetMax) {
+    return dxmt9::core::D3DERR_NOTAVAILABLE;
+  }
+  std::array<void*, D9C_BUFFER_DIRECT_RING_MAX_SLABS> rawContents{};
+  std::uint32_t slabCount = 0u;
+  std::uint32_t slabSize = 0u;
+  std::uint32_t activeSlab = 0u;
+  if (!upper->enableDirectDynamicBufferRing(b->obj->handle(), wantSlabs, rawContents, slabCount,
+                                            slabSize, activeSlab) ||
+      slabCount < 2u || slabCount > D9C_BUFFER_DIRECT_RING_MAX_SLABS) {
+    budget.fetch_sub(totalVaBytes, std::memory_order_relaxed);
+    return dxmt9::core::D3DERR_NOTAVAILABLE;
+  }
+  std::array<Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS> remaps{};
+  std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> addrs{};
+  bool remapOk = true;
+  for (std::uint32_t i = 0u; i < slabCount; ++i) {
+    const std::uint64_t rawAddr =
+        static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawContents[i]));
+    if (rawAddr != 0u && rawAddr < 0x100000000ull &&
+        rawAddr + static_cast<std::uint64_t>(alignedSlabBytes) <= 0x100000000ull) {
+      addrs[i] = static_cast<std::uint64_t>(rawAddr);
+    } else {
+      remaps[i] = remapMemoryToLow4GB(rawContents[i], alignedSlabBytes);
+      if (!remaps[i]) {
+        remapOk = false;
+        break;
+      }
+      addrs[i] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remaps[i].ptr));
+    }
+  }
+  if (!remapOk) {
+    for (std::uint32_t i = 0u; i < slabCount; ++i) {
+      if (remaps[i]) {
+        unmapLow4GBRemap(remaps[i]);
+      }
+    }
+    budget.fetch_sub(totalVaBytes, std::memory_order_relaxed);
+    return dxmt9::core::D3DERR_NOTAVAILABLE;
+  }
+  b->directRingRemaps = remaps;
+  b->directRingSlabAddrs = addrs;
+  b->directRingSlabCount = slabCount;
+  b->directRingSlabSize = slabSize;
+  b->directRingReservedVaBytes = totalVaBytes;
+  for (std::uint32_t i = 0u; i < slabCount; ++i) {
+    out->slabAddrs[i] = addrs[i];
+  }
+  out->slabCount = slabCount;
+  out->slabSize = slabSize;
+  out->activeSlab = activeSlab;
   return dxmt9::core::D3D_OK;
 }
 

@@ -415,6 +415,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_device_upload_buffer_ranges:
     case BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges:
     case BridgeOpcode::dxmt9c_buffer_get_desc:
+    case BridgeOpcode::dxmt9c_buffer_try_enable_direct_ring:
     case BridgeOpcode::dxmt9c_buffer_get_wire_identity:
     case BridgeOpcode::dxmt9c_surface_addref:
     case BridgeOpcode::dxmt9c_surface_release:
