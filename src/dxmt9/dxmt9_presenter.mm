@@ -744,7 +744,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
 
     @autoreleasepool {
       id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
-      id<MTL4ArgumentTable> fsTable = (__bridge id<MTL4ArgumentTable>)rec.fsTable;
+      id<MTL4ArgumentTable> fsTable =
+          (__bridge id<MTL4ArgumentTable>)(rec.auxFsTable ? rec.auxFsTable : rec.fsTable);
       id<CAMetalDrawable> mtlDrawableObj = drawable ? metal_direct::mtlDrawable(drawable) : nil;
       id<MTLTexture> drawableMtlTex =
           output_ ? metal_direct::mtlTexture(outputTarget.texture) : [mtlDrawableObj texture];

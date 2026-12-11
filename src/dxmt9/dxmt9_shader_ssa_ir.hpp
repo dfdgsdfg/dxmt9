@@ -584,7 +584,7 @@ struct IrAbiContract {
   bool usesFsVolatile = false;
   bool usesSamplerLodBias = false;
   bool usesVsBankedFloat = false;
-  u8 usedVsBankMask = 0u;
+  u16 usedVsBankMask = 0u;
   bool usesPsBankedFloat = false;
   u8 usedPsBankMask = 0u;
   bool usesCompactIntConsts = false;

@@ -145,8 +145,9 @@ private:
 struct Metal4ActiveRecording {
   void* commandBuffer = nullptr;  // id<MTL4CommandBuffer>
   std::size_t allocatorSlot = 0;
-  void* vsTable = nullptr;  // id<MTL4ArgumentTable>
-  void* fsTable = nullptr;  // id<MTL4ArgumentTable>
+  void* vsTable = nullptr;     // id<MTL4ArgumentTable>
+  void* fsTable = nullptr;     // id<MTL4ArgumentTable>
+  void* auxFsTable = nullptr;  // dedicated id<MTL4ArgumentTable> for clear/blit/present
 
   bool valid() const noexcept { return commandBuffer != nullptr; }
 };
@@ -207,6 +208,7 @@ private:
   void* completionEvent_ = nullptr;  // retained id<MTLSharedEvent>
   void* vsTable_ = nullptr;          // retained id<MTL4ArgumentTable>
   void* fsTable_ = nullptr;          // retained id<MTL4ArgumentTable>
+  void* auxFsTable_ = nullptr;       // retained id<MTL4ArgumentTable> for aux passes
   ResidencySetTracker* residencySet_ = nullptr;
 
   std::mutex layerMutex_;

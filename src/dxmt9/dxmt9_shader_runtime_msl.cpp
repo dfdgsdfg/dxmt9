@@ -357,17 +357,26 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       out << "    constant float4* b0, constant float4* b1, constant float4* b2, constant float4* "
              "b3,\n";
       out << "    constant float4* b4, constant float4* b5, constant float4* b6, constant float4* "
-             "b7) {\n";
+             "b7,\n";
+      out << "    constant float4* b8, constant float4* b9, constant float4* b10) {\n";
+      out << "  if (idx < 32u) {\n";
+      out << "    const uint o = idx & 7u;\n";
+      out << "    switch (idx >> 3u) {\n";
+      out << "      case 0u: return b0[o];\n";
+      out << "      case 1u: return b1[o];\n";
+      out << "      case 2u: return b2[o];\n";
+      out << "      default: return b3[o];\n";
+      out << "    }\n";
+      out << "  }\n";
       out << "  const uint o = idx & 31u;\n";
       out << "  switch (idx >> 5u) {\n";
-      out << "    case 0u: return b0[o];\n";
-      out << "    case 1u: return b1[o];\n";
-      out << "    case 2u: return b2[o];\n";
-      out << "    case 3u: return b3[o];\n";
-      out << "    case 4u: return b4[o];\n";
-      out << "    case 5u: return b5[o];\n";
-      out << "    case 6u: return b6[o];\n";
-      out << "    default: return b7[o];\n";
+      out << "    case 1u: return b4[o];\n";
+      out << "    case 2u: return b5[o];\n";
+      out << "    case 3u: return b6[o];\n";
+      out << "    case 4u: return b7[o];\n";
+      out << "    case 5u: return b8[o];\n";
+      out << "    case 6u: return b9[o];\n";
+      out << "    default: return b10[o];\n";
       out << "  }\n";
       out << "}\n";
     }
@@ -387,10 +396,10 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       }
     }
     if (directVsBanked) {
-      for (u32 b = 0u; b < uniform::kVsConstBankCount; ++b) {
+      for (u32 b = 0u; b < uniform::kVsDirectBankCount; ++b) {
         if ((abi.usedVsBankMask & (1u << b)) == 0u) continue;
         out << "                     constant float4* vsBank" << b << " [[buffer("
-            << (uniform::kVsConstBankDirectBaseSlot + b) << ")]],\n";
+            << uniform::vsDirectBankMetalSlot(b) << ")]],\n";
       }
     }
     if (abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
@@ -712,8 +721,12 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       }
       if (isVs && abi.usesVsBankedFloat) {
         const u32 c = std::min(x.index, maxConstIdx);
-        return std::string(argbufHybrid ? "abuf.vsBank" : "vsBank") + std::to_string(c >> 5u) +
-               "[" + std::to_string(c & 31u) + "]";
+        if (argbufHybrid) {
+          return std::string("abuf.vsBank") + std::to_string(c >> 5u) + "[" +
+                 std::to_string(c & 31u) + "]";
+        }
+        return std::string("vsBank") + std::to_string(uniform::vsDirectBankForReg(c)) + "[" +
+               std::to_string(uniform::vsDirectBankLocalOffset(c)) + "]";
       }
       if (!isVs && abi.usesPsBankedFloat && !argbufHybrid) {
         const u32 c = std::min(x.index, maxConstIdx);
@@ -732,7 +745,7 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
             ? (argbufHybrid ? ("dxmt9_read_vs_bank(abuf, " + riVar + ")")
                             : ("dxmt9_read_vs_bank_direct(" + riVar +
                                ", vsBank0, vsBank1, vsBank2, vsBank3, vsBank4, vsBank5, vsBank6, "
-                               "vsBank7)"))
+                               "vsBank7, vsBank8, vsBank9, vsBank10)"))
             : ((!isVs && abi.usesPsBankedFloat && !argbufHybrid)
                    ? ("dxmt9_read_ps_bank_direct(" + riVar +
                       ", psBank0, psBank1, psBank2, psBank3, psBank4, psBank5, psBank6)")

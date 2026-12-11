@@ -661,11 +661,14 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
                 std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false);
             waitMetal4RenderBarrierPlan((__bridge void*)encoder, fillPlan);
             if (!fullRectFill) {
-              id<MTL4ArgumentTable> fsTable = (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
+              id<MTL4ArgumentTable> fsTable =
+                  (__bridge id<MTL4ArgumentTable>)(activeMetal4_.auxFsTable
+                                                       ? activeMetal4_.auxFsTable
+                                                       : activeMetal4_.fsTable);
               [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
               [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
               [fsTable setAddress:rgbaAddr atIndex:0];
-              bindingShadow_.invalidateAuxFsSlot0(false);
+              if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(false);
               [encoder setViewport:MTLViewport{0, 0, double(dst->desc.width),
                                                double(dst->desc.height), 0, 1}];
               [encoder setScissorRect:MTLScissorRect{std::uint64_t(r.left), std::uint64_t(r.top),
@@ -822,12 +825,14 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
                 std::span<const std::uint64_t>(&stretchWriteId, 1u),
                 std::span<const std::uint64_t>(&stretchReadId, 1u), false, false);
             waitMetal4RenderBarrierPlan((__bridge void*)encoder, stretchPlan);
-            id<MTL4ArgumentTable> fsTable = (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
+            id<MTL4ArgumentTable> fsTable =
+                (__bridge id<MTL4ArgumentTable>)(activeMetal4_.auxFsTable ? activeMetal4_.auxFsTable
+                                                                          : activeMetal4_.fsTable);
             [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
             [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
             [fsTable setTexture:[srcTex gpuResourceID] atIndex:0];
             [fsTable setSamplerState:[sampObj gpuResourceID] atIndex:0];
-            bindingShadow_.invalidateAuxFsSlot0(true);
+            if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(true);
             [encoder
                 setViewport:MTLViewport{to.left - from.left * scaleX, to.top - from.top * scaleY,
                                         src->desc.width * scaleX, src->desc.height * scaleY, 0, 1}];

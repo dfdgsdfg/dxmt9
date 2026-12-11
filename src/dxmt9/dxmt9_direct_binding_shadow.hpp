@@ -22,7 +22,7 @@ enum class BufferBindAction : std::uint8_t {
 
 struct DirectBindingShadow {
   static constexpr std::size_t kConstStages = 2u;
-  static constexpr std::size_t kVsBankCount = 8u;
+  static constexpr std::size_t kVsBankCount = 11u;
   static constexpr std::size_t kPsBankCount = 7u;
   static constexpr std::size_t kMaxStreams = core::kMaxStreams;
   static constexpr std::size_t kMaxFragSamplers = core::kMaxFragmentSamplers;
