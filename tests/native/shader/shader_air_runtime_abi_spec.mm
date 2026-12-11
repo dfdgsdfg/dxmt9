@@ -920,9 +920,11 @@ id<MTLRenderPipelineState> compileRuntimeMslPso(id<MTLDevice> dev, const std::st
   id<MTLFunction> fsFn = nil;
   if (forceFc && ctx.useFunctionConstants) {
     MTLFunctionConstantValues* fcv = [MTLFunctionConstantValues new];
+    const u32 fcAlphaU32 = fcAlpha ? 8u : 0u;
+    const u32 fcFogU32 = fcFog ? 5u : 0u;
     [fcv setConstantValue:&fcX8Mask type:MTLDataTypeUInt atIndex:0];
-    [fcv setConstantValue:&fcAlpha type:MTLDataTypeBool atIndex:1];
-    [fcv setConstantValue:&fcFog type:MTLDataTypeBool atIndex:2];
+    [fcv setConstantValue:&fcAlphaU32 type:MTLDataTypeUInt atIndex:1];
+    [fcv setConstantValue:&fcFogU32 type:MTLDataTypeUInt atIndex:2];
     fsFn = [fsLib newFunctionWithName:@"dxmt9_fs" constantValues:fcv error:&err];
     check(fsFn != nil, "newFunctionWithName FC failed: " +
                            std::string(err ? [[err localizedDescription] UTF8String] : ""));

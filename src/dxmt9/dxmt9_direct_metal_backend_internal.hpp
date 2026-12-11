@@ -311,6 +311,14 @@ private:
   std::array<core::Handle, core::kMaxTextures> cachedTexLodHandles_{};
   std::array<std::uint32_t, core::kMaxTextures> cachedTexLods_{};
   std::array<std::uint8_t, core::kMaxTextures> boundTexShapes_{};
+  std::uint32_t boundWritableTexMask_ = 0u;
+  std::uint32_t suppressedAliasTexMask_ = 0u;
+  std::uint32_t passTexRevalidateMask_ = 0u;
+  bool tableTexInvalidated_ = true;
+  bool tableBufInvalidated_ = true;
+  WMT::Reference<WMT::Buffer> directVsBankDummyBuffer_{};
+  std::uint64_t directVsBankDummyGpuAddr_ = 0u;
+  bool ensureDirectVsBankDummy();
   void resetPerPassEncoderBindings() noexcept;
 
   struct DirectSamplerKey {

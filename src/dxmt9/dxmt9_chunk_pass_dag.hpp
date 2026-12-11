@@ -23,6 +23,8 @@ struct PassDagHints {
   bool passUsesStencil = true;
   bool readsAllTextures = false;
   bool hasVertexSampledTex = false;
+  bool hasQuery = false;
+  bool openAtChunkEnd = false;
   std::uint8_t sampledTexCount = 0u;
   std::array<std::uint64_t, 20> sampledTexIds{};
   bool valid = false;
@@ -970,6 +972,8 @@ private:
       ev.hints.passUsesStencil = ev.usesStencil;
       ev.hints.readsAllTextures = ev.readsAllTextures;
       ev.hints.hasVertexSampledTex = ev.hasVertexSampledTex;
+      ev.hints.hasQuery = ev.hitQuery;
+      ev.hints.openAtChunkEnd = ev.openAtChunkEnd;
       ev.hints.sampledTexCount = ev.sampledTexCount;
       ev.hints.sampledTexIds = ev.sampledTexIds;
 

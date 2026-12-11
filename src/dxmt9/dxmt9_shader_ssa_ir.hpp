@@ -584,6 +584,7 @@ struct IrAbiContract {
   bool usesFsVolatile = false;
   bool usesSamplerLodBias = false;
   bool usesVsBankedFloat = false;
+  u8 usedVsBankMask = 0u;
 };
 
 struct IrModule {

@@ -313,15 +313,16 @@ void compileRenderPipelineAsync(
     info.fragment_function = fragmentFunction ? fragmentFunction.handle : NULL_OBJECT_HANDLE;
     const shaders::VertexDescriptorSpec* vdPtr =
         (vertexDescriptor && vertexDescriptor->attributeCount > 0u) ? &*vertexDescriptor : nullptr;
+    const bool archiveEligible = bool(archive) && bool(fragmentFunction);
     MTLRenderPipelineDescriptor* desc = newRenderPipelineDescriptor(
-        info, archive ? WMT::BinaryArchive{archive.handle} : WMT::BinaryArchive{}, vdPtr);
+        info, archiveEligible ? WMT::BinaryArchive{archive.handle} : WMT::BinaryArchive{}, vdPtr);
     if (!mtlDevice || !desc) {
       if (desc) [desc release];
       if (onDone) onDone({}, false);
       return;
     }
 
-    if (archive) {
+    if (archiveEligible) {
       NSError* hitError = nil;
       id<MTLRenderPipelineState> hitPso =
           [mtlDevice newRenderPipelineStateWithDescriptor:desc
@@ -343,7 +344,7 @@ void compileRenderPipelineAsync(
         std::move(device),
         std::move(vertexFunction),
         std::move(fragmentFunction),
-        std::move(archive),
+        archiveEligible ? std::move(archive) : WMT::Reference<WMT::BinaryArchive>{},
         desc,
         std::move(onDone),
     };
@@ -366,7 +367,8 @@ void compileRenderPipelineAsync(
                              if (ctx->onDone) {
                                ctx->onDone(std::move(ref), false);
                              }
-                             if (psoOk && ctx->archive && ctx->descriptor.vertexFunction != nil) {
+                             if (psoOk && ctx->archive && ctx->descriptor.vertexFunction != nil &&
+                                 ctx->descriptor.fragmentFunction != nil) {
                                NSError* archErr = nil;
                                std::lock_guard<std::mutex> archiveLock(binaryArchiveMutex());
                                id<MTLBinaryArchive> mtlArchive =
@@ -388,14 +390,15 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
   }
   @autoreleasepool {
     id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
-    MTLRenderPipelineDescriptor* desc =
-        newRenderPipelineDescriptor(info, archive, vertexDescriptor);
+    const bool archiveEligible = bool(archive) && info.fragment_function != NULL_OBJECT_HANDLE;
+    MTLRenderPipelineDescriptor* desc = newRenderPipelineDescriptor(
+        info, archiveEligible ? archive : WMT::BinaryArchive{}, vertexDescriptor);
     if (!mtlDevice || !desc) {
       if (desc) [desc release];
       return {};
     }
 
-    if (archive) {
+    if (archiveEligible) {
       NSError* hitError = nil;
       id<MTLRenderPipelineState> hitPso =
           [mtlDevice newRenderPipelineStateWithDescriptor:desc
@@ -417,7 +420,8 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
                                              reflection:nil
                                                   error:&compileError];
 
-    if (compiledPso && archive && desc.vertexFunction != nil) {
+    if (compiledPso && archiveEligible && desc.vertexFunction != nil &&
+        desc.fragmentFunction != nil) {
       NSError* archErr = nil;
       std::lock_guard<std::mutex> archiveLock(binaryArchiveMutex());
       id<MTLBinaryArchive> mtlArchive = (__bridge id<MTLBinaryArchive>)(void*)archive.handle;

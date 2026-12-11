@@ -566,6 +566,9 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   // owning texture and accept a redundant Unlock with S_OK (cube and
   // volume containers do not — see test_texture_level_surface_unlock_policy).
   bool ownerIsTexture2D_ = false;
+  bool isSwapChainBackbuffer_ = false;
+  bool backbufferLockable_ = false;
+  bool isExtendedDevice_ = false;
   // Non-owning identity backed by container_'s retained IUnknown reference.
   // It is used only by the device's recorder-thread-confined AUTOGEN dirty
   // transition and never crosses the PE/unix boundary.
@@ -602,7 +605,10 @@ public:
         userMemoryPitch_(userMemoryPitch),
         ownsHandle_(borrowed == nullptr) {
     publishVtable(g_surfaceVtable, static_cast<IDirect3DSurface9*>(this));
-    if (device_) device_->AddRef();
+    if (device_) {
+      device_->AddRef();
+      isExtendedDevice_ = deviceIsExtended(device_);
+    }
     if (borrowed) {
       // Identity and descriptor were resolved once by the container; both are
       // immutable for the handle's lifetime, so re-fetching them here would be
@@ -628,6 +634,18 @@ public:
         textureContainer_ = base;
         ownerIsTexture2D_ = (base->GetType() == D3DRTYPE_TEXTURE);
         base->Release();
+      } else {
+        IDirect3DSwapChain9* containerSwap = nullptr;
+        if (SUCCEEDED(container_->QueryInterface(IID_IDirect3DSwapChain9,
+                                                 reinterpret_cast<void**>(&containerSwap))) &&
+            containerSwap) {
+          isSwapChainBackbuffer_ = true;
+          D3DPRESENT_PARAMETERS pp{};
+          const HRESULT ppHr = containerSwap->GetPresentParameters(&pp);
+          containerSwap->Release();
+          backbufferLockable_ =
+              FAILED(ppHr) || (pp.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0;
+        }
       }
     }
     trackDefaultPoolResource(context_, defaultPoolTracked_,
@@ -782,18 +800,8 @@ public:
     // created with D3DPRESENTFLAG_LOCKABLE_BACKBUFFER. Check via the
     // container (the swap-chain wrapper) — non-backbuffer surfaces have
     // either no container or a texture container.
-    if (container_) {
-      IDirect3DSwapChain9* containerSwap = nullptr;
-      if (SUCCEEDED(container_->QueryInterface(IID_IDirect3DSwapChain9,
-                                               reinterpret_cast<void**>(&containerSwap))) &&
-          containerSwap) {
-        D3DPRESENT_PARAMETERS pp{};
-        const HRESULT ppHr = containerSwap->GetPresentParameters(&pp);
-        containerSwap->Release();
-        if (SUCCEEDED(ppHr) && (pp.Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) == 0) {
-          return D3DERR_INVALIDCALL;
-        }
-      }
+    if (isSwapChainBackbuffer_ && !backbufferLockable_) {
+      return D3DERR_INVALIDCALL;
     }
     // Wine d3d9 conformance (test_resource_lock_error_policy): reject a
     // double-Lock and an out-of-bounds / inverted / negative rect before
@@ -817,7 +825,7 @@ public:
         // contract (the backbuffer swap-chain gate above already covers
         // its case). Ex devices relax the gate.
         if (ownerIsTexture2D_ &&
-            !defaultPoolLockAllowed(desc.pool, desc.usage, deviceIsExtended(device_))) {
+            !defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
           return D3DERR_INVALIDCALL;
         }
       }
@@ -1032,6 +1040,7 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   dxmt9::util::ComPrivateData privateData_{};
   D9CSurfaceDesc level0Desc_{};
   bool level0DescValid_ = false;
+  bool isExtendedDevice_ = false;
   DWORD levelCount_ = 0u;
   PeAutogenMipmapState autogenState_;
 
@@ -1054,7 +1063,10 @@ public:
                                            : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
     publishTextureVtable(g_texture2dVtable, static_cast<IDirect3DBaseTexture9*>(this));
-    if (device_) device_->AddRef();
+    if (device_) {
+      device_->AddRef();
+      isExtendedDevice_ = deviceIsExtended(device_);
+    }
     dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_);
     trackDefaultPoolResource(context_, defaultPoolTracked_,
                              level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
@@ -1259,7 +1271,7 @@ public:
         // created with D3DUSAGE_DYNAMIC. The user-memory aliasing path
         // below is the SYSTEMMEM-shared-handle Ex-only short-circuit, so
         // it is unaffected. Ex devices relax this gate.
-        if (!defaultPoolLockAllowed(desc.pool, desc.usage, deviceIsExtended(device_))) {
+        if (!defaultPoolLockAllowed(desc.pool, desc.usage, isExtendedDevice_)) {
           return D3DERR_INVALIDCALL;
         }
         // Descriptor-only NULL is never a source of CPU-writable color bytes.
@@ -1365,6 +1377,7 @@ class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
   dxmt9::util::ComPrivateData privateData_{};
   D9CSurfaceDesc level0Desc_{};
   bool level0DescValid_ = false;
+  bool isExtendedDevice_ = false;
   DWORD levelCount_ = 0u;
   PeAutogenMipmapState autogenState_;
 
@@ -1384,7 +1397,10 @@ public:
                                            : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
     publishTextureVtable(g_cubeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
-    if (device_) device_->AddRef();
+    if (device_) {
+      device_->AddRef();
+      isExtendedDevice_ = deviceIsExtended(device_);
+    }
     dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_);
     trackDefaultPoolResource(context_, defaultPoolTracked_,
                              level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
@@ -1649,7 +1665,10 @@ public:
         level_(level),
         wireObject_(ownerWireObject) {
     if (t_) dxmt9c_texture_addref(t_);
-    if (device_) device_->AddRef();
+    if (device_) {
+      device_->AddRef();
+      isExtendedDevice_ = deviceIsExtended(device_);
+    }
     if (container_) container_->AddRef();
     trackDefaultPoolResource(context_, defaultPoolTracked_, textureIsDefaultPool(t_));
   }
@@ -1757,6 +1776,7 @@ class D3D9VolumeTextureImpl final : public IDirect3DVolumeTexture9 {
   dxmt9::util::ComPrivateData privateData_{};
   D9CSurfaceDesc level0Desc_{};
   bool level0DescValid_ = false;
+  bool isExtendedDevice_ = false;
   DWORD levelCount_ = 0u;
   PeAutogenMipmapState autogenState_;
 
@@ -1776,7 +1796,10 @@ public:
                                            : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
     publishTextureVtable(g_volumeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
-    if (device_) device_->AddRef();
+    if (device_) {
+      device_->AddRef();
+      isExtendedDevice_ = deviceIsExtended(device_);
+    }
     dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_);
     trackDefaultPoolResource(context_, defaultPoolTracked_,
                              level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);

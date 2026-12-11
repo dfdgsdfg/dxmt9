@@ -407,29 +407,42 @@ void emitVertexReturnEpilogue(AbiBuilder& b, const IrAbiContract& abi,
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::PointSize, 2u), clamped});
   }
   if (abi.clipPlaneMask != 0u) {
-    ValueId mask = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::ProgVsFixupConsts,
-                             RuntimeUniformField::ProgVsClipPlaneMask);
-    ValueId zeroU = b.constU32(0u);
-    ValueId oneF = b.constF32(1.0f);
-    ValueId minClip = oneF;
+    ValueId minClip{};
+    bool hasPlane = false;
     for (u16 i = 0u; i < 6u; ++i) {
-      ValueId bit = b.constU32(1u << i);
-      ValueId masked = b.emit(ValueType::u32Ty(1u), BinaryOp{BinaryKind::BitAnd, mask, bit});
-      ValueId enabled = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, masked, zeroU});
+      if ((abi.clipPlaneMask & (1u << i)) == 0u) continue;
       ValueId plane = b.uniform(ValueType::f32Ty(4u), RuntimeUniformSource::ProgVsFixupConsts,
                                 RuntimeUniformField::ProgVsClipPlanes, i);
       ValueId d = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Dp4, plane, finalPos});
-      ValueId contrib =
-          b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, enabled, d, oneF});
-      minClip = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Min, minClip, contrib});
+      if (!hasPlane) {
+        minClip = d;
+        hasPlane = true;
+      } else {
+        minClip = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Min, minClip, d});
+      }
+    }
+    if (!hasPlane) {
+      minClip = b.constF32(1.0f);
     }
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::ClipDistance, 0u), minClip});
   }
 }
 
 ValueId emitAlphaTestTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0) {
-  ValueId func = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::FsVolatile,
-                           RuntimeUniformField::FsVolatileAlphaTest);
+  ValueId func{};
+  if (abi.useFunctionConstants) {
+    ValueId fcAlpha =
+        b.emit(ValueType::u32Ty(1u), LoadFunctionConstant{FunctionConstantId::AlphaTestEnable});
+    ValueId isDynamic =
+        b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fcAlpha, b.constU32(8u)});
+    ValueId dynFunc = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::FsVolatile,
+                                RuntimeUniformField::FsVolatileAlphaTest);
+    func =
+        b.emit(ValueType::u32Ty(1u), TernaryOp{TernaryKind::Select, isDynamic, dynFunc, fcAlpha});
+  } else {
+    func = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::FsVolatile,
+                     RuntimeUniformField::FsVolatileAlphaTest);
+  }
   ValueId ref = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::FsVolatile,
                           RuntimeUniformField::FsVolatileAlphaRef);
   ValueId alpha = b.emit(ValueType::f32Ty(1u), ExtractLane{color0, 3u});
@@ -457,11 +470,6 @@ ValueId emitAlphaTestTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color
 
   ValueId zeroU = b.constU32(0u);
   ValueId active = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, func, zeroU});
-  if (abi.useFunctionConstants) {
-    ValueId fcAlpha =
-        b.emit(ValueType::boolTy(1u), LoadFunctionConstant{FunctionConstantId::AlphaTestEnable});
-    active = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, fcAlpha, active});
-  }
   ValueId fail = b.emit(ValueType::boolTy(1u), UnaryOp{UnaryKind::Not, pass});
   ValueId kill = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, active, fail});
   b.emitVoid(Discard{kill});
@@ -470,10 +478,33 @@ ValueId emitAlphaTestTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color
 
 ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, InputId vposIn,
                     std::optional<InputId> fogIn) {
-  ValueId fogMode = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::FfpPsConsts,
-                              RuntimeUniformField::FfpPsFogMode);
-  ValueId fogSource = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::FfpPsConsts,
-                                RuntimeUniformField::FfpPsFogSource);
+  ValueId dynFogMode = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::FfpPsConsts,
+                                 RuntimeUniformField::FfpPsFogMode);
+  ValueId dynFogSource = b.uniform(ValueType::u32Ty(1u), RuntimeUniformSource::FfpPsConsts,
+                                   RuntimeUniformField::FfpPsFogSource);
+  ValueId fogMode = dynFogMode;
+  ValueId useVertex =
+      b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, dynFogSource, b.constU32(0u)});
+  ValueId active =
+      b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, dynFogMode, b.constU32(0u)});
+  if (abi.useFunctionConstants) {
+    // dxmt9_fc_fog encoding:
+    //   0 = off, 1 = table linear, 2 = table exp, 3 = table exp2, 4 = vertex fog, 5 = dynamic.
+    ValueId fcFog =
+        b.emit(ValueType::u32Ty(1u), LoadFunctionConstant{FunctionConstantId::FogEnable});
+    ValueId isDynamic =
+        b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fcFog, b.constU32(5u)});
+    ValueId isVertexFc =
+        b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fcFog, b.constU32(4u)});
+    ValueId isActiveFc =
+        b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, fcFog, b.constU32(0u)});
+    fogMode =
+        b.emit(ValueType::u32Ty(1u), TernaryOp{TernaryKind::Select, isDynamic, dynFogMode, fcFog});
+    useVertex = b.emit(ValueType::boolTy(1u),
+                       TernaryOp{TernaryKind::Select, isDynamic, useVertex, isVertexFc});
+    active = b.emit(ValueType::boolTy(1u),
+                    TernaryOp{TernaryKind::Select, isDynamic, active, isActiveFc});
+  }
   ValueId fogStart = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::FfpPsConsts,
                                RuntimeUniformField::FfpPsFogStart);
   ValueId fogEnd = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::FfpPsConsts,
@@ -520,8 +551,6 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
     ValueId fogRaw = b.emit(ValueType::f32Ty(1u), ExtractLane{fogVec, 0u});
     vFog = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, fogRaw});
   }
-  ValueId useVertex =
-      b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, fogSource, b.constU32(0u)});
   ValueId factor = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, useVertex, vFog, f});
   ValueId f4 = b.splat4(factor);
   ValueId mixed = b.emit(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Lrp, f4, color0, fogColor});
@@ -532,12 +561,6 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
   ValueId ca = b.emit(ValueType::f32Ty(1u), ExtractLane{color0, 3u});
   ValueId fogged = b.emit(ValueType::f32Ty(4u), ConstructVec{{m0, m1, m2, ca}, 4u});
 
-  ValueId active = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, fogMode, b.constU32(0u)});
-  if (abi.fcFogEligible) {
-    ValueId fcFog =
-        b.emit(ValueType::boolTy(1u), LoadFunctionConstant{FunctionConstantId::FogEnable});
-    active = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::And, fcFog, active});
-  }
   return b.emit(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, active, fogged, color0});
 }
 
@@ -794,10 +817,31 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
     const bool useStageIn = ctx.useStageInVertexFetch && abi.needsVertexFetch &&
                             allStageInSupported && !abi.forceFullscreenVertex;
     abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
-    abi.usesVsConsts = true;
     abi.usesProgVsFixup = true;
     abi.usesDrawVolatile = true;
-    abi.usesVsBankedFloat = argbufAny;
+    abi.usesVsBankedFloat = argbufAny || ctx.vsDirectBankedFloat;
+    u8 bankMask = 0u;
+    bool hasRuntimeIntConst = false;
+    for (const auto& inst : mod.instructions) {
+      if (inst.dead) continue;
+      if (const auto* cf = std::get_if<LoadConstFloat>(&inst.payload)) {
+        if (cf->relAddr.has_value()) {
+          bankMask = 0xffu;
+        } else if (mod.hasRuntimeConstWrites || !mod.defFloats.contains(cf->index)) {
+          const u32 c = std::min(cf->index, core::kMaxVertexConstants - 1u);
+          bankMask |= static_cast<u8>(1u << (c >> 5u));
+        }
+      } else if (const auto* ci = std::get_if<LoadConstInt>(&inst.payload)) {
+        if (!mod.defInts.contains(ci->index)) {
+          hasRuntimeIntConst = true;
+        }
+      }
+    }
+    if (mod.hasRelativeConstReads) {
+      bankMask = 0xffu;
+    }
+    abi.usedVsBankMask = abi.usesVsBankedFloat ? bankMask : 0u;
+    abi.usesVsConsts = (!abi.usesVsBankedFloat || argbufAny) ? true : hasRuntimeIntConst;
   } else {
     abi.usesPsConsts = true;
     abi.usesFsVolatile = true;

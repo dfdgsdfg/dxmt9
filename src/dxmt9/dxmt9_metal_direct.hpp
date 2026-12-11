@@ -338,8 +338,10 @@ inline WMT::Reference<WMT::DepthStencilState> newDepthStencilStateDirect(
 
 struct FragmentFunctionConstants {
   std::uint32_t x8AlphaOneTextureMask = 0u;
-  bool alphaTestActive = false;
-  bool fogActive = false;
+  // 0 = off, 2..7 = specialized D3DCMPFUNC (Lt/Eq/Le/Gt/Ne/Ge), 8 = dynamic fsVolatile.alphaTest.
+  std::uint32_t alphaTestFunc = 0u;
+  // 0 = off, 1 = table linear, 2 = table exp, 3 = table exp2, 4 = vertex fog, 5 = dynamic ffpPs.
+  std::uint32_t fogConfig = 0u;
 };
 
 inline WMT::Reference<WMT::Function> newFunctionDirect(WMT::Library library,
@@ -369,11 +371,11 @@ inline WMT::Reference<WMT::Function> newFunctionWithConstantsDirect(
       return {};
     }
     const std::uint32_t x8Mask = fc.x8AlphaOneTextureMask;
-    const bool alphaTest = fc.alphaTestActive;
-    const bool fog = fc.fogActive;
+    const std::uint32_t alphaTest = fc.alphaTestFunc;
+    const std::uint32_t fog = fc.fogConfig;
     [cv setConstantValue:&x8Mask type:MTLDataTypeUInt atIndex:0];
-    [cv setConstantValue:&alphaTest type:MTLDataTypeBool atIndex:1];
-    [cv setConstantValue:&fog type:MTLDataTypeBool atIndex:2];
+    [cv setConstantValue:&alphaTest type:MTLDataTypeUInt atIndex:1];
+    [cv setConstantValue:&fog type:MTLDataTypeUInt atIndex:2];
     NSError* error = nil;
     id<MTLFunction> fn =
         [mtlLibrary(library) newFunctionWithName:nsName constantValues:cv error:&error];

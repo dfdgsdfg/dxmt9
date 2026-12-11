@@ -149,6 +149,13 @@ constexpr DirectDirtyMask operator&(DirectDirtyMask a, DirectDirtyMask b) noexce
 }
 inline constexpr DirectDirtyMask kAllEncoderDirtyBits =
     static_cast<DirectDirtyMask>((1u << 21) - 1);
+// Metal 4 render-pass encoder state that resets on each new MTL4RenderCommandEncoder.
+// Argument-table bindings (Streams, IndexBuffer, Textures, Samplers, Constants)
+// persist in vsTable/fsTable across render passes and are invalidated selectively.
+inline constexpr DirectDirtyMask kRenderPassEncoderDirtyBits =
+    DirectDirtyMask::Pipeline | DirectDirtyMask::DepthStencil | DirectDirtyMask::CullRasterizer |
+    DirectDirtyMask::Viewport | DirectDirtyMask::Scissor | DirectDirtyMask::StencilRef |
+    DirectDirtyMask::BlendFactor | DirectDirtyMask::RenderTargets | DirectDirtyMask::DrawVolatile;
 // DirectWireStateRefinement: EmitDraw/Open, DrawBindingMatchesReference.
 constexpr DirectDirtyMask effectiveDrawDirtyMask(DirectDirtyMask stateDirty,
                                                  DirectDirtyMask encoderDirty) noexcept {
@@ -156,6 +163,9 @@ constexpr DirectDirtyMask effectiveDrawDirtyMask(DirectDirtyMask stateDirty,
 }
 constexpr DirectDirtyMask encoderDirtyAfterPassOpen() noexcept {
   return kAllEncoderDirtyBits;
+}
+constexpr DirectDirtyMask encoderDirtyAfterMetal4PassClose() noexcept {
+  return kRenderPassEncoderDirtyBits;
 }
 
 enum class DirectClearAspect : std::uint8_t { Color = 1, Depth = 2, Stencil = 4 };

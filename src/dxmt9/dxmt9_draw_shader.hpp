@@ -149,6 +149,9 @@ struct ShaderSourceContext {
   // True when drawing D3DPT_POINTLIST (or conservative offline/test context);
   // false for triangle/line draws so VSOut drops [[point_size]].
   bool isPointPrimitive = true;
+  // Direct Metal 4 argument-table 8x32 VS float constant banks at [[buffer(21..28)]].
+  // Default false so offline/test translators keep legacy VsConsts slot-0 MSL unless requested.
+  bool vsDirectBankedFloat = false;
 };
 
 ShaderSourceContext makeShaderSourceContext(const core::DrawShaderLayoutContext& layout,
