@@ -879,8 +879,12 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
   checkEq(renderTarget->obj->multiSampleCount(), 4u, "render target sample count");
   check(hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc), WMTTextureUsageRenderTarget),
         "render target WMT usage includes render target");
-  check(hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc), WMTTextureUsageShaderRead),
-        "render target WMT usage includes shader read");
+  check(!hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc), WMTTextureUsageShaderRead),
+        "standalone MSAA render target omits shader read to preserve Apple Silicon FBC");
+  auto nonMsaaRtDesc = rtDesc;
+  nonMsaaRtDesc.multiSampleType = MultiSampleType::None;
+  check(hasWmtUsage(dxmt9::convert::toTextureUsage(nonMsaaRtDesc), WMTTextureUsageShaderRead),
+        "non-MSAA render target WMT usage includes shader read");
   checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits()), WMTPixelFormatRGBA8Unorm,
           "render target Metal pixel format");
   checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits(), true),
