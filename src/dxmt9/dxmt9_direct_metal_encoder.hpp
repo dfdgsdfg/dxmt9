@@ -52,6 +52,8 @@ struct DirectEncodeChunkResult {
   std::uint32_t discardedColorStores = 0;
   std::uint32_t discardedDepthStores = 0;
   std::uint32_t discardedStencilStores = 0;
+  std::uint32_t hoistedShadowPasses = 0;
+  std::uint32_t coalescedSplitPasses = 0;
 };
 
 enum class InPassQueryResult : std::uint8_t {

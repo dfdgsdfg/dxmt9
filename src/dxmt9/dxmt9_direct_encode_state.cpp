@@ -89,6 +89,57 @@ void DirectConstBankRange::include(std::uint32_t start, std::uint32_t count) noe
   maxDirtyReg = std::max(maxDirtyReg, start + count);
 }
 
+void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexcept {
+  renderStates = src.renderStates;
+  viewport = src.viewport;
+  scissorRect = src.scissorRect;
+  streams = src.streams;
+  indexBuffer = src.indexBuffer;
+  vertexShader = src.vertexShader;
+  pixelShader = src.pixelShader;
+  vertexDeclaration = src.vertexDeclaration;
+  indexBufferIndex = src.indexBufferIndex;
+  fvf = src.fvf;
+  textures = src.textures;
+  nonNullTextureMask = src.nonNullTextureMask;
+  samplerStates = src.samplerStates;
+  textureStageStates = src.textureStageStates;
+  transforms = src.transforms;
+  material = src.material;
+  lights = src.lights;
+  clipPlanes = src.clipPlanes;
+  renderTargets = src.renderTargets;
+  depthStencil = src.depthStencil;
+  defaultBackbufferHandle = src.defaultBackbufferHandle;
+  autoDepthStencilHandle = src.autoDepthStencilHandle;
+  discardDepthStencilOnPresent = src.discardDepthStencilOnPresent;
+  discardBackbufferOnPresent = src.discardBackbufferOnPresent;
+  vsConstF = src.vsConstF;
+  vsConstI = src.vsConstI;
+  vsConstB = src.vsConstB;
+  psConstF = src.psConstF;
+  psConstI = src.psConstI;
+  psConstB = src.psConstB;
+  ++vsConstVersion;
+  ++psConstVersion;
+  ++vsBufferConstVersion;
+  ++psBufferConstVersion;
+  stateDirty = kAllEncoderDirtyBits;
+  dirtyStreamMask = 0xffffu;
+  dirtyTextureMask = 0xfffffu;
+  dirtySamplerMask = 0xfffffu;
+  dirtySamplerStateOnlyMask = 0xfffffu;
+  dirtyConstFloatMask[0].fill(~0ull);
+  dirtyConstFloatMask[1].fill(~0ull);
+  dirtyConstInt = {true, true};
+  constDirtyRanges[0] = {0u, 256u};
+  constDirtyRanges[1] = {0u, 16u};
+  constDirtyRanges[2] = {0u, 16u};
+  constDirtyRanges[3] = {0u, 224u};
+  constDirtyRanges[4] = {0u, 16u};
+  constDirtyRanges[5] = {0u, 16u};
+}
+
 bool PendingClearState::canCoalesce(const PendingClearEligibilityInput& input,
                                     const std::array<core::Handle, 4>& rts,
                                     core::Handle ds) const noexcept {
