@@ -844,6 +844,131 @@ void testSurfaceOpFullOverwriteKillsPriorColorStore() {
   }
 }
 
+void testPhase1TbdrLivenessProperties() {
+  // 1. Discardable DS at Present (with NO lookahead chunk) gets depth+stencil discard;
+  //    non-discardable DS preserves depth+stencil.
+  for (bool discardable : {false, true}) {
+    ChunkBuilder cb(0u, 1u);
+    cb.bindTargets(0u, 4u);
+    cb.setDepthStencilEnable(true, true);
+    cb.draw();
+    cb.present(0u);
+    cb.seal();
+
+    CrossChunkOracleOps ops;
+    DirectEncodeState st;
+    ChunkPassDag dag;
+    require(dag.build(
+                std::span<const std::byte>(cb.chunk.slab.data(), cb.chunk.slab.size()),
+                cb.chunk.handles, cb.chunk.recordCount, st, true, false, 0u, false,
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); },
+                {}, nullptr, [&](core::Handle h) { return discardable && h.value == 6u; },
+                [&](core::Handle h) { return h.value == 3u || h.value == 5u || h.value == 7u; }),
+            "discardable DS at Present DAG build");
+    const PassDagHints* hints = dag.findHintsForDrawRecord(2u);
+    require(hints && hints->valid, "discardable DS at Present hints valid");
+    require(((hints->dsDiscardMask & 2u) != 0u) == discardable,
+            "discardable DS at Present must discard depth iff surface is discardable");
+    require(((hints->dsDiscardMask & 4u) != 0u) == discardable,
+            "discardable DS at Present must discard stencil iff surface is discardable");
+    require((hints->colorDiscardMask & 1u) == 0u, "Present source color must never be discarded");
+  }
+
+  // 2. getDeadAspectsAtStartByHandle: Chunk 1 full clear marks DS dead (Depth|Stencil = 6);
+  //    Chunk 1 sampling DS0_tex keeps DS live (dead = 0).
+  {
+    ChunkBuilder c1Clear(0u, 2u);
+    c1Clear.bindTargets(0u, 4u);
+    c1Clear.clear(7u, 0u, false);
+    c1Clear.draw();
+    c1Clear.seal();
+
+    CrossChunkOracleOps ops;
+    DirectEncodeState st;
+    ChunkPassDag dag;
+    require(dag.build(
+                std::span<const std::byte>(c1Clear.chunk.slab.data(), c1Clear.chunk.slab.size()),
+                c1Clear.chunk.handles, c1Clear.chunk.recordCount, st, true, false, 0u, false,
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); }),
+            "c1Clear DAG build");
+    const std::uint8_t deadDs = dag.getDeadAspectsAtStartByHandle(6u);
+    require((deadDs & 6u) == 6u, "full clear at start of Chunk1 must mark Depth|Stencil dead");
+    const std::uint8_t deadRt = dag.getDeadAspectsAtStartByHandle(2u);
+    require((deadRt & 1u) == 1u, "full clear at start of Chunk1 must mark Color dead");
+  }
+  {
+    ChunkBuilder c1Sample(0u, 2u);
+    c1Sample.bindTargets(2u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+    c1Sample.bindTex0(5u);  // DS0_tex (handle 7, owner 30 == DS0 handle 6)
+    c1Sample.draw();
+    c1Sample.bindTargets(0u, 4u);
+    c1Sample.clear(7u, 0u, false);
+    c1Sample.seal();
+
+    CrossChunkOracleOps ops;
+    DirectEncodeState st;
+    ChunkPassDag dag;
+    require(dag.build(
+                std::span<const std::byte>(c1Sample.chunk.slab.data(), c1Sample.chunk.slab.size()),
+                c1Sample.chunk.handles, c1Sample.chunk.recordCount, st, true, false, 0u, false,
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle, core::Handle, std::uint32_t) { return 1u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); },
+                {}, nullptr, nullptr,
+                [&](core::Handle h) { return h.value == 3u || h.value == 5u || h.value == 7u; }),
+            "c1Sample DAG build");
+    const std::uint8_t deadDs = dag.getDeadAspectsAtStartByHandle(6u);
+    require((deadDs & 2u) == 0u,
+            "sampling DS0_tex before clear in Chunk1 must keep Depth live at chunk start");
+  }
+
+  // 3. zEnable=1, zWriteEnable=0, zFunc=Always => usesDepth == false (omits DS attachment).
+  for (bool zWrite : {false, true}) {
+    ChunkBuilder cb(0u, 1u);
+    cb.bindTargets(0u, 4u);
+    const std::array<D9CCommandChunkWireRenderState, 4> rs{{
+        {core::RS_Z_ENABLE, 1u},
+        {core::RS_Z_WRITE_ENABLE, zWrite ? 1u : 0u},
+        {core::RS_Z_FUNC, static_cast<std::uint32_t>(core::CompareFunc::Always)},
+        {core::RS_STENCIL_ENABLE, 0u},
+    }};
+    cb.add(28u, drawPacket({{1u, sizeof(D9CCommandChunkWireRenderState), 4u, bytes(rs)}}));
+    cb.draw();
+    cb.seal();
+
+    CrossChunkOracleOps ops;
+    DirectEncodeState st;
+    ChunkPassDag dag;
+    require(dag.build(
+                std::span<const std::byte>(cb.chunk.slab.data(), cb.chunk.slab.size()),
+                cb.chunk.handles, cb.chunk.recordCount, st, true, false, 0u, false,
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle h) { return ops.resolveOwningTextureId(h); },
+                [&](core::Handle, core::Handle, std::uint32_t) { return 0u; },
+                [&](const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t fl,
+                    const D9CViewport& vp, const D9CRect& sc,
+                    bool se) { return ops.resolveAttachmentClearFacts(rts, ds, fl, vp, sc, se); }),
+            "zFunc=Always DAG build");
+    const PassDagHints* hints = dag.findHintsForDrawRecord(2u);
+    require(hints && hints->valid, "zFunc=Always hints valid");
+    require(hints->passUsesDepth == zWrite,
+            "zEnable=1, zFunc=Always must omit depth use iff zWriteEnable=0");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -851,6 +976,7 @@ int main() {
   testQueryTransparency();
   testCrossChunkAndPresentBackwardLiveness();
   testSurfaceOpFullOverwriteKillsPriorColorStore();
+  testPhase1TbdrLivenessProperties();
   testRandomizedCrossChunkDifferentialOracle();
   std::printf("cross_chunk_render_graph_prop_spec: all properties passed\n");
   return 0;
