@@ -8,6 +8,7 @@
 #include "dxmt9_tbdr_barrier_tracker.hpp"
 #include "dxmt9_direct_argbuf_cache.hpp"
 #include "dxmt9_direct_binding_shadow.hpp"
+#include "dxmt9_vs_const_banks.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_format_convert.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
@@ -165,13 +166,13 @@ private:
   std::array<WMT::Buffer, 2> uploadedConstBuffer_{};
   std::array<std::uint64_t, 2> uploadedConstOffset_{};
   std::array<std::uint64_t, 2> uploadedConstGpuAddr_{};
-  std::array<WMT::Buffer, shaders::kArgbufVsBankCount> uploadedVsBankBuffer_{};
-  std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankOffset_{};
-  std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankGpuAddr_{};
-  std::array<std::size_t, shaders::kArgbufVsBankCount> uploadedVsBankBytes_{};
-  std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankSeq_{};
-  std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankCbEpoch_{};
-  std::uint8_t everWrittenVsBankMask_ = 0u;
+  std::array<WMT::Buffer, uniform::kVsDirectBankCount> uploadedVsBankBuffer_{};
+  std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankOffset_{};
+  std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankGpuAddr_{};
+  std::array<std::size_t, uniform::kVsDirectBankCount> uploadedVsBankBytes_{};
+  std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankSeq_{};
+  std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankCbEpoch_{};
+  std::uint16_t everWrittenVsBankMask_ = 0u;
   static constexpr std::size_t kPsConstBankCount = 7u;
   std::array<WMT::Buffer, kPsConstBankCount> uploadedPsBankBuffer_{};
   std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankOffset_{};
@@ -181,6 +182,13 @@ private:
   std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankCbEpoch_{};
   std::uint8_t everWrittenPsBankMask_ = 0u;
   std::array<std::uint64_t, 2> uploadedConstCbEpoch_{};
+  std::array<std::uint64_t, 2> fastConstShaderHash_{};
+  std::array<std::uint64_t, 2> fastConstWrapEpoch_{};
+  std::array<std::uint64_t, 2> fastConstCbEpoch_{};
+  std::array<std::uint8_t, 2> fastConstMode_{};
+  std::array<bool, 2> fastConstClean_{};
+  std::uint64_t lastConstShadowWrapEpoch_ = 0u;
+  bool lastDrawVolatileWasStageIn_ = false;
   // Persistent CB-watermark bump ring shared between D3D9 constants / UP
   // vertices (`constRing_`, 2 MB initial) and inline texture uploads
   // (`texUploadRing_`, 16 MB initial).

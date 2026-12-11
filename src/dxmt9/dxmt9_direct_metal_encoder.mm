@@ -493,7 +493,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       }
     }
     crossFrameLedger_.advanceFrame();
-    bindingShadow_.invalidateAuxFsSlot0(true);
+    if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(true);
     if (perf::enabled() && perf::frameSamplingEnabled()) {
       static thread_local const MetalDirectBackendOps* lastOps = nullptr;
       static thread_local bool hasPrev = false;

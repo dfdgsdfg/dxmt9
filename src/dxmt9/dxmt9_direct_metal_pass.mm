@@ -1047,11 +1047,14 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
               const auto clearPlan = cbHazardTracker_.planRenderPass(
                   std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
               waitMetal4RenderBarrierPlan((__bridge void*)encoder, clearPlan);
-              id<MTL4ArgumentTable> fsTable = (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
+              id<MTL4ArgumentTable> fsTable =
+                  (__bridge id<MTL4ArgumentTable>)(activeMetal4_.auxFsTable
+                                                       ? activeMetal4_.auxFsTable
+                                                       : activeMetal4_.fsTable);
               [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
               [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
               [fsTable setAddress:rgbaAddr atIndex:0];
-              bindingShadow_.invalidateAuxFsSlot0(false);
+              if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(false);
               drawRects(encoder, *s);
               const auto clearUpd = cbHazardTracker_.recordRenderPass(
                   std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
@@ -1154,7 +1157,9 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           const auto dsPlan = cbHazardTracker_.planRenderPass(
               std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false);
           waitMetal4RenderBarrierPlan((__bridge void*)encoder, dsPlan);
-          id<MTL4ArgumentTable> fsTable = (__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable;
+          id<MTL4ArgumentTable> fsTable =
+              (__bridge id<MTL4ArgumentTable>)(activeMetal4_.auxFsTable ? activeMetal4_.auxFsTable
+                                                                        : activeMetal4_.fsTable);
           [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
           [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
           [encoder setDepthStencilState:metal_direct::mtlDepthStencil(
@@ -1162,7 +1167,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           [encoder setStencilReferenceValue:static_cast<std::uint8_t>(clear.stencil & 0xffu)];
           if (writeDepth) {
             [fsTable setAddress:depthAddr atIndex:0];
-            bindingShadow_.invalidateAuxFsSlot0(false);
+            if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(false);
           }
           drawRects(encoder, *s);
           const auto dsUpd = cbHazardTracker_.recordRenderPass(

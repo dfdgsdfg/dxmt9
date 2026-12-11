@@ -5,6 +5,7 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_shader_decoder.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
+#include "dxmt9_vs_const_banks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -830,16 +831,19 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
     abi.usesProgVsFixup = true;
     abi.usesDrawVolatile = true;
     abi.usesVsBankedFloat = argbufAny || ctx.vsDirectBankedFloat;
-    u8 bankMask = 0u;
+    const bool directSubBanks = !argbufAny && ctx.vsDirectBankedFloat;
+    u16 bankMask = 0u;
     bool hasRuntimeIntConst = false;
     for (const auto& inst : mod.instructions) {
       if (inst.dead) continue;
       if (const auto* cf = std::get_if<LoadConstFloat>(&inst.payload)) {
         if (cf->relAddr.has_value()) {
-          bankMask = 0xffu;
+          bankMask = directSubBanks ? static_cast<u16>((1u << uniform::kVsDirectBankCount) - 1u)
+                                    : static_cast<u16>(0xffu);
         } else if (mod.hasRuntimeConstWrites || !mod.defFloats.contains(cf->index)) {
           const u32 c = std::min(cf->index, core::kMaxVertexConstants - 1u);
-          bankMask |= static_cast<u8>(1u << (c >> 5u));
+          const u32 b = directSubBanks ? uniform::vsDirectBankForReg(c) : (c >> 5u);
+          bankMask |= static_cast<u16>(1u << b);
         }
       } else if (const auto* ci = std::get_if<LoadConstInt>(&inst.payload)) {
         if (!mod.defInts.contains(ci->index)) {
@@ -848,7 +852,8 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
       }
     }
     if (mod.hasRelativeConstReads) {
-      bankMask = 0xffu;
+      bankMask = directSubBanks ? static_cast<u16>((1u << uniform::kVsDirectBankCount) - 1u)
+                                : static_cast<u16>(0xffu);
     }
     abi.usedVsBankMask = abi.usesVsBankedFloat ? bankMask : 0u;
     abi.usesVsConsts = (!abi.usesVsBankedFloat || argbufAny) ? true : hasRuntimeIntConst;

@@ -96,6 +96,9 @@ std::unique_ptr<Metal4Context> Metal4Context::create(WMT::Device device,
       compEvent.signaledValue = 0;
       ctx->completionEvent_ = (void*)compEvent;
 
+      const char* argbufEnv = std::getenv("DXMT9_DIRECT_ARGBUF");
+      const bool argbufHybrid =
+          argbufEnv && argbufEnv[0] != '\0' && std::strcmp(argbufEnv, "0") != 0;
       MTL4ArgumentTableDescriptor* tDesc = [[MTL4ArgumentTableDescriptor alloc] init];
       tDesc.maxBufferBindCount = 31;
       tDesc.maxTextureBindCount = 4;
@@ -104,19 +107,29 @@ std::unique_ptr<Metal4Context> Metal4Context::create(WMT::Device device,
       tDesc.supportAttributeStrides = YES;
       tDesc.label = @"dxmt9.metal4.vsTable";
       id<MTL4ArgumentTable> vsTable = [mtlDev newArgumentTableWithDescriptor:tDesc error:&err];
+      // Direct fragment shaders only use slots 0..12 (13 slots); keep 31 only
+      // when DXMT9_DIRECT_ARGBUF_HYBRID=1 binds slot 30.
+      tDesc.maxBufferBindCount = argbufHybrid ? 31 : 13;
       tDesc.maxTextureBindCount = 16;
       tDesc.maxSamplerStateBindCount = 16;
       tDesc.supportAttributeStrides = NO;
       tDesc.label = @"dxmt9.metal4.fsTable";
       id<MTL4ArgumentTable> fsTable = [mtlDev newArgumentTableWithDescriptor:tDesc error:&err];
+      tDesc.maxBufferBindCount = 1;
+      tDesc.maxTextureBindCount = 1;
+      tDesc.maxSamplerStateBindCount = 1;
+      tDesc.label = @"dxmt9.metal4.auxFsTable";
+      id<MTL4ArgumentTable> auxFsTable = [mtlDev newArgumentTableWithDescriptor:tDesc error:&err];
       [tDesc release];
-      if (!vsTable || !fsTable) {
+      if (!vsTable || !fsTable || !auxFsTable) {
         if (vsTable) [vsTable release];
         if (fsTable) [fsTable release];
+        if (auxFsTable) [auxFsTable release];
         return nullptr;
       }
       ctx->vsTable_ = (void*)vsTable;
       ctx->fsTable_ = (void*)fsTable;
+      ctx->auxFsTable_ = (void*)auxFsTable;
 
       constexpr std::size_t kInitialAllocators = 4u;
       ctx->ringPolicy_.init(kInitialAllocators, 16u);
@@ -181,6 +194,10 @@ Metal4Context::~Metal4Context() {
       if (fsTable_) {
         [(__bridge id<MTL4ArgumentTable>)fsTable_ release];
         fsTable_ = nullptr;
+      }
+      if (auxFsTable_) {
+        [(__bridge id<MTL4ArgumentTable>)auxFsTable_ release];
+        auxFsTable_ = nullptr;
       }
       if (completionEvent_) {
         [(__bridge id<MTLSharedEvent>)completionEvent_ release];
@@ -316,7 +333,7 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
         }
         [cb beginCommandBufferWithAllocator:alloc];
         perf::countCommandBuffer();
-        return Metal4ActiveRecording{cbPtr, *acquired, vsTable_, fsTable_};
+        return Metal4ActiveRecording{cbPtr, *acquired, vsTable_, fsTable_, auxFsTable_};
       }
     }
   }
