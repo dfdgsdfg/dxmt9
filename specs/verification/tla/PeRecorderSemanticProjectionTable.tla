@@ -26,7 +26,8 @@ SemanticProducerTable == <<
   [producer |-> "ReszDepthResolve", record |-> "D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE", category |-> "Copy"],
   [producer |-> "GenerateMipmaps", record |-> "D9C_COMMAND_RECORD_GENERATE_MIPMAPS", category |-> "Update"],
   [producer |-> "Present", record |-> "D9C_COMMAND_RECORD_PRESENT", category |-> "Present"],
-  [producer |-> "CommitSharedUploadRanges", record |-> "D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES", category |-> "Update"]
+  [producer |-> "CommitSharedUploadRanges", record |-> "D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES", category |-> "Update"],
+  [producer |-> "UploadTextureSubresource", record |-> "D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE", category |-> "Update"]
 >>
 SemanticProducers == {SemanticProducerTable[i].producer : i \in 1..Len(SemanticProducerTable)}
 SemanticRecords == {SemanticProducerTable[i].record : i \in 1..Len(SemanticProducerTable)}
