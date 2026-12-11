@@ -20,16 +20,16 @@ not permission to restore an alternative execution provider.
 
 ## Exact active TLC inventory
 
-The runner `scripts/check/verify_tla.sh` declares **65 safety models + 4 progress
-configurations + 167 expected counterexamples = 236 configurations**. Every
+The runner `scripts/check/verify_tla.sh` declares **67 safety models + 4 progress
+configurations + 173 expected counterexamples = 244 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.
 
 | Owner | Safety models (`tla/<name>.tla` and `.cfg`) |
 |---|---|
-| DirectWireEncode & pass DAG | [`DirectWireEncodeLifecycle`](tla/DirectWireEncodeLifecycle.tla), [`DirectWireStateRefinement`](tla/DirectWireStateRefinement.tla), [`DirectBindingShadowRefinement`](tla/DirectBindingShadowRefinement.tla), [`DirectMetalArgbufCache`](tla/DirectMetalArgbufCache.tla), [`ChunkPassDagRefinement`](tla/ChunkPassDagRefinement.tla), [`CrossChunkRenderGraph`](tla/CrossChunkRenderGraph.tla), [`PassStoreElisionRefinement`](tla/PassStoreElisionRefinement.tla), [`RenderPassLoadAndMemoryless`](tla/RenderPassLoadAndMemoryless.tla), [`TbdrBarrierLiveness`](tla/TbdrBarrierLiveness.tla) |
-| Queue, SPSC & shared rings | [`CommandQueue`](tla/CommandQueue.tla), [`ConcurrentProgressSignals`](tla/ConcurrentProgressSignals.tla), [`QueueLifecycleRefinement`](tla/QueueLifecycleRefinement.tla), [`StateBlockOrderedReplay`](tla/StateBlockOrderedReplay.tla), [`SharedCommandRing`](tla/SharedCommandRing.tla), [`SharedCommandRingDoorbell`](tla/SharedCommandRingDoorbell.tla), [`SharedUploadRing`](tla/SharedUploadRing.tla), [`DirectRingPayloadAndUploadCommit`](tla/DirectRingPayloadAndUploadCommit.tla), [`ZeroCopyUmaRingAndRename`](tla/ZeroCopyUmaRingAndRename.tla), [`DenseResourceIdAndSpscQueue`](tla/DenseResourceIdAndSpscQueue.tla) |
+| DirectWireEncode & pass DAG | [`DirectWireEncodeLifecycle`](tla/DirectWireEncodeLifecycle.tla), [`DirectWireStateRefinement`](tla/DirectWireStateRefinement.tla), [`DirectBindingShadowRefinement`](tla/DirectBindingShadowRefinement.tla), [`DirectMetalArgbufCache`](tla/DirectMetalArgbufCache.tla), [`ChunkPassDagRefinement`](tla/ChunkPassDagRefinement.tla), [`CrossChunkRenderGraph`](tla/CrossChunkRenderGraph.tla), [`PassStoreElisionRefinement`](tla/PassStoreElisionRefinement.tla), [`RenderPassLoadAndMemoryless`](tla/RenderPassLoadAndMemoryless.tla), [`TbdrBarrierLiveness`](tla/TbdrBarrierLiveness.tla), [`Metal4PassFenceAndVisibility`](tla/Metal4PassFenceAndVisibility.tla) |
+| Queue, SPSC & shared rings | [`CommandQueue`](tla/CommandQueue.tla), [`ConcurrentProgressSignals`](tla/ConcurrentProgressSignals.tla), [`QueueLifecycleRefinement`](tla/QueueLifecycleRefinement.tla), [`StateBlockOrderedReplay`](tla/StateBlockOrderedReplay.tla), [`SharedCommandRing`](tla/SharedCommandRing.tla), [`SharedCommandRingDoorbell`](tla/SharedCommandRingDoorbell.tla), [`SharedUploadRing`](tla/SharedUploadRing.tla), [`DirectRingPayloadAndUploadCommit`](tla/DirectRingPayloadAndUploadCommit.tla), [`ZeroCopyUmaRingAndRename`](tla/ZeroCopyUmaRingAndRename.tla), [`DenseResourceIdAndSpscQueue`](tla/DenseResourceIdAndSpscQueue.tla), [`ConstRingCrossCbRetentionAndPresentPacing`](tla/ConstRingCrossCbRetentionAndPresentPacing.tla) |
 | Resources & synchronization | [`ResourceLifetime`](tla/ResourceLifetime.tla), [`WireObjectRegistry`](tla/WireObjectRegistry.tla), [`DirectWireWarmPinCache`](tla/DirectWireWarmPinCache.tla), [`LockFreeHandleCache`](tla/LockFreeHandleCache.tla), [`BufferBackingVersioning`](tla/BufferBackingVersioning.tla), [`DynamicBufferStagedRingRefinement`](tla/DynamicBufferStagedRingRefinement.tla), [`NoOverwriteByteRange`](tla/NoOverwriteByteRange.tla), [`LockScopeRefinement`](tla/LockScopeRefinement.tla), [`ProducerMarkReclaim`](tla/ProducerMarkReclaim.tla), [`SurfaceUploadRing`](tla/SurfaceUploadRing.tla), [`InlineTextureStaging`](tla/InlineTextureStaging.tla), [`HeapUntrackedAndMirrorDedup`](tla/HeapUntrackedAndMirrorDedup.tla), [`AutogenMipGeneration`](tla/AutogenMipGeneration.tla) |
 | Metal 4, PSO & encoders | [`DrawPsoIdentity`](tla/DrawPsoIdentity.tla), [`PsoSlotPublication`](tla/PsoSlotPublication.tla), [`AsyncPsoPrefetch`](tla/AsyncPsoPrefetch.tla), [`FunctionConstantSpecialization`](tla/FunctionConstantSpecialization.tla), [`VsConstantBankSplit`](tla/VsConstantBankSplit.tla), [`EncoderLifecycle`](tla/EncoderLifecycle.tla), [`Metal4CommandAllocatorAndSync`](tla/Metal4CommandAllocatorAndSync.tla), [`ShaderDualBackendCache`](tla/ShaderDualBackendCache.tla), [`UnifiedShaderIrPipeline`](tla/UnifiedShaderIrPipeline.tla) |
 | PE recorder & StateBlock | [`PeRecorderCommit`](tla/PeRecorderCommit.tla), [`PeRecorderScalarProjection`](tla/PeRecorderScalarProjection.tla), [`PeRecorderSemanticProjection`](tla/PeRecorderSemanticProjection.tla), [`PeRecorderSettlement`](tla/PeRecorderSettlement.tla), [`PeRecorderTransition`](tla/PeRecorderTransition.tla), [`PeStateBlockTransaction`](tla/PeStateBlockTransaction.tla), [`PeStateBlockValues`](tla/PeStateBlockValues.tla), [`SegmentedTransportV1`](tla/SegmentedTransportV1.tla) |
@@ -47,7 +47,7 @@ standalone safety models.
 ### Expected counterexamples
 
 Every counterexample configuration declared in `scripts/check/verify_tla.sh`
-(167 total) must fail at its named runner predicate, rather than merely return
+(173 total) must fail at its named runner predicate, rather than merely return
 a nonzero process status. `ResourceLifetime` additionally requires the
 historical staged-upload/destroy/free trace. A negative control turning green
 is a verification failure. `scripts/check/verify_tla.sh` is the single

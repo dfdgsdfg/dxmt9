@@ -457,13 +457,9 @@ private:
   void closeComputeEncoder() noexcept;
   void onCommandBufferCommitted() noexcept {
     cbHazardTracker_.onCommandBufferCommitted();
-    activeCbNeedsIntraFenceWait_ = cbHazardTracker_.anyFenceUpdated();
     clearAuxPassDesc4Attachments();
   }
-  void resetQueueHazardState() noexcept {
-    activeCbNeedsIntraFenceWait_ = false;
-    cbHazardTracker_.reset();
-  }
+  void resetQueueHazardState() noexcept { cbHazardTracker_.reset(); }
   bool copySurfaceWithFence(core::Handle srcH, core::Handle dstH,
                             const resources::SurfaceRecord& src,
                             const resources::SurfaceRecord& dst, const core::Rect& from,
@@ -487,7 +483,6 @@ private:
   std::uint64_t lastTableBufEpoch_ = 0;
   std::uint64_t lastPrefetchedChunkSeq_ = 0;
 
-  bool activeCbNeedsIntraFenceWait_ = false;
   CbHazardTracker cbHazardTracker_{};
   PassDagHints activePassHints_{};
   std::vector<resources::Pool::StagingCopy> cbInlineStagingCopies_;

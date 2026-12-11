@@ -79,7 +79,6 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
     const auto uploads = queue_.flushInitializerUploads();
     if (uploads.didFlush) {
       cbHazardTracker_.recordExternalBlit();
-      activeCbNeedsIntraFenceWait_ = true;
     }
   }
 }
@@ -101,7 +100,6 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
   const auto uploads = queue_.flushInitializerUploads();
   if (uploads.didFlush) {
     cbHazardTracker_.recordExternalBlit();
-    activeCbNeedsIntraFenceWait_ = true;
   }
   activeMetal4_ = m4->beginCommandBuffer();
   if (!activeMetal4_.valid()) {
@@ -287,8 +285,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   // `[q signalDrawable:]` never wraps multi-pass scene/upload work on Apple
   // Silicon Metal 4 (coalescing Scene+Present triggers MTL4CommandQueueErrorTimeout
   // code=1 on CoP).
-  if (stagedPresentPending_ && activeMetal4_.valid() &&
-      (activeCbHasEncodedWork_ || activeCbNeedsIntraFenceWait_)) {
+  if (stagedPresentPending_ && activeMetal4_.valid() && activeCbHasEncodedWork_) {
     if (!commitSubCommandBuffer(false, seq, false, 0)) {
       return false;
     }
@@ -317,7 +314,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
           {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
       presentNeedsBarrier = presPlan.hasAnySync();
     } else {
-      presentNeedsBarrier = activeCbNeedsIntraFenceWait_;
+      presentNeedsBarrier = cbHazardTracker_.anyFenceUpdated();
     }
     encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
                         queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq,

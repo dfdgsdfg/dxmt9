@@ -830,7 +830,6 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
           perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(
               activeStencilEagerDiscard_ ? WMTStoreActionDontCare : WMTStoreActionStore));
         }
-        activeCbNeedsIntraFenceWait_ = true;
         std::array<std::uint64_t, 21> closeReads{};
         std::size_t closeReadCount = 0u;
         for (std::uint8_t k = 0u; k < activePassHints_.sampledTexCount && k < 20u; ++k) {
@@ -995,7 +994,6 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
               [fsTable setAddress:rgbaAddr atIndex:0];
               bindingShadow_.invalidateAuxFsSlot0(false);
               drawRects(encoder, *s);
-              activeCbNeedsIntraFenceWait_ = true;
               const auto clearUpd = cbHazardTracker_.recordRenderPass(
                   std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
               updateMetal4RenderFence((__bridge void*)encoder, clearUpd);
@@ -1105,7 +1103,6 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
             bindingShadow_.invalidateAuxFsSlot0(false);
           }
           drawRects(encoder, *s);
-          activeCbNeedsIntraFenceWait_ = true;
           const auto dsUpd = cbHazardTracker_.recordRenderPass(
               std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false);
           updateMetal4RenderFence((__bridge void*)encoder, dsUpd);
