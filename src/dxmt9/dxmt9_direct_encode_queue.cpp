@@ -114,10 +114,12 @@ bool DirectEncodeQueue::isStoppedOrFailStopped() const {
 bool DirectEncodeQueue::waitAdmission(std::size_t bytes) {
   std::unique_lock lock(mutex_);
   if (bytes == 0 || bytes > maxBytes_ || ring_.empty()) return false;
+  ++admissionWaiters_;
   admissionCv_.wait(lock, [&] {
     return progress_.stopped || progress_.failStop ||
            (progress_.queuedItems < ring_.size() && bytes <= maxBytes_ - progress_.queuedBytes);
   });
+  --admissionWaiters_;
   return !progress_.stopped && !progress_.failStop;
 }
 
@@ -264,8 +266,11 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
     return progress_.queuedItems == ring_.size() ||
            item.chargedBytes > maxBytes_ - progress_.queuedBytes;
   };
-  if (waitIfFull)
+  if (waitIfFull) {
+    ++admissionWaiters_;
     admissionCv_.wait(lock, [&] { return progress_.stopped || progress_.failStop || !full(); });
+    --admissionWaiters_;
+  }
   if (!canAdmitDirectWireIngress(true, true, true, progress_.stopped || progress_.failStop, full()))
     return false;
   // Check overflow before publishing ANY of the three independent identities.
@@ -325,7 +330,9 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
         --progress_.queuedItems;
         queuedBytesAtomic_.store(progress_.queuedBytes, std::memory_order_release);
         queuedItemsAtomic_.store(progress_.queuedItems, std::memory_order_release);
-        admissionCv_.notify_all();
+        if (admissionWaiters_ != 0u) {
+          admissionCv_.notify_all();
+        }
         return true;
       }
       if (!waitIfEmpty) {
@@ -480,7 +487,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
         --progress_.queuedItems;
         queuedBytesAtomic_.store(progress_.queuedBytes, std::memory_order_release);
         queuedItemsAtomic_.store(progress_.queuedItems, std::memory_order_release);
-        admissionCv_.notify_all();
+        if (admissionWaiters_ != 0u) {
+          admissionCv_.notify_all();
+        }
         return DequeueStatus::Item;
       }
       if (flushRequested_ || (seqFlushPending() && progress_.queuedItems == 0)) {
@@ -642,9 +651,21 @@ bool DirectEncodeQueue::markItemEncoded(std::uint64_t fifoOrdinal) {
   }
   nextExecuteOrdinal_ = fifoOrdinal + 1;
   executingOrdinal_ = 0;
-  drainCv_.notify_all();
-  consumerCv_.notify_one();
+  if (drainWaiters_ != 0u) {
+    drainCv_.notify_all();
+  }
+  if (consumerWaitingAtomic_.load(std::memory_order_relaxed)) {
+    consumerCv_.notify_one();
+  }
   return true;
+}
+
+void DirectEncodeQueue::recycleRetiredChunkVectors(ValidatedWireChunk& chunk) noexcept {
+  std::lock_guard lock(mutex_);
+  if (retiredCompletions_.empty()) return;
+  auto rec = std::move(retiredCompletions_.back());
+  retiredCompletions_.pop_back();
+  rec.swapVectorsInto(chunk);
 }
 
 bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& completion) {
@@ -799,6 +820,19 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
   if (totalRetired != 0u) {
     lock.lock();
     retiringCompletions_ -= totalRetired;
+    constexpr std::size_t kMaxRecycledCompletions = 16u;
+    for (std::size_t i = 0u;
+         i < inlineCount && retiredCompletions_.size() < kMaxRecycledCompletions; ++i) {
+      if (inlineRetire[i] && inlineRetire[i]->empty()) {
+        retiredCompletions_.push_back(std::move(*inlineRetire[i]));
+      }
+    }
+    for (auto& rec : extraRetire) {
+      if (retiredCompletions_.size() >= kMaxRecycledCompletions) break;
+      if (rec.empty()) {
+        retiredCompletions_.push_back(std::move(rec));
+      }
+    }
   }
   return true;
 }
@@ -806,9 +840,11 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
 bool DirectEncodeQueue::waitOrdinalLocked(std::unique_lock<std::mutex>& lock,
                                           std::uint64_t target) {
   if (target > progress_.lastAdmittedOrdinal) return false;
+  ++drainWaiters_;
   drainCv_.wait(lock, [&] {
     return progress_.encodedOrdinal >= target || progress_.stopped || progress_.failStop;
   });
+  --drainWaiters_;
   return progress_.encodedOrdinal >= target;
 }
 bool DirectEncodeQueue::waitDrained() {

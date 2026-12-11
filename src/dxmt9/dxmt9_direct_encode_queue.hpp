@@ -136,6 +136,7 @@ public:
   bool markItemEncoded(std::uint64_t fifoOrdinal);
   // On rejection ownership stays with the caller; never drops live GPU leases.
   bool recordPendingCompletion(DirectWireCompletionRecord&& completion);
+  void recycleRetiredChunkVectors(ValidatedWireChunk& chunk) noexcept;
   bool markFailedPrefixDrained(std::uint64_t chunkSeqId);
   void markFailedPrefixDrainedFrom(std::uint64_t firstSeqId);
   bool advanceWaterlineAndRetire(std::uint64_t completedSeqId, std::uint64_t presentCompletedSeqId);
@@ -192,6 +193,9 @@ private:
   std::uint64_t nextExecuteOrdinal_ = 1, executingOrdinal_ = 0;
   std::uint64_t failedSeqId_ = 0;  // Never advance success across a failed tail.
   std::size_t retiringCompletions_ = 0;
+  std::uint32_t admissionWaiters_ = 0u;
+  std::uint32_t drainWaiters_ = 0u;
+  std::vector<DirectWireCompletionRecord> retiredCompletions_;
   std::atomic<std::uint64_t> lastAdmittedSeqAtomic_{0};
   std::atomic<std::uint64_t> lastAdmittedOrdinalAtomic_{0};
   std::atomic<std::uint64_t> encodedOrdinalAtomic_{0};

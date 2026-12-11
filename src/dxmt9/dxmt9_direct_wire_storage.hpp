@@ -185,6 +185,7 @@ public:
   DirectWireCompletionRecord(DirectWireCompletionRecord&& other) noexcept;
   DirectWireCompletionRecord& operator=(DirectWireCompletionRecord&& other) noexcept;
   bool retire(std::uint64_t completedSeqId) noexcept;
+  void swapVectorsInto(ValidatedWireChunk& chunk) noexcept;
   bool empty() const noexcept { return !pending_; }
   std::span<const DirectWireHandleRef> handles() const noexcept { return handles_; }
   std::span<const DirectWireBufferSnapshot> bufferSnapshots() const noexcept { return snapshots_; }

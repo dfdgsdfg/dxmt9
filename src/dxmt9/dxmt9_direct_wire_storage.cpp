@@ -240,6 +240,15 @@ bool DirectWireCompletionRecord::retire(std::uint64_t completedSeqId) noexcept {
   pending_ = false;
   return true;
 }
+void DirectWireCompletionRecord::swapVectorsInto(ValidatedWireChunk& chunk) noexcept {
+  if (pending_) return;
+  chunk.handles.swap(handles_);
+  chunk.fallbackOwners.swap(fallbackOwners_);
+  chunk.bufferSnapshots.swap(snapshots_);
+  chunk.handles.clear();
+  chunk.fallbackOwners.clear();
+  chunk.bufferSnapshots.clear();
+}
 bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destination) noexcept {
   if (slab.empty() || !destination.empty() || !slab.finishDecode()) return false;
   if (slab.pool_) {
