@@ -49,6 +49,15 @@ std::string translateViaUnifiedPipeline(const ::dxmt9::core::ShaderRef& shader, 
 
 }  // namespace
 
+std::string emitTranslatedMslFromOptimizedIr(
+    ir::IrModule ir, const d3d9bc::SpirvModule& dec, bool vertex,
+    const ::dxmt9::drawshader::ShaderSourceContext& context) {
+  ir::lowerRuntimeAbi(ir, &dec, context);
+  ir::RuntimeMslOptions mslOpts{};
+  mslOpts.emitHalfPrecision = !vertex && shaderFp16Enabled();
+  return ir::emitRuntimeMsl(ir, mslOpts);
+}
+
 std::string makeTranslatedVertexSource(const ::dxmt9::core::ShaderRef& shader,
                                        const ::dxmt9::drawshader::ShaderSourceContext& context) {
   return translateViaUnifiedPipeline(shader, /*vertex=*/true, context);
