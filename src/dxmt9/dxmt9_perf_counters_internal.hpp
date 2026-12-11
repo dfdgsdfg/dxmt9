@@ -609,6 +609,12 @@ struct Counters {
   // staging-copy fallback was hit when it should not have been.
   std::atomic<std::uint64_t> managedTextureUploadBlitCount{0};
   std::atomic<std::uint64_t> managedTextureUploadBlitBytes{0};
+  std::atomic<std::uint64_t> umaRingActive{0};
+  std::atomic<std::uint64_t> umaRingBufZeroCopyHits{0};
+  std::atomic<std::uint64_t> umaRingBufCopyFallbacks{0};
+  std::atomic<std::uint64_t> umaRingTexUploads{0};
+  std::atomic<std::uint64_t> umaRingTexUploadBytes{0};
+  std::atomic<std::uint64_t> umaRingTexZeroCopyHits{0};
   std::atomic<std::uint64_t> texturePixelFormatViewSuppressedRtCount{0};
   std::atomic<std::uint64_t> texturePixelFormatViewSuppressedRtBytes{0};
   // R-BACK-14.* — MTLHeap small-resource pooling counters. Aggregate across

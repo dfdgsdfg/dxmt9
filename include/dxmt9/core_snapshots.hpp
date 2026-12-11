@@ -1893,6 +1893,7 @@ public:
       u32 subresource, const u8* shadowPtr, std::size_t shadowSize, u32 shadowRowBytes,
       u32 shadowPitch, u32 shadowRows, u32 shadowSlices, u32 shadowSlicePitch);
   void releaseCpuMirrorIfEligible(u32 subresource);
+  void markExternalGpuUpload(u32 subresource);
   void unlockRectReadOnly(u32 subresource);
   std::shared_ptr<Surface> surfaceLevel(u32 subresource);
   std::span<const u8> levelBytes(u32 subresource) const;

@@ -485,8 +485,8 @@ typedef struct D9CWireObjectIdentity {
 #define D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING 2u
 #define D9C_SHARED_PROGRESS_FLAG_COMMAND_RING 4u
 #define D9C_SHARED_QUERY_INVALID_SLOT 0xffffffffu
-#define D9C_SHARED_COMMAND_RING_SLOTS 32u
-#define D9C_SHARED_COMMAND_RING_SLOT_SIZE (512u * 1024u)
+#define D9C_SHARED_COMMAND_RING_SLOTS 16u
+#define D9C_SHARED_COMMAND_RING_SLOT_SIZE (1024u * 1024u)
 #define D9C_SHARED_COMMAND_RING_DOORBELL 0xffffffffu
 #define D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED 1u
 #define D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST 2u
@@ -819,6 +819,20 @@ typedef struct D9CCommandRecordCommitSharedUploadRanges {
   uint32_t newProducerOffset;
 } D9CCommandRecordCommitSharedUploadRanges;
 
+/* Fixed-size in-stream zero-copy UMA texture subresource upload.
+ * Payload bytes live in the shared upload ring at [ringOffset, ringOffset + byteSize).
+ * textureHandleIndex resolves to a retained D9C_CHUNK_HANDLE_KIND_TEXTURE entry. */
+typedef struct D9CCommandRecordUploadTextureSubresource {
+  uint32_t textureHandleIndex;
+  uint32_t subresource;
+  uint32_t ringOffset;
+  uint32_t byteSize;
+  uint32_t rowPitch;
+  uint32_t width;
+  uint32_t height;
+  uint32_t newProducerOffset;
+} D9CCommandRecordUploadTextureSubresource;
+
 enum {
   D9C_COMMAND_RECORD_DRAW_PRIMITIVE = 1,
   D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE = 2,
@@ -900,6 +914,7 @@ enum {
      * in the current command buffer before the following sampling draw. */
   D9C_COMMAND_RECORD_GENERATE_MIPMAPS = 30,
   D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES = 31,
+  D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE = 32,
 };
 
 /* Const-array upload semantics. `kind` selects which dxmt9c_device_set_*_const_*

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <thread>
 #include <utility>
 
 namespace dxmt9::direct_wire {
@@ -16,11 +17,12 @@ inline void cpuRelax() noexcept {
 }
 
 // Adaptive spin window before the worker parks on consumerCv_ and sets
-// consumerSleeping=1. 150 us covers inter-chunk gaps inside an active frame
-// without burning CPU when the app is idle, eliminating mid-frame PE->Unix
-// doorbell syscalls.
+// consumerSleeping=1. Tight pause spin for the first 75 us covers immediate
+// burst chunks, followed by yield-assisted polling up to 350 us to eliminate
+// mid-frame PE->Unix doorbell syscalls without burning CPU when idle.
 constexpr std::uint32_t kSharedRingSpinInnerBatch = 64u;
-constexpr std::int64_t kSharedRingSpinWindowUs = 150;
+constexpr std::int64_t kSharedRingTightSpinUs = 75;
+constexpr std::int64_t kSharedRingSpinWindowUs = 350;
 }  // namespace
 
 DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
@@ -204,12 +206,20 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
     if (pollOnce()) return true;
     cpuRelax();
   }
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::microseconds(kSharedRingSpinWindowUs);
-  while (std::chrono::steady_clock::now() < deadline) {
-    for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
+  const auto start = std::chrono::steady_clock::now();
+  const auto tightDeadline = start + std::chrono::microseconds(kSharedRingTightSpinUs);
+  const auto deadline = start + std::chrono::microseconds(kSharedRingSpinWindowUs);
+  while (true) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= deadline) break;
+    if (now < tightDeadline) {
+      for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
+        if (pollOnce()) return true;
+        cpuRelax();
+      }
+    } else {
       if (pollOnce()) return true;
-      cpuRelax();
+      std::this_thread::yield();
     }
   }
   return false;

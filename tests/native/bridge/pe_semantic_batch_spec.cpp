@@ -215,6 +215,7 @@ struct FamilyFixture {
       case Kind::Present:
         return appendPresent(builder, {}, sourceSurfaceRef);
       case Kind::CommitSharedUploadRanges:
+      case Kind::UploadTextureSubresource:
       case Kind::Count:
         return false;
     }
@@ -231,7 +232,9 @@ void exactFixedMatchesCanonicalAllFamilyWire() {
   FamilyFixture fixture;
   CommandChunkBuilder builder;
   for (const auto& policy : kPeSemanticProducerPolicyTable) {
-    if (policy.kind == PeSemanticProducerKind::CommitSharedUploadRanges) continue;
+    if (policy.kind == PeSemanticProducerKind::CommitSharedUploadRanges ||
+        policy.kind == PeSemanticProducerKind::UploadTextureSubresource)
+      continue;
     check(fixture.emit(policy.kind, builder), "all-family source emits");
   }
   const auto sealed = builder.seal();

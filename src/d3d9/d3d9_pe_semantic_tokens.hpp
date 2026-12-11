@@ -15,29 +15,30 @@ namespace dxmt9::d3d9::pe {
 // One row per production PE command-record producer. Keep the six constant
 // kinds and the two UP forms distinct: equal payload sizes are not semantic
 // identity. This table is also the source for the generated TLA family table.
-#define DXMT9_PE_SEMANTIC_PRODUCER_TABLE(X)                                       \
-  X(DrawPrimitive, D9C_COMMAND_RECORD_DRAW_PRIMITIVE, Draw)                       \
-  X(DrawIndexedPrimitive, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, Draw)        \
-  X(DrawPrimitiveUp, D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, DrawUp)                \
-  X(DrawIndexedPrimitiveUp, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP, DrawUp) \
-  X(ApplyState, D9C_COMMAND_RECORD_APPLY_STATE, StateBlock)                       \
-  X(VsFloatConstant, D9C_COMMAND_RECORD_SET_VS_CONST_F, Constant)                 \
-  X(VsIntConstant, D9C_COMMAND_RECORD_SET_VS_CONST_I, Constant)                   \
-  X(VsBoolConstant, D9C_COMMAND_RECORD_SET_VS_CONST_B, Constant)                  \
-  X(PsFloatConstant, D9C_COMMAND_RECORD_SET_PS_CONST_F, Constant)                 \
-  X(PsIntConstant, D9C_COMMAND_RECORD_SET_PS_CONST_I, Constant)                   \
-  X(PsBoolConstant, D9C_COMMAND_RECORD_SET_PS_CONST_B, Constant)                  \
-  X(Clear, D9C_COMMAND_RECORD_CLEAR, Copy)                                        \
-  X(StretchRect, D9C_COMMAND_RECORD_STRETCH_RECT, Copy)                           \
-  X(ColorFill, D9C_COMMAND_RECORD_COLOR_FILL, Copy)                               \
-  X(UpdateTexture, D9C_COMMAND_RECORD_UPDATE_TEXTURE, Update)                     \
-  X(UpdateSurface, D9C_COMMAND_RECORD_UPDATE_SURFACE, Update)                     \
-  X(QueryIssue, D9C_COMMAND_RECORD_QUERY_ISSUE, Query)                            \
-  X(Readback, D9C_COMMAND_RECORD_READBACK, Readback)                              \
-  X(ReszDepthResolve, D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE, Copy)                \
-  X(GenerateMipmaps, D9C_COMMAND_RECORD_GENERATE_MIPMAPS, Update)                 \
-  X(Present, D9C_COMMAND_RECORD_PRESENT, Present)                                 \
-  X(CommitSharedUploadRanges, D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, Update)
+#define DXMT9_PE_SEMANTIC_PRODUCER_TABLE(X)                                           \
+  X(DrawPrimitive, D9C_COMMAND_RECORD_DRAW_PRIMITIVE, Draw)                           \
+  X(DrawIndexedPrimitive, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, Draw)            \
+  X(DrawPrimitiveUp, D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, DrawUp)                    \
+  X(DrawIndexedPrimitiveUp, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP, DrawUp)     \
+  X(ApplyState, D9C_COMMAND_RECORD_APPLY_STATE, StateBlock)                           \
+  X(VsFloatConstant, D9C_COMMAND_RECORD_SET_VS_CONST_F, Constant)                     \
+  X(VsIntConstant, D9C_COMMAND_RECORD_SET_VS_CONST_I, Constant)                       \
+  X(VsBoolConstant, D9C_COMMAND_RECORD_SET_VS_CONST_B, Constant)                      \
+  X(PsFloatConstant, D9C_COMMAND_RECORD_SET_PS_CONST_F, Constant)                     \
+  X(PsIntConstant, D9C_COMMAND_RECORD_SET_PS_CONST_I, Constant)                       \
+  X(PsBoolConstant, D9C_COMMAND_RECORD_SET_PS_CONST_B, Constant)                      \
+  X(Clear, D9C_COMMAND_RECORD_CLEAR, Copy)                                            \
+  X(StretchRect, D9C_COMMAND_RECORD_STRETCH_RECT, Copy)                               \
+  X(ColorFill, D9C_COMMAND_RECORD_COLOR_FILL, Copy)                                   \
+  X(UpdateTexture, D9C_COMMAND_RECORD_UPDATE_TEXTURE, Update)                         \
+  X(UpdateSurface, D9C_COMMAND_RECORD_UPDATE_SURFACE, Update)                         \
+  X(QueryIssue, D9C_COMMAND_RECORD_QUERY_ISSUE, Query)                                \
+  X(Readback, D9C_COMMAND_RECORD_READBACK, Readback)                                  \
+  X(ReszDepthResolve, D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE, Copy)                    \
+  X(GenerateMipmaps, D9C_COMMAND_RECORD_GENERATE_MIPMAPS, Update)                     \
+  X(Present, D9C_COMMAND_RECORD_PRESENT, Present)                                     \
+  X(CommitSharedUploadRanges, D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, Update) \
+  X(UploadTextureSubresource, D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE, Update)
 
 enum class PeSemanticProducerKind : std::uint8_t {
 #define DXMT9_PE_SEMANTIC_PRODUCER_ENUM(Name, RecordType, Category) Name,

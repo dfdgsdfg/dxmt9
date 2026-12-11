@@ -317,6 +317,7 @@ bool appendCanonicalSemanticRecord(CommandChunkBuilder& builder, const Input& in
       return appendSparseRecord(builder, peSemanticRecordType(input), staged.draw,
                                 peSemanticSparse(input));
     case PeSemanticProducerKind::CommitSharedUploadRanges:
+    case PeSemanticProducerKind::UploadTextureSubresource:
     case PeSemanticProducerKind::Count:
       return false;
   }
@@ -2150,7 +2151,9 @@ void classificationAndLifetime() {
   const auto q = localRef<D9C_CHUNK_HANDLE_KIND_QUERY>(&query, 6u);
   const std::array<std::byte, 16u> constant{};
   for (const auto& row : kPeSemanticProducerPolicyTable) {
-    if (row.kind == PeSemanticProducerKind::CommitSharedUploadRanges) continue;
+    if (row.kind == PeSemanticProducerKind::CommitSharedUploadRanges ||
+        row.kind == PeSemanticProducerKind::UploadTextureSubresource)
+      continue;
     auto in = base(row.kind, 100u + static_cast<unsigned>(row.kind),
                    200u + static_cast<unsigned>(row.kind));
     switch (row.kind) {
@@ -2204,6 +2207,7 @@ void classificationAndLifetime() {
         in.clear.rectCount = 0u;
         break;
       case PeSemanticProducerKind::CommitSharedUploadRanges:
+      case PeSemanticProducerKind::UploadTextureSubresource:
       case PeSemanticProducerKind::Count:
         break;
     }

@@ -4,6 +4,7 @@
 #include "device_c_direct_wire_ingress.hpp"
 
 #include "dxmt9/dxmt9_device.hpp"
+#include "dxmt9/dxmt9_perf_counters.hpp"
 #include "../winemetal/Metal.hpp"
 #include "util/log/log.hpp"
 
@@ -503,6 +504,12 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               ringStorage->metalGpuAddress = umaRing.gpuAddress;
               ringStorage->metalBufferOwner = std::move(umaRing.bufferOwner);
             } else {
+              if (hasMetalRing) {
+                dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-uma-ring",
+                                  "low-4GB remap failed for Metal UMA ring (bytes=%zu); falling "
+                                  "back to non-UMA shared upload ring",
+                                  ringBytes);
+              }
               auto isRunningUnderRosetta = []() noexcept -> bool {
 #if defined(__APPLE__)
                 int translated = 0;
@@ -523,6 +530,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                 }
               }
             }
+            dxmt9::perf::noteUmaRingActive(ringStorage->metalBufferHandle != 0u);
             d->sharedUploadRing = std::move(ringStorage);
             d->sharedQueueProgress->sharedUploadRingAddr =
                 static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawHdr));

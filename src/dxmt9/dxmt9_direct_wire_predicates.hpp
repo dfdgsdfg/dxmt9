@@ -73,6 +73,7 @@ constexpr DirectWireOpcodeClass classifyDirectWireOpcode(std::uint32_t opcode) n
     case 28:
       return DirectWireOpcodeClass::ApplyState;
     case 31:
+    case 32:
       return DirectWireOpcodeClass::UploadCommit;
     default:
       return DirectWireOpcodeClass::Invalid;

@@ -1039,4 +1039,94 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   return true;
 }
 
+bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& upload) {
+  if (failed_) return false;
+  if (upload.textureUploads.empty()) return true;
+  auto& pool = queue_.pool();
+  for (const auto& op : upload.textureUploads) {
+    if (!op.texture || op.byteSize == 0u || op.width == 0u || op.height == 0u ||
+        op.rowPitch == 0u || !upload.ringData || op.ringOffset > upload.ringCapacity ||
+        op.byteSize > upload.ringCapacity - op.ringOffset) {
+      return logDirectWireFailure(activeSeqId_);
+    }
+    const auto target = pool.inspectTextureForInlineUpload(op.texture, op.subresource);
+    if (!target.destinationPresent || !target.physicalBackingPresent || !target.subresourceValid) {
+      continue;
+    }
+    const bool compressed = core::isCompressedFormat(target.desc.format);
+    const std::size_t elementBytes =
+        compressed ? static_cast<std::size_t>(core::formatBlockBytes(target.desc.format))
+                   : static_cast<std::size_t>(core::bytesPerPixel(target.desc.format));
+    const std::uint32_t rowCount = core::formatRowCount(target.desc.format, op.height);
+    const std::size_t expectedBytes = static_cast<std::size_t>(op.rowPitch) * rowCount;
+    const std::uint64_t bufOffset =
+        static_cast<std::uint64_t>(op.ringDataBaseOffset) + op.ringOffset;
+    const bool canDirectUmaBlit = op.ringMetalBufferHandle != 0u && elementBytes > 0u &&
+                                  rowCount > 0u && expectedBytes <= op.byteSize &&
+                                  (op.rowPitch % elementBytes) == 0u &&
+                                  (bufOffset % std::max<std::size_t>(16u, elementBytes)) == 0u &&
+                                  !convert::formatHasDepthAspect(target.desc.format) &&
+                                  !convert::formatHasStencilAspect(target.desc.format);
+    if (canDirectUmaBlit) {
+      if (renderPassOpen_) {
+        closeRenderPass();
+      }
+      if (!ensureActiveCommandBuffer()) {
+        return logDirectWireFailure(activeSeqId_);
+      }
+      const auto blitPlan = cbHazardTracker_.planBlit(
+          0u, op.texture.value, /*writeEverReadByGpu=*/target.lastUsedSeqId != 0u);
+      bool blitOk = false;
+      id<MTLBuffer> srcMtlBuf =
+          metal_direct::mtlBuffer(WMT::Buffer{static_cast<obj_handle_t>(op.ringMetalBufferHandle)});
+      id<MTLTexture> destMtl = metal_direct::mtlTexture(WMT::Texture{target.texture.handle});
+      if (@available(macOS 26.0, *)) {
+        @autoreleasepool {
+          void* rawComp = ensureActiveComputeEncoder(blitPlan, 0u, op.texture.value);
+          id<MTL4ComputeCommandEncoder> comp = (__bridge id<MTL4ComputeCommandEncoder>)rawComp;
+          if (comp && srcMtlBuf && destMtl) {
+            [comp copyFromBuffer:srcMtlBuf
+                       sourceOffset:static_cast<NSUInteger>(bufOffset)
+                  sourceBytesPerRow:static_cast<NSUInteger>(op.rowPitch)
+                sourceBytesPerImage:static_cast<NSUInteger>(expectedBytes)
+                         sourceSize:MTLSizeMake(op.width, op.height, 1u)
+                          toTexture:destMtl
+                   destinationSlice:target.slice
+                   destinationLevel:target.mipLevel
+                  destinationOrigin:MTLOriginMake(0, 0, 0)];
+            cbHazardTracker_.recordActiveComputeBlit(0u, op.texture.value);
+            blitOk = true;
+          }
+        }
+      }
+      if (!blitOk) {
+        return logDirectWireFailure(activeSeqId_);
+      }
+      if (activeSeqId_ != 0) {
+        pool.markTextureUse(op.texture, activeSeqId_);
+      }
+      resources::Pool::StagingCopy keepAlive{};
+      keepAlive.destTexture = target.texture;
+      keepAlive.destIsHeapBacked = target.isHeapBacked;
+      keepAlive.destHeap = target.heap;
+      pinInlineStagingResidency(queue_.residencySet(), keepAlive);
+      cbInlineStagingCopies_.push_back(std::move(keepAlive));
+      activeCbHasEncodedWork_ = true;
+      if (countersEnabled_) {
+        perf::countUmaRingTexUpload(op.byteSize, /*zeroCopy=*/true);
+      }
+      continue;
+    }
+    if (!encodeInlineTextureUpload(
+            op.texture, op.subresource, op.width, op.height, 1u, op.rowPitch, op.byteSize,
+            std::span<const std::uint8_t>(upload.ringData + op.ringOffset, op.byteSize))) {
+      return logDirectWireFailure(activeSeqId_);
+    }
+    if (countersEnabled_) {
+      perf::countUmaRingTexUpload(op.byteSize, /*zeroCopy=*/false);
+    }
+  }
+  return true;
+}
+
 }  // namespace dxmt9::direct_wire

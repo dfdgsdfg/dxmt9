@@ -374,7 +374,8 @@ public:
         const auto kind = classifyDirectWireOpcode(rec.type);
 
         if (kind == DirectWireOpcodeClass::ConstantUpload ||
-            kind == DirectWireOpcodeClass::UploadCommit) {
+            (kind == DirectWireOpcodeClass::UploadCommit &&
+             rec.type != D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE)) {
           continue;
         }
 

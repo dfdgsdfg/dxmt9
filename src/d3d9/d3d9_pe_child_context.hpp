@@ -57,6 +57,14 @@ struct D3D9PeSurfaceTextureContext {
   HRESULT FlushPeRecorderForTextureHazardForChild(const dxmt9::d3d9::pe::TextureRef&) noexcept;
   HRESULT FlushPeRecorderForSurfaceHazardForChild(const dxmt9::d3d9::pe::SurfaceRef&,
                                                   const dxmt9::d3d9::pe::TextureRef&) noexcept;
+  bool TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize, void** outPtr,
+                                            std::uint32_t& outRingOffset) noexcept;
+  HRESULT CommitPeTextureUmaUploadForChild(const dxmt9::d3d9::pe::TextureRef& texture,
+                                           std::uint32_t subresource, std::uint32_t width,
+                                           std::uint32_t height, std::uint32_t rowPitch,
+                                           std::uint32_t ringOffset,
+                                           std::uint32_t byteSize) noexcept;
+  void AbortPeTextureUmaUploadForChild() noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
 };

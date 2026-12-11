@@ -144,6 +144,18 @@ struct DeferredRingConsumerAdvance {
   std::uint32_t advanceConsumerOffset = 0xffffffffu;
 };
 
+struct DirectTextureUploadOp {
+  core::TextureHandle texture{};
+  std::uint32_t subresource = 0u;
+  std::uint32_t width = 0u;
+  std::uint32_t height = 0u;
+  std::uint32_t rowPitch = 0u;
+  std::uint32_t ringOffset = 0u;
+  std::uint32_t byteSize = 0u;
+  std::uint64_t ringMetalBufferHandle = 0u;
+  std::uint32_t ringDataBaseOffset = 0u;
+};
+
 struct DirectInStreamUpload {
   std::uint32_t recordIndex = 0u;
   std::shared_ptr<void> ringOwner;
@@ -155,6 +167,7 @@ struct DirectInStreamUpload {
   bool deferConsumerAdvanceToGpu = false;
   std::vector<DirectBufferUploadCopy> copies;
   std::vector<DirectBufferUploadOverride> overrides;
+  std::vector<DirectTextureUploadOp> textureUploads;
 };
 
 struct ValidatedWireChunk;

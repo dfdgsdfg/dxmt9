@@ -832,6 +832,11 @@ void countD3D9TextureLockRect(std::uint64_t coreNanoseconds, std::uint64_t shado
 void countTextureLockDiscardFillCpuTime(std::uint64_t nanoseconds, std::uint64_t bytes);
 // R-BACK-5.7. Bumps only on the discrete (non-unified-memory) blit path.
 void countManagedTextureUploadBlit(std::uint64_t bytes);
+// Zero-copy UMA shared upload ring observability counters.
+void noteUmaRingActive(bool active);
+void countUmaRingBufZeroCopyHit();
+void countUmaRingBufCopyFallback();
+void countUmaRingTexUpload(std::uint64_t bytes, bool zeroCopy);
 void countTexturePixelFormatViewSuppressedRt(std::uint64_t bytes);
 // R-BACK-14.* — MTLHeap pooling counters.
 void countHeapAlloc(std::uint64_t bytes);

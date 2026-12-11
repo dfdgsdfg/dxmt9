@@ -3273,6 +3273,7 @@ void testAllFamilyExactDifferential() {
         return dxmt9::d3d9::pe::appendPresent(builder, D9CCommandChunkWirePresent{},
                                               sourceSurfaceRef);
       case Kind::CommitSharedUploadRanges:
+      case Kind::UploadTextureSubresource:
       case Kind::Count:
         return false;
     }
@@ -3280,7 +3281,8 @@ void testAllFamilyExactDifferential() {
   };
 
   for (const auto& policy : dxmt9::d3d9::pe::kPeSemanticProducerPolicyTable) {
-    if (policy.kind == dxmt9::d3d9::pe::PeSemanticProducerKind::CommitSharedUploadRanges) {
+    if (policy.kind == dxmt9::d3d9::pe::PeSemanticProducerKind::CommitSharedUploadRanges ||
+        policy.kind == dxmt9::d3d9::pe::PeSemanticProducerKind::UploadTextureSubresource) {
       continue;
     }
     std::vector<std::byte> legacyBytes;

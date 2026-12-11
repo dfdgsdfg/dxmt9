@@ -310,6 +310,30 @@ Low4GBRemap remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept {
       return {};
     };
 
+    // Try OS-chosen low-4GB reservation via ZeroBits=1 (top 31 bits clear => <2 GiB,
+    // or ZeroBits=32 => <4 GiB on 64-bit Windows/Wine) first before fixed-step scanning.
+    {
+      void* base = nullptr;
+      size_t region = static_cast<size_t>(rounded);
+      const int32_t status = ntAlloc(reinterpret_cast<void*>(static_cast<intptr_t>(-1)), &base, 1u,
+                                     &region, 0x2000u /*MEM_RESERVE*/, 0x01u /*PAGE_NOACCESS*/);
+      if (status == 0 && base != nullptr) {
+        const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(base);
+        if (baseAddr <= 0xffffffffu && baseAddr + rounded <= 0x100000000ull &&
+            region >= static_cast<size_t>(rounded)) {
+          if (void* alias = tryRemap(static_cast<mach_vm_address_t>(baseAddr),
+                                     VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE);
+              alias == base) {
+            return Low4GBRemap{alias, region, true};
+          }
+        }
+        if (ntFree) {
+          size_t freeSize = 0;
+          ntFree(reinterpret_cast<void*>(static_cast<intptr_t>(-1)), &base, &freeSize, 0x8000u);
+        }
+      }
+    }
+
     uintptr_t hint = g_ntAllocScanHint.load(std::memory_order_relaxed);
     if (hint < kScanBase || hint + rounded >= kLimit) {
       hint = kScanBase;

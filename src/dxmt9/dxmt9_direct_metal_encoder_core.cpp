@@ -199,6 +199,21 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       if (!upload.overrides.empty()) {
         ops.applyInStreamBufferOverrides(upload.overrides, state_);
       }
+      if (!upload.textureUploads.empty()) {
+        std::uint8_t closeDsDiscard = 0u;
+        std::uint8_t closeColorDiscard = 0u;
+        if (deferredPassFromPrevChunk && passDag_.valid()) {
+          if (const PassDagHints* preHints = passDag_.getPreexistingPassHints();
+              preHints && preHints->valid) {
+            closeDsDiscard |= preHints->dsDiscardMask;
+            closeColorDiscard |= preHints->colorDiscardMask;
+          }
+        }
+        deferredPassFromPrevChunk = false;
+        close(closeDsDiscard, closeColorDiscard);
+        if (!flushClear()) return fail();
+        if (!ops.encodeUmaTextureUploads(upload)) return fail();
+      }
       if (!upload.deferConsumerAdvanceToGpu && upload.advanceConsumerOffset < upload.ringCapacity &&
           upload.ringHeader) {
         __atomic_store_n(&upload.ringHeader->consumerOffset, upload.advanceConsumerOffset,
