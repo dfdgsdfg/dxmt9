@@ -45,10 +45,6 @@ dxmt9_frontend_bridge_srcs = files(
 
 dxmt9_pe_core_srcs = files(
   'd3d9_pe_trace.cpp',
-  'd3d9_pe_chunk_builder.cpp',
-  'd3d9_pe_chunk_draw.cpp',
-  'd3d9_pe_chunk_nondraw.cpp',
-  'd3d9_pe_batch.cpp',
   'd3d9_pe_factory.cpp',
   'd3d9_pe_wsi.cpp',
   'd3d9_pe_device.cpp',
@@ -92,67 +88,68 @@ if host_machine.system() == 'windows'
   )
 endif
 
-dxmt9_frontend_core_lib = static_library(
-  'dxmt9_frontend_core',
-  dxmt9_frontend_core_srcs,
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
-  dependencies: [dxmt9_util_dep],
-  install: false,
-)
+if host_machine.system() != 'windows'
+  dxmt9_frontend_core_lib = static_library(
+    'dxmt9_frontend_core',
+    dxmt9_frontend_core_srcs,
+    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+    dependencies: [dxmt9_util_dep],
+    install: false,
+  )
 
-dxmt9_frontend_core_dep = declare_dependency(
-  link_with: dxmt9_frontend_core_lib,
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
-  dependencies: [dxmt9_util_dep],
-)
+  dxmt9_frontend_core_dep = declare_dependency(
+    link_with: dxmt9_frontend_core_lib,
+    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+    dependencies: [dxmt9_util_dep],
+  )
 
-dxmt9_frontend_provider_lib = static_library(
-  'dxmt9_frontend_provider',
-  dxmt9_frontend_provider_srcs,
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
-  dependencies: [
-    dxmt9_util_dep,
-    dxmt9_frontend_core_dep,
-  ],
-  install: false,
-)
+  dxmt9_frontend_provider_lib = static_library(
+    'dxmt9_frontend_provider',
+    dxmt9_frontend_provider_srcs,
+    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+    dependencies: [
+      dxmt9_util_dep,
+      dxmt9_frontend_core_dep,
+    ],
+    install: false,
+  )
 
-dxmt9_frontend_provider_dep = declare_dependency(
-  link_with: dxmt9_frontend_provider_lib,
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
-  dependencies: [
-    dxmt9_util_dep,
-    dxmt9_frontend_core_dep,
-  ],
-)
+  dxmt9_frontend_provider_dep = declare_dependency(
+    link_with: dxmt9_frontend_provider_lib,
+    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+    dependencies: [
+      dxmt9_util_dep,
+      dxmt9_frontend_core_dep,
+    ],
+  )
 
-dxmt9_frontend_bridge_lib = static_library(
-  'dxmt9_frontend_bridge',
-  dxmt9_frontend_bridge_srcs,
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
-  install: false,
-)
+  dxmt9_frontend_bridge_lib = static_library(
+    'dxmt9_frontend_bridge',
+    dxmt9_frontend_bridge_srcs,
+    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+    install: false,
+  )
 
-dxmt9_frontend_bridge_dep = declare_dependency(
-  link_with: dxmt9_frontend_bridge_lib,
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
-)
+  dxmt9_frontend_bridge_dep = declare_dependency(
+    link_with: dxmt9_frontend_bridge_lib,
+    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+  )
 
-dxmt9_frontend_dep = declare_dependency(
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
-  dependencies: [
-    dxmt9_frontend_bridge_dep,
-    dxmt9_frontend_core_dep,
-    dxmt9_frontend_provider_dep,
-  ],
-)
+  dxmt9_frontend_dep = declare_dependency(
+    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+    dependencies: [
+      dxmt9_frontend_bridge_dep,
+      dxmt9_frontend_core_dep,
+      dxmt9_frontend_provider_dep,
+    ],
+  )
+endif
 
 if host_machine.system() == 'windows'
   dxmt9_d3d9_forwarder_deps = [
     dxguid_dep,
     dxmt9_util_dep,
     dxmt9_pe_core_dep,
-    dxmt9_frontend_provider_dep,
   ]
   dxmt9_d3d9_forwarder_cpp_args = []
 

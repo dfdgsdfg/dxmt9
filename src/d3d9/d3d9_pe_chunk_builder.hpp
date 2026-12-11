@@ -5,6 +5,7 @@
 #include "device_c_chunk_schema.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -234,8 +235,18 @@ DXMT9_PE_PIN_LOCAL_REF(QueryRef);
 
 #undef DXMT9_PE_PIN_LOCAL_REF
 
-void noteWireIdentityGetterCall() noexcept;
-std::uint64_t wireIdentityGetterCallCount() noexcept;
+inline std::atomic<std::uint64_t>& wireIdentityGetterCallCounter() noexcept {
+  static std::atomic<std::uint64_t> counter{0u};
+  return counter;
+}
+
+inline void noteWireIdentityGetterCall() noexcept {
+  wireIdentityGetterCallCounter().fetch_add(1u, std::memory_order_relaxed);
+}
+
+inline std::uint64_t wireIdentityGetterCallCount() noexcept {
+  return wireIdentityGetterCallCounter().load(std::memory_order_relaxed);
+}
 
 template <typename Object, typename Getter>
 bool cacheWireObjectRef(Object* object, std::uint32_t expectedKind, Getter&& getter,

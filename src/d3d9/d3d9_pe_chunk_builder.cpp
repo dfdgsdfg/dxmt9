@@ -3,15 +3,12 @@
 #include "dxmt9/copy_materialization_ledger.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cstring>
 #include <limits>
 
 namespace dxmt9::d3d9::pe {
 
 namespace {
-
-std::atomic<std::uint64_t> g_wireIdentityGetterCalls{0u};
 
 bool alignUp(std::size_t value, std::uint32_t alignment, std::size_t& out) {
   if (alignment == 0u || (alignment & (alignment - 1u)) != 0u) {
@@ -66,14 +63,6 @@ std::uint32_t constantRecordLimit(std::uint32_t type) noexcept {
 }
 
 }  // namespace
-
-void noteWireIdentityGetterCall() noexcept {
-  g_wireIdentityGetterCalls.fetch_add(1u, std::memory_order_relaxed);
-}
-
-std::uint64_t wireIdentityGetterCallCount() noexcept {
-  return g_wireIdentityGetterCalls.load(std::memory_order_relaxed);
-}
 
 CommandChunkBuilder::CommandChunkBuilder(const CommandChunkBuilderCapacities& capacities)
     : retainer_(capacities.handles) {
