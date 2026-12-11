@@ -1199,10 +1199,14 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
       return;
 
     case kD3DSIO_RCP: {
-      if (inst.operands.size() > 1u &&
-          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u))) {
+      const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
+      const bool scalarSrc =
+          inst.operands.size() > 1u &&
+          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u));
+      if (scalarSrc || std::popcount(dstMask) == 1) {
+        const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
-            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), lane}, hint);
         ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, s0}, hint);
         emitFinalWrite(b.splat4(r));
       } else {
@@ -1213,10 +1217,14 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
     }
 
     case kD3DSIO_RSQ: {
-      if (inst.operands.size() > 1u &&
-          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u))) {
+      const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
+      const bool scalarSrc =
+          inst.operands.size() > 1u &&
+          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u));
+      if (scalarSrc || std::popcount(dstMask) == 1) {
+        const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
-            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), lane}, hint);
         ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
         ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, a}, hint);
         emitFinalWrite(b.splat4(r));
@@ -1230,10 +1238,14 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
 
     case kD3DSIO_EXP:
     case kD3DSIO_EXPP: {
-      if (inst.operands.size() > 1u &&
-          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u))) {
+      const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
+      const bool scalarSrc =
+          inst.operands.size() > 1u &&
+          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u));
+      if (scalarSrc || std::popcount(dstMask) == 1) {
+        const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
-            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), lane}, hint);
         ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, s0}, hint);
         emitFinalWrite(b.splat4(r));
       } else {
@@ -1245,10 +1257,14 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
 
     case kD3DSIO_LOG:
     case kD3DSIO_LOGP: {
-      if (inst.operands.size() > 1u &&
-          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u))) {
+      const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
+      const bool scalarSrc =
+          inst.operands.size() > 1u &&
+          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u));
+      if (scalarSrc || std::popcount(dstMask) == 1) {
+        const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
-            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), lane}, hint);
         ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
         ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Log2, a}, hint);
         emitFinalWrite(b.splat4(r));
@@ -1337,15 +1353,17 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
     }
 
     case kD3DSIO_POW: {
+      const u32 dstMask = !inst.operands.empty() ? ((inst.operands[0] >> 16u) & 0xfu) : 0xfu;
       const bool scalarSrc =
           inst.operands.size() > 2u &&
           (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u)) &&
           (((inst.operands[2] >> 16u) & 0xffu) == (((inst.operands[2] >> 16u) & 3u) * 0x55u));
-      if (scalarSrc) {
+      if (scalarSrc || std::popcount(dstMask) == 1) {
+        const u8 lane = scalarSrc ? u8{0u} : static_cast<u8>(std::countr_zero(dstMask));
         ValueId s0 =
-            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), lane}, hint);
         ValueId s1 =
-            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 2u, hint), 0u}, hint);
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 2u, hint), lane}, hint);
         ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
         ValueId r = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, a, s1}, hint);
         emitFinalWrite(b.splat4(r));
@@ -4200,6 +4218,16 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
                     }
                   }
                 }
+              } else if (bin->op == BinaryKind::Pow) {
+                if (isAllVal(bin->rhs, 1.0f)) {
+                  replacement[instIdx] = bin->lhs;
+                  ++stats.simplifiedAlgebra;
+                  continue;
+                }
+                if (isAllVal(bin->rhs, 2.0f)) {
+                  inst.payload = BinaryOp{BinaryKind::Mul, bin->lhs, bin->lhs};
+                  ++stats.simplifiedAlgebra;
+                }
               } else if (bin->op == BinaryKind::Mul) {
                 if (isAllVal(bin->rhs, 1.0f)) {
                   replacement[instIdx] = bin->lhs;
@@ -4705,12 +4733,21 @@ ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecis
           }
         }
       } else if (inst.type.isFloat() && plan.valuePrecision[i] == Precision::Half) {
-        if (std::holds_alternative<LoadInput>(inst.payload) ||
-            std::holds_alternative<LoadConstFloat>(inst.payload) ||
-            std::holds_alternative<LoadRuntimeUniform>(inst.payload) ||
-            std::holds_alternative<LoadFunctionConstant>(inst.payload) ||
-            std::holds_alternative<LoadVertexStream>(inst.payload) ||
-            std::holds_alternative<LoadScratch>(inst.payload)) {
+        bool forceThisToFloat = std::holds_alternative<LoadConstFloat>(inst.payload) ||
+                                std::holds_alternative<LoadRuntimeUniform>(inst.payload) ||
+                                std::holds_alternative<LoadFunctionConstant>(inst.payload) ||
+                                std::holds_alternative<LoadVertexStream>(inst.payload) ||
+                                std::holds_alternative<LoadScratch>(inst.payload);
+        if (const auto* li = std::get_if<LoadInput>(&inst.payload)) {
+          const auto sem = (li->input.id < mod.inputs.size()) ? mod.inputs[li->input.id].semantic
+                                                              : InputSemantic::Texcoord;
+          // Allow fragment Color/SecondaryColor inputs (8-bit UNORM) to stay
+          // Half on `_pp` shaders while keeping positions/texcoords FP32.
+          const bool isFragColor =
+              mod.stage == d3d9bc::D3DShaderStage::Pixel && sem == InputSemantic::Color;
+          if (!isFragColor) forceThisToFloat = true;
+        }
+        if (forceThisToFloat) {
           changed |= forceFloat(inst.result);
           continue;
         }

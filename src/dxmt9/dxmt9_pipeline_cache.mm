@@ -359,19 +359,29 @@ std::shared_future<WMT::Reference<WMT::Library>> getOrSubmitSourceLibraryLocked(
   return future;
 }
 
-WMT::Reference<WMT::Library> getOrLoadAirLibraryLocked(
-    Cache& cache, WMT::Reference<WMT::Device>& device, u64 airHash,
-    const std::vector<std::uint8_t>& metallibBytes) {
+WMT::Reference<WMT::Library> getOrLoadAirLibrary(Cache& cache, WMT::Reference<WMT::Device>& device,
+                                                 u64 airHash,
+                                                 const std::vector<std::uint8_t>& metallibBytes) {
   constexpr u64 kAirLibraryCacheTag = 0x4149524241434b31ull;
   const u64 cacheKey = airHash ^ kAirLibraryCacheTag;
-  if (auto it = cache.sourceLibraries.find(cacheKey); it != cache.sourceLibraries.end()) {
-    perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true, /*insertion=*/false);
-    return it->second.future.get();
+  {
+    std::lock_guard lock(cache.mutex);
+    if (auto it = cache.sourceLibraries.find(cacheKey); it != cache.sourceLibraries.end()) {
+      perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true, /*insertion=*/false);
+      return it->second.future.get();
+    }
   }
+  // Perform Metal library deserialization outside cache.mutex so concurrent
+  // PSO lookups and prefetches never stall on library loading.
   auto lib = shaders::makeLibraryFromData(device, metallibBytes);
   if (!lib) {
     // Fail-closed: never cache a failed/null AIR library so caller falls back to MSL cleanly.
     return {};
+  }
+  std::lock_guard lock(cache.mutex);
+  if (auto it = cache.sourceLibraries.find(cacheKey); it != cache.sourceLibraries.end()) {
+    perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true, /*insertion=*/false);
+    return it->second.future.get();
   }
   std::promise<WMT::Reference<WMT::Library>> promise;
   promise.set_value(lib);
@@ -1380,46 +1390,53 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
   std::optional<air::AirEmitResult> airVsResult;
   std::optional<air::AirEmitResult> airFsResult;
   if (shaders::useAirShaderBackend() && !key.tileFfpMode && !key.tileFfpBaseColor &&
-      !key.fragmentlessDepthOnly &&
       shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
-      shaderSource.pixelShader.kind == core::ShaderRef::Kind::Bytecode) {
+      (key.fragmentlessDepthOnly ||
+       shaderSource.pixelShader.kind == core::ShaderRef::Kind::Bytecode)) {
     auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.vertexShader, true,
                                                                   shaderSource);
-    auto fsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.pixelShader, false,
-                                                                  shaderSource);
     auto vsIr = ir::lowerD3dbcToSsaIr(vsDec);
-    auto fsIr = ir::lowerD3dbcToSsaIr(fsDec);
-    if (ir::verifyIr(vsIr).ok && ir::verifyIr(fsIr).ok) {
+    if (ir::verifyIr(vsIr).ok) {
       ir::optimizeSsaIr(vsIr);
-      ir::optimizeSsaIr(fsIr);
-      // Direct AIR specializes statically per key without MTLFunctionConstants.
       auto airShaderSource = shaderSource;
       airShaderSource.useFunctionConstants = false;
       ir::lowerRuntimeAbi(vsIr, &vsDec, airShaderSource);
-      ir::lowerRuntimeAbi(fsIr, &fsDec, airShaderSource);
       auto vsAir = air::emitSsaIrToMetallib(vsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
-      auto fsAir = air::emitSsaIrToMetallib(fsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
-      if (vsAir.ok && fsAir.ok) {
-        airVsResult = std::move(vsAir);
-        airFsResult = std::move(fsAir);
+      if (vsAir.ok) {
+        if (key.fragmentlessDepthOnly) {
+          airVsResult = std::move(vsAir);
+        } else {
+          auto fsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.pixelShader,
+                                                                        false, shaderSource);
+          auto fsIr = ir::lowerD3dbcToSsaIr(fsDec);
+          if (ir::verifyIr(fsIr).ok) {
+            ir::optimizeSsaIr(fsIr);
+            ir::lowerRuntimeAbi(fsIr, &fsDec, airShaderSource);
+            auto fsAir =
+                air::emitSsaIrToMetallib(fsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
+            if (fsAir.ok) {
+              airVsResult = std::move(vsAir);
+              airFsResult = std::move(fsAir);
+            }
+          }
+        }
       }
     }
   }
 
   WMT::Reference<WMT::Library> preloadedAirVsLib{};
   WMT::Reference<WMT::Library> preloadedAirFsLib{};
-  if (airVsResult && airFsResult) {
-    std::lock_guard lock(mutex);
+  if (airVsResult && (key.fragmentlessDepthOnly || airFsResult)) {
     preloadedAirVsLib =
-        getOrLoadAirLibraryLocked(*this, device, airVsResult->hash, airVsResult->metallibBytes);
-    if (preloadedAirVsLib) {
+        getOrLoadAirLibrary(*this, device, airVsResult->hash, airVsResult->metallibBytes);
+    if (preloadedAirVsLib && !key.fragmentlessDepthOnly) {
       preloadedAirFsLib =
-          getOrLoadAirLibraryLocked(*this, device, airFsResult->hash, airFsResult->metallibBytes);
+          getOrLoadAirLibrary(*this, device, airFsResult->hash, airFsResult->metallibBytes);
     }
-    if (preloadedAirVsLib && preloadedAirFsLib) {
+    if (preloadedAirVsLib && (key.fragmentlessDepthOnly || preloadedAirFsLib)) {
       sourceKey.airBackend = true;
       sourceKey.vertexSourceHash = airVsResult->hash;
-      sourceKey.fragmentSourceHash = airFsResult->hash;
+      sourceKey.fragmentSourceHash = key.fragmentlessDepthOnly ? 0u : airFsResult->hash;
     } else {
       preloadedAirVsLib = {};
       preloadedAirFsLib = {};
@@ -1443,7 +1460,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     sourceKey.fragmentSourceHash = sources->fragmentHash;
   } else if (diagnose) {
     perf::recordPsoCacheSourceGeneration(
-        /*success=*/true, airVsResult->metallibBytes.size() + airFsResult->metallibBytes.size());
+        /*success=*/true,
+        airVsResult->metallibBytes.size() + (airFsResult ? airFsResult->metallibBytes.size() : 0u));
   }
   {
     std::lock_guard lock(mutex);
@@ -1464,7 +1482,9 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     std::shared_future<WMT::Reference<WMT::Library>> fragmentLibrary;
     if (sourceKey.airBackend) {
       vertexLibrary = makeReadyLibraryFuture(std::move(preloadedAirVsLib));
-      fragmentLibrary = makeReadyLibraryFuture(std::move(preloadedAirFsLib));
+      if (!sourceKey.fragmentlessDepthOnly) {
+        fragmentLibrary = makeReadyLibraryFuture(std::move(preloadedAirFsLib));
+      }
     } else {
       vertexLibrary =
           getOrSubmitSourceLibraryLocked(*this, device, sources->vertexHash, sources->vertex);
