@@ -2392,6 +2392,128 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       semanticOwner != nullptr && !semanticOwner->hasPhaseObserver() &&
       allFamilyTokens == nullptr && scalarTokens == nullptr &&
       !recorderState_.chunkTransaction.retryable()) {
+    // Phase 1B: Split wide disjoint VS/PS float constant bounding boxes using
+    // the exact dirtyWords[4] bitmap when a clean gap >= 16 registers separates
+    // leading dirty runs from the tail run, avoiding 10-25x wire amplification.
+    if (inlineConstDelta) {
+      auto splitWideConstRuns = [&](ConstShadow& shadow,
+                                    dxmt9::d3d9::pe::PeSemanticProducerKind constProducer,
+                                    std::uint32_t constRecordType) noexcept -> HRESULT {
+        if (!shadow.dirty() || shadow.dirtyEnd <= shadow.dirtyStart ||
+            (shadow.dirtyEnd - shadow.dirtyStart) < 48u || shadow.dirtyEnd > 256u) {
+          return S_OK;
+        }
+        // Extract contiguous dirty runs (merging gaps < 16 registers).
+        struct Run {
+          std::uint32_t start = 0u;
+          std::uint32_t end = 0u;
+        };
+        std::array<Run, 8> runs{};
+        std::uint32_t runCount = 0u;
+        std::uint32_t curStart = 0xffffffffu;
+        std::uint32_t curEnd = 0u;
+        for (std::uint32_t w = 0u; w < 4u; ++w) {
+          std::uint64_t bits = shadow.dirtyWords[w];
+          while (bits != 0u) {
+            const std::uint32_t bit = static_cast<std::uint32_t>(__builtin_ctzll(bits));
+            bits &= bits - 1u;
+            const std::uint32_t reg = w * 64u + bit;
+            if (curStart == 0xffffffffu) {
+              curStart = reg;
+              curEnd = reg + 1u;
+            } else if (reg < curEnd + 16u) {
+              curEnd = reg + 1u;
+            } else {
+              if (runCount < runs.size()) {
+                runs[runCount++] = {curStart, curEnd};
+              } else {
+                runs.back().end = curEnd;
+              }
+              curStart = reg;
+              curEnd = reg + 1u;
+            }
+          }
+        }
+        if (curStart != 0xffffffffu) {
+          if (runCount < runs.size()) {
+            runs[runCount++] = {curStart, curEnd};
+          } else {
+            runs.back().end = curEnd;
+          }
+        }
+        if (runCount < 2u) return S_OK;
+        const auto maxRecs = maxPendingCommandRecords();
+        const auto maxBytes = maxPendingCommandBytes();
+        // Emit leading runs [0 .. runCount-2] as compact constant records, leaving
+        // only the tight final run [runCount-1] for inline const delta.
+        for (std::uint32_t ri = 0u; ri + 1u < runCount; ++ri) {
+          const std::uint32_t rStart = runs[ri].start;
+          const std::uint32_t rCount = runs[ri].end - runs[ri].start;
+          const std::size_t rBytes = static_cast<std::size_t>(rCount) * 16u;
+          const std::size_t recCountBefore = semanticOwner->size();
+          const auto prior = semanticOwner->fastFrontier();
+          const std::size_t priorPayload = recCountBefore != 0u ? prior.payloadBytes : 0u;
+          if (recCountBefore + 2u >= maxRecs || priorPayload + rBytes + 64u >= maxBytes ||
+              static_cast<std::size_t>(runs[ri].end) * 16u > shadow.values.size()) {
+            break;
+          }
+          if (recCountBefore == 0u) {
+            ensureDirectRingSlotAttachedLocked();
+          }
+          const std::size_t priorHandles = recCountBefore != 0u ? prior.handleCount : 0u;
+          if (!recorderState_.prepareChunkRecord(constRecordType, rBytes + 16u, false,
+                                                 recCountBefore, priorHandles, priorPayload,
+                                                 semanticOwner->retainedCount())) {
+            poisonStateBlockTransaction();
+            return D3DERR_DEVICELOST;
+          }
+          dxmt9::d3d9::pe::PeSemanticConstantRecordInput cin{};
+          cin.producer = constProducer;
+          cin.recordType = constRecordType;
+          cin.sourceOrdinal = semanticOwner->nextSourceOrdinal();
+          cin.recordOrdinal = semanticOwner->nextRecordOrdinal();
+          cin.setConst.startRegister = rStart;
+          cin.setConst.registerCount = rCount;
+          cin.constantBytes = std::span<const std::byte>(
+              reinterpret_cast<const std::byte*>(shadow.values.data() +
+                                                 static_cast<std::size_t>(rStart) * 16u),
+              rBytes);
+          const bool ok = semanticOwner->appendOwnedRecord(cin, [&]() noexcept {
+            for (std::uint32_t reg = rStart; reg < runs[ri].end; ++reg) {
+              shadow.dirtyWords[reg >> 6u] &= ~(1ull << (reg & 63u));
+            }
+            shadow.dirtyStart = runs[ri + 1u].start;
+            return true;
+          });
+          if (!ok) {
+            (void)recorderState_.settleSemanticEmitter(false, semanticOwner->size(), priorHandles,
+                                                       priorPayload,
+                                                       semanticOwner->retainedCount());
+            break;
+          }
+          const auto frontier = semanticOwner->fastFrontier();
+          if (!recorderState_.settleSemanticEmitter(true, frontier.recordCount,
+                                                    frontier.handleCount, frontier.payloadBytes,
+                                                    semanticOwner->retainedCount())) {
+            poisonStateBlockTransaction();
+            return D3DERR_DEVICELOST;
+          }
+          semanticRecorderState_->cadenceBytes = frontier.payloadBytes;
+        }
+        return S_OK;
+      };
+      const HRESULT vsSplitHr =
+          splitWideConstRuns(recorderState_.peConsts.vsConstF,
+                             dxmt9::d3d9::pe::PeSemanticProducerKind::VsFloatConstant,
+                             D9C_COMMAND_RECORD_SET_VS_CONST_F);
+      if (FAILED(vsSplitHr)) return vsSplitHr;
+      const HRESULT psSplitHr =
+          splitWideConstRuns(recorderState_.peConsts.psConstF,
+                             dxmt9::d3d9::pe::PeSemanticProducerKind::PsFloatConstant,
+                             D9C_COMMAND_RECORD_SET_PS_CONST_F);
+      if (FAILED(psSplitHr)) return psSplitHr;
+    }
+
     const auto computeConstBytes = [&]() noexcept -> std::size_t {
       std::size_t constBytes = 0u;
       if (inlineConstDelta) {
@@ -2409,12 +2531,36 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       }
       return constBytes;
     };
+
+    // Phase 1B: Pre-flush directly on the fast path using actual wire payload
+    // bytes instead of falling out to the slow SparseStatePlan cliff on seal.
+    {
+      const auto maxRecords = maxPendingCommandRecords();
+      const auto maxBytes = maxPendingCommandBytes();
+      const auto recordCountBefore = semanticOwner->size();
+      const auto prior = semanticOwner->fastFrontier();
+      const std::size_t priorPayload = recordCountBefore != 0u ? prior.payloadBytes : 0u;
+      const std::size_t estBytes = sizeof(D9CCommandChunkWireDrawHeader) + 128u +
+                                   computeConstBytes() + upPayloads.upVertex.size() +
+                                   upPayloads.upIndex.size();
+      if (recordCountBefore > 0u &&
+          (recordCountBefore + 1u >= maxRecords || priorPayload + estBytes >= maxBytes)) {
+        const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
+        if (FAILED(flushHr)) return flushHr;
+      }
+    }
+
     const auto commitDirectDraw = [&](std::size_t cadenceBytes, auto&& appendFn) -> HRESULT {
       const auto maxRecords = maxPendingCommandRecords();
       const auto maxBytes = maxPendingCommandBytes();
       const auto recordCountBefore = semanticOwner->size();
-      const auto payloadBytesBefore = semanticRecorderState_->cadenceBytes;
-      if (recordCountBefore + 1u >= maxRecords || payloadBytesBefore + cadenceBytes >= maxBytes) {
+      const auto prior = semanticOwner->fastFrontier();
+      const std::size_t priorHandles = recordCountBefore != 0u ? prior.handleCount : 0u;
+      const std::size_t priorPayload = recordCountBefore != 0u ? prior.payloadBytes : 0u;
+      const std::size_t estPayload = sizeof(D9CCommandChunkWireDrawHeader) + 128u +
+                                     computeConstBytes() + upPayloads.upVertex.size() +
+                                     upPayloads.upIndex.size();
+      if (recordCountBefore + 1u >= maxRecords || priorPayload + estPayload >= maxBytes) {
         return S_FALSE;
       }
       if (recordCountBefore == 0u) {
@@ -2422,10 +2568,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       }
       DxmtPeDecimatedScopeGuard appendDecimatedScope;
       observeAppendScope(appendDecimatedScope, cadenceBytes);
-      const auto prior = semanticOwner->fastFrontier();
-      const std::size_t priorHandles = recordCountBefore != 0u ? prior.handleCount : 0u;
-      const std::size_t priorPayload = recordCountBefore != 0u ? prior.payloadBytes : 0u;
-      if (!recorderState_.prepareChunkRecord(recordType, cadenceBytes, false, recordCountBefore,
+      if (!recorderState_.prepareChunkRecord(recordType, estPayload, false, recordCountBefore,
                                              priorHandles, priorPayload,
                                              semanticOwner->retainedCount())) {
         poisonStateBlockTransaction();
@@ -2445,7 +2588,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
           poisonStateBlockTransaction();
           return D3DERR_DEVICELOST;
         }
-        semanticRecorderState_->cadenceBytes = payloadBytesBefore + cadenceBytes;
+        semanticRecorderState_->cadenceBytes = frontier.payloadBytes;
         return S_OK;
       }
       if (!recorderState_.settleSemanticEmitter(false, semanticOwner->size(), priorHandles,
