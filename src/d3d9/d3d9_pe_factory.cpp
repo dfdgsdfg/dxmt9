@@ -10,15 +10,7 @@
 #include <unordered_map>
 #include "d3d9_pe.hpp"
 #include "d3d9_pe_wsi.hpp"
-
-// Pull in only the inline capability-pair helpers from core_format_utils.hpp.
-// The header's lower section depends on dxmt9/core.hpp which redefines the
-// D3DERR_* HRESULT constants as `constexpr HRESULT` — that clashes with the
-// preprocessor macro forms installed by `<d3d9.h>` already pulled in via
-// d3d9_pe.hpp above. The DXMT9_FORMAT_UTILS_INLINE_HELPERS_ONLY guard skips
-// that legacy section.
-#define DXMT9_FORMAT_UTILS_INLINE_HELPERS_ONLY 1
-#include "core_format_utils.hpp"
+#include "dxmt9/d3d9_format_pairs.hpp"
 #include "util/log/log.hpp"
 
 /* ── helpers ─────────────────────────────────────────────────────────────── */
