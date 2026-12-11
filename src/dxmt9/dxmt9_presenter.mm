@@ -120,19 +120,19 @@ bool sameLayerProps(const WMTLayerProps& a, const WMTLayerProps& b) {
 
 AcquirePolicy resolveAcquirePolicy(const char* asyncEnv, const char* onSubmitEnv,
                                    const char* preAcquireEnv) {
-  // Priority order: Async > SyncOnSubmit > PreAcquire (default) > Sync.
-  // PreAcquire is the default on Metal 4 (TLA+-verified in DrawableToken.tla);
-  // set DXMT9_PRESENT_PREACQUIRE=0 to explicitly opt back into Sync.
+  // Priority order: Async > SyncOnSubmit > PreAcquire > Sync (default).
+  // Keep Sync as default because background PreAcquire can deadlock Wine's
+  // CAMetalLayer drawable acquisition during window/loading-screen setup.
   if (envFlagSet(asyncEnv)) {
     return AcquirePolicy::Async;
   }
   if (envFlagSet(onSubmitEnv)) {
     return AcquirePolicy::SyncOnSubmit;
   }
-  if (preAcquireEnv != nullptr && std::strcmp(preAcquireEnv, "0") == 0) {
-    return AcquirePolicy::Sync;
+  if (envFlagSet(preAcquireEnv)) {
+    return AcquirePolicy::PreAcquire;
   }
-  return AcquirePolicy::PreAcquire;
+  return AcquirePolicy::Sync;
 }
 
 AcquirePolicy resolveAcquirePolicyFromEnv() {
