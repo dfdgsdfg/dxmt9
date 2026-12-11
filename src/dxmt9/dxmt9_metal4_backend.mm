@@ -27,15 +27,37 @@ bool metal4SupportedOnDevice(WMT::Device device) noexcept {
   return false;
 }
 
-namespace {
+Metal4Context::CommitFeedbackSlot* Metal4Context::acquireFeedbackSlot(
+    std::uint64_t seq, CommitCompletionFn&& onComplete) noexcept {
+  std::uint64_t mask = feedbackFreeMask_.load(std::memory_order_acquire);
+  while (mask != 0u) {
+    const unsigned idx = static_cast<unsigned>(__builtin_ctzll(mask));
+    const std::uint64_t bit = 1ull << idx;
+    if (feedbackFreeMask_.compare_exchange_weak(mask, mask & ~bit, std::memory_order_acq_rel,
+                                                std::memory_order_acquire)) {
+      CommitFeedbackSlot& s = feedbackPool_[idx];
+      s.ctx = this;
+      s.seq = seq;
+      s.onComplete = std::move(onComplete);
+      s.poolIndex = static_cast<std::int32_t>(idx);
+      return &s;
+    }
+  }
+  return new CommitFeedbackSlot{this, seq, std::move(onComplete), -1};
+}
 
-struct CommitFeedbackState {
-  Metal4Context* ctx = nullptr;
-  std::uint64_t seq = 0;
-  Metal4Context::CommitCompletionFn onComplete;
-};
-
-}  // namespace
+void Metal4Context::releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept {
+  if (!slot) return;
+  const std::int32_t idx = slot->poolIndex;
+  if (idx >= 0 && static_cast<std::size_t>(idx) < kFeedbackPoolSize) {
+    slot->onComplete = {};
+    slot->seq = 0;
+    slot->ctx = nullptr;
+    feedbackFreeMask_.fetch_or(1ull << static_cast<unsigned>(idx), std::memory_order_release);
+  } else {
+    delete slot;
+  }
+}
 
 std::unique_ptr<Metal4Context> Metal4Context::create(WMT::Device device,
                                                      ResidencySetTracker* residencySet) noexcept {
@@ -79,10 +101,12 @@ std::unique_ptr<Metal4Context> Metal4Context::create(WMT::Device device,
       tDesc.maxTextureBindCount = 4;
       tDesc.maxSamplerStateBindCount = 4;
       tDesc.initializeBindings = YES;
+      tDesc.supportAttributeStrides = YES;
       tDesc.label = @"dxmt9.metal4.vsTable";
       id<MTL4ArgumentTable> vsTable = [mtlDev newArgumentTableWithDescriptor:tDesc error:&err];
       tDesc.maxTextureBindCount = 16;
       tDesc.maxSamplerStateBindCount = 16;
+      tDesc.supportAttributeStrides = NO;
       tDesc.label = @"dxmt9.metal4.fsTable";
       id<MTL4ArgumentTable> fsTable = [mtlDev newArgumentTableWithDescriptor:tDesc error:&err];
       [tDesc release];
@@ -202,7 +226,8 @@ void Metal4Context::ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noex
 }
 
 void* Metal4Context::createArgumentTable(std::uint32_t maxBuffers, std::uint32_t maxTextures,
-                                         std::uint32_t maxSamplers) const noexcept {
+                                         std::uint32_t maxSamplers,
+                                         bool supportAttributeStrides) const noexcept {
   if (!device_) {
     return nullptr;
   }
@@ -214,6 +239,7 @@ void* Metal4Context::createArgumentTable(std::uint32_t maxBuffers, std::uint32_t
       tDesc.maxTextureBindCount = maxTextures;
       tDesc.maxSamplerStateBindCount = maxSamplers;
       tDesc.initializeBindings = YES;
+      tDesc.supportAttributeStrides = supportAttributeStrides ? YES : NO;
       NSError* err = nil;
       id<MTL4ArgumentTable> tbl = [dev newArgumentTableWithDescriptor:tDesc error:&err];
       [tDesc release];
@@ -350,11 +376,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
         [q waitForDrawable:mtlDrawable];
       }
 
-      auto* state = new CommitFeedbackState{
-          this,
-          seq,
-          std::move(onComplete),
-      };
+      auto* state = acquireFeedbackSlot(seq, std::move(onComplete));
 
       MTL4CommitOptions* opts = [[MTL4CommitOptions alloc] init];
       [opts addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
@@ -373,7 +395,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
         Metal4Context* ctx = state->ctx;
         const std::uint64_t fbSeq = state->seq;
         auto cbFn = std::move(state->onComplete);
-        delete state;
+        ctx->releaseFeedbackSlot(state);
         ctx->finishCommitFeedback(fbSeq, ok, gpuStart, gpuEnd, cbFn);
       }];
 

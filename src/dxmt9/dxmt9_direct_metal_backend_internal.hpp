@@ -37,6 +37,7 @@ public:
     localSamplerCache_.reserve(64u);
     localDepthStencilCache_.reserve(64u);
     visibilityPool_->residencySet = &queue_.residencySet();
+    cbHazardTracker_.setFencePoolEnabled(true);
   }
   ~MetalDirectBackendOps() override;
   void beginChunk(std::uint64_t seq, bool counters, bool signposts);
@@ -165,7 +166,17 @@ private:
   std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankGpuAddr_{};
   std::array<std::size_t, shaders::kArgbufVsBankCount> uploadedVsBankBytes_{};
   std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankSeq_{};
+  std::array<std::uint64_t, shaders::kArgbufVsBankCount> uploadedVsBankCbEpoch_{};
   std::uint8_t everWrittenVsBankMask_ = 0u;
+  static constexpr std::size_t kPsConstBankCount = 7u;
+  std::array<WMT::Buffer, kPsConstBankCount> uploadedPsBankBuffer_{};
+  std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankOffset_{};
+  std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankGpuAddr_{};
+  std::array<std::size_t, kPsConstBankCount> uploadedPsBankBytes_{};
+  std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankSeq_{};
+  std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankCbEpoch_{};
+  std::uint8_t everWrittenPsBankMask_ = 0u;
+  std::array<std::uint64_t, 2> uploadedConstCbEpoch_{};
   // Persistent CB-watermark bump ring shared between D3D9 constants / UP
   // vertices (`constRing_`, 2 MB initial) and inline texture uploads
   // (`texUploadRing_`, 16 MB initial).
@@ -189,6 +200,8 @@ private:
     std::size_t safeEnd = 0;
     std::size_t cbStart = 0;
     bool cbHasSpan = false;
+    bool cbReusedEarlierSlice = false;
+    std::uint64_t wrapEpoch = 1u;
     std::uint64_t lastCommittedSeq = 0;
     std::vector<RingSpan> currentCbSpans{};
     std::deque<RingSpan> inFlight{};
@@ -303,6 +316,9 @@ private:
   bool cachedStageInIndexed_ = false;
   bool cachedStageInBaseVertexNeg_ = false;
   std::uint32_t cachedStageInStride_ = 0u;
+  core::Handle cachedStageInDecl_{};
+  core::Handle cachedStageInVs_{};
+  std::uint32_t cachedStageInFvf_ = 0u;
   std::uint64_t cachedStageInHash_ = 0u;
   shaders::VertexDescriptorSpec cachedStageInSpec_{};
   std::array<std::uint32_t, core::kMaxStreams> cachedStreamFrequencies_{};
@@ -431,9 +447,13 @@ private:
   std::array<core::Handle, 4> activeRts_{};
   core::Handle activeDs_{};
 
+  void* ensureFenceAt(std::uint8_t slot) noexcept;
   void waitMetal4RenderBarrierPlan(void* enc4, const CbBarrierPlan& plan) noexcept;
   void waitMetal4ComputeBarrierPlan(void* comp4, const CbBarrierPlan& plan) noexcept;
-  void* ensureActiveComputeEncoder(const CbBarrierPlan& plan, std::uint64_t destTexId) noexcept;
+  void updateMetal4RenderFence(void* enc4, const CbFenceUpdate& upd) noexcept;
+  void updateMetal4ComputeFence(void* comp4, const CbFenceUpdate& upd) noexcept;
+  void* ensureActiveComputeEncoder(const CbBarrierPlan& plan, std::uint64_t readTexId,
+                                   std::uint64_t destTexId) noexcept;
   void closeComputeEncoder() noexcept;
   void onCommandBufferCommitted() noexcept {
     cbHazardTracker_.onCommandBufferCommitted();
@@ -451,6 +471,8 @@ private:
 
   void* activeMetal4ComputeEncoder_ = nullptr;  // retained id<MTL4ComputeCommandEncoder>
   std::vector<std::uint64_t> activeComputeWrittenTextures_;
+  std::vector<std::uint64_t> activeComputeReadTextures_;
+  std::array<void*, CbHazardTracker::kFencePoolSize> fencePool_{};  // retained id<MTLFence>
   void* reusablePassDesc4_ = nullptr;     // retained MTL4RenderPassDescriptor* (main draw pass)
   void* reusableAuxPassDesc4_ = nullptr;  // retained MTL4RenderPassDescriptor* (aux passes)
   void* acquireFreshAuxPassDesc4() noexcept;

@@ -179,6 +179,8 @@ struct ShaderVariantKey {
   bool argbufResourceArray = false;
   // Direct Metal 4 argument-table 8x32 VS float constant banks at [[buffer(21..28)]].
   bool vsDirectBankedFloat = false;
+  // Direct Metal 4 argument-table 7x32 PS float constant banks at [[buffer(6..12)]].
+  bool psDirectBankedFloat = false;
   // D3DSAMP_MIPMAPLODBIAS (gap_d3d9 B.3) PSO-variant gate. Set by
   // makeShaderVariantKey from state::anySamplerLodBiasNonzero — true iff some
   // active sampler stage has a non-zero mip LOD bias. When set, the fragment

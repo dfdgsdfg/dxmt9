@@ -175,7 +175,7 @@ MTLRenderPipelineDescriptor* newRenderPipelineDescriptor(
     for (std::uint8_t i = 0; i < vertexDescriptor->layoutCount; ++i) {
       const auto& l = vertexDescriptor->layouts[i];
       MTLVertexBufferLayoutDescriptor* ld = vd.layouts[l.bufferIndex];
-      ld.stride = l.stride;
+      ld.stride = (l.stride == 0u) ? MTLBufferLayoutStrideDynamic : l.stride;
       ld.stepFunction = (l.stepFunction == shaders::kVertexStepPerInstance)
                             ? MTLVertexStepFunctionPerInstance
                             : MTLVertexStepFunctionPerVertex;

@@ -30,6 +30,8 @@ public:
 
   void addAllocation(obj_handle_t allocHandle) noexcept;
   void removeAllocation(obj_handle_t allocHandle) noexcept;
+  void addTransientAllocation(obj_handle_t allocHandle) noexcept;
+  void removeTransientAllocation(obj_handle_t allocHandle) noexcept;
   void commitIfDirty() noexcept;
 
   // Epoch tracking from Metal4Context so allocations removed while a Metal 4
@@ -54,7 +56,7 @@ public:
 
   std::size_t deferredRemovalCountForTest() const noexcept {
     std::lock_guard lock(mutex_);
-    return deferredHandles_.size();
+    return staticSet_.deferredHandles.size() + transientSet_.deferredHandles.size();
   }
 
 private:
@@ -71,13 +73,22 @@ private:
     return sub + static_cast<std::uint64_t>(rec);
   }
 
+  struct SetState {
+    void* residencySet = nullptr;
+    std::unordered_map<obj_handle_t, Entry> entries{};
+    std::vector<obj_handle_t> deferredHandles{};
+    std::atomic<bool> dirty{false};
+    std::atomic<bool> hasDeferred{false};
+  };
+
+  void addToSet(SetState& s, obj_handle_t allocHandle) noexcept;
+  void removeFromSet(SetState& s, obj_handle_t allocHandle) noexcept;
+  void commitSetLocked(SetState& s, std::vector<void*>& toRelease) noexcept;
+
   mutable std::mutex mutex_{};
-  void* residencySet_ = nullptr;
-  std::unordered_map<obj_handle_t, Entry> entries_{};
-  std::vector<obj_handle_t> deferredHandles_{};
+  SetState staticSet_{};
+  SetState transientSet_{};
   std::atomic<bool> active_{false};
-  std::atomic<bool> dirty_{false};
-  std::atomic<bool> hasDeferred_{false};
   std::atomic<std::uint64_t> submittedSeq_{0u};
   std::atomic<std::uint64_t> completedSeq_{0u};
   std::atomic<std::uint32_t> activeRecordings_{0u};
@@ -94,7 +105,7 @@ public:
 
   void pin(obj_handle_t handle) noexcept {
     if (!tracker_ || !handle) return;
-    tracker_->addAllocation(handle);
+    tracker_->addTransientAllocation(handle);
     handles_.push_back(handle);
   }
 
@@ -104,7 +115,7 @@ public:
       return;
     }
     for (obj_handle_t h : handles_) {
-      tracker_->removeAllocation(h);
+      tracker_->removeTransientAllocation(h);
     }
     handles_.clear();
   }

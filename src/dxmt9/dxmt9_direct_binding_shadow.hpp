@@ -23,6 +23,7 @@ enum class BufferBindAction : std::uint8_t {
 struct DirectBindingShadow {
   static constexpr std::size_t kConstStages = 2u;
   static constexpr std::size_t kVsBankCount = 8u;
+  static constexpr std::size_t kPsBankCount = 7u;
   static constexpr std::size_t kMaxStreams = core::kMaxStreams;
   static constexpr std::size_t kMaxFragSamplers = core::kMaxFragmentSamplers;
   static constexpr std::size_t kMaxVertSamplers = core::kMaxTextures - core::kMaxFragmentSamplers;
@@ -32,9 +33,12 @@ struct DirectBindingShadow {
   std::array<std::uint64_t, kConstStages> boundConstOffset{};
   std::array<std::uint64_t, kVsBankCount> boundVsBankGpuAddr{};
   std::array<bool, kVsBankCount> boundVsBankValid{};
+  std::array<std::uint64_t, kPsBankCount> boundPsBankGpuAddr{};
+  std::array<bool, kPsBankCount> boundPsBankValid{};
   bool auxTouchedTexSamp0 = false;
   std::array<std::uint64_t, kMaxStreams> boundStreamBufferHandle{};
   std::array<std::uint64_t, kMaxStreams> boundStreamOffset{};
+  std::array<std::uint32_t, kMaxStreams> boundStreamStride{};
   std::array<bool, kMaxStreams> boundStreamValid{};
   std::array<std::uint64_t, kMaxFragSamplers> boundFragTexHandle{};
   std::array<bool, kMaxFragSamplers> boundFragTexValid{};
@@ -86,6 +90,8 @@ struct DirectBindingShadow {
     boundConstOffset = {};
     boundVsBankGpuAddr.fill(0);
     boundVsBankValid.fill(false);
+    boundPsBankGpuAddr.fill(0);
+    boundPsBankValid.fill(false);
   }
 
   void invalidateAuxFsSlot0(bool touchedTexSamp0) noexcept {
@@ -108,6 +114,14 @@ struct DirectBindingShadow {
     return true;
   }
 
+  [[nodiscard]] bool decidePsBankBind(unsigned bank, std::uint64_t gpuAddr) noexcept {
+    if (bank >= kPsBankCount) return true;
+    if (boundPsBankValid[bank] && boundPsBankGpuAddr[bank] == gpuAddr) return false;
+    boundPsBankGpuAddr[bank] = gpuAddr;
+    boundPsBankValid[bank] = true;
+    return true;
+  }
+
   void invalidateAllTextures() noexcept {
     boundFragTexValid.fill(false);
     boundFragTexHandle.fill(0);
@@ -119,6 +133,7 @@ struct DirectBindingShadow {
     boundStreamValid.fill(false);
     boundStreamBufferHandle.fill(0);
     boundStreamOffset.fill(0);
+    boundStreamStride.fill(0);
   }
 
   [[nodiscard]] bool decidePsoBind(std::uint64_t psoHandle) noexcept {
@@ -145,12 +160,14 @@ struct DirectBindingShadow {
   }
 
   [[nodiscard]] BufferBindAction decideStreamBind(unsigned slot, std::uint64_t handle,
-                                                  std::uint64_t offset) noexcept {
+                                                  std::uint64_t offset,
+                                                  std::uint32_t stride = 0u) noexcept {
     if (slot >= kMaxStreams) return BufferBindAction::SetBuffer;
     if (boundStreamValid[slot] && boundStreamBufferHandle[slot] == handle) {
       if (handle != 0) {
-        if (boundStreamOffset[slot] != offset) {
+        if (boundStreamOffset[slot] != offset || boundStreamStride[slot] != stride) {
           boundStreamOffset[slot] = offset;
+          boundStreamStride[slot] = stride;
           return BufferBindAction::SetOffset;
         }
       }
@@ -158,6 +175,7 @@ struct DirectBindingShadow {
     }
     boundStreamBufferHandle[slot] = handle;
     boundStreamOffset[slot] = offset;
+    boundStreamStride[slot] = stride;
     boundStreamValid[slot] = true;
     return BufferBindAction::SetBuffer;
   }

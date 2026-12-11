@@ -152,6 +152,8 @@ struct ShaderSourceContext {
   // Direct Metal 4 argument-table 8x32 VS float constant banks at [[buffer(21..28)]].
   // Default false so offline/test translators keep legacy VsConsts slot-0 MSL unless requested.
   bool vsDirectBankedFloat = false;
+  // Direct Metal 4 argument-table 7x32 PS float constant banks at [[buffer(6..12)]].
+  bool psDirectBankedFloat = false;
 };
 
 ShaderSourceContext makeShaderSourceContext(const core::DrawShaderLayoutContext& layout,

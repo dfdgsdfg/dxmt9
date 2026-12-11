@@ -3,6 +3,7 @@
 #include "../winemetal/Metal.hpp"
 #include "dxmt9_residency_set.hpp"
 
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
@@ -164,7 +165,8 @@ public:
   void* queueHandle() const noexcept { return queue_; }
   void ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept;
   void* createArgumentTable(std::uint32_t maxBuffers, std::uint32_t maxTextures,
-                            std::uint32_t maxSamplers) const noexcept;
+                            std::uint32_t maxSamplers,
+                            bool supportAttributeStrides = false) const noexcept;
 
   Metal4ActiveRecording beginCommandBuffer() noexcept;
   void abortCommandBuffer(Metal4ActiveRecording& rec) noexcept;
@@ -224,6 +226,20 @@ private:
   std::vector<std::uint64_t> outOfOrderCompleted_;
   std::mutex completionMutex_;
   std::condition_variable completionCv_;
+
+  struct CommitFeedbackSlot {
+    Metal4Context* ctx = nullptr;
+    std::uint64_t seq = 0;
+    CommitCompletionFn onComplete;
+    std::int32_t poolIndex = -1;  // >= 0: pooled slot; -1: heap-allocated fallback
+  };
+  static constexpr std::size_t kFeedbackPoolSize = 64u;
+  std::array<CommitFeedbackSlot, kFeedbackPoolSize> feedbackPool_{};
+  std::atomic<std::uint64_t> feedbackFreeMask_{~0ull};
+
+  CommitFeedbackSlot* acquireFeedbackSlot(std::uint64_t seq,
+                                          CommitCompletionFn&& onComplete) noexcept;
+  void releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept;
 
   void finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
                             CommitCompletionFn& onComplete) noexcept;
