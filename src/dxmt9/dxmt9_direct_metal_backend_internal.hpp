@@ -439,7 +439,8 @@ private:
     activeCbNeedsIntraFenceWait_ = false;
     cbHazardTracker_.reset();
   }
-  bool copySurfaceWithFence(const resources::SurfaceRecord& src,
+  bool copySurfaceWithFence(core::Handle srcH, core::Handle dstH,
+                            const resources::SurfaceRecord& src,
                             const resources::SurfaceRecord& dst, const core::Rect& from,
                             const core::Rect& to, bool resolve = false);
 

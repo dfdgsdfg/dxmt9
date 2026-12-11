@@ -106,7 +106,8 @@ void MetalDirectBackendOps::closeComputeEncoder() noexcept {
   activeComputeWrittenTextures_.clear();
 }
 
-bool MetalDirectBackendOps::copySurfaceWithFence(const resources::SurfaceRecord& src,
+bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle dstH,
+                                                 const resources::SurfaceRecord& src,
                                                  const resources::SurfaceRecord& dst,
                                                  const core::Rect& from, const core::Rect& to,
                                                  bool resolve) {
@@ -122,10 +123,8 @@ bool MetalDirectBackendOps::copySurfaceWithFence(const resources::SurfaceRecord&
   id<MTLTexture> srcTex = metal_direct::mtlTexture(
       WMT::Texture{resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle});
   id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst.texture.handle});
-  const std::uint64_t srcOwnerId =
-      src.aliasTexture ? src.aliasTexture.value : static_cast<std::uint64_t>(src.texture.handle);
-  const std::uint64_t dstOwnerId =
-      dst.aliasTexture ? dst.aliasTexture.value : static_cast<std::uint64_t>(dst.texture.handle);
+  const std::uint64_t srcOwnerId = resolveOwningTextureId(srcH);
+  const std::uint64_t dstOwnerId = resolveOwningTextureId(dstH);
   const auto blitPlan = cbHazardTracker_.planBlit(srcOwnerId, dstOwnerId);
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
@@ -306,7 +305,8 @@ bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,
   if (!validSurface(src) || !validSurface(dst)) return logDirectWireFailure(activeSeqId_);
   // The producer waits on the chunk tail; this copy must not commit a separate
   // CB or publish completion ahead of the direct queue's successful waterline.
-  if (!copySurfaceWithFence(*src, *dst, fullRect(*src), fullRect(*dst), true)) return false;
+  if (!copySurfaceWithFence(srcH, dstH, *src, *dst, fullRect(*src), fullRect(*dst), true))
+    return false;
   pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
   activeCbHasEncodedWork_ = true;
   return true;
@@ -493,7 +493,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       dst = surface(w.dstHandleIndex);
     }
     if (!copySurfaceWithFence(
-            *src, *dst, from,
+            srcH, dstH, *src, *dst, from,
             {std::int32_t(x), std::int32_t(y), std::int32_t(right), std::int32_t(bottom)}))
       return false;
     pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
@@ -676,7 +676,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           return logDirectWireFailure(activeSeqId_);
         dst = surface(w.dstHandleIndex);
       }
-      if (!copySurfaceWithFence(*src, *dst, from, to)) return false;
+      if (!copySurfaceWithFence(srcH, dstH, *src, *dst, from, to)) return false;
       perf::countStretchBlitCopy();
       pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
       activeCbHasEncodedWork_ = true;

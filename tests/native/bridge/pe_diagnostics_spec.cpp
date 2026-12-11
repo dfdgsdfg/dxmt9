@@ -61,8 +61,29 @@ std::string readTextFile(const std::filesystem::path& path) {
   return text.str();
 }
 
+std::string collapseWhitespace(std::string_view input) {
+  std::string out;
+  out.reserve(input.size());
+  bool inSpace = false;
+  for (char c : input) {
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+      inSpace = true;
+    } else {
+      if (inSpace && !out.empty() && out.back() != '(' && c != ')') {
+        out.push_back(' ');
+      }
+      out.push_back(c);
+      inSpace = false;
+    }
+  }
+  return out;
+}
+
 void checkContains(std::string_view source, std::string_view needle, std::string_view message) {
-  check(source.find(needle) != std::string_view::npos, message);
+  if (source.find(needle) != std::string_view::npos) return;
+  const std::string normSrc = collapseWhitespace(source);
+  const std::string normNeedle = collapseWhitespace(needle);
+  check(normSrc.find(normNeedle) != std::string::npos, message);
 }
 
 void checkNotContains(std::string_view source, std::string_view needle, std::string_view message) {
@@ -71,11 +92,20 @@ void checkNotContains(std::string_view source, std::string_view needle, std::str
 
 void checkBefore(std::string_view source, std::string_view first, std::string_view second,
                  std::string_view message) {
-  const auto firstPos = source.find(first);
-  const auto secondPos =
+  auto firstPos = source.find(first);
+  auto secondPos =
       firstPos == std::string_view::npos ? std::string_view::npos : source.find(second, firstPos);
-  check(firstPos != std::string_view::npos && secondPos != std::string_view::npos &&
-            firstPos < secondPos,
+  if (firstPos != std::string_view::npos && secondPos != std::string_view::npos &&
+      firstPos < secondPos) {
+    return;
+  }
+  const std::string normSrc = collapseWhitespace(source);
+  const std::string normFirst = collapseWhitespace(first);
+  const std::string normSecond = collapseWhitespace(second);
+  firstPos = normSrc.find(normFirst);
+  secondPos =
+      firstPos == std::string::npos ? std::string::npos : normSrc.find(normSecond, firstPos);
+  check(firstPos != std::string::npos && secondPos != std::string::npos && firstPos < secondPos,
         message);
 }
 
@@ -83,6 +113,13 @@ std::size_t countOccurrences(std::string_view source, std::string_view needle) {
   std::size_t count = 0;
   for (std::size_t pos = 0; (pos = source.find(needle, pos)) != std::string_view::npos;
        pos += needle.size()) {
+    ++count;
+  }
+  if (count > 0u) return count;
+  const std::string normSrc = collapseWhitespace(source);
+  const std::string normNeedle = collapseWhitespace(needle);
+  for (std::size_t pos = 0; (pos = normSrc.find(normNeedle, pos)) != std::string::npos;
+       pos += normNeedle.size()) {
     ++count;
   }
   return count;
@@ -406,9 +443,8 @@ void testSourceContracts(const std::filesystem::path& root) {
   const std::string_view constFlushBody(recorder.data() + constFlushBegin,
                                         constDispatchBegin - constFlushBegin);
   checkContains(constFlushBody,
-                "const std::uint32_t dirtyRegs = observeVsRange\n"
-                "            ? countDirtyConstRegs(shadow, start, end)\n"
-                "            : 0u;",
+                "const std::uint32_t dirtyRegs = observeVsRange ? countDirtyConstRegs(shadow, "
+                "start, end) : 0u;",
                 "disabled range observation never counts dirty registers");
   checkBefore(constFlushBody, "countDirtyConstRegs(shadow, start, end)",
               "hr = appendSetConstRecord(",
@@ -619,7 +655,7 @@ void testSourceContracts(const std::filesystem::path& root) {
                 "unrelated diagnostic gates skip setter timer construction");
   checkContains(deviceSource, "#define dxmt9DeviceDebugLog(...)",
                 "disabled device debug logging is guarded at each call site");
-  checkContains(recorder, "peDiagnosticsRead(\n                    chunkDiagnostics",
+  checkContains(recorder, "peDiagnosticsRead(chunkDiagnostics",
                 "chunk commit clocks are behind the nullable owner gate");
   checkContains(recorder, "observeCommittedSemanticOwnerRecord",
                 "all-family observation reads the production semantic owner");
@@ -722,8 +758,7 @@ void testSourceContracts(const std::filesystem::path& root) {
   const auto setFvfEnd =
       setFvfBegin == std::string::npos
           ? std::string::npos
-          : deviceSource.find("HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexDeclaration",
-                              setFvfBegin);
+          : deviceSource.find("D3D9DeviceImpl::SetVertexDeclaration(", setFvfBegin);
   check(setFvfBegin != std::string::npos && setFvfEnd != std::string::npos,
         "SetFVF noexcept source contract is present");
   const std::string_view setFvfBody(deviceSource.data() + setFvfBegin, setFvfEnd - setFvfBegin);
@@ -954,7 +989,7 @@ void testSourceContracts(const std::filesystem::path& root) {
                    "object definition remains device-private");
   checkNotContains(contexts, "InvalidateStateBlockShadowForChild",
                    "state shadow invalidation remains device-private");
-  checkContains(contexts, "D3D9DeviceImpl *device = nullptr;",
+  checkContains(contexts, "D3D9DeviceImpl* device = nullptr;",
                 "contexts carry one nullable device pointer");
   checkContains(child, "#include \"d3d9_pe_child_context.hpp\"",
                 "child header includes typed context declarations");

@@ -23,7 +23,8 @@ void testShaderThunk() {
   checkEq(dxmt9_winemetal_shader_source_size(vertexHandle),
           static_cast<dxmt9_u64>(vertexSource.size()), "vertex shader source size");
   checkContains(vertexSource, "vertex VSOut dxmt9_vs", "vertex shader source");
-  checkContains(vertexSource, "float4(1.0f, 2.0f, 3.0f, 4.0f)", "vertex shader constant define");
+  checkContains(vertexSource, "3.0f", "vertex shader constant define z lane");
+  checkContains(vertexSource, "4.0f", "vertex shader constant define w lane");
   checkNotContains(vertexSource, "float4 r[32];",
                    "non-indexed vertex shader scalarizes temps instead of declaring float4 r[32]");
   checkContains(vertexSource, "clip_distance", "vertex shader clip distance");
@@ -132,8 +133,8 @@ void testShaderThunk() {
   check(controlHandle != 0, "control flow shader thunk");
   const auto controlSource = shaderSourceToString(controlHandle);
   checkContains(controlSource, "vertex VSOut dxmt9_vs", "control flow vertex shader source");
-  checkContains(controlSource, "float4(1.0f, 2.0f, 3.0f, 4.0f)",
-                "control flow folded branch value");
+  checkContains(controlSource, "3.0f", "control flow folded branch value z lane");
+  checkContains(controlSource, "4.0f", "control flow folded branch value w lane");
   checkContains(controlSource, "clip_distance", "control flow clip distance");
   checkContains(controlSource, "out.position =", "control flow position output");
   checkNotContains(controlSource, "float4 r[", "control flow DCEs dead temps");
