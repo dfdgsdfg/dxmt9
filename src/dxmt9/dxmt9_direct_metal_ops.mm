@@ -148,6 +148,15 @@ bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle
   id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst.texture.handle});
   const std::uint64_t srcOwnerId = resolveOwningTextureId(srcH);
   const std::uint64_t dstOwnerId = resolveOwningTextureId(dstH);
+  crossFrameLedger_.noteReadOrLoad(srcOwnerId, 0x7u);
+  const bool fullDstCopy =
+      (to.left == 0 && to.top == 0 && to.right == std::int32_t(dst.desc.width) &&
+       to.bottom == std::int32_t(dst.desc.height));
+  if (fullDstCopy) {
+    crossFrameLedger_.noteFullClear(dstOwnerId, 1u);
+  } else {
+    crossFrameLedger_.noteReadOrLoad(dstOwnerId, 1u);
+  }
   const auto blitPlan = cbHazardTracker_.planBlit(srcOwnerId, dstOwnerId);
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
@@ -229,6 +238,9 @@ bool MetalDirectBackendOps::emitQueryIssue(std::span<const std::byte> payload,
     deviceUsesOcclusionQueries_ = true;
     setDirectWireActiveOcclusionScope(queue_, std::move(outcome.activeOcclusionScope));
   }
+  if (outcome.timestampResult) {
+    recordTimestampQuery(std::move(outcome.timestampResult), /*inPass=*/false, seq);
+  }
   activeCbHasEncodedWork_ = true;
   return true;
 }
@@ -292,6 +304,9 @@ InPassQueryResult MetalDirectBackendOps::tryEmitInPassQueryIssue(
                              offset:0];
       }
     }
+  }
+  if (outcome.timestampResult) {
+    recordTimestampQuery(std::move(outcome.timestampResult), /*inPass=*/true, seq);
   }
   return InPassQueryResult::Handled;
 }
@@ -401,6 +416,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     auto* record = pool.findTexture(h.value);
     if (!record || !record->texture) return logDirectWireFailure(activeSeqId_);
     if (record->physicalMipLevels > 1u) {
+      crossFrameLedger_.noteReadOrLoad(h.value, 1u);
       bool ok = false;
       if (@available(macOS 26.0, *)) {
         @autoreleasepool {
@@ -535,6 +551,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       src = surface(w.msaaDepthHandleIndex);
       if (!validSurface(src)) return logDirectWireFailure(activeSeqId_);
     }
+    crossFrameLedger_.noteReadOrLoad(resolveOwningTextureId(srcH), 2u);
+    crossFrameLedger_.noteFullClear(dstH.value, 2u);
     bool ok = false;
     if (@available(macOS 26.0, *)) {
       @autoreleasepool {
@@ -601,6 +619,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
                                       std::max(1u, core::sampleCount(dst->desc.multiSampleType)))
               .get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
+    }
+    if (fullRectFill) {
+      crossFrameLedger_.noteFullClear(resolveOwningTextureId(dstH), 1u);
+    } else {
+      crossFrameLedger_.noteReadOrLoad(resolveOwningTextureId(dstH), 1u);
     }
     bool ok = false;
     if (@available(macOS 26.0, *)) {
@@ -789,6 +812,12 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           if (encoder) {
             const std::uint64_t stretchWriteId = resolveOwningTextureId(dstH);
             const std::uint64_t stretchReadId = resolveOwningTextureId(srcH);
+            crossFrameLedger_.noteReadOrLoad(stretchReadId, 0x7u);
+            if (fullDst) {
+              crossFrameLedger_.noteFullClear(stretchWriteId, 1u);
+            } else {
+              crossFrameLedger_.noteReadOrLoad(stretchWriteId, 1u);
+            }
             const auto stretchPlan = cbHazardTracker_.planRenderPass(
                 std::span<const std::uint64_t>(&stretchWriteId, 1u),
                 std::span<const std::uint64_t>(&stretchReadId, 1u), false, false);

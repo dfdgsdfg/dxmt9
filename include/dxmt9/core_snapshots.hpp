@@ -2042,6 +2042,9 @@ public:
                : std::nullopt;
   }
   bool deferredBackendFence() const noexcept { return bool(backendFence_.marker); }
+  void setTimestampResult(query::TimestampResultRef ts) noexcept {
+    timestampResult_ = std::move(ts);
+  }
   HRESULT getData(void* output, size_t size, u32 flags, u64 completedSequenceId) const;
 
 private:
@@ -2052,6 +2055,7 @@ private:
   u64 issueDeviceEpoch_ = 0;
   query::EndReceipt backendFence_{};
   std::shared_ptr<query::OcclusionResult> occlusionResult_;
+  query::TimestampResultRef timestampResult_;
   bool failedIssue_ = false;
   u64 issuedSequenceId_ = 0;
   bool active_ = false;

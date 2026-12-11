@@ -16,6 +16,7 @@ struct DirectQueryIssueOutcome {
   bool ok = false;
   bool occlusionScopeChanged = false;
   query::OcclusionScopeRef activeOcclusionScope{};
+  query::TimestampResultRef timestampResult{};
 };
 struct DirectQueryIssueAdapter {
   DirectQueryIssueOutcome (*issue)(void* userdata, std::uint64_t queryIdentity, std::uint32_t flags,

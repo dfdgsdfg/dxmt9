@@ -52,6 +52,14 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
     for (const auto& v : visibilityPool_->freeList)
       untrackBuf(v.buffer.handle);
   }
+  if (!cbTimestampHeaps_.empty() || !timestampContributions_.empty()) {
+    resolveTimestampContributions(timestampHeapPool_, std::move(cbTimestampHeaps_),
+                                  timestampContributions_, false);
+    cbTimestampHeaps_.clear();
+    timestampContributions_.clear();
+    activeCbTimestampHeap_ = nullptr;
+    activeCbTimestampNextSlot_ = 0u;
+  }
   if (activeMetal4RenderEncoder_) {
     if (@available(macOS 26.0, *)) {
       [(__bridge id<MTL4RenderCommandEncoder>)activeMetal4RenderEncoder_ release];
@@ -242,6 +250,19 @@ bool MetalDirectBackendOps::resolveSurfaceIsDiscardable(core::Handle surface) co
   return s && s->desc.depthStencil && s->desc.discardable;
 }
 
+std::uint8_t MetalDirectBackendOps::resolveSurfaceCrossFrameDiscardMask(
+    core::Handle surface) const {
+  if (!surface) return 0u;
+  const auto* s = findCachedSurface(surface.value);
+  if (!s) return 0u;
+  std::uint8_t mask =
+      (s->desc.depthStencil && s->desc.discardable) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
+  const std::uint64_t owningId = resolveOwningTextureId(surface);
+  mask |= crossFrameLedger_.eligibleDiscardMask(owningId, /*allowColor=*/!s->desc.depthStencil,
+                                                /*allowDepthStencil=*/s->desc.depthStencil);
+  return mask;
+}
+
 bool MetalDirectBackendOps::resolveSampledTextureIsWritable(core::Handle tex) const {
   if (!tex) return false;
   const auto* t = findCachedTexture(tex.value);
@@ -417,6 +438,12 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     colorAttach[i].deferStore = deferColor;
     if (hasResolve) colorResolveMask |= static_cast<std::uint8_t>(1u << i);
     if (discardColor) colorDiscardMask |= static_cast<std::uint8_t>(1u << i);
+    const std::uint64_t rtOwnerId = resolveOwningTextureId(rts[i]);
+    if (colorLoad == MTLLoadActionClear) {
+      crossFrameLedger_.noteFullClear(rtOwnerId, 1u);
+    } else if (colorLoad == MTLLoadActionLoad) {
+      crossFrameLedger_.noteReadOrLoad(rtOwnerId, 1u);
+    }
   }
   bool depthStorePending = false, stencilStorePending = false;
   bool depthEagerDiscard = false, stencilEagerDiscard = false;
@@ -501,6 +528,26 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     }
     dsMtlTex = metal_direct::mtlTexture(s->texture);
     outStencilAttached = dsHasStencil;
+    const std::uint64_t dsOwnerId = resolveOwningTextureId(ds);
+    if (dsHasDepth) {
+      if (dsClearDepth) {
+        crossFrameLedger_.noteFullClear(dsOwnerId, 2u);
+      } else if (depthLoad == MTLLoadActionLoad) {
+        crossFrameLedger_.noteReadOrLoad(dsOwnerId, 2u);
+      }
+    }
+    if (dsHasStencil) {
+      if (dsClearStencil) {
+        crossFrameLedger_.noteFullClear(dsOwnerId, 4u);
+      } else if (stencilLoad == MTLLoadActionLoad) {
+        crossFrameLedger_.noteReadOrLoad(dsOwnerId, 4u);
+      }
+    }
+  }
+  if (hints.valid) {
+    for (std::uint8_t k = 0u; k < hints.sampledTexCount && k < hints.sampledTexIds.size(); ++k) {
+      crossFrameLedger_.noteReadOrLoadIfTracked(hints.sampledTexIds[k], 0x7u);
+    }
   }
   if (!any) {
     util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
@@ -953,6 +1000,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     for (auto h : rts) {
       const auto* s = findCachedSurface(h.value);
       if (!s || !s->texture) continue;
+      crossFrameLedger_.noteReadOrLoad(resolveOwningTextureId(h), 1u);
       if (s->isMemoryless) {
         if (!pool.promoteMemorylessSurfaceToPrivate(device, queue_.limits(), h, activeSeqId_)) {
           return logDirectWireFailure(activeSeqId_);
@@ -1026,6 +1074,9 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   const bool writeDepth = hasDepth && (clear.flags & 2u);
   const bool writeStencil = hasStencil && (clear.flags & 4u);
   if (!writeDepth && !writeStencil) return true;
+  crossFrameLedger_.noteReadOrLoad(
+      resolveOwningTextureId(ds),
+      static_cast<std::uint8_t>((writeDepth ? 2u : 0u) | (writeStencil ? 4u : 0u)));
   if (s->isMemoryless) {
     if (!pool.promoteMemorylessSurfaceToPrivate(device, queue_.limits(), ds, activeSeqId_)) {
       return logDirectWireFailure(activeSeqId_);

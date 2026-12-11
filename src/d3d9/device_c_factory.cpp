@@ -709,23 +709,38 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                 spin->clear(std::memory_order_release);
               }
             }
-          } else if ((q->obj->type() == core::QueryType::Event ||
-                      q->obj->type() == core::QueryType::Timestamp) &&
-                     !isBegin) {
+          } else if (q->obj->type() == core::QueryType::Timestamp && !isBegin) {
             const std::uint64_t endGen = ++q->unixEndGen;
-            const std::uint64_t publishedVal =
-                (q->obj->type() == core::QueryType::Timestamp) ? seq : 1u;
+            auto tsRes = std::make_shared<query::TimestampResult>();
+            q->obj->setTimestampResult(tsRes);
+            while (spin->test_and_set(std::memory_order_acquire)) {
+            }
+            const auto tok = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
+            __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
+            spin->clear(std::memory_order_release);
+            tsRes->bindSharedSlot(slot, spin, owner->sharedQueryTable, tok, endGen, seq, devEpoch);
+            if (!out.ok) {
+              tsRes->publish(0u, false);
+            } else {
+              out.timestampResult = std::move(tsRes);
+            }
+          } else if (q->obj->type() == core::QueryType::Event && !isBegin) {
+            const std::uint64_t endGen = ++q->unixEndGen;
             while (spin->test_and_set(std::memory_order_acquire)) {
             }
             const auto tok = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
             __atomic_store_n(&slot->activeToken, tok, __ATOMIC_RELEASE);
             __atomic_store_n(&slot->endSeqId, seq, __ATOMIC_RELAXED);
-            __atomic_store_n(&slot->resultValue, publishedVal, __ATOMIC_RELAXED);
+            __atomic_store_n(&slot->resultValue, 1u, __ATOMIC_RELAXED);
             __atomic_store_n(&slot->epoch, devEpoch, __ATOMIC_RELAXED);
             __atomic_store_n(&slot->failed, out.ok ? 0u : 1u, __ATOMIC_RELAXED);
             __atomic_store_n(&slot->readyGen, endGen, __ATOMIC_RELEASE);
             spin->clear(std::memory_order_release);
           }
+        } else if (q->obj->type() == core::QueryType::Timestamp && !isBegin && out.ok) {
+          auto tsRes = std::make_shared<query::TimestampResult>();
+          q->obj->setTimestampResult(tsRes);
+          out.timestampResult = std::move(tsRes);
         }
         const auto encoded = q->pollState->encodedIssueCount.load(std::memory_order_relaxed);
         const auto admitted = q->pollState->admittedIssueCount.load(std::memory_order_acquire);

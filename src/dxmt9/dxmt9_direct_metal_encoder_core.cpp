@@ -159,7 +159,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           return ops.resolveAttachmentClearFacts(rts, ds, clearFlags, vp, sc, scEn);
         },
         options.lookaheadChunks, [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); },
-        [&](core::Handle h) { return ops.resolveSurfaceIsDiscardable(h); },
+        [&](core::Handle h) { return ops.resolveSurfaceCrossFrameDiscardMask(h); },
         [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); },
         ops.supportsInPassQueries());
   }

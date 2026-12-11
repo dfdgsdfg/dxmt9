@@ -210,6 +210,7 @@ Query::~Query() {
 void Query::begin(u64 sequenceId) {
   ++issueOrdinal_;
   backendFence_ = {};
+  timestampResult_.reset();
   failedIssue_ = false;
   active_ = true;
   issuedSequenceId_ = sequenceId;
@@ -219,6 +220,7 @@ void Query::begin(u64 sequenceId) {
 void Query::end(u64 sequenceId) {
   ++issueOrdinal_;
   backendFence_ = {};
+  timestampResult_.reset();
   failedIssue_ = false;
   active_ = false;
   issuedSequenceId_ = sequenceId;
@@ -1048,6 +1050,12 @@ HResult Device::getQueryData(const std::shared_ptr<Query>& query, void* output, 
         if (query->occlusionResult_) {
           if (!query->occlusionResult_->readableAfterFence()) return D3DERR_DEVICELOST;
           query->resolve(query->occlusionResult_->samples.load(std::memory_order_acquire));
+        } else if (query->timestampResult_ &&
+                   query->timestampResult_->ready.load(std::memory_order_acquire)) {
+          if (query->timestampResult_->failed.load(std::memory_order_acquire)) {
+            return D3DERR_DEVICELOST;
+          }
+          query->resolve(query->timestampResult_->timestampNs.load(std::memory_order_acquire));
         }
       }
       // The backend receipt proved THIS issue complete. Do not advance the

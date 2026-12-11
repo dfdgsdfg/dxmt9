@@ -3,6 +3,7 @@
 // Unix-only Metal contract shared by the direct pass/draw/ops/decoder TUs.
 // Never import this header into the pointer-free wire or PE boundary.
 #include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_cross_frame_elision.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_tbdr_barrier_tracker.hpp"
 #include "dxmt9_direct_argbuf_cache.hpp"
@@ -70,6 +71,7 @@ public:
   std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const override;
   bool resolveSurfaceIsMsaa(core::Handle surface) const override;
   bool resolveSurfaceIsDiscardable(core::Handle surface) const override;
+  std::uint8_t resolveSurfaceCrossFrameDiscardMask(core::Handle surface) const override;
   std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const noexcept override {
     return tex.value;
   }
@@ -448,6 +450,32 @@ private:
                                             bool completedOk) noexcept;
   static void returnVisibilityBuffersToPool(const std::shared_ptr<VisibilityBufferPool>& pool,
                                             std::vector<VisibilityBufferSlice>&& buffers) noexcept;
+
+  static constexpr std::size_t kTimestampSlotsPerHeap = 256u;
+  struct TimestampHeapPool {
+    std::mutex mutex;
+    std::vector<void*> freeList;  // retained id<MTL4CounterHeap>
+    ~TimestampHeapPool();
+  };
+  struct TimestampContribution {
+    query::TimestampResultRef result;
+    void* heap = nullptr;  // borrowed from cbTimestampHeaps_ for this CB
+    std::size_t slot = 0u;
+    std::uint64_t fallbackSeq = 0u;
+  };
+  std::shared_ptr<TimestampHeapPool> timestampHeapPool_ = std::make_shared<TimestampHeapPool>();
+  void* activeCbTimestampHeap_ =
+      nullptr;  // retained id<MTL4CounterHeap> owned by cbTimestampHeaps_
+  std::size_t activeCbTimestampNextSlot_ = 0u;
+  std::vector<void*> cbTimestampHeaps_;
+  std::vector<TimestampContribution> timestampContributions_;
+  bool ensureCbTimestampHeap();
+  void recordTimestampQuery(query::TimestampResultRef result, bool inPass,
+                            std::uint64_t fallbackSeq) noexcept;
+  static void resolveTimestampContributions(const std::shared_ptr<TimestampHeapPool>& pool,
+                                            std::vector<void*>&& heaps,
+                                            const std::vector<TimestampContribution>& contributions,
+                                            bool completedOk) noexcept;
   static void pinInlineStagingResidency(ResidencySetTracker& residency,
                                         const resources::Pool::StagingCopy& sc) noexcept;
   static void unpinInlineStagingResidency(
@@ -477,7 +505,10 @@ private:
     cbHazardTracker_.onCommandBufferCommitted();
     clearAuxPassDesc4Attachments();
   }
-  void resetQueueHazardState() noexcept { cbHazardTracker_.reset(); }
+  void resetQueueHazardState() noexcept {
+    cbHazardTracker_.reset();
+    crossFrameLedger_.reset();
+  }
   bool copySurfaceWithFence(core::Handle srcH, core::Handle dstH,
                             const resources::SurfaceRecord& src,
                             const resources::SurfaceRecord& dst, const core::Rect& from,
@@ -502,6 +533,7 @@ private:
   std::uint64_t lastPrefetchedChunkSeq_ = 0;
 
   CbHazardTracker cbHazardTracker_{};
+  CrossFrameTransientLedger crossFrameLedger_{};
   PassDagHints activePassHints_{};
   std::vector<resources::Pool::StagingCopy> cbInlineStagingCopies_;
   std::shared_ptr<std::atomic<bool>> chunkPrefixFailed_;

@@ -104,6 +104,9 @@ public:
     (void)surface;
     return false;
   }
+  virtual std::uint8_t resolveSurfaceCrossFrameDiscardMask(core::Handle surface) const {
+    return resolveSurfaceIsDiscardable(surface) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
+  }
   virtual std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const {
     return resolveOwningTextureId(tex);
   }

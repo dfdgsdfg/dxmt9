@@ -126,4 +126,51 @@ struct OcclusionScope {
 
 using OcclusionScopeRef = std::shared_ptr<const OcclusionScope>;
 
+// Metal 4 MTL4CounterHeap GPU timestamp query result (nanoseconds).
+// Published on GPU CB completion before the queue completion waterline advances.
+struct TimestampResult {
+  std::atomic<std::uint64_t> timestampNs{0u};
+  std::atomic<bool> ready{false};
+  std::atomic<bool> failed{false};
+  OcclusionSharedSlotBinding sharedSlot{};
+
+  void bindSharedSlot(D9CSharedQuerySlot* slot, std::atomic_flag* spinLock,
+                      std::shared_ptr<void> tableOwner, std::uint64_t token, std::uint64_t endGen,
+                      std::uint64_t endSeqId, std::uint32_t epoch) noexcept {
+    sharedSlot.slot = slot;
+    sharedSlot.spinLock = spinLock;
+    sharedSlot.tableOwner = std::move(tableOwner);
+    sharedSlot.token = token;
+    sharedSlot.endGen = endGen;
+    sharedSlot.endSeqId = endSeqId;
+    sharedSlot.epoch = epoch;
+    sharedSlot.endFailed = false;
+    sharedSlot.endSet = true;
+  }
+
+  void publish(std::uint64_t ns, bool ok) noexcept {
+    if (!ok) {
+      failed.store(true, std::memory_order_release);
+    } else {
+      timestampNs.store(ns, std::memory_order_release);
+    }
+    ready.store(true, std::memory_order_release);
+    if (!sharedSlot.slot || !sharedSlot.spinLock || !sharedSlot.endSet) {
+      return;
+    }
+    while (sharedSlot.spinLock->test_and_set(std::memory_order_acquire)) {
+    }
+    if (__atomic_load_n(&sharedSlot.slot->activeToken, __ATOMIC_ACQUIRE) == sharedSlot.token) {
+      __atomic_store_n(&sharedSlot.slot->endSeqId, sharedSlot.endSeqId, __ATOMIC_RELAXED);
+      __atomic_store_n(&sharedSlot.slot->resultValue, ok ? ns : 0u, __ATOMIC_RELAXED);
+      __atomic_store_n(&sharedSlot.slot->epoch, sharedSlot.epoch, __ATOMIC_RELAXED);
+      __atomic_store_n(&sharedSlot.slot->failed, ok ? 0u : 1u, __ATOMIC_RELAXED);
+      __atomic_store_n(&sharedSlot.slot->readyGen, sharedSlot.endGen, __ATOMIC_RELEASE);
+    }
+    sharedSlot.spinLock->clear(std::memory_order_release);
+  }
+};
+
+using TimestampResultRef = std::shared_ptr<TimestampResult>;
+
 }  // namespace dxmt9::query

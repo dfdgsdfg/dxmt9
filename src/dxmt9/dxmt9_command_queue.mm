@@ -374,6 +374,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
     const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_TIMEOUT_MS");
     return (val && *val >= 1u) ? *val : 3u;
   }();
+  static const std::uint32_t kDeferredCbOpenPassTimeoutMs = []() -> std::uint32_t {
+    const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_TIMEOUT_MS");
+    return (val && *val >= 1u) ? *val : 8u;
+  }();
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
     const auto progress = directEncodeQueue_.progress();
@@ -419,8 +423,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
   };
   while (true) {
     if (lastDeferredSeq != 0 || ops.hasActiveCommandBuffer()) {
+      const std::uint32_t waitTimeoutMs =
+          ops.hasOpenRenderPass() ? kDeferredCbOpenPassTimeoutMs : kDeferredCbTimeoutMs;
       const auto dq = directEncodeQueue_.dequeueNextWireChunkForDeferred(
-          item, std::chrono::milliseconds(kDeferredCbTimeoutMs), lastDeferredSeq, false);
+          item, std::chrono::milliseconds(waitTimeoutMs), lastDeferredSeq, false);
       if (dq == direct_wire::DequeueStatus::FlushRequested ||
           dq == direct_wire::DequeueStatus::Timeout) {
         if (!flushDeferred()) return;
