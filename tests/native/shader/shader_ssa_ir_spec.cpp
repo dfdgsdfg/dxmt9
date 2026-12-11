@@ -1022,6 +1022,39 @@ void testCseAndDeadBranchKeepIfNodeCondValid() {
   }
 }
 
+void testFmaFusionMulAdd() {
+  // Single-use `mul r0, c0, c1; add oC0, r0, c2` must fuse to TernaryKind::Mad (fma).
+  const std::vector<u32> words = {
+      0xffff0200u,
+      makeInst(kD3DSIO_MUL, 3u),
+      makeDst(kD3DSPR_TEMP, 0u),
+      makeSrc(kD3DSPR_CONST, 0u),
+      makeSrc(kD3DSPR_CONST, 1u),
+      makeInst(kD3DSIO_ADD, 3u),
+      makeDst(kD3DSPR_COLOROUT, 0u),
+      makeSrc(kD3DSPR_TEMP, 0u),
+      makeSrc(kD3DSPR_CONST, 2u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+  const SpirvModule decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+      makeShaderRef(0x9201u, words), false, DrawDesc{});
+  IrModule ir = lowerD3dbcToSsaIr(decoded);
+  optimizeSsaIr(ir);
+  const VerifyResult vr = verifyIr(ir);
+  check(vr.ok, "FMA-fused IR must verify: " + vr.error);
+  bool foundMad = false;
+  bool foundMul = false;
+  for (const auto& inst : ir.instructions) {
+    if (inst.dead) continue;
+    if (const auto* t = std::get_if<TernaryOp>(&inst.payload)) {
+      if (t->op == TernaryKind::Mad) foundMad = true;
+    } else if (const auto* b = std::get_if<BinaryOp>(&inst.payload)) {
+      if (b->op == BinaryKind::Mul) foundMul = true;
+    }
+  }
+  check(foundMad && !foundMul, "single-use Mul+Add must fuse into TernaryKind::Mad and DCE Mul");
+}
+
 }  // namespace
 
 int main() {
@@ -1031,6 +1064,7 @@ int main() {
     runDifferentialVmPropertyTests();
     testPs30FogAndTexcoordLocationNoCollision();
     testCseAndDeadBranchKeepIfNodeCondValid();
+    testFmaFusionMulAdd();
     std::cout << "dxmt9-shader-ssa-ir-spec: PASS\n";
     return 0;
   } catch (const std::exception& e) {

@@ -75,12 +75,14 @@ normal_models=(
   DenseResourceIdAndSpscQueue
   ShaderDualBackendCache
   UnifiedShaderIrPipeline
+  Metal4PassFenceAndVisibility
+  ConstRingCrossCbRetentionAndPresentPacing
 )
 
-expected_normal_count=65
+expected_normal_count=67
 expected_progress_count=4
-expected_counterexample_count=167
-expected_cfg_count=236
+expected_counterexample_count=173
+expected_cfg_count=244
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -291,6 +293,12 @@ counterexample_models=(
   "UnifiedShaderIrPipeline|.bypass-abi.counterexample|Invariant (SingleIrIdentity|NoBypassAbiContract) is violated"
   "UnifiedShaderIrPipeline|.dual-clip-distance.counterexample|Invariant SingleClipDistanceInvariant is violated"
   "UnifiedShaderIrPipeline|.air-bypass-fallback.counterexample|Invariant FailClosedAirFallback is violated"
+  "Metal4PassFenceAndVisibility|.bad-global-dedup.counterexample|Invariant NoOrderViolation is violated"
+  "Metal4PassFenceAndVisibility|.bad-raw-no-visibility.counterexample|Invariant NoCacheCoherenceFault is violated"
+  "Metal4PassFenceAndVisibility|.bad-unsignaled-present-fence.counterexample|Invariant NoUnsignaledFenceWait is violated"
+  "ConstRingCrossCbRetentionAndPresentPacing|.bad-no-extend-span.counterexample|Invariant NoConstSliceOverwriteWhileInFlight is violated"
+  "ConstRingCrossCbRetentionAndPresentPacing|.bad-no-wrap-epoch.counterexample|Invariant NoStaleCrossEpochReuse is violated"
+  "ConstRingCrossCbRetentionAndPresentPacing|.bad-sync-bypass.counterexample|Invariant PresentLatencyBoundedAndSyncPreserved is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

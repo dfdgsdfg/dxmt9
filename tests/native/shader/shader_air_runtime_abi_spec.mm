@@ -1439,6 +1439,89 @@ void testUnifiedMslVsDirectAirRuntimeAbiParity(id<MTLDevice> dev, id<MTLCommandQ
   std::cout << "  Wave 3 Unified MSL vs Direct AIR runtime ABI parity: PASS\n";
 }
 
+void testDirectAirBankedFloatAndCompactIntParity(id<MTLDevice> dev) {
+  // Verify Direct AIR supports Phase A direct banked VS (buffer 21..28) & PS (buffer 6..12)
+  // float constants plus defFloats folding and produces Metal-validated MTLLibraries.
+  const std::vector<u32> vsWords = {
+      0xfffe0300u, 0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
+      0x0200001fu, 0x80000000u, 0xe00f0000u,               // dcl_position o0
+      0x03000002u, 0xe00f0000u, 0x90e40000u, 0xa0e40025u,  // add o0, v0, c37 (bank 1, slot 5)
+      0x0000ffffu,
+  };
+  const std::vector<u32> psWords = {
+      0xffff0300u,
+      // def c0, 0.25, 0.5, 0.75, 1.0
+      0x05000051u,
+      0xa00f0000u,
+      0x3e800000u,
+      0x3f000000u,
+      0x3f400000u,
+      0x3f800000u,
+      // add oC0, c0, c64 (bank 2, slot 0)
+      0x03000002u,
+      0x800f0800u,
+      0xa0e40000u,
+      0xa0e40040u,
+      0x0000ffffu,
+  };
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ctx.useStageInVertexFetch = true;
+  ctx.vsDirectBankedFloat = true;
+  ctx.psDirectBankedFloat = true;
+  ctx.vertexShader = makeShaderRef(0xBEEF01u, vsWords);
+  ctx.pixelShader = makeShaderRef(0xBEEF02u, psWords);
+  ctx.vertexDecl.elements = {{0u, 0u, 2u /* FLOAT3 */, 0u, 0u /* POSITION */, 0u}};
+
+  const auto vsDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+  const auto psDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  IrModule psIr = lowerD3dbcToSsaIr(psDec);
+  optimizeSsaIr(vsIr);
+  optimizeSsaIr(psIr);
+  lowerRuntimeAbi(vsIr, &vsDec, ctx);
+  lowerRuntimeAbi(psIr, &psDec, ctx);
+  check(vsIr.abiContract.has_value() && vsIr.abiContract->usesVsBankedFloat,
+        "VS ABI must enable usesVsBankedFloat");
+  check(psIr.abiContract.has_value() && psIr.abiContract->usesPsBankedFloat,
+        "PS ABI must enable usesPsBankedFloat");
+
+  const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  const auto psAir = emitSsaIrToMetallib(psIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  check(vsAir.ok, "Direct AIR banked VS failed: " + vsAir.error);
+  check(psAir.ok, "Direct AIR banked PS failed: " + psAir.error);
+
+  NSError* err = nil;
+  dispatch_data_t vd = dispatch_data_create(vsAir.metallibBytes.data(), vsAir.metallibBytes.size(),
+                                            nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  id<MTLLibrary> vsLib = [dev newLibraryWithData:vd error:&err];
+  check(vsLib != nil, "Banked AIR vsLib load failed");
+  dispatch_data_t pd = dispatch_data_create(psAir.metallibBytes.data(), psAir.metallibBytes.size(),
+                                            nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  id<MTLLibrary> psLib = [dev newLibraryWithData:pd error:&err];
+  check(psLib != nil, "Banked AIR psLib load failed");
+  id<MTLFunction> vf = [vsLib newFunctionWithName:@"dxmt9_vs"];
+  id<MTLFunction> pf = [psLib newFunctionWithName:@"dxmt9_fs"];
+  check(vf != nil && pf != nil, "Banked AIR entry functions missing");
+
+  MTLVertexDescriptor* vdesc = [MTLVertexDescriptor vertexDescriptor];
+  vdesc.attributes[0].format = MTLVertexFormatFloat3;
+  vdesc.attributes[0].offset = 0;
+  vdesc.attributes[0].bufferIndex = 1;
+  vdesc.layouts[1].stride = MTLBufferLayoutStrideDynamic;
+  vdesc.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  MTLRenderPipelineDescriptor* rpd = [[MTLRenderPipelineDescriptor alloc] init];
+  rpd.vertexFunction = vf;
+  rpd.fragmentFunction = pf;
+  rpd.vertexDescriptor = vdesc;
+  rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+  id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:rpd error:&err];
+  check(pso != nil, "Banked AIR PSO creation failed: " +
+                        std::string(err ? [[err localizedDescription] UTF8String] : ""));
+  std::cout << "  Direct AIR banked float & defFloats parity: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -1453,6 +1536,7 @@ int main() {
       testMrtODepthVFaceAndScratch(dev, q);
       testUnifiedMslVsDirectAirRuntimeAbiParity(dev, q);
       testRealPipelineCacheDualBackend(dev);
+      testDirectAirBankedFloatAndCompactIntParity(dev);
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";
