@@ -23,6 +23,7 @@ struct Metal4RenderStageFunctions {
   WMT::Reference<WMT::Library> fragmentLibrary{};
   std::string fragmentName{"dxmt9_fs"};
   Metal4FragmentConstants fragmentConstants{};
+  bool colorAttachmentMappingInherited = false;
 };
 
 bool useDirectAsyncMetalCompile() noexcept;

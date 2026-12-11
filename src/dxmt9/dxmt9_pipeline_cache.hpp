@@ -219,6 +219,10 @@ struct ShaderVariantKey {
   std::array<BlendAttachmentKey, core::kMaxRenderTargets> blend{};
   u32 depthFormat = 0;
   u32 stencilFormat = 0;
+  // Metal 4 1:1 TBDR subpass fusion PSO identity.
+  std::uint8_t fusedTileInputSampler = 0xffu;
+  std::uint8_t fusedTileLogicalSlot = 0xffu;
+  bool usesColorAttachmentMapping = false;
 
   friend bool operator==(const ShaderVariantKey&, const ShaderVariantKey&) = default;
 };

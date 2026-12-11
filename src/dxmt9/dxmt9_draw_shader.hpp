@@ -154,6 +154,11 @@ struct ShaderSourceContext {
   bool vsDirectBankedFloat = false;
   // Direct Metal 4 argument-table 7x32 PS float constant banks at [[buffer(6..12)]].
   bool psDirectBankedFloat = false;
+  // Metal 4 1:1 TBDR subpass fusion: when fusedTileInputSampler < 16 and
+  // fusedTileLogicalSlot < 4, the pixel shader lowers SampleTex on
+  // fusedTileInputSampler to on-chip tile memory [[color(fusedTileLogicalSlot)]].
+  std::uint8_t fusedTileInputSampler = 0xffu;
+  std::uint8_t fusedTileLogicalSlot = 0xffu;
 };
 
 ShaderSourceContext makeShaderSourceContext(const core::DrawShaderLayoutContext& layout,

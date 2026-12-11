@@ -284,6 +284,9 @@ MTL4RenderPipelineDescriptor* newMetal4RenderPipelineDescriptor(
   desc.rasterSampleCount = std::max<NSUInteger>(1u, info.raster_sample_count);
   desc.inputPrimitiveTopology =
       static_cast<MTLPrimitiveTopologyClass>(info.input_primitive_topology);
+  if (stages.colorAttachmentMappingInherited) {
+    desc.colorAttachmentMappingState = MTL4LogicalToPhysicalColorAttachmentMappingStateInherited;
+  }
 
   id<MTLLibrary> vsLib = metal_direct::mtlLibrary(WMT::Library{stages.vertexLibrary.handle});
   MTL4FunctionDescriptor* vsDesc = makeMetal4FunctionDescriptor(vsLib, stages.vertexName, nullptr);

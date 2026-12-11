@@ -271,13 +271,25 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
     st.projected = true;
   }
 
-  const bool isFetch4 = stage < core::kMaxSamplers && (abi.fetch4SamplerMask & (1u << stage)) != 0u;
+  const bool isFusedTileInput =
+      (stage == abi.fusedTileInputSampler && abi.fusedTileLogicalSlot < 4u);
+  if (isFusedTileInput) {
+    st.kind = SampleKind::Plain;
+    st.projected = false;
+    st.flip2D = false;
+    st.biasOrLod.reset();
+    st.ddx.reset();
+    st.ddy.reset();
+  }
+
+  const bool isFetch4 = !isFusedTileInput && stage < core::kMaxSamplers &&
+                        (abi.fetch4SamplerMask & (1u << stage)) != 0u;
   if (isFetch4 && sDecl.textureType == core::TextureType::TwoD) {
     st.kind = SampleKind::Fetch4;
     st.biasOrLod.reset();
     st.ddx.reset();
     st.ddy.reset();
-  } else {
+  } else if (!isFusedTileInput) {
     if (abi.samplerLodBias && stage < core::kMaxTextureStages &&
         (st.kind == SampleKind::Plain || st.kind == SampleKind::Project ||
          st.kind == SampleKind::Bias)) {
@@ -775,7 +787,15 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
   abi.fetch4SamplerMask = static_cast<u16>(ctx.fetch4SamplerMask & 0xffffu);
   abi.x8AlphaOneTextureMask = static_cast<u16>(ctx.x8AlphaOneTextureMask & 0xffffu);
   abi.sampledDepthTextureMask = static_cast<u16>(ctx.sampledDepthTextureMask & 0xffffu);
-  abi.samplerLodBias = (mod.stage == D3DShaderStage::Pixel) && ctx.samplerLodBias && textured;
+  if (mod.stage == D3DShaderStage::Pixel &&
+      ctx.fusedTileInputSampler < core::kMaxFragmentSamplers && ctx.fusedTileLogicalSlot < 4u) {
+    abi.fusedTileInputSampler = ctx.fusedTileInputSampler;
+    abi.fusedTileLogicalSlot = ctx.fusedTileLogicalSlot;
+    abi.usedSamplerMask =
+        static_cast<u16>(abi.usedSamplerMask & ~(1u << abi.fusedTileInputSampler));
+  }
+  abi.samplerLodBias =
+      (mod.stage == D3DShaderStage::Pixel) && ctx.samplerLodBias && (abi.usedSamplerMask != 0u);
   abi.unboundTextureFallback = ctx.unboundTextureFallback;
   abi.boundTextureMask = 0u;
   for (size_t i = 0u; i < ctx.textures.size() && i < 16u; ++i) {

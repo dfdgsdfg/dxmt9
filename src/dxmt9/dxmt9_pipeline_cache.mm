@@ -837,6 +837,9 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // Diagnostic depth-only backend-shape probe: fragmentless and ordinary
   // draw PSOs must never alias even when their shader/input state matches.
   hash = mix(hash, static_cast<u64>(key.fragmentlessDepthOnly));
+  hash = mix(hash, static_cast<u64>(key.fusedTileInputSampler));
+  hash = mix(hash, static_cast<u64>(key.fusedTileLogicalSlot));
+  hash = mix(hash, static_cast<u64>(key.usesColorAttachmentMapping));
   hash = mix(hash, key.vsOutLayoutKey);
   hash = mix(hash, key.x8AlphaOneTextureMask);
   hash = mix(hash, static_cast<u64>(key.useStageInVertexFetch));
@@ -1385,6 +1388,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
   std::optional<d3d9bc::SpirvModule> cachedFsDec;
   std::optional<ir::IrModule> cachedFsIr;
   if (shaders::useAirShaderBackend() && !key.tileFfpMode && !key.tileFfpBaseColor &&
+      !key.usesColorAttachmentMapping &&
+      shaderSource.fusedTileInputSampler >= core::kMaxFragmentSamplers &&
       shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
       (key.fragmentlessDepthOnly ||
        shaderSource.pixelShader.kind == core::ShaderRef::Kind::Bytecode)) {
@@ -1540,6 +1545,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
                              WMT::Reference<WMT::Library> fsLib) {
       metal_async::Metal4RenderStageFunctions stages{};
       stages.vertexLibrary = std::move(vsLib);
+      stages.colorAttachmentMappingInherited = sk.usesColorAttachmentMapping;
       if (!sk.fragmentlessDepthOnly) {
         stages.fragmentLibrary = std::move(fsLib);
         if (!sk.airBackend && !sk.tileFfpMode && !sk.tileFfpBaseColor) {
