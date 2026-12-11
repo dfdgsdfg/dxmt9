@@ -108,9 +108,24 @@ public:
     return nullptr;
   }
 
+  // Bitmask of aspects (1=Color, 2=Depth, 4=Stencil) proven dead at the start
+  // of the analyzed chunk (valid only for resolving a deferred pass from the
+  // preceding chunk before any draw/clear in the current chunk executes).
+  std::uint8_t getDeadAspectsAtStartByHandle(std::uint64_t handleVal) const noexcept {
+    if (!valid_ || handleVal == 0u) return 0u;
+    for (std::uint32_t i = 0u; i < trackedCount_; ++i) {
+      if (tracked_[i].handle == handleVal) {
+        return static_cast<std::uint8_t>(~tracked_[i].liveMask & 0x7u);
+      }
+    }
+    return 0u;
+  }
+
   template <typename ResolveOwningTexIdFn, typename ResolveSampledTexOwningIdFn,
             typename ResolveSampledMaskFn, typename ResolveClearFactsFn,
-            typename ResolveSurfaceIsMsaaFn = std::nullptr_t>
+            typename ResolveSurfaceIsMsaaFn = std::nullptr_t,
+            typename ResolveSurfaceIsDiscardableFn = std::nullptr_t,
+            typename ResolveSampledTexIsWritableFn = std::nullptr_t>
   bool build(std::span<const std::byte> slab, std::span<const DirectWireHandleRef> handles,
              std::uint32_t recordCount, const DirectEncodeState& initialState,
              bool omitUnusedDsPass, bool perNRecordsEnabled, std::uint32_t perNMidChunkCap,
@@ -119,11 +134,30 @@ public:
              ResolveSampledMaskFn&& resolveSampledMaskForShaders,
              ResolveClearFactsFn&& resolveClearFacts,
              std::span<const ChunkLookaheadView> lookaheadChunks = {},
-             ResolveSurfaceIsMsaaFn&& resolveSurfaceIsMsaa = nullptr) noexcept {
+             ResolveSurfaceIsMsaaFn&& resolveSurfaceIsMsaa = nullptr,
+             ResolveSurfaceIsDiscardableFn&& resolveSurfaceIsDiscardable = nullptr,
+             ResolveSampledTexIsWritableFn&& resolveSampledTexIsWritable = nullptr) noexcept {
     reset();
     if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
       return false;
     }
+
+    auto surfaceIsDiscardable = [&](core::Handle h) noexcept -> bool {
+      if constexpr (!std::is_same_v<std::decay_t<ResolveSurfaceIsDiscardableFn>, std::nullptr_t>) {
+        return h && resolveSurfaceIsDiscardable(h);
+      } else {
+        (void)h;
+        return false;
+      }
+    };
+    auto sampledTexIsWritable = [&](core::Handle h) noexcept -> bool {
+      if constexpr (!std::is_same_v<std::decay_t<ResolveSampledTexIsWritableFn>, std::nullptr_t>) {
+        return h && resolveSampledTexIsWritable(h);
+      } else {
+        (void)h;
+        return false;
+      }
+    };
 
     // Track virtual state matching encodeWireChunk's pass-open/close transitions.
     std::array<core::Handle, 4> rts = initialState.renderTargets;
@@ -132,7 +166,13 @@ public:
     D9CRect sc = initialState.scissorRect;
     bool scissorEnabled = initialState.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u;
     bool zEnable = initialState.renderStates[core::RS_Z_ENABLE] != 0u;
+    bool zWriteEnable = initialState.renderStates[core::RS_Z_WRITE_ENABLE] != 0u;
+    std::uint32_t zFunc = initialState.renderStates[core::RS_Z_FUNC];
     bool stencilEnable = initialState.renderStates[core::RS_STENCIL_ENABLE] != 0u;
+    auto drawActuallyUsesDepth = [&]() noexcept -> bool {
+      return zEnable &&
+             (zWriteEnable || zFunc != static_cast<std::uint32_t>(core::CompareFunc::Always));
+    };
     core::Handle vs = initialState.vertexShader;
     core::Handle ps = initialState.pixelShader;
     std::array<core::Handle, 20> textures = initialState.textures;
@@ -167,7 +207,8 @@ public:
         }
       }
       if (initialState.openDs &&
-          !trackSurface(initialState.openDs.value, resolveOwningTexId(initialState.openDs))) {
+          !trackSurface(initialState.openDs.value, resolveOwningTexId(initialState.openDs),
+                        surfaceIsDiscardable(initialState.openDs))) {
         return false;
       }
     }
@@ -219,7 +260,7 @@ public:
         const std::uint64_t dsId = resolveOwningTexId(flushDs);
         flushEv.dsHandle = flushDs.value;
         flushEv.dsOwningTex = dsId;
-        if (!trackSurface(flushDs.value, dsId)) return false;
+        if (!trackSurface(flushDs.value, dsId, surfaceIsDiscardable(flushDs))) return false;
       }
       pendingClear.reset();
       return pushEvent(flushEv) != kInvalidIndex;
@@ -235,9 +276,10 @@ public:
           passEv.hasVertexSampledTex = true;
         }
         const std::uint64_t texId = resolveSampledTexOwningId(textures[slot]);
-        // Only track sampled textures whose owning texture was written by a render/clear
-        // node in this DAG; read-only asset textures never alias earlier attachments.
-        if (!isTrackedOwningId(texId)) continue;
+        // Track sampled textures either written earlier in this DAG or backed
+        // by a writable RT/DS attachment (which may have been written in a
+        // prior chunk); read-only static asset textures never alias attachments.
+        if (!isTrackedOwningId(texId) && !sampledTexIsWritable(textures[slot])) continue;
         bool already = false;
         for (std::uint8_t k = 0u; k < passEv.sampledTexCount; ++k) {
           if (passEv.sampledTexIds[k] == texId) {
@@ -343,6 +385,10 @@ public:
                   std::memcpy(&rs, secBytes.data() + e * desc.elementSize, sizeof(rs));
                   if (rs.state == core::RS_Z_ENABLE) {
                     zEnable = (rs.value != 0u);
+                  } else if (rs.state == core::RS_Z_WRITE_ENABLE) {
+                    zWriteEnable = (rs.value != 0u);
+                  } else if (rs.state == core::RS_Z_FUNC) {
+                    zFunc = rs.value;
                   } else if (rs.state == core::RS_STENCIL_ENABLE) {
                     stencilEnable = (rs.value != 0u);
                   } else if (rs.state == core::RS_SCISSOR_TEST_ENABLE) {
@@ -528,7 +574,7 @@ public:
               passEv.kind = EventKind::Pass;
               passEv.firstDrawRecordIndex = i;
               passEv.pendingClearAspects = pendingClear.aspects;
-              passEv.usesDepth = zEnable || ((pendingClear.aspects & 2u) != 0u);
+              passEv.usesDepth = drawActuallyUsesDepth() || ((pendingClear.aspects & 2u) != 0u);
               passEv.usesStencil = stencilEnable || ((pendingClear.aspects & 4u) != 0u);
               passEv.isLookahead = inLookahead;
 
@@ -547,7 +593,7 @@ public:
                 const std::uint64_t dsId = resolveOwningTexId(passDs);
                 passEv.dsHandle = passDs.value;
                 passEv.dsOwningTex = dsId;
-                if (!trackSurface(passDs.value, dsId)) return false;
+                if (!trackSurface(passDs.value, dsId, surfaceIsDiscardable(passDs))) return false;
                 if (writes.count < writes.owningTextures.size()) {
                   writes.owningTextures[writes.count++] = dsId;
                 }
@@ -564,7 +610,7 @@ public:
               pendingClear.reset();
             } else if (activePassEventIndex != kInvalidIndex) {
               auto& passEv = events_[activePassEventIndex];
-              passEv.usesDepth = passEv.usesDepth || zEnable;
+              passEv.usesDepth = passEv.usesDepth || drawActuallyUsesDepth();
               passEv.usesStencil = passEv.usesStencil || stencilEnable;
             }
 
@@ -630,7 +676,7 @@ public:
             const std::uint64_t dsId = resolveOwningTexId(ds);
             clearEv.dsHandle = ds.value;
             clearEv.dsOwningTex = dsId;
-            if (!trackSurface(ds.value, dsId)) return false;
+            if (!trackSurface(ds.value, dsId, surfaceIsDiscardable(ds))) return false;
           }
           const std::uint8_t fullDiscardable = static_cast<std::uint8_t>(
               (facts.requestedAspects & facts.backingPresentAspects) & 7u);
@@ -849,6 +895,7 @@ private:
     std::uint64_t handle = 0u;
     std::uint64_t owningId = 0u;
     std::uint8_t liveMask = 0x7u;
+    bool discardableDs = false;
   };
 
   bool isTrackedOwningId(std::uint64_t owningId) const noexcept {
@@ -859,15 +906,17 @@ private:
     return false;
   }
 
-  bool trackSurface(std::uint64_t handleVal, std::uint64_t owningId) noexcept {
+  bool trackSurface(std::uint64_t handleVal, std::uint64_t owningId,
+                    bool discardableDs = false) noexcept {
     if (handleVal == 0u && owningId == 0u) return true;
     for (std::uint32_t i = 0u; i < trackedCount_; ++i) {
       if (tracked_[i].handle == handleVal && tracked_[i].owningId == owningId) {
+        tracked_[i].discardableDs = tracked_[i].discardableDs || discardableDs;
         return true;
       }
     }
     if (trackedCount_ >= kMaxTrackedTextures) return false;
-    tracked_[trackedCount_++] = TrackedSurface{handleVal, owningId, 0x7u};
+    tracked_[trackedCount_++] = TrackedSurface{handleVal, owningId, 0x7u, discardableDs};
     return true;
   }
 
@@ -926,6 +975,11 @@ private:
         }
         if (ev.discardDepthStencilOnPresent && ev.autoDsHandle != 0u) {
           clearLiveByHandle(ev.autoDsHandle, 2u | 4u);
+        }
+        for (std::uint32_t ti = 0u; ti < trackedCount_; ++ti) {
+          if (tracked_[ti].discardableDs) {
+            tracked_[ti].liveMask &= static_cast<std::uint8_t>(~(2u | 4u));
+          }
         }
         continue;
       }

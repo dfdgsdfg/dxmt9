@@ -100,8 +100,16 @@ public:
     (void)surface;
     return false;
   }
+  virtual bool resolveSurfaceIsDiscardable(core::Handle surface) const {
+    (void)surface;
+    return false;
+  }
   virtual std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const {
     return resolveOwningTextureId(tex);
+  }
+  virtual bool resolveSampledTextureIsWritable(core::Handle tex) const {
+    (void)tex;
+    return false;
   }
   // Bitmask of D3D9 texture slots (bits 0..15 fragment, 16..19 vertex)
   // sampled by the active shaders/FFP stages; fake sinks default conservatively.

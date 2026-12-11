@@ -165,6 +165,18 @@ bool MetalDirectBackendOps::resolveSurfaceIsMsaa(core::Handle surface) const {
   return s && s->resolveTexture && core::sampleCount(s->desc.multiSampleType) > 1u;
 }
 
+bool MetalDirectBackendOps::resolveSurfaceIsDiscardable(core::Handle surface) const {
+  if (!surface) return false;
+  const auto* s = findCachedSurface(surface.value);
+  return s && s->desc.depthStencil && s->desc.discardable;
+}
+
+bool MetalDirectBackendOps::resolveSampledTextureIsWritable(core::Handle tex) const {
+  if (!tex) return false;
+  const auto* t = findCachedTexture(tex.value);
+  return t && (t->desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u;
+}
+
 PendingClearEligibilityInput MetalDirectBackendOps::resolveAttachmentClearFacts(
     const std::array<core::Handle, 4>& rts, core::Handle ds, std::uint32_t flags,
     const D9CViewport& viewport, const D9CRect& scissor, bool scissorEnabled) const {

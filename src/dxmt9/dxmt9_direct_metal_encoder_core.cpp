@@ -147,8 +147,11 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             const D9CViewport& vp, const D9CRect& sc, bool scEn) {
           return ops.resolveAttachmentClearFacts(rts, ds, clearFlags, vp, sc, scEn);
         },
-        options.lookaheadChunks, [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); });
+        options.lookaheadChunks, [&](core::Handle h) { return ops.resolveSurfaceIsMsaa(h); },
+        [&](core::Handle h) { return ops.resolveSurfaceIsDiscardable(h); },
+        [&](core::Handle h) { return ops.resolveSampledTextureIsWritable(h); });
   }
+  bool deferredPassFromPrevChunk = state_.passOpen;
   ops.prefetchLookaheadShaders(std::span<const std::byte>(chunk.slab.data(), chunk.slab.size()),
                                std::span<const DirectWireHandleRef>(chunk.handles),
                                header.recordCount, state_, options.lookaheadChunks);
@@ -234,9 +237,38 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         const bool changed =
             state_.passOpen && (state_.openRts != state_.renderTargets || dsIncompatible);
         if (hazard || changed) {
-          close();
+          std::uint8_t deferredDsDiscard = 0u;
+          std::uint8_t deferredColorDiscard = 0u;
+          if (deferredPassFromPrevChunk && passDag_.valid()) {
+            // Pre-existing deferred pass closing before any draw/clear in this chunk:
+            // resolve MTLStoreActionUnknown using the new chunk's start-of-chunk liveness.
+            auto isAliasedOpen = [&](std::uint64_t owningId) noexcept -> bool {
+              if (owningId == 0u) return false;
+              unsigned c = 0u;
+              for (auto rt : state_.openRts) {
+                if (rt && ops.resolveOwningTextureId(rt) == owningId) ++c;
+              }
+              if (state_.openDs && ops.resolveOwningTextureId(state_.openDs) == owningId) ++c;
+              return c > 1u;
+            };
+            if (state_.openDs && !isAliasedOpen(ops.resolveOwningTextureId(state_.openDs))) {
+              deferredDsDiscard = static_cast<std::uint8_t>(
+                  passDag_.getDeadAspectsAtStartByHandle(state_.openDs.value) & (2u | 4u));
+            }
+            for (std::size_t rtIdx = 0u; rtIdx < state_.openRts.size(); ++rtIdx) {
+              const auto rt = state_.openRts[rtIdx];
+              if (!rt || isAliasedOpen(ops.resolveOwningTextureId(rt))) continue;
+              if ((passDag_.getDeadAspectsAtStartByHandle(rt.value) & 1u) != 0u) {
+                deferredColorDiscard |= static_cast<std::uint8_t>(1u << rtIdx);
+              }
+            }
+          }
+          deferredPassFromPrevChunk = false;
+          close(deferredDsDiscard, deferredColorDiscard);
           if (hazard) ++result.rawHazardSplits;
           if (!split(true, true)) return fail();
+        } else {
+          deferredPassFromPrevChunk = false;
         }
         auto pendingClearSampleHazard = [&]() -> bool {
           if (!state_.pendingClear.aspects || !state_.nonNullTextureMask) return false;
@@ -399,6 +431,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
         }
       }
+      deferredPassFromPrevChunk = false;
       close(discardAspects, colorDiscardMask);
       if (wasOpen && !split(more, true)) return fail();
       if (canCoalescePendingClear(facts)) {
@@ -434,8 +467,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       std::uint8_t closeColorDiscard = 0u;
       if (state_.passOpen) {
         if (kind == DirectWireOpcodeClass::Present) {
-          if (state_.discardDepthStencilOnPresent && state_.openDs &&
-              state_.openDs == state_.autoDepthStencilHandle) {
+          if (state_.openDs && ((state_.discardDepthStencilOnPresent &&
+                                 state_.openDs == state_.autoDepthStencilHandle) ||
+                                ops.resolveSurfaceIsDiscardable(state_.openDs))) {
             closeDsDiscard |= (2u | 4u);
           }
           if (state_.discardBackbufferOnPresent &&
@@ -485,6 +519,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
         }
       }
+      deferredPassFromPrevChunk = false;
       close(closeDsDiscard, closeColorDiscard);
       if (!flushClear()) return fail();
       if (!split(more, boundary)) return fail();

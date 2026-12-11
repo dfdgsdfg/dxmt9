@@ -198,18 +198,19 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   retireCbRingSpans(0u, false, false);
   queue_.commitResidencySetIfDirty();
   queue_.noteOrphanBlitSubmitted();
-  lastCommittedMetal4Seq_ =
-      m4->commitCommandBuffer(activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
-                              [inlineCopies, visBuffers = std::move(visBuffers), visPool, queue](
-                                  bool ok, double, double) mutable {
-                                if (inlineCopies) {
-                                  unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
-                                }
-                                if (!visBuffers.empty()) {
-                                  returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
-                                }
-                                queue->completeOrphanBlit(ok);
-                              });
+  lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
+      activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
+      [inlineCopies, visBuffers = std::move(visBuffers), visPool, queue](bool ok, double,
+                                                                         double) mutable {
+        if (inlineCopies) {
+          unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
+        }
+        if (!visBuffers.empty()) {
+          returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
+        }
+        queue->completeOrphanBlit(ok);
+      },
+      NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
   activeCbHasEncodedWork_ = false;
   onCommandBufferCommitted();
   return true;
@@ -274,7 +275,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
               perf::countGpuCommandBufferTime(
                   static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
             }
-          });
+          },
+          NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
       ++committedSubCbs_;
       activeCbHasEncodedWork_ = false;
       onCommandBufferCommitted();
@@ -307,18 +309,23 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       std::memcpy(ptr, data, bytes);
       return constRing_.gpuAddress + off;
     };
+    const std::uint64_t presentSrcOwningId =
+        desc.sourceSurface ? resolveOwningTextureId(desc.sourceSurface) : 0u;
+    bool presentNeedsBarrier = activeCbNeedsIntraFenceWait_;
+    if (presentSrcOwningId != 0u) {
+      const auto presPlan = cbHazardTracker_.planRenderPass(
+          {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
+      presentNeedsBarrier = presentNeedsBarrier || presPlan.waitNeeded;
+    }
     encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
                         queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq,
-                        activeCbNeedsIntraFenceWait_, uploadBytes, presentOut);
-    if (desc.sourceSurface) {
-      const std::uint64_t presentSrcOwningId = resolveOwningTextureId(desc.sourceSurface);
-      if (presentSrcOwningId != 0u) {
-        if (presentOut.usedBlit) {
-          cbHazardTracker_.recordBlit(presentSrcOwningId, 0u);
-        } else {
-          cbHazardTracker_.recordRenderPass(
-              {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
-        }
+                        presentNeedsBarrier, uploadBytes, presentOut);
+    if (presentSrcOwningId != 0u) {
+      if (presentOut.usedBlit) {
+        cbHazardTracker_.recordBlit(presentSrcOwningId, 0u);
+      } else {
+        cbHazardTracker_.recordRenderPass(
+            {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
       }
     }
     bindingShadow_.invalidateAuxFsSlot0(true);
@@ -380,7 +387,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         }
         const bool prefixLatchOk = !prefixFailed || !prefixFailed->load(std::memory_order_acquire);
         queue->completeDirectWireChunk(seq, present, ordinal, selfOk && prefixLatchOk);
-      });
+      },
+      NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
   chunkPrefixFailed_.reset();
   activeCbHasEncodedWork_ = false;
   onCommandBufferCommitted();

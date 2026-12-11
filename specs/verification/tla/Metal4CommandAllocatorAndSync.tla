@@ -4,15 +4,26 @@ EXTENDS Naturals, TLC
 CONSTANTS
   AllowInFlightAllocatorReset,
   SignalDrawableAfterPresent,
-  AllowPrematureResidencyRemoval
+  AllowPrematureResidencyRemoval,
+  UseMaxSignaledWatermark
 
 Allocators == {1, 2}
 MaxSeq == 3
 
+ContiguousWatermark(S) ==
+  CHOOSE k \in 0..MaxSeq :
+    /\ \A j \in 1..k : j \in S
+    /\ (k = MaxSeq \/ (k + 1) \notin S)
+
+MaxWatermark(S) ==
+  IF S = {} THEN 0
+  ELSE CHOOSE k \in S : \A j \in S : j <= k
+
 VARIABLES
   allocState,          \* [a \in Allocators |-> "Idle" | "Recording" | "Submitted"]
   allocLastSeq,        \* [a \in Allocators |-> 0..MaxSeq]
-  completedSeq,        \* 0..MaxSeq via MTLSharedEvent
+  completedSet,        \* SUBSET (1..MaxSeq): exact set of CBs completed on GPU (allows out-of-order)
+  completedSeq,        \* 0..MaxSeq watermark observed by CPU
   nextSeq,             \* 0..MaxSeq
   activeCbOpen,        \* BOOLEAN
   activeAlloc,         \* 0 or a \in Allocators
@@ -29,7 +40,7 @@ VARIABLES
   residencyFault       \* BOOLEAN
 
 vars == <<
-  allocState, allocLastSeq, completedSeq, nextSeq,
+  allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
   activeCbOpen, activeAlloc, drawableState,
   crossEventSignal, consumerWaitedVal,
   resState, resRetireSeq, resBoundInRecording, resInFlightMaxSeq,
@@ -41,6 +52,7 @@ resVars == <<resState, resRetireSeq, resBoundInRecording, resInFlightMaxSeq, res
 Init ==
   /\ allocState = [a \in Allocators |-> "Idle"]
   /\ allocLastSeq = [a \in Allocators |-> 0]
+  /\ completedSet = {}
   /\ completedSeq = 0
   /\ nextSeq = 0
   /\ activeCbOpen = FALSE
@@ -64,26 +76,26 @@ BeginCb(a) ==
      \/ /\ allocState[a] = "Submitted"
         /\ \/ allocLastSeq[a] <= completedSeq
            \/ AllowInFlightAllocatorReset
-  /\ IF allocState[a] = "Submitted" /\ allocLastSeq[a] > completedSeq
+  /\ IF allocState[a] = "Submitted" /\ allocLastSeq[a] \notin completedSet
      THEN allocatorFault' = TRUE
      ELSE UNCHANGED allocatorFault
   /\ allocState' = [allocState EXCEPT ![a] = "Recording"]
   /\ activeCbOpen' = TRUE
   /\ activeAlloc' = a
-  /\ UNCHANGED <<allocLastSeq, completedSeq, nextSeq, drawableState,
+  /\ UNCHANGED <<allocLastSeq, completedSet, completedSeq, nextSeq, drawableState,
                  crossEventSignal, consumerWaitedVal, drawableFault, crossQueueFault, resVars>>
 
 AcquireDrawable ==
   /\ drawableState = "Idle"
   /\ drawableState' = "Acquired"
-  /\ UNCHANGED <<allocState, allocLastSeq, completedSeq, nextSeq,
+  /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc, crossEventSignal, consumerWaitedVal,
                  allocatorFault, drawableFault, crossQueueFault, resVars>>
 
 WaitForDrawable ==
   /\ drawableState = "Acquired"
   /\ drawableState' = "Waited"
-  /\ UNCHANGED <<allocState, allocLastSeq, completedSeq, nextSeq,
+  /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc, crossEventSignal, consumerWaitedVal,
                  allocatorFault, drawableFault, crossQueueFault, resVars>>
 
@@ -100,14 +112,14 @@ CommitCb ==
      /\ drawableState' = IF drawableState = "Waited" THEN "Committed" ELSE drawableState
      /\ resInFlightMaxSeq' = IF resBoundInRecording THEN s ELSE resInFlightMaxSeq
      /\ resBoundInRecording' = FALSE
-     /\ UNCHANGED <<completedSeq, consumerWaitedVal,
+     /\ UNCHANGED <<completedSet, completedSeq, consumerWaitedVal,
                     resState, resRetireSeq,
                     allocatorFault, drawableFault, crossQueueFault, residencyFault>>
 
 SignalDrawable ==
   /\ drawableState = "Committed"
   /\ drawableState' = "Signaled"
-  /\ UNCHANGED <<allocState, allocLastSeq, completedSeq, nextSeq,
+  /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc, crossEventSignal, consumerWaitedVal,
                  allocatorFault, drawableFault, crossQueueFault, resVars>>
 
@@ -119,13 +131,18 @@ PresentDrawable ==
      ELSE /\ drawableState = "Signaled"
           /\ UNCHANGED drawableFault
           /\ drawableState' = "Presented"
-  /\ UNCHANGED <<allocState, allocLastSeq, completedSeq, nextSeq,
+  /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc, crossEventSignal, consumerWaitedVal,
                  allocatorFault, crossQueueFault, resVars>>
 
-GpuCompleteOne ==
-  /\ completedSeq < nextSeq
-  /\ completedSeq' = completedSeq + 1
+GpuCompleteAny(s) ==
+  /\ s \in 1..nextSeq
+  /\ s \notin completedSet
+  /\ LET nextSet == completedSet \cup {s} IN
+     /\ completedSet' = nextSet
+     /\ completedSeq' = IF UseMaxSignaledWatermark
+                        THEN MaxWatermark(nextSet)
+                        ELSE ContiguousWatermark(nextSet)
   /\ UNCHANGED <<allocState, allocLastSeq, nextSeq,
                  activeCbOpen, activeAlloc, drawableState,
                  crossEventSignal, consumerWaitedVal,
@@ -136,7 +153,7 @@ CrossQueueWaitAndRead ==
   /\ consumerWaitedVal < crossEventSignal
   /\ consumerWaitedVal' = crossEventSignal
   /\ IF consumerWaitedVal' < crossEventSignal THEN crossQueueFault' = TRUE ELSE UNCHANGED crossQueueFault
-  /\ UNCHANGED <<allocState, allocLastSeq, completedSeq, nextSeq,
+  /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc, drawableState, crossEventSignal,
                  allocatorFault, drawableFault, resVars>>
 
@@ -144,7 +161,7 @@ ResidencyAdd ==
   /\ resState \in {"Absent", "Deferred"}
   /\ resState' = "Resident"
   /\ resRetireSeq' = 0
-  /\ UNCHANGED <<allocState, allocLastSeq, completedSeq, nextSeq,
+  /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc, drawableState,
                  crossEventSignal, consumerWaitedVal,
                  resBoundInRecording, resInFlightMaxSeq,
@@ -155,7 +172,7 @@ EncodeWithResidentAlloc ==
   /\ resState = "Resident"
   /\ ~resBoundInRecording
   /\ resBoundInRecording' = TRUE
-  /\ UNCHANGED <<allocState, allocLastSeq, completedSeq, nextSeq,
+  /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc, drawableState,
                  crossEventSignal, consumerWaitedVal,
                  resState, resRetireSeq, resInFlightMaxSeq,
@@ -163,15 +180,16 @@ EncodeWithResidentAlloc ==
 
 ResidencyRemove ==
   /\ resState = "Resident"
-  /\ LET retireW == nextSeq + (IF activeCbOpen THEN 1 ELSE 0) IN
+  /\ LET retireW == nextSeq + (IF activeCbOpen THEN 1 ELSE 0)
+         anyInFlight == resInFlightMaxSeq > 0 /\ resInFlightMaxSeq \notin completedSet IN
      IF AllowPrematureResidencyRemoval
      THEN /\ resState' = "Absent"
           /\ resRetireSeq' = 0
-          /\ residencyFault' = (residencyFault \/ resBoundInRecording \/ resInFlightMaxSeq > completedSeq)
+          /\ residencyFault' = (residencyFault \/ resBoundInRecording \/ anyInFlight)
      ELSE /\ resState' = "Deferred"
           /\ resRetireSeq' = IF retireW <= MaxSeq THEN retireW ELSE MaxSeq
           /\ UNCHANGED residencyFault
-  /\ UNCHANGED <<allocState, allocLastSeq, completedSeq, nextSeq,
+  /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc, drawableState,
                  crossEventSignal, consumerWaitedVal,
                  resBoundInRecording, resInFlightMaxSeq,
@@ -180,10 +198,11 @@ ResidencyRemove ==
 ResidencyCommitDrain ==
   /\ resState = "Deferred"
   /\ resRetireSeq <= completedSeq
-  /\ resState' = "Absent"
-  /\ resRetireSeq' = 0
-  /\ residencyFault' = (residencyFault \/ resBoundInRecording \/ resInFlightMaxSeq > completedSeq)
-  /\ UNCHANGED <<allocState, allocLastSeq, completedSeq, nextSeq,
+  /\ LET anyInFlight == resInFlightMaxSeq > 0 /\ resInFlightMaxSeq \notin completedSet IN
+     /\ resState' = "Absent"
+     /\ resRetireSeq' = 0
+     /\ residencyFault' = (residencyFault \/ resBoundInRecording \/ anyInFlight)
+  /\ UNCHANGED <<allocState, allocLastSeq, completedSet, completedSeq, nextSeq,
                  activeCbOpen, activeAlloc, drawableState,
                  crossEventSignal, consumerWaitedVal,
                  resBoundInRecording, resInFlightMaxSeq,
@@ -191,7 +210,7 @@ ResidencyCommitDrain ==
 
 Done ==
   /\ nextSeq = MaxSeq
-  /\ completedSeq = MaxSeq
+  /\ completedSet = 1..MaxSeq
   /\ UNCHANGED vars
 
 Next ==
@@ -201,7 +220,7 @@ Next ==
   \/ CommitCb
   \/ SignalDrawable
   \/ PresentDrawable
-  \/ GpuCompleteOne
+  \/ \E s \in 1..MaxSeq : GpuCompleteAny(s)
   \/ CrossQueueWaitAndRead
   \/ ResidencyAdd
   \/ EncodeWithResidentAlloc
@@ -214,6 +233,7 @@ Spec == Init /\ [][Next]_vars
 TypeOK ==
   /\ activeCbOpen \in BOOLEAN
   /\ activeAlloc \in ({0} \cup Allocators)
+  /\ completedSet \subseteq (1..MaxSeq)
   /\ completedSeq \in 0..MaxSeq
   /\ nextSeq \in 0..MaxSeq
   /\ drawableState \in {"Idle", "Acquired", "Waited", "Committed", "Signaled", "Presented"}

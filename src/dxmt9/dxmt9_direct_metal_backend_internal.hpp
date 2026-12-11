@@ -68,9 +68,11 @@ public:
                           bool scissorEnabled) override;
   std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const override;
   bool resolveSurfaceIsMsaa(core::Handle surface) const override;
+  bool resolveSurfaceIsDiscardable(core::Handle surface) const override;
   std::uint64_t resolveSampledTextureOwningId(core::Handle tex) const noexcept override {
     return tex.value;
   }
+  bool resolveSampledTextureIsWritable(core::Handle tex) const override;
   std::uint32_t resolveSampledTextureMask(const DirectEncodeState& state) override;
   std::uint32_t resolveSampledTextureMaskForShaders(core::Handle vs, core::Handle ps,
                                                     std::uint32_t ffpStageMask) override;

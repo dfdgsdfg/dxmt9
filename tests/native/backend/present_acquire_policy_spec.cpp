@@ -34,14 +34,16 @@ AcquirePolicy resolve(const char* asyncEnv, const char* onSubmitEnv, const char*
   return dxmt9::resolveAcquirePolicy(asyncEnv, onSubmitEnv, preAcquireEnv);
 }
 
-void testAllUnsetFallsBackToSync() {
-  check(resolve(nullptr, nullptr, nullptr) == AcquirePolicy::Sync,
-        "all-unset env resolves to Sync");
+void testAllUnsetDefaultsToPreAcquire() {
+  check(resolve(nullptr, nullptr, nullptr) == AcquirePolicy::PreAcquire,
+        "all-unset env resolves to PreAcquire");
 }
 
-void testEmptyStringAndZeroCountAsUnset() {
-  check(resolve("", "", "") == AcquirePolicy::Sync, "empty-string env values resolve to Sync");
-  check(resolve("0", "0", "0") == AcquirePolicy::Sync, "literal \"0\" env values resolve to Sync");
+void testEmptyStringDefaultsToPreAcquireAndZeroOptsIntoSync() {
+  check(resolve("", "", "") == AcquirePolicy::PreAcquire,
+        "empty-string env values resolve to PreAcquire");
+  check(resolve("0", "0", "0") == AcquirePolicy::Sync,
+        "literal \"0\" preAcquire env value opts back into Sync");
 }
 
 void testAsyncEnvSelectsAsync() {
@@ -93,8 +95,8 @@ void testNonZeroStringsCountAsSet() {
 
 int main() {
   try {
-    testAllUnsetFallsBackToSync();
-    testEmptyStringAndZeroCountAsUnset();
+    testAllUnsetDefaultsToPreAcquire();
+    testEmptyStringDefaultsToPreAcquireAndZeroOptsIntoSync();
     testAsyncEnvSelectsAsync();
     testOnSubmitEnvSelectsSyncOnSubmit();
     testPreAcquireEnvSelectsPreAcquire();

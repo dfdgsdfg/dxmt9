@@ -120,19 +120,19 @@ bool sameLayerProps(const WMTLayerProps& a, const WMTLayerProps& b) {
 
 AcquirePolicy resolveAcquirePolicy(const char* asyncEnv, const char* onSubmitEnv,
                                    const char* preAcquireEnv) {
-  // Priority order — see AcquirePolicy doc-comment. Each branch is
-  // checked independently so that callers can pass arbitrary
-  // combinations.
+  // Priority order: Async > SyncOnSubmit > PreAcquire (default) > Sync.
+  // PreAcquire is the default on Metal 4 (TLA+-verified in DrawableToken.tla);
+  // set DXMT9_PRESENT_PREACQUIRE=0 to explicitly opt back into Sync.
   if (envFlagSet(asyncEnv)) {
     return AcquirePolicy::Async;
   }
   if (envFlagSet(onSubmitEnv)) {
     return AcquirePolicy::SyncOnSubmit;
   }
-  if (envFlagSet(preAcquireEnv)) {
-    return AcquirePolicy::PreAcquire;
+  if (preAcquireEnv != nullptr && std::strcmp(preAcquireEnv, "0") == 0) {
+    return AcquirePolicy::Sync;
   }
-  return AcquirePolicy::Sync;
+  return AcquirePolicy::PreAcquire;
 }
 
 AcquirePolicy resolveAcquirePolicyFromEnv() {
