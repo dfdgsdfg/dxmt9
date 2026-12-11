@@ -1906,10 +1906,11 @@ bool prepareSharedUploadRingRangesForIngress(D9CDevice* device, const D9CBufferR
       copySpecs.reserve(rangeCount);
       for (std::uint32_t i = 0u; i < rangeCount; ++i) {
         const auto& s = specsSpan[i];
-        const bool isZeroCopyDiscard = zeroCopyEligible[i] != 0u &&
-                                       (s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u &&
-                                       s.dstOffset == 0u && s.size > 0u;
-        if (isZeroCopyDiscard) {
+        const bool isDiscard = (s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u;
+        const std::uint8_t zcMode = zeroCopyEligible[i];
+        const bool isZeroCopyFull = zcMode == 1u && isDiscard && s.dstOffset == 0u && s.size > 0u;
+        const bool isZeroCopySlice = zcMode == 2u && !isDiscard && s.size > 0u;
+        if (isZeroCopyFull || isZeroCopySlice) {
           overrides.push_back(dxmt9::direct_wire::DirectBufferUploadOverride{
               .buffer = dxmt9::core::Handle{s.handleValue},
               .backingIdentity = ring->metalBufferHandle,
@@ -1917,9 +1918,12 @@ bool prepareSharedUploadRingRangesForIngress(D9CDevice* device, const D9CBufferR
               .contentsAddress = static_cast<std::uint64_t>(
                   reinterpret_cast<std::uintptr_t>(ring->data + s.srcOffset)),
               .offset = static_cast<std::uint64_t>(ring->dataBaseOffset) + s.srcOffset,
+              .dstOffset = s.dstOffset,
               .size = s.size,
               .sharedResidency = ring,
               .zeroCopyRing = true,
+              .isSliceOverride = isZeroCopySlice,
+              .isDiscard = isDiscard,
           });
           usedZeroCopy = true;
           dxmt9::perf::countUmaRingBufZeroCopyHit();
@@ -1961,6 +1965,147 @@ bool prepareSharedUploadRingRangesForIngress(D9CDevice* device, const D9CBufferR
     outUpload.copies = std::move(copies);
     outUpload.overrides = std::move(overrides);
     if (outUsedZeroCopy) *outUsedZeroCopy = usedZeroCopy;
+    return true;
+  } catch (...) {
+    return false;
+  }
+}
+
+bool prepareSharedUploadRingChunkBatchForIngress(
+    D9CDevice* device, std::span<const SharedUploadChunkRecordInput> records,
+    std::vector<dxmt9::direct_wire::DirectInStreamUpload>& outUploads,
+    bool* outAnyZeroCopy) noexcept {
+  if (outAnyZeroCopy) *outAnyZeroCopy = false;
+  if (records.empty()) return true;
+  if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
+      !device->sharedUploadRing->data) {
+    return false;
+  }
+  const auto& ring = device->sharedUploadRing;
+  const auto upper = device->dev().upperDevice();
+  if (!upper) return false;
+  try {
+    const std::size_t nRecs = records.size();
+    std::size_t totalRanges = 0u;
+    for (const auto& rec : records) {
+      if (!rec.ranges || rec.rangeCount == 0u) return false;
+      if (rec.newProducerOffset != 0xffffffffu && rec.newProducerOffset >= ring->capacity) {
+        return false;
+      }
+      totalRanges += rec.rangeCount;
+    }
+
+    std::vector<void*> allObjects(totalRanges);
+    std::vector<dxmt9::core::BufferRangeUploadSpec> allSpecs(totalRanges);
+    std::vector<std::size_t> recOffsets(nRecs, 0u);
+    std::size_t cursor = 0u;
+    for (std::size_t ri = 0u; ri < nRecs; ++ri) {
+      recOffsets[ri] = cursor;
+      std::uint64_t totalBytes = 0u;
+      if (!resolveBufferRangeUploadSpecs(
+              device, records[ri].ranges, records[ri].rangeCount, ring->capacity, true,
+              std::span<void*>(allObjects.data() + cursor, records[ri].rangeCount),
+              std::span<dxmt9::core::BufferRangeUploadSpec>(allSpecs.data() + cursor,
+                                                            records[ri].rangeCount),
+              totalBytes)) {
+        return false;
+      }
+      cursor += records[ri].rangeCount;
+    }
+
+    const bool ringHwReady = ring->metalBufferHandle != 0u && ring->metalGpuAddress != 0u;
+    std::vector<dxmt9::core::BufferRangeUploadSpec> batchedCopySpecs;
+    std::vector<std::uint32_t> copySpecOwnerRec;
+    batchedCopySpecs.reserve(totalRanges);
+    copySpecOwnerRec.reserve(totalRanges);
+
+    const std::size_t baseOutIdx = outUploads.size();
+    outUploads.resize(baseOutIdx + nRecs);
+    bool anyZeroCopy = false;
+
+    for (std::size_t ri = 0u; ri < nRecs; ++ri) {
+      const auto& rec = records[ri];
+      auto& up = outUploads[baseOutIdx + ri];
+      up.recordIndex = rec.recordIndex;
+      up.ringOwner = ring;
+      up.ringHeader = ring->header;
+      up.ringData = ring->data;
+      up.ringCapacity = ring->capacity;
+      up.advanceConsumerOffset = rec.newProducerOffset;
+      const bool canZc = ringHwReady && !rec.zeroCopyEligible.empty() &&
+                         rec.zeroCopyEligible.size() == rec.rangeCount;
+      for (std::uint32_t i = 0u; i < rec.rangeCount; ++i) {
+        const auto& s = allSpecs[recOffsets[ri] + i];
+        const bool isDiscard = (s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u;
+        const std::uint8_t zcMode = canZc ? rec.zeroCopyEligible[i] : 0u;
+        const bool isZeroCopyFull = zcMode == 1u && isDiscard && s.dstOffset == 0u && s.size > 0u;
+        const bool isZeroCopySlice = zcMode == 2u && !isDiscard && s.size > 0u;
+        if (isZeroCopyFull || isZeroCopySlice) {
+          up.overrides.push_back(dxmt9::direct_wire::DirectBufferUploadOverride{
+              .buffer = dxmt9::core::Handle{s.handleValue},
+              .backingIdentity = ring->metalBufferHandle,
+              .gpuAddress = ring->metalGpuAddress,
+              .contentsAddress = static_cast<std::uint64_t>(
+                  reinterpret_cast<std::uintptr_t>(ring->data + s.srcOffset)),
+              .offset = static_cast<std::uint64_t>(ring->dataBaseOffset) + s.srcOffset,
+              .dstOffset = s.dstOffset,
+              .size = s.size,
+              .sharedResidency = ring,
+              .zeroCopyRing = true,
+              .isSliceOverride = isZeroCopySlice,
+              .isDiscard = isDiscard,
+          });
+          up.deferConsumerAdvanceToGpu = true;
+          anyZeroCopy = true;
+          dxmt9::perf::countUmaRingBufZeroCopyHit();
+        } else {
+          batchedCopySpecs.push_back(s);
+          copySpecOwnerRec.push_back(static_cast<std::uint32_t>(ri));
+          dxmt9::perf::countUmaRingBufCopyFallback();
+        }
+      }
+    }
+
+    if (!batchedCopySpecs.empty()) {
+      std::vector<dxmt9::direct_wire::DirectBufferUploadCopy> allCopies;
+      std::vector<dxmt9::direct_wire::DirectBufferUploadOverride> allPoolOverrides;
+      std::uint64_t totalOffloadBytes = 0u;
+      if (!upper->prepareOffloadedBufferDataRanges(batchedCopySpecs, ring->data, ring->capacity,
+                                                   allCopies, totalOffloadBytes,
+                                                   &allPoolOverrides)) {
+        outUploads.resize(baseOutIdx);
+        return false;
+      }
+      // Distribute copies and DISCARD overrides back to their originating upload records
+      // in exact API order (1:1 with non-zero-size specs and DISCARD specs respectively).
+      std::size_t copyIdx = 0u;
+      std::size_t ovIdx = 0u;
+      for (std::size_t si = 0u; si < batchedCopySpecs.size(); ++si) {
+        const auto& s = batchedCopySpecs[si];
+        auto& dstUp = outUploads[baseOutIdx + copySpecOwnerRec[si]];
+        if ((s.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u &&
+            ovIdx < allPoolOverrides.size() &&
+            allPoolOverrides[ovIdx].buffer.value == s.handleValue) {
+          dstUp.overrides.push_back(std::move(allPoolOverrides[ovIdx++]));
+        }
+        if (s.size > 0u && copyIdx < allCopies.size() &&
+            allCopies[copyIdx].srcOffset == s.srcOffset && allCopies[copyIdx].size == s.size) {
+          dstUp.totalBytes += allCopies[copyIdx].size;
+          dstUp.copies.push_back(std::move(allCopies[copyIdx++]));
+        }
+      }
+      while (ovIdx < allPoolOverrides.size()) {
+        outUploads[baseOutIdx + copySpecOwnerRec.back()].overrides.push_back(
+            std::move(allPoolOverrides[ovIdx++]));
+      }
+      while (copyIdx < allCopies.size()) {
+        outUploads[baseOutIdx + copySpecOwnerRec.back()].totalBytes += allCopies[copyIdx].size;
+        outUploads[baseOutIdx + copySpecOwnerRec.back()].copies.push_back(
+            std::move(allCopies[copyIdx++]));
+      }
+    }
+
+    if (outAnyZeroCopy) *outAnyZeroCopy = anyZeroCopy;
     return true;
   } catch (...) {
     return false;

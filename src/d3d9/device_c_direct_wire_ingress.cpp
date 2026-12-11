@@ -217,28 +217,27 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     struct SeenBuf {
       std::uint64_t objectId = 0u;
       std::uint32_t generation = 0u;
-      std::uint8_t nextKind = 0u;
+      bool seenLaterDiscard = false;
     };
     std::array<SeenBuf, 64> stackSeen{};
     std::size_t seenCount = 0u;
     std::vector<SeenBuf> heapSeen;
-    auto lookupOrSet = [&](std::uint64_t objId, std::uint32_t gen,
-                           std::uint8_t newKind) -> std::uint8_t {
-      auto search = [&](SeenBuf* arr, std::size_t n) -> std::uint8_t* {
+    auto checkAndMarkDiscard = [&](std::uint64_t objId, std::uint32_t gen, bool isDiscard) -> bool {
+      auto search = [&](SeenBuf* arr, std::size_t n) -> bool* {
         for (std::size_t k = 0u; k < n; ++k) {
           if (arr[k].objectId == objId && arr[k].generation == gen) {
-            return &arr[k].nextKind;
+            return &arr[k].seenLaterDiscard;
           }
         }
         return nullptr;
       };
       if (auto* ptr = heapSeen.empty() ? search(stackSeen.data(), seenCount)
                                        : search(heapSeen.data(), heapSeen.size())) {
-        const std::uint8_t prev = *ptr;
-        *ptr = newKind;
-        return prev;
+        const bool hadLaterDiscard = *ptr;
+        if (isDiscard) *ptr = true;
+        return hadLaterDiscard;
       }
-      const SeenBuf entry{objId, gen, newKind};
+      const SeenBuf entry{objId, gen, isDiscard};
       if (heapSeen.empty() && seenCount < stackSeen.size()) {
         stackSeen[seenCount++] = entry;
       } else {
@@ -247,7 +246,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
         }
         heapSeen.push_back(entry);
       }
-      return 0u;
+      return false;
     };
     for (std::size_t uRev = recCount; uRev > 0u; --uRev) {
       const std::size_t u = uRev - 1u;
@@ -258,13 +257,23 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
         const std::uint32_t ri = riRev - 1u;
         const auto& r = ur.ranges[ri];
         const bool isDiscard = (r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u;
-        const std::uint8_t nextKind = lookupOrSet(r.objectId, r.generation, isDiscard ? 1u : 2u);
-        if (isDiscard && r.dstOffset == 0u && r.size != 0u && nextKind == 1u) {
-          allZcFlags[base + ri] = 1u;
+        const bool supersededByLaterDiscard =
+            checkAndMarkDiscard(r.objectId, r.generation, isDiscard);
+        if (supersededByLaterDiscard && r.size != 0u) {
+          if (isDiscard && r.dstOffset == 0u) {
+            allZcFlags[base + ri] = 1u;  // Full DISCARD zero-copy ring override
+          } else if (!isDiscard) {
+            allZcFlags[base + ri] = 2u;  // Superseded NOOVERWRITE zero-copy slice override
+          }
         }
       }
     }
   }
+  std::vector<SharedUploadChunkRecordInput> bufBatch;
+  bufBatch.reserve(recCount);
+  std::vector<std::size_t> bufRecPositions;
+  bufRecPositions.reserve(recCount);
+  owned.inStreamUploads.resize(recCount);
   for (std::size_t u = 0u; u < recCount; ++u) {
     const auto& ur = recs[u];
     if (ur.isTextureUpload) {
@@ -299,22 +308,34 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
           .ringDataBaseOffset = ring->dataBaseOffset,
       });
       anyZeroCopy |= ringZeroCopyCapable;
-      owned.inStreamUploads.push_back(std::move(upload));
+      owned.inStreamUploads[u] = std::move(upload);
       continue;
     }
     const std::span<const std::uint8_t> zcSpan =
         ringZeroCopyCapable
             ? std::span<const std::uint8_t>(allZcFlags.data() + recOffsets[u], ur.rangeCount)
             : std::span<const std::uint8_t>{};
-    DirectInStreamUpload upload{};
-    bool usedZc = false;
-    if (!prepareSharedUploadRingRangesForIngress(device, ur.ranges, ur.rangeCount,
-                                                 ur.newProducerOffset, ur.recordIndex, upload,
-                                                 zcSpan, &usedZc)) {
+    bufBatch.push_back(SharedUploadChunkRecordInput{
+        .ranges = ur.ranges,
+        .rangeCount = ur.rangeCount,
+        .newProducerOffset = ur.newProducerOffset,
+        .recordIndex = ur.recordIndex,
+        .zeroCopyEligible = zcSpan,
+    });
+    bufRecPositions.push_back(u);
+  }
+  if (!bufBatch.empty()) {
+    std::vector<DirectInStreamUpload> preparedBufUploads;
+    bool batchUsedZc = false;
+    if (!prepareSharedUploadRingChunkBatchForIngress(device, bufBatch, preparedBufUploads,
+                                                     &batchUsedZc) ||
+        preparedBufUploads.size() != bufBatch.size()) {
       return false;
     }
-    anyZeroCopy |= usedZc;
-    owned.inStreamUploads.push_back(std::move(upload));
+    anyZeroCopy |= batchUsedZc;
+    for (std::size_t bi = 0u; bi < bufBatch.size(); ++bi) {
+      owned.inStreamUploads[bufRecPositions[bi]] = std::move(preparedBufUploads[bi]);
+    }
   }
   if (anyZeroCopy) {
     for (auto& up : owned.inStreamUploads) {
