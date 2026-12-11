@@ -588,6 +588,8 @@ struct IrAbiContract {
   bool usesPsBankedFloat = false;
   u8 usedPsBankMask = 0u;
   bool usesCompactIntConsts = false;
+  u8 fusedTileInputSampler = 0xffu;
+  u8 fusedTileLogicalSlot = 0xffu;
 };
 
 struct IrModule {

@@ -520,6 +520,10 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
     if (abi.usesVFaceInput) {
       out << "                     bool frontFacing [[front_facing]],\n";
     }
+    if (abi.fusedTileInputSampler < core::kMaxFragmentSamplers && abi.fusedTileLogicalSlot < 4u) {
+      out << "                     float4 dxmt9_tile_color_in [[color("
+          << static_cast<u32>(abi.fusedTileLogicalSlot) << ")]],\n";
+    }
     if (argbufHybrid) {
       out << "                     constant ArgbufLayout& abuf [[buffer("
           << shaders::kArgbufHybridBindSlot << ")]]";
@@ -1122,6 +1126,14 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
             [&](const SampleTex& x) {
               const auto& sDecl = mod.samplers[x.sampler.id];
               const u32 stage = sDecl.index;
+              if (stage == abi.fusedTileInputSampler && abi.fusedTileLogicalSlot < 4u) {
+                std::string tileExpr = "dxmt9_tile_color_in";
+                if (dstScalar == ScalarType::Float16) {
+                  tileExpr = dstTypeStr + "(" + tileExpr + ")";
+                }
+                out << indent << decl << tileExpr << ";\n";
+                return;
+              }
               const std::string tex = "tex" + std::to_string(stage);
               const std::string samp = "samp" + std::to_string(stage);
               std::string coordExpr = castExpr(x.coord, ScalarType::Float32);

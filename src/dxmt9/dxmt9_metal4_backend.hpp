@@ -35,6 +35,13 @@ bool applyColorAttachmentMap(void* renderEncoder4,
                              const std::array<std::uint8_t, 8>& logicalToPhysical,
                              std::uint8_t entryCount) noexcept;
 
+/// Applies a 4-RT TBDR subpass mapping (plus optional consumer tile-input
+/// logical->physical attachment slot) to an active `id<MTL4RenderCommandEncoder>`.
+bool applySubpassFusionAttachmentMap(void* renderEncoder4,
+                                     const std::array<std::uint8_t, 4>& subpassLogicalToPhysical,
+                                     std::uint8_t consumerTileReadLogicalSlot = 0xffu,
+                                     std::uint8_t consumerTileReadPhysicalSlot = 0xffu) noexcept;
+
 /// Pure C++ state machine modeling `specs/verification/tla/Metal4CommandAllocatorAndSync.tla`.
 /// Tracks allocator lifecycle (`Free`, `Recording`, `InFlight(seq)`), enforcing
 /// `NoResetWhileInFlight` (`lastSubmittedSeq <= completedSeq` before reuse) and
