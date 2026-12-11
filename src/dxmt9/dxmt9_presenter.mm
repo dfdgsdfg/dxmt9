@@ -937,7 +937,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         WMT::CommandBuffer dummyCb{};
         output_->schedule(dummyCb, params.seqId);
       } else {
-        outPresent.drawable = WMT::Reference<WMT::MetalDrawable>(drawable.handle);
+        outPresent.drawable = WMT::Reference<WMT::MetalDrawable>(drawable);
         outPresent.minPresentDuration = params.minimumPresentDuration;
       }
     }
