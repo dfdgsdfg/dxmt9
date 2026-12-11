@@ -15,7 +15,12 @@ inline void cpuRelax() noexcept {
 #endif
 }
 
-constexpr std::uint32_t kSharedRingSpinIterations = 256u;
+// Adaptive spin window before the worker parks on consumerCv_ and sets
+// consumerSleeping=1. 150 us covers inter-chunk gaps inside an active frame
+// without burning CPU when the app is idle, eliminating mid-frame PE->Unix
+// doorbell syscalls.
+constexpr std::uint32_t kSharedRingSpinInnerBatch = 64u;
+constexpr std::int64_t kSharedRingSpinWindowUs = 150;
 }  // namespace
 
 DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
@@ -173,7 +178,7 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
                                                   bool checkFlushRequests) const noexcept {
   if (!hdr) return false;
   const auto ackFlush = acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire);
-  for (std::uint32_t i = 0u; i < kSharedRingSpinIterations; ++i) {
+  const auto pollOnce = [&]() noexcept -> bool {
     if (stoppedAtomic_.load(std::memory_order_acquire) ||
         failStopAtomic_.load(std::memory_order_acquire) ||
         queuedItemsAtomic_.load(std::memory_order_acquire) != 0u ||
@@ -193,7 +198,19 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
         return true;
       }
     }
+    return false;
+  };
+  for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
+    if (pollOnce()) return true;
     cpuRelax();
+  }
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::microseconds(kSharedRingSpinWindowUs);
+  while (std::chrono::steady_clock::now() < deadline) {
+    for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
+      if (pollOnce()) return true;
+      cpuRelax();
+    }
   }
   return false;
 }

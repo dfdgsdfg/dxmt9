@@ -2247,6 +2247,9 @@ public:
                       dxmt9::d3d9::pe::PeSemanticRecordInput{.present = presentBatch.command,
                                                              .surface0 = presentBatch.source});
     const HRESULT appendHr = appendRecord(D9C_COMMAND_RECORD_PRESENT, kStablePresentCadenceBytes);
+    if (SUCCEEDED(appendHr) && semanticRecorderState_) {
+      semanticRecorderState_->chunkHasPresent = true;
+    }
     presentSource->Release();
     if (recordPresentTiming) {
       presentTimingAppendEnd = std::chrono::steady_clock::now();

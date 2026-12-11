@@ -630,7 +630,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::TestCooperativeLevel() noexcept {
   }
   const auto* const sp =
       semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
-  if (sp != nullptr && !recorderState_.chunkTransaction.isPoisoned() &&
+  if (sp != nullptr && !recorderState_.chunkTransaction.poisoned() &&
       __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) == 0u) {
     dxmt9DeviceDebugLog("device_test_cooperative_level pe_local -> S_OK");
     return S_OK;

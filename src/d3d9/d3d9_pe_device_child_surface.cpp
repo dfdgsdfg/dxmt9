@@ -466,6 +466,19 @@ struct PeBorrowedSurfaceHandle {
   bool descValid = false;
 };
 
+struct PeLevelSurfaceEntry;
+using PeLevelSurfaceCache = dxmt9::d3d9::pe::LevelSurfaceCache<PeLevelSurfaceEntry>;
+
+struct PeLazyLevelSurfaceSource {
+  D9CTexture* ownerTexture = nullptr;
+  PeLevelSurfaceCache* ownerCache = nullptr;
+  const D9CSurfaceDesc* level0Desc = nullptr;
+  std::uint32_t subresourceIndex = 0u;
+  DWORD levelCount = 0u;
+  std::uint32_t mipLevel = 0u;
+  D9CSurfaceDesc derivedDesc{};
+};
+
 static constexpr bool peLevelSurfaceCacheEnabled() noexcept {
   return true;
 }
@@ -478,8 +491,6 @@ struct PeLevelSurfaceEntry {
   D9CSurfaceDesc desc{};
   bool descValid = false;
 };
-
-using PeLevelSurfaceCache = dxmt9::d3d9::pe::LevelSurfaceCache<PeLevelSurfaceEntry>;
 
 // Resolves `index` through `cache`, crossing the bridge at most once per
 // (container, index). Returns nullptr when the caller must use the per-call
@@ -584,6 +595,12 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   // cache when this wrapper dies —
   // the container still owns it and other wrappers may still be using it.
   bool ownsHandle_ = true;
+  D9CTexture* lazyOwnerTexture_ = nullptr;
+  PeLevelSurfaceCache* lazyOwnerCache_ = nullptr;
+  const D9CSurfaceDesc* lazyLevel0Desc_ = nullptr;
+  std::uint32_t lazySubresourceIndex_ = 0u;
+  DWORD lazyLevelCount_ = 0u;
+  std::uint32_t lazyMipLevel_ = 0u;
   dxmt9::util::ComPrivateData privateData_{};
 
 public:
@@ -593,7 +610,8 @@ public:
                   void* userMemory = nullptr, int32_t userMemoryPitch = 0,
                   const dxmt9::d3d9::pe::TextureRef* parentTexture = nullptr, std::uint32_t = 0u,
                   const PeBorrowedSurfaceHandle* borrowed = nullptr,
-                  const D9CSurfaceDesc* seededDesc = nullptr)
+                  const D9CSurfaceDesc* seededDesc = nullptr,
+                  const PeLazyLevelSurfaceSource* lazySource = nullptr)
       : s_(s),
         device_(device),
         container_(container),
@@ -603,13 +621,22 @@ public:
         textureAlias_(parentTexture != nullptr),
         userMemory_(userMemory),
         userMemoryPitch_(userMemoryPitch),
-        ownsHandle_(borrowed == nullptr) {
+        ownsHandle_(borrowed == nullptr && lazySource == nullptr),
+        lazyOwnerTexture_(lazySource ? lazySource->ownerTexture : nullptr),
+        lazyOwnerCache_(lazySource ? lazySource->ownerCache : nullptr),
+        lazyLevel0Desc_(lazySource ? lazySource->level0Desc : nullptr),
+        lazySubresourceIndex_(lazySource ? lazySource->subresourceIndex : 0u),
+        lazyLevelCount_(lazySource ? lazySource->levelCount : 0u),
+        lazyMipLevel_(lazySource ? lazySource->mipLevel : 0u) {
     publishVtable(g_surfaceVtable, static_cast<IDirect3DSurface9*>(this));
     if (device_) {
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
     }
-    if (borrowed) {
+    if (lazySource) {
+      desc_ = lazySource->derivedDesc;
+      descValid_ = true;
+    } else if (borrowed) {
       // Identity and descriptor were resolved once by the container; both are
       // immutable for the handle's lifetime, so re-fetching them here would be
       // two more bridge round trips for the same answer.
@@ -665,6 +692,24 @@ public:
     if (ownsHandle_) {
       dxmt9c_surface_release(s_);
     }
+  }
+
+  bool ensureMaterializedSurface() noexcept {
+    if (s_) return true;
+    if (!lazyOwnerTexture_ || !lazyOwnerCache_) return false;
+    bool levelMissing = false;
+    const auto* entry =
+        resolveCachedLevelSurface(lazyOwnerTexture_, *lazyOwnerCache_, lazySubresourceIndex_,
+                                  levelMissing, lazyLevel0Desc_, lazyLevelCount_, lazyMipLevel_);
+    if (!entry || !entry->handle) return false;
+    s_ = entry->handle;
+    wireObject_ = entry->wire;
+    if (!descValid_ && entry->descValid) {
+      desc_ = entry->desc;
+      descValid_ = true;
+    }
+    ownsHandle_ = false;
+    return true;
   }
 
   D9CSurface* raw() const { return s_; }
@@ -854,7 +899,10 @@ public:
     D9CLockedRect lr{};
     D9CRect cr{};
     if (pRect) cr = toR(*pRect);
-    HRESULT hr = hr32(dxmt9c_surface_lock_rect(s_, &lr, pRect ? &cr : nullptr, flags));
+    HRESULT hr = (!s_ && lazyOwnerTexture_)
+                     ? hr32(dxmt9c_texture_lock_rect(lazyOwnerTexture_, lazySubresourceIndex_, &lr,
+                                                     pRect ? &cr : nullptr, flags))
+                     : hr32(dxmt9c_surface_lock_rect(s_, &lr, pRect ? &cr : nullptr, flags));
     if (SUCCEEDED(hr)) {
       pLR->Pitch = lr.pitch;
       pLR->pBits = lr.bits;
@@ -893,10 +941,14 @@ public:
     }
     if (!(locked_ && (lockFlags_ & D3DLOCK_READONLY) != 0u) && context_) {
       const HRESULT flushHr =
-          context_->FlushPeRecorderForSurfaceHazardForChild(wireObject_, parentTextureWire_);
+          (!s_ && lazyOwnerTexture_)
+              ? context_->FlushPeRecorderForTextureHazardForChild(parentTextureWire_)
+              : context_->FlushPeRecorderForSurfaceHazardForChild(wireObject_, parentTextureWire_);
       if (FAILED(flushHr)) return flushHr;
     }
-    HRESULT hr = hr32(dxmt9c_surface_unlock_rect(s_));
+    HRESULT hr = (!s_ && lazyOwnerTexture_)
+                     ? hr32(dxmt9c_texture_unlock_rect(lazyOwnerTexture_, lazySubresourceIndex_))
+                     : hr32(dxmt9c_surface_unlock_rect(s_));
     // Wine d3d9 conformance: 2D-texture-derived surfaces accept a
     // redundant Unlock with S_OK (wined3d treats the per-level Unlock
     // as idempotent on mipmap chains). Standalone and cube-derived
@@ -1205,6 +1257,34 @@ public:
           *ppS = nullptr;
           dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u", this, level);
           if (peLevelSurfaceCacheEnabled()) {
+            if (level >= levelCount_) {
+              dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u -> invalid", this,
+                                  level);
+              return finishPeCall(D3DERR_INVALIDCALL);
+            }
+            if (const auto* hit = levelSurfaces_.find(level)) {
+              const PeBorrowedSurfaceHandle borrowed{&hit->wire, &hit->desc, hit->descValid};
+              *ppS = peNewNoexcept<D3D9SurfaceImpl>(
+                  hit->handle, device_, static_cast<IDirect3DBaseTexture9*>(this), context_,
+                  diagnostics_, true, nullptr, 0, &wireObject_, level, &borrowed);
+              if (!*ppS) return finishPeCall(E_OUTOFMEMORY);
+              return finishPeCall(S_OK);
+            }
+            if (level0DescValid_ && PeLevelSurfaceCache::cacheable(level)) {
+              D9CSurfaceDesc derived{};
+              if (deriveTextureLevelDesc(true, level0Desc_, levelCount_, level, &derived)) {
+                derived.resourceType = D3DRTYPE_SURFACE;
+                derived.depth = 1u;
+                const PeLazyLevelSurfaceSource lazySource{
+                    t_, &levelSurfaces_, &level0Desc_, level, levelCount_, level, derived};
+                *ppS = peNewNoexcept<D3D9SurfaceImpl>(
+                    nullptr, device_, static_cast<IDirect3DBaseTexture9*>(this), context_,
+                    diagnostics_, true, nullptr, 0, &wireObject_, level, nullptr, nullptr,
+                    &lazySource);
+                if (!*ppS) return finishPeCall(E_OUTOFMEMORY);
+                return finishPeCall(S_OK);
+              }
+            }
             bool levelMissing = false;
             const auto* entry = resolveCachedLevelSurface(t_, levelSurfaces_, level, levelMissing,
                                                           level0DescValid_ ? &level0Desc_ : nullptr,
@@ -1554,6 +1634,29 @@ public:
             return finishPeCall(D3DERR_INVALIDCALL);
           }
           if (peLevelSurfaceCacheEnabled()) {
+            if (const auto* hit = levelSurfaces_.find(idx)) {
+              const PeBorrowedSurfaceHandle borrowed{&hit->wire, &hit->desc, hit->descValid};
+              *ppS = peNewNoexcept<D3D9SurfaceImpl>(
+                  hit->handle, device_, static_cast<IDirect3DBaseTexture9*>(this), context_,
+                  diagnostics_, true, nullptr, 0, &wireObject_, idx, &borrowed);
+              if (!*ppS) return finishPeCall(E_OUTOFMEMORY);
+              return finishPeCall(S_OK);
+            }
+            if (level0DescValid_ && PeLevelSurfaceCache::cacheable(idx)) {
+              D9CSurfaceDesc derived{};
+              if (deriveTextureLevelDesc(true, level0Desc_, levelCount_, level, &derived)) {
+                derived.resourceType = D3DRTYPE_SURFACE;
+                derived.depth = 1u;
+                const PeLazyLevelSurfaceSource lazySource{
+                    t_, &levelSurfaces_, &level0Desc_, idx, levelCount_, level, derived};
+                *ppS = peNewNoexcept<D3D9SurfaceImpl>(
+                    nullptr, device_, static_cast<IDirect3DBaseTexture9*>(this), context_,
+                    diagnostics_, true, nullptr, 0, &wireObject_, idx, nullptr, nullptr,
+                    &lazySource);
+                if (!*ppS) return finishPeCall(E_OUTOFMEMORY);
+                return finishPeCall(S_OK);
+              }
+            }
             bool levelMissing = false;
             const auto* entry = resolveCachedLevelSurface(t_, levelSurfaces_, idx, levelMissing,
                                                           level0DescValid_ ? &level0Desc_ : nullptr,
@@ -2128,6 +2231,9 @@ HRESULT D3D9PeValidateSurface(IDirect3DSurface9* object, const void* expectedOwn
   if (!object) return S_OK;
   auto* impl = validatedPeSurfaceImpl(object);
   if (!impl) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (!impl->ensureMaterializedSurface()) {
     return D3DERR_INVALIDCALL;
   }
   const auto& wire = impl->wireObject();

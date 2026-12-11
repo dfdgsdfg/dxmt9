@@ -43,6 +43,7 @@ struct Low4GBAllocation {
   size_t size = 0;
   bool viaNt = false;
   bool viaHeap = false;
+  bool freshlyZeroed = false;
 
   constexpr explicit operator bool() const noexcept { return ptr != nullptr; }
 };
@@ -90,8 +91,14 @@ void freeLow4GB(Low4GBAllocation alloc);
 // Alias an existing page-aligned CPU buffer (e.g. genuine StorageModeShared
 // MTLBuffer contents) into the low 4GB VA range via mach_vm_remap so 32-bit
 // WoW64 / Rosetta 2 PE guests can write zero-copy without write-trap overhead.
-void* remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept;
-void unmapLow4GBRemap(void* aliasPtr, size_t size) noexcept;
+struct Low4GBRemap {
+  void* ptr = nullptr;
+  size_t size = 0;
+  bool viaNt = false;
+  explicit operator bool() const noexcept { return ptr != nullptr; }
+};
+Low4GBRemap remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept;
+void unmapLow4GBRemap(Low4GBRemap remap) noexcept;
 // Pool-aware acquire/release for wow64 shadow-lock backing storage. `acquireLow4GB`
 // first probes the bounded low-4GB block pool (see device_c_low4gb_pool.hpp) and
 // only calls the slow-path `allocateLow4GB` scan on a pool miss or for
@@ -193,7 +200,7 @@ struct D9CSharedQueryTableStorage {
 };
 
 struct D9CSharedUploadRingStorage {
-  static constexpr std::uint32_t kDefaultCapacity = 16u * 1024u * 1024u;
+  static constexpr std::uint32_t kDefaultCapacity = 32u * 1024u * 1024u;
   D9CSharedUploadRingHeader* header = nullptr;
   std::uint8_t* data = nullptr;
   std::uint32_t capacity = 0u;

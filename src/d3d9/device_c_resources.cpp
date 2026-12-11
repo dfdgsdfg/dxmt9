@@ -1316,14 +1316,20 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
     if (!isReadOnly && isDiscard) {
       // Caller discards prior contents.
     } else if (unwrittenStaticLevel) {
-      const size_t fillBytes =
-          shadow.slices <= 1u
-              ? static_cast<size_t>(shadow.nativePitch) * static_cast<size_t>(shadow.rows)
-              : static_cast<size_t>(shadow.shadowSlicePitch) * static_cast<size_t>(shadow.slices);
-      if (fillBytes != 0) {
-        std::memset(shadow.shadow.ptr, 0, fillBytes);
+      const bool skipZero = shadow.shadow.freshlyZeroed ||
+                            (r == nullptr && dxmt9::core::isCompressedFormat(desc.format));
+      shadow.shadow.freshlyZeroed = false;
+      if (!skipZero) {
+        const size_t fillBytes =
+            shadow.slices <= 1u
+                ? static_cast<size_t>(shadow.nativePitch) * static_cast<size_t>(shadow.rows)
+                : static_cast<size_t>(shadow.shadowSlicePitch) * static_cast<size_t>(shadow.slices);
+        if (fillBytes != 0) {
+          std::memset(shadow.shadow.ptr, 0, fillBytes);
+        }
       }
     } else {
+      shadow.shadow.freshlyZeroed = false;
       copyNativeToShadow(shadow);
     }
     out->pitch = static_cast<int32_t>(shadow.nativePitch);
@@ -2328,12 +2334,18 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
       if (!isReadOnly && isDiscard) {
         // Caller discards prior contents.
       } else if (unwrittenStaticLevel) {
-        const size_t fillBytes =
-            static_cast<size_t>(shadow.nativePitch) * static_cast<size_t>(shadow.rows);
-        if (fillBytes != 0) {
-          std::memset(shadow.shadow.ptr, 0, fillBytes);
+        const bool skipZero = shadow.shadow.freshlyZeroed ||
+                              (r == nullptr && dxmt9::core::isCompressedFormat(desc.format));
+        shadow.shadow.freshlyZeroed = false;
+        if (!skipZero) {
+          const size_t fillBytes =
+              static_cast<size_t>(shadow.nativePitch) * static_cast<size_t>(shadow.rows);
+          if (fillBytes != 0) {
+            std::memset(shadow.shadow.ptr, 0, fillBytes);
+          }
         }
       } else {
+        shadow.shadow.freshlyZeroed = false;
         const auto copyStart = perfEnabled ? std::chrono::steady_clock::now()
                                            : std::chrono::steady_clock::time_point{};
         copyNativeToShadow(shadow);

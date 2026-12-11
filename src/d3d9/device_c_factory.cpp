@@ -5,6 +5,7 @@
 
 #include "dxmt9/dxmt9_device.hpp"
 #include "../winemetal/Metal.hpp"
+#include "util/log/log.hpp"
 
 #include <cstring>
 #if defined(__APPLE__)
@@ -433,16 +434,21 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               rawHdr = static_cast<D9CSharedUploadRingHeader*>(umaRing.cpuPtr);
               ringMemOwner = umaRing.bufferOwner;
               umaRingReady = true;
-            } else if (void* lowAlias = remapMemoryToLow4GB(umaRing.cpuPtr, ringBytes);
-                       lowAlias && pointerFits32Bit(lowAlias)) {
-              std::memset(lowAlias, 0, sizeof(D9CSharedUploadRingHeader));
-              rawHdr = static_cast<D9CSharedUploadRingHeader*>(lowAlias);
+            } else if (auto lowAlias = remapMemoryToLow4GB(umaRing.cpuPtr, ringBytes);
+                       lowAlias && pointerFits32Bit(lowAlias.ptr)) {
+              std::memset(lowAlias.ptr, 0, sizeof(D9CSharedUploadRingHeader));
+              rawHdr = static_cast<D9CSharedUploadRingHeader*>(lowAlias.ptr);
               auto backingOwner = umaRing.bufferOwner;
               ringMemOwner = std::shared_ptr<void>(
-                  lowAlias, [backingOwner = std::move(backingOwner)](void* p) noexcept {
-                    unmapLow4GBRemap(p, ringBytes);
+                  lowAlias.ptr, [backingOwner = std::move(backingOwner), lowAlias](void*) noexcept {
+                    unmapLow4GBRemap(lowAlias);
                   });
               umaRingReady = true;
+              dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-uma-ring",
+                                "zero-copy UMA ring active ptr=%p cap=%u viaNt=%u gpuAddr=0x%llx",
+                                lowAlias.ptr, D9CSharedUploadRingStorage::kDefaultCapacity,
+                                static_cast<unsigned>(lowAlias.viaNt),
+                                static_cast<unsigned long long>(umaRing.gpuAddress));
             }
           }
           if (!umaRingReady) {
