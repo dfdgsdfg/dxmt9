@@ -1199,38 +1199,64 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
       return;
 
     case kD3DSIO_RCP: {
-      ValueId s0 =
-          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
-      ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, s0}, hint);
-      emitFinalWrite(b.splat4(r));
+      if (inst.operands.size() > 1u &&
+          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u))) {
+        ValueId s0 =
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+        ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rcp, s0}, hint);
+        emitFinalWrite(b.splat4(r));
+      } else {
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
+                                   UnaryOp{UnaryKind::Rcp, b.readSrc(inst, 1u, hint)}, hint));
+      }
       return;
     }
 
     case kD3DSIO_RSQ: {
-      ValueId s0 =
-          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
-      ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
-      ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, a}, hint);
-      emitFinalWrite(b.splat4(r));
+      if (inst.operands.size() > 1u &&
+          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u))) {
+        ValueId s0 =
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+        ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
+        ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Rsq, a}, hint);
+        emitFinalWrite(b.splat4(r));
+      } else {
+        ValueId a = b.emitValue(ValueType::f32Ty(4u),
+                                UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Rsq, a}, hint));
+      }
       return;
     }
 
     case kD3DSIO_EXP:
     case kD3DSIO_EXPP: {
-      ValueId s0 =
-          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
-      ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, s0}, hint);
-      emitFinalWrite(b.splat4(r));
+      if (inst.operands.size() > 1u &&
+          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u))) {
+        ValueId s0 =
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+        ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp2, s0}, hint);
+        emitFinalWrite(b.splat4(r));
+      } else {
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
+                                   UnaryOp{UnaryKind::Exp2, b.readSrc(inst, 1u, hint)}, hint));
+      }
       return;
     }
 
     case kD3DSIO_LOG:
     case kD3DSIO_LOGP: {
-      ValueId s0 =
-          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
-      ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
-      ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Log2, a}, hint);
-      emitFinalWrite(b.splat4(r));
+      if (inst.operands.size() > 1u &&
+          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u))) {
+        ValueId s0 =
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+        ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
+        ValueId r = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Log2, a}, hint);
+        emitFinalWrite(b.splat4(r));
+      } else {
+        ValueId a = b.emitValue(ValueType::f32Ty(4u),
+                                UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Log2, a}, hint));
+      }
       return;
     }
 
@@ -1311,13 +1337,24 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
     }
 
     case kD3DSIO_POW: {
-      ValueId s0 =
-          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
-      ValueId s1 =
-          b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 2u, hint), 0u}, hint);
-      ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
-      ValueId r = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, a, s1}, hint);
-      emitFinalWrite(b.splat4(r));
+      const bool scalarSrc =
+          inst.operands.size() > 2u &&
+          (((inst.operands[1] >> 16u) & 0xffu) == (((inst.operands[1] >> 16u) & 3u) * 0x55u)) &&
+          (((inst.operands[2] >> 16u) & 0xffu) == (((inst.operands[2] >> 16u) & 3u) * 0x55u));
+      if (scalarSrc) {
+        ValueId s0 =
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 1u, hint), 0u}, hint);
+        ValueId s1 =
+            b.emitValue(ValueType::f32Ty(1u), ExtractLane{b.readSrc(inst, 2u, hint), 0u}, hint);
+        ValueId a = b.emitValue(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Abs, s0}, hint);
+        ValueId r = b.emitValue(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Pow, a, s1}, hint);
+        emitFinalWrite(b.splat4(r));
+      } else {
+        ValueId a = b.emitValue(ValueType::f32Ty(4u),
+                                UnaryOp{UnaryKind::Abs, b.readSrc(inst, 1u, hint)}, hint);
+        emitFinalWrite(b.emitValue(ValueType::f32Ty(4u),
+                                   BinaryOp{BinaryKind::Pow, a, b.readSrc(inst, 2u, hint)}, hint));
+      }
       return;
     }
 
