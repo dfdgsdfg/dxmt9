@@ -52,13 +52,18 @@ class CbHazardTracker {
 public:
   static constexpr std::size_t kMaxTrackedResources = 128u;
   static constexpr std::size_t kNumStages = 3u;  // 0=Blit, 1=Vertex, 2=Fragment
-  static constexpr std::size_t kFencePoolSize = 32u;
+  static constexpr std::size_t kFencePoolSize = 128u;
+  static constexpr std::size_t kHashTableSize = 256u;
+  static constexpr std::uint8_t kEmptyHashSlot = 0xffu;
+
+  CbHazardTracker() noexcept { hashIndex_.fill(kEmptyHashSlot); }
 
   void setFencePoolEnabled(bool enabled) noexcept { fencePoolEnabled_ = enabled; }
   bool fencePoolEnabled() const noexcept { return fencePoolEnabled_; }
 
   void reset() noexcept {
     count_ = 0u;
+    hashIndex_.fill(kEmptyHashSlot);
     currentEpoch_ = 0u;
     for (auto& row : waited_) {
       row.fill(0u);
@@ -68,7 +73,7 @@ public:
     latestWriteEpoch_.fill(0u);
     fenceSlotEpoch_.fill(0u);
     fenceSlotStages_.fill(cb_stage::None);
-    activeEncoderFenceMask_.fill(0u);
+    clearActiveEncoderFenceMask();
     lastRenderReadEpoch_ = 0u;
     activePassReadStages_ = cb_stage::None;
     activeComputeHasWork_ = false;
@@ -104,7 +109,10 @@ public:
         ++writeIdx;
       }
     }
-    count_ = writeIdx;
+    if (writeIdx != count_) {
+      count_ = writeIdx;
+      rebuildHashTable();
+    }
   }
 
   // Record an out-of-band blit/copy committed on the same MTL4CommandQueue
@@ -278,7 +286,7 @@ public:
         }
       }
     }
-    activeEncoderFenceMask_.fill(0u);
+    clearActiveEncoderFenceMask();
     if (fencePoolEnabled_ && emitFence) {
       const std::uint8_t slot = static_cast<std::uint8_t>(currentEpoch_ & (kFencePoolSize - 1u));
       const std::uint8_t prodStages = hadVertexRead ? cb_stage::AllRender : cb_stage::Fragment;
@@ -337,7 +345,7 @@ public:
   }
 
   CbFenceUpdate finishComputeEncoder() noexcept {
-    activeEncoderFenceMask_.fill(0u);
+    clearActiveEncoderFenceMask();
     if (!activeComputeHasWork_) {
       return {};
     }
@@ -358,7 +366,7 @@ public:
                            bool emitFence = true) noexcept {
     ++currentEpoch_;
     anyFenceUpdated_ = true;
-    activeEncoderFenceMask_.fill(0u);
+    clearActiveEncoderFenceMask();
     if (readId != 0u) {
       globalReadStages_ |= cb_stage::Blit;
       if (Entry* e = findOrInsert(readId)) {
@@ -483,6 +491,36 @@ private:
     e.lastReadEpoch = std::max(e.lastReadEpoch, epoch);
   }
 
+  bool isEncoderFenceBitSet(int c, std::uint8_t slot) const noexcept {
+    return (activeEncoderFenceMask_[c][slot >> 6] & (1ull << (slot & 63u))) != 0u;
+  }
+
+  void setEncoderFenceBit(int c, std::uint8_t slot) noexcept {
+    activeEncoderFenceMask_[c][slot >> 6] |= (1ull << (slot & 63u));
+  }
+
+  void clearActiveEncoderFenceMask() noexcept {
+    for (auto& bits : activeEncoderFenceMask_) {
+      bits.fill(0u);
+    }
+  }
+
+  static std::size_t hashId(std::uint64_t id) noexcept {
+    const std::uint64_t mixed = id * 0x9e3779b97f4a7c15ull;
+    return static_cast<std::size_t>((mixed ^ (mixed >> 32)) & (kHashTableSize - 1u));
+  }
+
+  void rebuildHashTable() noexcept {
+    hashIndex_.fill(kEmptyHashSlot);
+    for (std::size_t i = 0u; i < count_; ++i) {
+      std::size_t h = hashId(entries_[i].id);
+      while (hashIndex_[h] != kEmptyHashSlot) {
+        h = (h + 1u) & (kHashTableSize - 1u);
+      }
+      hashIndex_[h] = static_cast<std::uint8_t>(i);
+    }
+  }
+
   bool tryAddFenceWait(CbBarrierPlan& plan, std::uint8_t consStage, std::uint64_t eventEpoch,
                        std::uint8_t prodMask) noexcept {
     if (!fencePoolEnabled_ || eventEpoch == 0u) return false;
@@ -492,13 +530,13 @@ private:
     if (fenceSlotEpoch_[slot] != eventEpoch || (fenceSlotStages_[slot] & prodMask) != prodMask) {
       return false;
     }
-    if ((activeEncoderFenceMask_[c] & (1u << slot)) != 0u) {
+    if (isEncoderFenceBitSet(c, slot)) {
       return true;
     }
     for (std::uint8_t i = 0u; i < plan.fenceWaitCount; ++i) {
       if (plan.fenceWaits[i].fenceSlot == slot) {
         plan.fenceWaits[i].consumerStages |= consStage;
-        activeEncoderFenceMask_[c] |= (1u << slot);
+        setEncoderFenceBit(c, slot);
         return true;
       }
     }
@@ -506,7 +544,7 @@ private:
       return false;
     }
     plan.fenceWaits[plan.fenceWaitCount++] = CbFenceWait{slot, consStage};
-    activeEncoderFenceMask_[c] |= (1u << slot);
+    setEncoderFenceBit(c, slot);
     return true;
   }
 
@@ -531,7 +569,7 @@ private:
       const int c = stageIndex(consStage);
       bool allFenceable = (c >= 0);
       std::uint8_t newSlotsNeeded = 0u;
-      std::uint32_t seenNewMask = 0u;
+      std::array<std::uint64_t, 2> seenNewMask{};
       for (std::uint8_t i = 0u; allFenceable && i < e.readEpochCount; ++i) {
         if (consumerWaitedProducers(consStage, e.readEpochStages[i], e.readEpochs[i])) {
           continue;
@@ -543,7 +581,7 @@ private:
           allFenceable = false;
           break;
         }
-        if ((activeEncoderFenceMask_[c] & (1u << slot)) != 0u) continue;
+        if (isEncoderFenceBitSet(c, slot)) continue;
         bool alreadyInPlan = false;
         for (std::uint8_t j = 0u; j < plan.fenceWaitCount; ++j) {
           if (plan.fenceWaits[j].fenceSlot == slot) {
@@ -551,8 +589,9 @@ private:
             break;
           }
         }
-        if (!alreadyInPlan && (seenNewMask & (1u << slot)) == 0u) {
-          seenNewMask |= (1u << slot);
+        const std::uint64_t slotBit = 1ull << (slot & 63u);
+        if (!alreadyInPlan && (seenNewMask[slot >> 6] & slotBit) == 0u) {
+          seenNewMask[slot >> 6] |= slotBit;
           ++newSlotsNeeded;
         }
       }
@@ -598,22 +637,40 @@ private:
   }
 
   const Entry* find(std::uint64_t id) const noexcept {
-    for (std::size_t i = 0u; i < count_; ++i) {
-      if (entries_[i].id == id) return &entries_[i];
+    if (count_ == 0u) return nullptr;
+    std::size_t h = hashId(id);
+    for (std::size_t probe = 0u; probe < kHashTableSize; ++probe) {
+      const std::uint8_t idx = hashIndex_[h];
+      if (idx == kEmptyHashSlot) return nullptr;
+      if (entries_[idx].id == id) return &entries_[idx];
+      h = (h + 1u) & (kHashTableSize - 1u);
     }
     return nullptr;
   }
 
   Entry* findMutable(std::uint64_t id) noexcept {
-    for (std::size_t i = 0u; i < count_; ++i) {
-      if (entries_[i].id == id) return &entries_[i];
+    if (count_ == 0u) return nullptr;
+    std::size_t h = hashId(id);
+    for (std::size_t probe = 0u; probe < kHashTableSize; ++probe) {
+      const std::uint8_t idx = hashIndex_[h];
+      if (idx == kEmptyHashSlot) return nullptr;
+      if (entries_[idx].id == id) return &entries_[idx];
+      h = (h + 1u) & (kHashTableSize - 1u);
     }
     return nullptr;
   }
 
   Entry* findOrInsert(std::uint64_t id) noexcept {
-    for (std::size_t i = 0u; i < count_; ++i) {
-      if (entries_[i].id == id) return &entries_[i];
+    std::size_t h = hashId(id);
+    std::size_t emptySlot = kHashTableSize;
+    for (std::size_t probe = 0u; probe < kHashTableSize; ++probe) {
+      const std::uint8_t idx = hashIndex_[h];
+      if (idx == kEmptyHashSlot) {
+        emptySlot = h;
+        break;
+      }
+      if (entries_[idx].id == id) return &entries_[idx];
+      h = (h + 1u) & (kHashTableSize - 1u);
     }
     if (count_ >= kMaxTrackedResources) {
       // First look for a fully satisfied entry we can recycle without raising
@@ -627,6 +684,7 @@ private:
         const bool readLive = e.lastReadStages != cb_stage::None && !allConsumersWaitedRead(e);
         if (!writeLive && !readLive) {
           entries_[i] = Entry{.id = id};
+          rebuildHashTable();
           return &entries_[i];
         }
         const std::uint64_t maxEp = std::max(e.lastWriteEpoch, e.lastReadEpoch);
@@ -643,10 +701,17 @@ private:
         bumpStageWatermarks(untrackedReadEpoch_, old.lastReadStages, old.lastReadEpoch);
       }
       entries_[victim] = Entry{.id = id};
+      rebuildHashTable();
       return &entries_[victim];
     }
-    Entry& e = entries_[count_++];
+    const std::size_t newIdx = count_++;
+    Entry& e = entries_[newIdx];
     e = Entry{.id = id};
+    if (emptySlot < kHashTableSize) {
+      hashIndex_[emptySlot] = static_cast<std::uint8_t>(newIdx);
+    } else {
+      rebuildHashTable();
+    }
     return &e;
   }
 
@@ -664,6 +729,7 @@ private:
   }
 
   std::array<Entry, kMaxTrackedResources> entries_{};
+  std::array<std::uint8_t, kHashTableSize> hashIndex_{};
   std::size_t count_ = 0u;
   bool fencePoolEnabled_ = false;
   bool anyFenceUpdated_ = false;
@@ -675,7 +741,7 @@ private:
   std::array<std::uint64_t, kNumStages> latestWriteEpoch_{};
   std::array<std::uint64_t, kFencePoolSize> fenceSlotEpoch_{};
   std::array<std::uint8_t, kFencePoolSize> fenceSlotStages_{};
-  std::array<std::uint32_t, kNumStages> activeEncoderFenceMask_{};
+  std::array<std::array<std::uint64_t, 2>, kNumStages> activeEncoderFenceMask_{};
   std::uint64_t lastRenderReadEpoch_ = 0u;
   std::uint8_t activePassReadStages_ = cb_stage::None;
   std::uint8_t globalReadStages_ = cb_stage::None;

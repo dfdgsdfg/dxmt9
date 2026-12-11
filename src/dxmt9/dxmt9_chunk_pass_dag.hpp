@@ -266,6 +266,7 @@ public:
         const auto openRt = initialState.openRts[s];
         if (!openRt) continue;
         const std::uint64_t id = resolveOwningTexId(openRt);
+        if (id == 0u) continue;
         preEv.rtHandles[s] = openRt.value;
         preEv.rtOwningTex[s] = id;
         if (!trackSurface(openRt.value, id, surfaceDiscardMask(openRt))) {
@@ -330,6 +331,7 @@ public:
       for (std::size_t s = 0u; s < pendingClear.renderTargets.size(); ++s) {
         if (!pendingClear.renderTargets[s]) continue;
         const std::uint64_t id = resolveOwningTexId(pendingClear.renderTargets[s]);
+        if (id == 0u) continue;
         flushEv.rtHandles[s] = pendingClear.renderTargets[s].value;
         flushEv.rtOwningTex[s] = id;
         if (!trackSurface(pendingClear.renderTargets[s].value, id,
@@ -685,6 +687,7 @@ public:
               for (std::size_t s = 0u; s < rts.size(); ++s) {
                 if (!rts[s]) continue;
                 const std::uint64_t id = resolveOwningTexId(rts[s]);
+                if (id == 0u) continue;
                 passEv.rtHandles[s] = rts[s].value;
                 passEv.rtOwningTex[s] = id;
                 if (!trackSurface(rts[s].value, id, surfaceDiscardMask(rts[s]))) return false;
