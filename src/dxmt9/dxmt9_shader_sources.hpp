@@ -94,6 +94,7 @@ struct ShaderPreludeOptions {
   bool centroidFogFactor = false;
   struct VSOutLayout {
     std::uint32_t texcoordMask = 0xffu;
+    std::array<std::uint8_t, 8> texcoordWidth{4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u};
     bool color = true;
     bool secondaryColor = true;
     bool fogFactor = true;
@@ -118,6 +119,10 @@ VSOutLayout minimalVSOutLayout();
 VSOutLayout positionOnlyVSOutLayout();
 std::uint32_t vsoutLayoutKey(const VSOutLayout& layout);
 bool vsoutEmitTexcoord(const VSOutLayout& layout, std::size_t index);
+std::uint8_t vsoutTexcoordWidth(const VSOutLayout& layout, std::size_t index);
+const char* vsoutTexcoordMslType(std::uint8_t width);
+const char* vsoutTexcoordSwizzle(std::uint8_t width);
+std::string vsoutWidenTexcoordExpr(const std::string& fieldExpr, std::uint8_t width);
 bool vsoutEmitColor(const VSOutLayout& layout);
 bool vsoutEmitSecondaryColor(const VSOutLayout& layout);
 bool vsoutEmitFogFactor(const VSOutLayout& layout);

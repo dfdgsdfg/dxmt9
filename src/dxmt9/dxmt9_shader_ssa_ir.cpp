@@ -3692,6 +3692,157 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
   return std::move(b.mod);
 }
 
+std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod) {
+  std::vector<u8> demanded(mod.instructions.size(), 0u);
+  if (mod.blocks.empty() || mod.instructions.empty()) {
+    return demanded;
+  }
+  const CfgAnalysis cfg = analyzeCfg(mod);
+  std::queue<u32> worklist;
+  auto fullMaskFor = [&](ValueId v) noexcept -> u8 {
+    if (!v.valid() || v.id >= mod.instructions.size()) return 0u;
+    const u8 lanes = mod.instructions[v.id].type.lanes;
+    return lanes >= 4u ? 0xfu : static_cast<u8>((1u << lanes) - 1u);
+  };
+  auto markDemand = [&](ValueId v, u8 mask) {
+    if (!v.valid() || v.id >= demanded.size() || mod.instructions[v.id].dead || mask == 0u) return;
+    // Scalar (1-lane) operands broadcast across all vector lanes: any non-zero
+    // demanded lane mask on the consumer demands lane 0 of a scalar operand.
+    const u8 full = fullMaskFor(v);
+    const u8 clamped =
+        (mod.instructions[v.id].type.lanes == 1u) ? 0x1u : static_cast<u8>(mask & full);
+    if (clamped == 0u) return;
+    const u8 merged = static_cast<u8>(demanded[v.id] | clamped);
+    if (merged != demanded[v.id]) {
+      demanded[v.id] = merged;
+      worklist.push(v.id);
+    }
+  };
+  auto sampleCoordMask = [&](const SampleTex& st) noexcept -> u8 {
+    core::TextureType tt = core::TextureType::TwoD;
+    if (st.sampler.valid() && st.sampler.id < mod.samplers.size()) {
+      tt = mod.samplers[st.sampler.id].textureType;
+    }
+    const bool is3d = (tt == core::TextureType::Cube || tt == core::TextureType::Volume);
+    if (st.projected || st.kind == SampleKind::Project ||
+        ((st.kind == SampleKind::Bias || st.kind == SampleKind::Lod) &&
+         !st.biasOrLod.has_value())) {
+      return is3d ? 0xfu : 0xbu;
+    }
+    return is3d ? 0x7u : 0x3u;
+  };
+  auto sampleDerivMask = [&](const SampleTex& st) noexcept -> u8 {
+    core::TextureType tt = core::TextureType::TwoD;
+    if (st.sampler.valid() && st.sampler.id < mod.samplers.size()) {
+      tt = mod.samplers[st.sampler.id].textureType;
+    }
+    return (tt == core::TextureType::Cube || tt == core::TextureType::Volume) ? 0x7u : 0x3u;
+  };
+
+  std::vector<ValueId> ops;
+  for (u32 b = 0u; b < mod.blocks.size(); ++b) {
+    if (!cfg.reachable[b]) continue;
+    for (u32 instIdx : mod.blocks[b].instIndices) {
+      const auto& inst = mod.instructions[instIdx];
+      if (inst.dead) continue;
+      if (inst.type.isVoid() || std::holds_alternative<LoadScratch>(inst.payload)) {
+        ops.clear();
+        collectOperands(inst.payload, ops);
+        for (ValueId v : ops) {
+          markDemand(v, 0xfu);
+        }
+      }
+    }
+    if (const auto* cbr = std::get_if<CondBranch>(&mod.blocks[b].terminator)) {
+      markDemand(cbr->cond, 0x1u);
+    }
+  }
+
+  while (!worklist.empty()) {
+    const u32 idx = worklist.front();
+    worklist.pop();
+    const auto& inst = mod.instructions[idx];
+    const u8 dmask = demanded[idx];
+    if (dmask == 0u || inst.dead) continue;
+    std::visit(
+        Overloaded{
+            [&](const ExtractLane& x) { markDemand(x.src, static_cast<u8>(1u << (x.lane & 3u))); },
+            [&](const Swizzle& x) {
+              u8 srcMask = 0u;
+              for (u8 k = 0u; k < x.outLanes && k < 4u; ++k) {
+                if ((dmask & static_cast<u8>(1u << k)) != 0u) {
+                  srcMask |= static_cast<u8>(1u << (x.lanes[k] & 3u));
+                }
+              }
+              markDemand(x.src, srcMask);
+            },
+            [&](const ConstructVec& x) {
+              for (u8 k = 0u; k < x.count && k < 4u; ++k) {
+                if ((dmask & static_cast<u8>(1u << k)) != 0u) {
+                  markDemand(x.elems[k], 0x1u);
+                }
+              }
+            },
+            [&](const WriteMaskMerge& x) {
+              markDemand(x.base, static_cast<u8>(dmask & static_cast<u8>(~x.mask)));
+              markDemand(x.value, static_cast<u8>(dmask & x.mask));
+            },
+            [&](const UnaryOp& x) { markDemand(x.src, dmask); },
+            [&](const BinaryOp& x) {
+              u8 opMask = dmask;
+              if (x.op == BinaryKind::Dp2) {
+                opMask = 0x3u;
+              } else if (x.op == BinaryKind::Dp3 || x.op == BinaryKind::Crs) {
+                opMask = 0x7u;
+              } else if (x.op == BinaryKind::Dp4) {
+                opMask = 0xfu;
+              }
+              markDemand(x.lhs, opMask);
+              markDemand(x.rhs, opMask);
+            },
+            [&](const TernaryOp& x) {
+              if (x.op == TernaryKind::Dp2Add) {
+                markDemand(x.a, 0x3u);
+                markDemand(x.b, 0x3u);
+                markDemand(x.c, 0x1u);
+                return;
+              }
+              if (x.op == TernaryKind::Select) {
+                const u8 condMask = (x.a.valid() && x.a.id < mod.instructions.size() &&
+                                     mod.instructions[x.a.id].type.lanes == 1u)
+                                        ? 0x1u
+                                        : dmask;
+                markDemand(x.a, condMask);
+              } else {
+                markDemand(x.a, dmask);
+              }
+              markDemand(x.b, dmask);
+              markDemand(x.c, dmask);
+            },
+            [&](const SampleTex& x) {
+              markDemand(x.coord, sampleCoordMask(x));
+              if (x.biasOrLod) markDemand(*x.biasOrLod, 0xfu);
+              if (x.ddx) markDemand(*x.ddx, sampleDerivMask(x));
+              if (x.ddy) markDemand(*x.ddy, sampleDerivMask(x));
+            },
+            [&](const Phi& x) {
+              for (const auto& [_, val] : x.incoming) {
+                markDemand(val, dmask);
+              }
+            },
+            [&](const auto&) {
+              ops.clear();
+              collectOperands(inst.payload, ops);
+              for (ValueId v : ops) {
+                markDemand(v, 0xfu);
+              }
+            },
+        },
+        inst.payload);
+  }
+  return demanded;
+}
+
 // --- SSA Optimizer ----------------------------------------------------------
 
 IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
@@ -4628,6 +4779,141 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
             inst.payload = TernaryOp{TernaryKind::Mad, a, bm, neg->src};
             ++stats.simplifiedAlgebra;
           }
+        }
+      }
+    }
+  }
+
+  // Pass 3.75: Backward Demanded-Lanes Propagation & Dead-Lane Pruning.
+  // Eliminates unused vector lanes across WriteMaskMerge / ConstructVec before
+  // Pass 4 DCE so dead `.zw` UV math or unused alpha calculations disappear.
+  if (opts.enableDce && opts.enableAlgebraicSimplification) {
+    const std::vector<u8> demanded = computeIrDemandedLaneMasks(mod);
+    std::vector<ValueId> laneReplace(mod.instructions.size(), ValueId{});
+    ValueId zeroF32Id{};
+    bool createdZeroF32 = false;
+    auto ensureZeroF32 = [&]() -> ValueId {
+      if (zeroF32Id.valid()) return zeroF32Id;
+      const u32 id = static_cast<u32>(mod.instructions.size());
+      IrInstruction zeroInst{};
+      zeroInst.result = ValueId{id};
+      zeroInst.type = ValueType::f32Ty(1u);
+      zeroInst.payload = ConstFloat{0.0f};
+      mod.instructions.push_back(std::move(zeroInst));
+      laneReplace.push_back(ValueId{});
+      zeroF32Id = ValueId{id};
+      createdZeroF32 = true;
+      return zeroF32Id;
+    };
+
+    bool anyRewrite = false;
+    for (u32 b = 0u; b < mod.blocks.size(); ++b) {
+      for (u32 instIdx : mod.blocks[b].instIndices) {
+        if (instIdx >= demanded.size()) continue;
+        auto& inst = mod.instructions[instIdx];
+        if (inst.dead) continue;
+        const u8 dmask = demanded[instIdx];
+        if (dmask == 0u) continue;
+        if (const auto* wm = std::get_if<WriteMaskMerge>(&inst.payload)) {
+          const u8 baseDemanded = static_cast<u8>(dmask & static_cast<u8>(~wm->mask));
+          const u8 valDemanded = static_cast<u8>(dmask & wm->mask);
+          if (baseDemanded == 0u && wm->value.valid() &&
+              mod.instructions[wm->value.id].type == inst.type) {
+            laneReplace[instIdx] = wm->value;
+            anyRewrite = true;
+            ++stats.deadLanesPruned;
+          } else if (valDemanded == 0u && wm->base.valid() &&
+                     mod.instructions[wm->base.id].type == inst.type) {
+            laneReplace[instIdx] = wm->base;
+            anyRewrite = true;
+            ++stats.deadLanesPruned;
+          }
+        } else if (std::holds_alternative<ConstructVec>(inst.payload) &&
+                   inst.type.scalar == ScalarType::Float32) {
+          const u8 cnt = std::get<ConstructVec>(inst.payload).count;
+          for (u8 k = 0u; k < cnt && k < 4u; ++k) {
+            if ((dmask & static_cast<u8>(1u << k)) != 0u) continue;
+            const ValueId elem = std::get<ConstructVec>(mod.instructions[instIdx].payload).elems[k];
+            if (!elem.valid() || elem.id >= mod.instructions.size()) continue;
+            if (std::holds_alternative<ConstFloat>(mod.instructions[elem.id].payload)) continue;
+            const ValueId z = ensureZeroF32();
+            std::get<ConstructVec>(mod.instructions[instIdx].payload).elems[k] = z;
+            ++stats.deadLanesPruned;
+          }
+        }
+      }
+    }
+    if (createdZeroF32) {
+      mod.blocks[0].instIndices.insert(mod.blocks[0].instIndices.begin(), zeroF32Id.id);
+    }
+    if (anyRewrite) {
+      auto resolveLane = [&](ValueId& v) {
+        while (v.valid() && v.id < laneReplace.size() && laneReplace[v.id].valid()) {
+          v = laneReplace[v.id];
+        }
+      };
+      for (auto& inst : mod.instructions) {
+        if (inst.dead) continue;
+        std::visit(Overloaded{
+                       [&](ConstFloat&) {},
+                       [&](ConstFloat4&) {},
+                       [&](ConstInt&) {},
+                       [&](ConstUInt&) {},
+                       [&](ConstBool&) {},
+                       [&](LoadInput&) {},
+                       [&](LoadConstFloat& x) {
+                         if (x.relAddr) resolveLane(*x.relAddr);
+                       },
+                       [&](LoadConstInt&) {},
+                       [&](LoadConstBool&) {},
+                       [&](LoadScratch& x) { resolveLane(x.index); },
+                       [&](StoreScratch& x) {
+                         resolveLane(x.index);
+                         resolveLane(x.value);
+                       },
+                       [&](UnaryOp& x) { resolveLane(x.src); },
+                       [&](BinaryOp& x) {
+                         resolveLane(x.lhs);
+                         resolveLane(x.rhs);
+                       },
+                       [&](TernaryOp& x) {
+                         resolveLane(x.a);
+                         resolveLane(x.b);
+                         resolveLane(x.c);
+                       },
+                       [&](Swizzle& x) { resolveLane(x.src); },
+                       [&](ExtractLane& x) { resolveLane(x.src); },
+                       [&](ConstructVec& x) {
+                         for (u8 i = 0; i < x.count; ++i)
+                           resolveLane(x.elems[i]);
+                       },
+                       [&](WriteMaskMerge& x) {
+                         resolveLane(x.base);
+                         resolveLane(x.value);
+                       },
+                       [&](SampleTex& x) {
+                         resolveLane(x.coord);
+                         if (x.biasOrLod) resolveLane(*x.biasOrLod);
+                         if (x.ddx) resolveLane(*x.ddx);
+                         if (x.ddy) resolveLane(*x.ddy);
+                       },
+                       [&](Discard& x) {
+                         if (x.condition) resolveLane(*x.condition);
+                       },
+                       [&](StoreOutput& x) { resolveLane(x.value); },
+                       [&](LoadRuntimeUniform&) {},
+                       [&](LoadFunctionConstant&) {},
+                       [&](LoadVertexStream&) {},
+                       [&](Phi& x) {
+                         for (auto& [_, val] : x.incoming)
+                           resolveLane(val);
+                       },
+                   },
+                   inst.payload);
+      }
+      for (auto& bb : mod.blocks) {
+        if (auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
+          resolveLane(cbr->cond);
         }
       }
     }

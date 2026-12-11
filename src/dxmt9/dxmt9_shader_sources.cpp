@@ -45,11 +45,65 @@ std::uint32_t vsoutLayoutKey(const VSOutLayout& layout) {
   if (layout.secondaryColor) key |= 1u << 9;
   if (layout.fogFactor) key |= 1u << 10;
   if (layout.pointSize) key |= 1u << 11;
+  // Encode per-texcoord trimmed component widths (1..3; 0 means full 4-component
+  // default so fullVSOutLayout() keeps its canonical 0xfffu key).
+  for (std::size_t i = 0u; i < 8u; ++i) {
+    if ((layout.texcoordMask & (1u << i)) == 0u) continue;
+    const std::uint8_t w = vsoutTexcoordWidth(layout, i);
+    if (w < 4u) {
+      key |= (static_cast<std::uint32_t>(w) & 0x3u) << (12u + 2u * i);
+    }
+  }
   return key;
 }
 
 bool vsoutEmitTexcoord(const VSOutLayout& layout, std::size_t index) {
   return index < core::kMaxTextureStages && ((layout.texcoordMask & (1u << index)) != 0u);
+}
+
+std::uint8_t vsoutTexcoordWidth(const VSOutLayout& layout, std::size_t index) {
+  if (index >= layout.texcoordWidth.size()) return 4u;
+  const std::uint8_t w = layout.texcoordWidth[index];
+  return (w >= 1u && w <= 4u) ? w : 4u;
+}
+
+const char* vsoutTexcoordMslType(std::uint8_t width) {
+  switch (width) {
+    case 1u:
+      return "float";
+    case 2u:
+      return "float2";
+    case 3u:
+      return "float3";
+    default:
+      return "float4";
+  }
+}
+
+const char* vsoutTexcoordSwizzle(std::uint8_t width) {
+  switch (width) {
+    case 1u:
+      return ".x";
+    case 2u:
+      return ".xy";
+    case 3u:
+      return ".xyz";
+    default:
+      return "";
+  }
+}
+
+std::string vsoutWidenTexcoordExpr(const std::string& fieldExpr, std::uint8_t width) {
+  switch (width) {
+    case 1u:
+      return "float4(" + fieldExpr + ", 0.0f, 0.0f, 1.0f)";
+    case 2u:
+      return "float4(" + fieldExpr + ", 0.0f, 1.0f)";
+    case 3u:
+      return "float4(" + fieldExpr + ", 1.0f)";
+    default:
+      return fieldExpr;
+  }
 }
 
 bool vsoutEmitColor(const VSOutLayout& layout) {
@@ -350,7 +404,9 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
       continue;
     }
     const bool centroid = (options.centroidTexcoordMask & (1u << i)) != 0u;
-    out << "  float4 texcoord" << i << centroidAttribute(centroid) << ";\n";
+    const std::uint8_t w = vsoutTexcoordWidth(options.vsOutLayout, i);
+    out << "  " << vsoutTexcoordMslType(w) << " texcoord" << i << centroidAttribute(centroid)
+        << ";\n";
   }
   if (vsoutEmitFogFactor(options.vsOutLayout)) {
     out << "  float fogFactor" << centroidAttribute(options.centroidFogFactor) << ";\n";
@@ -527,10 +583,13 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
       continue;
     }
     hasTexcoord0 = hasTexcoord0 || i == 0u;
-    out << "    case " << i << "u: return in.texcoord" << i << ";\n";
+    const std::uint8_t w = vsoutTexcoordWidth(options.vsOutLayout, i);
+    out << "    case " << i << "u: return "
+        << vsoutWidenTexcoordExpr("in.texcoord" + std::to_string(i), w) << ";\n";
   }
   if (hasTexcoord0) {
-    out << "    default: return in.texcoord0;\n";
+    const std::uint8_t w0 = vsoutTexcoordWidth(options.vsOutLayout, 0u);
+    out << "    default: return " << vsoutWidenTexcoordExpr("in.texcoord0", w0) << ";\n";
   } else {
     out << "    default: return float4(0.0f, 0.0f, 0.0f, 1.0f);\n";
   }

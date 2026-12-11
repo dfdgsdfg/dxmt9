@@ -565,10 +565,11 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
         shader << "  dxmt9_texcoord" << stage << " = float4(dxmt9_sphereUv" << stage
                << ", dxmt9_reflect" << stage << ".z, 1.0f);\n";
       }
+      const std::uint8_t tcW = shaders::vsoutTexcoordWidth(context.vsOutLayout, stage);
       shader << "  out.texcoord" << stage << " = "
              << "float4(dxmt9_apply_texture_transform(dxmt9_texcoord" << stage << ", ffpVs, "
              << stage << "u, " << key.texTransformFlags[stage] << "u), dxmt9_texcoord" << stage
-             << ".zw);\n";
+             << ".zw)" << shaders::vsoutTexcoordSwizzle(tcW) << ";\n";
     }
   };
   shaders::ShaderPreludeOptions preludeOptions{};
@@ -998,14 +999,21 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     // geometry stream is bound.
     out << "  float4 dxmt9_cameraPosition = float4(0.0f, 0.0f, 0.0f, 1.0f);\n";
     if (shaders::vsoutEmitTexcoord(context.vsOutLayout, 0u)) {
-      out << "  out.texcoord0 = float4(float2(vid & 1u, (vid >> 1u) & 1u), 0.0f, 1.0f);\n";
+      const std::uint8_t w0 = shaders::vsoutTexcoordWidth(context.vsOutLayout, 0u);
+      out << "  out.texcoord0 = float4(float2(vid & 1u, (vid >> 1u) & 1u), 0.0f, 1.0f)"
+          << shaders::vsoutTexcoordSwizzle(w0) << ";\n";
     }
     for (size_t i = 1; i < kMaxTextureStages; ++i) {
       if (!shaders::vsoutEmitTexcoord(context.vsOutLayout, i)) continue;
+      const std::uint8_t wi = shaders::vsoutTexcoordWidth(context.vsOutLayout, i);
       if (shaders::vsoutEmitTexcoord(context.vsOutLayout, 0u)) {
-        out << "  out.texcoord" << i << " = out.texcoord0;\n";
+        const std::uint8_t w0 = shaders::vsoutTexcoordWidth(context.vsOutLayout, 0u);
+        out << "  out.texcoord" << i << " = ("
+            << shaders::vsoutWidenTexcoordExpr("out.texcoord0", w0) << ")"
+            << shaders::vsoutTexcoordSwizzle(wi) << ";\n";
       } else {
-        out << "  out.texcoord" << i << " = float4(0.0f, 0.0f, 0.0f, 1.0f);\n";
+        out << "  out.texcoord" << i << " = float4(0.0f, 0.0f, 0.0f, 1.0f)"
+            << shaders::vsoutTexcoordSwizzle(wi) << ";\n";
       }
     }
     if (shaders::vsoutEmitFogFactor(context.vsOutLayout)) {

@@ -79,6 +79,7 @@ std::string textureTypeName(core::TextureType tt, bool depth) {
 shaders::VSOutLayout toShaderVsOutLayout(const VsOutLayoutContract& c) noexcept {
   shaders::VSOutLayout l;
   l.texcoordMask = c.texcoordMask;
+  l.texcoordWidth = c.texcoordWidth;
   l.color = c.color;
   l.secondaryColor = c.secondaryColor;
   l.fogFactor = c.fogFactor;
@@ -151,7 +152,8 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
     case InputSemantic::Texcoord: {
       const u32 tcIdx = mod.major >= 3u ? inDecl.usageIndex : inDecl.registerIndex;
       if (tcIdx < core::kMaxTextureStages && (abi.vsOutLayout.texcoordMask & (1u << tcIdx)) != 0u) {
-        return "in.texcoord" + std::to_string(tcIdx);
+        const u8 w = abi.vsOutLayout.texcoordWidth[tcIdx];
+        return shaders::vsoutWidenTexcoordExpr("in.texcoord" + std::to_string(tcIdx), w);
       }
       return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
     }
@@ -179,7 +181,9 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
     case InputSemantic::Other: {
       if (inDecl.registerIndex < core::kMaxTextureStages &&
           (abi.vsOutLayout.texcoordMask & (1u << inDecl.registerIndex)) != 0u) {
-        return "in.texcoord" + std::to_string(inDecl.registerIndex);
+        const u8 w = abi.vsOutLayout.texcoordWidth[inDecl.registerIndex];
+        return shaders::vsoutWidenTexcoordExpr("in.texcoord" + std::to_string(inDecl.registerIndex),
+                                               w);
       }
       return "float4(0.0f, 0.0f, 0.0f, 1.0f)";
     }
@@ -446,7 +450,9 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       if (abi.vsOutLayout.secondaryColor) out << "  out.secondaryColor = float4(0.0f);\n";
       for (u32 i = 0u; i < core::kMaxTextureStages; ++i) {
         if ((abi.vsOutLayout.texcoordMask & (1u << i)) != 0u) {
-          out << "  out.texcoord" << i << " = float4(0.0f, 0.0f, 0.0f, 1.0f);\n";
+          const u8 w = abi.vsOutLayout.texcoordWidth[i];
+          out << "  out.texcoord" << i << " = float4(0.0f, 0.0f, 0.0f, 1.0f)"
+              << shaders::vsoutTexcoordSwizzle(w) << ";\n";
         }
       }
       if (abi.vsOutLayout.fogFactor) out << "  out.fogFactor = 1.0f;\n";
@@ -1208,9 +1214,19 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                   case OutputSemantic::SecondaryColor:
                     out << indent << "out.secondaryColor = " << val << ";\n";
                     break;
-                  case OutputSemantic::Texcoord:
-                    out << indent << "out.texcoord" << o.usageIndex << " = " << val << ";\n";
+                  case OutputSemantic::Texcoord: {
+                    const u8 w = o.usageIndex < core::kMaxTextureStages
+                                     ? abi.vsOutLayout.texcoordWidth[o.usageIndex]
+                                     : 4u;
+                    const char* sw = shaders::vsoutTexcoordSwizzle(w);
+                    if (sw[0] != '\0') {
+                      out << indent << "out.texcoord" << o.usageIndex << " = (" << val << ")" << sw
+                          << ";\n";
+                    } else {
+                      out << indent << "out.texcoord" << o.usageIndex << " = " << val << ";\n";
+                    }
                     break;
+                  }
                   case OutputSemantic::Fog:
                     out << indent << "out.fogFactor = " << val << ";\n";
                     break;

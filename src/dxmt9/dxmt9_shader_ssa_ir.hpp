@@ -527,6 +527,7 @@ struct VertexInputAbiBinding {
 
 struct VsOutLayoutContract {
   u32 texcoordMask = 0xffu;
+  std::array<u8, 8> texcoordWidth{4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u};
   bool color = true;
   bool secondaryColor = true;
   bool fogFactor = true;
@@ -633,6 +634,7 @@ struct IrOptStats {
   u32 simplifiedAlgebra = 0;
   u32 cseEliminated = 0;
   u32 deadBranchesFolded = 0;
+  u32 deadLanesPruned = 0;
   u32 dceEliminated = 0;
 };
 
@@ -675,6 +677,10 @@ IrModule lowerD3dbcToSsaIr(const d3d9bc::SpirvModule& decoded);
 // Runs deterministic pure SSA optimization passes over `mod` and preserves
 // `verifyIr(mod).ok`.
 IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
+
+// Computes a sound backward 4-bit demanded-lane bitmask for every SSA value
+// in `mod` (bit k set iff lane k can reach a side-effecting root / output).
+std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod);
 
 // Runs monotone {Float, Half} precision inference over `mod`.
 ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecision = true);
