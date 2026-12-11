@@ -693,16 +693,27 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 boolx4Ty = b.getVectorTy(b.i1Ty, 4u);
   const u32 f32x4ConstPtrTy = b.getPointerTy(f32x4Ty, kAddrSpaceConstant);
   const u32 sampleResultTy = b.getStructTy(std::array<u32, 2>{f32x4Ty, b.i8Ty}, false);
+  const u32 depthSampleResultTy = b.getStructTy(std::array<u32, 2>{b.f32Ty, b.i8Ty}, false);
   const u32 samplerStructTy = b.getOpaqueStructTy("struct._sampler_t");
   const u32 samplerPtrTy = b.getPointerTy(samplerStructTy, kAddrSpaceConstant);
   const u32 tex2dStructTy = b.getOpaqueStructTy("struct._texture_2d_t");
   const u32 tex2dPtrTy = b.getPointerTy(tex2dStructTy, kAddrSpaceDevice);
+  const u32 depth2dStructTy = b.getOpaqueStructTy("struct._depth_2d_t");
+  const u32 depth2dPtrTy = b.getPointerTy(depth2dStructTy, kAddrSpaceDevice);
   const u32 tex3dStructTy = b.getOpaqueStructTy("struct._texture_3d_t");
   const u32 tex3dPtrTy = b.getPointerTy(tex3dStructTy, kAddrSpaceDevice);
   const u32 texCubeStructTy = b.getOpaqueStructTy("struct._texture_cube_t");
   const u32 texCubePtrTy = b.getPointerTy(texCubeStructTy, kAddrSpaceDevice);
 
-  auto llvmTexPtrTy = [&](core::TextureType tt) -> u32 {
+  const u32 sampledDepthMask =
+      mod.abiContract.has_value() ? mod.abiContract->sampledDepthUsedMask : 0u;
+  auto isDepthSampler = [&](const SamplerDecl& sd) -> bool {
+    return !isVs && sd.textureType == core::TextureType::TwoD && sd.index < 16u &&
+           ((sampledDepthMask & (1u << sd.index)) != 0u);
+  };
+
+  auto llvmTexPtrTy = [&](core::TextureType tt, bool isDepth = false) -> u32 {
+    if (isDepth) return depth2dPtrTy;
     switch (tt) {
       case core::TextureType::Cube:
         return texCubePtrTy;
@@ -714,7 +725,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         return tex2dPtrTy;
     }
   };
-  auto airTexSuffix = [&](core::TextureType tt) -> const char* {
+  auto airTexSuffix = [&](core::TextureType tt, bool isDepth = false) -> const char* {
+    if (isDepth) return "depth_2d";
     switch (tt) {
       case core::TextureType::Cube:
         return "texture_cube";
@@ -726,7 +738,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         return "texture_2d";
     }
   };
-  auto airTexArgTypeName = [&](core::TextureType tt) -> const char* {
+  auto airTexArgTypeName = [&](core::TextureType tt, bool isDepth = false) -> const char* {
+    if (isDepth) return "depth2d<float, access::sample>";
     switch (tt) {
       case core::TextureType::Cube:
         return "texturecube<float, access::sample>";
@@ -779,10 +792,6 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     }
     if (abi.useFunctionConstants) {
       result.error = "function_constant not enabled in AIR emitter";
-      return result;
-    }
-    if (abi.sampledDepthUsedMask != 0u) {
-      result.error = "sampledDepth depth2d not enabled in AIR emitter";
       return result;
     }
     if (isVs && abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
@@ -874,11 +883,6 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                std::holds_alternative<LoadVertexStream>(inst.payload)) {
       result.error = "post-ABI node not yet enabled in AIR emitter";
       return result;
-    } else if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
-      if (st->kind == SampleKind::Fetch4) {
-        result.error = "Fetch4 not yet enabled in AIR emitter";
-        return result;
-      }
     }
   }
 
@@ -1026,7 +1030,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   std::vector<u32> smpParamIndices(mod.samplers.size(), kInvalidId);
   for (size_t s = 0; s < mod.samplers.size(); ++s) {
     texParamIndices[s] = static_cast<u32>(paramTypes.size());
-    paramTypes.push_back(llvmTexPtrTy(mod.samplers[s].textureType));
+    paramTypes.push_back(
+        llvmTexPtrTy(mod.samplers[s].textureType, isDepthSampler(mod.samplers[s])));
     smpParamIndices[s] = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(samplerPtrTy);
   }
@@ -1160,7 +1165,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               }
             },
             [&](const TernaryOp& t) {
-              if (t.op == TernaryKind::Mad) {
+              if (t.op == TernaryKind::Mad || t.op == TernaryKind::Lrp) {
                 getOrDeclareIntrinsic("air.fma" + suffix, irTy, {irTy, irTy, irTy});
               } else if (t.op == TernaryKind::Dp2Add) {
                 const u32 v2Ty = b.getVectorTy(b.f32Ty, 2u);
@@ -1168,34 +1173,52 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               }
             },
             [&](const SampleTex& st) {
-              const auto tt = mod.samplers[st.sampler.id].textureType;
-              const u32 tPtr = llvmTexPtrTy(tt);
-              const std::string base = std::string("air.sample_") + airTexSuffix(tt);
+              const auto& sd = mod.samplers[st.sampler.id];
+              const auto tt = sd.textureType;
+              const bool isDepth = isDepthSampler(sd);
+              const u32 tPtr = llvmTexPtrTy(tt, isDepth);
+              const u32 resTy = isDepth ? depthSampleResultTy : sampleResultTy;
+              const std::string retSuffix = isDepth ? ".f32" : ".v4f32";
+              if (st.kind == SampleKind::Fetch4 && tt == core::TextureType::TwoD) {
+                const std::string suffix = isDepth ? "depth_2d" : "texture_2d";
+                getOrDeclareIntrinsic("air.get_width_" + suffix, b.i32Ty, {tPtr, b.i32Ty});
+                getOrDeclareIntrinsic("air.get_height_" + suffix, b.i32Ty, {tPtr, b.i32Ty});
+                if (isDepth) {
+                  getOrDeclareIntrinsic("air.gather_depth_2d.v4f32", sampleResultTy,
+                                        {tPtr, samplerPtrTy, f32x2Ty, b.i1Ty, i32x2Ty, b.i32Ty});
+                } else {
+                  getOrDeclareIntrinsic(
+                      "air.gather_texture_2d.v4f32", sampleResultTy,
+                      {tPtr, samplerPtrTy, f32x2Ty, b.i1Ty, i32x2Ty, b.i32Ty, b.i32Ty});
+                }
+                return;
+              }
+              const std::string base = std::string("air.sample_") + airTexSuffix(tt, isDepth);
               if (st.kind == SampleKind::Grad) {
                 if (tt == core::TextureType::Cube) {
                   getOrDeclareIntrinsic(
-                      base + "_grad.v4f32", sampleResultTy,
+                      base + "_grad" + retSuffix, resTy,
                       {tPtr, samplerPtrTy, f32x3Ty, f32x3Ty, f32x3Ty, b.f32Ty, b.i32Ty});
                 } else if (tt == core::TextureType::Volume) {
-                  getOrDeclareIntrinsic(base + "_grad.v4f32", sampleResultTy,
+                  getOrDeclareIntrinsic(base + "_grad" + retSuffix, resTy,
                                         {tPtr, samplerPtrTy, f32x3Ty, f32x3Ty, f32x3Ty, b.f32Ty,
                                          b.i1Ty, i32x3Ty, b.i32Ty});
                 } else {
-                  getOrDeclareIntrinsic(base + "_grad.v4f32", sampleResultTy,
+                  getOrDeclareIntrinsic(base + "_grad" + retSuffix, resTy,
                                         {tPtr, samplerPtrTy, f32x2Ty, f32x2Ty, f32x2Ty, b.f32Ty,
                                          b.i1Ty, i32x2Ty, b.i32Ty});
                 }
               } else {
                 if (tt == core::TextureType::Cube) {
                   getOrDeclareIntrinsic(
-                      base + ".v4f32", sampleResultTy,
+                      base + retSuffix, resTy,
                       {tPtr, samplerPtrTy, f32x3Ty, b.i1Ty, b.f32Ty, b.f32Ty, b.i32Ty});
                 } else if (tt == core::TextureType::Volume) {
-                  getOrDeclareIntrinsic(base + ".v4f32", sampleResultTy,
+                  getOrDeclareIntrinsic(base + retSuffix, resTy,
                                         {tPtr, samplerPtrTy, f32x3Ty, b.i1Ty, i32x3Ty, b.i1Ty,
                                          b.f32Ty, b.f32Ty, b.i32Ty});
                 } else {
-                  getOrDeclareIntrinsic(base + ".v4f32", sampleResultTy,
+                  getOrDeclareIntrinsic(base + retSuffix, resTy,
                                         {tPtr, samplerPtrTy, f32x2Ty, b.i1Ty, i32x2Ty, b.i1Ty,
                                          b.f32Ty, b.f32Ty, b.i32Ty});
                 }
@@ -1210,6 +1233,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   // Reserve useful constants before emitting function body.
   const u32 cZeroF32 = b.getOrAddConstFloat(0.0f);
   const u32 cOneF32 = b.getOrAddConstFloat(1.0f);
+  const u32 cFetch4OfsF32x2 =
+      b.getOrAddConstFloatVec(std::array<float, 2>{0.498046875f, 0.498046875f});
   const u32 cLog2EF32 = b.getOrAddConstFloat(1.4426950408889634f);
   const u32 cLog2EF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{
       1.4426950408889634f, 1.4426950408889634f, 1.4426950408889634f, 1.4426950408889634f});
@@ -1231,6 +1256,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cThreeI32 = b.getOrAddConstInt(b.i32Ty, 3);
   const u32 cZeroI32x2 = b.getOrAddConstIntVec(std::array<i32, 2>{0, 0});
   const u32 cZeroI32x3 = b.getOrAddConstIntVec(std::array<i32, 3>{0, 0, 0});
+  const u32 cFetch4ZxywI32x4 = b.getOrAddConstIntVec(std::array<i32, 4>{2, 0, 1, 3});
   const u32 cFiveI32 = b.getOrAddConstInt(b.i32Ty, 5);
   const u32 cSevenI32 = b.getOrAddConstInt(b.i32Ty, 7);
   const u32 cThirtyOneI32 = b.getOrAddConstInt(b.i32Ty, 31);
@@ -1470,6 +1496,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         if (o.semantic == OutputSemantic::Position) {
           outMds.push_back(b.mdTuple({
               b.mdString("air.position"),
+              b.mdString("air.invariant"),
               b.mdString("air.arg_type_name"),
               b.mdString("float4"),
               b.mdString("air.arg_name"),
@@ -1662,6 +1689,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     }
     for (size_t s = 0; s < mod.samplers.size(); ++s) {
       const auto& smpDecl = mod.samplers[s];
+      const bool isDepth = isDepthSampler(smpDecl);
       inMds.push_back(b.mdTuple({
           b.mdInt32(texParamIndices[s]),
           b.mdString("air.texture"),
@@ -1670,7 +1698,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
           b.mdInt32(1u),
           b.mdString("air.sample"),
           b.mdString("air.arg_type_name"),
-          b.mdString(airTexArgTypeName(smpDecl.textureType)),
+          b.mdString(airTexArgTypeName(smpDecl.textureType, isDepth)),
           b.mdString("air.arg_name"),
           b.mdString("tex" + std::to_string(smpDecl.index)),
       }));
@@ -1786,7 +1814,13 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     return emitInstr(bbIdx, kFuncInstCall, producesVal, std::move(ops), std::move(rel));
   };
 
-  auto emitBinop = [&](u32 bbIdx, u32 binopCode, u32 lhsAbs, u32 rhsAbs) -> u32 {
+  auto emitBinop = [&](u32 bbIdx, u32 binopCode, u32 lhsAbs, u32 rhsAbs,
+                       bool fpFastMath = false) -> u32 {
+    if (fpFastMath && opts.fastMath) {
+      // LLVM Bitcode v2 fast-math flags (UnsafeAlgebra|NoNaNs|NoInfs|NoSignedZeros|AllowRecip).
+      return emitInstr(bbIdx, kFuncInstBinop, true, {lhsAbs, rhsAbs, binopCode, 0x1fu},
+                       {true, true, false, false});
+    }
     return emitInstr(bbIdx, kFuncInstBinop, true, {lhsAbs, rhsAbs, binopCode}, {true, true, false});
   };
 
@@ -2287,16 +2321,20 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 const u32 rhs = irValToLlvmVal[bin.rhs.id];
                 switch (bin.op) {
                   case BinaryKind::Add:
-                    irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopAdd, a, rhs);
+                    irValToLlvmVal[instIdx] =
+                        emitBinop(bbIdx, kBinopAdd, a, rhs, inst.type.isFloat());
                     break;
                   case BinaryKind::Sub:
-                    irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopSub, a, rhs);
+                    irValToLlvmVal[instIdx] =
+                        emitBinop(bbIdx, kBinopSub, a, rhs, inst.type.isFloat());
                     break;
                   case BinaryKind::Mul:
-                    irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopMul, a, rhs);
+                    irValToLlvmVal[instIdx] =
+                        emitBinop(bbIdx, kBinopMul, a, rhs, inst.type.isFloat());
                     break;
                   case BinaryKind::Div:
-                    irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopFDiv, a, rhs);
+                    irValToLlvmVal[instIdx] =
+                        emitBinop(bbIdx, kBinopFDiv, a, rhs, inst.type.isFloat());
                     break;
                   case BinaryKind::Min:
                     irValToLlvmVal[instIdx] = emitCall(
@@ -2463,9 +2501,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                         emitCall(bbIdx, intrinsicFnIndices["air.fma" + suffix], true, {av, bv, cv});
                     break;
                   case TernaryKind::Lrp: {
-                    const u32 diff = emitBinop(bbIdx, kBinopSub, bv, cv);
-                    const u32 scaled = emitBinop(bbIdx, kBinopMul, diff, av);
-                    irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopAdd, cv, scaled);
+                    const u32 diff = emitBinop(bbIdx, kBinopSub, bv, cv, true);
+                    irValToLlvmVal[instIdx] = emitCall(
+                        bbIdx, intrinsicFnIndices["air.fma" + suffix], true, {diff, av, cv});
                     break;
                   }
                   case TernaryKind::Cmp: {
@@ -2538,7 +2576,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                                                     {bv, vv, maskVal}, {true, true, true});
               },
               [&](const SampleTex& st) {
-                const auto tt = mod.samplers[st.sampler.id].textureType;
+                const auto& sd = mod.samplers[st.sampler.id];
+                const auto tt = sd.textureType;
+                const bool isDepth = isDepthSampler(sd);
                 const u32 texArg = paramBaseValId + texParamIndices[st.sampler.id];
                 const u32 smpArg = paramBaseValId + smpParamIndices[st.sampler.id];
                 u32 coord = irValToLlvmVal[st.coord.id];
@@ -2548,7 +2588,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                                           {coord, b.constValueId(cThreeI32)}, {true, true});
                   const u32 wVec =
                       emitSplatFloat(bbIdx, w, mod.instructions[st.coord.id].type.lanes);
-                  coord = emitBinop(bbIdx, kBinopFDiv, coord, wVec);
+                  coord = emitBinop(bbIdx, kBinopFDiv, coord, wVec, true);
                 }
                 const u32 needLanes =
                     (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) ? 2u : 3u;
@@ -2569,14 +2609,53 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                       emitInstr(bbIdx, kFuncInstInsertElt, true,
                                 {coordVec, flippedY, b.constValueId(cOneI32)}, {true, true, true});
                 }
-                const std::string fnBase = std::string("air.sample_") + airTexSuffix(tt);
+                if (st.kind == SampleKind::Fetch4 && tt == core::TextureType::TwoD) {
+                  const std::string suffix = isDepth ? "depth_2d" : "texture_2d";
+                  const u32 wInt = emitCall(bbIdx, intrinsicFnIndices["air.get_width_" + suffix],
+                                            true, {texArg, b.constValueId(cZeroI32)});
+                  const u32 hInt = emitCall(bbIdx, intrinsicFnIndices["air.get_height_" + suffix],
+                                            true, {texArg, b.constValueId(cZeroI32)});
+                  const u32 wFlt = emitInstr(bbIdx, kFuncInstCast, true,
+                                             {wInt, b.f32Ty, kCastUiToFp}, {true, false, false});
+                  const u32 hFlt = emitInstr(bbIdx, kFuncInstCast, true,
+                                             {hInt, b.f32Ty, kCastUiToFp}, {true, false, false});
+                  u32 szVec = b.constValueId(cUndefF32x2);
+                  szVec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                    {szVec, wFlt, b.constValueId(cZeroI32)}, {true, true, true});
+                  szVec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                    {szVec, hFlt, b.constValueId(cOneI32)}, {true, true, true});
+                  const u32 ofs =
+                      emitBinop(bbIdx, kBinopFDiv, b.constValueId(cFetch4OfsF32x2), szVec, true);
+                  const u32 gatherCoord = emitBinop(bbIdx, kBinopAdd, coordVec, ofs, true);
+                  u32 callAgg = kInvalidId;
+                  if (isDepth) {
+                    const u32 fnIdx = intrinsicFnIndices["air.gather_depth_2d.v4f32"];
+                    callAgg = emitCall(bbIdx, fnIdx, true,
+                                       {texArg, smpArg, gatherCoord, b.constValueId(cTrueI1),
+                                        b.constValueId(cZeroI32x2), b.constValueId(cZeroI32)});
+                  } else {
+                    const u32 fnIdx = intrinsicFnIndices["air.gather_texture_2d.v4f32"];
+                    callAgg = emitCall(bbIdx, fnIdx, true,
+                                       {texArg, smpArg, gatherCoord, b.constValueId(cTrueI1),
+                                        b.constValueId(cZeroI32x2), b.constValueId(cZeroI32),
+                                        b.constValueId(cZeroI32)});
+                  }
+                  const u32 gathered =
+                      emitInstr(bbIdx, kFuncInstExtractVal, true, {callAgg, 0u}, {true, false});
+                  irValToLlvmVal[instIdx] = emitInstr(
+                      bbIdx, kFuncInstShuffleVec, true,
+                      {gathered, gathered, b.constValueId(cFetch4ZxywI32x4)}, {true, true, true});
+                  return;
+                }
+                const std::string fnBase = std::string("air.sample_") + airTexSuffix(tt, isDepth);
+                const std::string retSuffix = isDepth ? ".f32" : ".v4f32";
                 u32 callAgg = kInvalidId;
                 if (st.kind == SampleKind::Grad) {
                   const u32 ddx =
                       sliceVec(irValToLlvmVal[st.ddx->id], mod.instructions[st.ddx->id].type.lanes);
                   const u32 ddy =
                       sliceVec(irValToLlvmVal[st.ddy->id], mod.instructions[st.ddy->id].type.lanes);
-                  const u32 fnIdx = intrinsicFnIndices[fnBase + "_grad.v4f32"];
+                  const u32 fnIdx = intrinsicFnIndices[fnBase + "_grad" + retSuffix];
                   if (tt == core::TextureType::Cube) {
                     callAgg = emitCall(bbIdx, fnIdx, true,
                                        {texArg, smpArg, coordVec, ddx, ddy,
@@ -2600,7 +2679,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                   }
                   const u32 isLod =
                       b.constValueId((st.kind == SampleKind::Lod) ? cTrueI1 : cFalseI1);
-                  const u32 fnIdx = intrinsicFnIndices[fnBase + ".v4f32"];
+                  const u32 fnIdx = intrinsicFnIndices[fnBase + retSuffix];
                   if (tt == core::TextureType::Cube) {
                     callAgg = emitCall(bbIdx, fnIdx, true,
                                        {texArg, smpArg, coordVec, isLod, args1,
@@ -2614,8 +2693,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                                   args1, b.constValueId(cZeroF32), b.constValueId(cZeroI32)});
                   }
                 }
-                irValToLlvmVal[instIdx] =
+                const u32 rawTexel =
                     emitInstr(bbIdx, kFuncInstExtractVal, true, {callAgg, 0u}, {true, false});
+                irValToLlvmVal[instIdx] = isDepth ? emitSplatFloat(bbIdx, rawTexel, 4u) : rawTexel;
               },
               [&](const Discard& d) {
                 if (!d.condition.has_value()) {

@@ -1881,10 +1881,8 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         }
         key.argbufHybridMode = useArgbuf;
         key.argbufResourceArray = drawUsesResourceArray;
-        key.vsDirectBankedFloat =
-            !useArgbuf && !shaders::useAirShaderBackend() && ensureDirectVsBankDummy();
-        key.psDirectBankedFloat =
-            !useArgbuf && !shaders::useAirShaderBackend() && ensureDirectVsBankDummy();
+        key.vsDirectBankedFloat = !useArgbuf && ensureDirectVsBankDummy();
+        key.psDirectBankedFloat = !useArgbuf && ensureDirectVsBankDummy();
         bool allColorWritesMasked = true;
         for (unsigned ci = 0u; ci < core::kMaxRenderTargets; ++ci) {
           if (formats[ci] != 0u && (key.blend[ci].colorWriteMask & 0xfu) != 0u) {
@@ -2088,10 +2086,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   if (!count || count > std::numeric_limits<u32>::max()) return logDirectWireFailure(activeSeqId_);
   const auto topology = static_cast<PrimitiveType>(draw.primitiveType - 1);
   const bool useArgbuf = directArgbufEnabled() && ensureArgbufDummyResources();
-  const bool useDirectVsBanks = !useArgbuf && !shaders::useAirShaderBackend() &&
-                                bool(s.vertexShader) && ensureDirectVsBankDummy();
-  const bool useDirectPsBanks = !useArgbuf && !shaders::useAirShaderBackend() &&
-                                bool(s.pixelShader) && ensureDirectVsBankDummy();
+  const bool useDirectVsBanks = !useArgbuf && bool(s.vertexShader) && ensureDirectVsBankDummy();
+  const bool useDirectPsBanks = !useArgbuf && bool(s.pixelShader) && ensureDirectVsBankDummy();
   const auto uploadBytesForMetal4 =
       +[](void* ctx, const void* ptr, std::size_t len) -> std::uint64_t {
     if (!ctx || !ptr || len == 0u) return 0u;

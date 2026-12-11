@@ -7,11 +7,21 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace dxmt9::translator {
 
 namespace {
+
+bool shaderFp16Enabled() noexcept {
+  static const bool enabled = []() noexcept {
+    const char* env = std::getenv("DXMT9_SHADER_FP16");
+    return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
+  }();
+  return enabled;
+}
 
 std::string translateViaUnifiedPipeline(const ::dxmt9::core::ShaderRef& shader, bool vertex,
                                         const ::dxmt9::drawshader::ShaderSourceContext& context) {
@@ -32,7 +42,9 @@ std::string translateViaUnifiedPipeline(const ::dxmt9::core::ShaderRef& shader, 
     ir::optimizeSsaIr(ir);
   }
   ir::lowerRuntimeAbi(ir, &dec, context);
-  return ir::emitRuntimeMsl(ir);
+  ir::RuntimeMslOptions mslOpts{};
+  mslOpts.emitHalfPrecision = !vertex && shaderFp16Enabled();
+  return ir::emitRuntimeMsl(ir, mslOpts);
 }
 
 }  // namespace
