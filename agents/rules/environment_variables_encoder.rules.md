@@ -42,4 +42,4 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT9_MAX_CHUNKS_PER_CB` | Maximum number of DirectWire command chunks coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
 | `DXMT9_MAX_PASSES_PER_CB` | Maximum number of opened Metal render passes coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
 | `DXMT9_MAX_IN_PASS_QUERIES_PER_CB` | Maximum number of in-pass occlusion queries coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `256` |
-| `DXMT9_DEFERRED_CB_TIMEOUT_MS` | Idle timeout in milliseconds before flushing an open deferred Metal command buffer when the DirectWire encode queue is empty (`>= 1`) | `3` |
+| `DXMT9_DEFERRED_CB_TIMEOUT_MS` | Idle timeout in milliseconds before flushing an open deferred Metal command buffer when the DirectWire encode queue is empty (`>= 1`). When unset, defaults to `3` ms idle and `8` ms while a render pass is open | `3` (idle) / `8` (open pass) |
