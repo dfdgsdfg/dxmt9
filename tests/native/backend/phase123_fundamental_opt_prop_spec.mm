@@ -139,8 +139,9 @@ void testPhase1Contracts() {
                                 2048u, 2048u, 5242880u, 4096u, 8192u,
                                 dxmt9::core::ProductionCopyMaterializationLedgerAccess>>,
       "PE production semantic batch owner caps must be 2048 records / 8192 sparse values");
-  static_assert(dxmt9::archive_prewarm::kDefaultReArmBatchEntries == 4u,
-                "Archive delta re-arm threshold must be 4");
+  static_assert(
+      dxmt9::archive_prewarm::kDefaultReArmBatchEntries == 50u,
+      "Archive delta re-arm threshold must stay 50 to capture full gameplay shader bursts");
 
   // Verify SharedBumpRingState 8-bucket disjoint reuse pinning does NOT collapse
   // two far-apart reused slices into one whole-ring bounding box.
