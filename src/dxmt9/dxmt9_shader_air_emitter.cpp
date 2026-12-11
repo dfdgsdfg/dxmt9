@@ -1,6 +1,7 @@
 #include "dxmt9_shader_air_emitter.hpp"
 
 #include "dxmt9_air_bitcode_writer.hpp"
+#include "dxmt9_vs_const_banks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -806,7 +807,18 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     }
   }
 
+  const bool useDirectBanks =
+      mod.abiContract.has_value() && ((isVs && mod.abiContract->usesVsBankedFloat) ||
+                                      (!isVs && mod.abiContract->usesPsBankedFloat));
+  const bool useCompactInt = mod.abiContract.has_value() && mod.abiContract->usesCompactIntConsts;
+  const u32 bankCount = isVs ? uniform::kVsConstBankCount : uniform::kPsConstBankCount;
+  const u32 bankBaseSlot =
+      isVs ? uniform::kVsConstBankDirectBaseSlot : uniform::kPsConstBankDirectBaseSlot;
+  const u32 maxConstIdx = isVs ? (core::kMaxVertexConstants - 1u) : (core::kMaxPixelConstants - 1u);
+
   bool usesConsts = false;
+  u32 activeBankMask = 0u;
+  bool hasDynamicBankLoad = false;
   bool usesProgVsFixup = false;
   bool usesFfpPsConsts = false;
   bool usesSamplerLodBias = false;
@@ -814,8 +826,22 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   bool usesFsVolatile = false;
   for (const auto& inst : mod.instructions) {
     if (inst.dead) continue;
-    if (std::holds_alternative<LoadConstFloat>(inst.payload) ||
-        std::holds_alternative<LoadConstInt>(inst.payload)) {
+    if (const auto* cf = std::get_if<LoadConstFloat>(&inst.payload)) {
+      if (!cf->relAddr.has_value() && !mod.hasRuntimeConstWrites &&
+          mod.defFloats.contains(cf->index)) {
+        continue;
+      }
+      if (useDirectBanks) {
+        if (cf->relAddr.has_value()) {
+          hasDynamicBankLoad = true;
+          activeBankMask = (1u << bankCount) - 1u;
+        } else {
+          activeBankMask |= (1u << (std::min(cf->index, maxConstIdx) >> 5u));
+        }
+      } else {
+        usesConsts = true;
+      }
+    } else if (std::holds_alternative<LoadConstInt>(inst.payload)) {
       usesConsts = true;
     } else if (std::holds_alternative<LoadConstBool>(inst.payload)) {
       if (isVs)
@@ -898,6 +924,14 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   if (usesConsts) {
     constPtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
+  }
+  std::array<u32, 8> bankParamIndices{};
+  bankParamIndices.fill(kInvalidId);
+  for (u32 bi = 0u; bi < bankCount; ++bi) {
+    if ((activeBankMask & (1u << bi)) != 0u) {
+      bankParamIndices[bi] = static_cast<u32>(paramTypes.size());
+      paramTypes.push_back(f32x4ConstPtrTy);
+    }
   }
   u32 progVsFixupPtrParamIndex = kInvalidId;
   if (usesProgVsFixup) {
@@ -1134,7 +1168,20 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cThreeI32 = b.getOrAddConstInt(b.i32Ty, 3);
   const u32 cZeroI32x2 = b.getOrAddConstIntVec(std::array<i32, 2>{0, 0});
   const u32 cZeroI32x3 = b.getOrAddConstIntVec(std::array<i32, 3>{0, 0, 0});
-  const u32 cMaxConstIdxI32 = b.getOrAddConstInt(b.i32Ty, 255);
+  const u32 cFiveI32 = b.getOrAddConstInt(b.i32Ty, 5);
+  const u32 cThirtyOneI32 = b.getOrAddConstInt(b.i32Ty, 31);
+  const u32 cMaxConstIdxI32 = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(maxConstIdx));
+  std::array<u32, 8> cBankIdxI32{};
+  for (u32 bi = 0u; bi < bankCount; ++bi) {
+    cBankIdxI32[bi] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(bi));
+  }
+  std::vector<std::pair<u32, u32>> defFloatDynConsts;
+  if (hasDynamicBankLoad && !mod.hasRuntimeConstWrites && !mod.defFloats.empty()) {
+    for (const auto& [k, v] : mod.defFloats) {
+      defFloatDynConsts.push_back(
+          {b.getOrAddConstInt(b.i32Ty, static_cast<i64>(k)), b.getOrAddConstFloatVec(v)});
+    }
+  }
   const u32 cTrueI1 = b.getOrAddConstInt(b.i1Ty, 1);
   const u32 cFalseI1 = b.getOrAddConstInt(b.i1Ty, 0);
   std::vector<u32> scratchMaxIdxConstIdx(mod.scratches.size(), kInvalidId);
@@ -1181,10 +1228,19 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             },
             [&](const ConstBool& x) { irConstToConstIdx[i] = x.value ? cTrueI1 : cFalseI1; },
             [&](const LoadConstFloat& x) {
-              loadConstIdxConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(x.index));
+              if (!x.relAddr.has_value() && !mod.hasRuntimeConstWrites) {
+                if (auto it = mod.defFloats.find(x.index); it != mod.defFloats.end()) {
+                  irConstToConstIdx[i] = b.getOrAddConstFloatVec(it->second);
+                  return;
+                }
+              }
+              const u32 effectiveIdx = (useDirectBanks && !x.relAddr.has_value())
+                                           ? (std::min(x.index, maxConstIdx) & 31u)
+                                           : x.index;
+              loadConstIdxConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(effectiveIdx));
             },
             [&](const LoadConstInt& x) {
-              const u32 baseF4 = isVs ? 256u : 224u;
+              const u32 baseF4 = useCompactInt ? 0u : (isVs ? 256u : 224u);
               loadConstIdxConstIdx[i] =
                   b.getOrAddConstInt(b.i32Ty, static_cast<i64>(baseF4 + x.index));
             },
@@ -1506,7 +1562,15 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     };
     if (usesConsts) {
       const u32 bufSlot = (useRuntimeSlots || isVs) ? 0u : 3u;
-      addBufferInMd(constPtrParamIndex, bufSlot, 16u, "float4", "cConsts");
+      addBufferInMd(constPtrParamIndex, bufSlot, useCompactInt ? 256u : 16u,
+                    useCompactInt ? "int4" : "float4",
+                    useCompactInt ? (isVs ? "vsIntConsts" : "psIntConsts") : "cConsts");
+    }
+    for (u32 bi = 0u; bi < bankCount; ++bi) {
+      if (bankParamIndices[bi] != kInvalidId) {
+        const std::string bankName = std::string(isVs ? "vsBank" : "psBank") + std::to_string(bi);
+        addBufferInMd(bankParamIndices[bi], bankBaseSlot + bi, 512u, "float4", bankName.c_str());
+      }
     }
     if (usesProgVsFixup) {
       addBufferInMd(progVsFixupPtrParamIndex, 3u, 128u, "ProgVsFixupConsts", "ffpVs");
@@ -1754,6 +1818,56 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 }
               },
               [&](const LoadConstFloat& x) {
+                if (!x.relAddr.has_value() && !mod.hasRuntimeConstWrites &&
+                    irConstToConstIdx[instIdx] != kInvalidId) {
+                  irValToLlvmVal[instIdx] = b.constValueId(irConstToConstIdx[instIdx]);
+                  return;
+                }
+                if (useDirectBanks) {
+                  if (!x.relAddr.has_value()) {
+                    const u32 bi = std::min(x.index, maxConstIdx) >> 5u;
+                    const u32 ptrParam = paramBaseValId + bankParamIndices[bi];
+                    const u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
+                    const u32 gepVal =
+                        emitInstr(bbIdx, kFuncInstGep, true, {1u, f32x4Ty, ptrParam, idxAbs},
+                                  {false, false, true, true});
+                    irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstLoad, true,
+                                                        {gepVal, f32x4Ty, 5u /* align 16 */, 0u},
+                                                        {true, false, false, false});
+                  } else {
+                    u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
+                    idxAbs = emitBinop(bbIdx, kBinopAdd, idxAbs, irValToLlvmVal[x.relAddr->id]);
+                    idxAbs = clampIntRange(bbIdx, idxAbs, b.constValueId(cZeroI32),
+                                           b.constValueId(cMaxConstIdxI32));
+                    const u32 bankIdx =
+                        emitBinop(bbIdx, kBinopLshr, idxAbs, b.constValueId(cFiveI32));
+                    const u32 localIdx =
+                        emitBinop(bbIdx, kBinopAnd, idxAbs, b.constValueId(cThirtyOneI32));
+                    u32 acc = b.constValueId(cZeroF32x4);
+                    for (u32 bi = 0u; bi < bankCount; ++bi) {
+                      const u32 ptrParam = paramBaseValId + bankParamIndices[bi];
+                      const u32 gepVal =
+                          emitInstr(bbIdx, kFuncInstGep, true, {1u, f32x4Ty, ptrParam, localIdx},
+                                    {false, false, true, true});
+                      const u32 loaded = emitInstr(bbIdx, kFuncInstLoad, true,
+                                                   {gepVal, f32x4Ty, 5u /* align 16 */, 0u},
+                                                   {true, false, false, false});
+                      if (bi == 0u) {
+                        acc = loaded;
+                      } else {
+                        const u32 eq =
+                            emitIcmp(bbIdx, kIcmpEq, bankIdx, b.constValueId(cBankIdxI32[bi]));
+                        acc = emitSelect(bbIdx, eq, loaded, acc);
+                      }
+                    }
+                    for (const auto& [kConst, vConst] : defFloatDynConsts) {
+                      const u32 eq = emitIcmp(bbIdx, kIcmpEq, idxAbs, b.constValueId(kConst));
+                      acc = emitSelect(bbIdx, eq, b.constValueId(vConst), acc);
+                    }
+                    irValToLlvmVal[instIdx] = acc;
+                  }
+                  return;
+                }
                 const u32 ptrParam = paramBaseValId + constPtrParamIndex;
                 u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
                 if (x.relAddr.has_value()) {
