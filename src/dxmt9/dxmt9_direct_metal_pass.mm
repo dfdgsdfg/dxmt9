@@ -773,10 +773,6 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   lastDrawUsedResourceArray_ = false;
   boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
   boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
-  currentArgbufFragTex_ = {};
-  currentArgbufFragTexGpuId_ = {};
-  currentArgbufFragSamp_ = {};
-  currentArgbufFragSampGpuId_ = {};
   lastStencilRef_ = 0;
 }
 

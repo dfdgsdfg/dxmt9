@@ -187,6 +187,7 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
   std::array<core::Handle, 4> openRts{};
   core::Handle openDs{};
   PassDagHints activeHints{};
+  bool activeDepthAttached = false;
   bool activeStencilAttached = false;
   bool clipped = false;
   std::uint32_t writeGen = 10u;
@@ -265,7 +266,19 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
     const bool clearColor = pendingClear && (pendingClear->aspects & 1u) != 0u;
     const bool clearDepth = pendingClear && (pendingClear->aspects & 2u) != 0u;
     const bool clearStencil = pendingClear && (pendingClear->aspects & 4u) != 0u;
-    const bool omitStencil = hints.valid && !hints.passUsesStencil && !clearStencil;
+    bool hasAnyRt = false;
+    for (auto rt : rts) {
+      if (rt) {
+        hasAnyRt = true;
+        break;
+      }
+    }
+    const bool canOmit = hints.valid && !hints.openAtChunkEnd;
+    const bool omitDepth = canOmit && !hints.passUsesDepth && !clearDepth &&
+                           (hasAnyRt || hints.passUsesStencil || clearStencil);
+    const bool omitStencil =
+        canOmit && !hints.passUsesStencil && !clearStencil && (hasAnyRt || !omitDepth);
+    activeDepthAttached = static_cast<bool>(ds) && !omitDepth;
     outStencilAttached = static_cast<bool>(ds) && !omitStencil;
 
     if (ds && !outStencilAttached) {
@@ -294,14 +307,16 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
       }
     }
     if (ds) {
-      if (clearDepth) {
-        const std::uint32_t v = ++writeGen;
-        tile[2] = {v, v};
-        refTile[2] = {v, v};
-      } else {
-        require(sutMem[2] == refMem[2], "depth Load observed garbage");
-        tile[2] = sutMem[2];
-        refTile[2] = refMem[2];
+      if (activeDepthAttached) {
+        if (clearDepth) {
+          const std::uint32_t v = ++writeGen;
+          tile[2] = {v, v};
+          refTile[2] = {v, v};
+        } else {
+          require(sutMem[2] == refMem[2], "depth Load observed garbage");
+          tile[2] = sutMem[2];
+          refTile[2] = refMem[2];
+        }
       }
       if (activeStencilAttached) {
         if (clearStencil) {
@@ -338,13 +353,15 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
       refMem[idx] = refTile[idx];
     }
     if (openDs) {
-      if ((dsDiscard & 2u) != 0u) {
-        sutMem[2] = {kGarbage, kGarbage};
-        ++depthDiscards;
-      } else {
-        sutMem[2] = tile[2];
+      if (activeDepthAttached) {
+        if ((dsDiscard & 2u) != 0u) {
+          sutMem[2] = {kGarbage, kGarbage};
+          ++depthDiscards;
+        } else {
+          sutMem[2] = tile[2];
+        }
+        refMem[2] = refTile[2];
       }
-      refMem[2] = refTile[2];
       if (activeStencilAttached) {
         if ((dsDiscard & 4u) != 0u) {
           sutMem[3] = {kGarbage, kGarbage};

@@ -708,6 +708,9 @@ void MetalDirectBackendOps::retireCbRingSpans(std::uint64_t committedSeq, bool t
   retireRingCbSpans(texUploadRing_, committedSeq, tailCommit, drainedCompleted);
   ++activeCbEpoch_;
   argbufTableCache_.clear();
+  hasBoundArgbuf_ = false;
+  boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
+  boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
   bindingShadow_.invalidateAllConsts();
   hasBoundFfpVs_ = false;
   hasBoundFfpPs_ = false;
