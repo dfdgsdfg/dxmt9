@@ -526,6 +526,12 @@ struct D9CBuffer {
   bool written = false;
   // Admission is decided once before the unlock mutates backing storage.
   bool mutationOffloadPlanned = false;
+  std::array<dxmt9::d3d9::devicec::Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS>
+      directRingRemaps{};
+  std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> directRingSlabAddrs{};
+  std::uint32_t directRingSlabCount = 0u;
+  std::uint32_t directRingSlabSize = 0u;
+  std::size_t directRingReservedVaBytes = 0u;
 
   explicit D9CBuffer(std::shared_ptr<dxmt9::core::Buffer> o, D9CDevice* d = nullptr)
       : obj(std::move(o)), device(d) {

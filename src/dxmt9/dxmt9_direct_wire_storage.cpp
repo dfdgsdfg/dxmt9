@@ -210,6 +210,7 @@ DirectWireCompletionRecord& DirectWireCompletionRecord::operator=(
   deferredRingAdvances_ = std::move(other.deferredRingAdvances_);
   chunkSeqId = std::exchange(other.chunkSeqId, 0);
   presentOrdinal = std::exchange(other.presentOrdinal, 0);
+  producerSeq = std::exchange(other.producerSeq, 0);
   hasPresent = std::exchange(other.hasPresent, false);
   terminalFailure = std::exchange(other.terminalFailure, false);
   prefixDrained = std::exchange(other.prefixDrained, false);
@@ -269,6 +270,7 @@ bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destinat
   inStreamUploads.clear();
   destination.chunkSeqId = std::exchange(chunkSeqId, 0);
   destination.presentOrdinal = std::exchange(presentOrdinal, 0);
+  destination.producerSeq = std::exchange(producerSeq, 0);
   destination.hasPresent = std::exchange(hasPresent, false);
   destination.terminalFailure = destination.prefixDrained = false;
   destination.pending_ = true;

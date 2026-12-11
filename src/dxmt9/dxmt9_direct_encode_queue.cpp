@@ -727,7 +727,11 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
   std::array<std::optional<DirectWireCompletionRecord>, 8> inlineRetire{};
   std::size_t inlineCount = 0u;
   std::vector<DirectWireCompletionRecord> extraRetire;
+  std::uint64_t maxRetiredProducerSeq = 0u;
   auto pushRetire = [&](DirectWireCompletionRecord&& rec) {
+    if (rec.producerSeq > maxRetiredProducerSeq) {
+      maxRetiredProducerSeq = rec.producerSeq;
+    }
     if (inlineCount < inlineRetire.size()) {
       inlineRetire[inlineCount++].emplace(std::move(rec));
     } else {
@@ -782,6 +786,15 @@ bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
   }
   for (auto& record : extraRetire) {
     (void)record.retire(completedSeqId);
+  }
+  if (maxRetiredProducerSeq != 0u) {
+    if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+      std::uint64_t prev = __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_RELAXED);
+      while (maxRetiredProducerSeq > prev &&
+             !__atomic_compare_exchange_n(&hdr->completedProducerSeq, &prev, maxRetiredProducerSeq,
+                                          true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+      }
+    }
   }
   if (totalRetired != 0u) {
     lock.lock();

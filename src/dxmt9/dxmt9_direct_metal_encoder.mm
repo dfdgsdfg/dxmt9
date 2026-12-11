@@ -26,6 +26,7 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   lastMetadataUserdata_ = cachedDrawAdapter_.userdata;
   lastMetadataEpoch_ = newEpoch;
   chunkSnapshotsBound_ = false;
+  hasAnySliceOverride_ = false;
   inStreamBufferOverrides_.clear();
   if (!retainMetadata) {
     cachedVsHandle_ = cachedPsHandle_ = cachedDeclHandle_ = cachedIbHandle_ = {};

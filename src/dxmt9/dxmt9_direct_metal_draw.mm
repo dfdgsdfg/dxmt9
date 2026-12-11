@@ -1994,6 +1994,7 @@ void MetalDirectBackendOps::applyInStreamBufferOverrides(
     } else {
       // NOOVERWRITE range slice: append alongside earlier slices of the same generation.
       inStreamBufferOverrides_.push_back(ov);
+      hasAnySliceOverride_ = true;
     }
     if (state.indexBuffer == ov.buffer) {
       anyIbMatched = true;
@@ -3787,7 +3788,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   bool shiftedBaseVertexToStreams = false;
   bool shiftedStartVertexToStreams = false;
-  if (!inStreamBufferOverrides_.empty()) {
+  if (hasAnySliceOverride_ && !inStreamBufferOverrides_.empty()) {
     for (u32 m = consumedStreams; m != 0u; m &= m - 1u) {
       const unsigned i = static_cast<unsigned>(std::countr_zero(m));
       if ((up && i == 0) || !s.streams[i].handle) continue;
@@ -3872,10 +3873,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     } else {
       if (!s.indexBuffer) return logDirectWireFailure(activeSeqId_);
       bool ibHasSliceOverride = false;
-      for (const auto& ov : inStreamBufferOverrides_) {
-        if (ov.buffer == s.indexBuffer && ov.isSliceOverride) {
-          ibHasSliceOverride = true;
-          break;
+      if (hasAnySliceOverride_) {
+        for (const auto& ov : inStreamBufferOverrides_) {
+          if (ov.buffer == s.indexBuffer && ov.isSliceOverride) {
+            ibHasSliceOverride = true;
+            break;
+          }
         }
       }
       if (!cachedIbViewValid_ || s.indexBuffer != cachedIbHandle_ ||

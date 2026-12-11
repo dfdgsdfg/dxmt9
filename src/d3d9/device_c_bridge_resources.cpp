@@ -285,6 +285,12 @@ extern "C" int32_t dxmt9c_buffer_get_desc(D9CBuffer* arg0, D9CBufferDesc* arg1) 
   return dxmt9p_buffer_get_desc(arg0, arg1);
 }
 
+extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* arg0,
+                                                        D9CBufferDirectRingDesc* arg1) {
+  DXMT9_TERMINAL_OR_RETURN(arg0);
+  return dxmt9p_buffer_try_enable_direct_ring(arg0, arg1);
+}
+
 extern "C" void dxmt9c_surface_addref(D9CSurface* arg0) {
   dxmt9p_surface_addref(arg0);
 }

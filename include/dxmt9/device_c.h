@@ -392,6 +392,17 @@ enum {
 
 #define D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE 0u
 #define D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD 0x00000001u
+#define D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH 0x00000004u
+
+#define D9C_BUFFER_DIRECT_RING_MAX_SLABS 4u
+
+typedef struct D9CBufferDirectRingDesc {
+  uint64_t slabAddrs[D9C_BUFFER_DIRECT_RING_MAX_SLABS];
+  uint32_t slabCount;
+  uint32_t slabSize;
+  uint32_t activeSlab;
+  uint32_t reserved;
+} D9CBufferDirectRingDesc;
 
 typedef struct D9CBufferRangeUpload {
   uint64_t objectId;
@@ -548,7 +559,7 @@ typedef struct D9CSharedCommandRingHeader {
   uint64_t doorbellRings;
   uint64_t requestedFlushProducerSeq;
   uint64_t completedPresentOrdinal;
-  uint64_t reserved0;
+  uint64_t completedProducerSeq;
   D9CSharedCommandSlotMeta slots[D9C_SHARED_COMMAND_RING_SLOTS];
 } D9CSharedCommandRingHeader;
 
@@ -1344,6 +1355,8 @@ DXMT9_NODISCARD int32_t dxmt9c_buffer_lock(D9CBuffer*, uint32_t offset, uint32_t
                                            uint32_t flags);
 DXMT9_NODISCARD int32_t dxmt9c_buffer_unlock(D9CBuffer*);
 DXMT9_NODISCARD int32_t dxmt9c_buffer_get_desc(D9CBuffer*, D9CBufferDesc*);
+DXMT9_NODISCARD int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer*,
+                                                             D9CBufferDirectRingDesc* out);
 
 /* ── surface ─────────────────────────────────────────────────────────────── */
 

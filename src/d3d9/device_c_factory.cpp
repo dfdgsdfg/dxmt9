@@ -578,7 +578,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             rawCmdHdr->doorbellRings = 0u;
             rawCmdHdr->requestedFlushProducerSeq = 0u;
             rawCmdHdr->completedPresentOrdinal = 0u;
-            rawCmdHdr->reserved0 = 0u;
+            rawCmdHdr->completedProducerSeq = 0u;
             auto cmdStorage = std::make_shared<D9CSharedCommandRingStorage>();
             cmdStorage->header = rawCmdHdr;
             cmdStorage->data = reinterpret_cast<std::uint8_t*>(rawCmdHdr + 1);

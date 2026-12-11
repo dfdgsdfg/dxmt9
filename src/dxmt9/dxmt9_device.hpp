@@ -205,6 +205,14 @@ public:
       std::vector<direct_wire::DirectBufferUploadOverride>* /*outOverrides*/ = nullptr) {
     return false;
   }
+  virtual bool enableDirectDynamicBufferRing(core::BufferHandle /*handle*/,
+                                             std::uint32_t /*requestedSlabs*/,
+                                             std::array<void*, 4>& /*outContents*/,
+                                             std::uint32_t& /*outSlabCount*/,
+                                             std::uint32_t& /*outSlabSize*/,
+                                             std::uint32_t& /*outActiveSlab*/) {
+    return false;
+  }
   // R-BACK-44.x — Managed buffer mutation offload. Defaulted to "not
   // available" so every stub/test backend keeps the synchronous upload path:
   // `bufferHasVersionedBacking` returning false makes the shared admission

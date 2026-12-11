@@ -2052,7 +2052,7 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
   for (std::size_t i = 0; i < ringSize; ++i) {
     metaSpan[i] = RenameSlotMeta{
         .lastUsedSeqId = record.renameRing[i].lastUsedSeqId,
-        .replayResident = record.renameRing[i].replayResident(),
+        .replayResident = record.renameRing[i].replayResident() || (i < record.directRingSlabCount),
     };
   }
   const auto choice = selectDiscardRenameSlot(
@@ -2348,6 +2348,79 @@ bool Pool::uploadBufferDataRanges(WMT::Device device,
                                     nullptr, nullptr);
 }
 
+bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u32 requestedSlabs,
+                                         std::array<void*, 4>& outContents, u32& outSlabCount,
+                                         u32& outSlabSize, u32& outActiveSlab) {
+  outContents = {};
+  outSlabCount = 0u;
+  outSlabSize = 0u;
+  outActiveSlab = 0u;
+  if (!device || requestedSlabs < 2u || requestedSlabs > 4u) {
+    return false;
+  }
+  constexpr std::size_t pageSize = 16384u;
+  bool ok = false;
+  bufferArena_.update(handleValue, [&](BufferRecord& record) {
+    if (!record.isDynamicRename || record.isHeapBacked ||
+        (record.desc.usage & core::UsageWriteOnly) == 0u || record.desc.size == 0u ||
+        record.desc.size > 4u * 1024u * 1024u || record.renameRing.empty() || !record.contents) {
+      return;
+    }
+    if (record.directRingSlabCount >= 2u && record.directRingSlabCount <= 4u) {
+      for (u32 i = 0u; i < record.directRingSlabCount; ++i) {
+        outContents[i] = record.renameRing[i].contents;
+      }
+      outSlabCount = record.directRingSlabCount;
+      outSlabSize = static_cast<u32>(record.desc.size);
+      outActiveSlab =
+          record.renameActiveIndex < record.directRingSlabCount ? record.renameActiveIndex : 0u;
+      ok = true;
+      return;
+    }
+    if (record.renameRing.size() != 1u || record.renameActiveIndex != 0u) {
+      return;
+    }
+    if ((reinterpret_cast<std::uintptr_t>(record.renameRing[0].contents) & (pageSize - 1u)) != 0u) {
+      return;
+    }
+    const std::size_t alignedLen =
+        (static_cast<std::size_t>(record.desc.size) + pageSize - 1u) & ~(pageSize - 1u);
+    const MTLResourceOptions opts = static_cast<MTLResourceOptions>(
+        convert::toResourceOptions(record.desc.pool, record.desc.usage, true));
+    std::array<BufferRenameRingEntry, 4> freshEntries{};
+    for (u32 i = 1u; i < requestedSlabs; ++i) {
+      void* contents = nullptr;
+      auto buf = metal_direct::newBufferDirect(device, alignedLen, opts, &contents);
+      if (!buf || !contents ||
+          (reinterpret_cast<std::uintptr_t>(contents) & (pageSize - 1u)) != 0u) {
+        return;
+      }
+      freshEntries[i].buffer = std::move(buf);
+      freshEntries[i].contents = contents;
+      freshEntries[i].gpuAddress =
+          metal_direct::bufferGpuAddress(WMT::Buffer{freshEntries[i].buffer.handle});
+      freshEntries[i].lastUsedSeqId = 0u;
+      perf::countMetalBuffer(alignedLen);
+      perf::countUseResource();
+    }
+    for (u32 i = 1u; i < requestedSlabs; ++i) {
+      if (residencySet_) {
+        residencySet_->addAllocation(freshEntries[i].buffer.handle);
+      }
+      record.renameRing.push_back(std::move(freshEntries[i]));
+    }
+    record.directRingSlabCount = requestedSlabs;
+    for (u32 i = 0u; i < requestedSlabs; ++i) {
+      outContents[i] = record.renameRing[i].contents;
+    }
+    outSlabCount = requestedSlabs;
+    outSlabSize = static_cast<u32>(record.desc.size);
+    outActiveSlab = record.renameActiveIndex;
+    ok = true;
+  });
+  return ok;
+}
+
 bool Pool::prepareOffloadedBufferDataRanges(
     WMT::Device device, std::span<const core::BufferRangeUploadSpec> ranges,
     const std::uint8_t* ringData, std::size_t ringCapacity, u64 completedSeqId,
@@ -2397,26 +2470,61 @@ bool Pool::uploadBufferDataRangesImpl(
   const bool ok =
       bufferArena_.runExclusiveBatch(UploadLockOperation::Update, [&](auto&& findByHandle) -> bool {
         for (const auto& r : ranges) {
-          if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset ||
-              (r.size != 0u && data == nullptr) || (r.flags & ~1u) != 0u) {
+          const bool isDirectSlabSwitch = (r.flags & 4u) != 0u;
+          if (isDirectSlabSwitch) {
+            if (r.flags != 4u || r.size != 0u) {
+              return false;
+            }
+          } else if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset ||
+                     (r.size != 0u && data == nullptr) || (r.flags & ~1u) != 0u) {
             return false;
           }
           auto* record = findByHandle(r.handleValue);
           if (!record || record->desc.pool != core::Pool::Default ||
               (record->desc.usage & core::UsageDynamic) == 0u ||
               record->desc.size > std::numeric_limits<std::size_t>::max() ||
-              r.dstOffset > record->desc.size ||
-              r.size > static_cast<std::size_t>(record->desc.size - r.dstOffset)) {
+              (!isDirectSlabSwitch &&
+               (r.dstOffset > record->desc.size ||
+                r.size > static_cast<std::size_t>(record->desc.size - r.dstOffset)))) {
             return false;
           }
-          if ((r.flags & 1u) != 0u && (!record->isDynamicRename || !dynamicBufferRenameEnabled() ||
-                                       record->renameRing.empty())) {
+          if (isDirectSlabSwitch) {
+            if (r.srcOffset >= record->directRingSlabCount ||
+                r.srcOffset >= record->renameRing.size()) {
+              return false;
+            }
+          } else if ((r.flags & 1u) != 0u &&
+                     (!record->isDynamicRename || !dynamicBufferRenameEnabled() ||
+                      record->renameRing.empty())) {
             return false;
           }
         }
         std::size_t lockedUploadBytes = 0u;
         for (const auto& r : ranges) {
           auto* record = findByHandle(r.handleValue);
+          if ((r.flags & 4u) != 0u) {
+            record->renameActiveIndex = r.srcOffset;
+            auto& active = record->renameRing[record->renameActiveIndex];
+            record->buffer = active.buffer;
+            record->contents = active.contents;
+            record->gpuAddress = active.gpuAddress;
+            ++record->contentRevision;
+            if (outOverrides && record->buffer) {
+              outOverrides->push_back(direct_wire::DirectBufferUploadOverride{
+                  .buffer = core::Handle{r.handleValue},
+                  .backingIdentity = record->buffer.handle,
+                  .gpuAddress = record->gpuAddress,
+                  .contentsAddress = static_cast<std::uint64_t>(
+                      reinterpret_cast<std::uintptr_t>(record->contents)),
+                  .offset = 0u,
+                  .size = record->desc.size,
+                  .sharedResidency = active.replayResidency,
+                  .zeroCopyRing = true,
+                  .isDiscard = true,
+              });
+            }
+            continue;
+          }
           if ((r.flags & 1u) != 0u) {
             rotateBufferBacking(device, *record, completedSeqId, residencySet_);
             if (outOverrides && record->buffer) {

@@ -1187,7 +1187,8 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
   if (state.sharedUploadRingActive) {
     bool hasDiscardPending = false;
     for (const auto& r : stagedRanges) {
-      if ((r.flags & D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD) != 0u) {
+      if ((r.flags & (D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD |
+                      D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH)) != 0u) {
         hasDiscardPending = true;
         break;
       }
@@ -1408,6 +1409,71 @@ void D3D9DeviceImpl::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRe
     });
   } catch (...) {
     (void)flushPeStagedBufferUploadsLocked();
+  }
+}
+
+bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
+    std::uint64_t& outProducerSeq, std::uint64_t& outCompletedProducerSeq) noexcept {
+  outProducerSeq = 0u;
+  outCompletedProducerSeq = 0u;
+  if (!semanticRecorderState_ || !dev_) {
+    return false;
+  }
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.commandChunkNegotiated) {
+    return false;
+  }
+  auto& state = *semanticRecorderState_;
+  ensureSharedCommandRingInitializedLocked();
+  if (!state.sharedUploadRingChecked) {
+    state.sharedUploadRingChecked = true;
+    const auto* sp = state.sharedQueueProgress;
+    if (sp != nullptr &&
+        (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
+         D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING) != 0u &&
+        sp->sharedUploadRingAddr != 0u &&
+        (sizeof(void*) == 8u || sp->sharedUploadRingAddr <= 0xffffffffull) &&
+        sp->sharedUploadRingCapacity >= 64u * 1024u) {
+      auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(
+          static_cast<std::uintptr_t>(sp->sharedUploadRingAddr));
+      state.sharedUploadRingHeader = hdr;
+      state.sharedUploadRingData = reinterpret_cast<std::byte*>(hdr + 1);
+      state.sharedUploadRingCapacity = static_cast<std::uint32_t>(sp->sharedUploadRingCapacity);
+      state.sharedUploadRingWritePos = 0u;
+      state.sharedUploadRingActive = true;
+    }
+  }
+  if (!state.sharedCommandRingActive || !state.sharedCommandRingHeader ||
+      !state.sharedUploadRingActive) {
+    return false;
+  }
+  auto* hdr = state.sharedCommandRingHeader;
+  if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
+    return false;
+  }
+  outProducerSeq = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
+  outCompletedProducerSeq = __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_ACQUIRE);
+  return true;
+}
+
+void D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
+                                                    std::uint32_t slabIndex) noexcept {
+  if (!semanticRecorderState_ || !buffer.valid() || slabIndex >= D9C_BUFFER_DIRECT_RING_MAX_SLABS) {
+    return;
+  }
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  auto& state = *semanticRecorderState_;
+  try {
+    state.peStagedUploadRanges.push_back(D9CBufferRangeUpload{
+        .objectId = buffer.identity.objectId,
+        .generation = buffer.identity.generation,
+        .dstOffset = 0u,
+        .srcOffset = slabIndex,
+        .size = 0u,
+        .flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH,
+        .reserved = 0u,
+    });
+  } catch (...) {
   }
 }
 
