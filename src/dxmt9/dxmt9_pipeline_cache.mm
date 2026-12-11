@@ -18,6 +18,7 @@
 #include "dxmt9_shader_runtime_abi.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_ssa_ir.hpp"
+#include "dxmt9_shader_translator.hpp"
 #include "dxmt9_vs_const_banks.hpp"
 #include "util/log/log.hpp"
 
@@ -1379,6 +1380,10 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
   std::optional<detail::DrawShaderSources> sources;
   std::optional<air::AirEmitResult> airVsResult;
   std::optional<air::AirEmitResult> airFsResult;
+  std::optional<d3d9bc::SpirvModule> cachedVsDec;
+  std::optional<ir::IrModule> cachedVsIr;
+  std::optional<d3d9bc::SpirvModule> cachedFsDec;
+  std::optional<ir::IrModule> cachedFsIr;
   if (shaders::useAirShaderBackend() && !key.tileFfpMode && !key.tileFfpBaseColor &&
       shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
       (key.fragmentlessDepthOnly ||
@@ -1388,9 +1393,11 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     auto vsIr = ir::lowerD3dbcToSsaIr(vsDec);
     if (ir::verifyIr(vsIr).ok) {
       ir::optimizeSsaIr(vsIr);
+      cachedVsDec = std::move(vsDec);
+      cachedVsIr = vsIr;
       auto airShaderSource = shaderSource;
       airShaderSource.useFunctionConstants = false;
-      ir::lowerRuntimeAbi(vsIr, &vsDec, airShaderSource);
+      ir::lowerRuntimeAbi(vsIr, &*cachedVsDec, airShaderSource);
       auto vsAir = air::emitSsaIrToMetallib(vsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
       if (vsAir.ok) {
         if (key.fragmentlessDepthOnly) {
@@ -1401,7 +1408,9 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
           auto fsIr = ir::lowerD3dbcToSsaIr(fsDec);
           if (ir::verifyIr(fsIr).ok) {
             ir::optimizeSsaIr(fsIr);
-            ir::lowerRuntimeAbi(fsIr, &fsDec, airShaderSource);
+            cachedFsDec = std::move(fsDec);
+            cachedFsIr = fsIr;
+            ir::lowerRuntimeAbi(fsIr, &*cachedFsDec, airShaderSource);
             auto fsAir =
                 air::emitSsaIrToMetallib(fsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
             if (fsAir.ok) {
@@ -1436,7 +1445,40 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
   }
 
   if (!sourceKey.airBackend) {
-    sources = detail::makeContainedDrawShaderSources(shaderSource, key.hash);
+    // Reuse pre-decoded and SSA-optimized IR on AIR fallback instead of re-decoding D3DBC.
+    const bool dumpDirSet = std::getenv("DXMT_DUMP_SHADER_DIR") != nullptr;
+    if (!dumpDirSet && cachedVsDec && cachedVsIr && !cachedVsDec->instructions.empty() &&
+        (shaderSource.fragmentlessDepthOnly ||
+         (cachedFsDec && cachedFsIr && !cachedFsDec->instructions.empty()))) {
+      try {
+        auto vertex = translator::emitTranslatedMslFromOptimizedIr(
+            std::move(*cachedVsIr), *cachedVsDec, /*vertex=*/true, shaderSource);
+        const u64 vertexHash = shaders::makeHash(vertex);
+        if (shaderSource.fragmentlessDepthOnly) {
+          sources = detail::DrawShaderSources{
+              .vertex = std::move(vertex),
+              .fragment = {},
+              .vertexHash = vertexHash,
+              .fragmentHash = 0u,
+          };
+        } else {
+          auto fragment = translator::emitTranslatedMslFromOptimizedIr(
+              std::move(*cachedFsIr), *cachedFsDec, /*vertex=*/false, shaderSource);
+          const u64 fragmentHash = shaders::makeHash(fragment);
+          sources = detail::DrawShaderSources{
+              .vertex = std::move(vertex),
+              .fragment = std::move(fragment),
+              .vertexHash = vertexHash,
+              .fragmentHash = fragmentHash,
+          };
+        }
+      } catch (...) {
+        sources.reset();
+      }
+    }
+    if (!sources) {
+      sources = detail::makeContainedDrawShaderSources(shaderSource, key.hash);
+    }
     if (diagnose) {
       perf::recordPsoCacheSourceGeneration(
           /*success=*/sources.has_value(),
