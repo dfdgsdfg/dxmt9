@@ -255,7 +255,7 @@ inline constexpr std::uint64_t kDefaultQuiescencePresents = 120;
 // (a handful of one-off PSOs) so the second save is reserved for a
 // genuinely new content area (level load, new effect), not steady-state
 // noise.
-inline constexpr std::uint64_t kDefaultReArmBatchEntries = 50;
+inline constexpr std::uint64_t kDefaultReArmBatchEntries = 4;
 
 // Pure value-transform state for the milestone-save decision. Owned by
 // `dxmt9::shaders::Archive` (one instance per archive); passed by value

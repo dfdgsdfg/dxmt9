@@ -197,6 +197,66 @@ struct DirectRenderEncoder {
   using SetAddrImp = void (*)(id, SEL, MTLGPUAddress, NSUInteger);
   using SetAddrStrideImp = void (*)(id, SEL, MTLGPUAddress, NSUInteger, NSUInteger);
   using SetResIdImp = void (*)(id, SEL, MTLResourceID, NSUInteger);
+  using SetPsoImp = void (*)(id, SEL, id);
+  using SetDssImp = void (*)(id, SEL, id);
+  using SetStencilRefImp = void (*)(id, SEL, uint32_t);
+  using SetCullImp = void (*)(id, SEL, MTLCullMode);
+  using SetViewportImp = void (*)(id, SEL, MTLViewport);
+  using SetScissorImp = void (*)(id, SEL, MTLScissorRect);
+  using DrawIndexedImp = void (*)(id, SEL, MTLPrimitiveType, NSUInteger, MTLIndexType,
+                                  MTLGPUAddress, NSUInteger, NSUInteger, NSInteger, NSUInteger);
+  using DrawPrimImp = void (*)(id, SEL, MTLPrimitiveType, NSUInteger, NSUInteger, NSUInteger,
+                               NSUInteger);
+
+  struct RenderEncImpCache {
+    Class cls = nil;
+    SEL selSetPso = nullptr;
+    SEL selSetDss = nullptr;
+    SEL selSetStencilRef = nullptr;
+    SEL selSetCull = nullptr;
+    SEL selSetViewport = nullptr;
+    SEL selSetScissor = nullptr;
+    SEL selDrawIndexed = nullptr;
+    SEL selDrawPrim = nullptr;
+    SetPsoImp impSetPso = nullptr;
+    SetDssImp impSetDss = nullptr;
+    SetStencilRefImp impSetStencilRef = nullptr;
+    SetCullImp impSetCull = nullptr;
+    SetViewportImp impSetViewport = nullptr;
+    SetScissorImp impSetScissor = nullptr;
+    DrawIndexedImp impDrawIndexed = nullptr;
+    DrawPrimImp impDrawPrim = nullptr;
+
+    void resolve(id enc) noexcept {
+      if (!enc) return;
+      Class c = object_getClass(enc);
+      if (c == cls) return;
+      cls = c;
+      selSetPso = @selector(setRenderPipelineState:);
+      selSetDss = @selector(setDepthStencilState:);
+      selSetStencilRef = @selector(setStencilReferenceValue:);
+      selSetCull = @selector(setCullMode:);
+      selSetViewport = @selector(setViewport:);
+      selSetScissor = @selector(setScissorRect:);
+      selDrawIndexed = @selector(drawIndexedPrimitives:indexCount:indexType:indexBuffer:
+                                 indexBufferLength:instanceCount:baseVertex:baseInstance:);
+      selDrawPrim = @selector(drawPrimitives:vertexStart:vertexCount:instanceCount:baseInstance:);
+      impSetPso = reinterpret_cast<SetPsoImp>([enc methodForSelector:selSetPso]);
+      impSetDss = reinterpret_cast<SetDssImp>([enc methodForSelector:selSetDss]);
+      impSetStencilRef =
+          reinterpret_cast<SetStencilRefImp>([enc methodForSelector:selSetStencilRef]);
+      impSetCull = reinterpret_cast<SetCullImp>([enc methodForSelector:selSetCull]);
+      impSetViewport = reinterpret_cast<SetViewportImp>([enc methodForSelector:selSetViewport]);
+      impSetScissor = reinterpret_cast<SetScissorImp>([enc methodForSelector:selSetScissor]);
+      impDrawIndexed = reinterpret_cast<DrawIndexedImp>([enc methodForSelector:selDrawIndexed]);
+      impDrawPrim = reinterpret_cast<DrawPrimImp>([enc methodForSelector:selDrawPrim]);
+    }
+  };
+
+  static RenderEncImpCache& renderEncImps() noexcept {
+    static thread_local RenderEncImpCache cache;
+    return cache;
+  }
 
   struct ArgTableImpCache {
     Class cls = nil;
@@ -237,6 +297,7 @@ struct DirectRenderEncoder {
   std::uint64_t (*uploadBytes)(void* ctx, const void* ptr, std::size_t len) = nullptr;
   void* uploadCtx = nullptr;
   ArgTableImpCache* imps = nullptr;
+  RenderEncImpCache* encImps = nullptr;
 
   DirectRenderEncoder(void* rawEnc4, void* rawVsTable, void* rawFsTable,
                       std::uint64_t (*uploadFn)(void*, const void*, std::size_t),
@@ -246,32 +307,34 @@ struct DirectRenderEncoder {
         fsTable(rawFsTable),
         uploadBytes(uploadFn),
         uploadCtx(ctx),
-        imps(&argTableImps()) {
+        imps(&argTableImps()),
+        encImps(&renderEncImps()) {
     if (vsTable) imps->resolve((__bridge id)vsTable);
+    if (mtl4) encImps->resolve((__bridge id)mtl4);
   }
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
   void setRenderPipelineState(WMT::RenderPipelineState pso) {
-    id<MTLRenderPipelineState> obj = (__bridge id<MTLRenderPipelineState>)(void*)pso.handle;
-    [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setRenderPipelineState:obj];
+    id obj = (__bridge id)(void*)pso.handle;
+    encImps->impSetPso((__bridge id)mtl4, encImps->selSetPso, obj);
   }
 
   void setDepthStencilState(WMT::DepthStencilState dss, std::uint8_t stencilRef) {
-    id<MTLDepthStencilState> obj = (__bridge id<MTLDepthStencilState>)(void*)dss.handle;
-    id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
-    [enc4 setDepthStencilState:obj];
-    [enc4 setStencilReferenceValue:stencilRef];
+    id obj = (__bridge id)(void*)dss.handle;
+    id enc = (__bridge id)mtl4;
+    encImps->impSetDss(enc, encImps->selSetDss, obj);
+    encImps->impSetStencilRef(enc, encImps->selSetStencilRef, stencilRef);
   }
 
   void setStencilReferenceValue(std::uint8_t stencilRef) {
-    [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setStencilReferenceValue:stencilRef];
+    encImps->impSetStencilRef((__bridge id)mtl4, encImps->selSetStencilRef, stencilRef);
   }
 
   void setBlendColorAndStencilRef(float r, float g, float b, float a, std::uint8_t stencilRef) {
     id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
     [enc4 setBlendColorRed:r green:g blue:b alpha:a];
-    [enc4 setStencilReferenceValue:stencilRef];
+    encImps->impSetStencilRef((__bridge id)mtl4, encImps->selSetStencilRef, stencilRef);
   }
 
   void setRasterizerStateDelta(const DirectBindingShadow::RasterizerBindDelta& delta,
@@ -283,7 +346,8 @@ struct DirectRenderEncoder {
       [enc4 setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
     }
     if (delta.cullChanged) {
-      [enc4 setCullMode:static_cast<MTLCullMode>(cullMode)];
+      encImps->impSetCull((__bridge id)mtl4, encImps->selSetCull,
+                          static_cast<MTLCullMode>(cullMode));
     }
     if (delta.initClipWinding) {
       [enc4 setDepthClipMode:static_cast<MTLDepthClipMode>(clipMode)];
@@ -296,13 +360,13 @@ struct DirectRenderEncoder {
 
   void setViewport(const WMTViewport& vp) {
     const MTLViewport mv{vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar};
-    [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setViewport:mv];
+    encImps->impSetViewport((__bridge id)mtl4, encImps->selSetViewport, mv);
   }
 
   void setScissorRect(const WMTScissorRect& sr) {
     const MTLScissorRect msr{static_cast<NSUInteger>(sr.x), static_cast<NSUInteger>(sr.y),
                              static_cast<NSUInteger>(sr.width), static_cast<NSUInteger>(sr.height)};
-    [(__bridge id<MTL4RenderCommandEncoder>)mtl4 setScissorRect:msr];
+    encImps->impSetScissor((__bridge id)mtl4, encImps->selSetScissor, msr);
   }
 
   void setVertexBufferAddress(u64 gpuAddr, u32 idx) {
@@ -460,23 +524,17 @@ struct DirectRenderEncoder {
         cachedIbGpuAddr ? (cachedIbGpuAddr + ibOff)
                         : (mtlIb ? static_cast<std::uint64_t>([mtlIb gpuAddress]) + ibOff : 0u);
     const std::uint64_t availLen = ibLen > ibOff ? (ibLen - ibOff) : 0u;
-    [(__bridge id<MTL4RenderCommandEncoder>)mtl4
-        drawIndexedPrimitives:static_cast<MTLPrimitiveType>(prim)
-                   indexCount:static_cast<NSUInteger>(count)
-                    indexType:static_cast<MTLIndexType>(idxType)
-                  indexBuffer:ibAddr
-            indexBufferLength:static_cast<NSUInteger>(availLen)
-                instanceCount:static_cast<NSUInteger>(instances)
-                   baseVertex:static_cast<NSInteger>(baseVertex)
-                 baseInstance:static_cast<NSUInteger>(baseInstance)];
+    encImps->impDrawIndexed(
+        (__bridge id)mtl4, encImps->selDrawIndexed, static_cast<MTLPrimitiveType>(prim),
+        static_cast<NSUInteger>(count), static_cast<MTLIndexType>(idxType), ibAddr,
+        static_cast<NSUInteger>(availLen), static_cast<NSUInteger>(instances),
+        static_cast<NSInteger>(baseVertex), static_cast<NSUInteger>(baseInstance));
   }
 
   void drawPrimitives(WMTPrimitiveType prim, u32 vertexStart, u32 count, u32 instances) {
-    [(__bridge id<MTL4RenderCommandEncoder>)mtl4 drawPrimitives:static_cast<MTLPrimitiveType>(prim)
-                                                    vertexStart:static_cast<NSUInteger>(vertexStart)
-                                                    vertexCount:static_cast<NSUInteger>(count)
-                                                  instanceCount:static_cast<NSUInteger>(instances)
-                                                   baseInstance:0];
+    encImps->impDrawPrim((__bridge id)mtl4, encImps->selDrawPrim,
+                         static_cast<MTLPrimitiveType>(prim), static_cast<NSUInteger>(vertexStart),
+                         static_cast<NSUInteger>(count), static_cast<NSUInteger>(instances), 0);
   }
 #pragma clang diagnostic pop
 };
@@ -689,6 +747,9 @@ void MetalDirectBackendOps::recomputeRingSafeEnd(SharedBumpRingState& ring) noex
   for (const auto& s : ring.currentCbSpans) {
     clampSpan(s.begin, s.end);
   }
+  for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i) {
+    clampSpan(ring.cbReusedSpans[i].begin, ring.cbReusedSpans[i].end);
+  }
   ring.safeEnd = safeEnd;
 }
 
@@ -702,25 +763,24 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
     ring.currentCbRetired.clear();
     ring.cbStart = ring.cursor;
     ring.cbHasSpan = false;
-    ring.cbHasReusedSpan = false;
-    ring.cbReusedMin = 0u;
-    ring.cbReusedMax = 0u;
+    ring.cbReusedSpanCount = 0u;
     ++ring.wrapEpoch;
     recomputeRingSafeEnd(ring);
     return;
   }
   if (!tailCommit) {
-    if (ring.cbHasReusedSpan && ring.cbReusedMax > ring.cbReusedMin) {
-      ring.currentCbSpans.push_back({ring.cbReusedMin, ring.cbReusedMax, 0u});
+    for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i) {
+      const auto& sp = ring.cbReusedSpans[i];
+      if (sp.end > sp.begin) {
+        ring.currentCbSpans.push_back({sp.begin, sp.end, 0u});
+      }
     }
     if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
       ring.currentCbSpans.push_back({ring.cbStart, ring.cursor, 0u});
     }
     ring.cbStart = ring.cursor;
     ring.cbHasSpan = false;
-    ring.cbHasReusedSpan = false;
-    ring.cbReusedMin = 0u;
-    ring.cbReusedMax = 0u;
+    ring.cbReusedSpanCount = 0u;
     recomputeRingSafeEnd(ring);
     return;
   }
@@ -730,8 +790,11 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
         ring.inFlight.push_back({span.begin, span.end, committedSeq});
       }
     }
-    if (ring.cbHasReusedSpan && ring.cbReusedMax > ring.cbReusedMin) {
-      ring.inFlight.push_back({ring.cbReusedMin, ring.cbReusedMax, committedSeq});
+    for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i) {
+      const auto& sp = ring.cbReusedSpans[i];
+      if (sp.end > sp.begin) {
+        ring.inFlight.push_back({sp.begin, sp.end, committedSeq});
+      }
     }
     if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
       ring.inFlight.push_back({ring.cbStart, ring.cursor, committedSeq});
@@ -747,9 +810,7 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
   ring.currentCbRetired.clear();
   ring.cbStart = ring.cursor;
   ring.cbHasSpan = false;
-  ring.cbHasReusedSpan = false;
-  ring.cbReusedMin = 0u;
-  ring.cbReusedMax = 0u;
+  ring.cbReusedSpanCount = 0u;
   recomputeRingSafeEnd(ring);
 }
 
@@ -814,8 +875,10 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     for (const auto& s : ring.currentCbSpans) {
       if (begin < s.end && end > s.begin) return true;
     }
-    if (ring.cbHasReusedSpan && begin < ring.cbReusedMax && end > ring.cbReusedMin) {
-      return true;
+    for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i) {
+      if (begin < ring.cbReusedSpans[i].end && end > ring.cbReusedSpans[i].begin) {
+        return true;
+      }
     }
     if (ring.cbHasSpan && begin < ring.cursor && end > ring.cbStart) {
       return true;
@@ -827,8 +890,11 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
                   overlapsAny(cand, cand + alignedBytes);
   if (needGrow && ring.contents && requiredTail <= ring.capacity &&
       !overlapsAny(0u, alignedBytes)) {
-    if (ring.cbHasReusedSpan && ring.cbReusedMax > ring.cbReusedMin) {
-      ring.currentCbSpans.push_back({ring.cbReusedMin, ring.cbReusedMax, 0u});
+    for (std::uint32_t i = 0u; i < ring.cbReusedSpanCount; ++i) {
+      const auto& sp = ring.cbReusedSpans[i];
+      if (sp.end > sp.begin) {
+        ring.currentCbSpans.push_back({sp.begin, sp.end, 0u});
+      }
     }
     if (ring.cbHasSpan && ring.cursor > ring.cbStart) {
       ring.currentCbSpans.push_back({ring.cbStart, ring.cursor, 0u});
@@ -836,9 +902,7 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     ring.cursor = 0u;
     ring.cbStart = 0u;
     ring.cbHasSpan = false;
-    ring.cbHasReusedSpan = false;
-    ring.cbReusedMin = 0u;
-    ring.cbReusedMax = 0u;
+    ring.cbReusedSpanCount = 0u;
     ++ring.wrapEpoch;
     cand = 0u;
     needGrow = false;
@@ -861,7 +925,7 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     }
     [newBuf setLabel:[NSString stringWithUTF8String:ring.label]];
     if (ring.buffer) {
-      if (ring.cbHasSpan || ring.cbHasReusedSpan || !ring.currentCbSpans.empty()) {
+      if (ring.cbHasSpan || ring.cbReusedSpanCount > 0u || !ring.currentCbSpans.empty()) {
         ring.currentCbRetired.push_back(std::move(ring.buffer));
       } else {
         const std::uint64_t retireSeq =
@@ -883,9 +947,7 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     ring.cursor = 0u;
     ring.cbStart = 0u;
     ring.cbHasSpan = false;
-    ring.cbHasReusedSpan = false;
-    ring.cbReusedMin = 0u;
-    ring.cbReusedMax = 0u;
+    ring.cbReusedSpanCount = 0u;
     ++ring.wrapEpoch;
     cand = 0u;
   }
@@ -1709,10 +1771,11 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             desc.byteSize > payload.size() - desc.payloadOffset) {
           return;
         }
-        // Any RT/DS/RS/vertex-input/stream-stride/UP mutation stops speculative
+        // Any RT/DS/RS/texture/stream/vertex-input/UP mutation stops speculative
         // PSO guessing for later records while still decoding cold shader IR.
-        if (desc.kind == 1u || desc.kind == 5u || desc.kind == 7u || desc.kind == 8u ||
-            desc.kind == 12u || desc.kind == 13u || desc.kind == 14u) {
+        if (desc.kind == 1u || desc.kind == 2u || desc.kind == 3u || desc.kind == 5u ||
+            desc.kind == 7u || desc.kind == 8u || desc.kind == 12u || desc.kind == 13u ||
+            desc.kind == 14u || desc.kind == 24u || desc.kind == 25u) {
           canBuildPso = false;
         }
         if (desc.kind != 4u) {
@@ -3493,6 +3556,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             cachedTexLods_[i] = lod;
           }
         }
+        // Skip 14-word sampler key hash + map lookup when dirtySamplerMask was
+        // only triggered by a texture bind whose resolved LOD matches the
+        // sampler already bound on this slot.
+        if (!has(s.encoderDirty, DirectDirtyMask::Samplers) &&
+            (s.dirtySamplerStateOnlyMask & bit) == 0u &&
+            (cachedBoundSamplerLodValidMask_ & bit) != 0u && cachedBoundSamplerLod_[i] == lod) {
+          s.dirtySamplerMask &= ~bit;
+          continue;
+        }
         DirectSamplerKey skey{};
         for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
           skey.states[j - 1] = s.samplerStates[i][j];
@@ -3537,7 +3609,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             vertSampBindMask |= 1u << vi;
           }
         }
+        cachedBoundSamplerLod_[i] = lod;
+        cachedBoundSamplerLodValidMask_ |= bit;
         s.dirtySamplerMask &= ~bit;
+        s.dirtySamplerStateOnlyMask &= ~bit;
       }
     }
     if (u32 deferredSampled = passDeferredTexHazardMask_ & sampledMask; deferredSampled != 0u) {

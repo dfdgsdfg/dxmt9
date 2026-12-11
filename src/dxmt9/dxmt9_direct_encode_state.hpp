@@ -102,7 +102,8 @@ struct DirectEncodeState {
   DirectDirtyMask stateDirty = kAllEncoderDirtyBits;
   DirectDirtyMask encoderDirty = kAllEncoderDirtyBits;
   std::uint16_t dirtyStreamMask = 0xffff;
-  std::uint32_t dirtyTextureMask = 0xfffff, dirtySamplerMask = 0xfffff;
+  std::uint32_t dirtyTextureMask = 0xfffff, dirtySamplerMask = 0xfffff,
+                dirtySamplerStateOnlyMask = 0xfffff;
   PendingClearState pendingClear{};
   bool passOpen = false;
   bool openDsHasStencil = false;
