@@ -126,10 +126,15 @@ ClassifyStencilPass ==
                     stencilWriteMaskNonZero, stencilOpMutates,
                     hoistHazardFault, unsafeSubpassFusionFault>>
 
+Done ==
+  /\ (stepCount = MaxStep \/ (hoisted /\ fusedWithDontCare /\ classifiedReadOnlyDs))
+  /\ UNCHANGED vars
+
 Next ==
   \/ AttemptShadowHoist
   \/ AttemptSubpassFusion
   \/ ClassifyStencilPass
+  \/ Done
 
 Spec == Init /\ [][Next]_vars
 
