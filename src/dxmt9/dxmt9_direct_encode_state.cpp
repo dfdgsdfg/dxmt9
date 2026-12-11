@@ -213,7 +213,7 @@ void DirectEncodeState::reset() noexcept {
   dirtyConstInt = {true, true};
   stateDirty = encoderDirty = kAllEncoderDirtyBits;
   dirtyStreamMask = 0xffff;
-  dirtyTextureMask = dirtySamplerMask = 0xfffff;
+  dirtyTextureMask = dirtySamplerMask = dirtySamplerStateOnlyMask = 0xfffff;
   pendingClear.reset();
   onRenderPassClosed();
 }
@@ -236,7 +236,7 @@ void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rt
   } else {
     encoderDirty = encoderDirtyAfterPassOpen();
     dirtyStreamMask = 0xffff;
-    dirtyTextureMask = dirtySamplerMask = 0xfffff;
+    dirtyTextureMask = dirtySamplerMask = dirtySamplerStateOnlyMask = 0xfffff;
     for (unsigned bank = 0; bank < 6; ++bank)
       constDirtyRanges[bank].include(0, capacities[bank]);
   }
@@ -555,6 +555,7 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
           if (apply) {
             samplerStates[v.sampler][v.type] = v.value;
             dirtySamplerMask |= 1u << v.sampler;
+            dirtySamplerStateOnlyMask |= 1u << v.sampler;
           }
           if (v.type == core::SAMP_SRGB_TEXTURE) {
             mark(D::Textures);
