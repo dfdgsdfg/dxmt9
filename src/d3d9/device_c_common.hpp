@@ -703,6 +703,13 @@ struct D9CStateBlock {
 
 namespace dxmt9::d3d9 {
 bool drainDirectQueue(D9CDevice* device);
+struct SharedUploadChunkRecordInput {
+  const D9CBufferRangeUpload* ranges = nullptr;
+  std::uint32_t rangeCount = 0u;
+  std::uint32_t newProducerOffset = 0xffffffffu;
+  std::uint32_t recordIndex = 0u;
+  std::span<const std::uint8_t> zeroCopyEligible{};
+};
 bool prepareSharedUploadRingRangesForIngress(D9CDevice* device, const D9CBufferRangeUpload* ranges,
                                              std::uint32_t rangeCount,
                                              std::uint32_t newProducerOffset,
@@ -710,4 +717,10 @@ bool prepareSharedUploadRingRangesForIngress(D9CDevice* device, const D9CBufferR
                                              dxmt9::direct_wire::DirectInStreamUpload& outUpload,
                                              std::span<const std::uint8_t> zeroCopyEligible = {},
                                              bool* outUsedZeroCopy = nullptr) noexcept;
+// Batched chunk preparation: acquires bufferArena_ once across all upload
+// records in a chunk instead of once per COMMIT_SHARED_UPLOAD_RANGES record.
+bool prepareSharedUploadRingChunkBatchForIngress(
+    D9CDevice* device, std::span<const SharedUploadChunkRecordInput> records,
+    std::vector<dxmt9::direct_wire::DirectInStreamUpload>& outUploads,
+    bool* outAnyZeroCopy = nullptr) noexcept;
 }  // namespace dxmt9::d3d9

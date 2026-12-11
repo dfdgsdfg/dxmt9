@@ -133,9 +133,12 @@ struct DirectBufferUploadOverride {
   std::uint64_t gpuAddress = 0u;
   std::uint64_t contentsAddress = 0u;
   std::uint64_t offset = 0u;
+  std::uint64_t dstOffset = 0u;
   std::uint64_t size = 0u;
   std::shared_ptr<void> sharedResidency;
   bool zeroCopyRing = false;
+  bool isSliceOverride = false;
+  bool isDiscard = false;
 };
 
 struct DeferredRingConsumerAdvance {

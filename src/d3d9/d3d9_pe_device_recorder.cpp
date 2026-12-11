@@ -1303,6 +1303,7 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
           return false;
         }
       }
+      (void)RequestSharedRingFlushForChild();
       bool gotSpace = false;
       for (std::uint32_t iter = 0u; iter < 4096u; ++iter) {
         if (isFailStopped()) {
@@ -1499,6 +1500,7 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
         return false;
       }
     }
+    (void)RequestSharedRingFlushForChild();
     bool gotSpace = false;
     for (std::uint32_t iter = 0u; iter < 4096u; ++iter) {
       if (isFailStopped()) {

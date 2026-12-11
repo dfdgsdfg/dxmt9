@@ -1195,15 +1195,41 @@ struct BufferView {
   WMT::Buffer buffer{};
   u64 offset = 0, size = 0, gpuAddress = 0;
   const std::byte* contents = nullptr;
+  // Non-zero when resolved via a NOOVERWRITE zero-copy UMA slice override:
+  // `offset` and `contents` correspond to logical D3D9 buffer byte `sliceBaseDstOffset`.
+  u64 sliceBaseDstOffset = 0;
 };
 bool bufferView(resources::Pool& pool, resources::BufferHandleCache& bufCache, Handle handle,
                 std::span<const DirectWireBufferSnapshot> snapshots,
-                std::span<const DirectBufferUploadOverride> overrides, BufferView& out) {
-  for (const auto& ov : overrides) {
+                std::span<const DirectBufferUploadOverride> overrides, BufferView& out,
+                u64 hintByteOffset = 0u, u64 hintByteSize = 0u) {
+  // Search overrides newest-first so slice overrides match exact [dstOffset, dstOffset+size).
+  for (std::size_t idx = overrides.size(); idx > 0u; --idx) {
+    const auto& ov = overrides[idx - 1u];
     if (ov.buffer != handle) continue;
+    if (ov.isSliceOverride) {
+      if (hintByteOffset >= ov.dstOffset && hintByteOffset - ov.dstOffset <= ov.size &&
+          hintByteSize <= ov.size - (hintByteOffset - ov.dstOffset)) {
+        if (!ov.backingIdentity || ov.offset > std::numeric_limits<u64>::max() - ov.size)
+          return false;
+        const u64 delta = hintByteOffset - ov.dstOffset;
+        out = {WMT::Buffer{ov.backingIdentity},
+               ov.offset + delta,
+               ov.size - delta,
+               ov.gpuAddress,
+               reinterpret_cast<const std::byte*>(ov.contentsAddress) + delta,
+               hintByteOffset};
+        return true;
+      }
+      continue;
+    }
     if (!ov.backingIdentity || ov.offset > std::numeric_limits<u64>::max() - ov.size) return false;
-    out = {WMT::Buffer{ov.backingIdentity}, ov.offset, ov.size, ov.gpuAddress,
-           reinterpret_cast<const std::byte*>(ov.contentsAddress)};
+    out = {WMT::Buffer{ov.backingIdentity},
+           ov.offset,
+           ov.size,
+           ov.gpuAddress,
+           reinterpret_cast<const std::byte*>(ov.contentsAddress),
+           0u};
     return true;
   }
   if (snapshots.size() > 8u) {
@@ -1213,23 +1239,35 @@ bool bufferView(resources::Pool& pool, resources::BufferHandleCache& bufCache, H
     if (it != snapshots.end() && it->buffer == handle) {
       if (!it->backingIdentity || it->offset > std::numeric_limits<u64>::max() - it->size)
         return false;
-      out = {WMT::Buffer{it->backingIdentity}, it->offset, it->size, it->gpuAddress,
-             reinterpret_cast<const std::byte*>(it->contentsAddress)};
+      out = {WMT::Buffer{it->backingIdentity},
+             it->offset,
+             it->size,
+             it->gpuAddress,
+             reinterpret_cast<const std::byte*>(it->contentsAddress),
+             0u};
       return true;
     }
   } else {
     for (const auto& b : snapshots) {
       if (b.buffer != handle) continue;
       if (!b.backingIdentity || b.offset > std::numeric_limits<u64>::max() - b.size) return false;
-      out = {WMT::Buffer{b.backingIdentity}, b.offset, b.size, b.gpuAddress,
-             reinterpret_cast<const std::byte*>(b.contentsAddress)};
+      out = {WMT::Buffer{b.backingIdentity},
+             b.offset,
+             b.size,
+             b.gpuAddress,
+             reinterpret_cast<const std::byte*>(b.contentsAddress),
+             0u};
       return true;
     }
   }
   const auto* b = pool.findBuffer(handle.value, bufCache);
   if (!b || !b->buffer || b->hasVersionedBacking()) return false;
-  out = {WMT::Buffer{b->buffer.handle}, 0, b->desc.size, b->gpuAddress,
-         static_cast<const std::byte*>(b->contents)};
+  out = {WMT::Buffer{b->buffer.handle},
+         0,
+         b->desc.size,
+         b->gpuAddress,
+         static_cast<const std::byte*>(b->contents),
+         0u};
   return true;
 }
 u64 vertexCount(u32 type, u32 primitives) {
@@ -1894,15 +1932,14 @@ void MetalDirectBackendOps::applyInStreamBufferOverrides(
   bool anyIbMatched = false;
   std::uint16_t matchedStreamMask = 0u;
   for (const auto& ov : overrides) {
-    bool replaced = false;
-    for (auto& existing : inStreamBufferOverrides_) {
-      if (existing.buffer == ov.buffer) {
-        existing = ov;
-        replaced = true;
-        break;
-      }
-    }
-    if (!replaced) {
+    if (!ov.isSliceOverride || ov.isDiscard) {
+      // Full backing replacement / DISCARD supersedes all prior overrides & slices for this buffer.
+      std::erase_if(inStreamBufferOverrides_, [&](const DirectBufferUploadOverride& existing) {
+        return existing.buffer == ov.buffer;
+      });
+      inStreamBufferOverrides_.push_back(ov);
+    } else {
+      // NOOVERWRITE range slice: append alongside earlier slices of the same generation.
       inStreamBufferOverrides_.push_back(ov);
     }
     if (state.indexBuffer == ov.buffer) {
@@ -2140,14 +2177,25 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           continue;
         }
         BufferView checkView;
+        const u64 streamStrideI = (up && i == 0) ? stride : s.streams[i].stride;
+        const bool perVertexStepI = (cachedStreamFrequencies_[i] & 0x40000000u) == 0u;
+        const u64 sliceHintOff =
+            s.streams[i].offset + ((perVertexStepI && draw.baseVertex > 0 && indexed)
+                                       ? u64(draw.baseVertex) * streamStrideI
+                                       : ((perVertexStepI && !indexed && draw.startVertex > 0)
+                                              ? u64(draw.startVertex) * streamStrideI
+                                              : 0u));
         if (s.streams[i].handle &&
             bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
-                       inStreamBufferOverrides_, checkView) &&
-            s.streams[i].offset <= checkView.size) {
+                       inStreamBufferOverrides_, checkView, sliceHintOff, 0u) &&
+            (checkView.sliceBaseDstOffset != 0u || s.streams[i].offset <= checkView.size)) {
           preResolvedStreams[i] = checkView;
           preResolvedStreamMask |= (1u << i);
           streamFacts.nonNullMask |= (1u << i);
-          if (((checkView.offset + s.streams[i].offset) & 3u) == 0u) {
+          const u64 effOff = checkView.sliceBaseDstOffset != 0u
+                                 ? checkView.offset
+                                 : (checkView.offset + s.streams[i].offset);
+          if ((effOff & 3u) == 0u) {
             streamFacts.validOffsetMask |= (1u << i);
           }
         }
@@ -3622,22 +3670,55 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       dirty = dirty | DirectDirtyMask::Streams;
     }
   }
+  bool shiftedBaseVertexToStreams = false;
+  bool shiftedStartVertexToStreams = false;
+  if (!inStreamBufferOverrides_.empty()) {
+    for (unsigned i = 0; i < kMaxStreams; ++i) {
+      if (!(consumedStreams & (1u << i)) || (up && i == 0) || !s.streams[i].handle) continue;
+      for (const auto& ov : inStreamBufferOverrides_) {
+        if (ov.buffer == s.streams[i].handle && ov.isSliceOverride) {
+          s.dirtyStreamMask |= static_cast<std::uint16_t>(1u << i);
+          dirty = dirty | DirectDirtyMask::Streams;
+          const bool perVertexStepI = (cachedStreamFrequencies_[i] & 0x40000000u) == 0u;
+          if (perVertexStepI && s.streams[i].offset < ov.dstOffset) {
+            if (indexed && base > 0) shiftedBaseVertexToStreams = true;
+            if (!indexed && draw.startVertex > 0) shiftedStartVertexToStreams = true;
+          }
+          break;
+        }
+      }
+    }
+    if (shiftedBaseVertexToStreams || shiftedStartVertexToStreams) {
+      s.dirtyStreamMask |= static_cast<std::uint16_t>(consumedStreams);
+      dirty = dirty | DirectDirtyMask::Streams;
+    }
+  }
   if (has(dirty, DirectDirtyMask::Streams) || (s.dirtyStreamMask & consumedStreams) != 0u) {
     for (unsigned i = 0; i < kMaxStreams; ++i) {
       if (!(consumedStreams & (1u << i)) || (up && i == 0)) continue;
       if (!(s.dirtyStreamMask & (1u << i)) && !has(s.encoderDirty, DirectDirtyMask::Streams))
         continue;
+      const u32 stStride = (i == 0u && stride != 0u) ? stride : s.streams[i].stride;
+      const bool perVertexStepI = (cachedStreamFrequencies_[i] & 0x40000000u) == 0u;
+      const u64 shiftBytes =
+          perVertexStepI
+              ? (shiftedBaseVertexToStreams
+                     ? u64(base) * stStride
+                     : (shiftedStartVertexToStreams ? u64(draw.startVertex) * stStride : 0u))
+              : 0u;
+      const u64 logicalReadOff = s.streams[i].offset + shiftBytes;
       BufferView b;
-      if ((preResolvedStreamMask & (1u << i)) != 0u) {
+      if ((preResolvedStreamMask & (1u << i)) != 0u && !shiftedBaseVertexToStreams &&
+          !shiftedStartVertexToStreams && preResolvedStreams[i].sliceBaseDstOffset == 0u) {
         b = preResolvedStreams[i];
-      } else if (s.streams[i].handle && (!bufferView(pool, bufHandleCache_, s.streams[i].handle,
-                                                     snapshots, inStreamBufferOverrides_, b) ||
-                                         s.streams[i].offset > b.size)) {
+      } else if (s.streams[i].handle &&
+                 (!bufferView(pool, bufHandleCache_, s.streams[i].handle, snapshots,
+                              inStreamBufferOverrides_, b, logicalReadOff, 0u) ||
+                  (b.sliceBaseDstOffset == 0u && logicalReadOff > b.size))) {
         return logDirectWireFailure(activeSeqId_);
       }
       const unsigned slot = ffp::vertexShaderStreamBufferSlot(i);
-      const u64 streamOffset = b.offset + s.streams[i].offset;
-      const u32 stStride = (i == 0u && stride != 0u) ? stride : s.streams[i].stride;
+      const u64 streamOffset = b.sliceBaseDstOffset != 0u ? b.offset : (b.offset + logicalReadOff);
       const auto streamAction =
           bindingShadow_.decideStreamBind(i, b.buffer.handle, streamOffset, stStride);
       if (streamAction != BufferBindAction::Skip) {
@@ -3654,6 +3735,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   BufferView indices;
   IndexType type = IndexType::UInt16;
+  u64 effectiveStartIndex = u64(draw.startIndex);
   if (indexed) {
     if (up) {
       type = draw.indexFormat == 102 ? IndexType::UInt32 : IndexType::UInt16;
@@ -3668,35 +3750,54 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           (upIbBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
               ? constRing_.gpuAddress
               : 0u;
-      indices = {upIbBuf, upIbOff, upIndexBytes.size(), upIbGpuAddr, upIbPtr};
+      indices = {upIbBuf, upIbOff, upIndexBytes.size(), upIbGpuAddr, upIbPtr, 0u};
     } else {
       if (!s.indexBuffer) return logDirectWireFailure(activeSeqId_);
+      bool ibHasSliceOverride = false;
+      for (const auto& ov : inStreamBufferOverrides_) {
+        if (ov.buffer == s.indexBuffer && ov.isSliceOverride) {
+          ibHasSliceOverride = true;
+          break;
+        }
+      }
       if (!cachedIbViewValid_ || s.indexBuffer != cachedIbHandle_ ||
-          has(dirty, DirectDirtyMask::IndexBuffer)) {
-        if (!bufferView(pool, bufHandleCache_, s.indexBuffer, snapshots, inStreamBufferOverrides_,
-                        indices))
-          return logDirectWireFailure(activeSeqId_);
+          has(dirty, DirectDirtyMask::IndexBuffer) || ibHasSliceOverride) {
         if (s.indexBuffer != cachedIbHandle_) {
           if (!adapter.resolveIndexType ||
               !adapter.resolveIndexType(adapter.userdata, s.indexBuffer, cachedIbType_))
             return logDirectWireFailure(activeSeqId_);
           cachedIbHandle_ = s.indexBuffer;
         }
-        cachedIbBuffer_ = WMT::Buffer{indices.buffer.handle};
-        cachedIbOffset_ = indices.offset;
-        cachedIbSize_ = indices.size;
-        cachedIbGpuAddr_ = indices.gpuAddress;
-        cachedIbContents_ = indices.contents;
-        cachedIbViewValid_ = true;
+        const u64 probeWidth = cachedIbType_ == IndexType::UInt32 ? 4u : 2u;
+        const u64 probeStartByte = u64(draw.startIndex) * probeWidth;
+        const u64 probeByteCount = count * probeWidth;
+        if (!bufferView(pool, bufHandleCache_, s.indexBuffer, snapshots, inStreamBufferOverrides_,
+                        indices, probeStartByte, probeByteCount))
+          return logDirectWireFailure(activeSeqId_);
+        if (indices.sliceBaseDstOffset != 0u) {
+          effectiveStartIndex = 0u;
+          cachedIbViewValid_ = false;
+        } else {
+          cachedIbBuffer_ = WMT::Buffer{indices.buffer.handle};
+          cachedIbOffset_ = indices.offset;
+          cachedIbSize_ = indices.size;
+          cachedIbGpuAddr_ = indices.gpuAddress;
+          cachedIbContents_ = indices.contents;
+          cachedIbViewValid_ = true;
+        }
       } else {
-        indices = {WMT::Buffer{cachedIbBuffer_.handle}, cachedIbOffset_, cachedIbSize_,
-                   cachedIbGpuAddr_, cachedIbContents_};
+        indices = {WMT::Buffer{cachedIbBuffer_.handle},
+                   cachedIbOffset_,
+                   cachedIbSize_,
+                   cachedIbGpuAddr_,
+                   cachedIbContents_,
+                   0u};
       }
       type = cachedIbType_;
     }
     const u64 width = type == IndexType::UInt32 ? 4 : 2;
-    if (u64(draw.startIndex) * width > indices.size ||
-        count * width > indices.size - u64(draw.startIndex) * width)
+    if (effectiveStartIndex * width > indices.size ||
+        count * width > indices.size - effectiveStartIndex * width)
       return logDirectWireFailure(activeSeqId_);
   }
   if (has(dirty, DirectDirtyMask::VsConstB)) {
@@ -3725,9 +3826,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   }
   if (has(dirty, DirectDirtyMask::DrawVolatile)) {
     static constexpr std::array<u32, kMaxStreams> kZeroStreamFreqs{};
+    const auto rawBase = (shiftedBaseVertexToStreams || shiftedStartVertexToStreams) ? 0 : base;
     const auto vol = useStageIn
                          ? state::buildDrawVolatile(0, 0, 0, kZeroStreamFreqs, cachedVsBoolMask_)
-                         : state::buildDrawVolatile(base, 0, stride, cachedStreamFrequencies_,
+                         : state::buildDrawVolatile(rawBase, 0, stride, cachedStreamFrequencies_,
                                                     cachedVsBoolMask_);
     if (!hasBoundVolatile_ || std::memcmp(&vol, &lastDrawVolatile_, sizeof(vol)) != 0) {
       encoder.setVertexBytes(&vol, sizeof(vol), 5);
@@ -3748,8 +3850,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     clean(s, DirectDirtyMask::DrawVolatile);
   }
   const u32 instances = cachedInstances_;
-  const std::int32_t hwBaseVertex = useStageIn ? base : 0;
-  const u32 hwVertexStart = useStageIn ? static_cast<u32>(draw.startVertex) : 0u;
+  const std::int32_t hwBaseVertex = useStageIn ? (shiftedBaseVertexToStreams ? 0 : base) : 0;
+  const u32 hwVertexStart =
+      useStageIn ? (shiftedStartVertexToStreams ? 0u : static_cast<u32>(draw.startVertex)) : 0u;
   if (draw.primitiveType == 6) {
     if (!indexed && draw.primitiveCount <= kStaticFanMaxU16Prims &&
         ensureStaticFanIndexBuffer(draw.primitiveCount)) {
@@ -3774,10 +3877,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         if (indexed) {
           const auto width = type == IndexType::UInt32 ? 4u : 2u;
           value = 0;
-          std::memcpy(
-              &value,
-              indices.contents + (up ? 0 : indices.offset) + (u64(draw.startIndex) + i) * width,
-              width);
+          const bool contentsPreOffset = up || indices.sliceBaseDstOffset != 0u;
+          std::memcpy(&value,
+                      indices.contents + (contentsPreOffset ? 0 : indices.offset) +
+                          (effectiveStartIndex + i) * width,
+                      width);
         }
         return value;
       };
@@ -3802,7 +3906,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   } else if (indexed) {
     encoder.drawIndexedPrimitives(
         convert::toPrimitiveType(topology), convert::toIndexType(type), count, indices.buffer,
-        indices.offset + u64(draw.startIndex) * (type == IndexType::UInt32 ? 4 : 2), instances,
+        indices.offset + effectiveStartIndex * (type == IndexType::UInt32 ? 4 : 2), instances,
         hwBaseVertex, 0, indices.gpuAddress, indices.offset + indices.size);
   } else {
     encoder.drawPrimitives(convert::toPrimitiveType(topology), hwVertexStart,
