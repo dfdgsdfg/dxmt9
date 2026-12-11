@@ -824,7 +824,7 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
     abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
     abi.usesProgVsFixup = true;
     abi.usesDrawVolatile = true;
-    abi.usesVsBankedFloat = argbufAny || (ctx.vsDirectBankedFloat && !mod.hasRelativeConstReads);
+    abi.usesVsBankedFloat = argbufAny || ctx.vsDirectBankedFloat;
     u8 bankMask = 0u;
     bool hasRuntimeIntConst = false;
     for (const auto& inst : mod.instructions) {

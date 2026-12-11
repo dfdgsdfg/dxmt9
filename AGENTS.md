@@ -63,7 +63,7 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
 `dxmt9_direct_metal_draw.mm` / `dxmt9_direct_metal_pass.mm` (Metal 4
 DirectWire pass/draw encode, `CbHazardTracker` 32-slot `MTLFence` pool + 8-slot multi-reader WAR tracking + RAW/WAW vs WAR visibility barriers,
 `CrossFrameTransientLedger` cross-frame Store Elision, `MTL4CounterHeap` GPU timestamps,
-dynamic vertex strides, direct immutable VS/PS constant banks + contiguous `buffer(0)` for relative-indexed VS + cross-CB `constRing_` retention,
+dynamic vertex strides, direct immutable VS/PS constant banks + cross-CB `constRing_` retention,
 Wine/WoW64 zero-copy UMA upload ring for dynamic buffers + in-stream `Texture::LockRect` uploads + in-stream `DISCARD` rename),
 `dxmt9_pipeline_cache.mm` / `dxmt9_metal_async_compile.mm` (native `MTL4Compiler` + layered `MTL4Archive` PSO cache + FFP/tile-FFP selection + lookahead
 async PSO prefetch), `dxmt9_presenter.mm` (owns `CAMetalLayer` + drawable + fence-synchronized Metal 4 present +

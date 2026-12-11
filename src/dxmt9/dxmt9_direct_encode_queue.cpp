@@ -17,12 +17,12 @@ inline void cpuRelax() noexcept {
 }
 
 // Adaptive spin window before the worker parks on consumerCv_ and sets
-// consumerSleeping=1. Tight pause spin for the first 75 us covers immediate
-// burst chunks, followed by yield-assisted polling up to 350 us to eliminate
-// mid-frame PE->Unix doorbell syscalls without burning CPU when idle.
+// consumerSleeping=1. Tight pause spin for the first 25 us covers immediate
+// burst chunks, followed by yield-assisted polling up to 100 us to suppress
+// mid-frame PE->Unix doorbell syscalls without burning thermal headroom.
 constexpr std::uint32_t kSharedRingSpinInnerBatch = 64u;
-constexpr std::int64_t kSharedRingTightSpinUs = 75;
-constexpr std::int64_t kSharedRingSpinWindowUs = 350;
+constexpr std::int64_t kSharedRingTightSpinUs = 25;
+constexpr std::int64_t kSharedRingSpinWindowUs = 100;
 }  // namespace
 
 DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)

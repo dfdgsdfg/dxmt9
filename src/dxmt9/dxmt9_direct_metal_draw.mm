@@ -2735,11 +2735,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           return logDirectWireFailure(activeSeqId_);
       }
     }
-    const bool useBankedVsDraw = vertex &&
-                                 (useArgbuf || (useDirectVsBanks && shaderUsagePtr &&
-                                                !usage.unknown && !usage.indexedFloat)) &&
-                                 s.vertexShader;
-    if (useBankedVsDraw) {
+    if (vertex && (useArgbuf || useDirectVsBanks) && s.vertexShader) {
       const bool indexedOrUnknown = usage.unknown || usage.indexedFloat || !shaderUsagePtr;
       for (u32 b = 0u; b < uniform::kVsConstBankCount; ++b) {
         const u32 bankUsedMask = indexedOrUnknown
@@ -2760,11 +2756,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           continue;
         }
         if (dec.needUpload) {
-          const u32 prevFloats =
-              sliceValidInEpoch ? static_cast<u32>(uploadedVsBankBytes_[b] / 16u) : 0u;
-          const u32 uploadFloats =
-              std::min<u32>(uniform::kVsConstBankRegs, std::max(dec.floatCount, prevFloats));
-          const u64 uploadBytes = static_cast<u64>(uploadFloats) * 16u;
+          const u32 uploadFloats = dec.floatCount;
+          const u64 uploadBytes = dec.uploadBytes;
           WMT::Buffer dstBuf{};
           u64 dstOffset = 0;
           std::byte* dst = nullptr;
@@ -2893,11 +2886,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           continue;
         }
         if (dec.needUpload) {
-          const u32 prevFloats =
-              sliceValidInEpoch ? static_cast<u32>(uploadedPsBankBytes_[b] / 16u) : 0u;
-          const u32 uploadFloats =
-              std::min<u32>(uniform::kPsConstBankRegs, std::max(dec.floatCount, prevFloats));
-          const u64 uploadBytes = static_cast<u64>(uploadFloats) * 16u;
+          const u32 uploadFloats = dec.floatCount;
+          const u64 uploadBytes = dec.uploadBytes;
           WMT::Buffer dstBuf{};
           u64 dstOffset = 0;
           std::byte* dst = nullptr;
