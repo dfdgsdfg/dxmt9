@@ -275,6 +275,7 @@ counterexample_models=(
   "Metal4CommandAllocatorAndSync|.reset-in-flight-allocator.counterexample|Invariant NoAllocatorResetWhileInFlight is violated"
   "Metal4CommandAllocatorAndSync|.signal-drawable-after-present.counterexample|Invariant DrawableSyncOrdering is violated"
   "Metal4CommandAllocatorAndSync|.premature-residency-removal.counterexample|Invariant NoResidencyEvictWhileInFlight is violated"
+  "Metal4CommandAllocatorAndSync|.out-of-order-completion-reclaim.counterexample|Invariant NoAllocatorResetWhileInFlight is violated"
   "TbdrBarrierLiveness|.skip-raw-wait.counterexample|Invariant NoRawHazardViolation is violated"
   "TbdrBarrierLiveness|.skip-war-wait.counterexample|Invariant NoWarHazardViolation is violated"
   "TbdrBarrierLiveness|.conflate-producer-stages.counterexample|Invariant NoRawHazardViolation is violated"
