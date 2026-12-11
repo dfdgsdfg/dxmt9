@@ -366,6 +366,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
     const auto val = dxmt9::util::getenvU32("DXMT9_MAX_PASSES_PER_CB");
     return (val && *val >= 1u) ? *val : 64u;
   }();
+  static const std::uint32_t kEarlyKickPasses = []() -> std::uint32_t {
+    const auto val = dxmt9::util::getenvU32("DXMT9_EARLY_KICK_PASSES");
+    return val ? *val : 12u;
+  }();
   static const std::uint32_t kMaxInPassQueriesPerCb = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_MAX_IN_PASS_QUERIES_PER_CB");
     return (val && *val >= 1u) ? *val : 256u;
@@ -685,7 +689,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         ++chunksInOpenCb;
         passesInOpenCb += result.openedPasses;
         inPassQueriesInOpenCb += result.inPassQueryIssues;
-        if (inPassQueriesInOpenCb >= kMaxInPassQueriesPerCb) {
+        if (inPassQueriesInOpenCb >= kMaxInPassQueriesPerCb ||
+            (!encoder.state().passOpen && kEarlyKickPasses != 0u &&
+             passesInOpenCb >= kEarlyKickPasses && inPassQueriesInOpenCb == 0u)) {
           if (!flushDeferred()) return;
         }
       } else {

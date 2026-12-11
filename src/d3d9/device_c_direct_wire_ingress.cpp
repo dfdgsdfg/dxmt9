@@ -830,6 +830,7 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
                             DirectWireWarmPinCache* warmPinCache = nullptr,
                             std::uint64_t* outPresentOrdInternal = nullptr) noexcept {
   direct_wire::ValidatedWireChunk owned;
+  queue.recycleRetiredChunkVectors(owned);
   thread_local QueryIssueBatch queryIssues;
   thread_local std::vector<std::uint32_t> touchedWarmSlots;
   struct QueryBatchScope {
