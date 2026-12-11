@@ -59,10 +59,11 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
   concurrent subsystems are formally verified in TLA+ (`specs/verification/`).
 
 `src/dxmt9/` runtime internals: `dxmt9_command_queue.mm` (submission
-+ completion waterline + `MTLResidencySet` + SPSC completion deque),
++ completion waterline + static/transient split `MTLResidencySet` + SPSC completion deque),
 `dxmt9_direct_metal_draw.mm` / `dxmt9_direct_metal_pass.mm` (Metal 4
-DirectWire pass/draw encode, `CbHazardTracker` per-resource TBDR barriers,
-zero-copy UMA upload ring + in-stream `DISCARD` rename),
+DirectWire pass/draw encode, `CbHazardTracker` 32-slot `MTLFence` pool + RAW/WAW vs WAR visibility barriers,
+dynamic vertex strides, direct immutable VS/PS constant banks + cross-CB `constRing_` retention,
+Wine/WoW64 zero-copy UMA upload ring + in-stream `DISCARD` rename),
 `dxmt9_pipeline_cache.mm` (PSO cache + FFP/tile-FFP selection + lookahead
 async PSO prefetch), `dxmt9_presenter.mm` (owns `CAMetalLayer` + drawable +
 display refresh rate + pre-acquire/boundary policy), `dxmt9_blit_encoders.mm`,
