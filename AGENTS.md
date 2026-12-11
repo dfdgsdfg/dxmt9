@@ -62,10 +62,11 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
 + completion waterline + static/transient split `MTLResidencySet` + SPSC completion deque + adaptive open-pass deferred CB timeout),
 `dxmt9_direct_metal_draw.mm` / `dxmt9_direct_metal_pass.mm` (Metal 4
 DirectWire pass/draw encode, `CbHazardTracker` 32-slot `MTLFence` pool + 8-slot multi-reader WAR tracking + RAW/WAW vs WAR visibility barriers,
-`CrossFrameTransientLedger` cross-frame Store Elision, `MTL4CounterHeap` GPU timestamps,
-dynamic vertex strides, direct immutable VS/PS constant banks + cross-CB `constRing_` retention,
-Wine/WoW64 zero-copy UMA upload ring for dynamic buffers + in-stream `Texture::LockRect` uploads + in-stream `DISCARD` rename),
-`dxmt9_pipeline_cache.mm` / `dxmt9_metal_async_compile.mm` (native `MTL4Compiler` + layered `MTL4Archive` PSO cache + FFP/tile-FFP selection + lookahead
+exact read-only stencil DS hazard classification, `CrossFrameTransientLedger` cross-frame Store Elision,
+`dxmt9_tbdr_subpass_fusion.hpp` shadow-pass hoisting + Metal 4 `setColorAttachmentMap:` 1:1 TBDR subpass fusion, `MTL4CounterHeap` GPU timestamps,
+dynamic vertex strides, 11-bank VS Bank 0 sub-bank split + 7-bank PS constants + cross-CB `constRing_` retention + compact `fsTable`/`auxFsTable` + `MTL4ArgumentTable` IMP cache,
+Wine/WoW64 zero-copy UMA upload ring for `DISCARD`/`NOOVERWRITE` dynamic buffers + `Texture`/`Surface`/`Cube` UMA uploads),
+`dxmt9_pipeline_cache.mm` / `dxmt9_metal_async_compile.mm` (native `MTL4Compiler` + multi-generation rolling `.delta.0..3` `MTL4Archive` PSO cache + Direct AIR parity + FFP/tile-FFP selection + lookahead
 async PSO prefetch), `dxmt9_presenter.mm` (owns `CAMetalLayer` + drawable + fence-synchronized Metal 4 present +
 display refresh rate + pre-acquire/boundary policy), `dxmt9_blit_encoders.mm`,
 `dxmt9_capture` / `dxmt9_signposts` / `dxmt9_perf_counters` (debug surfaces).

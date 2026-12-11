@@ -263,21 +263,6 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info, const ShaderVariant
   info.depth_pixel_format = static_cast<WMTPixelFormat>(sourceKey.depthFormat);
   info.stencil_pixel_format = static_cast<WMTPixelFormat>(sourceKey.stencilFormat);
   info.rasterization_enabled = true;
-  // Mark constant/volatile/argbuf buffers as immutable so AGX promotes
-  // constant loads to uniform registers / preloads. Each draw binds a fresh
-  // monotonic ring slice or inline set*Bytes payload, never mutated in-flight.
-  info.immutable_vertex_buffers =
-      (1u << 0u) | (1u << 3u) | (1u << 5u) |
-      (sourceKey.vsDirectBankedFloat ? (0xffu << uniform::kVsConstBankDirectBaseSlot) : 0u) |
-      (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
-  if (fragmentFunction != NULL_OBJECT_HANDLE) {
-    info.immutable_fragment_buffers =
-        (1u << 0u) | (1u << 3u) | (1u << 5u) | (sourceKey.samplerLodBias ? (1u << 4u) : 0u) |
-        (sourceKey.psDirectBankedFloat ? (0x7fu << uniform::kPsConstBankDirectBaseSlot) : 0u) |
-        (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
-  } else {
-    info.immutable_fragment_buffers = 0u;
-  }
   for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
     auto& ca = info.colors[i];
     ca.pixel_format = static_cast<WMTPixelFormat>(sourceKey.colorFormats[i]);
