@@ -113,6 +113,7 @@ struct DirectEncodeState {
 
   void bindToCurrentThread() noexcept { ownership_.bindToCurrentThread(); }
   void reset() noexcept;
+  void copyLogicalStateFrom(const DirectEncodeState& src) noexcept;
   void applyDefaults(const DirectEncodeDefaults& defaults) noexcept;
   void onRenderPassOpened(const std::array<core::Handle, 4>& rts, core::Handle ds,
                           const ActivePassWriteTextures& writes, bool dsHasStencil = true,

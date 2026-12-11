@@ -1,11 +1,14 @@
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_pass_store_elision.hpp"
+#include "dxmt9_tbdr_subpass_fusion.hpp"
 #include "dxmt9/copy_materialization_ledger.hpp"
 
 #include <bit>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <source_location>
+#include <vector>
 #include "../util/config/config.hpp"
 #include "../util/log/log.hpp"
 
@@ -168,19 +171,19 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                                std::span<const DirectWireHandleRef>(chunk.handles),
                                header.recordCount, state_, options.lookaheadChunks);
   std::size_t nextInStreamUploadIdx = 0u;
-  for (; i < header.recordCount; ++i) {
+  auto encodeSingleRecord = [&](std::uint32_t recIdx, bool more, bool anyOrderHints) -> bool {
+    i = recIdx;
     const auto record = load<D9CCommandChunkWireRecordHeader>(
         chunk.slab.data() + header.recordTableOffset + i * sizeof(D9CCommandChunkWireRecordHeader));
     const std::span<const std::byte> payload(
         chunk.slab.data() + header.payloadArenaOffset + record.payloadOffset, record.payloadSize);
-    const bool more = i + 1 < header.recordCount;
     const auto kind = classifyDirectWireOpcode(record.type);
     if (kind == DirectWireOpcodeClass::ConstantUpload) {
-      if (!state_.applyConstantRecord(record.type, payload)) return fail();
+      if (!state_.applyConstantRecord(record.type, payload)) return false;
     } else if (kind == DirectWireOpcodeClass::UploadCommit) {
       if (nextInStreamUploadIdx >= chunk.inStreamUploads.size() ||
           chunk.inStreamUploads[nextInStreamUploadIdx].recordIndex != i) {
-        return fail();
+        return false;
       }
       const auto& upload = chunk.inStreamUploads[nextInStreamUploadIdx++];
       for (const auto& c : upload.copies) {
@@ -211,8 +214,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         }
         deferredPassFromPrevChunk = false;
         close(closeDsDiscard, closeColorDiscard);
-        if (!flushClear()) return fail();
-        if (!ops.encodeUmaTextureUploads(upload)) return fail();
+        if (!flushClear()) return false;
+        if (!ops.encodeUmaTextureUploads(upload)) return false;
       }
       if (!upload.deferConsumerAdvanceToGpu && upload.advanceConsumerOffset < upload.ringCapacity &&
           upload.ringHeader) {
@@ -227,7 +230,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       if (!state_.applyValidatedSparseSections(
               payload, std::span<const DirectWireHandleRef>(chunk.handles),
               (draw.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0))
-        return fail();
+        return false;
       // Metal preserves resource bindings across pipeline switches. Only a
       // layout change can expose streams that were not previously consumed.
       if (oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf) {
@@ -278,7 +281,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           deferredPassFromPrevChunk = false;
           close(deferredDsDiscard, deferredColorDiscard);
           if (hazard) ++result.rawHazardSplits;
-          if (!split(true, true)) return fail();
+          if (!split(true, true)) return false;
         }
         auto pendingClearSampleHazard = [&]() -> bool {
           if (!state_.pendingClear.aspects || !state_.nonNullTextureMask) return false;
@@ -309,7 +312,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         if (state_.pendingClear.aspects &&
             (state_.pendingClear.renderTargets != state_.renderTargets ||
              state_.pendingClear.depthStencil != state_.depthStencil || pendingClearSampleHazard()))
-          if (!flushClear()) return fail();
+          if (!flushClear()) return false;
         if (!state_.passOpen) {
           ActivePassWriteTextures writes;
           auto* pending = state_.pendingClear.aspects ? &state_.pendingClear : nullptr;
@@ -333,8 +336,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             }
           }
           PassDagHints effHints{};
-          if (const PassDagHints* dagHints = passDag_.findHintsForDrawRecord(i);
-              dagHints && dagHints->valid) {
+          const PassDagHints* dagHints = anyOrderHints ? passDag_.findHintsForDrawRecordAnyOrder(i)
+                                                       : passDag_.findHintsForDrawRecord(i);
+          if (dagHints && dagHints->valid) {
             effHints = *dagHints;
             if (!passDs) {
               effHints.dsDiscardMask = 0u;
@@ -370,7 +374,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           bool stencilAttached = static_cast<bool>(passDs);
           if (!ops.openRenderPassWithHints(state_.renderTargets, passDs, pending, writes, effHints,
                                            stencilAttached))
-            return fail();
+            return false;
           activePassEagerDiscard = effHints.dsDiscardMask;
           activePassEagerColorDiscard = effHints.colorDiscardMask;
           for (std::size_t rtIdx = 0u; rtIdx < state_.renderTargets.size(); ++rtIdx) {
@@ -401,7 +405,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         }
         if (!ops.flushDirtyBindingsAndDraw(state_, record.type, draw, chunk.handles,
                                            chunk.bufferSnapshots, vertex, index))
-          return fail();
+          return false;
         ++result.encodedDraws;
         ++recordsInWindow;
         if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
@@ -411,13 +415,13 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           if (record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP)
             state_.encoderDirty = state_.encoderDirty | DirectDirtyMask::IndexBuffer;
         }
-        if (!split(more, false)) return fail();
+        if (!split(more, false)) return false;
       }
     } else if (kind == DirectWireOpcodeClass::Clear) {
       const auto clear = load<D9CCommandChunkWireClear>(payload.data());
       if (clear.rectOffset > payload.size() ||
           clear.rectCount > (payload.size() - clear.rectOffset) / sizeof(D9CRect))
-        return fail();
+        return false;
       const std::span<const D9CRect> clearRects(
           reinterpret_cast<const D9CRect*>(payload.data() + clear.rectOffset), clear.rectCount);
       const bool scissorEnabled = state_.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0;
@@ -451,33 +455,33 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       }
       deferredPassFromPrevChunk = false;
       close(discardAspects, colorDiscardMask);
-      if (wasOpen && !split(more, true)) return fail();
+      if (wasOpen && !split(more, true)) return false;
       if (canCoalescePendingClear(facts)) {
         if (!state_.pendingClear.canCoalesce(facts, state_.renderTargets, state_.depthStencil))
-          if (!flushClear()) return fail();
+          if (!flushClear()) return false;
         if (!state_.pendingClear.coalesce(facts, clear, state_.renderTargets, state_.depthStencil))
-          return fail();
+          return false;
         ++result.pendingClearsFused;
       } else {
         if (!flushClear() ||
             !ops.emitImmediateClear(clear, clearRects, state_.renderTargets, state_.depthStencil,
                                     state_.viewport, state_.scissorRect, scissorEnabled))
-          return fail();
+          return false;
       }
     } else if (kind == DirectWireOpcodeClass::Query && state_.passOpen &&
                !state_.pendingClear.aspects) {
       const auto inPass = ops.tryEmitInPassQueryIssue(payload, chunk.handles, chunk.chunkSeqId);
-      if (inPass == InPassQueryResult::Failed) return fail();
+      if (inPass == InPassQueryResult::Failed) return false;
       if (inPass == InPassQueryResult::Handled) {
         ++result.inPassQueryIssues;
         ++recordsInWindow;
-        if (!split(more, false)) return fail();
+        if (!split(more, false)) return false;
       } else {
         const bool boundary = state_.passOpen || state_.pendingClear.aspects;
         close();
-        if (!flushClear()) return fail();
-        if (!split(more, boundary)) return fail();
-        if (!ops.emitQueryIssue(payload, chunk.handles, chunk.chunkSeqId)) return fail();
+        if (!flushClear()) return false;
+        if (!split(more, boundary)) return false;
+        if (!ops.emitQueryIssue(payload, chunk.handles, chunk.chunkSeqId)) return false;
       }
     } else {
       const bool boundary = state_.passOpen || state_.pendingClear.aspects;
@@ -546,8 +550,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       }
       deferredPassFromPrevChunk = false;
       close(closeDsDiscard, closeColorDiscard);
-      if (!flushClear()) return fail();
-      if (!split(more, boundary)) return fail();
+      if (!flushClear()) return false;
+      if (!split(more, boundary)) return false;
       bool ok = false;
       switch (kind) {
         case DirectWireOpcodeClass::SurfaceOp:
@@ -570,7 +574,111 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         default:
           break;
       }
-      if (!ok) return fail();
+      if (!ok) return false;
+    }
+    return true;
+  };
+
+  bool executedHoisted = false;
+  if (passDag_.valid() && !state_.passOpen && state_.pendingClear.aspects == 0u &&
+      chunk.inStreamUploads.empty() && !chunk.hasPresent && !chunk.hasReadback &&
+      options.midChunkPolicy != MidChunkCommitPolicy::PerNRecords) {
+    const auto allEvents = passDag_.events();
+    std::uint32_t chunkEvCount = 0u;
+    while (chunkEvCount < allEvents.size() && !allEvents[chunkEvCount].isLookahead) {
+      ++chunkEvCount;
+    }
+    bool segmentsPartitionChunk = (chunkEvCount >= 2u);
+    std::uint32_t expectedStart = 0u;
+    for (std::uint32_t e = 0u; e < chunkEvCount && segmentsPartitionChunk; ++e) {
+      const auto& ev = allEvents[e];
+      if (ev.kind != ChunkPassDag::EventKind::Pass || ev.hitQuery || ev.splitByPerN ||
+          ev.firstSegmentRecordIndex != expectedStart ||
+          ev.endSegmentRecordIndex <= ev.firstSegmentRecordIndex ||
+          ev.endSegmentRecordIndex > header.recordCount) {
+        segmentsPartitionChunk = false;
+        break;
+      }
+      expectedStart = ev.endSegmentRecordIndex;
+    }
+    if (segmentsPartitionChunk && expectedStart == header.recordCount) {
+      const auto chunkEvents = allEvents.subspan(0u, chunkEvCount);
+      const PassReorderPlan hoistPlan = planShadowPassHoist(chunkEvents);
+      if (hoistPlan.hoistedPassCount > 0u && verifyPassReorderSafety(chunkEvents, hoistPlan)) {
+        std::vector<std::unique_ptr<DirectEncodeState>> entryStates;
+        entryStates.reserve(chunkEvCount);
+        DirectEncodeState scratch;
+        scratch.bindToCurrentThread();
+        scratch.copyLogicalStateFrom(state_);
+        bool dryRunOk = true;
+        for (std::uint32_t e = 0u; e < chunkEvCount && dryRunOk; ++e) {
+          auto snap = std::make_unique<DirectEncodeState>();
+          snap->bindToCurrentThread();
+          snap->copyLogicalStateFrom(scratch);
+          entryStates.push_back(std::move(snap));
+          const auto& ev = chunkEvents[e];
+          for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
+            const auto rec =
+                load<D9CCommandChunkWireRecordHeader>(chunk.slab.data() + header.recordTableOffset +
+                                                      r * sizeof(D9CCommandChunkWireRecordHeader));
+            const std::span<const std::byte> pay(
+                chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset, rec.payloadSize);
+            const auto rKind = classifyDirectWireOpcode(rec.type);
+            if (rKind == DirectWireOpcodeClass::ConstantUpload) {
+              if (!scratch.applyConstantRecord(rec.type, pay)) {
+                dryRunOk = false;
+                break;
+              }
+            } else if (rKind == DirectWireOpcodeClass::ApplyState ||
+                       rKind == DirectWireOpcodeClass::Draw) {
+              const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
+              if (!scratch.applyValidatedSparseSections(
+                      pay, std::span<const DirectWireHandleRef>(chunk.handles),
+                      (dr.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0)) {
+                dryRunOk = false;
+                break;
+              }
+              if (rKind == DirectWireOpcodeClass::Draw) {
+                scratch.pendingClear.reset();
+              }
+            } else if (rKind == DirectWireOpcodeClass::Clear) {
+              // Coalesced clear inside this pass segment is replayed cleanly from
+              // the segment's own Clear record; no cross-segment state carry.
+            } else {
+              dryRunOk = false;
+              break;
+            }
+          }
+        }
+        if (dryRunOk) {
+          for (std::uint32_t pos = 0u; pos < chunkEvCount; ++pos) {
+            const std::uint16_t origIdx = hoistPlan.order[pos];
+            state_.copyLogicalStateFrom(*entryStates[origIdx]);
+            state_.pendingClear.reset();
+            const auto& ev = chunkEvents[origIdx];
+            for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex; ++r) {
+              const bool more = (pos + 1u < chunkEvCount) || (r + 1u < ev.endSegmentRecordIndex);
+              if (!encodeSingleRecord(r, more, /*anyOrderHints=*/true)) {
+                return fail();
+              }
+            }
+          }
+          state_.copyLogicalStateFrom(scratch);
+          state_.pendingClear.reset();
+          result.hoistedShadowPasses += hoistPlan.hoistedPassCount;
+          result.coalescedSplitPasses += hoistPlan.coalescedSplitCount;
+          executedHoisted = true;
+        }
+      }
+    }
+  }
+
+  if (!executedHoisted) {
+    for (std::uint32_t recIdx = 0u; recIdx < header.recordCount; ++recIdx) {
+      const bool more = recIdx + 1u < header.recordCount;
+      if (!encodeSingleRecord(recIdx, more, /*anyOrderHints=*/false)) {
+        return fail();
+      }
     }
   }
   if (!options.deferEndOfChunkClose || chunk.hasPresent || chunk.hasReadback) {
