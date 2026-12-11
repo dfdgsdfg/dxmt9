@@ -58,6 +58,12 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
     }
     activeMetal4RenderEncoder_ = nullptr;
   }
+  for (void*& f : fencePool_) {
+    if (f) {
+      [(__bridge id<MTLFence>)f release];
+      f = nullptr;
+    }
+  }
 }
 
 void MetalDirectBackendOps::clearAuxPassDesc4Attachments() noexcept {
@@ -99,43 +105,108 @@ void* MetalDirectBackendOps::acquireFreshAuxPassDesc4() noexcept {
   return nullptr;
 }
 
+void* MetalDirectBackendOps::ensureFenceAt(std::uint8_t slot) noexcept {
+  if (slot >= fencePool_.size()) {
+    return nullptr;
+  }
+  if (!fencePool_[slot]) {
+    @autoreleasepool {
+      id<MTLDevice> dev = metal_direct::mtlDevice(queue_.device());
+      if (dev) {
+        id<MTLFence> f = [dev newFence];
+        fencePool_[slot] = (void*)f;
+      }
+    }
+  }
+  return fencePool_[slot];
+}
+
 void MetalDirectBackendOps::waitMetal4RenderBarrierPlan(void* enc4,
                                                         const CbBarrierPlan& plan) noexcept {
-  if (!enc4 || !plan.waitNeeded) {
+  if (!enc4 || !plan.hasAnySync()) {
     return;
   }
   if (@available(macOS 26.0, *)) {
-    MTLStages prod = 0;
-    if ((plan.producerStages & cb_stage::Blit) != 0u) prod |= MTLStageBlit;
-    if ((plan.producerStages & cb_stage::Vertex) != 0u) prod |= MTLStageVertex;
-    if ((plan.producerStages & cb_stage::Fragment) != 0u) prod |= MTLStageFragment;
-    if (prod == 0) prod = MTLStageAll;
-    MTLStages cons = 0;
-    if ((plan.consumerStages & cb_stage::Vertex) != 0u) cons |= MTLStageVertex;
-    if ((plan.consumerStages & cb_stage::Fragment) != 0u) cons |= MTLStageFragment;
-    if (cons == 0) cons = MTLStageFragment;
-    [(__bridge id<MTL4RenderCommandEncoder>)enc4
-        barrierAfterQueueStages:prod
-                   beforeStages:cons
-              visibilityOptions:MTL4VisibilityOptionDevice];
+    id<MTL4RenderCommandEncoder> enc = (__bridge id<MTL4RenderCommandEncoder>)enc4;
+    if (plan.waitNeeded) {
+      MTLStages prod = 0;
+      if ((plan.producerStages & cb_stage::Blit) != 0u) prod |= MTLStageBlit;
+      if ((plan.producerStages & cb_stage::Vertex) != 0u) prod |= MTLStageVertex;
+      if ((plan.producerStages & cb_stage::Fragment) != 0u) prod |= MTLStageFragment;
+      if (prod == 0) prod = MTLStageAll;
+      MTLStages cons = 0;
+      if ((plan.consumerStages & cb_stage::Vertex) != 0u) cons |= MTLStageVertex;
+      if ((plan.consumerStages & cb_stage::Fragment) != 0u) cons |= MTLStageFragment;
+      if (cons == 0) cons = MTLStageFragment;
+      const MTL4VisibilityOptions vis =
+          plan.needsDeviceVisibility ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone;
+      [enc barrierAfterQueueStages:prod beforeStages:cons visibilityOptions:vis];
+    }
+    for (std::uint8_t i = 0u; i < plan.fenceWaitCount; ++i) {
+      const auto& fw = plan.fenceWaits[i];
+      void* rawFence = (fw.fenceSlot < fencePool_.size()) ? fencePool_[fw.fenceSlot] : nullptr;
+      if (!rawFence) continue;
+      MTLStages cons = 0;
+      if ((fw.consumerStages & cb_stage::Vertex) != 0u) cons |= MTLStageVertex;
+      if ((fw.consumerStages & cb_stage::Fragment) != 0u) cons |= MTLStageFragment;
+      if (cons == 0) cons = MTLStageFragment;
+      [enc waitForFence:(__bridge id<MTLFence>)rawFence beforeEncoderStages:cons];
+    }
   }
 }
 
 void MetalDirectBackendOps::waitMetal4ComputeBarrierPlan(void* comp4,
                                                          const CbBarrierPlan& plan) noexcept {
-  if (!comp4 || !plan.waitNeeded) {
+  if (!comp4 || !plan.hasAnySync()) {
     return;
   }
   if (@available(macOS 26.0, *)) {
-    MTLStages prod = 0;
-    if ((plan.producerStages & cb_stage::Blit) != 0u) prod |= MTLStageBlit;
-    if ((plan.producerStages & cb_stage::Vertex) != 0u) prod |= MTLStageVertex;
-    if ((plan.producerStages & cb_stage::Fragment) != 0u) prod |= MTLStageFragment;
-    if (prod == 0) prod = MTLStageAll;
-    [(__bridge id<MTL4ComputeCommandEncoder>)comp4
-        barrierAfterQueueStages:prod
-                   beforeStages:MTLStageBlit
-              visibilityOptions:MTL4VisibilityOptionDevice];
+    id<MTL4ComputeCommandEncoder> comp = (__bridge id<MTL4ComputeCommandEncoder>)comp4;
+    if (plan.waitNeeded) {
+      MTLStages prod = 0;
+      if ((plan.producerStages & cb_stage::Blit) != 0u) prod |= MTLStageBlit;
+      if ((plan.producerStages & cb_stage::Vertex) != 0u) prod |= MTLStageVertex;
+      if ((plan.producerStages & cb_stage::Fragment) != 0u) prod |= MTLStageFragment;
+      if (prod == 0) prod = MTLStageAll;
+      const MTL4VisibilityOptions vis =
+          plan.needsDeviceVisibility ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone;
+      [comp barrierAfterQueueStages:prod beforeStages:MTLStageBlit visibilityOptions:vis];
+    }
+    for (std::uint8_t i = 0u; i < plan.fenceWaitCount; ++i) {
+      const auto& fw = plan.fenceWaits[i];
+      void* rawFence = (fw.fenceSlot < fencePool_.size()) ? fencePool_[fw.fenceSlot] : nullptr;
+      if (!rawFence) continue;
+      [comp waitForFence:(__bridge id<MTLFence>)rawFence beforeEncoderStages:MTLStageBlit];
+    }
+  }
+}
+
+void MetalDirectBackendOps::updateMetal4RenderFence(void* enc4, const CbFenceUpdate& upd) noexcept {
+  if (!enc4 || !upd.updateNeeded) {
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    void* rawFence = ensureFenceAt(upd.fenceSlot);
+    if (!rawFence) return;
+    MTLStages after = 0;
+    if ((upd.producerStages & cb_stage::Vertex) != 0u) after |= MTLStageVertex;
+    if ((upd.producerStages & cb_stage::Fragment) != 0u) after |= MTLStageFragment;
+    if (after == 0) after = MTLStageFragment;
+    [(__bridge id<MTL4RenderCommandEncoder>)enc4 updateFence:(__bridge id<MTLFence>)rawFence
+                                          afterEncoderStages:after];
+  }
+}
+
+void MetalDirectBackendOps::updateMetal4ComputeFence(void* comp4,
+                                                     const CbFenceUpdate& upd) noexcept {
+  if (!comp4 || !upd.updateNeeded) {
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    void* rawFence = ensureFenceAt(upd.fenceSlot);
+    if (!rawFence) return;
+    [(__bridge id<MTL4ComputeCommandEncoder>)comp4 updateFence:(__bridge id<MTLFence>)rawFence
+                                            afterEncoderStages:MTLStageBlit];
   }
 }
 namespace {
@@ -756,8 +827,6 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
               activeStencilEagerDiscard_ ? WMTStoreActionDontCare : WMTStoreActionStore));
         }
         activeCbNeedsIntraFenceWait_ = true;
-        [enc4 endEncoding];
-        [enc4 release];
         std::array<std::uint64_t, 21> closeReads{};
         std::size_t closeReadCount = 0u;
         for (std::uint8_t k = 0u; k < activePassHints_.sampledTexCount && k < 20u; ++k) {
@@ -766,12 +835,15 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
         if (activeHazardDsReadId_ != 0u) {
           closeReads[closeReadCount++] = activeHazardDsReadId_;
         }
-        cbHazardTracker_.recordRenderPass(
+        const auto fenceUpd = cbHazardTracker_.recordRenderPass(
             std::span<const std::uint64_t>(activeHazardWrites_.owningTextures.data(),
                                            activeHazardWrites_.count),
             std::span<const std::uint64_t>(closeReads.data(), closeReadCount),
             !activePassHints_.valid || activePassHints_.readsAllTextures,
             activePassHints_.hasVertexSampledTex);
+        updateMetal4RenderFence(activeMetal4RenderEncoder_, fenceUpd);
+        [enc4 endEncoding];
+        [enc4 release];
       }
       activeMetal4RenderEncoder_ = nullptr;
     }
@@ -920,9 +992,10 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
               bindingShadow_.invalidateAuxFsSlot0(false);
               drawRects(encoder, *s);
               activeCbNeedsIntraFenceWait_ = true;
+              const auto clearUpd = cbHazardTracker_.recordRenderPass(
+                  std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
+              updateMetal4RenderFence((__bridge void*)encoder, clearUpd);
               [encoder endEncoding];
-              cbHazardTracker_.recordRenderPass(std::span<const std::uint64_t>(&clearWriteId, 1u),
-                                                {}, false, false);
               pool.updateSurfaceUndefinedAspectMask(h, 1u, 0u);
               activeCbHasEncodedWork_ = true;
               ok = true;
@@ -1029,9 +1102,10 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           }
           drawRects(encoder, *s);
           activeCbNeedsIntraFenceWait_ = true;
+          const auto dsUpd = cbHazardTracker_.recordRenderPass(
+              std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false);
+          updateMetal4RenderFence((__bridge void*)encoder, dsUpd);
           [encoder endEncoding];
-          cbHazardTracker_.recordRenderPass(std::span<const std::uint64_t>(&dsWriteId, 1u), {},
-                                            false, false);
           pool.updateSurfaceUndefinedAspectMask(
               ds, static_cast<std::uint8_t>((hasDepth ? 2u : 0u) | (hasStencil ? 4u : 0u)), 0u);
           activeCbHasEncodedWork_ = true;

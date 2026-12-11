@@ -26,16 +26,36 @@ inline constexpr std::uint8_t AllRender = Vertex | Fragment;
 inline constexpr std::uint8_t All = Blit | Vertex | Fragment;
 }  // namespace cb_stage
 
+struct CbFenceWait {
+  std::uint8_t fenceSlot = 0u;
+  std::uint8_t consumerStages = cb_stage::None;
+};
+
 struct CbBarrierPlan {
   bool waitNeeded = false;
+  bool needsDeviceVisibility = false;
   std::uint8_t producerStages = cb_stage::None;
   std::uint8_t consumerStages = cb_stage::None;
+  std::uint8_t fenceWaitCount = 0u;
+  std::array<CbFenceWait, 8> fenceWaits{};
+
+  bool hasAnySync() const noexcept { return waitNeeded || fenceWaitCount > 0u; }
+};
+
+struct CbFenceUpdate {
+  bool updateNeeded = false;
+  std::uint8_t fenceSlot = 0u;
+  std::uint8_t producerStages = cb_stage::None;
 };
 
 class CbHazardTracker {
 public:
   static constexpr std::size_t kMaxTrackedResources = 128u;
   static constexpr std::size_t kNumStages = 3u;  // 0=Blit, 1=Vertex, 2=Fragment
+  static constexpr std::size_t kFencePoolSize = 32u;
+
+  void setFencePoolEnabled(bool enabled) noexcept { fencePoolEnabled_ = enabled; }
+  bool fencePoolEnabled() const noexcept { return fencePoolEnabled_; }
 
   void reset() noexcept {
     count_ = 0u;
@@ -46,8 +66,12 @@ public:
     untrackedWriteEpoch_.fill(0u);
     untrackedReadEpoch_.fill(0u);
     latestWriteEpoch_.fill(0u);
+    fenceSlotEpoch_.fill(0u);
+    fenceSlotStages_.fill(cb_stage::None);
+    activeEncoderFenceMask_.fill(0u);
     lastRenderReadEpoch_ = 0u;
     activePassReadStages_ = cb_stage::None;
+    activeComputeHasWork_ = false;
     globalReadStages_ = cb_stage::None;
     anyFenceUpdated_ = false;
   }
@@ -73,10 +97,8 @@ public:
     std::size_t writeIdx = 0u;
     for (std::size_t i = 0u; i < count_; ++i) {
       const auto& e = entries_[i];
-      const bool writeLive = e.lastWriteStages != cb_stage::None &&
-                             !allConsumersWaitedProducers(e.lastWriteStages, e.lastWriteEpoch);
-      const bool readLive = e.lastReadStages != cb_stage::None &&
-                            !allConsumersWaitedProducers(e.lastReadStages, e.lastReadEpoch);
+      const bool writeLive = e.lastWriteStages != cb_stage::None && !allConsumersWaitedWrite(e);
+      const bool readLive = e.lastReadStages != cb_stage::None && !allConsumersWaitedRead(e);
       if (writeLive || readLive) {
         if (writeIdx != i) entries_[writeIdx] = e;
         ++writeIdx;
@@ -113,37 +135,41 @@ public:
     // 1. Attachment WAW / Load-after-Write / WAR hazards occur in Fragment
     //    (attachment load/store/raster stage on Apple Silicon TBDR).
     if (!writeIds.empty()) {
-      addUnwaitedWatermarks(plan, cb_stage::Fragment, untrackedWriteEpoch_);
-      addUnwaitedWatermarks(plan, cb_stage::Fragment, untrackedReadEpoch_);
+      addUnwaitedWatermarks(plan, cb_stage::Fragment, untrackedWriteEpoch_,
+                            /*needsVis=*/true);
+      addUnwaitedWatermarks(plan, cb_stage::Fragment, untrackedReadEpoch_,
+                            /*needsVis=*/false);
     }
     for (std::uint64_t id : writeIds) {
       if (id == 0u) continue;
-      const Entry* e = find(id);
+      Entry* e = findMutable(id);
       if (!e) continue;
-      addUnwaited(plan, cb_stage::Fragment, e->lastWriteStages, e->lastWriteEpoch);
-      addUnwaited(plan, cb_stage::Fragment, e->lastReadStages, e->lastReadEpoch);
+      addTrackedWriteHazard(plan, cb_stage::Fragment, *e);
+      addTrackedReadHazard(plan, cb_stage::Fragment, *e);
     }
 
     // 2. Sampled-texture RAW hazards.
     if (sampledUnknown) {
-      addUnwaitedWatermarks(plan, cb_stage::Fragment, latestWriteEpoch_);
+      addUnwaitedWatermarks(plan, cb_stage::Fragment, latestWriteEpoch_, /*needsVis=*/true);
       if (hasVertexSampledTex) {
-        addUnwaitedWatermarks(plan, cb_stage::Vertex, latestWriteEpoch_);
+        addUnwaitedWatermarks(plan, cb_stage::Vertex, latestWriteEpoch_, /*needsVis=*/true);
       }
     } else {
       if (!sampledIds.empty()) {
-        addUnwaitedWatermarks(plan, cb_stage::Fragment, untrackedWriteEpoch_);
+        addUnwaitedWatermarks(plan, cb_stage::Fragment, untrackedWriteEpoch_,
+                              /*needsVis=*/true);
         if (hasVertexSampledTex) {
-          addUnwaitedWatermarks(plan, cb_stage::Vertex, untrackedWriteEpoch_);
+          addUnwaitedWatermarks(plan, cb_stage::Vertex, untrackedWriteEpoch_,
+                                /*needsVis=*/true);
         }
       }
       for (std::uint64_t id : sampledIds) {
         if (id == 0u) continue;
-        const Entry* e = find(id);
+        Entry* e = findMutable(id);
         if (!e) continue;
-        addUnwaited(plan, cb_stage::Fragment, e->lastWriteStages, e->lastWriteEpoch);
+        addTrackedWriteHazard(plan, cb_stage::Fragment, *e);
         if (hasVertexSampledTex) {
-          addUnwaited(plan, cb_stage::Vertex, e->lastWriteStages, e->lastWriteEpoch);
+          addTrackedWriteHazard(plan, cb_stage::Vertex, *e);
         }
       }
     }
@@ -162,54 +188,63 @@ public:
       return plan;
     }
     const std::uint8_t cons = vertexStage ? cb_stage::Vertex : cb_stage::Fragment;
-    addUnwaitedWatermarks(plan, cons, untrackedWriteEpoch_);
-    if (const Entry* e = find(owningTexId); e) {
-      addUnwaited(plan, cons, e->lastWriteStages, e->lastWriteEpoch);
+    addUnwaitedWatermarks(plan, cons, untrackedWriteEpoch_, /*needsVis=*/true);
+    if (Entry* e = findMutable(owningTexId); e) {
+      addTrackedWriteHazard(plan, cons, *e);
     }
     advanceWaitedStages(plan);
     return plan;
   }
 
   // Compute minimal barrier before a blit/compute copy reading `readId`
-  // (optional) and writing `writeId` (optional).
-  CbBarrierPlan planBlit(std::uint64_t readId, std::uint64_t writeId) noexcept {
+  // (optional) and writing `writeId` (optional). When `writeEverReadByGpu` is
+  // false (freshly created texture never sampled/rendered by GPU), skip
+  // conservative WAR fallback waits against prior render reads.
+  CbBarrierPlan planBlit(std::uint64_t readId, std::uint64_t writeId,
+                         bool writeEverReadByGpu = true) noexcept {
     CbBarrierPlan plan{};
     if (!anyFenceUpdated_ || currentEpoch_ == 0u) {
       return plan;
     }
     if (readId != 0u) {
-      addUnwaitedWatermarks(plan, cb_stage::Blit, untrackedWriteEpoch_);
-      if (const Entry* e = find(readId); e) {
-        addUnwaited(plan, cb_stage::Blit, e->lastWriteStages, e->lastWriteEpoch);
+      addUnwaitedWatermarks(plan, cb_stage::Blit, untrackedWriteEpoch_, /*needsVis=*/true);
+      if (Entry* e = findMutable(readId); e) {
+        addTrackedWriteHazard(plan, cb_stage::Blit, *e);
       }
     }
     if (writeId != 0u) {
-      addUnwaitedWatermarks(plan, cb_stage::Blit, untrackedWriteEpoch_);
-      addUnwaitedWatermarks(plan, cb_stage::Blit, untrackedReadEpoch_);
-      if (const Entry* e = find(writeId); e) {
-        addUnwaited(plan, cb_stage::Blit, e->lastWriteStages, e->lastWriteEpoch);
-        addUnwaited(plan, cb_stage::Blit, e->lastReadStages, e->lastReadEpoch);
-      } else if ((globalReadStages_ & cb_stage::AllRender) != cb_stage::None) {
+      addUnwaitedWatermarks(plan, cb_stage::Blit, untrackedWriteEpoch_, /*needsVis=*/true);
+      if (writeEverReadByGpu) {
+        addUnwaitedWatermarks(plan, cb_stage::Blit, untrackedReadEpoch_, /*needsVis=*/false);
+      }
+      if (Entry* e = findMutable(writeId); e) {
+        addTrackedWriteHazard(plan, cb_stage::Blit, *e);
+        addTrackedReadHazard(plan, cb_stage::Blit, *e);
+      } else if (writeEverReadByGpu &&
+                 (globalReadStages_ & cb_stage::AllRender) != cb_stage::None) {
         // Non-RT/DS asset texture reads are not inserted into entries_ to avoid
         // overflowing tracking capacity; conservatively guard the first blit
         // write after a render pass that sampled textures against prior render
         // reads, without re-barriering subsequent independent blits.
         addUnwaited(plan, cb_stage::Blit, globalReadStages_ & cb_stage::AllRender,
-                    lastRenderReadEpoch_);
+                    lastRenderReadEpoch_, /*needsVis=*/false);
       }
     }
     advanceWaitedStages(plan);
     return plan;
   }
 
-  // Record the completion of a render pass (after endEncoding on Metal 4).
+  // Record the completion of a render pass (immediately before endEncoding on
+  // Metal 4 so the returned CbFenceUpdate can be encoded via updateFence:).
   // Advances currentEpoch_ so future dependent passes observe the writes/reads.
-  void recordRenderPass(std::span<const std::uint64_t> writeIds,
-                        std::span<const std::uint64_t> sampledIds, bool sampledUnknown,
-                        bool hasVertexSampledTex) noexcept {
+  CbFenceUpdate recordRenderPass(std::span<const std::uint64_t> writeIds,
+                                 std::span<const std::uint64_t> sampledIds, bool sampledUnknown,
+                                 bool hasVertexSampledTex, bool emitFence = true) noexcept {
     ++currentEpoch_;
     anyFenceUpdated_ = true;
     latestWriteEpoch_[2] = currentEpoch_;
+    const bool hadVertexRead =
+        hasVertexSampledTex || (activePassReadStages_ & cb_stage::Vertex) != 0u;
     if (sampledUnknown) {
       const std::uint8_t rstage = hasVertexSampledTex ? cb_stage::AllRender : cb_stage::Fragment;
       globalReadStages_ |= rstage;
@@ -225,7 +260,7 @@ public:
       if (id == 0u) continue;
       if (Entry* e = findOrInsert(id)) {
         e->lastWriteEpoch = currentEpoch_;
-        e->lastWriteStages |= cb_stage::Fragment;
+        e->lastWriteStages = cb_stage::Fragment;
       } else {
         untrackedWriteEpoch_[2] = std::max(untrackedWriteEpoch_[2], currentEpoch_);
       }
@@ -237,13 +272,21 @@ public:
         globalReadStages_ |= rstage;
         lastRenderReadEpoch_ = currentEpoch_;
         if (Entry* e = findOrInsert(id)) {
-          e->lastReadEpoch = currentEpoch_;
-          e->lastReadStages |= rstage;
+          recordEntryRead(*e, rstage, currentEpoch_);
         } else {
           bumpStageWatermarks(untrackedReadEpoch_, rstage, currentEpoch_);
         }
       }
     }
+    activeEncoderFenceMask_.fill(0u);
+    if (fencePoolEnabled_ && emitFence) {
+      const std::uint8_t slot = static_cast<std::uint8_t>(currentEpoch_ & (kFencePoolSize - 1u));
+      const std::uint8_t prodStages = hadVertexRead ? cb_stage::AllRender : cb_stage::Fragment;
+      fenceSlotEpoch_[slot] = currentEpoch_;
+      fenceSlotStages_[slot] = prodStages;
+      return CbFenceUpdate{true, slot, prodStages};
+    }
+    return {};
   }
 
   // Record a draw-time sampled texture read inside an active render pass.
@@ -261,22 +304,65 @@ public:
     // a subsequent blit overwrite sees the Fragment/Vertex -> Blit WAR hazard.
     Entry* e = trackResource ? findOrInsert(owningTexId) : findMutable(owningTexId);
     if (e) {
-      e->lastReadEpoch = currentEpoch_ + 1u;
-      e->lastReadStages |= rstage;
+      recordEntryRead(*e, rstage, currentEpoch_ + 1u);
     } else if (trackResource) {
       bumpStageWatermarks(untrackedReadEpoch_, rstage, currentEpoch_ + 1u);
     }
   }
 
-  // Record completion of a blit/compute copy.
-  void recordBlit(std::uint64_t readId, std::uint64_t writeId) noexcept {
-    ++currentEpoch_;
+  // Record a blit/copy inside an open coalesced compute encoder. Call
+  // `finishComputeEncoder()` once immediately before `[comp endEncoding]` to
+  // advance `currentEpoch_` and update a single MTLFence for the whole batch.
+  void recordActiveComputeBlit(std::uint64_t readId, std::uint64_t writeId) noexcept {
+    const std::uint64_t targetEpoch = currentEpoch_ + 1u;
+    activeComputeHasWork_ = true;
     anyFenceUpdated_ = true;
     if (readId != 0u) {
       globalReadStages_ |= cb_stage::Blit;
       if (Entry* e = findOrInsert(readId)) {
-        e->lastReadEpoch = currentEpoch_;
-        e->lastReadStages |= cb_stage::Blit;
+        recordEntryRead(*e, cb_stage::Blit, targetEpoch);
+      } else {
+        untrackedReadEpoch_[0] = std::max(untrackedReadEpoch_[0], targetEpoch);
+      }
+    }
+    if (writeId != 0u) {
+      latestWriteEpoch_[0] = std::max(latestWriteEpoch_[0], targetEpoch);
+      if (Entry* e = findOrInsert(writeId)) {
+        e->lastWriteEpoch = targetEpoch;
+        e->lastWriteStages = cb_stage::Blit;
+      } else {
+        untrackedWriteEpoch_[0] = std::max(untrackedWriteEpoch_[0], targetEpoch);
+      }
+    }
+  }
+
+  CbFenceUpdate finishComputeEncoder() noexcept {
+    activeEncoderFenceMask_.fill(0u);
+    if (!activeComputeHasWork_) {
+      return {};
+    }
+    activeComputeHasWork_ = false;
+    ++currentEpoch_;
+    anyFenceUpdated_ = true;
+    if (fencePoolEnabled_) {
+      const std::uint8_t slot = static_cast<std::uint8_t>(currentEpoch_ & (kFencePoolSize - 1u));
+      fenceSlotEpoch_[slot] = currentEpoch_;
+      fenceSlotStages_[slot] = cb_stage::Blit;
+      return CbFenceUpdate{true, slot, cb_stage::Blit};
+    }
+    return {};
+  }
+
+  // Record completion of a standalone blit/compute copy.
+  CbFenceUpdate recordBlit(std::uint64_t readId, std::uint64_t writeId,
+                           bool emitFence = true) noexcept {
+    ++currentEpoch_;
+    anyFenceUpdated_ = true;
+    activeEncoderFenceMask_.fill(0u);
+    if (readId != 0u) {
+      globalReadStages_ |= cb_stage::Blit;
+      if (Entry* e = findOrInsert(readId)) {
+        recordEntryRead(*e, cb_stage::Blit, currentEpoch_);
       } else {
         untrackedReadEpoch_[0] = std::max(untrackedReadEpoch_[0], currentEpoch_);
       }
@@ -285,11 +371,18 @@ public:
       latestWriteEpoch_[0] = currentEpoch_;
       if (Entry* e = findOrInsert(writeId)) {
         e->lastWriteEpoch = currentEpoch_;
-        e->lastWriteStages |= cb_stage::Blit;
+        e->lastWriteStages = cb_stage::Blit;
       } else {
         untrackedWriteEpoch_[0] = std::max(untrackedWriteEpoch_[0], currentEpoch_);
       }
     }
+    if (fencePoolEnabled_ && emitFence) {
+      const std::uint8_t slot = static_cast<std::uint8_t>(currentEpoch_ & (kFencePoolSize - 1u));
+      fenceSlotEpoch_[slot] = currentEpoch_;
+      fenceSlotStages_[slot] = cb_stage::Blit;
+      return CbFenceUpdate{true, slot, cb_stage::Blit};
+    }
+    return {};
   }
 
 private:
@@ -299,6 +392,7 @@ private:
     std::uint64_t lastReadEpoch = 0u;
     std::uint8_t lastWriteStages = cb_stage::None;
     std::uint8_t lastReadStages = cb_stage::None;
+    bool readSingleEpoch = false;
   };
 
   static constexpr int stageIndex(std::uint8_t stage) noexcept {
@@ -317,28 +411,109 @@ private:
     }
   }
 
-  bool allConsumersWaitedProducers(std::uint8_t prodMask, std::uint64_t epoch) const noexcept {
+  bool consumerWaitedProducers(std::uint8_t consStage, std::uint8_t prodMask,
+                               std::uint64_t epoch) const noexcept {
+    const int c = stageIndex(consStage);
+    if (c < 0) return true;
     for (std::size_t p = 0u; p < kNumStages; ++p) {
       if ((prodMask & (1u << p)) == 0u) continue;
-      for (std::size_t c = 0u; c < kNumStages; ++c) {
-        if (waited_[c][p] < epoch) return false;
-      }
+      if (waited_[c][p] < epoch) return false;
     }
     return true;
   }
 
-  void addUnwaitedWatermarks(
-      CbBarrierPlan& plan, std::uint8_t consStage,
-      const std::array<std::uint64_t, kNumStages>& watermarks) const noexcept {
+  bool allConsumersWaitedWrite(const Entry& e) const noexcept {
+    if (e.lastWriteStages == cb_stage::None || e.lastWriteEpoch == 0u) return true;
+    for (std::size_t c = 0u; c < kNumStages; ++c) {
+      const std::uint8_t cBit = static_cast<std::uint8_t>(1u << c);
+      if (!consumerWaitedProducers(cBit, e.lastWriteStages, e.lastWriteEpoch)) return false;
+    }
+    return true;
+  }
+
+  bool allConsumersWaitedRead(const Entry& e) const noexcept {
+    if (e.lastReadStages == cb_stage::None || e.lastReadEpoch == 0u) return true;
+    for (std::size_t c = 0u; c < kNumStages; ++c) {
+      const std::uint8_t cBit = static_cast<std::uint8_t>(1u << c);
+      if (!consumerWaitedProducers(cBit, e.lastReadStages, e.lastReadEpoch)) return false;
+    }
+    return true;
+  }
+
+  void recordEntryRead(Entry& e, std::uint8_t rstage, std::uint64_t epoch) noexcept {
+    if (e.lastReadEpoch == epoch) {
+      e.lastReadStages |= rstage;
+    } else if (e.lastReadEpoch != 0u && !allConsumersWaitedRead(e)) {
+      e.readSingleEpoch = false;
+      e.lastReadStages |= rstage;
+    } else {
+      e.readSingleEpoch = true;
+      e.lastReadStages = rstage;
+    }
+    e.lastReadEpoch = epoch;
+  }
+
+  bool tryAddFenceWait(CbBarrierPlan& plan, std::uint8_t consStage, std::uint64_t eventEpoch,
+                       std::uint8_t prodMask) noexcept {
+    if (!fencePoolEnabled_ || eventEpoch == 0u) return false;
+    const int c = stageIndex(consStage);
+    if (c < 0) return false;
+    const std::uint8_t slot = static_cast<std::uint8_t>(eventEpoch & (kFencePoolSize - 1u));
+    if (fenceSlotEpoch_[slot] != eventEpoch || (fenceSlotStages_[slot] & prodMask) != prodMask) {
+      return false;
+    }
+    if ((activeEncoderFenceMask_[c] & (1u << slot)) != 0u) {
+      return true;
+    }
+    for (std::uint8_t i = 0u; i < plan.fenceWaitCount; ++i) {
+      if (plan.fenceWaits[i].fenceSlot == slot) {
+        plan.fenceWaits[i].consumerStages |= consStage;
+        activeEncoderFenceMask_[c] |= (1u << slot);
+        return true;
+      }
+    }
+    if (plan.fenceWaitCount >= plan.fenceWaits.size()) {
+      return false;
+    }
+    plan.fenceWaits[plan.fenceWaitCount++] = CbFenceWait{slot, consStage};
+    activeEncoderFenceMask_[c] |= (1u << slot);
+    return true;
+  }
+
+  void addTrackedWriteHazard(CbBarrierPlan& plan, std::uint8_t consStage, Entry& e) noexcept {
+    if (e.lastWriteStages == cb_stage::None || e.lastWriteEpoch == 0u) return;
+    if (consumerWaitedProducers(consStage, e.lastWriteStages, e.lastWriteEpoch)) {
+      return;
+    }
+    if (tryAddFenceWait(plan, consStage, e.lastWriteEpoch, e.lastWriteStages)) {
+      return;
+    }
+    addUnwaited(plan, consStage, e.lastWriteStages, e.lastWriteEpoch, /*needsVis=*/true);
+  }
+
+  void addTrackedReadHazard(CbBarrierPlan& plan, std::uint8_t consStage, Entry& e) noexcept {
+    if (e.lastReadStages == cb_stage::None || e.lastReadEpoch == 0u) return;
+    if (consumerWaitedProducers(consStage, e.lastReadStages, e.lastReadEpoch)) {
+      return;
+    }
+    if (e.readSingleEpoch && tryAddFenceWait(plan, consStage, e.lastReadEpoch, e.lastReadStages)) {
+      return;
+    }
+    addUnwaited(plan, consStage, e.lastReadStages, e.lastReadEpoch, /*needsVis=*/false);
+  }
+
+  void addUnwaitedWatermarks(CbBarrierPlan& plan, std::uint8_t consStage,
+                             const std::array<std::uint64_t, kNumStages>& watermarks,
+                             bool needsVis) const noexcept {
     for (std::size_t p = 0u; p < kNumStages; ++p) {
       if (watermarks[p] > 0u) {
-        addUnwaited(plan, consStage, static_cast<std::uint8_t>(1u << p), watermarks[p]);
+        addUnwaited(plan, consStage, static_cast<std::uint8_t>(1u << p), watermarks[p], needsVis);
       }
     }
   }
 
   void addUnwaited(CbBarrierPlan& plan, std::uint8_t consStage, std::uint8_t prodMask,
-                   std::uint64_t eventEpoch) const noexcept {
+                   std::uint64_t eventEpoch, bool needsVis) const noexcept {
     if (prodMask == cb_stage::None || eventEpoch == 0u) return;
     const int c = stageIndex(consStage);
     if (c < 0) return;
@@ -347,6 +522,7 @@ private:
       if ((prodMask & pBit) == 0u) continue;
       if (eventEpoch > waited_[c][p]) {
         plan.waitNeeded = true;
+        plan.needsDeviceVisibility = plan.needsDeviceVisibility || needsVis;
         plan.producerStages |= pBit;
         plan.consumerStages |= consStage;
       }
@@ -379,10 +555,8 @@ private:
       std::uint64_t oldestEpoch = ~0ull;
       for (std::size_t i = 0u; i < count_; ++i) {
         const auto& e = entries_[i];
-        const bool writeLive = e.lastWriteStages != cb_stage::None &&
-                               !allConsumersWaitedProducers(e.lastWriteStages, e.lastWriteEpoch);
-        const bool readLive = e.lastReadStages != cb_stage::None &&
-                              !allConsumersWaitedProducers(e.lastReadStages, e.lastReadEpoch);
+        const bool writeLive = e.lastWriteStages != cb_stage::None && !allConsumersWaitedWrite(e);
+        const bool readLive = e.lastReadStages != cb_stage::None && !allConsumersWaitedRead(e);
         if (!writeLive && !readLive) {
           entries_[i] = Entry{.id = id};
           return &entries_[i];
@@ -394,10 +568,10 @@ private:
         }
       }
       const auto& old = entries_[victim];
-      if (old.lastWriteStages != cb_stage::None) {
+      if (old.lastWriteStages != cb_stage::None && !allConsumersWaitedWrite(old)) {
         bumpStageWatermarks(untrackedWriteEpoch_, old.lastWriteStages, old.lastWriteEpoch);
       }
-      if (old.lastReadStages != cb_stage::None) {
+      if (old.lastReadStages != cb_stage::None && !allConsumersWaitedRead(old)) {
         bumpStageWatermarks(untrackedReadEpoch_, old.lastReadStages, old.lastReadEpoch);
       }
       entries_[victim] = Entry{.id = id};
@@ -423,12 +597,17 @@ private:
 
   std::array<Entry, kMaxTrackedResources> entries_{};
   std::size_t count_ = 0u;
+  bool fencePoolEnabled_ = false;
   bool anyFenceUpdated_ = false;
+  bool activeComputeHasWork_ = false;
   std::uint64_t currentEpoch_ = 0u;
   std::array<std::array<std::uint64_t, kNumStages>, kNumStages> waited_{};
   std::array<std::uint64_t, kNumStages> untrackedWriteEpoch_{};
   std::array<std::uint64_t, kNumStages> untrackedReadEpoch_{};
   std::array<std::uint64_t, kNumStages> latestWriteEpoch_{};
+  std::array<std::uint64_t, kFencePoolSize> fenceSlotEpoch_{};
+  std::array<std::uint8_t, kFencePoolSize> fenceSlotStages_{};
+  std::array<std::uint32_t, kNumStages> activeEncoderFenceMask_{};
   std::uint64_t lastRenderReadEpoch_ = 0u;
   std::uint8_t activePassReadStages_ = cb_stage::None;
   std::uint8_t globalReadStages_ = cb_stage::None;

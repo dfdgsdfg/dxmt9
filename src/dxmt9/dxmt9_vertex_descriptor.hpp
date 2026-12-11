@@ -201,6 +201,15 @@ struct VertexDescriptorSpec {
     };
     return true;
   }
+
+  // Convert all validated buffer layouts to dynamic stride (`stride = 0` ->
+  // `MTLBufferLayoutStrideDynamic`), decoupling PSO keys from per-draw strides
+  // on Metal 4 (`MTL4ArgumentTable setAddress:attributeStride:atIndex:`).
+  void enableDynamicStrides() noexcept {
+    for (std::uint8_t i = 0; i < layoutCount; ++i) {
+      layouts[i].stride = 0u;
+    }
+  }
 };
 
 struct VertexStreamRuntimeFacts {

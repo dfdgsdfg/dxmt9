@@ -142,7 +142,7 @@ void MetalDirectBackendOps::returnVisibilityBuffersToPool(
 void MetalDirectBackendOps::pinInlineStagingResidency(
     ResidencySetTracker& residency, const resources::Pool::StagingCopy& sc) noexcept {
   if (sc.stagingTexture.handle) {
-    residency.addAllocation(sc.stagingTexture.handle);
+    residency.addTransientAllocation(sc.stagingTexture.handle);
   }
   if (sc.destIsHeapBacked && sc.destHeap.handle) {
     residency.addAllocation(sc.destHeap.handle);
@@ -155,7 +155,7 @@ void MetalDirectBackendOps::unpinInlineStagingResidency(
     ResidencySetTracker& residency, std::vector<resources::Pool::StagingCopy>& copies) noexcept {
   for (const auto& sc : copies) {
     if (sc.stagingTexture.handle) {
-      residency.removeAllocation(sc.stagingTexture.handle);
+      residency.removeTransientAllocation(sc.stagingTexture.handle);
     }
     if (sc.destIsHeapBacked && sc.destHeap.handle) {
       residency.removeAllocation(sc.destHeap.handle);
@@ -311,21 +311,24 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     };
     const std::uint64_t presentSrcOwningId =
         desc.sourceSurface ? resolveOwningTextureId(desc.sourceSurface) : 0u;
-    bool presentNeedsBarrier = activeCbNeedsIntraFenceWait_;
+    bool presentNeedsBarrier = false;
     if (presentSrcOwningId != 0u) {
       const auto presPlan = cbHazardTracker_.planRenderPass(
           {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
-      presentNeedsBarrier = presentNeedsBarrier || presPlan.waitNeeded;
+      presentNeedsBarrier = presPlan.hasAnySync();
+    } else {
+      presentNeedsBarrier = activeCbNeedsIntraFenceWait_;
     }
     encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
                         queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq,
                         presentNeedsBarrier, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u) {
       if (presentOut.usedBlit) {
-        cbHazardTracker_.recordBlit(presentSrcOwningId, 0u);
+        cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/false);
       } else {
         cbHazardTracker_.recordRenderPass(
-            {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
+            {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false,
+            /*emitFence=*/false);
       }
     }
     bindingShadow_.invalidateAuxFsSlot0(true);

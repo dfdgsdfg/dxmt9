@@ -342,9 +342,12 @@ std::vector<unsigned char> verify(const char* name, Fixture& direct, const Wire&
 }
 void pixel(const std::vector<unsigned char>& bytes, unsigned x, unsigned y, unsigned color) {
   const auto i = (y * kSize + x) * 4;
-  check(bytes[i] == (color & 255) && bytes[i + 1] == ((color >> 8) & 255) &&
-            bytes[i + 2] == ((color >> 16) & 255) && bytes[i + 3] == (color >> 24),
-        "deterministic expected BGRA pixel");
+  const unsigned got = unsigned(bytes[i]) | (unsigned(bytes[i + 1]) << 8) |
+                       (unsigned(bytes[i + 2]) << 16) | (unsigned(bytes[i + 3]) << 24);
+  if (got != color) {
+    std::fprintf(stderr, "pixel(%u,%u) got=0x%08x expected=0x%08x\n", x, y, got, color);
+  }
+  check(got == color, "deterministic expected BGRA pixel");
 }
 }  // namespace
 int main() {

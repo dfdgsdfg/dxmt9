@@ -842,8 +842,34 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
     }
     abi.usedVsBankMask = abi.usesVsBankedFloat ? bankMask : 0u;
     abi.usesVsConsts = (!abi.usesVsBankedFloat || argbufAny) ? true : hasRuntimeIntConst;
+    abi.usesCompactIntConsts = (!argbufAny && abi.usesVsBankedFloat && hasRuntimeIntConst);
   } else {
-    abi.usesPsConsts = true;
+    abi.usesPsBankedFloat = !argbufAny && ctx.psDirectBankedFloat;
+    u8 psBankMask = 0u;
+    bool hasRuntimePsIntConst = false;
+    if (abi.usesPsBankedFloat) {
+      for (const auto& inst : mod.instructions) {
+        if (inst.dead) continue;
+        if (const auto* cf = std::get_if<LoadConstFloat>(&inst.payload)) {
+          if (cf->relAddr.has_value()) {
+            psBankMask = 0x7fu;
+          } else if (mod.hasRuntimeConstWrites || !mod.defFloats.contains(cf->index)) {
+            const u32 c = std::min(cf->index, core::kMaxPixelConstants - 1u);
+            psBankMask |= static_cast<u8>(1u << (c >> 5u));
+          }
+        } else if (const auto* ci = std::get_if<LoadConstInt>(&inst.payload)) {
+          if (!mod.defInts.contains(ci->index)) {
+            hasRuntimePsIntConst = true;
+          }
+        }
+      }
+      if (mod.hasRelativeConstReads) {
+        psBankMask = 0x7fu;
+      }
+    }
+    abi.usedPsBankMask = abi.usesPsBankedFloat ? psBankMask : 0u;
+    abi.usesPsConsts = (!abi.usesPsBankedFloat || argbufAny) ? true : hasRuntimePsIntConst;
+    abi.usesCompactIntConsts = (!argbufAny && abi.usesPsBankedFloat && hasRuntimePsIntConst);
     abi.usesFsVolatile = true;
     abi.usesSamplerLodBias = abi.samplerLodBias;
     for (const auto& o : mod.outputs) {

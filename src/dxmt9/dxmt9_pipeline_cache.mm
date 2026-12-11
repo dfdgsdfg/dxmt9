@@ -100,6 +100,7 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
   modeBits = mix(modeBits, static_cast<u64>(key.argbufHybridMode));
   modeBits = mix(modeBits, static_cast<u64>(key.argbufResourceArray));
   modeBits = mix(modeBits, static_cast<u64>(key.vsDirectBankedFloat));
+  modeBits = mix(modeBits, static_cast<u64>(key.psDirectBankedFloat));
   modeBits = mix(modeBits, static_cast<u64>(key.samplerLodBias));
   modeBits = mix(modeBits, static_cast<u64>(key.airBackend));
   modeBits = mix(modeBits, static_cast<u64>(key.fragmentlessDepthOnly));
@@ -254,9 +255,10 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info, const ShaderVariant
       (sourceKey.vsDirectBankedFloat ? (0xffu << uniform::kVsConstBankDirectBaseSlot) : 0u) |
       (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
   if (fragmentFunction != NULL_OBJECT_HANDLE) {
-    info.immutable_fragment_buffers = (1u << 0u) | (1u << 3u) | (1u << 5u) |
-                                      (sourceKey.samplerLodBias ? (1u << 4u) : 0u) |
-                                      (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
+    info.immutable_fragment_buffers =
+        (1u << 0u) | (1u << 3u) | (1u << 5u) | (sourceKey.samplerLodBias ? (1u << 4u) : 0u) |
+        (sourceKey.psDirectBankedFloat ? (0x7fu << uniform::kPsConstBankDirectBaseSlot) : 0u) |
+        (sourceKey.argbufHybridMode ? (1u << 30u) : 0u);
   } else {
     info.immutable_fragment_buffers = 0u;
   }
@@ -805,6 +807,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // byte-identical.
   hash = mix(hash, static_cast<u64>(key.argbufResourceArray));
   hash = mix(hash, static_cast<u64>(key.vsDirectBankedFloat));
+  hash = mix(hash, static_cast<u64>(key.psDirectBankedFloat));
   // gap_d3d9 B.3: the LOD-bias gate bit participates in the key hash so the
   // bias-on (slot-4 + bias()) and bias-off (plain sample) variants of the same
   // shader hit distinct cache slots.
