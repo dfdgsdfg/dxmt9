@@ -18,19 +18,6 @@ using namespace dxmt9::d3d9::devicec;
 
 namespace {
 
-std::optional<dxmt9::core::StateBlockType> stateBlockTypeFromD3D(uint32_t type) {
-  switch (type) {
-    case 1:
-      return dxmt9::core::StateBlockType::All;
-    case 2:
-      return dxmt9::core::StateBlockType::PixelState;
-    case 3:
-      return dxmt9::core::StateBlockType::VertexState;
-    default:
-      return std::nullopt;
-  }
-}
-
 std::optional<dxmt9::core::QueryType> queryTypeFromD3D(uint32_t type) {
   switch (type) {
     case 8:
@@ -136,64 +123,6 @@ extern "C" D9CQuery* dxmt9c_device_create_query(D9CDevice* d, uint32_t type) {
   }
 }
 
-extern "C" D9CStateBlock* dxmt9c_device_create_state_block(D9CDevice* d, uint32_t type) {
-  if (!d || d->stateBlockRecording) {
-    return nullptr;
-  }
-  const auto stateBlockType = stateBlockTypeFromD3D(type);
-  if (!stateBlockType) {
-    return nullptr;
-  }
-  auto stateBlock = d->dev().createStateBlock(*stateBlockType);
-  if (!stateBlock) {
-    return nullptr;
-  }
-  return new D9CStateBlock{stateBlock, d};
-}
-
-extern "C" int32_t dxmt9c_device_begin_state_block(D9CDevice* d) {
-  if (!d || d->stateBlockRecording) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  d->stateBlockBaseState = d->dev().state();
-  d->stateBlockRenderStates.clear();
-  d->stateBlockRenderStateValues.clear();
-  d->stateBlockRecording = true;
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_end_state_block(D9CDevice* d, D9CStateBlock** out) {
-  if (!out) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  *out = nullptr;
-  if (!d || !d->stateBlockRecording) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  d->stateBlockRecording = false;
-  if (!d->stateBlockBaseState.has_value()) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  auto recordedState = *d->stateBlockBaseState;
-  for (const auto& [state, value] : d->stateBlockRenderStateValues) {
-    recordedState.renderStates[state] = value;
-  }
-
-  auto stateBlock = std::make_shared<dxmt9::core::StateBlock>();
-  stateBlock->captureDelta(*d->stateBlockBaseState, recordedState, d->stateBlockRenderStates);
-  d->stateBlockBaseState.reset();
-  d->stateBlockRenderStates.clear();
-  d->stateBlockRenderStateValues.clear();
-  *out = new D9CStateBlock{stateBlock, d};
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" void dxmt9c_swapchain_addref(D9CSwapChain* s) {
-  if (s) {
-    s->refs.fetch_add(1);
-  }
-}
-
 extern "C" uint32_t dxmt9c_swapchain_release(D9CSwapChain* s) {
   if (!s) {
     return 0;
@@ -212,14 +141,6 @@ extern "C" int32_t dxmt9c_swapchain_present(D9CSwapChain* s, const D9CRect*, con
 
 extern "C" D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain* s, uint32_t, uint32_t) {
   auto surface = s->iface->backBuffer();
-  if (!surface) {
-    return nullptr;
-  }
-  return new D9CSurface{surface, nullptr, 0u, s->owner};
-}
-
-extern "C" D9CSurface* dxmt9c_swapchain_get_depth_stencil(D9CSwapChain* s) {
-  auto surface = s->iface->depthStencilSurface();
   if (!surface) {
     return nullptr;
   }
@@ -261,38 +182,6 @@ extern "C" uint32_t dxmt9c_query_release(D9CQuery* q) {
     delete q;
   }
   return refs;
-}
-
-extern "C" int32_t dxmt9c_query_issue(D9CQuery* q, uint32_t flags) {
-  if (q && q->device) {
-    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(q->device, true);
-    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
-  }
-  const bool isBegin = (flags & 2u) != 0u;
-  const auto result = q->device->iface->IssueQuery(q->obj, isBegin);
-  if (q->pollState) {
-    auto snapshot = q->device->dev().captureQueryPollSnapshot(q->obj);
-    snapshot.failed |= result < 0;
-    std::lock_guard lock(q->pollState->mutex);
-    if (q->sharedSlotIndex != D9C_SHARED_QUERY_INVALID_SLOT && q->device &&
-        q->device->sharedQueryTable) {
-      auto& table = *q->device->sharedQueryTable;
-      auto* spin = &table.locks[q->sharedSlotIndex];
-      auto* slot = &table.slots[q->sharedSlotIndex];
-      while (spin->test_and_set(std::memory_order_acquire)) {
-      }
-      const auto nextTok = __atomic_load_n(&slot->activeToken, __ATOMIC_RELAXED) + 2u;
-      __atomic_store_n(&slot->activeToken, nextTok, __ATOMIC_RELEASE);
-      __atomic_store_n(&slot->readyGen, 0u, __ATOMIC_RELEASE);
-      spin->clear(std::memory_order_release);
-      q->sharedBeginBound = false;
-      if (!isBegin && result >= 0) {
-        ++q->unixEndGen;
-      }
-    }
-    q->pollState->snapshot = std::move(snapshot);
-  }
-  return result;
 }
 
 extern "C" int32_t dxmt9c_query_get_data(D9CQuery* q, void* data, uint32_t size, uint32_t flags) {
@@ -349,59 +238,4 @@ extern "C" uint32_t dxmt9c_query_get_type(D9CQuery* q) {
       return 12;
   }
   return 0;
-}
-
-extern "C" void dxmt9c_stateblock_addref(D9CStateBlock* s) {
-  if (s) {
-    s->refs.fetch_add(1);
-  }
-}
-
-extern "C" uint32_t dxmt9c_stateblock_release(D9CStateBlock* s) {
-  if (!s) {
-    return 0;
-  }
-  const uint32_t refs = s->refs.fetch_sub(1) - 1;
-  if (refs == 0) {
-    delete s;
-  }
-  return refs;
-}
-
-extern "C" int32_t dxmt9c_stateblock_capture(D9CStateBlock* s) {
-  if (!s || !s->device || s->device->stateBlockRecording) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  s->obj->capture(s->device->dev().state());
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_stateblock_apply(D9CStateBlock* s) {
-  if (!s || !s->device || s->device->stateBlockRecording) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  const int32_t applyResult = (s->obj->apply(s->device->dev()), dxmt9::core::D3D_OK);
-  if (applyResult < 0) {
-    return applyResult;
-  }
-  const auto& state = s->device->dev().state();
-  const auto renderStateValue = [&](uint32_t key) -> uint32_t {
-    const auto it = state.renderStates.find(key);
-    return it != state.renderStates.end() ? it->second : 0u;
-  };
-  dxmt9DebugLog(
-      "stateblock_apply device=%p alphaBlend=%u srcBlend=%u dstBlend=%u alphaTest=%u "
-      "alphaFunc=%u alphaRef=%u lighting=%u colorOp0=%u alphaOp0=%u",
-      static_cast<void*>(s->device), renderStateValue(dxmt9::core::RS_ALPHABLEND_ENABLE),
-      renderStateValue(dxmt9::core::RS_SRC_BLEND), renderStateValue(dxmt9::core::RS_DEST_BLEND),
-      renderStateValue(dxmt9::core::RS_ALPHA_TEST_ENABLE),
-      renderStateValue(dxmt9::core::RS_ALPHA_FUNC), renderStateValue(dxmt9::core::RS_ALPHA_REF),
-      renderStateValue(dxmt9::core::RS_LIGHTING),
-      state.textureStageStates[0].contains(dxmt9::core::TSS_COLOR_OP)
-          ? state.textureStageStates[0].at(dxmt9::core::TSS_COLOR_OP)
-          : 0u,
-      state.textureStageStates[0].contains(dxmt9::core::TSS_ALPHA_OP)
-          ? state.textureStageStates[0].at(dxmt9::core::TSS_ALPHA_OP)
-          : 0u);
-  return dxmt9::core::D3D_OK;
 }

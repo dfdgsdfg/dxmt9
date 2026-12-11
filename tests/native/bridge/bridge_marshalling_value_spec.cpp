@@ -303,28 +303,28 @@ void testGeneratedArgumentStructLayouts() {
   checkEq(offsetof(dxmt9::bridge::Args32_dxmt9c_device_commit_chunk, ret), std::size_t{8},
           "wow64 commit chunk HRESULT/status offset");
 
-  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_set_sampler_state>(
-      "Args_dxmt9c_device_set_sampler_state", alignUp(kPtr + 16u, kPtrAlign), kPtrAlign);
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_sampler_state, sampler), kPtr,
+  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_get_sampler_state>(
+      "Args_dxmt9c_device_get_sampler_state", alignUp(kPtr + 12u, kPtrAlign), kPtrAlign);
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_get_sampler_state, sampler), kPtr,
           "sampler state sampler offset");
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_sampler_state, ret), kPtr + 12u,
-          "sampler state HRESULT/status offset");
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_get_sampler_state, ret), kPtr + 8u,
+          "sampler state value offset");
 
-  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state>(
-      "Args_dxmt9c_device_set_texture_stage_state", alignUp(kPtr + 16u, kPtrAlign), kPtrAlign);
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state, stage), kPtr,
+  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_get_texture_stage_state>(
+      "Args_dxmt9c_device_get_texture_stage_state", alignUp(kPtr + 12u, kPtrAlign), kPtrAlign);
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_get_texture_stage_state, stage), kPtr,
           "TSS stage offset");
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state, ret), kPtr + 12u,
-          "TSS HRESULT/status offset");
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_get_texture_stage_state, ret), kPtr + 8u,
+          "TSS value offset");
 
-  constexpr std::size_t kConstDataOffset = alignUp(kPtr + 4u, kPtrAlign);
-  constexpr std::size_t kConstRetOffset = kConstDataOffset + kPtr + 4u;
-  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f>(
-      "Args_dxmt9c_device_set_vs_const_f", alignUp(kConstRetOffset + 4u, kPtrAlign), kPtrAlign);
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f, data), kConstDataOffset,
-          "VS const pointer offset");
-  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f, ret), kConstRetOffset,
-          "VS const HRESULT/status offset");
+  constexpr std::size_t kXformDataOffset = alignUp(kPtr + 4u, kPtrAlign);
+  constexpr std::size_t kXformRetOffset = kXformDataOffset + kPtr;
+  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_set_transform>(
+      "Args_dxmt9c_device_set_transform", alignUp(kXformRetOffset + 4u, kPtrAlign), kPtrAlign);
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_transform, arg2), kXformDataOffset,
+          "transform matrix pointer offset");
+  checkEq(offsetof(dxmt9::bridge::Args_dxmt9c_device_set_transform, ret), kXformRetOffset,
+          "transform HRESULT/status offset");
 
   checkPodArgShape<dxmt9::bridge::Args_dxmt9c_factory_check_device_type>(
       "Args_dxmt9c_factory_check_device_type", alignUp(kPtr + 24u, kPtrAlign), kPtrAlign);
@@ -390,53 +390,47 @@ void testCommitChunkArgsPreservePointerAndWireValues() {
 }
 
 void testRepresentativeGeneratedStateArgsPreserveValues() {
-  dxmt9::bridge::Args_dxmt9c_device_set_sampler_state sampler{};
+  dxmt9::bridge::Args_dxmt9c_device_get_sampler_state sampler{};
   sampler.arg0 = fakeDevice();
   sampler.sampler = 15u;
   sampler.type = 6u;
-  sampler.value = 0x10203040u;
   auto* decodedSampler =
-      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_set_sampler_state>(
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_get_sampler_state>(
           &sampler);
   checkSamePtr(decodedSampler->arg0, fakeDevice(),
                "generated sampler args preserve device pointer");
   checkEq(decodedSampler->sampler, 15u, "generated sampler args preserve sampler slot");
   checkEq(decodedSampler->type, 6u, "generated sampler args preserve state type");
-  checkEq(decodedSampler->value, 0x10203040u, "generated sampler args preserve state value");
-  decodedSampler->ret = 0x01020304;
-  checkEq(sampler.ret, 0x01020304, "generated sampler args preserve returned status");
+  decodedSampler->ret = 0x01020304u;
+  checkEq(sampler.ret, 0x01020304u, "generated sampler args preserve returned value");
 
-  dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state tss{};
+  dxmt9::bridge::Args_dxmt9c_device_get_texture_stage_state tss{};
   tss.arg0 = fakeDevice();
   tss.stage = 7u;
   tss.type = 24u;
-  tss.value = 0xaabbccddu;
   auto* decodedTss =
-      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_set_texture_stage_state>(
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_get_texture_stage_state>(
           &tss);
   checkEq(decodedTss->stage, 7u, "generated TSS args preserve texture stage");
   checkEq(decodedTss->type, 24u, "generated TSS args preserve state type");
-  checkEq(decodedTss->value, 0xaabbccddu, "generated TSS args preserve state value");
-  decodedTss->ret = 0x02030405;
-  checkEq(tss.ret, 0x02030405, "generated TSS args preserve returned status");
+  decodedTss->ret = 0x02030405u;
+  checkEq(tss.ret, 0x02030405u, "generated TSS args preserve returned value");
 
-  dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f constants{};
-  constants.arg0 = fakeDevice();
-  constants.start = 240u;
-  constants.data = kConstPayload.data();
-  constants.count = 2u;
-  auto* decodedConstants =
-      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_set_vs_const_f>(
-          &constants);
-  checkEq(decodedConstants->start, 240u, "generated const args preserve start register");
-  checkSamePtr(decodedConstants->data, kConstPayload.data(),
-               "generated const args preserve data pointer");
-  checkEq(decodedConstants->count, 2u, "generated const args preserve vector count");
-  check(std::memcmp(decodedConstants->data, kConstPayload.data(),
+  D9CMatrix mat{};
+  std::memcpy(mat.m, kConstPayload.data(), sizeof(float) * kConstPayload.size());
+  dxmt9::bridge::Args_dxmt9c_device_set_transform xform{};
+  xform.arg0 = fakeDevice();
+  xform.state = 256u;
+  xform.arg2 = &mat;
+  auto* decodedXform =
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_set_transform>(&xform);
+  checkEq(decodedXform->state, 256u, "generated transform args preserve state key");
+  checkSamePtr(decodedXform->arg2, &mat, "generated transform args preserve matrix pointer");
+  check(std::memcmp(decodedXform->arg2->m, kConstPayload.data(),
                     sizeof(float) * kConstPayload.size()) == 0,
-        "generated const args preserve exact pointed float bytes");
-  decodedConstants->ret = 0x03040506;
-  checkEq(constants.ret, 0x03040506, "generated const args preserve returned status");
+        "generated transform args preserve exact pointed float bytes");
+  decodedXform->ret = 0x03040506;
+  checkEq(xform.ret, 0x03040506, "generated transform args preserve returned status");
 }
 
 void testRepresentativeGeneratedFactoryArgsPreserveValues() {
@@ -508,19 +502,16 @@ void testWow64GeneratedArgsUseHandleAndPointerHelpers() {
   decodedSegmented->ret = 0x0708090a;
   checkEq(segmented.ret, 0x0708090a, "wow64 segmented commit preserves returned status field");
 
-  dxmt9::bridge::Args32_dxmt9c_device_set_vs_const_f constants{};
-  constants.arg0 = deviceToken;
-  constants.start = 240u;
-  constants.data = 0x00abc000u;
-  constants.count = 2u;
-  auto* decodedConstants =
-      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args32_dxmt9c_device_set_vs_const_f>(
-          &constants);
-  checkEq(decodedConstants->start, 240u, "wow64 const args preserve start register");
-  checkSamePtr(dxmt9::util::marshal::wow64::decodePtr<const float*>(decodedConstants->data),
-               reinterpret_cast<const float*>(static_cast<std::uintptr_t>(0x00abc000u)),
-               "wow64 const args decode data pointer value");
-  checkEq(decodedConstants->count, 2u, "wow64 const args preserve vector count");
+  dxmt9::bridge::Args32_dxmt9c_device_set_transform xform{};
+  xform.arg0 = deviceToken;
+  xform.state = 256u;
+  xform.arg2 = 0x00abc000u;
+  auto* decodedXform =
+      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args32_dxmt9c_device_set_transform>(&xform);
+  checkEq(decodedXform->state, 256u, "wow64 transform args preserve state key");
+  checkSamePtr(dxmt9::util::marshal::wow64::decodePtr<const D9CMatrix*>(decodedXform->arg2),
+               reinterpret_cast<const D9CMatrix*>(static_cast<std::uintptr_t>(0x00abc000u)),
+               "wow64 transform args decode matrix pointer value");
 
   check(dxmt9::util::marshal::wow64::releaseHandle(deviceToken),
         "wow64 test device token released");

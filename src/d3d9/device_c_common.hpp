@@ -708,12 +708,6 @@ struct D9CQuery {
   }
 };
 
-struct D9CStateBlock {
-  std::shared_ptr<dxmt9::core::StateBlock> obj;
-  D9CDevice* device;
-  std::atomic<uint32_t> refs{1};
-};
-
 namespace dxmt9::d3d9 {
 bool drainDirectQueue(D9CDevice* device);
 struct SharedUploadChunkRecordInput {

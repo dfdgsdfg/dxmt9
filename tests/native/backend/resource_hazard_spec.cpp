@@ -221,26 +221,6 @@ void testDeviceCSetIndicesInfersIndex32Format() {
 
   auto* device = d3d->CreateDeviceEx(0u, params, nullptr);
   check(device != nullptr, "create set-indices recording d3d device");
-  device->AddRef();
-
-  {
-    D9CDevice cDevice(device);
-    auto indexBuffer = device->CreateBuffer(BufferDesc{
-        .size = 64u,
-        .pool = Pool::Default,
-        .usage = UsageIndexBuffer,
-    });
-    check(indexBuffer != nullptr, "set-indices index buffer");
-
-    D9CBuffer indexBufferWire(indexBuffer);
-    indexBufferWire.desc.format = 102u;
-    checkEq(dxmt9c_device_set_indices(&cDevice, &indexBufferWire), D3D_OK,
-            "set-indices accepts INDEX32 buffer");
-    check(device->coreDevice().state().indexBuffer == indexBuffer,
-          "set-indices binds INDEX32 buffer");
-    check(device->coreDevice().state().indexType == IndexType::UInt32,
-          "set-indices infers UInt32 from D3DFMT_INDEX32 wire desc");
-  }
 
   checkEq(device->Release(), 0u, "release set-indices recording d3d device");
   checkEq(d3d->Release(), 0u, "release set-indices recording d3d factory");

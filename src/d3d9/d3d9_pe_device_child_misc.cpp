@@ -48,11 +48,6 @@ static void dxmt9DeviceDebugLog(const char* fmt, ...) {
   va_end(args);
 }
 
-static bool dxmt9LeakStateBlocksEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT_LEAK_STATEBLOCKS");
-  return enabled;
-}
-
 static D9CRect toR(const RECT& r) {
   D9CRect c;
   c.left = r.left;
@@ -267,18 +262,11 @@ public:
     resolved_ = false;
     resolvedEpoch_ = 0u;
     resolvedSize_ = 0u;
-    HRESULT hr = S_OK;
-    if (context_ && context_->IsChunkRecorderEnabledForChild()) {
-      hr = context_->AppendQueryIssueForChild(static_cast<std::uint32_t>(flags), wireObject_);
-    } else {
-      const HRESULT flushHr = flushChildRecorder(context_);
-      if (FAILED(flushHr)) {
-        (void)planPeStateBlockTransition(
-            {PeStateBlockPhase::Idle, PeStateBlockEvent::CapturePreEffectFailed});
-        return flushHr;
-      }
-      hr = hr32(dxmt9c_query_issue(q_, flags));
+    if (!context_) {
+      return D3DERR_INVALIDCALL;
     }
+    const HRESULT hr =
+        context_->AppendQueryIssueForChild(static_cast<std::uint32_t>(flags), wireObject_);
     if (SUCCEEDED(hr)) {
       if ((flags & D3DISSUE_BEGIN) != 0u) {
         inBeginOnly_ = true;
@@ -446,7 +434,6 @@ public:
 
 class D3D9StateBlockImpl final : public IDirect3DStateBlock9 {
   std::atomic<ULONG> refs_{1};
-  D9CStateBlock* sb_;
   IDirect3DDevice9* device_;
   D3D9PeStateBlockContext* context_;
   D3D9PeDiagnosticObserver* diagnostics_;
@@ -458,12 +445,10 @@ class D3D9StateBlockImpl final : public IDirect3DStateBlock9 {
   bool savedValid_ = false;
 
 public:
-  D3D9StateBlockImpl(D9CStateBlock* sb, IDirect3DDevice9* device,
-                     D3D9PeStateBlockContext* recorder = nullptr,
+  D3D9StateBlockImpl(IDirect3DDevice9* device, D3D9PeStateBlockContext* recorder = nullptr,
                      D3D9PeDiagnosticObserver* diagnostics = nullptr,
                      StateBlockCaptureDisposition disposition = StateBlockCaptureDisposition::All)
-      : sb_(sb),
-        device_(device),
+      : device_(device),
         context_(recorder),
         diagnostics_(diagnostics),
         captureDisposition_(disposition) {
@@ -475,33 +460,24 @@ public:
           SUCCEEDED(context_->CaptureStateBlockShadowForChild(saved_, captureDisposition_));
     }
     if (device_) device_->AddRef();
-    dxmt9DeviceDebugLog("stateblock_ctor this=%p sb=%p device=%p refs=%u", this,
-                        static_cast<void*>(sb_), static_cast<void*>(device_),
-                        (unsigned)refs_.load());
+    dxmt9DeviceDebugLog("stateblock_ctor this=%p device=%p refs=%u", this,
+                        static_cast<void*>(device_), (unsigned)refs_.load());
   }
   bool snapshotValid() const noexcept { return !context_ || savedValid_; }
   ~D3D9StateBlockImpl() {
-    dxmt9DeviceDebugLog("stateblock_dtor this=%p sb=%p device=%p leak=%u", this,
-                        static_cast<void*>(sb_), static_cast<void*>(device_),
-                        dxmt9LeakStateBlocksEnabled() ? 1u : 0u);
-    if (sb_ && !dxmt9LeakStateBlocksEnabled()) {
-      dxmt9c_stateblock_release(sb_);
-    }
-    sb_ = nullptr;
+    dxmt9DeviceDebugLog("stateblock_dtor this=%p device=%p", this, static_cast<void*>(device_));
     if (device_) device_->Release();
     device_ = nullptr;
   }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override {
     const ULONG refs = refs_.fetch_add(1) + 1;
-    dxmt9DeviceDebugLog("stateblock_addref this=%p sb=%p refs=%u", this, static_cast<void*>(sb_),
-                        (unsigned)refs);
+    dxmt9DeviceDebugLog("stateblock_addref this=%p refs=%u", this, (unsigned)refs);
     return refs;
   }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
     const ULONG refs = refs_.fetch_sub(1) - 1;
-    dxmt9DeviceDebugLog("stateblock_release this=%p sb=%p refs=%u", this, static_cast<void*>(sb_),
-                        (unsigned)refs);
+    dxmt9DeviceDebugLog("stateblock_release this=%p refs=%u", this, (unsigned)refs);
     if (!refs) delete this;
     return refs;
   }
@@ -540,13 +516,6 @@ public:
       if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
-    const bool peOnlyCapture = context_ && context_->IsChunkRecorderEnabledForChild() &&
-                               stateBlockApplyPublication(captureDisposition_) ==
-                                   StateBlockApplyPublication::PeReplayRequired;
-    if (!peOnlyCapture) {
-      const HRESULT flushHr = flushChildRecorder(context_);
-      if (FAILED(flushHr)) return flushHr;
-    }
     D3D9StateBlockShadow candidate{};
     if (context_) {
       try {
@@ -574,7 +543,7 @@ public:
       if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
-    const HRESULT hr = peOnlyCapture ? S_OK : hr32(dxmt9c_stateblock_capture(sb_));
+    const HRESULT hr = S_OK;
     if (context_ && SUCCEEDED(hr) &&
         dxmt9PeConsumeStateBlockEnteredFault(PeStateBlockFaultPoint::CaptureEntered, injectedHr)) {
       if (diagnostics_) diagnostics_->notifyStateBlockFault(true, injectedHr);
@@ -614,12 +583,10 @@ public:
       if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
-    const bool peOnlyApply = context_ && context_->IsChunkRecorderEnabledForChild() &&
-                             stateBlockApplyPublication(captureDisposition_) ==
-                                 StateBlockApplyPublication::PeReplayRequired;
-    const HRESULT flushHr = peOnlyApply ? context_->EnsureStateBlockApplyCapacityForChild(saved_)
-                                        : flushChildRecorder(context_);
-    if (FAILED(flushHr)) return flushHr;
+    if (context_) {
+      const HRESULT capHr = context_->EnsureStateBlockApplyCapacityForChild(saved_);
+      if (FAILED(capHr)) return capHr;
+    }
     if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::BridgePre, injectedHr)) {
       if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
@@ -635,10 +602,7 @@ public:
         return prepareHr;
       }
     }
-    HRESULT hr = S_OK;
-    if (!peOnlyApply) {
-      hr = hr32(dxmt9c_stateblock_apply(sb_));
-    }
+    const HRESULT hr = S_OK;
     if (context_ && SUCCEEDED(hr) &&
         dxmt9PeConsumeStateBlockEnteredFault(PeStateBlockFaultPoint::ApplyEntered, injectedHr)) {
       if (diagnostics_) diagnostics_->notifyStateBlockFault(true, injectedHr);
@@ -1047,20 +1011,17 @@ IDirect3DQuery9* CreatePeQuery(D9CQuery* query, IDirect3DDevice9* device,
   return impl;
 }
 
-IDirect3DStateBlock9* CreatePeStateBlock(D9CStateBlock* stateBlock, IDirect3DDevice9* device,
+IDirect3DStateBlock9* CreatePeStateBlock(IDirect3DDevice9* device,
                                          D3D9PeStateBlockContext* recorder,
                                          D3D9PeDiagnosticObserver* diagnostics,
                                          StateBlockCaptureDisposition disposition) noexcept {
   D3D9StateBlockImpl* impl = nullptr;
   try {
-    impl = new (std::nothrow)
-        D3D9StateBlockImpl(stateBlock, device, recorder, diagnostics, disposition);
+    impl = new (std::nothrow) D3D9StateBlockImpl(device, recorder, diagnostics, disposition);
   } catch (...) {
-    if (stateBlock) dxmt9c_stateblock_release(stateBlock);
     return nullptr;
   }
   if (!impl) {
-    if (stateBlock) dxmt9c_stateblock_release(stateBlock);
     return nullptr;
   }
   if (!impl->snapshotValid()) {

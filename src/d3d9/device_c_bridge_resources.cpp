@@ -328,10 +328,5 @@ extern "C" int32_t dxmt9c_surface_get_desc(D9CSurface* arg0, D9CSurfaceDesc* arg
   return dxmt9p_surface_get_desc(arg0, arg1);
 }
 
-extern "C" D9CTexture* dxmt9c_surface_get_container_texture(D9CSurface* arg0) {
-  DXMT9_TERMINAL_OR_RETURN(arg0);
-  return dxmt9p_surface_get_container_texture(arg0);
-}
-
 #undef DXMT9_TERMINAL_OR_RETURN
 #undef DXMT9_DRAIN_OR_RETURN

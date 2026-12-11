@@ -149,26 +149,6 @@ void testComWrappersEx() {
     device->AddRef();
     D9CDevice cDevice(device);
 
-    check(dxmt9c_device_create_state_block(&cDevice, 0) == nullptr,
-          "reject invalid state block type");
-    auto* cStateBlock = dxmt9c_device_create_state_block(&cDevice, 1);
-    check(cStateBlock != nullptr, "create c state block");
-    checkEq(dxmt9c_device_begin_state_block(&cDevice), D3D_OK, "begin c state block");
-    check(dxmt9c_device_create_state_block(&cDevice, 1) == nullptr,
-          "reject create state block while recording");
-    checkEq(dxmt9c_device_begin_state_block(&cDevice), D3DERR_INVALIDCALL,
-            "reject nested state block recording");
-    checkEq(dxmt9c_stateblock_capture(cStateBlock), D3DERR_INVALIDCALL,
-            "reject state block capture while recording");
-    checkEq(dxmt9c_stateblock_apply(cStateBlock), D3DERR_INVALIDCALL,
-            "reject state block apply while recording");
-    D9CStateBlock* recordedStateBlock = nullptr;
-    checkEq(dxmt9c_device_end_state_block(&cDevice, &recordedStateBlock), D3D_OK,
-            "end c state block");
-    check(recordedStateBlock != nullptr, "recorded c state block");
-    checkEq(dxmt9c_stateblock_release(recordedStateBlock), 0u, "release recorded c state block");
-    checkEq(dxmt9c_stateblock_release(cStateBlock), 0u, "release c state block");
-
     uint64_t sharedTextureHandle = 0;
     auto* sharedTexture = dxmt9c_device_create_texture_shared(
         &cDevice, 8, 8, 1, 0, dxmt9::d3d9::devicec::fmtToD3D(Format::A8R8G8B8), 0,

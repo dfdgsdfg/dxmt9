@@ -2771,7 +2771,3 @@ extern "C" int32_t dxmt9c_surface_get_desc(D9CSurface* s, D9CSurfaceDesc* out) {
   out->depth = 1;
   return dxmt9::core::D3D_OK;
 }
-
-extern "C" D9CTexture* dxmt9c_surface_get_container_texture(D9CSurface* s) {
-  return s->ownerTex;
-}

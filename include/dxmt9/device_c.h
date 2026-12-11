@@ -33,7 +33,6 @@ typedef struct D9CTexture D9CTexture;
 typedef struct D9CBuffer D9CBuffer;
 typedef struct D9CSurface D9CSurface;
 typedef struct D9CQuery D9CQuery;
-typedef struct D9CStateBlock D9CStateBlock;
 typedef struct D9CVertexDecl D9CVertexDecl;
 typedef struct D9CShader D9CShader;
 
@@ -1075,7 +1074,6 @@ typedef struct D9CCommandChunk {
 /* ── factory ─────────────────────────────────────────────────────────────── */
 
 DXMT9_NODISCARD D9CFactory* dxmt9c_factory_create(void);
-void dxmt9c_factory_addref(D9CFactory*);
 uint32_t dxmt9c_factory_release(D9CFactory*);
 
 uint32_t dxmt9c_factory_adapter_count(D9CFactory*);
@@ -1094,8 +1092,6 @@ uint64_t dxmt9c_factory_get_adapter_monitor(D9CFactory*, uint32_t adapter);
 DXMT9_NODISCARD int32_t dxmt9c_factory_check_device_type(D9CFactory*, uint32_t adapter,
                                                          uint32_t devType, uint32_t adapterFmt,
                                                          uint32_t backFmt, uint32_t windowed);
-DXMT9_NODISCARD int32_t dxmt9c_factory_check_device_format(D9CFactory*, uint32_t adapter,
-                                                           uint32_t fmt, uint32_t usage);
 DXMT9_NODISCARD int32_t dxmt9c_factory_check_device_format2(D9CFactory*, uint32_t adapter,
                                                             uint32_t fmt, uint32_t usage,
                                                             uint32_t resourceType);
@@ -1118,7 +1114,6 @@ DXMT9_NODISCARD int32_t dxmt9c_factory_create_device2(D9CFactory*, uint32_t adap
 
 /* ── device ──────────────────────────────────────────────────────────────── */
 
-void dxmt9c_device_addref(D9CDevice*);
 uint32_t dxmt9c_device_release(D9CDevice*);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_negotiate_command_chunk(D9CDevice*,
@@ -1134,8 +1129,6 @@ DXMT9_NODISCARD int32_t dxmt9c_device_reset_ex(D9CDevice*, const D9CPresentParam
 DXMT9_NODISCARD int32_t dxmt9c_device_present(D9CDevice*, const D9CRect* src, const D9CRect* dst,
                                               uint64_t destWindowOverride, const void* dirtyRegion,
                                               uint32_t flags);
-DXMT9_NODISCARD int32_t dxmt9c_device_begin_scene(D9CDevice*);
-DXMT9_NODISCARD int32_t dxmt9c_device_end_scene(D9CDevice*);
 
 /* Per-device gamma ramp shadow. The 768 uint16_t payload (3 channels x 256
  * entries) is copied into the server-side core::Device, where snapshotSwapDesc
@@ -1144,71 +1137,25 @@ DXMT9_NODISCARD int32_t dxmt9c_device_end_scene(D9CDevice*);
  * channel for callers to observe). */
 void dxmt9c_device_set_gamma_ramp(D9CDevice*, const uint16_t* ramp);
 
-DXMT9_NODISCARD int32_t dxmt9c_device_clear(D9CDevice*, uint32_t count, const D9CRect* rects,
-                                            uint32_t flags, uint32_t colorARGB, float z,
-                                            uint32_t stencil);
 
-DXMT9_NODISCARD int32_t dxmt9c_device_set_viewport(D9CDevice*, const D9CViewport*);
-void dxmt9c_device_get_viewport(D9CDevice*, D9CViewport*);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_scissor_rect(D9CDevice*, const D9CRect*);
-void dxmt9c_device_get_scissor_rect(D9CDevice*, D9CRect*);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_set_transform(D9CDevice*, uint32_t state, const D9CMatrix*);
 DXMT9_NODISCARD int32_t dxmt9c_device_get_transform(D9CDevice*, uint32_t state, D9CMatrix*);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_material(D9CDevice*, const D9CMaterial*);
-DXMT9_NODISCARD int32_t dxmt9c_device_get_material(D9CDevice*, D9CMaterial*);
 DXMT9_NODISCARD int32_t dxmt9c_device_set_light(D9CDevice*, uint32_t index, const D9CLight*);
 DXMT9_NODISCARD int32_t dxmt9c_device_light_enable(D9CDevice*, uint32_t index, uint32_t enable);
 
-DXMT9_NODISCARD int32_t dxmt9c_device_set_render_state(D9CDevice*, uint32_t state, uint32_t value);
 uint32_t dxmt9c_device_get_render_state(D9CDevice*, uint32_t state);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_texture_stage_state(D9CDevice*, uint32_t stage,
-                                                              uint32_t type, uint32_t value);
 uint32_t dxmt9c_device_get_texture_stage_state(D9CDevice*, uint32_t stage, uint32_t type);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_sampler_state(D9CDevice*, uint32_t sampler, uint32_t type,
-                                                        uint32_t value);
 uint32_t dxmt9c_device_get_sampler_state(D9CDevice*, uint32_t sampler, uint32_t type);
 
-DXMT9_NODISCARD int32_t dxmt9c_device_set_clip_plane(D9CDevice*, uint32_t index,
-                                                     const float plane[4]);
-DXMT9_NODISCARD int32_t dxmt9c_device_get_clip_plane(D9CDevice*, uint32_t index, float plane[4]);
 
-DXMT9_NODISCARD int32_t dxmt9c_device_set_fvf(D9CDevice*, uint32_t fvf);
-uint32_t dxmt9c_device_get_fvf(D9CDevice*);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_vertex_declaration(D9CDevice*, D9CVertexDecl*);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_stream_source(D9CDevice*, uint32_t stream, D9CBuffer*,
-                                                        uint32_t offset, uint32_t stride);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_stream_source_freq(D9CDevice*, uint32_t stream,
-                                                             uint32_t freq);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_indices(D9CDevice*, D9CBuffer*);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_texture(D9CDevice*, uint32_t stage, D9CTexture*);
 
-DXMT9_NODISCARD int32_t dxmt9c_device_set_vertex_shader(D9CDevice*, D9CShader*);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_pixel_shader(D9CDevice*, D9CShader*);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_vs_const_f(D9CDevice*, uint32_t start, const float* data,
-                                                     uint32_t count);
-DXMT9_NODISCARD int32_t dxmt9c_device_get_vs_const_f(D9CDevice*, uint32_t start, float* data,
-                                                     uint32_t count);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_ps_const_f(D9CDevice*, uint32_t start, const float* data,
-                                                     uint32_t count);
-DXMT9_NODISCARD int32_t dxmt9c_device_get_ps_const_f(D9CDevice*, uint32_t start, float* data,
-                                                     uint32_t count);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_vs_const_i(D9CDevice*, uint32_t start,
-                                                     const int32_t* data, uint32_t count);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_ps_const_i(D9CDevice*, uint32_t start,
-                                                     const int32_t* data, uint32_t count);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_vs_const_b(D9CDevice*, uint32_t start,
-                                                     const uint32_t* data, uint32_t count);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_ps_const_b(D9CDevice*, uint32_t start,
-                                                     const uint32_t* data, uint32_t count);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_set_render_target(D9CDevice*, uint32_t index, D9CSurface*);
 DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_render_target(D9CDevice*, uint32_t index);
 DXMT9_NODISCARD int32_t dxmt9c_device_set_depth_stencil(D9CDevice*, D9CSurface*);
 DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice*);
 
-DXMT9_NODISCARD int32_t dxmt9c_device_draw_primitive(D9CDevice*, uint32_t type,
-                                                     uint32_t startVertex, uint32_t count);
 DXMT9_NODISCARD int32_t dxmt9c_device_commit_chunk(D9CDevice*, const D9CCommandChunk*);
 DXMT9_NODISCARD int32_t
 dxmt9c_device_commit_chunk_segmented(D9CDevice*, const D9CCommandChunkSegmentedTransportV1*);
@@ -1232,28 +1179,11 @@ int32_t dxmt9c_trace_clock_probe(D9CDevice*, D9CTraceClockProbe* outProbe);
 int32_t dxmt9c_device_trace_batch(D9CDevice*, const D9CTraceBatch*,
                                   D9CTraceBatchReceipt* outReceipt);
 /* Drain pending device work before an application-visible completion fence. */
-DXMT9_NODISCARD int32_t dxmt9c_device_wait_for_pending_work(D9CDevice*);
-DXMT9_NODISCARD int32_t dxmt9c_device_draw_indexed_primitive(D9CDevice*, uint32_t type,
-                                                             int32_t baseVertex, uint32_t minVertex,
-                                                             uint32_t numVertices,
-                                                             uint32_t startIndex, uint32_t count);
-DXMT9_NODISCARD int32_t dxmt9c_device_draw_primitive_up(D9CDevice*, uint32_t type, uint32_t count,
-                                                        const void* data, uint32_t stride);
-DXMT9_NODISCARD int32_t dxmt9c_device_draw_indexed_primitive_up(
-    D9CDevice*, uint32_t type, uint32_t minVertex, uint32_t numVertices, uint32_t count,
-    const void* indexData, uint32_t indexFmt, const void* vertexData, uint32_t stride);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_update_surface(D9CDevice*, D9CSurface* src,
                                                      const D9CRect* srcRect, D9CSurface* dst,
                                                      const D9CRect* dstPt);
 DXMT9_NODISCARD int32_t dxmt9c_device_update_texture(D9CDevice*, D9CTexture* src, D9CTexture* dst);
-DXMT9_NODISCARD int32_t dxmt9c_device_stretch_rect(D9CDevice*, D9CSurface* src,
-                                                   const D9CRect* srcRect, D9CSurface* dst,
-                                                   const D9CRect* dstRect, uint32_t filter);
-DXMT9_NODISCARD int32_t dxmt9c_device_color_fill(D9CDevice*, D9CSurface*, const D9CRect*,
-                                                 uint32_t colorARGB);
-DXMT9_NODISCARD int32_t dxmt9c_device_get_render_target_data(D9CDevice*, D9CSurface* rt,
-                                                             D9CSurface* dst);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_set_maximum_frame_latency(D9CDevice*, uint32_t);
 uint32_t dxmt9c_device_get_maximum_frame_latency(D9CDevice*);
@@ -1327,20 +1257,15 @@ DXMT9_NODISCARD D9CVertexDecl* dxmt9c_device_create_vertex_declaration(D9CDevice
                                                                        const D9CVertexElement*);
 
 DXMT9_NODISCARD D9CQuery* dxmt9c_device_create_query(D9CDevice*, uint32_t type);
-DXMT9_NODISCARD D9CStateBlock* dxmt9c_device_create_state_block(D9CDevice*, uint32_t type);
-DXMT9_NODISCARD int32_t dxmt9c_device_begin_state_block(D9CDevice*);
-DXMT9_NODISCARD int32_t dxmt9c_device_end_state_block(D9CDevice*, D9CStateBlock**);
 
 /* ── swap chain ──────────────────────────────────────────────────────────── */
 
-void dxmt9c_swapchain_addref(D9CSwapChain*);
 uint32_t dxmt9c_swapchain_release(D9CSwapChain*);
 DXMT9_NODISCARD int32_t dxmt9c_swapchain_present(D9CSwapChain*, const D9CRect* src,
                                                  const D9CRect* dst, uint64_t destWindow,
                                                  const void* dirtyRegion, uint32_t flags);
 DXMT9_NODISCARD D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain*, uint32_t index,
                                                              uint32_t type);
-DXMT9_NODISCARD D9CSurface* dxmt9c_swapchain_get_depth_stencil(D9CSwapChain*);
 DXMT9_NODISCARD int32_t dxmt9c_swapchain_get_present_params(D9CSwapChain*, D9CPresentParams*);
 
 /* ── texture ─────────────────────────────────────────────────────────────── */
@@ -1382,7 +1307,6 @@ DXMT9_NODISCARD int32_t dxmt9c_surface_lock_rect(D9CSurface*, D9CLockedRect*, co
                                                  uint32_t flags);
 DXMT9_NODISCARD int32_t dxmt9c_surface_unlock_rect(D9CSurface*);
 DXMT9_NODISCARD int32_t dxmt9c_surface_get_desc(D9CSurface*, D9CSurfaceDesc*);
-DXMT9_NODISCARD D9CTexture* dxmt9c_surface_get_container_texture(D9CSurface*);
 
 /* ── shader ──────────────────────────────────────────────────────────────── */
 
@@ -1402,7 +1326,6 @@ DXMT9_NODISCARD int32_t dxmt9c_vdecl_get_wire_identity(D9CVertexDecl*, D9CWireOb
 void dxmt9c_query_addref(D9CQuery*);
 uint32_t dxmt9c_query_release(D9CQuery*);
 DXMT9_NODISCARD int32_t dxmt9c_query_get_wire_identity(D9CQuery*, D9CWireObjectIdentity* out);
-DXMT9_NODISCARD int32_t dxmt9c_query_issue(D9CQuery*, uint32_t flags);
 DXMT9_NODISCARD int32_t dxmt9c_query_get_data(D9CQuery*, void* data, uint32_t size, uint32_t flags);
 DXMT9_NODISCARD int32_t dxmt9c_query_get_data_wait_hint(D9CQuery*, void* data, uint32_t size,
                                                         uint32_t flags, uint64_t* outWaitTarget,
@@ -1413,10 +1336,6 @@ uint32_t dxmt9c_query_get_type(D9CQuery*);
 
 /* ── state block ─────────────────────────────────────────────────────────── */
 
-void dxmt9c_stateblock_addref(D9CStateBlock*);
-uint32_t dxmt9c_stateblock_release(D9CStateBlock*);
-DXMT9_NODISCARD int32_t dxmt9c_stateblock_capture(D9CStateBlock*);
-DXMT9_NODISCARD int32_t dxmt9c_stateblock_apply(D9CStateBlock*);
 
 /* ── vertex declaration ──────────────────────────────────────────────────── */
 
