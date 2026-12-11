@@ -455,6 +455,11 @@ ValueId emitAlphaTestTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color
   };
 
   ValueId pass = b.constBool(true);
+  {
+    ValueId isNever = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, func, b.constU32(1u)});
+    pass = b.emit(ValueType::boolTy(1u),
+                  TernaryOp{TernaryKind::Select, isNever, b.constBool(false), pass});
+  }
   const std::array<std::pair<u32, BinaryKind>, 6> cases{{
       {2u, BinaryKind::Lt},
       {3u, BinaryKind::Eq},

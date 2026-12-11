@@ -483,17 +483,27 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetFVF(DWORD fvf) noexcept {
 
 HRESULT STDMETHODCALLTYPE
 D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept {
-  return withPeCallAndHotStateSetter(
-      "SetVertexDeclaration", nullptr, nullptr, PeHotStateSetterFamily::VertexInput, nullptr,
-      [&](auto& peCall, auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept {
-          return peCall.finish("SetVertexDeclaration", hr);
-        };
+  return withPeHotStateSetter(
+      PeHotStateSetterFamily::VertexInput, "SetVertexDeclaration", nullptr, nullptr,
+      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
         dxmt9DeviceDebugLog("device_set_vertex_declaration device=%p decl=%p", this, pVD);
+        if (fvf_ == 0u && pVD != nullptr) {
+          const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
+              .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
+              .publicIdentity = vdecl_,
+              .wire = recorderState_.peBindingView.vdecl,
+          };
+          if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
+                  recorderState_.stateBlockTransaction.writeAllowed(),
+                  recorderState_.stateBlockTransaction.isRecording(), pVD, retainedBinding,
+                  static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) {
+            return S_OK;
+          }
+        }
         D3D9PeValidatedDeclaration validatedDeclaration{};
         const HRESULT membershipHr = D3D9PeValidateVertexDecl(
             pVD, static_cast<IDirect3DDevice9*>(this), &validatedDeclaration);
-        if (FAILED(membershipHr)) return finishPeCall(membershipHr);
+        if (FAILED(membershipHr)) return membershipHr;
         // PE-shadow stateblock support: remember that vdecl was touched
         // during BeginStateBlock/EndStateBlock so the resulting block's
         // tracked set includes the vdecl slot. The flag is consumed by
@@ -507,9 +517,9 @@ D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept 
                 validatedDeclaration);
           });
           hotSetter.markDirty();
-          return finishPeCall(S_OK);
+          return S_OK;
         }
-        if (vdecl_ == pVD) return finishPeCall(S_OK);
+        if (vdecl_ == pVD) return S_OK;
         /* Wine semantics (test_get_set_vertex_declaration, device.c:376):
      * SetVertexDeclaration must NOT touch the user-visible refcount
      * of either the previous or the new decl. The user is required
@@ -531,7 +541,7 @@ D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept 
           recorderState_.peBindingView.fvf = 0u;
         });
         hotSetter.markDirty();
-        return finishPeCall(S_OK);
+        return S_OK;
       });
 }
 

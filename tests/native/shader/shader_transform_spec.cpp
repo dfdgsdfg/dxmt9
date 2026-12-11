@@ -280,6 +280,7 @@ std::string translatePixelWithAlphaTestStrip(std::span<const u32> words) {
   // over an alpha-test-active draw (H224 variant gating composes with the
   // DXMT_DISABLE_ALPHA_TEST strip; strip wins).
   desc.rs.values[RS_ALPHA_TEST_ENABLE] = 1u;
+  desc.rs.values[RS_ALPHA_FUNC] = static_cast<u32>(CompareFunc::GreaterEqual);
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.stripAlphaTestForDebug = true;
   return dxmt9::translator::makeTranslatedFragmentSource(shader, context);
@@ -1895,8 +1896,16 @@ void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
   checkNotContains(inactiveBody, "FfpPsConsts& ffpPs [[buffer(3)]]",
                    "fog-inactive translated PS drops the unused FfpPsConsts param");
 
-  const auto alphaOnly =
+  // ALPHATESTENABLE=1 with default ALPHAFUNC=ALWAYS never discards any fragment,
+  // so it must keep AGX Early-Z/HSR active (omit discard_fragment()).
+  const auto alphaAlways =
       translatePixelWithRenderStates(makePs20ColorInputBytecode(), {{RS_ALPHA_TEST_ENABLE, 1u}});
+  checkNotContains(alphaAlways, "discard_fragment()",
+                   "ALPHATESTENABLE=1 with ALPHAFUNC=ALWAYS omits discard_fragment() for Early-Z");
+
+  const auto alphaOnly = translatePixelWithRenderStates(
+      makePs20ColorInputBytecode(),
+      {{RS_ALPHA_TEST_ENABLE, 1u}, {RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::GreaterEqual)}});
   checkContains(alphaOnly, "fsVolatile.alphaTest",
                 "alpha-tested PS reads immediate alpha-test func");
   checkContains(alphaOnly, "fsVolatile.alphaRef",
@@ -1910,6 +1919,11 @@ void testTranslatedFragmentTailsSingleAlphaVariantAndFogVariant() {
       {{RS_ALPHA_TEST_ENABLE, 1u}, {RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Less)}});
   checkEqual(alphaLess, alphaOnly,
              "alpha compare-func toggle produces byte-identical translated fragment source");
+
+  const auto alphaNever = translatePixelWithRenderStates(
+      makePs20ColorInputBytecode(),
+      {{RS_ALPHA_TEST_ENABLE, 1u}, {RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Never)}});
+  checkEqual(alphaNever, alphaOnly, "D3DCMP_NEVER shares the active alpha-test fragment tail");
 
   const auto msaaOpaqueDefaultMask =
       translatePixelWithRenderStates(makePs20ColorInputBytecode(), {}, 4u);
@@ -2410,8 +2424,9 @@ void testFfpSampledDepthWhiteProbePreservesBinding() {
 }
 
 void testTranslatedAlphaTestDebugStripOmitsTailDiscard() {
-  const auto normal =
-      translatePixelWithRenderStates(makePs20ColorInputBytecode(), {{RS_ALPHA_TEST_ENABLE, 1u}});
+  const auto normal = translatePixelWithRenderStates(
+      makePs20ColorInputBytecode(),
+      {{RS_ALPHA_TEST_ENABLE, 1u}, {RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::GreaterEqual)}});
   checkContains(normal, "fsVolatile.alphaTest",
                 "translated PS emits the FsVolatile runtime alpha-test guard");
   checkContains(normal, "discard_fragment()", "translated PS emits the alpha-test discard tail");
@@ -2424,8 +2439,12 @@ void testTranslatedAlphaTestDebugStripOmitsTailDiscard() {
   checkNotContains(stripped, "discard_fragment()",
                    "alpha-test debug strip removes translated PS alpha-test discard");
 
-  const auto msaaNormal = translatePixelWithRenderStates(
-      makePs20ColorInputBytecode(), {{RS_ALPHA_TEST_ENABLE, 1u}, {RS_MULTISAMPLE_MASK, 0x5u}}, 4u);
+  const auto msaaNormal =
+      translatePixelWithRenderStates(makePs20ColorInputBytecode(),
+                                     {{RS_ALPHA_TEST_ENABLE, 1u},
+                                      {RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::GreaterEqual)},
+                                      {RS_MULTISAMPLE_MASK, 0x5u}},
+                                     4u);
   checkContains(msaaNormal, "uint sampleMask [[sample_mask]]",
                 "MSAA translated PS with partial mask returns the D3D9 sample mask semantic");
   checkContains(msaaNormal, "fsVolatile.sampleMask",
@@ -2446,6 +2465,7 @@ void testFfpAlphaTestDebugStripOmitsDiscard() {
   desc.pixelShader.pixelKey = key;
   desc.textures[0].handle = Handle{1u};
   desc.rs.values[RS_ALPHA_TEST_ENABLE] = 1u;
+  desc.rs.values[RS_ALPHA_FUNC] = static_cast<u32>(CompareFunc::GreaterEqual);
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
 
   const auto normal = dxmt9::ffp::makeFfpPixelSource(key, context);

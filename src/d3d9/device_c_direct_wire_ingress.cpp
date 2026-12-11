@@ -1249,6 +1249,11 @@ std::int32_t commitDirectWireSharedCommandSlot(
   const bool isPayloadFirst = (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST) != 0u;
   const bool hasUploadCommit =
       (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT) != 0u;
+  const bool skipRecordScan =
+      !fullValidate && (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY) != 0u &&
+      (slotMeta.flags & (D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED |
+                         D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT |
+                         D9C_SHARED_COMMAND_SLOT_FLAG_HAS_QUERY_ISSUE)) == 0u;
   ImportedChunkView view;
   const bool validIngress =
       !fullValidate
@@ -1266,10 +1271,10 @@ std::int32_t commitDirectWireSharedCommandSlot(
   const auto hr = commitPrepared(
       wireBytes, nullptr, queue, waitIfFull, outPresentOrdinal,
       [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
-        (void)hasUploadCommit;
         const auto status = captureValidatedView(
             view, device->wireObjects, directHooks(device), nullptr, owned, queryIssues, &adopted,
-            &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots, device);
+            &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots,
+            hasUploadCommit ? device : nullptr, skipRecordScan);
         if (status != DirectWireIngressStatus::Accepted) return status;
         if (fullValidate && deferredSectionValidation && !isPayloadFirst) {
           owned.sectionsValidated = false;

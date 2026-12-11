@@ -551,6 +551,8 @@ namespace {
 std::atomic<bool> g_archiveLoadPending{false};
 std::mutex g_archiveLoadCvMutex;
 std::condition_variable g_archiveLoadCv;
+WMT::Reference<WMT::BinaryArchive> g_loadedArchive{};
+obj_handle_t g_loadedArchiveDevice = NULL_OBJECT_HANDLE;
 std::mutex g_backfillMutex;
 std::vector<std::function<void()>> g_backfillQueue;
 std::atomic<std::uint64_t> g_entriesCompiledTotal{0};
@@ -590,6 +592,28 @@ void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept {
                            []() { return !g_archiveLoadPending.load(std::memory_order_acquire); });
 }
 
+WMT::Reference<WMT::BinaryArchive> loadedArchiveForDevice(WMT::Device device) noexcept {
+  if (!device) {
+    return {};
+  }
+  std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
+  if (g_loadedArchiveDevice == device.handle && g_loadedArchive) {
+    return g_loadedArchive;
+  }
+  return {};
+}
+
+void clearLoadedArchiveForDevice(WMT::Device device) noexcept {
+  if (!device) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
+  if (g_loadedArchiveDevice == device.handle) {
+    g_loadedArchive = {};
+    g_loadedArchiveDevice = NULL_OBJECT_HANDLE;
+  }
+}
+
 void queueArchiveBackfill(std::function<void()> job) {
   if (!job) {
     return;
@@ -625,7 +649,12 @@ std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
     return {};
   }
   ensureParentDir(archivePath);
-  g_archiveLoadPending.store(true, std::memory_order_release);
+  {
+    std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
+    g_loadedArchive = {};
+    g_loadedArchiveDevice = NULL_OBJECT_HANDLE;
+    g_archiveLoadPending.store(true, std::memory_order_release);
+  }
 
   const auto maxPrewarmBytes = resolveMaxPrewarmBytes();
   const auto sizeBytes = fileSize(archivePath);
@@ -654,6 +683,11 @@ std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
       [device, archivePath = std::move(archivePath), onAttach = std::move(onAttach)]() mutable {
         const auto start = std::chrono::steady_clock::now();
         auto loaded = run(device, archivePath, Mode::Full);
+        {
+          std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
+          g_loadedArchive = loaded;
+          g_loadedArchiveDevice = loaded ? device.handle : NULL_OBJECT_HANDLE;
+        }
         if (onAttach) {
           onAttach(std::move(loaded));
         }
