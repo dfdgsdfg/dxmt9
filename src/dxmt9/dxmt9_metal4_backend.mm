@@ -586,4 +586,52 @@ void Metal4Context::waitUntilIdle() noexcept {
   waitForSeq(submittedSeq_.load(std::memory_order_acquire));
 }
 
+bool setRenderPassSupportColorAttachmentMapping(void* renderPassDesc4, bool enable) noexcept {
+  if (!renderPassDesc4) return false;
+  if (@available(macOS 26.0, *)) {
+    MTL4RenderPassDescriptor* rp4 = (__bridge MTL4RenderPassDescriptor*)renderPassDesc4;
+    rp4.supportColorAttachmentMapping = enable ? YES : NO;
+    return true;
+  }
+  return false;
+}
+
+bool setPipelineColorAttachmentMappingInherited(void* renderPipelineDesc4,
+                                                bool inherited) noexcept {
+  if (!renderPipelineDesc4) return false;
+  if (@available(macOS 26.0, *)) {
+    MTL4RenderPipelineDescriptor* pso4 =
+        (__bridge MTL4RenderPipelineDescriptor*)renderPipelineDesc4;
+    pso4.colorAttachmentMappingState =
+        inherited ? MTL4LogicalToPhysicalColorAttachmentMappingStateInherited
+                  : MTL4LogicalToPhysicalColorAttachmentMappingStateIdentity;
+    return true;
+  }
+  return false;
+}
+
+bool applyColorAttachmentMap(void* renderEncoder4,
+                             const std::array<std::uint8_t, 8>& logicalToPhysical,
+                             std::uint8_t entryCount) noexcept {
+  if (!renderEncoder4) return false;
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)renderEncoder4;
+      MTLLogicalToPhysicalColorAttachmentMap* map =
+          [[[MTLLogicalToPhysicalColorAttachmentMap alloc] init] autorelease];
+      if (!map) return false;
+      const std::uint8_t count = std::min<std::uint8_t>(entryCount, 8u);
+      for (std::uint8_t logical = 0u; logical < count; ++logical) {
+        const std::uint8_t physical = logicalToPhysical[logical];
+        if (physical != 0xffu) {
+          [map setPhysicalIndex:physical forLogicalIndex:logical];
+        }
+      }
+      [enc4 setColorAttachmentMap:map];
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace dxmt9::metal4

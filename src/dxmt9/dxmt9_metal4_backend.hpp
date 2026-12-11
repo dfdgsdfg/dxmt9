@@ -21,6 +21,20 @@ namespace dxmt9::metal4 {
 /// `MTLGPUFamilyMetal4`.
 bool metal4SupportedOnDevice(WMT::Device device) noexcept;
 
+/// Enables or disables dynamic logical-to-physical color attachment remapping
+/// (`supportColorAttachmentMapping`) on an `MTL4RenderPassDescriptor*`.
+bool setRenderPassSupportColorAttachmentMapping(void* renderPassDesc4, bool enable) noexcept;
+
+/// Sets `MTL4RenderPipelineDescriptor.colorAttachmentMappingState` to
+/// `Inherited` (dynamic subpass remapping) or `Identity`.
+bool setPipelineColorAttachmentMappingInherited(void* renderPipelineDesc4, bool inherited) noexcept;
+
+/// Applies a logical-to-physical color attachment mapping on an active
+/// `id<MTL4RenderCommandEncoder>`. Entries equal to `0xff` are skipped.
+bool applyColorAttachmentMap(void* renderEncoder4,
+                             const std::array<std::uint8_t, 8>& logicalToPhysical,
+                             std::uint8_t entryCount) noexcept;
+
 /// Pure C++ state machine modeling `specs/verification/tla/Metal4CommandAllocatorAndSync.tla`.
 /// Tracks allocator lifecycle (`Free`, `Recording`, `InFlight(seq)`), enforcing
 /// `NoResetWhileInFlight` (`lastSubmittedSeq <= completedSeq` before reuse) and

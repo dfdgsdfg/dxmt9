@@ -93,6 +93,9 @@ public:
 
   bool valid() const noexcept { return valid_; }
   std::uint32_t eventCount() const noexcept { return eventCount_; }
+  std::span<const DagEvent> events() const noexcept {
+    return std::span<const DagEvent>(events_.data(), eventCount_);
+  }
 
   const PassDagHints* getPreexistingPassHints() const noexcept {
     if (!valid_ || preexistingPassEventIndex_ >= eventCount_) return nullptr;
