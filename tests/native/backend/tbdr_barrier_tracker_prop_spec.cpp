@@ -548,6 +548,94 @@ void testEvictionIntoWatermarksSoundAndSelfHealing() {
   }
 }
 
+void testFencePoolVisibilityAndDistinctConsumers() {
+  CbHazardTracker t;
+  t.setFencePoolEnabled(true);
+  const std::array<std::uint64_t, 1> rtA{501u};
+  const std::array<std::uint64_t, 1> rtB{502u};
+  const std::array<std::uint64_t, 1> rtC{503u};
+
+  // Pass 0 writes rtA -> allocates fence slot 1 (epoch 1 & 31).
+  const auto p0 = t.planRenderPass(rtA, {}, false, false);
+  require(!p0.hasAnySync(), "first pass needs no sync");
+  const auto u0 = t.recordRenderPass(rtA, {}, false, false);
+  require(u0.updateNeeded && u0.fenceSlot == 1u, "pass 0 should emit fence slot 1");
+
+  // Pass 1 (distinct consumer #1) reads rtA (RAW) -> must wait fence 1.
+  const auto p1 = t.planRenderPass(rtB, rtA, false, false);
+  require(!p1.waitNeeded && p1.fenceWaitCount == 1u && p1.fenceWaits[0].fenceSlot == u0.fenceSlot,
+          "RAW consumer #1 must wait fence 1");
+  // Intra-encoder draw-time re-check of rtA in Pass 1 must deduplicate fence 1.
+  const auto dup = t.planDrawSampledTexture(501u, false);
+  require(!dup.hasAnySync(), "intra-encoder duplicate RAW must dedup fence wait");
+  const auto u1 = t.recordRenderPass(rtB, rtA, false, false);
+  require(u1.updateNeeded && u1.fenceSlot == 2u, "pass 1 should emit fence slot 2");
+
+  // Pass 2 (distinct consumer #2) ALSO reads rtA (RAW) -> MUST still wait fence 1!
+  // MTLFence waitForFence only orders the current encoder, never future independent encoders.
+  const auto p2 = t.planRenderPass(rtC, rtA, false, false);
+  require(!p2.waitNeeded && p2.fenceWaitCount == 1u && p2.fenceWaits[0].fenceSlot == u0.fenceSlot,
+          "distinct consumer #2 must NOT skip fence 1 wait");
+  const auto u2 = t.recordRenderPass(rtC, rtA, false, false);
+  require(u2.updateNeeded && u2.fenceSlot == 3u, "pass 2 should emit fence slot 3");
+
+  // Verify queue-barrier visibility split (fence pool disabled):
+  // RAW sets needsDeviceVisibility=true, pure WAR sets needsDeviceVisibility=false.
+  CbHazardTracker tb;
+  tb.setFencePoolEnabled(false);
+  (void)tb.planRenderPass(rtA, {}, false, false);
+  (void)tb.recordRenderPass(rtA, {}, false, false);
+  const auto rawBarrier = tb.planRenderPass(rtB, rtA, false, false);
+  require(rawBarrier.waitNeeded && rawBarrier.needsDeviceVisibility,
+          "RAW queue barrier must request MTL4VisibilityOptionDevice");
+  const std::array<std::uint64_t, 1> texRo{777u};
+  (void)tb.recordRenderPass(rtB, texRo, false, false);
+  const auto warBarrier = tb.planRenderPass(texRo, {}, false, false);
+  require(warBarrier.waitNeeded && !warBarrier.needsDeviceVisibility,
+          "pure WAR queue barrier must use execution-only MTL4VisibilityOptionNone");
+}
+
+void testCoalescedComputeAndExternalPresentNoFence() {
+  CbHazardTracker t;
+  t.setFencePoolEnabled(true);
+  const std::array<std::uint64_t, 1> rtA{801u};
+  const std::array<std::uint64_t, 1> rtB{802u};
+
+  // Coalesced compute encoder performs 2 disjoint blits and emits ONE fence update at finish.
+  const auto b0 = t.planBlit(0u, 801u, /*writeEverReadByGpu=*/false);
+  require(!b0.hasAnySync(), "first blit to fresh resource needs no sync");
+  t.recordActiveComputeBlit(0u, 801u);
+  const auto b1 = t.planBlit(0u, 802u, /*writeEverReadByGpu=*/false);
+  require(!b1.hasAnySync(), "second disjoint coalesced blit needs no sync");
+  t.recordActiveComputeBlit(0u, 802u);
+  const auto uc = t.finishComputeEncoder();
+  require(uc.updateNeeded && uc.fenceSlot == 1u,
+          "coalesced compute encoder must emit single fence slot 1");
+
+  // External Present reads rtA without emitting a fence (emitFence = false).
+  const auto pp = t.planBlit(801u, 0u, /*writeEverReadByGpu=*/true);
+  require(!pp.waitNeeded && pp.fenceWaitCount == 1u && pp.fenceWaits[0].fenceSlot == uc.fenceSlot,
+          "Present reading compute-written rtA must wait fence 1");
+  (void)t.recordBlit(801u, 0u, /*emitFence=*/false);
+
+  // Subsequent render pass overwriting rtA (WAR against Present) must fall back to
+  // queue barrier (NOT wait on an unsignaled Present fence!).
+  const auto pAfter = t.planRenderPass(rtA, {}, false, false);
+  require(pAfter.waitNeeded, "WAR after emitFence=false Present must use barrier fallback");
+  for (std::uint8_t i = 0u; i < pAfter.fenceWaitCount; ++i) {
+    require(pAfter.fenceWaits[i].fenceSlot == uc.fenceSlot,
+            "must never wait on unsignaled Present fence slot");
+  }
+
+  // Fresh texture upload (writeEverReadByGpu = false) must NOT trigger untracked-read barrier!
+  const auto pUnk = t.planRenderPass(rtB, {}, /*readsAllTextures=*/true, false);
+  (void)pUnk;
+  (void)t.recordRenderPass(rtB, {}, /*readsAllTextures=*/true, false);
+  const auto freshUpload = t.planBlit(0u, 9999u, /*writeEverReadByGpu=*/false);
+  require(!freshUpload.hasAnySync(),
+          "never-read fresh upload target must skip untracked-read watermark barrier");
+}
+
 }  // namespace
 
 int main() {
@@ -562,6 +650,8 @@ int main() {
   testBlitUploadedAssetTextureWarAfterRenderRead();
   testExternalBlitSelfHealsWithoutLatching();
   testEvictionIntoWatermarksSoundAndSelfHealing();
+  testFencePoolVisibilityAndDistinctConsumers();
+  testCoalescedComputeAndExternalPresentNoFence();
   std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
   return 0;
 }
