@@ -247,6 +247,7 @@ public:
     bool preexistingOpen = initialState.passOpen;
     std::array<core::Handle, 4> openRts = initialState.openRts;
     core::Handle openDs = initialState.openDs;
+    bool openDsHasDepth = initialState.openDsHasDepth;
     bool openDsHasStencil = initialState.openDsHasStencil;
     ActivePassWriteTextures openWrites = initialState.activeWriteTextures;
     std::uint32_t activePassEventIndex = kInvalidIndex;
@@ -258,7 +259,7 @@ public:
       DagEvent preEv{};
       preEv.kind = EventKind::Pass;
       preEv.firstDrawRecordIndex = kInvalidIndex;
-      preEv.usesDepth = static_cast<bool>(initialState.openDs);
+      preEv.usesDepth = initialState.openDs && initialState.openDsHasDepth;
       preEv.usesStencil = initialState.openDs && initialState.openDsHasStencil;
       preEv.writesDepth = preEv.usesDepth;
       preEv.writesStencil = preEv.usesStencil;
@@ -302,6 +303,7 @@ public:
       preexistingOpen = false;
       openRts = {};
       openDs = {};
+      openDsHasDepth = false;
       openDsHasStencil = false;
       openWrites = {};
       activePassEventIndex = kInvalidIndex;
@@ -607,11 +609,15 @@ public:
                     hasActivePassRawHazard(openWrites, resolveSampledTexOwningId(textures[slot]));
               }
             }
+            const bool drawUsesDepth = drawActuallyUsesDepth();
+            const bool depthIncompatible =
+                preexistingOpen && openDs && !openDsHasDepth && drawUsesDepth;
             const bool stencilIncompatible =
                 preexistingOpen && openDs && !openDsHasStencil && stencilEnable;
-            const bool needDs = !omitUnusedDsPass || zEnable || stencilEnable;
+            const bool needDs = !omitUnusedDsPass || drawUsesDepth || stencilEnable;
             const bool dsIncompatible =
-                openDs ? (openDs != ds || stencilIncompatible) : (needDs && static_cast<bool>(ds));
+                openDs ? (openDs != ds || depthIncompatible || stencilIncompatible)
+                       : (needDs && static_cast<bool>(ds));
             const bool changed = passOpen && (openRts != rts || dsIncompatible);
             if (hazard || changed) {
               closeVirtualPass(false, false);

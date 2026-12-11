@@ -127,7 +127,7 @@ public:
   bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                const PendingClearState* pendingClear,
                                ActivePassWriteTextures& writesOut, const PassDagHints& hints,
-                               bool& outStencilAttached) override;
+                               bool& outStencilAttached, bool* outDepthAttached = nullptr) override;
   void closeRenderPass() override;
   void closeRenderPassWithDiscard(std::uint8_t discardAspects,
                                   std::uint8_t colorDiscardMask = 0u) override;
@@ -200,7 +200,8 @@ private:
   bool ensureCbVisibilityBuffer();
   bool openRenderPassImpl(const std::array<core::Handle, 4>& rts, core::Handle ds,
                           const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
-                          const PassDagHints& hints, bool& outStencilAttached);
+                          const PassDagHints& hints, bool& outStencilAttached,
+                          bool* outDepthAttached = nullptr);
 
   struct CachedShaderUsage {
     core::ShaderConstantUsageBounds constants{};

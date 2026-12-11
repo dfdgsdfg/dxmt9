@@ -253,7 +253,8 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
   bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                const PendingClearState* pendingClear,
                                ActivePassWriteTextures& writesOut, const PassDagHints& hints,
-                               bool& outStencilAttached) override {
+                               bool& outStencilAttached,
+                               bool* outDepthAttached = nullptr) override {
     require(!passOpen, "openRenderPassWithHints while already open");
     writesOut = {};
     for (auto rt : rts) {
@@ -273,13 +274,14 @@ struct TbdrOracleOps final : public DirectMetalBackendOps {
         break;
       }
     }
-    const bool canOmit = hints.valid && !hints.openAtChunkEnd;
+    const bool canOmit = hints.valid;
     const bool omitDepth = canOmit && !hints.passUsesDepth && !clearDepth &&
                            (hasAnyRt || hints.passUsesStencil || clearStencil);
     const bool omitStencil =
         canOmit && !hints.passUsesStencil && !clearStencil && (hasAnyRt || !omitDepth);
     activeDepthAttached = static_cast<bool>(ds) && !omitDepth;
     outStencilAttached = static_cast<bool>(ds) && !omitStencil;
+    if (outDepthAttached) *outDepthAttached = activeDepthAttached;
 
     if (ds && !outStencilAttached) {
       ++stencilOmissions;

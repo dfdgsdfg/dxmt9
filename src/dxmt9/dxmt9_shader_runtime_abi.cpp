@@ -386,6 +386,17 @@ void emitVertexReturnEpilogue(AbiBuilder& b, const IrAbiContract& abi,
     if ((abi.vsOutLayout.texcoordMask & (1u << i)) == 0u) continue;
     ValueId tc =
         findOld(OutputSemantic::Texcoord, i).value_or(b.constF32x4(0.0f, 0.0f, 0.0f, 1.0f));
+    const u8 w = abi.vsOutLayout.texcoordWidth[i];
+    if (w >= 1u && w < 4u) {
+      // Zero dead upper lanes so post-ABI demanded-lanes + DCE prune dead .z/.w
+      // VS math and vertex attribute loads while keeping OutputDecl 4-lane AIR-safe.
+      const ValueId zero = b.constF32(0.0f);
+      std::array<ValueId, 4> elems{zero, zero, zero, zero};
+      for (u8 l = 0u; l < w; ++l) {
+        elems[l] = b.emit(ValueType::f32Ty(1u), ExtractLane{tc, l});
+      }
+      tc = b.emit(ValueType::f32Ty(4u), ConstructVec{elems, 4u});
+    }
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::Texcoord, i), tc});
   }
   if (abi.vsOutLayout.fogFactor) {
@@ -1166,6 +1177,27 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
                          .enableDeadBranchElimination = false,
                          .enableDce = true,
                      });
+
+  if (mod.stage == D3DShaderStage::Pixel && mod.abiContract.has_value()) {
+    bool hasFsVolatile =
+        mod.abiContract->forceFragmentColor && mod.abiContract->multisampleMaskActive;
+    for (const auto& inst : mod.instructions) {
+      if (hasFsVolatile) break;
+      if (inst.dead) continue;
+      if (const auto* lru = std::get_if<LoadRuntimeUniform>(&inst.payload)) {
+        if (lru->source == RuntimeUniformSource::FsVolatile) {
+          hasFsVolatile = true;
+          break;
+        }
+      } else if (const auto* cb = std::get_if<LoadConstBool>(&inst.payload)) {
+        if (!mod.defBools.contains(cb->index)) {
+          hasFsVolatile = true;
+          break;
+        }
+      }
+    }
+    mod.abiContract->usesFsVolatile = hasFsVolatile;
+  }
 }
 
 }  // namespace dxmt9::ir

@@ -321,7 +321,8 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
 
   bool openRenderPassWithHints(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                const PendingClearState* clear, ActivePassWriteTextures& writesOut,
-                               const PassDagHints& hints, bool& outStencilAttached) override {
+                               const PassDagHints& hints, bool& outStencilAttached,
+                               bool* outDepthAttached = nullptr) override {
     require(!passOpen, "double openRenderPass");
     passOpen = true;
     openRts = rts;
@@ -330,6 +331,7 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     openDsHasStencil = false;
     activeHints = hints;
     outStencilAttached = false;
+    if (outDepthAttached) *outDepthAttached = false;
     writesOut = {};
     bool hasAnyRt = false;
     for (auto rt : rts) {
@@ -349,13 +351,14 @@ struct CrossChunkOracleOps final : public DirectMetalBackendOps {
     if (ds) {
       const bool clrD = clear && (clear->aspects & 2u);
       const bool clrS = clear && (clear->aspects & 4u);
-      const bool canOmit = hints.valid && !hints.openAtChunkEnd;
+      const bool canOmit = hints.valid;
       const bool omitD =
           canOmit && !hints.passUsesDepth && !clrD && (hasAnyRt || hints.passUsesStencil || clrS);
       const bool omitS = canOmit && !hints.passUsesStencil && !clrS && (hasAnyRt || !omitD);
       openDsHasDepth = !omitD;
       openDsHasStencil = !omitS;
       outStencilAttached = openDsHasStencil;
+      if (outDepthAttached) *outDepthAttached = openDsHasDepth;
       if (openDsHasDepth) {
         tile[2] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : sutMem[2];
         refTile[2] = clrD ? RegionVal{0x3f800000u, 0x3f800000u} : refMem[2];
