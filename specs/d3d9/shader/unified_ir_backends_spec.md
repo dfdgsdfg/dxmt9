@@ -12,22 +12,21 @@ Companions: [requirements.md](requirements.md), [spec.md](spec.md), [ir_air_spec
 
 ## 1. Purpose, Scope, and Single-IR Architecture
 
-`dxmt9` currently translates D3DBC bytecode through two diverging shader IR
-paths:
+`dxmt9` translates all D3DBC bytecode through a single unified shader IR
+pipeline (Wave 4 retired the legacy standalone MSL translator):
 
 1. **Former legacy runtime MSL path (retired in Wave 4)**:
-   owns production runtime ABI knobs (`ShaderSourceContext`: `argbufHybrid`,
+   previously owned production runtime ABI knobs (`ShaderSourceContext`: `argbufHybrid`,
    `argbufResourceArray`, fragment `fog`/`alphaTest` tails, `clipPlanes`,
    `fetch4`, `x8AlphaOneTextureMask`, `sampledDepthTextureMask`, `samplerLodBias`,
    `halfPixelFixup`, `pointSize`, `vsOutLayout`, `useStageInVertexFetch`, debug
    overrides), structured loops/subroutines, predicates, and full SM 1.x
    semantics.
-2. **Clean-room SSA IR & direct AIR path (`dxmt9::ir::IrModule` -> `dxmt9::air`)**:
-   provides algebraic-data-type SSA/CFG blocks, verified IR passes, Metal 4 AIR
-   `.metallib` emission, and offline diff/batch verification, but still falls
-   back on legacy runtime ABI knobs, `LOOP`/`REP`/`CALL`, `SETP`/`p0`, and
-   remaining SM 1.x opcodes (`texcoord`, `texdepth`, coissue/modifiers, legacy
-   `TEXBEM*`/`TEXREG2*`/`TEXM3x*`).
+2. **Unified SSA IR & dual MSL/AIR pipeline (`dxmt9::ir::IrModule` -> `emitRuntimeMsl` / `dxmt9::air`)**:
+   owns all production runtime ABI lowering (`lowerRuntimeAbi`), algebraic-data-type
+   SSA/CFG blocks, verified IR optimization passes (including scalar SFU lowering,
+   post-ABI constant folding/CSE, and FP16 normal-range guards), runtime MSL emission,
+   and Metal 4 direct AIR `.metallib` emission (`air.compile.denorms_disable`).
 
 This specification absorbs **all** legacy runtime MSL features directly into
 `dxmt9::ir::IrModule` and splits translation into two pure, explicit IR stages
@@ -72,8 +71,11 @@ Every `IrModule` carries an optional (populated after `lowerRuntimeAbi`)
 `IrAbiContract` value describing the exact Metal binding and epilogue shape:
 
 - **`BindingMode`**:
-  - `DirectSlots`: direct stage buffer/texture/sampler bindings.
-  - `ArgbufHybrid`: `ArgbufLayout` bound at `buffer(30)` using `[[id(0..3)]]`
+  - `DirectSlots`: direct stage buffer/texture/sampler bindings on Metal 4
+    `MTL4ArgumentTable`, including direct 8×32 VS float constant banks at
+    `[[buffer(21..28)]]` (omitting unused `buffer(0)` when no runtime integer
+    constants are read).
+  - `ArgbufHybrid`: opt-in legacy `ArgbufLayout` bound at `buffer(30)` using `[[id(0..3)]]`
     scalar/constant entries and `vsBank0..7` at `kArgbufVsBankBaseId`, with
     explicit per-bank `c[idx]` slice resolution (`uint32_t` bank + index).
   - `ArgbufResourceArray`: extends `ArgbufHybrid` with indexed `textures` and
@@ -83,9 +85,9 @@ Every `IrModule` carries an optional (populated after `lowerRuntimeAbi`)
   - `RawBufferPull`: direct pull from vertex buffers + `DrawVolatile` at
     `buffer(1)` using vertex/instance IDs and stream stride/offset descriptors.
 - **`FunctionConstantId`** (`[[function_constant(N)]]`, `useFunctionConstants`):
-  - `kFcX8Mask = 0` (`dxmt9_fc_x8_mask`: runtime X8/X8L8 alpha-one bitmask)
-  - `kFcAlphaTest = 1` (`dxmt9_fc_alpha_test`: packed compare func + enable bit)
-  - `kFcFog = 2` (`dxmt9_fc_fog`: packed fog mode + enable bit)
+  - `kFcX8Mask = 0` (`uint dxmt9_fc_x8_mask`: runtime X8/X8L8 alpha-one bitmask)
+  - `kFcAlphaTest = 1` (`uint dxmt9_fc_alpha_test`: `0=off`, `2..7=D3DCMPFUNC`, `8=dynamic`)
+  - `kFcFog = 2` (`uint dxmt9_fc_fog`: `0=off`, `1..3=table linear/exp/exp2`, `4=vertex`, `5=dynamic`)
 - **Canonical Metal Buffer Slots**:
   - `buffer(0..3)`: primary constant/fixup buffers (`VsConsts`, `PsConsts`,
     `FfpVsConsts`, `ProgVsFixupConsts`, `ArgbufLayout` scalars as configured)
@@ -94,7 +96,8 @@ Every `IrModule` carries an optional (populated after `lowerRuntimeAbi`)
   - `buffer(5)`: `FsVolatile` (fragment runtime alpha-ref, fog color/params,
     `x8AlphaOneTextureMask`, multisample mask fallback when function constants
     are disabled or dynamic)
-  - `buffer(30)`: `ArgbufLayout` root argument buffer
+  - `buffer(21..28)`: Direct 8×32 VS float constant banks (`vsBank0..vsBank7`) under `DirectSlots`
+  - `buffer(30)`: `ArgbufLayout` root argument buffer (opt-in legacy mode)
 - **Pipeline / Output Modifiers captured in `IrAbiContract`**:
   - `clipPlaneMask` (bitmask of active user clip planes `0..5`)
   - `vsOutLayout` (trimmed VS output varying bitmask / register map)
