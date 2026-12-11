@@ -126,9 +126,8 @@ inline bool isShadowOrDepthOnlyPass(const ChunkPassDag::DagEvent& ev) noexcept {
   for (std::uint64_t rtH : ev.rtHandles) {
     if (rtH != 0u) ++rtCount;
   }
-  // Classic depth-only shadow pass (0 color RTs, writes depth) OR single-RT
-  // shadow-map pass (e.g. R32F/G16R16F variance/linear depth) with depth write.
-  return ev.dsHandle != 0u && ev.writesDepth && rtCount <= 1u;
+  // Pure depth-only shadow / Z-prepass (0 color RTs, writes depth).
+  return ev.dsHandle != 0u && ev.writesDepth && rtCount == 0u;
 }
 
 struct PassReorderPlan {

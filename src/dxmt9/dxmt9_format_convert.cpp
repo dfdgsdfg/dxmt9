@@ -404,12 +404,7 @@ WMTResourceOptions toResourceOptions(Pool pool, u32 usage, bool hasUnifiedMemory
 }
 
 WMTTextureUsage toTextureUsage(const SurfaceDesc& desc) {
-  WMTTextureUsage usage = WMTTextureUsageUnknown;
-  if (desc.renderTarget || desc.depthStencil) {
-    usage = static_cast<WMTTextureUsage>(usage | WMTTextureUsageRenderTarget);
-  }
-  usage = static_cast<WMTTextureUsage>(usage | WMTTextureUsageShaderRead);
-  return usage;
+  return toFormatMetalPolicy(desc, core::BackendLimits{}).usage;
 }
 
 WMTTextureUsage toTextureUsage(const TextureDesc& desc, bool suppressRenderTargetPixelFormatView,
