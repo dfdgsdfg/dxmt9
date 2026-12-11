@@ -372,7 +372,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   }();
   static const std::uint32_t kDeferredCbTimeoutMs = []() -> std::uint32_t {
     const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_TIMEOUT_MS");
-    return (val && *val >= 1u) ? *val : 12u;
+    return (val && *val >= 1u) ? *val : 3u;
   }();
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
