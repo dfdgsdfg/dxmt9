@@ -181,11 +181,19 @@ public:
     return true;
   }
   struct WrappedSharedRingBuffer {
+    void* cpuPtr = nullptr;
     std::uint64_t metalHandle = 0u;
     std::uint64_t gpuAddress = 0u;
     std::shared_ptr<void> bufferOwner;
   };
   virtual bool wrapSharedMemoryAsMetalBuffer(void* /*pageAlignedPtr*/, std::size_t /*byteLength*/,
+                                             WrappedSharedRingBuffer& /*out*/) {
+    return false;
+  }
+  // Allocate a genuine GPU-visible StorageModeShared MTLBuffer directly (no
+  // newBufferWithBytesNoCopy wrapper, so macOS/Rosetta 2 never installs write
+  // traps on x86 stores). Callers may alias cpuPtr into low-4GB via mach_vm_remap.
+  virtual bool allocateSharedMetalRingBuffer(std::size_t /*byteLength*/,
                                              WrappedSharedRingBuffer& /*out*/) {
     return false;
   }

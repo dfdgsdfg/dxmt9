@@ -108,8 +108,8 @@ private:
 struct DirectWireHandleRef {
   core::Handle handle{};
   std::uint32_t kind = 0, objectId = 0, generation = 0;
-  DirectWireOwner retainedOwner;
 };
+static_assert(std::is_trivially_destructible_v<DirectWireHandleRef>);
 
 struct DirectWireBufferSnapshot {
   core::Handle buffer{};
@@ -178,6 +178,7 @@ public:
 private:
   friend struct ValidatedWireChunk;
   std::vector<DirectWireHandleRef> handles_;
+  std::vector<DirectWireOwner> fallbackOwners_;
   std::vector<DirectWireBufferSnapshot> snapshots_;
   std::vector<std::shared_ptr<void>> overrideResidencies_;
   std::vector<DeferredRingConsumerAdvance> deferredRingAdvances_;
@@ -194,6 +195,7 @@ struct ValidatedWireChunk {
   // Ingress sizes/reuses these before capture; split swaps with an empty
   // retired completion record so both sides can recycle capacity without malloc.
   std::vector<DirectWireHandleRef> handles;
+  std::vector<DirectWireOwner> fallbackOwners;
   std::vector<DirectWireBufferSnapshot> bufferSnapshots;
   std::vector<DirectInStreamUpload> inStreamUploads;
   std::uint64_t chunkSeqId = 0, presentOrdinal = 0;

@@ -137,8 +137,8 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
             DirectWireHandleRef href{};
             href.handle = dxmt9::core::Handle{i + 1u};
             ctx.aliveOwners.fetch_add(1, std::memory_order_acq_rel);
-            href.retainedOwner = DirectWireOwner(&ctx, &releaseDummyOwner);
-            chunk.handles.push_back(std::move(href));
+            chunk.handles.push_back(href);
+            chunk.fallbackOwners.emplace_back(&ctx, &releaseDummyOwner);
             chunk.handleCount = 1u;
           }
 

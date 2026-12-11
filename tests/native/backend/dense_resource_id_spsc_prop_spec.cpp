@@ -234,8 +234,8 @@ void testDirectEncodeQueueDequeAndFastPaths() {
     c.chunkSeqId = seq;
     DirectWireHandleRef ref;
     ref.kind = D9C_CHUNK_HANDLE_KIND_BUFFER;
-    ref.retainedOwner = DirectWireOwner(&retiredCount, releaseCount);
-    c.handles.push_back(std::move(ref));
+    c.handles.push_back(ref);
+    c.fallbackOwners.emplace_back(&retiredCount, releaseCount);
     auto recOpt = c.splitForCompletion();
     assert(recOpt.has_value());
     return std::move(*recOpt);

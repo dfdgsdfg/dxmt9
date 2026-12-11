@@ -39,7 +39,7 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
   require(
       dev->sharedUploadRing->metalBufferHandle != 0u,
-      "sharedUploadRing must be wrapped as GPU-visible Metal buffer via newBufferWithBytesNoCopy");
+      "sharedUploadRing must be backed by a GPU-visible Metal buffer (mach_vm_remap UMA alias)");
   require(dev->sharedUploadRing->metalGpuAddress != 0u,
           "sharedUploadRing must expose non-zero cached gpuAddress");
   require(dev->sharedUploadRing->dataBaseOffset == sizeof(D9CSharedUploadRingHeader),
@@ -170,8 +170,7 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   payload.range.reserved = 0u;
 
   constexpr std::uint32_t kRecordOffset = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE;
-  constexpr std::uint32_t kHandleOffset =
-      kRecordOffset + D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
+  constexpr std::uint32_t kHandleOffset = kRecordOffset + D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
   constexpr std::uint32_t kPayloadOffset = kHandleOffset;
 
   alignas(8) D9CCommandChunkWireRecordHeader record{};
@@ -211,9 +210,9 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   require(dxmt9::d3d9::drainDirectQueue(dev), "encode worker drained without fail-stop");
 
   const auto upper = dev->dev().upperDevice();
-  require(upper && upper->directEncodeQueue() &&
-              !upper->directEncodeQueue()->isStoppedOrFailStopped(),
-          "encode worker must not fail-stop on deferred segmented UploadCommit record");
+  require(
+      upper && upper->directEncodeQueue() && !upper->directEncodeQueue()->isStoppedOrFailStopped(),
+      "encode worker must not fail-stop on deferred segmented UploadCommit record");
   require(__atomic_load_n(&dev->sharedUploadRing->header->consumerOffset, __ATOMIC_ACQUIRE) == 64u,
           "shared upload ring consumerOffset advanced after deferred segmented upload commit");
 
@@ -221,7 +220,8 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   require(bufRecord != nullptr && bufRecord->contents != nullptr,
           "Metal buffer backing record must have non-null contents");
   require(std::memcmp(bufRecord->contents, sentinel.data(), sizeof(sentinel)) == 0,
-          "uploaded sentinel bytes match in rotated Metal buffer after deferred segmented UploadCommit");
+          "uploaded sentinel bytes match in rotated Metal buffer after deferred segmented "
+          "UploadCommit");
 
   dxmt9c_buffer_release(buf);
   dxmt9c_device_release(dev);

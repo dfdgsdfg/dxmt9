@@ -142,16 +142,16 @@ int main() {
       ref.handle = core::Handle{rt.value};
       ref.kind = D9C_CHUNK_HANDLE_KIND_SURFACE;
       coalescedLeases.fetch_add(1);
-      ref.retainedOwner = DirectWireOwner(&coalescedLeases, releaseOwner);
-      next.handles.push_back(std::move(ref));
+      next.handles.push_back(ref);
+      next.fallbackOwners.emplace_back(&coalescedLeases, releaseOwner);
       return next;
     };
     std::atomic<unsigned> leases{1};
     DirectWireHandleRef handle;
     handle.handle = core::Handle{rt.value};
     handle.kind = D9C_CHUNK_HANDLE_KIND_SURFACE;
-    handle.retainedOwner = DirectWireOwner(&leases, releaseOwner);
-    chunk.handles.push_back(std::move(handle));
+    chunk.handles.push_back(handle);
+    chunk.fallbackOwners.emplace_back(&leases, releaseOwner);
     // A captured managed backing must stamp that backing, even after the
     // producer rotates its logical buffer to a new version. capture retains
     // replayResidency until this scope exits, preventing premature reuse.
@@ -412,7 +412,8 @@ int main() {
       extra.handle = core::Handle{rt.value};
       extra.kind = D9C_CHUNK_HANDLE_KIND_SURFACE;
       coalescedLeases.fetch_add(1);
-      extra.retainedOwner = DirectWireOwner(&probe, [](void* p) noexcept {
+      reentrantChunk.handles.push_back(extra);
+      reentrantChunk.fallbackOwners.emplace_back(&probe, [](void* p) noexcept {
         auto* state = static_cast<ReentrantProbe*>(p);
         state->queue->abortPresentOrdinalWaits();
         const auto pWhileRetiring = state->queue->directEncodeQueue().progress();
@@ -420,7 +421,6 @@ int main() {
         state->leases->fetch_sub(1);
         state->reentered.store(true);
       });
-      reentrantChunk.handles.push_back(std::move(extra));
       require(queue.directEncodeQueue().enqueueWireChunk(std::move(reentrantChunk), true));
       require(queue.drainDirectEncodeQueue());
       const auto reentrantDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);

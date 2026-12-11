@@ -87,6 +87,11 @@ bool computeShaderBytecodeWordCount(const uint32_t* bytecode, size_t* outWords);
 bool pointerFits32Bit(const void* ptr);
 Low4GBAllocation allocateLow4GB(size_t size);
 void freeLow4GB(Low4GBAllocation alloc);
+// Alias an existing page-aligned CPU buffer (e.g. genuine StorageModeShared
+// MTLBuffer contents) into the low 4GB VA range via mach_vm_remap so 32-bit
+// WoW64 / Rosetta 2 PE guests can write zero-copy without write-trap overhead.
+void* remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept;
+void unmapLow4GBRemap(void* aliasPtr, size_t size) noexcept;
 // Pool-aware acquire/release for wow64 shadow-lock backing storage. `acquireLow4GB`
 // first probes the bounded low-4GB block pool (see device_c_low4gb_pool.hpp) and
 // only calls the slow-path `allocateLow4GB` scan on a pool miss or for

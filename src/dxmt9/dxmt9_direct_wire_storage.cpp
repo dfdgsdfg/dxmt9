@@ -204,6 +204,7 @@ DirectWireCompletionRecord& DirectWireCompletionRecord::operator=(
   if (this == &other) return *this;
   requireOwnership(!pending_);
   handles_ = std::move(other.handles_);
+  fallbackOwners_ = std::move(other.fallbackOwners_);
   snapshots_ = std::move(other.snapshots_);
   overrideResidencies_ = std::move(other.overrideResidencies_);
   deferredRingAdvances_ = std::move(other.deferredRingAdvances_);
@@ -220,6 +221,7 @@ bool DirectWireCompletionRecord::retire(std::uint64_t completedSeqId) noexcept {
   if (!canRetireChunkCompletion(completedSeqId, chunkSeqId, terminalFailure, prefixDrained))
     return false;
   handles_.clear();
+  fallbackOwners_.clear();
   for (auto& snapshot : snapshots_) {
     snapshot.residency.reset();
     snapshot.sharedResidency.reset();
@@ -245,6 +247,7 @@ bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destinat
     slab.reset();
   }
   destination.handles_.swap(handles);
+  destination.fallbackOwners_.swap(fallbackOwners);
   destination.snapshots_.swap(bufferSnapshots);
   destination.overrideResidencies_.clear();
   destination.deferredRingAdvances_.clear();

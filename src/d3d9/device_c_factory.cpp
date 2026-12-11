@@ -415,29 +415,61 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           const std::size_t rawRingBytes =
               sizeof(D9CSharedUploadRingHeader) + D9CSharedUploadRingStorage::kDefaultCapacity;
           const std::size_t ringBytes = (rawRingBytes + kPageAlign - 1u) & ~(kPageAlign - 1u);
-          auto ringLow = allocateLow4GB(ringBytes);
           D9CSharedUploadRingHeader* rawHdr = nullptr;
           std::shared_ptr<void> ringMemOwner;
-          if (ringLow.ptr && pointerFits32Bit(ringLow.ptr)) {
-            std::memset(ringLow.ptr, 0, sizeof(D9CSharedUploadRingHeader));
-            rawHdr = static_cast<D9CSharedUploadRingHeader*>(ringLow.ptr);
-            ringMemOwner = std::shared_ptr<void>(
-                ringLow.ptr, [ringLow](void*) noexcept { freeLow4GB(ringLow); });
-          } else {
-            if (ringLow) {
-              freeLow4GB(ringLow);
+          dxmt9::Device::WrappedSharedRingBuffer umaRing{};
+          bool umaRingReady = false;
+          // Prefer a genuine GPU-visible StorageModeShared MTLBuffer aliased into
+          // the low-4GB VA range via mach_vm_remap. Unlike newBufferWithBytesNoCopy,
+          // genuine Metal pages do not trigger Rosetta 2 write traps on x86 stores,
+          // enabling true zero-copy UMA ring reads on both ARM64 and WoW64/Rosetta.
+          if (upper->allocateSharedMetalRingBuffer(ringBytes, umaRing) && umaRing.cpuPtr) {
+            if (pointerFits32Bit(umaRing.cpuPtr)) {
+              std::memset(umaRing.cpuPtr, 0, sizeof(D9CSharedUploadRingHeader));
+              rawHdr = static_cast<D9CSharedUploadRingHeader*>(umaRing.cpuPtr);
+              ringMemOwner = umaRing.bufferOwner;
+              umaRingReady = true;
+            } else if (void* lowAlias = remapMemoryToLow4GB(umaRing.cpuPtr, ringBytes);
+                       lowAlias && pointerFits32Bit(lowAlias)) {
+              std::memset(lowAlias, 0, sizeof(D9CSharedUploadRingHeader));
+              rawHdr = static_cast<D9CSharedUploadRingHeader*>(lowAlias);
+              auto backingOwner = umaRing.bufferOwner;
+              ringMemOwner = std::shared_ptr<void>(
+                  lowAlias, [backingOwner = std::move(backingOwner)](void* p) noexcept {
+                    unmapLow4GBRemap(p, ringBytes);
+                  });
+              umaRingReady = true;
+            } else if (!requiresWow64PointerShadow()) {
+              std::memset(umaRing.cpuPtr, 0, sizeof(D9CSharedUploadRingHeader));
+              rawHdr = static_cast<D9CSharedUploadRingHeader*>(umaRing.cpuPtr);
+              ringMemOwner = umaRing.bufferOwner;
+              umaRingReady = true;
             }
-#if !defined(_WIN32)
-            if constexpr (sizeof(void*) == 8u) {
-              void* fallbackMem = nullptr;
-              if (::posix_memalign(&fallbackMem, kPageAlign, ringBytes) == 0 && fallbackMem) {
-                std::memset(fallbackMem, 0, sizeof(D9CSharedUploadRingHeader));
-                rawHdr = static_cast<D9CSharedUploadRingHeader*>(fallbackMem);
-                ringMemOwner =
-                    std::shared_ptr<void>(fallbackMem, [](void* p) noexcept { std::free(p); });
+          }
+          if (!umaRingReady) {
+            umaRing = {};
+            auto ringLow = allocateLow4GB(ringBytes);
+            if (ringLow.ptr && pointerFits32Bit(ringLow.ptr)) {
+              std::memset(ringLow.ptr, 0, sizeof(D9CSharedUploadRingHeader));
+              rawHdr = static_cast<D9CSharedUploadRingHeader*>(ringLow.ptr);
+              ringMemOwner = std::shared_ptr<void>(
+                  ringLow.ptr, [ringLow](void*) noexcept { freeLow4GB(ringLow); });
+            } else {
+              if (ringLow) {
+                freeLow4GB(ringLow);
               }
-            }
+#if !defined(_WIN32)
+              if constexpr (sizeof(void*) == 8u) {
+                void* fallbackMem = nullptr;
+                if (::posix_memalign(&fallbackMem, kPageAlign, ringBytes) == 0 && fallbackMem) {
+                  std::memset(fallbackMem, 0, sizeof(D9CSharedUploadRingHeader));
+                  rawHdr = static_cast<D9CSharedUploadRingHeader*>(fallbackMem);
+                  ringMemOwner =
+                      std::shared_ptr<void>(fallbackMem, [](void* p) noexcept { std::free(p); });
+                }
+              }
 #endif
+            }
           }
           if (rawHdr && ringMemOwner) {
             rawHdr->capacity = D9CSharedUploadRingStorage::kDefaultCapacity;
@@ -451,28 +483,29 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             ringStorage->dataBaseOffset =
                 static_cast<std::uint32_t>(sizeof(D9CSharedUploadRingHeader));
             ringStorage->memoryOwner = std::move(ringMemOwner);
-            auto isRunningUnderRosetta = []() noexcept -> bool {
+            if (umaRingReady) {
+              ringStorage->metalBufferHandle = umaRing.metalHandle;
+              ringStorage->metalGpuAddress = umaRing.gpuAddress;
+              ringStorage->metalBufferOwner = std::move(umaRing.bufferOwner);
+            } else {
+              auto isRunningUnderRosetta = []() noexcept -> bool {
 #if defined(__APPLE__)
-              int translated = 0;
-              std::size_t size = sizeof(translated);
-              return ::sysctlbyname("sysctl.proc_translated", &translated, &size, nullptr, 0) ==
-                         0 &&
-                     translated != 0;
+                int translated = 0;
+                std::size_t size = sizeof(translated);
+                return ::sysctlbyname("sysctl.proc_translated", &translated, &size, nullptr, 0) ==
+                           0 &&
+                       translated != 0;
 #else
-              return false;
+                return false;
 #endif
-            };
-            // On Apple Silicon under Rosetta 2 (x86_64/WoW64 Wine), wrapping a
-            // low-4GB region with newBufferWithBytesNoCopy forces slow Rosetta
-            // runtime write traps on every x86 store into the upload ring.
-            // Keep zero-copy Metal wrapping on native ARM64 while retaining
-            // cached DRAM + in-stream DISCARD rename under Rosetta.
-            if (!isRunningUnderRosetta()) {
-              dxmt9::Device::WrappedSharedRingBuffer wrapped{};
-              if (upper->wrapSharedMemoryAsMetalBuffer(rawHdr, ringBytes, wrapped)) {
-                ringStorage->metalBufferHandle = wrapped.metalHandle;
-                ringStorage->metalGpuAddress = wrapped.gpuAddress;
-                ringStorage->metalBufferOwner = std::move(wrapped.bufferOwner);
+              };
+              if (!isRunningUnderRosetta()) {
+                dxmt9::Device::WrappedSharedRingBuffer wrapped{};
+                if (upper->wrapSharedMemoryAsMetalBuffer(rawHdr, ringBytes, wrapped)) {
+                  ringStorage->metalBufferHandle = wrapped.metalHandle;
+                  ringStorage->metalGpuAddress = wrapped.gpuAddress;
+                  ringStorage->metalBufferOwner = std::move(wrapped.bufferOwner);
+                }
               }
             }
             d->sharedUploadRing = std::move(ringStorage);
