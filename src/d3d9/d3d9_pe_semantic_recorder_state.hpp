@@ -180,7 +180,6 @@ struct PeProductionSemanticRecorderState {
   std::uint8_t* sharedCommandRingData = nullptr;
   std::uint32_t sharedCommandRingSlotCount = 0u;
   std::uint32_t sharedCommandRingSlotCapacity = 0u;
-  std::uint32_t sharedCommandRingCursor = 0u;
   std::uint64_t sharedCommandRingSeqToken = 0u;
   bool sharedCommandRingChecked = false;
   bool sharedCommandRingActive = false;

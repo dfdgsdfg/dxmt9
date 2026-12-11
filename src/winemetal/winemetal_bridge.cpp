@@ -1000,9 +1000,9 @@ extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void* args) {
                    reinterpret_cast<void*>(state.dispatcher));
   }
 #if DXMT9_BRIDGE_PERF_COUNTERS
-  const bool record_perf = bridgePerfEnabledFlag();
-  const bool trace_calls = bridgeTraceCallsEnabled();
-  const bool time_call = record_perf || trace_calls;
+  static const bool record_perf = bridgePerfEnabledFlag();
+  static const bool trace_calls = bridgeTraceCallsEnabled();
+  static const bool time_call = record_perf || trace_calls;
   const auto start =
       time_call ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   const NTSTATUS call_status = state.dispatcher(state.handle, code, args);

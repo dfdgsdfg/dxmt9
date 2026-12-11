@@ -8,6 +8,8 @@
 #include <type_traits>
 #if defined(__aarch64__)
 #include <arm_neon.h>
+#elif defined(__SSE2__)
+#include <emmintrin.h>
 #endif
 
 namespace dxmt9::direct_wire {
@@ -334,6 +336,17 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
       const uint32x4_t nxt = vld1q_u32(nxtArr);
       if (vminvq_u32(vceqq_u32(cur, nxt)) != 0xffffffffu) {
         std::memcpy(dst + r * 16u, nxtArr, 16u);
+        const std::uint32_t reg = range.startRegister + r;
+        dirtyConstFloatMask[stage][reg >> 6] |= (1ull << (reg & 63u));
+        anyChanged = true;
+      }
+    }
+#elif defined(__SSE2__)
+    for (std::uint32_t r = 0; r < range.registerCount; ++r) {
+      const __m128i cur = _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + r * 16u));
+      const __m128i nxt = _mm_loadu_si128(reinterpret_cast<const __m128i*>(srcBytes + r * 16u));
+      if (_mm_movemask_epi8(_mm_cmpeq_epi32(cur, nxt)) != 0xffff) {
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + r * 16u), nxt);
         const std::uint32_t reg = range.startRegister + r;
         dirtyConstFloatMask[stage][reg >> 6] |= (1ull << (reg & 63u));
         anyChanged = true;

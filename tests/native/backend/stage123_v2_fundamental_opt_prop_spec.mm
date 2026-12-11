@@ -679,6 +679,94 @@ fragment float4 tonemap_fused_fs(VSOut in [[stage_in]],
   }
 }
 
+// ---------------------------------------------------------------------------
+// Suite 6: Cycle 1 — CbHazardTracker GPU Retirement, Read-Epoch Pruning,
+//          Range-Guarded defFloats & Single-Round FloatToInt
+// ---------------------------------------------------------------------------
+void testCycle1HazardRetirementAndMslGuards() {
+  using namespace dxmt9::direct_wire;
+  using namespace dxmt9::shaders;
+  namespace ir = dxmt9::ir;
+
+  // 1) CbHazardTracker GPU-completed CB retirement prevents static upload saturation!
+  CbHazardTracker tracker;
+  tracker.setFencePoolEnabled(true);
+  for (std::uint64_t i = 1u; i <= 100u; ++i) {
+    tracker.recordActiveComputeBlit(0u, 1000u + i);
+  }
+  (void)tracker.finishComputeEncoder();
+  require(tracker.trackedEntryCount() == 100u,
+          "100 static uploads must be tracked before CB retire");
+  // CB 1 submitted, GPU completed still 0 -> entries must remain tracked!
+  tracker.onCommandBufferCommitted(/*submittedMetal4Seq=*/1u, /*completedMetal4Seq=*/0u);
+  require(tracker.trackedEntryCount() == 100u,
+          "in-flight CB entries must NOT retire before GPU completes");
+  // CB 2 submitted, GPU completed 1 -> CB 1's 100 entries must retire cleanly!
+  tracker.onCommandBufferCommitted(/*submittedMetal4Seq=*/2u, /*completedMetal4Seq=*/1u);
+  require(tracker.trackedEntryCount() == 0u,
+          "completed CB entries must compact out so entries_[128] never saturates");
+
+  // 2) >8 G-Buffer readers across completed CBs prune readEpochs[] without global fallback!
+  const std::uint64_t gbufTex = 7777u;
+  tracker.recordRenderPass(std::span<const std::uint64_t>(&gbufTex, 1u), {}, false, false, true);
+  for (std::uint64_t r = 1u; r <= 12u; ++r) {
+    tracker.recordRenderPass({}, std::span<const std::uint64_t>(&gbufTex, 1u), false, false, true);
+    tracker.onCommandBufferCommitted(2u + r, 1u + r);
+  }
+  const auto writeBackPlan =
+      tracker.planRenderPass(std::span<const std::uint64_t>(&gbufTex, 1u), {}, false, false);
+  require(!writeBackPlan.waitNeeded,
+          "pruned GPU-completed read epochs must not spill into queue-wide barrier fallback");
+
+  // 3) Range-guarded defFloats on relative load + single-round FloatToInt(Round)!
+  ir::IrModule vsMod{};
+  vsMod.stage = dxmt9::d3d9bc::D3DShaderStage::Vertex;
+  vsMod.major = 3u;
+  vsMod.minor = 0u;
+  vsMod.hash = 0xC1C1E101u;
+  vsMod.defFloats[250u] = {1.0f, 0.0f, 0.0f, 1.0f};
+  vsMod.defFloats[255u] = {0.0f, 1.0f, 0.0f, 1.0f};
+  vsMod.hasRelativeConstReads = true;
+  vsMod.inputs.push_back(ir::InputDecl{
+      .id = ir::InputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::InputSemantic::Position,
+      .usageIndex = 0u,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  vsMod.outputs.push_back(ir::OutputDecl{
+      .id = ir::OutputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::OutputSemantic::Position,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  vsMod.blocks.push_back(ir::BasicBlock{.id = ir::BlockId{0u}, .label = "entry"});
+  auto addInst = [&](ir::ValueType ty, ir::InstPayload p) -> ir::ValueId {
+    const std::uint32_t id = static_cast<std::uint32_t>(vsMod.instructions.size());
+    const ir::ValueId res = ty.isVoid() ? ir::ValueId{} : ir::ValueId{id};
+    vsMod.instructions.push_back(
+        ir::IrInstruction{.result = res, .type = ty, .payload = std::move(p)});
+    vsMod.blocks[0].instIndices.push_back(id);
+    return res;
+  };
+  const auto inPos = addInst(ir::ValueType::f32Ty(4u), ir::LoadInput{ir::InputId{0u}});
+  const auto inX = addInst(ir::ValueType::f32Ty(1u), ir::ExtractLane{inPos, 0u});
+  const auto rnd = addInst(ir::ValueType::f32Ty(1u), ir::UnaryOp{ir::UnaryKind::Round, inX});
+  const auto idx = addInst(ir::ValueType::i32Ty(1u), ir::UnaryOp{ir::UnaryKind::FloatToInt, rnd});
+  const auto cLoad = addInst(ir::ValueType::f32Ty(4u), ir::LoadConstFloat{0u, idx});
+  addInst(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, cLoad});
+  vsMod.blocks[0].terminator = ir::Return{};
+  vsMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
+  require(ir::verifyIr(vsMod).ok, "Cycle 1 synthetic indexed VS IR must verify");
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ir::lowerRuntimeAbi(vsMod, nullptr, ctx);
+  const std::string msl = ir::emitRuntimeMsl(vsMod);
+  require(msl.find(">= 250u &&") != std::string::npos && msl.find("<= 255u") != std::string::npos,
+          "indexed VS defFloats cascade must be range-guarded by [minDef, maxDef]");
+  require(msl.find("int(round(") == std::string::npos,
+          "FloatToInt(Round(x)) must not emit a redundant second round()");
+}
+
 }  // namespace
 
 int main() {
@@ -687,6 +775,7 @@ int main() {
   testConstBankSliceCacheProperties();
   testStage3ShaderIrVsOutHalfAndAir();
   testMultiSubpassTbdrFusionAndLiveMetal4GpuOracle();
+  testCycle1HazardRetirementAndMslGuards();
   std::printf("PASS: stage123_v2_fundamental_opt_prop_spec\n");
   return 0;
 }

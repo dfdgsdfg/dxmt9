@@ -823,7 +823,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     slotMeta.producerIdentity = chunk.producerIdentity;
     __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&hdr->producerSeq, nextSeq, __ATOMIC_SEQ_CST);
-    sr->sharedCommandRingCursor = (sharedCommandSlotIndex + 1u) % sr->sharedCommandRingSlotCount;
     const bool workerSleeping = __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_SEQ_CST) != 0u;
     const bool ringFailStop = __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u;
     const bool baseAdvanceEpoch =
@@ -1026,7 +1025,6 @@ void D3D9DeviceImpl::ensureSharedCommandRingInitializedLocked() noexcept {
     sr->sharedCommandRingData = reinterpret_cast<std::uint8_t*>(hdr + 1);
     sr->sharedCommandRingSlotCount = sp->sharedCommandRingSlotCount;
     sr->sharedCommandRingSlotCapacity = sp->sharedCommandRingSlotCapacity;
-    sr->sharedCommandRingCursor = 0u;
     sr->sharedCommandRingActive = true;
   }
 }
@@ -2515,7 +2513,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       if (FAILED(psSplitHr)) return psSplitHr;
     }
 
-    const auto computeConstBytes = [&]() noexcept -> std::size_t {
+    const std::size_t pendingConstBytes = [&]() noexcept -> std::size_t {
       std::size_t constBytes = 0u;
       if (inlineConstDelta) {
         const auto addConst = [&](const ConstShadow& s, std::size_t elem) noexcept {
@@ -2531,7 +2529,10 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
         addConst(recorderState_.peConsts.psConstB, 4u);
       }
       return constBytes;
-    };
+    }();
+    const std::size_t estDrawPayload = sizeof(D9CCommandChunkWireDrawHeader) + 128u +
+                                       pendingConstBytes + upPayloads.upVertex.size() +
+                                       upPayloads.upIndex.size();
 
     // Phase 1B: Pre-flush directly on the fast path using actual wire payload
     // bytes instead of falling out to the slow SparseStatePlan cliff on seal.
@@ -2541,11 +2542,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       const auto recordCountBefore = semanticOwner->size();
       const auto prior = semanticOwner->fastFrontier();
       const std::size_t priorPayload = recordCountBefore != 0u ? prior.payloadBytes : 0u;
-      const std::size_t estBytes = sizeof(D9CCommandChunkWireDrawHeader) + 128u +
-                                   computeConstBytes() + upPayloads.upVertex.size() +
-                                   upPayloads.upIndex.size();
       if (recordCountBefore > 0u &&
-          (recordCountBefore + 1u >= maxRecords || priorPayload + estBytes >= maxBytes)) {
+          (recordCountBefore + 1u >= maxRecords || priorPayload + estDrawPayload >= maxBytes)) {
         const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
         if (FAILED(flushHr)) return flushHr;
       }
@@ -2558,10 +2556,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       const auto prior = semanticOwner->fastFrontier();
       const std::size_t priorHandles = recordCountBefore != 0u ? prior.handleCount : 0u;
       const std::size_t priorPayload = recordCountBefore != 0u ? prior.payloadBytes : 0u;
-      const std::size_t estPayload = sizeof(D9CCommandChunkWireDrawHeader) + 128u +
-                                     computeConstBytes() + upPayloads.upVertex.size() +
-                                     upPayloads.upIndex.size();
-      if (recordCountBefore + 1u >= maxRecords || priorPayload + estPayload >= maxBytes) {
+      if (recordCountBefore + 1u >= maxRecords || priorPayload + estDrawPayload >= maxBytes) {
         return S_FALSE;
       }
       if (recordCountBefore == 0u) {
@@ -2569,7 +2564,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       }
       DxmtPeDecimatedScopeGuard appendDecimatedScope;
       observeAppendScope(appendDecimatedScope, cadenceBytes);
-      if (!recorderState_.prepareChunkRecord(recordType, estPayload, false, recordCountBefore,
+      if (!recorderState_.prepareChunkRecord(recordType, estDrawPayload, false, recordCountBefore,
                                              priorHandles, priorPayload,
                                              semanticOwner->retainedCount())) {
         poisonStateBlockTransaction();
@@ -2635,7 +2630,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       }
 #endif
       const HRESULT fastHr =
-          commitDirectDraw(baseCadenceBytes + computeConstBytes(),
+          commitDirectDraw(baseCadenceBytes + pendingConstBytes,
                            [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
                              return semanticOwner->tryAppendHandleFreeDrawRecord(
                                  producer, recordType, zeroDeltaHeader, recorderState_.peState,
@@ -2645,7 +2640,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
     } else if (inlineConstDelta || !recorderState_.peConsts.anyDirty()) {
       PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt receipt{};
       const HRESULT fastHr = commitDirectDraw(
-          baseCadenceBytes + computeConstBytes(),
+          baseCadenceBytes + pendingConstBytes,
           [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
             return semanticOwner->tryAppendDirectSparseDrawRecord(
                 producer, recordType, zeroDeltaHeader, recorderState_.peState,

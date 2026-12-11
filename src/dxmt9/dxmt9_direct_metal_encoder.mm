@@ -476,6 +476,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
           presentSync.needsDeviceVisibility = true;
         }
       }
+      if (cbHazardTracker_.fencePoolEnabled()) {
+        const std::uint8_t nextSlot = static_cast<std::uint8_t>(
+            (cbHazardTracker_.currentEpoch() + 1u) & (CbHazardTracker::kFencePoolSize - 1u));
+        if (nextSlot < fencePool_.size() && fencePool_[nextSlot]) {
+          presentSync.updateFence = fencePool_[nextSlot];
+        }
+      }
     } else {
       presentSync.needsBarrier = cbHazardTracker_.anyFenceUpdated();
       presentSync.needsDeviceVisibility = true;
@@ -486,11 +493,11 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     if (presentSrcOwningId != 0u) {
       crossFrameLedger_.noteReadOrLoad(presentSrcOwningId, 1u);
       if (presentOut.usedBlit) {
-        cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/false);
+        cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/presentOut.fenceUpdated);
       } else {
         cbHazardTracker_.recordRenderPass(
             {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false,
-            /*emitFence=*/false);
+            /*emitFence=*/presentOut.fenceUpdated);
       }
     }
     crossFrameLedger_.advanceFrame();

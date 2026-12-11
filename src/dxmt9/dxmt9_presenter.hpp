@@ -269,12 +269,14 @@ public:
     bool needsDeviceVisibility = true;
     std::uint8_t fenceCount = 0u;
     std::array<void*, 8> waitFences{};
+    void* updateFence = nullptr;
   };
 
   struct Metal4PresentOutput {
     WMT::Reference<WMT::MetalDrawable> drawable{};
     double minPresentDuration = 0.0;
     bool usedBlit = false;
+    bool fenceUpdated = false;
   };
 
   using UploadBytesFn = std::function<std::uint64_t(const void* data, std::size_t bytes)>;

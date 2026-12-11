@@ -769,15 +769,34 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                    : (std::string(isVs ? "vsConsts.vsFloatConst[" : "psConsts.psFloatConst[") +
                       riVar + "]"));
     if (hoistDefFloats) {
-      std::ostringstream sel;
-      for (const auto& [k, _] : mod.defFloats) {
-        sel << "(" << riVar << " == " << k << "u ? dxmt9_cdef" << k << " : ";
+      if (mod.defFloats.size() >= 2u) {
+        const u32 minDef = mod.defFloats.begin()->first;
+        const u32 maxDef = mod.defFloats.rbegin()->first;
+        const std::string baseVar = "dxmt9_rb_" + std::to_string(instIdx);
+        out << indent << "const float4 " << baseVar << " = " << expr << ";\n";
+        std::ostringstream sel;
+        sel << "((" << riVar << " >= " << minDef << "u && " << riVar << " <= " << maxDef
+            << "u) ? (";
+        for (const auto& [k, _] : mod.defFloats) {
+          sel << "(" << riVar << " == " << k << "u ? dxmt9_cdef" << k << " : ";
+        }
+        sel << baseVar;
+        for (size_t k = 0u; k < mod.defFloats.size(); ++k) {
+          sel << ")";
+        }
+        sel << ") : " << baseVar << ")";
+        expr = sel.str();
+      } else {
+        std::ostringstream sel;
+        for (const auto& [k, _] : mod.defFloats) {
+          sel << "(" << riVar << " == " << k << "u ? dxmt9_cdef" << k << " : ";
+        }
+        sel << expr;
+        for (size_t k = 0u; k < mod.defFloats.size(); ++k) {
+          sel << ")";
+        }
+        expr = sel.str();
       }
-      sel << expr;
-      for (size_t k = 0u; k < mod.defFloats.size(); ++k) {
-        sel << ")";
-      }
-      expr = sel.str();
     }
     return expr;
   };
@@ -957,9 +976,28 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                 case UnaryKind::CastF16ToF32:
                   expr = dstTypeStr + "(" + vname(x.src) + ")";
                   break;
-                case UnaryKind::FloatToInt:
-                  expr = dstTypeStr + "(round(" + castExpr(x.src, ScalarType::Float32) + "))";
+                case UnaryKind::FloatToInt: {
+                  bool alreadyRounded = false;
+                  if (const auto* srcInst = mod.getInst(x.src)) {
+                    const IrInstruction* checkInst = srcInst;
+                    if (const auto* ext = std::get_if<ExtractLane>(&checkInst->payload)) {
+                      checkInst = mod.getInst(ext->src);
+                    } else if (const auto* swz = std::get_if<Swizzle>(&checkInst->payload)) {
+                      checkInst = mod.getInst(swz->src);
+                    }
+                    if (checkInst) {
+                      if (const auto* uo = std::get_if<UnaryOp>(&checkInst->payload);
+                          uo && uo->op == UnaryKind::Round) {
+                        alreadyRounded = true;
+                      }
+                    }
+                  }
+                  expr =
+                      alreadyRounded
+                          ? (dstTypeStr + "(" + castExpr(x.src, ScalarType::Float32) + ")")
+                          : (dstTypeStr + "(round(" + castExpr(x.src, ScalarType::Float32) + "))");
                   break;
+                }
                 case UnaryKind::IntToFloat:
                   expr = dstTypeStr + "(" + vname(x.src) + ")";
                   break;

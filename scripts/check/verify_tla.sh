@@ -89,12 +89,13 @@ normal_models=(
   ConstBankSliceCacheRetention
   ChunkSharedHandlesAndRingCacheLine
   MultiSubpassTbdrFusion
+  DualMaskConstUploadAndHazardRetirement
 )
 
-expected_normal_count=79
+expected_normal_count=80
 expected_progress_count=4
-expected_counterexample_count=209
-expected_cfg_count=292
+expected_counterexample_count=212
+expected_cfg_count=296
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -347,6 +348,9 @@ counterexample_models=(
   "MultiSubpassTbdrFusion|.elide_live_intermediate.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
   "MultiSubpassTbdrFusion|.physical_attachment_overflow.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
   "MultiSubpassTbdrFusion|.non_1to1_tile_read.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
+  "DualMaskConstUploadAndHazardRetirement|.shared_stale_mask.counterexample|Invariant NoStaleConstOrDroppedHazard is violated"
+  "DualMaskConstUploadAndHazardRetirement|.premature_hazard_retire.counterexample|Invariant NoStaleConstOrDroppedHazard is violated"
+  "DualMaskConstUploadAndHazardRetirement|.skip_present_fence.counterexample|Invariant NoStaleConstOrDroppedHazard is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept
