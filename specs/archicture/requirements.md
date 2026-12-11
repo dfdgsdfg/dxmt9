@@ -407,3 +407,56 @@ sidecar) are non-default and must not reshape core transport contracts unless
 `xctrace` evidence (`agents/rules/trace_xctrace.rules.md`) proves
 Rosetta-specific encoder/driver overhead is a dominant critical-path
 bottleneck.
+
+---
+
+## 9. Source Tree Boundary And Domain Organization
+
+**R-ARCH-9.1** *(Execution-boundary directory separation.)* Source files
+compiled into distinct runtime binaries—Windows PE (`d3d9.dll`,
+`winemetal_dxmt9.dll`) vs. macOS unix provider (`winemetal_dxmt9.so`)—must
+reside in distinct directory subtrees rather than sharing a single flat
+directory distinguished only by filename prefixes. Shared pure-POD wire schemas,
+format tables, or trace record definitions consumed by both sides must live in
+an explicit shared/wire subtree with zero dependency on PE COM or unix/Metal
+runtime types.
+
+**R-ARCH-9.2** *(Domain-aligned module subdirectories.)* Major internal domains
+with independent ownership or build reuse—the D3D9 frontend (`pe`, `wire`,
+`provider`, `core`), the pure-C++ shader compiler stack (`shader`), Metal
+command encoding (`encode`), resource/memory management (`resource`),
+pipeline/archive caching (`pipeline`), WSI/presenter (`wsi`), runtime/queue
+orchestration (`runtime`), and observability (`perf`, `tracing`,
+`observations`)—must be organized into domain subdirectories whose ownership
+maps cleanly to Meson target definitions rather than accumulating flat
+top-level files.
+
+**R-ARCH-9.3** *(Public ABI vs. private implementation include namespace
+isolation.)* Public and cross-boundary contract headers under `include/dxmt9/`
+must not collide in include-path namespace with private runtime implementation
+headers under `src/dxmt9/`. Internal targets must not add `src/` to
+`include_directories` to include private `src/dxmt9/` headers via `"dxmt9/..."`
+paths; only public ABI and explicit cross-boundary contract headers may be
+exposed under `include/dxmt9/`.
+
+**R-ARCH-9.4** *(Acyclic bottom-layer utility boundary.)* `src/util/` must
+remain a bottom-layer foundation with zero upward `#include` dependencies on
+D3D9 domain headers (`include/dxmt9/core.hpp`), C ABI bridge schemas
+(`include/dxmt9/device_c.h`), or Metal runtime headers. Bridge marshalling
+helpers belong under the winemetal/bridge boundary, and D3D9-typed helpers
+belong under the D3D9 domain.
+
+**R-ARCH-9.5** *(Pure-C++ vs. Objective-C++ surface isolation.)* Pure C++
+domains—especially the shader decoder, SSA IR, AIR/MSL emitters, and FFP shader
+generators (`src/dxmt9/shader/`)—must remain isolated from Objective-C++/Metal
+framework headers (`.mm`, `#import <Metal/...>`) so they compile independently
+in host unit builds and unix shader-service targets without pulling in the GPU
+runtime.
+
+**R-ARCH-9.6** *(Build- and audit-enforced boundary verification.)* Directory
+and include-boundary contracts (`R-ARCH-9.1`–`R-ARCH-9.5`) must be enforced
+mechanically by narrow Meson `include_directories` / target ownership and
+deterministic repository audits (`scripts/check/audit_code_style.py` and
+follow-on include-graph audits), not solely by manual code review. Incremental
+directory migrations must move one cohesive domain at a time while preserving
+existing PE ABI/codegen, TLA+, and conformance audits.
