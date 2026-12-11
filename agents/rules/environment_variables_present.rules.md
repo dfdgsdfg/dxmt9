@@ -18,7 +18,7 @@ not part of this classification.
 | Var | Purpose | Default |
 |---|---|---|
 | `DXMT9_PRESENT_ASYNC_ACQUIRE` | Request drawable on the encode thread async | `0` |
-| `DXMT9_PRESENT_PREACQUIRE` | Pre-acquire drawable before encode (default `1`; set `0` to explicitly opt back into `Sync`) | `1` |
+| `DXMT9_PRESENT_PREACQUIRE` | Pre-acquire drawable before encode (opt-in; Sync remains default to avoid Wine CAMetalLayer deadlock) | `0` |
 | `DXMT9_PRESENT_ACQUIRE_ON_SUBMIT` | Acquire drawable at submit time | `0` |
 
 The three acquire-policy vars above are mutually exclusive in effect:
