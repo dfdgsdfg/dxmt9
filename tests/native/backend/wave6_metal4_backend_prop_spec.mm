@@ -575,8 +575,8 @@ void testSuite4OffscreenPresentMetal4() {
   ep.seqId = 1u;
   ep.opaqueAlpha = false;
   Presenter::Metal4PresentOutput presentOut{};
-  const auto encRes =
-      presenter.encodeCommandsMetal4(rec, *queue.metal4(), ep, false, {}, presentOut);
+  const auto encRes = presenter.encodeCommandsMetal4(
+      rec, *queue.metal4(), ep, Presenter::Metal4PresentSync{}, {}, presentOut);
   check(encRes.acquired && encRes.encoded, "Metal 4 offscreen present encoded");
   check(output->scheduledCount() == 1u, "OffscreenPresentOutput scheduled");
 

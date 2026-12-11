@@ -200,15 +200,31 @@ private:
     std::size_t safeEnd = 0;
     std::size_t cbStart = 0;
     bool cbHasSpan = false;
-    bool cbReusedEarlierSlice = false;
+    bool cbHasReusedSpan = false;
+    std::size_t cbReusedMin = 0;
+    std::size_t cbReusedMax = 0;
     std::uint64_t wrapEpoch = 1u;
     std::uint64_t lastCommittedSeq = 0;
     std::vector<RingSpan> currentCbSpans{};
     std::deque<RingSpan> inFlight{};
     std::vector<WMT::Reference<WMT::Buffer>> currentCbRetired{};
     std::deque<RetiredRingBuffer> retired{};
+
+    void noteReusedSlice(std::size_t off, std::size_t bytes) noexcept {
+      if (bytes == 0u || capacity == 0u) return;
+      const std::size_t end = std::min(off + bytes, capacity);
+      if (end <= off) return;
+      if (!cbHasReusedSpan) {
+        cbHasReusedSpan = true;
+        cbReusedMin = off;
+        cbReusedMax = end;
+      } else {
+        cbReusedMin = std::min(cbReusedMin, off);
+        cbReusedMax = std::max(cbReusedMax, end);
+      }
+    }
   };
-  SharedBumpRingState constRing_{"direct_wire_const_ring", 2u * 1024u * 1024u};
+  SharedBumpRingState constRing_{"direct_wire_const_ring", 8u * 1024u * 1024u};
   SharedBumpRingState texUploadRing_{"direct_wire_tex_upload_ring", 16u * 1024u * 1024u};
   void recomputeRingSafeEnd(SharedBumpRingState& ring) noexcept;
   void retireRingCbSpans(SharedBumpRingState& ring, std::uint64_t committedSeq, bool tailCommit,

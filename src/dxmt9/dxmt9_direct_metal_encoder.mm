@@ -308,17 +308,29 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     };
     const std::uint64_t presentSrcOwningId =
         desc.sourceSurface ? resolveOwningTextureId(desc.sourceSurface) : 0u;
-    bool presentNeedsBarrier = false;
+    Presenter::Metal4PresentSync presentSync{};
     if (presentSrcOwningId != 0u) {
       const auto presPlan = cbHazardTracker_.planRenderPass(
           {}, std::span<const std::uint64_t>(&presentSrcOwningId, 1u), false, false);
-      presentNeedsBarrier = presPlan.hasAnySync();
+      presentSync.needsBarrier = presPlan.waitNeeded;
+      presentSync.needsDeviceVisibility = presPlan.needsDeviceVisibility;
+      for (std::uint8_t fi = 0u; fi < presPlan.fenceWaitCount && fi < presentSync.waitFences.size();
+           ++fi) {
+        const std::uint8_t slot = presPlan.fenceWaits[fi].fenceSlot;
+        if (slot < fencePool_.size() && fencePool_[slot]) {
+          presentSync.waitFences[presentSync.fenceCount++] = fencePool_[slot];
+        } else {
+          presentSync.needsBarrier = true;
+          presentSync.needsDeviceVisibility = true;
+        }
+      }
     } else {
-      presentNeedsBarrier = cbHazardTracker_.anyFenceUpdated();
+      presentSync.needsBarrier = cbHazardTracker_.anyFenceUpdated();
+      presentSync.needsDeviceVisibility = true;
     }
     encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
                         queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq,
-                        presentNeedsBarrier, uploadBytes, presentOut);
+                        presentSync, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u) {
       if (presentOut.usedBlit) {
         cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/false);

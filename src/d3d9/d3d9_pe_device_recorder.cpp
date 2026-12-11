@@ -800,7 +800,9 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     sr->lastCommitUsedSharedCommandRing = true;
     auto& slotMeta = hdr->slots[sharedCommandSlotIndex];
     const std::uint64_t nextSeq = ++sr->sharedCommandRingSeqToken;
-    const bool syncRequired = semanticOwner->hasPresentOrReadback();
+    const bool hasReadback = semanticOwner->hasReadback();
+    const bool hasPresent = semanticOwner->hasPresent();
+    const bool syncRequired = hasReadback || hasPresent;
     slotMeta.byteSize = chunk.recordBytes;
     slotMeta.recordCount = chunk.recordCount;
     slotMeta.handleCount = chunk.handleCount;
@@ -828,7 +830,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
         (commitReason == PeRecorderFlushReason::Present && ((sr->presentEpochCounter & 63u) == 0u));
     const bool willAdvanceEpoch = semanticOwner->willAdvanceRetainerEpoch(baseAdvanceEpoch);
     bool presentWithinLatency = false;
-    if (commitReason == PeRecorderFlushReason::Present && sr->chunkHasPresent && !syncRequired &&
+    if (commitReason == PeRecorderFlushReason::Present && sr->chunkHasPresent && !hasReadback &&
         !willAdvanceEpoch && !ringFailStop && !dxmt9PeRecorderFaultsEnabled()) {
       const std::uint64_t nextPresentOrdinal = sr->wirePresentOrdinal + 1u;
       const std::uint32_t latency =
@@ -839,8 +841,8 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                                                                    __ATOMIC_ACQUIRE) >= targetOrd);
     }
     const bool needSyncDoorbell =
-        dxmt9PeRecorderFaultsEnabled() || willAdvanceEpoch || ringFailStop || syncRequired ||
-        (!presentWithinLatency && !reasonCanSkipCommandRingDoorbell(commitReason));
+        dxmt9PeRecorderFaultsEnabled() || willAdvanceEpoch || ringFailStop || hasReadback ||
+        (!presentWithinLatency && (hasPresent || !reasonCanSkipCommandRingDoorbell(commitReason)));
     if (needSyncDoorbell) {
       bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
           dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 1u, &chunk.producerIdentity));

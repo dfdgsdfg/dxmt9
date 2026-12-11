@@ -87,18 +87,25 @@ public:
     eventCount_ = 0u;
     trackedCount_ = 0u;
     lookupCursor_ = 0u;
+    preexistingPassEventIndex_ = kInvalidIndex;
     valid_ = false;
   }
 
   bool valid() const noexcept { return valid_; }
   std::uint32_t eventCount() const noexcept { return eventCount_; }
 
+  const PassDagHints* getPreexistingPassHints() const noexcept {
+    if (!valid_ || preexistingPassEventIndex_ >= eventCount_) return nullptr;
+    return &events_[preexistingPassEventIndex_].hints;
+  }
+
   // O(1) amortized monotonic lookup by chunk record index.
   const PassDagHints* findHintsForDrawRecord(std::uint32_t recordIndex) noexcept {
     if (!valid_) return nullptr;
     while (lookupCursor_ < eventCount_) {
       const auto& ev = events_[lookupCursor_];
-      if (ev.kind == EventKind::Pass && !ev.isLookahead) {
+      if (ev.kind == EventKind::Pass && !ev.isLookahead &&
+          ev.firstDrawRecordIndex != kInvalidIndex) {
         if (ev.firstDrawRecordIndex == recordIndex) {
           ++lookupCursor_;
           return &ev.hints;
@@ -206,15 +213,36 @@ public:
     bool hasReadback = false;
 
     if (initialState.passOpen) {
-      for (const auto openRt : initialState.openRts) {
-        if (openRt && !trackSurface(openRt.value, resolveOwningTexId(openRt))) {
+      DagEvent preEv{};
+      preEv.kind = EventKind::Pass;
+      preEv.firstDrawRecordIndex = kInvalidIndex;
+      preEv.usesDepth = static_cast<bool>(initialState.openDs);
+      preEv.usesStencil = initialState.openDs && initialState.openDsHasStencil;
+      preEv.writesDepth = preEv.usesDepth;
+      preEv.writesStencil = preEv.usesStencil;
+      for (std::size_t s = 0u; s < initialState.openRts.size(); ++s) {
+        const auto openRt = initialState.openRts[s];
+        if (!openRt) continue;
+        const std::uint64_t id = resolveOwningTexId(openRt);
+        preEv.rtHandles[s] = openRt.value;
+        preEv.rtOwningTex[s] = id;
+        if (!trackSurface(openRt.value, id)) {
           return false;
         }
       }
-      if (initialState.openDs &&
-          !trackSurface(initialState.openDs.value, resolveOwningTexId(initialState.openDs),
-                        surfaceIsDiscardable(initialState.openDs))) {
-        return false;
+      if (initialState.openDs) {
+        const std::uint64_t dsId = resolveOwningTexId(initialState.openDs);
+        preEv.dsHandle = initialState.openDs.value;
+        preEv.dsOwningTex = dsId;
+        if (!trackSurface(initialState.openDs.value, dsId,
+                          surfaceIsDiscardable(initialState.openDs))) {
+          return false;
+        }
+      }
+      if (eventCount_ < kMaxEvents) {
+        preexistingPassEventIndex_ = eventCount_;
+        activePassEventIndex = eventCount_;
+        events_[eventCount_++] = preEv;
       }
     }
 
@@ -1123,6 +1151,7 @@ private:
   std::uint32_t eventCount_ = 0u;
   std::uint32_t trackedCount_ = 0u;
   std::uint32_t lookupCursor_ = 0u;
+  std::uint32_t preexistingPassEventIndex_ = kInvalidIndex;
   bool valid_ = false;
 };
 

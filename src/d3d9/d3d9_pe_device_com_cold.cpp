@@ -2710,7 +2710,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateQuery(D3DQUERYTYPE type,
   // supported set {EVENT, OCCLUSION, TIMESTAMP, TIMESTAMPDISJOINT,
   // TIMESTAMPFREQ}; everything else (e.g. 0xdeadbeef) reports 0.
   // Oracle: test_query_get_data_size_policy, query_support_probe.
-  if (peQueryDataSizeForType(type) == 0u) return D3DERR_NOTAVAILABLE;
+  const std::uint32_t queryDataSize = peQueryDataSizeForType(type);
+  if (queryDataSize == 0u) return D3DERR_NOTAVAILABLE;
   D9CQuery* q = dxmt9c_device_create_query(dev_, (uint32_t)type);
   if (!q) return D3DERR_NOTAVAILABLE;
   if (!ppQ) {
@@ -2719,7 +2720,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateQuery(D3DQUERYTYPE type,
     dxmt9c_query_release(q);
     return S_OK;
   }
-  *ppQ = CreatePeQuery(q, this, queryContext(), diagnosticObserverForChild());
+  *ppQ = CreatePeQuery(q, this, queryContext(), diagnosticObserverForChild(), type, queryDataSize);
   if (!*ppQ) {
     dxmt9c_query_release(q);
     return E_OUTOFMEMORY;

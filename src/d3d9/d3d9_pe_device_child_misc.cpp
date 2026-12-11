@@ -174,7 +174,9 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
 
 public:
   D3D9QueryImpl(D9CQuery* q, IDirect3DDevice9* device, D3D9PeQueryContext* recorder = nullptr,
-                D3D9PeDiagnosticObserver* diagnostics = nullptr)
+                D3D9PeDiagnosticObserver* diagnostics = nullptr,
+                D3DQUERYTYPE knownType = static_cast<D3DQUERYTYPE>(0),
+                std::uint32_t knownDataSize = 0u)
       : q_(q),
         device_(device),
         context_(recorder),
@@ -182,11 +184,18 @@ public:
         sharedProgress_(recorder ? recorder->SharedQueueProgressForChild() : nullptr) {
     if (device_) device_->AddRef();
     if (q_) {
-      type_ = static_cast<D3DQUERYTYPE>(dxmt9c_query_get_type(q_));
-      dataSize_ = dxmt9c_query_get_data_size(q_);
+      if (knownDataSize != 0u) {
+        type_ = knownType;
+        dataSize_ = knownDataSize;
+      } else {
+        type_ = static_cast<D3DQUERYTYPE>(dxmt9c_query_get_type(q_));
+        dataSize_ = dxmt9c_query_get_data_size(q_);
+      }
     }
     dxmt9::d3d9::pe::cacheWireObjectRef(q_, dxmt9c_query_get_wire_identity, wireObject_);
-    if (q_ && sharedProgress_ && (type_ == D3DQUERYTYPE_OCCLUSION || type_ == D3DQUERYTYPE_EVENT) &&
+    if (q_ && sharedProgress_ &&
+        (type_ == D3DQUERYTYPE_OCCLUSION || type_ == D3DQUERYTYPE_EVENT ||
+         type_ == D3DQUERYTYPE_TIMESTAMP) &&
         (__atomic_load_n(&sharedProgress_->sharedFlags, __ATOMIC_ACQUIRE) &
          D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE) != 0u &&
         sharedProgress_->sharedQueryTableAddr != 0u &&
@@ -675,6 +684,23 @@ class D3D9SwapChainImpl final : public IDirect3DSwapChain9Ex {
   // GetPresentParameters.
   DWORD flagsShadow_ = 0;
   D3D9PeWsiBinding wsiBinding_{};
+  D9CPresentParams cachedPresentParams_{};
+  bool hasCachedPresentParams_ = false;
+
+  HRESULT getPresentParamsCached(D9CPresentParams& out) noexcept {
+    if (hasCachedPresentParams_) {
+      out = cachedPresentParams_;
+      return S_OK;
+    }
+    D9CPresentParams cpp{};
+    const HRESULT hr = hr32(dxmt9c_swapchain_get_present_params(sc_, &cpp));
+    if (SUCCEEDED(hr)) {
+      cachedPresentParams_ = cpp;
+      hasCachedPresentParams_ = true;
+      out = cpp;
+    }
+    return hr;
+  }
 
 public:
   D3D9SwapChainImpl(D9CSwapChain* sc, IDirect3DDevice9* device,
@@ -837,7 +863,7 @@ public:
     // overwrite the caller-supplied *ppS (the test seeds it with
     // 0xdeadbeef and asserts the sentinel survives).
     D9CPresentParams cppGuard{};
-    if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(sc_, &cppGuard)))) {
+    if (SUCCEEDED(getPresentParamsCached(cppGuard))) {
       if (idx >= cppGuard.backBufferCount) return D3DERR_INVALIDCALL;
     }
     *ppS = nullptr;
@@ -876,7 +902,7 @@ public:
     static std::atomic<uint64_t> rasterTick{0};
     uint32_t displayHeight = 0;
     D9CPresentParams cpp{};
-    if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(sc_, &cpp)))) {
+    if (SUCCEEDED(getPresentParamsCached(cpp))) {
       displayHeight = cpp.backBufferHeight;
     }
     const auto tick = rasterTick.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -893,7 +919,7 @@ public:
     if (!p) return D3DERR_INVALIDCALL;
     dxmt9DeviceDebugLog("swapchain_get_display_mode sc=%p", this);
     D9CPresentParams cpp{};
-    const HRESULT hr = hr32(dxmt9c_swapchain_get_present_params(sc_, &cpp));
+    const HRESULT hr = getPresentParamsCached(cpp);
     if (FAILED(hr)) {
       dxmt9DeviceDebugLog("swapchain_get_display_mode -> hr=0x%08x", (unsigned)hr);
       return hr;
@@ -922,7 +948,7 @@ public:
                                                 DXMT9_PE_CALLSITE_PC());
     if (!pPP) return D3DERR_INVALIDCALL;
     D9CPresentParams cpp{};
-    HRESULT hr = hr32(dxmt9c_swapchain_get_present_params(sc_, &cpp));
+    HRESULT hr = getPresentParamsCached(cpp);
     if (SUCCEEDED(hr)) {
       pPP->BackBufferWidth = cpp.backBufferWidth;
       pPP->BackBufferHeight = cpp.backBufferHeight;
@@ -1005,9 +1031,10 @@ IDirect3DVertexDeclaration9* CreatePeVertexDecl(D9CVertexDecl* decl, IDirect3DDe
 }
 
 IDirect3DQuery9* CreatePeQuery(D9CQuery* query, IDirect3DDevice9* device,
-                               D3D9PeQueryContext* recorder,
-                               D3D9PeDiagnosticObserver* diagnostics) noexcept {
-  auto* impl = peNewNoexcept<D3D9QueryImpl>(query, device, recorder, diagnostics);
+                               D3D9PeQueryContext* recorder, D3D9PeDiagnosticObserver* diagnostics,
+                               D3DQUERYTYPE knownType, std::uint32_t knownDataSize) noexcept {
+  auto* impl =
+      peNewNoexcept<D3D9QueryImpl>(query, device, recorder, diagnostics, knownType, knownDataSize);
   if (impl && !g_queryVtable.load(std::memory_order_relaxed)) {
     g_queryVtable.store(*reinterpret_cast<const void* const*>(static_cast<IDirect3DQuery9*>(impl)),
                         std::memory_order_release);

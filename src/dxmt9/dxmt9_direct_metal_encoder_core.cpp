@@ -97,7 +97,18 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     ActivePassWriteTextures writes;
     const core::Handle flushDs =
         (pending.aspects & (2u | 4u)) == 0u ? core::Handle{} : pending.depthStencil;
-    if (!ops.openRenderPass(pending.renderTargets, flushDs, &pending, writes)) return false;
+    PassDagHints clearHints{};
+    clearHints.valid = true;
+    clearHints.passUsesDepth = (pending.aspects & 2u) != 0u;
+    clearHints.passUsesStencil = (pending.aspects & 4u) != 0u;
+    clearHints.passWritesDepth = clearHints.passUsesDepth;
+    clearHints.passWritesStencil = clearHints.passUsesStencil;
+    clearHints.readsAllTextures = false;
+    clearHints.sampledTexCount = 0u;
+    bool ignoredStencil = false;
+    if (!ops.openRenderPassWithHints(pending.renderTargets, flushDs, &pending, writes, clearHints,
+                                     ignoredStencil))
+      return false;
     ++result.openedPasses;
     ++result.pendingClearsFlushed;
     ops.closeRenderPass();
@@ -241,35 +252,18 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           std::uint8_t deferredDsDiscard = 0u;
           std::uint8_t deferredColorDiscard = 0u;
           if (deferredPassFromPrevChunk && passDag_.valid()) {
-            // Pre-existing deferred pass closing before any draw/clear in this chunk:
-            // resolve MTLStoreActionUnknown using the new chunk's start-of-chunk liveness.
-            auto isAliasedOpen = [&](std::uint64_t owningId) noexcept -> bool {
-              if (owningId == 0u) return false;
-              unsigned c = 0u;
-              for (auto rt : state_.openRts) {
-                if (rt && ops.resolveOwningTextureId(rt) == owningId) ++c;
-              }
-              if (state_.openDs && ops.resolveOwningTextureId(state_.openDs) == owningId) ++c;
-              return c > 1u;
-            };
-            if (state_.openDs && !isAliasedOpen(ops.resolveOwningTextureId(state_.openDs))) {
-              deferredDsDiscard = static_cast<std::uint8_t>(
-                  passDag_.getDeadAspectsAtStartByHandle(state_.openDs.value) & (2u | 4u));
-            }
-            for (std::size_t rtIdx = 0u; rtIdx < state_.openRts.size(); ++rtIdx) {
-              const auto rt = state_.openRts[rtIdx];
-              if (!rt || isAliasedOpen(ops.resolveOwningTextureId(rt))) continue;
-              if ((passDag_.getDeadAspectsAtStartByHandle(rt.value) & 1u) != 0u) {
-                deferredColorDiscard |= static_cast<std::uint8_t>(1u << rtIdx);
-              }
+            // Pre-existing deferred pass closing before or after continuation draws in this chunk:
+            // resolve MTLStoreActionUnknown using the preexisting pass's backward liveness hints.
+            if (const PassDagHints* preHints = passDag_.getPreexistingPassHints();
+                preHints && preHints->valid) {
+              deferredDsDiscard = preHints->dsDiscardMask;
+              deferredColorDiscard = preHints->colorDiscardMask;
             }
           }
           deferredPassFromPrevChunk = false;
           close(deferredDsDiscard, deferredColorDiscard);
           if (hazard) ++result.rawHazardSplits;
           if (!split(true, true)) return fail();
-        } else {
-          deferredPassFromPrevChunk = false;
         }
         auto pendingClearSampleHazard = [&]() -> bool {
           if (!state_.pendingClear.aspects || !state_.nonNullTextureMask) return false;
@@ -418,7 +412,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       facts.rectCount = clear.rectCount;
       facts.activePassOpen = false;
       const bool wasOpen = state_.passOpen;
-      const std::uint8_t discardAspects =
+      std::uint8_t discardAspects =
           wasOpen ? computePassCloseDiscardAspects(state_.openDs.value, state_.depthStencil.value,
                                                    facts, clear.rectCount)
                   : 0u;
@@ -431,6 +425,13 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           if (state_.openRts[rtIdx] && state_.openRts[rtIdx] == state_.renderTargets[rtIdx]) {
             colorDiscardMask |= static_cast<std::uint8_t>(1u << rtIdx);
           }
+        }
+      }
+      if (deferredPassFromPrevChunk && passDag_.valid()) {
+        if (const PassDagHints* preHints = passDag_.getPreexistingPassHints();
+            preHints && preHints->valid) {
+          discardAspects |= preHints->dsDiscardMask;
+          colorDiscardMask |= preHints->colorDiscardMask;
         }
       }
       deferredPassFromPrevChunk = false;
@@ -519,6 +520,13 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
               }
             }
           }
+        }
+      }
+      if (deferredPassFromPrevChunk && passDag_.valid()) {
+        if (const PassDagHints* preHints = passDag_.getPreexistingPassHints();
+            preHints && preHints->valid) {
+          closeDsDiscard |= preHints->dsDiscardMask;
+          closeColorDiscard |= preHints->colorDiscardMask;
         }
       }
       deferredPassFromPrevChunk = false;
