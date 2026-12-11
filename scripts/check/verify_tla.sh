@@ -80,12 +80,15 @@ normal_models=(
   MultiReaderFenceAndPresentSync
   UmaTextureUploadAndDynamicStream
   Metal4ArchiveAndCrossFrameElision
+  UmaSliceOverrideAndRingFlush
+  LayeredArchiveMultiGenAndSubBankConsts
+  TbdrPassReorderAndSubpassFusion
 )
 
-expected_normal_count=70
+expected_normal_count=73
 expected_progress_count=4
-expected_counterexample_count=182
-expected_cfg_count=256
+expected_counterexample_count=191
+expected_cfg_count=268
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -311,6 +314,15 @@ counterexample_models=(
   "Metal4ArchiveAndCrossFrameElision|.elide-read-before-clear.counterexample|Invariant NoCorruptedElisionFault is violated"
   "Metal4ArchiveAndCrossFrameElision|.overwrite-base-archive.counterexample|Invariant NoBaseArchiveLossFault is violated"
   "Metal4ArchiveAndCrossFrameElision|.recycle-heap-before-resolve.counterexample|Invariant NoTimestampUseAfterRecycleFault is violated"
+  "UmaSliceOverrideAndRingFlush|.stale-nooverwrite-after-discard.counterexample|Invariant NoStaleSliceOverrideFault is violated"
+  "UmaSliceOverrideAndRingFlush|.skip-ring-full-flush.counterexample|Invariant NoRingWrapOverwriteFault is violated"
+  "UmaSliceOverrideAndRingFlush|.reclaim-before-waterline.counterexample|Invariant NoPrematureUmaReclaimFault is violated"
+  "LayeredArchiveMultiGenAndSubBankConsts|.skip-prewarm-wait.counterexample|Invariant NoNullPrewarmRaceFault is violated"
+  "LayeredArchiveMultiGenAndSubBankConsts|.overwrite-single-delta.counterexample|Invariant NoDeltaSessionClobberFault is violated"
+  "LayeredArchiveMultiGenAndSubBankConsts|.reuse-subbank-across-wrap.counterexample|Invariant NoStaleSubBankAddressFault is violated"
+  "TbdrPassReorderAndSubpassFusion|.hoist-across-hazard.counterexample|Invariant NoHoistHazardFault is violated"
+  "TbdrPassReorderAndSubpassFusion|.fuse-live-or-non1to1-rt.counterexample|Invariant NoUnsafeSubpassFusionFault is violated"
+  "TbdrPassReorderAndSubpassFusion|.readonly-on-writing-stencil.counterexample|Invariant NoStencilWriteMisclassificationFault is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

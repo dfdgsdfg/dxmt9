@@ -827,3 +827,25 @@ test('dxmt9-tier1234-structural-opt-prop-spec',
      env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
      is_parallel: false,
      timeout: 60)
+
+stage123_deep_opt_prop_spec = executable(
+  'dxmt9-stage123-deep-opt-prop-spec',
+  'stage123_deep_opt_prop_spec.mm',
+  include_directories: [
+    dxmt9_inc,
+    include_directories('../../../src/d3d9'),
+    include_directories('../../../src/dxmt9'),
+  ],
+  dependencies: [
+    dxmt9_dep,
+    dxmt9_frontend_dep,
+    dxmt9_winemetal_dep,
+    dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+  ],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-stage123-deep-opt-prop-spec',
+     stage123_deep_opt_prop_spec,
+     env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
+     is_parallel: false,
+     timeout: 60)
