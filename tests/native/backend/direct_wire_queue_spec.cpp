@@ -34,8 +34,8 @@ ValidatedWireChunk chunk(DirectWireSlabPool& pool, std::atomic<unsigned>& releas
   result.slab = std::move(*pool.tryAcquire(bytes));
   result.hasPresent = present;
   DirectWireHandleRef handle;
-  handle.retainedOwner = DirectWireOwner(&releases, release);
-  result.handles.push_back(std::move(handle));
+  result.handles.push_back(handle);
+  result.fallbackOwners.emplace_back(&releases, release);
   return result;
 }
 void admissionAndPresentOrdinals() {

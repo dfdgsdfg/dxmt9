@@ -97,7 +97,7 @@ void chunks() {
     chunk.handles[0].kind = 2;
     chunk.handles[0].objectId = 3;
     chunk.handles[0].generation = 4;
-    chunk.handles[0].retainedOwner = {&handleReleases, released};
+    chunk.fallbackOwners.emplace_back(&handleReleases, released);
     auto& snapshot = chunk.bufferSnapshots[0];
     snapshot.buffer = {123};
     snapshot.generation = 4;
@@ -141,7 +141,7 @@ void chunks() {
     chunk.slab = std::move(*pool.tryAcquire(64));
     chunk.chunkSeqId = 20 + prefixCount;
     chunk.handles.resize(1);
-    chunk.handles[0].retainedOwner = {&handleReleases, released};
+    chunk.fallbackOwners.emplace_back(&handleReleases, released);
     auto failed = chunk.splitForCompletion();
     check(failed.has_value(), "value-returning split");
     failed->terminalFailure = true;
@@ -154,7 +154,7 @@ void chunks() {
     dw::ValidatedWireChunk rollback;
     rollback.slab = std::move(*pool.tryAcquire(64));
     rollback.handles.resize(1);
-    rollback.handles[0].retainedOwner = {&handleReleases, released};
+    rollback.fallbackOwners.emplace_back(&handleReleases, released);
     rollback.bufferSnapshots.resize(1);
     rollback.bufferSnapshots[0].residency = {&snapshotReleases, released};
     dw::ValidatedWireChunk movedRollback(std::move(rollback));
@@ -196,7 +196,8 @@ void chunks() {
 int main() {
   static_assert(!std::is_copy_constructible_v<dw::DirectWireSlab>);
   static_assert(!std::is_copy_assignable_v<dw::DirectWireSlab>);
-  static_assert(!std::is_copy_constructible_v<dw::DirectWireHandleRef>);
+  static_assert(std::is_trivially_destructible_v<dw::DirectWireHandleRef>);
+  static_assert(!std::is_copy_constructible_v<dw::DirectWireOwner>);
   static_assert(!std::is_copy_constructible_v<dw::DirectWireBufferSnapshot>);
   static_assert(!std::is_copy_constructible_v<dw::ValidatedWireChunk>);
   static_assert(!std::is_copy_constructible_v<dw::DirectWireCompletionRecord>);

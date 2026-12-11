@@ -3211,28 +3211,51 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
   auto publishConst = [replayThroughPe, &copyConst](ConstShadow& live,
                                                     const StateBlockConstShadow& recorded,
                                                     std::size_t elemSize) noexcept {
-    copyConst(live, recorded, elemSize);
     if (!replayThroughPe) {
+      copyConst(live, recorded, elemSize);
       live.clear();
       return;
     }
-    (void)recorded.forEachRange(elemSize,
-                                [&](std::uint32_t start, std::uint32_t count, const std::uint8_t*) {
-                                  const std::uint32_t end = start + count;
-                                  live.markDirtyRange(start, end);
-                                  if (!live.dirty()) {
-                                    live.dirtyStart = start;
-                                    live.dirtyEnd = end;
-                                  } else {
-                                    live.dirtyStart = std::min(live.dirtyStart, start);
-                                    live.dirtyEnd = std::max(live.dirtyEnd, end);
-                                  }
-                                  return true;
-                                });
+    (void)recorded.forEachRange(
+        elemSize, [&](std::uint32_t start, std::uint32_t count, const std::uint8_t* bytes) {
+          const std::size_t endBytes = static_cast<std::size_t>(start + count) * elemSize;
+          if (live.values.size() < endBytes) live.values.resize(endBytes);
+          std::uint32_t firstChanged = count;
+          std::uint32_t lastChanged = 0u;
+          for (std::uint32_t i = 0u; i < count; ++i) {
+            const std::size_t dstOff = static_cast<std::size_t>(start + i) * elemSize;
+            const std::uint8_t* srcPtr = bytes + static_cast<std::size_t>(i) * elemSize;
+            if (std::memcmp(live.values.data() + dstOff, srcPtr, elemSize) == 0) {
+              continue;
+            }
+            std::memcpy(live.values.data() + dstOff, srcPtr, elemSize);
+            live.markDirty(start + i);
+            firstChanged = std::min(firstChanged, i);
+            lastChanged = i + 1u;
+          }
+          if (firstChanged < count) {
+            const std::uint32_t changedStart = start + firstChanged;
+            const std::uint32_t changedEnd = start + lastChanged;
+            if (!live.dirty()) {
+              live.dirtyStart = changedStart;
+              live.dirtyEnd = changedEnd;
+            } else {
+              live.dirtyStart = std::min(live.dirtyStart, changedStart);
+              live.dirtyEnd = std::max(live.dirtyEnd, changedEnd);
+            }
+          }
+          return true;
+        });
   };
 
   auto* const semanticTokens = scalarSemanticObserver();
   snapshot.renderStates().forEach([&](RenderStateSlot key, DWORD value) {
+    if (replayThroughPe) {
+      DWORD current{};
+      if (recorderState_.peState.renderStateShadowTyped().get(key, current) && current == value) {
+        return;
+      }
+    }
     recorderState_.peState.maintenance().renderStateShadowTyped().set(key, value);
     if (replayThroughPe) {
       recorderState_.peState.maintenance().pendingRenderStatesTyped().set(key, value);
@@ -3250,28 +3273,41 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
                                             rawSlot(key));
     }
   });
-  snapshot.textureStageStates().forEach(
-      [&](TextureStageIndex stage, TextureStageStateType type, DWORD value) {
-        recorderState_.peState.maintenance().tssShadowTyped().set(stage, type, value);
-        if (replayThroughPe) {
-          recorderState_.peState.maintenance().pendingTssTyped().set(stage, type, value);
-          if (semanticTokens) {
-            const bool tokenRecorded =
-                semanticTokens->record(dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState,
-                                       rawSlot(stage), rawSlot(type));
-            DXMT_ASSERT(tokenRecorded);
-            (void)tokenRecorded;
-          }
-        } else {
-          recorderState_.peState.maintenance().pendingTssTyped().erase(stage, type);
-        }
-        if (!replayThroughPe && semanticTokens) {
-          (void)semanticTokens->eraseSuperseded(
-              dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState, rawSlot(stage),
-              rawSlot(type));
-        }
-      });
+  snapshot.textureStageStates().forEach([&](TextureStageIndex stage, TextureStageStateType type,
+                                            DWORD value) {
+    if (replayThroughPe) {
+      DWORD current{};
+      if (recorderState_.peState.tssShadowTyped().get(stage, type, current) && current == value) {
+        return;
+      }
+    }
+    recorderState_.peState.maintenance().tssShadowTyped().set(stage, type, value);
+    if (replayThroughPe) {
+      recorderState_.peState.maintenance().pendingTssTyped().set(stage, type, value);
+      if (semanticTokens) {
+        const bool tokenRecorded =
+            semanticTokens->record(dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState,
+                                   rawSlot(stage), rawSlot(type));
+        DXMT_ASSERT(tokenRecorded);
+        (void)tokenRecorded;
+      }
+    } else {
+      recorderState_.peState.maintenance().pendingTssTyped().erase(stage, type);
+    }
+    if (!replayThroughPe && semanticTokens) {
+      (void)semanticTokens->eraseSuperseded(
+          dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState, rawSlot(stage),
+          rawSlot(type));
+    }
+  });
   snapshot.samplerStates().forEach([&](SamplerIndex sampler, SamplerStateType type, DWORD value) {
+    if (replayThroughPe) {
+      DWORD current{};
+      if (recorderState_.peState.samplerStateShadowTyped().get(sampler, type, current) &&
+          current == value) {
+        return;
+      }
+    }
     recorderState_.peState.maintenance().samplerStateShadowTyped().set(sampler, type, value);
     if (replayThroughPe) {
       recorderState_.peState.maintenance().pendingSamplerStatesTyped().set(sampler, type, value);
@@ -3290,6 +3326,13 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
     }
   });
   snapshot.transforms().forEach([&](TransformState key, const D9CMatrix& value) {
+    if (replayThroughPe) {
+      D9CMatrix current{};
+      if (recorderState_.peState.transformShadowTyped().get(key, current) &&
+          std::memcmp(&current, &value, sizeof(D9CMatrix)) == 0) {
+        return;
+      }
+    }
     recorderState_.peState.maintenance().transformShadowTyped().set(key, value);
     if (replayThroughPe) {
       recorderState_.peState.maintenance().pendingTransformsTyped().set(key, value);

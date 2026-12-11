@@ -344,6 +344,46 @@ public:
     const obj_handle_t rawHandle = refPtr->handle;
     ResidencySetTracker* resSet = &queue_.residencySet();
     resSet->addAllocation(rawHandle);
+    out.cpuPtr = pageAlignedPtr;
+    out.metalHandle = static_cast<std::uint64_t>(rawHandle);
+    out.gpuAddress = gpuAddr;
+    out.bufferOwner =
+        std::shared_ptr<void>(refPtr.get(), [resSet, rawHandle, refPtr](void*) noexcept {
+          if (resSet && rawHandle) {
+            resSet->removeAllocation(rawHandle);
+          }
+        });
+    return true;
+  }
+  bool allocateSharedMetalRingBuffer(std::size_t byteLength,
+                                     WrappedSharedRingBuffer& out) override {
+    out = {};
+    if (!wmt_device_ || byteLength == 0u) {
+      return false;
+    }
+    id<MTLDevice> mtlDev = metal_direct::mtlDevice(wmt_device_);
+    if (!mtlDev) {
+      return false;
+    }
+    id<MTLBuffer> buf = [mtlDev newBufferWithLength:static_cast<NSUInteger>(byteLength)
+                                            options:(MTLResourceStorageModeShared |
+                                                     MTLResourceHazardTrackingModeUntracked)];
+    if (!buf) {
+      return false;
+    }
+    void* contents = [buf contents];
+    if (!contents) {
+      [buf release];
+      return false;
+    }
+    [buf setLabel:@"dxmt9_shared_upload_ring_uma"];
+    const std::uint64_t gpuAddr = static_cast<std::uint64_t>([buf gpuAddress]);
+    auto refPtr = std::make_shared<WMT::Reference<WMT::Buffer>>(
+        metal_direct::adoptNewRetained<WMT::Buffer>(buf));
+    const obj_handle_t rawHandle = refPtr->handle;
+    ResidencySetTracker* resSet = &queue_.residencySet();
+    resSet->addAllocation(rawHandle);
+    out.cpuPtr = contents;
     out.metalHandle = static_cast<std::uint64_t>(rawHandle);
     out.gpuAddress = gpuAddr;
     out.bufferOwner =

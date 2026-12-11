@@ -243,6 +243,76 @@ Low4GBAllocation allocateLow4GB(size_t size) {
 #endif
 }
 
+void* remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept {
+#if defined(__APPLE__)
+  if (!srcPageAlignedPtr || size == 0u) {
+    return nullptr;
+  }
+  const mach_vm_size_t pageSize = static_cast<mach_vm_size_t>(vm_page_size);
+  const mach_vm_size_t rounded =
+      ((static_cast<mach_vm_size_t>(size) + pageSize - 1u) / pageSize) * pageSize;
+  const mach_vm_address_t srcAddr =
+      static_cast<mach_vm_address_t>(reinterpret_cast<uintptr_t>(srcPageAlignedPtr));
+  if ((srcAddr & (pageSize - 1u)) != 0u) {
+    return nullptr;
+  }
+  auto tryRemap = [&](mach_vm_address_t address, int flags) -> void* {
+    mach_vm_address_t target = address;
+    vm_prot_t curProt = VM_PROT_NONE;
+    vm_prot_t maxProt = VM_PROT_NONE;
+    const kern_return_t kr =
+        mach_vm_remap(mach_task_self(), &target, rounded, 0, flags, mach_task_self(), srcAddr,
+                      FALSE, &curProt, &maxProt, VM_INHERIT_NONE);
+    if (kr != KERN_SUCCESS) {
+      return nullptr;
+    }
+    const bool rwOk = (curProt & (VM_PROT_READ | VM_PROT_WRITE)) == (VM_PROT_READ | VM_PROT_WRITE);
+    if (!rwOk || target == 0u || target > 0xffffffffu || target + rounded > 0x100000000ull) {
+      mach_vm_deallocate(mach_task_self(), target, rounded);
+      return nullptr;
+    }
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(target));
+  };
+
+  if (void* alias = tryRemap(0u, VM_FLAGS_ANYWHERE | VM_FLAGS_4GB_CHUNK)) {
+    return alias;
+  }
+  constexpr mach_vm_address_t kLimit = 0xf0000000u;
+  constexpr mach_vm_address_t kStep = 0x04000000u;  // 64 MiB
+  for (mach_vm_address_t attempt = 0x20000000u; attempt + rounded < kLimit; attempt += kStep) {
+    if (void* alias = tryRemap(attempt, VM_FLAGS_FIXED)) {
+      return alias;
+    }
+  }
+  for (mach_vm_address_t attempt = 0x10000000u; attempt < 0x20000000u && attempt + rounded < kLimit;
+       attempt += kStep) {
+    if (void* alias = tryRemap(attempt, VM_FLAGS_FIXED)) {
+      return alias;
+    }
+  }
+  return nullptr;
+#else
+  (void)srcPageAlignedPtr;
+  (void)size;
+  return nullptr;
+#endif
+}
+
+void unmapLow4GBRemap(void* aliasPtr, size_t size) noexcept {
+#if defined(__APPLE__)
+  if (!aliasPtr || size == 0u) return;
+  const mach_vm_size_t pageSize = static_cast<mach_vm_size_t>(vm_page_size);
+  const mach_vm_size_t rounded =
+      ((static_cast<mach_vm_size_t>(size) + pageSize - 1u) / pageSize) * pageSize;
+  mach_vm_deallocate(mach_task_self(),
+                     static_cast<mach_vm_address_t>(reinterpret_cast<uintptr_t>(aliasPtr)),
+                     rounded);
+#else
+  (void)aliasPtr;
+  (void)size;
+#endif
+}
+
 void freeLow4GB(Low4GBAllocation alloc) {
 #if defined(__APPLE__)
   if (!alloc.ptr || alloc.size == 0) {
