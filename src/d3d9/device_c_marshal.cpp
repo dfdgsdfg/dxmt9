@@ -172,7 +172,7 @@ Low4GBAllocation allocateLow4GB(size_t size) {
         return {};
       }
       if (reinterpret_cast<uintptr_t>(base) <= 0xffffffffu) {
-        return {base, region, true, false};
+        return {base, region, true, false, true};
       }
       if (ntFree) {
         size_t freeSize = 0;
@@ -220,7 +220,7 @@ Low4GBAllocation allocateLow4GB(size_t size) {
       return {};
     }
     return {reinterpret_cast<void*>(static_cast<uintptr_t>(candidate)),
-            static_cast<size_t>(rounded), false, false};
+            static_cast<size_t>(rounded), false, false, true};
   };
 
   if (auto alloc = tryAllocate(0, VM_FLAGS_ANYWHERE | VM_FLAGS_4GB_CHUNK)) {
@@ -243,10 +243,10 @@ Low4GBAllocation allocateLow4GB(size_t size) {
 #endif
 }
 
-void* remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept {
+Low4GBRemap remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept {
 #if defined(__APPLE__)
   if (!srcPageAlignedPtr || size == 0u) {
-    return nullptr;
+    return {};
   }
   const mach_vm_size_t pageSize = static_cast<mach_vm_size_t>(vm_page_size);
   const mach_vm_size_t rounded =
@@ -254,7 +254,7 @@ void* remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept {
   const mach_vm_address_t srcAddr =
       static_cast<mach_vm_address_t>(reinterpret_cast<uintptr_t>(srcPageAlignedPtr));
   if ((srcAddr & (pageSize - 1u)) != 0u) {
-    return nullptr;
+    return {};
   }
   auto tryRemap = [&](mach_vm_address_t address, int flags) -> void* {
     mach_vm_address_t target = address;
@@ -268,48 +268,112 @@ void* remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept {
     }
     const bool rwOk = (curProt & (VM_PROT_READ | VM_PROT_WRITE)) == (VM_PROT_READ | VM_PROT_WRITE);
     if (!rwOk || target == 0u || target > 0xffffffffu || target + rounded > 0x100000000ull) {
-      mach_vm_deallocate(mach_task_self(), target, rounded);
+      if ((flags & VM_FLAGS_OVERWRITE) == 0) {
+        mach_vm_deallocate(mach_task_self(), target, rounded);
+      }
       return nullptr;
     }
     return reinterpret_cast<void*>(static_cast<uintptr_t>(target));
   };
 
+  // Under Wine/WoW64, ntdll pre-reserves the entire low-4GB VA range with
+  // PROT_NONE so plain mach_vm_remap(VM_FLAGS_FIXED) returns KERN_NO_SPACE.
+  // Reserve a Wine virtual view via NtAllocateVirtualMemory(MEM_RESERVE,
+  // PAGE_NOACCESS) first, then overlay the StorageModeShared MTLBuffer pages
+  // into that exact reserved range with VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE.
+  if (auto ntAlloc = resolveNtAllocateVirtualMemory()) {
+    const auto ntFree = resolveNtFreeVirtualMemory();
+    constexpr uintptr_t kScanBase = 0x10000000u;
+    constexpr uintptr_t kLimit = 0xf0000000u;
+    constexpr uintptr_t kStep = 0x04000000u;
+    auto tryNtRemapAt = [&](uintptr_t attempt) -> Low4GBRemap {
+      void* base = reinterpret_cast<void*>(attempt);
+      size_t region = static_cast<size_t>(rounded);
+      const int32_t status = ntAlloc(reinterpret_cast<void*>(static_cast<intptr_t>(-1)), &base, 0,
+                                     &region, 0x2000u /*MEM_RESERVE*/, 0x01u /*PAGE_NOACCESS*/);
+      if (status != 0) {
+        return {};
+      }
+      const uintptr_t baseAddr = reinterpret_cast<uintptr_t>(base);
+      if (baseAddr != 0u && baseAddr <= 0xffffffffu && baseAddr + rounded <= 0x100000000ull &&
+          region >= static_cast<size_t>(rounded)) {
+        if (void* alias = tryRemap(static_cast<mach_vm_address_t>(baseAddr),
+                                   VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE);
+            alias == base) {
+          return Low4GBRemap{alias, region, true};
+        }
+      }
+      if (ntFree) {
+        size_t freeSize = 0;
+        ntFree(reinterpret_cast<void*>(static_cast<intptr_t>(-1)), &base, &freeSize, 0x8000u);
+      }
+      return {};
+    };
+
+    uintptr_t hint = g_ntAllocScanHint.load(std::memory_order_relaxed);
+    if (hint < kScanBase || hint + rounded >= kLimit) {
+      hint = kScanBase;
+    }
+    for (uintptr_t attempt = hint; attempt + rounded < kLimit; attempt += kStep) {
+      if (auto remap = tryNtRemapAt(attempt)) {
+        g_ntAllocScanHint.store(attempt + kStep, std::memory_order_relaxed);
+        return remap;
+      }
+    }
+    if (hint != kScanBase) {
+      for (uintptr_t attempt = kScanBase; attempt < hint && attempt + rounded < kLimit;
+           attempt += kStep) {
+        if (auto remap = tryNtRemapAt(attempt)) {
+          g_ntAllocScanHint.store(attempt + kStep, std::memory_order_relaxed);
+          return remap;
+        }
+      }
+    }
+  }
+
   if (void* alias = tryRemap(0u, VM_FLAGS_ANYWHERE | VM_FLAGS_4GB_CHUNK)) {
-    return alias;
+    return Low4GBRemap{alias, static_cast<size_t>(rounded), false};
   }
   constexpr mach_vm_address_t kLimit = 0xf0000000u;
   constexpr mach_vm_address_t kStep = 0x04000000u;  // 64 MiB
   for (mach_vm_address_t attempt = 0x20000000u; attempt + rounded < kLimit; attempt += kStep) {
     if (void* alias = tryRemap(attempt, VM_FLAGS_FIXED)) {
-      return alias;
+      return Low4GBRemap{alias, static_cast<size_t>(rounded), false};
     }
   }
   for (mach_vm_address_t attempt = 0x10000000u; attempt < 0x20000000u && attempt + rounded < kLimit;
        attempt += kStep) {
     if (void* alias = tryRemap(attempt, VM_FLAGS_FIXED)) {
-      return alias;
+      return Low4GBRemap{alias, static_cast<size_t>(rounded), false};
     }
   }
-  return nullptr;
+  return {};
 #else
   (void)srcPageAlignedPtr;
   (void)size;
-  return nullptr;
+  return {};
 #endif
 }
 
-void unmapLow4GBRemap(void* aliasPtr, size_t size) noexcept {
+void unmapLow4GBRemap(Low4GBRemap remap) noexcept {
 #if defined(__APPLE__)
-  if (!aliasPtr || size == 0u) return;
+  if (!remap.ptr || remap.size == 0u) return;
+  if (remap.viaNt) {
+    if (auto ntFree = resolveNtFreeVirtualMemory()) {
+      void* base = remap.ptr;
+      size_t freeSize = 0;
+      ntFree(reinterpret_cast<void*>(static_cast<intptr_t>(-1)), &base, &freeSize, 0x8000u);
+      return;
+    }
+  }
   const mach_vm_size_t pageSize = static_cast<mach_vm_size_t>(vm_page_size);
   const mach_vm_size_t rounded =
-      ((static_cast<mach_vm_size_t>(size) + pageSize - 1u) / pageSize) * pageSize;
+      ((static_cast<mach_vm_size_t>(remap.size) + pageSize - 1u) / pageSize) * pageSize;
   mach_vm_deallocate(mach_task_self(),
-                     static_cast<mach_vm_address_t>(reinterpret_cast<uintptr_t>(aliasPtr)),
+                     static_cast<mach_vm_address_t>(reinterpret_cast<uintptr_t>(remap.ptr)),
                      rounded);
 #else
-  (void)aliasPtr;
-  (void)size;
+  (void)remap;
 #endif
 }
 
@@ -352,6 +416,7 @@ Low4GBAllocation acquireLow4GB(size_t size) {
       std::lock_guard guard(low4GBPoolMutex());
       if (auto block = low4GBPool().tryAcquire(size)) {
         dxmt9::perf::countSurfaceLockShadowPoolHit();
+        block->freshlyZeroed = false;
         return *block;
       }
     }

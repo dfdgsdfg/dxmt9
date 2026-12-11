@@ -4532,6 +4532,7 @@ public:
   // `advanceRetainerEpoch == false` to keep the warm set live until Present
   // unless headroom drops below a single chunk's worst-case retention delta.
   bool hasPresentOrReadback() const noexcept { return hasPresentOrReadback_; }
+  bool hasQueryIssue() const noexcept { return hasQueryIssue_; }
 
   bool willAdvanceRetainerEpoch(bool advanceRetainerEpoch) const noexcept {
     constexpr std::size_t kMidFrameReserveHeadroom =
@@ -4613,6 +4614,7 @@ private:
     emissionPayloadBytes_ = 0u;
     rectCount_ = 0u;
     hasPresentOrReadback_ = false;
+    hasQueryIssue_ = false;
     sparseCounts_ = {};
     surfaceCount_ = textureCount_ = bufferCount_ = shaderCount_ = declarationCount_ = queryCount_ =
         0u;
@@ -6378,6 +6380,8 @@ private:
     };
     if (recordType == D9C_COMMAND_RECORD_PRESENT || recordType == D9C_COMMAND_RECORD_READBACK) {
       hasPresentOrReadback_ = true;
+    } else if (recordType == D9C_COMMAND_RECORD_QUERY_ISSUE) {
+      hasQueryIssue_ = true;
     }
     return true;
   }
@@ -6650,14 +6654,17 @@ private:
       std::fill_n(payloadArenaPtr() + checkpoint.emissionPayloadBytes, count, std::byte{0});
     }
     bool anySyncRecord = false;
+    bool anyQueryIssue = false;
     for (std::size_t k = 0u; k < recordCount_; ++k) {
       const auto t = storage_->wireRecords[k].type;
       if (t == D9C_COMMAND_RECORD_PRESENT || t == D9C_COMMAND_RECORD_READBACK) {
         anySyncRecord = true;
-        break;
+      } else if (t == D9C_COMMAND_RECORD_QUERY_ISSUE) {
+        anyQueryIssue = true;
       }
     }
     hasPresentOrReadback_ = anySyncRecord;
+    hasQueryIssue_ = anyQueryIssue;
     rebuildPinIndexes();
   }
 
@@ -7685,6 +7692,7 @@ private:
   std::size_t emissionPayloadBytes_ = 0u;
   std::size_t rectCount_ = 0u;
   bool hasPresentOrReadback_ = false;
+  bool hasQueryIssue_ = false;
   std::size_t lastClearedBytes_ = 0u;
   std::uint32_t pinIndexGeneration_ = 1u;
   SparseCounts sparseCounts_{};

@@ -546,13 +546,16 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
     if (!record.texture) {
       record.texture = metal_direct::newTextureDirect(device, info);
     }
-    if (record.texture && formatPolicy.needsShaderReadView) {
+    const bool canShaderSample = (desc.pool != core::Pool::Scratch);
+    const bool canSrgbSample =
+        (desc.pool != core::Pool::Scratch && desc.pool != core::Pool::SystemMem);
+    if (record.texture && canShaderSample && formatPolicy.needsShaderReadView) {
       record.shaderReadTexture = metal_direct::newTextureViewDirect(
           WMT::Texture{record.texture.handle}, info.pixel_format, info.type, 0,
           info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
           formatPolicy.shaderReadSwizzle);
     }
-    if (record.texture && formatPolicy.supportsSrgbView) {
+    if (record.texture && canSrgbSample && formatPolicy.supportsSrgbView) {
       record.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
           WMT::Texture{record.texture.handle}, formatPolicy.srgbPixelFormat, info.type, 0,
           info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),

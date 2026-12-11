@@ -186,9 +186,11 @@ struct PeProductionSemanticRecorderState {
   bool sharedCommandRingActive = false;
   bool lastCommitUsedSharedCommandRing = false;
   bool chunkHasInStreamUploadCommit = false;
+  bool chunkHasPresent = false;
   bool chunkUsedPayloadFirst = false;
   bool inSyncUploadFlush = false;
   std::uint64_t presentEpochCounter = 0u;
+  std::uint64_t wirePresentOrdinal = 0u;
   IDirect3DSurface9* implicitDepthStencilSurface = nullptr;
   bool implicitDepthStencilAbsent = false;
 };

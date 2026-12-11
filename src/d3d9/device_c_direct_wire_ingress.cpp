@@ -255,7 +255,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
                                 DirectWireWarmPinCache* warmPinCache = nullptr,
                                 std::uint64_t completedSeqId = 0u,
                                 std::vector<std::uint32_t>* outTouchedWarmSlots = nullptr,
-                                D9CDevice* uploadDevice = nullptr) {
+                                D9CDevice* uploadDevice = nullptr, bool skipRecordScan = false) {
   ValidatedWireChunk candidate;
   candidate.inStreamUploads = std::move(out.inStreamUploads);
   std::array<std::uint32_t, 32> stackQueryRecs{};
@@ -264,37 +264,39 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
   std::array<std::uint32_t, 32> stackUploadRecs{};
   std::vector<std::uint32_t> heapUploadRecs;
   std::size_t uploadRecCount = 0u;
-  const std::uint32_t recTotal = static_cast<std::uint32_t>(view.records.size());
-  for (std::uint32_t ri = 0u; ri < recTotal; ++ri) {
-    const auto type = view.records[ri].type;
-    if (!isValidDirectWireV2Opcode(type)) return DirectWireIngressStatus::InvalidWire;
-    if (type == D9C_COMMAND_RECORD_PRESENT) {
-      candidate.hasPresent = true;
-    } else if (type == D9C_COMMAND_RECORD_READBACK) {
-      candidate.hasReadback = true;
-    } else if (type == D9C_COMMAND_RECORD_QUERY_ISSUE) {
-      if (outQueryIssues) {
-        if (queryRecCount < stackQueryRecs.size() && heapQueryRecs.empty()) {
-          stackQueryRecs[queryRecCount++] = ri;
-        } else {
-          if (heapQueryRecs.empty()) {
-            heapQueryRecs.assign(stackQueryRecs.begin(), stackQueryRecs.begin() + queryRecCount);
+  if (!skipRecordScan) {
+    const std::uint32_t recTotal = static_cast<std::uint32_t>(view.records.size());
+    for (std::uint32_t ri = 0u; ri < recTotal; ++ri) {
+      const auto type = view.records[ri].type;
+      if (!isValidDirectWireV2Opcode(type)) return DirectWireIngressStatus::InvalidWire;
+      if (type == D9C_COMMAND_RECORD_PRESENT) {
+        candidate.hasPresent = true;
+      } else if (type == D9C_COMMAND_RECORD_READBACK) {
+        candidate.hasReadback = true;
+      } else if (type == D9C_COMMAND_RECORD_QUERY_ISSUE) {
+        if (outQueryIssues) {
+          if (queryRecCount < stackQueryRecs.size() && heapQueryRecs.empty()) {
+            stackQueryRecs[queryRecCount++] = ri;
+          } else {
+            if (heapQueryRecs.empty()) {
+              heapQueryRecs.assign(stackQueryRecs.begin(), stackQueryRecs.begin() + queryRecCount);
+            }
+            heapQueryRecs.push_back(ri);
+            ++queryRecCount;
           }
-          heapQueryRecs.push_back(ri);
-          ++queryRecCount;
         }
-      }
-    } else if (type == D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES) {
-      if (uploadDevice) {
-        if (uploadRecCount < stackUploadRecs.size() && heapUploadRecs.empty()) {
-          stackUploadRecs[uploadRecCount++] = ri;
-        } else {
-          if (heapUploadRecs.empty()) {
-            heapUploadRecs.assign(stackUploadRecs.begin(),
-                                  stackUploadRecs.begin() + uploadRecCount);
+      } else if (type == D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES) {
+        if (uploadDevice) {
+          if (uploadRecCount < stackUploadRecs.size() && heapUploadRecs.empty()) {
+            stackUploadRecs[uploadRecCount++] = ri;
+          } else {
+            if (heapUploadRecs.empty()) {
+              heapUploadRecs.assign(stackUploadRecs.begin(),
+                                    stackUploadRecs.begin() + uploadRecCount);
+            }
+            heapUploadRecs.push_back(ri);
+            ++uploadRecCount;
           }
-          heapUploadRecs.push_back(ri);
-          ++uploadRecCount;
         }
       }
     }
@@ -831,11 +833,11 @@ DirectWireIngressStatus captureValidatedView(
     const DirectWireIngressHooks& hooks, DirectWireSlabPool* pool, ValidatedWireChunk& out,
     QueryIssueBatch& queryIssues, DirectWireSlab* preAdoptedSlab = nullptr,
     DirectWireWarmPinCache* warmPinCache = nullptr, std::uint64_t completedSeqId = 0u,
-    std::vector<std::uint32_t>* outTouchedWarmSlots = nullptr,
-    D9CDevice* uploadDevice = nullptr) noexcept {
+    std::vector<std::uint32_t>* outTouchedWarmSlots = nullptr, D9CDevice* uploadDevice = nullptr,
+    bool skipRecordScan = false) noexcept {
   try {
     return capture(view, registry, hooks, pool, out, &queryIssues, preAdoptedSlab, warmPinCache,
-                   completedSeqId, outTouchedWarmSlots, uploadDevice);
+                   completedSeqId, outTouchedWarmSlots, uploadDevice, skipRecordScan);
   } catch (...) {
     return DirectWireIngressStatus::AllocationFailed;
   }
@@ -882,7 +884,7 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
                                     queue.completedSeqIdFast(), &touchedSlots, device);
       },
       &device->warmPinCache, &observedPresentOrd);
-  if (hr == core::D3D_OK && observedPresentOrd != 0u) {
+  if (hr == core::D3D_OK && observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
     device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
   }
   return hr;
@@ -912,7 +914,7 @@ std::int32_t commitDirectWireChunk(D9CDevice* device,
                                     queue.completedSeqIdFast(), &touchedSlots, device);
       },
       &device->warmPinCache, &observedPresentOrd);
-  if (hr == core::D3D_OK && observedPresentOrd != 0u) {
+  if (hr == core::D3D_OK && observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
     device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
   }
   return hr;
@@ -947,7 +949,7 @@ std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
         return status;
       },
       &device->warmPinCache, &observedPresentOrd);
-  if (hr == core::D3D_OK && observedPresentOrd != 0u) {
+  if (hr == core::D3D_OK && observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
     device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
   }
   return hr;
@@ -1022,6 +1024,11 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     const bool isPayloadFirst = (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST) != 0u;
     const bool hasUploadCommit =
         (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT) != 0u;
+    const bool skipRecordScan =
+        !fullValidate && (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY) != 0u &&
+        (slotMeta.flags & (D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED |
+                           D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT |
+                           D9C_SHARED_COMMAND_SLOT_FLAG_HAS_QUERY_ISSUE)) == 0u;
     ImportedChunkView view;
     const bool validIngress =
         !fullValidate
@@ -1051,7 +1058,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
           const auto status = captureValidatedView(
               view, device->wireObjects, directHooks(device), nullptr, owned, queryIssues, &adopted,
               &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots,
-              hasUploadCommit ? device : nullptr);
+              hasUploadCommit ? device : nullptr, skipRecordScan);
           if (status != DirectWireIngressStatus::Accepted) return status;
           owned.sectionsValidated = true;
           owned.deferredValidateFn = nullptr;
@@ -1070,7 +1077,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       return hr;
     }
     __atomic_store_n(&hdr->consumerSeq, cons + 1u, __ATOMIC_RELEASE);
-    if (observedPresentOrd != 0u) {
+    if (observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
       device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
     }
     if (outPresentOrdinal && slotPresentOrdinal != 0u) {
@@ -1177,7 +1184,7 @@ std::int32_t commitDirectWireSharedCommandSlot(
         return status;
       },
       &device->warmPinCache, &observedPresentOrd);
-  if (hr == core::D3D_OK && observedPresentOrd != 0u) {
+  if (hr == core::D3D_OK && observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
     device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
   }
   return hr;

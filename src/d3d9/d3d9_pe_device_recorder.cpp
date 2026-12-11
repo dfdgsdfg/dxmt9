@@ -716,6 +716,7 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEve
     semanticRecorderState_->chunkRetainedStreamMask = 0u;
     semanticRecorderState_->chunkRetainedIndexBuffer = false;
     semanticRecorderState_->chunkHasInStreamUploadCommit = false;
+    semanticRecorderState_->chunkHasPresent = false;
     semanticRecorderState_->chunkUsedPayloadFirst = false;
   }
   if (semanticRecorderState_) {
@@ -804,12 +805,16 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     slotMeta.recordCount = chunk.recordCount;
     slotMeta.handleCount = chunk.handleCount;
     slotMeta.seqToken = nextSeq;
-    std::uint64_t slotFlags = syncRequired ? D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED : 0ull;
+    std::uint64_t slotFlags = D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY |
+                              (syncRequired ? D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED : 0ull);
     if (sr->chunkUsedPayloadFirst) {
       slotFlags |= D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST;
     }
     if (sr->chunkHasInStreamUploadCommit) {
       slotFlags |= D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT;
+    }
+    if (semanticOwner->hasQueryIssue()) {
+      slotFlags |= D9C_SHARED_COMMAND_SLOT_FLAG_HAS_QUERY_ISSUE;
     }
     slotMeta.flags = slotFlags;
     slotMeta.producerIdentity = chunk.producerIdentity;
@@ -822,9 +827,20 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
         commitReason == PeRecorderFlushReason::StateBlock ||
         (commitReason == PeRecorderFlushReason::Present && ((sr->presentEpochCounter & 63u) == 0u));
     const bool willAdvanceEpoch = semanticOwner->willAdvanceRetainerEpoch(baseAdvanceEpoch);
-    const bool needSyncDoorbell = dxmt9PeRecorderFaultsEnabled() || syncRequired ||
-                                  willAdvanceEpoch ||
-                                  !reasonCanSkipCommandRingDoorbell(commitReason) || ringFailStop;
+    bool presentWithinLatency = false;
+    if (commitReason == PeRecorderFlushReason::Present && sr->chunkHasPresent && !syncRequired &&
+        !willAdvanceEpoch && !ringFailStop && !dxmt9PeRecorderFaultsEnabled()) {
+      const std::uint64_t nextPresentOrdinal = sr->wirePresentOrdinal + 1u;
+      const std::uint32_t latency =
+          std::min<std::uint32_t>(std::max<std::uint32_t>(1u, maxFrameLatencyShadow_), 2u);
+      const std::uint64_t targetOrd =
+          nextPresentOrdinal > latency ? (nextPresentOrdinal - latency) : 0u;
+      presentWithinLatency = (targetOrd == 0u) || (__atomic_load_n(&hdr->completedPresentOrdinal,
+                                                                   __ATOMIC_ACQUIRE) >= targetOrd);
+    }
+    const bool needSyncDoorbell =
+        dxmt9PeRecorderFaultsEnabled() || willAdvanceEpoch || ringFailStop || syncRequired ||
+        (!presentWithinLatency && !reasonCanSkipCommandRingDoorbell(commitReason));
     if (needSyncDoorbell) {
       bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
           dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 1u, &chunk.producerIdentity));
@@ -1749,9 +1765,13 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
          (!semanticRecorderState_ || (semanticRecorderState_->presentEpochCounter++ & 63u) == 0u));
     (void)semanticOwner->settle(advanceRetainerEpoch);
     if (semanticRecorderState_) {
+      if (semanticRecorderState_->chunkHasPresent) {
+        ++semanticRecorderState_->wirePresentOrdinal;
+      }
       semanticRecorderState_->chunkRetainedStreamMask = 0u;
       semanticRecorderState_->chunkRetainedIndexBuffer = false;
       semanticRecorderState_->chunkHasInStreamUploadCommit = false;
+      semanticRecorderState_->chunkHasPresent = false;
       semanticRecorderState_->chunkUsedPayloadFirst = false;
       semanticRecorderState_->cadenceBytes = 0u;
     }
