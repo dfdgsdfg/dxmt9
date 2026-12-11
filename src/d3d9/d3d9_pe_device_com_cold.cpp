@@ -3251,8 +3251,9 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
   auto* const semanticTokens = scalarSemanticObserver();
   snapshot.renderStates().forEach([&](RenderStateSlot key, DWORD value) {
     if (replayThroughPe) {
-      DWORD current{};
-      if (recorderState_.peState.renderStateShadowTyped().get(key, current) && current == value) {
+      std::uint32_t current{};
+      if (recorderState_.peState.renderStateShadowTyped().get(key, current) &&
+          current == static_cast<std::uint32_t>(value)) {
         return;
       }
     }
@@ -3273,38 +3274,39 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
                                             rawSlot(key));
     }
   });
-  snapshot.textureStageStates().forEach([&](TextureStageIndex stage, TextureStageStateType type,
-                                            DWORD value) {
-    if (replayThroughPe) {
-      DWORD current{};
-      if (recorderState_.peState.tssShadowTyped().get(stage, type, current) && current == value) {
-        return;
-      }
-    }
-    recorderState_.peState.maintenance().tssShadowTyped().set(stage, type, value);
-    if (replayThroughPe) {
-      recorderState_.peState.maintenance().pendingTssTyped().set(stage, type, value);
-      if (semanticTokens) {
-        const bool tokenRecorded =
-            semanticTokens->record(dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState,
-                                   rawSlot(stage), rawSlot(type));
-        DXMT_ASSERT(tokenRecorded);
-        (void)tokenRecorded;
-      }
-    } else {
-      recorderState_.peState.maintenance().pendingTssTyped().erase(stage, type);
-    }
-    if (!replayThroughPe && semanticTokens) {
-      (void)semanticTokens->eraseSuperseded(
-          dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState, rawSlot(stage),
-          rawSlot(type));
-    }
-  });
+  snapshot.textureStageStates().forEach(
+      [&](TextureStageIndex stage, TextureStageStateType type, DWORD value) {
+        if (replayThroughPe) {
+          std::uint32_t current{};
+          if (recorderState_.peState.tssShadowTyped().get(stage, type, current) &&
+              current == static_cast<std::uint32_t>(value)) {
+            return;
+          }
+        }
+        recorderState_.peState.maintenance().tssShadowTyped().set(stage, type, value);
+        if (replayThroughPe) {
+          recorderState_.peState.maintenance().pendingTssTyped().set(stage, type, value);
+          if (semanticTokens) {
+            const bool tokenRecorded =
+                semanticTokens->record(dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState,
+                                       rawSlot(stage), rawSlot(type));
+            DXMT_ASSERT(tokenRecorded);
+            (void)tokenRecorded;
+          }
+        } else {
+          recorderState_.peState.maintenance().pendingTssTyped().erase(stage, type);
+        }
+        if (!replayThroughPe && semanticTokens) {
+          (void)semanticTokens->eraseSuperseded(
+              dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState, rawSlot(stage),
+              rawSlot(type));
+        }
+      });
   snapshot.samplerStates().forEach([&](SamplerIndex sampler, SamplerStateType type, DWORD value) {
     if (replayThroughPe) {
-      DWORD current{};
+      std::uint32_t current{};
       if (recorderState_.peState.samplerStateShadowTyped().get(sampler, type, current) &&
-          current == value) {
+          current == static_cast<std::uint32_t>(value)) {
         return;
       }
     }

@@ -1650,6 +1650,7 @@ class D3D9VolumeImpl final : public IDirect3DVolume9 {
   D3D9PeDiagnosticObserver* diagnostics_;
   UINT level_;
   bool defaultPoolTracked_ = false;
+  bool isExtendedDevice_ = false;
   dxmt9::d3d9::pe::TextureRef wireObject_{};
   dxmt9::util::ComPrivateData privateData_{};
 
