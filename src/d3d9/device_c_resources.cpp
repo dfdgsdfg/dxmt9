@@ -1008,6 +1008,24 @@ bool executeTextureUploadInlineTask(void* ctx,
     }
     return false;
   }
+  bool ok = true;
+  if (state->hasShadow && state->shadow.deferredNativeBacking && state->shadow.shadow.ptr &&
+      encodeFn) {
+    if (const auto direct = state->texture->prepareDirectShadowInlineUpload(
+            state->subresource, static_cast<const dxmt9::core::u8*>(state->shadow.shadow.ptr),
+            state->shadow.shadow.size, state->shadow.rowBytes, state->shadow.nativePitch,
+            state->shadow.rows, state->shadow.slices, state->shadow.shadowSlicePitch);
+        direct) {
+      ok = encodeFn(encoderCtx, state->texture->handle(), state->subresource, direct->width,
+                    direct->height, direct->depth, direct->pitch, direct->slicePitch,
+                    direct->bytes.data(), direct->bytes.size());
+      releaseLow4GB(state->shadow.shadow);
+      state->shadow.shadow = {};
+      state->shadow.deferredNativeBacking = false;
+      state->markCompletedOnce();
+      return ok;
+    }
+  }
   if (state->hasShadow) {
     if (state->shadow.deferredNativeBacking) {
       state->shadow.nativePtr = state->texture->ensureAndGetLevelData(state->subresource);
@@ -1021,7 +1039,6 @@ bool executeTextureUploadInlineTask(void* ctx,
       state->shadow.shadow = {};
     }
   }
-  bool ok = true;
   if (const auto prepared = state->texture->prepareInlineUpload(state->subresource);
       prepared && encodeFn) {
     ok = encodeFn(encoderCtx, state->texture->handle(), state->subresource, prepared->width,
@@ -1042,7 +1059,7 @@ bool tryEnqueueOffloadedTextureUnlock(D9CTexture* tex, uint32_t level, ShadowLoc
                                       bool isDynamic) {
   (void)isDynamic;
   if (!tex || !tex->obj || !tex->device || !tex->device->directWireEnabled || tex->palettized ||
-      tex->sharedOpened) {
+      tex->sharedOpened || tex->obj->desc().pool == dxmt9::core::Pool::SystemMem) {
     return false;
   }
   const auto upper = tex->device->dev().upperDevice();

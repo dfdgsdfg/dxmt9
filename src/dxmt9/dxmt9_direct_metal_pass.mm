@@ -41,6 +41,7 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
   untrackRing(constRing_);
   untrackRing(texUploadRing_);
   untrackBuf(staticFanIndexBuffer_.handle);
+  untrackBuf(directVsBankDummyBuffer_.handle);
   untrackBuf(argbufDummyBuffer_.handle);
   untrackBuf(argbufDummyTexture_.handle);
   untrackBuf(activeCbVisibility_.buffer.handle);
@@ -410,8 +411,10 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
   auto scope = getDirectWireActiveOcclusionScope(queue_);
+  const bool passMayUseQuery = !hints.valid || hints.hasQuery || hints.openAtChunkEnd;
   const bool attachVisibility =
-      (scope && scope->count) || (inPassOcclusionEnabled() && deviceUsesOcclusionQueries_);
+      (scope && scope->count) ||
+      (inPassOcclusionEnabled() && deviceUsesOcclusionQueries_ && passMayUseQuery);
   std::size_t visSlot = 0;
   bool reserveVisSlot = false;
   id<MTLBuffer> visMtlBuf = nil;
@@ -535,11 +538,17 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         const std::uint64_t texEpoch = pool.textureArenaEpoch();
         if (texEpoch != lastTableTexEpoch_) {
           bindingShadow_.invalidateAllTextures();
+          boundTexShapes_ = {};
+          boundWritableTexMask_ = 0u;
+          suppressedAliasTexMask_ = 0u;
+          tableTexInvalidated_ = true;
           lastTableTexEpoch_ = texEpoch;
         }
         const std::uint64_t bufEpoch = pool.bufferArenaEpoch();
         if (bufEpoch != lastTableBufEpoch_) {
           bindingShadow_.invalidateAllStreams();
+          cachedIbViewValid_ = false;
+          tableBufInvalidated_ = true;
           lastTableBufEpoch_ = bufEpoch;
         }
         if (reserveVisSlot) {
@@ -570,7 +579,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   activeDs_ = ds;
   activePassHints_ = hints;
   writesOut = activeWriteTextures_ = writes;
-  boundTexShapes_ = {};
+  passTexRevalidateMask_ |= suppressedAliasTexMask_ | boundWritableTexMask_;
   resetPerPassEncoderBindings();
   renderPassOpen_ = true;
   activeCbHasEncodedWork_ = true;
@@ -625,11 +634,7 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   lastPsoKey_ = {};
   lastPsoArgbufResourceArray_ = false;
   hasBoundDepthState_ = false;
-  hasBoundLodBias_ = false;
   lastBoundSamplerLodBias_ = false;
-  hasBoundFfpVs_ = false;
-  lastFfpVsWasCompact_ = false;
-  hasBoundFfpPs_ = false;
   hasBoundVolatile_ = false;
   hasBoundArgbuf_ = false;
   lastArgbufSlotCount_ = 0;

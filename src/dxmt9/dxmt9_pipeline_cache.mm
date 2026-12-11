@@ -91,11 +91,14 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
   modeBits = mix(modeBits, static_cast<u64>(key.clipPlanes));
   modeBits = mix(modeBits, static_cast<u64>(key.fogActive));
   modeBits = mix(modeBits, static_cast<u64>(key.alphaTestActive));
+  modeBits = mix(modeBits, static_cast<u64>(key.fogConfig));
+  modeBits = mix(modeBits, static_cast<u64>(key.alphaTestFunc));
   modeBits = mix(modeBits, static_cast<u64>(key.alphaToCoverage));
   modeBits = mix(modeBits, static_cast<u64>(key.tileFfpMode));
   modeBits = mix(modeBits, static_cast<u64>(key.tileFfpBaseColor));
   modeBits = mix(modeBits, static_cast<u64>(key.argbufHybridMode));
   modeBits = mix(modeBits, static_cast<u64>(key.argbufResourceArray));
+  modeBits = mix(modeBits, static_cast<u64>(key.vsDirectBankedFloat));
   modeBits = mix(modeBits, static_cast<u64>(key.samplerLodBias));
   modeBits = mix(modeBits, static_cast<u64>(key.airBackend));
   modeBits = mix(modeBits, static_cast<u64>(key.fragmentlessDepthOnly));
@@ -776,6 +779,8 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // across all 8 compare funcs.
   hash = mix(hash, static_cast<u64>(key.fogActive));
   hash = mix(hash, static_cast<u64>(key.alphaTestActive));
+  hash = mix(hash, static_cast<u64>(key.fogConfig));
+  hash = mix(hash, static_cast<u64>(key.alphaTestFunc));
   hash = mix(hash, static_cast<u64>(key.alphaToCoverage));
   hash = mix(hash, static_cast<u64>(key.multisampleMaskActive));
   // R-BACK-13.3: tile_ffp_mode participates in the PSO key hash so the
@@ -796,6 +801,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // shader live in distinct cache slots — keeps the default lane
   // byte-identical.
   hash = mix(hash, static_cast<u64>(key.argbufResourceArray));
+  hash = mix(hash, static_cast<u64>(key.vsDirectBankedFloat));
   // gap_d3d9 B.3: the LOD-bias gate bit participates in the key hash so the
   // bias-on (slot-4 + bias()) and bias-off (plain sample) variants of the same
   // shader hit distinct cache slots.
@@ -1455,8 +1461,12 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
           if (!sourceKey.fragmentlessDepthOnly) {
             const metal_direct::FragmentFunctionConstants fc{
                 .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
-                .alphaTestActive = sourceKey.alphaTestActive,
-                .fogActive = sourceKey.fogActive,
+                .alphaTestFunc = sourceKey.alphaTestFunc != 0u
+                                     ? static_cast<std::uint32_t>(sourceKey.alphaTestFunc)
+                                     : (sourceKey.alphaTestActive ? 8u : 0u),
+                .fogConfig = sourceKey.fogConfig != 0u
+                                 ? static_cast<std::uint32_t>(sourceKey.fogConfig)
+                                 : (sourceKey.fogActive ? 5u : 0u),
             };
             fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
                      ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
@@ -1499,8 +1509,12 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
         if (!sourceKey.fragmentlessDepthOnly) {
           const metal_direct::FragmentFunctionConstants fc{
               .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
-              .alphaTestActive = sourceKey.alphaTestActive,
-              .fogActive = sourceKey.fogActive,
+              .alphaTestFunc = sourceKey.alphaTestFunc != 0u
+                                   ? static_cast<std::uint32_t>(sourceKey.alphaTestFunc)
+                                   : (sourceKey.alphaTestActive ? 8u : 0u),
+              .fogConfig = sourceKey.fogConfig != 0u
+                               ? static_cast<std::uint32_t>(sourceKey.fogConfig)
+                               : (sourceKey.fogActive ? 5u : 0u),
           };
           fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
                    ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
@@ -1575,8 +1589,12 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
         if (!sourceKey.fragmentlessDepthOnly) {
           const metal_direct::FragmentFunctionConstants fc{
               .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
-              .alphaTestActive = sourceKey.alphaTestActive,
-              .fogActive = sourceKey.fogActive,
+              .alphaTestFunc = sourceKey.alphaTestFunc != 0u
+                                   ? static_cast<std::uint32_t>(sourceKey.alphaTestFunc)
+                                   : (sourceKey.alphaTestActive ? 8u : 0u),
+              .fogConfig = sourceKey.fogConfig != 0u
+                               ? static_cast<std::uint32_t>(sourceKey.fogConfig)
+                               : (sourceKey.fogActive ? 5u : 0u),
           };
           fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
                    ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
@@ -1887,6 +1905,8 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   // stay in lockstep. Alpha-test compare-func toggles reuse the alpha-active PSO.
   key.fogActive = state::fragmentFogCouldApply(hot.renderStates);
   key.alphaTestActive = state::fragmentAlphaTestEnabled(hot.renderStates);
+  key.fogConfig = state::resolveFragmentFogConfig(hot.renderStates);
+  key.alphaTestFunc = state::resolveFragmentAlphaTestMode(hot.renderStates);
   // R-FORMAT-13: alpha-to-coverage is driven by the cross-vendor render-state
   // hack on D3DRS_ADAPTIVETESS_Y. Writing the ATOC FOURCC (or the ATI A2M1
   // alias) enables it; 0, the A2M0 alias, or any other value leaves it
@@ -1948,6 +1968,8 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.clipPlanes = input.clipPlaneMask != 0;
   key.fogActive = state::fragmentFogCouldApply(input.renderStates);
   key.alphaTestActive = stateOr(core::RS_ALPHA_TEST_ENABLE, 0u) != 0u;
+  key.fogConfig = state::resolveFragmentFogConfig(input.renderStates);
+  key.alphaTestFunc = state::resolveFragmentAlphaTestMode(input.renderStates);
   const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
   key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
   bool lodBiasNonzero = false;

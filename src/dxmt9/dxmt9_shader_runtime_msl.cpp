@@ -3,6 +3,7 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
+#include "dxmt9_vs_const_banks.hpp"
 
 #include <algorithm>
 #include <array>
@@ -350,6 +351,26 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       }
     };
 
+    const bool directVsBanked = !argbufHybrid && abi.usesVsBankedFloat;
+    if (directVsBanked && mod.hasRelativeConstReads) {
+      out << "inline float4 dxmt9_read_vs_bank_direct(uint idx,\n";
+      out << "    constant float4* b0, constant float4* b1, constant float4* b2, constant float4* "
+             "b3,\n";
+      out << "    constant float4* b4, constant float4* b5, constant float4* b6, constant float4* "
+             "b7) {\n";
+      out << "  const uint o = idx & 31u;\n";
+      out << "  switch (idx >> 5u) {\n";
+      out << "    case 0u: return b0[o];\n";
+      out << "    case 1u: return b1[o];\n";
+      out << "    case 2u: return b2[o];\n";
+      out << "    case 3u: return b3[o];\n";
+      out << "    case 4u: return b4[o];\n";
+      out << "    case 5u: return b5[o];\n";
+      out << "    case 6u: return b6[o];\n";
+      out << "    default: return b7[o];\n";
+      out << "  }\n";
+      out << "}\n";
+    }
     out << "vertex VSOut dxmt9_vs(uint vid [[vertex_id]],\n";
     out << "                     uint iid [[instance_id]],\n";
     if (abi.vertexFetchMode == VertexFetchMode::StageIn) {
@@ -358,8 +379,15 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
     if (argbufHybrid) {
       out << "                     constant ArgbufLayout& abuf [[buffer("
           << shaders::kArgbufHybridBindSlot << ")]],\n";
-    } else {
+    } else if (abi.usesVsConsts) {
       out << "                     constant VsConsts& vsConsts [[buffer(0)]],\n";
+    }
+    if (directVsBanked) {
+      for (u32 b = 0u; b < uniform::kVsConstBankCount; ++b) {
+        if ((abi.usedVsBankMask & (1u << b)) == 0u) continue;
+        out << "                     constant float4* vsBank" << b << " [[buffer("
+            << (uniform::kVsConstBankDirectBaseSlot + b) << ")]],\n";
+      }
     }
     if (abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
       out << "                     device const uchar* stream0 [[buffer(1)]],\n";
@@ -379,7 +407,9 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       out << "  constant ProgVsFixupConsts& ffpVs = *reinterpret_cast<constant "
              "ProgVsFixupConsts*>(abuf.ffpVs);\n";
     }
-    out << "  (void)vsConsts;\n";
+    if (argbufHybrid || abi.usesVsConsts) {
+      out << "  (void)vsConsts;\n";
+    }
     out << "  (void)ffpVs;\n";
     out << "  (void)vid;\n";
     out << "  (void)iid;\n";
@@ -447,8 +477,8 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
     }
     if (abi.useFunctionConstants) {
       out << "constant uint dxmt9_fc_x8_mask [[function_constant(0)]];\n";
-      out << "constant bool dxmt9_fc_alpha_test [[function_constant(1)]];\n";
-      out << "constant bool dxmt9_fc_fog [[function_constant(2)]];\n";
+      out << "constant uint dxmt9_fc_alpha_test [[function_constant(1)]];\n";
+      out << "constant uint dxmt9_fc_fog [[function_constant(2)]];\n";
     }
 
     out << "fragment FSOut dxmt9_fs(VSOut in [[stage_in]],\n";
@@ -617,7 +647,8 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       }
       if (isVs && abi.usesVsBankedFloat) {
         const u32 c = std::min(x.index, maxConstIdx);
-        return "abuf.vsBank" + std::to_string(c >> 5u) + "[" + std::to_string(c & 31u) + "]";
+        return std::string(argbufHybrid ? "abuf.vsBank" : "vsBank") + std::to_string(c >> 5u) +
+               "[" + std::to_string(c & 31u) + "]";
       }
       const u32 c = std::min(x.index, maxConstIdx);
       return std::string(isVs ? "vsConsts.vsFloatConst[" : "psConsts.psFloatConst[") +
@@ -628,7 +659,10 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
         << " + " << vname(*x.relAddr) << ", 0, " << static_cast<i32>(maxConstIdx) << "));\n";
     std::string expr =
         (isVs && abi.usesVsBankedFloat)
-            ? ("dxmt9_read_vs_bank(abuf, " + riVar + ")")
+            ? (argbufHybrid ? ("dxmt9_read_vs_bank(abuf, " + riVar + ")")
+                            : ("dxmt9_read_vs_bank_direct(" + riVar +
+                               ", vsBank0, vsBank1, vsBank2, vsBank3, vsBank4, vsBank5, vsBank6, "
+                               "vsBank7)"))
             : (std::string(isVs ? "vsConsts.vsFloatConst[" : "psConsts.psFloatConst[") + riVar +
                "]");
     if (hoistDefFloats) {

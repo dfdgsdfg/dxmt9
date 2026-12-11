@@ -66,7 +66,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     activePassEagerDiscard = 0u;
     activePassEagerColorDiscard = 0u;
     state_.onRenderPassClosed();
-    state_.encoderDirty = kAllEncoderDirtyBits;
+    state_.encoderDirty = encoderDirtyAfterMetal4PassClose();
     passHazardFree = false;
   };
   std::uint32_t i = 0;
@@ -102,7 +102,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     ++result.pendingClearsFlushed;
     ops.closeRenderPass();
     pending.reset();
-    state_.encoderDirty = kAllEncoderDirtyBits;
+    state_.encoderDirty = state_.encoderDirty | encoderDirtyAfterMetal4PassClose();
     return true;
   };
   auto split = [&](bool more, bool passBoundary) {

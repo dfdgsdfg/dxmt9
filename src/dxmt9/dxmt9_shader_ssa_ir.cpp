@@ -3325,9 +3325,7 @@ VerifyResult verifyIr(const IrModule& mod) {
                       "LoadFunctionConstant requires abiContract with useFunctionConstants enabled";
                   return false;
                 }
-                const ValueType expected = (p.id == FunctionConstantId::X8AlphaOneMask)
-                                               ? ValueType::u32Ty(1u)
-                                               : ValueType::boolTy(1u);
+                const ValueType expected = ValueType::u32Ty(1u);
                 if (inst.type != expected) {
                   err = "LoadFunctionConstant result type mismatch";
                   return false;

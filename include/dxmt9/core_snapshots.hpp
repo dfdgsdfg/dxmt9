@@ -1889,6 +1889,9 @@ public:
 
   void finishOffloadedUnlock(u32 subresource);
   std::optional<InlineUploadData> prepareInlineUpload(u32 subresource) const;
+  std::optional<InlineUploadData> prepareDirectShadowInlineUpload(
+      u32 subresource, const u8* shadowPtr, std::size_t shadowSize, u32 shadowRowBytes,
+      u32 shadowPitch, u32 shadowRows, u32 shadowSlices, u32 shadowSlicePitch);
   void releaseCpuMirrorIfEligible(u32 subresource);
   void unlockRectReadOnly(u32 subresource);
   std::shared_ptr<Surface> surfaceLevel(u32 subresource);

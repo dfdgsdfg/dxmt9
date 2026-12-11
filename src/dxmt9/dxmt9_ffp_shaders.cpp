@@ -1164,8 +1164,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   }
   if (fcEnabled) {
     out << "constant uint dxmt9_fc_x8_mask [[function_constant(0)]];\n";
-    out << "constant bool dxmt9_fc_alpha_test [[function_constant(1)]];\n";
-    out << "constant bool dxmt9_fc_fog [[function_constant(2)]];\n";
+    out << "constant uint dxmt9_fc_alpha_test [[function_constant(1)]];\n";
+    out << "constant uint dxmt9_fc_fog [[function_constant(2)]];\n";
   }
   if (context.x8AlphaOneTextureMask != 0u || (fcEnabled && hasTextureParams)) {
     out << "inline float4 dxmt9_x8_alpha_one(float4 color) {\n";
@@ -1497,23 +1497,38 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   // semantics to the historical ffpPs.alphaTestFunc switch.
   if (emitAlphaTest) {
     if (fcEnabled) {
-      out << "  if (dxmt9_fc_alpha_test) {\n";
-    }
-    out << "  if (fsVolatile.alphaTest != 0u) {\n";
-    out << "    bool pass = true;\n";
-    out << "    switch (fsVolatile.alphaTest) {\n";
-    out << "      case 2u: pass = color.a < fsVolatile.alphaRef; break;\n";
-    out << "      case 3u: pass = color.a == fsVolatile.alphaRef; break;\n";
-    out << "      case 4u: pass = color.a <= fsVolatile.alphaRef; break;\n";
-    out << "      case 5u: pass = color.a > fsVolatile.alphaRef; break;\n";
-    out << "      case 6u: pass = color.a != fsVolatile.alphaRef; break;\n";
-    out << "      case 7u: pass = color.a >= fsVolatile.alphaRef; break;\n";
-    out << "      case 8u: pass = true; break;\n";
-    out << "      default: pass = true; break;\n";
-    out << "    }\n";
-    out << "    if (!pass) { discard_fragment(); }\n";
-    out << "  }\n";
-    if (fcEnabled) {
+      out << "  if (dxmt9_fc_alpha_test != 0u) {\n";
+      out << "    const uint alphaFunc = (dxmt9_fc_alpha_test == 8u) ? fsVolatile.alphaTest : "
+             "dxmt9_fc_alpha_test;\n";
+      out << "    if (alphaFunc != 0u) {\n";
+      out << "      bool pass = true;\n";
+      out << "      switch (alphaFunc) {\n";
+      out << "        case 2u: pass = color.a < fsVolatile.alphaRef; break;\n";
+      out << "        case 3u: pass = color.a == fsVolatile.alphaRef; break;\n";
+      out << "        case 4u: pass = color.a <= fsVolatile.alphaRef; break;\n";
+      out << "        case 5u: pass = color.a > fsVolatile.alphaRef; break;\n";
+      out << "        case 6u: pass = color.a != fsVolatile.alphaRef; break;\n";
+      out << "        case 7u: pass = color.a >= fsVolatile.alphaRef; break;\n";
+      out << "        case 8u: pass = true; break;\n";
+      out << "        default: pass = true; break;\n";
+      out << "      }\n";
+      out << "      if (!pass) { discard_fragment(); }\n";
+      out << "    }\n";
+      out << "  }\n";
+    } else {
+      out << "  if (fsVolatile.alphaTest != 0u) {\n";
+      out << "    bool pass = true;\n";
+      out << "    switch (fsVolatile.alphaTest) {\n";
+      out << "      case 2u: pass = color.a < fsVolatile.alphaRef; break;\n";
+      out << "      case 3u: pass = color.a == fsVolatile.alphaRef; break;\n";
+      out << "      case 4u: pass = color.a <= fsVolatile.alphaRef; break;\n";
+      out << "      case 5u: pass = color.a > fsVolatile.alphaRef; break;\n";
+      out << "      case 6u: pass = color.a != fsVolatile.alphaRef; break;\n";
+      out << "      case 7u: pass = color.a >= fsVolatile.alphaRef; break;\n";
+      out << "      case 8u: pass = true; break;\n";
+      out << "      default: pass = true; break;\n";
+      out << "    }\n";
+      out << "    if (!pass) { discard_fragment(); }\n";
       out << "  }\n";
     }
   }
@@ -1524,13 +1539,30 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   // predicate, so a fog-disabled draw now omits the call and its per-fragment
   // ffpPs.fog* loads entirely instead of runtime-gating them.
   if (emitFog && key.fogMode != FogMode::None && (fcFogEligible || context.fogActive)) {
-    if (fcFogEligible) {
-      out << "  if (dxmt9_fc_fog) {\n";
-    }
-    out << "  float fogDepth = color.a;\n";
-    out << "  color = dxmt9_apply_fog(color, ffpPs, fogDepth, in.fogFactor);\n";
-    if (fcFogEligible) {
+    if (fcEnabled) {
+      out << "  if (dxmt9_fc_fog != 0u) {\n";
+      out << "    if (dxmt9_fc_fog == 4u) {\n";
+      out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, saturate(in.fogFactor)), "
+             "color.a);\n";
+      out << "    } else if (dxmt9_fc_fog == 1u) {\n";
+      out << "      float f = saturate((ffpPs.fogEnd - color.a) / max(ffpPs.fogEnd - "
+             "ffpPs.fogStart, 1.0e-6f));\n";
+      out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
+      out << "    } else if (dxmt9_fc_fog == 2u) {\n";
+      out << "      float f = saturate(exp(-ffpPs.fogDensity * color.a));\n";
+      out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
+      out << "    } else if (dxmt9_fc_fog == 3u) {\n";
+      out << "      float d = ffpPs.fogDensity * color.a;\n";
+      out << "      float f = saturate(exp(-(d * d)));\n";
+      out << "      color = float4(mix(ffpPs.fogColor.rgb, color.rgb, f), color.a);\n";
+      out << "    } else {\n";
+      out << "      float fogDepth = color.a;\n";
+      out << "      color = dxmt9_apply_fog(color, ffpPs, fogDepth, in.fogFactor);\n";
+      out << "    }\n";
       out << "  }\n";
+    } else {
+      out << "  float fogDepth = color.a;\n";
+      out << "  color = dxmt9_apply_fog(color, ffpPs, fogDepth, in.fogFactor);\n";
     }
   }
   emitFfpReturnOut("color");

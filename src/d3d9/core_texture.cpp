@@ -495,6 +495,52 @@ std::optional<Texture::InlineUploadData> Texture::prepareInlineUpload(u32 subres
   };
 }
 
+std::optional<Texture::InlineUploadData> Texture::prepareDirectShadowInlineUpload(
+    u32 subresource, const u8* shadowPtr, std::size_t shadowSize, u32 shadowRowBytes,
+    u32 shadowPitch, u32 shadowRows, u32 shadowSlices, u32 shadowSlicePitch) {
+  if (!valid_ || locked_ || !shadowPtr || subresource >= levels_.size()) {
+    return std::nullopt;
+  }
+  if (desc_.pool != Pool::Managed || !isManagedMirrorReleaseFormat(desc_.format) || desc_.shared ||
+      !backend_ || !handle_ || !backend_->supportsManagedTextureMirrorRelease() ||
+      detail::textureDumpHandle().has_value()) {
+    return std::nullopt;
+  }
+  auto& storage = levels_[subresource];
+  if (storage.bytes.isLow4GBPromoted() || !storage.bytes.empty() || storage.width == 0u ||
+      storage.height == 0u || storage.pitch == 0u) {
+    return std::nullopt;
+  }
+  const std::size_t expectedBytes = levelExpectedByteSize(subresource);
+  constexpr std::size_t kMinManagedMirrorReleaseBytes = 16u * 1024u;
+  if (expectedBytes < kMinManagedMirrorReleaseBytes || shadowSize < expectedBytes) {
+    return std::nullopt;
+  }
+  const u32 slices = std::max(1u, storage.depth);
+  const u32 effectiveShadowSlices = std::max(1u, shadowSlices);
+  if (shadowRowBytes != shadowPitch || shadowPitch != storage.pitch ||
+      effectiveShadowSlices != slices) {
+    return std::nullopt;
+  }
+  const std::size_t expectedSliceBytes =
+      slices > 1u ? static_cast<std::size_t>(storage.slicePitch) : expectedBytes;
+  if (static_cast<std::size_t>(shadowPitch) * shadowRows < expectedSliceBytes) {
+    return std::nullopt;
+  }
+  if (slices > 1u && shadowSlicePitch != 0u && shadowSlicePitch != storage.slicePitch) {
+    return std::nullopt;
+  }
+  storage.cpuMirrorReleased = true;
+  return InlineUploadData{
+      .width = storage.width,
+      .height = storage.height,
+      .depth = storage.depth,
+      .pitch = storage.pitch,
+      .slicePitch = storage.slicePitch,
+      .bytes = std::span<const u8>(shadowPtr, expectedBytes),
+  };
+}
+
 void Texture::releaseCpuMirrorIfEligible(u32 subresource) {
   if (!valid_ || locked_ || subresource >= levels_.size()) {
     return;

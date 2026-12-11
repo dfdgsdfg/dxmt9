@@ -223,6 +223,13 @@ ResolvedFragmentFog resolveFragmentFog(const core::RenderStateSnapshot& renderSt
 bool fragmentFogCouldApply(const core::FlatRenderStateSet& renderStates);
 bool fragmentFogCouldApply(const core::RenderStateSnapshot& renderStates);
 bool fragmentFogCouldApply(std::span<const u32> rawRenderStates);
+// Encoded function-constant specialization tokens:
+//   alphaTest: 0 = off/never-discards, 2..7 = D3DCMPFUNC (Lt/Eq/Le/Gt/Ne/Ge).
+//   fogConfig: 0 = off, 1 = table linear, 2 = table exp, 3 = table exp2, 4 = vertex fog.
+std::uint8_t resolveFragmentAlphaTestMode(const core::FlatRenderStateSet& renderStates);
+std::uint8_t resolveFragmentAlphaTestMode(std::span<const u32> rawRenderStates);
+std::uint8_t resolveFragmentFogConfig(const core::FlatRenderStateSet& renderStates);
+std::uint8_t resolveFragmentFogConfig(std::span<const u32> rawRenderStates);
 
 DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset, u32 vertexStreamStride,
                                u32 vsBoolMask = 0);

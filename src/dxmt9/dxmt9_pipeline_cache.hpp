@@ -61,7 +61,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 15u;
+inline constexpr u32 kShaderEmitterVersion = 16u;
 inline constexpr u32 kShaderSourceLayoutVersion = 5u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
@@ -138,6 +138,10 @@ struct ShaderVariantKey {
   // compare funcs share one runtime fsVolatile.alphaTest switch.
   bool fogActive = false;
   bool alphaTestActive = false;
+  // Encoded uint function-constant specialization tokens (0 = off/unset;
+  // alphaTestFunc: 2..7 = D3DCMPFUNC; fogConfig: 1..3 = table, 4 = vertex).
+  std::uint8_t fogConfig = 0u;
+  std::uint8_t alphaTestFunc = 0u;
   bool alphaToCoverage = false;
   bool multisampleMaskActive = false;
   // R-BACK-13.3 — tile-FFP-mode bit. Two draws with the same FFPKeyPS
@@ -173,6 +177,8 @@ struct ShaderVariantKey {
   // resource-array PSO therefore hash to distinct cache entries so the
   // default constants-only lane stays byte-identical.
   bool argbufResourceArray = false;
+  // Direct Metal 4 argument-table 8x32 VS float constant banks at [[buffer(21..28)]].
+  bool vsDirectBankedFloat = false;
   // D3DSAMP_MIPMAPLODBIAS (gap_d3d9 B.3) PSO-variant gate. Set by
   // makeShaderVariantKey from state::anySamplerLodBiasNonzero — true iff some
   // active sampler stage has a non-zero mip LOD bias. When set, the fragment

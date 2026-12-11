@@ -22,6 +22,7 @@ enum class BufferBindAction : std::uint8_t {
 
 struct DirectBindingShadow {
   static constexpr std::size_t kConstStages = 2u;
+  static constexpr std::size_t kVsBankCount = 8u;
   static constexpr std::size_t kMaxStreams = core::kMaxStreams;
   static constexpr std::size_t kMaxFragSamplers = core::kMaxFragmentSamplers;
   static constexpr std::size_t kMaxVertSamplers = core::kMaxTextures - core::kMaxFragmentSamplers;
@@ -29,6 +30,9 @@ struct DirectBindingShadow {
   std::uint64_t lastBoundPsoHandle = 0;
   std::array<std::uint64_t, kConstStages> boundConstBufferHandle{};
   std::array<std::uint64_t, kConstStages> boundConstOffset{};
+  std::array<std::uint64_t, kVsBankCount> boundVsBankGpuAddr{};
+  std::array<bool, kVsBankCount> boundVsBankValid{};
+  bool auxTouchedTexSamp0 = false;
   std::array<std::uint64_t, kMaxStreams> boundStreamBufferHandle{};
   std::array<std::uint64_t, kMaxStreams> boundStreamOffset{};
   std::array<bool, kMaxStreams> boundStreamValid{};
@@ -57,12 +61,11 @@ struct DirectBindingShadow {
   void resetPass() noexcept { *this = {}; }
 
   // Metal 4 argument tables (`vsTable` / `fsTable`) persist across render
-  // passes. Reset only per-encoder render state while preserving table slots
-  // (textures, samplers, vertex streams); aux passes call invalidateAuxFsSlot0.
+  // passes within a CB. Reset only per-encoder render state while preserving
+  // table slots (constants, VS banks, textures, samplers, vertex streams);
+  // CB boundaries call invalidateAllConsts() and aux passes call invalidateAuxFsSlot0().
   void resetPassPreserveMetal4Tables() noexcept {
     lastBoundPsoHandle = 0;
-    boundConstBufferHandle = {};
-    boundConstOffset = {};
     hasBoundRasterizer = false;
     lastFillMode = 0;
     lastCullMode = 0;
@@ -78,6 +81,13 @@ struct DirectBindingShadow {
     lastBlendColorRaw = 0;
   }
 
+  void invalidateAllConsts() noexcept {
+    boundConstBufferHandle = {};
+    boundConstOffset = {};
+    boundVsBankGpuAddr.fill(0);
+    boundVsBankValid.fill(false);
+  }
+
   void invalidateAuxFsSlot0(bool touchedTexSamp0) noexcept {
     boundConstBufferHandle[1] = 0;
     boundConstOffset[1] = 0;
@@ -86,7 +96,16 @@ struct DirectBindingShadow {
       boundFragTexHandle[0] = 0;
       boundFragSampValid[0] = false;
       boundFragSampHandle[0] = 0;
+      auxTouchedTexSamp0 = true;
     }
+  }
+
+  [[nodiscard]] bool decideVsBankBind(unsigned bank, std::uint64_t gpuAddr) noexcept {
+    if (bank >= kVsBankCount) return true;
+    if (boundVsBankValid[bank] && boundVsBankGpuAddr[bank] == gpuAddr) return false;
+    boundVsBankGpuAddr[bank] = gpuAddr;
+    boundVsBankValid[bank] = true;
+    return true;
   }
 
   void invalidateAllTextures() noexcept {

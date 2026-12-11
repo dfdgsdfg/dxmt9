@@ -371,6 +371,43 @@ bool fragmentFogCouldApply(std::span<const u32> rawRenderStates) {
          }).fogMode != static_cast<u32>(FogMode::None);
 }
 
+namespace {
+constexpr std::uint8_t encodeAlphaTestMode(bool enabled, u32 func) noexcept {
+  if (!enabled) return 0u;
+  return (func >= 2u && func <= 7u) ? static_cast<std::uint8_t>(func) : 0u;
+}
+constexpr std::uint8_t encodeFogConfig(ResolvedFragmentFog fog) noexcept {
+  if (fog.fogMode == static_cast<u32>(FogMode::None)) return 0u;
+  if (fog.fogSource != 0u) return 4u;
+  return (fog.fogMode >= 1u && fog.fogMode <= 3u) ? static_cast<std::uint8_t>(fog.fogMode) : 0u;
+}
+}  // namespace
+
+std::uint8_t resolveFragmentAlphaTestMode(const core::FlatRenderStateSet& renderStates) {
+  const bool enabled = fragmentAlphaTestEnabled(renderStates);
+  const u32 func =
+      core::flatStateOr(renderStates, RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always));
+  return encodeAlphaTestMode(enabled, func);
+}
+
+std::uint8_t resolveFragmentAlphaTestMode(std::span<const u32> rawRenderStates) {
+  const auto stateOr = [&](u32 key, u32 fallback) noexcept -> u32 {
+    return key < rawRenderStates.size() ? rawRenderStates[key] : fallback;
+  };
+  return encodeAlphaTestMode(stateOr(RS_ALPHA_TEST_ENABLE, 0u) != 0u,
+                             stateOr(RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always)));
+}
+
+std::uint8_t resolveFragmentFogConfig(const core::FlatRenderStateSet& renderStates) {
+  return encodeFogConfig(resolveFragmentFog(renderStates));
+}
+
+std::uint8_t resolveFragmentFogConfig(std::span<const u32> rawRenderStates) {
+  return encodeFogConfig(resolveFragmentFogImpl([&](u32 key, u32 fallback) {
+    return key < rawRenderStates.size() ? rawRenderStates[key] : fallback;
+  }));
+}
+
 static void fillFfpPsConsts(core::FlatDrawStateView state, FfpPsConsts& out) {
   const auto& rs = state.hot->renderStates;
   if (const auto* textureFactor = core::findFlatState(rs, RS_TEXTURE_FACTOR)) {
