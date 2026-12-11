@@ -838,10 +838,10 @@ void testSourceContracts(const std::filesystem::path& root) {
                    "disabled copy-ledger branch does not construct events");
   checkNotContains(disabledPath, "operator new", "disabled copy-ledger branch does not allocate");
   checkNotContains(disabledPath, "malloc", "disabled copy-ledger branch does not allocate");
-  const auto directReplayBegin =
-      coreDraw.find("DirectReplayDrawResult Device::submitDirectReplayDrawFromCurrentState(");
-  check(directReplayBegin != std::string::npos,
-        "direct replay source contract has a bounded start");
+  checkNotContains(coreDraw, "submitDirectReplayDrawFromCurrentState",
+                   "retired direct-replay draw path is absent");
+  checkNotContains(coreDraw, "cachedBaseDrawState",
+                   "retired core_draw snapshot cache is absent");
   checkNotContains(coreDraw, "snapshotDrawSubmissionFromCurrentState",
                    "retired carrier snapshot API is absent");
   checkNotContains(coreDraw, "submitDrawSubmissionBatch", "retired carrier submit API is absent");
@@ -850,19 +850,9 @@ void testSourceContracts(const std::filesystem::path& root) {
         &deviceImplementation}) {
     checkNotContains(*productionSurface, "DrawRunSubmission",
                      "retired draw carrier type is absent from production");
-    // Source-local compatibility batching is a typed borrowed view, not a
-    // retained carrier; its batch ingress is intentionally part of the
-    // production surface.
     checkNotContains(*productionSurface, "appendDrawRunBatch",
                      "retired draw carrier append surface is absent");
   }
-  const auto directReplayEnd =
-      coreDraw.find("HResult Device::submitDrawRunInternal(", directReplayBegin);
-  check(directReplayEnd != std::string::npos, "direct replay source contract has a bounded body");
-  const std::string_view directReplayBody(coreDraw.data() + directReplayBegin,
-                                          directReplayEnd - directReplayBegin);
-  checkNotContains(directReplayBody, "ReplaySubmissionCarrier",
-                   "direct replay never fabricates a legacy carrier ledger row");
   checkContains(deviceCold, "logPeCopyMaterializationLedger();",
                 "device destruction emits the final PE copy report");
   checkContains(deviceCold, "peCopyMaterializationReportPresents_ % 60u != 0u",

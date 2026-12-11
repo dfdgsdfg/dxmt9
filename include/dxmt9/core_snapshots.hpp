@@ -1,7 +1,6 @@
 #pragma once
 
 #include "dxmt9/assert.hpp"
-#include "dxmt9/core_compat_draw_batch.hpp"
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
 #include "dxmt9/query_end_marker.hpp"
@@ -212,31 +211,6 @@ struct StateValueTable {
 using RenderStateTable = StateValueTable<kMaxStateSlots>;
 using TextureStageStateTable = StateValueTable<kMaxTextureStageStates>;
 using SamplerStateTable = StateValueTable<kMaxSamplerStates>;
-
-enum DrawStateInvalidationBits : u32 {
-  DrawStateInvalidationUnknown = 0,
-  DrawStateInvalidationMutableState = 1u << 0,
-  DrawStateInvalidationDrawPacket = 1u << 1,
-  DrawStateInvalidationRenderState = 1u << 2,
-  DrawStateInvalidationTexture = 1u << 3,
-  DrawStateInvalidationStream = 1u << 4,
-  DrawStateInvalidationIndexBuffer = 1u << 5,
-  DrawStateInvalidationFvfVdecl = 1u << 6,
-  DrawStateInvalidationShader = 1u << 7,
-  DrawStateInvalidationRenderTargetDepth = 1u << 8,
-  DrawStateInvalidationViewportScissor = 1u << 9,
-  DrawStateInvalidationTextureStageSampler = 1u << 10,
-  DrawStateInvalidationFfpState = 1u << 11,
-  DrawStateInvalidationClipPlane = 1u << 12,
-  DrawStateInvalidationStateBlock = 1u << 13,
-  DrawStateInvalidationReset = 1u << 14,
-  DrawStateInvalidationSwapChain = 1u << 15,
-  DrawStateInvalidationTextureLod = 1u << 16,
-  DrawStateInvalidationTextureStageState = 1u << 17,
-  DrawStateInvalidationSamplerState = 1u << 18,
-  // Frequency is retained in the stable hot key, not DrawBindingOverride.
-  DrawStateInvalidationStreamFrequency = 1u << 19,
-};
 
 struct TextureBinding {
   Handle handle{};
@@ -2149,34 +2123,6 @@ private:
   mutable std::mutex wsiMutex_;
 };
 
-namespace detail {
-
-struct ShaderConstantHashDirtyRange {
-  u16 begin = 0;
-  u16 end = 0;
-  bool dirty = false;
-};
-
-template <std::size_t FloatCount>
-struct ShaderConstantHashIndex {
-  std::array<u64, FloatCount + 1u> floatTree{};
-  std::array<u64, kMaxIntegerConstants + 1u> intTree{};
-  std::array<u64, kMaxBoolConstants + 1u> boolTree{};
-  ShaderConstantHashDirtyRange floatDirty{};
-  ShaderConstantHashDirtyRange intDirty{};
-  ShaderConstantHashDirtyRange boolDirty{};
-  u64 generation = 0;
-  bool valid = false;
-};
-
-enum class ShaderConstantRegisterClass : u8 {
-  Float,
-  Int,
-  Bool,
-};
-
-}  // namespace detail
-
 class Device : public std::enable_shared_from_this<Device> {
 public:
   // Opaque rollback authority for source-local replay. Only Device can mint
@@ -2206,29 +2152,16 @@ public:
   const BackendLimits& limits() const noexcept { return limits_; }
   const DeviceCaps& caps() const noexcept { return caps_; }
   const DeviceState& state() const noexcept { return state_; }
-  DeviceState& mutableState() noexcept { return mutableState(DrawStateInvalidationMutableState); }
-  DeviceState& mutableState(u32 invalidationReasonMask) noexcept {
-    invalidateDrawStateCache(invalidationReasonMask);
-    return state_;
-  }
-  DeviceState& mutableShaderConstantsState() noexcept {
-    invalidateDrawShaderConstantsCache();
-    return state_;
-  }
-  DeviceState& mutableVertexShaderConstantsState() noexcept {
-    invalidateDrawVertexShaderConstantsCache();
-    return state_;
-  }
-  DeviceState& mutablePixelShaderConstantsState() noexcept {
-    invalidateDrawPixelShaderConstantsCache();
-    return state_;
-  }
-  DeviceState& mutableVertexShaderFloatConstantsState(u32 start, u32 count) noexcept;
-  DeviceState& mutableVertexShaderIntConstantsState(u32 start, u32 count) noexcept;
-  DeviceState& mutableVertexShaderBoolConstantsState(u32 start, u32 count) noexcept;
-  DeviceState& mutablePixelShaderFloatConstantsState(u32 start, u32 count) noexcept;
-  DeviceState& mutablePixelShaderIntConstantsState(u32 start, u32 count) noexcept;
-  DeviceState& mutablePixelShaderBoolConstantsState(u32 start, u32 count) noexcept;
+  DeviceState& mutableState() noexcept { return state_; }
+  DeviceState& mutableShaderConstantsState() noexcept { return state_; }
+  DeviceState& mutableVertexShaderConstantsState() noexcept { return state_; }
+  DeviceState& mutablePixelShaderConstantsState() noexcept { return state_; }
+  DeviceState& mutableVertexShaderFloatConstantsState(u32, u32) noexcept { return state_; }
+  DeviceState& mutableVertexShaderIntConstantsState(u32, u32) noexcept { return state_; }
+  DeviceState& mutableVertexShaderBoolConstantsState(u32, u32) noexcept { return state_; }
+  DeviceState& mutablePixelShaderFloatConstantsState(u32, u32) noexcept { return state_; }
+  DeviceState& mutablePixelShaderIntConstantsState(u32, u32) noexcept { return state_; }
+  DeviceState& mutablePixelShaderBoolConstantsState(u32, u32) noexcept { return state_; }
   ReplayProgressCheckpoint replayProgressCheckpoint() const noexcept {
     ReplayProgressCheckpoint checkpoint;
     checkpoint.submittedSequenceId_ = submittedSequenceId_;
@@ -2335,35 +2268,6 @@ public:
   HResult drawPrimitiveRun(std::span<const DrawParam> draws);
   HResult drawPrimitiveRun(std::span<const DrawParam> draws,
                            std::span<const DrawParamPayloadView> payloads);
-  DirectReplayDrawResult submitDirectReplayDrawFromCurrentState(
-      DrawParam draw, DrawParamPayloadView payload = {},
-      const DirectReplayDrawAppendCapability* appendCapability = nullptr);
-  // Compatibility-lane source-local batching. Every draw the ordinary replay
-  // sink owns -- i.e. every draw NOT handed to a Direct final-slot lease or an
-  // Arena source -- enters here instead of taking one queue acquisition of its
-  // own. Consecutive identical draws share a run; state-changing draws close
-  // that run and open another retained run. At the next ordered/effect cut all
-  // retained runs reach the queue through one `submitDrawRunBatch` transaction.
-  //
-  // Each retained run owns its canonical state/uniform snapshot and holds
-  // DrawParamPayloadView spans owned by the caller's replay scratch, so the
-  // caller MUST publish it before that scratch dies and before replaying any
-  // record that can mutate device state. `flushCompatibilityReplayDrawBatch`
-  // is idempotent, so an unconditional flush at every cut is correct.
-  DirectReplayDrawResult submitCompatibilityReplayDrawBatched(DrawParam draw,
-                                                              DrawParamPayloadView payload = {});
-  // Publish an open island. Idempotent, total and `noexcept`: a throwing
-  // publish is caught, retires the island and is reported as `Failed` so a
-  // caller can never mistake it for success. Re-entering from inside a publish
-  // (the funnels below call this, and the publish itself goes through one of
-  // them on a device with no upper device) reports `Empty`.
-  CompatibilityDrawBatchFlushStatus flushCompatibilityReplayDrawBatch() noexcept;
-  bool compatibilityReplayDrawBatchPending() const noexcept { return !compatBatchDraws_.empty(); }
-  // Sticky: set by a failed publish and by a failed island start. The replay
-  // boundary reads it so an allocation or publish failure becomes a replay
-  // failure rather than a silently shorter command stream.
-  bool compatibilityReplayDrawBatchFailed() const noexcept { return compatBatchFailed_; }
-  void clearCompatibilityReplayDrawBatchFailure() noexcept { compatBatchFailed_ = false; }
   HResult present();
   HResult reset(const PresentParameters& params);
   HResult checkDeviceMultiSampleType(Format format, MultiSampleType type) const;
@@ -2461,79 +2365,6 @@ private:
   HResult resetValidated(const PresentParameters& params);
   void notifyTextureLodChanged(const Texture& texture);
 
-  struct CachedBaseDrawState {
-    u64 generation = 0;
-    // Guards shaderLayout reuse across rebuilds. The accumulated
-    // drawStateInvalidationReasonMask_ is shared by BOTH cache lanes and is
-    // cleared by whichever lane rebuilds first, so a mask-based "layout
-    // unaffected" reuse decision can lose another lane's Shader/FvfVdecl
-    // bits and stamp a stale shader layout with a fresh generation (GT1
-    // t=40s giant-triangle bug). Layout reuse must key off this dedicated
-    // generation instead.
-    u64 shaderLayoutGeneration = 0;
-    u64 uniformGeneration = 0;
-    u64 vertexShaderConstantGeneration = 0;
-    u64 pixelShaderConstantGeneration = 0;
-    u64 uniformNonConstantGeneration = 0;
-    u64 renderStateFlatGeneration = 0;
-    u64 textureStageStateFlatGeneration = 0;
-    u64 samplerStateFlatGeneration = 0;
-    bool valid = false;
-    FlatDrawStateRecord hot{};
-    DrawShaderLayoutContext shaderLayout{};
-    DrawUniformPayload uniforms{};
-    DrawUniformFixedPayload uniformFixedPayload{};
-    DrawUniformPayloadHashes uniformHashes{};
-    u64 uniformPayloadHash = 0;
-    u64 uniformFixedPayloadHash = 0;
-    bool fullUniformsValid = false;
-    bool uniformFixedPayloadValid = false;
-  };
-
-  struct BatchMissSemanticProbeEntry {
-    FlatDrawStateKey key{};
-    u64 hash = 0;
-    bool valid = false;
-  };
-
-  struct BatchMissShaderConstantHashMemoEntry {
-    ShaderConstantUsageBounds usage{};
-    u64 generation = 0;
-    u64 hash = 0;
-    bool valid = false;
-  };
-
-  void invalidateDrawStateCache(u32 reasonMask = DrawStateInvalidationUnknown) noexcept;
-  void invalidateDrawRenderStateCache(u32 key) noexcept;
-  void invalidateDrawStateCacheImpl(u32 reasonMask, bool affectsNonconstantUniform) noexcept;
-  void invalidateDrawUniformCache() noexcept;
-  void invalidateDrawShaderConstantsCache() noexcept;
-  void invalidateDrawVertexShaderConstantsCache() noexcept;
-  void invalidateDrawPixelShaderConstantsCache() noexcept;
-  void invalidateDrawVertexShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass registerClass, u32 start, u32 count) noexcept;
-  void invalidateDrawPixelShaderConstantsCacheRange(
-      detail::ShaderConstantRegisterClass registerClass, u32 start, u32 count) noexcept;
-  void invalidateDrawUniformNonConstantCache() noexcept;
-  void invalidateDrawFlatStateSetCache(u32 reasonMask) noexcept;
-  const CachedBaseDrawState& cachedBaseDrawState(bool includeIndexBuffer);
-  const CachedBaseDrawState& cachedBaseDrawStateForSubmissionBatch();
-
-  // Identity of the canonical run the *current* device state would produce for
-  // `draw`, folded from the binding-agnostic cache generations plus the live
-  // stream/index binding. Pure over `state_` and the generation counters: it
-  // resolves no handle, touches no queue and does not refresh the cache.
-  CompatibilityDrawBatchIdentity compatibilityDrawBatchIdentity(
-      const DrawParam& draw, const DrawBindingOverride& binding) const noexcept;
-  // Live values of the nine draw-state cache generations, in the fixed
-  // CompatibilityDrawBatchGeneration order. Equal to a pending run's captured
-  // copy exactly when cachedBaseDrawStateForSubmissionBatch() would be a
-  // content-preserving hit.
-  std::array<u64, kCompatibilityDrawBatchGenerationCount> compatibilityDrawBatchGenerations()
-      const noexcept;
-  DrawBindingOverride compatibilityDrawBindingOverride(
-      const DrawParam& draw, const CachedBaseDrawState& cached) const noexcept;
-
   AdapterInfo adapter_{};
   BackendLimits limits_{};
   DeviceCaps caps_{};
@@ -2550,57 +2381,6 @@ private:
   // R-BACK-2.51(g) — see setNextPresentPacedByOrdinal() doc above.
   bool nextPresentPacedByOrdinal_ = false;
   DeviceState state_{};
-  u64 drawStateGeneration_ = 1;
-  u64 drawStableStateGeneration_ = 1;
-  // Bumped by invalidateDrawStateCache whenever the reason can affect the
-  // derived shader layout (Shader, FvfVdecl, Unknown, ...). Independent of
-  // the shared reason-mask accumulator so per-lane layout reuse cannot be
-  // poisoned by another lane consuming/clearing the mask.
-  u64 drawShaderLayoutGeneration_ = 1;
-  u64 drawUniformGeneration_ = 1;
-  u64 drawVertexShaderConstantGeneration_ = 1;
-  u64 drawPixelShaderConstantGeneration_ = 1;
-  u64 drawUniformNonConstantGeneration_ = 1;
-  u64 drawRenderStateFlatGeneration_ = 1;
-  u64 drawTextureStageStateFlatGeneration_ = 1;
-  u64 drawSamplerStateFlatGeneration_ = 1;
-  detail::ShaderConstantHashIndex<kMaxVertexConstants> drawVertexShaderConstantHashIndex_{};
-  detail::ShaderConstantHashIndex<kMaxPixelConstants> drawPixelShaderConstantHashIndex_{};
-  u32 drawStateInvalidationReasonMask_ = DrawStateInvalidationUnknown;
-  CachedBaseDrawState drawStateCacheWithIndex_{};
-  CachedBaseDrawState drawStateCacheNoIndex_{};
-  CachedBaseDrawState drawStateCacheBindingAgnostic_{};
-  // Pending compatibility source-local batch. Each run retains its own
-  // canonical state/uniform snapshot, while the flat draw/payload arrays keep
-  // the hot representation DOD-shaped and avoid one allocation per draw.
-  // `compatBatchRuns_` is bounded and reserved before its first append, so
-  // payload binding spans remain stable until publication. A batch is flushed
-  // on an observable/control boundary or after the bounded draw ceiling; the
-  // queue then appends every stateful run under one writer transaction.
-  struct CompatibilityBatchRun {
-    CanonicalDrawState state{};
-    DrawUniformPayload uniforms{};
-    DrawBindingOverride bindingOverride{};
-    std::size_t firstDraw = 0;
-    std::size_t drawCount = 0;
-  };
-  std::vector<CompatibilityBatchRun> compatBatchRuns_{};
-  std::vector<DrawParam> compatBatchDraws_{};
-  std::vector<DrawParamPayloadView> compatBatchPayloads_{};
-  std::vector<DrawRunBatchEntry> compatBatchEntries_{};
-  CompatibilityDrawBatchIdentity compatBatchIdentity_{};
-  // Re-entrancy guard: the flush itself submits a draw run, and every queue
-  // submission funnel flushes first.
-  bool compatBatchFlushing_ = false;
-  // Sticky publication/allocation failure. Cleared only by the replay boundary
-  // that reported it.
-  bool compatBatchFailed_ = false;
-  std::array<BatchMissSemanticProbeEntry, 8> drawStateCacheBatchMissSemanticProbe_{};
-  u32 drawStateCacheBatchMissSemanticProbeCursor_ = 0;
-  std::array<BatchMissShaderConstantHashMemoEntry, 16> drawStateCacheBatchMissVsConstHashMemo_{};
-  std::array<BatchMissShaderConstantHashMemoEntry, 16> drawStateCacheBatchMissPsConstHashMemo_{};
-  u32 drawStateCacheBatchMissVsConstHashMemoCursor_ = 0;
-  u32 drawStateCacheBatchMissPsConstHashMemoCursor_ = 0;
   std::vector<std::weak_ptr<Buffer>> buffers_;
   std::vector<std::weak_ptr<Texture>> textures_;
   std::vector<std::weak_ptr<Surface>> surfaces_;

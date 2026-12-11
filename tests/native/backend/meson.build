@@ -256,22 +256,6 @@ blend_op_family_spec = executable(
 )
 test('dxmt9-blend-op-family-spec', blend_op_family_spec)
 
-resource_mark_snapshot_observer_spec = executable(
-  'dxmt9-resource-mark-snapshot-observer-spec',
-  'resource_mark_snapshot_observer_spec.cpp',
-  include_directories: dxmt9_inc,
-)
-test('dxmt9-resource-mark-snapshot-observer-spec',
-     resource_mark_snapshot_observer_spec)
-
-stateblock_snapshot_effect_observer_spec = executable(
-  'dxmt9-stateblock-snapshot-effect-observer-spec',
-  'stateblock_snapshot_effect_observer_spec.cpp',
-  include_directories: dxmt9_inc,
-)
-test('dxmt9-stateblock-snapshot-effect-observer-spec',
-     stateblock_snapshot_effect_observer_spec)
-
 resource_lifetime_spec = executable(
   'dxmt9-resource-lifetime-spec',
   'resource_lifetime_spec.cpp',
@@ -280,26 +264,6 @@ resource_lifetime_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-resource-lifetime-spec', resource_lifetime_spec,
-     env: dxmt9_native_test_env)
-
-compat_draw_batch_spec = executable(
-  'dxmt9-compat-draw-batch-spec',
-  'compat_draw_batch_spec.cpp',
-  include_directories: dxmt9_inc,
-)
-test('dxmt9-compat-draw-batch-spec',
-     compat_draw_batch_spec,
-     env: dxmt9_native_test_env)
-
-compat_draw_batch_failure_spec = executable(
-  'dxmt9-compat-draw-batch-failure-spec',
-  'compat_draw_batch_failure_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-compat-draw-batch-failure-spec',
-     compat_draw_batch_failure_spec,
      env: dxmt9_native_test_env)
 
 process_memory_observer_spec = executable(

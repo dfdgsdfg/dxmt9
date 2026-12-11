@@ -247,13 +247,6 @@ HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect,
   if (deviceLost_) {
     return D3DERR_DEVICELOST;
   }
-  // Publish an ordinary replay island before snapshotting or issuing any
-  // Present side effect. A failed publication is observable at this public
-  // boundary; it must not be converted into a successful empty Present.
-  if (flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed) {
-    deviceLost_ = true;
-    return D3DERR_DEVICELOST;
-  }
   auto desc = snapshotSwapDesc();
   // R-BACK-2.51(g) — consume the per-present pacing flag set by the
   // chunk-replay path (see setNextPresentPacedByOrdinal() doc). Any caller
@@ -347,7 +340,6 @@ HResult Device::resetValidated(const PresentParameters& params) {
                                      primary->depthStencilSurface()->multiSampleCount()}
             : RenderTargetAttachment{};
   }
-  invalidateDrawStateCache(DrawStateInvalidationReset);
   submittedSequenceId_ = 0;
   completedSequenceId_ = 0;
   // Async receipts refer to the old device issue epoch even though the upper
@@ -471,15 +463,10 @@ HResult Device::checkDeviceMultiSampleType(Format format, MultiSampleType type) 
 }
 
 HResult Device::submitPresentInternal(const SwapDesc& desc) {
-  // `presentEx` publishes the compatibility island before taking the snapshot
-  // used here. Replay also cuts before dispatching a Present record.
-  if (deviceLost_ ||
-      flushCompatibilityReplayDrawBatch() == CompatibilityDrawBatchFlushStatus::Failed ||
-      !upperDevice_) {
+  if (deviceLost_ || !upperDevice_) {
     deviceLost_ = true;
     return D3DERR_DEVICELOST;
   }
-  DXMT_ASSERT(!compatibilityReplayDrawBatchPending());
   if (renderTraceEnabled()) {
     emitRenderTrace("present seq=%llu window=0x%llx size=%ux%u fmt=%u windowed=%d interval=%u",
                     static_cast<unsigned long long>(submittedSequenceId_ + 1),
