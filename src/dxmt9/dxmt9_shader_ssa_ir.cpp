@@ -4067,6 +4067,79 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
                  inst.payload);
     };
 
+    // Phase 2A: Algebraic strength reduction for small integer Pow(x, 3/4/8/16)
+    // before the CSE/dominator pass so SFU log2+mul+exp2 chains become 2-4 ALU
+    // muls and participate in CSE/DCE on both MSL and Direct AIR backends.
+    if (opts.enableAlgebraicSimplification) {
+      auto isAllConstVal = [&](ValueId v, float target) -> bool {
+        const auto cv = asConstFloatVec(mod, v);
+        if (!cv) return false;
+        const u8 lanes = mod.instructions[v.id].type.lanes;
+        for (u8 c = 0u; c < lanes && c < 4u; ++c) {
+          if ((*cv)[c] != target) return false;
+        }
+        return true;
+      };
+      for (u32 b = 0u; b < mod.blocks.size(); ++b) {
+        if (!cfg.reachable[b]) continue;
+        std::vector<u32> rebuilt;
+        rebuilt.reserve(mod.blocks[b].instIndices.size());
+        bool blockMutated = false;
+        for (u32 instIdx : mod.blocks[b].instIndices) {
+          const auto& instSnap = mod.instructions[instIdx];
+          if (!instSnap.dead && instSnap.type.isFloat()) {
+            if (const auto* bin = std::get_if<BinaryOp>(&instSnap.payload);
+                bin && bin->op == BinaryKind::Pow) {
+              const ValueId base = bin->lhs;
+              const ValueId expVal = bin->rhs;
+              const ValueType ty = instSnap.type;
+              const PrecisionHint prec = instSnap.precision;
+              auto emitMulBefore = [&](ValueId lhs, ValueId rhs) -> ValueId {
+                const u32 newId = static_cast<u32>(mod.instructions.size());
+                IrInstruction mulInst{};
+                mulInst.result = ValueId{newId};
+                mulInst.type = ty;
+                mulInst.precision = prec;
+                mulInst.payload = BinaryOp{BinaryKind::Mul, lhs, rhs};
+                mod.instructions.push_back(std::move(mulInst));
+                replacement.push_back(ValueId{});
+                rebuilt.push_back(newId);
+                return ValueId{newId};
+              };
+              if (isAllConstVal(expVal, 3.0f)) {
+                const ValueId x2 = emitMulBefore(base, base);
+                mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x2, base};
+                ++stats.simplifiedAlgebra;
+                blockMutated = true;
+              } else if (isAllConstVal(expVal, 4.0f)) {
+                const ValueId x2 = emitMulBefore(base, base);
+                mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x2, x2};
+                ++stats.simplifiedAlgebra;
+                blockMutated = true;
+              } else if (isAllConstVal(expVal, 8.0f)) {
+                const ValueId x2 = emitMulBefore(base, base);
+                const ValueId x4 = emitMulBefore(x2, x2);
+                mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x4, x4};
+                ++stats.simplifiedAlgebra;
+                blockMutated = true;
+              } else if (isAllConstVal(expVal, 16.0f)) {
+                const ValueId x2 = emitMulBefore(base, base);
+                const ValueId x4 = emitMulBefore(x2, x2);
+                const ValueId x8 = emitMulBefore(x4, x4);
+                mod.instructions[instIdx].payload = BinaryOp{BinaryKind::Mul, x8, x8};
+                ++stats.simplifiedAlgebra;
+                blockMutated = true;
+              }
+            }
+          }
+          rebuilt.push_back(instIdx);
+        }
+        if (blockMutated) {
+          mod.blocks[b].instIndices = std::move(rebuilt);
+        }
+      }
+    }
+
     // Build dominator tree children for scoped CSE.
     std::vector<std::vector<u32>> domChildren(mod.blocks.size());
     for (u32 b = 1u; b < mod.blocks.size(); ++b) {

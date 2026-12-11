@@ -71,12 +71,12 @@ struct AbiBuilder {
   std::vector<u32>& outBlockInsts;
   std::vector<ValueId>& remap;
 
-  ValueId emit(ValueType ty, InstPayload payload) {
+  ValueId emit(ValueType ty, InstPayload payload, PrecisionHint precision = PrecisionHint::Full) {
     const u32 id = static_cast<u32>(mod.instructions.size());
     IrInstruction inst;
     inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
     inst.type = ty;
-    inst.precision = PrecisionHint::Full;
+    inst.precision = precision;
     inst.dead = false;
     inst.payload = std::move(payload);
     mod.instructions.push_back(std::move(inst));
@@ -248,8 +248,8 @@ std::optional<OutputId> findOutputSlot(const IrModule& mod, OutputSemantic sem,
   return std::nullopt;
 }
 
-ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, const IrAbiContract& abi,
-                            const drawshader::ShaderSourceContext& ctx) {
+ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPrecision,
+                            const IrAbiContract& abi, const drawshader::ShaderSourceContext& ctx) {
   const auto& sDecl = b.mod.samplers[st.sampler.id];
   const u32 stage = sDecl.index;
 
@@ -293,7 +293,7 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, const IrAbiContract& ab
     }
   }
 
-  ValueId res = b.emit(ValueType::f32Ty(4u), st);
+  ValueId res = b.emit(ValueType::f32Ty(4u), st, origPrecision);
 
   if (!isFetch4 && stage < core::kMaxSamplers &&
       (abi.sampledDepthTextureMask & (1u << stage)) != 0u &&
@@ -306,11 +306,12 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, const IrAbiContract& ab
     const bool staticX8 =
         !abi.useFunctionConstants && ((abi.x8AlphaOneTextureMask & (1u << stage)) != 0u);
     if (staticX8 || abi.useFunctionConstants) {
-      ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u});
-      ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u});
-      ValueId bl = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 2u});
+      ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
+      ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u}, origPrecision);
+      ValueId bl = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 2u}, origPrecision);
       ValueId one = b.constF32(1.0f);
-      ValueId forced = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u});
+      ValueId forced =
+          b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u}, origPrecision);
       if (staticX8) {
         res = forced;
       } else {
@@ -320,7 +321,8 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, const IrAbiContract& ab
         ValueId masked = b.emit(ValueType::u32Ty(1u), BinaryOp{BinaryKind::BitAnd, fcMask, bit});
         ValueId zeroU = b.constU32(0u);
         ValueId isX8 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, masked, zeroU});
-        res = b.emit(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, isX8, forced, res});
+        res = b.emit(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, isX8, forced, res},
+                     origPrecision);
       }
     }
   }
@@ -1070,7 +1072,8 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
         }
         if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
           SampleTex copy = *st;
-          ValueId rep = emitSampleTransform(builder, copy, abi, ctx);
+          const PrecisionHint origPrecision = inst.precision;
+          ValueId rep = emitSampleTransform(builder, copy, origPrecision, abi, ctx);
           remap[idx] = rep;
           mod.instructions[idx].dead = true;
           continue;

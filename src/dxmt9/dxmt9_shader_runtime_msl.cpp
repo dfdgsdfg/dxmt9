@@ -805,7 +805,11 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                 }
                 out << indent << decl << expr << ";\n";
               } else {
-                out << indent << decl << emitPixelInputExpr(mod, abi, inDecl) << ";\n";
+                std::string expr = emitPixelInputExpr(mod, abi, inDecl);
+                if (dstScalar == ScalarType::Float16) {
+                  expr = dstTypeStr + "(" + expr + ")";
+                }
+                out << indent << decl << expr << ";\n";
               }
             },
             [&](const LoadVertexStream& x) {
@@ -984,9 +988,19 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                 case BinaryKind::Max:
                   expr = "max(" + a + ", " + b + ")";
                   break;
-                case BinaryKind::Pow:
-                  expr = "pow(" + a + ", " + b + ")";
+                case BinaryKind::Pow: {
+                  bool rhsIsHalf = false;
+                  if (const auto* rhsInst = mod.getInst(x.rhs)) {
+                    if (const auto* cf = std::get_if<ConstFloat>(&rhsInst->payload)) {
+                      rhsIsHalf = (cf->value == 0.5f);
+                    } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
+                      rhsIsHalf = (cf4->value[0] == 0.5f && cf4->value[1] == 0.5f &&
+                                   cf4->value[2] == 0.5f && cf4->value[3] == 0.5f);
+                    }
+                  }
+                  expr = rhsIsHalf ? ("sqrt(abs(" + a + "))") : ("pow(" + a + ", " + b + ")");
                   break;
+                }
                 case BinaryKind::Slt:
                   expr = "select(" + zero4 + ", " + one4 + ", " + a + " < " + b + ")";
                   break;
