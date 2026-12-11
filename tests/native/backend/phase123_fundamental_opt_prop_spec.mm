@@ -136,9 +136,9 @@ void testPhase1Contracts() {
   using Owner = PeProductionSemanticBatchOwner;
   static_assert(
       std::is_same_v<Owner, dxmt9::d3d9::pe::PeSemanticBatchOwner<
-                                2048u, 2048u, 5242880u, 4096u, 8192u,
+                                4096u, 4096u, 5242880u, 4096u, 16384u,
                                 dxmt9::core::ProductionCopyMaterializationLedgerAccess>>,
-      "PE production semantic batch owner caps must be 2048 records / 8192 sparse values");
+      "PE production semantic batch owner caps must be 4096 records / 16384 sparse values");
   static_assert(
       dxmt9::archive_prewarm::kDefaultReArmBatchEntries == 50u,
       "Archive delta re-arm threshold must stay 50 to capture full gameplay shader bursts");

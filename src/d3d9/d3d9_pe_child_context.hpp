@@ -69,6 +69,8 @@ struct D3D9PeSurfaceTextureContext {
                                            std::uint32_t ringOffset,
                                            std::uint32_t byteSize) noexcept;
   void AbortPeTextureUmaUploadForChild() noexcept;
+  std::uint64_t CurrentSharedCommandProducerSeqForChild() const noexcept;
+  std::uint64_t CompletedSharedCommandSeqForChild() const noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
 };

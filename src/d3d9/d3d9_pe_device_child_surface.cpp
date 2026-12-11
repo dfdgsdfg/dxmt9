@@ -709,6 +709,7 @@ class D3D9SurfaceImpl final : public IDirect3DSurface9 {
   std::uint32_t lazyMipLevel_ = 0u;
   std::uint32_t parentSubresourceIndex_ = 0u;
   bool umaLocked_ = false;
+  std::uint64_t lastUmaUploadSeq_ = 0u;
   bool hasPendingUmaUpload_ = false;
   PeUmaTexLockSlot umaLockSlot_{};
   dxmt9::util::ComPrivateData privateData_{};
@@ -1035,10 +1036,16 @@ public:
         }
       }
     }
+    if (hasPendingUmaUpload_ && lastUmaUploadSeq_ != 0u && context_ &&
+        context_->CompletedSharedCommandSeqForChild() >= lastUmaUploadSeq_) {
+      hasPendingUmaUpload_ = false;
+      lastUmaUploadSeq_ = 0u;
+    }
     if (isRtOrDs || hasPendingUmaUpload_) {
       const HRESULT flushHr = flushChildRecorder(context_);
       if (FAILED(flushHr)) return flushHr;
       hasPendingUmaUpload_ = false;
+      lastUmaUploadSeq_ = 0u;
     } else if (textureAlias_ && context_ && parentTextureWire_.valid()) {
       const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(parentTextureWire_);
       if (FAILED(flushHr)) return flushHr;
@@ -1092,6 +1099,7 @@ public:
                              : D3DERR_INVALIDCALL;
       if (SUCCEEDED(hr)) {
         hasPendingUmaUpload_ = true;
+        lastUmaUploadSeq_ = context_ ? context_->CurrentSharedCommandProducerSeqForChild() : 0u;
         D3D9PeMarkSurfaceAutogenDirty(this);
         lockBits_ = nullptr;
         lockFlags_ = 0u;
@@ -1267,6 +1275,7 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   PeAutogenMipmapState autogenState_;
   static constexpr UINT kMaxUmaLockLevels = 16u;
   std::uint32_t umaLockedMask_ = 0u;
+  std::uint64_t lastUmaUploadSeq_ = 0u;
   bool hasPendingUmaUpload_ = false;
   std::array<PeUmaTexLockSlot, kMaxUmaLockLevels> umaLocks_{};
 
@@ -1588,10 +1597,16 @@ public:
         }
       }
     }
+    if (hasPendingUmaUpload_ && lastUmaUploadSeq_ != 0u && context_ &&
+        context_->CompletedSharedCommandSeqForChild() >= lastUmaUploadSeq_) {
+      hasPendingUmaUpload_ = false;
+      lastUmaUploadSeq_ = 0u;
+    }
     if (isRtOrDs || hasPendingUmaUpload_) {
       const HRESULT flushHr = flushChildRecorder(context_);
       if (FAILED(flushHr)) return flushHr;
       hasPendingUmaUpload_ = false;
+      lastUmaUploadSeq_ = 0u;
     } else if (context_ && wireObject_.valid()) {
       const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
       if (FAILED(flushHr)) return flushHr;
@@ -1636,6 +1651,7 @@ public:
                                   : D3DERR_INVALIDCALL;
       if (SUCCEEDED(hr)) {
         hasPendingUmaUpload_ = true;
+        lastUmaUploadSeq_ = context_ ? context_->CurrentSharedCommandProducerSeqForChild() : 0u;
         if (level == 0u) autogenState_.markDirty();
         lockBits_ = nullptr;
         lockFlags_ = 0u;
@@ -1704,6 +1720,7 @@ class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
   static constexpr std::size_t kMaxCubeUmaSlots = 96u;
   std::array<bool, kMaxCubeUmaSlots> umaLocked_{};
   std::array<PeUmaTexLockSlot, kMaxCubeUmaSlots> umaLocks_{};
+  std::uint64_t lastUmaUploadSeq_ = 0u;
   bool hasPendingUmaUpload_ = false;
 
 public:
@@ -1984,10 +2001,16 @@ public:
         }
       }
     }
+    if (hasPendingUmaUpload_ && lastUmaUploadSeq_ != 0u && context_ &&
+        context_->CompletedSharedCommandSeqForChild() >= lastUmaUploadSeq_) {
+      hasPendingUmaUpload_ = false;
+      lastUmaUploadSeq_ = 0u;
+    }
     if (isRtOrDs || hasPendingUmaUpload_) {
       const HRESULT flushHr = flushChildRecorder(context_);
       if (FAILED(flushHr)) return flushHr;
       hasPendingUmaUpload_ = false;
+      lastUmaUploadSeq_ = 0u;
     } else if (context_ && wireObject_.valid()) {
       const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);
       if (FAILED(flushHr)) return flushHr;
@@ -2017,6 +2040,7 @@ public:
                                   : D3DERR_INVALIDCALL;
       if (SUCCEEDED(hr)) {
         hasPendingUmaUpload_ = true;
+        lastUmaUploadSeq_ = context_ ? context_->CurrentSharedCommandProducerSeqForChild() : 0u;
         if (level == 0u) autogenState_.markDirty();
       }
       return hr;

@@ -345,6 +345,7 @@ private:
   std::uint64_t lastMetadataEpoch_ = 0u;
   bool chunkSnapshotsBound_ = false;
   bool hasAnySliceOverride_ = false;
+  std::uint64_t sliceOverrideBloomMask_ = 0u;
   std::vector<DirectBufferUploadOverride> inStreamBufferOverrides_{};
   core::Handle cachedVsHandle_{}, cachedPsHandle_{}, cachedDeclHandle_{}, cachedIbHandle_{};
   core::ShaderRef cachedVsRef_{}, cachedPsRef_{};

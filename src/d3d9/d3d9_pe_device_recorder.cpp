@@ -821,6 +821,9 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     }
     slotMeta.flags = slotFlags;
     slotMeta.producerIdentity = chunk.producerIdentity;
+    if (hasPresent) {
+      __atomic_store_n(&hdr->producerPresentOrdinal, sr->wirePresentOrdinal + 1u, __ATOMIC_RELEASE);
+    }
     __atomic_store_n(&slotMeta.state, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&hdr->producerSeq, nextSeq, __ATOMIC_SEQ_CST);
     const bool workerSleeping = __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_SEQ_CST) != 0u;
@@ -843,15 +846,20 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     // Worker-sole ring consumption for ordinary Present pacing: only take the
     // synchronous PE-thread ingest path on true barriers (readback, retainer epoch
     // advance, explicit barrier flushes, ring fail-stop, or injected faults).
-    // For Present chunks beyond frame latency, wake the worker via wireBytes=0 and
-    // let waitPresentOrdinalBoundary pace cleanly without sharedCommandIngestMutex contention.
+    // For Present chunks beyond frame latency, ring PACE_PRESENT (wireBytes=2) so
+    // the unix bridge wakes the worker and paces via waitPresentOrdinalBoundary
+    // without taking sharedCommandIngestMutex or letting PE race ahead to ring-full.
     const bool needSyncDoorbell = dxmt9PeRecorderFaultsEnabled() || willAdvanceEpoch ||
                                   ringFailStop || hasReadback ||
                                   (!hasPresent && !reasonCanSkipCommandRingDoorbell(commitReason));
     if (needSyncDoorbell) {
       bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
           dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 1u, &chunk.producerIdentity));
-    } else if (workerSleeping || (hasPresent && !presentWithinLatency)) {
+    } else if (hasPresent && !presentWithinLatency) {
+      bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
+          dev_, D9C_SHARED_COMMAND_RING_DOORBELL, D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT,
+          &chunk.producerIdentity));
+    } else if (workerSleeping) {
       bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
           dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 0u, &chunk.producerIdentity));
     } else {
@@ -1703,6 +1711,22 @@ void D3D9DeviceImpl::AbortPeTextureUmaUploadForChild() noexcept {
   if (state.sharedUploadRingActive) {
     state.sharedUploadRingNeedsConsumerAdvance = true;
   }
+}
+
+std::uint64_t D3D9DeviceImpl::CurrentSharedCommandProducerSeqForChild() const noexcept {
+  if (!semanticRecorderState_ || !semanticRecorderState_->sharedCommandRingActive) {
+    return 0u;
+  }
+  return semanticRecorderState_->sharedCommandRingSeqToken + 1u;
+}
+
+std::uint64_t D3D9DeviceImpl::CompletedSharedCommandSeqForChild() const noexcept {
+  if (!semanticRecorderState_ || !semanticRecorderState_->sharedCommandRingActive ||
+      !semanticRecorderState_->sharedCommandRingHeader) {
+    return 0u;
+  }
+  return __atomic_load_n(&semanticRecorderState_->sharedCommandRingHeader->completedProducerSeq,
+                         __ATOMIC_ACQUIRE);
 }
 
 HRESULT D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild() noexcept {
@@ -2638,28 +2662,42 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
                            });
       if (fastHr != S_FALSE) return fastHr;
     } else if (inlineConstDelta || !recorderState_.peConsts.anyDirty()) {
-      PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt receipt{};
-      const HRESULT fastHr = commitDirectDraw(
-          baseCadenceBytes + pendingConstBytes,
-          [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
-            return semanticOwner->tryAppendDirectSparseDrawRecord(
-                producer, recordType, zeroDeltaHeader, recorderState_.peState,
-                recorderState_.peConsts, recorderState_.peBindingView, inlineConstDelta,
-                unretainedStreams, submittedIndexBufferKnown_, submittedIndexBufferWireValue_,
-                semanticRecorderState_->chunkRetainedIndexBuffer, sourceOrd, recordOrd, receipt,
-                upPayloads);
-          });
-      if (fastHr == S_OK) {
-        semanticRecorderState_->chunkRetainedStreamMask |=
-            (receipt.emittedStreamMask & semanticRecorderState_->nonNullStreamMask);
-        if (receipt.hasIndexedReceipt) {
-          submittedIndexBufferWireValue_ = receipt.indexedReceiptWire;
-          submittedIndexBufferKnown_ = receipt.indexedReceiptBound;
-          semanticRecorderState_->chunkRetainedIndexBuffer = receipt.indexedReceiptBound;
+      for (int attempt = 0; attempt < 2; ++attempt) {
+        const std::uint32_t curUnretainedStreams =
+            isUp ? 0u
+                 : (semanticRecorderState_->nonNullStreamMask &
+                    ~semanticRecorderState_->chunkRetainedStreamMask);
+        PeProductionSemanticBatchOwner::PeDirectSparseDrawReceipt receipt{};
+        const HRESULT fastHr = commitDirectDraw(
+            baseCadenceBytes + pendingConstBytes,
+            [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
+              return semanticOwner->tryAppendDirectSparseDrawRecord(
+                  producer, recordType, zeroDeltaHeader, recorderState_.peState,
+                  recorderState_.peConsts, recorderState_.peBindingView, inlineConstDelta,
+                  curUnretainedStreams, submittedIndexBufferKnown_, submittedIndexBufferWireValue_,
+                  semanticRecorderState_->chunkRetainedIndexBuffer, sourceOrd, recordOrd, receipt,
+                  upPayloads);
+            });
+        if (fastHr == S_OK) {
+          semanticRecorderState_->chunkRetainedStreamMask |=
+              (receipt.emittedStreamMask & semanticRecorderState_->nonNullStreamMask);
+          if (receipt.hasIndexedReceipt) {
+            submittedIndexBufferWireValue_ = receipt.indexedReceiptWire;
+            submittedIndexBufferKnown_ = receipt.indexedReceiptBound;
+            semanticRecorderState_->chunkRetainedIndexBuffer = receipt.indexedReceiptBound;
+          }
+          return S_OK;
         }
-        return S_OK;
+        if (fastHr != S_FALSE) return fastHr;
+        if (attempt == 0 && semanticOwner->size() > 0u &&
+            semanticOwner->lastAdmissionFailure() ==
+                PeProductionSemanticBatchOwner::AdmissionFailure::Capacity) {
+          const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
+          if (FAILED(flushHr)) return flushHr;
+          continue;
+        }
+        break;
       }
-      if (fastHr != S_FALSE) return fastHr;
     }
   }
 

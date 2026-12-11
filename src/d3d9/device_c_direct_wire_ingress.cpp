@@ -429,14 +429,26 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
       case SlabAcquireStatus::AllocationFailed:
         return DirectWireIngressStatus::AllocationFailed;
     }
-    std::memset(candidate.slab.data(), 0, bytes);
-    std::memcpy(candidate.slab.data(), &view.header, sizeof(view.header));
-    const auto copy = [&](std::size_t offset, const void* data, std::size_t size) {
-      if (size) std::memcpy(candidate.slab.data() + offset, data, size);
+    auto* const slab = candidate.slab.data();
+    std::memcpy(slab, &view.header, sizeof(view.header));
+    std::size_t coveredEnd = sizeof(view.header);
+    const auto copyZeroGap = [&](std::size_t offset, const void* data, std::size_t size) {
+      if (offset > coveredEnd) {
+        std::memset(slab + coveredEnd, 0, offset - coveredEnd);
+      }
+      if (size) {
+        std::memcpy(slab + offset, data, size);
+      }
+      if (offset + size > coveredEnd) {
+        coveredEnd = offset + size;
+      }
     };
-    copy(view.header.recordTableOffset, view.records.data(), view.records.size_bytes());
-    copy(view.header.handleTableOffset, view.handles.data(), view.handles.size_bytes());
-    copy(view.header.payloadArenaOffset, view.payloadArena.data(), view.payloadArena.size());
+    copyZeroGap(view.header.recordTableOffset, view.records.data(), view.records.size_bytes());
+    copyZeroGap(view.header.handleTableOffset, view.handles.data(), view.handles.size_bytes());
+    copyZeroGap(view.header.payloadArenaOffset, view.payloadArena.data(), view.payloadArena.size());
+    if (bytes > coveredEnd) {
+      std::memset(slab + coveredEnd, 0, bytes - coveredEnd);
+    }
   }
 
   const bool direct = hooks.release == directRelease;
@@ -501,7 +513,9 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
       ref.generation = view.handles[i].generation;
       ref.handle = hooks.project(ref.kind, objects[i]);
       if (ref.kind == D9C_CHUNK_HANDLE_KIND_BUFFER) {
-        bufferIndices.push_back(i);
+        if (!direct || static_cast<D9CBuffer*>(objects[i])->mayHaveVersionedBacking()) {
+          bufferIndices.push_back(i);
+        }
       }
       const bool arenaResource = ref.kind == D9C_CHUNK_HANDLE_KIND_TEXTURE ||
                                  ref.kind == D9C_CHUNK_HANDLE_KIND_SURFACE ||
@@ -1214,6 +1228,14 @@ std::int32_t commitDirectWireSharedCommandSlot(
     __atomic_fetch_add(&ring->header->doorbellRings, 1ull, __ATOMIC_RELAXED);
     if (wireBytes == 0u) {
       queue.notifyConsumer();
+      return core::D3D_OK;
+    }
+    if (wireBytes == D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT) {
+      queue.notifyConsumer();
+      if (outPresentOrdinal) {
+        *outPresentOrdinal =
+            __atomic_load_n(&ring->header->producerPresentOrdinal, __ATOMIC_ACQUIRE);
+      }
       return core::D3D_OK;
     }
     const std::int32_t hr =
