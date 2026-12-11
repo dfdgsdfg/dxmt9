@@ -3296,6 +3296,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             }
             cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage,
                                                             isWritableAttachment);
+            if (isWritableAttachment) {
+              crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, 0x7u);
+            }
             passDeferredTexHazardMask_ &= ~bit;
           } else if (isWritableAttachment) {
             passDeferredTexHazardMask_ |= bit;
@@ -3397,6 +3400,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_, texHazardPlan);
           }
           cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage, true);
+          crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, 0x7u);
         }
       }
     }

@@ -154,12 +154,18 @@ public:
       return false;
     }
 
-    auto surfaceIsDiscardable = [&](core::Handle h) noexcept -> bool {
+    auto surfaceDiscardMask = [&](core::Handle h) noexcept -> std::uint8_t {
       if constexpr (!std::is_same_v<std::decay_t<ResolveSurfaceIsDiscardableFn>, std::nullptr_t>) {
-        return h && resolveSurfaceIsDiscardable(h);
+        if (!h) return 0u;
+        using Ret = std::invoke_result_t<ResolveSurfaceIsDiscardableFn&, core::Handle>;
+        if constexpr (std::is_same_v<Ret, bool>) {
+          return resolveSurfaceIsDiscardable(h) ? static_cast<std::uint8_t>(2u | 4u) : 0u;
+        } else {
+          return static_cast<std::uint8_t>(resolveSurfaceIsDiscardable(h));
+        }
       } else {
         (void)h;
-        return false;
+        return 0u;
       }
     };
     auto sampledTexIsWritable = [&](core::Handle h) noexcept -> bool {
@@ -226,7 +232,7 @@ public:
         const std::uint64_t id = resolveOwningTexId(openRt);
         preEv.rtHandles[s] = openRt.value;
         preEv.rtOwningTex[s] = id;
-        if (!trackSurface(openRt.value, id)) {
+        if (!trackSurface(openRt.value, id, surfaceDiscardMask(openRt))) {
           return false;
         }
       }
@@ -235,7 +241,7 @@ public:
         preEv.dsHandle = initialState.openDs.value;
         preEv.dsOwningTex = dsId;
         if (!trackSurface(initialState.openDs.value, dsId,
-                          surfaceIsDiscardable(initialState.openDs))) {
+                          surfaceDiscardMask(initialState.openDs))) {
           return false;
         }
       }
@@ -287,13 +293,15 @@ public:
         const std::uint64_t id = resolveOwningTexId(pendingClear.renderTargets[s]);
         flushEv.rtHandles[s] = pendingClear.renderTargets[s].value;
         flushEv.rtOwningTex[s] = id;
-        if (!trackSurface(pendingClear.renderTargets[s].value, id)) return false;
+        if (!trackSurface(pendingClear.renderTargets[s].value, id,
+                          surfaceDiscardMask(pendingClear.renderTargets[s])))
+          return false;
       }
       if (flushDs) {
         const std::uint64_t dsId = resolveOwningTexId(flushDs);
         flushEv.dsHandle = flushDs.value;
         flushEv.dsOwningTex = dsId;
-        if (!trackSurface(flushDs.value, dsId, surfaceIsDiscardable(flushDs))) return false;
+        if (!trackSurface(flushDs.value, dsId, surfaceDiscardMask(flushDs))) return false;
       }
       pendingClear.reset();
       return pushEvent(flushEv) != kInvalidIndex;
@@ -620,7 +628,7 @@ public:
                 const std::uint64_t id = resolveOwningTexId(rts[s]);
                 passEv.rtHandles[s] = rts[s].value;
                 passEv.rtOwningTex[s] = id;
-                if (!trackSurface(rts[s].value, id)) return false;
+                if (!trackSurface(rts[s].value, id, surfaceDiscardMask(rts[s]))) return false;
                 if (writes.count < writes.owningTextures.size()) {
                   writes.owningTextures[writes.count++] = id;
                 }
@@ -629,7 +637,7 @@ public:
                 const std::uint64_t dsId = resolveOwningTexId(passDs);
                 passEv.dsHandle = passDs.value;
                 passEv.dsOwningTex = dsId;
-                if (!trackSurface(passDs.value, dsId, surfaceIsDiscardable(passDs))) return false;
+                if (!trackSurface(passDs.value, dsId, surfaceDiscardMask(passDs))) return false;
                 if (writes.count < writes.owningTextures.size()) {
                   writes.owningTextures[writes.count++] = dsId;
                 }
@@ -708,13 +716,13 @@ public:
             const std::uint64_t id = resolveOwningTexId(rts[s]);
             clearEv.rtHandles[s] = rts[s].value;
             clearEv.rtOwningTex[s] = id;
-            if (!trackSurface(rts[s].value, id)) return false;
+            if (!trackSurface(rts[s].value, id, surfaceDiscardMask(rts[s]))) return false;
           }
           if (ds) {
             const std::uint64_t dsId = resolveOwningTexId(ds);
             clearEv.dsHandle = ds.value;
             clearEv.dsOwningTex = dsId;
-            if (!trackSurface(ds.value, dsId, surfaceIsDiscardable(ds))) return false;
+            if (!trackSurface(ds.value, dsId, surfaceDiscardMask(ds))) return false;
           }
           const std::uint8_t fullDiscardable = static_cast<std::uint8_t>(
               (facts.requestedAspects & facts.backingPresentAspects) & 7u);
@@ -937,7 +945,7 @@ private:
     std::uint64_t handle = 0u;
     std::uint64_t owningId = 0u;
     std::uint8_t liveMask = 0x7u;
-    bool discardableDs = false;
+    std::uint8_t crossFrameDiscardMask = 0u;
   };
 
   bool isTrackedOwningId(std::uint64_t owningId) const noexcept {
@@ -949,16 +957,16 @@ private:
   }
 
   bool trackSurface(std::uint64_t handleVal, std::uint64_t owningId,
-                    bool discardableDs = false) noexcept {
+                    std::uint8_t crossFrameDiscardMask = 0u) noexcept {
     if (handleVal == 0u && owningId == 0u) return true;
     for (std::uint32_t i = 0u; i < trackedCount_; ++i) {
       if (tracked_[i].handle == handleVal && tracked_[i].owningId == owningId) {
-        tracked_[i].discardableDs = tracked_[i].discardableDs || discardableDs;
+        tracked_[i].crossFrameDiscardMask |= crossFrameDiscardMask;
         return true;
       }
     }
     if (trackedCount_ >= kMaxTrackedTextures) return false;
-    tracked_[trackedCount_++] = TrackedSurface{handleVal, owningId, 0x7u, discardableDs};
+    tracked_[trackedCount_++] = TrackedSurface{handleVal, owningId, 0x7u, crossFrameDiscardMask};
     return true;
   }
 
@@ -1019,9 +1027,13 @@ private:
           clearLiveByHandle(ev.autoDsHandle, 2u | 4u);
         }
         for (std::uint32_t ti = 0u; ti < trackedCount_; ++ti) {
-          if (tracked_[ti].discardableDs) {
-            tracked_[ti].liveMask &= static_cast<std::uint8_t>(~(2u | 4u));
+          std::uint8_t mask = tracked_[ti].crossFrameDiscardMask;
+          if (mask == 0u) continue;
+          if (!ev.presentSourceIsMsaa && ev.presentSourceOwningTex != 0u &&
+              tracked_[ti].owningId == ev.presentSourceOwningTex) {
+            mask &= static_cast<std::uint8_t>(~1u);
           }
+          tracked_[ti].liveMask &= static_cast<std::uint8_t>(~mask);
         }
         continue;
       }

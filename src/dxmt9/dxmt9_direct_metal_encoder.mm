@@ -137,6 +137,133 @@ void MetalDirectBackendOps::returnVisibilityBuffersToPool(
   }
 }
 
+MetalDirectBackendOps::TimestampHeapPool::~TimestampHeapPool() {
+  if (@available(macOS 26.0, *)) {
+    std::lock_guard lock(mutex);
+    for (void* h : freeList) {
+      if (h) {
+        [(__bridge id<MTL4CounterHeap>)h release];
+      }
+    }
+    freeList.clear();
+  }
+}
+
+bool MetalDirectBackendOps::ensureCbTimestampHeap() {
+  if (activeCbTimestampHeap_ && activeCbTimestampNextSlot_ < kTimestampSlotsPerHeap) {
+    return true;
+  }
+  if (@available(macOS 26.0, *)) {
+    void* heap = nullptr;
+    if (timestampHeapPool_) {
+      std::lock_guard lock(timestampHeapPool_->mutex);
+      if (!timestampHeapPool_->freeList.empty()) {
+        heap = timestampHeapPool_->freeList.back();
+        timestampHeapPool_->freeList.pop_back();
+      }
+    }
+    if (!heap) {
+      @autoreleasepool {
+        MTL4CounterHeapDescriptor* desc = [[MTL4CounterHeapDescriptor alloc] init];
+        if (desc) {
+          desc.type = MTL4CounterHeapTypeTimestamp;
+          desc.count = kTimestampSlotsPerHeap;
+          NSError* err = nil;
+          id<MTL4CounterHeap> created =
+              [metal_direct::mtlDevice(queue_.device()) newCounterHeapWithDescriptor:desc
+                                                                               error:&err];
+          [desc release];
+          if (created) {
+            heap = (void*)created;  // already retained (+1)
+          }
+        }
+      }
+    }
+    if (!heap) return false;
+    activeCbTimestampHeap_ = heap;
+    activeCbTimestampNextSlot_ = 0u;
+    cbTimestampHeaps_.push_back(heap);
+    return true;
+  }
+  return false;
+}
+
+void MetalDirectBackendOps::recordTimestampQuery(query::TimestampResultRef result, bool inPass,
+                                                 std::uint64_t fallbackSeq) noexcept {
+  if (!result) return;
+  if (@available(macOS 26.0, *)) {
+    if (ensureCbTimestampHeap()) {
+      const std::size_t slot = activeCbTimestampNextSlot_++;
+      id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)activeCbTimestampHeap_;
+      if (inPass && activeMetal4RenderEncoder_) {
+        [(__bridge id<MTL4RenderCommandEncoder>)activeMetal4RenderEncoder_
+            writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
+                               afterStage:MTLStageFragment
+                                 intoHeap:heap
+                                  atIndex:slot];
+        timestampContributions_.push_back(
+            {std::move(result), activeCbTimestampHeap_, slot, fallbackSeq});
+        return;
+      }
+      if (!inPass && activeMetal4_.commandBuffer) {
+        [(__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer writeTimestampIntoHeap:heap
+                                                                                    atIndex:slot];
+        timestampContributions_.push_back(
+            {std::move(result), activeCbTimestampHeap_, slot, fallbackSeq});
+        return;
+      }
+    }
+  }
+  result->publish(fallbackSeq, true);
+}
+
+void MetalDirectBackendOps::resolveTimestampContributions(
+    const std::shared_ptr<TimestampHeapPool>& pool, std::vector<void*>&& heaps,
+    const std::vector<TimestampContribution>& contributions, bool completedOk) noexcept {
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      for (const auto& c : contributions) {
+        if (!c.result) continue;
+        if (!completedOk || !c.heap) {
+          c.result->publish(0u, false);
+          continue;
+        }
+        id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)c.heap;
+        NSData* resolved = [heap resolveCounterRange:NSMakeRange(c.slot, 1u)];
+        std::uint64_t ts = c.fallbackSeq;
+        if (resolved && resolved.length >= sizeof(MTL4TimestampHeapEntry)) {
+          const auto* entry = static_cast<const MTL4TimestampHeapEntry*>(resolved.bytes);
+          if (entry->timestamp != 0u) {
+            ts = entry->timestamp;
+          }
+        }
+        c.result->publish(ts, true);
+      }
+      constexpr std::size_t kMaxPooledTimestampHeaps = 8u;
+      for (void* rawHeap : heaps) {
+        if (!rawHeap) continue;
+        id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)rawHeap;
+        [heap invalidateCounterRange:NSMakeRange(0u, kTimestampSlotsPerHeap)];
+        bool returned = false;
+        if (pool) {
+          std::lock_guard lock(pool->mutex);
+          if (pool->freeList.size() < kMaxPooledTimestampHeaps) {
+            pool->freeList.push_back(rawHeap);
+            returned = true;
+          }
+        }
+        if (!returned) {
+          [heap release];
+        }
+      }
+    }
+  } else {
+    for (const auto& c : contributions) {
+      if (c.result) c.result->publish(completedOk ? c.fallbackSeq : 0u, completedOk);
+    }
+  }
+}
+
 void MetalDirectBackendOps::pinInlineStagingResidency(
     ResidencySetTracker& residency, const resources::Pool::StagingCopy& sc) noexcept {
   if (sc.stagingTexture.handle) {
@@ -177,7 +304,8 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   }
   closeComputeEncoder();
   if (!activeCbHasEncodedWork_ && cbInlineStagingCopies_.empty() &&
-      occlusionContributions_.empty() && cbVisibilityBuffers_.empty()) {
+      occlusionContributions_.empty() && cbVisibilityBuffers_.empty() &&
+      timestampContributions_.empty() && cbTimestampHeaps_.empty()) {
     m4->abortCommandBuffer(activeMetal4_);
     return true;
   }
@@ -192,16 +320,27 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   activeCbVisibility_ = {};
   activeCbVisibilityNextSlot_ = 0;
   const auto visPool = visibilityPool_;
+  auto tsContributions = std::move(timestampContributions_);
+  timestampContributions_.clear();
+  auto tsHeaps = std::move(cbTimestampHeaps_);
+  cbTimestampHeaps_.clear();
+  activeCbTimestampHeap_ = nullptr;
+  activeCbTimestampNextSlot_ = 0u;
+  const auto tsPool = timestampHeapPool_;
   CommandQueue* queue = &queue_;
   retireCbRingSpans(0u, false, false);
   queue_.commitResidencySetIfDirty();
   queue_.noteOrphanBlitSubmitted();
   lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
       activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
-      [inlineCopies, visBuffers = std::move(visBuffers), visPool, queue](bool ok, double,
-                                                                         double) mutable {
+      [inlineCopies, visBuffers = std::move(visBuffers), visPool,
+       tsContributions = std::move(tsContributions), tsHeaps = std::move(tsHeaps), tsPool,
+       queue](bool ok, double, double) mutable {
         if (inlineCopies) {
           unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
+        }
+        if (!tsContributions.empty() || !tsHeaps.empty()) {
+          resolveTimestampContributions(tsPool, std::move(tsHeaps), tsContributions, ok);
         }
         if (!visBuffers.empty()) {
           returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
@@ -234,6 +373,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       activeCbVisibility_ = {};
       activeCbVisibilityNextSlot_ = 0;
       const auto visPool = visibilityPool_;
+      auto tsContributions = std::move(timestampContributions_);
+      timestampContributions_.clear();
+      auto tsHeaps = std::move(cbTimestampHeaps_);
+      cbTimestampHeaps_.clear();
+      activeCbTimestampHeap_ = nullptr;
+      activeCbTimestampNextSlot_ = 0u;
+      const auto tsPool = timestampHeapPool_;
       const bool recordPerf = countersEnabled_;
       std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
       if (!cbInlineStagingCopies_.empty()) {
@@ -250,8 +396,10 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       queue_.commitResidencySetIfDirty();
       lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
           activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
-          [contributions, visBuffers = std::move(visBuffers), visPool, recordPerf, inlineCopies,
-           prefixFailed, queue, seq](bool ok, double gpuStart, double gpuEnd) mutable {
+          [contributions, visBuffers = std::move(visBuffers), visPool,
+           tsContributions = std::move(tsContributions), tsHeaps = std::move(tsHeaps), tsPool,
+           recordPerf, inlineCopies, prefixFailed, queue,
+           seq](bool ok, double gpuStart, double gpuEnd) mutable {
             if (inlineCopies) {
               unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
             }
@@ -260,6 +408,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
             }
             if (!contributions.empty()) {
               resolveOcclusionContributions(contributions, ok);
+            }
+            if (!tsContributions.empty() || !tsHeaps.empty()) {
+              resolveTimestampContributions(tsPool, std::move(tsHeaps), tsContributions, ok);
             }
             if (!visBuffers.empty()) {
               returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
@@ -332,6 +483,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
                         queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq,
                         presentSync, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u) {
+      crossFrameLedger_.noteReadOrLoad(presentSrcOwningId, 1u);
       if (presentOut.usedBlit) {
         cbHazardTracker_.recordBlit(presentSrcOwningId, 0u, /*emitFence=*/false);
       } else {
@@ -340,6 +492,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
             /*emitFence=*/false);
       }
     }
+    crossFrameLedger_.advanceFrame();
     bindingShadow_.invalidateAuxFsSlot0(true);
     if (perf::enabled() && perf::frameSamplingEnabled()) {
       static thread_local const MetalDirectBackendOps* lastOps = nullptr;
@@ -363,6 +516,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   activeCbVisibility_ = {};
   activeCbVisibilityNextSlot_ = 0;
   const auto visPool = visibilityPool_;
+  auto tsContributions = std::move(timestampContributions_);
+  timestampContributions_.clear();
+  auto tsHeaps = std::move(cbTimestampHeaps_);
+  cbTimestampHeaps_.clear();
+  activeCbTimestampHeap_ = nullptr;
+  activeCbTimestampNextSlot_ = 0u;
+  const auto tsPool = timestampHeapPool_;
   CommandQueue* queue = &queue_;
   const auto prefixFailed = std::move(chunkPrefixFailed_);
   std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
@@ -376,14 +536,18 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   queue_.commitResidencySetIfDirty();
   lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
       activeMetal4_, presentOut.drawable.handle, presentOut.minPresentDuration,
-      [contributions, visBuffers = std::move(visBuffers), visPool, queue, prefixFailed,
-       inlineCopies, recordPerf, seq, present,
+      [contributions, visBuffers = std::move(visBuffers), visPool,
+       tsContributions = std::move(tsContributions), tsHeaps = std::move(tsHeaps), tsPool, queue,
+       prefixFailed, inlineCopies, recordPerf, seq, present,
        ordinal](bool selfOk, double gpuStart, double gpuEnd) mutable {
         if (inlineCopies) {
           unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
         }
         if (!contributions.empty()) {
           resolveOcclusionContributions(contributions, selfOk);
+        }
+        if (!tsContributions.empty() || !tsHeaps.empty()) {
+          resolveTimestampContributions(tsPool, std::move(tsHeaps), tsContributions, selfOk);
         }
         if (!visBuffers.empty()) {
           returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
