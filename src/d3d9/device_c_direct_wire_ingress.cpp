@@ -1120,6 +1120,8 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, slotMeta.recordCount,
                                         slotMeta.handleCount, slotMeta.producerIdentity};
     const bool isPayloadFirst = (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST) != 0u;
+    const bool hasSharedHandles =
+        (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_SHARED_HANDLES) != 0u;
     const bool hasUploadCommit =
         (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT) != 0u;
     const bool skipRecordScan =
@@ -1131,8 +1133,10 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     const bool validIngress =
         !fullValidate
             ? importPrevalidatedCommandChunk(blob, envelope, view)
-            : (isPayloadFirst ? validatePayloadFirstCommandChunk(blob, envelope, &view).valid()
-                              : validateCommandChunk(blob, envelope, &view).valid());
+            : (isPayloadFirst
+                   ? validatePayloadFirstCommandChunk(blob, envelope, &view, hasSharedHandles)
+                         .valid()
+                   : validateCommandChunk(blob, envelope, &view).valid());
     if (!validIngress) {
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
@@ -1248,6 +1252,8 @@ std::int32_t commitDirectWireSharedCommandSlot(
                                       slotMeta.handleCount, producerIdentity};
   const bool fullValidate = validateInternalChunksEnabled();
   const bool isPayloadFirst = (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST) != 0u;
+  const bool hasSharedHandles =
+      (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_SHARED_HANDLES) != 0u;
   const bool hasUploadCommit =
       (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT) != 0u;
   const bool skipRecordScan =
@@ -1260,7 +1266,7 @@ std::int32_t commitDirectWireSharedCommandSlot(
       !fullValidate
           ? importPrevalidatedCommandChunk(blob, envelope, view)
           : (isPayloadFirst
-                 ? validatePayloadFirstCommandChunk(blob, envelope, &view).valid()
+                 ? validatePayloadFirstCommandChunk(blob, envelope, &view, hasSharedHandles).valid()
                  : (deferredSectionValidation
                         ? validateContiguousChunkIngressHeader(blob, envelope, &view).valid()
                         : validateCommandChunk(blob, envelope, &view).valid()));

@@ -62,6 +62,7 @@ template <typename Object, typename Identity>
 struct PeSemanticPhysicalPin {
   Object* object = nullptr;
   Identity identity{};
+  std::uint32_t chunkWireIndex = kPeSemanticNoSlot;
 
   bool valid() const noexcept { return object != nullptr && identity.valid(); }
 };
@@ -3563,8 +3564,11 @@ public:
       retainedCheckpoint_ = checkpoint.retained;
       std::array<D9CCommandChunkWireHandleEntry, kPeSemanticMaxBindingOccurrences> localHandles{};
       std::array<const void*, kPeSemanticMaxBindingOccurrences> localObjects{};
+      std::array<std::uint32_t*, kPeSemanticMaxBindingOccurrences> assignedPinWireIndices{};
       std::uint32_t localHandleCount = 0u;
+      std::uint32_t assignedPinWireCount = 0u;
       bool capacityRejected = false;
+      const bool dedupChunkHandles = (directSlotBase_ != nullptr);
 
       const auto acquireWireHandle =
           [&]<typename Object, typename Identity, typename PinArray, typename Retain>(
@@ -3572,6 +3576,58 @@ public:
               std::uint32_t& outWireIndex) noexcept -> bool {
         if (ref.object == nullptr) {
           outWireIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
+          return true;
+        }
+        if (dedupChunkHandles) {
+          auto& indexTable = pinIndex<Object, Identity>();
+          bool found = false;
+          std::size_t existingPin = 0u;
+          if (!checkedPinHit(indexTable, pins, pinCount, ref.identity, ref.object, found,
+                             existingPin)) {
+            return false;
+          }
+          if (found) {
+            if (pins[existingPin].chunkWireIndex != kPeSemanticNoSlot) {
+              outWireIndex = pins[existingPin].chunkWireIndex;
+              return true;
+            }
+          } else {
+            if (pinCount >= MaxPins ||
+                (!retainer_.hasHeadroom(1u, warmRetainerCapacity) &&
+                 !retainer_.containsWireObject(ref.identity.kind, ref.object))) {
+              capacityRejected = true;
+              return false;
+            }
+            const Identity identity{.value = ref.identity};
+            if (!retain(static_cast<Object*>(ref.object), retainedCheckpoint_)) {
+              capacityRejected = !retainer_.hasHeadroom(1u, warmRetainerCapacity);
+              return false;
+            }
+            existingPin = pinCount;
+            pins[pinCount] = {.object = static_cast<Object*>(ref.object),
+                              .identity = identity,
+                              .chunkWireIndex = kPeSemanticNoSlot};
+            if (!insertPinIndex(indexTable, ref.identity, static_cast<std::uint32_t>(existingPin),
+                                pinIndexGeneration_)) {
+              return false;
+            }
+            ++pinCount;
+          }
+          if (localHandleCount >= kPeSemanticMaxBindingOccurrences ||
+              localHandleCount >= Storage::maxWireHandles - emissionHandleCount_) {
+            capacityRejected = true;
+            return false;
+          }
+          localHandles[localHandleCount] = {
+              .kind = ref.identity.kind,
+              .generation = ref.identity.generation,
+              .objectId = ref.identity.objectId,
+          };
+          localObjects[localHandleCount] = ref.object;
+          outWireIndex = static_cast<std::uint32_t>(emissionHandleCount_ + localHandleCount);
+          pins[existingPin].chunkWireIndex = outWireIndex;
+          assignedPinWireIndices[assignedPinWireCount++] = &pins[existingPin].chunkWireIndex;
+          ++localHandleCount;
           return true;
         }
         for (std::uint32_t k = 0u; k < localHandleCount; ++k) {
@@ -3629,6 +3685,9 @@ public:
 
       const auto abortMaterialization = [&](AdmissionFailure failure) noexcept {
         lastAdmissionFailure_ = capacityRejected ? AdmissionFailure::Capacity : failure;
+        for (std::uint32_t k = 0u; k < assignedPinWireCount; ++k) {
+          *assignedPinWireIndices[k] = kPeSemanticNoSlot;
+        }
         std::fill_n(payloadArenaPtr() + emissionPayloadBytes_,
                     (aligned - emissionPayloadBytes_) + recordPayloadBytes, std::byte{0});
         rollback(checkpoint);

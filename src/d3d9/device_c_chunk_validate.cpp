@@ -183,8 +183,8 @@ CommandChunkValidationResult markHandleReference(
                               sectionIndex, kNoIndex, byteOffset);
   }
   const auto sliceEnd = static_cast<std::uint64_t>(record.firstHandle) + record.handleCount;
-  if (handleIndex < record.firstHandle || handleIndex >= sliceEnd ||
-      handleIndex >= handles.size()) {
+  if (handleIndex >= handles.size() ||
+      (!scratch.sharedHandles && (handleIndex < record.firstHandle || handleIndex >= sliceEnd))) {
     return failure(CommandChunkValidationStatus::InvalidHandleReference, recordIndex, sectionIndex,
                    handleIndex, byteOffset);
   }
@@ -742,7 +742,7 @@ CommandChunkValidationResult validateCanonicalRegions(
     std::span<const std::byte> handleBytes, std::span<const std::byte> payload,
     const CommandChunkEnvelope& envelope, ImportedChunkView* out,
     CommandChunkValidationScratch& scratch, bool validateSparseSections = true,
-    bool checkCanonicalOffsets = true) noexcept {
+    bool checkCanonicalOffsets = true, bool sharedHandles = false) noexcept {
   if (out) *out = {};
   if (envelope.version != D9C_COMMAND_CHUNK_VERSION || header.version != envelope.version) {
     return failure(CommandChunkValidationStatus::OuterVersionMismatch);
@@ -812,6 +812,7 @@ CommandChunkValidationResult validateCanonicalRegions(
     return failure(CommandChunkValidationStatus::ScratchAllocationFailed);
   }
   std::fill(scratch.referencedHandles.begin(), scratch.referencedHandles.end(), 0u);
+  scratch.sharedHandles = sharedHandles;
   for (std::uint32_t i = 0u; i < candidate.handles.size(); ++i) {
     const auto& handle = candidate.handles[i];
     if (handle.kind > D9C_CHUNK_HANDLE_KIND_QUERY || handle.generation == 0u ||
@@ -898,10 +899,19 @@ CommandChunkValidationResult validateCanonicalRegions(
           isSparseRule ? validateSparseRecord(recordPayload, i, record, candidate.handles, scratch)
                        : validateFixedRecord(recordPayload, i, record, candidate.handles, scratch);
       if (!recordResult.valid()) return recordResult;
-      for (std::uint32_t handle = record.firstHandle; handle < handleEnd; ++handle) {
-        if (scratch.referencedHandles[handle] == 0u)
-          return failure(CommandChunkValidationStatus::HandleSliceMismatch, i, kNoIndex, handle);
+      if (!sharedHandles) {
+        for (std::uint32_t handle = record.firstHandle; handle < handleEnd; ++handle) {
+          if (scratch.referencedHandles[handle] == 0u)
+            return failure(CommandChunkValidationStatus::HandleSliceMismatch, i, kNoIndex, handle);
+        }
       }
+    }
+  }
+  if (sharedHandles && validateSparseSections) {
+    for (std::uint32_t handle = 0u; handle < candidate.handles.size(); ++handle) {
+      if (scratch.referencedHandles[handle] == 0u)
+        return failure(CommandChunkValidationStatus::HandleSliceMismatch, kNoIndex, kNoIndex,
+                       handle);
     }
   }
   if (expectedFirstHandle != candidate.handles.size())
@@ -1160,7 +1170,8 @@ bool regionsPairwiseDisjoint(std::size_t blobSize, const D9CCommandChunkWireHead
 
 CommandChunkValidationResult validatePayloadFirstCommandChunk(std::span<const std::byte> blob,
                                                               const CommandChunkEnvelope& envelope,
-                                                              ImportedChunkView* out) noexcept {
+                                                              ImportedChunkView* out,
+                                                              bool sharedHandles) noexcept {
   if (out) *out = {};
   if (!commandChunkProducerIdentityImportable(envelope.producerIdentity)) {
     return failure(CommandChunkValidationStatus::InvalidSourceIdentity);
@@ -1218,7 +1229,7 @@ CommandChunkValidationResult validatePayloadFirstCommandChunk(std::span<const st
   return validateCanonicalRegions(header, blob.subspan(header.recordTableOffset, recordBytes),
                                   blob.subspan(header.handleTableOffset, handleBytes),
                                   blob.subspan(header.payloadArenaOffset, header.payloadArenaSize),
-                                  envelope, out, scratch, true, false);
+                                  envelope, out, scratch, true, false, sharedHandles);
 }
 
 bool importPrevalidatedCommandChunk(std::span<const std::byte> blob,

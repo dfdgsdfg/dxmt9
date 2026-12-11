@@ -1018,9 +1018,13 @@ public:
       if (!flushPendingClearEvent()) return false;
     }
 
-    if (!hasReadback && !lookaheadChunks.empty()) {
+    if (!hasReadback && trackedCount_ > 0u && !lookaheadChunks.empty()) {
+      bool sawLookaheadPresent = hasPresent;
       for (const auto& la : lookaheadChunks) {
         if (la.slab.size() < sizeof(D9CCommandChunkWireHeader) || la.recordCount == 0u) {
+          break;
+        }
+        if (eventCount_ + 4u >= kMaxEvents) {
           break;
         }
         if (!scanChunk(la.slab, la.handles, la.recordCount, /*inLookahead=*/true)) {
@@ -1028,6 +1032,12 @@ public:
         }
         if (la.hasReadback) {
           break;
+        }
+        if (la.hasPresent) {
+          if (sawLookaheadPresent) {
+            break;
+          }
+          sawLookaheadPresent = true;
         }
       }
     }

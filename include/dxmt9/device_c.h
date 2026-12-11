@@ -504,6 +504,7 @@ typedef struct D9CWireObjectIdentity {
 #define D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT 4u
 #define D9C_SHARED_COMMAND_SLOT_FLAG_HAS_QUERY_ISSUE 8u
 #define D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY 16u
+#define D9C_SHARED_COMMAND_SLOT_FLAG_SHARED_HANDLES 32u
 
 typedef struct D9CSharedQueueProgress {
   uint64_t completedSeqId;
@@ -531,12 +532,16 @@ typedef struct D9CSharedQuerySlot {
   uint64_t reserved[3];
 } D9CSharedQuerySlot;
 
+/* Cache-line isolated (128B per Apple Silicon cache line, 256B total for
+ * Metal UMA buffer offset alignment): producerOffset and consumerOffset sit
+ * on disjoint cache lines to eliminate false sharing across PE/unix threads. */
 typedef struct D9CSharedUploadRingHeader {
   uint32_t capacity;
-  uint32_t consumerOffset;
-  uint32_t producerOffset;
   uint32_t failStop;
-  uint64_t reserved[6];
+  uint32_t producerOffset;
+  uint32_t padProducer[29];
+  uint32_t consumerOffset;
+  uint32_t padConsumer[31];
 } D9CSharedUploadRingHeader;
 
 typedef struct D9CSharedCommandSlotMeta {
@@ -547,19 +552,27 @@ typedef struct D9CSharedCommandSlotMeta {
   uint64_t seqToken;
   uint64_t flags;
   D9CCommandChunkProducerIdentity producerIdentity;
+  uint64_t padSlot[8];
 } D9CSharedCommandSlotMeta;
 
+/* Cache-line isolated (128B per line): producer, consumer, and GPU-completion
+ * atomics live on separate cache lines, followed by 128B-padded slot metas. */
 typedef struct D9CSharedCommandRingHeader {
   uint32_t slotCount;
   uint32_t slotCapacity;
   uint32_t failStop;
-  uint32_t consumerSleeping;
+  uint32_t padImmutable;
   uint64_t producerSeq;
-  uint64_t consumerSeq;
   uint64_t doorbellRings;
   uint64_t requestedFlushProducerSeq;
+  uint64_t padProducer[11];
+  uint32_t consumerSleeping;
+  uint32_t padConsumer0;
+  uint64_t consumerSeq;
+  uint64_t padConsumer[14];
   uint64_t completedPresentOrdinal;
   uint64_t completedProducerSeq;
+  uint64_t padCompletion[14];
   D9CSharedCommandSlotMeta slots[D9C_SHARED_COMMAND_RING_SLOTS];
 } D9CSharedCommandRingHeader;
 
