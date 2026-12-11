@@ -66,10 +66,12 @@ bool suppressesTexturePixelFormatViews(const TextureDesc& desc,
   if (!isRenderTargetTexture(desc)) {
     return false;
   }
-  const bool suppressibleR32FRtFormat = desc.format == Format::R32F;
+  const bool suppressibleFloatRtFormat =
+      desc.format == Format::R32F || desc.format == Format::R16F ||
+      desc.format == Format::G16R16F || desc.format == Format::G32R32F;
   const bool suppressibleX8RtFormat =
       desc.format == Format::X8R8G8B8 || desc.format == Format::X8B8G8R8;
-  return (suppressRenderTargetPixelFormatView && suppressibleR32FRtFormat) ||
+  return (suppressRenderTargetPixelFormatView && suppressibleFloatRtFormat) ||
          (suppressX8RenderTargetPixelFormatView && suppressibleX8RtFormat);
 }
 
@@ -284,7 +286,14 @@ bool formatNeedsShaderReadSwizzle(Format format) {
 }
 
 bool suppressRenderTargetPixelFormatViewEnabled() {
-  static const bool enabled = util::getenvFlag("DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW");
+  // Default-on for float RTs (R32F/R16F/G16R16F/G32R32F, which have no sRGB
+  // view) so Apple Silicon retains lossless framebuffer compression (FBC).
+  // Opt out via DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW=0.
+  static const bool enabled = []() noexcept {
+    const char* env = std::getenv("DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW");
+    if (!env || env[0] == '\0') return true;
+    return env[0] != '0' || env[1] != '\0';
+  }();
   return enabled;
 }
 
@@ -325,7 +334,11 @@ FormatMetalPolicy toFormatMetalPolicy(const SurfaceDesc& desc, const core::Backe
   policy.needsShaderReadView = false;
   policy.supportsSrgbView = policy.srgbPixelFormat != policy.pixelFormat;
 
-  WMTTextureUsage usage = WMTTextureUsageShaderRead;
+  // Standalone MSAA surfaces are resolved into resolveTexture (which carries
+  // ShaderRead) and are never sampled directly by shaders; omitting ShaderRead
+  // preserves Apple Silicon lossless MSAA framebuffer compression.
+  const bool isMsaaSurface = desc.multiSampleType != core::MultiSampleType::None;
+  WMTTextureUsage usage = isMsaaSurface ? WMTTextureUsageRenderTarget : WMTTextureUsageShaderRead;
   if (desc.renderTarget || desc.depthStencil) {
     usage = static_cast<WMTTextureUsage>(usage | WMTTextureUsageRenderTarget);
   }

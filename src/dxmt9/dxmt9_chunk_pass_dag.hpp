@@ -187,9 +187,27 @@ public:
     bool zWriteEnable = initialState.renderStates[core::RS_Z_WRITE_ENABLE] != 0u;
     std::uint32_t zFunc = initialState.renderStates[core::RS_Z_FUNC];
     bool stencilEnable = initialState.renderStates[core::RS_STENCIL_ENABLE] != 0u;
+    std::uint32_t stencilWriteMask = initialState.renderStates[core::RS_STENCIL_WRITEMASK];
+    std::uint32_t stencilFail = initialState.renderStates[core::RS_STENCIL_FAIL];
+    std::uint32_t stencilZFail = initialState.renderStates[core::RS_STENCIL_ZFAIL];
+    std::uint32_t stencilPass = initialState.renderStates[core::RS_STENCIL_PASS];
+    bool twoSidedStencil = initialState.renderStates[core::RS_TWO_SIDED_STENCIL_MODE] != 0u;
+    std::uint32_t ccwStencilFail = initialState.renderStates[core::RS_STENCIL_CCW_FAIL];
+    std::uint32_t ccwStencilZFail = initialState.renderStates[core::RS_STENCIL_CCW_ZFAIL];
+    std::uint32_t ccwStencilPass = initialState.renderStates[core::RS_STENCIL_CCW_PASS];
     auto drawActuallyUsesDepth = [&]() noexcept -> bool {
       return zEnable &&
              (zWriteEnable || zFunc != static_cast<std::uint32_t>(core::CompareFunc::Always));
+    };
+    auto drawWritesStencil = [&]() noexcept -> bool {
+      if (!stencilEnable || (stencilWriteMask & 0xffu) == 0u) return false;
+      constexpr std::uint32_t kKeep = static_cast<std::uint32_t>(core::StencilOp::Keep);
+      const bool frontWrites =
+          (stencilFail != kKeep || stencilZFail != kKeep || stencilPass != kKeep);
+      const bool backWrites =
+          twoSidedStencil &&
+          (ccwStencilFail != kKeep || ccwStencilZFail != kKeep || ccwStencilPass != kKeep);
+      return frontWrites || backWrites;
     };
     core::Handle vs = initialState.vertexShader;
     core::Handle ps = initialState.pixelShader;
@@ -433,6 +451,22 @@ public:
                     zFunc = rs.value;
                   } else if (rs.state == core::RS_STENCIL_ENABLE) {
                     stencilEnable = (rs.value != 0u);
+                  } else if (rs.state == core::RS_STENCIL_WRITEMASK) {
+                    stencilWriteMask = rs.value;
+                  } else if (rs.state == core::RS_STENCIL_FAIL) {
+                    stencilFail = rs.value;
+                  } else if (rs.state == core::RS_STENCIL_ZFAIL) {
+                    stencilZFail = rs.value;
+                  } else if (rs.state == core::RS_STENCIL_PASS) {
+                    stencilPass = rs.value;
+                  } else if (rs.state == core::RS_TWO_SIDED_STENCIL_MODE) {
+                    twoSidedStencil = (rs.value != 0u);
+                  } else if (rs.state == core::RS_STENCIL_CCW_FAIL) {
+                    ccwStencilFail = rs.value;
+                  } else if (rs.state == core::RS_STENCIL_CCW_ZFAIL) {
+                    ccwStencilZFail = rs.value;
+                  } else if (rs.state == core::RS_STENCIL_CCW_PASS) {
+                    ccwStencilPass = rs.value;
                   } else if (rs.state == core::RS_SCISSOR_TEST_ENABLE) {
                     scissorEnabled = (rs.value != 0u);
                   }
@@ -619,7 +653,7 @@ public:
               passEv.usesDepth = drawActuallyUsesDepth() || ((pendingClear.aspects & 2u) != 0u);
               passEv.usesStencil = stencilEnable || ((pendingClear.aspects & 4u) != 0u);
               passEv.writesDepth = (zEnable && zWriteEnable) || ((pendingClear.aspects & 2u) != 0u);
-              passEv.writesStencil = stencilEnable || ((pendingClear.aspects & 4u) != 0u);
+              passEv.writesStencil = drawWritesStencil() || ((pendingClear.aspects & 4u) != 0u);
               passEv.isLookahead = inLookahead;
 
               ActivePassWriteTextures writes{};
@@ -657,7 +691,7 @@ public:
               passEv.usesDepth = passEv.usesDepth || drawActuallyUsesDepth();
               passEv.usesStencil = passEv.usesStencil || stencilEnable;
               passEv.writesDepth = passEv.writesDepth || (zEnable && zWriteEnable);
-              passEv.writesStencil = passEv.writesStencil || stencilEnable;
+              passEv.writesStencil = passEv.writesStencil || drawWritesStencil();
             }
 
             if (activePassEventIndex != kInvalidIndex) {
