@@ -231,8 +231,10 @@ bool viewportCovers(const D9CViewport& vp, const resources::SurfaceRecord& s) {
 
 std::uint64_t MetalDirectBackendOps::resolveOwningTextureId(core::Handle h) const {
   if (!h) return 0;
-  if (const auto* s = findCachedSurface(h.value); s && s->aliasTexture)
-    return s->aliasTexture.value;
+  if (const auto* s = findCachedSurface(h.value)) {
+    if (s->desc.format == core::Format::NullRt && !s->texture) return 0;
+    if (s->aliasTexture) return s->aliasTexture.value;
+  }
   // Texture handles already name their owning record; standalone surfaces
   // have no TextureRecord and use their generation-qualified surface identity.
   return h.value;
@@ -439,7 +441,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     if (hasResolve) colorResolveMask |= static_cast<std::uint8_t>(1u << i);
     if (discardColor) colorDiscardMask |= static_cast<std::uint8_t>(1u << i);
     const std::uint64_t rtOwnerId = resolveOwningTextureId(rts[i]);
-    if (colorLoad == MTLLoadActionClear) {
+    if (colorLoad == MTLLoadActionClear || colorLoad == MTLLoadActionDontCare) {
       crossFrameLedger_.noteFullClear(rtOwnerId, 1u);
     } else if (colorLoad == MTLLoadActionLoad) {
       crossFrameLedger_.noteReadOrLoad(rtOwnerId, 1u);
@@ -530,14 +532,14 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     outStencilAttached = dsHasStencil;
     const std::uint64_t dsOwnerId = resolveOwningTextureId(ds);
     if (dsHasDepth) {
-      if (dsClearDepth) {
+      if (dsClearDepth || depthLoad == MTLLoadActionDontCare) {
         crossFrameLedger_.noteFullClear(dsOwnerId, 2u);
       } else if (depthLoad == MTLLoadActionLoad) {
         crossFrameLedger_.noteReadOrLoad(dsOwnerId, 2u);
       }
     }
     if (dsHasStencil) {
-      if (dsClearStencil) {
+      if (dsClearStencil || stencilLoad == MTLLoadActionDontCare) {
         crossFrameLedger_.noteFullClear(dsOwnerId, 4u);
       } else if (stencilLoad == MTLLoadActionLoad) {
         crossFrameLedger_.noteReadOrLoad(dsOwnerId, 4u);
@@ -546,7 +548,14 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   }
   if (hints.valid) {
     for (std::uint8_t k = 0u; k < hints.sampledTexCount && k < hints.sampledTexIds.size(); ++k) {
-      crossFrameLedger_.noteReadOrLoadIfTracked(hints.sampledTexIds[k], 0x7u);
+      const std::uint64_t tid = hints.sampledTexIds[k];
+      std::uint8_t readAspect = 1u;
+      if (const auto* texRec = findCachedTexture(tid)) {
+        if ((texRec->desc.usage & core::UsageDepthStencil) != 0u) readAspect = 2u;
+      } else if (const auto* surfRec = findCachedSurface(tid)) {
+        if (surfRec->desc.depthStencil) readAspect = 2u;
+      }
+      crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
     }
   }
   if (!any) {
@@ -679,8 +688,11 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         }
         ActivePassWriteTextures hazardWrites{};
         for (std::size_t s = 0u; s < 4u; ++s) {
-          if (rts[s] && hazardWrites.count < hazardWrites.owningTextures.size()) {
-            hazardWrites.owningTextures[hazardWrites.count++] = resolveOwningTextureId(rts[s]);
+          if (colorAttach[s].tex && hazardWrites.count < hazardWrites.owningTextures.size()) {
+            const std::uint64_t ownId = resolveOwningTextureId(rts[s]);
+            if (ownId != 0u) {
+              hazardWrites.owningTextures[hazardWrites.count++] = ownId;
+            }
           }
         }
         const bool dsWrittenInPass = ds && (dsHasDepth || dsHasStencil) &&
