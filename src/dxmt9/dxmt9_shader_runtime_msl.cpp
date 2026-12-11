@@ -934,7 +934,8 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                   break;
                 case BinaryKind::Crs:
                   expr = std::string(opScalar == ScalarType::Float16 ? "half4" : "float4") +
-                         "(cross((" + a + ").xyz, (" + b + ").xyz), 0.0f)";
+                         "(cross((" + a + ").xyz, (" + b + ").xyz), " +
+                         (opScalar == ScalarType::Float16 ? "half(0.0h))" : "0.0f)");
                   break;
                 case BinaryKind::And:
                   expr = "(" + a + " && " + b + ")";
@@ -1079,8 +1080,8 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
             },
             [&](const StoreOutput& x) {
               const auto& o = mod.outputs[x.output.id];
-              const std::string val = vname(x.value);
               if (isVs) {
+                const std::string val = castExpr(x.value, ScalarType::Float32);
                 switch (o.semantic) {
                   case OutputSemantic::Position:
                     out << indent << "out.position = " << val << ";\n";
@@ -1108,20 +1109,27 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                 }
               } else {
                 switch (o.semantic) {
-                  case OutputSemantic::Color:
+                  case OutputSemantic::Color: {
+                    const bool isHalf = o.registerIndex < 4u &&
+                                        ((abi.halfColorOutputMask & (1u << o.registerIndex)) != 0u);
+                    const ScalarType targetScalar =
+                        isHalf ? ScalarType::Float16 : ScalarType::Float32;
+                    const std::string val = castExpr(x.value, targetScalar);
                     if (o.registerIndex == 0u && abi.sanitizeNonFinite) {
-                      const char* ty = (o.type.scalar == ScalarType::Float16) ? "half4" : "float4";
+                      const char* ty = isHalf ? "half4" : "float4";
                       out << indent << "result.color0 = all(isfinite(" << val << ")) ? " << val
                           << " : " << ty << "(1.0f, 0.0f, 1.0f, 1.0f);\n";
                     } else {
                       out << indent << "result.color" << o.registerIndex << " = " << val << ";\n";
                     }
                     break;
+                  }
                   case OutputSemantic::Depth:
-                    out << indent << "result.depth = " << val << ";\n";
+                    out << indent << "result.depth = " << castExpr(x.value, ScalarType::Float32)
+                        << ";\n";
                     break;
                   case OutputSemantic::SampleMask:
-                    out << indent << "result.sampleMask = " << val << ";\n";
+                    out << indent << "result.sampleMask = " << vname(x.value) << ";\n";
                     break;
                   default:
                     break;

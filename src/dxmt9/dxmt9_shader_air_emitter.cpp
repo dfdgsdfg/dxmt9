@@ -1335,8 +1335,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     const u32 fastMathMd = b.mdTuple({b.mdString(opts.fastMath ? "air.compile.fast_math_enable"
                                                                : "air.compile.fast_math_disable")});
     const u32 optMd = b.mdTuple({b.mdString("air.compile.denorms_disable")});
-    (void)optMd;
-    b.namedMetadata.push_back({"air.compile_options", {fastMathMd}});
+    b.namedMetadata.push_back({"air.compile_options", {fastMathMd, optMd}});
 
     // Build stage outputs metadata.
     std::vector<u32> outMds;

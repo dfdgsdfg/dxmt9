@@ -761,6 +761,202 @@ void runPrecisionInferenceLiteralSoundnessTests() {
     check(plan.valuePrecision[1] == Precision::Half, "_pp op itself stays Half");
     check(plan.valuePrecision[2] == Precision::Float, "FP32 op stays Float");
   }
+  {
+    // Out-of-range FP16 literals (>65504 or non-zero subnormal) MUST stay Float
+    // even when ONLY consumed by a _pp instruction.
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    BasicBlock bb;
+    bb.id = BlockId{0u};
+    bb.label = "entry";
+    IrInstruction bigLit;
+    bigLit.result = ValueId{0u};
+    bigLit.type = ValueType::f32Ty(4u);
+    bigLit.payload = ConstFloat4{{100000.0f, 1.0f, 1.0f, 1.0f}};
+    IrInstruction tinyLit;
+    tinyLit.result = ValueId{1u};
+    tinyLit.type = ValueType::f32Ty(1u);
+    tinyLit.payload = ConstFloat{1.0e-7f};
+    IrInstruction normalLit;
+    normalLit.result = ValueId{2u};
+    normalLit.type = ValueType::f32Ty(4u);
+    normalLit.payload = ConstFloat4{{0.5f, 1.0f, 2.0f, 4.0f}};
+    IrInstruction ppOp;
+    ppOp.result = ValueId{3u};
+    ppOp.type = ValueType::f32Ty(4u);
+    ppOp.precision = PrecisionHint::Partial;
+    ppOp.payload = BinaryOp{BinaryKind::Add, ValueId{0u}, ValueId{2u}};
+    mod.instructions = {bigLit, tinyLit, normalLit, ppOp};
+    bb.instIndices = {0u, 1u, 2u, 3u};
+    bb.terminator = Return{};
+    mod.blocks.push_back(std::move(bb));
+    const auto plan = inferPrecision(mod, /*enablePartialPrecision=*/true);
+    check(plan.converged, "FP16 range-guard inferPrecision must converge");
+    check(plan.valuePrecision[0] == Precision::Float,
+          "ConstFloat4 > 65504 must stay Float even under _pp consumer");
+    check(plan.valuePrecision[1] == Precision::Float,
+          "Subnormal ConstFloat must stay Float even under _pp consumer");
+    check(plan.valuePrecision[2] == Precision::Half,
+          "Normal-range ConstFloat4 feeding only _pp op may promote to Half");
+  }
+}
+
+void runPhase3ScalarIrAndDceTests() {
+  // 1) Scalar RCP/RSQ/EXP/LOG/POW must lower to f32Ty(1u) ops (not 4-lane vector SFU ops).
+  std::vector<u32> words;
+  words.push_back(makeVersionToken(false, 3u, 0u));
+  words.push_back(makeInst(kD3DSIO_DCL, 2u));
+  words.push_back(makeDcl(5u, 0u));
+  words.push_back(makeDst(kD3DSPR_INPUT, 0u));
+  // rcp r0, v0.x
+  words.push_back(makeInst(kD3DSIO_RCP, 2u));
+  words.push_back(makeDst(kD3DSPR_TEMP, 0u));
+  words.push_back(makeSrc(kD3DSPR_INPUT, 0u, 0x00u));
+  // rsq r1, r0.x
+  words.push_back(makeInst(kD3DSIO_RSQ, 2u));
+  words.push_back(makeDst(kD3DSPR_TEMP, 1u));
+  words.push_back(makeSrc(kD3DSPR_TEMP, 0u, 0x00u));
+  // mov oC0, r1
+  words.push_back(makeInst(kD3DSIO_MOV, 2u));
+  words.push_back(makeDst(kD3DSPR_COLOROUT, 0u));
+  words.push_back(makeSrc(kD3DSPR_TEMP, 1u));
+  words.push_back(0x0000ffffu);
+
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ctx.pixelShader = makeShaderRef(0xBEEF0002ull, words);
+  const auto dec =
+      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  IrModule ir = lowerD3dbcToSsaIr(dec);
+  optimizeSsaIr(ir);
+  check(verifyIr(ir).ok, "scalar RCP/RSQ verifyIr failed");
+  bool sawScalarRcp = false;
+  bool sawScalarRsq = false;
+  for (const auto& inst : ir.instructions) {
+    if (inst.dead) continue;
+    if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
+      if (u->op == UnaryKind::Rcp) {
+        check(inst.type == ValueType::f32Ty(1u), "RCP must be lowered as scalar f32Ty(1u)");
+        sawScalarRcp = true;
+      }
+      if (u->op == UnaryKind::Rsq) {
+        check(inst.type == ValueType::f32Ty(1u), "RSQ must be lowered as scalar f32Ty(1u)");
+        sawScalarRsq = true;
+      }
+    }
+  }
+  check(sawScalarRcp && sawScalarRsq, "expected live scalar RCP and RSQ instructions");
+
+  // 2) Dead SampleTex must be eliminated by DCE.
+  {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    mod.samplers.push_back(SamplerDecl{SamplerId{0u}, 0u, dxmt9::core::TextureType::TwoD});
+    OutputDecl outDecl{};
+    outDecl.id = OutputId{0u};
+    outDecl.semantic = OutputSemantic::Color;
+    outDecl.type = ValueType::f32Ty(4u);
+    mod.outputs.push_back(outDecl);
+    BasicBlock bb;
+    bb.id = BlockId{0u};
+    bb.label = "entry";
+    IrInstruction coord;
+    coord.result = ValueId{0u};
+    coord.type = ValueType::f32Ty(4u);
+    coord.payload = ConstFloat4{{0.5f, 0.5f, 0.0f, 1.0f}};
+    IrInstruction deadSample;
+    deadSample.result = ValueId{1u};
+    deadSample.type = ValueType::f32Ty(4u);
+    SampleTex deadSampleOp{};
+    deadSampleOp.sampler = SamplerId{0u};
+    deadSampleOp.kind = SampleKind::Plain;
+    deadSampleOp.coord = ValueId{0u};
+    deadSample.payload = deadSampleOp;
+    IrInstruction outColor;
+    outColor.result = ValueId{2u};
+    outColor.type = ValueType::f32Ty(4u);
+    outColor.payload = ConstFloat4{{1.0f, 0.0f, 0.0f, 1.0f}};
+    IrInstruction store;
+    store.result = ValueId{3u};
+    store.type = ValueType::voidTy();
+    store.payload = StoreOutput{OutputId{0u}, ValueId{2u}};
+    mod.instructions = {coord, deadSample, outColor, store};
+    bb.instIndices = {0u, 1u, 2u, 3u};
+    bb.terminator = Return{};
+    mod.blocks.push_back(std::move(bb));
+    const auto stats = optimizeSsaIr(mod);
+    check(stats.dceEliminated >= 2u, "dead SampleTex and its coord must be eliminated by DCE");
+    for (const auto& inst : mod.instructions) {
+      check(inst.dead || !std::holds_alternative<SampleTex>(inst.payload),
+            "dead SampleTex must not survive DCE");
+    }
+  }
+
+  // 3) FP16 BinaryKind::Crs emits half(0.0h) and StoreOutput casts half4 -> float4 cleanly.
+  {
+    IrModule mod;
+    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+    mod.major = 3u;
+    mod.minor = 0u;
+    InputDecl in0{};
+    in0.id = InputId{0u};
+    in0.registerIndex = 0u;
+    in0.locationIndex = 0u;
+    in0.semantic = InputSemantic::Texcoord;
+    in0.usage = 5u;
+    in0.usageIndex = 0u;
+    in0.type = ValueType::f32Ty(4u);
+    InputDecl in1{};
+    in1.id = InputId{1u};
+    in1.registerIndex = 1u;
+    in1.locationIndex = 1u;
+    in1.semantic = InputSemantic::Texcoord;
+    in1.usage = 5u;
+    in1.usageIndex = 1u;
+    in1.type = ValueType::f32Ty(4u);
+    mod.inputs = {in0, in1};
+    OutputDecl outDecl{};
+    outDecl.id = OutputId{0u};
+    outDecl.semantic = OutputSemantic::Color;
+    outDecl.type = ValueType::f32Ty(4u);
+    mod.outputs.push_back(outDecl);
+    BasicBlock bb;
+    bb.id = BlockId{0u};
+    bb.label = "entry";
+    IrInstruction a;
+    a.result = ValueId{0u};
+    a.type = ValueType::f32Ty(4u);
+    a.payload = LoadInput{InputId{0u}};
+    IrInstruction b;
+    b.result = ValueId{1u};
+    b.type = ValueType::f32Ty(4u);
+    b.payload = LoadInput{InputId{1u}};
+    IrInstruction crs;
+    crs.result = ValueId{2u};
+    crs.type = ValueType::f32Ty(4u);
+    crs.precision = PrecisionHint::Partial;
+    crs.payload = BinaryOp{BinaryKind::Crs, ValueId{0u}, ValueId{1u}};
+    IrInstruction store;
+    store.result = ValueId{3u};
+    store.type = ValueType::voidTy();
+    store.payload = StoreOutput{OutputId{0u}, ValueId{2u}};
+    mod.instructions = {a, b, crs, store};
+    bb.instIndices = {0u, 1u, 2u, 3u};
+    bb.terminator = Return{};
+    mod.blocks.push_back(std::move(bb));
+    mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+    dxmt9::drawshader::ShaderSourceContext fp16Ctx{};
+    fp16Ctx.vsOutLayout.texcoordMask = 0x3u;
+    lowerRuntimeAbi(mod, nullptr, fp16Ctx);
+    RuntimeMslOptions mslOpts{};
+    mslOpts.emitHalfPrecision = true;
+    const auto msl = emitRuntimeMsl(mod, mslOpts);
+    checkContains(msl, "half(0.0h)", "FP16 Crs must emit half(0.0h) instead of 0.0f");
+    checkContains(msl, "float4(", "FP16 value stored to float4 output must cast to float4");
+  }
 }
 
 }  // namespace
@@ -772,6 +968,7 @@ int main() {
     runEndToEndTranslationOptTests();
     runWave2MovaAndVsOutDceTests();
     runPrecisionInferenceLiteralSoundnessTests();
+    runPhase3ScalarIrAndDceTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {
