@@ -38,7 +38,7 @@ thread_local uint32_t g_wow64ClientCallDepth = 0;
 // fallback loop further down — a torn read there only costs a slightly
 // worse starting guess, never correctness, but a fresh atomic is just as
 // cheap and avoids adding a second race.
-std::atomic<uintptr_t> g_ntAllocScanHint{0x10000000u};
+[[maybe_unused]] std::atomic<uintptr_t> g_ntAllocScanHint{0x10000000u};
 
 // Bounded pool of recycled low-4GB shadow-lock blocks (see
 // device_c_low4gb_pool.hpp for why this exists and its bucket/eviction

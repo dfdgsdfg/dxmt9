@@ -129,6 +129,9 @@ Archive::~Archive() {
   if (saveThread_.joinable()) {
     saveThread_.join();
   }
+  if (device_) {
+    archive_prewarm::clearLoadedArchiveForDevice(WMT::Device{device_.handle});
+  }
   if (!device_ || path_.empty()) {
     return;
   }

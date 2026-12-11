@@ -340,11 +340,17 @@ ResolvedFragmentFog resolveFragmentFogImpl(StateOr&& stateOr) {
 }  // namespace
 
 bool fragmentAlphaTestEnabled(const core::FlatRenderStateSet& renderStates) {
-  return core::flatStateOr(renderStates, RS_ALPHA_TEST_ENABLE, 0u) != 0u;
+  if (core::flatStateOr(renderStates, RS_ALPHA_TEST_ENABLE, 0u) == 0u) return false;
+  const u32 func =
+      core::flatStateOr(renderStates, RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always));
+  return func != static_cast<u32>(CompareFunc::Always);
 }
 
 bool fragmentAlphaTestEnabled(const core::RenderStateSnapshot& renderStates) {
-  return renderStates.values.valueOr(RS_ALPHA_TEST_ENABLE, 0u) != 0u;
+  if (renderStates.values.valueOr(RS_ALPHA_TEST_ENABLE, 0u) == 0u) return false;
+  const u32 func =
+      renderStates.values.valueOr(RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always));
+  return func != static_cast<u32>(CompareFunc::Always);
 }
 
 ResolvedFragmentFog resolveFragmentFog(const core::FlatRenderStateSet& renderStates) {
@@ -374,7 +380,7 @@ bool fragmentFogCouldApply(std::span<const u32> rawRenderStates) {
 namespace {
 constexpr std::uint8_t encodeAlphaTestMode(bool enabled, u32 func) noexcept {
   if (!enabled) return 0u;
-  return (func >= 2u && func <= 7u) ? static_cast<std::uint8_t>(func) : 0u;
+  return (func >= 1u && func <= 7u) ? static_cast<std::uint8_t>(func) : 0u;
 }
 constexpr std::uint8_t encodeFogConfig(ResolvedFragmentFog fog) noexcept {
   if (fog.fogMode == static_cast<u32>(FogMode::None)) return 0u;

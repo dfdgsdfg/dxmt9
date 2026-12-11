@@ -229,6 +229,21 @@ PipelineCompileQueue& pipelineCompileQueue() {
   return queue;
 }
 
+WMT::Reference<WMT::BinaryArchive> resolveArchiveForWorker(
+    WMT::Device device, WMT::Reference<WMT::BinaryArchive> snapshot,
+    bool allowPrewarmArchive) noexcept {
+  if (snapshot) {
+    return snapshot;
+  }
+  if (!allowPrewarmArchive) {
+    return {};
+  }
+  if (archive_prewarm::archiveLoadInFlight()) {
+    archive_prewarm::waitForInFlightLoad(500u);
+  }
+  return archive_prewarm::loadedArchiveForDevice(device);
+}
+
 WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineWithArchiveLookup(
     WMT::Device device, const metal_async::Metal4RenderStageFunctions& stages,
     WMTRenderPipelineInfo& info, WMT::BinaryArchive archive, bool& outArchiveHit,
@@ -950,8 +965,11 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildFi
   const auto fsSrc = shaders::makeFillFragmentSource(fillHash);
   auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
   auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
-  auto shared = submitPipelineBuild([device, pixelFormat, sampleCountVal, archive, vsLibFut,
-                                     fsLibFut]() mutable {
+  WMT::Reference<WMT::BinaryArchive> archiveSnapshot =
+      (archive && *archive) ? *archive : WMT::Reference<WMT::BinaryArchive>{};
+  const bool allowPrewarmArchive = archive != nullptr;
+  auto shared = submitPipelineBuild([device, pixelFormat, sampleCountVal, archiveSnapshot,
+                                     allowPrewarmArchive, vsLibFut, fsLibFut]() mutable {
     auto vsLib = vsLibFut.get();
     auto fsLib = fsLibFut.get();
     if (!vsLib || !fsLib) {
@@ -963,11 +981,10 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildFi
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
     info.raster_sample_count = sampleCountVal;
-    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
-      archive_prewarm::waitForInFlightLoad(50u);
-    }
+    auto resolvedArchive = resolveArchiveForWorker(WMT::Device{device.handle},
+                                                   std::move(archiveSnapshot), allowPrewarmArchive);
     WMT::BinaryArchive archiveRef =
-        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+        resolvedArchive ? WMT::BinaryArchive{resolvedArchive.handle} : WMT::BinaryArchive{};
     metal_async::Metal4RenderStageFunctions stages{};
     stages.vertexLibrary = std::move(vsLib);
     stages.fragmentLibrary = std::move(fsLib);
@@ -1011,8 +1028,11 @@ Cache::getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device, u
   const auto fsSrc = shaders::makeDepthStencilClearFragmentSource(writeDepth, key.hash);
   auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
   auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
+  WMT::Reference<WMT::BinaryArchive> archiveSnapshot =
+      (archive && *archive) ? *archive : WMT::Reference<WMT::BinaryArchive>{};
+  const bool allowPrewarmArchive = archive != nullptr;
   auto shared = submitPipelineBuild([device, depthFormat, stencilFormat, sampleCountVal, vsLibFut,
-                                     fsLibFut, archive]() mutable {
+                                     fsLibFut, archiveSnapshot, allowPrewarmArchive]() mutable {
     auto vsLib = vsLibFut.get();
     auto fsLib = fsLibFut.get();
     if (!vsLib || !fsLib) {
@@ -1022,11 +1042,10 @@ Cache::getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device, u
     info.max_tessellation_factor = 1;
     info.raster_sample_count = sampleCountVal;
     info.rasterization_enabled = true;
-    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
-      archive_prewarm::waitForInFlightLoad(50u);
-    }
+    auto resolvedArchive = resolveArchiveForWorker(WMT::Device{device.handle},
+                                                   std::move(archiveSnapshot), allowPrewarmArchive);
     WMT::BinaryArchive archiveRef =
-        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+        resolvedArchive ? WMT::BinaryArchive{resolvedArchive.handle} : WMT::BinaryArchive{};
     metal_async::Metal4RenderStageFunctions stages{};
     stages.vertexLibrary = std::move(vsLib);
     stages.fragmentLibrary = std::move(fsLib);
@@ -1068,8 +1087,11 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildSt
   const auto fsSrc = shaders::makeTexturedFragmentSource(stretchHash);
   auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
   auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
-  auto shared = submitPipelineBuild([device, sampleCountVal, pixelFormat, archive, vsLibFut,
-                                     fsLibFut]() mutable {
+  WMT::Reference<WMT::BinaryArchive> archiveSnapshot =
+      (archive && *archive) ? *archive : WMT::Reference<WMT::BinaryArchive>{};
+  const bool allowPrewarmArchive = archive != nullptr;
+  auto shared = submitPipelineBuild([device, sampleCountVal, pixelFormat, archiveSnapshot,
+                                     allowPrewarmArchive, vsLibFut, fsLibFut]() mutable {
     auto vsLib = vsLibFut.get();
     auto fsLib = fsLibFut.get();
     if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
@@ -1079,11 +1101,10 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildSt
     info.colors[0].pixel_format = static_cast<WMTPixelFormat>(pixelFormat);
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
-    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
-      archive_prewarm::waitForInFlightLoad(50u);
-    }
+    auto resolvedArchive = resolveArchiveForWorker(WMT::Device{device.handle},
+                                                   std::move(archiveSnapshot), allowPrewarmArchive);
     WMT::BinaryArchive archiveRef =
-        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+        resolvedArchive ? WMT::BinaryArchive{resolvedArchive.handle} : WMT::BinaryArchive{};
     metal_async::Metal4RenderStageFunctions stages{};
     stages.vertexLibrary = std::move(vsLib);
     stages.fragmentLibrary = std::move(fsLib);
@@ -1145,6 +1166,7 @@ bool Cache::prefetchDrawPipeline(WMT::Reference<WMT::Device> device, const Shade
   }
   WMT::Reference<WMT::BinaryArchive> archiveCopy =
       archive ? *archive : WMT::Reference<WMT::BinaryArchive>{};
+  const bool allowPrewarmArchive = archive != nullptr;
   {
     std::lock_guard lock(prefetchWaitMutex_);
     ++activePrefetches_;
@@ -1166,13 +1188,16 @@ bool Cache::prefetchDrawPipeline(WMT::Reference<WMT::Device> device, const Shade
   auto alive = alive_;
   return pipelineCompileQueue().trySubmitPrefetch(
       [this, alive = std::move(alive), guard = std::move(guard), device = std::move(device), key,
-       shaderSource = std::move(shaderSource), archiveCopy = std::move(archiveCopy)]() mutable {
+       shaderSource = std::move(shaderSource), archiveCopy = std::move(archiveCopy),
+       allowPrewarmArchive]() mutable {
         (void)guard;
         if (!alive->load(std::memory_order_acquire)) {
           return;
         }
+        auto resolvedArchive = resolveArchiveForWorker(WMT::Device{device.handle},
+                                                       std::move(archiveCopy), allowPrewarmArchive);
         (void)getOrBuildDrawPipeline(std::move(device), key, std::move(shaderSource),
-                                     archiveCopy ? &archiveCopy : nullptr, nullptr);
+                                     allowPrewarmArchive ? &resolvedArchive : nullptr, nullptr);
       });
 }
 
@@ -1451,11 +1476,9 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     perf::countPipelineCacheMiss(perf::PipelineKind::Draw);
     const bool useAsyncDirect =
         !synchronousPsoCompileEnabled() && metal_async::useDirectAsyncMetalCompile();
-    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
-      archive_prewarm::waitForInFlightLoad(50u);
-    }
     WMT::Reference<WMT::BinaryArchive> archiveSnapshot =
         (archive && *archive) ? *archive : WMT::Reference<WMT::BinaryArchive>{};
+    const bool allowPrewarmArchive = archive != nullptr;
     std::shared_future<WMT::Reference<WMT::RenderPipelineState>> shared;
     const std::optional<shaders::VertexDescriptorSpec> vdOpt =
         (shaderSource.useStageInVertexFetch && shaderSource.vertexDescriptor.attributeCount > 0u)
@@ -1484,7 +1507,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       auto promise = std::make_shared<std::promise<WMT::Reference<WMT::RenderPipelineState>>>();
       shared = promise->get_future().share();
       pipelineCompileQueue().submitDetached([device, sourceKey, vertexLibrary, fragmentLibrary,
-                                             archiveSnapshot, vdOpt, makeDrawStages,
+                                             archiveSnapshot, allowPrewarmArchive, vdOpt,
+                                             makeDrawStages,
                                              promise = std::move(promise)]() mutable {
         auto vsLib = vertexLibrary.get();
         WMT::Reference<WMT::Library> fsLib{};
@@ -1499,6 +1523,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
           promise->set_value({});
           return;
         }
+        auto resolvedArchive = resolveArchiveForWorker(
+            WMT::Device{device.handle}, std::move(archiveSnapshot), allowPrewarmArchive);
         WMTRenderPipelineInfo info{};
         fillDrawRenderPipelineInfo(info, sourceKey, NULL_OBJECT_HANDLE, NULL_OBJECT_HANDLE);
         auto stages = makeDrawStages(sourceKey, std::move(vsLib), std::move(fsLib));
@@ -1506,7 +1532,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
         traceDrawPipelineBuild("before-render-pso", sourceKey,
                                sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
         metal_async::compileRenderPipelineAsync(
-            device, std::move(stages), info, archiveSnapshot,
+            device, std::move(stages), info, std::move(resolvedArchive),
             [sourceKey, promise = std::move(promise)](WMT::Reference<WMT::RenderPipelineState> pso,
                                                       bool archiveHit) mutable {
               if (!archiveHit) {
@@ -1540,8 +1566,9 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
             vdOpt);
       });
     } else {
-      shared = submitPipelineBuild([device, sourceKey, vertexLibrary, fragmentLibrary, archive,
-                                    vdOpt, makeDrawStages]() mutable {
+      shared = submitPipelineBuild([device, sourceKey, vertexLibrary, fragmentLibrary,
+                                    archiveSnapshot, allowPrewarmArchive, vdOpt,
+                                    makeDrawStages]() mutable {
         auto vsLib = vertexLibrary.get();
         WMT::Reference<WMT::Library> fsLib{};
         if (!sourceKey.fragmentlessDepthOnly) {
@@ -1554,6 +1581,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
               !vsLib ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
           return WMT::Reference<WMT::RenderPipelineState>{};
         }
+        auto resolvedArchive = resolveArchiveForWorker(
+            WMT::Device{device.handle}, std::move(archiveSnapshot), allowPrewarmArchive);
         WMTRenderPipelineInfo info{};
         fillDrawRenderPipelineInfo(info, sourceKey, NULL_OBJECT_HANDLE, NULL_OBJECT_HANDLE);
         auto stages = makeDrawStages(sourceKey, std::move(vsLib), std::move(fsLib));
@@ -1561,7 +1590,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
         traceDrawPipelineBuild("before-render-pso", sourceKey,
                                sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
         WMT::BinaryArchive archiveRef =
-            (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+            resolvedArchive ? WMT::BinaryArchive{resolvedArchive.handle} : WMT::BinaryArchive{};
         bool archiveHit = false;
         auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef,
                                                           archiveHit, vdOpt ? &*vdOpt : nullptr);
@@ -1619,11 +1648,12 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipelin
     info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
-    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
-      archive_prewarm::waitForInFlightLoad(50u);
-    }
+    auto resolvedArchive = resolveArchiveForWorker(
+        WMT::Device{device.handle},
+        (archive && *archive) ? *archive : WMT::Reference<WMT::BinaryArchive>{},
+        archive != nullptr);
     WMT::BinaryArchive archiveRef =
-        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+        resolvedArchive ? WMT::BinaryArchive{resolvedArchive.handle} : WMT::BinaryArchive{};
     metal_async::Metal4RenderStageFunctions stages{};
     stages.vertexLibrary = std::move(vsLib);
     stages.fragmentLibrary = std::move(fsLib);
@@ -1661,11 +1691,12 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPres
     info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
-    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
-      archive_prewarm::waitForInFlightLoad(50u);
-    }
+    auto resolvedArchive = resolveArchiveForWorker(
+        WMT::Device{device.handle},
+        (archive && *archive) ? *archive : WMT::Reference<WMT::BinaryArchive>{},
+        archive != nullptr);
     WMT::BinaryArchive archiveRef =
-        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+        resolvedArchive ? WMT::BinaryArchive{resolvedArchive.handle} : WMT::BinaryArchive{};
     metal_async::Metal4RenderStageFunctions stages{};
     stages.vertexLibrary = std::move(vsLib);
     stages.fragmentLibrary = std::move(fsLib);
@@ -1854,9 +1885,9 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   // (dxmt9_draw_state), so emitted MSL, PSO keys, and uploaded constants
   // stay in lockstep. Alpha-test compare-func toggles reuse the alpha-active PSO.
   key.fogActive = state::fragmentFogCouldApply(hot.renderStates);
-  key.alphaTestActive = state::fragmentAlphaTestEnabled(hot.renderStates);
-  key.fogConfig = state::resolveFragmentFogConfig(hot.renderStates);
   key.alphaTestFunc = state::resolveFragmentAlphaTestMode(hot.renderStates);
+  key.alphaTestActive = key.alphaTestFunc != 0u;
+  key.fogConfig = state::resolveFragmentFogConfig(hot.renderStates);
   // R-FORMAT-13: alpha-to-coverage is driven by the cross-vendor render-state
   // hack on D3DRS_ADAPTIVETESS_Y. Writing the ATOC FOURCC (or the ATI A2M1
   // alias) enables it; 0, the A2M0 alias, or any other value leaves it
@@ -1917,9 +1948,9 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.linear = false;
   key.clipPlanes = input.clipPlaneMask != 0;
   key.fogActive = state::fragmentFogCouldApply(input.renderStates);
-  key.alphaTestActive = stateOr(core::RS_ALPHA_TEST_ENABLE, 0u) != 0u;
-  key.fogConfig = state::resolveFragmentFogConfig(input.renderStates);
   key.alphaTestFunc = state::resolveFragmentAlphaTestMode(input.renderStates);
+  key.alphaTestActive = key.alphaTestFunc != 0u;
+  key.fogConfig = state::resolveFragmentFogConfig(input.renderStates);
   const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
   key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
   bool lodBiasNonzero = false;

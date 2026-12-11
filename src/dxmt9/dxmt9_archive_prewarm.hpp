@@ -215,6 +215,11 @@ bool archiveLoadInFlight() noexcept;
 // Bounded wait for an in-flight async archive load before triggering cold PSO
 // compilation on early startup draws. Returns immediately if no load is active.
 void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept;
+// Returns a retained handle to the archive most recently loaded via
+// beginAsyncFullLoad() for `device`, or empty if none is loaded for `device`.
+// Thread-safe and lifetime-safe for detached compile/prefetch workers.
+WMT::Reference<WMT::BinaryArchive> loadedArchiveForDevice(WMT::Device device) noexcept;
+void clearLoadedArchiveForDevice(WMT::Device device) noexcept;
 
 // Queue a compile job whose archive-add side effect may have raced an
 // in-flight load (it observed the archive handle as empty/unattached).

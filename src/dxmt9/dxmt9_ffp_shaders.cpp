@@ -1503,6 +1503,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       out << "    if (alphaFunc != 0u) {\n";
       out << "      bool pass = true;\n";
       out << "      switch (alphaFunc) {\n";
+      out << "        case 1u: pass = false; break;\n";
       out << "        case 2u: pass = color.a < fsVolatile.alphaRef; break;\n";
       out << "        case 3u: pass = color.a == fsVolatile.alphaRef; break;\n";
       out << "        case 4u: pass = color.a <= fsVolatile.alphaRef; break;\n";
@@ -1519,6 +1520,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
       out << "  if (fsVolatile.alphaTest != 0u) {\n";
       out << "    bool pass = true;\n";
       out << "    switch (fsVolatile.alphaTest) {\n";
+      out << "      case 1u: pass = false; break;\n";
       out << "      case 2u: pass = color.a < fsVolatile.alphaRef; break;\n";
       out << "      case 3u: pass = color.a == fsVolatile.alphaRef; break;\n";
       out << "      case 4u: pass = color.a <= fsVolatile.alphaRef; break;\n";

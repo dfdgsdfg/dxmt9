@@ -1715,28 +1715,6 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         }
         const auto vsUsage = resolveShaderUsage(vsRef, true);
         const auto psUsage = resolveShaderUsage(psRef, false);
-        const auto declHash = ffp::hashVertexDeclaration(cachedDeclSnapshot_);
-        const auto clipMask = currentState.renderStates[RS_CLIPPING]
-                                  ? currentState.renderStates[RS_CLIP_PLANE_ENABLE]
-                                  : 0u;
-        std::array<u32, 4> formats{activeColorFormat(0), activeColorFormat(1), activeColorFormat(2),
-                                   activeColorFormat(3)};
-        pipeline::DirectShaderVariantKeyInput keyInput{};
-        keyInput.renderStates = currentState.renderStates;
-        keyInput.samplerStates = &currentState.samplerStates;
-        keyInput.boundTexShapes = &boundTexShapes_;
-        keyInput.nonNullTextureMask = currentState.nonNullTextureMask;
-        keyInput.vertexShader = vsRef;
-        keyInput.pixelShader = psRef;
-        keyInput.declLayoutHash = declHash;
-        keyInput.fvf = cachedDeclSnapshot_.fvf;
-        keyInput.clipPlaneMask = clipMask;
-        // Metal 4 MTL4RenderPipelineDescriptor decouples depth/stencil pixel
-        // formats from PSOs, collapsing depth/stencil format PSO duplicates.
-        keyInput.depthFormat = 0u;
-        keyInput.stencilFormat = 0u;
-        keyInput.sampleCount = activeSampleCount();
-        keyInput.colorFormats = formats;
         shaders::VertexDescriptorSpec prefetchStageInSpec{};
         bool prefetchUseStageIn = false;
         if (!debug::forceFullscreenVertexShader()) {
@@ -1764,6 +1742,34 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             prefetchStageInSpec.enableDynamicStrides();
           }
         }
+        // Match live draw declHash canonicalization: StageIn zeroes stream
+        // strides in declHash because dynamic vertex strides decouple PSOs.
+        VertexDeclSnapshot pfDecl = cachedDeclSnapshot_;
+        for (unsigned i = 0; i < kMaxStreams; ++i) {
+          pfDecl.streams[i].stride = prefetchUseStageIn ? 0u : currentState.streams[i].stride;
+        }
+        const auto declHash = ffp::hashVertexDeclaration(pfDecl);
+        const auto clipMask = currentState.renderStates[RS_CLIPPING]
+                                  ? currentState.renderStates[RS_CLIP_PLANE_ENABLE]
+                                  : 0u;
+        std::array<u32, 4> formats{activeColorFormat(0), activeColorFormat(1), activeColorFormat(2),
+                                   activeColorFormat(3)};
+        pipeline::DirectShaderVariantKeyInput keyInput{};
+        keyInput.renderStates = currentState.renderStates;
+        keyInput.samplerStates = &currentState.samplerStates;
+        keyInput.boundTexShapes = &boundTexShapes_;
+        keyInput.nonNullTextureMask = currentState.nonNullTextureMask;
+        keyInput.vertexShader = vsRef;
+        keyInput.pixelShader = psRef;
+        keyInput.declLayoutHash = declHash;
+        keyInput.fvf = cachedDeclSnapshot_.fvf;
+        keyInput.clipPlaneMask = clipMask;
+        // Metal 4 MTL4RenderPipelineDescriptor decouples depth/stencil pixel
+        // formats from PSOs, collapsing depth/stencil format PSO duplicates.
+        keyInput.depthFormat = 0u;
+        keyInput.stencilFormat = 0u;
+        keyInput.sampleCount = activeSampleCount();
+        keyInput.colorFormats = formats;
         keyInput.useStageInVertexFetch = prefetchUseStageIn;
         keyInput.vertexDescriptorHash = prefetchUseStageIn ? prefetchStageInSpec.hash() : 0ull;
         auto key = pipeline::makeDirectShaderVariantKey(keyInput);
