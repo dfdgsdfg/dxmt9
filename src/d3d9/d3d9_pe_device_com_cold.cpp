@@ -628,6 +628,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::TestCooperativeLevel() noexcept {
     dxmt9DeviceDebugLog("device_test_cooperative_level -> device not reset");
     return D3DERR_DEVICENOTRESET;
   }
+  const auto* const sp =
+      semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
+  if (sp != nullptr && !recorderState_.chunkTransaction.isPoisoned() &&
+      __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) == 0u) {
+    dxmt9DeviceDebugLog("device_test_cooperative_level pe_local -> S_OK");
+    return S_OK;
+  }
   const HRESULT hr = hr32(dxmt9c_device_test_cooperative_level(dev_));
   dxmt9DeviceDebugLog("device_test_cooperative_level -> hr=0x%08x", (unsigned)hr);
   return hr;

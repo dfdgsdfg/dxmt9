@@ -21,6 +21,8 @@ struct PassDagHints {
   bool deferDsStore = false;
   bool passUsesDepth = true;
   bool passUsesStencil = true;
+  bool passWritesDepth = true;
+  bool passWritesStencil = true;
   bool readsAllTextures = false;
   bool hasVertexSampledTex = false;
   bool hasQuery = false;
@@ -70,6 +72,8 @@ public:
     std::uint8_t clearPartialReadMask = 0u;
     bool usesDepth = false;
     bool usesStencil = false;
+    bool writesDepth = false;
+    bool writesStencil = false;
     bool splitByPerN = false;
     bool hitQuery = false;
     bool readsAllTextures = false;
@@ -136,7 +140,8 @@ public:
              std::span<const ChunkLookaheadView> lookaheadChunks = {},
              ResolveSurfaceIsMsaaFn&& resolveSurfaceIsMsaa = nullptr,
              ResolveSurfaceIsDiscardableFn&& resolveSurfaceIsDiscardable = nullptr,
-             ResolveSampledTexIsWritableFn&& resolveSampledTexIsWritable = nullptr) noexcept {
+             ResolveSampledTexIsWritableFn&& resolveSampledTexIsWritable = nullptr,
+             bool inPassQuerySupported = false) noexcept {
     reset();
     if (slab.size() < sizeof(D9CCommandChunkWireHeader) || recordCount == 0u) {
       return false;
@@ -576,6 +581,8 @@ public:
               passEv.pendingClearAspects = pendingClear.aspects;
               passEv.usesDepth = drawActuallyUsesDepth() || ((pendingClear.aspects & 2u) != 0u);
               passEv.usesStencil = stencilEnable || ((pendingClear.aspects & 4u) != 0u);
+              passEv.writesDepth = (zEnable && zWriteEnable) || ((pendingClear.aspects & 2u) != 0u);
+              passEv.writesStencil = stencilEnable || ((pendingClear.aspects & 4u) != 0u);
               passEv.isLookahead = inLookahead;
 
               ActivePassWriteTextures writes{};
@@ -612,6 +619,8 @@ public:
               auto& passEv = events_[activePassEventIndex];
               passEv.usesDepth = passEv.usesDepth || drawActuallyUsesDepth();
               passEv.usesStencil = passEv.usesStencil || stencilEnable;
+              passEv.writesDepth = passEv.writesDepth || (zEnable && zWriteEnable);
+              passEv.writesStencil = passEv.writesStencil || stencilEnable;
             }
 
             if (activePassEventIndex != kInvalidIndex) {
@@ -694,9 +703,13 @@ public:
 
         if (kind == DirectWireOpcodeClass::Query) {
           // Queries read only GPU occlusion/event state, never attachment pixels/depth.
-          // Close the virtual pass with hitQuery=true so any post-query Draw models a
-          // conservative Load if the backend splits on Query, while Query->Clear still
-          // proves exact store elision.
+          // When the backend executes queries in-pass, mark hitQuery on the active
+          // pass without splitting it so a post-query draw does not poison backward
+          // DS/RT liveness before a subsequent Clear/Present.
+          if (inPassQuerySupported && passOpen && activePassEventIndex != kInvalidIndex) {
+            events_[activePassEventIndex].hitQuery = true;
+            continue;
+          }
           const bool boundary = passOpen || pendingClear.aspects != 0u;
           closeVirtualPass(false, true);
           if (!flushPendingClearEvent()) return false;
@@ -1024,6 +1037,8 @@ private:
       ev.hints.valid = true;
       ev.hints.passUsesDepth = ev.usesDepth;
       ev.hints.passUsesStencil = ev.usesStencil;
+      ev.hints.passWritesDepth = ev.writesDepth;
+      ev.hints.passWritesStencil = ev.writesStencil;
       ev.hints.readsAllTextures = ev.readsAllTextures;
       ev.hints.hasVertexSampledTex = ev.hasVertexSampledTex;
       ev.hints.hasQuery = ev.hitQuery;

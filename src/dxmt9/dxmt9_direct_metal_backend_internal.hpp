@@ -97,6 +97,8 @@ public:
   bool emitQueryIssue(std::span<const std::byte> payload,
                       std::span<const DirectWireHandleRef> resolvedHandles,
                       std::uint64_t chunkSeqId) override;
+  bool supportsInPassQueries() const noexcept override { return true; }
+  bool preservesMetal4TablesOnPassOpen() const noexcept override { return true; }
   InPassQueryResult tryEmitInPassQueryIssue(std::span<const std::byte> payload,
                                             std::span<const DirectWireHandleRef> resolvedHandles,
                                             std::uint64_t chunkSeqId) override;
@@ -316,6 +318,7 @@ private:
   std::uint32_t boundWritableTexMask_ = 0u;
   std::uint32_t suppressedAliasTexMask_ = 0u;
   std::uint32_t passTexRevalidateMask_ = 0u;
+  std::uint32_t passDeferredTexHazardMask_ = 0u;
   bool tableTexInvalidated_ = true;
   bool tableBufInvalidated_ = true;
   WMT::Reference<WMT::Buffer> directVsBankDummyBuffer_{};
@@ -416,6 +419,8 @@ private:
   static void unpinInlineStagingResidency(
       ResidencySetTracker& residency, std::vector<resources::Pool::StagingCopy>& copies) noexcept;
   ActivePassWriteTextures activeWriteTextures_{};
+  ActivePassWriteTextures activeHazardWrites_{};
+  std::uint64_t activeHazardDsReadId_ = 0u;
   std::array<WMT::Reference<WMT::DepthStencilState>, 4> clearDepthStencilStates_{};
   std::array<WMT::Reference<WMT::SamplerState>, 2> stretchSamplers_{};
   std::array<WMTPixelFormat, 4> activeColorFormats_{};

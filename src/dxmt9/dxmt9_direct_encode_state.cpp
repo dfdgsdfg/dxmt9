@@ -219,8 +219,8 @@ void DirectEncodeState::reset() noexcept {
 }
 
 void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rts, core::Handle ds,
-                                           const ActivePassWriteTextures& writes,
-                                           bool dsHasStencil) noexcept {
+                                           const ActivePassWriteTextures& writes, bool dsHasStencil,
+                                           bool preserveMetal4Tables) noexcept {
   DXMT_ASSERT_OWNED_BY(ownership_);
   ++renderPassGeneration;
   passOpen = true;
@@ -228,11 +228,18 @@ void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rt
   openRts = rts;
   openDs = ds;
   activeWriteTextures = writes;
-  encoderDirty = encoderDirtyAfterPassOpen();
-  dirtyStreamMask = 0xffff;
-  dirtyTextureMask = dirtySamplerMask = 0xfffff;
-  for (unsigned bank = 0; bank < 6; ++bank)
-    constDirtyRanges[bank].include(0, capacities[bank]);
+  if (preserveMetal4Tables) {
+    // Metal 4 argument tables persist Streams, IndexBuffer, Textures, Samplers,
+    // and Constants across render passes; preserve existing dirty bits while
+    // re-dirtying per-encoder render-pass state.
+    encoderDirty = encoderDirty | encoderDirtyAfterMetal4PassClose();
+  } else {
+    encoderDirty = encoderDirtyAfterPassOpen();
+    dirtyStreamMask = 0xffff;
+    dirtyTextureMask = dirtySamplerMask = 0xfffff;
+    for (unsigned bank = 0; bank < 6; ++bank)
+      constDirtyRanges[bank].include(0, capacities[bank]);
+  }
 }
 void DirectEncodeState::onRenderPassClosed() noexcept {
   DXMT_ASSERT_OWNED_BY(ownership_);
