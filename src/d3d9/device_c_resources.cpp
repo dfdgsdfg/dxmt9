@@ -1922,9 +1922,15 @@ bool prepareSharedUploadRingRangesForIngress(D9CDevice* device, const D9CBufferR
               .zeroCopyRing = true,
           });
           usedZeroCopy = true;
+          dxmt9::perf::countUmaRingBufZeroCopyHit();
         } else {
           copySpecs.push_back(s);
+          dxmt9::perf::countUmaRingBufCopyFallback();
         }
+      }
+    } else if (rangeCount > 0u) {
+      for (std::uint32_t i = 0u; i < rangeCount; ++i) {
+        dxmt9::perf::countUmaRingBufCopyFallback();
       }
     }
 

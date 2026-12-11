@@ -4291,6 +4291,115 @@ public:
     return true;
   }
 
+  bool tryAppendUploadTextureSubresource(const TextureRef& tex, std::uint32_t subresource,
+                                         std::uint32_t ringOffset, std::uint32_t byteSize,
+                                         std::uint32_t rowPitch, std::uint32_t width,
+                                         std::uint32_t height, std::uint32_t newProducerOffset,
+                                         std::uint64_t sourceOrdinal,
+                                         std::uint64_t recordOrdinal) noexcept {
+    lastAdmissionFailure_ = AdmissionFailure::None;
+    if (!ready_) {
+      lastAdmissionFailure_ = AdmissionFailure::Unavailable;
+      return false;
+    }
+    const auto* const rule = recordRule(D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE);
+    if (!tex.valid() || byteSize == 0u || width == 0u || height == 0u || rowPitch == 0u ||
+        sourceOrdinal == 0u || recordOrdinal == 0u || rule == nullptr) {
+      lastAdmissionFailure_ = AdmissionFailure::Header;
+      return false;
+    }
+    if (recordCount_ >= MaxRecords || recordCount_ >= Storage::maxWireRecords ||
+        emissionHandleCount_ >= Storage::maxWireHandles) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    if (!validAdmissionEnvelope(PeSemanticProducerKind::UploadTextureSubresource,
+                                D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE,
+                                D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, sourceOrdinal, recordOrdinal,
+                                rule, true)) {
+      lastAdmissionFailure_ = AdmissionFailure::Header;
+      return false;
+    }
+    constexpr std::size_t kPayloadBytes = sizeof(D9CCommandRecordUploadTextureSubresource);
+    std::size_t aligned = 0u;
+    if (!alignEmission(emissionPayloadBytes_, rule->payloadAlignment, aligned) ||
+        aligned > Storage::maxWirePayloadBytes ||
+        kPayloadBytes > Storage::maxWirePayloadBytes - aligned ||
+        aligned > std::numeric_limits<std::uint32_t>::max()) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    const std::size_t nextPayload = aligned + kPayloadBytes;
+    const std::size_t nextHandles = emissionHandleCount_ + 1u;
+    if (nextPayload > std::numeric_limits<std::uint32_t>::max() ||
+        !fitsStagedWire(nextHandles, nextPayload)) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    const auto layout = planExactCommandChunkLayout(static_cast<std::uint32_t>(recordCount_ + 1u),
+                                                    static_cast<std::uint32_t>(nextHandles),
+                                                    static_cast<std::uint32_t>(nextPayload));
+    if (!layout.valid() || layout.totalBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    if (!ensureDirectSlotFitsBeforeWrite(recordCount_ + 1u, nextHandles, nextPayload)) {
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    auto acquired = retainer_.beginAcquire();
+    if (!retainer_.retainTexture(static_cast<D9CTexture*>(tex.object), acquired,
+                                 warmRetainerCapacity)) {
+      retainer_.rollback(acquired);
+      lastAdmissionFailure_ = AdmissionFailure::Capacity;
+      return false;
+    }
+    const std::uint32_t handleIdx = static_cast<std::uint32_t>(emissionHandleCount_);
+    storage_->wireHandles[handleIdx] = {
+        .kind = tex.identity.kind,
+        .generation = tex.identity.generation,
+        .objectId = tex.identity.objectId,
+    };
+    std::byte* const base = payloadArenaPtr();
+    if (aligned > emissionPayloadBytes_) {
+      std::fill_n(base + emissionPayloadBytes_, aligned - emissionPayloadBytes_, std::byte{0});
+    }
+    const D9CCommandRecordUploadTextureSubresource wireRec{
+        .textureHandleIndex = handleIdx,
+        .subresource = subresource,
+        .ringOffset = ringOffset,
+        .byteSize = byteSize,
+        .rowPitch = rowPitch,
+        .width = width,
+        .height = height,
+        .newProducerOffset = newProducerOffset,
+    };
+    std::memcpy(base + aligned, &wireRec, sizeof(wireRec));
+    storage_->wireRecords[recordCount_] = {
+        .type = D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE,
+        .flags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+        .payloadOffset = static_cast<std::uint32_t>(aligned),
+        .payloadSize = static_cast<std::uint32_t>(kPayloadBytes),
+        .firstHandle = handleIdx,
+        .handleCount = 1u,
+        .reserved0 = 0u,
+        .reserved1 = 0u,
+    };
+    storage_->records[recordCount_] = {
+        .producer = PeSemanticProducerKind::UploadTextureSubresource,
+        .recordType = D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE,
+        .recordFlags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+        .sourceOrdinal = sourceOrdinal,
+        .recordOrdinal = recordOrdinal,
+    };
+    ++recordCount_;
+    emissionHandleCount_ = nextHandles;
+    emissionPayloadBytes_ = nextPayload;
+    lastSourceOrdinal_ = sourceOrdinal;
+    lastRecordOrdinal_ = recordOrdinal;
+    return true;
+  }
+
   template <typename Commit>
     requires std::is_nothrow_invocable_r_v<bool, Commit&>
   bool tryAppendSparseStatePlan(const RecorderLockCapability& access, const SparseStatePlan& plan,
@@ -6298,6 +6407,7 @@ private:
         return cursor == payload.size();
       }
       case PeSemanticProducerKind::CommitSharedUploadRanges:
+      case PeSemanticProducerKind::UploadTextureSubresource:
       case PeSemanticProducerKind::Count:
         return false;
     }
@@ -6808,6 +6918,7 @@ private:
       case PeSemanticProducerKind::Clear:
         return staged.clear.rectCount == staged.clearRects.size();
       case PeSemanticProducerKind::CommitSharedUploadRanges:
+      case PeSemanticProducerKind::UploadTextureSubresource:
       case PeSemanticProducerKind::Count:
         return false;
     }
@@ -6898,6 +7009,7 @@ private:
       case PeSemanticProducerKind::ReszDepthResolve:
       case PeSemanticProducerKind::GenerateMipmaps:
       case PeSemanticProducerKind::CommitSharedUploadRanges:
+      case PeSemanticProducerKind::UploadTextureSubresource:
       case PeSemanticProducerKind::Count:
         break;
     }
@@ -7831,6 +7943,6 @@ bool appendOwnedRecord(PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticByte
 
 // The old Present/Readback candidate remains a call-local pilot.  It is not a
 // chunk owner and must not be used as the all-family semantic owner.
-static_assert(static_cast<std::size_t>(PeSemanticProducerKind::Count) == 22u);
+static_assert(static_cast<std::size_t>(PeSemanticProducerKind::Count) == 23u);
 
 }  // namespace dxmt9::d3d9::pe

@@ -79,7 +79,7 @@ struct RecordRule {
   std::uint32_t ruleFlags;
 };
 
-inline constexpr std::array<RecordRule, 22> kRecordRules = {{
+inline constexpr std::array<RecordRule, 23> kRecordRules = {{
     {D9C_COMMAND_RECORD_DRAW_PRIMITIVE, sizeof(D9CCommandChunkWireDrawHeader), 4u,
      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
      RecordRuleVariableTail | RecordRuleDraw | RecordRuleSparseState | RecordRuleHandleRefs},
@@ -131,6 +131,9 @@ inline constexpr std::array<RecordRule, 22> kRecordRules = {{
     {D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
      sizeof(D9CCommandRecordCommitSharedUploadRanges) + sizeof(D9CBufferRangeUpload), 4u,
      D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, RecordRuleVariableTail},
+    {D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE,
+     sizeof(D9CCommandRecordUploadTextureSubresource), 4u, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
+     RecordRuleOrderingBoundary | RecordRuleHandleRefs},
 }};
 
 enum SectionRuleFlags : std::uint32_t {
@@ -160,7 +163,7 @@ struct RecordHandleFieldRule {
   bool nullable;
 };
 
-inline constexpr std::array<RecordHandleFieldRule, 14> kRecordHandleFieldRules = {{
+inline constexpr std::array<RecordHandleFieldRule, 15> kRecordHandleFieldRules = {{
     {D9C_COMMAND_RECORD_PRESENT, offsetof(D9CCommandChunkWirePresent, sourceHandleIndex),
      D9C_CHUNK_HANDLE_KIND_SURFACE, false},
     {D9C_COMMAND_RECORD_STRETCH_RECT, offsetof(D9CCommandChunkWireStretchRect, srcHandleIndex),
@@ -191,6 +194,9 @@ inline constexpr std::array<RecordHandleFieldRule, 14> kRecordHandleFieldRules =
      D9C_CHUNK_HANDLE_KIND_TEXTURE, false},
     {D9C_COMMAND_RECORD_GENERATE_MIPMAPS,
      offsetof(D9CCommandChunkWireGenerateMipmaps, textureHandleIndex),
+     D9C_CHUNK_HANDLE_KIND_TEXTURE, false},
+    {D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE,
+     offsetof(D9CCommandRecordUploadTextureSubresource, textureHandleIndex),
      D9C_CHUNK_HANDLE_KIND_TEXTURE, false},
 }};
 
@@ -317,7 +323,7 @@ struct RecordTopologyRule {
   bool islandResident;
 };
 
-inline constexpr std::array<RecordTopologyRule, 22> kRecordTopology = {{
+inline constexpr std::array<RecordTopologyRule, 23> kRecordTopology = {{
     {D9C_COMMAND_RECORD_DRAW_PRIMITIVE, RecordReplayTopology::DirectDraw, true, true, true},
     {D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE, RecordReplayTopology::DirectDraw, true, true, true},
     {D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, RecordReplayTopology::CompatibilityDraw, true, true,
@@ -346,6 +352,8 @@ inline constexpr std::array<RecordTopologyRule, 22> kRecordTopology = {{
      false},
     {D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, RecordReplayTopology::DirectStateOnly, false,
      false, true},
+    {D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE, RecordReplayTopology::OrderedControl, false,
+     false, false},
 }};
 
 static_assert(kRecordTopology.size() == kRecordRules.size(),
@@ -395,8 +403,8 @@ constexpr const RecordTopologyRule* recordTopology(std::uint32_t type) {
   return nullptr;
 }
 
-inline constexpr std::array<std::int8_t, 32> kRecordRuleIndex = [] {
-  std::array<std::int8_t, 32> map{};
+inline constexpr std::array<std::int8_t, 33> kRecordRuleIndex = [] {
+  std::array<std::int8_t, 33> map{};
   map.fill(-1);
   for (std::size_t i = 0; i < kRecordRules.size(); ++i) {
     const auto t = kRecordRules[i].type;
@@ -465,7 +473,7 @@ constexpr const SectionHandleFieldRule* sectionHandleFieldRule(std::uint16_t kin
 }
 
 constexpr bool recordSchemaComplete() {
-  constexpr std::array<std::uint32_t, 22> expected = {{
+  constexpr std::array<std::uint32_t, 23> expected = {{
       D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
       D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
       D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
@@ -488,6 +496,7 @@ constexpr bool recordSchemaComplete() {
       D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE,
       D9C_COMMAND_RECORD_GENERATE_MIPMAPS,
       D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES,
+      D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE,
   }};
 
   for (std::size_t i = 0; i < expected.size(); ++i) {

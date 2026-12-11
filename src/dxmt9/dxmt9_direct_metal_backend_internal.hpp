@@ -87,6 +87,7 @@ public:
                                 std::span<const ChunkLookaheadView> lookaheadChunks) override;
   void applyInStreamBufferOverrides(std::span<const DirectBufferUploadOverride> overrides,
                                     DirectEncodeState& state) override;
+  bool encodeUmaTextureUploads(const DirectInStreamUpload& upload) override;
   bool flushDirtyBindingsAndDraw(DirectEncodeState& state, std::uint32_t recordType,
                                  const D9CCommandChunkWireDrawHeader& drawHeader,
                                  std::span<const DirectWireHandleRef> resolvedHandles,

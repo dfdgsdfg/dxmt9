@@ -106,14 +106,22 @@ bool validateInternalChunksEnabled() noexcept {
 
 bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& view,
                                     std::span<const std::uint32_t> uploadRecordIndices,
+                                    std::span<void* const> resolvedObjects,
                                     ValidatedWireChunk& owned) noexcept {
   owned.inStreamUploads.clear();
   if (uploadRecordIndices.empty()) return true;
+  if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
+      !device->sharedUploadRing->data) {
+    return false;
+  }
+  auto ring = device->sharedUploadRing;
   struct ParsedUploadRec {
     std::uint32_t recordIndex = 0u;
+    bool isTextureUpload = false;
     std::uint32_t rangeCount = 0u;
     std::uint32_t newProducerOffset = 0xffffffffu;
     const D9CBufferRangeUpload* ranges = nullptr;
+    D9CCommandRecordUploadTextureSubresource texUpload{};
   };
   std::array<ParsedUploadRec, 32> stackRecs{};
   std::vector<ParsedUploadRec> heapRecs;
@@ -131,6 +139,31 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
   };
   for (const std::uint32_t i : uploadRecordIndices) {
     const auto& rec = view.records[i];
+    if (rec.type == D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE) {
+      if (rec.payloadOffset > view.payloadArena.size() ||
+          rec.payloadSize != sizeof(D9CCommandRecordUploadTextureSubresource) ||
+          rec.payloadSize > view.payloadArena.size() - rec.payloadOffset) {
+        return false;
+      }
+      D9CCommandRecordUploadTextureSubresource texRec{};
+      std::memcpy(&texRec, view.payloadArena.data() + rec.payloadOffset, sizeof(texRec));
+      if (texRec.textureHandleIndex >= owned.handles.size() ||
+          owned.handles[texRec.textureHandleIndex].kind != D9C_CHUNK_HANDLE_KIND_TEXTURE ||
+          !owned.handles[texRec.textureHandleIndex].handle || texRec.byteSize == 0u ||
+          texRec.width == 0u || texRec.height == 0u || texRec.rowPitch == 0u ||
+          texRec.ringOffset > ring->capacity ||
+          texRec.byteSize > ring->capacity - texRec.ringOffset ||
+          (texRec.newProducerOffset != 0xffffffffu && texRec.newProducerOffset >= ring->capacity)) {
+        return false;
+      }
+      ParsedUploadRec pr{};
+      pr.recordIndex = i;
+      pr.isTextureUpload = true;
+      pr.newProducerOffset = texRec.newProducerOffset;
+      pr.texUpload = texRec;
+      pushRec(pr);
+      continue;
+    }
     if (rec.payloadOffset > view.payloadArena.size() ||
         rec.payloadSize < sizeof(D9CCommandRecordCommitSharedUploadRanges) ||
         rec.payloadSize > view.payloadArena.size() - rec.payloadOffset) {
@@ -150,7 +183,13 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     }
     const auto* ranges = reinterpret_cast<const D9CBufferRangeUpload*>(
         view.payloadArena.data() + rec.payloadOffset + sizeof(hdr));
-    pushRec(ParsedUploadRec{i, hdr.rangeCount, hdr.newProducerOffset, ranges});
+    ParsedUploadRec pr{};
+    pr.recordIndex = i;
+    pr.isTextureUpload = false;
+    pr.rangeCount = hdr.rangeCount;
+    pr.newProducerOffset = hdr.newProducerOffset;
+    pr.ranges = ranges;
+    pushRec(pr);
   }
   if (recCount == 0u) return true;
   const ParsedUploadRec* recs = heapRecs.empty() ? stackRecs.data() : heapRecs.data();
@@ -159,8 +198,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
   // the same buffer in the same chunk (with no intervening NOOVERWRITE) in a
   // single O(R) reverse pass. Those slices are never visible to future chunks
   // and bind zero-copy directly from the GPU-visible shared upload ring.
-  const bool ringZeroCopyCapable =
-      device && device->sharedUploadRing && device->sharedUploadRing->metalBufferHandle != 0u;
+  const bool ringZeroCopyCapable = ring->metalBufferHandle != 0u;
   bool anyZeroCopy = false;
   std::vector<std::uint8_t> allZcFlags;
   std::vector<std::size_t> recOffsets;
@@ -169,7 +207,9 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     std::size_t totalRanges = 0u;
     for (std::size_t u = 0u; u < recCount; ++u) {
       recOffsets[u] = totalRanges;
-      totalRanges += recs[u].rangeCount;
+      if (!recs[u].isTextureUpload) {
+        totalRanges += recs[u].rangeCount;
+      }
     }
     allZcFlags.assign(totalRanges, 0u);
     // Track the next (later in chunk) upload kind seen per (objectId, generation):
@@ -212,6 +252,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     for (std::size_t uRev = recCount; uRev > 0u; --uRev) {
       const std::size_t u = uRev - 1u;
       const auto& ur = recs[u];
+      if (ur.isTextureUpload) continue;
       const std::size_t base = recOffsets[u];
       for (std::uint32_t riRev = ur.rangeCount; riRev > 0u; --riRev) {
         const std::uint32_t ri = riRev - 1u;
@@ -226,6 +267,41 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
   }
   for (std::size_t u = 0u; u < recCount; ++u) {
     const auto& ur = recs[u];
+    if (ur.isTextureUpload) {
+      const auto& t = ur.texUpload;
+      if (t.textureHandleIndex < resolvedObjects.size() && resolvedObjects[t.textureHandleIndex]) {
+        auto* d9t = static_cast<D9CTexture*>(resolvedObjects[t.textureHandleIndex]);
+        if (d9t->obj) {
+          d9t->obj->markExternalGpuUpload(t.subresource);
+        }
+        if (t.subresource < 64u) {
+          d9t->writtenLevelMask |= (1ull << t.subresource);
+        }
+      }
+      DirectInStreamUpload upload{};
+      upload.recordIndex = ur.recordIndex;
+      upload.ringOwner = ring;
+      upload.ringHeader = ring->header;
+      upload.ringData = ring->data;
+      upload.ringCapacity = ring->capacity;
+      upload.advanceConsumerOffset = ur.newProducerOffset;
+      upload.totalBytes = t.byteSize;
+      upload.deferConsumerAdvanceToGpu = ringZeroCopyCapable;
+      upload.textureUploads.push_back(DirectTextureUploadOp{
+          .texture = core::TextureHandle{owned.handles[t.textureHandleIndex].handle.value},
+          .subresource = t.subresource,
+          .width = t.width,
+          .height = t.height,
+          .rowPitch = t.rowPitch,
+          .ringOffset = t.ringOffset,
+          .byteSize = t.byteSize,
+          .ringMetalBufferHandle = ring->metalBufferHandle,
+          .ringDataBaseOffset = ring->dataBaseOffset,
+      });
+      anyZeroCopy |= ringZeroCopyCapable;
+      owned.inStreamUploads.push_back(std::move(upload));
+      continue;
+    }
     const std::span<const std::uint8_t> zcSpan =
         ringZeroCopyCapable
             ? std::span<const std::uint8_t>(allZcFlags.data() + recOffsets[u], ur.rangeCount)
@@ -285,7 +361,8 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
             ++queryRecCount;
           }
         }
-      } else if (type == D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES) {
+      } else if (type == D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES ||
+                 type == D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE) {
         if (uploadDevice) {
           if (uploadRecCount < stackUploadRecs.size() && heapUploadRecs.empty()) {
             stackUploadRecs[uploadRecCount++] = ri;
@@ -543,7 +620,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
   if (uploadDevice && uploadRecCount != 0u) {
     const std::span<const std::uint32_t> upIndices(
         heapUploadRecs.empty() ? stackUploadRecs.data() : heapUploadRecs.data(), uploadRecCount);
-    if (!prepareInStreamUploadsForChunk(uploadDevice, view, upIndices, candidate)) {
+    if (!prepareInStreamUploadsForChunk(uploadDevice, view, upIndices, objects, candidate)) {
       return DirectWireIngressStatus::InvalidWire;
     }
   }

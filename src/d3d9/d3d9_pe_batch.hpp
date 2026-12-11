@@ -66,6 +66,7 @@ constexpr PeExactProductionPolicyRow peExactProductionPolicy(
     case PeSemanticProducerKind::QueryIssue:
     case PeSemanticProducerKind::ReszDepthResolve:
     case PeSemanticProducerKind::CommitSharedUploadRanges:
+    case PeSemanticProducerKind::UploadTextureSubresource:
       return {producer, PeExactProductionDisposition::LegacyFallback,
               PeExactFallbackReason::CrossCallOrderingBoundary};
     case PeSemanticProducerKind::Count:

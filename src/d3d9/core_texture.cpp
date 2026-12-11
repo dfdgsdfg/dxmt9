@@ -561,6 +561,17 @@ void Texture::releaseCpuMirrorIfEligible(u32 subresource) {
   storage.cpuMirrorReleased = true;
 }
 
+void Texture::markExternalGpuUpload(u32 subresource) {
+  if (!valid_ || subresource >= levels_.size()) {
+    return;
+  }
+  auto& storage = levels_[subresource];
+  if (desc_.pool == Pool::Managed && !storage.bytes.isLow4GBPromoted()) {
+    storage.bytes.releaseHeap();
+    storage.cpuMirrorReleased = true;
+  }
+}
+
 void Texture::syncLevelToBackend(u32 subresource) {
   if (!backend_ || !handle_) {
     return;

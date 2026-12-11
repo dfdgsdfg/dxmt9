@@ -101,6 +101,21 @@ HRESULT D3D9PeSurfaceTextureContext::FlushPeRecorderForSurfaceHazardForChild(
     const dxmt9::d3d9::pe::TextureRef& ownerTexture) noexcept {
   return device ? device->FlushPeRecorderForSurfaceHazardForChild(surface, ownerTexture) : S_OK;
 }
+bool D3D9PeSurfaceTextureContext::TryAcquirePeTextureUmaUploadForChild(
+    std::uint32_t byteSize, void** outPtr, std::uint32_t& outRingOffset) noexcept {
+  return device && device->TryAcquirePeTextureUmaUploadForChild(byteSize, outPtr, outRingOffset);
+}
+HRESULT D3D9PeSurfaceTextureContext::CommitPeTextureUmaUploadForChild(
+    const dxmt9::d3d9::pe::TextureRef& texture, std::uint32_t subresource, std::uint32_t width,
+    std::uint32_t height, std::uint32_t rowPitch, std::uint32_t ringOffset,
+    std::uint32_t byteSize) noexcept {
+  return device ? device->CommitPeTextureUmaUploadForChild(texture, subresource, width, height,
+                                                           rowPitch, ringOffset, byteSize)
+                : D3DERR_INVALIDCALL;
+}
+void D3D9PeSurfaceTextureContext::AbortPeTextureUmaUploadForChild() noexcept {
+  if (device) device->AbortPeTextureUmaUploadForChild();
+}
 
 void D3D9PeSurfaceTextureContext::AddDefaultPoolResourceRefForChild() noexcept {
   if (device) device->AddDefaultPoolResourceRefForChild();

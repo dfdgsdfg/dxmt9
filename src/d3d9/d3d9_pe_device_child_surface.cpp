@@ -893,6 +893,9 @@ public:
     if (isRtOrDs) {
       const HRESULT flushHr = flushChildRecorder(context_);
       if (FAILED(flushHr)) return flushHr;
+    } else if (ownerIsTexture2D_ && context_ && parentTextureWire_.valid()) {
+      const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(parentTextureWire_);
+      if (FAILED(flushHr)) return flushHr;
     }
     dxmt9DeviceDebugLog("surface_lock_rect surface=%p flags=0x%x rect=%s", this, (unsigned)flags,
                         pRect ? "<custom>" : "<full>");
@@ -1095,6 +1098,70 @@ class D3D9TextureImpl final : public IDirect3DTexture9 {
   bool isExtendedDevice_ = false;
   DWORD levelCount_ = 0u;
   PeAutogenMipmapState autogenState_;
+  struct UmaTexLockSlot {
+    std::uint32_t ringOffset = 0u;
+    std::uint32_t byteSize = 0u;
+    std::uint32_t rowPitch = 0u;
+    std::uint32_t width = 0u;
+    std::uint32_t height = 0u;
+  };
+  static constexpr UINT kMaxUmaLockLevels = 16u;
+  std::uint32_t umaLockedMask_ = 0u;
+  bool hasPendingUmaUpload_ = false;
+  std::array<UmaTexLockSlot, kMaxUmaLockLevels> umaLocks_{};
+
+  static bool computeDirectUmaUploadLayout(D3DFORMAT format, UINT width, UINT height,
+                                           std::uint32_t& outPitch,
+                                           std::uint32_t& outByteSize) noexcept {
+    if (width == 0u || height == 0u) return false;
+    std::uint64_t pitch = 0u;
+    std::uint64_t rows = height;
+    switch (static_cast<std::uint32_t>(format)) {
+      case D3DFMT_A8:
+        pitch = width;
+        break;
+      case D3DFMT_R16F:
+        pitch = static_cast<std::uint64_t>(width) * 2u;
+        break;
+      case D3DFMT_A8R8G8B8:
+      case D3DFMT_A8B8G8R8:
+      case D3DFMT_A2R10G10B10:
+      case D3DFMT_A2B10G10R10:
+      case D3DFMT_G16R16:
+      case D3DFMT_G16R16F:
+      case D3DFMT_R32F:
+        pitch = static_cast<std::uint64_t>(width) * 4u;
+        break;
+      case D3DFMT_A16B16G16R16:
+      case D3DFMT_A16B16G16R16F:
+      case D3DFMT_G32R32F:
+        pitch = static_cast<std::uint64_t>(width) * 8u;
+        break;
+      case D3DFMT_A32B32G32R32F:
+        pitch = static_cast<std::uint64_t>(width) * 16u;
+        break;
+      case D3DFMT_DXT1:
+      case 0x31495441u:  // ATI1
+        pitch = static_cast<std::uint64_t>((width + 3u) / 4u) * 8u;
+        rows = (height + 3u) / 4u;
+        break;
+      case D3DFMT_DXT3:
+      case D3DFMT_DXT5:
+      case 0x32495441u:  // ATI2
+        pitch = static_cast<std::uint64_t>((width + 3u) / 4u) * 16u;
+        rows = (height + 3u) / 4u;
+        break;
+      default:
+        return false;
+    }
+    const std::uint64_t total = pitch * rows;
+    if (pitch == 0u || total == 0u || pitch > 0x7fffffffu || total > 0xffffffffu) {
+      return false;
+    }
+    outPitch = static_cast<std::uint32_t>(pitch);
+    outByteSize = static_cast<std::uint32_t>(total);
+    return true;
+  }
 
 public:
   D3D9TextureImpl(D9CTexture* t, IDirect3DDevice9* device,
@@ -1124,6 +1191,14 @@ public:
                              level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
   }
   ~D3D9TextureImpl() {
+    if (umaLockedMask_ != 0u && context_) {
+      std::uint32_t mask = umaLockedMask_;
+      while (mask != 0u) {
+        mask &= mask - 1u;
+        context_->AbortPeTextureUmaUploadForChild();
+      }
+      umaLockedMask_ = 0u;
+    }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     // Every borrower AddRef'd this container, so no surface wrapper can still
     // be alive here; the level handles may be released before the texture.
@@ -1336,12 +1411,15 @@ public:
     // flush. The C-side double-lock check (lockedLevels) remains
     // authoritative for the in-flight state.
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
+    if (level < kMaxUmaLockLevels && (umaLockedMask_ & (1u << level)) != 0u) {
+      return D3DERR_INVALIDCALL;
+    }
     bool isRtOrDs = false;
+    D9CSurfaceDesc desc{};
+    bool haveDesc = false;
     {
-      D9CSurfaceDesc desc{};
-      const bool haveDesc =
-          deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, level, &desc) ||
-          SUCCEEDED(textureLevelDesc(t_, level, &desc));
+      haveDesc = deriveTextureLevelDesc(level0DescValid_, level0Desc_, levelCount_, level, &desc) ||
+                 SUCCEEDED(textureLevelDesc(t_, level, &desc));
       if (haveDesc) {
         isRtOrDs = (desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0u;
         if (!rectWithinExtents(pRect, desc.width, desc.height)) return D3DERR_INVALIDCALL;
@@ -1369,9 +1447,40 @@ public:
                           userMemoryPitch_, userMemory_);
       return S_OK;
     }
-    if (isRtOrDs) {
+    // Zero-copy in-stream UMA upload fast path: full-level write-only locks on
+    // non-RT/DS direct-format MANAGED or DEFAULT|DYNAMIC textures allocate
+    // directly from the low-4GB shared UMA upload ring with 0 bridge crossings.
+    if (context_ && wireObject_.valid() && haveDesc && !isRtOrDs && pRect == nullptr &&
+        (flags & D3DLOCK_READONLY) == 0u && level < kMaxUmaLockLevels &&
+        (desc.pool == D3DPOOL_MANAGED ||
+         (desc.pool == D3DPOOL_DEFAULT && (desc.usage & D3DUSAGE_DYNAMIC) != 0u))) {
+      std::uint32_t rowPitch = 0u;
+      std::uint32_t byteSize = 0u;
+      if (computeDirectUmaUploadLayout(static_cast<D3DFORMAT>(desc.format), desc.width, desc.height,
+                                       rowPitch, byteSize)) {
+        void* ringPtr = nullptr;
+        std::uint32_t ringOffset = 0u;
+        if (context_->TryAcquirePeTextureUmaUploadForChild(byteSize, &ringPtr, ringOffset)) {
+          umaLocks_[level] = UmaTexLockSlot{
+              .ringOffset = ringOffset,
+              .byteSize = byteSize,
+              .rowPitch = rowPitch,
+              .width = desc.width,
+              .height = desc.height,
+          };
+          umaLockedMask_ |= (1u << level);
+          pLR->Pitch = static_cast<INT>(rowPitch);
+          pLR->pBits = ringPtr;
+          lockBits_ = ringPtr;
+          lockFlags_ = flags;
+          return S_OK;
+        }
+      }
+    }
+    if (isRtOrDs || hasPendingUmaUpload_) {
       const HRESULT flushHr = flushChildRecorder(context_);
       if (FAILED(flushHr)) return flushHr;
+      hasPendingUmaUpload_ = false;
     }
     dxmt9DeviceDebugLog("texture_lock_rect texture=%p level=%u flags=0x%x rect=%s", this,
                         (unsigned)level, (unsigned)flags, pRect ? "<custom>" : "<full>");
@@ -1400,6 +1509,21 @@ public:
       if ((lockFlags_ & D3DLOCK_READONLY) == 0u && level == 0u) autogenState_.markDirty();
       lockFlags_ = 0u;
       return S_OK;
+    }
+    if (level < kMaxUmaLockLevels && (umaLockedMask_ & (1u << level)) != 0u) {
+      umaLockedMask_ &= ~(1u << level);
+      const auto& slot = umaLocks_[level];
+      const HRESULT hr = context_ ? context_->CommitPeTextureUmaUploadForChild(
+                                        wireObject_, level, slot.width, slot.height, slot.rowPitch,
+                                        slot.ringOffset, slot.byteSize)
+                                  : D3DERR_INVALIDCALL;
+      if (SUCCEEDED(hr)) {
+        hasPendingUmaUpload_ = true;
+        if (level == 0u) autogenState_.markDirty();
+        lockBits_ = nullptr;
+        lockFlags_ = 0u;
+      }
+      return hr;
     }
     if (context_) {
       const HRESULT flushHr = context_->FlushPeRecorderForTextureHazardForChild(wireObject_);

@@ -169,7 +169,8 @@ inline EagerDsElisionPrediction predictEagerDsDiscardWithStatus(
     const auto opClass = classifyDirectWireOpcode(rec.type);
 
     if (opClass == DirectWireOpcodeClass::ConstantUpload ||
-        opClass == DirectWireOpcodeClass::UploadCommit) {
+        (opClass == DirectWireOpcodeClass::UploadCommit &&
+         rec.type != D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE)) {
       events[eventCount++] = LookaheadEvent{LookaheadOpKind::Continue, false, {}, 0u, 0u};
       continue;
     }

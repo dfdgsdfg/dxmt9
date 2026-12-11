@@ -840,13 +840,18 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
       presentWithinLatency = (targetOrd == 0u) || (__atomic_load_n(&hdr->completedPresentOrdinal,
                                                                    __ATOMIC_ACQUIRE) >= targetOrd);
     }
-    const bool needSyncDoorbell =
-        dxmt9PeRecorderFaultsEnabled() || willAdvanceEpoch || ringFailStop || hasReadback ||
-        (!presentWithinLatency && (hasPresent || !reasonCanSkipCommandRingDoorbell(commitReason)));
+    // Worker-sole ring consumption for ordinary Present pacing: only take the
+    // synchronous PE-thread ingest path on true barriers (readback, retainer epoch
+    // advance, explicit barrier flushes, ring fail-stop, or injected faults).
+    // For Present chunks beyond frame latency, wake the worker via wireBytes=0 and
+    // let waitPresentOrdinalBoundary pace cleanly without sharedCommandIngestMutex contention.
+    const bool needSyncDoorbell = dxmt9PeRecorderFaultsEnabled() || willAdvanceEpoch ||
+                                  ringFailStop || hasReadback ||
+                                  (!hasPresent && !reasonCanSkipCommandRingDoorbell(commitReason));
     if (needSyncDoorbell) {
       bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
           dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 1u, &chunk.producerIdentity));
-    } else if (workerSleeping) {
+    } else if (workerSleeping || (hasPresent && !presentWithinLatency)) {
       bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
           dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 0u, &chunk.producerIdentity));
     } else {
@@ -1418,6 +1423,219 @@ void D3D9DeviceImpl::CommitStagedNoOverwriteForChild(const dxmt9::d3d9::pe::Buff
                                                      std::uint32_t srcOffset,
                                                      std::uint32_t size) noexcept {
   CommitStagedDynamicForChild(buffer, dstOffset, srcOffset, size, /*isDiscard=*/false);
+}
+
+bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize, void** outPtr,
+                                                          std::uint32_t& outRingOffset) noexcept {
+  constexpr std::uint32_t kMaxUmaTexUploadBytes = 8u * 1024u * 1024u;
+  if (!outPtr || byteSize == 0u || byteSize > kMaxUmaTexUploadBytes || !semanticRecorderState_) {
+    return false;
+  }
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  auto* const semanticOwner = semanticBatchOwner();
+  if (!semanticOwner ||
+      recorderState_.commandChunkTransport != D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1 ||
+      !recorderState_.commandChunkNegotiated || recorderState_.stateBlockTransaction.isPoisoned() ||
+      recorderState_.chunkTransaction.poisoned() || recorderState_.chunkTransaction.retryable() ||
+      dxmt9PeRecorderFaultsEnabled() || dxmt9PeRecorderStatsEnabled() ||
+      semanticOwner->hasPhaseObserver() || allFamilySemanticObserver() != nullptr ||
+      scalarSemanticObserver() != nullptr || semanticRecorderState_->sourceOrdinalHint != 0u) {
+    return false;
+  }
+  auto& state = *semanticRecorderState_;
+  ensureSharedCommandRingInitializedLocked();
+  if (!state.sharedCommandRingActive || !state.sharedCommandRingHeader ||
+      __atomic_load_n(&state.sharedCommandRingHeader->failStop, __ATOMIC_ACQUIRE) != 0u) {
+    return false;
+  }
+  if (!state.sharedUploadRingChecked) {
+    state.sharedUploadRingChecked = true;
+    const auto* sp = state.sharedQueueProgress;
+    if (sp != nullptr &&
+        (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
+         D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING) != 0u &&
+        sp->sharedUploadRingAddr != 0u &&
+        (sizeof(void*) == 8u || sp->sharedUploadRingAddr <= 0xffffffffull) &&
+        sp->sharedUploadRingCapacity >= 64u * 1024u) {
+      auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(
+          static_cast<std::uintptr_t>(sp->sharedUploadRingAddr));
+      state.sharedUploadRingHeader = hdr;
+      state.sharedUploadRingData = reinterpret_cast<std::byte*>(hdr + 1);
+      state.sharedUploadRingCapacity = static_cast<std::uint32_t>(sp->sharedUploadRingCapacity);
+      state.sharedUploadRingWritePos = 0u;
+      state.sharedUploadRingActive = true;
+    }
+  }
+  if (!state.sharedUploadRingActive || !state.sharedUploadRingHeader ||
+      !state.sharedUploadRingData) {
+    return false;
+  }
+  constexpr std::uint32_t kGap = 64u;
+  const std::uint32_t allocSize = (byteSize + 15u) & ~15u;
+  if (allocSize < byteSize || allocSize + kGap >= state.sharedUploadRingCapacity / 2u) {
+    return false;
+  }
+  auto* hdr = state.sharedUploadRingHeader;
+  const auto* sp = state.sharedQueueProgress;
+  auto isFailStopped = [&]() noexcept {
+    return (hdr && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) ||
+           (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u);
+  };
+  if (isFailStopped()) {
+    return false;
+  }
+  std::uint32_t off = 0u;
+  std::uint32_t nextW = 0u;
+  std::uint32_t r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
+  if (!tryAllocSharedUploadRingAt(state.sharedUploadRingWritePos, r, state.sharedUploadRingCapacity,
+                                  allocSize, kGap, off, nextW)) {
+    if (state.peStagedActiveLocks != 0u) {
+      return false;
+    }
+    if (!state.peStagedUploadRanges.empty() || state.sharedUploadRingNeedsConsumerAdvance ||
+        state.chunkHasInStreamUploadCommit) {
+      if (FAILED(flushPeStagedBufferUploadsLocked())) {
+        return false;
+      }
+    }
+    bool gotSpace = false;
+    for (std::uint32_t iter = 0u; iter < 4096u; ++iter) {
+      if (isFailStopped()) {
+        return false;
+      }
+      r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
+      if (tryAllocSharedUploadRingAt(state.sharedUploadRingWritePos, r,
+                                     state.sharedUploadRingCapacity, allocSize, kGap, off, nextW)) {
+        gotSpace = true;
+        break;
+      }
+#if defined(__x86_64__) || defined(__i386__)
+      __builtin_ia32_pause();
+#endif
+      if ((iter & 63u) == 63u) {
+        std::this_thread::yield();
+      }
+    }
+    if (!gotSpace) {
+      return false;
+    }
+  }
+  state.sharedUploadRingWritePos = nextW;
+  ++state.peStagedActiveLocks;
+  outRingOffset = off;
+  *outPtr = state.sharedUploadRingData + off;
+  return true;
+}
+
+HRESULT D3D9DeviceImpl::CommitPeTextureUmaUploadForChild(const dxmt9::d3d9::pe::TextureRef& texture,
+                                                         std::uint32_t subresource,
+                                                         std::uint32_t width, std::uint32_t height,
+                                                         std::uint32_t rowPitch,
+                                                         std::uint32_t ringOffset,
+                                                         std::uint32_t byteSize) noexcept {
+  if (!semanticRecorderState_) {
+    return D3DERR_INVALIDCALL;
+  }
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  auto& state = *semanticRecorderState_;
+  if (state.peStagedActiveLocks > 0u) {
+    --state.peStagedActiveLocks;
+  }
+  auto* const semanticOwner = semanticBatchOwner();
+  if (!semanticOwner || !state.sharedUploadRingActive || !texture.valid()) {
+    state.sharedUploadRingNeedsConsumerAdvance = true;
+    return D3DERR_DEVICELOST;
+  }
+  if (!state.peStagedUploadRanges.empty()) {
+    const HRESULT bufHr =
+        maybeEmitInStreamSharedUploadRangesLocked(/*allowFlushBeforeDiscard=*/true);
+    if (FAILED(bufHr)) {
+      return bufHr;
+    }
+    if (bufHr == S_FALSE) {
+      const HRESULT syncHr = flushPeStagedBufferUploadsLocked();
+      if (FAILED(syncHr)) return syncHr;
+    }
+  }
+  constexpr std::size_t kPayloadBytes = sizeof(D9CCommandRecordUploadTextureSubresource);
+  const auto tryAppendOnce = [&]() noexcept -> HRESULT {
+    const auto maxRecords = maxPendingCommandRecords();
+    const auto maxBytes = maxPendingCommandBytes();
+    const auto recordCountBefore = semanticOwner->size();
+    const auto payloadBytesBefore = state.cadenceBytes;
+    if (recordCountBefore + 1u >= maxRecords || payloadBytesBefore + kPayloadBytes >= maxBytes) {
+      return S_FALSE;
+    }
+    if (recordCountBefore == 0u) {
+      ensureDirectRingSlotAttachedLocked();
+    }
+    const auto prior = semanticOwner->fastFrontier();
+    const std::size_t priorHandles = recordCountBefore != 0u ? prior.handleCount : 0u;
+    const std::size_t priorPayload = recordCountBefore != 0u ? prior.payloadBytes : 0u;
+    if (!recorderState_.prepareChunkRecord(D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE,
+                                           kPayloadBytes, false, recordCountBefore, priorHandles,
+                                           priorPayload, semanticOwner->retainedCount())) {
+      poisonStateBlockTransaction();
+      return D3DERR_DEVICELOST;
+    }
+    const std::uint32_t activeLocks = state.peStagedActiveLocks;
+    const std::uint32_t producerArg =
+        (activeLocks == 0u) ? state.sharedUploadRingWritePos : 0xffffffffu;
+    const auto sourceOrdinal = semanticOwner->nextSourceOrdinal();
+    const auto recordOrdinal = semanticOwner->nextRecordOrdinal();
+    if (semanticOwner->tryAppendUploadTextureSubresource(texture, subresource, ringOffset, byteSize,
+                                                         rowPitch, width, height, producerArg,
+                                                         sourceOrdinal, recordOrdinal)) {
+      const auto frontier = semanticOwner->fastFrontier();
+      if (!recorderState_.settleSemanticEmitter(true, frontier.recordCount, frontier.handleCount,
+                                                frontier.payloadBytes,
+                                                semanticOwner->retainedCount())) {
+        (void)recorderState_.settleSemanticEmitter(false, semanticOwner->size(), priorHandles,
+                                                   priorPayload, semanticOwner->retainedCount());
+        (void)recorderState_.chunkTransaction.poison();
+        poisonStateBlockTransaction();
+        return D3DERR_DEVICELOST;
+      }
+      state.cadenceBytes = payloadBytesBefore + kPayloadBytes;
+      state.sharedUploadRingNeedsConsumerAdvance = (activeLocks > 0u);
+      state.chunkHasInStreamUploadCommit = true;
+      return S_OK;
+    }
+    if (!recorderState_.settleSemanticEmitter(false, semanticOwner->size(), priorHandles,
+                                              priorPayload, semanticOwner->retainedCount())) {
+      (void)recorderState_.chunkTransaction.poison();
+      poisonStateBlockTransaction();
+      return D3DERR_DEVICELOST;
+    }
+    return S_FALSE;
+  };
+  const HRESULT firstHr = tryAppendOnce();
+  if (firstHr != S_FALSE) return firstHr;
+  if (!state.inSyncUploadFlush && semanticOwner->size() > 0u) {
+    state.inSyncUploadFlush = true;
+    const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::CapacityPre);
+    state.inSyncUploadFlush = false;
+    if (FAILED(flushHr)) return flushHr;
+    const HRESULT secondHr = tryAppendOnce();
+    if (secondHr != S_FALSE) return secondHr;
+  }
+  state.sharedUploadRingNeedsConsumerAdvance = true;
+  return D3DERR_DEVICELOST;
+}
+
+void D3D9DeviceImpl::AbortPeTextureUmaUploadForChild() noexcept {
+  if (!semanticRecorderState_) return;
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  auto& state = *semanticRecorderState_;
+  if (state.peStagedActiveLocks > 0u) {
+    --state.peStagedActiveLocks;
+  }
+  if (state.sharedUploadRingActive) {
+    state.sharedUploadRingNeedsConsumerAdvance = true;
+  }
 }
 
 HRESULT D3D9DeviceImpl::FlushStagedBufferUploadsIfPendingForChild() noexcept {

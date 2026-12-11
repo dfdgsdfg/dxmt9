@@ -1711,6 +1711,25 @@ void countManagedTextureUploadBlit(std::uint64_t bytes) {
   add(counters().managedTextureUploadBlitBytes, bytes);
 }
 
+void noteUmaRingActive(bool active) {
+  if (!enabled()) return;
+  counters().umaRingActive.store(active ? 1u : 0u, std::memory_order_relaxed);
+}
+
+void countUmaRingBufZeroCopyHit() {
+  add(counters().umaRingBufZeroCopyHits);
+}
+
+void countUmaRingBufCopyFallback() {
+  add(counters().umaRingBufCopyFallbacks);
+}
+
+void countUmaRingTexUpload(std::uint64_t bytes, bool zeroCopy) {
+  add(counters().umaRingTexUploads);
+  add(counters().umaRingTexUploadBytes, bytes);
+  if (zeroCopy) add(counters().umaRingTexZeroCopyHits);
+}
+
 void countTexturePixelFormatViewSuppressedRt(std::uint64_t bytes) {
   add(counters().texturePixelFormatViewSuppressedRtCount);
   add(counters().texturePixelFormatViewSuppressedRtBytes, bytes);

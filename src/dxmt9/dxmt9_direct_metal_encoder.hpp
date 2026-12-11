@@ -146,6 +146,10 @@ public:
     (void)overrides;
     (void)state;
   }
+  virtual bool encodeUmaTextureUploads(const DirectInStreamUpload& upload) {
+    (void)upload;
+    return true;
+  }
   virtual bool flushDirtyBindingsAndDraw(DirectEncodeState& state, std::uint32_t recordType,
                                          const D9CCommandChunkWireDrawHeader& drawHeader,
                                          std::span<const DirectWireHandleRef> resolvedHandles,
