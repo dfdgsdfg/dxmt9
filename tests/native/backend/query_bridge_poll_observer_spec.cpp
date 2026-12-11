@@ -1,4 +1,4 @@
-#include "../../../src/d3d9/device_c_query_poll_observer.hpp"
+#include "device_c_query_poll_observer.hpp"
 
 #include <iostream>
 #include <stdexcept>

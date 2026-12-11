@@ -475,8 +475,13 @@ void testSourceContracts(const std::filesystem::path& root) {
   checkNotContains(deviceCold, "appendPeExactReadbackSingleton",
                    "Readback has no standalone final-wire transaction");
   const auto deviceDiag = readTextFile(root / "src/d3d9/d3d9_pe_device_diag.cpp");
-  const auto peBuilder = readTextFile(root / "src/d3d9/d3d9_pe_chunk_builder.cpp");
-  const auto semanticOwner = readTextFile(root / "src/d3d9/d3d9_pe_semantic_owner.hpp");
+  const auto peBuilder =
+      readTextFile(root / "tests/native/bridge/legacy_oracle/d3d9_pe_chunk_builder.cpp");
+  const auto semanticOwner =
+      readTextFile(root / "src/d3d9/d3d9_pe_semantic_types.hpp") +
+      readTextFile(root / "src/d3d9/d3d9_pe_semantic_owner.hpp") +
+      readTextFile(root / "src/d3d9/d3d9_pe_semantic_direct_draw.inc.hpp") +
+      readTextFile(root / "src/d3d9/d3d9_pe_semantic_emit.inc.hpp");
   const auto semanticOwnerObserver =
       readTextFile(root / "src/d3d9/d3d9_pe_semantic_owner_phase_observer.hpp");
   const auto peConstShadow = readTextFile(root / "src/d3d9/d3d9_pe_const_shadow.hpp");

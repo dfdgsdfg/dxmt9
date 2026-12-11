@@ -4,7 +4,7 @@
 #include "../../../src/dxmt9/tracing/config.hpp"
 
 #include "../../../src/dxmt9/dxmt9_query_poll_observer.hpp"
-#include "../../../src/d3d9/device_c_query_receipt_observer.hpp"
+#include "device_c_query_receipt_observer.hpp"
 #include "../../../src/dxmt9/observations/perf_snapshot.hpp"
 
 #include "../../../src/dxmt9/observations/diagnostic_sink.hpp"
@@ -13,7 +13,7 @@
 #include "../../../src/dxmt9/dxmt9_queue.hpp"
 #include "../../../src/dxmt9/dxmt9_signposts.hpp"
 #include "../../../src/dxmt9/dxmt9_query_timeline_observer.hpp"
-#include "../../../src/d3d9/device_c_query_drain_observer.hpp"
+#include "device_c_query_drain_observer.hpp"
 #include "../../../src/util/diagnostic_file.hpp"
 #include <CommonCrypto/CommonDigest.h>
 #include <mach/mach_time.h>
