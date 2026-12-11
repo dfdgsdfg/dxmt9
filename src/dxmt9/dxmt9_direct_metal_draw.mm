@@ -2039,6 +2039,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           source.argbufResourceArray = key.argbufResourceArray;
           source.vsDirectBankedFloat = key.vsDirectBankedFloat;
           source.psDirectBankedFloat = key.psDirectBankedFloat;
+          source.halfSampleSafeMask = key.halfSampleSafeMask;
           source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
           source.multisampleMaskActive = key.multisampleMaskActive;
           auto& archive = queue_.shaderArchive();
@@ -2267,8 +2268,19 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             format == Format::INTZ || format == Format::DF16 || format == Format::DF24;
         const bool fetch4 = depth || format == Format::R16F || format == Format::R32F ||
                             format == Format::A8 || format == Format::L8 || format == Format::L16;
-        shape = 1u | (static_cast<std::uint8_t>(t->desc.type) << 1) | (depth ? 0x40u : 0u) |
-                (fetch4 ? 0x80u : 0u);
+        const bool halfSafe =
+            !depth &&
+            (format == Format::A8R8G8B8 || format == Format::X8R8G8B8 ||
+             format == Format::A8B8G8R8 || format == Format::X8B8G8R8 || format == Format::R5G6B5 ||
+             format == Format::X1R5G5B5 || format == Format::A1R5G5B5 ||
+             format == Format::A4R4G4B4 || format == Format::A8 || format == Format::L8 ||
+             format == Format::A8L8 || format == Format::DXT1 || format == Format::DXT2 ||
+             format == Format::DXT3 || format == Format::DXT4 || format == Format::DXT5 ||
+             format == Format::A16B16G16R16F || format == Format::G16R16F ||
+             format == Format::R16F || format == Format::V8U8 || format == Format::Q8W8V8U8 ||
+             format == Format::ATI1 || format == Format::ATI2);
+        shape = 1u | (static_cast<std::uint8_t>(t->desc.type) << 1) | (halfSafe ? 0x20u : 0u) |
+                (depth ? 0x40u : 0u) | (fetch4 ? 0x80u : 0u);
       }
       if (shape != boundTexShapes_[i]) {
         boundTexShapes_[i] = shape;
@@ -2651,6 +2663,20 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     key.argbufResourceArray = drawUsesResourceArray;
     key.vsDirectBankedFloat = useDirectVsBanks;
     key.psDirectBankedFloat = useDirectPsBanks;
+    if (!useArgbuf && s.pixelShader) {
+      u16 halfMask = 0u;
+      u32 psSamp = cachedPsUsage_.samplerMask & 0xffffu;
+      while (psSamp != 0u) {
+        const u32 st = std::countr_zero(psSamp);
+        psSamp &= psSamp - 1u;
+        const std::uint8_t shape = boundTexShapes_[st];
+        if ((shape & 0x20u) != 0u && (shape & 0x40u) == 0u &&
+            (key.fetch4SamplerMask & (1u << st)) == 0u) {
+          halfMask |= static_cast<u16>(1u << st);
+        }
+      }
+      key.halfSampleSafeMask = halfMask;
+    }
     // Enable fragmentless depth-only PSOs when every attached color target has
     // colorWriteMask == 0 and the fragment stage has no discard / depth-write /
     // alpha-test / A2C side effects (shadow maps, Z-prepass).
@@ -2714,6 +2740,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           source.argbufResourceArray = key.argbufResourceArray;
           source.vsDirectBankedFloat = key.vsDirectBankedFloat;
           source.psDirectBankedFloat = key.psDirectBankedFloat;
+          source.halfSampleSafeMask = key.halfSampleSafeMask;
           source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
           source.multisampleMaskActive = key.multisampleMaskActive;
           auto& archive = queue_.shaderArchive();

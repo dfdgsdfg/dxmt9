@@ -117,7 +117,7 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
       .textureTypesHash = hashValues(key.textureTypes),
       .sampledDepthShapeHash = key.sampledDepthTextureMask,
       .fetch4ShapeHash = key.fetch4SamplerMask,
-      .x8ShapeHash = key.x8AlphaOneTextureMask,
+      .x8ShapeHash = key.x8AlphaOneTextureMask | (static_cast<u64>(key.halfSampleSafeMask) << 32u),
       .sampleCount = key.sampleCount,
       .colorFormatShapeHash = hashValues(key.colorFormats),
       .blendShapeHash = blendShapeHash,
@@ -842,6 +842,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   hash = mix(hash, static_cast<u64>(key.usesColorAttachmentMapping));
   hash = mix(hash, key.vsOutLayoutKey);
   hash = mix(hash, key.x8AlphaOneTextureMask);
+  hash = mix(hash, static_cast<u64>(key.halfSampleSafeMask));
   hash = mix(hash, static_cast<u64>(key.useStageInVertexFetch));
   hash = mix(hash, key.vertexDescriptorHash);
   hash = mix(hash, key.sampleCount);
