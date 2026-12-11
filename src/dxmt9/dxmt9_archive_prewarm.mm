@@ -3,6 +3,7 @@
 
 #include "dxmt9_archive_prewarm.hpp"
 
+#include "dxmt9_metal_async_compile.hpp"
 #include "dxmt9_metal_direct.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "util/log/log.hpp"
@@ -12,6 +13,7 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -419,28 +421,7 @@ WMT::Reference<WMT::BinaryArchive> run(WMT::Device device, const std::string& ar
   // consistency.
   WMT::Reference<WMT::BinaryArchive> archiveProbe;
   int64_t probeErrorCode = 0;
-  if (id<MTLDevice> mtlDev = metal_direct::mtlDevice(device)) {
-    @autoreleasepool {
-      MTLBinaryArchiveDescriptor* desc = [[MTLBinaryArchiveDescriptor alloc] init];
-      if (desc) {
-        if (!archivePath.empty()) {
-          desc.url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:archivePath.c_str()]];
-        }
-        NSError* probeError = nil;
-        id<MTLBinaryArchive> arch = [mtlDev newBinaryArchiveWithDescriptor:desc error:&probeError];
-        if (probeError) {
-          probeErrorCode = static_cast<int64_t>([probeError code]);
-        }
-        if (!arch && !archivePath.empty()) {
-          desc.url = nil;
-          NSError* fallbackError = nil;
-          arch = [mtlDev newBinaryArchiveWithDescriptor:desc error:&fallbackError];
-        }
-        [desc release];
-        archiveProbe = metal_direct::adoptNewRetained<WMT::BinaryArchive>(arch);
-      }
-    }
-  }
+  archiveProbe = metal_async::loadMetal4Archive(device, archivePath, &probeErrorCode);
   bool classifiedFailure = false;
   {
     const auto failure = classifyArchiveError(probeErrorCode);
@@ -568,9 +549,19 @@ bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmByt
 
 namespace {
 std::atomic<bool> g_archiveLoadPending{false};
+std::mutex g_archiveLoadCvMutex;
+std::condition_variable g_archiveLoadCv;
 std::mutex g_backfillMutex;
 std::vector<std::function<void()>> g_backfillQueue;
 std::atomic<std::uint64_t> g_entriesCompiledTotal{0};
+
+void finishArchiveLoadPending() noexcept {
+  {
+    std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
+    g_archiveLoadPending.store(false, std::memory_order_release);
+  }
+  g_archiveLoadCv.notify_all();
+}
 
 void drainArchiveBackfillLocked() {
   std::vector<std::function<void()>> jobs;
@@ -588,6 +579,15 @@ void drainArchiveBackfillLocked() {
 
 bool archiveLoadInFlight() noexcept {
   return g_archiveLoadPending.load(std::memory_order_acquire);
+}
+
+void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept {
+  if (!g_archiveLoadPending.load(std::memory_order_acquire) || maxWaitMs == 0u) {
+    return;
+  }
+  std::unique_lock<std::mutex> lock(g_archiveLoadCvMutex);
+  g_archiveLoadCv.wait_for(lock, std::chrono::milliseconds(maxWaitMs),
+                           []() { return !g_archiveLoadPending.load(std::memory_order_acquire); });
 }
 
 void queueArchiveBackfill(std::function<void()> job) {
@@ -646,7 +646,7 @@ std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
       onAttach({});
     }
     drainArchiveBackfillLocked();
-    g_archiveLoadPending.store(false, std::memory_order_release);
+    finishArchiveLoadPending();
     return {};
   }
 
@@ -661,7 +661,7 @@ std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
         perf::countPrewarmAsyncCompletionCpuTime(static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
         drainArchiveBackfillLocked();
-        g_archiveLoadPending.store(false, std::memory_order_release);
+        finishArchiveLoadPending();
       });
 }
 

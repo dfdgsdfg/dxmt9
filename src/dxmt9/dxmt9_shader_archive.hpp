@@ -89,8 +89,10 @@ public:
 private:
   void triggerSave(const char* reason);
 
+  WMT::Reference<WMT::Device> device_{};
   WMT::Reference<WMT::BinaryArchive> ref_{};
   std::string path_{};
+  bool baseExistedOnLoad_ = false;
 
   std::thread loadThread_{};
   std::thread saveThread_{};

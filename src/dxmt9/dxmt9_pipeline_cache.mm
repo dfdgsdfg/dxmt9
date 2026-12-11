@@ -230,9 +230,10 @@ PipelineCompileQueue& pipelineCompileQueue() {
 }
 
 WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineWithArchiveLookup(
-    WMT::Device device, WMTRenderPipelineInfo& info, WMT::BinaryArchive archive,
-    bool& outArchiveHit, const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr) {
-  return metal_async::compileRenderPipelineSync(device, info, archive, outArchiveHit,
+    WMT::Device device, const metal_async::Metal4RenderStageFunctions& stages,
+    WMTRenderPipelineInfo& info, WMT::BinaryArchive archive, bool& outArchiveHit,
+    const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr) {
+  return metal_async::compileRenderPipelineSync(device, stages, info, archive, outArchiveHit,
                                                 vertexDescriptor);
 }
 
@@ -956,21 +957,23 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildFi
     if (!vsLib || !fsLib) {
       return WMT::Reference<WMT::RenderPipelineState>{};
     }
-    auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-    auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
     WMTRenderPipelineInfo info{};
     info.max_tessellation_factor = 1;
-    info.vertex_function = vs.handle;
-    info.fragment_function = fs.handle;
     info.colors[0].pixel_format = static_cast<WMTPixelFormat>(pixelFormat);
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
     info.raster_sample_count = sampleCountVal;
+    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
+      archive_prewarm::waitForInFlightLoad(50u);
+    }
     WMT::BinaryArchive archiveRef =
         (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+    metal_async::Metal4RenderStageFunctions stages{};
+    stages.vertexLibrary = std::move(vsLib);
+    stages.fragmentLibrary = std::move(fsLib);
     perf::countPipelineBuild(perf::PipelineKind::Fill);
     bool archiveHit = false;
-    auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
+    auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef, archiveHit);
     if (pso && !archiveHit) {
       archive_prewarm::noteArchiveEntryCompiled();
     }
@@ -995,8 +998,8 @@ Cache::getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device, u
                                            WMT::Reference<WMT::BinaryArchive>* archive,
                                            const std::string* archivePath) {
   (void)archivePath;
-  const ShaderVariantKey key = detail::makeDepthStencilClearPipelineKey(
-      depthFormat, stencilFormat, sampleCount, writeDepth, writeStencil);
+  const ShaderVariantKey key =
+      detail::makeDepthStencilClearPipelineKey(0u, 0u, sampleCount, writeDepth, writeStencil);
   std::lock_guard lock(mutex);
   if (auto it = fill.find(key); it != fill.end()) {
     perf::countPipelineCacheHit(perf::PipelineKind::Fill);
@@ -1008,42 +1011,42 @@ Cache::getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device, u
   const auto fsSrc = shaders::makeDepthStencilClearFragmentSource(writeDepth, key.hash);
   auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
   auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
-  auto shared = submitPipelineBuild(
-      [device, depthFormat, stencilFormat, sampleCountVal, vsLibFut, fsLibFut, archive]() mutable {
-        auto vsLib = vsLibFut.get();
-        auto fsLib = fsLibFut.get();
-        if (!vsLib || !fsLib) {
-          return WMT::Reference<WMT::RenderPipelineState>{};
-        }
-        auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-        auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
-        WMTRenderPipelineInfo info{};
-        info.max_tessellation_factor = 1;
-        info.vertex_function = vs.handle;
-        info.fragment_function = fs.handle;
-        info.raster_sample_count = sampleCountVal;
-        info.depth_pixel_format = static_cast<WMTPixelFormat>(depthFormat);
-        info.stencil_pixel_format = static_cast<WMTPixelFormat>(stencilFormat);
-        info.rasterization_enabled = true;
-        WMT::BinaryArchive archiveRef =
-            (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
-        perf::countPipelineBuild(perf::PipelineKind::Fill);
-        bool archiveHit = false;
-        auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
-        if (pso && !archiveHit) {
-          archive_prewarm::noteArchiveEntryCompiled();
-        }
-        if (pso) {
-          @autoreleasepool {
-            metal_direct::setPipelineLabelDirect(
-                pso, [NSString stringWithFormat:@"pso_depth_stencil_clear_d%u_s%u_msaa%u",
-                                                static_cast<unsigned>(depthFormat),
-                                                static_cast<unsigned>(stencilFormat),
-                                                static_cast<unsigned>(sampleCountVal)]);
-          }
-        }
-        return pso;
-      });
+  auto shared = submitPipelineBuild([device, depthFormat, stencilFormat, sampleCountVal, vsLibFut,
+                                     fsLibFut, archive]() mutable {
+    auto vsLib = vsLibFut.get();
+    auto fsLib = fsLibFut.get();
+    if (!vsLib || !fsLib) {
+      return WMT::Reference<WMT::RenderPipelineState>{};
+    }
+    WMTRenderPipelineInfo info{};
+    info.max_tessellation_factor = 1;
+    info.raster_sample_count = sampleCountVal;
+    info.rasterization_enabled = true;
+    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
+      archive_prewarm::waitForInFlightLoad(50u);
+    }
+    WMT::BinaryArchive archiveRef =
+        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+    metal_async::Metal4RenderStageFunctions stages{};
+    stages.vertexLibrary = std::move(vsLib);
+    stages.fragmentLibrary = std::move(fsLib);
+    perf::countPipelineBuild(perf::PipelineKind::Fill);
+    bool archiveHit = false;
+    auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef, archiveHit);
+    if (pso && !archiveHit) {
+      archive_prewarm::noteArchiveEntryCompiled();
+    }
+    if (pso) {
+      @autoreleasepool {
+        metal_direct::setPipelineLabelDirect(
+            pso, [NSString stringWithFormat:@"pso_depth_stencil_clear_d%u_s%u_msaa%u",
+                                            static_cast<unsigned>(depthFormat),
+                                            static_cast<unsigned>(stencilFormat),
+                                            static_cast<unsigned>(sampleCountVal)]);
+      }
+    }
+    return pso;
+  });
   fill.emplace(key, Entry{shared});
   return shared;
 }
@@ -1065,39 +1068,41 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildSt
   const auto fsSrc = shaders::makeTexturedFragmentSource(stretchHash);
   auto vsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(vsSrc), vsSrc);
   auto fsLibFut = getOrSubmitSourceLibraryLocked(*this, device, shaders::makeHash(fsSrc), fsSrc);
-  auto shared = submitPipelineBuild(
-      [device, sampleCountVal, pixelFormat, archive, vsLibFut, fsLibFut]() mutable {
-        auto vsLib = vsLibFut.get();
-        auto fsLib = fsLibFut.get();
-        if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
-        auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-        auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
-        WMTRenderPipelineInfo info{};
-        info.max_tessellation_factor = 1;
-        info.vertex_function = vs.handle;
-        info.fragment_function = fs.handle;
-        info.raster_sample_count = sampleCountVal;
-        info.colors[0].pixel_format = static_cast<WMTPixelFormat>(pixelFormat);
-        info.colors[0].write_mask = WMTColorWriteMaskAll;
-        info.rasterization_enabled = true;
-        WMT::BinaryArchive archiveRef =
-            (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
-        perf::countPipelineBuild(perf::PipelineKind::Stretch);
-        bool archiveHit = false;
-        auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
-        if (pso && !archiveHit) {
-          archive_prewarm::noteArchiveEntryCompiled();
-        }
-        if (pso) {
-          @autoreleasepool {
-            metal_direct::setPipelineLabelDirect(
-                pso, [NSString stringWithFormat:@"pso_stretch_fmt%u_msaa%u",
-                                                static_cast<unsigned>(pixelFormat),
-                                                static_cast<unsigned>(sampleCountVal)]);
-          }
-        }
-        return pso;
-      });
+  auto shared = submitPipelineBuild([device, sampleCountVal, pixelFormat, archive, vsLibFut,
+                                     fsLibFut]() mutable {
+    auto vsLib = vsLibFut.get();
+    auto fsLib = fsLibFut.get();
+    if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
+    WMTRenderPipelineInfo info{};
+    info.max_tessellation_factor = 1;
+    info.raster_sample_count = sampleCountVal;
+    info.colors[0].pixel_format = static_cast<WMTPixelFormat>(pixelFormat);
+    info.colors[0].write_mask = WMTColorWriteMaskAll;
+    info.rasterization_enabled = true;
+    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
+      archive_prewarm::waitForInFlightLoad(50u);
+    }
+    WMT::BinaryArchive archiveRef =
+        (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+    metal_async::Metal4RenderStageFunctions stages{};
+    stages.vertexLibrary = std::move(vsLib);
+    stages.fragmentLibrary = std::move(fsLib);
+    perf::countPipelineBuild(perf::PipelineKind::Stretch);
+    bool archiveHit = false;
+    auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef, archiveHit);
+    if (pso && !archiveHit) {
+      archive_prewarm::noteArchiveEntryCompiled();
+    }
+    if (pso) {
+      @autoreleasepool {
+        metal_direct::setPipelineLabelDirect(
+            pso, [NSString stringWithFormat:@"pso_stretch_fmt%u_msaa%u",
+                                            static_cast<unsigned>(pixelFormat),
+                                            static_cast<unsigned>(sampleCountVal)]);
+      }
+    }
+    return pso;
+  });
   this->stretch.emplace(key, Entry{shared});
   return shared;
 }
@@ -1446,6 +1451,9 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     perf::countPipelineCacheMiss(perf::PipelineKind::Draw);
     const bool useAsyncDirect =
         !synchronousPsoCompileEnabled() && metal_async::useDirectAsyncMetalCompile();
+    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
+      archive_prewarm::waitForInFlightLoad(50u);
+    }
     WMT::Reference<WMT::BinaryArchive> archiveSnapshot =
         (archive && *archive) ? *archive : WMT::Reference<WMT::BinaryArchive>{};
     std::shared_future<WMT::Reference<WMT::RenderPipelineState>> shared;
@@ -1453,49 +1461,30 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
         (shaderSource.useStageInVertexFetch && shaderSource.vertexDescriptor.attributeCount > 0u)
             ? std::optional<shaders::VertexDescriptorSpec>{shaderSource.vertexDescriptor}
             : std::nullopt;
-    if (useAsyncDirect) {
-      if (archive && !archiveSnapshot && archive_prewarm::archiveLoadInFlight()) {
-        archive_prewarm::queueArchiveBackfill([device, sourceKey, vertexLibrary, fragmentLibrary,
-                                               archive, vdOpt]() mutable {
-          if (!archive || !*archive) return;
-          auto vsLib = vertexLibrary.get();
-          WMT::Reference<WMT::Library> fsLib{};
-          if (!sourceKey.fragmentlessDepthOnly) fsLib = fragmentLibrary.get();
-          if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) return;
-          auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-          WMT::Reference<WMT::Function> fs{};
-          if (!sourceKey.fragmentlessDepthOnly) {
-            const metal_direct::FragmentFunctionConstants fc{
-                .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
-                .alphaTestFunc = sourceKey.alphaTestFunc != 0u
-                                     ? static_cast<std::uint32_t>(sourceKey.alphaTestFunc)
-                                     : (sourceKey.alphaTestActive ? 8u : 0u),
-                .fogConfig = sourceKey.fogConfig != 0u
-                                 ? static_cast<std::uint32_t>(sourceKey.fogConfig)
-                                 : (sourceKey.fogActive ? 5u : 0u),
-            };
-            fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
-                     ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
-                     : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
-          }
-          if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) return;
-          WMTRenderPipelineInfo info{};
-          fillDrawRenderPipelineInfo(
-              info, sourceKey, vs.handle,
-              sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
-          bool archiveHit = false;
-          auto pso = compileRenderPipelineWithArchiveLookup(device, info,
-                                                            WMT::BinaryArchive{(*archive).handle},
-                                                            archiveHit, vdOpt ? &*vdOpt : nullptr);
-          if (pso && !archiveHit) {
-            archive_prewarm::noteArchiveEntryCompiled();
-          }
-        });
+    auto makeDrawStages = [](const ShaderVariantKey& sk, WMT::Reference<WMT::Library> vsLib,
+                             WMT::Reference<WMT::Library> fsLib) {
+      metal_async::Metal4RenderStageFunctions stages{};
+      stages.vertexLibrary = std::move(vsLib);
+      if (!sk.fragmentlessDepthOnly) {
+        stages.fragmentLibrary = std::move(fsLib);
+        if (!sk.airBackend && !sk.tileFfpMode && !sk.tileFfpBaseColor) {
+          stages.fragmentConstants.active = true;
+          stages.fragmentConstants.x8AlphaOneTextureMask = sk.x8AlphaOneTextureMask;
+          stages.fragmentConstants.alphaTestFunc =
+              sk.alphaTestFunc != 0u ? static_cast<std::uint32_t>(sk.alphaTestFunc)
+                                     : (sk.alphaTestActive ? 8u : 0u);
+          stages.fragmentConstants.fogConfig = sk.fogConfig != 0u
+                                                   ? static_cast<std::uint32_t>(sk.fogConfig)
+                                                   : (sk.fogActive ? 5u : 0u);
+        }
       }
+      return stages;
+    };
+    if (useAsyncDirect) {
       auto promise = std::make_shared<std::promise<WMT::Reference<WMT::RenderPipelineState>>>();
       shared = promise->get_future().share();
       pipelineCompileQueue().submitDetached([device, sourceKey, vertexLibrary, fragmentLibrary,
-                                             archiveSnapshot, vdOpt,
+                                             archiveSnapshot, vdOpt, makeDrawStages,
                                              promise = std::move(promise)]() mutable {
         auto vsLib = vertexLibrary.get();
         WMT::Reference<WMT::Library> fsLib{};
@@ -1510,39 +1499,14 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
           promise->set_value({});
           return;
         }
-        auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-        WMT::Reference<WMT::Function> fs{};
-        if (!sourceKey.fragmentlessDepthOnly) {
-          const metal_direct::FragmentFunctionConstants fc{
-              .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
-              .alphaTestFunc = sourceKey.alphaTestFunc != 0u
-                                   ? static_cast<std::uint32_t>(sourceKey.alphaTestFunc)
-                                   : (sourceKey.alphaTestActive ? 8u : 0u),
-              .fogConfig = sourceKey.fogConfig != 0u
-                               ? static_cast<std::uint32_t>(sourceKey.fogConfig)
-                               : (sourceKey.fogActive ? 5u : 0u),
-          };
-          fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
-                   ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
-                   : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
-        }
-        if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
-          countPipelineBuildFailure(PipelineBuildFailureStage::Function);
-          logPipelineBuildFailureOnce(
-              !vs ? "vertex-function" : "fragment-function", sourceKey,
-              !vs ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
-          promise->set_value({});
-          return;
-        }
         WMTRenderPipelineInfo info{};
-        fillDrawRenderPipelineInfo(
-            info, sourceKey, vs.handle,
-            sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
+        fillDrawRenderPipelineInfo(info, sourceKey, NULL_OBJECT_HANDLE, NULL_OBJECT_HANDLE);
+        auto stages = makeDrawStages(sourceKey, std::move(vsLib), std::move(fsLib));
         perf::countPipelineBuild(perf::PipelineKind::Draw);
         traceDrawPipelineBuild("before-render-pso", sourceKey,
                                sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
         metal_async::compileRenderPipelineAsync(
-            device, std::move(vs), std::move(fs), info, archiveSnapshot,
+            device, std::move(stages), info, archiveSnapshot,
             [sourceKey, promise = std::move(promise)](WMT::Reference<WMT::RenderPipelineState> pso,
                                                       bool archiveHit) mutable {
               if (!archiveHit) {
@@ -1577,7 +1541,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       });
     } else {
       shared = submitPipelineBuild([device, sourceKey, vertexLibrary, fragmentLibrary, archive,
-                                    vdOpt]() mutable {
+                                    vdOpt, makeDrawStages]() mutable {
         auto vsLib = vertexLibrary.get();
         WMT::Reference<WMT::Library> fsLib{};
         if (!sourceKey.fragmentlessDepthOnly) {
@@ -1590,41 +1554,17 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
               !vsLib ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
           return WMT::Reference<WMT::RenderPipelineState>{};
         }
-        auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-        WMT::Reference<WMT::Function> fs{};
-        if (!sourceKey.fragmentlessDepthOnly) {
-          const metal_direct::FragmentFunctionConstants fc{
-              .x8AlphaOneTextureMask = sourceKey.x8AlphaOneTextureMask,
-              .alphaTestFunc = sourceKey.alphaTestFunc != 0u
-                                   ? static_cast<std::uint32_t>(sourceKey.alphaTestFunc)
-                                   : (sourceKey.alphaTestActive ? 8u : 0u),
-              .fogConfig = sourceKey.fogConfig != 0u
-                               ? static_cast<std::uint32_t>(sourceKey.fogConfig)
-                               : (sourceKey.fogActive ? 5u : 0u),
-          };
-          fs = (!sourceKey.airBackend && !sourceKey.tileFfpMode && !sourceKey.tileFfpBaseColor)
-                   ? metal_direct::newFunctionWithConstantsDirect(fsLib, "dxmt9_fs", fc)
-                   : metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
-        }
-        if (!vs || (!sourceKey.fragmentlessDepthOnly && !fs)) {
-          countPipelineBuildFailure(PipelineBuildFailureStage::Function);
-          logPipelineBuildFailureOnce(
-              !vs ? "vertex-function" : "fragment-function", sourceKey,
-              !vs ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
-          return WMT::Reference<WMT::RenderPipelineState>{};
-        }
         WMTRenderPipelineInfo info{};
-        fillDrawRenderPipelineInfo(
-            info, sourceKey, vs.handle,
-            sourceKey.fragmentlessDepthOnly ? NULL_OBJECT_HANDLE : fs.handle);
+        fillDrawRenderPipelineInfo(info, sourceKey, NULL_OBJECT_HANDLE, NULL_OBJECT_HANDLE);
+        auto stages = makeDrawStages(sourceKey, std::move(vsLib), std::move(fsLib));
         perf::countPipelineBuild(perf::PipelineKind::Draw);
         traceDrawPipelineBuild("before-render-pso", sourceKey,
                                sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
         WMT::BinaryArchive archiveRef =
             (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
         bool archiveHit = false;
-        auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit,
-                                                          vdOpt ? &*vdOpt : nullptr);
+        auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef,
+                                                          archiveHit, vdOpt ? &*vdOpt : nullptr);
         if (!archiveHit) {
           perf::countColdCompileAfterWarm();
           if (pso) {
@@ -1673,21 +1613,23 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipelin
         device, shaders::makeTexturedFragmentSource(
                     shaders::makeHash(opaqueAlpha ? "present-opaque" : "present"), opaqueAlpha));
     if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
-    auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-    auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
     WMTRenderPipelineInfo info{};
     info.max_tessellation_factor = 1;
-    info.vertex_function = vs.handle;
-    info.fragment_function = fs.handle;
     info.raster_sample_count = 1;
     info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
+    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
+      archive_prewarm::waitForInFlightLoad(50u);
+    }
     WMT::BinaryArchive archiveRef =
         (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+    metal_async::Metal4RenderStageFunctions stages{};
+    stages.vertexLibrary = std::move(vsLib);
+    stages.fragmentLibrary = std::move(fsLib);
     perf::countPipelineBuild(perf::PipelineKind::Present);
     bool archiveHit = false;
-    auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
+    auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef, archiveHit);
     if (pso && !archiveHit) {
       archive_prewarm::noteArchiveEntryCompiled();
     }
@@ -1713,21 +1655,23 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPres
                     shaders::makeHash(opaqueAlpha ? "present-gamma-opaque" : "present-gamma"),
                     opaqueAlpha));
     if (!vsLib || !fsLib) return WMT::Reference<WMT::RenderPipelineState>{};
-    auto vs = metal_direct::newFunctionDirect(vsLib, "dxmt9_vs");
-    auto fs = metal_direct::newFunctionDirect(fsLib, "dxmt9_fs");
     WMTRenderPipelineInfo info{};
     info.max_tessellation_factor = 1;
-    info.vertex_function = vs.handle;
-    info.fragment_function = fs.handle;
     info.raster_sample_count = 1;
     info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
+    if (archive && !*archive && archive_prewarm::archiveLoadInFlight()) {
+      archive_prewarm::waitForInFlightLoad(50u);
+    }
     WMT::BinaryArchive archiveRef =
         (archive && *archive) ? WMT::BinaryArchive{(*archive).handle} : WMT::BinaryArchive{};
+    metal_async::Metal4RenderStageFunctions stages{};
+    stages.vertexLibrary = std::move(vsLib);
+    stages.fragmentLibrary = std::move(fsLib);
     perf::countPipelineBuild(perf::PipelineKind::Present);
     bool archiveHit = false;
-    auto pso = compileRenderPipelineWithArchiveLookup(device, info, archiveRef, archiveHit);
+    auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef, archiveHit);
     if (pso && !archiveHit) {
       archive_prewarm::noteArchiveEntryCompiled();
     }

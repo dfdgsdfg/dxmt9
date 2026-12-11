@@ -3161,8 +3161,7 @@ void testPs30TranscendentalOpcodeLoweringContracts() {
   const auto source = translatePixel(makePs30TranscendentalOpcodeBytecode());
   checkContains(source, "psConsts.psFloatConst[2]",
                 "SINCOS partial destination preserves z/w constant");
-  checkContains(source, "sin(", "SINCOS lowers sin component");
-  checkContains(source, "cos(", "SINCOS lowers cos component");
+  checkContains(source, "sincos(", "SINCOS fuses paired sin/cos into Metal sincos");
   checkNotContains(
       source, "float4(sin(psConsts.psFloatConst[0]), cos(psConsts.psFloatConst[0]), 0.0f, 0.0f)",
       "SINCOS does not construct vectors from vector-valued sin/cos calls");
