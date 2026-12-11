@@ -188,6 +188,10 @@ DrawReuseSubBank ==
                     ringWrapEpoch, subBankValid, activeCbEpoch,
                     nullPrewarmRaceFault, deltaSessionClobberFault>>
 
+Done ==
+  /\ stepCount = MaxStep
+  /\ UNCHANGED vars
+
 Next ==
   \/ FinishPrewarm
   \/ WorkerCompilePso
@@ -197,6 +201,7 @@ Next ==
   \/ AdvanceCbNoWrap
   \/ WrapConstRing
   \/ DrawReuseSubBank
+  \/ Done
 
 Spec == Init /\ [][Next]_vars
 

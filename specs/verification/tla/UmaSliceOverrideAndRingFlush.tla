@@ -171,6 +171,10 @@ ReclaimUmaSlice ==
                  ringUsed, ringUnconsumed, submittedSeq, completedSeq,
                  staleSliceOverrideFault, ringWrapOverwriteFault>>
 
+Done ==
+  /\ stepCount = MaxStep
+  /\ UNCHANGED vars
+
 Next ==
   \/ LockNoOverwrite
   \/ LockDiscard
@@ -179,6 +183,7 @@ Next ==
   \/ UnixSubmitUmaSlice
   \/ GpuCompleteSeq
   \/ ReclaimUmaSlice
+  \/ Done
 
 Spec == Init /\ [][Next]_vars
 
