@@ -792,10 +792,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     if (isVs && abi.vertexFetchMode == VertexFetchMode::StageIn) {
       for (const auto& vb : abi.vertexInputs) {
         if (!vb.valid || !vb.read) continue;
-        // Raw integer/half StageIn attribute types require distinct air.vertex_input types.
-        if (vb.d3dType == 5u || vb.d3dType == 6u || vb.d3dType == 7u || vb.d3dType == 13u ||
-            vb.d3dType == 15u || vb.d3dType == 16u) {
-          result.error = "raw integer/half StageIn attribute format not enabled in AIR emitter";
+        // UDEC3 (13u) requires 10/10/10 bit-field unpacking; keep on MSL fallback.
+        if (vb.d3dType == 13u) {
+          result.error = "UDEC3 StageIn attribute format not enabled in AIR emitter";
           return result;
         }
       }
@@ -892,6 +891,67 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const bool useRuntimeSlots =
       (opts.abiMode == AirAbiMode::RuntimeDirect || mod.abiContract.has_value());
 
+  const u32 f16x2Ty = b.getVectorTy(b.f16Ty, 2u);
+  const u32 f16x4Ty = b.getVectorTy(b.f16Ty, 4u);
+  auto stageInD3dTypeForInput = [&](const InputDecl& in) -> std::optional<u8> {
+    if (isVs && mod.abiContract && mod.abiContract->vertexFetchMode == VertexFetchMode::StageIn &&
+        in.registerIndex < mod.abiContract->vertexInputs.size() &&
+        mod.abiContract->vertexInputs[in.registerIndex].valid) {
+      return mod.abiContract->vertexInputs[in.registerIndex].d3dType;
+    }
+    return std::nullopt;
+  };
+  auto stageInParamLlvmTy = [&](std::optional<u8> d3dType, ValueType irTy) -> u32 {
+    if (!d3dType) return llvmTypeForIr(irTy);
+    switch (*d3dType) {
+      case 5u:  // UBYTE4 -> uint4
+      case 7u:  // SHORT4 -> int4
+        return i32x4Ty;
+      case 6u:  // SHORT2 -> int2
+        return i32x2Ty;
+      case 15u:  // FLOAT16_2 -> half2
+        return f16x2Ty;
+      case 16u:  // FLOAT16_4 -> half4
+        return f16x4Ty;
+      default:
+        return llvmTypeForIr(irTy);
+    }
+  };
+  auto stageInMetallibDataType = [&](std::optional<u8> d3dType) -> u8 {
+    if (!d3dType) return 0x06u;
+    switch (*d3dType) {
+      case 5u:
+        return 36u;  // MTLDataTypeUInt4
+      case 6u:
+        return 30u;  // MTLDataTypeInt2
+      case 7u:
+        return 32u;  // MTLDataTypeInt4
+      case 15u:
+        return 17u;  // MTLDataTypeHalf2
+      case 16u:
+        return 19u;  // MTLDataTypeHalf4
+      default:
+        return 0x06u;  // MTLDataTypeFloat4
+    }
+  };
+  auto stageInArgTypeName = [&](std::optional<u8> d3dType) -> const char* {
+    if (!d3dType) return "float4";
+    switch (*d3dType) {
+      case 5u:
+        return "uint4";
+      case 6u:
+        return "int2";
+      case 7u:
+        return "int4";
+      case 15u:
+        return "half2";
+      case 16u:
+        return "half4";
+      default:
+        return "float4";
+    }
+  };
+
   for (size_t i = 0; i < mod.inputs.size(); ++i) {
     const auto& in = mod.inputs[i];
     if (!isVs && in.semantic == InputSemantic::VPos) {
@@ -906,12 +966,13 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
       inputParamIndices[i] = static_cast<u32>(paramTypes.size());
       paramTypes.push_back(b.f32Ty);
     } else {
+      const auto d3dType = stageInD3dTypeForInput(in);
       inputParamIndices[i] = static_cast<u32>(paramTypes.size());
-      paramTypes.push_back(llvmTypeForIr(in.type));
+      paramTypes.push_back(stageInParamLlvmTy(d3dType, in.type));
       if (isVs) {
         mtlbAttrs.push_back(MetallibVertexAttribute{
             static_cast<u8>(in.locationIndex),
-            0x06u,  // float4
+            stageInMetallibDataType(d3dType),
             "in" + std::to_string(in.id.id),
         });
       }
@@ -1492,6 +1553,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
       const auto& in = mod.inputs[i];
       const u32 pIdx = inputParamIndices[i];
       if (isVs) {
+        const auto d3dType = stageInD3dTypeForInput(in);
         inMds.push_back(b.mdTuple({
             b.mdInt32(pIdx),
             b.mdString("air.vertex_input"),
@@ -1499,7 +1561,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             b.mdInt32(in.locationIndex),
             b.mdInt32(1u),
             b.mdString("air.arg_type_name"),
-            b.mdString("float4"),
+            b.mdString(stageInArgTypeName(d3dType)),
             b.mdString("air.arg_name"),
             b.mdString("in" + std::to_string(in.id.id)),
         }));
@@ -1802,6 +1864,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               },
               [&](const LoadInput& x) {
                 const u32 pVal = paramBaseValId + inputParamIndices[x.input.id];
+                const auto d3dType = stageInD3dTypeForInput(mod.inputs[x.input.id]);
                 if (!isVs && mod.inputs[x.input.id].semantic == InputSemantic::VPos) {
                   // VPos in D3D9 is integer center: float4(pos.xy - 0.5, pos.zw).
                   const u32 halfC = b.constValueId(cVPosOffsetF32x4);
@@ -1813,6 +1876,38 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                            mod.inputs[x.input.id].semantic == InputSemantic::Fog &&
                            mod.inputs[x.input.id].type.lanes == 4u) {
                   irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, pVal, 4u);
+                } else if (d3dType && *d3dType == 5u) {
+                  irValToLlvmVal[instIdx] =
+                      emitInstr(bbIdx, kFuncInstCast, true, {pVal, f32x4Ty, kCastUiToFp},
+                                {true, false, false});
+                } else if (d3dType && *d3dType == 7u) {
+                  irValToLlvmVal[instIdx] =
+                      emitInstr(bbIdx, kFuncInstCast, true, {pVal, f32x4Ty, kCastSiToFp},
+                                {true, false, false});
+                } else if (d3dType && *d3dType == 16u) {
+                  irValToLlvmVal[instIdx] =
+                      emitInstr(bbIdx, kFuncInstCast, true, {pVal, f32x4Ty, kCastFpExt},
+                                {true, false, false});
+                } else if (d3dType && (*d3dType == 6u || *d3dType == 15u)) {
+                  const u32 castOp = (*d3dType == 6u) ? kCastSiToFp : kCastFpExt;
+                  const u32 f2 = emitInstr(bbIdx, kFuncInstCast, true, {pVal, f32x2Ty, castOp},
+                                           {true, false, false});
+                  const u32 e0 = emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                           {f2, b.constValueId(cZeroI32)}, {true, true});
+                  const u32 e1 = emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                           {f2, b.constValueId(cOneI32)}, {true, true});
+                  u32 vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                      {b.constValueId(cPosInitF32x4), e0, b.constValueId(cZeroI32)},
+                                      {true, true, true});
+                  irValToLlvmVal[instIdx] =
+                      emitInstr(bbIdx, kFuncInstInsertElt, true, {vec, e1, b.constValueId(cOneI32)},
+                                {true, true, true});
+                } else if (d3dType && *d3dType == 14u) {
+                  // DEC3N: override .w = 1.0f.
+                  irValToLlvmVal[instIdx] =
+                      emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                {pVal, b.constValueId(cOneF32), b.constValueId(cThreeI32)},
+                                {true, true, true});
                 } else {
                   irValToLlvmVal[instIdx] = pVal;
                 }

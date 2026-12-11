@@ -526,22 +526,20 @@ ValueId emitFogTail(AbiBuilder& b, const IrAbiContract& abi, ValueId color0, Inp
   ValueId lin = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, linRatio});
 
   // Mode 2: exp = saturate(exp(-fogDensity * fogDepth))
-  ValueId densZ = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, fogDensity, fogDepth});
-  ValueId negDensZ = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Neg, densZ});
-  ValueId exp1Raw = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp, negDensZ});
-  ValueId exp1 = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, exp1Raw});
-
   // Mode 3: exp2 = saturate(exp(-(densZ * densZ)))
+  // Share a single transcendental exp() across modes 2 and 3.
+  ValueId densZ = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, fogDensity, fogDepth});
   ValueId densZ2 = b.emit(ValueType::f32Ty(1u), BinaryOp{BinaryKind::Mul, densZ, densZ});
-  ValueId negDensZ2 = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Neg, densZ2});
-  ValueId exp2Raw = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp, negDensZ2});
-  ValueId exp2 = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, exp2Raw});
+  ValueId is3 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fogMode, b.constU32(3u)});
+  ValueId expMag = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, is3, densZ2, densZ});
+  ValueId negExpMag = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Neg, expMag});
+  ValueId expRaw = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Exp, negExpMag});
+  ValueId expFactor = b.emit(ValueType::f32Ty(1u), UnaryOp{UnaryKind::Saturate, expRaw});
 
   ValueId f = b.constF32(1.0f);
-  ValueId is3 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fogMode, b.constU32(3u)});
-  f = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, is3, exp2, f});
   ValueId is2 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fogMode, b.constU32(2u)});
-  f = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, is2, exp1, f});
+  ValueId isExp = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Or, is2, is3});
+  f = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, isExp, expFactor, f});
   ValueId is1 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Eq, fogMode, b.constU32(1u)});
   f = b.emit(ValueType::f32Ty(1u), TernaryOp{TernaryKind::Select, is1, lin, f});
 
@@ -744,6 +742,9 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
   abi.clipPlaneMask = static_cast<u8>(ctx.clipPlaneMask & 0x3fu);
   abi.isPointPrimitive = ctx.isPointPrimitive;
   abi.fragmentlessDepthOnly = ctx.fragmentlessDepthOnly;
+  if (abi.fragmentlessDepthOnly && mod.stage == D3DShaderStage::Vertex) {
+    abi.vsOutLayout = {};
+  }
   abi.stripAlphaTestForDebug = ctx.stripAlphaTestForDebug;
   abi.stripFogForDebug = ctx.stripFogForDebug;
   abi.alphaTestActive =
@@ -819,7 +820,7 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
     abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
     abi.usesProgVsFixup = true;
     abi.usesDrawVolatile = true;
-    abi.usesVsBankedFloat = argbufAny || ctx.vsDirectBankedFloat;
+    abi.usesVsBankedFloat = argbufAny || (ctx.vsDirectBankedFloat && !mod.hasRelativeConstReads);
     u8 bankMask = 0u;
     bool hasRuntimeIntConst = false;
     for (const auto& inst : mod.instructions) {

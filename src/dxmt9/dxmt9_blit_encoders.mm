@@ -74,30 +74,33 @@ fragment DepthOut dxmt9_d24x8_seed_fs(
   D24X8ConversionPipelines result;
   result.library = metal_async::compileLibrarySync(device, kSource);
   if (!result.library) return {};
-  auto vertex = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_snapshot_vs");
-  auto capture = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_capture_fs");
-  auto seed = metal_direct::newFunctionDirect(result.library, "dxmt9_d24x8_seed_fs");
-  if (!vertex || !capture || !seed) return {};
 
   WMTRenderPipelineInfo readInfo{};
-  readInfo.vertex_function = vertex.handle;
-  readInfo.fragment_function = capture.handle;
   readInfo.colors[0].pixel_format = WMTPixelFormatR32Float;
   readInfo.colors[0].write_mask = WMTColorWriteMaskAll;
   readInfo.rasterization_enabled = true;
   readInfo.raster_sample_count = 1;
   readInfo.max_tessellation_factor = 1;
   bool dummyHit = false;
-  result.read = metal_async::compileRenderPipelineSync(device, readInfo, {}, dummyHit);
+  metal_async::Metal4RenderStageFunctions readStages{};
+  readStages.vertexLibrary = result.library;
+  readStages.vertexName = "dxmt9_d24x8_snapshot_vs";
+  readStages.fragmentLibrary = result.library;
+  readStages.fragmentName = "dxmt9_d24x8_capture_fs";
+  result.read = metal_async::compileRenderPipelineSync(device, readStages, readInfo, {}, dummyHit);
 
   WMTRenderPipelineInfo writeInfo{};
-  writeInfo.vertex_function = vertex.handle;
-  writeInfo.fragment_function = seed.handle;
   writeInfo.depth_pixel_format = physicalFormat;
   writeInfo.rasterization_enabled = true;
   writeInfo.raster_sample_count = 1;
   writeInfo.max_tessellation_factor = 1;
-  result.write = metal_async::compileRenderPipelineSync(device, writeInfo, {}, dummyHit);
+  metal_async::Metal4RenderStageFunctions writeStages{};
+  writeStages.vertexLibrary = result.library;
+  writeStages.vertexName = "dxmt9_d24x8_snapshot_vs";
+  writeStages.fragmentLibrary = result.library;
+  writeStages.fragmentName = "dxmt9_d24x8_seed_fs";
+  result.write =
+      metal_async::compileRenderPipelineSync(device, writeStages, writeInfo, {}, dummyHit);
 
   WMTDepthStencilInfo depthInfo{};
   depthInfo.depth_compare_function = WMTCompareFunctionAlways;

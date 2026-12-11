@@ -73,29 +73,7 @@ bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibDa
 }
 
 WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path) {
-  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
-  if (!mtlDev) {
-    return {};
-  }
-  @autoreleasepool {
-    MTLBinaryArchiveDescriptor* desc = [[MTLBinaryArchiveDescriptor alloc] init];
-    if (!desc) {
-      return {};
-    }
-    if (!path.empty()) {
-      if (NSString* nsPath = [NSString stringWithUTF8String:path.c_str()]) {
-        desc.url = [NSURL fileURLWithPath:nsPath];
-      }
-    }
-    NSError* err = nil;
-    id<MTLBinaryArchive> arch = [mtlDev newBinaryArchiveWithDescriptor:desc error:&err];
-    if (!arch && !path.empty()) {
-      desc.url = nil;
-      arch = [mtlDev newBinaryArchiveWithDescriptor:desc error:&err];
-    }
-    [desc release];
-    return metal_direct::adoptNewRetained<WMT::BinaryArchive>(arch);
-  }
+  return metal_async::loadMetal4Archive(device, path);
 }
 
 void initShaderArchive(WMT::Device& device, const std::string& path,
@@ -104,31 +82,14 @@ void initShaderArchive(WMT::Device& device, const std::string& path,
 }
 
 void persistShaderArchive(WMT::BinaryArchive& archive, const std::string& path) {
-  if (!archive || path.empty()) {
-    return;
-  }
-  const int lockFd = archive_prewarm::acquireArchiveWriteLock(path);
-  if (lockFd < 0) {
-    return;
-  }
-  std::string errMsg;
-  const bool ok = metal_async::serializeBinaryArchive(archive, path, errMsg);
-  archive_prewarm::releaseArchiveWriteLock(lockFd);
-  if (!ok) {
-    dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
-                      "persistShaderArchive failed: path=\"%s\" err=\"%s\"", path.c_str(),
-                      errMsg.empty() ? "unknown" : errMsg.c_str());
-  }
+  (void)archive;
+  (void)path;
 }
 
 namespace {
 
-void persistArchiveSerialized(WMT::Reference<WMT::BinaryArchive>& ref, const std::string& path) {
-  if (!ref || path.empty()) {
-    return;
-  }
-  if (!metal_async::useDirectAsyncMetalCompile()) {
-    persistShaderArchive(ref, path);
+void persistArchiveSerialized(WMT::Device device, const std::string& path, bool writeDelta) {
+  if (!device || path.empty()) {
     return;
   }
   const int lockFd = archive_prewarm::acquireArchiveWriteLock(path);
@@ -136,22 +97,24 @@ void persistArchiveSerialized(WMT::Reference<WMT::BinaryArchive>& ref, const std
     return;
   }
   std::string errMsg;
-  const bool ok = metal_async::serializeBinaryArchive(WMT::BinaryArchive{ref.handle}, path, errMsg);
+  const bool ok = metal_async::serializeMetal4Archive(device, path, writeDelta, errMsg);
   archive_prewarm::releaseArchiveWriteLock(lockFd);
   if (!ok) {
     dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
-                      "serializeBinaryArchive failed: path=\"%s\" err=\"%s\"", path.c_str(),
+                      "serializeMetal4Archive failed: path=\"%s\" delta=%u err=\"%s\"",
+                      path.c_str(), writeDelta ? 1u : 0u,
                       errMsg.empty() ? "unknown" : errMsg.c_str());
   }
 }
 
 }  // namespace
 
-Archive::Archive(WMT::Device device, std::string path) : path_(std::move(path)) {
+Archive::Archive(WMT::Device device, std::string path) : device_(device), path_(std::move(path)) {
   if (path_.empty()) {
     return;
   }
   ref_ = initShaderArchive(device, path_);
+  baseExistedOnLoad_ = static_cast<bool>(ref_);
 }
 
 Archive::~Archive() {
@@ -166,7 +129,10 @@ Archive::~Archive() {
   if (saveThread_.joinable()) {
     saveThread_.join();
   }
-  if (!ref_) {
+  if (!device_ || path_.empty()) {
+    return;
+  }
+  if (archive_prewarm::archiveEntriesCompiledTotal() == 0u) {
     return;
   }
   if (savePoisoned_) {
@@ -180,10 +146,11 @@ Archive::~Archive() {
                       path_.c_str());
     return;
   }
-  persistArchiveSerialized(ref_, path_);
+  persistArchiveSerialized(WMT::Device{device_.handle}, path_, baseExistedOnLoad_);
 }
 
 void Archive::beginAsyncFullLoad(WMT::Device device, std::string path) {
+  device_ = WMT::Reference<WMT::Device>(device);
   path_ = std::move(path);
   if (path_.empty()) {
     return;
@@ -191,6 +158,7 @@ void Archive::beginAsyncFullLoad(WMT::Device device, std::string path) {
   loadThread_ = archive_prewarm::beginAsyncFullLoad(
       device, path_, [this](WMT::Reference<WMT::BinaryArchive> loaded) {
         std::lock_guard<std::mutex> lock(mutex_);
+        baseExistedOnLoad_ = static_cast<bool>(loaded);
         ref_ = std::move(loaded);
       });
 }
@@ -207,10 +175,8 @@ void Archive::notePresent() {
     return;
   }
   std::lock_guard<std::mutex> lock(mutex_);
-  if (!ref_) {
-    // Disabled mode, or a Full/Lazy load that produced no usable archive
-    // (no cache root, DXMT_DEBUG_DISABLE_SHADER_ARCHIVE, etc). Nothing to
-    // persist regardless of present cadence.
+  if (!device_ || path_.empty()) {
+    // Disabled mode, or no device/cache path. Nothing to persist.
     return;
   }
   milestone_.presentCount++;
@@ -242,16 +208,12 @@ void Archive::triggerSave(const char* reason) {
   if (saveThread_.joinable()) {
     saveThread_.join();
   }
-  saveThread_ = std::thread([this, reasonTag = std::string(reason)]() {
-    // ref_/path_ are read here without mutex_: triggerSave() is only
-    // reached from notePresent() after it already confirmed
-    // !archiveLoadInFlight() and took mutex_ to observe ref_ as valid,
-    // and ref_ is never mutated again after the async-load attach for
-    // the remaining lifetime of this Archive — so no concurrent writer
-    // can race this read.
-    persistArchiveSerialized(ref_, path_);
+  const bool writeDelta = baseExistedOnLoad_;
+  saveThread_ = std::thread([this, writeDelta, reasonTag = std::string(reason)]() {
+    persistArchiveSerialized(WMT::Device{device_.handle}, path_, writeDelta);
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
-                      "mid-session save: path=\"%s\" reason=%s", path_.c_str(), reasonTag.c_str());
+                      "mid-session save: path=\"%s\" delta=%u reason=%s", path_.c_str(),
+                      writeDelta ? 1u : 0u, reasonTag.c_str());
   });
 }
 

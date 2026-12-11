@@ -158,6 +158,7 @@ private:
       uploadedConstBytes_{}, uploadedConstSeq_{}, absorbedConstVersion_{};
   std::array<std::array<std::uint64_t, 4>, 2> staleConstFloatMask_{};
   std::array<bool, 2> staleConstInt_{};
+  std::array<bool, 2> uploadedConstIsCompactInt_{};
   // Non-owning slices: reuse only in the CB epoch that owns the reservation.
   std::array<WMT::Buffer, 2> uploadedConstBuffer_{};
   std::array<std::uint64_t, 2> uploadedConstOffset_{};

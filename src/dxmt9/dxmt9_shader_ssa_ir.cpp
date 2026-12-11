@@ -2790,10 +2790,25 @@ std::string makeCseKey(const IrInstruction& inst) {
           [&](const LoadConstBool& x) { os << "lcb:" << x.index; },
           [&](const UnaryOp& x) { os << "u:" << static_cast<u32>(x.op) << ":" << x.src.id; },
           [&](const BinaryOp& x) {
-            os << "b:" << static_cast<u32>(x.op) << ":" << x.lhs.id << ":" << x.rhs.id;
+            const bool comm =
+                x.op == BinaryKind::Add || x.op == BinaryKind::Mul || x.op == BinaryKind::Min ||
+                x.op == BinaryKind::Max || x.op == BinaryKind::Eq || x.op == BinaryKind::Ne ||
+                x.op == BinaryKind::And || x.op == BinaryKind::BitAnd || x.op == BinaryKind::Or ||
+                x.op == BinaryKind::Dp2 || x.op == BinaryKind::Dp3 || x.op == BinaryKind::Dp4;
+            u32 lhsId = x.lhs.id;
+            u32 rhsId = x.rhs.id;
+            if (comm && lhsId > rhsId) {
+              std::swap(lhsId, rhsId);
+            }
+            os << "b:" << static_cast<u32>(x.op) << ":" << lhsId << ":" << rhsId;
           },
           [&](const TernaryOp& x) {
-            os << "t:" << static_cast<u32>(x.op) << ":" << x.a.id << ":" << x.b.id << ":" << x.c.id;
+            u32 aId = x.a.id;
+            u32 bId = x.b.id;
+            if (x.op == TernaryKind::Mad && aId > bId) {
+              std::swap(aId, bId);
+            }
+            os << "t:" << static_cast<u32>(x.op) << ":" << aId << ":" << bId << ":" << x.c.id;
           },
           [&](const Swizzle& x) {
             os << "swz:" << x.src.id << ":" << static_cast<u32>(x.outLanes) << ":"
@@ -4133,11 +4148,57 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts) {
                   ++stats.simplifiedAlgebra;
                   continue;
                 }
+                // Fuse (a * b) + c or c + (a * b) into Mad(a, b, c) for single-cycle AGX FMA.
+                auto tryFuseAddMul = [&](ValueId maybeMul, ValueId addend) -> bool {
+                  const auto& mInst = mod.instructions[maybeMul.id];
+                  if (mInst.type != inst.type) return false;
+                  if (const auto* mul = std::get_if<BinaryOp>(&mInst.payload)) {
+                    if (mul->op == BinaryKind::Mul) {
+                      inst.payload = TernaryOp{TernaryKind::Mad, mul->lhs, mul->rhs, addend};
+                      ++stats.simplifiedAlgebra;
+                      return true;
+                    }
+                  }
+                  return false;
+                };
+                if (!tryFuseAddMul(bin->lhs, bin->rhs)) {
+                  (void)tryFuseAddMul(bin->rhs, bin->lhs);
+                }
               } else if (bin->op == BinaryKind::Sub) {
                 if (isAllVal(bin->rhs, 0.0f)) {
                   replacement[instIdx] = bin->lhs;
                   ++stats.simplifiedAlgebra;
                   continue;
+                }
+                // Fuse c - (-a * b) or (a * b) - (-c) into Mad(a, b, c) in-place.
+                const auto& rInst = mod.instructions[bin->rhs.id];
+                const auto& lInst = mod.instructions[bin->lhs.id];
+                if (rInst.type == inst.type) {
+                  if (const auto* rMul = std::get_if<BinaryOp>(&rInst.payload);
+                      rMul && rMul->op == BinaryKind::Mul) {
+                    if (const auto* negA =
+                            std::get_if<UnaryOp>(&mod.instructions[rMul->lhs.id].payload);
+                        negA && negA->op == UnaryKind::Neg &&
+                        mod.instructions[negA->src.id].type == inst.type) {
+                      inst.payload = TernaryOp{TernaryKind::Mad, negA->src, rMul->rhs, bin->lhs};
+                      ++stats.simplifiedAlgebra;
+                    } else if (const auto* negB =
+                                   std::get_if<UnaryOp>(&mod.instructions[rMul->rhs.id].payload);
+                               negB && negB->op == UnaryKind::Neg &&
+                               mod.instructions[negB->src.id].type == inst.type) {
+                      inst.payload = TernaryOp{TernaryKind::Mad, rMul->lhs, negB->src, bin->lhs};
+                      ++stats.simplifiedAlgebra;
+                    }
+                  } else if (const auto* rNeg = std::get_if<UnaryOp>(&rInst.payload);
+                             rNeg && rNeg->op == UnaryKind::Neg &&
+                             mod.instructions[rNeg->src.id].type == inst.type &&
+                             lInst.type == inst.type) {
+                    if (const auto* lMul = std::get_if<BinaryOp>(&lInst.payload);
+                        lMul && lMul->op == BinaryKind::Mul) {
+                      inst.payload = TernaryOp{TernaryKind::Mad, lMul->lhs, lMul->rhs, rNeg->src};
+                      ++stats.simplifiedAlgebra;
+                    }
+                  }
                 }
               } else if (bin->op == BinaryKind::Mul) {
                 if (isAllVal(bin->rhs, 1.0f)) {

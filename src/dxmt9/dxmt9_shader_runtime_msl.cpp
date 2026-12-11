@@ -638,6 +638,25 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
     }
   }
 
+  // Hoist Fetch4 texel-center offset (0.498046875 / texSize) once per stage at entry (LICM).
+  u32 fetch4StageMask = 0u;
+  for (const auto& inst : mod.instructions) {
+    if (inst.dead) continue;
+    if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
+      if (st->kind == SampleKind::Fetch4 && st->sampler.valid() &&
+          st->sampler.id < mod.samplers.size()) {
+        const u32 stage = mod.samplers[st->sampler.id].index;
+        if (stage < 32u) fetch4StageMask |= (1u << stage);
+      }
+    }
+  }
+  for (u32 stage = 0u; stage < 32u; ++stage) {
+    if ((fetch4StageMask & (1u << stage)) != 0u) {
+      out << "  const float2 dxmt9_fetch4_ofs_" << stage << " = float2(0.498046875f) / float2(tex"
+          << stage << ".get_width(), tex" << stage << ".get_height());\n";
+    }
+  }
+
   for (const auto& sc : mod.scratches) {
     const u32 count = std::max(1u, sc.count);
     out << "  float4 scratch" << sc.id.id << "[" << count << "];\n";
@@ -1096,9 +1115,8 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
               }
               std::string sampleCall;
               if (x.kind == SampleKind::Fetch4) {
-                sampleCall = tex + ".gather(" + samp + ", " + coordArg +
-                             " + float2(0.498046875f) / float2(" + tex + ".get_width(), " + tex +
-                             ".get_height()), int2(0), component::x).zxyw";
+                sampleCall = tex + ".gather(" + samp + ", " + coordArg + " + dxmt9_fetch4_ofs_" +
+                             std::to_string(stage) + ", int2(0), component::x).zxyw";
               } else {
                 sampleCall = tex + ".sample(" + samp + ", " + coordArg;
                 if (x.kind == SampleKind::Bias && x.biasOrLod) {
@@ -1223,7 +1241,52 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
   };
 
   auto emitBlockInsts = [&](u32 blockId, const std::string& indent) {
+    // Pair Sin(x) + Cos(x) on the same operand & scalar type within a block into MSL sincos().
+    std::map<std::pair<u32, u8>, std::pair<u32, u32>> sinCosPairs;
     for (u32 idx : mod.blocks[blockId].instIndices) {
+      const auto& inst = mod.instructions[idx];
+      if (inst.dead) continue;
+      if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
+        if (u->op == UnaryKind::Sin || u->op == UnaryKind::Cos) {
+          const auto key = std::make_pair(u->src.id, static_cast<u8>(effScalar(idx)));
+          auto& entry = sinCosPairs[key];
+          if (entry.first == 0u && entry.second == 0u) {
+            entry = {kInvalidId, kInvalidId};
+          }
+          if (u->op == UnaryKind::Sin && entry.first == kInvalidId) {
+            entry.first = idx;
+          } else if (u->op == UnaryKind::Cos && entry.second == kInvalidId) {
+            entry.second = idx;
+          }
+        }
+      }
+    }
+    std::map<u32, std::pair<u32, u32>> fusedFirstAt;
+    std::map<u32, bool> fusedSkip;
+    for (const auto& [key, pair] : sinCosPairs) {
+      if (pair.first != kInvalidId && pair.second != kInvalidId &&
+          mod.instructions[pair.first].type == mod.instructions[pair.second].type) {
+        const u32 earlier = std::min(pair.first, pair.second);
+        const u32 later = std::max(pair.first, pair.second);
+        fusedFirstAt[earlier] = pair;
+        fusedSkip[later] = true;
+      }
+    }
+    for (u32 idx : mod.blocks[blockId].instIndices) {
+      if (fusedSkip.contains(idx)) continue;
+      if (auto it = fusedFirstAt.find(idx); it != fusedFirstAt.end()) {
+        const u32 sinIdx = it->second.first;
+        const u32 cosIdx = it->second.second;
+        const auto& sinInst = mod.instructions[sinIdx];
+        const auto& u = std::get<UnaryOp>(sinInst.payload);
+        const ScalarType dstScalar = effScalar(sinIdx);
+        const std::string dstTypeStr = effTypeName(sinIdx);
+        out << indent << dstTypeStr << " " << vname(mod.instructions[cosIdx].result) << ";\n";
+        out << indent << dstTypeStr << " " << vname(sinInst.result) << " = sincos("
+            << castExpr(u.src, dstScalar) << ", " << vname(mod.instructions[cosIdx].result)
+            << ");\n";
+        continue;
+      }
       emitInst(idx, indent);
     }
   };

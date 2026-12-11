@@ -1693,8 +1693,10 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         keyInput.declLayoutHash = declHash;
         keyInput.fvf = cachedDeclSnapshot_.fvf;
         keyInput.clipPlaneMask = clipMask;
-        keyInput.depthFormat = activeDepthFormat();
-        keyInput.stencilFormat = activeStencilFormat();
+        // Metal 4 MTL4RenderPipelineDescriptor decouples depth/stencil pixel
+        // formats from PSOs, collapsing depth/stencil format PSO duplicates.
+        keyInput.depthFormat = 0u;
+        keyInput.stencilFormat = 0u;
         keyInput.sampleCount = activeSampleCount();
         keyInput.colorFormats = formats;
         shaders::VertexDescriptorSpec prefetchStageInSpec{};
@@ -2357,8 +2359,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       keyInput.declLayoutHash = declHash;
       keyInput.fvf = cachedDeclSnapshot_.fvf;
       keyInput.clipPlaneMask = clipMask;
-      keyInput.depthFormat = activeDepthFormat();
-      keyInput.stencilFormat = activeStencilFormat();
+      // Metal 4 MTL4RenderPipelineDescriptor decouples depth/stencil pixel
+      // formats from PSOs, collapsing depth/stencil format PSO duplicates.
+      keyInput.depthFormat = 0u;
+      keyInput.stencilFormat = 0u;
       keyInput.sampleCount = activeSampleCount();
       keyInput.colorFormats = formats;
       keyInput.forceTextureWhiteOverride = false;
@@ -2731,7 +2735,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           return logDirectWireFailure(activeSeqId_);
       }
     }
-    if (vertex && (useArgbuf || useDirectVsBanks) && s.vertexShader) {
+    const bool useBankedVsDraw = vertex &&
+                                 (useArgbuf || (useDirectVsBanks && shaderUsagePtr &&
+                                                !usage.unknown && !usage.indexedFloat)) &&
+                                 s.vertexShader;
+    if (useBankedVsDraw) {
       const bool indexedOrUnknown = usage.unknown || usage.indexedFloat || !shaderUsagePtr;
       for (u32 b = 0u; b < uniform::kVsConstBankCount; ++b) {
         const u32 bankUsedMask = indexedOrUnknown
@@ -2802,6 +2810,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         const bool intStale = staleConstInt_[0];
         const bool intSliceFresh = uploadedConstBuffer_[0] &&
                                    uploadedConstSeq_[0] == constRing_.wrapEpoch &&
+                                   uploadedConstIsCompactInt_[0] == useDirectVsBanks &&
                                    uploadedConstBytes_[0] >= intBytes && !intStale;
         if (!intSliceFresh) {
           WMT::Buffer dstBuf{};
@@ -2830,6 +2839,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           uploadedConstBytes_[0] = intBytes;
           uploadedConstSeq_[0] = constRing_.wrapEpoch;
           uploadedConstCbEpoch_[0] = activeCbEpoch_;
+          uploadedConstIsCompactInt_[0] = useDirectVsBanks;
           if (countersEnabled_) perf::countUniformVsConsts(intBytes);
         } else if (uploadedConstCbEpoch_[0] != activeCbEpoch_ &&
                    uploadedConstBuffer_[0].handle == constRing_.buffer.handle) {
@@ -2928,9 +2938,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       } else {
         const u64 intBytes = sizeof(s.psConstI);
         const bool intStale = staleConstInt_[1];
-        const bool intSliceFresh = uploadedConstBuffer_[1] &&
-                                   uploadedConstSeq_[1] == constRing_.wrapEpoch &&
-                                   uploadedConstBytes_[1] >= intBytes && !intStale;
+        const bool intSliceFresh =
+            uploadedConstBuffer_[1] && uploadedConstSeq_[1] == constRing_.wrapEpoch &&
+            uploadedConstIsCompactInt_[1] && uploadedConstBytes_[1] >= intBytes && !intStale;
         if (!intSliceFresh) {
           WMT::Buffer dstBuf{};
           u64 dstOffset = 0;
@@ -2951,6 +2961,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           uploadedConstBytes_[1] = intBytes;
           uploadedConstSeq_[1] = constRing_.wrapEpoch;
           uploadedConstCbEpoch_[1] = activeCbEpoch_;
+          uploadedConstIsCompactInt_[1] = true;
           if (countersEnabled_) perf::countUniformPsConsts(intBytes);
         } else if (uploadedConstCbEpoch_[1] != activeCbEpoch_ &&
                    uploadedConstBuffer_[1].handle == constRing_.buffer.handle) {
@@ -2999,6 +3010,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       boundConstVersion_[stage] = version;
       boundConstBytes_[stage] = 0u;
     } else {
+      const bool contiguousFallbackFromBanks = vertex && useDirectVsBanks;
       const bool floatMaskActive =
           shaderUsagePtr && !usage.unknown && !usage.indexedFloat && !usage.indexedInt;
       const bool anyFloatStale = floatMaskActive ? masksIntersect(staleConstFloatMask_[stage],
@@ -3007,7 +3019,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       const bool intStale = usage.intCount > 0u && staleConstInt_[stage];
       const bool sliceFreshInEpoch =
           uploadedConstBuffer_[stage] && uploadedConstSeq_[stage] == constRing_.wrapEpoch &&
-          uploadedConstBytes_[stage] >= bytes && !anyFloatStale && !intStale;
+          !uploadedConstIsCompactInt_[stage] && uploadedConstBytes_[stage] >= bytes &&
+          (contiguousFallbackFromBanks ? (uploadedConstVersion_[stage] == version)
+                                       : (!anyFloatStale && !intStale));
       if (!sliceFreshInEpoch) {
         constexpr std::size_t kConstAlign = state::kConstantBufferOffsetAlignment;
         const std::size_t constValidationTail =
@@ -3046,9 +3060,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         const std::size_t floatBankBytes = vertex ? sizeof(s.vsConstF) : sizeof(s.psConstF);
         const std::size_t maxFloats = vertex ? 256u : 224u;
         const std::size_t copiedFloats = std::min<std::size_t>(bytes / 16u, maxFloats);
-        clearFloatMaskPrefix(staleConstFloatMask_[stage], copiedFloats);
-        if (bytes > floatBankBytes) {
-          staleConstInt_[stage] = false;
+        if (!contiguousFallbackFromBanks) {
+          clearFloatMaskPrefix(staleConstFloatMask_[stage], copiedFloats);
+          if (bytes > floatBankBytes) {
+            staleConstInt_[stage] = false;
+          }
         }
         uploadedConstBuffer_[stage] = dstBuf;
         uploadedConstOffset_[stage] = dstOffset;
@@ -3060,6 +3076,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         uploadedConstBytes_[stage] = bytes;
         uploadedConstSeq_[stage] = constRing_.wrapEpoch;
         uploadedConstCbEpoch_[stage] = activeCbEpoch_;
+        uploadedConstIsCompactInt_[stage] = false;
         if (countersEnabled_) {
           if (vertex)
             perf::countUniformVsConsts(bytes);
