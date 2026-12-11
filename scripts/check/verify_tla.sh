@@ -86,12 +86,15 @@ normal_models=(
   DirectDynamicSlabRingAndConstBuckets
   SelectiveFp16AndAirDynamicBankSwitch
   LiveSubpassTileRewriteAndHoistExecution
+  ConstBankSliceCacheRetention
+  ChunkSharedHandlesAndRingCacheLine
+  MultiSubpassTbdrFusion
 )
 
-expected_normal_count=76
+expected_normal_count=79
 expected_progress_count=4
-expected_counterexample_count=200
-expected_cfg_count=280
+expected_counterexample_count=209
+expected_cfg_count=292
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -335,6 +338,15 @@ counterexample_models=(
   "LiveSubpassTileRewriteAndHoistExecution|.hoist_state_drift.counterexample|Invariant NoHoistHazardOrStateDrift is violated"
   "LiveSubpassTileRewriteAndHoistExecution|.unsafe_tile_rewrite.counterexample|Invariant NoUnsafeTileInputRewrite is violated"
   "LiveSubpassTileRewriteAndHoistExecution|.upload_liveness_drop.counterexample|Invariant NoUploadedTextureLivenessLoss is violated"
+  "ConstBankSliceCacheRetention|.skip_reused_slice_note.counterexample|Invariant NoStaleOrOverwrittenConstSlice is violated"
+  "ConstBankSliceCacheRetention|.reuse_across_wrap_epoch.counterexample|Invariant NoStaleOrOverwrittenConstSlice is violated"
+  "ConstBankSliceCacheRetention|.missing_memcmp_collision.counterexample|Invariant NoStaleOrOverwrittenConstSlice is violated"
+  "ChunkSharedHandlesAndRingCacheLine|.unassigned_pin_reuse.counterexample|Invariant NoInvalidSharedHandleOrRingRace is violated"
+  "ChunkSharedHandlesAndRingCacheLine|.missing_rollback_clear.counterexample|Invariant NoInvalidSharedHandleOrRingRace is violated"
+  "ChunkSharedHandlesAndRingCacheLine|.consumer_ahead_of_producer.counterexample|Invariant NoInvalidSharedHandleOrRingRace is violated"
+  "MultiSubpassTbdrFusion|.elide_live_intermediate.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
+  "MultiSubpassTbdrFusion|.physical_attachment_overflow.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
+  "MultiSubpassTbdrFusion|.non_1to1_tile_read.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

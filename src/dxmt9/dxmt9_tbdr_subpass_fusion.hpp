@@ -419,4 +419,255 @@ inline TbdrSubpassFusionPlan planTbdrSubpassFusion(const TbdrSubpassFusionReques
   return plan;
 }
 
+// ---------------------------------------------------------------------------
+// Metal 4 Multi-RT (up to 4) x Multi-Subpass (up to 4) TBDR Fusion Planner
+// ---------------------------------------------------------------------------
+// Generalizes 1-RT 2-pass fusion to full deferred pipelines (e.g. 3-RT G-Buffer
+// -> Lighting -> ToneMap) inside a SINGLE Metal 4 render pass using
+// `MTL4RenderPassDescriptor.supportColorAttachmentMapping = YES` and
+// `[MTL4RenderCommandEncoder setColorAttachmentMap:]`. Every transient
+// intermediate RT with `!liveAfterConsumer` gets `MTLStoreActionDontCare`
+// (and can be backed by `MTLStorageModeMemoryless`), eliminating all DRAM
+// write+read traffic for G-Buffer and intermediate HDR lighting targets.
+
+static constexpr std::uint8_t kMaxFusedSubpasses = 4u;
+static constexpr std::uint8_t kMaxTileReadsPerSubpass = 4u;
+
+struct MultiSubpassStageInput {
+  ChunkPassDag::DagEvent pass{};
+  std::array<SubpassSurfaceMeta, 4> rts{};
+  std::array<std::uint64_t, kMaxTileReadsPerSubpass> tileReadOwningIds{};
+  std::uint8_t tileReadCount = 0u;
+  bool readsOnlyPixelAligned1To1 = false;
+  bool usesVertexSampleOnFused = false;
+};
+
+struct MultiSubpassFusionRequest {
+  std::array<MultiSubpassStageInput, kMaxFusedSubpasses> stages{};
+  std::uint8_t stageCount = 0u;
+};
+
+struct MultiSubpassFusionPlan {
+  bool eligible = false;
+  std::uint8_t stageCount = 0u;
+  std::uint8_t physicalColorCount = 0u;
+  std::array<std::uint64_t, kMaxPhysicalColorAttachments> physicalRtHandles{};
+  std::array<std::uint64_t, kMaxPhysicalColorAttachments> physicalOwningIds{};
+  std::array<bool, kMaxPhysicalColorAttachments> physicalLiveAfterChain{};
+  // Per-subpass logical [0..7] -> physical [0..7] color attachment mapping.
+  std::array<std::array<std::uint8_t, kMaxPhysicalColorAttachments>, kMaxFusedSubpasses>
+      logicalToPhysical{};
+  // Per-subpass logical color slot assigned for each tile-read input [0..tileReadCount).
+  std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
+      tileReadLogicalSlot{};
+  std::array<std::uint8_t, kMaxFusedSubpasses> tileReadCount{};
+  // Physical color attachment bitmask whose storeAction becomes MTLStoreActionDontCare.
+  std::uint8_t elidedStorePhysicalMask = 0u;
+
+  MultiSubpassFusionPlan() noexcept {
+    for (auto& row : logicalToPhysical) {
+      row.fill(kInvalidPhysicalAttachment);
+    }
+    for (auto& row : tileReadLogicalSlot) {
+      row.fill(kInvalidPhysicalAttachment);
+    }
+  }
+};
+
+inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
+    const MultiSubpassFusionRequest& req) noexcept {
+  MultiSubpassFusionPlan plan{};
+  if (req.stageCount < 2u || req.stageCount > kMaxFusedSubpasses) {
+    return plan;
+  }
+
+  std::uint32_t refW = 0u, refH = 0u;
+  std::uint8_t refSamples = 0u;
+  std::uint64_t refDs = 0u;
+
+  auto findPhysicalByOwning = [&](std::uint64_t owningId) noexcept -> std::uint8_t {
+    if (owningId == 0u) return kInvalidPhysicalAttachment;
+    for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
+      if (plan.physicalOwningIds[p] == owningId) return p;
+    }
+    return kInvalidPhysicalAttachment;
+  };
+
+  auto assignPhysical = [&](std::uint64_t rtHandle, std::uint64_t owningId,
+                            const SubpassSurfaceMeta& meta) noexcept -> std::uint8_t {
+    if (rtHandle == 0u || owningId == 0u || meta.width == 0u || meta.height == 0u ||
+        meta.sampleCount == 0u) {
+      return kInvalidPhysicalAttachment;
+    }
+    if (refW == 0u) {
+      refW = meta.width;
+      refH = meta.height;
+      refSamples = meta.sampleCount;
+    } else if (meta.width != refW || meta.height != refH || meta.sampleCount != refSamples) {
+      return kInvalidPhysicalAttachment;
+    }
+    for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
+      if (plan.physicalRtHandles[p] == rtHandle) {
+        plan.physicalLiveAfterChain[p] = plan.physicalLiveAfterChain[p] || meta.liveAfterConsumer;
+        return p;
+      }
+      if (plan.physicalOwningIds[p] == owningId) {
+        return kInvalidPhysicalAttachment;  // distinct surface handles aliasing same owning tex
+      }
+    }
+    if (plan.physicalColorCount >= kMaxPhysicalColorAttachments) {
+      return kInvalidPhysicalAttachment;
+    }
+    const std::uint8_t slot = plan.physicalColorCount++;
+    plan.physicalRtHandles[slot] = rtHandle;
+    plan.physicalOwningIds[slot] = owningId;
+    plan.physicalLiveAfterChain[slot] = meta.liveAfterConsumer;
+    return slot;
+  };
+
+  std::uint8_t writtenByEarlierMask = 0u;
+  std::uint8_t consumedViaTileMask = 0u;
+
+  for (std::uint8_t sp = 0u; sp < req.stageCount; ++sp) {
+    const auto& st = req.stages[sp];
+    const auto& ev = st.pass;
+    if (ev.kind != ChunkPassDag::EventKind::Pass || ev.hitQuery || ev.readsAllTextures ||
+        ev.isLookahead || ev.splitByPerN || (sp + 1u < req.stageCount && ev.openAtChunkEnd)) {
+      return MultiSubpassFusionPlan{};
+    }
+    if (ev.dsHandle != 0u) {
+      if (refDs == 0u) {
+        refDs = ev.dsHandle;
+      } else if (ev.dsHandle != refDs) {
+        return MultiSubpassFusionPlan{};
+      }
+    }
+    if (st.tileReadCount > kMaxTileReadsPerSubpass) {
+      return MultiSubpassFusionPlan{};
+    }
+    if (sp == 0u && st.tileReadCount != 0u) {
+      return MultiSubpassFusionPlan{};
+    }
+    if (sp > 0u) {
+      if (st.tileReadCount == 0u || !st.readsOnlyPixelAligned1To1 || st.usesVertexSampleOnFused) {
+        return MultiSubpassFusionPlan{};
+      }
+    }
+
+    // Verify every sampled texture written by an earlier subpass is explicitly tile-read.
+    for (std::uint8_t k = 0u; k < ev.sampledTexCount && k < ev.sampledTexIds.size(); ++k) {
+      const std::uint8_t p = findPhysicalByOwning(ev.sampledTexIds[k]);
+      if (p == kInvalidPhysicalAttachment) continue;
+      if ((writtenByEarlierMask & static_cast<std::uint8_t>(1u << p)) == 0u) continue;
+      bool inTileReads = false;
+      for (std::uint8_t r = 0u; r < st.tileReadCount; ++r) {
+        if (st.tileReadOwningIds[r] == ev.sampledTexIds[k]) {
+          inTileReads = true;
+          break;
+        }
+      }
+      if (!inTileReads) {
+        return MultiSubpassFusionPlan{};
+      }
+    }
+
+    // Map this subpass's output RTs at logical slots 0..3.
+    std::uint8_t stageWriteMask = 0u;
+    std::uint8_t maxOutSlot = 0u;
+    bool anyOut = false;
+    for (std::uint8_t s = 0u; s < 4u; ++s) {
+      if (ev.rtHandles[s] == 0u) continue;
+      const std::uint64_t owning =
+          (st.rts[s].owningTex != 0u) ? st.rts[s].owningTex : ev.rtOwningTex[s];
+      const std::uint8_t phys = assignPhysical(ev.rtHandles[s], owning, st.rts[s]);
+      if (phys == kInvalidPhysicalAttachment) {
+        return MultiSubpassFusionPlan{};
+      }
+      plan.logicalToPhysical[sp][s] = phys;
+      stageWriteMask |= static_cast<std::uint8_t>(1u << phys);
+      maxOutSlot = s;
+      anyOut = true;
+    }
+    if (!anyOut) {
+      return MultiSubpassFusionPlan{};
+    }
+
+    // Map this subpass's tile-read inputs to disjoint logical slots right after outputs.
+    std::uint8_t nextLogical = static_cast<std::uint8_t>(maxOutSlot + 1u);
+    std::uint8_t stageTileReadMask = 0u;
+    for (std::uint8_t r = 0u; r < st.tileReadCount; ++r) {
+      const std::uint64_t readOwn = st.tileReadOwningIds[r];
+      const std::uint8_t phys = findPhysicalByOwning(readOwn);
+      if (phys == kInvalidPhysicalAttachment ||
+          (writtenByEarlierMask & static_cast<std::uint8_t>(1u << phys)) == 0u) {
+        return MultiSubpassFusionPlan{};
+      }
+      // Cannot simultaneously read and write the same physical RT in one subpass.
+      if ((stageWriteMask & static_cast<std::uint8_t>(1u << phys)) != 0u) {
+        return MultiSubpassFusionPlan{};
+      }
+      if ((stageTileReadMask & static_cast<std::uint8_t>(1u << phys)) != 0u) {
+        return MultiSubpassFusionPlan{};  // duplicate tile read
+      }
+      if (nextLogical >= kMaxPhysicalColorAttachments) {
+        return MultiSubpassFusionPlan{};
+      }
+      plan.logicalToPhysical[sp][nextLogical] = phys;
+      plan.tileReadLogicalSlot[sp][r] = nextLogical;
+      stageTileReadMask |= static_cast<std::uint8_t>(1u << phys);
+      consumedViaTileMask |= static_cast<std::uint8_t>(1u << phys);
+      ++nextLogical;
+    }
+    plan.tileReadCount[sp] = st.tileReadCount;
+    writtenByEarlierMask |= stageWriteMask;
+  }
+
+  // Only physical attachments that were written, consumed via tile memory, AND
+  // dead after the entire fused chain are eligible for MTLStoreActionDontCare.
+  std::uint8_t elidedMask = 0u;
+  for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
+    const std::uint8_t bit = static_cast<std::uint8_t>(1u << p);
+    if ((consumedViaTileMask & bit) != 0u && !plan.physicalLiveAfterChain[p]) {
+      elidedMask |= bit;
+    }
+  }
+  if (elidedMask == 0u) {
+    return MultiSubpassFusionPlan{};  // no DRAM traffic saved -> don't fuse
+  }
+
+  plan.stageCount = req.stageCount;
+  plan.elidedStorePhysicalMask = elidedMask;
+  plan.eligible = true;
+  return plan;
+}
+
+inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
+                                         const MultiSubpassFusionPlan& plan) noexcept {
+  if (!plan.eligible) return true;
+  if (plan.stageCount != req.stageCount || plan.stageCount < 2u ||
+      plan.stageCount > kMaxFusedSubpasses) {
+    return false;
+  }
+  if (plan.physicalColorCount == 0u || plan.physicalColorCount > kMaxPhysicalColorAttachments) {
+    return false;
+  }
+  for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
+    if ((plan.elidedStorePhysicalMask & static_cast<std::uint8_t>(1u << p)) != 0u &&
+        plan.physicalLiveAfterChain[p]) {
+      return false;  // NEVER elide a live attachment
+    }
+  }
+  for (std::uint8_t sp = 0u; sp < plan.stageCount; ++sp) {
+    std::uint8_t seenPhys = 0u;
+    for (std::uint8_t l = 0u; l < kMaxPhysicalColorAttachments; ++l) {
+      const std::uint8_t phys = plan.logicalToPhysical[sp][l];
+      if (phys == kInvalidPhysicalAttachment) continue;
+      if (phys >= plan.physicalColorCount) return false;
+      if ((seenPhys & static_cast<std::uint8_t>(1u << phys)) != 0u) return false;
+      seenPhys |= static_cast<std::uint8_t>(1u << phys);
+    }
+  }
+  return true;
+}
+
 }  // namespace dxmt9::direct_wire

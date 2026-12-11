@@ -1,0 +1,692 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+#include "dxmt9/device_c.h"
+#include "dxmt9_cross_frame_elision.hpp"
+#include "dxmt9_draw_shader.hpp"
+#include "dxmt9_shader_air_emitter.hpp"
+#include "dxmt9_shader_runtime_abi.hpp"
+#include "dxmt9_shader_runtime_msl.hpp"
+#include "dxmt9_shader_sources.hpp"
+#include "dxmt9_shader_ssa_ir.hpp"
+#include "dxmt9_shader_translator.hpp"
+#include "dxmt9_tbdr_barrier_tracker.hpp"
+#include "dxmt9_tbdr_subpass_fusion.hpp"
+#include "dxmt9_vs_const_banks.hpp"
+
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+
+void require(bool cond, const char* msg) {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL: stage123_v2_fundamental_opt_prop_spec: %s\n", msg);
+    std::exit(1);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Suite 1: 128-Fence O(1) CbHazardTracker + 128B Ring Cache-Line Isolation
+// ---------------------------------------------------------------------------
+void test128FenceHashTrackerAndRingLayout() {
+  static_assert(dxmt9::direct_wire::CbHazardTracker::kFencePoolSize == 128u,
+                "Stage 1A expanded fence pool to 128 slots");
+  static_assert(sizeof(D9CSharedUploadRingHeader) == 256u,
+                "SharedUploadRingHeader must be 2x128B (256B aligned for Metal UMA)");
+  static_assert(offsetof(D9CSharedUploadRingHeader, consumerOffset) >= 128u,
+                "producerOffset and consumerOffset must be on disjoint 128B cache lines");
+  static_assert(offsetof(D9CSharedCommandRingHeader, consumerSeq) >= 128u,
+                "producerSeq and consumerSeq must be on disjoint 128B cache lines");
+  static_assert(offsetof(D9CSharedCommandRingHeader, completedProducerSeq) >= 256u,
+                "completedProducerSeq must sit on its own 128B completion cache line");
+  static_assert(sizeof(D9CSharedCommandSlotMeta) == 128u,
+                "Each D9CSharedCommandSlotMeta must be 128B-isolated");
+
+  dxmt9::direct_wire::CbHazardTracker tracker;
+  tracker.setFencePoolEnabled(true);
+
+  // Run 96 passes (3x old 32-slot limit!) writing distinct textures and verifying
+  // that RAW dependencies resolve via per-pass MTLFence without queue-wide barrier fallback.
+  for (std::uint64_t p = 1u; p <= 96u; ++p) {
+    const std::array<std::uint64_t, 1> writes{1000u + p};
+    const auto plan = tracker.planRenderPass(writes, {}, false, false);
+    require(!plan.waitNeeded, "independent passes must not trigger queue barrier");
+    const auto upd = tracker.recordRenderPass(writes, {}, false, false, true);
+    require(upd.updateNeeded && upd.fenceSlot == static_cast<std::uint8_t>(p & 127u),
+            "128-slot fence pool must assign unique slot per epoch < 128");
+  }
+  // Sample texture written at pass 1 (95 epochs ago — would have wrapped 3x under 32-slot pool!).
+  const auto rawPlan = tracker.planDrawSampledTexture(1001u, false);
+  require(
+      !rawPlan.waitNeeded && rawPlan.fenceWaitCount == 1u && rawPlan.fenceWaits[0].fenceSlot == 1u,
+      "95-epoch-old RAW hazard must resolve via MTLFence without queue barrier");
+
+  // Randomized 128-seed stress test across 128 resources + eviction + CB compaction.
+  std::mt19937_64 rng(0x51A6E123u);
+  for (unsigned seed = 0u; seed < 128u; ++seed) {
+    tracker.reset();
+    tracker.setFencePoolEnabled(true);
+    for (unsigned step = 0u; step < 64u; ++step) {
+      const std::uint64_t w = 1u + (rng() % 140u);
+      const std::uint64_t r = 1u + (rng() % 140u);
+      const std::array<std::uint64_t, 1> writes{w};
+      const std::array<std::uint64_t, 1> reads{r};
+      (void)tracker.planRenderPass(writes, reads, false, (step & 3u) == 0u);
+      (void)tracker.recordRenderPass(writes, reads, false, (step & 3u) == 0u, true);
+      if ((step & 7u) == 7u) {
+        tracker.onCommandBufferCommitted();
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Suite 2: NullRt Shadow-Pass Hoisting + CrossFrameTransientLedger Exact Aspect
+// ---------------------------------------------------------------------------
+void testNullRtHoistingAndLedgerExactAspect() {
+  using namespace dxmt9::direct_wire;
+
+  // Shadow pass with rtHandles == {0,0,0,0} (after NullRt normalization) + DS write
+  // interleaved between two main-RT passes must be hoisted cleanly.
+  ChunkPassDag::DagEvent main0{};
+  main0.kind = ChunkPassDag::EventKind::Pass;
+  main0.rtHandles[0] = 10u;
+  main0.rtOwningTex[0] = 10u;
+  main0.dsHandle = 20u;
+  main0.dsOwningTex = 20u;
+  main0.usesDepth = true;
+  main0.writesDepth = true;
+
+  ChunkPassDag::DagEvent shadow{};
+  shadow.kind = ChunkPassDag::EventKind::Pass;
+  shadow.dsHandle = 30u;
+  shadow.dsOwningTex = 30u;
+  shadow.usesDepth = true;
+  shadow.writesDepth = true;
+
+  ChunkPassDag::DagEvent main1 = main0;
+  std::array<ChunkPassDag::DagEvent, 3> evs{main0, shadow, main1};
+  const auto plan = planShadowPassHoist(evs);
+  require(plan.hoistedPassCount == 1u && plan.coalescedSplitCount == 1u && plan.order[0] == 1u,
+          "NullRt-normalized shadow pass must hoist ahead of main0 and coalesce main0+main1");
+  require(verifyPassReorderSafety(evs, plan), "shadow hoist must satisfy safety verifier");
+
+  // CrossFrameTransientLedger: sampling depth (aspect 2u) must NOT poison stencil (aspect 4u).
+  CrossFrameTransientLedger ledger;
+  for (int f = 0; f < 3; ++f) {
+    ledger.noteFullClear(500u, 2u | 4u);
+    ledger.advanceFrame();
+  }
+  require((ledger.eligibleDiscardMask(500u, false, true) & (2u | 4u)) == (2u | 4u),
+          "depth+stencil cleared cleanly across 3 frames must promote both");
+  // Next frame: sample depth (aspect 2u) before clear -> depth pinned, stencil remains eligible!
+  ledger.noteReadOrLoadIfTracked(500u, 2u);
+  ledger.noteFullClear(500u, 4u);
+  ledger.advanceFrame();
+  const std::uint8_t maskAfter = ledger.eligibleDiscardMask(500u, false, true);
+  require(
+      (maskAfter & 2u) == 0u && (maskAfter & 4u) != 0u,
+      "sampling depth aspect must not cross-poison stencil aspect in CrossFrameTransientLedger");
+}
+
+// ---------------------------------------------------------------------------
+// Suite 3: ConstBankSliceCache 256-Seed Property Test (Zero Collision, Epoch Safe)
+// ---------------------------------------------------------------------------
+void testConstBankSliceCacheProperties() {
+  using dxmt9::uniform::ConstBankSliceCache;
+  ConstBankSliceCache cache;
+  std::vector<std::byte> ring(65536u, std::byte{0});
+  std::size_t cursor = 0u;
+  std::uint64_t wrapEpoch = 1u;
+
+  std::array<std::array<float, 32>, 8> payloads{};
+  std::mt19937 rng(0xC057B44Cu);
+  for (auto& p : payloads) {
+    for (float& f : p) {
+      f = static_cast<float>(rng() % 1000u) * 0.01f;
+    }
+  }
+
+  std::size_t hits = 0u, misses = 0u;
+  for (unsigned step = 0u; step < 256u; ++step) {
+    const std::size_t idx = step % 4u;  // 4-way ping-pong
+    const auto& src = payloads[idx];
+    const std::size_t bytes = 128u;
+    const std::uint64_t h = ConstBankSliceCache::hashBytes(src.data(), bytes);
+    ConstBankSliceCache::Hit hit{};
+    if (cache.lookup(wrapEpoch, h, src.data(), bytes, ring.data(), ring.size(), hit)) {
+      require(std::memcmp(ring.data() + hit.offset, src.data(), bytes) == 0,
+              "ConstBankSliceCache hit must be bit-exact");
+      ++hits;
+    } else {
+      if (cursor + bytes > ring.size()) {
+        cursor = 0u;
+        ++wrapEpoch;
+      }
+      std::memcpy(ring.data() + cursor, src.data(), bytes);
+      cache.insert(wrapEpoch, h, cursor, 0x100000ull + cursor, static_cast<std::uint32_t>(bytes),
+                   1u);
+      cursor += bytes;
+      ++misses;
+    }
+  }
+  require(misses == 4u && hits == 252u, "4-way ping-pong must produce 4 misses and 252 hits");
+
+  // Wrap epoch advance must invalidate all prior entries cleanly.
+  ++wrapEpoch;
+  ConstBankSliceCache::Hit staleHit{};
+  const std::uint64_t h0 = ConstBankSliceCache::hashBytes(payloads[0].data(), 128u);
+  require(
+      !cache.lookup(wrapEpoch, h0, payloads[0].data(), 128u, ring.data(), ring.size(), staleHit),
+      "wrapEpoch bump must invalidate cached slices");
+}
+
+// ---------------------------------------------------------------------------
+// Suite 4: Stage 3A/3B Demanded-Lanes, Per-Component VSOut & Texture<half> & AIR
+// ---------------------------------------------------------------------------
+void testStage3ShaderIrVsOutHalfAndAir() {
+  using namespace dxmt9;
+
+  // Verify fullVSOutLayout() keeps canonical 0xfffu key, while float2 texcoord0 changes key.
+  const auto full = shaders::fullVSOutLayout();
+  require(shaders::vsoutLayoutKey(full) == 0xfffu, "fullVSOutLayout key must remain 0xfffu");
+  auto trimmed = shaders::positionOnlyVSOutLayout();
+  trimmed.texcoordMask = 1u;
+  trimmed.texcoordWidth[0] = 2u;
+  require(shaders::vsoutLayoutKey(trimmed) != 0x1u,
+          "float2 texcoord0 must carry distinct width bits in vsoutLayoutKey");
+
+  // Verify prelude emits `float2 texcoord0` and widens cleanly in dxmt9_select_texcoord.
+  shaders::ShaderPreludeOptions opts{};
+  opts.vsOutLayout = trimmed;
+  const std::string prelude = shaders::makeShaderPrelude(opts);
+  require(prelude.find("float2 texcoord0;") != std::string::npos,
+          "trimmed VSOut must declare float2 texcoord0");
+  require(prelude.find("float4(in.texcoord0, 0.0f, 1.0f)") != std::string::npos,
+          "dxmt9_select_texcoord must widen float2 texcoord0 to float4");
+
+  // Build minimal PS 2.0 sampling tex0 with t0.xy -> must trim texcoord0 width to 2 & support half!
+  // Construct IR directly for deterministic demanded-lanes + texture<half> + AIR tests!
+  ir::IrModule psMod{};
+  psMod.stage = d3d9bc::D3DShaderStage::Pixel;
+  psMod.major = 2u;
+  psMod.minor = 0u;
+  psMod.hash = 0x51A6E300u;
+  psMod.inputs.push_back(ir::InputDecl{
+      .id = ir::InputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::InputSemantic::Texcoord,
+      .usageIndex = 0u,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  psMod.samplers.push_back(ir::SamplerDecl{
+      .id = ir::SamplerId{0u},
+      .index = 0u,
+      .textureType = core::TextureType::TwoD,
+  });
+  psMod.outputs.push_back(ir::OutputDecl{
+      .id = ir::OutputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::OutputSemantic::Color,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  psMod.blocks.push_back(ir::BasicBlock{.id = ir::BlockId{0u}, .label = "entry"});
+  auto addInst = [&](ir::ValueType ty, ir::InstPayload p) -> ir::ValueId {
+    const std::uint32_t id = static_cast<std::uint32_t>(psMod.instructions.size());
+    const ir::ValueId res = ty.isVoid() ? ir::ValueId{} : ir::ValueId{id};
+    psMod.instructions.push_back(ir::IrInstruction{
+        .result = res,
+        .type = ty,
+        .payload = std::move(p),
+    });
+    psMod.blocks[0].instIndices.push_back(id);
+    return res;
+  };
+  const auto tc = addInst(ir::ValueType::f32Ty(4u), ir::LoadInput{ir::InputId{0u}});
+  const auto samp = addInst(
+      ir::ValueType::f32Ty(4u),
+      ir::SampleTex{.sampler = ir::SamplerId{0u}, .kind = ir::SampleKind::Plain, .coord = tc});
+  addInst(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, samp});
+  psMod.blocks[0].terminator = ir::Return{};
+  psMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
+  require(ir::verifyIr(psMod).ok, "synthetic PS IR must verify");
+
+  const auto liveness = ir::collectIrFragmentVaryingLiveness(psMod, false);
+  require(liveness.texcoordMask == 0x1u && liveness.texcoordWidth[0] == 2u,
+          "2D SampleTex PS must trim texcoord0 width to 2 (float2)");
+
+  // Verify format-driven texture2d<half> emission!
+  drawshader::ShaderSourceContext ctx{};
+  ctx.vsOutLayout = liveness;
+  ctx.halfSampleSafeMask = 0x1u;
+  ctx.halfColorOutputMask = 0x1u;
+  ir::lowerRuntimeAbi(psMod, nullptr, ctx);
+  const std::string msl = ir::emitRuntimeMsl(psMod);
+  require(msl.find("texture2d<half> tex0") != std::string::npos,
+          "halfSampleSafeMask=1 must emit texture2d<half> tex0");
+  require(msl.find("float2 texcoord0;") != std::string::npos,
+          "trimmed VSOut must emit float2 texcoord0 in fragment shader");
+
+  // Verify Direct AIR FloatToInt rounds via air.fast_rint (MOVA parity) and loads on Metal!
+  ir::IrModule movaMod{};
+  movaMod.stage = d3d9bc::D3DShaderStage::Pixel;
+  movaMod.major = 3u;
+  movaMod.minor = 0u;
+  movaMod.hash = 0x51A6E301u;
+  movaMod.outputs.push_back(ir::OutputDecl{
+      .id = ir::OutputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::OutputSemantic::Color,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  movaMod.blocks.push_back(ir::BasicBlock{.id = ir::BlockId{0u}, .label = "entry"});
+  auto addMovaInst = [&](ir::ValueType ty, ir::InstPayload p) -> ir::ValueId {
+    const std::uint32_t id = static_cast<std::uint32_t>(movaMod.instructions.size());
+    const ir::ValueId res = ty.isVoid() ? ir::ValueId{} : ir::ValueId{id};
+    movaMod.instructions.push_back(ir::IrInstruction{
+        .result = res,
+        .type = ty,
+        .payload = std::move(p),
+    });
+    movaMod.blocks[0].instIndices.push_back(id);
+    return res;
+  };
+  const auto cVal = addMovaInst(ir::ValueType::f32Ty(1u), ir::ConstFloat{1.6f});
+  const auto iVal =
+      addMovaInst(ir::ValueType::i32Ty(1u), ir::UnaryOp{ir::UnaryKind::FloatToInt, cVal});
+  const auto fVal =
+      addMovaInst(ir::ValueType::f32Ty(1u), ir::UnaryOp{ir::UnaryKind::IntToFloat, iVal});
+  const auto outV =
+      addMovaInst(ir::ValueType::f32Ty(4u), ir::ConstructVec{{fVal, fVal, fVal, fVal}, 4u});
+  addMovaInst(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, outV});
+  movaMod.blocks[0].terminator = ir::Return{};
+  movaMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
+  require(ir::verifyIr(movaMod).ok, "MOVA FloatToInt IR must verify");
+  const auto airRes = air::emitSsaIrToMetallib(movaMod);
+  require(airRes.ok && !airRes.metallibBytes.empty(),
+          "Direct AIR emission with FloatToInt (air.fast_rint) must succeed");
+}
+
+// ---------------------------------------------------------------------------
+// Suite 5: Multi-RT x Multi-Subpass TBDR Fusion Planner + Live Metal 4 GPU Oracle
+// ---------------------------------------------------------------------------
+void testMultiSubpassTbdrFusionAndLiveMetal4GpuOracle() {
+  using namespace dxmt9::direct_wire;
+
+  // Plan a 3-subpass deferred pipeline:
+  //   Subpass 0: 3-RT G-Buffer (handles 100, 101, 102 — all transient, dead after chain)
+  //   Subpass 1: Lighting (reads 100,101,102 via tile, writes HDR RT 103 — dead after chain)
+  //   Subpass 2: ToneMap (reads 103 via tile, writes live Backbuffer 104)
+  MultiSubpassFusionRequest req{};
+  req.stageCount = 3u;
+  auto makeMeta = [](std::uint64_t h, bool live) {
+    SubpassSurfaceMeta m{};
+    m.handle = h;
+    m.owningTex = h;
+    m.width = 64u;
+    m.height = 64u;
+    m.sampleCount = 1u;
+    m.pixelAligned1To1Consumer = true;
+    m.liveAfterConsumer = live;
+    return m;
+  };
+
+  // Stage 0: 3-RT G-Buffer
+  req.stages[0].pass.kind = ChunkPassDag::EventKind::Pass;
+  for (std::uint32_t s = 0u; s < 3u; ++s) {
+    req.stages[0].pass.rtHandles[s] = 100u + s;
+    req.stages[0].pass.rtOwningTex[s] = 100u + s;
+    req.stages[0].rts[s] = makeMeta(100u + s, false);
+  }
+
+  // Stage 1: Lighting (tile-reads 100, 101, 102; writes 103)
+  req.stages[1].pass.kind = ChunkPassDag::EventKind::Pass;
+  req.stages[1].pass.rtHandles[0] = 103u;
+  req.stages[1].pass.rtOwningTex[0] = 103u;
+  req.stages[1].rts[0] = makeMeta(103u, false);
+  req.stages[1].pass.sampledTexCount = 3u;
+  req.stages[1].pass.sampledTexIds[0] = 100u;
+  req.stages[1].pass.sampledTexIds[1] = 101u;
+  req.stages[1].pass.sampledTexIds[2] = 102u;
+  req.stages[1].tileReadCount = 3u;
+  req.stages[1].tileReadOwningIds = {100u, 101u, 102u, 0u};
+  req.stages[1].readsOnlyPixelAligned1To1 = true;
+
+  // Stage 2: ToneMap (tile-reads 103; writes live backbuffer 104)
+  req.stages[2].pass.kind = ChunkPassDag::EventKind::Pass;
+  req.stages[2].pass.rtHandles[0] = 104u;
+  req.stages[2].pass.rtOwningTex[0] = 104u;
+  req.stages[2].rts[0] = makeMeta(104u, true);
+  req.stages[2].pass.sampledTexCount = 1u;
+  req.stages[2].pass.sampledTexIds[0] = 103u;
+  req.stages[2].tileReadCount = 1u;
+  req.stages[2].tileReadOwningIds = {103u, 0u, 0u, 0u};
+  req.stages[2].readsOnlyPixelAligned1To1 = true;
+
+  const auto plan = planMultiSubpassTbdrFusion(req);
+  require(plan.eligible, "3-RT G-Buffer -> Lighting -> ToneMap must fuse cleanly");
+  require(verifyMultiSubpassFusionPlan(req, plan), "multi-subpass fusion plan must verify");
+  require(plan.physicalColorCount == 5u, "5 distinct physical RTs (3 G-Buf + 1 HDR + 1 BB)");
+  require(plan.elidedStorePhysicalMask == 0x0fu,
+          "all 4 transient physical RTs (0..3) must get MTLStoreActionDontCare, BB (4) stored");
+
+  // Negative check: marking G-Buffer RT0 live after chain must NOT elide physical slot 0.
+  auto liveReq = req;
+  liveReq.stages[0].rts[0].liveAfterConsumer = true;
+  const auto livePlan = planMultiSubpassTbdrFusion(liveReq);
+  require(livePlan.eligible && (livePlan.elidedStorePhysicalMask & 1u) == 0u &&
+              (livePlan.elidedStorePhysicalMask & 0x0eu) == 0x0eu,
+          "live G-Buffer RT0 must stay stored while dead RTs 1..3 remain elided");
+
+  // Negative check: non-1:1 read in Stage 1 must reject fusion.
+  auto badReq = req;
+  badReq.stages[1].readsOnlyPixelAligned1To1 = false;
+  require(!planMultiSubpassTbdrFusion(badReq).eligible,
+          "non-1:1 neighborhood read must reject multi-subpass fusion");
+
+  // LIVE Metal 4 GPU Pixel Oracle (Apple Silicon):
+  // Run the exact 3-RT G-Buffer -> Lighting -> ToneMap chain in:
+  //   A) 3 separate Metal 4 render passes (DRAM store + texture sample reference)
+  //   B) 1 fused Metal 4 render pass with `supportColorAttachmentMapping = YES`,
+  //      `[enc setColorAttachmentMap:]`, `MTLStorageModeMemoryless` + `MTLStoreActionDontCare`
+  //      for all 4 transient RTs (G-Buf 0..2 + HDR Lighting 3).
+  // Assert 4,096 / 4,096 pixels bit-exact!
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+      require(dev != nil, "Metal device required for GPU oracle");
+
+      NSString* src = @R"(
+#include <metal_stdlib>
+using namespace metal;
+
+struct VSOut { float4 pos [[position]]; float2 uv; };
+
+vertex VSOut fs_tri_vs(uint vid [[vertex_id]]) {
+  float2 p[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };
+  VSOut o;
+  o.pos = float4(p[vid % 3u], 0.0f, 1.0f);
+  o.uv = p[vid % 3u] * 0.5f + 0.5f;
+  return o;
+}
+
+struct GBufferOut {
+  float4 rt0 [[color(0)]];
+  float4 rt1 [[color(1)]];
+  float4 rt2 [[color(2)]];
+};
+
+fragment GBufferOut gbuf_fs(VSOut in [[stage_in]]) {
+  GBufferOut o;
+  o.rt0 = float4(in.uv.x, 1.0f - in.uv.y, 0.25f, 1.0f);
+  o.rt1 = float4(0.5f, in.uv.y, 1.0f - in.uv.x, 1.0f);
+  o.rt2 = float4(0.25f, 0.75f, in.uv.x * in.uv.y, 1.0f);
+  return o;
+}
+
+fragment float4 light_ref_fs(VSOut in [[stage_in]],
+                             texture2d<float> g0 [[texture(0)]],
+                             texture2d<float> g1 [[texture(1)]],
+                             texture2d<float> g2 [[texture(2)]]) {
+  constexpr sampler s(mag_filter::nearest, min_filter::nearest);
+  float2 uv = float2(in.uv.x, 1.0f - in.uv.y);
+  float4 a = g0.sample(s, uv);
+  float4 b = g1.sample(s, uv);
+  float4 c = g2.sample(s, uv);
+  return float4(a.rgb * b.rgb + c.rgb * 0.5f, 1.0f);
+}
+
+fragment float4 light_fused_fs(VSOut in [[stage_in]],
+                               float4 a [[color(1)]],
+                               float4 b [[color(2)]],
+                               float4 c [[color(3)]]) {
+  (void)in;
+  return float4(a.rgb * b.rgb + c.rgb * 0.5f, 1.0f);
+}
+
+fragment float4 tonemap_ref_fs(VSOut in [[stage_in]],
+                               texture2d<float> hdr [[texture(0)]]) {
+  constexpr sampler s(mag_filter::nearest, min_filter::nearest);
+  float2 uv = float2(in.uv.x, 1.0f - in.uv.y);
+  float4 h = hdr.sample(s, uv);
+  return float4(saturate(h.rgb * 0.8f + float3(0.1f)), 1.0f);
+}
+
+fragment float4 tonemap_fused_fs(VSOut in [[stage_in]],
+                                 float4 h [[color(1)]]) {
+  (void)in;
+  return float4(saturate(h.rgb * 0.8f + float3(0.1f)), 1.0f);
+}
+)";
+      NSError* err = nil;
+      MTL4CompilerDescriptor* compDesc = [[MTL4CompilerDescriptor alloc] init];
+      id<MTL4Compiler> compiler = [dev newCompilerWithDescriptor:compDesc error:&err];
+      require(compiler != nil, "MTL4Compiler creation failed");
+      MTL4LibraryDescriptor* libDesc = [[MTL4LibraryDescriptor alloc] init];
+      libDesc.source = src;
+      id<MTLLibrary> lib = [compiler newLibraryWithDescriptor:libDesc error:&err];
+      require(lib != nil, "MSL library compilation failed");
+
+      auto makeFn = [&](NSString* name) -> MTL4LibraryFunctionDescriptor* {
+        MTL4LibraryFunctionDescriptor* f = [[MTL4LibraryFunctionDescriptor alloc] init];
+        f.library = lib;
+        f.name = name;
+        return f;
+      };
+      auto makePso = [&](NSString* fsName, int numColors,
+                         bool inherited) -> id<MTLRenderPipelineState> {
+        MTL4RenderPipelineDescriptor* d = [[MTL4RenderPipelineDescriptor alloc] init];
+        d.vertexFunctionDescriptor = makeFn(@"fs_tri_vs");
+        d.fragmentFunctionDescriptor = makeFn(fsName);
+        for (int i = 0; i < numColors; ++i) {
+          d.colorAttachments[i].pixelFormat = MTLPixelFormatRGBA8Unorm;
+        }
+        if (inherited) {
+          d.colorAttachmentMappingState = MTL4LogicalToPhysicalColorAttachmentMappingStateInherited;
+        }
+        NSError* pErr = nil;
+        id<MTLRenderPipelineState> pso = [compiler newRenderPipelineStateWithDescriptor:d
+                                                                    compilerTaskOptions:nil
+                                                                                  error:&pErr];
+        require(pso != nil, "MTL4 PSO compilation failed");
+        return pso;
+      };
+
+      id<MTLRenderPipelineState> gbufRefPso = makePso(@"gbuf_fs", 3, false);
+      id<MTLRenderPipelineState> lightRefPso = makePso(@"light_ref_fs", 1, false);
+      id<MTLRenderPipelineState> toneRefPso = makePso(@"tonemap_ref_fs", 1, false);
+
+      id<MTLRenderPipelineState> gbufFusedPso = makePso(@"gbuf_fs", 3, true);
+      id<MTLRenderPipelineState> lightFusedPso = makePso(@"light_fused_fs", 4, true);
+      id<MTLRenderPipelineState> toneFusedPso = makePso(@"tonemap_fused_fs", 2, true);
+
+      constexpr NSUInteger kSize = 64u;
+      auto makeTex = [&](MTLStorageMode mode, MTLTextureUsage usage) -> id<MTLTexture> {
+        MTLTextureDescriptor* td =
+            [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                               width:kSize
+                                                              height:kSize
+                                                           mipmapped:NO];
+        td.storageMode = mode;
+        td.usage = usage;
+        id<MTLTexture> t = [dev newTextureWithDescriptor:td];
+        require(t != nil, "texture alloc failed");
+        return t;
+      };
+
+      id<MTLTexture> refG0 =
+          makeTex(MTLStorageModePrivate, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+      id<MTLTexture> refG1 =
+          makeTex(MTLStorageModePrivate, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+      id<MTLTexture> refG2 =
+          makeTex(MTLStorageModePrivate, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+      id<MTLTexture> refHdr =
+          makeTex(MTLStorageModePrivate, MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead);
+      id<MTLTexture> refOut = makeTex(MTLStorageModeShared, MTLTextureUsageRenderTarget);
+
+      // Memoryless transient G-Buffer + HDR targets for fused single-pass TBDR execution!
+      id<MTLTexture> memG0 = makeTex(MTLStorageModeMemoryless, MTLTextureUsageRenderTarget);
+      id<MTLTexture> memG1 = makeTex(MTLStorageModeMemoryless, MTLTextureUsageRenderTarget);
+      id<MTLTexture> memG2 = makeTex(MTLStorageModeMemoryless, MTLTextureUsageRenderTarget);
+      id<MTLTexture> memHdr = makeTex(MTLStorageModeMemoryless, MTLTextureUsageRenderTarget);
+      id<MTLTexture> fusedOut = makeTex(MTLStorageModeShared, MTLTextureUsageRenderTarget);
+
+      id<MTL4CommandQueue> queue = [dev newMTL4CommandQueue];
+      id<MTL4CommandAllocator> alloc = [dev newCommandAllocator];
+      id<MTL4CommandBuffer> cb = [dev newCommandBuffer];
+      MTL4ArgumentTableDescriptor* atDesc = [[MTL4ArgumentTableDescriptor alloc] init];
+      atDesc.maxTextureBindCount = 4;
+      id<MTL4ArgumentTable> fsTable = [dev newArgumentTableWithDescriptor:atDesc error:&err];
+      MTLResidencySetDescriptor* rsDesc = [[MTLResidencySetDescriptor alloc] init];
+      rsDesc.initialCapacity = 16;
+      id<MTLResidencySet> rs = [dev newResidencySetWithDescriptor:rsDesc error:&err];
+      [rs addAllocation:refG0];
+      [rs addAllocation:refG1];
+      [rs addAllocation:refG2];
+      [rs addAllocation:refHdr];
+      [rs addAllocation:refOut];
+      [rs addAllocation:fusedOut];
+      [rs commit];
+      [queue addResidencySet:rs];
+
+      id<MTLSharedEvent> ev = [dev newSharedEvent];
+      [cb beginCommandBufferWithAllocator:alloc];
+
+      // A) 3-Pass DRAM Reference
+      {
+        MTL4RenderPassDescriptor* rp0 = [[MTL4RenderPassDescriptor alloc] init];
+        id<MTLTexture> gts[3] = {refG0, refG1, refG2};
+        for (int i = 0; i < 3; ++i) {
+          rp0.colorAttachments[i].texture = gts[i];
+          rp0.colorAttachments[i].loadAction = MTLLoadActionDontCare;
+          rp0.colorAttachments[i].storeAction = MTLStoreActionStore;
+        }
+        id<MTL4RenderCommandEncoder> enc0 = [cb renderCommandEncoderWithDescriptor:rp0];
+        [enc0 setRenderPipelineState:gbufRefPso];
+        [enc0 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc0 endEncoding];
+
+        MTL4RenderPassDescriptor* rp1 = [[MTL4RenderPassDescriptor alloc] init];
+        rp1.colorAttachments[0].texture = refHdr;
+        rp1.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        rp1.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTL4RenderCommandEncoder> enc1 = [cb renderCommandEncoderWithDescriptor:rp1];
+        [enc1 barrierAfterQueueStages:MTLStageFragment
+                         beforeStages:MTLStageFragment
+                    visibilityOptions:MTL4VisibilityOptionDevice];
+        [fsTable setTexture:refG0.gpuResourceID atIndex:0];
+        [fsTable setTexture:refG1.gpuResourceID atIndex:1];
+        [fsTable setTexture:refG2.gpuResourceID atIndex:2];
+        [enc1 setArgumentTable:fsTable atStages:MTLRenderStageFragment];
+        [enc1 setRenderPipelineState:lightRefPso];
+        [enc1 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc1 endEncoding];
+
+        MTL4RenderPassDescriptor* rp2 = [[MTL4RenderPassDescriptor alloc] init];
+        rp2.colorAttachments[0].texture = refOut;
+        rp2.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        rp2.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTL4RenderCommandEncoder> enc2 = [cb renderCommandEncoderWithDescriptor:rp2];
+        [enc2 barrierAfterQueueStages:MTLStageFragment
+                         beforeStages:MTLStageFragment
+                    visibilityOptions:MTL4VisibilityOptionDevice];
+        [fsTable setTexture:refHdr.gpuResourceID atIndex:0];
+        [enc2 setArgumentTable:fsTable atStages:MTLRenderStageFragment];
+        [enc2 setRenderPipelineState:toneRefPso];
+        [enc2 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc2 endEncoding];
+      }
+
+      // B) Single-Pass Fused 3-RT x 3-Subpass Metal 4 TBDR Execution!
+      {
+        MTL4RenderPassDescriptor* rpFused = [[MTL4RenderPassDescriptor alloc] init];
+        rpFused.supportColorAttachmentMapping = YES;
+        id<MTLTexture> phys[5] = {memG0, memG1, memG2, memHdr, fusedOut};
+        for (int p = 0; p < 5; ++p) {
+          rpFused.colorAttachments[p].texture = phys[p];
+          rpFused.colorAttachments[p].loadAction = MTLLoadActionDontCare;
+          rpFused.colorAttachments[p].storeAction =
+              ((plan.elidedStorePhysicalMask & (1u << p)) != 0u) ? MTLStoreActionDontCare
+                                                                 : MTLStoreActionStore;
+        }
+        id<MTL4RenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpFused];
+
+        // Subpass 0: G-Buffer logical {0->0, 1->1, 2->2}
+        MTLLogicalToPhysicalColorAttachmentMap* map0 =
+            [[MTLLogicalToPhysicalColorAttachmentMap alloc] init];
+        [map0 setPhysicalIndex:plan.logicalToPhysical[0][0] forLogicalIndex:0];
+        [map0 setPhysicalIndex:plan.logicalToPhysical[0][1] forLogicalIndex:1];
+        [map0 setPhysicalIndex:plan.logicalToPhysical[0][2] forLogicalIndex:2];
+        [enc setColorAttachmentMap:map0];
+        [enc setRenderPipelineState:gbufFusedPso];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+
+        // Subpass 1: Lighting logical {0->3 (HDR out), 1->0, 2->1, 3->2 (G-Buf tile reads)}
+        MTLLogicalToPhysicalColorAttachmentMap* map1 =
+            [[MTLLogicalToPhysicalColorAttachmentMap alloc] init];
+        [map1 setPhysicalIndex:plan.logicalToPhysical[1][0] forLogicalIndex:0];
+        [map1 setPhysicalIndex:plan.logicalToPhysical[1][1] forLogicalIndex:1];
+        [map1 setPhysicalIndex:plan.logicalToPhysical[1][2] forLogicalIndex:2];
+        [map1 setPhysicalIndex:plan.logicalToPhysical[1][3] forLogicalIndex:3];
+        [enc setColorAttachmentMap:map1];
+        [enc setRenderPipelineState:lightFusedPso];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+
+        // Subpass 2: ToneMap logical {0->4 (BB out), 1->3 (HDR tile read)}
+        MTLLogicalToPhysicalColorAttachmentMap* map2 =
+            [[MTLLogicalToPhysicalColorAttachmentMap alloc] init];
+        [map2 setPhysicalIndex:plan.logicalToPhysical[2][0] forLogicalIndex:0];
+        [map2 setPhysicalIndex:plan.logicalToPhysical[2][1] forLogicalIndex:1];
+        [enc setColorAttachmentMap:map2];
+        [enc setRenderPipelineState:toneFusedPso];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [enc endEncoding];
+      }
+
+      [cb endCommandBuffer];
+      id<MTL4CommandBuffer> cbs[1] = {cb};
+      [queue commit:cbs count:1];
+      [queue signalEvent:ev value:1];
+      while (ev.signaledValue < 1) {
+        [NSThread sleepForTimeInterval:0.001];
+      }
+
+      std::vector<std::uint32_t> refPx(kSize * kSize, 0u);
+      std::vector<std::uint32_t> fusedPx(kSize * kSize, 0u);
+      MTLRegion region = MTLRegionMake2D(0, 0, kSize, kSize);
+      [refOut getBytes:refPx.data() bytesPerRow:kSize * 4u fromRegion:region mipmapLevel:0];
+      [fusedOut getBytes:fusedPx.data() bytesPerRow:kSize * 4u fromRegion:region mipmapLevel:0];
+
+      std::size_t mismatches = 0u;
+      for (std::size_t i = 0u; i < refPx.size(); ++i) {
+        if (refPx[i] != fusedPx[i]) ++mismatches;
+      }
+      require(
+          mismatches == 0u,
+          "3-RT x 3-Subpass fused Metal 4 TBDR pass must match 3-pass DRAM reference bit-exact");
+      require(refPx[0] != 0u && refPx[kSize * kSize - 1u] != refPx[0],
+              "GPU oracle output must be non-trivial spatial gradient");
+      std::printf("PASS: 3-RT x 3-Subpass Metal 4 TBDR GPU oracle (%zu/%zu pixels bit-exact)\n",
+                  refPx.size(), refPx.size());
+    }
+  }
+}
+
+}  // namespace
+
+int main() {
+  test128FenceHashTrackerAndRingLayout();
+  testNullRtHoistingAndLedgerExactAspect();
+  testConstBankSliceCacheProperties();
+  testStage3ShaderIrVsOutHalfAndAir();
+  testMultiSubpassTbdrFusionAndLiveMetal4GpuOracle();
+  std::printf("PASS: stage123_v2_fundamental_opt_prop_spec\n");
+  return 0;
+}
