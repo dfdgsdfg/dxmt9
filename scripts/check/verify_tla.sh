@@ -83,12 +83,15 @@ normal_models=(
   UmaSliceOverrideAndRingFlush
   LayeredArchiveMultiGenAndSubBankConsts
   TbdrPassReorderAndSubpassFusion
+  DirectDynamicSlabRingAndConstBuckets
+  SelectiveFp16AndAirDynamicBankSwitch
+  LiveSubpassTileRewriteAndHoistExecution
 )
 
-expected_normal_count=73
+expected_normal_count=76
 expected_progress_count=4
-expected_counterexample_count=191
-expected_cfg_count=268
+expected_counterexample_count=200
+expected_cfg_count=280
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -323,6 +326,15 @@ counterexample_models=(
   "TbdrPassReorderAndSubpassFusion|.hoist-across-hazard.counterexample|Invariant NoHoistHazardFault is violated"
   "TbdrPassReorderAndSubpassFusion|.fuse-live-or-non1to1-rt.counterexample|Invariant NoUnsafeSubpassFusionFault is violated"
   "TbdrPassReorderAndSubpassFusion|.readonly-on-writing-stencil.counterexample|Invariant NoStencilWriteMisclassificationFault is violated"
+  "DirectDynamicSlabRingAndConstBuckets|.stale_slab_reuse.counterexample|Invariant NoPrematureSlabReuse is violated"
+  "DirectDynamicSlabRingAndConstBuckets|.fallback_clobber_pe_slab.counterexample|Invariant NoPeSlabClobber is violated"
+  "DirectDynamicSlabRingAndConstBuckets|.const_bucket_overlap.counterexample|Invariant NoConstBucketOverlap is violated"
+  "SelectiveFp16AndAirDynamicBankSwitch|.lost_partial_hint.counterexample|Invariant NoLostPartialPrecision is violated"
+  "SelectiveFp16AndAirDynamicBankSwitch|.fp16_cache_alias.counterexample|Invariant NoFp16ArchiveAlias is violated"
+  "SelectiveFp16AndAirDynamicBankSwitch|.oob_bank_load.counterexample|Invariant NoOutOfBoundsOrMultiBankLoad is violated"
+  "LiveSubpassTileRewriteAndHoistExecution|.hoist_state_drift.counterexample|Invariant NoHoistHazardOrStateDrift is violated"
+  "LiveSubpassTileRewriteAndHoistExecution|.unsafe_tile_rewrite.counterexample|Invariant NoUnsafeTileInputRewrite is violated"
+  "LiveSubpassTileRewriteAndHoistExecution|.upload_liveness_drop.counterexample|Invariant NoUploadedTextureLivenessLoss is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept
