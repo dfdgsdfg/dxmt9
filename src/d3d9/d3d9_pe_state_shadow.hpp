@@ -970,18 +970,14 @@ enum class StateBlockApplyPublication : std::uint8_t {
   PeReplayRequired,
 };
 
-// CreateStateBlock blocks have a complete unix-side snapshot.  Recorded
-// Begin/End blocks, however, are represented authoritatively by the typed PE
-// snapshot: setters made while Recording never enter PendingDelta and the
-// legacy unix recorder only owns an empty compatibility shell.  Applying an
-// Explicit block must therefore republish its tracked values through the PE
-// recorder so the next ordered chunk observes the same state as the PE live
-// shadow.
+// DirectWire replays all draw/state deltas exclusively from the PE semantic
+// recorder and never consumes unix-side `core::Device::state()`. Therefore ALL
+// StateBlock dispositions (`All`, `VertexState`, `PixelState`, `Explicit`) are
+// 100% PE-native: Capture snapshots the PE shadow without flushing or crossing
+// Wine, and Apply republishes changed values through the PE recorder.
 constexpr StateBlockApplyPublication stateBlockApplyPublication(
-    StateBlockCaptureDisposition disposition) noexcept {
-  return disposition == StateBlockCaptureDisposition::Explicit
-             ? StateBlockApplyPublication::PeReplayRequired
-             : StateBlockApplyPublication::BackendAuthoritative;
+    StateBlockCaptureDisposition) noexcept {
+  return StateBlockApplyPublication::PeReplayRequired;
 }
 
 enum class StateBlockCaptureCategory : std::uint8_t {

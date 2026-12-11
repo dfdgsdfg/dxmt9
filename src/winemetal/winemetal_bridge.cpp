@@ -993,9 +993,12 @@ extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void* args) {
                    static_cast<unsigned long>(status));
     return status;
   }
-  bridgeTraceLog("dxmt9_winemetal_unix_call: handle=0x%llx code=%u dispatcher=%p",
-                 static_cast<unsigned long long>(state.handle), code,
-                 reinterpret_cast<void*>(state.dispatcher));
+  static const bool traceEnabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Trace);
+  if (traceEnabled) [[unlikely]] {
+    bridgeTraceLog("dxmt9_winemetal_unix_call: handle=0x%llx code=%u dispatcher=%p",
+                   static_cast<unsigned long long>(state.handle), code,
+                   reinterpret_cast<void*>(state.dispatcher));
+  }
 #if DXMT9_BRIDGE_PERF_COUNTERS
   const bool record_perf = bridgePerfEnabledFlag();
   const bool trace_calls = bridgeTraceCallsEnabled();
