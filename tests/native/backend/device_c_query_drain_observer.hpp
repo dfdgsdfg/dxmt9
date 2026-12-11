@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core_query_observer.hpp"
+#include "d3d9/core_query_observer.hpp"
 #include "util/log/log.hpp"
 
 #include <array>

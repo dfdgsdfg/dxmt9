@@ -52,10 +52,10 @@ pe_semantic_batch_spec = executable(
   'dxmt9-pe-semantic-batch-spec',
   [
     'pe_semantic_batch_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-    '../../../src/d3d9/d3d9_pe_batch.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
+    'legacy_oracle/d3d9_pe_batch.cpp',
+    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
@@ -77,9 +77,9 @@ pe_semantic_owner_spec = executable(
   [
     'pe_semantic_owner_spec.cpp',
     '../../../src/d3d9/d3d9_pe_producer.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
+    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
@@ -111,9 +111,9 @@ pe_append_preparation_spec = executable(
   'dxmt9-pe-append-preparation-spec',
   ['pe_append_preparation_spec.cpp',
    '../../../src/d3d9/d3d9_pe_producer.cpp',
-   '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-   '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
-   '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp'],
+   'legacy_oracle/d3d9_pe_chunk_builder.cpp',
+   'legacy_oracle/d3d9_pe_chunk_draw.cpp',
+   'legacy_oracle/d3d9_pe_chunk_nondraw.cpp'],
   include_directories: [dxmt9_inc, include_directories('../../../src/d3d9')],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
@@ -374,10 +374,10 @@ pe_chunk_record_value_spec = executable(
   'dxmt9-pe-chunk-record-value-spec',
   [
     'pe_chunk_record_value_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-    '../../../src/d3d9/d3d9_pe_batch.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
+    'legacy_oracle/d3d9_pe_batch.cpp',
+    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
@@ -424,8 +424,8 @@ pe_commit_transition_spec = executable(
   'dxmt9-pe-commit-transition-spec',
   [
     'pe_commit_transition_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
+    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
@@ -494,9 +494,9 @@ pe_producer_differential_spec = executable(
   [
     'pe_producer_differential_spec.cpp',
     '../../../src/d3d9/d3d9_pe_producer.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
+    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
@@ -591,9 +591,9 @@ wave4_pe_ring_warm_pin_prop_spec = executable(
   [
     'wave4_pe_ring_warm_pin_prop_spec.cpp',
     '../../../src/d3d9/d3d9_pe_producer.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_builder.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_draw.cpp',
-    '../../../src/d3d9/d3d9_pe_chunk_nondraw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
+    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
+    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
