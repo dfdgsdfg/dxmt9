@@ -810,7 +810,8 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     std::uint64_t slotFlags = D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY |
                               (syncRequired ? D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED : 0ull);
     if (sr->chunkUsedPayloadFirst) {
-      slotFlags |= D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST;
+      slotFlags |=
+          D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST | D9C_SHARED_COMMAND_SLOT_FLAG_SHARED_HANDLES;
     }
     if (sr->chunkHasInStreamUploadCommit) {
       slotFlags |= D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT;

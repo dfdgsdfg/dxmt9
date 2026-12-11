@@ -1693,6 +1693,30 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
     prefetchedPsoKeys_.clear();
   }
 
+  // Steady-state O(handles) skip: when every shader handle in the current chunk
+  // and queued lookahead chunks is already warm in `prefetchedShaderHandles_`,
+  // avoid re-parsing up to 32*(1+L) chunk records on every chunk replay.
+  auto hasUnseenShaderHandle = [&](std::span<const DirectWireHandleRef> handles) -> bool {
+    for (const auto& h : handles) {
+      if (h.kind == D9C_CHUNK_HANDLE_KIND_SHADER && h.handle) {
+        const u64 vsTag = h.handle.value << 1u;
+        const u64 psTag = vsTag | 1ull;
+        if (prefetchedShaderHandles_.find(vsTag) == prefetchedShaderHandles_.end() &&
+            prefetchedShaderHandles_.find(psTag) == prefetchedShaderHandles_.end()) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+  bool anyUnseenShader = hasUnseenShaderHandle(currentHandles);
+  for (std::size_t idx = 0u; !anyUnseenShader && idx < lookaheadChunks.size(); ++idx) {
+    anyUnseenShader = hasUnseenShaderHandle(lookaheadChunks[idx].handles);
+  }
+  if (!anyUnseenShader) {
+    return;
+  }
+
   constexpr u32 kMaxNewShadersPerChunk = 8u;
   constexpr u32 kMaxPrefetchedPsosPerChunk = 4u;
   constexpr u32 kMaxRecordsPerChunk = 32u;

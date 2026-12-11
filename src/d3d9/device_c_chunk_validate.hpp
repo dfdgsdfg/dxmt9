@@ -89,6 +89,7 @@ struct CommandChunkValidationResult {
 
 struct CommandChunkValidationScratch {
   std::vector<std::uint8_t> referencedHandles;
+  bool sharedHandles = false;
 };
 
 CommandChunkValidationResult validateCommandChunk(std::span<const std::byte> blob,
@@ -100,9 +101,10 @@ CommandChunkValidationResult validateCommandChunk(std::span<const std::byte> blo
                                                   const CommandChunkEnvelope& envelope,
                                                   ImportedChunkView* out = nullptr) noexcept;
 
-CommandChunkValidationResult validatePayloadFirstCommandChunk(
-    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
-    ImportedChunkView* out = nullptr) noexcept;
+CommandChunkValidationResult validatePayloadFirstCommandChunk(std::span<const std::byte> blob,
+                                                              const CommandChunkEnvelope& envelope,
+                                                              ImportedChunkView* out = nullptr,
+                                                              bool sharedHandles = false) noexcept;
 
 // Rebuilds the span-only imported view after verifying disjoint region geometry
 // and O(recordCount) record bounds/opcodes. Preserves a safe internal contract
