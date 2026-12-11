@@ -4,7 +4,8 @@ EXTENDS Naturals, Sequences, FiniteSets, TLC
 CONSTANTS
   SourceHashes,
   X8Masks,
-  BoolSet,
+  AlphaTestModes,
+  FogModes,
   OmitFcFromL2Key,
   IgnoreAlphaTestFc
 
@@ -17,11 +18,11 @@ VARIABLES
 vars == <<libCache, libCompileCount, psoCache, lastServed>>
 
 Variant ==
-  [source: SourceHashes, x8Mask: X8Masks, alphaTest: BoolSet, fog: BoolSet]
+  [source: SourceHashes, x8Mask: X8Masks, alphaTest: AlphaTestModes, fog: FogModes]
 
 L2Key(v) ==
   IF OmitFcFromL2Key
-  THEN <<v.source, 0, FALSE, FALSE>>
+  THEN <<v.source, 0, 0, 0>>
   ELSE <<v.source, v.x8Mask, v.alphaTest, v.fog>>
 
 Init ==
@@ -51,7 +52,7 @@ RequestPso(v) ==
                     x8Mask |-> v.x8Mask,
                     alphaTest |-> v.alphaTest,
                     fog |-> v.fog,
-                    hasDiscard |-> IF IgnoreAlphaTestFc THEN TRUE ELSE v.alphaTest
+                    hasDiscard |-> IF IgnoreAlphaTestFc THEN TRUE ELSE (v.alphaTest # 0)
                  ]
              IN /\ psoCache' = psoCache @@ (k :> pso)
                 /\ lastServed' = <<[variant |-> v, pso |-> pso]>>
@@ -73,6 +74,6 @@ SpecializedPsoMatchesVariant ==
 
 EarlyZPreservedWhenAlphaTestOff ==
   \A k \in DOMAIN psoCache :
-    ~psoCache[k].alphaTest => ~psoCache[k].hasDiscard
+    (psoCache[k].alphaTest = 0) => ~psoCache[k].hasDiscard
 
 ====

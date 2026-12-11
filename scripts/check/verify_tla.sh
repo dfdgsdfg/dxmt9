@@ -79,7 +79,7 @@ normal_models=(
 
 expected_normal_count=65
 expected_progress_count=4
-expected_counterexample_count=166
+expected_counterexample_count=167
 expected_cfg_count=235
 progress_configs=(
   TracingGpuRetirement.progress
@@ -251,6 +251,7 @@ counterexample_models=(
   "CrossChunkRenderGraph|.discard-before-cross-chunk-sample.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "CrossChunkRenderGraph|.discard-present-source.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "CrossChunkRenderGraph|.partial-surface-op-discard.counterexample|Invariant ObservedMemoryMatchesReference is violated"
+  "CrossChunkRenderGraph|.discard-non-discardable-ds-at-present.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "AsyncPsoPrefetch|.duplicate-compile.counterexample|Invariant SingleFlight is violated"
   "AsyncPsoPrefetch|.prefetch-overflow.counterexample|Invariant PrefetchCapBounded is violated"
   "AsyncPsoPrefetch|.fifo-starves-urgent.counterexample|Invariant UrgentNoHeadOfLineBlock is violated"
