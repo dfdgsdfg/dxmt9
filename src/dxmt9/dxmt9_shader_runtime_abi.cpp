@@ -314,29 +314,12 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
     res = b.emit(ValueType::f32Ty(4u), ConstructVec{{d0, d0, d0, b.constF32(1.0f)}, 4u});
   }
 
-  if (stage < core::kMaxSamplers) {
-    const bool staticX8 =
-        !abi.useFunctionConstants && ((abi.x8AlphaOneTextureMask & (1u << stage)) != 0u);
-    if (staticX8 || abi.useFunctionConstants) {
-      ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
-      ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u}, origPrecision);
-      ValueId bl = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 2u}, origPrecision);
-      ValueId one = b.constF32(1.0f);
-      ValueId forced =
-          b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u}, origPrecision);
-      if (staticX8) {
-        res = forced;
-      } else {
-        ValueId fcMask =
-            b.emit(ValueType::u32Ty(1u), LoadFunctionConstant{FunctionConstantId::X8AlphaOneMask});
-        ValueId bit = b.constU32(1u << stage);
-        ValueId masked = b.emit(ValueType::u32Ty(1u), BinaryOp{BinaryKind::BitAnd, fcMask, bit});
-        ValueId zeroU = b.constU32(0u);
-        ValueId isX8 = b.emit(ValueType::boolTy(1u), BinaryOp{BinaryKind::Ne, masked, zeroU});
-        res = b.emit(ValueType::f32Ty(4u), TernaryOp{TernaryKind::Select, isX8, forced, res},
-                     origPrecision);
-      }
-    }
+  if (stage < core::kMaxSamplers && ((abi.x8AlphaOneTextureMask & (1u << stage)) != 0u)) {
+    ValueId r = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 0u}, origPrecision);
+    ValueId g = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 1u}, origPrecision);
+    ValueId bl = b.emit(ValueType::f32Ty(1u), ExtractLane{res, 2u}, origPrecision);
+    ValueId one = b.constF32(1.0f);
+    res = b.emit(ValueType::f32Ty(4u), ConstructVec{{r, g, bl, one}, 4u}, origPrecision);
   }
   return res;
 }

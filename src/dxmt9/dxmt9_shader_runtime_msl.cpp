@@ -493,7 +493,6 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       out << "};\n";
     }
     if (abi.useFunctionConstants) {
-      out << "constant uint dxmt9_fc_x8_mask [[function_constant(0)]];\n";
       out << "constant uint dxmt9_fc_alpha_test [[function_constant(1)]];\n";
       out << "constant uint dxmt9_fc_fog [[function_constant(2)]];\n";
     }

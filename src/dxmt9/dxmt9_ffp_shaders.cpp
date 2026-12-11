@@ -1163,20 +1163,14 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     out << "};\n";
   }
   if (fcEnabled) {
-    out << "constant uint dxmt9_fc_x8_mask [[function_constant(0)]];\n";
     out << "constant uint dxmt9_fc_alpha_test [[function_constant(1)]];\n";
     out << "constant uint dxmt9_fc_fog [[function_constant(2)]];\n";
   }
-  if (context.x8AlphaOneTextureMask != 0u || (fcEnabled && hasTextureParams)) {
+  if (context.x8AlphaOneTextureMask != 0u) {
     out << "inline float4 dxmt9_x8_alpha_one(float4 color) {\n";
     out << "  color.a = 1.0f;\n";
     out << "  return color;\n";
     out << "}\n";
-    if (fcEnabled) {
-      out << "inline float4 dxmt9_maybe_x8(float4 color, bool x8) {\n";
-      out << "  return x8 ? float4(color.rgb, 1.0f) : color;\n";
-      out << "}\n";
-    }
   }
   // R-BACK-12.22..12.26 MSL routing — when argbufHybrid is set, the
   // fragment entry point takes a single argument buffer at slot 30 for
@@ -1348,10 +1342,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
         sample = "float4(float3(" + sample + "), 1.0f)";
       }
     }
-    if (fcEnabled) {
-      sample = "dxmt9_maybe_x8(" + sample + ", (dxmt9_fc_x8_mask & (1u << " +
-               std::to_string(stage) + "u)) != 0u)";
-    } else if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
+    if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
       sample = "dxmt9_x8_alpha_one(" + sample + ")";
     }
     return sample;
