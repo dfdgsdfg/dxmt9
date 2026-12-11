@@ -65,10 +65,6 @@ inline id<MTLFunction> mtlFunction(WMT::Function fn) noexcept {
   return (__bridge id<MTLFunction>)(void*)fn.handle;
 }
 
-inline id<MTLBinaryArchive> mtlBinaryArchive(WMT::BinaryArchive arch) noexcept {
-  return (__bridge id<MTLBinaryArchive>)(void*)arch.handle;
-}
-
 inline id<MTLSharedEvent> mtlSharedEvent(WMT::SharedEvent ev) noexcept {
   return (__bridge id<MTLSharedEvent>)(void*)ev.handle;
 }
@@ -352,34 +348,6 @@ inline WMT::Reference<WMT::Function> newFunctionDirect(WMT::Library library,
   @autoreleasepool {
     NSString* nsName = [NSString stringWithUTF8String:name];
     id<MTLFunction> fn = nsName ? [mtlLibrary(library) newFunctionWithName:nsName] : nil;
-    return adoptNewRetained<WMT::Function>(fn);
-  }
-}
-
-inline WMT::Reference<WMT::Function> newFunctionWithConstantsDirect(
-    WMT::Library library, const char* name, const FragmentFunctionConstants& fc) noexcept {
-  if (!library || !name) {
-    return {};
-  }
-  @autoreleasepool {
-    NSString* nsName = [NSString stringWithUTF8String:name];
-    if (!nsName) {
-      return {};
-    }
-    MTLFunctionConstantValues* cv = [[MTLFunctionConstantValues alloc] init];
-    if (!cv) {
-      return {};
-    }
-    const std::uint32_t x8Mask = fc.x8AlphaOneTextureMask;
-    const std::uint32_t alphaTest = fc.alphaTestFunc;
-    const std::uint32_t fog = fc.fogConfig;
-    [cv setConstantValue:&x8Mask type:MTLDataTypeUInt atIndex:0];
-    [cv setConstantValue:&alphaTest type:MTLDataTypeUInt atIndex:1];
-    [cv setConstantValue:&fog type:MTLDataTypeUInt atIndex:2];
-    NSError* error = nil;
-    id<MTLFunction> fn =
-        [mtlLibrary(library) newFunctionWithName:nsName constantValues:cv error:&error];
-    [cv release];
     return adoptNewRetained<WMT::Function>(fn);
   }
 }

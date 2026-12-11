@@ -59,13 +59,14 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
   concurrent subsystems are formally verified in TLA+ (`specs/verification/`).
 
 `src/dxmt9/` runtime internals: `dxmt9_command_queue.mm` (submission
-+ completion waterline + static/transient split `MTLResidencySet` + SPSC completion deque),
++ completion waterline + static/transient split `MTLResidencySet` + SPSC completion deque + adaptive open-pass deferred CB timeout),
 `dxmt9_direct_metal_draw.mm` / `dxmt9_direct_metal_pass.mm` (Metal 4
-DirectWire pass/draw encode, `CbHazardTracker` 32-slot `MTLFence` pool + RAW/WAW vs WAR visibility barriers,
-dynamic vertex strides, direct immutable VS/PS constant banks + cross-CB `constRing_` retention,
-Wine/WoW64 zero-copy UMA upload ring + in-stream `DISCARD` rename),
-`dxmt9_pipeline_cache.mm` (PSO cache + FFP/tile-FFP selection + lookahead
-async PSO prefetch), `dxmt9_presenter.mm` (owns `CAMetalLayer` + drawable +
+DirectWire pass/draw encode, `CbHazardTracker` 32-slot `MTLFence` pool + 8-slot multi-reader WAR tracking + RAW/WAW vs WAR visibility barriers,
+`CrossFrameTransientLedger` cross-frame Store Elision, `MTL4CounterHeap` GPU timestamps,
+dynamic vertex strides, direct immutable VS/PS constant banks + contiguous `buffer(0)` for relative-indexed VS + cross-CB `constRing_` retention,
+Wine/WoW64 zero-copy UMA upload ring for dynamic buffers + in-stream `Texture::LockRect` uploads + in-stream `DISCARD` rename),
+`dxmt9_pipeline_cache.mm` / `dxmt9_metal_async_compile.mm` (native `MTL4Compiler` + layered `MTL4Archive` PSO cache + FFP/tile-FFP selection + lookahead
+async PSO prefetch), `dxmt9_presenter.mm` (owns `CAMetalLayer` + drawable + fence-synchronized Metal 4 present +
 display refresh rate + pre-acquire/boundary policy), `dxmt9_blit_encoders.mm`,
 `dxmt9_capture` / `dxmt9_signposts` / `dxmt9_perf_counters` (debug surfaces).
 Unix ingress (`src/d3d9/device_c_dense_table.hpp`, `device_c_chunk_registry.cpp`)
