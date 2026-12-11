@@ -1009,8 +1009,7 @@ void testSourceContracts(const std::filesystem::path& root) {
   checkContains(misc, "const ULONG refs = refs_.fetch_sub(1) - 1;",
                 "StateBlock Release stays atomic");
   checkContains(fault, "DXMT9_PE_STATEBLOCK_FAULT", "StateBlock fault seam is explicitly named");
-  checkBefore(misc, "const HRESULT hr = hr32(dxmt9c_stateblock_capture(sb_));",
-              "dxmt9PeConsumeStateBlockEnteredFault(",
+  checkBefore(misc, "dxmt9c_stateblock_capture(sb_)", "dxmt9PeConsumeStateBlockEnteredFault(",
               "CaptureEntered is sampled only after the backend call");
   check(countOccurrences(
             misc, "if (diagnostics_)\n        diagnostics_->notifyStateBlockFault(true") >= 2u,
