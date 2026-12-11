@@ -18,7 +18,7 @@ This root document is only the project-level overview. Detailed implementation a
 | Backend | partial | [backend/gap](backend/gap.md) | [backend/log](backend/log.md) | DirectWireEncode over Shared-Ring, Metal backend, command queue, resources, encoder lifecycle. |
 | D3D9 Renderer | partial / default L1 | [d3d9-renderer/gap](d3d9-renderer/gap.md) | [d3d9-renderer/log](d3d9-renderer/log.md) | Modern renderer with default passcoalesce-only L1 path. |
 | Deployment | partial | [deploy/gap](deploy/gap.md) | [deploy/log](deploy/log.md) | Wine PE / winemetal builtin and app-local deployment. |
-| Verification | partial | [verification/gap](verification/gap.md) | [verification/log](verification/log.md) | Active 139-config TLA+ suite (`SegmentedTransportV1` & `DirectWireEncodeLifecycle` baseline green); `SharedRingTransport.tla` (`R-VERIF-2.26`) and shared-ring native/GPU/wild gates open. |
+| Verification | partial | [verification/gap](verification/gap.md) | [verification/log](verification/log.md) | Active 236-config TLA+ suite (65 safety + 4 progress + 167 counterexample configs) including Metal 4, TBDR cross-chunk liveness, UMA ring, and unified shader IR models. |
 | Tests | partial | [tests/gap](tests/gap.md) | [tests/log](tests/log.md) | Test corpus, Wine conformance, and unit-first DoD gaps. |
 | Experiments | partial | [experiments/gap](experiments/gap.md) | [experiments/log](experiments/log.md) | Wild integration experiment coverage. |
 | Benchmarks | not started | [benchmarks/gap](benchmarks/gap.md) | [benchmarks/log](benchmarks/log.md) | Benchmark harness, workloads, and regression-policy gaps. |

@@ -21,7 +21,7 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT_DEBUG_FFP_ALPHA` / `DXMT_DEBUG_FFP_TEXTURE` / `DXMT_DEBUG_FFP_UV` | FFP pipeline debug toggles | `0` |
 | `DXMT_DEBUG_DISABLE_SHADER_ARCHIVE` | Skip shader archive load/save | `0` |
 | `DXMT9_SHADER_AIR_BACKEND` | Opt-in experimental clean-room direct AIR `.metallib` shader backend (`R-CORE-SHADER-10.5`); falls back automatically to MSL when unsupported or on error | `0` |
-| `DXMT9_DIRECT_ARGBUF` | Direct-wire slot-30 Direct Argument Buffer writer with 8x32 VS float constant bank splitting (`dxmt9_vs_const_banks.hpp`) and fragment resource-array table caching. Default ON (`1`); set `0` to fall back to direct slot 0/3/resource bindings. | `1` |
+| `DXMT9_DIRECT_ARGBUF` | Opt-in legacy slot-30 Direct Argument Buffer writer with fragment resource-array table caching. Default OFF (`0`); Metal 4 `MTL4ArgumentTable` with direct 8×32 VS float constant banks at `[[buffer(21..28)]]` is the active default path. | `0` |
 | `DXMT9_TILE_FFP` | FFP route selector with values `off` / `auto` / `force`. `off` is the default portable provider. `auto` currently fails closed to portable (`R-BACK-13.7`). `force` is a correctness-invalid diagnostic for focused full-attachment fixtures. Read once at first use by `selectTileFfpForPass`. | `off` |
 | `DXMT_DISABLE_ALPHA_TEST` | Disable alpha-test state and strip generated alpha-test `discard_fragment()` from FFP/translated fragment source; participates in the shader debug-env key. Correctness-invalid diagnostic for paired probes | `0` |
 | `DXMT9_DISCARD_RANGE_UPLOAD` | Route Default-pool dynamic `DISCARD` writable unlocks through exact-range upload instead of full-buffer upload and skip full-backing `DISCARD` zero-fill. Default ON (`1`); set `0` to restore full-buffer zero-fill and full upload | `1` |
@@ -41,4 +41,5 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT9_VSYNC_OFF_FRAME_LATENCY` | Overrides the effective present-ordinal frame latency (`1..3`) used when `D3DPRESENT_INTERVAL_IMMEDIATE` is active and max frame latency is still at `core::kDefaultFrameLatency` | `3` |
 | `DXMT9_MAX_CHUNKS_PER_CB` | Maximum number of DirectWire command chunks coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
 | `DXMT9_MAX_PASSES_PER_CB` | Maximum number of opened Metal render passes coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
-| `DXMT9_DEFERRED_CB_TIMEOUT_MS` | Idle timeout in milliseconds before flushing an open deferred Metal command buffer when the DirectWire encode queue is empty (`>= 1`) | `3` |
+| `DXMT9_MAX_IN_PASS_QUERIES_PER_CB` | Maximum number of in-pass occlusion queries coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `256` |
+| `DXMT9_DEFERRED_CB_TIMEOUT_MS` | Idle timeout in milliseconds before flushing an open deferred Metal command buffer when the DirectWire encode queue is empty (`>= 1`) | `12` |
