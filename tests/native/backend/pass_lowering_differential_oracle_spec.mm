@@ -245,6 +245,13 @@ void emitClear(Wire& w, unsigned flags, unsigned color, float z = 1.0f, unsigned
   w.record(D9C_COMMAND_RECORD_CLEAR, bytes);
 }
 
+void emitSetPsConstF(Wire& w, unsigned startReg, std::array<float, 4> val) {
+  std::vector<std::byte> bytes;
+  append(bytes, D9CCommandChunkWireSetConst{startReg, 1u});
+  append(bytes, val);
+  w.record(D9C_COMMAND_RECORD_SET_PS_CONST_F, bytes);
+}
+
 void emitDrawQuad(Wire& w, float x0, float y0, float x1, float y1, float z, unsigned color) {
   D9CCommandChunkWireDrawHeader h{};
   h.primitiveType = 4;  // D3DPT_TRIANGLELIST
@@ -818,6 +825,85 @@ std::vector<std::uint32_t> makePs3OffsetUvSample() {
   };
 }
 
+// ps_3_0: `mov r0.xy, v0; mov r0.zw, c1; texldl r1, r0, s0; add oC0, r1, c0`
+std::vector<std::uint32_t> makePs3MovTexldlAddConst(float addR, float addG, float addB) {
+  return {
+      0xFFFF0300u,
+      d3dInst(81u /* DEF */, 5u),
+      d3dDst(2u /* CONST */, 0u),
+      f32Bits(addR),
+      f32Bits(addG),
+      f32Bits(addB),
+      f32Bits(0.0f),
+      d3dInst(81u /* DEF */, 5u),
+      d3dDst(2u /* CONST */, 1u),
+      f32Bits(0.0f),
+      f32Bits(0.0f),
+      f32Bits(0.0f),
+      f32Bits(0.0f),
+      d3dInst(31u /* DCL */, 2u),
+      0x80000005u,  // TEXCOORD0
+      d3dDst(1u /* INPUT */, 0u),
+      d3dInst(31u /* DCL */, 2u),
+      0x90000000u,  // 2D sampler 0
+      d3dDst(10u /* SAMPLER */, 0u),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(0u /* TEMP */, 0u, 0x3u),
+      d3dSrc(1u /* INPUT */, 0u),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(0u /* TEMP */, 0u, 0xcu),
+      d3dSrc(2u /* CONST */, 1u),
+      d3dInst(95u /* TEXLDL */, 3u),
+      d3dDst(0u /* TEMP */, 1u),
+      d3dSrc(0u /* TEMP */, 0u),
+      d3dSrc(10u /* SAMPLER */, 0u),
+      d3dInst(2u /* ADD */, 3u),
+      d3dDst(0u /* TEMP */, 1u),
+      d3dSrc(0u /* TEMP */, 1u),
+      d3dSrc(2u /* CONST */, 0u),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(8u /* COLOROUT */, 0u),
+      d3dSrc(0u /* TEMP */, 1u),
+      0x0000FFFFu,
+  };
+}
+
+// ps_3_0: `mad r0.xy, vPos.xy, c0.xy, c0.zw; texld r1, r0, s0; add oC0, r1, c1`
+std::vector<std::uint32_t> makePs3VPosMadAddConst(float addR, float addG, float addB) {
+  return {
+      0xFFFF0300u,
+      d3dInst(81u /* DEF */, 5u),
+      d3dDst(2u /* CONST */, 1u),
+      f32Bits(addR),
+      f32Bits(addG),
+      f32Bits(addB),
+      f32Bits(0.0f),
+      d3dInst(31u /* DCL */, 2u),
+      0x80000000u,
+      d3dDst(17u /* MISCTYPE */, 0u, 0x3u),  // vPos.xy
+      d3dInst(31u /* DCL */, 2u),
+      0x90000000u,  // 2D sampler 0
+      d3dDst(10u /* SAMPLER */, 0u),
+      d3dInst(4u /* MAD */, 4u),
+      d3dDst(0u /* TEMP */, 0u, 0x3u),
+      d3dSrc(17u /* MISCTYPE */, 0u),
+      d3dSrc(2u /* CONST */, 0u, 0xe4u),
+      d3dSrc(2u /* CONST */, 0u, 0xeeu),
+      d3dInst(66u /* TEX */, 3u),
+      d3dDst(0u /* TEMP */, 1u),
+      d3dSrc(0u /* TEMP */, 0u),
+      d3dSrc(10u /* SAMPLER */, 0u),
+      d3dInst(2u /* ADD */, 3u),
+      d3dDst(0u /* TEMP */, 1u),
+      d3dSrc(0u /* TEMP */, 1u),
+      d3dSrc(2u /* CONST */, 1u),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(8u /* COLOROUT */, 0u),
+      d3dSrc(0u /* TEMP */, 1u),
+      0x0000FFFFu,
+  };
+}
+
 // Scene 7: Live Metal 4 1:1 2-Pass Post-Process Subpass Fusion (`setColorAttachmentMap:` + `[[color(1)]]`).
 SceneOutput runScene7SubpassFusion1To1(PassLoweringMode mode) {
   ModeFixture f(mode);
@@ -1082,6 +1168,158 @@ SceneOutput runScene13MidChunkIslandAfterOpenPassAndStretchRect(PassLoweringMode
   return {f.readback(f.backbuffer), f.stats()};
 }
 
+// Scene 14: Store-Keeping Subpass Fusion on a LIVE intermediate RT!
+// Pass 0 writes `inter`, Pass 1 samples `inter` 1:1 -> `outA`, Pass 2 reads BOTH `inter` (still
+// live!) and `outA` -> `backbuffer`. TBDR fuses Pass 0 + Pass 1 with `MTLStoreActionStore` kept
+// on `inter` (eliminating Pass 1's DRAM read + pass split) while keeping `inter` intact for Pass 2!
+SceneOutput runScene14StoreKeepingSubpassFusionLiveInter(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  const auto inter = f.createRtTexture();
+  const auto outA = f.createRtTexture();
+  D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.125f));
+  D9CShader* psCombine = f.createPixelShader(makePs3DualSampleMul());
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  // Pass 0: Producer writes inter RT.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff406080u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xffa0c060u);
+
+  // Pass 1: Consumer reads inter 1:1 -> outA (inter is STILL LIVE for Pass 2!).
+  emitBindFusedPassState(w, {outA.surf, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, psPost, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawIndexedQuadUv(w, 0.5f, 0xffffffffu);
+
+  // Non-pass StretchRect separates Pass 2 so Pass 0+1 must store `inter` to DRAM for Pass 2!
+  const auto dummy = f.createRtTexture();
+  emitStretchRect(w, outA.surf, dummy.surf);
+
+  // Pass 2: Reads BOTH `inter` (from DRAM!) and `outA` -> backbuffer.
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, outA.tex, nullptr, nullptr}, psCombine, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuadUv(w, 0.5f, 0xffffffffu);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
+// Scene 15: Ping-Pong WAR External-Sample Alias Fail-Closed (`rtB -> rtA -> rtB`).
+// Pass 0 reads `rtB` (externally) and writes `rtA`; Pass 1 reads `rtA` 1:1 and writes `rtB`.
+// TBDR MUST fail closed (cannot bind `rtB` as both pass color attachment and sampled texture!).
+SceneOutput runScene15PingPongWarAliasFailClosed(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  const auto rtA = f.createRtTexture();
+  const auto rtB = f.createRtTexture();
+  D9CShader* psStep1 = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.0625f, 0.0f));
+  D9CShader* psStep2 = f.createPixelShader(makePs3SampleAddConst(0.0f, 0.125f, 0.25f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  // Seed rtB in a separate chunk first so Pass 0 reads populated rtB.
+  emitBindFusedPassState(w, {rtB.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff304050u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xff804020u);
+  f.submit(w);
+
+  Wire w2;
+  // Pass 0: samples rtB externally, writes rtA.
+  emitBindFusedPassState(w2, {rtA.surf, nullptr, nullptr, nullptr}, nullptr,
+                         {rtB.tex, nullptr, nullptr, nullptr}, psStep1, 0x144u, baseRs);
+  emitClear(w2, 1u, 0xff000000u);
+  emitDrawQuadUv(w2, 0.5f, 0xffffffffu);
+
+  // Pass 1: samples rtA 1:1, overwrites rtB -> WAR alias with Pass 0! MUST NOT fuse!
+  emitBindFusedPassState(w2, {rtB.surf, nullptr, nullptr, nullptr}, nullptr,
+                         {rtA.tex, nullptr, nullptr, nullptr}, psStep2, 0x144u, baseRs);
+  emitClear(w2, 1u, 0xff000000u);
+  emitDrawQuadUv(w2, 0.5f, 0xffffffffu);
+
+  // Copy rtB -> backbuffer for readback comparison.
+  emitStretchRect(w2, rtB.surf, f.backbuffer);
+  f.submit(w2);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
+// Scene 16: PS Affine Coordinate Lattice (`mov` + `texldl` AND `vPos` `mad` with 8-triangle mesh)
+// 3-Stage Subpass Fusion on Apple Silicon Metal 4 GPU!
+SceneOutput runScene16PsMovTexldlAndVPosSubpassFusion(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  const auto interA = f.createRtTexture();
+  const auto interB = f.createRtTexture();
+  D9CShader* psMovTexldl = f.createPixelShader(makePs3MovTexldlAddConst(0.125f, 0.125f, 0.0625f));
+  D9CShader* psVPosMad = f.createPixelShader(makePs3VPosMadAddConst(0.0625f, 0.1875f, 0.25f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  // Subpass 0: Producer writes interA.
+  emitBindFusedPassState(w, {interA.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff203040u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xff705030u);
+
+  // Subpass 1: `mov r0.xy, v0` + `texldl r1, r0, s0` reads interA -> writes interB.
+  emitBindFusedPassState(w, {interB.surf, nullptr, nullptr, nullptr}, nullptr,
+                         {interA.tex, nullptr, nullptr, nullptr}, psMovTexldl, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawIndexedQuadUv(w, 0.5f, 0xffffffffu);
+
+  // Subpass 2: `mad r0.xy, vPos.xy, c0.xy, c0.zw; texld` reads interB -> writes backbuffer
+  // using an 8-triangle 2x2 tiled mesh (`primitiveCount = 8`, no TEXCOORD in FVF = 0x44)!
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {interB.tex, nullptr, nullptr, nullptr}, psVPosMad, 0x44u, baseRs);
+  emitSetPsConstF(w, 0u,
+                  {1.0f / static_cast<float>(kSize), 1.0f / static_cast<float>(kSize),
+                   0.5f / static_cast<float>(kSize), 0.5f / static_cast<float>(kSize)});
+  emitClear(w, 1u, 0xff000000u);
+  {
+    const float h = static_cast<float>(kSize) * 0.5f;
+    std::vector<Vertex> gridVerts;
+    for (int gy = 0; gy < 2; ++gy) {
+      for (int gx = 0; gx < 2; ++gx) {
+        const auto q = quadVertices(gx * h, gy * h, (gx + 1) * h, (gy + 1) * h, 0.5f, 0xffffffffu);
+        gridVerts.insert(gridVerts.end(), q.begin(), q.end());
+      }
+    }
+    D9CCommandChunkWireDrawHeader dh{};
+    dh.primitiveType = 4;  // D3DPT_TRIANGLELIST
+    dh.primitiveCount = 8; // > 2 triangles! Only VPOS proof allows arbitrary geometry!
+    dh.stride = sizeof(Vertex);
+    Section up{D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, 1,
+               static_cast<unsigned>(gridVerts.size() * sizeof(Vertex)), {}};
+    up.bytes.resize(gridVerts.size() * sizeof(Vertex));
+    std::memcpy(up.bytes.data(), gridVerts.data(), up.bytes.size());
+    w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, makeStatePayload(dh, {up}));
+  }
+
+  // Trailing clear proves interA and interB are dead after Subpass 2.
+  emitBindFusedPassState(w, {interA.surf, interB.surf, nullptr, nullptr}, nullptr, {}, nullptr,
+                         0x44u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
 void verifyResolver() {
   check(resolvePassLoweringMode(nullptr) == PassLoweringMode::Tbdr, "nullptr -> Tbdr");
   check(resolvePassLoweringMode("") == PassLoweringMode::Tbdr, "empty -> Tbdr");
@@ -1224,8 +1462,37 @@ int main() {
     check(tbdr.stats.openedPasses < cons.stats.openedPasses,
           "TBDR opened strictly fewer passes across multi-chunk open-pass + mid-chunk island");
   }
+  {
+    const auto cons = runScene14StoreKeepingSubpassFusionLiveInter(PassLoweringMode::Conservative);
+    const auto tbdr = runScene14StoreKeepingSubpassFusionLiveInter(PassLoweringMode::Tbdr);
+    checkExactParity("scene14-store-keeping-subpass-fusion-live-inter", cons, tbdr);
+    check(tbdr.stats.fusedSubpasses == 1u,
+          "TBDR fused live-intermediate producer+consumer via Store-Keeping Subpass Fusion");
+    check(tbdr.stats.elidedSubpassStores == 0u,
+          "TBDR kept MTLStoreActionStore on live intermediate RT");
+    check(tbdr.stats.openedPasses < cons.stats.openedPasses,
+          "TBDR opened strictly fewer passes on Store-Keeping Subpass Fusion");
+  }
+  {
+    const auto cons = runScene15PingPongWarAliasFailClosed(PassLoweringMode::Conservative);
+    const auto tbdr = runScene15PingPongWarAliasFailClosed(PassLoweringMode::Tbdr);
+    checkExactParity("scene15-ping-pong-war-alias-fail-closed", cons, tbdr);
+    check(tbdr.stats.fusedSubpasses == 0u,
+          "TBDR failed closed on ping-pong WAR external-sample alias");
+  }
+  {
+    const auto cons = runScene16PsMovTexldlAndVPosSubpassFusion(PassLoweringMode::Conservative);
+    const auto tbdr = runScene16PsMovTexldlAndVPosSubpassFusion(PassLoweringMode::Tbdr);
+    checkExactParity("scene16-ps-mov-texldl-and-vpos-subpass-fusion", cons, tbdr);
+    check(tbdr.stats.fusedSubpasses == 2u,
+          "TBDR fused 3-stage mov+texldl and 8-tri VPOS mad chain into 1 Metal 4 pass");
+    check(tbdr.stats.elidedSubpassStores == 2u,
+          "TBDR elided both transient intermediate stores in mov+texldl+VPOS chain");
+    check(tbdr.stats.openedPasses + 2u == cons.stats.openedPasses,
+          "TBDR reduced 3 render passes to 1 on mov+texldl+VPOS chain");
+  }
 
   std::printf(
-      "PASS: pass_lowering_differential_oracle_spec (13 Metal 4 GPU scenes + resolver)\n");
+      "PASS: pass_lowering_differential_oracle_spec (16 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

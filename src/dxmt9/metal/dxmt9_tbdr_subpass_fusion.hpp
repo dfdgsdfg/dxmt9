@@ -246,15 +246,25 @@ inline bool verifyPassReorderSafety(std::span<const ChunkPassDag::DagEvent> even
 }
 
 // ---------------------------------------------------------------------------
-// Metal 4 1:1 TBDR Subpass Fusion Planner
+// Metal 4 Multi-RT (up to 4) x Multi-Subpass (up to 4) TBDR Fusion Planner
 // ---------------------------------------------------------------------------
-// Fuses consecutive producer->consumer passes into a single Metal 4 render pass
-// using `MTL4RenderPassDescriptor.supportColorAttachmentMapping = YES`,
+// Fuses consecutive producer->consumer passes (e.g. 2-pass post-process or
+// 3-RT G-Buffer -> Lighting -> ToneMap) into a SINGLE Metal 4 render pass using
+// `MTL4RenderPassDescriptor.supportColorAttachmentMapping = YES`,
 // `MTL4RenderPipelineDescriptor.colorAttachmentMappingState = Inherited`, and
-// `[MTL4RenderCommandEncoder setColorAttachmentMap:]`, allowing the consumer
-// fragment shader to read the dead producer RT directly from Apple Silicon
-// on-chip tile memory (`[[color(k)]]`) with `MTLStoreActionDontCare` (zero DRAM
-// write and zero DRAM read for the transient intermediate RT).
+// `[MTL4RenderCommandEncoder setColorAttachmentMap:]`.
+//
+// Two bandwidth-saving modes (both proven bit-exact):
+//   1. Store-Eliding Fusion (`!physicalLiveAfterChain[p]`): intermediate RT gets
+//      `MTLStoreActionDontCare` (eliminates DRAM write + DRAM read + pass split).
+//   2. Store-Keeping Fusion (`physicalLiveAfterChain[p] == true`): intermediate RT
+//      keeps `MTLStoreActionStore` and `write_mask = 0` on tile-read slots
+//      (eliminates DRAM texture read + render-pass split + F->F barrier while
+//      preserving exact DRAM contents for subsequent passes).
+//
+// Strict WAR alias guard: NO subpass may write a physical attachment whose
+// owning texture was sampled externally by any earlier subpass (prevents
+// ping-pong Metal render-target / sampled-texture aliasing).
 
 static constexpr std::uint8_t kInvalidPhysicalAttachment = 0xffu;
 static constexpr std::uint8_t kMaxPhysicalColorAttachments = 8u;
@@ -269,168 +279,6 @@ struct SubpassSurfaceMeta {
       false;                      // proven 1:1 fullscreen UV sampling (no filter/neighborhood)
   bool liveAfterConsumer = true;  // true if any later pass/present/blit reads this texture
 };
-
-struct TbdrSubpassFusionRequest {
-  ChunkPassDag::DagEvent producer{};
-  ChunkPassDag::DagEvent consumer{};
-  std::array<SubpassSurfaceMeta, 4> producerRts{};
-  std::array<SubpassSurfaceMeta, 4> consumerRts{};
-  std::uint8_t fusedProducerSlot = 0u;  // producer logical RT slot consumed via tile memory
-  bool consumerReadsOnlyPixelAligned = false;
-  bool consumerUsesVertexSampleOnFused = false;
-};
-
-struct TbdrSubpassFusionPlan {
-  std::uint8_t physicalColorCount = 0u;
-  std::array<std::uint64_t, kMaxPhysicalColorAttachments> physicalRtHandles{};
-  // Logical -> physical color attachment map for subpass 0 (producer) and subpass 1 (consumer).
-  std::array<std::uint8_t, 4> producerLogicalToPhysical{
-      kInvalidPhysicalAttachment, kInvalidPhysicalAttachment, kInvalidPhysicalAttachment,
-      kInvalidPhysicalAttachment};
-  std::array<std::uint8_t, 4> consumerLogicalToPhysical{
-      kInvalidPhysicalAttachment, kInvalidPhysicalAttachment, kInvalidPhysicalAttachment,
-      kInvalidPhysicalAttachment};
-  // Logical color slot in consumer fragment shader bound to tile-read `[[color(k)]]`
-  // and its corresponding physical attachment index in the fused pass.
-  std::uint8_t consumerTileReadLogicalSlot = kInvalidPhysicalAttachment;
-  std::uint8_t consumerTileReadPhysicalSlot = kInvalidPhysicalAttachment;
-  // Physical color attachment bitmask whose storeAction becomes MTLStoreActionDontCare
-  // because the intermediate RT is completely consumed in on-chip tile memory and dead after.
-  std::uint8_t elidedStorePhysicalMask = 0u;
-};
-
-inline std::optional<TbdrSubpassFusionPlan> planTbdrSubpassFusion(
-    const TbdrSubpassFusionRequest& req) noexcept {
-  TbdrSubpassFusionPlan plan{};
-
-  if (req.producer.kind != ChunkPassDag::EventKind::Pass ||
-      req.consumer.kind != ChunkPassDag::EventKind::Pass) {
-    return std::nullopt;
-  }
-  if (req.producer.hitQuery || req.consumer.hitQuery || req.producer.readsAllTextures ||
-      req.consumer.readsAllTextures || req.producer.isLookahead || req.consumer.isLookahead ||
-      req.producer.openAtChunkEnd || req.producer.splitByPerN || req.consumer.splitByPerN) {
-    return std::nullopt;
-  }
-  if (req.fusedProducerSlot >= 4u || !req.consumerReadsOnlyPixelAligned ||
-      req.consumerUsesVertexSampleOnFused) {
-    return std::nullopt;
-  }
-
-  const auto& fusedMeta = req.producerRts[req.fusedProducerSlot];
-  const std::uint64_t fusedHandle = req.producer.rtHandles[req.fusedProducerSlot];
-  const std::uint64_t fusedOwning = (fusedMeta.owningTex != 0u)
-                                        ? fusedMeta.owningTex
-                                        : req.producer.rtOwningTex[req.fusedProducerSlot];
-  if (fusedHandle == 0u || fusedOwning == 0u || !fusedMeta.pixelAligned1To1Consumer ||
-      fusedMeta.liveAfterConsumer || fusedMeta.width == 0u || fusedMeta.height == 0u) {
-    return std::nullopt;
-  }
-
-  // Consumer MUST actually sample the fused producer owning texture.
-  bool consumerSamplesFused = false;
-  for (std::uint8_t k = 0u;
-       k < req.consumer.sampledTexCount && k < req.consumer.sampledTexIds.size(); ++k) {
-    if (req.consumer.sampledTexIds[k] == fusedOwning) {
-      consumerSamplesFused = true;
-      break;
-    }
-  }
-  if (!consumerSamplesFused) {
-    return std::nullopt;
-  }
-
-  // Depth-stencil compatibility: either identical DS handle, or at least one pass has no DS.
-  if (req.producer.dsHandle != 0u && req.consumer.dsHandle != 0u &&
-      req.producer.dsHandle != req.consumer.dsHandle) {
-    return std::nullopt;
-  }
-
-  // Check that consumer does not sample any OTHER producer RT that is not being tile-fused.
-  for (std::size_t s = 0u; s < 4u; ++s) {
-    if (s == req.fusedProducerSlot) continue;
-    const std::uint64_t otherOwning = req.producer.rtOwningTex[s];
-    if (otherOwning == 0u) continue;
-    for (std::uint8_t k = 0u;
-         k < req.consumer.sampledTexCount && k < req.consumer.sampledTexIds.size(); ++k) {
-      if (req.consumer.sampledTexIds[k] == otherOwning) {
-        return std::nullopt;
-      }
-    }
-  }
-
-  // Build deduplicated physical attachment table (all attachments must match width/height/MSAA).
-  auto assignPhysical = [&](std::uint64_t rtHandle,
-                            const SubpassSurfaceMeta& meta) noexcept -> std::uint8_t {
-    if (rtHandle == 0u) return kInvalidPhysicalAttachment;
-    if (meta.width != fusedMeta.width || meta.height != fusedMeta.height ||
-        meta.sampleCount != fusedMeta.sampleCount) {
-      return kInvalidPhysicalAttachment;
-    }
-    for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
-      if (plan.physicalRtHandles[p] == rtHandle) {
-        return p;
-      }
-    }
-    if (plan.physicalColorCount >= kMaxPhysicalColorAttachments) {
-      return kInvalidPhysicalAttachment;
-    }
-    const std::uint8_t slot = plan.physicalColorCount++;
-    plan.physicalRtHandles[slot] = rtHandle;
-    return slot;
-  };
-
-  for (std::size_t s = 0u; s < 4u; ++s) {
-    if (req.producer.rtHandles[s] == 0u) continue;
-    const std::uint8_t phys = assignPhysical(req.producer.rtHandles[s], req.producerRts[s]);
-    if (phys == kInvalidPhysicalAttachment) return std::nullopt;
-    plan.producerLogicalToPhysical[s] = phys;
-  }
-
-  std::uint8_t maxConsumerOutputLogical = 0u;
-  bool consumerHasAnyOutput = false;
-  for (std::size_t s = 0u; s < 4u; ++s) {
-    if (req.consumer.rtHandles[s] == 0u) continue;
-    // Refuse aliasing a consumer write target onto the dead fused source unless
-    // the consumer explicitly overwrites a distinct output target.
-    if (req.consumer.rtHandles[s] == fusedHandle ||
-        (req.consumer.rtOwningTex[s] != 0u && req.consumer.rtOwningTex[s] == fusedOwning)) {
-      return std::nullopt;
-    }
-    const std::uint8_t phys = assignPhysical(req.consumer.rtHandles[s], req.consumerRts[s]);
-    if (phys == kInvalidPhysicalAttachment) return std::nullopt;
-    plan.consumerLogicalToPhysical[s] = phys;
-    consumerHasAnyOutput = true;
-    maxConsumerOutputLogical = static_cast<std::uint8_t>(s);
-  }
-  if (!consumerHasAnyOutput) {
-    return std::nullopt;
-  }
-
-  const std::uint8_t tileReadLogical = static_cast<std::uint8_t>(maxConsumerOutputLogical + 1u);
-  if (tileReadLogical >= kMaxPhysicalColorAttachments) {
-    return std::nullopt;
-  }
-
-  plan.consumerTileReadLogicalSlot = tileReadLogical;
-  plan.consumerTileReadPhysicalSlot = plan.producerLogicalToPhysical[req.fusedProducerSlot];
-  if (plan.consumerTileReadPhysicalSlot == kInvalidPhysicalAttachment) {
-    return std::nullopt;
-  }
-  plan.elidedStorePhysicalMask = static_cast<std::uint8_t>(1u << plan.consumerTileReadPhysicalSlot);
-  return plan;
-}
-
-// ---------------------------------------------------------------------------
-// Metal 4 Multi-RT (up to 4) x Multi-Subpass (up to 4) TBDR Fusion Planner
-// ---------------------------------------------------------------------------
-// Generalizes 1-RT 2-pass fusion to full deferred pipelines (e.g. 3-RT G-Buffer
-// -> Lighting -> ToneMap) inside a SINGLE Metal 4 render pass using
-// `MTL4RenderPassDescriptor.supportColorAttachmentMapping = YES` and
-// `[MTL4RenderCommandEncoder setColorAttachmentMap:]`. Every transient
-// intermediate RT with `!liveAfterConsumer` gets `MTLStoreActionDontCare`
-// (and can be backed by `MTLStorageModeMemoryless`), eliminating all DRAM
-// write+read traffic for G-Buffer and intermediate HDR lighting targets.
 
 static constexpr std::uint8_t kMaxFusedSubpasses = 4u;
 static constexpr std::uint8_t kMaxTileReadsPerSubpass = 4u;
@@ -451,6 +299,7 @@ struct MultiSubpassFusionRequest {
 
 struct MultiSubpassFusionPlan {
   bool eligible = false;
+  bool rejectedByWarAlias = false;
   std::uint8_t stageCount = 0u;
   std::uint8_t physicalColorCount = 0u;
   std::array<std::uint64_t, kMaxPhysicalColorAttachments> physicalRtHandles{};
@@ -463,7 +312,10 @@ struct MultiSubpassFusionPlan {
   std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
       tileReadLogicalSlot{};
   std::array<std::uint8_t, kMaxFusedSubpasses> tileReadCount{};
+  // Physical color attachment bitmask consumed via on-chip tile memory `[[color(k)]]`.
+  std::uint8_t consumedViaTilePhysicalMask = 0u;
   // Physical color attachment bitmask whose storeAction becomes MTLStoreActionDontCare.
+  // Strictly a subset of `consumedViaTilePhysicalMask` with `!physicalLiveAfterChain[p]`.
   std::uint8_t elidedStorePhysicalMask = 0u;
 
   MultiSubpassFusionPlan() noexcept {
@@ -529,6 +381,24 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
 
   std::uint8_t writtenByEarlierMask = 0u;
   std::uint8_t consumedViaTileMask = 0u;
+  // Track external textures sampled by earlier subpasses to forbid WAR aliasing
+  // (a later subpass writing a texture that an earlier subpass sampled externally).
+  std::array<std::uint64_t, 64> earlierExternalSampled{};
+  std::uint8_t earlierExternalSampledCount = 0u;
+  auto wasSampledExternallyEarlier = [&](std::uint64_t owningId) noexcept -> bool {
+    if (owningId == 0u) return false;
+    for (std::uint8_t i = 0u; i < earlierExternalSampledCount; ++i) {
+      if (earlierExternalSampled[i] == owningId) return true;
+    }
+    return false;
+  };
+  auto addExternalSample = [&](std::uint64_t owningId) noexcept -> bool {
+    if (owningId == 0u) return true;
+    if (wasSampledExternallyEarlier(owningId)) return true;
+    if (earlierExternalSampledCount >= earlierExternalSampled.size()) return false;
+    earlierExternalSampled[earlierExternalSampledCount++] = owningId;
+    return true;
+  };
 
   for (std::uint8_t sp = 0u; sp < req.stageCount; ++sp) {
     const auto& st = req.stages[sp];
@@ -556,20 +426,27 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
       }
     }
 
-    // Verify every sampled texture written by an earlier subpass is explicitly tile-read.
+    // Verify every sampled texture written by an earlier subpass is explicitly tile-read,
+    // and record external sampled textures for WAR alias checking against later subpasses.
     for (std::uint8_t k = 0u; k < ev.sampledTexCount && k < ev.sampledTexIds.size(); ++k) {
-      const std::uint8_t p = findPhysicalByOwning(ev.sampledTexIds[k]);
-      if (p == kInvalidPhysicalAttachment) continue;
-      if ((writtenByEarlierMask & static_cast<std::uint8_t>(1u << p)) == 0u) continue;
-      bool inTileReads = false;
-      for (std::uint8_t r = 0u; r < st.tileReadCount; ++r) {
-        if (st.tileReadOwningIds[r] == ev.sampledTexIds[k]) {
-          inTileReads = true;
-          break;
+      const std::uint64_t sid = ev.sampledTexIds[k];
+      const std::uint8_t p = findPhysicalByOwning(sid);
+      if (p != kInvalidPhysicalAttachment &&
+          (writtenByEarlierMask & static_cast<std::uint8_t>(1u << p)) != 0u) {
+        bool inTileReads = false;
+        for (std::uint8_t r = 0u; r < st.tileReadCount; ++r) {
+          if (st.tileReadOwningIds[r] == sid) {
+            inTileReads = true;
+            break;
+          }
         }
-      }
-      if (!inTileReads) {
-        return MultiSubpassFusionPlan{};
+        if (!inTileReads) {
+          return MultiSubpassFusionPlan{};
+        }
+      } else {
+        if (!addExternalSample(sid)) {
+          return MultiSubpassFusionPlan{};
+        }
       }
     }
 
@@ -581,6 +458,13 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
       if (ev.rtHandles[s] == 0u) continue;
       const std::uint64_t owning =
           (st.rts[s].owningTex != 0u) ? st.rts[s].owningTex : ev.rtOwningTex[s];
+      // Strict WAR alias guard: cannot write an RT that any earlier subpass (or this
+      // subpass) sampled externally as a texture inside the same Metal render pass.
+      if (wasSampledExternallyEarlier(owning)) {
+        MultiSubpassFusionPlan warReject{};
+        warReject.rejectedByWarAlias = true;
+        return warReject;
+      }
       const std::uint8_t phys = assignPhysical(ev.rtHandles[s], owning, st.rts[s]);
       if (phys == kInvalidPhysicalAttachment) {
         return MultiSubpassFusionPlan{};
@@ -624,8 +508,14 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
     writtenByEarlierMask |= stageWriteMask;
   }
 
+  // Must eliminate at least one DRAM texture read via on-chip tile memory `[[color(k)]]`.
+  if (consumedViaTileMask == 0u) {
+    return MultiSubpassFusionPlan{};
+  }
+
   // Only physical attachments that were written, consumed via tile memory, AND
   // dead after the entire fused chain are eligible for MTLStoreActionDontCare.
+  // Live physical attachments keep MTLStoreActionStore (Store-Keeping Subpass Fusion).
   std::uint8_t elidedMask = 0u;
   for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
     const std::uint8_t bit = static_cast<std::uint8_t>(1u << p);
@@ -633,11 +523,9 @@ inline MultiSubpassFusionPlan planMultiSubpassTbdrFusion(
       elidedMask |= bit;
     }
   }
-  if (elidedMask == 0u) {
-    return MultiSubpassFusionPlan{};  // no DRAM traffic saved -> don't fuse
-  }
 
   plan.stageCount = req.stageCount;
+  plan.consumedViaTilePhysicalMask = consumedViaTileMask;
   plan.elidedStorePhysicalMask = elidedMask;
   plan.eligible = true;
   return plan;
@@ -651,6 +539,12 @@ inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
     return false;
   }
   if (plan.physicalColorCount == 0u || plan.physicalColorCount > kMaxPhysicalColorAttachments) {
+    return false;
+  }
+  if (plan.consumedViaTilePhysicalMask == 0u) {
+    return false;
+  }
+  if ((plan.elidedStorePhysicalMask & ~plan.consumedViaTilePhysicalMask) != 0u) {
     return false;
   }
   for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
@@ -668,6 +562,26 @@ inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
       if ((seenPhys & static_cast<std::uint8_t>(1u << phys)) != 0u) return false;
       seenPhys |= static_cast<std::uint8_t>(1u << phys);
     }
+    // Verify no subpass samples ANY physical attachment as an external texture
+    // (every reference to a physical attachment MUST go through `tileReadOwningIds`).
+    const auto& st = req.stages[sp];
+    const auto& ev = st.pass;
+    for (std::uint8_t k = 0u; k < ev.sampledTexCount && k < ev.sampledTexIds.size(); ++k) {
+      const std::uint64_t sid = ev.sampledTexIds[k];
+      for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
+        if (plan.physicalOwningIds[p] != sid) continue;
+        bool isTileReadHere = false;
+        for (std::uint8_t r = 0u; r < st.tileReadCount; ++r) {
+          if (st.tileReadOwningIds[r] == sid) {
+            isTileReadHere = true;
+            break;
+          }
+        }
+        if (!isTileReadHere) {
+          return false;  // WAR or external-sample alias on a physical attachment!
+        }
+      }
+    }
   }
   return true;
 }
@@ -680,9 +594,15 @@ inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
 inline bool isPositionTQuadPixelAligned1To1(const std::byte* vertexBytes, std::size_t byteSize,
                                             std::uint32_t stride, std::uint32_t vertexCount,
                                             std::uint32_t posOffset, std::uint32_t uvOffset,
-                                            std::uint32_t rtWidth,
-                                            std::uint32_t rtHeight) noexcept {
+                                            std::uint32_t rtWidth, std::uint32_t rtHeight,
+                                            float psScaleU = 1.0f, float psBiasU = 0.0f,
+                                            float psScaleV = 1.0f,
+                                            float psBiasV = 0.0f) noexcept {
   if (!vertexBytes || vertexCount < 3u || vertexCount > 6u || rtWidth == 0u || rtHeight == 0u) {
+    return false;
+  }
+  if (!std::isfinite(psScaleU) || !std::isfinite(psBiasU) || !std::isfinite(psScaleV) ||
+      !std::isfinite(psBiasV)) {
     return false;
   }
   if (stride < posOffset + 16u || stride < uvOffset + 8u) {
@@ -714,19 +634,25 @@ inline bool isPositionTQuadPixelAligned1To1(const std::byte* vertexBytes, std::s
     // D3D9 POSITIONT maps (x, y) -> Metal screenPosition = (x + 0.5, y + 0.5).
     const float expectedU = (pos[0] + 0.5f) * invW;
     const float expectedV = (pos[1] + 0.5f) * invH;
-    if (std::fabs(uv[0] - expectedU) > tolU || std::fabs(uv[1] - expectedV) > tolV) {
+    const float finalU = uv[0] * psScaleU + psBiasU;
+    const float finalV = uv[1] * psScaleV + psBiasV;
+    if (std::fabs(finalU - expectedU) > tolU || std::fabs(finalV - expectedV) > tolV) {
       return false;
     }
   }
   return true;
 }
 
-inline bool isNdcPassThroughQuadPixelAligned1To1(const std::byte* vertexBytes, std::size_t byteSize,
-                                                 std::uint32_t stride, std::uint32_t vertexCount,
-                                                 std::uint32_t posOffset, bool posHasW,
-                                                 std::uint32_t uvOffset, std::uint32_t rtWidth,
-                                                 std::uint32_t rtHeight) noexcept {
+inline bool isNdcPassThroughQuadPixelAligned1To1(
+    const std::byte* vertexBytes, std::size_t byteSize, std::uint32_t stride,
+    std::uint32_t vertexCount, std::uint32_t posOffset, bool posHasW, std::uint32_t uvOffset,
+    std::uint32_t rtWidth, std::uint32_t rtHeight, float psScaleU = 1.0f, float psBiasU = 0.0f,
+    float psScaleV = 1.0f, float psBiasV = 0.0f) noexcept {
   if (!vertexBytes || vertexCount < 3u || vertexCount > 6u || rtWidth == 0u || rtHeight == 0u) {
+    return false;
+  }
+  if (!std::isfinite(psScaleU) || !std::isfinite(psBiasU) || !std::isfinite(psScaleV) ||
+      !std::isfinite(psBiasV)) {
     return false;
   }
   const std::uint32_t posBytes = posHasW ? 16u : 12u;
@@ -758,7 +684,9 @@ inline bool isNdcPassThroughQuadPixelAligned1To1(const std::byte* vertexBytes, s
     // Metal screen_y = (1 - (pos.y + 1/H)) * 0.5 * H -> v = (-pos.y * 0.5 + 0.5) - 0.5 / H.
     const float expectedU = (pos[0] * 0.5f + 0.5f) + 0.5f * invW;
     const float expectedV = (-pos[1] * 0.5f + 0.5f) - 0.5f * invH;
-    if (std::fabs(uv[0] - expectedU) > tolU || std::fabs(uv[1] - expectedV) > tolV) {
+    const float finalU = uv[0] * psScaleU + psBiasU;
+    const float finalV = uv[1] * psScaleV + psBiasV;
+    if (std::fabs(finalU - expectedU) > tolU || std::fabs(finalV - expectedV) > tolV) {
       return false;
     }
   }
@@ -770,9 +698,14 @@ inline bool isIndexedPositionTQuadPixelAligned1To1(
     std::int32_t baseVertex, const std::byte* indexBytes, std::size_t indexByteSize,
     bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount,
     std::uint32_t posOffset, std::uint32_t uvOffset, std::uint32_t rtWidth,
-    std::uint32_t rtHeight) noexcept {
+    std::uint32_t rtHeight, float psScaleU = 1.0f, float psBiasU = 0.0f, float psScaleV = 1.0f,
+    float psBiasV = 0.0f) noexcept {
   if (!vertexBytes || !indexBytes || indexCount < 3u || indexCount > 6u || rtWidth == 0u ||
       rtHeight == 0u) {
+    return false;
+  }
+  if (!std::isfinite(psScaleU) || !std::isfinite(psBiasU) || !std::isfinite(psScaleV) ||
+      !std::isfinite(psBiasV)) {
     return false;
   }
   if (stride < posOffset + 16u || stride < uvOffset + 8u) {
@@ -821,7 +754,9 @@ inline bool isIndexedPositionTQuadPixelAligned1To1(
     }
     const float expectedU = (pos[0] + 0.5f) * invW;
     const float expectedV = (pos[1] + 0.5f) * invH;
-    if (std::fabs(uv[0] - expectedU) > tolU || std::fabs(uv[1] - expectedV) > tolV) {
+    const float finalU = uv[0] * psScaleU + psBiasU;
+    const float finalV = uv[1] * psScaleV + psBiasV;
+    if (std::fabs(finalU - expectedU) > tolU || std::fabs(finalV - expectedV) > tolV) {
       return false;
     }
   }
@@ -833,9 +768,14 @@ inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
     std::int32_t baseVertex, const std::byte* indexBytes, std::size_t indexByteSize,
     bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount,
     std::uint32_t posOffset, bool posHasW, std::uint32_t uvOffset, std::uint32_t rtWidth,
-    std::uint32_t rtHeight) noexcept {
+    std::uint32_t rtHeight, float psScaleU = 1.0f, float psBiasU = 0.0f, float psScaleV = 1.0f,
+    float psBiasV = 0.0f) noexcept {
   if (!vertexBytes || !indexBytes || indexCount < 3u || indexCount > 6u || rtWidth == 0u ||
       rtHeight == 0u) {
+    return false;
+  }
+  if (!std::isfinite(psScaleU) || !std::isfinite(psBiasU) || !std::isfinite(psScaleV) ||
+      !std::isfinite(psBiasV)) {
     return false;
   }
   const std::uint32_t posBytes = posHasW ? 16u : 12u;
@@ -882,7 +822,9 @@ inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
     }
     const float expectedU = (pos[0] * 0.5f + 0.5f) + 0.5f * invW;
     const float expectedV = (-pos[1] * 0.5f + 0.5f) - 0.5f * invH;
-    if (std::fabs(uv[0] - expectedU) > tolU || std::fabs(uv[1] - expectedV) > tolV) {
+    const float finalU = uv[0] * psScaleU + psBiasU;
+    const float finalV = uv[1] * psScaleV + psBiasV;
+    if (std::fabs(finalU - expectedU) > tolU || std::fabs(finalV - expectedV) > tolV) {
       return false;
     }
   }

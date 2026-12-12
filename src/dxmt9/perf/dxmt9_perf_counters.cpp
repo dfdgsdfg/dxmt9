@@ -1115,8 +1115,8 @@ void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta)
     case SubpassFusionDiagBucket::RejectMultiDrawMismatch:
       add(c.subpassFusionRejectMultiDrawMismatch, delta);
       break;
-    case SubpassFusionDiagBucket::RejectLiveAfter:
-      add(c.subpassFusionRejectLiveAfter, delta);
+    case SubpassFusionDiagBucket::RejectWarAlias:
+      add(c.subpassFusionRejectWarAlias, delta);
       break;
     case SubpassFusionDiagBucket::RejectPlannerOther:
       add(c.subpassFusionRejectPlannerOther, delta);

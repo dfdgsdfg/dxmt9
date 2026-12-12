@@ -628,29 +628,4 @@ bool applyColorAttachmentMap(void* renderEncoder4,
   return false;
 }
 
-bool applySubpassFusionAttachmentMap(void* renderEncoder4,
-                                     const std::array<std::uint8_t, 4>& subpassLogicalToPhysical,
-                                     std::uint8_t consumerTileReadLogicalSlot,
-                                     std::uint8_t consumerTileReadPhysicalSlot) noexcept {
-  std::array<std::uint8_t, 8> combined{};
-  combined.fill(0xffu);
-  std::uint8_t entryCount = 0u;
-  for (std::uint8_t i = 0u; i < 4u; ++i) {
-    if (subpassLogicalToPhysical[i] != 0xffu) {
-      combined[i] = subpassLogicalToPhysical[i];
-      entryCount = static_cast<std::uint8_t>(i + 1u);
-    }
-  }
-  if (consumerTileReadLogicalSlot != 0xffu && consumerTileReadPhysicalSlot != 0xffu) {
-    if (consumerTileReadLogicalSlot >= 8u || consumerTileReadPhysicalSlot >= 8u) {
-      return false;
-    }
-    combined[consumerTileReadLogicalSlot] = consumerTileReadPhysicalSlot;
-    if (consumerTileReadLogicalSlot + 1u > entryCount) {
-      entryCount = static_cast<std::uint8_t>(consumerTileReadLogicalSlot + 1u);
-    }
-  }
-  return applyColorAttachmentMap(renderEncoder4, combined, entryCount);
-}
-
 }  // namespace dxmt9::metal4

@@ -92,8 +92,8 @@ normal_models=(
 
 expected_normal_count=78
 expected_progress_count=4
-expected_counterexample_count=195
-expected_cfg_count=277
+expected_counterexample_count=197
+expected_cfg_count=279
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -313,6 +313,7 @@ counterexample_models=(
   "LiveSubpassTileRewriteAndHoistExecution|.msaa_stretch_non_resolve_drop.counterexample|Invariant NoMsaaStretchLivenessLoss is violated"
   "LiveSubpassTileRewriteAndHoistExecution|.hoist_then_fuse_inverted_tail.counterexample|Invariant NoHoistThenFuseLivenessFault is violated"
   "LiveSubpassTileRewriteAndHoistExecution|.island_index_or_open_pass.counterexample|Invariant NoIslandBoundaryOrIndexFault is violated"
+  "LiveSubpassTileRewriteAndHoistExecution|.ps_affine_or_store_keep_fault.counterexample|Invariant NoPsAffineOrStoreKeepFault is violated"
   "ConstBankSliceCacheRetention|.skip_reused_slice_note.counterexample|Invariant NoStaleOrOverwrittenConstSlice is violated"
   "ConstBankSliceCacheRetention|.reuse_across_wrap_epoch.counterexample|Invariant NoStaleOrOverwrittenConstSlice is violated"
   "ConstBankSliceCacheRetention|.missing_memcmp_collision.counterexample|Invariant NoStaleOrOverwrittenConstSlice is violated"
@@ -322,6 +323,7 @@ counterexample_models=(
   "MultiSubpassTbdrFusion|.elide_live_intermediate.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
   "MultiSubpassTbdrFusion|.physical_attachment_overflow.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
   "MultiSubpassTbdrFusion|.non_1to1_tile_read.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
+  "MultiSubpassTbdrFusion|.war_external_sample_alias.counterexample|Invariant NoUnsafeMultiSubpassFusion is violated"
   "DualMaskConstUploadAndHazardRetirement|.shared_stale_mask.counterexample|Invariant NoStaleConstOrDroppedHazard is violated"
   "DualMaskConstUploadAndHazardRetirement|.premature_hazard_retire.counterexample|Invariant NoStaleConstOrDroppedHazard is violated"
   "DualMaskConstUploadAndHazardRetirement|.skip_present_fence.counterexample|Invariant NoStaleConstOrDroppedHazard is violated"

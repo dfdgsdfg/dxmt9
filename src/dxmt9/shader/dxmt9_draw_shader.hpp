@@ -133,11 +133,7 @@ struct ShaderSourceContext {
   bool psDirectBankedFloat = false;
   // Metal 4 TBDR subpass fusion: lowers up to 4 eligible fragment samplers to
   // on-chip tile memory `[[color(logicalSlot)]]` (logicalSlot in [0..7]).
-  // Single-input fields (`fusedTileInputSampler`/`fusedTileLogicalSlot`) remain
-  // supported as slot 0 aliases when `fusedTileInputSamplers[0] == 0xffu`.
   static constexpr std::uint8_t kMaxFusedTileInputs = 4u;
-  std::uint8_t fusedTileInputSampler = 0xffu;
-  std::uint8_t fusedTileLogicalSlot = 0xffu;
   std::array<std::uint8_t, kMaxFusedTileInputs> fusedTileInputSamplers{0xffu, 0xffu, 0xffu, 0xffu};
   std::array<std::uint8_t, kMaxFusedTileInputs> fusedTileLogicalSlots{0xffu, 0xffu, 0xffu, 0xffu};
 };

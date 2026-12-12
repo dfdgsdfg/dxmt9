@@ -1329,31 +1329,7 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
         if (!samplers[s]) continue;
         samplerMask |= (1u << s);
       }
-      std::array<bool, 16> samplerIs2D{};
-      samplerIs2D.fill(true);
-      std::array<std::int8_t, 16> psInputTexcoord{};
-      psInputTexcoord.fill(-1);
-      std::array<std::int8_t, 16> directSamplerTc{};
-      directSamplerTc.fill(-1);  // -1 = unseen, 0..7 = direct texcoord, -2 = disqualified
       for (const auto& instruction : module.instructions) {
-        if (instruction.opcode == kD3DSIO_DCL && instruction.operands.size() >= 2) {
-          const u32 semTok = instruction.operands[0];
-          const u32 regTok = instruction.operands[1];
-          const auto dst = decodeRegisterRef(regTok, module.stage);
-          if (dst.kind == D3DRegisterKind::Sampler && dst.index < 16u) {
-            const u32 texType = (semTok & 0x78000000u) >> 27u;
-            samplerIs2D[dst.index] = (texType == 0u || texType == 2u);  // default or D3DSTT_2D
-          } else if (module.major >= 3u && decodeRegisterType(regTok) == kD3DSPR_INPUT &&
-                     dst.index < 16u) {
-            const u32 usage = (semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
-            const u32 usageIdx =
-                (semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
-            if (usage == kD3DDeclUsageTexcoord && usageIdx < 8u) {
-              psInputTexcoord[dst.index] = static_cast<std::int8_t>(usageIdx);
-            }
-          }
-          continue;
-        }
         if (instruction.opcode == kD3DSIO_TEXBEM || instruction.opcode == kD3DSIO_TEXBEML ||
             instruction.opcode == kD3DSIO_BEM) {
           result.readsFfpPs = true;
@@ -1367,45 +1343,8 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
             result.psWritesDepth = true;
           }
         }
-        if (isTextureSampleOpcode(instruction.opcode)) {
-          const u32 s = textureSamplerIndex(instruction, module.stage);
-          if (s < 16u) {
-            bool directOk = false;
-            std::int8_t tcIdx = -1;
-            if (instruction.opcode == kD3DSIO_TEX && module.major >= 2u &&
-                instruction.controls == 0u && instruction.operands.size() >= 3u && samplerIs2D[s]) {
-              const u32 coordTok = instruction.operands[1];
-              const bool hasRel =
-                  instruction.relAddrTokens.size() > 1u && instruction.relAddrTokens[1] != 0u;
-              const u32 srcMod = decodeSourceModifier(coordTok);
-              const auto swiz = decodeSwizzle(coordTok);
-              if (!hasRel && srcMod == 0u && swiz[0] == 0u && swiz[1] == 1u) {
-                const u32 regType = decodeRegisterType(coordTok);
-                const u32 regIdx = decodeRegisterIndex(coordTok);
-                if (module.major == 2u && regType == kD3DSPR_ADDR && regIdx < 8u) {
-                  tcIdx = static_cast<std::int8_t>(regIdx);
-                  directOk = true;
-                } else if (module.major >= 3u && regType == kD3DSPR_INPUT && regIdx < 16u &&
-                           psInputTexcoord[regIdx] >= 0) {
-                  tcIdx = psInputTexcoord[regIdx];
-                  directOk = true;
-                }
-              }
-            }
-            if (!directOk) {
-              directSamplerTc[s] = -2;
-            } else if (directSamplerTc[s] == -1) {
-              directSamplerTc[s] = tcIdx;
-            } else if (directSamplerTc[s] != tcIdx) {
-              directSamplerTc[s] = -2;
-            }
-          }
-        }
       }
-      for (std::size_t s = 0u; s < 16u; ++s) {
-        result.psDirectTexcoordSamplerInput[s] =
-            (directSamplerTc[s] >= 0) ? directSamplerTc[s] : static_cast<std::int8_t>(-1);
-      }
+      result.psTileCoordProofs = analyzePixelShaderTileCoords(module);
       result.psLivenessNoFog = translator::collectTranslatedFragmentVaryingLiveness(module, false);
       result.psLivenessWithFog = translator::collectTranslatedFragmentVaryingLiveness(module, true);
       result.hasPsLiveness = true;
@@ -1736,21 +1675,6 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE) {
     return reject(SubpassFusionDiagReason::RejectSurfaceIneligible);
   }
-  const auto topology = static_cast<PrimitiveType>(drawHeader.primitiveType);
-  std::uint32_t vertexCount = 0u;
-  if (topology == PrimitiveType::TriangleList) {
-    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) {
-      return reject(SubpassFusionDiagReason::RejectPrimCount);
-    }
-    vertexCount = drawHeader.primitiveCount * 3u;
-  } else if (topology == PrimitiveType::TriangleStrip) {
-    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) {
-      return reject(SubpassFusionDiagReason::RejectPrimCount);
-    }
-    vertexCount = drawHeader.primitiveCount + 2u;
-  } else {
-    return reject(SubpassFusionDiagReason::RejectPrimCount);
-  }
 
   auto adapter = cachedDrawAdapter_;
   if (!adapter.resolvePixelShader) {
@@ -1768,6 +1692,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   const CachedShaderUsage psUsage = resolveShaderUsage(psRef, false);
 
   CachedShaderUsage vsUsage{};
+  bool hasResolvedVs = false;
   if (s.vertexShader) {
     if (!adapter.resolveVertexShader) return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
     ShaderRef vsRef{};
@@ -1775,9 +1700,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
     }
     vsUsage = resolveShaderUsage(vsRef, true);
-    if (!vsUsage.vsIsDirectNdcPassThrough) {
-      return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
-    }
+    hasResolvedVs = true;
   }
 
   auto isEarlierWritten = [&](std::uint64_t owningId) noexcept -> bool {
@@ -1789,18 +1712,31 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   };
 
   // Refuse if vertex stage samples any texture produced by an earlier subpass.
-  std::uint32_t vsSamp = vsUsage.samplerMask >> kVertexTextureSampler0;
-  for (std::uint32_t v = 0u; v < kMaxVertexTextureSamplers; ++v) {
-    if ((vsSamp & (1u << v)) == 0u) continue;
-    const core::Handle texH = s.textures[kVertexTextureSampler0 + v];
-    if (texH && isEarlierWritten(resolveSampledTextureOwningId(texH))) {
-      return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
+  if (hasResolvedVs) {
+    const std::uint32_t vsSamp = vsUsage.samplerMask >> kVertexTextureSampler0;
+    for (std::uint32_t v = 0u; v < kMaxVertexTextureSamplers; ++v) {
+      if ((vsSamp & (1u << v)) == 0u) continue;
+      const core::Handle texH = s.textures[kVertexTextureSampler0 + v];
+      if (texH && isEarlierWritten(resolveSampledTextureOwningId(texH))) {
+        return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
+      }
     }
   }
 
-  std::array<std::int8_t, kMaxTileReadsPerSubpass> requiredTc{};
-  requiredTc.fill(-1);
-  std::uint32_t psSamp = psUsage.samplerMask & 0xffffu;
+  struct RequiredTcInput {
+    bool isTexcoord = false;
+    bool isZW = false;
+    std::int8_t tcIdx = -1;
+    float scaleU = 1.0f;
+    float biasU = 0.0f;
+    float scaleV = 1.0f;
+    float biasV = 0.0f;
+  };
+  std::array<RequiredTcInput, kMaxTileReadsPerSubpass> requiredInputs{};
+  bool needsTexcoordGeometryProof = false;
+  const std::span<const float> psConstF(&s.psConstF[0][0], s.psConstF.size() * 4u);
+
+  const std::uint32_t psSamp = psUsage.samplerMask & 0xffffu;
   for (std::uint32_t stage = 0u; stage < kMaxFragmentSamplers; ++stage) {
     if ((psSamp & (1u << stage)) == 0u) continue;
     const core::Handle texH = s.textures[stage];
@@ -1809,8 +1745,8 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     if (!isEarlierWritten(owningId)) continue;
 
     // This sampler reads an earlier subpass RT -> MUST satisfy strict 1:1 tile-read proof.
-    const std::int8_t tcIdx = psUsage.psDirectTexcoordSamplerInput[stage];
-    if (tcIdx < 0 || tcIdx >= 8) return reject(SubpassFusionDiagReason::RejectPsCoord);
+    const auto& proof = psUsage.psTileCoordProofs[stage];
+    if (!proof.isValid()) return reject(SubpassFusionDiagReason::RejectPsCoord);
     if (s.samplerStates[stage][SAMP_SRGB_TEXTURE] != 0u) {
       return reject(SubpassFusionDiagReason::RejectSrgb);
     }
@@ -1837,13 +1773,62 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     if (out.tileInputCount >= kMaxTileReadsPerSubpass) {
       return reject(SubpassFusionDiagReason::RejectPlannerOther);
     }
-    const std::uint8_t slot = out.tileInputCount++;
+    const std::uint8_t slot = out.tileInputCount;
+    if (proof.isVPos()) {
+      const bool pointFilter = (s.samplerStates[stage][SAMP_MIN_FILTER] <= 1u &&
+                                s.samplerStates[stage][SAMP_MAG_FILTER] <= 1u);
+      if (!evaluatePsVPosPixelAligned1To1(proof, psConstF, rtWidth, rtHeight, pointFilter)) {
+        return reject(SubpassFusionDiagReason::RejectPsCoord);
+      }
+      requiredInputs[slot].isTexcoord = false;
+    } else {
+      float su = 1.0f, bu = 0.0f, sv = 1.0f, bv = 0.0f;
+      if (!evaluatePsTexcoordAffine(proof, psConstF, su, bu, sv, bv)) {
+        return reject(SubpassFusionDiagReason::RejectPsCoord);
+      }
+      requiredInputs[slot].isTexcoord = true;
+      requiredInputs[slot].isZW = (proof.kind == PsSamplerTileCoordProof::Kind::TexcoordZW);
+      requiredInputs[slot].tcIdx = static_cast<std::int8_t>(proof.tcIndex);
+      requiredInputs[slot].scaleU = su;
+      requiredInputs[slot].biasU = bu;
+      requiredInputs[slot].scaleV = sv;
+      requiredInputs[slot].biasV = bv;
+      needsTexcoordGeometryProof = true;
+    }
     out.tileInputSamplers[slot] = static_cast<std::uint8_t>(stage);
     out.tileInputOwningIds[slot] = owningId;
-    requiredTc[slot] = tcIdx;
+    ++out.tileInputCount;
   }
 
   if (out.tileInputCount == 0u) return reject(SubpassFusionDiagReason::RejectSurfaceIneligible);
+
+  // If EVERY fused tile input is proven 1:1 via screen-space VPOS (with full RT viewport),
+  // every rasterized pixel (px, py) reads its own tile pixel regardless of VS or mesh geometry.
+  if (!needsTexcoordGeometryProof) {
+    out.eligible = true;
+    out.rejectReason = SubpassFusionDiagReason::None;
+    return out;
+  }
+
+  if (hasResolvedVs && !vsUsage.vsIsDirectNdcPassThrough) {
+    return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
+  }
+
+  const auto topology = static_cast<PrimitiveType>(drawHeader.primitiveType);
+  std::uint32_t vertexCount = 0u;
+  if (topology == PrimitiveType::TriangleList) {
+    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) {
+      return reject(SubpassFusionDiagReason::RejectPrimCount);
+    }
+    vertexCount = drawHeader.primitiveCount * 3u;
+  } else if (topology == PrimitiveType::TriangleStrip) {
+    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) {
+      return reject(SubpassFusionDiagReason::RejectPrimCount);
+    }
+    vertexCount = drawHeader.primitiveCount + 2u;
+  } else {
+    return reject(SubpassFusionDiagReason::RejectPrimCount);
+  }
 
   // Resolve readable buffer slice helper (snapshot first, then live UMA pool record).
   auto resolveReadableBuffer = [&](core::Handle h, std::uint64_t byteOffset,
@@ -1923,6 +1908,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   bool posHasW = false;
   std::uint32_t posOffset = 0u;
   std::array<std::int32_t, 8> uvOffsets{};
+  std::array<std::uint8_t, 8> uvComps{};
   uvOffsets.fill(-1);
 
   if (s.vertexDeclaration && adapter.resolveVertexDecl) {
@@ -1947,6 +1933,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       } else if (el.usage == ffp::kD3DDeclUsageTexcoord && el.usageIndex < 8u &&
                  (el.type == 1u || el.type == 2u || el.type == 3u)) {
         uvOffsets[el.usageIndex] = static_cast<std::int32_t>(el.offset);
+        uvComps[el.usageIndex] = static_cast<std::uint8_t>(el.type + 1u);  // 1->2, 2->3, 3->4
       }
     }
   } else if (s.fvf != 0u) {
@@ -1977,6 +1964,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       const std::uint32_t comps = (fmtBits == 0u) ? 2u : (fmtBits == 1u) ? 3u : (fmtBits == 2u) ? 4u : 1u;
       if (comps >= 2u) {
         uvOffsets[t] = static_cast<std::int32_t>(off);
+        uvComps[t] = static_cast<std::uint8_t>(comps);
       }
       off += comps * 4u;
     }
@@ -1986,19 +1974,24 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   if (!s.vertexShader) {
     if (!posIsPretransformed) return reject(SubpassFusionDiagReason::RejectVertexData);
     for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
-      const std::int8_t tc = requiredTc[r];
-      if (tc < 0 || tc >= 8 || uvOffsets[tc] < 0) {
+      if (!requiredInputs[r].isTexcoord) continue;
+      const std::int8_t tc = requiredInputs[r].tcIdx;
+      const bool needZW = requiredInputs[r].isZW;
+      if (tc < 0 || tc >= 8 || uvOffsets[tc] < 0 || (needZW && uvComps[tc] < 4u)) {
         return reject(SubpassFusionDiagReason::RejectVertexData);
       }
+      const std::uint32_t uvOff =
+          static_cast<std::uint32_t>(uvOffsets[tc]) + (needZW ? 8u : 0u);
       const bool aligned =
           isIndexed ? isIndexedPositionTQuadPixelAligned1To1(
                           vertexBytes, vertexByteSize, stride, baseVertex, indexBytes,
-                          indexByteSize, indexIs32Bit, startIndex, vertexCount, posOffset,
-                          static_cast<std::uint32_t>(uvOffsets[tc]), rtWidth, rtHeight)
-                    : isPositionTQuadPixelAligned1To1(vertexBytes, vertexByteSize, stride,
-                                                      vertexCount, posOffset,
-                                                      static_cast<std::uint32_t>(uvOffsets[tc]),
-                                                      rtWidth, rtHeight);
+                          indexByteSize, indexIs32Bit, startIndex, vertexCount, posOffset, uvOff,
+                          rtWidth, rtHeight, requiredInputs[r].scaleU, requiredInputs[r].biasU,
+                          requiredInputs[r].scaleV, requiredInputs[r].biasV)
+                    : isPositionTQuadPixelAligned1To1(
+                          vertexBytes, vertexByteSize, stride, vertexCount, posOffset, uvOff,
+                          rtWidth, rtHeight, requiredInputs[r].scaleU, requiredInputs[r].biasU,
+                          requiredInputs[r].scaleV, requiredInputs[r].biasV);
       if (!aligned) {
         return reject(SubpassFusionDiagReason::RejectVertexData);
       }
@@ -2006,20 +1999,28 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   } else {
     if (posIsPretransformed) return reject(SubpassFusionDiagReason::RejectVertexData);
     for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
-      const std::int8_t outTc = requiredTc[r];
+      if (!requiredInputs[r].isTexcoord) continue;
+      const std::int8_t outTc = requiredInputs[r].tcIdx;
+      const bool needZW = requiredInputs[r].isZW;
       if (outTc < 0 || outTc >= 8) return reject(SubpassFusionDiagReason::RejectVertexData);
       const std::int8_t inTc = vsUsage.vsPassthroughTexcoord[outTc];
-      if (inTc < 0 || inTc >= 8 || uvOffsets[inTc] < 0) {
+      if (inTc < 0 || inTc >= 8 || uvOffsets[inTc] < 0 || (needZW && uvComps[inTc] < 4u)) {
         return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
       }
+      const std::uint32_t uvOff =
+          static_cast<std::uint32_t>(uvOffsets[inTc]) + (needZW ? 8u : 0u);
       const bool aligned =
           isIndexed ? isIndexedNdcPassThroughQuadPixelAligned1To1(
                           vertexBytes, vertexByteSize, stride, baseVertex, indexBytes,
                           indexByteSize, indexIs32Bit, startIndex, vertexCount, posOffset, posHasW,
-                          static_cast<std::uint32_t>(uvOffsets[inTc]), rtWidth, rtHeight)
+                          uvOff, rtWidth, rtHeight, requiredInputs[r].scaleU,
+                          requiredInputs[r].biasU, requiredInputs[r].scaleV,
+                          requiredInputs[r].biasV)
                     : isNdcPassThroughQuadPixelAligned1To1(
                           vertexBytes, vertexByteSize, stride, vertexCount, posOffset, posHasW,
-                          static_cast<std::uint32_t>(uvOffsets[inTc]), rtWidth, rtHeight);
+                          uvOff, rtWidth, rtHeight, requiredInputs[r].scaleU,
+                          requiredInputs[r].biasU, requiredInputs[r].scaleV,
+                          requiredInputs[r].biasV);
       if (!aligned) {
         return reject(SubpassFusionDiagReason::RejectVertexData);
       }
@@ -2394,8 +2395,6 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           if (activeFusedSubpassActive_) {
             source.fusedTileInputSamplers = key.fusedTileInputSamplers;
             source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
-            source.fusedTileInputSampler = key.fusedTileInputSampler;
-            source.fusedTileLogicalSlot = key.fusedTileLogicalSlot;
           }
           auto& archive = queue_.shaderArchive();
           auto dev = WMT::Reference<WMT::Device>(queue_.device());
@@ -3021,8 +3020,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       key.fusedTileInputSamplers = activeSubpassFusedTileSamplers_;
       key.fusedTileLogicalSlots = activeSubpassFusedTileLogicalSlots_;
       key.fusedTilePixelFormats = activeSubpassFusedTileFormats_;
-      key.fusedTileInputSampler = activeSubpassFusedTileSamplers_[0];
-      key.fusedTileLogicalSlot = activeSubpassFusedTileLogicalSlots_[0];
     }
     const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
     lodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
@@ -3069,8 +3066,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           if (activeFusedSubpassActive_) {
             source.fusedTileInputSamplers = key.fusedTileInputSamplers;
             source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
-            source.fusedTileInputSampler = key.fusedTileInputSampler;
-            source.fusedTileLogicalSlot = key.fusedTileLogicalSlot;
           }
           auto& archive = queue_.shaderArchive();
           auto device = WMT::Reference<WMT::Device>(queue_.device());

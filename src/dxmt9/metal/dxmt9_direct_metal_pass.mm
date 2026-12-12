@@ -1285,8 +1285,8 @@ void MetalDirectBackendOps::noteSubpassFusionDiag(SubpassFusionDiagReason reason
     case SubpassFusionDiagReason::RejectMultiDrawMismatch:
       perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectMultiDrawMismatch, delta);
       break;
-    case SubpassFusionDiagReason::RejectLiveAfter:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectLiveAfter, delta);
+    case SubpassFusionDiagReason::RejectWarAlias:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectWarAlias, delta);
       break;
     case SubpassFusionDiagReason::RejectPlannerOther:
       perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectPlannerOther, delta);

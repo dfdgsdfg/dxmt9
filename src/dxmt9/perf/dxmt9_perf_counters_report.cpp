@@ -334,7 +334,7 @@ constexpr CounterEntry kCounterTable[] = {
     {"subpass_fusion_reject_tex_format", CounterEntry::UnsignedCount{&Counters::subpassFusionRejectTexFormat}},
     {"subpass_fusion_reject_vertex_data", CounterEntry::UnsignedCount{&Counters::subpassFusionRejectVertexData}},
     {"subpass_fusion_reject_multi_draw_mismatch", CounterEntry::UnsignedCount{&Counters::subpassFusionRejectMultiDrawMismatch}},
-    {"subpass_fusion_reject_live_after", CounterEntry::UnsignedCount{&Counters::subpassFusionRejectLiveAfter}},
+    {"subpass_fusion_reject_war_alias", CounterEntry::UnsignedCount{&Counters::subpassFusionRejectWarAlias}},
     {"subpass_fusion_reject_planner_other", CounterEntry::UnsignedCount{&Counters::subpassFusionRejectPlannerOther}},
     // Historical boundary B2 — whole commit_chunk bridge-call latency in raw
     // nanoseconds. Sum + max + 3 percentiles.

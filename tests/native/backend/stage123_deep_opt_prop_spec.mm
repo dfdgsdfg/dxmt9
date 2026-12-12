@@ -463,51 +463,55 @@ void testStage3BMetal4SubpassFusionLiveGpuOracle() {
   using namespace dxmt9::direct_wire;
 
   // 1) Planner eligibility & negative rejection checks.
-  TbdrSubpassFusionRequest req{};
-  req.producer.kind = ChunkPassDag::EventKind::Pass;
-  req.producer.rtHandles[0] = 1001u;
-  req.producer.rtOwningTex[0] = 1001u;
-  req.producerRts[0] = {1001u, 1001u, 64u, 64u, 1u, true, false};
+  MultiSubpassFusionRequest req{};
+  req.stageCount = 2u;
+  req.stages[0].pass.kind = ChunkPassDag::EventKind::Pass;
+  req.stages[0].pass.rtHandles[0] = 1001u;
+  req.stages[0].pass.rtOwningTex[0] = 1001u;
+  req.stages[0].rts[0] = {1001u, 1001u, 64u, 64u, 1u, true, false};
 
-  req.consumer.kind = ChunkPassDag::EventKind::Pass;
-  req.consumer.rtHandles[0] = 2002u;
-  req.consumer.rtOwningTex[0] = 2002u;
-  req.consumer.sampledTexIds[0] = 1001u;
-  req.consumer.sampledTexCount = 1u;
-  req.consumerRts[0] = {2002u, 2002u, 64u, 64u, 1u, false, true};
-  req.fusedProducerSlot = 0u;
-  req.consumerReadsOnlyPixelAligned = true;
+  req.stages[1].pass.kind = ChunkPassDag::EventKind::Pass;
+  req.stages[1].pass.rtHandles[0] = 2002u;
+  req.stages[1].pass.rtOwningTex[0] = 2002u;
+  req.stages[1].pass.sampledTexIds[0] = 1001u;
+  req.stages[1].pass.sampledTexCount = 1u;
+  req.stages[1].rts[0] = {2002u, 2002u, 64u, 64u, 1u, false, true};
+  req.stages[1].tileReadCount = 1u;
+  req.stages[1].tileReadOwningIds = {1001u, 0u, 0u, 0u};
+  req.stages[1].readsOnlyPixelAligned1To1 = true;
 
-  const auto goodPlan = planTbdrSubpassFusion(req);
-  require(goodPlan.has_value(), "valid dead 1:1 producer->consumer pair must be fusion-eligible");
-  require(goodPlan->physicalColorCount == 2u, "fused pass must allocate 2 physical attachments");
-  require(goodPlan->producerLogicalToPhysical[0] == 0u, "producer logical 0 -> physical 0");
-  require(goodPlan->consumerLogicalToPhysical[0] == 1u, "consumer logical 0 -> physical 1");
-  require(goodPlan->consumerTileReadLogicalSlot == 1u &&
-              goodPlan->consumerTileReadPhysicalSlot == 0u,
+  const auto goodPlan = planMultiSubpassTbdrFusion(req);
+  require(goodPlan.eligible, "valid dead 1:1 producer->consumer pair must be fusion-eligible");
+  require(goodPlan.physicalColorCount == 2u, "fused pass must allocate 2 physical attachments");
+  require(goodPlan.logicalToPhysical[0][0] == 0u, "producer logical 0 -> physical 0");
+  require(goodPlan.logicalToPhysical[1][0] == 1u, "consumer logical 0 -> physical 1");
+  require(goodPlan.tileReadLogicalSlot[1][0] == 1u && goodPlan.logicalToPhysical[1][1] == 0u,
           "consumer tile-read logical 1 -> physical 0");
-  require(goodPlan->elidedStorePhysicalMask == 0x1u,
+  require(goodPlan.elidedStorePhysicalMask == 0x1u,
           "dead intermediate RT at physical 0 must elide DRAM store");
 
-  // Negative: live after consumer MUST reject fusion!
+  // Store-keeping: live after consumer fuses to eliminate DRAM read while keeping Store!
   {
-    auto badReq = req;
-    badReq.producerRts[0].liveAfterConsumer = true;
-    require(!planTbdrSubpassFusion(badReq).has_value(),
-            "live-after-consumer producer RT must reject TBDR subpass fusion");
+    auto liveReq = req;
+    liveReq.stages[0].rts[0].liveAfterConsumer = true;
+    const auto livePlan = planMultiSubpassTbdrFusion(liveReq);
+    require(livePlan.eligible && verifyMultiSubpassFusionPlan(liveReq, livePlan) &&
+                livePlan.consumedViaTilePhysicalMask == 0x1u &&
+                livePlan.elidedStorePhysicalMask == 0x0u,
+            "live-after-consumer producer RT must use Store-Keeping fusion (elidedMask == 0)");
   }
   // Negative: non-1:1 consumer MUST reject fusion!
   {
     auto badReq = req;
-    badReq.consumerReadsOnlyPixelAligned = false;
-    require(!planTbdrSubpassFusion(badReq).has_value(),
+    badReq.stages[1].readsOnlyPixelAligned1To1 = false;
+    require(!planMultiSubpassTbdrFusion(badReq).eligible,
             "non-1:1 consumer must reject TBDR subpass fusion");
   }
   // Negative: dimension mismatch MUST reject fusion!
   {
     auto badReq = req;
-    badReq.consumerRts[0].width = 128u;
-    require(!planTbdrSubpassFusion(badReq).has_value(),
+    badReq.stages[1].rts[0].width = 128u;
+    require(!planMultiSubpassTbdrFusion(badReq).eligible,
             "dimension-mismatched consumer RT must reject TBDR subpass fusion");
   }
 
@@ -683,23 +687,15 @@ fragment float4 fs_consumer_tile(float4 srcTile [[color(1)]]) {
 
         id<MTL4RenderCommandEncoder> encFused = [cb4 renderCommandEncoderWithDescriptor:rpFused];
         // Subpass 0 (producer): logical 0 -> physical 0 (from goodPlan)
-        const std::array<std::uint8_t, 8> prodMap = {
-            goodPlan->producerLogicalToPhysical[0], 1u, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu};
-        require(dxmt9::metal4::applyColorAttachmentMap((__bridge void*)encFused, prodMap, 2u),
+        require(dxmt9::metal4::applyColorAttachmentMap((__bridge void*)encFused,
+                                                       goodPlan.logicalToPhysical[0], 8u),
                 "applyColorAttachmentMap (subpass 0) failed");
         [encFused setRenderPipelineState:psoProdFused];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
         // Subpass 1 (consumer): logical 0 (out) -> physical 1, logical 1 ([[color(1)]] tile read) -> physical 0
-        const std::array<std::uint8_t, 8> consMap = {goodPlan->consumerLogicalToPhysical[0],
-                                                     goodPlan->consumerTileReadPhysicalSlot,
-                                                     0xffu,
-                                                     0xffu,
-                                                     0xffu,
-                                                     0xffu,
-                                                     0xffu,
-                                                     0xffu};
-        require(dxmt9::metal4::applyColorAttachmentMap((__bridge void*)encFused, consMap, 2u),
+        require(dxmt9::metal4::applyColorAttachmentMap((__bridge void*)encFused,
+                                                       goodPlan.logicalToPhysical[1], 8u),
                 "applyColorAttachmentMap (subpass 1) failed");
         [encFused setRenderPipelineState:psoConsFused];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];

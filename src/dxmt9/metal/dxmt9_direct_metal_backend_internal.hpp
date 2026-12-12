@@ -3,6 +3,7 @@
 // Unix-only Metal contract shared by the direct pass/draw/ops/decoder TUs.
 // Never import this header into the pointer-free wire or PE boundary.
 #include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_tbdr_ps_coord_proof.hpp"
 #include "dxmt9_cross_frame_elision.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_tbdr_barrier_tracker.hpp"
@@ -238,11 +239,10 @@ private:
     shaders::VSOutLayout psLivenessWithFog{};
     shaders::ProgrammableVertexDclSemantics vertexInputs{};
     // TBDR Subpass Fusion static proof metadata (cached once per shader):
-    // For PS: `psDirectTexcoordSamplerInput[s]` is `0..7` iff EVERY sample on
-    // fragment sampler `s` is plain 2D TEXLD reading unmodified `TEXCOORD[k].xy`;
-    // `-1` if unused or ineligible.
-    std::array<std::int8_t, 16> psDirectTexcoordSamplerInput{
-        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    // For PS: `psTileCoordProofs[s]` proves whether EVERY sample on fragment
+    // sampler `s` evaluates at a deterministic 2D affine function of `TEXCOORD[k].xy`,
+    // packed `TEXCOORD[k].zw`, or `VPOS.xy` (via `texld`/`texldl`/`texldd`/`texldp`).
+    std::array<PsSamplerTileCoordProof, 16> psTileCoordProofs{};
     // For VS: true iff `oPos` is a direct unmodified `MOV` of input `POSITION`
     // with no control flow or vertex texture sampling.
     bool vsIsDirectNdcPassThrough = false;

@@ -812,8 +812,8 @@ void testPhase3BTranslatedD3d9SubpassFusionLiveGpuOracle() {
   dramCtx.vsOutLayout.pointSize = false;
 
   drawshader::ShaderSourceContext fusedCtx = dramCtx;
-  fusedCtx.fusedTileInputSampler = 0u;
-  fusedCtx.fusedTileLogicalSlot = 1u;
+  fusedCtx.fusedTileInputSamplers[0] = 0u;
+  fusedCtx.fusedTileLogicalSlots[0] = 1u;
 
   const std::string dramFsMsl =
       translator::makeTranslatedFragmentSource(psRef, dramCtx).value();
@@ -833,34 +833,36 @@ void testPhase3BTranslatedD3d9SubpassFusionLiveGpuOracle() {
   pipeline::ShaderVariantKey kDram{};
   kDram.hash = 0x1234u;
   pipeline::ShaderVariantKey kFused = kDram;
-  kFused.fusedTileInputSampler = 0u;
-  kFused.fusedTileLogicalSlot = 1u;
+  kFused.fusedTileInputSamplers[0] = 0u;
+  kFused.fusedTileLogicalSlots[0] = 1u;
   kFused.usesColorAttachmentMapping = true;
   require(pipeline::ShaderVariantKeyHash{}(kDram) != pipeline::ShaderVariantKeyHash{}(kFused),
           "ShaderVariantKeyHash must isolate fused subpass PSOs from DRAM PSOs");
 
-  // Plan the fusion via planTbdrSubpassFusion.
-  TbdrSubpassFusionRequest req{};
-  req.producer.kind = ChunkPassDag::EventKind::Pass;
-  req.producer.rtHandles[0] = 100u;
-  req.producer.rtOwningTex[0] = 1000u;
-  req.producerRts[0] = {100u, 1000u, 64u, 64u, 1u, true, false};
-  req.consumer.kind = ChunkPassDag::EventKind::Pass;
-  req.consumer.rtHandles[0] = 200u;
-  req.consumer.rtOwningTex[0] = 2000u;
-  req.consumer.sampledTexCount = 1u;
-  req.consumer.sampledTexIds[0] = 1000u;
-  req.consumerRts[0] = {200u, 2000u, 64u, 64u, 1u, false, true};
-  req.fusedProducerSlot = 0u;
-  req.consumerReadsOnlyPixelAligned = true;
-  const auto plan = planTbdrSubpassFusion(req);
-  require(plan.has_value() && plan->consumerTileReadLogicalSlot == 1u &&
-              plan->consumerTileReadPhysicalSlot == 0u &&
-              (plan->elidedStorePhysicalMask & 1u) != 0u,
-          "TbdrSubpassFusionPlan must fuse producer->consumer with DontCare on physical slot 0");
+  // Plan the fusion via planMultiSubpassTbdrFusion.
+  MultiSubpassFusionRequest req{};
+  req.stageCount = 2u;
+  req.stages[0].pass.kind = ChunkPassDag::EventKind::Pass;
+  req.stages[0].pass.rtHandles[0] = 100u;
+  req.stages[0].pass.rtOwningTex[0] = 1000u;
+  req.stages[0].rts[0] = {100u, 1000u, 64u, 64u, 1u, true, false};
+  req.stages[1].pass.kind = ChunkPassDag::EventKind::Pass;
+  req.stages[1].pass.rtHandles[0] = 200u;
+  req.stages[1].pass.rtOwningTex[0] = 2000u;
+  req.stages[1].pass.sampledTexCount = 1u;
+  req.stages[1].pass.sampledTexIds[0] = 1000u;
+  req.stages[1].rts[0] = {200u, 2000u, 64u, 64u, 1u, false, true};
+  req.stages[1].tileReadCount = 1u;
+  req.stages[1].tileReadOwningIds = {1000u, 0u, 0u, 0u};
+  req.stages[1].readsOnlyPixelAligned1To1 = true;
+  const auto plan = planMultiSubpassTbdrFusion(req);
+  require(plan.eligible && plan.tileReadLogicalSlot[1][0] == 1u &&
+              plan.logicalToPhysical[1][1] == 0u &&
+              (plan.elidedStorePhysicalMask & 1u) != 0u,
+          "MultiSubpassFusionPlan must fuse producer->consumer with DontCare on physical slot 0");
 
   // Execute BOTH the real translated DRAM PS (2 passes) and the real translated Fused PS (1 pass,
-  // MTLStoreActionDontCare on intermediate, applySubpassFusionAttachmentMap) on live Apple Silicon!
+  // MTLStoreActionDontCare on intermediate, applyColorAttachmentMap) on live Apple Silicon!
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
@@ -1057,17 +1059,16 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
 
         id<MTL4RenderCommandEncoder> encFused = [cb4 renderCommandEncoderWithDescriptor:rpFused];
         // Subpass 0 (producer): logical 0 -> physical 0
-        require(metal4::applySubpassFusionAttachmentMap((__bridge void*)encFused,
-                                                        plan->producerLogicalToPhysical, 1u, 1u),
-                "applySubpassFusionAttachmentMap (producer) failed");
+        require(metal4::applyColorAttachmentMap((__bridge void*)encFused,
+                                                plan.logicalToPhysical[0], 8u),
+                "applyColorAttachmentMap (producer) failed");
         [encFused setRenderPipelineState:psoProdFused];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
         // Subpass 1 (consumer): logical 0 -> physical 1, logical 1 ([[color(1)]]) -> physical 0
-        require(metal4::applySubpassFusionAttachmentMap(
-                    (__bridge void*)encFused, plan->consumerLogicalToPhysical,
-                    plan->consumerTileReadLogicalSlot, plan->consumerTileReadPhysicalSlot),
-                "applySubpassFusionAttachmentMap (consumer) failed");
+        require(metal4::applyColorAttachmentMap((__bridge void*)encFused,
+                                                plan.logicalToPhysical[1], 8u),
+                "applyColorAttachmentMap (consumer) failed");
         [fsTableFused setAddress:psConstsBuf.gpuAddress atIndex:0];
         [fsTableFused setAddress:fsVolBuf.gpuAddress atIndex:5];
         [encFused setArgumentTable:fsTableFused atStages:MTLRenderStageFragment];

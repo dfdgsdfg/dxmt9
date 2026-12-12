@@ -588,8 +588,6 @@ struct IrAbiContract {
   bool usesPsBankedFloat = false;
   u8 usedPsBankMask = 0u;
   bool usesCompactIntConsts = false;
-  u8 fusedTileInputSampler = 0xffu;
-  u8 fusedTileLogicalSlot = 0xffu;
   u8 fusedTileInputCount = 0u;
   std::array<u8, 4> fusedTileInputSamplers{0xffu, 0xffu, 0xffu, 0xffu};
   std::array<u8, 4> fusedTileLogicalSlots{0xffu, 0xffu, 0xffu, 0xffu};
@@ -599,9 +597,6 @@ struct IrAbiContract {
       if (fusedTileInputSamplers[i] == samplerStage && fusedTileLogicalSlots[i] < 8u) {
         return static_cast<i32>(i);
       }
-    }
-    if (fusedTileInputSampler == samplerStage && fusedTileLogicalSlot < 8u) {
-      return 0;
     }
     return -1;
   }
