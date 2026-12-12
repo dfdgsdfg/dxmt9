@@ -495,7 +495,6 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCo
         key.sampledDepthTextureMask = (cmd.flags >> 1u) & 0xfu;
         key.fogActive = (cmd.flags & 8u) != 0u;
         key.alphaTestActive = (cmd.flags & 1u) != 0u;
-        key.argbufHybridMode = (cmd.flags & 64u) != 0u;
 
         const auto probe = dxmt9::pipeline::makeShaderVariantProbeKey(key);
         if (probe.vertexSourceHash != 0u || probe.fragmentSourceHash != 0u ||
@@ -503,8 +502,7 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCo
             probe.debugEnvKey != key.debugEnvKey || probe.textured != key.textured ||
             probe.textureMask != key.textureMask ||
             probe.sampledDepthTextureMask != key.sampledDepthTextureMask ||
-            probe.fogActive != key.fogActive || probe.alphaTestActive != key.alphaTestActive ||
-            probe.argbufHybridMode != key.argbufHybridMode) {
+            probe.fogActive != key.fogActive || probe.alphaTestActive != key.alphaTestActive) {
           res.error = kErrProbeKeyInvariant;
           res.failed_step = static_cast<uint32_t>(i);
           return res;

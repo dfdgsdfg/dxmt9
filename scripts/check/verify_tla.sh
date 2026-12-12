@@ -19,7 +19,6 @@ normal_models=(
   CommandQueue
   ConcurrentProgressSignals
   DirectBindingShadowRefinement
-  DirectMetalArgbufCache
   DirectWireEncodeLifecycle
   DirectWireStateRefinement
   DrawPsoIdentity
@@ -91,10 +90,10 @@ normal_models=(
   DepthAspectOmissionAndFixedPointIr
 )
 
-expected_normal_count=79
+expected_normal_count=78
 expected_progress_count=4
-expected_counterexample_count=194
-expected_cfg_count=277
+expected_counterexample_count=192
+expected_cfg_count=274
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -224,8 +223,6 @@ counterexample_models=(
   "SharedQueryTable|.stale-gen-read.counterexample|Invariant NoStaleIssueRead is violated"
   "SharedUploadRing|.overwrite-before-copy.counterexample|Invariant RingBytesPreserved is violated"
   "SharedUploadRing|.draw-before-copy.counterexample|Invariant DrawSeesUploadedBytes is violated"
-  "DirectMetalArgbufCache|.stale-cross-cb-reuse.counterexample|Invariant NoCrossCbArgbufReuse is violated"
-  "DirectMetalArgbufCache|.missing-residency.counterexample|Invariant EveryArgbufResourceResident is violated"
   "ChunkPassDagRefinement|.ignore-intervening-sample.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "ChunkPassDagRefinement|.chunk-end-color-discard.counterexample|Invariant ObservedMemoryMatchesReference is violated"
   "SharedCommandRing|.early-release-before-decode.counterexample|Invariant NoOverwriteBeforeDecode is violated"

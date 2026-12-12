@@ -125,25 +125,6 @@ if host_machine.system() == 'darwin'
     check: true,
   ).stdout().strip().split('\n')
 
-  # R-BACK-12.27 — Stage 2 argbuf hybrid A/B equivalence harness. The default
-  # lane inherits the runtime selector (Stage 2 wherever the Apple3+Tier2 gate
-  # holds); the Stage 1 lane forces the gate off via the runtime-side escape
-  # hatch `DXMT9_DISABLE_ARGBUF_HYBRID=1` (see
-  # `src/dxmt9/dxmt9_command_queue.cpp` around the `setArgbufHybridEnabled`
-  # call). Both lanes execute the same `.shader_test` and assert the same
-  # `[probe]` lines, so passing both *is* the pixel-equality proof — no
-  # separate diff engine is needed. A regression in either lane fails the case
-  # and is a Stage 2 release blocker per `specs/backend/draw-uniforms/requirements.md`
-  # §7.6.
-  shader_corpus_stage1_env = environment()
-  if host_machine.system() == 'darwin' and dxmt9_wine_install_path != ''
-    shader_corpus_stage1_env.prepend(
-      'DYLD_LIBRARY_PATH',
-      dxmt9_wine_unix_runtime_path,
-      separator: ':')
-  endif
-  shader_corpus_stage1_env.set('DXMT9_DISABLE_ARGBUF_HYBRID', '1')
-
   shader_corpus_direct_wire_env = environment(dxmt9_native_test_env_vars)
   shader_corpus_direct_wire_files = [
     'arithmetic/add.shader_test',

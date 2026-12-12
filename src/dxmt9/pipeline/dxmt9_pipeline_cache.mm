@@ -95,8 +95,6 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
   modeBits = mix(modeBits, static_cast<u64>(key.fogConfig));
   modeBits = mix(modeBits, static_cast<u64>(key.alphaTestFunc));
   modeBits = mix(modeBits, static_cast<u64>(key.alphaToCoverage));
-  modeBits = mix(modeBits, static_cast<u64>(key.argbufHybridMode));
-  modeBits = mix(modeBits, static_cast<u64>(key.argbufResourceArray));
   modeBits = mix(modeBits, static_cast<u64>(key.vsDirectBankedFloat));
   modeBits = mix(modeBits, static_cast<u64>(key.psDirectBankedFloat));
   modeBits = mix(modeBits, static_cast<u64>(key.samplerLodBias));
@@ -154,12 +152,11 @@ void traceDrawPipelineBuild(const char* stage, const ShaderVariantKey& key, u64 
   }
   util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",
              "draw-pso %s variant=0x%llx source=0x%llx "
-             "argbuf=%u resource_array=%u fetch4=0x%x "
+             "fetch4=0x%x "
              "sampled_depth=0x%x fragmentless=%u sample=%u "
              "color0=%u depth=%u stencil=%u vsout=0x%x alpha_to_coverage=%u",
              stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
-             static_cast<unsigned long long>(sourceHash), key.argbufHybridMode ? 1u : 0u,
-             key.argbufResourceArray ? 1u : 0u, static_cast<unsigned>(key.fetch4SamplerMask),
+             static_cast<unsigned long long>(sourceHash), static_cast<unsigned>(key.fetch4SamplerMask),
              static_cast<unsigned>(key.sampledDepthTextureMask),
              key.fragmentlessDepthOnly ? 1u : 0u,
              static_cast<unsigned>(std::max(1u, key.sampleCount)),
@@ -385,10 +382,9 @@ void logPipelineBuildFailureOnce(const char* stage, const ShaderVariantKey& key,
   }
   util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
              "draw pipeline build failed: stage=%s variant=0x%llx source=0x%llx "
-             "argbuf=%u resource_array=%u color0fmt=%u depthfmt=%u stencilfmt=%u",
+             "color0fmt=%u depthfmt=%u stencilfmt=%u",
              stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
-             static_cast<unsigned long long>(sourceHash), key.argbufHybridMode ? 1u : 0u,
-             key.argbufResourceArray ? 1u : 0u, static_cast<unsigned>(key.colorFormats[0]),
+             static_cast<unsigned long long>(sourceHash), static_cast<unsigned>(key.colorFormats[0]),
              static_cast<unsigned>(key.depthFormat), static_cast<unsigned>(key.stencilFormat));
 }
 
@@ -761,16 +757,6 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   hash = mix(hash, static_cast<u64>(key.alphaTestFunc));
   hash = mix(hash, static_cast<u64>(key.alphaToCoverage));
   hash = mix(hash, static_cast<u64>(key.multisampleMaskActive));
-  // R-BACK-12.22 / 12.23: argbuf-hybrid mode participates in the key
-  // hash so Stage 1 and Stage 2 PSOs of the same shader live in
-  // distinct cache slots.
-  hash = mix(hash, static_cast<u64>(key.argbufHybridMode));
-  // R-BACK-12.22..12.26 (resource-array sub-mode): the texture/sampler
-  // resource-array sub-bit participates in the key hash so a Stage 2
-  // constants-only PSO and a Stage 2 resource-array PSO of the same
-  // shader live in distinct cache slots — keeps the default lane
-  // byte-identical.
-  hash = mix(hash, static_cast<u64>(key.argbufResourceArray));
   hash = mix(hash, static_cast<u64>(key.vsDirectBankedFloat));
   hash = mix(hash, static_cast<u64>(key.psDirectBankedFloat));
   // gap_d3d9 B.3: the LOD-bias gate bit participates in the key hash so the

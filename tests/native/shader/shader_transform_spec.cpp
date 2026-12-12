@@ -247,19 +247,17 @@ std::string translatePixel(std::span<const u32> words, bool samplerLodBias) {
 }
 
 std::string translatePixelWithFetch4(std::span<const u32> words, u32 fetch4Mask,
-                                     bool requestResourceArray = false) {
+                                     bool /*unused*/ = false) {
   const auto shader = makeShader(words);
   DrawDesc desc{};
   desc.pixelShader = shader;
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.fetch4SamplerMask = fetch4Mask;
-  context.argbufHybridMode = requestResourceArray;
-  context.argbufResourceArray = requestResourceArray;
   return dxmt9::translator::makeTranslatedFragmentSource(shader, context);
 }
 
 std::string translatePixelWithSampledDepth(std::span<const u32> words, u32 sampledDepthMask,
-                                           bool requestResourceArray = false,
+                                           bool /*unused*/ = false,
                                            bool forceSampledDepthWhite = false) {
   const auto shader = makeShader(words);
   DrawDesc desc{};
@@ -267,8 +265,6 @@ std::string translatePixelWithSampledDepth(std::span<const u32> words, u32 sampl
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.sampledDepthTextureMask = sampledDepthMask;
   context.forceSampledDepthWhiteForDebug = forceSampledDepthWhite;
-  context.argbufHybridMode = requestResourceArray;
-  context.argbufResourceArray = requestResourceArray;
   return dxmt9::translator::makeTranslatedFragmentSource(shader, context);
 }
 
@@ -323,8 +319,7 @@ std::string translateVertexWithVSOutLayout(std::span<const u32> words,
 }
 
 std::string translateVertex(std::span<const u32> words, std::vector<VertexElement> elements,
-                            std::array<u32, kMaxStreams> strides = {},
-                            bool argbufHybridMode = false) {
+                            std::array<u32, kMaxStreams> strides = {}) {
   const auto shader = makeShader(words);
   DrawDesc desc{};
   desc.vertexShader = shader;
@@ -333,7 +328,6 @@ std::string translateVertex(std::span<const u32> words, std::vector<VertexElemen
     desc.vertexDecl.streams[i].stride = strides[i];
   }
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
-  context.argbufHybridMode = argbufHybridMode;
   return dxmt9::translator::makeTranslatedVertexSource(shader, context);
 }
 
@@ -2372,8 +2366,6 @@ void testFfpFetch4GatherEmission() {
   desc.textures[0].handle = Handle{1u};
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.fetch4SamplerMask = 1u;
-  context.argbufHybridMode = true;
-  context.argbufResourceArray = true;
   const auto source = dxmt9::ffp::makeFfpPixelSource(key, context);
   checkContains(source, "tex0.gather(samp0", "FFP FETCH4 routes the active stage through gather");
   checkContains(source, "float2(0.498046875f) / float2(tex0.get_width(), tex0.get_height())",
@@ -2394,8 +2386,6 @@ void testFfpSampledDepthUsesTypedDirectBinding() {
   desc.textures[0].handle = Handle{1u};
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.sampledDepthTextureMask = 1u;
-  context.argbufHybridMode = true;
-  context.argbufResourceArray = true;
   const auto source = dxmt9::ffp::makeFfpPixelSource(key, context);
   checkContains(source, "depth2d<float> tex0 [[texture(0)]]",
                 "FFP sampled depth uses a direct typed Metal binding");
@@ -2923,15 +2913,6 @@ void testVs30MultiStreamVertexDeclarationLoads() {
                 "TEXCOORD declared on stream1 loads from stream1");
   checkNotContains(source, "dxmt9_load_f32x2(stream0, base + 12u)",
                    "stream1 TEXCOORD must not be fetched from stream0");
-
-  const auto argbufSource = translateVertex(makeVs30InputSemanticBytecode(), elements, strides,
-                                            /*argbufHybridMode=*/true);
-  checkContains(argbufSource, "[[buffer(30)]]",
-                "argbuf-hybrid VS still binds the argbuf at slot 30");
-  checkContains(argbufSource, "device const uchar* stream1 [[buffer(6)]]",
-                "argbuf-hybrid VS keeps stream1 on a direct stream buffer slot");
-  checkContains(argbufSource, "dxmt9_load_f32x2(stream1, base1 + 12u)",
-                "argbuf-hybrid VS loads stream1 attributes from stream1");
 }
 
 void testVs30StreamOffsetsAreSourceIndependent() {

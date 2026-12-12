@@ -487,7 +487,6 @@ std::optional<FixedFunctionVertexLayout> decodeFixedFunctionVertexLayout(
 std::string makeFfpVertexSource(const FfpVertexKey& key,
                                 const drawshader::ShaderSourceContext& context) {
   std::ostringstream out;
-  const bool argbufHybrid = context.argbufHybridMode;
   const auto layout = decodeFixedFunctionVertexLayout(context.vertexDecl);
   shaders::VertexDescriptorSpec ffpStageInSpec{};
   const bool useStageIn =
@@ -575,18 +574,7 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
   shaders::ShaderPreludeOptions preludeOptions{};
   preludeOptions.withClipDistances = key.clipPlaneMask != 0;
   preludeOptions.vsOutLayout = context.vsOutLayout;
-  if (argbufHybrid) {
-    out << shaders::makeShaderPreludeArgbufHybrid(preludeOptions);
-  } else {
-    out << shaders::makeShaderPrelude(preludeOptions);
-  }
-  // R-BACK-12.22..12.26 MSL routing — when argbufHybrid is set the entry
-  // point takes a single argument buffer at slot 30 instead of dedicated
-  // slots 0/3. Vertex stream stays at slot 1 and DrawVolatile at slot 5
-  // (spec.md §11.4). Body code re-aliases `vsConsts`/`ffpVs` references
-  // off the argbuf so the existing reads (e.g. `ffpVs.halfPixelFixup`,
-  // `ffpVs.ffpWorldViewProj[0]`, helper calls taking
-  // `constant FfpVsConsts&`) compile unchanged.
+  out << shaders::makeShaderPrelude(preludeOptions);
   if (useStageIn && layout) {
     out << "struct VSIn {\n";
     out << "  " << (layout->positionComponents == 4u ? "float4" : "float3")
@@ -620,34 +608,18 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
     out << "};\n";
   }
   const auto emitVertexSig = [&](bool withStream, bool withStageIn) {
-    if (argbufHybrid) {
-      out << "vertex VSOut dxmt9_vs(";
-      if (withStageIn) {
-        out << "VSIn stageIn [[stage_in]], ";
-      } else {
-        out << "uint vid [[vertex_id]], ";
-      }
-      out << "constant ArgbufLayout& abuf [[buffer(" << shaders::kArgbufHybridBindSlot << ")]], ";
-      if (withStream) {
-        out << "device const uchar* stream0 [[buffer(1)]], ";
-      }
-      out << "constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
-      out << "  constant VsConsts& vsConsts = *abuf.vsConsts;\n";
-      out << "  constant FfpVsConsts& ffpVs = *abuf.ffpVs;\n";
+    out << "vertex VSOut dxmt9_vs(";
+    if (withStageIn) {
+      out << "VSIn stageIn [[stage_in]], ";
     } else {
-      out << "vertex VSOut dxmt9_vs(";
-      if (withStageIn) {
-        out << "VSIn stageIn [[stage_in]], ";
-      } else {
-        out << "uint vid [[vertex_id]], ";
-      }
-      out << "constant VsConsts& vsConsts [[buffer(0)]], ";
-      if (withStream) {
-        out << "device const uchar* stream0 [[buffer(1)]], ";
-      }
-      out << "constant FfpVsConsts& ffpVs [[buffer(3)]], "
-             "constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
+      out << "uint vid [[vertex_id]], ";
     }
+    out << "constant VsConsts& vsConsts [[buffer(0)]], ";
+    if (withStream) {
+      out << "device const uchar* stream0 [[buffer(1)]], ";
+    }
+    out << "constant FfpVsConsts& ffpVs [[buffer(3)]], "
+           "constant DrawVolatile& drawVolatile [[buffer(5)]]) {\n";
   };
   if (layout && layout->preTransformed) {
     emitVertexSig(/*withStream=*/!useStageIn, /*withStageIn=*/useStageIn);
@@ -1091,45 +1063,17 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     const char* env = std::getenv("DXMT_DEBUG_FFP_ALPHA");
     return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
   }();
-  const bool argbufHybrid = context.argbufHybridMode;
-  // R-BACK-12.22..12.26 (resource-array sub-mode) — only meaningful when
-  // Stage 2 hybrid is also on AND the fragment actually samples a texture.
-  // When set, the texture/sampler resources ride the slot-30 argbuf arrays
-  // and the direct [[texture(N)]] / [[sampler(N)]] params are dropped; an
-  // alias block re-binds the `tex<stage>` / `samp<stage>` names off the
-  // argbuf so every downstream sample site is byte-identical.
-  const bool argbufResourceArray = argbufHybrid && context.argbufResourceArray &&
-                                   hasTextureParams && context.sampledDepthTextureMask == 0u &&
-                                   context.fetch4SamplerMask == 0u;
-  // R-BACK-13.1 — when this is the tile-FFP base-colour variant, the fog
-  // blend and the alpha-test discard are NOT emitted here; the tile kernel
-  // (makeFfpTilePixelSource) applies them over the rasterized base colour in
-  // the imageblock. Emitting them here too would double-apply fog and would
-  // discard fragments the tile kernel is supposed to alpha-test.
-  //
-  // H228 — the alpha-test tail is a SINGLE shader variant: no longer gated
-  // on FfpPixelKey::alphaTestEnable, it is always emitted (unless stripped
-  // for the tile base or by DXMT_DISABLE_ALPHA_TEST) and evaluated from the
-  // per-draw FsVolatile immediate at fragment buffer 5, so alpha-test-only
-  // render-state toggles never split the PSO and stay run/batch-eligible.
-  const bool emitFogAlphaTest = !context.stripFogAlphaTestForTileBase;
-  const bool fcEnabled = context.useFunctionConstants && emitFogAlphaTest;
+  const bool fcEnabled = context.useFunctionConstants;
   const bool fcFogEligible =
       fcEnabled && key.fogMode != FogMode::None && shaders::vsoutEmitFogFactor(context.vsOutLayout);
-  const bool emitFog = emitFogAlphaTest && !context.stripFogForDebug;
+  const bool emitFog = !context.stripFogForDebug;
   const bool emitAlphaTest =
-      emitFogAlphaTest && (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
+      (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
   const bool emitSampleMask = context.sampleCount > 1u && context.multisampleMaskActive;
   shaders::ShaderPreludeOptions preludeOptions{};
   preludeOptions.withClipDistances = context.clipPlaneMask != 0;
   preludeOptions.vsOutLayout = context.vsOutLayout;
-  if (argbufResourceArray) {
-    out << shaders::makeShaderPreludeArgbufResourceArray(preludeOptions);
-  } else if (argbufHybrid) {
-    out << shaders::makeShaderPreludeArgbufHybrid(preludeOptions);
-  } else {
-    out << shaders::makeShaderPrelude(preludeOptions);
-  }
+  out << shaders::makeShaderPrelude(preludeOptions);
   emitFfpTextureOpHelper(out);
   const bool halfColor0 = (context.halfColorOutputMask & 1u) != 0u;
   out << "struct FfpFsOut {\n";
@@ -1202,95 +1146,34 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     out << ", constant FsVolatile& fsVolatile [[buffer(5)]]";
   };
   if (hasTextureParams) {
-    if (argbufResourceArray) {
-      // R-BACK-12.22..12.26 (resource-array sub-mode) — texture/sampler
-      // resources ride the slot-30 argbuf arrays; the entry point declares
-      // NO [[texture(N)]] / [[sampler(N)]] params. The alias block below
-      // re-binds `tex<stage>` / `samp<stage>` off the argbuf so the FFP
-      // sample sites (which reference tex<stage>.sample(samp<stage>, ...))
-      // are byte-identical to the direct lane.
-      out << "fragment FfpFsOut dxmt9_fs(VSOut in [[stage_in]], "
-             "constant ArgbufLayout& abuf [[buffer("
-          << shaders::kArgbufHybridBindSlot << ")]]";
-      emitPointCoordParam();
-      if (emitLodBias) {
-        out << ", constant SamplerLodBias& samplerLodBias [[buffer(4)]]";
+    out << "fragment FfpFsOut dxmt9_fs(VSOut in [[stage_in]], "
+           "constant PsConsts& psConsts [[buffer(0)]], "
+           "constant FfpPsConsts& ffpPs [[buffer(3)]]";
+    emitPointCoordParam();
+    out << ", ";
+    for (size_t i = 0; i < sampledStages.size(); ++i) {
+      const size_t stage = sampledStages[i];
+      if (i != 0) {
+        out << ", ";
       }
-      emitFsVolatileParam();
-      out << ") {\n";
-      out << "  constant PsConsts& psConsts = *abuf.psConsts;\n";
-      out << "  constant FfpPsConsts& ffpPs = *abuf.ffpPs;\n";
-      // Color FFP textures use the homogeneous argbuf texture2d ABI. Depth
-      // stages are excluded from this lane by argbufResourceArray above.
-      for (size_t i = 0; i < sampledStages.size(); ++i) {
-        const size_t stage = sampledStages[i];
-        out << "  texture2d<float> tex" << stage << " = abuf.textures[" << stage << "];\n";
-        out << "  sampler samp" << stage << " = abuf.samplers[" << stage << "];\n";
-      }
-    } else if (argbufHybrid) {
-      out << "fragment FfpFsOut dxmt9_fs(VSOut in [[stage_in]], "
-             "constant ArgbufLayout& abuf [[buffer("
-          << shaders::kArgbufHybridBindSlot << ")]]";
-      emitPointCoordParam();
-      out << ", ";
-      for (size_t i = 0; i < sampledStages.size(); ++i) {
-        const size_t stage = sampledStages[i];
-        if (i != 0) {
-          out << ", ";
-        }
-        const bool depthTexture = (context.sampledDepthTextureMask & (1u << stage)) != 0u;
-        out << (depthTexture ? "depth2d<float> tex" : "texture2d<float> tex") << stage
-            << " [[texture(" << stage << ")]], sampler samp" << stage << " [[sampler(" << stage
-            << ")]]";
-      }
-      if (emitLodBias) {
-        out << ", constant SamplerLodBias& samplerLodBias [[buffer(4)]]";
-      }
-      emitFsVolatileParam();
-      out << ") {\n";
-      out << "  constant PsConsts& psConsts = *abuf.psConsts;\n";
-      out << "  constant FfpPsConsts& ffpPs = *abuf.ffpPs;\n";
-    } else {
-      out << "fragment FfpFsOut dxmt9_fs(VSOut in [[stage_in]], "
-             "constant PsConsts& psConsts [[buffer(0)]], "
-             "constant FfpPsConsts& ffpPs [[buffer(3)]]";
-      emitPointCoordParam();
-      out << ", ";
-      for (size_t i = 0; i < sampledStages.size(); ++i) {
-        const size_t stage = sampledStages[i];
-        if (i != 0) {
-          out << ", ";
-        }
-        const bool depthTexture = (context.sampledDepthTextureMask & (1u << stage)) != 0u;
-        out << (depthTexture ? "depth2d<float> tex" : "texture2d<float> tex") << stage
-            << " [[texture(" << stage << ")]], sampler samp" << stage << " [[sampler(" << stage
-            << ")]]";
-      }
-      if (emitLodBias) {
-        out << ", constant SamplerLodBias& samplerLodBias [[buffer(4)]]";
-      }
-      emitFsVolatileParam();
-      out << ") {\n";
+      const bool depthTexture = (context.sampledDepthTextureMask & (1u << stage)) != 0u;
+      out << (depthTexture ? "depth2d<float> tex" : "texture2d<float> tex") << stage
+          << " [[texture(" << stage << ")]], sampler samp" << stage << " [[sampler(" << stage
+          << ")]]";
     }
+    if (emitLodBias) {
+      out << ", constant SamplerLodBias& samplerLodBias [[buffer(4)]]";
+    }
+    emitFsVolatileParam();
+    out << ") {\n";
     out << "  (void)psConsts;\n";
   } else {
-    if (argbufHybrid) {
-      out << "fragment FfpFsOut dxmt9_fs(VSOut in [[stage_in]], "
-             "constant ArgbufLayout& abuf [[buffer("
-          << shaders::kArgbufHybridBindSlot << ")]]";
-      emitPointCoordParam();
-      emitFsVolatileParam();
-      out << ") {\n";
-      out << "  constant PsConsts& psConsts = *abuf.psConsts;\n";
-      out << "  constant FfpPsConsts& ffpPs = *abuf.ffpPs;\n";
-    } else {
-      out << "fragment FfpFsOut dxmt9_fs(VSOut in [[stage_in]], "
-             "constant PsConsts& psConsts [[buffer(0)]], "
-             "constant FfpPsConsts& ffpPs [[buffer(3)]]";
-      emitPointCoordParam();
-      emitFsVolatileParam();
-      out << ") {\n";
-    }
+    out << "fragment FfpFsOut dxmt9_fs(VSOut in [[stage_in]], "
+           "constant PsConsts& psConsts [[buffer(0)]], "
+           "constant FfpPsConsts& ffpPs [[buffer(3)]]";
+    emitPointCoordParam();
+    emitFsVolatileParam();
+    out << ") {\n";
     out << "  (void)psConsts;\n";
     if (key.pointSpriteEnable) {
       // Untextured sprite-enabled FS never reads point_coord; keep the

@@ -89,8 +89,8 @@ dxmt9::drawshader::ShaderSourceContext makeUnboundContext(const FfpPixelKey& key
   return dxmt9::drawshader::makeShaderSourceContext(layout, hot);
 }
 
-dxmt9::drawshader::ShaderSourceContext makeSingleStageContext(const FfpPixelKey& key, size_t stage,
-                                                              bool argbufHybrid) {
+dxmt9::drawshader::ShaderSourceContext makeSingleStageContext(const FfpPixelKey& key,
+                                                              size_t stage) {
   DrawDesc desc{};
   desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
   desc.pixelShader.pixelKey = key;
@@ -98,7 +98,6 @@ dxmt9::drawshader::ShaderSourceContext makeSingleStageContext(const FfpPixelKey&
   auto hot = makeFlatDrawStateRecord(desc);
   auto ctx = dxmt9::drawshader::makeShaderSourceContext(layout, hot);
   ctx.textures[stage] = true;
-  ctx.argbufHybridMode = argbufHybrid;
   return ctx;
 }
 
@@ -203,9 +202,8 @@ void testNonzeroTextureStageEmitsMatchingTextureParameter() {
   state.textureStageStates[1][TSS_ALPHA_ARG1] = 2u;
 
   const auto key = makeFfpPixelKey(state);
-  const auto src = dxmt9::ffp::makeFfpPixelSource(key, makeSingleStageContext(key, 1u, true));
+  const auto src = dxmt9::ffp::makeFfpPixelSource(key, makeSingleStageContext(key, 1u));
 
-  checkContains(src, "[[buffer(30)]]", "Stage 2 FFP source keeps constants on the argument buffer");
   checkContains(src, "texture2d<float> tex1 [[texture(1)]], sampler samp1 [[sampler(1)]]",
                 "nonzero FFP texture stage declares matching texture/sampler params");
   checkContains(src, "float4 texColor1 = tex1.sample(samp1",

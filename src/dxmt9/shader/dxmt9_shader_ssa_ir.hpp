@@ -244,7 +244,6 @@ enum class RuntimeUniformSource : u8 {
   DrawVolatile,
   FsVolatile,
   SamplerLodBias,
-  ArgbufLayout,
 };
 
 enum class RuntimeUniformField : u16 {
@@ -278,8 +277,6 @@ enum class RuntimeUniformField : u16 {
 enum class BindingMode : u8 {
   Standalone = 0,
   DirectSlots,
-  ArgbufHybrid,
-  ArgbufResourceArray,
 };
 
 enum class VertexFetchMode : u8 {

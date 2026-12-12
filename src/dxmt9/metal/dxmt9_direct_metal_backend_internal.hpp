@@ -6,7 +6,6 @@
 #include "dxmt9_cross_frame_elision.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_tbdr_barrier_tracker.hpp"
-#include "dxmt9_direct_argbuf_cache.hpp"
 #include "dxmt9_direct_binding_shadow.hpp"
 #include "../shader/dxmt9_vs_const_banks.hpp"
 #include "dxmt9_command_queue.hpp"
@@ -210,7 +209,6 @@ private:
     bool readsFfpPs = false;
     bool psWritesDepth = false;
     bool psUsesDiscard = false;
-    bool hasNon2dOrHighSampler = false;
     bool hasPsLiveness = false;
     shaders::VSOutLayout psLivenessNoFog{};
     shaders::VSOutLayout psLivenessWithFog{};
@@ -275,41 +273,6 @@ private:
                        std::byte*& outContents);
   bool reserveConstBump(std::size_t bytes, std::size_t align, std::size_t validationTail,
                         WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents);
-
-  // Lazy dummy backing objects and per-pass tracking for Direct Argument
-  // Buffer binding at slot 30 (`DirectArgbufWriterObjC`).
-  bool ensureArgbufDummyResources();
-  WMT::Reference<WMT::Buffer> argbufDummyBuffer_{};
-  WMT::Reference<WMT::Texture> argbufDummyTexture_{};
-  WMT::Reference<WMT::SamplerState> argbufDummySampler_{};
-  std::uint64_t argbufDummyBufferGpuAddr_ = 0;
-  std::uint64_t argbufDummyTexGpuId_ = 0;
-  std::uint64_t argbufDummySampGpuId_ = 0;
-  bool argbufTier2Checked_ = false;
-  bool argbufTier2Supported_ = false;
-  std::uint64_t uploadedFfpVsSeq_ = 0;
-  WMT::Buffer uploadedFfpVsBuffer_{};
-  std::uint64_t uploadedFfpVsOffset_ = 0;
-  std::uint64_t uploadedFfpVsGpuAddr_ = 0;
-  std::uint64_t uploadedFfpPsSeq_ = 0;
-  WMT::Buffer uploadedFfpPsBuffer_{};
-  std::uint64_t uploadedFfpPsOffset_ = 0;
-  std::uint64_t uploadedFfpPsGpuAddr_ = 0;
-  std::array<WMT::Texture, shaders::kArgbufResourceArrayStageCount> currentArgbufFragTex_{};
-  std::array<std::uint64_t, shaders::kArgbufResourceArrayStageCount> currentArgbufFragTexGpuId_{};
-  std::array<WMT::SamplerState, shaders::kArgbufResourceArrayStageCount> currentArgbufFragSamp_{};
-  std::array<std::uint64_t, shaders::kArgbufResourceArrayStageCount> currentArgbufFragSampGpuId_{};
-  DirectArgbufTableCache argbufTableCache_{};
-  std::array<obj_handle_t, shaders::kArgbufHybridConstantBufferCount> lastArgbufCbufHandles_{};
-  std::array<std::uint64_t, shaders::kArgbufHybridConstantBufferCount> lastArgbufCbufOffsets_{};
-  std::array<obj_handle_t, shaders::kArgbufResourceArrayStageCount> lastArgbufTexHandles_{};
-  std::array<obj_handle_t, shaders::kArgbufResourceArrayStageCount> lastArgbufSampHandles_{};
-  std::uint32_t lastArgbufSlotCount_ = 0;
-  bool hasBoundArgbuf_ = false;
-  bool lastDrawUsedResourceArray_ = false;
-  bool lastPsoArgbufResourceArray_ = false;
-  obj_handle_t boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
-  obj_handle_t boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
 
   bool reserveUpTransient(std::size_t bytes, std::size_t align, WMT::Buffer& outBuffer,
                           std::uint64_t& outOffset, std::byte*& outContents);

@@ -121,31 +121,6 @@ u16 collectLiveSamplerUsage(const IrModule& mod) noexcept {
   return mask;
 }
 
-bool pixelResourceArrayEligible(const IrModule& mod, const drawshader::ShaderSourceContext& ctx,
-                                u16 usedSamplerMask) noexcept {
-  for (u32 stage = 0u; stage < core::kMaxSamplers; ++stage) {
-    if ((usedSamplerMask & (1u << stage)) == 0u) {
-      continue;
-    }
-    if ((ctx.sampledDepthTextureMask & (1u << stage)) != 0u ||
-        (ctx.fetch4SamplerMask & (1u << stage)) != 0u ||
-        stage >= shaders::kArgbufResourceArrayStageCount) {
-      return false;
-    }
-    core::TextureType tt = core::TextureType::TwoD;
-    for (const auto& s : mod.samplers) {
-      if (s.index == stage) {
-        tt = s.textureType;
-        break;
-      }
-    }
-    if (tt != core::TextureType::TwoD && tt != core::TextureType::Array2D) {
-      return false;
-    }
-  }
-  return true;
-}
-
 InputId findOrCreateInput(IrModule& mod, InputSemantic sem, u32 regIdx, u32 usage, u32 usageIndex,
                           ValueType ty) {
   for (const auto& in : mod.inputs) {
@@ -779,21 +754,9 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
 
   IrAbiContract abi;
   abi.usedSamplerMask = collectLiveSamplerUsage(mod);
-  const bool textured = abi.usedSamplerMask != 0u;
-  if (!ctx.argbufHybridMode) {
-    abi.bindingMode = BindingMode::DirectSlots;
-  } else if (mod.stage == D3DShaderStage::Pixel && ctx.argbufResourceArray && textured &&
-             pixelResourceArrayEligible(mod, ctx, abi.usedSamplerMask)) {
-    abi.bindingMode = BindingMode::ArgbufResourceArray;
-  } else {
-    abi.bindingMode = BindingMode::ArgbufHybrid;
-  }
-
+  abi.bindingMode = BindingMode::DirectSlots;
   abi.useFunctionConstants = ctx.useFunctionConstants;
-  const bool argbufAny = abi.bindingMode == BindingMode::ArgbufHybrid ||
-                         abi.bindingMode == BindingMode::ArgbufResourceArray;
-  abi.fcFogEligible = ctx.useFunctionConstants && !ctx.stripFogForDebug &&
-                      shaders::vsoutEmitFogFactor(ctx.vsOutLayout) && argbufAny;
+  abi.fcFogEligible = false;
   abi.vsOutLayout = toContractLayout(ctx.vsOutLayout);
   abi.halfColorOutputMask = ctx.halfColorOutputMask;
   abi.halfSampleSafeMask = static_cast<u16>(ctx.halfSampleSafeMask & ~ctx.sampledDepthTextureMask &
@@ -890,8 +853,7 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
                             allStageInSupported && !abi.forceFullscreenVertex;
     abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
     abi.usesProgVsFixup = true;
-    abi.usesVsBankedFloat = argbufAny || ctx.vsDirectBankedFloat;
-    const bool directSubBanks = !argbufAny && ctx.vsDirectBankedFloat;
+    abi.usesVsBankedFloat = ctx.vsDirectBankedFloat;
     u16 bankMask = 0u;
     bool hasRuntimeIntConst = false;
     bool hasRuntimeBoolConst = false;
@@ -899,11 +861,10 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
       if (inst.dead) continue;
       if (const auto* cf = std::get_if<LoadConstFloat>(&inst.payload)) {
         if (cf->relAddr.has_value()) {
-          bankMask = directSubBanks ? static_cast<u16>((1u << uniform::kVsDirectBankCount) - 1u)
-                                    : static_cast<u16>(0xffu);
+          bankMask = static_cast<u16>((1u << uniform::kVsDirectBankCount) - 1u);
         } else if (mod.hasRuntimeConstWrites || !mod.defFloats.contains(cf->index)) {
           const u32 c = std::min(cf->index, core::kMaxVertexConstants - 1u);
-          const u32 b = directSubBanks ? uniform::vsDirectBankForReg(c) : (c >> 5u);
+          const u32 b = uniform::vsDirectBankForReg(c);
           bankMask |= static_cast<u16>(1u << b);
         }
       } else if (const auto* ci = std::get_if<LoadConstInt>(&inst.payload)) {
@@ -918,14 +879,13 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
     }
     abi.usesDrawVolatile = (abi.vertexFetchMode != VertexFetchMode::StageIn) || hasRuntimeBoolConst;
     if (mod.hasRelativeConstReads) {
-      bankMask = directSubBanks ? static_cast<u16>((1u << uniform::kVsDirectBankCount) - 1u)
-                                : static_cast<u16>(0xffu);
+      bankMask = static_cast<u16>((1u << uniform::kVsDirectBankCount) - 1u);
     }
     abi.usedVsBankMask = abi.usesVsBankedFloat ? bankMask : 0u;
-    abi.usesVsConsts = (!abi.usesVsBankedFloat || argbufAny) ? true : hasRuntimeIntConst;
-    abi.usesCompactIntConsts = (!argbufAny && abi.usesVsBankedFloat && hasRuntimeIntConst);
+    abi.usesVsConsts = !abi.usesVsBankedFloat ? true : hasRuntimeIntConst;
+    abi.usesCompactIntConsts = abi.usesVsBankedFloat && hasRuntimeIntConst;
   } else {
-    abi.usesPsBankedFloat = !argbufAny && ctx.psDirectBankedFloat;
+    abi.usesPsBankedFloat = ctx.psDirectBankedFloat;
     u8 psBankMask = 0u;
     bool hasRuntimePsIntConst = false;
     if (abi.usesPsBankedFloat) {
@@ -949,8 +909,8 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
       }
     }
     abi.usedPsBankMask = abi.usesPsBankedFloat ? psBankMask : 0u;
-    abi.usesPsConsts = (!abi.usesPsBankedFloat || argbufAny) ? true : hasRuntimePsIntConst;
-    abi.usesCompactIntConsts = (!argbufAny && abi.usesPsBankedFloat && hasRuntimePsIntConst);
+    abi.usesPsConsts = !abi.usesPsBankedFloat ? true : hasRuntimePsIntConst;
+    abi.usesCompactIntConsts = abi.usesPsBankedFloat && hasRuntimePsIntConst;
     abi.usesFsVolatile = true;
     abi.usesSamplerLodBias = abi.samplerLodBias;
     for (const auto& o : mod.outputs) {

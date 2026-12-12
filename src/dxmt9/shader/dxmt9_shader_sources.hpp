@@ -127,90 +127,12 @@ bool vsoutEmitSecondaryColor(const VSOutLayout& layout);
 bool vsoutEmitFogFactor(const VSOutLayout& layout);
 bool vsoutEmitPointSize(const VSOutLayout& layout);
 
-// R-BACK-12.22..12.26 — Stage 2 argument-buffer hybrid prelude. Emits
-// the same per-category uniform struct definitions as makeShaderPrelude,
-// then declares an `ArgbufLayout` MSL struct that wraps the four
-// per-frequency constant-buffer pointers at the layout offsets
-// described in spec.md §11.2:
-//
-//   struct ArgbufLayout {
-//     constant VsConsts*    vsConsts [[id(0)]];
-//     constant FfpVsConsts* ffpVs    [[id(1)]];
-//     constant PsConsts*    psConsts [[id(2)]];
-//     constant FfpPsConsts* ffpPs    [[id(3)]];
-//   };
-//
-// Shaders compiled with this prelude bind a single argument buffer at
-// MTL slot 30 (vertex + fragment) and dereference each constant pointer
-// instead of reading dedicated slot-0/3 buffers. Texture/sampler
-// resources stay on direct `[[texture(N)]]` / `[[sampler(N)]]`
-// binding — the validated Stage 1 lane is retained for resource binds.
-// `DrawVolatile` (slot 5, setVertexBytes) and the vertex stream (slot 1)
-// also stay direct. See R-BACK-12.23 / spec.md §11.2.
-std::string makeShaderPreludeArgbufHybrid(bool withClipDistances);
-std::string makeShaderPreludeArgbufHybrid(const ShaderPreludeOptions& options);
-
-// R-BACK-12.22..12.26 (resource-array sub-mode) — extended ArgbufLayout
-// prelude. Same five per-category uniform structs + the four
-// constant-buffer pointers at [[id(0..3)]] as makeShaderPreludeArgbufHybrid,
-// PLUS a per-stage texture/sampler resource array:
-//
-//   struct ArgbufLayout {
-//     constant VsConsts*    vsConsts [[id(0)]];
-//     constant FfpVsConsts* ffpVs    [[id(1)]];
-//     constant PsConsts*    psConsts [[id(2)]];
-//     constant FfpPsConsts* ffpPs    [[id(3)]];
-//     texture2d<float> textures[8] [[id(4)]];
-//     sampler          samplers[8] [[id(12)]];
-//   };
-//
-// The texture array is homogeneously typed `texture2d<float>` — cube /
-// volume sampling reinterprets the same `[[id]]` slot in the shader via
-// an `as_type`-free typed alias emitted by the per-shader emitter (the
-// gpuResourceID written by MTLArgumentEncoder_setTexture is type-agnostic
-// at the ABI level). The host descriptor table mirrors these [[id]]
-// positions (see argbuf_hybrid::buildResourceArrayArgumentDescriptors).
-//
-// Texture/sampler array sizes are kArgbufResourceArrayStageCount (8 — the
-// fixed-function texture-stage count; matches the DXBC s0..s7 fragment
-// sampler range the FFP/IR emitters bind).
-std::string makeShaderPreludeArgbufResourceArray(bool withClipDistances);
-std::string makeShaderPreludeArgbufResourceArray(const ShaderPreludeOptions& options);
-
-// Stage 1 / Stage 2b direct constant-buffer slots. Pinned next to the
-// Stage 2 argbuf slot so host binding and emitted MSL stay in lockstep.
+// Direct constant-buffer slots shared by Metal 4 argument-table binding and emitted MSL.
 inline constexpr std::uint32_t kDirectVsConstsBindSlot = 0u;
 inline constexpr std::uint32_t kDirectPsConstsBindSlot = 0u;
 inline constexpr std::uint32_t kDirectFfpVsConstsBindSlot = 3u;
 inline constexpr std::uint32_t kDirectFfpPsConstsBindSlot = 3u;
 inline constexpr std::uint32_t kDirectVertexStreamBindSlot = 1u;
 inline constexpr std::uint32_t kDirectDrawVolatileBindSlot = 5u;
-
-// R-BACK-12.22 — argbuf bind slot. Mirrors DXMT's slot-30 convention so
-// frame captures and existing tooling stay consistent.
-inline constexpr std::uint32_t kArgbufHybridBindSlot = 30u;
-
-// R-BACK-12.23 — argbuf descriptor field counts. The ArgbufLayout
-// struct holds exactly four constant-buffer pointers; texture and
-// sampler resources are bound directly on the render encoder, not
-// through this argument buffer.
-inline constexpr std::uint32_t kArgbufVsBankCount = 8u;
-inline constexpr std::uint32_t kArgbufVsBankRegs = 32u;
-inline constexpr std::uint32_t kArgbufVsBankBaseId = 4u;
-inline constexpr std::uint32_t kArgbufHybridConstantBufferCount =
-    4u + kArgbufVsBankCount;  // 4 + 8 = 12
-inline constexpr std::uint32_t kArgbufHybridDescriptorCount = kArgbufHybridConstantBufferCount;
-
-// R-BACK-12.22..12.26 (resource-array sub-mode) — argbuf texture/sampler
-// array layout. The four constant-buffer pointers + 8 VS float banks occupy
-// [[id(0..11)]]; the texture array occupies the next
-// kArgbufResourceArrayStageCount ids and the sampler array the ids after that.
-inline constexpr std::uint32_t kArgbufResourceArrayStageCount = 8u;
-inline constexpr std::uint32_t kArgbufResourceArrayTextureBaseId =
-    kArgbufHybridConstantBufferCount;  // id 12
-inline constexpr std::uint32_t kArgbufResourceArraySamplerBaseId =
-    kArgbufResourceArrayTextureBaseId + kArgbufResourceArrayStageCount;  // id 20
-inline constexpr std::uint32_t kArgbufResourceArrayDescriptorCount =
-    kArgbufHybridConstantBufferCount + 2u * kArgbufResourceArrayStageCount;  // 12 + 8 + 8 = 28
 
 }  // namespace dxmt9::shaders
