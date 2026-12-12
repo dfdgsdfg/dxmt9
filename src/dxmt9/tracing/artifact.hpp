@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <string_view>
 
 namespace dxmt9::tracing::detail {
 
@@ -16,7 +17,7 @@ public:
   ~AtomicArtifact();
 
   bool open() noexcept;
-  bool write(const char* data, std::size_t size) noexcept;
+  bool write(std::string_view data) noexcept;
   bool commit() noexcept;
   void abort() noexcept;
 

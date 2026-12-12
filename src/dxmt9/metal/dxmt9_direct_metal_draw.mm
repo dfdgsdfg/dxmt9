@@ -1733,19 +1733,21 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             pfFacts.frequencies[i] = currentState.streams[i].frequency;
             if (currentState.streams[i].handle) pfFacts.nonNullMask |= (1u << i);
           }
+          std::optional<shaders::VertexDescriptorSpec> prefetchStageInOpt;
           if (vsRef.isBytecode()) {
-            prefetchUseStageIn = shaders::buildProgrammableVertexDescriptorSpec(
-                cachedDeclSnapshot_, vsUsage.vertexInputs, pfFacts, false, 0, prefetchStageInSpec);
+            prefetchStageInOpt = shaders::buildProgrammableVertexDescriptorSpec(
+                cachedDeclSnapshot_, vsUsage.vertexInputs, pfFacts, false, 0);
           } else {
             const auto fixedLayout = ffp::decodeFixedFunctionVertexLayout(cachedDeclSnapshot_);
             if (fixedLayout) {
               const u32 pfStride = pfFacts.strides[0] ? pfFacts.strides[0] : fixedLayout->stride;
-              prefetchUseStageIn = ffp::buildFfpVertexDescriptorSpec(
-                  *fixedLayout, pfStride, (pfFacts.nonNullMask & 1u) != 0u, true,
-                  prefetchStageInSpec);
+              prefetchStageInOpt = ffp::buildFfpVertexDescriptorSpec(
+                  *fixedLayout, pfStride, (pfFacts.nonNullMask & 1u) != 0u, true);
             }
           }
-          if (prefetchUseStageIn) {
+          if (prefetchStageInOpt) {
+            prefetchStageInSpec = *prefetchStageInOpt;
+            prefetchUseStageIn = true;
             prefetchStageInSpec.enableDynamicStrides();
           }
         }
@@ -2226,16 +2228,18 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           }
         }
       }
+      std::optional<shaders::VertexDescriptorSpec> stageInSpecOpt;
       if (s.vertexShader) {
-        useStageInLocal = shaders::buildProgrammableVertexDescriptorSpec(
-            cachedDeclSnapshot_, cachedVsUsage_.vertexInputs, streamFacts, indexed, draw.baseVertex,
-            stageInSpec);
+        stageInSpecOpt = shaders::buildProgrammableVertexDescriptorSpec(
+            cachedDeclSnapshot_, cachedVsUsage_.vertexInputs, streamFacts, indexed, draw.baseVertex);
       } else if (fixedFfpLayout && !baseVertexNeg) {
-        useStageInLocal = ffp::buildFfpVertexDescriptorSpec(
+        stageInSpecOpt = ffp::buildFfpVertexDescriptorSpec(
             *fixedFfpLayout, stride, (streamFacts.nonNullMask & 1u) != 0u,
-            (streamFacts.validOffsetMask & 1u) != 0u, stageInSpec);
+            (streamFacts.validOffsetMask & 1u) != 0u);
       }
-      if (useStageInLocal) {
+      if (stageInSpecOpt) {
+        stageInSpec = *stageInSpecOpt;
+        useStageInLocal = true;
         stageInSpec.enableDynamicStrides();
       }
     }

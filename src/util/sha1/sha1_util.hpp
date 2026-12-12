@@ -2,11 +2,14 @@
 
 #include "./sha1.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 namespace dxmt9::util {
 
@@ -28,7 +31,12 @@ public:
 
   Sha1HashState& update(const void* data, size_t size);
 
+  Sha1HashState& update(std::span<const std::byte> bytes) {
+    return update(bytes.data(), bytes.size());
+  }
+
   template <typename T>
+    requires std::is_trivially_copyable_v<T>
   Sha1HashState& update(const T& data) {
     return update(&data, sizeof(T));
   }
@@ -39,6 +47,10 @@ public:
     Sha1HashState hash;
     hash.update(data, size);
     return hash.final();
+  }
+
+  static Sha1Digest compute(std::span<const std::byte> bytes) {
+    return compute(bytes.data(), bytes.size());
   }
 
 private:

@@ -488,10 +488,11 @@ std::string makeFfpVertexSource(const FfpVertexKey& key,
                                 const drawshader::ShaderSourceContext& context) {
   std::ostringstream out;
   const auto layout = decodeFixedFunctionVertexLayout(context.vertexDecl);
-  shaders::VertexDescriptorSpec ffpStageInSpec{};
-  const bool useStageIn =
-      context.useStageInVertexFetch && layout &&
-      buildFfpVertexDescriptorSpec(*layout, layout->stride, true, true, ffpStageInSpec);
+  std::optional<shaders::VertexDescriptorSpec> ffpStageInSpec;
+  if (context.useStageInVertexFetch && layout) {
+    ffpStageInSpec = buildFfpVertexDescriptorSpec(*layout, layout->stride, true, true);
+  }
+  const bool useStageIn = ffpStageInSpec.has_value();
   constexpr u32 kTciIndexMask = 0x0000ffffu;
   constexpr u32 kTciGenMask = 0xffff0000u;
   constexpr u32 kTciCameraSpaceNormal = 0x00010000u;

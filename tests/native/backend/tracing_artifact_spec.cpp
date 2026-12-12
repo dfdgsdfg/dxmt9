@@ -28,7 +28,7 @@ int main() {
   {
     AtomicArtifact artifact(output.string());
     assert(artifact.open());
-    assert(artifact.write("trace", 5));
+    assert(artifact.write("trace"));
     assert(artifact.commit());
   }
   assert(read_file(output) == "trace");
@@ -36,7 +36,7 @@ int main() {
   {
     AtomicArtifact collision(output.string());
     assert(collision.open());
-    assert(collision.write("replacement", 11));
+    assert(collision.write("replacement"));
     assert(!collision.commit());
   }
   assert(read_file(output) == "trace");
@@ -51,7 +51,7 @@ int main() {
   {
     AtomicArtifact through_symlink(symlink.string());
     assert(through_symlink.open());
-    assert(through_symlink.write("overwrite", 9));
+    assert(through_symlink.write("overwrite"));
     assert(!through_symlink.commit());
   }
   assert(read_file(target) == "sentinel");
@@ -60,7 +60,7 @@ int main() {
   {
     AtomicArtifact aborted((root / "aborted").string());
     assert(aborted.open());
-    assert(aborted.write("discard", 7));
+    assert(aborted.write("discard"));
     aborted.abort();
     assert(!aborted.commit());
   }

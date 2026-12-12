@@ -66,11 +66,11 @@ bool AtomicArtifact::open() noexcept {
   }
 }
 
-bool AtomicArtifact::write(const char* data, std::size_t size) noexcept {
-  if (fd_ < 0 || (size && !data)) return false;
+bool AtomicArtifact::write(std::string_view data) noexcept {
+  if (fd_ < 0 || (!data.empty() && !data.data())) return false;
   std::size_t written = 0;
-  while (written < size) {
-    const ssize_t result = ::write(fd_, data + written, size - written);
+  while (written < data.size()) {
+    const ssize_t result = ::write(fd_, data.data() + written, data.size() - written);
     if (result < 0) {
       if (errno == EINTR) continue;
       return false;

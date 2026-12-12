@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace dxmt9::shaders {
@@ -228,15 +229,13 @@ struct ProgrammableVertexDclSemantics {
   std::array<std::uint8_t, 16> usageIndex{};
 };
 
-inline bool buildProgrammableVertexDescriptorSpec(const core::VertexDeclSnapshot& decl,
-                                                  const ProgrammableVertexDclSemantics& vsSem,
-                                                  const VertexStreamRuntimeFacts& facts,
-                                                  bool indexed, std::int32_t baseVertex,
-                                                  VertexDescriptorSpec& out) noexcept {
-  out = VertexDescriptorSpec{};
+inline std::optional<VertexDescriptorSpec> buildProgrammableVertexDescriptorSpec(
+    const core::VertexDeclSnapshot& decl, const ProgrammableVertexDclSemantics& vsSem,
+    const VertexStreamRuntimeFacts& facts, bool indexed, std::int32_t baseVertex) noexcept {
   if (!vsSem.valid || (indexed && baseVertex < 0) || (facts.frequencies[0] & 0x80000000u) != 0u) {
-    return false;
+    return std::nullopt;
   }
+  VertexDescriptorSpec out{};
   const auto slotForStream = [](std::uint32_t stream) noexcept -> std::uint8_t {
     return static_cast<std::uint8_t>(stream == 0u ? 1u : 5u + stream);
   };
@@ -261,7 +260,7 @@ inline bool buildProgrammableVertexDescriptorSpec(const core::VertexDeclSnapshot
     const std::uint32_t stream = matched->stream;
     if ((facts.nonNullMask & (1u << stream)) == 0u ||
         (facts.validOffsetMask & (1u << stream)) == 0u) {
-      return false;
+      return std::nullopt;
     }
     std::uint32_t stride = facts.strides[stream];
     if (stride == 0u) {
@@ -281,17 +280,20 @@ inline bool buildProgrammableVertexDescriptorSpec(const core::VertexDeclSnapshot
     const std::uint32_t freq = facts.frequencies[stream];
     if (stream != 0u && (freq & 0x80000000u) != 0u) {
       const std::uint32_t div = freq & 0x3fffffffu;
-      if (div == 0u) return false;
+      if (div == 0u) return std::nullopt;
       stepFunc = kVertexStepPerInstance;
       stepRate = div;
     }
     if (!out.addAttributeAndLayout(static_cast<std::uint8_t>(regIdx), slotForStream(stream),
                                    static_cast<std::uint8_t>(matched->type), matched->offset,
                                    stride, stepFunc, stepRate)) {
-      return false;
+      return std::nullopt;
     }
   }
-  return out.attributeCount > 0u;
+  if (out.attributeCount == 0u) {
+    return std::nullopt;
+  }
+  return out;
 }
 
 }  // namespace dxmt9::shaders
