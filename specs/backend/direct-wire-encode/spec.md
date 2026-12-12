@@ -8,16 +8,10 @@ tags: [specs, backend, direct-wire-encode, shared-ring, spec]
 # Direct Wire-to-Metal Encode Specification
 
 This specification defines the **DirectWireEncode over Shared-Ring Flat Opcode
-Stream** backend architecture required by [`requirements.md`](requirements.md)
+Stream** backend architecture on Metal 4 required by [`requirements.md`](requirements.md)
 (`R-BACK-45.1`–`R-BACK-45.18`). Prior art from VMware SVGA3D, Mesa Venus,
 Android gfxstream ASG, and Chromium GPU Command Buffer is analyzed in
 [`docs/research/shared-ring-flat-opcode-stream.md`](../../../docs/research/shared-ring-flat-opcode-stream.md).
-
-`D9CCommandChunkSegmentedTransportV1` (`include/dxmt9/device_c.h`) remains only
-as a temporary negotiated migration baseline under `D9CCommandChunkNegotiation`
-until shared-ring parity and performance gates pass. Former Replay-worker,
-`ChunkSlot` SoA, `DrawRunSubmission`, FrameGraph, and RenderTape providers are
-retired.
 
 ---
 

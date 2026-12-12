@@ -7,12 +7,10 @@ tags: [specs, backend, requirements]
 
 # Backend Requirements
 
-DirectWireEncode over a **Shared-Ring Flat Opcode Stream** is the sole target
-backend execution architecture (`docs/research/shared-ring-flat-opcode-stream.md`).
-`D9CCommandChunkSegmentedTransportV1` remains only as a temporary negotiated
-migration baseline under `D9CCommandChunkNegotiation`. Retired requirement
-numbers are never reassigned. The detailed execution contract is
-[DirectWireEncode requirements](direct-wire-encode/requirements.md)
+DirectWireEncode over a **Shared-Ring Flat Opcode Stream** on Metal 4 is the
+sole backend execution architecture (`docs/research/shared-ring-flat-opcode-stream.md`).
+Retired requirement numbers are never reassigned. The detailed execution
+contract is [DirectWireEncode requirements](direct-wire-encode/requirements.md)
 (`R-BACK-45.1`–`R-BACK-45.18`). Shared contracts below remain applicable.
 
 ## 1. Correctness of Translation
@@ -51,8 +49,7 @@ D3D9 aspect/rectangle semantics; incompatible boundaries must flush pending clea
 Stores default to preservation; relaxation requires a separate explicit proof.
 
 **R-BACK-2.7** Hot-path state, draw, clear, and surface traffic must flow through
-the negotiated flat opcode stream (shared ring, or `SegmentedTransportV1` only
-during cutover).
+the persistent shared-ring flat opcode stream.
 
 **R-BACK-2.8** Hot-path submission must elide `wine_unix_call` doorbells while
 the Encode consumer is active (`R-BACK-45.17`), achieving fewer than one bridge
@@ -110,22 +107,22 @@ POD flat opcode packets (`RingPacketHeader` + payload) into the shared ring.
 not probabilistic signals or timing.
 
 **R-BACK-2.29** A single committed `CommandChunk` may produce one or more
-`MTLCommandBuffer` instances chained in submission order on the same
-`MTLCommandQueue`. The chunk's `seqId` covers the entire chain, and
-`completedSeqId` advances only after the **final** `MTLCommandBuffer` in the
-chain reaches the Metal Completed state. Sub-`MTLCommandBuffer` boundaries are
+`MTL4CommandBuffer` instances chained in submission order on the same
+`MTL4CommandQueue`. The chunk's `seqId` covers the entire chain, and
+`completedSeqId` advances only after the **final** `MTL4CommandBuffer` in the
+chain reaches GPU completion. Sub-`MTL4CommandBuffer` boundaries are
 encode-thread implementation detail and must not be visible to the PE side, the
 importer, the resource pool, or the present pacing path.
 
 **R-BACK-2.30** When a present-bearing chunk is split into a chain of
-`MTLCommandBuffer` instances under `R-BACK-2.29`, present metadata (drawable
+`MTL4CommandBuffer` instances under `R-BACK-2.29`, present metadata (drawable
 acquisition, `presentDrawable` encoding, frame-token signaling) must attach to
-the **last** `MTLCommandBuffer` of the chain only. Earlier sub-buffers must not
+the **last** `MTL4CommandBuffer` of the chain only. Earlier sub-buffers must not
 acquire a drawable, must not encode `presentDrawable`, and must not advance the
 present-frame-token. Their completion contributes to chunk progress only
 through the chain's final fence.
 
-**R-BACK-2.31** Mid-chunk `MTLCommandBuffer` split decisions must be
+**R-BACK-2.31** Mid-chunk `MTL4CommandBuffer` split decisions must be
 deterministic with respect to imported record content, retained handle
 metadata, and explicit queue-local state. Split policies based on wallclock
 time, GPU progress feedback, or other non-deterministic signals are forbidden.
@@ -136,13 +133,13 @@ The encode thread must produce the same chain shape for identical chunk inputs
 gating, and any operation keyed off `completedSeqId` must continue to fire only
 when a chunk's `seqId` reaches the completed state per `R-BACK-2.29`. No
 backend stage may reclaim or invalidate resources based on the completion of
-an intermediate sub-`MTLCommandBuffer`. Sub-buffer completion order on the GPU
+an intermediate sub-`MTL4CommandBuffer`. Sub-buffer completion order on the GPU
 is guaranteed by Metal's same-queue in-order submission and must not be
 re-derived by the queue tracker.
 
 **R-BACK-2.33** When a mid-chunk commit policy under `R-BACK-2.29` is active,
 the encode thread must enforce a configurable per-chunk chain-length cap.
-The default cap is 4 sub-`MTLCommandBuffer` instances per chunk (chain tail
+The default cap is 4 sub-`MTL4CommandBuffer` instances per chunk (chain tail
 counted toward the cap). Once the cap is reached the encode thread continues
 encoding into the current sub-buffer until `flushRender(Final)` at chunk exit;
 no further mid-chunk commit may fire. The cap is necessary because
@@ -251,10 +248,8 @@ back to fresh compilation until the load completes, and pipeline-cache
 archive writes that race the load must be preserved (queued or merged), not
 dropped. Additionally, an archive whose on-disk size exceeds a configurable
 guard (`DXMT9_ARCHIVE_MAX_PREWARM_MB`, default generous) must demote to the
-lazy path with a diagnostic instead of loading. Evidence class: 3DMark05
-self-aborted deterministically when a `125MB` archive was full-prewarmed
-synchronously inside `CreateDevice`
-(`docs/perfomance/present-pacing/present-pacing-inline-const-delta.201.md`).
+lazy path with a diagnostic instead of loading (preventing synchronous
+`CreateDevice` aborts on oversized archives).
 
 **R-BACK-3.10** *(Persistence without clean shutdown.)* Archive persistence
 must not depend solely on clean device destruction: after the compile set

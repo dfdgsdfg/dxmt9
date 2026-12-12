@@ -18,7 +18,7 @@ remain local-only and are excluded from the spec metadata sweep.
 - Added this shared [log](log.md) for spec-tree maintenance history.
 - Left local-only `*.plan.md` and `specs/**/plan.md` files without metadata.
 - Split the former root gap tracker into domain-owned `gap.md` files under
-  `specs/{archicture,d3d9,backend,d3d9-renderer,deploy,verification,tests,experiments,benchmarks,d3d8,d3d7}/`.
+  `specs/{archicture,d3d9,backend,deploy,verification,tests,experiments,benchmarks,d3d8,d3d7}/`.
 - Moved the D3D9 API coverage inventory to [d3d9/gap_d3d9](d3d9/gap_d3d9.md)
   and the Wine D3D9 test inventory to
   [tests/gap_d3d9_wine_test](tests/gap_d3d9_wine_test.md).

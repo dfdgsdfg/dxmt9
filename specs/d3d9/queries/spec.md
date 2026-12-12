@@ -81,7 +81,7 @@ sequenceDiagram
     Core->>CQ: request submission of N (no completion wait)
     Core-->>App: S_FALSE while pending
 
-    CQ->>GPU: MTLCommandBuffer.commit() (chunk N)
+    CQ->>GPU: MTL4CommandBuffer.commit() (chunk N)
     GPU-->>CQ: completion signal
     CQ->>CQ: completedSeqId = N
 
@@ -137,7 +137,7 @@ The PE QueryIssue wire record is unchanged. Unix core BEGIN creates an
 `OcclusionResult` qualified by object identity, issue generation and reset epoch.
 Core constructs an immutable active `OcclusionScope` (at most 64 simultaneous
 queries); replacing membership first publishes the previous ordinary writer.
-Publication attaches that scope to its final ChunkSlot. Repeated BEGIN replaces
+Publication attaches that scope to the active command stream. Repeated BEGIN replaces
 only that query's result generation; repeated END preserves its result. Old
 published scopes retain old generations independently of public Query lifetime.
 Released active owners are pruned at the next query boundary, and reset drains
@@ -161,17 +161,13 @@ caller bytes. Allocation, encoder and command-buffer failure cannot report a
 successful zero. Even the synchronous query-policy override does not bypass
 the candidate's actual result fence.
 
-The initial provider intentionally preserves membership boundaries: Arena
-admission returns a pre-effect compatibility-required status; ordinary/direct
-ChunkSlots carry the scope. Scoped sources cannot join frame-graph reorder/DCE
-or parallel passes. Default-off CB-only session composition is governed by
-[R-CORE-8.2(b)](../../backend/query-scope-cb-composition.md); the reference still
-isolates scoped sources. A scope change closes an
-active render pass. Queried FFP draws use portable FFP because tile-FFP alpha
-rejection occurs after rasterization. Production queries take precedence over
-the diagnostic visibility scout's single Metal visibility attachment. EVENT
-END coalescing policy is unchanged; occlusion membership changes are eager
-boundaries and must not be advertised as a batching optimization.
+The provider preserves membership boundaries across the DirectWire command
+stream; a scope change closes an active render pass. Queried FFP draws use
+portable FFP because tile-FFP alpha rejection occurs after rasterization.
+Production queries take precedence over the diagnostic visibility scout's
+single Metal visibility attachment. EVENT END coalescing policy is unchanged;
+occlusion membership changes are eager boundaries and must not be advertised as
+a batching optimization.
 
 Early-prefix publication is suppressed whenever this provider is enabled,
 including before the first BEGIN, so an unscoped prefix cannot park waiting

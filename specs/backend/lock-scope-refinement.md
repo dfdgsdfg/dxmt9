@@ -7,12 +7,8 @@ tags: [specs, backend, synchronization, verification]
 
 # Bounded queue/arena lock-scope refinement
 
-This implementation addresses the queue/arena scope mismatches in
-[H307](../../docs/perfomance/present-pacing/present-pacing-lock-contention-audit.307.md).
 Range-upload arena serialization, bounded captured-stamp batches and immutable
-preparation are the sole runtime path. The former
-`DXMT9_LOCK_SCOPE_REFINEMENT` selector and redundant outer-lock/scalar/preflight
-alternatives are retired. Safety, progress, lock work and tail latency remain
+preparation are the sole runtime path. Safety, progress, lock work and tail latency remain
 separate evidence dimensions; this is not a new rendering provider.
 
 Under R-VERIF-1.5–1.8 this is a stateful synchronization refinement, not a

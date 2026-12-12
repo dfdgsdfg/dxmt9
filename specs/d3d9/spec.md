@@ -76,8 +76,7 @@ one private allocation credit from public references (`R-CORE-4.9.1`): the cache
 preserves wrapper/raw identity, not a reverse public reference to its owner.
 A publicly referenced child retains its parents; a cache-only child borrows
 them under cache-owner dominance. Allocation is destroyed only after both
-counts are zero, while logical Render Tape wrapper retirement follows that
-allocation destruction, not a transient public count of zero.
+counts are zero.
 
 Last-public-release effects transfer parent holds into local ownership before
 callbacks. Parent releases can reentrantly delete the child via cache eviction;

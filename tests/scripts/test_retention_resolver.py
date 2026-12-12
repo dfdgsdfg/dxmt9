@@ -236,6 +236,19 @@ class RetentionResolverTests(unittest.TestCase):
         finally:
             os.chdir(previous)
 
+    def test_completed_non_recoverable_summary_receipt_without_actions_is_ignored(self):
+        self.create_operation("op-archive")
+        summary_dir = self.store / "operations" / "summary-delete"
+        summary_dir.mkdir()
+        (summary_dir / "receipt.json").write_text(json.dumps({
+            "complete": True,
+            "recoverable": False,
+            "deleted_files": 10,
+        }))
+        expected = self.source.read_bytes()
+        self.source.unlink()
+        self.assertEqual(retention_resolver.read_bytes(self.source, repo=self.repo), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

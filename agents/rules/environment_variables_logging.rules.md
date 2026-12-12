@@ -14,7 +14,6 @@ for global notes.
 | `DXMT_TRACE_FILE` | Trace output file | unset |
 | `DXMT_TRACE_RENDER` | Trace render encoder | unset |
 | `DXMT_TRACE_QUEUE` / `DXMT_TRACE_QUEUE_FROM` | Trace queue events | unset |
-| `DXMT_TRACE_SHADER_INPUTS` | Shader input binding trace | unset |
 | `DXMT_TRACE_TEXTURE_HANDLE` | Trace per-handle texture events | unset |
 | `DXMT9_TRACE_BUFFER_HANDLE` | Trace per-handle buffer events | unset |
 | `DXMT9_TRACE_PIPELINE_BUILD` | Log draw pipeline build stages and disable speculative prefetch suppression when debugging PSO compilation | `0` |

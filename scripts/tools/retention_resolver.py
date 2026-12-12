@@ -143,6 +143,8 @@ def _receipt_records(repo: Path, store: Path, logical: str) -> tuple[list[dict[s
     for receipt_path in receipt_paths:
         receipt = _json(receipt_path)
         actions = receipt.get("actions")
+        if actions is None and receipt.get("schema") is None and receipt.get("complete") is True and receipt.get("recoverable") is False:
+            continue
         if not isinstance(actions, list):
             raise ValueError(f"invalid receipt actions: {receipt_path}")
         touched = [item for item in actions if isinstance(item, dict) and item.get("path") == logical]
@@ -380,6 +382,8 @@ def _verify_directory(directory: Path, logical: str, repo: Path, store: Path) ->
     for receipt_path in receipt_paths:
         receipt = _json(receipt_path)
         actions = receipt.get("actions")
+        if actions is None and receipt.get("schema") is None and receipt.get("complete") is True and receipt.get("recoverable") is False:
+            continue
         if not isinstance(actions, list):
             raise ValueError(f"invalid receipt actions: {receipt_path}")
         for action in actions:

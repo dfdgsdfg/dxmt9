@@ -7,15 +7,11 @@ tags: [specs, backend, direct-wire-encode, shared-ring, requirements]
 
 # Direct Wire-to-Metal Encode Requirements
 
-DirectWireEncode over a **Shared-Ring Flat Opcode Stream** is the sole target
-backend execution architecture: PE delta compression writes flat POD opcodes
-directly into a shared-memory ring buffer with conditional doorbell wakes, and
-the unix Encode thread performs copy-once TOCTOU validation and single-pass
-Metal encoding. `D9CCommandChunkSegmentedTransportV1` (`include/dxmt9/device_c.h`)
-remains only as a temporary negotiated migration baseline under
-`D9CCommandChunkNegotiation` until differential and matched performance gates
-pass. Former Replay-worker, `ChunkSlot` SoA, `DrawRunSubmission`, FrameGraph,
-and RenderTape providers are retired.
+DirectWireEncode over a **Shared-Ring Flat Opcode Stream** on Metal 4 is the
+sole backend execution architecture: PE delta compression writes flat POD
+opcodes directly into a shared-memory ring buffer with conditional doorbell
+wakes, and the unix Encode thread performs copy-once TOCTOU validation and
+single-pass Metal 4 encoding.
 
 Design rationale and cross-system prior art (VMware SVGA3D, Mesa Venus, Android
 gfxstream ASG, Chromium GPU Command Buffer) are documented in
@@ -30,16 +26,11 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
 ## 1. Provider Classification and Scope
 
 - **R-BACK-45.1 (Single execution architecture)** Every device must execute via
-  DirectWireEncode; no serial, Replay-worker, `ChunkSlot` SoA, FrameGraph, or
-  RenderTape provider may be selected as fallback. Transitional negotiation via
-  `D9CCommandChunkNegotiation` may select only between the shared-ring
-  transport and the legacy `SegmentedTransportV1` baseline during cutover, and
-  must not waive `R-VERIF-1.5`–`1.8` or qualification gates.
+  Metal 4 DirectWireEncode over the persistent shared ring; no alternative
+  backend execution provider may be selected as fallback.
 
 - **R-BACK-45.2 (Zero per-call bridge regression and pointer-free ABI)** The
-  shared-ring lane replaces per-chunk `SegmentedTransportV1` copies and per-chunk
-  `wine_unix_call` crossings behind `D9CCommandChunkNegotiation` transport
-  selection. Every ring packet and bulk-transfer descriptor must remain
+  shared-ring lane keeps every ring packet and bulk-transfer descriptor
   little-endian, versioned, bounds-checked, pointer-free POD (`R-BACK-2.7`,
   `R-BACK-2.8`, `R-BACK-2.11`). Hot-path `Set*`, `Draw*`, and ordinary `Clear`
   calls must never regress to per-call `wine_unix_call` crossings.
