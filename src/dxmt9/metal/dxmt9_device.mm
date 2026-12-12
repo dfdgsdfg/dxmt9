@@ -152,15 +152,9 @@ public:
   void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter draw,
                               direct_wire::DirectQueryIssueAdapter query,
                               direct_wire::DirectPresentDescAdapter present) override {
-    direct_wire::registerDirectDrawResourceAdapter(queue_, draw);
-    direct_wire::registerDirectQueryIssueAdapter(queue_, query);
-    direct_wire::registerDirectPresentDescAdapter(queue_, present);
+    queue_.registerDirectAdapters(draw, query, present);
   }
-  void unregisterDirectAdapters() noexcept override {
-    direct_wire::unregisterDirectDrawResourceAdapter(queue_);
-    direct_wire::unregisterDirectQueryIssueAdapter(queue_);
-    direct_wire::unregisterDirectPresentDescAdapter(queue_);
-  }
+  void unregisterDirectAdapters() noexcept override { queue_.unregisterDirectAdapters(); }
   void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults) override {
     queue_.resetDirectEncodeState(defaults);
   }

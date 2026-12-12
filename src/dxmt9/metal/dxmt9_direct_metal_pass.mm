@@ -575,7 +575,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     return logDirectWireFailure(activeSeqId_);
   }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
-  auto scope = getDirectWireActiveOcclusionScope(queue_);
+  auto scope = queue_.activeOcclusionScope();
   const bool passMayUseQuery = !hints.valid || hints.hasQuery || hints.openAtChunkEnd;
   const bool attachVisibility =
       (scope && scope->count) ||

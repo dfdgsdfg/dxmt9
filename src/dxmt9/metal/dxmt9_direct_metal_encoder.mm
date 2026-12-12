@@ -17,9 +17,11 @@ std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue&
 void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool signposts,
                                        PassLoweringMode passLoweringMode) {
   passLoweringMode_ = passLoweringMode;
-  cachedDrawAdapter_ = lookupDirectDrawResourceAdapter(queue_);
-  cachedQueryAdapter_ = lookupDirectQueryIssueAdapter(queue_);
-  cachedPresentAdapter_ = lookupDirectPresentDescAdapter(queue_);
+  const std::uint64_t adaptersEpoch = queue_.directAdaptersEpoch();
+  if (adaptersEpoch != cachedAdaptersEpoch_) {
+    queue_.copyDirectAdapters(cachedDrawAdapter_, cachedQueryAdapter_, cachedPresentAdapter_);
+    cachedAdaptersEpoch_ = adaptersEpoch;
+  }
   const std::uint64_t newEpoch = cachedDrawAdapter_.metadataEpoch
                                      ? cachedDrawAdapter_.metadataEpoch(cachedDrawAdapter_.userdata)
                                      : 0u;
@@ -491,8 +493,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       presentSync.needsDeviceVisibility = true;
     }
     encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
-                        queue_.takeDrawableToken(desc.presentId), desc, desc.sourceSurface, seq,
-                        presentSync, uploadBytes, presentOut);
+                        {}, desc, desc.sourceSurface, seq, presentSync, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u) {
       crossFrameLedger_.noteReadOrLoad(presentSrcOwningId, 1u);
       if (presentOut.usedBlit) {

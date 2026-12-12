@@ -6,6 +6,8 @@
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_direct_wire_draw_adapter.hpp"
+#include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_metal4_backend.hpp"
 #include "../pipeline/dxmt9_pipeline_cache.hpp"
 #include "../present/dxmt9_present_policy.hpp"
@@ -138,8 +140,67 @@ public:
   core::PresentId registerPresenter(Presenter*) noexcept;
   void unregisterPresenter(core::PresentId) noexcept;
   Presenter* lookupPresenter(core::PresentId) const;
-  void stashDrawableToken(core::PresentId, std::shared_ptr<PresentDrawableToken>);
-  std::shared_ptr<PresentDrawableToken> takeDrawableToken(core::PresentId);
+
+  void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter draw,
+                              direct_wire::DirectQueryIssueAdapter query,
+                              direct_wire::DirectPresentDescAdapter present) noexcept {
+    std::lock_guard lock(directAdapterMutex_);
+    directDrawAdapter_ = draw;
+    directQueryAdapter_ = query;
+    directPresentAdapter_ = present;
+    directAdaptersEpoch_.fetch_add(1u, std::memory_order_release);
+  }
+  void unregisterDirectAdapters() noexcept {
+    std::lock_guard lock(directAdapterMutex_);
+    directDrawAdapter_ = {};
+    directQueryAdapter_ = {};
+    directPresentAdapter_ = {};
+    directAdaptersEpoch_.fetch_add(1u, std::memory_order_release);
+  }
+  std::uint64_t directAdaptersEpoch() const noexcept {
+    return directAdaptersEpoch_.load(std::memory_order_acquire);
+  }
+  void copyDirectAdapters(direct_wire::DirectDrawResourceAdapter& draw,
+                          direct_wire::DirectQueryIssueAdapter& query,
+                          direct_wire::DirectPresentDescAdapter& present) const noexcept {
+    std::lock_guard lock(directAdapterMutex_);
+    draw = directDrawAdapter_;
+    query = directQueryAdapter_;
+    present = directPresentAdapter_;
+  }
+  direct_wire::DirectQueryIssueAdapter directQueryAdapter() const noexcept {
+    std::lock_guard lock(directAdapterMutex_);
+    return directQueryAdapter_;
+  }
+  direct_wire::DirectPresentDescAdapter directPresentAdapter() const noexcept {
+    std::lock_guard lock(directAdapterMutex_);
+    return directPresentAdapter_;
+  }
+  void setActiveOcclusionScope(query::OcclusionScopeRef scope) noexcept {
+    const bool hasScope = static_cast<bool>(scope);
+    {
+      std::lock_guard lock(directAdapterMutex_);
+      activeOcclusionScope_ = std::move(scope);
+    }
+    hasActiveOcclusionScope_.store(hasScope, std::memory_order_release);
+  }
+  query::OcclusionScopeRef activeOcclusionScope() const noexcept {
+    if (!hasActiveOcclusionScope_.load(std::memory_order_acquire)) {
+      return {};
+    }
+    std::lock_guard lock(directAdapterMutex_);
+    return activeOcclusionScope_;
+  }
+  void clearActiveOcclusionScope() noexcept {
+    if (!hasActiveOcclusionScope_.load(std::memory_order_acquire)) {
+      return;
+    }
+    {
+      std::lock_guard lock(directAdapterMutex_);
+      activeOcclusionScope_.reset();
+    }
+    hasActiveOcclusionScope_.store(false, std::memory_order_release);
+  }
 
   std::mutex mutex_;
   std::atomic<std::uint64_t> completedSeqId_{0};
@@ -190,7 +251,6 @@ private:
     Presenter* presenter = nullptr;
     std::uint32_t generation = 0;
     std::int32_t nextFree = -1;
-    detail::SingleUseTokenSlot<PresentDrawableToken> pendingToken{};
   };
   static constexpr std::uint64_t encodePresentId(std::uint32_t slot,
                                                  std::uint32_t generation) noexcept {
@@ -205,6 +265,13 @@ private:
   mutable std::mutex presenterRegistryMutex_;
   std::vector<PresenterSlot> presenterSlots_;
   std::int32_t presenterFreeHead_ = -1;
-  bool testOnlyFailNextPresenterRegistration_ = false;
+
+  mutable std::mutex directAdapterMutex_;
+  std::atomic<std::uint64_t> directAdaptersEpoch_{0u};
+  direct_wire::DirectDrawResourceAdapter directDrawAdapter_{};
+  direct_wire::DirectQueryIssueAdapter directQueryAdapter_{};
+  direct_wire::DirectPresentDescAdapter directPresentAdapter_{};
+  std::atomic<bool> hasActiveOcclusionScope_{false};
+  query::OcclusionScopeRef activeOcclusionScope_{};
 };
 }  // namespace dxmt9

@@ -303,6 +303,7 @@ private:
   }
   // Ingress retains these identities through chunk completion. Retain
   // resolved metadata across chunks while the device metadata epoch is unchanged.
+  std::uint64_t cachedAdaptersEpoch_ = 0u;
   DirectDrawResourceAdapter cachedDrawAdapter_{};
   DirectQueryIssueAdapter cachedQueryAdapter_{};
   DirectPresentDescAdapter cachedPresentAdapter_{};

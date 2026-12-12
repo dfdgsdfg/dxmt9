@@ -2,15 +2,11 @@
 
 #include "dxmt9/core.hpp"
 
-namespace dxmt9 {
-class CommandQueue;
-}
-
 namespace dxmt9::direct_wire {
 
 // Provider callbacks resolve retained identities, never reinterpret opaque
-// handles as frontend wrappers. Registration must outlive queued encoding;
-// unregister only after the queue has drained.
+// handles as frontend wrappers. Stored directly on CommandQueue; registration
+// must outlive queued encoding and unregister only after the queue has drained.
 struct DirectDrawResourceAdapter {
   bool (*resolveVertexShader)(void*, core::Handle, core::ShaderRef&) noexcept = nullptr;
   bool (*resolvePixelShader)(void*, core::Handle, core::ShaderRef&) noexcept = nullptr;
@@ -20,10 +16,5 @@ struct DirectDrawResourceAdapter {
   std::uint64_t (*metadataEpoch)(void*) noexcept = nullptr;
   void* userdata = nullptr;
 };
-
-void registerDirectDrawResourceAdapter(const CommandQueue& queue,
-                                       DirectDrawResourceAdapter adapter);
-void unregisterDirectDrawResourceAdapter(const CommandQueue& queue) noexcept;
-DirectDrawResourceAdapter lookupDirectDrawResourceAdapter(const CommandQueue& queue) noexcept;
 
 }  // namespace dxmt9::direct_wire
