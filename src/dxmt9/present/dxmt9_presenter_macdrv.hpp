@@ -3,7 +3,7 @@
 // macdrv-interop shim for Presenter. Pure C interface so Presenter itself can
 // stay in a .cpp file; all ObjC lives in dxmt9_presenter_macdrv.mm.
 
-#include "../metal/dxmt9_metal_types.h"
+#include "../metal_base/dxmt9_metal_types.h"
 
 #include <cstdint>
 

@@ -7,7 +7,7 @@
 #include "../metal/dxmt9_command_queue.hpp"
 #include "../perf/dxmt9_capture.hpp"
 #include "../perf/dxmt9_debug_trace.hpp"
-#include "../metal/dxmt9_metal_direct.hpp"
+#include "../metal_base/dxmt9_metal_direct.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../metal/dxmt9_query_policy.hpp"
 #include "../perf/dxmt9_queue.hpp"

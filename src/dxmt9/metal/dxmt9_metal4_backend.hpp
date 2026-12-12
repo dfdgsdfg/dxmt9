@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dxmt9_metal_handle.hpp"
+#include "../metal_base/dxmt9_metal_handle.hpp"
 #include "../resources/dxmt9_residency_set.hpp"
 
 #include <algorithm>

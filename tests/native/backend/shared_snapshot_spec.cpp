@@ -1,5 +1,5 @@
 #include "device_c_query_receipt_observer.hpp"
-#include "../../../src/dxmt9/observations/perf_snapshot.hpp"
+#include "../../../src/dxmt9/perf/perf_snapshot.hpp"
 #include <cassert>
 #include <string_view>
 #include <vector>

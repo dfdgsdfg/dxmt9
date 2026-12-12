@@ -18,7 +18,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/winemetal.h"
 #include "device_c_common.hpp"
-#include "../../../src/dxmt9/metal/dxmt9_format_convert.hpp"
+#include "../../../src/dxmt9/metal_base/dxmt9_format_convert.hpp"
 #include "../../../src/dxmt9/shader/dxmt9_draw_shader.hpp"
 #include "../../../src/dxmt9/shader/dxmt9_draw_state.hpp"
 #include "../../../src/dxmt9/shader/dxmt9_shader_translator.hpp"

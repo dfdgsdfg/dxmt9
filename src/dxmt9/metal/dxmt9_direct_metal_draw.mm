@@ -2,7 +2,7 @@
 #import <objc/runtime.h>
 
 #include "dxmt9_direct_metal_backend_internal.hpp"
-#include "dxmt9_metal_direct.hpp"
+#include "../metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "../shader/dxmt9_draw_state.hpp"
@@ -15,7 +15,7 @@
 #include "../shader/dxmt9_vs_const_banks.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../perf/dxmt9_perf_counters_internal.hpp"
-#include "dxmt9_metal_labels.hpp"
+#include "../metal_base/dxmt9_metal_labels.hpp"
 
 #include <algorithm>
 #include <array>

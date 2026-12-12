@@ -14,7 +14,7 @@
 #include "../metal/dxmt9_metal4_backend.hpp"
 #include "../resources/dxmt9_resource_pool.hpp"
 #include "dxmt9/core.hpp"
-#include "../metal/dxmt9_metal_handle.hpp"
+#include "../metal_base/dxmt9_metal_handle.hpp"
 
 #include <cstdint>
 #include <atomic>

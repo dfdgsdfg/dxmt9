@@ -6,12 +6,11 @@
 
 #include "dxmt9_presenter.hpp"
 #include "dxmt9/assert.hpp"
-#include "../metal/dxmt9_metal_direct.hpp"
-#include "../metal/dxmt9_metal_labels.hpp"
+#include "../metal_base/dxmt9_metal_direct.hpp"
+#include "../metal_base/dxmt9_metal_labels.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../pipeline/dxmt9_pipeline_cache.hpp"
 #include "../perf/dxmt9_queue.hpp"
-#include "../metal/dxmt9_device.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 
 #include <algorithm>

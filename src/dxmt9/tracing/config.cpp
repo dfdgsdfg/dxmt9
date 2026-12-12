@@ -2,13 +2,13 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <algorithm>
 #include <cctype>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
 #include <variant>
 #include <string_view>
-#include <stdexcept>
 #include <vector>
 
 namespace dxmt9::tracing {
@@ -217,7 +217,7 @@ private:
   size_t position_ = 0;
 };
 
-void canonical_string(std::string_view text, std::string& out) {
+std::expected<void, std::string> canonical_string(std::string_view text, std::string& out) {
   static constexpr char hex[] = "0123456789abcdef";
   auto emit_unit = [&](uint16_t unit) {
     out += "\\u";
@@ -261,11 +261,13 @@ void canonical_string(std::string_view text, std::string& out) {
         cp = c & 7;
         width = 4;
       } else
-        throw std::runtime_error("invalid UTF-8 in trace request");
-      if (i + width > text.size()) throw std::runtime_error("truncated UTF-8 in trace request");
+        return std::unexpected(std::string("invalid UTF-8 in trace request"));
+      if (i + width > text.size())
+        return std::unexpected(std::string("truncated UTF-8 in trace request"));
       for (size_t j = 1; j < width; ++j) {
         const unsigned char next = static_cast<unsigned char>(text[i + j]);
-        if ((next & 0xc0) != 0x80) throw std::runtime_error("invalid UTF-8 in trace request");
+        if ((next & 0xc0) != 0x80)
+          return std::unexpected(std::string("invalid UTF-8 in trace request"));
         cp = (cp << 6) | (next & 63);
       }
       i += width;
@@ -281,40 +283,48 @@ void canonical_string(std::string_view text, std::string& out) {
     ++i;
   }
   out.push_back('"');
+  return {};
 }
 
-void canonical(const Json& json, std::string& out) {
-  if (std::holds_alternative<std::nullptr_t>(json.value))
+std::expected<void, std::string> canonical(const Json& json, std::string& out) {
+  if (std::holds_alternative<std::nullptr_t>(json.value)) {
     out += "null";
-  else if (const auto* boolean = std::get_if<bool>(&json.value))
+    return {};
+  }
+  if (const auto* boolean = std::get_if<bool>(&json.value)) {
     out += *boolean ? "true" : "false";
-  else if (const auto* text = std::get_if<std::string>(&json.value)) {
-    if (json.number)
+    return {};
+  }
+  if (const auto* text = std::get_if<std::string>(&json.value)) {
+    if (json.number) {
       out += *text;
-    else
-      canonical_string(*text, out);
-  } else if (const auto* array = std::get_if<Json::Array>(&json.value)) {
+      return {};
+    }
+    return canonical_string(*text, out);
+  }
+  if (const auto* array = std::get_if<Json::Array>(&json.value)) {
     out.push_back('[');
     bool first = true;
     for (const Json& item : *array) {
       if (!first) out.push_back(',');
       first = false;
-      canonical(item, out);
+      if (auto res = canonical(item, out); !res) return res;
     }
     out.push_back(']');
-  } else {
-    const auto& object = std::get<Json::Object>(json.value);
-    out.push_back('{');
-    bool first = true;
-    for (const auto& [key, item] : object) {
-      if (!first) out.push_back(',');
-      first = false;
-      canonical_string(key, out);
-      out.push_back(':');
-      canonical(item, out);
-    }
-    out.push_back('}');
+    return {};
   }
+  const auto& object = std::get<Json::Object>(json.value);
+  out.push_back('{');
+  bool first = true;
+  for (const auto& [key, item] : object) {
+    if (!first) out.push_back(',');
+    first = false;
+    if (auto res = canonical_string(key, out); !res) return res;
+    out.push_back(':');
+    if (auto res = canonical(item, out); !res) return res;
+  }
+  out.push_back('}');
+  return {};
 }
 
 const Json* field(const Json::Object& object, const char* name) {
@@ -417,7 +427,10 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
     Json digest_input = root;
     std::get<Json::Object>(digest_input.value).erase("config_sha256");
     std::string canonical_bytes;
-    canonical(digest_input, canonical_bytes);
+    if (auto res = canonical(digest_input, canonical_bytes); !res) {
+      error = std::move(res.error());
+      return false;
+    }
     if (sha256(canonical_bytes) != declared_digest) {
       error = "config_sha256 does not match canonical request";
       return false;

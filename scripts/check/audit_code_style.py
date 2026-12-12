@@ -10,6 +10,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOTS = ("include", "src")
+BASELINE_STYLE_ROOTS = ("include", "src", "tests", "tools", "benchmarks")
 SOURCE_EXTS = {".c", ".h", ".cpp", ".hpp", ".mm", ".m"}
 HEADER_EXTS = {".h", ".hpp"}
 CPP_EXTS = {".cpp", ".hpp", ".mm"}
@@ -31,7 +32,7 @@ C_INC_HPP_RE = re.compile(r'^\s*#include\s+"[^"]+\.hpp"', re.M)
 QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
 INCLUDE_DIRS_CALL_RE = re.compile(r"\binclude_directories\s*\((.*?)\)", re.S)
 PARENT_INC_ARG_RE = re.compile(r"""['"]\.\.(?:/\.\.)?['"]""")
-DXMT9_DOMAIN_RE = r"(?:metal|resources|shader|pipeline|present|perf|tracing|observations)"
+DXMT9_DOMAIN_RE = r"(?:metal_base|metal|resources|shader|pipeline|present|perf|tracing|observations)"
 PE_FORBIDDEN_INCLUDE_RE = re.compile(
     rf"^(?:.*/)?(?:provider|core|bridge)/"
     rf"|^(?:\.\./)+dxmt9/"
@@ -44,8 +45,13 @@ WIRE_FORBIDDEN_INCLUDE_RE = re.compile(
 )
 D3D9_UNIX_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:.*/)?pe/|^(?:.*/)?d3d9_pe_")
 SHADER_FORBIDDEN_INCLUDE_RE = re.compile(
-    r"^(?:\.\./)*(?:metal|pipeline|present|resources|winemetal|d3d9)/"
+    r"^(?:\.\./)*(?:metal_base|metal|pipeline|present|resources|winemetal|d3d9)/"
 )
+METAL_BASE_FORBIDDEN_INCLUDE_RE = re.compile(
+    r"^(?:\.\./)*(?:metal|pipeline|present|resources|shader|perf|tracing|observations|d3d9|winemetal)/"
+)
+PIPELINE_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*metal/")
+OBSERVATIONS_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*perf/")
 DXMT9_FORBIDDEN_D3D9_RE = re.compile(r"^(?:\.\./)*d3d9/(?:pe|core|provider|bridge)/")
 UTIL_FORBIDDEN_INCLUDE_RE = re.compile(
     rf"^(?:dxmt9|d3d9|winemetal)/|^{DXMT9_DOMAIN_RE}/|^(?:\.\./){{2,}}"
@@ -69,7 +75,7 @@ def is_apple_framework_forbidden(rel: str) -> bool:
     )
 
 
-def audit_file(path: Path, rel: str) -> list[str]:
+def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]:
     errors: list[str] = []
     raw = path.read_bytes()
     if b"\r\n" in raw:
@@ -84,9 +90,10 @@ def audit_file(path: Path, rel: str) -> list[str]:
     if "\t" in text and rel not in LEGACY_TAB_FILES:
         errors.append(f"{rel}: contains tab characters (use 2 spaces)")
 
+    skip_pragma_once = rel.startswith("tests/ephyra/") and rel.endswith("_abi.h")
     if path.suffix in HEADER_EXTS and not rel.endswith(".inc.hpp"):
         head = "\n".join(lines[:30])
-        if "#pragma once" not in head and rel not in LEGACY_NO_PRAGMA_ONCE:
+        if not skip_pragma_once and "#pragma once" not in head and rel not in LEGACY_NO_PRAGMA_ONCE:
             errors.append(f"{rel}: header missing '#pragma once' in first 30 lines")
         guard_match = RESERVED_GUARD_RE.search(head)
         if guard_match and rel not in LEGACY_RESERVED_GUARD:
@@ -101,6 +108,9 @@ def audit_file(path: Path, rel: str) -> list[str]:
     if path.suffix in CPP_EXTS:
         if USING_NS_STD_RE.search(text):
             errors.append(f"{rel}: uses 'using namespace std;'")
+
+    if not check_boundaries:
+        return errors
 
     if is_apple_framework_forbidden(rel) and APPLE_IMPORT_RE.search(text):
         errors.append(f"{rel}: non-Metal / PE / util / shader code must not include/import Apple or Metal frameworks")
@@ -140,6 +150,18 @@ def audit_file(path: Path, rel: str) -> list[str]:
             errors.append(
                 f"{rel}: pure-C++ shader domain must not include '{inc}'"
             )
+        elif rel.startswith("src/dxmt9/metal_base/") and METAL_BASE_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: pure-leaf metal_base domain must not include '{inc}'"
+            )
+        elif rel.startswith("src/dxmt9/pipeline/") and PIPELINE_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: pipeline domain must not include '{inc}' (locks metal<->pipeline cycle broken)"
+            )
+        elif rel.startswith("src/dxmt9/observations/") and OBSERVATIONS_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: observations domain must not include '{inc}' (locks observations<->perf cycle broken)"
+            )
 
         if rel.startswith("src/dxmt9/") and DXMT9_FORBIDDEN_D3D9_RE.search(inc):
             errors.append(
@@ -172,19 +194,21 @@ def audit_src_meson_files() -> tuple[list[str], int]:
 
 
 def main() -> int:
-    files: list[Path] = []
-    for root in SOURCE_ROOTS:
+    boundary_roots = set(SOURCE_ROOTS)
+    files: list[tuple[Path, bool]] = []
+    for root in BASELINE_STYLE_ROOTS:
         root_dir = REPO_ROOT / root
         if not root_dir.exists():
             continue
+        check_boundaries = root in boundary_roots
         for candidate in sorted(root_dir.rglob("*")):
             if candidate.is_file() and candidate.suffix in SOURCE_EXTS:
-                files.append(candidate)
+                files.append((candidate, check_boundaries))
 
     all_errors: list[str] = []
-    for file_path in files:
+    for file_path, check_boundaries in files:
         rel = file_path.relative_to(REPO_ROOT).as_posix()
-        all_errors.extend(audit_file(file_path, rel))
+        all_errors.extend(audit_file(file_path, rel, check_boundaries=check_boundaries))
 
     meson_errors, meson_count = audit_src_meson_files()
     all_errors.extend(meson_errors)

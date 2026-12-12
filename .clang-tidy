@@ -11,8 +11,19 @@ Checks: >-
   modernize-use-override,
   performance-unnecessary-value-param,
   performance-for-range-copy,
-  performance-move-const-arg
+  performance-move-const-arg,
+  readability-identifier-naming
 WarningsAsErrors: ''
 HeaderFilterRegex: '^(include|src)/'
 FormatStyle: file
+CheckOptions:
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.ScopedEnumConstantCase: CamelCase
+  readability-identifier-naming.PrivateMemberSuffix: '_'
+  readability-identifier-naming.ProtectedMemberSuffix: '_'
+  readability-identifier-naming.ConstexprVariablePrefix: k
+  readability-identifier-naming.ConstexprVariableCase: CamelCase
+  readability-identifier-naming.IgnoreMainLikeFunctions: true
 ...

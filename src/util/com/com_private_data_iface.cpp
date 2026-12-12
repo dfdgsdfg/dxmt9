@@ -6,18 +6,18 @@
 namespace dxmt9::util {
 
 ComPrivateDataEntry::ComPrivateDataEntry(REFGUID guid, const IUnknown* iface)
-    : m_guid(guid), m_type(ComPrivateDataType::Iface), m_iface(const_cast<IUnknown*>(iface)) {
-  if (m_iface) {
-    m_iface->AddRef();
+    : guid_(guid), type_(ComPrivateDataType::Iface), iface_(const_cast<IUnknown*>(iface)) {
+  if (iface_) {
+    iface_->AddRef();
   }
 }
 
 HRESULT ComPrivateDataEntry::get(UINT& size, void* data) const {
   UINT requiredSize = 0;
-  if (m_type == ComPrivateDataType::Iface) {
+  if (type_ == ComPrivateDataType::Iface) {
     requiredSize = sizeof(IUnknown*);
-  } else if (m_type == ComPrivateDataType::Data) {
-    requiredSize = m_size;
+  } else if (type_ == ComPrivateDataType::Data) {
+    requiredSize = size_;
   }
 
   if (!data) {
@@ -27,13 +27,13 @@ HRESULT ComPrivateDataEntry::get(UINT& size, void* data) const {
 
   const HRESULT result = size < requiredSize ? D3DERR_MOREDATA : S_OK;
   if (size >= requiredSize) {
-    if (m_type == ComPrivateDataType::Iface) {
-      if (m_iface) {
-        m_iface->AddRef();
+    if (type_ == ComPrivateDataType::Iface) {
+      if (iface_) {
+        iface_->AddRef();
       }
-      std::memcpy(data, &m_iface, requiredSize);
+      std::memcpy(data, &iface_, requiredSize);
     } else {
-      std::memcpy(data, m_data, requiredSize);
+      std::memcpy(data, data_, requiredSize);
     }
   }
 
@@ -42,16 +42,16 @@ HRESULT ComPrivateDataEntry::get(UINT& size, void* data) const {
 }
 
 void ComPrivateDataEntry::destroy() {
-  if (m_data) {
-    std::free(m_data);
+  if (data_) {
+    std::free(data_);
   }
-  if (m_iface) {
-    m_iface->Release();
+  if (iface_) {
+    iface_->Release();
   }
-  m_data = nullptr;
-  m_iface = nullptr;
-  m_size = 0;
-  m_type = ComPrivateDataType::None;
+  data_ = nullptr;
+  iface_ = nullptr;
+  size_ = 0;
+  type_ = ComPrivateDataType::None;
 }
 
 }  // namespace dxmt9::util

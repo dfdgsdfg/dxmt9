@@ -1,6 +1,7 @@
 dxmt9_runtime_root_inc = include_directories('.')
 dxmt9_runtime_internal_inc = include_directories(
   '.',
+  'metal_base',
   'metal',
   'resources',
   'shader',
@@ -86,7 +87,7 @@ dxmt9_runtime_srcs = files(
   'metal/dxmt9_direct_encode_queue.cpp',
   'metal/dxmt9_blit_encoders.mm',
   'metal/dxmt9_device.mm',
-  'metal/dxmt9_format_convert.cpp',
+  'metal_base/dxmt9_format_convert.cpp',
   'metal/dxmt9_metal4_backend.mm',
   'resources/dxmt9_heap_manager.mm',
   'resources/dxmt9_residency_set.mm',

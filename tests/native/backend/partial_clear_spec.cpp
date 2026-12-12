@@ -7,7 +7,7 @@
 #include "../../../src/dxmt9/metal/dxmt9_command_queue.hpp"
 #include "../../../src/dxmt9/metal/dxmt9_direct_metal_encoder.hpp"
 #include "../../../src/dxmt9/resources/dxmt9_resource_pool.hpp"
-#include "../../../src/dxmt9/metal/dxmt9_metal_handle.hpp"
+#include "../../../src/dxmt9/metal_base/dxmt9_metal_handle.hpp"
 
 #include <algorithm>
 #include <array>

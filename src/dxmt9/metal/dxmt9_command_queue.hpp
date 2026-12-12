@@ -2,7 +2,7 @@
 
 // DirectWire execution service. One encode consumer owns Metal state; completion
 // callbacks advance the GPU waterline before any backing can be reclaimed.
-#include "dxmt9_metal_handle.hpp"
+#include "../metal_base/dxmt9_metal_handle.hpp"
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_metal4_backend.hpp"

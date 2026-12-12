@@ -9,7 +9,7 @@
 #include "dxmt9_direct_binding_shadow.hpp"
 #include "../shader/dxmt9_vs_const_banks.hpp"
 #include "dxmt9_command_queue.hpp"
-#include "dxmt9_format_convert.hpp"
+#include "../metal_base/dxmt9_format_convert.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "../shader/dxmt9_draw_state.hpp"
 #include "../shader/dxmt9_vertex_descriptor.hpp"

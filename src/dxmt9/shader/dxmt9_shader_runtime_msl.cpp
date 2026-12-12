@@ -286,7 +286,7 @@ std::string formatMslFloatLiteralBits(std::uint32_t bits) {
       std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::general,
                     std::numeric_limits<float>::max_digits10);
   if (converted.ec != std::errc{}) {
-    throw std::runtime_error("failed to format finite shader float literal");
+    return std::string("0.0f");
   }
   std::string text(buffer.data(), converted.ptr);
   if (text.find_first_of(".eE") == std::string::npos) {
@@ -299,17 +299,20 @@ std::string formatMslFloatLiteralBits(std::uint32_t bits) {
   return text;
 }
 
-std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
+std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod,
+                                                          const RuntimeMslOptions& opts) {
   if (mod.hasUnsupportedLowering) {
-    throw std::runtime_error(mod.diagnostic.empty() ? "unsupported IR lowering" : mod.diagnostic);
+    return std::unexpected(mod.diagnostic.empty() ? std::string("unsupported IR lowering")
+                                                  : mod.diagnostic);
   }
   if (!mod.abiContract.has_value()) {
-    throw std::runtime_error("emitRuntimeMsl requires post-ABI IrModule (call lowerRuntimeAbi)");
+    return std::unexpected(
+        std::string("emitRuntimeMsl requires post-ABI IrModule (call lowerRuntimeAbi)"));
   }
   const IrAbiContract& abi = *mod.abiContract;
   const VerifyResult vr = verifyIr(mod);
   if (!vr.ok) {
-    throw std::runtime_error("unverified IrModule in emitRuntimeMsl: " + vr.error);
+    return std::unexpected("unverified IrModule in emitRuntimeMsl: " + vr.error);
   }
 
   const bool isVs = (mod.stage == d3d9bc::D3DShaderStage::Vertex);
@@ -1432,6 +1435,14 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
   out << "}\n";
   out << "// decoded d3d hash " << mod.hash << "\n";
   return out.str();
+}
+
+std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
+  if (auto res = tryEmitRuntimeMsl(mod, opts)) {
+    return std::move(*res);
+  } else {
+    throw std::runtime_error(res.error());
+  }
 }
 
 }  // namespace dxmt9::ir
