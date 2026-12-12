@@ -180,7 +180,7 @@ void dxmt9c_read(D9CDevice *device, D9CTestRecord *output);
         self.assertIn("D9CCommandChunk", record_names)
         self.assertIn("D9CSharedQueueProgress", record_names)
         self.assertIn("D9CWsiSurfaceBinding", record_names)
-        self.assertIn("Dxmt9WinemetalCompileShaderParams", record_names)
+        self.assertIn("Dxmt9WinemetalAbiHashParams", record_names)
         self.assertIn("layout-context|", canonical)
         self.assertNotEqual(GENERATOR.compute_bridge_abi_hash(protos, records), 0)
 

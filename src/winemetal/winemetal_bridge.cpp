@@ -82,7 +82,6 @@ enum class BridgeClass : std::size_t {
   Resource,
   Shader,
   Query,
-  StateBlock,
   Other,
   Count,
 };
@@ -96,7 +95,6 @@ enum class BridgeDetail : std::size_t {
   ResourceUnlock,
   QueryGetData,
   FrameWait,
-  ShaderCompile,
   Count,
 };
 #endif  // DXMT9_BRIDGE_PERF_COUNTERS
@@ -183,8 +181,6 @@ const char* bridgeClassName(BridgeClass klass) {
       return "shader";
     case BridgeClass::Query:
       return "query";
-    case BridgeClass::StateBlock:
-      return "stateblock";
     case BridgeClass::Other:
       return "other";
     case BridgeClass::Count:
@@ -211,8 +207,6 @@ const char* bridgeDetailName(BridgeDetail detail) {
       return "query_get_data";
     case BridgeDetail::FrameWait:
       return "frame_wait_call";
-    case BridgeDetail::ShaderCompile:
-      return "shader_compile";
     case BridgeDetail::Count:
       break;
   }
@@ -234,7 +228,7 @@ void addBridgePerf(BridgePerfBucket& bucket, std::uint64_t nanoseconds) {
 
 BridgeClass classifyBridgeClass(unsigned int code) {
   if (code < DXMT9_WINEMETAL_BRIDGE_OP_BASE) {
-    return BridgeClass::Shader;
+    return BridgeClass::Other;
   }
 
   using dxmt9::bridge::BridgeOpcode;
@@ -373,10 +367,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
 }
 
 bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
-  if (code == DXMT9_WINEMETAL_CALL_COMPILE_SHADER) {
-    detail = BridgeDetail::ShaderCompile;
-    return true;
-  }
   if (code < DXMT9_WINEMETAL_BRIDGE_OP_BASE) {
     return false;
   }

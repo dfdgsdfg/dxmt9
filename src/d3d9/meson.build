@@ -39,13 +39,6 @@ if host_machine.system() == 'darwin'
   dxmt9_frontend_provider_srcs += files('provider/device_c_trace.cpp')
 endif
 
-dxmt9_frontend_bridge_srcs = files(
-  'bridge/device_c_bridge_device_state_draw.cpp',
-  'bridge/device_c_bridge_resources.cpp',
-  'bridge/device_c_bridge_shader_vdecl.cpp',
-  'bridge/device_c_bridge_swapchain_query_stateblock.cpp',
-)
-
 dxmt9_pe_core_srcs = files(
   'pe/d3d9_pe_trace.cpp',
   'pe/d3d9_pe_factory.cpp',
@@ -70,8 +63,8 @@ dxmt9_frontend_export_srcs = files(
 
 dxmt9_d3d9_wire_inc = include_directories('wire')
 dxmt9_d3d9_pe_inc = include_directories('pe', 'wire')
-dxmt9_d3d9_unix_inc = include_directories('.', 'wire', 'core', 'provider', 'bridge')
-dxmt9_d3d9_internal_inc = include_directories('.', 'pe', 'wire', 'core', 'provider', 'bridge')
+dxmt9_d3d9_unix_inc = include_directories('.', 'wire', 'core', 'provider')
+dxmt9_d3d9_internal_inc = include_directories('.', 'pe', 'wire', 'core', 'provider')
 
 if host_machine.system() == 'windows'
   cpp = meson.get_compiler('cpp')
@@ -138,22 +131,9 @@ if host_machine.system() != 'windows'
     ],
   )
 
-  dxmt9_frontend_bridge_lib = static_library(
-    'dxmt9_frontend_bridge',
-    dxmt9_frontend_bridge_srcs,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
-    install: false,
-  )
-
-  dxmt9_frontend_bridge_dep = declare_dependency(
-    link_with: dxmt9_frontend_bridge_lib,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
-  )
-
   dxmt9_frontend_dep = declare_dependency(
     include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
     dependencies: [
-      dxmt9_frontend_bridge_dep,
       dxmt9_frontend_core_dep,
       dxmt9_frontend_provider_dep,
     ],

@@ -129,13 +129,13 @@ void testBridgeAbiHashIsNonZeroAndStable() {
   // than only by a downstream link-time error.
   check(dxmt9::bridge::kBridgeAbiHash != 0u, "kBridgeAbiHash must be non-zero");
 
-  // Slot 4 is the reserved fixed-position ABI-hash slot; bridge ops must
-  // start at slot 5. If either drifts, the PE-side DllMain handshake
+  // Slot 0 is the reserved fixed-position ABI-hash slot; bridge ops must
+  // start at slot 1. If either drifts, the PE-side DllMain handshake
   // and the unix-side dispatch table get out of sync.
-  checkEq(static_cast<unsigned int>(DXMT9_WINEMETAL_CALL_ABI_HASH), 4u,
-          "ABI-hash slot is reserved at fixed index 4");
-  checkEq(static_cast<unsigned int>(DXMT9_WINEMETAL_BRIDGE_OP_BASE), 5u,
-          "bridge ops start at slot 5 (after shader+abi-hash)");
+  checkEq(static_cast<unsigned int>(DXMT9_WINEMETAL_CALL_ABI_HASH), 0u,
+          "ABI-hash slot is reserved at fixed index 0");
+  checkEq(static_cast<unsigned int>(DXMT9_WINEMETAL_BRIDGE_OP_BASE), 1u,
+          "bridge ops start at slot 1 (after abi-hash)");
 }
 
 }  // namespace

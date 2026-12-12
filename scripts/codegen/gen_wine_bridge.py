@@ -442,10 +442,6 @@ def write_ops_header(
     lines.append("")
     lines.append("inline const char* bridgeOpcodeName(unsigned int code) {")
     lines.append("  switch (code) {")
-    lines.append("  case DXMT9_WINEMETAL_CALL_COMPILE_SHADER: return \"compile_shader\";")
-    lines.append("  case DXMT9_WINEMETAL_CALL_SHADER_SOURCE_SIZE: return \"shader_source_size\";")
-    lines.append("  case DXMT9_WINEMETAL_CALL_SHADER_SOURCE_COPY: return \"shader_source_copy\";")
-    lines.append("  case DXMT9_WINEMETAL_CALL_DESTROY_SHADER: return \"destroy_shader\";")
     lines.append("  case DXMT9_WINEMETAL_CALL_ABI_HASH: return \"abi_hash\";")
     for proto in protos:
         lines.append(

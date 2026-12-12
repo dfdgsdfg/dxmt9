@@ -39,6 +39,7 @@ void clearBoundRenderTargetCache(D9CDevice* d) {
 }  // namespace
 
 extern "C" uint32_t dxmt9c_device_release(D9CDevice* d) {
+  (void)dxmt9::d3d9::drainDirectQueue(d, "dxmt9c_device_release");
   if (!d) {
     return 0;
   }
@@ -50,6 +51,7 @@ extern "C" uint32_t dxmt9c_device_release(D9CDevice* d) {
 }
 
 extern "C" int32_t dxmt9c_device_get_caps(D9CDevice* d, D9CCaps* out) {
+  DXMT9_TERMINAL_OR_RETURN(d);
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
@@ -66,15 +68,18 @@ extern "C" int32_t dxmt9c_device_get_caps(D9CDevice* d, D9CCaps* out) {
 }
 
 extern "C" int32_t dxmt9c_device_test_cooperative_level(D9CDevice* d) {
+  DXMT9_TERMINAL_OR_RETURN(d);
   return d->dev().testCooperativeLevel();
 }
 
 extern "C" int32_t dxmt9c_device_check_device_state(D9CDevice* d, uint64_t w) {
+  DXMT9_TERMINAL_OR_RETURN(d);
   (void)w;
   return d->dev().checkDeviceState();
 }
 
 extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp) {
+  DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_reset");
   if (!pp) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
@@ -95,6 +100,7 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp)
 
 extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* pp,
                                           const D9CDisplayModeEx* dm) {
+  DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_reset_ex");
   if (!pp) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
@@ -126,6 +132,7 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
 }
 
 extern "C" int32_t dxmt9c_device_get_shared_progress(D9CDevice* d, uint64_t* outAddress) {
+  DXMT9_TERMINAL_OR_RETURN(d);
   if (!outAddress) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
@@ -147,9 +154,11 @@ extern "C" void dxmt9c_device_set_gamma_ramp(D9CDevice* d, const uint16_t* ramp)
 }
 
 extern "C" int32_t dxmt9c_device_set_maximum_frame_latency(D9CDevice* d, uint32_t l) {
+  DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_set_maximum_frame_latency");
   return d->dev().setMaximumFrameLatency(l);
 }
 
 extern "C" int32_t dxmt9c_device_wait_for_vblank(D9CDevice* d, uint32_t idx) {
+  DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_wait_for_vblank");
   return d->dev().waitForVBlank(idx);
 }

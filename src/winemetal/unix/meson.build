@@ -72,15 +72,11 @@ dxmt9_winemetal_unix_module = shared_library(
   'winemetal_dxmt9',
   files(
     'winemetal_unix.cpp',
-    # ABI-hash handshake handler (slot 4 of the dispatch table). Returns
+    # ABI-hash handshake handler (slot 0 of the dispatch table). Returns
     # the codegen-time dxmt9::bridge::kBridgeAbiHash for the PE-side
     # DllMain to compare; refuses-to-load on mismatch. Reserved at fixed
     # positional index so it does not drift with dxmt9c_* schema changes.
     'winemetal_abi_hash.cpp',
-    # Shader service unix-call handlers (slots 0..3 of the dispatch
-    # table). Not part of any reusable lib — restored from 96df4b5^
-    # specifically for the PE↔ELF bridge.
-    'dxmt9_provider_shader_handlers.cpp',
   ) + [
     # Generated device_c bridge server thunks (one per dxmt9c_* function
     # in include/dxmt9/device_c.h). Slots from
@@ -111,12 +107,9 @@ dxmt9_winemetal_unix_module = shared_library(
   # self-contained .so replica of the native runtime, loadable as a
   # Wine unix module.
   link_whole: [
-    dxmt9_frontend_bridge_lib,
     dxmt9_frontend_core_lib,
     dxmt9_frontend_provider_lib,
     dxmt9_runtime_lib,
-    dxmt9_shader_service_core_lib,
-    dxmt9_provider_service_abi_lib,
   ],
   dependencies: [
     dxmt9_util_dep,

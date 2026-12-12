@@ -1177,7 +1177,7 @@ void logCommitChunkEntry(D9CDevice* device, std::uint32_t recordCount, std::uint
 
 }  // namespace
 
-extern "C" int32_t dxmt9p_device_commit_chunk(D9CDevice* d, const D9CCommandChunk* chunk) {
+extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChunk* chunk) {
   if (!d || !chunk) return dxmt9::core::D3DERR_INVALIDCALL;
   logCommitChunkEntry(d, chunk->recordCount, chunk->handleCount);
   const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(d, true);
@@ -1197,7 +1197,7 @@ extern "C" int32_t dxmt9p_device_commit_chunk(D9CDevice* d, const D9CCommandChun
   return hr;
 }
 
-extern "C" int32_t dxmt9p_device_commit_shared_command_slot(
+extern "C" int32_t dxmt9c_device_commit_shared_command_slot(
     D9CDevice* d, uint32_t slotIndex, uint32_t wireBytes,
     const D9CCommandChunkProducerIdentity* producerIdentity) {
   if (!d || !producerIdentity) return dxmt9::core::D3DERR_INVALIDCALL;

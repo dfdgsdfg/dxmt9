@@ -1,4 +1,4 @@
-#include "device_c_provider_api.hpp"
+#include "dxmt9/device_c.h"
 #include "d3d9_wire_trace.hpp"
 
 #include "tracing/dxmt9_trace.hpp"
