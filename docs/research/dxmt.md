@@ -247,7 +247,7 @@ dxmt9's **R-BACK-2.34 default** (`per-render-pass + cap=4`, Y1, 2026-05-10)
 is **more aggressive than DXMT** on this axis, not borrowed from it.
 Where DXMT keeps strict 1 chunk = 1 CB, dxmt9 chains up to 4 sub-CBs
 per chunk to overlap CPU encode with GPU execute time. The +49% SFIV
-fps win measured in BB1 (`docs/sfiv-benchmark-measurement.md`) is
+fps win measured on SFIV is
 therefore over-and-above what DXMT does, not catching up to it.
 
 The remaining DXMT influence on dxmt9 stays valid:
@@ -261,9 +261,8 @@ The remaining DXMT influence on dxmt9 stays valid:
   divergence — DXMT uses Bloom filters and accepts the false-positive
   splits.
 
-See `docs/architecture-comparison.md §G` for the full corrected axis
-breakdown and `specs/backend/requirements.md` R-BACK-2.29..2.34 for
-the dxmt9 contract.
+See `specs/backend/requirements.md` and `specs/backend/direct-wire-encode/` for
+the current dxmt9 contract.
 
 ---
 

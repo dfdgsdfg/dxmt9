@@ -4,8 +4,8 @@ workload: 3DMark05 GT1
 title: "Shader Codegen — translated-VS temp/scratch trim and offline Metal compiler inspection - Current Overview"
 type: domain-overview
 status: current
-updated: 2026-07-29
-source: docs/perfomance/shader-codegen/log.md; docs/perfomance/overview-3dmark05-gt1.md; agents/rules/shader_codegen.rules.md
+updated: 2026-12-12
+source: docs/perfomance/shader-codegen/log.md; docs/perfomance/overview.md; agents/rules/shader_codegen.rules.md
 related: docs/perfomance/shader-codegen/index.md; docs/perfomance/shader-codegen/log.md
 ---
 
@@ -74,7 +74,7 @@ shape — it is a compiler spill caused by an emitted local array, the class
 
 - [Domain index](index.md)
 - [Historical log](log.md)
-- [Root 3DMark05 GT1 map](../overview-3dmark05-gt1.md)
+- [Performance overview](../overview.md)
 
 ## Recent Leaf Documents
 

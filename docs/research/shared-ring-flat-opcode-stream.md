@@ -117,7 +117,6 @@ Under dxmt9's [reference policy](../../agents/rules/codebase_conventions.rules.m
 
 ## Related dxmt9 Research & References
 
-- [Architecture Comparison](../architecture-comparison.md) — trade-offs between dxmt9 chunk-batched POD and DXMT, DXVK D3D9, and Wine D3D9.
 - [WineMetalGL Research Notes](winemetalgl.md) — contrasting PE/unix batching vs. draw-immediate calls.
 - [Boundary-Isolated Benchmarking](boundary-benchmarks.md) — B1–B6 measurement boundaries for validating bridge and queue changes.
 - [DXMT Research Notes](dxmt.md) — per-call `winemetal_thunks` baseline.

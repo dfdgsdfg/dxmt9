@@ -57,7 +57,7 @@ evidence = [
   "tests/native/backend/wave5_metal_hw_opt_prop_spec.mm",
   "tests/native/backend/wave6_metal4_backend_prop_spec.mm",
 ]
-next = ["Maintain Metal 3 and Metal 4 parity coverage as new backend features land."]
+next = ["Maintain Metal 4 and Conservative/TBDR pass-lowering parity coverage as new backend features land."]
 
 [[harness]]
 id = "native-bridge"

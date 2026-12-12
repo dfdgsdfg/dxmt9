@@ -15,7 +15,6 @@ current `dxmt9` runtime.
 | `analysis/` | yes | Reusable offline analysis definitions and SQL queries; see [analysis layout](analysis/README.md). |
 | `output/` | partial (`.gitkeep` only) | Run results. |
 | `output/analysis/<analysis-id>/` | no | Derived analysis manifests, DuckDB databases, Parquet tables and query results. |
-| `render-tapes/` | no | Local render-tape captures (ignored). |
 | `shader-dumps/` | partial (`README.md` only) | Local D3DBC bytecode dumps (`DXMT_DUMP_SHADER_BYTECODE_DIR`) + per-bundle `MANIFEST.toml` provenance; bundles ignored. |
 | `references/` | yes | Reference screenshots. |
 | `CATALOGUE.toml` | yes | Manifest of every experiment. |
@@ -50,9 +49,8 @@ DXMT_STKCOP_EXTRA_ARGS='-max-threads 2' \
 
 This controls X-Ray helpers, not dxmt9 replay/encode threads. Label results
 `max-threads 2`; do not mix them with untuned backend comparisons. Unset
-`DXMT_STKCOP_EXTRA_ARGS` for the original baseline. The
-[observer-OFF ABBA](../docs/perfomance/present-pacing/present-pacing-xray-worker-abba.370.md)
-shows a positive throughput signal on this machine; other scenes/runtimes,
+`DXMT_STKCOP_EXTRA_ARGS` for the original baseline. Observer-OFF ABBA runs
+show a positive throughput signal on this machine; other scenes/runtimes,
 full temporal visual correctness and audio behavior are not thereby qualified.
 
 ### STALKER audio-controlled renderer lane

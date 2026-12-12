@@ -183,15 +183,14 @@ sub-CBs per chunk, more aggressive than DXMT and tuned for the D3D9
 chunk profile.
 
 What dxmt9 takes from Wine on this axis is **pacing-only**: wait when
-too far ahead, not after every present (`docs/architecture-comparison.md
-§F`). The submission grain itself is decided by encode-thread policy,
+too far ahead, not after every present. The submission grain itself is decided by encode-thread policy,
 not by per-call opcode shape.
 
 ## Uniform Binding and Per-Frequency State
 
 Date: 2026-05-07
 
-Scope: how Wined3d splits shader and FFP state by update frequency for the GLSL and Vulkan/SPIRV backends. Captured to inform dxmt9's DrawUniforms split (see `docs/perfomance-bottleneck.md`).
+Scope: how Wined3d splits shader and FFP state by update frequency for the GLSL and Vulkan/SPIRV backends. Captured to inform dxmt9's DrawUniforms split.
 
 ### Push-Constant Buffers by Frequency
 
