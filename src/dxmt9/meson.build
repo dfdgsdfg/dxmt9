@@ -100,7 +100,6 @@ dxmt9_runtime_srcs = files(
   'present/dxmt9_presenter.mm',
   'present/dxmt9_presenter_macdrv.mm',
   'perf/dxmt9_capture.cpp',
-  'perf/dxmt9_cpu_supply_trace.cpp',
   'perf/dxmt9_debug_trace.cpp',
   'perf/dxmt9_perf_counters.cpp',
   'perf/dxmt9_perf_counters_output.cpp',
@@ -108,9 +107,7 @@ dxmt9_runtime_srcs = files(
   'perf/dxmt9_perf_counters_test.cpp',
   'perf/dxmt9_pso_cache_diagnostics.cpp',
   'perf/dxmt9_queue_trace.cpp',
-  'perf/dxmt9_signposts.cpp',
   'perf/dxmt9_upload_arena_lock_diag.cpp',
-  'perf/dxmt9_wait_trace.cpp',
 ) + dxmt9_shader_pipeline_srcs
 
 dxmt9_runtime_cpp_args = []

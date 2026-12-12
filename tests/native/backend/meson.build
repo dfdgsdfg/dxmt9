@@ -447,13 +447,10 @@ test('dxmt9-tracing-config-spec', tracing_config_spec)
 
 tracing_runtime_spec = executable(
   'dxmt9-tracing-runtime-spec', 'tracing_runtime_spec.cpp',
-  '../../../src/dxmt9/perf/dxmt9_cpu_supply_trace.cpp',
-  '../../../src/dxmt9/perf/dxmt9_wait_trace.cpp',
   '../../../src/dxmt9/perf/dxmt9_perf_counters.cpp',
   '../../../src/dxmt9/perf/dxmt9_perf_counters_report.cpp',
   '../../../src/d3d9/provider/device_c_trace.cpp',
   '../../../src/dxmt9/perf/dxmt9_queue_trace.cpp',
-  '../../../src/dxmt9/perf/dxmt9_signposts.cpp',
   include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc, dxmt9_runtime_root_inc],
   cpp_args: ['-DDXMT9_TEST_PERFETTO=' + (get_option('dxmt9_perfetto') ? '1' : '0')],
   dependencies: [dxmt9_trace_dep, dxmt9_winemetal_dep, dxmt9_util_dep],

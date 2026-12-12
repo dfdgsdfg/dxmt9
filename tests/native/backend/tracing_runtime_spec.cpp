@@ -1,6 +1,4 @@
 #include "../../../src/dxmt9/tracing/dxmt9_trace.hpp"
-#include "../../../src/dxmt9/perf/dxmt9_cpu_supply_trace.hpp"
-#include "../../../src/dxmt9/perf/dxmt9_wait_trace.hpp"
 #include "../../../src/dxmt9/tracing/config.hpp"
 
 #include "device_c_query_receipt_observer.hpp"
@@ -10,7 +8,6 @@
 #include "../../../src/dxmt9/perf/dxmt9_perf_counters_internal.hpp"
 #include "dxmt9/device_c.h"
 #include "../../../src/dxmt9/perf/dxmt9_queue.hpp"
-#include "../../../src/dxmt9/perf/dxmt9_signposts.hpp"
 #include "../../../src/dxmt9/perf/dxmt9_query_timeline_observer.hpp"
 #include "device_c_query_drain_observer.hpp"
 #include "../../../src/util/diagnostic_file.hpp"
@@ -84,29 +81,6 @@ int main(int argc, char** argv) {
   const char* drainModeValue = std::getenv("DXMT9_TEST_DRAIN_MODE");
   const std::string drainMode = drainModeValue ? drainModeValue : "deferred";
   if (drainMode != "deferred" && drainMode != "async") return 2;
-  const auto supply_path = base / "cpu-supply.csv";
-  const auto wait_path = base / "wait.csv";
-  const char* collectorModeValue = std::getenv("DXMT9_TEST_COLLECTOR_MODE");
-  const std::string collectorMode = collectorModeValue ? collectorModeValue : "dual";
-  const auto unavailableSupplyPath = base / "missing-supply-dir" / "cpu-supply.csv";
-  const auto unavailableWaitPath = base / "missing-wait-dir" / "wait.csv";
-  const char* supplySelection = supply_path.c_str();
-  const char* waitSelection = wait_path.c_str();
-  if (collectorMode == "perfetto") {
-    supplySelection = "perfetto";
-    waitSelection = "perfetto";
-  } else if (collectorMode == "unwritable") {
-    supplySelection = unavailableSupplyPath.c_str();
-    waitSelection = unavailableWaitPath.c_str();
-  } else if (collectorMode != "dual" && collectorMode != "legacy-only") {
-    return 2;
-  }
-  setenv("DXMT9_CPU_SUPPLY_TRACE", supplySelection, 1);
-  setenv("DXMT9_CPU_SUPPLY_TRACE_FIRST_PRESENT", "1", 1);
-  setenv("DXMT9_CPU_SUPPLY_TRACE_LAST_PRESENT", "2", 1);
-  setenv("DXMT9_WAIT_TRACE", waitSelection, 1);
-  setenv("DXMT9_WAIT_TRACE_FIRST_PRESENT", "1", 1);
-  setenv("DXMT9_WAIT_TRACE_LAST_PRESENT", "2", 1);
   const auto config_path = base / "request.json";
   const auto trace_path = base / "trace.pftrace";
   const auto receipt_path = base / "receipt.json";
@@ -171,20 +145,7 @@ int main(int argc, char** argv) {
   counter(Category::Queue, Metric::QueueReady, 17, 88);
   counter(Category::Queue, Metric::QueueReady, 9, 99);
   counter(Category::Replay, Metric::NativeThreadCpuNs, 123456789, 123);
-  const bool legacyOnly = collectorMode == "legacy-only";
-  if (legacyOnly) g_trace_enabled.store(false, std::memory_order_relaxed);
-  dxmt9::supply::present(1);
-  dxmt9::supply::record(dxmt9::supply::Event::RawReady, nullptr, 1);
-  dxmt9::waittrace::present(1);
-  auto waitRow = dxmt9::waittrace::begin(dxmt9::waittrace::Site::QueryQueue, nullptr, nullptr);
-  waitRow.queue = 99;
-  waitRow.acquired = waitRow.begin + 100000;
-  waitRow.end = waitRow.acquired;
-  dxmt9::waittrace::finish(waitRow);
-  dxmt9::supply::present(4);
-  dxmt9::waittrace::present(4);
   if (drainMode == "async") std::this_thread::sleep_for(std::chrono::milliseconds(2));
-  if (legacyOnly) g_trace_enabled.store(true, std::memory_order_relaxed);
   {
     namespace receipt = dxmt9::d3d9::query_receipt_diag;
     receipt::Sample r;
@@ -199,8 +160,7 @@ int main(int argc, char** argv) {
     current.drawCalls = 10;
     previous.commandBuffers = 4;  // Regression is explicit, never unsigned wrap.
     current.commandBuffers = 2;
-    current.encodeDrawCpuNs = 1234;
-    current.renderEncoderGpuLastPso = UINT64_MAX;
+    current.gpuCommandBufferTimeNs = 1234;
     dxmt9::observations::project_frame(123, previous, current);
   }
   {
@@ -304,8 +264,6 @@ int main(int argc, char** argv) {
     queue.readyCount = 7;
     queue.inflightCount = 2;
     dxmt9::core::metalqueue::traceQueueEvent("fixture", queue, "shared=1");
-    dxmt9::signposts::tracePoint("fixture", 42, true, 123);
-    dxmt9::signposts::tracePoint("fixture", 42, false, 123);
     const auto path = base / "renderer-structure.json";
     {
       dxmt9::diagnostics::OutputFile out(path.string(), std::ios::trunc);
@@ -458,26 +416,6 @@ int main(int argc, char** argv) {
   assert(raw_text.find("\"diagnostic_payload\":\"" + peRawHex + "\"") != std::string::npos);
   assert(raw_text.find("\"diagnostic_encoding\":\"4\"") != std::string::npos);
   assert(raw_text.find("\"observation_record\":\"91017\"") != std::string::npos);
-  const bool hasSupplyDetail = raw_text.find("cpu-supply-row-v2") != std::string::npos;
-  const bool hasWaitDetail = raw_text.find("wait-row-v2") != std::string::npos;
-  if (collectorMode == "legacy-only") {
-    assert(!hasSupplyDetail && !hasWaitDetail);
-  } else {
-    assert(hasSupplyDetail && hasWaitDetail);
-  }
-  if (collectorMode == "dual" || collectorMode == "legacy-only") {
-    assert(std::filesystem::exists(supply_path));
-    assert(std::filesystem::exists(wait_path));
-    std::ifstream supplyCsv(supply_path, std::ios::binary);
-    std::ifstream waitCsv(wait_path, std::ios::binary);
-    const std::string supplyText(std::istreambuf_iterator<char>(supplyCsv), {});
-    const std::string waitText(std::istreambuf_iterator<char>(waitCsv), {});
-    assert(supplyText.find("wall_ns,cpu_ns,tid,owner,id,value,frame,event") != std::string::npos);
-    assert(waitText.find("site,owner,target,query,queue,sequence") != std::string::npos);
-  } else {
-    assert(!std::filesystem::exists(supply_path));
-    assert(!std::filesystem::exists(wait_path));
-  }
   assert(raw_text.find("\"relations\":[{\"relation_id\":") != std::string::npos);
   assert(raw_text.find("\"work_ids\":[\"9001\"]") != std::string::npos);
   const std::string pointMapping = "\"mapping_kind\":\"point_bracket\"";
@@ -519,14 +457,6 @@ int main(int argc, char** argv) {
   assertPeEventTrack(static_cast<uint16_t>(EventId::PeChunkCommitEnd));
   assert(raw_text.find("\"binding_kind\":\"raw_publication\"") != std::string::npos);
   assert(raw_text.find("\"phase\":\"counter\"") != std::string::npos);
-  if (collectorMode == "legacy-only") {
-    assert(raw_text.find("\"observation_source\":\"cpu-supply\"") == std::string::npos);
-    assert(raw_text.find("\"observation_source\":\"wait\"") == std::string::npos);
-  } else {
-    assert(raw_text.find("\"observation_source\":\"cpu-supply\"") != std::string::npos);
-    assert(raw_text.find("\"observation_source\":\"wait\"") != std::string::npos);
-    assert(raw_text.find("wait_mutex_acquire_elapsed_ns") != std::string::npos);
-  }
   assert(raw_text.find("\"counter_value\":\"17\"") != std::string::npos);
   assert(raw_text.find("queue_ready/owner/99/thread/") != std::string::npos);
   assert(raw_text.find("observations.sqlite") != std::string::npos);

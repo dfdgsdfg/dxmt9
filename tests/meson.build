@@ -73,10 +73,6 @@ endif
 test('dxmt9-observe-darwin-thread-cpu', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_observe_darwin_thread_cpu.py')])
 
-test('dxmt9-cpu-supply-analysis', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_cpu_supply.py')])
-
-
 test('dxmt9-d3d9-pe-process-vertices-split-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_d3d9_pe_process_vertices_split.py')])
 
@@ -476,7 +472,7 @@ foreach tracing_test : ['harness', 'normalize', 'consumer', 'external', 'store']
        args: [join_paths(meson.project_source_root(),
               'tests/scripts/test_tracing_' + tracing_test + '.py')])
 endforeach
-foreach retention_test : ['retention_archive', 'trace_retention', 'retention_resolver', 'retention_readers']
+foreach retention_test : ['retention_archive', 'trace_retention', 'retention_resolver']
   test('dxmt9-' + retention_test.replace('_', '-'), python3,
        args: [join_paths(meson.project_source_root(),
               'tests/scripts/test_' + retention_test + '.py')],

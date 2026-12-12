@@ -57,24 +57,24 @@ int main() {
   current.drawCalls = 10;
   previous.commandBuffers = 4;
   current.commandBuffers = 2;
-  current.renderEncoderGpuLastPso = UINT64_MAX;
+  current.gpuCommandBufferTimeNs = 123456;
   records.clear();
   observations::project_frame(123, previous, current);
   assert(records.size() == std::size(observations::perf_fields));
-  bool identity = false, draw = false;
+  bool gpuTime = false, draw = false;
   for (const auto& e : records) {
     const auto f = observations::field(e.observation_kind, e.observation_field);
     if (std::string_view(f.name) == "draw_calls") {
       assert(e.metric_value == 7);
       draw = true;
     }
-    if (std::string_view(f.name) == "render_encoder_gpu_last_pso") {
-      assert(e.metric_value == UINT64_MAX && e.phase == std::uint8_t(Phase::Instant));
-      identity = true;
+    if (std::string_view(f.name) == "gpu_command_buffer_time_ns") {
+      assert(e.metric_value == 123456 && e.phase == std::uint8_t(Phase::Counter));
+      gpuTime = true;
     }
     assert(e.work_id == 123);
   }
-  assert(identity && draw && records.back().metric_value == 1);
+  assert(gpuTime && draw && records.back().metric_value == 1);
 
   const auto complete = [](observations::SnapshotSink& sink) {
     bool accepted = false;
