@@ -88,18 +88,18 @@ assert metrics["instructions"] == 1, metrics
 
 manifest = {
     "owners": {
-        "query_interface": "src/d3d9/d3d9_pe_device.cpp",
-        "vtable": "src/d3d9/d3d9_pe_device.cpp",
-        "rtti": "src/d3d9/d3d9_pe_device.cpp",
-        "vtable_refptr": ["src/d3d9/d3d9_pe_device_com_cold.cpp"],
+        "query_interface": "src/d3d9/pe/d3d9_pe_device.cpp",
+        "vtable": "src/d3d9/pe/d3d9_pe_device.cpp",
+        "rtti": "src/d3d9/pe/d3d9_pe_device.cpp",
+        "vtable_refptr": ["src/d3d9/pe/d3d9_pe_device_com_cold.cpp"],
     },
 }
 owner_text = "\n".join((
-    "lib.a:d3d9_pe_device.cpp.obj: 0 T __ZN14D3D9DeviceImpl14QueryInterface",
-    "lib.a:d3d9_pe_device.cpp.obj: 0 D __ZTV14D3D9DeviceImpl",
-    "lib.a:d3d9_pe_device.cpp.obj: 0 D __ZTI14D3D9DeviceImpl",
-    "lib.a:d3d9_pe_device_com_cold.cpp.obj: 0 D __.refptr.__ZTV14D3D9DeviceImpl",
-    "lib.a:d3d9_pe_device_diag.cpp.obj: 0 D __.refptr.__ZTV14D3D9DeviceImpl",
+    "lib.a:pe_d3d9_pe_device.cpp.obj: 0 T __ZN14D3D9DeviceImpl14QueryInterface",
+    "lib.a:pe_d3d9_pe_device.cpp.obj: 0 D __ZTV14D3D9DeviceImpl",
+    "lib.a:pe_d3d9_pe_device.cpp.obj: 0 D __ZTI14D3D9DeviceImpl",
+    "lib.a:pe_d3d9_pe_device_com_cold.cpp.obj: 0 D __.refptr.__ZTV14D3D9DeviceImpl",
+    "lib.a:pe_d3d9_pe_device_diag.cpp.obj: 0 D __.refptr.__ZTV14D3D9DeviceImpl",
 ))
 expect_failure(
     "unexpected vtable refptr owner",

@@ -758,7 +758,7 @@ def write_server_cpp(path: pathlib.Path, ops_header_name: str, protos: list[Prot
     lines.append('#include "dxmt9/device_c.h"')
     lines.append('#include "dxmt9/wineunixlib.h"')
     lines.append(f'#include "{ops_header_name}"')
-    lines.append('#include "d3d9/device_c_common.hpp"')
+    lines.append('#include "d3d9/provider/device_c_common.hpp"')
     lines.append('#include "util/unixcall_marshal.hpp"')
     lines.append("")
     lines.append("#include <cstdint>")

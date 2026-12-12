@@ -13,14 +13,14 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
-CPP = ROOT / "src/d3d9/d3d9_pe_semantic_tokens.hpp"
-RECORDER_STATE = ROOT / "src/d3d9/d3d9_pe_recorder_state.hpp"
-DIAGNOSTICS_STATE = ROOT / "src/d3d9/d3d9_pe_diagnostics_state.hpp"
-PRODUCER_HPP = ROOT / "src/d3d9/d3d9_pe_producer.hpp"
-PRODUCER_CPP = ROOT / "src/d3d9/d3d9_pe_producer.cpp"
-DEVICE_IMPL = ROOT / "src/d3d9/d3d9_pe_device_impl.hpp"
-DEVICE = ROOT / "src/d3d9/d3d9_pe_device.cpp"
-DEVICE_RECORDER = ROOT / "src/d3d9/d3d9_pe_device_recorder.cpp"
+CPP = ROOT / "src/d3d9/pe/d3d9_pe_semantic_tokens.hpp"
+RECORDER_STATE = ROOT / "src/d3d9/pe/d3d9_pe_recorder_state.hpp"
+DIAGNOSTICS_STATE = ROOT / "src/d3d9/pe/d3d9_pe_diagnostics_state.hpp"
+PRODUCER_HPP = ROOT / "src/d3d9/pe/d3d9_pe_producer.hpp"
+PRODUCER_CPP = ROOT / "src/d3d9/pe/d3d9_pe_producer.cpp"
+DEVICE_IMPL = ROOT / "src/d3d9/pe/d3d9_pe_device_impl.hpp"
+DEVICE = ROOT / "src/d3d9/pe/d3d9_pe_device.cpp"
+DEVICE_RECORDER = ROOT / "src/d3d9/pe/d3d9_pe_device_recorder.cpp"
 TLA = ROOT / "specs/verification/tla/PeRecorderScalarProjection.tla"
 TLA_DIR = TLA.parent
 

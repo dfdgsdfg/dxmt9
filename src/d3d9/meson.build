@@ -1,72 +1,72 @@
 dxmt9_frontend_core_srcs = files(
-  'com.cpp',
-  'core.cpp',
-  'core_buffer.cpp',
-  'core_draw.cpp',
-  'core_factory.cpp',
-  'core_format.cpp',
-  'core_format_utils.cpp',
-  'core_low4gb_backing.cpp',
-  'core_present.cpp',
-  'core_resources.cpp',
-  'core_state.cpp',
-  'core_surface.cpp',
-  'core_texture.cpp',
+  'core/com.cpp',
+  'core/core.cpp',
+  'core/core_buffer.cpp',
+  'core/core_draw.cpp',
+  'core/core_factory.cpp',
+  'core/core_format.cpp',
+  'core/core_format_utils.cpp',
+  'core/core_low4gb_backing.cpp',
+  'core/core_present.cpp',
+  'core/core_resources.cpp',
+  'core/core_state.cpp',
+  'core/core_surface.cpp',
+  'core/core_texture.cpp',
 )
 
 dxmt9_frontend_provider_srcs = files(
-  'device_c_chunk_replay.cpp',
-  'device_c_direct_queue.cpp',
-  'device_c_direct_wire_ingress.cpp',
-  'device_c_chunk_registry.cpp',
-  'device_c_chunk_validate.cpp',
-  'device_c_draw.cpp',
-  'device_c_factory.cpp',
-  'device_c_format_utils.cpp',
-  'device_c_marshal.cpp',
-  'device_c_resources.cpp',
-  'device_c_shader_dump.cpp',
-  'device_c_shader_vdecl.cpp',
-  'device_c_state.cpp',
-  'device_c_swapchain_query_stateblock.cpp',
+  'provider/device_c_chunk_replay.cpp',
+  'provider/device_c_direct_queue.cpp',
+  'provider/device_c_direct_wire_ingress.cpp',
+  'provider/device_c_chunk_registry.cpp',
+  'provider/device_c_chunk_validate.cpp',
+  'provider/device_c_draw.cpp',
+  'provider/device_c_factory.cpp',
+  'provider/device_c_format_utils.cpp',
+  'provider/device_c_marshal.cpp',
+  'provider/device_c_resources.cpp',
+  'provider/device_c_shader_dump.cpp',
+  'provider/device_c_shader_vdecl.cpp',
+  'provider/device_c_state.cpp',
+  'provider/device_c_swapchain_query_stateblock.cpp',
 )
 
 if host_machine.system() == 'darwin'
-  dxmt9_frontend_provider_srcs += files('device_c_trace.cpp')
+  dxmt9_frontend_provider_srcs += files('provider/device_c_trace.cpp')
 endif
 
 dxmt9_frontend_bridge_srcs = files(
-  'device_c_bridge_factory.cpp',
-  'device_c_bridge_device_state_draw.cpp',
-  'device_c_bridge_resources.cpp',
-  'device_c_bridge_shader_vdecl.cpp',
-  'device_c_bridge_swapchain_query_stateblock.cpp',
+  'bridge/device_c_bridge_factory.cpp',
+  'bridge/device_c_bridge_device_state_draw.cpp',
+  'bridge/device_c_bridge_resources.cpp',
+  'bridge/device_c_bridge_shader_vdecl.cpp',
+  'bridge/device_c_bridge_swapchain_query_stateblock.cpp',
 )
 
 dxmt9_pe_core_srcs = files(
-  'd3d9_pe_trace.cpp',
-  'd3d9_pe_factory.cpp',
-  'd3d9_pe_wsi.cpp',
-  'd3d9_pe_device.cpp',
-  'd3d9_pe_device_swvp.cpp',
-  'd3d9_pe_device_com_cold.cpp',
-  'd3d9_pe_device_recorder.cpp',
-  'd3d9_pe_device_diag.cpp',
-  'd3d9_pe_process_vertices.cpp',
-  'd3d9_pe_producer.cpp',
-  'd3d9_pe_device_child_buffer.cpp',
-  'd3d9_pe_child_context.cpp',
-  'd3d9_pe_device_child_misc.cpp',
-  'd3d9_pe_device_child_shader.cpp',
-  'd3d9_pe_device_child_surface.cpp',
+  'pe/d3d9_pe_trace.cpp',
+  'pe/d3d9_pe_factory.cpp',
+  'pe/d3d9_pe_wsi.cpp',
+  'pe/d3d9_pe_device.cpp',
+  'pe/d3d9_pe_device_swvp.cpp',
+  'pe/d3d9_pe_device_com_cold.cpp',
+  'pe/d3d9_pe_device_recorder.cpp',
+  'pe/d3d9_pe_device_diag.cpp',
+  'pe/d3d9_pe_process_vertices.cpp',
+  'pe/d3d9_pe_producer.cpp',
+  'pe/d3d9_pe_device_child_buffer.cpp',
+  'pe/d3d9_pe_child_context.cpp',
+  'pe/d3d9_pe_device_child_misc.cpp',
+  'pe/d3d9_pe_device_child_shader.cpp',
+  'pe/d3d9_pe_device_child_surface.cpp',
 )
 
 dxmt9_frontend_export_srcs = files(
-  'd3d9_pe_exports.cpp',
-  'd3d9_pe_validator.cpp',
+  'pe/d3d9_pe_exports.cpp',
+  'pe/d3d9_pe_validator.cpp',
 )
 
-dxmt9_d3d9_internal_inc = include_directories('.', '..')
+dxmt9_d3d9_internal_inc = include_directories('.', 'pe', 'core', 'provider', 'bridge', '..')
 
 if host_machine.system() == 'windows'
   cpp = meson.get_compiler('cpp')

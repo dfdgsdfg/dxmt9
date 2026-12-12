@@ -5,8 +5,8 @@ if not meson.get_compiler('cpp').has_multi_arguments(coverage_args)
 endif
 v2_validator = shared_library(
   'dxmt9_ephyra_v2_validator',
-  ['v2_validator_abi.cpp', '../../src/d3d9/device_c_chunk_validate.cpp'],
-  include_directories: [dxmt9_inc, include_directories('../../src/d3d9')],
+  ['v2_validator_abi.cpp', '../../src/d3d9/provider/device_c_chunk_validate.cpp'],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -136,7 +136,7 @@ pe_recorder_stateblock = shared_library(
   include_directories: [
     dxmt9_inc,
     include_directories('../../src'),
-    include_directories('../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_util_dep],
   cpp_args: coverage_args,
@@ -222,7 +222,7 @@ resource_lifetime_reclaim = shared_library(
   include_directories: [
     dxmt9_inc,
     include_directories('../../src/dxmt9'),
-    include_directories('../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
@@ -247,13 +247,13 @@ segmented_transport_registry = shared_library(
   'dxmt9_ephyra_segmented_transport_registry',
   [
     'segmented_transport_registry_abi.cpp',
-    '../../src/d3d9/device_c_chunk_registry.cpp',
-    '../../src/d3d9/device_c_chunk_validate.cpp',
+    '../../src/d3d9/provider/device_c_chunk_registry.cpp',
+    '../../src/d3d9/provider/device_c_chunk_validate.cpp',
   ],
   include_directories: [
     dxmt9_inc,
     include_directories('../../src'),
-    include_directories('../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../src/dxmt9'),
   ],
   dependencies: [dxmt9_util_dep],
@@ -309,7 +309,7 @@ queue_mipmap_tracing = shared_library(
   include_directories: [
     dxmt9_inc,
     include_directories('../../src/dxmt9'),
-    include_directories('../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],

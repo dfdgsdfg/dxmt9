@@ -382,16 +382,16 @@ void testStateBlockFaultSelector() {
 }
 
 void testSourceContracts(const std::filesystem::path& root) {
-  const auto diagnostics = readTextFile(root / "src/d3d9/d3d9_pe_diagnostics_state.hpp");
-  const auto observer = readTextFile(root / "src/d3d9/d3d9_pe_diagnostic_observer.hpp");
-  const auto child = readTextFile(root / "src/d3d9/d3d9_pe_device_child.hpp");
-  const auto validatedObject = readTextFile(root / "src/d3d9/d3d9_pe_validated_object.hpp");
-  const auto contexts = readTextFile(root / "src/d3d9/d3d9_pe_child_context.hpp");
-  const auto scopes = readTextFile(root / "src/d3d9/d3d9_pe_child_scopes.hpp");
-  const auto stateBlockShadow = readTextFile(root / "src/d3d9/d3d9_pe_stateblock_shadow.hpp");
-  const auto device = readTextFile(root / "src/d3d9/d3d9_pe_device_impl.hpp");
-  const auto deviceOwner = readTextFile(root / "src/d3d9/d3d9_pe_device.cpp");
-  const auto presentBatch = readTextFile(root / "src/d3d9/d3d9_pe_batch.hpp");
+  const auto diagnostics = readTextFile(root / "src/d3d9/pe/d3d9_pe_diagnostics_state.hpp");
+  const auto observer = readTextFile(root / "src/d3d9/pe/d3d9_pe_diagnostic_observer.hpp");
+  const auto child = readTextFile(root / "src/d3d9/pe/d3d9_pe_device_child.hpp");
+  const auto validatedObject = readTextFile(root / "src/d3d9/pe/d3d9_pe_validated_object.hpp");
+  const auto contexts = readTextFile(root / "src/d3d9/pe/d3d9_pe_child_context.hpp");
+  const auto scopes = readTextFile(root / "src/d3d9/pe/d3d9_pe_child_scopes.hpp");
+  const auto stateBlockShadow = readTextFile(root / "src/d3d9/pe/d3d9_pe_stateblock_shadow.hpp");
+  const auto device = readTextFile(root / "src/d3d9/pe/d3d9_pe_device_impl.hpp");
+  const auto deviceOwner = readTextFile(root / "src/d3d9/pe/d3d9_pe_device.cpp");
+  const auto presentBatch = readTextFile(root / "src/d3d9/pe/d3d9_pe_batch.hpp");
   for (const std::string_view fragment :
        {"d3d9_pe_device_state_core.inc.hpp", "d3d9_pe_device_state_texture_fvf.inc.hpp",
         "d3d9_pe_device_state_shader_stream.inc.hpp"}) {
@@ -428,7 +428,7 @@ void testSourceContracts(const std::filesystem::path& root) {
   check(deviceOwner.find("d3d9_pe_device_hot.cpp") == std::string::npos,
         "hot implementations are not hidden behind an included source fragment");
   const auto deviceSource = device + deviceOwner;
-  const auto recorder = readTextFile(root / "src/d3d9/d3d9_pe_device_recorder.cpp");
+  const auto recorder = readTextFile(root / "src/d3d9/pe/d3d9_pe_device_recorder.cpp");
   // R-CORE-REC-7.42–7.43: bind the native dispatch refinement to the real PE
   // caller. These lexical checks complement linked branch inspection; they
   // are not an execution oracle for the private COM device implementation.
@@ -468,26 +468,26 @@ void testSourceContracts(const std::filesystem::path& root) {
                    "production device has no mutable-oracle discard route");
   checkNotContains(deviceSource, "returnToMutableLayout",
                    "production device never restores a compatibility layout");
-  const auto recorderHeader = readTextFile(root / "src/d3d9/d3d9_pe_recorder.hpp");
-  const auto deviceCold = readTextFile(root / "src/d3d9/d3d9_pe_device_com_cold.cpp");
+  const auto recorderHeader = readTextFile(root / "src/d3d9/pe/d3d9_pe_recorder.hpp");
+  const auto deviceCold = readTextFile(root / "src/d3d9/pe/d3d9_pe_device_com_cold.cpp");
   checkContains(deviceCold, "PeSemanticProducerKind::Readback",
                 "synchronous Readback enters the all-family semantic transaction");
   checkNotContains(deviceCold, "appendPeExactReadbackSingleton",
                    "Readback has no standalone final-wire transaction");
-  const auto deviceDiag = readTextFile(root / "src/d3d9/d3d9_pe_device_diag.cpp");
+  const auto deviceDiag = readTextFile(root / "src/d3d9/pe/d3d9_pe_device_diag.cpp");
   const auto peBuilder =
       readTextFile(root / "tests/native/bridge/legacy_oracle/d3d9_pe_chunk_builder.cpp");
   const auto semanticOwner =
-      readTextFile(root / "src/d3d9/d3d9_pe_semantic_types.hpp") +
-      readTextFile(root / "src/d3d9/d3d9_pe_semantic_owner.hpp") +
-      readTextFile(root / "src/d3d9/d3d9_pe_semantic_direct_draw.inc.hpp") +
-      readTextFile(root / "src/d3d9/d3d9_pe_semantic_emit.inc.hpp");
+      readTextFile(root / "src/d3d9/pe/d3d9_pe_semantic_types.hpp") +
+      readTextFile(root / "src/d3d9/pe/d3d9_pe_semantic_owner.hpp") +
+      readTextFile(root / "src/d3d9/pe/d3d9_pe_semantic_direct_draw.inc.hpp") +
+      readTextFile(root / "src/d3d9/pe/d3d9_pe_semantic_emit.inc.hpp");
   const auto semanticOwnerObserver =
-      readTextFile(root / "src/d3d9/d3d9_pe_semantic_owner_phase_observer.hpp");
-  const auto peConstShadow = readTextFile(root / "src/d3d9/d3d9_pe_const_shadow.hpp");
-  const auto providerReplay = readTextFile(root / "src/d3d9/device_c_chunk_replay.cpp");
-  const auto coreResources = readTextFile(root / "src/d3d9/core_resources.cpp");
-  const auto coreDraw = readTextFile(root / "src/d3d9/core_draw.cpp");
+      readTextFile(root / "src/d3d9/pe/d3d9_pe_semantic_owner_phase_observer.hpp");
+  const auto peConstShadow = readTextFile(root / "src/d3d9/pe/d3d9_pe_const_shadow.hpp");
+  const auto providerReplay = readTextFile(root / "src/d3d9/provider/device_c_chunk_replay.cpp");
+  const auto coreResources = readTextFile(root / "src/d3d9/core/core_resources.cpp");
+  const auto coreDraw = readTextFile(root / "src/d3d9/core/core_draw.cpp");
   const auto coreSnapshots = readTextFile(root / "include/dxmt9/core_snapshots.hpp");
   const auto transientArena = readTextFile(root / "src/dxmt9/dxmt9_transient_resource_arena.mm");
   const auto resourcePool = readTextFile(root / "src/dxmt9/dxmt9_resource_pool.mm");
@@ -505,13 +505,13 @@ void testSourceContracts(const std::filesystem::path& root) {
     check(deviceCold.find(coldOwner) != std::string::npos,
           "cold state body has a real COM-cold owner");
   }
-  const auto recorderState = readTextFile(root / "src/d3d9/d3d9_pe_recorder_state.hpp");
+  const auto recorderState = readTextFile(root / "src/d3d9/pe/d3d9_pe_recorder_state.hpp");
   const auto stateBlockTransaction =
-      readTextFile(root / "src/d3d9/d3d9_pe_stateblock_transaction.hpp");
-  const auto misc = readTextFile(root / "src/d3d9/d3d9_pe_device_child_misc.cpp");
-  const auto fault = readTextFile(root / "src/d3d9/d3d9_pe_stateblock_fault.hpp");
-  const auto surface = readTextFile(root / "src/d3d9/d3d9_pe_device_child_surface.cpp");
-  const auto registry = readTextFile(root / "src/d3d9/device_c_chunk_registry.cpp");
+      readTextFile(root / "src/d3d9/pe/d3d9_pe_stateblock_transaction.hpp");
+  const auto misc = readTextFile(root / "src/d3d9/pe/d3d9_pe_device_child_misc.cpp");
+  const auto fault = readTextFile(root / "src/d3d9/pe/d3d9_pe_stateblock_fault.hpp");
+  const auto surface = readTextFile(root / "src/d3d9/pe/d3d9_pe_device_child_surface.cpp");
+  const auto registry = readTextFile(root / "src/d3d9/provider/device_c_chunk_registry.cpp");
 
   for (const std::string_view field : {
            "vsConstSetterRangePerf_",

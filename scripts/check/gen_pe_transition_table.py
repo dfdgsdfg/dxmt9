@@ -99,7 +99,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[2]
-    source = args.source or root / "src/d3d9/d3d9_pe_transition_table.inc"
+    source = args.source or root / "src/d3d9/pe/d3d9_pe_transition_table.inc"
     output = args.output or root / "specs/verification/tla/PeRecorderTransitionTable.tla"
     expected = emit(source)
     if args.check:

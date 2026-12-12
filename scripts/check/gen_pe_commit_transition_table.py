@@ -166,7 +166,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[2]
-    source = args.source or root / "src/d3d9/d3d9_pe_commit_transition.hpp"
+    source = args.source or root / "src/d3d9/pe/d3d9_pe_commit_transition.hpp"
     output = args.output or root / "specs/verification/tla/PeRecorderCommitTable.tla"
     expected = emit(source)
     if args.check:

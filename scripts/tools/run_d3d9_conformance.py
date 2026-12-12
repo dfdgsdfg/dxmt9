@@ -524,7 +524,7 @@ def resolve_wine_identity(args: argparse.Namespace) -> WineEntry:
     The PE side gates windowed WSI layer acquisition on the harness declaring
     the runtime's surface protocol: `legacy-macdrv-symbols:<id>` qualifies only
     when `DXMT9_WINE_METAL_SURFACE_PROTOCOL` and `DXMT9_WINE_MANIFEST_ID` agree
-    exactly (`legacyRuntimeQualified()` in src/d3d9/d3d9_pe_wsi.cpp). With the
+    exactly (`legacyRuntimeQualified()` in src/d3d9/pe/d3d9_pe_wsi.cpp). With the
     declaration absent, `dxmt9PeAcquireWsiBinding` fail-closes and every
     CreateDevice/CreateDeviceEx returns D3DERR_NOTAVAILABLE -- which does not
     show up as a suite-wide failure, because most cases skip a missing device

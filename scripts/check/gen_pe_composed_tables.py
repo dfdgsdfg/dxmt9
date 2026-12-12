@@ -158,10 +158,10 @@ def main() -> int:
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[2]
     artifacts = (
-        (root / "src/d3d9/d3d9_pe_recorder_settlement_table.inc",
+        (root / "src/d3d9/pe/d3d9_pe_recorder_settlement_table.inc",
          root / "specs/verification/tla/PeRecorderSettlementTable.tla",
          emit_settlement),
-        (root / "src/d3d9/d3d9_pe_stateblock_value_table.inc",
+        (root / "src/d3d9/pe/d3d9_pe_stateblock_value_table.inc",
          root / "specs/verification/tla/PeStateBlockValueTable.tla",
          emit_stateblock),
     )
