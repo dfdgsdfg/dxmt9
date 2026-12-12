@@ -261,7 +261,7 @@ public:
   // present this ordinal wait paces.
   virtual void waitPresentOrdinalBoundary(std::uint64_t, std::uint32_t, bool) {}
   // Sticky release valve for waitPresentOrdinalBoundary waiters. Called by
-  // ReplayOffloadWorker's fail-stop path (device_c_replay_offload.cpp) once
+  // DirectWire's fail-stop path once
   // a deferred commit-replay failure means no further present ordinal can
   // ever be retired on this device, so any thread parked (or about to park)
   // in waitPresentOrdinalBoundary must be released instead of hanging.
