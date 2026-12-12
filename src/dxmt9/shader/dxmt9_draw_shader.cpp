@@ -200,8 +200,7 @@ shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& 
       }
     }
     layout = ffpPixelVaryingLivenessImpl(*context.pixelShader.pixelKey, textureMask,
-                                         context.fogActive && !context.stripFogAlphaTestForTileBase,
-                                         context.stripFogForDebug);
+                                         context.fogActive, context.stripFogForDebug);
   }
   // point_size is consumed by rasterization only for D3DPT_POINTLIST draws.
   layout.pointSize = context.isPointPrimitive;

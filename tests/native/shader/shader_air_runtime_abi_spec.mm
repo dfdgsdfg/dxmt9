@@ -829,13 +829,15 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
     check(bool(psoFogAir), "PipelineCache DirectSlots AIR fogActive PSO build failed");
   }
 
-  // Unsupported AIR feature (argbufHybridMode = true) under DXMT9_SHADER_AIR_BACKEND=1 must fail closed to valid MSL PSO.
+  // Unsupported AIR feature (useFunctionConstants = true) under DXMT9_SHADER_AIR_BACKEND=1 must fail closed to valid MSL PSO.
   dxmt9::pipeline::ShaderVariantKey keyFallback = keyAir;
-  keyFallback.argbufHybridMode = true;
-  auto ctxArgbuf = ctx;
-  ctxArgbuf.argbufHybridMode = true;
+  keyFallback.alphaTestActive = true;
+  keyFallback.alphaTestFunc = 5u;
+  auto ctxFallback = ctx;
+  ctxFallback.useFunctionConstants = true;
+  ctxFallback.alphaTestActive = true;
   auto psoFallback =
-      cache.getOrBuildDrawPipeline(wmtDev, keyFallback, ctxArgbuf, nullptr, nullptr).get();
+      cache.getOrBuildDrawPipeline(wmtDev, keyFallback, ctxFallback, nullptr, nullptr).get();
   check(bool(psoFallback), "PipelineCache fail-closed fallback to MSL PSO failed");
   unsetenv("DXMT9_SHADER_AIR_BACKEND");
   std::cout << "  PipelineCache dual-backend routing & fail-closed fallback: PASS\n";
@@ -962,7 +964,7 @@ id<MTLRenderPipelineState> compileRuntimeMslPso(id<MTLDevice> dev, const std::st
 std::vector<u8> drawRuntimeMslAndReadback(id<MTLDevice> dev, id<MTLCommandQueue> q,
                                           id<MTLRenderPipelineState> pso,
                                           const dxmt9::drawshader::ShaderSourceContext& ctx,
-                                          id<MTLFunction> fsFn, id<MTLTexture> tex0,
+                                          id<MTLFunction> /*fsFn*/, id<MTLTexture> tex0,
                                           id<MTLBuffer> vsBuf, id<MTLBuffer> psBuf,
                                           const HostProgVsFixup& ffpVs,
                                           const HostFfpPsConsts& ffpPs, const HostDrawVolatile& dv,
@@ -1028,42 +1030,13 @@ std::vector<u8> drawRuntimeMslAndReadback(id<MTLDevice> dev, id<MTLCommandQueue>
     [enc setFragmentBytes:biases length:sizeof(biases) atIndex:4];
   }
 
-  if (ctx.argbufHybridMode) {
-    id<MTLArgumentEncoder> argEnc = [fsFn newArgumentEncoderWithBufferIndex:30];
-    id<MTLBuffer> abuf = [dev newBufferWithLength:[argEnc encodedLength]
-                                          options:MTLResourceStorageModeShared];
-    [argEnc setArgumentBuffer:abuf offset:0];
-    [argEnc setBuffer:vsBuf offset:0 atIndex:0];
-    [argEnc setBuffer:ffpVsBuf offset:0 atIndex:1];
-    [argEnc setBuffer:psBuf offset:0 atIndex:2];
-    [argEnc setBuffer:ffpPsBuf offset:0 atIndex:3];
-    if (ctx.argbufResourceArray && tex0 != nil && ctx.sampledDepthTextureMask == 0u &&
-        ctx.fetch4SamplerMask == 0u) {
-      [argEnc setTexture:tex0 atIndex:12];
-      [argEnc setSamplerState:samp atIndex:20];
-    } else if (tex0 != nil) {
-      [enc setFragmentTexture:tex0 atIndex:0];
-      [enc setFragmentSamplerState:samp atIndex:0];
-    }
-    [enc useResource:vsBuf usage:MTLResourceUsageRead stages:MTLRenderStageVertex];
-    [enc useResource:ffpVsBuf usage:MTLResourceUsageRead stages:MTLRenderStageVertex];
-    [enc useResource:psBuf usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
-    [enc useResource:ffpPsBuf usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
-    if (ctx.argbufResourceArray && tex0 != nil && ctx.sampledDepthTextureMask == 0u &&
-        ctx.fetch4SamplerMask == 0u) {
-      [enc useResource:tex0 usage:MTLResourceUsageRead stages:MTLRenderStageFragment];
-    }
-    [enc setVertexBuffer:abuf offset:0 atIndex:30];
-    [enc setFragmentBuffer:abuf offset:0 atIndex:30];
-  } else {
-    [enc setVertexBuffer:vsBuf offset:0 atIndex:0];
-    [enc setVertexBuffer:ffpVsBuf offset:0 atIndex:3];
-    [enc setFragmentBuffer:psBuf offset:0 atIndex:0];
-    [enc setFragmentBuffer:ffpPsBuf offset:0 atIndex:3];
-    if (tex0 != nil) {
-      [enc setFragmentTexture:tex0 atIndex:0];
-      [enc setFragmentSamplerState:samp atIndex:0];
-    }
+  [enc setVertexBuffer:vsBuf offset:0 atIndex:0];
+  [enc setVertexBuffer:ffpVsBuf offset:0 atIndex:3];
+  [enc setFragmentBuffer:psBuf offset:0 atIndex:0];
+  [enc setFragmentBuffer:ffpPsBuf offset:0 atIndex:3];
+  if (tex0 != nil) {
+    [enc setFragmentTexture:tex0 atIndex:0];
+    [enc setFragmentSamplerState:samp atIndex:0];
   }
 
   [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
@@ -1215,10 +1188,9 @@ void testShadowRuntimeMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
                   fogLinear, fsvGt);
   }
 
-  // 2. ArgbufHybrid + RawBufferPull + halfColorOutputMask + samplerLodBias + x8AlphaOne
+  // 2. DirectSlots + RawBufferPull + halfColorOutputMask + samplerLodBias + x8AlphaOne
   {
     dxmt9::drawshader::ShaderSourceContext ctx{};
-    ctx.argbufHybridMode = true;
     ctx.useStageInVertexFetch = false;
     ctx.halfColorOutputMask = 0x1u;
     ctx.samplerLodBias = true;
@@ -1226,15 +1198,13 @@ void testShadowRuntimeMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     ctx.fogActive = true;
     HostFfpPsConsts fogExp2 = ffp;
     fogExp2.fogMode = 3u;
-    runParityCase("argbuf_rawpull_half4_lodbias_x8", vsWords, psTex30, ctx, texColor, fix, fogExp2,
+    runParityCase("direct_rawpull_half4_lodbias_x8", vsWords, psTex30, ctx, texColor, fix, fogExp2,
                   fsv, 2.0f);
   }
 
-  // 3. ArgbufResourceArray + FunctionConstants ON (x8=1, alphaTest=true, fog=true)
+  // 3. DirectSlots + FunctionConstants ON/OFF (alphaTest + fog)
   {
     dxmt9::drawshader::ShaderSourceContext ctx{};
-    ctx.argbufHybridMode = true;
-    ctx.argbufResourceArray = true;
     ctx.useFunctionConstants = true;
     ctx.useStageInVertexFetch = true;
     HostFfpPsConsts fogExp = ffp;
@@ -1242,9 +1212,9 @@ void testShadowRuntimeMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     HostFsVolatile fsvGe = fsv;
     fsvGe.alphaTest = 7u;
     fsvGe.alphaRef = 0.35f;
-    runParityCase("argbuf_resarray_fc_on", vsWords, psTex30, ctx, texColor, fix, fogExp, fsvGe,
+    runParityCase("direct_fc_on", vsWords, psTex30, ctx, texColor, fix, fogExp, fsvGe,
                   0.0f, 1u, true, true);
-    runParityCase("argbuf_resarray_fc_off", vsWords, psTex30, ctx, texColor, fix, fogExp, fsvGe,
+    runParityCase("direct_fc_off", vsWords, psTex30, ctx, texColor, fix, fogExp, fsvGe,
                   0.0f, 0u, false, false);
   }
 

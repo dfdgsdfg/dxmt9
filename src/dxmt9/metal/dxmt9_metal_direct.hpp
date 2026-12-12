@@ -111,47 +111,6 @@ inline WMT::Reference<WmtType> adoptNewRetained(ObjCType obj) noexcept {
       static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)obj)));
 }
 
-// Writes tier-2 Direct Argument Buffer slots using direct ObjC calls
-// (`gpuAddress` / `gpuResourceID`), bypassing cross-DSO WMT C thunks.
-struct DirectArgbufWriterObjC {
-  std::uint8_t* base = nullptr;
-
-  explicit DirectArgbufWriterObjC(void* contents) noexcept
-      : base(static_cast<std::uint8_t*>(contents)) {}
-
-  void writeSlot(std::uint32_t slotIndex, std::uint64_t value) const noexcept {
-    if (!base) return;
-    std::memcpy(base + static_cast<std::size_t>(slotIndex) * sizeof(std::uint64_t), &value,
-                sizeof(value));
-  }
-
-  void writeBuffer(std::uint32_t slotIndex, WMT::Buffer buffer,
-                   std::uint64_t offset = 0) const noexcept {
-    if (!buffer.handle) {
-      writeSlot(slotIndex, 0u);
-      return;
-    }
-    const std::uint64_t addr = static_cast<std::uint64_t>([mtlBuffer(buffer) gpuAddress]) + offset;
-    writeSlot(slotIndex, addr);
-  }
-
-  void writeTexture(std::uint32_t slotIndex, WMT::Texture texture) const noexcept {
-    if (!texture.handle) {
-      writeSlot(slotIndex, 0u);
-      return;
-    }
-    writeSlot(slotIndex, static_cast<std::uint64_t>([mtlTexture(texture) gpuResourceID]._impl));
-  }
-
-  void writeSampler(std::uint32_t slotIndex, WMT::SamplerState sampler) const noexcept {
-    if (!sampler.handle) {
-      writeSlot(slotIndex, 0u);
-      return;
-    }
-    writeSlot(slotIndex, static_cast<std::uint64_t>([mtlSampler(sampler) gpuResourceID]._impl));
-  }
-};
-
 inline MTLPixelFormat toMtlPixelFormat(enum WMTPixelFormat format) noexcept {
   return static_cast<MTLPixelFormat>(format & ~WMTPixelFormatCustomSwizzle);
 }

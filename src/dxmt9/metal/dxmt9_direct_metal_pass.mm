@@ -42,8 +42,6 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
   untrackRing(texUploadRing_);
   untrackBuf(staticFanIndexBuffer_.handle);
   untrackBuf(directVsBankDummyBuffer_.handle);
-  untrackBuf(argbufDummyBuffer_.handle);
-  untrackBuf(argbufDummyTexture_.handle);
   untrackBuf(activeCbVisibility_.buffer.handle);
   for (const auto& v : cbVisibilityBuffers_)
     untrackBuf(v.buffer.handle);
@@ -827,14 +825,8 @@ void MetalDirectBackendOps::resetPerPassEncoderBindings() noexcept {
   bindingShadow_.resetPassPreserveMetal4Tables();
   hasLastPsoKey_ = false;
   lastPsoKey_ = {};
-  lastPsoArgbufResourceArray_ = false;
   hasBoundDepthState_ = false;
   lastBoundSamplerLodBias_ = false;
-  hasBoundArgbuf_ = false;
-  lastArgbufSlotCount_ = 0;
-  lastDrawUsedResourceArray_ = false;
-  boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
-  boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
   lastStencilRef_ = 0;
 }
 

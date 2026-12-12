@@ -36,23 +36,6 @@ struct ShaderSourceContext {
   std::uint32_t sampleCount = 1;
   std::uint32_t clipPlaneMask = 0;
   bool unboundTextureFallback = false;
-  // R-BACK-12.22..12.26 — when true, the FFP and DXBC->MSL emitters route
-  // per-stage uniform reads through `ArgbufLayout` at slot 30 instead of
-  // dedicated slots 0/3 and individual texture/sampler slots. The vertex
-  // stream (slot 1) and `DrawVolatile` (slot 5) stay direct (spec.md
-  // §11.4). This is set from `ShaderVariantKey::argbufHybridMode`.
-  bool argbufHybridMode = false;
-  // R-BACK-12.22..12.26 (resource-array sub-mode) — when true AND
-  // argbufHybridMode is also true, the FFP and DXBC->MSL fragment/vertex
-  // emitters additionally route the per-stage texture/sampler resources
-  // through the slot-30 `ArgbufLayout` (texture/sampler array members at
-  // [[id(4..)]]) instead of the direct `[[texture(N)]]` / `[[sampler(N)]]`
-  // param lane. Default OFF — when off the emitted MSL is byte-identical
-  // to the constants-only Stage 2 form. Set from
-  // `ShaderVariantKey::argbufResourceArray`, which makeShaderVariantKey
-  // computes from the `DXMT9_ARGBUF_RESOURCE_ARRAY` opt-in env flag. This
-  // bit is meaningless unless argbufHybridMode is also set.
-  bool argbufResourceArray = false;
   // D3DSAMP_MIPMAPLODBIAS (gap_d3d9 B.3) PSO-variant gate. When true the FFP
   // and DXBC->MSL fragment emitters declare
   // `constant SamplerLodBias& samplerLodBias [[buffer(4)]]` and thread bias()
@@ -67,16 +50,6 @@ struct ShaderSourceContext {
   // fragment samples on that stage through Metal gather; the mask is clear
   // for GET1, numeric LOD bias, unsupported formats, and non-point MAGFILTER.
   std::uint32_t fetch4SamplerMask = 0;
-  // R-BACK-13.1 — tile-FFP base-colour pass gate. When true the FFP pixel
-  // emitter produces the *base-colour* variant: it computes the same FFP
-  // texture-stage / vertex colour but emits NEITHER the fog blend NOR the
-  // alpha-test `discard_fragment()`. Those effects move to the tile kernel
-  // (`makeFfpTilePixelSource`), which post-processes the rasterized base
-  // colour in the imageblock. Alpha-to-coverage is likewise stripped from
-  // the base PSO (the descriptor's `alpha_to_coverage_enabled` is forced
-  // off on the base-colour build). Only ever set alongside a tile-FFP draw
-  // selection; default off keeps the portable FFP fragment byte-identical.
-  bool stripFogAlphaTestForTileBase = false;
   // H224 — compile-time fragment fog tail gate resolved from the draw's
   // render state: fogActive mirrors the resolved ffpPs.fogMode upload
   // predicate (state::fragmentFogCouldApply: D3DRS_FOGENABLE plus a non-None

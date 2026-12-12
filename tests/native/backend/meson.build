@@ -9,14 +9,6 @@ test('dxmt9-direct-wire-metal-oracle-spec', direct_wire_metal_oracle_spec,
   env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
   is_parallel: false, timeout: 60)
 
-test('dxmt9-direct-wire-metal-oracle-argbuf-spec', direct_wire_metal_oracle_spec,
-  env: dxmt9_native_test_env_vars + [
-    'MTL_DEBUG_LAYER=1',
-    'DXMT9_DIRECT_ARGBUF=1',
-    'DXMT9_ARGBUF_RESOURCE_ARRAY=1',
-  ],
-  is_parallel: false, timeout: 60)
-
 direct_wire_metal_lifecycle_spec = executable(
   'dxmt9-direct-wire-metal-lifecycle-spec', 'direct_wire_metal_lifecycle_spec.mm',
   include_directories: dxmt9_inc,
@@ -528,14 +520,6 @@ shared_upload_ring_prop_spec = executable(
   dependencies: dependency('threads'),
 )
 test('dxmt9-shared-upload-ring-prop-spec', shared_upload_ring_prop_spec,
-     env: dxmt9_native_test_env)
-
-direct_argbuf_cache_prop_spec = executable(
-  'dxmt9-direct-argbuf-cache-prop-spec',
-  'direct_argbuf_cache_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
-)
-test('dxmt9-direct-argbuf-cache-prop-spec', direct_argbuf_cache_prop_spec,
      env: dxmt9_native_test_env)
 
 chunk_pass_dag_prop_spec = executable(

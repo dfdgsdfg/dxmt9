@@ -545,22 +545,6 @@ struct DirectRenderEncoder {
 std::mutex adapterMutex;
 std::unordered_map<const CommandQueue*, DirectDrawResourceAdapter> adapters;
 
-bool directArgbufEnabled() noexcept {
-  static const bool enabled = []() noexcept {
-    const char* value = std::getenv("DXMT9_DIRECT_ARGBUF");
-    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
-  }();
-  return enabled;
-}
-
-bool directArgbufResourceArrayEnabled() noexcept {
-  static const bool enabled = []() noexcept {
-    const char* value = std::getenv("DXMT9_ARGBUF_RESOURCE_ARRAY");
-    return value && value[0] != '\0' && std::strcmp(value, "0") != 0;
-  }();
-  return enabled;
-}
-
 bool has(DirectDirtyMask mask, DirectDirtyMask bit) {
   return (mask & bit) != DirectDirtyMask::None;
 }
@@ -823,10 +807,6 @@ void MetalDirectBackendOps::retireCbRingSpans(std::uint64_t committedSeq, bool t
   retireRingCbSpans(texUploadRing_, committedSeq, tailCommit, drainedCompleted);
   ++activeCbEpoch_;
   fastConstClean_ = {};
-  argbufTableCache_.clear();
-  hasBoundArgbuf_ = false;
-  boundArgbufVsBuffer_ = NULL_OBJECT_HANDLE;
-  boundArgbufFsBuffer_ = NULL_OBJECT_HANDLE;
   // Metal 4 argument tables retain valid GPU addresses across non-wrap CBs;
   // only invalidate table const shadows if constRing_ wrapped/grew.
   if (lastConstShadowWrapEpoch_ != constRing_.wrapEpoch) {
@@ -993,79 +973,6 @@ bool MetalDirectBackendOps::ensureDirectVsBankDummy() {
   directVsBankDummyBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(buf);
   directVsBankDummyGpuAddr_ = static_cast<std::uint64_t>([buf gpuAddress]);
   queue_.residencySet().addAllocation(directVsBankDummyBuffer_.handle);
-  return true;
-}
-
-bool MetalDirectBackendOps::ensureArgbufDummyResources() {
-  id<MTLDevice> dev = metal_direct::mtlDevice(queue_.device());
-  if (!argbufTier2Checked_) {
-    argbufTier2Checked_ = true;
-    argbufTier2Supported_ = dev && [dev argumentBuffersSupport] == MTLArgumentBuffersTier2;
-  }
-  if (!argbufTier2Supported_) return false;
-  if (!argbufDummyBuffer_) {
-    const std::size_t bufLen = std::max({sizeof(state::VsConsts), sizeof(state::FfpVsConsts),
-                                         sizeof(state::PsConsts), sizeof(state::FfpPsConsts)});
-    id<MTLBuffer> buf = [dev
-        newBufferWithLength:bufLen
-                    options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
-    if (!buf) return false;
-    if (void* ptr = [buf contents]) {
-      std::memset(ptr, 0, bufLen);
-    }
-    [buf setLabel:@"direct_wire_argbuf_dummy_cb"];
-    argbufDummyBuffer_ = metal_direct::adoptNewRetained<WMT::Buffer>(buf);
-    argbufDummyBufferGpuAddr_ = static_cast<std::uint64_t>([buf gpuAddress]);
-    queue_.residencySet().addAllocation(argbufDummyBuffer_.handle);
-  }
-  if (!argbufDummyTexture_) {
-    @autoreleasepool {
-      MTLTextureDescriptor* texDesc =
-          [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                             width:1u
-                                                            height:1u
-                                                         mipmapped:NO];
-      if (texDesc) {
-        texDesc.storageMode = MTLStorageModeShared;
-        texDesc.hazardTrackingMode = MTLHazardTrackingModeUntracked;
-        texDesc.usage = MTLTextureUsageShaderRead;
-        id<MTLTexture> tex = [dev newTextureWithDescriptor:texDesc];
-        if (tex) {
-          const std::uint8_t zeroRgba[4]{0u, 0u, 0u, 0u};
-          [tex replaceRegion:MTLRegionMake2D(0, 0, 1, 1)
-                 mipmapLevel:0
-                   withBytes:zeroRgba
-                 bytesPerRow:4u];
-          [tex setLabel:@"direct_wire_argbuf_dummy_tex"];
-          argbufDummyTexGpuId_ = static_cast<std::uint64_t>([tex gpuResourceID]._impl);
-          argbufDummyTexture_ = metal_direct::adoptNewRetained<WMT::Texture>(tex);
-          queue_.residencySet().addAllocation(argbufDummyTexture_.handle);
-        }
-      }
-    }
-    if (!argbufDummyTexture_) return false;
-  }
-  if (!argbufDummySampler_) {
-    @autoreleasepool {
-      MTLSamplerDescriptor* sDesc = [[MTLSamplerDescriptor alloc] init];
-      if (sDesc) {
-        sDesc.minFilter = MTLSamplerMinMagFilterNearest;
-        sDesc.magFilter = MTLSamplerMinMagFilterNearest;
-        sDesc.mipFilter = MTLSamplerMipFilterNotMipmapped;
-        sDesc.maxAnisotropy = 1u;
-        sDesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
-        sDesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
-        sDesc.rAddressMode = MTLSamplerAddressModeClampToEdge;
-        sDesc.normalizedCoordinates = YES;
-        sDesc.supportArgumentBuffers = YES;
-        id<MTLSamplerState> samp = [dev newSamplerStateWithDescriptor:sDesc];
-        [sDesc release];
-        argbufDummySampGpuId_ = samp ? static_cast<std::uint64_t>([samp gpuResourceID]._impl) : 0u;
-        argbufDummySampler_ = metal_direct::adoptNewRetained<WMT::SamplerState>(samp);
-      }
-    }
-    if (!argbufDummySampler_) return false;
-  }
   return true;
 }
 
@@ -1454,13 +1361,6 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
       for (std::size_t s = 0; s < limit; ++s) {
         if (!samplers[s]) continue;
         samplerMask |= (1u << s);
-        if (s >= shaders::kArgbufResourceArrayStageCount) {
-          result.hasNon2dOrHighSampler = true;
-        } else if (module.major >= 2u && s < module.samplerTextureTypes.size() &&
-                   module.samplerTextureTypes[s] != TextureType::TwoD &&
-                   module.samplerTextureTypes[s] != TextureType::Array2D) {
-          result.hasNon2dOrHighSampler = true;
-        }
       }
       for (const auto& instruction : module.instructions) {
         if (instruction.opcode == kD3DSIO_TEXBEM || instruction.opcode == kD3DSIO_TEXBEML ||
@@ -1730,7 +1630,6 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
 
   auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
-  const bool useArgbuf = directArgbufEnabled();
 
   auto scanChunkForPrefetch = [&](std::span<const std::byte> slab,
                                   std::span<const DirectWireHandleRef> handles, u32 recordCount,
@@ -1957,38 +1856,11 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         key.sampledDepthTextureMask = depthMask;
         if (key.sampledDepthTextureMask)
           key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
-        bool drawUsesResourceArray = false;
-        if (useArgbuf && directArgbufResourceArrayEnabled() && key.sampledDepthTextureMask == 0u &&
-            key.fetch4SamplerMask == 0u && !psUsage.hasNon2dOrHighSampler &&
-            psUsage.samplerMask != 0u) {
-          bool all2d = true;
-          u32 scan = psUsage.samplerMask;
-          while (scan != 0u) {
-            const u32 st = std::countr_zero(scan);
-            scan &= scan - 1u;
-            if (st >= shaders::kArgbufResourceArrayStageCount) {
-              all2d = false;
-              break;
-            }
-            const std::uint8_t shape = boundTexShapes_[st];
-            if (shape & 1u) {
-              const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
-              if ((type != TextureType::TwoD && type != TextureType::Array2D) ||
-                  (shape & 0x40u) != 0u) {
-                all2d = false;
-                break;
-              }
-            }
-          }
-          drawUsesResourceArray = all2d;
-        }
-        key.argbufHybridMode = useArgbuf;
-        key.argbufResourceArray = drawUsesResourceArray;
-        key.vsDirectBankedFloat = !useArgbuf && !vsUsage.constants.indexedFloat &&
-                                  !vsUsage.constants.unknown && ensureDirectVsBankDummy();
-        key.psDirectBankedFloat = !useArgbuf && !psUsage.constants.indexedFloat &&
-                                  !psUsage.constants.unknown && ensureDirectVsBankDummy();
-        if (!useArgbuf && currentState.pixelShader.value != 0u) {
+        key.vsDirectBankedFloat =
+            !vsUsage.constants.indexedFloat && !vsUsage.constants.unknown && ensureDirectVsBankDummy();
+        key.psDirectBankedFloat =
+            !psUsage.constants.indexedFloat && !psUsage.constants.unknown && ensureDirectVsBankDummy();
+        if (currentState.pixelShader.value != 0u) {
           u16 halfMask = 0u;
           u32 psSamp = psUsage.samplerMask & 0xffffu;
           while (psSamp != 0u) {
@@ -2065,8 +1937,6 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           source.fetch4SamplerMask = key.fetch4SamplerMask;
           source.sampledDepthTextureMask = key.sampledDepthTextureMask;
           source.samplerLodBias = key.samplerLodBias;
-          source.argbufHybridMode = key.argbufHybridMode;
-          source.argbufResourceArray = key.argbufResourceArray;
           source.vsDirectBankedFloat = key.vsDirectBankedFloat;
           source.psDirectBankedFloat = key.psDirectBankedFloat;
           source.halfSampleSafeMask = key.halfSampleSafeMask;
@@ -2208,7 +2078,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const u64 count = vertexCount(draw.primitiveType, draw.primitiveCount);
   if (!count || count > std::numeric_limits<u32>::max()) return logDirectWireFailure(activeSeqId_);
   const auto topology = static_cast<PrimitiveType>(draw.primitiveType - 1);
-  const bool useArgbuf = directArgbufEnabled() && ensureArgbufDummyResources();
   const auto uploadBytesForMetal4 =
       +[](void* ctx, const void* ptr, std::size_t len) -> std::uint64_t {
     if (!ctx || !ptr || len == 0u) return 0u;
@@ -2258,11 +2127,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   // Indexed/skinned shaders (hasRelativeConstReads) use a single flat VsConsts/PsConsts
   // buffer at slot 0 so dynamic bone loads (`c[a0.x + k]`) compile to a single AGX load
   // instead of an 11-way bank switch; non-indexed shaders keep 11-bank / 7-bank sub-banks.
-  const bool useDirectVsBanks = !useArgbuf && bool(s.vertexShader) &&
-                                !cachedVsUsage_.constants.indexedFloat &&
+  const bool useDirectVsBanks = bool(s.vertexShader) && !cachedVsUsage_.constants.indexedFloat &&
                                 !cachedVsUsage_.constants.unknown && ensureDirectVsBankDummy();
-  const bool useDirectPsBanks = !useArgbuf && bool(s.pixelShader) &&
-                                !cachedPsUsage_.constants.indexedFloat &&
+  const bool useDirectPsBanks = bool(s.pixelShader) && !cachedPsUsage_.constants.indexedFloat &&
                                 !cachedPsUsage_.constants.unknown && ensureDirectVsBankDummy();
   if (s.vertexDeclaration != cachedDeclHandle_) {
     VertexDeclSnapshot decl;
@@ -2430,8 +2297,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   // canonical pure helpers remain the authority for keys and sampler probes.
   const bool psNeedsFfpPs =
       !s.pixelShader || cachedPsUsage_.readsFfpPs || state::fragmentFogCouldApply(s.renderStates);
-  const bool flushFfpPs = psNeedsFfpPs && (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_ ||
-                                           (useArgbuf && uploadedFfpPsSeq_ != activeCbEpoch_));
+  const bool flushFfpPs = psNeedsFfpPs && (has(dirty, DirectDirtyMask::FfpPs) || !hasBoundFfpPs_);
   bool lodBiasBecameActive = false;
   if (has(dirty, DirectDirtyMask::Pipeline)) {
     const auto clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0;
@@ -2660,52 +2526,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     key.sampledDepthTextureMask = depthMask;
     if (key.sampledDepthTextureMask)
       key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
-    bool drawUsesResourceArray = false;
-    if (useArgbuf && directArgbufResourceArrayEnabled() && key.sampledDepthTextureMask == 0u &&
-        key.fetch4SamplerMask == 0u) {
-      bool all2d = true;
-      u32 checkMask = 0u;
-      if (s.pixelShader) {
-        if (cachedPsUsage_.hasNon2dOrHighSampler) {
-          all2d = false;
-        } else {
-          checkMask = cachedPsUsage_.samplerMask;
-        }
-      } else {
-        for (u32 st = 0; st < kMaxTextureStages; ++st) {
-          if ((s.textureStageStates[st][TSS_COLOR_OP] != static_cast<u32>(TextureOp::Disable) ||
-               s.textureStageStates[st][TSS_ALPHA_OP] != static_cast<u32>(TextureOp::Disable)) &&
-              s.textures[st]) {
-            checkMask |= (1u << st);
-          }
-        }
-      }
-      const bool anySampled = (checkMask != 0u);
-      u32 scan = checkMask;
-      while (scan != 0u && all2d) {
-        const u32 st = std::countr_zero(scan);
-        scan &= scan - 1u;
-        if (st >= shaders::kArgbufResourceArrayStageCount) {
-          all2d = false;
-          break;
-        }
-        const std::uint8_t shape = boundTexShapes_[st];
-        if (shape & 1u) {
-          const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
-          if ((type != TextureType::TwoD && type != TextureType::Array2D) ||
-              (shape & 0x40u) != 0u) {
-            all2d = false;
-            break;
-          }
-        }
-      }
-      drawUsesResourceArray = anySampled && all2d;
-    }
-    key.argbufHybridMode = useArgbuf;
-    key.argbufResourceArray = drawUsesResourceArray;
     key.vsDirectBankedFloat = useDirectVsBanks;
     key.psDirectBankedFloat = useDirectPsBanks;
-    if (!useArgbuf && s.pixelShader) {
+    if (s.pixelShader) {
       u16 halfMask = 0u;
       u32 psSamp = cachedPsUsage_.samplerMask & 0xffffu;
       while (psSamp != 0u) {
@@ -2740,7 +2563,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       resolvedVsOut.pointSize = isPointPrim;
       key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
     }
-    lastPsoArgbufResourceArray_ = drawUsesResourceArray;
     const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
     lodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
     lastBoundSamplerLodBias_ = key.samplerLodBias;
@@ -2778,8 +2600,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           source.fetch4SamplerMask = key.fetch4SamplerMask;
           source.sampledDepthTextureMask = key.sampledDepthTextureMask;
           source.samplerLodBias = key.samplerLodBias;
-          source.argbufHybridMode = key.argbufHybridMode;
-          source.argbufResourceArray = key.argbufResourceArray;
           source.vsDirectBankedFloat = key.vsDirectBankedFloat;
           source.psDirectBankedFloat = key.psDirectBankedFloat;
           source.halfSampleSafeMask = key.halfSampleSafeMask;
@@ -2979,12 +2799,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     boundConstBytes_ = {};
     lastConstBoundPassGen_ = s.renderPassGeneration;
   }
-  std::array<WMT::Buffer, shaders::kArgbufVsBankCount> activeVsBankBuf{};
-  std::array<u64, shaders::kArgbufVsBankCount> activeVsBankOff{};
-  std::array<u64, shaders::kArgbufVsBankCount> activeVsBankGpuAddr{};
-  std::array<WMT::Buffer, 2> activeConstBuf{};
-  std::array<u64, 2> activeConstOff{};
-  std::array<u64, 2> activeConstGpuAddr{};
   auto constants = [&](bool vertex) {
     // Bools travel via DrawVolatile.vsBoolMask / FsVolatile.psBoolMask (slot 5),
     // so buffer 0 only tracks float and int constant dirty/upload state.
@@ -2994,9 +2808,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     const auto version = vertex ? s.vsBufferConstVersion : s.psBufferConstVersion;
     const u64 shaderH = vertex ? (s.vertexShader ? cachedVsRef_.hash : 0ull)
                                : (s.pixelShader ? cachedPsRef_.hash : 0ull);
-    const std::uint8_t mode =
-        useArgbuf ? 2u : ((vertex ? useDirectVsBanks : useDirectPsBanks) ? 1u : 0u);
-    if (!useArgbuf && fastConstClean_[stage] && absorbedConstVersion_[stage] == version &&
+    const std::uint8_t mode = (vertex ? useDirectVsBanks : useDirectPsBanks) ? 1u : 0u;
+    if (fastConstClean_[stage] && absorbedConstVersion_[stage] == version &&
         fastConstShaderHash_[stage] == shaderH &&
         fastConstWrapEpoch_[stage] == constRing_.wrapEpoch &&
         fastConstCbEpoch_[stage] == activeCbEpoch_ && fastConstMode_[stage] == mode) {
@@ -3031,35 +2844,22 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           return logDirectWireFailure(activeSeqId_);
       }
     }
-    if (vertex && (useArgbuf || useDirectVsBanks) && s.vertexShader) {
+    if (vertex && useDirectVsBanks && s.vertexShader) {
       const bool indexedOrUnknown = usage.unknown || usage.indexedFloat || !shaderUsagePtr;
-      const u32 bankCount =
-          useDirectVsBanks ? uniform::kVsDirectBankCount : uniform::kVsConstBankCount;
-      for (u32 b = 0u; b < bankCount; ++b) {
+      for (u32 b = 0u; b < uniform::kVsDirectBankCount; ++b) {
         const u32 bankUsedMask =
-            useDirectVsBanks
-                ? (indexedOrUnknown
-                       ? uniform::vsDirectBankFullMask(b)
-                       : uniform::extractVsDirectBankMask(shaderUsagePtr->usedFloatMask, b))
-                : (indexedOrUnknown ? 0xffffffffu
-                                    : uniform::extractVsBankMask(shaderUsagePtr->usedFloatMask, b));
-        const u32 bankStaleMask =
-            useDirectVsBanks ? uniform::extractVsDirectBankMask(staleBankConstFloatMask_[0], b)
-                             : uniform::extractVsBankMask(staleBankConstFloatMask_[0], b);
+            indexedOrUnknown ? uniform::vsDirectBankFullMask(b)
+                             : uniform::extractVsDirectBankMask(shaderUsagePtr->usedFloatMask, b);
+        const u32 bankStaleMask = uniform::extractVsDirectBankMask(staleBankConstFloatMask_[0], b);
         const bool bankEverWritten =
-            (useDirectVsBanks ? uniform::extractVsDirectBankMask(everWrittenConstFloatMask_[0], b)
-                              : uniform::extractVsBankMask(everWrittenConstFloatMask_[0], b)) != 0u;
+            uniform::extractVsDirectBankMask(everWrittenConstFloatMask_[0], b) != 0u;
         const bool sliceValidInEpoch =
             uploadedVsBankBuffer_[b] && uploadedVsBankSeq_[b] == constRing_.wrapEpoch;
-        const auto dec = useDirectVsBanks
-                             ? uniform::decideVsDirectBankUpload(
-                                   b, bankUsedMask, bankStaleMask, indexedOrUnknown,
-                                   bankEverWritten, sliceValidInEpoch, uploadedVsBankBytes_[b])
-                             : uniform::decideVsBankUpload(
-                                   bankUsedMask, bankStaleMask, indexedOrUnknown, bankEverWritten,
-                                   sliceValidInEpoch, uploadedVsBankBytes_[b]);
+        const auto dec = uniform::decideVsDirectBankUpload(
+            b, bankUsedMask, bankStaleMask, indexedOrUnknown, bankEverWritten, sliceValidInEpoch,
+            uploadedVsBankBytes_[b]);
         if (dec.useDummy) {
-          if (useDirectVsBanks && indexedOrUnknown &&
+          if (indexedOrUnknown &&
               bindingShadow_.decideVsBankBind(b, directVsBankDummyGpuAddr_)) {
             encoder.setVertexBufferAddress(directVsBankDummyGpuAddr_,
                                            uniform::vsDirectBankMetalSlot(b));
@@ -3069,15 +2869,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         if (dec.needUpload) {
           const u32 uploadFloats = dec.floatCount;
           const u64 uploadBytes = dec.uploadBytes;
-          const std::size_t valTail =
-              useDirectVsBanks ? uniform::vsDirectBankMaxBytes(b) : uniform::kVsConstBankMaxBytes;
-          const u32 startReg =
-              useDirectVsBanks ? uniform::vsDirectBankStartReg(b) : (b * uniform::kVsConstBankRegs);
+          const std::size_t valTail = uniform::vsDirectBankMaxBytes(b);
+          const u32 startReg = uniform::vsDirectBankStartReg(b);
           const void* srcPtr = &s.vsConstF[startReg];
           const std::uint64_t bankHash = uniform::ConstBankSliceCache::hashBytes(
               srcPtr, static_cast<std::size_t>(uploadBytes));
           uniform::ConstBankSliceCache::Hit cacheHit{};
-          if (useDirectVsBanks && constRing_.contents && constRing_.gpuAddress != 0u &&
+          if (constRing_.contents && constRing_.gpuAddress != 0u &&
               vsBankSliceCache_[b].lookup(constRing_.wrapEpoch, bankHash, srcPtr,
                                           static_cast<std::size_t>(uploadBytes),
                                           constRing_.contents, constRing_.capacity, cacheHit)) {
@@ -3104,11 +2902,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
               return logDirectWireFailure(activeSeqId_);
             }
             std::memcpy(dst, srcPtr, uploadBytes);
-            if (useDirectVsBanks) {
-              uniform::clearVsDirectBankMaskPrefix(staleBankConstFloatMask_[0], b, uploadFloats);
-            } else {
-              uniform::clearVsBankMaskPrefix(staleBankConstFloatMask_[0], b, uploadFloats);
-            }
+            uniform::clearVsDirectBankMaskPrefix(staleBankConstFloatMask_[0], b, uploadFloats);
             uploadedVsBankBuffer_[b] = dstBuf;
             uploadedVsBankOffset_[b] = dstOffset;
             uploadedVsBankGpuAddr_[b] =
@@ -3118,8 +2912,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             uploadedVsBankBytes_[b] = uploadBytes;
             uploadedVsBankSeq_[b] = constRing_.wrapEpoch;
             uploadedVsBankCbEpoch_[b] = activeCbEpoch_;
-            if (useDirectVsBanks && dstBuf.handle == constRing_.buffer.handle &&
-                constRing_.gpuAddress != 0u) {
+            if (dstBuf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u) {
               vsBankSliceCache_[b].insert(constRing_.wrapEpoch, bankHash, dstOffset,
                                           uploadedVsBankGpuAddr_[b],
                                           static_cast<std::uint32_t>(uploadBytes), activeCbEpoch_);
@@ -3136,12 +2929,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           constRing_.noteReusedSlice(uploadedVsBankOffset_[b], alignedSlice);
           uploadedVsBankCbEpoch_[b] = activeCbEpoch_;
         }
-        if (useArgbuf && b < shaders::kArgbufVsBankCount) {
-          activeVsBankBuf[b] = uploadedVsBankBuffer_[b];
-          activeVsBankOff[b] = uploadedVsBankOffset_[b];
-          activeVsBankGpuAddr[b] = uploadedVsBankGpuAddr_[b];
-        }
-        if (useDirectVsBanks && bindingShadow_.decideVsBankBind(b, uploadedVsBankGpuAddr_[b])) {
+        if (bindingShadow_.decideVsBankBind(b, uploadedVsBankGpuAddr_[b])) {
           encoder.setVertexBufferAddress(uploadedVsBankGpuAddr_[b],
                                          uniform::vsDirectBankMetalSlot(b));
         }
@@ -3151,11 +2939,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         boundConstVersion_[0] = version;
         boundConstBytes_[0] = 0u;
       } else {
-        const u64 intBytes = useDirectVsBanks ? sizeof(s.vsConstI) : sizeof(state::VsConsts);
+        const u64 intBytes = sizeof(s.vsConstI);
         const bool intStale = staleConstInt_[0];
         const bool intSliceFresh = uploadedConstBuffer_[0] &&
                                    uploadedConstSeq_[0] == constRing_.wrapEpoch &&
-                                   uploadedConstIsCompactInt_[0] == useDirectVsBanks &&
+                                   uploadedConstIsCompactInt_[0] &&
                                    uploadedConstBytes_[0] >= intBytes && !intStale;
         if (!intSliceFresh) {
           WMT::Buffer dstBuf{};
@@ -3165,14 +2953,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                                 dstOffset, dst)) {
             return logDirectWireFailure(activeSeqId_);
           }
-          if (useDirectVsBanks) {
-            std::memcpy(dst, s.vsConstI.data(), sizeof(s.vsConstI));
-          } else {
-            std::memcpy(dst + offsetof(state::VsConsts, vsIntConst), s.vsConstI.data(),
-                        sizeof(s.vsConstI));
-            std::memcpy(dst + offsetof(state::VsConsts, vsBoolConst), s.vsConstB.data(),
-                        sizeof(s.vsConstB));
-          }
+          std::memcpy(dst, s.vsConstI.data(), sizeof(s.vsConstI));
           staleConstInt_[0] = false;
           uploadedConstBuffer_[0] = dstBuf;
           uploadedConstOffset_[0] = dstOffset;
@@ -3184,7 +2965,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           uploadedConstBytes_[0] = intBytes;
           uploadedConstSeq_[0] = constRing_.wrapEpoch;
           uploadedConstCbEpoch_[0] = activeCbEpoch_;
-          uploadedConstIsCompactInt_[0] = useDirectVsBanks;
+          uploadedConstIsCompactInt_[0] = true;
           if (countersEnabled_) perf::countUniformVsConsts(intBytes);
         } else if (uploadedConstCbEpoch_[0] != activeCbEpoch_ &&
                    uploadedConstBuffer_[0].handle == constRing_.buffer.handle) {
@@ -3194,22 +2975,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           constRing_.noteReusedSlice(uploadedConstOffset_[0], alignedSlice);
           uploadedConstCbEpoch_[0] = activeCbEpoch_;
         }
-        activeConstBuf[0] = uploadedConstBuffer_[0];
-        activeConstOff[0] = uploadedConstOffset_[0];
-        activeConstGpuAddr[0] = uploadedConstGpuAddr_[0];
-        if (useDirectVsBanks) {
-          const u64 constOffset = uploadedConstOffset_[0];
-          const u64 constBaseGpuAddr = uploadedConstGpuAddr_[0] >= constOffset
-                                           ? (uploadedConstGpuAddr_[0] - constOffset)
-                                           : 0u;
-          const auto action =
-              bindingShadow_.decideConstBind(0, uploadedConstBuffer_[0].handle, constOffset);
-          if (action == BufferBindAction::SetOffset) {
-            encoder.setVertexBufferOffset(uploadedConstBuffer_[0], constOffset, 0,
-                                          constBaseGpuAddr);
-          } else if (action == BufferBindAction::SetBuffer) {
-            encoder.setVertexBuffer(uploadedConstBuffer_[0], constOffset, 0, constBaseGpuAddr);
-          }
+        const u64 constOffset = uploadedConstOffset_[0];
+        const u64 constBaseGpuAddr = uploadedConstGpuAddr_[0] >= constOffset
+                                         ? (uploadedConstGpuAddr_[0] - constOffset)
+                                         : 0u;
+        const auto action =
+            bindingShadow_.decideConstBind(0, uploadedConstBuffer_[0].handle, constOffset);
+        if (action == BufferBindAction::SetOffset) {
+          encoder.setVertexBufferOffset(uploadedConstBuffer_[0], constOffset, 0, constBaseGpuAddr);
+        } else if (action == BufferBindAction::SetBuffer) {
+          encoder.setVertexBuffer(uploadedConstBuffer_[0], constOffset, 0, constBaseGpuAddr);
         }
         boundConstVersion_[0] = version;
         boundConstBytes_[0] = uploadedConstBytes_[0];
@@ -3221,7 +2996,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       fastConstWrapEpoch_[0] = constRing_.wrapEpoch;
       fastConstCbEpoch_[0] = activeCbEpoch_;
       fastConstMode_[0] = mode;
-      fastConstClean_[0] = !useArgbuf;
+      fastConstClean_[0] = true;
       return true;
     }
     if (!vertex && useDirectPsBanks && s.pixelShader) {
@@ -3351,9 +3126,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           constRing_.noteReusedSlice(uploadedConstOffset_[1], alignedSlice);
           uploadedConstCbEpoch_[1] = activeCbEpoch_;
         }
-        activeConstBuf[1] = uploadedConstBuffer_[1];
-        activeConstOff[1] = uploadedConstOffset_[1];
-        activeConstGpuAddr[1] = uploadedConstGpuAddr_[1];
         const u64 constOffset = uploadedConstOffset_[1];
         const u64 constBaseGpuAddr =
             uploadedConstGpuAddr_[1] >= constOffset ? (uploadedConstGpuAddr_[1] - constOffset) : 0u;
@@ -3375,7 +3147,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       fastConstWrapEpoch_[1] = constRing_.wrapEpoch;
       fastConstCbEpoch_[1] = activeCbEpoch_;
       fastConstMode_[1] = mode;
-      fastConstClean_[1] = !useArgbuf;
+      fastConstClean_[1] = true;
       return true;
     }
     const auto shaderConstantUploadBytes = [](core::ShaderConstantUsageBounds u,
@@ -3527,30 +3299,25 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         constRing_.noteReusedSlice(uploadedConstOffset_[stage], alignedSlice);
         uploadedConstCbEpoch_[stage] = activeCbEpoch_;
       }
-      activeConstBuf[stage] = uploadedConstBuffer_[stage];
-      activeConstOff[stage] = uploadedConstOffset_[stage];
-      activeConstGpuAddr[stage] = uploadedConstGpuAddr_[stage];
       const u64 constOffset = uploadedConstOffset_[stage];
-      if (!useArgbuf) {
-        const u64 constBaseGpuAddr = uploadedConstGpuAddr_[stage] >= constOffset
-                                         ? (uploadedConstGpuAddr_[stage] - constOffset)
-                                         : 0u;
-        const auto action =
-            bindingShadow_.decideConstBind(stage, uploadedConstBuffer_[stage].handle, constOffset);
-        if (action == BufferBindAction::SetOffset) {
-          if (vertex)
-            encoder.setVertexBufferOffset(uploadedConstBuffer_[stage], constOffset, 0,
+      const u64 constBaseGpuAddr = uploadedConstGpuAddr_[stage] >= constOffset
+                                       ? (uploadedConstGpuAddr_[stage] - constOffset)
+                                       : 0u;
+      const auto action =
+          bindingShadow_.decideConstBind(stage, uploadedConstBuffer_[stage].handle, constOffset);
+      if (action == BufferBindAction::SetOffset) {
+        if (vertex)
+          encoder.setVertexBufferOffset(uploadedConstBuffer_[stage], constOffset, 0,
+                                        constBaseGpuAddr);
+        else
+          encoder.setFragmentBufferOffset(uploadedConstBuffer_[stage], constOffset, 0,
                                           constBaseGpuAddr);
-          else
-            encoder.setFragmentBufferOffset(uploadedConstBuffer_[stage], constOffset, 0,
-                                            constBaseGpuAddr);
-        } else if (action == BufferBindAction::SetBuffer) {
-          if (vertex)
-            encoder.setVertexBuffer(uploadedConstBuffer_[stage], constOffset, 0, constBaseGpuAddr);
-          else
-            encoder.setFragmentBuffer(uploadedConstBuffer_[stage], constOffset, 0,
-                                      constBaseGpuAddr);
-        }
+      } else if (action == BufferBindAction::SetBuffer) {
+        if (vertex)
+          encoder.setVertexBuffer(uploadedConstBuffer_[stage], constOffset, 0, constBaseGpuAddr);
+        else
+          encoder.setFragmentBuffer(uploadedConstBuffer_[stage], constOffset, 0,
+                                    constBaseGpuAddr);
       }
       boundConstVersion_[stage] = version;
       boundConstBytes_[stage] = uploadedConstBytes_[stage];
@@ -3562,17 +3329,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     fastConstWrapEpoch_[stage] = constRing_.wrapEpoch;
     fastConstCbEpoch_[stage] = activeCbEpoch_;
     fastConstMode_[stage] = mode;
-    fastConstClean_[stage] = !useArgbuf;
+    fastConstClean_[stage] = true;
     return true;
   };
   if (!constants(true) || !constants(false)) return logDirectWireFailure(activeSeqId_);
-  constexpr std::size_t kFfpValidationTail =
-      std::max({sizeof(state::VsConsts), sizeof(state::FfpVsConsts), sizeof(state::PsConsts),
-                sizeof(state::FfpPsConsts)});
   const bool useCompactFixup = static_cast<bool>(s.vertexShader);
   if (has(dirty, DirectDirtyMask::FfpVs) || !hasBoundFfpVs_ ||
-      lastFfpVsWasCompact_ != useCompactFixup ||
-      (useArgbuf && uploadedFfpVsSeq_ != activeCbEpoch_)) {
+      lastFfpVsWasCompact_ != useCompactFixup) {
     state::ProgVsFixupConsts compactFixup{};
     std::array<std::byte, (sizeof(state::FfpVsConsts) + 15u) & ~std::size_t{15u}> fullUpload{};
     const std::byte* uploadPtr = nullptr;
@@ -3591,26 +3354,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     }
     const bool bytesChanged = !hasBoundFfpVs_ || lastFfpVsWasCompact_ != useCompactFixup ||
                               std::memcmp(uploadPtr, lastFfpVsUpload_.data(), uploadSize) != 0;
-    if (useArgbuf) {
-      if (bytesChanged || uploadedFfpVsSeq_ != activeCbEpoch_ || !uploadedFfpVsBuffer_) {
-        WMT::Buffer buf{};
-        u64 off = 0;
-        std::byte* dst = nullptr;
-        if (!reserveConstBump(uploadSize, state::kConstantBufferOffsetAlignment, uploadSize, buf,
-                              off, dst)) {
-          return logDirectWireFailure(activeSeqId_);
-        }
-        std::memcpy(dst, uploadPtr, uploadSize);
-        uploadedFfpVsBuffer_ = buf;
-        uploadedFfpVsOffset_ = off;
-        uploadedFfpVsGpuAddr_ =
-            (buf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
-                ? (constRing_.gpuAddress + off)
-                : (metal_direct::bufferGpuAddress(buf) + off);
-        uploadedFfpVsSeq_ = activeCbEpoch_;
-        std::memcpy(lastFfpVsUpload_.data(), uploadPtr, uploadSize);
-      }
-    } else if (bytesChanged) {
+    if (bytesChanged) {
       encoder.setVertexBytes(uploadPtr, uploadSize, 3);
       std::memcpy(lastFfpVsUpload_.data(), uploadPtr, uploadSize);
     }
@@ -3624,26 +3368,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     std::memcpy(upload.data(), &c, sizeof(c));
     const bool bytesChanged =
         !hasBoundFfpPs_ || std::memcmp(upload.data(), lastFfpPsUpload_.data(), upload.size()) != 0;
-    if (useArgbuf) {
-      if (bytesChanged || uploadedFfpPsSeq_ != activeCbEpoch_ || !uploadedFfpPsBuffer_) {
-        WMT::Buffer buf{};
-        u64 off = 0;
-        std::byte* dst = nullptr;
-        if (!reserveConstBump(upload.size(), state::kConstantBufferOffsetAlignment,
-                              kFfpValidationTail, buf, off, dst)) {
-          return logDirectWireFailure(activeSeqId_);
-        }
-        std::memcpy(dst, upload.data(), upload.size());
-        uploadedFfpPsBuffer_ = buf;
-        uploadedFfpPsOffset_ = off;
-        uploadedFfpPsGpuAddr_ =
-            (buf.handle == constRing_.buffer.handle && constRing_.gpuAddress != 0u)
-                ? (constRing_.gpuAddress + off)
-                : (metal_direct::bufferGpuAddress(buf) + off);
-        uploadedFfpPsSeq_ = activeCbEpoch_;
-        lastFfpPsUpload_ = upload;
-      }
-    } else if (bytesChanged) {
+    if (bytesChanged) {
       encoder.setFragmentBytes(upload.data(), upload.size(), 3);
       lastFfpPsUpload_ = upload;
     }
@@ -3671,14 +3396,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       hasBoundLodBias_ = true;
     }
   }
-  const bool drawUsesResourceArray = useArgbuf && lastPsoArgbufResourceArray_;
-  const bool needDirectResync = !drawUsesResourceArray && lastDrawUsedResourceArray_;
   const u32 sampDirtyMask =
       has(dirty, DirectDirtyMask::Samplers)
           ? ((has(s.encoderDirty, DirectDirtyMask::Samplers) ? 0xfffffu : s.dirtySamplerMask) &
              0xfffffu)
           : 0u;
-  if (u32 tsMask = texDirtyMask | sampDirtyMask; tsMask != 0u || needDirectResync) {
+  if (u32 tsMask = texDirtyMask | sampDirtyMask; tsMask != 0u) {
     const std::uint32_t sampledMask = texDirtyMask && activeWriteTextures_.count != 0
                                           ? resolveSampledTextureMask(s)
                                           : 0xffffffffu;
@@ -3695,7 +3418,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     u32 vertTexBindMask = 0u;
     u32 fragSampBindMask = 0u;
     u32 vertSampBindMask = 0u;
-    const bool argbufSamplersSupported = useArgbuf && directArgbufResourceArrayEnabled();
     while (tsMask) {
       const unsigned i = std::countr_zero(tsMask);
       tsMask &= tsMask - 1;
@@ -3751,16 +3473,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           }
         }
         if (i < kMaxFragmentSamplers) {
-          if (i < shaders::kArgbufResourceArrayStageCount) {
-            currentArgbufFragTex_[i] = texture;
-            currentArgbufFragTexGpuId_[i] = texGpuId;
-          }
-          if (!drawUsesResourceArray || i >= shaders::kArgbufResourceArrayStageCount) {
-            if (bindingShadow_.decideFragTexBind(i, texture.handle)) {
-              fragTexToBind[i] = texture;
-              fragTexGpuIds[i] = texGpuId;
-              fragTexBindMask |= 1u << i;
-            }
+          if (bindingShadow_.decideFragTexBind(i, texture.handle)) {
+            fragTexToBind[i] = texture;
+            fragTexGpuIds[i] = texGpuId;
+            fragTexBindMask |= 1u << i;
           }
         } else {
           const unsigned vi = i - kMaxFragmentSamplers;
@@ -3807,7 +3523,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
             samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
           auto builtSampler = cache.samplerStateFor(*samplerDevice, samplerStates, float(lod),
-                                                    argbufSamplersSupported);
+                                                    false);
           if (!builtSampler) return logDirectWireFailure(activeSeqId_);
           sampler = WMT::SamplerState{builtSampler.handle};
           sampGpuId = metal_direct::samplerGpuResourceId(sampler);
@@ -3817,16 +3533,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                                            });
         }
         if (i < kMaxFragmentSamplers) {
-          if (i < shaders::kArgbufResourceArrayStageCount) {
-            currentArgbufFragSamp_[i] = sampler;
-            currentArgbufFragSampGpuId_[i] = sampGpuId;
-          }
-          if (!drawUsesResourceArray || i >= shaders::kArgbufResourceArrayStageCount) {
-            if (bindingShadow_.decideFragSampBind(i, sampler.handle)) {
-              fragSampToBind[i] = sampler;
-              fragSampGpuIds[i] = sampGpuId;
-              fragSampBindMask |= 1u << i;
-            }
+          if (bindingShadow_.decideFragSampBind(i, sampler.handle)) {
+            fragSampToBind[i] = sampler;
+            fragSampGpuIds[i] = sampGpuId;
+            fragSampBindMask |= 1u << i;
           }
         } else {
           const unsigned vi = i - kMaxFragmentSamplers;
@@ -3860,20 +3570,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           const std::uint8_t readAspect =
               (deferredTex && (deferredTex->desc.usage & core::UsageDepthStencil) != 0u) ? 2u : 1u;
           crossFrameLedger_.noteReadOrLoadIfTracked(texOwningId, readAspect);
-        }
-      }
-    }
-    if (needDirectResync) {
-      for (unsigned i = 0; i < shaders::kArgbufResourceArrayStageCount; ++i) {
-        if (bindingShadow_.decideFragTexBind(i, currentArgbufFragTex_[i].handle)) {
-          fragTexToBind[i] = currentArgbufFragTex_[i];
-          fragTexGpuIds[i] = currentArgbufFragTexGpuId_[i];
-          fragTexBindMask |= 1u << i;
-        }
-        if (bindingShadow_.decideFragSampBind(i, currentArgbufFragSamp_[i].handle)) {
-          fragSampToBind[i] = currentArgbufFragSamp_[i];
-          fragSampGpuIds[i] = currentArgbufFragSampGpuId_[i];
-          fragSampBindMask |= 1u << i;
         }
       }
     }
@@ -3920,137 +3616,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           encoder.setVertexSamplerStates(vertSampToBind.data(), vertSampGpuIds.data(), start, len);
         });
     clean(s, dirty & (DirectDirtyMask::Textures | DirectDirtyMask::Samplers));
-  }
-  lastDrawUsedResourceArray_ = drawUsesResourceArray;
-  if (useArgbuf) {
-    const WMT::Buffer dummyBuf{argbufDummyBuffer_.handle};
-    constexpr u32 kCbufCount = shaders::kArgbufHybridConstantBufferCount;
-    std::array<WMT::Buffer, kCbufCount> cbufs{
-        (boundConstBytes_[0] > 0 && activeConstBuf[0]) ? activeConstBuf[0] : dummyBuf,
-        (uploadedFfpVsSeq_ == activeCbEpoch_ && hasBoundFfpVs_ && uploadedFfpVsBuffer_)
-            ? uploadedFfpVsBuffer_
-            : dummyBuf,
-        (boundConstBytes_[1] > 0 && activeConstBuf[1]) ? activeConstBuf[1] : dummyBuf,
-        (uploadedFfpPsSeq_ == activeCbEpoch_ && hasBoundFfpPs_ && uploadedFfpPsBuffer_)
-            ? uploadedFfpPsBuffer_
-            : dummyBuf,
-    };
-    std::array<u64, kCbufCount> coffs{
-        (cbufs[0].handle != dummyBuf.handle) ? activeConstOff[0] : 0u,
-        (cbufs[1].handle != dummyBuf.handle) ? uploadedFfpVsOffset_ : 0u,
-        (cbufs[2].handle != dummyBuf.handle) ? activeConstOff[1] : 0u,
-        (cbufs[3].handle != dummyBuf.handle) ? uploadedFfpPsOffset_ : 0u,
-    };
-    for (u32 b = 0u; b < shaders::kArgbufVsBankCount; ++b) {
-      const bool valid = activeVsBankBuf[b].handle != NULL_OBJECT_HANDLE;
-      cbufs[shaders::kArgbufVsBankBaseId + b] = valid ? activeVsBankBuf[b] : dummyBuf;
-      coffs[shaders::kArgbufVsBankBaseId + b] = valid ? activeVsBankOff[b] : 0u;
-    }
-    const u32 slotCount = drawUsesResourceArray ? shaders::kArgbufResourceArrayDescriptorCount
-                                                : shaders::kArgbufHybridConstantBufferCount;
-    bool argbufChanged = !hasBoundArgbuf_ || lastArgbufSlotCount_ < slotCount;
-    for (u32 i = 0; i < kCbufCount && !argbufChanged; ++i) {
-      if (lastArgbufCbufHandles_[i] != cbufs[i].handle || lastArgbufCbufOffsets_[i] != coffs[i]) {
-        argbufChanged = true;
-      }
-    }
-    std::array<WMT::Texture, shaders::kArgbufResourceArrayStageCount> argTex{};
-    std::array<WMT::SamplerState, shaders::kArgbufResourceArrayStageCount> argSamp{};
-    if (drawUsesResourceArray) {
-      const WMT::Texture dummyTex{argbufDummyTexture_.handle};
-      const WMT::SamplerState dummySamp{argbufDummySampler_.handle};
-      for (u32 i = 0; i < shaders::kArgbufResourceArrayStageCount; ++i) {
-        argTex[i] = currentArgbufFragTex_[i].handle ? currentArgbufFragTex_[i] : dummyTex;
-        argSamp[i] = currentArgbufFragSamp_[i].handle ? currentArgbufFragSamp_[i] : dummySamp;
-        if (!argbufChanged && (lastArgbufTexHandles_[i] != argTex[i].handle ||
-                               lastArgbufSampHandles_[i] != argSamp[i].handle)) {
-          argbufChanged = true;
-        }
-      }
-    }
-    if (argbufChanged) {
-      std::array<std::uint64_t, DirectArgbufTableCache::kMaxSlots> slots{};
-      std::array<std::uint64_t, kCbufCount> cbufGpuAddrs{
-          (cbufs[0].handle != dummyBuf.handle && activeConstGpuAddr[0] != 0u)
-              ? activeConstGpuAddr[0]
-              : argbufDummyBufferGpuAddr_,
-          (cbufs[1].handle != dummyBuf.handle && uploadedFfpVsGpuAddr_ != 0u)
-              ? uploadedFfpVsGpuAddr_
-              : argbufDummyBufferGpuAddr_,
-          (cbufs[2].handle != dummyBuf.handle && activeConstGpuAddr[1] != 0u)
-              ? activeConstGpuAddr[1]
-              : argbufDummyBufferGpuAddr_,
-          (cbufs[3].handle != dummyBuf.handle && uploadedFfpPsGpuAddr_ != 0u)
-              ? uploadedFfpPsGpuAddr_
-              : argbufDummyBufferGpuAddr_,
-      };
-      for (u32 b = 0u; b < shaders::kArgbufVsBankCount; ++b) {
-        const bool valid = cbufs[shaders::kArgbufVsBankBaseId + b].handle != dummyBuf.handle &&
-                           activeVsBankGpuAddr[b] != 0u;
-        cbufGpuAddrs[shaders::kArgbufVsBankBaseId + b] =
-            valid ? activeVsBankGpuAddr[b] : argbufDummyBufferGpuAddr_;
-      }
-      for (u32 i = 0; i < kCbufCount; ++i) {
-        slots[i] = cbufGpuAddrs[i];
-        lastArgbufCbufHandles_[i] = cbufs[i].handle;
-        lastArgbufCbufOffsets_[i] = coffs[i];
-      }
-      if (drawUsesResourceArray) {
-        for (u32 i = 0; i < shaders::kArgbufResourceArrayStageCount; ++i) {
-          const u64 texId = currentArgbufFragTex_[i].handle
-                                ? (currentArgbufFragTexGpuId_[i] != 0u
-                                       ? currentArgbufFragTexGpuId_[i]
-                                       : metal_direct::textureGpuResourceId(argTex[i]))
-                                : argbufDummyTexGpuId_;
-          const u64 sampId = currentArgbufFragSamp_[i].handle
-                                 ? (currentArgbufFragSampGpuId_[i] != 0u
-                                        ? currentArgbufFragSampGpuId_[i]
-                                        : metal_direct::samplerGpuResourceId(argSamp[i]))
-                                 : argbufDummySampGpuId_;
-          slots[shaders::kArgbufResourceArrayTextureBaseId + i] = texId;
-          slots[shaders::kArgbufResourceArraySamplerBaseId + i] = sampId;
-          lastArgbufTexHandles_[i] = argTex[i].handle;
-          lastArgbufSampHandles_[i] = argSamp[i].handle;
-        }
-      }
-      WMT::Buffer abuf{};
-      u64 abufOffset = 0;
-      const u64 slotHash = DirectArgbufTableCache::computeHash(slots.data(), slotCount);
-      std::uint64_t cachedBufHandle = 0u;
-      if (argbufTableCache_.lookup(slots.data(), slotCount, slotHash, cachedBufHandle,
-                                   abufOffset)) {
-        abuf = WMT::Buffer{static_cast<obj_handle_t>(cachedBufHandle)};
-        if (abuf.handle == constRing_.buffer.handle) {
-          constRing_.noteReusedSlice(abufOffset,
-                                     static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t));
-        }
-      } else {
-        std::byte* abufPtr = nullptr;
-        const std::size_t abufBytes = static_cast<std::size_t>(slotCount) * sizeof(std::uint64_t);
-        if (!reserveConstBump(abufBytes, 16u, abufBytes, abuf, abufOffset, abufPtr)) {
-          return logDirectWireFailure(activeSeqId_);
-        }
-        std::memcpy(abufPtr, slots.data(), abufBytes);
-        argbufTableCache_.insert(slots.data(), slotCount, slotHash, abuf.handle, abufOffset);
-      }
-      const u32 bindSlot = shaders::kArgbufHybridBindSlot;
-      const u64 abufBaseGpuAddr =
-          (abuf.handle == constRing_.buffer.handle) ? constRing_.gpuAddress : 0u;
-      if (boundArgbufVsBuffer_ == abuf.handle) {
-        encoder.setVertexBufferOffset(abuf, abufOffset, bindSlot, abufBaseGpuAddr);
-      } else {
-        encoder.setVertexBuffer(abuf, abufOffset, bindSlot, abufBaseGpuAddr);
-        boundArgbufVsBuffer_ = abuf.handle;
-      }
-      if (boundArgbufFsBuffer_ == abuf.handle) {
-        encoder.setFragmentBufferOffset(abuf, abufOffset, bindSlot, abufBaseGpuAddr);
-      } else {
-        encoder.setFragmentBuffer(abuf, abufOffset, bindSlot, abufBaseGpuAddr);
-        boundArgbufFsBuffer_ = abuf.handle;
-      }
-      lastArgbufSlotCount_ = slotCount;
-      hasBoundArgbuf_ = true;
-    }
   }
   const u32 consumedStreams = cachedConsumedStreams_;
   BufferView vertex;

@@ -436,11 +436,11 @@ void write_event(const TraceEvent& event, uint64_t pid, uint64_t counter_track,
       api->set_name(annotation_name(event.phase, "source_api"));
       api->set_string_value(command_buffer
                                 ? (event.phase == static_cast<uint8_t>(Phase::Begin)
-                                       ? "WMT::CommandBuffer::gpuStartTime"
-                                       : "WMT::CommandBuffer::gpuEndTime")
+                                       ? "MTL4CommandBuffer::gpuStartTime"
+                                       : "MTL4CommandBuffer::gpuEndTime")
                                 : (event.phase == static_cast<uint8_t>(Phase::Begin)
-                                       ? "MTLCounterSampleBuffer::timestamp startOfVertex"
-                                       : "MTLCounterSampleBuffer::timestamp endOfFragment"));
+                                       ? "MTL4CounterHeap::timestamp startOfVertex"
+                                       : "MTL4CounterHeap::timestamp endOfFragment"));
     }
     if (event.category == static_cast<uint8_t>(Category::Pe)) {
       auto* unit = track_event->add_debug_annotations();

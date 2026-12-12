@@ -81,10 +81,8 @@ void check(bool condition, std::string_view message) {
 // state, address-of-static) without making the spec slow.
 constexpr int kRepeatN = 100;
 
-dxmt9::drawshader::ShaderSourceContext makeContext(const DrawDesc& desc, bool argbufHybridMode) {
-  auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
-  context.argbufHybridMode = argbufHybridMode;
-  return context;
+dxmt9::drawshader::ShaderSourceContext makeContext(const DrawDesc& desc) {
+  return dxmt9::drawshader::makeShaderSourceContext(desc);
 }
 
 // Run a generator N times and assert byte-equal across all returns.
@@ -254,11 +252,9 @@ void testTranslatedVertexIsDeterministic() {
   for (const auto& bytecode : {makeVs20Bytecode(), makeVs30Bytecode(), makeVs20DstBytecode()}) {
     const auto vs = makeBytecodeShaderRef(bytecode);
     const auto desc = makeBytecodeDrawDesc(vs, ShaderRef{});
-    for (const bool argbuf : {false, true}) {
-      const auto context = makeContext(desc, argbuf);
-      assertByteStable([&] { return dxmt9::translator::makeTranslatedVertexSource(vs, context); },
-                       argbuf ? "translated vs (argbuf hybrid)" : "translated vs (stage 1)");
-    }
+    const auto context = makeContext(desc);
+    assertByteStable([&] { return dxmt9::translator::makeTranslatedVertexSource(vs, context); },
+                     "translated vs");
   }
 }
 
@@ -267,11 +263,9 @@ void testTranslatedFragmentIsDeterministic() {
   for (const auto* words : {&kPs20Bytecode, &ps20}) {
     const auto ps = makeBytecodeShaderRef(std::span<const u32>(words->data(), words->size()));
     const auto desc = makeBytecodeDrawDesc(ShaderRef{}, ps);
-    for (const bool argbuf : {false, true}) {
-      const auto context = makeContext(desc, argbuf);
-      assertByteStable([&] { return dxmt9::translator::makeTranslatedFragmentSource(ps, context); },
-                       argbuf ? "translated ps (argbuf hybrid)" : "translated ps (stage 1)");
-    }
+    const auto context = makeContext(desc);
+    assertByteStable([&] { return dxmt9::translator::makeTranslatedFragmentSource(ps, context); },
+                     "translated ps");
   }
 }
 
@@ -280,18 +274,15 @@ void testFfpVertexIsDeterministic() {
   {
     const auto key = makeRepresentativeFfpVertexKey();
     const auto desc = makeFfpDrawDesc();
-    for (const bool argbuf : {false, true}) {
-      const auto context = makeContext(desc, argbuf);
-      assertByteStable(
-          [&] { return dxmt9::ffp::makeFfpVertexSource(key, context); },
-          argbuf ? "FFP vs (lighting on, argbuf hybrid)" : "FFP vs (lighting on, stage 1)");
-    }
+    const auto context = makeContext(desc);
+    assertByteStable([&] { return dxmt9::ffp::makeFfpVertexSource(key, context); },
+                     "FFP vs (lighting on)");
   }
   // Minimal key (lighting off, no lights, no clip planes).
   {
     const auto key = makeMinimalFfpVertexKey();
     const auto desc = makeFfpDrawDesc();
-    const auto context = makeContext(desc, /*argbufHybridMode=*/false);
+    const auto context = makeContext(desc);
     assertByteStable([&] { return dxmt9::ffp::makeFfpVertexSource(key, context); },
                      "FFP vs (lighting off)");
   }
@@ -302,22 +293,17 @@ void testFfpPixelIsDeterministic() {
   {
     const auto key = makeRepresentativeFfpPixelKey();
     const auto desc = makeFfpDrawDesc();
-    for (const bool argbuf : {false, true}) {
-      const auto context = makeContext(desc, argbuf);
-      assertByteStable([&] { return dxmt9::ffp::makeFfpPixelSource(key, context); },
-                       argbuf ? "FFP ps (textured, argbuf hybrid)" : "FFP ps (textured, stage 1)");
-    }
+    const auto context = makeContext(desc);
+    assertByteStable([&] { return dxmt9::ffp::makeFfpPixelSource(key, context); },
+                     "FFP ps (textured)");
   }
   // Minimal key + no textures — passthrough branch.
   {
     const auto key = makeMinimalFfpPixelKey();
     DrawDesc desc{};
-    for (const bool argbuf : {false, true}) {
-      const auto context = makeContext(desc, argbuf);
-      assertByteStable(
-          [&] { return dxmt9::ffp::makeFfpPixelSource(key, context); },
-          argbuf ? "FFP ps (no texture, argbuf hybrid)" : "FFP ps (no texture, stage 1)");
-    }
+    const auto context = makeContext(desc);
+    assertByteStable([&] { return dxmt9::ffp::makeFfpPixelSource(key, context); },
+                     "FFP ps (no texture)");
   }
 }
 
@@ -327,13 +313,13 @@ void testFfpPixelIsDeterministic() {
 void testMakeDrawShaderSourceIsDeterministic() {
   {
     const auto vs = makeBytecodeShaderRef(makeVs30Bytecode());
-    const auto context = makeContext(makeBytecodeDrawDesc(vs, ShaderRef{}), false);
+    const auto context = makeContext(makeBytecodeDrawDesc(vs, ShaderRef{}));
     assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
                      "makeDrawShaderSource(bytecode VS)");
   }
   {
     const auto ps = makeBytecodeShaderRef(kPs20Bytecode);
-    const auto context = makeContext(makeBytecodeDrawDesc(ShaderRef{}, ps), false);
+    const auto context = makeContext(makeBytecodeDrawDesc(ShaderRef{}, ps));
     assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
                      "makeDrawShaderSource(bytecode PS)");
   }
@@ -341,7 +327,7 @@ void testMakeDrawShaderSourceIsDeterministic() {
     auto desc = makeFfpDrawDesc();
     desc.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
     desc.vertexShader.vertexKey = makeRepresentativeFfpVertexKey();
-    const auto context = makeContext(desc, false);
+    const auto context = makeContext(desc);
     assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
                      "makeDrawShaderSource(FFP VS)");
   }
@@ -350,13 +336,13 @@ void testMakeDrawShaderSourceIsDeterministic() {
     desc.textures[0].handle = Handle{1};
     desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
     desc.pixelShader.pixelKey = makeRepresentativeFfpPixelKey();
-    const auto context = makeContext(desc, false);
+    const auto context = makeContext(desc);
     assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
                      "makeDrawShaderSource(FFP PS)");
   }
   {
     DrawDesc desc{};
-    const auto context = makeContext(desc, false);
+    const auto context = makeContext(desc);
     assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
                      "makeDrawShaderSource(builtin VS)");
     assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
@@ -370,47 +356,12 @@ void testMakeDrawShaderSourceIsDeterministic() {
 // into a constant string would silently satisfy the determinism cases
 // above; these guard that bypass.
 
-void testArgbufHybridModeFlipsSource() {
-  // Translator vs
-  {
-    const auto vs = makeBytecodeShaderRef(makeVs30Bytecode());
-    const auto desc = makeBytecodeDrawDesc(vs, ShaderRef{});
-    const auto s1 = dxmt9::translator::makeTranslatedVertexSource(vs, makeContext(desc, false));
-    const auto s2 = dxmt9::translator::makeTranslatedVertexSource(vs, makeContext(desc, true));
-    assertDiffers(s1, s2, "translated vs argbufHybridMode flip");
-  }
-  // Translator ps
-  {
-    const auto ps = makeBytecodeShaderRef(kPs20Bytecode);
-    const auto desc = makeBytecodeDrawDesc(ShaderRef{}, ps);
-    const auto s1 = dxmt9::translator::makeTranslatedFragmentSource(ps, makeContext(desc, false));
-    const auto s2 = dxmt9::translator::makeTranslatedFragmentSource(ps, makeContext(desc, true));
-    assertDiffers(s1, s2, "translated ps argbufHybridMode flip");
-  }
-  // FFP vs
-  {
-    const auto key = makeRepresentativeFfpVertexKey();
-    const auto desc = makeFfpDrawDesc();
-    const auto s1 = dxmt9::ffp::makeFfpVertexSource(key, makeContext(desc, false));
-    const auto s2 = dxmt9::ffp::makeFfpVertexSource(key, makeContext(desc, true));
-    assertDiffers(s1, s2, "FFP vs argbufHybridMode flip");
-  }
-  // FFP ps
-  {
-    const auto key = makeRepresentativeFfpPixelKey();
-    const auto desc = makeFfpDrawDesc();
-    const auto s1 = dxmt9::ffp::makeFfpPixelSource(key, makeContext(desc, false));
-    const auto s2 = dxmt9::ffp::makeFfpPixelSource(key, makeContext(desc, true));
-    assertDiffers(s1, s2, "FFP ps argbufHybridMode flip");
-  }
-}
-
 // `clipPlaneMask` drives per-mask clip-distance writes in the
 // translator. Flipping it must change the emitted text.
 void testClipPlaneMaskFlipsTranslatedVertex() {
   const auto vs = makeBytecodeShaderRef(makeVs30Bytecode());
   const auto desc = makeBytecodeDrawDesc(vs, ShaderRef{});
-  auto contextA = makeContext(desc, false);
+  auto contextA = makeContext(desc);
   contextA.clipPlaneMask = 0u;
   auto contextB = contextA;
   contextB.clipPlaneMask = 0b1011u;
@@ -422,7 +373,7 @@ void testClipPlaneMaskFlipsTranslatedVertex() {
 // `sampleCount` participates in the built-in fallback variant hash.
 void testSampleCountFlipsBuiltinFragment() {
   DrawDesc desc{};
-  auto contextA = makeContext(desc, false);
+  auto contextA = makeContext(desc);
   contextA.sampleCount = 1u;
   auto contextB = contextA;
   contextB.sampleCount = 4u;
@@ -435,7 +386,7 @@ void testSampleCountFlipsBuiltinFragment() {
 // built-in variants. The vertex source must reflect that.
 void testTextureBindToggleFlipsBuiltinVertex() {
   DrawDesc desc{};
-  auto noTex = makeContext(desc, false);
+  auto noTex = makeContext(desc);
   noTex.textures[0] = false;
   auto withTex = noTex;
   withTex.textures[0] = true;
@@ -450,7 +401,7 @@ void testTextureBindToggleFlipsBuiltinVertex() {
 void testFfpKeyHashEmbeddedInSource() {
   {
     auto key = makeRepresentativeFfpVertexKey();
-    const auto context = makeContext(makeFfpDrawDesc(), false);
+    const auto context = makeContext(makeFfpDrawDesc());
     const auto base = dxmt9::ffp::makeFfpVertexSource(key, context);
     auto mutated = key;
     mutated.hash ^= 1ull;
@@ -459,7 +410,7 @@ void testFfpKeyHashEmbeddedInSource() {
   }
   {
     auto key = makeRepresentativeFfpPixelKey();
-    const auto context = makeContext(makeFfpDrawDesc(), false);
+    const auto context = makeContext(makeFfpDrawDesc());
     const auto base = dxmt9::ffp::makeFfpPixelSource(key, context);
     auto mutated = key;
     mutated.hash ^= 1ull;
@@ -511,7 +462,6 @@ int main() {
     testFfpPixelIsDeterministic();
     testMakeDrawShaderSourceIsDeterministic();
     // Negative: a single-bit context change MUST flip the emitted text.
-    testArgbufHybridModeFlipsSource();
     testClipPlaneMaskFlipsTranslatedVertex();
     testSampleCountFlipsBuiltinFragment();
     testTextureBindToggleFlipsBuiltinVertex();

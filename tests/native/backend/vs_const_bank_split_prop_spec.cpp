@@ -27,8 +27,8 @@ struct GpuSlice {
 };
 
 void testUnitDecisionHelpers() {
-  static_assert(kVsConstBankCount == dxmt9::shaders::kArgbufVsBankCount);
-  static_assert(kVsConstBankRegs == dxmt9::shaders::kArgbufVsBankRegs);
+  static_assert(kVsConstBankCount == 8u);
+  static_assert(kVsConstBankRegs == 32u);
 
   std::array<std::uint64_t, 4> mask{};
   setVsBankMaskBit(mask, 0u);

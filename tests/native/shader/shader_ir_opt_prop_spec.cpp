@@ -572,32 +572,38 @@ void runFunctionConstantDedupTests() {
   base.pixelShader = makeShaderRef(0xBEEF0001ull, words);
   base.textures[0] = true;
   base.textureTypes[0] = TextureType::TwoD;
-  base.argbufHybridMode = true;
   base.useFunctionConstants = true;
   base.vsOutLayout = dxmt9::shaders::fullVSOutLayout();
 
-  std::string translatedRef;
-  for (u32 bits = 0u; bits < 4u; ++bits) {
-    auto ctx = base;
-    ctx.x8AlphaOneTextureMask = 0u;
-    ctx.alphaTestActive = (bits & 1u) != 0u;
-    ctx.fogActive = (bits & 2u) != 0u;
-    const auto dec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
-    IrModule ir = lowerD3dbcToSsaIr(dec);
-    optimizeSsaIr(ir);
-    lowerRuntimeAbi(ir, &dec, ctx);
-    check(verifyIr(ir).ok, "FC post-ABI verifyIr failed");
-    const std::string msl = emitRuntimeMsl(ir);
-    if (bits == 0u) {
-      translatedRef = msl;
-      check(msl.find("dxmt9_fc_x8_mask") == std::string::npos,
-            "dead dxmt9_fc_x8_mask must not be emitted when hardware X8 swizzle is active");
-      checkContains(msl, "dxmt9_fc_alpha_test [[function_constant(1)]]", "translated FC1");
-      checkContains(msl, "dxmt9_fc_fog [[function_constant(2)]]", "translated FC2");
-    } else {
-      check(msl == translatedRef,
-            "unified PS with useFunctionConstants must have byte-identical L1 MSL");
+  for (const bool fogActive : {false, true}) {
+    std::string translatedRef;
+    for (const bool alphaTestActive : {false, true}) {
+      auto ctx = base;
+      ctx.x8AlphaOneTextureMask = 0u;
+      ctx.alphaTestActive = alphaTestActive;
+      ctx.fogActive = fogActive;
+      const auto dec =
+          dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+      IrModule ir = lowerD3dbcToSsaIr(dec);
+      optimizeSsaIr(ir);
+      lowerRuntimeAbi(ir, &dec, ctx);
+      check(verifyIr(ir).ok, "FC post-ABI verifyIr failed");
+      const std::string msl = emitRuntimeMsl(ir);
+      if (!alphaTestActive) {
+        translatedRef = msl;
+        check(msl.find("dxmt9_fc_x8_mask") == std::string::npos,
+              "dead dxmt9_fc_x8_mask must not be emitted when hardware X8 swizzle is active");
+        checkContains(msl, "dxmt9_fc_alpha_test [[function_constant(1)]]", "translated FC1");
+        checkContains(msl, "dxmt9_fc_fog [[function_constant(2)]]", "translated FC2");
+        if (!fogActive) {
+          check(msl.find("ffpPs [[buffer(3)]]") == std::string::npos,
+                "non-fog DirectSlots PS must omit FfpPsConsts buffer(3)");
+        }
+      } else {
+        check(msl == translatedRef,
+              "unified PS with useFunctionConstants must have byte-identical L1 MSL across "
+              "alphaTestActive");
+      }
     }
   }
 }

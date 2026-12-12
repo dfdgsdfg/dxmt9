@@ -359,7 +359,7 @@ void testVaryingLivenessSoundness() {
 }
 
 // Property R-CORE-SHADER-13.x: Randomized ShaderSourceContext permutations across
-// DirectSlots/ArgbufHybrid/ArgbufResourceArray, FC, clipPlanes, fog, alphaTest, fetch4,
+// DirectSlots, FC, clipPlanes, fog, alphaTest, fetch4,
 // sampledDepth, x8AlphaOne, StageIn/RawBufferPull satisfy SingleClipDistance, verifyIr,
 // clean runtime MSL emission, and fail-closed/valid AIR emission.
 void testRandomizedRuntimeAbiPropertyMatrix() {
@@ -387,8 +387,6 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
     ctx.pixelShader = makeShaderRef(0xab000002u, psWords);
     ctx.textures[0] = true;
     ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}, {0u, 16u, 3u, 0u, 5u, 0u}};
-    ctx.argbufHybridMode = (rng() & 1u) != 0u;
-    ctx.argbufResourceArray = (rng() & 2u) != 0u;
     ctx.useFunctionConstants = (rng() & 4u) != 0u;
     ctx.fogActive = (rng() & 8u) != 0u;
     ctx.alphaTestActive = (rng() & 16u) != 0u;
@@ -437,9 +435,8 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
 
     const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
     const auto fsAir = emitSsaIrToMetallib(fsIr, {.abiMode = AirAbiMode::RuntimeDirect});
-    const bool expectVsAir =
-        !ctx.argbufHybridMode && !ctx.useFunctionConstants && ctx.useStageInVertexFetch;
-    const bool expectFsAir = !ctx.argbufHybridMode && !ctx.useFunctionConstants;
+    const bool expectVsAir = !ctx.useFunctionConstants && ctx.useStageInVertexFetch;
+    const bool expectFsAir = !ctx.useFunctionConstants;
     check(vsAir.ok == expectVsAir && (!vsAir.ok || !vsAir.metallibBytes.empty()),
           "VS AIR eligibility/fail-closed mismatch");
     check(fsAir.ok == expectFsAir && (!fsAir.ok || !fsAir.metallibBytes.empty()),

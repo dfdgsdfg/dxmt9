@@ -143,23 +143,6 @@ struct ShaderVariantKey {
   std::uint8_t alphaTestFunc = 0u;
   bool alphaToCoverage = false;
   bool multisampleMaskActive = false;
-  // R-BACK-12.22 / 12.23 — Stage 2 argbuf-hybrid mode bit. Two draws with
-  // the same shaders but different argbuf-mode selection compile separate
-  // PSOs (one Stage 1 prelude reading slot 0/3, one Stage 2 prelude
-  // reading the slot-30 argbuf). The selector flips this on at encoder
-  // open when `argbufHybridEnabled()` holds and the pass is eligible.
-  bool argbufHybridMode = false;
-  // R-BACK-12.22..12.26 (resource-array sub-mode) — opt-in sub-bit of the
-  // Stage 2 hybrid. When set (only ever alongside argbufHybridMode) the
-  // emitters carry the per-stage texture/sampler resources through the
-  // slot-30 argbuf texture/sampler arrays instead of direct
-  // [[texture(N)]] / [[sampler(N)]] binds, and the host populator writes
-  // them into the argbuf + issues `useResource` residency. Default off;
-  // gated on the `DXMT9_ARGBUF_RESOURCE_ARRAY` env flag (read once at
-  // makeShaderVariantKey time). A Stage 2 constants-only PSO and a Stage 2
-  // resource-array PSO therefore hash to distinct cache entries so the
-  // default constants-only lane stays byte-identical.
-  bool argbufResourceArray = false;
   // Direct Metal 4 argument-table 8x32 VS float constant banks at [[buffer(21..28)]].
   bool vsDirectBankedFloat = false;
   // Direct Metal 4 argument-table 7x32 PS float constant banks at [[buffer(6..12)]].

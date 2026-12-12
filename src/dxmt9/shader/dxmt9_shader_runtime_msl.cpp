@@ -313,9 +313,6 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
   }
 
   const bool isVs = (mod.stage == d3d9bc::D3DShaderStage::Vertex);
-  const bool argbufHybrid = abi.bindingMode == BindingMode::ArgbufHybrid ||
-                            abi.bindingMode == BindingMode::ArgbufResourceArray;
-  const bool fragArgbufArray = !isVs && abi.bindingMode == BindingMode::ArgbufResourceArray;
   const bool textured = abi.usedSamplerMask != 0u;
 
   std::ostringstream out;
@@ -327,13 +324,7 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
   preludeOpts.centroidTexcoordMask = abi.centroidTexcoordMask;
   preludeOpts.centroidFogFactor = abi.centroidFogFactor;
 
-  if (fragArgbufArray) {
-    out << shaders::makeShaderPreludeArgbufResourceArray(preludeOpts);
-  } else if (argbufHybrid) {
-    out << shaders::makeShaderPreludeArgbufHybrid(preludeOpts);
-  } else {
-    out << shaders::makeShaderPrelude(preludeOpts);
-  }
+  out << shaders::makeShaderPrelude(preludeOpts);
 
   if (isVs) {
     if (abi.vertexFetchMode == VertexFetchMode::StageIn) {
@@ -356,7 +347,7 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       }
     };
 
-    const bool directVsBanked = !argbufHybrid && abi.usesVsBankedFloat;
+    const bool directVsBanked = abi.usesVsBankedFloat;
     if (directVsBanked && mod.hasRelativeConstReads) {
       out << "inline float4 dxmt9_read_vs_bank_direct(uint idx,\n";
       out << "    constant float4* b0, constant float4* b1, constant float4* b2, constant float4* "
@@ -389,10 +380,7 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
     if (abi.vertexFetchMode == VertexFetchMode::StageIn) {
       out << "                     VSIn stageIn [[stage_in]],\n";
     }
-    if (argbufHybrid) {
-      out << "                     constant ArgbufLayout& abuf [[buffer("
-          << shaders::kArgbufHybridBindSlot << ")]],\n";
-    } else if (abi.usesVsConsts) {
+    if (abi.usesVsConsts) {
       if (directVsBanked && abi.usesCompactIntConsts) {
         out << "                     constant int4* vsIntConsts [[buffer(0)]],\n";
       } else {
@@ -414,21 +402,14 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
             << ffp::vertexShaderStreamBufferSlot(s) << ")]],\n";
       }
     }
-    if (!argbufHybrid) {
-      out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(3)]],\n";
-    }
+    out << "                     constant ProgVsFixupConsts& ffpVs [[buffer(3)]],\n";
     emitVsSamplers();
     if (abi.usesDrawVolatile) {
       out << "                     constant DrawVolatile& drawVolatile [[buffer(5)]],\n";
     }
     out << "                     uint vid [[vertex_id]]) {\n";
-    if (argbufHybrid) {
-      out << "  constant VsConsts& vsConsts = *abuf.vsConsts;\n";
-      out << "  constant ProgVsFixupConsts& ffpVs = *reinterpret_cast<constant "
-             "ProgVsFixupConsts*>(abuf.ffpVs);\n";
-    }
-    if (argbufHybrid || abi.usesVsConsts) {
-      if (!argbufHybrid && directVsBanked && abi.usesCompactIntConsts) {
+    if (abi.usesVsConsts) {
+      if (directVsBanked && abi.usesCompactIntConsts) {
         out << "  (void)vsIntConsts;\n";
       } else {
         out << "  (void)vsConsts;\n";
@@ -508,7 +489,7 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       out << "constant uint dxmt9_fc_fog [[function_constant(2)]];\n";
     }
 
-    const bool directPsBanked = !argbufHybrid && abi.usesPsBankedFloat;
+    const bool directPsBanked = abi.usesPsBankedFloat;
     if (directPsBanked && mod.hasRelativeConstReads) {
       out << "inline float4 dxmt9_read_ps_bank_direct(uint idx,\n";
       out << "    constant float4* b0, constant float4* b1, constant float4* b2, constant float4* "
@@ -535,48 +516,33 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       fsParams.push_back("float4 dxmt9_tile_color_in [[color(" +
                          std::to_string(static_cast<u32>(abi.fusedTileLogicalSlot)) + ")]]");
     }
-    if (argbufHybrid) {
-      fsParams.push_back("constant ArgbufLayout& abuf [[buffer(" +
-                         std::to_string(shaders::kArgbufHybridBindSlot) + ")]]");
-      if (textured && !fragArgbufArray) {
-        for (u32 s = 0u; s < core::kMaxSamplers; ++s) {
-          if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
-          const bool depth = (abi.sampledDepthUsedMask & (1u << s)) != 0u;
-          fsParams.push_back(textureTypeName(textureTypeForStage(mod, s), depth) + " tex" +
-                             std::to_string(s) + " [[texture(" + std::to_string(s) + ")]], " +
-                             "sampler samp" + std::to_string(s) + " [[sampler(" +
-                             std::to_string(s) + ")]]");
-        }
+    if (abi.usesPsConsts) {
+      if (directPsBanked && abi.usesCompactIntConsts) {
+        fsParams.push_back("constant int4* psIntConsts [[buffer(0)]]");
+      } else {
+        fsParams.push_back("constant PsConsts& psConsts [[buffer(0)]]");
       }
-    } else {
-      if (abi.usesPsConsts) {
-        if (directPsBanked && abi.usesCompactIntConsts) {
-          fsParams.push_back("constant int4* psIntConsts [[buffer(0)]]");
-        } else {
-          fsParams.push_back("constant PsConsts& psConsts [[buffer(0)]]");
-        }
+    }
+    if (directPsBanked) {
+      for (u32 b = 0u; b < uniform::kPsConstBankCount; ++b) {
+        if ((abi.usedPsBankMask & (1u << b)) == 0u) continue;
+        fsParams.push_back("constant float4* psBank" + std::to_string(b) + " [[buffer(" +
+                           std::to_string(uniform::kPsConstBankDirectBaseSlot + b) + ")]]");
       }
-      if (directPsBanked) {
-        for (u32 b = 0u; b < uniform::kPsConstBankCount; ++b) {
-          if ((abi.usedPsBankMask & (1u << b)) == 0u) continue;
-          fsParams.push_back("constant float4* psBank" + std::to_string(b) + " [[buffer(" +
-                             std::to_string(uniform::kPsConstBankDirectBaseSlot + b) + ")]]");
-        }
-      }
-      if (abi.usesFfpPsConsts) {
-        fsParams.push_back("constant FfpPsConsts& ffpPs [[buffer(3)]]");
-      }
-      if (textured) {
-        for (u32 s = 0u; s < core::kMaxSamplers; ++s) {
-          if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
-          const bool depth = (abi.sampledDepthUsedMask & (1u << s)) != 0u;
-          const bool useHalfTex = !depth && ((abi.fetch4SamplerMask & (1u << s)) == 0u) &&
-                                  ((abi.halfSampleSafeMask & (1u << s)) != 0u);
-          fsParams.push_back(textureTypeName(textureTypeForStage(mod, s), depth, useHalfTex) +
-                             " tex" + std::to_string(s) + " [[texture(" + std::to_string(s) +
-                             ")]], sampler samp" + std::to_string(s) + " [[sampler(" +
-                             std::to_string(s) + ")]]");
-        }
+    }
+    if (abi.usesFfpPsConsts) {
+      fsParams.push_back("constant FfpPsConsts& ffpPs [[buffer(3)]]");
+    }
+    if (textured) {
+      for (u32 s = 0u; s < core::kMaxSamplers; ++s) {
+        if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
+        const bool depth = (abi.sampledDepthUsedMask & (1u << s)) != 0u;
+        const bool useHalfTex = !depth && ((abi.fetch4SamplerMask & (1u << s)) == 0u) &&
+                                ((abi.halfSampleSafeMask & (1u << s)) != 0u);
+        fsParams.push_back(textureTypeName(textureTypeForStage(mod, s), depth, useHalfTex) +
+                           " tex" + std::to_string(s) + " [[texture(" + std::to_string(s) +
+                           ")]], sampler samp" + std::to_string(s) + " [[sampler(" +
+                           std::to_string(s) + ")]]");
       }
     }
     if (abi.usesSamplerLodBias) {
@@ -591,21 +557,8 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       out << fsParams[i];
     }
     out << ") {\n";
-    if (argbufHybrid) {
-      out << "  constant PsConsts& psConsts = *abuf.psConsts;\n";
-      if (abi.usesFfpPsConsts) {
-        out << "  constant FfpPsConsts& ffpPs = *abuf.ffpPs;\n";
-      }
-      if (fragArgbufArray) {
-        for (u32 s = 0u; s < core::kMaxSamplers; ++s) {
-          if ((abi.usedSamplerMask & (1u << s)) == 0u) continue;
-          out << "  texture2d<float> tex" << s << " = abuf.textures[" << s << "];\n";
-          out << "  sampler samp" << s << " = abuf.samplers[" << s << "];\n";
-        }
-      }
-    }
-    if (argbufHybrid || abi.usesPsConsts) {
-      if (!argbufHybrid && directPsBanked && abi.usesCompactIntConsts) {
+    if (abi.usesPsConsts) {
+      if (directPsBanked && abi.usesCompactIntConsts) {
         out << "  (void)psIntConsts;\n";
       } else {
         out << "  (void)psConsts;\n";
@@ -749,14 +702,10 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
       }
       if (isVs && abi.usesVsBankedFloat) {
         const u32 c = std::min(x.index, maxConstIdx);
-        if (argbufHybrid) {
-          return std::string("abuf.vsBank") + std::to_string(c >> 5u) + "[" +
-                 std::to_string(c & 31u) + "]";
-        }
         return std::string("vsBank") + std::to_string(uniform::vsDirectBankForReg(c)) + "[" +
                std::to_string(uniform::vsDirectBankLocalOffset(c)) + "]";
       }
-      if (!isVs && abi.usesPsBankedFloat && !argbufHybrid) {
+      if (!isVs && abi.usesPsBankedFloat) {
         const u32 c = std::min(x.index, maxConstIdx);
         return std::string("psBank") + std::to_string(c >> 5u) + "[" + std::to_string(c & 31u) +
                "]";
@@ -770,11 +719,10 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
         << " + " << vname(*x.relAddr) << ", 0, " << static_cast<i32>(maxConstIdx) << "));\n";
     std::string expr =
         (isVs && abi.usesVsBankedFloat)
-            ? (argbufHybrid ? ("dxmt9_read_vs_bank(abuf, " + riVar + ")")
-                            : ("dxmt9_read_vs_bank_direct(" + riVar +
-                               ", vsBank0, vsBank1, vsBank2, vsBank3, vsBank4, vsBank5, vsBank6, "
-                               "vsBank7, vsBank8, vsBank9, vsBank10)"))
-            : ((!isVs && abi.usesPsBankedFloat && !argbufHybrid)
+            ? ("dxmt9_read_vs_bank_direct(" + riVar +
+               ", vsBank0, vsBank1, vsBank2, vsBank3, vsBank4, vsBank5, vsBank6, "
+               "vsBank7, vsBank8, vsBank9, vsBank10)")
+            : ((!isVs && abi.usesPsBankedFloat)
                    ? ("dxmt9_read_ps_bank_direct(" + riVar +
                       ", psBank0, psBank1, psBank2, psBank3, psBank4, psBank5, psBank6)")
                    : (std::string(isVs ? "vsConsts.vsFloatConst[" : "psConsts.psFloatConst[") +
@@ -876,7 +824,7 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                     << v[3] << ");\n";
               } else {
                 const u32 c = std::min(x.index, core::kMaxIntegerConstants - 1u);
-                const char* arr = (!argbufHybrid && abi.usesCompactIntConsts)
+                const char* arr = abi.usesCompactIntConsts
                                       ? (isVs ? "vsIntConsts[" : "psIntConsts[")
                                       : (isVs ? "vsConsts.vsIntConst[" : "psConsts.psIntConst[");
                 out << indent << decl << arr << c << "];\n";
@@ -1239,7 +1187,7 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                 sampleCall += ")";
                 const bool isDepthSample =
                     stage < 16u && ((abi.sampledDepthUsedMask & (1u << stage)) != 0u);
-                const bool isHalfTex = !isVs && !argbufHybrid && stage < 16u && !isDepthSample &&
+                const bool isHalfTex = !isVs && stage < 16u && !isDepthSample &&
                                        ((abi.fetch4SamplerMask & (1u << stage)) == 0u) &&
                                        ((abi.halfSampleSafeMask & (1u << stage)) != 0u);
                 if (isDepthSample) {
@@ -1248,7 +1196,7 @@ std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
                   sampleCall = dstTypeStr + "(" + sampleCall + ")";
                 }
               }
-              const bool alreadyHalf = !isVs && !argbufHybrid && stage < 16u &&
+              const bool alreadyHalf = !isVs && stage < 16u &&
                                        x.kind != SampleKind::Fetch4 &&
                                        ((abi.sampledDepthUsedMask & (1u << stage)) == 0u) &&
                                        ((abi.fetch4SamplerMask & (1u << stage)) == 0u) &&

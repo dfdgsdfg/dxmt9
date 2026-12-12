@@ -785,11 +785,6 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
 
   if (mod.abiContract.has_value()) {
     const auto& abi = *mod.abiContract;
-    if (abi.bindingMode == BindingMode::ArgbufHybrid ||
-        abi.bindingMode == BindingMode::ArgbufResourceArray) {
-      result.error = "ArgbufHybrid/ArgbufResourceArray not enabled in AIR emitter";
-      return result;
-    }
     if (abi.useFunctionConstants) {
       result.error = "function_constant not enabled in AIR emitter";
       return result;

@@ -814,11 +814,11 @@ bool write_raw(Session& s, std::chrono::steady_clock::time_point deadline) {
           e.event_id == static_cast<uint16_t>(EventId::GpuCommandBufferEnd);
       out << ",\"source_timestamp_unit\":\"" << (commandBuffer ? "ns" : "ticks") << '"';
       if (commandBuffer)
-        out << ",\"source_api\":\"WMT::CommandBuffer::"
+        out << ",\"source_api\":\"MTL4CommandBuffer::"
             << (e.phase == static_cast<uint8_t>(Phase::Begin) ? "gpuStartTime" : "gpuEndTime")
             << "\"";
       else
-        out << ",\"source_api\":\"MTLCounterSampleBuffer::timestamp "
+        out << ",\"source_api\":\"MTL4CounterHeap::timestamp "
             << (e.phase == static_cast<uint8_t>(Phase::Begin) ? "startOfVertex" : "endOfFragment")
             << "\"";
     }
