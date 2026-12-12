@@ -63,13 +63,11 @@ u32 makeSrc(u32 regType, u32 regNum, u32 swizzle = 0xE4u) {
 }
 
 dxmt9::core::ShaderRef makeShaderRef(std::uint64_t hash, const std::vector<u32>& words) {
-  dxmt9::core::ShaderRef ref{};
-  ref.kind = dxmt9::core::ShaderRef::Kind::Bytecode;
-  ref.hash = hash;
+  dxmt9::core::ShaderBytecode code;
   const auto* p = reinterpret_cast<const std::uint8_t*>(words.data());
-  ref.bytecode.bytes.assign(p, p + words.size() * sizeof(u32));
-  ref.bytecode.hash = hash;
-  return ref;
+  code.bytes.assign(p, p + words.size() * sizeof(u32));
+  code.hash = hash;
+  return dxmt9::core::ShaderRef::makeBytecode(hash, std::move(code));
 }
 
 // ---------------------------------------------------------------------------
@@ -481,34 +479,35 @@ void testStage3BMetal4SubpassFusionLiveGpuOracle() {
   req.consumerReadsOnlyPixelAligned = true;
 
   const auto goodPlan = planTbdrSubpassFusion(req);
-  require(goodPlan.eligible, "valid dead 1:1 producer->consumer pair must be fusion-eligible");
-  require(goodPlan.physicalColorCount == 2u, "fused pass must allocate 2 physical attachments");
-  require(goodPlan.producerLogicalToPhysical[0] == 0u, "producer logical 0 -> physical 0");
-  require(goodPlan.consumerLogicalToPhysical[0] == 1u, "consumer logical 0 -> physical 1");
-  require(goodPlan.consumerTileReadLogicalSlot == 1u && goodPlan.consumerTileReadPhysicalSlot == 0u,
+  require(goodPlan.has_value(), "valid dead 1:1 producer->consumer pair must be fusion-eligible");
+  require(goodPlan->physicalColorCount == 2u, "fused pass must allocate 2 physical attachments");
+  require(goodPlan->producerLogicalToPhysical[0] == 0u, "producer logical 0 -> physical 0");
+  require(goodPlan->consumerLogicalToPhysical[0] == 1u, "consumer logical 0 -> physical 1");
+  require(goodPlan->consumerTileReadLogicalSlot == 1u &&
+              goodPlan->consumerTileReadPhysicalSlot == 0u,
           "consumer tile-read logical 1 -> physical 0");
-  require(goodPlan.elidedStorePhysicalMask == 0x1u,
+  require(goodPlan->elidedStorePhysicalMask == 0x1u,
           "dead intermediate RT at physical 0 must elide DRAM store");
 
   // Negative: live after consumer MUST reject fusion!
   {
     auto badReq = req;
     badReq.producerRts[0].liveAfterConsumer = true;
-    require(!planTbdrSubpassFusion(badReq).eligible,
+    require(!planTbdrSubpassFusion(badReq).has_value(),
             "live-after-consumer producer RT must reject TBDR subpass fusion");
   }
   // Negative: non-1:1 consumer MUST reject fusion!
   {
     auto badReq = req;
     badReq.consumerReadsOnlyPixelAligned = false;
-    require(!planTbdrSubpassFusion(badReq).eligible,
+    require(!planTbdrSubpassFusion(badReq).has_value(),
             "non-1:1 consumer must reject TBDR subpass fusion");
   }
   // Negative: dimension mismatch MUST reject fusion!
   {
     auto badReq = req;
     badReq.consumerRts[0].width = 128u;
-    require(!planTbdrSubpassFusion(badReq).eligible,
+    require(!planTbdrSubpassFusion(badReq).has_value(),
             "dimension-mismatched consumer RT must reject TBDR subpass fusion");
   }
 
@@ -685,15 +684,15 @@ fragment float4 fs_consumer_tile(float4 srcTile [[color(1)]]) {
         id<MTL4RenderCommandEncoder> encFused = [cb4 renderCommandEncoderWithDescriptor:rpFused];
         // Subpass 0 (producer): logical 0 -> physical 0 (from goodPlan)
         const std::array<std::uint8_t, 8> prodMap = {
-            goodPlan.producerLogicalToPhysical[0], 1u, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu};
+            goodPlan->producerLogicalToPhysical[0], 1u, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu, 0xffu};
         require(dxmt9::metal4::applyColorAttachmentMap((__bridge void*)encFused, prodMap, 2u),
                 "applyColorAttachmentMap (subpass 0) failed");
         [encFused setRenderPipelineState:psoProdFused];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
         // Subpass 1 (consumer): logical 0 (out) -> physical 1, logical 1 ([[color(1)]] tile read) -> physical 0
-        const std::array<std::uint8_t, 8> consMap = {goodPlan.consumerLogicalToPhysical[0],
-                                                     goodPlan.consumerTileReadPhysicalSlot,
+        const std::array<std::uint8_t, 8> consMap = {goodPlan->consumerLogicalToPhysical[0],
+                                                     goodPlan->consumerTileReadPhysicalSlot,
                                                      0xffu,
                                                      0xffu,
                                                      0xffu,

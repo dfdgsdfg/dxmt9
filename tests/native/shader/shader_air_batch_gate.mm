@@ -2113,11 +2113,10 @@ int runBatchGate(const GateOptions& opts) {
 
   u64 decodedShaders = 0u;
   for (const auto& sh : uniqueShaders) {
-    ShaderRef ref{};
-    ref.kind = ShaderRef::Kind::Bytecode;
-    ref.bytecode.bytes = sh.bytes;
-    ref.bytecode.hash = sh.hash;
-    ref.hash = sh.hash;
+    ShaderBytecode code;
+    code.bytes = sh.bytes;
+    code.hash = sh.hash;
+    const ShaderRef ref = ShaderRef::makeBytecode(sh.hash, std::move(code));
 
     const auto decoded =
         dxmt9::translator::test::decodeD3DBytecodeForTest(ref, sh.isVertex, DrawDesc{});

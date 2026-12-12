@@ -23,6 +23,7 @@
 #include "../shader/dxmt9_shader_translator.hpp"
 #include "../shader/dxmt9_vs_const_banks.hpp"
 #include "log/log.hpp"
+#include "../../util/util_overloaded.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -481,7 +482,9 @@ ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept {
 std::optional<detail::DrawShaderSources> detail::makeContainedDrawShaderSources(
     const drawshader::ShaderSourceContext& shaderSource, u64 variantHash) {
   auto shaderHash = [](const core::ShaderRef& shader) {
-    return shader.hash != 0 ? shader.hash : shader.bytecode.hash;
+    if (shader.hash != 0) return shader.hash;
+    const auto* bc = shader.bytecode();
+    return bc ? bc->hash : 0ull;
   };
   auto logError = [&](const std::string& message) {
     util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
@@ -546,10 +549,14 @@ u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key) noexcept {
 }  // namespace
 
 u64 detail::makeBackendShaderIdentityHash(const core::ShaderRef& shader) noexcept {
-  if (shader.kind != core::ShaderRef::Kind::FixedFunctionPixel || !shader.pixelKey.has_value()) {
-    return shader.hash;
-  }
-  return hashFfpPixelBackendIdentity(*shader.pixelKey);
+  return std::visit(
+      util::Overloaded{
+          [&](const core::ShaderRef::FfpPixelPayload& p) -> u64 {
+            return hashFfpPixelBackendIdentity(p.key);
+          },
+          [&](const auto&) -> u64 { return shader.hash; },
+      },
+      shader.payload);
 }
 
 template <typename StateOr>
@@ -1300,9 +1307,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
 
     if (preferred == ShaderBackendKind::DirectAir && !key.usesColorAttachmentMapping &&
         shaderSource.fusedTileInputSampler >= core::kMaxFragmentSamplers &&
-        shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
-        (key.fragmentlessDepthOnly ||
-         shaderSource.pixelShader.kind == core::ShaderRef::Kind::Bytecode)) {
+        shaderSource.vertexShader.isBytecode() &&
+        (key.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
       auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.vertexShader, true,
                                                                     shaderSource);
       auto vsIr = ir::lowerD3dbcToSsaIr(vsDec);
@@ -1688,7 +1694,7 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   key.sourceLayoutVersion = kShaderSourceLayoutVersion;
   key.debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
   key.debugEnvKey = currentShaderSourceDebugEnvKey(forceTextureWhiteOverride);
-  const auto layout = vertexShader.kind == core::ShaderRef::Kind::FixedFunctionVertex
+  const auto layout = vertexShader.isFfpVertex()
                           ? ffp::decodeFixedFunctionVertexLayout(vertexDecl)
                           : std::optional<ffp::FixedFunctionVertexLayout>{};
   const u64 layoutHash = layout ? layout->hash : ffp::hashVertexDeclaration(vertexDecl);

@@ -214,13 +214,12 @@ u32 makeLabelToken(u32 label) {
 }
 
 ShaderRef makeShader(std::span<const u32> words) {
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
+  ShaderBytecode code;
   const auto* first = reinterpret_cast<const u8*>(words.data());
   const auto* last = reinterpret_cast<const u8*>(words.data() + words.size());
-  shader.bytecode.bytes.assign(first, last);
-  shader.bytecode.hash = hashBytes(std::as_bytes(words));
-  return shader;
+  code.bytes.assign(first, last);
+  code.hash = hashBytes(std::as_bytes(words));
+  return ShaderRef::makeBytecode(0ull, std::move(code));
 }
 
 std::expected<std::string, std::string> tryTranslatePixel(std::span<const u32> words) {
@@ -1993,8 +1992,7 @@ void testFfpFogTailIsCompileTimeGated() {
   FfpPixelKey key{};
   key.fogMode = FogMode::Linear;
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
 
   const auto inactive =
       dxmt9::ffp::makeFfpPixelSource(key, dxmt9::drawshader::makeShaderSourceContext(desc));
@@ -2334,8 +2332,7 @@ void testFfpMipLodBiasEmitsShaderSideBias() {
   key.stages[0].colorOp = static_cast<u32>(TextureOp::SelectArg1);
   key.stages[0].colorArg1 = 2u;  // D3DTA_TEXTURE
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   desc.textures[0].handle = Handle{1u};
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.samplerLodBias = true;
@@ -2357,8 +2354,7 @@ void testFfpMipLodBiasClearOmitsShaderSideBias() {
   key.stages[0].colorOp = static_cast<u32>(TextureOp::SelectArg1);
   key.stages[0].colorArg1 = 2u;  // D3DTA_TEXTURE
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   desc.textures[0].handle = Handle{1u};
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.samplerLodBias = false;
@@ -2374,8 +2370,7 @@ void testFfpFetch4GatherEmission() {
   key.stages[0].colorOp = static_cast<u32>(TextureOp::SelectArg1);
   key.stages[0].colorArg1 = 2u;  // D3DTA_TEXTURE
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   desc.textures[0].handle = Handle{1u};
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.fetch4SamplerMask = 1u;
@@ -2394,8 +2389,7 @@ void testFfpSampledDepthUsesTypedDirectBinding() {
   key.stages[0].colorOp = static_cast<u32>(TextureOp::SelectArg1);
   key.stages[0].colorArg1 = 2u;  // D3DTA_TEXTURE
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   desc.textures[0].handle = Handle{1u};
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.sampledDepthTextureMask = 1u;
@@ -2413,8 +2407,7 @@ void testFfpSampledDepthWhiteProbePreservesBinding() {
   key.stages[0].colorOp = static_cast<u32>(TextureOp::SelectArg1);
   key.stages[0].colorArg1 = 2u;
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   desc.textures[0].handle = Handle{1u};
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.sampledDepthTextureMask = 1u;
@@ -2464,8 +2457,7 @@ void testFfpAlphaTestDebugStripOmitsDiscard() {
   key.stages[0].colorOp = static_cast<u32>(TextureOp::SelectArg1);
   key.stages[0].colorArg1 = 2u;  // D3DTA_TEXTURE
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   desc.textures[0].handle = Handle{1u};
   desc.rs.values[RS_ALPHA_TEST_ENABLE] = 1u;
   desc.rs.values[RS_ALPHA_FUNC] = static_cast<u32>(CompareFunc::GreaterEqual);

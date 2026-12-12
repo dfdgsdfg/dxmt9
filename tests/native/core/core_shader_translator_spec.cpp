@@ -151,18 +151,16 @@ void testPixelShaderDepthOutputTranslation() {
       0x802f0801u, 0xa0000000u, 0x02000001u, 0x902f0800u, 0xa0000000u, 0x0000ffffu,
   };
 
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
-  shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(bytecode.data()),
-                               reinterpret_cast<const u8*>(bytecode.data() + bytecode.size()));
-  shader.bytecode.hash =
-      hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
+  ShaderBytecode code;
+  code.bytes.assign(reinterpret_cast<const u8*>(bytecode.data()),
+                    reinterpret_cast<const u8*>(bytecode.data() + bytecode.size()));
+  code.hash = hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
+  const ShaderRef shader = ShaderRef::makeBytecode(0ull, std::move(code));
 
   DrawDesc desc{};
   desc.pixelShader = shader;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(
-                          shader, dxmt9::drawshader::makeShaderSourceContext(desc))
-                          .value();
+      shader, dxmt9::drawshader::makeShaderSourceContext(desc)).value();
   check(source.find("float depth [[depth(any)]]") != std::string::npos,
         "pixel shader oDepth emits Metal depth output");
   check(source.find("result.depth =") != std::string::npos,
@@ -176,18 +174,16 @@ void testPixelShaderSamplerRegisterTranslation() {
       0xa0e40802u, 0x02000001u, 0x800f0800u, 0x80e40000u, 0x0000ffffu,
   };
 
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
-  shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(bytecode.data()),
-                               reinterpret_cast<const u8*>(bytecode.data() + bytecode.size()));
-  shader.bytecode.hash =
-      hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
+  ShaderBytecode code;
+  code.bytes.assign(reinterpret_cast<const u8*>(bytecode.data()),
+                    reinterpret_cast<const u8*>(bytecode.data() + bytecode.size()));
+  code.hash = hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
+  const ShaderRef shader = ShaderRef::makeBytecode(0ull, std::move(code));
 
   DrawDesc desc{};
   desc.pixelShader = shader;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(
-                          shader, dxmt9::drawshader::makeShaderSourceContext(desc))
-                          .value();
+      shader, dxmt9::drawshader::makeShaderSourceContext(desc)).value();
   checkContains(source, "texture2d<float> tex2 [[texture(2)]]",
                 "pixel shader declares sampler texture slot");
   checkContains(source, "sampler samp2 [[sampler(2)]]", "pixel shader declares sampler state slot");
@@ -213,18 +209,16 @@ void testPixelShaderInputSemanticTranslation() {
       0xa0e40802u, 0x02000001u, 0x800f0800u, 0x80e40000u, 0x0000ffffu,
   };
 
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
-  shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(bytecode.data()),
-                               reinterpret_cast<const u8*>(bytecode.data() + bytecode.size()));
-  shader.bytecode.hash =
-      hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
+  ShaderBytecode code;
+  code.bytes.assign(reinterpret_cast<const u8*>(bytecode.data()),
+                    reinterpret_cast<const u8*>(bytecode.data() + bytecode.size()));
+  code.hash = hashBytes(std::as_bytes(std::span<const u32>(bytecode.data(), bytecode.size())));
+  const ShaderRef shader = ShaderRef::makeBytecode(0ull, std::move(code));
 
   DrawDesc desc{};
   desc.pixelShader = shader;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(
-                          shader, dxmt9::drawshader::makeShaderSourceContext(desc))
-                          .value();
+      shader, dxmt9::drawshader::makeShaderSourceContext(desc)).value();
   checkContains(source, "in.texcoord0", "ps_3_0 dcl_texcoord input maps to texcoord");
   checkContains(source, "tex2.sample(samp2", "ps_3_0 input semantic sample keeps sampler register");
   if (getenvFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP")) {
@@ -257,11 +251,11 @@ void testVertexShaderOutputSemanticTranslation() {
   words.push_back(makeSrcToken(kD3DSPR_CONST, 1));
   words.push_back(kD3DSIO_END);
 
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
-  shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(words.data()),
-                               reinterpret_cast<const u8*>(words.data() + words.size()));
-  shader.bytecode.hash = hashBytes(std::as_bytes(std::span<const u32>(words.data(), words.size())));
+  ShaderBytecode code;
+  code.bytes.assign(reinterpret_cast<const u8*>(words.data()),
+                    reinterpret_cast<const u8*>(words.data() + words.size()));
+  code.hash = hashBytes(std::as_bytes(std::span<const u32>(words.data(), words.size())));
+  const ShaderRef shader = ShaderRef::makeBytecode(0ull, std::move(code));
 
   DrawDesc desc{};
   desc.vertexShader = shader;

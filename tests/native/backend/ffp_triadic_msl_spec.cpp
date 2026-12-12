@@ -71,8 +71,7 @@ void checkNotContains(const std::string& haystack, std::string_view needle,
 // `texColor0` and runs the texop dispatch.
 dxmt9::drawshader::ShaderSourceContext makeContext(const FfpPixelKey& key) {
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   auto layout = makeDrawShaderLayoutContext(desc);
   auto hot = makeFlatDrawStateRecord(desc);
   auto ctx = dxmt9::drawshader::makeShaderSourceContext(layout, hot);
@@ -82,8 +81,7 @@ dxmt9::drawshader::ShaderSourceContext makeContext(const FfpPixelKey& key) {
 
 dxmt9::drawshader::ShaderSourceContext makeUnboundContext(const FfpPixelKey& key) {
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   auto layout = makeDrawShaderLayoutContext(desc);
   auto hot = makeFlatDrawStateRecord(desc);
   return dxmt9::drawshader::makeShaderSourceContext(layout, hot);
@@ -92,8 +90,7 @@ dxmt9::drawshader::ShaderSourceContext makeUnboundContext(const FfpPixelKey& key
 dxmt9::drawshader::ShaderSourceContext makeSingleStageContext(const FfpPixelKey& key,
                                                               size_t stage) {
   DrawDesc desc{};
-  desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-  desc.pixelShader.pixelKey = key;
+  desc.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
   auto layout = makeDrawShaderLayoutContext(desc);
   auto hot = makeFlatDrawStateRecord(desc);
   auto ctx = dxmt9::drawshader::makeShaderSourceContext(layout, hot);

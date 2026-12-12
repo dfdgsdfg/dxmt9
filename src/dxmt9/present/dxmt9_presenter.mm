@@ -301,7 +301,7 @@ Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint6
                    : protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::LegacyMacdrvSymbols)
                        ? presentimpl::acquireLegacyLayerForHwnd(hwnd, 0ull)
                        : presentimpl::LayerAcquisition{}),
-      layer_(acquisition_.layerHandle),
+      layer_(acquisition_.layerHandle()),
       policy_(resolveAcquirePolicyFromEnv()),
       archive_(archive),
       archivePath_(archivePath) {}

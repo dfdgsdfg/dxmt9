@@ -53,13 +53,11 @@ constexpr u32 makeSrc(u32 regType, u32 regNum, u32 swizzle = 0xe4u, u32 srcMod =
 }
 
 ShaderRef makeShaderRef(u64 hash, const std::vector<u32>& words) {
-  ShaderRef ref{};
-  ref.kind = ShaderRef::Kind::Bytecode;
-  ref.hash = hash;
+  ShaderBytecode code;
   const auto* p = reinterpret_cast<const std::uint8_t*>(words.data());
-  ref.bytecode.bytes.assign(p, p + words.size() * sizeof(u32));
-  ref.bytecode.hash = hash;
-  return ref;
+  code.bytes.assign(p, p + words.size() * sizeof(u32));
+  code.hash = hash;
+  return ShaderRef::makeBytecode(hash, std::move(code));
 }
 
 // Model-code binding test mirroring specs/verification/tla/ShaderDualBackendCache.tla

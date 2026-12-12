@@ -64,13 +64,12 @@ u32 makeDclSamplerToken(u32 textureType = 2u) {
 }
 
 ShaderRef makeShaderRef(std::span<const u32> words) {
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
+  ShaderBytecode code;
   const auto* first = reinterpret_cast<const u8*>(words.data());
   const auto* last = reinterpret_cast<const u8*>(words.data() + words.size());
-  shader.bytecode.bytes.assign(first, last);
-  shader.bytecode.hash = hashBytes(std::as_bytes(words));
-  return shader;
+  code.bytes.assign(first, last);
+  code.hash = hashBytes(std::as_bytes(words));
+  return ShaderRef::makeBytecode(0ull, std::move(code));
 }
 
 std::vector<u32> buildStructuredVertexShader(const Dxmt9ShaderLoweringCommand& cmd) {

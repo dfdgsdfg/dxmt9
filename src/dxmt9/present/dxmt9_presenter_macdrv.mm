@@ -255,20 +255,19 @@ void traceEvent(const char* event, u64 seqId, u64 hwnd) {
 }
 
 LayerAcquisition borrowLayerForHwnd(u64 hwnd, u64 layerToken, u64 seqId) {
-  LayerAcquisition result{};
   if (!hwnd || !layerToken) {
-    return result;
+    return {};
   }
   traceEvent("layer.ensure.begin", seqId, hwnd);
-  result.layerHandle = static_cast<obj_handle_t>(layerToken);
+  LayerAcquisition result{};
+  result.state = BorrowedLayer{static_cast<obj_handle_t>(layerToken)};
   traceEvent("extescape-layer.ok", seqId, hwnd);
   return result;
 }
 
 LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
-  LayerAcquisition result{};
   if (!hwnd) {
-    return result;
+    return {};
   }
   traceEvent("legacy-layer.ensure.begin", seqId, hwnd);
 
@@ -278,7 +277,6 @@ LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
   // supported.
   auto macdrvDevice = WMT::CreateMacdrvMetalDevice();
   if (macdrvDevice) {
-    result.macdrvDeviceHandle = macdrvDevice.handle;
     traceEvent("metal-device.ok", seqId, hwnd);
 
     WMT::MetalLayer layer;
@@ -288,47 +286,45 @@ LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
       // Retain the layer for ourselves; winemetal returns +1 on the view but
       // the layer is -[macdrv_view metalLayer] which is +0.
       NSObject_retain(layer.handle);
-      result.layerHandle = layer.handle;
-      result.metalViewHandle = metalView.handle;
-      result.ownsLayer = true;
-      if (!legacyHostViewClaims().retain(result.metalViewHandle)) {
-        result.metalViewHandle = 0;
-        NSObject_release(result.layerHandle);
-        result.layerHandle = 0;
-        result.ownsLayer = false;
-        WMT::MacdrvMetalDevice{result.macdrvDeviceHandle}.release();
-        result.macdrvDeviceHandle = 0;
+      if (!legacyHostViewClaims().retain(metalView.handle)) {
+        NSObject_release(layer.handle);
+        macdrvDevice.release();
         traceEvent("metal-view.claim-failed", seqId, hwnd);
         return {};
       }
+      LayerAcquisition result{};
+      result.state = OwnedLegacyLayer{layer.handle, metalView.handle, macdrvDevice.handle};
       return result;
     }
     traceEvent("metal-view.nil", seqId, hwnd);
+    macdrvDevice.release();
   } else {
     traceEvent("metal-device.nil", seqId, hwnd);
   }
 
   traceEvent("legacy-view.nil", seqId, hwnd);
-  releaseLayerAcquisition(result);
-  return result;
+  return {};
 }
 
 void releaseLayerAcquisition(LayerAcquisition& acquisition) {
-  if (acquisition.metalViewHandle) {
-    if (legacyHostViewClaims().release(acquisition.metalViewHandle)) {
-      WMT::MacdrvMetalView{acquisition.metalViewHandle}.release();
-    }
-    acquisition.metalViewHandle = 0;
-  }
-  if (acquisition.layerHandle && acquisition.ownsLayer) {
-    NSObject_release(acquisition.layerHandle);
-  }
-  acquisition.layerHandle = 0;
-  acquisition.ownsLayer = false;
-  if (acquisition.macdrvDeviceHandle) {
-    WMT::MacdrvMetalDevice{acquisition.macdrvDeviceHandle}.release();
-    acquisition.macdrvDeviceHandle = 0;
-  }
+  std::visit(
+      util::Overloaded{
+          [](std::monostate) {},
+          [](const BorrowedLayer&) {},
+          [](const OwnedLegacyLayer& layer) {
+            if (layer.metalViewHandle && legacyHostViewClaims().release(layer.metalViewHandle)) {
+              WMT::MacdrvMetalView{layer.metalViewHandle}.release();
+            }
+            if (layer.layerHandle) {
+              NSObject_release(layer.layerHandle);
+            }
+            if (layer.macdrvDeviceHandle) {
+              WMT::MacdrvMetalDevice{layer.macdrvDeviceHandle}.release();
+            }
+          },
+      },
+      acquisition.state);
+  acquisition.state = std::monostate{};
 }
 
 }  // namespace dxmt9::presentimpl

@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace dxmt9 {
@@ -931,11 +932,56 @@ struct ShaderRef {
     FixedFunctionPixel,
   };
 
-  Kind kind = Kind::None;
+  struct BytecodePayload {
+    ShaderBytecode bytecode;
+    friend bool operator==(const BytecodePayload&, const BytecodePayload&) = default;
+  };
+  struct FfpVertexPayload {
+    FfpVertexKey key;
+    friend bool operator==(const FfpVertexPayload&, const FfpVertexPayload&) = default;
+  };
+  struct FfpPixelPayload {
+    FfpPixelKey key;
+    friend bool operator==(const FfpPixelPayload&, const FfpPixelPayload&) = default;
+  };
+
+  using Payload =
+      std::variant<std::monostate, BytecodePayload, FfpVertexPayload, FfpPixelPayload>;
+
   u64 hash = 0;
-  ShaderBytecode bytecode;
-  std::optional<FfpVertexKey> vertexKey;
-  std::optional<FfpPixelKey> pixelKey;
+  Payload payload{};
+
+  static ShaderRef makeBytecode(u64 hashValue, ShaderBytecode code) {
+    return ShaderRef{hashValue, BytecodePayload{std::move(code)}};
+  }
+  static ShaderRef makeFfpVertex(u64 hashValue, FfpVertexKey key) {
+    return ShaderRef{hashValue, FfpVertexPayload{std::move(key)}};
+  }
+  static ShaderRef makeFfpPixel(u64 hashValue, FfpPixelKey key) {
+    return ShaderRef{hashValue, FfpPixelPayload{std::move(key)}};
+  }
+
+  Kind kind() const noexcept { return static_cast<Kind>(payload.index()); }
+  bool isBytecode() const noexcept { return std::holds_alternative<BytecodePayload>(payload); }
+  bool isFfpVertex() const noexcept { return std::holds_alternative<FfpVertexPayload>(payload); }
+  bool isFfpPixel() const noexcept { return std::holds_alternative<FfpPixelPayload>(payload); }
+
+  const ShaderBytecode* bytecode() const noexcept {
+    if (const auto* p = std::get_if<BytecodePayload>(&payload)) return &p->bytecode;
+    return nullptr;
+  }
+  ShaderBytecode* bytecode() noexcept {
+    if (auto* p = std::get_if<BytecodePayload>(&payload)) return &p->bytecode;
+    return nullptr;
+  }
+  const FfpVertexKey* vertexKey() const noexcept {
+    if (const auto* p = std::get_if<FfpVertexPayload>(&payload)) return &p->key;
+    return nullptr;
+  }
+  const FfpPixelKey* pixelKey() const noexcept {
+    if (const auto* p = std::get_if<FfpPixelPayload>(&payload)) return &p->key;
+    return nullptr;
+  }
 
   friend bool operator==(const ShaderRef&, const ShaderRef&) = default;
 };

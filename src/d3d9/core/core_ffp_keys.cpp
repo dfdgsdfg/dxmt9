@@ -1,4 +1,5 @@
 #include "dxmt9/core.hpp"
+#include "util_overloaded.hpp"
 
 #include <algorithm>
 #include <array>
@@ -210,9 +211,15 @@ u64 hashVertexDeclElements(const VertexDeclSnapshot& decl) {
 }
 
 u64 hashShaderRefSummary(const ShaderRef& shader) {
-  u64 hash = hashCombine(kFnvOffset, static_cast<u64>(shader.kind));
+  u64 hash = hashCombine(kFnvOffset, static_cast<u64>(shader.kind()));
   hash = hashCombine(hash, shader.hash);
-  hash = hashCombine(hash, shader.bytecode.hash);
+  const u64 bcHash = std::visit(
+      util::Overloaded{
+          [](const ShaderRef::BytecodePayload& p) -> u64 { return p.bytecode.hash; },
+          [](const auto&) -> u64 { return 0ull; },
+      },
+      shader.payload);
+  hash = hashCombine(hash, bcHash);
   return hash;
 }
 
@@ -347,8 +354,8 @@ FlatDrawStateKey makeFlatDrawStateKey(const DrawDesc& desc) {
   key.vertexElementCount = static_cast<u32>(desc.vertexDecl.elements.size());
   key.fvf = desc.vertexDecl.fvf;
   key.vertexDeclHash = hashVertexDeclElements(desc.vertexDecl);
-  key.vertexShaderKind = desc.vertexShader.kind;
-  key.pixelShaderKind = desc.pixelShader.kind;
+  key.vertexShaderKind = desc.vertexShader.kind();
+  key.pixelShaderKind = desc.pixelShader.kind();
   key.vertexShaderHash = hashShaderRefSummary(desc.vertexShader);
   key.pixelShaderHash = hashShaderRefSummary(desc.pixelShader);
   key.vertexConstantsHash = hashTrivial(desc.vsConst);

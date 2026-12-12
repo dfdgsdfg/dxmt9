@@ -69,25 +69,26 @@ void testClassifyRejectsTooLargeFootprint() {
   // 64 KB exact is eligible; 64 KB + 1 byte is not.
   const auto eligibleAtThreshold =
       m.classifyTexture(kHeapEligibilityFootprintBytes, Pool::Default, 0u);
-  check(eligibleAtThreshold.eligible, "classifyTexture: footprint at threshold should be eligible");
-  check(eligibleAtThreshold.family == HeapFamily::PrivateTexture,
+  check(eligibleAtThreshold.has_value(),
+        "classifyTexture: footprint at threshold should be eligible");
+  check(*eligibleAtThreshold == HeapFamily::PrivateTexture,
         "classifyTexture: DEFAULT pool maps to PrivateTexture family");
 
   const auto rejectedOverThreshold =
       m.classifyTexture(kHeapEligibilityFootprintBytes + 1u, Pool::Default, 0u);
-  check(!rejectedOverThreshold.eligible,
+  check(!rejectedOverThreshold.has_value(),
         "classifyTexture: footprint over threshold must be rejected");
 
   const auto bufBelow = m.classifyBuffer(2048u, Pool::Default, 0u);
-  check(bufBelow.eligible && bufBelow.family == HeapFamily::SharedBuffer,
+  check(bufBelow.has_value() && *bufBelow == HeapFamily::SharedBuffer,
         "classifyBuffer: small static DEFAULT buffer maps to SharedBuffer family");
 
   const auto bufManaged = m.classifyBuffer(2048u, Pool::Managed, 0u);
-  check(!bufManaged.eligible,
+  check(!bufManaged.has_value(),
         "classifyBuffer: MANAGED buffer uses renameRing and must stay off heaps");
 
   const auto bufRejected = m.classifyBuffer(kHeapEligibilityFootprintBytes + 1u, Pool::Default, 0u);
-  check(!bufRejected.eligible, "classifyBuffer: footprint over threshold must be rejected");
+  check(!bufRejected.has_value(), "classifyBuffer: footprint over threshold must be rejected");
 }
 
 void testClassifyRejectsRenderTargetAndDepthStencil() {
@@ -96,13 +97,14 @@ void testClassifyRejectsRenderTargetAndDepthStencil() {
   HeapManager m;
   initManager(m, /*hasUnifiedMemory=*/true);
   const auto rt = m.classifyTexture(1024u, Pool::Default, UsageRenderTarget);
-  check(!rt.eligible, "classifyTexture: UsageRenderTarget must always allocate direct");
+  check(!rt.has_value(), "classifyTexture: UsageRenderTarget must always allocate direct");
 
   const auto ds = m.classifyTexture(1024u, Pool::Default, UsageDepthStencil);
-  check(!ds.eligible, "classifyTexture: UsageDepthStencil must always allocate direct");
+  check(!ds.has_value(), "classifyTexture: UsageDepthStencil must always allocate direct");
 
   const auto dynBuf = m.classifyBuffer(1024u, Pool::Default, UsageDynamic);
-  check(!dynBuf.eligible, "classifyBuffer: UsageDynamic (rename ring) must always allocate direct");
+  check(!dynBuf.has_value(),
+        "classifyBuffer: UsageDynamic (rename ring) must always allocate direct");
 }
 
 void testClassifyManagedDependsOnUnifiedMemory() {
@@ -112,13 +114,13 @@ void testClassifyManagedDependsOnUnifiedMemory() {
   HeapManager unified;
   initManager(unified, /*hasUnifiedMemory=*/true);
   const auto unifiedManaged = unified.classifyTexture(1024u, Pool::Managed, 0u);
-  check(unifiedManaged.eligible && unifiedManaged.family == HeapFamily::SharedTextureUm,
+  check(unifiedManaged.has_value() && *unifiedManaged == HeapFamily::SharedTextureUm,
         "classifyTexture: MANAGED on unified memory targets SharedTextureUm");
 
   HeapManager discrete;
   initManager(discrete, /*hasUnifiedMemory=*/false);
   const auto discreteManaged = discrete.classifyTexture(1024u, Pool::Managed, 0u);
-  check(!discreteManaged.eligible,
+  check(!discreteManaged.has_value(),
         "classifyTexture: MANAGED on discrete memory must allocate direct");
 }
 
@@ -127,13 +129,13 @@ void testClassifyRejectsSystemMemAndScratchPools() {
   using namespace dxmt9::core;
   HeapManager m;
   initManager(m, /*hasUnifiedMemory=*/true);
-  check(!m.classifyTexture(512u, Pool::SystemMem, 0u).eligible,
+  check(!m.classifyTexture(512u, Pool::SystemMem, 0u).has_value(),
         "classifyTexture: SystemMem pool never allocates a Metal texture");
-  check(!m.classifyTexture(512u, Pool::Scratch, 0u).eligible,
+  check(!m.classifyTexture(512u, Pool::Scratch, 0u).has_value(),
         "classifyTexture: Scratch pool never allocates a Metal texture");
-  check(!m.classifyBuffer(512u, Pool::SystemMem, 0u).eligible,
+  check(!m.classifyBuffer(512u, Pool::SystemMem, 0u).has_value(),
         "classifyBuffer: SystemMem pool stays on the shadow path");
-  check(!m.classifyBuffer(512u, Pool::Scratch, 0u).eligible,
+  check(!m.classifyBuffer(512u, Pool::Scratch, 0u).has_value(),
         "classifyBuffer: Scratch pool stays on the shadow path");
 }
 
@@ -141,9 +143,9 @@ void testUninitializedManagerNeverEligible() {
   using namespace dxmt9::resources;
   using namespace dxmt9::core;
   HeapManager m;  // not init'd
-  check(!m.classifyTexture(1024u, Pool::Default, 0u).eligible,
+  check(!m.classifyTexture(1024u, Pool::Default, 0u).has_value(),
         "uninitialized HeapManager rejects all classify requests");
-  check(!m.classifyBuffer(1024u, Pool::Default, 0u).eligible,
+  check(!m.classifyBuffer(1024u, Pool::Default, 0u).has_value(),
         "uninitialized HeapManager rejects all buffer requests too");
   check(m.totalInstanceCount() == 0u, "uninitialized HeapManager reports zero instances");
   // retireFreedHeaps is a no-op on an empty manager.

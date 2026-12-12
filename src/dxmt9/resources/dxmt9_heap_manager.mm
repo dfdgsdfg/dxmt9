@@ -75,56 +75,56 @@ void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
   }
 }
 
-HeapEligibility HeapManager::classifyTexture(u64 footprintBytes, core::Pool pool,
-                                             u32 usage) const noexcept {
+std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core::Pool pool,
+                                                       u32 usage) const noexcept {
   if (!initialized_) {
-    return {};
+    return std::nullopt;
   }
   if (footprintBytes == 0 || footprintBytes > kHeapEligibilityFootprintBytes) {
-    return {};
+    return std::nullopt;
   }
   if (usageBlocksHeap(usage)) {
-    return {};
+    return std::nullopt;
   }
   switch (pool) {
     case core::Pool::Default:
       // R-BACK-14.1 PrivateTexture family: D3DPOOL_DEFAULT non-RT non-DS
       // small textures. Storage is Private regardless of unified-memory
       // probe — DEFAULT textures never live on Shared (R-BACK-5.7).
-      return {true, HeapFamily::PrivateTexture};
+      return HeapFamily::PrivateTexture;
     case core::Pool::Managed:
       // R-BACK-14.1 SharedTextureUm: MANAGED textures only land in a
       // shared heap on a unified-memory device. On discrete the storage
       // mode is Managed and the heap profile (Shared) does not match.
       if (hasUnifiedMemory_) {
-        return {true, HeapFamily::SharedTextureUm};
+        return HeapFamily::SharedTextureUm;
       }
-      return {};
+      return std::nullopt;
     case core::Pool::SystemMem:
     case core::Pool::Scratch:
       // SystemMem / Scratch never allocate WMT textures (Pool::createTexture
       // skips the device.newTexture call), so heap-eligibility doesn't
       // apply.
-      return {};
+      return std::nullopt;
   }
-  return {};
+  return std::nullopt;
 }
 
-HeapEligibility HeapManager::classifyBuffer(u64 footprintBytes, core::Pool pool,
-                                            u32 usage) const noexcept {
+std::optional<HeapFamily> HeapManager::classifyBuffer(u64 footprintBytes, core::Pool pool,
+                                                      u32 usage) const noexcept {
   if (!initialized_) {
-    return {};
+    return std::nullopt;
   }
   if (footprintBytes == 0 || footprintBytes > kHeapEligibilityFootprintBytes) {
-    return {};
+    return std::nullopt;
   }
   if (usageBlocksHeap(usage)) {
-    return {};
+    return std::nullopt;
   }
   if (pool == core::Pool::Default) {
-    return {true, HeapFamily::SharedBuffer};
+    return HeapFamily::SharedBuffer;
   }
-  return {};
+  return std::nullopt;
 }
 
 HeapManager::Instance* HeapManager::growFamily(Family& family) {

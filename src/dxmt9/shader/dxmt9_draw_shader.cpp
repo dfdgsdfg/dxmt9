@@ -4,6 +4,7 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_translator.hpp"
+#include "../../util/util_overloaded.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -66,16 +67,15 @@ std::uint32_t activeFragmentTextureMaskForShader(const ShaderRef& pixelShader,
                                                  std::uint32_t textureMask) {
   constexpr std::uint32_t fragmentMask = (1u << core::kMaxFragmentSamplers) - 1u;
   std::uint32_t activeMask = textureMask & fragmentMask;
-  if (pixelShader.kind != ShaderRef::Kind::FixedFunctionPixel ||
-      !pixelShader.pixelKey.has_value()) {
+  const auto* key = pixelShader.pixelKey();
+  if (!key) {
     return activeMask;
   }
 
   std::uint32_t ffpMask = 0u;
-  const auto& key = *pixelShader.pixelKey;
   for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
-    const bool stageEnabled = key.stages[stage].colorOp != static_cast<u32>(TextureOp::Disable) ||
-                              key.stages[stage].alphaOp != static_cast<u32>(TextureOp::Disable);
+    const bool stageEnabled = key->stages[stage].colorOp != static_cast<u32>(TextureOp::Disable) ||
+                              key->stages[stage].alphaOp != static_cast<u32>(TextureOp::Disable);
     if (stageEnabled) {
       ffpMask |= 1u << stage;
     }
@@ -189,19 +189,25 @@ shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& 
   }
 
   shaders::VSOutLayout layout = shaders::fullVSOutLayout();
-  if (context.pixelShader.kind == ShaderRef::Kind::Bytecode) {
-    layout = translator::collectTranslatedFragmentVaryingLiveness(context.pixelShader, context);
-  } else if (context.pixelShader.kind == ShaderRef::Kind::FixedFunctionPixel &&
-             context.pixelShader.pixelKey.has_value()) {
-    std::uint32_t textureMask = 0u;
-    for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
-      if (context.textures[stage]) {
-        textureMask |= 1u << stage;
-      }
-    }
-    layout = ffpPixelVaryingLivenessImpl(*context.pixelShader.pixelKey, textureMask,
-                                         context.fogActive, context.stripFogForDebug);
-  }
+  std::visit(
+      util::Overloaded{
+          [&](const ShaderRef::BytecodePayload&) {
+            layout =
+                translator::collectTranslatedFragmentVaryingLiveness(context.pixelShader, context);
+          },
+          [&](const ShaderRef::FfpPixelPayload& p) {
+            std::uint32_t textureMask = 0u;
+            for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
+              if (context.textures[stage]) {
+                textureMask |= 1u << stage;
+              }
+            }
+            layout = ffpPixelVaryingLivenessImpl(p.key, textureMask, context.fogActive,
+                                                 context.stripFogForDebug);
+          },
+          [](const auto&) {},
+      },
+      context.pixelShader.payload);
   // point_size is consumed by rasterization only for D3DPT_POINTLIST draws.
   layout.pointSize = context.isPointPrimitive;
   return layout;
@@ -246,48 +252,64 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
 
 std::expected<std::string, std::string> makeDrawShaderSource(const ShaderSourceContext& context,
                                                              bool vertex) {
-  if (vertex) {
-    if (context.vertexShader.kind == ShaderRef::Kind::Bytecode) {
-      auto source = translator::makeTranslatedVertexSource(context.vertexShader, context);
-      if (!source) {
-        return std::unexpected(std::move(source.error()));
-      }
-      maybeDumpShaderSource("translated-vs", context.vertexShader.hash, *source);
+  auto makeBuiltin = [&](const ShaderRef& shader, bool isVs) -> std::string {
+    const u64 variantHash = shader.hash ^ context.clipPlaneMask ^ context.sampleCount;
+    if (isVs) {
+      auto source = context.textures[0] ? shaders::makeTexturedVertexSource(variantHash)
+                                        : shaders::makeGenericVertexSource(variantHash);
+      maybeDumpShaderSource("builtin-vs", variantHash, source);
       return source;
     }
-    if (context.vertexShader.kind == ShaderRef::Kind::FixedFunctionVertex &&
-        context.vertexShader.vertexKey) {
-      auto source = ffp::makeFfpVertexSource(*context.vertexShader.vertexKey, context);
-      maybeDumpShaderSource("ffp-vs", context.vertexShader.hash, source);
-      return source;
-    }
-    const u64 variantHash = context.vertexShader.hash ^ context.clipPlaneMask ^ context.sampleCount;
-    auto source = context.textures[0] ? shaders::makeTexturedVertexSource(variantHash)
-                                      : shaders::makeGenericVertexSource(variantHash);
-    maybeDumpShaderSource("builtin-vs", variantHash, source);
+    auto source = context.textures[0] ? shaders::makeTexturedFragmentSource(variantHash)
+                                      : shaders::makeGenericFragmentSource(
+                                            ColorRGBA{1.0f, 1.0f, 1.0f, 1.0f}, variantHash);
+    maybeDumpShaderSource("builtin-fs", variantHash, source);
     return source;
+  };
+
+  if (vertex) {
+    return std::visit(
+        util::Overloaded{
+            [&](const ShaderRef::BytecodePayload&) -> std::expected<std::string, std::string> {
+              auto source = translator::makeTranslatedVertexSource(context.vertexShader, context);
+              if (!source) {
+                return std::unexpected(std::move(source.error()));
+              }
+              maybeDumpShaderSource("translated-vs", context.vertexShader.hash, *source);
+              return source;
+            },
+            [&](const ShaderRef::FfpVertexPayload& p) -> std::expected<std::string, std::string> {
+              auto source = ffp::makeFfpVertexSource(p.key, context);
+              maybeDumpShaderSource("ffp-vs", context.vertexShader.hash, source);
+              return source;
+            },
+            [&](const auto&) -> std::expected<std::string, std::string> {
+              return makeBuiltin(context.vertexShader, true);
+            },
+        },
+        context.vertexShader.payload);
   }
 
-  if (context.pixelShader.kind == ShaderRef::Kind::Bytecode) {
-    auto source = translator::makeTranslatedFragmentSource(context.pixelShader, context);
-    if (!source) {
-      return std::unexpected(std::move(source.error()));
-    }
-    maybeDumpShaderSource("translated-fs", context.pixelShader.hash, *source);
-    return source;
-  }
-  if (context.pixelShader.kind == ShaderRef::Kind::FixedFunctionPixel &&
-      context.pixelShader.pixelKey) {
-    auto source = ffp::makeFfpPixelSource(*context.pixelShader.pixelKey, context);
-    maybeDumpShaderSource("ffp-fs", context.pixelShader.hash, source);
-    return source;
-  }
-  const u64 variantHash = context.pixelShader.hash ^ context.clipPlaneMask ^ context.sampleCount;
-  auto source = context.textures[0] ? shaders::makeTexturedFragmentSource(variantHash)
-                                    : shaders::makeGenericFragmentSource(
-                                          ColorRGBA{1.0f, 1.0f, 1.0f, 1.0f}, variantHash);
-  maybeDumpShaderSource("builtin-fs", variantHash, source);
-  return source;
+  return std::visit(
+      util::Overloaded{
+          [&](const ShaderRef::BytecodePayload&) -> std::expected<std::string, std::string> {
+            auto source = translator::makeTranslatedFragmentSource(context.pixelShader, context);
+            if (!source) {
+              return std::unexpected(std::move(source.error()));
+            }
+            maybeDumpShaderSource("translated-fs", context.pixelShader.hash, *source);
+            return source;
+          },
+          [&](const ShaderRef::FfpPixelPayload& p) -> std::expected<std::string, std::string> {
+            auto source = ffp::makeFfpPixelSource(p.key, context);
+            maybeDumpShaderSource("ffp-fs", context.pixelShader.hash, source);
+            return source;
+          },
+          [&](const auto&) -> std::expected<std::string, std::string> {
+            return makeBuiltin(context.pixelShader, false);
+          },
+      },
+      context.pixelShader.payload);
 }
 
 }  // namespace dxmt9::drawshader

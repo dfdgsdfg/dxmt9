@@ -69,13 +69,11 @@ u32 makeSrc(u32 regType, u32 regNum, u32 swizzle = 0xE4u) {
 }
 
 core::ShaderRef makeShaderRef(std::uint64_t hash, const std::vector<u32>& words) {
-  core::ShaderRef ref{};
-  ref.kind = core::ShaderRef::Kind::Bytecode;
-  ref.hash = hash;
+  core::ShaderBytecode code;
   const auto* p = reinterpret_cast<const std::uint8_t*>(words.data());
-  ref.bytecode.bytes.assign(p, p + words.size() * sizeof(u32));
-  ref.bytecode.hash = hash;
-  return ref;
+  code.bytes.assign(p, p + words.size() * sizeof(u32));
+  code.hash = hash;
+  return core::ShaderRef::makeBytecode(hash, std::move(code));
 }
 
 template <class T>
@@ -855,9 +853,10 @@ void testPhase3BTranslatedD3d9SubpassFusionLiveGpuOracle() {
   req.consumerRts[0] = {200u, 2000u, 64u, 64u, 1u, false, true};
   req.fusedProducerSlot = 0u;
   req.consumerReadsOnlyPixelAligned = true;
-  const TbdrSubpassFusionPlan plan = planTbdrSubpassFusion(req);
-  require(plan.eligible && plan.consumerTileReadLogicalSlot == 1u &&
-              plan.consumerTileReadPhysicalSlot == 0u && (plan.elidedStorePhysicalMask & 1u) != 0u,
+  const auto plan = planTbdrSubpassFusion(req);
+  require(plan.has_value() && plan->consumerTileReadLogicalSlot == 1u &&
+              plan->consumerTileReadPhysicalSlot == 0u &&
+              (plan->elidedStorePhysicalMask & 1u) != 0u,
           "TbdrSubpassFusionPlan must fuse producer->consumer with DontCare on physical slot 0");
 
   // Execute BOTH the real translated DRAM PS (2 passes) and the real translated Fused PS (1 pass,
@@ -1059,15 +1058,15 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
         id<MTL4RenderCommandEncoder> encFused = [cb4 renderCommandEncoderWithDescriptor:rpFused];
         // Subpass 0 (producer): logical 0 -> physical 0
         require(metal4::applySubpassFusionAttachmentMap((__bridge void*)encFused,
-                                                        plan.producerLogicalToPhysical, 1u, 1u),
+                                                        plan->producerLogicalToPhysical, 1u, 1u),
                 "applySubpassFusionAttachmentMap (producer) failed");
         [encFused setRenderPipelineState:psoProdFused];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
         // Subpass 1 (consumer): logical 0 -> physical 1, logical 1 ([[color(1)]]) -> physical 0
         require(metal4::applySubpassFusionAttachmentMap(
-                    (__bridge void*)encFused, plan.consumerLogicalToPhysical,
-                    plan.consumerTileReadLogicalSlot, plan.consumerTileReadPhysicalSlot),
+                    (__bridge void*)encFused, plan->consumerLogicalToPhysical,
+                    plan->consumerTileReadLogicalSlot, plan->consumerTileReadPhysicalSlot),
                 "applySubpassFusionAttachmentMap (consumer) failed");
         [fsTableFused setAddress:psConstsBuf.gpuAddress atIndex:0];
         [fsTableFused setAddress:fsVolBuf.gpuAddress atIndex:5];

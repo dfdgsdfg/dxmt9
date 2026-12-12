@@ -15,8 +15,7 @@ REPORT_SOURCE = REPO_ROOT / "src" / "dxmt9" / "perf" / "dxmt9_perf_counters_repo
 GOLDEN = REPO_ROOT / "scripts" / "check" / "perf_counter_schema.golden"
 
 ROW_RE = re.compile(
-    r'^\s*\{"(?P<key>[^"]+)",\s*CounterEntry::Kind::(?P<kind>[A-Za-z0-9_]+),'
-    r'.*,\s*(?P<percentile>[0-9]+(?:\.[0-9]+)?)\},\s*$',
+    r'^\s*\{"(?P<key>[^"]+)",\s*CounterEntry::(?P<kind>[A-Za-z0-9_]+)\{(?P<body>[^}]+)\}\},\s*$',
     re.MULTILINE,
 )
 
@@ -34,7 +33,10 @@ def parse_schema(text: str) -> list[str]:
         kind = match.group("kind")
         identity = kind
         if kind in {"PercentileMs", "PercentileNs"}:
-            identity += ":" + match.group("percentile")
+            pct_match = re.search(r",\s*([0-9]+(?:\.[0-9]+)?)\s*$", match.group("body"))
+            if pct_match is None:
+                raise ValueError(f"missing percentile for {match.group('key')}")
+            identity += ":" + pct_match.group(1)
         entries.append(f"{match.group('key')}\t{identity}")
     row_count = sum(1 for line in table.splitlines() if line.lstrip().startswith('{"'))
     if len(entries) != row_count:

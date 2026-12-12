@@ -4,6 +4,7 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_device.hpp"
+#include "util_overloaded.hpp"
 
 #include <algorithm>
 #include <array>
@@ -86,23 +87,23 @@ u64 hashFfpPixelKeyForState(const FfpPixelKey& key) {
 }
 
 u64 hashShaderRefForState(const ShaderRef& ref) {
-  switch (ref.kind) {
-    case ShaderRef::Kind::Bytecode:
-      return ref.hash != 0 ? ref.hash
-                           : hashBytes(std::as_bytes(std::span<const u8>(
-                                 ref.bytecode.bytes.data(), ref.bytecode.bytes.size())));
-    case ShaderRef::Kind::FixedFunctionVertex:
-      return ref.vertexKey ? (ref.vertexKey->hash ? ref.vertexKey->hash
-                                                  : hashFfpVertexKeyForState(*ref.vertexKey))
-                           : 0;
-    case ShaderRef::Kind::FixedFunctionPixel:
-      return ref.pixelKey ? (ref.pixelKey->hash ? ref.pixelKey->hash
-                                                : hashFfpPixelKeyForState(*ref.pixelKey))
-                          : 0;
-    case ShaderRef::Kind::None:
-      return 0;
-  }
-  return 0;
+  return std::visit(
+      util::Overloaded{
+          [](std::monostate) -> u64 { return 0; },
+          [&](const ShaderRef::BytecodePayload& p) -> u64 {
+            return ref.hash != 0 ? ref.hash
+                                 : hashBytes(std::as_bytes(
+                                       std::span<const u8>(p.bytecode.bytes.data(),
+                                                           p.bytecode.bytes.size())));
+          },
+          [](const ShaderRef::FfpVertexPayload& p) -> u64 {
+            return p.key.hash ? p.key.hash : hashFfpVertexKeyForState(p.key);
+          },
+          [](const ShaderRef::FfpPixelPayload& p) -> u64 {
+            return p.key.hash ? p.key.hash : hashFfpPixelKeyForState(p.key);
+          },
+      },
+      ref.payload);
 }
 
 constexpr u32 kRsPositionDegree = 172;

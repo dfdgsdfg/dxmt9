@@ -98,13 +98,11 @@ void emitDef(std::vector<u32>& words, u32 regIdx, float x, float y, float z, flo
 }
 
 ShaderRef makeShaderRef(u64 hash, std::span<const u32> words) {
-  ShaderRef ref{};
-  ref.kind = ShaderRef::Kind::Bytecode;
-  ref.hash = hash;
-  ref.bytecode.hash = hash;
+  ShaderBytecode code;
+  code.hash = hash;
   const auto* p = reinterpret_cast<const std::uint8_t*>(words.data());
-  ref.bytecode.bytes.assign(p, p + words.size() * sizeof(u32));
-  return ref;
+  code.bytes.assign(p, p + words.size() * sizeof(u32));
+  return ShaderRef::makeBytecode(hash, std::move(code));
 }
 
 struct IrVmVal {

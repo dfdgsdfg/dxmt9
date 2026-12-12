@@ -4,21 +4,41 @@
 // stay in a .cpp file; all ObjC lives in dxmt9_presenter_macdrv.mm.
 
 #include "../metal_base/dxmt9_metal_types.h"
+#include "../../util/util_overloaded.hpp"
 
 #include <cstdint>
+#include <variant>
 
 namespace dxmt9::presentimpl {
 
 using u64 = std::uint64_t;
 
+struct BorrowedLayer {
+  obj_handle_t layerHandle = 0;  // unretained ExtEscape-pinned token
+};
+
+struct OwnedLegacyLayer {
+  obj_handle_t layerHandle = 0;         // retained +1
+  obj_handle_t metalViewHandle = 0;     // macdrv MetalView
+  obj_handle_t macdrvDeviceHandle = 0;  // macdrv MetalDevice
+};
+
 // Per-hwnd resources acquired from macdrv (or the direct-layer fallback).
 // Owned by exactly one Presenter; released via releaseLayerAcquisition().
 struct LayerAcquisition {
-  obj_handle_t layerHandle = 0;         // retained +1 only when ownsLayer is true
-  obj_handle_t metalViewHandle = 0;     // macdrv MetalView, 0 if direct-layer path
-  obj_handle_t macdrvDeviceHandle = 0;  // macdrv MetalDevice; 0 unless we created one
-  bool ownsLayer = false;
-  bool valid() const noexcept { return layerHandle != 0; }
+  std::variant<std::monostate, BorrowedLayer, OwnedLegacyLayer> state{};
+
+  bool valid() const noexcept { return layerHandle() != 0; }
+  bool ownsLayer() const noexcept { return std::holds_alternative<OwnedLegacyLayer>(state); }
+  obj_handle_t layerHandle() const noexcept {
+    return std::visit(
+        util::Overloaded{
+            [](std::monostate) -> obj_handle_t { return 0; },
+            [](const BorrowedLayer& layer) -> obj_handle_t { return layer.layerHandle; },
+            [](const OwnedLegacyLayer& layer) -> obj_handle_t { return layer.layerHandle; },
+        },
+        state);
+  }
 };
 
 // Trace an event to the queue trace log (opt-in via DXMT_QUEUE_TRACE).

@@ -10,6 +10,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -124,28 +125,31 @@ public:
     return UrgentSubmitOutcome::Queued;
   }
 
-  bool popNext(std::uint64_t& outKey, CompilePriority& outPriority) {
+  struct PoppedCompileJob {
+    std::uint64_t key = 0;
+    CompilePriority priority = CompilePriority::Prefetch;
+  };
+
+  std::optional<PoppedCompileJob> popNext() {
     if (destroyed_) {
-      return false;
+      return std::nullopt;
     }
     if (!urgentQueue_.empty()) {
-      outKey = urgentQueue_.front();
+      const std::uint64_t key = urgentQueue_.front();
       urgentQueue_.pop_front();
-      outPriority = CompilePriority::Urgent;
-      states_[outKey] = SchedulerKeyState::Compiling;
-      compiling_[outKey] = CompilePriority::Urgent;
-      return true;
+      states_[key] = SchedulerKeyState::Compiling;
+      compiling_[key] = CompilePriority::Urgent;
+      return PoppedCompileJob{key, CompilePriority::Urgent};
     }
     if (!shutdown_ && !prefetchQueue_.empty()) {
-      outKey = prefetchQueue_.front();
+      const std::uint64_t key = prefetchQueue_.front();
       prefetchQueue_.pop_front();
-      outPriority = CompilePriority::Prefetch;
-      states_[outKey] = SchedulerKeyState::Compiling;
-      compiling_[outKey] = CompilePriority::Prefetch;
+      states_[key] = SchedulerKeyState::Compiling;
+      compiling_[key] = CompilePriority::Prefetch;
       ++prefetchRunning_;
-      return true;
+      return PoppedCompileJob{key, CompilePriority::Prefetch};
     }
-    return false;
+    return std::nullopt;
   }
 
   bool complete(std::uint64_t key) {
