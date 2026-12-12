@@ -21,37 +21,39 @@ Android gfxstream ASG, and Chromium GPU Command Buffer is analyzed in
 
 ```mermaid
 flowchart LR
-  PE["PE state shadow + dirty-delta ring writer"] -->|"zero-copy write + atomic tail"| RING["Shared Control Page + Hot Opcode Ring + WoW64 Bulk Pool"]
-  PE -.->|"conditional wine_unix_call doorbell (SLEEPING or sync fence)"| ENC["Encode thread: copy-once validate + DirectEncodeState + DirectMetalEncoder"]
-  RING -->|"single-pass decode (reclaims head)"| ENC
-  ENC -->|"Metal CBs + GPU waterline (reclaims bulk pool & OP_RELEASE_OBJECT)"| GPU["Metal / Finish"]
+  PE["PE state shadow + SPSC ring writer"] -->|"0-copy write + release seq"| RING["D9CSharedQueueProgress + SharedCommandRing + SharedUploadRing (UMA) + SharedQueryTable"]
+  PE -.->|"conditional wine_unix_call doorbell (consumerSleeping or sync fence)"| ENC["Encode thread: copy-once validate + DirectEncodeState + DirectMetalEncoder"]
+  RING -->|"single-pass decode (reclaims consumerSeq)"| ENC
+  ENC -->|"Metal 4 CBs + GPU waterline (reclaims UMA upload ring & deferred releases)"| GPU["Metal 4 / Finish"]
 ```
 
 ### 1.2 Ownership Table
 
 | Component / State | Owner | Ownership class | Responsibility |
 |---|---|---|---|
-| PE `DeviceState` & dirty-delta ring writer | PE `d3d9.dll` | `producer-owned` | D3D9 COM validation, state shadowing (`src/d3d9/d3d9_pe_state_shadow.hpp`), dirty filtering, flat `RingPacketHeader` + POD emission, bulk-pool slot acquire, `tail` publication, and conditional wake. |
+| PE `DeviceState` & SPSC ring writer | PE `d3d9.dll` | `producer-owned` | D3D9 COM validation, `D3DCREATE_MULTITHREADED` entry serialization, state shadowing (`src/d3d9/pe/d3d9_pe_state_shadow.hpp`), dirty filtering, command slot writes, `SharedUploadRing` UMA writes, `producerSeq` publication, and conditional wake. |
 | `winemetal_dxmt9.dll` bridge | PE bridge | stateless | Control-plane `wine_unix_call` dispatch: device/ring init (`D9CCommandChunkNegotiation`), conditional doorbell wake, oversized fallback, hard sync drains, and WSI bootstrap. |
-| Shared Control Page & Hot Opcode Ring | Device shared region | `queue-shared` (cache-line split) | Low-4GB mapped 4 KiB Control Page (Line 0: `tail`, producer epoch; Line 1: `head`, `consumerState`, `D9CSharedQueueProgress`) + 2–4 MiB power-of-two ring buffer (`tail`–`head` bounded). |
-| WoW64 Bulk Transfer Pool | `Low4GBBackingBudget` / `DirectEncodeQueue` | `queue-shared` (waterline-reclaimed) | Bounded 8–16 MiB low-4GB pool for `Draw*UP`, large constants, and staging uploads; slots stay resident until `completedSeqId >= lastUsedSeqId`. |
-| `DirectEncodeState` | Encode thread (`src/dxmt9/dxmt9_direct_encode_state.hpp`) | `worker-owned` | Persistent D3D9 effective draw state, flat constant banks (`vsConstF/I/B`, `psConstF/I/B`), dirty bitmasks, constant dirty ranges, stream-ordered buffer backings, `PendingClearState`, and active render-pass attachments. |
-| `DirectMetalEncoder` | Encode thread (`src/dxmt9/dxmt9_direct_metal_encoder.hpp`) | `worker-owned` | Copy-once TOCTOU decode (`kRecordRules`), `OP_WRAP` handling, lazy render-pass open/close, O(1) active-pass hazard checks, PSO/DSS lookup, sub-CB splitting, and Presenter tail handoff. |
+| `D9CSharedQueueProgress` & `SharedCommandRing` | Device shared region (`include/dxmt9/device_c.h`) | `queue-shared` (128B cache-line split) | Low-4GB mapped progress header + `D9CSharedCommandRingHeader` (`producerSeq` / `consumerSleeping` / `consumerSeq` / `completedProducerSeq` on separate 128B lines) + 16 command slots (`D9CSharedCommandSlotMeta`). |
+| `SharedUploadRing` (Zero-Copy UMA) | Device shared region (`D9CSharedUploadRingHeader`) | `queue-shared` (waterline-reclaimed) | Low-4GB mapped `MTLStorageModeShared` GPU-visible UMA ring (`R-BACK-48.2`–`48.3`) for `Draw*UP`, dynamic/managed uploads, constants, and texture subresources; reclaimed on `completedSeqId >= lastUsedSeqId`. |
+| `SharedQueryTable` | Device shared region (`D9CSharedQuerySlot`) | `queue-shared` (lock-free slots) | Fixed-slot shared table allowing lock-free PE `Query->GetData()` polling via `readyGen` and `completedSeqId`. |
+| `DirectEncodeState` | Encode thread (`src/dxmt9/metal/dxmt9_direct_encode_state.hpp`) | `worker-owned` | Persistent D3D9 effective draw state, flat constant banks (`vsConstF/I/B`, `psConstF/I/B`), dirty bitmasks, constant dirty ranges, stream-ordered buffer backings, `PendingClearState`, and active render-pass attachments. |
+| `DirectMetalEncoder` | Encode thread (`src/dxmt9/metal/dxmt9_direct_metal_encoder.hpp`) | `worker-owned` | Copy-once TOCTOU decode (`kRecordRules`), lazy render-pass open/close, O(1) active-pass hazard checks, `Conservative`/`TBDR` pass lowering (`R-BACK-46.*`), PSO/DSS lookup, sub-CB splitting, and Presenter tail handoff. |
 | `Presenter` | SwapChain / Queue | existing contract | `CAMetalLayer` drawable acquisition and present encoding on tail CB only (`R-BACK-2.12`). |
-| Completion / Finish path | `DirectEncodeQueue` (`src/dxmt9/dxmt9_direct_encode_queue.hpp`) | `owner-published` atomic | Advances `completedSeqId` / `presentCompletedSeqId` in `D9CSharedQueueProgress`, retires `OP_RELEASE_OBJECT` handles (`WireObjectRegistry`) and bulk-pool slots once `lastUsedSeqId <= completedSeqId`. |
+| Completion / Finish path | `DirectEncodeQueue` (`src/dxmt9/metal/dxmt9_direct_encode_queue.hpp`) + `Metal4Context` | `owner-published` atomic | Advances `completedSeqId` / `presentCompletedSeqId` in `D9CSharedQueueProgress`, retires `SharedUploadRing` slices, deferred handles, allocators, and residency removals once `lastUsedSeqId <= completedSeqId`. |
 
 ---
 
-## 2. Shared-Ring Memory Layout, Framing, and Lifecycle
+## 2. Three-Ring Lock-Free Shared Memory Layout & Lifecycle
 
-### 2.1 Memory Regions & Dual Reclamation (`R-BACK-45.7`, `R-BACK-45.15`)
+### 2.1 Memory Regions & Dual Reclamation (`R-BACK-45.7`, `R-BACK-45.15`, `R-BACK-48.8`)
 
-| Region | Size & Mapping | Producer / Consumer Access | Reclamation Authority |
+| Region | ABI Struct (`include/dxmt9/device_c.h`) | Producer / Consumer Access & Cache-Line Split | Reclamation Authority |
 |---|---|---|---|
-| **Control Page** | 4 KiB, fixed low-4GB mapping | Line 0 (PE write): monotonic 64-bit `tail`, producer epoch. Line 1 (Unix write): monotonic 64-bit `head`, `consumerState` (`ACTIVE`/`SLEEPING`), `D9CSharedQueueProgress` (`completedSeqId`, `failStopOrLost`). | Device teardown. |
-| **Hot Opcode Ring** | 2–4 MiB (power-of-two), fixed low-4GB mapping | PE writes contiguous 8-byte aligned packets (`RingPacketHeader` + POD payload); Unix reads once into local scratch. | **Decode-time (`head` advance)** immediately after `DirectMetalEncoder` finishes copying/decoding the packet. |
-| **Bulk Transfer Pool** | 8–16 MiB bounded, `Low4GBBackingBudget` (`include/dxmt9/core_low4gb_backing.hpp`) | PE writes `Draw*UP`, large constant ranges, or staging bytes into an acquired slot; ring packet passes `(poolSlot, generation, offset, size)`. | **GPU waterline (`completedSeqId >= lastUsedSeqId`)** via `DirectWireCompletionRecord`. |
-| **Oversized Fallback** | Dynamic synchronous call | Used only when a single payload exceeds bulk-pool slot capacity. | Immediate call completion / GPU waterline. |
+| **Progress Control Region** | `D9CSharedQueueProgress` | Unix-published `completedSeqId`, `encodedOrdinal`, `lastAdmittedOrdinal`, `deviceEpoch`, `failStopOrLost`, plus addresses/capacities of all three shared rings (`sharedFlags`). | Device teardown. |
+| **`SharedCommandRing`** | `D9CSharedCommandRingHeader` + `D9CSharedCommandSlotMeta[16]` | 128B cache-line isolated: Line 0 immutable header; Line 1 PE `producerSeq` / `producerPresentOrdinal`; Line 2 Unix `consumerSleeping` / `consumerSeq`; Line 3 GPU `completedPresentOrdinal` / `completedProducerSeq`. Strict SPSC with acquire/release ordering (`R-BACK-45.16`). | **Decode-time (`consumerSeq` advance)** immediately after `DirectMetalEncoder` finishes copy-once validation. |
+| **`SharedUploadRing` (Zero-Copy UMA)** | `D9CSharedUploadRingHeader` | 128B cache-line isolated (`producerOffset` vs `consumerOffset`), 256B Metal offset alignment, `vm_page_size` (16 KiB) aligned `MTLStorageModeShared` GPU buffer (`R-BACK-48.2`–`48.3`). | **GPU waterline (`completedSeqId >= lastUsedSeqId`)** (`consumerOffset` advance). |
+| **`SharedQueryTable`** | `D9CSharedQuerySlot[]` | Per-slot `activeToken`, `readyGen`, `endSeqId`, `resultValue`, `epoch`, `failed`. PE reads `readyGen` (`acquire`) and `completedSeqId` lock-free with zero `wine_unix_call` when ready. | Slot freed when query destroyed after GPU completion. |
+| **Oversized Spill / Fallback** | Dynamic fallback / synchronous call | Used only when a single payload exceeds `SharedUploadRing` contiguous capacity. | Immediate completion / GPU waterline. |
 
 ### 2.2 Flat Opcode Framing & Forward-Only `OP_WRAP` (`R-BACK-45.16`)
 
@@ -135,8 +137,8 @@ The unix Encode thread never validates in place on shared ring pages:
    `head` to the wrapped boundary.
 4. For all other opcodes, copy the remaining `header.byteSize - sizeof(RingPacketHeader)`
    bytes **once** into worker-private scratch, validate against `kRecordRules`
-   (`src/d3d9/device_c_chunk_schema.hpp`) and `{kind, objectId, generation}` in
-   `WireObjectRegistry`, and encode solely from that private copy.
+   (`src/d3d9/wire/device_c_chunk_schema.hpp`) and `{kind, objectId, generation}` in
+   `WireObjectRegistry` / `DenseDeviceSlotTable`, and encode solely from that private copy.
 
 ---
 
@@ -150,9 +152,9 @@ Every opcode executes natively inside `DirectMetalEncoder` on the Encode thread:
 | `OP_BUFFER_REBIND` (ring control) | Update worker-owned stream/index backing mapping for `{objectId, generation}` in `DirectEncodeState`; mark `Streams`/`IndexBuffer` dirty if bound. | Does **not** open or close a render pass. |
 | `OP_RELEASE_OBJECT` (ring control) | Schedule deferred `WireObjectRegistry` / wrapper release keyed on current `seqId` waterline (or immediate release if `lastUsedSeqId <= completedSeqId`). | None. |
 | `D9C_COMMAND_RECORD_APPLY_STATE` (28) | Apply sparse canonical state sections directly to `DirectEncodeState`; set matching dirty bits. | Does **not** open or close a render pass. |
-| `D9C_COMMAND_RECORD_SET_{VS,PS}_CONST_{F,I,B}` (14–19) | `memcpy` payload (or copy from Bulk Transfer Pool slice) into `DirectEncodeState` register file; mark stage bank dirty and expand `[minReg, maxReg)`. | Does **not** open or close a render pass. |
+| `D9C_COMMAND_RECORD_SET_{VS,PS}_CONST_{F,I,B}` (14–19) | `memcpy` payload (or read directly from `SharedUploadRing` UMA slice) into `DirectEncodeState` register file; mark stage bank dirty and expand `[minReg, maxReg)`. | Does **not** open or close a render pass. |
 | `D9C_COMMAND_RECORD_DRAW_PRIMITIVE` (1), `DRAW_INDEXED_PRIMITIVE` (2) | Apply inline sparse state & optional const deltas; run hazard/attachment check; lazily open pass (folding `PendingClearState` if eligible); flush dirty Metal bindings; issue draw (`TriangleFan` decomposes inline into transient index ring). | Opens/continues active render pass; may close and reopen on RT/DS change or RAW hazard. |
-| `D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP` (3), `DRAW_INDEXED_PRIMITIVE_UP` (4) | Apply inline sparse state/consts; read UP vertex/index spans from Bulk Transfer Pool slice (or inline tail) into transient GPU slice; open/continue pass; flush dirty bindings; issue draw; restore dirty stream-0/IB bits per D3D9 UP rules. | Same as indexed/non-indexed draw. |
+| `D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP` (3), `DRAW_INDEXED_PRIMITIVE_UP` (4) | Apply inline sparse state/consts; bind `SharedUploadRing` UMA vertex/index slice directly (`gpuAddress + offset`, zero copy) or inline tail into transient slice; open/continue pass; flush dirty bindings; issue draw; restore dirty stream-0/IB bits per D3D9 UP rules. | Same as indexed/non-indexed draw. |
 | `D9C_COMMAND_RECORD_CLEAR` (20) | If eligible (full-surface, unclipped/full-viewport, matching active RT/DS aspects), coalesce into `PendingClearState`. Otherwise flush conflicting pending clear and emit immediate clear-pass / clear-quad. | Defers pass open when eligible; closes active pass if clearing an already-drawn attachment. |
 | `D9C_COMMAND_RECORD_PRESENT` (21) | Flush pending clear on present source if any; close active render pass; invoke `Presenter` present-tail encoding on final CB of the chain. | Terminates active render pass; final CB only (`R-BACK-2.12`). |
 | `D9C_COMMAND_RECORD_STRETCH_RECT` (22), `COLOR_FILL` (23), `UPDATE_TEXTURE` (24), `UPDATE_SURFACE` (25), `RESZ_DEPTH_RESOLVE` (29), `GENERATE_MIPMAPS` (30) | Flush pending clear affecting src/dst; close active render pass; encode Metal blit / render-stretch / resolve / mipmap op directly. | Barrier: closes active render pass before op. |
@@ -175,7 +177,7 @@ bitmasks:
 - **`stateDirty`**: Bits set when a wire delta or `OP_BUFFER_REBIND` mutates
   `DirectEncodeState`.
 - **`encoderDirty`**: Bits set to `ALL_ENCODER_BITS` whenever a new
-  `MTLRenderCommandEncoder` opens (because Metal resets per-encoder bindings).
+  `MTL4RenderCommandEncoder` opens (because Metal resets per-encoder bindings).
 
 At draw time, `effectiveDirty = stateDirty | encoderDirty`. After emitting the
 Metal call for a domain, its bit is cleared from both masks.
@@ -291,8 +293,8 @@ Before emitting a draw:
 
 | Evidence Layer | Artifact / evidence role | Requirements Covered | Explicit Scope / Exclusions |
 |---|---|---|---|
-| **1a. Formal TLA+ (Shared-Ring Transport)** | `specs/verification/tla/SharedCommandRing.tla`, `SharedUploadRing.tla`, `SharedQueryTable.tla`, and `DirectRingPayloadAndUploadCommit.tla` + negative controls | `R-BACK-45.5`–`45.7`, `R-BACK-45.15`–`45.18`, `R-VERIF-2.26` | Proves monotonic `head`/`tail` safety, forward-only `OP_WRAP`, `ACTIVE`/`SLEEPING` doorbell lost-wakeup freedom, back-pressure liveness, stream-ordered `OP_BUFFER_REBIND` / deferred `Release`, dual reclamation, and fail-stop drain. **Does not prove** C++ memory-order lowering on ARM64/x86_64 or Metal behavior. |
+| **1a. Formal TLA+ (Three-Ring Shared Transport)** | `specs/verification/tla/SharedCommandRing.tla`, `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`, `SharedQueryTable.tla`, `DirectRingPayloadAndUploadCommit.tla`, and `ChunkSharedHandlesAndRingCacheLine.tla` + negative controls | `R-BACK-45.5`–`45.7`, `R-BACK-45.15`–`45.18`, `R-VERIF-2.26` | Proves monotonic SPSC cursor safety, conditional doorbell lost-wakeup freedom, back-pressure liveness, cache-line isolation, zero-copy UMA upload retirement, lock-free query slots, and fail-stop drain. **Does not prove** C++ memory-order lowering on ARM64/x86_64 or Metal behavior. |
 | **1b. Formal TLA+ (Baseline Lifecycle & State Refinement)** | `specs/verification/tla/DirectWireEncodeLifecycle.tla` and `DirectWireStateRefinement.tla` + counterexample configs | `R-BACK-45.5`–`45.12`, `R-VERIF-1.5` | Existing bounded lifecycle, dirty-bitmask, pending-clear, and O(1) hazard proofs. |
-| **2. Model-to-Code Binding & Native Tests** | Shared pure predicates (`src/dxmt9/dxmt9_direct_wire_predicates.hpp`) + `dxmt9-direct-wire-encode-spec` + wraparound, TOCTOU concurrent-mutation, and fuzz tests | `R-BACK-45.2`–`45.4`, `R-BACK-45.8`–`45.13`, `R-BACK-45.16`–`45.18`, `R-VERIF-1.6` | Verifies copy-once validation, `OP_WRAP`, zero `ChunkSlot`/Replay activity, zero warm-path heap alloc, and disabled-observer cleanliness. |
+| **2. Model-to-Code Binding & Native Tests** | Shared pure predicates (`src/dxmt9/metal/dxmt9_direct_wire_predicates.hpp`) + `dxmt9-direct-wire-encode-spec` + wraparound, TOCTOU concurrent-mutation, and fuzz tests | `R-BACK-45.2`–`45.4`, `R-BACK-45.8`–`45.13`, `R-BACK-45.16`–`45.18`, `R-VERIF-1.6` | Verifies copy-once validation, `OP_WRAP`, zero warm-path heap alloc, and disabled-observer cleanliness. |
 | **3. Deterministic GPU Oracle** | `shader_runner_dxmt9` corpus (FFP, SM2/3, UP, `TriangleFan`, partial/aspect Clear, MSAA, queries, surface ops) + captured-scene pixel/readback parity vs serial D3D9 oracle | `R-BACK-45.1`, `R-BACK-45.4`, `R-BACK-45.9`–`45.12`, `R-VERIF-1.7` | Proves concrete shader ABI, constant offsets, Metal bindings, and exact pixel parity on Apple Silicon Metal. |
 | **4. Wild Correctness & Boundary Benchmarks** | Supervised no-gputrace runs + matched ABBA observer-off comparisons + boundary-isolated B1/B2/B3 probes (`docs/research/boundary-benchmarks.md`) on 3DMark05, 3DMark06, SFIV, and S.T.A.L.K.E.R. CoP | `R-BACK-45.1`, `R-BACK-45.14`, `R-BENCH-2.3`–`2.5`, `R-VERIF-1.8` | Final promotion gate: zero GPU errors, clean visuals, reduced bridge/copy CPU overhead, and non-regressing or improved FPS. |

@@ -19,29 +19,31 @@ Prior art and design mapping are documented in
 
 ```mermaid
 flowchart LR
-  PE["PE state shadow + dirty-delta ring writer"] -->|"zero-copy write + atomic tail"| RING["Shared Control Page + Hot Opcode Ring + WoW64 Bulk Pool"]
-  PE -.->|"conditional wine_unix_call doorbell"| ENC["Encode thread: copy-once validate + DirectEncodeState + Metal"]
-  RING -->|"single-pass decode (reclaims head)"| ENC
-  ENC -->|"Metal CBs + GPU waterline"| GPU["GPU / Finish: reclaim bulk pool & OP_RELEASE_OBJECT"]
+  PE["PE state shadow + SPSC ring writer"] -->|"0-copy UMA write + release seq"| RING["D9CSharedQueueProgress + SharedCommandRing + SharedUploadRing + SharedQueryTable"]
+  PE -.->|"conditional wine_unix_call doorbell"| ENC["Encode thread: copy-once validate + DirectEncodeState + Conservative/TBDR + Metal 4"]
+  RING -->|"single-pass decode (reclaims consumerSeq)"| ENC
+  ENC -->|"MTL4CommandBuffers + GPU waterline"| GPU["Metal 4 / Finish: reclaim UMA upload ring, allocators, residency & handles"]
 ```
 
 ## Ownership and data boundaries
 
 | Owner | Responsibility |
 |---|---|
-| PE D3D9 | COM validation, getters, state blocks, dirty-delta filtering, and flat POD `RingPacketHeader` + payload writes |
+| PE D3D9 | COM validation, `D3DCREATE_MULTITHREADED` entry serialization, getters, state blocks, dirty-delta filtering, `SharedCommandRing` writes, zero-copy `SharedUploadRing` writes, and lock-free `SharedQueryTable` reads |
 | PE bridge | ABI marshalling only: negotiation, conditional doorbell wake, oversized fallback, hard sync drains, and WSI bootstrap |
-| Shared Ring + Bulk Pool | Cache-line split 4 KiB Control Page (`tail` vs `head` / `consumerState` / `D9CSharedQueueProgress`), 2–4 MiB low-4GB Hot Opcode Ring (`OP_WRAP`), and 8–16 MiB WoW64 Bulk Transfer Pool |
-| Encode thread | Copy-once TOCTOU validation, stream-ordered `OP_BUFFER_REBIND` / `OP_RELEASE_OBJECT`, persistent flat `DirectEncodeState`, dirty domains, lazy pass transitions, PSO/DSS, and Metal calls |
-| Presenter | Drawable acquisition, layer policy, and tail Present |
-| GPU/Finish | Ordered completion (`completedSeqId` / `presentCompletedSeqId`) and safe resource / bulk-pool / backing reclamation |
+| Three Lock-Free Shared Rings | 128B cache-line split `D9CSharedQueueProgress`, low-4GB `SharedCommandRing`, zero-copy GPU-visible UMA `SharedUploadRing`, and lock-free `SharedQueryTable` (`R-BACK-45.15`, `R-BACK-48.2`) |
+| Encode thread | Copy-once TOCTOU validation, lock-free dense ID lookup (`DenseDeviceSlotTable`), persistent flat `DirectEncodeState`, dirty domains, `Conservative`/`TBDR` pass lowering (`R-BACK-46.*`), `CbHazardTracker`, and Metal 4 encoding (`R-BACK-47.*`) |
+| Presenter | Drawable acquisition, `CAMetalLayer` residency, and tail Present |
+| GPU/Finish | Ordered completion (`completedSeqId` / `presentCompletedSeqId`) via `MTL4CommitFeedback` and lock-free waterline reclamation of UMA slices, rename slabs, allocators, residency removals, and handles (`R-BACK-48.8`) |
 
-Shared ring bytes are writable by PE until `tail` advances and are copied once
-into Encode-thread private scratch before validation and Metal encoding;
-validation never trusts in-place ring bytes across a second read. Hot Opcode
-Ring space (`head`) reclaims immediately on decode/copy; Bulk Transfer Pool
-slots, deferred `OP_RELEASE_OBJECT` handles, and backing leases remain
-completion-owned until `completedSeqId >= lastUsedSeqId`.
+Shared ring bytes are writable by PE until the monotonic sequence cursor
+advances (`memory_order_release`) and are copied once into Encode-thread
+private scratch before validation and Metal 4 encoding; validation never trusts
+in-place ring bytes across a second read. `SharedCommandRing` slots reclaim
+immediately on decode/copy (`consumerSeq`); `SharedUploadRing` UMA slices,
+dynamic rename slabs, `MTL4CommandAllocator` slots, deferred `MTLResidencySet`
+removals, and deferred resource destroys remain completion-owned until
+`completedSeqId >= lastUsedSeqId`.
 
 ## Runtime ordering and failures
 
@@ -62,16 +64,26 @@ drain the ring/FIFO and GPU before mutating worker-owned state.
 
 - [Backend requirements](requirements.md): translation, command encoding, PSO
   caches, resources, presentation, multisampling, and Wine boundary contracts.
-- [DirectWireEncode spec](direct-wire-encode/spec.md): detailed memory layout,
-  `RingPacketHeader`, stream-ordered lifecycle, and opcode routing.
+- [DirectWireEncode spec](direct-wire-encode/spec.md): three-ring lock-free
+  shared memory layout (`SharedCommandRing`, `SharedUploadRing`,
+  `SharedQueryTable`), SPSC ordering, conditional doorbell, and opcode routing
+  (`R-BACK-45.1`–`45.18`).
 - [Pass lowering spec](pass-lowering/spec.md): dual-mode `Conservative`
-  (oracle/fail-closed) vs `TBDR` (elision, `Memoryless`, hoist, Metal 4 subpass
-  fusion) pass lowering over the single Metal 4 backend (`R-BACK-46.1`–`46.9`).
+  (DRAM-persistent control/oracle) vs `TBDR` (elision, `Memoryless`, hoist,
+  Metal 4 subpass fusion) pass lowering over the single Metal 4 backend
+  (`R-BACK-46.1`–`46.9`).
+- [Metal 4 runtime spec](metal4/spec.md): `MTL4CommandAllocator` ring,
+  `MTL4ArgumentTable`, split `MTLResidencySet`, global `Untracked` + explicit
+  barriers, and `SerializerGate` compiler/archive concurrency (`R-BACK-47.1`–`47.9`).
+- [Memory & lifetime spec](memory-lifetime/spec.md): Apple Silicon UMA storage
+  matrix, zero-copy `SharedUploadRing`, sub-allocation dynamic rename, dense
+  generation-tagged slot tables, and sequence-ID dual reclamation (`R-BACK-48.1`–`48.9`).
 - [Surface operations](surface-ops/spec.md): copy/fill/scale/readback semantics.
 - [Lock-scope refinement](lock-scope-refinement.md): bounded synchronization
   contract for texture/surface upload and lock scopes.
 - [Verification suite](../verification/spec.md): active TLA+ inventory and its
-  scope (`R-VERIF-2.26` tracks `SharedRingTransport.tla`).
+  scope (`R-VERIF-2.26` tracks `SharedCommandRing.tla`, `SharedUploadRing.tla`,
+  and `SharedQueryTable.tla`).
 - [DirectWireEncode gaps](direct-wire-encode/gap.md): shared-ring migration
   implementation, native TOCTOU/wrap tests, GPU oracle, and performance gates.
 
