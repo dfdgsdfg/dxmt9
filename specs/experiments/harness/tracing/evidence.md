@@ -252,7 +252,6 @@ acquisition from legacy delivery and uses the original collector gates.
 
 | Contract | Code and executable evidence |
 |---|---|
-| Independent CPU/wait consumers | `dxmt9_cpu_supply_trace.cpp`, `dxmt9_wait_trace.cpp`, `observations/detail_rows.hpp`; typed-row tests and runtime legacy-only/dual/trace-only/unwritable-path modes. |
 | Raw PE samples and final populations | `d3d9_pe_thread_sampler.hpp`, `d3d9_pe_trace.cpp`, `device_c_trace.cpp`, diagnostic ABI v2; sampler field tests, native production receiver rejection tests, x86/x64 compilation and generated ABI fingerprint tests. |
 | One acquired full perf report | `observations/value_batch.hpp`, `dxmt9_perf_counters_report.cpp`; exact unsigned values, copied keys, source mutation, whole-batch overflow and contention tests. |
 | Semantic/structural consumers | `util/log/log.cpp`, bounded `StructuredOutputFile`; log filtering independence, exact dual parity, failed file output and direct SQL report linkage. |

@@ -45,9 +45,9 @@ split is the central design constraint and is enforced by code review:
 **Data flow (per draw/state):** the PE side (`src/d3d9/pe/d3d9_pe_*.cpp`,
 `d3d9_pe_recorder.hpp`) records D3D9 calls into bounded, pointer-free,
 schema-stable chunk records → bridged via `winemetal_dxmt9.dll` (and persistent
-shared command/upload/query rings) → `src/d3d9/provider/device_c_chunk_replay.cpp` /
-`device_c_direct_wire_ingress.cpp` replays them on the unix side →
-`src/dxmt9/metal/` encodes directly into Metal 4 command buffers.
+shared command/upload/query rings) → `src/d3d9/provider/device_c_direct_wire_ingress.cpp`
+replays them on the unix side → `src/dxmt9/metal/` encodes directly into Metal 4
+command buffers.
 
 Key boundaries, all enforced (see `codebase_conventions.rules.md`):
 - **PE-side code must not call Metal/Objective-C/macOS APIs.** It only records

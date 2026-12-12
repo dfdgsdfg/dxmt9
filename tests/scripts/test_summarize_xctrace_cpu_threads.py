@@ -657,7 +657,7 @@ class SummarizeXctraceCpuThreadsTests(unittest.TestCase):
     def test_runtime_emitted_commit_chunk_line_selects_native_producer(self) -> None:
         """Contract gate between the unix emitter and this parser. The tool was
         originally written against a log line no runtime code emitted, so assert
-        the real format string in device_c_chunk_replay.cpp still parses."""
+        the real format string in device_c_direct_wire_ingress.cpp still parses."""
         source = COMMIT_CHUNK_SOURCE.read_text(encoding="utf-8")
         self.assertIn(
             "unix_commit_chunk_entry",
