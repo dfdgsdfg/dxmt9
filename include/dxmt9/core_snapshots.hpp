@@ -1259,7 +1259,7 @@ public:
   const AdapterInfo& adapter() const noexcept { return adapter_; }
   const BackendLimits& limits() const noexcept { return limits_; }
   const DeviceCaps& caps() const noexcept { return caps_; }
-  const DeviceState& state() const noexcept { return state_; }
+  const DeviceState& state() const;
   const PresentParameters& presentParameters() const noexcept { return presentParameters_; }
   const std::shared_ptr<dxmt9::Device>& backend() const noexcept { return upperDevice_; }
 
@@ -1312,9 +1312,9 @@ public:
   HResult setPixelShader(const ShaderRef& shader);
   HResult setClipPlane(u32 index, const ClipPlane& plane);
   HResult setViewport(const Viewport& viewport);
-  Viewport viewport() const noexcept { return state_.viewport; }
+  Viewport viewport() const;
   HResult setScissorRect(const Rect& rect);
-  Rect scissorRect() const noexcept { return state_.scissorRect; }
+  Rect scissorRect() const;
   HResult setRenderTarget(u32 index, std::shared_ptr<Surface> surface);
   HResult setDepthStencilSurface(std::shared_ptr<Surface> surface);
 
@@ -1415,10 +1415,11 @@ public:
   const std::shared_ptr<dxmt9::Device>& upperDevice() const noexcept { return upperDevice_; }
 
 private:
+  DeviceState& ensureTestState() const;
   PresentParameters presentParameters_{};
   [[maybe_unused]] u32 behaviorFlags_ = 0;
   bool extendedDevice_ = false;
-  DeviceState state_{};
+  mutable std::unique_ptr<DeviceState> state_;
   std::vector<std::weak_ptr<Buffer>> buffers_;
   std::vector<std::weak_ptr<Texture>> textures_;
   std::vector<std::weak_ptr<Surface>> surfaces_;

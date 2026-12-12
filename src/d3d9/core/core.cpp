@@ -136,12 +136,6 @@ Device::Device(AdapterInfo adapter, BackendLimits limits, PresentParameters para
       presentParameters_(normalizePresentParameters(adapter_, params)),
       behaviorFlags_(behaviorFlags),
       extendedDevice_(extendedDevice) {
-  state_.reset();
-  state_.renderStates.set(RS_Z_ENABLE, presentParameters_.enableAutoDepthStencil ? 1u : 0u);
-  const u32 width = std::max(1u, presentParameters_.backBufferWidth);
-  const u32 height = std::max(1u, presentParameters_.backBufferHeight);
-  state_.viewport = {0, 0, width, height, 0.0f, 1.0f};
-  state_.scissorRect = {0, 0, static_cast<i32>(width), static_cast<i32>(height)};
   deviceLost_ = false;
   maximumFrameLatency_ = kDefaultFrameLatency;
   // Identity ramp baseline — entries[i] = i << 8 per channel. Apps that
@@ -217,10 +211,6 @@ SwapDesc Device::snapshotSwapDesc() const {
     desc.presentId = swapChains_[0]->snapshotPresentId();
   }
   return desc;
-}
-
-HResult Device::present() {
-  return presentEx();
 }
 
 HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect,
@@ -299,27 +289,10 @@ HResult Device::resetValidated(const PresentParameters& params) {
   DXMT_ASSERT(completedSequenceId_ == submittedSequenceId_);
   invalidateDefaultPoolResources();
   state_.reset();
-  state_.renderStates.set(RS_Z_ENABLE, presentParameters_.enableAutoDepthStencil ? 1u : 0u);
-  const u32 width = std::max(1u, presentParameters_.backBufferWidth);
-  const u32 height = std::max(1u, presentParameters_.backBufferHeight);
-  state_.viewport = {0, 0, width, height, 0.0f, 1.0f};
-  state_.scissorRect = {0, 0, static_cast<i32>(width), static_cast<i32>(height)};
   for (auto& chain : swapChains_) {
     if (chain) {
       chain->resize(presentParameters_);
     }
-  }
-  if (!swapChains_.empty() && swapChains_.front()) {
-    const auto primary = swapChains_.front();
-    state_.renderTargets[0] =
-        primary->backBuffer() ? RenderTargetAttachment{primary->backBuffer()->handle(), 0,
-                                                       primary->backBuffer()->multiSampleCount()}
-                              : RenderTargetAttachment{};
-    state_.depthStencil =
-        primary->depthStencilSurface()
-            ? RenderTargetAttachment{primary->depthStencilSurface()->handle(), 0,
-                                     primary->depthStencilSurface()->multiSampleCount()}
-            : RenderTargetAttachment{};
   }
   submittedSequenceId_ = 0;
   completedSequenceId_ = 0;
@@ -356,43 +329,6 @@ HResult Device::waitForVBlank(size_t swapChainIndex) {
     return upperDevice_->waitForVBlank(vblankDesc);
   }
   return D3D_OK;
-}
-
-HResult Device::checkResourceResidency(std::span<void* const> resources) const {
-  (void)resources;
-  return S_OK;
-}
-
-DisplayModeEx Device::getDisplayModeEx(size_t swapChainIndex) const {
-  DisplayModeEx mode;
-  const auto chain = swapChain(swapChainIndex);
-  const auto& params = chain ? chain->params() : presentParameters_;
-  mode.width = std::max(1u, params.backBufferWidth);
-  mode.height = std::max(1u, params.backBufferHeight);
-  mode.refreshRate = 60;
-  mode.format = params.backBufferFormat;
-  mode.scanLineOrdering = DisplayScanLineOrdering::Progressive;
-  return mode;
-}
-
-HResult Device::getGPUThreadPriority(i32* priority) const {
-  if (priority) {
-    *priority = 0;
-  }
-  return D3D_OK;
-}
-
-HResult Device::setGPUThreadPriority(i32 priority) {
-  (void)priority;
-  return D3D_OK;
-}
-
-HResult Device::setConvolutionMonoKernel() {
-  return E_NOTIMPL;
-}
-
-HResult Device::composeRects() {
-  return E_NOTIMPL;
 }
 
 void Device::setGammaRamp(const GammaRamp* ramp) noexcept {

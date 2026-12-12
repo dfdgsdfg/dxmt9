@@ -1,4 +1,5 @@
 #include "core_format_utils.hpp"
+#include "core_query_observer.hpp"
 #include "core_resources_internal.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core.hpp"
@@ -9,6 +10,8 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -110,16 +113,308 @@ constexpr u32 kRsAdaptiveTessZ = 182;
 
 }  // namespace
 
+DeviceState& Device::ensureTestState() const {
+  if (!state_) {
+    state_ = std::make_unique<DeviceState>();
+    state_->reset();
+    state_->renderStates.set(RS_Z_ENABLE, presentParameters_.enableAutoDepthStencil ? 1u : 0u);
+    const u32 width = std::max(1u, presentParameters_.backBufferWidth);
+    const u32 height = std::max(1u, presentParameters_.backBufferHeight);
+    state_->viewport = {0, 0, width, height, 0.0f, 1.0f};
+    state_->scissorRect = {0, 0, static_cast<i32>(width), static_cast<i32>(height)};
+    if (!swapChains_.empty() && swapChains_.front()) {
+      const auto& primary = swapChains_.front();
+      state_->renderTargets[0] =
+          primary->backBuffer() ? RenderTargetAttachment{primary->backBuffer()->handle(), 0,
+                                                         primary->backBuffer()->multiSampleCount()}
+                                : RenderTargetAttachment{};
+      state_->depthStencil =
+          primary->depthStencilSurface()
+              ? RenderTargetAttachment{primary->depthStencilSurface()->handle(), 0,
+                                       primary->depthStencilSurface()->multiSampleCount()}
+              : RenderTargetAttachment{};
+    }
+  }
+  return *state_;
+}
+
+const DeviceState& Device::state() const {
+  return ensureTestState();
+}
+
+Viewport Device::viewport() const {
+  return ensureTestState().viewport;
+}
+
+Rect Device::scissorRect() const {
+  return ensureTestState().scissorRect;
+}
+
+HResult Device::present() {
+  return presentEx();
+}
+
+HResult Device::checkResourceResidency(std::span<void* const> resources) const {
+  (void)resources;
+  return S_OK;
+}
+
+DisplayModeEx Device::getDisplayModeEx(size_t swapChainIndex) const {
+  DisplayModeEx mode;
+  const auto chain = swapChain(swapChainIndex);
+  const auto& params = chain ? chain->params() : presentParameters_;
+  mode.width = std::max(1u, params.backBufferWidth);
+  mode.height = std::max(1u, params.backBufferHeight);
+  mode.refreshRate = 60;
+  mode.format = params.backBufferFormat;
+  mode.scanLineOrdering = DisplayScanLineOrdering::Progressive;
+  return mode;
+}
+
+HResult Device::getGPUThreadPriority(i32* priority) const {
+  if (priority) {
+    *priority = 0;
+  }
+  return D3D_OK;
+}
+
+HResult Device::setGPUThreadPriority(i32 priority) {
+  (void)priority;
+  return D3D_OK;
+}
+
+HResult Device::setConvolutionMonoKernel() {
+  return E_NOTIMPL;
+}
+
+HResult Device::composeRects() {
+  return E_NOTIMPL;
+}
+
+HResult Device::fillSurface(const std::shared_ptr<Surface>& surface, const Rect* rect,
+                            ColorRGBA color) {
+  if (!surface || !surface->valid()) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (upperDevice_) {
+    ColorFillDesc backendDesc;
+    backendDesc.destination = surface->handle();
+    if (rect) {
+      backendDesc.rect = *rect;
+      backendDesc.hasRect = true;
+    }
+    backendDesc.color = color;
+    upperDevice_->submitColorFill(backendDesc);
+  }
+  surface->fillColor(rect, color);
+  return D3D_OK;
+}
+
+HResult Device::stretchRect(const std::shared_ptr<Surface>& src, const Rect* srcRect,
+                            const std::shared_ptr<Surface>& dst, const Rect* dstRect, bool linear) {
+  if (!src || !dst || !src->valid() || !dst->valid()) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (src->desc().format != dst->desc().format) {
+    return D3DERR_NOTAVAILABLE;
+  }
+  Rect srcArea = srcRect ? *srcRect
+                         : Rect{0, 0, static_cast<i32>(src->desc().width),
+                                static_cast<i32>(src->desc().height)};
+  Rect dstArea = dstRect ? *dstRect
+                         : Rect{0, 0, static_cast<i32>(dst->desc().width),
+                                static_cast<i32>(dst->desc().height)};
+  const i32 srcWidth = std::max(0, srcArea.right - srcArea.left);
+  const i32 srcHeight = std::max(0, srcArea.bottom - srcArea.top);
+  const i32 dstWidth = std::max(0, dstArea.right - dstArea.left);
+  const i32 dstHeight = std::max(0, dstArea.bottom - dstArea.top);
+  if (srcWidth == 0 || srcHeight == 0 || dstWidth == 0 || dstHeight == 0) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (upperDevice_) {
+    StretchRectDesc backendDesc;
+    backendDesc.source = src->handle();
+    backendDesc.destination = dst->handle();
+    backendDesc.sourceRect = srcArea;
+    backendDesc.destinationRect = dstArea;
+    backendDesc.linear = linear;
+    upperDevice_->submitStretchRect(backendDesc);
+    if (detail::backendOwnsAttachmentContents(upperDevice_) &&
+        (detail::backendOwnsSurfaceContents(src->desc()) ||
+         detail::backendOwnsSurfaceContents(dst->desc()))) {
+      return D3D_OK;
+    }
+  }
+  auto extractRegion = [&](const std::shared_ptr<Surface>& surface,
+                           const Rect& area) -> std::vector<u8> {
+    const u32 bpp = bytesPerPixel(surface->desc().format);
+    const u32 width = static_cast<u32>(std::max(0, area.right - area.left));
+    const u32 height = static_cast<u32>(std::max(0, area.bottom - area.top));
+    auto region = surface->lockRect(&area, 0);
+    if (!region.data || bpp == 0) {
+      if (region.data) {
+        surface->unlockRect();
+      }
+      return {};
+    }
+    std::vector<u8> out(static_cast<size_t>(width) * height * bpp);
+    const auto* srcBytes = static_cast<const u8*>(region.data);
+    for (u32 y = 0; y < height; ++y) {
+      std::memcpy(out.data() + static_cast<size_t>(y) * width * bpp,
+                  srcBytes + static_cast<size_t>(y) * region.pitch,
+                  static_cast<size_t>(width) * bpp);
+    }
+    surface->unlockRect();
+    return out;
+  };
+  auto blitRegion = [&](const std::shared_ptr<Surface>& surface, const Rect& area,
+                        std::span<const u8> bytes, u32 srcWidthPixels,
+                        u32 srcHeightPixels) -> HResult {
+    const u32 bpp = bytesPerPixel(surface->desc().format);
+    if (bpp == 0) {
+      return D3DERR_INVALIDCALL;
+    }
+    auto region = surface->lockRect(&area, 0);
+    if (!region.data) {
+      return D3DERR_INVALIDCALL;
+    }
+    const u32 dstW = static_cast<u32>(std::max(0, area.right - area.left));
+    const u32 dstH = static_cast<u32>(std::max(0, area.bottom - area.top));
+    std::vector<u8> temp;
+    if (srcWidthPixels == dstW && srcHeightPixels == dstH) {
+      temp.assign(bytes.begin(), bytes.end());
+    } else {
+      temp.resize(static_cast<size_t>(dstW) * dstH * bpp);
+      std::vector<u8> srcCopy(bytes.begin(), bytes.end());
+      if (!stretchPixels(temp, dstW * bpp, dstW, dstH, surface->desc().format, srcCopy,
+                         srcWidthPixels * bpp, srcWidthPixels, srcHeightPixels,
+                         surface->desc().format)) {
+        surface->unlockRect();
+        return D3DERR_INVALIDCALL;
+      }
+    }
+    const auto* srcBytes = temp.data();
+    for (u32 y = 0; y < dstH; ++y) {
+      std::memcpy(static_cast<u8*>(region.data) + static_cast<size_t>(y) * region.pitch,
+                  srcBytes + static_cast<size_t>(y) * dstW * bpp, static_cast<size_t>(dstW) * bpp);
+    }
+    surface->unlockRect();
+    return D3D_OK;
+  };
+  const auto srcBytes = extractRegion(src, srcArea);
+  if (srcBytes.empty()) {
+    return D3DERR_INVALIDCALL;
+  }
+  return blitRegion(dst, dstArea, std::span<const u8>(srcBytes.data(), srcBytes.size()),
+                    static_cast<u32>(srcWidth), static_cast<u32>(srcHeight));
+}
+
+HResult Device::reszDepthResolve(const std::shared_ptr<Surface>& msaaDepth,
+                                 const std::shared_ptr<Texture>& intzDest) {
+  if (!msaaDepth || !intzDest || !msaaDepth->valid()) {
+    return D3D_OK;
+  }
+  auto intzSurface = intzDest->surfaceLevel(0);
+  if (!intzSurface || !intzSurface->valid()) {
+    return D3D_OK;
+  }
+  if (upperDevice_) {
+    DepthResolveDesc backendDesc;
+    backendDesc.msaaDepth = msaaDepth->handle();
+    backendDesc.intzDest = intzSurface->handle();
+    upperDevice_->submitDepthResolve(backendDesc);
+  }
+  return D3D_OK;
+}
+
+HResult Device::issueQuery(const std::shared_ptr<Query>& query, bool begin) {
+  if (!query) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (query->issueOrdinal_ == std::numeric_limits<u64>::max()) {
+    query->failedIssue_ = true;
+    return D3DERR_DEVICELOST;
+  }
+  const bool gpuOcclusion =
+      upperDevice_ && query->type() == QueryType::Occlusion && upperDevice_->usesMetalOcclusion();
+  const bool async = upperDevice_ && (upperDevice_->usesAsyncQueryFences() || gpuOcclusion);
+  if (async && deviceLost_) return D3DERR_DEVICELOST;
+  if (gpuOcclusion) {
+    try {
+      auto next = std::make_shared<query::OcclusionScope>();
+      if (activeGpuOcclusionScope_) {
+        for (std::size_t i = 0; i < activeGpuOcclusionScope_->count; ++i) {
+          const auto& result = activeGpuOcclusionScope_->results[i];
+          if (result != query->occlusionResult_ &&
+              !result->abandoned.load(std::memory_order_acquire))
+            next->results[next->count++] = result;
+        }
+      }
+      auto result = query->occlusionResult_;
+      if (begin || !result || result->epoch != queryDeviceEpoch_) {
+        result = std::make_shared<query::OcclusionResult>(
+            query->identity_, query->issueOrdinal_ + 1, queryDeviceEpoch_);
+      }
+      if (begin) {
+        if (next->count == query::OcclusionScope::capacity) {
+          query->failedIssue_ = true;
+          return E_OUTOFMEMORY;
+        }
+        next->results[next->count++] = result;
+      }
+      query::OcclusionScopeRef scope = next->count ? next : nullptr;
+      if (!upperDevice_->setOcclusionScope(scope)) {
+        query->failedIssue_ = true;
+        return D3DERR_DEVICELOST;
+      }
+      activeGpuOcclusionScope_ = std::move(scope);
+      query->occlusionResult_ = std::move(result);
+    } catch (...) {
+      query->failedIssue_ = true;
+      return E_OUTOFMEMORY;
+    }
+  }
+  ++submittedSequenceId_;
+  DXMT_ASSERT(submittedSequenceId_ >= completedSequenceId_);
+  if (begin) {
+    query->begin(submittedSequenceId_);
+    if (query->type() == QueryType::Occlusion && !gpuOcclusion) {
+      activeOcclusionQuery_ = query;
+      activeOcclusionCount_ = 0;
+    }
+  } else {
+    query->end(submittedSequenceId_);
+    if (query->type() == QueryType::Occlusion && !gpuOcclusion) {
+      query->resolve(activeOcclusionCount_);
+      activeOcclusionQuery_.reset();
+    } else if (query->type() == QueryType::Timestamp) {
+      query->resolve(submittedSequenceId_);
+    }
+  }
+  query->issueDeviceEpoch_ = queryDeviceEpoch_;
+  if (async && !begin && query->type() != QueryType::TimestampFreq &&
+      query->type() != QueryType::TimestampDisjoint) {
+    query->backendFence_ = upperDevice_->publishQueryEnd();
+    query->failedIssue_ = !query->backendFence_.valid();
+  }
+  const auto result = query->failedIssue_ ? D3DERR_DEVICELOST : D3D_OK;
+  if (querydiag::enabled()) {
+    querydiag::issue(*query, begin, async, result,
+                     upperDevice_ ? upperDevice_->queryProgress() : query::Progress{});
+  }
+  return result;
+}
+
 HResult Device::setRenderState(u32 key, u32 value) {
-  state_.renderStates.set(key, value);
+  ensureTestState().renderStates.set(key, value);
   if (key == RS_SCISSOR_TEST_ENABLE) {
-    state_.scissorEnabled = value != 0;
+    ensureTestState().scissorEnabled = value != 0;
   }
   return D3D_OK;
 }
 
 u32 Device::getRenderState(u32 key) const {
-  if (auto it = state_.renderStates.find(key); it != state_.renderStates.end()) {
+  if (auto it = ensureTestState().renderStates.find(key); it != ensureTestState().renderStates.end()) {
     return it->second;
   }
   switch (key) {
@@ -149,7 +444,7 @@ u32 Device::getRenderState(u32 key) const {
 HResult Device::setTextureStageState(u32 stage, u32 key, u32 value) {
   stage = std::min<u32>(stage, kMaxTextureStages - 1);
   key = std::min<u32>(key, kMaxTextureStageStates - 1);
-  state_.textureStageStates[stage].set(key, value);
+  ensureTestState().textureStageStates[stage].set(key, value);
   return D3D_OK;
 }
 
@@ -157,7 +452,7 @@ u32 Device::getTextureStageState(u32 stage, u32 key) const {
   if (stage >= kMaxTextureStages) {
     return 0;
   }
-  const auto& map = state_.textureStageStates[stage];
+  const auto& map = ensureTestState().textureStageStates[stage];
   if (auto it = map.find(key); it != map.end()) {
     return it->second;
   }
@@ -186,7 +481,7 @@ HResult Device::setSamplerState(u32 sampler, u32 key, u32 value) {
   if (sampler >= kMaxSamplers) {
     return D3DERR_INVALIDCALL;
   }
-  state_.samplerStates[sampler].set(key, value);
+  ensureTestState().samplerStates[sampler].set(key, value);
   return D3D_OK;
 }
 
@@ -194,7 +489,7 @@ u32 Device::getSamplerState(u32 sampler, u32 key) const {
   if (sampler >= kMaxSamplers) {
     return 0;
   }
-  const auto& map = state_.samplerStates[sampler];
+  const auto& map = ensureTestState().samplerStates[sampler];
   if (auto it = map.find(key); it != map.end()) {
     return it->second;
   }
@@ -202,7 +497,7 @@ u32 Device::getSamplerState(u32 sampler, u32 key) const {
 }
 
 HResult Device::setTransform(u32 key, const Matrix4x4& matrix) {
-  state_.transforms.set(key, matrix);
+  ensureTestState().transforms.set(key, matrix);
   return D3D_OK;
 }
 
@@ -210,7 +505,7 @@ HResult Device::setLight(u32 index, const Light& light) {
   if (index >= kMaxLights) {
     return D3DERR_INVALIDCALL;
   }
-  state_.lights[index] = light;
+  ensureTestState().lights[index] = light;
   return D3D_OK;
 }
 
@@ -218,13 +513,13 @@ HResult Device::lightEnable(u32 index, bool enable) {
   if (index >= kMaxLights) {
     return D3DERR_INVALIDCALL;
   }
-  state_.lightEnabled[index] = enable;
-  state_.lights[index].enabled = enable;
+  ensureTestState().lightEnabled[index] = enable;
+  ensureTestState().lights[index].enabled = enable;
   return D3D_OK;
 }
 
 HResult Device::setMaterial(const Material& material) {
-  state_.material = material;
+  ensureTestState().material = material;
   return D3D_OK;
 }
 
@@ -234,9 +529,9 @@ HResult Device::setTexture(u32 stage, std::shared_ptr<Texture> texture) {
   }
   if (stage < kMaxTextureStages) {
     const u32 type = texture ? static_cast<u32>(texture->desc().type) : 0u;
-    state_.textureStageStates[stage].set(TSS_TEXTURE_TYPE, type);
+    ensureTestState().textureStageStates[stage].set(TSS_TEXTURE_TYPE, type);
   }
-  state_.textures[stage] = std::move(texture);
+  ensureTestState().textures[stage] = std::move(texture);
   return D3D_OK;
 }
 
@@ -245,13 +540,13 @@ HResult Device::setStreamSource(u32 stream, std::shared_ptr<Buffer> buffer, u32 
   if (stream >= kMaxStreams) {
     return D3DERR_INVALIDCALL;
   }
-  if (state_.streamBuffers[stream] == buffer && state_.streamOffsets[stream] == offset &&
-      state_.streamStrides[stream] == stride) {
+  if (ensureTestState().streamBuffers[stream] == buffer && ensureTestState().streamOffsets[stream] == offset &&
+      ensureTestState().streamStrides[stream] == stride) {
     return D3D_OK;
   }
-  state_.streamBuffers[stream] = std::move(buffer);
-  state_.streamOffsets[stream] = offset;
-  state_.streamStrides[stream] = stride;
+  ensureTestState().streamBuffers[stream] = std::move(buffer);
+  ensureTestState().streamOffsets[stream] = offset;
+  ensureTestState().streamStrides[stream] = stride;
   return D3D_OK;
 }
 
@@ -265,47 +560,47 @@ HResult Device::setStreamSourceFreq(u32 stream, u32 frequency) {
       (!indexedData && !instanceData && frequency == 0)) {
     return D3DERR_INVALIDCALL;
   }
-  if (state_.streamFrequencies[stream] == frequency) {
+  if (ensureTestState().streamFrequencies[stream] == frequency) {
     return D3D_OK;
   }
-  state_.streamFrequencies[stream] = frequency;
+  ensureTestState().streamFrequencies[stream] = frequency;
   return D3D_OK;
 }
 
 HResult Device::setIndices(std::shared_ptr<Buffer> buffer, IndexType indexType) {
-  if (state_.indexBuffer == buffer && state_.indexType == indexType) {
+  if (ensureTestState().indexBuffer == buffer && ensureTestState().indexType == indexType) {
     return D3D_OK;
   }
-  state_.indexBuffer = std::move(buffer);
-  state_.indexType = indexType;
+  ensureTestState().indexBuffer = std::move(buffer);
+  ensureTestState().indexType = indexType;
   return D3D_OK;
 }
 
 HResult Device::setFVF(u32 fvf) {
-  state_.fvf = fvf;
-  state_.vertexDecl.fvf = fvf;
-  state_.vertexDecl.elements.clear();
+  ensureTestState().fvf = fvf;
+  ensureTestState().vertexDecl.fvf = fvf;
+  ensureTestState().vertexDecl.elements.clear();
   return D3D_OK;
 }
 
 HResult Device::setVertexDeclaration(std::vector<VertexElement> elements) {
-  state_.vertexDecl.elements = std::move(elements);
-  state_.vertexDecl.fvf = state_.fvf;
+  ensureTestState().vertexDecl.elements = std::move(elements);
+  ensureTestState().vertexDecl.fvf = ensureTestState().fvf;
   return D3D_OK;
 }
 
 HResult Device::setVertexShader(const ShaderRef& shader) {
-  state_.vertexShader = shader;
-  if (state_.vertexShader.hash == 0) {
-    state_.vertexShader.hash = hashShaderRefForState(state_.vertexShader);
+  ensureTestState().vertexShader = shader;
+  if (ensureTestState().vertexShader.hash == 0) {
+    ensureTestState().vertexShader.hash = hashShaderRefForState(ensureTestState().vertexShader);
   }
   return D3D_OK;
 }
 
 HResult Device::setPixelShader(const ShaderRef& shader) {
-  state_.pixelShader = shader;
-  if (state_.pixelShader.hash == 0) {
-    state_.pixelShader.hash = hashShaderRefForState(state_.pixelShader);
+  ensureTestState().pixelShader = shader;
+  if (ensureTestState().pixelShader.hash == 0) {
+    ensureTestState().pixelShader.hash = hashShaderRefForState(ensureTestState().pixelShader);
   }
   return D3D_OK;
 }
@@ -314,7 +609,7 @@ HResult Device::setClipPlane(u32 index, const ClipPlane& plane) {
   if (index >= kMaxClipPlanes) {
     return D3DERR_INVALIDCALL;
   }
-  state_.clipPlanes[index] = plane;
+  ensureTestState().clipPlanes[index] = plane;
   return D3D_OK;
 }
 
@@ -324,12 +619,12 @@ HResult Device::setViewport(const Viewport& viewport) {
       viewport.minZ > viewport.maxZ) {
     return D3DERR_INVALIDCALL;
   }
-  state_.viewport = viewport;
+  ensureTestState().viewport = viewport;
   return D3D_OK;
 }
 
 HResult Device::setScissorRect(const Rect& rect) {
-  state_.scissorRect = rect;
+  ensureTestState().scissorRect = rect;
   return D3D_OK;
 }
 
@@ -337,7 +632,7 @@ HResult Device::setRenderTarget(u32 index, std::shared_ptr<Surface> surface) {
   if (index >= kMaxRenderTargets) {
     return D3DERR_INVALIDCALL;
   }
-  state_.renderTargets[index] =
+  ensureTestState().renderTargets[index] =
       surface
           ? RenderTargetAttachment{surface->handle(), surface->level(), surface->multiSampleCount()}
           : RenderTargetAttachment{};
@@ -345,32 +640,32 @@ HResult Device::setRenderTarget(u32 index, std::shared_ptr<Surface> surface) {
     const auto& desc = surface->desc();
     const u32 width = std::max(1u, desc.width);
     const u32 height = std::max(1u, desc.height);
-    state_.viewport = {0, 0, width, height, 0.0f, 1.0f};
-    state_.scissorRect = {0, 0, static_cast<i32>(width), static_cast<i32>(height)};
+    ensureTestState().viewport = {0, 0, width, height, 0.0f, 1.0f};
+    ensureTestState().scissorRect = {0, 0, static_cast<i32>(width), static_cast<i32>(height)};
   }
   return D3D_OK;
 }
 
 HResult Device::setDepthStencilSurface(std::shared_ptr<Surface> surface) {
-  state_.depthStencil = surface ? RenderTargetAttachment{surface->handle(), surface->level(),
+  ensureTestState().depthStencil = surface ? RenderTargetAttachment{surface->handle(), surface->level(),
                                                          surface->multiSampleCount()}
                                 : RenderTargetAttachment{};
   return D3D_OK;
 }
 
 HResult Device::beginScene() {
-  if (state_.inScene) {
+  if (ensureTestState().inScene) {
     return D3DERR_INVALIDCALL;
   }
-  state_.inScene = true;
+  ensureTestState().inScene = true;
   return D3D_OK;
 }
 
 HResult Device::endScene() {
-  if (!state_.inScene) {
+  if (!ensureTestState().inScene) {
     return D3DERR_INVALIDCALL;
   }
-  state_.inScene = false;
+  ensureTestState().inScene = false;
   return D3D_OK;
 }
 
@@ -385,11 +680,11 @@ ClearDesc Device::snapshotClearDesc(const ClearDesc& desc) const {
       }
     }
     if (!hasExplicitColor) {
-      snapshot.colorAttachments = state_.renderTargets;
+      snapshot.colorAttachments = ensureTestState().renderTargets;
     }
   }
   if ((snapshot.clearDepth || snapshot.clearStencil) && !snapshot.depthStencil.handle) {
-    snapshot.depthStencil = state_.depthStencil;
+    snapshot.depthStencil = ensureTestState().depthStencil;
   }
   return snapshot;
 }

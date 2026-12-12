@@ -38,7 +38,7 @@ int main() {
                                 .presentationInterval = 0x80000000u};
   auto* factory = dxmt9c_factory_create();
   assert(factory);
-  auto* legacy = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
+  auto* legacy = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
   assert(legacy && legacy->directWireEnabled);
   assert(legacy->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(legacy);
@@ -47,7 +47,7 @@ int main() {
   setenv("DXMT9_EXECUTION_LANE", "direct-wire", 1);
   factory = dxmt9c_factory_create();
   assert(factory);
-  auto* device = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
+  auto* device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
   assert(device && device->directWireEnabled);
   auto upper = device->dev().upperDevice();
   assert(upper->executionLane() == ExecutionLane::DirectWireEncode);
@@ -168,7 +168,7 @@ int main() {
   assert(d3d9::drainDirectQueue(device, "routing-after-reset"));
   assert(upper->directEncodeQueue()->progress().completedSeqId == 2);
   assert(query->obj->backendFence().sequence == 2);
-  auto* managed = dxmt9c_device_create_vertex_buffer(device, 16, 0, 0, 1);
+  auto* managed = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 1, nullptr);
   assert(managed);
   void* mapped = nullptr;
   assert(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
@@ -298,8 +298,8 @@ int main() {
     assert(aborted.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     aborted.get();
   }
-  auto* plain = dxmt9c_device_create_vertex_buffer(device, 16, 0, 0, 0);
-  auto* dynamic = dxmt9c_device_create_vertex_buffer(device, 16, 0x200, 0, 0);
+  auto* plain = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 0, nullptr);
+  auto* dynamic = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0x200, 0, 0, nullptr);
   assert(plain && dynamic);
   assert(d3d9::drainDirectQueueForBufferLock(nullptr, 0));
   assert(d3d9::drainDirectQueueForBufferUnlock(nullptr));
@@ -332,7 +332,7 @@ int main() {
   assert(d3d9::drainDirectQueue(device));
   checkDrain(
       [&] {
-        auto* t = dxmt9c_device_create_texture(device, 4, 4, 1, 0, 21, 1);
+        auto* t = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr);
         if (!t) return false;
         dxmt9c_texture_release(t);
         return true;
@@ -348,13 +348,13 @@ int main() {
       true);
   checkDrain(
       [&] {
-        auto* b = dxmt9c_device_create_vertex_buffer(device, 16, 0, 0, 0);
+        auto* b = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 0, nullptr);
         if (!b) return false;
         dxmt9c_buffer_release(b);
         return true;
       },
       true);
-  auto* managedTex = dxmt9c_device_create_texture(device, 4, 4, 1, 0, 21, 1);
+  auto* managedTex = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr);
   auto* managedSurf = managedTex ? dxmt9c_texture_get_surface_level(managedTex, 0) : nullptr;
   auto* sysmemSurf = dxmt9c_device_create_offscreen_surface(device, 4, 4, 21, 2, nullptr);
   assert(managedTex && managedSurf && sysmemSurf);
@@ -460,7 +460,7 @@ int main() {
     assert(mapped == nullptr);
     assert(dxmt9c_buffer_unlock(dynamic) == core::D3DERR_DEVICELOST);
   }
-  assert(dxmt9c_device_create_texture(device, 4, 4, 1, 0, 21, 1) == nullptr);
+  assert(dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr) == nullptr);
   texLr.bits = managedTex;
   assert(dxmt9c_texture_lock_rect(managedTex, 0, &texLr, nullptr, 0) == core::D3DERR_DEVICELOST);
   assert(texLr.bits == nullptr && texLr.pitch == 0);
@@ -480,7 +480,7 @@ int main() {
   setenv("DXMT9_RENDER_TAPE_CAPTURE", "1", 1);
   factory = dxmt9c_factory_create();
   assert(factory);
-  auto* conflict = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
+  auto* conflict = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
   assert(conflict && conflict->directWireEnabled);
   assert(conflict->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(conflict);

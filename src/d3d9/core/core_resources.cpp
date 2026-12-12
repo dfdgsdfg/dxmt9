@@ -742,12 +742,6 @@ void Device::initializeDefaultSwapChain() {
   }
   swapChains_.push_back(std::make_shared<SwapChain>(shared_from_this(), Handle{nextHandle_++},
                                                     presentParameters_, backBuffer, depth));
-  state_.renderTargets[0] =
-      backBuffer ? RenderTargetAttachment{backBuffer->handle(), 0, backBuffer->multiSampleCount()}
-                 : RenderTargetAttachment{};
-  state_.depthStencil = depth
-                            ? RenderTargetAttachment{depth->handle(), 0, depth->multiSampleCount()}
-                            : RenderTargetAttachment{};
 }
 
 std::shared_ptr<SwapChain> Device::swapChain(size_t index) const {
@@ -796,94 +790,6 @@ HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value, bool b
     if (value->type() == QueryType::Timestamp) value->resolve(chunkSeqId);
   }
   return D3D_OK;
-}
-
-HResult Device::issueQuery(const std::shared_ptr<Query>& query, bool begin) {
-  if (!query) {
-    return D3DERR_INVALIDCALL;
-  }
-  if (query->issueOrdinal_ == std::numeric_limits<u64>::max()) {
-    query->failedIssue_ = true;
-    return D3DERR_DEVICELOST;
-  }
-  const bool gpuOcclusion =
-      upperDevice_ && query->type() == QueryType::Occlusion && upperDevice_->usesMetalOcclusion();
-  // GPU result bytes always require an actual fence, even if the diagnostic
-  // synchronous policy is selected for other query kinds.
-  const bool async = upperDevice_ && (upperDevice_->usesAsyncQueryFences() || gpuOcclusion);
-  if (async && deviceLost_) return D3DERR_DEVICELOST;
-  if (gpuOcclusion) {
-    try {
-      auto next = std::make_shared<query::OcclusionScope>();
-      if (activeGpuOcclusionScope_) {
-        for (std::size_t i = 0; i < activeGpuOcclusionScope_->count; ++i) {
-          const auto& result = activeGpuOcclusionScope_->results[i];
-          if (result != query->occlusionResult_ &&
-              !result->abandoned.load(std::memory_order_acquire))
-            next->results[next->count++] = result;
-        }
-      }
-      auto result = query->occlusionResult_;
-      if (begin || !result || result->epoch != queryDeviceEpoch_) {
-        result = std::make_shared<query::OcclusionResult>(
-            query->identity_, query->issueOrdinal_ + 1, queryDeviceEpoch_);
-      }
-      if (begin) {
-        if (next->count == query::OcclusionScope::capacity) {
-          query->failedIssue_ = true;
-          return E_OUTOFMEMORY;
-        }
-        next->results[next->count++] = result;
-      }
-      query::OcclusionScopeRef scope = next->count ? next : nullptr;
-      // The backend freezes old membership before any caller-visible issue
-      // state changes. Failure cannot relabel an already queued draw.
-      if (!upperDevice_->setOcclusionScope(scope)) {
-        query->failedIssue_ = true;
-        return D3DERR_DEVICELOST;
-      }
-      activeGpuOcclusionScope_ = std::move(scope);
-      query->occlusionResult_ = std::move(result);
-    } catch (...) {
-      query->failedIssue_ = true;
-      return E_OUTOFMEMORY;
-    }
-  }
-  // TLA+: QuerySeqId / IssueQuery
-  // The command stream assigns the next seqId, and D3DISSUE_END records that
-  // seqId as qIssuedSeqId for the query fence.
-  ++submittedSequenceId_;
-  // TLA+: QuerySeqId / SeqIdMonotone
-  // Queries advance the submission sequence but never allow the completed
-  // sequence to move ahead of it.
-  DXMT_ASSERT(submittedSequenceId_ >= completedSequenceId_);
-  if (begin) {
-    query->begin(submittedSequenceId_);
-    if (query->type() == QueryType::Occlusion && !gpuOcclusion) {
-      activeOcclusionQuery_ = query;
-      activeOcclusionCount_ = 0;
-    }
-  } else {
-    query->end(submittedSequenceId_);
-    if (query->type() == QueryType::Occlusion && !gpuOcclusion) {
-      query->resolve(activeOcclusionCount_);
-      activeOcclusionQuery_.reset();
-    } else if (query->type() == QueryType::Timestamp) {
-      query->resolve(submittedSequenceId_);
-    }
-  }
-  query->issueDeviceEpoch_ = queryDeviceEpoch_;
-  if (async && !begin && query->type() != QueryType::TimestampFreq &&
-      query->type() != QueryType::TimestampDisjoint) {
-    query->backendFence_ = upperDevice_->publishQueryEnd();
-    query->failedIssue_ = !query->backendFence_.valid();
-  }
-  const auto result = query->failedIssue_ ? D3DERR_DEVICELOST : D3D_OK;
-  if (querydiag::enabled()) {
-    querydiag::issue(*query, begin, async, result,
-                     upperDevice_ ? upperDevice_->queryProgress() : query::Progress{});
-  }
-  return result;
 }
 
 HResult Device::getQueryData(const std::shared_ptr<Query>& query, void* output, size_t size,
