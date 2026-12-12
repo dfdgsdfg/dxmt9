@@ -1,8 +1,8 @@
-#include "dxmt9_shader_service.hpp"
-#include "../metal/dxmt9_provider_service_abi.h"
-#include "util/unixcall_marshal.hpp"
-#include "util/util_buffer.hpp"
-#include "winemetal/winemetal_thunks.hpp"
+#include "shader/dxmt9_shader_service.hpp"
+#include "dxmt9_provider_service_abi.h"
+#include "unixcall_marshal.hpp"
+#include "util_buffer.hpp"
+#include "winemetal_thunks.hpp"
 
 namespace {
 

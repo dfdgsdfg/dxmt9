@@ -1,8 +1,8 @@
 #include "device_c_provider_api.hpp"
-#include "d3d9_pe_trace.hpp"
+#include "d3d9_wire_trace.hpp"
 
-#include "dxmt9/tracing/dxmt9_trace.hpp"
-#include "dxmt9/observations/diagnostic_sink.hpp"
+#include "tracing/dxmt9_trace.hpp"
+#include "observations/diagnostic_sink.hpp"
 
 #include <array>
 #include <cstdint>

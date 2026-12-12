@@ -1,15 +1,15 @@
-#include "dxmt9/observations/diagnostic_sink.hpp"
-#include "dxmt9/observations/endpoint.hpp"
-#include "dxmt9/perf/dxmt9_perf_counters.hpp"
-#include "dxmt9/perf/dxmt9_perf_counters_internal.hpp"
+#include "observations/diagnostic_sink.hpp"
+#include "observations/endpoint.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_perf_counters_internal.hpp"
 #include "dxmt9/diagnostic_report.h"
 #include <cassert>
 #include <vector>
 #include <cstring>
 #include <map>
 #include <thread>
-#include "dxmt9/observations/reservation.hpp"
-#include "util/diagnostic_file.hpp"
+#include "observations/reservation.hpp"
+#include "diagnostic_file.hpp"
 
 namespace {
 std::vector<dxmt9::tracing::TraceEvent> captured;

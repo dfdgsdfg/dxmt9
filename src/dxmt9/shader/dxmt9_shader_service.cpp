@@ -1,7 +1,7 @@
 #include "dxmt9_shader_service.hpp"
 
-#include "util/util_hash.hpp"
-#include "util/log/log.hpp"
+#include "util_hash.hpp"
+#include "log/log.hpp"
 
 #if defined(__APPLE__)
 #include <execinfo.h>

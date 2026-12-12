@@ -1,4 +1,5 @@
 #include "core_spec_fixtures.hpp"
+#include "../../../src/dxmt9/pipeline/dxmt9_pipeline_cache.hpp"
 #include "../../../src/dxmt9/shader/dxmt9_ffp_shaders.hpp"
 
 #include <memory>
@@ -16,7 +17,7 @@ void testDepthStencilKeyDisablesDepthCompare() {
   desc.rs.values[RS_Z_FUNC] = static_cast<u32>(CompareFunc::LessEqual);
 
   auto hot = makeFlatDrawStateRecord(desc);
-  auto key = dxmt9::state::makeDepthStencilKey(FlatDrawStateView{.hot = &hot});
+  auto key = dxmt9::pipeline::makeDepthStencilKey(FlatDrawStateView{.hot = &hot});
   check(!key.depthEnable, "ZENABLE=0 disables depth");
   check(!key.depthWrite, "ZENABLE=0 disables depth writes");
   checkEq(key.depthFunc, static_cast<u32>(CompareFunc::Always),
@@ -24,7 +25,7 @@ void testDepthStencilKeyDisablesDepthCompare() {
 
   desc.rs.values[RS_Z_ENABLE] = 1u;
   hot = makeFlatDrawStateRecord(desc);
-  key = dxmt9::state::makeDepthStencilKey(FlatDrawStateView{.hot = &hot});
+  key = dxmt9::pipeline::makeDepthStencilKey(FlatDrawStateView{.hot = &hot});
   check(key.depthEnable, "ZENABLE=1 enables depth");
   check(key.depthWrite, "ZENABLE=1 keeps depth writes");
   checkEq(key.depthFunc, static_cast<u32>(CompareFunc::LessEqual), "ZENABLE=1 preserves ZFUNC");

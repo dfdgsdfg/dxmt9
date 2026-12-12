@@ -2,7 +2,7 @@
 #include <windows.h>
 
 #include "wineunixlib.h"
-#include "winemetal_abi_check.hpp"
+#include "winemetal_abi_check.h"
 
 typedef NTSTATUS(WINAPI* WineInitUnixCallFn)(void);
 

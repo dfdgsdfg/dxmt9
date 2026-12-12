@@ -80,7 +80,7 @@ dxmt9_winemetal_unix_module = shared_library(
     # Shader service unix-call handlers (slots 0..3 of the dispatch
     # table). Not part of any reusable lib — restored from 96df4b5^
     # specifically for the PE↔ELF bridge.
-    '../../dxmt9/shader/dxmt9_provider_shader_handlers.cpp',
+    'dxmt9_provider_shader_handlers.cpp',
   ) + [
     # Generated device_c bridge server thunks (one per dxmt9c_* function
     # in include/dxmt9/device_c.h). Slots from
@@ -99,8 +99,8 @@ dxmt9_winemetal_unix_module = shared_library(
     dxmt9_inc,
     bridge_gen_inc,
     dxmt9_winemetal_internal_inc,
+    dxmt9_d3d9_unix_inc,
     dxmt9_runtime_internal_inc,
-    include_directories('../..'),
   ],
   # link_whole the full native runtime + frontend so the generated
   # dxmt9c_* server thunks resolve their callees end-to-end:

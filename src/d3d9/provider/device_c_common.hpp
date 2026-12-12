@@ -13,7 +13,7 @@
 #include "device_c_chunk_registry.hpp"
 #include "device_c_dense_table.hpp"
 #include "device_c_warm_pin_cache.hpp"
-#include "../dxmt9/metal/dxmt9_direct_wire_storage.hpp"
+#include "metal/dxmt9_direct_wire_storage.hpp"
 
 #include "dxmt9/device_c.h"
 #include "dxmt9/com.hpp"

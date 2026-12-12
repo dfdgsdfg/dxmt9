@@ -1,11 +1,11 @@
 #include "device_c_provider.hpp"
-#include "dxmt9/metal/dxmt9_device.hpp"
-#include "util/config/config.hpp"
+#include "metal/dxmt9_device.hpp"
+#include "config/config.hpp"
 #include <cstdlib>
 #include <limits>
 #include <mutex>
 #include "device_c_direct_wire_ingress.hpp"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <cstring>

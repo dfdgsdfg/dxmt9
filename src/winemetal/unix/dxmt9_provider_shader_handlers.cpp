@@ -1,4 +1,4 @@
-#include "../metal/dxmt9_provider_service_abi.h"
+#include "dxmt9_provider_service_abi.h"
 #include "dxmt9_provider_shader_handlers.hpp"
 
 #include <cstdint>

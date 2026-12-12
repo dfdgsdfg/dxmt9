@@ -1,15 +1,15 @@
-#include "../dxmt9/present/dxmt9_presenter.hpp"
+#include "present/dxmt9_presenter.hpp"
 #include "core_format_utils.hpp"
 #include "core_private.hpp"
 #include "core_resources_internal.hpp"
 #include "core_query_observer.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core.hpp"
-#include "dxmt9/metal/dxmt9_device.hpp"
+#include "metal/dxmt9_device.hpp"
 #include "dxmt9/progress_predicates.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
-#include "util/config/config.hpp"
-#include "util/log/log.hpp"
+#include "config/config.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <atomic>

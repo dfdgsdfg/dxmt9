@@ -1,7 +1,7 @@
 #include "d3d9_pe_process_vertices.hpp"
 
 #include "d3d9_pe_child_validation.hpp"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <array>

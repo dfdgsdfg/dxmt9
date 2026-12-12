@@ -1,7 +1,7 @@
 #include "dxmt9_queue.hpp"
 #include <cstdio>
 #include "../observations/diagnostic_sink.hpp"
-#include "util/config/config.hpp"
+#include "config/config.hpp"
 namespace dxmt9::core::metalqueue {
 bool queueTraceEnabled() {
   static const bool enabled = dxmt9::util::getenvFlag("DXMT_TRACE_QUEUE");

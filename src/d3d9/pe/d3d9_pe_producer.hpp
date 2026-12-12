@@ -28,7 +28,7 @@
 #include "d3d9_pe_state_shadow.hpp"
 #include "d3d9_pe_wire_handle.hpp"
 #include "dxmt9/device_c.h"
-#include "util/config/config.hpp"
+#include "config/config.hpp"
 
 #include <cstdint>
 

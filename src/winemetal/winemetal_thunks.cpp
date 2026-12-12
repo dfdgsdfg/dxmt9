@@ -1,7 +1,7 @@
 #include "winemetal_thunks.hpp"
-#include "util/util_buffer.hpp"
+#include "util_buffer.hpp"
 #include "dxmt9/wineunixlib.h"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <cstdint>

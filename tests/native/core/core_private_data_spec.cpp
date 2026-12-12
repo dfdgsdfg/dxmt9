@@ -16,7 +16,7 @@
 //
 // This is a pure value transform — no device, no Metal, no bridge.
 
-#include "util/com/com_private_data.hpp"
+#include "com/com_private_data.hpp"
 
 #include <cstdint>
 #include <cstring>

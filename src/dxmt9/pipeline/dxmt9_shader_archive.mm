@@ -8,7 +8,7 @@
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../shader/dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <cstdlib>
 #include <dispatch/dispatch.h>

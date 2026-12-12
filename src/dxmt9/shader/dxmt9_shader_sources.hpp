@@ -4,10 +4,8 @@
 // backend_metal.mm's anonymous namespace so PipelineCache + Presenter + any
 // other consumer can call them without pulling in the full backend TU.
 
-#include "../metal/dxmt9_metal_handle.hpp"
-
+#include <array>
 #include <cstdint>
-#include <span>
 #include <string>
 
 namespace dxmt9::core {
@@ -51,32 +49,6 @@ std::string makeTexturedFragmentSource(u64 variantHash, bool forceOpaqueAlpha = 
 // LUT payload rides as setFragmentBytes (well under Metal's 4 KB inline
 // limit) so no MTLBuffer allocation is needed per frame.
 std::string makeGammaApplyFragmentSource(u64 variantHash, bool forceOpaqueAlpha = false);
-
-// Compile a source string into a WMT::Library (Metal Shading Language).
-// Returns an empty reference on failure.
-WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string& source);
-
-// Load a prebuilt .metallib byte buffer (clean-room AIR backend) into a WMT::Library.
-// Returns an empty reference on failure.
-WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
-                                                 std::span<const std::uint8_t> metallibData);
-
-// Returns true when DXMT9_SHADER_AIR_BACKEND=1 opt-in is active (default false).
-bool useAirShaderBackend();
-
-// Returns true if the system default Metal device successfully loads metallibData.
-// Used by pure-C++ corpus/verification harnesses without importing Objective-C++.
-bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibData);
-
-// Open the on-disk shader binary archive; archiveOut is assigned the result
-// (possibly empty on failure).
-void initShaderArchive(WMT::Device& device, const std::string& path,
-                       WMT::Reference<WMT::BinaryArchive>& archiveOut);
-
-// Value-returning overload for in-place member initialization.
-WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path);
-
-// Serialize the archive to disk. No-op if archive is empty or path is empty.
 
 // Shared MSL prelude used by the draw / FFP shader generators: defines
 // the per-category uniform structs (VsConsts, PsConsts, FfpVsConsts,

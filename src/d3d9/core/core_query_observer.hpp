@@ -1,8 +1,8 @@
 #pragma once
 
 #include "dxmt9/core.hpp"
-#include "../dxmt9/perf/dxmt9_query_timeline_observer.hpp"
-#include "util/log/log.hpp"
+#include "perf/dxmt9_query_timeline_observer.hpp"
+#include "log/log.hpp"
 
 #include <array>
 #include <chrono>

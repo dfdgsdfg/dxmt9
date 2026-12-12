@@ -12,8 +12,8 @@
 #include "d3d9_pe_wsi.hpp"
 
 #include "dxmt9/d3d9_raster_status.hpp"
-#include "util/config/config.hpp"
-#include "util/log/log.hpp"
+#include "config/config.hpp"
+#include "log/log.hpp"
 
 #include <array>
 #include <atomic>

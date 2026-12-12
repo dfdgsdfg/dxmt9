@@ -1,6 +1,6 @@
 #include "device_c_common.hpp"
 
-#include "util/config/config.hpp"
+#include "config/config.hpp"
 
 #include <cstdint>
 #include <cstdio>

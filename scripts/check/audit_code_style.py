@@ -18,9 +18,7 @@ CPP_EXTS = {".cpp", ".hpp", ".mm"}
 LEGACY_TAB_FILES: set[str] = set()
 LEGACY_NO_PRAGMA_ONCE: set[str] = set()
 LEGACY_RESERVED_GUARD: set[str] = set()
-LEGACY_C_INCLUDES_HPP = {
-    "src/winemetal/main.c",
-}
+LEGACY_C_INCLUDES_HPP: set[str] = set()
 
 RESERVED_GUARD_RE = re.compile(r"^\s*#ifndef\s+(_[A-Z0-9_]+_H(?:PP)?)\b", re.M)
 USING_NS_STD_RE = re.compile(r"^\s*using\s+namespace\s+std\s*;", re.M)
@@ -30,25 +28,45 @@ APPLE_IMPORT_RE = re.compile(
 )
 UNIX_MEMPTR_RE = re.compile(r"\bWMT(?:Const)?MemoryPointer\b|\.get(?:_accessible_or_null)?\s*\(")
 C_INC_HPP_RE = re.compile(r'^\s*#include\s+"[^"]+\.hpp"', re.M)
+QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
+INCLUDE_DIRS_CALL_RE = re.compile(r"\binclude_directories\s*\((.*?)\)", re.S)
+PARENT_INC_ARG_RE = re.compile(r"""['"]\.\.(?:/\.\.)?['"]""")
+DXMT9_DOMAIN_RE = r"(?:metal|resources|shader|pipeline|present|perf|tracing|observations)"
 PE_FORBIDDEN_INCLUDE_RE = re.compile(
-    r'^\s*#include\s+"(?:[^"]*/)?(?:provider|core|bridge)/'
-    r'|^\s*#include\s+"(?:\.\./)+dxmt9/'
-    r'|^\s*#include\s+"dxmt9/(?:metal|resources|shader|pipeline|present|perf|tracing|observations)/',
-    re.M,
+    rf"^(?:.*/)?(?:provider|core|bridge)/"
+    rf"|^(?:\.\./)+dxmt9/"
+    rf"|^(?:dxmt9/)?{DXMT9_DOMAIN_RE}/"
 )
+WIRE_FORBIDDEN_INCLUDE_RE = re.compile(
+    rf"^(?:.*/)?(?:pe|core|provider|bridge)/"
+    rf"|^(?:\.\./)+dxmt9/"
+    rf"|^(?:dxmt9/)?{DXMT9_DOMAIN_RE}/"
+)
+D3D9_UNIX_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:.*/)?pe/|^(?:.*/)?d3d9_pe_")
+SHADER_FORBIDDEN_INCLUDE_RE = re.compile(
+    r"^(?:\.\./)*(?:metal|pipeline|present|resources|winemetal|d3d9)/"
+)
+DXMT9_FORBIDDEN_D3D9_RE = re.compile(r"^(?:\.\./)*d3d9/(?:pe|core|provider|bridge)/")
 UTIL_FORBIDDEN_INCLUDE_RE = re.compile(
-    r'^\s*#include\s+"(?:dxmt9|d3d9|winemetal)/'
-    r'|^\s*#include\s+"(?:\.\./){2,}',
-    re.M,
+    rf"^(?:dxmt9|d3d9|winemetal)/|^{DXMT9_DOMAIN_RE}/|^(?:\.\./){{2,}}"
 )
 
 
 def is_pe_side(rel: str) -> bool:
-    if rel.startswith("src/d3d9/") or rel.startswith("src/win32/"):
+    if rel.startswith(("src/d3d9/pe/", "src/d3d9/wire/", "src/win32/")):
         return True
     if rel.startswith("src/winemetal/") and not rel.startswith("src/winemetal/unix/"):
         return True
     return False
+
+
+def is_apple_framework_forbidden(rel: str) -> bool:
+    return (
+        is_pe_side(rel)
+        or rel.startswith("src/d3d9/")
+        or rel.startswith("src/util/")
+        or rel.startswith("src/dxmt9/shader/")
+    )
 
 
 def audit_file(path: Path, rel: str) -> list[str]:
@@ -84,35 +102,73 @@ def audit_file(path: Path, rel: str) -> list[str]:
         if USING_NS_STD_RE.search(text):
             errors.append(f"{rel}: uses 'using namespace std;'")
 
-    if is_pe_side(rel) and APPLE_IMPORT_RE.search(text):
-        errors.append(f"{rel}: PE-side code must not include/import Apple or Metal frameworks")
+    if is_apple_framework_forbidden(rel) and APPLE_IMPORT_RE.search(text):
+        errors.append(f"{rel}: non-Metal / PE / util / shader code must not include/import Apple or Metal frameworks")
 
     if rel.startswith("src/winemetal/unix/") and UNIX_MEMPTR_RE.search(text):
         errors.append(
             f"{rel}: unix-side winemetal must not reference or dereference WMTMemoryPointer"
         )
 
-    if rel.startswith("src/dxmt9/shader/"):
-        if path.suffix in {".mm", ".m"}:
-            errors.append(
-                f"{rel}: pure-C++ shader domain must not contain Objective-C++ (.mm/.m) sources"
-            )
-        if APPLE_IMPORT_RE.search(text):
-            errors.append(
-                f"{rel}: pure-C++ shader domain must not include/import Apple or Metal frameworks"
-            )
-
-    if rel.startswith("src/d3d9/pe/") and PE_FORBIDDEN_INCLUDE_RE.search(text):
+    if rel.startswith("src/dxmt9/shader/") and path.suffix in {".mm", ".m"}:
         errors.append(
-            f"{rel}: PE-side code must not include unix provider, core, bridge, or dxmt9 runtime headers"
+            f"{rel}: pure-C++ shader domain must not contain Objective-C++ (.mm/.m) sources"
         )
 
-    if rel.startswith("src/util/") and UTIL_FORBIDDEN_INCLUDE_RE.search(text):
-        errors.append(
-            f"{rel}: bottom-layer util code must not include dxmt9, d3d9, or winemetal headers"
-        )
+    for match in QUOTED_INCLUDE_RE.finditer(text):
+        inc = match.group(1)
+        if inc.startswith(("dxmt9/", "d3d9/", "util/", "winemetal/")):
+            if (REPO_ROOT / "src" / inc).exists() and not (REPO_ROOT / "include" / inc).exists():
+                errors.append(
+                    f"{rel}: include '{inc}' relies on -Isrc or collides with public include/ namespace"
+                )
+
+        if rel.startswith("src/d3d9/pe/") and PE_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: PE-side code must not include '{inc}'"
+            )
+        elif rel.startswith("src/d3d9/wire/") and WIRE_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: shared wire schema must not include '{inc}'"
+            )
+        elif rel.startswith(("src/d3d9/core/", "src/d3d9/provider/", "src/d3d9/bridge/")) and D3D9_UNIX_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: d3d9 unix domain must not include PE header '{inc}'"
+            )
+
+        if rel.startswith("src/dxmt9/shader/") and SHADER_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: pure-C++ shader domain must not include '{inc}'"
+            )
+
+        if rel.startswith("src/dxmt9/") and DXMT9_FORBIDDEN_D3D9_RE.search(inc):
+            errors.append(
+                f"{rel}: runtime domain must not include d3d9 layer header '{inc}'"
+            )
+
+        if rel.startswith("src/util/") and UTIL_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: bottom-layer util code must not include '{inc}'"
+            )
 
     return errors
+
+
+def audit_src_meson_files() -> tuple[list[str], int]:
+    errors: list[str] = []
+    meson_files = sorted((REPO_ROOT / "src").rglob("meson.build"))
+    for meson_path in meson_files:
+        rel = meson_path.relative_to(REPO_ROOT).as_posix()
+        lines = meson_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        stripped = "\n".join(line.split("#", 1)[0] for line in lines)
+        for match in INCLUDE_DIRS_CALL_RE.finditer(stripped):
+            args_text = match.group(1)
+            bad = PARENT_INC_ARG_RE.search(args_text)
+            if bad:
+                errors.append(
+                    f"{rel}: include_directories() exposes parent root {bad.group(0)} (creates -Isrc namespace collision)"
+                )
+    return errors, len(meson_files)
 
 
 def main() -> int:
@@ -130,12 +186,15 @@ def main() -> int:
         rel = file_path.relative_to(REPO_ROOT).as_posix()
         all_errors.extend(audit_file(file_path, rel))
 
+    meson_errors, meson_count = audit_src_meson_files()
+    all_errors.extend(meson_errors)
+
     if all_errors:
         for err in all_errors:
             print(f"code style audit: {err}", file=sys.stderr)
         return 1
 
-    print(f"code style audit ok: {len(files)} files checked")
+    print(f"code style audit ok: {len(files)} files checked, {meson_count} meson files checked")
     return 0
 
 

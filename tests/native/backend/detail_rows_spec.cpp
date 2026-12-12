@@ -1,5 +1,5 @@
-#include "dxmt9/observations/detail_rows.hpp"
-#include "dxmt9/observations/endpoint.hpp"
+#include "observations/detail_rows.hpp"
+#include "observations/endpoint.hpp"
 
 #include <array>
 #include <cassert>

@@ -3,7 +3,7 @@
 
 #include "d3d9_pe_trace.hpp"
 
-#include "util/diagnostic_report.hpp"
+#include "diagnostic_report.hpp"
 #include <algorithm>
 #include <cstring>
 #include <array>

@@ -1,3 +1,4 @@
+dxmt9_runtime_root_inc = include_directories('.')
 dxmt9_runtime_internal_inc = include_directories(
   '.',
   'metal',
@@ -8,7 +9,6 @@ dxmt9_runtime_internal_inc = include_directories(
   'perf',
   'tracing',
   'observations',
-  '..',
 )
 
 # The SDK is compiled and linked privately. No SDK include directory or type
@@ -53,7 +53,6 @@ dxmt9_trace_dep = declare_dependency(
 )
 
 dxmt9_shader_service_core_srcs = files('shader/dxmt9_shader_service.cpp')
-dxmt9_provider_service_abi_srcs = files('shader/dxmt9_shader_service_exports.cpp')
 
 # Shader-source-generation pipeline — used by both the GPU runtime (encoders
 # + pipeline cache) AND the ELF winemetal_dxmt9.so unix module (for the shader
@@ -119,21 +118,21 @@ dxmt9_runtime_cpp_args = []
 dxmt9_shader_service_core_lib = static_library(
   'dxmt9_shader_service_core',
   dxmt9_shader_service_core_srcs,
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, include_directories('shader')],
   dependencies: [dxmt9_util_dep],
   install: false,
 )
 
 dxmt9_shader_service_core_dep = declare_dependency(
   link_with: dxmt9_shader_service_core_lib,
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, include_directories('shader')],
   dependencies: [dxmt9_util_dep],
 )
 
 dxmt9_runtime_lib = static_library(
   'dxmt9_runtime',
   dxmt9_runtime_srcs,
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_wire_inc],
   cpp_args: dxmt9_runtime_cpp_args,
   objcpp_args: dxmt9_runtime_cpp_args,
   dependencies: [dxmt9_util_dep, dxmt9_trace_dep],
@@ -142,6 +141,6 @@ dxmt9_runtime_lib = static_library(
 
 dxmt9_runtime_dep = declare_dependency(
   link_with: dxmt9_runtime_lib,
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_wire_inc],
   dependencies: [dxmt9_util_dep, dxmt9_trace_dep],
 )

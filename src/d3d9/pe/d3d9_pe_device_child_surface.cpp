@@ -10,9 +10,9 @@
 #include "d3d9_pe_validated_object_writer.hpp"
 
 #include "d3d9_pe_level_surface_cache.hpp"
-#include "util/com/com_private_data.hpp"
-#include "util/config/config.hpp"
-#include "util/log/log.hpp"
+#include "com/com_private_data.hpp"
+#include "config/config.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <atomic>

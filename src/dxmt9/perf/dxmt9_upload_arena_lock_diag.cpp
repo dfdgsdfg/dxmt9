@@ -1,6 +1,6 @@
 #include "dxmt9_upload_arena_lock_diag.hpp"
 
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <array>
 #include <cstdlib>

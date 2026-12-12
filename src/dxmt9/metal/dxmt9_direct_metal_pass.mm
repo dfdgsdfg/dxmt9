@@ -6,7 +6,7 @@
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_metal_labels.hpp"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 

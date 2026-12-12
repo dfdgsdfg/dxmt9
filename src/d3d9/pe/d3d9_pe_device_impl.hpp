@@ -69,8 +69,8 @@
 #include "dxmt9/pe_recorder_lock.hpp"
 #include "dxmt9/thread_ownership.hpp"
 #include "dxmt9/d3d9_raster_status.hpp"
-#include "util/config/config.hpp"
-#include "util/log/log.hpp"
+#include "config/config.hpp"
+#include "log/log.hpp"
 
 inline HRESULT hr32(int32_t r) {
   return (HRESULT)r;

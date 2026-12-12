@@ -2,10 +2,10 @@
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
-#include "dxmt9/perf/dxmt9_perf_counters.hpp"
-#include "dxmt9/metal/dxmt9_device.hpp"
-#include "util/config/config.hpp"
-#include "util/log/log.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "metal/dxmt9_device.hpp"
+#include "config/config.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <array>

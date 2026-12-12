@@ -2,6 +2,7 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9_archive_prewarm.hpp"
 #include "dxmt9_async_pso_prefetch.hpp"
+#include "dxmt9_shader_archive.hpp"
 #include "../perf/dxmt9_debug_trace.hpp"
 #include "../shader/dxmt9_draw_shader.hpp"
 #include "../shader/dxmt9_draw_state.hpp"
@@ -20,7 +21,7 @@
 #include "../shader/dxmt9_shader_ssa_ir.hpp"
 #include "../shader/dxmt9_shader_translator.hpp"
 #include "../shader/dxmt9_vs_const_banks.hpp"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1807,6 +1808,72 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   }
   key.depthFormat = input.depthFormat;
   key.stencilFormat = input.stencilFormat;
+  return key;
+}
+
+namespace {
+
+bool probeDisableDepthWriteIsScoped() {
+  return debug::probeDisableDepthWriteRow().enabled ||
+         debug::probeDisableDepthWriteRows().enabled ||
+         debug::probeDisableDepthWriteClassFilter() != debug::IndexedTriangleClassFilter::Any ||
+         debug::probeDisableDepthWriteClassFilters().count != 0;
+}
+
+bool probeDepthFuncAlwaysIsScoped() {
+  return debug::probeDepthFuncAlwaysRow().enabled || debug::probeDepthFuncAlwaysRows().enabled ||
+         debug::probeDepthFuncAlwaysClassFilter() != debug::IndexedTriangleClassFilter::Any ||
+         debug::probeDepthFuncAlwaysClassFilters().count != 0;
+}
+
+}  // namespace
+
+DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
+  const auto& rs = state.hot->renderStates;
+  DepthStencilKey key;
+  if (debug::forceVisibleDraw()) {
+    return key;
+  }
+  key.depthEnable = core::flatStateOr(rs, core::RS_Z_ENABLE, 0u) != 0;
+  const bool globalDisableDepthWrite =
+      debug::probeDisableDepthWrite() && !probeDisableDepthWriteIsScoped();
+  const bool globalDepthFuncAlways =
+      debug::probeDepthFuncAlways() && !probeDepthFuncAlwaysIsScoped();
+  key.depthWrite = key.depthEnable && !globalDisableDepthWrite &&
+                   core::flatStateOr(rs, core::RS_Z_WRITE_ENABLE, 0u) != 0;
+  key.depthFunc =
+      key.depthEnable && !globalDepthFuncAlways
+          ? core::flatStateOr(rs, core::RS_Z_FUNC, static_cast<u32>(core::CompareFunc::Always))
+          : static_cast<u32>(core::CompareFunc::Always);
+  key.front.enabled = core::flatStateOr(rs, core::RS_STENCIL_ENABLE, 0u) != 0;
+  key.front.compareFunction =
+      core::flatStateOr(rs, core::RS_STENCIL_FUNC, static_cast<u32>(core::CompareFunc::Always));
+  key.front.failureOperation =
+      core::flatStateOr(rs, core::RS_STENCIL_FAIL, static_cast<u32>(core::StencilOp::Keep));
+  key.front.depthFailureOperation =
+      core::flatStateOr(rs, core::RS_STENCIL_ZFAIL, static_cast<u32>(core::StencilOp::Keep));
+  key.front.passOperation =
+      core::flatStateOr(rs, core::RS_STENCIL_PASS, static_cast<u32>(core::StencilOp::Keep));
+  key.front.readMask = core::flatStateOr(rs, core::RS_STENCIL_MASK, 0xffu);
+  key.front.writeMask = core::flatStateOr(rs, core::RS_STENCIL_WRITEMASK, 0xffu);
+  const bool twoSided = core::flatStateOr(rs, core::RS_TWO_SIDED_STENCIL_MODE, 0u) != 0;
+  if (twoSided) {
+    key.back.compareFunction =
+        core::flatStateOr(rs, core::RS_STENCIL_CCW_FUNC, key.front.compareFunction);
+    key.back.failureOperation =
+        core::flatStateOr(rs, core::RS_STENCIL_CCW_FAIL, key.front.failureOperation);
+    key.back.depthFailureOperation =
+        core::flatStateOr(rs, core::RS_STENCIL_CCW_ZFAIL, key.front.depthFailureOperation);
+    key.back.passOperation = core::flatStateOr(rs, core::RS_STENCIL_CCW_PASS, key.front.passOperation);
+  } else {
+    key.back.compareFunction = key.front.compareFunction;
+    key.back.failureOperation = key.front.failureOperation;
+    key.back.depthFailureOperation = key.front.depthFailureOperation;
+    key.back.passOperation = key.front.passOperation;
+  }
+  key.back.readMask = key.front.readMask;
+  key.back.writeMask = key.front.writeMask;
+  key.back.enabled = key.front.enabled;
   return key;
 }
 

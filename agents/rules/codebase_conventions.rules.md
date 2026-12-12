@@ -20,16 +20,17 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
 
 ## Current Tooling Baseline
 
-- The build is Meson/Ninja, currently configured with `c_std=c17` and
-  `cpp_std=c++20` in `meson.build`. **Safe C++23 (`cpp_std=c++23`) with
-  libc++ Hardening** is the adopted target baseline: both Apple Clang (libc++
-  22) and `llvm-mingw` Clang (libc++ 22) support C++23 (`std::expected`,
-  `std::ranges`, `concept`/`requires`) and `_LIBCPP_HARDENING_MODE_*`.
-- Target libc++ Hardening policy:
-  - `_LIBCPP_HARDENING_MODE_EXTENSIVE` (or `_DEBUG`) for debug and native unit
-    test builds.
-  - `_LIBCPP_HARDENING_MODE_FAST` for `debugoptimized` and release builds once
-    verified against hot-path performance baselines.
+- The build is Meson/Ninja, configured with `c_std=c17` and `cpp_std=c++23` in
+  `meson.build` (**Safe C++23 with libc++ Hardening**): both Apple Clang
+  (libc++ 22) and `llvm-mingw` Clang (libc++ 22) support C++23
+  (`std::expected`, `std::ranges`, `concept`/`requires`) and
+  `_LIBCPP_HARDENING_MODE_*`.
+- `dxmt9_libcpp_hardening` (`meson.options`, default `auto`):
+  - Enables `_LIBCPP_HARDENING_MODE_EXTENSIVE` automatically for `debug` builds
+    and native non-cross `debugoptimized` test builds (`build/`), or `_DEBUG`
+    when explicitly selected.
+  - Release/cross builds default to `none` until `_LIBCPP_HARDENING_MODE_FAST`
+    is verified against hot-path performance baselines (`fast` opt-in).
 - Do not rely on C++26-only library features that are unavailable across both
   toolchains (such as `std::execution`, `<inplace_vector>`, or
   `__cpp_lib_hardened_preconditions`).

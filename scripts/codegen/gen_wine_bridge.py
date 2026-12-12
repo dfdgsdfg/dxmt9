@@ -409,7 +409,7 @@ def write_ops_header(
     # device_c bridge. Slots 0..BASE-1 are owned by the shader unix-call IDs
     # in the same dispatch table; renumbering BridgeOpcode here keeps the
     # two ID spaces from colliding when winemetal_dxmt9.so unifies them.
-    lines.append('#include "winemetal/winemetal_thunks.hpp"')
+    lines.append('#include "winemetal_thunks.hpp"')
     lines.append("")
     lines.append("namespace dxmt9::bridge {")
     # Runtime ABI-handshake constant. Computed at codegen time over the
@@ -758,8 +758,8 @@ def write_server_cpp(path: pathlib.Path, ops_header_name: str, protos: list[Prot
     lines.append('#include "dxmt9/device_c.h"')
     lines.append('#include "dxmt9/wineunixlib.h"')
     lines.append(f'#include "{ops_header_name}"')
-    lines.append('#include "d3d9/provider/device_c_common.hpp"')
-    lines.append('#include "util/unixcall_marshal.hpp"')
+    lines.append('#include "device_c_common.hpp"')
+    lines.append('#include "unixcall_marshal.hpp"')
     lines.append("")
     lines.append("#include <cstdint>")
     lines.append("#include <cstring>")

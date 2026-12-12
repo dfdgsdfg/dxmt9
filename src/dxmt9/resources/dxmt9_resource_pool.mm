@@ -12,9 +12,9 @@
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../perf/dxmt9_queue.hpp"
 #include "dxmt9_texture_upload_outcome.hpp"
-#include "util/config/config.hpp"
-#include "util/dynamic_symbol.hpp"
-#include "util/log/log.hpp"
+#include "config/config.hpp"
+#include "dynamic_symbol.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <array>

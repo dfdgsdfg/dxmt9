@@ -1,6 +1,6 @@
 #include "dxmt9_capture.hpp"
 
-#include "util/util_bmp.hpp"
+#include "util_bmp.hpp"
 
 #include <cstdlib>
 

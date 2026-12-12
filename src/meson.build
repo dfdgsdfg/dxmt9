@@ -4,7 +4,7 @@ subdir('dxmt9')
 subdir('winemetal')
 dxmt9_anchor_srcs = files('dxmt9/metal/dxmt9.cpp')
 dxmt9_native_bridge_srcs = files(
-  'dxmt9/metal/dxmt9_provider_public_api.cpp',
+  'winemetal/unix/dxmt9_provider_public_api.cpp',
 )
 
 dxmt9_deps = []
@@ -30,7 +30,6 @@ dxmt9_native_lib = shared_library(
   include_directories: [
     dxmt9_inc,
     dxmt9_winemetal_internal_inc,
-    include_directories('..'),
   ],
   # link_whole the runtime + frontend libs — anchor srcs (dxmt9.cpp +
   # provider_public_api.cpp) only reference a handful of provider exports,
@@ -51,6 +50,7 @@ dxmt9_native_lib = shared_library(
     dxmt9_winemetal_dep,
   ],
   link_args: dxmt9_native_link_args,
+  implicit_include_directories: false,
   install: false,
 )
 

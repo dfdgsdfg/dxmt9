@@ -30,8 +30,8 @@
 #include <chrono>
 #endif
 
-#include "util/dynamic_symbol.hpp"
-#include "util/log/log.hpp"
+#include "dynamic_symbol.hpp"
+#include "log/log.hpp"
 #include "dxmt9/wineunixlib.h"
 #include "dxmt9_bridge_ops.generated.h"
 
