@@ -1092,7 +1092,6 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                   }
                 }
                 const std::uint32_t globalCandEventIdx = islandBegin + candOrig;
-                bool anyDeadFusedInput = false;
                 for (std::uint8_t stIdx = 0u; stIdx < len; ++stIdx) {
                   for (std::uint8_t s = 0u; s < 4u; ++s) {
                     if (req.stages[stIdx].pass.rtHandles[s] == 0u) continue;
@@ -1100,9 +1099,6 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                     const bool live = hasInvertedTail ||
                                       passDag_.isColorLiveAfterEvent(globalCandEventIdx, own);
                     req.stages[stIdx].rts[s].liveAfterConsumer = live;
-                    if (stIdx + 1u < len && !live) {
-                      anyDeadFusedInput = true;
-                    }
                   }
                 }
 
@@ -1119,9 +1115,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                   }
                 } else {
                   if (len == 2u && pairFeedsRt) {
-                    pairRejectReason = anyDeadFusedInput
-                                           ? SubpassFusionDiagReason::RejectPlannerOther
-                                           : SubpassFusionDiagReason::RejectLiveAfter;
+                    pairRejectReason = candPlan.rejectedByWarAlias
+                                           ? SubpassFusionDiagReason::RejectWarAlias
+                                           : SubpassFusionDiagReason::RejectPlannerOther;
                   }
                   break;
                 }

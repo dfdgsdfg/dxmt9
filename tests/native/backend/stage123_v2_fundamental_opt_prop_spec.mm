@@ -11,6 +11,7 @@
 #include "dxmt9_shader_ssa_ir.hpp"
 #include "dxmt9_shader_translator.hpp"
 #include "dxmt9_tbdr_barrier_tracker.hpp"
+#include "dxmt9_tbdr_ps_coord_proof.hpp"
 #include "dxmt9_tbdr_subpass_fusion.hpp"
 #include "dxmt9_vs_const_banks.hpp"
 
@@ -396,6 +397,29 @@ void testMultiSubpassTbdrFusionAndLiveMetal4GpuOracle() {
   badReq.stages[1].readsOnlyPixelAligned1To1 = false;
   require(!planMultiSubpassTbdrFusion(badReq).eligible,
           "non-1:1 neighborhood read must reject multi-subpass fusion");
+
+  // Store-keeping check: ALL intermediates live after chain still fuses to save DRAM reads
+  // while keeping MTLStoreActionStore on every live attachment (`elidedStorePhysicalMask == 0`).
+  {
+    auto allLiveReq = req;
+    for (std::uint8_t s = 0u; s < 3u; ++s) allLiveReq.stages[0].rts[s].liveAfterConsumer = true;
+    allLiveReq.stages[1].rts[0].liveAfterConsumer = true;
+    const auto allLivePlan = planMultiSubpassTbdrFusion(allLiveReq);
+    require(allLivePlan.eligible && verifyMultiSubpassFusionPlan(allLiveReq, allLivePlan) &&
+                allLivePlan.consumedViaTilePhysicalMask == 0x0fu &&
+                allLivePlan.elidedStorePhysicalMask == 0x0u,
+            "all-live multi-subpass chain must use Store-Keeping fusion with zero store elision");
+  }
+
+  // Negative WAR alias check: Stage 0 externally samples RT 104 which Stage 2 writes (ping-pong).
+  {
+    auto warReq = req;
+    warReq.stages[0].pass.sampledTexCount = 1u;
+    warReq.stages[0].pass.sampledTexIds[0] = 104u;
+    const auto warPlan = planMultiSubpassTbdrFusion(warReq);
+    require(!warPlan.eligible && warPlan.rejectedByWarAlias,
+            "ping-pong WAR external-sample alias must reject multi-subpass fusion");
+  }
 
   // LIVE Metal 4 GPU Pixel Oracle (Apple Silicon):
   // Run the exact 3-RT G-Buffer -> Lighting -> ToneMap chain in:
@@ -1116,6 +1140,159 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
   require(flatLedger.trackedCount() == 0u &&
               flatLedger.eligibleDiscardMask(1u * 2048u + 7u, true, false) == 0u,
           "flat ledger reset must clear all entries");
+
+  // 5) PS Affine 1:1 Coordinate Proof Lattice (`analyzePixelShaderTileCoords`,
+  //    `evaluatePsTexcoordAffine`, `evaluatePsVPosPixelAligned1To1`).
+  {
+    using namespace dxmt9::d3d9bc;
+    auto mkDst = [](u32 type, u32 idx, u32 mask = 0xfu) -> u32 {
+      return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) | (idx & 0x7ffu) |
+             ((mask & 0xfu) << 16u);
+    };
+    auto mkSrc = [](u32 type, u32 idx, u32 swiz = 0xe4u, u32 mod = 0u) -> u32 {
+      return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) | (idx & 0x7ffu) |
+             ((swiz & 0xffu) << 16u) | ((mod & 0xfu) << 24u);
+    };
+    auto fBits = [](float f) -> u32 {
+      u32 u = 0u;
+      std::memcpy(&u, &f, 4u);
+      return u;
+    };
+    auto makePs3Base = [&]() -> SpirvModule {
+      SpirvModule m{};
+      m.stage = D3DShaderStage::Pixel;
+      m.major = 3u;
+      m.minor = 0u;
+      // dcl_texcoord0 v0; dcl_2d s0; dcl_2d s1
+      m.instructions.push_back({kD3DSIO_DCL, 0u, false, false, {0x80000005u, mkDst(kD3DSPR_INPUT, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_DCL, 0u, false, false, {0x90000000u, mkDst(kD3DSPR_SAMPLER, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_DCL, 0u, false, false, {0x90000000u, mkDst(kD3DSPR_SAMPLER, 1u)}, {}});
+      return m;
+    };
+
+    // 5a) mov r0.xy, v0.zw + texldl r1, r0, s0 -> TexcoordZW (tc0, scale=1, bias=0)!
+    {
+      auto m = makePs3Base();
+      // swiz .zwzw = (2,3,2,3) = 0xee
+      m.instructions.push_back({kD3DSIO_MOV, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u, 0xeeu)}, {}});
+      m.instructions.push_back({kD3DSIO_TEXLDL, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      const auto proofs = analyzePixelShaderTileCoords(m);
+      require(proofs[0].kind == PsSamplerTileCoordProof::Kind::TexcoordZW && proofs[0].tcIndex == 0u,
+              "mov r0.xy, v0.zw + texldl must prove TexcoordZW");
+      float su = 0, bu = 0, sv = 0, bv = 0;
+      require(evaluatePsTexcoordAffine(proofs[0], {}, su, bu, sv, bv) && su == 1.0f && bu == 0.0f &&
+                  sv == 1.0f && bv == 0.0f,
+              "TexcoordZW identity affine must evaluate to scale=1, bias=0");
+    }
+
+    // 5b) texldp (projective) with def c0.w = 1.0 passes; def c0.w = 2.0 fails closed!
+    {
+      auto m = makePs3Base();
+      m.instructions.push_back({kD3DSIO_DEF, 0u, false, false,
+                                {mkDst(kD3DSPR_CONST, 0u), fBits(0.0f), fBits(0.0f), fBits(0.0f), fBits(1.0f)}, {}});
+      m.instructions.push_back({kD3DSIO_MOV, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_MOV, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x8u), mkSrc(kD3DSPR_CONST, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_TEX, kD3DSI_TEXLD_PROJECT, false, false,
+                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      const auto proofs = analyzePixelShaderTileCoords(m);
+      float su = 0, bu = 0, sv = 0, bv = 0;
+      require(proofs[0].requiresProjWOne && evaluatePsTexcoordAffine(proofs[0], {}, su, bu, sv, bv),
+              "texldp with constant w=1.0 must verify");
+      m.instructions[3].operands[4] = fBits(2.0f);  // change c0.w to 2.0
+      const auto badProofs = analyzePixelShaderTileCoords(m);
+      require(!evaluatePsTexcoordAffine(badProofs[0], {}, su, bu, sv, bv),
+              "texldp with constant w=2.0 must fail closed");
+    }
+
+    // 5c) VPOS mad (`mad r0.xy, vPos.xy, c0.xy, c0.zw; texld`) and `(vPos + 0.5) * c0`!
+    {
+      auto m = makePs3Base();
+      // c0 = {1/64, 1/32, 0.5/64, 0.5/32}
+      m.instructions.push_back({kD3DSIO_MAD, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_MISCTYPE, 0u),
+                                 mkSrc(kD3DSPR_CONST, 0u, 0xe4u), mkSrc(kD3DSPR_CONST, 0u, 0xeeu)},
+                                {}});
+      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      const auto proofs = analyzePixelShaderTileCoords(m);
+      require(proofs[0].isVPos(), "mad vPos * c0.xy + c0.zw must prove VPos");
+      const std::array<float, 4> exactC0 = {1.0f / 64.0f, 1.0f / 32.0f, 0.5f / 64.0f, 0.5f / 32.0f};
+      const std::array<float, 4> badBiasC0 = {1.0f / 64.0f, 1.0f / 32.0f, 1.5f / 64.0f, 0.5f / 32.0f};
+      require(evaluatePsVPosPixelAligned1To1(proofs[0], exactC0, 64u, 32u, false),
+              "exact VPOS mad constants must verify 1:1 under LINEAR");
+      require(!evaluatePsVPosPixelAligned1To1(proofs[0], badBiasC0, 64u, 32u, false),
+              "shifted VPOS bias must fail closed");
+    }
+    {
+      // (vPos + def(0.5)) * c0.xy
+      auto m = makePs3Base();
+      m.instructions.push_back({kD3DSIO_DEF, 0u, false, false,
+                                {mkDst(kD3DSPR_CONST, 1u), fBits(0.5f), fBits(0.5f), fBits(0.0f), fBits(1.0f)}, {}});
+      m.instructions.push_back({kD3DSIO_ADD, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_MISCTYPE, 0u),
+                                 mkSrc(kD3DSPR_CONST, 1u)},
+                                {}});
+      m.instructions.push_back({kD3DSIO_MUL, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_TEMP, 0u),
+                                 mkSrc(kD3DSPR_CONST, 0u)},
+                                {}});
+      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      const auto proofs = analyzePixelShaderTileCoords(m);
+      const std::array<float, 4> invResC0 = {1.0f / 64.0f, 1.0f / 32.0f, 0.0f, 0.0f};
+      require(proofs[0].isVPos() && evaluatePsVPosPixelAligned1To1(proofs[0], invResC0, 64u, 32u, false),
+              "(vPos + 0.5) * c0 must compose and verify 1:1");
+    }
+
+    // 5d) Negative: multi-tap blur sampling s0 at BOTH v0 and v0+c0 MUST disqualify s0!
+    {
+      auto m = makePs3Base();
+      m.instructions.push_back({kD3DSIO_DEF, 0u, false, false,
+                                {mkDst(kD3DSPR_CONST, 0u), fBits(0.125f), fBits(0.0f), fBits(0.0f), fBits(0.0f)}, {}});
+      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_INPUT, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_ADD, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 1u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u), mkSrc(kD3DSPR_CONST, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 2u), mkSrc(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      const auto proofs = analyzePixelShaderTileCoords(m);
+      require(!proofs[0].isValid(), "multi-tap sampling on s0 must disqualify s0");
+    }
+
+    // 5e) Negative: control-flow boundary between mov and texld MUST invalidate temp!
+    {
+      auto m = makePs3Base();
+      m.instructions.push_back({kD3DSIO_MOV, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_IF, 0u, false, false, {mkSrc(kD3DSPR_CONSTBOOL, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_ENDIF, 0u, false, false, {}, {}});
+      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
+                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      const auto proofs = analyzePixelShaderTileCoords(m);
+      require(!proofs[0].isValid(), "control-flow boundary must invalidate temp affine origin");
+    }
+
+    // 5f) Composite PS affine bias (+0.5/W, +0.5/H) with (0,0)..(W,H) POSITIONT VB!
+    const std::array<PosTUv, 4> unshiftedPosT = {{
+        {0.0f, 0.0f, 0.5f, 1.0f, 0.0f, 0.0f},
+        {64.0f, 0.0f, 0.5f, 1.0f, 1.0f, 0.0f},
+        {0.0f, 32.0f, 0.5f, 1.0f, 0.0f, 1.0f},
+        {64.0f, 32.0f, 0.5f, 1.0f, 1.0f, 1.0f},
+    }};
+    require(isPositionTQuadPixelAligned1To1(
+                reinterpret_cast<const std::byte*>(unshiftedPosT.data()), sizeof(unshiftedPosT),
+                sizeof(PosTUv), 4u, 0u, 16u, kW, kH, 1.0f, 0.5f / static_cast<float>(kW), 1.0f,
+                0.5f / static_cast<float>(kH)),
+            "PS half-texel bias must compose with unshifted (0,0)..(W,H) POSITIONT quad");
+    require(!isPositionTQuadPixelAligned1To1(
+                reinterpret_cast<const std::byte*>(unshiftedPosT.data()), sizeof(unshiftedPosT),
+                sizeof(PosTUv), 4u, 0u, 16u, kW, kH, 1.0f, 0.125f, 1.0f, 0.0f),
+            "PS blur offset bias (+0.125) must still fail closed");
+  }
 }
 
 }  // namespace

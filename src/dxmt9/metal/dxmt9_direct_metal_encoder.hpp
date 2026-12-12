@@ -131,7 +131,7 @@ enum class SubpassFusionDiagReason : std::uint8_t {
   RejectTexFormat,
   RejectVertexData,
   RejectMultiDrawMismatch,
-  RejectLiveAfter,
+  RejectWarAlias,
   RejectPlannerOther,
 };
 

@@ -795,22 +795,13 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
       const u8 idx = abi.fusedTileInputCount++;
       abi.fusedTileInputSamplers[idx] = sampler;
       abi.fusedTileLogicalSlots[idx] = logicalSlot;
-      if (idx == 0u) {
-        abi.fusedTileInputSampler = sampler;
-        abi.fusedTileLogicalSlot = logicalSlot;
-      }
       abi.usedSamplerMask = static_cast<u16>(abi.usedSamplerMask & ~(1u << sampler));
     };
-    bool anyArrayEntries = false;
     for (size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
       if (ctx.fusedTileInputSamplers[i] < core::kMaxFragmentSamplers &&
           ctx.fusedTileLogicalSlots[i] < 8u) {
         addFusedTileInput(ctx.fusedTileInputSamplers[i], ctx.fusedTileLogicalSlots[i]);
-        anyArrayEntries = true;
       }
-    }
-    if (!anyArrayEntries) {
-      addFusedTileInput(ctx.fusedTileInputSampler, ctx.fusedTileLogicalSlot);
     }
   }
   abi.samplerLodBias =

@@ -187,8 +187,6 @@ struct ShaderVariantKey {
   u32 depthFormat = 0;
   u32 stencilFormat = 0;
   // Metal 4 TBDR subpass fusion PSO identity (up to 4 tile-read inputs across logical slots 0..7).
-  std::uint8_t fusedTileInputSampler = 0xffu;
-  std::uint8_t fusedTileLogicalSlot = 0xffu;
   std::array<std::uint8_t, 4> fusedTileInputSamplers{0xffu, 0xffu, 0xffu, 0xffu};
   std::array<std::uint8_t, 4> fusedTileLogicalSlots{0xffu, 0xffu, 0xffu, 0xffu};
   std::array<u32, 4> fusedTilePixelFormats{};

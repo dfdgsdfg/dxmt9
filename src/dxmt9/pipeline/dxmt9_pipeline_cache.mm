@@ -766,8 +766,6 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // Diagnostic depth-only backend-shape probe: fragmentless and ordinary
   // draw PSOs must never alias even when their shader/input state matches.
   hash = mix(hash, static_cast<u64>(key.fragmentlessDepthOnly));
-  hash = mix(hash, static_cast<u64>(key.fusedTileInputSampler));
-  hash = mix(hash, static_cast<u64>(key.fusedTileLogicalSlot));
   for (std::size_t r = 0; r < key.fusedTileInputSamplers.size(); ++r) {
     hash = mix(hash, static_cast<u64>(key.fusedTileInputSamplers[r]));
     hash = mix(hash, static_cast<u64>(key.fusedTileLogicalSlots[r]));
@@ -1321,7 +1319,6 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     std::optional<ir::IrModule> cachedFsIr;
 
     if (preferred == ShaderBackendKind::DirectAir && !key.usesColorAttachmentMapping &&
-        shaderSource.fusedTileInputSampler >= core::kMaxFragmentSamplers &&
         shaderSource.fusedTileInputSamplers[0] >= core::kMaxFragmentSamplers &&
         shaderSource.vertexShader.isBytecode() &&
         (key.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {

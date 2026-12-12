@@ -6,7 +6,7 @@ EXTENDS Naturals, TLC
 \*     `planShadowPassHoist`): a shadow pass may hoist ahead of an earlier pass
 \*     only when RAW, WAR, and WAW hazards between them are all absent.
 \*  2) Metal 4 1:1 TBDR subpass fusion (`src/dxmt9/dxmt9_tbdr_subpass_fusion.hpp`,
-\*     `planTbdrSubpassFusion`): fusing producer->consumer with
+\*     `planMultiSubpassTbdrFusion`): fusing producer->consumer with
 \*     `MTLStoreActionDontCare` + `setColorAttachmentMap:` + `[[color(k)]]` is
 \*     permitted only when the consumer reads strictly 1:1 pixel-aligned AND the
 \*     intermediate producer RT is dead after the consumer (`~liveAfterConsumer`).

@@ -439,7 +439,7 @@ struct Counters {
   std::atomic<std::uint64_t> subpassFusionRejectTexFormat{0};
   std::atomic<std::uint64_t> subpassFusionRejectVertexData{0};
   std::atomic<std::uint64_t> subpassFusionRejectMultiDrawMismatch{0};
-  std::atomic<std::uint64_t> subpassFusionRejectLiveAfter{0};
+  std::atomic<std::uint64_t> subpassFusionRejectWarAlias{0};
   std::atomic<std::uint64_t> subpassFusionRejectPlannerOther{0};
   // Command-chunk boundary B2 — commit_chunk bridge-call latency
   // (countBridgeCommitLatencyNs). This is broader than the bridge ABI

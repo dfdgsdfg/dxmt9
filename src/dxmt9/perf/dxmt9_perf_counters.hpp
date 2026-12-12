@@ -346,7 +346,7 @@ enum class SubpassFusionDiagBucket : std::uint8_t {
   RejectTexFormat,
   RejectVertexData,
   RejectMultiDrawMismatch,
-  RejectLiveAfter,
+  RejectWarAlias,
   RejectPlannerOther,
 };
 void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta = 1u);
