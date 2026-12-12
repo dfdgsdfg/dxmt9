@@ -575,44 +575,47 @@ public:
     if (!decode(handleValue)) {
       return false;
     }
-    std::shared_lock lock(mutex_);
-    auto* record = findUnlocked(handleValue);
-    if (!record) {
-      return false;
-    }
-    fn(*record);
-    return true;
+    return withSharedLock(UploadLockOperation::Update, [&]() {
+      auto* record = findUnlocked(handleValue);
+      if (!record) {
+        return false;
+      }
+      fn(*record);
+      return true;
+    });
   }
 
   template <typename Fn>
   std::size_t updateManyMetadataShared(std::span<const core::Handle> handles, Fn&& fn) {
-    std::shared_lock lock(mutex_);
-    std::size_t updated = 0;
-    for (const auto handle : handles) {
-      auto* record = findUnlocked(handle.value);
-      if (!record) {
-        continue;
+    return withSharedLock(UploadLockOperation::UpdateMany, [&]() {
+      std::size_t updated = 0;
+      for (const auto handle : handles) {
+        auto* record = findUnlocked(handle.value);
+        if (!record) {
+          continue;
+        }
+        fn(*record);
+        ++updated;
       }
-      fn(*record);
-      ++updated;
-    }
-    return updated;
+      return updated;
+    });
   }
 
   template <typename Item, typename Project, typename Fn>
   std::size_t updateManyMetadataShared(std::span<const Item> items, Project&& project, Fn&& fn) {
-    std::shared_lock lock(mutex_);
-    std::size_t updated = 0;
-    for (const auto& item : items) {
-      const auto handleValue = project(item);
-      auto* record = findUnlocked(handleValue);
-      if (!record) {
-        continue;
+    return withSharedLock(UploadLockOperation::UpdateMany, [&]() {
+      std::size_t updated = 0;
+      for (const auto& item : items) {
+        const auto handleValue = project(item);
+        auto* record = findUnlocked(handleValue);
+        if (!record) {
+          continue;
+        }
+        fn(*record, item);
+        ++updated;
       }
-      fn(*record, item);
-      ++updated;
-    }
-    return updated;
+      return updated;
+    });
   }
 
   template <typename Fn>
