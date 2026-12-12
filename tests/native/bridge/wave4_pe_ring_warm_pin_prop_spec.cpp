@@ -518,7 +518,7 @@ void testFfpAndUpSinglePassDifferential() {
       return owner.tryAppendSparseStatePlan(
           access, plan, prod, p.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, ord, ord,
           [&]() noexcept {
-            return acceptSparseStatePlan(access, shadow, constants, plan, acc, nullptr, ord);
+            return acceptSparseStatePlan(access, shadow, constants, plan, acc);
           });
     });
     check(ok, "Reference SparseStatePlan FFP/UP append succeeded");

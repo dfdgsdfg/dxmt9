@@ -92,8 +92,7 @@ struct PeSemanticBatchStorage {
 // scalar rows and variable tails serialize directly into canonicalPayload.
 template <std::size_t MaxRecords = 64u, std::size_t MaxPins = 256u,
           std::size_t MaxSemanticBytes = 1u << 20u, std::size_t MaxRects = 1024u,
-          std::size_t MaxSparseValues = 2048u,
-          typename LedgerAccess = dxmt9::core::ScopedCopyMaterializationLedgerAccess>
+          std::size_t MaxSparseValues = 2048u>
 class PeSemanticBatchOwner final {
   friend struct PeSemanticOwnerTestAccess;
 
@@ -161,17 +160,10 @@ public:
   }
   PeSemanticBatchOwner(const PeSemanticBatchOwner&) = delete;
   PeSemanticBatchOwner& operator=(const PeSemanticBatchOwner&) = delete;
-  ~PeSemanticBatchOwner() { releaseLedgerRetention(); }
+  ~PeSemanticBatchOwner() = default;
 
   bool constructionSucceeded() const noexcept { return ready_; }
   AdmissionFailure lastAdmissionFailure() const noexcept { return lastAdmissionFailure_; }
-
-  // Set once, after the cold diagnostics owner has been constructed.  The
-  // pointer is nullable and is not consulted unless the explicit phase
-  // observer is enabled, leaving the default owner transaction unchanged.
-  void setPhaseObserver(PeSemanticOwnerPhaseObserver* observer) noexcept {
-    phaseObserver_ = observer;
-  }
 
 private:
   template <typename Prepared>
@@ -740,123 +732,90 @@ private:
 
   // Owner-local implementation. The pure facts and qualified deltas never
   // leave tryAppendOwnedRecord(), so there is no caller-visible TOCTOU seam.
-  template <bool Observe, bool NarrowConstantRollback = false, PeSemanticOwnedRecordInputLike Input,
+  template <bool NarrowConstantRollback = false, PeSemanticOwnedRecordInputLike Input,
             typename Prepared, typename Commit>
     requires std::is_nothrow_invocable_r_v<bool, Commit&>
   bool appendPreparedRecord(const Input& input, const Prepared& prepared,
                             Commit&& commit) noexcept {
     static_assert(!NarrowConstantRollback ||
-                  (!Observe && PeSemanticConstantInputLike<Input> &&
+                  (PeSemanticConstantInputLike<Input> &&
                    std::is_same_v<Prepared, PeSemanticPreparedConstantRecord>));
-    const auto runPhase = [&](PeSemanticOwnerPhase phase, auto&& operation) noexcept {
-      if constexpr (Observe) {
-        auto scope = phaseObserver_->child(phase);
-        return operation();
-      } else {
-        return operation();
-      }
+    lastAdmissionFailure_ = AdmissionFailure::None;
+    if (!ready_) {
+      lastAdmissionFailure_ = AdmissionFailure::Unavailable;
+      return false;
+    }
+    if (prepared.producer != peSemanticProducer(input) ||
+        preparedRecordType(prepared) != peSemanticRecordType(input) ||
+        !prepared.admissibleAt(recordCount_, emissionHandleCount_, emissionPayloadBytes_)) {
+      lastAdmissionFailure_ = AdmissionFailure::Header;
+      return false;
+    }
+    const auto checkpoint = [&]() noexcept {
+      if constexpr (NarrowConstantRollback)
+        return checkpointConstantState();
+      else
+        return checkpointState();
+    }();
+    if constexpr (!NarrowConstantRollback) retainedCheckpoint_ = checkpoint.retained;
+    if (!validAdmissionHeader(input, prepared)) {
+      lastAdmissionFailure_ = AdmissionFailure::Header;
+      rollback(checkpoint);
+      return false;
+    }
+    // Issue the destination-bound authority only after the append-owned
+    // source proof and envelope validation. Compact staging has no
+    // retain/callback frontier, so no source mutation can intervene before
+    // writer entry; writeSparsePlanPayload() still performs fresh source
+    // qualification before reading payloads. No public operation accepts
+    // this token, and it never crosses the settlement callback.
+    const PreparedAppendAuthority authority(&prepared, *this, input);
+    using Staging = std::conditional_t<
+        PeSemanticConstantInputLike<Input>, PeSemanticConstantRecordStaging,
+        std::conditional_t<PeSemanticSparsePlanInputLike<Input>,
+                           PeSemanticSparsePlanRecordStaging, PeSemanticRecordSlot>>;
+    Staging slot;
+    if (!copyPreparedFixedAndDirect(input, slot, prepared, authority)) {
+      rollback(checkpoint);
+      return false;
+    }
+    // Values are staged only for this synchronous transaction. Once the
+    // canonical roles are written, retain only the compact receipt below.
+    if (!copyPreparedSparseAndVariable(input, slot, prepared, authority)) {
+      if (lastAdmissionFailure_ == AdmissionFailure::None)
+        lastAdmissionFailure_ = AdmissionFailure::Sparse;
+      rollback(checkpoint);
+      return false;
+    }
+    if (!materializePreparedCanonicalRecord(input, slot, prepared, authority) ||
+        !cacheEmissionMetrics(prepared, authority)) {
+      if (lastAdmissionFailure_ == AdmissionFailure::None)
+        lastAdmissionFailure_ = AdmissionFailure::EmissionMetrics;
+      rollback(checkpoint);
+      return false;
+    }
+    storage_->records[recordCount_] = {
+        .producer = peSemanticProducer(input),
+        .recordType = peSemanticRecordType(input),
+        .recordFlags =
+            [&]() noexcept {
+              if constexpr (PeSemanticSparsePlanInputLike<Input>)
+                return input.recordFlags;
+              else
+                return stagedPeSemanticInput(input).recordFlags;
+            }(),
+        .sourceOrdinal = peSemanticSourceOrdinal(input),
+        .recordOrdinal = peSemanticRecordOrdinal(input),
     };
-    const auto rollbackPhase = [&](const auto& checkpoint) noexcept {
-      if constexpr (Observe) {
-        auto scope = phaseObserver_->child(PeSemanticOwnerPhase::Rollback);
-        rollback(checkpoint);
-      } else {
-        rollback(checkpoint);
-      }
-    };
-    return recordAdmission([&]() noexcept {
-      lastAdmissionFailure_ = AdmissionFailure::None;
-      if (!ready_) {
-        lastAdmissionFailure_ = AdmissionFailure::Unavailable;
-        return false;
-      }
-      if (prepared.producer != peSemanticProducer(input) ||
-          preparedRecordType(prepared) != peSemanticRecordType(input) ||
-          !prepared.admissibleAt(recordCount_, emissionHandleCount_, emissionPayloadBytes_)) {
-        lastAdmissionFailure_ = AdmissionFailure::Header;
-        return false;
-      }
-      const auto checkpoint = [&]() noexcept {
-        if constexpr (NarrowConstantRollback)
-          return checkpointConstantState();
-        else
-          return checkpointState();
-      }();
-      if constexpr (!NarrowConstantRollback) retainedCheckpoint_ = checkpoint.retained;
-      if (!validAdmissionHeader(input, prepared)) {
-        lastAdmissionFailure_ = AdmissionFailure::Header;
-        rollbackPhase(checkpoint);
-        return false;
-      }
-      // Issue the destination-bound authority only after the append-owned
-      // source proof and envelope validation. Compact staging has no
-      // retain/callback frontier, so no source mutation can intervene before
-      // writer entry; writeSparsePlanPayload() still performs fresh source
-      // qualification before reading payloads. No public operation accepts
-      // this token, and it never crosses the settlement callback.
-      const PreparedAppendAuthority authority(&prepared, *this, input);
-      using Staging = std::conditional_t<
-          PeSemanticConstantInputLike<Input>, PeSemanticConstantRecordStaging,
-          std::conditional_t<PeSemanticSparsePlanInputLike<Input>,
-                             PeSemanticSparsePlanRecordStaging, PeSemanticRecordSlot>>;
-      Staging slot;
-      if (!runPhase(PeSemanticOwnerPhase::FixedDirectPinCopy, [&]() noexcept {
-            return copyPreparedFixedAndDirect(input, slot, prepared, authority);
-          })) {
-        rollbackPhase(checkpoint);
-        return false;
-      }
-      // Values are staged only for this synchronous transaction. Once the
-      // canonical roles are written, retain only the compact receipt below.
-      if (!runPhase(PeSemanticOwnerPhase::SparseVariableCopy, [&]() noexcept {
-            return copyPreparedSparseAndVariable(input, slot, prepared, authority);
-          })) {
-        if (lastAdmissionFailure_ == AdmissionFailure::None)
-          lastAdmissionFailure_ = AdmissionFailure::Sparse;
-        rollbackPhase(checkpoint);
-        return false;
-      }
-      if (!runPhase(PeSemanticOwnerPhase::CanonicalMaterializationMetrics, [&]() noexcept {
-            return materializePreparedCanonicalRecord(input, slot, prepared, authority) &&
-                   cacheEmissionMetrics(prepared, authority);
-          })) {
-        if (lastAdmissionFailure_ == AdmissionFailure::None)
-          lastAdmissionFailure_ = AdmissionFailure::EmissionMetrics;
-        rollbackPhase(checkpoint);
-        return false;
-      }
-      storage_->records[recordCount_] = {
-          .producer = peSemanticProducer(input),
-          .recordType = peSemanticRecordType(input),
-          .recordFlags =
-              [&]() noexcept {
-                if constexpr (PeSemanticSparsePlanInputLike<Input>)
-                  return input.recordFlags;
-                else
-                  return stagedPeSemanticInput(input).recordFlags;
-              }(),
-          .sourceOrdinal = peSemanticSourceOrdinal(input),
-          .recordOrdinal = peSemanticRecordOrdinal(input),
-      };
-      ++recordCount_;
-      auto&& callback = commit;
-      const bool settled = [&]() noexcept {
-        if constexpr (Observe) {
-          auto settlement = phaseObserver_->beginSettlement(peSemanticOwnerSettlementFamily(input));
-          return callback();
-        } else {
-          return callback();
-        }
-      }();
-      if (!settled) {
-        lastAdmissionFailure_ = AdmissionFailure::Settlement;
-        rollbackPhase(checkpoint);
-        return false;
-      }
-      lastSourceOrdinal_ = peSemanticSourceOrdinal(input);
-      lastRecordOrdinal_ = peSemanticRecordOrdinal(input);
-      return true;
-    });
+    ++recordCount_;
+    if (!commit()) {
+      lastAdmissionFailure_ = AdmissionFailure::Settlement;
+      rollback(checkpoint);
+      return false;
+    }
+    lastSourceOrdinal_ = peSemanticSourceOrdinal(input);
+    lastRecordOrdinal_ = peSemanticRecordOrdinal(input);
+    return true;
   }
 
 public:
@@ -866,26 +825,17 @@ public:
   template <PeSemanticOwnedRecordInputLike Input, typename Commit>
     requires std::is_nothrow_invocable_r_v<bool, Commit&>
   bool tryAppendOwnedRecord(const Input& input, Commit&& commit) noexcept {
-    if (phaseObserver_) {
-      return tryAppendOwnedRecordObserved(input, std::forward<Commit>(commit));
-    }
-    return tryAppendOwnedRecordUnobserved(input, std::forward<Commit>(commit));
+    return tryAppendOwnedRecordImpl(input, std::forward<Commit>(commit));
   }
 
   // The concrete operation can only validate the pending ticket and clear one
-  // constant shadow. It has no owner or callback access, so the unobserved
-  // path can checkpoint only constant admission effects. Arbitrary callbacks
-  // still enter tryAppendOwnedRecord() and retain the full checkpoint.
+  // constant shadow. It has no owner or callback access, so it can checkpoint
+  // only constant admission effects. Arbitrary callbacks still enter
+  // tryAppendOwnedRecord() and retain the full checkpoint.
   bool tryAppendConstantRecord(const PeSemanticConstantRecordInput& input,
                                PeSemanticConstantSettlement& settlement) noexcept {
-    if (phaseObserver_)
-      return tryAppendOwnedRecordObserved(input, [&]() noexcept {
-        return settlement.settle(input.producer, input.setConst, input.constantBytes);
-      });
-    return tryAppendConstantRecordUnobserved(input, settlement);
+    return tryAppendConstantRecordImpl(input, settlement);
   }
-
-  bool hasPhaseObserver() const noexcept { return phaseObserver_ != nullptr; }
 
 #include "d3d9_pe_semantic_direct_draw.inc.hpp"
 
@@ -913,8 +863,8 @@ private:
   // more than one stack page even for a narrow constant record.
   template <PeSemanticOwnedRecordInputLike Input, typename Commit>
     requires std::is_nothrow_invocable_r_v<bool, Commit&>
-  __attribute__((noinline)) bool tryAppendOwnedRecordUnobserved(const Input& input,
-                                                                Commit&& commit) noexcept {
+  __attribute__((noinline)) bool tryAppendOwnedRecordImpl(const Input& input,
+                                                          Commit&& commit) noexcept {
     using Prepared =
         std::conditional_t<PeSemanticConstantInputLike<Input>, PeSemanticPreparedConstantRecord,
                            std::conditional_t<PeSemanticSparsePlanInputLike<Input>,
@@ -937,7 +887,7 @@ private:
     return appendPreparedRecord<false>(input, prepared, std::forward<Commit>(commit));
   }
 
-  __attribute__((noinline)) bool tryAppendConstantRecordUnobserved(
+  __attribute__((noinline)) bool tryAppendConstantRecordImpl(
       const PeSemanticConstantRecordInput& input,
       PeSemanticConstantSettlement& settlement) noexcept {
     PeSemanticPreparedConstantRecord prepared;
@@ -954,114 +904,9 @@ private:
         lastAdmissionFailure_ = AdmissionFailure::Capacity;
         return false;
     }
-    return appendPreparedRecord<false, true>(input, prepared, [&]() noexcept {
+    return appendPreparedRecord<true>(input, prepared, [&]() noexcept {
       return settlement.settle(input.producer, input.setConst, input.constantBytes);
     });
-  }
-
-  static PeSemanticOwnerOutcome phaseOutcome(AdmissionFailure failure) noexcept {
-    switch (failure) {
-      case AdmissionFailure::Unavailable:
-        return PeSemanticOwnerOutcome::Unavailable;
-      case AdmissionFailure::Capacity:
-        return PeSemanticOwnerOutcome::Capacity;
-      case AdmissionFailure::Malformed:
-        return PeSemanticOwnerOutcome::Malformed;
-      case AdmissionFailure::Header:
-        return PeSemanticOwnerOutcome::Header;
-      case AdmissionFailure::Fixed:
-        return PeSemanticOwnerOutcome::Fixed;
-      case AdmissionFailure::DirectPins:
-        return PeSemanticOwnerOutcome::DirectPins;
-      case AdmissionFailure::Sparse:
-      case AdmissionFailure::SparseSchema:
-      case AdmissionFailure::SparseArena:
-      case AdmissionFailure::SparseTextures:
-      case AdmissionFailure::SparseStreams:
-      case AdmissionFailure::SparseShaders:
-      case AdmissionFailure::SparseVertexInputs:
-      case AdmissionFailure::SparseIndexBuffers:
-      case AdmissionFailure::SparseRenderTargets:
-      case AdmissionFailure::SparseDepthStencils:
-        return PeSemanticOwnerOutcome::Sparse;
-      case AdmissionFailure::VariablePayload:
-        return PeSemanticOwnerOutcome::VariablePayload;
-      case AdmissionFailure::EmissionMetrics:
-        return PeSemanticOwnerOutcome::EmissionMetrics;
-      case AdmissionFailure::Settlement:
-        return PeSemanticOwnerOutcome::Settlement;
-      case AdmissionFailure::None:
-        break;
-    }
-    return PeSemanticOwnerOutcome::Other;
-  }
-
-  template <PeSemanticOwnedRecordInputLike Input, typename Commit>
-    requires std::is_nothrow_invocable_r_v<bool, Commit&>
-  __attribute__((noinline)) bool tryAppendOwnedRecordObserved(const Input& input,
-                                                              Commit&& commit) noexcept {
-    auto parent = phaseObserver_->beginAppend();
-    using Prepared =
-        std::conditional_t<PeSemanticConstantInputLike<Input>, PeSemanticPreparedConstantRecord,
-                           std::conditional_t<PeSemanticSparsePlanInputLike<Input>,
-                                              PeSemanticProductionCompactPreparedRecord,
-                                              PeSemanticProductionPreparedRecord>>;
-    Prepared prepared;
-    PeSemanticAdmissionOutcome outcome;
-    PeSemanticOwnerAdmissionDistribution distribution{};
-    bool measured = false;
-    {
-      auto phase = phaseObserver_->child(PeSemanticOwnerPhase::PrepareAdmission);
-      outcome = prepareAdmission(input, prepared);
-    }
-    if (parent.sampled() && outcome == PeSemanticAdmissionOutcome::Admissible) {
-      measured = detail::reconstructPeSemanticOwnerAdmission(input, prepared, distribution);
-      if constexpr (PeSemanticSparsePlanInputLike<Input>) {
-        static_assert(kSectionRules.size() ==
-                      PeSemanticOwnerCompactLayoutMetric::kSectionKindCount);
-        static_assert([] {
-          for (std::size_t i = 0u; i < kSectionRules.size(); ++i) {
-            for (std::size_t j = i + 1u; j < kSectionRules.size(); ++j) {
-              if (kSectionRules[i].kind == kSectionRules[j].kind) return false;
-            }
-          }
-          return true;
-        }());
-        const auto& layout = prepared.sparseLayout;
-        phaseObserver_->recordCompactLayoutDistribution(
-            std::span<const PeSemanticPreparedSection>(layout.sections), layout.sectionCount,
-            std::span<const SectionRule>(kSectionRules));
-      }
-    }
-    if (outcome != PeSemanticAdmissionOutcome::Admissible) {
-      switch (outcome) {
-        case PeSemanticAdmissionOutcome::Unavailable:
-          lastAdmissionFailure_ = AdmissionFailure::Unavailable;
-          break;
-        case PeSemanticAdmissionOutcome::Malformed:
-          lastAdmissionFailure_ = AdmissionFailure::Malformed;
-          break;
-        case PeSemanticAdmissionOutcome::Capacity:
-          lastAdmissionFailure_ = AdmissionFailure::Capacity;
-          break;
-        case PeSemanticAdmissionOutcome::Admissible:
-          break;
-      }
-      phaseObserver_->recordOutcome(phaseOutcome(lastAdmissionFailure_));
-      phaseObserver_->recordAdmissionAttempt(peSemanticOwnerAdmissionFamily(input),
-                                             parent.sampled(), false, false, false);
-      return false;
-    }
-    const bool accepted = appendPreparedRecord<true>(input, prepared, std::forward<Commit>(commit));
-    phaseObserver_->recordOutcome(accepted ? PeSemanticOwnerOutcome::Accepted
-                                           : phaseOutcome(lastAdmissionFailure_));
-    phaseObserver_->recordAdmissionAttempt(peSemanticOwnerAdmissionFamily(input), parent.sampled(),
-                                           true, accepted, measured);
-    if (parent.sampled() && measured) {
-      phaseObserver_->recordAdmissionDistribution(peSemanticOwnerAdmissionFamily(input),
-                                                  distribution);
-    }
-    return accepted;
   }
 
 public:
@@ -1142,43 +987,11 @@ public:
   }
 
   bool settle(bool advanceRetainerEpoch = true) noexcept {
-    if (phaseObserver_) return settleObserved(advanceRetainerEpoch);
-    return settleUnobserved(advanceRetainerEpoch);
-  }
-
-  template <bool Observe>
-  bool settleBody(bool advanceRetainerEpoch) noexcept {
     constexpr std::size_t kMidFrameReserveHeadroom =
         MaxPins * 6u < warmRetainerCapacity ? MaxPins * 6u : MaxPins;
     const bool doAdvanceEpoch =
         advanceRetainerEpoch ||
         !retainer_.hasHeadroom(kMidFrameReserveHeadroom, warmRetainerCapacity);
-    if constexpr (Observe) {
-      auto settlePhase = phaseObserver_->beginOperation(PeSemanticOwnerPhase::SettleClear);
-      if (!ready_ || recordCount_ == 0u) return false;
-      if (doAdvanceEpoch) {
-        if (settlePhase.sampled()) {
-          // The snapshots are cold and sit outside the child timer.  The
-          // unsampled branch below contains no snapshot construction at all.
-          const auto retainerBefore = retainer_.epochSnapshot();
-          {
-            auto retainerPhase = phaseObserver_->child(PeSemanticOwnerPhase::SettleRetainerEpoch);
-            retainer_.endEpoch();
-          }
-          const auto retainerAfter = retainer_.epochSnapshot();
-          phaseObserver_->recordRetainerEpoch(retainerBefore, retainerAfter);
-        } else {
-          auto retainerPhase = phaseObserver_->child(PeSemanticOwnerPhase::SettleRetainerEpoch);
-          retainer_.endEpoch();
-        }
-      }
-      {
-        auto ownerResetPhase = phaseObserver_->child(PeSemanticOwnerPhase::SettleOwnerReset);
-        clearChunkState();
-      }
-      ++settledChunks_;
-      return true;
-    }
     if (!ready_ || recordCount_ == 0u) return false;
     if (doAdvanceEpoch) {
       retainer_.endEpoch();
@@ -1188,17 +1001,9 @@ public:
     return true;
   }
 
-  bool settleObserved(bool advanceRetainerEpoch = true) noexcept {
-    return settleBody<true>(advanceRetainerEpoch);
-  }
-  bool settleUnobserved(bool advanceRetainerEpoch = true) noexcept {
-    return settleBody<false>(advanceRetainerEpoch);
-  }
-
 private:
   void clearChunkState() noexcept {
     clearDirectRingSlot();
-    releaseLedgerRetention();
     lastClearedBytes_ = 0u;
     if (!ready_) return;
     // Counts and validity frontiers revoke the old values. Every successful
@@ -1352,44 +1157,6 @@ public:
   }
 
 #include "d3d9_pe_semantic_emit.inc.hpp"
-
-  template <typename Admit>
-    requires std::is_nothrow_invocable_r_v<bool, Admit&>
-  bool recordAdmission(Admit&& admit) noexcept {
-    auto&& operation = admit;
-    auto* ledger = LedgerAccess::resolve(dxmt9::core::CopyMaterializationOwner::Pe);
-    if (!ledger) return operation();
-
-    const auto before = ownedMaterializedBytes();
-    dxmt9::core::CopyMaterializationEvent event(
-        ledger, dxmt9::core::CopyMaterializationClass::PeSemanticOwnerAdmission, 0u);
-    if (!operation()) {
-      event.cancel();
-      return false;
-    }
-    const auto after = ownedMaterializedBytes();
-    const auto admittedBytes = after >= before ? after - before : 0u;
-    event.setBytes(admittedBytes);
-    event.commit();
-    ledger->retain(dxmt9::core::CopyMaterializationClass::PeSemanticOwnerAdmission, admittedBytes);
-    admissionLedger_ = ledger;
-    return true;
-  }
-
-  void releaseLedgerRetention() noexcept {
-    const auto admissionBytes = ownedMaterializedBytes();
-    if (admissionLedger_ && admissionBytes != 0u) {
-      admissionLedger_->release(dxmt9::core::CopyMaterializationClass::PeSemanticOwnerAdmission,
-                                admissionBytes);
-    }
-    admissionLedger_ = nullptr;
-    if (exactWireLedger_ && exactWireRetainedBytes_ != 0u) {
-      exactWireLedger_->release(dxmt9::core::CopyMaterializationClass::PeWireFinal,
-                                exactWireRetainedBytes_);
-    }
-    exactWireLedger_ = nullptr;
-    exactWireRetainedBytes_ = 0u;
-  }
 
   StateCheckpoint checkpointState() const noexcept {
     return {.records = recordCount_,
@@ -2525,93 +2292,10 @@ public:
   std::uint64_t lastSourceOrdinal_ = 0u;
   AdmissionFailure lastAdmissionFailure_ = AdmissionFailure::None;
   std::uint64_t lastRecordOrdinal_ = 0u;
-  PeSemanticOwnerPhaseObserver* phaseObserver_ = nullptr;
-  dxmt9::core::CopyMaterializationLedger* admissionLedger_ = nullptr;
-  mutable dxmt9::core::CopyMaterializationLedger* exactWireLedger_ = nullptr;
-  mutable std::size_t exactWireRetainedBytes_ = 0u;
   std::byte* directSlotBase_ = nullptr;
   std::size_t directSlotCapacity_ = 0u;
   std::uint32_t directSlotIndex_ = D9C_SHARED_QUERY_INVALID_SLOT;
 };
-
-// Bind the cold all-family refinement ledger to the exact immutable bytes
-// emitted by the production owner. This is intentionally owner-generic so the
-// native bounded owner uses the same relation as the 256-record production
-// alias; compatibility builders do not participate.
-template <typename Owner>
-bool projectLastCommittedSemanticRecord(const Owner& owner,
-                                        PeAllFamilySemanticTokenLedger& observer) noexcept {
-  if (owner.size() == 0u) return false;
-  PeSemanticExactFixedEmission emission{};
-  if (!owner.emitExactFixed(emission) || !emission.valid()) return false;
-
-  const auto& slot = owner.record(owner.size() - 1u);
-  const auto& header = emission.header;
-  const auto recordIndex = header.recordCount - 1u;
-  const auto recordOffset =
-      static_cast<std::size_t>(header.recordTableOffset) +
-      static_cast<std::size_t>(recordIndex) * sizeof(D9CCommandChunkWireRecordHeader);
-  if (header.recordCount == 0u || recordOffset > emission.wire.size() ||
-      sizeof(D9CCommandChunkWireRecordHeader) > emission.wire.size() - recordOffset) {
-    return false;
-  }
-  D9CCommandChunkWireRecordHeader record{};
-  std::memcpy(&record, emission.wire.data() + recordOffset, sizeof(record));
-  if (record.type != slot.recordType || record.payloadSize == 0u ||
-      record.payloadOffset > header.payloadArenaSize ||
-      record.payloadSize > header.payloadArenaSize - record.payloadOffset ||
-      record.firstHandle > header.handleCount ||
-      record.handleCount > header.handleCount - record.firstHandle) {
-    return false;
-  }
-  const auto payloadOffset =
-      static_cast<std::size_t>(header.payloadArenaOffset) + record.payloadOffset;
-  if (payloadOffset > emission.wire.size() ||
-      record.payloadSize > emission.wire.size() - payloadOffset) {
-    return false;
-  }
-  const PeSemanticByteRange range{
-      .offset = record.payloadOffset,
-      .length = record.payloadSize,
-  };
-  if (!observer.beginIdentityProjection(slot.sourceOrdinal, slot.recordOrdinal, range)) {
-    return false;
-  }
-  for (std::uint32_t identityOrdinal = 0u; identityOrdinal < record.handleCount;
-       ++identityOrdinal) {
-    const auto handleIndex = record.firstHandle + identityOrdinal;
-    const auto handleOffset =
-        static_cast<std::size_t>(header.handleTableOffset) +
-        static_cast<std::size_t>(handleIndex) * sizeof(D9CCommandChunkWireHandleEntry);
-    if (handleOffset > emission.wire.size() ||
-        sizeof(D9CCommandChunkWireHandleEntry) > emission.wire.size() - handleOffset) {
-      return false;
-    }
-    D9CCommandChunkWireHandleEntry identity{};
-    std::memcpy(&identity, emission.wire.data() + handleOffset, sizeof(identity));
-    if (!observer.observeIdentity({
-            .sourceOrdinal = slot.sourceOrdinal,
-            .recordOrdinal = slot.recordOrdinal,
-            .recordWireRange = range,
-            .identityOrdinal = identityOrdinal,
-            .kind = identity.kind,
-            .generation = identity.generation,
-            .objectId = identity.objectId,
-        })) {
-      return false;
-    }
-  }
-  if (!observer.finishIdentityProjection(record.handleCount)) return false;
-  return observer.accept({
-             .recordType = slot.recordType,
-             .sourceOrdinal = slot.sourceOrdinal,
-             .recordOrdinal = slot.recordOrdinal,
-             .wireRange = range,
-             .exactValue = emission.wire.subspan(payloadOffset, record.payloadSize),
-             .exactIdentityCount = record.handleCount,
-             .exactIdentitiesValid = true,
-         }) == PeSemanticProjectionAction::Accept;
-}
 
 // CapacityPre needs a current payload frontier even before the first record.
 // An empty owner has no emit-ready chunk, so emissionMetrics() correctly
@@ -2637,9 +2321,9 @@ bool resolvePeSemanticCadenceMetrics(const Owner& owner, std::size_t& handles, s
 }
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
-          std::size_t MaxRects, std::size_t MaxSparseValues, typename LedgerAccess>
+          std::size_t MaxRects, std::size_t MaxSparseValues>
 bool appendOwnedRecord(PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
-                                            MaxSparseValues, LedgerAccess>& owner,
+                                            MaxSparseValues>& owner,
                        const PeSemanticRecordInput& input) noexcept {
   return owner.appendOwnedRecord(input);
 }

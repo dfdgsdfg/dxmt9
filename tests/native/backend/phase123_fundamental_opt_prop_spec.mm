@@ -135,9 +135,8 @@ void testPhase1Contracts() {
 
   using Owner = PeProductionSemanticBatchOwner;
   static_assert(
-      std::is_same_v<Owner, dxmt9::d3d9::pe::PeSemanticBatchOwner<
-                                4096u, 4096u, 5242880u, 4096u, 16384u,
-                                dxmt9::core::ProductionCopyMaterializationLedgerAccess>>,
+      std::is_same_v<Owner,
+                     dxmt9::d3d9::pe::PeSemanticBatchOwner<4096u, 4096u, 5242880u, 4096u, 16384u>>,
       "PE production semantic batch owner caps must be 4096 records / 16384 sparse values");
   static_assert(
       dxmt9::archive_prewarm::kDefaultReArmBatchEntries == 50u,

@@ -46,14 +46,11 @@
 #include "d3d9_pe_child_scopes.hpp"
 #include "d3d9_pe_child_validation.hpp"
 #include "d3d9_pe_autogen_mipmap.hpp"
-#include "d3d9_pe_diagnostic_observer.hpp"
 #include "d3d9_pe_stateblock_shadow.hpp"
 #include "d3d9_pe_com_cache.hpp"
 #include "d3d9_pe_commit_transition.hpp"
 #include "d3d9_pe_chunk_builder.hpp"
 #include "d3d9_pe_retained_binding.hpp"
-#include "d3d9_pe_decimated_scope.hpp"
-#include "d3d9_pe_diagnostics_state.hpp"
 #include "d3d9_pe_fvf_transaction.hpp"
 #include "d3d9_pe_producer.hpp"
 #include "d3d9_pe_process_vertices.hpp"
@@ -67,8 +64,6 @@
 #include "d3d9_pe_state_shadow.hpp"
 #include "d3d9_pe_stateblock_transaction.hpp"
 #include "d3d9_pe_swvp_stream_override.hpp"
-#include "d3d9_pe_stats_decimation.hpp"
-#include "d3d9_pe_thread_sampler.hpp"
 #include "d3d9_pe_wire_handle.hpp"
 #include "dxmt9/assert.hpp"
 #include "dxmt9/pe_recorder_lock.hpp"
@@ -131,63 +126,6 @@ inline void dxmt9DeviceInfoLog(const char* fmt, ...) noexcept {
     // Best-effort diagnostics cannot escape a noexcept COM boundary.
   }
   va_end(args);
-}
-
-inline bool dxmt9PeRecorderStatsEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_RECORDER_STATS");
-  return enabled;
-}
-
-// Single resolved-once gate for notePeDeviceCallAfterPresent's per-call
-// diagnostic scaffold: dxmt9PeCurrentCallName plus the inter-append pair
-// attribution (recordPeBetweenCallsEntry) and the pe_present_call_milestone /
-// pe_present_next_call Info logs it feeds are all read only behind
-// DXMT9_PE_RECORDER_STATS today. DXMT9_PE_STATS_DECIMATION and
-// DXMT9_PE_THREAD_SAMPLER are independent diagnostics that read neither, so
-// they must not be OR'd in here. If a future consumer needs this data
-// without DXMT9_PE_RECORDER_STATS, extend this predicate rather than adding
-// a second unguarded call site.
-inline bool dxmt9PeCallTrackingEnabled() {
-  return dxmt9PeRecorderStatsEnabled();
-}
-
-inline bool dxmt9PerfVsConstSetterRangeEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PERF_VS_CONST_SETTER_RANGE");
-  return enabled;
-}
-
-// Diagnostics-off fast path for the six PE shader-constant setter entry
-// points (SetVertexShaderConstantF/I/B, SetPixelShaderConstantF/I/B). GT2
-// measures ~21,700 of these calls per present; with every diagnostic
-// disabled, the per-call scaffolding these setters carried (a decimated
-// scope guard, PeCallScope, a callEntryNs ternary, a finishPeCall lambda,
-// notePeDeviceCallAfterPresent, and a debug-log call) costs ~35 ns/call --
-// mostly branches and scope-object construction on the disabled path, which
-// is expensive under Rosetta-translated x86. This folds every gate that
-// scaffold depends on into ONE process-constant bool so the disabled path
-// collapses to a single branch straight into validateConstRange +
-// touchConstShadow. Every member is read once at process start (each
-// accessor below caches its env read in a function-local static), so the
-// composite is safe to cache the same way.
-inline bool dxmt9PeConstSetterSlowPathRequired() {
-  static const bool required =
-      // dxmt9PeCallTrackingEnabled() -- the gate for
-      // notePeDeviceCallAfterPresent / PeCallScope, see the "Single
-      // resolved-once gate" comment above -- is defined as exactly
-      // dxmt9PeRecorderStatsEnabled(), so one check covers both.
-      dxmt9PeRecorderStatsEnabled() ||
-      // DXMT9_PE_STATS_DECIMATION: N != 0 arms the per-call decimated
-      // scope guard (DxmtPeDecimatedScopeGuard / dxmt9PeArmDecimatedScope
-      // against diagnostics_->peEntryConstDecimatedStats_, phase 1 per
-      // d3d9_pe_const_shadow.hpp).
-      dxmt9PeStatsDecimationN() != 0 ||
-      // DXMT9_PERF_VS_CONST_SETTER_RANGE.
-      dxmt9PerfVsConstSetterRangeEnabled() ||
-      // dxmt9DeviceDebugLog emits at LogLevel::Debug; DXMT_LOG_LEVEL is
-      // read once into a function-local static by configuredLogLevel(),
-      // so this admits-Debug check is itself process-constant.
-      dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug);
-  return required;
 }
 
 inline bool dxmt9PeRecorderChunkLogEnabled() {
@@ -298,75 +236,6 @@ inline void dxmt9PeDumpModuleMap() {
 }
 #endif
 
-// DXMT9_PE_THREAD_SAMPLER (diagnostic, Tier 2 of PE 32-bit symbolication):
-// suspend the game thread `HZ` times a second and classify its true Win32
-// program counter against the module map. Read once at first use; zero cost
-// when unset. See src/d3d9/d3d9_pe_thread_sampler.hpp for the suspend-window
-// safety contract, and agents/rules/environment_variables_bridge.rules.md for
-// why a run with this enabled is not a valid performance sample.
-inline bool dxmt9PeThreadSamplerEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_THREAD_SAMPLER");
-  return enabled;
-}
-
-// Optional exact source-ordinal witness for formal/native projection audits.
-// It is deliberately cold and default-off: ordinary correctness continues to
-// use the allocation-free typed PendingDelta/value preflight.
-inline bool dxmt9PeScalarSemanticObserverEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_SCALAR_SEMANTIC_OBSERVER");
-  return enabled;
-}
-
-// Calibrated owner phase timing is intentionally a conjunction: unlike the
-// ordinary semantic-owner path it must never arm without an explicit
-// decimation rate.  The returned value is process-constant, so owner call
-// sites only test their nullable observer pointer when this is off.
-inline bool dxmt9PeSemanticOwnerPhaseSplitEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_SEMANTIC_OWNER_PHASE_SPLIT") &&
-                              dxmt9PeStatsDecimationN() != 0u;
-  return enabled;
-}
-
-inline std::uint32_t dxmt9PeThreadSamplerHz() {
-  static const std::uint32_t hz = [] {
-    // Unset, unparseable, and 0 all fall back to the default rather than
-    // clamping to the floor, so a typo reads as "default", not "50".
-    const auto parsed = dxmt9::util::getenvU32("DXMT9_PE_THREAD_SAMPLER_HZ");
-    const std::uint32_t requested =
-        (parsed.has_value() && *parsed != 0) ? *parsed : dxmt9::d3d9::pe::kPeSamplerDefaultHz;
-    return dxmt9::d3d9::pe::clampPeSamplerHz(requested);
-  }();
-  return hz;
-}
-
-inline PeDiagnosticsConfig dxmt9PeResolvedDiagnosticsConfig() {
-  return PeDiagnosticsConfig{
-      .recorderStats = dxmt9PeRecorderStatsEnabled(),
-      .recorderChunkLog = dxmt9PeRecorderChunkLogEnabled(),
-      .statsDecimationN = dxmt9PeStatsDecimationN(),
-      .vsConstSetterRange = dxmt9PerfVsConstSetterRangeEnabled(),
-      .moduleMap = dxmt9PeModuleMapEnabled(),
-      .threadSampler = dxmt9PeThreadSamplerEnabled(),
-      .debugLog = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug),
-      .scalarSemanticObserver = dxmt9PeScalarSemanticObserverEnabled(),
-      .copyMaterializationLedger = dxmt9::core::copyMaterializationLedgerEnabled(),
-      .semanticOwnerPhaseSplit = dxmt9PeSemanticOwnerPhaseSplitEnabled(),
-      .threadSamplerHz = dxmt9PeThreadSamplerHz(),
-  };
-}
-
-inline bool dxmt9PeChunkCommitDiagnosticsEnabled() {
-  static const bool enabled = dxmt9PeRecorderStatsEnabled() || dxmt9PeRecorderChunkLogEnabled();
-  return enabled;
-}
-
-inline void dxmt9PeThreadSamplerInfoLog(const char* fmt, ...) {
-  va_list args;
-  va_start(args, fmt);
-  dxmt9::util::vlogf(dxmt9::util::LogLevel::Info, "dxmt9-pe-sampler", fmt, args);
-  va_end(args);
-}
-
 // DXMT9_PE_FORCE_RECORDER_LOCK: rollback/insurance lane for wild apps that
 // release resources from loader threads despite not passing
 // D3DCREATE_MULTITHREADED. See dxmt9PeRecorderLockRequired() below.
@@ -393,102 +262,6 @@ inline bool dxmt9PeRecorderLockRequired(DWORD behaviorFlags, bool forceLockEnv) 
 // and one on destruction — no atomic, no clock, no syscall. When true, it
 // behaves exactly like the std::lock_guard it replaces.
 using PeRecorderGuard = dxmt9::d3d9::pe::RecorderLockGuard;
-
-inline double dxmt9ElapsedMs(std::chrono::steady_clock::time_point start,
-                             std::chrono::steady_clock::time_point end) {
-  return std::chrono::duration<double, std::milli>(end - start).count();
-}
-
-inline std::int64_t dxmt9SteadyClockNs(std::chrono::steady_clock::time_point t) {
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
-}
-
-inline std::uint32_t dxmt9PeCurrentThreadId() noexcept {
-#if defined(_WIN32)
-  return static_cast<std::uint32_t>(GetCurrentThreadId());
-#else
-  return 0;
-#endif
-}
-
-inline thread_local const char* dxmt9PeCurrentCallName = nullptr;
-inline thread_local PeInterAppendCallFamily dxmt9PeCurrentAppendFamily =
-    PeInterAppendCallFamily::Unknown;
-inline thread_local std::int64_t dxmt9PeCurrentCallEntryNs = 0;
-
-inline void dxmt9PeSetCurrentCallName(const char* callName) noexcept {
-  if (dxmt9PeCallTrackingEnabled()) {
-    dxmt9PeCurrentCallName = callName;
-  }
-}
-
-class Dxmt9PeAppendFamilyScope {
-public:
-  Dxmt9PeAppendFamilyScope(PeDiagnosticsState* diagnostics, PeInterAppendCallFamily family) noexcept
-      : active_(diagnostics && diagnostics->config.recorderStats) {
-    if (active_) {
-      previous_ = dxmt9PeCurrentAppendFamily;
-      dxmt9PeCurrentAppendFamily = family;
-    }
-  }
-
-  ~Dxmt9PeAppendFamilyScope() noexcept {
-    if (active_) {
-      dxmt9PeCurrentAppendFamily = previous_;
-    }
-  }
-
-  Dxmt9PeAppendFamilyScope(const Dxmt9PeAppendFamilyScope&) = delete;
-  Dxmt9PeAppendFamilyScope& operator=(const Dxmt9PeAppendFamilyScope&) = delete;
-
-private:
-  bool active_ = false;
-  PeInterAppendCallFamily previous_ = PeInterAppendCallFamily::Unknown;
-};
-
-struct PeInterAppendCallSiteSummary {
-  std::uint32_t prevCallName = 0;
-  std::uint32_t nextCallName = 0;
-  const void* callerPc = nullptr;
-  std::uint64_t samples = 0;
-  std::uint64_t totalNs = 0;
-  std::uint64_t maxNs = 0;
-};
-
-struct Dxmt9PeCallerModuleInfo {
-  const void* base = nullptr;
-  std::uintptr_t rva = 0;
-  std::array<char, 260> path{};
-};
-
-// PE call-tracking diagnostic sample (DXMT9_PE_RECORDER_STATS only). This used
-// to live in d3d9_pe_device_child.hpp and be returned by value from every noted
-// D3D9 entry point; it is file-local now because no hot-path signature -- not
-// the device's own entry note, not the child recorder interface -- names it any
-// more. See "Observer boundary" in agents/rules/codebase_conventions.rules.md.
-static constexpr std::size_t D3D9PePresentCallStackDepth = 12;
-
-struct D3D9PePresentCallToken {
-  bool tracked = false;
-  std::uint64_t ordinal = 0;
-  std::uint32_t callCount = 0;
-  std::int64_t returnNs = 0;
-  std::int64_t entryNs = 0;
-  const void* callerPc = nullptr;
-  std::uint32_t threadId = 0;
-  std::uint8_t callerStackCount = 0;
-  std::array<const void*, D3D9PePresentCallStackDepth> callerStack{};
-};
-
-// Diagnostic-owned storage for the entry samples of calls that also emit a
-// paired return log. Every slot is owned by an RAII scope whose destructor
-// releases it, so `depth` is exactly the live nesting of noted D3D9 entry
-// points on this thread (a device method that internally calls another noted
-// method). 16 is far above any real chain; a would-be overflow declines to
-// track rather than aliasing a live slot.
-static constexpr std::size_t kPeCallScopeSlots = 16;
-inline thread_local D3D9PePresentCallToken dxmt9PeCallScopeSlots[kPeCallScopeSlots];
-inline thread_local std::size_t dxmt9PeCallScopeDepth = 0;
 
 // Structural invariant: the chunk recorder and PE state shadow are the
 // production path. Draw / Set* hot paths have no runtime env opt-out to
@@ -681,7 +454,6 @@ static constexpr DWORD kReszDepthResolveSentinel = 0x7FA05000u;
  * ========================================================================= */
 
 class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
-  friend class D3D9PeDiagnosticObserver;
   friend struct D3D9PeStateBlockContext;
   friend struct D3D9PeBufferContext;
   friend struct D3D9PeSurfaceTextureContext;
@@ -840,9 +612,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   // keeps the large fixed arenas out of the COM object and makes allocation
   // failure a device-creation failure, never a legacy final-wire fallback.
   std::unique_ptr<PeProductionSemanticRecorderState> semanticRecorderState_{};
-  // Recorder diagnostics are optional, and recorder
-  // protocol accounting remains in recorderState_.
-  std::unique_ptr<PeDiagnosticsState> diagnostics_{};
 
   /* present params copy for GetCreationParameters */
   HWND creationWindow_ = nullptr;
@@ -963,13 +732,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   bool clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEvent discardEvent =
                                     dxmt9::d3d9::pe::RecorderCommitEvent::ExplicitDiscard);
 
-  // Keep nullable observer accessors inline on the default-disabled path.
-  dxmt9::d3d9::pe::PeScalarSemanticTokenLedger* scalarSemanticObserver() noexcept {
-    return diagnostics_ ? diagnostics_->scalarSemanticTokens.get() : nullptr;
-  }
-  dxmt9::d3d9::pe::PeAllFamilySemanticTokenLedger* allFamilySemanticObserver() noexcept {
-    return diagnostics_ ? diagnostics_->allFamilySemanticTokens.get() : nullptr;
-  }
   PeProductionSemanticBatchOwner* semanticBatchOwner() noexcept;
   const PeProductionSemanticBatchOwner* semanticBatchOwner() const noexcept;
 
@@ -1000,8 +762,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   HRESULT appendSemanticRecordBoundary(std::uint32_t type, std::size_t bytes,
                                        std::uint64_t sourceOrdinal);
 
-  bool observeCommittedSemanticOwnerRecord() noexcept;
-
   bool clearPeStateTracking();
 
   bool hasPendingHotState() const;
@@ -1018,20 +778,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   }
 
   dxmt9::d3d9::pe::PeRtExplicitMask currentRtExplicitMask() const;
-
-  std::uint64_t currentVertexShaderHash() const noexcept;
-
-  std::uint64_t currentPixelShaderHash() const noexcept;
-
-  static const char* vsConstSetterRangePhaseName(VsConstSetterRangePhase phase) noexcept;
-
-  static std::size_t vsConstSetterRangePhaseIndex(VsConstSetterRangePhase phase) noexcept;
-
-  void recordVsConstSetterRange(VsConstSetterRangePhase phase, std::uint64_t vsHash,
-                                std::uint64_t psHash, std::uint32_t start, std::uint32_t count,
-                                std::uint32_t changedRegs, std::uint32_t changedSpanRegs) noexcept;
-
-  void logVsConstSetterRangePerf(const char* event);
 
   dxmt9::d3d9::pe::PeChunkContext currentChunkContext() const;
 
@@ -1213,469 +959,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
                                                         const void* vertexData, UINT stride,
                                                         SoftwareFfpDrawData& out);
 
-  struct PePresentCadenceClaim {
-    bool claimed = false;
-    std::uint64_t ordinal = 0;
-    std::int64_t returnNs = 0;
-    std::int64_t entryNs = 0;
-  };
-
-  using PePresentCallSample = D3D9PePresentCallToken;
-
-  PePresentCadenceClaim claimPeFirstCallAfterPresent();
-
-  void logPeFirstCallAfterPresent(const char* callName, const PePresentCadenceClaim& claim,
-                                  const PePresentCallSample& sample);
-
-  // The whole entry note, reached only with tracking on. It writes the entry
-  // sample into `out`, which is always diagnostic-owned storage -- either a
-  // call-scope slot or a throwaway local -- never a hot-path return value.
-  void notePeDeviceCallAfterPresentTracked(const char* callName, const void* callerPc,
-                                           PePresentCallSample& out);
-
-  // Hot path: this is called on every D3D9 device entry. With no diagnostic
-  // consumer enabled (see dxmt9PeCallTrackingEnabled) it is one cached-bool
-  // test and nothing else -- no sample is constructed and none crosses the
-  // call boundary. Entry points that also emit the paired return log use
-  // PeCallScope below. See "Observer boundary" in
-  // agents/rules/codebase_conventions.rules.md.
-  void notePeDeviceCallAfterPresent(const char* callName, const void* callerPc = nullptr) {
-    if (!dxmt9PeCallTrackingEnabled()) {
-      return;
-    }
-    PePresentCallSample sample;
-    notePeDeviceCallAfterPresentTracked(callName, callerPc, sample);
-  }
-
-  // Slot API behind PeCallScope / D3D9PeChildCallScope. Push answers
-  // kD3D9PePresentCallSlotNone when nothing was tracked, which is the single
-  // cached-bool test on the disabled path.
-  D3D9PePresentCallSlot pushPeCallScope(const char* callName, const void* callerPc) noexcept {
-    if (!dxmt9PeCallTrackingEnabled()) {
-      return kD3D9PePresentCallSlotNone;
-    }
-    if (dxmt9PeCallScopeDepth >= kPeCallScopeSlots) {
-      return kD3D9PePresentCallSlotNone;
-    }
-    const std::size_t slot = dxmt9PeCallScopeDepth++;
-    notePeDeviceCallAfterPresentTracked(callName, callerPc, dxmt9PeCallScopeSlots[slot]);
-    return static_cast<D3D9PePresentCallSlot>(slot);
-  }
-
-  void notePeCallScopeReturn(D3D9PePresentCallSlot slot, const char* callName,
-                             HRESULT hr) noexcept {
-    if (slot == kD3D9PePresentCallSlotNone) {
-      return;
-    }
-    logPeCallReturnAfterPresent(dxmt9PeCallScopeSlots[slot], callName, hr);
-  }
-
-  void popPeCallScope(D3D9PePresentCallSlot slot) noexcept {
-    // Scopes nest, so the slot being released is always the top one.
-    if (slot != kD3D9PePresentCallSlotNone &&
-        dxmt9PeCallScopeDepth == static_cast<std::size_t>(slot) + 1u) {
-      dxmt9PeCallScopeDepth = slot;
-    }
-  }
-
-  // Enabled-only RAII scope for a device entry point that pairs its entry
-  // note with a return log. Callers branch on the nullable diagnostics owner
-  // before this object's lifetime begins, so the disabled edge constructs no
-  // scope and performs no clock, TLS, sample-storage, or observer work. The
-  // ~96-byte entry sample stays in diagnostic-owned slot storage. A return
-  // path that skips finish() leaks nothing because the destructor releases
-  // the slot. See "Observer boundary" in
-  // agents/rules/codebase_conventions.rules.md.
-  class PeCallScope {
-  public:
-    __attribute__((always_inline)) PeCallScope(
-        PeDiagnosticsState& diagnostics, const char* callName, const void* callerPc = nullptr,
-        PeDecimatedScopeStats PeDiagnosticsState::* entryStats = nullptr) noexcept
-        : diagnostics_(&diagnostics) {
-      startEnabled(callName, callerPc, entryStats);
-    }
-    PeCallScope(const PeCallScope&) = delete;
-    PeCallScope& operator=(const PeCallScope&) = delete;
-    __attribute__((always_inline)) ~PeCallScope() noexcept { finishEnabled(); }
-
-    __attribute__((always_inline)) HRESULT finish(const char* callName, HRESULT hr) noexcept {
-      if (observer_) {
-        observer_->notifyCallScopeReturn(slot_, callName, hr);
-      }
-      return hr;
-    }
-
-    PeDecimatedScopeStats* decimatedStats() const noexcept { return decimatedStats_; }
-
-    DxmtPeDecimatedPhaseTimer phase(
-        PeDecimatedScopeStats PeDiagnosticsState::* stats) const noexcept {
-      return DxmtPeDecimatedPhaseTimer(decimatedStats_ != nullptr, &(diagnostics_->*stats));
-    }
-
-  private:
-    __attribute__((noinline)) void startEnabled(
-        const char* callName, const void* callerPc,
-        PeDecimatedScopeStats PeDiagnosticsState::* entryStats) noexcept {
-      const std::uint32_t decimationN = diagnostics_->config.statsDecimationN;
-      if (entryStats && decimationN != 0) {
-        auto& stats = diagnostics_->*entryStats;
-        if (PeDecimatedScopeTimer::shouldSample(stats, decimationN)) {
-          decimatedStats_ = &stats;
-          const auto n0 = std::chrono::steady_clock::now();
-          const auto n1 = std::chrono::steady_clock::now();
-          PeDecimatedScopeTimer::recordSample(
-              peDecimatedNullScopeStats(),
-              static_cast<std::uint64_t>(
-                  std::chrono::duration_cast<std::chrono::nanoseconds>(n1 - n0).count()));
-          decimatedEntry_ = std::chrono::steady_clock::now();
-        }
-      }
-      if (diagnostics_->config.recorderStats) {
-        observer_ = &diagnostics_->childObserver;
-        slot_ = observer_->pushCallScope(callName, callerPc);
-      }
-    }
-
-    __attribute__((noinline)) void finishEnabled() noexcept {
-      if (observer_) {
-        observer_->popCallScope(slot_);
-      }
-      if (decimatedStats_) {
-        PeDecimatedScopeTimer::recordSample(
-            *decimatedStats_,
-            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                           std::chrono::steady_clock::now() - decimatedEntry_)
-                                           .count()));
-      }
-    }
-
-    PeDiagnosticsState* diagnostics_ = nullptr;
-    D3D9PeDiagnosticObserver* observer_ = nullptr;
-    D3D9PePresentCallSlot slot_ = kD3D9PePresentCallSlotNone;
-    PeDecimatedScopeStats* decimatedStats_ = nullptr;
-    std::chrono::steady_clock::time_point decimatedEntry_{};
-  };
-
-  void markPePresentReturnedForCadence();
-
-  static bool peCallMilestoneBit(std::uint32_t callCount, std::uint32_t& bit) noexcept;
-
-  PePresentCallSample logPeCallMilestoneAfterPresent(const char* callName, const void* callerPc);
-
-  void logPeCallReturnAfterPresent(const PePresentCallSample& sample, const char* callName,
-                                   HRESULT hr);
-
-  static const char* peCommandRecordTypeName(std::uint32_t type) noexcept;
-
-  static std::uint32_t peCommandRecordTypeBucket(std::uint32_t type) noexcept;
-
-  static const char* peInterAppendCallFamilyName(std::uint32_t family) noexcept;
-
-  static PeInterAppendCallFamily peInterAppendCallFamilyFromName(const char* callName) noexcept;
-
-  static const char* peInterAppendCallNameName(std::uint32_t callName) noexcept;
-
-  static PeInterAppendCallName peInterAppendCallNameFromName(const char* callName) noexcept;
-
-  static std::size_t peInterAppendFocusPairIndex(std::uint32_t prevType,
-                                                 std::uint32_t nextType) noexcept;
-
-  static std::size_t peInterAppendFocusCallFamilyIndex(std::size_t focusPair,
-                                                       PeInterAppendCallFamily family) noexcept;
-
-  static std::size_t peInterAppendFocusCallTransitionIndex(
-      std::size_t focusPair, PeInterAppendCallFamily prevFamily,
-      PeInterAppendCallFamily nextFamily) noexcept;
-
-  static std::size_t peInterAppendFocusCallNameTransitionIndex(
-      std::size_t focusPair, PeInterAppendCallName prevCallName,
-      PeInterAppendCallName nextCallName) noexcept;
-
-  static std::size_t peInterAppendCallTransitionIndex(PeInterAppendCallFamily prevFamily,
-                                                      PeInterAppendCallFamily nextFamily) noexcept;
-
-  static std::size_t peInterAppendCallNameTransitionIndex(
-      PeInterAppendCallName prevCallName, PeInterAppendCallName nextCallName) noexcept;
-
-  static std::size_t peInterAppendPairIndex(std::uint32_t prevType,
-                                            std::uint32_t nextType) noexcept;
-
-  struct PeInterAppendPairSummary {
-    std::uint32_t prevType = 0;
-    std::uint32_t nextType = 0;
-    std::uint64_t samples = 0;
-    std::uint64_t totalNs = 0;
-    std::uint64_t maxNs = 0;
-  };
-
-  struct PeInterAppendCallFamilySummary {
-    std::uint32_t family = 0;
-    std::uint64_t samples = 0;
-    std::uint64_t totalNs = 0;
-    std::uint64_t maxNs = 0;
-  };
-
-  struct PeInterAppendCallNameSummary {
-    std::uint32_t callName = 0;
-    std::uint64_t samples = 0;
-    std::uint64_t totalNs = 0;
-    std::uint64_t maxNs = 0;
-  };
-
-  struct PeInterAppendCallTransitionSummary {
-    std::uint32_t prevFamily = 0;
-    std::uint32_t nextFamily = 0;
-    std::uint64_t samples = 0;
-    std::uint64_t totalNs = 0;
-    std::uint64_t maxNs = 0;
-  };
-
-  struct PeInterAppendCallNameTransitionSummary {
-    std::uint32_t prevCallName = 0;
-    std::uint32_t nextCallName = 0;
-    std::uint64_t samples = 0;
-    std::uint64_t totalNs = 0;
-    std::uint64_t maxNs = 0;
-  };
-
-  std::array<PeInterAppendPairSummary, kPeRecorderInterAppendTopPairCount> topPeInterAppendPairs()
-      const noexcept;
-
-  std::array<PeInterAppendCallFamilySummary, kPeRecorderInterAppendTopCallFamilyCount>
-  topPeInterAppendFocusCallFamilies(std::size_t focusPair) const noexcept;
-
-  std::array<PeInterAppendCallFamilySummary, kPeRecorderInterAppendTopCallFamilyCount>
-  topPeInterAppendFocusBetweenCallFamilies(std::size_t focusPair) const noexcept;
-
-  std::array<PeInterAppendCallNameSummary, kPeRecorderInterAppendTopCallNameCount>
-  topPeInterAppendFocusBetweenCallNames(std::size_t focusPair) const noexcept;
-
-  std::array<PeInterAppendCallTransitionSummary, kPeRecorderInterAppendTopCallTransitionCount>
-  topPeInterAppendFocusBetweenCallTransitions(std::size_t focusPair) const noexcept;
-
-  std::array<PeInterAppendCallNameTransitionSummary, kPeRecorderInterAppendTopCallTransitionCount>
-  topPeInterAppendFocusBetweenCallNameTransitions(std::size_t focusPair) const noexcept;
-
-  std::array<PeInterAppendCallSiteSummary, kPeRecorderInterAppendTopCallTransitionCount>
-  topPeInterAppendFocusBetweenCallNameTransitionSites(std::size_t focusPair) const;
-
-  static bool peRecordMilestoneBit(std::uint32_t recordCount, std::uint32_t& bit) noexcept;
-
-  void logPeRecordMilestoneAfterPresent(std::uint32_t type, std::uint32_t recordCount,
-                                        std::uint32_t payloadBytes, std::int64_t entryNs);
-
-  PePresentCadenceClaim claimPeFirstChunkAfterPresent();
-
-  void logPeFirstChunkAfterPresent(PeRecorderFlushReason reason, const PePresentCadenceClaim& claim,
-                                   HRESULT hr, const PeCommandChunkCommitInfo& info);
-
-  void recordPeChunkCommit(PeRecorderFlushReason reason, std::uint32_t recordCount,
-                           std::uint32_t payloadBytes, std::uint32_t handleCount,
-                           std::uint32_t wireBytes, std::uint64_t fillGapNs,
-                           std::uint64_t activeFillNs, std::uint64_t bridgeNs);
-
-  void recordPeStateBlockFault(bool entered, std::int32_t hr) noexcept;
-
-  void recordPeChunkInterAppendGap(std::int64_t appendEntryNs, std::uint32_t recordCountBefore,
-                                   std::uint32_t nextType);
-
-  void recordPeChunkInterAppendFocusPhaseSplit(std::size_t focusPair, std::int64_t appendEntryNs);
-
-  void recordPeChunkInterAppendFocusTailSplit(std::size_t focusPair);
-
-  void recordPeBetweenCallsEntry(const char* callName, std::int64_t entryNs, const void* callerPc);
-
-  void recordPeBetweenCallsReturn(const char* callName, std::int64_t entryNs, std::int64_t exitNs);
-
-  void resetPeBetweenCallsWindow();
-
-  void recordPeChunkInterAppendFocusBetweenCallFamilies(std::size_t focusPair);
-
-  void notePeCurrentCallReturnForInterAppendSplit();
-
-  void recordPeAppendCpu(std::uint64_t appendCpuNs, bool noFlushAppend);
-
-  void recordPeConstSetterCpu(std::uint32_t recordType, std::int64_t entryNs, std::uint32_t regs);
-
-  void recordPeConstFlushCpu(std::uint32_t recordType, std::int64_t entryNs, std::uint32_t records,
-                             std::uint32_t regs);
-
-  void recordPeChunkBarrierConstCpu(std::int64_t entryNs);
-
-  void recordPeApplyStateBuildCpu(std::int64_t entryNs);
-
-  void recordPeHotStateSetterCpu(PeHotStateSetterFamily family, std::int64_t entryNs, bool dirty);
-
-  class PeHotStateSetterTimer {
-  public:
-    __attribute__((always_inline)) PeHotStateSetterTimer(
-        D3D9DeviceImpl& device, PeDiagnosticsState& diagnostics, PeHotStateSetterFamily family,
-        const char* callName = nullptr,
-        PeDecimatedScopeStats PeDiagnosticsState::* entryStats = nullptr,
-        const void* callerPc = nullptr) noexcept
-        : device_(&device), diagnostics_(&diagnostics), family_(family) {
-      startEnabled(callName, entryStats, callerPc);
-    }
-
-    __attribute__((always_inline)) ~PeHotStateSetterTimer() noexcept { finishEnabled(); }
-
-    __attribute__((always_inline)) void markDirty() noexcept { dirty_ = true; }
-
-  private:
-    __attribute__((noinline)) void startEnabled(
-        const char* callName, PeDecimatedScopeStats PeDiagnosticsState::* entryStats,
-        const void* callerPc) noexcept {
-      const std::uint32_t decimationN = diagnostics_->config.statsDecimationN;
-      if (entryStats && decimationN != 0) {
-        auto& stats = diagnostics_->*entryStats;
-        if (PeDecimatedScopeTimer::shouldSample(stats, decimationN)) {
-          decimatedStats_ = &stats;
-          const auto n0 = std::chrono::steady_clock::now();
-          const auto n1 = std::chrono::steady_clock::now();
-          PeDecimatedScopeTimer::recordSample(
-              peDecimatedNullScopeStats(),
-              static_cast<std::uint64_t>(
-                  std::chrono::duration_cast<std::chrono::nanoseconds>(n1 - n0).count()));
-          decimatedEntry_ = std::chrono::steady_clock::now();
-        }
-      }
-      if (callName && diagnostics_->config.recorderStats) {
-        PePresentCallSample sample;
-        device_->notePeDeviceCallAfterPresentTracked(callName, callerPc, sample);
-      }
-      if (diagnostics_->config.recorderStats) {
-        entryNs_ = dxmt9SteadyClockNs(std::chrono::steady_clock::now());
-      }
-    }
-
-    __attribute__((noinline)) void finishEnabled() noexcept {
-      if (entryNs_ > 0) {
-        device_->recordPeHotStateSetterCpu(family_, entryNs_, dirty_);
-      }
-      if (decimatedStats_) {
-        PeDecimatedScopeTimer::recordSample(
-            *decimatedStats_,
-            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                           std::chrono::steady_clock::now() - decimatedEntry_)
-                                           .count()));
-      }
-    }
-
-    D3D9DeviceImpl* device_ = nullptr;
-    PeDiagnosticsState* diagnostics_ = nullptr;
-    PeHotStateSetterFamily family_;
-    std::int64_t entryNs_ = 0;
-    PeDecimatedScopeStats* decimatedStats_ = nullptr;
-    std::chrono::steady_clock::time_point decimatedEntry_{};
-    bool dirty_ = false;
-  };
-
-  struct PeNullPhaseTimer {
-    void stop() const noexcept {}
-  };
-
-  struct PeNullCallScope {
-    HRESULT finish(const char*, HRESULT hr) const noexcept { return hr; }
-
-    PeDecimatedScopeStats* decimatedStats() const noexcept { return nullptr; }
-
-    PeNullPhaseTimer phase(PeDecimatedScopeStats PeDiagnosticsState::*) const noexcept {
-      return {};
-    }
-  };
-
-  struct PeNullHotStateSetterTimer {
-    void markDirty() const noexcept {}
-  };
-
-  inline static constexpr PeNullCallScope peNullCallScope_{};
-  inline static constexpr PeNullHotStateSetterTimer peNullHotSetter_{};
-
-  template <typename Body>
-  __attribute__((always_inline)) HRESULT
-  withPeCallScope(const char* callName, const void* callerPc,
-                  PeDecimatedScopeStats PeDiagnosticsState::* entryStats, Body&& body) noexcept {
-    PeDiagnosticsState* const diagnostics = diagnostics_.get();
-    if (!diagnostics) {
-      return std::forward<Body>(body)(peNullCallScope_);
-    }
-    if (!diagnostics->gates.callScope) {
-      return std::forward<Body>(body)(peNullCallScope_);
-    }
-    PeCallScope peCall(*diagnostics, callName, callerPc, entryStats);
-    return std::forward<Body>(body)(peCall);
-  }
-
-  template <typename Body>
-  __attribute__((always_inline)) HRESULT
-  withPeHotStateSetter(PeHotStateSetterFamily family, const char* callName,
-                       PeDecimatedScopeStats PeDiagnosticsState::* entryStats, const void* callerPc,
-                       Body&& body) noexcept;
-
-  template <typename Body>
-  __attribute__((always_inline)) HRESULT withPeCallAndHotStateSetter(
-      const char* callName, const void* callerPc,
-      PeDecimatedScopeStats PeDiagnosticsState::* callEntryStats, PeHotStateSetterFamily family,
-      PeDecimatedScopeStats PeDiagnosticsState::* hotEntryStats, Body&& body) noexcept {
-    assertRecorderThreadConfined();
-    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-    if (!recorderState_.stateBlockTransaction.writeAllowed()) {
-      return D3DERR_DEVICELOST;
-    }
-    PeDiagnosticsState* const diagnostics = diagnostics_.get();
-    if (!diagnostics) {
-      return std::forward<Body>(body)(peNullCallScope_, peNullHotSetter_);
-    }
-    if (!diagnostics->gates.callScope) {
-      return std::forward<Body>(body)(peNullCallScope_, peNullHotSetter_);
-    }
-    PeCallScope peCall(*diagnostics, callName, callerPc, callEntryStats);
-    PeHotStateSetterTimer hotSetter(*this, *diagnostics, family, nullptr, hotEntryStats, nullptr);
-    return std::forward<Body>(body)(peCall, hotSetter);
-  }
-
-  void notePeChunkAppendBoundary(std::int64_t appendReturnNs, std::uint32_t type);
-
-  void logPeRecorderStats(const char* event, bool force = false);
-
-  // DXMT9_PE_STATS_DECIMATION: emit ONE cumulative [dxmt9-pe-decimated]
-  // line covering all four decimated hot-scope accumulators (append,
-  // const_setter, const_flush, draw_packet). Counters are cumulative
-  // (never reset) — estimation (sampled_ms * N / presents) is done
-  // offline, not here. No-op when the knob is unset/0/unparseable.
-  void logPeStatsDecimation();
-
-  // DXMT9_PE_THREAD_SAMPLER: start one sampler targeting the thread that
-  // created the device. That is the game thread by construction — D3D9
-  // device creation is what the renderer thread does — and it is the thread
-  // whose PE-side samples xctrace cannot attribute.
-  void startPeThreadSamplerIfRequested();
-
-  void stopPeThreadSampler();
-
-  // Emits ONE cumulative [dxmt9-pe-sampler] group: a header line, one line
-  // per module with a nonzero count (top 20 by count), then the self-module
-  // PC histogram's top buckets. Counters are cumulative and never reset, so
-  // a consumer reads the LAST group in the log.
-  void logPeThreadSampler();
-
-  // Present-cadence tick for the sampler dump, mirroring the decimation
-  // cadence: cumulative line every 60 presents, plus a final line from the
-  // destructor so the last partial interval is never lost.
-  void notePeThreadSamplerPresent();
-
-  // Present-cadence tick for the decimated dump: increments a cumulative
-  // present counter and emits the cumulative line every 60 presents. A
-  // final line is also emitted unconditionally from the destructor so the
-  // last partial interval is never lost. No-op when decimation is off.
-  void notePeStatsDecimationPresent();
-  void logPeSemanticOwnerPhaseSplit();
-  void notePeCopyMaterializationPresent();
-  void logPeCopyMaterializationLedger();
-  void recordDrawPrimitiveUPCopy(std::uint32_t vertexBytes);
-
-  void recordDrawIndexedPrimitiveUPCopy(std::uint32_t vertexBytes, std::uint32_t indexBytes);
-
   HRESULT commitPendingCommandChunk(
       PeRecorderFlushReason commitReason, const D9CCommandChunk& chunk,
       const PeCommandChunkCommitInfo& info,
@@ -1739,7 +1022,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
       clearSemanticRecordInput();
       return recorderState_.commandChunkNegotiated ? D3DERR_INVALIDCALL : D3DERR_NOTAVAILABLE;
     }
-    auto* const allFamilyTokens = allFamilySemanticObserver();
     auto* const semanticOwner = semanticBatchOwner();
     // The all-family owner is the sole production transaction. A missing
     // owner is a construction invariant failure; never fall back to a
@@ -1756,64 +1038,13 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
         return retryHr;
       }
     }
-    const std::uint64_t semanticSourceOrdinal =
-        allFamilyTokens ? allFamilyTokens->beginSource(type) : 0u;
-    if (allFamilyTokens && semanticSourceOrdinal == 0u) {
-      clearSemanticRecordInput();
-      return D3DERR_INVALIDCALL;
-    }
-    const auto recordCountBefore = semanticOwner->size();
-    const bool peStatsEnabled = dxmt9PeRecorderStatsEnabled();
-    const std::int64_t appendEntryNs =
-        peStatsEnabled ? dxmt9SteadyClockNs(std::chrono::steady_clock::now()) : 0;
-    if (peStatsEnabled) {
-      recordPeChunkInterAppendGap(appendEntryNs, recordCountBefore, type);
-    }
-    DxmtPeDecimatedScopeGuard appendDecimatedScope;
-    const std::uint32_t decimationN = dxmt9PeStatsDecimationN();
-    if (decimationN != 0u && diagnostics_ &&
-        PeDecimatedScopeTimer::shouldSample(diagnostics_->peChunkAppendDecimatedStats_,
-                                            decimationN)) {
-      appendDecimatedScope.stats = &diagnostics_->peChunkAppendDecimatedStats_;
-      const auto n0 = std::chrono::steady_clock::now();
-      const auto n1 = std::chrono::steady_clock::now();
-      PeDecimatedScopeTimer::recordSample(
-          peDecimatedNullScopeStats(),
-          static_cast<std::uint64_t>(
-              std::chrono::duration_cast<std::chrono::nanoseconds>(n1 - n0).count()));
-      appendDecimatedScope.t0 = std::chrono::steady_clock::now();
-    }
-    if (decimationN != 0u && diagnostics_) {
-      const auto typeBucket = PeDiagnosticsState::peAppendTypeBucket(type);
-      ++diagnostics_->peAppendTypeCounts_[typeBucket];
-      diagnostics_->peAppendTypeBytes_[typeBucket] += bytes;
-    }
-    const HRESULT semanticHr = appendSemanticRecordBoundary(type, bytes, semanticSourceOrdinal);
-    if (FAILED(semanticHr) && allFamilyTokens &&
-        !recorderState_.stateBlockTransaction.isPoisoned()) {
-      allFamilyTokens->preserveForRetry(semanticSourceOrdinal);
-    }
+    const HRESULT semanticHr = appendSemanticRecordBoundary(type, bytes, 0u);
     if (FAILED(semanticHr)) clearSemanticRecordInput();
     if (FAILED(semanticHr) && dxmt9PeRecorderChunkLogEnabled()) {
       dxmt9DeviceInfoLog(
           "pe_semantic_append_failed device=%p type=%u bytes=%zu "
           "hr=0x%08x records=%zu",
           this, type, bytes, static_cast<unsigned>(semanticHr), semanticOwner->size());
-    }
-    if (peStatsEnabled) {
-      const auto appendReturnNs = dxmt9SteadyClockNs(std::chrono::steady_clock::now());
-      if (appendReturnNs > appendEntryNs) {
-        recordPeAppendCpu(static_cast<std::uint64_t>(appendReturnNs - appendEntryNs),
-                          SUCCEEDED(semanticHr) && semanticOwner->size() == recordCountBefore + 1u);
-      }
-      if (SUCCEEDED(semanticHr) && semanticOwner->size() != 0u) {
-        notePeChunkAppendBoundary(appendReturnNs, type);
-        logPeRecordMilestoneAfterPresent(
-            type, static_cast<std::uint32_t>(semanticOwner->size()),
-            static_cast<std::uint32_t>(std::min<std::size_t>(
-                semanticRecorderState_->cadenceBytes, std::numeric_limits<std::uint32_t>::max())),
-            appendEntryNs);
-      }
     }
     return semanticHr;
   }
@@ -1862,9 +1093,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   HRESULT appendSetConstRecord(uint32_t recordType, UINT start, UINT count, const void* data,
                                std::size_t elemSize);
 
-  static bool constShadowElemEquals(const ConstShadow& shadow, std::uint32_t reg,
-                                    const std::uint8_t* src, std::size_t elemSize);
-
   // Recording is cold and width-independent. Keep its callback outside the
   // LiveApply template so width/observer specializations do not duplicate it.
   HRESULT recordConstStateWrite(ConstShadow& live,
@@ -1911,52 +1139,17 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     return S_OK;
   }
 
-  HRESULT applyConstStateWrite(ConstShadow& live,
-                               StateBlockConstShadow PeStateBlockConstRecorded::* recordedMember,
-                               std::uint32_t start, std::uint32_t count, const void* data,
-                               std::size_t elemSize) noexcept {
-    if (elemSize == sizeof(std::uint32_t)) {
-      if (count != 0u && data && peConstSetterDecimationN() != 0u) {
-        return applyConstStateWriteFixed<sizeof(std::uint32_t), true>(live, recordedMember, start,
-                                                                      count, data);
-      }
-      return applyConstStateWriteFixed<sizeof(std::uint32_t), false>(live, recordedMember, start,
-                                                                     count, data);
-    }
-    if (elemSize == sizeof(float) * 4u) {
-      if (count != 0u && data && peConstSetterDecimationN() != 0u) {
-        return applyConstStateWriteFixed<sizeof(float) * 4u, true>(live, recordedMember, start,
-                                                                   count, data);
-      }
-      return applyConstStateWriteFixed<sizeof(float) * 4u, false>(live, recordedMember, start,
-                                                                  count, data);
-    }
-    return applyConstStateWriteImpl(
-        live, recordedMember, start, count, data, elemSize,
-        [elemSize](ConstShadow& shadow, std::uint32_t applyStart, std::uint32_t applyCount,
-                   const void* applyData) noexcept {
-          (void)reduceConstShadowTransition(shadow, dxmt9::d3d9::pe::RecorderPhase::Live,
-                                            ConstShadowTransitionMode::Apply, applyStart,
-                                            applyCount, applyData, elemSize);
-        });
-  }
-
-  template <std::size_t ElemSize, bool Observe = false>
+  template <std::size_t ElemSize>
   HRESULT applyConstStateWriteFixed(
       ConstShadow& live, StateBlockConstShadow PeStateBlockConstRecorded::* recordedMember,
       std::uint32_t start, std::uint32_t count, const void* data) noexcept {
     static_assert(ElemSize == 4u || ElemSize == 16u);
-    return applyConstStateWriteImpl(live, recordedMember, start, count, data, ElemSize,
-                                    [](ConstShadow& shadow, std::uint32_t applyStart,
-                                       std::uint32_t applyCount, const void* applyData) noexcept {
-                                      if constexpr (Observe) {
-                                        applyConstShadowLiveFixedWidthObserved<ElemSize>(
-                                            shadow, applyStart, applyCount, applyData);
-                                      } else {
-                                        applyConstShadowLiveFixedWidth<ElemSize>(
-                                            shadow, applyStart, applyCount, applyData);
-                                      }
-                                    });
+    return applyConstStateWriteImpl(
+        live, recordedMember, start, count, data, ElemSize,
+        [](ConstShadow& shadow, std::uint32_t applyStart, std::uint32_t applyCount,
+           const void* applyData) noexcept {
+          applyConstShadowLiveFixedWidth<ElemSize>(shadow, applyStart, applyCount, applyData);
+        });
   }
 
   template <std::size_t ElemSize, std::uint32_t MaxRegisters>
@@ -1977,13 +1170,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
         },
         []() noexcept -> HRESULT { return D3DERR_INVALIDCALL; });
   }
-
-  static VsConstRangeChange analyzeConstShadowChange(const ConstShadow& shadow, std::uint32_t start,
-                                                     std::uint32_t count, const void* data,
-                                                     std::size_t elemSize);
-
-  static std::uint32_t countDirtyConstRegs(const ConstShadow& shadow, std::uint32_t start,
-                                           std::uint32_t end);
 
   // Emit one record covering the pending merged dirty range, then clear it.
   HRESULT flushConstShadow(ConstShadow& shadow, uint32_t recordType, std::size_t elemSize);
@@ -2108,8 +1294,6 @@ public:
   D3D9PePresentationContext* presentationContext() noexcept;
   D3D9PeShaderDeclarationContext* shaderDeclarationContext() noexcept;
 
-  D3D9PeDiagnosticObserver* diagnosticObserverForChild() noexcept;
-
   // Debug-only companion to recorderState_.recorderLockRequired: when the recorder lock
   // is being skipped (the app did not pass D3DCREATE_MULTITHREADED and
   // DXMT9_PE_FORCE_RECORDER_LOCK is not set), assert that the calling
@@ -2173,18 +1357,9 @@ public:
   HRESULT STDMETHODCALLTYPE Reset(D3DPRESENT_PARAMETERS* pPP) noexcept override;
 
   HRESULT presentRecordedChunk(const RECT* src, const RECT* dst, HWND wnd, const RGNDATA* dirty,
-                               DWORD flags, const char* statsLabel) noexcept {
-    const bool recordPresentTiming = dxmt9PeRecorderStatsEnabled();
-    const std::uint32_t presentThreadId = recordPresentTiming ? dxmt9PeCurrentThreadId() : 0u;
-    const auto presentTimingEnter = recordPresentTiming ? std::chrono::steady_clock::now()
-                                                        : std::chrono::steady_clock::time_point{};
+                               DWORD flags) noexcept {
     assertRecorderThreadConfined();
     PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-    const auto presentTimingStart = recordPresentTiming ? std::chrono::steady_clock::now()
-                                                        : std::chrono::steady_clock::time_point{};
-    auto presentTimingBarrierEnd = presentTimingStart;
-    auto presentTimingAppendEnd = presentTimingStart;
-    auto presentTimingFlushEnd = presentTimingStart;
     if (deviceNotReset_) {
       return D3DERR_DEVICELOST;
     }
@@ -2197,32 +1372,11 @@ public:
     if (dirty != nullptr || !recorderState_.commandChunkNegotiated) {
       const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Present);
       if (FAILED(flushHr)) return flushHr;
-      const HRESULT hr = hr32(dxmt9c_device_present(dev_, src ? &cs : nullptr, dst ? &cd : nullptr,
-                                                    (uint64_t)(uintptr_t)wnd, dirty, flags));
-      if (SUCCEEDED(hr)) {
-        logPeRecorderStats(statsLabel);
-        markPePresentReturnedForCadence();
-      }
-      return hr;
+      return hr32(dxmt9c_device_present(dev_, src ? &cs : nullptr, dst ? &cd : nullptr,
+                                        (uint64_t)(uintptr_t)wnd, dirty, flags));
     }
     const HRESULT barrierHr = chunkBarrierFlush();
-    if (recordPresentTiming) {
-      presentTimingBarrierEnd = std::chrono::steady_clock::now();
-      presentTimingAppendEnd = presentTimingBarrierEnd;
-      presentTimingFlushEnd = presentTimingBarrierEnd;
-    }
     if (FAILED(barrierHr)) {
-      if (recordPresentTiming) {
-        dxmt9DeviceInfoLog(
-            "pe_present_timing device=%p thread_id=0x%lx "
-            "hr=0x%08x total_ms=%.3f "
-            "lock_wait_ms=%.3f barrier_ms=%.3f append_ms=0.000 "
-            "flush_ms=0.000",
-            this, static_cast<unsigned long>(presentThreadId), static_cast<unsigned>(barrierHr),
-            dxmt9ElapsedMs(presentTimingEnter, presentTimingBarrierEnd),
-            dxmt9ElapsedMs(presentTimingEnter, presentTimingStart),
-            dxmt9ElapsedMs(presentTimingStart, presentTimingBarrierEnd));
-      }
       return barrierHr;
     }
     IDirect3DSurface9* presentSource = nullptr;
@@ -2264,55 +1418,15 @@ public:
       semanticRecorderState_->chunkHasPresent = true;
     }
     presentSource->Release();
-    if (recordPresentTiming) {
-      presentTimingAppendEnd = std::chrono::steady_clock::now();
-      presentTimingFlushEnd = presentTimingAppendEnd;
-    }
     if (FAILED(appendHr)) {
-      if (recordPresentTiming) {
-        dxmt9DeviceInfoLog(
-            "pe_present_timing device=%p thread_id=0x%lx "
-            "hr=0x%08x total_ms=%.3f "
-            "lock_wait_ms=%.3f barrier_ms=%.3f append_ms=%.3f "
-            "flush_ms=0.000",
-            this, static_cast<unsigned long>(presentThreadId), static_cast<unsigned>(appendHr),
-            dxmt9ElapsedMs(presentTimingEnter, presentTimingAppendEnd),
-            dxmt9ElapsedMs(presentTimingEnter, presentTimingStart),
-            dxmt9ElapsedMs(presentTimingStart, presentTimingBarrierEnd),
-            dxmt9ElapsedMs(presentTimingBarrierEnd, presentTimingAppendEnd));
-      }
       return appendHr;
     }
-    const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::Present);
-    if (recordPresentTiming) {
-      presentTimingFlushEnd = std::chrono::steady_clock::now();
-      dxmt9DeviceInfoLog(
-          "pe_present_timing device=%p thread_id=0x%lx "
-          "hr=0x%08x total_ms=%.3f "
-          "lock_wait_ms=%.3f barrier_ms=%.3f append_ms=%.3f "
-          "flush_ms=%.3f",
-          this, static_cast<unsigned long>(presentThreadId), static_cast<unsigned>(flushHr),
-          dxmt9ElapsedMs(presentTimingEnter, presentTimingFlushEnd),
-          dxmt9ElapsedMs(presentTimingEnter, presentTimingStart),
-          dxmt9ElapsedMs(presentTimingStart, presentTimingBarrierEnd),
-          dxmt9ElapsedMs(presentTimingBarrierEnd, presentTimingAppendEnd),
-          dxmt9ElapsedMs(presentTimingAppendEnd, presentTimingFlushEnd));
-    }
-    if (SUCCEEDED(flushHr)) {
-      logVsConstSetterRangePerf(statsLabel);
-      logPeRecorderStats(statsLabel);
-      markPePresentReturnedForCadence();
-      notePeStatsDecimationPresent();
-      notePeThreadSamplerPresent();
-      notePeCopyMaterializationPresent();
-    }
-    return flushHr;
+    return flushPendingCommandChunk(PeRecorderFlushReason::Present);
   }
 
   HRESULT STDMETHODCALLTYPE Present(const RECT* src, const RECT* dst, HWND wnd,
                                     const RGNDATA* dirty) noexcept override {
-    dxmt9PeSetCurrentCallName("Present");
-    return presentRecordedChunk(src, dst, wnd, dirty, 0u, "present");
+    return presentRecordedChunk(src, dst, wnd, dirty, 0u);
   }
 
   HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT sc, UINT idx, D3DBACKBUFFER_TYPE type,
@@ -2408,10 +1522,8 @@ public:
                                   float z, DWORD stencil) noexcept override;
 
   /* ── transforms ── */
-  template <typename HotSetter>
   HRESULT setTransformNormalized(D3DTRANSFORMSTATETYPE state, const D9CMatrix& wireM,
-                                 dxmt9::d3d9::pe::WriteOrigin origin,
-                                 HotSetter& hotSetter) noexcept;
+                                 dxmt9::d3d9::pe::WriteOrigin origin) noexcept;
 
   HRESULT STDMETHODCALLTYPE SetTransform(D3DTRANSFORMSTATETYPE state,
                                          const D3DMATRIX* pM) noexcept override;
@@ -2468,8 +1580,7 @@ public:
   }
 
   /* ── render states ── */
-  template <typename HotSetter>
-  HRESULT setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value, HotSetter& hotSetter) noexcept;
+  HRESULT setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value) noexcept;
 
   HRESULT STDMETHODCALLTYPE SetRenderState(D3DRENDERSTATETYPE state, DWORD value) noexcept override;
   HRESULT STDMETHODCALLTYPE GetRenderState(D3DRENDERSTATETYPE state,
@@ -2586,32 +1697,14 @@ public:
   static void readConstShadow(const ConstShadow& shadow, UINT start, void* pData, UINT count,
                               std::size_t elemSize);
 
-  template <typename Scope>
-  HRESULT SetVertexShaderConstantFSlowBody(UINT start, const float* pData, UINT count,
-                                           Scope& peCall) noexcept;
-  // Diagnostics-on body for SetVertexShaderConstantF, unchanged from
-  // before the fast-path split. Reached only when
-  // dxmt9PeConstSetterSlowPathRequired() is true.
-  HRESULT __attribute__((noinline)) SetVertexShaderConstantFSlow(UINT start, const float* pData,
-                                                                 UINT count) noexcept;
   HRESULT STDMETHODCALLTYPE SetVertexShaderConstantF(UINT start, const float* pData,
                                                      UINT count) noexcept override;
   HRESULT STDMETHODCALLTYPE GetVertexShaderConstantF(UINT start, float* pData,
                                                      UINT count) noexcept override;
-  // Diagnostics-on body for SetVertexShaderConstantI, unchanged from
-  // before the fast-path split. Reached only when
-  // dxmt9PeConstSetterSlowPathRequired() is true.
-  HRESULT __attribute__((noinline)) SetVertexShaderConstantISlow(UINT start, const INT* pData,
-                                                                 UINT count) noexcept;
   HRESULT STDMETHODCALLTYPE SetVertexShaderConstantI(UINT start, const INT* pData,
                                                      UINT count) noexcept override;
   HRESULT STDMETHODCALLTYPE GetVertexShaderConstantI(UINT start, INT* pData,
                                                      UINT count) noexcept override;
-  // Diagnostics-on body for SetVertexShaderConstantB, unchanged from
-  // before the fast-path split. Reached only when
-  // dxmt9PeConstSetterSlowPathRequired() is true.
-  HRESULT __attribute__((noinline)) SetVertexShaderConstantBSlow(UINT start, const BOOL* pData,
-                                                                 UINT count) noexcept;
   HRESULT STDMETHODCALLTYPE SetVertexShaderConstantB(UINT start, const BOOL* pData,
                                                      UINT count) noexcept override;
   HRESULT STDMETHODCALLTYPE GetVertexShaderConstantB(UINT start, BOOL* pData,
@@ -2620,123 +1713,115 @@ public:
   /* ── stream sources ── */
   HRESULT STDMETHODCALLTYPE SetStreamSource(UINT stream, IDirect3DVertexBuffer9* pBuf, UINT offset,
                                             UINT stride) noexcept override {
-    return withPeCallAndHotStateSetter(
-        "SetStreamSource", nullptr, nullptr, PeHotStateSetterFamily::VertexInput, nullptr,
-        [&](auto& peCall, auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-          const auto finishPeCall = [&](HRESULT hr) noexcept {
-            return peCall.finish("SetStreamSource", hr);
-          };
-          dxmt9DeviceDebugLog(
-              "device_set_stream_source device=%p stream=%u buf=%p offset=%u stride=%u", this,
-              stream, pBuf, offset, stride);
-          if (stream >= 16) return finishPeCall(D3DERR_INVALIDCALL);
-          if (pBuf != nullptr && streamSrc_[stream] == pBuf) {
-            auto& binding = recorderState_.peBindingView.streams[stream];
-            const auto retained = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
-                .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
-                .publicIdentity = streamSrc_[stream],
-                .wire = binding.buffer,
-            };
-            if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
-                    recorderState_.stateBlockTransaction.writeAllowed(),
-                    recorderState_.stateBlockTransaction.isRecording(), pBuf, retained,
-                    static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
-              // The slot already owns this validated VB. Layout changes
-              // still dirty the stream, without reconstructing membership
-              // or changing the retained object/wire pair.
-              if (binding.offset != offset || binding.stride != stride) {
-                recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-                  binding.offset = offset;
-                  binding.stride = stride;
-                });
-                hotSetter.markDirty();
-              }
-              return finishPeCall(S_OK);
-            }
-          }
-          D3D9PeValidatedVertexBuffer validatedBuffer{};
-          const HRESULT membershipHr = D3D9PeValidateVertexBuffer(
-              pBuf, static_cast<IDirect3DDevice9*>(this), &validatedBuffer);
-          if (FAILED(membershipHr)) return finishPeCall(membershipHr);
-          // Wine d3d9 deactivate-stream idiom: SetStreamSource(NULL, 0, 0)
-          // detaches the buffer while preserving the previously cached
-          // offset/stride for the stream slot — verified in
-          // test_stream_source_null_layout_policy at line ~2375 where
-          // (vb, 4, 32) followed by (NULL, 0, 0) yields a Get of
-          // (NULL, 4, 32). Other null calls (NULL with non-zero offset
-          // or non-zero stride) flow through the regular store-as-given
-          // path.
-          if (pBuf == nullptr && offset == 0 && stride == 0) {
-            if (recorderState_.stateBlockTransaction.isRecording()) {
-              StateBlockStreamSourceValue value{};
-              value.buffer = {};
-              value.offset = recorderState_.peBindingView.streams[stream].offset;
-              value.stride = recorderState_.peBindingView.streams[stream].stride;
-              const auto recordedStream =
-                  stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::streamSources>(stream);
-              recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-                setRecordedStreamRef(writer.streamSources(), recordedStream, validatedBuffer);
-                writer.streamSources().set(recordedStream, value);
-              });
-              hotSetter.markDirty();
-              return finishPeCall(S_OK);
-            }
-            if (streamSrc_[stream] == nullptr) {
-              return finishPeCall(S_OK);
-            }
-            recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-              setRef(streamSrc_[stream], static_cast<IDirect3DVertexBuffer9*>(nullptr));
-              recorderState_.peBindingView.streams[stream].buffer = {};
-              if (semanticRecorderState_) {
-                semanticRecorderState_->nonNullStreamMask &= ~(1u << stream);
-                semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
-              }
-            });
-            hotSetter.markDirty();
-            return finishPeCall(S_OK);
-          }
-          if (recorderState_.stateBlockTransaction.isRecording()) {
-            StateBlockStreamSourceValue value{
-                .buffer = StateBlockBufferRefFactory::fromValidated(
-                    validatedBuffer.stateBlockBufferCapability()),
-                .offset = offset,
-                .stride = stride,
-            };
-            const auto recordedStream =
-                stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::streamSources>(stream);
-            StateBlockStreamSourceValue prior{};
-            recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-              setRecordedStreamRef(writer.streamSources(), recordedStream, validatedBuffer);
-              (void)writer.streamSources().get(recordedStream, prior);
-              value.buffer = prior.buffer;
-              writer.streamSources().set(recordedStream, value);
-            });
-            hotSetter.markDirty();
-            return finishPeCall(S_OK);
-          }
-          if (shadowedStreamSourceEquals(stream, pBuf, offset, stride)) {
-            return finishPeCall(S_OK);
-          }
+    assertRecorderThreadConfined();
+    PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+    if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+      return D3DERR_DEVICELOST;
+    }
+    dxmt9DeviceDebugLog("device_set_stream_source device=%p stream=%u buf=%p offset=%u stride=%u",
+                        this, stream, pBuf, offset, stride);
+    if (stream >= 16) return D3DERR_INVALIDCALL;
+    if (pBuf != nullptr && streamSrc_[stream] == pBuf) {
+      auto& binding = recorderState_.peBindingView.streams[stream];
+      const auto retained = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
+          .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
+          .publicIdentity = streamSrc_[stream],
+          .wire = binding.buffer,
+      };
+      if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
+              recorderState_.stateBlockTransaction.writeAllowed(),
+              recorderState_.stateBlockTransaction.isRecording(), pBuf, retained,
+              static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
+        // The slot already owns this validated VB. Layout changes
+        // still dirty the stream, without reconstructing membership
+        // or changing the retained object/wire pair.
+        if (binding.offset != offset || binding.stride != stride) {
           recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-            setRef(streamSrc_[stream], pBuf);
-            const auto wire = validatedBuffer.wire();
-            recorderState_.peBindingView.streams[stream] = {
-                .buffer = wire,
-                .offset = offset,
-                .stride = stride,
-            };
-            if (semanticRecorderState_) {
-              if (wire.object != nullptr) {
-                semanticRecorderState_->nonNullStreamMask |= 1u << stream;
-              } else {
-                semanticRecorderState_->nonNullStreamMask &= ~(1u << stream);
-              }
-              semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
-            }
+            binding.offset = offset;
+            binding.stride = stride;
           });
-          hotSetter.markDirty();
-          return finishPeCall(S_OK);
+        }
+        return S_OK;
+      }
+    }
+    D3D9PeValidatedVertexBuffer validatedBuffer{};
+    const HRESULT membershipHr =
+        D3D9PeValidateVertexBuffer(pBuf, static_cast<IDirect3DDevice9*>(this), &validatedBuffer);
+    if (FAILED(membershipHr)) return membershipHr;
+    // Wine d3d9 deactivate-stream idiom: SetStreamSource(NULL, 0, 0)
+    // detaches the buffer while preserving the previously cached
+    // offset/stride for the stream slot — verified in
+    // test_stream_source_null_layout_policy at line ~2375 where
+    // (vb, 4, 32) followed by (NULL, 0, 0) yields a Get of
+    // (NULL, 4, 32). Other null calls (NULL with non-zero offset
+    // or non-zero stride) flow through the regular store-as-given
+    // path.
+    if (pBuf == nullptr && offset == 0 && stride == 0) {
+      if (recorderState_.stateBlockTransaction.isRecording()) {
+        StateBlockStreamSourceValue value{};
+        value.buffer = {};
+        value.offset = recorderState_.peBindingView.streams[stream].offset;
+        value.stride = recorderState_.peBindingView.streams[stream].stride;
+        const auto recordedStream =
+            stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::streamSources>(stream);
+        recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+          setRecordedStreamRef(writer.streamSources(), recordedStream, validatedBuffer);
+          writer.streamSources().set(recordedStream, value);
         });
+        return S_OK;
+      }
+      if (streamSrc_[stream] == nullptr) {
+        return S_OK;
+      }
+      recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
+        setRef(streamSrc_[stream], static_cast<IDirect3DVertexBuffer9*>(nullptr));
+        recorderState_.peBindingView.streams[stream].buffer = {};
+        if (semanticRecorderState_) {
+          semanticRecorderState_->nonNullStreamMask &= ~(1u << stream);
+          semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
+        }
+      });
+      return S_OK;
+    }
+    if (recorderState_.stateBlockTransaction.isRecording()) {
+      StateBlockStreamSourceValue value{
+          .buffer = StateBlockBufferRefFactory::fromValidated(
+              validatedBuffer.stateBlockBufferCapability()),
+          .offset = offset,
+          .stride = stride,
+      };
+      const auto recordedStream =
+          stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::streamSources>(stream);
+      StateBlockStreamSourceValue prior{};
+      recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+        setRecordedStreamRef(writer.streamSources(), recordedStream, validatedBuffer);
+        (void)writer.streamSources().get(recordedStream, prior);
+        value.buffer = prior.buffer;
+        writer.streamSources().set(recordedStream, value);
+      });
+      return S_OK;
+    }
+    if (shadowedStreamSourceEquals(stream, pBuf, offset, stride)) {
+      return S_OK;
+    }
+    recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
+      setRef(streamSrc_[stream], pBuf);
+      const auto wire = validatedBuffer.wire();
+      recorderState_.peBindingView.streams[stream] = {
+          .buffer = wire,
+          .offset = offset,
+          .stride = stride,
+      };
+      if (semanticRecorderState_) {
+        if (wire.object != nullptr) {
+          semanticRecorderState_->nonNullStreamMask |= 1u << stream;
+        } else {
+          semanticRecorderState_->nonNullStreamMask &= ~(1u << stream);
+        }
+        semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
+      }
+    });
+    return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetStreamSource(UINT stream, IDirect3DVertexBuffer9** ppBuf,
                                             UINT* pOffset, UINT* pStride) noexcept override;
@@ -2752,86 +1837,56 @@ public:
                                               IDirect3DPixelShader9** ppPS) noexcept override;
   HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DPixelShader9* pPS) noexcept override;
   HRESULT STDMETHODCALLTYPE GetPixelShader(IDirect3DPixelShader9** ppPS) noexcept override;
-  template <typename Scope>
-  HRESULT SetPixelShaderConstantFSlowBody(UINT start, const float* pData, UINT count,
-                                          Scope& peCall) noexcept;
-  // Diagnostics-on body for SetPixelShaderConstantF, unchanged from
-  // before the fast-path split. Reached only when
-  // dxmt9PeConstSetterSlowPathRequired() is true.
-  HRESULT __attribute__((noinline)) SetPixelShaderConstantFSlow(UINT start, const float* pData,
-                                                                UINT count) noexcept;
   HRESULT STDMETHODCALLTYPE SetPixelShaderConstantF(UINT start, const float* pData,
                                                     UINT count) noexcept override;
   HRESULT STDMETHODCALLTYPE GetPixelShaderConstantF(UINT start, float* pData,
                                                     UINT count) noexcept override;
-  // Diagnostics-on body for SetPixelShaderConstantI, unchanged from
-  // before the fast-path split. Reached only when
-  // dxmt9PeConstSetterSlowPathRequired() is true.
-  HRESULT __attribute__((noinline)) SetPixelShaderConstantISlow(UINT start, const INT* pData,
-                                                                UINT count) noexcept;
   HRESULT STDMETHODCALLTYPE SetPixelShaderConstantI(UINT start, const INT* pData,
                                                     UINT count) noexcept override;
   HRESULT STDMETHODCALLTYPE GetPixelShaderConstantI(UINT start, INT* pData,
                                                     UINT count) noexcept override;
-  // Diagnostics-on body for SetPixelShaderConstantB, unchanged from
-  // before the fast-path split. Reached only when
-  // dxmt9PeConstSetterSlowPathRequired() is true.
-  HRESULT __attribute__((noinline)) SetPixelShaderConstantBSlow(UINT start, const BOOL* pData,
-                                                                UINT count) noexcept;
   HRESULT STDMETHODCALLTYPE SetPixelShaderConstantB(UINT start, const BOOL* pData,
                                                     UINT count) noexcept override;
   HRESULT STDMETHODCALLTYPE GetPixelShaderConstantB(UINT start, BOOL* pData,
                                                     UINT count) noexcept override;
 
   /* ── draw calls ── */
-  template <typename CallScope>
   __attribute__((always_inline)) HRESULT drawPrimitiveCore(D3DPRIMITIVETYPE type, UINT startVertex,
-                                                           UINT count, CallScope& peCall) noexcept {
-    if constexpr (std::is_same_v<CallScope, PeNullCallScope>) {
-      if (__builtin_expect(
-              !deviceNotReset_ && !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(), 1)) {
-        if (__builtin_expect(recorderState_.peState.pendingRenderStatesTyped().size() >
-                                 D9C_DRAW_PACKET_MAX_RENDER_STATES,
-                             0)) {
-          const HRESULT barrierHr = chunkBarrierFlush();
-          if (FAILED(barrierHr)) return barrierHr;
-        }
-        const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-        if (__builtin_expect(FAILED(mipHr), 0)) return mipHr;
-        const HRESULT hr = appendDrawPrimitiveRecord(type, startVertex, count);
-        if (__builtin_expect(SUCCEEDED(hr), 1)) {
-          markBoundRenderTargetsAutogenDirtyIfNeeded();
-        }
-        return hr;
+                                                           UINT count) noexcept {
+    if (__builtin_expect(
+            !deviceNotReset_ && !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(), 1)) {
+      if (__builtin_expect(recorderState_.peState.pendingRenderStatesTyped().size() >
+                               D9C_DRAW_PACKET_MAX_RENDER_STATES,
+                           0)) {
+        const HRESULT barrierHr = chunkBarrierFlush();
+        if (FAILED(barrierHr)) return barrierHr;
       }
+      const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+      if (__builtin_expect(FAILED(mipHr), 0)) return mipHr;
+      const HRESULT hr = appendDrawPrimitiveRecord(type, startVertex, count);
+      if (__builtin_expect(SUCCEEDED(hr), 1)) {
+        markBoundRenderTargetsAutogenDirtyIfNeeded();
+      }
+      return hr;
     }
-    const auto finishPeCall = [&](HRESULT hr) noexcept {
-      return peCall.finish("DrawPrimitive", hr);
-    };
     // T2 device-lost gate.
-    if (deviceNotReset_) return finishPeCall(D3DERR_DEVICELOST);
+    if (deviceNotReset_) return D3DERR_DEVICELOST;
     dxmt9DeviceDebugLog("device_draw_primitive device=%p type=%u startVertex=%u count=%u", this,
                         (unsigned)type, startVertex, count);
     if (recorderState_.peState.pendingRenderStatesTyped().size() >
         D9C_DRAW_PACKET_MAX_RENDER_STATES) {
       const HRESULT barrierHr = chunkBarrierFlush();
-      if (FAILED(barrierHr)) return finishPeCall(barrierHr);
+      if (FAILED(barrierHr)) return barrierHr;
     }
     if (!softwareVertexProcessing_) {
       const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-      if (FAILED(mipHr)) return finishPeCall(mipHr);
-      auto drawRecordPhase = peCall.phase(&PeDiagnosticsState::peDrawPhaseRecordDecimatedStats_);
+      if (FAILED(mipHr)) return mipHr;
       const HRESULT hr = appendDrawPrimitiveRecord(type, startVertex, count);
-      drawRecordPhase.stop();
       if (SUCCEEDED(hr)) {
         markBoundRenderTargetsAutogenDirtyIfNeeded();
       }
-      if (diagnostics_ && dxmt9PeRecorderStatsEnabled()) {
-        notePeCurrentCallReturnForInterAppendSplit();
-      }
-      return finishPeCall(hr);
+      return hr;
     }
-    auto drawSwvpPhase = peCall.phase(&PeDiagnosticsState::peDrawPhaseSwvpDecimatedStats_);
     SoftwareFfpDrawData swvpDraw{};
     HRESULT hr = prepareSoftwareDrawCandidate([&] {
       HRESULT candidateHr = trySoftwareFfpDrawPrimitive(type, startVertex, count, swvpDraw);
@@ -2843,10 +1898,9 @@ public:
       }
       return candidateHr;
     });
-    drawSwvpPhase.stop();
     if (SUCCEEDED(hr)) {
       const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-      if (FAILED(mipHr)) return finishPeCall(mipHr);
+      if (FAILED(mipHr)) return mipHr;
     }
     bool appendedDraw = false;
     if (hr == S_OK) {
@@ -2861,9 +1915,7 @@ public:
         appendedDraw = SUCCEEDED(hr);
       }
     } else if (hr == S_FALSE) {
-      auto drawRecordPhase = peCall.phase(&PeDiagnosticsState::peDrawPhaseRecordDecimatedStats_);
       hr = appendDrawPrimitiveRecord(type, startVertex, count);
-      drawRecordPhase.stop();
       appendedDraw = SUCCEEDED(hr);
     }
     if (SUCCEEDED(hr) && appendedDraw) {
@@ -2875,10 +1927,7 @@ public:
         if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
       }
     }
-    if (diagnostics_ && dxmt9PeRecorderStatsEnabled()) {
-      notePeCurrentCallReturnForInterAppendSplit();
-    }
-    return finishPeCall(hr);
+    return hr;
   }
 
   HRESULT STDMETHODCALLTYPE DrawPrimitive(D3DPRIMITIVETYPE type, UINT startVertex,
@@ -2886,9 +1935,8 @@ public:
   HRESULT STDMETHODCALLTYPE DrawIndexedPrimitive(D3DPRIMITIVETYPE type, INT baseVertex,
                                                  UINT minVertex, UINT numVertices, UINT startIndex,
                                                  UINT count) noexcept override {
-    if (__builtin_expect(diagnostics_ == nullptr && !deviceNotReset_ &&
-                             !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(),
-                         1)) {
+    if (__builtin_expect(
+            !deviceNotReset_ && !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(), 1)) {
       if (__builtin_expect(recorderState_.peState.pendingRenderStatesTyped().size() >
                                D9C_DRAW_PACKET_MAX_RENDER_STATES,
                            0)) {
@@ -2904,106 +1952,82 @@ public:
       }
       return hr;
     }
-    return withPeCallScope(
-        "DrawIndexedPrimitive", DXMT9_PE_CALLSITE_PC(),
-        &PeDiagnosticsState::peEntryDrawDecimatedStats_,
-        [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-          const auto finishPeCall = [&](HRESULT hr) noexcept {
-            return peCall.finish("DrawIndexedPrimitive", hr);
-          };
-          if (deviceNotReset_) return finishPeCall(D3DERR_DEVICELOST);
-          dxmt9DeviceDebugLog(
-              "device_draw_indexed_primitive device=%p type=%u base=%d min=%u num=%u startIndex=%u "
-              "count=%u",
-              this, (unsigned)type, baseVertex, minVertex, numVertices, startIndex, count);
-          if (recorderState_.peState.pendingRenderStatesTyped().size() >
-              D9C_DRAW_PACKET_MAX_RENDER_STATES) {
-            const HRESULT barrierHr = chunkBarrierFlush();
-            if (FAILED(barrierHr)) return finishPeCall(barrierHr);
-          }
-          if (!softwareVertexProcessing_) {
-            const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-            if (FAILED(mipHr)) return finishPeCall(mipHr);
-            auto drawRecordPhase =
-                peCall.phase(&PeDiagnosticsState::peDrawPhaseRecordDecimatedStats_);
-            const HRESULT hr = appendDrawIndexedPrimitiveRecord(type, baseVertex, minVertex,
-                                                                numVertices, startIndex, count);
-            drawRecordPhase.stop();
-            if (SUCCEEDED(hr)) {
-              markBoundRenderTargetsAutogenDirtyIfNeeded();
-            }
-            if (diagnostics_ && dxmt9PeRecorderStatsEnabled()) {
-              notePeCurrentCallReturnForInterAppendSplit();
-            }
-            return finishPeCall(hr);
-          }
-          auto drawSwvpPhase = peCall.phase(&PeDiagnosticsState::peDrawPhaseSwvpDecimatedStats_);
-          SoftwareFfpDrawData swvpDraw{};
-          std::vector<std::uint8_t> swvpIndices{};
-          D3DFORMAT swvpIndexFormat = D3DFMT_UNKNOWN;
-          HRESULT hr = prepareSoftwareDrawCandidate([&] {
-            HRESULT candidateHr = trySoftwareFfpDrawIndexedPrimitive(
-                type, baseVertex, minVertex, numVertices, startIndex, count, swvpDraw, swvpIndices,
-                swvpIndexFormat);
-            if (candidateHr == S_FALSE) {
-              candidateHr = trySoftwareProgrammableDrawIndexedPrimitive(
-                  type, baseVertex, minVertex, numVertices, startIndex, count, swvpDraw,
-                  swvpIndices, swvpIndexFormat);
-            }
-            if (candidateHr == S_OK) {
-              candidateHr = filterSoftwareIndexedDrawOutsideClipPrimitives(swvpDraw, swvpIndices,
-                                                                           swvpIndexFormat);
-            }
-            return candidateHr;
-          });
-          drawSwvpPhase.stop();
-          if (SUCCEEDED(hr)) {
-            const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-            if (FAILED(mipHr)) return finishPeCall(mipHr);
-          }
-          bool appendedDraw = false;
-          if (hr == S_OK) {
-            dxmt9DeviceDebugLog(
-                "device_draw_indexed_primitive swvp_fallback device=%p fvf=0x%x stride=%u "
-                "vertexBytes=%zu indexBytes=%zu",
-                this, (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size(),
-                swvpIndices.size());
-            const UINT swvpNumVertices =
-                swvpDraw.stride ? static_cast<UINT>(swvpDraw.vertices.size() / swvpDraw.stride)
-                                : numVertices;
-            const UINT swvpPrimitiveCount =
-                swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
-            if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty() && !swvpIndices.empty()) {
-              hr = appendDrawIndexedPrimitiveUPRecordWithFvf(
-                  swvpDraw.primitiveType, 0, swvpNumVertices, swvpPrimitiveCount,
-                  swvpIndices.data(), swvpIndexFormat, swvpDraw.vertices.data(), swvpDraw.stride,
-                  true, swvpDraw.fvf, swvpDraw.bypassVertexShader, true);
-              appendedDraw = SUCCEEDED(hr);
-            }
-          } else if (hr == S_FALSE) {
-            auto drawRecordPhase =
-                peCall.phase(&PeDiagnosticsState::peDrawPhaseRecordDecimatedStats_);
-            hr = appendDrawIndexedPrimitiveRecord(type, baseVertex, minVertex, numVertices,
-                                                  startIndex, count);
-            drawRecordPhase.stop();
-            appendedDraw = SUCCEEDED(hr);
-          }
-          if (SUCCEEDED(hr) && appendedDraw) {
-            markBoundRenderTargetsAutogenDirtyIfNeeded();
-            if (!swvpDraw.vertices.empty()) {
-              clearPendingHotState();
-              recorderState_.peState.maintenance().pendingFvf() = true;
-              recorderState_.peState.maintenance().pendingVdecl() = true;
-              recorderState_.peState.maintenance().pendingIb() = indexBuf_ != nullptr;
-              if (swvpDraw.bypassVertexShader)
-                recorderState_.peState.maintenance().pendingVs() = true;
-            }
-          }
-          if (diagnostics_ && dxmt9PeRecorderStatsEnabled()) {
-            notePeCurrentCallReturnForInterAppendSplit();
-          }
-          return finishPeCall(hr);
-        });
+    if (deviceNotReset_) return D3DERR_DEVICELOST;
+    dxmt9DeviceDebugLog(
+        "device_draw_indexed_primitive device=%p type=%u base=%d min=%u num=%u startIndex=%u "
+        "count=%u",
+        this, (unsigned)type, baseVertex, minVertex, numVertices, startIndex, count);
+    if (recorderState_.peState.pendingRenderStatesTyped().size() >
+        D9C_DRAW_PACKET_MAX_RENDER_STATES) {
+      const HRESULT barrierHr = chunkBarrierFlush();
+      if (FAILED(barrierHr)) return barrierHr;
+    }
+    if (!softwareVertexProcessing_) {
+      const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+      if (FAILED(mipHr)) return mipHr;
+      const HRESULT hr = appendDrawIndexedPrimitiveRecord(type, baseVertex, minVertex, numVertices,
+                                                          startIndex, count);
+      if (SUCCEEDED(hr)) {
+        markBoundRenderTargetsAutogenDirtyIfNeeded();
+      }
+      return hr;
+    }
+    SoftwareFfpDrawData swvpDraw{};
+    std::vector<std::uint8_t> swvpIndices{};
+    D3DFORMAT swvpIndexFormat = D3DFMT_UNKNOWN;
+    HRESULT hr = prepareSoftwareDrawCandidate([&] {
+      HRESULT candidateHr = trySoftwareFfpDrawIndexedPrimitive(
+          type, baseVertex, minVertex, numVertices, startIndex, count, swvpDraw, swvpIndices,
+          swvpIndexFormat);
+      if (candidateHr == S_FALSE) {
+        candidateHr = trySoftwareProgrammableDrawIndexedPrimitive(
+            type, baseVertex, minVertex, numVertices, startIndex, count, swvpDraw, swvpIndices,
+            swvpIndexFormat);
+      }
+      if (candidateHr == S_OK) {
+        candidateHr = filterSoftwareIndexedDrawOutsideClipPrimitives(swvpDraw, swvpIndices,
+                                                                     swvpIndexFormat);
+      }
+      return candidateHr;
+    });
+    if (SUCCEEDED(hr)) {
+      const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+      if (FAILED(mipHr)) return mipHr;
+    }
+    bool appendedDraw = false;
+    if (hr == S_OK) {
+      dxmt9DeviceDebugLog(
+          "device_draw_indexed_primitive swvp_fallback device=%p fvf=0x%x stride=%u "
+          "vertexBytes=%zu indexBytes=%zu",
+          this, (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size(),
+          swvpIndices.size());
+      const UINT swvpNumVertices =
+          swvpDraw.stride ? static_cast<UINT>(swvpDraw.vertices.size() / swvpDraw.stride)
+                          : numVertices;
+      const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
+      if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty() && !swvpIndices.empty()) {
+        hr = appendDrawIndexedPrimitiveUPRecordWithFvf(
+            swvpDraw.primitiveType, 0, swvpNumVertices, swvpPrimitiveCount, swvpIndices.data(),
+            swvpIndexFormat, swvpDraw.vertices.data(), swvpDraw.stride, true, swvpDraw.fvf,
+            swvpDraw.bypassVertexShader, true);
+        appendedDraw = SUCCEEDED(hr);
+      }
+    } else if (hr == S_FALSE) {
+      hr = appendDrawIndexedPrimitiveRecord(type, baseVertex, minVertex, numVertices, startIndex,
+                                            count);
+      appendedDraw = SUCCEEDED(hr);
+    }
+    if (SUCCEEDED(hr) && appendedDraw) {
+      markBoundRenderTargetsAutogenDirtyIfNeeded();
+      if (!swvpDraw.vertices.empty()) {
+        clearPendingHotState();
+        recorderState_.peState.maintenance().pendingFvf() = true;
+        recorderState_.peState.maintenance().pendingVdecl() = true;
+        recorderState_.peState.maintenance().pendingIb() = indexBuf_ != nullptr;
+        if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
+      }
+    }
+    return hr;
   }
   HRESULT STDMETHODCALLTYPE DrawPrimitiveUP(D3DPRIMITIVETYPE type, UINT count, const void* pData,
                                             UINT stride) noexcept override;

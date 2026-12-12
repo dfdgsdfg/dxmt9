@@ -140,7 +140,7 @@ void D3D9DeviceImpl::clearSemanticRecordInput() noexcept {
 }
 
 bool D3D9DeviceImpl::settleSemanticRecord(const dxmt9::d3d9::pe::PeSemanticRecordInputView& input,
-                                          std::uint64_t recordOrdinal) noexcept {
+                                          std::uint64_t /*recordOrdinal*/) noexcept {
   if (!input.valid()) return false;
   const auto& staged = *input.staged;
   const auto& sparse = *input.destination.sparse;
@@ -185,8 +185,7 @@ bool D3D9DeviceImpl::settleSemanticRecord(const dxmt9::d3d9::pe::PeSemanticRecor
   });
   if (!appendPlan.valid() || !dxmt9::d3d9::pe::acceptPreparedSparseState(
                                  recorderState_.peState, recorderState_.peConsts, sparse,
-                                 appendPlan, scalarSemanticObserver(), recordOrdinal,
-                                 recorderState_.chunkTransaction.pendingTicket())) {
+                                 appendPlan, recorderState_.chunkTransaction.pendingTicket())) {
     return false;
   }
   // Standalone Set*Constant records are not represented by sparse ranges;
@@ -220,7 +219,7 @@ bool D3D9DeviceImpl::settleSemanticRecord(const dxmt9::d3d9::pe::PeSemanticRecor
 
 bool D3D9DeviceImpl::settleSemanticSparsePlan(const dxmt9::d3d9::pe::RecorderLockCapability& access,
                                               const dxmt9::d3d9::pe::SparseStatePlan& plan,
-                                              std::uint64_t recordOrdinal) noexcept {
+                                              std::uint64_t /*recordOrdinal*/) noexcept {
   const auto appendPlan = dxmt9::d3d9::pe::settleRecorderAppend({
       .phase = dxmt9::d3d9::pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
@@ -232,15 +231,7 @@ bool D3D9DeviceImpl::settleSemanticSparsePlan(const dxmt9::d3d9::pe::RecorderLoc
     return false;
   }
   return dxmt9::d3d9::pe::acceptSparseStatePlan(
-      access, recorderState_.peState, recorderState_.peConsts, plan, appendPlan,
-      scalarSemanticObserver(), recordOrdinal, transactionTicket);
-}
-
-bool D3D9DeviceImpl::observeCommittedSemanticOwnerRecord() noexcept {
-  auto* const observer = allFamilySemanticObserver();
-  if (!observer) return true;
-  const auto* const owner = semanticBatchOwner();
-  return owner && dxmt9::d3d9::pe::projectLastCommittedSemanticRecord(*owner, *observer);
+      access, recorderState_.peState, recorderState_.peConsts, plan, appendPlan, transactionTicket);
 }
 
 HRESULT D3D9DeviceImpl::appendSemanticRecord(std::uint32_t type, std::size_t bytes) {
@@ -335,15 +326,6 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
           }
         }
 #endif
-        if (diagnostics_ && diagnostics_->config.statsDecimationN != 0u) {
-          return dxmt9PeObserveCompactScope(
-              diagnostics_->peDrawPacketContextDecimatedStats_,
-              diagnostics_->peCompactSampleNesting_, [&]() noexcept {
-                return resolve(access, plan, semanticOwner, transactionTicket,
-                               recorderState_.peState.pendingTicket(), submittedIndexBufferKnown_,
-                               submittedIndexBufferWireValue_, candidateStreamMask);
-              });
-        }
         return resolve(access, plan, semanticOwner, transactionTicket,
                        recorderState_.peState.pendingTicket(), submittedIndexBufferKnown_,
                        submittedIndexBufferWireValue_, candidateStreamMask);
@@ -378,13 +360,7 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
                                      recorderState_.peSparseScratch, destinationSparse);
     }
   };
-  const auto rebaseInputView = [&]() noexcept {
-    if (diagnostics_ && diagnostics_->config.statsDecimationN != 0u) {
-      return dxmt9PeObserveCompactScope(diagnostics_->peDrawPacketDestinationDecimatedStats_,
-                                        diagnostics_->peCompactSampleNesting_, rebase);
-    }
-    return rebase();
-  };
+  const auto rebaseInputView = [&]() noexcept { return rebase(); };
   const auto sourceOrdinal = [&]() noexcept {
     if constexpr (constantFamily)
       return preparation.input->sourceOrdinal;
@@ -625,11 +601,6 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
     }
     return rejectedHr;
   }
-  if (!observeCommittedSemanticOwnerRecord()) {
-    (void)recorderState_.chunkTransaction.poison();
-    poisonStateBlockTransaction();
-    return D3DERR_DEVICELOST;
-  }
   // The semantic owner has already applied destination-chunk selection to
   // the sparse overlay. Advance the indexed-draw witness only after the
   // owner transaction is durable.
@@ -723,8 +694,6 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEve
     semanticRecorderState_->cadenceBytes = 0u;
     clearSemanticRecordInput();
   }
-  if (auto* tokens = scalarSemanticObserver()) tokens->clear();
-  if (auto* tokens = allFamilySemanticObserver()) tokens->discard();
   recorderState_.chunkTransaction.discard();
   return true;
 }
@@ -770,20 +739,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
       return D3DERR_DEVICELOST;
     }
     return static_cast<HRESULT>(injectedFaultHr);
-  }
-  PeDiagnosticsState* const chunkDiagnostics =
-      dxmt9PeChunkCommitDiagnosticsEnabled() ? diagnostics_.get() : nullptr;
-  PePresentCadenceClaim chunkCadence{};
-  std::int64_t entryNs = 0;
-  std::int64_t priorReturnNs = 0;
-  if (chunkDiagnostics) {
-    if (chunkDiagnostics->config.recorderStats) {
-      chunkCadence = claimPeFirstChunkAfterPresent();
-    }
-    entryNs = peDiagnosticsRead(chunkDiagnostics, [](PeDiagnosticsState&) noexcept {
-      return dxmt9SteadyClockNs(std::chrono::steady_clock::now());
-    });
-    priorReturnNs = chunkDiagnostics->peRecorderLastChunkReturnNs_;
   }
   if (!commitTransaction.recordCaptureReservation(0u, 0u, false)) {
     (void)commitTransaction.poison();
@@ -900,46 +855,12 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     poisonStateBlockTransaction();
     return D3DERR_DEVICELOST;
   }
-  const std::int64_t returnNs =
-      peDiagnosticsRead(chunkDiagnostics, [](PeDiagnosticsState&) noexcept {
-        return dxmt9SteadyClockNs(std::chrono::steady_clock::now());
-      });
-  if (chunkDiagnostics) {
-    chunkDiagnostics->peRecorderLastChunkReturnNs_ = returnNs;
-  }
-  const std::uint64_t fillGapNs = priorReturnNs > 0 && entryNs > priorReturnNs
-                                      ? static_cast<std::uint64_t>(entryNs - priorReturnNs)
-                                      : 0;
-  const std::uint64_t activeFillNs =
-      chunkDiagnostics && chunkDiagnostics->peRecorderCurrentChunkFirstAppendNs_ > 0 &&
-              entryNs > chunkDiagnostics->peRecorderCurrentChunkFirstAppendNs_
-          ? static_cast<std::uint64_t>(entryNs -
-                                       chunkDiagnostics->peRecorderCurrentChunkFirstAppendNs_)
-          : 0;
-  const std::uint64_t bridgeNs =
-      returnNs > entryNs ? static_cast<std::uint64_t>(returnNs - entryNs) : 0;
-  if (SUCCEEDED(hr) && chunkDiagnostics) {
-    chunkDiagnostics->peRecorderCurrentChunkFirstAppendNs_ = 0;
-    chunkDiagnostics->peRecorderLastAppendReturnNs_ = 0;
-    chunkDiagnostics->peRecorderLastAppendCallEntryNs_ = 0;
-    chunkDiagnostics->peRecorderLastAppendCallExitNs_ = 0;
-    chunkDiagnostics->peRecorderLastAppendRecordType_ = 0;
-    if (chunkDiagnostics->config.recorderStats) {
-      resetPeBetweenCallsWindow();
-    }
-  }
-  if (chunkDiagnostics && chunkDiagnostics->config.recorderStats) {
-    logPeFirstChunkAfterPresent(commitReason, chunkCadence, hr, info);
-  }
   if (FAILED(hr)) {
     // The unchanged C ABI cannot prove whether an entered commit
     // failed before or after unix-side publication/replay. Keep
     // sealed ownership for Reset/teardown cleanup, but poison the
     // PE recorder so ordinary app traffic cannot retry it.
     DXMT_ASSERT(composedBridgePlan.poison() && bridgePlan.poisons());
-    if (auto* tokens = allFamilySemanticObserver()) {
-      tokens->bridgeEffectUnknown();
-    }
     poisonStateBlockTransaction();
     const bool bridgeSettled = commitTransaction.recordBridgeResult(false);
     if (!bridgeSettled || !commitTransaction.poisoned()) {
@@ -990,14 +911,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
       poisonStateBlockTransaction();
       return D3DERR_DEVICELOST;
     }
-    if (auto* tokens = allFamilySemanticObserver()) {
-      const auto disposition = dxmt9::d3d9::pe::PeSemanticCaptureDisposition::Skipped;
-      if (!tokens->settleCapture(disposition)) {
-        (void)commitTransaction.poison();
-        poisonStateBlockTransaction();
-        return D3DERR_DEVICELOST;
-      }
-    }
   }
   if (settledPhase) {
     *settledPhase = settlementPhase;
@@ -1006,10 +919,6 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     ++recorderState_.commandChunkCommits;
     recorderState_.commandChunkRecords += info.recordCount;
     recorderState_.commandChunkBytes += info.wireBytes;
-    if (chunkDiagnostics) {
-      recordPeChunkCommit(commitReason, info.recordCount, info.payloadBytes, info.handleCount,
-                          info.wireBytes, fillGapNs, activeFillNs, bridgeNs);
-    }
   }
   return hr;
 }
@@ -1072,9 +981,7 @@ void D3D9DeviceImpl::ensureDirectRingSlotAttachedLocked() noexcept {
       semanticOwner->hasDirectRingSlot()) {
     return;
   }
-  if (!recorderState_.commandChunkNegotiated || dxmt9PeRecorderFaultsEnabled() ||
-      dxmt9PeRecorderStatsEnabled() || semanticOwner->hasPhaseObserver() ||
-      allFamilySemanticObserver() != nullptr || scalarSemanticObserver() != nullptr) {
+  if (!recorderState_.commandChunkNegotiated || dxmt9PeRecorderFaultsEnabled()) {
     return;
   }
   ensureSharedCommandRingInitializedLocked();
@@ -1105,9 +1012,7 @@ HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
   if (!semanticOwner || !state.sharedUploadRingActive || !recorderState_.commandChunkNegotiated ||
       recorderState_.stateBlockTransaction.isPoisoned() ||
       recorderState_.chunkTransaction.poisoned() || recorderState_.chunkTransaction.retryable() ||
-      dxmt9PeRecorderFaultsEnabled() || dxmt9PeRecorderStatsEnabled() ||
-      semanticOwner->hasPhaseObserver() || allFamilySemanticObserver() != nullptr ||
-      scalarSemanticObserver() != nullptr || state.sourceOrdinalHint != 0u) {
+      dxmt9PeRecorderFaultsEnabled() || state.sourceOrdinalHint != 0u) {
     return S_FALSE;
   }
   ensureSharedCommandRingInitializedLocked();
@@ -1508,9 +1413,7 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
   if (!semanticOwner || !recorderState_.commandChunkNegotiated ||
       recorderState_.stateBlockTransaction.isPoisoned() ||
       recorderState_.chunkTransaction.poisoned() || recorderState_.chunkTransaction.retryable() ||
-      dxmt9PeRecorderFaultsEnabled() || dxmt9PeRecorderStatsEnabled() ||
-      semanticOwner->hasPhaseObserver() || allFamilySemanticObserver() != nullptr ||
-      scalarSemanticObserver() != nullptr || semanticRecorderState_->sourceOrdinalHint != 0u) {
+      dxmt9PeRecorderFaultsEnabled() || semanticRecorderState_->sourceOrdinalHint != 0u) {
     return false;
   }
   auto& state = *semanticRecorderState_;
@@ -2102,66 +2005,17 @@ HRESULT D3D9DeviceImpl::appendSetConstRecord(uint32_t recordType, UINT start, UI
 
 HRESULT D3D9DeviceImpl::flushConstShadow(ConstShadow& shadow, uint32_t recordType,
                                          std::size_t elemSize) {
-  // Decimated timing (const_flush scope): sample only every Nth call
-  // so the CPU cost of measuring is itself negligible. Independent of
-  // DXMT9_PE_RECORDER_STATS. Guard covers every exit path (including
-  // the early "not dirty" return below) via RAII.
-  DxmtPeDecimatedScopeGuard decimatedScope;
-  const std::uint32_t decimationN = dxmt9PeStatsDecimationN();
-  if (decimationN != 0 &&
-      PeDecimatedScopeTimer::shouldSample(diagnostics_->peConstFlushDecimatedStats_, decimationN)) {
-    decimatedScope.stats = &diagnostics_->peConstFlushDecimatedStats_;
-    {
-      const auto n0 = std::chrono::steady_clock::now();
-      const auto n1 = std::chrono::steady_clock::now();
-      PeDecimatedScopeTimer::recordSample(
-          peDecimatedNullScopeStats(),
-          static_cast<std::uint64_t>(
-              std::chrono::duration_cast<std::chrono::nanoseconds>(n1 - n0).count()));
-    }
-    decimatedScope.t0 = std::chrono::steady_clock::now();
-  }
   if (!shadow.dirty()) return S_OK;
-  const bool observeVsRange =
-      recordType == D9C_COMMAND_RECORD_SET_VS_CONST_F && dxmt9PerfVsConstSetterRangeEnabled();
-  const std::int64_t flushEntryNs =
-      dxmt9PeRecorderStatsEnabled() ? dxmt9SteadyClockNs(std::chrono::steady_clock::now()) : 0;
-  HRESULT hr = S_OK;
-  std::uint32_t flushedRecords = 0u;
-  std::uint32_t flushedRegs = 0u;
-  // Emits one D9C_COMMAND_RECORD_SET_*_CONST_* record for [start, end)
-  // and updates the flush counters above.
-  const auto emitRun = [&](uint32_t start, uint32_t end) {
-    if (end <= start) return;
-    const uint32_t count = end - start;
-    const auto* data = shadow.values.data() + static_cast<std::size_t>(start) * elemSize;
-    // This count is diagnostic-only. Keep it before appendSetConstRecord
-    // so the callback observes the pre-append dirty state, but do not pay
-    // for the scan when VS range observation is disabled.
-    const std::uint32_t dirtyRegs = observeVsRange ? countDirtyConstRegs(shadow, start, end) : 0u;
-    hr = appendSetConstRecord(recordType, start, count, data, elemSize);
-    if (SUCCEEDED(hr)) {
-      ++flushedRecords;
-      flushedRegs += count;
-    }
-    if (SUCCEEDED(hr) && observeVsRange) {
-      recordVsConstSetterRange(VsConstSetterRangePhase::Flush, currentVertexShaderHash(),
-                               currentPixelShaderHash(), start, count, dirtyRegs, count);
-    }
-  };
-  // PeSemanticConstantSettlement settles the exact merged [dirtyStart, dirtyEnd)
-  // span atomically (matching R-BACK-2.52(d) inline const-delta equivalence) and
-  // clears the entire shadow on acceptance; splitting into partial sub-runs
-  // fails settlement with D3DERR_INVALIDCALL.
-  emitRun(shadow.dirtyStart, shadow.dirtyEnd);
-  recordPeConstFlushCpu(recordType, flushEntryNs, flushedRecords, flushedRegs);
-  return hr;
+  if (shadow.dirtyEnd <= shadow.dirtyStart) return S_OK;
+  const uint32_t start = shadow.dirtyStart;
+  const uint32_t count = shadow.dirtyEnd - start;
+  const auto* data = shadow.values.data() + static_cast<std::size_t>(start) * elemSize;
+  return appendSetConstRecord(recordType, start, count, data, elemSize);
 }
 
 HRESULT D3D9DeviceImpl::flushPendingConsts() {
-  const bool observeEmptyFlushes = dxmt9PeStatsDecimationN() != 0u;
   return dispatchPeConstFlushes(
-      recorderState_.peConsts, observeEmptyFlushes,
+      recorderState_.peConsts, false,
       [this](ConstShadow& shadow, std::size_t family) -> HRESULT {
         switch (family) {
           case 0u:
@@ -2187,22 +2041,13 @@ HRESULT D3D9DeviceImpl::flushPendingConsts() {
 }
 
 HRESULT D3D9DeviceImpl::chunkBarrierFlush() {
-  Dxmt9PeAppendFamilyScope appendFamily(diagnostics_.get(), PeInterAppendCallFamily::Barrier);
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  const std::int64_t constEntryNs =
-      dxmt9PeRecorderStatsEnabled() ? dxmt9SteadyClockNs(std::chrono::steady_clock::now()) : 0;
   const HRESULT constHr = flushPendingConsts();
-  recordPeChunkBarrierConstCpu(constEntryNs);
   if (FAILED(constHr)) return constHr;
   if (!hasPendingHotState()) {
     return S_OK;
   }
-  // Fast path: single APPLY_STATE record covers all pending
-  // state. After Phase 31 cap-checks at every Set* fast path,
-  // this is the only path that runs in practice.
-  const std::int64_t buildEntryNs =
-      dxmt9PeRecorderStatsEnabled() ? dxmt9SteadyClockNs(std::chrono::steady_clock::now()) : 0;
   dxmt9::d3d9::pe::PeDrawParams applyParams{};
   applyParams.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   recorderState_.peSparsePayloads = dxmt9::d3d9::pe::PeDrawPayloads{};
@@ -2219,7 +2064,6 @@ HRESULT D3D9DeviceImpl::chunkBarrierFlush() {
         });
   }
   if (builtPlan || builtExplicit) {
-    recordPeApplyStateBuildCpu(buildEntryNs);
     if (builtPlan) {
       armSemanticSparsePlan(dxmt9::d3d9::pe::PeSemanticProducerKind::ApplyState,
                             D9C_COMMAND_RECORD_APPLY_STATE);
@@ -2228,19 +2072,11 @@ HRESULT D3D9DeviceImpl::chunkBarrierFlush() {
                         D9C_COMMAND_RECORD_APPLY_STATE, recorderState_.peSparseHeader,
                         recorderState_.peSparseState);
     }
-    // The stable cadence estimate keeps seal boundaries unchanged.
     const HRESULT appendHr =
         appendRecord(D9C_COMMAND_RECORD_APPLY_STATE, kStableApplyStateCadenceBytes);
     if (FAILED(appendHr)) return appendHr;
     return S_OK;
   }
-  recordPeApplyStateBuildCpu(buildEntryNs);
-  // Over-cap slow path: a Set* somewhere bypassed the cap check
-  // (regression). Drain pending oversized collections in batches
-  // of cap-size records. Critical safety property: every pending
-  // state bit MUST be represented in the chunk before the caller
-  // appends a barrier record. Sealing-and-deferring (the prior
-  // behavior) lets the barrier observe stale server state.
   return drainOversizedPendingStateAsApplyStateRecords();
 }
 
@@ -2340,18 +2176,14 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
                                              const dxmt9::d3d9::pe::PeDrawParams& params,
                                              const D9CCommandChunkWireDrawHeader& zeroDeltaHeader,
                                              const dxmt9::d3d9::pe::PeDrawPayloads& upPayloads) {
-  Dxmt9PeAppendFamilyScope appendFamily(diagnostics_.get(), PeInterAppendCallFamily::Draw);
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
 
-  const bool statsEnabled = dxmt9PeRecorderStatsEnabled();
   const bool fullSnapshot = dxmt9::d3d9::pe::dxmt9PeFullSnapshotEnabled();
   const bool faultsEnabled = dxmt9PeRecorderFaultsEnabled();
   const bool isIndexed = recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
   const bool isUp = recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
                     recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
-  auto* const allFamilyTokens = allFamilySemanticObserver();
-  auto* const scalarTokens = scalarSemanticObserver();
   auto* const semanticOwner = semanticBatchOwner();
   if (semanticRecorderState_ && !semanticRecorderState_->peStagedUploadRanges.empty()) {
     const HRESULT uploadHr =
@@ -2359,34 +2191,11 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
     if (FAILED(uploadHr)) return uploadHr;
   }
 
-  const auto observeAppendScope = [&](DxmtPeDecimatedScopeGuard& scope,
-                                      std::size_t bytes) noexcept {
-    const std::uint32_t decimationN = dxmt9PeStatsDecimationN();
-    if (decimationN != 0u && diagnostics_) {
-      if (PeDecimatedScopeTimer::shouldSample(diagnostics_->peChunkAppendDecimatedStats_,
-                                              decimationN)) {
-        scope.stats = &diagnostics_->peChunkAppendDecimatedStats_;
-        const auto n0 = std::chrono::steady_clock::now();
-        const auto n1 = std::chrono::steady_clock::now();
-        PeDecimatedScopeTimer::recordSample(
-            peDecimatedNullScopeStats(),
-            static_cast<std::uint64_t>(
-                std::chrono::duration_cast<std::chrono::nanoseconds>(n1 - n0).count()));
-        scope.t0 = std::chrono::steady_clock::now();
-      }
-      const auto typeBucket = PeDiagnosticsState::peAppendTypeBucket(recordType);
-      ++diagnostics_->peAppendTypeCounts_[typeBucket];
-      diagnostics_->peAppendTypeBytes_[typeBucket] += bytes;
-    }
-  };
-
   const bool inlineConstDelta = dxmt9PeInlineConstDeltaEnabled();
 
   if (!recorderState_.stateBlockTransaction.isPoisoned() && recorderState_.commandChunkNegotiated &&
-      !fullSnapshot && !faultsEnabled && !statsEnabled && semanticRecorderState_ != nullptr &&
-      semanticOwner != nullptr && !semanticOwner->hasPhaseObserver() &&
-      allFamilyTokens == nullptr && scalarTokens == nullptr &&
-      !recorderState_.chunkTransaction.retryable()) {
+      !fullSnapshot && !faultsEnabled && semanticRecorderState_ != nullptr &&
+      semanticOwner != nullptr && !recorderState_.chunkTransaction.retryable()) {
     // Phase 1B: Split wide disjoint VS/PS float constant bounding boxes using
     // the exact dirtyWords[4] bitmap when a clean gap >= 16 registers separates
     // leading dirty runs from the tail run, avoiding 10-25x wire amplification.
@@ -2545,7 +2354,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       }
     }
 
-    const auto commitDirectDraw = [&](std::size_t cadenceBytes, auto&& appendFn) -> HRESULT {
+    const auto commitDirectDraw = [&](std::size_t /*cadenceBytes*/, auto&& appendFn) -> HRESULT {
       const auto maxRecords = maxPendingCommandRecords();
       const auto maxBytes = maxPendingCommandBytes();
       const auto recordCountBefore = semanticOwner->size();
@@ -2558,8 +2367,6 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       if (recordCountBefore == 0u) {
         ensureDirectRingSlotAttachedLocked();
       }
-      DxmtPeDecimatedScopeGuard appendDecimatedScope;
-      observeAppendScope(appendDecimatedScope, cadenceBytes);
       if (!recorderState_.prepareChunkRecord(recordType, estDrawPayload, false, recordCountBefore,
                                              priorHandles, priorPayload,
                                              semanticOwner->retainedCount())) {
@@ -2696,8 +2503,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
   }
 
   if (!recorderState_.stateBlockTransaction.isPoisoned() && recorderState_.commandChunkNegotiated &&
-      !statsEnabled && !faultsEnabled && semanticRecorderState_ != nullptr &&
-      semanticOwner != nullptr && allFamilyTokens == nullptr &&
+      !faultsEnabled && semanticRecorderState_ != nullptr && semanticOwner != nullptr &&
       !recorderState_.chunkTransaction.retryable()) {
     HRESULT fusedHr = E_FAIL;
     const bool ok = recorderLock.withCapability(
@@ -2721,8 +2527,6 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
           }
           armSemanticSparsePlan(producer, recordType);
           const std::size_t totalBytes = baseCadenceBytes + constantPayloadBytes;
-          DxmtPeDecimatedScopeGuard appendDecimatedScope;
-          observeAppendScope(appendDecimatedScope, totalBytes);
           dxmt9::d3d9::pe::PeSemanticSparseAppendPreparation preparation{
               .plan = &semanticRecorderState_->stagedSparsePlan, .producer = producer};
           fusedHr = appendSemanticRecordPrepared(recordType, totalBytes, semanticOwner, preparation,

@@ -4,7 +4,6 @@
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_blit_encoders.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
-#include "dxmt9/copy_materialization_ledger.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -894,10 +893,6 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
             withBytes:normalized.data()
           bytesPerRow:pitch
         bytesPerImage:(target.desc.type == core::TextureType::Volume ? srcImagePitch : 0u)];
-    if (auto* ledger =
-            core::activeCopyMaterializationLedger(core::CopyMaterializationOwner::Unix)) {
-      ledger->record(core::CopyMaterializationClass::GpuUploadCopy, normalized.size());
-    }
     return true;
   }
 
@@ -965,14 +960,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
             }
           }
         };
-        if (auto* ledger =
-                core::activeCopyMaterializationLedger(core::CopyMaterializationOwner::Unix)) {
-          core::CopyMaterializationEvent uploadEvent(
-              ledger, core::CopyMaterializationClass::GpuUploadCopy, totalBytes);
-          copyPayload();
-        } else {
-          copyPayload();
-        }
+        copyPayload();
 
         const auto inlinePlan = cbHazardTracker_.planBlit(
             0u, handle.value, /*writeEverReadByGpu=*/target.lastUsedSeqId != 0u);

@@ -1,16 +1,12 @@
 #pragma once
 
-#include "dxmt9/copy_materialization_ledger.hpp"
 #include "d3d9_pe_transition_algebra.hpp"
 
-#include "d3d9_pe_stats_decimation.hpp"
 #include "dxmt9/device_c.h"
-#include "util/config/config.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -278,15 +274,7 @@ struct StateBlockConstShadow {
     valueSize = std::max<std::uint32_t>(valueSize, static_cast<std::uint32_t>(byteEnd));
     trackedSize = std::max<std::uint32_t>(trackedSize, static_cast<std::uint32_t>(end));
     const auto byteCount = static_cast<std::size_t>(count) * elemSize;
-    auto* ledger =
-        dxmt9::core::activeCopyMaterializationLedger(dxmt9::core::CopyMaterializationOwner::Pe);
-    if (ledger) {
-      dxmt9::core::CopyMaterializationEvent copy(
-          ledger, dxmt9::core::CopyMaterializationClass::PeStateShadow, byteCount);
-      std::memcpy(values.data() + static_cast<std::size_t>(start) * elemSize, data, byteCount);
-    } else {
-      std::memcpy(values.data() + static_cast<std::size_t>(start) * elemSize, data, byteCount);
-    }
+    std::memcpy(values.data() + static_cast<std::size_t>(start) * elemSize, data, byteCount);
     std::fill(trackedElems.begin() + start, trackedElems.begin() + end, std::uint8_t{1});
   }
 
@@ -300,15 +288,7 @@ struct StateBlockConstShadow {
         valueSize = static_cast<std::uint32_t>(offset + elemSize);
       }
       if (live.values.size() >= offset + elemSize) {
-        auto* ledger =
-            dxmt9::core::activeCopyMaterializationLedger(dxmt9::core::CopyMaterializationOwner::Pe);
-        if (ledger) {
-          dxmt9::core::CopyMaterializationEvent copy(
-              ledger, dxmt9::core::CopyMaterializationClass::PeStateShadow, elemSize);
-          std::memcpy(values.data() + offset, live.values.data() + offset, elemSize);
-        } else {
-          std::memcpy(values.data() + offset, live.values.data() + offset, elemSize);
-        }
+        std::memcpy(values.data() + offset, live.values.data() + offset, elemSize);
       } else {
         std::memset(values.data() + offset, 0, elemSize);
       }
@@ -356,53 +336,6 @@ struct PeStateBlockConstRecorded {
     psConstB.clear();
   }
 };
-
-// DXMT9_PE_STATS_DECIMATION diagnostic (const_setter scope): the fused
-// constant transition reducer is shared by all six VS/PS const-shadow call sites in
-// d3d9_pe_device.cpp, so the accumulator and its cached env value live as
-// function-local statics here (a single instance per process, guaranteed by
-// the ODR for this inline function) rather than as a device-class member.
-// D3D9DeviceImpl::logPeStatsDecimation() reaches it via
-// peConstSetterDecimatedStats().
-//
-// phaseOffset is 1, not 0: valid nonzero live setters now include redundant
-// writes in this scope (the former touch-only population excluded them).
-// Sharing phase 0 could make both scopes sample the same calls and bury this
-// scope's entire instrument inside the entry
-// scope's span -- the failure documented at the top of
-// d3d9_pe_stats_decimation.hpp.
-inline PeDecimatedScopeStats& peConstSetterDecimatedStats() {
-  static PeDecimatedScopeStats stats = [] {
-    PeDecimatedScopeStats s{};
-    s.phaseOffset = 1;
-    return s;
-  }();
-  return stats;
-}
-
-// Companion to peConstSetterDecimatedStats(): the same samples split by the
-// call's register count, to separate fixed per-call overhead from the
-// per-element compare loop. Same ODR-single-instance reasoning as above.
-inline PeDecimatedBucketStats& peConstSetterDecimatedBuckets() {
-  static PeDecimatedBucketStats buckets{};
-  return buckets;
-}
-
-// Calibration for the two accumulators above. On every sampled call we also
-// time an immediately-adjacent empty region with the identical clock pair, so
-// its mean is the instrument's own cost per sample. Subtracting it from the
-// scope's mean is what turns a decimated reading into an absolute one:
-// N-variation cannot do that, because the extrapolation
-// `sampled_ms * N / presents` reduces to `events * (true + bias) / presents`
-// and is independent of N -- which is why N=64 and N=16 agreeing proved
-// stability, not accuracy.
-inline std::uint32_t peConstSetterDecimationN() {
-  static const std::uint32_t n = []() -> std::uint32_t {
-    const auto envValue = dxmt9::util::getenvU32("DXMT9_PE_STATS_DECIMATION");
-    return envValue.value_or(0);
-  }();
-  return n;
-}
 
 enum class ConstShadowTransitionMode : std::uint8_t {
   Observe,
@@ -714,68 +647,9 @@ inline ConstShadowTransitionResult reduceConstShadowTransitionUnobserved(
   return result;
 }
 
-// Shared timer mechanics for the generic and fixed-width cold adapters. The
-// production setter constructs this only after the cached decimation gate
-// fires, so diagnostics-off Live/Apply has no timer object or clock read.
-struct ConstShadowSetterObservation {
-  PeDecimatedScopeStats* stats = nullptr;
-  std::uint32_t bucketCount = 0u;
-  std::chrono::steady_clock::time_point t0{};
-
-  explicit ConstShadowSetterObservation(std::uint32_t count) {
-    const auto n = peConstSetterDecimationN();
-    if (PeDecimatedScopeTimer::shouldSample(peConstSetterDecimatedStats(), n)) {
-      stats = &peConstSetterDecimatedStats();
-      bucketCount = count;
-      const auto n0 = std::chrono::steady_clock::now();
-      const auto n1 = std::chrono::steady_clock::now();
-      PeDecimatedScopeTimer::recordSample(
-          peDecimatedNullScopeStats(),
-          static_cast<std::uint64_t>(
-              std::chrono::duration_cast<std::chrono::nanoseconds>(n1 - n0).count()));
-      t0 = std::chrono::steady_clock::now();
-    }
-    peConstSetterDecimatedBuckets().countEvent(count);
-  }
-
-  ~ConstShadowSetterObservation() {
-    if (!stats) return;
-    const auto elapsedNs =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0)
-            .count();
-    PeDecimatedScopeTimer::recordSample(*stats, static_cast<std::uint64_t>(elapsedNs));
-    peConstSetterDecimatedBuckets().record(bucketCount, static_cast<std::uint64_t>(elapsedNs));
-  }
-};
-
-// Keep timer state and calibration in a cold outlined adapter. The disabled
-// constant path constructs no diagnostic scope, even on a redundant write.
-__attribute__((noinline)) inline ConstShadowTransitionResult reduceConstShadowTransitionObserved(
-    ConstShadow& shadow, std::uint32_t start, std::uint32_t count, const void* data,
-    std::size_t elemSize) {
-  ConstShadowSetterObservation observation(count);
-  return reduceConstShadowTransitionUnobserved(shadow, dxmt9::d3d9::pe::RecorderPhase::Live,
-                                               ConstShadowTransitionMode::Apply, start, count, data,
-                                               elemSize);
-}
-
-template <std::size_t ElemSize>
-__attribute__((noinline)) inline void applyConstShadowLiveFixedWidthObserved(ConstShadow& shadow,
-                                                                             std::uint32_t start,
-                                                                             std::uint32_t count,
-                                                                             const void* data) {
-  static_assert(ElemSize == 4u || ElemSize == 16u);
-  ConstShadowSetterObservation observation(count);
-  applyConstShadowLiveFixedWidth<ElemSize>(shadow, start, count, data);
-}
-
 inline ConstShadowTransitionResult reduceConstShadowTransition(
     ConstShadow& shadow, dxmt9::d3d9::pe::RecorderPhase phase, ConstShadowTransitionMode mode,
     std::uint32_t start, std::uint32_t count, const void* data, std::size_t elemSize) {
-  if (mode == ConstShadowTransitionMode::Apply && phase == dxmt9::d3d9::pe::RecorderPhase::Live &&
-      count != 0u && data && elemSize != 0u && peConstSetterDecimationN() != 0u) {
-    return reduceConstShadowTransitionObserved(shadow, start, count, data, elemSize);
-  }
   return reduceConstShadowTransitionUnobserved(shadow, phase, mode, start, count, data, elemSize);
 }
 

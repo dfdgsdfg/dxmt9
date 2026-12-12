@@ -4,7 +4,6 @@
 #include "dxmt9_resource_pool.hpp"
 
 #include "dxmt9/assert.hpp"
-#include "dxmt9/copy_materialization_ledger.hpp"
 #include "dxmt9_buffer_rename_ring.hpp"
 #include "../perf/dxmt9_debug_trace.hpp"
 #include "../metal/dxmt9_format_convert.hpp"
@@ -1164,10 +1163,6 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
             withBytes:normalized.data()
           bytesPerRow:pitch
         bytesPerImage:uploadImagePitch];
-    if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-            dxmt9::core::CopyMaterializationOwner::Unix)) {
-      ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy, normalized.size());
-    }
     return result;
   }
 
@@ -1206,10 +1201,6 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
                        withBytes:normalized.data()
                      bytesPerRow:pitch
                    bytesPerImage:uploadImagePitch];
-    if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-            dxmt9::core::CopyMaterializationOwner::Unix)) {
-      ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy, normalized.size());
-    }
   }
   StagingCopy out;
   out.stagingTexture = std::move(stagingTexture);
@@ -1960,10 +1951,6 @@ ReorderedIndexBufferLookup Pool::getOrCreateReorderedIndexBuffer(
     if (!buffer) {
       return;
     }
-    if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-            dxmt9::core::CopyMaterializationOwner::Unix)) {
-      ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy, bytes.size());
-    }
     perf::countMetalBuffer(bytes.size());
     perf::countUseResource();
     @autoreleasepool {
@@ -2135,14 +2122,7 @@ bool Pool::uploadBufferData(WMT::Device device, u64 handleValue, const std::uint
     if (copySize == 0) {
       return;
     }
-    if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-            dxmt9::core::CopyMaterializationOwner::Unix)) {
-      dxmt9::core::CopyMaterializationEvent uploadEvent(
-          ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, copySize);
-      std::memcpy(record.contents, bytes, copySize);
-    } else {
-      std::memcpy(record.contents, bytes, copySize);
-    }
+    std::memcpy(record.contents, bytes, copySize);
   });
 }
 
@@ -2237,37 +2217,16 @@ ManagedBufferMutationApplyResult Pool::applyManagedBufferMutation(
         const auto* prevBytes = static_cast<const std::uint8_t*>(lease.prevContents);
         if (prevBytes != nullptr) {
           if (patchOffset != 0u) {
-            if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-                    dxmt9::core::CopyMaterializationOwner::Unix)) {
-              dxmt9::core::CopyMaterializationEvent uploadEvent(
-                  ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, patchOffset);
-              std::memcpy(contents, prevBytes, patchOffset);
-            } else {
-              std::memcpy(contents, prevBytes, patchOffset);
-            }
+            std::memcpy(contents, prevBytes, patchOffset);
           }
           if (tailLength != 0u) {
-            if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-                    dxmt9::core::CopyMaterializationOwner::Unix)) {
-              dxmt9::core::CopyMaterializationEvent uploadEvent(
-                  ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, tailLength);
-              std::memcpy(contents + tailOffset, prevBytes + tailOffset, tailLength);
-            } else {
-              std::memcpy(contents + tailOffset, prevBytes + tailOffset, tailLength);
-            }
+            std::memcpy(contents + tailOffset, prevBytes + tailOffset, tailLength);
           }
           result.copyForwardBytes = patchOffset + tailLength;
         }
       }
       if (patchLength != 0u && bytes != nullptr) {
-        if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-                dxmt9::core::CopyMaterializationOwner::Unix)) {
-          dxmt9::core::CopyMaterializationEvent uploadEvent(
-              ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, patchLength);
-          std::memcpy(contents + patchOffset, bytes, patchLength);
-        } else {
-          std::memcpy(contents + patchOffset, bytes, patchLength);
-        }
+        std::memcpy(contents + patchOffset, bytes, patchLength);
         result.patchBytes = patchLength;
       }
     } else {
@@ -2327,14 +2286,7 @@ bool Pool::uploadBufferDataRange(WMT::Device device, u64 handleValue, u64 offset
     }
     if (record.contents) {
       auto* contents = static_cast<std::uint8_t*>(record.contents);
-      if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-              dxmt9::core::CopyMaterializationOwner::Unix)) {
-        dxmt9::core::CopyMaterializationEvent uploadEvent(
-            ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, byteCount);
-        std::memcpy(contents + rangeOffset, bytes, byteCount);
-      } else {
-        std::memcpy(contents + rangeOffset, bytes, byteCount);
-      }
+      std::memcpy(contents + rangeOffset, bytes, byteCount);
     }
   });
   return found && accepted;
@@ -2499,7 +2451,6 @@ bool Pool::uploadBufferDataRangesImpl(
             return false;
           }
         }
-        std::size_t lockedUploadBytes = 0u;
         for (const auto& r : ranges) {
           auto* record = findByHandle(r.handleValue);
           if ((r.flags & 4u) != 0u) {
@@ -2589,14 +2540,6 @@ bool Pool::uploadBufferDataRangesImpl(
           if (record->contents) {
             auto* contents = static_cast<std::uint8_t*>(record->contents);
             std::memcpy(contents + dstOffset, srcBytes, r.size);
-            lockedUploadBytes += r.size;
-          }
-        }
-        if (lockedUploadBytes != 0u) {
-          if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-                  dxmt9::core::CopyMaterializationOwner::Unix)) {
-            dxmt9::core::CopyMaterializationEvent uploadEvent(
-                ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, lockedUploadBytes);
           }
         }
         return true;
@@ -2611,17 +2554,8 @@ bool Pool::uploadBufferDataRangesImpl(
     *outOffloadBytes = offloadBytesAccum;
   }
   if (!outOffloadCopies && !unlockedCopies.empty()) {
-    std::size_t unlockedUploadBytes = 0u;
     for (const auto& task : unlockedCopies) {
       std::memcpy(task.dst, task.src, task.size);
-      unlockedUploadBytes += task.size;
-    }
-    if (unlockedUploadBytes != 0u) {
-      if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-              dxmt9::core::CopyMaterializationOwner::Unix)) {
-        dxmt9::core::CopyMaterializationEvent uploadEvent(
-            ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, unlockedUploadBytes);
-      }
     }
   }
   return true;

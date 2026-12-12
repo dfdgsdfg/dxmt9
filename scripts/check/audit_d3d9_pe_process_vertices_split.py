@@ -15,13 +15,11 @@ DEVICE_COLD = ROOT / "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
 # The remaining D3D9DeviceImpl TUs are checked together so moving offending
 # code from any one of them into another cannot defeat the checks.
 DEVICE_SWVP = ROOT / "src/d3d9/pe/d3d9_pe_device_swvp.cpp"
-DEVICE_DIAG = ROOT / "src/d3d9/pe/d3d9_pe_device_diag.cpp"
 ENGINE_HPP = ROOT / "src/d3d9/pe/d3d9_pe_process_vertices.hpp"
 ENGINE_CPP = ROOT / "src/d3d9/pe/d3d9_pe_process_vertices.cpp"
 CHILD_HPP = ROOT / "src/d3d9/pe/d3d9_pe_device_child.hpp"
 CHILD_CONTEXT_HPP = ROOT / "src/d3d9/pe/d3d9_pe_child_context.hpp"
 CHILD_SCOPES_HPP = ROOT / "src/d3d9/pe/d3d9_pe_child_scopes.hpp"
-DIAGNOSTIC_OBSERVER_HPP = ROOT / "src/d3d9/pe/d3d9_pe_diagnostic_observer.hpp"
 RECORDER_HPP = ROOT / "src/d3d9/pe/d3d9_pe_recorder.hpp"
 MESON = ROOT / "src/d3d9/meson.build"
 ABI_AUDIT = ROOT / "scripts/check/audit_d3d9_pe_abi_codegen.py"
@@ -54,13 +52,12 @@ def main() -> int:
     # pair; a forbid that looked at only one half could be defeated by
     # moving the offending code into the other.
     device_all = (device + device_impl + device_cold +
-                  DEVICE_SWVP.read_text() + DEVICE_DIAG.read_text())
+                  DEVICE_SWVP.read_text())
     engine_hpp = ENGINE_HPP.read_text()
     engine_cpp = ENGINE_CPP.read_text()
     child_hpp = CHILD_HPP.read_text()
     child_contexts = CHILD_CONTEXT_HPP.read_text()
     child_scopes = CHILD_SCOPES_HPP.read_text()
-    diagnostic_observer_hpp = DIAGNOSTIC_OBSERVER_HPP.read_text()
     recorder_hpp = RECORDER_HPP.read_text()
     meson = MESON.read_text()
 
@@ -148,7 +145,6 @@ def main() -> int:
     require(decl_match.group(0), "DWORD flags) noexcept override",
             "exact noexcept override on the declaration")
     ordered = (
-        'notePeDeviceCallAfterPresent("ProcessVertices")',
         "if (deviceNotReset_) return D3DERR_DEVICELOST;",
         "const Context context{",
         "return processVertices(",
@@ -213,29 +209,8 @@ def main() -> int:
     ):
         forbid(narrow_source.read_text(), '#include "d3d9_pe_device_child.hpp"',
                "concrete child TU includes umbrella")
-    require_re(child_scopes,
-               r"D3D9PeChildCallScope\(D3D9PeDiagnosticObserver\s*&\s*observer,",
-               "enabled-only concrete child observer scope")
-    require(child_scopes, "if (!observer) return std::forward<Body>(body)",
-            "branch before child observer scope construction")
-    require(diagnostic_observer_hpp, "class D3D9PeDiagnosticObserver {",
-            "concrete diagnostic observer")
-    forbid(diagnostic_observer_hpp, "virtual ",
-           "virtual dispatch in diagnostic observer")
-    # Observer boundary (see agents/rules/codebase_conventions.rules.md): the
-    # ~96-byte PE call-tracking sample is diagnostic storage owned by
-    # d3d9_pe_device.cpp. Only the register-sized slot handle may cross this
-    # header, and the device's own entry note must stay void -- returning the
-    # sample by value put it back into 118 hot-path call-site contracts.
     forbid(child_hpp + child_contexts + child_scopes, "D3D9PePresentCallToken",
            "diagnostic sample in child header")
-    require(
-        device_impl,
-        "void notePeDeviceCallAfterPresent(const char* callName,",
-        "void device entry note",
-    )
-    require(device_impl, "std::unique_ptr<PeDiagnosticsState> diagnostics_{};",
-            "nullable cold diagnostics owner")
     require(device,
             "HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::QueryInterface(",
             "QueryInterface key-function definition")

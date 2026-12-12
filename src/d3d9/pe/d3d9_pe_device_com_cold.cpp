@@ -135,12 +135,8 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
                                                                                       : FALSE),
       extended_(extended),
       semanticRecorderState_(std::make_unique<PeProductionSemanticRecorderState>()),
-      diagnostics_(makePeDiagnosticsState(this, dxmt9PeResolvedDiagnosticsConfig())),
       creationWindow_(window),
       implicitSwapchainFlagsShadow_(implicitSwapchainFlags) {
-  if (semanticRecorderState_ && diagnostics_ && diagnostics_->gates.semanticOwnerPhaseSplit) {
-    semanticRecorderState_->owner.setPhaseObserver(&diagnostics_->semanticOwnerPhaseObserver);
-  }
   stateBlockContext_.device = this;
   bufferContext_.device = this;
   surfaceTextureContext_.device = this;
@@ -210,9 +206,6 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
   // a safe, one-time-per-device site for the Tier 1 PE symbolication
   // diagnostic.
   dxmt9PeDumpModuleMap();
-  // DXMT9_PE_THREAD_SAMPLER: same site, same reasoning — every module is
-  // loaded by now, and the creating thread is the game thread.
-  startPeThreadSamplerIfRequested();
   dxmt9DeviceDebugLog(
       "device_ctor this=%p dev=%p factory=%p adapter=%u devType=%u behavior=0x%x window=%p "
       "extended=%u",
@@ -238,25 +231,6 @@ D3D9DeviceImpl::~D3D9DeviceImpl() {
       static_cast<unsigned long long>(recorderState_.commandChunkRecords),
       static_cast<unsigned long long>(recorderState_.commandChunkBytes),
       static_cast<unsigned long long>(dxmt9::d3d9::pe::wireIdentityGetterCallCount()));
-  logVsConstSetterRangePerf("destructor");
-  logPeRecorderStats("destructor", true);
-  logPeStatsDecimation();
-  if (diagnostics_ && diagnostics_->gates.semanticOwnerPhaseSplit) {
-    logPeSemanticOwnerPhaseSplit();
-  }
-  // diagnostics_ is destroyed before semanticRecorderState_ (reverse member
-  // order); detach the owner before either member can outlive the other.
-  if (semanticRecorderState_) {
-    semanticRecorderState_->owner.setPhaseObserver(nullptr);
-  }
-  if (diagnostics_ && diagnostics_->peCopyMaterializationReportPresents_ != 0u &&
-      diagnostics_->peCopyMaterializationReportPresents_ % 60u != 0u) {
-    logPeCopyMaterializationLedger();
-  }
-  // Emit the last partial interval before the sampler stops, then stop
-  // it: the sampler thread must not outlive the state it reads.
-  logPeThreadSampler();
-  stopPeThreadSampler();
   recorderState_.stateBlockTransaction.discardAll(d3d9PeReleaseStateBlockRef);
   dxmt9PeFinalizeDeviceAndReleaseWsiBinding(dev_, implicitWsiBinding_);
   releaseAllBound();
@@ -805,7 +779,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
     dxmt9c_swapchain_release(sc);
     return D3DERR_NOTAVAILABLE;
   }
-  *ppSC = CreatePeSwapChain(sc, this, presentationContext(), diagnosticObserverForChild(),
+  *ppSC = CreatePeSwapChain(sc, this, presentationContext(),
                             extended_, pPP->Flags, std::move(wsiBinding));
   if (!*ppSC) {
     dxmt9c_swapchain_release(sc);
@@ -829,7 +803,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSwapChain(UINT index,
                                                        IDirect3DSwapChain9** ppSC) noexcept {
-  notePeDeviceCallAfterPresent("GetSwapChain");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppSC) return D3DERR_INVALIDCALL;
@@ -846,7 +819,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSwapChain(UINT index,
   // and that path already sets the shadow. For lazy-created index-0
   // wrappers fall back to the device's captured implicit flags.
   const DWORD wrapperFlags = (index == 0) ? implicitSwapchainFlagsShadow_ : 0;
-  auto* wrapper = CreatePeSwapChain(sc, this, presentationContext(), diagnosticObserverForChild(),
+  auto* wrapper = CreatePeSwapChain(sc, this, presentationContext(),
                                     extended_, wrapperFlags, {}, index == 0);
   if (!wrapper) {
     dxmt9c_swapchain_release(sc);
@@ -870,7 +843,6 @@ UINT STDMETHODCALLTYPE D3D9DeviceImpl::GetNumberOfSwapChains() noexcept {
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noexcept {
-  dxmt9PeSetCurrentCallName("Reset");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pPP) return D3DERR_INVALIDCALL;
@@ -976,7 +948,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetBackBuffer(UINT sc, UINT idx, D3DBACKBUFFER_TYPE type,
                                                         IDirect3DSurface9** ppS) noexcept {
-  notePeDeviceCallAfterPresent("GetBackBuffer", DXMT9_PE_CALLSITE_PC());
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppS) return D3DERR_INVALIDCALL;
@@ -1008,7 +979,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetBackBuffer(UINT sc, UINT idx, D3DBA
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRasterStatus(UINT swapChain,
                                                           D3DRASTER_STATUS* p) noexcept {
-  notePeDeviceCallAfterPresent("GetRasterStatus");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!p || swapChain != 0) {
@@ -1112,7 +1082,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_TEXTURE, w, h, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, 1u);
-  *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), diagnosticObserverForChild(), userPtr,
+  *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), userPtr,
                            userPitch, &seededDesc, seededLevels);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
@@ -1163,7 +1133,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UI
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_VOLUMETEXTURE, w, h, d, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, d);
-  *ppTex = CreatePeVolumeTexture(t, this, surfaceTextureContext(), diagnosticObserverForChild(),
+  *ppTex = CreatePeVolumeTexture(t, this, surfaceTextureContext(),
                                  &seededDesc, seededLevels);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
@@ -1205,7 +1175,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT leve
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_CUBETEXTURE, size, size, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, size, size, 1u);
-  *ppTex = CreatePeCubeTexture(t, this, surfaceTextureContext(), diagnosticObserverForChild(),
+  *ppTex = CreatePeCubeTexture(t, this, surfaceTextureContext(),
                                &seededDesc, seededLevels);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
@@ -1242,7 +1212,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usa
   const D9CBufferDesc seededDesc{len, static_cast<uint32_t>(usage), static_cast<uint32_t>(pool),
                                  static_cast<uint32_t>(fvf), 0u};
   *ppBuf =
-      CreatePeVertexBuffer(b, this, bufferContext(), diagnosticObserverForChild(), &seededDesc);
+      CreatePeVertexBuffer(b, this, bufferContext(), &seededDesc);
   if (!*ppBuf) {
     dxmt9c_buffer_release(b);
     return E_OUTOFMEMORY;
@@ -1277,7 +1247,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateIndexBuffer(UINT len, DWORD usag
   if (!b) return D3DERR_INVALIDCALL;
   const D9CBufferDesc seededDesc{len, static_cast<uint32_t>(usage), static_cast<uint32_t>(pool), 0u,
                                  static_cast<uint32_t>(fmt)};
-  *ppBuf = CreatePeIndexBuffer(b, this, bufferContext(), diagnosticObserverForChild(), &seededDesc);
+  *ppBuf = CreatePeIndexBuffer(b, this, bufferContext(), &seededDesc);
   if (!*ppBuf) {
     dxmt9c_buffer_release(b);
     return E_OUTOFMEMORY;
@@ -1338,7 +1308,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
       makeSeededSurfaceDesc(w, h, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, ms);
-  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), diagnosticObserverForChild(),
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
                          true, nullptr, 0, &seededDesc);
   if (!*ppS) {
     dxmt9c_surface_release(s);
@@ -1376,7 +1346,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
       makeSeededSurfaceDesc(w, h, D3DUSAGE_DEPTHSTENCIL, fmt, D3DPOOL_DEFAULT, ms);
-  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), diagnosticObserverForChild(),
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
                          true, nullptr, 0, &seededDesc);
   if (!*ppS) {
     dxmt9c_surface_release(s);
@@ -1390,7 +1360,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateSurface(IDirect3DSurface9* src, const RECT* srcRect,
                                                         IDirect3DSurface9* dst,
                                                         const POINT* dstPt) noexcept {
-  dxmt9PeSetCurrentCallName("UpdateSurface");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_update_surface device=%p src=%p dst=%p srcRect=%s dstPt=%s", this,
@@ -1481,7 +1450,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateSurface(IDirect3DSurface9* src, 
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateTexture(IDirect3DBaseTexture9* src,
                                                         IDirect3DBaseTexture9* dst) noexcept {
-  dxmt9PeSetCurrentCallName("UpdateTexture");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   // Wine d3d9 IDirect3DDevice9::UpdateTexture: both args non-NULL;
@@ -1544,22 +1512,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateTexture(IDirect3DBaseTexture9* s
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderTargetData(IDirect3DSurface9* rt,
                                                               IDirect3DSurface9* dst) noexcept {
-  dxmt9PeSetCurrentCallName("GetRenderTargetData");
-  auto peCadence = claimPeFirstCallAfterPresent();
-  const void* callerPc = DXMT9_PE_CALLSITE_PC();
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  // Decomposed on purpose: the cadence claim above must be taken before
-  // the recorder lock and the milestone log after it, so this site cannot
-  // use notePeDeviceCallAfterPresent. Gating the pair keeps the sample
-  // inside the branch, so the disabled path constructs nothing. When
-  // tracking is off both calls were already no-ops -- the claim is
-  // unclaimed and the milestone sample untracked -- so skipping them
-  // changes no emission.
-  if (dxmt9PeCallTrackingEnabled()) {
-    const auto peCall = logPeCallMilestoneAfterPresent("GetRenderTargetData", callerPc);
-    logPeFirstCallAfterPresent("GetRenderTargetData", peCadence, peCall);
-  }
   dxmt9DeviceDebugLog("device_get_render_target_data device=%p rt=%p dst=%p", this, rt, dst);
   // get_render_target_data_policy: both args must be non-NULL. Wine
   // rejects NULL with INVALIDCALL before any backend work.
@@ -1622,7 +1576,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetFrontBufferData(UINT sc,
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, const RECT* srcRect,
                                                       IDirect3DSurface9* dst, const RECT* dstRect,
                                                       D3DTEXTUREFILTERTYPE filter) noexcept {
-  dxmt9PeSetCurrentCallName("StretchRect");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_stretch_rect device=%p src=%p dst=%p filter=%u srcRect=%s dstRect=%s",
@@ -1725,7 +1678,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ColorFill(IDirect3DSurface9* pSurf, const RECT* pRect,
                                                     D3DCOLOR color) noexcept {
-  dxmt9PeSetCurrentCallName("ColorFill");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   // Wine d3d9 ColorFill: DXT-compressed and SYSTEMMEM surfaces are
@@ -1806,7 +1758,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UI
                                                          providerShared);
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc = makeSeededSurfaceDesc(w, h, 0u, fmt, pool, D3DMULTISAMPLE_NONE);
-  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), diagnosticObserverForChild(),
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
                          true, userPtr, userPitch, &seededDesc);
   if (!*ppS) {
     dxmt9c_surface_release(s);
@@ -1819,53 +1771,42 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UI
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderTarget(DWORD idx,
                                                           IDirect3DSurface9** ppS) noexcept {
-  return withPeCallScope(
-      "GetRenderTarget", DXMT9_PE_CALLSITE_PC(), nullptr,
-      [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept {
-          return peCall.finish("GetRenderTarget", hr);
-        };
-        assertRecorderThreadConfined();
-        PeRecorderGuard recorderLock(recorderState_.recorderMutex,
-                                     recorderState_.recorderLockRequired);
-        if (!ppS) return finishPeCall(D3DERR_INVALIDCALL);
-        dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u", this, (unsigned)idx);
-        if (idx < 4 && rtSlotExplicit_[idx]) {
-          if (!rtSlots_[idx]) {
-            *ppS = nullptr;
-            dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> explicit null", this,
-                                (unsigned)idx);
-            return finishPeCall(D3DERR_NOTFOUND);
-          }
-          rtSlots_[idx]->AddRef();
-          *ppS = rtSlots_[idx];
-          dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> cached rt=%p", this,
-                              (unsigned)idx, static_cast<void*>(*ppS));
-          return finishPeCall(S_OK);
-        }
-        if (idx == 0 && cachedBackBuffer0_) {
-          cachedBackBuffer0_->AddRef();
-          *ppS = cachedBackBuffer0_;
-          dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> cached backbuffer=%p",
-                              this, (unsigned)idx, static_cast<void*>(*ppS));
-          return finishPeCall(S_OK);
-        }
-        D9CSurface* s = dxmt9c_device_get_render_target(dev_, idx);
-        *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                                   diagnosticObserverForChild(), false)
-                 : nullptr;
-        if (s && !*ppS) {
-          dxmt9c_surface_release(s);
-          return finishPeCall(E_OUTOFMEMORY);
-        }
-        dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> surface=%p", this,
-                            (unsigned)idx, ppS ? static_cast<void*>(*ppS) : nullptr);
-        return finishPeCall(s ? S_OK : D3DERR_NOTFOUND);
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!ppS) return D3DERR_INVALIDCALL;
+  dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u", this, (unsigned)idx);
+  if (idx < 4 && rtSlotExplicit_[idx]) {
+    if (!rtSlots_[idx]) {
+      *ppS = nullptr;
+      dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> explicit null", this,
+                          (unsigned)idx);
+      return D3DERR_NOTFOUND;
+    }
+    rtSlots_[idx]->AddRef();
+    *ppS = rtSlots_[idx];
+    dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> cached rt=%p", this,
+                        (unsigned)idx, static_cast<void*>(*ppS));
+    return S_OK;
+  }
+  if (idx == 0 && cachedBackBuffer0_) {
+    cachedBackBuffer0_->AddRef();
+    *ppS = cachedBackBuffer0_;
+    dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> cached backbuffer=%p", this,
+                        (unsigned)idx, static_cast<void*>(*ppS));
+    return S_OK;
+  }
+  D9CSurface* s = dxmt9c_device_get_render_target(dev_, idx);
+  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false) : nullptr;
+  if (s && !*ppS) {
+    dxmt9c_surface_release(s);
+    return E_OUTOFMEMORY;
+  }
+  dxmt9DeviceDebugLog("device_get_render_target device=%p idx=%u -> surface=%p", this,
+                      (unsigned)idx, ppS ? static_cast<void*>(*ppS) : nullptr);
+  return s ? S_OK : D3DERR_NOTFOUND;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDepthStencilSurface(IDirect3DSurface9** ppS) noexcept {
-  notePeDeviceCallAfterPresent("GetDepthStencilSurface");
   if (!ppS) return D3DERR_INVALIDCALL;
   // Wine d3d9 contract: when there is no depth-stencil surface bound,
   // the return code is D3DERR_NOTFOUND (not S_FALSE) and *ppS is NULL.
@@ -1893,8 +1834,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDepthStencilSurface(IDirect3DSurfac
     }
   }
   D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_);
-  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                             diagnosticObserverForChild(), false)
+  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false)
            : nullptr;
   if (s && !*ppS) {
     dxmt9c_surface_release(s);
@@ -1915,7 +1855,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDepthStencilSurface(IDirect3DSurfac
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTransform(D3DTRANSFORMSTATETYPE state,
                                                        D3DMATRIX* pM) noexcept {
-  notePeDeviceCallAfterPresent("GetTransform");
   if (!pM) return D3DERR_INVALIDCALL;
   dxmt9DeviceDebugLog("device_get_transform device=%p state=%u", this, (unsigned)state);
   const uint32_t stateKey = static_cast<uint32_t>(state);
@@ -1928,48 +1867,30 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTransform(D3DTRANSFORMSTATETYPE sta
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetViewport(D3DVIEWPORT9* pVP) noexcept {
-  return withPeCallScope(
-      "GetViewport", DXMT9_PE_CALLSITE_PC(), nullptr,
-      [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept {
-          return peCall.finish("GetViewport", hr);
-        };
-        if (!pVP) return finishPeCall(D3DERR_INVALIDCALL);
-        // Phase 12: PE shadow is the source of truth. SetViewport writes
-        // only into recorderState_.peState.viewportShadow (recorder-active path);
-        // round-trip the same value.
-        const D9CViewport& vp = recorderState_.peState.viewportShadow();
-        pVP->X = vp.x;
-        pVP->Y = vp.y;
-        pVP->Width = vp.width;
-        pVP->Height = vp.height;
-        pVP->MinZ = vp.minZ;
-        pVP->MaxZ = vp.maxZ;
-        dxmt9DeviceDebugLog("device_get_viewport device=%p -> x=%u y=%u w=%u h=%u minZ=%f maxZ=%f",
-                            this, pVP->X, pVP->Y, pVP->Width, pVP->Height, pVP->MinZ, pVP->MaxZ);
-        return finishPeCall(S_OK);
-      });
+  if (!pVP) return D3DERR_INVALIDCALL;
+  const D9CViewport& vp = recorderState_.peState.viewportShadow();
+  pVP->X = vp.x;
+  pVP->Y = vp.y;
+  pVP->Width = vp.width;
+  pVP->Height = vp.height;
+  pVP->MinZ = vp.minZ;
+  pVP->MaxZ = vp.maxZ;
+  dxmt9DeviceDebugLog("device_get_viewport device=%p -> x=%u y=%u w=%u h=%u minZ=%f maxZ=%f", this,
+                      pVP->X, pVP->Y, pVP->Width, pVP->Height, pVP->MinZ, pVP->MaxZ);
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetScissorRect(RECT* pR) noexcept {
-  return withPeCallScope("GetScissorRect", DXMT9_PE_CALLSITE_PC(), nullptr,
-                         [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-                           const auto finishPeCall = [&](HRESULT hr) noexcept {
-                             return peCall.finish("GetScissorRect", hr);
-                           };
-                           if (!pR) return finishPeCall(D3DERR_INVALIDCALL);
-                           // Phase 12: PE shadow is the source of truth (see GetViewport).
-                           const D9CRect& cr = recorderState_.peState.scissorShadow();
-                           pR->left = cr.left;
-                           pR->top = cr.top;
-                           pR->right = cr.right;
-                           pR->bottom = cr.bottom;
-                           return finishPeCall(S_OK);
-                         });
+  if (!pR) return D3DERR_INVALIDCALL;
+  const D9CRect& cr = recorderState_.peState.scissorShadow();
+  pR->left = cr.left;
+  pR->top = cr.top;
+  pR->right = cr.right;
+  pR->bottom = cr.bottom;
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaterial(D3DMATERIAL9* pM) noexcept {
-  notePeDeviceCallAfterPresent("GetMaterial");
   if (!pM) return D3DERR_INVALIDCALL;
   dxmt9DeviceDebugLog("device_get_material device=%p", this);
   // PE-shadow is the source of truth: SetMaterial only writes the
@@ -1980,7 +1901,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaterial(D3DMATERIAL9* pM) noexcept
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLight(DWORD idx, D3DLIGHT9* pL) noexcept {
-  notePeDeviceCallAfterPresent("GetLight");
   dxmt9DeviceDebugLog("device_get_light device=%p idx=%u", this, (unsigned)idx);
   if (!pL) return D3DERR_INVALIDCALL;
   if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) {
@@ -2009,7 +1929,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLight(DWORD idx, D3DLIGHT9* pL) noe
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLightEnable(DWORD idx, BOOL* pEn) noexcept {
-  notePeDeviceCallAfterPresent("GetLightEnable");
   dxmt9DeviceDebugLog("device_get_light_enable device=%p idx=%u", this, (unsigned)idx);
   if (!pEn) return D3DERR_INVALIDCALL;
   // Phase 12: LightEnable shadow is the source of truth for
@@ -2028,7 +1947,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetLightEnable(DWORD idx, BOOL* pEn) n
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetClipPlane(DWORD idx, float* pPlane) noexcept {
-  notePeDeviceCallAfterPresent("GetClipPlane");
   dxmt9DeviceDebugLog("device_get_clip_plane device=%p idx=%u", this, (unsigned)idx);
   if (!pPlane) return D3DERR_INVALIDCALL;
   if (idx >= 6) return D3DERR_INVALIDCALL;
@@ -2042,7 +1960,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetClipPlane(DWORD idx, float* pPlane)
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetClipStatus(const D3DCLIPSTATUS9* p) noexcept {
-  notePeDeviceCallAfterPresent("SetClipStatus");
   dxmt9DeviceDebugLog("device_set_clip_status device=%p", this);
   // gap_d3d9 B.8: dxmt9 does not track per-primitive clip status — no hardware
   // path exposes per-vertex clip-flag accumulation, exactly like wined3d's
@@ -2054,7 +1971,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetClipStatus(const D3DCLIPSTATUS9* p)
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetClipStatus(D3DCLIPSTATUS9* p) noexcept {
-  notePeDeviceCallAfterPresent("GetClipStatus");
   dxmt9DeviceDebugLog("device_get_clip_status device=%p", this);
   if (!p) return D3DERR_INVALIDCALL;
   // Defined "everything visible / nothing clipped" default rather than echoing
@@ -2067,7 +1983,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetClipStatus(D3DCLIPSTATUS9* p) noexc
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderState(D3DRENDERSTATETYPE state,
                                                          DWORD* pValue) noexcept {
-  notePeDeviceCallAfterPresent("GetRenderState");
   if (!pValue) return D3DERR_INVALIDCALL;
   uint32_t shadowValue = 0;
   if (recorderState_.peState.renderStateShadowTyped().get(
@@ -2081,7 +1996,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderState(D3DRENDERSTATETYPE stat
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateStateBlock(D3DSTATEBLOCKTYPE type,
                                                            IDirect3DStateBlock9** ppSB) noexcept {
-  notePeDeviceCallAfterPresent("CreateStateBlock");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppSB) return D3DERR_INVALIDCALL;
@@ -2094,20 +2008,16 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateStateBlock(D3DSTATEBLOCKTYPE typ
   }
   std::int32_t injectedHr = 0;
   if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::AllocPre, injectedHr)) {
-    if (diagnosticObserverForChild())
-      diagnosticObserverForChild()->notifyStateBlockFault(false, injectedHr);
     return hr32(injectedHr);
   }
   dxmt9DeviceDebugLog("device_create_state_block device=%p type=%u", this, (unsigned)type);
-  *ppSB =
-      CreatePeStateBlock(this, stateBlockContext(), diagnosticObserverForChild(),
-                         stateBlockCaptureDispositionFromType(static_cast<std::uint32_t>(type)));
+  *ppSB = CreatePeStateBlock(this, stateBlockContext(),
+                             stateBlockCaptureDispositionFromType(static_cast<std::uint32_t>(type)));
   if (!*ppSB) return E_OUTOFMEMORY;
   return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginStateBlock() noexcept {
-  notePeDeviceCallAfterPresent("BeginStateBlock");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
@@ -2125,7 +2035,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginStateBlock() noexcept {
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndStateBlock(IDirect3DStateBlock9** ppSB) noexcept {
-  notePeDeviceCallAfterPresent("EndStateBlock");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!ppSB) return D3DERR_INVALIDCALL;
@@ -2141,39 +2050,25 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndStateBlock(IDirect3DStateBlock9** p
   *ppSB = nullptr;
   std::int32_t injectedHr = 0;
   if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::EndPre, injectedHr)) {
-    if (diagnosticObserverForChild())
-      diagnosticObserverForChild()->notifyStateBlockFault(false, injectedHr);
     recorderState_.stateBlockTransaction.endPreEffectFailed();
     return hr32(injectedHr);
   }
   if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::AllocPre, injectedHr)) {
-    if (diagnosticObserverForChild())
-      diagnosticObserverForChild()->notifyStateBlockFault(false, injectedHr);
     recorderState_.stateBlockTransaction.endPreEffectFailed();
     return hr32(injectedHr);
   }
   dxmt9DeviceDebugLog("device_end_state_block device=%p", this);
   if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::BridgePre, injectedHr)) {
-    if (diagnosticObserverForChild())
-      diagnosticObserverForChild()->notifyStateBlockFault(false, injectedHr);
     recorderState_.stateBlockTransaction.endPreEffectFailed();
     return hr32(injectedHr);
   }
   if (dxmt9PeConsumeStateBlockEnteredFault(PeStateBlockFaultPoint::EndEntered, injectedHr)) {
-    if (diagnosticObserverForChild())
-      diagnosticObserverForChild()->notifyStateBlockFault(true, injectedHr);
     recorderState_.stateBlockTransaction.failEnd(d3d9PeReleaseStateBlockRef);
     return hr32(injectedHr);
   }
 
   recorderState_.stateBlockTransaction.enterEndPublication();
-  // Mark Begin/End context so the new stateblock's ctor
-  // takes its tracked-keys set from
-  // stateBlockTransformRecorded (which may be empty if all
-  // recording was MultiplyTransform) instead of falling
-  // back to a full transformShadow capture.
-  *ppSB = CreatePeStateBlock(this, stateBlockContext(), diagnosticObserverForChild(),
-                             StateBlockCaptureDisposition::Explicit);
+  *ppSB = CreatePeStateBlock(this, stateBlockContext(), StateBlockCaptureDisposition::Explicit);
   if (!*ppSB) {
     DXMT_ASSERT(peStateBlockEndTransition(PeStateBlockEndPhase::Wrapper, false) ==
                 PeStateBlockEndAction::Poison);
@@ -2190,7 +2085,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndStateBlock(IDirect3DStateBlock9** p
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTextureStageState(DWORD stage,
                                                                D3DTEXTURESTAGESTATETYPE type,
                                                                DWORD* pValue) noexcept {
-  notePeDeviceCallAfterPresent("GetTextureStageState");
   if (!pValue) return D3DERR_INVALIDCALL;
   if (stage >= kFragmentBlendStageCount) return D3DERR_INVALIDCALL;
   if (!isValidTextureStageStateType(type)) return D3DERR_INVALIDCALL;
@@ -2207,7 +2101,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTextureStageState(DWORD stage,
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type,
                                                           DWORD* pValue) noexcept {
-  notePeDeviceCallAfterPresent("GetSamplerState");
   if (!pValue) return D3DERR_INVALIDCALL;
   SamplerIndex samplerIndexKeyVal{};
   if (!samplerIndexKey(sampler, samplerIndexKeyVal)) {
@@ -2233,7 +2126,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSamplerState(DWORD sampler, D3DSAMP
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ValidateDevice(DWORD* pPasses) noexcept {
-  notePeDeviceCallAfterPresent("ValidateDevice");
   dxmt9DeviceDebugLog("device_validate_device device=%p", this);
   if (pPasses) *pPasses = 1;
   return S_OK;
@@ -2241,7 +2133,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ValidateDevice(DWORD* pPasses) noexcep
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPaletteEntries(UINT palette,
                                                             const PALETTEENTRY* entries) noexcept {
-  notePeDeviceCallAfterPresent("SetPaletteEntries");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_set_palette_entries device=%p palette=%u entries=%p", this, palette,
@@ -2278,7 +2169,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPaletteEntries(UINT palette,
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPaletteEntries(UINT palette,
                                                             PALETTEENTRY* out) noexcept {
-  notePeDeviceCallAfterPresent("GetPaletteEntries");
   dxmt9DeviceDebugLog("device_get_palette_entries device=%p palette=%u out=%p", this, palette,
                       static_cast<void*>(out));
   if (!out) return D3DERR_INVALIDCALL;
@@ -2289,7 +2179,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPaletteEntries(UINT palette,
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetCurrentTexturePalette(UINT palette) noexcept {
-  notePeDeviceCallAfterPresent("SetCurrentTexturePalette");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_set_current_texture_palette device=%p palette=%u", this, palette);
@@ -2303,7 +2192,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetCurrentTexturePalette(UINT palette)
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetCurrentTexturePalette(UINT* p) noexcept {
-  notePeDeviceCallAfterPresent("GetCurrentTexturePalette");
   dxmt9DeviceDebugLog("device_get_current_texture_palette device=%p out=%p", this,
                       static_cast<void*>(p));
   if (!p) return D3DERR_INVALIDCALL;
@@ -2313,7 +2201,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetCurrentTexturePalette(UINT* p) noex
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSoftwareVertexProcessing(BOOL enable) noexcept {
-  notePeDeviceCallAfterPresent("SetSoftwareVertexProcessing");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_set_software_vertex_processing device=%p enable=%u", this,
@@ -2323,13 +2210,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSoftwareVertexProcessing(BOOL enabl
 }
 
 BOOL STDMETHODCALLTYPE D3D9DeviceImpl::GetSoftwareVertexProcessing() noexcept {
-  notePeDeviceCallAfterPresent("GetSoftwareVertexProcessing");
   dxmt9DeviceDebugLog("device_get_software_vertex_processing device=%p", this);
   return softwareVertexProcessing_;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetNPatchMode(float segments) noexcept {
-  notePeDeviceCallAfterPresent("SetNPatchMode");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   dxmt9DeviceDebugLog("device_set_npatch_mode device=%p segments=%f", this, segments);
@@ -2339,7 +2224,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetNPatchMode(float segments) noexcept
 }
 
 float STDMETHODCALLTYPE D3D9DeviceImpl::GetNPatchMode() noexcept {
-  notePeDeviceCallAfterPresent("GetNPatchMode");
   // stub: Wine returns 0.0f; N-Patch tessellation removed in D3D10, legacy apps
   // tolerate a no-op.
   return 0.0f;
@@ -2347,7 +2231,6 @@ float STDMETHODCALLTYPE D3D9DeviceImpl::GetNPatchMode() noexcept {
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTexture(DWORD stage,
                                                      IDirect3DBaseTexture9** ppTex) noexcept {
-  notePeDeviceCallAfterPresent("GetTexture");
   if (!ppTex) return D3DERR_INVALIDCALL;
   uint32_t textureSlot = 0;
   if (!fragmentTextureStageSlot(stage, textureSlot)) {
@@ -2365,7 +2248,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTexture(DWORD stage,
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetFVF(DWORD* pFVF) noexcept {
-  notePeDeviceCallAfterPresent("GetFVF");
   if (!pFVF) return D3DERR_INVALIDCALL;
   *pFVF = fvf_;
   return S_OK;
@@ -2373,7 +2255,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetFVF(DWORD* pFVF) noexcept {
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexDeclaration(
     const D3DVERTEXELEMENT9* pElems, IDirect3DVertexDeclaration9** ppVD) noexcept {
-  notePeDeviceCallAfterPresent("CreateVertexDeclaration");
   if (!ppVD) return D3DERR_INVALIDCALL;
   *ppVD = nullptr;
   /* Wine returns INVALIDCALL with *ppVD == NULL on bad input. */
@@ -2419,7 +2300,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexDeclaration(
 
 HRESULT STDMETHODCALLTYPE
 D3D9DeviceImpl::GetVertexDeclaration(IDirect3DVertexDeclaration9** ppVD) noexcept {
-  notePeDeviceCallAfterPresent("GetVertexDeclaration");
   if (!ppVD) return D3DERR_INVALIDCALL;
   if (vdecl_) vdecl_->AddRef();
   *ppVD = vdecl_;
@@ -2428,7 +2308,6 @@ D3D9DeviceImpl::GetVertexDeclaration(IDirect3DVertexDeclaration9** ppVD) noexcep
 
 HRESULT STDMETHODCALLTYPE
 D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn, IDirect3DVertexShader9** ppVS) noexcept {
-  notePeDeviceCallAfterPresent("CreateVertexShader");
   if (!ppVS) return D3DERR_INVALIDCALL;
   *ppVS = nullptr;
   /* Wine semantics: leave *ppVS as NULL on validation failure. */
@@ -2461,7 +2340,6 @@ D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn, IDirect3DVertexShader9** pp
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShader(IDirect3DVertexShader9** ppVS) noexcept {
-  notePeDeviceCallAfterPresent("GetVertexShader");
   if (!ppVS) return D3DERR_INVALIDCALL;
   if (vs_) vs_->AddRef();
   *ppVS = vs_;
@@ -2470,7 +2348,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShader(IDirect3DVertexShader9
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantF(UINT start, float* pData,
                                                                    UINT count) noexcept {
-  notePeDeviceCallAfterPresent("GetVertexShaderConstantF");
   const HRESULT hr = validateConstRange(start, count, pData, kVsConstFMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.vsConstF, start, pData, count, sizeof(float) * 4);
@@ -2479,7 +2356,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantF(UINT start, f
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantI(UINT start, INT* pData,
                                                                    UINT count) noexcept {
-  notePeDeviceCallAfterPresent("GetVertexShaderConstantI");
   const HRESULT hr = validateConstRange(start, count, pData, kVsConstIMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.vsConstI, start, pData, count, sizeof(int32_t) * 4);
@@ -2488,7 +2364,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantI(UINT start, I
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantB(UINT start, BOOL* pData,
                                                                    UINT count) noexcept {
-  notePeDeviceCallAfterPresent("GetVertexShaderConstantB");
   const HRESULT hr = validateConstRange(start, count, pData, kVsConstBMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.vsConstB, start, pData, count, sizeof(uint32_t));
@@ -2498,7 +2373,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetVertexShaderConstantB(UINT start, B
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetStreamSource(UINT stream,
                                                           IDirect3DVertexBuffer9** ppBuf,
                                                           UINT* pOffset, UINT* pStride) noexcept {
-  notePeDeviceCallAfterPresent("GetStreamSource");
   if (!ppBuf) return D3DERR_INVALIDCALL;
   if (stream >= 16) return D3DERR_INVALIDCALL;
   IDirect3DVertexBuffer9* b = streamSrc_[stream];
@@ -2510,7 +2384,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetStreamSource(UINT stream,
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetStreamSourceFreq(UINT stream, UINT* pFreq) noexcept {
-  notePeDeviceCallAfterPresent("GetStreamSourceFreq");
   if (!pFreq) return D3DERR_INVALIDCALL;
   if (stream >= 16) return D3DERR_INVALIDCALL;
   const UINT freq = recorderState_.peBindingView.streamFrequencies[stream];
@@ -2521,7 +2394,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetStreamSourceFreq(UINT stream, UINT*
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetIndices(IDirect3DIndexBuffer9** ppIBuf) noexcept {
-  notePeDeviceCallAfterPresent("GetIndices");
   if (!ppIBuf) return D3DERR_INVALIDCALL;
   if (indexBuf_) indexBuf_->AddRef();
   *ppIBuf = indexBuf_;
@@ -2530,7 +2402,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetIndices(IDirect3DIndexBuffer9** ppI
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreatePixelShader(const DWORD* pFn,
                                                             IDirect3DPixelShader9** ppPS) noexcept {
-  notePeDeviceCallAfterPresent("CreatePixelShader");
   if (!ppPS) return D3DERR_INVALIDCALL;
   *ppPS = nullptr;
   const HRESULT validationHr = validateShaderBytecodeForStage(pFn,
@@ -2562,7 +2433,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreatePixelShader(const DWORD* pFn,
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShader(IDirect3DPixelShader9** ppPS) noexcept {
-  notePeDeviceCallAfterPresent("GetPixelShader");
   if (!ppPS) return D3DERR_INVALIDCALL;
   if (ps_) ps_->AddRef();
   *ppPS = ps_;
@@ -2571,7 +2441,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShader(IDirect3DPixelShader9**
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantF(UINT start, float* pData,
                                                                   UINT count) noexcept {
-  notePeDeviceCallAfterPresent("GetPixelShaderConstantF");
   const HRESULT hr = validateConstRange(start, count, pData, kPsConstFMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.psConstF, start, pData, count, sizeof(float) * 4);
@@ -2580,7 +2449,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantF(UINT start, fl
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantI(UINT start, INT* pData,
                                                                   UINT count) noexcept {
-  notePeDeviceCallAfterPresent("GetPixelShaderConstantI");
   const HRESULT hr = validateConstRange(start, count, pData, kPsConstIMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.psConstI, start, pData, count, sizeof(int32_t) * 4);
@@ -2589,7 +2457,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantI(UINT start, IN
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetPixelShaderConstantB(UINT start, BOOL* pData,
                                                                   UINT count) noexcept {
-  notePeDeviceCallAfterPresent("GetPixelShaderConstantB");
   const HRESULT hr = validateConstRange(start, count, pData, kPsConstBMax);
   if (FAILED(hr)) return hr;
   readConstShadow(recorderState_.peConsts.psConstB, start, pData, count, sizeof(uint32_t));
@@ -2601,7 +2468,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ProcessVertices(UINT srcStart, UINT ds
                                                           IDirect3DVertexBuffer9* dstBuffer,
                                                           IDirect3DVertexDeclaration9* declaration,
                                                           DWORD flags) noexcept {
-  notePeDeviceCallAfterPresent("ProcessVertices");
   // T2 device-lost gate: lost devices must report DEVICELOST before
   // any ProcessVertices validation or unsupported-path rejection.
   if (deviceNotReset_) return D3DERR_DEVICELOST;
@@ -2648,7 +2514,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DeletePatch(UINT) noexcept {
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateQuery(D3DQUERYTYPE type,
                                                       IDirect3DQuery9** ppQ) noexcept {
-  notePeDeviceCallAfterPresent("CreateQuery");
   // Query-type support gate. Unsupported / out-of-range types return
   // D3DERR_NOTAVAILABLE and must leave *ppQ untouched (the oracle probes
   // with a 0xdeadbeef sentinel); the support-probe form
@@ -2669,7 +2534,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateQuery(D3DQUERYTYPE type,
     dxmt9c_query_release(q);
     return S_OK;
   }
-  *ppQ = CreatePeQuery(q, this, queryContext(), diagnosticObserverForChild(), type, queryDataSize);
+  *ppQ = CreatePeQuery(q, this, queryContext(), type, queryDataSize);
   if (!*ppQ) {
     dxmt9c_query_release(q);
     return E_OUTOFMEMORY;
@@ -2693,7 +2558,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ComposeRects(IDirect3DSurface9*, IDire
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetGPUThreadPriority(INT* p) noexcept {
-  notePeDeviceCallAfterPresent("GetGPUThreadPriority");
   // stub: Wine returns S_OK; GPU thread priority is not exposed by Metal.
   if (p) *p = 0;
   return S_OK;
@@ -2705,7 +2569,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetGPUThreadPriority(INT) noexcept {
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::WaitForVBlank(UINT sc) noexcept {
-  notePeDeviceCallAfterPresent("WaitForVBlank");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT hr = hr32(dxmt9c_device_wait_for_vblank(dev_, sc));
@@ -2730,7 +2593,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetMaximumFrameLatency(UINT maxLatency
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaximumFrameLatency(UINT* p) noexcept {
-  notePeDeviceCallAfterPresent("GetMaximumFrameLatency");
   if (!p) return D3DERR_INVALIDCALL;
   // PE-shadow: return value previously set or the default of 3.
   *p = maxFrameLatencyShadow_;
@@ -2738,7 +2600,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetMaximumFrameLatency(UINT* p) noexce
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CheckDeviceState(HWND wnd) noexcept {
-  notePeDeviceCallAfterPresent("CheckDeviceState");
   return hr32(dxmt9c_device_check_device_state(dev_, (uint64_t)(uintptr_t)wnd));
 }
 
@@ -2775,7 +2636,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurfaceEx(
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
                                                   D3DDISPLAYMODEEX* pFsMode) noexcept {
-  dxmt9PeSetCurrentCallName("ResetEx");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (!pPP) return D3DERR_INVALIDCALL;
@@ -2876,7 +2736,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDisplayModeEx(UINT sc, D3DDISPLAYMODEEX* pMode,
                                                            D3DDISPLAYROTATION* pRot) noexcept {
-  notePeDeviceCallAfterPresent("GetDisplayModeEx");
   if (!pMode) return D3DERR_INVALIDCALL;
   if (pMode->Size != sizeof(D3DDISPLAYMODEEX)) return D3DERR_INVALIDCALL;
   D3DDISPLAYMODE mode{};
@@ -2963,14 +2822,7 @@ HRESULT D3D9DeviceImpl::EnsureStateBlockApplyCapacityForChild(
           D9C_DRAW_PACKET_MAX_SAMPLER ||
       pending.pendingTransformsTyped().size() + snapshot.transforms().size() >
           D9C_DRAW_PACKET_MAX_TRANSFORMS;
-  bool exceedsSemanticTokens = false;
-  if (auto* const semanticTokens = scalarSemanticObserver()) {
-    const std::size_t addedTokens = static_cast<std::size_t>(snapshot.renderStates().size()) +
-                                    static_cast<std::size_t>(snapshot.textureStageStates().size()) +
-                                    static_cast<std::size_t>(snapshot.samplerStates().size());
-    exceedsSemanticTokens = semanticTokens->size() + addedTokens > semanticTokens->capacity;
-  }
-  if (exceedsPendingCaps || exceedsSemanticTokens) {
+  if (exceedsPendingCaps) {
     return chunkBarrierFlush();
   }
   return S_OK;
@@ -3205,7 +3057,6 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
         });
   };
 
-  auto* const semanticTokens = scalarSemanticObserver();
   snapshot.renderStates().forEach([&](RenderStateSlot key, DWORD value) {
     if (replayThroughPe) {
       std::uint32_t current{};
@@ -3217,18 +3068,8 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
     recorderState_.peState.maintenance().renderStateShadowTyped().set(key, value);
     if (replayThroughPe) {
       recorderState_.peState.maintenance().pendingRenderStatesTyped().set(key, value);
-      if (semanticTokens) {
-        const bool tokenRecorded = semanticTokens->record(
-            dxmt9::d3d9::pe::ScalarSemanticCategory::RenderState, rawSlot(key));
-        DXMT_ASSERT(tokenRecorded);
-        (void)tokenRecorded;
-      }
     } else {
       recorderState_.peState.maintenance().pendingRenderStatesTyped().erase(key);
-    }
-    if (!replayThroughPe && semanticTokens) {
-      (void)semanticTokens->eraseSuperseded(dxmt9::d3d9::pe::ScalarSemanticCategory::RenderState,
-                                            rawSlot(key));
     }
   });
   snapshot.textureStageStates().forEach(
@@ -3243,20 +3084,8 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
         recorderState_.peState.maintenance().tssShadowTyped().set(stage, type, value);
         if (replayThroughPe) {
           recorderState_.peState.maintenance().pendingTssTyped().set(stage, type, value);
-          if (semanticTokens) {
-            const bool tokenRecorded =
-                semanticTokens->record(dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState,
-                                       rawSlot(stage), rawSlot(type));
-            DXMT_ASSERT(tokenRecorded);
-            (void)tokenRecorded;
-          }
         } else {
           recorderState_.peState.maintenance().pendingTssTyped().erase(stage, type);
-        }
-        if (!replayThroughPe && semanticTokens) {
-          (void)semanticTokens->eraseSuperseded(
-              dxmt9::d3d9::pe::ScalarSemanticCategory::TextureStageState, rawSlot(stage),
-              rawSlot(type));
         }
       });
   snapshot.samplerStates().forEach([&](SamplerIndex sampler, SamplerStateType type, DWORD value) {
@@ -3270,18 +3099,8 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
     recorderState_.peState.maintenance().samplerStateShadowTyped().set(sampler, type, value);
     if (replayThroughPe) {
       recorderState_.peState.maintenance().pendingSamplerStatesTyped().set(sampler, type, value);
-      if (semanticTokens) {
-        const bool tokenRecorded = semanticTokens->record(
-            dxmt9::d3d9::pe::ScalarSemanticCategory::SamplerState, rawSlot(sampler), rawSlot(type));
-        DXMT_ASSERT(tokenRecorded);
-        (void)tokenRecorded;
-      }
     } else {
       recorderState_.peState.maintenance().pendingSamplerStatesTyped().erase(sampler, type);
-    }
-    if (!replayThroughPe && semanticTokens) {
-      (void)semanticTokens->eraseSuperseded(dxmt9::d3d9::pe::ScalarSemanticCategory::SamplerState,
-                                            rawSlot(sampler), rawSlot(type));
     }
   });
   snapshot.transforms().forEach([&](TransformState key, const D9CMatrix& value) {
@@ -3621,85 +3440,4 @@ void D3D9DeviceImpl::readConstShadow(const ConstShadow& shadow, UINT start, void
   if (shadow.values.size() <= base) return;
   const std::size_t avail = std::min<std::size_t>(want, shadow.values.size() - base);
   std::memcpy(pData, shadow.values.data() + base, avail);
-}
-
-HRESULT __attribute__((noinline)) D3D9DeviceImpl::SetVertexShaderConstantFSlow(
-    UINT start, const float* pData, UINT count) noexcept {
-  if (diagnostics_->gates.callScope) {
-    PeCallScope peCall(*diagnostics_, "SetVertexShaderConstantF", DXMT9_PE_CALLSITE_PC());
-    return SetVertexShaderConstantFSlowBody(start, pData, count, peCall);
-  }
-  return SetVertexShaderConstantFSlowBody(start, pData, count, peNullCallScope_);
-}
-
-HRESULT __attribute__((noinline)) D3D9DeviceImpl::SetVertexShaderConstantISlow(
-    UINT start, const INT* pData, UINT count) noexcept {
-  DxmtPeDecimatedScopeGuard peEntryScope;
-  dxmt9PeArmDecimatedScope(peEntryScope,
-                           diagnostics_ ? &diagnostics_->peEntryConstDecimatedStats_ : nullptr);
-  notePeDeviceCallAfterPresent("SetVertexShaderConstantI");
-  dxmt9DeviceDebugLog("device_set_vertex_shader_constant_i device=%p start=%u count=%u data=%p",
-                      this, start, count, pData);
-  const HRESULT hr = validateConstRange(start, count, pData, kVsConstIMax);
-  if (FAILED(hr)) return hr;
-  return applyConstStateWrite(recorderState_.peConsts.vsConstI,
-                              &PeStateBlockConstRecorded::vsConstI, start, count, pData,
-                              sizeof(int32_t) * 4);
-}
-
-HRESULT __attribute__((noinline)) D3D9DeviceImpl::SetVertexShaderConstantBSlow(
-    UINT start, const BOOL* pData, UINT count) noexcept {
-  DxmtPeDecimatedScopeGuard peEntryScope;
-  dxmt9PeArmDecimatedScope(peEntryScope,
-                           diagnostics_ ? &diagnostics_->peEntryConstDecimatedStats_ : nullptr);
-  notePeDeviceCallAfterPresent("SetVertexShaderConstantB");
-  dxmt9DeviceDebugLog("device_set_vertex_shader_constant_b device=%p start=%u count=%u data=%p",
-                      this, start, count, pData);
-  const HRESULT hr = validateConstRange(start, count, pData, kVsConstBMax);
-  if (FAILED(hr)) return hr;
-  return applyConstStateWrite(recorderState_.peConsts.vsConstB,
-                              &PeStateBlockConstRecorded::vsConstB, start, count, pData,
-                              sizeof(uint32_t));
-}
-
-HRESULT __attribute__((noinline)) D3D9DeviceImpl::SetPixelShaderConstantFSlow(UINT start,
-                                                                              const float* pData,
-                                                                              UINT count) noexcept {
-  if (diagnostics_->gates.callScope) {
-    PeCallScope peCall(*diagnostics_, "SetPixelShaderConstantF", DXMT9_PE_CALLSITE_PC());
-    return SetPixelShaderConstantFSlowBody(start, pData, count, peCall);
-  }
-  return SetPixelShaderConstantFSlowBody(start, pData, count, peNullCallScope_);
-}
-
-HRESULT __attribute__((noinline)) D3D9DeviceImpl::SetPixelShaderConstantISlow(UINT start,
-                                                                              const INT* pData,
-                                                                              UINT count) noexcept {
-  DxmtPeDecimatedScopeGuard peEntryScope;
-  dxmt9PeArmDecimatedScope(peEntryScope,
-                           diagnostics_ ? &diagnostics_->peEntryConstDecimatedStats_ : nullptr);
-  notePeDeviceCallAfterPresent("SetPixelShaderConstantI");
-  dxmt9DeviceDebugLog("device_set_pixel_shader_constant_i device=%p start=%u count=%u data=%p",
-                      this, start, count, pData);
-  const HRESULT hr = validateConstRange(start, count, pData, kPsConstIMax);
-  if (FAILED(hr)) return hr;
-  return applyConstStateWrite(recorderState_.peConsts.psConstI,
-                              &PeStateBlockConstRecorded::psConstI, start, count, pData,
-                              sizeof(int32_t) * 4);
-}
-
-HRESULT __attribute__((noinline)) D3D9DeviceImpl::SetPixelShaderConstantBSlow(UINT start,
-                                                                              const BOOL* pData,
-                                                                              UINT count) noexcept {
-  DxmtPeDecimatedScopeGuard peEntryScope;
-  dxmt9PeArmDecimatedScope(peEntryScope,
-                           diagnostics_ ? &diagnostics_->peEntryConstDecimatedStats_ : nullptr);
-  notePeDeviceCallAfterPresent("SetPixelShaderConstantB");
-  dxmt9DeviceDebugLog("device_set_pixel_shader_constant_b device=%p start=%u count=%u data=%p",
-                      this, start, count, pData);
-  const HRESULT hr = validateConstRange(start, count, pData, kPsConstBMax);
-  if (FAILED(hr)) return hr;
-  return applyConstStateWrite(recorderState_.peConsts.psConstB,
-                              &PeStateBlockConstRecorded::psConstB, start, count, pData,
-                              sizeof(uint32_t));
 }

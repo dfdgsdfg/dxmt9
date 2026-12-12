@@ -62,24 +62,15 @@
   bool emitExactFixed(std::span<std::byte> destination,
                       PeSemanticExactFixedEmission& out) const noexcept {
     out = {};
-    if (phaseObserver_) return emitExactFixedObserved(destination, out);
-    return emitExactFixedUnobserved(destination, out);
+    EmissionPlan plan{};
+    if (!buildEmissionPlan(plan)) return false;
+    return emitExactFixedCore(plan, destination, out);
   }
 
   bool emitExactFixed(PeSemanticExactFixedEmission& out) const noexcept {
     std::byte* const wireBuf = storage_->ensureWire();
     if (!wireBuf) return false;
-    if (!emitExactFixed(std::span<std::byte>(wireBuf, Storage::maxWireBytes), out)) return false;
-    auto* ledger = LedgerAccess::resolve(dxmt9::core::CopyMaterializationOwner::Pe);
-    if (!ledger) return true;
-    if (exactWireLedger_ && exactWireRetainedBytes_ != 0u) {
-      exactWireLedger_->release(dxmt9::core::CopyMaterializationClass::PeWireFinal,
-                                exactWireRetainedBytes_);
-    }
-    ledger->retain(dxmt9::core::CopyMaterializationClass::PeWireFinal, out.wireBytes);
-    exactWireLedger_ = ledger;
-    exactWireRetainedBytes_ = out.wireBytes;
-    return true;
+    return emitExactFixed(std::span<std::byte>(wireBuf, Storage::maxWireBytes), out);
   }
 
   const PeSemanticRecordReceipt& record(std::size_t index) const noexcept {
@@ -231,7 +222,6 @@ private:
     }
   };
 
-  template <bool Observe>
   bool emitExactFixedCore(const EmissionPlan& plan, std::span<std::byte> destination,
                           PeSemanticExactFixedEmission& out) const noexcept {
     if (destination.size() < plan.wireBytes ||
@@ -240,63 +230,30 @@ private:
             0u) {
       return false;
     }
-    const auto emit = [&]() noexcept {
-      std::memcpy(destination.data(), &plan.header, sizeof(plan.header));
-      auto records = destination.subspan(plan.header.recordTableOffset, plan.recordBytes());
-      auto handles = destination.subspan(plan.header.handleTableOffset, plan.handleBytes());
-      auto payload = destination.subspan(plan.header.payloadArenaOffset, plan.payloadBytes);
-      const auto zeroGap = [&](std::size_t begin, std::size_t end) noexcept {
-        if (begin > end || end > plan.wireBytes) return false;
-        std::fill(destination.begin() + begin, destination.begin() + end, std::byte{0});
-        return true;
-      };
-      if (!zeroGap(sizeof(plan.header), plan.header.recordTableOffset) ||
-          !zeroGap(plan.header.recordTableOffset + plan.recordBytes(),
-                   plan.header.handleTableOffset) ||
-          !zeroGap(plan.header.handleTableOffset + plan.handleBytes(),
-                   plan.header.payloadArenaOffset)) {
-        return false;
-      }
-      if constexpr (Observe) {
-        auto roleCopy = phaseObserver_->child(PeSemanticOwnerPhase::EmitExactFixedRoleCopy);
-        if (!copyCanonicalRoles(plan, records, handles, payload)) return false;
-      } else if (!copyCanonicalRoles(plan, records, handles, payload)) {
-        return false;
-      }
-      out.header = plan.header;
-      if (!producerIdentity(out.producerIdentity)) return false;
-      out.wire = std::span<const std::byte>(destination.data(), plan.wireBytes);
-      out.wireBytes = plan.wireBytes;
-      return out.valid();
+    std::memcpy(destination.data(), &plan.header, sizeof(plan.header));
+    auto records = destination.subspan(plan.header.recordTableOffset, plan.recordBytes());
+    auto handles = destination.subspan(plan.header.handleTableOffset, plan.handleBytes());
+    auto payload = destination.subspan(plan.header.payloadArenaOffset, plan.payloadBytes);
+    const auto zeroGap = [&](std::size_t begin, std::size_t end) noexcept {
+      if (begin > end || end > plan.wireBytes) return false;
+      std::fill(destination.begin() + begin, destination.begin() + end, std::byte{0});
+      return true;
     };
-    auto* const ledger = LedgerAccess::resolve(dxmt9::core::CopyMaterializationOwner::Pe);
-    if (!ledger) return emit();
-    dxmt9::core::CopyMaterializationEvent event(
-        ledger, dxmt9::core::CopyMaterializationClass::PeWireFinal, plan.wireBytes);
-    if (!emit()) {
-      event.cancel();
+    if (!zeroGap(sizeof(plan.header), plan.header.recordTableOffset) ||
+        !zeroGap(plan.header.recordTableOffset + plan.recordBytes(),
+                 plan.header.handleTableOffset) ||
+        !zeroGap(plan.header.handleTableOffset + plan.handleBytes(),
+                 plan.header.payloadArenaOffset)) {
       return false;
     }
-    event.commit();
-    return true;
-  }
-
-  bool emitExactFixedObserved(std::span<std::byte> destination,
-                              PeSemanticExactFixedEmission& out) const noexcept {
-    auto parent = phaseObserver_->beginOperation(PeSemanticOwnerPhase::EmitExactFixed);
-    EmissionPlan plan{};
-    {
-      auto buildPlan = phaseObserver_->child(PeSemanticOwnerPhase::EmitExactFixedBuildPlan);
-      if (!buildEmissionPlan(plan)) return false;
+    if (!copyCanonicalRoles(plan, records, handles, payload)) {
+      return false;
     }
-    return emitExactFixedCore<true>(plan, destination, out);
-  }
-
-  bool emitExactFixedUnobserved(std::span<std::byte> destination,
-                                PeSemanticExactFixedEmission& out) const noexcept {
-    EmissionPlan plan{};
-    if (!buildEmissionPlan(plan)) return false;
-    return emitExactFixedCore<false>(plan, destination, out);
+    out.header = plan.header;
+    if (!producerIdentity(out.producerIdentity)) return false;
+    out.wire = std::span<const std::byte>(destination.data(), plan.wireBytes);
+    out.wireBytes = plan.wireBytes;
+    return out.valid();
   }
 
   static std::size_t pinHash(const D9CWireObjectIdentity& identity) noexcept {

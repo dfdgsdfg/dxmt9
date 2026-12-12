@@ -3,7 +3,6 @@
 
 #include "dxmt9_transient_resource_arena.hpp"
 
-#include "dxmt9/copy_materialization_ledger.hpp"
 #include "../metal/dxmt9_metal_direct.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_residency_set.hpp"
@@ -257,10 +256,6 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes, std::s
     // `newBufferWithBytes` performs the implicit byte transfer, but its
     // duration also includes Metal allocation/driver work. Record bytes and
     // calls without attributing that API latency to copy_ns.
-    if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-            dxmt9::core::CopyMaterializationOwner::Unix)) {
-      ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy, bytes.size());
-    }
     perf::countMetalBuffer(bytes.size());
     @autoreleasepool {
       [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
@@ -307,14 +302,7 @@ BufferSlice ResourceArena::uploadBuffer(std::span<const std::byte> bytes, std::s
     }
   }
 
-  if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-          dxmt9::core::CopyMaterializationOwner::Unix)) {
-    dxmt9::core::CopyMaterializationEvent uploadEvent(
-        ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, bytes.size());
-    std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
-  } else {
-    std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
-  }
+  std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
   slabAllocations_.push_back(BufferAllocation{
       .offset = offset,
       .size = alignedSize,
@@ -366,10 +354,6 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
           device_, bytes.data(), bytes.size(),
           MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
       if (!buffer) return {};
-      if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-              dxmt9::core::CopyMaterializationOwner::Unix)) {
-        ledger->record(dxmt9::core::CopyMaterializationClass::GpuUploadCopy, bytes.size());
-      }
       perf::countMetalBuffer(bytes.size());
       @autoreleasepool {
         [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
@@ -412,14 +396,7 @@ std::vector<BufferSlice> ResourceArena::uploadBufferBatch(
         }
       }
     }
-    if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-            dxmt9::core::CopyMaterializationOwner::Unix)) {
-      dxmt9::core::CopyMaterializationEvent uploadEvent(
-          ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy, bytes.size());
-      std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
-    } else {
-      std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
-    }
+    std::memcpy(slabContents_ + offset, bytes.data(), bytes.size());
     slabAllocations_.push_back(
         BufferAllocation{.offset = offset, .size = alignedSize, .seqId = seqId});
     slabCursor_ = offset + alignedSize;

@@ -13,7 +13,6 @@
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"
-#include "dxmt9/copy_materialization_ledger.hpp"
 #include "util/log/log.hpp"
 #include <algorithm>
 #include <chrono>
@@ -461,7 +460,6 @@ void CommandQueue::runDirectWireEncodeLoop() {
     } else if (auto* upload = std::get_if<direct_wire::DirectBufferUploadTask>(&item.payload)) {
       bool valid = (upload->advanceConsumerOffset == 0xffffffffu ||
                     upload->advanceConsumerOffset < upload->ringCapacity);
-      std::uint64_t copiedBytes = 0u;
       if (valid) {
         for (const auto& c : upload->copies) {
           if (c.srcOffset > upload->ringCapacity || c.size > upload->ringCapacity - c.srcOffset ||
@@ -471,19 +469,10 @@ void CommandQueue::runDirectWireEncodeLoop() {
           }
           if (c.size != 0u) {
             std::memcpy(c.dst, upload->ringData + c.srcOffset, c.size);
-            copiedBytes += c.size;
           }
         }
       }
       if (valid) {
-        if (copiedBytes != 0u) {
-          if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-                  dxmt9::core::CopyMaterializationOwner::Unix)) {
-            dxmt9::core::CopyMaterializationEvent uploadEvent(
-                ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-                static_cast<std::size_t>(copiedBytes));
-          }
-        }
         if (upload->ringHeader && upload->advanceConsumerOffset < upload->ringCapacity) {
           __atomic_store_n(&upload->ringHeader->consumerOffset, upload->advanceConsumerOffset,
                            __ATOMIC_RELEASE);
