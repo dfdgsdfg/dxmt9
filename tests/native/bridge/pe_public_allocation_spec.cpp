@@ -72,12 +72,12 @@ std::filesystem::path sourceFilePath(std::string_view filename) {
 void testProductionDrawCandidateBindings() {
   const std::filesystem::path sourcePath = sourceFilePath("pe_public_allocation_spec.cpp");
   const std::filesystem::path implementationPath =
-      sourcePath.parent_path() / "../../../src/d3d9/d3d9_pe_device_impl.hpp";
+      sourcePath.parent_path() / "../../../src/d3d9/pe/d3d9_pe_device_impl.hpp";
   std::ifstream input(implementationPath);
   check(input.good(), "production draw source is available for the binding audit");
   const std::string source{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
   const std::filesystem::path hotImplementationPath =
-      sourcePath.parent_path() / "../../../src/d3d9/d3d9_pe_device.cpp";
+      sourcePath.parent_path() / "../../../src/d3d9/pe/d3d9_pe_device.cpp";
   std::ifstream hotInput(hotImplementationPath);
   check(hotInput.good(), "production hot draw source is available for the binding audit");
   const std::string hotSource{std::istreambuf_iterator<char>(hotInput),
@@ -118,7 +118,7 @@ void testProductionDrawCandidateBindings() {
 void testSwvpUnlockOwnershipBindings() {
   const std::filesystem::path sourcePath = sourceFilePath("pe_public_allocation_spec.cpp");
   const std::filesystem::path implementationPath =
-      sourcePath.parent_path() / "../../../src/d3d9/d3d9_pe_device_swvp.cpp";
+      sourcePath.parent_path() / "../../../src/d3d9/pe/d3d9_pe_device_swvp.cpp";
   std::ifstream input(implementationPath);
   check(input.good(), "SWVP source is available for the unlock audit");
   const std::string source{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};

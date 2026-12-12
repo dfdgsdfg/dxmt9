@@ -18,7 +18,7 @@ pe_const_flush_spec = executable(
   include_directories: [
     dxmt9_inc,
     include_directories('../../../src'),
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
 )
@@ -393,7 +393,7 @@ device_c_low4gb_pool_spec = executable(
   'device_c_low4gb_pool_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
 )
@@ -406,7 +406,7 @@ low4gb_texture_backing_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     include_directories('../../../src'),
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,

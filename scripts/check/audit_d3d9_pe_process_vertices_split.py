@@ -6,23 +6,23 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DEVICE = ROOT / "src/d3d9/d3d9_pe_device.cpp"
+DEVICE = ROOT / "src/d3d9/pe/d3d9_pe_device.cpp"
 # The D3D9DeviceImpl declaration/ownership shell lives in this header.
-DEVICE_IMPL = ROOT / "src/d3d9/d3d9_pe_device_impl.hpp"
+DEVICE_IMPL = ROOT / "src/d3d9/pe/d3d9_pe_device_impl.hpp"
 # ProcessVertices, and the rest of the cold COM surface, is DEFINED here since
 # step 10 of the hot/cold split; the class header keeps only its declaration.
-DEVICE_COLD = ROOT / "src/d3d9/d3d9_pe_device_com_cold.cpp"
+DEVICE_COLD = ROOT / "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
 # The remaining D3D9DeviceImpl TUs are checked together so moving offending
 # code from any one of them into another cannot defeat the checks.
-DEVICE_SWVP = ROOT / "src/d3d9/d3d9_pe_device_swvp.cpp"
-DEVICE_DIAG = ROOT / "src/d3d9/d3d9_pe_device_diag.cpp"
-ENGINE_HPP = ROOT / "src/d3d9/d3d9_pe_process_vertices.hpp"
-ENGINE_CPP = ROOT / "src/d3d9/d3d9_pe_process_vertices.cpp"
-CHILD_HPP = ROOT / "src/d3d9/d3d9_pe_device_child.hpp"
-CHILD_CONTEXT_HPP = ROOT / "src/d3d9/d3d9_pe_child_context.hpp"
-CHILD_SCOPES_HPP = ROOT / "src/d3d9/d3d9_pe_child_scopes.hpp"
-DIAGNOSTIC_OBSERVER_HPP = ROOT / "src/d3d9/d3d9_pe_diagnostic_observer.hpp"
-RECORDER_HPP = ROOT / "src/d3d9/d3d9_pe_recorder.hpp"
+DEVICE_SWVP = ROOT / "src/d3d9/pe/d3d9_pe_device_swvp.cpp"
+DEVICE_DIAG = ROOT / "src/d3d9/pe/d3d9_pe_device_diag.cpp"
+ENGINE_HPP = ROOT / "src/d3d9/pe/d3d9_pe_process_vertices.hpp"
+ENGINE_CPP = ROOT / "src/d3d9/pe/d3d9_pe_process_vertices.cpp"
+CHILD_HPP = ROOT / "src/d3d9/pe/d3d9_pe_device_child.hpp"
+CHILD_CONTEXT_HPP = ROOT / "src/d3d9/pe/d3d9_pe_child_context.hpp"
+CHILD_SCOPES_HPP = ROOT / "src/d3d9/pe/d3d9_pe_child_scopes.hpp"
+DIAGNOSTIC_OBSERVER_HPP = ROOT / "src/d3d9/pe/d3d9_pe_diagnostic_observer.hpp"
+RECORDER_HPP = ROOT / "src/d3d9/pe/d3d9_pe_recorder.hpp"
 MESON = ROOT / "src/d3d9/meson.build"
 ABI_AUDIT = ROOT / "scripts/check/audit_d3d9_pe_abi_codegen.py"
 
@@ -64,14 +64,14 @@ def main() -> int:
     recorder_hpp = RECORDER_HPP.read_text()
     meson = MESON.read_text()
 
-    require(meson, "'d3d9_pe_process_vertices.cpp'", "PE Meson source")
-    require(meson, "'d3d9_pe_device_recorder.cpp'", "recorder owner source")
+    require(meson, "'pe/d3d9_pe_process_vertices.cpp'", "PE Meson source")
+    require(meson, "'pe/d3d9_pe_device_recorder.cpp'", "recorder owner source")
     if not ABI_AUDIT.exists():
         fail("missing stable PE ABI/codegen audit script")
-    require(meson, "'d3d9_pe_device_com_cold.cpp'", "cold-COM Meson source")
+    require(meson, "'pe/d3d9_pe_device_com_cold.cpp'", "cold-COM Meson source")
     forbid(meson, "'d3d9_pe_device_hot.cpp'", "retired hot split source")
     forbid(device, '#include "d3d9_pe_device_hot.cpp"', "included source fragment")
-    if (ROOT / "src/d3d9/d3d9_pe_device_hot.cpp").exists():
+    if (ROOT / "src/d3d9/pe/d3d9_pe_device_hot.cpp").exists():
         fail("retired hot split source still exists")
     require(device, '#include "d3d9_pe_device_impl.hpp"',
             "device TU includes the class header")
@@ -83,7 +83,7 @@ def main() -> int:
         "d3d9_pe_device_state_shader_stream.inc.hpp",
     ):
         forbid(device_impl + device, fragment, "retired state fragment")
-        if (ROOT / "src/d3d9" / fragment).exists():
+        if (ROOT / "src/d3d9/pe" / fragment).exists():
             fail(f"retired state fragment still exists: {fragment}")
     if len(device_impl.splitlines()) > 3713:
         fail("D3D9DeviceImpl declaration shell exceeds 3713-line evidence residual")
@@ -197,19 +197,19 @@ def main() -> int:
     forbid(child_contexts, "InvalidateStateBlockShadowForChild",
            "shadow invalidation remains device-private")
     for wrapper_source in (
-        ROOT / "src/d3d9/d3d9_pe_device_child_buffer.cpp",
-        ROOT / "src/d3d9/d3d9_pe_device_child_surface.cpp",
-        ROOT / "src/d3d9/d3d9_pe_device_child_misc.cpp",
-        ROOT / "src/d3d9/d3d9_pe_device_child_shader.cpp",
+        ROOT / "src/d3d9/pe/d3d9_pe_device_child_buffer.cpp",
+        ROOT / "src/d3d9/pe/d3d9_pe_device_child_surface.cpp",
+        ROOT / "src/d3d9/pe/d3d9_pe_device_child_misc.cpp",
+        ROOT / "src/d3d9/pe/d3d9_pe_device_child_shader.cpp",
     ):
         wrapper_text = wrapper_source.read_text()
         forbid(wrapper_text, "recorder_", "legacy wrapper service field")
         if not re.search(r"\*\s*context_;", wrapper_text):
             fail(f"{wrapper_source.name} has no typed context field")
     for narrow_source in (
-        ROOT / "src/d3d9/d3d9_pe_device_child_buffer.cpp",
-        ROOT / "src/d3d9/d3d9_pe_device_child_surface.cpp",
-        ROOT / "src/d3d9/d3d9_pe_device_child_shader.cpp",
+        ROOT / "src/d3d9/pe/d3d9_pe_device_child_buffer.cpp",
+        ROOT / "src/d3d9/pe/d3d9_pe_device_child_surface.cpp",
+        ROOT / "src/d3d9/pe/d3d9_pe_device_child_shader.cpp",
     ):
         forbid(narrow_source.read_text(), '#include "d3d9_pe_device_child.hpp"',
                "concrete child TU includes umbrella")

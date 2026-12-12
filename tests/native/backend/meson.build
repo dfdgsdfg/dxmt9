@@ -430,7 +430,7 @@ test('dxmt9-tile-ffp-msl-spec', tile_ffp_msl_spec)
 presence_table_spec = executable(
   'dxmt9-presence-table-spec',
   'presence_table_spec.cpp',
-  include_directories: include_directories('../../../src/d3d9'),
+  include_directories: dxmt9_d3d9_internal_inc,
   dependencies: [dxmt9_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -505,10 +505,10 @@ tracing_runtime_spec = executable(
   '../../../src/dxmt9/dxmt9_wait_trace.cpp',
   '../../../src/dxmt9/dxmt9_perf_counters.cpp',
   '../../../src/dxmt9/dxmt9_perf_counters_report.cpp',
-  '../../../src/d3d9/device_c_trace.cpp',
+  '../../../src/d3d9/provider/device_c_trace.cpp',
   '../../../src/dxmt9/dxmt9_queue_trace.cpp',
   '../../../src/dxmt9/dxmt9_signposts.cpp',
-  include_directories: [dxmt9_inc, include_directories('../../../src')],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc, include_directories('../../../src')],
   cpp_args: ['-DDXMT9_TEST_PERFETTO=' + (get_option('dxmt9_perfetto') ? '1' : '0')],
   dependencies: [dxmt9_trace_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
@@ -630,7 +630,7 @@ surface_upload_ring_prop_spec = executable(
   'surface_upload_ring_prop_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
@@ -666,7 +666,7 @@ inline_texture_staging_prop_spec = executable(
   'inline_texture_staging_prop_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
@@ -689,7 +689,7 @@ lock_free_handle_cache_prop_spec = executable(
   'lock_free_handle_cache_prop_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
@@ -704,7 +704,7 @@ wave5_metal_hw_opt_prop_spec = executable(
   'wave5_metal_hw_opt_prop_spec.mm',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
@@ -720,7 +720,7 @@ wave6_metal4_backend_prop_spec = executable(
   'wave6_metal4_backend_prop_spec.mm',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
@@ -746,7 +746,7 @@ zero_copy_uma_ring_prop_spec = executable(
   'zero_copy_uma_ring_prop_spec.mm',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
@@ -762,7 +762,7 @@ dense_resource_id_spsc_prop_spec = executable(
   'dense_resource_id_spsc_prop_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
@@ -775,7 +775,7 @@ tier1234_structural_opt_prop_spec = executable(
   'tier1234_structural_opt_prop_spec.mm',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [
@@ -797,7 +797,7 @@ stage123_deep_opt_prop_spec = executable(
   'stage123_deep_opt_prop_spec.mm',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [
@@ -819,7 +819,7 @@ phase123_fundamental_opt_prop_spec = executable(
   'phase123_fundamental_opt_prop_spec.mm',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [
@@ -841,7 +841,7 @@ stage123_v2_fundamental_opt_prop_spec = executable(
   'stage123_v2_fundamental_opt_prop_spec.mm',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
     include_directories('../../../src/dxmt9'),
   ],
   dependencies: [

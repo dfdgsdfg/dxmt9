@@ -105,8 +105,8 @@ def require_fast_constant_route(device: str, symbol: str) -> None:
 
 
 def source_audit(manifest: dict) -> dict:
-    impl = (ROOT / "src/d3d9/d3d9_pe_device_impl.hpp").read_text()
-    device = (ROOT / "src/d3d9/d3d9_pe_device.cpp").read_text()
+    impl = (ROOT / "src/d3d9/pe/d3d9_pe_device_impl.hpp").read_text()
+    device = (ROOT / "src/d3d9/pe/d3d9_pe_device.cpp").read_text()
     if "class D3D9DeviceImpl final : public IDirect3DDevice9Ex" not in impl:
         fail("D3D9DeviceImpl inheritance declaration changed")
     q = "HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) noexcept override;"
@@ -128,7 +128,7 @@ def source_audit(manifest: dict) -> dict:
     retired_hot = ROOT / "src/d3d9/d3d9_pe_device_hot.cpp"
     if retired_hot.exists() or '#include "d3d9_pe_device_hot.cpp"' in device:
         fail("hot implementation remains a disguised source fragment")
-    device_cpp_sources = list((ROOT / "src/d3d9").glob("*.cpp"))
+    device_cpp_sources = list((ROOT / "src/d3d9/pe").glob("*.cpp"))
     device_cpp_text = "\n".join(source.read_text() for source in device_cpp_sources)
     if "DXMT9_PE_DEVICE_INLINE" in device_cpp_text or re.search(
         r"(?m)^[^\n;{}]*\binline\b[^\n;{}]*D3D9DeviceImpl::",
@@ -166,7 +166,7 @@ def source_audit(manifest: dict) -> dict:
     if positions != sorted(positions):
         fail("critical D3D9DeviceImpl member order changed")
 
-    state = (ROOT / "src/d3d9/d3d9_pe_recorder_state.hpp").read_text()
+    state = (ROOT / "src/d3d9/pe/d3d9_pe_recorder_state.hpp").read_text()
     for arch, expected in manifest["recorder_state"].items():
         if arch.startswith("sizeof_") and str(expected) not in state:
             fail(f"PeRecorderState {arch} pin is missing")
@@ -233,7 +233,7 @@ def source_audit(manifest: dict) -> dict:
     # threshold: cold extraction may leave a measured residual when moving a
     # hot body would alter codegen.  The manifest records what is measured.
     includers = []
-    for source in sorted((ROOT / "src/d3d9").glob("*.cpp")):
+    for source in sorted((ROOT / "src/d3d9/pe").glob("*.cpp")):
         if '#include "d3d9_pe_device_impl.hpp"' in source.read_text():
             includers.append(str(source.relative_to(ROOT)))
     hot_metrics = [
@@ -531,7 +531,9 @@ def object_owner(line: str) -> str:
 
 
 def expected_object_owner(source: str) -> str:
-    return Path(source).name + ".obj"
+    prefix = "src/d3d9/"
+    rel = source[len(prefix):] if source.startswith(prefix) else Path(source).name
+    return rel.replace("/", "_") + ".obj"
 
 
 def archive_owner_text_check(manifest: dict, text: str) -> dict:

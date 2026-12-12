@@ -115,8 +115,8 @@ def main() -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[2]
-    header = args.header or root / "src/d3d9/d3d9_pe_stateblock_transaction.hpp"
-    source = args.source or root / "src/d3d9/d3d9_pe_stateblock_transition_table.inc"
+    header = args.header or root / "src/d3d9/pe/d3d9_pe_stateblock_transaction.hpp"
+    source = args.source or root / "src/d3d9/pe/d3d9_pe_stateblock_transition_table.inc"
     output = args.output or root / "specs/verification/tla/PeStateBlockTransitionTable.tla"
     expected = emit(header, source)
     if args.check:

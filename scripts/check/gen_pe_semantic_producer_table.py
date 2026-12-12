@@ -78,7 +78,7 @@ def main() -> int:
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     root = pathlib.Path(__file__).resolve().parents[2]
-    source = args.source or root / "src/d3d9/d3d9_pe_semantic_tokens.hpp"
+    source = args.source or root / "src/d3d9/pe/d3d9_pe_semantic_tokens.hpp"
     output = args.output or root / (
         "specs/verification/tla/PeRecorderSemanticProjectionTable.tla"
     )

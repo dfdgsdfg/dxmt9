@@ -3,7 +3,7 @@
 direct_wire_routing_spec = executable(
   'dxmt9-direct-wire-routing-spec',
   'direct_wire_routing_spec.cpp',
-  include_directories: [dxmt9_inc, include_directories('../../../src/d3d9')],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -13,7 +13,7 @@ test('dxmt9-direct-wire-routing-spec', direct_wire_routing_spec,
 shader_bytecode_word_count_spec = executable(
   'dxmt9-shader-bytecode-word-count-spec',
   'shader_bytecode_word_count_spec.cpp',
-  include_directories: [dxmt9_inc, include_directories('../../../src/d3d9')],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -26,7 +26,7 @@ pe_retainer_spec = executable(
   'pe_retainer_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
 )
@@ -38,7 +38,7 @@ pe_semantic_projection_spec = executable(
   'pe_semantic_projection_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
 )
@@ -59,7 +59,7 @@ pe_semantic_batch_spec = executable(
   ],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
@@ -76,14 +76,14 @@ pe_semantic_owner_spec = executable(
   'dxmt9-pe-semantic-owner-spec',
   [
     'pe_semantic_owner_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_producer.cpp',
+    '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
     'legacy_oracle/d3d9_pe_chunk_builder.cpp',
     'legacy_oracle/d3d9_pe_chunk_draw.cpp',
     'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
@@ -101,7 +101,7 @@ endforeach
 pe_constant_settlement_spec = executable(
   'dxmt9-pe-constant-settlement-spec',
   'pe_constant_settlement_spec.cpp',
-  include_directories: [dxmt9_inc, include_directories('../../../src/d3d9')],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_util_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -110,11 +110,11 @@ test('dxmt9-pe-constant-settlement-spec', pe_constant_settlement_spec)
 pe_append_preparation_spec = executable(
   'dxmt9-pe-append-preparation-spec',
   ['pe_append_preparation_spec.cpp',
-   '../../../src/d3d9/d3d9_pe_producer.cpp',
+   '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp'],
-  include_directories: [dxmt9_inc, include_directories('../../../src/d3d9')],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
   link_args: dxmt9_test_link_args,
@@ -124,7 +124,7 @@ test('dxmt9-pe-append-preparation-spec', pe_append_preparation_spec)
 pe_binding_reuse_spec = executable(
   'dxmt9-pe-binding-reuse-spec',
   'pe_binding_reuse_spec.cpp',
-  include_directories: [dxmt9_inc, include_directories('../../../src/d3d9')],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_util_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -132,8 +132,8 @@ test('dxmt9-pe-binding-reuse-spec', pe_binding_reuse_spec)
 
 pe_aggregate_retainer_spec = executable(
   'dxmt9-pe-aggregate-retainer-spec',
-  ['pe_aggregate_retainer_spec.cpp', '../../../src/d3d9/d3d9_pe_producer.cpp'],
-  include_directories: [dxmt9_inc, include_directories('../../../src/d3d9')],
+  ['pe_aggregate_retainer_spec.cpp', '../../../src/d3d9/pe/d3d9_pe_producer.cpp'],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
   link_args: dxmt9_test_link_args,
@@ -143,7 +143,7 @@ test('dxmt9-pe-aggregate-retainer-spec', pe_aggregate_retainer_spec)
 pe_stream_metadata_spec = executable(
   'dxmt9-pe-stream-metadata-spec',
   'pe_stream_metadata_spec.cpp',
-  include_directories: include_directories('../../../src/d3d9'),
+  include_directories: dxmt9_d3d9_internal_inc,
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-pe-stream-metadata-spec', pe_stream_metadata_spec)
@@ -151,7 +151,7 @@ test('dxmt9-pe-stream-metadata-spec', pe_stream_metadata_spec)
 pe_fvf_transaction_spec = executable(
   'dxmt9-pe-fvf-transaction-spec',
   'pe_fvf_transaction_spec.cpp',
-  include_directories: include_directories('../../../src/d3d9'),
+  include_directories: dxmt9_d3d9_internal_inc,
   link_args: dxmt9_test_link_args,
 )
 
@@ -162,7 +162,7 @@ pe_level_surface_cache_spec = executable(
   'pe_level_surface_cache_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
 )
@@ -174,7 +174,7 @@ pe_buffer_lock_order_spec = executable(
   'pe_buffer_lock_order_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
 )
@@ -199,7 +199,7 @@ pe_thread_sampler_spec = executable(
   'pe_thread_sampler_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
 )
@@ -214,7 +214,7 @@ pe_autogen_bound_slots_spec = executable(
   'pe_autogen_bound_slots_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
 )
@@ -227,7 +227,7 @@ pe_diagnostics_spec = executable(
   include_directories: [
     dxmt9_inc,
     include_directories('../../../src'),
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
@@ -249,7 +249,7 @@ pe_recorder_fault_matrix_spec = executable(
   include_directories: [
     dxmt9_inc,
     include_directories('../../../src'),
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
@@ -334,7 +334,7 @@ texture_lock_shadow_spec = executable(
   include_directories: [
     dxmt9_inc,
     include_directories('../../../src'),
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
@@ -366,7 +366,7 @@ pe_chunk_record_value_spec = executable(
   ],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
@@ -381,7 +381,7 @@ pe_shadow_native_spec = executable(
   ['pe_shadow_native_spec.cpp'],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
@@ -396,7 +396,7 @@ pe_transition_algebra_spec = executable(
   ['pe_transition_algebra_spec.cpp'],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
@@ -414,7 +414,7 @@ pe_commit_transition_spec = executable(
   ],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
@@ -428,7 +428,7 @@ pe_typed_slot_spec = executable(
   ['pe_typed_slot_spec.cpp'],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
@@ -443,7 +443,7 @@ pe_stateblock_category_spec = executable(
   ['pe_stateblock_category_spec.cpp'],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: [
@@ -460,11 +460,11 @@ pe_producer_views_spec = executable(
   'dxmt9-pe-producer-views-spec',
   [
     'pe_producer_views_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_producer.cpp',
+    '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
   ],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
@@ -478,14 +478,14 @@ pe_producer_differential_spec = executable(
   'dxmt9-pe-producer-differential-spec',
   [
     'pe_producer_differential_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_producer.cpp',
+    '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
     'legacy_oracle/d3d9_pe_chunk_builder.cpp',
     'legacy_oracle/d3d9_pe_chunk_draw.cpp',
     'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: [
@@ -504,7 +504,7 @@ pe_com_membership_spec = executable(
   ['pe_com_membership_spec.cpp'],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
@@ -518,7 +518,7 @@ pe_shadow_capability_surface_spec = executable(
   ['pe_shadow_capability_surface_spec.cpp'],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
@@ -531,7 +531,7 @@ test('dxmt9-pe-shadow-capability-surface-spec',
 pe_com_cache_spec = executable(
   'dxmt9-pe-com-cache-spec',
   ['pe_com_cache_spec.cpp'],
-  include_directories: [include_directories('../../../src/d3d9')],
+  include_directories: [dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -541,7 +541,7 @@ test('dxmt9-pe-com-cache-spec', pe_com_cache_spec,
 pe_public_allocation_spec = executable(
   'dxmt9-pe-public-allocation-spec',
   'pe_public_allocation_spec.cpp',
-  include_directories: include_directories('../../../src/d3d9'),
+  include_directories: dxmt9_d3d9_internal_inc,
   link_args: dxmt9_test_link_args,
 )
 
@@ -575,14 +575,14 @@ wave4_pe_ring_warm_pin_prop_spec = executable(
   'dxmt9-wave4-pe-ring-warm-pin-prop-spec',
   [
     'wave4_pe_ring_warm_pin_prop_spec.cpp',
-    '../../../src/d3d9/d3d9_pe_producer.cpp',
+    '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
     'legacy_oracle/d3d9_pe_chunk_builder.cpp',
     'legacy_oracle/d3d9_pe_chunk_draw.cpp',
     'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src/d3d9'),
+    dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dependency('threads')],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
