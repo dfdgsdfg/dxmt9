@@ -7,7 +7,7 @@
 #include "../metal/dxmt9_metal_direct.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../shader/dxmt9_shader_sources.hpp"
-#include "../../winemetal/unix/winemetal_shader_compile_profile.hpp"
+#include "dxmt9_shader_compile_profile.hpp"
 #include "util/log/log.hpp"
 
 #include <cstdlib>
