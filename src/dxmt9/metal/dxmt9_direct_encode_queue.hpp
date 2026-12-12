@@ -211,7 +211,8 @@ private:
   std::atomic<bool> consumerWaitingAtomic_{false};
   std::atomic<bool> failStopAtomic_{false};
   std::atomic<bool> stoppedAtomic_{false};
-  std::mutex ingestCallbackMutex_;
+  std::atomic<bool> ingestEnabled_{false};
+  std::atomic<std::uint32_t> ingestActiveCount_{0u};
   SharedCommandIngestFn ingestFn_ = nullptr;
   void* ingestCtx_ = nullptr;
   std::atomic<D9CSharedCommandRingHeader*> sharedRingHeaderAtomic_{nullptr};

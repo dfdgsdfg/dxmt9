@@ -136,11 +136,16 @@ bool DirectEncodeQueue::hasAdmissionRoom(std::size_t bytes) const noexcept {
 
 void DirectEncodeQueue::setSharedCommandIngestCallback(SharedCommandIngestFn fn, void* ctx,
                                                        D9CSharedCommandRingHeader* hdr) noexcept {
-  {
-    std::lock_guard lock(ingestCallbackMutex_);
-    ingestFn_ = fn;
-    ingestCtx_ = ctx;
-    sharedRingHeaderAtomic_.store(hdr, std::memory_order_release);
+  ingestEnabled_.store(false, std::memory_order_seq_cst);
+  sharedRingHeaderAtomic_.store(nullptr, std::memory_order_release);
+  while (ingestActiveCount_.load(std::memory_order_acquire) != 0u) {
+    cpuRelax();
+  }
+  ingestFn_ = fn;
+  ingestCtx_ = ctx;
+  sharedRingHeaderAtomic_.store(hdr, std::memory_order_release);
+  if (fn && ctx && hdr) {
+    ingestEnabled_.store(true, std::memory_order_release);
   }
   {
     std::lock_guard lock(mutex_);
@@ -228,9 +233,12 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
 }
 
 void DirectEncodeQueue::clearSharedCommandIngestCallback() noexcept {
+  ingestEnabled_.store(false, std::memory_order_seq_cst);
   sharedRingHeaderAtomic_.store(nullptr, std::memory_order_release);
   notifyConsumer();
-  std::lock_guard lock(ingestCallbackMutex_);
+  while (ingestActiveCount_.load(std::memory_order_acquire) != 0u) {
+    std::this_thread::yield();
+  }
   ingestFn_ = nullptr;
   ingestCtx_ = nullptr;
 }
@@ -242,8 +250,13 @@ bool DirectEncodeQueue::pollSharedCommandIngest() noexcept {
       __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
     return false;
   }
-  std::lock_guard lock(ingestCallbackMutex_);
-  if (!ingestFn_ || !ingestCtx_ || !sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+  ingestActiveCount_.fetch_add(1u, std::memory_order_acq_rel);
+  struct ActiveGuard {
+    std::atomic<std::uint32_t>& count;
+    ~ActiveGuard() noexcept { count.fetch_sub(1u, std::memory_order_release); }
+  } guard{ingestActiveCount_};
+  if (!ingestEnabled_.load(std::memory_order_acquire) ||
+      !sharedRingHeaderAtomic_.load(std::memory_order_acquire) || !ingestFn_ || !ingestCtx_) {
     return false;
   }
   return ingestFn_(ingestCtx_);

@@ -972,13 +972,10 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
       chunk.recordBytes, &pool, queue, waitIfFull, outPresentOrdinal,
       [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
         return captureValidatedView(view, device->wireObjects, directHooks(device), &pool, owned,
-                                    queryIssues, nullptr, &device->warmPinCache,
-                                    queue.completedSeqIdFast(), &touchedSlots, device);
+                                    queryIssues, nullptr, nullptr, queue.completedSeqIdFast(),
+                                    &touchedSlots, device);
       },
-      &device->warmPinCache, &observedPresentOrd);
-  if (hr == core::D3D_OK && observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
-    device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
-  }
+      nullptr, &observedPresentOrd);
   return hr;
 }
 std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
