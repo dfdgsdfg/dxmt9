@@ -28,7 +28,7 @@ bool metal4SupportedOnDevice(WMT::Device device) noexcept {
 }
 
 Metal4Context::CommitFeedbackSlot* Metal4Context::acquireFeedbackSlot(
-    std::uint64_t seq, CommitCompletionFn&& onComplete) noexcept {
+    std::uint64_t seq, CommitCompletionCallback onComplete) noexcept {
   std::uint64_t mask = feedbackFreeMask_.load(std::memory_order_acquire);
   while (mask != 0u) {
     const unsigned idx = static_cast<unsigned>(__builtin_ctzll(mask));
@@ -38,12 +38,12 @@ Metal4Context::CommitFeedbackSlot* Metal4Context::acquireFeedbackSlot(
       CommitFeedbackSlot& s = feedbackPool_[idx];
       s.ctx = this;
       s.seq = seq;
-      s.onComplete = std::move(onComplete);
+      s.onComplete = onComplete;
       s.poolIndex = static_cast<std::int32_t>(idx);
       return &s;
     }
   }
-  return new CommitFeedbackSlot{this, seq, std::move(onComplete), -1};
+  return new CommitFeedbackSlot{this, seq, onComplete, -1};
 }
 
 void Metal4Context::releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept {
@@ -358,7 +358,7 @@ void Metal4Context::abortCommandBuffer(Metal4ActiveRecording& rec) noexcept {
 
 std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
                                                  double minPresentDuration,
-                                                 CommitCompletionFn onComplete,
+                                                 CommitCompletionCallback onComplete,
                                                  obj_handle_t extraSignalEvent,
                                                  std::uint64_t extraSignalValue,
                                                  bool serializeWithPrevious) noexcept {
@@ -389,7 +389,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
         [q waitForDrawable:mtlDrawable];
       }
 
-      auto* state = acquireFeedbackSlot(seq, std::move(onComplete));
+      auto* state = acquireFeedbackSlot(seq, onComplete);
 
       MTL4CommitOptions* opts = [[MTL4CommitOptions alloc] init];
       [opts addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
@@ -407,7 +407,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
         const double gpuEnd = feedback.GPUEndTime;
         Metal4Context* ctx = state->ctx;
         const std::uint64_t fbSeq = state->seq;
-        auto cbFn = std::move(state->onComplete);
+        const CommitCompletionCallback cbFn = state->onComplete;
         ctx->releaseFeedbackSlot(state);
         ctx->finishCommitFeedback(fbSeq, ok, gpuStart, gpuEnd, cbFn);
       }];
@@ -453,7 +453,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
 }
 
 void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
-                                         CommitCompletionFn& onComplete) noexcept {
+                                         CommitCompletionCallback onComplete) noexcept {
   // Advance the contiguous GPU-completion watermark BEFORE invoking onComplete
   // so allocator reclamation (beginCommandBuffer -> waitForGpuSeq) never blocks
   // on external locks acquired inside onComplete (avoiding AB-BA deadlock),
@@ -485,7 +485,7 @@ void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuS
   completionCv_.notify_all();
 
   if (onComplete) {
-    onComplete(ok, gpuStart, gpuEnd);
+    onComplete.invoke(ok, gpuStart, gpuEnd);
   }
   {
     std::lock_guard lock(completionMutex_);

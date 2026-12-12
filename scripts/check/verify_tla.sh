@@ -88,12 +88,13 @@ normal_models=(
   DualMaskConstUploadAndHazardRetirement
   SharedRingPresentPacingAndLazyArena
   DepthAspectOmissionAndFixedPointIr
+  EncodeInitResidencyAndCompletionPool
 )
 
-expected_normal_count=78
+expected_normal_count=79
 expected_progress_count=4
-expected_counterexample_count=197
-expected_cfg_count=279
+expected_counterexample_count=200
+expected_cfg_count=283
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -333,6 +334,9 @@ counterexample_models=(
   "DepthAspectOmissionAndFixedPointIr|.miss_depth_reopen.counterexample|Invariant NoDepthOmissionOrIrTrimFault is violated"
   "DepthAspectOmissionAndFixedPointIr|.multiuse_fma_overwrite.counterexample|Invariant NoDepthOmissionOrIrTrimFault is violated"
   "DepthAspectOmissionAndFixedPointIr|.trim_live_texcoord_lane.counterexample|Invariant NoDepthOmissionOrIrTrimFault is violated"
+  "EncodeInitResidencyAndCompletionPool|.gpu_zero_init_without_barrier.counterexample|Invariant NoZeroInitOrderingHazard is violated"
+  "EncodeInitResidencyAndCompletionPool|.residency_lock_order_inversion.counterexample|Invariant NoResidencySplitLockDeadlock is violated"
+  "EncodeInitResidencyAndCompletionPool|.pooled_cb_reuse_before_release.counterexample|Invariant NoPrematureCompletionSlotReuse is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

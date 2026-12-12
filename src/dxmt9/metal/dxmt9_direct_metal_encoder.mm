@@ -298,6 +298,122 @@ void MetalDirectBackendOps::unpinInlineStagingResidency(
   copies.clear();
 }
 
+MetalDirectBackendOps::CbCompletionPayload* MetalDirectBackendOps::acquireCbCompletionPayload(
+    CbCompletionKind kind) noexcept {
+  CbCompletionPayload* p = nullptr;
+  std::uint64_t mask = cbCompletionFreeMask_.load(std::memory_order_acquire);
+  while (mask != 0u) {
+    const unsigned idx = static_cast<unsigned>(__builtin_ctzll(mask));
+    const std::uint64_t bit = 1ull << idx;
+    if (cbCompletionFreeMask_.compare_exchange_weak(mask, mask & ~bit, std::memory_order_acq_rel,
+                                                    std::memory_order_acquire)) {
+      p = &cbCompletionPool_[idx];
+      p->poolIndex = static_cast<std::int32_t>(idx);
+      break;
+    }
+  }
+  if (!p) {
+    p = new CbCompletionPayload{};
+    p->poolIndex = -1;
+  }
+  p->owner = this;
+  p->queue = &queue_;
+  p->kind = kind;
+  p->present = false;
+  p->recordPerf = false;
+  p->seq = 0u;
+  p->ordinal = 0u;
+  p->cbTraceId = 0u;
+  p->prefixFailed.reset();
+  p->visPool.reset();
+  p->tsPool.reset();
+  p->contributions.clear();
+  p->visBuffers.clear();
+  p->tsContributions.clear();
+  p->tsHeaps.clear();
+  p->inlineCopies.clear();
+  return p;
+}
+
+void MetalDirectBackendOps::releaseCbCompletionPayload(CbCompletionPayload* p) noexcept {
+  if (!p) return;
+  const std::int32_t idx = p->poolIndex;
+  p->prefixFailed.reset();
+  p->visPool.reset();
+  p->tsPool.reset();
+  p->contributions.clear();
+  p->visBuffers.clear();
+  p->tsContributions.clear();
+  p->tsHeaps.clear();
+  p->inlineCopies.clear();
+  p->owner = nullptr;
+  p->queue = nullptr;
+  if (idx >= 0 && static_cast<std::size_t>(idx) < kCbCompletionPoolSize) {
+    cbCompletionFreeMask_.fetch_or(1ull << static_cast<unsigned>(idx), std::memory_order_release);
+  } else {
+    delete p;
+  }
+}
+
+void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuStart,
+                                          double gpuEnd) noexcept {
+  auto* p = static_cast<CbCompletionPayload*>(userData);
+  if (!p) return;
+  CommandQueue* queue = p->queue;
+  const CbCompletionKind kind = p->kind;
+  const bool present = p->present;
+  const bool recordPerf = p->recordPerf;
+  const std::uint64_t seq = p->seq;
+  const std::uint64_t ordinal = p->ordinal;
+  const std::uint64_t cbTraceId = p->cbTraceId;
+  if (!p->inlineCopies.empty()) {
+    unpinInlineStagingResidency(queue->residencySet(), p->inlineCopies);
+  }
+  if (kind == CbCompletionKind::MidChunk && !ok && p->prefixFailed) {
+    p->prefixFailed->store(true, std::memory_order_release);
+  }
+  if (!p->contributions.empty()) {
+    resolveOcclusionContributions(p->contributions, ok);
+  }
+  if (!p->tsContributions.empty() || !p->tsHeaps.empty()) {
+    resolveTimestampContributions(p->tsPool, std::move(p->tsHeaps), p->tsContributions, ok);
+  }
+  if (!p->visBuffers.empty()) {
+    returnVisibilityBuffersToPool(p->visPool, std::move(p->visBuffers));
+  }
+  const bool prefixLatchOk =
+      (kind != CbCompletionKind::TailChunk) || !p->prefixFailed ||
+      !p->prefixFailed->load(std::memory_order_acquire);
+  MetalDirectBackendOps* owner = p->owner;
+  owner->releaseCbCompletionPayload(p);
+
+  if (kind == CbCompletionKind::OrphanBlit) {
+    queue->completeOrphanBlit(ok);
+    return;
+  }
+  if (!ok) {
+    perf::countGpuCommandBufferError();
+    if (kind == CbCompletionKind::MidChunk) {
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                 "Metal 4 GPU prefix failed seq=%llu", static_cast<unsigned long long>(seq));
+    } else {
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                 "Metal 4 GPU tail failed seq=%llu present=%u ordinal=%llu",
+                 static_cast<unsigned long long>(seq), present,
+                 static_cast<unsigned long long>(ordinal));
+    }
+  } else if (gpuStart > 0.0 && gpuEnd > gpuStart) {
+    if (recordPerf) {
+      perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+    }
+    tracing::record_gpu_command_buffer_sample(reinterpret_cast<std::uint64_t>(queue), seq,
+                                              cbTraceId, gpuStart, gpuEnd, true);
+  }
+  if (kind == CbCompletionKind::TailChunk) {
+    queue->completeDirectWireChunk(seq, present, ordinal, ok && prefixLatchOk);
+  }
+}
+
 bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   if (!activeMetal4_.valid()) {
     return true;
@@ -316,45 +432,34 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
     m4->abortCommandBuffer(activeMetal4_);
     return true;
   }
-  std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
-  if (!cbInlineStagingCopies_.empty()) {
-    inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
-        std::move(cbInlineStagingCopies_));
-    cbInlineStagingCopies_.clear();
-  }
-  auto visBuffers = std::move(cbVisibilityBuffers_);
+  auto* payload = acquireCbCompletionPayload(CbCompletionKind::OrphanBlit);
+  payload->inlineCopies.swap(cbInlineStagingCopies_);
+  cbInlineStagingCopies_.clear();
+  payload->visBuffers.swap(cbVisibilityBuffers_);
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};
   activeCbVisibilityNextSlot_ = 0;
-  const auto visPool = visibilityPool_;
-  auto tsContributions = std::move(timestampContributions_);
+  if (!payload->visBuffers.empty()) payload->visPool = visibilityPool_;
+  payload->tsContributions.swap(timestampContributions_);
   timestampContributions_.clear();
-  auto tsHeaps = std::move(cbTimestampHeaps_);
+  payload->tsHeaps.swap(cbTimestampHeaps_);
   cbTimestampHeaps_.clear();
   activeCbTimestampHeap_ = nullptr;
   activeCbTimestampNextSlot_ = 0u;
-  const auto tsPool = timestampHeapPool_;
-  CommandQueue* queue = &queue_;
+  if (!payload->tsContributions.empty() || !payload->tsHeaps.empty()) {
+    payload->tsPool = timestampHeapPool_;
+  }
   retireCbRingSpans(0u, false, false);
   queue_.commitResidencySetIfDirty();
   queue_.noteOrphanBlitSubmitted();
   lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
       activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
-      [inlineCopies, visBuffers = std::move(visBuffers), visPool,
-       tsContributions = std::move(tsContributions), tsHeaps = std::move(tsHeaps), tsPool,
-       queue](bool ok, double, double) mutable {
-        if (inlineCopies) {
-          unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
-        }
-        if (!tsContributions.empty() || !tsHeaps.empty()) {
-          resolveTimestampContributions(tsPool, std::move(tsHeaps), tsContributions, ok);
-        }
-        if (!visBuffers.empty()) {
-          returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
-        }
-        queue->completeOrphanBlit(ok);
-      },
+      metal4::Metal4Context::CommitCompletionCallback{&MetalDirectBackendOps::onCbCompleted,
+                                                      payload},
       NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
+  if (lastCommittedMetal4Seq_ == 0u) {
+    releaseCbCompletionPayload(payload);
+  }
   activeCbHasEncodedWork_ = false;
   onCommandBufferCommitted();
   return true;
@@ -373,71 +478,42 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   if (!m4) return logDirectWireFailure(seq);
   if (!tail) {
     if (activeMetal4_.valid()) {
-      const auto contributions = std::move(occlusionContributions_);
+      auto* payload = acquireCbCompletionPayload(CbCompletionKind::MidChunk);
+      payload->contributions.swap(occlusionContributions_);
       occlusionContributions_.clear();
-      auto visBuffers = std::move(cbVisibilityBuffers_);
+      payload->visBuffers.swap(cbVisibilityBuffers_);
       cbVisibilityBuffers_.clear();
       activeCbVisibility_ = {};
       activeCbVisibilityNextSlot_ = 0;
-      const auto visPool = visibilityPool_;
-      auto tsContributions = std::move(timestampContributions_);
+      if (!payload->visBuffers.empty()) payload->visPool = visibilityPool_;
+      payload->tsContributions.swap(timestampContributions_);
       timestampContributions_.clear();
-      auto tsHeaps = std::move(cbTimestampHeaps_);
+      payload->tsHeaps.swap(cbTimestampHeaps_);
       cbTimestampHeaps_.clear();
       activeCbTimestampHeap_ = nullptr;
       activeCbTimestampNextSlot_ = 0u;
-      const auto tsPool = timestampHeapPool_;
-      const bool recordPerf = countersEnabled_;
-      std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
-      if (!cbInlineStagingCopies_.empty()) {
-        inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
-            std::move(cbInlineStagingCopies_));
-        cbInlineStagingCopies_.clear();
+      if (!payload->tsContributions.empty() || !payload->tsHeaps.empty()) {
+        payload->tsPool = timestampHeapPool_;
       }
+      payload->inlineCopies.swap(cbInlineStagingCopies_);
+      cbInlineStagingCopies_.clear();
       if (!chunkPrefixFailed_) {
         chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
       }
-      const auto prefixFailed = chunkPrefixFailed_;
-      CommandQueue* queue = &queue_;
+      payload->prefixFailed = chunkPrefixFailed_;
+      payload->recordPerf = countersEnabled_;
+      payload->seq = seq;
+      payload->cbTraceId = committedSubCbs_ + 1u;
       retireCbRingSpans(seq, false, false);
       queue_.commitResidencySetIfDirty();
-      const std::uint64_t cbTraceId = committedSubCbs_ + 1u;
       lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
           activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
-          [contributions, visBuffers = std::move(visBuffers), visPool,
-           tsContributions = std::move(tsContributions), tsHeaps = std::move(tsHeaps), tsPool,
-           recordPerf, inlineCopies, prefixFailed, queue, seq,
-           cbTraceId](bool ok, double gpuStart, double gpuEnd) mutable {
-            if (inlineCopies) {
-              unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
-            }
-            if (!ok && prefixFailed) {
-              prefixFailed->store(true, std::memory_order_release);
-            }
-            if (!contributions.empty()) {
-              resolveOcclusionContributions(contributions, ok);
-            }
-            if (!tsContributions.empty() || !tsHeaps.empty()) {
-              resolveTimestampContributions(tsPool, std::move(tsHeaps), tsContributions, ok);
-            }
-            if (!visBuffers.empty()) {
-              returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
-            }
-            if (!ok) {
-              perf::countGpuCommandBufferError();
-              util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-                         "Metal 4 GPU prefix failed seq=%llu",
-                         static_cast<unsigned long long>(seq));
-            } else if (gpuStart > 0.0 && gpuEnd > gpuStart) {
-              if (recordPerf) {
-                perf::countGpuCommandBufferTime(
-                    static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
-              }
-              tracing::record_gpu_command_buffer_sample(reinterpret_cast<std::uint64_t>(queue), seq,
-                                                        cbTraceId, gpuStart, gpuEnd, true);
-            }
-          },
+          metal4::Metal4Context::CommitCompletionCallback{&MetalDirectBackendOps::onCbCompleted,
+                                                          payload},
           NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
+      if (lastCommittedMetal4Seq_ == 0u) {
+        releaseCbCompletionPayload(payload);
+      }
       ++committedSubCbs_;
       activeCbHasEncodedWork_ = false;
       onCommandBufferCommitted();
@@ -527,68 +603,41 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
     }
     stagedPresentPending_ = false;
   }
-  const auto contributions = std::move(occlusionContributions_);
+  auto* payload = acquireCbCompletionPayload(CbCompletionKind::TailChunk);
+  payload->contributions.swap(occlusionContributions_);
   occlusionContributions_.clear();
-  auto visBuffers = std::move(cbVisibilityBuffers_);
+  payload->visBuffers.swap(cbVisibilityBuffers_);
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};
   activeCbVisibilityNextSlot_ = 0;
-  const auto visPool = visibilityPool_;
-  auto tsContributions = std::move(timestampContributions_);
+  if (!payload->visBuffers.empty()) payload->visPool = visibilityPool_;
+  payload->tsContributions.swap(timestampContributions_);
   timestampContributions_.clear();
-  auto tsHeaps = std::move(cbTimestampHeaps_);
+  payload->tsHeaps.swap(cbTimestampHeaps_);
   cbTimestampHeaps_.clear();
   activeCbTimestampHeap_ = nullptr;
   activeCbTimestampNextSlot_ = 0u;
-  const auto tsPool = timestampHeapPool_;
-  CommandQueue* queue = &queue_;
-  const auto prefixFailed = std::move(chunkPrefixFailed_);
-  std::shared_ptr<std::vector<resources::Pool::StagingCopy>> inlineCopies;
-  if (!cbInlineStagingCopies_.empty()) {
-    inlineCopies = std::make_shared<std::vector<resources::Pool::StagingCopy>>(
-        std::move(cbInlineStagingCopies_));
-    cbInlineStagingCopies_.clear();
+  if (!payload->tsContributions.empty() || !payload->tsHeaps.empty()) {
+    payload->tsPool = timestampHeapPool_;
   }
-  const bool recordPerf = countersEnabled_;
+  payload->prefixFailed = std::move(chunkPrefixFailed_);
+  payload->inlineCopies.swap(cbInlineStagingCopies_);
+  cbInlineStagingCopies_.clear();
+  payload->recordPerf = countersEnabled_;
+  payload->seq = seq;
+  payload->present = present;
+  payload->ordinal = ordinal;
+  payload->cbTraceId = committedSubCbs_ + 1u;
   retireCbRingSpans(seq, true, false);
   queue_.commitResidencySetIfDirty();
-  const std::uint64_t cbTraceId = committedSubCbs_ + 1u;
   lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
       activeMetal4_, presentOut.drawable.handle, presentOut.minPresentDuration,
-      [contributions, visBuffers = std::move(visBuffers), visPool,
-       tsContributions = std::move(tsContributions), tsHeaps = std::move(tsHeaps), tsPool, queue,
-       prefixFailed, inlineCopies, recordPerf, seq, present, ordinal,
-       cbTraceId](bool selfOk, double gpuStart, double gpuEnd) mutable {
-        if (inlineCopies) {
-          unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
-        }
-        if (!contributions.empty()) {
-          resolveOcclusionContributions(contributions, selfOk);
-        }
-        if (!tsContributions.empty() || !tsHeaps.empty()) {
-          resolveTimestampContributions(tsPool, std::move(tsHeaps), tsContributions, selfOk);
-        }
-        if (!visBuffers.empty()) {
-          returnVisibilityBuffersToPool(visPool, std::move(visBuffers));
-        }
-        if (!selfOk) {
-          perf::countGpuCommandBufferError();
-          util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-                     "Metal 4 GPU tail failed seq=%llu present=%u ordinal=%llu",
-                     static_cast<unsigned long long>(seq), present,
-                     static_cast<unsigned long long>(ordinal));
-        } else if (gpuStart > 0.0 && gpuEnd > gpuStart) {
-          if (recordPerf) {
-            perf::countGpuCommandBufferTime(
-                static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
-          }
-          tracing::record_gpu_command_buffer_sample(reinterpret_cast<std::uint64_t>(queue), seq,
-                                                    cbTraceId, gpuStart, gpuEnd, true);
-        }
-        const bool prefixLatchOk = !prefixFailed || !prefixFailed->load(std::memory_order_acquire);
-        queue->completeDirectWireChunk(seq, present, ordinal, selfOk && prefixLatchOk);
-      },
+      metal4::Metal4Context::CommitCompletionCallback{&MetalDirectBackendOps::onCbCompleted,
+                                                      payload},
       NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
+  if (lastCommittedMetal4Seq_ == 0u) {
+    releaseCbCompletionPayload(payload);
+  }
   chunkPrefixFailed_.reset();
   activeCbHasEncodedWork_ = false;
   onCommandBufferCommitted();

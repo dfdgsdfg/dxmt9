@@ -4,6 +4,7 @@
 #include "dxmt9/device_c.h"
 #include "dxmt9_cross_frame_elision.hpp"
 #include "dxmt9_draw_shader.hpp"
+#include "dxmt9_flat_encode_cache.hpp"
 #include "dxmt9_shader_air_emitter.hpp"
 #include "dxmt9_shader_runtime_abi.hpp"
 #include "dxmt9_shader_runtime_msl.hpp"
@@ -1295,6 +1296,100 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Suite 9: Flat Open-Addressed + SoA L0 Hot Encode Caches
+// ---------------------------------------------------------------------------
+void testFlatEncodeCachesAndL0Coherence() {
+  using namespace dxmt9::direct_wire;
+
+  // 1) FlatOpenHashCache: move-only values, intentional hash collisions, rehash 64 -> 512,
+  //    L0 hit/miss coherence, and clear().
+  struct CollidingKey {
+    std::uint32_t id = 0u;
+    std::uint32_t bucket = 0u;
+    bool operator==(const CollidingKey& o) const = default;
+  };
+  struct CollidingHash {
+    std::size_t operator()(const CollidingKey& k) const noexcept {
+      // Deliberately collide groups of 8 keys onto identical hashes, including raw hash 0!
+      return static_cast<std::size_t>(k.bucket);
+    }
+  };
+  struct MoveOnlyVal {
+    std::uint32_t payload = 0u;
+    MoveOnlyVal() = default;
+    explicit MoveOnlyVal(std::uint32_t p) : payload(p) {}
+    MoveOnlyVal(const MoveOnlyVal&) = delete;
+    MoveOnlyVal& operator=(const MoveOnlyVal&) = delete;
+    MoveOnlyVal(MoveOnlyVal&& o) noexcept : payload(o.payload) { o.payload = 0u; }
+    MoveOnlyVal& operator=(MoveOnlyVal&& o) noexcept {
+      payload = o.payload;
+      o.payload = 0u;
+      return *this;
+    }
+  };
+
+  FlatOpenHashCache<CollidingKey, MoveOnlyVal, CollidingHash, 16u> flat;
+  flat.reserve(32u);
+  constexpr std::uint32_t kN = 320u;
+  for (std::uint32_t i = 0u; i < kN; ++i) {
+    const CollidingKey k{i, i / 8u};
+    require(flat.find(k) == nullptr, "uninserted key must miss in FlatOpenHashCache");
+    auto* inserted = flat.emplace(k, MoveOnlyVal{i * 7u + 3u});
+    require(inserted != nullptr && inserted->payload == i * 7u + 3u, "emplace must return value");
+    // Immediate repeat lookup exercises L0 fast path.
+    auto* hit = flat.find(k);
+    require(hit != nullptr && hit->payload == i * 7u + 3u, "L0 hit must match emplaced value");
+  }
+  require(flat.size() == kN, "FlatOpenHashCache size must match inserted count after rehash");
+  for (std::uint32_t i = 0u; i < kN; ++i) {
+    auto* hit = flat.find(CollidingKey{i, i / 8u});
+    require(hit != nullptr && hit->payload == i * 7u + 3u,
+            "every entry must survive collisions and power-of-2 rehashes");
+  }
+  flat.clear();
+  require(flat.size() == 0u && flat.find(CollidingKey{0u, 0u}) == nullptr,
+          "clear() must invalidate L0 and erase all entries");
+
+  // 2) SoaFlatL0Cache: sentinel key 0 & UINT64_MAX, 1,500 entries rehash, L0 coherence, clear().
+  struct LargeUsage {
+    std::uint64_t tag = 0u;
+    std::array<std::uint64_t, 16> pad{};
+  };
+  SoaFlatL0Cache<LargeUsage, 64u> soa;
+  soa.reserve(64u);
+  auto makeVal = [](std::uint64_t k) {
+    LargeUsage u{};
+    u.tag = k ^ 0x5a5a5a5a5a5a5a5aull;
+    u.pad[15] = k + 17u;
+    return u;
+  };
+  soa.emplace(0ull, makeVal(0ull));
+  soa.emplace(0xfffffffffffffffeull, makeVal(0xfffffffffffffffeull));
+  for (std::uint64_t i = 1u; i <= 1500u; ++i) {
+    const std::uint64_t k = i * 0x9e3779b97f4a7c15ull;
+    soa.emplace(k, makeVal(k));
+  }
+  require(soa.size() == 1502u, "SoaFlatL0Cache must track exact entry count across rehashes");
+  const auto* zeroHit = soa.find(0ull);
+  require(zeroHit != nullptr && zeroHit->tag == (0ull ^ 0x5a5a5a5a5a5a5a5aull),
+          "sentinel key 0 must normalize and retrieve cleanly");
+  const auto* nearMaxHit = soa.find(0xfffffffffffffffeull);
+  require(nearMaxHit != nullptr && nearMaxHit->pad[15] == 0xfffffffffffffffeull + 17u,
+          "near-UINT64_MAX key must retrieve cleanly");
+  for (std::uint64_t i = 1u; i <= 1500u; ++i) {
+    const std::uint64_t k = i * 0x9e3779b97f4a7c15ull;
+    const auto* h1 = soa.find(k);
+    const auto* h2 = soa.find(k);  // L0 hit
+    require(h1 != nullptr && h2 == h1 && h1->tag == (k ^ 0x5a5a5a5a5a5a5a5aull),
+            "SoaFlatL0Cache L1 and L0 lookups must match identically");
+  }
+  const std::size_t capBeforeClear = soa.capacity();
+  soa.clear();
+  require(soa.size() == 0u && soa.capacity() == capBeforeClear && soa.find(0ull) == nullptr,
+          "SoaFlatL0Cache clear() must retain capacity and invalidate L0");
+}
+
 }  // namespace
 
 int main() {
@@ -1306,6 +1401,7 @@ int main() {
   testCycle1HazardRetirementAndMslGuards();
   testCycle3FixedPointSsaPostAbiTrimAndFsVolatile();
   testSubpassGeometryProofsMultiTileMslAndFlatLedger();
+  testFlatEncodeCachesAndL0Coherence();
   std::printf("PASS: stage123_v2_fundamental_opt_prop_spec\n");
   return 0;
 }

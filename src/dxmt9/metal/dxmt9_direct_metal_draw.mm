@@ -24,7 +24,6 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
-#include <unordered_map>
 
 #if __has_feature(objc_arc)
 #define DXMT9_UNSAFE_UNRETAINED __unsafe_unretained
@@ -1305,7 +1304,7 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
     return fallback;
   }
   const auto key = ref.hash ^ (vertex ? 0x5653ull : 0x5053ull);
-  if (const auto it = shaderUsageCache_.find(key); it != shaderUsageCache_.end()) return it->second;
+  if (const auto* hit = shaderUsageCache_.find(key)) return *hit;
   CachedShaderUsage result{};
   auto& bounds = result.constants;
   result.samplerMask = vertex ? kAllVertexMask : kAllFragmentMask;
@@ -3141,8 +3140,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     const bool stencilChanged = !hasBoundDepthState_ || stencilRef != lastStencilRef_;
     if (depthChanged) {
       WMT::DepthStencilState dss{};
-      if (auto it = localDepthStencilCache_.find(depthKey); it != localDepthStencilCache_.end()) {
-        dss = WMT::DepthStencilState{it->second.handle};
+      if (auto* hit = localDepthStencilCache_.find(depthKey)) {
+        dss = WMT::DepthStencilState{hit->handle};
       } else {
         auto d = queue_.device();
         auto builtDss = cache.depthStencilStateFor(d, depthKey);
@@ -3980,9 +3979,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         skey.lodBits = std::bit_cast<u32>(float(lod));
         WMT::SamplerState sampler{};
         u64 sampGpuId = 0u;
-        if (auto it = localSamplerCache_.find(skey); it != localSamplerCache_.end()) {
-          sampler = WMT::SamplerState{it->second.state.handle};
-          sampGpuId = it->second.gpuResourceId;
+        if (auto* hit = localSamplerCache_.find(skey)) {
+          sampler = WMT::SamplerState{hit->state.handle};
+          sampGpuId = hit->gpuResourceId;
         } else {
           if (!samplerDevice) samplerDevice.emplace(queue_.device());
           core::FlatStateSet<core::kMaxSamplerStates> samplerStates;

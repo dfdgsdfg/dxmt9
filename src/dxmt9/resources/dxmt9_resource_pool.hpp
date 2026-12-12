@@ -1327,6 +1327,7 @@ public:
     // retain/release on the cold texture-initialization path.
     bool destIsHeapBacked = false;
     bool isGenerateMipmaps = false;
+    bool isZeroInitClear = false;
     WMT::Reference<WMT::Heap> destHeap;
   };
   struct InlineTextureUploadTarget {

@@ -3,6 +3,7 @@
 // Unix-only Metal contract shared by the direct pass/draw/ops/decoder TUs.
 // Never import this header into the pointer-free wire or PE boundary.
 #include "dxmt9_direct_metal_encoder.hpp"
+#include "dxmt9_flat_encode_cache.hpp"
 #include "dxmt9_tbdr_ps_coord_proof.hpp"
 #include "dxmt9_cross_frame_elision.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
@@ -105,6 +106,7 @@ public:
     localPsoCache_.reserve(256u);
     localSamplerCache_.reserve(64u);
     localDepthStencilCache_.reserve(64u);
+    shaderUsageCache_.reserve(256u);
     visibilityPool_->residencySet = &queue_.residencySet();
     cbHazardTracker_.setFencePoolEnabled(true);
   }
@@ -253,7 +255,7 @@ private:
   CachedShaderUsage resolveShaderUsage(const core::ShaderRef& ref, bool vertex);
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(const core::ShaderRef& ref,
                                                              bool vertex);
-  std::unordered_map<std::uint64_t, CachedShaderUsage> shaderUsageCache_;
+  SoaFlatL0Cache<CachedShaderUsage, 64u> shaderUsageCache_{};
   std::unordered_set<std::uint64_t> prefetchedShaderHandles_;
   std::unordered_set<pipeline::ShaderVariantKey, pipeline::ShaderVariantKeyHash> prefetchedPsoKeys_;
   std::uint64_t activeCbEpoch_ = 1u;
@@ -433,11 +435,11 @@ private:
   std::unordered_map<pipeline::ShaderVariantKey, WMT::Reference<WMT::RenderPipelineState>,
                      pipeline::ShaderVariantKeyHash>
       localPsoCache_;
-  std::unordered_map<DirectSamplerKey, DirectCachedSampler, DirectSamplerKeyHash>
-      localSamplerCache_;
-  std::unordered_map<pipeline::DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
-                     pipeline::DepthStencilKeyHash>
-      localDepthStencilCache_;
+  FlatOpenHashCache<DirectSamplerKey, DirectCachedSampler, DirectSamplerKeyHash, 16u>
+      localSamplerCache_{};
+  FlatOpenHashCache<pipeline::DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
+                    pipeline::DepthStencilKeyHash, 16u>
+      localDepthStencilCache_{};
 
   DirectBindingShadow bindingShadow_{};
   bool hasLastPsoKey_ = false;
@@ -607,6 +609,37 @@ private:
   bool countersEnabled_ = false;
   bool signpostsEnabled_ = false;
   PassLoweringMode passLoweringMode_ = PassLoweringMode::Tbdr;
+
+  // Lock-free 64-slot pooled CB completion payloads: eliminates per-CB
+  // `std::function` and `std::shared_ptr<std::vector<StagingCopy>>` heap
+  // allocations while retaining vector capacities across CB submissions.
+  enum class CbCompletionKind : std::uint8_t { OrphanBlit = 0, MidChunk = 1, TailChunk = 2 };
+  struct CbCompletionPayload {
+    MetalDirectBackendOps* owner = nullptr;
+    CommandQueue* queue = nullptr;
+    std::int32_t poolIndex = -1;  // >= 0: pooled slot; -1: heap fallback
+    CbCompletionKind kind = CbCompletionKind::TailChunk;
+    bool present = false;
+    bool recordPerf = false;
+    std::uint64_t seq = 0u;
+    std::uint64_t ordinal = 0u;
+    std::uint64_t cbTraceId = 0u;
+    std::shared_ptr<std::atomic<bool>> prefixFailed;
+    std::shared_ptr<VisibilityBufferPool> visPool;
+    std::shared_ptr<TimestampHeapPool> tsPool;
+    std::vector<OcclusionContribution> contributions;
+    std::vector<VisibilityBufferSlice> visBuffers;
+    std::vector<TimestampContribution> tsContributions;
+    std::vector<void*> tsHeaps;
+    std::vector<resources::Pool::StagingCopy> inlineCopies;
+  };
+  static constexpr std::size_t kCbCompletionPoolSize = 64u;
+  std::array<CbCompletionPayload, kCbCompletionPoolSize> cbCompletionPool_{};
+  std::atomic<std::uint64_t> cbCompletionFreeMask_{~0ull};
+
+  CbCompletionPayload* acquireCbCompletionPayload(CbCompletionKind kind) noexcept;
+  void releaseCbCompletionPayload(CbCompletionPayload* payload) noexcept;
+  static void onCbCompleted(void* userData, bool ok, double gpuStart, double gpuEnd) noexcept;
 };
 
 }  // namespace dxmt9::direct_wire

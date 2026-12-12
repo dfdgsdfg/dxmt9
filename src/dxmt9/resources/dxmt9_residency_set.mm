@@ -45,7 +45,7 @@ void ResidencySetTracker::init(WMT::Device device) noexcept {
       [transientSet commit];
       [transientSet requestResidency];
 
-      std::lock_guard lock(mutex_);
+      std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
       staticSet_.residencySet = (void*)staticSet;
       staticSet_.dirty.store(false, std::memory_order_release);
       staticSet_.hasDeferred.store(false, std::memory_order_release);
@@ -65,7 +65,7 @@ void ResidencySetTracker::shutdown() noexcept {
   void* rawTransient = nullptr;
   std::vector<void*> toRelease;
   {
-    std::lock_guard lock(mutex_);
+    std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
     active_.store(false, std::memory_order_release);
     auto drain = [&](SetState& s, void*& outRaw) {
       s.dirty.store(false, std::memory_order_release);
@@ -121,7 +121,7 @@ void ResidencySetTracker::attachToMetal4Queue(void* mtl4Queue) noexcept {
     return;
   }
   if (@available(macOS 26.0, *)) {
-    std::lock_guard lock(mutex_);
+    std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
     id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)mtl4Queue;
     if (staticSet_.residencySet) {
       [q addResidencySet:(__bridge id<MTLResidencySet>)staticSet_.residencySet];
@@ -137,7 +137,7 @@ void ResidencySetTracker::detachFromMetal4Queue(void* mtl4Queue) noexcept {
     return;
   }
   if (@available(macOS 26.0, *)) {
-    std::lock_guard lock(mutex_);
+    std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
     id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)mtl4Queue;
     if (staticSet_.residencySet) {
       [q removeResidencySet:(__bridge id<MTLResidencySet>)staticSet_.residencySet];
@@ -155,7 +155,7 @@ void ResidencySetTracker::addToSet(SetState& s, obj_handle_t allocHandle) noexce
   if (@available(macOS 15.0, *)) {
     void* cancelledRetain = nullptr;
     {
-      std::lock_guard lock(mutex_);
+      std::lock_guard lock(s.mutex);
       if (!s.residencySet) {
         return;
       }
@@ -187,7 +187,7 @@ void ResidencySetTracker::removeFromSet(SetState& s, obj_handle_t allocHandle) n
     return;
   }
   if (@available(macOS 15.0, *)) {
-    std::lock_guard lock(mutex_);
+    std::lock_guard lock(s.mutex);
     if (!s.residencySet) {
       return;
     }
@@ -292,14 +292,13 @@ void ResidencySetTracker::commitIfDirty() noexcept {
   }
   if (@available(macOS 15.0, *)) {
     std::vector<void*> toRelease;
-    {
-      std::lock_guard lock(mutex_);
-      if (staticNeedsWork) {
-        commitSetLocked(staticSet_, toRelease);
-      }
-      if (transientNeedsWork) {
-        commitSetLocked(transientSet_, toRelease);
-      }
+    if (staticNeedsWork) {
+      std::lock_guard lock(staticSet_.mutex);
+      commitSetLocked(staticSet_, toRelease);
+    }
+    if (transientNeedsWork) {
+      std::lock_guard lock(transientSet_.mutex);
+      commitSetLocked(transientSet_, toRelease);
     }
     if (!toRelease.empty()) {
       @autoreleasepool {

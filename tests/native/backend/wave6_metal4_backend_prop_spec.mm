@@ -11,6 +11,7 @@
 #include "dxmt9_metal_async_compile.hpp"
 #include "dxmt9_metal_direct.hpp"
 #include "dxmt9_presenter.hpp"
+#include "dxmt9_resource_initializer.hpp"
 #include "dxmt9_resource_pool.hpp"
 
 #include <algorithm>
@@ -585,9 +586,12 @@ void testSuite4OffscreenPresentMetal4() {
   check(output->scheduledCount() == 1u, "OffscreenPresentOutput scheduled");
 
   std::atomic<bool> completedOk{false};
+  const auto onPresentDone = [](void* ud, bool ok, double, double) noexcept {
+    static_cast<std::atomic<bool>*>(ud)->store(ok, std::memory_order_release);
+  };
   const auto seq = queue.metal4()->commitCommandBuffer(
       rec, presentOut.drawable.handle, presentOut.minPresentDuration,
-      [&](bool ok, double, double) { completedOk.store(ok, std::memory_order_release); });
+      metal4::Metal4Context::CommitCompletionCallback{onPresentDone, &completedOk});
   check(seq > 0u, "Metal 4 present committed");
   check(queue.metal4()->waitForSeq(seq), "Metal 4 present completed");
   check(completedOk.load(std::memory_order_acquire), "Metal 4 present feedback ok");
@@ -666,6 +670,16 @@ void testSuite6AllocatorWaitNoAbBaDeadlock() {
   std::mutex externalQueueMutex;
   std::atomic<std::uint32_t> completedCallbacks{0u};
   constexpr std::uint32_t kBurst = 32u;
+  struct Suite6Ctx {
+    std::mutex* mtx;
+    std::atomic<std::uint32_t>* completed;
+  } s6Ctx{&externalQueueMutex, &completedCallbacks};
+  const auto onSuite6Done = [](void* ud, bool ok, double, double) noexcept {
+    auto* c = static_cast<Suite6Ctx*>(ud);
+    if (!ok) std::abort();
+    std::lock_guard cbLock(*c->mtx);
+    c->completed->fetch_add(1u, std::memory_order_acq_rel);
+  };
   {
     std::lock_guard lock(externalQueueMutex);
     for (std::uint32_t i = 0u; i < kBurst; ++i) {
@@ -673,11 +687,7 @@ void testSuite6AllocatorWaitNoAbBaDeadlock() {
       check(rec.valid(), "beginCommandBuffer failed under external mutex burst");
       const std::uint64_t seq = m4->commitCommandBuffer(
           rec, NULL_OBJECT_HANDLE, 0.0,
-          [&externalQueueMutex, &completedCallbacks](bool ok, double, double) {
-            check(ok, "Suite 6 CB failed on GPU");
-            std::lock_guard cbLock(externalQueueMutex);
-            completedCallbacks.fetch_add(1u, std::memory_order_acq_rel);
-          });
+          metal4::Metal4Context::CommitCompletionCallback{onSuite6Done, &s6Ctx});
       check(seq != 0u, "commitCommandBuffer returned 0 in Suite 6");
     }
   }
@@ -755,9 +765,12 @@ void testSuite7ResidencySetDeferredRetirement() {
       residency.commitIfDirty();
 
       std::atomic<bool> cbOk{false};
+      const auto onSuite7Done = [](void* ud, bool ok, double, double) noexcept {
+        static_cast<std::atomic<bool>*>(ud)->store(ok, std::memory_order_release);
+      };
       const std::uint64_t seq = m4->commitCommandBuffer(
           rec, NULL_OBJECT_HANDLE, 0.0,
-          [&cbOk](bool ok, double, double) { cbOk.store(ok, std::memory_order_release); });
+          metal4::Metal4Context::CommitCompletionCallback{onSuite7Done, &cbOk});
       check(seq != 0u, "commitCommandBuffer failed in Suite 7");
       m4->waitForSeq(seq);
       check(cbOk.load(std::memory_order_acquire),
@@ -871,6 +884,180 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
               flushesOk.load(std::memory_order_relaxed));
 }
 
+void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  if (!dev) {
+    std::printf("SKIP: wave6-suite9 (no Metal device)\n");
+    return;
+  }
+  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+    [dev release];
+    std::printf("SKIP: wave6-suite9 (Metal 4 unsupported)\n");
+    return;
+  }
+
+  // 1) GPU MTLLoadActionClear zero-init + Fragment->Blit ordered upload on 2-mip RT texture!
+  {
+    core::BackendLimits limits{};
+    CommandQueue queue(wmtDev, limits);
+    auto& pool = queue.pool();
+    resources::Initializer init(queue, pool, WMT::Reference<WMT::Device>(wmtDev));
+
+    core::TextureDesc desc{};
+    desc.type = core::TextureType::TwoD;
+    desc.width = 16u;
+    desc.height = 16u;
+    desc.levels = 2u;
+    desc.pool = core::Pool::Default;
+    desc.usage = core::UsageRenderTarget;
+    desc.format = core::Format::A8R8G8B8;
+    const auto texH = pool.createTexture(wmtDev, limits, desc);
+    check(bool(texH), "Suite 9 createTexture failed");
+    auto* rec = pool.findTexture(texH.value);
+    check(rec != nullptr && bool(rec->texture), "Suite 9 texture backing missing");
+
+    // Seed mip 0 and mip 1 with non-zero bytes first, then run GPU MTLLoadActionClear
+    // zero-init followed by uploadTextureLevel on mip 0 in the SAME Initializer flush!
+    std::vector<std::uint8_t> dirty0(16u * 16u * 4u, 0xabu);
+    std::vector<std::uint8_t> dirty1(8u * 8u * 4u, 0xcdu);
+    init.uploadTextureLevel(texH, 0u, 16u, 16u, 1u, 16u * 4u, 16u * 16u * 4u, dirty0);
+    init.uploadTextureLevel(texH, 1u, 8u, 8u, 1u, 8u * 4u, 8u * 8u * 4u, dirty1);
+    init.flushToWait();
+    queue.metal4()->waitUntilIdle();
+
+    // Now zero-init via GPU MTLLoadActionClear, then overwrite ONLY mip 0 in the same batch!
+    init.initializeTextureZero(texH);
+    std::vector<std::uint8_t> finalMip0(16u * 16u * 4u, 0x42u);
+    init.uploadTextureLevel(texH, 0u, 16u, 16u, 1u, 16u * 4u, 16u * 16u * 4u, finalMip0);
+    const auto flushed = init.flushToWait();
+    check(flushed.didFlush, "Suite 9 GPU zero-init + upload batch must flush");
+    queue.metal4()->waitUntilIdle();
+
+    // Readback BOTH mip 0 (must be 0x42) and mip 1 (must be 0x00 from GPU MTLLoadActionClear!).
+    auto readMip = [&](std::uint32_t mip, std::uint32_t dim) {
+      std::vector<std::uint8_t> out(dim * dim * 4u, 0xffu);
+      void* readPtr = nullptr;
+      auto readBuf = metal_direct::newBufferDirect(
+          wmtDev, out.size(),
+          MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &readPtr);
+      check(bool(readBuf) && readPtr != nullptr, "Suite 9 readback buffer alloc failed");
+      ScopedResidencyPin pin(&queue.residencySet());
+      pin.pin(readBuf.handle);
+      queue.commitResidencySetIfDirty();
+      auto cbRec = queue.metal4()->beginCommandBuffer();
+      check(cbRec.valid(), "Suite 9 readback beginCommandBuffer failed");
+      if (@available(macOS 26.0, *)) {
+        id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)cbRec.commandBuffer;
+        id<MTL4ComputeCommandEncoder> comp = [cb4 computeCommandEncoder];
+        [comp barrierAfterQueueStages:MTLStageAll
+                         beforeStages:MTLStageBlit
+                    visibilityOptions:MTL4VisibilityOptionDevice];
+        [comp copyFromTexture:metal_direct::mtlTexture(rec->texture)
+                         sourceSlice:0
+                         sourceLevel:mip
+                        sourceOrigin:MTLOriginMake(0, 0, 0)
+                          sourceSize:MTLSizeMake(dim, dim, 1)
+                            toBuffer:metal_direct::mtlBuffer(WMT::Buffer{readBuf.handle})
+                   destinationOffset:0
+              destinationBytesPerRow:dim * 4u
+            destinationBytesPerImage:0];
+        [comp endEncoding];
+      }
+      const auto seq = queue.metal4()->commitCommandBuffer(cbRec, NULL_OBJECT_HANDLE, 0.0, {});
+      check(seq != 0u && queue.metal4()->waitForSeq(seq), "Suite 9 readback CB failed");
+      std::memcpy(out.data(), readPtr, out.size());
+      return out;
+    };
+
+    const auto mip0Bytes = readMip(0u, 16u);
+    const auto mip1Bytes = readMip(1u, 8u);
+    check(mip0Bytes[0] == 0x42u && mip0Bytes.back() == 0x42u,
+          "Suite 9 mip 0 must reflect post-zero-init upload (Fragment->Blit barrier)");
+    check(mip1Bytes[0] == 0x00u && mip1Bytes.back() == 0x00u,
+          "Suite 9 mip 1 must be exact 0x00 from GPU MTLLoadActionClear zero-init");
+  }
+
+  // 2) Concurrent static + transient ResidencySetTracker split-lock stress + ScopedResidencyPin >8!
+  {
+    ResidencySetTracker residency;
+    residency.init(wmtDev);
+    std::vector<id<MTLBuffer>> staticBufs;
+    std::vector<id<MTLBuffer>> transBufs;
+    for (int i = 0; i < 12; ++i) {
+      staticBufs.push_back([dev newBufferWithLength:256
+                                            options:MTLResourceStorageModeShared |
+                                                    MTLResourceHazardTrackingModeUntracked]);
+      transBufs.push_back([dev newBufferWithLength:256
+                                           options:MTLResourceStorageModeShared |
+                                                   MTLResourceHazardTrackingModeUntracked]);
+    }
+    std::atomic<bool> start{false};
+    std::thread tStatic([&]() {
+      while (!start.load(std::memory_order_acquire)) {}
+      for (int iter = 0; iter < 300; ++iter) {
+        for (int i = 0; i < 6; ++i) {
+          const obj_handle_t h = reinterpret_cast<obj_handle_t>((__bridge void*)staticBufs[i]);
+          residency.addAllocation(h);
+          residency.removeAllocation(h);
+        }
+        residency.commitIfDirty();
+      }
+    });
+    std::thread tTransient([&]() {
+      while (!start.load(std::memory_order_acquire)) {}
+      for (int iter = 0; iter < 300; ++iter) {
+        ScopedResidencyPin pin(&residency);
+        for (int i = 0; i < 12; ++i) {  // > 8 inline capacity exercises overflow vector too!
+          pin.pin(reinterpret_cast<obj_handle_t>((__bridge void*)transBufs[i]));
+        }
+        residency.commitIfDirty();
+      }
+    });
+    start.store(true, std::memory_order_release);
+    tStatic.join();
+    tTransient.join();
+    residency.noteCompletedSeq(1000000u);
+    residency.commitIfDirty();
+    check(residency.deferredRemovalCountForTest() == 0u,
+          "Suite 9 all split-lock deferred removals must retire cleanly");
+    residency.shutdown();
+    for (id<MTLBuffer> b : staticBufs) [b release];
+    for (id<MTLBuffer> b : transBufs) [b release];
+  }
+
+  // 3) 72-CB burst (>64 pooled feedback slots) POD CommitCompletionCallback stress!
+  {
+    ResidencySetTracker residency;
+    residency.init(wmtDev);
+    auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+    check(m4 != nullptr, "Suite 9 Metal4Context::create failed");
+    std::atomic<std::uint32_t> doneCount{0u};
+    const auto onPodDone = [](void* ud, bool ok, double, double) noexcept {
+      if (!ok) std::abort();
+      static_cast<std::atomic<std::uint32_t>*>(ud)->fetch_add(1u, std::memory_order_acq_rel);
+    };
+    constexpr std::uint32_t kBurst = 72u;
+    for (std::uint32_t i = 0u; i < kBurst; ++i) {
+      auto rec = m4->beginCommandBuffer();
+      check(rec.valid(), "Suite 9 beginCommandBuffer failed");
+      const auto seq = m4->commitCommandBuffer(
+          rec, NULL_OBJECT_HANDLE, 0.0,
+          metal4::Metal4Context::CommitCompletionCallback{onPodDone, &doneCount});
+      check(seq != 0u, "Suite 9 commitCommandBuffer failed");
+    }
+    m4->waitUntilIdle();
+    check(doneCount.load(std::memory_order_acquire) == kBurst,
+          "Suite 9 all 72 POD completion callbacks must execute cleanly");
+    m4.reset();
+    residency.shutdown();
+  }
+
+  [dev release];
+  std::printf(
+      "PASS: wave6-suite9-gpu-zero-init-clear-residency-split-and-pod-completion-pool (72 CBs)\n");
+}
+
 }  // namespace
 
 int main() {
@@ -883,7 +1070,8 @@ int main() {
     testSuite6AllocatorWaitNoAbBaDeadlock();
     testSuite7ResidencySetDeferredRetirement();
     testSuite8SerializerFlushConcurrentCompileSafety();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 8 SUITES PASSED\n");
+    testSuite9GpuZeroInitClearResidencySplitAndCompletionPool();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 9 SUITES PASSED\n");
   }
   return 0;
 }
