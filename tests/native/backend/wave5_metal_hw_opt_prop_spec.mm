@@ -328,10 +328,10 @@ void testSuite1VertexDescriptorAndStageIn() {
   facts.validOffsetMask = 1u;
   facts.strides[0] = 44u;
 
-  shaders::VertexDescriptorSpec spec;
-  check(shaders::buildProgrammableVertexDescriptorSpec(decl, vsSem, facts, /*indexed=*/true,
-                                                       /*baseVertex=*/4, spec),
-        "programmable stage_in spec builds for supported D3DDECLTYPEs");
+  const auto maybeSpec = shaders::buildProgrammableVertexDescriptorSpec(
+      decl, vsSem, facts, /*indexed=*/true, /*baseVertex=*/4);
+  check(maybeSpec.has_value(), "programmable stage_in spec builds for supported D3DDECLTYPEs");
+  const auto& spec = *maybeSpec;
   check(spec.attributeCount == 8u, "all 8 attributes encoded");
   check(spec.layoutCount == 1u && spec.layouts[0].stride == 44u, "stream 0 buffer layout stride");
   check(spec.attributes[1].format == shaders::VertexAttrMetalFormat::UChar4NormalizedBGRA,
@@ -341,9 +341,8 @@ void testSuite1VertexDescriptorAndStageIn() {
   check(spec.attributes[6].format == shaders::VertexAttrMetalFormat::UInt,
         "UDEC3 unpacks via UInt");
 
-  shaders::VertexDescriptorSpec badSpec;
   check(!shaders::buildProgrammableVertexDescriptorSpec(decl, vsSem, facts, /*indexed=*/true,
-                                                        /*baseVertex=*/-1, badSpec),
+                                                        /*baseVertex=*/-1).has_value(),
         "negative baseVertex falls back off stage_in");
 
   ffp::FixedFunctionVertexLayout ffpLayout{};
@@ -353,10 +352,10 @@ void testSuite1VertexDescriptorAndStageIn() {
   ffpLayout.positionOffset = 0u;
   ffpLayout.hasDiffuse = true;
   ffpLayout.diffuseOffset = 16u;
-  shaders::VertexDescriptorSpec ffpSpec;
-  check(ffp::buildFfpVertexDescriptorSpec(ffpLayout, sizeof(Vertex), true, true, ffpSpec),
-        "FFP stage_in descriptor builds for XYZRHW|DIFFUSE");
-  check(ffpSpec.attributeCount == 2u, "FFP has pos+diffuse");
+  const auto maybeFfpSpec =
+      ffp::buildFfpVertexDescriptorSpec(ffpLayout, sizeof(Vertex), true, true);
+  check(maybeFfpSpec.has_value(), "FFP stage_in descriptor builds for XYZRHW|DIFFUSE");
+  check(maybeFfpSpec->attributeCount == 2u, "FFP has pos+diffuse");
 
   // Live Metal render oracle with FFP [[stage_in]]:
   //   - Indexed draw with baseVertex = 4 (second quad in same VB, green)

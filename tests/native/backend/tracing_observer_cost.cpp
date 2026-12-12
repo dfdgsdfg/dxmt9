@@ -104,7 +104,7 @@ uint64_t parse_receipt_integer(const std::string& receipt, const char* key) {
 
 bool write_file(const std::filesystem::path& path, std::string_view contents) {
   dxmt9::tracing::detail::AtomicArtifact output(path.string());
-  return output.open() && output.write(contents.data(), contents.size()) && output.commit();
+  return output.open() && output.write(contents) && output.commit();
 }
 
 }  // namespace

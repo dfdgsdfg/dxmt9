@@ -844,7 +844,7 @@ bool write_raw(Session& s, std::chrono::steady_clock::time_point deadline) {
   const std::string text = out.str();
   if (std::chrono::steady_clock::now() >= deadline) return false;
   detail::AtomicArtifact artifact(s.raw_path);
-  return artifact.open() && artifact.write(text.data(), text.size()) && artifact.commit();
+  return artifact.open() && artifact.write(text) && artifact.commit();
 }
 
 bool publish_receipt(Session& s, const char* status, const char* flush_status,
@@ -1052,7 +1052,7 @@ bool publish_receipt(Session& s, const char* status, const char* flush_status,
         << ",\"sha256\":\"" << (raw_exists ? sha256_file(s.raw_path) : "") << "\"}}\n";
     const std::string text = out.str();
     detail::AtomicArtifact artifact(s.receipt_path);
-    return artifact.open() && artifact.write(text.data(), text.size()) && artifact.commit();
+    return artifact.open() && artifact.write(text) && artifact.commit();
   } catch (...) {
     return false;
   }
@@ -1145,7 +1145,7 @@ void publish_completion_proof(Session& s) noexcept {
         << "\",\"candidate_receipt_sha256\":\"" << sha256_file(s.receipt_path) << "\"}\n";
     const std::string bytes = out.str();
     detail::AtomicArtifact proof(s.receipt_path + ".completion.json");
-    if (proof.open() && proof.write(bytes.data(), bytes.size())) (void)proof.commit();
+    if (proof.open() && proof.write(bytes)) (void)proof.commit();
   } catch (...) {
     // A missing proof is unqualified evidence; never retry as another success.
   }
@@ -1585,8 +1585,10 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
       } catch (...) {
         ::close(s.spool_fd);
         s.spool_fd = -1;
+        ::unlink(s.spool_path.c_str());
         s.drain_done.store(true, std::memory_order_release);
-        throw;
+        report_start_rejection("diagnostic worker thread creation failed");
+        return false;
       }
       const auto ready_deadline =
           std::chrono::steady_clock::now() +

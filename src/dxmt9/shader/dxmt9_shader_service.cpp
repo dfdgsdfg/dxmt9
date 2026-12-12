@@ -7,6 +7,7 @@
 #include <execinfo.h>
 #endif
 
+#include <cstdlib>
 #include <mutex>
 #include <unordered_map>
 
@@ -65,7 +66,7 @@ u64 compile(const WinemetalShaderCompileRequest& request) {
           dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-shader-service", "bt[%d]=%s", i,
                             symbols[i]);
         }
-        free(symbols);
+        std::free(symbols);
       }
     }
 #endif

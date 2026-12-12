@@ -674,8 +674,7 @@ ExportResult export_pftrace(std::span<const TraceEvent> events, const char* path
       return result;
 
     AtomicArtifact output(path);
-    if (!output.open() || !output.write(read_state->bytes.data(), read_state->bytes.size()))
-      return result;
+    if (!output.open() || !output.write(read_state->bytes)) return result;
     result.success = output.commit();
     return result;
   } catch (...) {
