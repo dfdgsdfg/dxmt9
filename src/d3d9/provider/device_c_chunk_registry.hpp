@@ -24,7 +24,7 @@ public:
   static constexpr bool kRetainCallbackNonReentrant = true;
   static_assert(std::is_nothrow_invocable_r_v<void, RetainFn, std::uint32_t, void*>);
 
-  WireObjectRegistry();
+  WireObjectRegistry() noexcept;
   ~WireObjectRegistry();
   WireObjectRegistry(const WireObjectRegistry&) = delete;
   WireObjectRegistry& operator=(const WireObjectRegistry&) = delete;

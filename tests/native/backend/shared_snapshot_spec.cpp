@@ -6,7 +6,7 @@
 
 // Counting sink proves adapters neither poll nor measure phase clocks again.
 namespace dxmt9::tracing {
-std::atomic<bool> g_trace_enabled{true};
+std::atomic<bool> traceEnabled{true};
 static std::uint64_t generation = 7, clockReads = 0, losses = 0;
 static bool selected = true;
 static std::vector<TraceEvent> records;
@@ -104,7 +104,7 @@ int main() {
   }
   assert(records.empty());
   records.clear();
-  g_trace_enabled = false;
+  traceEnabled = false;
   const auto reads = clockReads;
   observations::SnapshotSink off(observations::Source::PerfFrame, 1, 0);
   assert(!off.value(0, 1) && clockReads == reads && records.empty());

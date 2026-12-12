@@ -158,15 +158,15 @@ struct TraceScope {
 
 // This is the sole hot-path gate. It is false for every SDK-free or
 // runtime-disabled build and becomes true only after a session is armed.
-extern std::atomic<bool> g_trace_enabled;
-extern std::atomic<bool> g_trace_detail_enabled;
-extern std::atomic<uint64_t> g_trace_owner_registration_generation;
+extern std::atomic<bool> traceEnabled;
+extern std::atomic<bool> traceDetailEnabled;
+extern std::atomic<uint64_t> traceOwnerRegistrationGeneration;
 bool session_configured() noexcept;
 inline bool enabled() noexcept {
-  return g_trace_enabled.load(std::memory_order_relaxed);
+  return traceEnabled.load(std::memory_order_relaxed);
 }
 inline bool enabled_detail() noexcept {
-  return g_trace_detail_enabled.load(std::memory_order_relaxed);
+  return traceDetailEnabled.load(std::memory_order_relaxed);
 }
 uint64_t now_ns() noexcept;
 uint64_t clock_resolution_ns() noexcept;

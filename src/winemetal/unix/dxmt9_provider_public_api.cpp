@@ -4,26 +4,26 @@
 
 namespace {
 
-thread_local std::string gShaderSourceScratch;
+thread_local std::string shaderSourceScratch;
 
 const char* shaderSourceLocal(dxmt9_u64 shaderHandle) {
   const dxmt9_u64 size = dxmt9_provider_service_shader_source_size(shaderHandle);
   if (size == 0) {
-    gShaderSourceScratch.clear();
+    shaderSourceScratch.clear();
     return nullptr;
   }
 
-  gShaderSourceScratch.assign(static_cast<size_t>(size) + 1u, '\0');
+  shaderSourceScratch.assign(static_cast<size_t>(size) + 1u, '\0');
   const dxmt9_u64 bytesWritten = dxmt9_provider_service_shader_source_copy(
-      shaderHandle, gShaderSourceScratch.data(),
-      static_cast<dxmt9_u64>(gShaderSourceScratch.size()));
+      shaderHandle, shaderSourceScratch.data(),
+      static_cast<dxmt9_u64>(shaderSourceScratch.size()));
   if (bytesWritten == 0) {
-    gShaderSourceScratch.clear();
+    shaderSourceScratch.clear();
     return nullptr;
   }
 
-  gShaderSourceScratch.resize(static_cast<size_t>(bytesWritten));
-  return gShaderSourceScratch.c_str();
+  shaderSourceScratch.resize(static_cast<size_t>(bytesWritten));
+  return shaderSourceScratch.c_str();
 }
 
 }  // namespace

@@ -8,7 +8,7 @@ namespace {
 
 using dxmt9::wsi::SurfaceProtocol;
 
-std::atomic<bool> g_unsupportedLogged{false};
+std::atomic<bool> unsupportedLogged{false};
 
 void logWsiFailure(const char* stage, HWND hwnd, int status) noexcept {
   dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-wsi",
@@ -21,7 +21,7 @@ void logWsiFailure(const char* stage, HWND hwnd, int status) noexcept {
 
 void logUnsupportedOnce(HWND hwnd, int status) noexcept {
   bool expected = false;
-  if (g_unsupportedLogged.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+  if (unsupportedLogged.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
     logWsiFailure("query", hwnd, status);
   }
 }

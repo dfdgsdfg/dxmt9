@@ -544,42 +544,42 @@ bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmByt
 // ---------------------------------------------------------------------
 
 namespace {
-std::atomic<bool> g_archiveLoadPending{false};
-std::mutex g_archiveLoadCvMutex;
-std::condition_variable g_archiveLoadCv;
-WMT::Reference<WMT::BinaryArchive> g_loadedArchive{};
-obj_handle_t g_loadedArchiveDevice = NULL_OBJECT_HANDLE;
-std::atomic<std::uint64_t> g_entriesCompiledTotal{0};
+std::atomic<bool> archiveLoadPending{false};
+std::mutex archiveLoadCvMutex;
+std::condition_variable archiveLoadCv;
+WMT::Reference<WMT::BinaryArchive> loadedArchive{};
+obj_handle_t loadedArchiveDevice = NULL_OBJECT_HANDLE;
+std::atomic<std::uint64_t> entriesCompiledTotal{0};
 
 void finishArchiveLoadPending() noexcept {
   {
-    std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
-    g_archiveLoadPending.store(false, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
+    archiveLoadPending.store(false, std::memory_order_release);
   }
-  g_archiveLoadCv.notify_all();
+  archiveLoadCv.notify_all();
 }
 }  // namespace
 
 bool archiveLoadInFlight() noexcept {
-  return g_archiveLoadPending.load(std::memory_order_acquire);
+  return archiveLoadPending.load(std::memory_order_acquire);
 }
 
 void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept {
-  if (!g_archiveLoadPending.load(std::memory_order_acquire) || maxWaitMs == 0u) {
+  if (!archiveLoadPending.load(std::memory_order_acquire) || maxWaitMs == 0u) {
     return;
   }
-  std::unique_lock<std::mutex> lock(g_archiveLoadCvMutex);
-  g_archiveLoadCv.wait_for(lock, std::chrono::milliseconds(maxWaitMs),
-                           []() { return !g_archiveLoadPending.load(std::memory_order_acquire); });
+  std::unique_lock<std::mutex> lock(archiveLoadCvMutex);
+  archiveLoadCv.wait_for(lock, std::chrono::milliseconds(maxWaitMs),
+                         []() { return !archiveLoadPending.load(std::memory_order_acquire); });
 }
 
 WMT::Reference<WMT::BinaryArchive> loadedArchiveForDevice(WMT::Device device) noexcept {
   if (!device) {
     return {};
   }
-  std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
-  if (g_loadedArchiveDevice == device.handle && g_loadedArchive) {
-    return g_loadedArchive;
+  std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
+  if (loadedArchiveDevice == device.handle && loadedArchive) {
+    return loadedArchive;
   }
   return {};
 }
@@ -590,10 +590,10 @@ void clearLoadedArchiveForDevice(WMT::Device device) noexcept {
   }
   WMT::Reference<WMT::BinaryArchive> released{};
   {
-    std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
-    if (g_loadedArchiveDevice == device.handle) {
-      released = std::move(g_loadedArchive);
-      g_loadedArchiveDevice = NULL_OBJECT_HANDLE;
+    std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
+    if (loadedArchiveDevice == device.handle) {
+      released = std::move(loadedArchive);
+      loadedArchiveDevice = NULL_OBJECT_HANDLE;
     }
   }
   if (released) {
@@ -602,11 +602,11 @@ void clearLoadedArchiveForDevice(WMT::Device device) noexcept {
 }
 
 void noteArchiveEntryCompiled() noexcept {
-  g_entriesCompiledTotal.fetch_add(1, std::memory_order_relaxed);
+  entriesCompiledTotal.fetch_add(1, std::memory_order_relaxed);
 }
 
 std::uint64_t archiveEntriesCompiledTotal() noexcept {
-  return g_entriesCompiledTotal.load(std::memory_order_relaxed);
+  return entriesCompiledTotal.load(std::memory_order_relaxed);
 }
 
 std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
@@ -619,10 +619,10 @@ std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
   }
   ensureParentDir(archivePath);
   {
-    std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
-    g_loadedArchive = {};
-    g_loadedArchiveDevice = NULL_OBJECT_HANDLE;
-    g_archiveLoadPending.store(true, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
+    loadedArchive = {};
+    loadedArchiveDevice = NULL_OBJECT_HANDLE;
+    archiveLoadPending.store(true, std::memory_order_release);
   }
 
   const auto maxPrewarmBytes = resolveMaxPrewarmBytes();
@@ -652,9 +652,9 @@ std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
         const auto start = std::chrono::steady_clock::now();
         auto loaded = run(device, archivePath, Mode::Full);
         {
-          std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
-          g_loadedArchive = loaded;
-          g_loadedArchiveDevice = loaded ? device.handle : NULL_OBJECT_HANDLE;
+          std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
+          loadedArchive = loaded;
+          loadedArchiveDevice = loaded ? device.handle : NULL_OBJECT_HANDLE;
         }
         if (onAttach) {
           onAttach(std::move(loaded));

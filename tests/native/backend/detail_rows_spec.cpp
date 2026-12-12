@@ -7,7 +7,7 @@
 #include <cstring>
 
 namespace dxmt9::tracing {
-std::atomic<bool> g_trace_enabled{true};
+std::atomic<bool> traceEnabled{true};
 uint64_t capture_generation() noexcept {
   return 7;
 }

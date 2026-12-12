@@ -21,16 +21,16 @@ struct ShaderBlob {
   u64 sourceHash = 0;
 };
 
-std::mutex gShaderBlobMutex;
-std::unordered_map<u64, ShaderBlob> gShaderBlobRegistry;
-u64 gNextShaderBlobHandle = 1;
+std::mutex shaderBlobMutex;
+std::unordered_map<u64, ShaderBlob> shaderBlobRegistry;
+u64 nextShaderBlobHandle = 1;
 
 u64 registerShaderBlob(std::string source) {
-  std::lock_guard lock(gShaderBlobMutex);
-  const u64 handle = gNextShaderBlobHandle++;
+  std::lock_guard lock(shaderBlobMutex);
+  const u64 handle = nextShaderBlobHandle++;
   const u64 sourceHash = dxmt9::util::fnv1a64(source);
-  gShaderBlobRegistry.emplace(handle,
-                              ShaderBlob{.source = std::move(source), .sourceHash = sourceHash});
+  shaderBlobRegistry.emplace(handle,
+                             ShaderBlob{.source = std::move(source), .sourceHash = sourceHash});
   dxmt9::util::logf(dxmt9::util::LogLevel::Debug, "dxmt9-shader-service",
                     "compiled shader handle=%llu source-hash=0x%llx",
                     static_cast<unsigned long long>(handle),
@@ -74,24 +74,24 @@ u64 compile(const WinemetalShaderCompileRequest& request) {
 }
 
 std::string source(u64 shaderHandle) {
-  std::lock_guard lock(gShaderBlobMutex);
-  if (auto it = gShaderBlobRegistry.find(shaderHandle); it != gShaderBlobRegistry.end()) {
+  std::lock_guard lock(shaderBlobMutex);
+  if (auto it = shaderBlobRegistry.find(shaderHandle); it != shaderBlobRegistry.end()) {
     return it->second.source;
   }
   return {};
 }
 
 u64 sourceSize(u64 shaderHandle) {
-  std::lock_guard lock(gShaderBlobMutex);
-  if (auto it = gShaderBlobRegistry.find(shaderHandle); it != gShaderBlobRegistry.end()) {
+  std::lock_guard lock(shaderBlobMutex);
+  if (auto it = shaderBlobRegistry.find(shaderHandle); it != shaderBlobRegistry.end()) {
     return static_cast<u64>(it->second.source.size());
   }
   return 0;
 }
 
 void destroy(u64 shaderHandle) {
-  std::lock_guard lock(gShaderBlobMutex);
-  gShaderBlobRegistry.erase(shaderHandle);
+  std::lock_guard lock(shaderBlobMutex);
+  shaderBlobRegistry.erase(shaderHandle);
 }
 
 }  // namespace shader_service

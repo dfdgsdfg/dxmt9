@@ -59,8 +59,8 @@ constexpr uint32_t kD3DFmtP8 = 41u;
 // Values stay within 32 bits so WoW64 and x64 observe the same token.
 constexpr uint64_t kDxmtSharedHandlePrefix = 0xd9000000ull;
 constexpr uint64_t kDxmtSharedHandleMask = 0xff000000ull;
-std::atomic<uint32_t> gNextSharedHandle{1u};
-std::mutex gSharedResourceMutex;
+std::atomic<uint32_t> nextSharedHandle{1u};
+std::mutex sharedResourceMutex;
 
 struct SharedTextureSignature {
   uint32_t width = 0;
@@ -110,9 +110,9 @@ struct SharedSurfaceEntry {
   std::shared_ptr<dxmt9::core::Surface> resource;
 };
 
-std::unordered_map<uint64_t, SharedTextureEntry> gSharedTextures;
-std::unordered_map<uint64_t, SharedBufferEntry> gSharedBuffers;
-std::unordered_map<uint64_t, SharedSurfaceEntry> gSharedSurfaces;
+std::unordered_map<uint64_t, SharedTextureEntry> sharedTextures;
+std::unordered_map<uint64_t, SharedBufferEntry> sharedBuffers;
+std::unordered_map<uint64_t, SharedSurfaceEntry> sharedSurfaces;
 
 bool isDxmtSharedHandle(uint64_t handle) {
   return handle <= 0xffffffffull && (handle & kDxmtSharedHandleMask) == kDxmtSharedHandlePrefix;
@@ -121,10 +121,10 @@ bool isDxmtSharedHandle(uint64_t handle) {
 uint64_t allocateSharedHandleLocked() {
   for (;;) {
     const uint64_t sequence =
-        gNextSharedHandle.fetch_add(1u, std::memory_order_relaxed) & 0x00ffffffu;
+        nextSharedHandle.fetch_add(1u, std::memory_order_relaxed) & 0x00ffffffu;
     const uint64_t handle = kDxmtSharedHandlePrefix | (sequence == 0u ? 1u : sequence);
-    if (!gSharedTextures.contains(handle) && !gSharedBuffers.contains(handle) &&
-        !gSharedSurfaces.contains(handle)) {
+    if (!sharedTextures.contains(handle) && !sharedBuffers.contains(handle) &&
+        !sharedSurfaces.contains(handle)) {
       return handle;
     }
   }
@@ -550,9 +550,9 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
   }
   std::shared_ptr<dxmt9::core::Texture> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
-    const auto entry = gSharedTextures.find(*sharedHandle);
-    if (entry != gSharedTextures.end()) {
+    std::lock_guard lock(sharedResourceMutex);
+    const auto entry = sharedTextures.find(*sharedHandle);
+    if (entry != sharedTextures.end()) {
       if (entry->second.signature != sharedSignature) {
         return nullptr;
       }
@@ -574,9 +574,9 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
   out->sharedOpened = static_cast<bool>(sharedSource);
   initPalettizedTexture(out, fmt);
   if (sharedHandle && *sharedHandle == 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
+    std::lock_guard lock(sharedResourceMutex);
     const uint64_t handle = allocateSharedHandleLocked();
-    gSharedTextures.emplace(handle, SharedTextureEntry{sharedSignature, tex});
+    sharedTextures.emplace(handle, SharedTextureEntry{sharedSignature, tex});
     *sharedHandle = handle;
   }
   return out;
@@ -608,9 +608,9 @@ extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* d, ui
   }
   std::shared_ptr<dxmt9::core::Texture> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
-    const auto entry = gSharedTextures.find(*sharedHandle);
-    if (entry != gSharedTextures.end()) {
+    std::lock_guard lock(sharedResourceMutex);
+    const auto entry = sharedTextures.find(*sharedHandle);
+    if (entry != sharedTextures.end()) {
       if (entry->second.signature != sharedSignature) {
         return nullptr;
       }
@@ -629,9 +629,9 @@ extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* d, ui
   out->sharedOpened = static_cast<bool>(sharedSource);
   initPalettizedTexture(out, fmt);
   if (sharedHandle && *sharedHandle == 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
+    std::lock_guard lock(sharedResourceMutex);
     const uint64_t handle = allocateSharedHandleLocked();
-    gSharedTextures.emplace(handle, SharedTextureEntry{sharedSignature, tex});
+    sharedTextures.emplace(handle, SharedTextureEntry{sharedSignature, tex});
     *sharedHandle = handle;
   }
   return out;
@@ -667,9 +667,9 @@ extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(D9CDevice* d, 
   }
   std::shared_ptr<dxmt9::core::Texture> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
-    const auto entry = gSharedTextures.find(*sharedHandle);
-    if (entry != gSharedTextures.end()) {
+    std::lock_guard lock(sharedResourceMutex);
+    const auto entry = sharedTextures.find(*sharedHandle);
+    if (entry != sharedTextures.end()) {
       if (entry->second.signature != sharedSignature) {
         return nullptr;
       }
@@ -688,9 +688,9 @@ extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(D9CDevice* d, 
   out->sharedOpened = static_cast<bool>(sharedSource);
   initPalettizedTexture(out, fmt);
   if (sharedHandle && *sharedHandle == 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
+    std::lock_guard lock(sharedResourceMutex);
     const uint64_t handle = allocateSharedHandleLocked();
-    gSharedTextures.emplace(handle, SharedTextureEntry{sharedSignature, tex});
+    sharedTextures.emplace(handle, SharedTextureEntry{sharedSignature, tex});
     *sharedHandle = handle;
   }
   return out;
@@ -711,9 +711,9 @@ extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(D9CDevice* d, ui
   const SharedBufferSignature sharedSignature{len, usage, fvf, pool, 1u};
   std::shared_ptr<dxmt9::core::Buffer> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
-    const auto entry = gSharedBuffers.find(*sharedHandle);
-    if (entry != gSharedBuffers.end()) {
+    std::lock_guard lock(sharedResourceMutex);
+    const auto entry = sharedBuffers.find(*sharedHandle);
+    if (entry != sharedBuffers.end()) {
       if (entry->second.signature != sharedSignature) {
         return nullptr;
       }
@@ -734,9 +734,9 @@ extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(D9CDevice* d, ui
   out->desc.format = 0;
   out->sharedOpened = static_cast<bool>(sharedSource);
   if (sharedHandle && *sharedHandle == 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
+    std::lock_guard lock(sharedResourceMutex);
     const uint64_t handle = allocateSharedHandleLocked();
-    gSharedBuffers.emplace(handle, SharedBufferEntry{sharedSignature, buf});
+    sharedBuffers.emplace(handle, SharedBufferEntry{sharedSignature, buf});
     *sharedHandle = handle;
   }
   return out;
@@ -757,9 +757,9 @@ extern "C" D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice* d, uin
   const SharedBufferSignature sharedSignature{len, usage, fmt, pool, 2u};
   std::shared_ptr<dxmt9::core::Buffer> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
-    const auto entry = gSharedBuffers.find(*sharedHandle);
-    if (entry != gSharedBuffers.end()) {
+    std::lock_guard lock(sharedResourceMutex);
+    const auto entry = sharedBuffers.find(*sharedHandle);
+    if (entry != sharedBuffers.end()) {
       if (entry->second.signature != sharedSignature) {
         return nullptr;
       }
@@ -784,9 +784,9 @@ extern "C" D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice* d, uin
   }
   out->sharedOpened = static_cast<bool>(sharedSource);
   if (sharedHandle && *sharedHandle == 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
+    std::lock_guard lock(sharedResourceMutex);
     const uint64_t handle = allocateSharedHandleLocked();
-    gSharedBuffers.emplace(handle, SharedBufferEntry{sharedSignature, buf});
+    sharedBuffers.emplace(handle, SharedBufferEntry{sharedSignature, buf});
     *sharedHandle = handle;
   }
   return out;
@@ -809,9 +809,9 @@ extern "C" D9CSurface* dxmt9c_device_create_render_target(D9CDevice* d, uint32_t
   const SharedSurfaceSignature sharedSignature{w, h, fmt, msType, msQuality, lockable, 0u, 1u};
   std::shared_ptr<dxmt9::core::Surface> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
-    const auto entry = gSharedSurfaces.find(*sharedHandle);
-    if (entry != gSharedSurfaces.end()) {
+    std::lock_guard lock(sharedResourceMutex);
+    const auto entry = sharedSurfaces.find(*sharedHandle);
+    if (entry != sharedSurfaces.end()) {
       if (entry->second.signature != sharedSignature) {
         return nullptr;
       }
@@ -828,9 +828,9 @@ extern "C" D9CSurface* dxmt9c_device_create_render_target(D9CDevice* d, uint32_t
   auto* out = new D9CSurface{surf, nullptr, 0u, d};
   out->sharedOpened = static_cast<bool>(sharedSource);
   if (sharedHandle && *sharedHandle == 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
+    std::lock_guard lock(sharedResourceMutex);
     const uint64_t handle = allocateSharedHandleLocked();
-    gSharedSurfaces.emplace(handle, SharedSurfaceEntry{sharedSignature, surf});
+    sharedSurfaces.emplace(handle, SharedSurfaceEntry{sharedSignature, surf});
     *sharedHandle = handle;
   }
   return out;
@@ -852,9 +852,9 @@ extern "C" D9CSurface* dxmt9c_device_create_depth_stencil(D9CDevice* d, uint32_t
   const SharedSurfaceSignature sharedSignature{w, h, fmt, msType, msQuality, discard, 0u, 2u};
   std::shared_ptr<dxmt9::core::Surface> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
-    const auto entry = gSharedSurfaces.find(*sharedHandle);
-    if (entry != gSharedSurfaces.end()) {
+    std::lock_guard lock(sharedResourceMutex);
+    const auto entry = sharedSurfaces.find(*sharedHandle);
+    if (entry != sharedSurfaces.end()) {
       if (entry->second.signature != sharedSignature) {
         return nullptr;
       }
@@ -871,9 +871,9 @@ extern "C" D9CSurface* dxmt9c_device_create_depth_stencil(D9CDevice* d, uint32_t
   auto* out = new D9CSurface{surf, nullptr, 0u, d};
   out->sharedOpened = static_cast<bool>(sharedSource);
   if (sharedHandle && *sharedHandle == 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
+    std::lock_guard lock(sharedResourceMutex);
     const uint64_t handle = allocateSharedHandleLocked();
-    gSharedSurfaces.emplace(handle, SharedSurfaceEntry{sharedSignature, surf});
+    sharedSurfaces.emplace(handle, SharedSurfaceEntry{sharedSignature, surf});
     *sharedHandle = handle;
   }
   return out;
@@ -891,9 +891,9 @@ extern "C" D9CSurface* dxmt9c_device_create_offscreen_surface(D9CDevice* d, uint
   const SharedSurfaceSignature sharedSignature{w, h, fmt, 0u, 0u, 0u, pool, 3u};
   std::shared_ptr<dxmt9::core::Surface> sharedSource;
   if (sharedHandle && *sharedHandle != 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
-    const auto entry = gSharedSurfaces.find(*sharedHandle);
-    if (entry != gSharedSurfaces.end()) {
+    std::lock_guard lock(sharedResourceMutex);
+    const auto entry = sharedSurfaces.find(*sharedHandle);
+    if (entry != sharedSurfaces.end()) {
       if (entry->second.signature != sharedSignature) {
         return nullptr;
       }
@@ -910,9 +910,9 @@ extern "C" D9CSurface* dxmt9c_device_create_offscreen_surface(D9CDevice* d, uint
   auto* out = new D9CSurface{surf, nullptr, 0u, d};
   out->sharedOpened = static_cast<bool>(sharedSource);
   if (sharedHandle && *sharedHandle == 0u) {
-    std::lock_guard lock(gSharedResourceMutex);
+    std::lock_guard lock(sharedResourceMutex);
     const uint64_t handle = allocateSharedHandleLocked();
-    gSharedSurfaces.emplace(handle, SharedSurfaceEntry{sharedSignature, surf});
+    sharedSurfaces.emplace(handle, SharedSurfaceEntry{sharedSignature, surf});
     *sharedHandle = handle;
   }
   return out;

@@ -49,9 +49,9 @@
 
 namespace dxmt9::tracing {
 
-std::atomic<bool> g_trace_enabled{false};
-std::atomic<bool> g_trace_detail_enabled{false};
-std::atomic<uint64_t> g_trace_owner_registration_generation{0};
+std::atomic<bool> traceEnabled{false};
+std::atomic<bool> traceDetailEnabled{false};
+std::atomic<uint64_t> traceOwnerRegistrationGeneration{0};
 
 namespace {
 
@@ -1169,8 +1169,8 @@ void publish_completion_proof(Session& s) noexcept {
   disable_owner_registration();
   closeAdmission(s.admission_gate);
   s.state.store(TraceState::Closing, std::memory_order_release);
-  g_trace_enabled.store(false, std::memory_order_release);
-  g_trace_detail_enabled.store(false, std::memory_order_relaxed);
+  traceEnabled.store(false, std::memory_order_release);
+  traceDetailEnabled.store(false, std::memory_order_relaxed);
   s.stopped_ns = now_ns();
   s.decision_deadline_ns = s.stopped_ns + uint64_t(s.deadline_ms) * 1000000;
   s.state.store(TraceState::Draining, std::memory_order_release);
@@ -1600,7 +1600,7 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
     enable_owner_registration(generation);
 
     s.state.store(TraceState::Armed, std::memory_order_release);
-    g_trace_detail_enabled.store(false, std::memory_order_relaxed);
+    traceDetailEnabled.store(false, std::memory_order_relaxed);
     const bool detail_enabled = std::find(parsed.categories.begin(), parsed.categories.end(),
                                           "detail") != parsed.categories.end();
     s.controller_done.store(false, std::memory_order_release);
@@ -1630,8 +1630,8 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
             return;
           }
 
-          g_trace_detail_enabled.store(detail_enabled, std::memory_order_relaxed);
-          g_trace_enabled.store(true, std::memory_order_release);
+          traceDetailEnabled.store(detail_enabled, std::memory_order_relaxed);
+          traceEnabled.store(true, std::memory_order_release);
           const auto collectionEnd =
               std::chrono::steady_clock::now() + std::chrono::milliseconds(s.duration_ms);
           while (!s.stop_requested.load(std::memory_order_acquire)) {
@@ -1663,8 +1663,8 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
     disable_owner_registration();
     s.drain_close.store(true, std::memory_order_release);
     report_start_rejection("exception while preparing trace session");
-    g_trace_enabled.store(false, std::memory_order_release);
-    g_trace_detail_enabled.store(false, std::memory_order_relaxed);
+    traceEnabled.store(false, std::memory_order_release);
+    traceDetailEnabled.store(false, std::memory_order_relaxed);
     s.state.store(TraceState::Failed, std::memory_order_release);
     return false;
   }

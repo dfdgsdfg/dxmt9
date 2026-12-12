@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../metal_base/dxmt9_metal_handle.hpp"
+#include "../metal_base/dxmt9_metal4_recording.hpp"
 #include "../resources/dxmt9_residency_set.hpp"
 
 #include <algorithm>
@@ -161,32 +162,19 @@ private:
   std::vector<Slot> slots_;
 };
 
-/// Active Metal 4 recording borrowed from `Metal4Context` between `beginCommandBuffer`
-/// and `commitCommandBuffer` / `abortCommandBuffer`. All ObjC pointers remain
-/// owned by `Metal4Context`.
-struct Metal4ActiveRecording {
-  void* commandBuffer = nullptr;  // id<MTL4CommandBuffer>
-  std::size_t allocatorSlot = 0;
-  void* vsTable = nullptr;     // id<MTL4ArgumentTable>
-  void* fsTable = nullptr;     // id<MTL4ArgumentTable>
-  void* auxFsTable = nullptr;  // dedicated id<MTL4ArgumentTable> for clear/blit/present
-
-  bool valid() const noexcept { return commandBuffer != nullptr; }
-};
-
 /// Owns the macOS 26+ `MTL4CommandQueue`, allocator ring, reusable command
 /// buffers/argument tables, and completion feedback watermark. Pure C++ header.
-class Metal4Context {
+class Metal4Context final : public Metal4LayerResidencyTarget {
 public:
   static std::unique_ptr<Metal4Context> create(WMT::Device device,
                                                ResidencySetTracker* residencySet) noexcept;
 
-  ~Metal4Context();
+  ~Metal4Context() override;
   Metal4Context(const Metal4Context&) = delete;
   Metal4Context& operator=(const Metal4Context&) = delete;
 
-  void* queueHandle() const noexcept { return queue_; }
-  void ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept;
+  void* queueHandle() const noexcept override { return queue_; }
+  void ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept override;
   void* createArgumentTable(std::uint32_t maxBuffers, std::uint32_t maxTextures,
                             std::uint32_t maxSamplers,
                             bool supportAttributeStrides = false) const noexcept;

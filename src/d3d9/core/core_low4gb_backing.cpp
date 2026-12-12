@@ -12,21 +12,21 @@ namespace {
 using AcquireFn = bool (*)(std::size_t, Low4GBBackingBlock&) noexcept;
 using ReleaseFn = void (*)(Low4GBBackingBlock&) noexcept;
 
-std::atomic<AcquireFn> g_acquireFn{nullptr};
-std::atomic<ReleaseFn> g_releaseFn{nullptr};
-Low4GBBackingBudget g_textureBackingBudget{};
+std::atomic<AcquireFn> low4gbAcquireFn{nullptr};
+std::atomic<ReleaseFn> low4gbReleaseFn{nullptr};
+Low4GBBackingBudget textureBackingBudget{};
 
 }  // namespace
 
 void setLow4GBBackingOps(const Low4GBBackingOps& ops) noexcept {
-  g_acquireFn.store(ops.acquire, std::memory_order_release);
-  g_releaseFn.store(ops.release, std::memory_order_release);
+  low4gbAcquireFn.store(ops.acquire, std::memory_order_release);
+  low4gbReleaseFn.store(ops.release, std::memory_order_release);
 }
 
 Low4GBBackingOps getLow4GBBackingOps() noexcept {
   return Low4GBBackingOps{
-      .acquire = g_acquireFn.load(std::memory_order_acquire),
-      .release = g_releaseFn.load(std::memory_order_acquire),
+      .acquire = low4gbAcquireFn.load(std::memory_order_acquire),
+      .release = low4gbReleaseFn.load(std::memory_order_acquire),
   };
 }
 
@@ -56,7 +56,7 @@ std::size_t low4GBTextureBackingBudgetBytes() noexcept {
 }
 
 Low4GBBackingBudget& low4GBTextureBackingBudget() noexcept {
-  return g_textureBackingBudget;
+  return textureBackingBudget;
 }
 
 }  // namespace dxmt9::core

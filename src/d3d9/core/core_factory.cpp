@@ -1,4 +1,5 @@
 #include "core_private.hpp"
+#include "dxmt9/assert.hpp"
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "config/config.hpp"
@@ -6,7 +7,6 @@
 #include <algorithm>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -229,18 +229,22 @@ Factory::Factory(BackendLimits limits, std::shared_ptr<BackendDevice> backend)
 
 Factory::Factory(BackendLimits limits) : Factory(bootstrapDeviceForTests(limits)) {}
 
-const AdapterInfo& Factory::adapter(size_t index) const {
-  if (index >= adapters_.size()) {
-    throw std::out_of_range("adapter index out of range");
-  }
-  return adapters_[index];
+const AdapterInfo* Factory::tryAdapter(size_t index) const noexcept {
+  return index < adapters_.size() ? &adapters_[index] : nullptr;
 }
 
-const DeviceCaps& Factory::caps(size_t index) const {
-  if (index >= adapterCaps_.size()) {
-    throw std::out_of_range("caps index out of range");
-  }
-  return adapterCaps_[index];
+const DeviceCaps* Factory::tryCaps(size_t index) const noexcept {
+  return index < adapterCaps_.size() ? &adapterCaps_[index] : nullptr;
+}
+
+const AdapterInfo& Factory::adapter(size_t index) const noexcept {
+  DXMT_ASSERT(index < adapters_.size());
+  return adapters_[index < adapters_.size() ? index : 0u];
+}
+
+const DeviceCaps& Factory::caps(size_t index) const noexcept {
+  DXMT_ASSERT(index < adapterCaps_.size());
+  return adapterCaps_[index < adapterCaps_.size() ? index : 0u];
 }
 
 namespace {
@@ -296,20 +300,23 @@ std::array<u8, 16> makeAdapterDeviceIdentifier(u32 vendorId, u32 deviceId,
 }  // namespace
 
 AdapterIdentifier Factory::getAdapterIdentifier(size_t index) const {
-  const auto& info = adapter(index);
+  const auto* info = tryAdapter(index);
+  if (!info) {
+    return {};
+  }
   AdapterIdentifier identifier;
-  identifier.description = info.name;
+  identifier.description = info->name;
   identifier.deviceName = "\\\\.\\DISPLAY1";
   identifier.driver = getenvString("DXMT_ADAPTER_DRIVER");
   if (identifier.driver.empty()) {
     identifier.driver = "nvd3dum.dll";
   }
-  identifier.driverVersion = info.registryId;
+  identifier.driverVersion = info->registryId;
   identifier.vendorId = parseEnvU32Auto("DXMT_ADAPTER_VENDOR_ID").value_or(0x10deu);
   identifier.deviceId = parseEnvU32Auto("DXMT_ADAPTER_DEVICE_ID").value_or(0x0041u);
   identifier.subSysId = 0;
   identifier.revision = 0;
-  identifier.monitor = info.displayId;
+  identifier.monitor = info->displayId;
   // gap.md §C.9: derive a byte-stable per-adapter GUID so apps that
   // use D3DADAPTER_IDENTIFIER9::DeviceIdentifier as an installation
   // fingerprint do not see the all-zero GUID and refuse to launch.
@@ -328,11 +335,13 @@ std::vector<DisplayMode> Factory::enumAdapterModes(size_t index, Format format) 
 }
 
 DisplayMode Factory::getAdapterDisplayMode(size_t index) const {
-  return adapter(index).displayMode;
+  const auto* info = tryAdapter(index);
+  return info ? info->displayMode : DisplayMode{};
 }
 
 u32 Factory::getAdapterMonitor(size_t index) const {
-  return adapter(index).displayId;
+  const auto* info = tryAdapter(index);
+  return info ? info->displayId : 0u;
 }
 
 HRESULT Factory::checkDeviceType(size_t adapterIndex, DeviceType deviceType, Format adapterFormat,

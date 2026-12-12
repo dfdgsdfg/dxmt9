@@ -25,7 +25,7 @@ struct PeTraceThreadState {
   bool identityValid = false;
 };
 
-std::atomic<uint64_t> gPeTraceSourceOrder{1};
+std::atomic<uint64_t> peTraceSourceOrder{1};
 
 uint64_t fileTimeValue(const FILETIME& time) noexcept {
   ULARGE_INTEGER value{};
@@ -170,7 +170,7 @@ bool dxmt9PeTraceChunkBegin(D9CDevice* device) noexcept {
       state.droppedBatchCount = 0u;
       state.lastSessionGeneration = state.pendingBegin.sessionGeneration;
     }
-    state.pendingSourceOrder = gPeTraceSourceOrder.fetch_add(1u, std::memory_order_relaxed);
+    state.pendingSourceOrder = peTraceSourceOrder.fetch_add(1u, std::memory_order_relaxed);
     active = state.pendingSourceOrder != 0u && state.pendingBegin.sessionGeneration != 0u &&
              state.pendingBegin.nativeThreadId != 0u;
     if (!active || !state.pendingBegin.present) noteDrop(state);
@@ -348,7 +348,7 @@ void sendDiagnosticReport(const char* schema, std::string_view bytes, bool trunc
   report.guestThreadId = state.threadId;
   report.processCreateTime100ns = state.processCreateTime100ns;
   report.threadCreateTime100ns = state.threadCreateTime100ns;
-  report.sourceOrder = gPeTraceSourceOrder.fetch_add(1, std::memory_order_relaxed);
+  report.sourceOrder = peTraceSourceOrder.fetch_add(1, std::memory_order_relaxed);
   // Transport loss belongs to this thread and generation, separate from scopes.
   static thread_local uint64_t generation = 0, lost = 0;
   if (generation != probe.sessionGeneration) {

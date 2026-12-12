@@ -20,7 +20,7 @@ std::mutex ownerMutex;
 void register_owner(const void* owner) noexcept {
   if (!owner) return;
   std::lock_guard lock(ownerMutex);
-  const uint64_t generation = g_trace_owner_registration_generation.load(std::memory_order_acquire);
+  const uint64_t generation = traceOwnerRegistrationGeneration.load(std::memory_order_acquire);
   if (!generation) return;
   for (auto& entry : owners) {
     if (entry.address.load(std::memory_order_relaxed) == owner) return;
@@ -39,12 +39,12 @@ void register_owner(const void* owner) noexcept {
 
 void enable_owner_registration(uint64_t generation) noexcept {
   std::lock_guard lock(ownerMutex);
-  g_trace_owner_registration_generation.store(generation, std::memory_order_release);
+  traceOwnerRegistrationGeneration.store(generation, std::memory_order_release);
 }
 
 void disable_owner_registration() noexcept {
   std::lock_guard lock(ownerMutex);
-  g_trace_owner_registration_generation.store(0, std::memory_order_release);
+  traceOwnerRegistrationGeneration.store(0, std::memory_order_release);
 }
 
 void unregister_owner(const void* owner) noexcept {
@@ -64,9 +64,9 @@ void unregister_owner(const void* owner) noexcept {
     for (auto& entry : owners)
       if (entry.address.load(std::memory_order_relaxed)) last = false;
     if (last) {
-      uint64_t expected = g_trace_owner_registration_generation.load(std::memory_order_acquire);
+      uint64_t expected = traceOwnerRegistrationGeneration.load(std::memory_order_acquire);
       if (expected == ownerGeneration)
-        (void)g_trace_owner_registration_generation.compare_exchange_strong(
+        (void)traceOwnerRegistrationGeneration.compare_exchange_strong(
             expected, 0, std::memory_order_acq_rel, std::memory_order_acquire);
     }
   }
