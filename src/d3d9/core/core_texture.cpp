@@ -633,7 +633,7 @@ HResult Device::updateTexture(const std::shared_ptr<Texture>& src,
     if (!srcSurface || !dstSurface) {
       return D3DERR_INVALIDCALL;
     }
-    if (backend_) {
+    if (upperDevice_) {
       SurfaceCopyDesc backendDesc;
       backendDesc.source = srcSurface->handle();
       backendDesc.destination = dstSurface->handle();

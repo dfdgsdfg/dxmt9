@@ -14,7 +14,9 @@ dxmt9_frontend_core_srcs = files(
 
 dxmt9_frontend_core_test_srcs = files(
   'core/com.cpp',
+  'core/core_factory_test.cpp',
   'core/core_ffp_keys.cpp',
+  'core/core_state_test.cpp',
 )
 
 dxmt9_frontend_provider_srcs = files(
@@ -38,7 +40,6 @@ if host_machine.system() == 'darwin'
 endif
 
 dxmt9_frontend_bridge_srcs = files(
-  'bridge/device_c_bridge_factory.cpp',
   'bridge/device_c_bridge_device_state_draw.cpp',
   'bridge/device_c_bridge_resources.cpp',
   'bridge/device_c_bridge_shader_vdecl.cpp',

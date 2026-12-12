@@ -104,10 +104,9 @@ dxmt9_winemetal_unix_module = shared_library(
   ],
   # link_whole the full native runtime + frontend so the generated
   # dxmt9c_* server thunks resolve their callees end-to-end:
-  #   dxmt9c_factory_create  (d3d9/device_c_bridge_factory.cpp)
-  #     → dxmt9p_factory_create  (d3d9/device_c_factory.cpp)
-  #       → core::Factory(...) using dxmt9::Device + CommandQueue
-  #         + Presenter from dxmt9_runtime_lib.
+  #   dxmt9c_factory_create  (d3d9/provider/device_c_factory.cpp)
+  #     → core::Factory(...) using dxmt9::Device + CommandQueue
+  #       + Presenter from dxmt9_runtime_lib.
   # Mirrors libdxmt9_native.dylib's link_whole set so winemetal_dxmt9.so is a
   # self-contained .so replica of the native runtime, loadable as a
   # Wine unix module.

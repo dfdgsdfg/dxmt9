@@ -132,7 +132,6 @@ Device::Device(AdapterInfo adapter, BackendLimits limits, PresentParameters para
     : adapter_(std::move(adapter)),
       limits_(limits),
       caps_(makeDefaultCaps(limits_)),
-      backend_(upperDevice),
       upperDevice_(std::move(upperDevice)),
       presentParameters_(normalizePresentParameters(adapter_, params)),
       behaviorFlags_(behaviorFlags),
@@ -155,8 +154,8 @@ Device::Device(AdapterInfo adapter, BackendLimits limits, PresentParameters para
     gammaRamp_.blue[i] = v;
   }
   gammaRampIsIdentity_ = true;
-  if (backend_) {
-    backend_->setMaxFrameLatency(maximumFrameLatency_);
+  if (upperDevice_) {
+    upperDevice_->setMaxFrameLatency(maximumFrameLatency_);
   }
   experimentCapture_.path = getenvString("DXMT_EXPERIMENT_CAPTURE_PATH");
   experimentCapture_.dir = getenvString("DXMT_EXPERIMENT_CAPTURE_DIR");
@@ -174,7 +173,7 @@ Device::Device(AdapterInfo adapter, BackendLimits limits, PresentParameters para
 }
 
 Device::~Device() {
-  if (backend_) {
+  if (upperDevice_) {
     upperDevice_->flush();
   }
   completeUpTo(submittedSequenceId_);
@@ -244,7 +243,7 @@ HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect,
   // Immediate presents must not synchronously wait for the Metal presenter:
   // some windowed apps submit before their message pump has made a drawable
   // available, and waiting here can deadlock that first frame.
-  if (backend_ && synchronizePresent && syncPresentFlushEnabled()) {
+  if (upperDevice_ && synchronizePresent && syncPresentFlushEnabled()) {
     upperDevice_->flush();
   }
   completeUpTo(submittedSequenceId_);
@@ -279,7 +278,7 @@ HResult Device::resetValidated(const PresentParameters& params) {
   presentParameters_ = normalizePresentParameters(adapter_, params);
   deviceLost_ = false;
   presentOccluded_ = false;
-  if (backend_) {
+  if (upperDevice_) {
     upperDevice_->flush();
   }
   if (activeGpuOcclusionScope_) {
@@ -329,8 +328,8 @@ HResult Device::resetValidated(const PresentParameters& params) {
   ++queryDeviceEpoch_;
   presentCount_ = 0;
   experimentCapture_.captured = false;
-  if (backend_) {
-    backend_->setMaxFrameLatency(maximumFrameLatency_);
+  if (upperDevice_) {
+    upperDevice_->setMaxFrameLatency(maximumFrameLatency_);
   }
   return D3D_OK;
 }
@@ -340,8 +339,8 @@ HResult Device::setMaximumFrameLatency(u32 latency) {
     return D3DERR_INVALIDCALL;
   }
   maximumFrameLatency_ = latency == 0 ? kDefaultFrameLatency : latency;
-  if (backend_) {
-    backend_->setMaxFrameLatency(maximumFrameLatency_);
+  if (upperDevice_) {
+    upperDevice_->setMaxFrameLatency(maximumFrameLatency_);
   }
   return D3D_OK;
 }
@@ -351,7 +350,7 @@ HResult Device::waitForVBlank(size_t swapChainIndex) {
   if (!chain) {
     return D3DERR_INVALIDCALL;
   }
-  if (backend_) {
+  if (upperDevice_) {
     auto vblankDesc = makeSwapDesc(chain->params());
     vblankDesc.presentId = chain->snapshotPresentId();
     return upperDevice_->waitForVBlank(vblankDesc);

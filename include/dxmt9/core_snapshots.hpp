@@ -1260,22 +1260,8 @@ public:
   const BackendLimits& limits() const noexcept { return limits_; }
   const DeviceCaps& caps() const noexcept { return caps_; }
   const DeviceState& state() const noexcept { return state_; }
-  DeviceState& mutableState() noexcept { return state_; }
-  DeviceState& mutableShaderConstantsState() noexcept { return state_; }
-  DeviceState& mutableVertexShaderConstantsState() noexcept { return state_; }
-  DeviceState& mutablePixelShaderConstantsState() noexcept { return state_; }
-  DeviceState& mutableVertexShaderFloatConstantsState(u32, u32) noexcept { return state_; }
-  DeviceState& mutableVertexShaderIntConstantsState(u32, u32) noexcept { return state_; }
-  DeviceState& mutableVertexShaderBoolConstantsState(u32, u32) noexcept { return state_; }
-  DeviceState& mutablePixelShaderFloatConstantsState(u32, u32) noexcept { return state_; }
-  DeviceState& mutablePixelShaderIntConstantsState(u32, u32) noexcept { return state_; }
-  DeviceState& mutablePixelShaderBoolConstantsState(u32, u32) noexcept { return state_; }
   const PresentParameters& presentParameters() const noexcept { return presentParameters_; }
-  // Transitional accessor — returns the cached upper-device ptr, which
-  // exposes both resource-ops + submit/present now (via the dxmt9::Device
-  // interface promoted in Step 2a/2b). Name kept for back-compat; will be
-  // renamed to upperDevice() once all call sites migrate.
-  std::shared_ptr<dxmt9::Device> backend() const noexcept { return backend_; }
+  const std::shared_ptr<dxmt9::Device>& backend() const noexcept { return upperDevice_; }
 
   [[nodiscard]] std::shared_ptr<Buffer> createBuffer(const BufferDesc& desc);
   [[nodiscard]] std::shared_ptr<Texture> createTexture(const TextureDesc& desc);
@@ -1294,16 +1280,6 @@ public:
   HResult presentEx(const Rect* sourceRect = nullptr, const Rect* destRect = nullptr,
                     Handle destinationWindowOverride = {}, const void* dirtyRegion = nullptr,
                     u32 flags = 0);
-  // R-BACK-2.51(g) — consumed (read + reset to false) by the very next
-  // presentEx() call, which stamps it onto that call's snapshotted
-  // SwapDesc::pacedByPresentOrdinal. The D3D9 chunk-replay path
-  // (device_c_chunk_replay.cpp's D9C_COMMAND_RECORD_PRESENT case) calls
-  // this immediately before dispatching a Present record whose ordinal
-  // pacing already ran via dxmt9::Device::waitPresentOrdinalBoundary, so
-  // CommandQueue::submitPresent knows to skip its own inline boundary for
-  // that specific present. Not reentrant across multiple pending presents —
-  // the caller sets it and dispatches the paced present synchronously, with
-  // no other presentEx() call able to interleave.
   HResult setMaximumFrameLatency(u32 latency);
   u32 maximumFrameLatency() const noexcept { return maximumFrameLatency_; }
   HResult waitForVBlank(size_t swapChainIndex = 0);
@@ -1433,7 +1409,6 @@ private:
   AdapterInfo adapter_{};
   BackendLimits limits_{};
   DeviceCaps caps_{};
-  std::shared_ptr<dxmt9::Device> backend_;
   std::shared_ptr<dxmt9::Device> upperDevice_{};
 
 public:
@@ -1457,7 +1432,6 @@ private:
   std::atomic<u64> queryDeviceEpoch_{1};
   u32 presentCount_ = 0;
   u32 maximumFrameLatency_ = kDefaultFrameLatency;
-  bool inScene_ = false;
   std::atomic<bool> deviceLost_{false};
   // Reset is a control boundary. A snapshot poll that races it must fail
   // closed even when the old epoch has not been published yet.

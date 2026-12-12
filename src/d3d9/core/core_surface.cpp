@@ -254,7 +254,7 @@ HResult Device::fillSurface(const std::shared_ptr<Surface>& surface, const Rect*
   if (!surface || !surface->valid()) {
     return D3DERR_INVALIDCALL;
   }
-  if (backend_) {
+  if (upperDevice_) {
     ColorFillDesc backendDesc;
     backendDesc.destination = surface->handle();
     if (rect) {
@@ -290,7 +290,7 @@ HResult Device::stretchRect(const std::shared_ptr<Surface>& src, const Rect* src
     return D3DERR_INVALIDCALL;
   }
 
-  if (backend_) {
+  if (upperDevice_) {
     StretchRectDesc backendDesc;
     backendDesc.source = src->handle();
     backendDesc.destination = dst->handle();
@@ -298,7 +298,7 @@ HResult Device::stretchRect(const std::shared_ptr<Surface>& src, const Rect* src
     backendDesc.destinationRect = dstArea;
     backendDesc.linear = linear;
     upperDevice_->submitStretchRect(backendDesc);
-    if (detail::backendOwnsAttachmentContents(backend_) &&
+    if (detail::backendOwnsAttachmentContents(upperDevice_) &&
         (detail::backendOwnsSurfaceContents(src->desc()) ||
          detail::backendOwnsSurfaceContents(dst->desc()))) {
       return D3D_OK;
@@ -394,7 +394,7 @@ HResult Device::updateSurface(const std::shared_ptr<Surface>& src, const Rect* s
   const i32 height = srcArea.bottom - srcArea.top;
   const Rect dstArea{dstX, dstY, dstX + width, dstY + height};
 
-  if (backend_) {
+  if (upperDevice_) {
     SurfaceCopyDesc backendDesc;
     backendDesc.source = src->handle();
     backendDesc.destination = dst->handle();
@@ -442,10 +442,10 @@ HResult Device::getRenderTargetData(const std::shared_ptr<Surface>& src,
   if (src->isNullRenderTarget() || dst->isNullRenderTarget()) {
     return D3DERR_INVALIDCALL;
   }
-  if (backend_) {
-    const auto readRoute = attachmentReadRoute(backend_->attachmentContentOwner(),
+  if (upperDevice_) {
+    const auto readRoute = attachmentReadRoute(upperDevice_->attachmentContentOwner(),
                                                detail::backendOwnsSurfaceContents(src->desc()),
-                                               backend_->supportsGpuReadback());
+                                               upperDevice_->supportsGpuReadback());
     if (readRoute == AttachmentReadRoute::Unavailable) return D3DERR_NOTAVAILABLE;
     ReadbackDesc backendDesc;
     backendDesc.source = src->handle();
@@ -455,7 +455,7 @@ HResult Device::getRenderTargetData(const std::shared_ptr<Surface>& src,
     upperDevice_->submitReadback(backendDesc);
     upperDevice_->flush();
     ReadbackPixels pixels;
-    if (backend_->readbackSurface(backendDesc, pixels)) {
+    if (upperDevice_->readbackSurface(backendDesc, pixels)) {
       auto dstRegion = dst->lockRect(nullptr, 0);
       if (!dstRegion.data) {
         return D3DERR_INVALIDCALL;
@@ -501,7 +501,7 @@ HResult Device::reszDepthResolve(const std::shared_ptr<Surface>& msaaDepth,
   if (!intzSurface || !intzSurface->valid()) {
     return D3D_OK;
   }
-  if (backend_) {
+  if (upperDevice_) {
     DepthResolveDesc backendDesc;
     backendDesc.msaaDepth = msaaDepth->handle();
     backendDesc.intzDest = intzSurface->handle();

@@ -1,20 +1,5 @@
 #pragma once
 
-#undef dxmt9c_factory_create
-#undef dxmt9c_factory_release
-#undef dxmt9c_factory_adapter_count
-#undef dxmt9c_factory_get_adapter_identifier
-#undef dxmt9c_factory_get_adapter_mode_count
-#undef dxmt9c_factory_enum_adapter_modes
-#undef dxmt9c_factory_get_adapter_display_mode
-#undef dxmt9c_factory_get_adapter_monitor
-#undef dxmt9c_factory_check_device_type
-#undef dxmt9c_factory_check_device_format2
-#undef dxmt9c_factory_check_device_multisample
-#undef dxmt9c_factory_get_caps
-#undef dxmt9c_factory_get_adapter_luid
-#undef dxmt9c_factory_create_device
-#undef dxmt9c_factory_create_device2
 #undef dxmt9c_device_release
 #undef dxmt9c_device_negotiate_command_chunk
 #undef dxmt9c_device_get_shared_progress
