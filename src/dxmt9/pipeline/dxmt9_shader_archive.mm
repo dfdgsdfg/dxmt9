@@ -21,6 +21,9 @@ WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string&
   return metal_async::compileLibrarySync(device, source);
 }
 
+// macOS 26 MTL4LibraryDescriptor accepts only MSL source strings (`source`,
+// `options`, `name`); loading precompiled binary `.metallib` bitcode (emitted
+// by the clean-room Direct AIR backend) uses MTLDevice::newLibraryWithData:.
 WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
                                                  std::span<const std::uint8_t> metallibData) {
   id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);

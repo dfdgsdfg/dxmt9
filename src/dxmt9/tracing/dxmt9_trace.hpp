@@ -181,6 +181,13 @@ bool initialize_from_environment() noexcept;
 // The opaque handle is borrowed and is consumed only on the control path.
 bool attach_metal_device(uintptr_t device_handle) noexcept;
 
+// Metal 4 commit-feedback GPU timeline sample. Lock-free fast-path no-op when
+// GPU tracing is inactive; emits paired GpuCommandBufferBegin/End events on
+// the mach_absolute_time host clock when active.
+void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
+                                      double gpu_start_sec, double gpu_end_sec,
+                                      bool ok) noexcept;
+
 // Emission consumes only POD values. No SDK call, lock, bridge operation or
 // heap allocation occurs here. Callers should first test enabled().
 bool emit(const TraceEvent& event) noexcept;

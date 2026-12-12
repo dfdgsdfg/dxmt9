@@ -8,6 +8,7 @@
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_query_policy.hpp"
 #include "../perf/dxmt9_upload_arena_lock_diag.hpp"
+#include "../tracing/dxmt9_trace.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
 
@@ -136,7 +137,9 @@ public:
         limits_(finalizeLimits(desc.limits, wmt_device_)),
         capabilities_(probeCapabilities(wmt_device_)),
         metalOcclusionEnabled_(query::metalOcclusionEnabled()),
-        queue_(wmt_device_, limits_) {}
+        queue_(wmt_device_, limits_) {
+    (void)tracing::attach_metal_device(static_cast<uintptr_t>(wmt_device_.handle));
+  }
 
   // queue_ destructs first (last-declared) — joins worker threads,
   // then queue-owned pool/cache/archive destruct in member-reverse

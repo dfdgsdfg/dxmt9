@@ -3,6 +3,7 @@
 #include "dxmt9_archive_prewarm.hpp"
 #include "dxmt9_async_pso_prefetch.hpp"
 #include "dxmt9_shader_archive.hpp"
+#include "dxmt9_shader_backend_adt.hpp"
 #include "../perf/dxmt9_debug_trace.hpp"
 #include "../shader/dxmt9_draw_shader.hpp"
 #include "../shader/dxmt9_draw_state.hpp"
@@ -453,7 +454,11 @@ u64 currentShaderSourceDebugEnvKey() noexcept {
 }
 
 bool shaderSourceDebugEnvIsDefault() noexcept {
-  static const u64 kDefaultKey = makeShaderSourceDebugEnvKey(
+  // Both MSL and Direct AIR are production shader backends separated by
+  // ShaderVariantKey::airBackend in the MTL4Archive; enabling
+  // DXMT9_SHADER_AIR_BACKEND=1 must not poison archive persistence.
+  const bool airSelected = shaders::useAirShaderBackend();
+  const u64 defaultForBackend = makeShaderSourceDebugEnvKey(
       /*trimUnusedVaryings=*/true,
       /*forceFullscreenVertex=*/false, /*flipTranslatedVertexY=*/false,
       /*forceFragmentShaderColor=*/false, /*disableAlphaTest=*/false,
@@ -463,8 +468,8 @@ bool shaderSourceDebugEnvIsDefault() noexcept {
       /*fragmentMode=*/std::string_view{}, /*forcePixelVFlip=*/false,
       /*debugFfpUv=*/false, /*debugFfpTexture=*/false,
       /*debugFfpAlpha=*/false, /*probeFragmentlessKeepVSOut=*/false,
-      /*airShaderBackend=*/false);
-  return currentShaderSourceDebugEnvKey() == kDefaultKey;
+      /*airShaderBackend=*/airSelected);
+  return currentShaderSourceDebugEnvKey() == defaultForBackend;
 }
 
 ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept {
@@ -1288,36 +1293,39 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     shaderSource.halfColorOutputMask = halfMask;
   }
 
-  ShaderVariantKey sourceKey = key;
-  // Reset backend bit on the resolved source key until AIR emit+load succeed.
-  sourceKey.airBackend = false;
-  std::optional<detail::DrawShaderSources> sources;
-  std::optional<air::AirEmitResult> airVsResult;
-  std::optional<air::AirEmitResult> airFsResult;
-  std::optional<d3d9bc::SpirvModule> cachedVsDec;
-  std::optional<ir::IrModule> cachedVsIr;
-  std::optional<d3d9bc::SpirvModule> cachedFsDec;
-  std::optional<ir::IrModule> cachedFsIr;
-  if (shaders::useAirShaderBackend() && !key.usesColorAttachmentMapping &&
-      shaderSource.fusedTileInputSampler >= core::kMaxFragmentSamplers &&
-      shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
-      (key.fragmentlessDepthOnly ||
-       shaderSource.pixelShader.kind == core::ShaderRef::Kind::Bytecode)) {
-    auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.vertexShader, true,
-                                                                  shaderSource);
-    auto vsIr = ir::lowerD3dbcToSsaIr(vsDec);
-    if (ir::verifyIr(vsIr).ok) {
-      ir::optimizeSsaIr(vsIr);
-      cachedVsDec = std::move(vsDec);
-      cachedVsIr = vsIr;
-      auto airShaderSource = shaderSource;
-      airShaderSource.useFunctionConstants = false;
-      ir::lowerRuntimeAbi(vsIr, &*cachedVsDec, airShaderSource);
-      auto vsAir = air::emitSsaIrToMetallib(vsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
-      if (vsAir.ok) {
-        if (key.fragmentlessDepthOnly) {
-          airVsResult = std::move(vsAir);
-        } else {
+  auto compileDrawShaderArtifact =
+      [&](ShaderBackendKind preferred) -> std::optional<CompiledDrawShaderArtifact> {
+    std::optional<d3d9bc::SpirvModule> cachedVsDec;
+    std::optional<ir::IrModule> cachedVsIr;
+    std::optional<d3d9bc::SpirvModule> cachedFsDec;
+    std::optional<ir::IrModule> cachedFsIr;
+
+    if (preferred == ShaderBackendKind::DirectAir && !key.usesColorAttachmentMapping &&
+        shaderSource.fusedTileInputSampler >= core::kMaxFragmentSamplers &&
+        shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
+        (key.fragmentlessDepthOnly ||
+         shaderSource.pixelShader.kind == core::ShaderRef::Kind::Bytecode)) {
+      auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.vertexShader, true,
+                                                                    shaderSource);
+      auto vsIr = ir::lowerD3dbcToSsaIr(vsDec);
+      if (ir::verifyIr(vsIr).ok) {
+        ir::optimizeSsaIr(vsIr);
+        cachedVsDec = std::move(vsDec);
+        cachedVsIr = vsIr;
+        auto airShaderSource = shaderSource;
+        airShaderSource.useFunctionConstants = false;
+        ir::lowerRuntimeAbi(vsIr, &*cachedVsDec, airShaderSource);
+        auto vsAir = air::emitSsaIrToMetallib(vsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
+        if (vsAir.ok) {
+          if (key.fragmentlessDepthOnly) {
+            return CompiledDrawShaderArtifact{AirShaderPair{
+                .vertexMetallib = std::move(vsAir.metallibBytes),
+                .fragmentMetallib = {},
+                .vertexHash = vsAir.hash,
+                .fragmentHash = 0u,
+                .fragmentlessDepthOnly = true,
+            }};
+          }
           auto fsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.pixelShader,
                                                                         false, shaderSource);
           auto fsIr = ir::lowerD3dbcToSsaIr(fsDec);
@@ -1329,38 +1337,20 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
             auto fsAir =
                 air::emitSsaIrToMetallib(fsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
             if (fsAir.ok) {
-              airVsResult = std::move(vsAir);
-              airFsResult = std::move(fsAir);
+              return CompiledDrawShaderArtifact{AirShaderPair{
+                  .vertexMetallib = std::move(vsAir.metallibBytes),
+                  .fragmentMetallib = std::move(fsAir.metallibBytes),
+                  .vertexHash = vsAir.hash,
+                  .fragmentHash = fsAir.hash,
+                  .fragmentlessDepthOnly = false,
+              }};
             }
           }
         }
       }
     }
-  }
 
-  WMT::Reference<WMT::Library> preloadedAirVsLib{};
-  WMT::Reference<WMT::Library> preloadedAirFsLib{};
-  if (airVsResult && (key.fragmentlessDepthOnly || airFsResult)) {
-    preloadedAirVsLib =
-        getOrLoadAirLibrary(*this, device, airVsResult->hash, airVsResult->metallibBytes);
-    if (preloadedAirVsLib && !key.fragmentlessDepthOnly) {
-      preloadedAirFsLib =
-          getOrLoadAirLibrary(*this, device, airFsResult->hash, airFsResult->metallibBytes);
-    }
-    if (preloadedAirVsLib && (key.fragmentlessDepthOnly || preloadedAirFsLib)) {
-      sourceKey.airBackend = true;
-      sourceKey.vertexSourceHash = airVsResult->hash;
-      sourceKey.fragmentSourceHash = key.fragmentlessDepthOnly ? 0u : airFsResult->hash;
-    } else {
-      preloadedAirVsLib = {};
-      preloadedAirFsLib = {};
-      airVsResult.reset();
-      airFsResult.reset();
-    }
-  }
-
-  if (!sourceKey.airBackend) {
-    // Reuse pre-decoded and SSA-optimized IR on AIR fallback instead of re-decoding D3DBC.
+    // MSL backend (primary or fallback reusing already-decoded/optimized SSA IR).
     const bool dumpDirSet = std::getenv("DXMT_DUMP_SHADER_DIR") != nullptr;
     if (!dumpDirSet && cachedVsDec && cachedVsIr && !cachedVsDec->instructions.empty() &&
         (shaderSource.fragmentlessDepthOnly ||
@@ -1370,45 +1360,82 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
             std::move(*cachedVsIr), *cachedVsDec, /*vertex=*/true, shaderSource);
         const u64 vertexHash = shaders::makeHash(vertex);
         if (shaderSource.fragmentlessDepthOnly) {
-          sources = detail::DrawShaderSources{
-              .vertex = std::move(vertex),
-              .fragment = {},
+          return CompiledDrawShaderArtifact{MslShaderPair{
+              .vertexSource = std::move(vertex),
+              .fragmentSource = {},
               .vertexHash = vertexHash,
               .fragmentHash = 0u,
-          };
-        } else {
-          auto fragment = translator::emitTranslatedMslFromOptimizedIr(
-              std::move(*cachedFsIr), *cachedFsDec, /*vertex=*/false, shaderSource);
-          const u64 fragmentHash = shaders::makeHash(fragment);
-          sources = detail::DrawShaderSources{
-              .vertex = std::move(vertex),
-              .fragment = std::move(fragment),
-              .vertexHash = vertexHash,
-              .fragmentHash = fragmentHash,
-          };
+              .fragmentlessDepthOnly = true,
+          }};
         }
+        auto fragment = translator::emitTranslatedMslFromOptimizedIr(
+            std::move(*cachedFsIr), *cachedFsDec, /*vertex=*/false, shaderSource);
+        const u64 fragmentHash = shaders::makeHash(fragment);
+        return CompiledDrawShaderArtifact{MslShaderPair{
+            .vertexSource = std::move(vertex),
+            .fragmentSource = std::move(fragment),
+            .vertexHash = vertexHash,
+            .fragmentHash = fragmentHash,
+            .fragmentlessDepthOnly = false,
+        }};
       } catch (...) {
-        sources.reset();
       }
     }
-    if (!sources) {
-      sources = detail::makeContainedDrawShaderSources(shaderSource, key.hash);
+    auto fallbackSources = detail::makeContainedDrawShaderSources(shaderSource, key.hash);
+    if (!fallbackSources) {
+      return std::nullopt;
     }
+    return CompiledDrawShaderArtifact{MslShaderPair{
+        .vertexSource = std::move(fallbackSources->vertex),
+        .fragmentSource = std::move(fallbackSources->fragment),
+        .vertexHash = fallbackSources->vertexHash,
+        .fragmentHash = fallbackSources->fragmentHash,
+        .fragmentlessDepthOnly = shaderSource.fragmentlessDepthOnly,
+    }};
+  };
+
+  ShaderVariantKey sourceKey = key;
+  sourceKey.airBackend = false;
+  const ShaderBackendKind preferredBackend =
+      shaders::useAirShaderBackend() ? ShaderBackendKind::DirectAir : ShaderBackendKind::Msl;
+  auto artifact = compileDrawShaderArtifact(preferredBackend);
+
+  WMT::Reference<WMT::Library> preloadedAirVsLib{};
+  WMT::Reference<WMT::Library> preloadedAirFsLib{};
+  if (artifact && artifactBackendKind(*artifact) == ShaderBackendKind::DirectAir) {
+    const auto& airPair = std::get<AirShaderPair>(*artifact);
+    preloadedAirVsLib =
+        getOrLoadAirLibrary(*this, device, airPair.vertexHash, airPair.vertexMetallib);
+    if (preloadedAirVsLib && !airPair.fragmentlessDepthOnly) {
+      preloadedAirFsLib =
+          getOrLoadAirLibrary(*this, device, airPair.fragmentHash, airPair.fragmentMetallib);
+    }
+    if (preloadedAirVsLib && (airPair.fragmentlessDepthOnly || preloadedAirFsLib)) {
+      sourceKey.airBackend = true;
+      sourceKey.vertexSourceHash = airPair.vertexHash;
+      sourceKey.fragmentSourceHash = airPair.fragmentlessDepthOnly ? 0u : airPair.fragmentHash;
+      if (diagnose) {
+        perf::recordPsoCacheSourceGeneration(/*success=*/true, airPair.totalBytes());
+      }
+    } else {
+      preloadedAirVsLib = {};
+      preloadedAirFsLib = {};
+      artifact = compileDrawShaderArtifact(ShaderBackendKind::Msl);
+    }
+  }
+
+  if (!sourceKey.airBackend) {
+    const auto* mslPair = artifact ? std::get_if<MslShaderPair>(&*artifact) : nullptr;
     if (diagnose) {
-      perf::recordPsoCacheSourceGeneration(
-          /*success=*/sources.has_value(),
-          sources ? sources->vertex.size() + sources->fragment.size() : 0u);
+      perf::recordPsoCacheSourceGeneration(/*success=*/mslPair != nullptr,
+                                           mslPair ? mslPair->totalBytes() : 0u);
     }
-    if (!sources) {
+    if (!mslPair) {
       perf::countPipelineBuildFailDraw();
       return makeReadyPipelineFuture();
     }
-    sourceKey.vertexSourceHash = sources->vertexHash;
-    sourceKey.fragmentSourceHash = sources->fragmentHash;
-  } else if (diagnose) {
-    perf::recordPsoCacheSourceGeneration(
-        /*success=*/true,
-        airVsResult->metallibBytes.size() + (airFsResult ? airFsResult->metallibBytes.size() : 0u));
+    sourceKey.vertexSourceHash = mslPair->vertexHash;
+    sourceKey.fragmentSourceHash = mslPair->fragmentHash;
   }
   {
     std::lock_guard lock(mutex);
@@ -1433,11 +1460,12 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
         fragmentLibrary = makeReadyLibraryFuture(std::move(preloadedAirFsLib));
       }
     } else {
+      const auto& mslPair = std::get<MslShaderPair>(*artifact);
       vertexLibrary =
-          getOrSubmitSourceLibraryLocked(*this, device, sources->vertexHash, sources->vertex);
+          getOrSubmitSourceLibraryLocked(*this, device, mslPair.vertexHash, mslPair.vertexSource);
       if (!sourceKey.fragmentlessDepthOnly) {
-        fragmentLibrary =
-            getOrSubmitSourceLibraryLocked(*this, device, sources->fragmentHash, sources->fragment);
+        fragmentLibrary = getOrSubmitSourceLibraryLocked(*this, device, mslPair.fragmentHash,
+                                                         mslPair.fragmentSource);
       }
     }
     perf::countPipelineCacheMiss(perf::PipelineKind::Draw);

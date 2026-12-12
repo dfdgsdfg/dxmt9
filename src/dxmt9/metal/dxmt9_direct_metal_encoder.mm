@@ -5,6 +5,7 @@
 #include "../present/dxmt9_presenter.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
+#include "../tracing/dxmt9_trace.hpp"
 
 #include <algorithm>
 
@@ -400,12 +401,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       CommandQueue* queue = &queue_;
       retireCbRingSpans(seq, false, false);
       queue_.commitResidencySetIfDirty();
+      const std::uint64_t cbTraceId = committedSubCbs_ + 1u;
       lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
           activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
           [contributions, visBuffers = std::move(visBuffers), visPool,
            tsContributions = std::move(tsContributions), tsHeaps = std::move(tsHeaps), tsPool,
-           recordPerf, inlineCopies, prefixFailed, queue,
-           seq](bool ok, double gpuStart, double gpuEnd) mutable {
+           recordPerf, inlineCopies, prefixFailed, queue, seq,
+           cbTraceId](bool ok, double gpuStart, double gpuEnd) mutable {
             if (inlineCopies) {
               unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
             }
@@ -426,9 +428,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
               util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                          "Metal 4 GPU prefix failed seq=%llu",
                          static_cast<unsigned long long>(seq));
-            } else if (recordPerf && gpuStart > 0.0 && gpuEnd > gpuStart) {
-              perf::countGpuCommandBufferTime(
-                  static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+            } else if (gpuStart > 0.0 && gpuEnd > gpuStart) {
+              if (recordPerf) {
+                perf::countGpuCommandBufferTime(
+                    static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+              }
+              tracing::record_gpu_command_buffer_sample(reinterpret_cast<std::uint64_t>(queue), seq,
+                                                        cbTraceId, gpuStart, gpuEnd, true);
             }
           },
           NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
@@ -546,12 +552,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   const bool recordPerf = countersEnabled_;
   retireCbRingSpans(seq, true, false);
   queue_.commitResidencySetIfDirty();
+  const std::uint64_t cbTraceId = committedSubCbs_ + 1u;
   lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
       activeMetal4_, presentOut.drawable.handle, presentOut.minPresentDuration,
       [contributions, visBuffers = std::move(visBuffers), visPool,
        tsContributions = std::move(tsContributions), tsHeaps = std::move(tsHeaps), tsPool, queue,
-       prefixFailed, inlineCopies, recordPerf, seq, present,
-       ordinal](bool selfOk, double gpuStart, double gpuEnd) mutable {
+       prefixFailed, inlineCopies, recordPerf, seq, present, ordinal,
+       cbTraceId](bool selfOk, double gpuStart, double gpuEnd) mutable {
         if (inlineCopies) {
           unpinInlineStagingResidency(queue->residencySet(), *inlineCopies);
         }
@@ -570,8 +577,13 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
                      "Metal 4 GPU tail failed seq=%llu present=%u ordinal=%llu",
                      static_cast<unsigned long long>(seq), present,
                      static_cast<unsigned long long>(ordinal));
-        } else if (recordPerf && gpuStart > 0.0 && gpuEnd > gpuStart) {
-          perf::countGpuCommandBufferTime(static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+        } else if (gpuStart > 0.0 && gpuEnd > gpuStart) {
+          if (recordPerf) {
+            perf::countGpuCommandBufferTime(
+                static_cast<std::uint64_t>((gpuEnd - gpuStart) * 1.0e9));
+          }
+          tracing::record_gpu_command_buffer_sample(reinterpret_cast<std::uint64_t>(queue), seq,
+                                                    cbTraceId, gpuStart, gpuEnd, true);
         }
         const bool prefixLatchOk = !prefixFailed || !prefixFailed->load(std::memory_order_acquire);
         queue->completeDirectWireChunk(seq, present, ordinal, selfOk && prefixLatchOk);
