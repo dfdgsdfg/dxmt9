@@ -145,10 +145,8 @@ below a cited directory. CPU supply and wait CSV shared readers resolve original
 logical paths automatically. Other analysis consumers require explicit restore;
 an archive-copy alone never makes an unexpectedly missing source acceptable.
 
-Real-data recovery and blocked cleanup evidence is recorded in the
-[2026-10-18 qualification](../../docs/perfomance/present-pacing/artifact-retention-recovery-20261018.md).
-Subsequent qualified source eviction and original-path consumer parity are
-recorded in the [reader archival result](../../docs/perfomance/present-pacing/artifact-retention-readers-20261018.md).
+Real-data recovery, blocked cleanup, and original-path reader parity were
+qualified against the retention test suite.
 
 ## Archive referenced CPU/wait CSV evidence
 

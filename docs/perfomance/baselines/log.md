@@ -4,8 +4,8 @@ workload: 3DMark05 GT1
 title: "Baselines — the reference captures every other experiment compares against - Historical Log"
 type: domain-log
 status: historical
-updated: 2026-07-08
-source: docs/perfomance/baselines/index.md
+updated: 2026-12-12
+source: docs/perfomance/baselines/index.md; docs/perfomance/overview.md
 related: docs/perfomance/baselines/index.md; docs/perfomance/baselines/overview.md
 ---
 
@@ -20,7 +20,7 @@ related: docs/perfomance/baselines/index.md; docs/perfomance/baselines/overview.
 
 # Baselines — the reference captures every other experiment compares against
 
-> Part of the 3DMark05 GT1 GPU-bottleneck investigation. Root map: [overview-3dmark05-gt1](../overview-3dmark05-gt1.md).
+> Part of the 3DMark05 GT1 GPU-bottleneck investigation. Root map: [Performance overview](../overview.md).
 
 ## Scope & question
 
@@ -51,14 +51,14 @@ baselines-frame60.01, or the refreshed baselines-frame60.02.
 | H5 | A no-gputrace timeout-finalized run is a valid counter sample (not a wall-clock FPS sample) | accepted | baselines-frame50.03 |
 | H6 | The new top-level watchdog + Wine cleanup path preserves baseline counter shape | accepted | baselines-frame50.04 |
 | H7 | A time-based GT1 `actual.png` alone can prove visual correctness after optimization changes | rejected | baselines-visual-capture.01 |
-| H8 | The `v0.0.1` tag was a useful early coherent screenshot-diff artifact, but the last known GT1 visual-safe code point is `v0.0.3`; screenshot diffs remain broad corruption finders, not raw pixel gates | superseded by `v0.0.3` | baselines-visual-capture.02, [snapshot-cache-visual.01](../snapshot-cache/snapshot-cache-visual.01.md) |
+| H8 | The `v0.0.1` tag was a useful early coherent screenshot-diff artifact, but the last known GT1 visual-safe code point is `v0.0.3`; screenshot diffs remain broad corruption finders, not raw pixel gates | superseded by `v0.0.3` | baselines-visual-capture.02, snapshot-cache-visual.01 *(retired)* |
 | H9 | `MTL_CAPTURE_ENABLED=1` is required for standard 3DMark05 gputrace probes | rejected / diagnostic-only | baselines-gputrace-capture.01, baselines-gputrace-capture.02 (`MTL_CAPTURE_ENABLED=1` previously reproduced black-screen startup with draw/present counters at zero, so it is not a default perf-run env; after the fragment-function lifetime fix, the explicit capture-layer diagnostic route can produce a valid `frame60.gputrace` and Xcode counters) |
 | H10 | Current visual-coupling frame60 smoke shows skipped/error/overflow/hazard-split work as the obvious muzzle/glow perf owner | rejected-current-smoke; post-`01:05` oracle refresh stays flat (`draw_skipped_no_pipeline=0`, `gpu_command_buffer_errors=0`, `map_buffer_wait_ms=0`, `queue_sequence_wait_ms=0`), while RT/depth/clear/present pass churn remains open | baselines-frame60.03 |
 | H11 | The 120s no-gputrace timeout policy still produces standard `result.json` evidence when the wrapper watchdog includes capture delay | accepted | baselines-frame50.05 |
 | H12 | The current renderer is stuck in an FPS-zero state after the latest sidecar/visual work | rejected-current | baselines-frame60.04 (`--no-encoder-breakdown` scout p50/p95 FPS `18.081`/`26.648`, last sample `24.798fps`, visual state observed normal; heavy sidecar FPS tails remain instrumentation caveat) |
 | H13 | Current `.gputrace` / System Trace preflight is operational for file/sidecar routes, while Xcode `developerTools` attach remains blocked | accepted current preflight plus file export | baselines-gputrace-preflight.02 now records `~168GiB` free, full Xcode, Developer Mode enabled, file `.gputrace` dry-run passing through `--with-wine-capture-layer`, System Trace sidecar dry-run passing the `4096MiB` guard, and a real `capture-layer-current-r2-20260619` file-route export finalized into Xcode/dxmt reports. The old `~605MiB < 2048MiB` disk block is historical only. The Xcode `developerTools` route is still unavailable because attach preflight stays at `process-list-loading` / `Getting Process List...`; use file `.gputrace` or System Trace until that preflight passes. |
 | H14 | Current capture-layer file route can produce Xcode encoder counters again | accepted | baselines-gputrace-capture.02 (`frame60.gputrace` written, performance export and encoder counters exported; latest current-worktree `--with-wine-capture-layer` wrapper run has `10` encoder rows, Xcode reports `35.919ms`, `10` render encoders, `396` draw calls, top-three `98.26%`) |
-| H15 | A latest black-geometry / transparent-weapon report invalidates the current performance direction | rejected as a wall; accepted as a baseline gate | [snapshot-cache-visual.02](../snapshot-cache/snapshot-cache-visual.02.md) keeps `v0.0.3` as the visual-safe anchor. For the sampled black-foreground firefight window, H169 rejects full-cbuf as the owner and H172 shows the broad dark class in `v0.0.3`; separate weapon/lighting artifacts still need same-frame or draw-local proof before perf runs are promoted. |
+| H15 | A latest black-geometry / transparent-weapon report invalidates the current performance direction | rejected as a wall; accepted as a baseline gate | snapshot-cache-visual.02 *(retired)* kept `v0.0.3` as the visual-safe anchor; separate weapon/lighting artifacts still need same-frame or draw-local proof before perf runs are promoted. |
 
 ## Verification methods
 
@@ -174,7 +174,7 @@ All four show the
 **same top-3-encoder / hidden-VS-write shape**: top-3 ≈ total buffer write, dxmt
 CPU writers explain ≈ `0.4 MiB`, and the visible `184B` MSL VSOut width is
 `7.9x` too small to account for the bucket — the recurring fingerprint of
-[hidden-backend-storage](../hidden-backend-storage/index.md). The post-visualfix baselines-frame60.02
+hidden backend storage. The post-visualfix baselines-frame60.02
 refresh confirms this shape after the latest visual/cbuf identity path:
 `33.614ms` total GPU, top-3 `98.12%`, VS write `1627.3MiB`, and hidden
 backend `1597.8MiB`. The no-gputrace baselines-frame50.02 /
@@ -237,17 +237,11 @@ live in each leaf's `**Method.**` field. See
 
 ## Cross-references
 
-- [overview-3dmark05-gt1](../overview-3dmark05-gt1.md) — root map, priority DAG, and where these baselines sit in it.
-- [hidden-backend-storage](../hidden-backend-storage/index.md) — the recurring hidden-VS-write fingerprint every
-  baseline exhibits.
-- [render-pass-store](../render-pass-store/index.md) — fed by frame120's same-RT/depth re-entry and the
-  run-level tile-preservation counters.
-- [index-cache-locality](../index-cache-locality/index.md) — opaque-depth and screen-blend frame50 A/B proofs
-  measured against baselines-frame50.01.
+- [Performance overview](../overview.md) — active performance model and baselines.
 
-## Root 3DMark05 Map Detail Migration - 2026-07-08
+## Historical Notes
 
-Detail migrated from the former long-form root [3DMark05 overview](../overview-3dmark05-gt1.md) so that `baselines` owns its detailed synthesis while the root overview stays cross-domain only.
+Historical 3DMark05 GT1 frame50/frame60 pre-DirectWire details were retired into git history; see [overview.md](overview.md) for active third-party reference baselines.
 
 ### From Central finding (read this first)
 

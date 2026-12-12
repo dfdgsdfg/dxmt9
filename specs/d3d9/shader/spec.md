@@ -47,7 +47,7 @@ flowchart LR
     PLAN[["Analysis plans\n(value types)"]]
     EMIT["Unified IR & MSL emitter\ndxmt9_shader_ssa_ir.cpp +\ndxmt9_shader_runtime_abi.cpp +\ndxmt9_shader_runtime_msl.cpp"]
     MSL["MSL translation\nunit (string)"]
-    ARCH["Shader archive\n(MTLBinaryArchive)"]
+    ARCH["Shader archive\n(MTL4Archive)"]
     PSO["MTLRenderPipelineState\n(backend / pipeline cache)"]
 
     BC --> DEC
@@ -539,7 +539,7 @@ per-frequency constant slot dxmt9 already uses for translator-injected
 values.
 
 **Library-variant axes** (different emitted MSL, new cache key entry,
-separate `MTLBinaryArchive` slot):
+separate `MTL4Archive` slot):
 
 | Axis | Why library variant |
 |---|---|

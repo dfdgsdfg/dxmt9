@@ -4,8 +4,8 @@ workload: 3DMark05 GT1
 title: "Shader Codegen — translated-VS temp/scratch trim and offline Metal compiler inspection - Historical Log"
 type: domain-log
 status: historical
-updated: 2026-08-10
-source: docs/perfomance/shader-codegen/index.md
+updated: 2026-12-12
+source: docs/perfomance/shader-codegen/index.md; docs/perfomance/overview.md
 related: docs/perfomance/shader-codegen/index.md; docs/perfomance/shader-codegen/overview.md
 ---
 
@@ -20,7 +20,7 @@ related: docs/perfomance/shader-codegen/index.md; docs/perfomance/shader-codegen
 
 # Shader Codegen — translated-VS temp/scratch trim and offline Metal compiler inspection
 
-> Part of the 3DMark05 GT1 GPU-bottleneck investigation. Root map: [overview-3dmark05-gt1](../overview-3dmark05-gt1.md).
+> Part of the 3DMark05 GT1 GPU-bottleneck investigation. Root map: [Performance overview](../overview.md).
 
 ## Scope & question
 
@@ -138,17 +138,11 @@ The original commands and measurements above remain historical evidence. See
 
 ## Cross-references
 
-- [hidden-backend-storage](../hidden-backend-storage/index.md) — the surviving owner: hidden Apple GPU
-  vertex-stage / tiler / parameter (TVB) backend storage that the IR return is
-  `6–9x` too small to explain.
-- [vsout-layout](../vsout-layout/index.md) — the runtime VSOut-width trim probes (`DXMT9_TRIM_UNUSED_VARYINGS`,
-  point-size, position-only, half-VSOut) that this domain's offline variants
-  correspond to; both reject visible varying width as the owner.
-- [overview-3dmark05-gt1](../overview-3dmark05-gt1.md) — root priority DAG and central finding.
+- [Performance overview](../overview.md) — active performance model and shader-codegen findings.
 
-## Root 3DMark05 Map Detail Migration - 2026-07-08
+## Historical Note
 
-Detail migrated from the former long-form root [3DMark05 overview](../overview-3dmark05-gt1.md) so that `shader-codegen` owns its detailed synthesis while the root overview stays cross-domain only.
+Summary migrated from the retired 3DMark05 overview:
 
 ### From Central finding (read this first)
 

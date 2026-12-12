@@ -36,7 +36,7 @@ correctness.
 | Draw call throughput | Draws/sec (CPU-bound) | Stack overhead per draw call |
 | State change cost | Draws/sec alternating RS | Shadow + PSO cache efficiency |
 | PSO compile — cold | ms to first frame | Shader compile latency, empty cache |
-| PSO compile — warm | ms to first frame | Disk cache (`MTLBinaryArchive`) hit rate |
+| PSO compile — warm | ms to first frame | Disk cache (`MTL4Archive`) hit rate |
 | Texture upload throughput | MB/s | `mapBuffer` + upload path |
 | Readback throughput | MB/s | `GetRenderTargetData` staging path |
 | Bridge op budget | bridge ops/frame and ops/draw | PE/unix hot-path batching stays DXMT-shaped |
@@ -278,10 +278,10 @@ benchmark result JSON.
 
 **R-BENCH-8.3 (Same-input provider differential timing)** `dxmt9-bench` must
 support executing identical frozen V2 wire-chunk workloads across selectable
-backend execution lanes (for example, `DirectMetalEncoder` under `R-BACK-45.x`
-versus `SerialFinalSlotThread`) in alternating order within the same host
+pass-lowering modes (`PassLoweringMode::Tbdr` vs `PassLoweringMode::Conservative`
+under `R-BACK-46.x`) in alternating order within the same host
 session, discarding warm-up iterations and reporting unfiltered per-iteration
-`P50`, `P95`, `P99`, `draws/sec`, and `ns/draw` per provider lane.
+`P50`, `P95`, `P99`, `draws/sec`, and `ns/draw` per mode.
 
 **R-BENCH-8.4 (Separation of architectural counter pass and timing pass)**
 Architectural budget counters required by `R-BENCH-2.3`–`2.6` and `R-VERIF-8.10`

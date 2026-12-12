@@ -48,7 +48,7 @@ Traceability:
 - `R-CORE-7.2` — `D3DFVF_XYZRHW` NDC conversion responsibility (delegated to
   the translator; see §2.3 here).
 - `R-BACK-*` (in `specs/backend/`) — PSO build, archive lifecycle, and draw
-  encoding consume the emitted MSL and the resulting `MTLBinaryArchive`.
+  encoding consume the emitted MSL/AIR and the resulting `MTL4Archive`.
 
 ---
 
@@ -427,8 +427,8 @@ exactly one of:
   slot, no new `MTLLibrary` compile, no new cache key entry. Use this for
   axes whose only effect is a scalar value (alpha-test reference, fog
   parameters, viewport fixup constants, `c_fixup` for half-pixel offset).
-- **Library variant**: different emitted MSL, new cache key entry,
-  separate `MTLBinaryArchive` slot, separate compile. Use this only for
+- **Library variant**: different emitted MSL/AIR, new cache key entry,
+  separate `MTL4Archive` slot, separate compile. Use this only for
   axes whose effect changes code shape (FFP key, alpha-test
   enable / func, SM-version clamp, half-precision opt-in, half-pixel
   emit mode, V-flip / fragment-colour debug toggles).

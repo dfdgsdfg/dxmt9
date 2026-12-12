@@ -203,13 +203,11 @@ producer queue on the encode side
   ownership model (`R-BACK-2.13`) and fold sub-CB chain admission
   into the existing tracker.
 
-See `docs/architecture-comparison.md §G` for the full axis breakdown.
-
 ## Uniform Binding and Per-Frequency State
 
 Date: 2026-05-07
 
-Scope: how DXVK splits the D3D9 uniform / FFP / render-state working set across Vulkan binding slots, push constants, and per-frame ring buffers. Captured to inform dxmt9's DrawUniforms split (see `docs/perfomance-bottleneck.md`).
+Scope: how DXVK splits the D3D9 uniform / FFP / render-state working set across Vulkan binding slots, push constants, and per-frame ring buffers. Captured to inform dxmt9's DrawUniforms split.
 
 ### Binding Slot Layout
 

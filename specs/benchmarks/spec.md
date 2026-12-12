@@ -81,10 +81,10 @@ Three sub-workloads:
 4. Measure total time from draw submission to PSO ready
 
 **Warm (disk cache populated):**
-1. Run cold workload once to populate `MTLBinaryArchive`
+1. Run cold workload once to populate `MTL4Archive`
 2. Restart harness (new process, empty in-memory cache)
 3. Repeat same draw submission
-4. Measure time to PSO ready — should hit `MTLBinaryArchive`
+4. Measure time to PSO ready — should hit `MTL4Archive`
 
 ---
 
@@ -322,7 +322,7 @@ flowchart LR
   end
 
   subgraph ModeB["Mode B: Clean Timing (release/O3, zero instrumentation)"]
-    MAN -->|"immutable seed bytes"| BENCH["dxmt9-bench\n(alternating provider lanes:\nDirectMetalEncoder vs SerialFinalSlotThread)"]
+    MAN -->|"immutable seed bytes"| BENCH["dxmt9-bench\n(DirectMetalEncoder:\nTBDR vs Conservative)"]
     BENCH --> TIMED["Observer-OFF Timing Pass\n(P50 / P95 / P99, draws/sec, ns/draw)"]
     BENCH --> COUNT["Separate Counter Pass\n(bridge ops, binds, passes, warm allocs)"]
     TIMED --> JSON["benchmarks/results/latest.json\n(+ seed_sha256, campaign_id, provider_lane)"]
