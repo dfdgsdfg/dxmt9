@@ -56,7 +56,6 @@ public:
     return &queue_.directEncodeQueue();
   }
   const BackendLimits& limits() const override { return limits_; }
-  std::shared_ptr<BackendDevice> backend() override { return backend_; }
 
   // Tests drive the backend's trigger* helpers directly, expecting the
   // observer wired by Factory::createDevice to fire. Forward through so the
@@ -153,9 +152,6 @@ public:
   HResult generateTextureMipSublevels(TextureHandle handle) override {
     if (backend_) backend_->submitGenerateMipmaps(GenerateMipmapsDesc{.texture = handle});
     return D3D_OK;
-  }
-  void submitGenerateMipmaps(const GenerateMipmapsDesc& desc) override {
-    if (backend_) backend_->submitGenerateMipmaps(desc);
   }
   void present(const SwapDesc& desc) override {
     if (backend_) backend_->present(desc);

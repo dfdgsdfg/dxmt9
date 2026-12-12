@@ -32,7 +32,7 @@ extern "C" int32_t dxmt9c_device_present(D9CDevice* d, const D9CRect* src, const
     dstStorage = Rect{dst->left, dst->top, dst->right, dst->bottom};
     dstRect = &dstStorage;
   }
-  const auto hr = d->iface->PresentEx(srcRect, dstRect, {destWindow}, dirty, flags);
+  const auto hr = d->dev().presentEx(srcRect, dstRect, {destWindow}, dirty, flags);
   dxmt9DebugLog("device_present hr=0x%08x", static_cast<unsigned>(hr));
   if (failed(hr)) {
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-device",
@@ -45,7 +45,7 @@ extern "C" int32_t dxmt9c_device_present(D9CDevice* d, const D9CRect* src, const
 }
 
 extern "C" int32_t dxmt9c_device_set_render_target(D9CDevice* d, uint32_t idx, D9CSurface* surf) {
-  const int32_t hr = d->iface->SetRenderTarget(idx, surf ? surf->obj : nullptr);
+  const int32_t hr = d->dev().setRenderTarget(idx, surf ? surf->obj : nullptr);
   if (hr == dxmt9::core::D3D_OK && idx < dxmt9::core::kMaxRenderTargets) {
     d->renderTargets[idx] = surf ? surf->obj : nullptr;
     d->renderTargetExplicit[idx] = true;
@@ -62,7 +62,7 @@ extern "C" D9CSurface* dxmt9c_device_get_render_target(D9CDevice* d, uint32_t id
     return surface ? new D9CSurface{surface, nullptr, 0u, d} : nullptr;
   }
 
-  auto swapChain = d->iface->GetSwapChain(0);
+  auto swapChain = d->dev().swapChain(0);
   if (!swapChain) {
     return nullptr;
   }
@@ -74,11 +74,11 @@ extern "C" D9CSurface* dxmt9c_device_get_render_target(D9CDevice* d, uint32_t id
 }
 
 extern "C" int32_t dxmt9c_device_set_depth_stencil(D9CDevice* d, D9CSurface* surf) {
-  return d->iface->SetDepthStencilSurface(surf ? surf->obj : nullptr);
+  return d->dev().setDepthStencilSurface(surf ? surf->obj : nullptr);
 }
 
 extern "C" D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice* d) {
-  auto swapChain = d->iface->GetSwapChain(0);
+  auto swapChain = d->dev().swapChain(0);
   if (!swapChain) {
     return nullptr;
   }
@@ -172,7 +172,7 @@ extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* d, D9CSurface* src,
   const int32_t dstX = dstPoint ? dstPoint->left : 0;
   const int32_t dstY = dstPoint ? dstPoint->top : 0;
   const int32_t hr =
-      d->iface->UpdateSurface(src->obj, srcRect ? &sourceArea : nullptr, dst->obj, dstX, dstY);
+      d->dev().updateSurface(src->obj, srcRect ? &sourceArea : nullptr, dst->obj, dstX, dstY);
   if (failed(hr)) {
     dxmt9DebugLog("device_update_surface failed src=%p dst=%p srcObj=%p dstObj=%p hr=0x%08x",
                   static_cast<void*>(src), static_cast<void*>(dst),
@@ -197,7 +197,7 @@ extern "C" int32_t dxmt9c_device_update_texture(D9CDevice* d, D9CTexture* src, D
 
   if (!src->palettized) {
     dst->writtenLevelMask = ~0ull;
-    return d->iface->UpdateTexture(src->obj, dst->obj);
+    return d->dev().updateTexture(src->obj, dst->obj);
   }
   if (!src->obj || !dst->obj || !src->obj->valid() || !dst->obj->valid()) {
     return dxmt9::core::D3DERR_INVALIDCALL;

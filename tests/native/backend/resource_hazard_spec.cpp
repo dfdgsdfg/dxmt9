@@ -76,7 +76,6 @@ struct RecordingDxmt9Device final : dxmt9::Device {
     return &queue_.directEncodeQueue();
   }
   const BackendLimits& limits() const override { return limits_; }
-  std::shared_ptr<BackendDevice> backend() override { return {}; }
 
   void setDeviceLostObserver(BackendDevice::DeviceLostObserver observer) override {
     deviceLostObserver = std::move(observer);

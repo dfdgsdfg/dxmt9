@@ -145,9 +145,6 @@ public:
 
   WMT::Device wmtDevice() override { return wmt_device_; }
   CommandQueue& queue() override { return queue_; }
-  direct_wire::ExecutionLane executionLane() const noexcept override {
-    return direct_wire::ExecutionLane::DirectWireEncode;
-  }
   direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
     return &queue_.directEncodeQueue();
   }
@@ -169,29 +166,11 @@ public:
   }
   const core::BackendLimits& limits() const override { return limits_; }
   const DeviceCapabilities& capabilities() const override { return capabilities_; }
-  // backend() stays nullptr in production. Tests observe through
-  // StubDxmt9Device + MockBackendDevice.
-  std::shared_ptr<core::BackendDevice> backend() override { return nullptr; }
   WMT::Reference<WMT::BinaryArchive>* shaderArchive() override {
     return &queue_.shaderArchive().reference();
   }
   const std::string* shaderArchivePath() override { return &queue_.shaderArchive().path(); }
   resources::Pool* pool() override { return &queue_.pool(); }
-  pipeline::Cache* pipelineCache() override { return &queue_.pipelineCache(); }
-
-  void setDeviceLostObserver(core::BackendDevice::DeviceLostObserver observer) override {
-    deviceLostObserver_ = std::move(observer);
-  }
-  void setPresentationStatusObserver(
-      core::BackendDevice::PresentationStatusObserver observer) override {
-    presentationStatusObserver_ = std::move(observer);
-  }
-  void notifyDeviceLost(bool lost) override {
-    if (deviceLostObserver_) deviceLostObserver_(lost);
-  }
-  void notifyPresentationStatus(bool occluded) override {
-    if (presentationStatusObserver_) presentationStatusObserver_(occluded);
-  }
   void setMaxFrameLatency(std::uint32_t latency) override {
     maxFrameLatency_ = effectiveMaxFrameLatency(latency);
   }
@@ -260,7 +239,6 @@ public:
     std::lock_guard lock(queue_.mutex_);
     queue_.pool().markSurfaceDestroyAndGc(handle.value, queue_.completedSeqId_);
   }
-  void unmapBuffer(core::BufferHandle) override {}
   void uploadBufferData(core::BufferHandle handle, std::span<const std::uint8_t> bytes) override {
     if (!uploadArenaLockSplitEnabled()) {
       std::lock_guard lock(queue_.mutex_);
@@ -466,7 +444,6 @@ public:
     queue_.waitPresentOrdinalBoundary(ordinal, maxFrameLatency_, backBufferCount,
                                       displaySyncEnabled);
   }
-  void abortPresentOrdinalWaits() override { queue_.abortPresentOrdinalWaits(); }
   void flush() override { queue_.submitFlush(); }
   bool waitForTextureGpuIdle(core::TextureHandle handle) override {
     auto& dq = queue_.directEncodeQueue();
@@ -533,8 +510,6 @@ private:
   WMT::Reference<WMT::Device> wmt_device_;
   core::BackendLimits limits_{};
   DeviceCapabilities capabilities_{};
-  core::BackendDevice::DeviceLostObserver deviceLostObserver_{};
-  core::BackendDevice::PresentationStatusObserver presentationStatusObserver_{};
   std::uint32_t maxFrameLatency_ = core::kDefaultFrameLatency;
   bool metalOcclusionEnabled_ = false;
   CommandQueue queue_;

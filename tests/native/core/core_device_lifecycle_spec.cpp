@@ -600,7 +600,6 @@ public:
   WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
   dxmt9::CommandQueue& queue() override { return unused; }
   const BackendLimits& limits() const override { return caps; }
-  std::shared_ptr<BackendDevice> backend() override { return renderer; }
   bool usesAsyncQueryFences() const noexcept override { return true; }
   bool usesMetalOcclusion() const noexcept override { return gpuOcclusion; }
   bool setOcclusionScope(dxmt9::query::OcclusionScopeRef next) noexcept override {

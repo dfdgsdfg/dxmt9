@@ -20,7 +20,6 @@ public:
   WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
   dxmt9::CommandQueue& queue() override { return queue_; }
   const BackendLimits& limits() const override { return limits_; }
-  std::shared_ptr<BackendDevice> backend() override { return backend_; }
 
   bool usesAsyncQueryFences() const noexcept override { return true; }
   bool usesMetalOcclusion() const noexcept override { return gpuOcclusion; }

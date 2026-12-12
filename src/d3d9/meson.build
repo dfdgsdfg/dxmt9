@@ -1,8 +1,6 @@
 dxmt9_frontend_core_srcs = files(
-  'core/com.cpp',
   'core/core.cpp',
   'core/core_buffer.cpp',
-  'core/core_ffp_keys.cpp',
   'core/core_factory.cpp',
   'core/core_format.cpp',
   'core/core_format_utils.cpp',
@@ -12,6 +10,11 @@ dxmt9_frontend_core_srcs = files(
   'core/core_state.cpp',
   'core/core_surface.cpp',
   'core/core_texture.cpp',
+)
+
+dxmt9_frontend_core_test_srcs = files(
+  'core/com.cpp',
+  'core/core_ffp_keys.cpp',
 )
 
 dxmt9_frontend_provider_srcs = files(
@@ -95,6 +98,14 @@ if host_machine.system() != 'windows'
   dxmt9_frontend_core_lib = static_library(
     'dxmt9_frontend_core',
     dxmt9_frontend_core_srcs,
+    include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
+    dependencies: [dxmt9_util_dep],
+    install: false,
+  )
+
+  dxmt9_frontend_core_test_lib = static_library(
+    'dxmt9_frontend_core_test',
+    dxmt9_frontend_core_test_srcs,
     include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
     dependencies: [dxmt9_util_dep],
     install: false,

@@ -239,10 +239,10 @@ std::int32_t pollDirectWireQueryDataWithHint(D9CQuery* query, void* data, std::u
     return core::D3DERR_DEVICELOST;
   }
   const auto fallbackGetData = [&]() -> std::int32_t {
-    if (!query->device->iface) {
+    if (!query->device->coreDev) {
       return core::D3DERR_INVALIDCALL;
     }
-    return query->device->iface->GetQueryData(query->obj, data, size, flags);
+    return query->device->dev().getQueryData(query->obj, data, size, flags);
   };
   const auto upper = query->device->dev().upperDevice();
   if (!query->device->directWireEnabled || !upper || !upper->directEncodeQueue()) {

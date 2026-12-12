@@ -75,11 +75,6 @@ u32 Texture::setLod(u32 lod) {
   const u32 previous = lod_;
   const u32 levels = levelCount();
   lod_ = std::min(lod, levels > 0 ? levels - 1u : 0u);
-  if (lod_ != previous) {
-    if (auto owner = owner_.lock()) {
-      owner->notifyTextureLodChanged(*this);
-    }
-  }
   return previous;
 }
 
@@ -423,17 +418,6 @@ HResult Texture::generateMipSubLevels() {
       dst.dirty = true;
     }
   }
-  return D3D_OK;
-}
-
-HResult Texture::enqueueGenerateMipSubLevels() {
-  if (!valid_ || (desc_.usage & UsageAutoGenMipmap) == 0u) {
-    return D3DERR_INVALIDCALL;
-  }
-  if (!backend_ || !handle_) {
-    return D3D_OK;
-  }
-  backend_->submitGenerateMipmaps(GenerateMipmapsDesc{.texture = handle_});
   return D3D_OK;
 }
 

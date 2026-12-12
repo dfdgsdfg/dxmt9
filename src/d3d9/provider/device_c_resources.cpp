@@ -562,7 +562,7 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
     }
   }
   auto tex =
-      sharedSource ? d->dev().openSharedTexture(sharedSource) : d->iface->CreateTexture(desc);
+      sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
   if (!tex) {
     dxmt9DebugLog("device_create_texture failed device=%p", static_cast<void*>(d));
     return nullptr;
@@ -620,7 +620,7 @@ extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* d, ui
     }
   }
   auto tex =
-      sharedSource ? d->dev().openSharedTexture(sharedSource) : d->iface->CreateTexture(desc);
+      sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
   if (!tex) {
     return nullptr;
   }
@@ -679,7 +679,7 @@ extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(D9CDevice* d, 
     }
   }
   auto tex =
-      sharedSource ? d->dev().openSharedTexture(sharedSource) : d->iface->CreateTexture(desc);
+      sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
   if (!tex) {
     return nullptr;
   }
@@ -722,7 +722,7 @@ extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(D9CDevice* d, ui
       return nullptr;
     }
   }
-  auto buf = sharedSource ? d->dev().openSharedBuffer(sharedSource) : d->iface->CreateBuffer(desc);
+  auto buf = sharedSource ? d->dev().openSharedBuffer(sharedSource) : d->dev().createBuffer(desc);
   if (!buf) {
     return nullptr;
   }
@@ -768,7 +768,7 @@ extern "C" D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice* d, uin
       return nullptr;
     }
   }
-  auto buf = sharedSource ? d->dev().openSharedBuffer(sharedSource) : d->iface->CreateBuffer(desc);
+  auto buf = sharedSource ? d->dev().openSharedBuffer(sharedSource) : d->dev().createBuffer(desc);
   if (!buf) {
     return nullptr;
   }
@@ -821,7 +821,7 @@ extern "C" D9CSurface* dxmt9c_device_create_render_target(D9CDevice* d, uint32_t
     }
   }
   auto surf =
-      sharedSource ? d->dev().openSharedSurface(sharedSource) : d->iface->CreateSurface(desc);
+      sharedSource ? d->dev().openSharedSurface(sharedSource) : d->dev().createSurface(desc);
   if (!surf) {
     return nullptr;
   }
@@ -864,7 +864,7 @@ extern "C" D9CSurface* dxmt9c_device_create_depth_stencil(D9CDevice* d, uint32_t
     }
   }
   auto surf =
-      sharedSource ? d->dev().openSharedSurface(sharedSource) : d->iface->CreateSurface(desc);
+      sharedSource ? d->dev().openSharedSurface(sharedSource) : d->dev().createSurface(desc);
   if (!surf) {
     return nullptr;
   }
@@ -903,7 +903,7 @@ extern "C" D9CSurface* dxmt9c_device_create_offscreen_surface(D9CDevice* d, uint
     }
   }
   auto surf =
-      sharedSource ? d->dev().openSharedSurface(sharedSource) : d->iface->CreateSurface(desc);
+      sharedSource ? d->dev().openSharedSurface(sharedSource) : d->dev().createSurface(desc);
   if (!surf) {
     return nullptr;
   }

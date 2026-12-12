@@ -248,11 +248,6 @@ HResult Device::setRenderState(u32 key, u32 value) {
   return D3D_OK;
 }
 
-HResult Device::setRenderStateFloat(u32 key, f32 value) {
-  state_.renderStates.set(key, std::bit_cast<u32>(value));
-  return D3D_OK;
-}
-
 u32 Device::getRenderState(u32 key) const {
   if (auto it = state_.renderStates.find(key); it != state_.renderStates.end()) {
     return it->second;
@@ -284,13 +279,6 @@ u32 Device::getRenderState(u32 key) const {
     default:
       return 0;
   }
-}
-
-f32 Device::getRenderStateFloat(u32 key, f32 defaultValue) const {
-  if (auto it = state_.renderStates.find(key); it != state_.renderStates.end()) {
-    return std::bit_cast<f32>(it->second);
-  }
-  return defaultValue;
 }
 
 HResult Device::setTextureStageState(u32 stage, u32 key, u32 value) {
@@ -347,15 +335,6 @@ u32 Device::getSamplerState(u32 sampler, u32 key) const {
     return it->second;
   }
   return 0;
-}
-
-void Device::notifyTextureLodChanged(const Texture& texture) {
-  const auto handle = texture.handle();
-  for (const auto& bound : state_.textures) {
-    if (bound && bound->handle() == handle) {
-      return;
-    }
-  }
 }
 
 HResult Device::setTransform(u32 key, const Matrix4x4& matrix) {
@@ -531,10 +510,6 @@ HResult Device::endScene() {
   state_.inScene = false;
   inScene_ = false;
   return D3D_OK;
-}
-
-void Device::resetState() {
-  state_.reset();
 }
 
 }  // namespace dxmt9::core
