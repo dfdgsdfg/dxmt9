@@ -14,6 +14,14 @@
 #include <thread>
 
 namespace {
+inline void peCpuRelax() noexcept {
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__arm64ec__) || defined(_M_ARM64EC)
+  asm volatile("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+  __builtin_ia32_pause();
+#endif
+}
+
 bool reasonCanSkipCommandRingDoorbell(PeRecorderFlushReason reason) noexcept {
   switch (reason) {
     case PeRecorderFlushReason::CapacityPre:
@@ -1226,9 +1234,7 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
           gotSpace = true;
           break;
         }
-#if defined(__x86_64__) || defined(__i386__)
-        __builtin_ia32_pause();
-#endif
+        peCpuRelax();
         if ((iter & 63u) == 63u) {
           std::this_thread::yield();
         }
@@ -1484,9 +1490,7 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
         gotSpace = true;
         break;
       }
-#if defined(__x86_64__) || defined(__i386__)
-      __builtin_ia32_pause();
-#endif
+      peCpuRelax();
       if ((iter & 63u) == 63u) {
         std::this_thread::yield();
       }

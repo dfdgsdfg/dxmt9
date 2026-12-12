@@ -377,21 +377,21 @@ inline bool constShadowTransitionElemEquals(const ConstShadow& shadow, std::size
 // permissions. A table change that makes this effect depend on old extent or
 // pending membership must fail compilation rather than silently drift.
 inline constexpr bool kConstShadowLiveWritesChangedValue = []() consteval {
-  using namespace dxmt9::d3d9::pe;
-  constexpr bool changed = planRecorderStateWrite(StateWriteFacts{
-                                                      .phase = RecorderPhase::Live,
-                                                      .origin = WriteOrigin::ExplicitSet,
-                                                      .liveContains = true,
-                                                      .liveEquals = false,
-                                                      .pendingContains = false,
-                                                  })
-                               .writePending();
+  constexpr bool changed =
+      dxmt9::d3d9::pe::planRecorderStateWrite(dxmt9::d3d9::pe::StateWriteFacts{
+                                                  .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
+                                                  .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
+                                                  .liveContains = true,
+                                                  .liveEquals = false,
+                                                  .pendingContains = false,
+                                              })
+          .writePending();
   for (const bool contains : {false, true}) {
     for (const bool equals : {false, true}) {
       for (const bool pending : {false, true}) {
-        const auto plan = planRecorderStateWrite(StateWriteFacts{
-            .phase = RecorderPhase::Live,
-            .origin = WriteOrigin::ExplicitSet,
+        const auto plan = dxmt9::d3d9::pe::planRecorderStateWrite(dxmt9::d3d9::pe::StateWriteFacts{
+            .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
+            .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
             .liveContains = contains,
             .liveEquals = equals,
             .pendingContains = pending,

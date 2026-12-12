@@ -3,7 +3,7 @@
 
 #include "dxmt9_presenter_macdrv.hpp"
 
-#include "../metal/dxmt9_metal_handle.hpp"
+#include "../metal_base/dxmt9_metal_handle.hpp"
 #include "../perf/dxmt9_queue.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 

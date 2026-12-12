@@ -4,7 +4,7 @@
 #include "dxmt9_archive_prewarm.hpp"
 
 #include "dxmt9_metal_async_compile.hpp"
-#include "../metal/dxmt9_metal_direct.hpp"
+#include "../metal_base/dxmt9_metal_direct.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "log/log.hpp"
 

@@ -9,6 +9,8 @@
  * header without ODR violations in C.
  */
 
+#pragma once
+
 #ifndef DXMT9_TESTS_D3D9_CONFORMANCE_FIXTURES_H
 #define DXMT9_TESTS_D3D9_CONFORMANCE_FIXTURES_H
 

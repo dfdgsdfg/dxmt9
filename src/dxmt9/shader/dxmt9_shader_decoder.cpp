@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <expected>
 #include <iomanip>
 #include <optional>
 #include <span>
@@ -90,12 +91,6 @@ enum class DecoderRejectReason : u32 {
   DeclMethodUnsupported,
 };
 
-struct DecoderReject : std::runtime_error {
-  DecoderRejectReason reason;
-  explicit DecoderReject(DecoderRejectReason r, const char* message)
-      : std::runtime_error(message), reason(r) {}
-};
-
 inline void bumpShaderDecoderReject(DecoderRejectReason reason) {
   switch (reason) {
     case DecoderRejectReason::Truncated:
@@ -172,7 +167,8 @@ constexpr u32 kMaxSamplerIndex = ::dxmt9::core::kMaxSamplers;
 // guards this: deleting the function leaves that spec passing, so the obvious
 // experiment confirms a deletion that would silently discard the work. Restore
 // the call site and un-park both specs together, or delete all four together.
-[[maybe_unused]] inline void validateRegisterIndex(D3DRegisterKind kind, u32 index) {
+[[maybe_unused]] inline std::expected<void, DecoderRejectReason> validateRegisterIndex(
+    D3DRegisterKind kind, u32 index) noexcept {
   // Only the five strictly-bounded register kinds are checked here.
   // Input / Output / RastOut / AttrOut / TexCoordOut / etc. carry
   // 11-bit indices that are already saturated by the token decode,
@@ -184,70 +180,37 @@ constexpr u32 kMaxSamplerIndex = ::dxmt9::core::kMaxSamplers;
   switch (kind) {
     case D3DRegisterKind::ConstFloat:
       if (index >= kMaxConstFloatIndex) {
-        throw DecoderReject{DecoderRejectReason::OobRegister,
-                            "constant-float register index out of range"};
+        return std::unexpected(DecoderRejectReason::OobRegister);
       }
       break;
     case D3DRegisterKind::ConstInt:
       if (index >= kMaxConstIntIndex) {
-        throw DecoderReject{DecoderRejectReason::OobRegister,
-                            "constant-int register index out of range"};
+        return std::unexpected(DecoderRejectReason::OobRegister);
       }
       break;
     case D3DRegisterKind::ConstBool:
       if (index >= kMaxConstBoolIndex) {
-        throw DecoderReject{DecoderRejectReason::OobRegister,
-                            "constant-bool register index out of range"};
+        return std::unexpected(DecoderRejectReason::OobRegister);
       }
       break;
     case D3DRegisterKind::Temp:
       if (index >= kMaxTempIndex) {
-        throw DecoderReject{DecoderRejectReason::OobRegister, "temp register index out of range"};
+        return std::unexpected(DecoderRejectReason::OobRegister);
       }
       break;
     case D3DRegisterKind::Sampler:
       if (index >= kMaxSamplerIndex) {
-        throw DecoderReject{DecoderRejectReason::OobRegister,
-                            "sampler register index out of range"};
+        return std::unexpected(DecoderRejectReason::OobRegister);
       }
       break;
     default:
       break;
   }
+  return {};
 }
 
-}  // namespace
-
-std::array<u8, 4> decodeSwizzle(u32 token) {
-  return {static_cast<u8>((token >> 16) & 0x3u), static_cast<u8>((token >> 18) & 0x3u),
-          static_cast<u8>((token >> 20) & 0x3u), static_cast<u8>((token >> 22) & 0x3u)};
-}
-
-u32 decodeRegisterType(u32 token) {
-  return ((token >> 28) & 0x7u) | (((token >> 11) & 0x3u) << 3);
-}
-
-u32 decodeRegisterIndex(u32 token) {
-  return token & 0x7ffu;
-}
-
-u32 decodeSourceModifier(u32 token) {
-  return (token >> 24) & 0xfu;
-}
-
-u32 decodeDestModifier(u32 token) {
-  return (token >> 20) & 0xfu;
-}
-
-u32 decodeWriteMask(u32 token) {
-  return (token >> 16) & 0xfu;
-}
-
-bool tokenHasRelativeAddressing(u32 token) {
-  return ((token >> 13) & 0x1u) != 0;
-}
-
-D3DRegisterKind decodeRegisterKind(u32 type, D3DShaderStage stage) {
+std::expected<D3DRegisterKind, DecoderRejectReason> tryDecodeRegisterKind(
+    u32 type, D3DShaderStage stage) noexcept {
   switch (type) {
     case kD3DSPR_TEMP:
       return D3DRegisterKind::Temp;
@@ -287,17 +250,65 @@ D3DRegisterKind decodeRegisterKind(u32 type, D3DShaderStage stage) {
     case kD3DSPR_LOOP:
       return D3DRegisterKind::Loop;
     case kD3DSPR_TEMPFLOAT16:
-      throw DecoderReject{DecoderRejectReason::TempFloat16Unsupported,
-                          "D3D fp16 temporary (TEMPFLOAT16) has no MSL lowering"};
+      return std::unexpected(DecoderRejectReason::TempFloat16Unsupported);
     case kD3DSPR_MISCTYPE:
       return D3DRegisterKind::MiscType;
     case kD3DSPR_LABEL:
-      throw DecoderReject{DecoderRejectReason::LabelUnsupported,
-                          "D3D LABEL register source/dest has no MSL lowering"};
+      return std::unexpected(DecoderRejectReason::LabelUnsupported);
     case kD3DSPR_PREDICATE:
       return D3DRegisterKind::Predicate;
     default:
       return D3DRegisterKind::Unknown;
+  }
+}
+
+std::expected<D3DRegisterRef, DecoderRejectReason> tryDecodeRegisterRef(
+    u32 token, D3DShaderStage stage) noexcept {
+  const auto kind = tryDecodeRegisterKind(decodeRegisterType(token), stage);
+  if (!kind) {
+    return std::unexpected(kind.error());
+  }
+  return D3DRegisterRef{*kind, decodeRegisterIndex(token)};
+}
+
+}  // namespace
+
+std::array<u8, 4> decodeSwizzle(u32 token) {
+  return {static_cast<u8>((token >> 16) & 0x3u), static_cast<u8>((token >> 18) & 0x3u),
+          static_cast<u8>((token >> 20) & 0x3u), static_cast<u8>((token >> 22) & 0x3u)};
+}
+
+u32 decodeRegisterType(u32 token) {
+  return ((token >> 28) & 0x7u) | (((token >> 11) & 0x3u) << 3);
+}
+
+u32 decodeRegisterIndex(u32 token) {
+  return token & 0x7ffu;
+}
+
+u32 decodeSourceModifier(u32 token) {
+  return (token >> 24) & 0xfu;
+}
+
+u32 decodeDestModifier(u32 token) {
+  return (token >> 20) & 0xfu;
+}
+
+u32 decodeWriteMask(u32 token) {
+  return (token >> 16) & 0xfu;
+}
+
+bool tokenHasRelativeAddressing(u32 token) {
+  return ((token >> 13) & 0x1u) != 0;
+}
+
+D3DRegisterKind decodeRegisterKind(u32 type, D3DShaderStage stage) {
+  if (const auto kind = tryDecodeRegisterKind(type, stage)) {
+    return *kind;
+  } else {
+    throw std::runtime_error(kind.error() == DecoderRejectReason::TempFloat16Unsupported
+                                 ? "D3D fp16 temporary (TEMPFLOAT16) has no MSL lowering"
+                                 : "D3D LABEL register source/dest has no MSL lowering");
   }
 }
 
@@ -674,7 +685,7 @@ bool instructionIsInsideLabelRange(const std::vector<LabelRange>& labels, size_t
   return false;
 }
 
-std::vector<LabelRange> discoverLabelRanges(
+std::expected<std::vector<LabelRange>, DecoderRejectReason> discoverLabelRanges(
     const std::vector<D3DDecodedInstruction>& instructions) {
   std::vector<LabelRange> labels;
   for (size_t i = 0; i < instructions.size(); ++i) {
@@ -683,21 +694,21 @@ std::vector<LabelRange> discoverLabelRanges(
       continue;
     }
     if (instruction.operands.empty()) {
-      throw std::runtime_error("LABEL requires a label operand");
+      return std::unexpected(DecoderRejectReason::InvalidOpcode);
     }
     const u32 label = decodeLabelIndex(instruction.operands[0]);
     std::vector<u32> aliases{label};
     size_t bodyBegin = i + 1;
     while (bodyBegin < instructions.size() && instructions[bodyBegin].opcode == kD3DSIO_LABEL) {
       if (instructions[bodyBegin].operands.empty()) {
-        throw std::runtime_error("LABEL requires a label operand");
+        return std::unexpected(DecoderRejectReason::InvalidOpcode);
       }
       aliases.push_back(decodeLabelIndex(instructions[bodyBegin].operands[0]));
       ++bodyBegin;
     }
     for (const u32 alias : aliases) {
       if (findLabelRange(labels, alias) || std::count(aliases.begin(), aliases.end(), alias) != 1) {
-        throw std::runtime_error("duplicate D3D LABEL");
+        return std::unexpected(DecoderRejectReason::InvalidOpcode);
       }
     }
     size_t ret = instructions.size();
@@ -705,7 +716,7 @@ std::vector<LabelRange> discoverLabelRanges(
     for (size_t j = bodyBegin; j < instructions.size(); ++j) {
       const auto opcode = instructions[j].opcode;
       if (opcode == kD3DSIO_LABEL) {
-        throw std::runtime_error("overlapping D3D LABEL body is unsupported");
+        return std::unexpected(DecoderRejectReason::InvalidOpcode);
       }
       if (opcode == kD3DSIO_IF || opcode == kD3DSIO_IFC || opcode == kD3DSIO_LOOP ||
           opcode == kD3DSIO_REP) {
@@ -714,7 +725,7 @@ std::vector<LabelRange> discoverLabelRanges(
       }
       if (opcode == kD3DSIO_ENDIF || opcode == kD3DSIO_ENDLOOP || opcode == kD3DSIO_ENDREP) {
         if (controlStack.empty()) {
-          throw std::runtime_error("unbalanced D3D LABEL body control flow");
+          return std::unexpected(DecoderRejectReason::InvalidOpcode);
         }
         controlStack.pop_back();
         continue;
@@ -725,7 +736,7 @@ std::vector<LabelRange> discoverLabelRanges(
       }
     }
     if (ret == instructions.size()) {
-      throw std::runtime_error("D3D LABEL body is missing RET");
+      return std::unexpected(DecoderRejectReason::InvalidOpcode);
     }
     for (const u32 alias : aliases) {
       labels.push_back(LabelRange{alias, i, bodyBegin, ret});
@@ -735,15 +746,15 @@ std::vector<LabelRange> discoverLabelRanges(
   return labels;
 }
 
-void appendExpandedInstructionRange(std::vector<D3DDecodedInstruction>& out,
-                                    const std::vector<D3DDecodedInstruction>& instructions,
-                                    const std::vector<LabelRange>& labels, size_t begin, size_t end,
-                                    std::vector<u32>& activeLabels, u32& nextCallFrame) {
+std::expected<void, DecoderRejectReason> appendExpandedInstructionRange(
+    std::vector<D3DDecodedInstruction>& out, const std::vector<D3DDecodedInstruction>& instructions,
+    const std::vector<LabelRange>& labels, size_t begin, size_t end,
+    std::vector<u32>& activeLabels, u32& nextCallFrame) {
   for (size_t i = begin; i < end; ++i) {
     const auto& instruction = instructions[i];
     if (instruction.opcode == kD3DSIO_LABEL) {
       if (instruction.operands.empty()) {
-        throw std::runtime_error("LABEL requires a label operand");
+        return std::unexpected(DecoderRejectReason::InvalidOpcode);
       }
       if (const auto labelIndex =
               findLabelRange(labels, decodeLabelIndex(instruction.operands[0]))) {
@@ -757,19 +768,19 @@ void appendExpandedInstructionRange(std::vector<D3DDecodedInstruction>& out,
     }
     if (instruction.opcode == kD3DSIO_CALL || instruction.opcode == kD3DSIO_CALLNZ) {
       if (instruction.operands.empty()) {
-        throw std::runtime_error("CALL requires a label operand");
+        return std::unexpected(DecoderRejectReason::InvalidOpcode);
       }
       const u32 label = decodeLabelIndex(instruction.operands[0]);
       const auto labelIndex = findLabelRange(labels, label);
       if (!labelIndex) {
-        throw std::runtime_error("D3D CALL target label is missing");
+        return std::unexpected(DecoderRejectReason::InvalidOpcode);
       }
       if (std::find(activeLabels.begin(), activeLabels.end(), label) != activeLabels.end()) {
-        throw std::runtime_error("recursive D3D CALL is unsupported");
+        return std::unexpected(DecoderRejectReason::InvalidOpcode);
       }
       if (instruction.opcode == kD3DSIO_CALLNZ) {
         if (instruction.operands.size() < 2) {
-          throw std::runtime_error("CALLNZ requires a label operand and condition source");
+          return std::unexpected(DecoderRejectReason::InvalidOpcode);
         }
         D3DDecodedInstruction syntheticIf{};
         syntheticIf.opcode = kD3DSIO_IF;
@@ -785,8 +796,12 @@ void appendExpandedInstructionRange(std::vector<D3DDecodedInstruction>& out,
       out.push_back(makeInternalInstruction(kDXMT9_INTERNAL_CALL_BEGIN, callFrame));
       activeLabels.push_back(label);
       const auto& range = labels[*labelIndex];
-      appendExpandedInstructionRange(out, instructions, labels, range.bodyBegin,
-                                     range.retInstruction + 1u, activeLabels, nextCallFrame);
+      if (auto res = appendExpandedInstructionRange(out, instructions, labels, range.bodyBegin,
+                                                   range.retInstruction + 1u, activeLabels,
+                                                   nextCallFrame);
+          !res) {
+        return res;
+      }
       activeLabels.pop_back();
       out.push_back(makeInternalInstruction(kDXMT9_INTERNAL_CALL_END, callFrame));
       if (instruction.opcode == kD3DSIO_CALLNZ || instruction.predicated) {
@@ -796,27 +811,35 @@ void appendExpandedInstructionRange(std::vector<D3DDecodedInstruction>& out,
     }
     out.push_back(instruction);
   }
+  return {};
 }
 
-void inlineShaderSubroutines(SpirvModule& module) {
+std::expected<void, DecoderRejectReason> inlineShaderSubroutines(SpirvModule& module) {
   const bool hasLabel = std::any_of(
       module.instructions.begin(), module.instructions.end(),
       [](const D3DDecodedInstruction& instruction) { return instruction.opcode == kD3DSIO_LABEL; });
   if (!hasLabel) {
-    return;
+    return {};
   }
   const auto labels = discoverLabelRanges(module.instructions);
+  if (!labels) {
+    return std::unexpected(labels.error());
+  }
   std::vector<D3DDecodedInstruction> expanded;
   std::vector<u32> activeLabels;
   u32 nextCallFrame = 0u;
   for (size_t i = 0; i < module.instructions.size(); ++i) {
-    if (instructionIsInsideLabelRange(labels, i)) {
+    if (instructionIsInsideLabelRange(*labels, i)) {
       continue;
     }
-    appendExpandedInstructionRange(expanded, module.instructions, labels, i, i + 1, activeLabels,
-                                   nextCallFrame);
+    if (auto res = appendExpandedInstructionRange(expanded, module.instructions, *labels, i, i + 1,
+                                                 activeLabels, nextCallFrame);
+        !res) {
+      return res;
+    }
   }
   module.instructions = std::move(expanded);
+  return {};
 }
 
 }  // namespace
@@ -1132,274 +1155,220 @@ ConstantUsage collectConstantUsage(const SpirvModule& module) {
   return usage;
 }
 
+namespace {
+
+std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
+    const ShaderRef& shader, bool vertex, const ShaderSourceContext& context) {
+  SpirvModule module;
+  const auto bytes =
+      std::span<const u8>(shader.bytecode.bytes.data(), shader.bytecode.bytes.size());
+  if (bytes.empty() || bytes.size() < sizeof(u32)) {
+    return std::unexpected(DecoderRejectReason::Truncated);
+  }
+  if (bytes.size() % sizeof(u32) != 0) {
+    return std::unexpected(DecoderRejectReason::Truncated);
+  }
+
+  const u64 bytecodeHash =
+      shader.bytecode.hash ? shader.bytecode.hash : hashBytes(std::as_bytes(bytes));
+  // Only mix stage-relevant specialization bits into module.hash so the L1
+  // sourceLibraries cache is not busted by unrelated MSAA / clip-plane changes.
+  const u64 stageSalt =
+      vertex
+          ? (0x5356505653455254ull ^ context.clipPlaneMask)
+          : (0x5350465348454453ull ^
+             ((context.sampleCount > 1u && context.multisampleMaskActive) ? (1ull << 32) : 0ull));
+  module.hash = bytecodeHash ^ stageSalt;
+  module.words.reserve(bytes.size() / sizeof(u32));
+  module.stage = vertex ? D3DShaderStage::Vertex : D3DShaderStage::Pixel;
+
+  // Validate declaration methods eagerly. All D3DDECLUSAGE values 0..13 are
+  // legal semantics and can be lowered as generic shader inputs; methods
+  // outside DEFAULT need fixed-function tessellator behavior we do not have.
+  for (const auto& element : context.vertexDecl.elements) {
+    if (!isSupportedDeclMethod(element.method)) {
+      return std::unexpected(DecoderRejectReason::DeclMethodUnsupported);
+    }
+    if (!isSupportedDeclUsage(element.usage)) {
+      return std::unexpected(DecoderRejectReason::DeclUsageUnsupported);
+    }
+  }
+
+  auto readWord = [&](size_t offset) {
+    u32 word = 0;
+    std::memcpy(&word, bytes.data() + offset, sizeof(u32));
+    return word;
+  };
+
+  const u32 versionToken = readWord(0);
+  module.words.push_back(versionToken);
+  const u32 shaderType = versionToken >> 16;
+  if (shaderType == 0xfffeu) {
+    module.stage = D3DShaderStage::Vertex;
+  } else if (shaderType == 0xffffu) {
+    module.stage = D3DShaderStage::Pixel;
+  } else {
+    return std::unexpected(DecoderRejectReason::UnsupportedVersion);
+  }
+  module.major = (versionToken >> 8) & 0xffu;
+  module.minor = versionToken & 0xffu;
+  if ((module.stage == D3DShaderStage::Vertex && !(module.major == 1u && module.minor == 1u) &&
+       module.major < 2u) ||
+      (module.stage == D3DShaderStage::Pixel && module.major < 1u) || module.major > 3u) {
+    return std::unexpected(DecoderRejectReason::UnsupportedVersion);
+  }
+
+  bool sawEnd = false;
+  size_t offset = sizeof(u32);
+  while (offset < bytes.size()) {
+    const u32 token = readWord(offset);
+    module.words.push_back(token);
+    offset += sizeof(u32);
+
+    const u32 opcode = token & 0xffffu;
+    if (opcode == kD3DSIO_END) {
+      sawEnd = true;
+      break;
+    }
+    if (opcode == kD3DSIO_COMMENT) {
+      const u32 commentWords = (token >> 16) & 0x7fffu;
+      const size_t commentBytes = static_cast<size_t>(commentWords) * sizeof(u32);
+      if (offset + commentBytes > bytes.size()) {
+        return std::unexpected(DecoderRejectReason::Truncated);
+      }
+      offset += commentBytes;
+      continue;
+    }
+    if (opcode == kD3DSIO_PHASE) {
+      continue;
+    }
+
+    u32 operandCount = 0;
+    if (const auto legacyCount =
+            legacyPixelOperandCount(opcode, module.major, module.minor, module.stage)) {
+      operandCount = *legacyCount;
+    } else if (const auto fixedCount = fixedOperandCountIfKnown(opcode)) {
+      operandCount = *fixedCount;
+    } else {
+      operandCount = (token >> 24) & 0xfu;
+      if (operandCount == 0) {
+        switch (opcode) {
+          case kD3DSIO_NOP:
+          case kD3DSIO_ELSE:
+          case kD3DSIO_ENDIF:
+          case kD3DSIO_ENDLOOP:
+          case kD3DSIO_ENDREP:
+          case kD3DSIO_RET:
+          case kD3DSIO_BREAK:
+          case kD3DSIO_PHASE:
+          case kD3DSIO_COMMENT:
+          case kD3DSIO_END:
+            break;
+          default:
+            return std::unexpected(DecoderRejectReason::InvalidOpcode);
+        }
+      }
+    }
+    D3DDecodedInstruction instruction;
+    instruction.opcode = opcode;
+    instruction.controls = (token >> 16) & 0xffu;
+    instruction.predicated = ((token >> 28) & 0x1u) != 0;
+    instruction.coissue = (token & 0x40000000u) != 0;
+    instruction.operands.reserve(operandCount);
+    instruction.relAddrTokens.assign(operandCount, 0u);
+    auto operandIsRegister = [](u32 op, u32 i) {
+      switch (op) {
+        case kD3DSIO_DEF:
+        case kD3DSIO_DEFI:
+          return i == 0;  // [dst, f32 x4] / [dst, i32 x4]
+        case kD3DSIO_DEFB:
+          return i == 0;  // [dst, bool]
+        case kD3DSIO_LOOP:
+        case kD3DSIO_REP:
+          return true;  // LOOP [aL, i#] / REP [i#] register operands.
+        case kD3DSIO_LABEL:
+        case kD3DSIO_CALL:
+          return false;  // label index only
+        case kD3DSIO_CALLNZ:
+          return i != 0;  // label index, then predicate src
+        default:
+          return true;
+      }
+    };
+    for (u32 i = 0; i < operandCount; ++i) {
+      if (offset + sizeof(u32) > bytes.size()) {
+        return std::unexpected(DecoderRejectReason::Truncated);
+      }
+      const u32 operandToken = readWord(offset);
+      offset += sizeof(u32);
+      module.words.push_back(operandToken);
+      instruction.operands.push_back(operandToken);
+      if (operandIsRegister(opcode, i)) {
+        // Validate register kind eagerly via std::expected so TEMPFLOAT16 /
+        // LABEL safe-rejects without throwing. See specs/d3d9.plan.md §3 P1-2.
+        if (const auto kind = tryDecodeRegisterKind(decodeRegisterType(operandToken), module.stage);
+            !kind) {
+          return std::unexpected(kind.error());
+        }
+        if (tokenHasRelativeAddressing(operandToken)) {
+          if (offset + sizeof(u32) > bytes.size()) {
+            return std::unexpected(DecoderRejectReason::Truncated);
+          }
+          const u32 relAddrToken = readWord(offset);
+          offset += sizeof(u32);
+          module.words.push_back(relAddrToken);
+          instruction.relAddrTokens[i] = relAddrToken;
+        }
+      }
+    }
+    if (opcode == kD3DSIO_TEX || opcode == kD3DSIO_TEXLDD || opcode == kD3DSIO_TEXLDL ||
+        opcode == kD3DSIO_TEXBEM || opcode == kD3DSIO_TEXBEML || opcode == kD3DSIO_TEXREG2AR ||
+        opcode == kD3DSIO_TEXREG2GB || opcode == kD3DSIO_TEXM3x2TEX ||
+        opcode == kD3DSIO_TEXM3x3TEX || opcode == kD3DSIO_TEXM3x3SPEC ||
+        opcode == kD3DSIO_TEXM3x3VSPEC || opcode == kD3DSIO_TEXREG2RGB ||
+        opcode == kD3DSIO_TEXDP3TEX) {
+      module.usesTexture = true;
+    }
+    if (opcode == kD3DSIO_DCL && instruction.operands.size() >= 2) {
+      const auto dst = tryDecodeRegisterRef(instruction.operands[1], module.stage);
+      if (!dst) {
+        return std::unexpected(dst.error());
+      }
+      if (dst->kind == D3DRegisterKind::Sampler && dst->index < module.samplerTextureTypes.size()) {
+        module.samplerTextureTypes[dst->index] = decodeDclTextureType(instruction.operands[0]);
+      }
+      // Vertex-INPUT DCL tokens are the second silent-misbind surface.
+      if (module.stage == D3DShaderStage::Vertex && dst->kind == D3DRegisterKind::Input) {
+        const u32 usage =
+            (instruction.operands[0] & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
+        if (!isSupportedDeclUsage(usage)) {
+          return std::unexpected(DecoderRejectReason::DeclUsageUnsupported);
+        }
+      }
+    }
+    module.instructions.push_back(std::move(instruction));
+  }
+
+  // Note: D3D9 spec recommends ending with kD3DSIO_END but real-world
+  // bytecode in the corpus sometimes omits it (e.g., trailing BREAK/ENDREP).
+  (void)sawEnd;
+
+  if (auto res = inlineShaderSubroutines(module); !res) {
+    return std::unexpected(res.error());
+  }
+  return module;
+}
+
+}  // namespace
+
 SpirvModule translateD3DBytecodeToSpirv(const ShaderRef& shader, bool vertex,
                                         const ShaderSourceContext& context) {
-  SpirvModule module;
-  try {
-    const auto bytes =
-        std::span<const u8>(shader.bytecode.bytes.data(), shader.bytecode.bytes.size());
-    if (bytes.empty() || bytes.size() < sizeof(u32)) {
-      throw DecoderReject{DecoderRejectReason::Truncated,
-                          "D3D bytecode shorter than version token"};
-    }
-    if (bytes.size() % sizeof(u32) != 0) {
-      throw DecoderReject{DecoderRejectReason::Truncated, "D3D bytecode size is not DWORD aligned"};
-    }
-
-    const u64 bytecodeHash =
-        shader.bytecode.hash ? shader.bytecode.hash : hashBytes(std::as_bytes(bytes));
-    // Only mix stage-relevant specialization bits into module.hash so the L1
-    // sourceLibraries cache is not busted by unrelated MSAA / clip-plane changes.
-    const u64 stageSalt =
-        vertex
-            ? (0x5356505653455254ull ^ context.clipPlaneMask)
-            : (0x5350465348454453ull ^
-               ((context.sampleCount > 1u && context.multisampleMaskActive) ? (1ull << 32) : 0ull));
-    module.hash = bytecodeHash ^ stageSalt;
-    module.words.reserve(bytes.size() / sizeof(u32));
-    module.stage = vertex ? D3DShaderStage::Vertex : D3DShaderStage::Pixel;
-
-    // Validate declaration methods eagerly. All D3DDECLUSAGE values 0..13 are
-    // legal semantics and can be lowered as generic shader inputs; methods
-    // outside DEFAULT need fixed-function tessellator behavior we do not have.
-    for (const auto& element : context.vertexDecl.elements) {
-      if (!isSupportedDeclMethod(element.method)) {
-        throw DecoderReject{DecoderRejectReason::DeclMethodUnsupported,
-                            "D3DDECLMETHOD outside DEFAULT has no Metal lowering"};
-      }
-      if (!isSupportedDeclUsage(element.usage)) {
-        throw DecoderReject{
-            DecoderRejectReason::DeclUsageUnsupported,
-            "D3DDECLUSAGE TANGENT/BINORMAL/TESSFACTOR/FOG/DEPTH/SAMPLE has no Metal lowering"};
-      }
-    }
-
-    auto readWord = [&](size_t offset) {
-      u32 word = 0;
-      std::memcpy(&word, bytes.data() + offset, sizeof(u32));
-      return word;
-    };
-
-    const u32 versionToken = readWord(0);
-    module.words.push_back(versionToken);
-    const u32 shaderType = versionToken >> 16;
-    if (shaderType == 0xfffeu) {
-      module.stage = D3DShaderStage::Vertex;
-    } else if (shaderType == 0xffffu) {
-      module.stage = D3DShaderStage::Pixel;
-    } else {
-      throw DecoderReject{DecoderRejectReason::UnsupportedVersion,
-                          "invalid D3D shader version token"};
-    }
-    module.major = (versionToken >> 8) & 0xffu;
-    module.minor = versionToken & 0xffu;
-    if ((module.stage == D3DShaderStage::Vertex && !(module.major == 1u && module.minor == 1u) &&
-         module.major < 2u) ||
-        (module.stage == D3DShaderStage::Pixel && module.major < 1u) || module.major > 3u) {
-      throw DecoderReject{
-          DecoderRejectReason::UnsupportedVersion,
-          "only vs_1_1/SM 2.x/3.x vertex and ps_1_x/SM 2.x/3.x pixel bytecode is supported"};
-    }
-
-    bool sawEnd = false;
-    size_t offset = sizeof(u32);
-    while (offset < bytes.size()) {
-      const u32 token = readWord(offset);
-      module.words.push_back(token);
-      offset += sizeof(u32);
-
-      const u32 opcode = token & 0xffffu;
-      if (opcode == kD3DSIO_END) {
-        sawEnd = true;
-        break;
-      }
-      if (opcode == kD3DSIO_COMMENT) {
-        const u32 commentWords = (token >> 16) & 0x7fffu;
-        const size_t commentBytes = static_cast<size_t>(commentWords) * sizeof(u32);
-        if (offset + commentBytes > bytes.size()) {
-          throw DecoderReject{DecoderRejectReason::Truncated, "truncated D3D comment token"};
-        }
-        offset += commentBytes;
-        continue;
-      }
-      if (opcode == kD3DSIO_PHASE) {
-        continue;
-      }
-
-      u32 operandCount = 0;
-      if (const auto legacyCount =
-              legacyPixelOperandCount(opcode, module.major, module.minor, module.stage)) {
-        operandCount = *legacyCount;
-      } else if (const auto fixedCount = fixedOperandCountIfKnown(opcode)) {
-        operandCount = *fixedCount;
-      } else {
-        operandCount = (token >> 24) & 0xfu;
-        if (operandCount == 0) {
-          switch (opcode) {
-            case kD3DSIO_NOP:
-            case kD3DSIO_ELSE:
-            case kD3DSIO_ENDIF:
-            case kD3DSIO_ENDLOOP:
-            case kD3DSIO_ENDREP:
-            case kD3DSIO_RET:
-            case kD3DSIO_BREAK:
-            case kD3DSIO_PHASE:
-            case kD3DSIO_COMMENT:
-            case kD3DSIO_END:
-              break;
-            default: {
-              std::ostringstream message;
-              message << "missing D3D operand count"
-                      << " opcode=" << opcodeName(opcode) << " token=0x" << std::hex << token
-                      << " offset=0x" << offset - sizeof(u32);
-              if (!module.instructions.empty()) {
-                const auto& previous = module.instructions.back();
-                message << " prevOpcode=" << opcodeName(previous.opcode)
-                        << " prevTokenCount=" << std::dec << previous.operands.size()
-                        << " prevOperands=[";
-                for (size_t i = 0; i < previous.operands.size(); ++i) {
-                  if (i != 0) {
-                    message << ",";
-                  }
-                  message << "0x" << std::hex << previous.operands[i];
-                }
-                message << "]";
-              }
-              const size_t rawCount = module.words.size();
-              const size_t rawStart = rawCount > 8 ? rawCount - 8 : 0;
-              message << " rawWords=[";
-              for (size_t i = rawStart; i < rawCount; ++i) {
-                if (i != rawStart) {
-                  message << ",";
-                }
-                message << "0x" << std::hex << module.words[i];
-              }
-              message << "]";
-              throw std::runtime_error(message.str());
-            }
-          }
-        }
-      }
-      D3DDecodedInstruction instruction;
-      instruction.opcode = opcode;
-      instruction.controls = (token >> 16) & 0xffu;
-      instruction.predicated = ((token >> 28) & 0x1u) != 0;
-      instruction.coissue = (token & 0x40000000u) != 0;
-      instruction.operands.reserve(operandCount);
-      instruction.relAddrTokens.assign(operandCount, 0u);
-      // D3D9 operand encoding: when an *operand* token has the rel-addr
-      // bit (bit 13) set, an additional DWORD immediately follows that
-      // encodes the address-register source. The DWORD is NOT counted in
-      // the operandCount field of the instruction header. Read N
-      // operands and consume one extra DWORD per operand that carries a
-      // rel-addr bit.
-      //
-      // Caveat: a handful of opcodes carry *literal* operands (immediate
-      // floats / ints) instead of register tokens. The bit-13 rel-addr
-      // probe is only meaningful for register operands; on a literal
-      // value it would mistakenly consume the next word and shift every
-      // subsequent instruction. The inhibit list below mirrors the D3D9
-      // spec's per-opcode operand layout.
-      auto operandIsRegister = [](u32 op, u32 i) {
-        switch (op) {
-          case kD3DSIO_DEF:
-          case kD3DSIO_DEFI:
-            return i == 0;  // [dst, f32 x4] / [dst, i32 x4]
-          case kD3DSIO_DEFB:
-            return i == 0;  // [dst, bool]
-          case kD3DSIO_LOOP:
-          case kD3DSIO_REP:
-            return true;  // LOOP [aL, i#] / REP [i#] register operands.
-          case kD3DSIO_LABEL:
-          case kD3DSIO_CALL:
-            return false;  // label index only
-          case kD3DSIO_CALLNZ:
-            return i != 0;  // label index, then predicate src
-          default:
-            return true;
-        }
-      };
-      for (u32 i = 0; i < operandCount; ++i) {
-        if (offset + sizeof(u32) > bytes.size()) {
-          throw DecoderReject{DecoderRejectReason::Truncated, "truncated D3D instruction operand"};
-        }
-        const u32 operandToken = readWord(offset);
-        offset += sizeof(u32);
-        module.words.push_back(operandToken);
-        instruction.operands.push_back(operandToken);
-        if (operandIsRegister(opcode, i)) {
-          // Validate register kind eagerly. CONST2..4 alias to ConstFloat
-          // and return normally; TEMPFLOAT16 / LABEL register operands
-          // throw `DecoderReject` so a malformed or unsupported SM3
-          // bytecode safe-rejects with the dedicated counter instead of
-          // silently misbinding through the metal-IR `Unknown` fallback.
-          // See specs/d3d9.plan.md §3 P1-2.
-          (void)decodeRegisterKind(decodeRegisterType(operandToken), module.stage);
-          if (tokenHasRelativeAddressing(operandToken)) {
-            if (offset + sizeof(u32) > bytes.size()) {
-              throw DecoderReject{DecoderRejectReason::Truncated, "truncated D3D rel-addr operand"};
-            }
-            const u32 relAddrToken = readWord(offset);
-            offset += sizeof(u32);
-            module.words.push_back(relAddrToken);
-            instruction.relAddrTokens[i] = relAddrToken;
-          }
-        }
-      }
-      if (opcode == kD3DSIO_TEX || opcode == kD3DSIO_TEXLDD || opcode == kD3DSIO_TEXLDL ||
-          opcode == kD3DSIO_TEXBEM || opcode == kD3DSIO_TEXBEML || opcode == kD3DSIO_TEXREG2AR ||
-          opcode == kD3DSIO_TEXREG2GB || opcode == kD3DSIO_TEXM3x2TEX ||
-          opcode == kD3DSIO_TEXM3x3TEX || opcode == kD3DSIO_TEXM3x3SPEC ||
-          opcode == kD3DSIO_TEXM3x3VSPEC || opcode == kD3DSIO_TEXREG2RGB ||
-          opcode == kD3DSIO_TEXDP3TEX) {
-        module.usesTexture = true;
-      }
-      if (opcode == kD3DSIO_DCL && instruction.operands.size() >= 2) {
-        const auto dst = decodeRegisterRef(instruction.operands[1], module.stage);
-        if (dst.kind == D3DRegisterKind::Sampler && dst.index < module.samplerTextureTypes.size()) {
-          module.samplerTextureTypes[dst.index] = decodeDclTextureType(instruction.operands[0]);
-        }
-        // Vertex-INPUT DCL tokens are the second silent-misbind surface:
-        // `dcl_tangent v3` in a binary whose vertex declaration legitimately
-        // describes a tangent stream still cannot be lowered (no Metal
-        // attribute mapping). Reject only on the vertex-input side; FOG /
-        // DEPTH on vertex-OUTPUT TexCoordOut (lowered by the SSA IR layer
-        // via vertex output semantic mapping) and pixel-INPUT semantics (carry the
-        // VS->PS fog factor as TEXCOORD) must keep flowing.
-        if (module.stage == D3DShaderStage::Vertex && dst.kind == D3DRegisterKind::Input) {
-          const u32 usage =
-              (instruction.operands[0] & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
-          if (!isSupportedDeclUsage(usage)) {
-            throw DecoderReject{DecoderRejectReason::DeclUsageUnsupported,
-                                "D3D shader DCL token uses unsupported D3DDECLUSAGE"};
-          }
-        }
-      }
-      module.instructions.push_back(std::move(instruction));
-    }
-
-    // Note: D3D9 spec recommends ending with kD3DSIO_END but real-world
-    // bytecode in the corpus sometimes omits it (e.g., trailing
-    // BREAK/ENDREP). The decoder tolerates either: if the token stream
-    // runs out cleanly between instructions we treat it as implicit END.
-    // Truncation mid-instruction is still caught by the operand bounds
-    // checks above. `sawEnd` is left unused to keep the `missing_end`
-    // bucket reserved for a future stricter contract.
-    (void)sawEnd;
-
-    inlineShaderSubroutines(module);
-    return module;
-  } catch (const DecoderReject& reject) {
-    bumpShaderDecoderReject(reject.reason);
-    return SpirvModule{};
-  } catch (const std::exception&) {
-    // Pre-existing `throw std::runtime_error` sites in the decoder
-    // (operand-count parser, etc.) reach here. Bucket them as
-    // invalid_opcode so the safe-rejection contract still applies and
-    // the upstream translator emits a benign fallback MSL stub.
-    ::dxmt9::perf::countShaderDecoderRejectInvalidOpcode();
+  auto decoded = decodeD3DBytecode(shader, vertex, context);
+  if (!decoded) {
+    bumpShaderDecoderReject(decoded.error());
     return SpirvModule{};
   }
+  return std::move(*decoded);
 }
 
 }  // namespace dxmt9::translator::detail_

@@ -9,7 +9,7 @@ namespace dxmt9::direct_wire {
 
 namespace {
 inline void cpuRelax() noexcept {
-#if defined(__aarch64__) || defined(_M_ARM64)
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__arm64ec__) || defined(_M_ARM64EC)
   asm volatile("yield" ::: "memory");
 #elif defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
   __builtin_ia32_pause();

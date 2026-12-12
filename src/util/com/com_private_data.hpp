@@ -22,16 +22,16 @@ public:
   ComPrivateDataEntry(ComPrivateDataEntry&& other) noexcept;
   ComPrivateDataEntry& operator=(ComPrivateDataEntry&& other) noexcept;
 
-  REFGUID guid() const { return m_guid; }
+  REFGUID guid() const { return guid_; }
   bool hasGuid(REFGUID guid) const;
   HRESULT get(UINT& size, void* data) const;
 
 private:
-  GUID m_guid{};
-  ComPrivateDataType m_type = ComPrivateDataType::None;
-  UINT m_size = 0;
-  void* m_data = nullptr;
-  IUnknown* m_iface = nullptr;
+  GUID guid_{};
+  ComPrivateDataType type_ = ComPrivateDataType::None;
+  UINT size_ = 0;
+  void* data_ = nullptr;
+  IUnknown* iface_ = nullptr;
 
   void destroy();
 };
@@ -44,7 +44,7 @@ public:
   HRESULT removeData(REFGUID guid);
 
 private:
-  std::vector<ComPrivateDataEntry> m_entries;
+  std::vector<ComPrivateDataEntry> entries_;
 
   ComPrivateDataEntry* findEntry(REFGUID guid);
   void insertEntry(ComPrivateDataEntry&& entry);

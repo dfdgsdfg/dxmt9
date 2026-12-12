@@ -5,7 +5,7 @@
 
 #include "metal/dxmt9_device.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
-#include "metal/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_metal_handle.hpp"
 #include "log/log.hpp"
 
 #include <cstring>

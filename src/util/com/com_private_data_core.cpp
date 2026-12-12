@@ -6,12 +6,12 @@
 namespace dxmt9::util {
 
 ComPrivateDataEntry::ComPrivateDataEntry() {
-  m_guid = GUID{};
+  guid_ = GUID{};
 }
 
 ComPrivateDataEntry::ComPrivateDataEntry(REFGUID guid, UINT size, const void* data)
-    : m_guid(guid), m_type(ComPrivateDataType::Data), m_size(size), m_data(std::malloc(size)) {
-  std::memcpy(m_data, data, size);
+    : guid_(guid), type_(ComPrivateDataType::Data), size_(size), data_(std::malloc(size)) {
+  std::memcpy(data_, data, size);
 }
 
 ComPrivateDataEntry::~ComPrivateDataEntry() {
@@ -19,36 +19,36 @@ ComPrivateDataEntry::~ComPrivateDataEntry() {
 }
 
 ComPrivateDataEntry::ComPrivateDataEntry(ComPrivateDataEntry&& other) noexcept
-    : m_guid(other.m_guid),
-      m_type(other.m_type),
-      m_size(other.m_size),
-      m_data(other.m_data),
-      m_iface(other.m_iface) {
-  other.m_guid = GUID{};
-  other.m_type = ComPrivateDataType::None;
-  other.m_size = 0;
-  other.m_data = nullptr;
-  other.m_iface = nullptr;
+    : guid_(other.guid_),
+      type_(other.type_),
+      size_(other.size_),
+      data_(other.data_),
+      iface_(other.iface_) {
+  other.guid_ = GUID{};
+  other.type_ = ComPrivateDataType::None;
+  other.size_ = 0;
+  other.data_ = nullptr;
+  other.iface_ = nullptr;
 }
 
 ComPrivateDataEntry& ComPrivateDataEntry::operator=(ComPrivateDataEntry&& other) noexcept {
   destroy();
-  m_guid = other.m_guid;
-  m_type = other.m_type;
-  m_size = other.m_size;
-  m_data = other.m_data;
-  m_iface = other.m_iface;
+  guid_ = other.guid_;
+  type_ = other.type_;
+  size_ = other.size_;
+  data_ = other.data_;
+  iface_ = other.iface_;
 
-  other.m_guid = GUID{};
-  other.m_type = ComPrivateDataType::None;
-  other.m_size = 0;
-  other.m_data = nullptr;
-  other.m_iface = nullptr;
+  other.guid_ = GUID{};
+  other.type_ = ComPrivateDataType::None;
+  other.size_ = 0;
+  other.data_ = nullptr;
+  other.iface_ = nullptr;
   return *this;
 }
 
 bool ComPrivateDataEntry::hasGuid(REFGUID guid) const {
-  return InlineIsEqualGUID(m_guid, guid);
+  return InlineIsEqualGUID(guid_, guid);
 }
 
 HRESULT ComPrivateData::setData(REFGUID guid, UINT size, const void* data) {
@@ -79,9 +79,9 @@ HRESULT ComPrivateData::getData(REFGUID guid, UINT* size, void* data) {
 }
 
 HRESULT ComPrivateData::removeData(REFGUID guid) {
-  for (auto it = m_entries.begin(); it != m_entries.end(); ++it) {
+  for (auto it = entries_.begin(); it != entries_.end(); ++it) {
     if (it->hasGuid(guid)) {
-      m_entries.erase(it);
+      entries_.erase(it);
       return S_OK;
     }
   }
@@ -89,7 +89,7 @@ HRESULT ComPrivateData::removeData(REFGUID guid) {
 }
 
 ComPrivateDataEntry* ComPrivateData::findEntry(REFGUID guid) {
-  for (auto& entry : m_entries) {
+  for (auto& entry : entries_) {
     if (entry.hasGuid(guid)) {
       return &entry;
     }
@@ -103,7 +103,7 @@ void ComPrivateData::insertEntry(ComPrivateDataEntry&& entry) {
   if (existing) {
     *existing = std::move(source);
   } else {
-    m_entries.push_back(std::move(source));
+    entries_.push_back(std::move(source));
   }
 }
 

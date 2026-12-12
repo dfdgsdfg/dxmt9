@@ -56,7 +56,7 @@
 // avoid refactoring every PSO-builder call site; see the R-BACK-3.9..3.11
 // commit message for the full trade-off discussion.
 
-#include "../metal/dxmt9_metal_handle.hpp"
+#include "../metal_base/dxmt9_metal_handle.hpp"
 
 #include <chrono>
 #include <cstdint>

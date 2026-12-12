@@ -1,6 +1,6 @@
 #include "../tracing/dxmt9_trace.hpp"
 #include "dxmt9_perf_counters.hpp"
-#include "../observations/perf_snapshot.hpp"
+#include "perf_snapshot.hpp"
 
 #include "dxmt9_perf_counters_internal.hpp"
 

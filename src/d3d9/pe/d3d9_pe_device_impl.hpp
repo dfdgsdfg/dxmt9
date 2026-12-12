@@ -1099,15 +1099,14 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
                                 StateBlockConstShadow PeStateBlockConstRecorded::* recordedMember,
                                 std::uint32_t start, std::uint32_t count, const void* data,
                                 std::size_t elemSize) noexcept {
-    using namespace dxmt9::d3d9::pe;
     HRESULT recordingHr = D3DERR_INVALIDCALL;
     const bool entered =
         recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
           StateBlockConstShadow& recorded = writer.constants().*recordedMember;
           try {
-            const auto transition = reduceConstShadowTransition(live, RecorderPhase::Recording,
-                                                                ConstShadowTransitionMode::Observe,
-                                                                start, count, data, elemSize);
+            const auto transition = reduceConstShadowTransition(
+                live, dxmt9::d3d9::pe::RecorderPhase::Recording, ConstShadowTransitionMode::Observe,
+                start, count, data, elemSize);
             if (!transition.valid || !transition.writesRecorded() || transition.writesLive() ||
                 transition.writesPending()) {
               recordingHr = D3DERR_INVALIDCALL;

@@ -15,7 +15,7 @@
 #include <thread>
 #include <vector>
 
-#include "../../../src/dxmt9/metal/dxmt9_metal_handle.hpp"
+#include "../../../src/dxmt9/metal_base/dxmt9_metal_handle.hpp"
 
 namespace {
 

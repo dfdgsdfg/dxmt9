@@ -1,8 +1,8 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_device.hpp"
-#include "dxmt9_metal_direct.hpp"
-#include "dxmt9_metal_handle.hpp"
+#include "../metal_base/dxmt9_metal_direct.hpp"
+#include "../metal_base/dxmt9_metal_handle.hpp"
 #include "../pipeline/dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"

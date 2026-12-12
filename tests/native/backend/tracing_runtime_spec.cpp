@@ -2,7 +2,7 @@
 #include "../../../src/dxmt9/tracing/config.hpp"
 
 #include "device_c_query_receipt_observer.hpp"
-#include "../../../src/dxmt9/observations/perf_snapshot.hpp"
+#include "../../../src/dxmt9/perf/perf_snapshot.hpp"
 
 #include "../../../src/dxmt9/observations/diagnostic_sink.hpp"
 #include "../../../src/dxmt9/perf/dxmt9_perf_counters_internal.hpp"
