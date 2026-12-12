@@ -40,7 +40,7 @@ split is the central design constraint and is enforced by code review:
 |---|---|---|---|
 | `d3d9.dll` | PE DLL | `src/d3d9/pe/` + `src/win32/` | User-facing D3D9 COM surface. Records D3D9 semantics into POD packets; never calls Metal. |
 | `winemetal_dxmt9.dll` | PE DLL | `src/winemetal/` | PE bridge. Dispatches `dxmt9c_*` ops and shader/provider calls across `wine_unix_call` into `winemetal_dxmt9.so`. |
-| `winemetal_dxmt9.so` | Wine unixlib (Mach-O) | `src/winemetal/unix/` + `src/d3d9/{core,provider,bridge}/` + `src/dxmt9/` | Unix-side provider. Replays packets and owns all Metal 4 / Objective-C++ runtime code. |
+| `winemetal_dxmt9.so` | Wine unixlib (Mach-O) | `src/winemetal/unix/` + `src/d3d9/{core,provider}/` + `src/dxmt9/` | Unix-side provider. Replays packets and owns all Metal 4 / Objective-C++ runtime code. |
 
 **Data flow (per draw/state):** the PE side (`src/d3d9/pe/d3d9_pe_*.cpp`,
 `d3d9_pe_recorder.hpp`) records D3D9 calls into bounded, pointer-free,
@@ -60,14 +60,16 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
 
 Domain layout:
 - `src/d3d9/`: `pe/` (PE COM surface, recorder, semantic owner, PE-native StateBlock),
-  `core/` (Unix D3D9 state/resource core), `provider/` (Unix ingress, chunk replay,
-  dense slot tables, `DirectWireWarmPinCache`), `bridge/` (C-ABI `dxmt9c_*` provider bindings).
-- `src/dxmt9/`: `metal/` (Metal 4 DirectWire pass/draw/queue/TBDR/blit/format-convert/handle types),
+  `core/` (Unix D3D9 resource/swapchain core; test-only COM/state/mock helpers in `dxmt9_frontend_core_test_lib`),
+  `provider/` (Unix C-ABI `dxmt9c_*` entry points, DirectWire ingress, dense slot tables, `DirectWireWarmPinCache`).
+- `src/dxmt9/`: `metal_base/` (thin `WMT::*` handles, format conversion, Metal direct helpers),
+  `metal/` (Metal 4 DirectWire pass/draw/queue/TBDR/blit/encoder),
   `resources/` (pool, heap manager, static/transient split `MTLResidencySet`, transient arena, dynamic rings),
-  `shader/` (D3D9 bytecode decoder, SSA IR, Direct AIR emitter, MSL translator, FFP/tile-FFP, `MTL4Compiler` pipeline cache & rolling `.delta.0..3` `MTL4Archive`),
-  `present/` (`CAMetalLayer`, macdrv WSI, drawable tokens, present policy),
-  `perf/` (perf counters, Metal capture, signposts, wait/queue/CPU-supply diagnostics),
-  `tracing/` (Perfetto session & `MTL4CounterHeap` GPU timestamps), `observations/` (shared observation sinks).
+  `shader/` (D3D9 bytecode decoder, SSA IR, Direct AIR emitter, MSL translator, FFP),
+  `pipeline/` (Dual Shader Backend ADT `MslShaderPair`/`AirShaderPair`, `MTL4Compiler` pipeline cache & rolling `.delta.0..3` `MTL4Archive`),
+  `present/` (`CAMetalLayer`, macdrv WSI, present policy),
+  `perf/` (perf counters, Metal capture, signposts, wait/queue diagnostics),
+  `tracing/` (Perfetto session & Metal 4 commit-feedback GPU timeline tracing), `observations/` (shared observation sinks).
 
 ### Generated bridge — do not hand-edit
 
