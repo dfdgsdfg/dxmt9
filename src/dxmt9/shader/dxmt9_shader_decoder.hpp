@@ -64,37 +64,6 @@ u32 textureSamplerIndex(const D3DDecodedInstruction& instruction, D3DShaderStage
 
 // --- Decoded analysis structures shared with the IR layer -------------------
 
-struct VertexOutputSemantic {
-  bool valid = false;
-  u32 usage = 0;
-  u32 usageIndex = 0;
-};
-
-using VertexOutputSemantics = std::array<VertexOutputSemantic, 16>;
-
-struct VertexOutputMapping {
-  enum class Target {
-    Position,
-    Texcoord,
-    Color,
-    SecondaryColor,
-    Fog,
-    PointSize,
-  };
-
-  Target target = Target::Texcoord;
-  u32 index = 0;
-};
-
-struct PixelInputSemantic {
-  bool valid = false;
-  u32 usage = 0;
-  u32 usageIndex = 0;
-  bool centroid = false;
-};
-
-using PixelInputSemantics = std::array<PixelInputSemantic, 16>;
-
 struct ConstantUsage {
   bool mutableConstants = false;
   bool hasFloat = false;
@@ -161,26 +130,12 @@ constexpr u32 kD3DDeclUsageSample = 13u;
 
 // --- Module-level analysis passes ------------------------------------------
 
-std::optional<VertexOutputMapping> vertexOutputMapping(const D3DRegisterRef& reg,
-                                                       const VertexOutputSemantics* semantics);
-
 std::optional<VertexShaderInputLayout> decodeVertexShaderInputLayout(
     const SpirvModule& module, const ShaderSourceContext& context);
-VertexOutputSemantics collectVertexOutputSemantics(const SpirvModule& module);
-PixelInputSemantics collectPixelInputSemantics(const SpirvModule& module);
-u32 pixelColorOutputCount(const SpirvModule& module);
-bool pixelWritesDepth(const SpirvModule& module);
-// True iff the pixel shader writes to or reads from any oT* / output-texcoord
-// register. Modern SM2+ shaders never do; SM1.x can MOV to t<N>. When false,
-// the FS emitter can skip the dead `outTexcoord[8]` declaration + per-fragment
-// zero-init loop (8 × float4 stores per fragment otherwise emitted on every
-// invocation).
-bool pixelUsesTexcoordOut(const SpirvModule& module);
 std::array<bool, ::dxmt9::core::kMaxSamplers> collectPixelSamplerUsage(
     const SpirvModule& module, const ShaderSourceContext& context);
 void noteConstantUsage(ConstantUsage& usage, D3DRegisterKind kind, u32 index);
 ConstantUsage collectConstantUsage(const SpirvModule& module);
-bool shaderUsesPredicateRegisters(const SpirvModule& module);
 
 // --- Top-level decoder entry point -----------------------------------------
 

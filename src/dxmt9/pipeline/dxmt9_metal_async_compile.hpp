@@ -12,7 +12,6 @@ namespace dxmt9::metal_async {
 
 struct Metal4FragmentConstants {
   bool active = false;
-  std::uint32_t x8AlphaOneTextureMask = 0u;
   std::uint32_t alphaTestFunc = 0u;
   std::uint32_t fogConfig = 0u;
 };
@@ -33,18 +32,15 @@ WMT::Reference<WMT::Library> compileLibrarySync(WMT::Device device, const std::s
 void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
                          std::function<void(WMT::Reference<WMT::Library>)> onDone);
 
-// Loads a read-only Metal 4 MTL4Archive from `path` (plus optional `path + ".delta"`
-// layered archive if present), wrapped in the opaque WMT::BinaryArchive handle.
+// Loads a read-only Metal 4 MTL4Archive from `path` (plus rolling `.delta.0..3`
+// companion archives if present), wrapped in the opaque WMT::BinaryArchive handle.
 // Returns an empty reference when the file does not exist or fails validation;
 // when `outErrorCode` is non-null, writes the NSError code on failure (0 otherwise).
 WMT::Reference<WMT::BinaryArchive> loadMetal4Archive(WMT::Device device, const std::string& path,
                                                      std::int64_t* outErrorCode = nullptr);
 
-void compileRenderPipelineAsync(
-    WMT::Reference<WMT::Device> device, Metal4RenderStageFunctions stages,
-    WMTRenderPipelineInfo info, WMT::Reference<WMT::BinaryArchive> archive,
-    std::function<void(WMT::Reference<WMT::RenderPipelineState>, bool archiveHit)> onDone,
-    std::optional<shaders::VertexDescriptorSpec> vertexDescriptor = std::nullopt);
+// Releases companion delta archives retained for `base` before `base` is dropped.
+void releaseMetal4ArchiveDeltas(WMT::BinaryArchive base) noexcept;
 
 WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
     WMT::Device device, const Metal4RenderStageFunctions& stages, const WMTRenderPipelineInfo& info,

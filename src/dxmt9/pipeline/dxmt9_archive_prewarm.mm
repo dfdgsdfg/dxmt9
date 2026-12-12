@@ -549,8 +549,6 @@ std::mutex g_archiveLoadCvMutex;
 std::condition_variable g_archiveLoadCv;
 WMT::Reference<WMT::BinaryArchive> g_loadedArchive{};
 obj_handle_t g_loadedArchiveDevice = NULL_OBJECT_HANDLE;
-std::mutex g_backfillMutex;
-std::vector<std::function<void()>> g_backfillQueue;
 std::atomic<std::uint64_t> g_entriesCompiledTotal{0};
 
 void finishArchiveLoadPending() noexcept {
@@ -559,19 +557,6 @@ void finishArchiveLoadPending() noexcept {
     g_archiveLoadPending.store(false, std::memory_order_release);
   }
   g_archiveLoadCv.notify_all();
-}
-
-void drainArchiveBackfillLocked() {
-  std::vector<std::function<void()>> jobs;
-  {
-    std::lock_guard<std::mutex> lock(g_backfillMutex);
-    jobs.swap(g_backfillQueue);
-  }
-  for (auto& job : jobs) {
-    if (job) {
-      job();
-    }
-  }
 }
 }  // namespace
 
@@ -603,29 +588,17 @@ void clearLoadedArchiveForDevice(WMT::Device device) noexcept {
   if (!device) {
     return;
   }
-  std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
-  if (g_loadedArchiveDevice == device.handle) {
-    g_loadedArchive = {};
-    g_loadedArchiveDevice = NULL_OBJECT_HANDLE;
+  WMT::Reference<WMT::BinaryArchive> released{};
+  {
+    std::lock_guard<std::mutex> lock(g_archiveLoadCvMutex);
+    if (g_loadedArchiveDevice == device.handle) {
+      released = std::move(g_loadedArchive);
+      g_loadedArchiveDevice = NULL_OBJECT_HANDLE;
+    }
   }
-}
-
-void queueArchiveBackfill(std::function<void()> job) {
-  if (!job) {
-    return;
+  if (released) {
+    metal_async::releaseMetal4ArchiveDeltas(WMT::BinaryArchive{released.handle});
   }
-  std::lock_guard<std::mutex> lock(g_backfillMutex);
-  if (g_backfillQueue.size() >= kMaxArchiveBackfillQueue) {
-    // Bounded: a pathological compile burst during the pending window
-    // just means the excess PSOs aren't preserved into the archive this
-    // session (they'll compile-and-add normally next session, or the
-    // next time this exact key misses). Not counted separately — the
-    // queue depth itself is small, transient, diagnostic state, not a
-    // correctness signal worth a dedicated counter for this hardening
-    // pass.
-    return;
-  }
-  g_backfillQueue.push_back(std::move(job));
 }
 
 void noteArchiveEntryCompiled() noexcept {
@@ -670,7 +643,6 @@ std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
     if (onAttach) {
       onAttach({});
     }
-    drainArchiveBackfillLocked();
     finishArchiveLoadPending();
     return {};
   }
@@ -690,7 +662,6 @@ std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
         const auto elapsed = std::chrono::steady_clock::now() - start;
         perf::countPrewarmAsyncCompletionCpuTime(static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
-        drainArchiveBackfillLocked();
         finishArchiveLoadPending();
       });
 }

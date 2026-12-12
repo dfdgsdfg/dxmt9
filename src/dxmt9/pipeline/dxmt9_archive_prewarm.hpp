@@ -221,19 +221,6 @@ void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept;
 WMT::Reference<WMT::BinaryArchive> loadedArchiveForDevice(WMT::Device device) noexcept;
 void clearLoadedArchiveForDevice(WMT::Device device) noexcept;
 
-// Queue a compile job whose archive-add side effect may have raced an
-// in-flight load (it observed the archive handle as empty/unattached).
-// `job` is invoked once, on the load thread, after attach; its return
-// value (if any) is discarded — only calling it again (which re-runs
-// `MTLDevice_newRenderPipelineStateWithDescriptor` with the now-attached
-// archive handle, triggering `addRenderPipelineFunctionsWithDescriptor:`)
-// matters. Bounded to kMaxArchiveBackfillQueue entries; excess jobs
-// during a pathological compile burst are dropped (the corresponding PSO
-// simply isn't preserved into the archive this session — a bounded,
-// graceful degradation, not a crash or corruption).
-inline constexpr std::size_t kMaxArchiveBackfillQueue = 256;
-void queueArchiveBackfill(std::function<void()> job);
-
 // R-BACK-3.10 quiescence-window activity signal. Called once per
 // pipeline-cache compile-miss submission (regardless of pending/attached
 // archive state or eventual compile success) so `Archive::notePresent()`
