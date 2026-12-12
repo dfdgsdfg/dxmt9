@@ -141,7 +141,7 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   D9CDevice* dev = dxmt9c_factory_create_device(fac, 0u, &pp, 0x40u, nullptr);
   require(dev != nullptr, "device creation succeeded");
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
-  dev->commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
+  dev->commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
 
   // D3DPOOL_DEFAULT (0), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY (0x208)
   D9CBuffer* buf = dxmt9c_device_create_vertex_buffer(dev, 64u, 0x208u, 0u, 0u);
@@ -181,32 +181,37 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   record.firstHandle = 0u;
   record.handleCount = 0u;
 
-  D9CCommandChunkSegmentedTransportV1 transport{};
-  transport.header.version = D9C_COMMAND_CHUNK_WIRE_VERSION;
-  transport.header.headerSize = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE;
-  transport.header.recordHeaderSize = D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
-  transport.header.handleEntrySize = D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE;
-  transport.header.recordTableOffset = kRecordOffset;
-  transport.header.recordCount = 1u;
-  transport.header.handleTableOffset = kHandleOffset;
-  transport.header.handleCount = 0u;
-  transport.header.payloadArenaOffset = kPayloadOffset;
-  transport.header.payloadArenaSize = sizeof(payload);
+  D9CCommandChunkWireHeader header{};
+  header.version = D9C_COMMAND_CHUNK_WIRE_VERSION;
+  header.headerSize = D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE;
+  header.recordHeaderSize = D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE;
+  header.handleEntrySize = D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE;
+  header.recordTableOffset = kRecordOffset;
+  header.recordCount = 1u;
+  header.handleTableOffset = kHandleOffset;
+  header.handleCount = 0u;
+  header.payloadArenaOffset = kPayloadOffset;
+  header.payloadArenaSize = sizeof(payload);
+
+  std::vector<std::byte> wire(kPayloadOffset + sizeof(payload));
+  std::memcpy(wire.data(), &header, sizeof(header));
+  std::memcpy(wire.data() + kRecordOffset, &record, sizeof(record));
+  std::memcpy(wire.data() + kPayloadOffset, &payload, sizeof(payload));
 
   const auto toHandle = [](const void* p) noexcept -> D9CWireHandle {
     const auto addr = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(p));
     return D9CWireHandle{static_cast<std::uint32_t>(addr & 0xffffffffull),
                          static_cast<std::uint32_t>(addr >> 32u)};
   };
-  transport.records = toHandle(&record);
-  transport.recordBytes = sizeof(record);
-  transport.handles = {};
-  transport.handleBytes = 0u;
-  transport.payload = toHandle(&payload);
-  transport.payloadBytes = sizeof(payload);
+  D9CCommandChunk chunk{};
+  chunk.version = D9C_COMMAND_CHUNK_VERSION;
+  chunk.recordCount = 1u;
+  chunk.handleCount = 0u;
+  chunk.recordBytes = static_cast<std::uint32_t>(wire.size());
+  chunk.records = toHandle(wire.data());
 
-  require(dxmt9c_device_commit_chunk_segmented(dev, &transport) == 0,
-          "segmented deferred commit with UploadCommit record succeeded");
+  require(dxmt9c_device_commit_chunk(dev, &chunk) == 0,
+          "contiguous commit with UploadCommit record succeeded");
   require(dxmt9::d3d9::drainDirectQueue(dev), "encode worker drained without fail-stop");
 
   const auto upper = dev->dev().upperDevice();

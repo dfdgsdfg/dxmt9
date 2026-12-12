@@ -314,7 +314,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
       return BridgeClass::State;
 
     case BridgeOpcode::dxmt9c_device_commit_chunk:
-    case BridgeOpcode::dxmt9c_device_commit_chunk_segmented:
     case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
       return BridgeClass::Draw;
 
@@ -429,26 +428,9 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
 
   using dxmt9::bridge::BridgeOpcode;
   switch (static_cast<BridgeOpcode>(code)) {
-      detail = BridgeDetail::SetRenderState;
-      return true;
-      detail = BridgeDetail::SetTexture;
-      return true;
-      detail = BridgeDetail::SetStreamSource;
-      return true;
-      detail = BridgeDetail::SetFVF;
-      return true;
     case BridgeOpcode::dxmt9c_device_commit_chunk:
-    case BridgeOpcode::dxmt9c_device_commit_chunk_segmented:
     case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
       detail = BridgeDetail::CommitChunk;
-      return true;
-      detail = BridgeDetail::DrawPrimitive;
-      return true;
-      detail = BridgeDetail::DrawIndexedPrimitive;
-      return true;
-      detail = BridgeDetail::DrawPrimitiveUP;
-      return true;
-      detail = BridgeDetail::DrawIndexedPrimitiveUP;
       return true;
     case BridgeOpcode::dxmt9c_device_present:
       detail = BridgeDetail::Present;

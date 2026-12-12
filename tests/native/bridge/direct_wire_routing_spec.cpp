@@ -240,25 +240,12 @@ int main() {
 
   // Exercise the slab-wait branch independently of admission (a different
   // producer can consume the last slab between admission and capture).
-  for (bool segmented : {false, true}) {
+  {
     DirectWireSlabPool fullPool(1);
     auto held = fullPool.tryAcquire(8);
     DirectEncodeQueue queue;
-    D9CCommandChunkSegmentedTransportV1 transport{};
-    transport.header = header;
-    transport.recordBytes = sizeof(records);
-    transport.handleBytes = sizeof(handles);
-    transport.payloadBytes = header.payloadArenaSize;
-    const auto token = [](const void* p) {
-      const auto a = reinterpret_cast<std::uintptr_t>(p);
-      return D9CWireHandle{static_cast<std::uint32_t>(a), static_cast<std::uint32_t>(a >> 32)};
-    };
-    transport.records = token(blob.data() + header.recordTableOffset);
-    transport.handles = token(blob.data() + header.handleTableOffset);
-    transport.payload = token(payload);
     auto producer = std::async(std::launch::async, [&] {
-      return segmented ? d3d9::commitDirectWireChunk(device, transport, fullPool, queue, true)
-                       : d3d9::commitDirectWireChunk(device, chunk, fullPool, queue, true);
+      return d3d9::commitDirectWireChunk(device, chunk, fullPool, queue, true);
     });
     const auto blocked = producer.wait_for(std::chrono::milliseconds(50));
     // A malformed wire must reject without joining this otherwise blocked wait.

@@ -1,80 +1,4 @@
 // Included inside class PeSemanticBatchOwner in d3d9_pe_semantic_owner.hpp.
-  // Normal P2 target: records, handles, and payload are independently owned
-  // fixed roles. No header or role padding is copied into those spans.
-  bool emitSegmented(std::span<std::byte> recordRegion, std::span<std::byte> handleRegion,
-                     std::span<std::byte> payloadRegion, PeSemanticSegmentedEmission& out,
-                     std::uint64_t renderTapeCaptureToken = 0u,
-                     std::uint64_t renderTapeEventOrdinal = 0u) const noexcept {
-    if (phaseObserver_)
-      return emitSegmentedExternalObserved(recordRegion, handleRegion, payloadRegion, out,
-                                           renderTapeCaptureToken, renderTapeEventOrdinal);
-    return emitSegmentedExternalUnobserved(recordRegion, handleRegion, payloadRegion, out,
-                                           renderTapeCaptureToken, renderTapeEventOrdinal);
-  }
-
-  template <bool Observe>
-  bool emitSegmentedExternalCore(std::span<std::byte> recordRegion,
-                                 std::span<std::byte> handleRegion,
-                                 std::span<std::byte> payloadRegion,
-                                 PeSemanticSegmentedEmission& out,
-                                 std::uint64_t renderTapeCaptureToken,
-                                 std::uint64_t renderTapeEventOrdinal) const noexcept {
-    if constexpr (Observe) {
-      auto parent = phaseObserver_->beginOperation(PeSemanticOwnerPhase::EmitSegmentedExternalCopy);
-      return emitSegmentedExternalBody<true>(recordRegion, handleRegion, payloadRegion, out,
-                                             renderTapeCaptureToken, renderTapeEventOrdinal);
-    }
-    return emitSegmentedExternalBody<false>(recordRegion, handleRegion, payloadRegion, out,
-                                            renderTapeCaptureToken, renderTapeEventOrdinal);
-  }
-
-  template <bool Observe>
-  bool emitSegmentedExternalBody(std::span<std::byte> recordRegion,
-                                 std::span<std::byte> handleRegion,
-                                 std::span<std::byte> payloadRegion,
-                                 PeSemanticSegmentedEmission& out,
-                                 std::uint64_t renderTapeCaptureToken,
-                                 std::uint64_t renderTapeEventOrdinal) const noexcept {
-    out = {};
-    EmissionPlan plan{};
-    if (!buildEmissionPlan(plan) || recordRegion.size() < plan.recordBytes() ||
-        handleRegion.size() < plan.handleBytes() || payloadRegion.size() < plan.payloadBytes) {
-      return false;
-    }
-    if constexpr (Observe) {
-      auto roleCopy = phaseObserver_->child(PeSemanticOwnerPhase::EmitSegmentedExternalRoleCopy);
-      if (!copyCanonicalRoles(plan, recordRegion, handleRegion, payloadRegion)) {
-        return false;
-      }
-    } else if (!copyCanonicalRoles(plan, recordRegion, handleRegion, payloadRegion)) {
-      return false;
-    }
-    out.transport = makeTransport(
-        plan, recordRegion.first(plan.recordBytes()), handleRegion.first(plan.handleBytes()),
-        payloadRegion.first(plan.payloadBytes), renderTapeCaptureToken, renderTapeEventOrdinal);
-    if (!producerIdentity(out.transport.producerIdentity)) return false;
-    out.wireBytes = plan.wireBytes;
-    return out.valid();
-  }
-
-  bool emitSegmentedExternalObserved(std::span<std::byte> recordRegion,
-                                     std::span<std::byte> handleRegion,
-                                     std::span<std::byte> payloadRegion,
-                                     PeSemanticSegmentedEmission& out, std::uint64_t captureToken,
-                                     std::uint64_t eventOrdinal) const noexcept {
-    return emitSegmentedExternalCore<true>(recordRegion, handleRegion, payloadRegion, out,
-                                           captureToken, eventOrdinal);
-  }
-
-  bool emitSegmentedExternalUnobserved(std::span<std::byte> recordRegion,
-                                       std::span<std::byte> handleRegion,
-                                       std::span<std::byte> payloadRegion,
-                                       PeSemanticSegmentedEmission& out, std::uint64_t captureToken,
-                                       std::uint64_t eventOrdinal) const noexcept {
-    return emitSegmentedExternalCore<false>(recordRegion, handleRegion, payloadRegion, out,
-                                            captureToken, eventOrdinal);
-  }
-
   // Direct SharedCommandRing zero-copy sealing: payload bytes are already
   // written in-place at directSlotBase_ + kPayloadFirstArenaOffset; seal appends
   // record and handle tables immediately after aligned payload.
@@ -124,20 +48,8 @@
     if (handleBytes != 0u) {
       std::memcpy(directSlotBase_ + handleTableOffset, storage_->wireHandles.data(), handleBytes);
     }
-    EmissionPlan pfPlan{};
-    pfPlan.header = header;
-    pfPlan.recordCount = recordCount_;
-    pfPlan.handleCount = emissionHandleCount_;
-    pfPlan.payloadBytes = emissionPayloadBytes_;
-    pfPlan.wireBytes = totalBytes;
-    const auto recordsSpan =
-        std::span<const std::byte>(directSlotBase_ + recordTableOffset, recordBytes);
-    const auto handlesSpan =
-        std::span<const std::byte>(directSlotBase_ + handleTableOffset, handleBytes);
-    const auto payloadSpan = std::span<const std::byte>(directSlotBase_ + kPayloadFirstArenaOffset,
-                                                        emissionPayloadBytes_);
-    out.transport = makeTransport(pfPlan, recordsSpan, handlesSpan, payloadSpan, 0u, 0u);
-    if (!producerIdentity(out.transport.producerIdentity)) return false;
+    out.header = header;
+    if (!producerIdentity(out.producerIdentity)) return false;
     out.wire = std::span<const std::byte>(directSlotBase_, totalBytes);
     out.wireBytes = totalBytes;
     return out.valid();
@@ -168,52 +80,6 @@
     exactWireLedger_ = ledger;
     exactWireRetainedBytes_ = out.wireBytes;
     return true;
-  }
-
-  // Production segmented target aliases the fixed role regions materialized
-  // at admission. Capture callers deliberately use emitExactFixed() instead.
-  bool emitSegmented(PeSemanticSegmentedEmission& out, std::uint64_t renderTapeCaptureToken = 0u,
-                     std::uint64_t renderTapeEventOrdinal = 0u) const noexcept {
-    if (phaseObserver_)
-      return emitSegmentedAliasObserved(out, renderTapeCaptureToken, renderTapeEventOrdinal);
-    return emitSegmentedAliasUnobserved(out, renderTapeCaptureToken, renderTapeEventOrdinal);
-  }
-
-  template <bool Observe>
-  bool emitSegmentedAliasCore(PeSemanticSegmentedEmission& out, std::uint64_t captureToken,
-                              std::uint64_t eventOrdinal) const noexcept {
-    if constexpr (Observe) {
-      auto parent = phaseObserver_->beginOperation(PeSemanticOwnerPhase::EmitSegmentedAliasView);
-      return emitSegmentedAliasBody<true>(out, captureToken, eventOrdinal);
-    }
-    return emitSegmentedAliasBody<false>(out, captureToken, eventOrdinal);
-  }
-
-  template <bool Observe>
-  bool emitSegmentedAliasBody(PeSemanticSegmentedEmission& out, std::uint64_t captureToken,
-                              std::uint64_t eventOrdinal) const noexcept {
-    out = {};
-    EmissionPlan plan{};
-    if (!buildEmissionPlan(plan)) return false;
-    const auto records = std::span<const std::byte>(
-        reinterpret_cast<const std::byte*>(storage_->wireRecords.data()), plan.recordBytes());
-    const auto handles = std::span<const std::byte>(
-        reinterpret_cast<const std::byte*>(storage_->wireHandles.data()), plan.handleBytes());
-    const auto payload = std::span<const std::byte>(payloadArenaPtr(), plan.payloadBytes);
-    out.transport = makeTransport(plan, records, handles, payload, captureToken, eventOrdinal);
-    if (!producerIdentity(out.transport.producerIdentity)) return false;
-    out.wireBytes = plan.wireBytes;
-    return out.valid();
-  }
-
-  bool emitSegmentedAliasObserved(PeSemanticSegmentedEmission& out, std::uint64_t captureToken,
-                                  std::uint64_t eventOrdinal) const noexcept {
-    return emitSegmentedAliasCore<true>(out, captureToken, eventOrdinal);
-  }
-
-  bool emitSegmentedAliasUnobserved(PeSemanticSegmentedEmission& out, std::uint64_t captureToken,
-                                    std::uint64_t eventOrdinal) const noexcept {
-    return emitSegmentedAliasCore<false>(out, captureToken, eventOrdinal);
   }
 
   const PeSemanticRecordReceipt& record(std::size_t index) const noexcept {
@@ -397,8 +263,8 @@ private:
       } else if (!copyCanonicalRoles(plan, records, handles, payload)) {
         return false;
       }
-      out.transport = makeTransport(plan, records, handles, payload, 0u, 0u);
-      if (!producerIdentity(out.transport.producerIdentity)) return false;
+      out.header = plan.header;
+      if (!producerIdentity(out.producerIdentity)) return false;
       out.wire = std::span<const std::byte>(destination.data(), plan.wireBytes);
       out.wireBytes = plan.wireBytes;
       return out.valid();
@@ -1608,32 +1474,6 @@ private:
     std::memcpy(handleRegion.data(), storage_->wireHandles.data(), plan.handleBytes());
     std::memmove(payloadRegion.data(), payloadArenaPtr(), plan.payloadBytes);
     return true;
-  }
-
-  static D9CCommandChunkSegmentedTransportV1 makeTransport(const EmissionPlan& plan,
-                                                           std::span<const std::byte> records,
-                                                           std::span<const std::byte> handles,
-                                                           std::span<const std::byte> payload,
-                                                           std::uint64_t captureToken,
-                                                           std::uint64_t eventOrdinal) noexcept {
-    const auto roleToken = [](std::span<const std::byte> role) noexcept {
-      return role.empty() ? D9CWireHandle{} : toWireHandle(role.data());
-    };
-    return {
-        .header = plan.header,
-        .records = roleToken(records),
-        .recordBytes = static_cast<std::uint32_t>(records.size()),
-        .recordReserved = 0u,
-        .handles = roleToken(handles),
-        .handleBytes = static_cast<std::uint32_t>(handles.size()),
-        .handleReserved = 0u,
-        .payload = roleToken(payload),
-        .payloadBytes = static_cast<std::uint32_t>(payload.size()),
-        .payloadReserved = 0u,
-        .renderTapeCaptureToken = captureToken,
-        .renderTapeEventOrdinal = eventOrdinal,
-        .producerIdentity = {},
-    };
   }
 
   static constexpr std::size_t kRenderStates = 0u;

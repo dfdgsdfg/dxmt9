@@ -380,15 +380,14 @@ void testPayloadFirstAndPrevalidatedProperty() {
         "emitDirectRingSlot seals in-place into ringSlot");
   check(pfEmission.wire.data() == ringSlot.data(),
         "emitDirectRingSlot emits zero-copy in-place at ringSlot base");
-  check(pfEmission.transport.header.payloadArenaOffset == 64u &&
-            pfEmission.transport.header.recordTableOffset >=
-                64u + pfEmission.transport.header.payloadArenaSize,
+  check(pfEmission.header.payloadArenaOffset == 64u &&
+            pfEmission.header.recordTableOffset >= 64u + pfEmission.header.payloadArenaSize,
         "PayloadFirst header layout puts payload at 64 before recordTable");
 
   CommandChunkEnvelope env{
       .version = D9C_COMMAND_CHUNK_VERSION,
-      .recordCount = pfEmission.transport.header.recordCount,
-      .handleCount = pfEmission.transport.header.handleCount,
+      .recordCount = pfEmission.header.recordCount,
+      .handleCount = pfEmission.header.handleCount,
       .producerIdentity = makeTestProducerIdentity(),
   };
   check(validatePayloadFirstCommandChunk(pfEmission.wire, env).valid(),

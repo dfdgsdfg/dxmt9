@@ -181,8 +181,8 @@ struct Fixture {
     D9CCommandChunkNegotiation negotiation{};
     negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
     negotiation.pePreferredVersion = 2;
-    negotiation.peSupportedTransports = 3;
-    negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
+    negotiation.peSupportedTransports = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+    negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
     check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0, "negotiate chunk");
     target = dxmt9c_device_get_render_target(device, 0);
     depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);

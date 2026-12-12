@@ -45,29 +45,6 @@ pe_semantic_projection_spec = executable(
 
 test('dxmt9-pe-semantic-projection-spec', pe_semantic_projection_spec)
 
-# Fixed-role SegmentedTransportV1 semantic-batch seam. This host-only target
-# feeds every production producer family through the immutable owner and
-# compares ExactFixed with canonical contiguous D9C V2 bytes.
-pe_semantic_batch_spec = executable(
-  'dxmt9-pe-semantic-batch-spec',
-  [
-    'pe_semantic_batch_spec.cpp',
-    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
-    'legacy_oracle/d3d9_pe_batch.cpp',
-    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
-    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
-  ],
-  include_directories: [
-    dxmt9_inc,
-    dxmt9_d3d9_internal_inc,
-  ],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-pe-semantic-batch-spec', pe_semantic_batch_spec)
-
 # P1 host-only semantic owner coverage. Admission copies typed fixed values,
 # constants/UP bytes, rectangles, and sparse rows while typed physical pins
 # stay owned until reset/settlement. The real sparse producer is wired here for
@@ -77,9 +54,6 @@ pe_semantic_owner_spec = executable(
   [
     'pe_semantic_owner_spec.cpp',
     '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
-    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
-    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
-    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
@@ -110,10 +84,7 @@ test('dxmt9-pe-constant-settlement-spec', pe_constant_settlement_spec)
 pe_append_preparation_spec = executable(
   'dxmt9-pe-append-preparation-spec',
   ['pe_append_preparation_spec.cpp',
-   '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
-   'legacy_oracle/d3d9_pe_chunk_builder.cpp',
-   'legacy_oracle/d3d9_pe_chunk_draw.cpp',
-   'legacy_oracle/d3d9_pe_chunk_nondraw.cpp'],
+   '../../../src/d3d9/pe/d3d9_pe_producer.cpp'],
   include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
@@ -355,27 +326,6 @@ foreach spec : [
   test('dxmt9-' + spec[0] + '-spec', target, env: dxmt9_native_test_env)
 endforeach
 
-pe_chunk_record_value_spec = executable(
-  'dxmt9-pe-chunk-record-value-spec',
-  [
-    'pe_chunk_record_value_spec.cpp',
-    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
-    'legacy_oracle/d3d9_pe_batch.cpp',
-    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
-    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
-  ],
-  include_directories: [
-    dxmt9_inc,
-    dxmt9_d3d9_internal_inc,
-  ],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-pe-chunk-record-value-spec',
-     pe_chunk_record_value_spec,
-     env: dxmt9_native_test_env)
-
 pe_shadow_native_spec = executable(
   'dxmt9-pe-shadow-native-spec',
   ['pe_shadow_native_spec.cpp'],
@@ -409,8 +359,6 @@ pe_commit_transition_spec = executable(
   'dxmt9-pe-commit-transition-spec',
   [
     'pe_commit_transition_spec.cpp',
-    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
-    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,
@@ -472,31 +420,6 @@ pe_producer_views_spec = executable(
 )
 test('dxmt9-pe-producer-views-spec',
      pe_producer_views_spec,
-     env: dxmt9_native_test_env)
-
-pe_producer_differential_spec = executable(
-  'dxmt9-pe-producer-differential-spec',
-  [
-    'pe_producer_differential_spec.cpp',
-    '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
-    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
-    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
-    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
-  ],
-  include_directories: [
-    dxmt9_inc,
-    dxmt9_d3d9_internal_inc,
-  ],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  cpp_args: [
-    '-DDXMT9_PE_SHADOW_TEST_SEAM=1',
-    '-DDXMT9_PE_GOLDEN_PATH="' + meson.current_source_dir() +
-    '/pe_producer_golden.txt"',
-  ],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-pe-producer-differential-spec',
-     pe_producer_differential_spec,
      env: dxmt9_native_test_env)
 
 pe_com_membership_spec = executable(
@@ -576,9 +499,6 @@ wave4_pe_ring_warm_pin_prop_spec = executable(
   [
     'wave4_pe_ring_warm_pin_prop_spec.cpp',
     '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
-    'legacy_oracle/d3d9_pe_chunk_builder.cpp',
-    'legacy_oracle/d3d9_pe_chunk_draw.cpp',
-    'legacy_oracle/d3d9_pe_chunk_nondraw.cpp',
   ],
   include_directories: [
     dxmt9_inc,

@@ -1275,94 +1275,6 @@ public:
     return true;
   }
 
-  template <typename Visit>
-    requires std::is_nothrow_invocable_r_v<bool, Visit&, const CommittedPendingChunkLease&>
-  bool visitCommittedPendingChunkLease(const PeWireObjectRef& expected,
-                                       Visit&& visit) const noexcept {
-    if (!expected.object || expected.identity.kind > D9C_CHUNK_HANDLE_KIND_QUERY ||
-        expected.identity.generation == 0u || expected.identity.objectId == 0u) {
-      return false;
-    }
-    bool committed = false;
-    for (std::size_t record = 0u; record < recordCount_; ++record) {
-      if (!visitRecordHandles(storage_->records[record],
-                              [&](const D9CWireObjectIdentity& identity) noexcept {
-                                if (identity.kind == expected.identity.kind &&
-                                    identity.generation == expected.identity.generation &&
-                                    identity.objectId == expected.identity.objectId) {
-                                  committed = true;
-                                }
-                                return true;
-                              })) {
-        return false;
-      }
-    }
-    if (!committed) return false;
-    const auto match = [&](const auto& pins, std::size_t count) noexcept {
-      for (std::size_t i = 0u; i < count; ++i) {
-        const auto& pin = pins[i];
-        if (!pin.valid() || pin.object != expected.object ||
-            !(pin.identity.value.kind == expected.identity.kind &&
-              pin.identity.value.generation == expected.identity.generation &&
-              pin.identity.value.objectId == expected.identity.objectId)) {
-          continue;
-        }
-        const CommittedPendingChunkLease lease(expected);
-        return visit(lease);
-      }
-      return false;
-    };
-    switch (expected.identity.kind) {
-      case D9C_CHUNK_HANDLE_KIND_SURFACE:
-        return match(storage_->surfaces, surfaceCount_);
-      case D9C_CHUNK_HANDLE_KIND_TEXTURE:
-        return match(storage_->textures, textureCount_);
-      case D9C_CHUNK_HANDLE_KIND_BUFFER:
-        return match(storage_->buffers, bufferCount_);
-      case D9C_CHUNK_HANDLE_KIND_SHADER:
-        return match(storage_->shaders, shaderCount_);
-      case D9C_CHUNK_HANDLE_KIND_VERTEX_DECL:
-        return match(storage_->declarations, declarationCount_);
-      case D9C_CHUNK_HANDLE_KIND_QUERY:
-        return match(storage_->queries, queryCount_);
-      default:
-        return false;
-    }
-  }
-
-  template <typename Visit>
-    requires std::is_nothrow_invocable_v<Visit&, const CommittedPendingChunkLease&>
-  void visitCommittedPendingChunkLeases(Visit&& visit) const noexcept {
-    const auto each = [&](const auto& pins, std::size_t count) noexcept {
-      for (std::size_t i = 0u; i < count; ++i) {
-        const auto& pin = pins[i];
-        if (!pin.valid()) continue;
-        bool committed = false;
-        for (std::size_t record = 0u; record < recordCount_; ++record) {
-          if (!visitRecordHandles(storage_->records[record],
-                                  [&](const D9CWireObjectIdentity& identity) noexcept {
-                                    if (identity.kind == pin.identity.value.kind &&
-                                        identity.generation == pin.identity.value.generation &&
-                                        identity.objectId == pin.identity.value.objectId) {
-                                      committed = true;
-                                    }
-                                    return true;
-                                  })) {
-            return;
-          }
-        }
-        if (!committed) continue;
-        visit(CommittedPendingChunkLease(
-            PeWireObjectRef{.identity = pin.identity.value, .object = pin.object}));
-      }
-    };
-    each(storage_->surfaces, surfaceCount_);
-    each(storage_->textures, textureCount_);
-    each(storage_->buffers, bufferCount_);
-    each(storage_->shaders, shaderCount_);
-    each(storage_->declarations, declarationCount_);
-    each(storage_->queries, queryCount_);
-  }
   std::size_t semanticBytes() const noexcept { return semanticBytes_; }
   std::size_t clearedBytesLastBoundary() const noexcept { return lastClearedBytes_; }
   std::size_t rectCount() const noexcept { return rectCount_; }
@@ -2634,7 +2546,7 @@ bool projectLastCommittedSemanticRecord(const Owner& owner,
   if (!owner.emitExactFixed(emission) || !emission.valid()) return false;
 
   const auto& slot = owner.record(owner.size() - 1u);
-  const auto& header = emission.transport.header;
+  const auto& header = emission.header;
   const auto recordIndex = header.recordCount - 1u;
   const auto recordOffset =
       static_cast<std::size_t>(header.recordTableOffset) +

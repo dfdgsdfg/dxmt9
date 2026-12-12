@@ -732,7 +732,7 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEve
 HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     PeRecorderFlushReason commitReason, const D9CCommandChunk& chunk,
     const PeCommandChunkCommitInfo& info, dxmt9::d3d9::pe::RecorderCommitPhase* settledPhase,
-    const dxmt9::d3d9::pe::SegmentedCommandChunk* segmented, std::uint32_t sharedCommandSlotIndex) {
+    std::uint32_t sharedCommandSlotIndex) {
   auto& commitTransaction = recorderState_.chunkTransaction;
   // This is the same persistent owner started by appendRecord; commit does
   // not create a second local observer. The builder, retainer, and capture
@@ -869,8 +869,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     if (semanticRecorderState_) {
       semanticRecorderState_->lastCommitUsedSharedCommandRing = false;
     }
-    bridgeHr = hr32(segmented ? dxmt9c_device_commit_chunk_segmented(dev_, &segmented->transport)
-                              : dxmt9c_device_commit_chunk(dev_, &chunk));
+    bridgeHr = hr32(dxmt9c_device_commit_chunk(dev_, &chunk));
   }
   if (peTraceActive) dxmt9PeTraceChunkEnd(dev_);
   HRESULT hr = bridgeHr;
@@ -1073,8 +1072,7 @@ void D3D9DeviceImpl::ensureDirectRingSlotAttachedLocked() noexcept {
       semanticOwner->hasDirectRingSlot()) {
     return;
   }
-  if (recorderState_.commandChunkTransport != D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1 ||
-      !recorderState_.commandChunkNegotiated || dxmt9PeRecorderFaultsEnabled() ||
+  if (!recorderState_.commandChunkNegotiated || dxmt9PeRecorderFaultsEnabled() ||
       dxmt9PeRecorderStatsEnabled() || semanticOwner->hasPhaseObserver() ||
       allFamilySemanticObserver() != nullptr || scalarSemanticObserver() != nullptr) {
     return;
@@ -1104,9 +1102,8 @@ HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
   auto& stagedRanges = state.peStagedUploadRanges;
   if (stagedRanges.empty()) return S_OK;
   auto* const semanticOwner = semanticBatchOwner();
-  if (!semanticOwner || !state.sharedUploadRingActive ||
-      recorderState_.commandChunkTransport != D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1 ||
-      !recorderState_.commandChunkNegotiated || recorderState_.stateBlockTransaction.isPoisoned() ||
+  if (!semanticOwner || !state.sharedUploadRingActive || !recorderState_.commandChunkNegotiated ||
+      recorderState_.stateBlockTransaction.isPoisoned() ||
       recorderState_.chunkTransaction.poisoned() || recorderState_.chunkTransaction.retryable() ||
       dxmt9PeRecorderFaultsEnabled() || dxmt9PeRecorderStatsEnabled() ||
       semanticOwner->hasPhaseObserver() || allFamilySemanticObserver() != nullptr ||
@@ -1508,9 +1505,8 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto* const semanticOwner = semanticBatchOwner();
-  if (!semanticOwner ||
-      recorderState_.commandChunkTransport != D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1 ||
-      !recorderState_.commandChunkNegotiated || recorderState_.stateBlockTransaction.isPoisoned() ||
+  if (!semanticOwner || !recorderState_.commandChunkNegotiated ||
+      recorderState_.stateBlockTransaction.isPoisoned() ||
       recorderState_.chunkTransaction.poisoned() || recorderState_.chunkTransaction.retryable() ||
       dxmt9PeRecorderFaultsEnabled() || dxmt9PeRecorderStatsEnabled() ||
       semanticOwner->hasPhaseObserver() || allFamilySemanticObserver() != nullptr ||
@@ -1845,15 +1841,11 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
     return D3DERR_DEVICELOST;
   }
   const auto payloadBytes = semanticPayloadBytes;
-  const bool useSegmented =
-      recorderState_.commandChunkTransport == D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
-  dxmt9::d3d9::pe::SegmentedCommandChunk segmented{};
-  dxmt9::d3d9::pe::PeSemanticSegmentedEmission semanticSegmented{};
   dxmt9::d3d9::pe::PeSemanticExactFixedEmission semanticExact{};
   std::uint32_t claimedCommandSlot = D9C_SHARED_QUERY_INVALID_SLOT;
   bool emitted = false;
   bool usedSharedCommandSlot = false;
-  if (useSegmented && semanticRecorderState_) {
+  if (semanticRecorderState_) {
     auto* sr = semanticRecorderState_.get();
     sr->chunkUsedPayloadFirst = false;
     ensureSharedCommandRingInitializedLocked();
@@ -1904,16 +1896,9 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
     }
   }
   if (!usedSharedCommandSlot) {
-    emitted = useSegmented ? semanticOwner->emitSegmented(semanticSegmented)
-                           : semanticOwner->emitExactFixed(semanticExact);
-    if (useSegmented && emitted) {
-      segmented.transport = semanticSegmented.transport;
-      segmented.wireBytes = semanticSegmented.wireBytes;
-    }
+    emitted = semanticOwner->emitExactFixed(semanticExact);
   }
-  // A rejected segmented descriptor is a failed seal, not permission to
-  // submit the never-emitted ExactFixed alternative with zero record bytes.
-  if (!emitted || (!usedSharedCommandSlot && useSegmented && !segmented.valid())) {
+  if (!emitted) {
     const auto sealPlan = dxmt9::d3d9::pe::settleRecorderCommit({
         .phase = dxmt9::d3d9::pe::RecorderCommitPhase::Unsealed,
         .event = dxmt9::d3d9::pe::RecorderCommitEvent::SealFailed,
@@ -1923,9 +1908,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
     if (!recordCapacityPost(false)) return D3DERR_DEVICELOST;
     return D3DERR_INVALIDCALL;
   }
-  if ((usedSharedCommandSlot && semanticExact.wireBytes > 0xffffffffull) ||
-      (!usedSharedCommandSlot && useSegmented && segmented.wireBytes > 0xffffffffull) ||
-      (!usedSharedCommandSlot && !useSegmented && semanticExact.wireBytes > 0xffffffffull)) {
+  if (semanticExact.wireBytes > 0xffffffffull) {
     const auto sealPlan = dxmt9::d3d9::pe::settleRecorderCommit({
         .phase = dxmt9::d3d9::pe::RecorderCommitPhase::Unsealed,
         .event = dxmt9::d3d9::pe::RecorderCommitEvent::SealFailed,
@@ -1979,22 +1962,12 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
   }
   D9CCommandChunk chunk{};
   chunk.version = D9C_COMMAND_CHUNK_VERSION;
-  if (!useSegmented || usedSharedCommandSlot) {
-    chunk.recordCount = semanticExact.transport.header.recordCount;
-    chunk.recordBytes = semanticExact.wireBytes;
-    chunk.records =
-        usedSharedCommandSlot ? D9CWireHandle{} : toWireHandle(semanticExact.wire.data());
-    chunk.handleCount = semanticExact.transport.header.handleCount;
-    chunk.producerIdentity = semanticExact.transport.producerIdentity;
-  } else {
-    chunk.recordCount = segmented.transport.header.recordCount;
-    // This metadata chunk is used only for counters and the cold
-    // settlement path; the segmented descriptor is the bridge payload.
-    chunk.recordBytes = segmented.wireBytes;
-    chunk.records = segmented.transport.records;
-    chunk.handleCount = segmented.transport.header.handleCount;
-    chunk.producerIdentity = segmented.transport.producerIdentity;
-  }
+  chunk.recordCount = semanticExact.header.recordCount;
+  chunk.recordBytes = semanticExact.wireBytes;
+  chunk.records =
+      usedSharedCommandSlot ? D9CWireHandle{} : toWireHandle(semanticExact.wire.data());
+  chunk.handleCount = semanticExact.header.handleCount;
+  chunk.producerIdentity = semanticExact.producerIdentity;
   const PeCommandChunkCommitInfo info{
       .recordCount = chunk.recordCount,
       .payloadBytes = static_cast<std::uint32_t>(
@@ -2004,9 +1977,8 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
   };
   dxmt9::d3d9::pe::RecorderCommitPhase settlementPhase =
       dxmt9::d3d9::pe::RecorderCommitPhase::Sealed;
-  const HRESULT hr = commitPendingCommandChunk(
-      reason, chunk, info, &settlementPhase,
-      (!usedSharedCommandSlot && useSegmented) ? &segmented : nullptr, claimedCommandSlot);
+  const HRESULT hr =
+      commitPendingCommandChunk(reason, chunk, info, &settlementPhase, claimedCommandSlot);
   if (FAILED(hr) && !recordCapacityPost(false)) {
     return D3DERR_DEVICELOST;
   }

@@ -163,10 +163,10 @@ struct Fixture {
     D9CCommandChunkNegotiation negotiation{};
     negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
     negotiation.pePreferredVersion = 2;
-    negotiation.peSupportedTransports = 3;
-    negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
+    negotiation.peSupportedTransports = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+    negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
     check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0,
-          "negotiate segmented transport");
+          "negotiate contiguous transport");
     target = dxmt9c_device_get_render_target(device, 0);
     depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
     vb = dxmt9c_device_create_vertex_buffer(device, 4 * sizeof(Vertex), 0, 0x44, 0);
@@ -195,7 +195,7 @@ struct Fixture {
     check(dxmt9c_buffer_unlock(b) == 0, "buffer unlock");
   }
   Device* upper() { return device->dev().upperDevice().get(); }
-  void commitAsync(const Wire& wire, bool segmented = false) {
+  void commitAsync(const Wire& wire, bool /*segmented*/ = false) {
     const auto bytes = wire.blob();
     const auto valid =
         d3d9::validateCommandChunk(bytes, {D9C_COMMAND_CHUNK_VERSION,
@@ -206,26 +206,13 @@ struct Fixture {
       std::fprintf(stderr, "validation=%u record=%u section=%u\n", unsigned(valid.status),
                    valid.failedRecordIndex, valid.failedSectionIndex);
     check(valid.valid(), "V2 admitted input");
-    int result;
-    if (segmented) {
-      D9CCommandChunkSegmentedTransportV1 transport{};
-      transport.header = wire.header();
-      transport.records = address(wire.records.data());
-      transport.recordBytes = wire.records.size() * sizeof(wire.records[0]);
-      transport.handles = address(wire.handles.data());
-      transport.handleBytes = wire.handles.size() * sizeof(wire.handles[0]);
-      transport.payload = address(wire.payload.data());
-      transport.payloadBytes = wire.payload.size();
-      result = dxmt9c_device_commit_chunk_segmented(device, &transport);
-    } else {
-      D9CCommandChunk chunk{};
-      chunk.version = D9C_COMMAND_CHUNK_VERSION;
-      chunk.recordCount = wire.records.size();
-      chunk.handleCount = wire.handles.size();
-      chunk.recordBytes = bytes.size();
-      chunk.records = address(bytes.data());
-      result = dxmt9c_device_commit_chunk(device, &chunk);
-    }
+    D9CCommandChunk chunk{};
+    chunk.version = D9C_COMMAND_CHUNK_VERSION;
+    chunk.recordCount = wire.records.size();
+    chunk.handleCount = wire.handles.size();
+    chunk.recordBytes = bytes.size();
+    chunk.records = address(bytes.data());
+    const int result = dxmt9c_device_commit_chunk(device, &chunk);
     check(result == 0, "commit canonical input");
   }
   void submit(const Wire& wire, bool segmented = false) {
