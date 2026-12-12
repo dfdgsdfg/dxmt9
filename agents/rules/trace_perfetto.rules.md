@@ -6,7 +6,7 @@ paths:
   - "src/dxmt9/*trace*"
   - "src/dxmt9/tracing/**/*"
   - "src/dxmt9/observations/**/*"
-  - "specs/experiments/harness/tracing/**/*.md"
+  - "specs/tracing/**/*.md"
   - "docs/perfomance/**/*.md"
   - "agents/skills/cputrace/**/*"
   - "agents/skills/gputrace/**/*"
@@ -21,8 +21,8 @@ a bounded CPU/wait/submission overview with optional command-buffer GPU timing;
 heavy detail and PE observations remain explicit. Use [cputrace](../skills/cputrace/SKILL.md) for engine CPU timelines and
 [gputrace](../skills/gputrace/SKILL.md) for GPU timing. They share the
 [normalization and native consumer workflow](../skills/cputrace/references/perfetto.md).
-The [tracing spec](../../specs/experiments/harness/tracing/spec.md) owns the
-contract; the [evidence matrix](../../specs/experiments/harness/tracing/evidence.md)
+The [tracing spec](../../specs/tracing/spec.md) owns the
+contract; the [evidence matrix](../../specs/tracing/gap.md#requirement-evidence-matrix)
 records the qualified platform/workload scope and remaining gaps.
 
 ## Runtime and toolchain boundaries
@@ -67,7 +67,7 @@ records the qualified platform/workload scope and remaining gaps.
 ## Platform and performance claim limits
 
 PE clock qualification is attempt-specific. The original Wine captures fail
-strict QPC qualification; subsequent [point-bracket captures](../../specs/experiments/harness/tracing/pe-clock.md#qualification)
+strict QPC qualification; subsequent [point-bracket captures](../../specs/tracing/clocks/spec.md#qualification)
 qualify both x86 and x64 at the unchanged 1000 ns policy. Treat each run by its
 own receipt. Chunk endpoint timing does not establish arbitrary guest-function
 attribution or negligible observer overhead.
@@ -109,7 +109,7 @@ domain; follow [documentation rules](documentation.rules.md).
   Existing aggregates remain usable with the SDK disabled.
 
 For cross-run analytical queries, apply the
-[optional analytics boundary](../../specs/experiments/harness/tracing/spec.md#optional-cross-run-analytics).
+[optional analytics boundary](../../specs/tracing/spec.md#optional-cross-run-analytics).
 DuckDB belongs to offline analysis when measured query cost justifies it;
 keep runtime collection and ordinary qualification independent of it. Preserve
 sealed per-attempt SQLite and native traces. Derived Parquet or DuckDB outputs
@@ -124,7 +124,7 @@ for adoption decisions.
 
 ## Artifact retention
 
-- Apply the [retention contract](../../specs/experiments/harness/tracing/artifact-retention.md)
+- Apply the [retention contract](../../specs/tracing/artifact-retention/spec.md)
   to explicitly scoped trace/analysis roots. Age and disk pressure identify
   candidates; neither overrides live owners, pins or evidence dependencies.
 - Treat raw spool, receipts and completion proofs as evidence when the artifact
@@ -166,4 +166,4 @@ for adoption decisions.
 - Admit all fields of a snapshot in one bounded generation-qualified batch.
   Closure, filtering or insufficient capacity must not retain a partial snapshot.
   Keep latest unsigned GPU identities as exact annotations rather than signed
-  or floating-point counters. See [snapshot contract](../../specs/experiments/harness/tracing/shared-snapshots.md).
+  or floating-point counters. See [snapshot contract](../../specs/tracing/collection/spec.md#shared-query-and-counter-snapshots).

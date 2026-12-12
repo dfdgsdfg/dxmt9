@@ -38,6 +38,9 @@ Validation and audit scripts. Entries are wired into Meson tests under
   hygiene (no CRLF/trailing whitespace, no new tabs, `#pragma once`, no PE-side
   Apple/Metal includes, no unix-side `WMTMemoryPointer` dereferences; test
   `dxmt9-code-style-audit`).
+- `audit_specs_hygiene.py` — checks `specs/` filename/frontmatter rules,
+  relative Markdown links, `specs/index.md` topic coverage, and git-tracked
+  `plan.md` exclusions (test `dxmt9-specs-hygiene-audit`, task `lint:specs`).
 - `run_clang_tidy_diff.py` — runs `.clang-tidy` across changed or specified
   C/C++/ObjC++ files, routing Darwin sources to `build/` and Windows PE sources
   to `build-win32-x64-builtin/` (`mise run lint:tidy`).

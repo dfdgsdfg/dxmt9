@@ -66,7 +66,7 @@ those platform runs.
 
 ## PE endpoint repair
 
-The ABI v2 [PE point-bracket protocol](../../../specs/experiments/harness/tracing/pe-clock.md)
+The ABI v2 [PE point-bracket protocol](../../../specs/tracing/clocks/spec.md#pe-qpc-point-calibration)
 now qualifies both x86 and x64. Add `--trace-include-pe` to the timeline request.
 Three baseline/timeline pairs per architecture pass on the isolated
 `experiments/prefixs/tracing-pe-clock-v2` prefix, with the same image hash above.

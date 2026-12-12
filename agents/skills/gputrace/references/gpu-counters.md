@@ -102,7 +102,7 @@ Design: `docs/superpowers/specs/2026-06-03-xcode-replay-variance-design.md`.
 
 The Perfetto GPU collector now provides explicit command-buffer and encoder-stage
 timing; see [GPU Perfetto capture](perfetto.md) and the
-[qualification matrix](../../../../specs/experiments/harness/tracing/evidence.md).
+[qualification matrix](../../../../specs/tracing/gap.md#requirement-evidence-matrix).
 The legacy `DXMT9_PERF_ENCODER_GPU_TIME` diagnostic is separate from the frozen
 Perfetto session configuration. Do not substitute that knob for a `gpu-detail`
 request or infer integrated trace qualification from legacy counters.

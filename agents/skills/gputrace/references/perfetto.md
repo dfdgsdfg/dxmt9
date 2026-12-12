@@ -37,5 +37,5 @@ is a different attempt. Do not infer stage timing from CPU completion callbacks.
 The 500 ms wrapper window and 1.5 s post-work dwell exercise capture closure.
 They establish neither throughput nor observer overhead. This route does not
 collect scheduler residency, shader occupancy or display presentation times.
-See the [current evidence matrix](../../../../specs/experiments/harness/tracing/evidence.md)
+See the [current evidence matrix](../../../../specs/tracing/gap.md#requirement-evidence-matrix)
 for qualified devices, workloads and remaining limits.

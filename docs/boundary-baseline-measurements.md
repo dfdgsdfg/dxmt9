@@ -11,7 +11,7 @@ Measurement infrastructure:
 - `scripts/run_suites/run_boundary_audit_suite.sh` runs every boundary
   in one pass (W3).
 - Per-boundary counter schema documented in
-  `specs/benchmarks/boundary-counter-schema.md`.
+  `specs/benchmarks/spec.md#boundary-isolated-counter-schema`.
 
 ## B2 — PE → unix bridge (perf-d3d9-bridge-empty)
 

@@ -31,7 +31,7 @@ for global notes.
 Use `run_experiment.py run <app-id> --trace --trace-dry-run`
 to inspect the resolved window and paths. GPU/PE clocks retain their source
 identity until calibration qualifies alignment. See
-[`specs/experiments/harness/tracing/spec.md`](../../specs/experiments/harness/tracing/spec.md).
+[`specs/tracing/spec.md`](../../specs/tracing/spec.md).
 
 The default overview emits bounded queue-depth counters without enabling
 `DXMT_TRACE_QUEUE` text output. Explicit queue/progress logs remain available

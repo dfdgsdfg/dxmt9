@@ -141,7 +141,7 @@ obtain a passing result. Fix the cause and create a new attempt.
 Report the workload/run ID, runtime and build identities, profile and window,
 artifact paths and hashes, collector outcomes, qualified observations, and
 remaining clock/coverage/capability limits. Use the
-[requirement evidence matrix](../../../../specs/experiments/harness/tracing/evidence.md)
+[requirement evidence matrix](../../../../specs/tracing/gap.md#requirement-evidence-matrix)
 for the scope of existing qualification. Put durable findings in the owning
 `docs/perfomance/` domain with artifact links; keep bulk captures under ignored
 experiment output directories.
@@ -222,7 +222,7 @@ queries in SQLite. Consider DuckDB for repeated build regressions, large PC
 sample populations or many-run joins only after observing a query bottleneck.
 This guidance is shared with gputrace; CPU and GPU metrics keep their units and
 observation semantics. See the
-[analytics contract](../../../../specs/experiments/harness/tracing/spec.md#optional-cross-run-analytics).
+[analytics contract](../../../../specs/tracing/spec.md#optional-cross-run-analytics).
 
 1. Define the comparison, selected attempts, workload/window/observer controls
    and time/memory budget. Measure the current SQLite/Python query first.
@@ -249,7 +249,7 @@ unavailable optional analysis tool does not invalidate the source capture.
 
 ## Manage analysis storage
 
-Use the [retention policy](../../../../specs/experiments/harness/tracing/artifact-retention.md)
+Use the [retention policy](../../../../specs/tracing/artifact-retention/spec.md)
 before compression or deletion. It owns default review ages and protection rules.
 
 1. Inventory selected run/analysis roots, sizes, lifecycle state, pins and
@@ -290,4 +290,4 @@ For overhead comparisons, supply matched repeated observer-off/deferred/async
 evidence and a budget frozen before collection to
 `scripts/tools/qualify_trace_observer.py`. This evaluator does not launch runs or
 collect missing metrics. Native fixture success does not establish Wine/Metal
-workload overhead; see the [transport contract](../../../../specs/experiments/harness/tracing/asynchronous-drain.md).
+workload overhead; see the [transport contract](../../../../specs/tracing/collection/spec.md#bounded-trace-producers-and-asynchronous-drain).
