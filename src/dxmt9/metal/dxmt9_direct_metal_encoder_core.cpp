@@ -8,8 +8,8 @@
 #include <memory>
 #include <source_location>
 #include <vector>
-#include "../../util/config/config.hpp"
-#include "../../util/log/log.hpp"
+#include "util/config/config.hpp"
+#include "util/log/log.hpp"
 
 namespace dxmt9::direct_wire {
 namespace {

@@ -1,5 +1,5 @@
 #include "dxmt9_debug_trace.hpp"
-#include "../../util/config/config.hpp"
+#include "util/config/config.hpp"
 
 #include <algorithm>
 #include <cstdlib>

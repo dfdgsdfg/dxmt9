@@ -3,7 +3,7 @@
 
 #include "dxmt9_metal_async_compile.hpp"
 #include "../metal/dxmt9_metal_direct.hpp"
-#include "../../winemetal/unix/winemetal_shader_compile_profile.hpp"
+#include "dxmt9_shader_compile_profile.hpp"
 
 #include <cstdlib>
 #include <cstring>
