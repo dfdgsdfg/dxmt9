@@ -8,6 +8,7 @@
 #include "dxmt9_device.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "dxmt9_metal4_backend.hpp"
+#include "dxmt9_metal_async_compile.hpp"
 #include "dxmt9_metal_direct.hpp"
 #include "dxmt9_presenter.hpp"
 #include "dxmt9_resource_pool.hpp"
@@ -22,6 +23,9 @@
 #include <random>
 #include <source_location>
 #include <span>
+#include <string>
+#include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -782,6 +786,93 @@ void testSuite7ResidencySetDeferredRetirement() {
   std::printf("PASS: wave6-suite7-residency-deferred-retirement (32 iters)\n");
 }
 
+void testSuite8SerializerFlushConcurrentCompileSafety() {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  if (!dev) {
+    std::printf("SKIP: wave6-suite8 (no Metal device)\n");
+    return;
+  }
+  const WMT::Device wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+    [dev release];
+    std::printf("SKIP: wave6-suite8 (Metal 4 unsupported)\n");
+    return;
+  }
+
+  const std::string archivePath =
+      "/tmp/dxmt9-wave6-suite8-" + std::to_string(static_cast<unsigned long>(::getpid())) +
+      ".metallib-archive";
+  (void)::unlink(archivePath.c_str());
+
+  std::atomic<bool> stop{false};
+  std::atomic<std::uint32_t> compiledCount{0u};
+  std::atomic<std::uint32_t> flushesOk{0u};
+
+  std::thread flusher([&]() {
+    for (int i = 0; i < 12 && !stop.load(std::memory_order_acquire); ++i) {
+      std::string err;
+      if (metal_async::serializeMetal4Archive(wmtDev, archivePath, false, err)) {
+        flushesOk.fetch_add(1u, std::memory_order_relaxed);
+      }
+    }
+  });
+
+  std::vector<std::thread> workers;
+  for (int t = 0; t < 4; ++t) {
+    workers.emplace_back([&, t]() {
+      for (int i = 0; i < 6; ++i) {
+        const int id = t * 100 + i;
+        const std::string src =
+            "#include <metal_stdlib>\nusing namespace metal;\n"
+            "vertex float4 dxmt9_s8_vs_" +
+            std::to_string(id) +
+            "(uint vid [[vertex_id]]) { return float4(float(vid + " + std::to_string(id) +
+            "), 0.0f, 0.0f, 1.0f); }\n"
+            "fragment float4 dxmt9_s8_fs_" +
+            std::to_string(id) + "() { return float4(" + std::to_string(0.001f * (id + 1)) +
+            "f, 0.0f, 0.0f, 1.0f); }\n";
+        auto lib = metal_async::compileLibrarySync(wmtDev, src);
+        check(static_cast<bool>(lib), "Suite 8 compileLibrarySync failed");
+
+        metal_async::Metal4RenderStageFunctions stages{};
+        stages.vertexLibrary = lib;
+        stages.vertexName = "dxmt9_s8_vs_" + std::to_string(id);
+        stages.fragmentLibrary = lib;
+        stages.fragmentName = "dxmt9_s8_fs_" + std::to_string(id);
+
+        WMTRenderPipelineInfo info{};
+        info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
+        info.colors[0].write_mask = WMTColorWriteMaskAll;
+        info.rasterization_enabled = true;
+        info.raster_sample_count = 1u;
+
+        bool archiveHit = false;
+        auto pso = metal_async::compileRenderPipelineSync(wmtDev, stages, info, {}, archiveHit);
+        check(static_cast<bool>(pso), "Suite 8 compileRenderPipelineSync failed");
+        compiledCount.fetch_add(1u, std::memory_order_relaxed);
+      }
+    });
+  }
+
+  for (auto& w : workers) {
+    w.join();
+  }
+  stop.store(true, std::memory_order_release);
+  flusher.join();
+
+  // Final deterministic flush after all compiles settle.
+  std::string finalErr;
+  const bool finalOk = metal_async::serializeMetal4Archive(wmtDev, archivePath, false, finalErr);
+  check(finalOk, "Suite 8 final serializeMetal4Archive failed");
+  check(compiledCount.load(std::memory_order_acquire) == 24u,
+        "Suite 8 all 24 concurrent PSO compiles must succeed");
+
+  (void)::unlink(archivePath.c_str());
+  [dev release];
+  std::printf("PASS: wave6-suite8-serializer-flush-concurrent-compile (24 PSOs, %u flushes)\n",
+              flushesOk.load(std::memory_order_relaxed));
+}
+
 }  // namespace
 
 int main() {
@@ -793,7 +884,8 @@ int main() {
     testSuite5PersistentArgTableShadow();
     testSuite6AllocatorWaitNoAbBaDeadlock();
     testSuite7ResidencySetDeferredRetirement();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 7 SUITES PASSED\n");
+    testSuite8SerializerFlushConcurrentCompileSafety();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 8 SUITES PASSED\n");
   }
   return 0;
 }
