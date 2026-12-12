@@ -190,15 +190,7 @@ void untrackRecordResidency(ResidencySetTracker* /*residencySet*/,
 
 void untrackRecordResidency(ResidencySetTracker* residencySet,
                             const BufferRecord& record) noexcept {
-  if (!residencySet) {
-    return;
-  }
-  for (const auto& cached : record.reorderedIndexCache) {
-    if (cached.buffer) {
-      residencySet->removeAllocation(cached.buffer.handle);
-    }
-  }
-  if (record.isHeapBacked) {
+  if (!residencySet || record.isHeapBacked) {
     return;
   }
   if (record.renameRing.empty()) {
@@ -731,7 +723,8 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
                                     baseStorage == WMTResourceStorageModePrivate;
     if (eligibleMemoryless) {
       WMTTextureInfo mlInfo = info;
-      mlInfo.options = static_cast<WMTResourceOptions>(MTLResourceStorageModeMemoryless);
+      mlInfo.options = static_cast<WMTResourceOptions>(MTLResourceStorageModeMemoryless |
+                                                       MTLResourceHazardTrackingModeUntracked);
       mlInfo.usage = WMTTextureUsageRenderTarget;
       record.texture = metal_direct::newTextureDirect(device, mlInfo);
       if (record.texture) {
@@ -1178,7 +1171,8 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
   stagingInfo.mipmap_level_count = 1;
   stagingInfo.sample_count = 1;
   stagingInfo.array_length = 1;
-  stagingInfo.options = WMTResourceStorageModeShared;
+  stagingInfo.options = static_cast<WMTResourceOptions>(WMTResourceStorageModeShared |
+                                                        WMTResourceHazardTrackingModeUntracked);
   stagingInfo.usage = WMTTextureUsageShaderRead;
   auto stagingTexture = metal_direct::newTextureDirect(device, stagingInfo);
   if (!stagingTexture) {
@@ -1765,217 +1759,6 @@ void Pool::markGenerateMipmapsResources(const core::GenerateMipmapsDesc& desc, u
   markTextureUse(desc.texture, seqId);
 }
 
-ReorderedIndexBufferLookup Pool::findReorderedIndexBuffer(u64 sourceHandle,
-                                                          ReorderedIndexBufferCacheKey key,
-                                                          u64 seqId, u64 completedSeqId) {
-  ReorderedIndexBufferLookup result{};
-  if (sourceHandle == 0) {
-    return result;
-  }
-
-  bufferArena_.update(sourceHandle, [&](BufferRecord& record) {
-    if (key.sourceRevision == 0) {
-      key.sourceRevision = record.contentRevision;
-    }
-
-    auto& entries = record.reorderedIndexCache;
-    entries.erase(std::remove_if(entries.begin(), entries.end(),
-                                 [&](const auto& entry) {
-                                   const bool evict =
-                                       ((!entry.buffer && !entry.rejected) ||
-                                        entry.key.sourceRevision != record.contentRevision) &&
-                                       entry.lastUsedSeqId <= completedSeqId;
-                                   if (evict && residencySet_ && entry.buffer) {
-                                     residencySet_->removeAllocation(entry.buffer.handle);
-                                   }
-                                   return evict;
-                                 }),
-                  entries.end());
-
-    for (auto& entry : entries) {
-      if (entry.key == key && (entry.buffer || entry.rejected)) {
-        entry.lastUsedSeqId = std::max(entry.lastUsedSeqId, seqId);
-        result.buffer = WMT::Buffer{entry.buffer.handle};
-        result.byteCount = entry.byteCount;
-        result.hit = true;
-        result.rejected = entry.rejected;
-        return;
-      }
-    }
-  });
-
-  return result;
-}
-
-bool Pool::rememberRejectedReorderedIndexBuffer(u64 sourceHandle, ReorderedIndexBufferCacheKey key,
-                                                u64 seqId, u64 completedSeqId) {
-  bool remembered = false;
-  if (sourceHandle == 0) {
-    return remembered;
-  }
-
-  bufferArena_.update(sourceHandle, [&](BufferRecord& record) {
-    if (key.sourceRevision == 0) {
-      key.sourceRevision = record.contentRevision;
-    }
-
-    auto& entries = record.reorderedIndexCache;
-    entries.erase(std::remove_if(entries.begin(), entries.end(),
-                                 [&](const auto& entry) {
-                                   const bool evict =
-                                       ((!entry.buffer && !entry.rejected) ||
-                                        entry.key.sourceRevision != record.contentRevision) &&
-                                       entry.lastUsedSeqId <= completedSeqId;
-                                   if (evict && residencySet_ && entry.buffer) {
-                                     residencySet_->removeAllocation(entry.buffer.handle);
-                                   }
-                                   return evict;
-                                 }),
-                  entries.end());
-
-    for (auto& entry : entries) {
-      if (entry.key == key) {
-        entry.lastUsedSeqId = std::max(entry.lastUsedSeqId, seqId);
-        if (!entry.buffer) {
-          entry.byteCount = 0;
-          entry.rejected = true;
-        }
-        remembered = true;
-        return;
-      }
-    }
-
-    ReorderedIndexBufferCacheEntry entry{};
-    entry.key = key;
-    entry.lastUsedSeqId = seqId;
-    entry.rejected = true;
-    entries.push_back(std::move(entry));
-    remembered = true;
-
-    constexpr std::size_t kMaxReorderedIndexEntriesPerSource = 64;
-    if (entries.size() > kMaxReorderedIndexEntriesPerSource) {
-      entries.erase(std::remove_if(entries.begin(), entries.end(),
-                                   [&](const auto& oldEntry) {
-                                     return oldEntry.lastUsedSeqId <= completedSeqId &&
-                                            oldEntry.key != key;
-                                   }),
-                    entries.end());
-    }
-    if (entries.size() > kMaxReorderedIndexEntriesPerSource) {
-      const auto oldestRejected =
-          std::min_element(entries.begin(), entries.end(), [&](const auto& lhs, const auto& rhs) {
-            if (lhs.key == key) {
-              return false;
-            }
-            if (rhs.key == key) {
-              return true;
-            }
-            if (lhs.rejected != rhs.rejected) {
-              return lhs.rejected;
-            }
-            return lhs.lastUsedSeqId < rhs.lastUsedSeqId;
-          });
-      if (oldestRejected != entries.end() && oldestRejected->rejected &&
-          oldestRejected->key != key) {
-        entries.erase(oldestRejected);
-      }
-    }
-  });
-
-  return remembered;
-}
-
-ReorderedIndexBufferLookup Pool::getOrCreateReorderedIndexBuffer(
-    WMT::Device device, u64 sourceHandle, ReorderedIndexBufferCacheKey key,
-    std::span<const std::uint8_t> bytes, u64 seqId, u64 completedSeqId) {
-  ReorderedIndexBufferLookup result{};
-  if (!device || sourceHandle == 0 || bytes.empty()) {
-    return result;
-  }
-
-  bufferArena_.update(sourceHandle, [&](BufferRecord& record) {
-    if (key.sourceRevision == 0) {
-      key.sourceRevision = record.contentRevision;
-    }
-
-    auto& entries = record.reorderedIndexCache;
-    entries.erase(std::remove_if(entries.begin(), entries.end(),
-                                 [&](const auto& entry) {
-                                   const bool evict =
-                                       ((!entry.buffer && !entry.rejected) ||
-                                        entry.key.sourceRevision != record.contentRevision) &&
-                                       entry.lastUsedSeqId <= completedSeqId;
-                                   if (evict && residencySet_ && entry.buffer) {
-                                     residencySet_->removeAllocation(entry.buffer.handle);
-                                   }
-                                   return evict;
-                                 }),
-                  entries.end());
-
-    ReorderedIndexBufferCacheEntry* rejectedEntry = nullptr;
-    for (auto& entry : entries) {
-      if (entry.key != key) {
-        continue;
-      }
-      if (entry.buffer) {
-        entry.lastUsedSeqId = std::max(entry.lastUsedSeqId, seqId);
-        result.buffer = WMT::Buffer{entry.buffer.handle};
-        result.byteCount = entry.byteCount;
-        result.hit = true;
-        return;
-      }
-      if (entry.rejected) {
-        rejectedEntry = &entry;
-        break;
-      }
-    }
-
-    auto buffer = metal_direct::newBufferWithBytesDirect(
-        device, bytes.data(), bytes.size(),
-        MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked);
-    if (!buffer) {
-      return;
-    }
-    perf::countMetalBuffer(bytes.size());
-    @autoreleasepool {
-      [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
-          setLabel:[NSString stringWithFormat:@"pool_reordered_ib_h0x%llx_s%u_n%llu",
-                                              static_cast<unsigned long long>(sourceHandle),
-                                              key.startIndex,
-                                              static_cast<unsigned long long>(key.indexCount)]];
-    }
-
-    ReorderedIndexBufferCacheEntry entry{};
-    auto& targetEntry = rejectedEntry ? *rejectedEntry : entry;
-    targetEntry.key = key;
-    targetEntry.buffer = std::move(buffer);
-    if (residencySet_ && targetEntry.buffer) {
-      residencySet_->addAllocation(targetEntry.buffer.handle);
-    }
-    targetEntry.byteCount = static_cast<u64>(bytes.size());
-    targetEntry.lastUsedSeqId = seqId;
-    targetEntry.rejected = false;
-    result.buffer = WMT::Buffer{targetEntry.buffer.handle};
-    result.byteCount = targetEntry.byteCount;
-    result.created = true;
-    if (!rejectedEntry) {
-      entries.push_back(std::move(entry));
-    }
-
-    constexpr std::size_t kMaxReorderedIndexEntriesPerSource = 64;
-    if (entries.size() > kMaxReorderedIndexEntriesPerSource) {
-      entries.erase(std::remove_if(entries.begin(), entries.end(),
-                                   [&](const auto& oldEntry) {
-                                     return oldEntry.lastUsedSeqId <= completedSeqId &&
-                                            oldEntry.key != key;
-                                   }),
-                    entries.end());
-    }
-  });
-
-  return result;
-}
-
 u64 Pool::mapWaitSeqId(core::BufferHandle handle, u32 flags) const noexcept {
   if ((flags & core::UsageNoOverwrite) != 0) {
     return 0;
@@ -2320,8 +2103,10 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
     }
     const std::size_t alignedLen =
         (static_cast<std::size_t>(record.desc.size) + pageSize - 1u) & ~(pageSize - 1u);
-    const MTLResourceOptions opts = static_cast<MTLResourceOptions>(
-        convert::toResourceOptions(record.desc.pool, record.desc.usage, true));
+    const MTLResourceOptions opts =
+        static_cast<MTLResourceOptions>(
+            convert::toResourceOptions(record.desc.pool, record.desc.usage, true)) |
+        MTLResourceHazardTrackingModeUntracked;
     std::array<BufferRenameRingEntry, 4> freshEntries{};
     for (u32 i = 1u; i < requestedSlabs; ++i) {
       void* contents = nullptr;

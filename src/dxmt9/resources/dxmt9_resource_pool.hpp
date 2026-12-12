@@ -255,38 +255,6 @@ struct BufferRenameRingEntry {
   }
 };
 
-enum class ReorderedIndexOrder : u32 {
-  VertexCacheLru32 = 1,
-};
-
-struct ReorderedIndexBufferCacheKey {
-  u64 sourceRevision = 0;
-  u32 startIndex = 0;
-  u64 indexCount = 0;
-  core::IndexType indexType = core::IndexType::UInt16;
-  ReorderedIndexOrder order = ReorderedIndexOrder::VertexCacheLru32;
-  u32 cacheSize = 0;
-
-  friend constexpr bool operator==(const ReorderedIndexBufferCacheKey&,
-                                   const ReorderedIndexBufferCacheKey&) = default;
-};
-
-struct ReorderedIndexBufferCacheEntry {
-  ReorderedIndexBufferCacheKey key{};
-  WMT::Reference<WMT::Buffer> buffer;
-  u64 byteCount = 0;
-  u64 lastUsedSeqId = 0;
-  bool rejected = false;
-};
-
-struct ReorderedIndexBufferLookup {
-  WMT::Buffer buffer{};
-  u64 byteCount = 0;
-  bool hit = false;
-  bool created = false;
-  bool rejected = false;
-};
-
 struct BufferRecord {
   // R-BACK-43.4 — the fields `Pool::captureChunkBufferBinding` reads
   // (`desc.size`, `buffer`, `contents`, `contentRevision`,
@@ -336,7 +304,6 @@ struct BufferRecord {
   // managed by the PE direct-mapped dynamic buffer ring protocol.
   u32 directRingSlabCount = 0;
   std::vector<BufferRenameRingEntry> renameRing;
-  std::vector<ReorderedIndexBufferCacheEntry> reorderedIndexCache;
 
   bool hasVersionedBacking() const noexcept { return isDynamicRename || isManagedVersioned; }
 };
@@ -1116,28 +1083,6 @@ public:
   ManagedBufferMutationApplyResult applyManagedBufferMutation(
       u64 handleValue, const ManagedBufferMutationLease& lease, u64 offset,
       const std::uint8_t* bytes, std::size_t byteCount);
-
-  // Look up or create immutable Metal index buffers containing reordered index
-  // bytes derived from a stable source buffer. Entries are keyed by source
-  // buffer content revision + draw span and are retained on the source
-  // BufferRecord. A zero key revision resolves to the record's current
-  // revision; a draw-binding snapshot passes its explicit historical revision.
-  // Caller holds the queue mutex; stale entries are pruned only when their
-  // last use has completed.
-  //
-  // findReorderedIndexBuffer is hit-only; it never builds candidate bytes or
-  // allocates a Metal buffer.
-  ReorderedIndexBufferLookup findReorderedIndexBuffer(u64 sourceHandle,
-                                                      ReorderedIndexBufferCacheKey key, u64 seqId,
-                                                      u64 completedSeqId);
-
-  bool rememberRejectedReorderedIndexBuffer(u64 sourceHandle, ReorderedIndexBufferCacheKey key,
-                                            u64 seqId, u64 completedSeqId);
-
-  ReorderedIndexBufferLookup getOrCreateReorderedIndexBuffer(WMT::Device device, u64 sourceHandle,
-                                                             ReorderedIndexBufferCacheKey key,
-                                                             std::span<const std::uint8_t> bytes,
-                                                             u64 seqId, u64 completedSeqId);
 
   // Returns the seqId the CPU should wait on before this buffer is safe
   // to CPU-map, given `flags`. Returns 0 if the caller may proceed

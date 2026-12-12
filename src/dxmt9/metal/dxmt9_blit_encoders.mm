@@ -102,8 +102,9 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, WMT::Reference<
   }
 
   void* readbackPtr = nullptr;
-  auto readbackBuf = metal_direct::newBufferDirect(device, static_cast<std::size_t>(byteCount),
-                                                   MTLResourceStorageModeShared, &readbackPtr);
+  auto readbackBuf = metal_direct::newBufferDirect(
+      device, static_cast<std::size_t>(byteCount),
+      MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &readbackPtr);
   if (!readbackBuf || !readbackPtr) {
     return false;
   }
