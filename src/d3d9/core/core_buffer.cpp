@@ -37,7 +37,7 @@ Buffer::Buffer(std::shared_ptr<Device> owner, BufferHandle handle, BufferDesc de
     : owner_(std::move(owner)),
       handle_(handle),
       desc_(desc),
-      storage_(static_cast<size_t>(desc.size)) {
+      storage_(desc.pool == Pool::Default ? 0u : static_cast<size_t>(desc.size)) {
   if (auto ownerPtr = owner_.lock()) {
     backend_ = ownerPtr->upperDevice();
   }
@@ -71,8 +71,11 @@ LockedRegion Buffer::lock(u64 offset, u64 size, u32 flags) {
       storage_.assign(targetSize, 0);
     }
     offset = 0;
-  } else if (storage_.size() < offset + size) {
-    storage_.resize(static_cast<size_t>(end));
+  } else {
+    const size_t required = static_cast<size_t>(std::max<u64>(end, desc_.size));
+    if (storage_.size() < required) {
+      storage_.resize(required);
+    }
   }
   if (backend_ && handle_) {
     backend_->mapBuffer(handle_, flags);

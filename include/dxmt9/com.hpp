@@ -108,8 +108,6 @@ public:
   virtual core::HResult Clear(const core::ClearDesc& desc) = 0;
   virtual core::HResult SetRenderState(u32 key, u32 value) = 0;
   virtual u32 GetRenderState(u32 key) const = 0;
-  virtual core::HResult SetRenderStateFloat(u32 key, float value) = 0;
-  virtual float GetRenderStateFloat(u32 key, float defaultValue = 0.0f) const = 0;
   virtual core::HResult SetTextureStageState(u32 stage, u32 key, u32 value) = 0;
   virtual u32 GetTextureStageState(u32 stage, u32 key) const = 0;
   virtual core::HResult SetSamplerState(u32 sampler, u32 key, u32 value) = 0;
