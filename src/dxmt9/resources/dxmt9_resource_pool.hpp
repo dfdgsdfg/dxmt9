@@ -277,6 +277,42 @@ struct AtomicSeqWatermark {
   }
 };
 
+struct AtomicAspectMask {
+  std::atomic<u8> value{0};
+  AtomicAspectMask() noexcept = default;
+  explicit AtomicAspectMask(u8 v) noexcept : value(v) {}
+  AtomicAspectMask(const AtomicAspectMask& other) noexcept
+      : value(other.value.load(std::memory_order_relaxed)) {}
+  AtomicAspectMask(AtomicAspectMask&& other) noexcept
+      : value(other.value.load(std::memory_order_relaxed)) {}
+  AtomicAspectMask& operator=(const AtomicAspectMask& other) noexcept {
+    value.store(other.value.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return *this;
+  }
+  AtomicAspectMask& operator=(AtomicAspectMask&& other) noexcept {
+    value.store(other.value.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return *this;
+  }
+  AtomicAspectMask& operator=(u8 v) noexcept {
+    value.store(v, std::memory_order_release);
+    return *this;
+  }
+  operator u8() const noexcept { return value.load(std::memory_order_acquire); }
+  u8 load() const noexcept { return value.load(std::memory_order_acquire); }
+  void store(u8 v) noexcept { value.store(v, std::memory_order_release); }
+  void update(u8 clearBits, u8 setBits) noexcept {
+    u8 cur = value.load(std::memory_order_relaxed);
+    for (;;) {
+      const u8 next = static_cast<u8>(((cur & ~clearBits) | setBits) & 0xFu);
+      if (next == cur ||
+          value.compare_exchange_weak(cur, next, std::memory_order_acq_rel,
+                                      std::memory_order_relaxed)) {
+        return;
+      }
+    }
+  }
+};
+
 struct BufferRenameRingEntry {
   WMT::Reference<WMT::Buffer> buffer;
   void* contents = nullptr;  // shared-mode CPU pointer
@@ -408,7 +444,7 @@ struct SurfaceRecord {
   u32 slice = 0;
   bool destroyPending = false;
   bool isMemoryless = false;
-  std::uint8_t undefinedAspectMask = 0u;
+  AtomicAspectMask undefinedAspectMask{0u};
   AtomicSeqWatermark lastUsedSeqId{0};
 };
 
@@ -1409,6 +1445,8 @@ private:
     WMT::Reference<WMT::Texture> texture;
     u64 lastUsedSeqId = 0;
   };
+  std::atomic<bool> hasRetiredTextures_{false};
+  std::mutex retiredTexturesMutex_;
   std::vector<RetiredTexture> retiredTextures_;
   detail::HandleArena<BufferRecord, detail::ResourceHandleKind::Buffer> bufferArena_;
   detail::HandleArena<TextureRecord, detail::ResourceHandleKind::Texture> textureArena_;

@@ -429,22 +429,18 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
       id<MTLSharedEvent> slotDoneEv = nil;
       {
         std::lock_guard lock(allocMutex_);
-        if (slot < allocators_.size() && allocators_[slot].doneEvent) {
-          slotDoneEv = (__bridge id<MTLSharedEvent>)allocators_[slot].doneEvent;
+        if (slot < allocators_.size()) {
+          if (allocators_[slot].doneEvent) {
+            slotDoneEv = (__bridge id<MTLSharedEvent>)allocators_[slot].doneEvent;
+          }
+          allocators_[slot].lastSubmittedSeq = seq;
         }
+        ringPolicy_.markSubmitted(slot, seq);
       }
       if (slotDoneEv) {
         [q signalEvent:slotDoneEv value:seq];
       }
       [q signalEvent:compEvent value:seq];
-
-      {
-        std::lock_guard lock(allocMutex_);
-        if (slot < allocators_.size()) {
-          allocators_[slot].lastSubmittedSeq = seq;
-        }
-        ringPolicy_.markSubmitted(slot, seq);
-      }
       if (residencySet_) {
         residencySet_->noteRecordingEnded();
       }
@@ -462,6 +458,7 @@ void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuS
   // so allocator reclamation (beginCommandBuffer -> waitForGpuSeq) never blocks
   // on external locks acquired inside onComplete (avoiding AB-BA deadlock),
   // while still strictly preventing out-of-order allocator reuse.
+  std::uint64_t newGpuCompleted = 0u;
   {
     std::lock_guard lock(completionMutex_);
     if (seq == gpuContiguousCompletedSeq_ + 1u) {
@@ -479,10 +476,11 @@ void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuS
     } else if (seq > gpuContiguousCompletedSeq_ + 1u) {
       gpuOutOfOrderCompleted_.push_back(seq);
     }
-    gpuCompletedSeq_.store(gpuContiguousCompletedSeq_, std::memory_order_release);
-    if (residencySet_) {
-      residencySet_->noteCompletedSeq(gpuContiguousCompletedSeq_);
-    }
+    newGpuCompleted = gpuContiguousCompletedSeq_;
+    gpuCompletedSeq_.store(newGpuCompleted, std::memory_order_release);
+  }
+  if (residencySet_) {
+    residencySet_->noteCompletedSeq(newGpuCompleted);
   }
   completionCv_.notify_all();
 
