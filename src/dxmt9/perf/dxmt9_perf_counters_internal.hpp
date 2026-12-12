@@ -173,7 +173,6 @@ struct Counters {
   std::atomic<std::uint64_t> psoBackendDistinctStencilFormats{0};
   std::atomic<std::uint64_t> psoCacheDistinctVertexSources{0};
   std::atomic<std::uint64_t> psoCacheDistinctFragmentSources{0};
-  std::atomic<std::uint64_t> psoCacheDistinctTileSources{0};
   std::atomic<std::uint64_t> psoCacheDistinctVsoutShapes{0};
   std::atomic<std::uint64_t> psoCacheDistinctTextureMasks{0};
   std::atomic<std::uint64_t> psoCacheDistinctTextureTypes{0};
@@ -258,10 +257,6 @@ struct Counters {
   // Stage-boundary MTLCounterSampleBuffer path. These counters close the
   // in-process feedback loop that previously required xctrace's
   // metal-gpu-intervals table for per-render-encoder timings.
-  std::atomic<std::uint64_t> transientUploadCalls{0};
-  std::atomic<std::uint64_t> transientUploadBytes{0};
-  std::atomic<std::uint64_t> transientUploadCpuNs{0};
-  std::atomic<std::uint64_t> transientUploadCpuMaxNs{0};
   std::atomic<std::uint64_t> d3d9BufferLockCalls{0};
   std::atomic<std::uint64_t> d3d9BufferLockNs{0};
   std::atomic<std::uint64_t> d3d9BufferLockMaxNs{0};
@@ -376,7 +371,6 @@ struct Counters {
   std::atomic<std::uint64_t> heapFragmentationFailureCount{0};
   std::atomic<std::uint64_t> heapCompactionCount{0};
   std::atomic<std::uint64_t> heapAllocFailureCount{0};
-  std::atomic<std::uint64_t> useResourceCalls{0};
   // Wow64 shadow-lock low-4GB block pool (see device_c_low4gb_pool.hpp).
   std::atomic<std::uint64_t> surfaceLockShadowPoolHits{0};
   std::atomic<std::uint64_t> surfaceLockShadowPoolMisses{0};
@@ -538,7 +532,6 @@ struct Counters {
   // so regression detection isn't outlier-driven by a single GC pause.
   PercentileRing gpuCommandBufferTimeRing;
   PercentileRing shaderVariantKeyHashCpuRing;
-  PercentileRing transientUploadCpuRing;
   PercentileRing d3d9BufferLockRing;
   PercentileRing d3d9BufferLockShadowAllocRing;
   PercentileRing d3d9BufferLockShadowCopyRing;

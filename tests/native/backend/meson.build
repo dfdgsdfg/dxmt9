@@ -381,15 +381,6 @@ resz_depth_resolve_spec = executable(
 )
 test('dxmt9-resz-depth-resolve-spec', resz_depth_resolve_spec)
 
-metalcapture_spec = executable(
-  'dxmt9-metalcapture-spec',
-  'metalcapture_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-metalcapture-spec', metalcapture_spec)
-
 heap_pooling_spec = executable(
   'dxmt9-heap-pooling-spec',
   'heap_pooling_spec.cpp',
@@ -398,26 +389,6 @@ heap_pooling_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-heap-pooling-spec', heap_pooling_spec)
-
-tile_ffp_selector_spec = executable(
-  'dxmt9-tile-ffp-selector-spec',
-  'tile_ffp_selector_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-tile-ffp-selector-spec', tile_ffp_selector_spec)
-test('dxmt9-tile-ffp-auto-fallback-spec', tile_ffp_selector_spec,
-     args: ['auto-fallback'])
-
-tile_ffp_msl_spec = executable(
-  'dxmt9-tile-ffp-msl-spec',
-  'tile_ffp_msl_spec.cpp',
-  include_directories: dxmt9_inc,
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-tile-ffp-msl-spec', tile_ffp_msl_spec)
 
 present_ordinal_boundary_spec = executable(
   'dxmt9-present-ordinal-boundary-spec',

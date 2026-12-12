@@ -339,8 +339,8 @@ namespace {
 //       creation).
 //   MTLBinaryArchiveErrorInternalError      = 4  → not classified;
 //       reported through the existing magic-size fallback when present.
-constexpr int64_t kMTLBinaryArchiveErrorInvalidFile = 1;
-constexpr int64_t kMTLBinaryArchiveErrorUnexpectedElement = 2;
+constexpr int64_t kMetal4ArchiveErrorInvalidFile = 1;
+constexpr int64_t kMetal4ArchiveErrorUnexpectedElement = 2;
 
 enum class FailureClass {
   None,
@@ -348,15 +348,11 @@ enum class FailureClass {
   Schema,
 };
 
-// Classify NSError code under MTLBinaryArchiveDomain. Domain string isn't
-// matched explicitly — Metal returns these codes only under its own
-// domain, and any other domain (NSCocoaErrorDomain for I/O, etc.) is
-// caught by the magic-size + abi-stamp fallbacks below.
 FailureClass classifyArchiveError(int64_t errCode) {
   switch (errCode) {
-    case kMTLBinaryArchiveErrorInvalidFile:
+    case kMetal4ArchiveErrorInvalidFile:
       return FailureClass::Corrupt;
-    case kMTLBinaryArchiveErrorUnexpectedElement:
+    case kMetal4ArchiveErrorUnexpectedElement:
       return FailureClass::Schema;
     default:
       return FailureClass::None;

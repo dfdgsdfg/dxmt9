@@ -189,281 +189,9 @@ enum class ChunkPublishTailCommandKind : std::uint8_t {
 // One gated observation per raw direct-replay classification. The three
 // payload axes intentionally remain separate so callers can compare raw,
 // record, and wire-byte populations without reconstructing them.
-enum class DirectChunkSlotReplayDisposition : std::uint8_t {
-  Direct = 0,
-  DirectOversized,
-  DirectWithPresentTail,
-  LegacyStateOnly,
-  LegacySegmented,
-  LegacyUpDraw,
-  LegacyPresent,
-  LegacyUnsupported,
-  LegacyOversized,
-  LegacyCaptureOrTrace,
-  InlineOrderedControl,
-  RejectInvalid,
-  Count,
-};
-enum class DirectChunkSlotReplayOutcome : std::uint8_t {
-  NotAttempted = 0,
-  ImportRejected,
-  PlanRejected,
-  BeginLegacyPreEffectFailure,
-  BeginFailStopped,
-  ReplayFailed,
-  CommitFailed,
-  Committed,
-  Count,
-};  // Lease-span routing observability (R-BACK-2.102). Count-only and perf-gated:
-// `ordinaryFallbackDraws` and `soaGrowthAfterReserve` both target zero, so a
-// non-zero row is the signal that a direct span degraded or that a reserved
-// destination grew inside its transaction.
-
-// Heavy opt-in source-planner attribution. The planner keeps this observation
-// in a file-local TLS aggregate and publishes it once per raw source, so the
-// normal path has no per-record atomic writes. The split is enabled only when
-// both DXMT_PERF_COUNTERS and DXMT9_PERF_REPLAY_EMISSION_PLAN_SPLIT are set.
-// Per-record work-shape counters and clocks require the additional
-// DXMT9_PERF_RECORD_CAPACITY_DELTA_WORK and
-// DXMT9_PERF_RECORD_CAPACITY_DELTA_TIMING gates; none of these diagnostic
-// runs is an FPS promotion sample.
-struct ReplayEmissionPlanObservation {
-  std::uint64_t planCalls = 0;
-  std::uint64_t workPlanCalls = 0;
-  std::uint64_t childTimingPlanCalls = 0;
-  std::uint64_t records = 0;
-  std::uint64_t totalNs = 0;
-  std::uint64_t computeCalls = 0;
-  std::uint64_t computeNs = 0;
-  std::uint64_t applyCalls = 0;
-  std::uint64_t applyNs = 0;
-  std::uint64_t applyFailures = 0;
-  std::uint64_t capacityDimensionCheckVisits = 0;
-  std::uint64_t capacityDimensionAddVisits = 0;
-  std::uint64_t capacityDimensionNonzeroVisits = 0;
-};
-
 void countStretchBlitCopy();
 void countStretchRenderPass();
 void countStretchFullscreen();
-// Tape-gated CPU-ready session join lane (DXMT9_CPU_READY_TAPE). Release
-// reasons are the ordered producer/queue-progress fences only — this lane
-// deliberately has no completion-wait or producer-quiescence release.
-enum class CpuReadySessionReleaseReason : std::uint8_t {
-  ProducerWait,
-  NonAppendable,
-  InitializerWait,
-  Drain,
-  FailPath,
-};
-enum class CpuReadySessionCapDimension : std::uint8_t {
-  Sources,
-  Pages,
-  Bytes,
-  Draws,
-  CommandBuffers,
-};
-enum class CpuReadySessionCapRequirementAxes : std::uint8_t {
-  SourcesOnly,
-  PagesOnly,
-  SourcesAndPages,
-};
-enum class CpuReadySessionDisposition : std::uint8_t {
-  Isolated,
-  LegacyRollback,
-  Invalid,
-};
-enum class CpuReadySessionIsolationReason : std::uint8_t {
-  Present,
-  CapacityBytes,
-  Other,
-};
-enum class CpuReadyRetainedHeadFallbackReason : std::uint8_t {
-  Release,
-  ProducerWait,
-  Initializer,
-  Stop,
-  WriterGone,
-  Pressure,
-};
-enum class CpuReadyRetainedHeadFrontier : std::uint8_t {
-  Fresh,
-  ActiveRender,
-};
-enum class CpuReadyTerminalSuffixFrontier : std::uint8_t {
-  Fresh,
-  ActiveRender,
-};
-enum class CpuReadyRetainedHeadRejectReason : std::uint8_t {
-  BorrowShape,
-  PayloadInvalid,
-  TerminalSuffixOwned,
-  Present,
-  SourceCompatibility,
-  Admission,
-  CapacitySnapshot,
-  WritingSuccessorMissing,
-  WritingSuccessorInvalid,
-  ReservationRace,
-};
-enum class CpuReadyEarlyPrefixFallback : std::uint8_t {
-  AlreadyPublished = 0,
-  NoTailCredit,
-  OrderedControl,
-  Ineligible,
-  Capacity,
-};
-
-// Heavy opt-in per-child phase split, gated by
-// `encoders::parallelChildSplitPerfEnabled()`
-// (`DXMT9_PERF_PARALLEL_CHILD_SPLIT`). Callers must not read the clock or
-// call these unless that gate is enabled; see
-// `agents/rules/environment_variables_perf.rules.md`.
-
-// Cold, typed evidence seam for the Render Tape parallel-join worker.  This
-// deliberately reads the existing raw counters instead of extending the
-// canonical shutdown-report schema; production provider tools can therefore
-// emit a bounded JSON sidecar without scraping stderr.
-struct RenderTapeParallelJoinSnapshot {
-  std::uint64_t selected = 0;
-  std::uint64_t children = 0;
-  std::uint64_t draws = 0;
-  std::uint64_t workerBatches = 0;
-  std::uint64_t workerTasks = 0;
-  std::uint64_t workerCpuNs = 0;
-  std::uint64_t workerWallNs = 0;
-  std::uint64_t workerActivePeak = 0;
-  std::uint64_t preEffectFallbacks = 0;
-  std::uint64_t gpuCommandBufferErrors = 0;
-};
-
-RenderTapeParallelJoinSnapshot snapshotRenderTapeParallelJoin() noexcept;
-
-// Cold experiment snapshots read existing counters at quiescent iteration
-// boundaries. No additional writes or diagnostic payloads enter replay/draw.
-struct RenderTapeReplaySnapshot {
-  std::uint64_t prepareSlotWallNs = 0, resourceMarkWallNs = 0;
-  std::uint64_t preparedSerialBuildWallNs = 0, encodeChunkWallNs = 0;
-  std::uint64_t preparedSerialReads = 0, preparedSerialReadFallbacks = 0;
-  std::uint64_t slotProvisioned = 0u;
-  std::uint64_t slotProvisionReused = 0u;
-  std::uint64_t slotProvisionFailed = 0u;
-  std::uint64_t capacityLeaseDenied = 0u;
-  std::uint64_t drawLimitPublishes = 0u;
-  std::uint64_t continuationCapacityRejected = 0u;
-  std::uint64_t continuationPopulatedFallback = 0u;
-  std::uint64_t continuationCapacityRotated = 0u;
-  std::array<std::uint64_t, static_cast<std::size_t>(DirectChunkSlotReplayDisposition::Count)>
-      dispositions{};
-  std::array<std::uint64_t, static_cast<std::size_t>(DirectChunkSlotReplayOutcome::Count)>
-      outcomes{};
-  std::uint64_t directLeases = 0;
-  std::uint64_t directLeaseDraws = 0;
-  std::uint64_t compatibilityBatches = 0;
-  std::uint64_t compatibilityDraws = 0;
-  std::uint64_t compatibilityUnbatchedDraws = 0;
-  std::uint64_t fallbackDraws = 0;
-  std::uint64_t soaGrowthAfterReserve = 0;
-  std::uint64_t encodeChunks = 0;
-  std::uint64_t gpuErrors = 0;
-};
-
-// Typed breakdown of `parallel_pass_adapter_certificate_invalid`, keyed by
-// the `ParallelPassSemanticPlanFailure` checkpoint that rejected the
-// candidate. The fields sum to the aggregate counter
-// (`dxmt9-parallel-render-pass-spec` pins the conservation).
-struct ParallelPassAdapterCertificateInvalidSnapshot {
-  std::uint64_t missingSnapshot = 0;
-  std::uint64_t sourceIdentity = 0;
-  std::uint64_t passIdentity = 0;
-  std::uint64_t coordinatorProof = 0;
-  std::uint64_t attachmentProof = 0;
-  std::uint64_t resourceProof = 0;
-  std::uint64_t firstDrawProof = 0;
-  std::uint64_t childCapacity = 0;
-  std::uint64_t childPlan = 0;
-  std::uint64_t coverage = 0;
-  std::uint64_t arithmetic = 0;
-
-  constexpr std::uint64_t total() const noexcept {
-    return missingSnapshot + sourceIdentity + passIdentity + coordinatorProof + attachmentProof +
-           resourceProof + firstDrawProof + childCapacity + childPlan + coverage + arithmetic;
-  }
-};
-
-ParallelPassAdapterCertificateInvalidSnapshot
-snapshotParallelPassAdapterCertificateInvalid() noexcept;
-
-// Typed breakdown of adapter-considered candidates whose certificate was
-// valid but the proof-core selector still rejected them, keyed by
-// `ParallelPassCandidateSelectionFailure`. The fields sum to
-// `parallelPassAdapterCertificateValid - parallelPassAdapterSelected`
-// (`dxmt9-parallel-render-pass-spec` pins the conservation).
-struct ParallelPassAdapterSelectionSnapshot {
-  std::uint64_t empty = 0;
-  std::uint64_t invalidPlan = 0;
-  std::uint64_t invalidEconomics = 0;
-  std::uint64_t nonPositiveBenefit = 0;
-  std::uint64_t arithmetic = 0;
-  std::uint64_t invalidCandidateOrdinal = 0;
-
-  constexpr std::uint64_t total() const noexcept {
-    return empty + invalidPlan + invalidEconomics + nonPositiveBenefit + arithmetic +
-           invalidCandidateOrdinal;
-  }
-};
-
-ParallelPassAdapterSelectionSnapshot snapshotParallelPassAdapterSelection() noexcept;
-enum class CpuReadyMultiSourceFallbackReason : std::uint8_t {
-  Eligibility,
-  NaturalPlan,
-  InvalidPlan,
-  RepeatedSource,
-  ResolvedSource,
-  CompletionSource,
-  Admission,
-  FragmentRange,
-  Carrier,
-};
-enum class CpuReadyMultiSourceFatalReason : std::uint8_t {
-  EncodeReturnedNull,
-  CarrierFold,
-};
-enum class CpuReadyMultiSourceEligibilityReason : std::uint8_t {
-  ActiveRenderIncomplete,
-  PresentBoundary,
-  NonConsecutiveIdentity,
-  OtherBoundary,
-};
-enum class CpuReadyMultiSourcePlannerOutcome : std::uint8_t {
-  InvalidInput,
-  SeedRejected,
-  NoActiveTargetMatch,
-  NoMerge,
-  NaturalAfterMerge,
-  PermutationRejected,
-  MovedHeadUnproved,
-  Planned,
-};
-enum class CpuReadyMultiSourcePlannerMerge : std::uint8_t {
-  None,
-  Seed,
-  NonSeedOnly,
-};
-enum class CpuReadyMultiSourceSourceLocalFallback : std::uint8_t {
-  NaturalAfterMerge,
-  PermutationRejected,
-};
-struct CpuReadyMultiSourceSeedMergeAttribution {
-  std::uint32_t optimizerMergeCount = 0;
-  std::uint32_t seedMergeCount = 0;
-  std::uint64_t seedMergeDistanceTotal = 0;
-  std::uint32_t seedMergeDistanceMax = 0;
-  std::uint64_t commandBefore = 0;
-  std::uint64_t commandAfter = 0;
-  std::uint64_t emptyIntervening = 0;
-  bool missing = false;
-};
 void countCommandBuffer();
 void countGpuCommandBufferError();
 void countMetalBuffer(std::size_t bytes);
@@ -475,59 +203,6 @@ void countMetalBuffer(std::size_t bytes);
 // on-device (no L1 callsite, would fail audit_perf_counter_callsites.py):
 // framegraph_icb_* and
 // framegraph_virtual_attachment_misclassification_stale_persistent.
-enum class FramegraphSourceProvenance : std::uint8_t {
-  Unknown,
-  Legacy,
-  Arena,
-};
-struct FramegraphSourceLocalPassCoalesceDiagnostic {
-  std::uint64_t candidates = 0;
-  std::uint64_t merged = 0;
-  std::uint64_t blockedCycle = 0;
-  std::uint64_t secondNonDraw = 0;
-  std::uint64_t nonRenderIntervener = 0;
-  std::uint64_t missingInvariant = 0;
-  std::uint64_t dependencyKept = 0;
-  std::uint64_t moveBefore = 0;
-  std::uint64_t moveAfter = 0;
-  std::uint64_t nonDrawIntervener = 0;
-  std::uint64_t semanticIntervener = 0;
-  std::uint64_t commandlessIntervener = 0;
-  std::uint64_t commandlessReturn = 0;
-};
-enum class FramegraphSourceLocalReplayOutcome : std::uint8_t {
-  FinalInvalid,
-  // The final source-local command order is natural. A DCE-only drop may still
-  // activate a replay plan without changing that order.
-  FinalNaturalOrder,
-  // A reordered plan was installed in EncodeChunkOptions and passed to encode.
-  FinalReorderedActivated,
-};
-enum class FramegraphSourceLocalFrontierRollbackReason : std::uint8_t {
-  InvalidPlan,
-  LiveSetMismatch,
-  DuplicateCommand,
-  MovedHeadUnproved,
-};  // Production active-render planning diagnostics. One typed call keeps the
-// encode hot path free of strings and maps each conservative decision to a
-// stable report key.
-enum class FramegraphActiveRenderSeedOutcome : std::uint8_t {
-  SnapshotAbsent,
-  SnapshotIncomplete,
-  ApplyApplied,
-  ApplyInvalid,
-  ApplyIncomplete,
-  ApplyOverflow,
-  AppliedButUnmerged,
-  PassCoalesceBlockedCycle,
-  PassCoalesceSecondNonDraw,
-  MovedHeadProved,
-  FallbackMovedHeadUnproved,
-  FallbackInvalidPlan,
-  FallbackLiveSetMismatch,
-  FallbackDuplicateCommand,
-  ReplayActivated,
-};
 void countPipelineBuild();
 void countPipelineCacheHit(PipelineKind kind);
 void countPipelineCacheMiss(PipelineKind kind);
@@ -543,7 +218,6 @@ enum class PsoCacheKeyAxis : std::uint8_t {
   BackendIdentity,
   VertexSource,
   FragmentSource,
-  TileSource,
   VsoutShape,
   TextureMask,
   TextureTypes,
@@ -610,7 +284,6 @@ void countGpuCommandBufferTime(std::uint64_t nanoseconds);
 // carries a resolved PsoHandle.
 inline constexpr std::size_t kCompatibleIndexedDrawMergeRejectCount = 10u;
 inline constexpr std::size_t kCompatibleIndexedDrawMergeRelaxationSetCount = 8u;
-void countTransientUploadCpuTime(std::uint64_t nanoseconds, std::size_t bytes);
 void countD3D9BufferLock(std::uint64_t nanoseconds, std::uint64_t bytes,
                          std::uint64_t shadowAllocNanoseconds, std::uint64_t shadowCopyNanoseconds,
                          std::uint32_t d3dFlags, std::uint32_t usage, std::uint32_t pool,
@@ -693,7 +366,6 @@ void countHeapDirectFallback();
 void countHeapFragmentationFailure();
 void countHeapCompaction();
 void countHeapAllocFailure();
-void countUseResource();
 // Wow64 shadow-lock low-4GB block pool (device_c_low4gb_pool.hpp,
 // wired in device_c_marshal.cpp's acquireLow4GB/releaseLow4GB). A hit
 // avoids the OS low-address-scan allocation entirely; a miss falls
@@ -1158,9 +830,7 @@ struct CounterSnapshot {
   std::uint64_t encodeDrawPhaseFfpVertexCpuNs = 0;
   std::uint64_t encodeDrawPhaseVertexBindCpuNs = 0;
   std::uint64_t encodeDrawPhaseBaseStateCpuNs = 0;
-  std::uint64_t encodeDrawPhaseTileFfpFallthroughCpuNs = 0;
   std::uint64_t encodeDrawPhaseRemainderCpuNs = 0;
-  std::uint64_t transientUploadCpuNs = 0;
   std::uint64_t commandBufferCreateCpuNs = 0;
   std::uint64_t commandBufferCommitCpuNs = 0;
   std::uint64_t completionWaitNs = 0;
@@ -1319,23 +989,6 @@ struct EncoderBreakdown {
   std::uint64_t routeProgrammableColorVertices = 0;
   std::uint64_t routeAlphaBlendPrimitives = 0;
   std::uint64_t routeAlphaTestPrimitives = 0;
-  std::uint64_t tileFfpRoutedTileDraws = 0;
-  std::uint64_t tileFfpRoutedTilePrimitives = 0;
-  std::uint64_t tileFfpRoutedTileVertices = 0;
-  std::uint64_t tileFfpRoutedPortableDraws = 0;
-  std::uint64_t tileFfpRoutedPortablePrimitives = 0;
-  std::uint64_t tileFfpRoutedPortableVertices = 0;
-  std::uint64_t tileFfpEligibleDraws = 0;
-  std::uint64_t tileFfpEligiblePrimitives = 0;
-  std::uint64_t tileFfpEligibleVertices = 0;
-  std::uint64_t tileFfpFallbackGpuFamilyDraws = 0;
-  std::uint64_t tileFfpFallbackGpuFamilyPrimitives = 0;
-  std::uint64_t tileFfpFallbackNotFfpDraws = 0;
-  std::uint64_t tileFfpFallbackNotFfpPrimitives = 0;
-  std::uint64_t tileFfpFallbackPrecisionDraws = 0;
-  std::uint64_t tileFfpFallbackPrecisionPrimitives = 0;
-  std::uint64_t tileFfpFallbackUnsupportedStateDraws = 0;
-  std::uint64_t tileFfpFallbackUnsupportedStatePrimitives = 0;
   std::uint64_t indexedTriangleOpaqueDepthWriteDraws = 0;
   std::uint64_t indexedTriangleOpaqueDepthWritePrimitives = 0;
   std::uint64_t indexedTriangleOpaqueDepthWriteVertices = 0;

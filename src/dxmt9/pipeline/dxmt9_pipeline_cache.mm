@@ -72,7 +72,6 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
   u64 sourceTupleHash = kFnvOffset;
   sourceTupleHash = mix(sourceTupleHash, key.vertexSourceHash);
   sourceTupleHash = mix(sourceTupleHash, key.fragmentSourceHash);
-  sourceTupleHash = mix(sourceTupleHash, key.tileSourceHash);
 
   u64 blendShapeHash = kFnvOffset;
   for (const auto& blend : key.blend) {
@@ -96,8 +95,6 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
   modeBits = mix(modeBits, static_cast<u64>(key.fogConfig));
   modeBits = mix(modeBits, static_cast<u64>(key.alphaTestFunc));
   modeBits = mix(modeBits, static_cast<u64>(key.alphaToCoverage));
-  modeBits = mix(modeBits, static_cast<u64>(key.tileFfpMode));
-  modeBits = mix(modeBits, static_cast<u64>(key.tileFfpBaseColor));
   modeBits = mix(modeBits, static_cast<u64>(key.argbufHybridMode));
   modeBits = mix(modeBits, static_cast<u64>(key.argbufResourceArray));
   modeBits = mix(modeBits, static_cast<u64>(key.vsDirectBankedFloat));
@@ -111,7 +108,6 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
       .backendIdentityHash = key.hash,
       .vertexSourceHash = key.vertexSourceHash,
       .fragmentSourceHash = key.fragmentSourceHash,
-      .tileSourceHash = key.tileSourceHash,
       .vsoutShapeHash = key.vsOutLayoutKey,
       .textureMask = key.textureMask,
       .textureTypesHash = hashValues(key.textureTypes),
@@ -157,13 +153,12 @@ void traceDrawPipelineBuild(const char* stage, const ShaderVariantKey& key, u64 
     return;
   }
   util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",
-             "draw-pso %s variant=0x%llx source=0x%llx tile=%u tile_base=%u "
+             "draw-pso %s variant=0x%llx source=0x%llx "
              "argbuf=%u resource_array=%u fetch4=0x%x "
              "sampled_depth=0x%x fragmentless=%u sample=%u "
              "color0=%u depth=%u stencil=%u vsout=0x%x alpha_to_coverage=%u",
              stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
-             static_cast<unsigned long long>(sourceHash), key.tileFfpMode ? 1u : 0u,
-             key.tileFfpBaseColor ? 1u : 0u, key.argbufHybridMode ? 1u : 0u,
+             static_cast<unsigned long long>(sourceHash), key.argbufHybridMode ? 1u : 0u,
              key.argbufResourceArray ? 1u : 0u, static_cast<unsigned>(key.fetch4SamplerMask),
              static_cast<unsigned>(key.sampledDepthTextureMask),
              key.fragmentlessDepthOnly ? 1u : 0u,
@@ -176,37 +171,6 @@ void traceDrawPipelineBuild(const char* stage, const ShaderVariantKey& key, u64 
 bool probeDisableAlphaBlendEnabled() {
   static const bool enabled = envFlag("DXMT9_PROBE_DISABLE_ALPHA_BLEND");
   return enabled;
-}
-
-// R-BACK-13.* tile-FFP ↔ portable equality escape hatch. One-shot static
-// read at first use (process-init semantics — env changes after dxmt9 load do
-// not take effect, like the other DXMT9 knobs).
-//   off   — never take the tile path; always route the genuine portable lane.
-//           THIS IS THE DEFAULT (value unset / empty / unrecognized) as an
-//           invariant-preserving fallback while the candidate lacks fragment
-//           coverage and pre-draw destination-colour preservation.
-//   auto  — accepted provider spelling, but currently fails closed to the
-//           portable lane. A tile dispatch visits the whole attachment, while
-//           D3D9 fog/alpha-test apply only to covered fragments; the current
-//           two-stage path therefore cannot preserve partial-draw coverage.
-//   force — take the tile path whenever the genuine eligibility gates still
-//           pass (FFP shape, precision, A2C). NEVER forces an ineligible
-//           draw (non-FFP, textured, vertex-blended, precision-unsafe, A2C),
-//           which would mis-emit; those keep falling back to portable. This is
-//           diagnostic-only and is not a correctness-preserving provider.
-enum class TileFfpModeOverride : std::uint8_t { Auto, Off, Force };
-
-TileFfpModeOverride tileFfpModeOverride() noexcept {
-  static const TileFfpModeOverride mode = [] {
-    const char* env = std::getenv("DXMT9_TILE_FFP");
-    if (env) {
-      if (std::strcmp(env, "auto") == 0) return TileFfpModeOverride::Auto;
-      if (std::strcmp(env, "force") == 0) return TileFfpModeOverride::Force;
-      // "off" and any unrecognized value fall through to the default.
-    }
-    return TileFfpModeOverride::Off;
-  }();
-  return mode;
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> makeReadyPipelineFuture(
@@ -420,11 +384,10 @@ void logPipelineBuildFailureOnce(const char* stage, const ShaderVariantKey& key,
     return;
   }
   util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-             "draw pipeline build failed: stage=%s variant=0x%llx source=0x%llx tile=%u "
-             "tile_base=%u argbuf=%u resource_array=%u color0fmt=%u depthfmt=%u stencilfmt=%u",
+             "draw pipeline build failed: stage=%s variant=0x%llx source=0x%llx "
+             "argbuf=%u resource_array=%u color0fmt=%u depthfmt=%u stencilfmt=%u",
              stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
-             static_cast<unsigned long long>(sourceHash), key.tileFfpMode ? 1u : 0u,
-             key.tileFfpBaseColor ? 1u : 0u, key.argbufHybridMode ? 1u : 0u,
+             static_cast<unsigned long long>(sourceHash), key.argbufHybridMode ? 1u : 0u,
              key.argbufResourceArray ? 1u : 0u, static_cast<unsigned>(key.colorFormats[0]),
              static_cast<unsigned>(key.depthFormat), static_cast<unsigned>(key.stencilFormat));
 }
@@ -536,7 +499,6 @@ bool shaderSourceDebugEnvIsDefault() noexcept {
 ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept {
   key.vertexSourceHash = 0;
   key.fragmentSourceHash = 0;
-  key.tileSourceHash = 0;
   return key;
 }
 
@@ -585,7 +547,7 @@ std::optional<detail::DrawShaderSources> detail::makeContainedDrawShaderSources(
 
 namespace {
 
-u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key, bool includeAlphaTest) noexcept {
+u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key) noexcept {
   u64 hash = kFnvOffset;
   for (const auto& stage : key.stages) {
     hash = mix(hash, stage.colorOp);
@@ -601,24 +563,19 @@ u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key, bool includeAlphaT
     hash = mix(hash, stage.texCoordIndex);
   }
   hash = mix(hash, static_cast<u64>(key.fogMode));
-  hash = mix(hash, includeAlphaTest ? static_cast<u64>(key.alphaTestEnable) : 0u);
-  hash = mix(hash, includeAlphaTest ? key.alphaTestFunc : 0u);
+  hash = mix(hash, 0u);
+  hash = mix(hash, 0u);
   hash = mix(hash, static_cast<u64>(key.pointSpriteEnable));
   return hash;
 }
 
 }  // namespace
 
-u64 detail::makeBackendShaderIdentityHash(const core::ShaderRef& shader,
-                                          bool tileFfpMode) noexcept {
+u64 detail::makeBackendShaderIdentityHash(const core::ShaderRef& shader) noexcept {
   if (shader.kind != core::ShaderRef::Kind::FixedFunctionPixel || !shader.pixelKey.has_value()) {
     return shader.hash;
   }
-  // Portable FFP emits one alpha-test-capable source and reads the predicate
-  // from per-draw state (H228). Tile FFP still consumes the key fields. The
-  // helper is pure so both the production resolver and native truth table use
-  // exactly the same identity rule.
-  return hashFfpPixelBackendIdentity(*shader.pixelKey, tileFfpMode);
+  return hashFfpPixelBackendIdentity(*shader.pixelKey);
 }
 
 template <typename StateOr>
@@ -783,7 +740,6 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   u64 hash = key.hash;
   hash = mix(hash, key.vertexSourceHash);
   hash = mix(hash, key.fragmentSourceHash);
-  hash = mix(hash, key.tileSourceHash);
   hash = mix(hash, key.emitterVersion);
   hash = mix(hash, key.sourceLayoutVersion);
   hash = mix(hash, key.debugEnvSchemaVersion);
@@ -805,14 +761,6 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   hash = mix(hash, static_cast<u64>(key.alphaTestFunc));
   hash = mix(hash, static_cast<u64>(key.alphaToCoverage));
   hash = mix(hash, static_cast<u64>(key.multisampleMaskActive));
-  // R-BACK-13.3: tile_ffp_mode participates in the PSO key hash so the
-  // fragment-stage and tile-stage variants of the same FFPKeyPS hit
-  // distinct cache entries.
-  hash = mix(hash, static_cast<u64>(key.tileFfpMode));
-  // R-BACK-13.1: the tile-FFP base-colour sub-key participates in the hash so
-  // the base-colour render PSO (fog/alpha-test/A2C stripped) never collides
-  // with the portable fragment PSO of the same FFPKeyPS.
-  hash = mix(hash, static_cast<u64>(key.tileFfpBaseColor));
   // R-BACK-12.22 / 12.23: argbuf-hybrid mode participates in the key
   // hash so Stage 1 and Stage 2 PSOs of the same shader live in
   // distinct cache slots.
@@ -1232,7 +1180,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     }
   }
 
-  shaderSource.useFunctionConstants = !key.tileFfpMode && !key.tileFfpBaseColor;
+  shaderSource.useFunctionConstants = true;
   {
     auto isHalfSafeColorFormat = [](u32 fmt) noexcept -> bool {
       switch (static_cast<WMTPixelFormat>(fmt)) {
@@ -1268,120 +1216,6 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
   ShaderVariantKey sourceKey = key;
   // Reset backend bit on the resolved source key until AIR emit+load succeed.
   sourceKey.airBackend = false;
-  // R-BACK-13.3 / 13.6: when the variant key carries tile_ffp_mode = true
-  // the cache builds an MTLTileRenderPipelineState via
-  // makeFfpTilePixelSource() instead of the standard fragment PSO. The
-  // resulting Reference<RenderPipelineState> is opaque to callers; the
-  // encoder switches between setRenderPipelineState() and
-  // setTileRenderPipelineState() based on the same bit on the key.
-  if (key.tileFfpMode) {
-    core::FfpPixelKey psKey{};
-    if (shaderSource.pixelShader.kind == core::ShaderRef::Kind::FixedFunctionPixel &&
-        shaderSource.pixelShader.pixelKey.has_value()) {
-      psKey = *shaderSource.pixelShader.pixelKey;
-    }
-    std::string tileSource;
-    try {
-      tileSource = ffp::makeFfpTilePixelSource(psKey, shaderSource, key.colorFormats[0]);
-      if (diagnose) {
-        perf::recordPsoCacheSourceGeneration(/*success=*/true, tileSource.size());
-      }
-    } catch (const std::exception& ex) {
-      if (diagnose) {
-        perf::recordPsoCacheSourceGeneration(/*success=*/false, 0u);
-      }
-      util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-                 "tile shader source generation failed: %s variant=0x%llx", ex.what(),
-                 static_cast<unsigned long long>(key.hash));
-      perf::countPipelineBuildFailDraw();
-      return makeReadyPipelineFuture();
-    } catch (...) {
-      if (diagnose) {
-        perf::recordPsoCacheSourceGeneration(/*success=*/false, 0u);
-      }
-      util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-                 "tile shader source generation failed: unknown exception variant=0x%llx",
-                 static_cast<unsigned long long>(key.hash));
-      perf::countPipelineBuildFailDraw();
-      return makeReadyPipelineFuture();
-    }
-    sourceKey.tileSourceHash = shaders::makeHash(tileSource);
-
-    std::lock_guard lock(mutex);
-    if (auto it = this->draw.find(sourceKey); it != this->draw.end()) {
-      if (diagnose) {
-        perf::recordPsoCacheFinalLookup(perf::PsoCacheLookupDisposition::Hit,
-                                        /*hitAfterSource=*/true);
-      }
-      this->drawProbe[probeKey] = sourceKey;
-      perf::countPipelineCacheHit(perf::PipelineKind::Draw);
-      return it->second.future;
-    }
-    if (diagnose) {
-      perf::recordPsoCacheFinalLookup(perf::PsoCacheLookupDisposition::Miss,
-                                      /*hitAfterSource=*/false);
-    }
-    auto tileLibrary =
-        getOrSubmitSourceLibraryLocked(*this, device, sourceKey.tileSourceHash, tileSource);
-    perf::countPipelineCacheMiss(perf::PipelineKind::Draw);
-    auto shared = submitPipelineBuild([device, sourceKey, tileLibrary, archive]() mutable {
-      auto tileLib = tileLibrary.get();
-      if (!tileLib) {
-        countPipelineBuildFailure(PipelineBuildFailureStage::Library);
-        logPipelineBuildFailureOnce("tile-library", sourceKey, sourceKey.tileSourceHash);
-        return WMT::Reference<WMT::RenderPipelineState>{};
-      }
-      auto tileFn = metal_direct::newFunctionDirect(tileLib, "ffp_tile");
-      if (!tileFn) {
-        countPipelineBuildFailure(PipelineBuildFailureStage::Function);
-        logPipelineBuildFailureOnce("tile-function", sourceKey, sourceKey.tileSourceHash);
-        return WMT::Reference<WMT::RenderPipelineState>{};
-      }
-      WMTTileRenderPipelineDescriptor desc{};
-      desc.tile_function = tileFn.handle;
-      desc.raster_sample_count = std::max(1u, sourceKey.sampleCount);
-      desc.threadgroup_size_matches_tile_size = 1u;
-      desc.max_total_threads_per_threadgroup = 0u;
-      std::uint32_t attachmentCount = 0;
-      for (std::size_t i = 0; i < core::kMaxRenderTargets && i < 8; ++i) {
-        desc.color_attachment_pixel_formats[i] =
-            static_cast<WMTPixelFormat>(sourceKey.colorFormats[i]);
-        if (sourceKey.colorFormats[i] != 0u) {
-          attachmentCount = static_cast<std::uint32_t>(i + 1u);
-        }
-      }
-      for (std::size_t i = core::kMaxRenderTargets; i < 8; ++i) {
-        desc.color_attachment_pixel_formats[i] = WMTPixelFormatInvalid;
-      }
-      desc.color_attachment_count = attachmentCount;
-      perf::countPipelineBuild(perf::PipelineKind::Draw);
-      perf::countColdCompileAfterWarm();
-      traceDrawPipelineBuild("before-tile-pso", sourceKey, sourceKey.tileSourceHash);
-      auto pso = metal_direct::newTileRenderPipelineStateDirect(device, desc);
-      traceDrawPipelineBuild(pso ? "after-tile-pso-ok" : "after-tile-pso-fail", sourceKey,
-                             sourceKey.tileSourceHash);
-      if (!pso) {
-        countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
-        logPipelineBuildFailureOnce("tile-pso", sourceKey, sourceKey.tileSourceHash);
-      }
-      if (pso) {
-        @autoreleasepool {
-          metal_direct::setPipelineLabelDirect(
-              pso, [NSString stringWithFormat:@"pso_tile_ffp_h0x%llx_color0fmt%u",
-                                              static_cast<unsigned long long>(sourceKey.hash),
-                                              static_cast<unsigned>(sourceKey.colorFormats[0])]);
-        }
-      }
-      (void)archive;
-      return pso;
-    });
-    auto [it, inserted] = this->draw.emplace(sourceKey, Entry{shared});
-    if (inserted) {
-      observeFinalPsoInsertion(sourceKey);
-    }
-    this->drawProbe[probeKey] = sourceKey;
-    return shared;
-  }
   std::optional<detail::DrawShaderSources> sources;
   std::optional<air::AirEmitResult> airVsResult;
   std::optional<air::AirEmitResult> airFsResult;
@@ -1389,8 +1223,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
   std::optional<ir::IrModule> cachedVsIr;
   std::optional<d3d9bc::SpirvModule> cachedFsDec;
   std::optional<ir::IrModule> cachedFsIr;
-  if (shaders::useAirShaderBackend() && !key.tileFfpMode && !key.tileFfpBaseColor &&
-      !key.usesColorAttachmentMapping &&
+  if (shaders::useAirShaderBackend() && !key.usesColorAttachmentMapping &&
       shaderSource.fusedTileInputSampler >= core::kMaxFragmentSamplers &&
       shaderSource.vertexShader.kind == core::ShaderRef::Kind::Bytecode &&
       (key.fragmentlessDepthOnly ||
@@ -1550,7 +1383,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       stages.colorAttachmentMappingInherited = sk.usesColorAttachmentMapping;
       if (!sk.fragmentlessDepthOnly) {
         stages.fragmentLibrary = std::move(fsLib);
-        if (!sk.airBackend && !sk.tileFfpMode && !sk.tileFfpBaseColor) {
+        if (!sk.airBackend) {
           stages.fragmentConstants.active = true;
           stages.fragmentConstants.alphaTestFunc =
               sk.alphaTestFunc != 0u ? static_cast<std::uint32_t>(sk.alphaTestFunc)
@@ -1790,105 +1623,11 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPres
   });
 }
 
-TileFfpSelection classifyTileFfpForPass(core::FlatDrawStateView state, bool supportsApple3) {
-  // R-BACK-13.5: tile-FFP is unconditionally off on non-Apple3.
-  if (!supportsApple3) {
-    return TileFfpSelection{TileFfpDecision::Portable, TileFfpFallbackReason::GpuFamily};
-  }
-  // Tile path only applies when the pixel shader is the fixed-function
-  // FFP. A programmable shader has no FFP key to translate; portable.
-  if (!state.hasShaderContext()) {
-    return TileFfpSelection{TileFfpDecision::Portable, TileFfpFallbackReason::NotFfp};
-  }
-  const auto& shader = state.shaderContext();
-  if (shader.pixelShader.kind != core::ShaderRef::Kind::FixedFunctionPixel ||
-      !shader.pixelShader.pixelKey.has_value()) {
-    return TileFfpSelection{TileFfpDecision::Portable, TileFfpFallbackReason::NotFfp};
-  }
-  if (shader.vertexShader.kind == core::ShaderRef::Kind::FixedFunctionVertex &&
-      shader.vertexShader.vertexKey.has_value() &&
-      (shader.vertexShader.vertexKey->vertexBlend != 0 ||
-       shader.vertexShader.vertexKey->indexedVertexBlend)) {
-    return TileFfpSelection{
-        TileFfpDecision::Portable,
-        TileFfpFallbackReason::UnsupportedState,
-    };
-  }
-  for (const auto& texture : state.hot->textures) {
-    if (texture) {
-      // The current tile-FFP kernel is a tile-memory alpha/fog transform,
-      // not a replacement for a full fragment shader with interpolated
-      // texcoords and texture sampling. Keep textured FFP draws on the
-      // portable fragment path until tile/portable readback equality exists.
-      return TileFfpSelection{
-          TileFfpDecision::Portable,
-          TileFfpFallbackReason::UnsupportedState,
-      };
-    }
-  }
-  const auto& key = *shader.pixelShader.pixelKey;
-  const auto& rs = state.hot->renderStates;
-  if (state.hot->colorAttachments[0].sampleCount > 1u &&
-      core::flatStateOr(rs, core::RS_MULTISAMPLE_MASK, 0xffffffffu) != 0xffffffffu) {
-    return TileFfpSelection{TileFfpDecision::Portable, TileFfpFallbackReason::UnsupportedState};
-  }
-  // RS_ALPHA_REF holds a 0..255 D3D9 byte. Normalize so the precision
-  // boundary check uses the same float space as the shader.
-  const u32 alphaRefRaw = core::flatStateOr(rs, core::RS_ALPHA_REF, 0u);
-  const float alphaRefNorm = static_cast<float>(alphaRefRaw & 0xffu) / 255.0f;
-  // R-BACK-13.7: A2C with PS-emitted alpha-test cannot be replicated
-  // tile-side. Pull the bit from the same render-state slot the
-  // ShaderVariantKey uses so the selector stays consistent with the PSO
-  // key.
-  // R-FORMAT-13: A2C is driven by the D3DRS_ADAPTIVETESS_Y FOURCC hack. Read
-  // the same render-state slot makeShaderVariantKey uses so the tile-FFP
-  // selector stays consistent with the PSO key: the ATOC token and the ATI
-  // A2M1 alias enable it; 0 / A2M0 / any other value leave it disabled.
-  const u32 adaptiveTessY = core::flatStateOr(rs, core::RS_ADAPTIVETESS_Y, 0u);
-  const bool a2c = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
-  auto eligibility = ffp::classifyTileFfpEligibility(key, alphaRefNorm, a2c);
-  switch (eligibility) {
-    case ffp::TileFfpEligibility::Eligible:
-      // The genuinely-eligible draw takes the tile lane under both `auto`
-      // and `force` (`mode` is intentionally not re-checked here — there is
-      // no soft heuristic left to override at this point).
-      return TileFfpSelection{TileFfpDecision::Tile, TileFfpFallbackReason::None};
-    case ffp::TileFfpEligibility::IneligiblePrecision:
-      // R-BACK-13.* `force` deliberately does NOT promote a precision-unsafe
-      // draw (alpha-ref out of [0,1] / Exp|Exp2 fog) to the tile lane — the
-      // tile kernel cannot reproduce it bit-identically, so forcing it would
-      // mis-emit. Stay portable even under DXMT9_TILE_FFP=force.
-      return TileFfpSelection{TileFfpDecision::Portable, TileFfpFallbackReason::Precision};
-    case ffp::TileFfpEligibility::IneligibleUnsupportedState:
-      // Likewise A2C-with-alpha-test cannot be replicated tile-side; not
-      // forceable.
-      return TileFfpSelection{TileFfpDecision::Portable, TileFfpFallbackReason::UnsupportedState};
-  }
-  // Unreachable: classifyTileFfpEligibility is total over the enum.
-  return TileFfpSelection{TileFfpDecision::Portable, TileFfpFallbackReason::Precision};
-}
-
-TileFfpSelection selectTileFfpForPass(core::FlatDrawStateView state, bool supportsApple3) {
-  // R-BACK-13.* DXMT9_TILE_FFP escape hatch (off|auto|force). Both
-  // non-diagnostic spellings fail closed to portable until the tile path can
-  // preserve draw coverage and the pre-draw attachment value. The current tile
-  // kernel is an attachment-wide post-process: it fogs uncovered pixels and cannot undo the
-  // base-colour write when alpha-test rejects a fragment. `force` remains the
-  // diagnostic route used by focused GPU fixtures and deliberately does not
-  // bypass the genuine capability/shape/precision gates below.
-  const TileFfpModeOverride mode = tileFfpModeOverride();
-  if (mode != TileFfpModeOverride::Force) {
-    return TileFfpSelection{TileFfpDecision::Portable, TileFfpFallbackReason::None};
-  }
-  return classifyTileFfpForPass(state, supportsApple3);
-}
-
 ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
                                       std::span<const u32> colorFormats,
                                       std::span<const BlendAttachmentKey> blendAttachments,
                                       u32 depthFormat, u32 stencilFormat,
-                                      std::optional<bool> forceTextureWhiteOverride,
-                                      bool tileFfpMode) {
+                                      std::optional<bool> forceTextureWhiteOverride) {
   const auto& hot = *state.hot;
   const auto& shader = state.shaderContext();
   const auto& vertexDecl = shader.vertexDecl;
@@ -1903,7 +1642,7 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
                           ? ffp::decodeFixedFunctionVertexLayout(vertexDecl)
                           : std::optional<ffp::FixedFunctionVertexLayout>{};
   const u64 layoutHash = layout ? layout->hash : ffp::hashVertexDeclaration(vertexDecl);
-  const u64 pixelBackendIdentity = detail::makeBackendShaderIdentityHash(pixelShader, tileFfpMode);
+  const u64 pixelBackendIdentity = detail::makeBackendShaderIdentityHash(pixelShader);
   if (perf::psoCacheDiagnosticsEnabled()) {
     constexpr u64 kDiagnosticFnvOffset = 1469598103934665603ull;
     constexpr u64 kDiagnosticFnvPrime = 1099511628211ull;
@@ -2011,7 +1750,7 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
   key.debugEnvKey = currentShaderSourceDebugEnvKey(input.forceTextureWhiteOverride);
   const u64 pixelBackendIdentity =
-      detail::makeBackendShaderIdentityHash(input.pixelShader, input.tileFfpMode);
+      detail::makeBackendShaderIdentityHash(input.pixelShader);
   key.hash = input.vertexShader.hash ^ (pixelBackendIdentity << 1) ^ input.clipPlaneMask ^
              input.depthFormat ^ (input.stencilFormat << 1) ^ (input.declLayoutHash << 1) ^
              input.fvf;

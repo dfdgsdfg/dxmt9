@@ -33,12 +33,12 @@ std::array<std::uint64_t, PsoCacheKeyCardinality::kAxisCount> axisValues(
   return {
       axes.sourceTupleHash,       axes.backendIdentityHash,
       axes.vertexSourceHash,      axes.fragmentSourceHash,
-      axes.tileSourceHash,        axes.vsoutShapeHash,
-      axes.textureMask,           axes.textureTypesHash,
-      axes.sampledDepthShapeHash, axes.fetch4ShapeHash,
-      axes.x8ShapeHash,           axes.sampleCount,
-      axes.colorFormatShapeHash,  axes.blendShapeHash,
-      axes.depthStencilShapeHash, axes.modeBits,
+      axes.vsoutShapeHash,        axes.textureMask,
+      axes.textureTypesHash,      axes.sampledDepthShapeHash,
+      axes.fetch4ShapeHash,       axes.x8ShapeHash,
+      axes.sampleCount,           axes.colorFormatShapeHash,
+      axes.blendShapeHash,        axes.depthStencilShapeHash,
+      axes.modeBits,
   };
 }
 
@@ -140,7 +140,7 @@ PsoCacheKeyCardinality::PsoCacheKeyCardinality(std::size_t capacity)
     : axes_{BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
             BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
             BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
-            BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity)},
+            BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity)},
       backendAxes_{BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
                    BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),
                    BoundedSet(capacity), BoundedSet(capacity), BoundedSet(capacity),

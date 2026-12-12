@@ -91,9 +91,7 @@ CounterSnapshot snapshot() {
   s.encodeDrawPhaseFfpVertexCpuNs = 0ull;
   s.encodeDrawPhaseVertexBindCpuNs = 0ull;
   s.encodeDrawPhaseBaseStateCpuNs = 0ull;
-  s.encodeDrawPhaseTileFfpFallthroughCpuNs = 0ull;
   s.encodeDrawPhaseRemainderCpuNs = 0ull;
-  s.transientUploadCpuNs = load(c.transientUploadCpuNs);
   s.commandBufferCreateCpuNs = 0ull;
   s.commandBufferCommitCpuNs = 0ull;
   s.completionWaitNs = 0ull;
@@ -172,7 +170,7 @@ void emitFrameDelta(std::uint64_t frameId, const CounterSnapshot& prev,
       "encode_draw_argbuf_open_cpu_ms=%.3f "
       "encode_draw_argbuf_cbuf_update_cpu_ms=%.3f "
       "encode_draw_stream_bind_cpu_ms=%.3f "
-      "encode_draw_issue_cpu_ms=%.3f transient_upload_cpu_ms=%.3f "
+      "encode_draw_issue_cpu_ms=%.3f "
       "command_buffer_create_cpu_ms=%.3f command_buffer_commit_cpu_ms=%.3f "
       "completion_wait_ms=%.3f present_acquire_wait_ms=%.3f "
       "present_boundary_wait_ms=%.3f present_token_wait_ms=%.3f "
@@ -241,7 +239,6 @@ void emitFrameDelta(std::uint64_t frameId, const CounterSnapshot& prev,
       static_cast<double>(delta(prev.encodeDrawStreamBindCpuNs, curr.encodeDrawStreamBindCpuNs)) /
           1000000.0,
       static_cast<double>(delta(prev.encodeDrawIssueCpuNs, curr.encodeDrawIssueCpuNs)) / 1000000.0,
-      static_cast<double>(delta(prev.transientUploadCpuNs, curr.transientUploadCpuNs)) / 1000000.0,
       static_cast<double>(delta(prev.commandBufferCreateCpuNs, curr.commandBufferCreateCpuNs)) /
           1000000.0,
       static_cast<double>(delta(prev.commandBufferCommitCpuNs, curr.commandBufferCommitCpuNs)) /

@@ -114,7 +114,6 @@ struct ShaderVariantKey {
   u64 hash = 0;
   u64 vertexSourceHash = 0;
   u64 fragmentSourceHash = 0;
-  u64 tileSourceHash = 0;
   u32 emitterVersion = kShaderEmitterVersion;
   u32 sourceLayoutVersion = kShaderSourceLayoutVersion;
   u32 debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
@@ -144,22 +143,6 @@ struct ShaderVariantKey {
   std::uint8_t alphaTestFunc = 0u;
   bool alphaToCoverage = false;
   bool multisampleMaskActive = false;
-  // R-BACK-13.3 — tile-FFP-mode bit. Two draws with the same FFPKeyPS
-  // but different tile-mode selection compile separate pipeline states
-  // (one fragment PSO, one tile PSO). The portable-path key always sets
-  // this to false; the selector flips it on at encoder open when the
-  // pass is chosen to run on the tile path.
-  bool tileFfpMode = false;
-  // R-BACK-13.1 — tile-FFP base-colour pass sub-key. A tile-FFP draw needs
-  // BOTH a render PSO (the base-colour FFP fragment, fog/alpha-test/A2C
-  // stripped) AND the tile PSO (the imageblock post-pass). The two PSOs
-  // share the same FFPKeyPS but must hash to distinct cache entries: the
-  // tile PSO sets tileFfpMode=true (built via newRenderPipelineStateWithTileDescriptor),
-  // the base-colour render PSO sets tileFfpBaseColor=true (built as an
-  // ordinary fragment PSO whose source has stripFogAlphaTestForTileBase set
-  // and whose descriptor forces alpha_to_coverage_enabled off). Never both
-  // true on the same key. Portable-path keys leave both false.
-  bool tileFfpBaseColor = false;
   // R-BACK-12.22 / 12.23 — Stage 2 argbuf-hybrid mode bit. Two draws with
   // the same shaders but different argbuf-mode selection compile separate
   // PSOs (one Stage 1 prelude reading slot 0/3, one Stage 2 prelude
@@ -276,7 +259,6 @@ struct DirectShaderVariantKeyInput {
   u32 sampleCount = 1;
   std::span<const u32> colorFormats{};
   std::optional<bool> forceTextureWhiteOverride = false;
-  bool tileFfpMode = false;
   bool useStageInVertexFetch = false;
   u64 vertexDescriptorHash = 0;
   u32 psUsedSamplerMask = 0xffffu;
@@ -318,11 +300,10 @@ std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeys(
 // untouched.
 BlendAttachmentKey canonicalizeBlendAttachmentKey(BlendAttachmentKey key) noexcept;
 
-// Return the shader identity used by the backend PSO key.  Portable FFP emits
+// Return the shader identity used by the backend PSO key. Portable FFP emits
 // one alpha-test-capable source and evaluates the predicate from per-draw
 // state, so alpha-test fields are intentionally omitted from that identity.
-// The tile FFP source still consumes those fields and must retain them.
-u64 makeBackendShaderIdentityHash(const core::ShaderRef& shader, bool tileFfpMode) noexcept;
+u64 makeBackendShaderIdentityHash(const core::ShaderRef& shader) noexcept;
 
 // Uniform-color fill PSOs read color from constant float4& fillColor [[buffer(0)]],
 // so the immutable pipeline key depends only on target pixel format and sample count.
@@ -487,44 +468,6 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
                                       std::span<const u32> colorFormats,
                                       std::span<const BlendAttachmentKey> blendAttachments,
                                       u32 depthFormat, u32 stencilFormat,
-                                      std::optional<bool> forceTextureWhiteOverride = std::nullopt,
-                                      bool tileFfpMode = false);
-
-// R-BACK-13.* — per-pass tile-shader FFP classifier/selector. Encapsulates
-// the selection flow described in spec.md §13.1. Pure value transform; no
-// Metal calls. Reads the pixel-key + alpha-test reference + A2C state from
-// `state` and combines with `supportsApple3`.
-//
-// Decision tree (in order):
-//   1. !supportsApple3                                 -> Portable, GpuFamily
-//   2. PS not fixed-function                           -> Portable, NotFfp
-//   3. classifyTileFfpEligibility() -> Eligible        -> Tile, None
-//   4. classifyTileFfpEligibility() -> reason          -> Portable, reason
-//
-// `reason == None` implies the tile path is eligible/chosen.
-// `reason == GpuFamily` is recorded but spec.md §13.3 does NOT bump
-// tileFfpFallbackByReason for it (it's not an "almost made it" case);
-// the encoder bumps the dedicated GpuFamily fallback counter.
-enum class TileFfpDecision : std::uint8_t { Tile, Portable };
-enum class TileFfpFallbackReason : std::uint8_t {
-  None,
-  GpuFamily,
-  NotFfp,
-  Precision,
-  UnsupportedState,
-};
-struct TileFfpSelection {
-  TileFfpDecision decision = TileFfpDecision::Portable;
-  TileFfpFallbackReason reason = TileFfpFallbackReason::GpuFamily;
-};
-
-// Ignores the DXMT9_TILE_FFP off/auto/force override. Use this for diagnostics
-// that need to know whether the draw/pass would be tile-eligible while the
-// production route remains default-off.
-TileFfpSelection classifyTileFfpForPass(core::FlatDrawStateView state, bool supportsApple3);
-
-// Applies the DXMT9_TILE_FFP override first, then falls through to the genuine
-// classifier. Use this for routing.
-TileFfpSelection selectTileFfpForPass(core::FlatDrawStateView state, bool supportsApple3);
+                                      std::optional<bool> forceTextureWhiteOverride = std::nullopt);
 
 }  // namespace dxmt9::pipeline

@@ -173,7 +173,7 @@ void testRandomizedAgainstOracle() {
 }
 
 // Also verify the exact O(1) circular ring placement predicate used in
-// `dxmt9_transient_resource_arena.mm` against an exhaustive O(N) overlap oracle.
+// TBDR barrier tracker range overlap property test against an exhaustive O(N) oracle.
 void testO1CircularRingPlacementOracle() {
   struct Alloc {
     std::size_t offset;

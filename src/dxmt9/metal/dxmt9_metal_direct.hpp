@@ -352,46 +352,6 @@ inline WMT::Reference<WMT::Function> newFunctionDirect(WMT::Library library,
   }
 }
 
-inline WMT::Reference<WMT::RenderPipelineState> newTileRenderPipelineStateDirect(
-    WMT::Device device, const WMTTileRenderPipelineDescriptor& descIn) noexcept {
-  if (!device) {
-    return {};
-  }
-  MTLTileRenderPipelineDescriptor* desc = [[MTLTileRenderPipelineDescriptor alloc] init];
-  if (!desc) {
-    return {};
-  }
-  desc.tileFunction = mtlFunction(WMT::Function{descIn.tile_function});
-  desc.rasterSampleCount = descIn.raster_sample_count;
-  desc.threadgroupSizeMatchesTileSize = descIn.threadgroup_size_matches_tile_size != 0;
-  if (descIn.max_total_threads_per_threadgroup) {
-    desc.maxTotalThreadsPerThreadgroup = descIn.max_total_threads_per_threadgroup;
-  }
-  uint32_t count = descIn.color_attachment_count;
-  if (count > 8u) count = 8u;
-  for (uint32_t i = 0; i < count; ++i) {
-    desc.colorAttachments[i].pixelFormat =
-        toMtlPixelFormat(descIn.color_attachment_pixel_formats[i]);
-  }
-  __block id<MTLRenderPipelineState> pso = nil;
-  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-  [mtlDevice(device)
-      newRenderPipelineStateWithTileDescriptor:desc
-                                       options:MTLPipelineOptionNone
-                             completionHandler:^(id<MTLRenderPipelineState> pipelineState,
-                                                 MTLRenderPipelineReflection* reflection,
-                                                 NSError* error) {
-                               (void)reflection;
-                               (void)error;
-                               pso = [pipelineState retain];
-                               dispatch_semaphore_signal(sem);
-                             }];
-  dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-  dispatch_release(sem);
-  [desc release];
-  return adoptNewRetained<WMT::RenderPipelineState>(pso);
-}
-
 inline void setPipelineLabelDirect(WMT::RenderPipelineState pso, NSString* label) noexcept {
   if (!pso.handle || !label) return;
   id obj = (__bridge id)(void*)pso.handle;

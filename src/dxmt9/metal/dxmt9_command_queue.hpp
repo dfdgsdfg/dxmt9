@@ -12,7 +12,6 @@
 #include "../resources/dxmt9_residency_set.hpp"
 #include "../resources/dxmt9_resource_pool.hpp"
 #include "../pipeline/dxmt9_shader_archive.hpp"
-#include "../resources/dxmt9_transient_resource_arena.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "dxmt9/query_end_marker.hpp"
 #include "dxmt9/query_occlusion.hpp"
@@ -83,10 +82,6 @@ public:
                                    std::span<std::uint8_t> dst);
   void initializeTextureZero(core::TextureHandle handle);
   core::HResult generateTextureMipSublevels(core::TextureHandle handle);
-  using TransientBufferSlice = transient::BufferSlice;
-  using TransientBufferReservation = transient::BufferReservation;
-  TransientBufferReservation reserveTransientBuffer(std::size_t size, std::size_t alignment,
-                                                    std::uint64_t seqId);
   void* mapBuffer(core::BufferHandle handle, std::uint32_t flags);
   bool readbackSurface(const core::ReadbackDesc&, core::ReadbackPixels&);
   void submitFlush();
@@ -146,7 +141,6 @@ private:
   pipeline::Cache pipelineCache_;
   shaders::Archive shaderArchive_;
   std::unique_ptr<resources::Initializer> initializer_;
-  transient::ResourceArena transientArena_;
   std::thread directEncodeThread_;
 
   struct PresenterSlot {

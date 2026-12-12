@@ -77,7 +77,6 @@ void initShaderArchive(WMT::Device& device, const std::string& path,
 WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path);
 
 // Serialize the archive to disk. No-op if archive is empty or path is empty.
-void persistShaderArchive(WMT::BinaryArchive& archive, const std::string& path);
 
 // Shared MSL prelude used by the draw / FFP shader generators: defines
 // the per-category uniform structs (VsConsts, PsConsts, FfpVsConsts,

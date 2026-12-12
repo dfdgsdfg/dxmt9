@@ -134,7 +134,6 @@ __attribute__((visibility("default"))) bool directWireVerifyDirectPsoKeyParityFo
     input.sampleCount = sampleCount;
     input.colorFormats = colorFmts;
     input.forceTextureWhiteOverride = false;
-    input.tileFfpMode = false;
     const auto actual = makeDirectShaderVariantKey(input);
     return actual == expected;
   };
@@ -2608,7 +2607,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       keyInput.sampleCount = activeSampleCount();
       keyInput.colorFormats = formats;
       keyInput.forceTextureWhiteOverride = false;
-      keyInput.tileFfpMode = false;
       keyInput.useStageInVertexFetch = useStageIn;
       keyInput.vertexDescriptorHash = stageInHash;
       if (s.pixelShader) {
