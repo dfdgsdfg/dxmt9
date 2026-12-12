@@ -379,7 +379,7 @@ public:
   // nullptr to skip archive serialization.
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildFillPipeline(
       WMT::Reference<WMT::Device> device, u32 pixelFormat,
-      WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath,
+      WMT::Reference<WMT::Archive>* archive, const std::string* archivePath,
       u32 sampleCount = 1u);
 
   // Build a depth/stencil-capable fullscreen clear pipeline.  The caller
@@ -387,14 +387,14 @@ public:
   // state, and provides clearDepth at buffer(0) when writeDepth is true.
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildDepthStencilClearPipeline(
       WMT::Reference<WMT::Device> device, u32 depthFormat, u32 stencilFormat, u32 sampleCount,
-      bool writeDepth, bool writeStencil, WMT::Reference<WMT::BinaryArchive>* archive,
+      bool writeDepth, bool writeStencil, WMT::Reference<WMT::Archive>* archive,
       const std::string* archivePath);
 
   // Look up or build a textured-blit (stretch-rect) pipeline keyed by
   // (linear, sampleCount, pixelFormat).
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildStretchPipeline(
       WMT::Reference<WMT::Device> device, const core::StretchRectDesc& stretch, u32 pixelFormat,
-      WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
+      WMT::Reference<WMT::Archive>* archive, const std::string* archivePath);
 
   // Look up or build a D3D9 draw pipeline keyed by the fully-resolved
   // ShaderVariantKey (caller computes color-formats, blend, depth/stencil
@@ -402,14 +402,14 @@ public:
   // for VS+FS source generation.
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildDrawPipeline(
       WMT::Reference<WMT::Device> device, const ShaderVariantKey& key,
-      drawshader::ShaderSourceContext shaderSource, WMT::Reference<WMT::BinaryArchive>* archive,
+      drawshader::ShaderSourceContext shaderSource, WMT::Reference<WMT::Archive>* archive,
       const std::string* archivePath);
 
   WMT::Reference<WMT::RenderPipelineState> findCachedDrawPipeline(const ShaderVariantKey& key);
 
   bool prefetchDrawPipeline(WMT::Reference<WMT::Device> device, const ShaderVariantKey& key,
                             drawshader::ShaderSourceContext shaderSource,
-                            WMT::Reference<WMT::BinaryArchive>* archive);
+                            WMT::Reference<WMT::Archive>* archive);
 
   std::mutex mutex{};
   PipelineMap draw{};
@@ -433,7 +433,7 @@ public:
 // persistence).
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipeline(
     WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-    WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
+    WMT::Reference<WMT::Archive>* archive, const std::string* archivePath);
 
 // Build the gamma-apply present pipeline variant. Same vertex shader as
 // the textured blit pipeline above; the fragment shader runs a 256-entry
@@ -442,7 +442,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipelin
 // buildPresentPipeline variant is the identity fast-path.
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPresentPipeline(
     WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-    WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
+    WMT::Reference<WMT::Archive>* archive, const std::string* archivePath);
 
 // Compose a ShaderVariantKey from a flat draw state view + pre-resolved attachment
 // state. The layoutHash incorporates the FFP layout hash or, if not FFP,

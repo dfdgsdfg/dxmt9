@@ -1,7 +1,7 @@
 #pragma once
 
 // R-BACK-3.7 / R-BACK-3.8 / R-BACK-3.9 / R-BACK-3.10 / R-BACK-3.11 /
-// R-BACK-4.8 — MTLBinaryArchive prewarming with cross-process safety.
+// R-BACK-4.8 — MTL4Archive prewarming with cross-process safety.
 //
 // This module owns:
 //   * Resolution of the per-(ABI, GPU-family) archive path under cache_root.
@@ -45,7 +45,7 @@
 // multiple PSO-compile worker threads (dxmt9_pipeline_cache.cpp's
 // CompileQueue, 1-8 workers) can otherwise race those ObjC calls on the same
 // archive object. The ~50 pre-existing call sites that read
-// `*archive`/`archive->reference()` (a plain `WMT::Reference<WMT::BinaryArchive>`
+// `*archive`/`archive->reference()` (a plain `WMT::Reference<WMT::Archive>`
 // handle field) are NOT retrofitted with locking: `obj_handle_t` is a single
 // pointer-sized, naturally-aligned field, the empty→loaded transition happens
 // at most once per process, and the source object is independently retained
@@ -68,7 +68,7 @@
 namespace dxmt9::archive_prewarm {
 
 // dxmt9 archive ABI version. Bump whenever the MSL emitter output, the
-// variant-key encoding, the MTLBinaryArchive schema we depend on, or the
+// variant-key encoding, the MTL4Archive schema we depend on, or the
 // FFP key bit layout changes. Embedded into the filename so a version
 // drift never reads from a stale archive. Keep this in step with
 // pipeline::kShaderEmitterVersion / kShaderSourceLayoutVersion when those
@@ -137,7 +137,7 @@ std::string resolveArchivePath(WMT::Device device, Mode mode);
 // countPrewarmLoadCpuTime(), and countArchiveBytes(). It never throws.
 //
 // Returns the loaded (or, on a classified corrupt/schema failure, the
-// empty-fallback) `MTLBinaryArchive` reference produced by the
+// empty-fallback) `MTL4Archive` reference produced by the
 // classification probe itself — the probe already performs the real
 // `newBinaryArchive(path)` deserialize, so R-BACK-3.9's async caller
 // (beginAsyncFullLoad) reuses this single load instead of paying for a
@@ -145,7 +145,7 @@ std::string resolveArchivePath(WMT::Device device, Mode mode);
 // or a lock_busy timeout all return an empty reference (caller treats
 // that as "archive unavailable this session", exactly like today's
 // disabled/lazy behavior).
-WMT::Reference<WMT::BinaryArchive> run(WMT::Device device, const std::string& archivePath,
+WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archivePath,
                                        Mode mode);
 
 // Convert mode to a human-readable token for diagnostic logs. Stable
@@ -202,7 +202,7 @@ bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmByt
 // same-instant demotion still queues for backfill rather than assuming
 // the (never coming) archive attach already happened.
 std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
-                               std::function<void(WMT::Reference<WMT::BinaryArchive>)> onAttach);
+                               std::function<void(WMT::Reference<WMT::Archive>)> onAttach);
 
 // True while a beginAsyncFullLoad() call has not yet finished attaching
 // (including backfill drain). Process-scoped: dxmt9 hosts exactly one
@@ -218,7 +218,7 @@ void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept;
 // Returns a retained handle to the archive most recently loaded via
 // beginAsyncFullLoad() for `device`, or empty if none is loaded for `device`.
 // Thread-safe and lifetime-safe for detached compile/prefetch workers.
-WMT::Reference<WMT::BinaryArchive> loadedArchiveForDevice(WMT::Device device) noexcept;
+WMT::Reference<WMT::Archive> loadedArchiveForDevice(WMT::Device device) noexcept;
 void clearLoadedArchiveForDevice(WMT::Device device) noexcept;
 
 // R-BACK-3.10 quiescence-window activity signal. Called once per

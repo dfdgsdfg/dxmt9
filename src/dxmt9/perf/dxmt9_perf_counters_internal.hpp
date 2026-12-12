@@ -515,14 +515,6 @@ struct Counters {
   std::atomic<std::uint64_t> presentPreAcquireWaitMaxNs{0};
   std::atomic<std::uint64_t> presentSetPropsWaits{0};
   std::atomic<std::uint64_t> presentSetPropsWaitNs{0};
-  // R-BACK-39.2 (Task B11, L1 subset) — frame-graph observe-path gauges.
-  // Wired from the FrameGraphBackend observe path (framegraph_backend.cpp):
-  // built/coalesced/dead/memoryless reflect the FrameGraph + OptimizerStats
-  // that runOptimizer produces per observed chunk; dagDumpsWritten counts
-  // observe invocations that ran the build+optimize export side-channel.
-  // L2/L3 / on-device counters (framegraph_icb_*,
-  // framegraph_virtual_attachment_misclassification_stale_persistent) are
-  // DEFERRED — they have no L1 callsite and would trip the callsite audit.
   // Sliding rings (R-BENCH-1.2): 64-sample percentile windows paired with the
   // *_max_ms counters above. Used to emit P50/P95/P99 in the shutdown report
   // so regression detection isn't outlier-driven by a single GC pause.

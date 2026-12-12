@@ -160,7 +160,7 @@ public:
   }
   const core::BackendLimits& limits() const override { return limits_; }
   const DeviceCapabilities& capabilities() const override { return capabilities_; }
-  WMT::Reference<WMT::BinaryArchive>* shaderArchive() override {
+  WMT::Reference<WMT::Archive>* shaderArchive() override {
     return &queue_.shaderArchive().reference();
   }
   const std::string* shaderArchivePath() override { return &queue_.shaderArchive().path(); }

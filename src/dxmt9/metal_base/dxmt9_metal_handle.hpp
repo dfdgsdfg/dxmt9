@@ -112,7 +112,7 @@ class RenderPipelineState : public Object {};
 class MetalDrawable : public Object {};
 class MetalLayer : public Object {};
 class Library : public Object {};
-class BinaryArchive : public Object {};
+class Archive : public Object {};
 class Device : public Object {};
 
 inline Reference<Device> CopyDefaultDevice() noexcept {

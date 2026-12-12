@@ -361,7 +361,7 @@ FailureClass classifyArchiveError(int64_t errCode) {
 
 }  // namespace
 
-WMT::Reference<WMT::BinaryArchive> run(WMT::Device device, const std::string& archivePath,
+WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archivePath,
                                        Mode mode) {
   if (mode == Mode::Disabled || archivePath.empty()) {
     return {};
@@ -415,7 +415,7 @@ WMT::Reference<WMT::BinaryArchive> run(WMT::Device device, const std::string& ar
   // the failure table calls for — no separate reset needed. We keep the
   // probe inside the same shared-lock scope for cross-process
   // consistency.
-  WMT::Reference<WMT::BinaryArchive> archiveProbe;
+  WMT::Reference<WMT::Archive> archiveProbe;
   int64_t probeErrorCode = 0;
   archiveProbe = metal_async::loadMetal4Archive(device, archivePath, &probeErrorCode);
   bool classifiedFailure = false;
@@ -547,7 +547,7 @@ namespace {
 std::atomic<bool> archiveLoadPending{false};
 std::mutex archiveLoadCvMutex;
 std::condition_variable archiveLoadCv;
-WMT::Reference<WMT::BinaryArchive> loadedArchive{};
+WMT::Reference<WMT::Archive> loadedArchive{};
 obj_handle_t loadedArchiveDevice = NULL_OBJECT_HANDLE;
 std::atomic<std::uint64_t> entriesCompiledTotal{0};
 
@@ -573,7 +573,7 @@ void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept {
                          []() { return !archiveLoadPending.load(std::memory_order_acquire); });
 }
 
-WMT::Reference<WMT::BinaryArchive> loadedArchiveForDevice(WMT::Device device) noexcept {
+WMT::Reference<WMT::Archive> loadedArchiveForDevice(WMT::Device device) noexcept {
   if (!device) {
     return {};
   }
@@ -588,7 +588,7 @@ void clearLoadedArchiveForDevice(WMT::Device device) noexcept {
   if (!device) {
     return;
   }
-  WMT::Reference<WMT::BinaryArchive> released{};
+  WMT::Reference<WMT::Archive> released{};
   {
     std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
     if (loadedArchiveDevice == device.handle) {
@@ -597,7 +597,7 @@ void clearLoadedArchiveForDevice(WMT::Device device) noexcept {
     }
   }
   if (released) {
-    metal_async::releaseMetal4ArchiveDeltas(WMT::BinaryArchive{released.handle});
+    metal_async::releaseMetal4ArchiveDeltas(WMT::Archive{released.handle});
   }
 }
 
@@ -610,7 +610,7 @@ std::uint64_t archiveEntriesCompiledTotal() noexcept {
 }
 
 std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
-                               std::function<void(WMT::Reference<WMT::BinaryArchive>)> onAttach) {
+                               std::function<void(WMT::Reference<WMT::Archive>)> onAttach) {
   if (archivePath.empty()) {
     if (onAttach) {
       onAttach({});

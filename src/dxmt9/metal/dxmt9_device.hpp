@@ -87,7 +87,7 @@ public:
   // Shader archive accessors — borrowed pointers used by Presenter to build
   // its present pipeline with cache persistence. May return nullptr on test
   // paths (StubDxmt9Device) or when the archive was not initialized.
-  virtual WMT::Reference<WMT::BinaryArchive>* shaderArchive() { return nullptr; }
+  virtual WMT::Reference<WMT::Archive>* shaderArchive() { return nullptr; }
   virtual const std::string* shaderArchivePath() { return nullptr; }
 
   // Resource pool accessor. CommandQueue reads this through the upper Device

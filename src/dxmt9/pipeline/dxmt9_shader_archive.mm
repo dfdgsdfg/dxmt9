@@ -72,12 +72,12 @@ bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibDa
   }
 }
 
-WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path) {
+WMT::Reference<WMT::Archive> initShaderArchive(WMT::Device device, const std::string& path) {
   return metal_async::loadMetal4Archive(device, path);
 }
 
 void initShaderArchive(WMT::Device& device, const std::string& path,
-                       WMT::Reference<WMT::BinaryArchive>& archiveOut) {
+                       WMT::Reference<WMT::Archive>& archiveOut) {
   archiveOut = initShaderArchive(device, path);
 }
 
@@ -154,7 +154,7 @@ void Archive::beginAsyncFullLoad(WMT::Device device, std::string path) {
     return;
   }
   loadThread_ = archive_prewarm::beginAsyncFullLoad(
-      device, path_, [this](WMT::Reference<WMT::BinaryArchive> loaded) {
+      device, path_, [this](WMT::Reference<WMT::Archive> loaded) {
         std::lock_guard<std::mutex> lock(mutex_);
         baseExistedOnLoad_ = static_cast<bool>(loaded);
         ref_ = std::move(loaded);

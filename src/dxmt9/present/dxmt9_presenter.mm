@@ -293,7 +293,7 @@ bool Presenter::takePresentMirror(PresentOutputTarget& target,
 }
 
 Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint64_t layerToken,
-                     WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath)
+                     WMT::Reference<WMT::Archive>* archive, const std::string* archivePath)
     : device_(device),
       hwnd_(hwnd),
       acquisition_(protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::ExtEscapeV1)
@@ -307,7 +307,7 @@ Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint6
       archivePath_(archivePath) {}
 
 Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
-                     WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath)
+                     WMT::Reference<WMT::Archive>* archive, const std::string* archivePath)
     : device_(device),
       output_(std::move(output)),
       policy_(AcquirePolicy::Sync),

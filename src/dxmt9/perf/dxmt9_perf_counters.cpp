@@ -930,7 +930,7 @@ void countSurfaceLockShadowPoolMiss() {
 void countSurfaceLockShadowPoolEviction() {
   add(counters().surfaceLockShadowPoolEvictions);
 }
-// R-BACK-3.7 / 3.8 / 4.8 — MTLBinaryArchive prewarming + cross-process.
+// R-BACK-3.7 / 3.8 / 4.8 — MTL4Archive prewarming + cross-process.
 void countPrewarmEntriesLoaded(std::uint64_t entries) {
   add(counters().prewarmEntriesLoaded, entries);
 }
