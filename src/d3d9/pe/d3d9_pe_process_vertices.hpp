@@ -134,6 +134,7 @@ struct Context {
   std::span<IDirect3DBaseTexture9* const, D9C_DRAW_PACKET_MAX_TEXTURES> textures;
   const PeHotStateShadow& state;
   const PeConstShadowBlock& constants;
+  bool enableAutoDepthStencil = false;
 };
 
 HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UINT vertexCount,

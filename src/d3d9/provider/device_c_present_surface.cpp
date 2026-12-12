@@ -44,37 +44,19 @@ extern "C" int32_t dxmt9c_device_present(D9CDevice* d, const D9CRect* src, const
   return hr;
 }
 
-extern "C" int32_t dxmt9c_device_set_render_target(D9CDevice* d, uint32_t idx, D9CSurface* surf) {
-  const int32_t hr = d->dev().setRenderTarget(idx, surf ? surf->obj : nullptr);
-  if (hr == dxmt9::core::D3D_OK && idx < dxmt9::core::kMaxRenderTargets) {
-    d->renderTargets[idx] = surf ? surf->obj : nullptr;
-    d->renderTargetExplicit[idx] = true;
-  }
-  return hr;
-}
-
 extern "C" D9CSurface* dxmt9c_device_get_render_target(D9CDevice* d, uint32_t idx) {
-  if (idx >= dxmt9::core::kMaxRenderTargets) {
+  if (idx != 0u) {
     return nullptr;
   }
-  if (d->renderTargetExplicit[idx]) {
-    auto surface = d->renderTargets[idx];
-    return surface ? new D9CSurface{surface, nullptr, 0u, d} : nullptr;
-  }
-
   auto swapChain = d->dev().swapChain(0);
   if (!swapChain) {
     return nullptr;
   }
-  auto surface = idx == 0 ? swapChain->backBuffer() : nullptr;
+  auto surface = swapChain->backBuffer();
   if (!surface) {
     return nullptr;
   }
   return new D9CSurface{surface, nullptr, 0u, d};
-}
-
-extern "C" int32_t dxmt9c_device_set_depth_stencil(D9CDevice* d, D9CSurface* surf) {
-  return d->dev().setDepthStencilSurface(surf ? surf->obj : nullptr);
 }
 
 extern "C" D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice* d) {

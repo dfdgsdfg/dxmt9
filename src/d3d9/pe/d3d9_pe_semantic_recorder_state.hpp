@@ -8,6 +8,7 @@
 #include <memory>
 #include <new>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 enum class PeSemanticStagingFamily : std::uint8_t {
@@ -191,4 +192,6 @@ struct PeProductionSemanticRecorderState {
   std::uint64_t wirePresentOrdinal = 0u;
   IDirect3DSurface9* implicitDepthStencilSurface = nullptr;
   bool implicitDepthStencilAbsent = false;
+  bool enableAutoDepthStencil = false;
+  std::unordered_map<std::uint32_t, D9CMatrix> coldTransforms{};
 };

@@ -21,7 +21,6 @@ D9CDevice::~D9CDevice() {
       warmPinCache.drainAll();
       upper->unregisterDirectAdapters();
     }
-    directWireSlabPool.reset();
   }
   warmPinCache.drainAll();
   coreDev.reset();
@@ -35,8 +34,6 @@ void clearBoundRenderTargetCache(D9CDevice* d) {
     if (auto upper = d->dev().upperDevice())
       upper->resetDirectEncodeState(dxmt9::directEncodeDefaultsFromDevice(d->dev()));
   }
-  d->renderTargets.fill(nullptr);
-  d->renderTargetExplicit.fill(false);
 }
 
 }  // namespace
@@ -138,68 +135,6 @@ extern "C" int32_t dxmt9c_device_get_shared_progress(D9CDevice* d, uint64_t* out
   }
   *outAddress = static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(d->sharedQueueProgress));
   return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_set_transform(D9CDevice* d, uint32_t state, const D9CMatrix* m) {
-  if (!m) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  dxmt9::core::Matrix4x4 mat;
-  std::memcpy(mat.m.data(), m->m, 16 * sizeof(float));
-  return d->dev().setTransform(transformStateFromD3D(state), mat);
-}
-
-extern "C" int32_t dxmt9c_device_get_transform(D9CDevice* d, uint32_t state, D9CMatrix* m) {
-  if (!d || !m) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  dxmt9::core::Matrix4x4 identity{};
-  identity.m[0] = 1.0f;
-  identity.m[5] = 1.0f;
-  identity.m[10] = 1.0f;
-  identity.m[15] = 1.0f;
-  const auto key = transformStateFromD3D(state);
-  const auto matrix = d->dev().state().transforms.valueOr(key, identity);
-  std::memcpy(m->m, matrix.m.data(), sizeof(m->m));
-  return dxmt9::core::D3D_OK;
-}
-
-extern "C" int32_t dxmt9c_device_set_light(D9CDevice* d, uint32_t idx, const D9CLight* l) {
-  if (!l) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  dxmt9::core::Light light;
-  light.type = static_cast<dxmt9::core::LightType>(l->type);
-  std::memcpy(&light.diffuse, &l->diffuse, sizeof(dxmt9::core::ColorRGBA));
-  std::memcpy(&light.specular, &l->specular, sizeof(dxmt9::core::ColorRGBA));
-  std::memcpy(&light.ambient, &l->ambient, sizeof(dxmt9::core::ColorRGBA));
-  std::memcpy(light.position.data(), l->position, 3 * sizeof(float));
-  std::memcpy(light.direction.data(), l->direction, 3 * sizeof(float));
-  light.range = l->range;
-  light.falloff = l->falloff;
-  light.attenuation0 = l->attenuation0;
-  light.attenuation1 = l->attenuation1;
-  light.attenuation2 = l->attenuation2;
-  light.theta = l->theta;
-  light.phi = l->phi;
-  return d->dev().setLight(idx, light);
-}
-
-extern "C" int32_t dxmt9c_device_light_enable(D9CDevice* d, uint32_t i, uint32_t en) {
-  return d->dev().lightEnable(i, en != 0);
-}
-
-extern "C" uint32_t dxmt9c_device_get_render_state(D9CDevice* d, uint32_t s) {
-  return d->dev().getRenderState(s);
-}
-
-extern "C" uint32_t dxmt9c_device_get_texture_stage_state(D9CDevice* d, uint32_t st,
-                                                          uint32_t type) {
-  return d->dev().getTextureStageState(st, type);
-}
-
-extern "C" uint32_t dxmt9c_device_get_sampler_state(D9CDevice* d, uint32_t s, uint32_t type) {
-  return d->dev().getSamplerState(s, type);
 }
 
 extern "C" void dxmt9c_device_set_gamma_ramp(D9CDevice* d, const uint16_t* ramp) {

@@ -1,4 +1,5 @@
 #include "d3d9_pe_process_vertices.hpp"
+#include "dxmt9/d3d9_default_state.hpp"
 
 #include "d3d9_pe_child_validation.hpp"
 #include "log/log.hpp"
@@ -2298,7 +2299,8 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
             renderStateSlotKey(static_cast<std::uint32_t>(state)), shadowValue)) {
       return shadowValue;
     }
-    return dxmt9c_device_get_render_state(context.device, static_cast<uint32_t>(state));
+    return dxmt9::d3d9::defaultRenderStateValue(static_cast<std::uint32_t>(state),
+                                                context.enableAutoDepthStencil);
   };
   const bool processLighting =
       !programmable && srcLayout.normal && renderStateValue(D3DRS_LIGHTING) != 0;
@@ -2662,8 +2664,7 @@ HRESULT processVertices(const Context& context, UINT srcStart, UINT dstIndex, UI
         if (context.state.samplerStateShadowTyped().get(samplerIndex, stateType, value)) {
           return value;
         }
-        return dxmt9c_device_get_sampler_state(context.device, samplerSlot,
-                                               static_cast<uint32_t>(type));
+        return dxmt9::d3d9::defaultSamplerStateValue(samplerSlot, static_cast<std::uint32_t>(type));
       };
       shaderTextures.vertexTextures[sampler] = validatedTextureRaw[samplerSlot];
       shaderTextures.addressU[sampler] = samplerStateValue(D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);

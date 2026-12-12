@@ -71,58 +71,9 @@ extern "C" int32_t dxmt9c_device_present(D9CDevice* arg0, const D9CRect* src, co
   return dxmt9p_device_present(arg0, src, dst, destWindowOverride, dirtyRegion, flags);
 }
 
-extern "C" int32_t dxmt9c_device_set_transform(D9CDevice* arg0, uint32_t state,
-                                               const D9CMatrix* arg2) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_transform");
-  return dxmt9p_device_set_transform(arg0, state, arg2);
-}
-
-extern "C" int32_t dxmt9c_device_get_transform(D9CDevice* arg0, uint32_t state, D9CMatrix* arg2) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_transform");
-  return dxmt9p_device_get_transform(arg0, state, arg2);
-}
-
-extern "C" int32_t dxmt9c_device_set_light(D9CDevice* arg0, uint32_t index, const D9CLight* arg2) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_light");
-  return dxmt9p_device_set_light(arg0, index, arg2);
-}
-
-extern "C" int32_t dxmt9c_device_light_enable(D9CDevice* arg0, uint32_t index, uint32_t enable) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_light_enable");
-  return dxmt9p_device_light_enable(arg0, index, enable);
-}
-
-extern "C" uint32_t dxmt9c_device_get_render_state(D9CDevice* arg0, uint32_t state) {
-  DXMT9_TERMINAL_OR_RETURN(arg0);
-  return dxmt9p_device_get_render_state(arg0, state);
-}
-
-extern "C" uint32_t dxmt9c_device_get_texture_stage_state(D9CDevice* arg0, uint32_t stage,
-                                                          uint32_t type) {
-  DXMT9_TERMINAL_OR_RETURN(arg0);
-  return dxmt9p_device_get_texture_stage_state(arg0, stage, type);
-}
-
-extern "C" uint32_t dxmt9c_device_get_sampler_state(D9CDevice* arg0, uint32_t sampler,
-                                                    uint32_t type) {
-  DXMT9_TERMINAL_OR_RETURN(arg0);
-  return dxmt9p_device_get_sampler_state(arg0, sampler, type);
-}
-
-extern "C" int32_t dxmt9c_device_set_render_target(D9CDevice* arg0, uint32_t index,
-                                                   D9CSurface* arg2) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_render_target");
-  return dxmt9p_device_set_render_target(arg0, index, arg2);
-}
-
 extern "C" D9CSurface* dxmt9c_device_get_render_target(D9CDevice* arg0, uint32_t index) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_get_render_target");
   return dxmt9p_device_get_render_target(arg0, index);
-}
-
-extern "C" int32_t dxmt9c_device_set_depth_stencil(D9CDevice* arg0, D9CSurface* arg1) {
-  DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_set_depth_stencil");
-  return dxmt9p_device_set_depth_stencil(arg0, arg1);
 }
 
 extern "C" D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice* arg0) {

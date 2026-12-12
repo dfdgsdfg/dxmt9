@@ -1184,10 +1184,10 @@ extern "C" int32_t dxmt9p_device_commit_chunk(D9CDevice* d, const D9CCommandChun
   if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   const auto upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) return dxmt9::core::D3DERR_DEVICELOST;
-  if (!d->directWireSlabPool) return dxmt9::core::D3DERR_INVALIDCALL;
   std::uint64_t presentOrdinal = 0;
   const auto hr = dxmt9::d3d9::commitDirectWireChunk(
-      d, *chunk, *d->directWireSlabPool, *upper->directEncodeQueue(), true, &presentOrdinal);
+      d, *chunk, upper->queue().directWireSlabPool(), *upper->directEncodeQueue(), true,
+      &presentOrdinal);
   if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
     const auto& pp = d->dev().presentParameters();
     upper->waitPresentOrdinalBoundary(

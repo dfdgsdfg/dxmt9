@@ -1107,23 +1107,7 @@ DXMT9_NODISCARD int32_t dxmt9c_device_present(D9CDevice*, const D9CRect* src, co
  * channel for callers to observe). */
 void dxmt9c_device_set_gamma_ramp(D9CDevice*, const uint16_t* ramp);
 
-
-
-DXMT9_NODISCARD int32_t dxmt9c_device_set_transform(D9CDevice*, uint32_t state, const D9CMatrix*);
-DXMT9_NODISCARD int32_t dxmt9c_device_get_transform(D9CDevice*, uint32_t state, D9CMatrix*);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_light(D9CDevice*, uint32_t index, const D9CLight*);
-DXMT9_NODISCARD int32_t dxmt9c_device_light_enable(D9CDevice*, uint32_t index, uint32_t enable);
-
-uint32_t dxmt9c_device_get_render_state(D9CDevice*, uint32_t state);
-uint32_t dxmt9c_device_get_texture_stage_state(D9CDevice*, uint32_t stage, uint32_t type);
-uint32_t dxmt9c_device_get_sampler_state(D9CDevice*, uint32_t sampler, uint32_t type);
-
-
-
-
-DXMT9_NODISCARD int32_t dxmt9c_device_set_render_target(D9CDevice*, uint32_t index, D9CSurface*);
 DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_render_target(D9CDevice*, uint32_t index);
-DXMT9_NODISCARD int32_t dxmt9c_device_set_depth_stencil(D9CDevice*, D9CSurface*);
 DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice*);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_commit_chunk(D9CDevice*, const D9CCommandChunk*);

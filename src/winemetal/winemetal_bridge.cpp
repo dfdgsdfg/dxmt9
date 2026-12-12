@@ -88,18 +88,9 @@ enum class BridgeClass : std::size_t {
 };
 
 enum class BridgeDetail : std::size_t {
-  SetRenderState,
-  SetTexture,
-  SetStreamSource,
-  SetFVF,
   CommitChunk,
-  DrawPrimitive,
-  DrawIndexedPrimitive,
-  DrawPrimitiveUP,
-  DrawIndexedPrimitiveUP,
   Present,
   SwapchainPresent,
-  Clear,
   ResourceCreate,
   ResourceLock,
   ResourceUnlock,
@@ -204,30 +195,12 @@ const char* bridgeClassName(BridgeClass klass) {
 
 const char* bridgeDetailName(BridgeDetail detail) {
   switch (detail) {
-    case BridgeDetail::SetRenderState:
-      return "set_render_state";
-    case BridgeDetail::SetTexture:
-      return "set_texture";
-    case BridgeDetail::SetStreamSource:
-      return "set_stream_source";
-    case BridgeDetail::SetFVF:
-      return "set_fvf";
     case BridgeDetail::CommitChunk:
       return "commit_chunk";
-    case BridgeDetail::DrawPrimitive:
-      return "draw_primitive";
-    case BridgeDetail::DrawIndexedPrimitive:
-      return "draw_indexed_primitive";
-    case BridgeDetail::DrawPrimitiveUP:
-      return "draw_primitive_up";
-    case BridgeDetail::DrawIndexedPrimitiveUP:
-      return "draw_indexed_primitive_up";
     case BridgeDetail::Present:
       return "present_call";
     case BridgeDetail::SwapchainPresent:
       return "swapchain_present";
-    case BridgeDetail::Clear:
-      return "clear";
     case BridgeDetail::ResourceCreate:
       return "resource_create";
     case BridgeDetail::ResourceLock:
@@ -294,16 +267,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_device_get_shared_progress:
       return BridgeClass::Lifecycle;
 
-    case BridgeOpcode::dxmt9c_device_set_transform:
-    case BridgeOpcode::dxmt9c_device_get_transform:
-    case BridgeOpcode::dxmt9c_device_set_light:
-    case BridgeOpcode::dxmt9c_device_light_enable:
-    case BridgeOpcode::dxmt9c_device_get_render_state:
-    case BridgeOpcode::dxmt9c_device_get_texture_stage_state:
-    case BridgeOpcode::dxmt9c_device_get_sampler_state:
-    case BridgeOpcode::dxmt9c_device_set_render_target:
     case BridgeOpcode::dxmt9c_device_get_render_target:
-    case BridgeOpcode::dxmt9c_device_set_depth_stencil:
     case BridgeOpcode::dxmt9c_device_get_depth_stencil:
       return BridgeClass::State;
 

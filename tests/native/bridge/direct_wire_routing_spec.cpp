@@ -146,7 +146,7 @@ int main() {
                  validation.failedSectionIndex, validation.failedHandleIndex);
   assert(dxmt9c_device_commit_chunk(device, &chunk) == core::D3D_OK);
   assert(d3d9::drainDirectQueue(device, "routing-spec"));
-  assert(device->directWireSlabPool->inUseCount() == 0);
+  assert(upper->queue().directWireSlabPool().inUseCount() == 0);
   assert(upper->directEncodeQueue()->progress().completedSeqId == 1);
   assert(query->obj->backendFence().sequence == 1);
   core::ReadbackDesc readback{};
