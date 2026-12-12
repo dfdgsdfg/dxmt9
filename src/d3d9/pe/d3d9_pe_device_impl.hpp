@@ -49,7 +49,7 @@
 #include "d3d9_pe_stateblock_shadow.hpp"
 #include "d3d9_pe_com_cache.hpp"
 #include "d3d9_pe_commit_transition.hpp"
-#include "d3d9_pe_chunk_builder.hpp"
+#include "d3d9_pe_wire_types.hpp"
 #include "d3d9_pe_retained_binding.hpp"
 #include "d3d9_pe_fvf_transaction.hpp"
 #include "d3d9_pe_producer.hpp"

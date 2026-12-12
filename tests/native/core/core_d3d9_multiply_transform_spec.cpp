@@ -216,7 +216,7 @@ void testNonCommutingRotates() {
 }
 
 void testAgainstDxmt9MatrixHelperConvention() {
-  // The dxmt9::core::Matrix4x4 helper in src/d3d9/core_draw.cpp uses
+  // The dxmt9::core::Matrix4x4 convention uses
   // index `row*4 + col` and the multiply body
   //   result[row*4+col] = sum_k left[row*4+k] * right[k*4+col]
   // — identical to the local Mat4 here. Mirror a representative
@@ -229,7 +229,7 @@ void testAgainstDxmt9MatrixHelperConvention() {
   dxScale.m = {2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f,
                0.0f, 0.0f, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 2.0f};
 
-  // Spec-side row-major multiply replicating core_draw.cpp's body.
+  // Spec-side row-major multiply matching dxmt9's Matrix4x4 convention.
   Matrix4x4 product{};
   for (size_t row = 0; row < 4; ++row) {
     for (size_t col = 0; col < 4; ++col) {
