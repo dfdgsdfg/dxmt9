@@ -60,7 +60,7 @@ interchange format between bytecode decode and MSL emission; the IR is not
 required to be SPIR-V, AIR, LLVM IR, DXIL, or any other external standard IR.
 
 > Implementation note: the current struct is named `SpirvModule`
-> (`src/dxmt9/dxmt9_d3d9_bytecode.hpp`) for historical reasons. The spec-level
+> (`src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp`) for historical reasons. The spec-level
 > term is *ShaderIR*. The struct must not be confused with a SPIR-V module;
 > `words` carries the raw D3D9 token stream, not SPIR-V opcodes.
 

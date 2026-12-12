@@ -2,7 +2,7 @@
 type: "Spec"
 title: "Built-In GPU Timing Contract"
 description: "Metal timestamp collection, asynchronous retirement, normalized evidence and Perfetto GPU tracks."
-tags: [specs, experiments, harness, tracing, gpu, metal]
+tags: [specs, tracing, gpu, metal]
 ---
 
 # Built-In GPU Timing Contract

@@ -9,15 +9,15 @@ tags: [specs, gap, experiments]
 
 ## Detailed performance tracing — partial
 
-[Tracing gaps](harness/tracing/gap.md) own R-HARN-TRACE-1.1–12.6 and R-HARN-8.1.
+[Tracing gaps](../tracing/gap.md) own R-HARN-TRACE-1.1–12.6 and R-HARN-8.1.
 CPU supply/wait traces and Metal joins provide existing inputs; the unix-owned
 Perfetto integration has scoped native/Wine evidence. The default overview and
 companion SQLite share experiment/test provenance; guest coverage beyond the
 qualified PE point-bracket fixture remains open. REA-guided target probes and a
 separate QEMU structural lane have explicit acceptance contracts in the
-[tracing spec](harness/tracing/spec.md).
+[tracing spec](../tracing/spec.md).
 
-The [external probe contract](harness/tracing/external-probes.md) adds
+The [external probe contract](../tracing/external-probes.md) adds
 platform-qualified address/register and CPU-sampling evidence. Linux perf
 sources remain optional reference lanes, not macOS collector dependencies.
 

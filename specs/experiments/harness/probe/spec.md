@@ -264,7 +264,7 @@ above.
 | Var | Purpose |
 |---|---|
 | `DXMT_EXPERIMENT_PROFILE` | `perf` (`run_3dmark05_perf_probe.sh:4198`) — selects the `runner`-domain launcher's perf-profile validation/logging/offload defaults. |
-| `DXMT_EXPERIMENT_CAPTURE_DIR` | Forwarded only when `--capture-dir`/`--capture-frames`/`--capture-range` is used (`:5074`) — directory for `DXMT_CAPTURE_FRAMES`/`_RANGE` internal backbuffer dumps; read directly by the dxmt9 runtime (`src/d3d9/core.cpp:159`). |
+| `DXMT_EXPERIMENT_CAPTURE_DIR` | Forwarded only when `--capture-dir`/`--capture-frames`/`--capture-range` is used (`:5074`) — directory for `DXMT_CAPTURE_FRAMES`/`_RANGE` internal backbuffer dumps; read directly by the dxmt9 runtime (`src/d3d9/core/core.cpp:159`). |
 | `DXMT_3DMARK05_PREFIX` | Resolved 3DMark05 Wine prefix (`:4200`). |
 | `DXMT_3DMARK05_WINE_ROOT` | Resolved Wine root for the direct-launcher path (`:4201`). |
 | `DXMT_3DMARK05_WINESERVER` | Resolved `wineserver` binary path (`:4202`). |

@@ -2,12 +2,12 @@
 type: "Spec Log"
 title: "Architecture Log"
 description: "Domain-level maintenance history for Architecture specs."
-tags: [specs, log, archicture]
+tags: [specs, log, architecture]
 ---
 
 # Architecture Log
 
-Domain-level maintenance history for `archicture/` specs. Keep current implementation and evidence status in [gap](gap.md).
+Domain-level maintenance history for `architecture/` specs. Keep current implementation and evidence status in [gap](gap.md).
 
 ## 2026-12-12
 
@@ -19,7 +19,7 @@ Domain-level maintenance history for `archicture/` specs. Keep current implement
 
 ## 2026-12-09
 
-- Migrated `specs/archicture/` (`requirements.md`, `spec.md`, `gap.md`) to **DirectWireEncode over Shared-Ring Flat Opcode Stream** (`R-ARCH-6.24` conditional doorbell / lost-wakeup freedom, `R-ARCH-6.25` stream-ordered lifecycle, `R-ARCH-7.8` ownership refinement, and WoW64 low-4GB ring + bulk-pool partitioning).
+- Migrated `specs/architecture/` (`requirements.md`, `spec.md`, `gap.md`) to **DirectWireEncode over Shared-Ring Flat Opcode Stream** (`R-ARCH-6.24` conditional doorbell / lost-wakeup freedom, `R-ARCH-6.25` stream-ordered lifecycle, `R-ARCH-7.8` ownership refinement, and WoW64 low-4GB ring + bulk-pool partitioning).
 
 ## 2026-07-08
 

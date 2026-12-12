@@ -2,7 +2,7 @@
 type: "Spec"
 title: "External Address and Register Probe Contract"
 description: "Platform-qualified CPU sampling, address hits, register evidence and Perfetto correlation."
-tags: [specs, experiments, harness, tracing, probes, rea]
+tags: [specs, tracing, probes, rea]
 ---
 
 # External Address and Register Probe Contract

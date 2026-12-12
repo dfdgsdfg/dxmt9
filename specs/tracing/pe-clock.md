@@ -2,7 +2,7 @@
 type: "Spec Detail"
 title: "PE QPC Point Calibration"
 description: "Directly observed PE endpoint clock bounds without extrapolation."
-tags: [specs, experiments, harness, tracing, clocks]
+tags: [specs, tracing, clocks]
 ---
 
 # PE QPC Point Calibration

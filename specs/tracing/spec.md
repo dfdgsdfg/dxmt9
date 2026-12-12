@@ -2,7 +2,7 @@
 type: "Spec"
 title: "Detailed Performance Tracing Architecture"
 description: "Engine-integrated Perfetto collection, shared trace evidence, clock and identity joins, and target instrumentation."
-tags: [specs, experiments, harness, tracing, perfetto]
+tags: [specs, tracing, perfetto]
 ---
 
 # Detailed Performance Tracing Architecture
@@ -115,7 +115,7 @@ this does not create a runtime dependency. Committed study definitions and SQL
 live in `experiments/analysis/<study>/`; reusable extraction/validation tools
 belong in `scripts/tools/`. Generated products live in a new ignored
 `experiments/output/analysis/<analysis-id>/`, separate from source attempts.
-The [analysis layout](../../../../experiments/analysis/README.md) defines
+The [analysis layout](../../experiments/analysis/README.md) defines
 manifest, database, Parquet, result and scratch locations.
 
 | Surface | Responsibility |
@@ -208,7 +208,7 @@ explicitly owns an experiment-output location. The manifest references those
 locations by digest; it does not require moving existing evidence.
 
 The proposed logical schema is `dxmt9-trace-bundle-v1`. Each derived artifact
-also carries the [parent envelope](../spec.md#3-artifact-envelope): `schema`,
+also carries the [parent envelope](../experiments/harness/spec.md#3-artifact-envelope): `schema`,
 `producer`, `stage`, `domain`, `inputs`, `env_snapshot`, and `validity`.
 Unknown major versions fail; supported optional extensions remain explicitly
 unknown to older consumers. Legacy adapters must validate their original
@@ -261,7 +261,7 @@ Example query attribution follows a receipt's captured ledger/raw prefix to
 replay records, actual publications and their submissions. It must not attach
 the wait to the nearest draw or assume every command in a published Slot came
 from that raw. Unmatched or cross-window work remains visible as unknown.
-The existing [identity-qualified wait contract](../../../backend/identity-qualified-wait-trace.md)
+The existing [identity-qualified wait contract](../backend/identity-qualified-wait-trace.md)
 remains authoritative for receipt and completion semantics.
 
 ## 5. Clock and Metric Qualification
@@ -485,7 +485,7 @@ Linux perf sources are optional reference lanes; macOS/Wine adapters require
 independent qualification. They produce external evidence consumed by `join`,
 without adding debugger or Linux dependencies to the engine Perfetto module.
 
-Follow the [REA evidence workflow](../../../../agents/rules/debug_rea.rules.md).
+Follow the [REA evidence workflow](../../agents/rules/debug_rea.rules.md).
 Probe discovery proceeds from existing samples/caller addresses to bounded
 static investigation, then to selected runtime markers only where those sources
 cannot answer the question. REA does not itself provide a runtime hook backend.

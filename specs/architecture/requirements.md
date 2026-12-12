@@ -2,7 +2,7 @@
 type: "Spec Requirements"
 title: "Architecture Requirements"
 description: "Project-wide DirectWireEncode over Shared-Ring Flat Opcode Stream architecture requirements and compatibility contracts."
-tags: [specs, archicture, shared-ring, requirements]
+tags: [specs, architecture, shared-ring, requirements]
 ---
 
 # Architecture Requirements
@@ -13,8 +13,6 @@ This document defines project-wide architecture contracts for dxmt9 under
 narrower requirements, but they must not contradict these rules. Retired
 requirement IDs (`R-ARCH-6.10`–`6.21`, `R-ARCH-7.11`–`7.28`) are listed
 explicitly and never reassigned.
-
-The directory name is kept as `specs/archicture/` to preserve existing links.
 
 ---
 
@@ -178,7 +176,7 @@ POD flat ring storage and C ABI layouts dictated by the Wine PE/unix boundary
 and 32-bit WoW64 limits.
 
 **R-ARCH-5.4** Any architecture requirement that is not implemented or not
-evidenced must be tracked in `specs/archicture/gap.md` with the owning
+evidenced must be tracked in `specs/architecture/gap.md` with the owning
 `R-ARCH-*` IDs.
 
 ---

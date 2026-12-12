@@ -92,19 +92,19 @@ a `file:line` anchor checked against the live tree.
 | Item | Section | Evidence |
 |---|---|---|
 | `SAMP_BORDER_COLOR` slot fixed to 4 (+ regression `static_assert`) | B.3 | `include/dxmt9/core_constants.hpp:443,472` |
-| 6 formerly-unhandled D3DDECLUSAGE values → generic programmable VS semantics; 6 non-default D3DDECLMETHOD values → explicit safe-reject + perf counter | A.4/A.5 | `src/dxmt9/dxmt9_shader_decoder.cpp:83,89,121-126,134-158,1335`; `shader_bytecode_validation_spec.cpp:testGenericDeclUsagesDecodeCleanly`, `testNonDefaultDeclMethodsRejectCleanly` |
-| `AlphaCmpCaps` sourced from `alphaCmpCaps` | C.7 | `src/d3d9/device_c_format_utils.cpp:295`; `src/d3d9/d3d9_pe_factory.cpp:268` |
-| `AdapterIdentifier9` DeviceIdentifier GUID + WHQLLevel populated (stable FNV-1a) | C.9 | `src/d3d9/core_factory.cpp:276-299,303-327` |
-| `D3DRASTER_STATUS::ScanLine` synthesized (monotonic) | C.10/C.11 | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetRasterStatus` |
-| `D3DRS_DEPTHBIAS` + `SLOPESCALEDEPTHBIAS` → Metal `setRasterizerState`, with normalized constant bias scaled from the logical D3D9 depth precision (including DF24 on a Depth32Float backing) | B.10#1 | `src/dxmt9/dxmt9_format_convert.cpp` `toMetalDepthBiasConstant`; `src/dxmt9/dxmt9_render_pass_internal.hpp` `metalDepthBiasForDrawState`; native logical/physical conversion truth table plus positive and negative shader-corpus readbacks |
-| `D3DLIGHT_POINT` / `D3DLIGHT_SPOT` FFP lighting (Position/Range/Atten/Theta/Phi) | B.5/B.10#5 | `src/dxmt9/dxmt9_ffp_shaders.cpp:168-284` |
-| `D3DGAMMARAMP` real impl + PE shadow + unix bridge | B.9/D.* | `src/d3d9/d3d9_pe_device.cpp:578-612 (citation unresolved — could not verify against source history),2244-2261` |
-| `INTZ` vendor format accepted | C.5 | `src/d3d9/device_c_format_utils.cpp:85` |
-| `R8G8B8` mapped (not Unsupported) | C.7 | `src/d3d9/device_c_format_utils.cpp:50` |
-| `D9CCaps::adapterOrdinal` assigned from adapter index | C.12#8 | `src/d3d9/device_c_factory.cpp:217` |
-| `GenerateMipSubLevels` conditional real work (AUTOGENMIPMAP) | D.* | `src/d3d9/d3d9_pe_device_child_surface.cpp:917+` |
-| `AddDirtyRect` (2D texture) validates pool/bounds | D.* | `src/d3d9/d3d9_pe_device_child_surface.cpp:1058` |
-| MRT `COLORWRITEENABLE1..3` per-RT independent masks (closed 2026-05-24) | B.10#2 | `src/dxmt9/dxmt9_pipeline_cache.cpp` `makeBlendAttachmentKeys`; gate `dxmt9-backend-pipeline-key-spec` |
+| 6 formerly-unhandled D3DDECLUSAGE values → generic programmable VS semantics; 6 non-default D3DDECLMETHOD values → explicit safe-reject + perf counter | A.4/A.5 | `src/dxmt9/shader/dxmt9_shader_decoder.cpp:83,89,121-126,134-158,1335`; `shader_bytecode_validation_spec.cpp:testGenericDeclUsagesDecodeCleanly`, `testNonDefaultDeclMethodsRejectCleanly` |
+| `AlphaCmpCaps` sourced from `alphaCmpCaps` | C.7 | `src/d3d9/provider/device_c_format_utils.cpp:295`; `src/d3d9/pe/d3d9_pe_factory.cpp:268` |
+| `AdapterIdentifier9` DeviceIdentifier GUID + WHQLLevel populated (stable FNV-1a) | C.9 | `src/d3d9/core/core_factory.cpp:276-299,303-327` |
+| `D3DRASTER_STATUS::ScanLine` synthesized (monotonic) | C.10/C.11 | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetRasterStatus` |
+| `D3DRS_DEPTHBIAS` + `SLOPESCALEDEPTHBIAS` → Metal `setRasterizerState`, with normalized constant bias scaled from the logical D3D9 depth precision (including DF24 on a Depth32Float backing) | B.10#1 | `src/dxmt9/metal_base/dxmt9_format_convert.cpp` `toMetalDepthBiasConstant`; `src/dxmt9/dxmt9_render_pass_internal.hpp` `metalDepthBiasForDrawState`; native logical/physical conversion truth table plus positive and negative shader-corpus readbacks |
+| `D3DLIGHT_POINT` / `D3DLIGHT_SPOT` FFP lighting (Position/Range/Atten/Theta/Phi) | B.5/B.10#5 | `src/dxmt9/shader/dxmt9_ffp_shaders.cpp:168-284` |
+| `D3DGAMMARAMP` real impl + PE shadow + unix bridge | B.9/D.* | `src/d3d9/pe/d3d9_pe_device.cpp:578-612 (citation unresolved — could not verify against source history),2244-2261` |
+| `INTZ` vendor format accepted | C.5 | `src/d3d9/provider/device_c_format_utils.cpp:85` |
+| `R8G8B8` mapped (not Unsupported) | C.7 | `src/d3d9/provider/device_c_format_utils.cpp:50` |
+| `D9CCaps::adapterOrdinal` assigned from adapter index | C.12#8 | `src/d3d9/provider/device_c_factory.cpp:217` |
+| `GenerateMipSubLevels` conditional real work (AUTOGENMIPMAP) | D.* | `src/d3d9/pe/d3d9_pe_device_child_surface.cpp:917+` |
+| `AddDirtyRect` (2D texture) validates pool/bounds | D.* | `src/d3d9/pe/d3d9_pe_device_child_surface.cpp:1058` |
+| MRT `COLORWRITEENABLE1..3` per-RT independent masks (closed 2026-05-24) | B.10#2 | `src/dxmt9/pipeline/dxmt9_pipeline_cache.mm` `makeBlendAttachmentKeys`; gate `dxmt9-backend-pipeline-key-spec` |
 | `PresentParameters` MultiSampleQuality/Flags/FullScreen_RefreshRateInHz plumbed (closed 2026-05-24) | C.12#1,#9 | `include/dxmt9/core_constants.hpp` + `ppFromC`; gate `dxmt9-core-format-caps-spec` |
 | COM stub regression gates: CheckResourceResidency, Get/SetGPUThreadPriority (native, closed 2026-05-24) | D.* | `tests/native/core/core_device_com_spec.cpp`; gate `dxmt9-core-device-com-spec` |
 | `DF16`/`DF24` vendor depth-as-texture accepted + wired to Metal depth (closed 2026-05-24) | C.5 | `device_c_format_utils.cpp`/`core_format.cpp`/`dxmt9_format_convert.cpp`/`core_format_utils.cpp`; gate `dxmt9-core-format-caps-spec` |
@@ -344,7 +344,7 @@ deferred.
 | (49..63) | — | — | — | — | unused in D3D9 spec |
 | TEXCOORD | 64 | ✅ | dxmt9_d3d9_bytecode.hpp:128; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:109 | SM1 legacy lowering |
 | TEXKILL | 65 | ✅ | dxmt9_d3d9_bytecode.hpp:129; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:110 | |
-| TEX | 66 | ✅ | `src/dxmt9/dxmt9_d3d9_bytecode.hpp` texture-control constants; `src/dxmt9/dxmt9_shader_ssa_ir.cpp` and `src/dxmt9/dxmt9_shader_runtime_abi.cpp` (`Fetch4` / `SamplerLodBias`) | `dxmt9-opcode-audit-spec`, `dxmt9-shader-transform-spec`, `dxmt9-shader-corpus-texture-dxmt9_ps20_texldp_readback`, `dxmt9-shader-corpus-texture-dxmt9_ps20_texldb_readback` | SM2/3 ordinary TEX, TEXLDP projection, and TEXLDB instruction bias are preserved; instruction bias composes with sampler MIPMAPLODBIAS, FETCH4 suppresses bias by compatibility contract, and unsupported controls fail closed. STALKER CoP Day/Sunshafts, Night, and Rain wild runs visually preserve geometry and post-processing with zero command-chunk, shader-decoder, and GPU command-buffer errors. |
+| TEX | 66 | ✅ | `src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp` texture-control constants; `src/dxmt9/shader/dxmt9_shader_ssa_ir.cpp` and `src/dxmt9/shader/dxmt9_shader_runtime_abi.cpp` (`Fetch4` / `SamplerLodBias`) | `dxmt9-opcode-audit-spec`, `dxmt9-shader-transform-spec`, `dxmt9-shader-corpus-texture-dxmt9_ps20_texldp_readback`, `dxmt9-shader-corpus-texture-dxmt9_ps20_texldb_readback` | SM2/3 ordinary TEX, TEXLDP projection, and TEXLDB instruction bias are preserved; instruction bias composes with sampler MIPMAPLODBIAS, FETCH4 suppresses bias by compatibility contract, and unsupported controls fail closed. STALKER CoP Day/Sunshafts, Night, and Rain wild runs visually preserve geometry and post-processing with zero command-chunk, shader-decoder, and GPU command-buffer errors. |
 | TEXBEM | 67 | ✅ | dxmt9_d3d9_bytecode.hpp:131; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:112 | |
 | TEXBEML | 68 | ✅ | dxmt9_d3d9_bytecode.hpp:132; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:113 | |
 | TEXREG2AR | 69 | ✅ | dxmt9_d3d9_bytecode.hpp:133; dxmt9_shader_ssa_ir.cpp | opcode_audit_spec.cpp:114 | |
@@ -408,10 +408,10 @@ deferred.
 
 | Type | Code | Status | Source anchor | Test anchor | Notes |
 |---|---|---|---|---|---|
-| FLOAT1 | 0 | ✅ | dxmt9_ffp_shaders.hpp:43; dxmt9_ffp_shaders.cpp:20, 115; `src/d3d9/d3d9_pe_device_impl.hpp` `fvfToVertexElements` | d3d9_conformance_visual_misc.c | ProcessVertices FLOAT1 TEXCOORD7 readback covers PE declaration decode |
-| FLOAT2 | 1 | ✅ | dxmt9_ffp_shaders.hpp:44; dxmt9_ffp_shaders.cpp:22, 117; `src/d3d9/d3d9_pe_device_impl.hpp` `fvfToVertexElements` | shader_argbuf_binding_value_spec.cpp:608; d3d9_conformance_query_stateblock.c:385 | |
-| FLOAT3 | 2 | ✅ | dxmt9_ffp_shaders.hpp:45; dxmt9_ffp_shaders.cpp:24, 119; `src/d3d9/d3d9_pe_device_impl.hpp` `fvfToVertexElements` | backend_pipeline_key_spec.cpp:450; d3d9_conformance_query_stateblock.c:375 | |
-| FLOAT4 | 3 | ✅ | dxmt9_ffp_shaders.hpp:46; dxmt9_ffp_shaders.cpp:26, 121; `src/d3d9/d3d9_pe_device_impl.hpp` `fvfToVertexElements` | core_ffp_state_key_spec.cpp:182; d3d9_conformance_device.c:750 | |
+| FLOAT1 | 0 | ✅ | dxmt9_ffp_shaders.hpp:43; dxmt9_ffp_shaders.cpp:20, 115; `src/d3d9/pe/d3d9_pe_device_impl.hpp` `fvfToVertexElements` | d3d9_conformance_visual_misc.c | ProcessVertices FLOAT1 TEXCOORD7 readback covers PE declaration decode |
+| FLOAT2 | 1 | ✅ | dxmt9_ffp_shaders.hpp:44; dxmt9_ffp_shaders.cpp:22, 117; `src/d3d9/pe/d3d9_pe_device_impl.hpp` `fvfToVertexElements` | shader_argbuf_binding_value_spec.cpp:608; d3d9_conformance_query_stateblock.c:385 | |
+| FLOAT3 | 2 | ✅ | dxmt9_ffp_shaders.hpp:45; dxmt9_ffp_shaders.cpp:24, 119; `src/d3d9/pe/d3d9_pe_device_impl.hpp` `fvfToVertexElements` | backend_pipeline_key_spec.cpp:450; d3d9_conformance_query_stateblock.c:375 | |
+| FLOAT4 | 3 | ✅ | dxmt9_ffp_shaders.hpp:46; dxmt9_ffp_shaders.cpp:26, 121; `src/d3d9/pe/d3d9_pe_device_impl.hpp` `fvfToVertexElements` | core_ffp_state_key_spec.cpp:182; d3d9_conformance_device.c:750 | |
 | D3DCOLOR | 4 | ✅ | dxmt9_ffp_shaders.hpp:47; dxmt9_ffp_shaders.cpp:28; d3d9_pe_device.cpp:280 (citation unresolved — could not verify against source history) | backend_key_descriptor_spec.cpp:163; d3d9_conformance_device.c:615 | swizzled BGRA→RGBA on load |
 | UBYTE4 | 5 | ✅ | dxmt9_ffp_shaders.hpp:48; dxmt9_ffp_shaders.cpp:29; d3d9_pe_device.cpp:281 (citation unresolved — could not verify against source history) | shader_transform_spec.cpp:1559; d3d9_conformance_visual_misc.c | ProcessVertices TEXCOORD4 and NORMAL readbacks cover raw integer PE decode; BLENDINDICES path covers programmable generic input |
 | SHORT2 | 6 | ✅ | dxmt9_ffp_shaders.hpp:49; dxmt9_ffp_shaders.cpp:31; d3d9_pe_device.cpp:282 (citation unresolved — could not verify against source history) | d3d9_conformance_visual_misc.c | ProcessVertices TEXCOORD readback covers raw integer PE decode |
@@ -521,11 +521,11 @@ rg -n 'D3DSIO_|D3DSPR_|D3DDECLTYPE_|D3DDECLUSAGE_|D3DDECLMETHOD_|D3DSPDM_|D3DSPS
   ~/workspaces/wine/include/d3d9types.h
 
 # dxmt9 source constants:
-rg -n 'kD3DSIO_|kD3DSPR_' src/dxmt9/dxmt9_d3d9_bytecode.hpp
-rg -n 'kD3DDeclType|kD3DDeclUsage|kD3DDeclMethod' src/dxmt9/dxmt9_ffp_shaders.hpp
+rg -n 'kD3DSIO_|kD3DSPR_' src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp
+rg -n 'kD3DDeclType|kD3DDeclUsage|kD3DDeclMethod' src/dxmt9/shader/dxmt9_ffp_shaders.hpp
 
 # dxmt9 register-kind + opcode emission:
-rg -n 'kD3DSIO_|kD3DSPR_' src/dxmt9/dxmt9_shader_decoder.cpp src/dxmt9/dxmt9_shader_ssa_ir.cpp
+rg -n 'kD3DSIO_|kD3DSPR_' src/dxmt9/shader/dxmt9_shader_decoder.cpp src/dxmt9/shader/dxmt9_shader_ssa_ir.cpp
 
 # Dst/src modifier handling:
 rg -nE 'decodeSourceModifier|decodeDestModifier|decodeWriteMask|applySourceModifier|decodeSwizzle' \
@@ -555,7 +555,7 @@ Anchors are the **first defining or emitting** line; for opcodes the audit table
 >
 > PE-shadow column: the PE shadow stores RS in
 > `FixedStateTable<kPeRenderStateSlots=256>` (anchor
-> `src/d3d9/d3d9_pe_state_shadow.hpp:425`), so every RS slot ≤ 255 gets
+> `src/d3d9/pe/d3d9_pe_state_shadow.hpp:425`), so every RS slot ≤ 255 gets
 > shadow storage for free — Set/Get goes through `renderStateShadow`
 > uniformly. The same is true for TSS (64-slot table per stage,
 > `:454`) and SAMP (64-slot table per sampler, `:456`). The interesting
@@ -874,12 +874,12 @@ grep -n "D3DLIGHT9\|D3DMATERIAL9\|D3DVIEWPORT9\|D3DCLIPSTATUS9\|D3DGAMMARAMP" \
 # 2. dxmt9 constant defines.
 grep -n "RS_\|TSS_\|SAMP_\|XFORM_" include/dxmt9/core_constants.hpp
 grep -n "constexpr u32 kRs\|renderStates.set\|RS_\|TSS_\|SAMP_" \
-  src/d3d9/core_state.cpp
+  src/d3d9/core/core_state.cpp
 
 # 3. PE shadow surface.
 grep -n "renderStateShadow\|tssShadow\|samplerStateShadow\|transformShadow\|\
 materialShadow\|viewportShadow\|lightShadow\|lightEnableShadow\|\
-clipPlaneShadow" src/d3d9/d3d9_pe_state_shadow.hpp
+clipPlaneShadow" src/d3d9/pe/d3d9_pe_state_shadow.hpp
 
 # 4. Chunk packet wire fields.
 # D9CDrawPrimitivePacket and D9CDrawPacketRenderState were deleted with the
@@ -893,9 +893,9 @@ D9CDrawPacketTransform\|D9CMaterial\|D9CLight\|D9CViewport" \
 rg -n "core::RS_|core::TSS_|core::SAMP_|core::XFORM_" \
   src/dxmt9 src/d3d9 | grep -v core_constants
 rg -n "renderState|samplerState|textureStageState" \
-  src/dxmt9/dxmt9_draw_state.cpp \
-  src/dxmt9/dxmt9_pipeline_cache.mm \
-  src/dxmt9/dxmt9_ffp_shaders.cpp \
+  src/dxmt9/shader/dxmt9_draw_state.cpp \
+  src/dxmt9/pipeline/dxmt9_pipeline_cache.mm \
+  src/dxmt9/shader/dxmt9_ffp_shaders.cpp \
   src/dxmt9/dxmt9_draw_encoder.mm
 
 # 6. Tests.
@@ -924,16 +924,16 @@ Audit anchored against the D3D9 SDK headers `~/workspaces/wine/include/d3d9types
 `~/workspaces/wine/include/d3d9caps.h`. Source under `/Users/dididi/workspaces/dxmt9/`.
 
 Source anchors used throughout:
-- `src/d3d9/core_format.cpp` — `formatTable()` (lines 34-134), `makeDefaultCaps()` (lines 487-574).
+- `src/d3d9/core/core_format.cpp` — `formatTable()` (lines 34-134), `makeDefaultCaps()` (lines 487-574).
 - `include/dxmt9/core_constants.hpp:242-292` — `enum class Format` (PE-side / core mirror).
-- `src/d3d9/device_c_format_utils.cpp:38-145` — `fmtFromD3D` / `fmtToD3D` (D3DFMT_* code <-> core enum).
-- `src/dxmt9/dxmt9_format_convert.cpp:21-180` — `toPixelFormat(...)` (core -> WMTPixelFormat).
-- `src/d3d9/d3d9_pe_factory.cpp:46-58` — `isSupportedAdapterModeFormat` / `isValidCheckDeviceAdapterFormat`.
-- `src/d3d9/d3d9_pe_factory.cpp:249-327` — `fillD3DCaps9` (D3DCAPS9 <- D9CCaps).
-- `src/d3d9/device_c_format_utils.cpp:275-351` — `fillCCaps` (D9CCaps <- core DeviceCaps).
-- `src/d3d9/core_present.cpp:10-140` — present-parameter validation + normalization.
-- `src/d3d9/core_factory.cpp:251-285` — `getAdapterIdentifier` / `getAdapterDisplayMode` / `enumAdapterModes`.
-- `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetRasterStatus` — `IDirect3DDevice9::GetRasterStatus` synthetic scanline impl.
+- `src/d3d9/provider/device_c_format_utils.cpp:38-145` — `fmtFromD3D` / `fmtToD3D` (D3DFMT_* code <-> core enum).
+- `src/dxmt9/metal_base/dxmt9_format_convert.cpp:21-180` — `toPixelFormat(...)` (core -> WMTPixelFormat).
+- `src/d3d9/pe/d3d9_pe_factory.cpp:46-58` — `isSupportedAdapterModeFormat` / `isValidCheckDeviceAdapterFormat`.
+- `src/d3d9/pe/d3d9_pe_factory.cpp:249-327` — `fillD3DCaps9` (D3DCAPS9 <- D9CCaps).
+- `src/d3d9/provider/device_c_format_utils.cpp:275-351` — `fillCCaps` (D9CCaps <- core DeviceCaps).
+- `src/d3d9/core/core_present.cpp:10-140` — present-parameter validation + normalization.
+- `src/d3d9/core/core_factory.cpp:251-285` — `getAdapterIdentifier` / `getAdapterDisplayMode` / `enumAdapterModes`.
+- `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetRasterStatus` — `IDirect3DDevice9::GetRasterStatus` synthetic scanline impl.
 
 ### C.1 D3DFORMAT — Standard color/alpha (UNKNOWN .. A16B16G16R16)
 
@@ -1051,8 +1051,8 @@ executes a real `depth2d<float>` readback oracle on Metal.
 
 ### C.7 D3DCAPS9 fields
 
-Anchor: `include/dxmt9/core_constants.hpp:866-944` (struct), `src/d3d9/core_format.cpp:487-574` (`makeDefaultCaps`),
-`src/d3d9/device_c_format_utils.cpp:275-351` (`fillCCaps`), `src/d3d9/d3d9_pe_factory.cpp:249-327` (`fillD3DCaps9`).
+Anchor: `include/dxmt9/core_constants.hpp:866-944` (struct), `src/d3d9/core/core_format.cpp:487-574` (`makeDefaultCaps`),
+`src/d3d9/provider/device_c_format_utils.cpp:275-351` (`fillCCaps`), `src/d3d9/pe/d3d9_pe_factory.cpp:249-327` (`fillD3DCaps9`).
 
 Legend column "Filled by makeDefaultCaps?": OK = explicit assignment in `makeDefaultCaps`; "default" = struct in-class
 initializer carries an acceptable non-zero value; NO = zero-init only (i.e. the field reaches Windows apps as 0 / FALSE).
@@ -1137,8 +1137,8 @@ initializer carries an acceptable non-zero value; NO = zero-init only (i.e. the 
 ### C.8 D3DPRESENT_PARAMETERS
 
 Anchor: `include/dxmt9/core_constants.hpp:751-765` (core), `include/dxmt9/device_c.h:57-72` (`D9CPresentParams`),
-`src/d3d9/core_present.cpp:10-140` (validate / normalize), `src/d3d9/d3d9_pe_factory.cpp:73-98, 117-134`
-(D3D <-> D9C), `src/d3d9/d3d9_pe_device.cpp:1995-2010 (citation unresolved — could not verify against source history), 4197-4214` (Reset / ResetEx round-trip).
+`src/d3d9/core/core_present.cpp:10-140` (validate / normalize), `src/d3d9/pe/d3d9_pe_factory.cpp:73-98, 117-134`
+(D3D <-> D9C), `src/d3d9/pe/d3d9_pe_device.cpp:1995-2010 (citation unresolved — could not verify against source history), 4197-4214` (Reset / ResetEx round-trip).
 
 | Field | defined in `core::PresentParameters` | defined in `D9CPresentParams` | runtime-use | test | Notes |
 |---|---|---|---|---|---|
@@ -1159,8 +1159,8 @@ Anchor: `include/dxmt9/core_constants.hpp:751-765` (core), `include/dxmt9/device
 
 ### C.9 D3DDISPLAYMODE / D3DDISPLAYMODEEX
 
-Anchor: `include/dxmt9/core_constants.hpp:809-835`, `src/d3d9/d3d9_pe_factory.cpp:137-145`,
-`src/d3d9/core_factory.cpp:271-285`, `src/d3d9/core_format.cpp:462-482` (`makeAdapterModes`).
+Anchor: `include/dxmt9/core_constants.hpp:809-835`, `src/d3d9/pe/d3d9_pe_factory.cpp:137-145`,
+`src/d3d9/core/core_factory.cpp:271-285`, `src/d3d9/core/core_format.cpp:462-482` (`makeAdapterModes`).
 
 | Field | defined | mapped | runtime-use | test | Notes |
 |---|---|---|---|---|---|
@@ -1175,8 +1175,8 @@ Anchor: `include/dxmt9/core_constants.hpp:809-835`, `src/d3d9/d3d9_pe_factory.cp
 ### C.10 D3DADAPTER_IDENTIFIER9
 
 Anchor: `include/dxmt9/core_constants.hpp:854-864`, `include/dxmt9/device_c.h:80-88` (D9CAdapterIdentifier),
-`src/d3d9/core_factory.cpp:251-269` (core fill), `src/d3d9/device_c_factory.cpp:79-99` (D9C fill),
-`src/d3d9/d3d9_pe_factory.cpp:382-410` (D3D fill).
+`src/d3d9/core/core_factory.cpp:251-269` (core fill), `src/d3d9/provider/device_c_factory.cpp:79-99` (D9C fill),
+`src/d3d9/pe/d3d9_pe_factory.cpp:382-410` (D3D fill).
 
 | Field | defined | mapped | runtime-use | test | Notes |
 |---|---|---|---|---|---|
@@ -1193,7 +1193,7 @@ Anchor: `include/dxmt9/core_constants.hpp:854-864`, `include/dxmt9/device_c.h:80
 
 ### C.11 D3DRASTER_STATUS
 
-Anchor: `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetRasterStatus`, no core-side model; `tests/conformance/d3d9/d3d9_conformance_device.c:3147-3175`,
+Anchor: `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetRasterStatus`, no core-side model; `tests/conformance/d3d9/d3d9_conformance_device.c:3147-3175`,
 `tests/conformance/d3d9/d3d9_device_misc.cpp:174-175`.
 
 | Field | defined | mapped | runtime-use | test | Notes |
@@ -1244,13 +1244,13 @@ Search commands used during this audit (all run under `/Users/dididi/workspaces/
 
 ```sh
 # Core format table + mapping
-rg -n "Format::|formatTable|findFormatInfo|makeDefaultCaps" src/d3d9/core_format.cpp include/dxmt9/core_constants.hpp
+rg -n "Format::|formatTable|findFormatInfo|makeDefaultCaps" src/d3d9/core/core_format.cpp include/dxmt9/core_constants.hpp
 
 # D3DFMT_* code <-> core Format
-rg -n "case [0-9]+: return F::|case F::" src/d3d9/device_c_format_utils.cpp
+rg -n "case [0-9]+: return F::|case F::" src/d3d9/provider/device_c_format_utils.cpp
 
 # Metal pixel format mapping
-rg -n "toPixelFormat|WMTPixelFormat" src/dxmt9/dxmt9_format_convert.cpp
+rg -n "toPixelFormat|WMTPixelFormat" src/dxmt9/metal_base/dxmt9_format_convert.cpp
 
 # Caps wiring (core -> D9C -> D3D9)
 rg -n "fillCCaps|fillD3DCaps9|D9CCaps" src/d3d9 include/dxmt9
@@ -1301,8 +1301,8 @@ Source anchors are absolute paths in this repo. Source files referenced:
 
 | Method | PE-side | unix-side | conformance | native | Source | Notes |
 |---|---|---|---|---|---|---|
-| QueryInterface | ✅ | ❌ | ✅ | ✅ | `d3d9_pe_factory.cpp:355`, `src/d3d9/d3d9_pe_device_impl.hpp` `QueryInterface`, `d3d9_pe_device_child_surface.cpp:433/796/1060/1270/1381` | tested via `test_factory_base_vs_ex_qi`, `test_ex_created_normal_device_qi`, `test_base_texture_metadata_iface_policy`, `test_cube_texture_face_desc_parity`, `core_device_com_spec.cpp` |
-| AddRef | ✅ | ❌ | ✅ | ✅ | `d3d9_pe_factory.cpp:347`, `src/d3d9/d3d9_pe_device_impl.hpp` `AddRef`, `d3d9_pe_device_child_surface.cpp:426/789/1053/1263/1374`, `d3d9_pe_device_child_buffer.cpp:131/282`, `d3d9_pe_device_child_misc.cpp:75/148/334/458`, `d3d9_pe_device_child_shader.cpp:32/93` | Reference counting verified by `test_private_data_iunknown_ownership_smoke`, `test_resource_get_device_wrapper_policy` |
+| QueryInterface | ✅ | ❌ | ✅ | ✅ | `d3d9_pe_factory.cpp:355`, `src/d3d9/pe/d3d9_pe_device_impl.hpp` `QueryInterface`, `d3d9_pe_device_child_surface.cpp:433/796/1060/1270/1381` | tested via `test_factory_base_vs_ex_qi`, `test_ex_created_normal_device_qi`, `test_base_texture_metadata_iface_policy`, `test_cube_texture_face_desc_parity`, `core_device_com_spec.cpp` |
+| AddRef | ✅ | ❌ | ✅ | ✅ | `d3d9_pe_factory.cpp:347`, `src/d3d9/pe/d3d9_pe_device_impl.hpp` `AddRef`, `d3d9_pe_device_child_surface.cpp:426/789/1053/1263/1374`, `d3d9_pe_device_child_buffer.cpp:131/282`, `d3d9_pe_device_child_misc.cpp:75/148/334/458`, `d3d9_pe_device_child_shader.cpp:32/93` | Reference counting verified by `test_private_data_iunknown_ownership_smoke`, `test_resource_get_device_wrapper_policy` |
 | Release | ✅ | ❌ | ✅ | ✅ | same files | matches AddRef sites; pair-tested in resource lifecycle suite |
 
 ### D.2 IDirect3D9 (14 methods)
@@ -1338,145 +1338,145 @@ Source anchors are absolute paths in this repo. Source files referenced:
 
 | Method | PE-side | unix-side | conformance | native | Source | Notes |
 |---|---|---|---|---|---|---|
-| QueryInterface | ✅ | ❌ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_impl.hpp` `QueryInterface` | `test_ex_created_normal_device_qi` |
-| AddRef | ✅ | ❌ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_impl.hpp` `AddRef` | shared lifecycle |
-| Release | ✅ | ❌ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_impl.hpp` `Release` | shared lifecycle |
-| TestCooperativeLevel | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `TestCooperativeLevel` | `dxmt9c_device_test_cooperative_level`; T2 device-lost gate (2026-05-08); `test_reset_lockable_backbuffer_policy` |
-| GetAvailableTextureMem | ⚠️ | ❌ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetAvailableTextureMem` | PE-side pseudo-budget shadow (2 GiB sentinel, strictly-decreasing); `test_base_vidmem_accounting_policy`, `test_ex_vidmem_accounting_policy` |
-| EvictManagedResources | 🟡 | ❌ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `EvictManagedResources` | returns S_OK; `test_visual_evict_managed_resources_policy` |
-| GetDirect3D | ✅ | ❌ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetDirect3D` | factory AddRef; `test_device_parent_caps_getter_policy` |
-| GetDeviceCaps | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetDeviceCaps` | `dxmt9c_device_get_caps`; `test_limits`, `core_format_caps_spec` |
-| GetDisplayMode | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetDisplayMode` | via swapchain; `test_device_display_mode_adapter_format` |
-| GetCreationParameters | ✅ | ❌ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetCreationParameters` | PE shadow; `test_device_creation_parameters_policy` |
-| SetCursorProperties | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetCursorProperties` | validates surface (A8R8G8B8 + POT); cursor behavior remains shadow-only and `CursorCaps` is clear |
-| SetCursorPosition | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetCursorPosition` | logs only; no WindowServer integration |
-| ShowCursor | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `ShowCursor` | gated on `cursorSurfaceSet_`; toggles shadow only and `CursorCaps` is clear |
-| CreateAdditionalSwapChain | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateAdditionalSwapChain` | `test_additional_swapchain_backbuffer_bounds` |
-| GetSwapChain | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetSwapChain` | `dxmt9c_device_get_swap_chain`; `test_swapchain_backbuffer_getter_policy` |
-| GetNumberOfSwapChains | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetNumberOfSwapChains` | `test_additional_swapchain_backbuffer_bounds` |
-| Reset | ⚠️ | ✅ | ✅ | ⚠️ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `Reset` | T2 (2026-05-08): viewport/scissor reset, releaseAllBound, deviceNotReset gate; `test_reset_lockable_backbuffer_policy`, `test_reset_fullscreen_focus_window_policy`, `test_swapchain_multisample_reset`, `d3d9_reset_lost.cpp` |
-| Present | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/d3d9_pe_device_impl.hpp` `Present` | T2 device-lost gate; chunk barrier flush + `D9C_COMMAND_RECORD_PRESENT`; many visual tests |
-| GetBackBuffer | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetBackBuffer` | bounds-check matches Wine; `test_swapchain_backbuffer_getter_policy` |
-| GetRasterStatus | ⚠️ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetRasterStatus` | `test_device_raster_status_bounds` |
-| SetDialogBoxMode | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetDialogBoxMode` | logs only, returns S_OK |
-| SetGammaRamp | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetGammaRamp` | updates PE shadow state and forwards the ramp through D9C for presenter application; `core_d3d9_gamma_ramp_spec` |
-| GetGammaRamp | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetGammaRamp` | PE gamma shadow readback plus unix presenter application; `core_d3d9_gamma_ramp_spec` |
-| CreateTexture | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateTexture` | T4 (2026-05-08): D3D9Ex SYSTEMMEM 1-mip alias; `test_ex_user_memory_lock_identity`, `core_d3d9_miptree_layout_spec` |
-| CreateVolumeTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateVolumeTexture` | `test_volume_mipmap_level_desc_policy` |
-| CreateCubeTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateCubeTexture` | `test_cube_texture_face_desc_parity` |
-| CreateVertexBuffer | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateVertexBuffer` | `test_vertex_buffer_alignment`, `test_vertex_buffer_desc_binding_policy`, `test_vb_lock_flags` |
-| CreateIndexBuffer | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateIndexBuffer` | `test_index_buffer_desc_binding_policy` |
-| CreateRenderTarget | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateRenderTarget` | `test_create_rt_ds_failure_policy`, `test_invalid_multisample_render_target_quality` |
-| CreateDepthStencilSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateDepthStencilSurface` | `test_create_rt_ds_failure_policy`, `test_visual_depth_stencil_init_policy` |
-| UpdateSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `UpdateSurface` | `test_visual_update_surface_policy`, `test_mipmap_surface_update_lock_policy` |
-| UpdateTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `UpdateTexture` | `test_update_texture_pool_copy_2d`; P8/A8P8 shadow copy in `dxmt9-core-device-com-spec` |
-| GetRenderTargetData | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetRenderTargetData` | `test_get_render_target_data_policy` |
+| QueryInterface | ✅ | ❌ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `QueryInterface` | `test_ex_created_normal_device_qi` |
+| AddRef | ✅ | ❌ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `AddRef` | shared lifecycle |
+| Release | ✅ | ❌ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `Release` | shared lifecycle |
+| TestCooperativeLevel | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `TestCooperativeLevel` | `dxmt9c_device_test_cooperative_level`; T2 device-lost gate (2026-05-08); `test_reset_lockable_backbuffer_policy` |
+| GetAvailableTextureMem | ⚠️ | ❌ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetAvailableTextureMem` | PE-side pseudo-budget shadow (2 GiB sentinel, strictly-decreasing); `test_base_vidmem_accounting_policy`, `test_ex_vidmem_accounting_policy` |
+| EvictManagedResources | 🟡 | ❌ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `EvictManagedResources` | returns S_OK; `test_visual_evict_managed_resources_policy` |
+| GetDirect3D | ✅ | ❌ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetDirect3D` | factory AddRef; `test_device_parent_caps_getter_policy` |
+| GetDeviceCaps | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetDeviceCaps` | `dxmt9c_device_get_caps`; `test_limits`, `core_format_caps_spec` |
+| GetDisplayMode | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetDisplayMode` | via swapchain; `test_device_display_mode_adapter_format` |
+| GetCreationParameters | ✅ | ❌ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetCreationParameters` | PE shadow; `test_device_creation_parameters_policy` |
+| SetCursorProperties | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetCursorProperties` | validates surface (A8R8G8B8 + POT); cursor behavior remains shadow-only and `CursorCaps` is clear |
+| SetCursorPosition | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetCursorPosition` | logs only; no WindowServer integration |
+| ShowCursor | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `ShowCursor` | gated on `cursorSurfaceSet_`; toggles shadow only and `CursorCaps` is clear |
+| CreateAdditionalSwapChain | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateAdditionalSwapChain` | `test_additional_swapchain_backbuffer_bounds` |
+| GetSwapChain | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetSwapChain` | `dxmt9c_device_get_swap_chain`; `test_swapchain_backbuffer_getter_policy` |
+| GetNumberOfSwapChains | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetNumberOfSwapChains` | `test_additional_swapchain_backbuffer_bounds` |
+| Reset | ⚠️ | ✅ | ✅ | ⚠️ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `Reset` | T2 (2026-05-08): viewport/scissor reset, releaseAllBound, deviceNotReset gate; `test_reset_lockable_backbuffer_policy`, `test_reset_fullscreen_focus_window_policy`, `test_swapchain_multisample_reset`, `d3d9_reset_lost.cpp` |
+| Present | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `Present` | T2 device-lost gate; chunk barrier flush + `D9C_COMMAND_RECORD_PRESENT`; many visual tests |
+| GetBackBuffer | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetBackBuffer` | bounds-check matches Wine; `test_swapchain_backbuffer_getter_policy` |
+| GetRasterStatus | ⚠️ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetRasterStatus` | `test_device_raster_status_bounds` |
+| SetDialogBoxMode | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetDialogBoxMode` | logs only, returns S_OK |
+| SetGammaRamp | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetGammaRamp` | updates PE shadow state and forwards the ramp through D9C for presenter application; `core_d3d9_gamma_ramp_spec` |
+| GetGammaRamp | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetGammaRamp` | PE gamma shadow readback plus unix presenter application; `core_d3d9_gamma_ramp_spec` |
+| CreateTexture | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateTexture` | T4 (2026-05-08): D3D9Ex SYSTEMMEM 1-mip alias; `test_ex_user_memory_lock_identity`, `core_d3d9_miptree_layout_spec` |
+| CreateVolumeTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateVolumeTexture` | `test_volume_mipmap_level_desc_policy` |
+| CreateCubeTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateCubeTexture` | `test_cube_texture_face_desc_parity` |
+| CreateVertexBuffer | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateVertexBuffer` | `test_vertex_buffer_alignment`, `test_vertex_buffer_desc_binding_policy`, `test_vb_lock_flags` |
+| CreateIndexBuffer | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateIndexBuffer` | `test_index_buffer_desc_binding_policy` |
+| CreateRenderTarget | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateRenderTarget` | `test_create_rt_ds_failure_policy`, `test_invalid_multisample_render_target_quality` |
+| CreateDepthStencilSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateDepthStencilSurface` | `test_create_rt_ds_failure_policy`, `test_visual_depth_stencil_init_policy` |
+| UpdateSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `UpdateSurface` | `test_visual_update_surface_policy`, `test_mipmap_surface_update_lock_policy` |
+| UpdateTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `UpdateTexture` | `test_update_texture_pool_copy_2d`; P8/A8P8 shadow copy in `dxmt9-core-device-com-spec` |
+| GetRenderTargetData | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetRenderTargetData` | `test_get_render_target_data_policy` |
 | GetFrontBufferData | ✅ | ✅ | ⚠️ | ❌ | `d3d9_pe_device.cpp` | delegates to the selected swap chain and synchronously copies its present-source image into SYSTEMMEM; multisampled sources resolve first. WindowServer-composited desktop capture remains out of scope; Wine visual re-run still needed. |
-| StretchRect | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `StretchRect` | `test_visual_blit_format_conversion_policy` |
-| ColorFill | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `ColorFill` | `test_visual_colorfill_format_policy` |
-| CreateOffscreenPlainSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateOffscreenPlainSurface` | T4 shared-handle SYSTEMMEM 1-mip alias; `test_visual_offscreen_surface_creation_policy`, `test_ex_user_memory_*` |
-| SetRenderTarget | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetRenderTarget` | `core_device_com_spec` validates index bound + mismatch |
-| GetRenderTarget | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetRenderTarget` | shared with `core_device_com_spec` |
-| SetDepthStencilSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetDepthStencilSurface` | `test_visual_depth_stencil_init_policy` |
-| GetDepthStencilSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetDepthStencilSurface` | |
-| BeginScene | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/d3d9_pe_device_impl.hpp` `BeginScene` | T2 device-lost gate; `test_scene_invalid_transitions` |
-| EndScene | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/d3d9_pe_device_impl.hpp` `EndScene` | T2 device-lost gate; `test_scene_invalid_transitions` |
-| Clear | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/d3d9_pe_device_impl.hpp` `Clear` | T2 device-lost gate; `test_visual_clear_*`, `test_visual_depth_buffer_clear_policy` |
-| SetTransform | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetTransform` | T1: stateblock record path; `test_stateblock_transform_capture_apply`, `core_d3d9_multiply_transform_spec`, `state_draw_transform_spec` |
-| GetTransform | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetTransform` | `test_stateblock_transform_capture_apply` |
-| MultiplyTransform | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_impl.hpp` `MultiplyTransform` | T1: tracks under Begin/End; `test_stateblock_multiply_transform_capture`, `core_d3d9_multiply_transform_spec` |
-| SetViewport | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetViewport` | `test_viewport_scissor_state_getters` |
-| GetViewport | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetViewport` | `test_viewport_scissor_state_getters` |
-| SetMaterial | ✅ | ✅ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetMaterial` | exercised via visual lighting tests indirectly |
-| GetMaterial | ✅ | ✅ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetMaterial` | |
-| SetLight | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetLight` | `test_light_enable_state`, `test_visual_lighting_render_state_policy` |
-| GetLight | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetLight` | `test_light_enable_state` |
-| LightEnable | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `LightEnable` | `test_light_enable_state` |
-| GetLightEnable | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetLightEnable` | `test_light_enable_state` |
-| SetClipPlane | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetClipPlane` | `test_clip_plane_state_getters` |
-| GetClipPlane | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetClipPlane` | `test_clip_plane_state_getters` |
-| SetRenderState | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetRenderState` | `dxmt9c_device_set_render_state`; `test_visual_*_render_state_policy`, `core_state.cpp` |
-| GetRenderState | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetRenderState` | |
-| CreateStateBlock | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateStateBlock` | `test_stateblock_invalid_type_recording_invalid_calls`, `core_stateblock_restore_spec` |
-| BeginStateBlock | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `BeginStateBlock` | T1 + C5 (2026-05-10 `a4252db`); `core_device_com_spec` |
-| EndStateBlock | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `EndStateBlock` | T1; `core_device_com_spec` |
-| SetClipStatus | 🟡 | ❌ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetClipStatus` | accepts non-null without storing; no hardware clip-status accumulation |
-| GetClipStatus | 🟡 | ❌ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetClipStatus` | returns defined all-visible default |
-| GetTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetTexture` | `test_get_set_texture` |
-| SetTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetTexture` | `test_get_set_texture` |
-| GetTextureStageState | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetTextureStageState` | `test_texture_stage_states` |
-| SetTextureStageState | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetTextureStageState` | `test_texture_stage_states`, `test_visual_bumpenvmap_tss_policy` |
-| GetSamplerState | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetSamplerState` | `test_sampler_state_edges` |
-| SetSamplerState | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetSamplerState` | `test_sampler_state_edges` |
-| ValidateDevice | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `ValidateDevice` | writes `*pPasses=1`, returns S_OK without real validation |
-| SetPaletteEntries | ⚠️ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetPaletteEntries` | PE shadow plus active-palette upload to bound palettized textures; `test_set_palette_roundtrip`, `test_palette_*_policy`, `test_visual_p8_texture_sampler_policy`, `dxmt9-core-device-com-spec` |
-| GetPaletteEntries | ⚠️ | ❌ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetPaletteEntries` | mirrors shadow |
-| SetCurrentTexturePalette | ⚠️ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetCurrentTexturePalette` | PE shadow plus bound palettized texture re-expansion; `test_palette_current_entry_isolation`, `test_visual_p8_texture_sampler_policy`, `dxmt9-core-device-com-spec` |
-| GetCurrentTexturePalette | ✅ | ❌ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetCurrentTexturePalette` | |
-| SetScissorRect | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetScissorRect` | `test_viewport_scissor_state_getters` |
-| GetScissorRect | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetScissorRect` | |
-| SetSoftwareVertexProcessing | ⚠️ | ❌ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetSoftwareVertexProcessing` | mutable PE shadow plus mixed-VP runtime SetSoftwareVertexProcessing(TRUE) FFP and programmable-VS render-target readbacks and limited lighting-disabled fixed-function FVF XYZ/XYZ+PSIZE, FVF XYZB4 unindexed, XYZB5 LASTBETA_UBYTE4 indexed, and stream-0 declaration BLENDWEIGHT/BLENDINDICES vertex-blend DrawPrimitiveUP/DrawIndexedPrimitiveUP plus bound DrawPrimitive/DrawIndexedPrimitive, and split stream0 POSITION/COLOR + stream1 BLENDWEIGHT/BLENDINDICES bound DrawPrimitive/DrawIndexedPrimitive, lighting-enabled FVF XYZ+NORMAL, simple programmable VS FVF, stream-0 POSITION/COLOR declaration UP plus SHORT4N POSITION/COLOR declaration UP, stream-0 POSITION/COLOR/TANGENT declaration fixed-function DrawPrimitiveUP plus programmable DrawPrimitiveUP and bound draw, split stream0 POSITION/COLOR + stream2 TANGENT bound draw/indexed draw, split POSITION/COLOR declaration-stream bound draw plus stream1 INSTANCEDATA color draw and stream0 INDEXEDDATA two-instance, non-1 INSTANCEDATA divider, and fixed-function/programmable line-strip and strip/fan expansion DrawPrimitive/DrawIndexedPrimitive expansion, nonzero-minVertex/BaseVertex indexed CPU transform paths, fixed-function UP non-indexed/indexed (including INDEX16/INDEX32 simple indexed readbacks) and bound non-indexed/indexed (including INDEX16/INDEX32 simple indexed readbacks) plus programmable VS UP non-indexed/indexed (including INDEX16/INDEX32 simple indexed readbacks) and bound non-indexed/indexed (including INDEX16/INDEX32 simple indexed readbacks) render-target readbacks, and bound ps_2_0 constant-color pixel-shader readbacks for FFP and programmable-VS SWVP DrawPrimitiveUP plus bound DrawPrimitive/DrawIndexedPrimitive, with stream0 restoration pinned after SWVP DrawPrimitiveUP and bidirectional FFP/programmable SWVP state-transition readbacks; `test_visual_mvp_software_vp_policy` |
-| GetSoftwareVertexProcessing | ✅ | ❌ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetSoftwareVertexProcessing` | |
-| SetNPatchMode | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetNPatchMode` | returns S_OK; N-patch unsupported |
-| GetNPatchMode | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetNPatchMode` | returns 0.0 |
-| DrawPrimitive | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_impl.hpp` `DrawPrimitive` | T2 device-lost gate; many visual tests + `state_draw_transform_spec`, `core_d3d9_multiply_transform_spec` |
-| DrawIndexedPrimitive | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_impl.hpp` `DrawIndexedPrimitive` | `test_visual_max_index16_draw_policy`, `test_null_stream_shader_draw_policy` |
-| DrawPrimitiveUP | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `DrawPrimitiveUP` | many visual tests |
-| DrawIndexedPrimitiveUP | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `DrawIndexedPrimitiveUP` | many visual tests |
-| ProcessVertices | ⚠️ | ✅ | ✅ | PE singleton | `src/d3d9/d3d9_pe_device_com_cold.cpp` `ProcessVertices` | device-lost gate plus fixed-function WORLD/VIEW/PROJECTION XYZ→XYZRHW CPU transform with matching diffuse/specular/texcoord/PSIZE passthrough for FVF and simple source/destination declarations, directional/point (including range/attenuation)/spot fixed-function lighting with cone rejection/falloff plus normalized declaration NORMAL decode into destination diffuse, `D3DRS_COLORVERTEX` `D3DMCS_COLOR1` diffuse, `D3DMCS_COLOR2` specular, `D3DMCS_COLOR1` ambient, and `D3DMCS_COLOR2` emissive material-source lighting, and spot specular into destination specular, supported source attributes split across bound streams, sparse TEXCOORD1 and FLOAT1 TEXCOORD7 declaration slots, and FLOAT3/raw integer/normalized NORMAL/TANGENT/BINORMAL plus BLENDWEIGHT/BLENDINDICES inputs for simple programmable shaders plus FVF NORMAL/SPECULAR/XYZB input plus fixed-function D3DVBF_3WEIGHTS D3DFVF_XYZB4 unindexed and D3DFVF_XYZB5 LASTBETA_UBYTE4 indexed vertex-blend readbacks and FVF TEX2 mixed TEXCOORDSIZE1/TEXCOORDSIZE3 fixed-function and programmable ProcessVertices readback and raw integer/normalized/half/D3DCOLOR/UDEC3/DEC3N TEXCOORD decode; `SrcStart`/`DestIndex` placement, `D3DPV_DONOTCOPYDATA` flag acceptance, and `D3DRS_CLIPPING=FALSE` depth clamp are covered; limited programmable VS path executes DCL/DEFI/DEFB/DEF/MOV/basic arithmetic/comparison/DP/MAD/LRP/NRM/RCP/RSQ/FRC/ABS/DP2ADD/POW/CRS/SGN/SINCOS/EXP/LOG/LIT/DST/EXPP/LOGP/M3x2/M3x3/M3x4/M4x3/M4x4 plus 2D TEXLDL vertex texture sampling with sampler ADDRESSU/V WRAP/CLAMP/MIRROR/MIRRORONCE/BORDER, BORDERCOLOR, MAXMIPLEVEL/SetLOD mip-clamp handling, and P8/A8P8 palette-expanded backing over PE vertex shader float/integer/bool constants, accepts `_PARTIALPRECISION` destination modifiers and `_SATURATE` output clamping, covers programmable PSIZE output, and covers D3DSPSM source modifiers and simple IF/IFC/ELSE/ENDIF over bool constants, DEFB/CONSTBOOL branch selection through SetVertexShaderConstantB, REP/LOOP counts with LOOP `aL` initial/step source reads, MOVA per-component address-register source reads, source relative addressing through `a0`/`aL` including INPUT-register relative reads and matrix constant-base reads plus address-register component swizzles, temp and `D3DSPR_OUTPUT` destination relative addressing, BREAK/BREAKC, and CALL/CALLNZ/LABEL/RET and SETP/BREAKP predicate plus predicated ordinary/flow-control instruction guards while preserving source FLOAT4 POSITION / XYZW w and decoding SHORT4N POSITION declarations on fixed-function and programmable ProcessVertices paths plus fixed-function and programmable SWVP DrawPrimitiveUP readbacks; unsupported shader/broader declaration variants return `D3DERR_INVALIDCALL`; `test_visual_process_vertices_xyzhw_policy` covers vs_1_1 implicit input and RASTOUT/ATTROUT/TEXCRDOUT output readback, M4x4/MOV, fixed-function directional/point (including range/attenuation)/spot lighting with cone rejection/falloff plus normalized declaration NORMAL decode, `D3DRS_COLORVERTEX` `D3DMCS_COLOR1` diffuse, `D3DMCS_COLOR2` specular, `D3DMCS_COLOR1` ambient, and `D3DMCS_COLOR2` emissive material-source lighting, plus spot specular, destination PSIZE FVF/declaration readbacks, fixed-function D3DVBF_3WEIGHTS D3DFVF_XYZB4 unindexed and D3DFVF_XYZB5 LASTBETA_UBYTE4 indexed vertex-blend readbacks, FVF TEX2 mixed TEXCOORDSIZE1/TEXCOORDSIZE3 readbacks, programmable COLOR1/specular source and destination readback, MAD/MOV, NRM/DP3/DP4/MUL/ADD vector math, SLT/SGE/MIN/MAX/LRP/CND/CMP compare-select math, RCP/RSQ/FRC/ABS/DP2ADD/POW/CRS/SGN/SINCOS/EXP/LOG/LIT/DST/EXPP/LOGP scalar-cross/transcendent math and M3x2 matrix math, 2D TEXLDL vertex texture sampler readback with ADDRESSU/V WRAP/CLAMP/MIRROR/MIRRORONCE/BORDER, BORDERCOLOR, MAXMIPLEVEL, and P8/A8P8 palette-expanded vertex texture sampling including same-slot and current-index P8/A8P8 bound palette updates plus P8 current-palette-before-bind vertex sampler readback, `_PARTIALPRECISION`, `_SATURATE` output clamping, D3DSPSM source modifiers, DEFI/CONSTINT REP/LOOP counts, DEFB/CONSTBOOL IF branch selection through SetVertexShaderConstantB, LOOP `aL` initial/step source reads, MOVA per-component address-register source reads, source relative addressing through `a0`/`aL` including INPUT-register relative reads and matrix constant-base reads plus address-register component swizzles, temp and `D3DSPR_OUTPUT` destination relative addressing, sparse TEXCOORD1 and FLOAT1 TEXCOORD7 declaration readbacks, `SHORT2`/`SHORT2N`/`USHORT2N`/`FLOAT16_2` and D3DCOLOR TEXCOORD decode readbacks plus `SHORT4`/`SHORT4N`/`USHORT4N`/`FLOAT16_4`/`UBYTE4`/`UBYTE4N`/`UDEC3`/`DEC3N` TEXCOORD FLOAT4 destination readbacks, `SHORT4`/`UBYTE4`/`UBYTE4N`/`UDEC3`/`DEC3N` NORMAL decode readbacks, BREAK/BREAKC, CALL/CALLNZ/LABEL/RET, SETP/BREAKP predicate plus predicated ordinary/flow-control instruction guards, and simple IF/IFC/ELSE/ENDIF flow-control, NORMAL/TANGENT/BINORMAL/BLENDWEIGHT/BLENDINDICES input arithmetic, including D3DCOLOR BLENDINDICES and normalized UBYTE4N BLENDWEIGHT declaration readbacks, FVF NORMAL/SPECULAR/XYZB input arithmetic, FLOAT4 POSITION MOV, flag/offset handling, and extra source-attribute paths |
-| CreateVertexDeclaration | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateVertexDeclaration` | `test_vertex_declaration_fvf_policy`, `test_unused_declaration_type` |
-| SetVertexDeclaration | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetVertexDeclaration` | `test_fvf_decl_management`, `test_vdecl_apply` |
-| GetVertexDeclaration | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetVertexDeclaration` | `test_fvf_decl_management` |
-| SetFVF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetFVF` | `test_fvf_decl_management`, `test_vertex_declaration_fvf_policy` |
-| GetFVF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetFVF` | |
-| CreateVertexShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateVertexShader` | `test_get_set_vertex_shader`, `test_unsupported_shaders`, `test_shader_unsupported_stage_variants`, `test_ex_shader_validation_policy` |
-| SetVertexShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetVertexShader` | `test_get_set_vertex_shader` |
-| GetVertexShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetVertexShader` | `test_get_set_vertex_shader` |
-| SetVertexShaderConstantF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetVertexShaderConstantF` | `test_vertex_shader_constant`, `test_shader_constant_apply`, `test_shader_constant_stateblock_cross_stage` |
-| GetVertexShaderConstantF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetVertexShaderConstantF` | |
-| SetVertexShaderConstantI | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetVertexShaderConstantI` | |
-| GetVertexShaderConstantI | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetVertexShaderConstantI` | |
-| SetVertexShaderConstantB | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetVertexShaderConstantB` | |
-| GetVertexShaderConstantB | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetVertexShaderConstantB` | |
-| SetStreamSource | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetStreamSource` | `test_set_stream_source_state`, `test_stream_source_vb_offset_alignment_policy`, `test_stream_source_null_layout_policy`, `test_stream_source_zero_stride_policy` |
-| GetStreamSource | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetStreamSource` | `test_set_stream_source_state` |
+| StretchRect | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `StretchRect` | `test_visual_blit_format_conversion_policy` |
+| ColorFill | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `ColorFill` | `test_visual_colorfill_format_policy` |
+| CreateOffscreenPlainSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateOffscreenPlainSurface` | T4 shared-handle SYSTEMMEM 1-mip alias; `test_visual_offscreen_surface_creation_policy`, `test_ex_user_memory_*` |
+| SetRenderTarget | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetRenderTarget` | `core_device_com_spec` validates index bound + mismatch |
+| GetRenderTarget | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetRenderTarget` | shared with `core_device_com_spec` |
+| SetDepthStencilSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetDepthStencilSurface` | `test_visual_depth_stencil_init_policy` |
+| GetDepthStencilSurface | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetDepthStencilSurface` | |
+| BeginScene | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `BeginScene` | T2 device-lost gate; `test_scene_invalid_transitions` |
+| EndScene | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `EndScene` | T2 device-lost gate; `test_scene_invalid_transitions` |
+| Clear | ✅ | ✅ | ✅ | ⚠️ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `Clear` | T2 device-lost gate; `test_visual_clear_*`, `test_visual_depth_buffer_clear_policy` |
+| SetTransform | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetTransform` | T1: stateblock record path; `test_stateblock_transform_capture_apply`, `core_d3d9_multiply_transform_spec`, `state_draw_transform_spec` |
+| GetTransform | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetTransform` | `test_stateblock_transform_capture_apply` |
+| MultiplyTransform | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `MultiplyTransform` | T1: tracks under Begin/End; `test_stateblock_multiply_transform_capture`, `core_d3d9_multiply_transform_spec` |
+| SetViewport | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetViewport` | `test_viewport_scissor_state_getters` |
+| GetViewport | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetViewport` | `test_viewport_scissor_state_getters` |
+| SetMaterial | ✅ | ✅ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetMaterial` | exercised via visual lighting tests indirectly |
+| GetMaterial | ✅ | ✅ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetMaterial` | |
+| SetLight | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetLight` | `test_light_enable_state`, `test_visual_lighting_render_state_policy` |
+| GetLight | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetLight` | `test_light_enable_state` |
+| LightEnable | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `LightEnable` | `test_light_enable_state` |
+| GetLightEnable | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetLightEnable` | `test_light_enable_state` |
+| SetClipPlane | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetClipPlane` | `test_clip_plane_state_getters` |
+| GetClipPlane | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetClipPlane` | `test_clip_plane_state_getters` |
+| SetRenderState | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetRenderState` | `dxmt9c_device_set_render_state`; `test_visual_*_render_state_policy`, `core_state.cpp` |
+| GetRenderState | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetRenderState` | |
+| CreateStateBlock | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateStateBlock` | `test_stateblock_invalid_type_recording_invalid_calls`, `core_stateblock_restore_spec` |
+| BeginStateBlock | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `BeginStateBlock` | T1 + C5 (2026-05-10 `a4252db`); `core_device_com_spec` |
+| EndStateBlock | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `EndStateBlock` | T1; `core_device_com_spec` |
+| SetClipStatus | 🟡 | ❌ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetClipStatus` | accepts non-null without storing; no hardware clip-status accumulation |
+| GetClipStatus | 🟡 | ❌ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetClipStatus` | returns defined all-visible default |
+| GetTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetTexture` | `test_get_set_texture` |
+| SetTexture | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetTexture` | `test_get_set_texture` |
+| GetTextureStageState | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetTextureStageState` | `test_texture_stage_states` |
+| SetTextureStageState | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetTextureStageState` | `test_texture_stage_states`, `test_visual_bumpenvmap_tss_policy` |
+| GetSamplerState | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetSamplerState` | `test_sampler_state_edges` |
+| SetSamplerState | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetSamplerState` | `test_sampler_state_edges` |
+| ValidateDevice | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `ValidateDevice` | writes `*pPasses=1`, returns S_OK without real validation |
+| SetPaletteEntries | ⚠️ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetPaletteEntries` | PE shadow plus active-palette upload to bound palettized textures; `test_set_palette_roundtrip`, `test_palette_*_policy`, `test_visual_p8_texture_sampler_policy`, `dxmt9-core-device-com-spec` |
+| GetPaletteEntries | ⚠️ | ❌ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetPaletteEntries` | mirrors shadow |
+| SetCurrentTexturePalette | ⚠️ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetCurrentTexturePalette` | PE shadow plus bound palettized texture re-expansion; `test_palette_current_entry_isolation`, `test_visual_p8_texture_sampler_policy`, `dxmt9-core-device-com-spec` |
+| GetCurrentTexturePalette | ✅ | ❌ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetCurrentTexturePalette` | |
+| SetScissorRect | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetScissorRect` | `test_viewport_scissor_state_getters` |
+| GetScissorRect | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetScissorRect` | |
+| SetSoftwareVertexProcessing | ⚠️ | ❌ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetSoftwareVertexProcessing` | mutable PE shadow plus mixed-VP runtime SetSoftwareVertexProcessing(TRUE) FFP and programmable-VS render-target readbacks and limited lighting-disabled fixed-function FVF XYZ/XYZ+PSIZE, FVF XYZB4 unindexed, XYZB5 LASTBETA_UBYTE4 indexed, and stream-0 declaration BLENDWEIGHT/BLENDINDICES vertex-blend DrawPrimitiveUP/DrawIndexedPrimitiveUP plus bound DrawPrimitive/DrawIndexedPrimitive, and split stream0 POSITION/COLOR + stream1 BLENDWEIGHT/BLENDINDICES bound DrawPrimitive/DrawIndexedPrimitive, lighting-enabled FVF XYZ+NORMAL, simple programmable VS FVF, stream-0 POSITION/COLOR declaration UP plus SHORT4N POSITION/COLOR declaration UP, stream-0 POSITION/COLOR/TANGENT declaration fixed-function DrawPrimitiveUP plus programmable DrawPrimitiveUP and bound draw, split stream0 POSITION/COLOR + stream2 TANGENT bound draw/indexed draw, split POSITION/COLOR declaration-stream bound draw plus stream1 INSTANCEDATA color draw and stream0 INDEXEDDATA two-instance, non-1 INSTANCEDATA divider, and fixed-function/programmable line-strip and strip/fan expansion DrawPrimitive/DrawIndexedPrimitive expansion, nonzero-minVertex/BaseVertex indexed CPU transform paths, fixed-function UP non-indexed/indexed (including INDEX16/INDEX32 simple indexed readbacks) and bound non-indexed/indexed (including INDEX16/INDEX32 simple indexed readbacks) plus programmable VS UP non-indexed/indexed (including INDEX16/INDEX32 simple indexed readbacks) and bound non-indexed/indexed (including INDEX16/INDEX32 simple indexed readbacks) render-target readbacks, and bound ps_2_0 constant-color pixel-shader readbacks for FFP and programmable-VS SWVP DrawPrimitiveUP plus bound DrawPrimitive/DrawIndexedPrimitive, with stream0 restoration pinned after SWVP DrawPrimitiveUP and bidirectional FFP/programmable SWVP state-transition readbacks; `test_visual_mvp_software_vp_policy` |
+| GetSoftwareVertexProcessing | ✅ | ❌ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetSoftwareVertexProcessing` | |
+| SetNPatchMode | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetNPatchMode` | returns S_OK; N-patch unsupported |
+| GetNPatchMode | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetNPatchMode` | returns 0.0 |
+| DrawPrimitive | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `DrawPrimitive` | T2 device-lost gate; many visual tests + `state_draw_transform_spec`, `core_d3d9_multiply_transform_spec` |
+| DrawIndexedPrimitive | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `DrawIndexedPrimitive` | `test_visual_max_index16_draw_policy`, `test_null_stream_shader_draw_policy` |
+| DrawPrimitiveUP | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `DrawPrimitiveUP` | many visual tests |
+| DrawIndexedPrimitiveUP | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `DrawIndexedPrimitiveUP` | many visual tests |
+| ProcessVertices | ⚠️ | ✅ | ✅ | PE singleton | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `ProcessVertices` | device-lost gate plus fixed-function WORLD/VIEW/PROJECTION XYZ→XYZRHW CPU transform with matching diffuse/specular/texcoord/PSIZE passthrough for FVF and simple source/destination declarations, directional/point (including range/attenuation)/spot fixed-function lighting with cone rejection/falloff plus normalized declaration NORMAL decode into destination diffuse, `D3DRS_COLORVERTEX` `D3DMCS_COLOR1` diffuse, `D3DMCS_COLOR2` specular, `D3DMCS_COLOR1` ambient, and `D3DMCS_COLOR2` emissive material-source lighting, and spot specular into destination specular, supported source attributes split across bound streams, sparse TEXCOORD1 and FLOAT1 TEXCOORD7 declaration slots, and FLOAT3/raw integer/normalized NORMAL/TANGENT/BINORMAL plus BLENDWEIGHT/BLENDINDICES inputs for simple programmable shaders plus FVF NORMAL/SPECULAR/XYZB input plus fixed-function D3DVBF_3WEIGHTS D3DFVF_XYZB4 unindexed and D3DFVF_XYZB5 LASTBETA_UBYTE4 indexed vertex-blend readbacks and FVF TEX2 mixed TEXCOORDSIZE1/TEXCOORDSIZE3 fixed-function and programmable ProcessVertices readback and raw integer/normalized/half/D3DCOLOR/UDEC3/DEC3N TEXCOORD decode; `SrcStart`/`DestIndex` placement, `D3DPV_DONOTCOPYDATA` flag acceptance, and `D3DRS_CLIPPING=FALSE` depth clamp are covered; limited programmable VS path executes DCL/DEFI/DEFB/DEF/MOV/basic arithmetic/comparison/DP/MAD/LRP/NRM/RCP/RSQ/FRC/ABS/DP2ADD/POW/CRS/SGN/SINCOS/EXP/LOG/LIT/DST/EXPP/LOGP/M3x2/M3x3/M3x4/M4x3/M4x4 plus 2D TEXLDL vertex texture sampling with sampler ADDRESSU/V WRAP/CLAMP/MIRROR/MIRRORONCE/BORDER, BORDERCOLOR, MAXMIPLEVEL/SetLOD mip-clamp handling, and P8/A8P8 palette-expanded backing over PE vertex shader float/integer/bool constants, accepts `_PARTIALPRECISION` destination modifiers and `_SATURATE` output clamping, covers programmable PSIZE output, and covers D3DSPSM source modifiers and simple IF/IFC/ELSE/ENDIF over bool constants, DEFB/CONSTBOOL branch selection through SetVertexShaderConstantB, REP/LOOP counts with LOOP `aL` initial/step source reads, MOVA per-component address-register source reads, source relative addressing through `a0`/`aL` including INPUT-register relative reads and matrix constant-base reads plus address-register component swizzles, temp and `D3DSPR_OUTPUT` destination relative addressing, BREAK/BREAKC, and CALL/CALLNZ/LABEL/RET and SETP/BREAKP predicate plus predicated ordinary/flow-control instruction guards while preserving source FLOAT4 POSITION / XYZW w and decoding SHORT4N POSITION declarations on fixed-function and programmable ProcessVertices paths plus fixed-function and programmable SWVP DrawPrimitiveUP readbacks; unsupported shader/broader declaration variants return `D3DERR_INVALIDCALL`; `test_visual_process_vertices_xyzhw_policy` covers vs_1_1 implicit input and RASTOUT/ATTROUT/TEXCRDOUT output readback, M4x4/MOV, fixed-function directional/point (including range/attenuation)/spot lighting with cone rejection/falloff plus normalized declaration NORMAL decode, `D3DRS_COLORVERTEX` `D3DMCS_COLOR1` diffuse, `D3DMCS_COLOR2` specular, `D3DMCS_COLOR1` ambient, and `D3DMCS_COLOR2` emissive material-source lighting, plus spot specular, destination PSIZE FVF/declaration readbacks, fixed-function D3DVBF_3WEIGHTS D3DFVF_XYZB4 unindexed and D3DFVF_XYZB5 LASTBETA_UBYTE4 indexed vertex-blend readbacks, FVF TEX2 mixed TEXCOORDSIZE1/TEXCOORDSIZE3 readbacks, programmable COLOR1/specular source and destination readback, MAD/MOV, NRM/DP3/DP4/MUL/ADD vector math, SLT/SGE/MIN/MAX/LRP/CND/CMP compare-select math, RCP/RSQ/FRC/ABS/DP2ADD/POW/CRS/SGN/SINCOS/EXP/LOG/LIT/DST/EXPP/LOGP scalar-cross/transcendent math and M3x2 matrix math, 2D TEXLDL vertex texture sampler readback with ADDRESSU/V WRAP/CLAMP/MIRROR/MIRRORONCE/BORDER, BORDERCOLOR, MAXMIPLEVEL, and P8/A8P8 palette-expanded vertex texture sampling including same-slot and current-index P8/A8P8 bound palette updates plus P8 current-palette-before-bind vertex sampler readback, `_PARTIALPRECISION`, `_SATURATE` output clamping, D3DSPSM source modifiers, DEFI/CONSTINT REP/LOOP counts, DEFB/CONSTBOOL IF branch selection through SetVertexShaderConstantB, LOOP `aL` initial/step source reads, MOVA per-component address-register source reads, source relative addressing through `a0`/`aL` including INPUT-register relative reads and matrix constant-base reads plus address-register component swizzles, temp and `D3DSPR_OUTPUT` destination relative addressing, sparse TEXCOORD1 and FLOAT1 TEXCOORD7 declaration readbacks, `SHORT2`/`SHORT2N`/`USHORT2N`/`FLOAT16_2` and D3DCOLOR TEXCOORD decode readbacks plus `SHORT4`/`SHORT4N`/`USHORT4N`/`FLOAT16_4`/`UBYTE4`/`UBYTE4N`/`UDEC3`/`DEC3N` TEXCOORD FLOAT4 destination readbacks, `SHORT4`/`UBYTE4`/`UBYTE4N`/`UDEC3`/`DEC3N` NORMAL decode readbacks, BREAK/BREAKC, CALL/CALLNZ/LABEL/RET, SETP/BREAKP predicate plus predicated ordinary/flow-control instruction guards, and simple IF/IFC/ELSE/ENDIF flow-control, NORMAL/TANGENT/BINORMAL/BLENDWEIGHT/BLENDINDICES input arithmetic, including D3DCOLOR BLENDINDICES and normalized UBYTE4N BLENDWEIGHT declaration readbacks, FVF NORMAL/SPECULAR/XYZB input arithmetic, FLOAT4 POSITION MOV, flag/offset handling, and extra source-attribute paths |
+| CreateVertexDeclaration | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateVertexDeclaration` | `test_vertex_declaration_fvf_policy`, `test_unused_declaration_type` |
+| SetVertexDeclaration | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetVertexDeclaration` | `test_fvf_decl_management`, `test_vdecl_apply` |
+| GetVertexDeclaration | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetVertexDeclaration` | `test_fvf_decl_management` |
+| SetFVF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetFVF` | `test_fvf_decl_management`, `test_vertex_declaration_fvf_policy` |
+| GetFVF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetFVF` | |
+| CreateVertexShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateVertexShader` | `test_get_set_vertex_shader`, `test_unsupported_shaders`, `test_shader_unsupported_stage_variants`, `test_ex_shader_validation_policy` |
+| SetVertexShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetVertexShader` | `test_get_set_vertex_shader` |
+| GetVertexShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetVertexShader` | `test_get_set_vertex_shader` |
+| SetVertexShaderConstantF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetVertexShaderConstantF` | `test_vertex_shader_constant`, `test_shader_constant_apply`, `test_shader_constant_stateblock_cross_stage` |
+| GetVertexShaderConstantF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetVertexShaderConstantF` | |
+| SetVertexShaderConstantI | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetVertexShaderConstantI` | |
+| GetVertexShaderConstantI | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetVertexShaderConstantI` | |
+| SetVertexShaderConstantB | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetVertexShaderConstantB` | |
+| GetVertexShaderConstantB | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetVertexShaderConstantB` | |
+| SetStreamSource | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetStreamSource` | `test_set_stream_source_state`, `test_stream_source_vb_offset_alignment_policy`, `test_stream_source_null_layout_policy`, `test_stream_source_zero_stride_policy` |
+| GetStreamSource | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetStreamSource` | `test_set_stream_source_state` |
 | SetStreamSourceFreq | ✅ | ✅ | ✅ | ✅ | `d3d9_pe_device.cpp`; `core_state.cpp`; `dxmt9_draw_encoder.mm` | All 16 frequencies reach canonical draw state and state blocks; stream-0 INDEXEDDATA sets Metal instance count and INSTANCEDATA streams use `instance_id / divider`. Native gates: core_device_lifecycle, state_draw_transform, core_stateblock_restore, shader_transform, encode_draw_recorder. |
-| GetStreamSourceFreq | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetStreamSourceFreq` | `test_stream_source_frequency_state` |
-| SetIndices | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetIndices` | |
-| GetIndices | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetIndices` | |
-| CreatePixelShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreatePixelShader` | `test_get_set_pixel_shader`, `test_unsupported_shaders`, `test_visual_vface_pixel_shader_create_policy` |
-| SetPixelShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetPixelShader` | `test_get_set_pixel_shader` |
-| GetPixelShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetPixelShader` | `test_get_set_pixel_shader` |
-| SetPixelShaderConstantF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetPixelShaderConstantF` | `test_pixel_shader_constant`, `test_shader_constant_apply` |
-| GetPixelShaderConstantF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetPixelShaderConstantF` | |
-| SetPixelShaderConstantI | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetPixelShaderConstantI` | |
-| GetPixelShaderConstantI | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetPixelShaderConstantI` | |
-| SetPixelShaderConstantB | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `SetPixelShaderConstantB` | |
-| GetPixelShaderConstantB | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetPixelShaderConstantB` | |
-| DrawRectPatch | ❌ | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `DrawRectPatch` | returns `D3DERR_INVALIDCALL` (patch tessellation unsupported) |
-| DrawTriPatch | ❌ | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `DrawTriPatch` | returns `D3DERR_INVALIDCALL` |
-| DeletePatch | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `DeletePatch` | returns S_OK |
-| CreateQuery | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateQuery` | `test_query_get_data_size_policy`, `d3d9_queries.cpp` |
+| GetStreamSourceFreq | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetStreamSourceFreq` | `test_stream_source_frequency_state` |
+| SetIndices | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetIndices` | |
+| GetIndices | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetIndices` | |
+| CreatePixelShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreatePixelShader` | `test_get_set_pixel_shader`, `test_unsupported_shaders`, `test_visual_vface_pixel_shader_create_policy` |
+| SetPixelShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetPixelShader` | `test_get_set_pixel_shader` |
+| GetPixelShader | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetPixelShader` | `test_get_set_pixel_shader` |
+| SetPixelShaderConstantF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetPixelShaderConstantF` | `test_pixel_shader_constant`, `test_shader_constant_apply` |
+| GetPixelShaderConstantF | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetPixelShaderConstantF` | |
+| SetPixelShaderConstantI | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetPixelShaderConstantI` | |
+| GetPixelShaderConstantI | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetPixelShaderConstantI` | |
+| SetPixelShaderConstantB | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `SetPixelShaderConstantB` | |
+| GetPixelShaderConstantB | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetPixelShaderConstantB` | |
+| DrawRectPatch | ❌ | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `DrawRectPatch` | returns `D3DERR_INVALIDCALL` (patch tessellation unsupported) |
+| DrawTriPatch | ❌ | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `DrawTriPatch` | returns `D3DERR_INVALIDCALL` |
+| DeletePatch | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `DeletePatch` | returns S_OK |
+| CreateQuery | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateQuery` | `test_query_get_data_size_policy`, `d3d9_queries.cpp` |
 
 ### D.5 IDirect3DDevice9Ex (15 additional methods)
 
 | Method | PE-side | unix-side | conformance | native | Source | Notes |
 |---|---|---|---|---|---|---|
-| SetConvolutionMonoKernel | ❌ | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetConvolutionMonoKernel` | `return E_NOTIMPL` |
-| ComposeRects | ❌ | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `ComposeRects` | `return E_NOTIMPL` |
-| PresentEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_impl.hpp` `PresentEx` | T2 device-lost gate; `test_visual_swapchain_flip_present_policy` indirect |
-| GetGPUThreadPriority | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetGPUThreadPriority` | writes `*p=0` + S_OK |
-| SetGPUThreadPriority | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetGPUThreadPriority` | S_OK |
-| WaitForVBlank | ✅ | ✅ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `WaitForVBlank` | `dxmt9c_device_wait_for_vblank` |
-| CheckResourceResidency | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CheckResourceResidency` | S_OK |
-| SetMaximumFrameLatency | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `SetMaximumFrameLatency` | range [1..30] validated; `test_ex_frame_latency_state` |
-| GetMaximumFrameLatency | ✅ | ❌ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetMaximumFrameLatency` | PE shadow read; `test_ex_frame_latency_state` |
-| CheckDeviceState | ✅ | ✅ | ❌ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CheckDeviceState` | `dxmt9c_device_check_device_state` |
-| CreateRenderTargetEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateRenderTargetEx` | delegates to CreateRenderTarget; `test_create_rt_ds_failure_policy` |
-| CreateOffscreenPlainSurfaceEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateOffscreenPlainSurfaceEx` | T4 shared-handle SYSTEMMEM 1-mip alias; `test_ex_user_memory_*` |
-| CreateDepthStencilSurfaceEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `CreateDepthStencilSurfaceEx` | `test_create_depth_stencil_surface_ex` |
-| ResetEx | ⚠️ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `ResetEx` | T2 (2026-05-08): viewport/scissor reset, `deviceNotReset_=false`; `test_ex_create_reset_mode_validation` |
-| GetDisplayModeEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/d3d9_pe_device_com_cold.cpp` `GetDisplayModeEx` | `test_display_mode_ex_size_filter_smoke` |
+| SetConvolutionMonoKernel | ❌ | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetConvolutionMonoKernel` | `return E_NOTIMPL` |
+| ComposeRects | ❌ | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `ComposeRects` | `return E_NOTIMPL` |
+| PresentEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_impl.hpp` `PresentEx` | T2 device-lost gate; `test_visual_swapchain_flip_present_policy` indirect |
+| GetGPUThreadPriority | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetGPUThreadPriority` | writes `*p=0` + S_OK |
+| SetGPUThreadPriority | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetGPUThreadPriority` | S_OK |
+| WaitForVBlank | ✅ | ✅ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `WaitForVBlank` | `dxmt9c_device_wait_for_vblank` |
+| CheckResourceResidency | 🟡 | ❌ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CheckResourceResidency` | S_OK |
+| SetMaximumFrameLatency | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `SetMaximumFrameLatency` | range [1..30] validated; `test_ex_frame_latency_state` |
+| GetMaximumFrameLatency | ✅ | ❌ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetMaximumFrameLatency` | PE shadow read; `test_ex_frame_latency_state` |
+| CheckDeviceState | ✅ | ✅ | ❌ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CheckDeviceState` | `dxmt9c_device_check_device_state` |
+| CreateRenderTargetEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateRenderTargetEx` | delegates to CreateRenderTarget; `test_create_rt_ds_failure_policy` |
+| CreateOffscreenPlainSurfaceEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateOffscreenPlainSurfaceEx` | T4 shared-handle SYSTEMMEM 1-mip alias; `test_ex_user_memory_*` |
+| CreateDepthStencilSurfaceEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CreateDepthStencilSurfaceEx` | `test_create_depth_stencil_surface_ex` |
+| ResetEx | ⚠️ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `ResetEx` | T2 (2026-05-08): viewport/scissor reset, `deviceNotReset_=false`; `test_ex_create_reset_mode_validation` |
+| GetDisplayModeEx | ✅ | ✅ | ✅ | ❌ | `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `GetDisplayModeEx` | `test_display_mode_ex_size_filter_smoke` |
 
 ### D.6 IDirect3DResource9 (base — 8 methods per derived class)
 
@@ -1606,7 +1606,7 @@ Every IDirect3DResource9-derived implementation (surface, texture variants, buff
 |---|---|---|---|---|---|---|
 | GetDevice | ✅ | ❌ | ✅ | ❌ | `d3d9_pe_device_child_misc.cpp:361` | |
 | Capture | ✅ | ✅ | ✅ | ✅ | `d3d9_pe_device_child_misc.cpp:372` | T1 (2026-05-08) per-stage TSS slice; `test_stateblock_transform_capture_apply`, `test_state_management_*`, `core_stateblock_restore_spec`, `core_device_com_spec` |
-| Apply | ✅ | ✅ | ✅ | ✅ | `src/d3d9/d3d9_pe_device_child_misc.cpp` `D3D9StateBlockImpl::Apply`; `src/d3d9/d3d9_pe_device_com_cold.cpp` `CommitStateBlockApplyForChild` | Predefined blocks remain backend-authoritative; explicit Begin/End blocks republish their typed snapshot through canonical `APPLY_STATE`. `stateblock_explicit_apply_reaches_next_draw` proves texture, stream, FVF, alpha blend, TSS, and sampler state in an actual draw/readback; `pe_stateblock_category_spec` pins publication disposition and FVF/declaration last-writer-wins. |
+| Apply | ✅ | ✅ | ✅ | ✅ | `src/d3d9/pe/d3d9_pe_device_child_misc.cpp` `D3D9StateBlockImpl::Apply`; `src/d3d9/pe/d3d9_pe_device_com_cold.cpp` `CommitStateBlockApplyForChild` | Predefined blocks remain backend-authoritative; explicit Begin/End blocks republish their typed snapshot through canonical `APPLY_STATE`. `stateblock_explicit_apply_reaches_next_draw` proves texture, stream, FVF, alpha blend, TSS, and sampler state in an actual draw/readback; `pe_stateblock_category_spec` pins publication disposition and FVF/declaration last-writer-wins. |
 
 ### D.19 IDirect3DVertexDeclaration9 (2 methods beyond IUnknown)
 
@@ -1681,12 +1681,12 @@ Every method row was verified by ripgrep against the source and test trees. Repr
 
 ```sh
 # All vtbl method declarations on a single PE implementation
-rg -n "STDMETHODCALLTYPE" src/d3d9/d3d9_pe_device.cpp
-rg -n "STDMETHODCALLTYPE" src/d3d9/d3d9_pe_factory.cpp
-rg -n "STDMETHODCALLTYPE" src/d3d9/d3d9_pe_device_child_surface.cpp
-rg -n "STDMETHODCALLTYPE" src/d3d9/d3d9_pe_device_child_buffer.cpp
-rg -n "STDMETHODCALLTYPE" src/d3d9/d3d9_pe_device_child_misc.cpp
-rg -n "STDMETHODCALLTYPE" src/d3d9/d3d9_pe_device_child_shader.cpp
+rg -n "STDMETHODCALLTYPE" src/d3d9/pe/d3d9_pe_device.cpp
+rg -n "STDMETHODCALLTYPE" src/d3d9/pe/d3d9_pe_factory.cpp
+rg -n "STDMETHODCALLTYPE" src/d3d9/pe/d3d9_pe_device_child_surface.cpp
+rg -n "STDMETHODCALLTYPE" src/d3d9/pe/d3d9_pe_device_child_buffer.cpp
+rg -n "STDMETHODCALLTYPE" src/d3d9/pe/d3d9_pe_device_child_misc.cpp
+rg -n "STDMETHODCALLTYPE" src/d3d9/pe/d3d9_pe_device_child_shader.cpp
 
 # Wine reference vtbl ground-truth (every interface)
 grep -n "#define INTERFACE IDirect3D" ~/workspaces/wine/include/d3d9.h

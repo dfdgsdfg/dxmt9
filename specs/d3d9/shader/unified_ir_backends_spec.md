@@ -62,7 +62,7 @@ flowchart LR
 ## 2. Algebraic Data Type Extensions to `IrModule`
 
 All extensions below are defined cleanly inside `dxmt9::ir`
-(`src/dxmt9/dxmt9_shader_ssa_ir.hpp` and companion IR headers) as strongly typed
+(`src/dxmt9/shader/dxmt9_shader_ssa_ir.hpp` and companion IR headers) as strongly typed
 POD/ADT records rather than stringly-typed attributes or backend conditionals.
 
 ### 2.1 Runtime ABI Contract (`IrAbiContract`)
