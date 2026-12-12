@@ -1430,16 +1430,6 @@ public:
       std::span<const BufferReadProofRequest> requests,
       BufferReadProofBatchLimits limits = {}) const noexcept;
 
-  // Per-command-kind bulk marks. Walk the descriptor's resources and stamp
-  // their last-used watermark.
-  void markClearResources(const core::ClearDesc& desc, u64 seqId);
-  void markSurfaceCopyResources(const core::SurfaceCopyDesc& desc, u64 seqId);
-  void markStretchResources(const core::StretchRectDesc& desc, u64 seqId);
-  void markReadbackResources(const core::ReadbackDesc& desc, u64 seqId);
-  void markColorFillResources(const core::ColorFillDesc& desc, u64 seqId);
-  void markDepthResolveResources(const core::DepthResolveDesc& desc, u64 seqId);
-  void markGenerateMipmapsResources(const core::GenerateMipmapsDesc& desc, u64 seqId);
-
 private:
   struct RetiredTexture {
     WMT::Reference<WMT::Texture> texture;

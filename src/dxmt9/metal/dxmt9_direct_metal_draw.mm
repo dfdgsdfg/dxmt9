@@ -32,15 +32,6 @@
 #define DXMT9_UNSAFE_UNRETAINED
 #endif
 
-// Existing counter implementation entry points are not exposed by the header.
-namespace dxmt9::perf {
-void countUniformVsConsts(std::size_t bytes);
-void countUniformPsConsts(std::size_t bytes);
-void countDrawCall(std::uint32_t primitiveType, std::uint32_t primitiveCount,
-                   std::uint64_t vertexCount, bool indexed, bool expandedIndexed,
-                   std::size_t userVertexBytes, std::size_t userIndexBytes);
-}  // namespace dxmt9::perf
-
 namespace dxmt9::direct_wire {
 // Native oracle seam: keep the production diagnostics interfaces unchanged.
 __attribute__((visibility("default"))) std::array<std::uint64_t, 2>

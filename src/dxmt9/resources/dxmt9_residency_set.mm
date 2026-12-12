@@ -89,14 +89,6 @@ void ResidencySetTracker::shutdown() noexcept {
   }
   if (@available(macOS 15.0, *)) {
     @autoreleasepool {
-      auto releaseSet = [](void* raw) {
-        if (!raw) return;
-        id<MTLResidencySet> set = (__bridge id<MTLResidencySet>)raw;
-        [set removeAllAllocations];
-        [set commit];
-        [set endResidency];
-        [set release];
-      };
       if (rawStatic) {
         id<MTLResidencySet> set = (__bridge id<MTLResidencySet>)rawStatic;
         [set removeAllAllocations];
@@ -120,7 +112,6 @@ void ResidencySetTracker::shutdown() noexcept {
       if (rawTransient) {
         [(__bridge id<MTLResidencySet>)rawTransient release];
       }
-      (void)releaseSet;
     }
   }
 }

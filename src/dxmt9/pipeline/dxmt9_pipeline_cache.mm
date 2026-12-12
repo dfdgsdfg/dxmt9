@@ -240,8 +240,7 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info, const ShaderVariant
 }
 
 template <typename Fn>
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>> submitPipelineBuild(
-    Fn&& fn, bool noteArchiveEntryOnSubmit = false) {
+std::shared_future<WMT::Reference<WMT::RenderPipelineState>> submitPipelineBuild(Fn&& fn) {
   if (synchronousPsoCompileEnabled()) {
     std::promise<WMT::Reference<WMT::RenderPipelineState>> promise;
     try {
@@ -250,9 +249,6 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> submitPipelineBuild
       promise.set_exception(std::current_exception());
     }
     return promise.get_future().share();
-  }
-  if (noteArchiveEntryOnSubmit) {
-    archive_prewarm::noteArchiveEntryCompiled();
   }
   return pipelineCompileQueue().submit(std::forward<Fn>(fn));
 }
@@ -1566,7 +1562,11 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipelin
     WMT::Reference<WMT::Device> device, bool opaqueAlpha,
     WMT::Reference<WMT::Archive>* archive, const std::string* archivePath) {
   (void)archivePath;
-  return submitPipelineBuild([device, opaqueAlpha, archive]() mutable {
+  WMT::Reference<WMT::Archive> archiveSnapshot =
+      (archive && *archive) ? *archive : WMT::Reference<WMT::Archive>{};
+  const bool archiveEnabled = archive != nullptr;
+  return submitPipelineBuild(
+      [device, opaqueAlpha, archiveSnapshot = std::move(archiveSnapshot), archiveEnabled]() mutable {
     auto vsLib = shaders::makeLibrary(
         device, shaders::makeTexturedVertexSource(shaders::makeHash("present")));
     auto fsLib = shaders::makeLibrary(
@@ -1580,9 +1580,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipelin
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
     auto resolvedArchive = resolveArchiveForWorker(
-        WMT::Device{device.handle},
-        (archive && *archive) ? *archive : WMT::Reference<WMT::Archive>{},
-        archive != nullptr);
+        WMT::Device{device.handle}, std::move(archiveSnapshot), archiveEnabled);
     WMT::Archive archiveRef =
         resolvedArchive ? WMT::Archive{resolvedArchive.handle} : WMT::Archive{};
     metal_async::Metal4RenderStageFunctions stages{};
@@ -1608,7 +1606,11 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPres
     WMT::Reference<WMT::Device> device, bool opaqueAlpha,
     WMT::Reference<WMT::Archive>* archive, const std::string* archivePath) {
   (void)archivePath;
-  return submitPipelineBuild([device, opaqueAlpha, archive]() mutable {
+  WMT::Reference<WMT::Archive> archiveSnapshot =
+      (archive && *archive) ? *archive : WMT::Reference<WMT::Archive>{};
+  const bool archiveEnabled = archive != nullptr;
+  return submitPipelineBuild(
+      [device, opaqueAlpha, archiveSnapshot = std::move(archiveSnapshot), archiveEnabled]() mutable {
     auto vsLib = shaders::makeLibrary(
         device, shaders::makeTexturedVertexSource(shaders::makeHash("present-gamma")));
     auto fsLib = shaders::makeLibrary(
@@ -1623,9 +1625,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPres
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
     auto resolvedArchive = resolveArchiveForWorker(
-        WMT::Device{device.handle},
-        (archive && *archive) ? *archive : WMT::Reference<WMT::Archive>{},
-        archive != nullptr);
+        WMT::Device{device.handle}, std::move(archiveSnapshot), archiveEnabled);
     WMT::Archive archiveRef =
         resolvedArchive ? WMT::Archive{resolvedArchive.handle} : WMT::Archive{};
     metal_async::Metal4RenderStageFunctions stages{};
