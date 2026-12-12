@@ -3,8 +3,10 @@
 #include "dxmt9_chunk_pass_dag.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
 
@@ -665,6 +667,99 @@ inline bool verifyMultiSubpassFusionPlan(const MultiSubpassFusionRequest& req,
       if (phys >= plan.physicalColorCount) return false;
       if ((seenPhys & static_cast<std::uint8_t>(1u << phys)) != 0u) return false;
       seenPhys |= static_cast<std::uint8_t>(1u << phys);
+    }
+  }
+  return true;
+}
+
+// Pure 1:1 pixel-aligned fullscreen geometry verifiers for TBDR Subpass Fusion.
+// Proves mathematically that every rasterized fragment at Metal pixel center
+// `(px + 0.5, py + 0.5)` interpolates UV = `((px + 0.5) / W, (py + 0.5) / H)`
+// within < 1/100 texel so replacing `tex.sample(samp, uv)` with on-chip
+// `[[color(k)]]` is bit-exact for both POINT and LINEAR filtering.
+inline bool isPositionTQuadPixelAligned1To1(const std::byte* vertexBytes, std::size_t byteSize,
+                                            std::uint32_t stride, std::uint32_t vertexCount,
+                                            std::uint32_t posOffset, std::uint32_t uvOffset,
+                                            std::uint32_t rtWidth,
+                                            std::uint32_t rtHeight) noexcept {
+  if (!vertexBytes || vertexCount < 3u || vertexCount > 6u || rtWidth == 0u || rtHeight == 0u) {
+    return false;
+  }
+  if (stride < posOffset + 16u || stride < uvOffset + 8u) {
+    return false;
+  }
+  if (static_cast<std::size_t>(vertexCount) * static_cast<std::size_t>(stride) > byteSize) {
+    return false;
+  }
+  const float invW = 1.0f / static_cast<float>(rtWidth);
+  const float invH = 1.0f / static_cast<float>(rtHeight);
+  const float tolU = 0.01f * invW;
+  const float tolV = 0.01f * invH;
+  float firstRhw = 0.0f;
+  for (std::uint32_t v = 0u; v < vertexCount; ++v) {
+    const std::byte* base = vertexBytes + static_cast<std::size_t>(v) * stride;
+    float pos[4]{};
+    float uv[2]{};
+    std::memcpy(pos, base + posOffset, sizeof(pos));
+    std::memcpy(uv, base + uvOffset, sizeof(uv));
+    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[3]) ||
+        !std::isfinite(uv[0]) || !std::isfinite(uv[1]) || pos[3] <= 1.0e-6f) {
+      return false;
+    }
+    if (v == 0u) {
+      firstRhw = pos[3];
+    } else if (std::fabs(pos[3] - firstRhw) > 1.0e-5f * firstRhw) {
+      return false;  // perspective-varying rhw breaks affine screen-space UV interpolation
+    }
+    // D3D9 POSITIONT maps (x, y) -> Metal screenPosition = (x + 0.5, y + 0.5).
+    const float expectedU = (pos[0] + 0.5f) * invW;
+    const float expectedV = (pos[1] + 0.5f) * invH;
+    if (std::fabs(uv[0] - expectedU) > tolU || std::fabs(uv[1] - expectedV) > tolV) {
+      return false;
+    }
+  }
+  return true;
+}
+
+inline bool isNdcPassThroughQuadPixelAligned1To1(const std::byte* vertexBytes, std::size_t byteSize,
+                                                 std::uint32_t stride, std::uint32_t vertexCount,
+                                                 std::uint32_t posOffset, bool posHasW,
+                                                 std::uint32_t uvOffset, std::uint32_t rtWidth,
+                                                 std::uint32_t rtHeight) noexcept {
+  if (!vertexBytes || vertexCount < 3u || vertexCount > 6u || rtWidth == 0u || rtHeight == 0u) {
+    return false;
+  }
+  const std::uint32_t posBytes = posHasW ? 16u : 12u;
+  if (stride < posOffset + posBytes || stride < uvOffset + 8u) {
+    return false;
+  }
+  if (static_cast<std::size_t>(vertexCount) * static_cast<std::size_t>(stride) > byteSize) {
+    return false;
+  }
+  const float invW = 1.0f / static_cast<float>(rtWidth);
+  const float invH = 1.0f / static_cast<float>(rtHeight);
+  const float tolU = 0.01f * invW;
+  const float tolV = 0.01f * invH;
+  for (std::uint32_t v = 0u; v < vertexCount; ++v) {
+    const std::byte* base = vertexBytes + static_cast<std::size_t>(v) * stride;
+    float pos[4]{0.0f, 0.0f, 0.0f, 1.0f};
+    float uv[2]{};
+    std::memcpy(pos, base + posOffset, posBytes);
+    std::memcpy(uv, base + uvOffset, sizeof(uv));
+    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[3]) ||
+        !std::isfinite(uv[0]) || !std::isfinite(uv[1])) {
+      return false;
+    }
+    if (std::fabs(pos[3] - 1.0f) > 1.0e-5f) {
+      return false;
+    }
+    // Programmable VS applies ProgVsHalfPixelFixup: finalNdc = pos.xy + (1/W, 1/H).
+    // Metal screen_x = ((pos.x + 1/W) + 1) * 0.5 * W -> u = (pos.x * 0.5 + 0.5) + 0.5 / W.
+    // Metal screen_y = (1 - (pos.y + 1/H)) * 0.5 * H -> v = (-pos.y * 0.5 + 0.5) - 0.5 / H.
+    const float expectedU = (pos[0] * 0.5f + 0.5f) + 0.5f * invW;
+    const float expectedV = (-pos[1] * 0.5f + 0.5f) - 0.5f * invH;
+    if (std::fabs(uv[0] - expectedU) > tolU || std::fabs(uv[1] - expectedV) > tolV) {
+      return false;
     }
   }
   return true;

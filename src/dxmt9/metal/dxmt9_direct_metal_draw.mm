@@ -1329,7 +1329,31 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
         if (!samplers[s]) continue;
         samplerMask |= (1u << s);
       }
+      std::array<bool, 16> samplerIs2D{};
+      samplerIs2D.fill(true);
+      std::array<std::int8_t, 16> psInputTexcoord{};
+      psInputTexcoord.fill(-1);
+      std::array<std::int8_t, 16> directSamplerTc{};
+      directSamplerTc.fill(-1);  // -1 = unseen, 0..7 = direct texcoord, -2 = disqualified
       for (const auto& instruction : module.instructions) {
+        if (instruction.opcode == kD3DSIO_DCL && instruction.operands.size() >= 2) {
+          const u32 semTok = instruction.operands[0];
+          const u32 regTok = instruction.operands[1];
+          const auto dst = decodeRegisterRef(regTok, module.stage);
+          if (dst.kind == D3DRegisterKind::Sampler && dst.index < 16u) {
+            const u32 texType = (semTok & 0x78000000u) >> 27u;
+            samplerIs2D[dst.index] = (texType == 0u || texType == 2u);  // default or D3DSTT_2D
+          } else if (module.major >= 3u && decodeRegisterType(regTok) == kD3DSPR_INPUT &&
+                     dst.index < 16u) {
+            const u32 usage = (semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
+            const u32 usageIdx =
+                (semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
+            if (usage == kD3DDeclUsageTexcoord && usageIdx < 8u) {
+              psInputTexcoord[dst.index] = static_cast<std::int8_t>(usageIdx);
+            }
+          }
+          continue;
+        }
         if (instruction.opcode == kD3DSIO_TEXBEM || instruction.opcode == kD3DSIO_TEXBEML ||
             instruction.opcode == kD3DSIO_BEM) {
           result.readsFfpPs = true;
@@ -1343,24 +1367,82 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
             result.psWritesDepth = true;
           }
         }
+        if (isTextureSampleOpcode(instruction.opcode)) {
+          const u32 s = textureSamplerIndex(instruction, module.stage);
+          if (s < 16u) {
+            bool directOk = false;
+            std::int8_t tcIdx = -1;
+            if (instruction.opcode == kD3DSIO_TEX && module.major >= 2u &&
+                instruction.controls == 0u && instruction.operands.size() >= 3u && samplerIs2D[s]) {
+              const u32 coordTok = instruction.operands[1];
+              const bool hasRel =
+                  instruction.relAddrTokens.size() > 1u && instruction.relAddrTokens[1] != 0u;
+              const u32 srcMod = decodeSourceModifier(coordTok);
+              const auto swiz = decodeSwizzle(coordTok);
+              if (!hasRel && srcMod == 0u && swiz[0] == 0u && swiz[1] == 1u) {
+                const u32 regType = decodeRegisterType(coordTok);
+                const u32 regIdx = decodeRegisterIndex(coordTok);
+                if (module.major == 2u && regType == kD3DSPR_ADDR && regIdx < 8u) {
+                  tcIdx = static_cast<std::int8_t>(regIdx);
+                  directOk = true;
+                } else if (module.major >= 3u && regType == kD3DSPR_INPUT && regIdx < 16u &&
+                           psInputTexcoord[regIdx] >= 0) {
+                  tcIdx = psInputTexcoord[regIdx];
+                  directOk = true;
+                }
+              }
+            }
+            if (!directOk) {
+              directSamplerTc[s] = -2;
+            } else if (directSamplerTc[s] == -1) {
+              directSamplerTc[s] = tcIdx;
+            } else if (directSamplerTc[s] != tcIdx) {
+              directSamplerTc[s] = -2;
+            }
+          }
+        }
+      }
+      for (std::size_t s = 0u; s < 16u; ++s) {
+        result.psDirectTexcoordSamplerInput[s] =
+            (directSamplerTc[s] >= 0) ? directSamplerTc[s] : static_cast<std::int8_t>(-1);
       }
       result.psLivenessNoFog = translator::collectTranslatedFragmentVaryingLiveness(module, false);
       result.psLivenessWithFog = translator::collectTranslatedFragmentVaryingLiveness(module, true);
       result.hasPsLiveness = true;
     } else {
+      std::array<std::int8_t, 16> vsOutSemantic{};
+      vsOutSemantic.fill(-1);  // -2 = POSITION, 0..7 = TEXCOORD[k]
+      bool vsHasControlFlow = false;
+      bool vsPosDirectOk = false;
+      bool vsPosTouched = false;
+      std::array<std::int8_t, 8> vsPassTc{};
+      vsPassTc.fill(-1);  // -1 = unseen, 0..7 = direct input TC, -2 = disqualified
       for (const auto& instruction : module.instructions) {
         if (instruction.opcode == kD3DSIO_DCL && instruction.operands.size() >= 2) {
           const u32 semanticToken = instruction.operands[0];
           const auto dst = decodeRegisterRef(instruction.operands[1], module.stage);
+          const u32 usage = (semanticToken & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
+          const u32 usageIdx =
+              (semanticToken & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
           if (dst.kind == D3DRegisterKind::Input && dst.index < 16u) {
             result.vertexInputs.dclMask |= static_cast<std::uint16_t>(1u << dst.index);
-            result.vertexInputs.usage[dst.index] = static_cast<std::uint8_t>(
-                (semanticToken & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT);
-            result.vertexInputs.usageIndex[dst.index] = static_cast<std::uint8_t>(
-                (semanticToken & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT);
+            result.vertexInputs.usage[dst.index] = static_cast<std::uint8_t>(usage);
+            result.vertexInputs.usageIndex[dst.index] = static_cast<std::uint8_t>(usageIdx);
             result.vertexInputs.valid = true;
+          } else if (module.major >= 3u && dst.kind == D3DRegisterKind::TexCoordOut &&
+                     dst.index < 16u) {
+            if (usage == kD3DDeclUsagePosition && usageIdx == 0u) {
+              vsOutSemantic[dst.index] = -2;
+            } else if (usage == kD3DDeclUsageTexcoord && usageIdx < 8u) {
+              vsOutSemantic[dst.index] = static_cast<std::int8_t>(usageIdx);
+            }
           }
           continue;
+        }
+        if (instruction.opcode == kD3DSIO_IF || instruction.opcode == kD3DSIO_IFC ||
+            instruction.opcode == kD3DSIO_LOOP || instruction.opcode == kD3DSIO_REP ||
+            instruction.opcode == kD3DSIO_CALL || instruction.opcode == kD3DSIO_CALLNZ) {
+          vsHasControlFlow = true;
         }
         if (instruction.opcode != kD3DSIO_COMMENT && instruction.opcode != kD3DSIO_PHASE &&
             instruction.opcode != kD3DSIO_DEF && instruction.opcode != kD3DSIO_DEFI &&
@@ -1376,10 +1458,72 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
               result.vertexInputs.readMask |= static_cast<std::uint16_t>(1u << reg.index);
             }
           }
+          if (opcodeWritesFirstOperand(instruction.opcode) && !instruction.operands.empty()) {
+            const u32 dstTok = instruction.operands[0];
+            const auto dst = decodeRegisterRef(dstTok, module.stage);
+            const bool isPosOut =
+                (dst.kind == D3DRegisterKind::RastOut && dst.index == 0u) ||
+                (module.major >= 3u && dst.kind == D3DRegisterKind::TexCoordOut &&
+                 dst.index < 16u && vsOutSemantic[dst.index] == -2);
+            std::int8_t outTc = -1;
+            if (module.major < 3u && dst.kind == D3DRegisterKind::TexCoordOut && dst.index < 8u) {
+              outTc = static_cast<std::int8_t>(dst.index);
+            } else if (module.major >= 3u && dst.kind == D3DRegisterKind::TexCoordOut &&
+                       dst.index < 16u && vsOutSemantic[dst.index] >= 0) {
+              outTc = vsOutSemantic[dst.index];
+            }
+            if (isPosOut) {
+              bool ok = false;
+              if (!vsPosTouched && instruction.opcode == kD3DSIO_MOV &&
+                  instruction.operands.size() >= 2u && decodeDestModifier(dstTok) == 0u &&
+                  (decodeWriteMask(dstTok) & 0xfu) == 0xfu) {
+                const u32 srcTok = instruction.operands[1];
+                const auto src = decodeRegisterRef(srcTok, module.stage);
+                const auto swiz = decodeSwizzle(srcTok);
+                if (src.kind == D3DRegisterKind::Input && src.index < 16u &&
+                    (result.vertexInputs.dclMask & (1u << src.index)) != 0u &&
+                    result.vertexInputs.usage[src.index] == kD3DDeclUsagePosition &&
+                    result.vertexInputs.usageIndex[src.index] == 0u &&
+                    decodeSourceModifier(srcTok) == 0u && swiz[0] == 0u && swiz[1] == 1u &&
+                    swiz[2] == 2u && swiz[3] == 3u) {
+                  ok = true;
+                }
+              }
+              vsPosTouched = true;
+              vsPosDirectOk = ok;
+            } else if (outTc >= 0 && outTc < 8) {
+              bool ok = false;
+              std::int8_t srcTc = -1;
+              if (vsPassTc[outTc] == -1 && instruction.opcode == kD3DSIO_MOV &&
+                  instruction.operands.size() >= 2u && decodeDestModifier(dstTok) == 0u &&
+                  (decodeWriteMask(dstTok) & 0x3u) == 0x3u) {
+                const u32 srcTok = instruction.operands[1];
+                const auto src = decodeRegisterRef(srcTok, module.stage);
+                const auto swiz = decodeSwizzle(srcTok);
+                if (src.kind == D3DRegisterKind::Input && src.index < 16u &&
+                    (result.vertexInputs.dclMask & (1u << src.index)) != 0u &&
+                    result.vertexInputs.usage[src.index] == kD3DDeclUsageTexcoord &&
+                    result.vertexInputs.usageIndex[src.index] < 8u &&
+                    decodeSourceModifier(srcTok) == 0u && swiz[0] == 0u && swiz[1] == 1u) {
+                  srcTc = static_cast<std::int8_t>(result.vertexInputs.usageIndex[src.index]);
+                  ok = true;
+                }
+              }
+              vsPassTc[outTc] = ok ? srcTc : static_cast<std::int8_t>(-2);
+            }
+          }
         }
         if (!isTextureSampleOpcode(instruction.opcode)) continue;
         const u32 s = textureSamplerIndex(instruction, module.stage);
         if (s < kMaxVertexTextureSamplers) samplerMask |= (1u << (kVertexTextureSampler0 + s));
+      }
+      if (!vsHasControlFlow && !result.vertexInputs.indexedInputRead && samplerMask == 0u &&
+          vsPosDirectOk) {
+        result.vsIsDirectNdcPassThrough = true;
+        for (std::size_t t = 0u; t < 8u; ++t) {
+          result.vsPassthroughTexcoord[t] =
+              (vsPassTc[t] >= 0) ? vsPassTc[t] : static_cast<std::int8_t>(-1);
+        }
       }
     }
     result.samplerMask = samplerMask;
@@ -1549,6 +1693,259 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncod
     }
   }
   return resolveSampledTextureMaskForShaders(s.vertexShader, s.pixelShader, ffpStageMask);
+}
+
+SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
+    const DirectEncodeState& s, std::uint32_t recordType,
+    const D9CCommandChunkWireDrawHeader& drawHeader,
+    std::span<const DirectWireHandleRef> resolvedHandles,
+    std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+    std::span<const std::byte> upVertexBytes,
+    std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
+    std::uint32_t rtHeight) {
+  (void)resolvedHandles;
+  SubpassDrawFusionCheck out{};
+  if (passLoweringMode_ != PassLoweringMode::Tbdr || !s.pixelShader || rtWidth == 0u ||
+      rtHeight == 0u || earlierWrittenOwningIds.empty()) {
+    return out;
+  }
+  if (debug::forcePixelVFlip() || debug::forceTextureWhite() ||
+      debug::forceFullscreenVertexShader() || debug::forceFragmentShaderColor()) {
+    return out;
+  }
+  if (s.viewport.x != 0u || s.viewport.y != 0u || s.viewport.width != rtWidth ||
+      s.viewport.height != rtHeight) {
+    return out;
+  }
+  if (s.renderStates[RS_SRGB_WRITE_ENABLE] != 0u) {
+    return out;
+  }
+  if (recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP &&
+      recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE) {
+    return out;
+  }
+  const auto topology = static_cast<PrimitiveType>(drawHeader.primitiveType);
+  std::uint32_t vertexCount = 0u;
+  if (topology == PrimitiveType::TriangleList) {
+    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) return out;
+    vertexCount = drawHeader.primitiveCount * 3u;
+  } else if (topology == PrimitiveType::TriangleStrip) {
+    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) return out;
+    vertexCount = drawHeader.primitiveCount + 2u;
+  } else {
+    return out;
+  }
+
+  auto adapter = cachedDrawAdapter_;
+  if (!adapter.resolvePixelShader) {
+    DirectQueryIssueAdapter qTmp{};
+    DirectPresentDescAdapter pTmp{};
+    queue_.copyDirectAdapters(adapter, qTmp, pTmp);
+    cachedDrawAdapter_ = adapter;
+  }
+  if (!adapter.resolvePixelShader) return out;
+
+  ShaderRef psRef{};
+  if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) return out;
+  const CachedShaderUsage psUsage = resolveShaderUsage(psRef, false);
+
+  CachedShaderUsage vsUsage{};
+  if (s.vertexShader) {
+    if (!adapter.resolveVertexShader) return out;
+    ShaderRef vsRef{};
+    if (!adapter.resolveVertexShader(adapter.userdata, s.vertexShader, vsRef)) return out;
+    vsUsage = resolveShaderUsage(vsRef, true);
+    if (!vsUsage.vsIsDirectNdcPassThrough) return out;
+  }
+
+  auto isEarlierWritten = [&](std::uint64_t owningId) noexcept -> bool {
+    if (owningId == 0u) return false;
+    for (std::uint64_t id : earlierWrittenOwningIds) {
+      if (id == owningId) return true;
+    }
+    return false;
+  };
+
+  // Refuse if vertex stage samples any texture produced by an earlier subpass.
+  std::uint32_t vsSamp = vsUsage.samplerMask >> kVertexTextureSampler0;
+  for (std::uint32_t v = 0u; v < kMaxVertexTextureSamplers; ++v) {
+    if ((vsSamp & (1u << v)) == 0u) continue;
+    const core::Handle texH = s.textures[kVertexTextureSampler0 + v];
+    if (texH && isEarlierWritten(resolveSampledTextureOwningId(texH))) {
+      return out;
+    }
+  }
+
+  std::array<std::int8_t, kMaxTileReadsPerSubpass> requiredTc{};
+  requiredTc.fill(-1);
+  std::uint32_t psSamp = psUsage.samplerMask & 0xffffu;
+  for (std::uint32_t stage = 0u; stage < kMaxFragmentSamplers; ++stage) {
+    if ((psSamp & (1u << stage)) == 0u) continue;
+    const core::Handle texH = s.textures[stage];
+    if (!texH) continue;
+    const std::uint64_t owningId = resolveSampledTextureOwningId(texH);
+    if (!isEarlierWritten(owningId)) continue;
+
+    // This sampler reads an earlier subpass RT -> MUST satisfy strict 1:1 tile-read proof.
+    const std::int8_t tcIdx = psUsage.psDirectTexcoordSamplerInput[stage];
+    if (tcIdx < 0 || tcIdx >= 8) return out;
+    if (s.samplerStates[stage][SAMP_SRGB_TEXTURE] != 0u) return out;
+    if (s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4) return out;
+    const auto* texRec = findCachedTexture(texH.value);
+    if (!texRec || !texRec->texture) return out;
+    if (texRec->desc.type != TextureType::TwoD || texRec->desc.width != rtWidth ||
+        texRec->desc.height != rtHeight || texRec->desc.levels > 1u) {
+      return out;
+    }
+    if ((texRec->desc.usage & core::UsageDepthStencil) != 0u) return out;
+    if (texRec->desc.format == Format::X8R8G8B8 || texRec->desc.format == Format::X8B8G8R8) {
+      return out;
+    }
+    for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
+      if (out.tileInputOwningIds[r] == owningId) {
+        return out;  // duplicate sampler aliasing same RT in one subpass -> fail closed
+      }
+    }
+    if (out.tileInputCount >= kMaxTileReadsPerSubpass) return out;
+    const std::uint8_t slot = out.tileInputCount++;
+    out.tileInputSamplers[slot] = static_cast<std::uint8_t>(stage);
+    out.tileInputOwningIds[slot] = owningId;
+    requiredTc[slot] = tcIdx;
+  }
+
+  if (out.tileInputCount == 0u) return out;
+
+  // Resolve stream-0 vertex bytes and stride for geometry 1:1 proof.
+  const std::byte* vertexBytes = nullptr;
+  std::size_t vertexByteSize = 0u;
+  std::uint32_t stride = 0u;
+  if (recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP) {
+    vertexBytes = upVertexBytes.data();
+    vertexByteSize = upVertexBytes.size();
+    stride = drawHeader.stride;
+  } else {
+    const auto& st0 = s.streams[0];
+    if (!st0.handle || st0.stride == 0u) return out;
+    stride = st0.stride;
+    const std::uint64_t startByte =
+        static_cast<std::uint64_t>(st0.offset) +
+        static_cast<std::uint64_t>(drawHeader.startVertex) * static_cast<std::uint64_t>(stride);
+    const std::size_t needBytes =
+        static_cast<std::size_t>(vertexCount) * static_cast<std::size_t>(stride);
+    for (const auto& snap : bufferSnapshots) {
+      if (snap.buffer == st0.handle && snap.contentsAddress != 0u && snap.size >= startByte &&
+          snap.size - startByte >= needBytes) {
+        vertexBytes =
+            reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(snap.contentsAddress)) +
+            startByte;
+        vertexByteSize = snap.size - startByte;
+        break;
+      }
+    }
+    if (!vertexBytes) {
+      const auto* bufRec = findCachedBuffer(st0.handle.value);
+      if (bufRec && bufRec->contents != nullptr && bufRec->desc.size >= startByte &&
+          bufRec->desc.size - startByte >= needBytes) {
+        vertexBytes = static_cast<const std::byte*>(bufRec->contents) + startByte;
+        vertexByteSize = bufRec->desc.size - startByte;
+      }
+    }
+  }
+  if (!vertexBytes || stride == 0u) return out;
+
+  // Resolve stream-0 Position / Texcoord byte offsets from VertexDecl or FVF.
+  bool foundPos = false;
+  bool posIsPretransformed = false;
+  bool posHasW = false;
+  std::uint32_t posOffset = 0u;
+  std::array<std::int32_t, 8> uvOffsets{};
+  uvOffsets.fill(-1);
+
+  if (s.vertexDeclaration && adapter.resolveVertexDecl) {
+    VertexDeclSnapshot decl{};
+    if (!adapter.resolveVertexDecl(adapter.userdata, s.vertexDeclaration, decl)) return out;
+    for (std::uint32_t e = 0u; e < decl.elements.count && e < decl.elements.data.size(); ++e) {
+      const auto& el = decl.elements.data[e];
+      if (el.stream != 0u || el.method != 0u) continue;
+      if (el.usage == ffp::kD3DDeclUsagePositionT && el.usageIndex == 0u && el.type == 3u) {
+        foundPos = true;
+        posIsPretransformed = true;
+        posHasW = true;
+        posOffset = el.offset;
+      } else if (el.usage == ffp::kD3DDeclUsagePosition && el.usageIndex == 0u &&
+                 (el.type == 2u || el.type == 3u)) {
+        foundPos = true;
+        posIsPretransformed = false;
+        posHasW = (el.type == 3u);
+        posOffset = el.offset;
+      } else if (el.usage == ffp::kD3DDeclUsageTexcoord && el.usageIndex < 8u &&
+                 (el.type == 1u || el.type == 2u || el.type == 3u)) {
+        uvOffsets[el.usageIndex] = static_cast<std::int32_t>(el.offset);
+      }
+    }
+  } else if (s.fvf != 0u) {
+    const std::uint32_t posMask = s.fvf & 0x000eu;
+    std::uint32_t off = 0u;
+    if (posMask == 0x0004u) {  // D3DFVF_XYZRHW
+      foundPos = true;
+      posIsPretransformed = true;
+      posHasW = true;
+      posOffset = 0u;
+      off = 16u;
+    } else if (posMask == 0x0002u) {  // D3DFVF_XYZ
+      foundPos = true;
+      posIsPretransformed = false;
+      posHasW = false;
+      posOffset = 0u;
+      off = 12u;
+    } else {
+      return out;
+    }
+    if ((s.fvf & 0x0010u) != 0u) off += 12u;  // D3DFVF_NORMAL
+    if ((s.fvf & 0x0020u) != 0u) off += 4u;   // D3DFVF_PSIZE
+    if ((s.fvf & 0x0040u) != 0u) off += 4u;   // D3DFVF_DIFFUSE
+    if ((s.fvf & 0x0080u) != 0u) off += 4u;   // D3DFVF_SPECULAR
+    const std::uint32_t texCount = (s.fvf >> 8u) & 0xfu;
+    for (std::uint32_t t = 0u; t < texCount && t < 8u; ++t) {
+      const std::uint32_t fmtBits = (s.fvf >> (16u + t * 2u)) & 0x3u;
+      const std::uint32_t comps = (fmtBits == 0u) ? 2u : (fmtBits == 1u) ? 3u : (fmtBits == 2u) ? 4u : 1u;
+      if (comps >= 2u) {
+        uvOffsets[t] = static_cast<std::int32_t>(off);
+      }
+      off += comps * 4u;
+    }
+  }
+
+  if (!foundPos) return out;
+  if (!s.vertexShader) {
+    if (!posIsPretransformed) return out;
+    for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
+      const std::int8_t tc = requiredTc[r];
+      if (tc < 0 || tc >= 8 || uvOffsets[tc] < 0) return out;
+      if (!isPositionTQuadPixelAligned1To1(vertexBytes, vertexByteSize, stride, vertexCount,
+                                           posOffset, static_cast<std::uint32_t>(uvOffsets[tc]),
+                                           rtWidth, rtHeight)) {
+        return out;
+      }
+    }
+  } else {
+    if (posIsPretransformed) return out;
+    for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
+      const std::int8_t outTc = requiredTc[r];
+      if (outTc < 0 || outTc >= 8) return out;
+      const std::int8_t inTc = vsUsage.vsPassthroughTexcoord[outTc];
+      if (inTc < 0 || inTc >= 8 || uvOffsets[inTc] < 0) return out;
+      if (!isNdcPassThroughQuadPixelAligned1To1(vertexBytes, vertexByteSize, stride, vertexCount,
+                                               posOffset, posHasW,
+                                               static_cast<std::uint32_t>(uvOffsets[inTc]), rtWidth,
+                                               rtHeight)) {
+        return out;
+      }
+    }
+  }
+
+  out.eligible = true;
+  return out;
 }
 
 void MetalDirectBackendOps::prefetchLookaheadShaders(
@@ -1911,6 +2308,12 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           source.halfSampleSafeMask = key.halfSampleSafeMask;
           source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
           source.multisampleMaskActive = key.multisampleMaskActive;
+          if (activeFusedSubpassActive_) {
+            source.fusedTileInputSamplers = key.fusedTileInputSamplers;
+            source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
+            source.fusedTileInputSampler = key.fusedTileInputSampler;
+            source.fusedTileLogicalSlot = key.fusedTileLogicalSlot;
+          }
           auto& archive = queue_.shaderArchive();
           auto dev = WMT::Reference<WMT::Device>(queue_.device());
           if (cache.prefetchDrawPipeline(dev, key, std::move(source), &archive.reference())) {
@@ -2530,6 +2933,14 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       resolvedVsOut.pointSize = isPointPrim;
       key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
     }
+    if (activeFusedSubpassActive_) {
+      key.usesColorAttachmentMapping = true;
+      key.fusedTileInputSamplers = activeSubpassFusedTileSamplers_;
+      key.fusedTileLogicalSlots = activeSubpassFusedTileLogicalSlots_;
+      key.fusedTilePixelFormats = activeSubpassFusedTileFormats_;
+      key.fusedTileInputSampler = activeSubpassFusedTileSamplers_[0];
+      key.fusedTileLogicalSlot = activeSubpassFusedTileLogicalSlots_[0];
+    }
     const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
     lodBiasBecameActive = key.samplerLodBias && !lastBoundSamplerLodBias_;
     lastBoundSamplerLodBias_ = key.samplerLodBias;
@@ -2572,6 +2983,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           source.halfSampleSafeMask = key.halfSampleSafeMask;
           source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
           source.multisampleMaskActive = key.multisampleMaskActive;
+          if (activeFusedSubpassActive_) {
+            source.fusedTileInputSamplers = key.fusedTileInputSamplers;
+            source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
+            source.fusedTileInputSampler = key.fusedTileInputSampler;
+            source.fusedTileLogicalSlot = key.fusedTileLogicalSlot;
+          }
           auto& archive = queue_.shaderArchive();
           auto device = WMT::Reference<WMT::Device>(queue_.device());
           builtPso = cache
@@ -3368,10 +3785,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           ? ((has(s.encoderDirty, DirectDirtyMask::Samplers) ? 0xfffffu : s.dirtySamplerMask) &
              0xfffffu)
           : 0u;
-  if (u32 tsMask = texDirtyMask | sampDirtyMask; tsMask != 0u) {
-    const std::uint32_t sampledMask = texDirtyMask && activeWriteTextures_.count != 0
-                                          ? resolveSampledTextureMask(s)
-                                          : 0xffffffffu;
+  const u32 effectiveTexDirtyMask = texDirtyMask | activeSubpassFusedSamplerMask_;
+  if (u32 tsMask = effectiveTexDirtyMask | sampDirtyMask; tsMask != 0u) {
+    const std::uint32_t sampledMask =
+        (effectiveTexDirtyMask && activeWriteTextures_.count != 0 ? resolveSampledTextureMask(s)
+                                                                  : 0xffffffffu) &
+        ~activeSubpassFusedSamplerMask_;
     std::optional<WMT::Reference<WMT::Device>> samplerDevice;
     std::array<WMT::Texture, kMaxFragmentSamplers> fragTexToBind{};
     std::array<u64, kMaxFragmentSamplers> fragTexGpuIds{};
@@ -3389,14 +3808,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       const unsigned i = std::countr_zero(tsMask);
       tsMask &= tsMask - 1;
       const u32 bit = 1u << i;
-      if (texDirtyMask & bit) {
+      if (effectiveTexDirtyMask & bit) {
         WMT::Texture texture;
         u64 texGpuId = 0u;
-        // Skip binding an active render attachment into an unsampled slot so
+        // Skip binding an active render attachment into an unsampled or tile-fused slot so
         // Metal validation sees no attachment/sampled-texture aliasing.
+        const bool suppressFusedTileAlias = (activeSubpassFusedSamplerMask_ & bit) != 0u;
         const bool suppressUnusedAlias =
-            !(sampledMask & bit) && activeWriteTextures_.count != 0 &&
-            hasActivePassRawHazard(activeWriteTextures_, s.textures[i].value);
+            suppressFusedTileAlias ||
+            (!(sampledMask & bit) && activeWriteTextures_.count != 0 &&
+             hasActivePassRawHazard(activeWriteTextures_, s.textures[i].value));
         if (suppressUnusedAlias) {
           suppressedAliasTexMask_ |= bit;
         } else {

@@ -404,8 +404,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     const bool clearing = clear && (clear->aspects & 1u) && clear->renderTargets[i] == rts[i];
     const bool hasResolve = static_cast<bool>(s->resolveTexture);
     const bool discardColor = tbdr && ((hints.colorDiscardMask & (1u << i)) != 0u);
-    const bool deferColor =
-        tbdr && !hasResolve && !discardColor && ((hints.deferColorStoreMask & (1u << i)) != 0u);
+    const bool deferColor = tbdr && !discardColor && (!hasResolve || !s->isMemoryless) &&
+                            ((hints.deferColorStoreMask & (1u << i)) != 0u);
     const bool allowDontCareColor =
         tbdr ? ((s->undefinedAspectMask & 1u) != 0u) : ((s->undefinedAspectMask & 8u) != 0u);
     const MTLLoadAction colorLoad =
@@ -611,6 +611,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         reusablePassDesc4_ = (void*)desc4;
       }
       if (desc4) {
+        (void)metal4::setRenderPassSupportColorAttachmentMapping((__bridge void*)desc4, false);
         const MTLClearColor mtlClearColor = MTLClearColorMake(color.r, color.g, color.b, color.a);
         for (std::size_t i = 0; i < colorAttach.size(); ++i) {
           MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[i];
@@ -642,6 +643,13 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
                   static_cast<std::uint32_t>(colorAttach[i].storeAction));
             }
           }
+        }
+        for (std::size_t i = colorAttach.size(); i < kMaxPhysicalColorAttachments; ++i) {
+          MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[i];
+          ca.texture = nil;
+          ca.resolveTexture = nil;
+          ca.loadAction = MTLLoadActionDontCare;
+          ca.storeAction = MTLStoreActionDontCare;
         }
         if (dsHasDepth) {
           MTLRenderPassDepthAttachmentDescriptor* da = desc4.depthAttachment;
@@ -854,8 +862,11 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
           const std::uint8_t bit = static_cast<std::uint8_t>(1u << i);
           if ((activeColorStorePendingMask_ & bit) != 0u) {
             const bool discardC = (colorDiscardMask & bit) != 0u;
+            const bool hasResolve = (activeColorResolveMask_ & bit) != 0u;
             const MTLStoreAction colorAction =
-                discardC ? MTLStoreActionDontCare : MTLStoreActionStore;
+                hasResolve ? (discardC ? MTLStoreActionMultisampleResolve
+                                       : MTLStoreActionStoreAndMultisampleResolve)
+                           : (discardC ? MTLStoreActionDontCare : MTLStoreActionStore);
             [enc4 setColorStoreAction:colorAction atIndex:i];
             pool.updateSurfaceUndefinedAspectMask(activeRts_[i], discardC ? 0u : 1u,
                                                   discardC ? 1u : 0u);
@@ -896,10 +907,14 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
         if (activeHazardDsReadId_ != 0u) {
           closeReads[closeReadCount++] = activeHazardDsReadId_;
         }
+        const std::span<const std::uint64_t> closeWrites =
+            (activeFusedHazardWriteCount_ > 0u)
+                ? std::span<const std::uint64_t>(activeFusedHazardWrites_.data(),
+                                                 activeFusedHazardWriteCount_)
+                : std::span<const std::uint64_t>(activeHazardWrites_.owningTextures.data(),
+                                                 activeHazardWrites_.count);
         const auto fenceUpd = cbHazardTracker_.recordRenderPass(
-            std::span<const std::uint64_t>(activeHazardWrites_.owningTextures.data(),
-                                           activeHazardWrites_.count),
-            std::span<const std::uint64_t>(closeReads.data(), closeReadCount),
+            closeWrites, std::span<const std::uint64_t>(closeReads.data(), closeReadCount),
             !activePassHints_.valid || activePassHints_.readsAllTextures,
             activePassHints_.hasVertexSampledTex);
         updateMetal4RenderFence(activeMetal4RenderEncoder_, fenceUpd);
@@ -914,9 +929,17 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   activePassHints_ = {};
   activeWriteTextures_ = {};
   activeHazardWrites_ = {};
+  activeFusedHazardWrites_ = {};
+  activeFusedHazardWriteCount_ = 0u;
   activeHazardDsReadId_ = 0u;
   passDeferredTexHazardMask_ = 0u;
   activeColorFormats_ = {};
+  activePhysicalColorFormats_ = {};
+  activeFusedSubpassActive_ = false;
+  activeSubpassFusedTileSamplers_.fill(0xffu);
+  activeSubpassFusedTileLogicalSlots_.fill(0xffu);
+  activeSubpassFusedTileFormats_ = {};
+  activeSubpassFusedSamplerMask_ = 0u;
   activeDepthFormat_ = activeStencilFormat_ = WMTPixelFormatInvalid;
   activeWidth_ = activeHeight_ = 0;
   activeSampleCount_ = 1;
@@ -1198,6 +1221,479 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     }
   }
   if (!dsOk) return logDirectWireFailure(activeSeqId_);
+  return true;
+}
+
+bool MetalDirectBackendOps::resolveSubpassSurfaceMeta(core::Handle surface,
+                                                      SubpassSurfaceMeta& out) const {
+  out = {};
+  if (!surface || passLoweringMode_ != PassLoweringMode::Tbdr) return false;
+  const auto* s = findCachedSurface(surface.value);
+  if (!s || !s->texture || s->desc.depthStencil || s->resolveTexture) return false;
+  const auto sc = std::max(1u, core::sampleCount(s->desc.multiSampleType));
+  if (sc != 1u) return false;
+  out.handle = surface.value;
+  out.owningTex = resolveOwningTextureId(surface);
+  out.width = s->desc.width;
+  out.height = s->desc.height;
+  out.sampleCount = static_cast<std::uint8_t>(sc);
+  return out.owningTex != 0u && out.width > 0u && out.height > 0u;
+}
+
+bool MetalDirectBackendOps::openFusedSubpassRenderPass(
+    const MultiSubpassFusionPlan& plan,
+    const std::array<std::optional<PendingClearState>, kMaxFusedSubpasses>& stageClears,
+    core::Handle sharedDs, const PassDagHints& mergedHints, ActivePassWriteTextures& writesOut,
+    bool& outStencilAttached, bool* outDepthAttached) {
+  writesOut = {};
+  outStencilAttached = false;
+  if (outDepthAttached) *outDepthAttached = false;
+  if (failed_ || renderPassOpen_ || passLoweringMode_ != PassLoweringMode::Tbdr || !plan.eligible ||
+      plan.physicalColorCount == 0u || plan.physicalColorCount > kMaxPhysicalColorAttachments ||
+      plan.stageCount < 2u || plan.stageCount > kMaxFusedSubpasses) {
+    return false;
+  }
+  closeComputeEncoder();
+
+  struct PendingPhysColor {
+    core::Handle rtHandle{};
+    std::uint64_t owningId = 0u;
+    id<MTLTexture> tex = nil;
+    WMTPixelFormat format = WMTPixelFormatInvalid;
+    MTLLoadAction loadAction = MTLLoadActionLoad;
+    MTLStoreAction storeAction = MTLStoreActionStore;
+    bool clearing = false;
+    std::uint32_t clearColorARGB = 0u;
+  };
+  std::array<PendingPhysColor, kMaxPhysicalColorAttachments> physAttach{};
+  std::uint32_t width = 0u, height = 0u;
+  auto& pool = queue_.pool();
+
+  for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
+    const core::Handle rtH{plan.physicalRtHandles[p]};
+    const auto* s = findCachedSurface(rtH.value);
+    if (!s || !s->texture || s->desc.depthStencil || s->resolveTexture) {
+      return false;
+    }
+    const auto sc = std::max(1u, core::sampleCount(s->desc.multiSampleType));
+    if (sc != 1u) return false;
+    if (p == 0u) {
+      width = s->desc.width;
+      height = s->desc.height;
+    } else if (s->desc.width != width || s->desc.height != height) {
+      return false;
+    }
+
+    // Find the first subpass that writes physical slot `p` to check for an eligible clear.
+    bool clearing = false;
+    std::uint32_t clearARGB = 0u;
+    for (std::uint8_t sp = 0u; sp < plan.stageCount; ++sp) {
+      bool writtenHere = false;
+      for (std::uint8_t l = 0u; l < 4u; ++l) {
+        if (plan.logicalToPhysical[sp][l] == p) {
+          writtenHere = true;
+          if (stageClears[sp].has_value() && (stageClears[sp]->aspects & 1u) != 0u &&
+              stageClears[sp]->renderTargets[l] == rtH) {
+            clearing = true;
+            clearARGB = stageClears[sp]->colorARGB;
+          }
+          break;
+        }
+      }
+      if (writtenHere) break;
+    }
+
+    const bool elided = ((plan.elidedStorePhysicalMask & static_cast<std::uint8_t>(1u << p)) != 0u) ||
+                        !plan.physicalLiveAfterChain[p];
+    const bool allowDontCareLoad = (s->undefinedAspectMask & 1u) != 0u;
+    const MTLLoadAction loadAction =
+        clearing ? MTLLoadActionClear
+                 : (allowDontCareLoad ? MTLLoadActionDontCare : MTLLoadActionLoad);
+    const MTLStoreAction storeAction = elided ? MTLStoreActionDontCare : MTLStoreActionStore;
+    const bool needPrivate = (loadAction == MTLLoadActionLoad || storeAction == MTLStoreActionStore);
+    if (s->isMemoryless && needPrivate) {
+      if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), rtH,
+                                                  activeSeqId_)) {
+        return logDirectWireFailure(activeSeqId_);
+      }
+      s = findCachedSurface(rtH.value);
+      if (!s || !s->texture) return logDirectWireFailure(activeSeqId_);
+    }
+
+    id<MTLTexture> mtlTex = metal_direct::mtlTexture(s->texture);
+    physAttach[p].rtHandle = rtH;
+    physAttach[p].owningId = resolveOwningTextureId(rtH);
+    physAttach[p].tex = mtlTex;
+    physAttach[p].format = static_cast<WMTPixelFormat>([mtlTex pixelFormat]);
+    physAttach[p].loadAction = loadAction;
+    physAttach[p].storeAction = storeAction;
+    physAttach[p].clearing = clearing;
+    physAttach[p].clearColorARGB = clearARGB;
+
+    if (loadAction == MTLLoadActionClear || loadAction == MTLLoadActionDontCare) {
+      crossFrameLedger_.noteFullClear(physAttach[p].owningId, 1u);
+    } else {
+      crossFrameLedger_.noteReadOrLoad(physAttach[p].owningId, 1u);
+    }
+  }
+
+  // Optional shared depth-stencil attachment (identical across fused subpasses or only used by one).
+  id<MTLTexture> dsMtlTex = nil;
+  WMTPixelFormat depthFormat = WMTPixelFormatInvalid, stencilFormat = WMTPixelFormatInvalid;
+  bool dsHasDepth = false, dsHasStencil = false;
+  bool dsClearDepth = false, dsClearStencil = false;
+  bool depthEagerDiscard = false, stencilEagerDiscard = false;
+  MTLLoadAction depthLoad = MTLLoadActionLoad, stencilLoad = MTLLoadActionLoad;
+  MTLStoreAction depthStore = MTLStoreActionStore, stencilStore = MTLStoreActionStore;
+  double dsClearDepthVal = 1.0;
+  std::uint32_t dsClearStencilVal = 0u;
+
+  if (sharedDs) {
+    const auto* s = findCachedSurface(sharedDs.value);
+    if (!s || !s->texture || !s->desc.depthStencil) return false;
+    const auto dsSamples = std::max(1u, core::sampleCount(s->desc.multiSampleType));
+    if (dsSamples != 1u || s->desc.width < width || s->desc.height < height) return false;
+    const PendingClearState* dsClear =
+        (stageClears[0].has_value() && stageClears[0]->depthStencil == sharedDs) ? &*stageClears[0]
+                                                                                 : nullptr;
+    if (dsClear) {
+      dsClearDepthVal = dsClear->z;
+      dsClearStencilVal = dsClear->stencil;
+    }
+    const bool hasDepthAspect = convert::formatHasDepthAspect(s->desc.format);
+    const bool hasStencilAspect = convert::formatHasStencilAspect(s->desc.format);
+    dsClearDepth = hasDepthAspect && dsClear && ((dsClear->aspects & 2u) != 0u);
+    dsClearStencil = hasStencilAspect && dsClear && ((dsClear->aspects & 4u) != 0u);
+    const bool needDepthAttach =
+        hasDepthAspect && (dsClearDepth || !mergedHints.valid || mergedHints.passUsesDepth);
+    const bool needStencilAttach =
+        hasStencilAspect && (dsClearStencil || !mergedHints.valid || mergedHints.passUsesStencil);
+    dsHasDepth = needDepthAttach;
+    dsHasStencil = needStencilAttach;
+    if (!dsHasDepth && !dsHasStencil) {
+      sharedDs = core::Handle{};
+    } else {
+      if (dsHasDepth) {
+        depthEagerDiscard = (mergedHints.dsDiscardMask & 2u) != 0u;
+        depthLoad = dsClearDepth
+                        ? MTLLoadActionClear
+                        : (((s->undefinedAspectMask & 2u) != 0u) ? MTLLoadActionDontCare
+                                                                 : MTLLoadActionLoad);
+        depthStore = depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore;
+      }
+      if (dsHasStencil) {
+        stencilEagerDiscard = (mergedHints.dsDiscardMask & 4u) != 0u;
+        stencilLoad = dsClearStencil
+                          ? MTLLoadActionClear
+                          : (((s->undefinedAspectMask & 4u) != 0u) ? MTLLoadActionDontCare
+                                                                   : MTLLoadActionLoad);
+        stencilStore = stencilEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore;
+      }
+      const bool dsNeedsPrivate =
+          (dsHasDepth && (depthLoad == MTLLoadActionLoad || depthStore != MTLStoreActionDontCare)) ||
+          (dsHasStencil &&
+           (stencilLoad == MTLLoadActionLoad || stencilStore != MTLStoreActionDontCare));
+      if (s->isMemoryless && dsNeedsPrivate) {
+        if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), sharedDs,
+                                                    activeSeqId_)) {
+          return logDirectWireFailure(activeSeqId_);
+        }
+        s = findCachedSurface(sharedDs.value);
+        if (!s || !s->texture) return logDirectWireFailure(activeSeqId_);
+      }
+      dsMtlTex = metal_direct::mtlTexture(s->texture);
+      const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([dsMtlTex pixelFormat]);
+      if (dsHasDepth) depthFormat = dsFmt;
+      if (dsHasStencil) stencilFormat = dsFmt;
+      const std::uint64_t dsOwnerId = resolveOwningTextureId(sharedDs);
+      if (dsHasDepth) {
+        if (dsClearDepth || depthLoad == MTLLoadActionDontCare) {
+          crossFrameLedger_.noteFullClear(dsOwnerId, 2u);
+        } else {
+          crossFrameLedger_.noteReadOrLoad(dsOwnerId, 2u);
+        }
+      }
+      if (dsHasStencil) {
+        if (dsClearStencil || stencilLoad == MTLLoadActionDontCare) {
+          crossFrameLedger_.noteFullClear(dsOwnerId, 4u);
+        } else {
+          crossFrameLedger_.noteReadOrLoad(dsOwnerId, 4u);
+        }
+      }
+    }
+  }
+
+  if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
+
+  std::array<std::uint64_t, kMaxPhysicalColorAttachments + 1u> fusedHazardWrites{};
+  std::uint8_t fusedHazardWriteCount = 0u;
+  for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
+    if (physAttach[p].owningId != 0u && fusedHazardWriteCount < fusedHazardWrites.size()) {
+      fusedHazardWrites[fusedHazardWriteCount++] = physAttach[p].owningId;
+    }
+  }
+  const bool dsWrittenInPass =
+      sharedDs && (dsHasDepth || dsHasStencil) &&
+      (dsClearDepth || dsClearStencil || !mergedHints.valid || mergedHints.passWritesDepth ||
+       mergedHints.passWritesStencil);
+  std::uint64_t hazardDsReadId = 0u;
+  if (sharedDs) {
+    const std::uint64_t dsOwnId = resolveOwningTextureId(sharedDs);
+    if (dsWrittenInPass && fusedHazardWriteCount < fusedHazardWrites.size()) {
+      fusedHazardWrites[fusedHazardWriteCount++] = dsOwnId;
+    } else if (!dsWrittenInPass && (dsHasDepth || dsHasStencil)) {
+      hazardDsReadId = dsOwnId;
+    }
+  }
+
+  // External reads exclude internal physical attachments produced inside this fused pass.
+  std::array<std::uint64_t, 21> passReads{};
+  std::size_t passReadCount = 0u;
+  for (std::uint8_t k = 0u; k < mergedHints.sampledTexCount && k < 20u; ++k) {
+    const std::uint64_t tid = mergedHints.sampledTexIds[k];
+    bool isInternalFused = false;
+    for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
+      if (physAttach[p].owningId == tid) {
+        isInternalFused = true;
+        break;
+      }
+    }
+    if (!isInternalFused) {
+      passReads[passReadCount++] = tid;
+      std::uint8_t readAspect = 1u;
+      if (const auto* texRec = findCachedTexture(tid)) {
+        if ((texRec->desc.usage & core::UsageDepthStencil) != 0u) readAspect = 2u;
+      } else if (const auto* surfRec = findCachedSurface(tid)) {
+        if (surfRec->desc.depthStencil) readAspect = 2u;
+      }
+      crossFrameLedger_.noteReadOrLoadIfTracked(tid, readAspect);
+    }
+  }
+  if (hazardDsReadId != 0u) {
+    passReads[passReadCount++] = hazardDsReadId;
+  }
+
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      MTL4RenderPassDescriptor* desc4 = reusablePassDesc4_
+                                            ? (__bridge MTL4RenderPassDescriptor*)reusablePassDesc4_
+                                            : [[MTL4RenderPassDescriptor alloc] init];
+      if (desc4 && !reusablePassDesc4_) {
+        reusablePassDesc4_ = (void*)desc4;
+      }
+      if (desc4) {
+        if (!metal4::setRenderPassSupportColorAttachmentMapping((__bridge void*)desc4, true)) {
+          return false;
+        }
+        for (std::uint8_t p = 0u; p < kMaxPhysicalColorAttachments; ++p) {
+          MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[p];
+          if (p >= plan.physicalColorCount || !physAttach[p].tex) {
+            ca.texture = nil;
+            ca.resolveTexture = nil;
+            ca.loadAction = MTLLoadActionDontCare;
+            ca.storeAction = MTLStoreActionDontCare;
+            continue;
+          }
+          ca.texture = physAttach[p].tex;
+          ca.resolveTexture = nil;
+          ca.loadAction = physAttach[p].loadAction;
+          ca.storeAction = physAttach[p].storeAction;
+          if (physAttach[p].clearing) {
+            const auto cc = clearColor(physAttach[p].clearColorARGB);
+            ca.clearColor = MTLClearColorMake(cc.r, cc.g, cc.b, cc.a);
+          }
+          const bool discardC = (physAttach[p].storeAction == MTLStoreActionDontCare);
+          pool.updateSurfaceUndefinedAspectMask(physAttach[p].rtHandle, discardC ? 0u : 1u,
+                                                discardC ? 1u : 0u);
+          if (countersEnabled_) {
+            perf::countRenderPassStoreActionColor(
+                static_cast<std::uint32_t>(physAttach[p].storeAction));
+          }
+        }
+        if (dsHasDepth) {
+          MTLRenderPassDepthAttachmentDescriptor* da = desc4.depthAttachment;
+          da.texture = dsMtlTex;
+          da.loadAction = depthLoad;
+          da.storeAction = depthStore;
+          da.clearDepth = dsClearDepthVal;
+          pool.updateSurfaceUndefinedAspectMask(sharedDs, depthEagerDiscard ? 0u : 2u,
+                                                depthEagerDiscard ? 2u : 0u);
+        } else {
+          MTLRenderPassDepthAttachmentDescriptor* da = desc4.depthAttachment;
+          da.texture = nil;
+          da.loadAction = MTLLoadActionDontCare;
+          da.storeAction = MTLStoreActionDontCare;
+        }
+        if (dsHasStencil) {
+          MTLRenderPassStencilAttachmentDescriptor* sa = desc4.stencilAttachment;
+          sa.texture = dsMtlTex;
+          sa.loadAction = stencilLoad;
+          sa.storeAction = stencilStore;
+          sa.clearStencil = dsClearStencilVal;
+          pool.updateSurfaceUndefinedAspectMask(sharedDs, stencilEagerDiscard ? 0u : 4u,
+                                                stencilEagerDiscard ? 4u : 0u);
+        } else {
+          MTLRenderPassStencilAttachmentDescriptor* sa = desc4.stencilAttachment;
+          sa.texture = nil;
+          sa.loadAction = MTLLoadActionDontCare;
+          sa.storeAction = MTLStoreActionDontCare;
+        }
+        desc4.renderTargetWidth = width;
+        desc4.renderTargetHeight = height;
+        desc4.visibilityResultBuffer = nil;
+        desc4.visibilityResultType = MTLVisibilityResultTypeReset;
+
+        id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
+        id<MTL4RenderCommandEncoder> rawEnc4 =
+            cb4 ? [cb4 renderCommandEncoderWithDescriptor:desc4] : nil;
+        if (!rawEnc4) {
+          return logDirectWireFailure(activeSeqId_);
+        }
+        const auto barrierPlan = cbHazardTracker_.planRenderPass(
+            std::span<const std::uint64_t>(fusedHazardWrites.data(), fusedHazardWriteCount),
+            std::span<const std::uint64_t>(passReads.data(), passReadCount),
+            !mergedHints.valid || mergedHints.readsAllTextures, mergedHints.hasVertexSampledTex);
+        waitMetal4RenderBarrierPlan((__bridge void*)rawEnc4, barrierPlan);
+        [rawEnc4 setArgumentTable:(__bridge id<MTL4ArgumentTable>)activeMetal4_.vsTable
+                         atStages:MTLRenderStageVertex];
+        [rawEnc4 setArgumentTable:(__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable
+                         atStages:MTLRenderStageFragment];
+        const std::uint64_t texEpoch = pool.textureArenaEpoch();
+        if (texEpoch != lastTableTexEpoch_) {
+          bindingShadow_.invalidateAllTextures();
+          boundTexShapes_ = {};
+          boundWritableTexMask_ = 0u;
+          suppressedAliasTexMask_ = 0u;
+          tableTexInvalidated_ = true;
+          lastTableTexEpoch_ = texEpoch;
+        }
+        const std::uint64_t bufEpoch = pool.bufferArenaEpoch();
+        if (bufEpoch != lastTableBufEpoch_) {
+          bindingShadow_.invalidateAllStreams();
+          cachedIbViewValid_ = false;
+          tableBufInvalidated_ = true;
+          lastTableBufEpoch_ = bufEpoch;
+        }
+        if (!metal4::applyColorAttachmentMap((__bridge void*)rawEnc4, plan.logicalToPhysical[0],
+                                             kMaxPhysicalColorAttachments)) {
+          [rawEnc4 endEncoding];
+          return logDirectWireFailure(activeSeqId_);
+        }
+        activeMetal4RenderEncoder_ = (void*)[rawEnc4 retain];
+      }
+    }
+  }
+  if (!activeMetal4RenderEncoder_) return logDirectWireFailure(activeSeqId_);
+
+  activePhysicalColorFormats_ = {};
+  for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
+    activePhysicalColorFormats_[p] = physAttach[p].format;
+  }
+  activeColorFormats_ = {};
+  activeRts_ = {};
+  ActivePassWriteTextures sub0Writes{};
+  for (std::uint8_t l = 0u; l < 4u; ++l) {
+    const std::uint8_t phys = plan.logicalToPhysical[0][l];
+    if (phys < plan.physicalColorCount) {
+      activeColorFormats_[l] = activePhysicalColorFormats_[phys];
+      activeRts_[l] = physAttach[phys].rtHandle;
+      if (sub0Writes.count < sub0Writes.owningTextures.size()) {
+        sub0Writes.owningTextures[sub0Writes.count++] = physAttach[phys].owningId;
+      }
+    }
+  }
+  if (sharedDs && sub0Writes.count < sub0Writes.owningTextures.size()) {
+    sub0Writes.owningTextures[sub0Writes.count++] = resolveOwningTextureId(sharedDs);
+  }
+
+  activeFusedHazardWrites_ = fusedHazardWrites;
+  activeFusedHazardWriteCount_ = fusedHazardWriteCount;
+  activeHazardWrites_ = sub0Writes;
+  activeHazardDsReadId_ = hazardDsReadId;
+  activePassHasVisibilityBuffer_ = false;
+  activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
+  activeDepthFormat_ = depthFormat;
+  activeStencilFormat_ = stencilFormat;
+  activeWidth_ = width;
+  activeHeight_ = height;
+  activeSampleCount_ = 1u;
+  activeDs_ = sharedDs;
+  activePassHints_ = mergedHints;
+  activePassHints_.sampledTexCount = static_cast<std::uint8_t>(
+      std::min<std::size_t>(passReadCount, activePassHints_.sampledTexIds.size()));
+  for (std::uint8_t k = 0u; k < activePassHints_.sampledTexCount; ++k) {
+    activePassHints_.sampledTexIds[k] = passReads[k];
+  }
+  writesOut = activeWriteTextures_ = sub0Writes;
+  passTexRevalidateMask_ |= suppressedAliasTexMask_ | boundWritableTexMask_;
+  passDeferredTexHazardMask_ = 0u;
+  resetPerPassEncoderBindings();
+  activeFusedSubpassActive_ = true;
+  activeSubpassFusedTileSamplers_.fill(0xffu);
+  activeSubpassFusedTileLogicalSlots_.fill(0xffu);
+  activeSubpassFusedTileFormats_ = {};
+  activeSubpassFusedSamplerMask_ = 0u;
+  renderPassOpen_ = true;
+  activeCbHasEncodedWork_ = true;
+  activeColorStorePendingMask_ = 0u;
+  activeColorDiscardMask_ = 0u;
+  activeColorResolveMask_ = 0u;
+  activeDepthStorePending_ = false;
+  activeStencilStorePending_ = false;
+  activeDepthEagerDiscard_ = depthEagerDiscard;
+  activeStencilEagerDiscard_ = stencilEagerDiscard;
+  outStencilAttached = dsHasStencil;
+  if (outDepthAttached) *outDepthAttached = dsHasDepth;
+  if (countersEnabled_) perf::countRenderPassBegin();
+  return true;
+}
+
+bool MetalDirectBackendOps::advanceFusedSubpass(
+    std::uint8_t subpassIndex, const MultiSubpassFusionPlan& plan,
+    const std::array<core::Handle, 4>& logicalRts,
+    const std::array<std::uint8_t, kMaxTileReadsPerSubpass>& tileInputSamplers) {
+  if (!renderPassOpen_ || !activeFusedSubpassActive_ || !activeMetal4RenderEncoder_ ||
+      subpassIndex >= plan.stageCount) {
+    return false;
+  }
+  if (!metal4::applyColorAttachmentMap(activeMetal4RenderEncoder_,
+                                       plan.logicalToPhysical[subpassIndex],
+                                       kMaxPhysicalColorAttachments)) {
+    return logDirectWireFailure(activeSeqId_);
+  }
+  activeRts_ = logicalRts;
+  activeColorFormats_ = {};
+  for (std::uint8_t l = 0u; l < 4u; ++l) {
+    const std::uint8_t phys = plan.logicalToPhysical[subpassIndex][l];
+    if (phys < plan.physicalColorCount) {
+      activeColorFormats_[l] = activePhysicalColorFormats_[phys];
+    }
+  }
+  activeSubpassFusedTileSamplers_.fill(0xffu);
+  activeSubpassFusedTileLogicalSlots_.fill(0xffu);
+  activeSubpassFusedTileFormats_ = {};
+  activeSubpassFusedSamplerMask_ = 0u;
+  const std::uint8_t trCount =
+      std::min<std::uint8_t>(plan.tileReadCount[subpassIndex], kMaxTileReadsPerSubpass);
+  for (std::uint8_t r = 0u; r < trCount; ++r) {
+    const std::uint8_t samp = tileInputSamplers[r];
+    const std::uint8_t logSlot = plan.tileReadLogicalSlot[subpassIndex][r];
+    const std::uint8_t phys =
+        (logSlot < kMaxPhysicalColorAttachments) ? plan.logicalToPhysical[subpassIndex][logSlot]
+                                                 : kInvalidPhysicalAttachment;
+    if (samp >= core::kMaxFragmentSamplers || logSlot >= kMaxPhysicalColorAttachments ||
+        phys >= plan.physicalColorCount) {
+      return false;
+    }
+    activeSubpassFusedTileSamplers_[r] = samp;
+    activeSubpassFusedTileLogicalSlots_[r] = logSlot;
+    activeSubpassFusedTileFormats_[r] = static_cast<std::uint32_t>(activePhysicalColorFormats_[phys]);
+    activeSubpassFusedSamplerMask_ |= (1u << samp);
+  }
+  // Force PSO re-selection for the new subpass logical attachment layout / tile inputs.
+  hasLastPsoKey_ = false;
+  lastPsoKey_ = {};
+  bindingShadow_.lastBoundPsoHandle = NULL_OBJECT_HANDLE;
   return true;
 }
 

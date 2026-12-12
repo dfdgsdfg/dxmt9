@@ -64,6 +64,7 @@ public:
     std::uint64_t surfDstOwningTex = 0u;
     std::uint64_t surfDstHandle = 0u;
     bool surfDstFullOverwrite = false;
+    bool surfSrcIsMsaaResolve = false;
     bool presentSourceIsMsaa = false;
     bool discardDepthStencilOnPresent = false;
     bool discardBackbufferOnPresent = true;
@@ -82,6 +83,8 @@ public:
     bool hasVertexSampledTex = false;
     bool openAtChunkEnd = false;
     bool isLookahead = false;
+    // Bit i is 1 iff tracked_[i] has color aspect (bit 0) live immediately AFTER this event.
+    std::uint64_t postEventLiveColorBitset = ~0ull;
     PassDagHints hints{};
   };
 
@@ -134,6 +137,21 @@ public:
       }
     }
     return nullptr;
+  }
+
+  // Returns true if the color aspect of `owningId` may be read after `eventIndex`.
+  // Conservatively returns true if the DAG is invalid, out-of-range, or untracked.
+  bool isColorLiveAfterEvent(std::uint32_t eventIndex, std::uint64_t owningId) const noexcept {
+    if (!valid_ || eventIndex >= eventCount_ || owningId == 0u) return true;
+    const std::uint64_t liveBits = events_[eventIndex].postEventLiveColorBitset;
+    bool found = false;
+    for (std::uint32_t i = 0u; i < trackedCount_; ++i) {
+      if (tracked_[i].owningId == owningId) {
+        found = true;
+        if ((liveBits & (1ull << i)) != 0u) return true;
+      }
+    }
+    return !found;
   }
 
   // Bitmask of aspects (1=Color, 2=Depth, 4=Stencil) proven dead at the start
@@ -926,6 +944,7 @@ public:
           std::uint64_t dstId = 0u;
           std::uint64_t dstHandle = 0u;
           bool dstFullOverwrite = false;
+          bool srcIsMsaaResolve = false;
           bool decoded = false;
           if (rec.type == D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE &&
               payload.size() >= sizeof(D9CCommandRecordUploadTextureSubresource)) {
@@ -942,6 +961,12 @@ public:
             dstId = resolveSurfaceIdx(w.dstHandleIndex);
             dstHandle = resolveSurfaceHandle(w.dstHandleIndex);
             dstFullOverwrite = (!w.hasDstRect && dstHandle != 0u && srcId != dstId);
+            if constexpr (!std::is_same_v<std::decay_t<ResolveSurfaceIsMsaaFn>, std::nullptr_t>) {
+              if (w.srcHandleIndex != D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX &&
+                  w.srcHandleIndex < curHandles.size() && curHandles[w.srcHandleIndex].handle) {
+                srcIsMsaaResolve = resolveSurfaceIsMsaa(curHandles[w.srcHandleIndex].handle);
+              }
+            }
             decoded = (srcId != 0u || dstId != 0u);
           } else if (rec.type == D9C_COMMAND_RECORD_COLOR_FILL &&
                      payload.size() >= sizeof(D9CCommandChunkWireColorFill)) {
@@ -987,6 +1012,7 @@ public:
             surfEv.surfDstOwningTex = dstId;
             surfEv.surfDstHandle = dstHandle;
             surfEv.surfDstFullOverwrite = dstFullOverwrite;
+            surfEv.surfSrcIsMsaaResolve = srcIsMsaaResolve;
             surfEv.isLookahead = inLookahead;
             if (!inLookahead) {
               surfEv.firstSegmentRecordIndex = nextSegmentStart;
@@ -1020,7 +1046,7 @@ public:
       events_[activePassEventIndex].openAtChunkEnd =
           chunkEndCanDefer && !hasPresent && !hasReadback;
     }
-    if (!chunkEndCanDefer || hasPresent || hasReadback) {
+    if (!chunkEndCanDefer || hasPresent || hasReadback || lookaheadChunks.empty()) {
       if (!flushPendingClearEvent()) return false;
     }
 
@@ -1162,7 +1188,10 @@ private:
         } else if (ev.surfDstOwningTex != 0u) {
           setLiveByOwningId(ev.surfDstOwningTex, 0x7u);
         }
-        if (ev.surfSrcOwningTex != 0u) {
+        // StretchRect from an MSAA color surface reads its 1x resolveTexture,
+        // NOT the raw 4x MSAA sample buffer — keep MSAA sample store elidable
+        // (MTLStoreActionMultisampleResolve + Memoryless) when no other pass reads it.
+        if (ev.surfSrcOwningTex != 0u && !ev.surfSrcIsMsaaResolve) {
           setLiveByOwningId(ev.surfSrcOwningTex, 0x7u);
         }
         continue;
@@ -1190,6 +1219,13 @@ private:
       }
 
       // EventKind::Pass
+      std::uint64_t postColorLive = 0u;
+      for (std::uint32_t ti = 0u; ti < trackedCount_; ++ti) {
+        if ((tracked_[ti].liveMask & 1u) != 0u) {
+          postColorLive |= (1ull << ti);
+        }
+      }
+      ev.postEventLiveColorBitset = postColorLive;
       ev.hints.valid = true;
       ev.hints.passUsesDepth = ev.usesDepth;
       ev.hints.passUsesStencil = ev.usesStencil;

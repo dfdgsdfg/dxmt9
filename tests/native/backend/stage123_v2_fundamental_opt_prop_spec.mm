@@ -903,6 +903,153 @@ void testCycle3FixedPointSsaPostAbiTrimAndFsVolatile() {
           "post-ABI VS StoreOutput dead-lane zeroing must DCE unused .z/.w sin()");
 }
 
+// ---------------------------------------------------------------------------
+// Suite 8: 1:1 Geometry Proofs, Multi-Tile-Read MSL Lowering & Flat Ledger DOD
+// ---------------------------------------------------------------------------
+void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
+  using namespace dxmt9::direct_wire;
+  namespace ir = dxmt9::ir;
+
+  // 1) POSITIONT 1:1 geometry verifier (valid + shifted/scaled/perspective-rhw/oversize reject).
+  struct PosTUv {
+    float x, y, z, rhw;
+    float u, v;
+  };
+  constexpr std::uint32_t kW = 64u, kH = 32u;
+  const std::array<PosTUv, 4> validPosT = {{
+      {-0.5f, -0.5f, 0.5f, 1.0f, 0.0f, 0.0f},
+      {63.5f, -0.5f, 0.5f, 1.0f, 1.0f, 0.0f},
+      {-0.5f, 31.5f, 0.5f, 1.0f, 0.0f, 1.0f},
+      {63.5f, 31.5f, 0.5f, 1.0f, 1.0f, 1.0f},
+  }};
+  require(isPositionTQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(validPosT.data()),
+                                          sizeof(validPosT), sizeof(PosTUv), 4u, 0u, 16u, kW, kH),
+          "exact D3D9 POSITIONT 1:1 quad must verify");
+
+  auto shiftedPosT = validPosT;
+  shiftedPosT[1].u += 0.02f;
+  require(!isPositionTQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(shiftedPosT.data()),
+                                           sizeof(shiftedPosT), sizeof(PosTUv), 4u, 0u, 16u, kW,
+                                           kH),
+          "shifted POSITIONT UV must fail closed");
+
+  auto perspPosT = validPosT;
+  perspPosT[2].rhw = 0.5f;
+  require(!isPositionTQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(perspPosT.data()),
+                                           sizeof(perspPosT), sizeof(PosTUv), 4u, 0u, 16u, kW, kH),
+          "perspective-varying rhw must fail closed");
+
+  // 2) Programmable pass-through NDC 1:1 verifier (with ProgVsHalfPixelFixup).
+  struct NdcUv {
+    float x, y, z, w;
+    float u, v;
+  };
+  const float du = 0.5f / static_cast<float>(kW);
+  const float dv = -0.5f / static_cast<float>(kH);
+  const std::array<NdcUv, 3> validNdcTri = {{
+      {-1.0f, 1.0f, 0.0f, 1.0f, 0.0f + du, 0.0f + dv},
+      {3.0f, 1.0f, 0.0f, 1.0f, 2.0f + du, 0.0f + dv},
+      {-1.0f, -3.0f, 0.0f, 1.0f, 0.0f + du, 2.0f + dv},
+  }};
+  require(isNdcPassThroughQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(validNdcTri.data()), sizeof(validNdcTri),
+              sizeof(NdcUv), 3u, 0u, true, 16u, kW, kH),
+          "exact programmable NDC pass-through fullscreen triangle must verify");
+
+  auto badW = validNdcTri;
+  badW[1].w = 2.0f;
+  require(!isNdcPassThroughQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(badW.data()),
+                                                sizeof(badW), sizeof(NdcUv), 3u, 0u, true, 16u, kW,
+                                                kH),
+          "non-unit W must fail closed");
+
+  // 3) Multi-tile-read MSL lowering (3 tile inputs [[color(1..3)]] from samplers s0, s1, s2).
+  ir::IrModule psMod{};
+  psMod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  psMod.major = 3u;
+  psMod.minor = 0u;
+  psMod.hash = 0x5B9A5503ull;
+  psMod.inputs.push_back(ir::InputDecl{
+      .id = ir::InputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::InputSemantic::Texcoord,
+      .usageIndex = 0u,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  psMod.outputs.push_back(ir::OutputDecl{
+      .id = ir::OutputId{0u},
+      .registerIndex = 0u,
+      .semantic = ir::OutputSemantic::Color,
+      .usageIndex = 0u,
+      .type = ir::ValueType::f32Ty(4u),
+  });
+  for (std::uint32_t s = 0u; s < 3u; ++s) {
+    psMod.samplers.push_back(ir::SamplerDecl{
+        .id = ir::SamplerId{s},
+        .index = s,
+        .textureType = dxmt9::core::TextureType::TwoD,
+    });
+  }
+  psMod.blocks.push_back(ir::BasicBlock{.id = ir::BlockId{0u}, .label = "entry"});
+  auto addPs = [&](ir::ValueType ty, ir::InstPayload p) -> ir::ValueId {
+    const std::uint32_t id = static_cast<std::uint32_t>(psMod.instructions.size());
+    const ir::ValueId res = ty.isVoid() ? ir::ValueId{} : ir::ValueId{id};
+    psMod.instructions.push_back(
+        ir::IrInstruction{.result = res, .type = ty, .payload = std::move(p)});
+    psMod.blocks[0].instIndices.push_back(id);
+    return res;
+  };
+  const auto uv = addPs(ir::ValueType::f32Ty(4u), ir::LoadInput{ir::InputId{0u}});
+  const auto t0 = addPs(ir::ValueType::f32Ty(4u),
+                        ir::SampleTex{.sampler = ir::SamplerId{0u}, .coord = uv});
+  const auto t1 = addPs(ir::ValueType::f32Ty(4u),
+                        ir::SampleTex{.sampler = ir::SamplerId{1u}, .coord = uv});
+  const auto t2 = addPs(ir::ValueType::f32Ty(4u),
+                        ir::SampleTex{.sampler = ir::SamplerId{2u}, .coord = uv});
+  const auto sum01 = addPs(ir::ValueType::f32Ty(4u), ir::BinaryOp{ir::BinaryKind::Add, t0, t1});
+  const auto sum012 = addPs(ir::ValueType::f32Ty(4u), ir::BinaryOp{ir::BinaryKind::Add, sum01, t2});
+  addPs(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, sum012});
+  psMod.blocks[0].terminator = ir::Return{};
+  psMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
+
+  dxmt9::drawshader::ShaderSourceContext psCtx{};
+  psCtx.textures[0] = psCtx.textures[1] = psCtx.textures[2] = true;
+  psCtx.textureTypes[0] = psCtx.textureTypes[1] = psCtx.textureTypes[2] =
+      dxmt9::core::TextureType::TwoD;
+  psCtx.fusedTileInputSamplers = {0u, 1u, 2u, 0xffu};
+  psCtx.fusedTileLogicalSlots = {1u, 2u, 3u, 0xffu};
+  ir::lowerRuntimeAbi(psMod, nullptr, psCtx);
+  const std::string multiTileMsl = ir::tryEmitRuntimeMsl(psMod).value();
+  require(multiTileMsl.find("dxmt9_tile_color_in [[color(1)]]") != std::string::npos,
+          "multi-tile MSL must declare [[color(1)]]");
+  require(multiTileMsl.find("dxmt9_tile_color_in_1 [[color(2)]]") != std::string::npos,
+          "multi-tile MSL must declare [[color(2)]]");
+  require(multiTileMsl.find("dxmt9_tile_color_in_2 [[color(3)]]") != std::string::npos,
+          "multi-tile MSL must declare [[color(3)]]");
+  require(multiTileMsl.find(".sample(") == std::string::npos,
+          "all 3 fused G-buffer samplers must be eliminated from DRAM sampling");
+
+  // 4) Zero-allocation flat CrossFrameTransientLedger full-capacity & reset test.
+  CrossFrameTransientLedger flatLedger;
+  for (std::uint64_t id = 1u; id <= CrossFrameTransientLedger::kMaxTrackedEntries + 16u; ++id) {
+    flatLedger.noteFullClear(id * 2048u + 7u, 1u);  // intentional low-bit collision stress
+  }
+  require(flatLedger.trackedCount() == CrossFrameTransientLedger::kMaxTrackedEntries,
+          "flat CrossFrameTransientLedger must cap cleanly at kMaxTrackedEntries");
+  for (int f = 0; f < 3; ++f) {
+    for (std::uint64_t id = 1u; id <= 8u; ++id) {
+      flatLedger.noteFullClear(id * 2048u + 7u, 1u);
+    }
+    flatLedger.advanceFrame();
+  }
+  require(flatLedger.eligibleDiscardMask(1u * 2048u + 7u, true, false) == 1u,
+          "flat ledger must promote after 3 consecutive clear-first frames");
+  flatLedger.reset();
+  require(flatLedger.trackedCount() == 0u &&
+              flatLedger.eligibleDiscardMask(1u * 2048u + 7u, true, false) == 0u,
+          "flat ledger reset must clear all entries");
+}
+
 }  // namespace
 
 int main() {
@@ -913,6 +1060,7 @@ int main() {
   testMultiSubpassTbdrFusionAndLiveMetal4GpuOracle();
   testCycle1HazardRetirementAndMslGuards();
   testCycle3FixedPointSsaPostAbiTrimAndFsVolatile();
+  testSubpassGeometryProofsMultiTileMslAndFlatLedger();
   std::printf("PASS: stage123_v2_fundamental_opt_prop_spec\n");
   return 0;
 }

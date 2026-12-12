@@ -140,6 +140,12 @@ struct Vertex {
   unsigned color;
 };
 
+struct VertexUv {
+  float x, y, z, rhw;
+  unsigned color;
+  float u, v;
+};
+
 std::array<Vertex, 6> quadVertices(float x0, float y0, float x1, float y1, float z,
                                    unsigned color) {
   return {{{x0, y0, z, 1.0f, color},
@@ -148,6 +154,61 @@ std::array<Vertex, 6> quadVertices(float x0, float y0, float x1, float y1, float
            {x1, y0, z, 1.0f, color},
            {x1, y1, z, 1.0f, color},
            {x0, y1, z, 1.0f, color}}};
+}
+
+// Exact D3D9 1:1 pixel-aligned fullscreen quad: POSITIONT (x, y) maps to Metal
+// screen (x + 0.5, y + 0.5), so x in [-0.5, W-0.5] with u = (x + 0.5) / W hits
+// every texel center ((px + 0.5)/W, (py + 0.5)/H) exactly.
+std::array<VertexUv, 6> fullscreen1To1QuadVertices(float z, unsigned color, float uBias = 0.0f) {
+  const float x0 = -0.5f, y0 = -0.5f;
+  const float x1 = static_cast<float>(kSize) - 0.5f;
+  const float y1 = static_cast<float>(kSize) - 0.5f;
+  const float u0 = 0.0f + uBias, v0 = 0.0f;
+  const float u1 = 1.0f + uBias, v1 = 1.0f;
+  return {{{x0, y0, z, 1.0f, color, u0, v0},
+           {x1, y0, z, 1.0f, color, u1, v0},
+           {x0, y1, z, 1.0f, color, u0, v1},
+           {x1, y0, z, 1.0f, color, u1, v0},
+           {x1, y1, z, 1.0f, color, u1, v1},
+           {x0, y1, z, 1.0f, color, u0, v1}}};
+}
+
+void emitDrawQuadUv(Wire& w, float z, unsigned color, float uBias = 0.0f) {
+  D9CCommandChunkWireDrawHeader h{};
+  h.primitiveType = 4;  // D3DPT_TRIANGLELIST
+  h.primitiveCount = 2;
+  h.stride = sizeof(VertexUv);
+  const auto verts = fullscreen1To1QuadVertices(z, color, uBias);
+  Section up = arraySection(D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, verts);
+  up.elementSize = 1;
+  up.count = static_cast<unsigned>(up.bytes.size());
+  w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, makeStatePayload(h, {up}));
+}
+
+void emitStretchRect(Wire& w, D9CSurface* src, D9CSurface* dst) {
+  const unsigned srcIdx = w.handle(src->wireIdentity);
+  const unsigned dstIdx = w.handle(dst->wireIdentity);
+  std::vector<std::byte> bytes;
+  append(bytes, D9CCommandChunkWireStretchRect{srcIdx, dstIdx, 0u, 0u, 1u, 0u, {}, {}});
+  w.record(D9C_COMMAND_RECORD_STRETCH_RECT, bytes);
+}
+
+constexpr std::uint32_t d3dInst(std::uint32_t op, std::uint32_t count) {
+  return (op & 0xffffu) | ((count & 0xfu) << 24u);
+}
+constexpr std::uint32_t d3dDst(std::uint32_t type, std::uint32_t idx, std::uint32_t mask = 0xfu) {
+  return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) | (idx & 0x7ffu) |
+         ((mask & 0xfu) << 16u);
+}
+constexpr std::uint32_t d3dSrc(std::uint32_t type, std::uint32_t idx,
+                               std::uint32_t swiz = 0xe4u) {
+  return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) | (idx & 0x7ffu) |
+         ((swiz & 0xffu) << 16u);
+}
+std::uint32_t f32Bits(float v) {
+  std::uint32_t b = 0u;
+  std::memcpy(&b, &v, sizeof(b));
+  return b;
 }
 
 void emitClear(Wire& w, unsigned flags, unsigned color, float z = 1.0f, unsigned stencil = 0u) {
@@ -206,6 +267,8 @@ struct ModeFixture {
   D9CDevice* device = nullptr;
   D9CSurface* backbuffer = nullptr;
   std::vector<D9CSurface*> ownedSurfaces;
+  std::vector<D9CTexture*> ownedTextures;
+  std::vector<D9CShader*> ownedShaders;
 
   explicit ModeFixture(PassLoweringMode mode) {
     factory = dxmt9c_factory_create();
@@ -251,6 +314,31 @@ struct ModeFixture {
     return s;
   }
 
+  struct RtTexturePair {
+    D9CTexture* tex = nullptr;
+    D9CSurface* surf = nullptr;
+  };
+
+  RtTexturePair createRtTexture(unsigned width = kSize, unsigned height = kSize) {
+    D9CTexture* tex = dxmt9c_device_create_texture_shared(device, width, height, 1u,
+                                                          1u /* D3DUSAGE_RENDERTARGET */,
+                                                          21u /* A8R8G8B8 */, 0u /* DEFAULT */,
+                                                          nullptr);
+    check(tex != nullptr, "create RT texture");
+    D9CSurface* surf = dxmt9c_texture_get_surface_level(tex, 0u);
+    check(surf != nullptr, "get RT texture surface level 0");
+    ownedTextures.push_back(tex);
+    ownedSurfaces.push_back(surf);
+    return {tex, surf};
+  }
+
+  D9CShader* createPixelShader(const std::vector<std::uint32_t>& words) {
+    D9CShader* sh = dxmt9c_device_create_pixel_shader(device, words.data());
+    check(sh != nullptr, "create pixel shader");
+    ownedShaders.push_back(sh);
+    return sh;
+  }
+
   void submit(const Wire& wire) {
     const auto bytes = wire.blob();
     const auto valid = d3d9::validateCommandChunk(
@@ -283,7 +371,9 @@ struct ModeFixture {
   PassLoweringStats stats() { return upper()->queue().passLoweringStatsForTest(); }
 
   ~ModeFixture() {
+    for (auto* sh : ownedShaders) dxmt9c_shader_release(sh);
     for (auto* s : ownedSurfaces) dxmt9c_surface_release(s);
+    for (auto* t : ownedTextures) dxmt9c_texture_release(t);
     dxmt9c_surface_release(backbuffer);
     dxmt9c_device_release(device);
     dxmt9c_factory_release(factory);
@@ -316,6 +406,8 @@ void checkExactParity(const char* name, const SceneOutput& conservative, const S
   check(conservative.stats.discardedStencilStores == 0u,
         "conservative discardedStencilStores == 0");
   check(conservative.stats.hoistedShadowPasses == 0u, "conservative hoistedShadowPasses == 0");
+  check(conservative.stats.fusedSubpasses == 0u, "conservative fusedSubpasses == 0");
+  check(conservative.stats.elidedSubpassStores == 0u, "conservative elidedSubpassStores == 0");
   check(conservative.stats.memorylessSurfacesCreated == 0u,
         "conservative memorylessSurfacesCreated == 0");
   check(conservative.stats.conservativeChunks > 0u, "conservative chunks recorded");
@@ -531,6 +623,346 @@ SceneOutput runScene6ShadowPassHoist(PassLoweringMode mode) {
   return {f.readback(f.backbuffer), f.stats()};
 }
 
+void emitBindFusedPassState(Wire& w, std::array<D9CSurface*, 4> rts, D9CSurface* ds,
+                            std::array<D9CTexture*, 4> texs, D9CShader* ps, unsigned fvf,
+                            std::vector<D9CCommandChunkWireRenderState> rsList) {
+  std::vector<Section> sections;
+  {
+    std::array<D9CCommandChunkWireRenderTargetBinding, 4> rtBindings{};
+    for (unsigned s = 0u; s < 4u; ++s) {
+      rtBindings[s] = {s, 1u, rts[s] ? w.handle(rts[s]->wireIdentity) : kNull, 0u};
+    }
+    sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET, rtBindings));
+  }
+  const unsigned dsIdx = ds ? w.handle(ds->wireIdentity) : kNull;
+  sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_DEPTH_STENCIL,
+                             D9CCommandChunkWireDepthStencilBinding{1u, dsIdx}));
+  sections.push_back(
+      section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, D9CViewport{0, 0, kSize, kSize, 0.0f, 1.0f}));
+  {
+    std::array<D9CCommandChunkWireTextureBinding, 4> texBindings{};
+    for (unsigned s = 0u; s < 4u; ++s) {
+      texBindings[s] = {s, 1u, texs[s] ? w.handle(texs[s]->wireIdentity) : kNull, 0u};
+    }
+    sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE, texBindings));
+  }
+  const unsigned psIdx = ps ? w.handle(ps->wireIdentity) : kNull;
+  sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_SHADER,
+                                  std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                      {{0u, 1u, kNull, 0u}, {1u, 1u, psIdx, 0u}}}));
+  sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
+                             D9CCommandChunkWireVertexInput{1u, 0u, fvf, kNull}));
+  if (!rsList.empty()) {
+    Section rsSec{D9C_COMMAND_CHUNK_SECTION_RENDER_STATE,
+                  sizeof(D9CCommandChunkWireRenderState),
+                  static_cast<unsigned>(rsList.size()),
+                  {}};
+    for (const auto& rs : rsList) append(rsSec.bytes, rs);
+    sections.push_back(std::move(rsSec));
+  }
+  w.record(D9C_COMMAND_RECORD_APPLY_STATE, makeStatePayload({}, std::move(sections)));
+}
+
+// ps_3_0: texld r0, v0, s0; add oC0, r0, c0 (def c0 = (0.25, 0.125, 0.375, 0.0))
+std::vector<std::uint32_t> makePs3SampleAddConst(float rAdd, float gAdd, float bAdd) {
+  return {
+      0xFFFF0300u,
+      d3dInst(81u /* DEF */, 5u),
+      d3dDst(2u /* CONST */, 0u),
+      f32Bits(rAdd),
+      f32Bits(gAdd),
+      f32Bits(bAdd),
+      f32Bits(0.0f),
+      d3dInst(31u /* DCL */, 2u),
+      0x80000005u,  // TEXCOORD0
+      d3dDst(1u /* INPUT */, 0u),
+      d3dInst(31u /* DCL */, 2u),
+      0x90000000u,  // 2D sampler
+      d3dDst(10u /* SAMPLER */, 0u),
+      d3dInst(66u /* TEX */, 3u),
+      d3dDst(0u /* TEMP */, 0u),
+      d3dSrc(1u /* INPUT */, 0u),
+      d3dSrc(10u /* SAMPLER */, 0u),
+      d3dInst(2u /* ADD */, 3u),
+      d3dDst(0u /* TEMP */, 0u),
+      d3dSrc(0u /* TEMP */, 0u),
+      d3dSrc(2u /* CONST */, 0u),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(8u /* COLOROUT */, 0u),
+      d3dSrc(0u /* TEMP */, 0u),
+      0x0000FFFFu,
+  };
+}
+
+// ps_3_0: MRT G-buffer writer: oC0 = (0.5, 0.25, 0.75, 1.0), oC1 = (0.5, 1.0, 0.5, 1.0)
+std::vector<std::uint32_t> makePs3MrtGBufferWriter() {
+  return {
+      0xFFFF0300u,
+      d3dInst(81u /* DEF */, 5u),
+      d3dDst(2u /* CONST */, 0u),
+      f32Bits(0.5f),
+      f32Bits(0.25f),
+      f32Bits(0.75f),
+      f32Bits(1.0f),
+      d3dInst(81u /* DEF */, 5u),
+      d3dDst(2u /* CONST */, 1u),
+      f32Bits(0.5f),
+      f32Bits(1.0f),
+      f32Bits(0.5f),
+      f32Bits(1.0f),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(8u /* COLOROUT */, 0u),
+      d3dSrc(2u /* CONST */, 0u),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(8u /* COLOROUT */, 1u),
+      d3dSrc(2u /* CONST */, 1u),
+      0x0000FFFFu,
+  };
+}
+
+// ps_3_0: Deferred lighting reading BOTH s0 and s1 at direct v0: oC0 = s0 * s1
+std::vector<std::uint32_t> makePs3DualSampleMul() {
+  return {
+      0xFFFF0300u,
+      d3dInst(31u /* DCL */, 2u),
+      0x80000005u,  // TEXCOORD0
+      d3dDst(1u /* INPUT */, 0u),
+      d3dInst(31u /* DCL */, 2u),
+      0x90000000u,  // 2D sampler 0
+      d3dDst(10u /* SAMPLER */, 0u),
+      d3dInst(31u /* DCL */, 2u),
+      0x90000000u,  // 2D sampler 1
+      d3dDst(10u /* SAMPLER */, 1u),
+      d3dInst(66u /* TEX */, 3u),
+      d3dDst(0u /* TEMP */, 0u),
+      d3dSrc(1u /* INPUT */, 0u),
+      d3dSrc(10u /* SAMPLER */, 0u),
+      d3dInst(66u /* TEX */, 3u),
+      d3dDst(0u /* TEMP */, 1u),
+      d3dSrc(1u /* INPUT */, 0u),
+      d3dSrc(10u /* SAMPLER */, 1u),
+      d3dInst(5u /* MUL */, 3u),
+      d3dDst(0u /* TEMP */, 0u),
+      d3dSrc(0u /* TEMP */, 0u),
+      d3dSrc(0u /* TEMP */, 1u),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(8u /* COLOROUT */, 0u),
+      d3dSrc(0u /* TEMP */, 0u),
+      0x0000FFFFu,
+  };
+}
+
+// ps_3_0: Neighbor-offset UV read (`add r1, v0, c0; texld r0, r1, s0`) -> MUST NOT fuse!
+std::vector<std::uint32_t> makePs3OffsetUvSample() {
+  return {
+      0xFFFF0300u,
+      d3dInst(81u /* DEF */, 5u),
+      d3dDst(2u /* CONST */, 0u),
+      f32Bits(0.125f),
+      f32Bits(0.0f),
+      f32Bits(0.0f),
+      f32Bits(0.0f),
+      d3dInst(31u /* DCL */, 2u),
+      0x80000005u,  // TEXCOORD0
+      d3dDst(1u /* INPUT */, 0u),
+      d3dInst(31u /* DCL */, 2u),
+      0x90000000u,  // 2D sampler 0
+      d3dDst(10u /* SAMPLER */, 0u),
+      d3dInst(2u /* ADD */, 3u),
+      d3dDst(0u /* TEMP */, 1u),
+      d3dSrc(1u /* INPUT */, 0u),
+      d3dSrc(2u /* CONST */, 0u),
+      d3dInst(66u /* TEX */, 3u),
+      d3dDst(0u /* TEMP */, 0u),
+      d3dSrc(0u /* TEMP */, 1u),
+      d3dSrc(10u /* SAMPLER */, 0u),
+      d3dInst(1u /* MOV */, 2u),
+      d3dDst(8u /* COLOROUT */, 0u),
+      d3dSrc(0u /* TEMP */, 0u),
+      0x0000FFFFu,
+  };
+}
+
+// Scene 7: Live Metal 4 1:1 2-Pass Post-Process Subpass Fusion (`setColorAttachmentMap:` + `[[color(1)]]`).
+SceneOutput runScene7SubpassFusion1To1(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  const auto inter = f.createRtTexture();
+  D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.25f, 0.125f, 0.375f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  // Pass 0 (Producer): clear inter RT to dark blue, draw red-green left half.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff204060u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xff804020u);
+
+  // Pass 1 (Consumer): 1:1 fullscreen quad sampling inter RT -> backbuffer.
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, psPost, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuadUv(w, 0.5f, 0xffffffffu);
+
+  // Trailing full clear of inter RT proves inter RT is dead after Pass 1.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
+// Scene 8: Live Multi-RT / Multi-Subpass 3-Stage Deferred Chain (2-RT G-Buffer -> Lighting -> ToneMap)
+// fused into ONE Metal 4 render pass with 3 elided intermediate DRAM stores!
+SceneOutput runScene8MultiSubpassDeferredChain(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  const auto gAlbedo = f.createRtTexture();
+  const auto gNormal = f.createRtTexture();
+  const auto hdrLit = f.createRtTexture();
+  D9CShader* psGBuf = f.createPixelShader(makePs3MrtGBufferWriter());
+  D9CShader* psLight = f.createPixelShader(makePs3DualSampleMul());
+  D9CShader* psTone = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.0625f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  // Subpass 0: 2-RT G-Buffer (albedo + normal).
+  emitBindFusedPassState(w, {gAlbedo.surf, gNormal.surf, nullptr, nullptr}, nullptr, {}, psGBuf,
+                         0x44u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuad(w, 4, 4, 28, 28, 0.5f, 0xffffffffu);
+
+  // Subpass 1: Deferred Lighting reads BOTH gAlbedo (s0) and gNormal (s1) -> hdrLit.
+  emitBindFusedPassState(w, {hdrLit.surf, nullptr, nullptr, nullptr}, nullptr,
+                         {gAlbedo.tex, gNormal.tex, nullptr, nullptr}, psLight, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuadUv(w, 0.5f, 0xffffffffu);
+
+  // Subpass 2: ToneMap reads hdrLit (s0) -> backbuffer.
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {hdrLit.tex, nullptr, nullptr, nullptr}, psTone, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuadUv(w, 0.5f, 0xffffffffu);
+
+  // Trailing clears prove all 3 transient intermediates are dead after ToneMap.
+  emitBindFusedPassState(w, {gAlbedo.surf, gNormal.surf, hdrLit.surf, nullptr}, nullptr, {},
+                         nullptr, 0x44u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
+// Scene 9: Negative fail-closed Subpass Fusion (UV-offset blur shader & shifted UV quad MUST NOT fuse).
+SceneOutput runScene9SubpassFusionFailClosed(PassLoweringMode mode, bool offsetShader) {
+  ModeFixture f(mode);
+  const auto inter = f.createRtTexture();
+  D9CShader* ps = f.createPixelShader(
+      offsetShader ? makePs3OffsetUvSample() : makePs3SampleAddConst(0.1f, 0.1f, 0.1f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff102030u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xffdd4422u);
+
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, ps, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuadUv(w, 0.5f, 0xffffffffu, /*uBias=*/offsetShader ? 0.0f : 0.25f);
+
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
+// Scene 10: MSAA 4x discardable RT resolved via StretchRect -> TBDR keeps Memoryless +
+// MTLStoreActionMultisampleResolve without promoting MSAA sample buffer to Private DRAM.
+SceneOutput runScene10MsaaDiscardResolveStretchRect(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  D9CSurface* msaaRt = f.createRt(kSize, kSize, /*msaa=*/4u);
+  Wire w;
+  emitBindTargets(w, msaaRt, nullptr,
+                  {{core::RS_CULL_MODE, 1u},
+                   {core::RS_LIGHTING, 0u},
+                   {core::RS_Z_ENABLE, 0u},
+                   {core::RS_STENCIL_ENABLE, 0u}});
+  emitClear(w, 1u, 0xff112244u);
+  emitDrawQuad(w, 6, 6, 26, 26, 0.5f, 0xffee8833u);
+  emitStretchRect(w, msaaRt, f.backbuffer);
+  // Trailing clear of msaaRt proves MSAA sample buffer is dead after StretchRect resolve.
+  emitBindTargets(w, msaaRt, nullptr, {{core::RS_CULL_MODE, 1u}});
+  emitClear(w, 1u, 0xff000000u);
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
+// Scene 11: Shadow-Pass Hoisting + Subpass Fusion composition!
+// Stream order: [Producer(inter), IndependentShadow(shadowDs), Consumer(backbuffer reading inter)].
+// TBDR hoists Shadow ahead of Producer, making Producer+Consumer adjacent and fusing them into 1 pass!
+SceneOutput runScene11HoistThenSubpassFusion(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  const auto inter = f.createRtTexture();
+  D9CSurface* shadowDs = f.createDs(kSize, kSize, 0u, /*discard=*/0u);
+  D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.25f, 0.25f, 0.0f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  // Pass 0: Producer writes inter RT.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff103050u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xff4080c0u);
+
+  // Pass 1: Independent depth-only shadow pass interleaved in the middle!
+  emitBindTargets(w, nullptr, shadowDs,
+                  {{core::RS_CULL_MODE, 1u},
+                   {core::RS_LIGHTING, 0u},
+                   {core::RS_Z_ENABLE, 1u},
+                   {core::RS_Z_WRITE_ENABLE, 1u},
+                   {core::RS_Z_FUNC, 4u},
+                   {core::RS_STENCIL_ENABLE, 0u}});
+  emitClear(w, 6u, 0u, 1.0f, 0u);
+  emitDrawQuad(w, 0, 0, kSize, kSize, 0.4f, 0xffffffffu);
+
+  // Pass 2: Consumer samples inter RT 1:1 -> backbuffer.
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, psPost, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuadUv(w, 0.5f, 0xffffffffu);
+
+  // Trailing clear proves inter RT is dead after Pass 2.
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
 void verifyResolver() {
   check(resolvePassLoweringMode(nullptr) == PassLoweringMode::Tbdr, "nullptr -> Tbdr");
   check(resolvePassLoweringMode("") == PassLoweringMode::Tbdr, "empty -> Tbdr");
@@ -592,7 +1024,66 @@ int main() {
     check(tbdr.stats.hoistedShadowPasses > 0u, "TBDR hoisted independent shadow pass");
     check(tbdr.stats.coalescedSplitPasses > 0u, "TBDR coalesced split main passes");
   }
+  {
+    const auto cons = runScene7SubpassFusion1To1(PassLoweringMode::Conservative);
+    const auto tbdr = runScene7SubpassFusion1To1(PassLoweringMode::Tbdr);
+    checkExactParity("scene7-subpass-fusion-1to1", cons, tbdr);
+    check(tbdr.stats.fusedSubpasses == 1u, "TBDR fused 2-pass post-process into 1 Metal 4 pass");
+    check(tbdr.stats.elidedSubpassStores == 1u, "TBDR elided transient intermediate RT DRAM store");
+    check(tbdr.stats.openedPasses < cons.stats.openedPasses,
+          "TBDR opened strictly fewer Metal 4 render passes than Conservative");
+    // Verify non-trivial expected output at pixel (4, 4): inter=(0x80,0x40,0x20) + (0.25,0.125,0.375)
+    const std::size_t off = (4 * kSize + 4) * 4;
+    check(cons.pixels[off + 2] > 0xb0 && cons.pixels[off + 0] > 0x70,
+          "scene7 output pixels reflect both producer color and consumer PS addition");
+  }
+  {
+    const auto cons = runScene8MultiSubpassDeferredChain(PassLoweringMode::Conservative);
+    const auto tbdr = runScene8MultiSubpassDeferredChain(PassLoweringMode::Tbdr);
+    checkExactParity("scene8-multi-subpass-deferred-chain", cons, tbdr);
+    check(tbdr.stats.fusedSubpasses == 2u,
+          "TBDR fused 3-stage deferred chain (GBuffer->Lighting->ToneMap) into 1 Metal 4 pass");
+    check(tbdr.stats.elidedSubpassStores == 3u,
+          "TBDR elided all 3 transient intermediate DRAM stores (albedo + normal + hdr)");
+    check(tbdr.stats.openedPasses + 2u == cons.stats.openedPasses,
+          "TBDR reduced 3 deferred render passes to 1");
+    // Center pixel (16, 16): albedo=(0.5,0.25,0.75) * normal=(0.5,1.0,0.5) = (0.25,0.25,0.375)
+    // + tone=(0.125,0.25,0.0625) = (0.375,0.5,0.4375) -> R~96, G~128, B~112
+    const std::size_t centerOff = (16 * kSize + 16) * 4;
+    check(cons.pixels[centerOff + 2] >= 90 && cons.pixels[centerOff + 2] <= 102 &&
+              cons.pixels[centerOff + 1] >= 122 && cons.pixels[centerOff + 1] <= 134 &&
+              cons.pixels[centerOff + 0] >= 106 && cons.pixels[centerOff + 0] <= 118,
+          "scene8 multi-subpass deferred chain produced exact expected RGB output");
+  }
+  {
+    const auto consA = runScene9SubpassFusionFailClosed(PassLoweringMode::Conservative, true);
+    const auto tbdrA = runScene9SubpassFusionFailClosed(PassLoweringMode::Tbdr, true);
+    checkExactParity("scene9a-subpass-fusion-fail-closed-offset-shader", consA, tbdrA);
+    check(tbdrA.stats.fusedSubpasses == 0u, "TBDR failed closed on UV-offset shader");
 
-  std::printf("PASS: pass_lowering_differential_oracle_spec (6 Metal 4 GPU scenes + resolver)\n");
+    const auto consB = runScene9SubpassFusionFailClosed(PassLoweringMode::Conservative, false);
+    const auto tbdrB = runScene9SubpassFusionFailClosed(PassLoweringMode::Tbdr, false);
+    checkExactParity("scene9b-subpass-fusion-fail-closed-shifted-quad", consB, tbdrB);
+    check(tbdrB.stats.fusedSubpasses == 0u, "TBDR failed closed on non-1:1 shifted quad UV");
+  }
+  {
+    const auto cons = runScene10MsaaDiscardResolveStretchRect(PassLoweringMode::Conservative);
+    const auto tbdr = runScene10MsaaDiscardResolveStretchRect(PassLoweringMode::Tbdr);
+    checkExactParity("scene10-msaa-discard-resolve-stretch-rect", cons, tbdr);
+    check(tbdr.stats.memorylessSurfacesCreated > 0u, "TBDR created Memoryless 4x MSAA RT");
+    check(tbdr.stats.discardedColorStores > 0u,
+          "TBDR used MTLStoreActionMultisampleResolve before StretchRect");
+  }
+  {
+    const auto cons = runScene11HoistThenSubpassFusion(PassLoweringMode::Conservative);
+    const auto tbdr = runScene11HoistThenSubpassFusion(PassLoweringMode::Tbdr);
+    checkExactParity("scene11-hoist-then-subpass-fusion", cons, tbdr);
+    check(tbdr.stats.hoistedShadowPasses > 0u, "TBDR hoisted interleaved shadow pass");
+    check(tbdr.stats.fusedSubpasses == 1u,
+          "TBDR fused Producer+Consumer immediately after hoisting shadow pass");
+  }
+
+  std::printf(
+      "PASS: pass_lowering_differential_oracle_spec (11 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

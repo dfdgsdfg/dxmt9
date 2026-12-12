@@ -15,19 +15,32 @@ EXTENDS Naturals, TLC
 \*     `fusedTileLogicalSlot < 4`, consumer is 1:1 pixel-aligned, and producer RT is dead
 \*     after the consumer (`~liveAfterConsumer`).
 \*  3) Targeted `UPLOAD_TEXTURE_SUBRESOURCE` DAG liveness
-\*     (`src/dxmt9/dxmt9_chunk_pass_dag.hpp`):
+\*     (`src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp`):
 \*     replaces global `EventKind::Barrier` with targeted `EventKind::SurfaceOp`
 \*     that still marks the uploaded destination texture live so prior writes to it
 \*     are never falsely discarded while unrelated RTs keep TBDR DontCare liveness.
+\*  4) MSAA `STRETCH_RECT` resolve liveness (`dxmt9_chunk_pass_dag.hpp`):
+\*     only an MSAA color surface with `resolveTexture` may skip marking its raw
+\*     MSAA sample buffer live on `STRETCH_RECT` (non-MSAA surfaces and MSAA
+\*     depth-stencil `RESZ` reads must always mark their source live).
+\*  5) Hoist-then-fuse post-chain liveness guard (`dxmt9_direct_metal_encoder_core.cpp`):
+\*     an intermediate RT in a fused subpass chain may elide its DRAM store only
+\*     when no hoisted event placed after the chain had an earlier original DAG
+\*     index (`~hasInvertedTail`) and `ChunkPassDag` proves the RT dead after the
+\*     last subpass.
 
 CONSTANTS
   EnforceHoistStateAndHazardSafety,
   EnforceTileInputRewritePreconditions,
-  EnforceTargetedTextureUploadLiveness
+  EnforceTargetedTextureUploadLiveness,
+  EnforceMsaaStretchRectResolveLiveness,
+  EnforceHoistBeforeFuseLivenessGuard
 
 ASSUME EnforceHoistStateAndHazardSafety \in BOOLEAN
 ASSUME EnforceTileInputRewritePreconditions \in BOOLEAN
 ASSUME EnforceTargetedTextureUploadLiveness \in BOOLEAN
+ASSUME EnforceMsaaStretchRectResolveLiveness \in BOOLEAN
+ASSUME EnforceHoistBeforeFuseLivenessGuard \in BOOLEAN
 
 MaxStep == 6
 
@@ -35,34 +48,48 @@ VARIABLES
   hoistPreconditionsMet,
   tileRewriteSafe,
   uploadedTextureWasWrittenEarlier,
+  stretchSrcIsMsaaColorResolve,
+  fusedChainHasInvertedTail,
   stepCount,
   hoistHazardOrStateDriftFault,
   unsafeTileInputRewriteFault,
-  uploadedTextureLivenessLossFault
+  uploadedTextureLivenessLossFault,
+  msaaStretchLivenessLossFault,
+  hoistThenFuseLivenessFault
 
 vars == <<
   hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
+  stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
   stepCount,
-  hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault, uploadedTextureLivenessLossFault
+  hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault, uploadedTextureLivenessLossFault,
+  msaaStretchLivenessLossFault, hoistThenFuseLivenessFault
 >>
 
 Init ==
   /\ hoistPreconditionsMet \in BOOLEAN
   /\ tileRewriteSafe \in BOOLEAN
   /\ uploadedTextureWasWrittenEarlier \in BOOLEAN
+  /\ stretchSrcIsMsaaColorResolve \in BOOLEAN
+  /\ fusedChainHasInvertedTail \in BOOLEAN
   /\ stepCount = 0
   /\ hoistHazardOrStateDriftFault = FALSE
   /\ unsafeTileInputRewriteFault = FALSE
   /\ uploadedTextureLivenessLossFault = FALSE
+  /\ msaaStretchLivenessLossFault = FALSE
+  /\ hoistThenFuseLivenessFault = FALSE
 
 TypeOK ==
   /\ hoistPreconditionsMet \in BOOLEAN
   /\ tileRewriteSafe \in BOOLEAN
   /\ uploadedTextureWasWrittenEarlier \in BOOLEAN
+  /\ stretchSrcIsMsaaColorResolve \in BOOLEAN
+  /\ fusedChainHasInvertedTail \in BOOLEAN
   /\ stepCount \in 0..MaxStep
   /\ hoistHazardOrStateDriftFault \in BOOLEAN
   /\ unsafeTileInputRewriteFault \in BOOLEAN
   /\ uploadedTextureLivenessLossFault \in BOOLEAN
+  /\ msaaStretchLivenessLossFault \in BOOLEAN
+  /\ hoistThenFuseLivenessFault \in BOOLEAN
 
 AttemptLiveHoistedReplay ==
   /\ stepCount < MaxStep
@@ -72,7 +99,9 @@ AttemptLiveHoistedReplay ==
      /\ hoistHazardOrStateDriftFault' = (hoistHazardOrStateDriftFault \/ bad)
      /\ stepCount' = stepCount + 1
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
-                    unsafeTileInputRewriteFault, uploadedTextureLivenessLossFault>>
+                    stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
+                    unsafeTileInputRewriteFault, uploadedTextureLivenessLossFault,
+                    msaaStretchLivenessLossFault, hoistThenFuseLivenessFault>>
 
 AttemptTileInputSamplerRewrite ==
   /\ stepCount < MaxStep
@@ -82,7 +111,9 @@ AttemptTileInputSamplerRewrite ==
      /\ unsafeTileInputRewriteFault' = (unsafeTileInputRewriteFault \/ bad)
      /\ stepCount' = stepCount + 1
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
-                    hoistHazardOrStateDriftFault, uploadedTextureLivenessLossFault>>
+                    stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
+                    hoistHazardOrStateDriftFault, uploadedTextureLivenessLossFault,
+                    msaaStretchLivenessLossFault, hoistThenFuseLivenessFault>>
 
 ProcessTextureSubresourceUpload ==
   /\ stepCount < MaxStep
@@ -92,7 +123,35 @@ ProcessTextureSubresourceUpload ==
      /\ uploadedTextureLivenessLossFault' = (uploadedTextureLivenessLossFault \/ bad)
      /\ stepCount' = stepCount + 1
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
-                    hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault>>
+                    stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
+                    hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
+                    msaaStretchLivenessLossFault, hoistThenFuseLivenessFault>>
+
+ProcessStretchRectSourceLiveness ==
+  /\ stepCount < MaxStep
+  /\ LET skipSrcSampleLive ==
+           IF EnforceMsaaStretchRectResolveLiveness THEN stretchSrcIsMsaaColorResolve ELSE TRUE
+         bad == skipSrcSampleLive /\ ~stretchSrcIsMsaaColorResolve
+     IN
+     /\ msaaStretchLivenessLossFault' = (msaaStretchLivenessLossFault \/ bad)
+     /\ stepCount' = stepCount + 1
+     /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
+                    stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
+                    hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
+                    uploadedTextureLivenessLossFault, hoistThenFuseLivenessFault>>
+
+AttemptHoistThenFuseStoreElision ==
+  /\ stepCount < MaxStep
+  /\ LET allowElide ==
+           IF EnforceHoistBeforeFuseLivenessGuard THEN ~fusedChainHasInvertedTail ELSE TRUE
+         bad == allowElide /\ fusedChainHasInvertedTail
+     IN
+     /\ hoistThenFuseLivenessFault' = (hoistThenFuseLivenessFault \/ bad)
+     /\ stepCount' = stepCount + 1
+     /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
+                    stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
+                    hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
+                    uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault>>
 
 Done ==
   /\ stepCount >= MaxStep
@@ -102,6 +161,8 @@ Next ==
   \/ AttemptLiveHoistedReplay
   \/ AttemptTileInputSamplerRewrite
   \/ ProcessTextureSubresourceUpload
+  \/ ProcessStretchRectSourceLiveness
+  \/ AttemptHoistThenFuseStoreElision
   \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -109,5 +170,7 @@ Spec == Init /\ [][Next]_vars
 NoHoistHazardOrStateDrift == ~hoistHazardOrStateDriftFault
 NoUnsafeTileInputRewrite == ~unsafeTileInputRewriteFault
 NoUploadedTextureLivenessLoss == ~uploadedTextureLivenessLossFault
+NoMsaaStretchLivenessLoss == ~msaaStretchLivenessLossFault
+NoHoistThenFuseLivenessFault == ~hoistThenFuseLivenessFault
 
 ====

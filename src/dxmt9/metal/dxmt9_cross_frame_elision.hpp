@@ -3,13 +3,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <unordered_map>
 
 namespace dxmt9::direct_wire {
 
 // Cross-frame transient surface ledger (TLA+: Metal4ArchiveAndCrossFrameElision).
 //
-// Tracks per-owning-texture aspect history (0=color, 1=depth, 2=stencil) across
+// Zero-allocation open-addressed table (hot encode-thread DOD) tracking
+// per-owning-texture aspect history (0=color, 1=depth, 2=stencil) across
 // Present boundaries. An aspect becomes eligible for Present-boundary
 // MTLStoreActionDontCare elision ONLY after it has been observed full-cleared
 // before any load/sample/copy/readback for >= kMinConsecutiveFrames consecutive
@@ -25,6 +25,7 @@ class CrossFrameTransientLedger {
 public:
   static constexpr std::uint8_t kMinConsecutiveFrames = 3u;
   static constexpr std::size_t kMaxTrackedEntries = 1024u;
+  static constexpr std::size_t kTableCapacity = 2048u;  // power-of-2, max 50% load factor
 
   struct AspectState {
     std::uint8_t consecutiveClearFirstFrames = 0u;
@@ -33,6 +34,7 @@ public:
   };
 
   struct SurfaceEntry {
+    std::uint64_t owningId = 0u;  // 0 = empty slot
     std::array<AspectState, 3> aspect{};
   };
 
@@ -65,12 +67,12 @@ public:
   }
 
   void noteReadOrLoadIfTracked(std::uint64_t owningId, std::uint8_t aspectMask) noexcept {
-    if (owningId == 0u || (aspectMask & 0x7u) == 0u || entries_.empty()) return;
-    const auto it = entries_.find(owningId);
-    if (it == entries_.end()) return;
+    if (owningId == 0u || (aspectMask & 0x7u) == 0u || count_ == 0u) return;
+    SurfaceEntry* entry = findSlot(owningId);
+    if (!entry) return;
     for (std::uint8_t a = 0u; a < 3u; ++a) {
       if ((aspectMask & (1u << a)) == 0u) continue;
-      auto& st = it->second.aspect[a];
+      auto& st = entry->aspect[a];
       if (!st.touchedThisFrame) {
         st.touchedThisFrame = true;
         st.everReadBeforeClear = true;
@@ -80,7 +82,9 @@ public:
   }
 
   void advanceFrame() noexcept {
-    for (auto& [_, entry] : entries_) {
+    if (count_ == 0u) return;
+    for (std::size_t idx = 0u; idx < count_; ++idx) {
+      auto& entry = table_[occupiedSlots_[idx]];
       for (std::uint8_t a = 0u; a < 3u; ++a) {
         auto& st = entry.aspect[a];
         if (st.touchedThisFrame) {
@@ -99,22 +103,22 @@ public:
 
   std::uint8_t eligibleDiscardMask(std::uint64_t owningId, bool allowColor,
                                    bool allowDepthStencil) const noexcept {
-    if (owningId == 0u || entries_.empty()) return 0u;
-    const auto it = entries_.find(owningId);
-    if (it == entries_.end()) return 0u;
+    if (owningId == 0u || count_ == 0u) return 0u;
+    const SurfaceEntry* entry = findSlot(owningId);
+    if (!entry) return 0u;
     std::uint8_t mask = 0u;
     if (allowColor) {
-      const auto& c = it->second.aspect[0];
+      const auto& c = entry->aspect[0];
       if (!c.everReadBeforeClear && c.consecutiveClearFirstFrames >= kMinConsecutiveFrames) {
         mask |= 1u;
       }
     }
     if (allowDepthStencil) {
-      const auto& d = it->second.aspect[1];
+      const auto& d = entry->aspect[1];
       if (!d.everReadBeforeClear && d.consecutiveClearFirstFrames >= kMinConsecutiveFrames) {
         mask |= 2u;
       }
-      const auto& s = it->second.aspect[2];
+      const auto& s = entry->aspect[2];
       if (!s.everReadBeforeClear && s.consecutiveClearFirstFrames >= kMinConsecutiveFrames) {
         mask |= 4u;
       }
@@ -124,28 +128,78 @@ public:
 
   bool isPinnedReadBeforeClear(std::uint64_t owningId, std::uint8_t aspectIdx) const noexcept {
     if (aspectIdx >= 3u) return true;
-    const auto it = entries_.find(owningId);
-    return it != entries_.end() && it->second.aspect[aspectIdx].everReadBeforeClear;
+    const SurfaceEntry* entry = findSlot(owningId);
+    return entry != nullptr && entry->aspect[aspectIdx].everReadBeforeClear;
   }
 
   std::uint8_t streakFor(std::uint64_t owningId, std::uint8_t aspectIdx) const noexcept {
     if (aspectIdx >= 3u) return 0u;
-    const auto it = entries_.find(owningId);
-    return it == entries_.end() ? 0u : it->second.aspect[aspectIdx].consecutiveClearFirstFrames;
+    const SurfaceEntry* entry = findSlot(owningId);
+    return entry == nullptr ? 0u : entry->aspect[aspectIdx].consecutiveClearFirstFrames;
   }
 
-  std::size_t trackedCount() const noexcept { return entries_.size(); }
-  void reset() noexcept { entries_.clear(); }
+  std::size_t trackedCount() const noexcept { return count_; }
+  void reset() noexcept {
+    for (std::size_t idx = 0u; idx < count_; ++idx) {
+      table_[occupiedSlots_[idx]] = SurfaceEntry{};
+    }
+    count_ = 0u;
+  }
 
 private:
-  SurfaceEntry* findOrInsert(std::uint64_t owningId) noexcept {
-    const auto it = entries_.find(owningId);
-    if (it != entries_.end()) return &it->second;
-    if (entries_.size() >= kMaxTrackedEntries) return nullptr;
-    return &entries_.emplace(owningId, SurfaceEntry{}).first->second;
+  static constexpr std::size_t kTableMask = kTableCapacity - 1u;
+
+  static std::size_t hashId(std::uint64_t owningId) noexcept {
+    owningId ^= owningId >> 33u;
+    owningId *= 0xff51afd7ed558ccdull;
+    owningId ^= owningId >> 33u;
+    return static_cast<std::size_t>(owningId) & kTableMask;
   }
 
-  std::unordered_map<std::uint64_t, SurfaceEntry> entries_;
+  SurfaceEntry* findSlot(std::uint64_t owningId) noexcept {
+    if (owningId == 0u || count_ == 0u) return nullptr;
+    std::size_t slot = hashId(owningId);
+    for (std::size_t probes = 0u; probes < kTableCapacity; ++probes) {
+      const std::uint64_t key = table_[slot].owningId;
+      if (key == owningId) return &table_[slot];
+      if (key == 0u) return nullptr;
+      slot = (slot + 1u) & kTableMask;
+    }
+    return nullptr;
+  }
+
+  const SurfaceEntry* findSlot(std::uint64_t owningId) const noexcept {
+    if (owningId == 0u || count_ == 0u) return nullptr;
+    std::size_t slot = hashId(owningId);
+    for (std::size_t probes = 0u; probes < kTableCapacity; ++probes) {
+      const std::uint64_t key = table_[slot].owningId;
+      if (key == owningId) return &table_[slot];
+      if (key == 0u) return nullptr;
+      slot = (slot + 1u) & kTableMask;
+    }
+    return nullptr;
+  }
+
+  SurfaceEntry* findOrInsert(std::uint64_t owningId) noexcept {
+    std::size_t slot = hashId(owningId);
+    for (std::size_t probes = 0u; probes < kTableCapacity; ++probes) {
+      const std::uint64_t key = table_[slot].owningId;
+      if (key == owningId) return &table_[slot];
+      if (key == 0u) {
+        if (count_ >= kMaxTrackedEntries) return nullptr;
+        table_[slot] = SurfaceEntry{};
+        table_[slot].owningId = owningId;
+        occupiedSlots_[count_++] = static_cast<std::uint16_t>(slot);
+        return &table_[slot];
+      }
+      slot = (slot + 1u) & kTableMask;
+    }
+    return nullptr;
+  }
+
+  std::array<SurfaceEntry, kTableCapacity> table_{};
+  std::array<std::uint16_t, kMaxTrackedEntries> occupiedSlots_{};
+  std::size_t count_ = 0u;
 };
 
 }  // namespace dxmt9::direct_wire

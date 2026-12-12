@@ -405,7 +405,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
     }
     const auto first = firstDeferredSeq;
     const auto committedSeq = lastDeferredSeq;
-    const bool passOk = encoder.finishDeferredPass(ops);
+    bool deferredOpenedPass = false;
+    const bool passOk = encoder.finishDeferredPass(ops, &deferredOpenedPass);
+    if (deferredOpenedPass) {
+      passLoweringOpenedPasses_.fetch_add(1u, std::memory_order_relaxed);
+    }
     const bool ok = passOk && ops.flushDeferredTail(lastDeferredSeq);
     firstDeferredSeq = lastDeferredSeq = 0;
     chunksInOpenCb = passesInOpenCb = inPassQueriesInOpenCb = 0;
@@ -648,6 +652,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       passLoweringHoistedShadows_.fetch_add(result.hoistedShadowPasses, std::memory_order_relaxed);
       passLoweringCoalescedSplits_.fetch_add(result.coalescedSplitPasses,
                                              std::memory_order_relaxed);
+      passLoweringFusedSubpasses_.fetch_add(result.fusedSubpasses, std::memory_order_relaxed);
+      passLoweringElidedSubpassStores_.fetch_add(result.elidedSubpassStores,
+                                                 std::memory_order_relaxed);
       if (options.passLoweringMode == direct_wire::PassLoweringMode::Conservative) {
         passLoweringConservativeChunks_.fetch_add(1u, std::memory_order_relaxed);
       } else {
