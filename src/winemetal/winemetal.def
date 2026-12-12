@@ -1,7 +1,3 @@
 LIBRARY winemetal_dxmt9.dll
 EXPORTS
   dxmt9_winemetal_unix_call
-  dxmt9_winemetal_compile_shader
-  dxmt9_winemetal_shader_source
-  dxmt9_winemetal_shader_source_size
-  dxmt9_winemetal_destroy_shader

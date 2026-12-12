@@ -17,6 +17,7 @@ bool failed(int32_t hr) {
 
 extern "C" int32_t dxmt9c_device_present(D9CDevice* d, const D9CRect* src, const D9CRect* dst,
                                          uint64_t destWindow, const void* dirty, uint32_t flags) {
+  DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_present");
   dxmt9DebugLog("device_present begin destWindow=%llu flags=0x%x src=%d dst=%d",
                 static_cast<unsigned long long>(destWindow), flags, src ? 1 : 0, dst ? 1 : 0);
   using Rect = dxmt9::core::Rect;
@@ -45,6 +46,7 @@ extern "C" int32_t dxmt9c_device_present(D9CDevice* d, const D9CRect* src, const
 }
 
 extern "C" D9CSurface* dxmt9c_device_get_render_target(D9CDevice* d, uint32_t idx) {
+  DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_get_render_target");
   if (idx != 0u) {
     return nullptr;
   }
@@ -60,6 +62,7 @@ extern "C" D9CSurface* dxmt9c_device_get_render_target(D9CDevice* d, uint32_t id
 }
 
 extern "C" D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice* d) {
+  DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_get_depth_stencil");
   auto swapChain = d->dev().swapChain(0);
   if (!swapChain) {
     return nullptr;
@@ -74,6 +77,7 @@ extern "C" D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice* d) {
 extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* d, D9CSurface* src,
                                                 const D9CRect* srcRect, D9CSurface* dst,
                                                 const D9CRect* dstPoint) {
+  DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_update_surface");
   if (!src || !dst) {
     dxmt9DebugLog("device_update_surface invalid src=%p dst=%p", static_cast<void*>(src),
                   static_cast<void*>(dst));
@@ -165,6 +169,7 @@ extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* d, D9CSurface* src,
 }
 
 extern "C" int32_t dxmt9c_device_update_texture(D9CDevice* d, D9CTexture* src, D9CTexture* dst) {
+  DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_update_texture");
   if (!d || !src || !dst) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }

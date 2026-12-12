@@ -29,7 +29,7 @@ bool textureEligibleForInlineUnlockStaging(const D9CTexture* tex, std::uint32_t 
 }
 
 bool drainDirectQueue(D9CDevice* device) {
-  if (!device) return true;
+  if (!device || !device->coreDev) return true;
   if (ingestPendingSharedCommandSlots(device, true) != core::D3D_OK) {
     return false;
   }
@@ -38,7 +38,7 @@ bool drainDirectQueue(D9CDevice* device) {
 }
 
 bool directQueueTerminal(D9CDevice* device) noexcept {
-  if (!device) return false;
+  if (!device || !device->coreDev) return false;
   const auto upper = device->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) return true;
   return upper->directEncodeQueue()->isStoppedOrFailStoppedFast();

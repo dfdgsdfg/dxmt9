@@ -3,6 +3,7 @@
 using namespace dxmt9::d3d9::devicec;
 
 extern "C" D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice* d, const uint32_t* bytecode) {
+  DXMT9_TERMINAL_OR_RETURN(d);
   dxmt9DebugLog("device_create_vertex_shader begin device=%p bytecode=%p", static_cast<void*>(d),
                 bytecode);
   if (!bytecode) {
@@ -46,6 +47,7 @@ extern "C" D9CShader* dxmt9c_device_create_pixel_shader(D9CDevice* d, const uint
 
 extern "C" D9CVertexDecl* dxmt9c_device_create_vertex_declaration(D9CDevice* d,
                                                                   const D9CVertexElement* elems) {
+  DXMT9_TERMINAL_OR_RETURN(d);
   auto* decl = new D9CVertexDecl{d};
   for (const D9CVertexElement* element = elems; !(element->stream == 0xff && element->type == 17);
        ++element) {
@@ -84,6 +86,7 @@ extern "C" uint32_t dxmt9c_shader_release(D9CShader* s) {
 }
 
 extern "C" int32_t dxmt9c_shader_get_bytecode(D9CShader* s, void* data, uint32_t* size) {
+  DXMT9_TERMINAL_OR_RETURN(s);
   dxmt9DebugLog("shader_get_bytecode begin shader=%p data=%p size_ptr=%p", static_cast<void*>(s),
                 data, static_cast<void*>(size));
   if (!s) {
@@ -131,6 +134,7 @@ extern "C" uint32_t dxmt9c_vdecl_release(D9CVertexDecl* v) {
 
 extern "C" int32_t dxmt9c_vdecl_get_declaration(D9CVertexDecl* v, D9CVertexElement* out,
                                                 uint32_t* count) {
+  DXMT9_TERMINAL_OR_RETURN(v);
   const uint32_t n = static_cast<uint32_t>(v->raw.size());
   if (!out) {
     if (count) {

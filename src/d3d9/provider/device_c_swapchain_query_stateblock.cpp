@@ -37,45 +37,57 @@ std::optional<dxmt9::core::QueryType> queryTypeFromD3D(uint32_t type) {
 }  // namespace
 
 extern "C" D9CSwapChain* dxmt9c_device_get_swap_chain(D9CDevice* d, uint32_t idx) {
-  auto swapChain = d && d->coreDev ? d->dev().swapChain(idx) : nullptr;
-  if (!swapChain) {
+  try {
+    DXMT9_TERMINAL_OR_RETURN(d);
+    auto swapChain = d && d->coreDev ? d->dev().swapChain(idx) : nullptr;
+    if (!swapChain) {
+      return nullptr;
+    }
+    auto* out = new (std::nothrow) D9CSwapChain(std::move(swapChain));
+    if (!out) {
+      return nullptr;
+    }
+    out->owner = d;
+    return out;
+  } catch (...) {
     return nullptr;
   }
-  auto* out = new (std::nothrow) D9CSwapChain(std::move(swapChain));
-  if (!out) {
-    return nullptr;
-  }
-  out->owner = d;
-  return out;
 }
 
 extern "C" uint32_t dxmt9c_device_get_swap_chain_count(D9CDevice* d) {
+  DXMT9_TERMINAL_OR_RETURN(d);
   return static_cast<uint32_t>(d->dev().swapChainCount());
 }
 
 extern "C" D9CSwapChain* dxmt9c_device_create_additional_swap_chain(D9CDevice* d,
                                                                     const D9CPresentParams* pp) {
-  if (!pp) {
+  try {
+    DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_additional_swap_chain");
+    if (!pp) {
+      return nullptr;
+    }
+    auto swapChain = d && d->coreDev ? d->dev().createAdditionalSwapChain(ppFromC(*pp)) : nullptr;
+    if (!swapChain) {
+      return nullptr;
+    }
+    auto* out = new (std::nothrow) D9CSwapChain(std::move(swapChain));
+    if (!out) {
+      return nullptr;
+    }
+    out->owner = d;
+    return out;
+  } catch (...) {
     return nullptr;
   }
-  auto swapChain = d && d->coreDev ? d->dev().createAdditionalSwapChain(ppFromC(*pp)) : nullptr;
-  if (!swapChain) {
-    return nullptr;
-  }
-  auto* out = new (std::nothrow) D9CSwapChain(std::move(swapChain));
-  if (!out) {
-    return nullptr;
-  }
-  out->owner = d;
-  return out;
 }
 
 extern "C" int32_t dxmt9c_swapchain_adopt_wsi_surface(D9CSwapChain* s,
                                                       const D9CWsiSurfaceBinding* binding) {
-  if (!s || !s->obj || !binding || binding->structSize != sizeof(D9CWsiSurfaceBinding)) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
   try {
+    DXMT9_DRAIN_OR_RETURN(s, "dxmt9c_swapchain_adopt_wsi_surface");
+    if (!s || !s->obj || !binding || binding->structSize != sizeof(D9CWsiSurfaceBinding)) {
+      return dxmt9::core::D3DERR_INVALIDCALL;
+    }
     return s->obj->adoptWsiSurface(binding->protocol, binding->hwnd, binding->surfaceToken,
                                    binding->layerToken);
   } catch (const std::bad_alloc&) {
@@ -86,10 +98,11 @@ extern "C" int32_t dxmt9c_swapchain_adopt_wsi_surface(D9CSwapChain* s,
 }
 
 extern "C" int32_t dxmt9c_swapchain_teardown_wsi_surface(D9CSwapChain* s) {
-  if (!s || !s->obj) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
   try {
+    DXMT9_DRAIN_OR_RETURN(s, "dxmt9c_swapchain_teardown_wsi_surface");
+    if (!s || !s->obj) {
+      return dxmt9::core::D3DERR_INVALIDCALL;
+    }
     return s->obj->teardownWsiSurface();
   } catch (...) {
     return dxmt9::core::D3DERR_NOTAVAILABLE;
@@ -97,6 +110,7 @@ extern "C" int32_t dxmt9c_swapchain_teardown_wsi_surface(D9CSwapChain* s) {
 }
 
 extern "C" D9CQuery* dxmt9c_device_create_query(D9CDevice* d, uint32_t type) {
+  DXMT9_TERMINAL_OR_RETURN(d);
   const auto queryType = queryTypeFromD3D(type);
   if (!queryType) {
     return nullptr;
@@ -125,6 +139,7 @@ extern "C" uint32_t dxmt9c_swapchain_release(D9CSwapChain* s) {
 
 extern "C" int32_t dxmt9c_swapchain_present(D9CSwapChain* s, const D9CRect*, const D9CRect*,
                                             uint64_t, const void*, uint32_t) {
+  DXMT9_DRAIN_OR_RETURN(s, "dxmt9c_swapchain_present");
   if (!s || !s->obj || !s->owner || !s->owner->coreDev) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
@@ -137,6 +152,7 @@ extern "C" int32_t dxmt9c_swapchain_present(D9CSwapChain* s, const D9CRect*, con
 }
 
 extern "C" D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain* s, uint32_t, uint32_t) {
+  DXMT9_TERMINAL_OR_RETURN(s);
   auto surface = s->obj->backBuffer();
   if (!surface) {
     return nullptr;
@@ -145,6 +161,7 @@ extern "C" D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain* s, uint32_
 }
 
 extern "C" int32_t dxmt9c_swapchain_get_present_params(D9CSwapChain* s, D9CPresentParams* out) {
+  DXMT9_TERMINAL_OR_RETURN(s);
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
@@ -181,11 +198,26 @@ extern "C" uint32_t dxmt9c_query_release(D9CQuery* q) {
   return refs;
 }
 
+extern "C" int32_t dxmt9c_query_get_data(D9CQuery* q, void* data, uint32_t size, uint32_t flags) {
+  return dxmt9::d3d9::pollDirectWireQueryData(q, data, size, flags);
+}
+
+extern "C" int32_t dxmt9c_query_get_data_wait_hint(D9CQuery* q, void* data, uint32_t size,
+                                                   uint32_t flags, uint64_t* outWaitTarget,
+                                                   uint32_t* outWaitKind, uint32_t* outEpoch) {
+  return dxmt9::d3d9::pollDirectWireQueryDataWithHint(q, data, size, flags, outWaitTarget,
+                                                      outWaitKind, outEpoch);
+}
+
 extern "C" uint32_t dxmt9c_query_get_shared_slot(D9CQuery* q) {
-  return q ? q->sharedSlotIndex : D9C_SHARED_QUERY_INVALID_SLOT;
+  if (!q || dxmt9::d3d9::directQueueTerminal(q)) {
+    return D9C_SHARED_QUERY_INVALID_SLOT;
+  }
+  return q->sharedSlotIndex;
 }
 
 extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* q) {
+  DXMT9_TERMINAL_OR_RETURN(q);
   switch (q->obj->type()) {
     case dxmt9::core::QueryType::Occlusion:
       return 4;
@@ -201,6 +233,7 @@ extern "C" uint32_t dxmt9c_query_get_data_size(D9CQuery* q) {
 }
 
 extern "C" uint32_t dxmt9c_query_get_type(D9CQuery* q) {
+  DXMT9_TERMINAL_OR_RETURN(q);
   switch (q->obj->type()) {
     case dxmt9::core::QueryType::Event:
       return 8;

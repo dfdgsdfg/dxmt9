@@ -114,8 +114,7 @@ if host_machine.system() == 'windows'
 
   winemetal_dll = shared_library(
     'winemetal_dxmt9',
-    files('main.c', 'winemetal_thunks.cpp', 'winemetal_bridge.cpp',
-          'winemetal_abi_check.cpp') + [
+    files('main.c', 'winemetal_bridge.cpp', 'winemetal_abi_check.cpp') + [
       bridge_codegen[0],  # dxmt9_bridge_ops.generated.h — order-only dep so
                           # winemetal_abi_check.cpp (which #includes the
                           # generated kBridgeAbiHash) waits for codegen.

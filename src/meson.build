@@ -38,7 +38,6 @@ dxmt9_native_lib = shared_library(
   # dylib for those symbols, so we force-load the static libs to keep
   # them visible.
   link_whole: [
-    dxmt9_frontend_bridge_lib,
     dxmt9_frontend_core_lib,
     dxmt9_frontend_core_test_lib,
     dxmt9_frontend_provider_lib,
