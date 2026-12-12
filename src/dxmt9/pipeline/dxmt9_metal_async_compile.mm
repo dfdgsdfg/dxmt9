@@ -614,8 +614,7 @@ WMT::Reference<WMT::BinaryArchive> loadMetal4Archive(WMT::Device device, const s
           loadedDeltas.push_back(delta);  // ownership transferred
         }
       };
-      // Load legacy single delta plus all multi-generation rolling delta slots.
-      tryLoadDelta(path + ".delta");
+      // Load all multi-generation rolling delta slots.
       for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
         tryLoadDelta(deltaSlotPath(path, slot));
       }
@@ -633,23 +632,23 @@ WMT::Reference<WMT::BinaryArchive> loadMetal4Archive(WMT::Device device, const s
   return {};
 }
 
-void compileRenderPipelineAsync(
-    WMT::Reference<WMT::Device> device, Metal4RenderStageFunctions stages,
-    WMTRenderPipelineInfo info, WMT::Reference<WMT::BinaryArchive> archive,
-    std::function<void(WMT::Reference<WMT::RenderPipelineState>, bool archiveHit)> onDone,
-    std::optional<shaders::VertexDescriptorSpec> vertexDescriptor) {
-  if (!device || !stages.vertexLibrary) {
-    if (onDone) onDone({}, false);
+void releaseMetal4ArchiveDeltas(WMT::BinaryArchive base) noexcept {
+  if (!base) {
     return;
   }
-  const shaders::VertexDescriptorSpec* vdPtr =
-      (vertexDescriptor && vertexDescriptor->attributeCount > 0u) ? &*vertexDescriptor : nullptr;
-  bool archiveHit = false;
-  auto pso = compileRenderPipelineSync(
-      WMT::Device{device.handle}, stages, info,
-      archive ? WMT::BinaryArchive{archive.handle} : WMT::BinaryArchive{}, archiveHit, vdPtr);
-  if (onDone) {
-    onDone(std::move(pso), archiveHit);
+  if (@available(macOS 26.0, *)) {
+    std::vector<id<MTL4Archive>> toRelease;
+    {
+      std::lock_guard lock(deltaArchiveMutex());
+      auto& map = deltaArchiveMap();
+      if (auto it = map.find((__bridge const void*)(void*)base.handle); it != map.end()) {
+        toRelease = std::move(it->second);
+        map.erase(it);
+      }
+    }
+    for (id<MTL4Archive> delta : toRelease) {
+      if (delta) [delta release];
+    }
   }
 }
 
@@ -731,7 +730,6 @@ bool serializeMetal4Archive(WMT::Device device, const std::string& path, bool wr
       }
       if (!writeDelta) {
         // Fresh base archive supersedes any older delta files.
-        (void)::unlink((path + ".delta").c_str());
         for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
           (void)::unlink(deltaSlotPath(path, slot).c_str());
         }

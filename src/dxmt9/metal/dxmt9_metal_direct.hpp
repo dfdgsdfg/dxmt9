@@ -291,14 +291,6 @@ inline WMT::Reference<WMT::DepthStencilState> newDepthStencilStateDirect(
   return adoptNewRetained<WMT::DepthStencilState>(ds);
 }
 
-struct FragmentFunctionConstants {
-  std::uint32_t x8AlphaOneTextureMask = 0u;
-  // 0 = off, 2..7 = specialized D3DCMPFUNC (Lt/Eq/Le/Gt/Ne/Ge), 8 = dynamic fsVolatile.alphaTest.
-  std::uint32_t alphaTestFunc = 0u;
-  // 0 = off, 1 = table linear, 2 = table exp, 3 = table exp2, 4 = vertex fog, 5 = dynamic ffpPs.
-  std::uint32_t fogConfig = 0u;
-};
-
 inline WMT::Reference<WMT::Function> newFunctionDirect(WMT::Library library,
                                                        const char* name) noexcept {
   if (!library || !name) {

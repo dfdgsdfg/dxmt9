@@ -179,15 +179,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> makeReadyPipelineFu
 }
 
 using PipelineCompileQueue = PriorityCompileQueue<WMT::Reference<WMT::RenderPipelineState>>;
-using LibraryCompileQueue = PriorityCompileQueue<WMT::Reference<WMT::Library>>;
-
-LibraryCompileQueue& libraryCompileQueue() {
-  static LibraryCompileQueue queue;
-  return queue;
-}
 
 PipelineCompileQueue& pipelineCompileQueue() {
-  (void)libraryCompileQueue();
   static PipelineCompileQueue queue;
   return queue;
 }
@@ -257,27 +250,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> submitPipelineBuild
   if (noteArchiveEntryOnSubmit) {
     archive_prewarm::noteArchiveEntryCompiled();
   }
-  if (archive_prewarm::archiveLoadInFlight()) {
-    if constexpr (std::is_copy_constructible_v<std::decay_t<Fn>>) {
-      auto replay = fn;
-      archive_prewarm::queueArchiveBackfill([replay]() mutable { replay(); });
-    }
-  }
   return pipelineCompileQueue().submit(std::forward<Fn>(fn));
-}
-
-template <typename Fn>
-std::shared_future<WMT::Reference<WMT::Library>> submitLibraryBuild(Fn&& fn) {
-  if (synchronousPsoCompileEnabled()) {
-    std::promise<WMT::Reference<WMT::Library>> promise;
-    try {
-      promise.set_value(std::forward<Fn>(fn)());
-    } catch (...) {
-      promise.set_exception(std::current_exception());
-    }
-    return promise.get_future().share();
-  }
-  return libraryCompileQueue().submit(std::forward<Fn>(fn));
 }
 
 std::shared_future<WMT::Reference<WMT::Library>> getOrSubmitSourceLibraryLocked(
@@ -297,8 +270,9 @@ std::shared_future<WMT::Reference<WMT::Library>> getOrSubmitSourceLibraryLocked(
           promise->set_value(std::move(lib));
         });
   } else {
-    future = submitLibraryBuild(
-        [device, source]() mutable { return shaders::makeLibrary(device, source); });
+    std::promise<WMT::Reference<WMT::Library>> promise;
+    promise.set_value(shaders::makeLibrary(device, source));
+    future = promise.get_future().share();
   }
   cache.sourceLibraries.emplace(sourceHash, SourceLibraryEntry{future});
   perf::recordPsoCacheSourceLibraryLookup(/*hit=*/false,
@@ -1382,6 +1356,60 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       }
       return stages;
     };
+    auto buildDrawPso = [device, sourceKey, vertexLibrary, fragmentLibrary, archiveSnapshot,
+                         allowPrewarmArchive, vdOpt, makeDrawStages]() mutable
+        -> WMT::Reference<WMT::RenderPipelineState> {
+      auto vsLib = vertexLibrary.get();
+      WMT::Reference<WMT::Library> fsLib{};
+      if (!sourceKey.fragmentlessDepthOnly) {
+        fsLib = fragmentLibrary.get();
+      }
+      if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
+        countPipelineBuildFailure(PipelineBuildFailureStage::Library);
+        logPipelineBuildFailureOnce(
+            !vsLib ? "vertex-library" : "fragment-library", sourceKey,
+            !vsLib ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
+        return {};
+      }
+      auto resolvedArchive = resolveArchiveForWorker(
+          WMT::Device{device.handle}, std::move(archiveSnapshot), allowPrewarmArchive);
+      WMTRenderPipelineInfo info{};
+      fillDrawRenderPipelineInfo(info, sourceKey, NULL_OBJECT_HANDLE, NULL_OBJECT_HANDLE);
+      auto stages = makeDrawStages(sourceKey, std::move(vsLib), std::move(fsLib));
+      perf::countPipelineBuild(perf::PipelineKind::Draw);
+      traceDrawPipelineBuild("before-render-pso", sourceKey,
+                             sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+      WMT::BinaryArchive archiveRef =
+          resolvedArchive ? WMT::BinaryArchive{resolvedArchive.handle} : WMT::BinaryArchive{};
+      bool archiveHit = false;
+      auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef,
+                                                        archiveHit, vdOpt ? &*vdOpt : nullptr);
+      if (!archiveHit) {
+        perf::countColdCompileAfterWarm();
+        if (pso) {
+          archive_prewarm::noteArchiveEntryCompiled();
+        }
+      }
+      traceDrawPipelineBuild(pso ? "after-render-pso-ok" : "after-render-pso-fail", sourceKey,
+                             sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+      if (!pso) {
+        countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
+        logPipelineBuildFailureOnce(
+            "render-pso", sourceKey,
+            sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
+      } else {
+        @autoreleasepool {
+          metal_direct::setPipelineLabelDirect(
+              pso, [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
+                                              static_cast<unsigned long long>(sourceKey.hash),
+                                              static_cast<unsigned>(sourceKey.vsOutLayoutKey),
+                                              static_cast<unsigned>(
+                                                  std::max(1u, sourceKey.sampleCount)),
+                                              static_cast<unsigned>(sourceKey.colorFormats[0])]);
+        }
+      }
+      return pso;
+    };
     if (useAsyncDirect) {
       {
         std::lock_guard asyncLock(prefetchWaitMutex_);
@@ -1399,121 +1427,13 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       auto asyncSlot = std::make_shared<AsyncBuildSlot>(AsyncBuildSlot{this});
       auto promise = std::make_shared<std::promise<WMT::Reference<WMT::RenderPipelineState>>>();
       shared = promise->get_future().share();
-      pipelineCompileQueue().submitDetached([device, sourceKey, vertexLibrary, fragmentLibrary,
-                                             archiveSnapshot, allowPrewarmArchive, vdOpt,
-                                             makeDrawStages, asyncSlot = std::move(asyncSlot),
-                                             promise = std::move(promise)]() mutable {
-        auto vsLib = vertexLibrary.get();
-        WMT::Reference<WMT::Library> fsLib{};
-        if (!sourceKey.fragmentlessDepthOnly) {
-          fsLib = fragmentLibrary.get();
-        }
-        if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
-          countPipelineBuildFailure(PipelineBuildFailureStage::Library);
-          logPipelineBuildFailureOnce(
-              !vsLib ? "vertex-library" : "fragment-library", sourceKey,
-              !vsLib ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
-          promise->set_value({});
-          return;
-        }
-        auto resolvedArchive = resolveArchiveForWorker(
-            WMT::Device{device.handle}, std::move(archiveSnapshot), allowPrewarmArchive);
-        WMTRenderPipelineInfo info{};
-        fillDrawRenderPipelineInfo(info, sourceKey, NULL_OBJECT_HANDLE, NULL_OBJECT_HANDLE);
-        auto stages = makeDrawStages(sourceKey, std::move(vsLib), std::move(fsLib));
-        perf::countPipelineBuild(perf::PipelineKind::Draw);
-        traceDrawPipelineBuild("before-render-pso", sourceKey,
-                               sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
-        metal_async::compileRenderPipelineAsync(
-            device, std::move(stages), info, std::move(resolvedArchive),
-            [sourceKey, asyncSlot = std::move(asyncSlot), promise = std::move(promise)](
-                WMT::Reference<WMT::RenderPipelineState> pso, bool archiveHit) mutable {
-              if (!archiveHit) {
-                perf::countColdCompileAfterWarm();
-                if (pso) {
-                  archive_prewarm::noteArchiveEntryCompiled();
-                }
-              }
-              traceDrawPipelineBuild(
-                  pso ? "after-render-pso-ok" : "after-render-pso-fail", sourceKey,
-                  sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
-              if (!pso) {
-                countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
-                logPipelineBuildFailureOnce(
-                    "render-pso", sourceKey,
-                    sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
-              } else {
-                @autoreleasepool {
-                  metal_direct::setPipelineLabelDirect(
-                      pso,
-                      [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
-                                                 static_cast<unsigned long long>(sourceKey.hash),
-                                                 static_cast<unsigned>(sourceKey.vsOutLayoutKey),
-                                                 static_cast<unsigned>(
-                                                     std::max(1u, sourceKey.sampleCount)),
-                                                 static_cast<unsigned>(sourceKey.colorFormats[0])]);
-                }
-              }
-              promise->set_value(std::move(pso));
-            },
-            vdOpt);
-      });
+      pipelineCompileQueue().submitDetached(
+          [buildDrawPso = std::move(buildDrawPso), asyncSlot = std::move(asyncSlot),
+           promise = std::move(promise)]() mutable {
+            promise->set_value(buildDrawPso());
+          });
     } else {
-      shared = submitPipelineBuild([device, sourceKey, vertexLibrary, fragmentLibrary,
-                                    archiveSnapshot, allowPrewarmArchive, vdOpt,
-                                    makeDrawStages]() mutable {
-        auto vsLib = vertexLibrary.get();
-        WMT::Reference<WMT::Library> fsLib{};
-        if (!sourceKey.fragmentlessDepthOnly) {
-          fsLib = fragmentLibrary.get();
-        }
-        if (!vsLib || (!sourceKey.fragmentlessDepthOnly && !fsLib)) {
-          countPipelineBuildFailure(PipelineBuildFailureStage::Library);
-          logPipelineBuildFailureOnce(
-              !vsLib ? "vertex-library" : "fragment-library", sourceKey,
-              !vsLib ? sourceKey.vertexSourceHash : sourceKey.fragmentSourceHash);
-          return WMT::Reference<WMT::RenderPipelineState>{};
-        }
-        auto resolvedArchive = resolveArchiveForWorker(
-            WMT::Device{device.handle}, std::move(archiveSnapshot), allowPrewarmArchive);
-        WMTRenderPipelineInfo info{};
-        fillDrawRenderPipelineInfo(info, sourceKey, NULL_OBJECT_HANDLE, NULL_OBJECT_HANDLE);
-        auto stages = makeDrawStages(sourceKey, std::move(vsLib), std::move(fsLib));
-        perf::countPipelineBuild(perf::PipelineKind::Draw);
-        traceDrawPipelineBuild("before-render-pso", sourceKey,
-                               sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
-        WMT::BinaryArchive archiveRef =
-            resolvedArchive ? WMT::BinaryArchive{resolvedArchive.handle} : WMT::BinaryArchive{};
-        bool archiveHit = false;
-        auto pso = compileRenderPipelineWithArchiveLookup(device, stages, info, archiveRef,
-                                                          archiveHit, vdOpt ? &*vdOpt : nullptr);
-        if (!archiveHit) {
-          perf::countColdCompileAfterWarm();
-          if (pso) {
-            archive_prewarm::noteArchiveEntryCompiled();
-          }
-        }
-        traceDrawPipelineBuild(pso ? "after-render-pso-ok" : "after-render-pso-fail", sourceKey,
-                               sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
-        if (!pso) {
-          countPipelineBuildFailure(PipelineBuildFailureStage::Pso);
-          logPipelineBuildFailureOnce(
-              "render-pso", sourceKey,
-              sourceKey.vertexSourceHash ^ (sourceKey.fragmentSourceHash << 1u));
-        }
-        if (pso) {
-          @autoreleasepool {
-            metal_direct::setPipelineLabelDirect(
-                pso, [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
-                                                static_cast<unsigned long long>(sourceKey.hash),
-                                                static_cast<unsigned>(sourceKey.vsOutLayoutKey),
-                                                static_cast<unsigned>(
-                                                    std::max(1u, sourceKey.sampleCount)),
-                                                static_cast<unsigned>(sourceKey.colorFormats[0])]);
-          }
-        }
-        return pso;
-      });
+      shared = submitPipelineBuild(std::move(buildDrawPso));
     }
     auto [it, inserted] = this->draw.emplace(sourceKey, Entry{shared});
     if (inserted) {
