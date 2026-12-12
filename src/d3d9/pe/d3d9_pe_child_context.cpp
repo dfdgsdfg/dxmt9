@@ -65,20 +65,6 @@ void D3D9PeBufferContext::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::Buf
     device->CommitStagedDynamicForChild(buffer, dstOffset, srcOffset, size, isDiscard);
   }
 }
-bool D3D9PeBufferContext::TryAcquireStagedNoOverwriteForChild(
-    const dxmt9::d3d9::pe::BufferRef& buffer, std::uint32_t dstOffset, std::uint32_t size,
-    void** outPtr, std::uint32_t& outSrcOffset) noexcept {
-  return device &&
-         device->TryAcquireStagedNoOverwriteForChild(buffer, dstOffset, size, outPtr, outSrcOffset);
-}
-void D3D9PeBufferContext::CommitStagedNoOverwriteForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                                          std::uint32_t dstOffset,
-                                                          std::uint32_t srcOffset,
-                                                          std::uint32_t size) noexcept {
-  if (device) {
-    device->CommitStagedNoOverwriteForChild(buffer, dstOffset, srcOffset, size);
-  }
-}
 bool D3D9PeBufferContext::QueryDirectRingCommandSeqsForChild(
     std::uint64_t& outProducerSeq, std::uint64_t& outCompletedProducerSeq) noexcept {
   return device &&

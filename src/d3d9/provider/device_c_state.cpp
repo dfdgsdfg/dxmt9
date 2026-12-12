@@ -215,19 +215,6 @@ extern "C" int32_t dxmt9c_device_set_maximum_frame_latency(D9CDevice* d, uint32_
   return d->dev().setMaximumFrameLatency(l);
 }
 
-extern "C" uint32_t dxmt9c_device_get_maximum_frame_latency(D9CDevice* d) {
-  return d->dev().maximumFrameLatency();
-}
-
 extern "C" int32_t dxmt9c_device_wait_for_vblank(D9CDevice* d, uint32_t idx) {
   return d->dev().waitForVBlank(idx);
-}
-
-extern "C" int32_t dxmt9c_device_check_device_multisample(D9CDevice* d, uint32_t fmt,
-                                                          uint32_t msType, uint32_t windowed) {
-  if (!isSupportedD3DMultisample(msType)) {
-    (void)windowed;
-    return dxmt9::core::D3DERR_NOTAVAILABLE;
-  }
-  return d->dev().checkDeviceMultiSampleType(fmtFromD3D(fmt), msTypeFromD3D(msType));
 }
