@@ -15,7 +15,6 @@ dxmt9_frontend_core_srcs = files(
 )
 
 dxmt9_frontend_provider_srcs = files(
-  'provider/device_c_chunk_replay.cpp',
   'provider/device_c_direct_queue.cpp',
   'provider/device_c_direct_wire_ingress.cpp',
   'provider/device_c_chunk_registry.cpp',
