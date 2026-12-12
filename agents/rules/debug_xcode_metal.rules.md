@@ -74,7 +74,7 @@ Use [gputrace](../skills/gputrace/SKILL.md) for execution. This rule owns
 - GPU command-buffer timestamps are distinct from CPU completion callbacks,
   stage samples and display presentation. Summed overlapping CB/encoder times
   are not frame wall time. Integrated stage timing is documented by the current
-  [tracing evidence matrix](../../specs/experiments/harness/tracing/evidence.md).
+  [tracing evidence matrix](../../specs/tracing/gap.md#requirement-evidence-matrix).
 - Keep original capture and counter exports after reporting. Do not delete raw
   evidence automatically or interpret capture-mode failure as a rendering
   regression. Durable findings belong in the owning `docs/perfomance/` domain.

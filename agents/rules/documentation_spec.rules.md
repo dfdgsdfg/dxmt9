@@ -18,28 +18,37 @@ Root `specs/` is multi-topic. Each major concern lives in a topic folder:
 
 | Topic | Role |
 |------|------|
-| `specs/archicture/` | Project-wide architecture, DOD, provenance, and DXMT merge readiness |
+| `specs/architecture/` | Project-wide architecture, DOD, provenance, and DXMT merge readiness |
 | `specs/d3d9/` | D3D9 COM/API behavior, state, resources, queries, WSI-facing frontend |
-| `specs/d3d9/{caps,formats,queries,wsi}/` | D3D9 subtopic contracts and design tables |
+| `specs/d3d9/{caps,formats,queries,recorder,shader,wsi}/` | D3D9 subtopic contracts and design tables (`shader/` also owns `{ir-air,batch-gate,unified-ir}/`) |
 | `specs/backend/` | Shared Metal translation, command queue, encoder lifecycle, resources |
-| `specs/backend/surface-ops/` | Backend surface copy, fill, scale, and readback contracts |
+| `specs/backend/{direct-wire-encode,pass-lowering,metal4,memory-lifetime,surface-ops,lock-scope}/` | Backend direct-wire transport, pass lowering, Metal 4 runtime, UMA lifetime, surface ops, and lock-scope subtopics |
+| `specs/tracing/` (+ `{collection,clocks,external-probes,artifact-retention}/`) | Engine-integrated Perfetto, clocks/GPU timing, REA probes, retention, and diagnostic consumers |
+| `specs/winemetal/` | Wine PE / unixlib bridge contracts and cross-process surface compatibility |
 | `specs/deploy/` | Wine runtime and app-local packaging |
 | `specs/tests/` | Test corpus, Wine conformance, deterministic test design |
 | `specs/verification/` | TLA+ and implementation evidence |
-| `specs/benchmarks/` | Performance workloads, baselines, regression policy |
-| `specs/experiments/` | Wild integration experiments and fuzzy pass criteria |
+| `specs/benchmarks/` | Performance workloads, baselines, regression policy, and boundary-isolated counter schema |
+| `specs/experiments/` (+ `{harness,runtime}/`) | Wild integration experiments, fuzzy pass criteria, eight-stage harness, and Wine runtime lifecycle |
 | `specs/d3d7/`, `specs/d3d8/` | Compatibility shim layers |
 | `specs/<topic>/gap.md` | Topic-owned implementation/evidence gap tracker |
 | `specs/<topic>/log.md` | Topic-owned maintenance history and retired detail |
 | `specs/gap.md` | Root gap index and cross-topic rollup |
 
-Every topic should have `requirements.md` and `spec.md` unless it is an
-intentional single-purpose support doc such as a gap inventory.
+Every topic or subtopic should use standard filenames (`requirements.md`,
+`spec.md`, `gap.md`, `log.md`) unless it is one of the root entry docs
+(`specs/README.md`, `specs/index.md`) or an intentional single-purpose coverage
+inventory (`gap_d3d9.md`, `gap_d3d9_wine_test.md`). Do not add standalone
+sidecar `*.md` files outside these standard names.
 
-Durable `specs/**/*.md` documents should carry lightweight YAML frontmatter with
-`type`, `title`, `description`, and `tags` keys. Keep it descriptive, not a
-state tracker. Exclude `specs/README.md`, local-only `*.plan.md`, and
-`specs/**/plan.md` files.
+Durable `specs/**/*.md` documents (excluding `specs/README.md`, local-only
+`*.plan.md`, and `specs/**/plan.md`) must carry YAML frontmatter with exact
+keys `type`, `title`, `description`, and `tags`. Allowed canonical `type`
+values are `Spec`, `Spec Requirements`, `Spec Gap`, `Spec Log`, `Spec Index`,
+and `Spec Gap Index`. `scripts/check/audit_specs_hygiene.py`
+(`dxmt9-specs-hygiene-audit` / `mise run lint:specs`) enforces filenames,
+frontmatter keys/`type`, relative Markdown links, `specs/index.md` directory
+coverage, and uncommittable `plan.md` hygiene.
 
 `specs/**/plan.md` and `*.plan.md` files are local-only and gitignored. Do not
 commit implementation plans. Promote durable ordering constraints into
@@ -56,11 +65,14 @@ Requirements are written as numbered contracts with stable IDs:
 | D3D9 frontend layer | `R-CORE-*` |
 | D3D9 caps / formats | `R-CAPS-*`, `R-FORMAT-*` |
 | Metal backend | `R-BACK-*` |
+| Wine / Metal bridge | `R-WMB-*` |
 | Tests and conformance | `R-TEST-*` |
 | Deployment | `R-DEPLOY-*` |
 | Verification / TLA+ | `R-VERIF-*` |
 | Benchmarks | `R-BENCH-*` |
 | Experiments | `R-WILD-*` |
+| Experiment harness / tracing | `R-HARN-*` |
+| Experiment runtime / prefix lifecycle | `R-RT-*` |
 | D3D7 / D3D8 shims | `R-D3D7-*`, `R-D3D8-*` |
 
 Rules:

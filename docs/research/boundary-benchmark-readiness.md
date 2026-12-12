@@ -41,7 +41,7 @@ output under `experiments/output/dx9-present-policy-ab/<tag>-<B>-*/`.
   `gpu_command_buffer_errors` (M4/M5, B5).
 - `Kind::PercentileNs` variant in `kCounterTable`.
 
-**Specs:** `specs/benchmarks/boundary-counter-schema.md` mirrors
+**Specs:** `specs/benchmarks/spec.md#boundary-isolated-counter-schema` mirrors
 `BOUNDARY_COUNTER_FIELDS`. `specs/backend/requirements.md` carries
 R-BACK-2.29..2.34. R-BACK-2.34 default-flipped policy (Y1 / 2026-05-10)
 based on X1 chain-probe evidence (`docs/boundary-baseline-measurements.md`).
@@ -135,7 +135,7 @@ The workflow is sound; gap #3 (diff tool) would speed it up.
 boundary/probe pairs in one invocation.
 
 ✅ **Specs aligned.** R-BACK-2.29..2.34 contracted. Counter schema
-mirrored at `specs/benchmarks/boundary-counter-schema.md`. `gap.md`
+mirrored at `specs/benchmarks/spec.md#boundary-isolated-counter-schema`. `gap.md`
 updated with Y1 evidence.
 
 ✅ **Real-scene regression attribution feasible.** Run suite, diff
@@ -162,6 +162,6 @@ app oracle) holds. Next-cycle priorities, in ROI order:
 - `docs/boundary-baseline-measurements.md` — W4 + X1 measurements.
 - `docs/research/g-axis-tuning.md` — cap=4 cost model.
 - `docs/sfiv-benchmark-measurement.md` — SFIV oracle, U1 + S3 A/Bs.
-- `specs/benchmarks/boundary-counter-schema.md` — counter contract.
+- `specs/benchmarks/spec.md#boundary-isolated-counter-schema` — counter contract.
 - `specs/backend/requirements.md` — R-BACK-2.29..2.34.
 - `specs/backend/gap.md` — submission grain row.

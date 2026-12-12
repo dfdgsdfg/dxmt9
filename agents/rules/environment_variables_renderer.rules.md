@@ -31,4 +31,4 @@ files:
 
 Range-upload arena serialization, bounded captured-backing stamp batches and
 immutable preparation remain unconditional synchronization contracts. See
-[lock-scope refinement](../../specs/backend/lock-scope-refinement.md).
+[lock-scope refinement](../../specs/backend/lock-scope/spec.md).
