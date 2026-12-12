@@ -2,12 +2,12 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9/core.hpp"
-#include "../../../src/dxmt9/dxmt9_air_bitcode_writer.hpp"
-#include "../../../src/dxmt9/dxmt9_d3d9_bytecode.hpp"
-#include "../../../src/dxmt9/dxmt9_draw_shader.hpp"
-#include "../../../src/dxmt9/dxmt9_shader_air_emitter.hpp"
-#include "../../../src/dxmt9/dxmt9_shader_ssa_ir.hpp"
-#include "../../../src/dxmt9/dxmt9_shader_translator.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_air_bitcode_writer.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_draw_shader.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_shader_air_emitter.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_shader_ssa_ir.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_shader_translator.hpp"
 
 #include <array>
 #include <bit>

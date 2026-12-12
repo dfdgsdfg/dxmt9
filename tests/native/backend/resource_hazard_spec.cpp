@@ -17,10 +17,10 @@
 #include "dxmt9/com.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/device_c.h"
-#include "dxmt9/dxmt9_device.hpp"
-#include "../../../src/dxmt9/dxmt9_presenter.hpp"
-#include "../../../src/dxmt9/dxmt9_queue.hpp"
-#include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
+#include "../../../src/dxmt9/present/dxmt9_presenter.hpp"
+#include "../../../src/dxmt9/perf/dxmt9_queue.hpp"
+#include "../../../src/dxmt9/resources/dxmt9_resource_pool.hpp"
 
 namespace {
 

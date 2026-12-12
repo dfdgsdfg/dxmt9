@@ -1,7 +1,7 @@
 #pragma once
 
 #include "metadata.hpp"
-#include "../dxmt9_trace.hpp"
+#include "../tracing/dxmt9_trace.hpp"
 #include "util/diagnostic_report.hpp"
 #include <algorithm>
 #include <array>

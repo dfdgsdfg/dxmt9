@@ -26,12 +26,12 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/winemetal.h"
 #include "device_c_common.hpp"
-#include "dxmt9/dxmt9_device.hpp"
-#include "../../src/dxmt9/dxmt9_d3d9_bytecode.hpp"
-#include "../../src/dxmt9/dxmt9_shader_air_emitter.hpp"
-#include "../../src/dxmt9/dxmt9_shader_sources.hpp"
-#include "../../src/dxmt9/dxmt9_shader_ssa_ir.hpp"
-#include "../../src/dxmt9/dxmt9_shader_translator.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
+#include "../../src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp"
+#include "../../src/dxmt9/shader/dxmt9_shader_air_emitter.hpp"
+#include "../../src/dxmt9/shader/dxmt9_shader_sources.hpp"
+#include "../../src/dxmt9/shader/dxmt9_shader_ssa_ir.hpp"
+#include "../../src/dxmt9/shader/dxmt9_shader_translator.hpp"
 
 using namespace dxmt9::core;
 

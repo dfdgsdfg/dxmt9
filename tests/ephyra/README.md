@@ -68,7 +68,7 @@ retained yet.
 ## Direct state differential and budgets
 
 `direct_state_differential` is the second active target. It compiles production
-`src/dxmt9/dxmt9_direct_encode_state.cpp` and the bounded RAW predicates, not a
+`src/dxmt9/metal/dxmt9_direct_encode_state.cpp` and the bounded RAW predicates, not a
 Metal encoder or queue. `direct_state_abi.h` exposes both session/step and sequence
 APIs over fixed POD commands. The independent serial shadow stores D3D9 effective
 values and immediate two-pixel color/depth/stencil attachment contents; it never
@@ -104,7 +104,7 @@ xcrun llvm-profdata merge -sparse tests/ephyra/out/direct-*.profraw \
   -o tests/ephyra/out/direct.profdata
 xcrun llvm-cov report build-ephyra/tests/ephyra/libdxmt9_ephyra_direct_state.dylib \
   -instr-profile=tests/ephyra/out/direct.profdata \
-  src/dxmt9/dxmt9_direct_encode_state.cpp
+  src/dxmt9/metal/dxmt9_direct_encode_state.cpp
 ```
 
 The driver requires at least 5,000 sequences, generates every persistent section,
@@ -168,7 +168,7 @@ xcrun llvm-profdata merge -sparse tests/ephyra/out/encoder-*.profraw \
   -o tests/ephyra/out/encoder.profdata
 xcrun llvm-cov report build-ephyra/tests/ephyra/libdxmt9_ephyra_direct_encoder.dylib \
   -instr-profile=tests/ephyra/out/encoder.profdata \
-  src/dxmt9/dxmt9_direct_metal_encoder_core.cpp
+  src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp
 ```
 
 Observed seed 12345: **5,000 sequences / 15,000 chunks / 495,000 records /

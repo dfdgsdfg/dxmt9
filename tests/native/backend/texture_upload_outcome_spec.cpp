@@ -1,6 +1,6 @@
-#include "dxmt9/dxmt9_texture_upload_outcome.hpp"
-#include "dxmt9/dxmt9_command_queue.hpp"
-#include "dxmt9/dxmt9_resource_initializer.hpp"
+#include "dxmt9/resources/dxmt9_texture_upload_outcome.hpp"
+#include "dxmt9/metal/dxmt9_command_queue.hpp"
+#include "dxmt9/resources/dxmt9_resource_initializer.hpp"
 #include "dxmt9/query_upload_tracker.hpp"
 
 #include <array>

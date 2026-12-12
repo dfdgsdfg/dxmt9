@@ -13,12 +13,12 @@ The vertex stage already binds its own volatile (`DrawVolatile dv` at
 `atIndex:5` on the *vertex* stage -- an independent Metal binding-index
 namespace from the fragment stage). The fix mirrors that pattern for the
 fragment stage: emit a per-draw `FsVolatile` matching
-`src/dxmt9/dxmt9_draw_state.hpp:131-139`
+`src/dxmt9/shader/dxmt9_draw_state.hpp:131-139`
 (`static_assert(sizeof(FsVolatile) == 16)`) and bind it with
 `setFragmentBytes:...atIndex:5`.
 
 `alphaTest`/`alphaRef` semantics mirror `makeFsVolatile`/`buildFsVolatile`
-(`src/dxmt9/dxmt9_draw_state.cpp:514-543`): `alphaTest` folds enable+func into
+(`src/dxmt9/shader/dxmt9_draw_state.cpp:514-543`): `alphaTest` folds enable+func into
 one field (`0` disabled, else the raw `D3DCMPFUNC`), and `alphaRef` is the
 raw `RS_ALPHA_REF` byte scaled by `1.0f/255.0f`. `sampleMask` is always
 `0xffffffffu` here because the mini-replay render target is always
@@ -239,7 +239,7 @@ class GeneratedSourceFsVolatileTest(unittest.TestCase):
                 for line in match.group(1).strip().splitlines()
                 if line.strip()
             ]
-            # Field order/types must match src/dxmt9/dxmt9_draw_state.hpp:131-139
+            # Field order/types must match src/dxmt9/shader/dxmt9_draw_state.hpp:131-139
             # (static_assert(sizeof(FsVolatile) == 16)): u32 alphaTest, f32
             # alphaRef, u32 sampleMask, u32 _pad.
             self.assertEqual(len(fields), 4, fields)

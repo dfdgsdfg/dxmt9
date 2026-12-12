@@ -1,7 +1,7 @@
 // Producer mark / reclaim shared-predicate + trace-conformance spec.
 //
 // Binds `specs/verification/tla/ProducerMarkReclaim.tla` to C++ through the
-// two shared pure predicates in `src/dxmt9/dxmt9_mark_reclaim_predicates.hpp`.
+// two shared pure predicates in `src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp`.
 // See `docs/superpowers/specs/2026-08-20-producer-queue-concurrency-design.md`
 // §5 (semantic-isomorphism harness) and §8 (the T2a/T2b relaxations the model
 // licenses).
@@ -75,7 +75,7 @@
 // deterministic interleaving harness (design §5 layer 3, R-VERIF-7.3) and is
 // still open.
 
-#include "../../../src/dxmt9/dxmt9_mark_reclaim_predicates.hpp"
+#include "../../../src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp"
 
 #include <array>
 #include <cstdint>

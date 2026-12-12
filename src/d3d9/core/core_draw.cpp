@@ -1,7 +1,7 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core.hpp"
-#include "dxmt9/dxmt9_device.hpp"
-#include "dxmt9/dxmt9_d3d9_bytecode.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
+#include "dxmt9/shader/dxmt9_d3d9_bytecode.hpp"
 #include "util/config/config.hpp"
 #include "util/log/log.hpp"
 

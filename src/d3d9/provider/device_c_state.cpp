@@ -1,7 +1,7 @@
-#include "dxmt9/dxmt9_trace_bindings.hpp"
+#include "dxmt9/tracing/dxmt9_trace_bindings.hpp"
 #include "device_c_provider.hpp"
 #include "device_c_direct_wire_ingress.hpp"
-#include "dxmt9/dxmt9_device.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
 #include "device_c_direct_queue.hpp"
 
 #include <cstdint>

@@ -2,7 +2,7 @@
 //
 // Binds `specs/verification/tla/BufferMutationOffload.tla` to C++ through the
 // shared pure predicates in
-// `src/dxmt9/dxmt9_mutation_offload_predicates.hpp`. See
+// `src/dxmt9/resources/dxmt9_mutation_offload_predicates.hpp`. See
 // `specs/backend/buffer-mutation-offload/{requirements,spec}.md`
 // (R-BACK-44.1..44.6) and the R-BACK-43.6 evidence-stack procedure this
 // repeats.
@@ -68,7 +68,7 @@
 // (`specs/backend/buffer-mutation-offload/gap.md`) — nor that Metal, byte
 // layout, or the staged-byte budget behave as assumed.
 
-#include "../../../src/dxmt9/dxmt9_mutation_offload_predicates.hpp"
+#include "../../../src/dxmt9/resources/dxmt9_mutation_offload_predicates.hpp"
 
 #include <array>
 #include <cstddef>

@@ -1,5 +1,5 @@
-#include "../../../src/dxmt9/dxmt9_trace.hpp"
-#include "../../../src/dxmt9/dxmt9_trace_bindings.hpp"
+#include "../../../src/dxmt9/tracing/dxmt9_trace.hpp"
+#include "../../../src/dxmt9/tracing/dxmt9_trace_bindings.hpp"
 #include "../../../src/dxmt9/tracing/config.hpp"
 #include "../../../src/dxmt9/observations/snapshot_sink.hpp"
 

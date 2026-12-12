@@ -1,4 +1,4 @@
-#include "dxmt9/dxmt9_process_memory_observer.hpp"
+#include "dxmt9/perf/dxmt9_process_memory_observer.hpp"
 
 #include <cstdio>
 #include <cstdlib>

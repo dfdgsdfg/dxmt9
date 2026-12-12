@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-HEADER = REPO_ROOT / "src" / "dxmt9" / "dxmt9_perf_counters.hpp"
+HEADER = REPO_ROOT / "src" / "dxmt9" / "perf" / "dxmt9_perf_counters.hpp"
 SRC_ROOT = REPO_ROOT / "src"
 
 # `void countXxx(` at line start; tolerate trailing args on the same or
@@ -37,7 +37,7 @@ DECL_RE = re.compile(
 # Perf implementation TUs and their public/private headers are definitions,
 # report plumbing, cold output, or test snapshots. None is production callsite
 # evidence for the public count* surface.
-PERF_DIR = REPO_ROOT / "src" / "dxmt9"
+PERF_DIR = REPO_ROOT / "src" / "dxmt9" / "perf"
 
 
 def is_perf_implementation_surface(path: Path) -> bool:

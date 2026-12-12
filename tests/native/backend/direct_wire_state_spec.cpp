@@ -1,5 +1,5 @@
-#include "../../../src/dxmt9/dxmt9_direct_encode_state.hpp"
-#include "../../../src/dxmt9/dxmt9_direct_binding_shadow.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_direct_encode_state.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_direct_binding_shadow.hpp"
 #include "../../../src/d3d9/provider/device_c_chunk_schema.hpp"
 
 #include <array>

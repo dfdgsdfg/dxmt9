@@ -29,7 +29,7 @@
 #include <string_view>
 
 #include "dxmt9/core.hpp"
-#include "../../../src/dxmt9/dxmt9_heap_manager.hpp"
+#include "../../../src/dxmt9/resources/dxmt9_heap_manager.hpp"
 
 namespace {
 

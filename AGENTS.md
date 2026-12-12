@@ -38,16 +38,16 @@ split is the central design constraint and is enforced by code review:
 
 | Binary | Kind | Built from | Role |
 |---|---|---|---|
-| `d3d9.dll` | PE DLL | `src/d3d9/` + `src/win32/` | User-facing D3D9 COM surface. Records D3D9 semantics into POD packets; never calls Metal. |
+| `d3d9.dll` | PE DLL | `src/d3d9/pe/` + `src/win32/` | User-facing D3D9 COM surface. Records D3D9 semantics into POD packets; never calls Metal. |
 | `winemetal_dxmt9.dll` | PE DLL | `src/winemetal/` | PE bridge. Dispatches `dxmt9c_*` ops and shader/provider calls across `wine_unix_call` into `winemetal_dxmt9.so`. |
-| `winemetal_dxmt9.so` | Wine unixlib (Mach-O) | `src/winemetal/unix/` + `src/dxmt9/` | Unix-side provider. Replays packets and owns all Metal / Objective-C++ runtime code. |
+| `winemetal_dxmt9.so` | Wine unixlib (Mach-O) | `src/winemetal/unix/` + `src/d3d9/{core,provider,bridge}/` + `src/dxmt9/` | Unix-side provider. Replays packets and owns all Metal 4 / Objective-C++ runtime code. |
 
-**Data flow (per draw/state):** the PE side (`src/d3d9/d3d9_pe_*.cpp`,
+**Data flow (per draw/state):** the PE side (`src/d3d9/pe/d3d9_pe_*.cpp`,
 `d3d9_pe_recorder.hpp`) records D3D9 calls into bounded, pointer-free,
 schema-stable chunk records → bridged via `winemetal_dxmt9.dll` (and persistent
-shared command/upload/query rings) → `src/d3d9/device_c_chunk_replay.cpp` /
+shared command/upload/query rings) → `src/d3d9/provider/device_c_chunk_replay.cpp` /
 `device_c_direct_wire_ingress.cpp` replays them on the unix side →
-`src/dxmt9/` encodes directly into Metal command buffers.
+`src/dxmt9/metal/` encodes directly into Metal 4 command buffers.
 
 Key boundaries, all enforced (see `codebase_conventions.rules.md`):
 - **PE-side code must not call Metal/Objective-C/macOS APIs.** It only records
@@ -58,20 +58,16 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
   resources before the queue completion waterline passes their last use. The
   concurrent subsystems are formally verified in TLA+ (`specs/verification/`).
 
-`src/dxmt9/` runtime internals: `dxmt9_command_queue.mm` (submission
-+ completion waterline + static/transient split `MTLResidencySet` + SPSC completion deque + clean-pass mid-frame CB kickoff + waiter-guarded condvars & completion vector recycling),
-`dxmt9_direct_metal_draw.mm` / `dxmt9_direct_metal_pass.mm` (Metal 4
-DirectWire pass/draw encode, `CbHazardTracker` 128-slot `MTLFence` pool + 256-slot O(1) hash table + 8-slot multi-reader WAR tracking + RAW/WAW vs WAR visibility barriers,
-`NullRt` normalization + exact read-only stencil DS hazard classification, `CrossFrameTransientLedger` cross-frame Store Elision,
-`dxmt9_tbdr_subpass_fusion.hpp` live shadow-pass hoisting + Metal 4 `setColorAttachmentMap:` / `[[color(k)]]` multi-RT × multi-subpass TBDR subpass fusion, `MTL4CounterHeap` GPU timestamps,
-dynamic vertex strides, 11-bank VS Bank 0 sub-bank split + 7-bank PS constants + 16-entry `ConstBankSliceCache` LRU + flat `indexedFloat` path + 8-bucket disjoint `constRing_` retention + 64-entry L0 PSO cache + NEON float4 constant diff + compact `fsTable`/`auxFsTable` + `MTL4ArgumentTable`/`MTL4RenderCommandEncoder` IMP caches,
-Wine/WoW64 128B cache-line isolated shared command/upload rings + chunk-global wire handle dedup + 100% PE-native StateBlock + cross-chunk direct-mapped 4-slab dynamic VB/IB rings + zero-copy UMA upload ring),
-`dxmt9_pipeline_cache.mm` / `dxmt9_metal_async_compile.mm` (native `MTL4Compiler` + multi-generation rolling `.delta.0..3` `MTL4Archive` PSO cache + SSA backward demanded-lanes pruning + per-component `VSOutLayout` width trim + format-driven `texture*<half>` + Direct AIR parity + selective FP16 `_pp` + FFP/tile-FFP selection + O(handles) lookahead
-async PSO prefetch), `dxmt9_presenter.mm` (owns `CAMetalLayer` + drawable + fence-synchronized Metal 4 present +
-display refresh rate + pre-acquire/boundary policy), `dxmt9_blit_encoders.mm`,
-`dxmt9_capture` / `dxmt9_signposts` / `dxmt9_perf_counters` (debug surfaces).
-Unix ingress (`src/d3d9/device_c_dense_table.hpp`, `device_c_chunk_registry.cpp`)
-uses lock-free paged dense slot/metadata tables and `DirectWireWarmPinCache`.
+Domain layout:
+- `src/d3d9/`: `pe/` (PE COM surface, recorder, semantic owner, PE-native StateBlock),
+  `core/` (Unix D3D9 state/resource core), `provider/` (Unix ingress, chunk replay,
+  dense slot tables, `DirectWireWarmPinCache`), `bridge/` (C-ABI `dxmt9c_*` provider bindings).
+- `src/dxmt9/`: `metal/` (Metal 4 DirectWire pass/draw/queue/TBDR/blit/format-convert/handle types),
+  `resources/` (pool, heap manager, static/transient split `MTLResidencySet`, transient arena, dynamic rings),
+  `shader/` (D3D9 bytecode decoder, SSA IR, Direct AIR emitter, MSL translator, FFP/tile-FFP, `MTL4Compiler` pipeline cache & rolling `.delta.0..3` `MTL4Archive`),
+  `present/` (`CAMetalLayer`, macdrv WSI, drawable tokens, present policy),
+  `perf/` (perf counters, Metal capture, signposts, wait/queue/CPU-supply diagnostics),
+  `tracing/` (Perfetto session & `MTL4CounterHeap` GPU timestamps), `observations/` (shared observation sinks).
 
 ### Generated bridge — do not hand-edit
 

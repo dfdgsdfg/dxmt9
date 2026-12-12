@@ -10,7 +10,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
+#include "../../../src/dxmt9/resources/dxmt9_resource_pool.hpp"
 
 #include <algorithm>
 #include <cmath>

@@ -1,6 +1,6 @@
 #pragma once
 #include "snapshot_sink.hpp"
-#include "../dxmt9_perf_counters.hpp"
+#include "../perf/dxmt9_perf_counters.hpp"
 
 namespace dxmt9::observations {
 static_assert(std::size(perf_fields) == sizeof(perf::CounterSnapshot) / sizeof(std::uint64_t) + 1,

@@ -18,11 +18,11 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/winemetal.h"
 #include "device_c_common.hpp"
-#include "../../../src/dxmt9/dxmt9_format_convert.hpp"
-#include "../../../src/dxmt9/dxmt9_draw_shader.hpp"
-#include "../../../src/dxmt9/dxmt9_draw_state.hpp"
-#include "../../../src/dxmt9/dxmt9_ring_arena.hpp"
-#include "../../../src/dxmt9/dxmt9_shader_translator.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_format_convert.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_draw_shader.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_draw_state.hpp"
+#include "../../../src/dxmt9/resources/dxmt9_ring_arena.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_shader_translator.hpp"
 
 // All helpers are placed in dxmt9::core::spec; nested name lookup resolves
 // types from dxmt9::core automatically. Spec files should bring fixture

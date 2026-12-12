@@ -1,0 +1,271 @@
+#pragma once
+
+#include "dxmt9_metal_handle.hpp"
+#include "../resources/dxmt9_residency_set.hpp"
+
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
+
+namespace dxmt9::metal4 {
+
+/// Returns true when the OS is macOS 26.0+ and `device` supports
+/// `MTLGPUFamilyMetal4`.
+bool metal4SupportedOnDevice(WMT::Device device) noexcept;
+
+/// Enables or disables dynamic logical-to-physical color attachment remapping
+/// (`supportColorAttachmentMapping`) on an `MTL4RenderPassDescriptor*`.
+bool setRenderPassSupportColorAttachmentMapping(void* renderPassDesc4, bool enable) noexcept;
+
+/// Sets `MTL4RenderPipelineDescriptor.colorAttachmentMappingState` to
+/// `Inherited` (dynamic subpass remapping) or `Identity`.
+bool setPipelineColorAttachmentMappingInherited(void* renderPipelineDesc4, bool inherited) noexcept;
+
+/// Applies a logical-to-physical color attachment mapping on an active
+/// `id<MTL4RenderCommandEncoder>`. Entries equal to `0xff` are skipped.
+bool applyColorAttachmentMap(void* renderEncoder4,
+                             const std::array<std::uint8_t, 8>& logicalToPhysical,
+                             std::uint8_t entryCount) noexcept;
+
+/// Applies a 4-RT TBDR subpass mapping (plus optional consumer tile-input
+/// logical->physical attachment slot) to an active `id<MTL4RenderCommandEncoder>`.
+bool applySubpassFusionAttachmentMap(void* renderEncoder4,
+                                     const std::array<std::uint8_t, 4>& subpassLogicalToPhysical,
+                                     std::uint8_t consumerTileReadLogicalSlot = 0xffu,
+                                     std::uint8_t consumerTileReadPhysicalSlot = 0xffu) noexcept;
+
+/// Pure C++ state machine modeling `specs/verification/tla/Metal4CommandAllocatorAndSync.tla`.
+/// Tracks allocator lifecycle (`Free`, `Recording`, `InFlight(seq)`), enforcing
+/// `NoResetWhileInFlight` (`lastSubmittedSeq <= completedSeq` before reuse) and
+/// `SingleRecordingPerAllocator`.
+class Metal4AllocatorRingPolicy {
+public:
+  enum class SlotState : std::uint8_t {
+    Free = 0,
+    Recording = 1,
+    InFlight = 2,
+  };
+
+  struct Slot {
+    SlotState state = SlotState::Free;
+    std::uint64_t lastSubmittedSeq = 0;
+  };
+
+  explicit Metal4AllocatorRingPolicy(std::size_t initialSlots = 4u,
+                                     std::size_t maxSlots = 16u) noexcept {
+    init(initialSlots, maxSlots);
+  }
+
+  void init(std::size_t initialSlots, std::size_t maxSlots) noexcept {
+    maxSlots_ = std::max<std::size_t>(1u, maxSlots);
+    const std::size_t count = std::clamp<std::size_t>(initialSlots, 1u, maxSlots_);
+    slots_.assign(count, Slot{});
+  }
+
+  std::optional<std::size_t> tryAcquire(std::uint64_t completedSeq, bool& outNeedsReset,
+                                        bool& outGrew) noexcept {
+    outNeedsReset = false;
+    outGrew = false;
+
+    for (std::size_t i = 0; i < slots_.size(); ++i) {
+      if (slots_[i].state == SlotState::Free) {
+        slots_[i].state = SlotState::Recording;
+        return i;
+      }
+    }
+
+    std::optional<std::size_t> reclaimIdx;
+    for (std::size_t i = 0; i < slots_.size(); ++i) {
+      if (slots_[i].state == SlotState::InFlight && slots_[i].lastSubmittedSeq <= completedSeq) {
+        if (!reclaimIdx || slots_[i].lastSubmittedSeq < slots_[*reclaimIdx].lastSubmittedSeq) {
+          reclaimIdx = i;
+        }
+      }
+    }
+    if (reclaimIdx) {
+      slots_[*reclaimIdx].state = SlotState::Recording;
+      slots_[*reclaimIdx].lastSubmittedSeq = 0;
+      outNeedsReset = true;
+      return *reclaimIdx;
+    }
+
+    if (slots_.size() < maxSlots_) {
+      slots_.push_back(Slot{SlotState::Recording, 0});
+      outGrew = true;
+      return slots_.size() - 1u;
+    }
+
+    return std::nullopt;
+  }
+
+  void markSubmitted(std::size_t slot, std::uint64_t seq) noexcept {
+    if (slot < slots_.size() && slots_[slot].state == SlotState::Recording) {
+      slots_[slot].state = SlotState::InFlight;
+      slots_[slot].lastSubmittedSeq = seq;
+    }
+  }
+
+  void abortRecording(std::size_t slot) noexcept {
+    if (slot < slots_.size() && slots_[slot].state == SlotState::Recording) {
+      slots_[slot].state = SlotState::Free;
+      slots_[slot].lastSubmittedSeq = 0;
+    }
+  }
+
+  std::uint64_t oldestInFlightSeq() const noexcept {
+    std::uint64_t oldest = std::numeric_limits<std::uint64_t>::max();
+    bool found = false;
+    for (const auto& s : slots_) {
+      if (s.state == SlotState::InFlight) {
+        oldest = std::min(oldest, s.lastSubmittedSeq);
+        found = true;
+      }
+    }
+    return found ? oldest : 0u;
+  }
+
+  std::size_t recordingCount() const noexcept {
+    std::size_t n = 0;
+    for (const auto& s : slots_) {
+      if (s.state == SlotState::Recording) {
+        ++n;
+      }
+    }
+    return n;
+  }
+
+  std::size_t inFlightCount() const noexcept {
+    std::size_t n = 0;
+    for (const auto& s : slots_) {
+      if (s.state == SlotState::InFlight) {
+        ++n;
+      }
+    }
+    return n;
+  }
+
+  std::size_t slotCount() const noexcept { return slots_.size(); }
+  const Slot& slotAt(std::size_t idx) const noexcept { return slots_[idx]; }
+
+private:
+  std::size_t maxSlots_ = 16u;
+  std::vector<Slot> slots_;
+};
+
+/// Active Metal 4 recording borrowed from `Metal4Context` between `beginCommandBuffer`
+/// and `commitCommandBuffer` / `abortCommandBuffer`. All ObjC pointers remain
+/// owned by `Metal4Context`.
+struct Metal4ActiveRecording {
+  void* commandBuffer = nullptr;  // id<MTL4CommandBuffer>
+  std::size_t allocatorSlot = 0;
+  void* vsTable = nullptr;     // id<MTL4ArgumentTable>
+  void* fsTable = nullptr;     // id<MTL4ArgumentTable>
+  void* auxFsTable = nullptr;  // dedicated id<MTL4ArgumentTable> for clear/blit/present
+
+  bool valid() const noexcept { return commandBuffer != nullptr; }
+};
+
+/// Owns the macOS 26+ `MTL4CommandQueue`, allocator ring, reusable command
+/// buffers/argument tables, and completion feedback watermark. Pure C++ header.
+class Metal4Context {
+public:
+  static std::unique_ptr<Metal4Context> create(WMT::Device device,
+                                               ResidencySetTracker* residencySet) noexcept;
+
+  ~Metal4Context();
+  Metal4Context(const Metal4Context&) = delete;
+  Metal4Context& operator=(const Metal4Context&) = delete;
+
+  void* queueHandle() const noexcept { return queue_; }
+  void ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept;
+  void* createArgumentTable(std::uint32_t maxBuffers, std::uint32_t maxTextures,
+                            std::uint32_t maxSamplers,
+                            bool supportAttributeStrides = false) const noexcept;
+
+  Metal4ActiveRecording beginCommandBuffer() noexcept;
+  void abortCommandBuffer(Metal4ActiveRecording& rec) noexcept;
+
+  using CommitCompletionFn = std::function<void(bool ok, double gpuStart, double gpuEnd)>;
+
+  /// Commits `rec` onto the single `MTL4CommandQueue`. Thread-safe (serialized
+  /// via `commitMutex_`): when `serializeWithPrevious` is false (DirectWire
+  /// passes tracked by `CbHazardTracker`), CBs overlap on GPU with per-resource
+  /// `barrierAfterQueueStages:` synchronization instead of full-queue drains;
+  /// `queryCompletedSeq()` strictly follows `contiguousCompletedSeq_`.
+  std::uint64_t commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
+                                    double minPresentDuration, CommitCompletionFn onComplete,
+                                    obj_handle_t extraSignalEvent = NULL_OBJECT_HANDLE,
+                                    std::uint64_t extraSignalValue = 0u,
+                                    bool serializeWithPrevious = true) noexcept;
+
+  std::uint64_t queryCompletedSeq() const noexcept;
+  std::uint64_t submittedSeq() const noexcept {
+    return submittedSeq_.load(std::memory_order_acquire);
+  }
+  bool waitForGpuSeq(std::uint64_t targetSeq) noexcept;
+  bool waitForSeq(std::uint64_t targetSeq) noexcept;
+  void waitUntilIdle() noexcept;
+
+private:
+  Metal4Context() = default;
+
+  struct AllocatorObj {
+    void* allocator = nullptr;      // retained id<MTL4CommandAllocator>
+    void* commandBuffer = nullptr;  // retained id<MTL4CommandBuffer>
+    void* doneEvent = nullptr;      // retained id<MTLSharedEvent>
+    std::uint64_t lastSubmittedSeq = 0;
+  };
+
+  void* device_ = nullptr;           // retained id<MTLDevice>
+  void* queue_ = nullptr;            // retained id<MTL4CommandQueue>
+  void* completionEvent_ = nullptr;  // retained id<MTLSharedEvent>
+  void* vsTable_ = nullptr;          // retained id<MTL4ArgumentTable>
+  void* fsTable_ = nullptr;          // retained id<MTL4ArgumentTable>
+  void* auxFsTable_ = nullptr;       // retained id<MTL4ArgumentTable> for aux passes
+  ResidencySetTracker* residencySet_ = nullptr;
+
+  std::mutex layerMutex_;
+  std::vector<std::pair<void*, void*>> attachedLayers_;  // (CAMetalLayer*, MTLResidencySet*)
+
+  std::mutex commitMutex_;
+  mutable std::mutex allocMutex_;
+  Metal4AllocatorRingPolicy ringPolicy_{4u, 16u};
+  std::vector<AllocatorObj> allocators_;
+
+  std::atomic<std::uint64_t> submittedSeq_{0};
+  std::atomic<std::uint64_t> gpuCompletedSeq_{0};
+  std::atomic<std::uint64_t> completedSeq_{0};
+  std::uint64_t gpuContiguousCompletedSeq_{0};
+  std::vector<std::uint64_t> gpuOutOfOrderCompleted_;
+  std::uint64_t contiguousCompletedSeq_{0};
+  std::vector<std::uint64_t> outOfOrderCompleted_;
+  std::mutex completionMutex_;
+  std::condition_variable completionCv_;
+
+  struct CommitFeedbackSlot {
+    Metal4Context* ctx = nullptr;
+    std::uint64_t seq = 0;
+    CommitCompletionFn onComplete;
+    std::int32_t poolIndex = -1;  // >= 0: pooled slot; -1: heap-allocated fallback
+  };
+  static constexpr std::size_t kFeedbackPoolSize = 64u;
+  std::array<CommitFeedbackSlot, kFeedbackPoolSize> feedbackPool_{};
+  std::atomic<std::uint64_t> feedbackFreeMask_{~0ull};
+
+  CommitFeedbackSlot* acquireFeedbackSlot(std::uint64_t seq,
+                                          CommitCompletionFn&& onComplete) noexcept;
+  void releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept;
+
+  void finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
+                            CommitCompletionFn& onComplete) noexcept;
+};
+
+}  // namespace dxmt9::metal4

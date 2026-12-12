@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/dxmt9_trace.hpp"
+#include "../../../src/dxmt9/tracing/dxmt9_trace.hpp"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <perfetto.h>

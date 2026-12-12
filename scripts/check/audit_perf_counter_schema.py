@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REPORT_SOURCE = REPO_ROOT / "src" / "dxmt9" / "dxmt9_perf_counters_report.cpp"
+REPORT_SOURCE = REPO_ROOT / "src" / "dxmt9" / "perf" / "dxmt9_perf_counters_report.cpp"
 GOLDEN = REPO_ROOT / "scripts" / "check" / "perf_counter_schema.golden"
 
 ROW_RE = re.compile(

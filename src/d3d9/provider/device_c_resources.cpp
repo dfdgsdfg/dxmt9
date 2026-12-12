@@ -3,8 +3,8 @@
 #include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/copy_materialization_ledger.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
-#include "dxmt9/dxmt9_perf_counters.hpp"
-#include "dxmt9/dxmt9_device.hpp"
+#include "dxmt9/perf/dxmt9_perf_counters.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
 #include "util/config/config.hpp"
 #include "util/log/log.hpp"
 

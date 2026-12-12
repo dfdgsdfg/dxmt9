@@ -1,5 +1,5 @@
-#include "../../../src/dxmt9/dxmt9_device.hpp"
-#include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_device.hpp"
+#include "../../../src/dxmt9/resources/dxmt9_resource_pool.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,7 +15,7 @@
 #include <thread>
 #include <vector>
 
-#include "../../../src/dxmt9/dxmt9_metal_handle.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_metal_handle.hpp"
 
 namespace {
 

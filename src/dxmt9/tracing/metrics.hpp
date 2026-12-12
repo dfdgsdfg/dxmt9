@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../dxmt9_trace.hpp"
+#include "dxmt9_trace.hpp"
 #include "../observations/metadata.hpp"
 #include <string>
 
