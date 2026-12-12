@@ -24,11 +24,6 @@
 
 namespace dxmt9::core {
 
-using detail::DrawParamInlineStorage;
-using detail::DrawPayloadArenaStorage;
-using detail::kDrawRunInlineParamCapacity;
-using detail::kDrawRunInlinePayloadCapacity;
-
 namespace {
 
 class QueryResetScope {

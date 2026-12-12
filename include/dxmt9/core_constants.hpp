@@ -1414,7 +1414,6 @@ constexpr u32 sampleCount(MultiSampleType type) noexcept {
   return 1;
 }
 
-std::vector<u32> decomposeTriangleFanIndices(std::span<const u32> indices);
 std::vector<u8> convertTextureUpload(Format format, u32 width, u32 height,
                                      std::span<const u8> input);
 u32 bytesPerPixel(Format format);

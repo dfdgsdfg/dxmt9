@@ -146,35 +146,6 @@ struct TextureSurfaceRecord {
   SurfaceDesc desc{};
 };
 
-struct RecordedDraw {
-  CanonicalDrawState state{};
-  DrawUniformPayload uniforms{};
-  FlatDrawStateRecord hot{};
-  DrawParam param{};
-  std::vector<u8> payloadArena;
-};
-
-struct RecordedDrawRun {
-  CanonicalDrawState state{};
-  DrawUniformPayload uniforms{};
-  FlatDrawStateRecord hot{};
-  std::vector<DrawParam> draws;
-  std::vector<u8> payloadArena;
-};
-
-inline std::span<const u8> payloadSlice(const RecordedDraw& draw, DrawPayloadRange range,
-                                        std::string_view message) {
-  if (range.empty()) {
-    return {};
-  }
-  const auto offset = static_cast<size_t>(range.offset);
-  const auto size = static_cast<size_t>(range.size);
-  if (offset > draw.payloadArena.size() || size > draw.payloadArena.size() - offset) {
-    fail(std::string(message));
-  }
-  return std::span<const u8>(draw.payloadArena.data() + offset, size);
-}
-
 constexpr u32 kD3DSIO_MOV = 1u;
 constexpr u32 kD3DSIO_ADD = 2u;
 constexpr u32 kD3DSIO_SLT = 12u;
@@ -537,50 +508,6 @@ struct RecordingBackend final : BackendDevice {
                               std::vector<u8>(bytes.begin(), bytes.end())});
   }
 
-  void submitDrawRun(CanonicalDrawState state, const DrawUniformPayload& uniforms,
-                     std::span<const DrawParam> submittedDraws,
-                     std::span<const DrawParamPayloadView> payloads) override {
-    RecordedDrawRun run{};
-    run.state = std::move(state);
-    run.uniforms = uniforms;
-    run.hot = run.state.hot;
-    run.draws.reserve(submittedDraws.size());
-
-    auto appendPayload = [&](std::span<const u8> bytes) -> DrawPayloadRange {
-      if (bytes.empty()) {
-        return {};
-      }
-      const auto offset = static_cast<u32>(run.payloadArena.size());
-      run.payloadArena.insert(run.payloadArena.end(), bytes.begin(), bytes.end());
-      return DrawPayloadRange{
-          .offset = offset,
-          .size = static_cast<u32>(bytes.size()),
-      };
-    };
-    for (std::size_t i = 0; i < submittedDraws.size(); ++i) {
-      DrawParam param = submittedDraws[i];
-      const DrawParamPayloadView payload =
-          i < payloads.size() ? payloads[i] : DrawParamPayloadView{};
-      param.userVertexRange = appendPayload(payload.userVertexData);
-      param.userIndexRange = appendPayload(payload.userIndexData);
-      param.bindingOverrideRange = appendPayload(payload.bindingOverrideData);
-      param.bindingSnapshotRange = appendPayload(payload.bindingSnapshotData);
-      run.draws.push_back(param);
-    }
-
-    for (const auto& param : run.draws) {
-      RecordedDraw draw{};
-      draw.state = run.state;
-      draw.uniforms = run.uniforms;
-      draw.hot = run.hot;
-      draw.param = param;
-      draw.payloadArena = run.payloadArena;
-      draws.push_back(std::move(draw));
-    }
-
-    drawRuns.push_back(std::move(run));
-  }
-
   void submitClear(const ClearDesc& desc) override { clears.push_back(desc); }
 
   void submitSurfaceCopy(const SurfaceCopyDesc& desc) override { surfaceCopies.push_back(desc); }
@@ -628,8 +555,6 @@ struct RecordingBackend final : BackendDevice {
   std::vector<BufferRangeUploadRecord> bufferRangeUploads;
   std::vector<BufferRangeUploadRecord> bufferSliceUploads;
   std::vector<TextureUploadRecord> textureUploads;
-  std::vector<RecordedDrawRun> drawRuns;
-  std::vector<RecordedDraw> draws;
   std::vector<ClearDesc> clears;
   std::vector<SurfaceCopyDesc> surfaceCopies;
   std::vector<StretchRectDesc> stretchRects;

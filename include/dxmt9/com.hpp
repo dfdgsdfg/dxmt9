@@ -106,18 +106,6 @@ public:
   virtual core::HResult BeginScene() = 0;
   virtual core::HResult EndScene() = 0;
   virtual core::HResult Clear(const core::ClearDesc& desc) = 0;
-  virtual core::HResult DrawPrimitive(core::PrimitiveType type, u32 primitiveCount,
-                                      u32 startVertex = 0) = 0;
-  virtual core::HResult DrawIndexedPrimitive(core::PrimitiveType type, u32 primitiveCount,
-                                             u32 startVertex, core::i32 baseVertexIndex,
-                                             u32 startIndex, core::IndexType indexType) = 0;
-  virtual core::HResult DrawPrimitiveUP(core::PrimitiveType type, u32 primitiveCount,
-                                        std::span<const core::u8> vertexData,
-                                        u32 vertexStride = 0) = 0;
-  virtual core::HResult DrawIndexedPrimitiveUP(core::PrimitiveType type, u32 primitiveCount,
-                                               std::span<const core::u8> vertexData,
-                                               std::span<const core::u8> indexData,
-                                               core::IndexType indexType, u32 vertexStride = 0) = 0;
   virtual core::HResult SetRenderState(u32 key, u32 value) = 0;
   virtual u32 GetRenderState(u32 key) const = 0;
   virtual core::HResult SetRenderStateFloat(u32 key, float value) = 0;
@@ -151,7 +139,6 @@ public:
   virtual std::shared_ptr<core::Texture> CreateTexture(const core::TextureDesc& desc) = 0;
   virtual std::shared_ptr<core::Surface> CreateSurface(const core::SurfaceDesc& desc) = 0;
   virtual std::shared_ptr<core::Query> CreateQuery(core::QueryType type) = 0;
-  virtual std::shared_ptr<core::StateBlock> CreateStateBlock() = 0;
   virtual core::HResult CheckDeviceMultiSampleType(core::Format format,
                                                    core::MultiSampleType type) const = 0;
   virtual core::HResult IssueQuery(const std::shared_ptr<core::Query>& query, bool begin) = 0;

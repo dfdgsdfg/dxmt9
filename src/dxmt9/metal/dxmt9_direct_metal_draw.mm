@@ -107,7 +107,7 @@ __attribute__((visibility("default"))) bool directWireVerifyDirectPsoKeyParityFo
     }
     hot.clipPlaneMask = clipMask;
     hot.colorAttachments[0].sampleCount = sampleCount;
-    FlatDrawStateView view{&hot, &layout, nullptr, nullptr};
+    FlatDrawStateView view{&hot, &layout};
     auto blend = dxmt9::pipeline::detail::makeBlendAttachmentKeys(view);
     for (unsigned i = 0; i < 4; ++i) {
       blend[i].pixelFormat = colorFmts[i];
@@ -2522,7 +2522,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     const ShaderRef* psRefPtr = nullptr;
     if (perf::psoCacheDiagnosticsEnabled()) {
       populateHotAndLayout(!s.pixelShader);
-      FlatDrawStateView view{&*hotStorage, &*layoutStorage, nullptr, nullptr};
+      FlatDrawStateView view{&*hotStorage, &*layoutStorage};
       auto blend = pipeline::detail::makeBlendAttachmentKeys(view);
       for (unsigned i = 0; i < 4; ++i) {
         blend[i].pixelFormat = formats[i];

@@ -487,11 +487,6 @@ void testHelpers() {
   checkEq(zeroFixup[0], 0.0f, "zero viewport X fixup");
   checkEq(zeroFixup[1], 0.0f, "zero viewport Y fixup");
 
-  const std::vector<u32> fanIndices{0, 1, 2, 3};
-  const auto triangles = decomposeTriangleFanIndices(fanIndices);
-  const std::vector<u32> expected{0, 1, 2, 0, 2, 3};
-  checkEq(triangles, expected, "triangle fan decomposition");
-
   const std::vector<u8> upload{0x22, 0x33, 0x44, 0x55};
   const auto converted = convertTextureUpload(Format::A8R8G8B8, 1, 1, upload);
   checkBytes(std::span<const u8>(converted.data(), converted.size()),

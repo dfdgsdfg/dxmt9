@@ -2,7 +2,7 @@ dxmt9_frontend_core_srcs = files(
   'core/com.cpp',
   'core/core.cpp',
   'core/core_buffer.cpp',
-  'core/core_draw.cpp',
+  'core/core_ffp_keys.cpp',
   'core/core_factory.cpp',
   'core/core_format.cpp',
   'core/core_format_utils.cpp',

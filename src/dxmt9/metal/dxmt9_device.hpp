@@ -257,53 +257,14 @@ public:
   }
   virtual core::HResult generateTextureMipSublevels(core::TextureHandle) { return core::D3D_OK; }
 
-  // Encode + submit commands. core::Device dispatches compact draw runs
-  // through the upper runtime; DeviceImpl forwards to CommandQueue.
-  // Bulk resource retention — chunk-importer-supplied handle set.
-  // Default no-op for stub backends (pool lifetime tracking is a
-  // production-only concern). DeviceImpl forwards to
-  // CommandQueue::markChunkResources.
-  virtual void markChunkResources(std::span<const core::ChunkHandleEntry> /*entries*/) {}
-  virtual core::ChunkBufferBindingCaptureResult markChunkResourcesAndCaptureBufferBindings(
-      std::span<const core::ChunkHandleEntry> entries,
-      std::vector<core::ChunkBufferBindingSnapshot>& snapshots) {
-    snapshots.clear();
-    markChunkResources(entries);
-    return core::ChunkBufferBindingCaptureResult::Unsupported;
-  }
   virtual core::ChunkBufferBindingCaptureResult captureChunkBufferBindings(
       std::span<const core::ChunkHandleEntry> entries,
       std::vector<core::ChunkBufferBindingSnapshot>& snapshots) {
-    // Unsupported capture must not silently perform provisional marking.
-    // Replay owns final-use stamping independently of backing capture.
     (void)entries;
     snapshots.clear();
     return core::ChunkBufferBindingCaptureResult::Unsupported;
   }
   virtual bool dynamicBufferRenameEnabled() const noexcept { return false; }
-  // Phase 14: chunk importer toggles per-draw markDrawResources off
-  // around the record-iteration block so bulk markChunkResources is the
-  // sole retention path. Stub backends ignore — they have no Pool.
-  virtual void setSkipDrawResourceMarking(bool /*skip*/) {}
-  // Immediate compact draw-run ingress (BaseDrawState + N DrawParam).
-  // Borrowed spans are valid for the call only; implementations must copy to
-  // their queue/storage before returning.
-  virtual void submitDrawRun(core::CanonicalDrawState, const core::DrawUniformPayload&,
-                             std::span<const core::DrawParam>,
-                             std::span<const core::DrawParamPayloadView>) {}
-  virtual bool submitDrawRunBatch(std::span<const core::DrawRunBatchEntry> entries) {
-    for (const auto& entry : entries) {
-      if (entry.valid()) {
-        submitDrawRun(*entry.state, *entry.uniforms, entry.draws, entry.payloads);
-      }
-    }
-    return true;
-  }
-  // Mockable core ingress; physical rendering uses validated wire chunks.
-  virtual core::DirectReplayDrawDisposition submitDirectReplayDraw(
-      const core::DirectReplayDrawInput&) noexcept {
-    return core::DirectReplayDrawDisposition::LegacyUnsupported;
-  }
   virtual void submitClear(const core::ClearDesc&) {}
   virtual void submitSurfaceCopy(const core::SurfaceCopyDesc&) {}
   virtual void submitStretchRect(const core::StretchRectDesc&) {}
