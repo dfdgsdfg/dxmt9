@@ -234,16 +234,10 @@ public:
     queue_.pool().markSurfaceDestroyAndGc(handle.value, queue_.completedSeqId_);
   }
   void uploadBufferData(core::BufferHandle handle, std::span<const std::uint8_t> bytes) override {
-    if (!uploadArenaLockSplitEnabled()) {
-      std::lock_guard lock(queue_.mutex_);
-      queue_.pool().uploadBufferData(wmt_device_, handle.value, bytes.data(), bytes.size(),
-                                     queue_.completedSeqId_);
-      return;
-    }
-    UploadQueueLockScope lock(queue_.mutex_, UploadLockSite::QueueMutex,
-                              UploadLockOperation::UploadData, UploadLockMode::Exclusive);
+    // Buffer mutation is serialized by the buffer HandleArena's unique lock;
+    // the GPU completion watermark is published atomically on CommandQueue.
     queue_.pool().uploadBufferData(wmt_device_, handle.value, bytes.data(), bytes.size(),
-                                   queue_.completedSeqId_);
+                                   queue_.completedSeqIdAcquire());
   }
   void uploadBufferDataRange(core::BufferHandle handle, std::span<const std::uint8_t> fullBytes,
                              std::uint64_t offset, std::uint64_t byteCount) override {
@@ -383,12 +377,10 @@ public:
   }
   resources::ManagedBufferMutationLease rotateManagedBufferForMutation(
       core::BufferHandle handle) override {
-    // Same lock shape as uploadBufferData: the queue mutex is taken only to
-    // read `completedSeqId_`; the record mutation itself is serialized by the
-    // buffer arena's unique lock.
-    std::lock_guard lock(queue_.mutex_);
+    // Record mutation is serialized by the buffer HandleArena's unique lock;
+    // the GPU completion watermark is published atomically on CommandQueue.
     return queue_.pool().rotateManagedBufferForMutation(wmt_device_, handle.value,
-                                                        queue_.completedSeqId_);
+                                                        queue_.completedSeqIdAcquire());
   }
   resources::ManagedBufferMutationApplyResult applyManagedBufferMutation(
       core::BufferHandle handle, const resources::ManagedBufferMutationLease& lease,

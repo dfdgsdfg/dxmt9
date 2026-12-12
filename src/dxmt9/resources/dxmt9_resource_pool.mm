@@ -249,10 +249,16 @@ void reclaimArenaPending(Arena& arena, u64 completedSeqId, HeapManager* heapMana
 }  // namespace
 
 void Pool::reclaimCompleted(u64 completedSeqId) {
-  if (!retiredTextures_.empty()) {
-    std::erase_if(retiredTextures_, [completedSeqId](const RetiredTexture& rt) {
-      return rt.lastUsedSeqId <= completedSeqId;
-    });
+  if (hasRetiredTextures_.load(std::memory_order_acquire)) {
+    std::lock_guard lock(retiredTexturesMutex_);
+    if (!retiredTextures_.empty()) {
+      std::erase_if(retiredTextures_, [completedSeqId](const RetiredTexture& rt) {
+        return rt.lastUsedSeqId <= completedSeqId;
+      });
+    }
+    if (retiredTextures_.empty()) {
+      hasRetiredTextures_.store(false, std::memory_order_release);
+    }
   }
   if (bufferArena_.hasPendingDestroy() || textureArena_.hasPendingDestroy() ||
       surfaceArena_.hasPendingDestroy()) {
@@ -267,7 +273,11 @@ void Pool::reclaimCompleted(u64 completedSeqId) {
 }
 
 void Pool::purgeAll() noexcept {
-  retiredTextures_.clear();
+  {
+    std::lock_guard lock(retiredTexturesMutex_);
+    retiredTextures_.clear();
+    hasRetiredTextures_.store(false, std::memory_order_release);
+  }
   bufferArena_.clear(
       [&](const BufferRecord& record) { untrackRecordResidency(residencySet_, record); });
   textureArena_.clear(
@@ -942,14 +952,16 @@ bool Pool::promoteMemorylessSurfaceToPrivate(WMT::Device device, const core::Bac
                                               std::max(1u, record.desc.height), sc]];
     }
     if (record.texture) {
+      std::lock_guard lock(retiredTexturesMutex_);
       retiredTextures_.push_back(
           RetiredTexture{std::move(record.texture),
                          std::max<u64>(retireSeqId, record.lastUsedSeqId.load())});
+      hasRetiredTextures_.store(true, std::memory_order_release);
     }
     record.texture = std::move(privTex);
     record.srgbTexture = std::move(privSrgb);
     record.isMemoryless = false;
-    record.undefinedAspectMask = 0x7u;
+    record.undefinedAspectMask.store(0x7u);
     if (residencySet_) {
       residencySet_->addAllocation(record.texture.handle);
     }
@@ -959,9 +971,9 @@ bool Pool::promoteMemorylessSurfaceToPrivate(WMT::Device device, const core::Bac
 }
 
 void Pool::setSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t mask) noexcept {
-  surfaceArena_.updateMetadata(handle.value, [mask](SurfaceRecord& record) {
+  surfaceArena_.updateMetadataShared(handle.value, [mask](SurfaceRecord& record) {
     if (!record.aliasTexture && !record.desc.shared) {
-      record.undefinedAspectMask = static_cast<std::uint8_t>(mask & 0xFu);
+      record.undefinedAspectMask.store(static_cast<std::uint8_t>(mask & 0xFu));
     }
   });
 }
@@ -970,10 +982,9 @@ void Pool::updateSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t cl
                                             std::uint8_t setBits) noexcept {
   const std::uint8_t effClear =
       static_cast<std::uint8_t>(clearBits | ((clearBits & 1u) != 0u ? 8u : 0u));
-  surfaceArena_.updateMetadata(handle.value, [effClear, setBits](SurfaceRecord& record) {
+  surfaceArena_.updateMetadataShared(handle.value, [effClear, setBits](SurfaceRecord& record) {
     if (!record.aliasTexture && !record.desc.shared) {
-      record.undefinedAspectMask =
-          static_cast<std::uint8_t>(((record.undefinedAspectMask & ~effClear) | setBits) & 0xFu);
+      record.undefinedAspectMask.update(effClear, setBits);
     }
   });
 }

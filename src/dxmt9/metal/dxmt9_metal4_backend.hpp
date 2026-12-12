@@ -195,6 +195,11 @@ public:
                                     std::uint64_t extraSignalValue = 0u,
                                     bool serializeWithPrevious = true) noexcept;
 
+  std::uint64_t completedSeqLockFree() const noexcept {
+    const std::uint64_t c = completedSeq_.load(std::memory_order_acquire);
+    const std::uint64_t g = gpuCompletedSeq_.load(std::memory_order_acquire);
+    return c > g ? c : g;
+  }
   std::uint64_t queryCompletedSeq() const noexcept;
   std::uint64_t submittedSeq() const noexcept {
     return submittedSeq_.load(std::memory_order_acquire);

@@ -512,7 +512,8 @@ private:
                                    std::uint64_t destTexId) noexcept;
   void closeComputeEncoder() noexcept;
   void onCommandBufferCommitted() noexcept {
-    const std::uint64_t completedSeq = queue_.metal4() ? queue_.metal4()->queryCompletedSeq() : 0u;
+    const std::uint64_t completedSeq =
+        queue_.metal4() ? queue_.metal4()->completedSeqLockFree() : 0u;
     cbHazardTracker_.onCommandBufferCommitted(lastCommittedMetal4Seq_, completedSeq);
     clearAuxPassDesc4Attachments();
   }

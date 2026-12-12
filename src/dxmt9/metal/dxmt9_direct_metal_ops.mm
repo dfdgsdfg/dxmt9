@@ -835,10 +835,11 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   const auto normalized = resources::Pool::normalizeTextureUploadBytes(
       target.desc.format, mipWidth, mipHeight, mipDepth, pitch, srcImagePitch, bytes, tlsScratch);
 
-  // Fast Path A: unified-memory Shared texture that is completely idle and
+  // Fast Path A: unified-memory Shared texture that is completely idle (either
+  // never referenced on the GPU yet or retired past completedSeqId) and
   // untouched by any open CB can be written directly via replaceRegion.
   if (!target.needsStagingBlit && !activeCbHasEncodedWork_ && !hasActiveCommandBuffer() &&
-      target.lastUsedSeqId != 0 && target.lastUsedSeqId <= queue_.completedSeqIdAcquire()) {
+      target.lastUsedSeqId <= queue_.completedSeqIdAcquire()) {
     [metal_direct::mtlTexture(WMT::Texture{target.texture.handle})
         replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
           mipmapLevel:target.mipLevel
