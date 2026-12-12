@@ -4,6 +4,7 @@
 #include "../shader/dxmt9_vertex_descriptor.hpp"
 
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <optional>
 #include <string>
@@ -32,12 +33,22 @@ WMT::Reference<WMT::Library> compileLibrarySync(WMT::Device device, const std::s
 void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
                          std::function<void(WMT::Reference<WMT::Library>)> onDone);
 
+struct ArchiveLoadError {
+  enum class Kind : std::uint8_t {
+    NotFound = 0,
+    Unavailable = 1,
+    MetalError = 2,
+  };
+  Kind kind = Kind::Unavailable;
+  std::int64_t code = 0;
+};
+
 // Loads a read-only Metal 4 MTL4Archive from `path` (plus rolling `.delta.0..3`
 // companion archives if present), wrapped in the opaque WMT::Archive handle.
-// Returns an empty reference when the file does not exist or fails validation;
-// when `outErrorCode` is non-null, writes the NSError code on failure (0 otherwise).
-WMT::Reference<WMT::Archive> loadMetal4Archive(WMT::Device device, const std::string& path,
-                                                     std::int64_t* outErrorCode = nullptr);
+// Returns `ArchiveLoadError` when the file does not exist, Metal 4 is unavailable,
+// or validation fails.
+std::expected<WMT::Reference<WMT::Archive>, ArchiveLoadError> loadMetal4Archive(
+    WMT::Device device, const std::string& path);
 
 // Releases companion delta archives retained for `base` before `base` is dropped.
 void releaseMetal4ArchiveDeltas(WMT::Archive base) noexcept;
@@ -49,7 +60,7 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
 
 // Serializes the per-device MTL4PipelineDataSetSerializer binaries to `path`
 // (or `path + ".delta"` when `writeDelta` is true so existing base entries are preserved).
-bool serializeMetal4Archive(WMT::Device device, const std::string& path, bool writeDelta,
-                            std::string& errorOut);
+std::expected<void, std::string> serializeMetal4Archive(WMT::Device device, const std::string& path,
+                                                        bool writeDelta);
 
 }  // namespace dxmt9::metal_async

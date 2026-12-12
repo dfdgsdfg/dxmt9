@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <new>
 #include <unordered_map>
 #include <vector>
 

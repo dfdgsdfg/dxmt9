@@ -145,13 +145,10 @@ constexpr std::array<OpcodeAudit, 83> kOpcodeAudit = {{
 }};
 
 int fixedOperandCountOrUnsupported(u32 opcode) {
-  try {
-    return static_cast<int>(detail::fixedOperandCount(opcode));
-  } catch (const std::runtime_error& error) {
-    checkEqual(std::string_view(error.what()), std::string_view("unsupported SM1.x opcode"),
-               "unsupported fixed operand count reports stable error text");
-    return kUnsupportedFixedOperandCount;
+  if (const auto count = detail::fixedOperandCountIfKnown(opcode)) {
+    return static_cast<int>(*count);
   }
+  return kUnsupportedFixedOperandCount;
 }
 
 void testNoThrowOperandCountProbeMatchesThrowingCompatibilitySeam() {

@@ -667,11 +667,10 @@ IrModule expandConditionalDiscards(const IrModule& src) {
 }  // namespace
 
 AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions& opts) {
-  AirEmitResult result;
+  AirEmitOutput output;
   const auto vr = verifyIr(inputMod);
-  if (!vr.ok) {
-    result.error = "SSA IR verification failed: " + vr.error;
-    return result;
+  if (!vr) {
+    return std::unexpected("SSA IR verification failed: " + vr.error().message);
   }
   const IrModule mod = expandConditionalDiscards(inputMod);
 
@@ -681,7 +680,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
           ? opts.entryName
           : (opts.abiMode == AirAbiMode::RuntimeDirect ? (isVs ? "dxmt9_vs" : "dxmt9_fs")
                                                        : (isVs ? "vertexMain" : "fragmentMain"));
-  result.entryName = entryName;
+  output.entryName = entryName;
 
   AirLlvmBuilder b;
   const u32 f32x2Ty = b.getVectorTy(b.f32Ty, 2u);
@@ -756,8 +755,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   std::vector<u32> scratchArrayTys(mod.scratches.size(), kInvalidId);
   for (size_t s = 0; s < mod.scratches.size(); ++s) {
     if (mod.scratches[s].count == 0u) {
-      result.error = "zero-sized scratch array in SSA IR";
-      return result;
+      return std::unexpected(std::string("zero-sized scratch array in SSA IR"));
     }
     scratchArrayTys[s] = b.getArrayTy(f32x4Ty, mod.scratches[s].count);
     (void)b.getPointerTy(scratchArrayTys[s], 0ull);
@@ -786,27 +784,24 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   if (mod.abiContract.has_value()) {
     const auto& abi = *mod.abiContract;
     if (abi.useFunctionConstants) {
-      result.error = "function_constant not enabled in AIR emitter";
-      return result;
+      return std::unexpected(std::string("function_constant not enabled in AIR emitter"));
     }
     if (isVs && abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
-      result.error = "RawBufferPull vertex fetch not enabled in AIR emitter";
-      return result;
+      return std::unexpected(std::string("RawBufferPull vertex fetch not enabled in AIR emitter"));
     }
     if (isVs && abi.vertexFetchMode == VertexFetchMode::StageIn) {
       for (const auto& vb : abi.vertexInputs) {
         if (!vb.valid || !vb.read) continue;
         // UDEC3 (13u) requires 10/10/10 bit-field unpacking; keep on MSL fallback.
         if (vb.d3dType == 13u) {
-          result.error = "UDEC3 StageIn attribute format not enabled in AIR emitter";
-          return result;
+          return std::unexpected(
+              std::string("UDEC3 StageIn attribute format not enabled in AIR emitter"));
         }
       }
     }
     if (abi.forceFullscreenVertex || abi.forceFragmentColor || abi.fragmentDebugMode != 0u ||
         abi.sanitizeNonFinite) {
-      result.error = "shader debug override uses MSL emitter";
-      return result;
+      return std::unexpected(std::string("shader debug override uses MSL emitter"));
     }
   }
 
@@ -871,13 +866,11 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
           usesFsVolatile = true;
           break;
         default:
-          result.error = "unsupported RuntimeUniformSource in AIR emitter";
-          return result;
+          return std::unexpected(std::string("unsupported RuntimeUniformSource in AIR emitter"));
       }
     } else if (std::holds_alternative<LoadFunctionConstant>(inst.payload) ||
                std::holds_alternative<LoadVertexStream>(inst.payload)) {
-      result.error = "post-ABI node not yet enabled in AIR emitter";
-      return result;
+      return std::unexpected(std::string("post-ABI node not yet enabled in AIR emitter"));
     }
   }
 
@@ -2812,16 +2805,15 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
       const u32 valLlvm =
           (inVal.id < irValToLlvmVal.size()) ? irValToLlvmVal[inVal.id] : kInvalidId;
       if (predEmit == kInvalidId || valLlvm == kInvalidId) {
-        result.error = "unresolved Phi incoming edge during AIR emission";
-        return result;
+        return std::unexpected(std::string("unresolved Phi incoming edge during AIR emission"));
       }
       rec.phiEdges.push_back({valLlvm, predEmit});
     }
   }
 
   if (b.constants.size() != numConstants) {
-    result.error = "internal error: constant pool grew after LLVM value ID assignment";
-    return result;
+    return std::unexpected(
+        std::string("internal error: constant pool grew after LLVM value ID assignment"));
   }
   std::vector<u8> rawBc = b.emitBitcode(fnBlocks, static_cast<u32>(paramTypes.size()));
   // LLVM's WriteBitcodeToFile wraps Mach-O triple bitcode (`air64-apple-macosx*`)
@@ -2851,10 +2843,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   fnDesc.vertexAttributes = std::move(mtlbAttrs);
 
   std::vector<MetallibFunctionDesc> descs{fnDesc};
-  result.metallibBytes = buildMetallibContainer(bitcode, descs);
-  result.hash = fnv1a64(result.metallibBytes);
-  result.ok = true;
-  return result;
+  output.metallibBytes = buildMetallibContainer(bitcode, descs);
+  output.hash = fnv1a64(output.metallibBytes);
+  return output;
 }
 
 }  // namespace dxmt9::air

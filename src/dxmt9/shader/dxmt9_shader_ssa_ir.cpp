@@ -2870,19 +2870,22 @@ std::string makeCseKey(const IrInstruction& inst) {
 }  // namespace
 
 VerifyResult verifyIr(const IrModule& mod) {
+  auto reject = [](std::string message, u32 badBlock = kInvalidId,
+                   u32 badInst = kInvalidId) -> VerifyResult {
+    return std::unexpected(VerifyError{std::move(message), badBlock, badInst});
+  };
   if (mod.hasUnsupportedLowering) {
-    return {false, mod.diagnostic.empty() ? "unsupported lowering" : mod.diagnostic, kInvalidId,
-            kInvalidId};
+    return reject(mod.diagnostic.empty() ? "unsupported lowering" : mod.diagnostic);
   }
   if (mod.blocks.empty()) {
-    return {false, "module has no basic blocks", kInvalidId, kInvalidId};
+    return reject("module has no basic blocks");
   }
   const u32 numBlocks = static_cast<u32>(mod.blocks.size());
   const u32 numInsts = static_cast<u32>(mod.instructions.size());
 
   for (u32 b = 0; b < numBlocks; ++b) {
     if (mod.blocks[b].id.id != b) {
-      return {false, "block id mismatch", b, kInvalidId};
+      return reject("block id mismatch", b);
     }
     const auto failTerm =
         std::visit(Overloaded{
@@ -2906,7 +2909,7 @@ VerifyResult verifyIr(const IrModule& mod) {
                    },
                    mod.blocks[b].terminator);
     if (failTerm.has_value()) {
-      return {false, *failTerm, b, kInvalidId};
+      return reject(*failTerm, b);
     }
   }
 
@@ -2915,22 +2918,19 @@ VerifyResult verifyIr(const IrModule& mod) {
     if ((out.semantic == OutputSemantic::Position || out.semantic == OutputSemantic::Depth ||
          out.semantic == OutputSemantic::ClipDistance) &&
         out.type.scalar != ScalarType::Float32) {
-      return {false, "mandatory-Float output does not have Float32 scalar type", kInvalidId,
-              kInvalidId};
+      return reject("mandatory-Float output does not have Float32 scalar type");
     }
     if (out.semantic == OutputSemantic::ClipDistance) {
       if (out.type != ValueType::f32Ty(1u)) {
-        return {false, "ClipDistance output must be scalar Float32", kInvalidId, kInvalidId};
+        return reject("ClipDistance output must be scalar Float32");
       }
       ++clipDistOutCount;
       if (clipDistOutCount > 1u) {
-        return {false,
-                "multiple ClipDistance outputs violate Apple Metal single clip_distance limit",
-                kInvalidId, kInvalidId};
+        return reject("multiple ClipDistance outputs violate Apple Metal single clip_distance limit");
       }
     }
     if (out.semantic == OutputSemantic::SampleMask && out.type != ValueType::u32Ty(1u)) {
-      return {false, "SampleMask output must be scalar UInt32", kInvalidId, kInvalidId};
+      return reject("SampleMask output must be scalar UInt32");
     }
   }
 
@@ -2941,27 +2941,27 @@ VerifyResult verifyIr(const IrModule& mod) {
     for (u32 pos = 0; pos < mod.blocks[b].instIndices.size(); ++pos) {
       const u32 idx = mod.blocks[b].instIndices[pos];
       if (idx >= numInsts) {
-        return {false, "instruction index out of range", b, idx};
+        return reject("instruction index out of range", b, idx);
       }
       if (defBlock[idx] != kInvalidId) {
-        return {false, "instruction defined in multiple blocks (violates SSA single-def)", b, idx};
+        return reject("instruction defined in multiple blocks (violates SSA single-def)", b, idx);
       }
       const auto& inst = mod.instructions[idx];
       if (inst.dead) {
-        return {false, "dead instruction still referenced in block", b, idx};
+        return reject("dead instruction still referenced in block", b, idx);
       }
       if (!isValidValueType(inst.type)) {
-        return {false, "invalid instruction ValueType", b, idx};
+        return reject("invalid instruction ValueType", b, idx);
       }
       if (inst.type.isVoid() && inst.result.valid()) {
-        return {false, "void instruction must not have a ValueId result", b, idx};
+        return reject("void instruction must not have a ValueId result", b, idx);
       }
       if (!inst.type.isVoid() && inst.result.id != idx) {
-        return {false, "non-void instruction result id must match instruction index", b, idx};
+        return reject("non-void instruction result id must match instruction index", b, idx);
       }
       if (std::holds_alternative<Phi>(inst.payload)) {
         if (seenNonPhi) {
-          return {false, "Phi instruction must appear at top of block", b, idx};
+          return reject("Phi instruction must appear at top of block", b, idx);
         }
       } else {
         seenNonPhi = true;
@@ -3478,7 +3478,7 @@ VerifyResult verifyIr(const IrModule& mod) {
           inst.payload);
 
       if (!ok) {
-        return {false, err, b, idx};
+        return reject(std::move(err), b, idx);
       }
     }
 
@@ -3486,10 +3486,10 @@ VerifyResult verifyIr(const IrModule& mod) {
       std::string err;
       const u32 endPos = static_cast<u32>(bb.instIndices.size());
       if (!checkValue(cbr->cond, b, endPos, false, err)) {
-        return {false, err, b, kInvalidId};
+        return reject(std::move(err), b);
       }
       if (mod.instructions[cbr->cond.id].type != ValueType::boolTy(1u)) {
-        return {false, "CondBranch condition must be scalar Bool", b, kInvalidId};
+        return reject("CondBranch condition must be scalar Bool", b);
       }
     }
   }
@@ -3502,7 +3502,7 @@ VerifyResult verifyIr(const IrModule& mod) {
           continue;
         }
         if (!usedLocs.insert(in.locationIndex).second) {
-          return {false, "duplicate pixel input locationIndex", kInvalidId, kInvalidId};
+          return reject("duplicate pixel input locationIndex");
         }
       }
     } else {
@@ -3511,7 +3511,7 @@ VerifyResult verifyIr(const IrModule& mod) {
           continue;
         }
         if (!usedLocs.insert(outDecl.locationIndex).second) {
-          return {false, "duplicate vertex output locationIndex", kInvalidId, kInvalidId};
+          return reject("duplicate vertex output locationIndex");
         }
       }
     }
@@ -3521,39 +3521,37 @@ VerifyResult verifyIr(const IrModule& mod) {
     for (const auto& node : nodes) {
       if (const auto* ifn = std::get_if<IfNode>(&node)) {
         if (!ifn->condBlock.valid() || ifn->condBlock.id >= numBlocks) {
-          return {false, "IfNode condBlock out of range", kInvalidId, kInvalidId};
+          return reject("IfNode condBlock out of range");
         }
         const auto* cbr = std::get_if<CondBranch>(&mod.blocks[ifn->condBlock.id].terminator);
         if (!cbr) {
-          return {false, "IfNode condBlock terminator must be CondBranch", ifn->condBlock.id,
-                  kInvalidId};
+          return reject("IfNode condBlock terminator must be CondBranch", ifn->condBlock.id);
         }
         if (!ifn->cond.valid() || ifn->cond.id >= numInsts || ifn->cond != cbr->cond) {
-          return {false, "IfNode condition out of sync with CondBranch", ifn->condBlock.id,
-                  kInvalidId};
+          return reject("IfNode condition out of sync with CondBranch", ifn->condBlock.id);
         }
-        if (auto r = self(self, ifn->thenBody); !r.ok) return r;
-        if (auto r = self(self, ifn->elseBody); !r.ok) return r;
+        if (auto r = self(self, ifn->thenBody); !r) return r;
+        if (auto r = self(self, ifn->elseBody); !r) return r;
       } else if (const auto* ln = std::get_if<LoopNode>(&node)) {
         if (!ln->header.valid() || ln->header.id >= numBlocks) {
-          return {false, "LoopNode header out of range", kInvalidId, kInvalidId};
+          return reject("LoopNode header out of range");
         }
-        if (auto r = self(self, ln->body); !r.ok) return r;
+        if (auto r = self(self, ln->body); !r) return r;
       } else if (const auto* cn = std::get_if<CallNode>(&node)) {
-        if (auto r = self(self, cn->body); !r.ok) return r;
+        if (auto r = self(self, cn->body); !r) return r;
       } else if (const auto* bn = std::get_if<BreakNode>(&node)) {
         if (!bn->fromBlock.valid() || bn->fromBlock.id >= numBlocks || !bn->exitBlock.valid() ||
             bn->exitBlock.id >= numBlocks) {
-          return {false, "BreakNode block out of range", kInvalidId, kInvalidId};
+          return reject("BreakNode block out of range");
         }
       }
     }
-    return {true, {}, kInvalidId, kInvalidId};
+    return {};
   };
-  if (auto r = checkStructured(checkStructured, mod.structuredBody); !r.ok) {
+  if (auto r = checkStructured(checkStructured, mod.structuredBody); !r) {
     return r;
   }
-  return {true, {}, kInvalidId, kInvalidId};
+  return {};
 }
 
 IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
@@ -5220,8 +5218,8 @@ ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecis
 
 std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
   const auto vr = verifyIr(mod);
-  if (!vr.ok) {
-    return "// invalid SSA IR: " + vr.error + "\n";
+  if (!vr) {
+    return "// invalid SSA IR: " + vr.error().message + "\n";
   }
 
   const bool isVs = (mod.stage == D3DShaderStage::Vertex);

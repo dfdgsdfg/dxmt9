@@ -394,46 +394,39 @@ bool absolute_path(const std::string& path) {
 }
 }  // namespace
 
-bool parse_request(const std::string& request_path, ParsedConfig& output,
-                   std::string& error) noexcept {
+std::expected<ParsedConfig, std::string> parse_request(const std::string& request_path) noexcept {
   try {
+    ParsedConfig output;
     std::ifstream input(request_path, std::ios::binary);
     if (!input) {
-      error = "request cannot be opened";
-      return false;
+      return std::unexpected(std::string("request cannot be opened"));
     }
     std::string bytes(std::istreambuf_iterator<char>(input), {});
     if (bytes.empty() || bytes.size() > 1024 * 1024) {
-      error = "request size outside 1..1048576 bytes";
-      return false;
+      return std::unexpected(std::string("request size outside 1..1048576 bytes"));
     }
     Json root;
     Parser parser(bytes);
     if (!parser.parse(root)) {
-      error = "malformed JSON, duplicate key, or unsupported number";
-      return false;
+      return std::unexpected(std::string("malformed JSON, duplicate key, or unsupported number"));
     }
     auto* object = std::get_if<Json::Object>(&root.value);
     if (!object) {
-      error = "request root must be an object";
-      return false;
+      return std::unexpected(std::string("request root must be an object"));
     }
     std::string schema, declared_digest;
     if (!string_field(*object, "schema", schema) || schema != "dxmt9.trace.request.v1" ||
         !string_field(*object, "config_sha256", declared_digest) || declared_digest.size() != 64) {
-      error = "unsupported schema or invalid config_sha256";
-      return false;
+      return std::unexpected(std::string("unsupported schema or invalid config_sha256"));
     }
     Json digest_input = root;
     std::get<Json::Object>(digest_input.value).erase("config_sha256");
     std::string canonical_bytes;
     if (auto res = canonical(digest_input, canonical_bytes); !res) {
-      error = std::move(res.error());
-      return false;
+      return std::unexpected(std::move(res.error()));
     }
     if (sha256(canonical_bytes) != declared_digest) {
-      error = "config_sha256 does not match canonical request";
-      return false;
+      return std::unexpected(std::string("config_sha256 does not match canonical request"));
     }
     output.config_sha256 = declared_digest;
     if (!string_field(*object, "run_id", output.run_id) ||
@@ -441,14 +434,14 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
         !string_field(*object, "profile_id", output.profile_id) ||
         !string_field(*object, "question", output.question) || output.run_id.empty() ||
         output.attempt_id.empty() || output.profile_id.empty() || output.question.empty()) {
-      error = "run, attempt, profile and question must be nonempty strings";
-      return false;
+      return std::unexpected(
+          std::string("run, attempt, profile and question must be nonempty strings"));
     }
     if (!string_array(*object, "categories", output.categories) ||
         !string_array(*object, "required_categories", output.required_categories) ||
         !string_array(*object, "optional_collectors", output.optional_collectors)) {
-      error = "category and optional collector fields must be unique string arrays";
-      return false;
+      return std::unexpected(
+          std::string("category and optional collector fields must be unique string arrays"));
     }
     const Json* window_value = field(*object, "window");
     const Json* limits_value = field(*object, "limits");
@@ -465,8 +458,8 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
         !uint_field(*limits, "finalize_timeout_ms", 30'000, output.finalize_timeout_ms) ||
         !string_field(*paths, "pftrace", output.pftrace_path) ||
         !string_field(*paths, "receipt", output.receipt_path)) {
-      error = "window, limits or output fields are missing or invalid";
-      return false;
+      return std::unexpected(
+          std::string("window, limits or output fields are missing or invalid"));
     }
     std::vector<std::string> required_collectors;
     if (const Json* transport_value = field(*object, "transport")) {
@@ -478,33 +471,31 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
           !uint_field(*transport, "transport_events", 65536, output.transport_events) ||
           output.batch_events == 0 || output.service_interval_ms == 0 ||
           output.transport_events < output.batch_events * 4) {
-        error = "transport mode, batch, service or storage limits are invalid";
-        return false;
+        return std::unexpected(
+            std::string("transport mode, batch, service or storage limits are invalid"));
       }
     }
     if (!string_array(*object, "required_collectors", required_collectors) ||
         std::find(required_collectors.begin(), required_collectors.end(), "engine-perfetto") ==
             required_collectors.end()) {
-      error = "engine-perfetto must be a required collector";
-      return false;
+      return std::unexpected(std::string("engine-perfetto must be a required collector"));
     }
     if (!output.duration_ms || !output.max_events || !output.max_bytes ||
         !output.finalize_timeout_ms || output.duration_ms + output.delay_ms > 1'800'000 ||
         output.max_events > output.max_bytes / 64) {
-      error = "window and resource limits exceed supported bounds";
-      return false;
+      return std::unexpected(
+          std::string("window and resource limits exceed supported bounds"));
     }
     if (const Json* policy_value = field(*object, "qualification_policy")) {
       const auto* policy = std::get_if<Json::Object>(&policy_value->value);
       if (!policy ||
           !uint_field(*policy, "max_clock_error_ns", 1'000'000'000, output.max_clock_error_ns)) {
-        error = "qualification_policy.max_clock_error_ns is invalid";
-        return false;
+        return std::unexpected(
+            std::string("qualification_policy.max_clock_error_ns is invalid"));
       }
     }
     if (!absolute_path(output.pftrace_path) || !absolute_path(output.receipt_path)) {
-      error = "output paths must be absolute";
-      return false;
+      return std::unexpected(std::string("output paths must be absolute"));
     }
     auto normalize = [](const std::string& path) {
       return std::filesystem::path(path).lexically_normal().string();
@@ -514,15 +505,14 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
     output.raw_path = output.pftrace_path + ".raw.jsonl";
     if (output.pftrace_path == output.receipt_path || output.raw_path == output.receipt_path ||
         output.pftrace_path == request_path || output.receipt_path == request_path) {
-      error = "request, receipt, raw trace and pftrace paths collide";
-      return false;
+      return std::unexpected(
+          std::string("request, receipt, raw trace and pftrace paths collide"));
     }
     if (std::filesystem::exists(output.pftrace_path) ||
         std::filesystem::exists(output.receipt_path) || std::filesystem::exists(output.raw_path) ||
         std::filesystem::exists(output.receipt_path + ".completion.json") ||
         (output.drain_mode == "async" && std::filesystem::exists(output.raw_path + ".spool"))) {
-      error = "trace output already exists";
-      return false;
+      return std::unexpected(std::string("trace output already exists"));
     }
     const Json* gpu_value = field(*object, "gpu_timing");
     const auto* gpu = gpu_value ? std::get_if<Json::Object>(&gpu_value->value) : nullptr;
@@ -535,14 +525,12 @@ bool parse_request(const std::string& request_path, ParsedConfig& output,
           !uint_field(*gpu, "capacity", 256, output.gpu_capacity) || !output.gpu_capacity ||
           !bool_field(*gpu, "required", output.gpu_required) ||
           !bool_field(*gpu, "calibration", output.gpu_calibration)) {
-        error = "gpu timing configuration is missing or invalid";
-        return false;
+        return std::unexpected(std::string("gpu timing configuration is missing or invalid"));
       }
     }
-    return true;
+    return output;
   } catch (...) {
-    error = "trace request parser failed";
-    return false;
+    return std::unexpected(std::string("trace request parser failed"));
   }
 }
 }  // namespace dxmt9::tracing

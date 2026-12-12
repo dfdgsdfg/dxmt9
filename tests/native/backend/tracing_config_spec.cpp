@@ -18,10 +18,9 @@ int main() {
       std::ofstream file(path, std::ios::binary | std::ios::trunc);
       file << request;
     }
-    ParsedConfig parsed;
-    std::string error;
-    assert(!parse_request(path.string(), parsed, error));
-    assert(!error.empty());
+    const auto parsed = parse_request(path.string());
+    assert(!parsed);
+    assert(!parsed.error().empty());
   };
 
   rejects(R"({"schema":"dxmt9.trace.request.v1","schema":"dxmt9.trace.request.v1"})");

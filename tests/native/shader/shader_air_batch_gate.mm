@@ -2131,13 +2131,13 @@ int runBatchGate(const GateOptions& opts) {
     IrModule ir = preOptIr;
     optimizeSsaIr(ir);
     const VerifyResult vr = verifyIr(ir);
-    if (!vr.ok) {
+    if (!vr) {
       const auto sFail = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::Standalone});
       const auto rFail = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::RuntimeDirect});
-      if (sFail.ok || rFail.ok || !sFail.metallibBytes.empty() || !rFail.metallibBytes.empty()) {
+      if (sFail || rFail) {
         ++rep.failClosedViolations;
       }
-      noteFallback("ssa_verify:" + vr.error, sh.hash);
+      noteFallback("ssa_verify:" + vr.error().message, sh.hash);
       continue;
     }
     ++rep.ssaVerified;
@@ -2145,20 +2145,16 @@ int runBatchGate(const GateOptions& opts) {
     const AirEmitResult standalone = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::Standalone});
     const AirEmitResult runtimeDirect =
         emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::RuntimeDirect});
-    if ((!standalone.ok && !standalone.metallibBytes.empty()) ||
-        (!runtimeDirect.ok && !runtimeDirect.metallibBytes.empty())) {
-      ++rep.failClosedViolations;
-    }
-    if (!standalone.ok || !runtimeDirect.ok) {
-      noteFallback(!standalone.ok ? standalone.error : runtimeDirect.error, sh.hash);
+    if (!standalone || !runtimeDirect) {
+      noteFallback(!standalone ? standalone.error() : runtimeDirect.error(), sh.hash);
       continue;
     }
     ++rep.airEmitted;
 
     // Stage 2: Live MTLDevice library load & reflection for both ABIs
     std::string lErrS, lErrR;
-    id<MTLLibrary> libStandalone = loadAirLib(gpu.dev, standalone.metallibBytes, lErrS);
-    id<MTLLibrary> libRuntime = loadAirLib(gpu.dev, runtimeDirect.metallibBytes, lErrR);
+    id<MTLLibrary> libStandalone = loadAirLib(gpu.dev, standalone->metallibBytes, lErrS);
+    id<MTLLibrary> libRuntime = loadAirLib(gpu.dev, runtimeDirect->metallibBytes, lErrR);
     NSString* stName = sh.isVertex ? @"vertexMain" : @"fragmentMain";
     NSString* rtName = sh.isVertex ? @"dxmt9_vs" : @"dxmt9_fs";
     id<MTLFunction> fnStandalone = libStandalone ? [libStandalone newFunctionWithName:stName] : nil;
@@ -2413,7 +2409,7 @@ int runBatchGate(const GateOptions& opts) {
     }
 
     // Part B: Mandatory software VM check on VS (covers both clipped and unclipped VS)
-    if (sh.isVertex && verifyIr(preOptIr).ok) {
+    if (sh.isVertex && verifyIr(preOptIr).has_value()) {
       std::map<u32, std::array<float, 4>> vmInputs;
       for (const auto& in : ir.inputs) {
         vmInputs[in.locationIndex] = {0.25f, -0.35f, 0.45f, 1.0f};

@@ -262,10 +262,11 @@ ShaderPair buildRandomShaderPair(u32 seed, bool allowIf, bool allowTexkill) {
       makeShaderRef(0x500001ull + seed * 2ull, fsWords), false, DrawDesc{});
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
-  check(verifyIr(vsIr).ok && verifyIr(fsIr).ok, "lowered fuzz IR failed verifyIr");
+  check(verifyIr(vsIr).has_value() && verifyIr(fsIr).has_value(), "lowered fuzz IR failed verifyIr");
   optimizeSsaIr(vsIr);
   optimizeSsaIr(fsIr);
-  check(verifyIr(vsIr).ok && verifyIr(fsIr).ok, "optimized fuzz IR failed verifyIr");
+  check(verifyIr(vsIr).has_value() && verifyIr(fsIr).has_value(),
+        "optimized fuzz IR failed verifyIr");
 
   return {"seed_" + std::to_string(seed), std::move(vsIr), std::move(fsIr)};
 }
@@ -315,16 +316,16 @@ id<MTLRenderPipelineState> buildMslPso(id<MTLDevice> device, const IrModule& vsI
 id<MTLRenderPipelineState> buildAirPso(id<MTLDevice> device, const IrModule& vsIr,
                                        const IrModule& fsIr, MTLPixelFormat fmt) {
   const auto vsRes = emitSsaIrToMetallib(vsIr);
-  check(vsRes.ok, "AIR VS emit failed: " + vsRes.error);
+  check(vsRes.has_value(), "AIR VS emit failed: " + (vsRes ? "" : vsRes.error()));
   const auto fsRes = emitSsaIrToMetallib(fsIr);
-  check(fsRes.ok, "AIR FS emit failed: " + fsRes.error);
+  check(fsRes.has_value(), "AIR FS emit failed: " + (fsRes ? "" : fsRes.error()));
 
   NSError* err = nil;
   dispatch_data_t vsData =
-      dispatch_data_create(vsRes.metallibBytes.data(), vsRes.metallibBytes.size(),
+      dispatch_data_create(vsRes->metallibBytes.data(), vsRes->metallibBytes.size(),
                            dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   dispatch_data_t fsData =
-      dispatch_data_create(fsRes.metallibBytes.data(), fsRes.metallibBytes.size(),
+      dispatch_data_create(fsRes->metallibBytes.data(), fsRes->metallibBytes.size(),
                            dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> vsLib = [device newLibraryWithData:vsData error:&err];
   if (!vsLib)
@@ -335,9 +336,9 @@ id<MTLRenderPipelineState> buildAirPso(id<MTLDevice> device, const IrModule& vsI
 
   MTLRenderPipelineDescriptor* desc = [MTLRenderPipelineDescriptor new];
   desc.vertexFunction =
-      [vsLib newFunctionWithName:[NSString stringWithUTF8String:vsRes.entryName.c_str()]];
+      [vsLib newFunctionWithName:[NSString stringWithUTF8String:vsRes->entryName.c_str()]];
   desc.fragmentFunction =
-      [fsLib newFunctionWithName:[NSString stringWithUTF8String:fsRes.entryName.c_str()]];
+      [fsLib newFunctionWithName:[NSString stringWithUTF8String:fsRes->entryName.c_str()]];
   desc.colorAttachments[0].pixelFormat = fmt;
   MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
   for (const auto& in : vsIr.inputs) {
@@ -418,7 +419,8 @@ void runDeterminismAndHooksCheck() {
   const auto pair = buildRandomShaderPair(1u, true, false);
   const auto r1 = emitSsaIrToMetallib(pair.vs);
   const auto r2 = emitSsaIrToMetallib(pair.vs);
-  check(r1.ok && r2.ok && r1.metallibBytes == r2.metallibBytes && r1.hash == r2.hash,
+  check(r1.has_value() && r2.has_value() && r1->metallibBytes == r2->metallibBytes &&
+            r1->hash == r2->hash,
         "AIR metallib emission must be deterministic");
 }
 
@@ -547,7 +549,7 @@ void runAgxBinaryComparison(const ToolPaths& tools) {
     const std::string fsMsl = emitSsaIrToMsl(pair.fs);
     const auto vsAir = emitSsaIrToMetallib(pair.vs);
     const auto fsAir = emitSsaIrToMetallib(pair.fs);
-    check(vsAir.ok && fsAir.ok, "AGX case AIR emit failed for " + c.label);
+    check(vsAir.has_value() && fsAir.has_value(), "AGX case AIR emit failed for " + c.label);
 
     const fs::path vsMslP = tmpDir / (c.label + "_vs.metal");
     const fs::path fsMslP = tmpDir / (c.label + "_fs.metal");
@@ -558,8 +560,8 @@ void runAgxBinaryComparison(const ToolPaths& tools) {
 
     writeTextFile(vsMslP, vsMsl);
     writeTextFile(fsMslP, fsMsl);
-    writeBinaryFile(vsAirP, vsAir.metallibBytes);
-    writeBinaryFile(fsAirP, fsAir.metallibBytes);
+    writeBinaryFile(vsAirP, vsAir->metallibBytes);
+    writeBinaryFile(fsAirP, fsAir->metallibBytes);
 
     const std::string cmdMsl = "\"" + tools.compiler + "\" --output \"" + mslBinP.string() +
                                "\" --vs \"" + vsMslP.string() + "\" --fs \"" + fsMslP.string() +
@@ -676,7 +678,7 @@ void runColdCompileBenchmark(id<MTLDevice> device) {
     fsMsls[i] = emitSsaIrToMsl(pairs.back().fs);
     vsAirs[i] = emitSsaIrToMetallib(pairs.back().vs);
     fsAirs[i] = emitSsaIrToMetallib(pairs.back().fs);
-    check(vsAirs[i].ok && fsAirs[i].ok, "bench AIR emit failed");
+    check(vsAirs[i].has_value() && fsAirs[i].has_value(), "bench AIR emit failed");
   }
 
   using clock = std::chrono::steady_clock;
@@ -719,19 +721,19 @@ void runColdCompileBenchmark(id<MTLDevice> device) {
     NSError* err = nil;
     const auto t0 = clock::now();
     dispatch_data_t vData =
-        dispatch_data_create(vsAirs[i].metallibBytes.data(), vsAirs[i].metallibBytes.size(),
+        dispatch_data_create(vsAirs[i]->metallibBytes.data(), vsAirs[i]->metallibBytes.size(),
                              dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     dispatch_data_t fData =
-        dispatch_data_create(fsAirs[i].metallibBytes.data(), fsAirs[i].metallibBytes.size(),
+        dispatch_data_create(fsAirs[i]->metallibBytes.data(), fsAirs[i]->metallibBytes.size(),
                              dispatch_get_global_queue(0, 0), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> vLib = [device newLibraryWithData:vData error:&err];
     id<MTLLibrary> fLib = [device newLibraryWithData:fData error:&err];
     const auto t1 = clock::now();
     MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction =
-        [vLib newFunctionWithName:[NSString stringWithUTF8String:vsAirs[i].entryName.c_str()]];
+        [vLib newFunctionWithName:[NSString stringWithUTF8String:vsAirs[i]->entryName.c_str()]];
     d.fragmentFunction =
-        [fLib newFunctionWithName:[NSString stringWithUTF8String:fsAirs[i].entryName.c_str()]];
+        [fLib newFunctionWithName:[NSString stringWithUTF8String:fsAirs[i]->entryName.c_str()]];
     d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
     MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
     for (const auto& in : pairs[i].vs.inputs) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <expected>
 #include <string>
 #include <vector>
 
@@ -37,7 +38,6 @@ struct ParsedConfig {
 
 // Parses and validates the bounded runner request. Rejects duplicate keys,
 // malformed types, digest mismatch, path collisions, and existing outputs.
-bool parse_request(const std::string& request_path, ParsedConfig& output,
-                   std::string& error) noexcept;
+std::expected<ParsedConfig, std::string> parse_request(const std::string& request_path) noexcept;
 
 }  // namespace dxmt9::tracing

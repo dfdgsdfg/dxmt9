@@ -236,14 +236,16 @@ id<MTLRenderPipelineState> buildPso(id<MTLDevice> dev, const IrModule& vsIr, con
   const AirEmitOptions airOpts{.abiMode = AirAbiMode::RuntimeDirect};
   if (useAir) {
     const auto vsAir = emitSsaIrToMetallib(vsIr, airOpts);
-    check(vsAir.ok, "RuntimeDirect VS AIR emit failed: " + vsAir.error);
+    check(vsAir.has_value(),
+          "RuntimeDirect VS AIR emit failed: " + (vsAir ? "" : vsAir.error()));
     const auto fsAir = emitSsaIrToMetallib(fsIr, airOpts);
-    check(fsAir.ok, "RuntimeDirect FS AIR emit failed: " + fsAir.error);
+    check(fsAir.has_value(),
+          "RuntimeDirect FS AIR emit failed: " + (fsAir ? "" : fsAir.error()));
     dispatch_data_t vd =
-        dispatch_data_create(vsAir.metallibBytes.data(), vsAir.metallibBytes.size(), nullptr,
+        dispatch_data_create(vsAir->metallibBytes.data(), vsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     dispatch_data_t fd =
-        dispatch_data_create(fsAir.metallibBytes.data(), fsAir.metallibBytes.size(), nullptr,
+        dispatch_data_create(fsAir->metallibBytes.data(), fsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> vsLib = [dev newLibraryWithData:vd error:&err];
     check(vsLib != nil, "newLibraryWithData VS failed");
@@ -322,11 +324,13 @@ std::pair<IrModule, IrModule> lowerPair(u64 baseHash, const std::vector<u32>& vs
       makeShaderRef(baseHash + 1u, psWords), false, DrawDesc{});
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
-  check(verifyIr(vsIr).ok, "VS verifyIr failed: " + verifyIr(vsIr).error);
-  check(verifyIr(fsIr).ok, "FS verifyIr failed: " + verifyIr(fsIr).error);
+  const auto vsV = verifyIr(vsIr);
+  check(vsV.has_value(), "VS verifyIr failed: " + (vsV ? "" : vsV.error().message));
+  const auto fsV = verifyIr(fsIr);
+  check(fsV.has_value(), "FS verifyIr failed: " + (fsV ? "" : fsV.error().message));
   optimizeSsaIr(vsIr);
   optimizeSsaIr(fsIr);
-  check(verifyIr(vsIr).ok && verifyIr(fsIr).ok, "post-opt verifyIr failed");
+  check(verifyIr(vsIr).has_value() && verifyIr(fsIr).has_value(), "post-opt verifyIr failed");
   return {std::move(vsIr), std::move(fsIr)};
 }
 
@@ -795,21 +799,21 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
     lowerRuntimeAbi(fsIr, &fsDec, ctx);
     const auto vsV = verifyIr(vsIr);
     const auto fsV = verifyIr(fsIr);
-    check(vsV.ok, "vsIr post-ABI invalid: " + vsV.error);
-    check(fsV.ok, "fsIr post-ABI invalid: " + fsV.error);
+    check(vsV.has_value(), "vsIr post-ABI invalid: " + (vsV ? "" : vsV.error().message));
+    check(fsV.has_value(), "fsIr post-ABI invalid: " + (fsV ? "" : fsV.error().message));
     const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
     const auto fsAir = emitSsaIrToMetallib(fsIr, {.abiMode = AirAbiMode::RuntimeDirect});
-    check(vsAir.ok, "vsAir failed: " + vsAir.error);
-    check(fsAir.ok, "fsAir failed: " + fsAir.error);
+    check(vsAir.has_value(), "vsAir failed: " + (vsAir ? "" : vsAir.error()));
+    check(fsAir.has_value(), "fsAir failed: " + (fsAir ? "" : fsAir.error()));
     NSError* libErr = nil;
     dispatch_data_t vd =
-        dispatch_data_create(vsAir.metallibBytes.data(), vsAir.metallibBytes.size(), nullptr,
+        dispatch_data_create(vsAir->metallibBytes.data(), vsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> vsLib = [dev newLibraryWithData:vd error:&libErr];
     check(vsLib != nil, "vsLib load failed: " +
                             std::string(libErr ? [[libErr localizedDescription] UTF8String] : ""));
     dispatch_data_t fd =
-        dispatch_data_create(fsAir.metallibBytes.data(), fsAir.metallibBytes.size(), nullptr,
+        dispatch_data_create(fsAir->metallibBytes.data(), fsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> fsLib = [dev newLibraryWithData:fd error:&libErr];
     check(fsLib != nil, "fsLib load failed: " +
@@ -1114,8 +1118,10 @@ void testShadowRuntimeMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
         1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
     ctx.textures[0] = true;
 
-    const std::string legVs = dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx);
-    const std::string legFs = dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx);
+    const std::string legVs =
+        dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx).value();
+    const std::string legFs =
+        dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx).value();
 
     const auto vsDec =
         dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
@@ -1129,10 +1135,12 @@ void testShadowRuntimeMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     lowerRuntimeAbi(fsIr, &fsDec, ctx);
     const auto vsV = verifyIr(vsIr);
     const auto fsV = verifyIr(fsIr);
-    check(vsV.ok, label + " unified VS verifyIr failed: " + vsV.error);
-    check(fsV.ok, label + " unified FS verifyIr failed: " + fsV.error);
-    const std::string uniVs = emitRuntimeMsl(vsIr);
-    const std::string uniFs = emitRuntimeMsl(fsIr);
+    check(vsV.has_value(),
+          label + " unified VS verifyIr failed: " + (vsV ? "" : vsV.error().message));
+    check(fsV.has_value(),
+          label + " unified FS verifyIr failed: " + (fsV ? "" : fsV.error().message));
+    const std::string uniVs = tryEmitRuntimeMsl(vsIr).value();
+    const std::string uniFs = tryEmitRuntimeMsl(fsIr).value();
 
     const auto legLiveness = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(
         fsDec, ctx.fogActive && !ctx.stripFogForDebug);
@@ -1318,23 +1326,23 @@ void testUnifiedMslVsDirectAirRuntimeAbiParity(id<MTLDevice> dev, id<MTLCommandQ
     optimizeSsaIr(fsIr);
     lowerRuntimeAbi(vsIr, &vsDec, ctx);
     lowerRuntimeAbi(fsIr, &fsDec, ctx);
-    check(verifyIr(vsIr).ok && verifyIr(fsIr).ok, label + " verifyIr failed");
+    check(verifyIr(vsIr).has_value() && verifyIr(fsIr).has_value(), label + " verifyIr failed");
 
-    const std::string mslVs = emitRuntimeMsl(vsIr);
-    const std::string mslFs = emitRuntimeMsl(fsIr);
+    const std::string mslVs = tryEmitRuntimeMsl(vsIr).value();
+    const std::string mslFs = tryEmitRuntimeMsl(fsIr).value();
     id<MTLRenderPipelineState> mslPso = compileRuntimeMslPso(dev, mslVs, mslFs, ctx);
 
     const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
-    check(vsAir.ok, label + " VS AIR emit failed: " + vsAir.error);
+    check(vsAir.has_value(), label + " VS AIR emit failed: " + (vsAir ? "" : vsAir.error()));
     const auto fsAir = emitSsaIrToMetallib(fsIr, {.abiMode = AirAbiMode::RuntimeDirect});
-    check(fsAir.ok, label + " FS AIR emit failed: " + fsAir.error);
+    check(fsAir.has_value(), label + " FS AIR emit failed: " + (fsAir ? "" : fsAir.error()));
 
     NSError* err = nil;
     dispatch_data_t vd =
-        dispatch_data_create(vsAir.metallibBytes.data(), vsAir.metallibBytes.size(), nullptr,
+        dispatch_data_create(vsAir->metallibBytes.data(), vsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     dispatch_data_t fd =
-        dispatch_data_create(fsAir.metallibBytes.data(), fsAir.metallibBytes.size(), nullptr,
+        dispatch_data_create(fsAir->metallibBytes.data(), fsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> vsLib = [dev newLibraryWithData:vd error:&err];
     check(vsLib != nil, label + " VS newLibraryWithData failed: " +
@@ -1459,15 +1467,15 @@ void testDirectAirBankedFloatAndCompactIntParity(id<MTLDevice> dev) {
 
   const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
   const auto psAir = emitSsaIrToMetallib(psIr, {.abiMode = AirAbiMode::RuntimeDirect});
-  check(vsAir.ok, "Direct AIR banked VS failed: " + vsAir.error);
-  check(psAir.ok, "Direct AIR banked PS failed: " + psAir.error);
+  check(vsAir.has_value(), "Direct AIR banked VS failed: " + (vsAir ? "" : vsAir.error()));
+  check(psAir.has_value(), "Direct AIR banked PS failed: " + (psAir ? "" : psAir.error()));
 
   NSError* err = nil;
-  dispatch_data_t vd = dispatch_data_create(vsAir.metallibBytes.data(), vsAir.metallibBytes.size(),
+  dispatch_data_t vd = dispatch_data_create(vsAir->metallibBytes.data(), vsAir->metallibBytes.size(),
                                             nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> vsLib = [dev newLibraryWithData:vd error:&err];
   check(vsLib != nil, "Banked AIR vsLib load failed");
-  dispatch_data_t pd = dispatch_data_create(psAir.metallibBytes.data(), psAir.metallibBytes.size(),
+  dispatch_data_t pd = dispatch_data_create(psAir->metallibBytes.data(), psAir->metallibBytes.size(),
                                             nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> psLib = [dev newLibraryWithData:pd error:&err];
   check(psLib != nil, "Banked AIR psLib load failed");

@@ -421,7 +421,7 @@ void testFragmentSourceFallbackOnReject() {
   desc.pixelShader = shader;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(
       shader, dxmt9::drawshader::makeShaderSourceContext(desc));
-  check(!source.empty(), "fallback MSL is non-empty on decoder reject");
+  check(source.has_value() && !source->empty(), "fallback MSL is non-empty on decoder reject");
 }
 
 void testDstOpcodeAccepted() {

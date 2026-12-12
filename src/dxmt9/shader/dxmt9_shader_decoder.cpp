@@ -13,7 +13,6 @@
 #include <optional>
 #include <span>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -56,40 +55,31 @@ constexpr u32 kD3DSTTVolume = 4u;
 // invariant violation: it bumps one of the `shader_decoder_reject_*`
 // perf counters and returns an empty SpirvModule. Upstream callers
 // then emit a benign fallback MSL stub instead of aborting the
-// process. Pre-existing `throw std::runtime_error` sites in this TU
-// are caught at the entry point and routed into the `invalid_opcode`
-// bucket as a catch-all.
-enum class DecoderRejectReason : u32 {
-  Truncated,
-  UnsupportedVersion,
-  OobRegister,
-  MissingEnd,
-  InvalidOpcode,
-  // SM3 half-precision temporary (`kD3DSPR_TEMPFLOAT16` = 16). dxmt9 has
-  // no fp16 lowering path. A register operand that encodes this kind
-  // cannot be honored, so the decoder rejects cleanly instead of
-  // silently misbinding it as a fp32 temp.
-  TempFloat16Unsupported,
-  // SM3 subroutine-label register kind (`kD3DSPR_LABEL` = 18). The
-  // opcode-level LABEL / CALL / CALLNZ are already inlined by
-  // `inlineShaderSubroutines`; this reject only fires when a register
-  // source/destination operand carries the label kind in its type
-  // bits, which has no MSL lowering.
-  LabelUnsupported,
-  // D3DDECLUSAGE codes 6..8 and 11..13 (TANGENT, BINORMAL, TESSFACTOR,
-  // FOG, DEPTH, SAMPLE) appear on vertex declarations / DCL semantic
-  // tokens for which dxmt9 has no Metal lowering. Without this reject
-  // the decoder forwards the usage code unchanged and the binding loop
-  // silently picks the first vertex-element match, misbinding the
-  // attribute. See specs/d3d9/gap_d3d9.md §A.4.
-  DeclUsageUnsupported,
-  // D3DDECLMETHOD values 1..6 (PARTIALU, PARTIALV, CROSSUV, UV, LOOKUP,
-  // LOOKUPPRESAMPLED) require N-patch / displacement-map tessellator
-  // stages that dxmt9 does not implement. Only DEFAULT (0) — a direct
-  // per-vertex read at the given offset — is supported. See
-  // specs/d3d9/gap_d3d9.md §A.5.
-  DeclMethodUnsupported,
-};
+// process.
+//
+// SM3 half-precision temporary (`kD3DSPR_TEMPFLOAT16` = 16). dxmt9 has
+// no fp16 lowering path. A register operand that encodes this kind
+// cannot be honored, so the decoder rejects cleanly instead of
+// silently misbinding it as a fp32 temp.
+//
+// SM3 subroutine-label register kind (`kD3DSPR_LABEL` = 18). The
+// opcode-level LABEL / CALL / CALLNZ are already inlined by
+// `inlineShaderSubroutines`; this reject only fires when a register
+// source/destination operand carries the label kind in its type
+// bits, which has no MSL lowering.
+//
+// D3DDECLUSAGE codes 6..8 and 11..13 (TANGENT, BINORMAL, TESSFACTOR,
+// FOG, DEPTH, SAMPLE) appear on vertex declarations / DCL semantic
+// tokens for which dxmt9 has no Metal lowering. Without this reject
+// the decoder forwards the usage code unchanged and the binding loop
+// silently picks the first vertex-element match, misbinding the
+// attribute. See specs/d3d9/gap_d3d9.md §A.4.
+//
+// D3DDECLMETHOD values 1..6 (PARTIALU, PARTIALV, CROSSUV, UV, LOOKUP,
+// LOOKUPPRESAMPLED) require N-patch / displacement-map tessellator
+// stages that dxmt9 does not implement. Only DEFAULT (0) — a direct
+// per-vertex read at the given offset — is supported. See
+// specs/d3d9/gap_d3d9.md §A.5.
 
 inline void bumpShaderDecoderReject(DecoderRejectReason reason) {
   switch (reason) {
@@ -209,6 +199,8 @@ constexpr u32 kMaxSamplerIndex = ::dxmt9::core::kMaxSamplers;
   return {};
 }
 
+}  // namespace
+
 std::expected<D3DRegisterKind, DecoderRejectReason> tryDecodeRegisterKind(
     u32 type, D3DShaderStage stage) noexcept {
   switch (type) {
@@ -271,8 +263,6 @@ std::expected<D3DRegisterRef, DecoderRejectReason> tryDecodeRegisterRef(
   return D3DRegisterRef{*kind, decodeRegisterIndex(token)};
 }
 
-}  // namespace
-
 std::array<u8, 4> decodeSwizzle(u32 token) {
   return {static_cast<u8>((token >> 16) & 0x3u), static_cast<u8>((token >> 18) & 0x3u),
           static_cast<u8>((token >> 20) & 0x3u), static_cast<u8>((token >> 22) & 0x3u)};
@@ -302,17 +292,11 @@ bool tokenHasRelativeAddressing(u32 token) {
   return ((token >> 13) & 0x1u) != 0;
 }
 
-D3DRegisterKind decodeRegisterKind(u32 type, D3DShaderStage stage) {
-  if (const auto kind = tryDecodeRegisterKind(type, stage)) {
-    return *kind;
-  } else {
-    throw std::runtime_error(kind.error() == DecoderRejectReason::TempFloat16Unsupported
-                                 ? "D3D fp16 temporary (TEMPFLOAT16) has no MSL lowering"
-                                 : "D3D LABEL register source/dest has no MSL lowering");
-  }
+D3DRegisterKind decodeRegisterKind(u32 type, D3DShaderStage stage) noexcept {
+  return tryDecodeRegisterKind(type, stage).value_or(D3DRegisterKind::Unknown);
 }
 
-D3DRegisterRef decodeRegisterRef(u32 token, D3DShaderStage stage) {
+D3DRegisterRef decodeRegisterRef(u32 token, D3DShaderStage stage) noexcept {
   return {decodeRegisterKind(decodeRegisterType(token), stage), decodeRegisterIndex(token)};
 }
 
@@ -581,14 +565,6 @@ std::optional<u32> fixedOperandCountIfKnown(u32 opcode) noexcept {
     default:
       return std::nullopt;
   }
-}
-
-u32 fixedOperandCount(u32 opcode) {
-  const auto count = fixedOperandCountIfKnown(opcode);
-  if (!count.has_value()) {
-    throw std::runtime_error("unsupported SM1.x opcode");
-  }
-  return *count;
 }
 
 bool opcodeWritesFirstOperand(u32 opcode) {

@@ -116,7 +116,7 @@ void testStage1BAnd2AContracts() {
                                                                              false, ctxAlways);
     auto ir = dxmt9::ir::lowerD3dbcToSsaIr(dec);
     dxmt9::ir::lowerRuntimeAbi(ir, &dec, ctxAlways);
-    const std::string msl = dxmt9::ir::emitRuntimeMsl(ir);
+    const std::string msl = dxmt9::ir::tryEmitRuntimeMsl(ir).value();
     require(msl.find("discard_fragment()") == std::string::npos,
             "ALWAYS alpha-test elision must omit discard_fragment()");
   }
@@ -128,7 +128,7 @@ void testStage1BAnd2AContracts() {
                                                                              false, ctxNever);
     auto ir = dxmt9::ir::lowerD3dbcToSsaIr(dec);
     dxmt9::ir::lowerRuntimeAbi(ir, &dec, ctxNever);
-    const std::string msl = dxmt9::ir::emitRuntimeMsl(ir);
+    const std::string msl = dxmt9::ir::tryEmitRuntimeMsl(ir).value();
     require(msl.find("discard_fragment()") != std::string::npos,
             "active alpha test must emit discard_fragment()");
     require(msl.find("== 1u") != std::string::npos,
@@ -203,7 +203,7 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
         dxmt9::translator::detail_::translateD3DBytecodeToSpirv(sfuCtx.pixelShader, false, sfuCtx);
     IrModule mod = lowerD3dbcToSsaIr(dec);
     optimizeSsaIr(mod);
-    require(verifyIr(mod).ok, "Stage 3A scalar SFU SSA IR must verify");
+    require(verifyIr(mod).has_value(), "Stage 3A scalar SFU SSA IR must verify");
     bool sawScalarRcp = false;
     for (const auto& inst : mod.instructions) {
       if (!inst.dead) {
@@ -247,7 +247,7 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
     (void)emit(ValueType::voidTy(), StoreOutput{OutputId{0u}, pw});
 
     optimizeSsaIr(powMod);
-    require(verifyIr(powMod).ok, "Stage 3A Pow reduction SSA IR must verify");
+    require(verifyIr(powMod).has_value(), "Stage 3A Pow reduction SSA IR must verify");
     bool sawPow = false;
     bool sawMul = false;
     for (const auto& inst : powMod.instructions) {
@@ -271,9 +271,9 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
     require(dev != nil, "Metal device required for Stage 3A Direct AIR GPU load test");
 
     auto loadAirMetallibOnGpu = [&](const AirEmitResult& air, const char* label) {
-      require(air.ok && !air.metallibBytes.empty(), label);
+      require(air.has_value() && !air->metallibBytes.empty(), label);
       dispatch_data_t data =
-          dispatch_data_create(air.metallibBytes.data(), air.metallibBytes.size(),
+          dispatch_data_create(air->metallibBytes.data(), air->metallibBytes.size(),
                                dispatch_get_main_queue(), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
       NSError* err = nil;
       id<MTLLibrary> lib = [dev newLibraryWithData:data error:&err];
@@ -284,7 +284,7 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
         std::exit(1);
       }
       id<MTLFunction> fn =
-          [lib newFunctionWithName:[NSString stringWithUTF8String:air.entryName.c_str()]];
+          [lib newFunctionWithName:[NSString stringWithUTF8String:air->entryName.c_str()]];
       require(fn != nil, label);
       [fn release];
       [lib release];

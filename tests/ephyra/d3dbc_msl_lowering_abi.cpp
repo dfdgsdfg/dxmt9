@@ -322,26 +322,31 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCo
           }
           auto ctx = dxmt9::drawshader::makeShaderSourceContext(desc);
           ctx.samplerLodBias = (cmd.flags & 4u) != 0u;
-          const auto msl0 = dxmt9::translator::makeTranslatedVertexSource(shader, ctx);
-          const auto msl1 = dxmt9::translator::makeTranslatedVertexSource(shader, ctx);
-          if (msl0.empty() || msl0.find("vertex ") == std::string::npos) {
-            res.error = kErrEmptyMsl;
-            res.failed_step = static_cast<uint32_t>(i);
-            return res;
-          }
-          if (msl0 != msl1) {
-            res.error = kErrNonDeterministic;
-            res.failed_step = static_cast<uint32_t>(i);
-            return res;
-          }
-          if (msl0.size() > kMaxMslBytesBudget) {
-            res.error = kErrCostBudgetExceeded;
-            res.failed_step = static_cast<uint32_t>(i);
-            return res;
-          }
-          if (msl0.size() > res.max_msl_bytes) {
-            res.max_msl_bytes = msl0.size();
-          }
+        const auto msl0 = dxmt9::translator::makeTranslatedVertexSource(shader, ctx);
+        const auto msl1 = dxmt9::translator::makeTranslatedVertexSource(shader, ctx);
+        if (!msl0 || !msl1) {
+          res.error = kErrDecodeFailed;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (msl0->empty() || msl0->find("vertex ") == std::string::npos) {
+          res.error = kErrEmptyMsl;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (*msl0 != *msl1) {
+          res.error = kErrNonDeterministic;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (msl0->size() > kMaxMslBytesBudget) {
+          res.error = kErrCostBudgetExceeded;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (msl0->size() > res.max_msl_bytes) {
+          res.max_msl_bytes = msl0->size();
+        }
         } catch (const std::exception&) {
           res.error = kErrDecodeFailed;
           res.failed_step = static_cast<uint32_t>(i);
@@ -366,27 +371,32 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCo
           }
           auto ctx = dxmt9::drawshader::makeShaderSourceContext(desc);
           ctx.samplerLodBias = (cmd.flags & 4u) != 0u;
-          const auto msl0 = dxmt9::translator::makeTranslatedFragmentSource(shader, ctx);
-          const auto msl1 = dxmt9::translator::makeTranslatedFragmentSource(shader, ctx);
-          (void)dxmt9::translator::collectTranslatedFragmentVaryingLiveness(shader, ctx);
-          if (msl0.empty() || msl0.find("fragment ") == std::string::npos) {
-            res.error = kErrEmptyMsl;
-            res.failed_step = static_cast<uint32_t>(i);
-            return res;
-          }
-          if (msl0 != msl1) {
-            res.error = kErrNonDeterministic;
-            res.failed_step = static_cast<uint32_t>(i);
-            return res;
-          }
-          if (msl0.size() > kMaxMslBytesBudget) {
-            res.error = kErrCostBudgetExceeded;
-            res.failed_step = static_cast<uint32_t>(i);
-            return res;
-          }
-          if (msl0.size() > res.max_msl_bytes) {
-            res.max_msl_bytes = msl0.size();
-          }
+        const auto msl0 = dxmt9::translator::makeTranslatedFragmentSource(shader, ctx);
+        const auto msl1 = dxmt9::translator::makeTranslatedFragmentSource(shader, ctx);
+        (void)dxmt9::translator::collectTranslatedFragmentVaryingLiveness(shader, ctx);
+        if (!msl0 || !msl1) {
+          res.error = kErrDecodeFailed;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (msl0->empty() || msl0->find("fragment ") == std::string::npos) {
+          res.error = kErrEmptyMsl;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (*msl0 != *msl1) {
+          res.error = kErrNonDeterministic;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (msl0->size() > kMaxMslBytesBudget) {
+          res.error = kErrCostBudgetExceeded;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (msl0->size() > res.max_msl_bytes) {
+          res.max_msl_bytes = msl0->size();
+        }
         } catch (const std::exception&) {
           res.error = kErrDecodeFailed;
           res.failed_step = static_cast<uint32_t>(i);
@@ -414,26 +424,31 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCo
           ctx.samplerLodBias = (cmd.flags & 1u) != 0u;
           const auto liveness =
               dxmt9::translator::collectTranslatedFragmentVaryingLiveness(model.active_ps, ctx);
-          const auto vs0 = dxmt9::translator::makeTranslatedVertexSource(model.active_vs, ctx);
-          const auto ps0 = dxmt9::translator::makeTranslatedFragmentSource(model.active_ps, ctx);
-          const auto vs1 = dxmt9::translator::makeTranslatedVertexSource(model.active_vs, ctx);
-          const auto ps1 = dxmt9::translator::makeTranslatedFragmentSource(model.active_ps, ctx);
-          (void)liveness;
-          if (vs0.empty() || ps0.empty()) {
-            res.error = kErrEmptyMsl;
-            res.failed_step = static_cast<uint32_t>(i);
-            return res;
-          }
-          if (vs0 != vs1 || ps0 != ps1) {
-            res.error = kErrNonDeterministic;
-            res.failed_step = static_cast<uint32_t>(i);
-            return res;
-          }
-          if (vs0.size() + ps0.size() > 2u * kMaxMslBytesBudget) {
-            res.error = kErrCostBudgetExceeded;
-            res.failed_step = static_cast<uint32_t>(i);
-            return res;
-          }
+        const auto vs0 = dxmt9::translator::makeTranslatedVertexSource(model.active_vs, ctx);
+        const auto ps0 = dxmt9::translator::makeTranslatedFragmentSource(model.active_ps, ctx);
+        const auto vs1 = dxmt9::translator::makeTranslatedVertexSource(model.active_vs, ctx);
+        const auto ps1 = dxmt9::translator::makeTranslatedFragmentSource(model.active_ps, ctx);
+        (void)liveness;
+        if (!vs0 || !ps0 || !vs1 || !ps1) {
+          res.error = kErrDecodeFailed;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (vs0->empty() || ps0->empty()) {
+          res.error = kErrEmptyMsl;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (*vs0 != *vs1 || *ps0 != *ps1) {
+          res.error = kErrNonDeterministic;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
+        if (vs0->size() + ps0->size() > 2u * kMaxMslBytesBudget) {
+          res.error = kErrCostBudgetExceeded;
+          res.failed_step = static_cast<uint32_t>(i);
+          return res;
+        }
         } catch (const std::exception&) {
           res.error = kErrDecodeFailed;
           res.failed_step = static_cast<uint32_t>(i);
@@ -458,7 +473,9 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCo
           const auto ctx = dxmt9::drawshader::makeShaderSourceContext(desc);
           const auto msl = isVertex ? dxmt9::translator::makeTranslatedVertexSource(shader, ctx)
                                     : dxmt9::translator::makeTranslatedFragmentSource(shader, ctx);
-          if (msl.size() > kMaxMslBytesBudget) {
+          if (!msl) {
+            res.adversarial_rejected += 1u;
+          } else if (msl->size() > kMaxMslBytesBudget) {
             res.error = kErrCostBudgetExceeded;
             res.failed_step = static_cast<uint32_t>(i);
             return res;

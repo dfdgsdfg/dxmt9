@@ -810,8 +810,7 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
 
   std::thread flusher([&]() {
     for (int i = 0; i < 12 && !stop.load(std::memory_order_acquire); ++i) {
-      std::string err;
-      if (metal_async::serializeMetal4Archive(wmtDev, archivePath, false, err)) {
+      if (metal_async::serializeMetal4Archive(wmtDev, archivePath, false)) {
         flushesOk.fetch_add(1u, std::memory_order_relaxed);
       }
     }
@@ -861,9 +860,8 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
   flusher.join();
 
   // Final deterministic flush after all compiles settle.
-  std::string finalErr;
-  const bool finalOk = metal_async::serializeMetal4Archive(wmtDev, archivePath, false, finalErr);
-  check(finalOk, "Suite 8 final serializeMetal4Archive failed");
+  const auto finalRes = metal_async::serializeMetal4Archive(wmtDev, archivePath, false);
+  check(static_cast<bool>(finalRes), "Suite 8 final serializeMetal4Archive failed");
   check(compiledCount.load(std::memory_order_acquire) == 24u,
         "Suite 8 all 24 concurrent PSO compiles must succeed");
 

@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdlib>
 #include <exception>
+#include <expected>
 #include <initializer_list>
 #include <iostream>
 #include <optional>
@@ -87,20 +88,17 @@ void checkRegister(dxmt9::d3d9bc::D3DRegisterRef reg, dxmt9::d3d9bc::D3DRegister
   }
 }
 
-template <typename Fn>
-void checkThrowsContains(Fn&& fn, std::string_view needle, std::string_view message) {
-  try {
-    std::forward<Fn>(fn)();
-  } catch (const std::runtime_error& error) {
-    if (std::string_view(error.what()).find(needle) == std::string_view::npos) {
-      std::ostringstream out;
-      out << message << " (exception '" << error.what() << "' missing '" << needle << "')";
-      fail(out.str());
-    }
-    return;
+template <typename T>
+void checkUnexpectedContains(const std::expected<T, std::string>& res, std::string_view needle,
+                             std::string_view message) {
+  if (res) {
+    fail(std::string(message) + " (unexpected success)");
   }
-
-  fail(std::string(message) + " (no exception)");
+  if (res.error().find(needle) == std::string_view::npos) {
+    std::ostringstream out;
+    out << message << " (error '" << res.error() << "' missing '" << needle << "')";
+    fail(out.str());
+  }
 }
 
 class ScopedUnsetEnv {
@@ -225,12 +223,23 @@ ShaderRef makeShader(std::span<const u32> words) {
   return shader;
 }
 
-std::string translatePixel(std::span<const u32> words) {
+std::expected<std::string, std::string> tryTranslatePixel(std::span<const u32> words) {
   const auto shader = makeShader(words);
   DrawDesc desc{};
   desc.pixelShader = shader;
   return dxmt9::translator::makeTranslatedFragmentSource(
       shader, dxmt9::drawshader::makeShaderSourceContext(desc));
+}
+
+std::string unwrapTranslated(std::expected<std::string, std::string> res) {
+  if (!res) {
+    fail(res.error());
+  }
+  return std::move(*res);
+}
+
+std::string translatePixel(std::span<const u32> words) {
+  return unwrapTranslated(tryTranslatePixel(words));
 }
 
 // D3DSAMP_MIPMAPLODBIAS (specs/d3d9/gap_d3d9.md B.3) is gated behind the
@@ -243,7 +252,7 @@ std::string translatePixel(std::span<const u32> words, bool samplerLodBias) {
   desc.pixelShader = shader;
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.samplerLodBias = samplerLodBias;
-  return dxmt9::translator::makeTranslatedFragmentSource(shader, context);
+  return unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, context));
 }
 
 std::string translatePixelWithFetch4(std::span<const u32> words, u32 fetch4Mask,
@@ -253,7 +262,7 @@ std::string translatePixelWithFetch4(std::span<const u32> words, u32 fetch4Mask,
   desc.pixelShader = shader;
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.fetch4SamplerMask = fetch4Mask;
-  return dxmt9::translator::makeTranslatedFragmentSource(shader, context);
+  return unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, context));
 }
 
 std::string translatePixelWithSampledDepth(std::span<const u32> words, u32 sampledDepthMask,
@@ -265,7 +274,7 @@ std::string translatePixelWithSampledDepth(std::span<const u32> words, u32 sampl
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.sampledDepthTextureMask = sampledDepthMask;
   context.forceSampledDepthWhiteForDebug = forceSampledDepthWhite;
-  return dxmt9::translator::makeTranslatedFragmentSource(shader, context);
+  return unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, context));
 }
 
 std::string translatePixelWithAlphaTestStrip(std::span<const u32> words) {
@@ -279,7 +288,7 @@ std::string translatePixelWithAlphaTestStrip(std::span<const u32> words) {
   desc.rs.values[RS_ALPHA_FUNC] = static_cast<u32>(CompareFunc::GreaterEqual);
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.stripAlphaTestForDebug = true;
-  return dxmt9::translator::makeTranslatedFragmentSource(shader, context);
+  return unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, context));
 }
 
 // H224 — compile-time alpha-test/fog fragment tails. Build the fixture with
@@ -296,16 +305,20 @@ std::string translatePixelWithRenderStates(std::span<const u32> words,
   for (const auto& [state, value] : renderStates) {
     desc.rs.values[state] = value;
   }
-  return dxmt9::translator::makeTranslatedFragmentSource(
-      shader, dxmt9::drawshader::makeShaderSourceContext(desc));
+  return unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(
+      shader, dxmt9::drawshader::makeShaderSourceContext(desc)));
 }
 
-std::string translateVertex(std::span<const u32> words) {
+std::expected<std::string, std::string> tryTranslateVertex(std::span<const u32> words) {
   const auto shader = makeShader(words);
   DrawDesc desc{};
   desc.vertexShader = shader;
   return dxmt9::translator::makeTranslatedVertexSource(
       shader, dxmt9::drawshader::makeShaderSourceContext(desc));
+}
+
+std::string translateVertex(std::span<const u32> words) {
+  return unwrapTranslated(tryTranslateVertex(words));
 }
 
 std::string translateVertexWithVSOutLayout(std::span<const u32> words,
@@ -315,7 +328,7 @@ std::string translateVertexWithVSOutLayout(std::span<const u32> words,
   desc.vertexShader = shader;
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.vsOutLayout = layout;
-  return dxmt9::translator::makeTranslatedVertexSource(shader, context);
+  return unwrapTranslated(dxmt9::translator::makeTranslatedVertexSource(shader, context));
 }
 
 std::string translateVertex(std::span<const u32> words, std::vector<VertexElement> elements,
@@ -328,7 +341,7 @@ std::string translateVertex(std::span<const u32> words, std::vector<VertexElemen
     desc.vertexDecl.streams[i].stride = strides[i];
   }
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
-  return dxmt9::translator::makeTranslatedVertexSource(shader, context);
+  return unwrapTranslated(dxmt9::translator::makeTranslatedVertexSource(shader, context));
 }
 
 dxmt9::ffp::VertexShaderInputLayout decodeVertexInputLayout(
@@ -2188,12 +2201,12 @@ void testPs20TexldbAddsSamplerAndInstructionBias() {
 }
 
 void testPs20TexControlCombinationFailsClosed() {
-  checkThrowsContains([] { (void)translatePixel(makePs20TexturedBytecode(7, 3u)); },
-                      "unsupported TEX instruction controls",
-                      "combined ps_2_0 TEX instruction controls fail closed");
-  checkThrowsContains([] { (void)translatePixel(makePs20TexturedBytecode(7, 0xffu)); },
-                      "unsupported TEX instruction controls",
-                      "unknown ps_2_0 TEX instruction controls fail closed");
+  checkUnexpectedContains(tryTranslatePixel(makePs20TexturedBytecode(7, 3u)),
+                          "unsupported TEX instruction controls",
+                          "combined ps_2_0 TEX instruction controls fail closed");
+  checkUnexpectedContains(tryTranslatePixel(makePs20TexturedBytecode(7, 0xffu)),
+                          "unsupported TEX instruction controls",
+                          "unknown ps_2_0 TEX instruction controls fail closed");
 }
 
 void testPs20MipLodBiasEmitsShaderSideBias() {
@@ -2529,7 +2542,8 @@ void testPairLocalVaryingLivenessKeepsHighTexcoordAndFog() {
   check(!layout.fogFactor, "opaque fog-disabled fragment liveness trims fogFactor");
 
   context.vsOutLayout = layout;
-  const auto source = dxmt9::translator::makeTranslatedFragmentSource(shader, context);
+  const auto source =
+      unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, context));
   checkContains(source, "float4 texcoord7;",
                 "pair-local VSOut declares the high texcoord read by FS");
   checkNotContains(source, "float4 texcoord5;", "pair-local VSOut trims unrelated high texcoords");
@@ -2674,9 +2688,9 @@ void testPositionOnlyVSOutLayoutHelper() {
 }
 
 void testVertexDepthOutThrowsDeterministically() {
-  checkThrowsContains([] { translateVertex(makeVs20DepthOutBytecode()); },
-                      "vertex depth output register is invalid",
-                      "D3D9 vertex shaders must not map oDepth to clip-space position.z");
+  checkUnexpectedContains(tryTranslateVertex(makeVs20DepthOutBytecode()),
+                          "vertex depth output register is invalid",
+                          "D3D9 vertex shaders must not map oDepth to clip-space position.z");
 }
 
 void testVs30HighOutputRegisterSemanticMapping() {
@@ -2931,14 +2945,14 @@ void testVs30StreamOffsetsAreSourceIndependent() {
   };
   first.vertexDecl.streams[0].stride = 12u;
   first.vertexDecl.streams[1].stride = 20u;
-  const auto firstSource = dxmt9::translator::makeTranslatedVertexSource(
-      shader, dxmt9::drawshader::makeShaderSourceContext(first));
+  const auto firstSource = unwrapTranslated(dxmt9::translator::makeTranslatedVertexSource(
+      shader, dxmt9::drawshader::makeShaderSourceContext(first)));
 
   auto second = first;
   second.vertexDecl.streams[0].offset = 256u;
   second.vertexDecl.streams[1].offset = 8192u;
-  const auto secondSource = dxmt9::translator::makeTranslatedVertexSource(
-      shader, dxmt9::drawshader::makeShaderSourceContext(second));
+  const auto secondSource = unwrapTranslated(dxmt9::translator::makeTranslatedVertexSource(
+      shader, dxmt9::drawshader::makeShaderSourceContext(second)));
 
   checkEqual(firstSource, secondSource,
              "runtime stream offsets produce byte-identical programmable VS MSL");
@@ -3291,9 +3305,9 @@ void testPs14BemLoweringContract() {
 void testReservedTexm3x3DiffStillThrowsDeterministically() {
   // Wine keeps this opcode name for diagnostics, but its SM1 opcode table marks
   // TEXM3x3DIFF with an empty 0.0..0.0 valid shader-model range.
-  checkThrowsContains([] { (void)translatePixel(makePs13ReservedTexm3x3DiffBytecode()); },
-                      "reserved legacy texture opcode",
-                      "reserved TEXM3x3DIFF opcode stays a deterministic unsupported path");
+  checkUnexpectedContains(tryTranslatePixel(makePs13ReservedTexm3x3DiffBytecode()),
+                          "reserved legacy texture opcode",
+                          "reserved TEXM3x3DIFF opcode stays a deterministic unsupported path");
 }
 
 void testCallnzFixedOperandCountDecodeContract() {
@@ -3353,9 +3367,9 @@ void testPs30IndexedConstSourceLowersToClampedConstAccess() {
 }
 
 void testPs30IndexedConstDestinationLowersToClampedMutableConstWrite() {
-  checkThrowsContains([] { (void)translatePixel(makePs30IndexedConstDestinationBytecode()); },
-                      "unsupported relative destination write",
-                      "ps_3_0 relative constant destination writes fail closed");
+  checkUnexpectedContains(tryTranslatePixel(makePs30IndexedConstDestinationBytecode()),
+                          "unsupported relative destination write",
+                          "ps_3_0 relative constant destination writes fail closed");
 }
 
 void testPs30FragmentPositionAndMissingInputContracts() {
@@ -3388,9 +3402,9 @@ void testVs30RelativeAddressingLowersTexcoordDestinationIndex() {
 }
 
 void testVs20IndexedConstDestinationLowersToClampedMutableConstWrite() {
-  checkThrowsContains([] { (void)translateVertex(makeVs20IndexedConstDestinationBytecode()); },
-                      "unsupported relative destination write",
-                      "vs_2_0 relative constant destination writes fail closed");
+  checkUnexpectedContains(tryTranslateVertex(makeVs20IndexedConstDestinationBytecode()),
+                          "unsupported relative destination write",
+                          "vs_2_0 relative constant destination writes fail closed");
 }
 
 void testVs20DefLiteralWithRelAddrBitDoesNotDriftParser() {
@@ -3895,12 +3909,12 @@ void testRuntimeConstWriteWithRelativeReadKeepsRegisterFileArray() {
 }
 
 void testRelativeIntAndBoolConstReadsSelectDefLiterals() {
-  checkThrowsContains([] { (void)translatePixel(makePs30RelativeIntConstReadWithDefiBytecode()); },
-                      "unsupported relative register read",
-                      "ps_3_0 relative integer constant read fails closed deterministically");
-  checkThrowsContains([] { (void)translatePixel(makePs30RelativeBoolConstReadWithDefbBytecode()); },
-                      "unsupported relative register read",
-                      "ps_3_0 relative bool constant read fails closed deterministically");
+  checkUnexpectedContains(tryTranslatePixel(makePs30RelativeIntConstReadWithDefiBytecode()),
+                          "unsupported relative register read",
+                          "ps_3_0 relative integer constant read fails closed deterministically");
+  checkUnexpectedContains(tryTranslatePixel(makePs30RelativeBoolConstReadWithDefbBytecode()),
+                          "unsupported relative register read",
+                          "ps_3_0 relative bool constant read fails closed deterministically");
 }
 
 void testShaderFloatLiteralFormattingIsBitClassifiedAndDeterministic() {

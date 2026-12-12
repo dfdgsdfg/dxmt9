@@ -580,27 +580,27 @@ void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
   if (onDone) onDone({});
 }
 
-WMT::Reference<WMT::Archive> loadMetal4Archive(WMT::Device device, const std::string& path,
-                                                     std::int64_t* outErrorCode) {
-  if (outErrorCode) *outErrorCode = 0;
+std::expected<WMT::Reference<WMT::Archive>, ArchiveLoadError> loadMetal4Archive(
+    WMT::Device device, const std::string& path) {
   id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
-  if (!mtlDevice || path.empty() || !regularFileExists(path)) {
-    return {};
+  if (!mtlDevice) {
+    return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::Unavailable, 0});
+  }
+  if (path.empty() || !regularFileExists(path)) {
+    return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::NotFound, 0});
   }
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       NSString* nsPath = [NSString stringWithUTF8String:path.c_str()];
       NSURL* url = nsPath ? [NSURL fileURLWithPath:nsPath] : nil;
       if (!url) {
-        return {};
+        return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::Unavailable, 0});
       }
       NSError* err = nil;
       id<MTL4Archive> base = [mtlDevice newArchiveWithURL:url error:&err];
       if (!base) {
-        if (outErrorCode && err) {
-          *outErrorCode = static_cast<std::int64_t>(err.code);
-        }
-        return {};
+        const std::int64_t code = err ? static_cast<std::int64_t>(err.code) : 0;
+        return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::MetalError, code});
       }
       std::vector<id<MTL4Archive>> loadedDeltas;
       auto tryLoadDelta = [&](const std::string& deltaPath) {
@@ -629,7 +629,7 @@ WMT::Reference<WMT::Archive> loadMetal4Archive(WMT::Device device, const std::st
       return metal_direct::adoptNewRetained<WMT::Archive>(base);
     }
   }
-  return {};
+  return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::Unavailable, 0});
 }
 
 void releaseMetal4ArchiveDeltas(WMT::Archive base) noexcept {
@@ -696,26 +696,23 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
   return {};
 }
 
-bool serializeMetal4Archive(WMT::Device device, const std::string& path, bool writeDelta,
-                            std::string& errorOut) {
-  errorOut.clear();
+std::expected<void, std::string> serializeMetal4Archive(WMT::Device device, const std::string& path,
+                                                        bool writeDelta) {
   if (!device || path.empty()) {
-    return false;
+    return std::unexpected(std::string("invalid device or archive path"));
   }
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
       auto* bundle = getOrCreateMetal4CompilerBundle(mtlDevice);
       if (!bundle || !bundle->serializer) {
-        errorOut = "no MTL4PipelineDataSetSerializer";
-        return false;
+        return std::unexpected(std::string("no MTL4PipelineDataSetSerializer"));
       }
       const std::string targetPath = writeDelta ? sessionDeltaPathFor(path) : path;
       NSString* nsPath = [NSString stringWithUTF8String:targetPath.c_str()];
       NSURL* nsUrl = nsPath ? [NSURL fileURLWithPath:nsPath] : nil;
       if (!nsUrl) {
-        errorOut = "invalid archive URL";
-        return false;
+        return std::unexpected(std::string("invalid archive URL"));
       }
       NSError* err = nil;
       BOOL ok = NO;
@@ -724,9 +721,9 @@ bool serializeMetal4Archive(WMT::Device device, const std::string& path, bool wr
         ok = [bundle->serializer serializeAsArchiveAndFlushToURL:nsUrl error:&err];
       }
       if (!ok) {
-        errorOut =
-            err && err.localizedDescription ? err.localizedDescription.UTF8String : "unknown error";
-        return false;
+        return std::unexpected(
+            err && err.localizedDescription ? std::string(err.localizedDescription.UTF8String)
+                                            : std::string("unknown error"));
       }
       if (!writeDelta) {
         // Fresh base archive supersedes any older delta files.
@@ -734,11 +731,10 @@ bool serializeMetal4Archive(WMT::Device device, const std::string& path, bool wr
           (void)::unlink(deltaSlotPath(path, slot).c_str());
         }
       }
-      return true;
+      return {};
     }
   }
-  errorOut = "Metal 4 unavailable";
-  return false;
+  return std::unexpected(std::string("Metal 4 unavailable"));
 }
 
 }  // namespace dxmt9::metal_async

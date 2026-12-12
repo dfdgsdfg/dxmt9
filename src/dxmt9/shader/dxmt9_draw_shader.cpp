@@ -244,11 +244,15 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
   return context;
 }
 
-std::string makeDrawShaderSource(const ShaderSourceContext& context, bool vertex) {
+std::expected<std::string, std::string> makeDrawShaderSource(const ShaderSourceContext& context,
+                                                             bool vertex) {
   if (vertex) {
     if (context.vertexShader.kind == ShaderRef::Kind::Bytecode) {
       auto source = translator::makeTranslatedVertexSource(context.vertexShader, context);
-      maybeDumpShaderSource("translated-vs", context.vertexShader.hash, source);
+      if (!source) {
+        return std::unexpected(std::move(source.error()));
+      }
+      maybeDumpShaderSource("translated-vs", context.vertexShader.hash, *source);
       return source;
     }
     if (context.vertexShader.kind == ShaderRef::Kind::FixedFunctionVertex &&
@@ -266,7 +270,10 @@ std::string makeDrawShaderSource(const ShaderSourceContext& context, bool vertex
 
   if (context.pixelShader.kind == ShaderRef::Kind::Bytecode) {
     auto source = translator::makeTranslatedFragmentSource(context.pixelShader, context);
-    maybeDumpShaderSource("translated-fs", context.pixelShader.hash, source);
+    if (!source) {
+      return std::unexpected(std::move(source.error()));
+    }
+    maybeDumpShaderSource("translated-fs", context.pixelShader.hash, *source);
     return source;
   }
   if (context.pixelShader.kind == ShaderRef::Kind::FixedFunctionPixel &&

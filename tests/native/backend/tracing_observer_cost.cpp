@@ -164,10 +164,9 @@ int main(int argc, char** argv) {
       digest + "\"}";
   if (!write_file(request_path, request)) return 3;
 
-  ParsedConfig parsed;
-  std::string error;
-  if (!parse_request(request_path.string(), parsed, error) || parsed.max_clock_error_ns != 1000 ||
-      parsed.max_events != kMaxEvents || parsed.max_bytes != kMaxBytes)
+  const auto parsed = parse_request(request_path.string());
+  if (!parsed || parsed->max_clock_error_ns != 1000 || parsed->max_events != kMaxEvents ||
+      parsed->max_bytes != kMaxBytes)
     return 4;
 
   const auto process_start = std::chrono::steady_clock::now();

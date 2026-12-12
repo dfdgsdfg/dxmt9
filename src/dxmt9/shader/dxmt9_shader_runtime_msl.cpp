@@ -14,7 +14,6 @@
 #include <map>
 #include <set>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -311,8 +310,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod,
   }
   const IrAbiContract& abi = *mod.abiContract;
   const VerifyResult vr = verifyIr(mod);
-  if (!vr.ok) {
-    return std::unexpected("unverified IrModule in emitRuntimeMsl: " + vr.error);
+  if (!vr) {
+    return std::unexpected("unverified IrModule in emitRuntimeMsl: " + vr.error().message);
   }
 
   const bool isVs = (mod.stage == d3d9bc::D3DShaderStage::Vertex);
@@ -1435,14 +1434,6 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod,
   out << "}\n";
   out << "// decoded d3d hash " << mod.hash << "\n";
   return out.str();
-}
-
-std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts) {
-  if (auto res = tryEmitRuntimeMsl(mod, opts)) {
-    return std::move(*res);
-  } else {
-    throw std::runtime_error(res.error());
-  }
 }
 
 }  // namespace dxmt9::ir

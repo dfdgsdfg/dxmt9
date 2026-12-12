@@ -417,7 +417,11 @@ WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archiveP
   // consistency.
   WMT::Reference<WMT::Archive> archiveProbe;
   int64_t probeErrorCode = 0;
-  archiveProbe = metal_async::loadMetal4Archive(device, archivePath, &probeErrorCode);
+  if (auto loaded = metal_async::loadMetal4Archive(device, archivePath)) {
+    archiveProbe = std::move(*loaded);
+  } else if (loaded.error().kind == metal_async::ArchiveLoadError::Kind::MetalError) {
+    probeErrorCode = loaded.error().code;
+  }
   bool classifiedFailure = false;
   {
     const auto failure = classifyArchiveError(probeErrorCode);

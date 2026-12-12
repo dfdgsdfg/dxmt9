@@ -253,8 +253,9 @@ void testTranslatedVertexIsDeterministic() {
     const auto vs = makeBytecodeShaderRef(bytecode);
     const auto desc = makeBytecodeDrawDesc(vs, ShaderRef{});
     const auto context = makeContext(desc);
-    assertByteStable([&] { return dxmt9::translator::makeTranslatedVertexSource(vs, context); },
-                     "translated vs");
+    assertByteStable(
+        [&] { return dxmt9::translator::makeTranslatedVertexSource(vs, context).value(); },
+        "translated vs");
   }
 }
 
@@ -264,8 +265,9 @@ void testTranslatedFragmentIsDeterministic() {
     const auto ps = makeBytecodeShaderRef(std::span<const u32>(words->data(), words->size()));
     const auto desc = makeBytecodeDrawDesc(ShaderRef{}, ps);
     const auto context = makeContext(desc);
-    assertByteStable([&] { return dxmt9::translator::makeTranslatedFragmentSource(ps, context); },
-                     "translated ps");
+    assertByteStable(
+        [&] { return dxmt9::translator::makeTranslatedFragmentSource(ps, context).value(); },
+        "translated ps");
   }
 }
 
@@ -314,22 +316,25 @@ void testMakeDrawShaderSourceIsDeterministic() {
   {
     const auto vs = makeBytecodeShaderRef(makeVs30Bytecode());
     const auto context = makeContext(makeBytecodeDrawDesc(vs, ShaderRef{}));
-    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
-                     "makeDrawShaderSource(bytecode VS)");
+    assertByteStable(
+        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
+        "makeDrawShaderSource(bytecode VS)");
   }
   {
     const auto ps = makeBytecodeShaderRef(kPs20Bytecode);
     const auto context = makeContext(makeBytecodeDrawDesc(ShaderRef{}, ps));
-    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
-                     "makeDrawShaderSource(bytecode PS)");
+    assertByteStable(
+        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, false).value(); },
+        "makeDrawShaderSource(bytecode PS)");
   }
   {
     auto desc = makeFfpDrawDesc();
     desc.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
     desc.vertexShader.vertexKey = makeRepresentativeFfpVertexKey();
     const auto context = makeContext(desc);
-    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
-                     "makeDrawShaderSource(FFP VS)");
+    assertByteStable(
+        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
+        "makeDrawShaderSource(FFP VS)");
   }
   {
     DrawDesc desc{};
@@ -337,16 +342,19 @@ void testMakeDrawShaderSourceIsDeterministic() {
     desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
     desc.pixelShader.pixelKey = makeRepresentativeFfpPixelKey();
     const auto context = makeContext(desc);
-    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
-                     "makeDrawShaderSource(FFP PS)");
+    assertByteStable(
+        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, false).value(); },
+        "makeDrawShaderSource(FFP PS)");
   }
   {
     DrawDesc desc{};
     const auto context = makeContext(desc);
-    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true); },
-                     "makeDrawShaderSource(builtin VS)");
-    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, false); },
-                     "makeDrawShaderSource(builtin PS)");
+    assertByteStable(
+        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
+        "makeDrawShaderSource(builtin VS)");
+    assertByteStable(
+        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, false).value(); },
+        "makeDrawShaderSource(builtin PS)");
   }
 }
 
@@ -365,8 +373,8 @@ void testClipPlaneMaskFlipsTranslatedVertex() {
   contextA.clipPlaneMask = 0u;
   auto contextB = contextA;
   contextB.clipPlaneMask = 0b1011u;
-  assertDiffers(dxmt9::translator::makeTranslatedVertexSource(vs, contextA),
-                dxmt9::translator::makeTranslatedVertexSource(vs, contextB),
+  assertDiffers(dxmt9::translator::makeTranslatedVertexSource(vs, contextA).value(),
+                dxmt9::translator::makeTranslatedVertexSource(vs, contextB).value(),
                 "translated vs clipPlaneMask change");
 }
 
@@ -377,8 +385,8 @@ void testSampleCountFlipsBuiltinFragment() {
   contextA.sampleCount = 1u;
   auto contextB = contextA;
   contextB.sampleCount = 4u;
-  assertDiffers(dxmt9::drawshader::makeDrawShaderSource(contextA, false),
-                dxmt9::drawshader::makeDrawShaderSource(contextB, false),
+  assertDiffers(dxmt9::drawshader::makeDrawShaderSource(contextA, false).value(),
+                dxmt9::drawshader::makeDrawShaderSource(contextB, false).value(),
                 "builtin ps sampleCount change");
 }
 
@@ -390,8 +398,8 @@ void testTextureBindToggleFlipsBuiltinVertex() {
   noTex.textures[0] = false;
   auto withTex = noTex;
   withTex.textures[0] = true;
-  assertDiffers(dxmt9::drawshader::makeDrawShaderSource(noTex, true),
-                dxmt9::drawshader::makeDrawShaderSource(withTex, true),
+  assertDiffers(dxmt9::drawshader::makeDrawShaderSource(noTex, true).value(),
+                dxmt9::drawshader::makeDrawShaderSource(withTex, true).value(),
                 "builtin vs textures[0] toggle");
 }
 

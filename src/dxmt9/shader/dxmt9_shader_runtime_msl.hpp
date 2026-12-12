@@ -23,7 +23,4 @@ std::string formatMslFloatLiteralBits(std::uint32_t bits);
 std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod,
                                                           const RuntimeMslOptions& opts = {});
 
-// Compatibility wrapper that throws std::runtime_error on invalid IR inputs.
-std::string emitRuntimeMsl(const IrModule& mod, const RuntimeMslOptions& opts = {});
-
 }  // namespace dxmt9::ir

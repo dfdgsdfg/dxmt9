@@ -207,15 +207,15 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
     check(vsMslLib && fsMslLib, "MSL edge compile failed");
     const auto vsAir = emitSsaIrToMetallib(vsIr);
     const auto fsAir = emitSsaIrToMetallib(fsIr);
-    check(vsAir.ok && fsAir.ok, "AIR edge emit failed");
+    check(vsAir.has_value() && fsAir.has_value(), "AIR edge emit failed");
     id<MTLLibrary> vsAirLib =
-        [dev newLibraryWithData:dispatch_data_create(vsAir.metallibBytes.data(),
-                                                     vsAir.metallibBytes.size(), nullptr,
+        [dev newLibraryWithData:dispatch_data_create(vsAir->metallibBytes.data(),
+                                                     vsAir->metallibBytes.size(), nullptr,
                                                      DISPATCH_DATA_DESTRUCTOR_DEFAULT)
                           error:&err];
     id<MTLLibrary> fsAirLib =
-        [dev newLibraryWithData:dispatch_data_create(fsAir.metallibBytes.data(),
-                                                     fsAir.metallibBytes.size(), nullptr,
+        [dev newLibraryWithData:dispatch_data_create(fsAir->metallibBytes.data(),
+                                                     fsAir->metallibBytes.size(), nullptr,
                                                      DISPATCH_DATA_DESTRUCTOR_DEFAULT)
                           error:&err];
     check(vsAirLib && fsAirLib, "AIR edge library load failed");
@@ -322,15 +322,15 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
                             error:&err];
     const auto vsAir = emitSsaIrToMetallib(vsIr);
     const auto fsAir = emitSsaIrToMetallib(fsIr);
-    check(vsAir.ok && fsAir.ok, "DSX/DSY+TEXKILL AIR emit failed");
+    check(vsAir.has_value() && fsAir.has_value(), "DSX/DSY+TEXKILL AIR emit failed");
     id<MTLLibrary> vsAirLib =
-        [dev newLibraryWithData:dispatch_data_create(vsAir.metallibBytes.data(),
-                                                     vsAir.metallibBytes.size(), nullptr,
+        [dev newLibraryWithData:dispatch_data_create(vsAir->metallibBytes.data(),
+                                                     vsAir->metallibBytes.size(), nullptr,
                                                      DISPATCH_DATA_DESTRUCTOR_DEFAULT)
                           error:&err];
     id<MTLLibrary> fsAirLib =
-        [dev newLibraryWithData:dispatch_data_create(fsAir.metallibBytes.data(),
-                                                     fsAir.metallibBytes.size(), nullptr,
+        [dev newLibraryWithData:dispatch_data_create(fsAir->metallibBytes.data(),
+                                                     fsAir->metallibBytes.size(), nullptr,
                                                      DISPATCH_DATA_DESTRUCTOR_DEFAULT)
                           error:&err];
 
@@ -681,7 +681,8 @@ void testAgxBatchGate(const ToolPaths& tools) {
 
     const auto vsAir = emitSsaIrToMetallib(vsIr);
     const auto fsAir = emitSsaIrToMetallib(fsIr);
-    check(vsAir.ok && fsAir.ok, std::string("AGX adversarial emit failed for ") + c.name);
+    check(vsAir.has_value() && fsAir.has_value(),
+          std::string("AGX adversarial emit failed for ") + c.name);
 
     const fs::path vsMslP = tmpDir / (std::string(c.name) + "_vs.metal");
     const fs::path fsMslP = tmpDir / (std::string(c.name) + "_fs.metal");
@@ -691,8 +692,8 @@ void testAgxBatchGate(const ToolPaths& tools) {
     const fs::path airBin = tmpDir / (std::string(c.name) + "_air.bin");
     writeText(vsMslP, emitSsaIrToMsl(vsIr));
     writeText(fsMslP, emitSsaIrToMsl(fsIr));
-    writeFile(vsAirP, vsAir.metallibBytes);
-    writeFile(fsAirP, fsAir.metallibBytes);
+    writeFile(vsAirP, vsAir->metallibBytes);
+    writeFile(fsAirP, fsAir->metallibBytes);
 
     const std::string depthFlag = c.expectZs ? " --with-depth" : "";
     const std::string cmdMsl = "\"" + tools.compiler + "\" --output \"" + mslBin.string() +

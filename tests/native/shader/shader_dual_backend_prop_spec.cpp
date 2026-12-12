@@ -175,20 +175,24 @@ void testExpandedAirLoweringsAndPrecision() {
     const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x7100u + ttIdx, psWords), false, DrawDesc{});
     IrModule ir = lowerD3dbcToSsaIr(dec);
-    check(verifyIr(ir).ok, "SampleTex+MRT+oDepth SSA IR verifyIr failed");
+    check(verifyIr(ir).has_value(), "SampleTex+MRT+oDepth SSA IR verifyIr failed");
     optimizeSsaIr(ir);
-    check(verifyIr(ir).ok, "SampleTex+MRT+oDepth post-opt verifyIr failed");
+    check(verifyIr(ir).has_value(), "SampleTex+MRT+oDepth post-opt verifyIr failed");
 
     const auto airStand = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::Standalone});
     const auto airRuntime = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::RuntimeDirect});
-    check(airStand.ok && airStand.entryName == "fragmentMain" && !airStand.metallibBytes.empty(),
-          "Standalone SampleTex+MRT+oDepth emit failed: " + airStand.error);
-    check(airRuntime.ok && airRuntime.entryName == "dxmt9_fs" && !airRuntime.metallibBytes.empty(),
-          "RuntimeDirect SampleTex+MRT+oDepth emit failed: " + airRuntime.error);
+    check(airStand.has_value() && airStand->entryName == "fragmentMain" &&
+              !airStand->metallibBytes.empty(),
+          "Standalone SampleTex+MRT+oDepth emit failed: " + (airStand ? "" : airStand.error()));
+    check(airRuntime.has_value() && airRuntime->entryName == "dxmt9_fs" &&
+              !airRuntime->metallibBytes.empty(),
+          "RuntimeDirect SampleTex+MRT+oDepth emit failed: " +
+              (airRuntime ? "" : airRuntime.error()));
 
     // Determinism (R-CORE-SHADER-8.9)
     const auto airStand2 = emitSsaIrToMetallib(ir, {.abiMode = AirAbiMode::Standalone});
-    check(airStand.metallibBytes == airStand2.metallibBytes, "AIR emit not deterministic");
+    check(airStand2.has_value() && airStand->metallibBytes == airStand2->metallibBytes,
+          "AIR emit not deterministic");
     check(emitSsaIrToMsl(ir) == emitSsaIrToMsl(ir), "MSL emit not deterministic");
   }
 
@@ -208,12 +212,13 @@ void testExpandedAirLoweringsAndPrecision() {
         makeShaderRef(0x7200u, psVFace), false, DrawDesc{});
     IrModule irVf = lowerD3dbcToSsaIr(decVf);
     const auto vrVf = verifyIr(irVf);
-    check(vrVf.ok, "VFace IR verify failed: " + vrVf.error);
+    check(vrVf.has_value(), "VFace IR verify failed: " + (vrVf ? "" : vrVf.error().message));
     const std::string mslVf = emitSsaIrToMsl(irVf);
     check(mslVf.find("frontFacing [[front_facing]]") != std::string::npos,
           "MSL must emit front_facing parameter for VFace");
     const auto airVf = emitSsaIrToMetallib(irVf);
-    check(airVf.ok && !airVf.metallibBytes.empty(), "VFace AIR emit failed: " + airVf.error);
+    check(airVf.has_value() && !airVf->metallibBytes.empty(),
+          "VFace AIR emit failed: " + (airVf ? "" : airVf.error()));
 
     const std::vector<u32> vsScratch = {
         makeVersionToken(true, 3u, 0u),
@@ -251,9 +256,10 @@ void testExpandedAirLoweringsAndPrecision() {
         makeShaderRef(0x7201u, vsScratch), true, DrawDesc{});
     IrModule irSc = lowerD3dbcToSsaIr(decSc);
     const auto vrSc = verifyIr(irSc);
-    check(vrSc.ok, "Scratch IR verify failed: " + vrSc.error);
+    check(vrSc.has_value(), "Scratch IR verify failed: " + (vrSc ? "" : vrSc.error().message));
     const auto airSc = emitSsaIrToMetallib(irSc);
-    check(airSc.ok && !airSc.metallibBytes.empty(), "Scratch AIR emit failed: " + airSc.error);
+    check(airSc.has_value() && !airSc->metallibBytes.empty(),
+          "Scratch AIR emit failed: " + (airSc ? "" : airSc.error()));
   }
 
   // 3. R-CORE-SHADER-8.5 & 8.10: PartialPrecision plan convergence & SM 1.4 color clamp vs SM 3.0.
@@ -274,7 +280,7 @@ void testExpandedAirLoweringsAndPrecision() {
     const auto dec14 = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x7300u, psSm14), false, DrawDesc{});
     const IrModule ir14 = lowerD3dbcToSsaIr(dec14);
-    check(verifyIr(ir14).ok, "SM1.4 IR invalid");
+    check(verifyIr(ir14).has_value(), "SM1.4 IR invalid");
     const std::string msl14 = emitSsaIrToMsl(ir14);
     check(msl14.find("saturate(") != std::string::npos,
           "R-CORE-SHADER-8.10: SM 1.x PS color output must emit saturate clamp");
@@ -333,11 +339,10 @@ void testMalformedBytecodeSafety() {
         makeShaderRef(0x900000ull + iter, words), (iter & 1u) != 0u, DrawDesc{});
     IrModule ir = lowerD3dbcToSsaIr(dec);
     const auto vr = verifyIr(ir);
-    if (!vr.ok) {
+    if (!vr) {
       // Fail-closed contract for AIR emitter!
       const auto airRes = emitSsaIrToMetallib(ir);
-      check(!airRes.ok && airRes.metallibBytes.empty(),
-            "AIR emitter must fail closed when verifyIr fails");
+      check(!airRes.has_value(), "AIR emitter must fail closed when verifyIr fails");
     }
   }
 }
@@ -419,7 +424,8 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
     ctx.vsOutLayout = irLive;
     lowerRuntimeAbi(vsIr, &vsDec, ctx);
     lowerRuntimeAbi(fsIr, &fsDec, ctx);
-    check(verifyIr(vsIr).ok && verifyIr(fsIr).ok, "post-ABI verifyIr failed on randomized ctx");
+    check(verifyIr(vsIr).has_value() && verifyIr(fsIr).has_value(),
+          "post-ABI verifyIr failed on randomized ctx");
 
     u32 clipDeclCount = 0u;
     for (const auto& o : vsIr.outputs) {
@@ -427,19 +433,19 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
     }
     check(clipDeclCount <= 1u, "SingleClipDistance invariant violated");
 
-    const std::string vsMsl = emitRuntimeMsl(vsIr);
-    const std::string fsMsl = emitRuntimeMsl(fsIr);
+    const std::string vsMsl = tryEmitRuntimeMsl(vsIr).value();
+    const std::string fsMsl = tryEmitRuntimeMsl(fsIr).value();
     check(
         vsMsl.find("dxmt9_vs") != std::string::npos && fsMsl.find("dxmt9_fs") != std::string::npos,
-        "missing entry point in emitRuntimeMsl");
+        "missing entry point in tryEmitRuntimeMsl");
 
     const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
     const auto fsAir = emitSsaIrToMetallib(fsIr, {.abiMode = AirAbiMode::RuntimeDirect});
     const bool expectVsAir = !ctx.useFunctionConstants && ctx.useStageInVertexFetch;
     const bool expectFsAir = !ctx.useFunctionConstants;
-    check(vsAir.ok == expectVsAir && (!vsAir.ok || !vsAir.metallibBytes.empty()),
+    check(vsAir.has_value() == expectVsAir && (!vsAir || !vsAir->metallibBytes.empty()),
           "VS AIR eligibility/fail-closed mismatch");
-    check(fsAir.ok == expectFsAir && (!fsAir.ok || !fsAir.metallibBytes.empty()),
+    check(fsAir.has_value() == expectFsAir && (!fsAir || !fsAir->metallibBytes.empty()),
           "FS AIR eligibility/fail-closed mismatch");
   }
 }
