@@ -1728,49 +1728,6 @@ void Pool::markSurfaceUsesBatch(std::span<const core::Handle> handles, u64 seqId
   }
 }
 
-void Pool::markClearResources(const core::ClearDesc& desc, u64 seqId) {
-  if (desc.clearColor) {
-    for (const auto& attachment : desc.colorAttachments) {
-      markSurfaceUse(attachment.handle, seqId);
-    }
-  }
-  if (desc.clearDepth || desc.clearStencil) {
-    markSurfaceUse(desc.depthStencil.handle, seqId);
-  }
-}
-
-void Pool::markSurfaceCopyResources(const core::SurfaceCopyDesc& desc, u64 seqId) {
-  markSurfaceUse(desc.source, seqId);
-  markSurfaceUse(desc.destination, seqId);
-}
-
-void Pool::markStretchResources(const core::StretchRectDesc& desc, u64 seqId) {
-  markSurfaceUse(desc.source, seqId);
-  markSurfaceUse(desc.destination, seqId);
-}
-
-void Pool::markReadbackResources(const core::ReadbackDesc& desc, u64 seqId) {
-  markSurfaceUse(desc.source, seqId);
-  markSurfaceUse(desc.destination, seqId);
-}
-
-void Pool::markColorFillResources(const core::ColorFillDesc& desc, u64 seqId) {
-  markSurfaceUse(desc.destination, seqId);
-}
-
-void Pool::markDepthResolveResources(const core::DepthResolveDesc& desc, u64 seqId) {
-  // R-FORMAT-11: both endpoints resolve through the surface table — the
-  // encoder calls findSurface() on each (msaaDepth = render-pass depth
-  // texture, intzDest = the INTZ texture's level-0 surface used as the
-  // resolve target). Mirrors markStretchResources / markReadbackResources.
-  markSurfaceUse(desc.msaaDepth, seqId);
-  markSurfaceUse(desc.intzDest, seqId);
-}
-
-void Pool::markGenerateMipmapsResources(const core::GenerateMipmapsDesc& desc, u64 seqId) {
-  markTextureUse(desc.texture, seqId);
-}
-
 u64 Pool::mapWaitSeqId(core::BufferHandle handle, u32 flags) const noexcept {
   if ((flags & core::UsageNoOverwrite) != 0) {
     return 0;

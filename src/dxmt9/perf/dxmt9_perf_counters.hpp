@@ -113,17 +113,15 @@ void countRenderPassEnd(EncoderSplitReason reason);
 // no _skipped counter. Added 2026-06-05 per the present-pacing
 // encode-budget attribution; the encoder calls these from each
 // `set*Cached` lambda when the shadow check returns a hit.
-// M4 — per-command-buffer GPU time (MTLCommandBuffer.GPUEndTime -
-// GPUStartTime) in nanoseconds. Driver-returned 0/non-monotonic values
-// must be filtered at the call site.
+// Per-command-buffer GPU time (MTL4CommitFeedback GPUEndTime - GPUStartTime)
+// in nanoseconds. Driver-returned 0/non-monotonic values must be filtered at
+// the call site.
 void countGpuCommandBufferTime(std::uint64_t nanoseconds);
-// Stage-boundary counter sample path: per-render-encoder GPU duration
-// resolved from MTLCounterSampleBuffer timestamps. rt/depth handles are kept
-// as the first DOD buckets. passType is the MetalCommandKind-aligned render
-// helper bucket; psoHandle is (generation << 32) | slot when the encoder
-// carries a resolved PsoHandle.
-inline constexpr std::size_t kCompatibleIndexedDrawMergeRejectCount = 10u;
-inline constexpr std::size_t kCompatibleIndexedDrawMergeRelaxationSetCount = 8u;
+void countUniformVsConsts(std::size_t bytes);
+void countUniformPsConsts(std::size_t bytes);
+void countDrawCall(std::uint32_t primitiveType, std::uint32_t primitiveCount,
+                   std::uint64_t vertexCount, bool indexed, bool expandedIndexed,
+                   std::size_t userVertexBytes, std::size_t userIndexBytes);
 void countD3D9BufferLock(std::uint64_t nanoseconds, std::uint64_t bytes,
                          std::uint64_t shadowAllocNanoseconds, std::uint64_t shadowCopyNanoseconds,
                          std::uint32_t d3dFlags, std::uint32_t usage, std::uint32_t pool,
@@ -355,20 +353,7 @@ void countRenderPassStoreActionStencil(std::uint32_t action);
 // R-BACK-44.7 — a queued mutation task released without application by a
 // teardown/fail-stop drain. Its draws are discarded on the same paths.
 void countSyncWait(std::uint64_t nanoseconds);
-// Source-qualified supply timing for the CPU-ready tape.  These are
-// observation-only counters: the queue pairs a bounded SourceRef/control
-// identity and reports a sample only after both edges are present.  Arena
-// publication is intentionally exposed as an API so its owner can use the
-// same ledger without adding timing fields to the source payload.
-enum class CpuReadySupplyClass : std::uint8_t {
-  Legacy,
-  Arena,
-};
-
-enum class CpuReadySupplyStage : std::uint8_t {
-  ReplayEntryToPublish,
-  PublishToEncodeDequeue,
-};  // R-BACK-5.11 — MANAGED buffer CPU-shadow upload/backing-version outcomes.
+// R-BACK-5.11 — MANAGED buffer CPU-shadow upload/backing-version outcomes.
 void countManagedBufferUpload(std::uint64_t bytes);
 void countManagedBufferBackingInPlace();
 void countManagedBufferBackingReuse();

@@ -127,6 +127,9 @@ Archive::~Archive() {
   if (device_) {
     archive_prewarm::clearLoadedArchiveForDevice(WMT::Device{device_.handle});
   }
+  if (ref_) {
+    metal_async::releaseMetal4ArchiveDeltas(WMT::Archive{ref_.handle});
+  }
   if (!device_ || path_.empty()) {
     return;
   }

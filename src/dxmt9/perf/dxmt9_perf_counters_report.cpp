@@ -27,10 +27,6 @@ struct CounterEntry {
     Hex64,          // " key=0x%llx" for handle/hash values
     WidthByHeight,  // " key=%llux%llu" using both atomicField and field2
     PercentileMs,   // " key=%.3f" from PercentileRing::percentile(p) / 1e6
-    // Historical boundary B2: bridge_commit_latency is still
-    // reported in raw nanoseconds, but it now represents the whole
-    // commit_chunk call wall time, not a raw ABI-only bridge cost.
-    PercentileNs,  // " key=%llu" from PercentileRing::percentile(p)
   };
 
   const char* key;
@@ -425,8 +421,7 @@ void report() {
     const auto second = e.field2 ? load(c.*e.field2) : 0;
     const char* semantics =
         e.kind == CounterEntry::Kind::Milliseconds ? "ns:source-defined"
-        : e.kind == CounterEntry::Kind::PercentileMs || e.kind == CounterEntry::Kind::PercentileNs
-            ? "ns:percentile-ring"
+        : e.kind == CounterEntry::Kind::PercentileMs  ? "ns:percentile-ring"
         : e.kind == CounterEntry::Kind::Hex64         ? "id:latest"
         : e.kind == CounterEntry::Kind::WidthByHeight ? "pixels:latest"
                                                       : "integer:source-defined";
@@ -458,10 +453,6 @@ void report() {
       case CounterEntry::Kind::PercentileMs:
         std::snprintf(field, sizeof(field), " %s=%.3f", e.key,
                       static_cast<double>(acquired) / 1000000.0);
-        break;
-      case CounterEntry::Kind::PercentileNs:
-        std::snprintf(field, sizeof(field), " %s=%llu", e.key,
-                      static_cast<unsigned long long>(acquired));
         break;
     }
     line += field;
