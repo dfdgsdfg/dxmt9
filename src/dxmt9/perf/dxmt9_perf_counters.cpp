@@ -1067,17 +1067,23 @@ void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta)
     case SubpassFusionDiagBucket::AdjacentPairs:
       add(c.subpassFusionAdjacentPairs, delta);
       break;
-    case SubpassFusionDiagBucket::ChunkSkipOpenPass:
-      add(c.subpassFusionChunkSkipOpenPass, delta);
+    case SubpassFusionDiagBucket::IslandsAnalyzed:
+      add(c.subpassFusionIslandsAnalyzed, delta);
       break;
     case SubpassFusionDiagBucket::ChunkSkipInStreamUpload:
       add(c.subpassFusionChunkSkipInStreamUpload, delta);
       break;
-    case SubpassFusionDiagBucket::ChunkSkipShortPrefix:
-      add(c.subpassFusionChunkSkipShortPrefix, delta);
+    case SubpassFusionDiagBucket::RejectSizeMismatch:
+      add(c.subpassFusionRejectSizeMismatch, delta);
       break;
-    case SubpassFusionDiagBucket::RejectStageMeta:
-      add(c.subpassFusionRejectStageMeta, delta);
+    case SubpassFusionDiagBucket::RejectDsMismatch:
+      add(c.subpassFusionRejectDsMismatch, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectComplexClear:
+      add(c.subpassFusionRejectComplexClear, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectSurfaceIneligible:
+      add(c.subpassFusionRejectSurfaceIneligible, delta);
       break;
     case SubpassFusionDiagBucket::RejectNoPs:
       add(c.subpassFusionRejectNoPs, delta);
@@ -1088,8 +1094,8 @@ void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta)
     case SubpassFusionDiagBucket::RejectSrgb:
       add(c.subpassFusionRejectSrgb, delta);
       break;
-    case SubpassFusionDiagBucket::RejectIndexedDraw:
-      add(c.subpassFusionRejectIndexedDraw, delta);
+    case SubpassFusionDiagBucket::RejectUnreadableBuffer:
+      add(c.subpassFusionRejectUnreadableBuffer, delta);
       break;
     case SubpassFusionDiagBucket::RejectPrimCount:
       add(c.subpassFusionRejectPrimCount, delta);

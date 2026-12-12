@@ -185,6 +185,33 @@ void emitDrawQuadUv(Wire& w, float z, unsigned color, float uBias = 0.0f) {
   w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, makeStatePayload(h, {up}));
 }
 
+void emitDrawIndexedQuadUv(Wire& w, float z, unsigned color, float uBias = 0.0f) {
+  const float x0 = -0.5f, y0 = -0.5f;
+  const float x1 = static_cast<float>(kSize) - 0.5f;
+  const float y1 = static_cast<float>(kSize) - 0.5f;
+  const float u0 = 0.0f + uBias, v0 = 0.0f;
+  const float u1 = 1.0f + uBias, v1 = 1.0f;
+  const std::array<VertexUv, 4> verts = {{{x0, y0, z, 1.0f, color, u0, v0},
+                                          {x1, y0, z, 1.0f, color, u1, v0},
+                                          {x0, y1, z, 1.0f, color, u0, v1},
+                                          {x1, y1, z, 1.0f, color, u1, v1}}};
+  const std::array<std::uint16_t, 6> indices = {0u, 1u, 2u, 1u, 3u, 2u};
+  D9CCommandChunkWireDrawHeader h{};
+  h.primitiveType = 4;  // D3DPT_TRIANGLELIST
+  h.minVertex = 0;
+  h.numVertices = 4;
+  h.primitiveCount = 2;
+  h.stride = sizeof(VertexUv);
+  h.indexFormat = 101;  // D3DFMT_INDEX16
+  Section upIdx = arraySection(D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA, indices);
+  upIdx.elementSize = 1;
+  upIdx.count = static_cast<unsigned>(upIdx.bytes.size());
+  Section upVert = arraySection(D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, verts);
+  upVert.elementSize = 1;
+  upVert.count = static_cast<unsigned>(upVert.bytes.size());
+  w.record(D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP, makeStatePayload(h, {upIdx, upVert}));
+}
+
 void emitStretchRect(Wire& w, D9CSurface* src, D9CSurface* dst) {
   const unsigned srcIdx = w.handle(src->wireIdentity);
   const unsigned dstIdx = w.handle(dst->wireIdentity);
@@ -339,7 +366,7 @@ struct ModeFixture {
     return sh;
   }
 
-  void submit(const Wire& wire) {
+  void commitChunk(const Wire& wire) {
     const auto bytes = wire.blob();
     const auto valid = d3d9::validateCommandChunk(
         bytes, {D9C_COMMAND_CHUNK_VERSION, static_cast<unsigned>(wire.records.size()),
@@ -352,8 +379,16 @@ struct ModeFixture {
     chunk.recordBytes = static_cast<unsigned>(bytes.size());
     chunk.records = address(bytes.data());
     check(dxmt9c_device_commit_chunk(device, &chunk) == 0, "commit chunk");
+  }
+
+  void drainAndFlush() {
     check(d3d9::drainDirectQueue(device, "pass-lowering-oracle"), "drain queue");
     upper()->flush();
+  }
+
+  void submit(const Wire& wire) {
+    commitChunk(wire);
+    drainAndFlush();
   }
 
   std::vector<unsigned char> readback(D9CSurface* surf) {
@@ -963,6 +998,90 @@ SceneOutput runScene11HoistThenSubpassFusion(PassLoweringMode mode) {
   return {f.readback(f.backbuffer), f.stats()};
 }
 
+// Scene 12: Live Metal 4 Subpass Fusion with `DrawIndexedPrimitiveUP` 4-vert/6-index consumer quad.
+SceneOutput runScene12IndexedSubpassFusion(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  const auto inter = f.createRtTexture();
+  D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.1875f, 0.3125f, 0.125f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+  Wire w;
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff183048u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xff6080a0u);
+
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, psPost, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawIndexedQuadUv(w, 0.5f, 0xffffffffu);
+
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  f.submit(w);
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
+// Scene 13: Mid-Chunk Pass-Only Island after BOTH a preexisting open deferred pass across chunks
+// AND an interleaved non-pass `StretchRect` barrier inside Chunk 2!
+// Verifies the unified island scanner closes the preexisting pass cleanly, replays StretchRect,
+// and still fuses the downstream `[Producer(inter), IndexedConsumer(backbuffer)]` island.
+SceneOutput runScene13MidChunkIslandAfterOpenPassAndStretchRect(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  const auto scratchA = f.createRtTexture();
+  const auto scratchB = f.createRtTexture();
+  const auto inter = f.createRtTexture();
+  D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.25f, 0.125f, 0.25f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+
+  // Chunk 1: leaves a deferred pass open on scratchA (no trailing flush/present).
+  Wire w1;
+  emitBindFusedPassState(w1, {scratchA.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr,
+                         0x44u, baseRs);
+  emitClear(w1, 1u, 0xff224466u);
+  emitDrawQuad(w1, 0, 0, 16, 16, 0.5f, 0xffaa5522u);
+
+  // Chunk 2: enters with state_.passOpen == true on scratchA, draws once more into scratchA,
+  // executes a non-pass StretchRect barrier, then executes a self-contained pass-only island
+  // [Producer(inter), IndexedConsumer(backbuffer), Clear(inter)].
+  Wire w2;
+  emitDrawQuad(w2, 16, 16, kSize, kSize, 0.5f, 0xff33cc77u);
+  emitStretchRect(w2, scratchA.surf, scratchB.surf);
+
+  // Mid-chunk pass-only island begins here!
+  emitBindFusedPassState(w2, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w2, 1u, 0xff102030u);
+  emitDrawQuad(w2, 0, 0, 16, kSize, 0.5f, 0xff705030u);
+
+  emitBindFusedPassState(w2, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, psPost, 0x144u, baseRs);
+  emitClear(w2, 1u, 0xff000000u);
+  emitDrawIndexedQuadUv(w2, 0.5f, 0xffffffffu);
+
+  emitBindFusedPassState(w2, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w2, 1u, 0xff000000u);
+
+  f.commitChunk(w1);
+  f.commitChunk(w2);
+  f.drainAndFlush();
+  return {f.readback(f.backbuffer), f.stats()};
+}
+
 void verifyResolver() {
   check(resolvePassLoweringMode(nullptr) == PassLoweringMode::Tbdr, "nullptr -> Tbdr");
   check(resolvePassLoweringMode("") == PassLoweringMode::Tbdr, "empty -> Tbdr");
@@ -1082,8 +1201,31 @@ int main() {
     check(tbdr.stats.fusedSubpasses == 1u,
           "TBDR fused Producer+Consumer immediately after hoisting shadow pass");
   }
+  {
+    const auto cons = runScene12IndexedSubpassFusion(PassLoweringMode::Conservative);
+    const auto tbdr = runScene12IndexedSubpassFusion(PassLoweringMode::Tbdr);
+    checkExactParity("scene12-indexed-subpass-fusion", cons, tbdr);
+    check(tbdr.stats.fusedSubpasses == 1u,
+          "TBDR fused DrawIndexedPrimitiveUP 1:1 fullscreen quad consumer");
+    check(tbdr.stats.elidedSubpassStores == 1u,
+          "TBDR elided intermediate RT store on indexed subpass fusion");
+    check(tbdr.stats.openedPasses < cons.stats.openedPasses,
+          "TBDR opened strictly fewer passes on indexed subpass fusion");
+  }
+  {
+    const auto cons =
+        runScene13MidChunkIslandAfterOpenPassAndStretchRect(PassLoweringMode::Conservative);
+    const auto tbdr = runScene13MidChunkIslandAfterOpenPassAndStretchRect(PassLoweringMode::Tbdr);
+    checkExactParity("scene13-mid-chunk-island-after-open-pass-and-stretchrect", cons, tbdr);
+    check(tbdr.stats.fusedSubpasses == 1u,
+          "TBDR fused mid-chunk pass-only island after preexisting open pass and StretchRect");
+    check(tbdr.stats.elidedSubpassStores == 1u,
+          "TBDR elided intermediate RT store inside mid-chunk pass-only island");
+    check(tbdr.stats.openedPasses < cons.stats.openedPasses,
+          "TBDR opened strictly fewer passes across multi-chunk open-pass + mid-chunk island");
+  }
 
   std::printf(
-      "PASS: pass_lowering_differential_oracle_spec (11 Metal 4 GPU scenes + resolver)\n");
+      "PASS: pass_lowering_differential_oracle_spec (13 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

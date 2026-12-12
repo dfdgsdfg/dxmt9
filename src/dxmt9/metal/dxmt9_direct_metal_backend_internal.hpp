@@ -182,7 +182,7 @@ public:
       const D9CCommandChunkWireDrawHeader& drawHeader,
       std::span<const DirectWireHandleRef> resolvedHandles,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-      std::span<const std::byte> upVertexBytes,
+      std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
       std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
       std::uint32_t rtHeight) override;
   bool openFusedSubpassRenderPass(

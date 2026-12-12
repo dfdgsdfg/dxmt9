@@ -115,14 +115,16 @@ enum class SubpassFusionDiagReason : std::uint8_t {
   FusedSubpasses,
   ElidedStores,
   AdjacentPairs,
-  ChunkSkipOpenPass,
+  IslandsAnalyzed,
   ChunkSkipInStreamUpload,
-  ChunkSkipShortPrefix,
-  RejectStageMeta,
+  RejectSizeMismatch,
+  RejectDsMismatch,
+  RejectComplexClear,
+  RejectSurfaceIneligible,
   RejectNoPs,
   RejectViewport,
   RejectSrgb,
-  RejectIndexedDraw,
+  RejectUnreadableBuffer,
   RejectPrimCount,
   RejectVsNotPassthrough,
   RejectPsCoord,
@@ -276,7 +278,7 @@ public:
       const D9CCommandChunkWireDrawHeader& drawHeader,
       std::span<const DirectWireHandleRef> resolvedHandles,
       std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-      std::span<const std::byte> upVertexBytes,
+      std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
       std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
       std::uint32_t rtHeight) {
     (void)state;
@@ -285,6 +287,7 @@ public:
     (void)resolvedHandles;
     (void)bufferSnapshots;
     (void)upVertexBytes;
+    (void)upIndexBytes;
     (void)earlierWrittenOwningIds;
     (void)rtWidth;
     (void)rtHeight;

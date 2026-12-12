@@ -39,6 +39,7 @@ public:
   static constexpr std::size_t kMaxEvents = 256u;
   static constexpr std::size_t kMaxTrackedTextures = 64u;
   static constexpr std::size_t kMaxPassSampledTex = 20u;
+  static constexpr std::uint32_t kInvalidIndex = 0xffffffffu;
 
   enum class EventKind : std::uint8_t {
     Pass = 0,
@@ -1080,8 +1081,6 @@ public:
   }
 
 private:
-  static constexpr std::uint32_t kInvalidIndex = 0xffffffffu;
-
   struct TrackedSurface {
     std::uint64_t handle = 0u;
     std::uint64_t owningId = 0u;

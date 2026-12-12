@@ -963,6 +963,74 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
                                                 kH),
           "non-unit W must fail closed");
 
+  // 2b) Indexed 16-bit & 32-bit POSITIONT and NDC pass-through 1:1 verifiers
+  // (nonzero baseVertex, nonzero startIndex, negative/OOB index & shifted UV fail-closed).
+  const std::array<PosTUv, 6> paddedPosT = {{
+      {999.0f, 999.0f, 0.5f, 1.0f, 9.0f, 9.0f},  // sentinel slot 0
+      {999.0f, 999.0f, 0.5f, 1.0f, 9.0f, 9.0f},  // sentinel slot 1
+      validPosT[0],                              // slot 2 (baseVertex=2, idx=0)
+      validPosT[1],                              // slot 3 (baseVertex=2, idx=1)
+      validPosT[2],                              // slot 4 (baseVertex=2, idx=2)
+      validPosT[3],                              // slot 5 (baseVertex=2, idx=3)
+  }};
+  const std::array<std::uint16_t, 7> idx16 = {99u, 0u, 1u, 2u, 1u, 3u, 2u};
+  const std::array<std::uint32_t, 7> idx32 = {99u, 0u, 1u, 2u, 1u, 3u, 2u};
+  require(isIndexedPositionTQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(paddedPosT.data()), sizeof(paddedPosT),
+              sizeof(PosTUv), /*baseVertex=*/2, reinterpret_cast<const std::byte*>(idx16.data()),
+              sizeof(idx16), /*indexIs32Bit=*/false, /*startIndex=*/1u, /*indexCount=*/6u, 0u, 16u,
+              kW, kH),
+          "16-bit indexed POSITIONT quad with baseVertex=2, startIndex=1 must verify");
+  require(isIndexedPositionTQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(paddedPosT.data()), sizeof(paddedPosT),
+              sizeof(PosTUv), /*baseVertex=*/2, reinterpret_cast<const std::byte*>(idx32.data()),
+              sizeof(idx32), /*indexIs32Bit=*/true, /*startIndex=*/1u, /*indexCount=*/6u, 0u, 16u,
+              kW, kH),
+          "32-bit indexed POSITIONT quad with baseVertex=2, startIndex=1 must verify");
+  require(!isIndexedPositionTQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(paddedPosT.data()), sizeof(paddedPosT),
+              sizeof(PosTUv), /*baseVertex=*/-1, reinterpret_cast<const std::byte*>(idx16.data()),
+              sizeof(idx16), false, 1u, 6u, 0u, 16u, kW, kH),
+          "negative baseVertex + idx must fail closed");
+  require(!isIndexedPositionTQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(paddedPosT.data()), sizeof(paddedPosT),
+              sizeof(PosTUv), /*baseVertex=*/4, reinterpret_cast<const std::byte*>(idx16.data()),
+              sizeof(idx16), false, 1u, 6u, 0u, 16u, kW, kH),
+          "out-of-bounds vertex index must fail closed");
+  auto shiftedIndexedPosT = paddedPosT;
+  shiftedIndexedPosT[5].u += 0.03f;
+  require(!isIndexedPositionTQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(shiftedIndexedPosT.data()),
+              sizeof(shiftedIndexedPosT), sizeof(PosTUv), 2,
+              reinterpret_cast<const std::byte*>(idx16.data()), sizeof(idx16), false, 1u, 6u, 0u,
+              16u, kW, kH),
+          "shifted indexed POSITIONT UV must fail closed");
+
+  const std::array<NdcUv, 5> paddedNdc = {{
+      {99.0f, 99.0f, 0.0f, 1.0f, 0.0f, 0.0f},  // sentinel slot 0
+      {-1.0f, 1.0f, 0.0f, 1.0f, 0.0f + du, 0.0f + dv},
+      {1.0f, 1.0f, 0.0f, 1.0f, 1.0f + du, 0.0f + dv},
+      {-1.0f, -1.0f, 0.0f, 1.0f, 0.0f + du, 1.0f + dv},
+      {1.0f, -1.0f, 0.0f, 1.0f, 1.0f + du, 1.0f + dv},
+  }};
+  require(isIndexedNdcPassThroughQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(paddedNdc.data()), sizeof(paddedNdc),
+              sizeof(NdcUv), /*baseVertex=*/1, reinterpret_cast<const std::byte*>(idx16.data()),
+              sizeof(idx16), false, 1u, 6u, 0u, true, 16u, kW, kH),
+          "16-bit indexed NDC pass-through quad with baseVertex=1 must verify");
+  require(isIndexedNdcPassThroughQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(paddedNdc.data()), sizeof(paddedNdc),
+              sizeof(NdcUv), /*baseVertex=*/1, reinterpret_cast<const std::byte*>(idx32.data()),
+              sizeof(idx32), true, 1u, 6u, 0u, true, 16u, kW, kH),
+          "32-bit indexed NDC pass-through quad with baseVertex=1 must verify");
+  auto badIndexedW = paddedNdc;
+  badIndexedW[3].w = 1.5f;
+  require(!isIndexedNdcPassThroughQuadPixelAligned1To1(
+              reinterpret_cast<const std::byte*>(badIndexedW.data()), sizeof(badIndexedW),
+              sizeof(NdcUv), 1, reinterpret_cast<const std::byte*>(idx16.data()), sizeof(idx16),
+              false, 1u, 6u, 0u, true, 16u, kW, kH),
+          "indexed NDC quad with non-unit W must fail closed");
+
   // 3) Multi-tile-read MSL lowering (3 tile inputs [[color(1..3)]] from samplers s0, s1, s2).
   ir::IrModule psMod{};
   psMod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;

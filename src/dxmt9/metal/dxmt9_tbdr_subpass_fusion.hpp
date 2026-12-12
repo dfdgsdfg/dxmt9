@@ -765,4 +765,128 @@ inline bool isNdcPassThroughQuadPixelAligned1To1(const std::byte* vertexBytes, s
   return true;
 }
 
+inline bool isIndexedPositionTQuadPixelAligned1To1(
+    const std::byte* vertexBytes, std::size_t vertexByteSize, std::uint32_t stride,
+    std::int32_t baseVertex, const std::byte* indexBytes, std::size_t indexByteSize,
+    bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount,
+    std::uint32_t posOffset, std::uint32_t uvOffset, std::uint32_t rtWidth,
+    std::uint32_t rtHeight) noexcept {
+  if (!vertexBytes || !indexBytes || indexCount < 3u || indexCount > 6u || rtWidth == 0u ||
+      rtHeight == 0u) {
+    return false;
+  }
+  if (stride < posOffset + 16u || stride < uvOffset + 8u) {
+    return false;
+  }
+  const std::size_t idxElemSize = indexIs32Bit ? 4u : 2u;
+  const std::uint64_t endIdx =
+      static_cast<std::uint64_t>(startIndex) + static_cast<std::uint64_t>(indexCount);
+  if (endIdx * idxElemSize > indexByteSize) {
+    return false;
+  }
+  const float invW = 1.0f / static_cast<float>(rtWidth);
+  const float invH = 1.0f / static_cast<float>(rtHeight);
+  const float tolU = 0.01f * invW;
+  const float tolV = 0.01f * invH;
+  float firstRhw = 0.0f;
+  for (std::uint32_t k = 0u; k < indexCount; ++k) {
+    const std::byte* idxPtr =
+        indexBytes + (static_cast<std::size_t>(startIndex) + k) * idxElemSize;
+    std::uint32_t rawIdx = 0u;
+    if (indexIs32Bit) {
+      std::memcpy(&rawIdx, idxPtr, 4u);
+    } else {
+      std::uint16_t raw16 = 0u;
+      std::memcpy(&raw16, idxPtr, 2u);
+      rawIdx = raw16;
+    }
+    const std::int64_t vertIdx =
+        static_cast<std::int64_t>(baseVertex) + static_cast<std::int64_t>(rawIdx);
+    if (vertIdx < 0) return false;
+    const std::uint64_t vertOff = static_cast<std::uint64_t>(vertIdx) * stride;
+    if (vertOff + stride > vertexByteSize) return false;
+    const std::byte* base = vertexBytes + vertOff;
+    float pos[4]{};
+    float uv[2]{};
+    std::memcpy(pos, base + posOffset, sizeof(pos));
+    std::memcpy(uv, base + uvOffset, sizeof(uv));
+    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[3]) ||
+        !std::isfinite(uv[0]) || !std::isfinite(uv[1]) || pos[3] <= 1.0e-6f) {
+      return false;
+    }
+    if (k == 0u) {
+      firstRhw = pos[3];
+    } else if (std::fabs(pos[3] - firstRhw) > 1.0e-5f * firstRhw) {
+      return false;
+    }
+    const float expectedU = (pos[0] + 0.5f) * invW;
+    const float expectedV = (pos[1] + 0.5f) * invH;
+    if (std::fabs(uv[0] - expectedU) > tolU || std::fabs(uv[1] - expectedV) > tolV) {
+      return false;
+    }
+  }
+  return true;
+}
+
+inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
+    const std::byte* vertexBytes, std::size_t vertexByteSize, std::uint32_t stride,
+    std::int32_t baseVertex, const std::byte* indexBytes, std::size_t indexByteSize,
+    bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount,
+    std::uint32_t posOffset, bool posHasW, std::uint32_t uvOffset, std::uint32_t rtWidth,
+    std::uint32_t rtHeight) noexcept {
+  if (!vertexBytes || !indexBytes || indexCount < 3u || indexCount > 6u || rtWidth == 0u ||
+      rtHeight == 0u) {
+    return false;
+  }
+  const std::uint32_t posBytes = posHasW ? 16u : 12u;
+  if (stride < posOffset + posBytes || stride < uvOffset + 8u) {
+    return false;
+  }
+  const std::size_t idxElemSize = indexIs32Bit ? 4u : 2u;
+  const std::uint64_t endIdx =
+      static_cast<std::uint64_t>(startIndex) + static_cast<std::uint64_t>(indexCount);
+  if (endIdx * idxElemSize > indexByteSize) {
+    return false;
+  }
+  const float invW = 1.0f / static_cast<float>(rtWidth);
+  const float invH = 1.0f / static_cast<float>(rtHeight);
+  const float tolU = 0.01f * invW;
+  const float tolV = 0.01f * invH;
+  for (std::uint32_t k = 0u; k < indexCount; ++k) {
+    const std::byte* idxPtr =
+        indexBytes + (static_cast<std::size_t>(startIndex) + k) * idxElemSize;
+    std::uint32_t rawIdx = 0u;
+    if (indexIs32Bit) {
+      std::memcpy(&rawIdx, idxPtr, 4u);
+    } else {
+      std::uint16_t raw16 = 0u;
+      std::memcpy(&raw16, idxPtr, 2u);
+      rawIdx = raw16;
+    }
+    const std::int64_t vertIdx =
+        static_cast<std::int64_t>(baseVertex) + static_cast<std::int64_t>(rawIdx);
+    if (vertIdx < 0) return false;
+    const std::uint64_t vertOff = static_cast<std::uint64_t>(vertIdx) * stride;
+    if (vertOff + stride > vertexByteSize) return false;
+    const std::byte* base = vertexBytes + vertOff;
+    float pos[4]{0.0f, 0.0f, 0.0f, 1.0f};
+    float uv[2]{};
+    std::memcpy(pos, base + posOffset, posBytes);
+    std::memcpy(uv, base + uvOffset, sizeof(uv));
+    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[3]) ||
+        !std::isfinite(uv[0]) || !std::isfinite(uv[1])) {
+      return false;
+    }
+    if (std::fabs(pos[3] - 1.0f) > 1.0e-5f) {
+      return false;
+    }
+    const float expectedU = (pos[0] * 0.5f + 0.5f) + 0.5f * invW;
+    const float expectedV = (-pos[1] * 0.5f + 0.5f) - 0.5f * invH;
+    if (std::fabs(uv[0] - expectedU) > tolU || std::fabs(uv[1] - expectedV) > tolV) {
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace dxmt9::direct_wire

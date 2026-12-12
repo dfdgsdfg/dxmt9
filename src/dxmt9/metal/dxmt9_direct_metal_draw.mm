@@ -1700,7 +1700,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     const D9CCommandChunkWireDrawHeader& drawHeader,
     std::span<const DirectWireHandleRef> resolvedHandles,
     std::span<const DirectWireBufferSnapshot> bufferSnapshots,
-    std::span<const std::byte> upVertexBytes,
+    std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
     std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
     std::uint32_t rtHeight) {
   (void)resolvedHandles;
@@ -1712,14 +1712,14 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   };
   if (passLoweringMode_ != PassLoweringMode::Tbdr || rtWidth == 0u || rtHeight == 0u ||
       earlierWrittenOwningIds.empty()) {
-    return reject(SubpassFusionDiagReason::RejectStageMeta);
+    return reject(SubpassFusionDiagReason::RejectSurfaceIneligible);
   }
   if (!s.pixelShader) {
     return reject(SubpassFusionDiagReason::RejectNoPs);
   }
   if (debug::forcePixelVFlip() || debug::forceTextureWhite() ||
       debug::forceFullscreenVertexShader() || debug::forceFragmentShaderColor()) {
-    return reject(SubpassFusionDiagReason::RejectStageMeta);
+    return reject(SubpassFusionDiagReason::RejectSurfaceIneligible);
   }
   if (s.viewport.x != 0u || s.viewport.y != 0u || s.viewport.width != rtWidth ||
       s.viewport.height != rtHeight) {
@@ -1728,13 +1728,13 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   if (s.renderStates[RS_SRGB_WRITE_ENABLE] != 0u) {
     return reject(SubpassFusionDiagReason::RejectSrgb);
   }
-  if (recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE ||
-      recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-    return reject(SubpassFusionDiagReason::RejectIndexedDraw);
-  }
-  if (recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP &&
+  const bool isIndexed = (recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE ||
+                          recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP);
+  const bool isUp = (recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                     recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP);
+  if (!isIndexed && recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP &&
       recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE) {
-    return reject(SubpassFusionDiagReason::RejectIndexedDraw);
+    return reject(SubpassFusionDiagReason::RejectSurfaceIneligible);
   }
   const auto topology = static_cast<PrimitiveType>(drawHeader.primitiveType);
   std::uint32_t vertexCount = 0u;
@@ -1843,45 +1843,79 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     requiredTc[slot] = tcIdx;
   }
 
-  if (out.tileInputCount == 0u) return reject(SubpassFusionDiagReason::RejectStageMeta);
+  if (out.tileInputCount == 0u) return reject(SubpassFusionDiagReason::RejectSurfaceIneligible);
 
-  // Resolve stream-0 vertex bytes and stride for geometry 1:1 proof.
+  // Resolve readable buffer slice helper (snapshot first, then live UMA pool record).
+  auto resolveReadableBuffer = [&](core::Handle h, std::uint64_t byteOffset,
+                                   const std::byte*& outPtr, std::size_t& outSize) noexcept {
+    outPtr = nullptr;
+    outSize = 0u;
+    if (!h) return;
+    for (const auto& snap : bufferSnapshots) {
+      if (snap.buffer == h && snap.contentsAddress != 0u && snap.size >= byteOffset) {
+        outPtr =
+            reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(snap.contentsAddress)) +
+            byteOffset;
+        outSize = static_cast<std::size_t>(snap.size - byteOffset);
+        return;
+      }
+    }
+    const auto* bufRec = findCachedBuffer(h.value);
+    if (bufRec && bufRec->contents != nullptr && bufRec->desc.size >= byteOffset) {
+      outPtr = static_cast<const std::byte*>(bufRec->contents) + byteOffset;
+      outSize = static_cast<std::size_t>(bufRec->desc.size - byteOffset);
+    }
+  };
+
+  // Resolve stream-0 vertex bytes and optional index bytes for geometry 1:1 proof.
   const std::byte* vertexBytes = nullptr;
   std::size_t vertexByteSize = 0u;
   std::uint32_t stride = 0u;
-  if (recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP) {
+  const std::byte* indexBytes = nullptr;
+  std::size_t indexByteSize = 0u;
+  bool indexIs32Bit = false;
+  std::int32_t baseVertex = 0;
+  std::uint32_t startIndex = 0u;
+
+  if (isUp) {
     vertexBytes = upVertexBytes.data();
     vertexByteSize = upVertexBytes.size();
     stride = drawHeader.stride;
+    if (isIndexed) {
+      indexBytes = upIndexBytes.data();
+      indexByteSize = upIndexBytes.size();
+      indexIs32Bit = (drawHeader.indexFormat == 102u /* D3DFMT_INDEX32 */);
+      baseVertex = 0;
+      startIndex = 0u;
+    }
   } else {
     const auto& st0 = s.streams[0];
-    if (!st0.handle || st0.stride == 0u) return reject(SubpassFusionDiagReason::RejectVertexData);
-    stride = st0.stride;
-    const std::uint64_t startByte =
-        static_cast<std::uint64_t>(st0.offset) +
-        static_cast<std::uint64_t>(drawHeader.startVertex) * static_cast<std::uint64_t>(stride);
-    const std::size_t needBytes =
-        static_cast<std::size_t>(vertexCount) * static_cast<std::size_t>(stride);
-    for (const auto& snap : bufferSnapshots) {
-      if (snap.buffer == st0.handle && snap.contentsAddress != 0u && snap.size >= startByte &&
-          snap.size - startByte >= needBytes) {
-        vertexBytes =
-            reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(snap.contentsAddress)) +
-            startByte;
-        vertexByteSize = snap.size - startByte;
-        break;
-      }
+    if (!st0.handle || st0.stride == 0u) {
+      return reject(SubpassFusionDiagReason::RejectUnreadableBuffer);
     }
-    if (!vertexBytes) {
-      const auto* bufRec = findCachedBuffer(st0.handle.value);
-      if (bufRec && bufRec->contents != nullptr && bufRec->desc.size >= startByte &&
-          bufRec->desc.size - startByte >= needBytes) {
-        vertexBytes = static_cast<const std::byte*>(bufRec->contents) + startByte;
-        vertexByteSize = bufRec->desc.size - startByte;
+    stride = st0.stride;
+    const std::uint64_t vbBase =
+        isIndexed ? static_cast<std::uint64_t>(st0.offset)
+                  : (static_cast<std::uint64_t>(st0.offset) +
+                     static_cast<std::uint64_t>(drawHeader.startVertex) * stride);
+    resolveReadableBuffer(st0.handle, vbBase, vertexBytes, vertexByteSize);
+    if (isIndexed) {
+      if (!s.indexBuffer || !adapter.resolveIndexType) {
+        return reject(SubpassFusionDiagReason::RejectUnreadableBuffer);
       }
+      IndexType idxType = IndexType::UInt16;
+      if (!adapter.resolveIndexType(adapter.userdata, s.indexBuffer, idxType)) {
+        return reject(SubpassFusionDiagReason::RejectUnreadableBuffer);
+      }
+      indexIs32Bit = (idxType == IndexType::UInt32);
+      resolveReadableBuffer(s.indexBuffer, 0u, indexBytes, indexByteSize);
+      baseVertex = drawHeader.baseVertex;
+      startIndex = drawHeader.startIndex;
     }
   }
-  if (!vertexBytes || stride == 0u) return reject(SubpassFusionDiagReason::RejectVertexData);
+  if (!vertexBytes || stride == 0u || (isIndexed && !indexBytes)) {
+    return reject(SubpassFusionDiagReason::RejectUnreadableBuffer);
+  }
 
   // Resolve stream-0 Position / Texcoord byte offsets from VertexDecl or FVF.
   bool foundPos = false;
@@ -1956,9 +1990,16 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       if (tc < 0 || tc >= 8 || uvOffsets[tc] < 0) {
         return reject(SubpassFusionDiagReason::RejectVertexData);
       }
-      if (!isPositionTQuadPixelAligned1To1(vertexBytes, vertexByteSize, stride, vertexCount,
-                                           posOffset, static_cast<std::uint32_t>(uvOffsets[tc]),
-                                           rtWidth, rtHeight)) {
+      const bool aligned =
+          isIndexed ? isIndexedPositionTQuadPixelAligned1To1(
+                          vertexBytes, vertexByteSize, stride, baseVertex, indexBytes,
+                          indexByteSize, indexIs32Bit, startIndex, vertexCount, posOffset,
+                          static_cast<std::uint32_t>(uvOffsets[tc]), rtWidth, rtHeight)
+                    : isPositionTQuadPixelAligned1To1(vertexBytes, vertexByteSize, stride,
+                                                      vertexCount, posOffset,
+                                                      static_cast<std::uint32_t>(uvOffsets[tc]),
+                                                      rtWidth, rtHeight);
+      if (!aligned) {
         return reject(SubpassFusionDiagReason::RejectVertexData);
       }
     }
@@ -1971,10 +2012,15 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       if (inTc < 0 || inTc >= 8 || uvOffsets[inTc] < 0) {
         return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
       }
-      if (!isNdcPassThroughQuadPixelAligned1To1(vertexBytes, vertexByteSize, stride, vertexCount,
-                                               posOffset, posHasW,
-                                               static_cast<std::uint32_t>(uvOffsets[inTc]), rtWidth,
-                                               rtHeight)) {
+      const bool aligned =
+          isIndexed ? isIndexedNdcPassThroughQuadPixelAligned1To1(
+                          vertexBytes, vertexByteSize, stride, baseVertex, indexBytes,
+                          indexByteSize, indexIs32Bit, startIndex, vertexCount, posOffset, posHasW,
+                          static_cast<std::uint32_t>(uvOffsets[inTc]), rtWidth, rtHeight)
+                    : isNdcPassThroughQuadPixelAligned1To1(
+                          vertexBytes, vertexByteSize, stride, vertexCount, posOffset, posHasW,
+                          static_cast<std::uint32_t>(uvOffsets[inTc]), rtWidth, rtHeight);
+      if (!aligned) {
         return reject(SubpassFusionDiagReason::RejectVertexData);
       }
     }
