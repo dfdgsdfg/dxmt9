@@ -272,12 +272,13 @@ void testPhase2ShaderAndAirContracts() {
     ctx.fogActive = false;
     ctx.alphaTestActive = false;
     lowerRuntimeAbi(mod, nullptr, ctx);
-    const std::string msl = emitRuntimeMsl(mod);
+    const std::string msl = tryEmitRuntimeMsl(mod).value();
     require(msl.find("sqrt(abs(") != std::string::npos, "Pow(x, 0.5) must emit sqrt(abs()) in MSL");
     require(msl.find("pow(") == std::string::npos, "Pow(x, 0.5) must not emit pow() in MSL");
 
     const auto airRes = air::emitSsaIrToMetallib(mod, {.abiMode = air::AirAbiMode::RuntimeDirect});
-    require(airRes.ok && !airRes.metallibBytes.empty(), "Pow(x, 0.5) AIR emission must succeed");
+    require(airRes.has_value() && !airRes->metallibBytes.empty(),
+            "Pow(x, 0.5) AIR emission must succeed");
   }
 
   // 3) PrecisionHint::Partial preserved across emitSampleTransform + DXMT9_SHADER_FP16 env key.
@@ -344,7 +345,7 @@ void testPhase2ShaderAndAirContracts() {
     lowerRuntimeAbi(mod, nullptr, ctx);
     RuntimeMslOptions mslOpts{};
     mslOpts.emitHalfPrecision = true;
-    const std::string msl = emitRuntimeMsl(mod, mslOpts);
+    const std::string msl = tryEmitRuntimeMsl(mod, mslOpts).value();
     require(msl.find("half4") != std::string::npos,
             "Partial SampleTex must preserve FP16 half4 through emitSampleTransform");
   }
@@ -412,13 +413,13 @@ void testPhase2ShaderAndAirContracts() {
     vsMod.abiContract->vertexInputs[0].read = true;
     vsMod.abiContract->vertexInputs[0].d3dType = 3u;
     const auto vsAir = air::emitSsaIrToMetallib(vsMod, {.abiMode = air::AirAbiMode::RuntimeDirect});
-    if (!vsAir.ok) {
-      std::fprintf(stderr, "vsAir error: %s\n", vsAir.error.c_str());
+    if (!vsAir) {
+      std::fprintf(stderr, "vsAir error: %s\n", vsAir.error().c_str());
     }
-    require(vsAir.ok && !vsAir.metallibBytes.empty(),
+    require(vsAir.has_value() && !vsAir->metallibBytes.empty(),
             "Direct AIR 11-bank dynamic pointer-select VS emission must succeed");
     dispatch_data_t vsData =
-        dispatch_data_create(vsAir.metallibBytes.data(), vsAir.metallibBytes.size(), nullptr,
+        dispatch_data_create(vsAir->metallibBytes.data(), vsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     NSError* err = nil;
     id<MTLLibrary> vsLib = [dev newLibraryWithData:vsData error:&err];
@@ -482,9 +483,10 @@ void testPhase2ShaderAndAirContracts() {
     fsCtx.alphaTestActive = false;
     lowerRuntimeAbi(fsMod, nullptr, fsCtx);
     const auto fsAir = air::emitSsaIrToMetallib(fsMod, {.abiMode = air::AirAbiMode::RuntimeDirect});
-    require(fsAir.ok && !fsAir.metallibBytes.empty(), "AIR Fetch4 LICM PS emission must succeed");
+    require(fsAir.has_value() && !fsAir->metallibBytes.empty(),
+            "AIR Fetch4 LICM PS emission must succeed");
     dispatch_data_t fsData =
-        dispatch_data_create(fsAir.metallibBytes.data(), fsAir.metallibBytes.size(), nullptr,
+        dispatch_data_create(fsAir->metallibBytes.data(), fsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     err = nil;
     id<MTLLibrary> fsLib = [dev newLibraryWithData:fsData error:&err];
@@ -815,8 +817,10 @@ void testPhase3BTranslatedD3d9SubpassFusionLiveGpuOracle() {
   fusedCtx.fusedTileInputSampler = 0u;
   fusedCtx.fusedTileLogicalSlot = 1u;
 
-  const std::string dramFsMsl = translator::makeTranslatedFragmentSource(psRef, dramCtx);
-  const std::string fusedFsMsl = translator::makeTranslatedFragmentSource(psRef, fusedCtx);
+  const std::string dramFsMsl =
+      translator::makeTranslatedFragmentSource(psRef, dramCtx).value();
+  const std::string fusedFsMsl =
+      translator::makeTranslatedFragmentSource(psRef, fusedCtx).value();
 
   require(dramFsMsl.find("tex0.sample(samp0") != std::string::npos,
           "DRAM translated PS must sample tex0");

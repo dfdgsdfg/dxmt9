@@ -76,7 +76,10 @@ bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibDa
 }
 
 WMT::Reference<WMT::Archive> initShaderArchive(WMT::Device device, const std::string& path) {
-  return metal_async::loadMetal4Archive(device, path);
+  if (auto loaded = metal_async::loadMetal4Archive(device, path)) {
+    return std::move(*loaded);
+  }
+  return {};
 }
 
 void initShaderArchive(WMT::Device& device, const std::string& path,
@@ -94,14 +97,13 @@ void persistArchiveSerialized(WMT::Device device, const std::string& path, bool 
   if (lockFd < 0) {
     return;
   }
-  std::string errMsg;
-  const bool ok = metal_async::serializeMetal4Archive(device, path, writeDelta, errMsg);
+  const auto res = metal_async::serializeMetal4Archive(device, path, writeDelta);
   archive_prewarm::releaseArchiveWriteLock(lockFd);
-  if (!ok) {
+  if (!res) {
     dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
                       "serializeMetal4Archive failed: path=\"%s\" delta=%u err=\"%s\"",
                       path.c_str(), writeDelta ? 1u : 0u,
-                      errMsg.empty() ? "unknown" : errMsg.c_str());
+                      res.error().empty() ? "unknown" : res.error().c_str());
   }
 }
 

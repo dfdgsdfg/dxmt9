@@ -17,6 +17,7 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <string>
 
@@ -35,6 +36,18 @@ using ShaderRef = ::dxmt9::core::ShaderRef;
 using ShaderSourceContext = ::dxmt9::drawshader::ShaderSourceContext;
 using VertexShaderInputLayout = ::dxmt9::ffp::VertexShaderInputLayout;
 
+enum class DecoderRejectReason : u32 {
+  Truncated,
+  UnsupportedVersion,
+  OobRegister,
+  MissingEnd,
+  InvalidOpcode,
+  TempFloat16Unsupported,
+  LabelUnsupported,
+  DeclUsageUnsupported,
+  DeclMethodUnsupported,
+};
+
 // --- Token-level decode primitives -----------------------------------------
 
 std::array<u8, 4> decodeSwizzle(u32 token);
@@ -44,8 +57,12 @@ u32 decodeSourceModifier(u32 token);
 u32 decodeDestModifier(u32 token);
 u32 decodeWriteMask(u32 token);
 bool tokenHasRelativeAddressing(u32 token);
-D3DRegisterKind decodeRegisterKind(u32 type, D3DShaderStage stage);
-D3DRegisterRef decodeRegisterRef(u32 token, D3DShaderStage stage);
+std::expected<D3DRegisterKind, DecoderRejectReason> tryDecodeRegisterKind(
+    u32 type, D3DShaderStage stage) noexcept;
+std::expected<D3DRegisterRef, DecoderRejectReason> tryDecodeRegisterRef(
+    u32 token, D3DShaderStage stage) noexcept;
+D3DRegisterKind decodeRegisterKind(u32 type, D3DShaderStage stage) noexcept;
+D3DRegisterRef decodeRegisterRef(u32 token, D3DShaderStage stage) noexcept;
 u32 decodeLabelIndex(u32 token);
 
 // --- Opcode classification --------------------------------------------------
@@ -54,8 +71,6 @@ std::string opcodeName(u32 opcode);
 // The decoder hot path uses the no-throw probe because an absent fixed count
 // is ordinary for SM2/3 instructions whose token carries the dynamic length.
 std::optional<u32> fixedOperandCountIfKnown(u32 opcode) noexcept;
-// Compatibility seam for opcode-audit callers that require rejection.
-u32 fixedOperandCount(u32 opcode);
 bool opcodeWritesFirstOperand(u32 opcode);
 bool isConstantRegisterKind(D3DRegisterKind kind);
 bool isTextureSampleOpcode(u32 opcode);

@@ -1442,12 +1442,12 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
       report_start_rejection("session preparation was interrupted");
       return false;
     }
-    ParsedConfig parsed;
-    std::string parseError;
-    if (!parse_request(request_path, parsed, parseError)) {
-      report_start_rejection("invalid trace request", parseError.c_str());
+    auto parsedRes = parse_request(request_path);
+    if (!parsedRes) {
+      report_start_rejection("invalid trace request", parsedRes.error().c_str());
       return false;
     }
+    const ParsedConfig& parsed = *parsedRes;
     s.run_id = parsed.run_id;
     s.attempt_id = parsed.attempt_id;
     s.profile_id = parsed.profile_id;

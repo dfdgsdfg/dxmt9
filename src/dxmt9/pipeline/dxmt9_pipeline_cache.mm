@@ -483,42 +483,40 @@ std::optional<detail::DrawShaderSources> detail::makeContainedDrawShaderSources(
   auto shaderHash = [](const core::ShaderRef& shader) {
     return shader.hash != 0 ? shader.hash : shader.bytecode.hash;
   };
-
-  try {
-    auto vertex = drawshader::makeDrawShaderSource(shaderSource, true);
-    const u64 vertexHash = shaders::makeHash(vertex);
-    if (shaderSource.fragmentlessDepthOnly) {
-      return detail::DrawShaderSources{
-          .vertex = std::move(vertex),
-          .fragment = {},
-          .vertexHash = vertexHash,
-          .fragmentHash = 0,
-      };
-    }
-    auto fragment = drawshader::makeDrawShaderSource(shaderSource, false);
-    const u64 fragmentHash = shaders::makeHash(fragment);
-    return detail::DrawShaderSources{
-        .vertex = std::move(vertex),
-        .fragment = std::move(fragment),
-        .vertexHash = vertexHash,
-        .fragmentHash = fragmentHash,
-    };
-  } catch (const std::exception& ex) {
+  auto logError = [&](const std::string& message) {
     util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
                "draw shader source generation failed: %s variant=0x%llx vs=0x%llx ps=0x%llx",
-               ex.what(), static_cast<unsigned long long>(variantHash),
+               message.c_str(), static_cast<unsigned long long>(variantHash),
                static_cast<unsigned long long>(shaderHash(shaderSource.vertexShader)),
                static_cast<unsigned long long>(shaderHash(shaderSource.pixelShader)));
-  } catch (...) {
-    util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
-               "draw shader source generation failed: unknown exception variant=0x%llx vs=0x%llx "
-               "ps=0x%llx",
-               static_cast<unsigned long long>(variantHash),
-               static_cast<unsigned long long>(shaderHash(shaderSource.vertexShader)),
-               static_cast<unsigned long long>(shaderHash(shaderSource.pixelShader)));
-  }
+  };
 
-  return std::nullopt;
+  auto vertex = drawshader::makeDrawShaderSource(shaderSource, true);
+  if (!vertex) {
+    logError(vertex.error());
+    return std::nullopt;
+  }
+  const u64 vertexHash = shaders::makeHash(*vertex);
+  if (shaderSource.fragmentlessDepthOnly) {
+    return detail::DrawShaderSources{
+        .vertex = std::move(*vertex),
+        .fragment = {},
+        .vertexHash = vertexHash,
+        .fragmentHash = 0,
+    };
+  }
+  auto fragment = drawshader::makeDrawShaderSource(shaderSource, false);
+  if (!fragment) {
+    logError(fragment.error());
+    return std::nullopt;
+  }
+  const u64 fragmentHash = shaders::makeHash(*fragment);
+  return detail::DrawShaderSources{
+      .vertex = std::move(*vertex),
+      .fragment = std::move(*fragment),
+      .vertexHash = vertexHash,
+      .fragmentHash = fragmentHash,
+  };
 }
 
 namespace {
@@ -1308,7 +1306,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.vertexShader, true,
                                                                     shaderSource);
       auto vsIr = ir::lowerD3dbcToSsaIr(vsDec);
-      if (ir::verifyIr(vsIr).ok) {
+      if (ir::verifyIr(vsIr)) {
         ir::optimizeSsaIr(vsIr);
         cachedVsDec = std::move(vsDec);
         cachedVsIr = vsIr;
@@ -1316,12 +1314,12 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
         airShaderSource.useFunctionConstants = false;
         ir::lowerRuntimeAbi(vsIr, &*cachedVsDec, airShaderSource);
         auto vsAir = air::emitSsaIrToMetallib(vsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
-        if (vsAir.ok) {
+        if (vsAir) {
           if (key.fragmentlessDepthOnly) {
             return CompiledDrawShaderArtifact{AirShaderPair{
-                .vertexMetallib = std::move(vsAir.metallibBytes),
+                .vertexMetallib = std::move(vsAir->metallibBytes),
                 .fragmentMetallib = {},
-                .vertexHash = vsAir.hash,
+                .vertexHash = vsAir->hash,
                 .fragmentHash = 0u,
                 .fragmentlessDepthOnly = true,
             }};
@@ -1329,19 +1327,19 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
           auto fsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.pixelShader,
                                                                         false, shaderSource);
           auto fsIr = ir::lowerD3dbcToSsaIr(fsDec);
-          if (ir::verifyIr(fsIr).ok) {
+          if (ir::verifyIr(fsIr)) {
             ir::optimizeSsaIr(fsIr);
             cachedFsDec = std::move(fsDec);
             cachedFsIr = fsIr;
             ir::lowerRuntimeAbi(fsIr, &*cachedFsDec, airShaderSource);
             auto fsAir =
                 air::emitSsaIrToMetallib(fsIr, {.abiMode = air::AirAbiMode::RuntimeDirect});
-            if (fsAir.ok) {
+            if (fsAir) {
               return CompiledDrawShaderArtifact{AirShaderPair{
-                  .vertexMetallib = std::move(vsAir.metallibBytes),
-                  .fragmentMetallib = std::move(fsAir.metallibBytes),
-                  .vertexHash = vsAir.hash,
-                  .fragmentHash = fsAir.hash,
+                  .vertexMetallib = std::move(vsAir->metallibBytes),
+                  .fragmentMetallib = std::move(fsAir->metallibBytes),
+                  .vertexHash = vsAir->hash,
+                  .fragmentHash = fsAir->hash,
                   .fragmentlessDepthOnly = false,
               }};
             }
@@ -1355,30 +1353,29 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     if (!dumpDirSet && cachedVsDec && cachedVsIr && !cachedVsDec->instructions.empty() &&
         (shaderSource.fragmentlessDepthOnly ||
          (cachedFsDec && cachedFsIr && !cachedFsDec->instructions.empty()))) {
-      try {
-        auto vertex = translator::emitTranslatedMslFromOptimizedIr(
-            std::move(*cachedVsIr), *cachedVsDec, /*vertex=*/true, shaderSource);
-        const u64 vertexHash = shaders::makeHash(vertex);
+      if (auto vertex = translator::emitTranslatedMslFromOptimizedIr(
+              std::move(*cachedVsIr), *cachedVsDec, /*vertex=*/true, shaderSource)) {
+        const u64 vertexHash = shaders::makeHash(*vertex);
         if (shaderSource.fragmentlessDepthOnly) {
           return CompiledDrawShaderArtifact{MslShaderPair{
-              .vertexSource = std::move(vertex),
+              .vertexSource = std::move(*vertex),
               .fragmentSource = {},
               .vertexHash = vertexHash,
               .fragmentHash = 0u,
               .fragmentlessDepthOnly = true,
           }};
         }
-        auto fragment = translator::emitTranslatedMslFromOptimizedIr(
-            std::move(*cachedFsIr), *cachedFsDec, /*vertex=*/false, shaderSource);
-        const u64 fragmentHash = shaders::makeHash(fragment);
-        return CompiledDrawShaderArtifact{MslShaderPair{
-            .vertexSource = std::move(vertex),
-            .fragmentSource = std::move(fragment),
-            .vertexHash = vertexHash,
-            .fragmentHash = fragmentHash,
-            .fragmentlessDepthOnly = false,
-        }};
-      } catch (...) {
+        if (auto fragment = translator::emitTranslatedMslFromOptimizedIr(
+                std::move(*cachedFsIr), *cachedFsDec, /*vertex=*/false, shaderSource)) {
+          const u64 fragmentHash = shaders::makeHash(*fragment);
+          return CompiledDrawShaderArtifact{MslShaderPair{
+              .vertexSource = std::move(*vertex),
+              .fragmentSource = std::move(*fragment),
+              .vertexHash = vertexHash,
+              .fragmentHash = fragmentHash,
+              .fragmentlessDepthOnly = false,
+          }};
+        }
       }
     }
     auto fallbackSources = detail::makeContainedDrawShaderSources(shaderSource, key.hash);

@@ -264,8 +264,15 @@ int main(int argc, const char** argv) {
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.vsOutLayout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(context);
 
-  const std::string vsSource = dxmt9::drawshader::makeDrawShaderSource(context, true);
-  const std::string fsSource = dxmt9::drawshader::makeDrawShaderSource(context, false);
+  const auto vsRes = dxmt9::drawshader::makeDrawShaderSource(context, true);
+  const auto fsRes = dxmt9::drawshader::makeDrawShaderSource(context, false);
+  if (!vsRes || !fsRes) {
+    std::fprintf(stderr, "Failed to emit MSL source: %s\n",
+                 (!vsRes ? vsRes.error() : fsRes.error()).c_str());
+    return 1;
+  }
+  const std::string& vsSource = *vsRes;
+  const std::string& fsSource = *fsRes;
   if (!writeTextFile(vsOutPath, vsSource) || !writeTextFile(fsOutPath, fsSource)) {
     std::fprintf(stderr, "Failed to write emitted MSL files\n");
     return 1;

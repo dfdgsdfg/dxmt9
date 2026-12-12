@@ -13,6 +13,7 @@
 #include <array>
 #include <compare>
 #include <cstdint>
+#include <expected>
 #include <map>
 #include <optional>
 #include <string>
@@ -620,12 +621,12 @@ struct IrModule {
   }
 };
 
-struct VerifyResult {
-  bool ok = false;
-  std::string error;
+struct VerifyError {
+  std::string message;
   u32 badBlock = kInvalidId;
   u32 badInst = kInvalidId;
 };
+using VerifyResult = std::expected<void, VerifyError>;
 
 struct IrOptStats {
   u32 foldedConstants = 0;
@@ -673,7 +674,7 @@ VerifyResult verifyIr(const IrModule& mod);
 IrModule lowerD3dbcToSsaIr(const d3d9bc::SpirvModule& decoded);
 
 // Runs deterministic pure SSA optimization passes over `mod` and preserves
-// `verifyIr(mod).ok`.
+// `bool(verifyIr(mod))`.
 IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
 
 // Computes a sound backward 4-bit demanded-lane bitmask for every SSA value

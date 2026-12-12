@@ -262,7 +262,7 @@ void testStage3ShaderIrVsOutHalfAndAir() {
   addInst(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, samp});
   psMod.blocks[0].terminator = ir::Return{};
   psMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
-  require(ir::verifyIr(psMod).ok, "synthetic PS IR must verify");
+  require(ir::verifyIr(psMod).has_value(), "synthetic PS IR must verify");
 
   const auto liveness = ir::collectIrFragmentVaryingLiveness(psMod, false);
   require(liveness.texcoordMask == 0x1u && liveness.texcoordWidth[0] == 2u,
@@ -274,7 +274,7 @@ void testStage3ShaderIrVsOutHalfAndAir() {
   ctx.halfSampleSafeMask = 0x1u;
   ctx.halfColorOutputMask = 0x1u;
   ir::lowerRuntimeAbi(psMod, nullptr, ctx);
-  const std::string msl = ir::emitRuntimeMsl(psMod);
+  const std::string msl = ir::tryEmitRuntimeMsl(psMod).value();
   require(msl.find("texture2d<half> tex0") != std::string::npos,
           "halfSampleSafeMask=1 must emit texture2d<half> tex0");
   require(msl.find("float2 texcoord0;") != std::string::npos,
@@ -314,9 +314,9 @@ void testStage3ShaderIrVsOutHalfAndAir() {
   addMovaInst(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, outV});
   movaMod.blocks[0].terminator = ir::Return{};
   movaMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
-  require(ir::verifyIr(movaMod).ok, "MOVA FloatToInt IR must verify");
+  require(ir::verifyIr(movaMod).has_value(), "MOVA FloatToInt IR must verify");
   const auto airRes = air::emitSsaIrToMetallib(movaMod);
-  require(airRes.ok && !airRes.metallibBytes.empty(),
+  require(airRes.has_value() && !airRes->metallibBytes.empty(),
           "Direct AIR emission with FloatToInt (air.fast_rint) must succeed");
 }
 
@@ -763,10 +763,10 @@ void testCycle1HazardRetirementAndMslGuards() {
   addInst(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, cLoad});
   vsMod.blocks[0].terminator = ir::Return{};
   vsMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
-  require(ir::verifyIr(vsMod).ok, "Cycle 1 synthetic indexed VS IR must verify");
+  require(ir::verifyIr(vsMod).has_value(), "Cycle 1 synthetic indexed VS IR must verify");
   dxmt9::drawshader::ShaderSourceContext ctx{};
   ir::lowerRuntimeAbi(vsMod, nullptr, ctx);
-  const std::string msl = ir::emitRuntimeMsl(vsMod);
+  const std::string msl = ir::tryEmitRuntimeMsl(vsMod).value();
   require(msl.find(">= 250u &&") != std::string::npos && msl.find("<= 255u") != std::string::npos,
           "indexed VS defFloats cascade must be range-guarded by [minDef, maxDef]");
   require(msl.find("int(round(") == std::string::npos,
@@ -818,7 +818,7 @@ void testCycle3FixedPointSsaPostAbiTrimAndFsVolatile() {
   addPs(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, lrp});
   psMod.blocks[0].terminator = ir::Return{};
   psMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
-  require(ir::verifyIr(psMod).ok, "Cycle 3 synthetic PS IR must verify");
+  require(ir::verifyIr(psMod).has_value(), "Cycle 3 synthetic PS IR must verify");
   const auto optStats = ir::optimizeSsaIr(psMod);
   require(optStats.simplifiedAlgebra >= 2u, "Min(Max(x,0),1) and Lrp(0,b,c) must simplify");
   bool sawSaturate = false;
@@ -841,7 +841,7 @@ void testCycle3FixedPointSsaPostAbiTrimAndFsVolatile() {
   ir::lowerRuntimeAbi(psMod, nullptr, psCtx);
   require(psMod.abiContract.has_value() && !psMod.abiContract->usesFsVolatile,
           "opaque non-FC PS without alpha-test/sample-mask/bools must not require FsVolatile");
-  const std::string psMsl = ir::emitRuntimeMsl(psMod);
+  const std::string psMsl = ir::tryEmitRuntimeMsl(psMod).value();
   require(psMsl.find("constant FsVolatile& fsVolatile [[buffer(5)]]") == std::string::npos,
           "omitted usesFsVolatile must not emit FsVolatile buffer(5) parameter");
 
@@ -892,13 +892,13 @@ void testCycle3FixedPointSsaPostAbiTrimAndFsVolatile() {
   addVs(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{1u}, tcOut});
   vsMod.blocks[0].terminator = ir::Return{};
   vsMod.structuredBody.push_back(ir::BlockNode{ir::BlockId{0u}});
-  require(ir::verifyIr(vsMod).ok, "Cycle 3 synthetic VS IR must verify");
+  require(ir::verifyIr(vsMod).has_value(), "Cycle 3 synthetic VS IR must verify");
   dxmt9::drawshader::ShaderSourceContext vsCtx{};
   vsCtx.vsOutLayout = dxmt9::shaders::positionOnlyVSOutLayout();
   vsCtx.vsOutLayout.texcoordMask = 0x1u;
   vsCtx.vsOutLayout.texcoordWidth[0] = 2u;
   ir::lowerRuntimeAbi(vsMod, nullptr, vsCtx);
-  const std::string vsMsl = ir::emitRuntimeMsl(vsMod);
+  const std::string vsMsl = ir::tryEmitRuntimeMsl(vsMod).value();
   require(vsMsl.find("sin(") == std::string::npos,
           "post-ABI VS StoreOutput dead-lane zeroing must DCE unused .z/.w sin()");
 }

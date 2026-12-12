@@ -2567,17 +2567,18 @@ int runDiffAirManifest(const std::string& manifestPath) {
     auto ir = dxmt9::ir::lowerD3dbcToSsaIr(decoded);
     dxmt9::ir::optimizeSsaIr(ir);
     const auto vr = dxmt9::ir::verifyIr(ir);
-    if (!vr.ok) {
+    if (!vr) {
       const auto sFail =
           dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::Standalone});
       const auto rFail =
           dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
-      if (sFail.ok || rFail.ok || !sFail.metallibBytes.empty() || !rFail.metallibBytes.empty()) {
+      if (sFail || rFail) {
         std::cerr << "AIR fail-closed violation on invalid SSA IR in " << file << "\n";
         ++airMismatch;
       }
       const std::string key =
-          std::string("ssa_verify:") + (vr.error.empty() ? "unknown" : vr.error);
+          std::string("ssa_verify:") +
+          (vr.error().message.empty() ? "unknown" : vr.error().message);
       ++fallbackCounts[key];
       return;
     }
@@ -2588,25 +2589,22 @@ int runDiffAirManifest(const std::string& manifestPath) {
     const auto runtimeDirect =
         dxmt9::air::emitSsaIrToMetallib(ir, {.abiMode = dxmt9::air::AirAbiMode::RuntimeDirect});
 
-    if (!standalone.ok && !standalone.metallibBytes.empty()) {
-      std::cerr << "AIR fail-closed non-empty bytes (Standalone) in " << file << "\n";
-      ++airMismatch;
-    }
-    if (!runtimeDirect.ok && !runtimeDirect.metallibBytes.empty()) {
-      std::cerr << "AIR fail-closed non-empty bytes (RuntimeDirect) in " << file << "\n";
-      ++airMismatch;
-    }
-    if (!standalone.ok || !runtimeDirect.ok) {
-      const std::string reason = !standalone.ok ? standalone.error : runtimeDirect.error;
+    if (!standalone || !runtimeDirect) {
+      const std::string reason = !standalone ? standalone.error() : runtimeDirect.error();
       ++fallbackCounts[reason.empty() ? "air_fallback_unspecified" : reason];
       return;
     }
 
+    if (standalone->metallibBytes.empty() || runtimeDirect->metallibBytes.empty()) {
+      std::cerr << "AIR empty metallib bytes on valid emit in " << file << "\n";
+      ++airMismatch;
+    }
+
     ++airEmitted;
     const bool okStandalone =
-        dxmt9::shaders::validateMetallibLoadOnSystemDevice(standalone.metallibBytes);
+        dxmt9::shaders::validateMetallibLoadOnSystemDevice(standalone->metallibBytes);
     const bool okRuntime =
-        dxmt9::shaders::validateMetallibLoadOnSystemDevice(runtimeDirect.metallibBytes);
+        dxmt9::shaders::validateMetallibLoadOnSystemDevice(runtimeDirect->metallibBytes);
     if (okStandalone && okRuntime) {
       ++airMetalLoaded;
     } else {

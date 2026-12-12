@@ -167,14 +167,13 @@ int main() {
   assert(!enabled());
 
   Capture defaultPolicy(root, "default-policy", 64, false);
-  ParsedConfig parsedPolicy{};
-  std::string parseError;
-  assert(parse_request(defaultPolicy.request_path.string(), parsedPolicy, parseError));
-  assert(parsedPolicy.max_clock_error_ns == 1000);
+  const auto parsedPolicy = parse_request(defaultPolicy.request_path.string());
+  assert(parsedPolicy);
+  assert(parsedPolicy->max_clock_error_ns == 1000);
   Capture explicitPolicy(root, "explicit-policy");
-  ParsedConfig parsedExplicitPolicy{};
-  assert(parse_request(explicitPolicy.request_path.string(), parsedExplicitPolicy, parseError));
-  assert(parsedExplicitPolicy.max_clock_error_ns == 1000);
+  const auto parsedExplicitPolicy = parse_request(explicitPolicy.request_path.string());
+  assert(parsedExplicitPolicy);
+  assert(parsedExplicitPolicy->max_clock_error_ns == 1000);
 
   // Owner registrations while the atomic generation gate is disabled must not
   // consume the permanently non-reused bounded registry slots.

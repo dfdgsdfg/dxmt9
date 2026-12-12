@@ -121,9 +121,9 @@ int main(int argc, char** argv) {
     std::ofstream out(config_path, std::ios::binary);
     out << request;
   }
-  ParsedConfig parsed;
-  std::string error;
-  assert(parse_request(config_path.string(), parsed, error));
+  const auto parsedRes = parse_request(config_path.string());
+  assert(parsedRes);
+  const ParsedConfig& parsed = *parsedRes;
   assert(parsed.config_sha256 == digest);
   assert(parsed.raw_path == raw_path.string());
 

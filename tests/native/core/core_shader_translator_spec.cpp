@@ -161,7 +161,8 @@ void testPixelShaderDepthOutputTranslation() {
   DrawDesc desc{};
   desc.pixelShader = shader;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(
-      shader, dxmt9::drawshader::makeShaderSourceContext(desc));
+                          shader, dxmt9::drawshader::makeShaderSourceContext(desc))
+                          .value();
   check(source.find("float depth [[depth(any)]]") != std::string::npos,
         "pixel shader oDepth emits Metal depth output");
   check(source.find("result.depth =") != std::string::npos,
@@ -185,14 +186,16 @@ void testPixelShaderSamplerRegisterTranslation() {
   DrawDesc desc{};
   desc.pixelShader = shader;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(
-      shader, dxmt9::drawshader::makeShaderSourceContext(desc));
+                          shader, dxmt9::drawshader::makeShaderSourceContext(desc))
+                          .value();
   checkContains(source, "texture2d<float> tex2 [[texture(2)]]",
                 "pixel shader declares sampler texture slot");
   checkContains(source, "sampler samp2 [[sampler(2)]]", "pixel shader declares sampler state slot");
   checkContains(source, "tex2.sample(samp2", "pixel shader samples declared sampler register");
   auto x8Context = dxmt9::drawshader::makeShaderSourceContext(desc);
   x8Context.x8AlphaOneTextureMask = 1u << 2u;
-  const auto x8Source = dxmt9::translator::makeTranslatedFragmentSource(shader, x8Context);
+  const auto x8Source =
+      dxmt9::translator::makeTranslatedFragmentSource(shader, x8Context).value();
   checkContains(x8Source, "tex2.sample(samp2", "X8 alpha-fill still samples declared sampler");
   checkContains(x8Source, "1.0f", "X8 alpha-fill forces alpha lane to 1.0f");
   check(x8Source != source, "X8 alpha-fill differs from raw sampler emission");
@@ -220,7 +223,8 @@ void testPixelShaderInputSemanticTranslation() {
   DrawDesc desc{};
   desc.pixelShader = shader;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(
-      shader, dxmt9::drawshader::makeShaderSourceContext(desc));
+                          shader, dxmt9::drawshader::makeShaderSourceContext(desc))
+                          .value();
   checkContains(source, "in.texcoord0", "ps_3_0 dcl_texcoord input maps to texcoord");
   checkContains(source, "tex2.sample(samp2", "ps_3_0 input semantic sample keeps sampler register");
   if (getenvFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP")) {
@@ -262,7 +266,8 @@ void testVertexShaderOutputSemanticTranslation() {
   DrawDesc desc{};
   desc.vertexShader = shader;
   const auto source = dxmt9::translator::makeTranslatedVertexSource(
-      shader, dxmt9::drawshader::makeShaderSourceContext(desc));
+                          shader, dxmt9::drawshader::makeShaderSourceContext(desc))
+                          .value();
   checkContains(source, "vsConsts.vsFloatConst[0]", "vs_3_0 dcl_position o0 reads c0");
   checkContains(source, "vsConsts.vsFloatConst[1]", "vs_3_0 dcl_texcoord0/color1 reads c1");
   checkContains(source, "out.position =", "vs_3_0 dcl_position o0 writes Metal position");

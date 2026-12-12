@@ -508,10 +508,12 @@ void runDifferentialVmPropertyTests() {
     DrawDesc desc{};
     const auto dec = dxmt9::translator::test::decodeD3DBytecodeForTest(ref, isVs, desc);
     const IrModule origIr = lowerD3dbcToSsaIr(dec);
-    check(verifyIr(origIr).ok, "origIr failed verifyIr: " + verifyIr(origIr).error);
+    const auto vrOrig = verifyIr(origIr);
+    check(vrOrig.has_value(), "origIr failed verifyIr: " + (vrOrig ? "" : vrOrig.error().message));
     IrModule optIr = origIr;
     const auto stats = optimizeSsaIr(optIr);
-    check(verifyIr(optIr).ok, "optIr failed verifyIr: " + verifyIr(optIr).error);
+    const auto vrOpt = verifyIr(optIr);
+    check(vrOpt.has_value(), "optIr failed verifyIr: " + (vrOpt ? "" : vrOpt.error().message));
 
     totalStats.foldedConstants += stats.foldedConstants;
     totalStats.simplifiedAlgebra += stats.simplifiedAlgebra;
@@ -587,8 +589,8 @@ void runFunctionConstantDedupTests() {
       IrModule ir = lowerD3dbcToSsaIr(dec);
       optimizeSsaIr(ir);
       lowerRuntimeAbi(ir, &dec, ctx);
-      check(verifyIr(ir).ok, "FC post-ABI verifyIr failed");
-      const std::string msl = emitRuntimeMsl(ir);
+      check(verifyIr(ir).has_value(), "FC post-ABI verifyIr failed");
+      const std::string msl = tryEmitRuntimeMsl(ir).value();
       if (!alphaTestActive) {
         translatedRef = msl;
         check(msl.find("dxmt9_fc_x8_mask") == std::string::npos,
@@ -645,15 +647,15 @@ void runEndToEndTranslationOptTests() {
         "optimizeSsaIr should shrink instruction count");
 
   lowerRuntimeAbi(opt, &dec, ctx);
-  check(verifyIr(opt).ok, "post-ABI opt IR invalid");
-  const auto optMsl = emitRuntimeMsl(opt);
+  check(verifyIr(opt).has_value(), "post-ABI opt IR invalid");
+  const auto optMsl = tryEmitRuntimeMsl(opt).value();
   checkContains(optMsl, "float4(0.75f, 0.75f, 1.0f, 1.0f)", "saturated fold literal expected");
 
   ctx.halfColorOutputMask = 1u;
   IrModule halfIr = lowerD3dbcToSsaIr(dec);
   optimizeSsaIr(halfIr);
   lowerRuntimeAbi(halfIr, &dec, ctx);
-  const auto halfMsl = emitRuntimeMsl(halfIr);
+  const auto halfMsl = tryEmitRuntimeMsl(halfIr).value();
   checkContains(halfMsl, "half4 color0 [[color(0)]];",
                 "halfColorOutputMask bit 0 should emit half4 color0");
 }
@@ -695,12 +697,12 @@ void runWave2MovaAndVsOutDceTests() {
   IrModule ir = lowerD3dbcToSsaIr(dec);
   optimizeSsaIr(ir);
   lowerRuntimeAbi(ir, &dec, ctx);
-  check(verifyIr(ir).ok, "post-ABI MOVA/VSOut IR invalid");
+  check(verifyIr(ir).has_value(), "post-ABI MOVA/VSOut IR invalid");
   for (const auto& inst : ir.instructions) {
     check(!std::holds_alternative<LoadConstFloat>(inst.payload),
           "trimmed oD1 must DCE relative c[a0.x] load feeding only oD1");
   }
-  const auto msl = emitRuntimeMsl(ir);
+  const auto msl = tryEmitRuntimeMsl(ir).value();
   checkNotContains(msl, "[[point_size]]",
                    "trimmed VSOut without pointSize must omit [[point_size]]");
 }
@@ -837,7 +839,7 @@ void runPhase3ScalarIrAndDceTests() {
       dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
   IrModule ir = lowerD3dbcToSsaIr(dec);
   optimizeSsaIr(ir);
-  check(verifyIr(ir).ok, "scalar RCP/RSQ verifyIr failed");
+  check(verifyIr(ir).has_value(), "scalar RCP/RSQ verifyIr failed");
   bool sawScalarRcp = false;
   bool sawScalarRsq = false;
   for (const auto& inst : ir.instructions) {
@@ -960,7 +962,7 @@ void runPhase3ScalarIrAndDceTests() {
     lowerRuntimeAbi(mod, nullptr, fp16Ctx);
     RuntimeMslOptions mslOpts{};
     mslOpts.emitHalfPrecision = true;
-    const auto msl = emitRuntimeMsl(mod, mslOpts);
+    const auto msl = tryEmitRuntimeMsl(mod, mslOpts).value();
     checkContains(msl, "half(0.0h)", "FP16 Crs must emit half(0.0h) instead of 0.0f");
     checkContains(msl, "float4(", "FP16 value stored to float4 output must cast to float4");
   }

@@ -23,8 +23,9 @@ bool shaderFp16Enabled() noexcept {
   return enabled;
 }
 
-std::string translateViaUnifiedPipeline(const ::dxmt9::core::ShaderRef& shader, bool vertex,
-                                        const ::dxmt9::drawshader::ShaderSourceContext& context) {
+std::expected<std::string, std::string> translateViaUnifiedPipeline(
+    const ::dxmt9::core::ShaderRef& shader, bool vertex,
+    const ::dxmt9::drawshader::ShaderSourceContext& context) {
   const auto dec = detail_::translateD3DBytecodeToSpirv(shader, vertex, context);
   ir::IrModule ir;
   if (dec.instructions.empty()) {
@@ -44,27 +45,29 @@ std::string translateViaUnifiedPipeline(const ::dxmt9::core::ShaderRef& shader, 
   ir::lowerRuntimeAbi(ir, &dec, context);
   ir::RuntimeMslOptions mslOpts{};
   mslOpts.emitHalfPrecision = !vertex && shaderFp16Enabled();
-  return ir::emitRuntimeMsl(ir, mslOpts);
+  return ir::tryEmitRuntimeMsl(ir, mslOpts);
 }
 
 }  // namespace
 
-std::string emitTranslatedMslFromOptimizedIr(
+std::expected<std::string, std::string> emitTranslatedMslFromOptimizedIr(
     ir::IrModule ir, const d3d9bc::SpirvModule& dec, bool vertex,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
   ir::lowerRuntimeAbi(ir, &dec, context);
   ir::RuntimeMslOptions mslOpts{};
   mslOpts.emitHalfPrecision = !vertex && shaderFp16Enabled();
-  return ir::emitRuntimeMsl(ir, mslOpts);
+  return ir::tryEmitRuntimeMsl(ir, mslOpts);
 }
 
-std::string makeTranslatedVertexSource(const ::dxmt9::core::ShaderRef& shader,
-                                       const ::dxmt9::drawshader::ShaderSourceContext& context) {
+std::expected<std::string, std::string> makeTranslatedVertexSource(
+    const ::dxmt9::core::ShaderRef& shader,
+    const ::dxmt9::drawshader::ShaderSourceContext& context) {
   return translateViaUnifiedPipeline(shader, /*vertex=*/true, context);
 }
 
-std::string makeTranslatedFragmentSource(const ::dxmt9::core::ShaderRef& shader,
-                                         const ::dxmt9::drawshader::ShaderSourceContext& context) {
+std::expected<std::string, std::string> makeTranslatedFragmentSource(
+    const ::dxmt9::core::ShaderRef& shader,
+    const ::dxmt9::drawshader::ShaderSourceContext& context) {
   return translateViaUnifiedPipeline(shader, /*vertex=*/false, context);
 }
 

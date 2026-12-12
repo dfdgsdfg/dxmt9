@@ -136,23 +136,23 @@ id<MTLLibrary> loadMetallib(id<MTLDevice> device, const std::vector<u8>& bytes,
 void buildPipelineWithAir(id<MTLDevice> device, const IrModule& vsIr, const IrModule& fsIr,
                           std::string_view label, bool withVertexAttr) {
   const auto vsRes = emitSsaIrToMetallib(vsIr);
-  check(vsRes.ok, std::string(label) + " VS emit failed: " + vsRes.error);
+  check(vsRes.has_value(), std::string(label) + " VS emit failed: " + (vsRes ? "" : vsRes.error()));
   const auto fsRes = emitSsaIrToMetallib(fsIr);
-  check(fsRes.ok, std::string(label) + " FS emit failed: " + fsRes.error);
+  check(fsRes.has_value(), std::string(label) + " FS emit failed: " + (fsRes ? "" : fsRes.error()));
 
   // Determinism check.
   const auto vsRes2 = emitSsaIrToMetallib(vsIr);
-  check(vsRes.metallibBytes == vsRes2.metallibBytes,
+  check(vsRes2.has_value() && vsRes->metallibBytes == vsRes2->metallibBytes,
         std::string(label) + ": non-deterministic metallib emission");
 
-  id<MTLLibrary> vsLib = loadMetallib(device, vsRes.metallibBytes, std::string(label) + " VS");
-  id<MTLLibrary> fsLib = loadMetallib(device, fsRes.metallibBytes, std::string(label) + " FS");
+  id<MTLLibrary> vsLib = loadMetallib(device, vsRes->metallibBytes, std::string(label) + " VS");
+  id<MTLLibrary> fsLib = loadMetallib(device, fsRes->metallibBytes, std::string(label) + " FS");
 
   id<MTLFunction> vsFn =
-      [vsLib newFunctionWithName:[NSString stringWithUTF8String:vsRes.entryName.c_str()]];
+      [vsLib newFunctionWithName:[NSString stringWithUTF8String:vsRes->entryName.c_str()]];
   check(vsFn != nil, std::string(label) + ": missing VS entry function");
   id<MTLFunction> fsFn =
-      [fsLib newFunctionWithName:[NSString stringWithUTF8String:fsRes.entryName.c_str()]];
+      [fsLib newFunctionWithName:[NSString stringWithUTF8String:fsRes->entryName.c_str()]];
   check(fsFn != nil, std::string(label) + ": missing FS entry function");
 
   // Also compile MSL fallback oracle to bisect VS vs FS AIR loading if needed.
@@ -312,8 +312,8 @@ void testAluConstBranchDiscard(id<MTLDevice> device) {
 void testFailClosedOnUnsupported() {
   IrModule invalid;
   const auto res = emitSsaIrToMetallib(invalid);
-  check(!res.ok && res.metallibBytes.empty() && !res.error.empty(),
-        "invalid IrModule must fail closed with empty metallibBytes");
+  check(!res.has_value() && !res.error().empty(),
+        "invalid IrModule must fail closed with non-empty error");
 }
 
 }  // namespace

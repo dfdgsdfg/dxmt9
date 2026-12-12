@@ -40,24 +40,24 @@ std::string makeShaderSourceFromRequestInternal(const WinemetalShaderCompileRequ
       context.vertexShader.kind = ShaderRef::Kind::Bytecode;
       context.vertexShader.bytecode.bytes = std::move(bytecode);
       context.vertexShader.bytecode.hash = request.bytecodeHash;
-      return makeDrawShaderSource(context, true);
+      return makeDrawShaderSource(context, true).value_or(std::string{});
     case WinemetalShaderKind_D3DBytecodePixel:
       context.pixelShader.kind = ShaderRef::Kind::Bytecode;
       context.pixelShader.bytecode.bytes = std::move(bytecode);
       context.pixelShader.bytecode.hash = request.bytecodeHash;
-      return makeDrawShaderSource(context, false);
+      return makeDrawShaderSource(context, false).value_or(std::string{});
     case WinemetalShaderKind_FfpVertex:
       context.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
       if (request.variantKey) {
         context.vertexShader.vertexKey = *reinterpret_cast<const FfpVertexKey*>(request.variantKey);
       }
-      return makeDrawShaderSource(context, true);
+      return makeDrawShaderSource(context, true).value_or(std::string{});
     case WinemetalShaderKind_FfpPixel:
       context.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
       if (request.variantKey) {
         context.pixelShader.pixelKey = *reinterpret_cast<const FfpPixelKey*>(request.variantKey);
       }
-      return makeDrawShaderSource(context, false);
+      return makeDrawShaderSource(context, false).value_or(std::string{});
   }
   return {};
 }

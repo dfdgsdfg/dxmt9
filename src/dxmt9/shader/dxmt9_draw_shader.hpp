@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <string>
 
 namespace dxmt9::drawshader {
@@ -164,6 +165,7 @@ bool vsoutTrimAllowlistMatches(std::uint64_t vsHash, std::uint64_t psHash);
 // shader corresponding to `context`. Also writes the source to
 // $DXMT_DUMP_SHADER_DIR/<label>-shader-<shaderHash>-source-<sourceHash>.metal
 // if the env var is set.
-std::string makeDrawShaderSource(const ShaderSourceContext& context, bool vertex);
+std::expected<std::string, std::string> makeDrawShaderSource(const ShaderSourceContext& context,
+                                                             bool vertex);
 
 }  // namespace dxmt9::drawshader

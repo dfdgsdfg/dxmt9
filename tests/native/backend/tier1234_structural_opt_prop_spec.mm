@@ -235,7 +235,7 @@ void testSsaIrCseFmaAndAgxMslOpts() {
   ctx.textures[0] = true;
   ctx.psDirectBankedFloat = true;
   lowerRuntimeAbi(fogMod, nullptr, ctx);
-  const std::string msl = emitRuntimeMsl(fogMod);
+  const std::string msl = tryEmitRuntimeMsl(fogMod).value();
   check(msl.find("dxmt9_fetch4_ofs_0") != std::string::npos,
         "Fetch4 must hoist invTexSize offset once at PS entry");
   const std::size_t bodyPos = msl.find("fragment FSOut dxmt9_fs");
@@ -315,11 +315,11 @@ void testDirectAirStageInFormatsOnGpu() {
       air::AirEmitOptions airOpts{};
       airOpts.abiMode = air::AirAbiMode::RuntimeDirect;
       const auto airRes = air::emitSsaIrToMetallib(vs, airOpts);
-      check(airRes.ok && !airRes.metallibBytes.empty(),
+      check(airRes.has_value() && !airRes->metallibBytes.empty(),
             "Direct AIR emitter must succeed for StageIn half/int/DEC3N vertex formats");
 
       dispatch_data_t data =
-          dispatch_data_create(airRes.metallibBytes.data(), airRes.metallibBytes.size(), nullptr,
+          dispatch_data_create(airRes->metallibBytes.data(), airRes->metallibBytes.size(), nullptr,
                                DISPATCH_DATA_DESTRUCTOR_DEFAULT);
       NSError* err = nil;
       id<MTLLibrary> lib = [dev newLibraryWithData:data error:&err];

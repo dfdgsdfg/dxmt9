@@ -6,6 +6,7 @@
 #include "dxmt9_shader_ssa_ir.hpp"
 
 #include <cstdint>
+#include <expected>
 #include <string>
 #include <vector>
 
@@ -22,16 +23,15 @@ struct AirEmitOptions {
   AirAbiMode abiMode = AirAbiMode::Standalone;
 };
 
-struct AirEmitResult {
-  bool ok = false;
+struct AirEmitOutput {
   std::vector<std::uint8_t> metallibBytes;
   std::string entryName;
   std::uint64_t hash = 0;
-  std::string error;
 };
+using AirEmitResult = std::expected<AirEmitOutput, std::string>;
 
 // Lowers a verified `dxmt9::ir::IrModule` into a standalone Apple Metal
-// `.metallib` binary payload. Fails closed (`ok == false`, empty bytes) if
+// `.metallib` binary payload. Fails closed (`!result.has_value()`) if
 // verification fails or any construct lies outside the supported AIR subset.
 AirEmitResult emitSsaIrToMetallib(const ir::IrModule& mod, const AirEmitOptions& opts = {});
 

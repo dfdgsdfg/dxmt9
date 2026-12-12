@@ -617,14 +617,14 @@ void runVerifierNegativeTests() {
   {
     IrModule m = makeValidBase();
     const auto vr = verifyIr(m);
-    check(vr.ok, "valid base IR must verify: " + vr.error);
+    check(vr.has_value(), "valid base IR must verify: " + (vr ? "" : vr.error().message));
   }
   {
     // Bad type: Bool passed to StoreOutput expecting f32x4.
     IrModule m = makeValidBase();
     m.instructions[0] = IrInstruction{ValueId{0}, ValueType::boolTy(1u), PrecisionHint::Full, false,
                                       ConstBool{true}};
-    check(!verifyIr(m).ok, "type mismatch in StoreOutput must fail verifyIr");
+    check(!verifyIr(m).has_value(), "type mismatch in StoreOutput must fail verifyIr");
   }
   {
     // Out-of-bounds swizzle lane.
@@ -637,13 +637,13 @@ void runVerifierNegativeTests() {
                                            false, Swizzle{ValueId{0}, {0, 2, 0, 0}, 4u}});
     m.blocks[0].instIndices = {0u, 2u, 1u};
     m.instructions[1].payload = StoreOutput{OutputId{0}, ValueId{2}};
-    check(!verifyIr(m).ok, "out-of-bounds Swizzle lane must fail verifyIr");
+    check(!verifyIr(m).has_value(), "out-of-bounds Swizzle lane must fail verifyIr");
   }
   {
     // Same-block use before def.
     IrModule m = makeValidBase();
     m.blocks[0].instIndices = {1u, 0u};
-    check(!verifyIr(m).ok, "same-block use-before-def must fail verifyIr");
+    check(!verifyIr(m).has_value(), "same-block use-before-def must fail verifyIr");
   }
   {
     // Non-dominating cross-block use.
@@ -664,13 +664,13 @@ void runVerifierNegativeTests() {
     m.blocks.push_back(BasicBlock{BlockId{1}, "then", {1u}, Branch{BlockId{3}}});
     m.blocks.push_back(BasicBlock{BlockId{2}, "else", {2u}, Branch{BlockId{3}}});
     m.blocks.push_back(BasicBlock{BlockId{3}, "merge", {3u}, Return{}});
-    check(!verifyIr(m).ok, "cross-block non-dominating use must fail verifyIr");
+    check(!verifyIr(m).has_value(), "cross-block non-dominating use must fail verifyIr");
   }
   {
     // Mandatory-Float output with Float16 type must fail.
     IrModule m = makeValidBase();
     m.outputs[0].type = ValueType::f16Ty(4u);
-    check(!verifyIr(m).ok, "Float16 Position output must fail verifyIr");
+    check(!verifyIr(m).has_value(), "Float16 Position output must fail verifyIr");
   }
   {
     // Phi predecessor count mismatch must fail.
@@ -691,7 +691,7 @@ void runVerifierNegativeTests() {
     m.blocks.push_back(BasicBlock{BlockId{1}, "then", {1u}, Branch{BlockId{3}}});
     m.blocks.push_back(BasicBlock{BlockId{2}, "else", {}, Branch{BlockId{3}}});
     m.blocks.push_back(BasicBlock{BlockId{3}, "merge", {2u, 3u}, Return{}});
-    check(!verifyIr(m).ok, "Phi with missing predecessor must fail verifyIr");
+    check(!verifyIr(m).has_value(), "Phi with missing predecessor must fail verifyIr");
   }
 }
 
@@ -734,7 +734,7 @@ void runPrecisionLatticePropertyTests() {
                                          StoreOutput{OutputId{1}, ValueId{3}}});
   m.blocks.push_back(BasicBlock{BlockId{0}, "entry", {0u, 1u, 2u, 3u, 4u, 5u, 6u}, Return{}});
 
-  check(verifyIr(m).ok, "precision test module must verify");
+  check(verifyIr(m).has_value(), "precision test module must verify");
   const auto plan = inferPrecision(m, true);
   check(plan.converged, "precision lattice must converge");
   check(plan.valuePrecision[0] == Precision::Float, "Position input must stay Float");
@@ -875,7 +875,7 @@ void runDifferentialVmPropertyTests() {
 
     IrModule irPre = lowerD3dbcToSsaIr(decoded);
     const auto vrPre = verifyIr(irPre);
-    check(vrPre.ok, "pre-opt SSA IR failed verifyIr: " + vrPre.error);
+    check(vrPre.has_value(), "pre-opt SSA IR failed verifyIr: " + (vrPre ? "" : vrPre.error().message));
 
     IrModule irOpt = irPre;
     const auto stats = optimizeSsaIr(irOpt);
@@ -886,7 +886,7 @@ void runDifferentialVmPropertyTests() {
     totalStats.dceEliminated += stats.dceEliminated;
 
     const auto vrOpt = verifyIr(irOpt);
-    check(vrOpt.ok, "post-opt SSA IR failed verifyIr: " + vrOpt.error);
+    check(vrOpt.has_value(), "post-opt SSA IR failed verifyIr: " + (vrOpt ? "" : vrOpt.error().message));
 
     // Determinism check for MSL emission.
     const std::string mslA = emitSsaIrToMsl(irOpt);
@@ -950,7 +950,7 @@ void testPs30FogAndTexcoordLocationNoCollision() {
   IrModule ir = lowerD3dbcToSsaIr(decoded);
   optimizeSsaIr(ir);
   const VerifyResult vr = verifyIr(ir);
-  check(vr.ok, "SFIV fog+texcoord ps_3_0 IR must verify: " + vr.error);
+  check(vr.has_value(), "SFIV fog+texcoord ps_3_0 IR must verify: " + (vr ? "" : vr.error().message));
 
   std::set<u32> locs;
   bool sawFogAt10 = false;
@@ -1005,7 +1005,7 @@ void testCseAndDeadBranchKeepIfNodeCondValid() {
   IrModule ir = lowerD3dbcToSsaIr(decoded);
   optimizeSsaIr(ir);
   const VerifyResult vr = verifyIr(ir);
-  check(vr.ok, "duplicate-IFC CSE IR must verify: " + vr.error);
+  check(vr.has_value(), "duplicate-IFC CSE IR must verify: " + (vr ? "" : vr.error().message));
   const std::string msl = emitSsaIrToMsl(ir);
   check(msl.find("v4294967295") == std::string::npos,
         "emitted MSL must never reference kInvalidId (v4294967295)");
@@ -1015,7 +1015,7 @@ void testCseAndDeadBranchKeepIfNodeCondValid() {
     for (auto& node : ir.structuredBody) {
       if (auto* ifn = std::get_if<IfNode>(&node)) {
         ifn->cond = ValueId{};
-        check(!verifyIr(ir).ok, "verifyIr must reject stale/invalid IfNode::cond");
+        check(!verifyIr(ir).has_value(), "verifyIr must reject stale/invalid IfNode::cond");
         break;
       }
     }
@@ -1041,7 +1041,7 @@ void testFmaFusionMulAdd() {
   IrModule ir = lowerD3dbcToSsaIr(decoded);
   optimizeSsaIr(ir);
   const VerifyResult vr = verifyIr(ir);
-  check(vr.ok, "FMA-fused IR must verify: " + vr.error);
+  check(vr.has_value(), "FMA-fused IR must verify: " + (vr ? "" : vr.error().message));
   bool foundMad = false;
   bool foundMul = false;
   for (const auto& inst : ir.instructions) {
