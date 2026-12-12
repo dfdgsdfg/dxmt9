@@ -1498,8 +1498,10 @@ public:
   explicit Factory(BackendLimits limits);
 
   size_t adapterCount() const noexcept { return adapters_.size(); }
-  const AdapterInfo& adapter(size_t index) const;
-  const DeviceCaps& caps(size_t index) const;
+  const AdapterInfo* tryAdapter(size_t index) const noexcept;
+  const DeviceCaps* tryCaps(size_t index) const noexcept;
+  const AdapterInfo& adapter(size_t index) const noexcept;
+  const DeviceCaps& caps(size_t index) const noexcept;
   AdapterIdentifier getAdapterIdentifier(size_t index) const;
   std::vector<DisplayMode> enumAdapterModes(size_t index, Format format) const;
   DisplayMode getAdapterDisplayMode(size_t index) const;

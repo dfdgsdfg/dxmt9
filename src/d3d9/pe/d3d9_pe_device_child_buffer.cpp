@@ -18,8 +18,8 @@
 #include <new>
 
 namespace {
-std::atomic<const void*> g_vertexBufferVtable{nullptr};
-std::atomic<const void*> g_indexBufferVtable{nullptr};
+std::atomic<const void*> vertexBufferVtable{nullptr};
+std::atomic<const void*> indexBufferVtable{nullptr};
 
 template <typename Interface>
 void publishBufferVtable(std::atomic<const void*>& slot, Interface* iface) noexcept {
@@ -520,7 +520,7 @@ public:
                        D3D9PeBufferContext* recorder = nullptr,
                        const D9CBufferDesc* seededDesc = nullptr)
       : b_(b), device_(device), context_(recorder) {
-    publishBufferVtable(g_vertexBufferVtable, static_cast<IDirect3DVertexBuffer9*>(this));
+    publishBufferVtable(vertexBufferVtable, static_cast<IDirect3DVertexBuffer9*>(this));
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
     if (seededDesc && b_) {
@@ -636,7 +636,7 @@ public:
                       D3D9PeBufferContext* recorder = nullptr,
                       const D9CBufferDesc* seededDesc = nullptr)
       : b_(b), device_(device), context_(recorder) {
-    publishBufferVtable(g_indexBufferVtable, static_cast<IDirect3DIndexBuffer9*>(this));
+    publishBufferVtable(indexBufferVtable, static_cast<IDirect3DIndexBuffer9*>(this));
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
     if (seededDesc && b_) {
@@ -782,14 +782,14 @@ HRESULT D3D9PeValidateVertexBuffer(IDirect3DVertexBuffer9* object, const void* e
                                    D3D9PeValidatedVertexBuffer* out) noexcept {
   return validateBuffer<D3D9VertexBufferImpl>(object, expectedOwnerDevice,
                                               dxmt9::d3d9::pe::PeConcreteObjectKind::VertexBuffer,
-                                              g_vertexBufferVtable, out);
+                                              vertexBufferVtable, out);
 }
 
 HRESULT D3D9PeValidateIndexBuffer(IDirect3DIndexBuffer9* object, const void* expectedOwnerDevice,
                                   D3D9PeValidatedIndexBuffer* out) noexcept {
   return validateBuffer<D3D9IndexBufferImpl>(object, expectedOwnerDevice,
                                              dxmt9::d3d9::pe::PeConcreteObjectKind::IndexBuffer,
-                                             g_indexBufferVtable, out);
+                                             indexBufferVtable, out);
 }
 
 void D3D9PeInvalidateVertexBufferReadonlyCache(const D3D9PeValidatedVertexBuffer& buffer) noexcept {
@@ -801,7 +801,7 @@ void D3D9PeInvalidateVertexBufferReadonlyCache(const D3D9PeValidatedVertexBuffer
   }
   auto* pub = buffer.publicIdentity();
   const void* vptr = pub ? *reinterpret_cast<const void* const*>(pub) : nullptr;
-  const void* expectedVptr = g_vertexBufferVtable.load(std::memory_order_acquire);
+  const void* expectedVptr = vertexBufferVtable.load(std::memory_order_acquire);
   D3D9VertexBufferImpl* impl = (vptr && vptr == expectedVptr)
                                    ? static_cast<D3D9VertexBufferImpl*>(pub)
                                    : dynamic_cast<D3D9VertexBufferImpl*>(pub);

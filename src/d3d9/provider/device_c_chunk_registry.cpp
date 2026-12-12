@@ -4,43 +4,42 @@
 #include <atomic>
 #include <cstring>
 #include <limits>
-#include <stdexcept>
 #include <utility>
 
 namespace dxmt9::d3d9 {
 
 namespace {
 
-std::atomic<std::uint64_t> gNextWireRegistryId{1u};
+std::atomic<std::uint64_t> nextWireRegistryId{1u};
 
 // Retain callbacks run while the registry mutex is held so the resolved raw
 // pointer cannot race with erase/destruction.  They are deliberately a
 // non-reentrant contract: returning false before taking the mutex turns an
 // accidental callback re-entry into a safe fail-closed result rather than a
 // self-deadlock in every build type.
-thread_local bool gWireRegistryRetainCallbackActive = false;
+thread_local bool retainCallbackActive = false;
 
 bool wireRegistryRetainCallbackActive() noexcept {
-  return gWireRegistryRetainCallbackActive;
+  return retainCallbackActive;
 }
 
 class WireRegistryRetainCallbackScope {
 public:
-  WireRegistryRetainCallbackScope() noexcept { gWireRegistryRetainCallbackActive = true; }
-  ~WireRegistryRetainCallbackScope() { gWireRegistryRetainCallbackActive = false; }
+  WireRegistryRetainCallbackScope() noexcept { retainCallbackActive = true; }
+  ~WireRegistryRetainCallbackScope() { retainCallbackActive = false; }
 };
 
-std::uint32_t allocateWireRegistryId() {
-  const auto id = gNextWireRegistryId.fetch_add(1u, std::memory_order_relaxed);
+std::uint32_t allocateWireRegistryId() noexcept {
+  const auto id = nextWireRegistryId.fetch_add(1u, std::memory_order_relaxed);
   if (id == 0u || id > std::numeric_limits<std::uint32_t>::max()) {
-    throw std::overflow_error("wire object registry ID space exhausted");
+    return 0u;
   }
   return static_cast<std::uint32_t>(id);
 }
 
 }  // namespace
 
-WireObjectRegistry::WireObjectRegistry() : registryId_(allocateWireRegistryId()) {}
+WireObjectRegistry::WireObjectRegistry() noexcept : registryId_(allocateWireRegistryId()) {}
 
 WireObjectRegistry::~WireObjectRegistry() {
   for (auto& p : pages_) {
@@ -74,7 +73,7 @@ bool WireObjectRegistry::readVerifiedObjectLockFree(const Slot& slot, std::uint3
 }
 
 D9CWireObjectIdentity WireObjectRegistry::insert(std::uint32_t kind, void* object) {
-  if (wireRegistryRetainCallbackActive()) {
+  if (registryId_ == 0u || wireRegistryRetainCallbackActive()) {
     return {};
   }
   if (!object || kind > D9C_CHUNK_HANDLE_KIND_QUERY) {
@@ -246,7 +245,7 @@ bool WireObjectRegistry::snapshotAndRetainKind(std::uint32_t kind, std::size_t l
 
 const WireObjectRegistry::Slot* WireObjectRegistry::findLockFree(
     std::uint64_t objectId) const noexcept {
-  if (objectId == 0u) {
+  if (registryId_ == 0u || objectId == 0u) {
     return nullptr;
   }
   const auto registryId = static_cast<std::uint32_t>(objectId >> 32u);
@@ -267,7 +266,7 @@ const WireObjectRegistry::Slot* WireObjectRegistry::findLockFree(
 }
 
 const WireObjectRegistry::Slot* WireObjectRegistry::findLocked(std::uint64_t objectId) const {
-  if (objectId == 0u) {
+  if (registryId_ == 0u || objectId == 0u) {
     return nullptr;
   }
   const auto registryId = static_cast<std::uint32_t>(objectId >> 32u);

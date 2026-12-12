@@ -105,11 +105,18 @@ dxmt9_runtime_srcs = files(
   'perf/dxmt9_perf_counters.cpp',
   'perf/dxmt9_perf_counters_output.cpp',
   'perf/dxmt9_perf_counters_report.cpp',
-  'perf/dxmt9_perf_counters_test.cpp',
   'perf/dxmt9_pso_cache_diagnostics.cpp',
   'perf/dxmt9_queue_trace.cpp',
   'perf/dxmt9_upload_arena_lock_diag.cpp',
 ) + dxmt9_shader_pipeline_srcs
+
+dxmt9_perf_counters_test_lib = static_library(
+  'dxmt9_perf_counters_test',
+  'perf/dxmt9_perf_counters_test.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  dependencies: [dxmt9_util_dep],
+  install: false,
+)
 
 dxmt9_runtime_cpp_args = []
 

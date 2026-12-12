@@ -51,6 +51,7 @@ METAL_BASE_FORBIDDEN_INCLUDE_RE = re.compile(
     r"^(?:\.\./)*(?:metal|pipeline|present|resources|shader|perf|tracing|observations|d3d9|winemetal)/"
 )
 PIPELINE_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*metal/")
+PRESENT_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*metal/")
 OBSERVATIONS_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*perf/")
 DXMT9_FORBIDDEN_D3D9_RE = re.compile(r"^(?:\.\./)*d3d9/(?:pe|core|provider|bridge)/")
 UTIL_FORBIDDEN_INCLUDE_RE = re.compile(
@@ -157,6 +158,10 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
         elif rel.startswith("src/dxmt9/pipeline/") and PIPELINE_FORBIDDEN_INCLUDE_RE.search(inc):
             errors.append(
                 f"{rel}: pipeline domain must not include '{inc}' (locks metal<->pipeline cycle broken)"
+            )
+        elif rel.startswith("src/dxmt9/present/") and PRESENT_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: present domain must not include '{inc}' (locks metal<->present cycle broken)"
             )
         elif rel.startswith("src/dxmt9/observations/") and OBSERVATIONS_FORBIDDEN_INCLUDE_RE.search(inc):
             errors.append(

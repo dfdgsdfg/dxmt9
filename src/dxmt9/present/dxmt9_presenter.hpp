@@ -11,7 +11,7 @@
 #include "dxmt9_present_policy.hpp"
 #include "dxmt9_presenter_macdrv.hpp"
 #include "dxmt9_drawable_token_state.hpp"
-#include "../metal/dxmt9_metal4_backend.hpp"
+#include "../metal_base/dxmt9_metal4_recording.hpp"
 #include "../resources/dxmt9_resource_pool.hpp"
 #include "dxmt9/core.hpp"
 #include "../metal_base/dxmt9_metal_handle.hpp"
@@ -302,8 +302,9 @@ public:
   std::shared_ptr<PresentDrawableToken> acquireDrawable(const AcquireParams& params);
   std::shared_ptr<PresentDrawableToken> beginAcquireDrawable(const AcquireParams& params);
   EncodeResult encodeCommandsMetal4(metal4::Metal4ActiveRecording& rec,
-                                    metal4::Metal4Context& m4ctx, const EncodeParams& params,
-                                    const Metal4PresentSync& sync, const UploadBytesFn& uploadBytes,
+                                    metal4::Metal4LayerResidencyTarget& m4ctx,
+                                    const EncodeParams& params, const Metal4PresentSync& sync,
+                                    const UploadBytesFn& uploadBytes,
                                     Metal4PresentOutput& outPresent);
   void preAcquireNextDrawable(uint64_t seqId);
   bool reservePresentMirror(PresentOutputTarget target,
@@ -401,8 +402,8 @@ private:
 // acquire-before-present experiment (CommandQueue::takeDrawableToken on
 // the same id). The legacy shared_ptr / Presenter* fields no longer
 // live on the PE-visible core::SwapDesc.
-bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec, metal4::Metal4Context* m4ctx,
-                         resources::Pool& pool, Presenter* presenter,
+bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
+                         metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool, Presenter* presenter,
                          std::shared_ptr<PresentDrawableToken> drawableToken,
                          const core::SwapDesc& present, core::Handle sourceHandle,
                          std::uint64_t seqId, const Presenter::Metal4PresentSync& sync,

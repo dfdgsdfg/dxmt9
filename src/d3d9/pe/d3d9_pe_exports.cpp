@@ -14,7 +14,7 @@
 
 namespace {
 
-std::atomic<int> g_d3dperf_event_level{0};
+std::atomic<int> d3dperfEventLevel{0};
 
 void dxmt9PeDebugLog(const char* fmt, ...) {
   va_list args;
@@ -79,11 +79,11 @@ extern "C" IDirect3D9* WINAPI dxmt9_pe_create9_on12(UINT sdkVersion, void* d3d9O
 }
 
 extern "C" int WINAPI dxmt9_pe_perf_begin_event(D3DCOLOR, const WCHAR*) {
-  return g_d3dperf_event_level.fetch_add(1, std::memory_order_relaxed);
+  return d3dperfEventLevel.fetch_add(1, std::memory_order_relaxed);
 }
 
 extern "C" int WINAPI dxmt9_pe_perf_end_event(void) {
-  return g_d3dperf_event_level.fetch_sub(1, std::memory_order_relaxed) - 1;
+  return d3dperfEventLevel.fetch_sub(1, std::memory_order_relaxed) - 1;
 }
 
 extern "C" DWORD WINAPI dxmt9_pe_perf_get_status(void) {

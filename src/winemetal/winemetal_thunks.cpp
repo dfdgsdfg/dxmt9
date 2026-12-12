@@ -9,7 +9,7 @@
 
 namespace {
 
-thread_local std::string gShaderSourceScratch;
+thread_local std::string shaderSourceScratch;
 extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void* args);
 
 NTSTATUS providerUnixCall(unsigned int code, void* args) {
@@ -55,25 +55,25 @@ dxmt9_u64 shaderSourceSizeViaUnixCall(dxmt9_u64 shaderHandle) {
 const char* shaderSourceViaUnixCall(dxmt9_u64 shaderHandle) {
   const dxmt9_u64 size = shaderSourceSizeViaUnixCall(shaderHandle);
   if (size == 0) {
-    gShaderSourceScratch.clear();
+    shaderSourceScratch.clear();
     return nullptr;
   }
 
-  gShaderSourceScratch.assign(static_cast<size_t>(size) + 1u, '\0');
+  shaderSourceScratch.assign(static_cast<size_t>(size) + 1u, '\0');
 
   Dxmt9WinemetalShaderSourceCopyParams params{};
   params.shader_handle = shaderHandle;
-  params.buffer_ptr = dxmt9::util::ptrToU64(gShaderSourceScratch.data());
-  params.buffer_capacity = static_cast<uint64_t>(gShaderSourceScratch.size());
+  params.buffer_ptr = dxmt9::util::ptrToU64(shaderSourceScratch.data());
+  params.buffer_capacity = static_cast<uint64_t>(shaderSourceScratch.size());
   if (providerUnixCall(DXMT9_WINEMETAL_CALL_SHADER_SOURCE_COPY, &params) != DXMT9_STATUS_SUCCESS ||
       params.bytes_written == 0) {
-    gShaderSourceScratch.clear();
+    shaderSourceScratch.clear();
     return nullptr;
   }
 
   const size_t written = static_cast<size_t>(std::min<uint64_t>(params.bytes_written, size));
-  gShaderSourceScratch.resize(written);
-  return gShaderSourceScratch.c_str();
+  shaderSourceScratch.resize(written);
+  return shaderSourceScratch.c_str();
 }
 
 void destroyShaderViaUnixCall(dxmt9_u64 shaderHandle) {

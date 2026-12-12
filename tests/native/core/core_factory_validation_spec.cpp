@@ -234,6 +234,22 @@ void testCreateDeviceExModeValidation() {
   checkEq(d3d->Release(), 0u, "factory ex release");
 }
 
+void testFactoryNoThrowBoundsQueries() {
+  Factory factory(BackendLimits{});
+  const size_t count = factory.adapterCount();
+  check(count > 0, "factory exposes at least one adapter");
+  check(factory.tryAdapter(0) != nullptr, "tryAdapter(0) succeeds");
+  check(factory.tryAdapter(count) == nullptr, "tryAdapter(count) returns nullptr without throwing");
+  check(factory.tryCaps(0) != nullptr, "tryCaps(0) succeeds");
+  check(factory.tryCaps(count) == nullptr, "tryCaps(count) returns nullptr without throwing");
+  check(factory.getAdapterIdentifier(count).description.empty(),
+        "getAdapterIdentifier out-of-range returns empty identifier without throwing");
+  checkEq(factory.getAdapterDisplayMode(count).width, 0u,
+          "getAdapterDisplayMode out-of-range returns empty mode without throwing");
+  checkEq(factory.getAdapterMonitor(count), 0u,
+          "getAdapterMonitor out-of-range returns 0 without throwing");
+}
+
 }  // namespace
 
 int main() {
@@ -242,6 +258,7 @@ int main() {
     testCheckDeviceMultiSampleTypeValidation();
     testExFactoryValidation();
     testCreateDeviceExModeValidation();
+    testFactoryNoThrowBoundsQueries();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

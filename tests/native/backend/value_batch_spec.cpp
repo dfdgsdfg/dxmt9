@@ -7,9 +7,9 @@
 #include <vector>
 
 namespace dxmt9::tracing {
-std::atomic<bool> g_trace_enabled{true};
-std::atomic<bool> g_trace_detail_enabled{false};
-std::atomic<std::uint64_t> g_trace_owner_registration_generation{0};
+std::atomic<bool> traceEnabled{true};
+std::atomic<bool> traceDetailEnabled{false};
+std::atomic<std::uint64_t> traceOwnerRegistrationGeneration{0};
 
 namespace {
 std::vector<TraceEvent> emitted;

@@ -24,7 +24,7 @@ namespace dxmt9::d3d9::devicec {
 
 namespace {
 
-thread_local uint32_t g_wow64ClientCallDepth = 0;
+thread_local uint32_t wow64ClientCallDepth = 0;
 
 // Scan-start hint for allocateLow4GB's NtAllocateVirtualMemory low-address
 // scan (see the loop in allocateLow4GB below). Persisted across calls so a
@@ -38,7 +38,7 @@ thread_local uint32_t g_wow64ClientCallDepth = 0;
 // fallback loop further down — a torn read there only costs a slightly
 // worse starting guess, never correctness, but a fresh atomic is just as
 // cheap and avoids adding a second race.
-[[maybe_unused]] std::atomic<uintptr_t> g_ntAllocScanHint{0x10000000u};
+[[maybe_unused]] std::atomic<uintptr_t> ntAllocScanHint{0x10000000u};
 
 // Bounded pool of recycled low-4GB shadow-lock blocks (see
 // device_c_low4gb_pool.hpp for why this exists and its bucket/eviction
@@ -73,7 +73,7 @@ struct Wow64NativePointerRange {
   uintptr_t end = 0;
 };
 
-thread_local std::vector<Wow64NativePointerRange> g_wow64NativePointerAllowances;
+thread_local std::vector<Wow64NativePointerRange> wow64NativePointerAllowances;
 
 #if defined(__APPLE__)
 using NtAllocateVirtualMemoryFn = int32_t (*)(void* process, void** baseAddress, uintptr_t zeroBits,
@@ -186,13 +186,13 @@ Low4GBAllocation allocateLow4GB(size_t size) {
     // otherwise re-walks the same already-claimed low region on every
     // pool-overflow/oversized allocation, paying a syscall per failed
     // attempt for ground already covered. Ignore a stale/out-of-range hint.
-    uintptr_t hint = g_ntAllocScanHint.load(std::memory_order_relaxed);
+    uintptr_t hint = ntAllocScanHint.load(std::memory_order_relaxed);
     if (hint < kScanBase || hint + rounded >= limit) {
       hint = kScanBase;
     }
     for (uintptr_t attempt = hint; attempt + rounded < limit; attempt += step) {
       if (auto alloc = tryNtAt(attempt)) {
-        g_ntAllocScanHint.store(attempt + step, std::memory_order_relaxed);
+        ntAllocScanHint.store(attempt + step, std::memory_order_relaxed);
         return alloc;
       }
     }
@@ -202,7 +202,7 @@ Low4GBAllocation allocateLow4GB(size_t size) {
       for (uintptr_t attempt = kScanBase; attempt < hint && attempt + rounded < limit;
            attempt += step) {
         if (auto alloc = tryNtAt(attempt)) {
-          g_ntAllocScanHint.store(attempt + step, std::memory_order_relaxed);
+          ntAllocScanHint.store(attempt + step, std::memory_order_relaxed);
           return alloc;
         }
       }
@@ -334,13 +334,13 @@ Low4GBRemap remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept {
       }
     }
 
-    uintptr_t hint = g_ntAllocScanHint.load(std::memory_order_relaxed);
+    uintptr_t hint = ntAllocScanHint.load(std::memory_order_relaxed);
     if (hint < kScanBase || hint + rounded >= kLimit) {
       hint = kScanBase;
     }
     for (uintptr_t attempt = hint; attempt + rounded < kLimit; attempt += kStep) {
       if (auto remap = tryNtRemapAt(attempt)) {
-        g_ntAllocScanHint.store(attempt + kStep, std::memory_order_relaxed);
+        ntAllocScanHint.store(attempt + kStep, std::memory_order_relaxed);
         return remap;
       }
     }
@@ -348,7 +348,7 @@ Low4GBRemap remapMemoryToLow4GB(void* srcPageAlignedPtr, size_t size) noexcept {
       for (uintptr_t attempt = kScanBase; attempt < hint && attempt + rounded < kLimit;
            attempt += kStep) {
         if (auto remap = tryNtRemapAt(attempt)) {
-          g_ntAllocScanHint.store(attempt + kStep, std::memory_order_relaxed);
+          ntAllocScanHint.store(attempt + kStep, std::memory_order_relaxed);
           return remap;
         }
       }
@@ -479,7 +479,7 @@ void releaseShadowLock(ShadowLock& lock) {
 }
 
 bool requiresWow64PointerShadow() {
-  return g_wow64ClientCallDepth != 0;
+  return wow64ClientCallDepth != 0;
 }
 
 size_t computeShadowBytesUpperBound(uint32_t nativePitch, uint32_t rectHeight,
@@ -544,7 +544,7 @@ bool isWow64NativePointerAllowed(uint64_t value) {
     return false;
   }
   const auto ptr = static_cast<uintptr_t>(value);
-  for (const auto& range : g_wow64NativePointerAllowances) {
+  for (const auto& range : wow64NativePointerAllowances) {
     if (ptr >= range.begin && ptr < range.end) {
       return true;
     }
@@ -553,12 +553,12 @@ bool isWow64NativePointerAllowed(uint64_t value) {
 }
 
 ScopedWow64ClientCall::ScopedWow64ClientCall() {
-  ++g_wow64ClientCallDepth;
+  ++wow64ClientCallDepth;
 }
 
 ScopedWow64ClientCall::~ScopedWow64ClientCall() {
-  if (g_wow64ClientCallDepth != 0) {
-    --g_wow64ClientCallDepth;
+  if (wow64ClientCallDepth != 0) {
+    --wow64ClientCallDepth;
   }
 }
 
@@ -573,7 +573,7 @@ ScopedWow64NativePointerAllowance::ScopedWow64NativePointerAllowance(const void*
     size_ = 0;
     return;
   }
-  g_wow64NativePointerAllowances.push_back({begin, begin + size_});
+  wow64NativePointerAllowances.push_back({begin, begin + size_});
 }
 
 ScopedWow64NativePointerAllowance::~ScopedWow64NativePointerAllowance() {
@@ -583,12 +583,12 @@ ScopedWow64NativePointerAllowance::~ScopedWow64NativePointerAllowance() {
   const auto begin = reinterpret_cast<uintptr_t>(ptr_);
   const auto end = begin + size_;
   const auto it =
-      std::find_if(g_wow64NativePointerAllowances.rbegin(), g_wow64NativePointerAllowances.rend(),
+      std::find_if(wow64NativePointerAllowances.rbegin(), wow64NativePointerAllowances.rend(),
                    [begin, end](const Wow64NativePointerRange& range) {
                      return range.begin == begin && range.end == end;
                    });
-  if (it != g_wow64NativePointerAllowances.rend()) {
-    g_wow64NativePointerAllowances.erase(std::next(it).base());
+  if (it != wow64NativePointerAllowances.rend()) {
+    wow64NativePointerAllowances.erase(std::next(it).base());
   }
 }
 

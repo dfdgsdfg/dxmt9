@@ -490,10 +490,11 @@ public:
     if (!luid) {
       return false;
     }
-    if (adapterIndex >= factory_.adapterCount()) {
+    const auto* info = factory_.tryAdapter(adapterIndex);
+    if (!info) {
       return false;
     }
-    *luid = makeLuid(factory_.adapter(adapterIndex));
+    *luid = makeLuid(*info);
     return true;
   }
 

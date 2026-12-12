@@ -17,7 +17,7 @@ uint64_t losses = 0, loads = 0;
 bool accepting = true;
 }  // namespace
 namespace dxmt9::tracing {
-std::atomic<bool> g_trace_enabled{true};
+std::atomic<bool> traceEnabled{true};
 uint64_t capture_generation() noexcept {
   return 7;
 }
@@ -122,9 +122,9 @@ int main() {
   accepting = false;
   assert(!report(Source::Renderer, "renderer", "full", context));
   accepting = true;
-  tracing::g_trace_enabled = false;
+  tracing::traceEnabled = false;
   assert(!report(Source::Renderer, "renderer", "disabled"));
-  tracing::g_trace_enabled = true;
+  tracing::traceEnabled = true;
   const Endpoint good{1, 100, 110}, reversed{1, 110, 100}, wide{1, 100, 2100}, missing{};
   assert(good.qualified() && good.midpoint() == 105);
   assert(!reversed.qualified() && !wide.qualified() && !missing.qualified());

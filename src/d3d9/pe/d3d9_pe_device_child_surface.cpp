@@ -32,10 +32,10 @@ T* peNewNoexcept(Args&&... args) noexcept {
 }
 
 namespace {
-std::atomic<const void*> g_texture2dVtable{nullptr};
-std::atomic<const void*> g_cubeTextureVtable{nullptr};
-std::atomic<const void*> g_volumeTextureVtable{nullptr};
-std::atomic<const void*> g_surfaceVtable{nullptr};
+std::atomic<const void*> texture2dVtable{nullptr};
+std::atomic<const void*> cubeTextureVtable{nullptr};
+std::atomic<const void*> volumeTextureVtable{nullptr};
+std::atomic<const void*> surfaceVtable{nullptr};
 
 void publishVtable(std::atomic<const void*>& slot, const void* iface) noexcept {
   if (!iface) return;
@@ -169,7 +169,7 @@ static bool textureIsAutogen(D9CTexture* texture) {
          (desc.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u;
 }
 
-static std::atomic<bool> gAnyPeAutogenTextureCreated{false};
+static std::atomic<bool> anyPeAutogenTextureCreated{false};
 
 struct PeAutogenMipmapState {
   dxmt9::d3d9::pe::AutogenMipmapState value{};
@@ -178,7 +178,7 @@ struct PeAutogenMipmapState {
     value.enabled = enabled;
     value.dirty = enabled;
     if (enabled) {
-      gAnyPeAutogenTextureCreated.store(true, std::memory_order_release);
+      anyPeAutogenTextureCreated.store(true, std::memory_order_release);
     }
   }
   explicit PeAutogenMipmapState(D9CTexture* texture) noexcept
@@ -739,7 +739,7 @@ public:
         lazyMipLevel_(lazySource ? lazySource->mipLevel : 0u),
         parentSubresourceIndex_(lazySource ? lazySource->subresourceIndex
                                            : parentSubresourceIndex) {
-    publishVtable(g_surfaceVtable, static_cast<IDirect3DSurface9*>(this));
+    publishVtable(surfaceVtable, static_cast<IDirect3DSurface9*>(this));
     if (device_) {
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
@@ -1280,7 +1280,7 @@ public:
         levelCount_(seededLevelCount != 0u ? seededLevelCount
                                            : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
-    publishTextureVtable(g_texture2dVtable, static_cast<IDirect3DBaseTexture9*>(this));
+    publishTextureVtable(texture2dVtable, static_cast<IDirect3DBaseTexture9*>(this));
     if (device_) {
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
@@ -1696,7 +1696,7 @@ public:
         levelCount_(seededLevelCount != 0u ? seededLevelCount
                                            : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
-    publishTextureVtable(g_cubeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
+    publishTextureVtable(cubeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
     if (device_) {
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
@@ -2141,7 +2141,7 @@ public:
         levelCount_(seededLevelCount != 0u ? seededLevelCount
                                            : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
-    publishTextureVtable(g_volumeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
+    publishTextureVtable(volumeTextureVtable, static_cast<IDirect3DBaseTexture9*>(this));
     if (device_) {
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
@@ -2324,7 +2324,7 @@ Impl* validatedPeTextureImpl(IDirect3DBaseTexture9* texture,
 D3D9SurfaceImpl* validatedPeSurfaceImpl(IDirect3DSurface9* surface) noexcept {
   if (!surface) return nullptr;
   const void* vptr = *reinterpret_cast<const void* const*>(surface);
-  const void* expected = g_surfaceVtable.load(std::memory_order_acquire);
+  const void* expected = surfaceVtable.load(std::memory_order_acquire);
   auto* impl = (vptr && vptr == expected) ? static_cast<D3D9SurfaceImpl*>(surface)
                                           : dynamic_cast<D3D9SurfaceImpl*>(surface);
   return impl && static_cast<IDirect3DSurface9*>(impl) == surface ? impl : nullptr;
@@ -2334,27 +2334,27 @@ template <typename Fn>
 bool withPeAutogenTexture(IDirect3DBaseTexture9* texture, Fn&& fn) noexcept {
   if (!texture) return false;
   const void* vptr = *reinterpret_cast<const void* const*>(texture);
-  if (vptr && vptr == g_texture2dVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == texture2dVtable.load(std::memory_order_acquire)) {
     fn(*static_cast<D3D9TextureImpl*>(texture));
     return true;
   }
-  if (vptr && vptr == g_cubeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == cubeTextureVtable.load(std::memory_order_acquire)) {
     fn(*static_cast<D3D9CubeTextureImpl*>(texture));
     return true;
   }
-  if (vptr && vptr == g_volumeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == volumeTextureVtable.load(std::memory_order_acquire)) {
     fn(*static_cast<D3D9VolumeTextureImpl*>(texture));
     return true;
   }
-  if (auto* impl = validatedPeTextureImpl<D3D9TextureImpl>(texture, g_texture2dVtable)) {
+  if (auto* impl = validatedPeTextureImpl<D3D9TextureImpl>(texture, texture2dVtable)) {
     fn(*impl);
     return true;
   }
-  if (auto* impl = validatedPeTextureImpl<D3D9CubeTextureImpl>(texture, g_cubeTextureVtable)) {
+  if (auto* impl = validatedPeTextureImpl<D3D9CubeTextureImpl>(texture, cubeTextureVtable)) {
     fn(*impl);
     return true;
   }
-  if (auto* impl = validatedPeTextureImpl<D3D9VolumeTextureImpl>(texture, g_volumeTextureVtable)) {
+  if (auto* impl = validatedPeTextureImpl<D3D9VolumeTextureImpl>(texture, volumeTextureVtable)) {
     fn(*impl);
     return true;
   }
@@ -2364,7 +2364,7 @@ bool withPeAutogenTexture(IDirect3DBaseTexture9* texture, Fn&& fn) noexcept {
 }  // namespace
 
 bool D3D9PeAnyAutogenTextureCreated() noexcept {
-  return gAnyPeAutogenTextureCreated.load(std::memory_order_acquire);
+  return anyPeAutogenTextureCreated.load(std::memory_order_acquire);
 }
 
 bool D3D9PeGetDirtyAutogenTexture(IDirect3DBaseTexture9* texture, D9CTexture** out) noexcept {
@@ -2516,16 +2516,16 @@ HRESULT D3D9PeValidateTexture(IDirect3DBaseTexture9* object, const void* expecte
   D3D9PeValidatedObjectWriter::clear(out);
   if (!object) return S_OK;
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  if (vptr && vptr == g_texture2dVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == texture2dVtable.load(std::memory_order_acquire)) {
     return validateTextureImpl(static_cast<D3D9TextureImpl*>(object), object, expectedOwnerDevice,
                                dxmt9::d3d9::pe::PeConcreteObjectKind::Texture2D, out);
   }
-  if (vptr && vptr == g_cubeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == cubeTextureVtable.load(std::memory_order_acquire)) {
     return validateTextureImpl(static_cast<D3D9CubeTextureImpl*>(object), object,
                                expectedOwnerDevice,
                                dxmt9::d3d9::pe::PeConcreteObjectKind::CubeTexture, out);
   }
-  if (vptr && vptr == g_volumeTextureVtable.load(std::memory_order_acquire)) {
+  if (vptr && vptr == volumeTextureVtable.load(std::memory_order_acquire)) {
     return validateTextureImpl(static_cast<D3D9VolumeTextureImpl*>(object), object,
                                expectedOwnerDevice,
                                dxmt9::d3d9::pe::PeConcreteObjectKind::VolumeTexture, out);

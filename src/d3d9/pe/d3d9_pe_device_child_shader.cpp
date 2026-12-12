@@ -146,16 +146,16 @@ public:
  * ========================================================================= */
 
 namespace {
-std::atomic<const void*> g_vertexShaderVtable{nullptr};
-std::atomic<const void*> g_pixelShaderVtable{nullptr};
+std::atomic<const void*> vertexShaderVtable{nullptr};
+std::atomic<const void*> pixelShaderVtable{nullptr};
 }  // namespace
 
 IDirect3DVertexShader9* CreatePeVertexShader(D9CShader* shader, IDirect3DDevice9* device,
                                              std::uint64_t hash,
                                              D3D9PeShaderDeclarationContext* recorder) noexcept {
   auto* impl = peNewNoexcept<D3D9VertexShaderImpl>(shader, device, hash, recorder);
-  if (impl && !g_vertexShaderVtable.load(std::memory_order_relaxed)) {
-    g_vertexShaderVtable.store(
+  if (impl && !vertexShaderVtable.load(std::memory_order_relaxed)) {
+    vertexShaderVtable.store(
         *reinterpret_cast<const void* const*>(static_cast<IDirect3DVertexShader9*>(impl)),
         std::memory_order_release);
   }
@@ -166,8 +166,8 @@ IDirect3DPixelShader9* CreatePePixelShader(D9CShader* shader, IDirect3DDevice9* 
                                            std::uint64_t hash,
                                            D3D9PeShaderDeclarationContext* recorder) noexcept {
   auto* impl = peNewNoexcept<D3D9PixelShaderImpl>(shader, device, hash, recorder);
-  if (impl && !g_pixelShaderVtable.load(std::memory_order_relaxed)) {
-    g_pixelShaderVtable.store(
+  if (impl && !pixelShaderVtable.load(std::memory_order_relaxed)) {
+    pixelShaderVtable.store(
         *reinterpret_cast<const void* const*>(static_cast<IDirect3DPixelShader9*>(impl)),
         std::memory_order_release);
   }
@@ -209,12 +209,12 @@ HRESULT D3D9PeValidateVertexShader(IDirect3DVertexShader9* object, const void* e
                                    D3D9PeValidatedVertexShader* out) noexcept {
   return validateShader<D3D9VertexShaderImpl>(object, expectedOwnerDevice,
                                               dxmt9::d3d9::pe::PeConcreteObjectKind::VertexShader,
-                                              g_vertexShaderVtable, out);
+                                              vertexShaderVtable, out);
 }
 
 HRESULT D3D9PeValidatePixelShader(IDirect3DPixelShader9* object, const void* expectedOwnerDevice,
                                   D3D9PeValidatedPixelShader* out) noexcept {
   return validateShader<D3D9PixelShaderImpl>(object, expectedOwnerDevice,
                                              dxmt9::d3d9::pe::PeConcreteObjectKind::PixelShader,
-                                             g_pixelShaderVtable, out);
+                                             pixelShaderVtable, out);
 }

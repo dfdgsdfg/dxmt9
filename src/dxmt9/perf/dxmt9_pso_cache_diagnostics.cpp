@@ -60,19 +60,19 @@ std::array<std::uint64_t, PsoCacheKeyCardinality::kBackendAxisCount> backendAxis
   };
 }
 
-std::mutex gMutex;
-std::unique_ptr<PsoCacheKeyCardinality> gState;
+std::mutex psoCacheDiagMutex;
+std::unique_ptr<PsoCacheKeyCardinality> psoCacheDiagState;
 
 PsoCacheKeyCardinality* state() noexcept {
-  if (gState) {
-    return gState.get();
+  if (psoCacheDiagState) {
+    return psoCacheDiagState.get();
   }
   try {
-    gState = std::make_unique<PsoCacheKeyCardinality>();
+    psoCacheDiagState = std::make_unique<PsoCacheKeyCardinality>();
   } catch (const std::bad_alloc&) {
     return nullptr;
   }
-  return gState.get();
+  return psoCacheDiagState.get();
 }
 
 }  // namespace
@@ -180,7 +180,7 @@ void observePsoCacheKeyAxes(const PsoCacheKeyAxes& axes) noexcept {
   if (!perf::psoCacheDiagnosticsEnabled()) {
     return;
   }
-  std::lock_guard lock(gMutex);
+  std::lock_guard lock(psoCacheDiagMutex);
   auto* cardinality = state();
   if (!cardinality) {
     return;
@@ -200,7 +200,7 @@ void observePsoBackendIdentityAxes(const PsoBackendIdentityAxes& axes) noexcept 
   if (!perf::psoCacheDiagnosticsEnabled()) {
     return;
   }
-  std::lock_guard lock(gMutex);
+  std::lock_guard lock(psoCacheDiagMutex);
   auto* cardinality = state();
   if (!cardinality) {
     return;
@@ -220,7 +220,7 @@ void observePsoCacheFinalFanout(std::uint64_t sourceTupleHash) noexcept {
   if (!perf::psoCacheDiagnosticsEnabled()) {
     return;
   }
-  std::lock_guard lock(gMutex);
+  std::lock_guard lock(psoCacheDiagMutex);
   auto* cardinality = state();
   const auto fanout = cardinality ? cardinality->observeFinalFanout(sourceTupleHash) : 0u;
   if (fanout == 0u) {
