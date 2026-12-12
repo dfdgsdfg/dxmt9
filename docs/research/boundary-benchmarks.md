@@ -35,7 +35,7 @@ flowchart LR
 | ID | Boundary | Tests / probes today | Counters surfaced | Missing |
 |----|---|---|---|---|
 | **B1** | PE → CommandRecorder | `chunk_record_layout_spec`, `chunk_record_validation_spec`, `chunk_record_micro_spec` (native) | Canonical build/seal/preflight nanoseconds from the microbenchmark; `submit_draw_cpu_ms` in whole-stack runs | No PE-side bridge-crossing timing |
-| **B2** | PE → unix bridge | `bridge_ops_spec` (opcode count only) | `chunk_admit`, `chunk_reject`, `ring_arena_heap_fallback_*` | **No bridge-ABI throughput probe** |
+| **B2** | PE → unix bridge | `bridge_ops_spec` (opcode count only) | `chunk_admit`, `chunk_reject` | **No bridge-ABI throughput probe** |
 | **B3** | unix CommandQueue | `CommandQueue.tla` (model), queue observer assertions | `command_buffers`, `sub_command_buffers`, `chunk_subcb_count_max`, encoder split classes | **No encode-only probe** (always coupled with GPU) |
 | **B4** | encode thread → Metal CB | `EncoderLifecycle.tla`, `render_pass_actions_spec`, the 4 `dxmt9-perf-*` probes (mode-coupled) | render-pass action histograms, `bind_*`, hazard exact/Bloom, `encode_*_cpu_ms` family | Encode throughput in isolation; sub-CB chain sensitivity workload |
 | **B5** | Metal driver → GPU | Implicit in frame timing | `gpu_command_buffer_time_ms` P50/P95/P99 (M4), `gpu_command_buffer_errors` (M5) | GPU-only fixed-CB replay (low ROI — Xcode Instruments better) |

@@ -31,14 +31,14 @@ status = "partial"
 lane = "builtin"
 arch = "x86"
 status = "passing"
-source = "docs/perfomance/present-pacing/present-pacing-public-occlusion-oracle.463.md:1"
+source = "tests/conformance/d3d9/evidence/public-occlusion-oracle-h463.md:1"
 summary = "H463 explicit PE32 ON and 200ms delayed-completion controls pass exact counts, pending sentinels, depth/color and scaled pixels. OFF is a count-only negative control. Overscanning geometry does not qualify the separately retained edge failure."
 
 [[case.evidence]]
 lane = "builtin"
 arch = "x64"
 status = "passing"
-source = "docs/perfomance/present-pacing/present-pacing-public-occlusion-oracle.463.md:1"
+source = "tests/conformance/d3d9/evidence/public-occlusion-oracle-h463.md:1"
 summary = "H463 explicit PE64 ON and 200ms delayed-completion controls pass exact counts and pixels. OFF returns 2 for every draw. Public MSAA, edge rasterization and whole-scene promotion remain unqualified."
 
 [[case]]
@@ -58,7 +58,7 @@ requirements = ["R-TEST-12.20"]
 acceptance = ["R-BENCH-7.1–7.4: strict parser qualifies 27 public COM setter/primitive/indexed cells, exact HRESULT/state/input/pixel checks and final Release zero; raw QPC and broader process CPU have explicit denominators and scope", "Separate trace qualifies recorder boundaries without using trace timings as economics; actual loaded public vtable, fixture, source/build-option and full runtime image identities are required; no shader-constant consumption or FPS promotion claim"]
 status = "partial"
 evidence = [
-  { lane = "builtin", arch = "x86", status = "passing", summary = "H298: five actual PE32 processes pass 135 cells including final on-demand integration trace; exact state/input/pixel, loaded public vtable and full provenance checks pass. Three same-image timing repeats remain noisy, so small-delta economics and exclusive PE CPU are unqualified", source = "docs/perfomance/present-pacing/present-pacing-pe-draw-parent-harness.298.md:1" },
+  { lane = "builtin", arch = "x86", status = "passing", summary = "H298: five actual PE32 processes pass 135 cells including final on-demand integration trace; exact state/input/pixel, loaded public vtable and full provenance checks pass. Three same-image timing repeats remain noisy, so small-delta economics and exclusive PE CPU are unqualified", source = "tests/conformance/d3d9/evidence/pe-draw-parent-harness-h298.md:1" },
 ]
 
 [[case]]
@@ -78,7 +78,7 @@ requirements = ["R-TEST-12.20"]
 acceptance = ["R-BENCH-7.1–7.4: strict parser qualifies 27 public COM setter/primitive/indexed cells, exact HRESULT/state/input/pixel checks and final Release zero; raw QPC and broader process CPU have explicit denominators and scope", "Separate trace qualifies recorder boundaries without using trace timings as economics; actual loaded public vtable, fixture, source/build-option and full runtime image identities are required; no shader-constant consumption or FPS promotion claim"]
 status = "partial"
 evidence = [
-  { lane = "builtin", arch = "x64", status = "passing", summary = "H298: five actual PE64 processes pass 135 cells including final on-demand integration trace; exact state/input/pixel, loaded public vtable and full provenance checks pass. Three same-image timing repeats remain noisy, so small-delta economics and exclusive PE CPU are unqualified", source = "docs/perfomance/present-pacing/present-pacing-pe-draw-parent-harness.298.md:1" },
+  { lane = "builtin", arch = "x64", status = "passing", summary = "H298: five actual PE64 processes pass 135 cells including final on-demand integration trace; exact state/input/pixel, loaded public vtable and full provenance checks pass. Three same-image timing repeats remain noisy, so small-delta economics and exclusive PE CPU are unqualified", source = "tests/conformance/d3d9/evidence/pe-draw-parent-harness-h298.md:1" },
 ]
 
 [[case]]
@@ -1661,7 +1661,7 @@ requirements = ["R-TEST-12.20"]
 acceptance = ["R-BENCH-6.1–6.4: test-only setter-economy selector completes exactly 66 warmed public COM cells with independently checked alternating sources, all-HRESULT accumulation, exact initial/final six-register getters and final device Release zero", "Require the strict receipt parser and actual PE image/fixture/environment hashes; preserve raw QPC and explicit process CPU ticks with fixed call denominators. Timing is not thread-exclusive, a pixel oracle, dirty-consumption cost or an FPS/promotion result"]
 status = "partial"
 evidence = [
-  { lane = "builtin", arch = "x64", status = "passing", summary = "H280: four matched-image PE64 processes pass 264 process-scoped economy cells and successful teardown. Source/getter, environment, fixture and staged-image receipts qualify the matrix; app-local and whole-workload economy remain open", source = "docs/perfomance/present-pacing/present-pacing-pe-constant-economy.280.md:1" },
+  { lane = "builtin", arch = "x64", status = "passing", summary = "H280: four matched-image PE64 processes pass 264 process-scoped economy cells and successful teardown. Source/getter, environment, fixture and staged-image receipts qualify the matrix; app-local and whole-workload economy remain open", source = "tests/conformance/d3d9/evidence/pe-constant-economy-h280.md:1" },
 ]
 
 [[case]]
@@ -1680,7 +1680,7 @@ requirements = ["R-TEST-12.20"]
 acceptance = ["R-BENCH-6.1–6.4: test-only setter-economy selector completes exactly 66 warmed public COM cells with independently checked alternating sources, all-HRESULT accumulation, exact initial/final six-register getters and final device Release zero", "Require the strict receipt parser and actual PE image/fixture/environment hashes; preserve raw QPC and explicit process CPU ticks with fixed call denominators. Timing is not thread-exclusive, a pixel oracle, dirty-consumption cost or an FPS/promotion result"]
 status = "partial"
 evidence = [
-  { lane = "builtin", arch = "x86", status = "passing", summary = "H280: four matched-image PE32 processes pass 264 process-scoped economy cells and successful teardown. Source/getter, environment, fixture and staged-image receipts qualify the matrix; app-local and whole-workload economy remain open", source = "docs/perfomance/present-pacing/present-pacing-pe-constant-economy.280.md:1" },
+  { lane = "builtin", arch = "x86", status = "passing", summary = "H280: four matched-image PE32 processes pass 264 process-scoped economy cells and successful teardown. Source/getter, environment, fixture and staged-image receipts qualify the matrix; app-local and whole-workload economy remain open", source = "tests/conformance/d3d9/evidence/pe-constant-economy-h280.md:1" },
 ]
 
 [[case]]

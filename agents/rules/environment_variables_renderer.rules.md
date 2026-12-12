@@ -10,8 +10,7 @@ frame-graph optimizer/debug selectors have been removed.
 Metal 4 (`MTL4CommandQueue` / `MTL4CommandBuffer` / `MTL4CommandAllocator` /
 `MTL4ArgumentTable` / `MTL4RenderCommandEncoder` / `MTL4ComputeCommandEncoder` +
 mandatory `MTLResidencySet`) is the sole GPU execution backend on macOS 26+
-Apple Silicon devices supporting `MTLGPUFamilyMetal4`. Legacy Metal 3 fallback
-paths and `DXMT9_METAL4` have been removed.
+Apple Silicon devices supporting `MTLGPUFamilyMetal4`.
 
 See [DirectWireEncode requirements](../../specs/backend/direct-wire-encode/requirements.md)
 and [qualification gaps](../../specs/backend/direct-wire-encode/gap.md).

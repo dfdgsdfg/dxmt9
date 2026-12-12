@@ -10,11 +10,9 @@ tags: [specs, backend, shared-ring, spec]
 ## Execution architecture
 
 [DirectWireEncode](direct-wire-encode/spec.md) over a **Shared-Ring Flat Opcode
-Stream** is the sole target backend execution architecture. `SegmentedTransportV1`
-remains only as a temporary negotiated migration baseline under
-`D9CCommandChunkNegotiation`. The serial final-slot, replay-offload,
-FrameGraph, RenderTape, CPU-ready, EncodeSession, and parallel-pass providers
-are retired, not fallback modes.
+Stream** targeting Metal 4 (`MTL4CommandQueue`, `MTL4CommandBuffer`,
+`MTL4RenderCommandEncoder`, `MTL4ArgumentTable`, `MTL4Compiler`, `MTL4Archive`,
+and `MTLResidencySet`) is the sole backend execution architecture.
 
 Prior art and design mapping are documented in
 [`docs/research/shared-ring-flat-opcode-stream.md`](../../docs/research/shared-ring-flat-opcode-stream.md).

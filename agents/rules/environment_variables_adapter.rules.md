@@ -13,9 +13,3 @@ unless documented otherwise. See the index for global notes.
 | `DXMT_ADAPTER_VENDOR_ID` | Override vendor-id (numeric) | system |
 | `DXMT_ADAPTER_DEVICE_ID` | Override device-id (numeric) | system |
 | `DXMT_ADAPTER_DRIVER` | Override driver string | system |
-
-## Compatibility
-
-| Var | Purpose | Default |
-|---|---|---|
-| `DXMT_COMPAT_HUD` | Enable Compat HUD overlay | `0` |

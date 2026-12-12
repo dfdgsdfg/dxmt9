@@ -135,11 +135,7 @@ does not apply to this boundary's fields.
 What crosses: the running process's log stream (stderr,
 `DXMT_LOG_PATH`), the `.gputrace` bundle when
 `DXMT_METAL_CAPTURE_FRAME`/`PATH` fired, and any `DXMT9_DUMP_*`
-sidecar files (geometry payloads, depth attachment dumps). The planned
-Render Tape path additionally crosses as an in-progress ordered checkpoint,
-canonical wire/direct-control journal, and content-addressed resource blobs;
-it is not valid at this boundary until the producer seals it after proving
-checkpoint consistency and resource closure. The
+sidecar files (geometry payloads, depth attachment dumps). The
 consumer must not read GPU-side content out of a capture layer that
 was never inserted ([frame capture procedure](../../../agents/skills/gputrace/references/frame-capture.md)); a
 `probe`-domain script's file-capture preflight is the in-band signal

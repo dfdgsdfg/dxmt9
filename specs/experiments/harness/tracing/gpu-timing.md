@@ -21,7 +21,7 @@ depend on SDK types. Metal objects remain in unix/provider code.
 
 | Level | Measurement source | Meaning and limits |
 |---|---|---|
-| Command buffer | `MTLCommandBuffer.GPUStartTime` / `GPUEndTime`, read after completion. | Driver-reported execution interval for that command buffer; not submit-to-callback latency or displayed frame time. |
+| Command buffer / pass | `MTL4CounterHeap` timestamp samples resolved at command-buffer completion. | Driver-reported execution interval for that command buffer/pass; not submit-to-callback latency or displayed frame time. |
 | Encoder/pass-stage | Timestamp counter samples at supported encoder/pass stage boundaries. | Interval between the declared sampling points; not automatically whole-pass duration or exclusive stage cost. |
 | Draw detail | Separately selected timestamp sampling where the device/API supports the required points. | Intrusive bounded diagnostic; absence of support remains unsupported. |
 

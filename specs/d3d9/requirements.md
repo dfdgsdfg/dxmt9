@@ -656,8 +656,7 @@ swap chains produced by an Ex-created device may expose
 
 The core must follow the DXMT-shaped performance boundary: D3D9 API calls
 record dirty-delta state and emit flat POD opcodes on the PE side directly into
-the negotiated shared-memory ring (or `SegmentedTransportV1` only during
-cutover), while unix-side Metal execution runs asynchronously on the Encode
+the negotiated shared-memory ring, while unix-side Metal 4 execution runs asynchronously on the Encode
 thread.
 
 The detailed PE state-domain, append/commit, identity, observer, and evidence

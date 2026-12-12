@@ -108,7 +108,7 @@ a `file:line` anchor checked against the live tree.
 | `PresentParameters` MultiSampleQuality/Flags/FullScreen_RefreshRateInHz plumbed (closed 2026-05-24) | C.12#1,#9 | `include/dxmt9/core_constants.hpp` + `ppFromC`; gate `dxmt9-core-format-caps-spec` |
 | COM stub regression gates: CheckResourceResidency, Get/SetGPUThreadPriority (native, closed 2026-05-24) | D.* | `tests/native/core/core_device_com_spec.cpp`; gate `dxmt9-core-device-com-spec` |
 | `DF16`/`DF24` vendor depth-as-texture accepted + wired to Metal depth (closed 2026-05-24) | C.5 | `device_c_format_utils.cpp`/`core_format.cpp`/`dxmt9_format_convert.cpp`/`core_format_utils.cpp`; gate `dxmt9-core-format-caps-spec` |
-| TSS `COLORARG0`/`ALPHAARG0` + MULTIPLYADD/LERP triadic ops, arg0 default `D3DTA_CURRENT` (closed 2026-05-24) | B.10#10 | `dxmt9_ffp_shaders.cpp`/`core_draw.cpp`; gates `dxmt9-ffp-triadic-msl-spec` + tss_multiplyadd/lerp/alpha_lerp GPU readbacks |
+| TSS `COLORARG0`/`ALPHAARG0` + MULTIPLYADD/LERP triadic ops, arg0 default `D3DTA_CURRENT` (closed 2026-05-24) | B.10#10 | `dxmt9_ffp_shaders.cpp`/`core_ffp_keys.cpp`; gates `dxmt9-ffp-triadic-msl-spec` + tss_multiplyadd/lerp/alpha_lerp GPU readbacks |
 | `D32_LOCKABLE` (84) + `Q16W16V16U16` (110) formats end-to-end (closed 2026-05-24) | C.12#7 | mirror D32F_LOCKABLE→Depth32Float / A16B16G16R16→RGBA16Snorm; gate `dxmt9-core-format-caps-spec`. Caveat: Q16W16V16U16 FormatInfo mirrors its analog's `renderTarget=true` — real D3D9 may not advertise RT for it (minor caps over-report) |
 | `ATOC` alpha-to-coverage — classification + behavioral (closed 2026-05-24) | C.5 | R-FORMAT-13; `RS_ADAPTIVETESS_Y`(181) ATOC/A2M1/A2M0 token → PSO `alphaToCoverage` bit → bridge `alphaToCoverageEnabled` (already exposed). `3293e39`, gate `dxmt9-backend-pipeline-key-spec` |
 | `NULL` colorless render target — classification + runtime depth-only probe (closed 2026-05-29) | C.5 | R-FORMAT-12; no color backing, `beginRenderPass` omits color attachment, Lock/readback→INVALIDCALL. Gates: `dxmt9-resource-format-boundary-spec`, `dxmt9-null-rt-attachment-spec`, `dxmt9-shader-corpus-render_state-dxmt9_null_rt_depth_occlusion_readback`. |
@@ -119,7 +119,7 @@ a `file:line` anchor checked against the live tree.
 | `D3DCLIPSTATUS9` Set/GetClipStatus — Wine-matching stub + defined default (closed 2026-05-24) | B.8/D.* | `6f190b9`+`fbfd917` (A'); reject null, accept-without-store, GetClipStatus returns the defined all-visible default. No HW clip-flag accumulation exists (matches wined3d). Gate `dxmt9-core-device-com-spec` (native) + `d3d9_device_misc.cpp` (conformance, compiles; Wine-run deferred). |
 | COM silent-`S_OK` stub gates — SetNPatchMode/GetNPatchMode, DeletePatch, Set/GetClipStatus (closed 2026-05-24) | D.* | `6f190b9`; conformance gates in `d3d9_device_misc.cpp` pin the documented no-op/INVALIDCALL contracts (compiles in the win32 PE build; Wine-run validation deferred). |
 | Shader dst modifiers `_SATURATE`, `_PARTIALPRECISION`, and `_MSAMPCENTROID` | A.6 | `_SATURATE` clamps destination values, `_PARTIALPRECISION` remains decoded metadata but executes at full precision until a proved precision plan selects `Half`, and `_MSAMPCENTROID` marks matching PS inputs as `[[centroid_perspective]]`; gate `shader_transform_spec.cpp:testD3DBCDestModifierPartialPrecisionUsesFullPrecision`, `testPs30CentroidInputModifierLowersToMslInterpolation`, and `test_visual_process_vertices_xyzhw_policy` |
-| `D3DRS_COLORVERTEX` FFP material-source gate | B.1 | `src/d3d9/core_draw.cpp:2169-2170`; gate `ffp_key_determinism_spec.cpp` |
+| `D3DRS_COLORVERTEX` FFP material-source gate | B.1 | `src/d3d9/core/core_ffp_keys.cpp:2169-2170`; gate `ffp_key_determinism_spec.cpp` |
 | D3D9 initial state defaults | B.1/B.2/B.3 | `DeviceState::reset()` now uses `FOGVERTEXMODE=NONE`, `FOGSTART=0.0f`, and full-width stencil masks; device construction/reset derives `ZENABLE` from `EnableAutoDepthStencil`; getter fallbacks expose FILLMODE, TEXTUREFACTOR, point/tessellation, and TSS ARG0 defaults without expanding hot draw snapshots. Full native matrix: `state_draw_transform_spec:testInitialD3D9StateMatrix`; PE TSS defaults: `test_texture_stage_states`. |
 | Missing NORMAL FFP lighting contract | B.1/B.5 | FFP MSL emits a zero lighting normal when the declaration has no NORMAL, including POSITIONT and no-layout fallback paths, so all light dot products are zero as required; gate `core_ffp_state_key_spec:testFixedFunctionDeclarationMissingInputsEmitD3DDefaults`. |
 | DITHER capability consistency | C.7 | `RasterCaps` no longer advertises `D3DPRASTERCAPS_DITHER` while `D3DRS_DITHERENABLE` remains shadow-only; `core_format_caps_spec` pins the R-CAPS-1 contract. |
@@ -596,7 +596,7 @@ Anchors are the **first defining or emitting** line; for opcodes the audit table
 | DITHERENABLE | 26 | ⚠️ `kRsDitherEnable` | ✅ | ⚠️ | accepted no-op | ✅ state_draw_transform_spec initial matrix + round-trip policy | Default FALSE; `RasterCaps` deliberately clears DITHER so this no-op is not advertised as implemented |
 | ALPHABLENDENABLE | 27 | ✅ `core::RS_ALPHABLEND_ENABLE` (core_constants.hpp:386) | ✅ | ⚠️ | ✅ `dxmt9_pipeline_cache.cpp:143` | ✅ blend_op_family_spec | |
 | FOGENABLE | 28 | ✅ `core::RS_FOG_ENABLE` (core_constants.hpp:355) | ✅ | ⚠️ | ✅ `dxmt9_draw_state.cpp:179` | ⚠️ via ffp key | |
-| SPECULARENABLE | 29 | ✅ `core::RS_SPECULAR_ENABLE` (core_constants.hpp:347) | ✅ | ⚠️ | ✅ `core_draw.cpp:2152` (FFP key.specularEnabled) | ✅ ffp_key_determinism_spec:66 | |
+| SPECULARENABLE | 29 | ✅ `core::RS_SPECULAR_ENABLE` (core_constants.hpp:347) | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:2152` (FFP key.specularEnabled) | ✅ ffp_key_determinism_spec:66 | |
 | (30 dead) | 30 | n/a | n/a | n/a | n/a | n/a | |
 | (31 dead) | 31 | n/a | n/a | n/a | n/a | n/a | |
 | (32 dead) | 32 | n/a | n/a | n/a | n/a | n/a | |
@@ -630,18 +630,18 @@ Anchors are the **first defining or emitting** line; for opcodes the audit table
 | WRAP6 | 134 | ⚠️ `kRsWrap6` | ✅ | ⚠️ | accepted no-op | ✅ state_draw_transform_spec:testWrapRenderStateRoundTrip | |
 | WRAP7 | 135 | ⚠️ `kRsWrap7` | ✅ | ⚠️ | accepted no-op | ✅ state_draw_transform_spec:testWrapRenderStateRoundTrip | |
 | CLIPPING | 136 | ✅ `core::RS_CLIPPING` | ✅ | ⚠️ | normal draws map `FALSE` to Metal depth clamp and suppress user clip-distance output; `ProcessVertices` also applies `FALSE` depth clamp; transformed SWVP line-list/strip and triangle-list/strip/fan fallback clips against viewport/depth/user planes and drops all-outside primitives; broader clipping edge cases remain deferred | ✅ state_draw_transform_spec:testClippingFalseSuppressesUserClipPlanes + encode_draw_recorder_spec + `test_visual_process_vertices_xyzhw_policy` | Default TRUE |
-| LIGHTING | 137 | ✅ `core::RS_LIGHTING` (core_constants.hpp:346) | ✅ | ⚠️ | ✅ `core_draw.cpp:1916,2150` (FFP key.lightingEnabled) | ✅ ffp_key_determinism_spec:65 | |
+| LIGHTING | 137 | ✅ `core::RS_LIGHTING` (core_constants.hpp:346) | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:1916,2150` (FFP key.lightingEnabled) | ✅ ffp_key_determinism_spec:65 | |
 | (138 dead) | 138 | n/a | n/a | n/a | n/a | n/a | |
 | AMBIENT | 139 | ✅ `core::RS_AMBIENT` (core_constants.hpp:360) | ✅ | ⚠️ | ✅ `dxmt9_draw_state.cpp:108` (uniform) | ⚠️ | |
 | FOGVERTEXMODE | 140 | ✅ `core::RS_FOG_FROM_VERTEX` | ✅ | ⚠️ | ✅ fog resolution/key | ✅ state_draw_transform_spec:testInitialD3D9StateMatrix + ffp_key_determinism_spec | Default D3DFOG_NONE |
-| COLORVERTEX | 141 | ⚠️ `kRsColorVertex` (core_state.cpp:358) | ✅ | ⚠️ | ✅ `core_draw.cpp:makeFfpVertexKey` gates color material sources | ✅ ffp_key_determinism_spec; state_draw_transform_spec:testAcceptedRenderStateRoundTripPolicies | Default TRUE; FALSE forces FFP material sources to material constants |
+| COLORVERTEX | 141 | ⚠️ `kRsColorVertex` (core_state.cpp:358) | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:makeFfpVertexKey` gates color material sources | ✅ ffp_key_determinism_spec; state_draw_transform_spec:testAcceptedRenderStateRoundTripPolicies | Default TRUE; FALSE forces FFP material sources to material constants |
 | LOCALVIEWER | 142 | ✅ `core::RS_LOCAL_VIEWER` | ✅ | ⚠️ | ✅ FFP specular and camera-space reflection texcoord generation select per-vertex or infinite-viewer formulas | ✅ core_ffp_state_key_spec:testFfpVertexCoordinateAndLightingContracts + ffp_key_determinism_spec | Default TRUE |
 | NORMALIZENORMALS | 143 | ✅ `core::RS_NORMALIZE_NORMALS` | ✅ | ⚠️ | ✅ transformed camera normal is normalized only for `TRUE`; lighting and generated normal/reflection texcoords share the result | ✅ core_ffp_state_key_spec:testFfpVertexCoordinateAndLightingContracts + ffp_key_determinism_spec | Default FALSE |
 | (144 dead) | 144 | n/a | n/a | n/a | n/a | n/a | |
-| DIFFUSEMATERIALSOURCE | 145 | ✅ `core::RS_DIFFUSE_MATERIAL_SOURCE` (core_constants.hpp:361) | ✅ | ⚠️ | ✅ `core_draw.cpp:2169` (FFP key.colorMaterialMode[2]) | ✅ ffp_key_determinism_spec:70 | |
-| SPECULARMATERIALSOURCE | 146 | ✅ `core::RS_SPECULAR_MATERIAL_SOURCE` (core_constants.hpp:362) | ✅ | ⚠️ | ✅ `core_draw.cpp:2173` (key.colorMaterialMode[3]) | ✅ ffp_key_determinism_spec:71 | |
-| AMBIENTMATERIALSOURCE | 147 | ✅ `core::RS_AMBIENT_MATERIAL_SOURCE` (core_constants.hpp:363) | ✅ | ⚠️ | ✅ `core_draw.cpp:2165` (key.colorMaterialMode[1]) | ✅ ffp_key_determinism_spec:69 | |
-| EMISSIVEMATERIALSOURCE | 148 | ✅ `core::RS_EMISSIVE_MATERIAL_SOURCE` (core_constants.hpp:364) | ✅ | ⚠️ | ✅ `core_draw.cpp:2161` (key.colorMaterialMode[0]) | ✅ ffp_key_determinism_spec:68 | |
+| DIFFUSEMATERIALSOURCE | 145 | ✅ `core::RS_DIFFUSE_MATERIAL_SOURCE` (core_constants.hpp:361) | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:2169` (FFP key.colorMaterialMode[2]) | ✅ ffp_key_determinism_spec:70 | |
+| SPECULARMATERIALSOURCE | 146 | ✅ `core::RS_SPECULAR_MATERIAL_SOURCE` (core_constants.hpp:362) | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:2173` (key.colorMaterialMode[3]) | ✅ ffp_key_determinism_spec:71 | |
+| AMBIENTMATERIALSOURCE | 147 | ✅ `core::RS_AMBIENT_MATERIAL_SOURCE` (core_constants.hpp:363) | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:2165` (key.colorMaterialMode[1]) | ✅ ffp_key_determinism_spec:69 | |
+| EMISSIVEMATERIALSOURCE | 148 | ✅ `core::RS_EMISSIVE_MATERIAL_SOURCE` (core_constants.hpp:364) | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:2161` (key.colorMaterialMode[0]) | ✅ ffp_key_determinism_spec:68 | |
 | (149 dead) | 149 | n/a | n/a | n/a | n/a | n/a | |
 | (150 dead) | 150 | n/a | n/a | n/a | n/a | n/a | |
 | VERTEXBLEND | 151 | ✅ `core::RS_VERTEX_BLEND` | ✅ | ⚠️ | ✅ per-matrix WorldViewProjection, WorldView, and inverse-transpose normal transforms blend clip position, camera position, and camera normal | ✅ state_draw_transform_spec:testTransformMultiplicationOrderAndBlendSlots + core_ffp_state_key_spec + shader-runner vertex-blend corpus | |
@@ -649,8 +649,8 @@ Anchors are the **first defining or emitting** line; for opcodes the audit table
 | (153 dead) | 153 | n/a | n/a | n/a | n/a | n/a | |
 | POINTSIZE | 154 | ✅ `core::RS_POINTSIZE` | ✅ | ⚠️ | ✅ FFP and programmable VS without PSIZE/oPts use the uniform default | ✅ core_ffp_state_key_spec + core_shader_translator_spec + shader-runner FFP point readback | |
 | POINTSIZE_MIN | 155 | ✅ `core::RS_POINTSIZE_MIN` | ✅ | ⚠️ | ✅ clamps both FFP and programmable VS point output | ✅ initial-state matrix + core_ffp_state_key_spec + core_shader_translator_spec | Default 1.0f |
-| POINTSPRITEENABLE | 156 | ✅ `core::RS_POINT_SPRITE_ENABLE` (core_constants.hpp:369) | ✅ | ⚠️ | ✅ `core_draw.cpp:2209,2253` (FFP key.pointSpriteEnabled), `ffp_shaders.cpp:736,812` | ⚠️ ef3ec91 (P1-4) | |
-| POINTSCALEENABLE | 157 | ✅ `core::RS_POINT_SCALE_ENABLE` (core_constants.hpp:370) | ✅ | ⚠️ | ✅ `core_draw.cpp:2212` (key.pointScaleEnabled) | ⚠️ ef3ec91 (P1-4) | |
+| POINTSPRITEENABLE | 156 | ✅ `core::RS_POINT_SPRITE_ENABLE` (core_constants.hpp:369) | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:2209,2253` (FFP key.pointSpriteEnabled), `ffp_shaders.cpp:736,812` | ⚠️ ef3ec91 (P1-4) | |
+| POINTSCALEENABLE | 157 | ✅ `core::RS_POINT_SCALE_ENABLE` (core_constants.hpp:370) | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:2212` (key.pointScaleEnabled) | ⚠️ ef3ec91 (P1-4) | |
 | POINTSCALE_A | 158 | ✅ `core::RS_POINTSCALE_A` | ✅ | ⚠️ | ✅ point uniform | ✅ initial-state matrix + core_ffp_state_key_spec | Default 1.0f |
 | POINTSCALE_B | 159 | ✅ `core::RS_POINTSCALE_B` (core_constants.hpp:372) | ✅ | ⚠️ | ✅ `dxmt9_draw_state.cpp:163` | ⚠️ ef3ec91 | |
 | POINTSCALE_C | 160 | ✅ `core::RS_POINTSCALE_C` (core_constants.hpp:373) | ✅ | ⚠️ | ✅ `dxmt9_draw_state.cpp:165` | ⚠️ ef3ec91 | |
@@ -660,7 +660,7 @@ Anchors are the **first defining or emitting** line; for opcodes the audit table
 | (164 dead) | 164 | n/a | n/a | n/a | n/a | n/a | |
 | DEBUGMONITORTOKEN | 165 | ❌ not defined | ✅ shadow generic | ⚠️ | ❌ | ❌ | DEBUG-time only; no D3D9 behavior on retail |
 | POINTSIZE_MAX | 166 | ✅ `core::RS_POINTSIZE_MAX` | ✅ | ⚠️ | ✅ clamps both FFP and programmable VS point output | ✅ initial-state matrix + core_ffp_state_key_spec + core_shader_translator_spec | Default `caps.MaxPointSize` (64.0f) |
-| INDEXEDVERTEXBLENDENABLE | 167 | ✅ `core::RS_INDEXED_VERTEX_BLEND_ENABLE` (core_constants.hpp:375); also `kRsIndexedVertexBlendEnable` alias | ✅ | ⚠️ | ✅ `core_draw.cpp:2203` (key.indexedVertexBlend) | ✅ ffp_key_determinism_spec:76,226 | |
+| INDEXEDVERTEXBLENDENABLE | 167 | ✅ `core::RS_INDEXED_VERTEX_BLEND_ENABLE` (core_constants.hpp:375); also `kRsIndexedVertexBlendEnable` alias | ✅ | ⚠️ | ✅ `core_ffp_keys.cpp:2203` (key.indexedVertexBlend) | ✅ ffp_key_determinism_spec:76,226 | |
 | COLORWRITEENABLE | 168 | ✅ `core::RS_COLOR_WRITE_ENABLE` (core_constants.hpp:384) | ✅ | ⚠️ | ✅ `dxmt9_pipeline_cache.cpp:162` | ⚠️ implicit via blend key | |
 | (169 dead) | 169 | n/a | n/a | n/a | n/a | n/a | |
 | TWEENFACTOR | 170 | ⚠️ `kRsTweenFactor` (core_state.cpp:364) | ✅ | ⚠️ | ❌ not consumed (no FFP tween path) | 🚫 | |
@@ -754,7 +754,7 @@ Each entry below is replicated across stage 0..7 (8 stages × table). Backend-re
 
 | TS name | Code | defined | PE-shadow | chunk | backend-read | test | Notes |
 |---|---|---|---|---|---|---|---|
-| VIEW | 2 | ✅ `core::XFORM_VIEW` (core_constants.hpp:452); `transformStateFromD3D` maps 2→XFORM_VIEW (device_c_format_utils.cpp:355) | ✅ `transformShadow`, slot derived via `FixedTransformTable::slotForState` (d3d9_pe_state_shadow.hpp:189) | ✅ dedicated field `D9CDrawPacketTransform` (`device_c.h:245`, packet array `:336-337`) | ✅ `core_draw.cpp:2185+` derives WVP; `state_draw_transform_spec:789,869` | ✅ state_draw_transform_spec, core_d3d9_multiply_transform_spec | |
+| VIEW | 2 | ✅ `core::XFORM_VIEW` (core_constants.hpp:452); `transformStateFromD3D` maps 2→XFORM_VIEW (device_c_format_utils.cpp:355) | ✅ `transformShadow`, slot derived via `FixedTransformTable::slotForState` (d3d9_pe_state_shadow.hpp:189) | ✅ dedicated field `D9CDrawPacketTransform` (`device_c.h:245`, packet array `:336-337`) | ✅ `core_ffp_keys.cpp:2185+` derives WVP; `state_draw_transform_spec:789,869` | ✅ state_draw_transform_spec, core_d3d9_multiply_transform_spec | |
 | PROJECTION | 3 | ✅ `core::XFORM_PROJECTION` (core_constants.hpp:453); maps 3→XFORM_PROJECTION (device_c_format_utils.cpp:356) | ✅ | ✅ dedicated | ✅ | ✅ state_draw_transform_spec:790,870 | |
 | TEXTURE0 | 16 | ✅ `core::XFORM_TEXTURE_BASE+0` (core_constants.hpp:454); maps via `XFORM_TEXTURE_BASE + (state-16)` (device_c_format_utils.cpp:361) | ✅ | ✅ dedicated | ✅ `state_draw_transform_spec:624,663` exercises XFORM_TEXTURE_BASE | ✅ state_draw_transform_spec:624 | |
 | TEXTURE1 | 17 | ✅ XFORM_TEXTURE_BASE+1 | ✅ | ✅ | ✅ | ⚠️ | |

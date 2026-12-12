@@ -96,8 +96,7 @@ See the [performance overview](docs/perfomance/overview.md) for methodology and
 and [3DMark06 WineD3D baseline](docs/perfomance/baselines/baselines-3dmark06-wined3d.05.md)
 and [Sikarugir D9VK/MoltenVK baseline](docs/perfomance/baselines/baselines-d9vk-moltenvk.06.md)
 and [SFIV WineD3D baseline](docs/perfomance/baselines/baselines-sfiv-wined3d.07.md)
-for the measurements and limitations. [One frame end to end](docs/perfomance/frame-lifecycle.md)
-shows where the frame time goes.
+for the measurements and limitations.
 
 ## Requirements
 

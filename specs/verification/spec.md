@@ -9,19 +9,17 @@ tags: [specs, verification, spec]
 
 ## Architecture and ownership
 
-DirectWireEncode is the sole documented execution architecture. Former replay,
-final-slot, frame-graph, tape, session, and parallel-pass models are retired.
+DirectWireEncode on Metal 4 is the sole execution architecture.
 
 PE owns recording and StateBlock semantics, unix ingress owns validation and
-capture, the bounded FIFO owns ordering, Encode owns Metal/state, and GPU/Finish
-owns sequence completion/reclaim. Presenter and tracing retain their independent
-protocol models. Retained queue/encoder models express shared safety contracts,
-not permission to restore an alternative execution provider.
+capture, the bounded FIFO owns ordering, Encode owns Metal 4/state, and
+GPU/Finish owns sequence completion/reclaim. Presenter and tracing retain their
+independent protocol models.
 
 ## Exact active TLC inventory
 
-The runner `scripts/check/verify_tla.sh` declares **82 safety models + 4 progress
-configurations + 218 expected counterexamples = 304 configurations**. Every
+The runner `scripts/check/verify_tla.sh` declares **79 safety models + 4 progress
+configurations + 194 expected counterexamples = 277 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.
@@ -32,7 +30,7 @@ standalone safety models.
 | Queue, SPSC & shared rings | [`CommandQueue`](tla/CommandQueue.tla), [`ConcurrentProgressSignals`](tla/ConcurrentProgressSignals.tla), [`QueueLifecycleRefinement`](tla/QueueLifecycleRefinement.tla), [`StateBlockOrderedReplay`](tla/StateBlockOrderedReplay.tla), [`SharedCommandRing`](tla/SharedCommandRing.tla), [`SharedCommandRingDoorbell`](tla/SharedCommandRingDoorbell.tla), [`SharedUploadRing`](tla/SharedUploadRing.tla), [`DirectRingPayloadAndUploadCommit`](tla/DirectRingPayloadAndUploadCommit.tla), [`ChunkSharedHandlesAndRingCacheLine`](tla/ChunkSharedHandlesAndRingCacheLine.tla), [`ZeroCopyUmaRingAndRename`](tla/ZeroCopyUmaRingAndRename.tla), [`UmaTextureUploadAndDynamicStream`](tla/UmaTextureUploadAndDynamicStream.tla), [`UmaSliceOverrideAndRingFlush`](tla/UmaSliceOverrideAndRingFlush.tla), [`DirectDynamicSlabRingAndConstBuckets`](tla/DirectDynamicSlabRingAndConstBuckets.tla), [`DenseResourceIdAndSpscQueue`](tla/DenseResourceIdAndSpscQueue.tla), [`ConstRingCrossCbRetentionAndPresentPacing`](tla/ConstRingCrossCbRetentionAndPresentPacing.tla), [`ConstBankSliceCacheRetention`](tla/ConstBankSliceCacheRetention.tla), [`SharedRingPresentPacingAndLazyArena`](tla/SharedRingPresentPacingAndLazyArena.tla) |
 | Resources & synchronization | [`ResourceLifetime`](tla/ResourceLifetime.tla), [`WireObjectRegistry`](tla/WireObjectRegistry.tla), [`DirectWireWarmPinCache`](tla/DirectWireWarmPinCache.tla), [`LockFreeHandleCache`](tla/LockFreeHandleCache.tla), [`BufferBackingVersioning`](tla/BufferBackingVersioning.tla), [`DynamicBufferStagedRingRefinement`](tla/DynamicBufferStagedRingRefinement.tla), [`NoOverwriteByteRange`](tla/NoOverwriteByteRange.tla), [`LockScopeRefinement`](tla/LockScopeRefinement.tla), [`ProducerMarkReclaim`](tla/ProducerMarkReclaim.tla), [`SurfaceUploadRing`](tla/SurfaceUploadRing.tla), [`InlineTextureStaging`](tla/InlineTextureStaging.tla), [`HeapUntrackedAndMirrorDedup`](tla/HeapUntrackedAndMirrorDedup.tla), [`AutogenMipGeneration`](tla/AutogenMipGeneration.tla) |
 | Metal 4, PSO & encoders | [`DrawPsoIdentity`](tla/DrawPsoIdentity.tla), [`PsoSlotPublication`](tla/PsoSlotPublication.tla), [`AsyncPsoPrefetch`](tla/AsyncPsoPrefetch.tla), [`FunctionConstantSpecialization`](tla/FunctionConstantSpecialization.tla), [`VsConstantBankSplit`](tla/VsConstantBankSplit.tla), [`EncoderLifecycle`](tla/EncoderLifecycle.tla), [`Metal4CommandAllocatorAndSync`](tla/Metal4CommandAllocatorAndSync.tla), [`Metal4ArchiveAndCrossFrameElision`](tla/Metal4ArchiveAndCrossFrameElision.tla), [`LayeredArchiveMultiGenAndSubBankConsts`](tla/LayeredArchiveMultiGenAndSubBankConsts.tla), [`ShaderDualBackendCache`](tla/ShaderDualBackendCache.tla), [`UnifiedShaderIrPipeline`](tla/UnifiedShaderIrPipeline.tla), [`SelectiveFp16AndAirDynamicBankSwitch`](tla/SelectiveFp16AndAirDynamicBankSwitch.tla) |
-| PE recorder & StateBlock | [`PeRecorderCommit`](tla/PeRecorderCommit.tla), [`PeRecorderScalarProjection`](tla/PeRecorderScalarProjection.tla), [`PeRecorderSemanticProjection`](tla/PeRecorderSemanticProjection.tla), [`PeRecorderSettlement`](tla/PeRecorderSettlement.tla), [`PeRecorderTransition`](tla/PeRecorderTransition.tla), [`PeStateBlockTransaction`](tla/PeStateBlockTransaction.tla), [`PeStateBlockValues`](tla/PeStateBlockValues.tla), [`SegmentedTransportV1`](tla/SegmentedTransportV1.tla) |
+| PE recorder & StateBlock | [`PeRecorderCommit`](tla/PeRecorderCommit.tla), [`PeRecorderSettlement`](tla/PeRecorderSettlement.tla), [`PeRecorderTransition`](tla/PeRecorderTransition.tla), [`PeStateBlockTransaction`](tla/PeStateBlockTransaction.tla), [`PeStateBlockValues`](tla/PeStateBlockValues.tla) |
 | Presentation & WSI | [`DrawableToken`](tla/DrawableToken.tla), [`PresentFrameLatency`](tla/PresentFrameLatency.tla), [`PresentIdAba`](tla/PresentIdAba.tla), [`PresentCbSplit`](tla/PresentCbSplit.tla), [`WsiPresenterReplacement`](tla/WsiPresenterReplacement.tla) |
 | Queries | [`QuerySeqId`](tla/QuerySeqId.tla), [`QueryPublicationFence`](tla/QueryPublicationFence.tla), [`QueryCoveredPending`](tla/QueryCoveredPending.tla), [`QueryReplayReceipt`](tla/QueryReplayReceipt.tla), [`QueryInitializerFence`](tla/QueryInitializerFence.tla), [`QueryOcclusionResults`](tla/QueryOcclusionResults.tla), [`SharedQueryTable`](tla/SharedQueryTable.tla) |
 | Tracing | [`TracingBatchTransport`](tla/TracingBatchTransport.tla), [`TracingGpuRetirement`](tla/TracingGpuRetirement.tla), [`TracingSessionLifecycle`](tla/TracingSessionLifecycle.tla) |
@@ -47,7 +45,7 @@ standalone safety models.
 ### Expected counterexamples
 
 Every counterexample configuration declared in `scripts/check/verify_tla.sh`
-(209 total) must fail at its named runner predicate, rather than merely return
+(194 total) must fail at its named runner predicate, rather than merely return
 a nonzero process status. `ResourceLifetime` additionally requires the
 historical staged-upload/destroy/free trace. A negative control turning green
 is a verification failure. `scripts/check/verify_tla.sh` is the single

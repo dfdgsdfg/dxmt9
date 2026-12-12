@@ -16,9 +16,7 @@ and queue lifecycle markers. Analyze with
 
 | Var | Purpose | Default |
 |---|---|---|
-| `DXMT9_QUERY_COVERED_PENDING` | Experimental read-mostly backend polling. A bound eager receipt with a previously validated/woken FLUSH prefix and successfully completed initializer prefix may return Pending using conservative atomic observations, without the large queue mutex. New coverage, markers, initializer-only receipts, terminal/invalid cases and every possible success keep the authoritative locked path. Default OFF pending observer-OFF wild qualification. Backend census now includes `covered_pending` and `slow` totals; fast timing excludes the preceding atomic predicate. | `0` |
-| `DXMT9_QUERY_BACKEND_OBSERVER` | Independent cold `pollQueryFence` observer. `counts` records results and submission decisions; `1` adds one-in-64 elapsed timing for queue-mutex acquisition, progress/classification, deferred-marker work, request setup, pending-completion-mutex acquisition, decision, wake and exit. Existing-target vs already-submitted decisions are read under the existing mutex; submitted takes diagnostic precedence if both apply. Reports fixed-size totals and sampled maxima, at most 64 periodic plus final. Classification reads existing fields under their existing lock; no extra runtime lock, completion poll, wake, submit or wait is performed. Aggregation occurs after runtime mutex release. Deferred-marker paths may release/reacquire the queue mutex, so post-acquisition residence is not universally lock hold. OFF compiles phase hooks out behind cached mode gates. Samples are elapsed, not CPU or removable time; do not scale sums to whole-run costs. Independent of receipt/legacy observers. | `0` |
-| `DXMT9_QUERY_RECEIPT_OBSERVER` | Cold immutable receipt-attempt census at Info level. `counts` collects calls, FLUSH, route/fallback reason, immutable snapshot kind (unknown before qualification), and S_OK/S_FALSE/error/fallback; `1` additionally times one in 64 attempts. Sampled disjoint elapsed phases: admission capture, captured-raw replay wait, ledger/snapshot acquisition+copy, backend poll, final checks. No PE crossing or fallback global-drain time is included. Snapshot time is not a mutex-wait-only measurement; backend S_FALSE is not proof of GPU saturation. Fixed storage, at most 64 periodic reports plus final; enabled aggregation uses a mutex after normal polling, whose cost is excluded from reported phases. OFF performs one cached mode check and no observer state/clock/TLS/lock work. Timings are sampled elapsed intervals, not thread CPU or directly scalable totals; diagnostic FPS is not baseline FPS. Independent of `DXMT9_QUERY_OBSERVER`, whose rows still cover fallback only. | `0` |
+| `DXMT9_QUERY_COVERED_PENDING` | Experimental read-mostly backend polling. A bound eager receipt with a previously validated/woken FLUSH prefix and successfully completed initializer prefix may return Pending using conservative atomic observations, without the large queue mutex. New coverage, markers, initializer-only receipts, terminal/invalid cases and every possible success keep the authoritative locked path. Default OFF pending observer-OFF wild qualification. | `0` |
 | `DXMT9_METAL_OCCLUSION` | Bounded real GPU visibility candidate. BEGIN/END freeze immutable query membership at ordinary source boundaries; independent per-pass visibility contributions accumulate only after originating command-buffer success. Overlap/reissue/reset/release retain distinct result owners. Always uses actual END fences, even with async-policy override OFF. | `0` |
 | `DXMT9_QUERY_OBSERVER` | Cold bounded query evidence at Info level: core query kind (`0` event, `1` occlusion, `2` timestamp, `3` disjoint, `4` frequency), identity-qualified query/issue/reset epoch, flags/HRESULT, logical core sequence, authoritative backend fence (including initializer prefix and deferred marker owner), ordinary and initializer waterlines, and the END-return → actual publication → actual CB submit → successful completion timeline. Joined summaries retain first/last pending and S_OK poll times, poll counts and result bytes only after explicit completion; missing stages remain explicit. A fixed 128-summary store and recent 128-row evidence ring report evictions/drop totals; at most 128 Issue + 384 poll event lines, 64 periodic five-row summaries and a final summary. Periodic trigger is 4,096 polls. One initialization line establishes logger lifetime before the final-report owner. Legacy fences are explicitly non-authoritative. Observer-off reads no clock, constructs no report, and takes no diagnostic lock. Diagnostic FPS is not baseline FPS. | `0` |
 | `DXMT9_QUERY_OBSERVER_SKIP_ENDS` | With `DXMT9_QUERY_OBSERVER=1`, skip this many initial END rows from the joined summary store while continuing to retain bounded publication/submit/completion evidence and report the skipped total. Positive decimal only; unset, malformed and `0` retain every END. | `0` |
@@ -33,16 +31,8 @@ and queue lifecycle markers. Analyze with
 | `DXMT9_PERF_PSO_CACHE_DIAGNOSTICS` | Opt-in PSO-cache lookup/source-generation/source-library/slot-publication, bounded final-key cardinality, and pre-source VS/PS/clip/layout/declaration/stream-binding/FVF/depth/stencil identity decomposition. Requires `DXMT_PERF_COUNTERS=1`; disabled path performs only a cached gate and never allocates or reads key payloads | `0` |
 | `DXMT_PERF_COUNTERS_PERIODIC_PRESENTS` | Emit counters every N presents (numeric) | `0` |
 | `DXMT9_PERF_PROCESS_MEMORY_PRESENTS` | Opt-in low-frequency process-memory observer interval in encoded Presents; requires `DXMT_PERF_COUNTERS=1`. Positive decimal N samples Mach task RSS (`resident_size`), VM (`virtual_size`), physical footprint, and a flattened 64-bit VM-map walk clipped to `[0,4 GiB)` for mapped bytes and largest free gap. Results feed cumulative latest/peak counters; query failures are counted. Unset, malformed and `0` perform no Mach query, map walk, clock read, allocation, or counter write. Diagnostic only; never a promotion claim by itself. | `0` |
-| `DXMT9_PERF_COPY_MATERIALIZATION_LEDGER` | Opt-in bounded production ledger for actual byte copies versus semantic materialization events. Emits cumulative **binary-qualified** (`binary=pe owner=pe` and `binary=unix owner=unix`) class rows every 60 successfully published Presents, with one final non-full-interval report at device/queue destruction. | `0` |
 | `DXMT9_PERF_FRAME_SAMPLING` | Per-frame counter delta snapshots | `0` |
 | `DXMT9_PERF_UPLOAD_ARENA_LOCK_SPLIT` | Opt-in native-TID-qualified acquisition-wait and hold timing for `DeviceImpl::uploadBufferData/Range` queue mutexes and buffer HandleArena `update/updateMany/inspect/reclaimCompleted`. Emits cumulative `[dxmt9-upload-arena-lock]` rows at Info level every 60 process-global submitPresent calls. | `0` |
-| `DXMT9_PERF_VS_CONST_SETTER_RANGE` | Heavy opt-in PE-side companion to constant setter attribution. Aggregates `SetVertexShaderConstantF` app-call ranges and the flushed VS float constant records by current VS/PS shader hash, start, and count, emitting bounded `[dxmt9-perf-vs-const-setter-range]` lines at present/destructor. | `0` |
-| `DXMT_3DMARK05_DUMP_FRAMEGRAPH_DAG` | 3DMark05 perf wrapper default for `--dump-framegraph-dag`; writes renderer DAG dumps under `traces/<run-id>/analysis/dag` and runs `summarize_framegraph_dag.py` after the run when JSON files exist | `0` |
-| `DXMT_3DMARK05_DUMP_FRAMEGRAPH_DAG_FRAME` | Wrapper default for `--framegraph-dag-frame`; forwarded as `DXMT9_RENDERER_DUMP_DAG_FRAME`. If unset and DAG dumping is enabled, the wrapper scopes it to `--frame` to avoid unbounded 3DMark05 dumps | derived |
-| `DXMT_3DMARK05_DUMP_FRAMEGRAPH_DAG_FRAME_RADIUS` | Wrapper default for `--framegraph-dag-frame-radius`; forwarded as `DXMT9_RENDERER_DUMP_DAG_FRAME_RADIUS` | `0` |
-| `DXMT_3DMARK05_DUMP_FRAMEGRAPH_DAG_FORMATS` | Wrapper default for `--framegraph-dag-formats`; forwarded as `DXMT9_RENDERER_DUMP_DAG_FORMATS`. Keep `json` in the list if the wrapper post-run summary is desired | `json,mermaid` |
-| `DXMT_3DMARK05_DUMP_FRAMEGRAPH_DAG_OPTIMIZE` | Wrapper default for `--framegraph-dag-optimize`; forwarded as analysis-only `DXMT9_RENDERER_DUMP_DAG_OPTIMIZE` such as `passcoalesce` | unset |
-| `DXMT_3DMARK05_DUMP_FRAMEGRAPH_DAG_DRAWS` | Wrapper default for `--framegraph-dag-draws`; forwarded as `DXMT9_RENDERER_DUMP_DAG_DRAWS=1` when nonzero | `0` |
 | `DXMT_3DMARK05_REQUIRE_UNLOCKED` | 3DMark05 launcher guard: fail early when macOS reports `CGSSessionScreenIsLocked=Yes`, avoiding false black/factory-only perf captures. Set to `0` only for deliberate locked-session experiments | `1` |
 | `DXMT_3DMARK05_LANE` | Canonical reusable 3DMark05 selection: `gt1`, `gt2`, `gt3`, `graphics`, `cpu1`, `cpu2`, `cpu`, `score`, `feature`, `batch`, or `all`. The launcher appends the standard headless flags and records the resolved identity in `result.json:benchmark_lane` | `gt1` |
 | `DXMT_3DMARK05_ARGS` | Complete raw 3DMark05 argument override. When non-empty it takes precedence over `DXMT_3DMARK05_LANE`, receives no automatic headless suffix, and is recorded as lane `custom` | unset |
@@ -74,62 +64,12 @@ and queue lifecycle markers. Analyze with
 
 ### Ordered session-release trace
 
-With `DXMT9_CPU_SUPPLY_DRAW_SPLIT`, five sequential `DrawRunPhase` milestones
-add uniform/setup, flush-blit/hazard setup, pass entry, UP setup and binding-plan
-setup attribution inside each selected valid DrawRun. The analyzer subtracts
-nested encodeDraw from the remaining loop, not from the preparation phases.
-Pass entry includes exact hazard decisions and any encoder transition; the
-setup phase is not a complete hazard-cost measure. Missing milestones in old
-traces are unknown; partial/duplicate/out-of-order milestones are rejected.
-Skipped invalid commands remain unclassified. These extra clocks are diagnostic
-overhead, not a new runtime policy or a calibrated product-cost measurement.
-
-`DXMT9_CPU_SUPPLY_TRACE` also observes ordered release post, raw/policy/queue
+`DXMT9_CPU_SUPPLY_TRACE` observes ordered release post, raw/policy/queue
 identity, Encode action begin, acknowledgement and caller return. Existing
 window/capacity/overflow rules apply. `scripts/tools/analyze_session_release.py`
 pairs release-state owner and event ordinal, retains unique queue identity, and
 separates post-to-action, action-to-ack and ack-to-return wall time, plus
-same-thread posting/Encode CPU. It excludes terminal, consumer-only, stopped
-and boundary-clipped groups and rejects incomplete interior caller groups.
-Internal Encode producer-wait/cap releases have no synchronous posting endpoint.
-Consecutive retained ClosePass requests with the same sequence are a diagnostic
-population, **not** an epoch/pass-state witness permitting synchronization removal.
-No queue acquisition, writer commit, full-ring wait or subsequent SubmitAndWait
-GPU wait is included. Clocks run under the queue lock and perturb scheduling;
-this trace is not observer-OFF FPS evidence. No additional runtime knob.
-
-
-`DXMT9_QUERY_POLL_RECEIPTS` is retired and ignored, including `=0`.
-Immutable query replay receipts are unconditional production policy after
-H323/R648 and the user's visual confirmation. Missing or unsupported receipts
-still use the required global-drain compatibility path; this is not an opt-out.
-Matched performance and broader fault evidence remain open in the query gaps.
-
-`DXMT9_PERF_DRAW_PACKET_ACTUAL_CHANGE` is **not honored by the current HEAD**.
-It compared a draw packet's declared state bits against the unix-side
-`DeviceState` and bucketed actual-changing versus redundant deltas. The whole
-premise was the fat `D9CDrawPrimitivePacket`, which the PE legacy-record removal
-deleted: there is no packet delta to compare any more, only sparse canonical
-sections that carry exactly what the producer decided to emit. Removed together with its
-`drawPacketActualChangeMask` implementation, every `draw_packet_*` counter it
-fed, and the wrapper's `--probe-draw-packet-actual-change` flag;
-`summarize_3dmark05_perf.py` keeps its tolerant rows so historical `result.json`
-files still parse.
-
-Deleting the writer left the counters behind at first -- eighteen `draw_packet_*`
-fields with live `kCounterTable` rows and nothing writing them, reporting `0` on
-every `[dxmt9-perf]` line. Neither existing audit could see it: the table audit
-passed because the rows were present, and the callsite audit had nothing to check
-because the `count*()` declaration had gone with the function. A sweep for the
-same shape found **165** such fields in total, most of them orphaned when the
-legacy replay path was deleted (`commitChunkReplay*Record*`,
-`commitChunkDrawDelta*`, and the retired command-chunk fields). All are gone, and
-`scripts/check/audit_perf_counter_table.py` now checks the second direction --
-a field with a table row that no writer anywhere names -- so the shape cannot
-come back. A counter stuck at zero is worse than a missing one: it reads as
-*measured and negligible* rather than *not measured*. Do not schedule new
-runs with this env unless an equivalent sparse-section diagnostic is
-intentionally written, and update this file in the same change.
+same-thread posting/Encode CPU.
 
 ## Perfetto analysis surface
 
@@ -137,28 +77,13 @@ During an active trace, `DXMT9_PERF_FRAME_SAMPLING` projects the complete existi
 `CounterSnapshot` to Perfetto/SQLite, retaining the five original overview tracks.
 Counters are frame deltas; last GPU resource/PSO identifiers are exact latest-value
 annotations. Regressing counters clamp to zero and increment `regressed_fields`.
-This subset does not include every process counter or histogram. Existing output
-remains compatible. Encoded Present snapshots are not display timestamps, and
-historical `*CpuNs` elapsed timers are not native thread CPU. A zero in a gated
-detail field is not proof that the corresponding work was measured.
-
-`DXMT9_QUERY_BACKEND_OBSERVER` and `DXMT9_QUERY_RECEIPT_OBSERVER` share their
-existing locked totals with the wait category on the first call and existing
-periodic/final reports. Native `observer_mode=1` means counts-only; `2` means
-timing enabled with `timing_stride=64`. Totals cover process-lifetime observations,
-not only the trace window. A short late-starting trace may contain no report.
-
-`DXMT9_COMPAT_APPEND_DIAGNOSTICS` shares acquired snapshots with the encode
-category when a snapshot consumer runs. Enabled frame reports also pull that
-snapshot when append diagnostics are enabled. Native mode 1/2 retains parent/
-fine-phase selection. Values are cumulative, not frame deltas; nested phases
-must not be summed as exclusive time. No per-append trace events are added.
+Encoded Present snapshots are not display timestamps, and historical `*CpuNs`
+elapsed timers are not native thread CPU.
 
 Traced catalogue attempts automatically normalize selected CPU supply/wait
 files into the companion SQLite store, retaining detailed state and native CPU
 values. Workload log statistics remain queryable by source line when no clock
-is available. Legacy frame-window, decimation and observer switches retain their
-meaning; a shared output does not reduce their measurement overhead.
+is available.
 
 ## Shared trace consumers
 
@@ -168,8 +93,3 @@ queries or waits. Their existing environment gates, detail selection, Present
 windows and compatibility files remain authoritative. The default overview does
 not turn either detailed collector on. Wait counters are elapsed acquisition/body
 values observed at completion, not pure sleep or thread CPU.
-
-DXMT9_PERF_ENCODER_GPU_TIME and encoder-stage tracing share the supplied Metal
-attachment and cached timestamp pair when both select the same render pass.
-Legacy-only retains bulk resolve; shared capture resolves per pair. SDK-off does
-not require Perfetto. See [shared acquisition](../../specs/experiments/harness/tracing/shared-acquisition.md).

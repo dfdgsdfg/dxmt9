@@ -54,7 +54,7 @@ flowchart TD
 
     subgraph Metal["Metal / GPU"]
         PSO["PSO / DSS / Sampler cache"]
-        CB["MTLCommandBuffer (1..N sub-CBs)"]
+        CB["MTL4CommandBuffer (1..N sub-CBs)"]
         GPU["GPU execution"]
     end
 
@@ -112,12 +112,9 @@ flowchart LR
     S6 -->|"retire bulk slots & OP_RELEASE_OBJECT"| S7["Reclaimed"]
 ```
 
-- PE state shadows (`src/d3d9/d3d9_pe_state_shadow.hpp`,
-  `src/d3d9/d3d9_pe_const_shadow.hpp`) filter unchanged state before emitting
-  packets.
-- Transitionally, `D9CCommandChunkNegotiation` (`include/dxmt9/device_c.h`)
-  allows `SharedRingV1` and `SegmentedTransportV1` to coexist for differential
-  testing until `SharedRingV1` clears all promotion gates.
+- PE state shadows (`src/d3d9/pe/d3d9_pe_state_shadow.hpp`,
+  `src/d3d9/pe/d3d9_pe_const_shadow.hpp`) filter unchanged state before emitting
+  packets into the persistent `SharedCommandRing`.
 
 ---
 

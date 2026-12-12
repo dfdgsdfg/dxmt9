@@ -119,22 +119,7 @@ tokens bound accepted but incomplete present-bearing chunks by the configured
 maximum frame latency, and that an application present wait cannot return while
 the gate remains full unless shutdown has been requested.
 
-Requirement IDs `R-VERIF-2.11`–`2.23` and `2.25` are retired with their legacy
-execution providers; they must not be used to claim DirectWireEncode evidence.
-
-**R-VERIF-2.24** The fixed-role `SegmentedTransportV1` refinement must model
-exactly three ordered roles, `ReserveAll`/`AdoptAll` atomicity, and the later
-immutable semantic-batch to count/dedup to `ExactFixed` transport boundary.
-The bounded model must prove complete final-capacity reservation, pointer-free
-publication after the trusted in-process recorder boundary, retain/capacity/
-ledger conservation, one contiguous at-most-once pre-effect fallback, poison
-after adoption or effect, strict FIFO settlement, and reclaim wake/progress.
-Independent expected-failure configurations must expose partial adoption,
-fallback after effect, lost checkpoint, partial ledger, and missing wake. This
-model is protocol evidence only: it does not prove PE COM or bridge ABI bytes,
-allocator internals, Objective-C/Metal behavior, or final pixels. This remains
-transitional PE transport evidence during cutover to `SharedRingV1`, not a
-second rendering architecture.
+Requirement IDs `R-VERIF-2.11`–`2.25` are retired; they must not be used to claim DirectWireEncode evidence.
 
 **R-VERIF-2.26** *(Shared-ring transport, conditional doorbell, and
 stream-ordered lifecycle.)* The shared-ring formal models

@@ -71,13 +71,8 @@ bash scripts/check/verify_tla.sh
 - In `docs/perfomance/`, use standard Markdown links with explicit relative
   `.md` targets; do not add Obsidian/wiki-style `[[...]]` cross-references.
 - In `docs/perfomance/`, use `index.md` as the root entry point, keep
-  `overview.md` for the general dxmt9 performance model, keep
-  `overview-3dmark05-gt1.md` for the 3DMark05 GT1 investigation map, and use
+  `overview.md` for the general dxmt9 performance model, and use
   the shared root `log.md` for root-document maintenance history.
-- Keep `docs/perfomance/overview-3dmark05-gt1.md` as a cross-domain map only:
-  whole-experiment axes, current gates, and domain pointers. Move detailed
-  verdict tables, long synthesis, and experiment chronology into the owning
-  domain `overview.md` or `log.md`.
 - In `docs/perfomance/`, domain pages live under
   `docs/perfomance/<domain>/`: use `index.md` as the domain landing page,
   `overview.md` for the current compact conclusion, and `log.md` for older
