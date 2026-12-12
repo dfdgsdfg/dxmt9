@@ -240,11 +240,48 @@ enum class CapturedBufferSnapshotStatus : u8 {
 // MANAGED buffers rotate them on writable unlock/upload. Draw submissions
 // snapshot the concrete Metal buffer backing so already-recorded work does
 // not observe a later rotation of the same logical BufferHandle.
+// Movable atomic sequence watermark so per-chunk mark*UsesBatch can stamp
+// monotonically under a shared_lock (eliminating exclusive unique_lock
+// contention against ingress captureChunkBufferBindings). Moves only happen
+// under the arena unique_lock during insert or vector growth.
+struct AtomicSeqWatermark {
+  std::atomic<u64> value{0};
+
+  AtomicSeqWatermark() noexcept = default;
+  explicit AtomicSeqWatermark(u64 v) noexcept : value(v) {}
+  AtomicSeqWatermark(const AtomicSeqWatermark& other) noexcept
+      : value(other.value.load(std::memory_order_relaxed)) {}
+  AtomicSeqWatermark(AtomicSeqWatermark&& other) noexcept
+      : value(other.value.load(std::memory_order_relaxed)) {}
+  AtomicSeqWatermark& operator=(const AtomicSeqWatermark& other) noexcept {
+    value.store(other.value.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return *this;
+  }
+  AtomicSeqWatermark& operator=(AtomicSeqWatermark&& other) noexcept {
+    value.store(other.value.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return *this;
+  }
+  AtomicSeqWatermark& operator=(u64 v) noexcept {
+    value.store(v, std::memory_order_release);
+    return *this;
+  }
+  operator u64() const noexcept { return value.load(std::memory_order_acquire); }
+  u64 load() const noexcept { return value.load(std::memory_order_acquire); }
+  u64 stampUpper(u64 seqId) noexcept {
+    u64 cur = value.load(std::memory_order_relaxed);
+    while (seqId > cur &&
+           !value.compare_exchange_weak(cur, seqId, std::memory_order_acq_rel,
+                                        std::memory_order_relaxed)) {
+    }
+    return cur > seqId ? cur : seqId;
+  }
+};
+
 struct BufferRenameRingEntry {
   WMT::Reference<WMT::Buffer> buffer;
   void* contents = nullptr;  // shared-mode CPU pointer
   u64 gpuAddress = 0;
-  u64 lastUsedSeqId = 0;
+  AtomicSeqWatermark lastUsedSeqId{0};
   // One reference belongs to this ring entry; admitted raw chunks copy it
   // into ChunkBufferBindingSnapshot. A use_count above one therefore means
   // replay has not consumed every immutable snapshot of this backing yet.
@@ -271,7 +308,7 @@ struct BufferRecord {
   u64 gpuAddress = 0;
   std::vector<u8> shadow;
   bool destroyPending = false;
-  u64 lastUsedSeqId = 0;
+  AtomicSeqWatermark lastUsedSeqId{0};
   // Content revision invalidates derived immutable buffers, such as
   // cached reordered index buffers, without freeing in-flight entries.
   u64 contentRevision = 1;
@@ -333,7 +370,7 @@ struct TextureRecord {
   bool needsStagingBlit = false;
   bool isManagedDiscrete = false;
   bool destroyPending = false;
-  u64 lastUsedSeqId = 0;
+  AtomicSeqWatermark lastUsedSeqId{0};
   // R-BACK-14.* — heap-backed allocation tracking; same shape as
   // BufferRecord. `isHeapBacked` drives the encoder's useHeap dedup
   // path (collapses N useResource calls into a single useHeap per
@@ -372,7 +409,7 @@ struct SurfaceRecord {
   bool destroyPending = false;
   bool isMemoryless = false;
   std::uint8_t undefinedAspectMask = 0u;
-  u64 lastUsedSeqId = 0;
+  AtomicSeqWatermark lastUsedSeqId{0};
 };
 
 namespace detail {
@@ -531,6 +568,51 @@ public:
       fn(*record);
       return true;
     });
+  }
+
+  template <typename Fn>
+  bool updateMetadataShared(u64 handleValue, Fn&& fn) {
+    if (!decode(handleValue)) {
+      return false;
+    }
+    std::shared_lock lock(mutex_);
+    auto* record = findUnlocked(handleValue);
+    if (!record) {
+      return false;
+    }
+    fn(*record);
+    return true;
+  }
+
+  template <typename Fn>
+  std::size_t updateManyMetadataShared(std::span<const core::Handle> handles, Fn&& fn) {
+    std::shared_lock lock(mutex_);
+    std::size_t updated = 0;
+    for (const auto handle : handles) {
+      auto* record = findUnlocked(handle.value);
+      if (!record) {
+        continue;
+      }
+      fn(*record);
+      ++updated;
+    }
+    return updated;
+  }
+
+  template <typename Item, typename Project, typename Fn>
+  std::size_t updateManyMetadataShared(std::span<const Item> items, Project&& project, Fn&& fn) {
+    std::shared_lock lock(mutex_);
+    std::size_t updated = 0;
+    for (const auto& item : items) {
+      const auto handleValue = project(item);
+      auto* record = findUnlocked(handleValue);
+      if (!record) {
+        continue;
+      }
+      fn(*record, item);
+      ++updated;
+    }
+    return updated;
   }
 
   template <typename Fn>

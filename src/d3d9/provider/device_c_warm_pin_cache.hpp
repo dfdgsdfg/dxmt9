@@ -6,7 +6,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <span>
 #include <vector>
 
@@ -20,8 +19,9 @@ namespace dxmt9::d3d9 {
 // Invariants (verified in specs/verification/tla/DirectWireWarmPinCache.tla):
 // 1. An entry with `activeCaptures > 0` or `lastUsedSeqId > completedSeqId`
 //    is NEVER evicted or swept.
-// 2. Evicted/swept/drained object Release() callbacks are invoked strictly AFTER
-//    releasing `mutex_` so lock ordering cannot invert with wrapper teardown.
+// 2. Callers serialize access externally (`sharedCommandIngestMutex` on the
+//    hot shared-ring ingress path, and quiescent queue drain for `drainAll()`),
+//    eliminating per-chunk internal mutex acquisitions.
 // 3. `drainAll()` runs only after the GPU queue has drained idle (Reset / ~D9CDevice).
 class DirectWireWarmPinCache {
 public:
@@ -51,7 +51,6 @@ public:
     outUniqueMissEntries.clear();
     if (count == 0u) return;
 
-    std::lock_guard lock(mutex_);
     const std::uint64_t gen = ++captureGen_;
     for (std::size_t i = 0u; i < count; ++i) {
       const auto& h = wireHandles[i];
@@ -102,81 +101,77 @@ public:
     outAttachFallbackOwner.assign(total, 0u);
     if (uniqueCount == 0u) return;
 
-    struct PendingRelease {
-      void* object = nullptr;
-      direct_wire::DirectWireOwner::Release release = nullptr;
-    };
-    std::vector<PendingRelease> toRelease;
-    std::vector<std::uint8_t> groupCached(uniqueCount, 0u);
-    {
-      std::lock_guard lock(mutex_);
-      for (std::size_t m = 0u; m < uniqueCount; ++m) {
-        const auto& h = wireHandles[uniqueMissIndices[m]];
-        void* obj = resolvedUniqueObjects[m];
-        const auto relFn = thunkFn(h.kind);
-        if (!obj || !relFn) continue;
+    auto& toRelease = pendingReleasesScratch_;
+    toRelease.clear();
+    auto& groupCached = groupCachedScratch_;
+    groupCached.assign(uniqueCount, 0u);
+    for (std::size_t m = 0u; m < uniqueCount; ++m) {
+      const auto& h = wireHandles[uniqueMissIndices[m]];
+      void* obj = resolvedUniqueObjects[m];
+      const auto relFn = thunkFn(h.kind);
+      if (!obj || !relFn) continue;
 
-        std::uint32_t slot = 0u;
-        if (findLocked(h.kind, h.generation, h.objectId, slot)) {
-          auto& e = entries_[slot];
-          ++e.activeCaptures;
-          e.idlePresents = 0u;
-          outTouchedSlots.push_back(slot);
-          toRelease.push_back({obj, relFn});
-          groupCached[m] = 1u;
-          continue;
-        }
+      std::uint32_t slot = 0u;
+      if (findLocked(h.kind, h.generation, h.objectId, slot)) {
+        auto& e = entries_[slot];
+        ++e.activeCaptures;
+        e.idlePresents = 0u;
+        outTouchedSlots.push_back(slot);
+        toRelease.push_back({obj, relFn});
+        groupCached[m] = 1u;
+        continue;
+      }
 
-        const std::size_t base = hashKey(h.kind, h.generation, h.objectId);
-        std::size_t emptySlot = kCapacity;
-        std::size_t evictSlot = kCapacity;
-        std::uint64_t oldestSeq = std::numeric_limits<std::uint64_t>::max();
-        for (std::size_t p = 0u; p < kMaxProbes; ++p) {
-          const std::size_t idx = (base + p) & (kCapacity - 1u);
-          const auto& e = entries_[idx];
-          if (!e.occupied) {
-            emptySlot = idx;
-            break;
-          }
-          if (e.activeCaptures == 0u && e.lastUsedSeqId <= completedSeqId &&
-              e.lastUsedSeqId < oldestSeq) {
-            oldestSeq = e.lastUsedSeqId;
-            evictSlot = idx;
-          }
+      const std::size_t base = hashKey(h.kind, h.generation, h.objectId);
+      std::size_t emptySlot = kCapacity;
+      std::size_t evictSlot = kCapacity;
+      std::uint64_t oldestSeq = std::numeric_limits<std::uint64_t>::max();
+      for (std::size_t p = 0u; p < kMaxProbes; ++p) {
+        const std::size_t idx = (base + p) & (kCapacity - 1u);
+        const auto& e = entries_[idx];
+        if (!e.occupied) {
+          emptySlot = idx;
+          break;
         }
-        const std::size_t chosen = emptySlot < kCapacity ? emptySlot : evictSlot;
-        if (chosen < kCapacity) {
-          auto& dst = entries_[chosen];
-          if (dst.occupied) {
-            toRelease.push_back({dst.object, dst.release});
-            ++evictions_;
-            --liveEntries_;
-          }
-          dst.objectId = h.objectId;
-          dst.object = obj;
-          dst.release = relFn;
-          dst.lastUsedSeqId = 0u;
-          dst.lastTouchedCaptureGen = 0u;
-          dst.kind = h.kind;
-          dst.generation = h.generation;
-          dst.activeCaptures = 1u;
-          dst.idlePresents = 0u;
-          dst.occupied = true;
-          ++liveEntries_;
-          outTouchedSlots.push_back(static_cast<std::uint32_t>(chosen));
-          groupCached[m] = 1u;
-        } else {
-          // Probe bucket saturated with active/in-flight handles: transfer the
-          // single retained reference for this unique handle to the first
-          // occurrence's DirectWireOwner.
-          outAttachFallbackOwner[uniqueMissIndices[m]] = 1u;
+        if (e.activeCaptures == 0u && e.lastUsedSeqId <= completedSeqId &&
+            e.lastUsedSeqId < oldestSeq) {
+          oldestSeq = e.lastUsedSeqId;
+          evictSlot = idx;
         }
+      }
+      const std::size_t chosen = emptySlot < kCapacity ? emptySlot : evictSlot;
+      if (chosen < kCapacity) {
+        auto& dst = entries_[chosen];
+        if (dst.occupied) {
+          toRelease.push_back({dst.object, dst.release});
+          ++evictions_;
+          --liveEntries_;
+        }
+        dst.objectId = h.objectId;
+        dst.object = obj;
+        dst.release = relFn;
+        dst.lastUsedSeqId = 0u;
+        dst.lastTouchedCaptureGen = 0u;
+        dst.kind = h.kind;
+        dst.generation = h.generation;
+        dst.activeCaptures = 1u;
+        dst.idlePresents = 0u;
+        dst.occupied = true;
+        ++liveEntries_;
+        outTouchedSlots.push_back(static_cast<std::uint32_t>(chosen));
+        groupCached[m] = 1u;
+      } else {
+        // Probe bucket saturated with active/in-flight handles: transfer the
+        // single retained reference for this unique handle to the first
+        // occurrence's DirectWireOwner.
+        outAttachFallbackOwner[uniqueMissIndices[m]] = 1u;
       }
     }
 
     for (const auto& pr : toRelease) {
       if (pr.object && pr.release) pr.release(pr.object);
     }
+    toRelease.clear();
 
     for (std::size_t i = 0u; i < total; ++i) {
       const std::size_t group = missGroupIndex[i];
@@ -189,7 +184,6 @@ public:
   void finishCapture(std::span<const std::uint32_t> touchedSlots, std::uint64_t admittedSeq,
                      bool accepted) noexcept {
     if (touchedSlots.empty()) return;
-    std::lock_guard lock(mutex_);
     for (const std::uint32_t slot : touchedSlots) {
       if (slot >= kCapacity) continue;
       auto& e = entries_[slot];
@@ -202,55 +196,44 @@ public:
   }
 
   void sweepIdle(std::uint64_t completedSeqId, std::uint8_t maxIdlePresents = 2u) noexcept {
-    struct PendingRelease {
-      void* object = nullptr;
-      direct_wire::DirectWireOwner::Release release = nullptr;
-    };
-    std::vector<PendingRelease> toRelease;
-    {
-      std::lock_guard lock(mutex_);
-      for (auto& e : entries_) {
-        if (!e.occupied || e.activeCaptures != 0u || e.lastUsedSeqId > completedSeqId) {
-          continue;
-        }
-        if (e.idlePresents < 255u) {
-          ++e.idlePresents;
-        }
-        if (e.idlePresents >= maxIdlePresents) {
-          toRelease.push_back({e.object, e.release});
-          e = {};
-          --liveEntries_;
-          ++evictions_;
-        }
+    auto& toRelease = pendingReleasesScratch_;
+    toRelease.clear();
+    for (auto& e : entries_) {
+      if (!e.occupied || e.activeCaptures != 0u || e.lastUsedSeqId > completedSeqId) {
+        continue;
+      }
+      if (e.idlePresents < 255u) {
+        ++e.idlePresents;
+      }
+      if (e.idlePresents >= maxIdlePresents) {
+        toRelease.push_back({e.object, e.release});
+        e = {};
+        --liveEntries_;
+        ++evictions_;
       }
     }
     for (const auto& pr : toRelease) {
       if (pr.object && pr.release) pr.release(pr.object);
     }
+    toRelease.clear();
   }
 
   void drainAll() noexcept {
-    struct PendingRelease {
-      void* object = nullptr;
-      direct_wire::DirectWireOwner::Release release = nullptr;
-    };
-    std::vector<PendingRelease> toRelease;
-    {
-      std::lock_guard lock(mutex_);
-      for (auto& e : entries_) {
-        if (!e.occupied) continue;
-        toRelease.push_back({e.object, e.release});
-        e = {};
-      }
-      liveEntries_ = 0u;
+    auto& toRelease = pendingReleasesScratch_;
+    toRelease.clear();
+    for (auto& e : entries_) {
+      if (!e.occupied) continue;
+      toRelease.push_back({e.object, e.release});
+      e = {};
     }
+    liveEntries_ = 0u;
     for (const auto& pr : toRelease) {
       if (pr.object && pr.release) pr.release(pr.object);
     }
+    toRelease.clear();
   }
 
   Stats stats() const noexcept {
-    std::lock_guard lock(mutex_);
     return {
         .hits = hits_,
         .misses = misses_,
@@ -260,6 +243,10 @@ public:
   }
 
 private:
+  struct PendingRelease {
+    void* object = nullptr;
+    direct_wire::DirectWireOwner::Release release = nullptr;
+  };
   struct Entry {
     std::uint64_t objectId = 0u;
     void* object = nullptr;
@@ -299,8 +286,9 @@ private:
     return false;
   }
 
-  mutable std::mutex mutex_{};
   std::array<Entry, kCapacity> entries_{};
+  std::vector<PendingRelease> pendingReleasesScratch_;
+  std::vector<std::uint8_t> groupCachedScratch_;
   std::uint64_t captureGen_ = 0u;
   std::uint64_t hits_ = 0u;
   std::uint64_t misses_ = 0u;

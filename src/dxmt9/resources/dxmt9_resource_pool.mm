@@ -941,7 +941,8 @@ bool Pool::promoteMemorylessSurfaceToPrivate(WMT::Device device, const core::Bac
     }
     if (record.texture) {
       retiredTextures_.push_back(
-          RetiredTexture{std::move(record.texture), std::max(retireSeqId, record.lastUsedSeqId)});
+          RetiredTexture{std::move(record.texture),
+                         std::max<u64>(retireSeqId, record.lastUsedSeqId.load())});
     }
     record.texture = std::move(privTex);
     record.srgbTexture = std::move(privSrgb);
@@ -1231,7 +1232,7 @@ namespace {
 // logical/current stamp additionally raises the backing that is active at the
 // instant the arena lock reaches the record.
 void applyBufferUseStamp(BufferRecord& rec, const BufferUseStamp& stamp, u64 seqId) {
-  rec.lastUsedSeqId = markStampUpper(rec.lastUsedSeqId, seqId);
+  const u64 logicalAfter = rec.lastUsedSeqId.stampUpper(seqId);
   if (!rec.hasVersionedBacking()) {
     return;
   }
@@ -1239,18 +1240,18 @@ void applyBufferUseStamp(BufferRecord& rec, const BufferUseStamp& stamp, u64 seq
   if (stamp.backing == 0) {
     if (rec.renameActiveIndex < rec.renameRing.size()) {
       auto& active = rec.renameRing[rec.renameActiveIndex];
-      active.lastUsedSeqId = markStampUpper(active.lastUsedSeqId, seqId);
+      const u64 activeAfter = active.lastUsedSeqId.stampUpper(seqId);
       // TLA+: BufferBackingVersioning.LogicalWatermarkCoversEveryBacking.
-      DXMT_ASSERT(active.lastUsedSeqId <= rec.lastUsedSeqId);
+      DXMT_ASSERT(activeAfter <= logicalAfter || activeAfter <= rec.lastUsedSeqId.load());
     }
     return;
   }
 
   for (auto& entry : rec.renameRing) {
     if (entry.buffer && entry.buffer.handle == stamp.backing) {
-      entry.lastUsedSeqId = markStampUpper(entry.lastUsedSeqId, seqId);
+      const u64 entryAfter = entry.lastUsedSeqId.stampUpper(seqId);
       // TLA+: BufferBackingVersioning.LogicalWatermarkCoversEveryBacking.
-      DXMT_ASSERT(entry.lastUsedSeqId <= rec.lastUsedSeqId);
+      DXMT_ASSERT(entryAfter <= logicalAfter || entryAfter <= rec.lastUsedSeqId.load());
       return;
     }
   }
@@ -1262,13 +1263,11 @@ void applyBufferUseStamp(BufferRecord& rec, const BufferUseStamp& stamp, u64 seq
 }  // namespace
 
 // TLA+: ProducerMarkReclaim!StampMark(r) — every mark* entry point below
-// writes the record watermark through the shared `markStampUpper` predicate,
-// which is the model's monotone max. The producer↔queue concurrency track
-// moves these call sites off `CommandQueue::mutex_` (T2a); the value they
-// compute must be identical when it does.
+// raises the atomic record watermark monotonically under a shared arena lock
+// (zero exclusive contention against concurrent ingress binding capture).
 void Pool::markBufferUse(core::Handle handle, u64 seqId) {
   if (!handle) return;
-  bufferArena_.updateMetadata(handle.value, [seqId](BufferRecord& rec) {
+  bufferArena_.updateMetadataShared(handle.value, [seqId](BufferRecord& rec) {
     applyBufferUseStamp(rec, BufferUseStamp{}, seqId);
   });
 }
@@ -1280,7 +1279,7 @@ void Pool::markBufferSnapshotUse(core::Handle handle,
       .handle = handle,
       .backing = snapshot.metalHandle,
   };
-  bufferArena_.updateMetadata(
+  bufferArena_.updateMetadataShared(
       handle.value, [seqId, stamp](BufferRecord& rec) { applyBufferUseStamp(rec, stamp, seqId); });
 }
 
@@ -1288,7 +1287,7 @@ void Pool::markBufferSnapshotUsesBatch(const BufferUseStampBatch& stamps, u64 se
   if (stamps.empty()) {
     return;
   }
-  bufferArena_.updateManyMetadata(
+  bufferArena_.updateManyMetadataShared(
       stamps.span(), [](const BufferUseStamp& stamp) { return stamp.handle.value; },
       [seqId](BufferRecord& rec, const BufferUseStamp& stamp) {
         applyBufferUseStamp(rec, stamp, seqId);
@@ -1637,16 +1636,15 @@ BufferReadProofBatchResult Pool::proveBufferReadFootprints(
 
 void Pool::markTextureUse(core::Handle handle, u64 seqId) {
   if (!handle) return;
-  textureArena_.updateMetadata(handle.value, [seqId](TextureRecord& rec) {
-    rec.lastUsedSeqId = markStampUpper(rec.lastUsedSeqId, seqId);
-  });
+  textureArena_.updateMetadataShared(handle.value,
+                                     [seqId](TextureRecord& rec) { rec.lastUsedSeqId.stampUpper(seqId); });
 }
 
 void Pool::markSurfaceUse(core::Handle handle, u64 seqId) {
   if (!handle) return;
   core::Handle aliasTex{};
-  surfaceArena_.updateMetadata(handle.value, [seqId, &aliasTex](SurfaceRecord& rec) {
-    rec.lastUsedSeqId = markStampUpper(rec.lastUsedSeqId, seqId);
+  surfaceArena_.updateMetadataShared(handle.value, [seqId, &aliasTex](SurfaceRecord& rec) {
+    rec.lastUsedSeqId.stampUpper(seqId);
     aliasTex = rec.aliasTexture;
   });
   if (aliasTex) {
@@ -1674,20 +1672,19 @@ u64 Pool::surfaceLastUsedSeqId(core::Handle handle) const noexcept {
 }
 
 void Pool::markBufferUsesBatch(std::span<const core::Handle> handles, u64 seqId) {
-  bufferArena_.updateManyMetadata(handles, [seqId](BufferRecord& rec) {
-    rec.lastUsedSeqId = markStampUpper(rec.lastUsedSeqId, seqId);
+  bufferArena_.updateManyMetadataShared(handles, [seqId](BufferRecord& rec) {
+    const u64 logicalAfter = rec.lastUsedSeqId.stampUpper(seqId);
     if (rec.hasVersionedBacking() && rec.renameActiveIndex < rec.renameRing.size()) {
       auto& active = rec.renameRing[rec.renameActiveIndex];
-      active.lastUsedSeqId = markStampUpper(active.lastUsedSeqId, seqId);
-      DXMT_ASSERT(active.lastUsedSeqId <= rec.lastUsedSeqId);
+      const u64 activeAfter = active.lastUsedSeqId.stampUpper(seqId);
+      DXMT_ASSERT(activeAfter <= logicalAfter || activeAfter <= rec.lastUsedSeqId.load());
     }
   });
 }
 
 void Pool::markTextureUsesBatch(std::span<const core::Handle> handles, u64 seqId) {
-  textureArena_.updateManyMetadata(handles, [seqId](TextureRecord& rec) {
-    rec.lastUsedSeqId = markStampUpper(rec.lastUsedSeqId, seqId);
-  });
+  textureArena_.updateManyMetadataShared(
+      handles, [seqId](TextureRecord& rec) { rec.lastUsedSeqId.stampUpper(seqId); });
 }
 
 void Pool::markSurfaceUsesBatch(std::span<const core::Handle> handles, u64 seqId) {
@@ -1697,9 +1694,9 @@ void Pool::markSurfaceUsesBatch(std::span<const core::Handle> handles, u64 seqId
   std::array<core::Handle, 64> stackAliases{};
   std::size_t stackCount = 0u;
   std::vector<core::Handle> overflowAliases;
-  surfaceArena_.updateManyMetadata(
+  surfaceArena_.updateManyMetadataShared(
       handles, [seqId, &stackAliases, &stackCount, &overflowAliases](SurfaceRecord& rec) {
-        rec.lastUsedSeqId = markStampUpper(rec.lastUsedSeqId, seqId);
+        rec.lastUsedSeqId.stampUpper(seqId);
         if (rec.aliasTexture) {
           if (stackCount < stackAliases.size()) {
             stackAliases[stackCount++] = rec.aliasTexture;
