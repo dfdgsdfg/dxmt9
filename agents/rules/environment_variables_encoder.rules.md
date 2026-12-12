@@ -11,7 +11,6 @@ probe-class → flag → `docs/perfomance/` mapping.
 
 | Var | Purpose | Default |
 |---|---|---|
-| `DXMT_DEBUG_FORCE_TRANSIENT_DEDICATED` | Force dedicated transient buffer | `0` |
 | `DXMT_DEBUG_FORCE_VISIBLE` | Force draw visible | `0` |
 | `DXMT_DEBUG_FORCE_FULLSCREEN_VERTEX` | Force fullscreen-quad vertices | `0` |
 | `DXMT_DEBUG_FORCE_FRAGMENT_COLOR` | Force fragment output color | unset |
@@ -22,8 +21,6 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT_DEBUG_DISABLE_SHADER_ARCHIVE` | Skip shader archive load/save | `0` |
 | `DXMT9_SHADER_AIR_BACKEND` | Opt-in experimental clean-room direct AIR `.metallib` shader backend (`R-CORE-SHADER-10.5`); supports direct VS/PS constant banks, `depth2d`, `Fetch4`, `fragmentlessDepthOnly`, `air.fma`/`air.invariant`, and falls back automatically to MSL when unsupported or on error | `0` |
 | `DXMT9_SHADER_FP16` | Opt-in experimental half-precision (FP16) fragment emission for D3D9 `_pp` partial-precision shaders | `0` |
-| `DXMT9_DIRECT_ARGBUF` | Opt-in legacy slot-30 Direct Argument Buffer writer with fragment resource-array table caching. Default OFF (`0`); Metal 4 `MTL4ArgumentTable` with 11 direct VS float constant banks (4×8-reg Bank 0 sub-banks at `[[buffer(21,2,4,29)]]` + 7×32-reg banks at `[[buffer(22..28)]]`) and 7 PS banks at `[[buffer(6..12)]]` is the active default path. | `0` |
-| `DXMT9_TILE_FFP` | FFP route selector with values `off` / `auto` / `force`. `off` is the default portable provider. `auto` currently fails closed to portable (`R-BACK-13.7`). `force` is a correctness-invalid diagnostic for focused full-attachment fixtures. Read once at first use by `selectTileFfpForPass`. | `off` |
 | `DXMT_DISABLE_ALPHA_TEST` | Disable alpha-test state and strip generated alpha-test `discard_fragment()` from FFP/translated fragment source; participates in the shader debug-env key. Correctness-invalid diagnostic for paired probes | `0` |
 | `DXMT9_DISCARD_RANGE_UPLOAD` | Route Default-pool dynamic `DISCARD` writable unlocks through exact-range upload instead of full-buffer upload and skip full-backing `DISCARD` zero-fill. Default ON (`1`); set `0` to restore full-buffer zero-fill and full upload | `1` |
 | `DXMT_FORCE_WINDOWED` | Force windowed mode | `0` |

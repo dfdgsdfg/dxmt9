@@ -13,18 +13,11 @@ related: docs/perfomance/overview.md
 
 Shared root-level maintenance log for [overview](overview.md).
 
-## 2026-12-12 - Unified Metal 4 DirectWireEncode performance docs reset
+## 2026-12-12 - Unified Metal 4 DirectWireEncode performance docs baseline
 
-- Removed all obsolete legacy-architecture investigation domains (`present-pacing`,
-  `state-churn-encode`, `mini-replay-bisection`, `snapshot-cache`,
-  `hidden-backend-storage`, `backend-shape-classifiers`,
-  `primitive-reorder-diagnostics`, `index-reuse-measurement`,
-  `tvb-mechanism-proof`, `vsout-layout`, `index-cache-locality`,
-  `const-upload`, `attachment-pixelformat`, `render-pass-store`) and pre-Metal-4
-  workload overviews tied to retired `DXMT9_OFFLOAD_COMMIT_REPLAY`, FrameGraph,
-  `ChunkSlot`, `EncodeSession`, Render Tape, and Metal 3 paths.
-- Relocated the three active PE conformance evidence records referenced by
-  `tests/conformance/d3d9/MANIFEST.toml` into `tests/conformance/d3d9/evidence/`.
-- Retained [baselines](baselines/index.md) and [shader-codegen](shader-codegen/index.md)
-  and reset [overview.md](overview.md) to the current Metal 4 DirectWireEncode +
-  persistent Shared-Ring architecture.
+- Reset [overview.md](overview.md) to the unified Metal 4 DirectWireEncode +
+  persistent Shared-Ring architecture (`MTL4CommandQueue`, `MTL4ArgumentTable`,
+  zero-copy UMA rings, Direct AIR / MSL shader compilation).
+- Active PE conformance evidence records live under `tests/conformance/d3d9/evidence/`.
+- Reference baselines live in [baselines](baselines/index.md) and AGX shader
+  codegen analyses live in [shader-codegen](shader-codegen/index.md).

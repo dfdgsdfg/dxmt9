@@ -42,11 +42,9 @@ Use [gputrace](../skills/gputrace/SKILL.md) for execution. This rule owns
 
 ## Resource and correctness interpretation
 
-- Preserve existing resource/encoder labels and sequence identities. Per-draw
-  `Draw[...]` groups are gated because they add hot-path overhead. For an
-  externally triggered Xcode capture, explicitly enable
-  `DXMT9_PER_DRAW_DEBUG_GROUPS=1` when draw narrative is needed; do not make it
-  a production default or relabel every object merely to satisfy a parser.
+- Preserve existing resource/encoder labels and sequence identities. Do not
+  add per-draw Metal debug groups or relabel every object merely to satisfy a
+  parser.
 - Raw resource availability varies by capture and Xcode format. The local
   parser uses undocumented-layout/label heuristics: missing `MTLBuffer-*` or
   `MTLTexture-*` files does not prove resources were unused. Metadata/string

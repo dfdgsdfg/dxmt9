@@ -1502,7 +1502,7 @@ Every IDirect3DResource9-derived implementation (surface, texture variants, buff
 | GetLevelCount | ✅ | ✅ | ✅ | ❌ | texture `:858`; cube `:1121`; voltex `:1443` | `test_texture_auto_mipmap_level_count` |
 | SetAutoGenFilterType | ✅ | ✅ | ✅ | ❌ | texture `:861`; cube `:1124`; voltex `:1446` | `test_texture_autogen_filter_level_policy` |
 | GetAutoGenFilterType | ✅ | ✅ | ✅ | ❌ | texture `:865`; cube `:1128`; voltex `:1450` | `test_texture_autogen_filter_level_policy` |
-| GenerateMipSubLevels | 🟡 | ✅ | ✅ | ✅ | texture `:917`; cube `:1204`; voltex `:1538` | non-AUTOGEN no-op; explicit AUTOGEN calls retain the synchronous public path, while sampling-triggered AUTOGEN uses the texture-qualified ordered chunk/backend command pinned by native wire, replay, source-payload, framegraph, WMT Metal, and `AutogenMipGeneration.tla` evidence |
+| GenerateMipSubLevels | 🟡 | ✅ | ✅ | ✅ | texture `:917`; cube `:1204`; voltex `:1538` | non-AUTOGEN no-op; explicit AUTOGEN calls retain the synchronous public path, while sampling-triggered AUTOGEN uses the texture-qualified ordered chunk/backend command pinned by native wire, DirectWire Metal 4, and `AutogenMipGeneration.tla` evidence |
 
 ### D.8 IDirect3DTexture9 (5 additional methods)
 

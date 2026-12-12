@@ -17,10 +17,6 @@ Domain-level maintenance history for `backend/` specs. Keep current implementati
 
 - Migrated `specs/backend/` and `specs/backend/direct-wire-encode/` to **DirectWireEncode over Shared-Ring Flat Opcode Stream** (`R-BACK-45.15`–`45.18`).
 
-## 2026-08-11
-
-- Reclassified tile-FFP to a correctness-blocked candidate and added `R-BACK-13.7` as the coverage/prior-colour contract. Non-diagnostic `DXMT9_TILE_FFP=auto` resolves to portable.
-
 ## 2026-07-08
 
 - Added this domain log as the maintenance history companion for the domain specs.

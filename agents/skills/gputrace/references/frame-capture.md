@@ -3,9 +3,8 @@
 Read [Metal rules](../../../rules/debug_xcode_metal.rules.md). Run commands from the repository root; replace placeholder paths and frame numbers. For 3DMark, use [the supervised probe](gt1-probes.md).
 
 ## Programmatic frame capture (.gputrace)
-`MetalCaptureController` (`src/dxmt9/dxmt9_capture.{hpp,cpp}`) triggers a
-Metal frame capture on a target frame number, writing the result to a
-`.gputrace` file you can open in Xcode.
+Metal capture in Xcode uses `MTL_CAPTURE_ENABLED` / Xcode attach; texture BMP
+dumps live in `src/dxmt9/perf/dxmt9_capture.{hpp,cpp}`.
 
 ```sh
 export DXMT_METAL_CAPTURE_FRAME=120          # capture the 120th present
@@ -72,13 +71,7 @@ does not write
 log lines and the useful Xcode artifacts must be exported under
 `traces/<run>/analysis`. Merely opening Xcode at the welcome window is not
 enough; if `developerTools` still reports `Capture layer is not inserted`,
-classify the run as capture-layer failure, not Xcode/perf evidence. **If you
-trigger the capture from Xcode's own capture button on a layer-inserted Wine
-child, rather than through dxmt9's `DXMT_METAL_CAPTURE_FRAME`, set
-`DXMT9_PER_DRAW_DEBUG_GROUPS=1`** — the per-draw `Draw[...]` groups are gated on
-a capture env being present, and an externally-initiated capture sets none, so
-the `.gputrace` would arrive with no per-draw narrative and no warning.
-`run_with_wine_metal_capture_layer.sh` exports it for you. The wrapper
+classify the run as capture-layer failure, not Xcode/perf evidence. The wrapper
 refuses 3DMark05 command lines by default; use
 `--allow-3dmark05` or `DXMT9_ALLOW_3DMARK05_CAPTURE_LAYER=1` only for a
 deliberate diagnostic that is expected to be invalid as a perf sample.
@@ -96,22 +89,12 @@ are already labeled and grouped:
 - **CommandQueue**: `dxmt9-q-<deviceId>`
 - **CommandBuffer**: `cb_seq_N`
 - **Pipelines**: `pso_h<shader-hash>`
-- **Render encoders**: label + nested debug groups
-  `RenderPass[rt=0xH,depth=0xH]` → `Draw[seq=N,prim=M]`. The label is what
+- **Render encoders**: label `RenderPass[rt=0xH,depth=0xH]`. The label is what
   `xctrace` (`metal-application-encoders-list` and `metal-gpu-intervals`)
   uses to identify the encoder in text traces — without it the encoder
-  falls back to Metal's default "Render Command N".
-
-  **The per-draw `Draw[...]` groups are emitted only when a capture is
-  configured** — `DXMT_METAL_CAPTURE_FRAME`, `MTL_CAPTURE_ENABLED` or
-  `METAL_CAPTURE_ENABLED` — or when `DXMT9_PER_DRAW_DEBUG_GROUPS` forces them
-  either way. They are not free: a string format, a bridged `WMT::String`
-  allocation, and a `push`/`pop` pair on every draw cost `2.7 ms/present` of
-  encode-thread time on GT2
-  ([append-decomposition.16](../../../../docs/perfomance/state-churn-encode/state-churn-encode-append-decomposition.16.md)).
-  Externally initiated Xcode captures need the explicit per-draw override above. The
-  per-render-pass, blit and present groups are always on — there are a few per
-  frame, not ~1,690, and `xctrace` joins on them.
+  falls back to Metal's default "Render Command N". Per-render-pass, blit,
+  and present labels are always on; per-draw debug groups are intentionally
+  omitted to avoid hot-path overhead.
 - **Blit encoders**: `Blit[<reason>]`
 - **Present encoder**: `Present[seq=N]`
 

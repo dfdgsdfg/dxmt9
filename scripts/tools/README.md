@@ -25,15 +25,6 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   `retain_acquire=0` (pre-first) and `retain_acquire=1` (partial-retain)
   rollback cases; `--dry-run` inspects the bounded matrix without launching
   Wine.
-- `run_dxmt9_render_tape.py` — transactionally pack and validate frame-tape
-  and bounded two-interval sequence-tape bundles, authenticate optional
-  `identity.bin`, replay through fresh production-provider devices, reduce or
-  bisect whole command events, and opt in to an executable identity-proven
-  Draw-range projection bundle; `parallel-verify` joins fresh identity and
-  ExplicitParallel provider runs twice per mode without producing artifacts,
-  joining deterministic run evidence. Generated bundles stay under ignored
-  `experiments/render-tapes/`; curated fixtures use
-  `experiments/render-tapes/curated/` and explicit `git add -f` review.
 - `retain_trace_artifacts.py` — explicit evidence-aware inventory/plan/apply/restore;
   protects citations, pins, lifecycle evidence and live owners. See
   [retention workflow](../../experiments/analysis/retention.md).
@@ -276,53 +267,15 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   the child command, for example `run_experiment.py ... --wine-root <root>`;
   otherwise the wrapper may patch one Wine tree while the catalogue runner
   auto-detects and launches another one.
-- `summarize_framegraph_dag.py` — parse
-  `DXMT9_RENDERER_DUMP_DAG` JSON dumps and report same-attachment re-entry
-  pairs, direct A->B edge resources, intervening same-attachment accesses,
-  intervening edge counts, draw ranges, and load/store shape. Use it on
-  `traces/<app-runid>/analysis/dag` after a frame-scoped DAG run, or let
-  `run_3dmark05_perf_probe.sh --dump-framegraph-dag` invoke it automatically,
-  to turn H6 render-pass coalesce candidates into CSV/Markdown before spending
-  another Xcode counter capture. The wrapper writes combined, pre-opt, and
-  post-opt summaries; pre-opt owns candidate discovery, post-opt owns
-  optimizer-effect confirmation.
 - `select_3dmark05_payload_window.py` — rank row-local shader/state draw groups
   from an indexed-probe CSV and emit a same-run payload-window selection with
   geometry capture flags. Use it before `--dump-indexed-geometry`; row-local
   draw windows are not stable across independent 3DMark05 runs.
-- `build_3dmark05_mini_replay_manifest.py` — join shader summaries, indexed
-  probe rows, and geometry sidecars into a mini-replay manifest. The summary
-  includes `texture_capture_handles_arg` and `texture_capture_flags` so a
-  follow-up draw-texture sidecar run can be launched without manually reading
-  geometry `.meta` files.
-- `run_3dmark05_semantic_replay_gate.py` — run the standardized mini-replay
-  semantic gate: original/candidate color replays, exact/`lsb1` image compare,
-  primitive-id replays, canonical original-triangle owner compare, and optional
-  primitive-conflict analysis. The summary JSON includes aggregate conflict
-  counters when conflict summaries are present. Use this before spending
-  Xcode/gputrace budget on a primitive-order candidate.
 - `analyze_vs_buffer_scaling.py` — compare joined Xcode/dxmt summaries across
   3DMark05 captures. The optional `--delta-output` CSV decomposes VS write
   movement into invocation-count and bytes/invocation effects, matching
   `compare_xcode_dxmt_bottlenecks.py`, so non-reorder backend-shape candidates
   can be preflighted before another Xcode replay.
-- `run_dxmt9_render_tape.py` — atomically pack a validated pointer-free v2
-  event tape and digest-named payload blobs into the
-  `dxmt9.render_tape.bundle.v2` envelope, authenticate identity/output
-  components, run structural validation/inspection/provider replay, or
-  materialize and strictly oracle an executable Draw-range projection through
-  fresh provider processes. The materializer folds the canonical BootstrapState
-  and ordered sparse deltas through the selected first Draw; the old
-  `DXMT9_PE_DRAW_FULL_SNAPSHOT=1` capture requirement is retired. Incomplete
-  sparse coverage still fails closed. `DXMT9_RENDER_TAPE_SKIP_PRESENTS=N`
-  selects by successful Present count, not engine time or camera identity.
-  For an externally selected scene, use the one-shot request protocol in
-  `specs/experiments/harness/replay/capture-arm-request.md` and independently
-  qualify the observer/source/image joins. Then run `executable-project`
-  with the identity-proven command event
-  ordinal and record range. The command performs two oracle-free provider runs,
-  installs the agreed output, and requires two additional strict fresh-process
-  replays before publishing the projected bundle.
 - `analyze_alpha_backend_candidates.py` — preflight large alpha-blend indexed
   draw classes before Xcode spend. It joins indexed-probe rows with dumped MSL
   shaders and rejects blend-disable as a correctness fix unless the blend state
@@ -349,17 +302,9 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   extra-stream, and effective-IB ranges, joins encoder explicit writer bytes
   when available, and reports whether a no-gputrace staging preflight is
   plausible or whether allocation-time coalescing/narrower windows are needed.
-- `analyze_tile_ffp_expansion.py` — split Tile-FFP hot-row coverage failures
-  into current eligible primitives, not-FFP fallback, unsupported-state
-  fallback, precision fallback, programmable draws, and textured draws. Use it
-  after `analyze_tile_ffp_coverage.py` when `tile-ffp` is blocked by coverage;
-  for GT1 frame60 it shows the hot rows require a programmable/textured tile or
-  mesh-style route rather than a minor FFP selector widening.
 - `analyze_programmable_route_feasibility.py` — consume indexed probe draw CSVs
   and split programmable backend-route work into depth-only, programmable color,
-  and programmable textured buckets. Use it after Tile-FFP expansion points at a
-  programmable route; for frame60 it identifies `60/0` as the smaller
-  depth-only reduced A/B candidate and `60/2` as the larger textured route.
+  and programmable textured buckets.
 - `summarize_fragmentless_depth_route_gate.py` — combine the row-scoped
   fragmentless-depth-only encoder CSV, perf summary counters, optional route
   logs, optional same-input equality CSV, and optional baseline/treatment Xcode
@@ -608,55 +553,10 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   `--visibility-scout*` is enabled. Join `--probe-draws` when indexed-probe
   cache telemetry is available; use zero `visible_samples` as no-sample
   evidence, but keep positive rows behind final-color/final-writer proof.
-- `summarize_primitive_conflict_selectors.py` — summarize primitive-owner
-  conflict metrics and report whether runtime-shaped selectors separate exact
-  pass/fail mini-replay rows.
-- `analyze_mini_replay_semantics.py` — join mini-replay semantic bisection
-  rows with draw state, shader, geometry, payload hashes, primitive-owner
-  risk, final-color visibility, runtime-field sweep, and final-color
-  runtime-selector/runtime-blocker sweep CSV output. Use
-  `--selector-max-fields N` to widen runtime/geometry/shader selector
-  combinations; 3-field-and-above sweeps skip trace-local payload/constant hash
-  combinations to avoid debug-key overfit. Use `--runtime-probe-csv
-  <3dmark05-perf-indexed-probe-draws.csv>` to attach runtime
-  VS/PS-constant and uniform-payload hashes by `seq/encoder/encoder_draw_index`;
-  full uniform payload hash remains draw-local and is excluded from the
-  production-shaped all-runtime-visible blocker key. A blocker row means all
-  currently exported runtime-visible fields fail to separate visible exact-pass
-  draws from a semantic failure, so the next proof needs final-color/final-writer
-  data, Metal-visibility-backed no-sample evidence, or a non-reorder mechanism.
-  The current D3D9 occlusion query path is primitive-count compatible and is not
-  this oracle.
-  `run_3dmark05_perf_probe.sh --visibility-scout-row SEQ/ENC` now wires a
-  diagnostic Metal visibility buffer and writes per-Metal-draw
-  `visible_samples` after GPU completion; use zero counts as no-sample evidence,
-  but do not treat positive counts as final-color proof. The Markdown/CSV output
-  also includes a
-  Final-Writer Oracle bucket that separates real final-writer color hazards
-  from exact-pass primitive-owner changes whose final color remains stable, and
-  a final-writer runtime selector sweep that explicitly marks full runtime
-  uniform-payload separation as draw-local overfit.
-- `summarize_semantic_payload_candidates.py` — summarize ranked 3DMark05
-  semantic payload mini-replays and emit rank-level plus bucket-level
-  final-color oracle queues for order-sensitive locality candidates. Optional
-  `--visibility-csv` joins a Metal visibility scout by `seq/encoder` and
-  encoder-local draw index so sample-positive and no-sample evidence can be
-  compared against final-color replay verdicts; positive visibility is still
-  not final-color proof.
 - `sync_corpus.sh` — sync a vkd3d upstream corpus into this tree via
   `shader_corpus_tool.py sync`.
 - `run_dx9_present_policy_ab.py` — A/B compare present policies across apps;
   emits boundary-counter JSON consumed by `specs/benchmarks/`.
-- `analyze_prepared_replay_cpu.py` — strict cold prepared-V4 caller CPU
-  partition: armed interval, original raw envelope, observed replay call and
-  readback/oracle. Requires the expected raw count and complete nested native
-  clock scopes; not production worker CPU or a removable-cost estimate.
-  `--require-provider` additionally partitions observed provider calls into
-  preparation, planned replay, settlement and outer-call residual without
-  attributing embedded V4 qualification to pure renderer work.
-  `--require-slot-validation` checks scoped full-Slot validator calls nested
-  in planned replay and reports observer-inclusive CPU and successful command
-  visits; stored parameter extent is deliberately not called parameter visits.
 - `analyze_cpu_supply.py` — strict V2 ordinary-worker supply trace analysis:
   native thread CPU vs elapsed scopes, empty/reserved/ready FIFO residence,
   publication-to-encode delay and explicitly conditional fixed-arrival replay

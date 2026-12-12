@@ -271,8 +271,7 @@ R-BACK-3.9 failure.
 must be a canonical representation of Metal-visible pipeline state, without
 mutating the D3D9 semantic shadow. Portable fixed-function pixel identity must
 exclude `alphaTestEnable` and `alphaTestFunc`, because the portable fragment
-source evaluates those values from per-draw state. Tile-FFP identity must retain
-both fields because its tile source consumes them. General draw PSO identity
+source evaluates those values from per-draw state. General draw PSO identity
 must not vary with sampler min/mag filtering; the independent stretch/blit PSO
 may retain its linear-filter bit.
 

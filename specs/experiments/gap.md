@@ -40,5 +40,4 @@ exist.
 | Initial catalogue from R-WILD-3.1 staged and verified | ✅ | All five required feature groups covered |
 | Reference screenshots for initial catalogue entries | ✅ | R-WILD-4.1 |
 | Harness script evidence-production contracts (`scripts/tools/`, `scripts/run_apps/`, `scripts/check/`, `scripts/run_suites/`) | ⚠️ | `specs/experiments/harness/requirements.md`, `specs/experiments/harness/spec.md` |
-| `replay` domain harness (`scripts/tools/run_3dmark05_mini_replay.py`) | ✅ | R-HARN-REPLAY-2.1–3.8: attachment format recording, degenerate-output self-assertion (`MIN_DISTINCT_RGB_VALUES = 2`), and `--prove-executed` shader mutation execution proof. |
 | S.T.A.L.K.E.R. CoP wild benchmark lane | ✅ | Supervised Day cold/warm benchmark runs (`-max-threads 2`, `DXMT_STKCOP_SND_TARGETS=16`) with visual screenshot verification pass on Metal 4 DirectWireEncode. |

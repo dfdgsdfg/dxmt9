@@ -135,9 +135,8 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
   are never lost. Partial-rect or scissored clears must bypass load-action
   fusion and execute with exact D3D9 clip/rect semantics.
 
-- **R-BACK-45.11 (O(1) active-pass hazard detection)** Without building a
-  per-batch FrameGraph DAG, the Encode thread must maintain the active render
-  pass's written attachment set (at most 4 color render targets plus 1
+- **R-BACK-45.11 (O(1) active-pass hazard detection)** The Encode thread must
+  maintain the active render pass's written attachment set (at most 4 color render targets plus 1
   depth-stencil attachment, canonicalized to owning backend texture identity so
   surface aliases resolve identically). Before issuing a draw, if any active
   sampled texture aliases an attachment written by the open render pass (RAW

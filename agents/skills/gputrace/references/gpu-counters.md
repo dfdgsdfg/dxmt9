@@ -36,24 +36,14 @@ same counter.
 
 Practical consequences:
 
-- A row-local mini-replay that submits a single encoder with a small
-  vertex payload may report `0 MiB` for this counter because the PB
-  never reached its spill threshold. This is expected, not a fidelity
-  bug. The `summarize_xcode_encoder_counters.py` joined CSV now exposes
+- A small synthetic encoder submission may report `0 MiB` for this counter
+  because the PB never reached its spill threshold. This is expected, not a
+  fidelity bug. The `summarize_xcode_encoder_counters.py` joined CSV exposes
   derived `dxmt_tvb_pressure_proxy_mib`, `dxmt_tvb_named_to_proxy_ratio`,
   and `dxmt_vs_buffer_write_to_tvb_proxy_ratio` fields per row so this
   case is distinguishable from a missing capture.
-- Mini-replay mechanism proofs that need to certify a TVB pressure
-  reduction should use the new
-  `compare_xcode_dxmt_bottlenecks.py --require-tvb-mechanism-proof` gate.
-  It checks that top-N hidden backend write, `VS Buffer Device Memory Bytes
-  Written`, `vs_invocations`, and `gpu_ms` all strictly decrease. The named
-  tiled counters remain diagnostic subtype evidence, but they are too narrow
-  to be the primary pass/fail gate when Xcode's VS write is dominated by
-  hidden-expanded TVB/parameter storage.
-- Full-frame production proofs continue to use
-  `--require-stable-frame-proof`, which gates on
-  `VS Buffer Device Memory Bytes Written` because at full-frame scale the
+- Full-frame production proofs use `--require-stable-frame-proof`, which gates
+  on `VS Buffer Device Memory Bytes Written` because at full-frame scale the
   PB spills and the counter is nonzero.
 
 References:
