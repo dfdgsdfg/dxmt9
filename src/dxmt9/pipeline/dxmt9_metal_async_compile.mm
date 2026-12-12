@@ -5,6 +5,7 @@
 #include "../metal/dxmt9_metal_direct.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
 
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <dispatch/dispatch.h>
@@ -46,13 +47,79 @@ MTLCompileOptions* newCompileOptions() {
   return options;
 }
 
-// Per-MTLDevice Metal 4 compiler + lock-free pipeline dataset serializer +
+// Reader-writer gate separating concurrent MTL4Compiler jobs (readers) from
+// MTL4PipelineDataSetSerializer::serializeAsArchiveAndFlushToURL: (writer).
+// Concurrent compiles on the same MTL4Compiler are safe, but flushing the
+// attached serializer while a compiler request is in flight causes a null
+// dereference inside -[_MTLBinaryArchive newArchiverIdWithBinaryKey:...].
+struct SerializerGate {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::uint32_t activeReaders = 0;
+  std::uint32_t waitingWriters = 0;
+  bool writerActive = false;
+
+  void acquireRead() {
+    std::unique_lock lock(mutex);
+    cv.wait(lock, [&]() { return !writerActive && waitingWriters == 0u; });
+    ++activeReaders;
+  }
+
+  void releaseRead() {
+    bool notify = false;
+    {
+      std::lock_guard lock(mutex);
+      if (activeReaders > 0u) {
+        --activeReaders;
+      }
+      notify = (activeReaders == 0u && waitingWriters > 0u);
+    }
+    if (notify) {
+      cv.notify_all();
+    }
+  }
+
+  void acquireWrite() {
+    std::unique_lock lock(mutex);
+    ++waitingWriters;
+    cv.wait(lock, [&]() { return !writerActive && activeReaders == 0u; });
+    --waitingWriters;
+    writerActive = true;
+  }
+
+  void releaseWrite() {
+    {
+      std::lock_guard lock(mutex);
+      writerActive = false;
+    }
+    cv.notify_all();
+  }
+};
+
+struct SerializerReadGuard {
+  SerializerGate& gate;
+  explicit SerializerReadGuard(SerializerGate& g) : gate(g) { gate.acquireRead(); }
+  ~SerializerReadGuard() { gate.releaseRead(); }
+  SerializerReadGuard(const SerializerReadGuard&) = delete;
+  SerializerReadGuard& operator=(const SerializerReadGuard&) = delete;
+};
+
+struct SerializerWriteGuard {
+  SerializerGate& gate;
+  explicit SerializerWriteGuard(SerializerGate& g) : gate(g) { gate.acquireWrite(); }
+  ~SerializerWriteGuard() { gate.releaseWrite(); }
+  SerializerWriteGuard(const SerializerWriteGuard&) = delete;
+  SerializerWriteGuard& operator=(const SerializerWriteGuard&) = delete;
+};
+
+// Per-MTLDevice Metal 4 compiler + pipeline dataset serializer +
 // shared trivial noop fragment library for depth-only rasterizing PSOs.
 // Retained for process lifetime alongside MTLDevice.
 struct API_AVAILABLE(macos(26.0)) Metal4CompilerBundle {
   id<MTL4Compiler> compiler = nil;
   id<MTL4PipelineDataSetSerializer> serializer = nil;
   id<MTLLibrary> noopFsLibrary = nil;
+  SerializerGate serializerGate;
 };
 
 API_AVAILABLE(macos(26.0))
@@ -102,7 +169,10 @@ Metal4CompilerBundle* getOrCreateMetal4CompilerBundle(id<MTLDevice> mtlDevice) {
     [opts release];
   }
 
-  auto* bundle = new Metal4CompilerBundle{compiler, serializer, noopLib};
+  auto* bundle = new Metal4CompilerBundle{};
+  bundle->compiler = compiler;
+  bundle->serializer = serializer;
+  bundle->noopFsLibrary = noopLib;
   std::lock_guard lock(bundleMutex);
   auto [it, inserted] = bundles.emplace(key, bundle);
   if (!inserted) {
@@ -399,9 +469,19 @@ struct AsyncLibContext {
   MTLCompileOptions* options = nil;
   void* libDesc = nil;
   void* task = nil;
+  SerializerGate* serializerGate = nullptr;
   std::function<void(WMT::Reference<WMT::Library>)> onDone;
 
+  void releaseReadOnce() {
+    if (serializerGate) {
+      SerializerGate* gate = serializerGate;
+      serializerGate = nullptr;
+      gate->releaseRead();
+    }
+  }
+
   ~AsyncLibContext() {
+    releaseReadOnce();
     if (task) [(id)task release];
     if (libDesc) [(id)libDesc release];
     if (options) [options release];
@@ -439,7 +519,11 @@ WMT::Reference<WMT::Library> compileLibrarySync(WMT::Device device, const std::s
       libDesc.source = nsSrc;
       libDesc.options = options;
       NSError* error = nil;
-      id<MTLLibrary> lib = [bundle->compiler newLibraryWithDescriptor:libDesc error:&error];
+      id<MTLLibrary> lib = nil;
+      {
+        SerializerReadGuard readGuard(bundle->serializerGate);
+        lib = [bundle->compiler newLibraryWithDescriptor:libDesc error:&error];
+      }
       [libDesc release];
       [options release];
       [nsSrc release];
@@ -471,14 +555,17 @@ void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
       MTL4LibraryDescriptor* libDesc = [[MTL4LibraryDescriptor alloc] init];
       libDesc.source = nsSrc;
       libDesc.options = options;
-      auto* ctx = new AsyncLibContext{std::move(device), nsSrc,   options,
-                                      (void*)libDesc,    nullptr, std::move(onDone)};
+      bundle->serializerGate.acquireRead();
+      auto* ctx = new AsyncLibContext{
+          std::move(device), nsSrc, options, (void*)libDesc, nullptr, &bundle->serializerGate,
+          std::move(onDone)};
       id<MTL4CompilerTask> task = [bundle->compiler
           newLibraryWithDescriptor:libDesc
                  completionHandler:^(id<MTLLibrary> library, NSError* error) {
                    (void)error;
                    WMT::Reference<WMT::Library> ref =
                        metal_direct::adoptAutoreleasedRetained<WMT::Library>(library);
+                   ctx->releaseReadOnce();
                    if (ctx->onDone) {
                      ctx->onDone(std::move(ref));
                    }
@@ -595,10 +682,13 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
 
       MTL4CompilerTaskOptions* taskOpts = archive ? makeTaskOptionsForArchive(archive) : nil;
       NSError* compileError = nil;
-      id<MTLRenderPipelineState> compiledPso =
-          [bundle->compiler newRenderPipelineStateWithDescriptor:desc
-                                             compilerTaskOptions:taskOpts
-                                                           error:&compileError];
+      id<MTLRenderPipelineState> compiledPso = nil;
+      {
+        SerializerReadGuard readGuard(bundle->serializerGate);
+        compiledPso = [bundle->compiler newRenderPipelineStateWithDescriptor:desc
+                                                         compilerTaskOptions:taskOpts
+                                                                       error:&compileError];
+      }
       if (taskOpts) [taskOpts release];
       [desc release];
       return metal_direct::adoptNewRetained<WMT::RenderPipelineState>(compiledPso);
@@ -629,7 +719,11 @@ bool serializeMetal4Archive(WMT::Device device, const std::string& path, bool wr
         return false;
       }
       NSError* err = nil;
-      const BOOL ok = [bundle->serializer serializeAsArchiveAndFlushToURL:nsUrl error:&err];
+      BOOL ok = NO;
+      {
+        SerializerWriteGuard writeGuard(bundle->serializerGate);
+        ok = [bundle->serializer serializeAsArchiveAndFlushToURL:nsUrl error:&err];
+      }
       if (!ok) {
         errorOut =
             err && err.localizedDescription ? err.localizedDescription.UTF8String : "unknown error";
