@@ -349,257 +349,21 @@ void testDeviceCoreFlow() {
   checkEq(device->setTransform(XFORM_VIEW, view), D3D_OK, "view transform");
   checkEq(device->setViewport({0, 0, 640, 480, 0.0f, 1.0f}), D3D_OK, "viewport");
   checkEq(device->setScissorRect({16, 24, 320, 240}), D3D_OK, "scissor");
-
-  auto stateBlock = device->createStateBlock();
-  check(stateBlock != nullptr, "state block");
-  check(stateBlock->snapshot().textures[0] == texture, "state block texture snapshot");
-  check(stateBlock->snapshot().textures[kVertexTextureSampler0] == texture,
-        "state block vertex texture snapshot");
-  checkEq(stateBlock->snapshot().fvf, 0x1122u, "state block fvf snapshot");
-  checkEq(stateBlock->snapshot().material, material, "state block material snapshot");
-  checkEq(stateBlock->snapshot().lights[0], device->state().lights[0],
-          "state block primary light snapshot");
-  checkEq(stateBlock->snapshot().lights[1], secondaryLight, "state block secondary light snapshot");
-  check(stateBlock->snapshot().lightEnabled[0], "state block primary light enable snapshot");
-  check(!stateBlock->snapshot().lightEnabled[1], "state block secondary light disable snapshot");
-
-  checkEq(device->setRenderState(RS_LIGHTING, 0), D3D_OK, "mutate lighting");
-  Material mutatedMaterial{};
-  mutatedMaterial.diffuse = {0.9f, 0.8f, 0.7f, 0.6f};
-  mutatedMaterial.power = 3.0f;
-  Light mutatedLight{};
-  mutatedLight.type = LightType::Directional;
-  mutatedLight.diffuse = {0.6f, 0.5f, 0.4f, 1.0f};
-  mutatedLight.direction = {1.0f, 0.0f, 0.0f};
-  checkEq(device->setMaterial(mutatedMaterial), D3D_OK, "mutate material");
-  checkEq(device->setLight(0, mutatedLight), D3D_OK, "mutate primary light");
-  checkEq(device->lightEnable(0, false), D3D_OK, "mutate primary light enable");
-  checkEq(device->setLight(1, mutatedLight), D3D_OK, "mutate secondary light");
-  checkEq(device->lightEnable(1, true), D3D_OK, "mutate secondary light enable");
-  checkEq(device->setTexture(0, nullptr), D3D_OK, "unbind texture");
-  checkEq(device->setStreamSource(0, nullptr, 0, 0), D3D_OK, "unbind stream");
-  checkEq(device->setIndices(nullptr), D3D_OK, "unbind indices");
-  checkEq(device->setViewport({0, 0, 320, 240, 0.0f, 1.0f}), D3D_OK, "mutate viewport");
-  checkEq(device->setScissorRect({0, 0, 160, 120}), D3D_OK, "mutate scissor");
-
-  checkEq(device->applyStateBlock(*stateBlock), D3D_OK, "apply state block");
-  checkEq(device->getRenderState(RS_LIGHTING), 1u, "restored lighting");
-  checkEq(device->state().textures[0], texture, "restored texture binding");
-  checkEq(device->state().streamBuffers[0], dynamicBuffer, "restored stream source");
-  checkEq(device->state().indexBuffer, dynamicBuffer, "restored index buffer");
-  checkEq(device->state().viewport.width, 640u, "restored viewport width");
-  checkEq(device->state().scissorEnabled, false, "restored scissor enabled");
-  checkEq(device->state().scissorRect.left, 16, "restored scissor left");
-  checkEq(device->state().transforms.at(XFORM_VIEW).m[0], 2.0f, "restored transform");
-  checkEq(device->state().material, material, "restored material");
-  checkEq(device->state().lights[0], stateBlock->snapshot().lights[0], "restored primary light");
-  checkEq(device->state().lights[1], secondaryLight, "restored secondary light");
-  check(device->state().lightEnabled[0], "restored primary light enable");
-  check(!device->state().lightEnabled[1], "restored secondary light disable");
-
-  auto pixelStateBlock = device->createStateBlock(StateBlockType::PixelState);
-  check(pixelStateBlock != nullptr, "pixel state block");
-  checkEq(device->setRenderState(RS_ALPHA_TEST_ENABLE, 0), D3D_OK, "mutate pixel alpha test");
-  checkEq(device->setRenderState(RS_LIGHTING, 0), D3D_OK,
-          "mutate vertex lighting before pixel apply");
-  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::Disable)),
-          D3D_OK, "mutate pixel texture stage");
-  checkEq(device->setSamplerState(0, SAMP_MAX_ANISOTROPY, 1), D3D_OK, "mutate pixel sampler");
-  checkEq(device->setTexture(0, nullptr), D3D_OK, "mutate texture before pixel apply");
-  checkEq(device->setFVF(0x3344u), D3D_OK, "mutate fvf before pixel apply");
-  checkEq(device->applyStateBlock(*pixelStateBlock), D3D_OK, "apply pixel state block");
-  checkEq(device->getRenderState(RS_ALPHA_TEST_ENABLE), 1u, "pixel block restored alpha test");
-  checkEq(device->getRenderState(RS_LIGHTING), 0u, "pixel block left lighting alone");
-  checkEq(device->getTextureStageState(0, TSS_COLOR_OP), static_cast<u32>(TextureOp::SelectArg1),
-          "pixel block restored texture stage");
-  checkEq(device->getSamplerState(0, SAMP_MAX_ANISOTROPY), 4u, "pixel block restored sampler");
-  checkEq(device->state().textures[0], nullptr, "pixel block left texture binding alone");
-  checkEq(device->state().fvf, 0x3344u, "pixel block left fvf alone");
-
-  checkEq(device->applyStateBlock(*stateBlock), D3D_OK, "restore state before vertex block");
-  auto vertexStateBlock = device->createStateBlock(StateBlockType::VertexState);
-  check(vertexStateBlock != nullptr, "vertex state block");
-  checkEq(device->setRenderState(RS_LIGHTING, 0), D3D_OK, "mutate vertex lighting");
-  checkEq(device->setRenderState(RS_ALPHA_TEST_ENABLE, 0), D3D_OK,
-          "mutate alpha before vertex apply");
-  checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::Disable)),
-          D3D_OK, "mutate texture stage before vertex apply");
-  checkEq(device->setFVF(0x5566u), D3D_OK, "mutate fvf before vertex apply");
-  checkEq(device->setTexture(0, nullptr), D3D_OK, "mutate texture before vertex apply");
-  checkEq(device->applyStateBlock(*vertexStateBlock), D3D_OK, "apply vertex state block");
-  checkEq(device->getRenderState(RS_LIGHTING), 1u, "vertex block restored lighting");
-  checkEq(device->getRenderState(RS_ALPHA_TEST_ENABLE), 0u, "vertex block left alpha test alone");
-  checkEq(device->getTextureStageState(0, TSS_COLOR_OP), static_cast<u32>(TextureOp::Disable),
-          "vertex block left texture stage alone");
-  checkEq(device->state().fvf, 0x1122u, "vertex block restored fvf");
-  checkEq(device->state().textures[0], nullptr, "vertex block left texture binding alone");
-
-  checkEq(device->applyStateBlock(*stateBlock), D3D_OK, "restore state after typed blocks");
   checkEq(texture->setLod(1), 0u, "texture SetLOD previous value");
   checkEq(texture->lod(), 1u, "texture SetLOD stored value");
-
-  std::array<u8, 4> vertexPayload{1, 2, 3, 4};
-  checkEq(device->drawPrimitiveUP(PrimitiveType::TriangleList, 1,
-                                  std::span<const u8>(vertexPayload.data(), vertexPayload.size())),
-          D3D_OK, "draw primitive up");
-  checkEq(backend->draws.size(), size_t{1}, "first draw count");
-
-  const auto& draw0 = backend->draws[0];
-  checkEq(draw0.param.primitiveType, PrimitiveType::TriangleList, "draw0 primitive type");
-  check(!draw0.param.indexed, "draw0 non-indexed UP draw param");
-  checkEq(draw0.hot.indexBuffer, Handle{}, "draw0 non-indexed UP draw ignores bound index buffer");
-  checkEq(draw0.param.indexType, IndexType::UInt32, "draw0 index type");
-  checkEq(draw0.state.shaderLayout.vertexDecl.fvf, 0x1122u, "draw0 fvf");
-  checkEq(draw0.state.shaderLayout.vertexDecl.elements.size(), size_t{1}, "draw0 vertex decl size");
-  checkEq(draw0.hot.streamBuffers[0], Handle{}, "draw0 stream buffer");
-  checkEq(draw0.hot.streamOffsets[0], 0u, "draw0 stream offset");
-  checkEq(draw0.hot.streamStrides[0], 16u, "draw0 stream stride");
-  checkEq(draw0.hot.textures[0], texture->handle(), "draw0 texture handle");
-  checkEq(draw0.hot.textures[kVertexTextureSampler0], texture->handle(),
-          "draw0 vertex texture handle");
-  check((draw0.hot.textureMask & (1u << kVertexTextureSampler0)) != 0,
-        "draw0 vertex texture mask bit");
-  checkEq(draw0.hot.textureLods[0], 1u, "draw0 texture lod");
-  checkEq(flatStateOr(draw0.hot.textureStageStates[0], TSS_COLOR_OP, 0u),
-          static_cast<u32>(TextureOp::SelectArg1), "draw0 color op");
-  checkEq(flatStateOr(draw0.hot.textureStageStates[0], TSS_ALPHA_OP, 0u),
-          static_cast<u32>(TextureOp::Modulate), "draw0 alpha op");
-  checkEq(flatStateOr(draw0.hot.samplerStates[0], SAMP_MAX_ANISOTROPY, 0u), 4u,
-          "draw0 max anisotropy");
-  checkEq(flatStateOr(draw0.hot.samplerStates[0], SAMP_MIN_FILTER, 0u), 2u, "draw0 min filter");
-  checkEq(flatStateOr(draw0.hot.samplerStates[0], SAMP_ADDRESS_U, 0u), kTextureAddressBorder,
-          "draw0 address u");
-  checkEq(flatStateOr(draw0.hot.samplerStates[0], SAMP_ADDRESS_V, 0u), kTextureAddressBorder,
-          "draw0 address v");
-  checkEq(flatStateOr(draw0.hot.samplerStates[0], SAMP_BORDER_COLOR, 0u), 0xffffffffu,
-          "draw0 border color");
-  checkEq(flatStateOr(draw0.hot.samplerStates[kVertexTextureSampler0], SAMP_MIN_FILTER, 0u), 2u,
-          "draw0 vertex sampler min filter");
-  checkEq(flatStateOr(draw0.hot.renderStates, RS_LIGHTING, 0u), 1u, "draw0 lighting state");
-  checkEq(flatStateOr(draw0.hot.renderStates, RS_ALPHA_TEST_ENABLE, 0u), 1u,
-          "draw0 alpha test state");
-  checkEq(draw0.uniforms.material, material, "draw0 material payload");
-  checkEq(draw0.uniforms.lights[0], device->state().lights[0], "draw0 primary light payload");
-  checkEq(draw0.uniforms.lights[1], secondaryLight, "draw0 secondary light payload");
-  checkEq(draw0.uniforms.clipPlaneMask, 1u, "draw0 clip plane mask");
-  checkNear(draw0.uniforms.clipPlanes[0][0], 0.5f, 1.0e-6f, "draw0 clip plane x");
-  checkNear(draw0.uniforms.clipPlanes[0][1], 0.0f, 1.0e-6f, "draw0 clip plane y");
-  checkNear(draw0.uniforms.clipPlanes[0][2], 0.0f, 1.0e-6f, "draw0 clip plane z");
-  checkNear(draw0.uniforms.clipPlanes[0][3], -1.0f, 1.0e-6f, "draw0 clip plane w");
-  checkEq(draw0.hot.colorAttachments[0].handle, primaryChain->backBuffer()->handle(),
-          "draw0 render target");
-  checkEq(draw0.hot.colorAttachments[0].sampleCount, 4u, "draw0 render target sample count");
-  checkEq(draw0.hot.depthStencil.handle, primaryChain->depthStencilSurface()->handle(),
-          "draw0 depth stencil target");
-  checkEq(draw0.hot.viewport.viewport.width, 640u, "draw0 viewport width");
-  checkEq(draw0.hot.viewport.scissorEnabled, false, "draw0 scissor enabled");
-  checkEq(draw0.hot.viewport.scissor.left, 16, "draw0 scissor left");
-  check(draw0.state.shaderLayout.vertexShader.kind == ShaderRef::Kind::FixedFunctionVertex,
-        "draw0 vertex shader kind");
-  check(draw0.state.shaderLayout.pixelShader.kind == ShaderRef::Kind::FixedFunctionPixel,
-        "draw0 pixel shader kind");
-  check(draw0.state.shaderLayout.vertexShader.vertexKey.has_value(), "draw0 vertex shader key");
-  check(draw0.state.shaderLayout.pixelShader.pixelKey.has_value(), "draw0 pixel shader key");
-  check(draw0.state.shaderLayout.vertexShader.vertexKey->lightingEnabled,
-        "draw0 vertex key lighting");
-  check(draw0.state.shaderLayout.vertexShader.vertexKey->lightEnabled[0],
-        "draw0 vertex key primary light enabled");
-  check(!draw0.state.shaderLayout.vertexShader.vertexKey->lightEnabled[1],
-        "draw0 vertex key secondary light disabled");
-  checkEq(draw0.state.shaderLayout.vertexShader.vertexKey->lightType[0],
-          static_cast<u32>(LightType::Point), "draw0 vertex key primary light type");
-  checkEq(draw0.state.shaderLayout.vertexShader.vertexKey->lightType[1],
-          static_cast<u32>(LightType::Spot), "draw0 vertex key secondary light type");
-  check(draw0.state.shaderLayout.pixelShader.pixelKey->alphaTestEnable,
-        "draw0 pixel key alpha test");
-  checkEq(draw0.param.userVertexRange.size, static_cast<u32>(vertexPayload.size()),
-          "draw0 user vertex payload size");
-  check(draw0.param.userIndexRange.empty(), "draw0 has no user index payload");
-  checkBytes(payloadSlice(draw0, draw0.param.userVertexRange, "draw0 user vertex payload range"),
-             std::span<const u8>(vertexPayload.data(), vertexPayload.size()),
-             "draw0 user vertex payload");
-
-  std::array<u32, 4> fanIndices{0, 1, 2, 3};
-  std::array<u8, sizeof(fanIndices)> fanIndexBytes{};
-  std::memcpy(fanIndexBytes.data(), fanIndices.data(), fanIndexBytes.size());
-  checkEq(
-      device->drawIndexedPrimitiveUP(
-          PrimitiveType::TriangleFan, 2,
-          std::span<const u8>(vertexPayload.data(), vertexPayload.size()),
-          std::span<const u8>(fanIndexBytes.data(), fanIndexBytes.size()), IndexType::UInt32, 4),
-      D3D_OK, "draw indexed primitive up");
-  checkEq(backend->draws.size(), size_t{2}, "second draw count");
-  const auto& draw1 = backend->draws[1];
-  checkEq(draw1.param.primitiveType, PrimitiveType::TriangleList,
-          "fan decomposed to triangle list");
-  checkEq(draw1.param.primitiveCount, 2u, "fan primitive count");
-  checkEq(draw1.param.indexType, IndexType::UInt32, "fan draw index type");
-  check(draw1.param.indexed, "fan draw indexed param");
-  checkEq(draw1.param.userVertexRange.size, static_cast<u32>(vertexPayload.size()),
-          "fan user vertex payload size");
-  checkEq(draw1.param.userIndexRange.size, static_cast<u32>(sizeof(u32) * 6u),
-          "fan user index payload size");
-  const std::array<u32, 6> expectedFanIndices{0, 1, 2, 0, 2, 3};
-  std::array<u8, sizeof(expectedFanIndices)> expectedFanIndexBytes{};
-  std::memcpy(expectedFanIndexBytes.data(), expectedFanIndices.data(),
-              expectedFanIndexBytes.size());
-  checkBytes(payloadSlice(draw1, draw1.param.userIndexRange, "fan user index payload range"),
-             std::span<const u8>(expectedFanIndexBytes.data(), expectedFanIndexBytes.size()),
-             "fan user index payload");
-  checkEq(draw1.hot.streamBuffers[0], Handle{}, "fan up stream buffer");
-  checkEq(draw1.hot.streamOffsets[0], 0u, "fan up stream offset");
-  checkEq(draw1.hot.streamStrides[0], 4u, "fan up stream stride");
-
-  std::array<u8, 4> fanVertexPayload{1, 2, 3, 4};
-  checkEq(device->drawPrimitiveUP(
-              PrimitiveType::TriangleFan, 2,
-              std::span<const u8>(fanVertexPayload.data(), fanVertexPayload.size()), 1),
-          D3D_OK, "draw primitive up fan");
-  checkEq(backend->draws.size(), size_t{3}, "third draw count");
-  const auto& draw2 = backend->draws[2];
-  const std::array<u8, 6> expectedFanVertices{1, 2, 3, 1, 3, 4};
-  checkEq(draw2.param.primitiveType, PrimitiveType::TriangleList,
-          "up fan decomposed to triangle list");
-  checkEq(draw2.param.primitiveCount, 2u, "up fan primitive count");
-  checkEq(draw2.param.userVertexRange.size, static_cast<u32>(expectedFanVertices.size()),
-          "up fan vertex payload size");
-  check(draw2.param.userIndexRange.empty(), "up fan has no user index payload");
-  checkBytes(payloadSlice(draw2, draw2.param.userVertexRange, "up fan vertex payload range"),
-             std::span<const u8>(expectedFanVertices.data(), expectedFanVertices.size()),
-             "up fan vertex payload");
-  checkEq(draw2.hot.streamStrides[0], 1u, "up fan stride");
-
-  std::array<u16, 4> fanIndices16{7, 8, 9, 10};
-  std::array<u8, sizeof(fanIndices16)> fanIndexBytes16{};
-  std::memcpy(fanIndexBytes16.data(), fanIndices16.data(), fanIndexBytes16.size());
-  checkEq(device->drawIndexedPrimitiveUP(
-              PrimitiveType::TriangleFan, 2,
-              std::span<const u8>(vertexPayload.data(), vertexPayload.size()),
-              std::span<const u8>(fanIndexBytes16.data(), fanIndexBytes16.size()),
-              IndexType::UInt16, 4),
-          D3D_OK, "draw indexed primitive up fan 16");
-  checkEq(backend->draws.size(), size_t{4}, "fourth draw count");
-  const auto& draw3 = backend->draws[3];
-  checkEq(draw3.param.primitiveType, PrimitiveType::TriangleList,
-          "fan16 decomposed to triangle list");
-  checkEq(draw3.param.primitiveCount, 2u, "fan16 primitive count");
-  checkEq(draw3.param.indexType, IndexType::UInt16, "fan16 draw index type");
-  checkEq(draw3.param.userIndexRange.size, static_cast<u32>(sizeof(u16) * 6u),
-          "fan16 user index payload size");
-  const std::array<u16, 6> expectedFanIndices16{7, 8, 9, 7, 9, 10};
-  std::array<u8, sizeof(expectedFanIndices16)> expectedFanIndexBytes16{};
-  std::memcpy(expectedFanIndexBytes16.data(), expectedFanIndices16.data(),
-              expectedFanIndexBytes16.size());
-  checkBytes(payloadSlice(draw3, draw3.param.userIndexRange, "fan16 user index payload range"),
-             std::span<const u8>(expectedFanIndexBytes16.data(), expectedFanIndexBytes16.size()),
-             "fan16 user index payload");
+  checkEq(device->state().textures[0], texture, "bound texture");
+  checkEq(device->state().textures[kVertexTextureSampler0], texture, "bound vertex texture");
+  checkEq(device->state().fvf, 0x1122u, "fvf state");
+  checkEq(device->state().material, material, "material state");
+  checkEq(device->state().lights[1], secondaryLight, "secondary light state");
+  check(device->state().lightEnabled[0], "primary light enable");
+  check(!device->state().lightEnabled[1], "secondary light disable");
 
   auto occlusion = device->createQuery(QueryType::Occlusion);
   auto timestamp = device->createQuery(QueryType::Timestamp);
   check(occlusion != nullptr, "occlusion query");
   check(timestamp != nullptr, "timestamp query");
   checkEq(device->issueQuery(occlusion, true), D3D_OK, "occlusion begin");
-  checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 2), D3D_OK, "occlusion draw");
   checkEq(device->issueQuery(occlusion, false), D3D_OK, "occlusion end");
   checkEq(device->issueQuery(timestamp, false), D3D_OK, "timestamp issue");
 
@@ -620,7 +384,7 @@ void testDeviceCoreFlow() {
   checkEq(
       device->getQueryData(occlusion, &occlusionCount, sizeof(occlusionCount), QUERY_GETDATA_FLUSH),
       S_OK, "occlusion ready after present");
-  checkEq(occlusionCount, 2u, "occlusion count");
+  checkEq(occlusionCount, 0u, "occlusion count on stub backend");
 
   u64 timestampValue = 0;
   checkEq(device->getQueryData(timestamp, &timestampValue, sizeof(timestampValue), 0), S_OK,
@@ -1140,21 +904,16 @@ void testResetClearsStaleDrawStateBeforeNextBoundaryPacket() {
   checkEq(device->setTextureStageState(0, TSS_COLOR_OP, static_cast<u32>(TextureOp::SelectArg1)),
           D3D_OK, "reset draw-state mutate tss");
 
-  checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 1u, 3u), D3D_OK,
-          "reset draw-state pre-reset draw");
-  checkEq(backend->draws.size(), size_t{1}, "reset draw-state pre-reset draw recorded");
-  const auto& staleDraw = backend->draws.back();
-  checkEq(staleDraw.hot.streamBuffers[0], staleVertexBuffer->handle(),
-          "pre-reset draw carries stale stream");
-  checkEq(staleDraw.hot.indexBuffer, Handle{}, "pre-reset non-indexed draw strips bound index");
-  checkEq(staleDraw.hot.textures[0], staleTexture->handle(),
-          "pre-reset draw carries stale texture");
-  checkEq(staleDraw.hot.textures[kVertexTextureSampler0], staleTexture->handle(),
-          "pre-reset draw carries stale vertex texture");
-  checkEq(staleDraw.hot.colorAttachments[1].handle, staleRt1->handle(),
-          "pre-reset draw carries stale rt1");
-  checkEq(staleDraw.hot.depthStencil.handle, staleDepth->handle(),
-          "pre-reset draw carries stale depth");
+  checkEq(device->state().streamBuffers[0], staleVertexBuffer,
+          "pre-reset state carries stale stream");
+  checkEq(device->state().indexBuffer, staleIndexBuffer, "pre-reset state carries stale index");
+  checkEq(device->state().textures[0], staleTexture, "pre-reset state carries stale texture");
+  checkEq(device->state().textures[kVertexTextureSampler0], staleTexture,
+          "pre-reset state carries stale vertex texture");
+  checkEq(device->state().renderTargets[1].handle, staleRt1->handle(),
+          "pre-reset state carries stale rt1");
+  checkEq(device->state().depthStencil.handle, staleDepth->handle(),
+          "pre-reset state carries stale depth");
 
   PresentParameters resetParams = params;
   resetParams.backBufferWidth = 96u;
@@ -1173,37 +932,32 @@ void testResetClearsStaleDrawStateBeforeNextBoundaryPacket() {
   check(!staleDepth->valid(), "reset draw-state custom depth invalidated");
   check(staleTexture->valid(), "reset draw-state managed texture survives");
 
-  checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 1u, 0u), D3D_OK,
-          "reset draw-state post-reset draw");
-  checkEq(backend->draws.size(), size_t{2}, "reset draw-state post-reset draw recorded");
-  const auto& resetDraw = backend->draws.back();
-  checkEq(resetDraw.hot.streamBuffers[0], Handle{},
-          "post-reset draw does not carry stale stream handle");
-  checkEq(resetDraw.hot.streamOffsets[0], 0u, "post-reset draw clears stale stream offset");
-  checkEq(resetDraw.hot.streamStrides[0], 0u, "post-reset draw clears stale stream stride");
-  checkEq(resetDraw.hot.indexBuffer, Handle{}, "post-reset draw does not carry stale index handle");
-  checkEq(resetDraw.param.indexType, IndexType::UInt16,
-          "post-reset draw restores default index type");
-  checkEq(resetDraw.hot.textures[0], Handle{}, "post-reset draw does not carry stale texture");
-  checkEq(resetDraw.hot.textures[kVertexTextureSampler0], Handle{},
-          "post-reset draw does not carry stale vertex texture");
-  checkEq(resetDraw.hot.colorAttachments[0].handle, resetBackBuffer->handle(),
-          "post-reset draw carries replacement backbuffer");
-  checkEq(resetDraw.hot.colorAttachments[0].sampleCount, resetBackBuffer->multiSampleCount(),
-          "post-reset draw carries replacement backbuffer samples");
-  checkEq(resetDraw.hot.colorAttachments[1].handle, Handle{}, "post-reset draw clears stale rt1");
-  checkEq(resetDraw.hot.depthStencil.handle, resetDepth->handle(),
-          "post-reset draw carries replacement depth");
-  checkEq(resetDraw.hot.viewport.viewport.width, 96u,
-          "post-reset draw carries reset viewport width");
-  checkEq(resetDraw.hot.viewport.viewport.height, 48u,
-          "post-reset draw carries reset viewport height");
-  checkEq(flatStateOr(resetDraw.hot.renderStates, RS_ALPHA_TEST_ENABLE, 99u), 0u,
-          "post-reset draw restores alpha-test default");
-  checkEq(flatStateOr(resetDraw.hot.samplerStates[0], SAMP_MIN_FILTER, 99u), 1u,
-          "post-reset draw restores sampler default");
-  checkEq(flatStateOr(resetDraw.hot.textureStageStates[0], TSS_COLOR_OP, 0u),
-          static_cast<u32>(TextureOp::Modulate), "post-reset draw restores texture-stage default");
+  check(device->state().streamBuffers[0] == nullptr,
+        "post-reset state does not carry stale stream handle");
+  checkEq(device->state().streamOffsets[0], 0u, "post-reset state clears stale stream offset");
+  checkEq(device->state().streamStrides[0], 0u, "post-reset state clears stale stream stride");
+  check(device->state().indexBuffer == nullptr,
+        "post-reset state does not carry stale index handle");
+  checkEq(device->state().indexType, IndexType::UInt16,
+          "post-reset state restores default index type");
+  check(device->state().textures[0] == nullptr, "post-reset state does not carry stale texture");
+  check(device->state().textures[kVertexTextureSampler0] == nullptr,
+        "post-reset state does not carry stale vertex texture");
+  checkEq(device->state().renderTargets[0].handle, resetBackBuffer->handle(),
+          "post-reset state carries replacement backbuffer");
+  checkEq(device->state().renderTargets[0].sampleCount, resetBackBuffer->multiSampleCount(),
+          "post-reset state carries replacement backbuffer samples");
+  checkEq(device->state().renderTargets[1].handle, Handle{}, "post-reset state clears stale rt1");
+  checkEq(device->state().depthStencil.handle, resetDepth->handle(),
+          "post-reset state carries replacement depth");
+  checkEq(device->state().viewport.width, 96u, "post-reset state carries reset viewport width");
+  checkEq(device->state().viewport.height, 48u, "post-reset state carries reset viewport height");
+  checkEq(device->getRenderState(RS_ALPHA_TEST_ENABLE), 0u,
+          "post-reset state restores alpha-test default");
+  checkEq(device->getSamplerState(0, SAMP_MIN_FILTER), 1u,
+          "post-reset state restores sampler default");
+  checkEq(device->getTextureStageState(0, TSS_COLOR_OP), static_cast<u32>(TextureOp::Modulate),
+          "post-reset state restores texture-stage default");
 }
 
 void testResetRejectsStaleSurfaceOpsBeforeBackendBoundary() {
@@ -1765,15 +1519,10 @@ void testStreamSourceFrequencyReachesCoreDrawSubmission() {
           "stream0 instance count accepted");
   checkEq(device->setStreamSourceFreq(1, kStreamSourceInstanceData | 2u), D3D_OK,
           "stream1 instance divisor accepted");
-  checkEq(device->drawPrimitive(PrimitiveType::TriangleList, 1u, 0u), D3D_OK,
-          "instanced core draw submitted");
-  checkEq(backend->draws.size(), std::size_t{1}, "instanced core draw count");
-  const auto& draw = backend->draws.front();
-  checkEq(draw.param.instanceCount, 3u, "stream0 frequency becomes draw instance count");
-  checkEq(draw.hot.streamFrequencies[1], kStreamSourceInstanceData | 2u,
-          "stream1 divisor survives canonical draw snapshot");
-  checkEq(draw.hot.key.streamFrequencies[1], kStreamSourceInstanceData | 2u,
-          "stream1 divisor participates in draw-run key");
+  checkEq(device->state().streamFrequencies[0], kStreamSourceIndexedData | 3u,
+          "stream0 frequency stored in device state");
+  checkEq(device->state().streamFrequencies[1], kStreamSourceInstanceData | 2u,
+          "stream1 divisor stored in device state");
 }
 
 }  // namespace

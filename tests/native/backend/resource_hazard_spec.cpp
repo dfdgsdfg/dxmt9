@@ -50,9 +50,6 @@ void checkEq(const A& left, const B& right, std::string_view message) {
 }
 
 enum class EventKind {
-  MarkChunkResources,
-  SetSkipDrawResourceMarking,
-  SubmitDraw,
   SubmitClear,
   SubmitReadback,
   SubmitSurfaceCopy,
@@ -61,18 +58,8 @@ enum class EventKind {
   SubmitColorFill,
 };
 
-struct RecordedDrawRun {
-  CanonicalDrawState state{};
-  FlatDrawStateRecord hot{};
-  std::vector<DrawParam> draws;
-  std::vector<u8> payloadArena;
-};
-
 struct RecordedEvent {
   EventKind kind = EventKind::Flush;
-  bool skipDrawResourceMarking = false;
-  std::vector<ChunkHandleEntry> chunkHandles;
-  RecordedDrawRun drawRun;
   ClearDesc clear;
   ReadbackDesc readback;
   SurfaceCopyDesc surfaceCopy;
@@ -107,53 +94,6 @@ struct RecordingDxmt9Device final : dxmt9::Device {
 
   SurfaceHandle createSurfaceForTexture(TextureHandle, std::uint32_t, const SurfaceDesc&) override {
     return SurfaceHandle{nextHandle++};
-  }
-
-  void markChunkResources(std::span<const ChunkHandleEntry> entries) override {
-    RecordedEvent event;
-    event.kind = EventKind::MarkChunkResources;
-    event.chunkHandles.assign(entries.begin(), entries.end());
-    events.push_back(std::move(event));
-  }
-
-  void setSkipDrawResourceMarking(bool skip) override {
-    RecordedEvent event;
-    event.kind = EventKind::SetSkipDrawResourceMarking;
-    event.skipDrawResourceMarking = skip;
-    events.push_back(std::move(event));
-  }
-
-  void submitDrawRun(CanonicalDrawState state, const DrawUniformPayload&,
-                     std::span<const DrawParam> draws,
-                     std::span<const DrawParamPayloadView> payloads) override {
-    RecordedEvent event;
-    event.kind = EventKind::SubmitDraw;
-    event.drawRun.state = std::move(state);
-    event.drawRun.hot = event.drawRun.state.hot;
-    event.drawRun.draws.reserve(draws.size());
-    auto appendPayload = [&](std::span<const u8> bytes) -> DrawPayloadRange {
-      if (bytes.empty()) {
-        return {};
-      }
-      const auto offset = static_cast<u32>(event.drawRun.payloadArena.size());
-      event.drawRun.payloadArena.insert(event.drawRun.payloadArena.end(), bytes.begin(),
-                                        bytes.end());
-      return DrawPayloadRange{
-          .offset = offset,
-          .size = static_cast<u32>(bytes.size()),
-      };
-    };
-    for (std::size_t i = 0; i < draws.size(); ++i) {
-      DrawParam param = draws[i];
-      const DrawParamPayloadView payload =
-          i < payloads.size() ? payloads[i] : DrawParamPayloadView{};
-      param.userVertexRange = appendPayload(payload.userVertexData);
-      param.userIndexRange = appendPayload(payload.userIndexData);
-      param.bindingOverrideRange = appendPayload(payload.bindingOverrideData);
-      param.bindingSnapshotRange = appendPayload(payload.bindingSnapshotData);
-      event.drawRun.draws.push_back(param);
-    }
-    events.push_back(std::move(event));
   }
 
   void submitClear(const ClearDesc& desc) override {

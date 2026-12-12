@@ -12,10 +12,6 @@
 #include <cstdint>
 #include <span>
 
-namespace dxmt9::uniform {
-struct ShaderConstantUploadPlan;
-}  // namespace dxmt9::uniform
-
 namespace dxmt9::state {
 
 using u32 = std::uint32_t;
@@ -177,18 +173,6 @@ struct SamplerLodBias {
 static_assert(sizeof(SamplerLodBias) == core::kMaxTextureStages * sizeof(f32),
               "SamplerLodBias must be a tight float[8] for the MSL slot-4 binding");
 
-// Per-stage transforms producing the split structs above. Pure value
-// transforms over flat draw state.
-VsConsts buildVsConsts(core::FlatDrawStateView state);
-PsConsts buildPsConsts(core::FlatDrawStateView state);
-void buildVsConstsUploadBytes(core::FlatDrawStateView state, uniform::ShaderConstantUploadPlan plan,
-                              std::span<std::byte> dst);
-void buildPsConstsUploadBytes(core::FlatDrawStateView state, uniform::ShaderConstantUploadPlan plan,
-                              std::span<std::byte> dst);
-FfpVsConsts buildFfpVsConsts(core::FlatDrawStateView state);
-FfpPsConsts buildFfpPsConsts(core::FlatDrawStateView state);
-void buildFfpPsConstsUploadBytes(core::FlatDrawStateView state, std::span<std::byte> dst);
-SamplerLodBias buildSamplerLodBias(core::FlatDrawStateView state);
 // PSO-variant gate predicate for D3DSAMP_MIPMAPLODBIAS (gap_d3d9 B.3). True iff
 // any active sampler stage carries a non-zero mip LOD bias. Single source of
 // truth: the PSO key bit (ShaderVariantKey::samplerLodBias, set in
@@ -245,15 +229,8 @@ DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset, u32 
 // upload semantics in fillFfpPsConsts.
 FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc, u32 alphaTestRefRaw,
                           u32 sampleMask = 0xffffffffu, u32 psBoolMask = 0);
-FsVolatile buildFsVolatile(core::FlatDrawStateView state);
 
 // Compose a depth/stencil cache key from flat render-state storage.
 pipeline::DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state);
-
-// Extract the D3D9 D3DRS_STENCILREF byte (0..255). D3D9 only carries a
-// single stencil ref (no D3DRS_CCW_STENCILREF — see
-// `~/workspaces/wine/include/d3d9types.h:1029-1033`), so the value is
-// applied to both faces; Metal's `setStencilReferenceValue` mirrors that.
-std::uint8_t computeStencilRef(core::FlatDrawStateView state);
 
 }  // namespace dxmt9::state

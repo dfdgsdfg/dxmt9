@@ -132,14 +132,6 @@ public:
     return backend_ && backend_->readbackManagedTextureLevel(handle, level, w, h, depth, pitch,
                                                              slicePitch, dst);
   }
-  void submitDrawRun(CanonicalDrawState state, const DrawUniformPayload& uniforms,
-                     std::span<const DrawParam> draws,
-                     std::span<const DrawParamPayloadView> payloads) override {
-    if (!backend_) {
-      return;
-    }
-    backend_->submitDrawRun(std::move(state), uniforms, draws, payloads);
-  }
   void submitClear(const ClearDesc& desc) override {
     if (backend_) backend_->submitClear(desc);
   }

@@ -170,28 +170,6 @@ public:
   core::HResult BeginScene() override { return device_->beginScene(); }
   core::HResult EndScene() override { return device_->endScene(); }
   core::HResult Clear(const core::ClearDesc& desc) override { return device_->clear(desc); }
-  core::HResult DrawPrimitive(core::PrimitiveType type, u32 primitiveCount,
-                              u32 startVertex) override {
-    return device_->drawPrimitive(type, primitiveCount, startVertex);
-  }
-  core::HResult DrawIndexedPrimitive(core::PrimitiveType type, u32 primitiveCount, u32 startVertex,
-                                     core::i32 baseVertexIndex, u32 startIndex,
-                                     core::IndexType indexType) override {
-    (void)indexType;
-    return device_->drawIndexedPrimitive(type, primitiveCount, startVertex, baseVertexIndex,
-                                         startIndex, indexType);
-  }
-  core::HResult DrawPrimitiveUP(core::PrimitiveType type, u32 primitiveCount,
-                                std::span<const core::u8> vertexData, u32 vertexStride) override {
-    return device_->drawPrimitiveUP(type, primitiveCount, vertexData, vertexStride);
-  }
-  core::HResult DrawIndexedPrimitiveUP(core::PrimitiveType type, u32 primitiveCount,
-                                       std::span<const core::u8> vertexData,
-                                       std::span<const core::u8> indexData,
-                                       core::IndexType indexType, u32 vertexStride) override {
-    return device_->drawIndexedPrimitiveUP(type, primitiveCount, vertexData, indexData, indexType,
-                                           vertexStride);
-  }
   core::HResult SetRenderState(u32 key, u32 value) override {
     return device_->setRenderState(key, value);
   }
@@ -278,9 +256,6 @@ public:
   }
   std::shared_ptr<core::Query> CreateQuery(core::QueryType type) override {
     return device_->createQuery(type);
-  }
-  std::shared_ptr<core::StateBlock> CreateStateBlock() override {
-    return device_->createStateBlock();
   }
   core::HResult CheckDeviceMultiSampleType(core::Format format,
                                            core::MultiSampleType type) const override {
