@@ -39,7 +39,7 @@ dxmt9_util_internal_inc = include_directories('.', '..')
 dxmt9_util_lib = static_library(
   'dxmt9_util',
   dxmt9_util_srcs,
-  include_directories: [dxmt9_inc, dxmt9_util_internal_inc],
+  include_directories: [dxmt9_util_internal_inc],
   install: false,
 )
 

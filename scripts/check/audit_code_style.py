@@ -36,6 +36,11 @@ PE_FORBIDDEN_INCLUDE_RE = re.compile(
     r'|^\s*#include\s+"dxmt9/(?:metal|resources|shader|pipeline|present|perf|tracing|observations)/',
     re.M,
 )
+UTIL_FORBIDDEN_INCLUDE_RE = re.compile(
+    r'^\s*#include\s+"(?:dxmt9|d3d9|winemetal)/'
+    r'|^\s*#include\s+"(?:\.\./){2,}',
+    re.M,
+)
 
 
 def is_pe_side(rel: str) -> bool:
@@ -100,6 +105,11 @@ def audit_file(path: Path, rel: str) -> list[str]:
     if rel.startswith("src/d3d9/pe/") and PE_FORBIDDEN_INCLUDE_RE.search(text):
         errors.append(
             f"{rel}: PE-side code must not include unix provider, core, bridge, or dxmt9 runtime headers"
+        )
+
+    if rel.startswith("src/util/") and UTIL_FORBIDDEN_INCLUDE_RE.search(text):
+        errors.append(
+            f"{rel}: bottom-layer util code must not include dxmt9, d3d9, or winemetal headers"
         )
 
     return errors
