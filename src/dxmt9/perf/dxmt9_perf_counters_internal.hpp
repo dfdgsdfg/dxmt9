@@ -504,10 +504,6 @@ struct Counters {
   std::atomic<std::uint64_t> presentAcquireWaitNs{0};
   std::atomic<std::uint64_t> presentAcquireWaitMaxNs{0};
   std::atomic<std::uint64_t> presentAcquireSlowWaits{0};
-  std::atomic<std::uint64_t> presentAsyncAcquireWaits{0};
-  std::atomic<std::uint64_t> presentAsyncAcquireWaitNs{0};
-  std::atomic<std::uint64_t> presentAsyncAcquireWaitMaxNs{0};
-  std::atomic<std::uint64_t> presentAsyncAcquireSlowWaits{0};
   std::atomic<std::uint64_t> presentTokenWaits{0};
   std::atomic<std::uint64_t> presentTokenWaitNs{0};
   std::atomic<std::uint64_t> presentTokenWaitMaxNs{0};
@@ -539,7 +535,6 @@ struct Counters {
   // Historical boundary B2 — paired with bridgeCommitLatency*Ns above.
   PercentileRing syncWaitRing;
   PercentileRing presentAcquireWaitRing;
-  PercentileRing presentAsyncAcquireWaitRing;
   PercentileRing presentTokenWaitRing;
   PercentileRing presentPreAcquireWaitRing;
   PercentileRing presentSetPropsWaitRing;

@@ -1181,15 +1181,6 @@ void countPresentAcquireWait(std::uint64_t nanoseconds) {
   }
   recordRing(counters().presentAcquireWaitRing, nanoseconds);
 }
-void countPresentAsyncAcquireWait(std::uint64_t nanoseconds) {
-  add(counters().presentAsyncAcquireWaits);
-  add(counters().presentAsyncAcquireWaitNs, nanoseconds);
-  updateMax(counters().presentAsyncAcquireWaitMaxNs, nanoseconds);
-  if (nanoseconds >= 1000000ull) {
-    add(counters().presentAsyncAcquireSlowWaits);
-  }
-  recordRing(counters().presentAsyncAcquireWaitRing, nanoseconds);
-}
 
 void countPresentTokenWait(std::uint64_t nanoseconds) {
   add(counters().presentTokenWaits);

@@ -597,7 +597,6 @@ void countPresentPass(std::uint32_t sourceWidth, std::uint32_t sourceHeight,
                       std::uint64_t targetWidth, std::uint64_t targetHeight);
 void countPresentSchedule(bool requestedDisplaySync, double minimumPresentDuration);
 void countPresentAcquireWait(std::uint64_t nanoseconds);
-void countPresentAsyncAcquireWait(std::uint64_t nanoseconds);
 void countPresentTokenWait(std::uint64_t nanoseconds);
 void countPresentPreAcquireRequest();
 void countPresentPreAcquireHit();
