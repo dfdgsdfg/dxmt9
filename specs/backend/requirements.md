@@ -9,9 +9,12 @@ tags: [specs, backend, requirements]
 
 DirectWireEncode over a **Shared-Ring Flat Opcode Stream** on Metal 4 is the
 sole backend execution architecture (`docs/research/shared-ring-flat-opcode-stream.md`).
-Retired requirement numbers are never reassigned. The detailed execution
-contract is [DirectWireEncode requirements](direct-wire-encode/requirements.md)
-(`R-BACK-45.1`–`R-BACK-45.18`). Shared contracts below remain applicable.
+Retired requirement numbers are never reassigned. The detailed execution contract is
+[DirectWireEncode requirements](direct-wire-encode/requirements.md)
+(`R-BACK-45.1`–`R-BACK-45.18`), and the dual-mode render-pass lowering contract
+(`Conservative` vs `TBDR`) is
+[Pass Lowering requirements](pass-lowering/requirements.md)
+(`R-BACK-46.1`–`R-BACK-46.9`). Shared contracts below remain applicable.
 
 ## 1. Correctness of Translation
 
@@ -46,7 +49,8 @@ exact attachment and resource-hazard checks permit it.
 D3D9 aspect/rectangle semantics; incompatible boundaries must flush pending clears.
 
 **R-BACK-2.6** Attachment changes and hazards must terminate the active encoder.
-Stores default to preservation; relaxation requires a separate explicit proof.
+Stores default to preservation (`Conservative` baseline); `TBDR` relaxation
+requires a separate explicit proof under `R-BACK-46.1`–`R-BACK-46.9`.
 
 **R-BACK-2.7** Hot-path state, draw, clear, and surface traffic must flow through
 the persistent shared-ring flat opcode stream.

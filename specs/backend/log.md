@@ -11,6 +11,7 @@ Domain-level maintenance history for `backend/` specs. Keep current implementati
 
 ## 2026-12-12
 
+- Formalized the dual-mode `Conservative` / `TBDR` render-pass lowering contract over the single Metal 4 backend in `specs/backend/pass-lowering/` (`R-BACK-46.1`–`46.9`).
 - Unified the backend on Metal 4 DirectWireEncode over the persistent Shared-Ring architecture (`SharedCommandRing`, `SharedUploadRing`, `SharedQueryTable`, zero-copy UMA rings, dense device-local resource IDs, `MTL4CounterHeap` tracing, and Direct AIR + MSL dual shader backends). Removed all pre-DirectWire core draw, compat, and Metal 3 tracing paths.
 
 ## 2026-12-09

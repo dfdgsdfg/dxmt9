@@ -52,6 +52,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - archicture: [requirements](archicture/requirements.md), [spec](archicture/spec.md) - project architecture and DOD contracts.
 - backend: [requirements](backend/requirements.md), [spec](backend/spec.md) - Metal 4 DirectWireEncode backend contracts.
 - backend/direct-wire-encode: [requirements](backend/direct-wire-encode/requirements.md), [spec](backend/direct-wire-encode/spec.md), [gap](backend/direct-wire-encode/gap.md) - DirectWireEncode over Shared-Ring flat opcode stream.
+- backend/pass-lowering: [requirements](backend/pass-lowering/requirements.md), [spec](backend/pass-lowering/spec.md), [gap](backend/pass-lowering/gap.md) - `Conservative` vs `TBDR` dual pass lowering over the single Metal 4 backend (`R-BACK-46.1`–`46.9`).
 - benchmarks: [requirements](benchmarks/requirements.md), [spec](benchmarks/spec.md) - benchmark and regression policy.
 - d3d7: [requirements](d3d7/requirements.md), [spec](d3d7/spec.md) - D3D7 / DirectDraw shim contracts.
 - d3d8: [requirements](d3d8/requirements.md), [spec](d3d8/spec.md) - D3D8 shim contracts.
