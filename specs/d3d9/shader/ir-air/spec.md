@@ -10,8 +10,8 @@ tags: [specs, d3d9, shader, ir, air, spec]
 This document specifies the typed SSA/CFG intermediate representation
 (`dxmt9::ir`) and the clean-room direct Apple Intermediate Representation (AIR)
 / `.metallib` emitter (`dxmt9::air`) defined by `R-CORE-SHADER-9.*` through
-`R-CORE-SHADER-11.*` in [requirements.md](requirements.md). It extends
-[spec.md](spec.md) without replacing the existing MSL oracle and fallback path.
+`R-CORE-SHADER-11.*` in [requirements.md](../requirements.md). It extends
+[spec.md](../spec.md) without replacing the existing MSL oracle and fallback path.
 
 Two architectural principles govern this subsystem:
 
@@ -264,7 +264,7 @@ TLA+:
    - `dxmt9-shader-corpus-air-diff`: scans all 266 corpus files (`MANIFEST.toml`), validates 191/191 SSA-verified `Standalone` + `RuntimeDirect` `.metallib` loads on `MTLDevice` (`air_mismatch=0`), and runs all 4 `direct_wire/` runtime corpus tests under `DXMT9_SHADER_AIR_BACKEND=1`.
 
 To bridge these isolated corpus/unit fixtures and wild Wine benchmarks,
-[d3dbc_batch_gate_spec.md](d3dbc_batch_gate_spec.md) (`R-CORE-SHADER-12.*`)
+[batch-gate/spec.md](../batch-gate/spec.md) (`R-CORE-SHADER-12.*`)
 specifies the offline real-world D3DBC batch gate (`dxmt9-shader-air-batch-gate`)
 combining static `.metallib` loading, synthetic-input PS/VS GPU pixel diff,
 and opt-in `applegpu` AGX disassembly over locally cached application shader
@@ -274,7 +274,7 @@ Promotion from default-off (`DXMT9_SHADER_AIR_BACKEND=0`) to default-on is
 blocked until all legacy runtime MSL semantics and ABI knobs (`argbufHybrid`,
 `fog`/`alphaTest` tails, `clipPlanes`, `fetch4`, `x8AlphaOne`, `loop`/`subroutine`,
 `setp`, and complete SM 1.x opcodes) are unified into `IrModule` per
-[unified_ir_backends_spec.md](unified_ir_backends_spec.md) (`R-CORE-SHADER-13.*`),
+[unified-ir/spec.md](../unified-ir/spec.md) (`R-CORE-SHADER-13.*`),
 dual MSL/AIR backends achieve full corpus/batch parity, and wild benchmark lanes
 (3DMark05, SFIV) show zero pixel regressions and neutral/improved GPU counters.
 

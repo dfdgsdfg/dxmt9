@@ -90,7 +90,7 @@ bash scripts/check/verify_tla.sh
 open a `.tla` file, create a model using the values in the matching `.cfg`,
 click **Run TLC**.
 
-**Expected result:** `No error has been found.` for all four modules.
+**Expected result:** `No error has been found.` for all active TLA+ models and configs (see [verification/gap.md](verification/gap.md)).
 
 ### TLA+ version
 

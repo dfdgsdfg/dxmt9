@@ -1,14 +1,14 @@
 ---
-type: spec
-title: Unified IrModule Runtime Absorption & Dual MSL/AIR Backends
-description: Specification for absorbing all remaining legacy runtime MSL translator features into dxmt9::ir::IrModule and serving both runtime MSL and direct AIR/.metallib emission from one typed SSA/CFG IR contract.
+type: "Spec"
+title: "Unified IrModule Runtime Absorption & Dual MSL/AIR Backends"
+description: "Specification for absorbing all remaining legacy runtime MSL translator features into dxmt9::ir::IrModule and serving both runtime MSL and direct AIR/.metallib emission from one typed SSA/CFG IR contract."
 tags: [d3d9, shader, ir, msl, air, metallib, d3dbc, unified-backend]
 ---
 
 # Unified IrModule Runtime Absorption & Dual MSL/AIR Backends
 
 Status: Implemented specification (`R-CORE-SHADER-13.1` – `R-CORE-SHADER-13.10`)
-Companions: [requirements.md](requirements.md), [spec.md](spec.md), [ir_air_spec.md](ir_air_spec.md), [d3dbc_batch_gate_spec.md](d3dbc_batch_gate_spec.md)
+Companions: [requirements.md](../requirements.md), [spec.md](../spec.md), [ir-air/spec.md](../ir-air/spec.md), [batch-gate/spec.md](../batch-gate/spec.md)
 
 ## 1. Purpose, Scope, and Single-IR Architecture
 

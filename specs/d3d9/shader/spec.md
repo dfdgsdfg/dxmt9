@@ -25,13 +25,13 @@ Two themes run through every section:
 
 For the typed ADT SSA/CFG `ShaderIR` (`dxmt9::ir`) and the clean-room direct
 AIR / `.metallib` backend (`dxmt9::air`, `R-CORE-SHADER-9.*`–`11.*`), see the
-companion specification [ir_air_spec.md](ir_air_spec.md). For the offline batch
+companion specification [ir-air/spec.md](ir-air/spec.md). For the offline batch
 verification gate over locally cached real-world D3DBC dumps (`R-CORE-SHADER-12.*`),
-see [d3dbc_batch_gate_spec.md](d3dbc_batch_gate_spec.md). For absorption of all
+see [batch-gate/spec.md](batch-gate/spec.md). For absorption of all
 remaining runtime MSL features (`argbufHybrid`, `fog`/`alphaTest` tails,
 `clipPlanes`, `fetch4`, `x8AlphaOne`, `loop`/`subroutine`, SM 1.x) into
 `IrModule` serving dual MSL and AIR backends (`R-CORE-SHADER-13.*`), see
-[unified_ir_backends_spec.md](unified_ir_backends_spec.md).
+[unified-ir/spec.md](unified-ir/spec.md).
 
 ---
 
@@ -914,9 +914,9 @@ refactoring; pinning it as a property forecloses that drift.
 | R-CORE-SHADER-7.1..7.4 | env-var documentation audit; dump-shader path exercised by `scripts/tools/finalize_3dmark05_perf_probe.sh` shader-dump matching |
 | R-CORE-SHADER-8.1..8.11 | meson `dxmt9-shader-*` targets above; `dxmt9-shader-dual-backend-prop-spec` (`8.5`–`8.10`), `dxmt9-shader-air-adversarial-spec` (`8.3`), and `dxmt9-shader-corpus-air-diff`; `specs/d3d9/gap.md` rows for any unimplemented item |
 | R-CORE-SHADER-8.12 | `dxmt9-applegpu-pin`, `dxmt9-shader-agx-manifest-check`, `dxmt9-test-check-shader-agx-manifest`, and `dxmt9-shader-agx-audit` (`tests/native/shader/agx/MANIFEST.toml`, `subprojects/applegpu/`), emitting `agx_audit_receipt.json` (`dxmt9.agx_audit_receipt.v1`) |
-| R-CORE-SHADER-9.1..11.5 | Specified in [ir_air_spec.md](ir_air_spec.md); verified by `dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-air-smoke-spec`, `dxmt9-shader-air-diff-spec`, `dxmt9-shader-air-runtime-abi-spec`, `dxmt9-shader-air-adversarial-spec`, `dxmt9-shader-dual-backend-prop-spec`, `dxmt9-shader-corpus-air-diff`, and `ShaderDualBackendCache.tla` |
-| R-CORE-SHADER-12.1..12.9 | Specified in [d3dbc_batch_gate_spec.md](d3dbc_batch_gate_spec.md); implemented in `dxmt9-shader-air-batch-gate` and verified by `dxmt9-shader-air-batch-gate-selftest` (local benchmark dump campaigns tracked in `specs/d3d9/gap.md`) |
-| R-CORE-SHADER-13.1..13.10 | Specified in [unified_ir_backends_spec.md](unified_ir_backends_spec.md); absorbs all legacy runtime MSL semantics/ABI into `IrModule` (`lowerRuntimeAbi`) feeding dual `emitRuntimeMsl` and `emitSsaIrToMetallib` backends across Waves 1–4 |
+| R-CORE-SHADER-9.1..11.5 | Specified in [ir-air/spec.md](ir-air/spec.md); verified by `dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-air-smoke-spec`, `dxmt9-shader-air-diff-spec`, `dxmt9-shader-air-runtime-abi-spec`, `dxmt9-shader-air-adversarial-spec`, `dxmt9-shader-dual-backend-prop-spec`, `dxmt9-shader-corpus-air-diff`, and `ShaderDualBackendCache.tla` |
+| R-CORE-SHADER-12.1..12.9 | Specified in [batch-gate/spec.md](batch-gate/spec.md); implemented in `dxmt9-shader-air-batch-gate` and verified by `dxmt9-shader-air-batch-gate-selftest` (local benchmark dump campaigns tracked in `specs/d3d9/gap.md`) |
+| R-CORE-SHADER-13.1..13.10 | Specified in [unified-ir/spec.md](unified-ir/spec.md); absorbs all legacy runtime MSL semantics/ABI into `IrModule` (`lowerRuntimeAbi`) feeding dual `emitRuntimeMsl` and `emitSsaIrToMetallib` backends across Waves 1–4 |
 | Cache observability cross-link | The backend / perf-attribution layer must surface `pipeline_build_*`, `pipeline_hit`, `pipeline_miss`, and `cold_compile_count_after_warm` counters keyed by the cache hash composed in §7.1. The shader spec defines the key composition; the backend spec defines counter publication. A backend change that breaks attribution from a hash bucket back to the spec axis that produced it is a regression. |
 
 Open gaps (live in `specs/d3d9/gap.md`):

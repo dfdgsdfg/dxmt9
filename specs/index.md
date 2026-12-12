@@ -24,7 +24,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - [architecture/gap](architecture/gap.md) - architecture, DOD, copy-policy, and concurrency acceptance.
 - [d3d9/gap](d3d9/gap.md) - frontend COM/API, state, resources, queries, and WSI-facing gaps.
 - [d3d9/recorder/gap](d3d9/recorder/gap.md) - PE recorder state, transaction, identity, and observer gaps.
-- [backend/gap](backend/gap.md) - Metal 4 backend, DirectWireEncode, command queue, resources, and encoder lifecycle.
+- [backend/gap](backend/gap.md) - Metal 4 backend, DirectWireEncode, command queue, resources, and encoder lifecycle (plus subtopic gaps in [direct-wire-encode](backend/direct-wire-encode/gap.md), [pass-lowering](backend/pass-lowering/gap.md), [metal4](backend/metal4/gap.md), [memory-lifetime](backend/memory-lifetime/gap.md)).
 - [deploy/gap](deploy/gap.md) - Wine PE / winemetal deployment.
 - [tracing/gap](tracing/gap.md) - engine-integrated Perfetto, correlated performance traces, REA probes, and observer qualification.
 - [verification/gap](verification/gap.md) - TLA+ and deterministic native verification shortfalls.
@@ -33,6 +33,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - [benchmarks/gap](benchmarks/gap.md) - benchmark harness, workloads, and regression-policy gaps.
 - [d3d8/gap](d3d8/gap.md) - D3D8 shim gaps.
 - [d3d7/gap](d3d7/gap.md) - D3D7 / DirectDraw shim gaps.
+- [winemetal/gap](winemetal/gap.md) - Wine PE / unix bridge, runtime qualification, and cross-process surface compatibility gaps.
 
 ## Domain Logs
 
@@ -57,14 +58,36 @@ status, and [log](log.md) for spec-tree maintenance history.
 - backend/pass-lowering: [requirements](backend/pass-lowering/requirements.md), [spec](backend/pass-lowering/spec.md), [gap](backend/pass-lowering/gap.md) - `Conservative` vs `TBDR` dual pass lowering over the single Metal 4 backend (`R-BACK-46.1`–`46.9`).
 - backend/metal4: [requirements](backend/metal4/requirements.md), [spec](backend/metal4/spec.md), [gap](backend/metal4/gap.md) - Metal 4 sole GPU runtime: allocators, argument tables, split residency sets, untracked explicit barriers, and compiler/archive concurrency (`R-BACK-47.1`–`47.9`).
 - backend/memory-lifetime: [requirements](backend/memory-lifetime/requirements.md), [spec](backend/memory-lifetime/spec.md), [gap](backend/memory-lifetime/gap.md) - Apple Silicon zero-copy UMA rings, sub-allocation dynamic rename, dense device-local IDs, and lock-free sequence-ID lifetime (`R-BACK-48.1`–`48.9`).
-- benchmarks: [requirements](benchmarks/requirements.md), [spec](benchmarks/spec.md) - benchmark and regression policy.
+- backend/surface-ops: [requirements](backend/surface-ops/requirements.md), [spec](backend/surface-ops/spec.md) - backend surface copy, fill, scale, and readback semantics (`R-BACK-9.*`).
+- backend/lock-scope: [requirements](backend/lock-scope/requirements.md), [spec](backend/lock-scope/spec.md) - bounded synchronization refinement for range upload, captured stamps, and immutable preparation (`R-BACK-SYNC-1`–`5`).
+- benchmarks: [requirements](benchmarks/requirements.md), [spec](benchmarks/spec.md) - benchmark and regression policy, property workload provenance, and boundary-isolated counter schema.
 - d3d7: [requirements](d3d7/requirements.md), [spec](d3d7/spec.md) - D3D7 / DirectDraw shim contracts.
 - d3d8: [requirements](d3d8/requirements.md), [spec](d3d8/spec.md) - D3D8 shim contracts.
 - d3d9: [requirements](d3d9/requirements.md), [spec](d3d9/spec.md) - D3D9 frontend contracts.
+- d3d9/caps: [requirements](d3d9/caps/requirements.md), [spec](d3d9/caps/spec.md) - D3D9 capability reporting (`R-CAPS-*`).
+- d3d9/formats: [requirements](d3d9/formats/requirements.md), [spec](d3d9/formats/spec.md) - D3D9 format support and mapping tables (`R-FORMAT-*`).
+- d3d9/queries: [requirements](d3d9/queries/requirements.md), [spec](d3d9/queries/spec.md) - query lifecycle, publication fences, and read-mostly polling.
 - d3d9/recorder: [requirements](d3d9/recorder/requirements.md), [spec](d3d9/recorder/spec.md), [gap](d3d9/recorder/gap.md) - PE recorder state algebra and transaction contract.
+- d3d9/shader: [requirements](d3d9/shader/requirements.md), [spec](d3d9/shader/spec.md) - D3D9 bytecode decoding, ShaderIR, precision inference, and translation.
+- d3d9/shader/ir-air: [spec](d3d9/shader/ir-air/spec.md) - typed SSA ShaderIR and clean-room Direct AIR / `.metallib` backend (`R-CORE-SHADER-9.*`–`11.*`).
+- d3d9/shader/batch-gate: [spec](d3d9/shader/batch-gate/spec.md) - offline real-world D3DBC batch verification gate (`R-CORE-SHADER-12.*`).
+- d3d9/shader/unified-ir: [spec](d3d9/shader/unified-ir/spec.md) - unified `IrModule` runtime absorption and dual MSL/AIR backends (`R-CORE-SHADER-13.*`).
+- d3d9/wsi: [requirements](d3d9/wsi/requirements.md), [spec](d3d9/wsi/spec.md) - window system integration, ExtEscape/layer binding, and presenter pacing.
 - deploy: [requirements](deploy/requirements.md), [spec](deploy/spec.md) - Wine runtime and packaging contracts.
 - experiments: [requirements](experiments/requirements.md), [spec](experiments/spec.md) - wild integration experiment policy.
+- experiments/harness: [requirements](experiments/harness/requirements.md), [spec](experiments/harness/spec.md) - eight-stage evidence pipeline and artifact envelope.
+- experiments/harness/audit: [requirements](experiments/harness/audit/requirements.md), [spec](experiments/harness/audit/spec.md) - retained manifest and digest audit rules.
+- experiments/harness/gate: [requirements](experiments/harness/gate/requirements.md), [spec](experiments/harness/gate/spec.md) - claim/coverage comparison gates.
+- experiments/harness/join: [requirements](experiments/harness/join/requirements.md), [spec](experiments/harness/join/spec.md) - external trace normalization and clock/identity joins.
+- experiments/harness/probe: [requirements](experiments/harness/probe/requirements.md), [spec](experiments/harness/probe/spec.md) - bounded collector and probe lifecycles.
+- experiments/harness/reduce: [requirements](experiments/harness/reduce/requirements.md), [spec](experiments/harness/reduce/spec.md) - dxmt9-owned CPU supply/wait/counter normalization.
+- experiments/harness/runner: [requirements](experiments/harness/runner/requirements.md), [spec](experiments/harness/runner/spec.md) - experiment runner identity and outcome recording.
+- experiments/runtime: [requirements](experiments/runtime/requirements.md), [spec](experiments/runtime/spec.md) - Wine manifest-selected runtime discovery and prefix lifecycle (`R-RT-*`).
 - tests: [requirements](tests/requirements.md), [spec](tests/spec.md) - test corpus and conformance design.
 - tracing: [requirements](tracing/requirements.md), [spec](tracing/spec.md), [gap](tracing/gap.md) - engine-integrated Perfetto, correlated performance traces, REA probes, and observer qualification.
+- tracing/collection: [spec](tracing/collection/spec.md) - bounded producers, async drain, independent collectors, shared acquisition, snapshots, and consumers.
+- tracing/clocks: [spec](tracing/clocks/spec.md) - PE QPC direct endpoint point brackets and built-in Metal GPU timing.
+- tracing/external-probes: [spec](tracing/external-probes/spec.md) - external address/register probe manifest and join contract.
+- tracing/artifact-retention: [spec](tracing/artifact-retention/spec.md) - bounded storage, recoverable compression, and evidence-aware cleanup.
 - verification: [requirements](verification/requirements.md), [spec](verification/spec.md) - formal model and evidence contracts.
 - winemetal: [requirements](winemetal/requirements.md), [spec](winemetal/spec.md) - Wine/Metal bridge contracts.

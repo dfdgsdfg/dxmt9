@@ -10,8 +10,8 @@ tags: [specs, d3d9, shader, ir, air, verification, spec]
 This document specifies an offline native verification gate
 (`dxmt9-shader-air-batch-gate`) over locally cached real-world D3D9 shader
 bytecode (`.bin`) dumps, implementing `R-CORE-SHADER-12.1` through
-`R-CORE-SHADER-12.9` in [requirements.md](requirements.md). It extends
-[ir_air_spec.md](ir_air_spec.md) to bridge isolated synthetic tests (`dxmt9-shader-air-diff-spec`,
+`R-CORE-SHADER-12.9` in [requirements.md](../requirements.md). It extends
+[ir-air/spec.md](../ir-air/spec.md) to bridge isolated synthetic tests (`dxmt9-shader-air-diff-spec`,
 `dxmt9-shader-corpus-air-diff`) and wild Wine benchmark runs (3DMark05/06, SFIV).
 
 ---

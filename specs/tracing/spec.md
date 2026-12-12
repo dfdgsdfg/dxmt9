@@ -64,11 +64,11 @@ Native numeric metrics use dedicated counter tracks with fixed metric names and
 units; event owner IDs must never be repurposed as metric values. Queue depth
 snapshots are a coarse initial consumer. Existing aggregate reports remain
 available, and detailed observer migration requires semantic parity before
-retiring any legacy gate or parser. The [shared acquisition contract](shared-acquisition.md) separates physical
+retiring any legacy gate or parser. The [shared acquisition contract](collection/spec.md#shared-observation-acquisition) separates physical
 sampling from consumer lifetimes. PE clock qualification remains independent
 of sampler sharing and SQL export.
 
-The [shared snapshot contract](shared-snapshots.md) extends this boundary to
+The [shared snapshot contract](collection/spec.md#shared-query-and-counter-snapshots) extends this boundary to
 query ledgers and acquired frame/append snapshots (R-HARN-TRACE-14.1–14.5).
 
 Verification maps R-HARN-TRACE-12.1–12.6 to store round trips and failure fixtures,
@@ -148,7 +148,7 @@ for incompatible schemas, mismatched digests and invalid joins. Availability
 of DuckDB alone is not a reason to replace the per-run SQLite contract.
 
 Trace and derived analysis storage follows the
-[artifact retention contract](artifact-retention.md), R-HARN-TRACE-18.1–18.5.
+[artifact retention contract](artifact-retention/spec.md), R-HARN-TRACE-18.1–18.5.
 Pins and evidence dependencies override review ages. Compression preserves
 original digests through verified restoration; availability records remain
 external to sealed manifests. Disk budgets include archive and restore staging.
@@ -261,8 +261,8 @@ Example query attribution follows a receipt's captured ledger/raw prefix to
 replay records, actual publications and their submissions. It must not attach
 the wait to the nearest draw or assume every command in a published Slot came
 from that raw. Unmatched or cross-window work remains visible as unknown.
-The existing [identity-qualified wait contract](../backend/identity-qualified-wait-trace.md)
-remains authoritative for receipt and completion semantics.
+The [backend spec](../backend/spec.md) and [D3D9 queries spec](../d3d9/queries/spec.md)
+remain authoritative for receipt and completion semantics.
 
 ## 5. Clock and Metric Qualification
 
@@ -279,7 +279,7 @@ outside the calibration range must not be silently extrapolated. A pure offset
 requires evidence for equal rate. Events closer than the mapping uncertainty
 must not acquire a fabricated cross-source order.
 
-The opt-in PE batch uses [direct endpoint point brackets](pe-clock.md): each
+The opt-in PE batch uses [direct endpoint point brackets](clocks/spec.md#pe-qpc-point-calibration): each
 original QPC read is enclosed by two native clock probes in the same session
 and native thread. Its integer midpoint and conservative error apply only to
 that exact tick, including the first and last chunk. Approximate affine
@@ -354,11 +354,11 @@ is intentionally deferred so allocation, interning and flush cannot perturb
 individual critical sections. SDK service startup/idle overhead still belongs
 in observer controls. Direct SDK calls from hot paths and continuous streaming
 are outside this initial contract. The optional
-[asynchronous drain extension](asynchronous-drain.md) defines bounded producer
+[asynchronous drain extension](collection/spec.md#bounded-trace-producers-and-asynchronous-drain) defines bounded producer
 handoff, worker ownership, streaming loss and the separate cost/lifecycle proof
 required by R-HARN-TRACE-16.1–16.6. Deferred output remains the default.
 
-[Collector independence](collector-independence.md) defines R-HARN-TRACE-17:
+[Collector independence](collection/spec.md#independent-collectors-and-shared-observation-records) defines R-HARN-TRACE-17:
 file-independent detail acquisition, typed rows, individual PE samples and direct
 structural SQL consumers. Existing report adapters alone do not satisfy it.
 
@@ -446,7 +446,7 @@ native-only capture declares missing PE/application scopes. Later PE batches
 use the generated, ABI-matched bridge and retain original clocks/order; they
 never serialize SDK objects or add a bridge call per D3D9 event.
 
-Built-in Metal timing follows the [GPU timing contract](gpu-timing.md), with
+Built-in Metal timing follows the [GPU timing contract](clocks/spec.md), with
 command-buffer intervals and separately qualified encoder/pass-stage samples.
 Scheduler observations remain external. SDK integration alone does not establish
 GPU coverage, scheduler states or whole-game CPU attribution; joins still follow
@@ -479,7 +479,7 @@ path equivalent to dxmt9's existing Metal path.
 
 ## 7. REA and Target Instrumentation
 
-The [external address/register probe contract](external-probes.md) specifies
+The [external address/register probe contract](external-probes/spec.md) specifies
 platform-qualified debugger, hardware-breakpoint and CPU-sampling adapters.
 Linux perf sources are optional reference lanes; macOS/Wine adapters require
 independent qualification. They produce external evidence consumed by `join`,
@@ -557,8 +557,8 @@ implementation plan.
 | 9.4, 9.7 | Session model/code checks for start/stop races, late writers, generation reuse, concurrent requests, overflow, cancellation, missing receipts and finalization deadlines. |
 | 9.5–9.6 | Coarse-event coverage, legacy/native parity fixture, split/shared submissions, absent PE coverage and malformed/reordered PE batch counterexamples. |
 | 9.8–9.9 | Pinned native Trace Processor queries and loss rejection; native host plus Rosetta unix provider with x86/x64 PE runs; SDK-off/runtime-off/active cost controls and independent-SDK coexistence. |
-| 10.1–10.7 | [GPU timing verification](gpu-timing.md#verification-and-admission): capability, sample lifetime, clock/identity, native consumer, Metal correctness and observer-cost evidence. |
-| 11.1–11.8 | [External probe verification](external-probes.md#verification-and-admission): platform, address/ABI, thread coverage, ring loss, debugger lifecycle, overhead and qualified Perfetto joins. |
+| 10.1–10.7 | [GPU timing verification](clocks/spec.md#verification-and-admission): capability, sample lifetime, clock/identity, native consumer, Metal correctness and observer-cost evidence. |
+| 11.1–11.8 | [External probe verification](external-probes/spec.md#verification-and-admission): platform, address/ABI, thread coverage, ring loss, debugger lifecycle, overhead and qualified Perfetto joins. |
 
 These fixtures are required evidence categories, not claims that named test
 targets already exist. Offline normalization is a pure transform and does not
@@ -567,4 +567,4 @@ model/code evidence. If instrumentation changes production queue/lifetime/query
 behavior, it has exceeded this observation-only design and must satisfy the
 owning rendering refinement contracts before integration.
 
-All remaining acquired diagnostic families follow [shared diagnostic consumers](remaining-consumers.md), R-HARN-TRACE-15.1–15.6.
+All remaining acquired diagnostic families follow [shared diagnostic consumers](collection/spec.md#shared-diagnostic-consumers), R-HARN-TRACE-15.1–15.6.
