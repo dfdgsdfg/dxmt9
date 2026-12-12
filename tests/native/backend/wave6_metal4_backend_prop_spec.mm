@@ -1123,6 +1123,8 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     check(newBytes[0] == 0x11u && newBytes[2047] == 0x11u && newBytes[6144] == 0x33u &&
               newBytes[8191] == 0x33u,
           "Suite 10 rotated partial managed lock must preserve prefix and suffix");
+    check(newBytes[2048] == 0x22u && newBytes[6143] == 0x22u,
+          "Suite 10 rotated partial managed lock must preserve existing bytes within lock range");
     std::memset(static_cast<std::uint8_t*>(r1.contents) + 2048u, 0x77, 4096u);
     const auto* oldBytes = static_cast<const std::uint8_t*>(r0.contents);
     check(oldBytes[2048] == 0x22u && oldBytes[6143] == 0x22u,

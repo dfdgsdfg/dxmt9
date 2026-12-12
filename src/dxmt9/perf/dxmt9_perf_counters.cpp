@@ -716,8 +716,8 @@ void countD3D9BufferLock(std::uint64_t nanoseconds, std::uint64_t bytes,
   static constexpr std::uint32_t kD3DLockReadOnly = 0x00000010u;
   static constexpr std::uint32_t kD3DLockNoOverwrite = 0x00001000u;
   static constexpr std::uint32_t kD3DLockDiscard = 0x00002000u;
-  static constexpr std::uint32_t kUsageDynamic = 1u << 3;
-  static constexpr std::uint32_t kUsageWriteOnly = 1u << 7;
+  static constexpr std::uint32_t kUsageWriteOnly = 0x00000008u;
+  static constexpr std::uint32_t kUsageDynamic = 0x00000200u;
   auto& c = counters();
   add(c.d3d9BufferLockCalls);
   add(c.d3d9BufferLockNs, nanoseconds);

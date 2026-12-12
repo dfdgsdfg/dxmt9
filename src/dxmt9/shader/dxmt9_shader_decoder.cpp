@@ -211,7 +211,8 @@ std::expected<D3DRegisterKind, DecoderRejectReason> tryDecodeRegisterKind(
     case kD3DSPR_CONST:
       return D3DRegisterKind::ConstFloat;
     case kD3DSPR_ADDR:
-      return stage == D3DShaderStage::Vertex ? D3DRegisterKind::Address : D3DRegisterKind::Input;
+      return stage == D3DShaderStage::Vertex ? D3DRegisterKind::Address
+                                             : D3DRegisterKind::TexCoordOut;
     case kD3DSPR_RASTOUT:
       return D3DRegisterKind::RastOut;
     case kD3DSPR_ATTROUT:

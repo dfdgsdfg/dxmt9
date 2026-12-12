@@ -1888,18 +1888,12 @@ bool Pool::acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 
     }
     const bool rotated = (record.renameActiveIndex != prevIdx);
     if (rotated && prevPtr != nullptr) {
+      // D3DPOOL_MANAGED never uses D3DLOCK_DISCARD; apps may read-modify-write
+      // or partially overwrite bytes within [offset, offset + size). Preserve
+      // the full previous backing on rotation.
       const auto totalSize = static_cast<std::size_t>(record.desc.size);
-      const auto lockOff = static_cast<std::size_t>(offset);
-      const auto lockLen = static_cast<std::size_t>(size);
-      const auto tailOff = lockOff + lockLen;
-      const auto tailLen = totalSize - tailOff;
-      auto* dst = static_cast<std::uint8_t*>(active.contents);
-      const auto* src = static_cast<const std::uint8_t*>(prevPtr);
-      if (lockOff != 0u) {
-        std::memcpy(dst, src, lockOff);
-      }
-      if (tailLen != 0u) {
-        std::memcpy(dst + tailOff, src + tailOff, tailLen);
+      if (totalSize != 0u) {
+        std::memcpy(active.contents, prevPtr, totalSize);
       }
     }
     ++record.contentRevision;

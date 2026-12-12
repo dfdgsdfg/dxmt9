@@ -491,8 +491,7 @@ struct SsaBuilder {
   D3DRegisterRef resolveTokenReg(u32 token) const {
     auto reg = decodeRegisterRef(token, mod.stage);
     if (mod.stage == D3DShaderStage::Pixel && mod.major == 1u &&
-        decodeRegisterType(token) == kD3DSPR_ADDR) {
-      reg.kind = D3DRegisterKind::TexCoordOut;
+        reg.kind == D3DRegisterKind::TexCoordOut) {
       reg.index = std::min<u32>(reg.index, 7u);
     }
     return reg;
@@ -674,9 +673,9 @@ struct SsaBuilder {
       if (auto it = currentRegs.find(tk); it != currentRegs.end()) {
         return it->second;
       }
-      const InputSemantic sem =
-          classifyInputSemantic(mod.stage, reg.kind, reg.index, 0u, reg.index, false);
-      InputId inId = ensureInput(reg.index, reg.kind, sem, 0u, reg.index, false);
+      const InputSemantic sem = classifyInputSemantic(
+          mod.stage, reg.kind, reg.index, kD3DDeclUsageTexcoord, reg.index, false);
+      InputId inId = ensureInput(reg.index, reg.kind, sem, kD3DDeclUsageTexcoord, reg.index, false);
       ValueId loaded = emitValue(ValueType::f32Ty(4u), LoadInput{inId});
       if (mod.major == 1u) {
         currentRegs[tk] = loaded;
@@ -684,9 +683,9 @@ struct SsaBuilder {
       return loaded;
     }
     if (reg.kind == D3DRegisterKind::Input || reg.kind == D3DRegisterKind::MiscType) {
-      const InputSemantic sem =
-          classifyInputSemantic(mod.stage, reg.kind, reg.index, 0u, reg.index, false);
-      InputId inId = ensureInput(reg.index, reg.kind, sem, 0u, reg.index, false);
+      const InputSemantic sem = classifyInputSemantic(
+          mod.stage, reg.kind, reg.index, kD3DDeclUsageTexcoord, reg.index, false);
+      InputId inId = ensureInput(reg.index, reg.kind, sem, kD3DDeclUsageTexcoord, reg.index, false);
       return emitValue(ValueType::f32Ty(4u), LoadInput{inId});
     }
 
@@ -3591,7 +3590,7 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
       continue;
     }
     if (inst.opcode == kD3DSIO_DCL && inst.operands.size() >= 2u) {
-      const auto reg = decodeRegisterRef(inst.operands[1], decoded.stage);
+      const auto reg = b.resolveTokenReg(inst.operands[1]);
       const u32 semTok = inst.operands[0];
       if (reg.kind == D3DRegisterKind::Sampler) {
         const auto texType = reg.index < decoded.samplerTextureTypes.size()
@@ -3609,8 +3608,15 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
       } else if (decoded.stage == D3DShaderStage::Pixel &&
                  (reg.kind == D3DRegisterKind::TexCoordOut ||
                   reg.kind == D3DRegisterKind::MiscType)) {
-        const u32 usage = (semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT;
-        const u32 usageIdx = (semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT;
+        const u32 usage =
+            (decoded.major >= 3u)
+                ? ((semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT)
+                : (reg.kind == D3DRegisterKind::TexCoordOut ? kD3DDeclUsageTexcoord
+                                                            : kD3DDeclUsagePosition);
+        const u32 usageIdx =
+            (decoded.major >= 3u)
+                ? ((semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT)
+                : reg.index;
         const bool centroid = (decodeDestModifier(inst.operands[1]) & 0x4u) != 0u;
         const auto sem = classifyInputSemantic(decoded.stage, reg.kind, reg.index, usage, usageIdx,
                                                decoded.major >= 3u);

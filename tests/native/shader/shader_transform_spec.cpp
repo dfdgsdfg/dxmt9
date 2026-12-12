@@ -1831,8 +1831,8 @@ void testD3DBCDecodeAndClassificationFixtures() {
       "D3DBC register classification maps addr registers to address kind in vertex shaders");
   checkRegister(
       translator_test::decodeRegisterRefForTest(addressToken, D3DShaderStage::Pixel),
-      D3DRegisterKind::Input, 4u,
-      "D3DBC register classification maps addr register type to input kind in pixel shaders");
+      D3DRegisterKind::TexCoordOut, 4u,
+      "D3DBC register classification maps D3DSPR_TEXTURE (3) to texcoord kind in pixel shaders");
   checkEqual(
       translator_test::tokenHasRelativeAddressingForTest(makeRelativeDstToken(kD3DSPR_TEMP, 0)),
       true, "D3DBC operand decode classifies relative-addressing tokens");
@@ -2157,6 +2157,75 @@ void testPs20SamplerRegisterSlotMapping() {
                 "ps_2_0 declares sampler state at sampler register slot");
   checkContains(source, "tex7.sample(samp7",
                 "ps_2_0 texture sample uses the declared sampler register slot");
+  checkContains(source, "in.texcoord0",
+                "ps_2_0 dcl t0 reads interpolated texcoord0, not vertex color");
+  checkNotContains(source, "in.color",
+                   "ps_2_0 shader without v0 does not misbind t0 to in.color");
+}
+
+void testPs20TexcoordAndColorInputSeparation() {
+  using namespace dxmt9::d3d9bc;
+  // Verify liveness on a ps_2_0 textured shader only marks texcoord0 (not color).
+  const auto texOnlyBytecode = makePs20TexturedBytecode(0u);
+  const auto texOnlyShader = makeShader(texOnlyBytecode);
+  const auto liveness = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(
+      texOnlyShader, dxmt9::drawshader::makeShaderSourceContext(DrawDesc{}));
+  checkEqual(liveness.texcoordMask, u8{0x1u},
+             "ps_2_0 t0.xy varying liveness marks texcoord0");
+  checkEqual(liveness.texcoordWidth[0], u8{2u},
+             "ps_2_0 t0.xy varying liveness narrows texcoord0 width to float2");
+  checkEqual(liveness.color, false,
+             "ps_2_0 t0.xy varying liveness does not mark diffuse color");
+
+  // Verify ps_2_0 shader using t0, t1, v0, and v1 simultaneously keeps all four
+  // input registers distinct (D3DSPR_TEXTURE t0..t7 vs D3DSPR_INPUT v0..v1).
+  const std::vector<u32> words = {
+      makeVersionToken(false, 2, 0),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclTextureCoordToken(0x3u),
+      makeDstToken(kD3DSPR_TEXTURE, 0, 0x3u),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclTextureCoordToken(0x3u),
+      makeDstToken(kD3DSPR_TEXTURE, 1, 0x3u),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclTextureCoordToken(0xfu),
+      makeDstToken(kD3DSPR_INPUT, 0, 0xfu),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclTextureCoordToken(0xfu),
+      makeDstToken(kD3DSPR_INPUT, 1, 0xfu),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSamplerTypeToken(2u),
+      makeDstToken(kD3DSPR_SAMPLER, 0),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclSamplerTypeToken(2u),
+      makeDstToken(kD3DSPR_SAMPLER, 1),
+      makeInstructionToken(kD3DSIO_TEX, 3),
+      makeDstToken(kD3DSPR_TEMP, 0),
+      makeSrcToken(kD3DSPR_TEXTURE, 0),
+      makeSrcToken(kD3DSPR_SAMPLER, 0),
+      makeInstructionToken(kD3DSIO_TEX, 3),
+      makeDstToken(kD3DSPR_TEMP, 1),
+      makeSrcToken(kD3DSPR_TEXTURE, 1),
+      makeSrcToken(kD3DSPR_SAMPLER, 1),
+      makeInstructionToken(kD3DSIO_MUL, 3),
+      makeDstToken(kD3DSPR_TEMP, 0),
+      makeSrcToken(kD3DSPR_TEMP, 0),
+      makeSrcToken(kD3DSPR_INPUT, 0),
+      makeInstructionToken(kD3DSIO_MAD, 4),
+      makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_TEMP, 1),
+      makeSrcToken(kD3DSPR_INPUT, 1),
+      makeSrcToken(kD3DSPR_TEMP, 0),
+      kD3DSIO_END,
+  };
+  const auto source = translatePixel(words);
+  const auto fsBody = source.substr(source.find("fragment FSOut dxmt9_fs"));
+  checkContains(fsBody, "in.texcoord0",
+                "ps_2_0 t0 lowers to in.texcoord0 even when v0 is also live");
+  checkContains(fsBody, "in.texcoord1",
+                "ps_2_0 t1 lowers to in.texcoord1 even when v1 is also live");
+  checkContains(fsBody, "in.color", "ps_2_0 v0 lowers to in.color");
+  checkContains(fsBody, "in.secondaryColor", "ps_2_0 v1 lowers to in.secondaryColor");
 }
 
 void testPs20TexldpProjectsCoordinatesBeforeSampling() {
@@ -3952,6 +4021,7 @@ int main() {
     testPs30PredicatedInstructionLowersGuard();
     testD3DOpcodeNamesCoverUnsupportedSurface();
     testPs20SamplerRegisterSlotMapping();
+    testPs20TexcoordAndColorInputSeparation();
     testPs20TexldpProjectsCoordinatesBeforeSampling();
     testPs20TexldpSamplerDimensionality();
     testPs20TexldbUsesCoordinateWAsBias();
