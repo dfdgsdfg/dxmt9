@@ -111,8 +111,6 @@ class Heap : public Object {};
 class RenderPipelineState : public Object {};
 class MetalDrawable : public Object {};
 class MetalLayer : public Object {};
-class ResidencySet : public Object {};
-class Function : public Object {};
 class Library : public Object {};
 class BinaryArchive : public Object {};
 class Device : public Object {};

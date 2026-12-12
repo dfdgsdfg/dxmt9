@@ -551,15 +551,6 @@ struct WMTLayerProps {
   enum WMTPixelFormat pixel_format;
 };
 
-// M6 — counter-sampling capability discovery. Mirrors Apple's
-// MTLCounterSamplingPoint.
-
-enum WMTMetalVersion : uint32_t {
-  WMTMetal310 = 310,
-  WMTMetal320 = 320,
-  WMTMetalVersionMax = WMTMetal320,
-};
-
 // ----------------------------------------------------------------------------
 // MTLHeap surface (R-BACK-5.x / R-BACK-14.* small-resource heap pooling).
 //

@@ -61,16 +61,8 @@ inline id<MTLLibrary> mtlLibrary(WMT::Library lib) noexcept {
   return (__bridge id<MTLLibrary>)(void*)lib.handle;
 }
 
-inline id<MTLFunction> mtlFunction(WMT::Function fn) noexcept {
-  return (__bridge id<MTLFunction>)(void*)fn.handle;
-}
-
 inline id<MTLSharedEvent> mtlSharedEvent(WMT::SharedEvent ev) noexcept {
   return (__bridge id<MTLSharedEvent>)(void*)ev.handle;
-}
-
-inline id<MTLResidencySet> mtlResidencySet(WMT::ResidencySet set) noexcept {
-  return (__bridge id<MTLResidencySet>)(void*)set.handle;
 }
 
 inline CAMetalLayer* mtlLayer(WMT::MetalLayer layer) noexcept {
@@ -289,18 +281,6 @@ inline WMT::Reference<WMT::DepthStencilState> newDepthStencilStateDirect(
   id<MTLDepthStencilState> ds = [mtlDevice(device) newDepthStencilStateWithDescriptor:desc];
   [desc release];
   return adoptNewRetained<WMT::DepthStencilState>(ds);
-}
-
-inline WMT::Reference<WMT::Function> newFunctionDirect(WMT::Library library,
-                                                       const char* name) noexcept {
-  if (!library || !name) {
-    return {};
-  }
-  @autoreleasepool {
-    NSString* nsName = [NSString stringWithUTF8String:name];
-    id<MTLFunction> fn = nsName ? [mtlLibrary(library) newFunctionWithName:nsName] : nil;
-    return adoptNewRetained<WMT::Function>(fn);
-  }
 }
 
 inline void setPipelineLabelDirect(WMT::RenderPipelineState pso, NSString* label) noexcept {

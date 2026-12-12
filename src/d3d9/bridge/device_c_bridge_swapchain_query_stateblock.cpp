@@ -62,10 +62,6 @@ extern "C" D9CQuery* dxmt9c_device_create_query(D9CDevice* arg0, uint32_t type) 
   return dxmt9p_device_create_query(arg0, type);
 }
 
-// StateBlock provider operations update only producer-thread CPU mirrors
-// (`core::Device::state()`, `stateBlockRecording`, `stateBlockBaseState`),
-// which DirectWire's worker/Metal encoder never reads. Terminal check suffices;
-// draining the Metal GPU queue here stalls every StateBlock::Apply().
 // Lifetime-only addref/release calls in this file deliberately remain
 // reachable after terminal publication so fail-stop cannot prevent teardown.
 extern "C" uint32_t dxmt9c_swapchain_release(D9CSwapChain* arg0) {
@@ -75,13 +71,8 @@ extern "C" uint32_t dxmt9c_swapchain_release(D9CSwapChain* arg0) {
 extern "C" int32_t dxmt9c_swapchain_present(D9CSwapChain* arg0, const D9CRect* src,
                                             const D9CRect* dst, uint64_t destWindow,
                                             const void* dirtyRegion, uint32_t flags) {
-  // D9CSwapChain is opaque here (this TU only sees the ABI-facing
-  // dxmt9/device_c.h), so this calls the D9CSwapChain* overload of
-  // drainDirectQueue -- defined in device_c_replay_offload.cpp, which
-  // resolves the `owner` backpointer set at swapchain creation (see
-  // device_c_common.hpp) and fences through it. GT1's PE path presents via
-  // the PRESENT record (already ordered in-queue by commit_chunk), so this
-  // only protects the alternate direct-present path.
+  // D9CSwapChain is opaque here; drainDirectQueue resolves the owner
+  // backpointer in device_c_direct_queue.cpp.
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_swapchain_present");
   return dxmt9p_swapchain_present(arg0, src, dst, destWindow, dirtyRegion, flags);
 }

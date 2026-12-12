@@ -7,7 +7,7 @@
 namespace dxmt9::d3d9::pe {
 
 // Host-buildable commit settlement vocabulary.  This is deliberately a
-// value-only companion to CommandChunkBuilder and RenderTape: it decides
+// value-only companion to CommandChunkBuilder: it decides
 // whether the next side effect is legal, but owns no bytes, refs, or journal.
 enum class RecorderCommitPhase : std::uint8_t {
   Unsealed,

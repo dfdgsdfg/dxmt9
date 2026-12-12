@@ -7,7 +7,7 @@
 // This lives in its own header, rather than in `dxmt9_resource_pool.hpp` where
 // the ring itself is defined, because both ends of the handoff need it and only
 // one of them is a Metal translation unit: the producer/worker side
-// (`src/d3d9/device_c_replay_offload.hpp`) carries the lease inside a queue
+// (`src/d3d9/provider/device_c_direct_queue.hpp`) carries the lease inside a queue
 // task and must not pull `Metal.hpp` in to do so. The Metal object is therefore
 // named by its opaque handle value, exactly as
 // `core::DrawBufferBindingSnapshot::metalHandle` names it.
