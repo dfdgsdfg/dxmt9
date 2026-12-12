@@ -6,7 +6,7 @@
 #include "dxmt9_metal_async_compile.hpp"
 #include "../metal/dxmt9_metal_direct.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
-#include "dxmt9_shader_sources.hpp"
+#include "../shader/dxmt9_shader_sources.hpp"
 #include "../../winemetal/unix/winemetal_shader_compile_profile.hpp"
 #include "util/log/log.hpp"
 

@@ -21,7 +21,7 @@
 
 #include "d3d9_pe_wire_types.hpp"
 #include "d3d9_pe_state_shadow.hpp"
-#include "device_c_chunk_schema.hpp"
+#include "../wire/device_c_chunk_schema.hpp"
 #include "dxmt9/device_c.h"
 #include "dxmt9/pe_recorder_lock.hpp"
 

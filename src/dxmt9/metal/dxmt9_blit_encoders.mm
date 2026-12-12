@@ -6,7 +6,7 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_format_convert.hpp"
-#include "../shader/dxmt9_metal_async_compile.hpp"
+#include "../pipeline/dxmt9_metal_async_compile.hpp"
 #include "dxmt9_metal_direct.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"

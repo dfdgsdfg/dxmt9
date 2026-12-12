@@ -3,7 +3,7 @@
 #include "dxmt9_device.hpp"
 #include "dxmt9_metal_direct.hpp"
 #include "dxmt9_metal_handle.hpp"
-#include "../shader/dxmt9_archive_prewarm.hpp"
+#include "../pipeline/dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_query_policy.hpp"

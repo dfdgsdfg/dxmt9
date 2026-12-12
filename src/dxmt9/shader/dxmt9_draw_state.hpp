@@ -5,7 +5,7 @@
 // flat draw state — no dependency on backend state.
 
 #include "dxmt9/core.hpp"
-#include "dxmt9_pipeline_cache.hpp"
+#include "../pipeline/dxmt9_pipeline_cache.hpp"
 
 #include <array>
 #include <cstddef>

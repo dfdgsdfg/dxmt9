@@ -4,7 +4,7 @@
 // clear/format geometry utilities shared by DirectWire and native unit tests.
 
 #include "dxmt9/core.hpp"
-#include "../shader/dxmt9_pipeline_cache.hpp"
+#include "../pipeline/dxmt9_pipeline_cache.hpp"
 #include "../resources/dxmt9_resource_pool.hpp"
 #include "dxmt9_metal_handle.hpp"
 

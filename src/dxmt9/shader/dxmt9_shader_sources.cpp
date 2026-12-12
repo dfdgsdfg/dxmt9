@@ -1,7 +1,7 @@
 #include "dxmt9_shader_sources.hpp"
 
 #include "dxmt9/core.hpp"
-#include "dxmt9_archive_prewarm.hpp"
+#include "../pipeline/dxmt9_archive_prewarm.hpp"
 #include "util/log/log.hpp"
 
 #include <cstdlib>

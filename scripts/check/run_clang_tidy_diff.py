@@ -17,7 +17,7 @@ TIDY_EXTS = {".c", ".cpp", ".mm"}
 
 
 def is_pe_only(rel: str) -> bool:
-    if rel.startswith("src/d3d9/d3d9_pe_") and rel.endswith(".cpp"):
+    if rel.startswith("src/d3d9/pe/") and rel.endswith(".cpp"):
         return True
     if rel.startswith("src/win32/") and rel.endswith(".cpp"):
         return True
