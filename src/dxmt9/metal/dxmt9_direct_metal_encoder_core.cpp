@@ -1,7 +1,6 @@
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_pass_store_elision.hpp"
 #include "dxmt9_tbdr_subpass_fusion.hpp"
-#include "dxmt9/copy_materialization_ledger.hpp"
 
 #include <bit>
 #include <cstdlib>
@@ -193,14 +192,6 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       for (const auto& c : upload.copies) {
         if (c.size != 0u) {
           std::memcpy(c.dst, upload.ringData + c.srcOffset, c.size);
-        }
-      }
-      if (upload.totalBytes != 0u) {
-        if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-                dxmt9::core::CopyMaterializationOwner::Unix)) {
-          dxmt9::core::CopyMaterializationEvent uploadEvent(
-              ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-              static_cast<std::size_t>(upload.totalBytes));
         }
       }
       if (!upload.overrides.empty()) {

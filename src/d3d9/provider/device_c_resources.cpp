@@ -1,7 +1,6 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
-#include "dxmt9/copy_materialization_ledger.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
 #include "dxmt9/perf/dxmt9_perf_counters.hpp"
 #include "dxmt9/metal/dxmt9_device.hpp"
@@ -2299,14 +2298,6 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
     for (const auto& c : copies) {
       if (c.size != 0u) {
         std::memcpy(c.dst, ring->data + c.srcOffset, c.size);
-      }
-    }
-    if (offloadBytes != 0u) {
-      if (auto* ledger = dxmt9::core::activeCopyMaterializationLedger(
-              dxmt9::core::CopyMaterializationOwner::Unix)) {
-        dxmt9::core::CopyMaterializationEvent uploadEvent(
-            ledger, dxmt9::core::CopyMaterializationClass::GpuUploadCopy,
-            static_cast<std::size_t>(offloadBytes));
       }
     }
     if (newProducerOffset < ring->capacity) {

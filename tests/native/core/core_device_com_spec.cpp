@@ -1,7 +1,6 @@
 #include "core_spec_fixtures.hpp"
 #include "device_c_common.hpp"
 #include "d3d9_pe_buffer_readonly_cache.hpp"
-#include "d3d9_pe_stats_decimation.hpp"
 #include "d3d9_pe_const_shadow.hpp"
 #include "d3d9_pe_shader_bytecode_scan.hpp"
 
@@ -1717,122 +1716,6 @@ void testShaderBytecodeScanSkipsCommentBlocks() {
         "missing END within the bound is still rejected");
 }
 
-void testPeDecimatedScopeStats() {
-  PeDecimatedScopeStats stats;
-  int sampledCount = 0;
-  for (std::uint32_t event = 1; event <= 8; ++event) {
-    if (PeDecimatedScopeTimer::shouldSample(stats, 4)) {
-      PeDecimatedScopeTimer::recordSample(stats, 100);
-      ++sampledCount;
-    }
-  }
-  checkEq(stats.events, std::uint64_t{8},
-          "decimated stats events increments every shouldSample call");
-  checkEq(sampledCount, 2, "decimated stats n=4 samples exactly events 4 and 8");
-  checkEq(stats.sampled, std::uint64_t{2},
-          "decimated stats sampled counter matches sampled events");
-  checkEq(stats.sampledNs, std::uint64_t{200},
-          "decimated stats accumulates recorded ns across samples");
-
-  // n==0 disables sampling entirely (shouldSample always returns false), but
-  // per the helper's own contract the events counter still increments on
-  // every call — call sites are expected to skip calling shouldSample
-  // altogether when the feature is globally off, rather than relying on the
-  // helper to suppress the increment.
-  PeDecimatedScopeStats offStats;
-  for (int i = 0; i < 5; ++i) {
-    check(!PeDecimatedScopeTimer::shouldSample(offStats, 0),
-          "decimated stats n=0 never selects a sample");
-  }
-  checkEq(offStats.events, std::uint64_t{5},
-          "decimated stats n=0 still increments events per helper contract");
-  checkEq(offStats.sampled, std::uint64_t{0}, "decimated stats n=0 never increments sampled");
-
-  // phaseOffset de-phases nested scopes. Sampling is deterministic, so two
-  // scopes advancing in lockstep on the same calls sample the identical call
-  // ordinals at phase 0 -- which buries the inner scope's whole instrument
-  // inside the outer scope's span and makes the outer reading mostly clock
-  // (GT2 2026-08-01: SetVertexShaderConstantF read 756ns against a measured
-  // truth of ~79-86ns). A distinct phase makes the coincidence impossible for every N >= 2.
-  for (std::uint32_t n :
-       {std::uint32_t{2}, std::uint32_t{4}, std::uint32_t{16}, std::uint32_t{64}}) {
-    PeDecimatedScopeStats outer;
-    PeDecimatedScopeStats inner;
-    inner.phaseOffset = 1;
-    int coincidences = 0;
-    int outerSamples = 0;
-    int innerSamples = 0;
-    for (std::uint32_t call = 0; call < n * 8u; ++call) {
-      // Lockstep: one increment each, on every call, like an entry scope and a
-      // scope in the function it calls exactly once.
-      const bool outerHit = PeDecimatedScopeTimer::shouldSample(outer, n);
-      const bool innerHit = PeDecimatedScopeTimer::shouldSample(inner, n);
-      outerSamples += outerHit ? 1 : 0;
-      innerSamples += innerHit ? 1 : 0;
-      coincidences += (outerHit && innerHit) ? 1 : 0;
-    }
-    checkEq(coincidences, 0, "de-phased lockstep scopes never sample the same call");
-    checkEq(outerSamples, 8, "de-phased outer scope still samples 1-in-N");
-    checkEq(innerSamples, 8, "de-phased inner scope still samples 1-in-N");
-  }
-
-  // Pin the PRODUCTION assignment, not just the mechanism. The mechanism test
-  // above passes on local structs no matter what the real scopes are set to, so
-  // a silent revert of peConstSetterDecimatedStats()'s phase to 0 would restore
-  // the 8.9x inflation with every test still green -- visible only as numbers
-  // quietly drifting in a later experiment.
-  checkEq(peConstSetterDecimatedStats().phaseOffset, std::uint32_t{1},
-          "const-setter scope keeps a phase distinct from its entry scope");
-
-  // The regression this guards: identical phases coincide on every sample.
-  {
-    PeDecimatedScopeStats outer;
-    PeDecimatedScopeStats inner;  // phaseOffset defaults to 0 -- same as outer
-    int coincidences = 0;
-    for (std::uint32_t call = 0; call < 64; ++call) {
-      const bool outerHit = PeDecimatedScopeTimer::shouldSample(outer, 8);
-      const bool innerHit = PeDecimatedScopeTimer::shouldSample(inner, 8);
-      coincidences += (outerHit && innerHit) ? 1 : 0;
-    }
-    checkEq(coincidences, 8, "same-phase lockstep scopes coincide on every sample");
-  }
-
-  // PeDecimatedBucketStats splits a scope's samples by per-call element count.
-  // Its purpose is to tell a scope whose cost is fixed per call apart from one
-  // that scales with work, so the boundaries are load-bearing, not cosmetic.
-  checkEq(PeDecimatedBucketStats::bucketFor(0), 0, "bucketFor(0) is the 1 bucket");
-  checkEq(PeDecimatedBucketStats::bucketFor(1), 0, "bucketFor(1) is the 1 bucket");
-  checkEq(PeDecimatedBucketStats::bucketFor(2), 1, "bucketFor(2) is its own bucket");
-  checkEq(PeDecimatedBucketStats::bucketFor(3), 2, "bucketFor(3) is the 3-4 bucket");
-  checkEq(PeDecimatedBucketStats::bucketFor(4), 2, "bucketFor(4) is the 3-4 bucket");
-  checkEq(PeDecimatedBucketStats::bucketFor(5), 3, "bucketFor(5) is the 5-8 bucket");
-  checkEq(PeDecimatedBucketStats::bucketFor(8), 3, "bucketFor(8) is the 5-8 bucket");
-  checkEq(PeDecimatedBucketStats::bucketFor(9), 4, "bucketFor(9) is the 9-16 bucket");
-  checkEq(PeDecimatedBucketStats::bucketFor(16), 4, "bucketFor(16) is the 9-16 bucket");
-  checkEq(PeDecimatedBucketStats::bucketFor(17), 5, "bucketFor(17) is the >16 bucket");
-
-  PeDecimatedBucketStats buckets;
-  buckets.countEvent(3);
-  buckets.countEvent(3);
-  buckets.countEvent(20);
-  buckets.record(3, 50);
-  buckets.record(20, 900);
-  checkEq(buckets.bucket[2].events, std::uint64_t{2},
-          "bucket events land in the bucket for their count");
-  checkEq(buckets.bucket[2].sampled, std::uint64_t{1},
-          "bucket samples are counted separately from events");
-  checkEq(buckets.bucket[2].sampledNs, std::uint64_t{50}, "bucket ns accumulate per bucket");
-  checkEq(buckets.bucket[5].sampledNs, std::uint64_t{900}, "a large count lands in the >16 bucket");
-  checkEq(buckets.bucket[0].events, std::uint64_t{0}, "buckets that saw no events stay zero");
-
-  // The shared instrument-cost accumulator is a single process-wide instance;
-  // every scope's calibration sample must land in the same one, or the
-  // subtraction that turns a raw reading into an absolute one is per-scope
-  // inconsistent.
-  check(&peDecimatedNullScopeStats() == &peDecimatedNullScopeStats(),
-        "the null-scope calibration accumulator is a single shared instance");
-}
-
 }  // namespace
 
 int main() {
@@ -1847,7 +1730,6 @@ int main() {
     testDynamicNoOverwriteBufferLockUploadsExactRange();
     testPeBufferReadonlyCacheRangeAndGeneration();
     testShaderBytecodeScanSkipsCommentBlocks();
-    testPeDecimatedScopeStats();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

@@ -99,7 +99,7 @@ owner_text = "\n".join((
     "lib.a:pe_d3d9_pe_device.cpp.obj: 0 D __ZTV14D3D9DeviceImpl",
     "lib.a:pe_d3d9_pe_device.cpp.obj: 0 D __ZTI14D3D9DeviceImpl",
     "lib.a:pe_d3d9_pe_device_com_cold.cpp.obj: 0 D __.refptr.__ZTV14D3D9DeviceImpl",
-    "lib.a:pe_d3d9_pe_device_diag.cpp.obj: 0 D __.refptr.__ZTV14D3D9DeviceImpl",
+    "lib.a:pe_d3d9_pe_device_swvp.cpp.obj: 0 D __.refptr.__ZTV14D3D9DeviceImpl",
 ))
 expect_failure(
     "unexpected vtable refptr owner",

@@ -507,7 +507,6 @@ class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
   D9CBuffer* b_;
   IDirect3DDevice9* device_;
   D3D9PeBufferContext* context_;
-  D3D9PeDiagnosticObserver* diagnostics_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
   bool defaultPoolTracked_ = false;
@@ -519,9 +518,8 @@ class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
 public:
   D3D9VertexBufferImpl(D9CBuffer* b, IDirect3DDevice9* device,
                        D3D9PeBufferContext* recorder = nullptr,
-                       D3D9PeDiagnosticObserver* diagnostics = nullptr,
                        const D9CBufferDesc* seededDesc = nullptr)
-      : b_(b), device_(device), context_(recorder), diagnostics_(diagnostics) {
+      : b_(b), device_(device), context_(recorder) {
     publishBufferVtable(g_vertexBufferVtable, static_cast<IDirect3DVertexBuffer9*>(this));
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
@@ -596,8 +594,6 @@ public:
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_VERTEXBUFFER; }
   HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void** pp, DWORD flags) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("VertexBuffer::Lock", DXMT9_PE_CALLSITE_PC());
     return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_, off, size, pp,
                         flags);
   }
@@ -605,24 +601,17 @@ public:
     return unlockPeBuffer(b_, context_, wireObject_, lockState_);
   }
   HRESULT STDMETHODCALLTYPE GetDesc(D3DVERTEXBUFFER_DESC* pDesc) noexcept override {
-    return d3d9PeWithChildCallScope(
-        diagnostics_, "VertexBuffer::GetDesc", DXMT9_PE_CALLSITE_PC(),
-        [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-          const auto finishPeCall = [&](HRESULT hr) noexcept {
-            return peCall.finish("VertexBuffer::GetDesc", hr);
-          };
-          if (!pDesc) return finishPeCall(D3DERR_INVALIDCALL);
-          D9CBufferDesc desc{};
-          const HRESULT hr = cachedBufferDescOrFetch(b_, desc_, descValid_, desc);
-          if (FAILED(hr)) {
-            dxmt9DeviceDebugLog("vb_get_desc vb=%p -> hr=0x%08x", this, (unsigned)hr);
-            return finishPeCall(hr);
-          }
-          fillVertexBufferDesc(desc, *pDesc);
-          dxmt9DeviceDebugLog("vb_get_desc vb=%p -> size=%u usage=0x%x pool=%u fvf=0x%x", this,
-                              desc.size, desc.usage, desc.pool, desc.fvf);
-          return finishPeCall(S_OK);
-        });
+    if (!pDesc) return D3DERR_INVALIDCALL;
+    D9CBufferDesc desc{};
+    const HRESULT hr = cachedBufferDescOrFetch(b_, desc_, descValid_, desc);
+    if (FAILED(hr)) {
+      dxmt9DeviceDebugLog("vb_get_desc vb=%p -> hr=0x%08x", this, (unsigned)hr);
+      return hr;
+    }
+    fillVertexBufferDesc(desc, *pDesc);
+    dxmt9DeviceDebugLog("vb_get_desc vb=%p -> size=%u usage=0x%x pool=%u fvf=0x%x", this, desc.size,
+                        desc.usage, desc.pool, desc.fvf);
+    return S_OK;
   }
 };
 
@@ -634,7 +623,6 @@ class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
   D9CBuffer* b_;
   IDirect3DDevice9* device_;
   D3D9PeBufferContext* context_;
-  D3D9PeDiagnosticObserver* diagnostics_;
   D9CBufferDesc desc_{};
   bool descValid_ = false;
   bool defaultPoolTracked_ = false;
@@ -646,9 +634,8 @@ class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
 public:
   D3D9IndexBufferImpl(D9CBuffer* b, IDirect3DDevice9* device,
                       D3D9PeBufferContext* recorder = nullptr,
-                      D3D9PeDiagnosticObserver* diagnostics = nullptr,
                       const D9CBufferDesc* seededDesc = nullptr)
-      : b_(b), device_(device), context_(recorder), diagnostics_(diagnostics) {
+      : b_(b), device_(device), context_(recorder) {
     publishBufferVtable(g_indexBufferVtable, static_cast<IDirect3DIndexBuffer9*>(this));
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
@@ -723,8 +710,6 @@ public:
   void STDMETHODCALLTYPE PreLoad() noexcept override {}
   D3DRESOURCETYPE STDMETHODCALLTYPE GetType() noexcept override { return D3DRTYPE_INDEXBUFFER; }
   HRESULT STDMETHODCALLTYPE Lock(UINT off, UINT size, void** pp, DWORD flags) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("IndexBuffer::Lock", DXMT9_PE_CALLSITE_PC());
     return lockPeBuffer(b_, context_, desc_, descValid_, wireObject_, lockState_, off, size, pp,
                         flags);
   }
@@ -732,24 +717,17 @@ public:
     return unlockPeBuffer(b_, context_, wireObject_, lockState_);
   }
   HRESULT STDMETHODCALLTYPE GetDesc(D3DINDEXBUFFER_DESC* pDesc) noexcept override {
-    return d3d9PeWithChildCallScope(
-        diagnostics_, "IndexBuffer::GetDesc", DXMT9_PE_CALLSITE_PC(),
-        [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-          const auto finishPeCall = [&](HRESULT hr) noexcept {
-            return peCall.finish("IndexBuffer::GetDesc", hr);
-          };
-          if (!pDesc) return finishPeCall(D3DERR_INVALIDCALL);
-          D9CBufferDesc desc{};
-          const HRESULT hr = cachedBufferDescOrFetch(b_, desc_, descValid_, desc);
-          if (FAILED(hr)) {
-            dxmt9DeviceDebugLog("ib_get_desc ib=%p -> hr=0x%08x", this, (unsigned)hr);
-            return finishPeCall(hr);
-          }
-          fillIndexBufferDesc(desc, *pDesc);
-          dxmt9DeviceDebugLog("ib_get_desc ib=%p -> size=%u usage=0x%x pool=%u fmt=%u", this,
-                              desc.size, desc.usage, desc.pool, desc.format);
-          return finishPeCall(S_OK);
-        });
+    if (!pDesc) return D3DERR_INVALIDCALL;
+    D9CBufferDesc desc{};
+    const HRESULT hr = cachedBufferDescOrFetch(b_, desc_, descValid_, desc);
+    if (FAILED(hr)) {
+      dxmt9DeviceDebugLog("ib_get_desc ib=%p -> hr=0x%08x", this, (unsigned)hr);
+      return hr;
+    }
+    fillIndexBufferDesc(desc, *pDesc);
+    dxmt9DeviceDebugLog("ib_get_desc ib=%p -> size=%u usage=0x%x pool=%u fmt=%u", this, desc.size,
+                        desc.usage, desc.pool, desc.format);
+    return S_OK;
   }
 };
 
@@ -759,16 +737,14 @@ public:
 
 IDirect3DVertexBuffer9* CreatePeVertexBuffer(D9CBuffer* buffer, IDirect3DDevice9* device,
                                              D3D9PeBufferContext* recorder,
-                                             D3D9PeDiagnosticObserver* diagnostics,
                                              const D9CBufferDesc* seededDesc) noexcept {
-  return peNewNoexcept<D3D9VertexBufferImpl>(buffer, device, recorder, diagnostics, seededDesc);
+  return peNewNoexcept<D3D9VertexBufferImpl>(buffer, device, recorder, seededDesc);
 }
 
 IDirect3DIndexBuffer9* CreatePeIndexBuffer(D9CBuffer* buffer, IDirect3DDevice9* device,
                                            D3D9PeBufferContext* recorder,
-                                           D3D9PeDiagnosticObserver* diagnostics,
                                            const D9CBufferDesc* seededDesc) noexcept {
-  return peNewNoexcept<D3D9IndexBufferImpl>(buffer, device, recorder, diagnostics, seededDesc);
+  return peNewNoexcept<D3D9IndexBufferImpl>(buffer, device, recorder, seededDesc);
 }
 
 namespace {

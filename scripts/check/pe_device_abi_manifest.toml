@@ -17,7 +17,7 @@ sizeof_x86 = 106728
 sizeof_host = 107504
 
 [device_layout]
-sizeof_x64 = 109856
+sizeof_x64 = 109848
 alignof_x64 = 8
 sizeof_x86 = 108760
 alignof_x86 = 8
@@ -27,8 +27,7 @@ critical_member_order = [
   "refs_", "dev_", "factory_", "recorderState_", "stateBlockContext_",
   "bufferContext_",
   "surfaceTextureContext_", "queryContext_", "presentationContext_",
-  "shaderDeclarationContext_", "semanticRecorderState_", "peCaptureState_",
-  "diagnostics_"
+  "shaderDeclarationContext_", "semanticRecorderState_", "peCaptureState_"
 ]
 # State implementations have real translation-unit ownership; no class-body
 # include fragment is permitted.
@@ -39,12 +38,9 @@ retained_inline_entries = [
 ]
 retained_inline_helpers = [
   "maxPendingCommandBytes", "maxPendingCommandRecords", "setRecordedRef",
-  "setRecordedStreamRef", "shadowedStreamSourceEquals", "PeCallScope",
-  "PeHotStateSetterTimer", "withPeCallScope", "withPeCallAndHotStateSetter",
-  "applyConstStateWriteValidated", "applyConstStateWrite",
-  "prepareSoftwareDrawCandidate", "drawPrimitiveCore",
-  "notePeDeviceCallAfterPresent", "pushPeCallScope", "notePeCallScopeReturn",
-  "popPeCallScope"
+  "setRecordedStreamRef", "shadowedStreamSourceEquals",
+  "applyConstStateWriteValidated",
+  "prepareSoftwareDrawCandidate", "drawPrimitiveCore"
 ]
 
 [exports]
@@ -68,8 +64,6 @@ state_block_prepare = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
 state_block_commit = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
 fvf_resolver = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
 constant_validation = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
-constant_slow_bodies = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
-diagnostics = "src/d3d9/pe/d3d9_pe_device_diag.cpp"
 swvp = "src/d3d9/pe/d3d9_pe_device_swvp.cpp"
 tape = "src/d3d9/d3d9_pe_device_tape.cpp"
 tape_registry = "src/d3d9/d3d9_pe_device_tape_registry.cpp"
@@ -80,7 +74,7 @@ symbols = [
   "QueryInterface", "BeginScene", "SetRenderState", "SetStreamSource",
   "SetVertexShaderConstantF", "SetPixelShaderConstantF", "DrawPrimitive",
   "DrawIndexedPrimitive", "Present", "appendRecord",
-  "setRenderStateCore", "applyConstStateWrite"
+  "setRenderStateCore"
 ]
 fast_path_symbols = [
   "SetVertexShaderConstantF", "SetVertexShaderConstantI", "SetVertexShaderConstantB",

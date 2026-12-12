@@ -11,11 +11,11 @@
 
 #if defined(_WIN64)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              109680 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              109672 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // Canonical artifact pins consumed by audit_d3d9_pe_abi_codegen.py. Keep the
 // expanded values beside the ownership-relative expression above so a change
 // to the transaction owner requires both PE ABI surfaces to be reviewed.
-static_assert(sizeof(D3D9DeviceImpl) == 109856);
+static_assert(sizeof(D3D9DeviceImpl) == 109848);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #elif defined(_WIN32)
 static_assert(sizeof(D3D9DeviceImpl) ==
@@ -33,9 +33,7 @@ constexpr std::size_t kStableGenerateMipmapsCadenceBytes = 24u;
 // compiler unit. This preserves the baseline inlining and emission decisions
 // for the hot COM surface and appendRecord specializations.
 
-template <typename HotSetter>
-HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value,
-                                           HotSetter& hotSetter) noexcept {
+HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value) noexcept {
   using namespace dxmt9::d3d9::pe;
   dxmt9DeviceDebugLog("device_set_render_state device=%p state=%u value=0x%x", this,
                       (unsigned)state, (unsigned)value);
@@ -49,7 +47,6 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
   // point-size meaning. (A sentinel arriving during state-block
   // recording is likewise a command, not recordable state.)
   if (state == D3DRS_POINTSIZE && value == kReszDepthResolveSentinel) {
-    hotSetter.markDirty();
     return requestReszDepthResolve();
   }
   const DWORD stateKey = static_cast<DWORD>(state);
@@ -57,8 +54,7 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
   std::uint32_t liveValue = 0u;
   const bool liveContains =
       recorderState_.peState.renderStateShadowTyped().get(renderKey, liveValue);
-  auto* const semanticTokens = scalarSemanticObserver();
-  if (!recorderState_.stateBlockTransaction.isRecording() && !semanticTokens) {
+  if (!recorderState_.stateBlockTransaction.isRecording()) {
     if (liveContains && liveValue == value) {
       return S_OK;
     }
@@ -69,12 +65,10 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
       if (FAILED(barrierHr)) return barrierHr;
     }
     recorderState_.peState.transition().setRenderState(renderKey, value);
-    hotSetter.markDirty();
     return S_OK;
   }
   const StateWritePlan plan = planRecorderStateWrite(StateWriteFacts{
-      .phase = recorderState_.stateBlockTransaction.isRecording() ? RecorderPhase::Recording
-                                                                  : RecorderPhase::Live,
+      .phase = RecorderPhase::Recording,
       .origin = WriteOrigin::ExplicitSet,
       .liveContains = liveContains,
       .liveEquals = liveContains && liveValue == value,
@@ -83,19 +77,12 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
   if (plan.kind() == StateWriteKind::NoOp || plan.kind() == StateWriteKind::RetainPending) {
     return S_OK;
   }
-  // Phase 34: cap check — if a NEW state would push the pending
-  // table past the per-packet cap, drain pending state into the chunk
-  // via chunkBarrierFlush() so the next packet starts fresh.
   if (plan.writePending() &&
       !recorderState_.peState.pendingRenderStatesTyped().contains(renderKey) &&
       recorderState_.peState.pendingRenderStatesTyped().size() >=
           D9C_DRAW_PACKET_MAX_RENDER_STATES) {
     const HRESULT barrierHr = chunkBarrierFlush();
     if (FAILED(barrierHr)) return barrierHr;
-  }
-  if (plan.writePending() && semanticTokens &&
-      !semanticTokens->canRecord(ScalarSemanticCategory::RenderState, stateKey, 0u)) {
-    return E_OUTOFMEMORY;
   }
   DXMT_ASSERT(!plan.directOrderedCall());
   if (plan.writeRecorded()) {
@@ -108,12 +95,7 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
     recorderState_.peState.maintenance().renderStateShadowTyped().set(renderKey, value);
   } else if (plan.writePending()) {
     recorderState_.peState.maintenance().pendingRenderStatesTyped().set(renderKey, value);
-    if (semanticTokens &&
-        !semanticTokens->record(ScalarSemanticCategory::RenderState, stateKey, 0u)) {
-      return E_OUTOFMEMORY;
-    }
   }
-  if (plan.semanticTransition() || plan.directOrderedCall()) hotSetter.markDirty();
   return S_OK;
 }
 
@@ -124,14 +106,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderState(D3DRENDERSTATETYPE stat
   if (!recorderState_.stateBlockTransaction.writeAllowed()) {
     return D3DERR_DEVICELOST;
   }
-  PeDiagnosticsState* const diagnostics = diagnostics_.get();
-  if (!diagnostics || !diagnostics->gates.hotSetterTimer) {
-    return setRenderStateCore(state, value, peNullHotSetter_);
-  }
-  PeHotStateSetterTimer hotSetter(*this, *diagnostics, PeHotStateSetterFamily::RenderState,
-                                  "SetRenderState",
-                                  &PeDiagnosticsState::peEntryStateDecimatedStats_);
-  return setRenderStateCore(state, value, hotSetter);
+  return setRenderStateCore(state, value);
 }
 
 bool D3D9DeviceImpl::isValidTextureStageStateType(D3DTEXTURESTAGESTATETYPE type) noexcept {
@@ -156,171 +131,133 @@ bool D3D9DeviceImpl::isValidTextureStageStateType(D3DTEXTURESTAGESTATETYPE type)
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTextureStageState(DWORD stage,
                                                                D3DTEXTURESTAGESTATETYPE type,
                                                                DWORD value) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::TextureStageSampler, "SetTextureStageState",
-      &PeDiagnosticsState::peEntryStateDecimatedStats_, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        using namespace dxmt9::d3d9::pe;
-        dxmt9DeviceDebugLog("device_set_texture_stage_state device=%p stage=%u type=%u value=0x%x",
-                            this, (unsigned)stage, (unsigned)type, (unsigned)value);
-        // Wine d3d9 test_limits + test_texture_stage_states: reject
-        // out-of-range stage (>= caps.MaxTextureBlendStages == 8) and
-        // unrecognised D3DTSS_* type with D3DERR_INVALIDCALL at the
-        // device-method boundary.
-        if (stage >= kFragmentBlendStageCount) return D3DERR_INVALIDCALL;
-        if (!isValidTextureStageStateType(type)) return D3DERR_INVALIDCALL;
-        const TextureStageIndex stageKey = textureStageIndexKey(stage);
-        const TextureStageStateType typeKey = textureStageStateTypeKey(static_cast<uint32_t>(type));
-        std::uint32_t liveValue = 0u;
-        const bool liveContains =
-            recorderState_.peState.tssShadowTyped().get(stageKey, typeKey, liveValue);
-        auto* const semanticTokens = scalarSemanticObserver();
-        if (!recorderState_.stateBlockTransaction.isRecording() && !semanticTokens) {
-          if (liveContains && liveValue == value) {
-            return S_OK;
-          }
-          if (!recorderState_.peState.pendingTssTyped().contains(stageKey, typeKey) &&
-              recorderState_.peState.pendingTssTyped().size() >= D9C_DRAW_PACKET_MAX_TSS) {
-            const HRESULT barrierHr = chunkBarrierFlush();
-            if (FAILED(barrierHr)) return barrierHr;
-          }
-          recorderState_.peState.transition().setTextureStageState(stageKey, typeKey, value);
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        const StateWritePlan plan = planRecorderStateWrite(StateWriteFacts{
-            .phase = recorderState_.stateBlockTransaction.isRecording() ? RecorderPhase::Recording
-                                                                        : RecorderPhase::Live,
-            .origin = WriteOrigin::ExplicitSet,
-            .liveContains = liveContains,
-            .liveEquals = liveContains && liveValue == value,
-            .pendingContains = recorderState_.peState.pendingTssTyped().contains(stageKey, typeKey),
-        });
-        if (plan.kind() == StateWriteKind::NoOp || plan.kind() == StateWriteKind::RetainPending) {
-          return S_OK;
-        }
-        // Phase 34: cap-check uses chunkBarrierFlush so pending state is
-        // encoded as APPLY_STATE record(s) + cleared before the new entry.
-        if (plan.writePending() &&
-            !recorderState_.peState.pendingTssTyped().contains(stageKey, typeKey) &&
-            recorderState_.peState.pendingTssTyped().size() >= D9C_DRAW_PACKET_MAX_TSS) {
-          const HRESULT barrierHr = chunkBarrierFlush();
-          if (FAILED(barrierHr)) return barrierHr;
-        }
-        if (plan.writePending() && semanticTokens &&
-            !semanticTokens->canRecord(ScalarSemanticCategory::TextureStageState, stage, type)) {
-          return E_OUTOFMEMORY;
-        }
-        DXMT_ASSERT(!plan.directOrderedCall());
-        if (plan.writeRecorded()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.textureStageStates().set(stageKey, typeKey, value);
-          });
-        }
-        if (plan.writeLive() && plan.writePending()) {
-          recorderState_.peState.transition().setTextureStageState(stageKey, typeKey, value);
-        } else if (plan.writeLive()) {
-          recorderState_.peState.maintenance().tssShadowTyped().set(stageKey, typeKey, value);
-        } else if (plan.writePending()) {
-          recorderState_.peState.maintenance().pendingTssTyped().set(stageKey, typeKey, value);
-          if (semanticTokens &&
-              !semanticTokens->record(ScalarSemanticCategory::TextureStageState, stage, type)) {
-            return E_OUTOFMEMORY;
-          }
-        }
-        if (plan.semanticTransition() || plan.directOrderedCall()) hotSetter.markDirty();
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  using namespace dxmt9::d3d9::pe;
+  dxmt9DeviceDebugLog("device_set_texture_stage_state device=%p stage=%u type=%u value=0x%x", this,
+                      (unsigned)stage, (unsigned)type, (unsigned)value);
+  if (stage >= kFragmentBlendStageCount) return D3DERR_INVALIDCALL;
+  if (!isValidTextureStageStateType(type)) return D3DERR_INVALIDCALL;
+  const TextureStageIndex stageKey = textureStageIndexKey(stage);
+  const TextureStageStateType typeKey = textureStageStateTypeKey(static_cast<uint32_t>(type));
+  std::uint32_t liveValue = 0u;
+  const bool liveContains =
+      recorderState_.peState.tssShadowTyped().get(stageKey, typeKey, liveValue);
+  if (!recorderState_.stateBlockTransaction.isRecording()) {
+    if (liveContains && liveValue == value) {
+      return S_OK;
+    }
+    if (!recorderState_.peState.pendingTssTyped().contains(stageKey, typeKey) &&
+        recorderState_.peState.pendingTssTyped().size() >= D9C_DRAW_PACKET_MAX_TSS) {
+      const HRESULT barrierHr = chunkBarrierFlush();
+      if (FAILED(barrierHr)) return barrierHr;
+    }
+    recorderState_.peState.transition().setTextureStageState(stageKey, typeKey, value);
+    return S_OK;
+  }
+  const StateWritePlan plan = planRecorderStateWrite(StateWriteFacts{
+      .phase = RecorderPhase::Recording,
+      .origin = WriteOrigin::ExplicitSet,
+      .liveContains = liveContains,
+      .liveEquals = liveContains && liveValue == value,
+      .pendingContains = recorderState_.peState.pendingTssTyped().contains(stageKey, typeKey),
+  });
+  if (plan.kind() == StateWriteKind::NoOp || plan.kind() == StateWriteKind::RetainPending) {
+    return S_OK;
+  }
+  if (plan.writePending() &&
+      !recorderState_.peState.pendingTssTyped().contains(stageKey, typeKey) &&
+      recorderState_.peState.pendingTssTyped().size() >= D9C_DRAW_PACKET_MAX_TSS) {
+    const HRESULT barrierHr = chunkBarrierFlush();
+    if (FAILED(barrierHr)) return barrierHr;
+  }
+  DXMT_ASSERT(!plan.directOrderedCall());
+  if (plan.writeRecorded()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.textureStageStates().set(stageKey, typeKey, value);
+    });
+  }
+  if (plan.writeLive() && plan.writePending()) {
+    recorderState_.peState.transition().setTextureStageState(stageKey, typeKey, value);
+  } else if (plan.writeLive()) {
+    recorderState_.peState.maintenance().tssShadowTyped().set(stageKey, typeKey, value);
+  } else if (plan.writePending()) {
+    recorderState_.peState.maintenance().pendingTssTyped().set(stageKey, typeKey, value);
+  }
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSamplerState(DWORD sampler, D3DSAMPLERSTATETYPE type,
                                                           DWORD value) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::TextureStageSampler, "SetSamplerState",
-      &PeDiagnosticsState::peEntryStateDecimatedStats_, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        using namespace dxmt9::d3d9::pe;
-        dxmt9DeviceDebugLog("device_set_sampler_state device=%p sampler=%u type=%u value=0x%x",
-                            this, (unsigned)sampler, (unsigned)type, (unsigned)value);
-        SamplerIndex samplerIndexKeyVal{};
-        if (!samplerIndexKey(sampler, samplerIndexKeyVal)) {
-          return D3DERR_INVALIDCALL;
-        }
-        SamplerStateType stateTypeKeyVal{};
-        if (!samplerStateTypeKey(static_cast<uint32_t>(type), stateTypeKeyVal)) {
-          return S_OK;
-        }
-        std::uint32_t liveValue = 0u;
-        const bool liveContains = recorderState_.peState.samplerStateShadowTyped().get(
-            samplerIndexKeyVal, stateTypeKeyVal, liveValue);
-        auto* const semanticTokens = scalarSemanticObserver();
-        if (!recorderState_.stateBlockTransaction.isRecording() && !semanticTokens) {
-          if (liveContains && liveValue == value) {
-            return S_OK;
-          }
-          if (!recorderState_.peState.pendingSamplerStatesTyped().contains(samplerIndexKeyVal,
-                                                                           stateTypeKeyVal) &&
-              recorderState_.peState.pendingSamplerStatesTyped().size() >=
-                  D9C_DRAW_PACKET_MAX_SAMPLER) {
-            const HRESULT barrierHr = chunkBarrierFlush();
-            if (FAILED(barrierHr)) return barrierHr;
-          }
-          recorderState_.peState.transition().setSamplerState(samplerIndexKeyVal, stateTypeKeyVal,
-                                                              value);
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        const StateWritePlan plan = planRecorderStateWrite(StateWriteFacts{
-            .phase = recorderState_.stateBlockTransaction.isRecording() ? RecorderPhase::Recording
-                                                                        : RecorderPhase::Live,
-            .origin = WriteOrigin::ExplicitSet,
-            .liveContains = liveContains,
-            .liveEquals = liveContains && liveValue == value,
-            .pendingContains = recorderState_.peState.pendingSamplerStatesTyped().contains(
-                samplerIndexKeyVal, stateTypeKeyVal),
-        });
-        if (plan.kind() == StateWriteKind::NoOp || plan.kind() == StateWriteKind::RetainPending) {
-          return S_OK;
-        }
-        // Phase 34: cap-check uses chunkBarrierFlush.
-        if (plan.writePending() &&
-            !recorderState_.peState.pendingSamplerStatesTyped().contains(samplerIndexKeyVal,
-                                                                         stateTypeKeyVal) &&
-            recorderState_.peState.pendingSamplerStatesTyped().size() >=
-                D9C_DRAW_PACKET_MAX_SAMPLER) {
-          const HRESULT barrierHr = chunkBarrierFlush();
-          if (FAILED(barrierHr)) return barrierHr;
-        }
-        if (plan.writePending() && semanticTokens &&
-            !semanticTokens->canRecord(ScalarSemanticCategory::SamplerState,
-                                       rawSlot(samplerIndexKeyVal),
-                                       static_cast<std::uint32_t>(rawSlot(stateTypeKeyVal)))) {
-          return E_OUTOFMEMORY;
-        }
-        DXMT_ASSERT(!plan.directOrderedCall());
-        if (plan.writeRecorded()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.samplerStates().set(samplerIndexKeyVal, stateTypeKeyVal, value);
-          });
-        }
-        if (plan.writeLive() && plan.writePending()) {
-          recorderState_.peState.transition().setSamplerState(samplerIndexKeyVal, stateTypeKeyVal,
-                                                              value);
-        } else if (plan.writeLive()) {
-          recorderState_.peState.maintenance().samplerStateShadowTyped().set(
-              samplerIndexKeyVal, stateTypeKeyVal, value);
-        } else if (plan.writePending()) {
-          recorderState_.peState.maintenance().pendingSamplerStatesTyped().set(
-              samplerIndexKeyVal, stateTypeKeyVal, value);
-          if (semanticTokens &&
-              !semanticTokens->record(ScalarSemanticCategory::SamplerState,
-                                      rawSlot(samplerIndexKeyVal), rawSlot(stateTypeKeyVal))) {
-            return E_OUTOFMEMORY;
-          }
-        }
-        if (plan.semanticTransition() || plan.directOrderedCall()) hotSetter.markDirty();
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  using namespace dxmt9::d3d9::pe;
+  dxmt9DeviceDebugLog("device_set_sampler_state device=%p sampler=%u type=%u value=0x%x", this,
+                      (unsigned)sampler, (unsigned)type, (unsigned)value);
+  SamplerIndex samplerIndexKeyVal{};
+  if (!samplerIndexKey(sampler, samplerIndexKeyVal)) {
+    return D3DERR_INVALIDCALL;
+  }
+  SamplerStateType stateTypeKeyVal{};
+  if (!samplerStateTypeKey(static_cast<uint32_t>(type), stateTypeKeyVal)) {
+    return S_OK;
+  }
+  std::uint32_t liveValue = 0u;
+  const bool liveContains = recorderState_.peState.samplerStateShadowTyped().get(
+      samplerIndexKeyVal, stateTypeKeyVal, liveValue);
+  if (!recorderState_.stateBlockTransaction.isRecording()) {
+    if (liveContains && liveValue == value) {
+      return S_OK;
+    }
+    if (!recorderState_.peState.pendingSamplerStatesTyped().contains(samplerIndexKeyVal,
+                                                                     stateTypeKeyVal) &&
+        recorderState_.peState.pendingSamplerStatesTyped().size() >= D9C_DRAW_PACKET_MAX_SAMPLER) {
+      const HRESULT barrierHr = chunkBarrierFlush();
+      if (FAILED(barrierHr)) return barrierHr;
+    }
+    recorderState_.peState.transition().setSamplerState(samplerIndexKeyVal, stateTypeKeyVal, value);
+    return S_OK;
+  }
+  const StateWritePlan plan = planRecorderStateWrite(StateWriteFacts{
+      .phase = RecorderPhase::Recording,
+      .origin = WriteOrigin::ExplicitSet,
+      .liveContains = liveContains,
+      .liveEquals = liveContains && liveValue == value,
+      .pendingContains = recorderState_.peState.pendingSamplerStatesTyped().contains(
+          samplerIndexKeyVal, stateTypeKeyVal),
+  });
+  if (plan.kind() == StateWriteKind::NoOp || plan.kind() == StateWriteKind::RetainPending) {
+    return S_OK;
+  }
+  if (plan.writePending() &&
+      !recorderState_.peState.pendingSamplerStatesTyped().contains(samplerIndexKeyVal,
+                                                                   stateTypeKeyVal) &&
+      recorderState_.peState.pendingSamplerStatesTyped().size() >= D9C_DRAW_PACKET_MAX_SAMPLER) {
+    const HRESULT barrierHr = chunkBarrierFlush();
+    if (FAILED(barrierHr)) return barrierHr;
+  }
+  DXMT_ASSERT(!plan.directOrderedCall());
+  if (plan.writeRecorded()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.samplerStates().set(samplerIndexKeyVal, stateTypeKeyVal, value);
+    });
+  }
+  if (plan.writeLive() && plan.writePending()) {
+    recorderState_.peState.transition().setSamplerState(samplerIndexKeyVal, stateTypeKeyVal, value);
+  } else if (plan.writeLive()) {
+    recorderState_.peState.maintenance().samplerStateShadowTyped().set(samplerIndexKeyVal,
+                                                                       stateTypeKeyVal, value);
+  } else if (plan.writePending()) {
+    recorderState_.peState.maintenance().pendingSamplerStatesTyped().set(samplerIndexKeyVal,
+                                                                         stateTypeKeyVal, value);
+  }
+  return S_OK;
 }
 
 bool D3D9DeviceImpl::fragmentTextureStageSlot(DWORD stage, uint32_t& slot) noexcept {
@@ -391,235 +328,161 @@ void D3D9DeviceImpl::markBoundRenderTargetsAutogenDirty() noexcept {
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTexture(DWORD stage,
                                                      IDirect3DBaseTexture9* pTex) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::Texture, "SetTexture",
-      &PeDiagnosticsState::peEntryStateDecimatedStats_, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        dxmt9DeviceDebugLog("device_set_texture device=%p stage=%u tex=%p", this, (unsigned)stage,
-                            pTex);
-        // Wine d3d9 test_limits: all 16 pixel samplers are settable
-        // (stages 0..15), independent of caps.MaxSimultaneousTextures.
-        // fragmentTextureStageSlot is the single validator: fragment
-        // stages 0..15 and vertex samplers 257..260 map to slots,
-        // anything else is D3DERR_INVALIDCALL.
-        uint32_t textureSlot = 0;
-        if (!fragmentTextureStageSlot(stage, textureSlot)) return D3DERR_INVALIDCALL;
-        const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
-            .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
-            .publicIdentity = textures_[textureSlot],
-            .wire = recorderState_.peBindingView.textures[textureSlot],
-        };
-        if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
-                recorderState_.stateBlockTransaction.writeAllowed(),
-                recorderState_.stateBlockTransaction.isRecording(), pTex, retainedBinding,
-                static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_TEXTURE)) {
-          return S_OK;
-        }
-        D3D9PeValidatedTexture validatedTexture{};
-        const HRESULT membershipHr =
-            D3D9PeValidateTexture(pTex, static_cast<IDirect3DDevice9*>(this), &validatedTexture);
-        if (FAILED(membershipHr)) return membershipHr;
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            setRecordedRef(
-                writer.textures(),
-                stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::textures>(textureSlot),
-                validatedTexture);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        if (textures_[textureSlot] == pTex) {
-          return S_OK;
-        }
-        recorderState_.peState.transition().bindTexture(textureSlot, [&]() noexcept {
-          setRef(textures_[textureSlot], pTex);
-          recorderState_.peBindingView.textures[textureSlot] = validatedTexture.wire();
-          boundAutogenTextureSlots_.publish(textureSlot,
-                                            D3D9PeValidatedTextureAutogenEnabled(validatedTexture));
-          applyCurrentPaletteToTexture(textures_[textureSlot]);
-        });
-        hotSetter.markDirty();
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_set_texture device=%p stage=%u tex=%p", this, (unsigned)stage, pTex);
+  uint32_t textureSlot = 0;
+  if (!fragmentTextureStageSlot(stage, textureSlot)) return D3DERR_INVALIDCALL;
+  const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
+      .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
+      .publicIdentity = textures_[textureSlot],
+      .wire = recorderState_.peBindingView.textures[textureSlot],
+  };
+  if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
+          recorderState_.stateBlockTransaction.writeAllowed(),
+          recorderState_.stateBlockTransaction.isRecording(), pTex, retainedBinding,
+          static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_TEXTURE)) {
+    return S_OK;
+  }
+  D3D9PeValidatedTexture validatedTexture{};
+  const HRESULT membershipHr =
+      D3D9PeValidateTexture(pTex, static_cast<IDirect3DDevice9*>(this), &validatedTexture);
+  if (FAILED(membershipHr)) return membershipHr;
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      setRecordedRef(writer.textures(),
+                     stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::textures>(textureSlot),
+                     validatedTexture);
+    });
+    return S_OK;
+  }
+  if (textures_[textureSlot] == pTex) {
+    return S_OK;
+  }
+  recorderState_.peState.transition().bindTexture(textureSlot, [&]() noexcept {
+    setRef(textures_[textureSlot], pTex);
+    recorderState_.peBindingView.textures[textureSlot] = validatedTexture.wire();
+    boundAutogenTextureSlots_.publish(textureSlot,
+                                      D3D9PeValidatedTextureAutogenEnabled(validatedTexture));
+    applyCurrentPaletteToTexture(textures_[textureSlot]);
+  });
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetFVF(DWORD fvf) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::VertexInput, "SetFVF", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        dxmt9DeviceDebugLog("device_set_fvf device=%p fvf=0x%x", this, (unsigned)fvf);
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter(
-              [&](auto& writer) noexcept { writer.selectFvf(fvf, d3d9PeReleaseStateBlockRef); });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        if (fvf_ == fvf && vdecl_ != nullptr) {
-          /* Same FVF, decl already mirrored. */
-          return S_OK;
-        }
-        IDirect3DVertexDeclaration9* implicitDecl = nullptr;
-        const HRESULT resolveHr = resolveImplicitDeclForFvf(fvf, &implicitDecl);
-        if (FAILED(resolveHr)) return resolveHr;
-        D3D9PeValidatedDeclaration validatedDeclaration{};
-        const HRESULT membershipHr = D3D9PeValidateVertexDecl(
-            implicitDecl, static_cast<IDirect3DDevice9*>(this), &validatedDeclaration);
-        if (FAILED(membershipHr)) return membershipHr;
-        recorderState_.peState.transition().bindVertexInput([&]() noexcept {
-          fvf_ = fvf;
-          vdecl_ = implicitDecl;
-          recorderState_.peBindingView.fvf = fvf;
-          recorderState_.peBindingView.vdecl = validatedDeclaration.wire();
-        });
-        hotSetter.markDirty();
-        /* SetFVF shadows the vertex-declaration slot: GetVertexDeclaration
-     * must return the implicit decl for this FVF (Wine
-     * test_vertex_declaration_fvf_policy line ~702 and
-     * test_fvf_decl_management). vdecl_ is borrowed (see
-     * SetVertexDeclaration for Wine refcount semantics) — the
-     * implicit decl is kept alive by fvfDeclCache_. */
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_set_fvf device=%p fvf=0x%x", this, (unsigned)fvf);
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter(
+        [&](auto& writer) noexcept { writer.selectFvf(fvf, d3d9PeReleaseStateBlockRef); });
+    return S_OK;
+  }
+  if (fvf_ == fvf && vdecl_ != nullptr) {
+    return S_OK;
+  }
+  IDirect3DVertexDeclaration9* implicitDecl = nullptr;
+  const HRESULT resolveHr = resolveImplicitDeclForFvf(fvf, &implicitDecl);
+  if (FAILED(resolveHr)) return resolveHr;
+  D3D9PeValidatedDeclaration validatedDeclaration{};
+  const HRESULT membershipHr = D3D9PeValidateVertexDecl(
+      implicitDecl, static_cast<IDirect3DDevice9*>(this), &validatedDeclaration);
+  if (FAILED(membershipHr)) return membershipHr;
+  recorderState_.peState.transition().bindVertexInput([&]() noexcept {
+    fvf_ = fvf;
+    vdecl_ = implicitDecl;
+    recorderState_.peBindingView.fvf = fvf;
+    recorderState_.peBindingView.vdecl = validatedDeclaration.wire();
+  });
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE
 D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::VertexInput, "SetVertexDeclaration", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        dxmt9DeviceDebugLog("device_set_vertex_declaration device=%p decl=%p", this, pVD);
-        if (fvf_ == 0u && pVD != nullptr) {
-          const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
-              .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
-              .publicIdentity = vdecl_,
-              .wire = recorderState_.peBindingView.vdecl,
-          };
-          if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
-                  recorderState_.stateBlockTransaction.writeAllowed(),
-                  recorderState_.stateBlockTransaction.isRecording(), pVD, retainedBinding,
-                  static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) {
-            return S_OK;
-          }
-        }
-        D3D9PeValidatedDeclaration validatedDeclaration{};
-        const HRESULT membershipHr = D3D9PeValidateVertexDecl(
-            pVD, static_cast<IDirect3DDevice9*>(this), &validatedDeclaration);
-        if (FAILED(membershipHr)) return membershipHr;
-        // PE-shadow stateblock support: remember that vdecl was touched
-        // during BeginStateBlock/EndStateBlock so the resulting block's
-        // tracked set includes the vdecl slot. The flag is consumed by
-        // CaptureStateBlockShadowForChild and cleared in EndStateBlock.
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.selectVertexDeclaration();
-            setRecordedRef(
-                writer.vertexDeclaration(),
-                stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::vertexDeclaration>(0u),
-                validatedDeclaration);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        if (vdecl_ == pVD) return S_OK;
-        /* Wine semantics (test_get_set_vertex_declaration, device.c:376):
-     * SetVertexDeclaration must NOT touch the user-visible refcount
-     * of either the previous or the new decl. The user is required
-     * to keep the bound decl alive until they rebind or release the
-     * device. Internally Wine's wined3d still holds its own ref via
-     * wined3d_stateblock_set_vertex_declaration; the dxmt9 analogue
-     * is the C-side D9CVertexDecl handle held by the PE wrapper. So
-     * we store vdecl_ as a borrowed pointer and never AddRef/Release
-     * through this slot. FVF-implicit decls are kept alive by
-     * fvfDeclCache_ so they outlive any user-visible window. */
-        /* Explicit decl resets FVF to 0 (Wine
-     * test_vertex_declaration_fvf_policy line ~692). User-supplied
-     * decls do not back-convert to an FVF in this PE shadow; that
-     * mapping is intentionally lossy. */
-        recorderState_.peState.transition().bindVertexInput([&]() noexcept {
-          vdecl_ = pVD;
-          fvf_ = 0;
-          recorderState_.peBindingView.vdecl = validatedDeclaration.wire();
-          recorderState_.peBindingView.fvf = 0u;
-        });
-        hotSetter.markDirty();
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_set_vertex_declaration device=%p decl=%p", this, pVD);
+  if (fvf_ == 0u && pVD != nullptr) {
+    const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
+        .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
+        .publicIdentity = vdecl_,
+        .wire = recorderState_.peBindingView.vdecl,
+    };
+    if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
+            recorderState_.stateBlockTransaction.writeAllowed(),
+            recorderState_.stateBlockTransaction.isRecording(), pVD, retainedBinding,
+            static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) {
+      return S_OK;
+    }
+  }
+  D3D9PeValidatedDeclaration validatedDeclaration{};
+  const HRESULT membershipHr =
+      D3D9PeValidateVertexDecl(pVD, static_cast<IDirect3DDevice9*>(this), &validatedDeclaration);
+  if (FAILED(membershipHr)) return membershipHr;
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.selectVertexDeclaration();
+      setRecordedRef(writer.vertexDeclaration(),
+                     stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::vertexDeclaration>(0u),
+                     validatedDeclaration);
+    });
+    return S_OK;
+  }
+  if (vdecl_ == pVD) return S_OK;
+  recorderState_.peState.transition().bindVertexInput([&]() noexcept {
+    vdecl_ = pVD;
+    fvf_ = 0;
+    recorderState_.peBindingView.vdecl = validatedDeclaration.wire();
+    recorderState_.peBindingView.fvf = 0u;
+  });
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9* pVS) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::Shader, "SetVertexShader", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        dxmt9DeviceDebugLog("device_set_vertex_shader device=%p shader=%p", this, pVS);
-        const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
-            .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
-            .publicIdentity = vs_,
-            .wire = recorderState_.peBindingView.vs,
-        };
-        if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
-                recorderState_.stateBlockTransaction.writeAllowed(),
-                recorderState_.stateBlockTransaction.isRecording(), pVS, retainedBinding,
-                static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_SHADER)) {
-          return S_OK;
-        }
-        D3D9PeValidatedVertexShader validatedShader{};
-        const HRESULT membershipHr =
-            D3D9PeValidateVertexShader(pVS, static_cast<IDirect3DDevice9*>(this), &validatedShader);
-        if (FAILED(membershipHr)) return membershipHr;
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            setRecordedRef(writer.vertexShader(),
-                           stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::vertexShader>(0u),
-                           validatedShader);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        // Phase 12: PE-shadow-only when chunk recorder is active. The
-        // packet built for the next draw carries vsValid=1 + the vs_
-        // wire handle; server-side canonical state replay dispatches the
-        // dxmt9c_device_set_vertex_shader call before the draw runs.
-        if (vs_ == pVS) return S_OK;
-        recorderState_.peState.transition().bindVertexShader([&]() noexcept {
-          setRef(vs_, pVS);
-          recorderState_.peBindingView.vs = validatedShader.wire();
-        });
-        hotSetter.markDirty();
-        return S_OK;
-      });
-}
-
-template <typename Scope>
-HRESULT D3D9DeviceImpl::SetVertexShaderConstantFSlowBody(UINT start, const float* pData, UINT count,
-                                                         Scope& peCall) noexcept {
-  DxmtPeDecimatedScopeGuard peEntryScope;
-  dxmt9PeArmDecimatedScope(peEntryScope,
-                           diagnostics_ ? &diagnostics_->peEntryConstDecimatedStats_ : nullptr);
-  const std::int64_t callEntryNs =
-      dxmt9PeRecorderStatsEnabled() ? dxmt9SteadyClockNs(std::chrono::steady_clock::now()) : 0;
-  const auto finishPeCall = [&](HRESULT hr) noexcept {
-    if (SUCCEEDED(hr)) {
-      recordPeConstSetterCpu(D9C_COMMAND_RECORD_SET_VS_CONST_F, callEntryNs, count);
-    }
-    return peCall.finish("SetVertexShaderConstantF", hr);
-  };
-  dxmt9DeviceDebugLog("device_set_vertex_shader_constant_f device=%p start=%u count=%u data=%p",
-                      this, start, count, pData);
-  const HRESULT hr = validateConstRange(start, count, pData, kVsConstFMax);
-  if (FAILED(hr)) return finishPeCall(hr);
-  if (dxmt9PerfVsConstSetterRangeEnabled()) {
-    const VsConstRangeChange change = analyzeConstShadowChange(
-        recorderState_.peConsts.vsConstF, start, count, pData, sizeof(float) * 4);
-    recordVsConstSetterRange(VsConstSetterRangePhase::Call, currentVertexShaderHash(),
-                             currentPixelShaderHash(), start, count, change.changedRegs,
-                             change.changedSpanRegs);
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
   }
-  // Shadow-only: defer the record until the next flushPendingConsts()
-  // (called before each draw record + at chunk commit).
-  return finishPeCall(applyConstStateWrite(recorderState_.peConsts.vsConstF,
-                                           &PeStateBlockConstRecorded::vsConstF, start, count,
-                                           pData, sizeof(float) * 4));
+  dxmt9DeviceDebugLog("device_set_vertex_shader device=%p shader=%p", this, pVS);
+  const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
+      .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
+      .publicIdentity = vs_,
+      .wire = recorderState_.peBindingView.vs,
+  };
+  if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
+          recorderState_.stateBlockTransaction.writeAllowed(),
+          recorderState_.stateBlockTransaction.isRecording(), pVS, retainedBinding,
+          static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_SHADER)) {
+    return S_OK;
+  }
+  D3D9PeValidatedVertexShader validatedShader{};
+  const HRESULT membershipHr =
+      D3D9PeValidateVertexShader(pVS, static_cast<IDirect3DDevice9*>(this), &validatedShader);
+  if (FAILED(membershipHr)) return membershipHr;
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      setRecordedRef(writer.vertexShader(),
+                     stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::vertexShader>(0u),
+                     validatedShader);
+    });
+    return S_OK;
+  }
+  if (vs_ == pVS) return S_OK;
+  recorderState_.peState.transition().bindVertexShader([&]() noexcept {
+    setRef(vs_, pVS);
+    recorderState_.peBindingView.vs = validatedShader.wire();
+  });
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShaderConstantF(UINT start, const float* pData,
@@ -627,11 +490,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShaderConstantF(UINT start, c
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
-  if (dxmt9PeConstSetterSlowPathRequired()) {
-    return SetVertexShaderConstantFSlow(start, pData, count);
-  }
-  // Shadow-only: defer the record until the next flushPendingConsts()
-  // (called before each draw record + at chunk commit).
   return applyConstStateWriteValidated<sizeof(float) * 4u, kVsConstFMax>(
       recorderState_.peConsts.vsConstF, &PeStateBlockConstRecorded::vsConstF, start, count, pData);
 }
@@ -641,9 +499,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShaderConstantI(UINT start, c
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
-  if (dxmt9PeConstSetterSlowPathRequired()) {
-    return SetVertexShaderConstantISlow(start, pData, count);
-  }
   return applyConstStateWriteValidated<sizeof(int32_t) * 4u, kVsConstIMax>(
       recorderState_.peConsts.vsConstI, &PeStateBlockConstRecorded::vsConstI, start, count, pData);
 }
@@ -653,169 +508,121 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShaderConstantB(UINT start, c
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
-  if (dxmt9PeConstSetterSlowPathRequired()) {
-    return SetVertexShaderConstantBSlow(start, pData, count);
-  }
   return applyConstStateWriteValidated<sizeof(uint32_t), kVsConstBMax>(
       recorderState_.peConsts.vsConstB, &PeStateBlockConstRecorded::vsConstB, start, count, pData);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetStreamSourceFreq(UINT stream, UINT freq) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::VertexInput, "SetStreamSourceFreq", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        dxmt9DeviceDebugLog("device_set_stream_source_freq device=%p stream=%u freq=0x%x", this,
-                            stream, (unsigned)freq);
-        if (stream >= 16) return D3DERR_INVALIDCALL;
-        // D3D9 SetStreamSourceFreq encoding (D3DSTREAMSOURCE_* in
-        // d3d9types.h):
-        //   - low 30 bits: frequency / divider value
-        //   - bit 0x40000000 (INDEXEDDATA): stream 0 supplies the draw's
-        //     instance count
-        //   - bit 0x80000000 (INSTANCEDATA): a non-zero stream advances by
-        //     instance_id / divider
-        // Rules (Wine wined3d_device_set_stream_source_freq, matched by
-        // test_stream_source_frequency_state):
-        //   - Stream 0 may not carry INSTANCEDATA (it cannot be the
-        //     index source stream).
-        //   - INDEXEDDATA and INSTANCEDATA are mutually exclusive.
-        //   - A freq value of 0 (divider 0 with no flag) is invalid.
-        const UINT kIndexedData = 0x40000000u;
-        const UINT kInstanceData = 0x80000000u;
-        const bool indexedFlag = (freq & kIndexedData) != 0;
-        const bool instanceFlag = (freq & kInstanceData) != 0;
-        if (indexedFlag && instanceFlag) return D3DERR_INVALIDCALL;
-        if (stream == 0 && instanceFlag) return D3DERR_INVALIDCALL;
-        if (!indexedFlag && !instanceFlag && (freq & ~(kIndexedData | kInstanceData)) == 0) {
-          return D3DERR_INVALIDCALL;
-        }
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          // Frequency is an independent state-block aspect. Do not
-          // implicitly capture or replay the source tuple.
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.streamFrequencies().set(
-                stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::streamFrequencies>(stream),
-                freq);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        if (recorderState_.peBindingView.streamFrequencies[stream] == freq) {
-          return S_OK;
-        }
-        recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-          recorderState_.peBindingView.streamFrequencies[stream] = freq;
-        });
-        hotSetter.markDirty();
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_set_stream_source_freq device=%p stream=%u freq=0x%x", this, stream,
+                      (unsigned)freq);
+  if (stream >= 16) return D3DERR_INVALIDCALL;
+  const UINT kIndexedData = 0x40000000u;
+  const UINT kInstanceData = 0x80000000u;
+  const bool indexedFlag = (freq & kIndexedData) != 0;
+  const bool instanceFlag = (freq & kInstanceData) != 0;
+  if (indexedFlag && instanceFlag) return D3DERR_INVALIDCALL;
+  if (stream == 0 && instanceFlag) return D3DERR_INVALIDCALL;
+  if (!indexedFlag && !instanceFlag && (freq & ~(kIndexedData | kInstanceData)) == 0) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.streamFrequencies().set(
+          stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::streamFrequencies>(stream), freq);
+    });
+    return S_OK;
+  }
+  if (recorderState_.peBindingView.streamFrequencies[stream] == freq) {
+    return S_OK;
+  }
+  recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
+    recorderState_.peBindingView.streamFrequencies[stream] = freq;
+  });
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetIndices(IDirect3DIndexBuffer9* pIBuf) noexcept {
-  return withPeCallAndHotStateSetter(
-      "SetIndices", nullptr, nullptr, PeHotStateSetterFamily::VertexInput, nullptr,
-      [&](auto& peCall, auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept {
-          return peCall.finish("SetIndices", hr);
-        };
-        dxmt9DeviceDebugLog("device_set_indices device=%p ib=%p", this, pIBuf);
-        const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
-            .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
-            .publicIdentity = indexBuf_,
-            .wire = recorderState_.peBindingView.indexBuffer,
-        };
-        if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
-                recorderState_.stateBlockTransaction.writeAllowed(),
-                recorderState_.stateBlockTransaction.isRecording(), pIBuf, retainedBinding,
-                static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
-          return peCall.finish("SetIndices", S_OK);
-        }
-        D3D9PeValidatedIndexBuffer validatedBuffer{};
-        const HRESULT membershipHr = D3D9PeValidateIndexBuffer(
-            pIBuf, static_cast<IDirect3DDevice9*>(this), &validatedBuffer);
-        if (FAILED(membershipHr)) return finishPeCall(membershipHr);
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            setRecordedRef(writer.indexBuffer(),
-                           stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::indexBuffer>(0u),
-                           validatedBuffer);
-          });
-          hotSetter.markDirty();
-          return finishPeCall(S_OK);
-        }
-        if (indexBuf_ == pIBuf) return finishPeCall(S_OK);
-        recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
-          setRef(indexBuf_, pIBuf);
-          recorderState_.peBindingView.indexBuffer = validatedBuffer.wire();
-          if (semanticRecorderState_) {
-            semanticRecorderState_->chunkRetainedIndexBuffer = false;
-          }
-        });
-        hotSetter.markDirty();
-        return finishPeCall(S_OK);
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_set_indices device=%p ib=%p", this, pIBuf);
+  const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
+      .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
+      .publicIdentity = indexBuf_,
+      .wire = recorderState_.peBindingView.indexBuffer,
+  };
+  if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
+          recorderState_.stateBlockTransaction.writeAllowed(),
+          recorderState_.stateBlockTransaction.isRecording(), pIBuf, retainedBinding,
+          static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
+    return S_OK;
+  }
+  D3D9PeValidatedIndexBuffer validatedBuffer{};
+  const HRESULT membershipHr =
+      D3D9PeValidateIndexBuffer(pIBuf, static_cast<IDirect3DDevice9*>(this), &validatedBuffer);
+  if (FAILED(membershipHr)) return membershipHr;
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      setRecordedRef(writer.indexBuffer(),
+                     stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::indexBuffer>(0u),
+                     validatedBuffer);
+    });
+    return S_OK;
+  }
+  if (indexBuf_ == pIBuf) return S_OK;
+  recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
+    setRef(indexBuf_, pIBuf);
+    recorderState_.peBindingView.indexBuffer = validatedBuffer.wire();
+    if (semanticRecorderState_) {
+      semanticRecorderState_->chunkRetainedIndexBuffer = false;
+    }
+  });
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShader(IDirect3DPixelShader9* pPS) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::Shader, "SetPixelShader", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        dxmt9DeviceDebugLog("device_set_pixel_shader device=%p shader=%p", this, pPS);
-        const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
-            .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
-            .publicIdentity = ps_,
-            .wire = recorderState_.peBindingView.ps,
-        };
-        if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
-                recorderState_.stateBlockTransaction.writeAllowed(),
-                recorderState_.stateBlockTransaction.isRecording(), pPS, retainedBinding,
-                static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_SHADER)) {
-          return S_OK;
-        }
-        D3D9PeValidatedPixelShader validatedShader{};
-        const HRESULT membershipHr =
-            D3D9PeValidatePixelShader(pPS, static_cast<IDirect3DDevice9*>(this), &validatedShader);
-        if (FAILED(membershipHr)) return membershipHr;
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            setRecordedRef(writer.pixelShader(),
-                           stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::pixelShader>(0u),
-                           validatedShader);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        if (ps_ == pPS) return S_OK;
-        recorderState_.peState.transition().bindPixelShader([&]() noexcept {
-          setRef(ps_, pPS);
-          recorderState_.peBindingView.ps = validatedShader.wire();
-        });
-        hotSetter.markDirty();
-        return S_OK;
-      });
-}
-
-template <typename Scope>
-HRESULT D3D9DeviceImpl::SetPixelShaderConstantFSlowBody(UINT start, const float* pData, UINT count,
-                                                        Scope& peCall) noexcept {
-  DxmtPeDecimatedScopeGuard peEntryScope;
-  dxmt9PeArmDecimatedScope(peEntryScope,
-                           diagnostics_ ? &diagnostics_->peEntryConstDecimatedStats_ : nullptr);
-  const std::int64_t callEntryNs =
-      dxmt9PeRecorderStatsEnabled() ? dxmt9SteadyClockNs(std::chrono::steady_clock::now()) : 0;
-  const auto finishPeCall = [&](HRESULT hr) noexcept {
-    if (SUCCEEDED(hr)) {
-      recordPeConstSetterCpu(D9C_COMMAND_RECORD_SET_PS_CONST_F, callEntryNs, count);
-    }
-    return peCall.finish("SetPixelShaderConstantF", hr);
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_set_pixel_shader device=%p shader=%p", this, pPS);
+  const auto retainedBinding = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
+      .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
+      .publicIdentity = ps_,
+      .wire = recorderState_.peBindingView.ps,
   };
-  dxmt9DeviceDebugLog("device_set_pixel_shader_constant_f device=%p start=%u count=%u data=%p",
-                      this, start, count, pData);
-  const HRESULT hr = validateConstRange(start, count, pData, kPsConstFMax);
-  if (FAILED(hr)) return finishPeCall(hr);
-  return finishPeCall(applyConstStateWrite(recorderState_.peConsts.psConstF,
-                                           &PeStateBlockConstRecorded::psConstF, start, count,
-                                           pData, sizeof(float) * 4));
+  if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
+          recorderState_.stateBlockTransaction.writeAllowed(),
+          recorderState_.stateBlockTransaction.isRecording(), pPS, retainedBinding,
+          static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_SHADER)) {
+    return S_OK;
+  }
+  D3D9PeValidatedPixelShader validatedShader{};
+  const HRESULT membershipHr =
+      D3D9PeValidatePixelShader(pPS, static_cast<IDirect3DDevice9*>(this), &validatedShader);
+  if (FAILED(membershipHr)) return membershipHr;
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      setRecordedRef(writer.pixelShader(),
+                     stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::pixelShader>(0u),
+                     validatedShader);
+    });
+    return S_OK;
+  }
+  if (ps_ == pPS) return S_OK;
+  recorderState_.peState.transition().bindPixelShader([&]() noexcept {
+    setRef(ps_, pPS);
+    recorderState_.peBindingView.ps = validatedShader.wire();
+  });
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShaderConstantF(UINT start, const float* pData,
@@ -823,9 +630,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShaderConstantF(UINT start, co
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
-  if (dxmt9PeConstSetterSlowPathRequired()) {
-    return SetPixelShaderConstantFSlow(start, pData, count);
-  }
   return applyConstStateWriteValidated<sizeof(float) * 4u, kPsConstFMax>(
       recorderState_.peConsts.psConstF, &PeStateBlockConstRecorded::psConstF, start, count, pData);
 }
@@ -835,9 +639,6 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShaderConstantI(UINT start, co
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
-  if (dxmt9PeConstSetterSlowPathRequired()) {
-    return SetPixelShaderConstantISlow(start, pData, count);
-  }
   return applyConstStateWriteValidated<sizeof(int32_t) * 4u, kPsConstIMax>(
       recorderState_.peConsts.psConstI, &PeStateBlockConstRecorded::psConstI, start, count, pData);
 }
@@ -847,172 +648,120 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShaderConstantB(UINT start, co
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
-  if (dxmt9PeConstSetterSlowPathRequired()) {
-    return SetPixelShaderConstantBSlow(start, pData, count);
-  }
   return applyConstStateWriteValidated<sizeof(uint32_t), kPsConstBMax>(
       recorderState_.peConsts.psConstB, &PeStateBlockConstRecorded::psConstB, start, count, pData);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::BeginScene() noexcept {
-  return withPeCallScope(
-      "BeginScene", DXMT9_PE_CALLSITE_PC(), nullptr,
-      [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept {
-          return peCall.finish("BeginScene", hr);
-        };
-        assertRecorderThreadConfined();
-        PeRecorderGuard recorderLock(recorderState_.recorderMutex,
-                                     recorderState_.recorderLockRequired);
-        // T2 device-lost gate + lock-free async direct queue fail-stop check.
-        const auto* const sp =
-            semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
-        if (deviceNotReset_ ||
-            (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u)) {
-          return finishPeCall(D3DERR_DEVICELOST);
-        }
-        if (inScene_) {
-          dxmt9DeviceDebugLog("device_begin_scene pe_local invalidcall device=%p", this);
-          return finishPeCall(D3DERR_INVALIDCALL);
-        }
-        inScene_ = true;
-        dxmt9DeviceDebugLog("device_begin_scene pe_local device=%p -> S_OK", this);
-        return finishPeCall(S_OK);
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  const auto* const sp =
+      semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
+  if (deviceNotReset_ || (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u)) {
+    return D3DERR_DEVICELOST;
+  }
+  if (inScene_) {
+    dxmt9DeviceDebugLog("device_begin_scene pe_local invalidcall device=%p", this);
+    return D3DERR_INVALIDCALL;
+  }
+  inScene_ = true;
+  dxmt9DeviceDebugLog("device_begin_scene pe_local device=%p -> S_OK", this);
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndScene() noexcept {
-  return withPeCallScope(
-      "EndScene", DXMT9_PE_CALLSITE_PC(), nullptr,
-      [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept {
-          return peCall.finish("EndScene", hr);
-        };
-        assertRecorderThreadConfined();
-        PeRecorderGuard recorderLock(recorderState_.recorderMutex,
-                                     recorderState_.recorderLockRequired);
-        // T2 device-lost gate + lock-free async direct queue fail-stop check.
-        const auto* const sp =
-            semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
-        if (deviceNotReset_ ||
-            (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u)) {
-          return finishPeCall(D3DERR_DEVICELOST);
-        }
-        if (!inScene_) {
-          dxmt9DeviceDebugLog("device_end_scene pe_local invalidcall device=%p", this);
-          return finishPeCall(D3DERR_INVALIDCALL);
-        }
-        inScene_ = false;
-        dxmt9DeviceDebugLog("device_end_scene pe_local device=%p -> S_OK", this);
-        return finishPeCall(S_OK);
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  const auto* const sp =
+      semanticRecorderState_ ? semanticRecorderState_->sharedQueueProgress : nullptr;
+  if (deviceNotReset_ || (sp && __atomic_load_n(&sp->failStopOrLost, __ATOMIC_ACQUIRE) != 0u)) {
+    return D3DERR_DEVICELOST;
+  }
+  if (!inScene_) {
+    dxmt9DeviceDebugLog("device_end_scene pe_local invalidcall device=%p", this);
+    return D3DERR_INVALIDCALL;
+  }
+  inScene_ = false;
+  dxmt9DeviceDebugLog("device_end_scene pe_local device=%p -> S_OK", this);
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRects, DWORD flags,
                                                 D3DCOLOR color, float z, DWORD stencil) noexcept {
-  return withPeCallScope(
-      "Clear", DXMT9_PE_CALLSITE_PC(), nullptr,
-      [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept { return peCall.finish("Clear", hr); };
-        assertRecorderThreadConfined();
-        PeRecorderGuard recorderLock(recorderState_.recorderMutex,
-                                     recorderState_.recorderLockRequired);
-        // T2 device-lost gate.
-        if (deviceNotReset_) return finishPeCall(D3DERR_DEVICELOST);
-        // Wine d3d9: Clear count/pRects must agree, and Z clears require
-        // a bound depth-stencil. visual_clear_color_only_policy /
-        // visual_depth_buffer_clear_policy.
-        if (count == 0 && pRects != nullptr) {
-          return finishPeCall(D3DERR_INVALIDCALL);
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (deviceNotReset_) return D3DERR_DEVICELOST;
+  if (count == 0 && pRects != nullptr) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (count > 0 && pRects == nullptr) {
+    return D3DERR_INVALIDCALL;
+  }
+  if ((flags & D3DCLEAR_ZBUFFER) && !dsSurfaceExplicit_) {
+    if (semanticRecorderState_ && semanticRecorderState_->implicitDepthStencilAbsent) {
+      return D3DERR_INVALIDCALL;
+    }
+    if (!semanticRecorderState_ || !semanticRecorderState_->implicitDepthStencilSurface) {
+      D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_);
+      if (!s) {
+        if (semanticRecorderState_) {
+          semanticRecorderState_->implicitDepthStencilAbsent = true;
         }
-        if (count > 0 && pRects == nullptr) {
-          return finishPeCall(D3DERR_INVALIDCALL);
+        return D3DERR_INVALIDCALL;
+      }
+      if (semanticRecorderState_) {
+        if (IDirect3DSurface9* cached =
+                CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false)) {
+          D3D9PeBackBufferCacheCredit::acquire(cached);
+          semanticRecorderState_->implicitDepthStencilSurface = cached;
+          cached->Release();
+        } else {
+          dxmt9c_surface_release(s);
         }
-        if ((flags & D3DCLEAR_ZBUFFER) && !dsSurfaceExplicit_) {
-          if (semanticRecorderState_ && semanticRecorderState_->implicitDepthStencilAbsent) {
-            return finishPeCall(D3DERR_INVALIDCALL);
-          }
-          if (!semanticRecorderState_ || !semanticRecorderState_->implicitDepthStencilSurface) {
-            D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_);
-            if (!s) {
-              if (semanticRecorderState_) {
-                semanticRecorderState_->implicitDepthStencilAbsent = true;
-              }
-              return finishPeCall(D3DERR_INVALIDCALL);
-            }
-            if (semanticRecorderState_) {
-              if (IDirect3DSurface9* cached =
-                      CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                                      diagnosticObserverForChild(), false)) {
-                D3D9PeBackBufferCacheCredit::acquire(cached);
-                semanticRecorderState_->implicitDepthStencilSurface = cached;
-                cached->Release();
-              } else {
-                dxmt9c_surface_release(s);
-              }
-            } else {
-              dxmt9c_surface_release(s);
-            }
-          }
-        } else if ((flags & D3DCLEAR_ZBUFFER) && dsSurfaceExplicit_ && !dsSurface_) {
-          return finishPeCall(D3DERR_INVALIDCALL);
-        }
-        dxmt9DeviceDebugLog(
-            "device_clear device=%p count=%u flags=0x%x color=0x%08x z=%f stencil=%u", this,
-            (unsigned)count, (unsigned)flags, (unsigned)color, z, (unsigned)stencil);
-        // Per recorder design: Clear is a standalone ordering record
-        // inside the chunk — drains pending hot state + const dirty
-        // ranges first so the chunk replays in API order, then
-        // appends a CLEAR record carrying flags + color + z + stencil
-        // + the optional rect array as a tail payload.
-        const HRESULT barrierHr = chunkBarrierFlush();
-        if (FAILED(barrierHr)) return finishPeCall(barrierHr);
+      } else {
+        dxmt9c_surface_release(s);
+      }
+    }
+  } else if ((flags & D3DCLEAR_ZBUFFER) && dsSurfaceExplicit_ && !dsSurface_) {
+    return D3DERR_INVALIDCALL;
+  }
+  dxmt9DeviceDebugLog("device_clear device=%p count=%u flags=0x%x color=0x%08x z=%f stencil=%u",
+                      this, (unsigned)count, (unsigned)flags, (unsigned)color, z,
+                      (unsigned)stencil);
+  const HRESULT barrierHr = chunkBarrierFlush();
+  if (FAILED(barrierHr)) return barrierHr;
 
-        const std::uint64_t rectBytes64 = static_cast<std::uint64_t>(count) * sizeof(D9CRect);
-        if (rectBytes64 > std::numeric_limits<std::uint32_t>::max() - kStableClearCadenceBytes) {
-          return finishPeCall(D3DERR_INVALIDCALL);
-        }
-        const std::uint32_t rectBytes = static_cast<std::uint32_t>(rectBytes64);
-        // Keep the semantic input identical to the canonical builder's fixed
-        // payload. appendClear validates and writes these same fields; leaving
-        // rectCount at zero made every partial-rect clear fail semantic admission.
-        const D9CCommandChunkWireClear clearWire{
-            .flags = (uint32_t)flags,
-            .colorARGB = (uint32_t)color,
-            .z = z,
-            .stencil = (uint32_t)stencil,
-            .rectCount = count,
-            .rectOffset = sizeof(D9CCommandChunkWireClear),
-        };
-        const std::span<const D9CRect> rects(reinterpret_cast<const D9CRect*>(pRects),
-                                             pRects ? static_cast<std::size_t>(count) : 0u);
-        armSemanticRecord(
-            dxmt9::d3d9::pe::PeSemanticProducerKind::Clear, D9C_COMMAND_RECORD_CLEAR,
-            dxmt9::d3d9::pe::PeSemanticRecordInput{.clear = clearWire, .clearRects = rects});
-        const HRESULT hr =
-            appendRecord(D9C_COMMAND_RECORD_CLEAR, kStableClearCadenceBytes + rectBytes);
-        if (SUCCEEDED(hr) && (flags & D3DCLEAR_TARGET) != 0u)
-          markBoundRenderTargetsAutogenDirtyIfNeeded();
-        return finishPeCall(hr);
-      });
+  const std::uint64_t rectBytes64 = static_cast<std::uint64_t>(count) * sizeof(D9CRect);
+  if (rectBytes64 > std::numeric_limits<std::uint32_t>::max() - kStableClearCadenceBytes) {
+    return D3DERR_INVALIDCALL;
+  }
+  const std::uint32_t rectBytes = static_cast<std::uint32_t>(rectBytes64);
+  const D9CCommandChunkWireClear clearWire{
+      .flags = (uint32_t)flags,
+      .colorARGB = (uint32_t)color,
+      .z = z,
+      .stencil = (uint32_t)stencil,
+      .rectCount = count,
+      .rectOffset = sizeof(D9CCommandChunkWireClear),
+  };
+  const std::span<const D9CRect> rects(reinterpret_cast<const D9CRect*>(pRects),
+                                       pRects ? static_cast<std::size_t>(count) : 0u);
+  armSemanticRecord(dxmt9::d3d9::pe::PeSemanticProducerKind::Clear, D9C_COMMAND_RECORD_CLEAR,
+                    dxmt9::d3d9::pe::PeSemanticRecordInput{.clear = clearWire, .clearRects = rects});
+  const HRESULT hr = appendRecord(D9C_COMMAND_RECORD_CLEAR, kStableClearCadenceBytes + rectBytes);
+  if (SUCCEEDED(hr) && (flags & D3DCLEAR_TARGET) != 0u) markBoundRenderTargetsAutogenDirtyIfNeeded();
+  return hr;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitive(D3DPRIMITIVETYPE type, UINT startVertex,
                                                         UINT count) noexcept {
-  PeDiagnosticsState* const diagnostics = diagnostics_.get();
-  if (!diagnostics || !diagnostics->gates.callScope) {
-    return drawPrimitiveCore(type, startVertex, count, peNullCallScope_);
-  }
-  PeCallScope peCall(*diagnostics, "DrawPrimitive", DXMT9_PE_CALLSITE_PC(),
-                     &PeDiagnosticsState::peEntryDrawDecimatedStats_);
-  return drawPrimitiveCore(type, startVertex, count, peCall);
+  return drawPrimitiveCore(type, startVertex, count);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type, UINT count,
                                                           const void* pData, UINT stride) noexcept {
-  if (__builtin_expect(diagnostics_ == nullptr && !deviceNotReset_ && !softwareVertexProcessing_ &&
-                           !dxmt9DeviceDebugLogEnabled(),
-                       1)) {
+  if (__builtin_expect(
+          !deviceNotReset_ && !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(), 1)) {
     if (__builtin_expect(recorderState_.peState.pendingRenderStatesTyped().size() >
                              D9C_DRAW_PACKET_MAX_RENDER_STATES,
                          0)) {
@@ -1027,82 +776,70 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
     }
     return hr;
   }
-  return withPeCallScope(
-      "DrawPrimitiveUP", DXMT9_PE_CALLSITE_PC(), &PeDiagnosticsState::peEntryDrawDecimatedStats_,
-      [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept {
-          return peCall.finish("DrawPrimitiveUP", hr);
-        };
-        // T2 device-lost gate.
-        if (deviceNotReset_) return finishPeCall(D3DERR_DEVICELOST);
-        dxmt9DeviceDebugLog("device_draw_primitive_up device=%p type=%u count=%u data=%p stride=%u",
-                            this, (unsigned)type, count, pData, stride);
-        if (recorderState_.peState.pendingRenderStatesTyped().size() >
-            D9C_DRAW_PACKET_MAX_RENDER_STATES) {
-          const HRESULT barrierHr = chunkBarrierFlush();
-          if (FAILED(barrierHr)) return finishPeCall(barrierHr);
-        }
-        if (!softwareVertexProcessing_) {
-          const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-          if (FAILED(mipHr)) return finishPeCall(mipHr);
-          const HRESULT hr = appendDrawPrimitiveUPRecord(type, count, pData, stride);
-          if (SUCCEEDED(hr)) {
-            markBoundRenderTargetsAutogenDirtyIfNeeded();
-          }
-          return finishPeCall(hr);
-        }
-        SoftwareFfpDrawData swvpDraw{};
-        HRESULT hr = prepareSoftwareDrawCandidate([&] {
-          HRESULT candidateHr = trySoftwareFfpDrawPrimitiveUP(type, count, pData, stride, swvpDraw);
-          if (candidateHr == S_FALSE) {
-            candidateHr =
-                trySoftwareProgrammableDrawPrimitiveUP(type, count, pData, stride, swvpDraw);
-          }
-          if (candidateHr == S_OK) {
-            candidateHr = filterSoftwareDrawOutsideClipPrimitives(swvpDraw);
-          }
-          return candidateHr;
-        });
-        if (SUCCEEDED(hr)) {
-          const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-          if (FAILED(mipHr)) return finishPeCall(mipHr);
-        }
-        bool appendedDraw = false;
-        if (hr == S_OK) {
-          dxmt9DeviceDebugLog(
-              "device_draw_primitive_up swvp_fallback device=%p fvf=0x%x stride=%u bytes=%zu", this,
-              (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size());
-          const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
-          if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty()) {
-            hr = appendDrawPrimitiveUPRecordWithFvf(
-                swvpDraw.primitiveType, swvpPrimitiveCount, swvpDraw.vertices.data(),
-                swvpDraw.stride, true, swvpDraw.fvf, swvpDraw.bypassVertexShader, true);
-            appendedDraw = SUCCEEDED(hr);
-          }
-        } else if (hr == S_FALSE) {
-          hr = appendDrawPrimitiveUPRecord(type, count, pData, stride);
-          appendedDraw = SUCCEEDED(hr);
-        }
-        if (SUCCEEDED(hr) && appendedDraw) {
-          markBoundRenderTargetsAutogenDirtyIfNeeded();
-          if (!swvpDraw.vertices.empty()) {
-            clearPendingHotState();
-            recorderState_.peState.maintenance().pendingFvf() = true;
-            recorderState_.peState.maintenance().pendingVdecl() = true;
-            if (swvpDraw.bypassVertexShader)
-              recorderState_.peState.maintenance().pendingVs() = true;
-          }
-        }
-        return finishPeCall(hr);
-      });
+  if (deviceNotReset_) return D3DERR_DEVICELOST;
+  dxmt9DeviceDebugLog("device_draw_primitive_up device=%p type=%u count=%u data=%p stride=%u", this,
+                      (unsigned)type, count, pData, stride);
+  if (recorderState_.peState.pendingRenderStatesTyped().size() >
+      D9C_DRAW_PACKET_MAX_RENDER_STATES) {
+    const HRESULT barrierHr = chunkBarrierFlush();
+    if (FAILED(barrierHr)) return barrierHr;
+  }
+  if (!softwareVertexProcessing_) {
+    const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+    if (FAILED(mipHr)) return mipHr;
+    const HRESULT hr = appendDrawPrimitiveUPRecord(type, count, pData, stride);
+    if (SUCCEEDED(hr)) {
+      markBoundRenderTargetsAutogenDirtyIfNeeded();
+    }
+    return hr;
+  }
+  SoftwareFfpDrawData swvpDraw{};
+  HRESULT hr = prepareSoftwareDrawCandidate([&] {
+    HRESULT candidateHr = trySoftwareFfpDrawPrimitiveUP(type, count, pData, stride, swvpDraw);
+    if (candidateHr == S_FALSE) {
+      candidateHr = trySoftwareProgrammableDrawPrimitiveUP(type, count, pData, stride, swvpDraw);
+    }
+    if (candidateHr == S_OK) {
+      candidateHr = filterSoftwareDrawOutsideClipPrimitives(swvpDraw);
+    }
+    return candidateHr;
+  });
+  if (SUCCEEDED(hr)) {
+    const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+    if (FAILED(mipHr)) return mipHr;
+  }
+  bool appendedDraw = false;
+  if (hr == S_OK) {
+    dxmt9DeviceDebugLog("device_draw_primitive_up swvp_fallback device=%p fvf=0x%x stride=%u bytes=%zu",
+                        this, (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size());
+    const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
+    if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty()) {
+      hr = appendDrawPrimitiveUPRecordWithFvf(swvpDraw.primitiveType, swvpPrimitiveCount,
+                                              swvpDraw.vertices.data(), swvpDraw.stride, true,
+                                              swvpDraw.fvf, swvpDraw.bypassVertexShader, true);
+      appendedDraw = SUCCEEDED(hr);
+    }
+  } else if (hr == S_FALSE) {
+    hr = appendDrawPrimitiveUPRecord(type, count, pData, stride);
+    appendedDraw = SUCCEEDED(hr);
+  }
+  if (SUCCEEDED(hr) && appendedDraw) {
+    markBoundRenderTargetsAutogenDirtyIfNeeded();
+    if (!swvpDraw.vertices.empty()) {
+      clearPendingHotState();
+      recorderState_.peState.maintenance().pendingFvf() = true;
+      recorderState_.peState.maintenance().pendingVdecl() = true;
+      if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
+    }
+  }
+  return hr;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
     D3DPRIMITIVETYPE type, UINT minVertex, UINT numVertices, UINT count, const void* pIdxData,
     D3DFORMAT idxFmt, const void* pVtxData, UINT stride) noexcept {
-  if (__builtin_expect(diagnostics_ == nullptr && !deviceNotReset_ && !softwareVertexProcessing_ &&
-                           !dxmt9DeviceDebugLogEnabled(),
-                       1)) {
+  if (__builtin_expect(
+          !deviceNotReset_ && !softwareVertexProcessing_ && !dxmt9DeviceDebugLogEnabled(), 1)) {
     if (__builtin_expect(recorderState_.peState.pendingRenderStatesTyped().size() >
                              D9C_DRAW_PACKET_MAX_RENDER_STATES,
                          0)) {
@@ -1118,118 +855,106 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
     }
     return hr;
   }
-  return withPeCallScope(
-      "DrawIndexedPrimitiveUP", DXMT9_PE_CALLSITE_PC(),
-      &PeDiagnosticsState::peEntryDrawDecimatedStats_,
-      [&](auto& peCall) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept {
-          return peCall.finish("DrawIndexedPrimitiveUP", hr);
-        };
-        // T2 device-lost gate.
-        if (deviceNotReset_) return finishPeCall(D3DERR_DEVICELOST);
-        dxmt9DeviceDebugLog(
-            "device_draw_indexed_primitive_up device=%p type=%u min=%u num=%u count=%u idx=%p "
-            "idxFmt=%u vtx=%p stride=%u",
-            this, (unsigned)type, minVertex, numVertices, count, pIdxData, (unsigned)idxFmt,
-            pVtxData, stride);
-        if (recorderState_.peState.pendingRenderStatesTyped().size() >
-            D9C_DRAW_PACKET_MAX_RENDER_STATES) {
-          const HRESULT barrierHr = chunkBarrierFlush();
-          if (FAILED(barrierHr)) return finishPeCall(barrierHr);
-        }
-        if (!softwareVertexProcessing_) {
-          const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-          if (FAILED(mipHr)) return finishPeCall(mipHr);
-          const HRESULT hr = appendDrawIndexedPrimitiveUPRecord(type, minVertex, numVertices, count,
-                                                                pIdxData, idxFmt, pVtxData, stride);
-          if (SUCCEEDED(hr)) {
-            markBoundRenderTargetsAutogenDirtyIfNeeded();
-          }
-          return finishPeCall(hr);
-        }
-        SoftwareFfpDrawData swvpDraw{};
-        std::vector<std::uint8_t> swvpIndices{};
-        D3DFORMAT swvpIndexFormat = idxFmt;
-        bool useSwvpIndices = false;
-        HRESULT hr = prepareSoftwareDrawCandidate([&] {
-          HRESULT candidateHr = trySoftwareFfpDrawIndexedPrimitiveUP(
-              type, minVertex, numVertices, count, pVtxData, stride, swvpDraw);
-          if (candidateHr == S_FALSE) {
-            candidateHr = trySoftwareProgrammableDrawIndexedPrimitiveUP(
-                type, minVertex, numVertices, count, pVtxData, stride, swvpDraw);
-          }
-          if (candidateHr == S_OK && renderStateValue(D3DRS_CLIPPING) != FALSE) {
-            const UINT indexSize = idxFmt == D3DFMT_INDEX32 ? 4u : 2u;
-            std::uint32_t indexBytes = 0;
-            if (!checkedByteCount(primitiveVertexCount(type, count), indexSize, indexBytes) ||
-                (indexBytes != 0u && !pIdxData)) {
-              return D3DERR_INVALIDCALL;
-            }
-            const auto preparation = dxmt9::d3d9::pe::prepareSwvpIndices(
-                swvpIndices, pIdxData, indexBytes, [&](auto& candidate) {
-                  candidateHr = filterSoftwareIndexedDrawOutsideClipPrimitives(swvpDraw, candidate,
-                                                                               swvpIndexFormat);
-                  return SUCCEEDED(candidateHr);
-                });
-            if (preparation == dxmt9::d3d9::pe::PublicAllocationResult::OutOfMemory) {
-              return E_OUTOFMEMORY;
-            }
-            if (preparation == dxmt9::d3d9::pe::PublicAllocationResult::Rejected &&
-                SUCCEEDED(candidateHr)) {
-              return D3DERR_INVALIDCALL;
-            }
-            useSwvpIndices = preparation == dxmt9::d3d9::pe::PublicAllocationResult::Completed;
-          }
-          return candidateHr;
-        });
-        if (SUCCEEDED(hr)) {
-          const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
-          if (FAILED(mipHr)) return finishPeCall(mipHr);
-        }
-        bool appendedDraw = false;
-        if (hr == S_OK) {
-          dxmt9DeviceDebugLog(
-              "device_draw_indexed_primitive_up swvp_fallback device=%p fvf=0x%x stride=%u "
-              "bytes=%zu",
-              this, (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size());
-          const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
-          const void* indexData = useSwvpIndices ? swvpIndices.data() : pIdxData;
-          const D3DFORMAT indexFormat = useSwvpIndices ? swvpIndexFormat : idxFmt;
-          const UINT swvpMinVertex = useSwvpIndices ? 0u : minVertex;
-          const UINT swvpNumVertices =
-              useSwvpIndices && swvpDraw.stride != 0u
-                  ? static_cast<UINT>(swvpDraw.vertices.size() / swvpDraw.stride)
-                  : numVertices;
-          if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty() && indexData) {
-            hr = appendDrawIndexedPrimitiveUPRecordWithFvf(
-                swvpDraw.primitiveType, swvpMinVertex, swvpNumVertices, swvpPrimitiveCount,
-                indexData, indexFormat, swvpDraw.vertices.data(), swvpDraw.stride, true,
-                swvpDraw.fvf, swvpDraw.bypassVertexShader, true);
-            appendedDraw = SUCCEEDED(hr);
-          }
-        } else if (hr == S_FALSE) {
-          hr = appendDrawIndexedPrimitiveUPRecord(type, minVertex, numVertices, count, pIdxData,
-                                                  idxFmt, pVtxData, stride);
-          appendedDraw = SUCCEEDED(hr);
-        }
-        if (SUCCEEDED(hr) && appendedDraw) {
-          markBoundRenderTargetsAutogenDirtyIfNeeded();
-          if (!swvpDraw.vertices.empty()) {
-            clearPendingHotState();
-            recorderState_.peState.maintenance().pendingFvf() = true;
-            recorderState_.peState.maintenance().pendingVdecl() = true;
-            if (swvpDraw.bypassVertexShader)
-              recorderState_.peState.maintenance().pendingVs() = true;
-          }
-        }
-        return finishPeCall(hr);
-      });
+  if (deviceNotReset_) return D3DERR_DEVICELOST;
+  dxmt9DeviceDebugLog(
+      "device_draw_indexed_primitive_up device=%p type=%u min=%u num=%u count=%u idx=%p "
+      "idxFmt=%u vtx=%p stride=%u",
+      this, (unsigned)type, minVertex, numVertices, count, pIdxData, (unsigned)idxFmt, pVtxData,
+      stride);
+  if (recorderState_.peState.pendingRenderStatesTyped().size() >
+      D9C_DRAW_PACKET_MAX_RENDER_STATES) {
+    const HRESULT barrierHr = chunkBarrierFlush();
+    if (FAILED(barrierHr)) return barrierHr;
+  }
+  if (!softwareVertexProcessing_) {
+    const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+    if (FAILED(mipHr)) return mipHr;
+    const HRESULT hr = appendDrawIndexedPrimitiveUPRecord(type, minVertex, numVertices, count,
+                                                          pIdxData, idxFmt, pVtxData, stride);
+    if (SUCCEEDED(hr)) {
+      markBoundRenderTargetsAutogenDirtyIfNeeded();
+    }
+    return hr;
+  }
+  SoftwareFfpDrawData swvpDraw{};
+  std::vector<std::uint8_t> swvpIndices{};
+  D3DFORMAT swvpIndexFormat = idxFmt;
+  bool useSwvpIndices = false;
+  HRESULT hr = prepareSoftwareDrawCandidate([&] {
+    HRESULT candidateHr = trySoftwareFfpDrawIndexedPrimitiveUP(
+        type, minVertex, numVertices, count, pVtxData, stride, swvpDraw);
+    if (candidateHr == S_FALSE) {
+      candidateHr = trySoftwareProgrammableDrawIndexedPrimitiveUP(
+          type, minVertex, numVertices, count, pVtxData, stride, swvpDraw);
+    }
+    if (candidateHr == S_OK && renderStateValue(D3DRS_CLIPPING) != FALSE) {
+      const UINT indexSize = idxFmt == D3DFMT_INDEX32 ? 4u : 2u;
+      std::uint32_t indexBytes = 0;
+      if (!checkedByteCount(primitiveVertexCount(type, count), indexSize, indexBytes) ||
+          (indexBytes != 0u && !pIdxData)) {
+        return D3DERR_INVALIDCALL;
+      }
+      const auto preparation = dxmt9::d3d9::pe::prepareSwvpIndices(
+          swvpIndices, pIdxData, indexBytes, [&](auto& candidate) {
+            candidateHr = filterSoftwareIndexedDrawOutsideClipPrimitives(swvpDraw, candidate,
+                                                                         swvpIndexFormat);
+            return SUCCEEDED(candidateHr);
+          });
+      if (preparation == dxmt9::d3d9::pe::PublicAllocationResult::OutOfMemory) {
+        return E_OUTOFMEMORY;
+      }
+      if (preparation == dxmt9::d3d9::pe::PublicAllocationResult::Rejected &&
+          SUCCEEDED(candidateHr)) {
+        return D3DERR_INVALIDCALL;
+      }
+      useSwvpIndices = preparation == dxmt9::d3d9::pe::PublicAllocationResult::Completed;
+    }
+    return candidateHr;
+  });
+  if (SUCCEEDED(hr)) {
+    const HRESULT mipHr = ensureBoundAutogenMipmapsGenerated();
+    if (FAILED(mipHr)) return mipHr;
+  }
+  bool appendedDraw = false;
+  if (hr == S_OK) {
+    dxmt9DeviceDebugLog(
+        "device_draw_indexed_primitive_up swvp_fallback device=%p fvf=0x%x stride=%u bytes=%zu",
+        this, (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size());
+    const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
+    const void* indexData = useSwvpIndices ? swvpIndices.data() : pIdxData;
+    const D3DFORMAT indexFormat = useSwvpIndices ? swvpIndexFormat : idxFmt;
+    const UINT swvpMinVertex = useSwvpIndices ? 0u : minVertex;
+    const UINT swvpNumVertices =
+        useSwvpIndices && swvpDraw.stride != 0u
+            ? static_cast<UINT>(swvpDraw.vertices.size() / swvpDraw.stride)
+            : numVertices;
+    if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty() && indexData) {
+      hr = appendDrawIndexedPrimitiveUPRecordWithFvf(
+          swvpDraw.primitiveType, swvpMinVertex, swvpNumVertices, swvpPrimitiveCount, indexData,
+          indexFormat, swvpDraw.vertices.data(), swvpDraw.stride, true, swvpDraw.fvf,
+          swvpDraw.bypassVertexShader, true);
+      appendedDraw = SUCCEEDED(hr);
+    }
+  } else if (hr == S_FALSE) {
+    hr = appendDrawIndexedPrimitiveUPRecord(type, minVertex, numVertices, count, pIdxData, idxFmt,
+                                            pVtxData, stride);
+    appendedDraw = SUCCEEDED(hr);
+  }
+  if (SUCCEEDED(hr) && appendedDraw) {
+    markBoundRenderTargetsAutogenDirtyIfNeeded();
+    if (!swvpDraw.vertices.empty()) {
+      clearPendingHotState();
+      recorderState_.peState.maintenance().pendingFvf() = true;
+      recorderState_.peState.maintenance().pendingVdecl() = true;
+      if (swvpDraw.bypassVertexShader) recorderState_.peState.maintenance().pendingVs() = true;
+    }
+  }
+  return hr;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::PresentEx(const RECT* src, const RECT* dst, HWND wnd,
                                                     const RGNDATA* dirty, DWORD flags) noexcept {
-  dxmt9PeSetCurrentCallName("PresentEx");
-  return presentRecordedChunk(src, dst, wnd, dirty, flags, "present_ex");
+  return presentRecordedChunk(src, dst, wnd, dirty, flags);
 }
 
 void D3D9DeviceImpl::initGammaRampIdentity() noexcept {
@@ -1467,8 +1192,6 @@ bool D3D9DeviceImpl::clearPeStateTracking() {
   recorderState_.peState.consume().clearPendingHotState();
   recorderState_.peConsts.reset();
   recorderState_.peBindingView = {};
-  if (auto* tokens = scalarSemanticObserver()) tokens->clear();
-  if (auto* tokens = allFamilySemanticObserver()) tokens->clear();
   recorderState_.stateBlockTransaction.clearRecordedCandidateForReset();
   if (!clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEvent::DeviceReset)) {
     poisonStateBlockTransaction();
@@ -1510,74 +1233,28 @@ dxmt9::d3d9::pe::PeRtExplicitMask D3D9DeviceImpl::currentRtExplicitMask() const 
   return explicitMask;
 }
 
-std::uint64_t D3D9DeviceImpl::currentVertexShaderHash() const noexcept {
-  if (!diagnostics_) return 0u;
-  D3D9PeValidatedVertexShader validated{};
-  return SUCCEEDED(D3D9PeValidateVertexShader(vs_, static_cast<const IDirect3DDevice9*>(this),
-                                              &validated))
-             ? validated.localMetadata()
-             : 0u;
-}
-
-std::uint64_t D3D9DeviceImpl::currentPixelShaderHash() const noexcept {
-  if (!diagnostics_) return 0u;
-  D3D9PeValidatedPixelShader validated{};
-  return SUCCEEDED(
-             D3D9PeValidatePixelShader(ps_, static_cast<const IDirect3DDevice9*>(this), &validated))
-             ? validated.localMetadata()
-             : 0u;
-}
-
 dxmt9::d3d9::pe::PeChunkContext D3D9DeviceImpl::currentChunkContext() const {
-  const auto resolve = [&]() __attribute__((always_inline)) {
-    dxmt9::d3d9::pe::PeChunkContext chunk{};
-    for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
-      const auto* semanticOwner = semanticBatchOwner();
-      const bool retained = semanticOwner && semanticOwner->referencesBuffer(
-                                                 recorderState_.peBindingView.streams[slot].buffer);
-      if (retained) {
-        chunk.retainedStreamMask |= 1u << slot;
-      }
+  dxmt9::d3d9::pe::PeChunkContext chunk{};
+  for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
+    const auto* semanticOwner = semanticBatchOwner();
+    const bool retained = semanticOwner && semanticOwner->referencesBuffer(
+                                               recorderState_.peBindingView.streams[slot].buffer);
+    if (retained) {
+      chunk.retainedStreamMask |= 1u << slot;
     }
-    chunk.indexBufferKnown = submittedIndexBufferKnown_;
-    chunk.submittedIndexBufferWire = submittedIndexBufferWireValue_;
-    chunk.indexBufferRetained =
-        semanticBatchOwner() &&
-        semanticBatchOwner()->referencesBuffer(recorderState_.peBindingView.indexBuffer);
-    return chunk;
-  };
-  if (diagnostics_ && diagnostics_->config.statsDecimationN != 0u) {
-    return dxmt9PeObserveCompactScope(diagnostics_->peDrawPacketContextDecimatedStats_,
-                                      diagnostics_->peCompactSampleNesting_, resolve);
   }
-  return resolve();
+  chunk.indexBufferKnown = submittedIndexBufferKnown_;
+  chunk.submittedIndexBufferWire = submittedIndexBufferWireValue_;
+  chunk.indexBufferRetained =
+      semanticBatchOwner() &&
+      semanticBatchOwner()->referencesBuffer(recorderState_.peBindingView.indexBuffer);
+  return chunk;
 }
 
 bool D3D9DeviceImpl::buildSparseStateForRecord(const dxmt9::d3d9::pe::PeDrawParams& params,
                                                bool forceFullSnapshot, bool inlineConstDelta) {
-  const std::uint32_t recordType = params.recordType;
-  // Choke point for all three callers. addChunkContextSections carries the
-  // same guard and the full story of what an unstamped recordType did, but
-  // it is only reached by draws -- the chunkBarrierFlush APPLY_STATE path
-  // would slip past it and be misclassified as a draw by isDraw below.
-  // Returning false surfaces as a failed HRESULT, not silent corruption.
-  if (recordType == 0u) {
+  if (params.recordType == 0u) {
     return false;
-  }
-  DxmtPeDecimatedScopeGuard decimatedScope;
-  const std::uint32_t decimationN = dxmt9PeStatsDecimationN();
-  if (decimationN != 0 &&
-      PeDecimatedScopeTimer::shouldSample(diagnostics_->peDrawPacketDecimatedStats_, decimationN)) {
-    decimatedScope.stats = &diagnostics_->peDrawPacketDecimatedStats_;
-    {
-      const auto n0 = std::chrono::steady_clock::now();
-      const auto n1 = std::chrono::steady_clock::now();
-      PeDecimatedScopeTimer::recordSample(
-          peDecimatedNullScopeStats(),
-          static_cast<std::uint64_t>(
-              std::chrono::duration_cast<std::chrono::nanoseconds>(n1 - n0).count()));
-    }
-    decimatedScope.t0 = std::chrono::steady_clock::now();
   }
   return dxmt9::d3d9::pe::buildSparseState(
       recorderState_.peState, recorderState_.peConsts, recorderState_.peBindingView,
@@ -1591,25 +1268,14 @@ bool D3D9DeviceImpl::buildSparseStatePlanForRecord(
   if (!semanticRecorderState_) {
     return false;
   }
-  const auto prepare = [](D3D9DeviceImpl& self, const auto& access, const auto& params,
-                          bool inlineConstDelta) __attribute__((always_inline)) {
-    auto& plan = self.semanticRecorderState_->stagedSparsePlan;
-    if (params.recordType == 0u || dxmt9::d3d9::pe::dxmt9PeFullSnapshotEnabled()) {
-      if (plan.prepared()) plan.invalidate();
-      return false;
-    }
-    return dxmt9::d3d9::pe::buildSparseStatePlan(
-        access, self.recorderState_.peState, self.recorderState_.peConsts,
-        self.recorderState_.peBindingView, self.recorderState_.peSparsePayloads, params, false,
-        inlineConstDelta, plan);
-  };
-  if (diagnostics_ && diagnostics_->config.statsDecimationN != 0u) {
-    // Keep the existing draw_packet key on the actual compact plan route.
-    return dxmt9PeObserveCompactScope(
-        diagnostics_->peDrawPacketDecimatedStats_, diagnostics_->peCompactSampleNesting_,
-        [&]() { return prepare(*this, access, params, inlineConstDelta); });
+  auto& plan = semanticRecorderState_->stagedSparsePlan;
+  if (params.recordType == 0u || dxmt9::d3d9::pe::dxmt9PeFullSnapshotEnabled()) {
+    if (plan.prepared()) plan.invalidate();
+    return false;
   }
-  return prepare(*this, access, params, inlineConstDelta);
+  return dxmt9::d3d9::pe::buildSparseStatePlan(
+      access, recorderState_.peState, recorderState_.peConsts, recorderState_.peBindingView,
+      recorderState_.peSparsePayloads, params, false, inlineConstDelta, plan);
 }
 
 UINT D3D9DeviceImpl::primitiveVertexCount(D3DPRIMITIVETYPE type, UINT primitiveCount) {
@@ -1637,153 +1303,6 @@ bool D3D9DeviceImpl::checkedByteCount(UINT count, UINT stride, std::uint32_t& by
   }
   bytes = static_cast<std::uint32_t>(value);
   return true;
-}
-
-D3D9DeviceImpl::PePresentCadenceClaim D3D9DeviceImpl::claimPeFirstCallAfterPresent() {
-  if (!dxmt9PeRecorderStatsEnabled()) {
-    return {};
-  }
-  std::uint64_t ordinal =
-      diagnostics_->pePresentCadencePendingOrdinal_.load(std::memory_order_acquire);
-  if (ordinal == 0) {
-    return {};
-  }
-  const auto entry = std::chrono::steady_clock::now();
-  if (!diagnostics_->pePresentCadencePendingOrdinal_.compare_exchange_strong(
-          ordinal, 0, std::memory_order_acq_rel, std::memory_order_acquire)) {
-    return {};
-  }
-  return PePresentCadenceClaim{
-      true, ordinal, diagnostics_->pePresentCadenceReturnNs_.load(std::memory_order_acquire),
-      dxmt9SteadyClockNs(entry)};
-}
-
-void D3D9DeviceImpl::markPePresentReturnedForCadence() {
-  if (!dxmt9PeRecorderStatsEnabled()) {
-    return;
-  }
-  const auto now = std::chrono::steady_clock::now();
-  const std::uint64_t ordinal =
-      diagnostics_->pePresentCadenceOrdinal_.fetch_add(1, std::memory_order_relaxed) + 1;
-  diagnostics_->pePresentCadenceReturnNs_.store(dxmt9SteadyClockNs(now), std::memory_order_release);
-  diagnostics_->pePresentCadencePendingOrdinal_.store(ordinal, std::memory_order_release);
-  diagnostics_->pePresentCallCount_.store(0, std::memory_order_release);
-  diagnostics_->pePresentCallMilestoneMask_.store(0, std::memory_order_release);
-  diagnostics_->pePresentCallMilestonePendingOrdinal_.store(ordinal, std::memory_order_release);
-  diagnostics_->pePresentChunkPendingOrdinal_.store(ordinal, std::memory_order_release);
-  diagnostics_->pePresentRecordMilestoneMask_.store(0, std::memory_order_release);
-  diagnostics_->pePresentRecordPendingOrdinal_.store(ordinal, std::memory_order_release);
-}
-
-D3D9DeviceImpl::PePresentCadenceClaim D3D9DeviceImpl::claimPeFirstChunkAfterPresent() {
-  if (!dxmt9PeRecorderStatsEnabled()) {
-    return {};
-  }
-  std::uint64_t ordinal =
-      diagnostics_->pePresentChunkPendingOrdinal_.load(std::memory_order_acquire);
-  if (ordinal == 0) {
-    return {};
-  }
-  const auto entry = std::chrono::steady_clock::now();
-  if (!diagnostics_->pePresentChunkPendingOrdinal_.compare_exchange_strong(
-          ordinal, 0, std::memory_order_acq_rel, std::memory_order_acquire)) {
-    return {};
-  }
-  return PePresentCadenceClaim{
-      true, ordinal, diagnostics_->pePresentCadenceReturnNs_.load(std::memory_order_acquire),
-      dxmt9SteadyClockNs(entry)};
-}
-
-void D3D9DeviceImpl::resetPeBetweenCallsWindow() {
-  diagnostics_->peRecorderBetweenCallsActive_ = false;
-  diagnostics_->peRecorderBetweenCallsStartNs_ = 0;
-  diagnostics_->peRecorderBetweenCallFamilySamples_.fill(0);
-  diagnostics_->peRecorderBetweenCallNameSamples_.fill(0);
-  diagnostics_->peRecorderBetweenCallNameCpuNsTotal_.fill(0);
-  diagnostics_->peRecorderBetweenCallNameCpuNsMax_.fill(0);
-  diagnostics_->peRecorderBetweenLastCallFamily_ = PeInterAppendCallFamily::Unknown;
-  diagnostics_->peRecorderBetweenLastCallName_ = PeInterAppendCallName::Unknown;
-  diagnostics_->peRecorderBetweenLastCallExitNs_ = 0;
-  diagnostics_->peRecorderBetweenCallTransitionSamples_.fill(0);
-  diagnostics_->peRecorderBetweenCallTransitionNsTotal_.fill(0);
-  diagnostics_->peRecorderBetweenCallTransitionNsMax_.fill(0);
-  diagnostics_->peRecorderBetweenCallNameTransitionSamples_.fill(0);
-  diagnostics_->peRecorderBetweenCallNameTransitionNsTotal_.fill(0);
-  diagnostics_->peRecorderBetweenCallNameTransitionNsMax_.fill(0);
-  diagnostics_->peRecorderBetweenCallNameTransitionSites_.clear();
-  diagnostics_->peRecorderBetweenCallBodyCalls_ = 0;
-  diagnostics_->peRecorderBetweenCallBodyCpuNsTotal_ = 0;
-  diagnostics_->peRecorderBetweenCallBodyCpuNsMax_ = 0;
-}
-
-void D3D9DeviceImpl::stopPeThreadSampler() {
-  if (!diagnostics_ || !diagnostics_->peThreadSampler_) {
-    return;
-  }
-  dxmt9::d3d9::pe::PeThreadSampler::stopAndRelease(diagnostics_->peThreadSampler_);
-  diagnostics_->peThreadSampler_ = nullptr;
-}
-
-void D3D9DeviceImpl::notePeThreadSamplerPresent() {
-  if (!diagnostics_ || !diagnostics_->peThreadSampler_) {
-    return;
-  }
-  // The sampler targets the thread that created the device on the
-  // assumption that it is also the thread that renders. If an app splits
-  // those, every sample describes the wrong thread and nothing else in
-  // the output would say so — the histogram would just look idle. Say it
-  // once, loudly, instead of leaving a silently wrong answer.
-  if (!diagnostics_->peThreadSamplerPresentThreadChecked_) {
-    diagnostics_->peThreadSamplerPresentThreadChecked_ = true;
-    const DWORD presentThread = GetCurrentThreadId();
-    if (presentThread != diagnostics_->peThreadSampler_->targetThreadId()) {
-      dxmt9PeThreadSamplerInfoLog(
-          "target_thread_mismatch sampled=0x%lx present=0x%lx "
-          "note=samples_describe_the_device_creating_thread_not_the_present_thread",
-          static_cast<unsigned long>(diagnostics_->peThreadSampler_->targetThreadId()),
-          static_cast<unsigned long>(presentThread));
-    }
-  }
-  ++diagnostics_->peThreadSamplerPresents_;
-  if (diagnostics_->peThreadSamplerPresents_ % 60 == 0) {
-    logPeThreadSampler();
-  }
-}
-
-void D3D9DeviceImpl::notePeStatsDecimationPresent() {
-  if (dxmt9PeStatsDecimationN() == 0) {
-    return;
-  }
-  ++diagnostics_->peStatsDecimationPresents_;
-  if (diagnostics_->peStatsDecimationPresents_ % 60 == 0) {
-    logPeStatsDecimation();
-    if (diagnostics_->gates.semanticOwnerPhaseSplit) {
-      logPeSemanticOwnerPhaseSplit();
-    }
-  }
-}
-
-void D3D9DeviceImpl::recordDrawPrimitiveUPCopy(std::uint32_t vertexBytes) {
-  peDiagnosticsCall(diagnostics_.get(), [vertexBytes](PeDiagnosticsState& diagnostics) noexcept {
-    if (!diagnostics.config.recorderStats) {
-      return;
-    }
-    ++diagnostics.peRecorderStats_.drawPrimitiveUPCalls;
-    diagnostics.peRecorderStats_.upVertexBytes += vertexBytes;
-  });
-}
-
-void D3D9DeviceImpl::recordDrawIndexedPrimitiveUPCopy(std::uint32_t vertexBytes,
-                                                      std::uint32_t indexBytes) {
-  peDiagnosticsCall(diagnostics_.get(),
-                    [vertexBytes, indexBytes](PeDiagnosticsState& diagnostics) noexcept {
-                      if (!diagnostics.config.recorderStats) {
-                        return;
-                      }
-                      ++diagnostics.peRecorderStats_.drawIndexedPrimitiveUPCalls;
-                      diagnostics.peRecorderStats_.upVertexBytes += vertexBytes;
-                      diagnostics.peRecorderStats_.upIndexBytes += indexBytes;
-                    });
 }
 
 // appendDrawPrimitiveRecord and appendDrawIndexedPrimitiveRecord live in
@@ -1823,7 +1342,6 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecord(D3DPRIMITIVETYPE type, UINT 
       D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, kStableDrawPrimitiveUPCadenceBytes + vertexBytes,
       params, zeroDeltaHeader, payloads);
   if (fastHr != S_FALSE) {
-    if (SUCCEEDED(fastHr)) recordDrawPrimitiveUPCopy(vertexBytes);
     return fastHr;
   }
   return appendDrawPrimitiveUPRecordWithFvf(type, count, data, stride, false, 0);
@@ -1834,10 +1352,6 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecordWithFvf(D3DPRIMITIVETYPE type
                                                            bool overrideFvf, DWORD packetFvf,
                                                            bool overrideVertexShaderNull,
                                                            bool forceFullSnapshot) {
-  Dxmt9PeAppendFamilyScope appendFamily(diagnostics_.get(), PeInterAppendCallFamily::Draw);
-  // See appendDrawPrimitiveRecord: recursive re-entry on an
-  // already-held recorderState_.recorderMutex is cheaper than the repeated cold
-  // acquisitions the nested const-flush + draw appends would do.
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT constHr = flushPendingConsts();
@@ -1926,9 +1440,6 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecordWithFvf(D3DPRIMITIVETYPE type
   const HRESULT hr = appendRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP,
                                   kStableDrawPrimitiveUPCadenceBytes + vertexBytes);
   recorderState_.peSparsePayloads = dxmt9::d3d9::pe::PeDrawPayloads{};
-  if (SUCCEEDED(hr)) {
-    recordDrawPrimitiveUPCopy(vertexBytes);
-  }
   return hr;
 }
 
@@ -1974,7 +1485,6 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecord(D3DPRIMITIVETYPE type
                            kStableDrawIndexedPrimitiveUPCadenceBytes + indexBytes + vertexBytes,
                            params, zeroDeltaHeader, payloads);
   if (fastHr != S_FALSE) {
-    if (SUCCEEDED(fastHr)) recordDrawIndexedPrimitiveUPCopy(vertexBytes, indexBytes);
     return fastHr;
   }
   return appendDrawIndexedPrimitiveUPRecordWithFvf(type, minVertex, numVertices, count, indexData,
@@ -1985,10 +1495,6 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecordWithFvf(
     D3DPRIMITIVETYPE type, UINT minVertex, UINT numVertices, UINT count, const void* indexData,
     D3DFORMAT indexFormat, const void* vertexData, UINT stride, bool overrideFvf, DWORD packetFvf,
     bool overrideVertexShaderNull, bool forceFullSnapshot) {
-  Dxmt9PeAppendFamilyScope appendFamily(diagnostics_.get(), PeInterAppendCallFamily::Draw);
-  // See appendDrawPrimitiveRecord: recursive re-entry on an
-  // already-held recorderState_.recorderMutex is cheaper than the repeated cold
-  // acquisitions the nested const-flush + draw appends would do.
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT constHr = flushPendingConsts();
@@ -2081,41 +1587,7 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecordWithFvf(
       appendRecord(D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
                    kStableDrawIndexedPrimitiveUPCadenceBytes + indexBytes + vertexBytes);
   recorderState_.peSparsePayloads = dxmt9::d3d9::pe::PeDrawPayloads{};
-  if (SUCCEEDED(hr)) {
-    recordDrawIndexedPrimitiveUPCopy(vertexBytes, indexBytes);
-  }
   return hr;
-}
-
-VsConstRangeChange D3D9DeviceImpl::analyzeConstShadowChange(const ConstShadow& shadow,
-                                                            std::uint32_t start,
-                                                            std::uint32_t count, const void* data,
-                                                            std::size_t elemSize) {
-  VsConstRangeChange change{};
-  if (count == 0u || !data) {
-    return change;
-  }
-  const auto* src = static_cast<const std::uint8_t*>(data);
-  std::uint32_t firstChanged = count;
-  std::uint32_t lastChanged = 0u;
-  for (std::uint32_t i = 0; i < count; ++i) {
-    const auto* elem = src + static_cast<std::size_t>(i) * elemSize;
-    if (constShadowElemEquals(shadow, start + i, elem, elemSize)) {
-      continue;
-    }
-    ++change.changedRegs;
-    firstChanged = std::min<std::uint32_t>(firstChanged, i);
-    lastChanged = i + 1u;
-  }
-  if (change.changedRegs != 0u) {
-    change.changedSpanRegs = lastChanged - firstChanged;
-  }
-  return change;
-}
-
-std::uint32_t D3D9DeviceImpl::countDirtyConstRegs(const ConstShadow& shadow, std::uint32_t start,
-                                                  std::uint32_t end) {
-  return shadow.countDirtyInRange(start, end);
 }
 
 void D3D9DeviceImpl::LockStateBlockOperationForChild() noexcept {
@@ -2307,166 +1779,143 @@ D3D9PeShaderDeclarationContext* D3D9DeviceImpl::shaderDeclarationContext() noexc
   return &shaderDeclarationContext_;
 }
 
-D3D9PeDiagnosticObserver* D3D9DeviceImpl::diagnosticObserverForChild() noexcept {
-  if (!diagnostics_ || !diagnostics_->config.recorderStats) {
-    return nullptr;
-  }
-  return &diagnostics_->childObserver;
-}
-
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetRenderTarget(DWORD idx,
                                                           IDirect3DSurface9* pSurf) noexcept {
-  return withPeCallAndHotStateSetter(
-      "SetRenderTarget", DXMT9_PE_CALLSITE_PC(), nullptr, PeHotStateSetterFamily::RenderTarget,
-      nullptr,
-      [&](auto& peCall, auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        const auto finishPeCall = [&](HRESULT hr) noexcept {
-          return peCall.finish("SetRenderTarget", hr);
-        };
-        dxmt9DeviceDebugLog("device_set_render_target device=%p idx=%u surf=%p", this,
-                            (unsigned)idx, pSurf);
-        if (idx >= 4) return finishPeCall(D3DERR_INVALIDCALL);
-        D3D9PeValidatedSurface validatedSurface{};
-        const HRESULT membershipHr =
-            D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &validatedSurface);
-        if (FAILED(membershipHr)) return finishPeCall(membershipHr);
-        D3DSURFACE_DESC primaryDesc{};
-        if (idx == 0 && pSurf) {
-          const HRESULT descHr = pSurf->GetDesc(&primaryDesc);
-          if (FAILED(descHr)) return finishPeCall(descHr);
-        }
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            setRecordedRef(writer.renderTargets(),
-                           stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::renderTargets>(idx),
-                           validatedSurface);
-          });
-          hotSetter.markDirty();
-          return finishPeCall(S_OK);
-        }
-        if (idx == 0) {
-          cachedBackBuffer0_ = nullptr;
-        }
-        const bool wasExplicit = rtSlotExplicit_[idx];
-        const bool valueChanged = rtSlots_[idx] != pSurf;
-        if (valueChanged || !wasExplicit) {
-          recorderState_.peState.transition().bindRenderTarget(idx, [&]() noexcept {
-            rtSlotExplicit_[idx] = true;
-            if (valueChanged) {
-              setRef(rtSlots_[idx], pSurf);
-              updateBoundAutogenRtSlot(idx, pSurf);
-            }
-            recorderState_.peBindingView.renderTargets[idx] = validatedSurface.wire();
-            recorderState_.peBindingView.rtExplicitMask = currentRtExplicitMask();
-          });
-          hotSetter.markDirty();
-        } else {
-          rtSlotExplicit_[idx] = true;
-        }
-        if (idx == 0 && pSurf) {
-          const uint32_t w = std::max<uint32_t>(1u, primaryDesc.Width);
-          const uint32_t h = std::max<uint32_t>(1u, primaryDesc.Height);
-          recorderState_.peState.transition().setViewport(D9CViewport{0, 0, w, h, 0.0f, 1.0f});
-          recorderState_.peState.transition().setScissor(
-              D9CRect{0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)});
-          hotSetter.markDirty();
-        }
-        return finishPeCall(S_OK);
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_set_render_target device=%p idx=%u surf=%p", this, (unsigned)idx,
+                      pSurf);
+  if (idx >= 4) return D3DERR_INVALIDCALL;
+  D3D9PeValidatedSurface validatedSurface{};
+  const HRESULT membershipHr =
+      D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &validatedSurface);
+  if (FAILED(membershipHr)) return membershipHr;
+  D3DSURFACE_DESC primaryDesc{};
+  if (idx == 0 && pSurf) {
+    const HRESULT descHr = pSurf->GetDesc(&primaryDesc);
+    if (FAILED(descHr)) return descHr;
+  }
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      setRecordedRef(writer.renderTargets(),
+                     stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::renderTargets>(idx),
+                     validatedSurface);
+    });
+    return S_OK;
+  }
+  if (idx == 0) {
+    cachedBackBuffer0_ = nullptr;
+  }
+  const bool wasExplicit = rtSlotExplicit_[idx];
+  const bool valueChanged = rtSlots_[idx] != pSurf;
+  if (valueChanged || !wasExplicit) {
+    recorderState_.peState.transition().bindRenderTarget(idx, [&]() noexcept {
+      rtSlotExplicit_[idx] = true;
+      if (valueChanged) {
+        setRef(rtSlots_[idx], pSurf);
+        updateBoundAutogenRtSlot(idx, pSurf);
+      }
+      recorderState_.peBindingView.renderTargets[idx] = validatedSurface.wire();
+      recorderState_.peBindingView.rtExplicitMask = currentRtExplicitMask();
+    });
+  } else {
+    rtSlotExplicit_[idx] = true;
+  }
+  if (idx == 0 && pSurf) {
+    const uint32_t w = std::max<uint32_t>(1u, primaryDesc.Width);
+    const uint32_t h = std::max<uint32_t>(1u, primaryDesc.Height);
+    recorderState_.peState.transition().setViewport(D9CViewport{0, 0, w, h, 0.0f, 1.0f});
+    recorderState_.peState.transition().setScissor(
+        D9CRect{0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)});
+  }
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE
 D3D9DeviceImpl::SetDepthStencilSurface(IDirect3DSurface9* pSurf) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::DepthStencil, "SetDepthStencilSurface", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        dxmt9DeviceDebugLog("device_set_depth_stencil device=%p surf=%p", this, pSurf);
-        if (!recorderState_.stateBlockTransaction.isRecording() && dsSurfaceExplicit_ &&
-            dsSurface_ == pSurf) {
-          return S_OK;
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_set_depth_stencil device=%p surf=%p", this, pSurf);
+  if (!recorderState_.stateBlockTransaction.isRecording() && dsSurfaceExplicit_ &&
+      dsSurface_ == pSurf) {
+    return S_OK;
+  }
+  D3D9PeValidatedSurface validatedSurface{};
+  const HRESULT membershipHr =
+      D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &validatedSurface);
+  if (FAILED(membershipHr)) return membershipHr;
+  if (pSurf) {
+    if (rtSlots_[0]) {
+      D9CSurface* dsRaw = validatedSurface.raw();
+      D9CSurface* rtRaw = validatedRawSurface(rtSlots_[0]);
+      if (dsRaw && rtRaw) {
+        D9CSurfaceDesc dsDesc{};
+        D9CSurfaceDesc rtDesc{};
+        const bool haveDsDesc = D3D9PeGetCachedSurfaceDesc(pSurf, &dsDesc) ||
+                                SUCCEEDED(hr32(dxmt9c_surface_get_desc(dsRaw, &dsDesc)));
+        const bool haveRtDesc = D3D9PeGetCachedSurfaceDesc(rtSlots_[0], &rtDesc) ||
+                                SUCCEEDED(hr32(dxmt9c_surface_get_desc(rtRaw, &rtDesc)));
+        if (haveDsDesc && haveRtDesc && dsDesc.multiSampleType != rtDesc.multiSampleType) {
+          return D3DERR_INVALIDCALL;
         }
-        D3D9PeValidatedSurface validatedSurface{};
-        const HRESULT membershipHr =
-            D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &validatedSurface);
-        if (FAILED(membershipHr)) return membershipHr;
-        if (pSurf) {
-          // visual_multisample_rt_ds_mismatch_policy: the DS multisample
-          // type must match the bound RT[0] multisample type. Query both
-          // descs (via the C ABI helpers) and reject the mismatch.
-          if (rtSlots_[0]) {
-            D9CSurface* dsRaw = validatedSurface.raw();
-            D9CSurface* rtRaw = validatedRawSurface(rtSlots_[0]);
-            if (dsRaw && rtRaw) {
-              D9CSurfaceDesc dsDesc{};
-              D9CSurfaceDesc rtDesc{};
-              const bool haveDsDesc = D3D9PeGetCachedSurfaceDesc(pSurf, &dsDesc) ||
-                                      SUCCEEDED(hr32(dxmt9c_surface_get_desc(dsRaw, &dsDesc)));
-              const bool haveRtDesc = D3D9PeGetCachedSurfaceDesc(rtSlots_[0], &rtDesc) ||
-                                      SUCCEEDED(hr32(dxmt9c_surface_get_desc(rtRaw, &rtDesc)));
-              if (haveDsDesc && haveRtDesc && dsDesc.multiSampleType != rtDesc.multiSampleType) {
-                return D3DERR_INVALIDCALL;
-              }
-            }
-          }
-        }
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            setRecordedRef(writer.depthStencil(),
-                           stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::depthStencil>(0u),
-                           validatedSurface);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        const bool wasExplicit = dsSurfaceExplicit_;
-        const bool valueChanged = dsSurface_ != pSurf;
-        if (valueChanged || !wasExplicit) {
-          recorderState_.peState.transition().bindDepthStencil([&]() noexcept {
-            dsSurfaceExplicit_ = true;
-            if (valueChanged) setRef(dsSurface_, pSurf);
-            recorderState_.peBindingView.depthStencil = validatedSurface.wire();
-          });
-          hotSetter.markDirty();
-        } else {
-          dsSurfaceExplicit_ = true;
-        }
-        return S_OK;
-      });
+      }
+    }
+  }
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      setRecordedRef(writer.depthStencil(),
+                     stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::depthStencil>(0u),
+                     validatedSurface);
+    });
+    return S_OK;
+  }
+  const bool wasExplicit = dsSurfaceExplicit_;
+  const bool valueChanged = dsSurface_ != pSurf;
+  if (valueChanged || !wasExplicit) {
+    recorderState_.peState.transition().bindDepthStencil([&]() noexcept {
+      dsSurfaceExplicit_ = true;
+      if (valueChanged) setRef(dsSurface_, pSurf);
+      recorderState_.peBindingView.depthStencil = validatedSurface.wire();
+    });
+  } else {
+    dsSurfaceExplicit_ = true;
+  }
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTransform(D3DTRANSFORMSTATETYPE state,
                                                        const D3DMATRIX* pM) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::Transform, "SetTransform", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        if (!pM) return D3DERR_INVALIDCALL;
-        dxmt9DeviceDebugLog(
-            "device_set_transform device=%p state=%u "
-            "m=[[%g,%g,%g,%g],[%g,%g,%g,%g],[%g,%g,%g,%g],[%g,%g,%g,%g]]",
-            this, (unsigned)state, pM->m[0][0], pM->m[0][1], pM->m[0][2], pM->m[0][3], pM->m[1][0],
-            pM->m[1][1], pM->m[1][2], pM->m[1][3], pM->m[2][0], pM->m[2][1], pM->m[2][2],
-            pM->m[2][3], pM->m[3][0], pM->m[3][1], pM->m[3][2], pM->m[3][3]);
-        const D9CMatrix& wireM = *reinterpret_cast<const D9CMatrix*>(pM);
-        return setTransformNormalized(state, wireM, dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
-                                      hotSetter);
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  if (!pM) return D3DERR_INVALIDCALL;
+  dxmt9DeviceDebugLog(
+      "device_set_transform device=%p state=%u "
+      "m=[[%g,%g,%g,%g],[%g,%g,%g,%g],[%g,%g,%g,%g],[%g,%g,%g,%g]]",
+      this, (unsigned)state, pM->m[0][0], pM->m[0][1], pM->m[0][2], pM->m[0][3], pM->m[1][0],
+      pM->m[1][1], pM->m[1][2], pM->m[1][3], pM->m[2][0], pM->m[2][1], pM->m[2][2], pM->m[2][3],
+      pM->m[3][0], pM->m[3][1], pM->m[3][2], pM->m[3][3]);
+  const D9CMatrix& wireM = *reinterpret_cast<const D9CMatrix*>(pM);
+  return setTransformNormalized(state, wireM, dxmt9::d3d9::pe::WriteOrigin::ExplicitSet);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::MultiplyTransform(D3DTRANSFORMSTATETYPE state,
                                                             const D3DMATRIX* pM) noexcept {
-  notePeDeviceCallAfterPresent("MultiplyTransform");
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
   if (!pM) return D3DERR_INVALIDCALL;
   dxmt9DeviceDebugLog("device_multiply_transform device=%p state=%u", this, (unsigned)state);
   D3DMATRIX cur{};
-  // GetTransform reads the primary PE shadow. Explicit SetTransform
-  // calls made while recording update only the recording value, while
-  // MultiplyTransform remains a prior-value operation on the primary
-  // live value (matching Wine's stateblock behavior).
   GetTransform(state, &cur);
-  /* multiply 4x4 */
   D3DMATRIX result{};
   for (int r = 0; r < 4; ++r)
     for (int c = 0; c < 4; ++c) {
@@ -2476,259 +1925,220 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::MultiplyTransform(D3DTRANSFORMSTATETYP
       result.m[r][c] = s;
     }
   const D9CMatrix& wireResult = *reinterpret_cast<const D9CMatrix*>(&result);
-  return setTransformNormalized(
-      state, wireResult, dxmt9::d3d9::pe::WriteOrigin::PriorValueOperation, peNullHotSetter_);
+  return setTransformNormalized(state, wireResult,
+                                dxmt9::d3d9::pe::WriteOrigin::PriorValueOperation);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetViewport(const D3DVIEWPORT9* pVP) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::ViewportScissor, "SetViewport", nullptr, DXMT9_PE_CALLSITE_PC(),
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        if (!pVP) return D3DERR_INVALIDCALL;
-        dxmt9DeviceDebugLog("device_set_viewport device=%p x=%u y=%u w=%u h=%u minZ=%f maxZ=%f",
-                            this, pVP->X, pVP->Y, pVP->Width, pVP->Height, pVP->MinZ, pVP->MaxZ);
-        D9CViewport vp{pVP->X, pVP->Y, pVP->Width, pVP->Height, pVP->MinZ, pVP->MaxZ};
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.viewport().set(
-                stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::viewport>(0u), vp);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        // Phase 12: PE-shadow-only when chunk recorder is active. The
-        // packet built for the next draw carries viewportValid=1 + the
-        // shadow snapshot; server-side canonical state replay dispatches
-        // dxmt9c_device_set_viewport before the draw runs.
-        const auto viewportPlan = dxmt9::d3d9::pe::planRecorderStateWrite({
-            .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
-            .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
-            .liveContains = true,
-            .liveEquals =
-                std::memcmp(&recorderState_.peState.viewportShadow(), &vp, sizeof(vp)) == 0,
-            .pendingContains = recorderState_.peState.pendingViewport(),
-        });
-        if (!viewportPlan.valid()) return D3DERR_INVALIDCALL;
-        if (!viewportPlan.writeLive()) {
-          return S_OK;
-        }
-        recorderState_.peState.transition().setViewport(vp);
-        hotSetter.markDirty();
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  if (!pVP) return D3DERR_INVALIDCALL;
+  dxmt9DeviceDebugLog("device_set_viewport device=%p x=%u y=%u w=%u h=%u minZ=%f maxZ=%f", this,
+                      pVP->X, pVP->Y, pVP->Width, pVP->Height, pVP->MinZ, pVP->MaxZ);
+  D9CViewport vp{pVP->X, pVP->Y, pVP->Width, pVP->Height, pVP->MinZ, pVP->MaxZ};
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.viewport().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::viewport>(0u), vp);
+    });
+    return S_OK;
+  }
+  const auto viewportPlan = dxmt9::d3d9::pe::planRecorderStateWrite({
+      .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
+      .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
+      .liveContains = true,
+      .liveEquals = std::memcmp(&recorderState_.peState.viewportShadow(), &vp, sizeof(vp)) == 0,
+      .pendingContains = recorderState_.peState.pendingViewport(),
+  });
+  if (!viewportPlan.valid()) return D3DERR_INVALIDCALL;
+  if (!viewportPlan.writeLive()) {
+    return S_OK;
+  }
+  recorderState_.peState.transition().setViewport(vp);
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetScissorRect(const RECT* pR) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::ViewportScissor, "SetScissorRect", nullptr, DXMT9_PE_CALLSITE_PC(),
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        if (!pR) return D3DERR_INVALIDCALL;
-        dxmt9DeviceDebugLog("device_set_scissor_rect device=%p rect=%ld,%ld-%ld,%ld", this,
-                            (long)pR->left, (long)pR->top, (long)pR->right, (long)pR->bottom);
-        D9CRect cr = toR(*pR);
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.scissor().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::scissor>(0u),
-                                 cr);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        // Phase 12: PE-shadow-only when chunk recorder is active.
-        const auto scissorPlan = dxmt9::d3d9::pe::planRecorderStateWrite({
-            .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
-            .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
-            .liveContains = true,
-            .liveEquals =
-                std::memcmp(&recorderState_.peState.scissorShadow(), &cr, sizeof(cr)) == 0,
-            .pendingContains = recorderState_.peState.pendingScissor(),
-        });
-        if (!scissorPlan.valid()) return D3DERR_INVALIDCALL;
-        if (!scissorPlan.writeLive()) {
-          return S_OK;
-        }
-        recorderState_.peState.transition().setScissor(cr);
-        hotSetter.markDirty();
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  if (!pR) return D3DERR_INVALIDCALL;
+  dxmt9DeviceDebugLog("device_set_scissor_rect device=%p rect=%ld,%ld-%ld,%ld", this,
+                      (long)pR->left, (long)pR->top, (long)pR->right, (long)pR->bottom);
+  D9CRect cr = toR(*pR);
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.scissor().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::scissor>(0u), cr);
+    });
+    return S_OK;
+  }
+  const auto scissorPlan = dxmt9::d3d9::pe::planRecorderStateWrite({
+      .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
+      .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
+      .liveContains = true,
+      .liveEquals = std::memcmp(&recorderState_.peState.scissorShadow(), &cr, sizeof(cr)) == 0,
+      .pendingContains = recorderState_.peState.pendingScissor(),
+  });
+  if (!scissorPlan.valid()) return D3DERR_INVALIDCALL;
+  if (!scissorPlan.writeLive()) {
+    return S_OK;
+  }
+  recorderState_.peState.transition().setScissor(cr);
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetMaterial(const D3DMATERIAL9* pM) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::MaterialLightClip, "SetMaterial", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        if (!pM) return D3DERR_INVALIDCALL;
-        dxmt9DeviceDebugLog("device_set_material device=%p", this);
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.material().set(
-                stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::material>(0u),
-                *reinterpret_cast<const D9CMaterial*>(pM));
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        const auto materialPlan = dxmt9::d3d9::pe::planRecorderStateWrite({
-            .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
-            .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
-            .liveContains = true,
-            .liveEquals =
-                std::memcmp(&recorderState_.peState.materialShadow(), pM, sizeof(D9CMaterial)) == 0,
-            .pendingContains = recorderState_.peState.pendingMaterial(),
-        });
-        if (!materialPlan.valid()) return D3DERR_INVALIDCALL;
-        if (!materialPlan.writeLive()) {
-          return S_OK;
-        }
-        recorderState_.peState.transition().setMaterial(*reinterpret_cast<const D9CMaterial*>(pM));
-        hotSetter.markDirty();
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  if (!pM) return D3DERR_INVALIDCALL;
+  dxmt9DeviceDebugLog("device_set_material device=%p", this);
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.material().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::material>(0u),
+                            *reinterpret_cast<const D9CMaterial*>(pM));
+    });
+    return S_OK;
+  }
+  const auto materialPlan = dxmt9::d3d9::pe::planRecorderStateWrite({
+      .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
+      .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
+      .liveContains = true,
+      .liveEquals =
+          std::memcmp(&recorderState_.peState.materialShadow(), pM, sizeof(D9CMaterial)) == 0,
+      .pendingContains = recorderState_.peState.pendingMaterial(),
+  });
+  if (!materialPlan.valid()) return D3DERR_INVALIDCALL;
+  if (!materialPlan.writeLive()) {
+    return S_OK;
+  }
+  recorderState_.peState.transition().setMaterial(*reinterpret_cast<const D9CMaterial*>(pM));
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetLight(DWORD idx, const D3DLIGHT9* pL) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::MaterialLightClip, "SetLight", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        if (!pL) return D3DERR_INVALIDCALL;
-        dxmt9DeviceDebugLog("device_set_light device=%p idx=%u type=%u", this, (unsigned)idx,
-                            (unsigned)pL->Type);
-        D9CLight cl{};
-        cl.type = (uint32_t)pL->Type;
-        memcpy(&cl.diffuse, &pL->Diffuse, sizeof(D9CColorRGBA));
-        memcpy(&cl.specular, &pL->Specular, sizeof(D9CColorRGBA));
-        memcpy(&cl.ambient, &pL->Ambient, sizeof(D9CColorRGBA));
-        cl.position[0] = pL->Position.x;
-        cl.position[1] = pL->Position.y;
-        cl.position[2] = pL->Position.z;
-        cl.direction[0] = pL->Direction.x;
-        cl.direction[1] = pL->Direction.y;
-        cl.direction[2] = pL->Direction.z;
-        cl.range = pL->Range;
-        cl.falloff = pL->Falloff;
-        cl.attenuation0 = pL->Attenuation0;
-        cl.attenuation1 = pL->Attenuation1;
-        cl.attenuation2 = pL->Attenuation2;
-        cl.theta = pL->Theta;
-        cl.phi = pL->Phi;
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) return D3DERR_INVALIDCALL;
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.lights().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lights>(idx),
-                                cl);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        // Phase 12: PE-shadow-only when chunk recorder is active. Up to
-        // D9C_DRAW_PACKET_MAX_LIGHTS (8) light slots ride on a single
-        // packet via lightSlotMask + lights[8]. Out-of-range idx falls
-        // back to legacy unix-call (rare, and the backend may also
-        // refuse).
-        if (idx < D9C_DRAW_PACKET_MAX_LIGHTS) {
-          if ((recorderState_.peState.pendingLightSlotMask() & (1u << idx)) == 0 &&
-              std::memcmp(&recorderState_.peState.lightShadow()[idx], &cl, sizeof(D9CLight)) == 0) {
-            return S_OK;
-          }
-          recorderState_.peState.transition().setLight(idx, cl);
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        const HRESULT flushHr = flushPeRecorder();
-        if (FAILED(flushHr)) return flushHr;
-        hotSetter.markDirty();
-        return hr32(dxmt9c_device_set_light(dev_, idx, &cl));
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  if (!pL) return D3DERR_INVALIDCALL;
+  dxmt9DeviceDebugLog("device_set_light device=%p idx=%u type=%u", this, (unsigned)idx,
+                      (unsigned)pL->Type);
+  D9CLight cl{};
+  cl.type = (uint32_t)pL->Type;
+  memcpy(&cl.diffuse, &pL->Diffuse, sizeof(D9CColorRGBA));
+  memcpy(&cl.specular, &pL->Specular, sizeof(D9CColorRGBA));
+  memcpy(&cl.ambient, &pL->Ambient, sizeof(D9CColorRGBA));
+  cl.position[0] = pL->Position.x;
+  cl.position[1] = pL->Position.y;
+  cl.position[2] = pL->Position.z;
+  cl.direction[0] = pL->Direction.x;
+  cl.direction[1] = pL->Direction.y;
+  cl.direction[2] = pL->Direction.z;
+  cl.range = pL->Range;
+  cl.falloff = pL->Falloff;
+  cl.attenuation0 = pL->Attenuation0;
+  cl.attenuation1 = pL->Attenuation1;
+  cl.attenuation2 = pL->Attenuation2;
+  cl.theta = pL->Theta;
+  cl.phi = pL->Phi;
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) return D3DERR_INVALIDCALL;
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.lights().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lights>(idx), cl);
+    });
+    return S_OK;
+  }
+  if (idx < D9C_DRAW_PACKET_MAX_LIGHTS) {
+    if ((recorderState_.peState.pendingLightSlotMask() & (1u << idx)) == 0 &&
+        std::memcmp(&recorderState_.peState.lightShadow()[idx], &cl, sizeof(D9CLight)) == 0) {
+      return S_OK;
+    }
+    recorderState_.peState.transition().setLight(idx, cl);
+    return S_OK;
+  }
+  const HRESULT flushHr = flushPeRecorder();
+  if (FAILED(flushHr)) return flushHr;
+  return hr32(dxmt9c_device_set_light(dev_, idx, &cl));
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::LightEnable(DWORD idx, BOOL en) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::MaterialLightClip, "LightEnable", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        dxmt9DeviceDebugLog("device_light_enable device=%p idx=%u enable=%u", this, (unsigned)idx,
-                            (unsigned)en);
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) return D3DERR_INVALIDCALL;
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.lightEnables().set(
-                stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lightEnables>(idx),
-                en ? 1u : 0u);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        // Phase 12: PE-shadow-only when chunk recorder is active.
-        if (idx < D9C_DRAW_PACKET_MAX_LIGHTS) {
-          const DWORD bit = 1u << idx;
-          const bool wantEnabled = en != 0;
-          const bool shadowEnabled = (recorderState_.peState.lightEnableShadow() & bit) != 0;
-          if ((recorderState_.peState.pendingLightEnableValidMask() & bit) == 0 &&
-              wantEnabled == shadowEnabled) {
-            return S_OK;
-          }
-          recorderState_.peState.transition().setLightEnable(idx, wantEnabled);
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        const HRESULT flushHr = flushPeRecorder();
-        if (FAILED(flushHr)) return flushHr;
-        hotSetter.markDirty();
-        return hr32(dxmt9c_device_light_enable(dev_, idx, en ? 1u : 0u));
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_light_enable device=%p idx=%u enable=%u", this, (unsigned)idx,
+                      (unsigned)en);
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    if (idx >= D9C_DRAW_PACKET_MAX_LIGHTS) return D3DERR_INVALIDCALL;
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.lightEnables().set(
+          stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::lightEnables>(idx), en ? 1u : 0u);
+    });
+    return S_OK;
+  }
+  if (idx < D9C_DRAW_PACKET_MAX_LIGHTS) {
+    const DWORD bit = 1u << idx;
+    const bool wantEnabled = en != 0;
+    const bool shadowEnabled = (recorderState_.peState.lightEnableShadow() & bit) != 0;
+    if ((recorderState_.peState.pendingLightEnableValidMask() & bit) == 0 &&
+        wantEnabled == shadowEnabled) {
+      return S_OK;
+    }
+    recorderState_.peState.transition().setLightEnable(idx, wantEnabled);
+    return S_OK;
+  }
+  const HRESULT flushHr = flushPeRecorder();
+  if (FAILED(flushHr)) return flushHr;
+  return hr32(dxmt9c_device_light_enable(dev_, idx, en ? 1u : 0u));
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetClipPlane(DWORD idx, const float* pPlane) noexcept {
-  return withPeHotStateSetter(
-      PeHotStateSetterFamily::MaterialLightClip, "SetClipPlane", nullptr, nullptr,
-      [&](auto& hotSetter) __attribute__((always_inline)) noexcept -> HRESULT {
-        dxmt9DeviceDebugLog("device_set_clip_plane device=%p idx=%u plane=%p", this, (unsigned)idx,
-                            pPlane);
-        if (!pPlane) return D3DERR_INVALIDCALL;
-        if (idx >= 6) return D3DERR_INVALIDCALL;
-        if (recorderState_.stateBlockTransaction.isRecording()) {
-          std::array<float, 4> plane{};
-          std::memcpy(plane.data(), pPlane, sizeof(plane));
-          recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-            writer.clipPlanes().set(
-                stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::clipPlanes>(idx), plane);
-          });
-          hotSetter.markDirty();
-          return S_OK;
-        }
-        const std::size_t off = static_cast<std::size_t>(idx) * 4u;
-        if ((recorderState_.peState.pendingClipPlaneMask() & (1u << idx)) == 0 &&
-            std::memcmp(&recorderState_.peState.clipPlaneShadow()[off], pPlane,
-                        sizeof(float) * 4) == 0) {
-          return S_OK;
-        }
-        recorderState_.peState.transition().setClipPlane(idx, pPlane);
-        hotSetter.markDirty();
-        return S_OK;
-      });
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
+    return D3DERR_DEVICELOST;
+  }
+  dxmt9DeviceDebugLog("device_set_clip_plane device=%p idx=%u plane=%p", this, (unsigned)idx,
+                      pPlane);
+  if (!pPlane) return D3DERR_INVALIDCALL;
+  if (idx >= 6) return D3DERR_INVALIDCALL;
+  if (recorderState_.stateBlockTransaction.isRecording()) {
+    std::array<float, 4> plane{};
+    std::memcpy(plane.data(), pPlane, sizeof(plane));
+    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
+      writer.clipPlanes().set(stateBlockFixedSlotKey<StateBlockApplyPhysicalStore::clipPlanes>(idx),
+                              plane);
+    });
+    return S_OK;
+  }
+  const std::size_t off = static_cast<std::size_t>(idx) * 4u;
+  if ((recorderState_.peState.pendingClipPlaneMask() & (1u << idx)) == 0 &&
+      std::memcmp(&recorderState_.peState.clipPlaneShadow()[off], pPlane, sizeof(float) * 4) == 0) {
+    return S_OK;
+  }
+  recorderState_.peState.transition().setClipPlane(idx, pPlane);
+  return S_OK;
 }
 
 HRESULT D3D9DeviceImpl::requestReszDepthResolve() noexcept {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  // MSAA depth source = the currently bound depth-stencil surface.
   D9CSurface* const depthSrcRaw = validatedRawSurface(dsSurface_);
-  // INTZ depth destination = the texture bound at fragment stage 0.
   D9CTexture* const intzDstRaw = validatedRawTexture(textures_[0]);
   dxmt9DeviceDebugLog("device_resz_depth_resolve device=%p depth_src=%p intz_dst=%p", this,
                       static_cast<void*>(depthSrcRaw), static_cast<void*>(intzDstRaw));
-  // No bound source or destination: nothing to resolve. RESZ is a
-  // fire-and-forget idiom, so a missing binding is a benign no-op
-  // (matching real-hardware behavior). Don't emit an empty record.
   if (!depthSrcRaw || !intzDstRaw) {
     return S_OK;
   }
-  // Surface-op emit pattern (mirrors StretchRect / ColorFill): drain any
-  // pending hot state to a barrier, then append the standalone record
-  // with both endpoints retained for the chunk's lifetime. INTZ dest is
-  // a texture handle, MSAA depth source a surface handle — canonicalized
-  // the same way the neighboring surface ops resolve their endpoints
-  // (rawSurf / rawTex → SERVER-SIDE wire cast), so the importer decodes
-  // them via the same wireValuePtr path.
   const HRESULT barrierHr = chunkBarrierFlush();
   if (FAILED(barrierHr)) return barrierHr;
   armSemanticRecord(
@@ -2742,40 +2152,15 @@ HRESULT D3D9DeviceImpl::requestReszDepthResolve() noexcept {
   return S_OK;
 }
 
-template <typename Body>
-__attribute__((always_inline)) HRESULT
-D3D9DeviceImpl::withPeHotStateSetter(PeHotStateSetterFamily family, const char* callName,
-                                     PeDecimatedScopeStats PeDiagnosticsState::* entryStats,
-                                     const void* callerPc, Body&& body) noexcept {
-  assertRecorderThreadConfined();
-  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  if (!recorderState_.stateBlockTransaction.writeAllowed()) {
-    return D3DERR_DEVICELOST;
-  }
-  PeDiagnosticsState* const diagnostics = diagnostics_.get();
-  if (!diagnostics) {
-    return std::forward<Body>(body)(peNullHotSetter_);
-  }
-  if (!diagnostics->gates.hotSetterTimer) {
-    return std::forward<Body>(body)(peNullHotSetter_);
-  }
-  PeHotStateSetterTimer hotSetter(*this, *diagnostics, family, callName, entryStats, callerPc);
-  return std::forward<Body>(body)(hotSetter);
-}
-
-template <typename HotSetter>
 HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, const D9CMatrix& wireM,
-                                               dxmt9::d3d9::pe::WriteOrigin origin,
-                                               HotSetter& hotSetter) noexcept {
+                                               dxmt9::d3d9::pe::WriteOrigin origin) noexcept {
   using namespace dxmt9::d3d9::pe;
   const std::uint32_t stateKey = static_cast<std::uint32_t>(state);
   std::uint32_t transformSlotIndex = 0u;
   if (!FixedTransformTable::slotForState(stateKey, transformSlotIndex)) {
     const HRESULT flushHr = flushPeRecorder();
     if (FAILED(flushHr)) return flushHr;
-    const HRESULT hr = hr32(dxmt9c_device_set_transform(dev_, stateKey, &wireM));
-    if (SUCCEEDED(hr)) hotSetter.markDirty();
-    return hr;
+    return hr32(dxmt9c_device_set_transform(dev_, stateKey, &wireM));
   }
 
   const TransformState key = transformStateKey(stateKey);
@@ -2800,11 +2185,6 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
     if (FAILED(barrierHr)) return barrierHr;
   }
 
-  // BeginStateBlock flushes all pending recorder state before entering
-  // Recording. A direct prior-value operation is therefore ordered only
-  // when no older transform delta survives. Fail closed if that
-  // lifecycle premise is ever violated instead of allowing a later
-  // pending replay to overwrite the direct result.
   if (plan.directOrderedCall() && recorderState_.peState.pendingTransformsTyped().contains(key)) {
     return D3DERR_INVALIDCALL;
   }
@@ -2823,22 +2203,8 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
   } else if (plan.writePending()) {
     recorderState_.peState.maintenance().pendingTransformsTyped().set(key, wireM);
   }
-  if (plan.semanticTransition() || plan.directOrderedCall()) {
-    hotSetter.markDirty();
-  }
   return S_OK;
 }
-
-template HRESULT D3D9DeviceImpl::SetVertexShaderConstantFSlowBody<D3D9DeviceImpl::PeCallScope>(
-    UINT, const float*, UINT, D3D9DeviceImpl::PeCallScope&) noexcept;
-template HRESULT
-D3D9DeviceImpl::SetVertexShaderConstantFSlowBody<const D3D9DeviceImpl::PeNullCallScope>(
-    UINT, const float*, UINT, const D3D9DeviceImpl::PeNullCallScope&) noexcept;
-template HRESULT D3D9DeviceImpl::SetPixelShaderConstantFSlowBody<D3D9DeviceImpl::PeCallScope>(
-    UINT, const float*, UINT, D3D9DeviceImpl::PeCallScope&) noexcept;
-template HRESULT
-D3D9DeviceImpl::SetPixelShaderConstantFSlowBody<const D3D9DeviceImpl::PeNullCallScope>(
-    UINT, const float*, UINT, const D3D9DeviceImpl::PeNullCallScope&) noexcept;
 
 #include <new>
 

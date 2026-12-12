@@ -161,8 +161,7 @@ bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
 // Settlement mutates recorder state and therefore requires fresh access.
 bool acceptSparseStatePlan(const RecorderLockCapability& access, PeHotStateShadow& shadow,
                            PeConstShadowBlock& constants, const SparseStatePlan& state,
-                           const AppendPlan& plan, PeScalarSemanticTokenLedger* tokens = nullptr,
-                           std::uint64_t recordOrdinal = 0u,
+                           const AppendPlan& plan,
                            PendingDeltaTicket transactionTicket = {}) noexcept;
 
 std::size_t sparseStateInputConstantPayloadBytes(const SparseStateInput& state) noexcept;
@@ -177,8 +176,6 @@ bool acceptInlineConstantDelta(PeConstShadowBlock& constants, const SparseStateI
 // tail, and inline-constant append sites; prepare/fail/discard never consume.
 bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& constants,
                                const SparseStateInput& state, const AppendPlan& plan,
-                               PeScalarSemanticTokenLedger* tokens = nullptr,
-                               std::uint64_t recordOrdinal = 0u,
                                PendingDeltaTicket transactionTicket = {}) noexcept;
 
 // Applies destination-chunk re-emission on top of a buildSparseState result.

@@ -189,8 +189,6 @@ def source_audit(manifest: dict) -> dict:
         "state_block_commit": "D3D9DeviceImpl::CommitStateBlockApplyForChild",
         "fvf_resolver": "D3D9DeviceImpl::resolveImplicitDeclForFvf",
         "constant_validation": "D3D9DeviceImpl::validateConstRange",
-        "constant_slow_bodies": "D3D9DeviceImpl::SetVertexShaderConstantFSlow",
-        "diagnostics": "D3D9DeviceImpl::recordPeChunkCommit",
         "swvp": "D3D9DeviceImpl::trySoftwareFfpDrawPrimitive",
     }
     owners = {}
@@ -424,8 +422,7 @@ HOT_PREFIXES = {
     "Present": "ZN14D3D9DeviceImpl7Present",
     # The promoted all-family owner has one non-template append envelope.
     "appendRecord": "ZN14D3D9DeviceImpl12appendRecordE",
-    "setRenderStateCore": "ZN14D3D9DeviceImpl18setRenderStateCoreIKNS_25PeNullHotStateSetterTimer",
-    "applyConstStateWrite": "ZN14D3D9DeviceImpl20applyConstStateWrite",
+    "setRenderStateCore": "ZN14D3D9DeviceImpl18setRenderStateCoreE",
 }
 
 

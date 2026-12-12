@@ -1,35 +1,28 @@
 #pragma once
 
 #include "d3d9_pe_child_context.hpp"
-#include "d3d9_pe_diagnostic_observer.hpp"
 #include "d3d9_pe_wsi.hpp"
 
 IDirect3DSurface9* CreatePeSurface(D9CSurface*, IDirect3DDevice9*, IUnknown*,
-                                   D3D9PeSurfaceTextureContext* = nullptr,
-                                   D3D9PeDiagnosticObserver* = nullptr, bool = true,
+                                   D3D9PeSurfaceTextureContext* = nullptr, bool = true,
                                    void* = nullptr, int32_t = 0,
                                    const D9CSurfaceDesc* = nullptr) noexcept;
 IDirect3DTexture9* CreatePeTexture(D9CTexture*, IDirect3DDevice9*,
-                                   D3D9PeSurfaceTextureContext* = nullptr,
-                                   D3D9PeDiagnosticObserver* = nullptr, void* = nullptr,
+                                   D3D9PeSurfaceTextureContext* = nullptr, void* = nullptr,
                                    int32_t = 0, const D9CSurfaceDesc* = nullptr,
                                    DWORD = 0u) noexcept;
 IDirect3DVolumeTexture9* CreatePeVolumeTexture(D9CTexture*, IDirect3DDevice9*,
                                                D3D9PeSurfaceTextureContext* = nullptr,
-                                               D3D9PeDiagnosticObserver* = nullptr,
                                                const D9CSurfaceDesc* = nullptr,
                                                DWORD = 0u) noexcept;
 IDirect3DCubeTexture9* CreatePeCubeTexture(D9CTexture*, IDirect3DDevice9*,
                                            D3D9PeSurfaceTextureContext* = nullptr,
-                                           D3D9PeDiagnosticObserver* = nullptr,
                                            const D9CSurfaceDesc* = nullptr, DWORD = 0u) noexcept;
 IDirect3DVertexBuffer9* CreatePeVertexBuffer(D9CBuffer*, IDirect3DDevice9*,
                                              D3D9PeBufferContext* = nullptr,
-                                             D3D9PeDiagnosticObserver* = nullptr,
                                              const D9CBufferDesc* = nullptr) noexcept;
 IDirect3DIndexBuffer9* CreatePeIndexBuffer(D9CBuffer*, IDirect3DDevice9*,
                                            D3D9PeBufferContext* = nullptr,
-                                           D3D9PeDiagnosticObserver* = nullptr,
                                            const D9CBufferDesc* = nullptr) noexcept;
 IDirect3DVertexShader9* CreatePeVertexShader(D9CShader*, IDirect3DDevice9*, std::uint64_t,
                                              D3D9PeShaderDeclarationContext* = nullptr) noexcept;
@@ -38,12 +31,10 @@ IDirect3DPixelShader9* CreatePePixelShader(D9CShader*, IDirect3DDevice9*, std::u
 IDirect3DVertexDeclaration9* CreatePeVertexDecl(D9CVertexDecl*, IDirect3DDevice9*,
                                                 D3D9PeShaderDeclarationContext* = nullptr) noexcept;
 IDirect3DQuery9* CreatePeQuery(D9CQuery*, IDirect3DDevice9*, D3D9PeQueryContext* = nullptr,
-                               D3D9PeDiagnosticObserver* = nullptr,
                                D3DQUERYTYPE knownType = static_cast<D3DQUERYTYPE>(0),
                                std::uint32_t knownDataSize = 0u) noexcept;
 IDirect3DStateBlock9* CreatePeStateBlock(
     IDirect3DDevice9*, D3D9PeStateBlockContext* = nullptr,
-    D3D9PeDiagnosticObserver* = nullptr,
     StateBlockCaptureDisposition = StateBlockCaptureDisposition::All) noexcept;
 
 // AUTOGEN is an object-local D3D9 semantic state. The device asks for the
@@ -55,8 +46,7 @@ void D3D9PeSetAutogenTextureClean(IDirect3DBaseTexture9*) noexcept;
 void D3D9PeMarkSurfaceAutogenDirty(IDirect3DSurface9*) noexcept;
 bool D3D9PeSurfaceHasAutogenTexture(IDirect3DSurface9*) noexcept;
 IDirect3DSwapChain9Ex* CreatePeSwapChain(D9CSwapChain*, IDirect3DDevice9*,
-                                         D3D9PePresentationContext* = nullptr,
-                                         D3D9PeDiagnosticObserver* = nullptr, bool = false,
+                                         D3D9PePresentationContext* = nullptr, bool = false,
                                          DWORD = 0, D3D9PeWsiBinding = {}, bool = false) noexcept;
 
 // Internal canonical allocation credits. Only locally constructed wrappers

@@ -31,8 +31,6 @@ normal_models=(
   NoOverwriteByteRange
   PassStoreElisionRefinement
   PeRecorderCommit
-  PeRecorderScalarProjection
-  PeRecorderSemanticProjection
   PeRecorderSettlement
   PeRecorderTransition
   PeStateBlockTransaction
@@ -93,10 +91,10 @@ normal_models=(
   DepthAspectOmissionAndFixedPointIr
 )
 
-expected_normal_count=82
+expected_normal_count=80
 expected_progress_count=4
-expected_counterexample_count=218
-expected_cfg_count=304
+expected_counterexample_count=200
+expected_cfg_count=284
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -113,7 +111,6 @@ progress_configs=(
 "$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_semantic_producer_table.py" --check
 "$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_composed_tables.py" --check
 "$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_composed_tables.py" --verify-generation
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/check_pe_scalar_projection_model.py"
 
 jar_dir=""
 inventory_dir=""
@@ -204,24 +201,6 @@ counterexample_models=(
   "PeRecorderTransition|.accepted-witness.counterexample|Invariant AcceptedExactlyRepresented is violated"
   "PeRecorderTransition|.prior-pending.counterexample|Invariant PendingMatchesLive is violated"
   "PeRecorderTransition|.stale.counterexample|Invariant DurableTokenMatchesPayload is violated"
-  "PeRecorderScalarProjection|.no-token.counterexample|Invariant NoTokenIsExplicit is violated"
-  "PeRecorderScalarProjection|.missing.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderScalarProjection|.duplicate.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderScalarProjection|.value.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderScalarProjection|.source-ordinal.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderScalarProjection|.record-ordinal.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderScalarProjection|.category.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderScalarProjection|.key.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderSemanticProjection|.missing-source.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderSemanticProjection|.wrong-source.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderSemanticProjection|.aba.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderSemanticProjection|.wrong-producer.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderSemanticProjection|.wrong-record.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderSemanticProjection|.missing-range.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderSemanticProjection|.wrong-value.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderSemanticProjection|.wrong-identity.counterexample|Invariant ExactProjection is violated"
-  "PeRecorderSemanticProjection|.bridge-retry.counterexample|Invariant BridgeEffectUnknownFailStop is violated"
-  "PeRecorderSemanticProjection|.capture-retract.counterexample|Invariant CaptureAfterAccept is violated"
   "PeRecorderCommit|.parent-before-alias.counterexample|Invariant AliasBeforeParent is violated"
   "PeRecorderCommit|.early-reset.counterexample|Invariant NoEarlyDrainReset is violated"
   "PeRecorderCommit|.stuck-success.counterexample|Temporal propert(ies were|y ReusableWarmCompletion was) violated"

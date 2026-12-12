@@ -144,7 +144,6 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   D9CQuery* q_;
   IDirect3DDevice9* device_;
   D3D9PeQueryContext* context_;
-  D3D9PeDiagnosticObserver* diagnostics_;
   dxmt9::d3d9::pe::QueryRef wireObject_{};
   D3DQUERYTYPE type_ = static_cast<D3DQUERYTYPE>(0);
   DWORD dataSize_ = 0;
@@ -169,13 +168,11 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
 
 public:
   D3D9QueryImpl(D9CQuery* q, IDirect3DDevice9* device, D3D9PeQueryContext* recorder = nullptr,
-                D3D9PeDiagnosticObserver* diagnostics = nullptr,
                 D3DQUERYTYPE knownType = static_cast<D3DQUERYTYPE>(0),
                 std::uint32_t knownDataSize = 0u)
       : q_(q),
         device_(device),
         context_(recorder),
-        diagnostics_(diagnostics),
         sharedProgress_(recorder ? recorder->SharedQueueProgressForChild() : nullptr) {
     if (device_) device_->AddRef();
     if (q_) {
@@ -238,19 +235,9 @@ public:
     *pp = device_;
     return S_OK;
   }
-  D3DQUERYTYPE STDMETHODCALLTYPE GetType() noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("Query::GetType", DXMT9_PE_CALLSITE_PC());
-    return type_;
-  }
-  DWORD STDMETHODCALLTYPE GetDataSize() noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("Query::GetDataSize", DXMT9_PE_CALLSITE_PC());
-    return dataSize_;
-  }
+  D3DQUERYTYPE STDMETHODCALLTYPE GetType() noexcept override { return type_; }
+  DWORD STDMETHODCALLTYPE GetDataSize() noexcept override { return dataSize_; }
   HRESULT STDMETHODCALLTYPE Issue(DWORD flags) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("Query::Issue", DXMT9_PE_CALLSITE_PC());
     // Phase 20: Query::Issue (D3DISSUE_BEGIN / D3DISSUE_END) is
     // fire-and-forget — server records it into the query object,
     // PE caller doesn't wait. Chunk-record path keeps it ordered
@@ -280,8 +267,6 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE GetData(void* pData, DWORD size, DWORD flags) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("Query::GetData", DXMT9_PE_CALLSITE_PC());
     if (resolved_ && (size == 0u || pData != nullptr)) {
       const bool epochValid =
           isConstantQuery() ||
@@ -436,7 +421,6 @@ class D3D9StateBlockImpl final : public IDirect3DStateBlock9 {
   std::atomic<ULONG> refs_{1};
   IDirect3DDevice9* device_;
   D3D9PeStateBlockContext* context_;
-  D3D9PeDiagnosticObserver* diagnostics_;
   StateBlockCaptureDisposition captureDisposition_ = StateBlockCaptureDisposition::All;
   // PE-side snapshot of transforms / shader constants / vdecl populated by
   // CaptureStateBlockShadowForChild on End/Capture and replayed by Apply.
@@ -446,12 +430,8 @@ class D3D9StateBlockImpl final : public IDirect3DStateBlock9 {
 
 public:
   D3D9StateBlockImpl(IDirect3DDevice9* device, D3D9PeStateBlockContext* recorder = nullptr,
-                     D3D9PeDiagnosticObserver* diagnostics = nullptr,
                      StateBlockCaptureDisposition disposition = StateBlockCaptureDisposition::All)
-      : device_(device),
-        context_(recorder),
-        diagnostics_(diagnostics),
-        captureDisposition_(disposition) {
+      : device_(device), context_(recorder), captureDisposition_(disposition) {
     // Snapshot the device's current PE shadow at construction so a
     // CreateStateBlock(D3DSBT_ALL) / EndStateBlock-produced block holds the
     // transforms / constants / vdecl the upstream tests check on Apply.
@@ -502,7 +482,6 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE Capture() noexcept override {
-    if (diagnostics_) diagnostics_->notifyFirstCallAfterPresent("StateBlock::Capture");
     dxmt9DeviceDebugLog("stateblock_capture sb=%p", this);
     D3D9PeChildOperationGuard operation(context_);
     if (isChildStateBlockRecording(context_)) {
@@ -513,7 +492,6 @@ public:
     }
     std::int32_t injectedHr = 0;
     if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::CapturePre, injectedHr)) {
-      if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
     D3D9StateBlockShadow candidate{};
@@ -540,13 +518,11 @@ public:
       }
     }
     if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::BridgePre, injectedHr)) {
-      if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
     const HRESULT hr = S_OK;
     if (context_ && SUCCEEDED(hr) &&
         dxmt9PeConsumeStateBlockEnteredFault(PeStateBlockFaultPoint::CaptureEntered, injectedHr)) {
-      if (diagnostics_) diagnostics_->notifyStateBlockFault(true, injectedHr);
       context_->PoisonStateBlockRecorderForChild();
       return hr32(injectedHr);
     }
@@ -569,7 +545,6 @@ public:
     return hr;
   }
   HRESULT STDMETHODCALLTYPE Apply() noexcept override {
-    if (diagnostics_) diagnostics_->notifyFirstCallAfterPresent("StateBlock::Apply");
     dxmt9DeviceDebugLog("stateblock_apply sb=%p", this);
     D3D9PeChildOperationGuard operation(context_);
     if (isChildStateBlockRecording(context_)) {
@@ -580,7 +555,6 @@ public:
     }
     std::int32_t injectedHr = 0;
     if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::ApplyPre, injectedHr)) {
-      if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
     if (context_) {
@@ -588,7 +562,6 @@ public:
       if (FAILED(capHr)) return capHr;
     }
     if (dxmt9PeConsumeStateBlockFault(PeStateBlockFaultPoint::BridgePre, injectedHr)) {
-      if (diagnostics_) diagnostics_->notifyStateBlockFault(false, injectedHr);
       return hr32(injectedHr);
     }
     if (context_) {
@@ -605,7 +578,6 @@ public:
     const HRESULT hr = S_OK;
     if (context_ && SUCCEEDED(hr) &&
         dxmt9PeConsumeStateBlockEnteredFault(PeStateBlockFaultPoint::ApplyEntered, injectedHr)) {
-      if (diagnostics_) diagnostics_->notifyStateBlockFault(true, injectedHr);
       context_->DiscardPreparedStateBlockApplyForChild();
       context_->PoisonStateBlockRecorderForChild();
       return hr32(injectedHr);
@@ -638,7 +610,6 @@ class D3D9SwapChainImpl final : public IDirect3DSwapChain9Ex {
   D9CSwapChain* sc_;
   IDirect3DDevice9* device_;
   D3D9PePresentationContext* context_;
-  D3D9PeDiagnosticObserver* diagnostics_;
   bool extended_ = false;
   bool isPrimary_ = false;
   // Wine d3d9 contract (test_swapchain_backbuffer_getter_policy +
@@ -673,15 +644,9 @@ class D3D9SwapChainImpl final : public IDirect3DSwapChain9Ex {
 
 public:
   D3D9SwapChainImpl(D9CSwapChain* sc, IDirect3DDevice9* device,
-                    D3D9PePresentationContext* recorder = nullptr,
-                    D3D9PeDiagnosticObserver* diagnostics = nullptr, bool extended = false,
+                    D3D9PePresentationContext* recorder = nullptr, bool extended = false,
                     D3D9PeWsiBinding* wsiBinding = nullptr, bool isPrimary = false)
-      : sc_(sc),
-        device_(device),
-        context_(recorder),
-        diagnostics_(diagnostics),
-        extended_(extended),
-        isPrimary_(isPrimary) {
+      : sc_(sc), device_(device), context_(recorder), extended_(extended), isPrimary_(isPrimary) {
     if (device_) device_->AddRef();
     if (wsiBinding) wsiBinding_ = std::move(*wsiBinding);
   }
@@ -805,7 +770,7 @@ public:
     D9CSurface* s = dxmt9c_swapchain_get_back_buffer(sc_, idx, 0);
     if (!s) return nullptr;
     auto* surface = CreatePeSurface(s, device_, static_cast<IDirect3DSwapChain9*>(this),
-                                    context_->surfaceTextureContextForChild(), diagnostics_, false);
+                                    context_->surfaceTextureContextForChild(), false);
     if (!surface) {
       dxmt9c_surface_release(s);
       return nullptr;
@@ -822,8 +787,6 @@ public:
 
   HRESULT STDMETHODCALLTYPE GetBackBuffer(UINT idx, D3DBACKBUFFER_TYPE,
                                           IDirect3DSurface9** ppS) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("SwapChain::GetBackBuffer", DXMT9_PE_CALLSITE_PC());
     if (!ppS) return D3DERR_INVALIDCALL;
     D3D9PeChildOperationGuard operation(context_);
     dxmt9DeviceDebugLog("swapchain_get_back_buffer sc=%p idx=%u", this, idx);
@@ -844,7 +807,7 @@ public:
     D9CSurface* s = dxmt9c_swapchain_get_back_buffer(sc_, idx, 0);
     if (!s) return D3DERR_INVALIDCALL;
     auto* surface = CreatePeSurface(s, device_, static_cast<IDirect3DSwapChain9*>(this),
-                                    context_->surfaceTextureContextForChild(), diagnostics_, false);
+                                    context_->surfaceTextureContextForChild(), false);
     if (!surface) {
       dxmt9c_surface_release(s);
       return E_OUTOFMEMORY;
@@ -861,9 +824,6 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetRasterStatus(D3DRASTER_STATUS* p) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("SwapChain::GetRasterStatus",
-                                                DXMT9_PE_CALLSITE_PC());
     if (!p) return S_OK;
     // Synthesize a monotonically-advancing ScanLine so apps that VBlank-poll do
     // not spin forever. dxmt9 has no real per-line vblank signal from Metal;
@@ -882,9 +842,6 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetDisplayMode(D3DDISPLAYMODE* p) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("SwapChain::GetDisplayMode",
-                                                DXMT9_PE_CALLSITE_PC());
     if (!p) return D3DERR_INVALIDCALL;
     dxmt9DeviceDebugLog("swapchain_get_display_mode sc=%p", this);
     D9CPresentParams cpp{};
@@ -912,9 +869,6 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE GetPresentParameters(D3DPRESENT_PARAMETERS* pPP) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("SwapChain::GetPresentParameters",
-                                                DXMT9_PE_CALLSITE_PC());
     if (!pPP) return D3DERR_INVALIDCALL;
     D9CPresentParams cpp{};
     HRESULT hr = getPresentParamsCached(cpp);
@@ -938,9 +892,6 @@ public:
   }
 
   HRESULT STDMETHODCALLTYPE GetLastPresentCount(UINT* pLastPresentCount) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("SwapChain::GetLastPresentCount",
-                                                DXMT9_PE_CALLSITE_PC());
     // stub: Wine returns S_OK; presentation statistics not measured.
     if (pLastPresentCount) *pLastPresentCount = 0u;
     return S_OK;
@@ -948,9 +899,6 @@ public:
 
   HRESULT STDMETHODCALLTYPE
   GetPresentStats(D3DPRESENTSTATS* pPresentationStatistics) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("SwapChain::GetPresentStats",
-                                                DXMT9_PE_CALLSITE_PC());
     // stub: Wine returns S_OK; presentation statistics not measured.
     if (pPresentationStatistics) {
       memset(pPresentationStatistics, 0, sizeof(*pPresentationStatistics));
@@ -960,9 +908,6 @@ public:
 
   HRESULT STDMETHODCALLTYPE GetDisplayModeEx(D3DDISPLAYMODEEX* pMode,
                                              D3DDISPLAYROTATION* pRotation) noexcept override {
-    if (diagnostics_)
-      diagnostics_->notifyFirstCallAfterPresent("SwapChain::GetDisplayModeEx",
-                                                DXMT9_PE_CALLSITE_PC());
     if (!pMode) return D3DERR_INVALIDCALL;
     if (pMode->Size != sizeof(D3DDISPLAYMODEEX)) return D3DERR_INVALIDCALL;
     D3DDISPLAYMODE mode{};
@@ -1000,10 +945,9 @@ IDirect3DVertexDeclaration9* CreatePeVertexDecl(D9CVertexDecl* decl, IDirect3DDe
 }
 
 IDirect3DQuery9* CreatePeQuery(D9CQuery* query, IDirect3DDevice9* device,
-                               D3D9PeQueryContext* recorder, D3D9PeDiagnosticObserver* diagnostics,
-                               D3DQUERYTYPE knownType, std::uint32_t knownDataSize) noexcept {
-  auto* impl =
-      peNewNoexcept<D3D9QueryImpl>(query, device, recorder, diagnostics, knownType, knownDataSize);
+                               D3D9PeQueryContext* recorder, D3DQUERYTYPE knownType,
+                               std::uint32_t knownDataSize) noexcept {
+  auto* impl = peNewNoexcept<D3D9QueryImpl>(query, device, recorder, knownType, knownDataSize);
   if (impl && !g_queryVtable.load(std::memory_order_relaxed)) {
     g_queryVtable.store(*reinterpret_cast<const void* const*>(static_cast<IDirect3DQuery9*>(impl)),
                         std::memory_order_release);
@@ -1013,11 +957,10 @@ IDirect3DQuery9* CreatePeQuery(D9CQuery* query, IDirect3DDevice9* device,
 
 IDirect3DStateBlock9* CreatePeStateBlock(IDirect3DDevice9* device,
                                          D3D9PeStateBlockContext* recorder,
-                                         D3D9PeDiagnosticObserver* diagnostics,
                                          StateBlockCaptureDisposition disposition) noexcept {
   D3D9StateBlockImpl* impl = nullptr;
   try {
-    impl = new (std::nothrow) D3D9StateBlockImpl(device, recorder, diagnostics, disposition);
+    impl = new (std::nothrow) D3D9StateBlockImpl(device, recorder, disposition);
   } catch (...) {
     return nullptr;
   }
@@ -1032,12 +975,11 @@ IDirect3DStateBlock9* CreatePeStateBlock(IDirect3DDevice9* device,
 }
 
 IDirect3DSwapChain9Ex* CreatePeSwapChain(D9CSwapChain* swapChain, IDirect3DDevice9* device,
-                                         D3D9PePresentationContext* recorder,
-                                         D3D9PeDiagnosticObserver* diagnostics, bool extended,
+                                         D3D9PePresentationContext* recorder, bool extended,
                                          DWORD presentFlagsShadow, D3D9PeWsiBinding wsiBinding,
                                          bool isPrimary) noexcept {
-  auto* impl = peNewNoexcept<D3D9SwapChainImpl>(swapChain, device, recorder, diagnostics, extended,
-                                                &wsiBinding, isPrimary);
+  auto* impl = peNewNoexcept<D3D9SwapChainImpl>(swapChain, device, recorder, extended, &wsiBinding,
+                                                isPrimary);
   if (!impl) {
     dxmt9PeFinalizeAndReleaseWsiBinding(swapChain, wsiBinding);
     return nullptr;

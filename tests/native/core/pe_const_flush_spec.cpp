@@ -462,10 +462,9 @@ void testDispatchSeesLaterMutationAndRetry() {
 void testSerialRefinement() {
   struct Run {
     PeConstShadowBlock shadows;
-    PeDecimatedScopeStats stats;
     std::vector<std::uint8_t> records;
     int failureFamily = -1;
-    std::uint32_t decimation = 0u;
+    bool observeEmpty = false;
     unsigned mutation = 0u;
 
     std::array<ConstShadow*, 6u> families() {
@@ -474,8 +473,6 @@ void testSerialRefinement() {
     }
 
     int append(ConstShadow& shadow, std::size_t family) {
-      if (decimation != 0u && PeDecimatedScopeTimer::shouldSample(stats, decimation))
-        PeDecimatedScopeTimer::recordSample(stats, 1u);
       if (!shadow.dirty()) return 0;
       if (static_cast<int>(family) == failureFamily) return -9;
       records.push_back(static_cast<std::uint8_t>(family));
@@ -499,7 +496,7 @@ void testSerialRefinement() {
     int execute(bool candidate) {
       if (candidate)
         return dispatchPeConstFlushes(
-            shadows, decimation != 0u,
+            shadows, observeEmpty,
             [&](ConstShadow& s, std::size_t family) { return append(s, family); },
             [](int status) noexcept { return status < 0; });
       auto list = families();
@@ -522,20 +519,15 @@ void testSerialRefinement() {
                 a[family]->dirtyEnd == b[family]->dirtyEnd,
             "serial refinement preserves residual values and dirty state");
     }
-    check(reference.stats.events == candidate.stats.events &&
-              reference.stats.sampled == candidate.stats.sampled,
-          "serial refinement preserves N=0/1/127 event and sample populations");
   };
-  for (const auto n : {0u, 1u, 127u}) {
+  for (const bool obs : {false, true}) {
     for (unsigned mask = 0u; mask < 64u; ++mask) {
       for (int failure = -1; failure < 6; ++failure) {
         for (unsigned mutation = 0u; mutation < 3u; ++mutation) {
           Run reference;
-          reference.decimation = n;
+          reference.observeEmpty = obs;
           reference.failureFamily = failure;
           reference.mutation = mutation;
-          // Start near a sample boundary so N=127 is not a zero-sample pin.
-          reference.stats.events = n == 127u ? 125u : 0u;
           auto list = reference.families();
           for (std::size_t family = 0u; family < list.size(); ++family) {
             auto& s = *list[family];

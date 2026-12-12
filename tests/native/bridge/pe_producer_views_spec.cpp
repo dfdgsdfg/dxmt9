@@ -552,12 +552,9 @@ void indexedDrawKeepsItsIndexSection() {
 void acceptedScalarProjectionConsumesExactValues() {
   PeHotStateShadow shadow{};
   PeConstShadowBlock constants{};
-  pe::PeScalarSemanticTokenLedger tokens{};
   auto pending = shadow.writer().pendingRenderStatesTyped();
   const auto key = renderStateSlotKey(7u);
   pending.set(key, 42u);
-  check(tokens.record(pe::ScalarSemanticCategory::RenderState, 7u),
-        "production scalar source ordinal records");
 
   const std::array<float, 4> constantValue{1.0f, 0.0f, 0.0f, 0.0f};
   touchConstShadow(constants.vsConstF, 0u, 1u, constantValue.data(), sizeof(constantValue));
@@ -575,32 +572,24 @@ void acceptedScalarProjectionConsumesExactValues() {
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted, nullptr, 11u),
+  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted),
         "default production preflight rejects scalar value mismatch");
-  check(pending.contains(key) && constants.vsConstF.dirty() && tokens.size() == 1u,
-        "default value mismatch preserves scalar, constant, and observer state");
-  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens, 11u),
-        "scalar value mismatch rejects before any consumer");
-  check(pending.contains(key) && constants.vsConstF.dirty() && tokens.size() == 1u,
-        "value mismatch preserves scalar, constant, and ordinal state");
+  check(pending.contains(key) && constants.vsConstF.dirty(),
+        "default value mismatch preserves scalar and constant state");
 
   renderStates[0].value = 42u;
-  check(pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens, 11u),
+  check(pe::acceptPreparedSparseState(shadow, constants, state, accepted),
         "exact production projection accepts");
-  check(!pending.contains(key) && !constants.vsConstF.dirty() && tokens.empty(),
+  check(!pending.contains(key) && !constants.vsConstF.dirty(),
         "accepted projection consumes scalar and constant state exactly once");
 }
 
 void scalarProjectionRejectsDuplicateAndOrderMismatchAtomically() {
   PeHotStateShadow shadow{};
   PeConstShadowBlock constants{};
-  pe::PeScalarSemanticTokenLedger tokens{};
   auto pending = shadow.writer().pendingRenderStatesTyped();
   pending.set(renderStateSlotKey(3u), 30u);
   pending.set(renderStateSlotKey(7u), 70u);
-  check(tokens.record(pe::ScalarSemanticCategory::RenderState, 3u) &&
-            tokens.record(pe::ScalarSemanticCategory::RenderState, 7u),
-        "two ordered source tokens record");
   const auto accepted = pe::settleRecorderAppend({
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
@@ -612,20 +601,19 @@ void scalarProjectionRejectsDuplicateAndOrderMismatchAtomically() {
   }};
   pe::SparseStateInput state{};
   state.renderStates = rows;
-  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens, 21u),
+  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted),
         "duplicate scalar tuple is rejected");
-  check(pending.size() == 2u && tokens.size() == 2u, "duplicate rejection is atomic");
+  check(pending.size() == 2u, "duplicate rejection is atomic");
 
   rows = {{{.state = 7u, .value = 70u}, {.state = 3u, .value = 30u}}};
-  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens, 21u),
+  check(!pe::acceptPreparedSparseState(shadow, constants, state, accepted),
         "non-canonical scalar order is rejected");
-  check(pending.size() == 2u && tokens.size() == 2u, "order rejection is atomic");
+  check(pending.size() == 2u, "order rejection is atomic");
 }
 
 void oversizedScalarProjectionConservesTokensAcrossBatches() {
   PeHotStateShadow shadow{};
   PeConstShadowBlock constants{};
-  pe::PeScalarSemanticTokenLedger tokens{};
   auto pending = shadow.writer().pendingRenderStatesTyped();
   constexpr std::size_t firstBatchCount = D9C_DRAW_PACKET_MAX_RENDER_STATES;
   constexpr std::size_t totalCount = firstBatchCount + 1u;
@@ -635,8 +623,6 @@ void oversizedScalarProjectionConservesTokensAcrossBatches() {
     const auto key = renderStateSlotKey(static_cast<std::uint32_t>(i));
     const auto value = static_cast<std::uint32_t>(100u + i);
     pending.set(key, value);
-    check(tokens.record(pe::ScalarSemanticCategory::RenderState, static_cast<std::uint32_t>(i)),
-          "oversized batch source ordinal records");
     if (i < firstBatchCount) {
       firstBatch[i] = {.state = static_cast<std::uint32_t>(i), .value = value};
     } else {
@@ -649,16 +635,14 @@ void oversizedScalarProjectionConservesTokensAcrossBatches() {
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  check(pe::acceptPreparedSparseState(shadow, constants, firstState, accepted, &tokens, 17u),
+  check(pe::acceptPreparedSparseState(shadow, constants, firstState, accepted),
         "first oversized scalar batch accepts exactly");
-  check(pending.size() == 1u && tokens.size() == 1u,
-        "first oversized batch leaves one pending scalar and token");
+  check(pending.size() == 1u, "first oversized batch leaves one pending scalar");
   pe::SparseStateInput secondState{};
   secondState.renderStates = secondBatch;
-  check(pe::acceptPreparedSparseState(shadow, constants, secondState, accepted, &tokens, 18u),
+  check(pe::acceptPreparedSparseState(shadow, constants, secondState, accepted),
         "second oversized scalar batch accepts exactly");
-  check(pending.empty() && tokens.empty(),
-        "oversized scalar batches conserve pending and token state");
+  check(pending.empty(), "oversized scalar batches conserve pending state");
 }
 
 void fullSnapshotScalarSettlementRoutes() {
@@ -670,14 +654,11 @@ void fullSnapshotScalarSettlementRoutes() {
   for (const std::uint32_t recordType : recordTypes) {
     PeHotStateShadow shadow{};
     PeConstShadowBlock constants{};
-    pe::PeScalarSemanticTokenLedger tokens{};
     const auto cleanKey = renderStateSlotKey(3u);
     const auto pendingKey = renderStateSlotKey(7u);
     shadow.writer().renderStateShadowTyped().set(cleanKey, 30u);
     shadow.writer().renderStateShadowTyped().set(pendingKey, 70u);
     shadow.writer().pendingRenderStatesTyped().set(pendingKey, 70u);
-    check(tokens.record(pe::ScalarSemanticCategory::RenderState, 7u),
-          "full snapshot route records the pending source token");
 
     pe::PeBindingView bindings{};
     pe::PeDrawPayloads payloads{};
@@ -699,26 +680,19 @@ void fullSnapshotScalarSettlementRoutes() {
         .phase = pe::AppendSettlement::Prepared,
         .appendSucceeded = true,
     });
-    check(pe::acceptPreparedSparseState(shadow, constants, state, accepted, &tokens,
-                                        /*recordOrdinal=*/1u),
+    check(pe::acceptPreparedSparseState(shadow, constants, state, accepted),
           "full snapshot route settles");
-    check(shadow.pendingRenderStatesTyped().empty() && tokens.empty(),
+    check(shadow.pendingRenderStatesTyped().empty(),
           "full snapshot route consumes represented pending row exactly once");
   }
 
-  // A prepared snapshot may be a deliberately narrower projection (for
-  // example, a bounded retry/test seam). An unrepresented pending row remains
-  // available; only rows actually represented by the accepted record settle.
   PeHotStateShadow shadow{};
   PeConstShadowBlock constants{};
-  pe::PeScalarSemanticTokenLedger tokens{};
   const auto cleanKey = renderStateSlotKey(3u);
   const auto unrepresentedKey = renderStateSlotKey(9u);
   shadow.writer().renderStateShadowTyped().set(cleanKey, 30u);
   shadow.writer().renderStateShadowTyped().set(unrepresentedKey, 90u);
   shadow.writer().pendingRenderStatesTyped().set(unrepresentedKey, 90u);
-  check(tokens.record(pe::ScalarSemanticCategory::RenderState, 9u),
-        "unrepresented snapshot row records its token");
   std::array<D9CCommandChunkWireRenderState, 1> cleanOnly = {{
       {.state = 3u, .value = 30u},
   }};
@@ -729,23 +703,18 @@ void fullSnapshotScalarSettlementRoutes() {
       .phase = pe::AppendSettlement::Prepared,
       .appendSucceeded = true,
   });
-  check(pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState, accepted, &tokens, 1u),
+  check(pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState, accepted),
         "clean-only snapshot projection settles");
-  check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey) &&
-            tokens.has(pe::ScalarSemanticCategory::RenderState, 9u),
+  check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey),
         "unrepresented pending row is preserved");
 
-  // Append failure is retryable and must leave the mixed snapshot inputs
-  // untouched, including the clean/live projection and pending token.
   check(!pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState,
                                        pe::settleRecorderAppend({
                                            .phase = pe::AppendSettlement::Prepared,
                                            .appendSucceeded = false,
-                                       }),
-                                       &tokens, 2u),
+                                       })),
         "failed full snapshot settlement rejects");
-  check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey) &&
-            tokens.has(pe::ScalarSemanticCategory::RenderState, 9u),
+  check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey),
         "failed full snapshot settlement preserves retry state");
 
   check(!pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState,
@@ -753,11 +722,9 @@ void fullSnapshotScalarSettlementRoutes() {
                                            .phase = pe::AppendSettlement::Prepared,
                                            .appendSucceeded = false,
                                            .explicitDiscard = true,
-                                       }),
-                                       &tokens, 2u),
+                                       })),
         "discarded full snapshot settlement rejects");
-  check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey) &&
-            tokens.has(pe::ScalarSemanticCategory::RenderState, 9u),
+  check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey),
         "discarded full snapshot settlement preserves semantic state");
 }
 

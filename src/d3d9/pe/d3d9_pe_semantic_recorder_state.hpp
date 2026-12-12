@@ -132,8 +132,7 @@ inline void stagePeSemanticConstantInput(dxmt9::d3d9::pe::PeSemanticRecordInput&
 // optional diagnostics and capture owners: every negotiated PE device has one
 // transaction, while observers remain nullable and cold.
 using PeProductionSemanticBatchOwner =
-    dxmt9::d3d9::pe::PeSemanticBatchOwner<4096u, 4096u, 5242880u, 4096u, 16384u,
-                                          dxmt9::core::ProductionCopyMaterializationLedgerAccess>;
+    dxmt9::d3d9::pe::PeSemanticBatchOwner<4096u, 4096u, 5242880u, 4096u, 16384u>;
 
 struct PeProductionSemanticRecorderState {
   PeProductionSemanticRecorderState() {

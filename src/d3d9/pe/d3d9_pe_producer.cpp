@@ -274,7 +274,6 @@ static bool acceptSparseStatePlanWithSources(
     PeHotStateShadow& shadow, PeConstShadowBlock& constants, const PeBindingView& bindings,
     const SparseStatePlan::SourceFacts& source,
     const SparseStatePlan::DestinationFacts& destination, const AppendPlan& plan,
-    PeScalarSemanticTokenLedger* tokens, std::uint64_t recordOrdinal,
     PendingDeltaTicket transactionTicket) noexcept {
   const PendingDeltaTicket settlementTicket =
       transactionTicket.valid() ? transactionTicket : source.pendingTicket;
@@ -358,44 +357,25 @@ static bool acceptSparseStatePlanWithSources(
     }
   }
 
-  const auto validateToken = [&](ScalarSemanticCategory category, std::uint32_t key,
-                                 std::uint32_t index, std::uint32_t value) noexcept {
-    if (!tokens) return true;
-    ScalarSemanticProjectionTuple tuple{};
-    return tokens->project(category, key, index, value, recordOrdinal, tuple) &&
-           tokens->canConsumeProjected(tuple);
-  };
   // Normal compact records reuse producer-authenticated selection facts. Full
-  // snapshots still compare live values, while the observer path still
-  // projects and authenticates tokens; neither path treats a source borrow as
-  // proof that its payload bytes are immutable.
-  if (source.fullSnapshot || tokens) {
+  // snapshots still compare live values.
+  if (source.fullSnapshot) {
     bool scalarValid = true;
     shadow.pendingRenderStatesTyped().forEach([&](RenderStateSlot key, std::uint32_t value) {
       std::uint32_t live = 0u;
-      scalarValid = scalarValid &&
-                    (!source.fullSnapshot ||
-                     (shadow.renderStateShadowTyped().get(key, live) && live == value)) &&
-                    validateToken(ScalarSemanticCategory::RenderState, rawSlot(key), 0u, value);
+      scalarValid = scalarValid && shadow.renderStateShadowTyped().get(key, live) && live == value;
     });
     shadow.pendingTssTyped().forEach(
         [&](TextureStageIndex stage, TextureStageStateType type, std::uint32_t value) {
           std::uint32_t live = 0u;
-          scalarValid = scalarValid &&
-                        (!source.fullSnapshot ||
-                         (shadow.tssShadowTyped().get(stage, type, live) && live == value)) &&
-                        validateToken(ScalarSemanticCategory::TextureStageState, rawSlot(stage),
-                                      rawSlot(type), value);
+          scalarValid =
+              scalarValid && shadow.tssShadowTyped().get(stage, type, live) && live == value;
         });
     shadow.pendingSamplerStatesTyped().forEach(
         [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
           std::uint32_t live = 0u;
-          scalarValid =
-              scalarValid &&
-              (!source.fullSnapshot ||
-               (shadow.samplerStateShadowTyped().get(sampler, type, live) && live == value)) &&
-              validateToken(ScalarSemanticCategory::SamplerState, rawSlot(sampler), rawSlot(type),
-                            value);
+          scalarValid = scalarValid &&
+                        shadow.samplerStateShadowTyped().get(sampler, type, live) && live == value;
         });
     if (!scalarValid) {
       return false;
@@ -410,36 +390,9 @@ static bool acceptSparseStatePlanWithSources(
     }
   }
 
-  if (tokens) {
-    const auto consumeToken = [&](ScalarSemanticCategory category, std::uint32_t key,
-                                  std::uint32_t index, std::uint32_t value) noexcept {
-      ScalarSemanticProjectionTuple tuple{};
-      return tokens->project(category, key, index, value, recordOrdinal, tuple) &&
-             tokens->consumeProjected(tuple);
-    };
-    bool consumed = true;
-    shadow.pendingRenderStatesTyped().forEach([&](RenderStateSlot key, std::uint32_t value) {
-      consumed =
-          consumed && consumeToken(ScalarSemanticCategory::RenderState, rawSlot(key), 0u, value);
-    });
-    shadow.pendingTssTyped().forEach(
-        [&](TextureStageIndex stage, TextureStageStateType type, std::uint32_t value) {
-          consumed = consumed && consumeToken(ScalarSemanticCategory::TextureStageState,
-                                              rawSlot(stage), rawSlot(type), value);
-        });
-    shadow.pendingSamplerStatesTyped().forEach(
-        [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
-          consumed = consumed && consumeToken(ScalarSemanticCategory::SamplerState,
-                                              rawSlot(sampler), rawSlot(type), value);
-        });
-    if (!consumed) {
-      return false;
-    }
-  }
-
-  // The entry check remains current: constant clears and the concrete token
-  // ledger above cannot mutate PendingDelta or call an invalidating callback.
-  // Keep this interval synchronous under the issuing recorder capability.
+  // The entry check remains current: constant clears above cannot mutate
+  // PendingDelta or call an invalidating callback. Keep this interval
+  // synchronous under the issuing recorder capability.
   auto consumer = shadow.consume();
   consumer.acceptAllRenderStates();
   consumer.acceptAllTextureStageStates();
@@ -470,8 +423,7 @@ static bool acceptSparseStatePlanWithSources(
 
 bool acceptSparseStatePlan(const RecorderLockCapability& access, PeHotStateShadow& shadow,
                            PeConstShadowBlock& constants, const SparseStatePlan& state,
-                           const AppendPlan& plan, PeScalarSemanticTokenLedger* tokens,
-                           std::uint64_t recordOrdinal,
+                           const AppendPlan& plan,
                            PendingDeltaTicket transactionTicket) noexcept {
   bool accepted = false;
   const bool qualified = state.withQualifiedSources(
@@ -481,7 +433,7 @@ bool acceptSparseStatePlan(const RecorderLockCapability& access, PeHotStateShado
         }
         accepted = acceptSparseStatePlanWithSources(shadow, constants, sources.bindings,
                                                     sources.source, sources.destination, plan,
-                                                    tokens, recordOrdinal, transactionTicket);
+                                                    transactionTicket);
       });
   return qualified && accepted;
 }
@@ -950,15 +902,13 @@ bool acceptInlineConstantDelta(PeConstShadowBlock& constants, const SparseStateI
 
 bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& constants,
                                const SparseStateInput& state, const AppendPlan& plan,
-                               PeScalarSemanticTokenLedger* tokens, std::uint64_t recordOrdinal,
                                PendingDeltaTicket transactionTicket) noexcept {
   if (!plan.valid() || !plan.consumeRepresentedPending() || !plan.recordDurable()) {
     return false;
   }
   // The allocation-free production preflight owns category/key/index/value
   // exactness. Canonical preparation is strictly ordered, so a duplicate or
-  // permutation is rejected before constants, PendingDelta, or the optional
-  // source-ordinal observer can be consumed.
+  // permutation is rejected before constants or PendingDelta can be consumed.
   const auto strictlyOrdered = [](auto rows, auto key) noexcept {
     std::uint64_t prior = 0u;
     bool first = true;
@@ -983,60 +933,37 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& con
     return false;
   }
 
-  // When explicitly enabled, the cold observer strengthens the same
-  // production transition with exact source and record ordinals. It is proof
-  // instrumentation, not a premise of default-path correctness.
-  const auto validateToken = [&](ScalarSemanticCategory category, std::uint32_t key,
-                                 std::uint32_t index, std::uint32_t value) noexcept {
-    if (!tokens) return true;
-    ScalarSemanticProjectionTuple tuple{};
-    return tokens->project(category, key, index, value, recordOrdinal, tuple) &&
-           tokens->canConsumeProjected(tuple);
-  };
   for (const auto& entry : state.renderStates) {
     std::uint32_t pending = 0u;
     const bool hasPending =
         shadow.pendingRenderStatesTyped().get(renderStateSlotKey(entry.state), pending);
     if (state.fullSnapshot && !hasPending) {
-      if (tokens && tokens->has(ScalarSemanticCategory::RenderState, entry.state, 0u)) return false;
       continue;
     }
-    if (!hasPending || pending != entry.value ||
-        !validateToken(ScalarSemanticCategory::RenderState, entry.state, 0u, entry.value))
-      return false;
+    if (!hasPending || pending != entry.value) return false;
   }
   for (const auto& entry : state.textureStageStates) {
     std::uint32_t pending = 0u;
     const bool hasPending = shadow.pendingTssTyped().get(
         textureStageIndexKey(entry.stage), textureStageStateTypeKey(entry.type), pending);
     if (state.fullSnapshot && !hasPending) {
-      if (tokens && tokens->has(ScalarSemanticCategory::TextureStageState, entry.stage, entry.type))
-        return false;
       continue;
     }
-    if (!hasPending || pending != entry.value ||
-        !validateToken(ScalarSemanticCategory::TextureStageState, entry.stage, entry.type,
-                       entry.value))
-      return false;
+    if (!hasPending || pending != entry.value) return false;
   }
   for (const auto& entry : state.samplerStates) {
     std::uint32_t pending = 0u;
     const bool hasPending = shadow.pendingSamplerStatesTyped().get(
         SamplerIndex::fromRaw(entry.sampler), SamplerStateType::fromRaw(entry.type), pending);
     if (state.fullSnapshot && !hasPending) {
-      if (tokens && tokens->has(ScalarSemanticCategory::SamplerState, entry.sampler, entry.type))
-        return false;
       continue;
     }
-    if (!hasPending || pending != entry.value ||
-        !validateToken(ScalarSemanticCategory::SamplerState, entry.sampler, entry.type,
-                       entry.value))
-      return false;
+    if (!hasPending || pending != entry.value) return false;
   }
 
-  // All scalar PendingDelta/value/ordinal checks have passed. Only now may a
-  // second preflight consume constant dirty ranges; every subsequent consume
-  // is therefore effect-free with respect to validation failures.
+  // All scalar PendingDelta/value checks have passed. Only now may a second
+  // preflight consume constant dirty ranges; every subsequent consume is
+  // therefore effect-free with respect to validation failures.
   if (!acceptInlineConstantDelta(constants, state, plan)) return false;
 
   const PendingDeltaTicket settlementTicket = transactionTicket;
@@ -1048,38 +975,6 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& con
   consumer.acceptTextureStageStateBatch(state.textureStageStates, plan);
   consumer.acceptSamplerStateBatch(state.samplerStates, plan);
   consumer.acceptTransformBatch(state.transforms, plan);
-
-  if (tokens) {
-    const auto consume = [&](ScalarSemanticCategory category, std::uint32_t key,
-                             std::uint32_t index, std::uint32_t value) noexcept {
-      ScalarSemanticProjectionTuple tuple{};
-      return tokens->project(category, key, index, value, recordOrdinal, tuple) &&
-             tokens->consumeProjected(tuple);
-    };
-    for (const auto& entry : state.renderStates) {
-      if (state.fullSnapshot &&
-          !tokens->has(ScalarSemanticCategory::RenderState, entry.state, 0u)) {
-        continue;
-      }
-      if (!consume(ScalarSemanticCategory::RenderState, entry.state, 0u, entry.value)) return false;
-    }
-    for (const auto& entry : state.textureStageStates) {
-      if (state.fullSnapshot &&
-          !tokens->has(ScalarSemanticCategory::TextureStageState, entry.stage, entry.type)) {
-        continue;
-      }
-      if (!consume(ScalarSemanticCategory::TextureStageState, entry.stage, entry.type, entry.value))
-        return false;
-    }
-    for (const auto& entry : state.samplerStates) {
-      if (state.fullSnapshot &&
-          !tokens->has(ScalarSemanticCategory::SamplerState, entry.sampler, entry.type)) {
-        continue;
-      }
-      if (!consume(ScalarSemanticCategory::SamplerState, entry.sampler, entry.type, entry.value))
-        return false;
-    }
-  }
 
   for (const auto& entry : state.textures) {
     if (entry.wire.slot < 32u) {

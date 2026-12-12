@@ -8,12 +8,7 @@
                                     const D9CCommandChunkWireDrawHeader& drawHeader,
                                     std::uint64_t sourceOrdinal,
                                     std::uint64_t recordOrdinal) noexcept {
-    if (phaseObserver_ != nullptr) {
-      lastAdmissionFailure_ = AdmissionFailure::Unavailable;
-      return false;
-    }
-    return recordAdmission([&]() noexcept {
-      lastAdmissionFailure_ = AdmissionFailure::None;
+    lastAdmissionFailure_ = AdmissionFailure::None;
       if (!ready_) {
         lastAdmissionFailure_ = AdmissionFailure::Unavailable;
         return false;
@@ -104,7 +99,6 @@
       lastSourceOrdinal_ = sourceOrdinal;
       lastRecordOrdinal_ = recordOrdinal;
       return true;
-    });
   }
 
   // Fast path for DrawPrimitive / DrawIndexedPrimitive when no handle-bearing
@@ -118,12 +112,7 @@
                                      PeHotStateShadow& shadow, PeConstShadowBlock& constants,
                                      bool inlineConstDelta, std::uint64_t sourceOrdinal,
                                      std::uint64_t recordOrdinal) noexcept {
-    if (phaseObserver_ != nullptr) {
-      lastAdmissionFailure_ = AdmissionFailure::Unavailable;
-      return false;
-    }
-    return recordAdmission([&]() noexcept {
-      lastAdmissionFailure_ = AdmissionFailure::None;
+    lastAdmissionFailure_ = AdmissionFailure::None;
       if (!ready_) {
         lastAdmissionFailure_ = AdmissionFailure::Unavailable;
         return false;
@@ -446,7 +435,6 @@
         if (desc.active) desc.shadow->clear();
       }
       return true;
-    });
   }
 
   struct PeDirectSparseDrawReceipt {
@@ -470,12 +458,7 @@
       std::uint64_t sourceOrdinal, std::uint64_t recordOrdinal,
       PeDirectSparseDrawReceipt& outReceipt, const PeDrawPayloads& upPayloads = {}) noexcept {
     outReceipt = {};
-    if (phaseObserver_ != nullptr) {
-      lastAdmissionFailure_ = AdmissionFailure::Unavailable;
-      return false;
-    }
-    return recordAdmission([&]() noexcept {
-      lastAdmissionFailure_ = AdmissionFailure::None;
+    lastAdmissionFailure_ = AdmissionFailure::None;
       if (!ready_) {
         lastAdmissionFailure_ = AdmissionFailure::Unavailable;
         return false;
@@ -1411,7 +1394,6 @@
       outReceipt.indexedReceiptWire = ibWire;
       outReceipt.indexedReceiptBound = ibBound;
       return true;
-    });
   }
 
   static constexpr std::size_t kPayloadFirstArenaOffset = 64u;

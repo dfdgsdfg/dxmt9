@@ -33,18 +33,6 @@ pe_retainer_spec = executable(
 
 test('dxmt9-pe-retainer-spec', pe_retainer_spec)
 
-pe_semantic_projection_spec = executable(
-  'dxmt9-pe-semantic-projection-spec',
-  'pe_semantic_projection_spec.cpp',
-  include_directories: [
-    dxmt9_inc,
-    dxmt9_d3d9_internal_inc,
-  ],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-pe-semantic-projection-spec', pe_semantic_projection_spec)
-
 # P1 host-only semantic owner coverage. Admission copies typed fixed values,
 # constants/UP bytes, rectangles, and sparse rows while typed physical pins
 # stay owned until reset/settlement. The real sparse producer is wired here for
@@ -161,22 +149,6 @@ test('dxmt9-pe-buffer-lock-order-spec',
 # earlier mirror-based version covered that this does not.
 
 
-# Host coverage for the pure core of DXMT9_PE_THREAD_SAMPLER: module-range
-# normalization, PC -> module classification, the bounded self-PC histogram,
-# and the deterministic top-N selections. The Win32 sampling thread in the same
-# header is compile-checked only by the PE lanes.
-pe_thread_sampler_spec = executable(
-  'dxmt9-pe-thread-sampler-spec',
-  'pe_thread_sampler_spec.cpp',
-  include_directories: [
-    dxmt9_inc,
-    dxmt9_d3d9_internal_inc,
-  ],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-pe-thread-sampler-spec', pe_thread_sampler_spec)
-
 # Bounded native refinement for the PE autogen-mipmap binding mask and draw
 # settlement protocol. This target is host-only and has no Metal/GPU/Wine
 # dependency; the source contains its independent dense state oracle.
@@ -191,28 +163,6 @@ pe_autogen_bound_slots_spec = executable(
 )
 
 test('dxmt9-pe-autogen-bound-slots-spec', pe_autogen_bound_slots_spec)
-
-pe_diagnostics_spec = executable(
-  'dxmt9-pe-diagnostics-spec',
-  'pe_diagnostics_spec.cpp',
-  include_directories: [
-    dxmt9_inc,
-    include_directories('../../../src'),
-    dxmt9_d3d9_internal_inc,
-  ],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-pe-diagnostics-spec',
-     pe_diagnostics_spec,
-     args: [meson.project_source_root()])
-foreach ledger_gate : ['0', '1']
-  test('dxmt9-pe-diagnostics-ledger-' + ledger_gate + '-spec',
-       pe_diagnostics_spec,
-       args: [meson.project_source_root()],
-       env: ['DXMT9_PERF_COPY_MATERIALIZATION_LEDGER=' + ledger_gate])
-endforeach
 
 pe_recorder_fault_matrix_spec = executable(
   'dxmt9-pe-recorder-fault-matrix-spec',
