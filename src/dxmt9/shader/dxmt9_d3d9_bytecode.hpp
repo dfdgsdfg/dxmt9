@@ -182,6 +182,9 @@ inline constexpr u32 kD3DSPR_TEMP = 0;
 inline constexpr u32 kD3DSPR_INPUT = 1;
 inline constexpr u32 kD3DSPR_CONST = 2;
 inline constexpr u32 kD3DSPR_ADDR = 3;
+// D3D9 aliases register file 3 as D3DSPR_ADDR (a0) in vertex shaders and
+// D3DSPR_TEXTURE (t0..t7) in pixel shaders (SM 1.x / SM 2.x).
+inline constexpr u32 kD3DSPR_TEXTURE = kD3DSPR_ADDR;
 inline constexpr u32 kD3DSPR_RASTOUT = 4;
 inline constexpr u32 kD3DSPR_ATTROUT = 5;
 inline constexpr u32 kD3DSPR_TEXCRDOUT = 6;
