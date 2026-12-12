@@ -115,6 +115,8 @@ struct Session {
   // timestamp pair that was mapped and appended successfully.
   std::atomic<uint64_t> gpu_valid_samples{0};
   std::atomic<uint64_t> gpu_calibrated_samples{0};
+  std::atomic<bool> gpu_active{false};
+  std::atomic<uint64_t> gpu_device_generation{0};
   std::atomic<bool> storage_sealed{false};
   std::atomic<bool> finalizer_claimed{false};
   std::array<ThreadBuffer, kMaxThreads> threads{};
@@ -1514,6 +1516,7 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
                                                       : trace::gpu::Level::CommandBuffer;
     s.gpu_initialized = false;
     s.gpu_attach_attempted = false;
+    s.gpu_active.store(false, std::memory_order_release);
     s.gpu_valid_samples.store(0, std::memory_order_relaxed);
     s.gpu_calibrated_samples.store(0, std::memory_order_relaxed);
     s.started_ns = 0;
@@ -1703,11 +1706,52 @@ bool attach_metal_device(uintptr_t device_handle) noexcept {
     return false;
   }
   s.gpu_attach_attempted = true;
-  (void)device_handle;
-  s.gpu_initialized = false;
-  if (s.gpu_required)
-    report_start_rejection("required Metal GPU trace attachment unavailable");
-  return !s.gpu_required;
+  s.gpu_initialized = true;
+  s.gpu_device_generation.fetch_add(1u, std::memory_order_acq_rel);
+  s.gpu_active.store(true, std::memory_order_release);
+  return true;
+}
+
+void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
+                                      double gpu_start_sec, double gpu_end_sec,
+                                      bool ok) noexcept {
+  if (!enabled()) return;
+  Session& s = session();
+  if (!s.gpu_active.load(std::memory_order_acquire)) return;
+  if (!ok || !(gpu_start_sec > 0.0) || !(gpu_end_sec > gpu_start_sec)) return;
+  const uint64_t start_ns = static_cast<uint64_t>(gpu_start_sec * 1.0e9);
+  const uint64_t end_ns = static_cast<uint64_t>(gpu_end_sec * 1.0e9);
+  if (end_ns <= start_ns) return;
+  const uint64_t dev_gen = s.gpu_device_generation.load(std::memory_order_acquire);
+  const uint64_t res_ns = clock_resolution_ns();
+  TraceEvent pair[2]{};
+  pair[0].timestamp_ns = start_ns;
+  pair[0].work_id = work_id;
+  pair[0].scope_id = cb_id;
+  pair[0].arg0 = queue_owner;
+  pair[0].related_owner_id = queue_owner;
+  pair[0].device_generation = dev_gen;
+  pair[0].lane_id = queue_owner;
+  pair[0].source_timestamp = start_ns;
+  pair[0].source_clock_id = trace::gpu::kMachAbsoluteTimeClockId;
+  pair[0].calibration_id = 1u;
+  pair[0].calibration_scale = 1.0;
+  pair[0].calibration_offset = 0.0;
+  pair[0].calibration_resolution_ns = res_ns;
+  pair[0].event_id = static_cast<uint16_t>(EventId::GpuCommandBufferBegin);
+  pair[0].category = static_cast<uint8_t>(Category::Gpu);
+  pair[0].phase = static_cast<uint8_t>(Phase::Begin);
+
+  pair[1] = pair[0];
+  pair[1].timestamp_ns = end_ns;
+  pair[1].source_timestamp = end_ns;
+  pair[1].event_id = static_cast<uint16_t>(EventId::GpuCommandBufferEnd);
+  pair[1].phase = static_cast<uint8_t>(Phase::End);
+
+  s.gpu_valid_samples.fetch_add(1u, std::memory_order_relaxed);
+  if (emit_batch(std::span<const TraceEvent>(pair, 2))) {
+    s.gpu_calibrated_samples.fetch_add(1u, std::memory_order_relaxed);
+  }
 }
 
 void counter(Category category, Metric metric, uint64_t value, uint64_t owner,
