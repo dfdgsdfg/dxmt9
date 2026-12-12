@@ -6,7 +6,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <optional>
+#include <string_view>
 
 namespace dxmt9::observations {
 
@@ -43,15 +44,19 @@ public:
       failed_ = true;
       return;
     }
-    Semantics meaning{};
-    if (!parseSemantics(semantics, meaning)) {
+    if (!semantics) {
+      failed_ = true;
+      return;
+    }
+    const auto meaning = parseSemantics(semantics);
+    if (!meaning) {
       failed_ = true;
       return;
     }
     auto& record = slot_->records[slot_->count++];
     record.source = source;
     record.value = value;
-    record.semantics = meaning;
+    record.semantics = *meaning;
     std::memcpy(record.key, key.data(), key.size());
     record.key[key.size()] = '\0';
   }
@@ -131,26 +136,16 @@ private:
     return "";
   }
 
-  static bool parseSemantics(const char* text, Semantics& result) noexcept {
-    if (std::strcmp(text, "bytes:cumulative") == 0)
-      result = Semantics::BytesCumulative;
-    else if (std::strcmp(text, "count:cumulative") == 0)
-      result = Semantics::CountCumulative;
-    else if (std::strcmp(text, "count:percentile-population") == 0)
-      result = Semantics::PercentilePopulation;
-    else if (std::strcmp(text, "id:latest") == 0)
-      result = Semantics::LatestId;
-    else if (std::strcmp(text, "integer:source-defined") == 0)
-      result = Semantics::IntegerSourceDefined;
-    else if (std::strcmp(text, "ns:percentile-ring") == 0)
-      result = Semantics::PercentileRingNs;
-    else if (std::strcmp(text, "ns:source-defined") == 0)
-      result = Semantics::SourceDefinedNs;
-    else if (std::strcmp(text, "pixels:latest") == 0)
-      result = Semantics::LatestPixels;
-    else
-      return false;
-    return true;
+  static std::optional<Semantics> parseSemantics(std::string_view text) noexcept {
+    if (text == "bytes:cumulative") return Semantics::BytesCumulative;
+    if (text == "count:cumulative") return Semantics::CountCumulative;
+    if (text == "count:percentile-population") return Semantics::PercentilePopulation;
+    if (text == "id:latest") return Semantics::LatestId;
+    if (text == "integer:source-defined") return Semantics::IntegerSourceDefined;
+    if (text == "ns:percentile-ring") return Semantics::PercentileRingNs;
+    if (text == "ns:source-defined") return Semantics::SourceDefinedNs;
+    if (text == "pixels:latest") return Semantics::LatestPixels;
+    return std::nullopt;
   }
 
   static std::array<Slot, 2>& slots() noexcept {

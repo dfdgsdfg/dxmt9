@@ -53,6 +53,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace dxmt9::resources {
@@ -66,14 +67,6 @@ enum class HeapFamily : u8 {
   SharedTextureUm = 1,
   SharedBuffer = 2,
   Count = 3,
-};
-
-// Result of HeapManager::classify — pure value, no allocation, callable
-// from createBuffer/createTexture before the WMTTextureInfo is even
-// built.
-struct HeapEligibility {
-  bool eligible = false;
-  HeapFamily family = HeapFamily::PrivateTexture;
 };
 
 // R-BACK-14.2 — eligibility threshold default (configurable in code).
@@ -103,8 +96,10 @@ public:
   // + family. Inputs match what the resource pool already has at create
   // time. `usage` carries D3D9 usage bits (UsageRenderTarget /
   // UsageDepthStencil / UsageDynamic).
-  HeapEligibility classifyTexture(u64 footprintBytes, core::Pool pool, u32 usage) const noexcept;
-  HeapEligibility classifyBuffer(u64 footprintBytes, core::Pool pool, u32 usage) const noexcept;
+  std::optional<HeapFamily> classifyTexture(u64 footprintBytes, core::Pool pool,
+                                            u32 usage) const noexcept;
+  std::optional<HeapFamily> classifyBuffer(u64 footprintBytes, core::Pool pool,
+                                           u32 usage) const noexcept;
 
   // R-BACK-14.5 / R-BACK-14.6: try to allocate from `family`. Returns a
   // null Reference if the heap path failed at every step (fragmentation

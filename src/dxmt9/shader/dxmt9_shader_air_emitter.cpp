@@ -2,6 +2,7 @@
 
 #include "dxmt9_air_bitcode_writer.hpp"
 #include "dxmt9_vs_const_banks.hpp"
+#include "../../util/util_overloaded.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace dxmt9::air {
@@ -22,13 +24,7 @@ namespace {
 
 using namespace ::dxmt9::ir;
 using ::dxmt9::d3d9bc::D3DShaderStage;
-
-template <class... Ts>
-struct Overloaded : Ts... {
-  using Ts::operator()...;
-};
-template <class... Ts>
-Overloaded(Ts...) -> Overloaded<Ts...>;
+using ::dxmt9::util::Overloaded;
 
 // --- LLVM Bitcode v2 Constants ----------------------------------------------
 
@@ -150,12 +146,22 @@ struct LlvmTypeDesc {
   bool operator==(const LlvmTypeDesc&) const = default;
 };
 
+struct LlvmConstNull {};
+struct LlvmConstUndef {};
+struct LlvmConstInt {
+  i64 val = 0;
+};
+struct LlvmConstFloat {
+  u32 bits = 0;
+};
+struct LlvmConstAggregate {
+  std::vector<u32> elems;  // value IDs
+};
+
 struct LlvmConstantDesc {
   u32 typeId = 0;
-  enum class Kind : u8 { Null, Undef, Int, Float, Aggregate } kind = Kind::Null;
-  i64 intVal = 0;
-  u32 floatBits = 0;
-  std::vector<u32> aggElems;  // value IDs
+  std::variant<LlvmConstNull, LlvmConstUndef, LlvmConstInt, LlvmConstFloat, LlvmConstAggregate>
+      payload{};
 };
 
 struct LlvmFunctionDecl {
@@ -166,12 +172,19 @@ struct LlvmFunctionDecl {
   u32 valueId = 0;
 };
 
-struct LlvmMetadataEntry {
-  enum class Kind : u8 { String, Value, Node } kind = Kind::Node;
+struct LlvmMdString {
   std::string str;
-  u32 valTypeId = 0;
+};
+struct LlvmMdValue {
+  u32 typeId = 0;
   u32 valId = 0;
-  std::vector<u32> nodeOps;  // 0 = null, else mdId + 1
+};
+struct LlvmMdNode {
+  std::vector<u32> ops;  // 0 = null, else mdId + 1
+};
+
+struct LlvmMetadataEntry {
+  std::variant<LlvmMdString, LlvmMdValue, LlvmMdNode> payload{};
 };
 
 struct LlvmInstrRecord {
@@ -278,7 +291,7 @@ public:
     const std::string key = "null:" + std::to_string(typeId);
     if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
     const u32 id = static_cast<u32>(constants.size());
-    constants.push_back({typeId, LlvmConstantDesc::Kind::Null, 0, 0, {}});
+    constants.push_back({typeId, LlvmConstNull{}});
     return constCache_[key] = id;
   }
 
@@ -286,7 +299,7 @@ public:
     const std::string key = "undef:" + std::to_string(typeId);
     if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
     const u32 id = static_cast<u32>(constants.size());
-    constants.push_back({typeId, LlvmConstantDesc::Kind::Undef, 0, 0, {}});
+    constants.push_back({typeId, LlvmConstUndef{}});
     return constCache_[key] = id;
   }
 
@@ -294,7 +307,7 @@ public:
     const std::string key = "int:" + std::to_string(typeId) + ":" + std::to_string(val);
     if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
     const u32 id = static_cast<u32>(constants.size());
-    constants.push_back({typeId, LlvmConstantDesc::Kind::Int, val, 0, {}});
+    constants.push_back({typeId, LlvmConstInt{val}});
     return constCache_[key] = id;
   }
 
@@ -303,7 +316,7 @@ public:
     const std::string key = "f32:" + std::to_string(bits);
     if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
     const u32 id = static_cast<u32>(constants.size());
-    constants.push_back({f32Ty, LlvmConstantDesc::Kind::Float, 0, bits, {}});
+    constants.push_back({f32Ty, LlvmConstFloat{bits}});
     return constCache_[key] = id;
   }
 
@@ -318,7 +331,7 @@ public:
     }
     if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
     const u32 id = static_cast<u32>(constants.size());
-    constants.push_back({vecTy, LlvmConstantDesc::Kind::Aggregate, 0, 0, std::move(elemConstIds)});
+    constants.push_back({vecTy, LlvmConstAggregate{std::move(elemConstIds)}});
     return constCache_[key] = id;
   }
 
@@ -333,14 +346,14 @@ public:
     }
     if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
     const u32 id = static_cast<u32>(constants.size());
-    constants.push_back({vecTy, LlvmConstantDesc::Kind::Aggregate, 0, 0, std::move(elemConstIds)});
+    constants.push_back({vecTy, LlvmConstAggregate{std::move(elemConstIds)}});
     return constCache_[key] = id;
   }
 
   u32 mdString(std::string s) {
     if (auto it = mdStrCache_.find(s); it != mdStrCache_.end()) return it->second;
     const u32 id = static_cast<u32>(metadata.size());
-    metadata.push_back({LlvmMetadataEntry::Kind::String, s, 0, 0, {}});
+    metadata.push_back({LlvmMdString{s}});
     return mdStrCache_[std::move(s)] = id;
   }
 
@@ -348,16 +361,15 @@ public:
     const u32 cid = getOrAddConstInt(i32Ty, static_cast<i64>(v));
     const u32 id = static_cast<u32>(metadata.size());
     // `valId` here stores constant index; resolved to (numFunctions + cid) at emit.
-    metadata.push_back({LlvmMetadataEntry::Kind::Value, {}, i32Ty, cid, {}});
+    metadata.push_back({LlvmMdValue{i32Ty, cid}});
     return id;
   }
 
   u32 mdFunction(u32 fnIndex) {
     const u32 fnPtrTy = getPointerTy(functions[fnIndex].fnTypeId, 0ull);
     const u32 id = static_cast<u32>(metadata.size());
-    // Mark function-value MD with high bit in valTypeId or separate flag? Store fnIndex
-    // as `0x80000000u | fnIndex` in `valId` so we resolve cleanly without offset shift.
-    metadata.push_back({LlvmMetadataEntry::Kind::Value, {}, fnPtrTy, 0x80000000u | fnIndex, {}});
+    // Mark function-value MD with high bit in valId so we resolve cleanly without offset shift.
+    metadata.push_back({LlvmMdValue{fnPtrTy, 0x80000000u | fnIndex}});
     return id;
   }
 
@@ -368,7 +380,7 @@ public:
       encoded.push_back(id + 1u);
     }
     const u32 id = static_cast<u32>(metadata.size());
-    metadata.push_back({LlvmMetadataEntry::Kind::Node, {}, 0, 0, std::move(encoded)});
+    metadata.push_back({LlvmMdNode{std::move(encoded)}});
     return id;
   }
 
@@ -464,35 +476,29 @@ public:
         w.emitUnabbrevRecord(kCstSetType, tyOps);
         curConstType = c.typeId;
       }
-      switch (c.kind) {
-        case LlvmConstantDesc::Kind::Null:
-          w.emitUnabbrevRecord(kCstNull, {});
-          break;
-        case LlvmConstantDesc::Kind::Undef:
-          w.emitUnabbrevRecord(kCstUndef, {});
-          break;
-        case LlvmConstantDesc::Kind::Int: {
-          const u64 enc = (c.intVal >= 0) ? (static_cast<u64>(c.intVal) << 1u)
-                                          : ((static_cast<u64>(-c.intVal) << 1u) | 1ull);
-          const u64 intOps[] = {enc};
-          w.emitUnabbrevRecord(kCstInteger, intOps);
-          break;
-        }
-        case LlvmConstantDesc::Kind::Float: {
-          const u64 fpOps[] = {c.floatBits};
-          w.emitUnabbrevRecord(kCstFloat, fpOps);
-          break;
-        }
-        case LlvmConstantDesc::Kind::Aggregate: {
-          std::vector<u64> elemOps;
-          elemOps.reserve(c.aggElems.size());
-          for (u32 cid : c.aggElems) {
-            elemOps.push_back(constValueId(cid));
-          }
-          w.emitUnabbrevRecord(kCstAggregate, elemOps);
-          break;
-        }
-      }
+      std::visit(Overloaded{
+                     [&](const LlvmConstNull&) { w.emitUnabbrevRecord(kCstNull, {}); },
+                     [&](const LlvmConstUndef&) { w.emitUnabbrevRecord(kCstUndef, {}); },
+                     [&](const LlvmConstInt& ci) {
+                       const u64 enc = (ci.val >= 0) ? (static_cast<u64>(ci.val) << 1u)
+                                                     : ((static_cast<u64>(-ci.val) << 1u) | 1ull);
+                       const u64 intOps[] = {enc};
+                       w.emitUnabbrevRecord(kCstInteger, intOps);
+                     },
+                     [&](const LlvmConstFloat& cf) {
+                       const u64 fpOps[] = {cf.bits};
+                       w.emitUnabbrevRecord(kCstFloat, fpOps);
+                     },
+                     [&](const LlvmConstAggregate& ca) {
+                       std::vector<u64> elemOps;
+                       elemOps.reserve(ca.elems.size());
+                       for (u32 cid : ca.elems) {
+                         elemOps.push_back(constValueId(cid));
+                       }
+                       w.emitUnabbrevRecord(kCstAggregate, elemOps);
+                     },
+                 },
+                 c.payload);
     }
     w.exitBlock();
 
@@ -537,26 +543,24 @@ public:
     // METADATA_BLOCK (named AIR metadata).
     w.enterSubblock(kBlockMetadata, 5u);
     for (const auto& md : metadata) {
-      switch (md.kind) {
-        case LlvmMetadataEntry::Kind::String:
-          w.emitUnabbrevStringRecord(kMdStringOld, md.str);
-          break;
-        case LlvmMetadataEntry::Kind::Value: {
-          const u32 absVal =
-              (md.valId & 0x80000000u) != 0u ? (md.valId & 0x7fffffffu) : constValueId(md.valId);
-          const u64 vOps[] = {md.valTypeId, absVal};
-          w.emitUnabbrevRecord(kMdValue, vOps);
-          break;
-        }
-        case LlvmMetadataEntry::Kind::Node: {
-          std::vector<u64> nOps;
-          nOps.reserve(md.nodeOps.size());
-          for (u32 op : md.nodeOps)
-            nOps.push_back(op);
-          w.emitUnabbrevRecord(kMdNode, nOps);
-          break;
-        }
-      }
+      std::visit(Overloaded{
+                     [&](const LlvmMdString& ms) { w.emitUnabbrevStringRecord(kMdStringOld, ms.str); },
+                     [&](const LlvmMdValue& mv) {
+                       const u32 absVal = (mv.valId & 0x80000000u) != 0u
+                                              ? (mv.valId & 0x7fffffffu)
+                                              : constValueId(mv.valId);
+                       const u64 vOps[] = {mv.typeId, absVal};
+                       w.emitUnabbrevRecord(kMdValue, vOps);
+                     },
+                     [&](const LlvmMdNode& mn) {
+                       std::vector<u64> nOps;
+                       nOps.reserve(mn.ops.size());
+                       for (u32 op : mn.ops)
+                         nOps.push_back(op);
+                       w.emitUnabbrevRecord(kMdNode, nOps);
+                     },
+                 },
+                 md.payload);
     }
     for (const auto& [name, mdIds] : namedMetadata) {
       w.emitUnabbrevStringRecord(kMdName, name);

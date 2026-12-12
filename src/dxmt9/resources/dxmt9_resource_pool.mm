@@ -366,12 +366,11 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
     info.options = static_cast<WMTResourceOptions>(WMTResourceStorageModeShared |
                                                    WMTResourceHazardTrackingModeUntracked);
     {
-      const auto eligibility = heapManager_.classifyBuffer(info.length, desc.pool, desc.usage);
-      if (eligibility.eligible) {
+      if (const auto family = heapManager_.classifyBuffer(info.length, desc.pool, desc.usage)) {
         WMT::Heap heap{};
         void* heapContents = nullptr;
-        auto heapBuf = heapManager_.allocBuffer(eligibility.family, info.length, info.options, heap,
-                                                &heapContents);
+        auto heapBuf =
+            heapManager_.allocBuffer(*family, info.length, info.options, heap, &heapContents);
         if (heapBuf) {
           record.buffer = std::move(heapBuf);
           record.isHeapBacked = true;
@@ -531,10 +530,9 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
          (desc.usage & core::UsageDepthStencil) != 0)) {
       perf::countTexturePixelFormatViewSuppressedRt(footprint);
     }
-    const auto eligibility = heapManager_.classifyTexture(footprint, desc.pool, desc.usage);
-    if (eligibility.eligible) {
+    if (const auto family = heapManager_.classifyTexture(footprint, desc.pool, desc.usage)) {
       WMT::Heap heap{};
-      auto heapTex = heapManager_.allocTexture(eligibility.family, info, heap);
+      auto heapTex = heapManager_.allocTexture(*family, info, heap);
       if (heapTex) {
         record.texture = std::move(heapTex);
         record.isHeapBacked = true;

@@ -41,11 +41,10 @@ dxmt9::perf::test::ShaderDecoderRejectSnapshot rejectSnapshot() {
 // caller side between "decoder rejected" and "decoder returned an
 // empty module").
 ShaderRef makeShaderRef(std::span<const u32> words) {
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
-  shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(words.data()),
-                               reinterpret_cast<const u8*>(words.data() + words.size()));
-  return shader;
+  ShaderBytecode code;
+  code.bytes.assign(reinterpret_cast<const u8*>(words.data()),
+                    reinterpret_cast<const u8*>(words.data() + words.size()));
+  return ShaderRef::makeBytecode(0ull, std::move(code));
 }
 
 // Convenience wrapper around the test seam in dxmt9_shader_translator.hpp.
@@ -85,9 +84,9 @@ void testEmptyBytecode() {
 void testShortBytecode() {
   // 2 bytes — below the version-token threshold (4 bytes).
   std::vector<u8> raw{0xab, 0xcd};
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
-  shader.bytecode.bytes = raw;
+  ShaderBytecode code;
+  code.bytes = raw;
+  const ShaderRef shader = ShaderRef::makeBytecode(0ull, std::move(code));
   DrawDesc desc{};
   desc.pixelShader = shader;
   const auto before = rejectSnapshot();
@@ -101,9 +100,9 @@ void testShortBytecode() {
 void testNotDwordAligned() {
   // 5 bytes — not a multiple of sizeof(u32).
   std::vector<u8> raw{0x00, 0xfe, 0xff, 0x02, 0xaa};
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
-  shader.bytecode.bytes = raw;
+  ShaderBytecode code;
+  code.bytes = raw;
+  const ShaderRef shader = ShaderRef::makeBytecode(0ull, std::move(code));
   DrawDesc desc{};
   desc.vertexShader = shader;
   const auto before = rejectSnapshot();
@@ -332,10 +331,7 @@ void testGenericDeclUsagesDecodeCleanly() {
   }};
   for (u32 usage : usages) {
     const auto words = makeGenericUsageVertexBytecode(usage);
-    ShaderRef shader{};
-    shader.kind = ShaderRef::Kind::Bytecode;
-    shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(words.data()),
-                                 reinterpret_cast<const u8*>(words.data() + words.size()));
+    const ShaderRef shader = makeShaderRef(words);
     DrawDesc desc{};
     desc.vertexShader = shader;
     desc.vertexDecl = makeSingleElementDecl(/*method=*/0u, usage);
@@ -366,10 +362,7 @@ void testNonDefaultDeclMethodsRejectCleanly() {
       kD3DDeclMethodLookupPresampled,
   }};
   const auto words = makeVertexBytecode();
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
-  shader.bytecode.bytes.assign(reinterpret_cast<const u8*>(words.data()),
-                               reinterpret_cast<const u8*>(words.data() + words.size()));
+  const ShaderRef shader = makeShaderRef(words);
   for (u32 method : methods) {
     DrawDesc desc{};
     desc.vertexShader = shader;
@@ -414,9 +407,9 @@ void testFragmentSourceFallbackOnReject() {
   // intentionally do NOT check the body content (that is the emitter's
   // contract, not the decoder's).
   std::vector<u8> raw{0x00, 0x00, 0x00};  // 3 bytes, < 4.
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
-  shader.bytecode.bytes = raw;
+  ShaderBytecode code;
+  code.bytes = raw;
+  const ShaderRef shader = ShaderRef::makeBytecode(0ull, std::move(code));
   DrawDesc desc{};
   desc.pixelShader = shader;
   const auto source = dxmt9::translator::makeTranslatedFragmentSource(

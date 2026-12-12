@@ -70,13 +70,11 @@ void emitDef(std::vector<u32>& out, u32 regIdx, float x, float y, float z, float
   out.push_back(std::bit_cast<u32>(w));
 }
 ShaderRef makeShaderRef(u64 hash, const std::vector<u32>& words) {
-  ShaderRef ref{};
-  ref.kind = ShaderRef::Kind::Bytecode;
-  ref.hash = hash;
+  ShaderBytecode code;
   const auto* p = reinterpret_cast<const u8*>(words.data());
-  ref.bytecode.bytes.assign(p, p + words.size() * sizeof(u32));
-  ref.bytecode.hash = hash;
-  return ref;
+  code.bytes.assign(p, p + words.size() * sizeof(u32));
+  code.hash = hash;
+  return ShaderRef::makeBytecode(hash, std::move(code));
 }
 
 float fp16ToFloat(uint16_t h) {

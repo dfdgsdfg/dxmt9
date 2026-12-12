@@ -4,6 +4,7 @@
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
 #include "dxmt9_vs_const_banks.hpp"
+#include "../../util/util_overloaded.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,10 +23,7 @@ namespace dxmt9::ir {
 
 namespace {
 
-template <class... Ts>
-struct Overloaded : Ts... {
-  using Ts::operator()...;
-};
+using ::dxmt9::util::Overloaded;
 
 constexpr const char* kLaneChars = "xyzw";
 char laneChar(u8 lane) noexcept {

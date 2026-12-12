@@ -58,14 +58,12 @@ u32 floatBits(float v) {
 }
 
 ShaderRef makeBytecodeShader(std::span<const u32> words) {
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
+  ShaderBytecode code;
   const auto* first = reinterpret_cast<const u8*>(words.data());
   const auto* last = reinterpret_cast<const u8*>(words.data() + words.size());
-  shader.bytecode.bytes.assign(first, last);
-  shader.bytecode.hash = hashBytes(std::as_bytes(words));
-  shader.hash = shader.bytecode.hash;
-  return shader;
+  code.bytes.assign(first, last);
+  code.hash = hashBytes(std::as_bytes(words));
+  return ShaderRef::makeBytecode(code.hash, std::move(code));
 }
 
 // vs_2_0 combining a DEF literal at c199 with relative constant addressing
@@ -189,12 +187,8 @@ bool buildCase(const char* caseId, DrawDesc* outDesc) {
     psKey.stages[0].alphaArg1 = 0u;
     psKey.hash = 1u;
 
-    desc.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
-    desc.vertexShader.vertexKey = vsKey;
-    desc.vertexShader.hash = vsKey.hash;
-    desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-    desc.pixelShader.pixelKey = psKey;
-    desc.pixelShader.hash = psKey.hash;
+    desc.vertexShader = ShaderRef::makeFfpVertex(vsKey.hash, vsKey);
+    desc.pixelShader = ShaderRef::makeFfpPixel(psKey.hash, psKey);
     desc.rs.values[RS_ALPHA_TEST_ENABLE] = 0u;
     desc.rs.values[RS_FOG_ENABLE] = 0u;
     *outDesc = desc;

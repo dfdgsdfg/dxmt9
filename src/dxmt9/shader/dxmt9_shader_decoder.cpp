@@ -1136,8 +1136,11 @@ namespace {
 std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
     const ShaderRef& shader, bool vertex, const ShaderSourceContext& context) {
   SpirvModule module;
-  const auto bytes =
-      std::span<const u8>(shader.bytecode.bytes.data(), shader.bytecode.bytes.size());
+  const auto* shaderBytecode = shader.bytecode();
+  const auto bytes = shaderBytecode
+                         ? std::span<const u8>(shaderBytecode->bytes.data(),
+                                               shaderBytecode->bytes.size())
+                         : std::span<const u8>{};
   if (bytes.empty() || bytes.size() < sizeof(u32)) {
     return std::unexpected(DecoderRejectReason::Truncated);
   }
@@ -1146,7 +1149,7 @@ std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
   }
 
   const u64 bytecodeHash =
-      shader.bytecode.hash ? shader.bytecode.hash : hashBytes(std::as_bytes(bytes));
+      shaderBytecode->hash ? shaderBytecode->hash : hashBytes(std::as_bytes(bytes));
   // Only mix stage-relevant specialization bits into module.hash so the L1
   // sourceLibraries cache is not busted by unrelated MSAA / clip-plane changes.
   const u64 stageSalt =

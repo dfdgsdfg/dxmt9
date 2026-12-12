@@ -28,10 +28,9 @@ extern "C" D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice* d, const uin
       std::span<const std::byte>(reinterpret_cast<const std::byte*>(shaderBytecode.bytes.data()),
                                  shaderBytecode.bytes.size()));
 
-  dxmt9::core::ShaderRef ref;
-  ref.kind = dxmt9::core::ShaderRef::Kind::Bytecode;
-  ref.hash = shaderBytecode.hash;
-  ref.bytecode = std::move(shaderBytecode);
+  const auto shaderHash = shaderBytecode.hash;
+  dxmt9::core::ShaderRef ref =
+      dxmt9::core::ShaderRef::makeBytecode(shaderHash, std::move(shaderBytecode));
   maybeDumpShaderBytecode("shader", bytecode, wordCount, ref.hash);
 
   auto* shader = new D9CShader{d};

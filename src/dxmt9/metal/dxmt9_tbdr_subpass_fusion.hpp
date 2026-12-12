@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace dxmt9::direct_wire {
@@ -278,7 +279,6 @@ struct TbdrSubpassFusionRequest {
 };
 
 struct TbdrSubpassFusionPlan {
-  bool eligible = false;
   std::uint8_t physicalColorCount = 0u;
   std::array<std::uint64_t, kMaxPhysicalColorAttachments> physicalRtHandles{};
   // Logical -> physical color attachment map for subpass 0 (producer) and subpass 1 (consumer).
@@ -297,21 +297,22 @@ struct TbdrSubpassFusionPlan {
   std::uint8_t elidedStorePhysicalMask = 0u;
 };
 
-inline TbdrSubpassFusionPlan planTbdrSubpassFusion(const TbdrSubpassFusionRequest& req) noexcept {
+inline std::optional<TbdrSubpassFusionPlan> planTbdrSubpassFusion(
+    const TbdrSubpassFusionRequest& req) noexcept {
   TbdrSubpassFusionPlan plan{};
 
   if (req.producer.kind != ChunkPassDag::EventKind::Pass ||
       req.consumer.kind != ChunkPassDag::EventKind::Pass) {
-    return plan;
+    return std::nullopt;
   }
   if (req.producer.hitQuery || req.consumer.hitQuery || req.producer.readsAllTextures ||
       req.consumer.readsAllTextures || req.producer.isLookahead || req.consumer.isLookahead ||
       req.producer.openAtChunkEnd || req.producer.splitByPerN || req.consumer.splitByPerN) {
-    return plan;
+    return std::nullopt;
   }
   if (req.fusedProducerSlot >= 4u || !req.consumerReadsOnlyPixelAligned ||
       req.consumerUsesVertexSampleOnFused) {
-    return plan;
+    return std::nullopt;
   }
 
   const auto& fusedMeta = req.producerRts[req.fusedProducerSlot];
@@ -321,7 +322,7 @@ inline TbdrSubpassFusionPlan planTbdrSubpassFusion(const TbdrSubpassFusionReques
                                         : req.producer.rtOwningTex[req.fusedProducerSlot];
   if (fusedHandle == 0u || fusedOwning == 0u || !fusedMeta.pixelAligned1To1Consumer ||
       fusedMeta.liveAfterConsumer || fusedMeta.width == 0u || fusedMeta.height == 0u) {
-    return plan;
+    return std::nullopt;
   }
 
   // Consumer MUST actually sample the fused producer owning texture.
@@ -334,13 +335,13 @@ inline TbdrSubpassFusionPlan planTbdrSubpassFusion(const TbdrSubpassFusionReques
     }
   }
   if (!consumerSamplesFused) {
-    return plan;
+    return std::nullopt;
   }
 
   // Depth-stencil compatibility: either identical DS handle, or at least one pass has no DS.
   if (req.producer.dsHandle != 0u && req.consumer.dsHandle != 0u &&
       req.producer.dsHandle != req.consumer.dsHandle) {
-    return plan;
+    return std::nullopt;
   }
 
   // Check that consumer does not sample any OTHER producer RT that is not being tile-fused.
@@ -351,7 +352,7 @@ inline TbdrSubpassFusionPlan planTbdrSubpassFusion(const TbdrSubpassFusionReques
     for (std::uint8_t k = 0u;
          k < req.consumer.sampledTexCount && k < req.consumer.sampledTexIds.size(); ++k) {
       if (req.consumer.sampledTexIds[k] == otherOwning) {
-        return plan;
+        return std::nullopt;
       }
     }
   }
@@ -380,7 +381,7 @@ inline TbdrSubpassFusionPlan planTbdrSubpassFusion(const TbdrSubpassFusionReques
   for (std::size_t s = 0u; s < 4u; ++s) {
     if (req.producer.rtHandles[s] == 0u) continue;
     const std::uint8_t phys = assignPhysical(req.producer.rtHandles[s], req.producerRts[s]);
-    if (phys == kInvalidPhysicalAttachment) return TbdrSubpassFusionPlan{};
+    if (phys == kInvalidPhysicalAttachment) return std::nullopt;
     plan.producerLogicalToPhysical[s] = phys;
   }
 
@@ -392,30 +393,29 @@ inline TbdrSubpassFusionPlan planTbdrSubpassFusion(const TbdrSubpassFusionReques
     // the consumer explicitly overwrites a distinct output target.
     if (req.consumer.rtHandles[s] == fusedHandle ||
         (req.consumer.rtOwningTex[s] != 0u && req.consumer.rtOwningTex[s] == fusedOwning)) {
-      return TbdrSubpassFusionPlan{};
+      return std::nullopt;
     }
     const std::uint8_t phys = assignPhysical(req.consumer.rtHandles[s], req.consumerRts[s]);
-    if (phys == kInvalidPhysicalAttachment) return TbdrSubpassFusionPlan{};
+    if (phys == kInvalidPhysicalAttachment) return std::nullopt;
     plan.consumerLogicalToPhysical[s] = phys;
     consumerHasAnyOutput = true;
     maxConsumerOutputLogical = static_cast<std::uint8_t>(s);
   }
   if (!consumerHasAnyOutput) {
-    return TbdrSubpassFusionPlan{};
+    return std::nullopt;
   }
 
   const std::uint8_t tileReadLogical = static_cast<std::uint8_t>(maxConsumerOutputLogical + 1u);
   if (tileReadLogical >= kMaxPhysicalColorAttachments) {
-    return TbdrSubpassFusionPlan{};
+    return std::nullopt;
   }
 
   plan.consumerTileReadLogicalSlot = tileReadLogical;
   plan.consumerTileReadPhysicalSlot = plan.producerLogicalToPhysical[req.fusedProducerSlot];
   if (plan.consumerTileReadPhysicalSlot == kInvalidPhysicalAttachment) {
-    return TbdrSubpassFusionPlan{};
+    return std::nullopt;
   }
   plan.elidedStorePhysicalMask = static_cast<std::uint8_t>(1u << plan.consumerTileReadPhysicalSlot);
-  plan.eligible = true;
   return plan;
 }
 

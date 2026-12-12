@@ -168,12 +168,11 @@ std::array<u32, 15> makePs30Bytecode() {
 }
 
 ShaderRef makeBytecodeShaderRef(std::span<const u32> words) {
-  ShaderRef shader{};
-  shader.kind = ShaderRef::Kind::Bytecode;
+  ShaderBytecode code;
   const auto* base = reinterpret_cast<const u8*>(words.data());
-  shader.bytecode.bytes.assign(base, base + words.size_bytes());
-  shader.bytecode.hash = hashBytes(std::as_bytes(std::span<const u32>(words.data(), words.size())));
-  return shader;
+  code.bytes.assign(base, base + words.size_bytes());
+  code.hash = hashBytes(std::as_bytes(std::span<const u32>(words.data(), words.size())));
+  return ShaderRef::makeBytecode(0ull, std::move(code));
 }
 
 // Lighting + clip-plane + vertex blend + texcoord transform set.
@@ -329,8 +328,7 @@ void testMakeDrawShaderSourceIsDeterministic() {
   }
   {
     auto desc = makeFfpDrawDesc();
-    desc.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
-    desc.vertexShader.vertexKey = makeRepresentativeFfpVertexKey();
+    desc.vertexShader = ShaderRef::makeFfpVertex(0ull, makeRepresentativeFfpVertexKey());
     const auto context = makeContext(desc);
     assertByteStable(
         [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
@@ -339,8 +337,7 @@ void testMakeDrawShaderSourceIsDeterministic() {
   {
     DrawDesc desc{};
     desc.textures[0].handle = Handle{1};
-    desc.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-    desc.pixelShader.pixelKey = makeRepresentativeFfpPixelKey();
+    desc.pixelShader = ShaderRef::makeFfpPixel(0ull, makeRepresentativeFfpPixelKey());
     const auto context = makeContext(desc);
     assertByteStable(
         [&] { return dxmt9::drawshader::makeDrawShaderSource(context, false).value(); },

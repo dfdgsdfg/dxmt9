@@ -6,6 +6,7 @@
 #include "dxmt9_shader_decoder.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
 #include "dxmt9_vs_const_banks.hpp"
+#include "../../util/util_overloaded.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,11 +24,7 @@ namespace {
 
 using d3d9bc::D3DShaderStage;
 using d3d9bc::SpirvModule;
-
-template <class... Ts>
-struct Overloaded : Ts... {
-  using Ts::operator()...;
-};
+using ::dxmt9::util::Overloaded;
 
 void markTexcoord(shaders::VSOutLayout& layout, u32 index) noexcept {
   if (index < core::kMaxTextureStages) {

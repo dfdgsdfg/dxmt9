@@ -1,6 +1,7 @@
 #include "dxmt9_shader_ssa_ir.hpp"
 
 #include "dxmt9_shader_decoder.hpp"
+#include "../../util/util_overloaded.hpp"
 
 #include <algorithm>
 #include <array>
@@ -38,13 +39,7 @@ using translator::detail_::kD3DDeclUsagePSize;
 using translator::detail_::kD3DDeclUsageTexcoord;
 using translator::detail_::opcodeWritesFirstOperand;
 using translator::detail_::tokenHasRelativeAddressing;
-
-template <class... Ts>
-struct Overloaded : Ts... {
-  using Ts::operator()...;
-};
-template <class... Ts>
-Overloaded(Ts...) -> Overloaded<Ts...>;
+using ::dxmt9::util::Overloaded;
 
 struct RegKey {
   D3DRegisterKind kind = D3DRegisterKind::Unknown;

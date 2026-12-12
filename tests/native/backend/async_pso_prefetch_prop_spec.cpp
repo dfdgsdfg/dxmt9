@@ -77,10 +77,10 @@ void testDeterministicTransitions() {
   verifyInvariants(sched, keys);
 
   // Strict priority pop order: Urgent (2) must pop before Prefetch (1, 4).
-  std::uint64_t popped = 0u;
-  CompilePriority prio = CompilePriority::Prefetch;
-  check(sched.popNext(popped, prio), "pop urgent");
-  check(popped == 2u && prio == CompilePriority::Urgent, "key 2 popped as Urgent first");
+  const auto poppedUrgent = sched.popNext();
+  check(poppedUrgent.has_value(), "pop urgent");
+  check(poppedUrgent->key == 2u && poppedUrgent->priority == CompilePriority::Urgent,
+        "key 2 popped as Urgent first");
   check(sched.submitUrgent(2u) == UrgentSubmitOutcome::AttachedInFlight,
         "urgent attaches while key 2 is Compiling");
   check(sched.submitPrefetch(2u) == PrefetchSubmitOutcome::DedupAlreadyInFlight,
@@ -88,8 +88,10 @@ void testDeterministicTransitions() {
   verifyInvariants(sched, keys);
 
   // Start prefetch 1; while running, prefetchPendingCount counts 1 running + 1 queued (4).
-  check(sched.popNext(popped, prio), "pop prefetch 1");
-  check(popped == 1u && prio == CompilePriority::Prefetch, "key 1 popped as Prefetch");
+  const auto poppedPrefetch = sched.popNext();
+  check(poppedPrefetch.has_value(), "pop prefetch 1");
+  check(poppedPrefetch->key == 1u && poppedPrefetch->priority == CompilePriority::Prefetch,
+        "key 1 popped as Prefetch");
   check(sched.submitPrefetch(3u) == PrefetchSubmitOutcome::DroppedOverCap,
         "running prefetch still counts toward cap");
   verifyInvariants(sched, keys);
@@ -108,7 +110,7 @@ void testDeterministicTransitions() {
         "reject prefetch after shutdown");
   check(sched.submitUrgent(3u) == UrgentSubmitOutcome::RejectedShutdown,
         "reject urgent after shutdown");
-  check(!sched.popNext(popped, prio), "popNext empty after shutdown cancels prefetch");
+  check(!sched.popNext().has_value(), "popNext empty after shutdown cancels prefetch");
   check(sched.tryDestroy(), "destroy succeeds when quiescent");
   verifyInvariants(sched, keys);
 }
@@ -147,13 +149,11 @@ void testRandomizedPropertyTrace() {
         }
       } else if (action == 2u) {
         const bool hadUrgentBefore = sched.urgentQueuedCount() > 0u;
-        std::uint64_t outKey = 0u;
-        CompilePriority outPrio = CompilePriority::Prefetch;
-        if (sched.popNext(outKey, outPrio)) {
+        if (const auto popped = sched.popNext()) {
           if (hadUrgentBefore) {
-            check(outPrio == CompilePriority::Urgent, "prop: UrgentNoHeadOfLineBlock");
+            check(popped->priority == CompilePriority::Urgent, "prop: UrgentNoHeadOfLineBlock");
           }
-          inFlight.push_back(outKey);
+          inFlight.push_back(popped->key);
         }
       } else if (action == 3u) {
         if (!inFlight.empty()) {
@@ -168,10 +168,8 @@ void testRandomizedPropertyTrace() {
       verifyInvariants(sched, keys);
     }
     sched.beginShutdown();
-    std::uint64_t outKey = 0u;
-    CompilePriority outPrio = CompilePriority::Prefetch;
-    while (sched.popNext(outKey, outPrio)) {
-      inFlight.push_back(outKey);
+    while (const auto popped = sched.popNext()) {
+      inFlight.push_back(popped->key);
     }
     for (std::uint64_t k : inFlight) {
       check(sched.complete(k), "prop: drain remaining urgent jobs");

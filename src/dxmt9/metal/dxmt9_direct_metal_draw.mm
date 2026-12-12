@@ -105,7 +105,7 @@ __attribute__((visibility("default"))) bool directWireVerifyDirectPsoKeyParityFo
     }
     const auto expected = makeShaderVariantKey(view, colorFmts, blend, depthFmt, stencilFmt, false);
 
-    const auto decodedLayout = vs.kind == ShaderRef::Kind::FixedFunctionVertex
+    const auto decodedLayout = vs.isFfpVertex()
                                    ? dxmt9::ffp::decodeFixedFunctionVertexLayout(layout.vertexDecl)
                                    : std::optional<dxmt9::ffp::FixedFunctionVertexLayout>{};
     const u64 declHash =
@@ -130,10 +130,10 @@ __attribute__((visibility("default"))) bool directWireVerifyDirectPsoKeyParityFo
   };
 
   ShaderRef progVs{};
-  progVs.kind = ShaderRef::Kind::Bytecode;
+  progVs.payload = ShaderRef::BytecodePayload{};
   progVs.hash = 0x1122334455667788ull;
   ShaderRef progPs{};
-  progPs.kind = ShaderRef::Kind::Bytecode;
+  progPs.payload = ShaderRef::BytecodePayload{};
   progPs.hash = 0x8877665544332211ull;
   std::array<std::uint8_t, 20> shapes{};
   shapes[0] = 1u | (static_cast<std::uint8_t>(TextureType::Cube) << 1);
@@ -158,20 +158,14 @@ __attribute__((visibility("default"))) bool directWireVerifyDirectPsoKeyParityFo
   if (!checkParity(progVs, progPs, 0x102u, {87u, 87u, 0u, 0u}, 70u, 70u, 4u, shapes)) return false;
 
   s.reset();
-  ShaderRef ffpVs{};
-  ffpVs.kind = ShaderRef::Kind::FixedFunctionVertex;
   FfpVertexKey vk{};
   vk.lightingEnabled = true;
   vk.hash = 0xaaaa111122223333ull;
-  ffpVs.vertexKey = vk;
-  ffpVs.hash = vk.hash;
-  ShaderRef ffpPs{};
-  ffpPs.kind = ShaderRef::Kind::FixedFunctionPixel;
+  ShaderRef ffpVs = ShaderRef::makeFfpVertex(vk.hash, vk);
   FfpPixelKey pk{};
   pk.stages[0].colorOp = static_cast<u32>(TextureOp::Modulate);
   pk.hash = 0xbbbb111122223333ull;
-  ffpPs.pixelKey = pk;
-  ffpPs.hash = pk.hash;
+  ShaderRef ffpPs = ShaderRef::makeFfpPixel(pk.hash, pk);
   s.nonNullTextureMask = 0x1u;
   s.textures[0] = Handle{10};
   return checkParity(ffpVs, ffpPs, 0x102u, {87u, 0u, 0u, 0u}, 70u, 0u, 1u, shapes);
@@ -1305,7 +1299,7 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
   constexpr std::uint32_t kAllFragmentMask = (1u << kMaxFragmentSamplers) - 1u;
   constexpr std::uint32_t kAllVertexMask = ((1u << kMaxVertexTextureSamplers) - 1u)
                                            << kVertexTextureSampler0;
-  if (ref.kind != core::ShaderRef::Kind::Bytecode) {
+  if (!ref.isBytecode()) {
     CachedShaderUsage fallback{};
     fallback.constants.unknown = false;
     return fallback;
@@ -1316,7 +1310,7 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
   auto& bounds = result.constants;
   result.samplerMask = vertex ? kAllVertexMask : kAllFragmentMask;
   const auto module = translator::detail_::translateD3DBytecodeToSpirv(ref, vertex, {});
-  if (!ref.bytecode.bytes.empty() && !module.words.empty()) {
+  if (const auto* bc = ref.bytecode(); bc && !bc->bytes.empty() && !module.words.empty()) {
     const auto usage = translator::detail_::collectConstantUsage(module);
     bounds.floatCount = static_cast<std::uint16_t>(std::min(usage.floatCount, 65535u));
     bounds.intCount = static_cast<std::uint16_t>(std::min(usage.intCount, 65535u));
@@ -1739,7 +1733,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             pfFacts.frequencies[i] = currentState.streams[i].frequency;
             if (currentState.streams[i].handle) pfFacts.nonNullMask |= (1u << i);
           }
-          if (vsRef.kind == ShaderRef::Kind::Bytecode) {
+          if (vsRef.isBytecode()) {
             prefetchUseStageIn = shaders::buildProgrammableVertexDescriptorSpec(
                 cachedDeclSnapshot_, vsUsage.vertexInputs, pfFacts, false, 0, prefetchStageInSpec);
           } else {
@@ -1788,9 +1782,9 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         keyInput.psUsedSamplerMask = psUsage.samplerMask & 0xffffu;
         {
           bool usesTypes = true;
-          if (psRef.bytecode.bytes.size() >= 4u) {
+          if (const auto* bc = psRef.bytecode(); bc && bc->bytes.size() >= 4u) {
             std::uint32_t ver = 0u;
-            std::memcpy(&ver, psRef.bytecode.bytes.data(), sizeof(ver));
+            std::memcpy(&ver, bc->bytes.data(), sizeof(ver));
             usesTypes = (ver & 0xffffu) < 0x0200u;
           }
           keyInput.psUsesTextureTypes = usesTypes;
@@ -2283,14 +2277,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if (s.vertexShader) layout.vertexShader = cachedVsRef_;
       if (s.pixelShader) layout.pixelShader = cachedPsRef_;
       if (!s.vertexShader) {
-        layout.vertexShader.kind = ShaderRef::Kind::FixedFunctionVertex;
-        layout.vertexShader.vertexKey = vertexKey(s);
-        layout.vertexShader.hash = layout.vertexShader.vertexKey->hash;
+        auto key = vertexKey(s);
+        layout.vertexShader = ShaderRef::makeFfpVertex(key.hash, key);
       }
       if (!s.pixelShader) {
-        layout.pixelShader.kind = ShaderRef::Kind::FixedFunctionPixel;
-        layout.pixelShader.pixelKey = pixelKey(s, pool, texHandleCache_);
-        layout.pixelShader.hash = layout.pixelShader.pixelKey->hash;
+        auto key = pixelKey(s, pool, texHandleCache_);
+        layout.pixelShader = ShaderRef::makeFfpPixel(key.hash, key);
       }
       layout.clipPlaneMask = clipMask;
       for (unsigned i = 0; i < kMaxStreams; ++i) {
@@ -2377,17 +2369,15 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if (s.vertexShader) {
         vsRefPtr = &cachedVsRef_;
       } else {
-        localVsRef.kind = ShaderRef::Kind::FixedFunctionVertex;
-        localVsRef.vertexKey = vertexKey(s);
-        localVsRef.hash = localVsRef.vertexKey->hash;
+        auto key = vertexKey(s);
+        localVsRef = ShaderRef::makeFfpVertex(key.hash, key);
         vsRefPtr = &localVsRef;
       }
       if (s.pixelShader) {
         psRefPtr = &cachedPsRef_;
       } else {
-        localPsRef.kind = ShaderRef::Kind::FixedFunctionPixel;
-        localPsRef.pixelKey = pixelKey(s, pool, texHandleCache_);
-        localPsRef.hash = localPsRef.pixelKey->hash;
+        auto key = pixelKey(s, pool, texHandleCache_);
+        localPsRef = ShaderRef::makeFfpPixel(key.hash, key);
         psRefPtr = &localPsRef;
       }
       u64 declHash = 0u;
@@ -2451,9 +2441,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if (s.pixelShader) {
         keyInput.psUsedSamplerMask = cachedPsUsage_.samplerMask & 0xffffu;
         bool usesTypes = true;
-        if (psRefPtr->bytecode.bytes.size() >= 4u) {
+        if (const auto* bc = psRefPtr->bytecode(); bc && bc->bytes.size() >= 4u) {
           std::uint32_t ver = 0u;
-          std::memcpy(&ver, psRefPtr->bytecode.bytes.data(), sizeof(ver));
+          std::memcpy(&ver, bc->bytes.data(), sizeof(ver));
           usesTypes = (ver & 0xffffu) < 0x0200u;
         }
         keyInput.psUsesTextureTypes = usesTypes;
@@ -2470,9 +2460,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                             ? cachedPsUsage_.psLivenessWithFog
                             : cachedPsUsage_.psLivenessNoFog;
         resolvedVsOut.pointSize = isPointPrim;
-      } else if (!s.pixelShader && psRefPtr->pixelKey.has_value()) {
+      } else if (!s.pixelShader && psRefPtr->pixelKey() != nullptr) {
         resolvedVsOut = drawshader::resolveFfpPixelVaryingLiveness(
-            *psRefPtr->pixelKey, s.nonNullTextureMask, key.fogActive, debug::disableFog());
+            *psRefPtr->pixelKey(), s.nonNullTextureMask, key.fogActive, debug::disableFog());
         resolvedVsOut.pointSize = isPointPrim;
       }
     }
