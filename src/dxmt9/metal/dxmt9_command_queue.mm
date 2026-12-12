@@ -333,7 +333,7 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
 
 void CommandQueue::resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults) {
   if (!drainDirectEncodeQueue()) return;
-  direct_wire::clearDirectWireActiveOcclusionScope(*this);
+  clearActiveOcclusionScope();
   {
     std::lock_guard lock(mutex_);
     directEncodeDefaults_ = defaults;
@@ -723,10 +723,6 @@ core::PresentId CommandQueue::registerPresenter(Presenter* presenter) noexcept {
   }
   try {
     std::lock_guard lock(presenterRegistryMutex_);
-    if (testOnlyFailNextPresenterRegistration_) {
-      testOnlyFailNextPresenterRegistration_ = false;
-      return {};
-    }
     std::uint32_t slotIndex = 0;
     if (presenterFreeHead_ >= 0) {
       slotIndex = static_cast<std::uint32_t>(presenterFreeHead_);
@@ -738,7 +734,6 @@ core::PresentId CommandQueue::registerPresenter(Presenter* presenter) noexcept {
     }
     auto& slot = presenterSlots_[slotIndex];
     slot.presenter = presenter;
-    slot.pendingToken.reset();
     // Generation is bumped on free; the current value is what the caller
     // observes for this allocation lifetime.
     return core::PresentId{encodePresentId(slotIndex, slot.generation)};
@@ -762,7 +757,6 @@ void CommandQueue::unregisterPresenter(core::PresentId id) noexcept {
       return;
     }
     slot.presenter = nullptr;
-    slot.pendingToken.reset();
     // Bump generation so any in-flight PresentId carrying the old value
     // resolves to nullptr in lookupPresenter — the encoder will skip the
     // present rather than reach into a destroyed Presenter.
@@ -789,50 +783,6 @@ Presenter* CommandQueue::lookupPresenter(core::PresentId id) const {
     return nullptr;
   }
   return slot.presenter;
-}
-
-void CommandQueue::stashDrawableToken(core::PresentId id,
-                                      std::shared_ptr<PresentDrawableToken> token) {
-  if (!id) {
-    return;
-  }
-  std::lock_guard lock(presenterRegistryMutex_);
-  const std::uint32_t slotIndex = decodePresentIdSlot(id);
-  if (slotIndex >= presenterSlots_.size()) {
-    return;
-  }
-  auto& slot = presenterSlots_[slotIndex];
-  if (slot.generation != decodePresentIdGeneration(id)) {
-    return;
-  }
-  // Async and sync-on-submit acquisition both use a null token as their
-  // normal fallback result. That is not a StashToken transition.
-  if (!token) {
-    DXMT_ASSERT(!slot.pendingToken.occupied());
-    return;
-  }
-  // TLA+: DrawableToken!StashToken. Never overwrite a token that has not
-  // reached the single-use Take transition.
-  const bool stashed = slot.pendingToken.stash(std::move(token));
-  DXMT_ASSERT(stashed);
-  if (!stashed) return;
-}
-
-std::shared_ptr<PresentDrawableToken> CommandQueue::takeDrawableToken(core::PresentId id) {
-  if (!id) {
-    return {};
-  }
-  std::lock_guard lock(presenterRegistryMutex_);
-  const std::uint32_t slotIndex = decodePresentIdSlot(id);
-  if (slotIndex >= presenterSlots_.size()) {
-    return {};
-  }
-  auto& slot = presenterSlots_[slotIndex];
-  if (slot.generation != decodePresentIdGeneration(id)) {
-    return {};
-  }
-  // TLA+: DrawableToken!Take / NoUseAfterTake.
-  return slot.pendingToken.take();
 }
 
 }  // namespace dxmt9

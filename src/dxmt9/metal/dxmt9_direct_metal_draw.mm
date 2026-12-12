@@ -542,9 +542,6 @@ struct DirectRenderEncoder {
 #pragma clang diagnostic pop
 };
 
-std::mutex adapterMutex;
-std::unordered_map<const CommandQueue*, DirectDrawResourceAdapter> adapters;
-
 bool has(DirectDirtyMask mask, DirectDirtyMask bit) {
   return (mask & bit) != DirectDirtyMask::None;
 }
@@ -1311,21 +1308,6 @@ u64 vertexCount(u32 type, u32 primitives) {
   }
 }
 }  // namespace
-
-void registerDirectDrawResourceAdapter(const CommandQueue& queue,
-                                       DirectDrawResourceAdapter adapter) {
-  std::lock_guard lock(adapterMutex);
-  adapters.insert_or_assign(&queue, adapter);
-}
-void unregisterDirectDrawResourceAdapter(const CommandQueue& queue) noexcept {
-  std::lock_guard lock(adapterMutex);
-  adapters.erase(&queue);
-}
-DirectDrawResourceAdapter lookupDirectDrawResourceAdapter(const CommandQueue& queue) noexcept {
-  std::lock_guard lock(adapterMutex);
-  const auto it = adapters.find(&queue);
-  return it == adapters.end() ? DirectDrawResourceAdapter{} : it->second;
-}
 
 MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsage(
     const core::ShaderRef& ref, bool vertex) {

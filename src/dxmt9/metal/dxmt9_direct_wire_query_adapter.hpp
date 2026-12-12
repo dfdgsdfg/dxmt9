@@ -4,14 +4,11 @@
 #include "dxmt9/query_occlusion.hpp"
 #include "dxmt9/device_c.h"
 
-namespace dxmt9 {
-class CommandQueue;
-}
-
 namespace dxmt9::direct_wire {
 
-// Cold Encode-thread bridges. The registration owner must unregister only
-// after the direct FIFO is quiescent; userdata remains borrowed until then.
+// Cold Encode-thread bridges stored directly on CommandQueue. The registration
+// owner must unregister only after the direct FIFO is quiescent; userdata
+// remains borrowed until then.
 struct DirectQueryIssueOutcome {
   bool ok = false;
   bool occlusionScopeChanged = false;
@@ -24,12 +21,6 @@ struct DirectQueryIssueAdapter {
   bool (*isOcclusionQuery)(void* userdata, std::uint64_t queryIdentity) noexcept = nullptr;
   void* userdata = nullptr;
 };
-void registerDirectQueryIssueAdapter(const CommandQueue&, DirectQueryIssueAdapter);
-void unregisterDirectQueryIssueAdapter(const CommandQueue&) noexcept;
-DirectQueryIssueAdapter lookupDirectQueryIssueAdapter(const CommandQueue&) noexcept;
-void setDirectWireActiveOcclusionScope(const CommandQueue&, query::OcclusionScopeRef);
-query::OcclusionScopeRef getDirectWireActiveOcclusionScope(const CommandQueue&);
-void clearDirectWireActiveOcclusionScope(const CommandQueue&) noexcept;
 
 struct DirectPresentDescAdapter {
   bool (*buildSwapDesc)(void* userdata, const D9CCommandChunkWirePresent& wirePresent,
@@ -37,8 +28,5 @@ struct DirectPresentDescAdapter {
                         std::uint64_t presentOrdinal, core::SwapDesc& out) noexcept = nullptr;
   void* userdata = nullptr;
 };
-void registerDirectPresentDescAdapter(const CommandQueue&, DirectPresentDescAdapter);
-void unregisterDirectPresentDescAdapter(const CommandQueue&) noexcept;
-DirectPresentDescAdapter lookupDirectPresentDescAdapter(const CommandQueue&) noexcept;
 
 }  // namespace dxmt9::direct_wire
