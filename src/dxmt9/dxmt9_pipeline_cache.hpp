@@ -12,7 +12,7 @@
 
 #include "dxmt9/core.hpp"
 #include "dxmt9_draw_shader.hpp"
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 
 #include <array>
 #include <atomic>

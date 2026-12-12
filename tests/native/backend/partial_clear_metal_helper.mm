@@ -5,7 +5,7 @@
 
 #import <Metal/Metal.h>
 
-#include "../../../src/winemetal/winemetal.h"
+#include "../../../src/dxmt9/dxmt9_metal_types.h"
 
 #include <cstdint>
 #include <cstring>

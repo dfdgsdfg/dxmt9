@@ -202,10 +202,10 @@ namespace {
 // available. Used by Factory(BackendLimits) for tests that exercise the
 // real Metal backend without going through dxmt9c_factory_create().
 std::shared_ptr<dxmt9::Device> bootstrapDeviceForTests(BackendLimits limits) {
-  auto wmtDevices = WMT::CopyAllDevices();
-  if (wmtDevices && wmtDevices.count() > 0) {
+  auto wmtDevice = WMT::CopyDefaultDevice();
+  if (wmtDevice) {
     dxmt9::DEVICE_DESC desc{};
-    desc.device = WMT::Device{wmtDevices.object(0)};
+    desc.device = WMT::Device{wmtDevice};
     desc.limits = limits;
     if (auto upper = dxmt9::CreateDXMT9Device(desc)) {
       return std::shared_ptr<dxmt9::Device>(std::move(upper));

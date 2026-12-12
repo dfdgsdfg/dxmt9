@@ -6,7 +6,7 @@
 // the call, and all backing writes use arena-locked production upload APIs.
 
 #include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
-#include "../../../src/winemetal/Metal.hpp"
+#include "../../../src/dxmt9/dxmt9_metal_handle.hpp"
 
 #include <algorithm>
 #include <array>
@@ -832,12 +832,12 @@ void testArenaBatchKeepsOneSharedLock() {
 int main() {
   try {
     // Keep the owning device array alive for every WMT allocation and Pool.
-    auto devices = WMT::CopyAllDevices();
-    if (!devices || devices.count() == 0u) {
+    auto ownedDevice = WMT::CopyDefaultDevice();
+    if (!ownedDevice) {
       std::cerr << "SKIP: no Metal device\n";
       return 77;
     }
-    const auto device = devices.object(0u);
+    const WMT::Device device = ownedDevice;
     testCurrentVersionObservation(device);
     testNonversionedVersionObservation(device);
     testFreshFootprintComparison(device);

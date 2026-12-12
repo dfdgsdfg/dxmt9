@@ -7,7 +7,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <objc/message.h>
 
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 
 #include <algorithm>
 #include <cstddef>

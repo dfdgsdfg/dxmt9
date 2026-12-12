@@ -159,7 +159,7 @@
 #include "dxmt9_residency_set.hpp"
 #include "dxmt9_resource_lifetime.hpp"
 #include "dxmt9_upload_arena_lock_diag.hpp"
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 
 #include <array>
 #include <atomic>

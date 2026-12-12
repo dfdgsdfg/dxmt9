@@ -16,12 +16,8 @@ CPP_EXTS = {".cpp", ".hpp", ".mm"}
 
 # Grandfathered existing violations; no new files may be added to these sets.
 LEGACY_TAB_FILES: set[str] = set()
-LEGACY_NO_PRAGMA_ONCE = {
-    "src/winemetal/winemetal.h",
-}
-LEGACY_RESERVED_GUARD = {
-    "src/winemetal/winemetal.h",
-}
+LEGACY_NO_PRAGMA_ONCE: set[str] = set()
+LEGACY_RESERVED_GUARD: set[str] = set()
 LEGACY_C_INCLUDES_HPP = {
     "src/winemetal/main.c",
 }

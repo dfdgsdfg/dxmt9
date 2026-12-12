@@ -27,7 +27,7 @@
 // bounded, one-time-transition race is accepted rather than retrofitted.
 
 #include "dxmt9_archive_prewarm.hpp"
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 
 #include <atomic>
 #include <functional>

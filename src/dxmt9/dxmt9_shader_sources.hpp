@@ -4,7 +4,7 @@
 // backend_metal.mm's anonymous namespace so PipelineCache + Presenter + any
 // other consumer can call them without pulling in the full backend TU.
 
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 
 #include <cstdint>
 #include <span>

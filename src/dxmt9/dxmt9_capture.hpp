@@ -1,7 +1,7 @@
 #pragma once
 
 #include "dxmt9/core.hpp"
-#include "../winemetal/winemetal.h"
+#include "dxmt9_metal_types.h"
 
 #include <optional>
 #include <span>

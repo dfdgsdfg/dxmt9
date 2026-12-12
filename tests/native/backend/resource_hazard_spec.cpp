@@ -19,6 +19,7 @@
 #include "dxmt9/device_c.h"
 #include "dxmt9/dxmt9_device.hpp"
 #include "../../../src/dxmt9/dxmt9_presenter.hpp"
+#include "../../../src/dxmt9/dxmt9_queue.hpp"
 #include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
 
 namespace {

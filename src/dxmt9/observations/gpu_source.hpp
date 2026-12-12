@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../winemetal/winemetal.h"
+#include "../dxmt9_metal_types.h"
 #include <cstdint>
 
 namespace dxmt9::observations {

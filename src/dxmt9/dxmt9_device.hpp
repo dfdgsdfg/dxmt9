@@ -7,7 +7,7 @@
 // hold a shared_ptr to it. The Device owns the WMT Metal device, the command
 // queue, and the backend implementation (built around WMT wrappers).
 
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/attachment_contents.hpp"
 #include "dxmt9_command_queue.hpp"

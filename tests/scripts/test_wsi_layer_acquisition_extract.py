@@ -237,7 +237,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         self.assertIn("std::lock_guard wsiLock(wsiMutex_)", cancel_mirror)
 
         legacy = (
-            REPO_ROOT / "src" / "dxmt9" / "dxmt9_presenter_macdrv.cpp"
+            REPO_ROOT / "src" / "dxmt9" / "dxmt9_presenter_macdrv.mm"
         ).read_text(encoding="utf-8")
         self.assertIn("LegacyHostViewClaimRegistry", legacy)
         self.assertIn("releaseLegacyHostViewClaim", legacy)
@@ -246,16 +246,13 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
             legacy.index("WMT::MacdrvMetalView{acquisition.metalViewHandle}.release"),
         )
 
-        provider = (
-            REPO_ROOT / "src" / "winemetal" / "unix" / "winemetal_private_api.mm"
-        ).read_text(encoding="utf-8")
-        create = provider[
-            provider.index('extern "C" obj_handle_t CreateMetalViewFromHWND') :
-            provider.index('extern "C" void ReleaseMetalView')
+        create = legacy[
+            legacy.index('extern "C" obj_handle_t CreateMetalViewFromHWND') :
+            legacy.index('extern "C" void ReleaseMetalView')
         ]
         self.assertLess(
             create.index("if (!win_data->client_cocoa_view)"),
-            create.index("pfn_create_metal_view(win_data->client_cocoa_view"),
+            create.index("pfn_create_metal_view(\n      win_data->client_cocoa_view"),
         )
 
         boundary = (
