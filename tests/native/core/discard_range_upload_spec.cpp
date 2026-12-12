@@ -66,7 +66,7 @@ void testDiscardLockRoutingFollowsEnv() {
   {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
     auto* buffer =
-        dxmt9c_device_create_vertex_buffer(&cDevice, 256, kUsageDynamic, 0, kPoolDefault);
+        dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0, kPoolDefault, nullptr);
     check(buffer != nullptr, "create Default+Dynamic buffer");
 
     void* data = nullptr;
@@ -136,7 +136,7 @@ void testNoOverwriteRoutingUnaffectedByEnv() {
   {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
     auto* buffer =
-        dxmt9c_device_create_vertex_buffer(&cDevice, 256, kUsageDynamic, 0, kPoolDefault);
+        dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0, kPoolDefault, nullptr);
     check(buffer != nullptr, "create Default+Dynamic buffer for NOOVERWRITE");
 
     void* data = nullptr;
@@ -185,7 +185,7 @@ void testManagedDiscardRoutingUnaffectedByEnv() {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
     // Managed buffers are never Dynamic in this fixture; DISCARD on Managed
     // must always take the full-shadow path regardless of the env.
-    auto* buffer = dxmt9c_device_create_vertex_buffer(&cDevice, 64, 0, 0, kPoolManaged);
+    auto* buffer = dxmt9c_device_create_vertex_buffer_shared(&cDevice, 64, 0, 0, kPoolManaged, nullptr);
     check(buffer != nullptr, "create Managed buffer for DISCARD");
 
     void* data = nullptr;
@@ -222,7 +222,7 @@ void testPlainDefaultDiscardRoutingUnaffectedByEnv() {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
     // Default pool without D3DUSAGE_DYNAMIC: discardRange requires Dynamic,
     // so this must always take the full-shadow path regardless of the env.
-    auto* buffer = dxmt9c_device_create_vertex_buffer(&cDevice, 64, 0, 0, kPoolDefault);
+    auto* buffer = dxmt9c_device_create_vertex_buffer_shared(&cDevice, 64, 0, 0, kPoolDefault, nullptr);
     check(buffer != nullptr, "create plain Default buffer for DISCARD");
 
     void* data = nullptr;
@@ -260,7 +260,7 @@ void testReadonlyDiscardUnlockUploadsNothingRegardlessOfEnv() {
   {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
     auto* buffer =
-        dxmt9c_device_create_vertex_buffer(&cDevice, 256, kUsageDynamic, 0, kPoolDefault);
+        dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0, kPoolDefault, nullptr);
     check(buffer != nullptr, "create Default+Dynamic buffer for readonly");
 
     void* data = nullptr;

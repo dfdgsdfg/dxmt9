@@ -34,7 +34,7 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
   pp.backBufferCount = 1u;
   pp.swapEffect = 1u;  // DISCARD
   pp.windowed = 1u;
-  D9CDevice* dev = dxmt9c_factory_create_device(fac, 0u, &pp, 0x40u, nullptr);
+  D9CDevice* dev = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &_dev) == 0 ? _dev : nullptr; }());
   require(dev != nullptr, "device creation succeeded");
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
   require(
@@ -138,13 +138,13 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   pp.backBufferCount = 1u;
   pp.swapEffect = 1u;  // DISCARD
   pp.windowed = 1u;
-  D9CDevice* dev = dxmt9c_factory_create_device(fac, 0u, &pp, 0x40u, nullptr);
+  D9CDevice* dev = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &_dev) == 0 ? _dev : nullptr; }());
   require(dev != nullptr, "device creation succeeded");
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
   dev->commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
 
   // D3DPOOL_DEFAULT (0), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY (0x208)
-  D9CBuffer* buf = dxmt9c_device_create_vertex_buffer(dev, 64u, 0x208u, 0u, 0u);
+  D9CBuffer* buf = dxmt9c_device_create_vertex_buffer_shared(dev, 64u, 0x208u, 0u, 0u, nullptr);
   require(buf != nullptr, "vertex buffer created");
   require(buf->wireIdentity.objectId != 0u && buf->wireIdentity.generation != 0u,
           "buffer wireIdentity populated");

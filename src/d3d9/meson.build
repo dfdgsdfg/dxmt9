@@ -7,7 +7,6 @@ dxmt9_frontend_core_srcs = files(
   'core/core_low4gb_backing.cpp',
   'core/core_present.cpp',
   'core/core_resources.cpp',
-  'core/core_state.cpp',
   'core/core_surface.cpp',
   'core/core_texture.cpp',
 )
@@ -16,6 +15,7 @@ dxmt9_frontend_core_test_srcs = files(
   'core/com.cpp',
   'core/core_factory_test.cpp',
   'core/core_ffp_keys.cpp',
+  'core/core_state.cpp',
   'core/core_state_test.cpp',
 )
 

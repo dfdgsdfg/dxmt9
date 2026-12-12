@@ -1072,10 +1072,6 @@ DXMT9_NODISCARD int32_t dxmt9c_factory_get_caps(D9CFactory*, uint32_t adapter, D
 DXMT9_NODISCARD int32_t dxmt9c_factory_get_adapter_luid(D9CFactory*, uint32_t adapter,
                                                         uint32_t* lowPart, int32_t* highPart);
 
-DXMT9_NODISCARD D9CDevice* dxmt9c_factory_create_device(D9CFactory*, uint32_t adapter,
-                                                        const D9CPresentParams*,
-                                                        uint32_t behaviorFlags,
-                                                        const D9CDisplayModeEx* fullscreenMode);
 DXMT9_NODISCARD int32_t dxmt9c_factory_create_device2(D9CFactory*, uint32_t adapter,
                                                       const D9CPresentParams*,
                                                       uint32_t behaviorFlags,
@@ -1149,22 +1145,6 @@ DXMT9_NODISCARD int32_t dxmt9c_swapchain_teardown_wsi_surface(D9CSwapChain*);
 
 /* ── resource creation ───────────────────────────────────────────────────── */
 
-DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_texture(D9CDevice*, uint32_t w, uint32_t h,
-                                                         uint32_t levels, uint32_t usage,
-                                                         uint32_t fmt, uint32_t pool);
-DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_cube_texture(D9CDevice*, uint32_t size,
-                                                              uint32_t levels, uint32_t usage,
-                                                              uint32_t fmt, uint32_t pool);
-DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_volume_texture(D9CDevice*, uint32_t w, uint32_t h,
-                                                                uint32_t d, uint32_t levels,
-                                                                uint32_t usage, uint32_t fmt,
-                                                                uint32_t pool);
-DXMT9_NODISCARD D9CBuffer* dxmt9c_device_create_vertex_buffer(D9CDevice*, uint32_t length,
-                                                              uint32_t usage, uint32_t fvf,
-                                                              uint32_t pool);
-DXMT9_NODISCARD D9CBuffer* dxmt9c_device_create_index_buffer(D9CDevice*, uint32_t length,
-                                                             uint32_t usage, uint32_t fmt,
-                                                             uint32_t pool);
 DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice*, uint32_t w, uint32_t h,
                                                                 uint32_t levels, uint32_t usage,
                                                                 uint32_t fmt, uint32_t pool,
@@ -1275,7 +1255,6 @@ DXMT9_NODISCARD int32_t dxmt9c_vdecl_get_wire_identity(D9CVertexDecl*, D9CWireOb
 void dxmt9c_query_addref(D9CQuery*);
 uint32_t dxmt9c_query_release(D9CQuery*);
 DXMT9_NODISCARD int32_t dxmt9c_query_get_wire_identity(D9CQuery*, D9CWireObjectIdentity* out);
-DXMT9_NODISCARD int32_t dxmt9c_query_get_data(D9CQuery*, void* data, uint32_t size, uint32_t flags);
 DXMT9_NODISCARD int32_t dxmt9c_query_get_data_wait_hint(D9CQuery*, void* data, uint32_t size,
                                                         uint32_t flags, uint64_t* outWaitTarget,
                                                         uint32_t* outWaitKind, uint32_t* outEpoch);

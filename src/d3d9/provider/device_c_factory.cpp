@@ -286,16 +286,6 @@ extern "C" int32_t dxmt9c_factory_get_adapter_luid(D9CFactory* f, uint32_t adapt
   return dxmt9::core::D3D_OK;
 }
 
-extern "C" D9CDevice* dxmt9c_factory_create_device(D9CFactory* f, uint32_t adapter,
-                                                   const D9CPresentParams* pp,
-                                                   uint32_t behaviorFlags,
-                                                   const D9CDisplayModeEx* fullscreen) {
-  D9CDevice* device = nullptr;
-  const int32_t hr =
-      dxmt9c_factory_create_device2(f, adapter, pp, behaviorFlags, fullscreen, &device);
-  return hr == dxmt9::core::D3D_OK ? device : nullptr;
-}
-
 extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter,
                                                  const D9CPresentParams* pp, uint32_t behaviorFlags,
                                                  const D9CDisplayModeEx* fullscreen,

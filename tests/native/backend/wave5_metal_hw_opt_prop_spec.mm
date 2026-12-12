@@ -176,7 +176,7 @@ struct Fixture {
         .flags = 0x2u,                 // D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL
         .presentationInterval = 0x80000000u,
     };
-    device = dxmt9c_factory_create_device(factory, 0, &params, 0, nullptr);
+    device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
     check(device && device->directWireEnabled, "device with DirectWire");
     D9CCommandChunkNegotiation negotiation{};
     negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
@@ -186,8 +186,8 @@ struct Fixture {
     check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0, "negotiate chunk");
     target = dxmt9c_device_get_render_target(device, 0);
     depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
-    vb = dxmt9c_device_create_vertex_buffer(device, 8 * sizeof(Vertex), 0, 0x44, 0);
-    ib16 = dxmt9c_device_create_index_buffer(device, 24, 0, 101, 0);
+    vb = dxmt9c_device_create_vertex_buffer_shared(device, 8 * sizeof(Vertex), 0, 0x44, 0, nullptr);
+    ib16 = dxmt9c_device_create_index_buffer_shared(device, 24, 0, 101, 0, nullptr);
     check(target && depth && vb && ib16, "fixture objects");
   }
 
@@ -733,8 +733,8 @@ void testSuite4UploadRingAndMirrorDedup() {
   Fixture f;
   if ([dev hasUnifiedMemory]) {
     // 64x64 A8R8G8B8 = 16 KiB (>= kMinManagedMirrorReleaseBytes): eligible for mirror release.
-    D9CTexture* mngArgb = dxmt9c_device_create_texture(f.device, 64, 64, 1, 0, kD3DFmtA8R8G8B8,
-                                                       1 /*D3DPOOL_MANAGED*/);
+    D9CTexture* mngArgb = dxmt9c_device_create_texture_shared(f.device, 64, 64, 1, 0, kD3DFmtA8R8G8B8,
+                                                       1 /*D3DPOOL_MANAGED*/, nullptr);
     check(mngArgb != nullptr, "create Managed A8R8G8B8 texture");
     D9CLockedRect lr{};
     check(dxmt9c_texture_lock_rect(mngArgb, 0, &lr, nullptr, 0) == 0 && lr.bits != nullptr,
@@ -769,7 +769,7 @@ void testSuite4UploadRingAndMirrorDedup() {
 
     // Tiny (<16 KiB) Managed texture keeps its CPU mirror to avoid GPU readback stalls.
     D9CTexture* mngTiny =
-        dxmt9c_device_create_texture(f.device, 8, 8, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/);
+        dxmt9c_device_create_texture_shared(f.device, 8, 8, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/, nullptr);
     check(mngTiny != nullptr, "create tiny Managed A8R8G8B8 texture");
     D9CLockedRect tlr{};
     check(dxmt9c_texture_lock_rect(mngTiny, 0, &tlr, nullptr, 0) == 0 && tlr.bits != nullptr,
@@ -781,8 +781,8 @@ void testSuite4UploadRingAndMirrorDedup() {
     dxmt9c_texture_release(mngTiny);
 
     // Non-identical format (X8R8G8B8 alpha-forced) keeps its CPU mirror intact.
-    D9CTexture* mngXrgb = dxmt9c_device_create_texture(f.device, 64, 64, 1, 0, kD3DFmtX8R8G8B8,
-                                                       1 /*D3DPOOL_MANAGED*/);
+    D9CTexture* mngXrgb = dxmt9c_device_create_texture_shared(f.device, 64, 64, 1, 0, kD3DFmtX8R8G8B8,
+                                                       1 /*D3DPOOL_MANAGED*/, nullptr);
     check(mngXrgb != nullptr, "create Managed X8R8G8B8 texture");
     D9CLockedRect xlr{};
     check(dxmt9c_texture_lock_rect(mngXrgb, 0, &xlr, nullptr, 0) == 0 && xlr.bits != nullptr,
@@ -798,8 +798,8 @@ void testSuite4UploadRingAndMirrorDedup() {
     // unretained CB must keep the destination MTLTexture/MTLHeap alive until
     // GPU completion (prevents MTLDebugCommandBuffer preCommit dealloc fault).
     for (int iter = 0; iter < 8; ++iter) {
-      D9CTexture* tmpTex = dxmt9c_device_create_texture(f.device, 32, 32, 1, 0, kD3DFmtA8R8G8B8,
-                                                        1 /*D3DPOOL_MANAGED*/);
+      D9CTexture* tmpTex = dxmt9c_device_create_texture_shared(f.device, 32, 32, 1, 0, kD3DFmtA8R8G8B8,
+                                                        1 /*D3DPOOL_MANAGED*/, nullptr);
       check(tmpTex != nullptr, "create short-lived Managed texture");
       D9CLockedRect tlr2{};
       check(dxmt9c_texture_lock_rect(tmpTex, 0, &tlr2, nullptr, 0) == 0 && tlr2.bits != nullptr,

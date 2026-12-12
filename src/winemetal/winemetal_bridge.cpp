@@ -246,7 +246,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_factory_check_device_multisample:
     case BridgeOpcode::dxmt9c_factory_get_caps:
     case BridgeOpcode::dxmt9c_factory_get_adapter_luid:
-    case BridgeOpcode::dxmt9c_factory_create_device:
     case BridgeOpcode::dxmt9c_factory_create_device2:
       return BridgeClass::Factory;
 
@@ -289,11 +288,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_device_wait_for_vblank:
       return BridgeClass::FrameWait;
 
-    case BridgeOpcode::dxmt9c_device_create_texture:
-    case BridgeOpcode::dxmt9c_device_create_cube_texture:
-    case BridgeOpcode::dxmt9c_device_create_volume_texture:
-    case BridgeOpcode::dxmt9c_device_create_vertex_buffer:
-    case BridgeOpcode::dxmt9c_device_create_index_buffer:
     case BridgeOpcode::dxmt9c_device_create_texture_shared:
     case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
     case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
@@ -347,7 +341,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_device_create_query:
     case BridgeOpcode::dxmt9c_query_addref:
     case BridgeOpcode::dxmt9c_query_release:
-    case BridgeOpcode::dxmt9c_query_get_data:
     case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
     case BridgeOpcode::dxmt9c_query_get_shared_slot:
     case BridgeOpcode::dxmt9c_query_get_data_size:
@@ -383,11 +376,6 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
     case BridgeOpcode::dxmt9c_swapchain_present:
       detail = BridgeDetail::SwapchainPresent;
       return true;
-    case BridgeOpcode::dxmt9c_device_create_texture:
-    case BridgeOpcode::dxmt9c_device_create_cube_texture:
-    case BridgeOpcode::dxmt9c_device_create_volume_texture:
-    case BridgeOpcode::dxmt9c_device_create_vertex_buffer:
-    case BridgeOpcode::dxmt9c_device_create_index_buffer:
     case BridgeOpcode::dxmt9c_device_create_texture_shared:
     case BridgeOpcode::dxmt9c_device_create_cube_texture_shared:
     case BridgeOpcode::dxmt9c_device_create_volume_texture_shared:
@@ -411,7 +399,6 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
     case BridgeOpcode::dxmt9c_surface_unlock_rect:
       detail = BridgeDetail::ResourceUnlock;
       return true;
-    case BridgeOpcode::dxmt9c_query_get_data:
     case BridgeOpcode::dxmt9c_query_get_data_wait_hint:
       detail = BridgeDetail::QueryGetData;
       return true;

@@ -518,12 +518,6 @@ bool dxmt9c_copy_palettized_subresource(D9CTexture* srcTexture, uint32_t srcSubr
   return true;
 }
 
-extern "C" D9CTexture* dxmt9c_device_create_texture(D9CDevice* d, uint32_t w, uint32_t h,
-                                                    uint32_t levels, uint32_t usage, uint32_t fmt,
-                                                    uint32_t pool) {
-  return dxmt9c_device_create_texture_shared(d, w, h, levels, usage, fmt, pool, nullptr);
-}
-
 extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_t w, uint32_t h,
                                                            uint32_t levels, uint32_t usage,
                                                            uint32_t fmt, uint32_t pool,
@@ -587,12 +581,6 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
   return out;
 }
 
-extern "C" D9CTexture* dxmt9c_device_create_cube_texture(D9CDevice* d, uint32_t size,
-                                                         uint32_t levels, uint32_t usage,
-                                                         uint32_t fmt, uint32_t pool) {
-  return dxmt9c_device_create_cube_texture_shared(d, size, levels, usage, fmt, pool, nullptr);
-}
-
 extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* d, uint32_t size,
                                                                 uint32_t levels, uint32_t usage,
                                                                 uint32_t fmt, uint32_t pool,
@@ -645,14 +633,6 @@ extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* d, ui
     *sharedHandle = handle;
   }
   return out;
-}
-
-extern "C" D9CTexture* dxmt9c_device_create_volume_texture(D9CDevice* d, uint32_t w, uint32_t h,
-                                                           uint32_t depth, uint32_t levels,
-                                                           uint32_t usage, uint32_t fmt,
-                                                           uint32_t pool) {
-  return dxmt9c_device_create_volume_texture_shared(d, w, h, depth, levels, usage, fmt, pool,
-                                                    nullptr);
 }
 
 extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(D9CDevice* d, uint32_t w,
@@ -711,11 +691,6 @@ extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(D9CDevice* d, 
   return out;
 }
 
-extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer(D9CDevice* d, uint32_t len, uint32_t usage,
-                                                         uint32_t fvf, uint32_t pool) {
-  return dxmt9c_device_create_vertex_buffer_shared(d, len, usage, fvf, pool, nullptr);
-}
-
 extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(D9CDevice* d, uint32_t len,
                                                                 uint32_t usage, uint32_t fvf,
                                                                 uint32_t pool,
@@ -760,11 +735,6 @@ extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(D9CDevice* d, ui
     *sharedHandle = handle;
   }
   return out;
-}
-
-extern "C" D9CBuffer* dxmt9c_device_create_index_buffer(D9CDevice* d, uint32_t len, uint32_t usage,
-                                                        uint32_t fmt, uint32_t pool) {
-  return dxmt9c_device_create_index_buffer_shared(d, len, usage, fmt, pool, nullptr);
 }
 
 extern "C" D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice* d, uint32_t len,

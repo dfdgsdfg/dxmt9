@@ -115,8 +115,8 @@ struct PublicDevice {
 void testGenerateMipSubLevels2D() {
   PublicDevice fixture;
 
-  auto texture = UniqueTexture(dxmt9c_device_create_texture(
-      fixture.c(), 4, 4, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(
+      fixture.c(), 4, 4, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
   check(texture != nullptr, "2D AUTOGENMIPMAP texture creation");
   // levels=0 with AUTOGENMIPMAP collapses to one declared level on the
   // public ABI; the backend keeps the full mip pyramid internally so
@@ -143,8 +143,8 @@ void testGenerateMipSubLevels2D() {
 void testGenerateMipSubLevelsCube() {
   PublicDevice fixture;
 
-  auto cube = UniqueTexture(dxmt9c_device_create_cube_texture(
-      fixture.c(), 4, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto cube = UniqueTexture(dxmt9c_device_create_cube_texture_shared(
+      fixture.c(), 4, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
   check(cube != nullptr, "cube AUTOGENMIPMAP texture creation");
 
   D9CSurfaceDesc desc{};
@@ -161,8 +161,8 @@ void testGenerateMipSubLevelsCube() {
 void testGenerateMipSubLevelsVolume() {
   PublicDevice fixture;
 
-  auto volume = UniqueTexture(dxmt9c_device_create_volume_texture(
-      fixture.c(), 4, 4, 2, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto volume = UniqueTexture(dxmt9c_device_create_volume_texture_shared(
+      fixture.c(), 4, 4, 2, 0, kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
   check(volume != nullptr, "volume AUTOGENMIPMAP texture creation");
 
   D9CSurfaceDesc desc{};
@@ -190,8 +190,8 @@ void testGenerateMipSubLevelsNullHandle() {
 void testGenerateMipSubLevelsBackendIsUngated() {
   PublicDevice fixture;
 
-  auto texture = UniqueTexture(dxmt9c_device_create_texture(fixture.c(), 4, 4, 0, /*usage*/ 0u,
-                                                            kD3DFmtA8R8G8B8, kD3DPoolManaged));
+  auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(fixture.c(), 4, 4, 0, /*usage*/ 0u,
+                                                            kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
   check(texture != nullptr, "non-AUTOGENMIPMAP texture creation");
 
   D9CSurfaceDesc desc{};
