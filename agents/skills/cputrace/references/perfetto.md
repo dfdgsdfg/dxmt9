@@ -187,17 +187,12 @@ large integers that SQL floating-point counters cannot represent exactly.
 native consumer receipts remain separate provenance. Log metrics without a
 clock stay in `diagnostic_row`/`diagnostic_value`, not synthetic timed counters.
 
-Set `DXMT9_CPU_SUPPLY_TRACE=perfetto` or `DXMT9_WAIT_TRACE=perfetto` for
-explicit detail acquisition without CSV output. A path selects the legacy file
-plus the active native consumer; an unwritable file does not disable native
-records. Keep the existing frame/window gates. Trace-only selection requires an
-active detail-enabled session. Typed rows and endpoint brackets appear in
+Typed rows and endpoint brackets appear in
 `observation_report`/`observation_field`; PE PC samples retain their QPC domain,
 target incarnation, failures and omission counts without inventing alignment.
 Renderer structural rows can link directly through `structural_value.report_id`.
 
-The runner automatically imports selected `DXMT9_CPU_SUPPLY_TRACE` and
-`DXMT9_WAIT_TRACE` files and indexes its workload log. Additional legacy PE logs
+The runner indexes its workload log; additional PE logs
 or normalized bundles can be supplied with `--trace-bundle ROLE=PATH`. For opaque
 captures, use `--trace-artifacts PATH` with a JSON list of `role`, `path`, `sha256`
 and optional `collector`. Explicit links additionally name `bundle_role`,
@@ -272,9 +267,7 @@ before compression or deletion. It owns default review ages and protection rules
 Use `scripts/tools/retain_trace_artifacts.py` for `inventory`, `plan`, `apply`
 and `restore`; follow the [offline retention workflow](../../../../experiments/analysis/retention.md)
 for lifecycle review records, pins and capacity overrides. Default `archive-copy`
-preserves cited sources. Referenced CPU/wait CSV archival requires
-`retention_readers.py` parity qualification and a reader-scope review; see the
-workflow above. Permanent deletion/pruning still blocks unknown dependencies. The old
+preserves cited sources. Permanent deletion/pruning still blocks unknown dependencies. The old
 `scripts/tools/summarize_3dmark05_cleanup_candidates.py` remains an inventory,
 not an eviction gate. No automatic compression/deletion is enabled.
 

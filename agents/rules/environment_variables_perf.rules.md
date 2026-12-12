@@ -9,11 +9,6 @@ perf-probe toolkit.
 
 ## Perf counters
 
-The bounded `DXMT9_CPU_SUPPLY_TRACE` records native thread CPU/monotonic clocks
-and queue lifecycle markers. Analyze with
-`scripts/run_python.sh scripts/tools/analyze_app_queue_waits.py TRACE` or
-`scripts/tools/analyze_queue_submit.py TRACE`.
-
 | Var | Purpose | Default |
 |---|---|---|
 | `DXMT9_QUERY_COVERED_PENDING` | Experimental read-mostly backend polling. A bound eager receipt with a previously validated/woken FLUSH prefix and successfully completed initializer prefix may return Pending using conservative atomic observations, without the large queue mutex. New coverage, markers, initializer-only receipts, terminal/invalid cases and every possible success keep the authoritative locked path. Default OFF pending observer-OFF wild qualification. | `0` |
@@ -23,11 +18,6 @@ and queue lifecycle markers. Analyze with
 | `DXMT9_QUERY_OBSERVER_END_STRIDE` | With the query observer enabled, retain one END every N after the initial skip, spreading the fixed 128-row store over a longer interval. Unset/zero/malformed use 1. Skipped count includes stride omissions. Immutable receipt results join the same queue/query/issue/epoch without global drain or mutable Query reads. At most one live timing row per retained END is emitted at first S_OK so abnormal exit does not lose all evidence; missing stages remain explicit. This is query sampling, not a frame-aligned tail trace; report missing joins and store saturation. | `1` |
 | `DXMT9_ASYNC_QUERY_FENCES` | R-CORE-11.5(a–c) query completion. END publishes the ordinary writer and initializer uploads, retaining actual queue incarnation/prefix plus initializer receipt; pending FLUSH requests sticky submission and returns S_FALSE without a GPU-completion wait. Explicit `0` or empty selects the synchronous reference path. | `1` |
 | `DXMT_PERF_COUNTERS` | Enable `[dxmt9-perf]` counter line at exit | `0` |
-| `DXMT9_CPU_SUPPLY_TRACE` | Opt-in output path, or exact `perfetto` for native-only detail, for the bounded CPU supply transcript; use `DXMT_PERF_COUNTERS=1`. Captures native thread CPU/monotonic clocks, import scopes, publication/encode and CB commit. | unset |
-| `DXMT9_WAIT_TRACE` | Opt-in new output path, or exact `perfetto` for native-only detail, for identity-qualified receipt/resource replay waits and slow backend query queue acquisition. Requires `DXMT_PERF_COUNTERS=1`. | unset |
-| `DXMT9_WAIT_TRACE_FIRST_PRESENT` / `DXMT9_WAIT_TRACE_LAST_PRESENT` | Inclusive process-global encoded-Present bounds. Positive integers below one million; malformed values use defaults. Last must be at least first. Does not itself enable tracing. | `1750` / `2100` |
-| `DXMT9_WAIT_TRACE_MUTEX_MIN_US` | Minimum elapsed mutex acquisition to retain a mutex-only row. Positive integer below one million; CV-entry rows are retained regardless of duration. Not a contention classifier. | `50` |
-| `DXMT9_CPU_SUPPLY_TRACE_FIRST_PRESENT` / `DXMT9_CPU_SUPPLY_TRACE_LAST_PRESENT` | Inclusive process-global encoded-Present window for the supply trace. Positive integers below one million; malformed values use defaults. Last must exceed first. Does not itself enable tracing. | `300` / `600` |
 | `DXMT9_PERF_PSO_CACHE_DIAGNOSTICS` | Opt-in PSO-cache lookup/source-generation/source-library/slot-publication, bounded final-key cardinality, and pre-source VS/PS/clip/layout/declaration/stream-binding/FVF/depth/stencil identity decomposition. Requires `DXMT_PERF_COUNTERS=1`; disabled path performs only a cached gate and never allocates or reads key payloads | `0` |
 | `DXMT_PERF_COUNTERS_PERIODIC_PRESENTS` | Emit counters every N presents (numeric) | `0` |
 | `DXMT9_PERF_PROCESS_MEMORY_PRESENTS` | Opt-in low-frequency process-memory observer interval in encoded Presents; requires `DXMT_PERF_COUNTERS=1`. Positive decimal N samples Mach task RSS (`resident_size`), VM (`virtual_size`), physical footprint, and a flattened 64-bit VM-map walk clipped to `[0,4 GiB)` for mapped bytes and largest free gap. Results feed cumulative latest/peak counters; query failures are counted. Unset, malformed and `0` perform no Mach query, map walk, clock read, allocation, or counter write. Diagnostic only; never a promotion claim by itself. | `0` |
@@ -62,22 +52,12 @@ and queue lifecycle markers. Analyze with
 | `DXMT_3DMARK05_SYSTEM_TRACE_CPU_PRODUCER_FROM_PE_LOG` | Default for `run_3dmark05_system_trace_sidecar.sh --cpu-producer-from-pe-log`; forces PE recorder stats/log info when no explicit regex is set, passes the wrapped probe's `3dmark05-direct.log` to the CPU summarizer, and lets it prefer unix-side `unix_commit_chunk_entry native_tid=0x...` selectors before falling back to PE `pe_present_* thread_id=0x...` selectors. PE ids are Win32 thread ids, so a PE-source `producer-thread-not-found` verdict means native Mach/pthread mapping is still needed | `0` |
 | `DXMT_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB` | Free-space guard for `run_3dmark05_system_trace_sidecar.sh` before launching xctrace. Defaults to `4096` because a 10s all-processes 3DMark05 Metal System Trace has failed during Instruments trim with about `2.4GiB` free. Set `0` only for deliberate partial-run risk; dry-runs print a warning instead of failing | `4096` |
 
-### Ordered session-release trace
-
-`DXMT9_CPU_SUPPLY_TRACE` observes ordered release post, raw/policy/queue
-identity, Encode action begin, acknowledgement and caller return. Existing
-window/capacity/overflow rules apply. `scripts/tools/analyze_session_release.py`
-pairs release-state owner and event ordinal, retains unique queue identity, and
-separates post-to-action, action-to-ack and ack-to-return wall time, plus
-same-thread posting/Encode CPU.
-
 ## Perfetto analysis surface
 
-During an active trace, `DXMT9_PERF_FRAME_SAMPLING` projects the complete existing
-`CounterSnapshot` to Perfetto/SQLite, retaining the five original overview tracks.
-Counters are frame deltas; last GPU resource/PSO identifiers are exact latest-value
-annotations. Regressing counters clamp to zero and increment `regressed_fields`.
-Encoded Present snapshots are not display timestamps, and historical `*CpuNs`
+During an active trace, `DXMT9_PERF_FRAME_SAMPLING` projects the live
+`CounterSnapshot` fields to Perfetto/SQLite, retaining the overview tracks.
+Counters are frame deltas; regressing counters clamp to zero and increment
+`regressed_fields`. Encoded Present snapshots are not display timestamps.
 elapsed timers are not native thread CPU.
 
 Traced catalogue attempts automatically normalize selected CPU supply/wait

@@ -28,8 +28,6 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
 - `retain_trace_artifacts.py` — explicit evidence-aware inventory/plan/apply/restore;
   protects citations, pins, lifecycle evidence and live owners. See
   [retention workflow](../../experiments/analysis/retention.md).
-- `retention_readers.py` — qualify original/restored CPU supply or wait CSV
-  parser parity before referenced-file archival.
 - `retention_resolver.py` — shared-lease, digest-bound archive reads and source
   availability verification without persistent restored copies.
 - `retention_archive.py` — bounded zstd archive and exact restore verification;
@@ -37,10 +35,6 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
 - `summarize_3dmark05_cleanup_candidates.py` — non-destructively rank
   3DMark05 `traces/` and `experiments/output/` run-id cleanup candidates,
   marking run ids referenced by `docs/perfomance/**/*.md`.
-- `summarize_wait_trace.py` — validate `DXMT9_WAIT_TRACE` CSV identity,
-  bounded-window closure, capacity and CV-entry coverage; report replay waits
-  separately from mutex acquisition. Reject incomplete evidence and exclude
-  cross-window rows. Elapsed observations are not CPU/FPS savings.
 - `observe_darwin_thread_cpu.py` — externally query the native commit-entry
   thread through `build/tools/dxmt9-thread-cpu`. Uses a fresh Info run log,
   one successful device negotiation and one native-ID marker; PID/start
@@ -557,10 +551,3 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   `shader_corpus_tool.py sync`.
 - `run_dx9_present_policy_ab.py` — A/B compare present policies across apps;
   emits boundary-counter JSON consumed by `specs/benchmarks/`.
-- `analyze_cpu_supply.py` — strict V2 ordinary-worker supply trace analysis:
-  native thread CPU vs elapsed scopes, empty/reserved/ready FIFO residence,
-  publication-to-encode delay and explicitly conditional fixed-arrival replay
-  sensitivity. Requires a closed loss-free transcript from
-  `DXMT9_CPU_SUPPLY_TRACE` and a matching `--frame-log`; V1 unqualified CPU
-  clocks, incomplete interior stage/Present coverage and menu/loading frames
-  are rejected.

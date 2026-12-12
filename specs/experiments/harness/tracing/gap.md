@@ -73,18 +73,13 @@ lease does not lock producers; explicit offline owner closure is required.
 Unqualified consumers require materialized source paths or explicit restoration. No automatic expiry or cleanup timer is enabled. See the
 [operational workflow](../../../../experiments/analysis/retention.md).
 
-R-HARN-TRACE-18.6–18.7: **implemented for individual CPU supply v2 and wait
-trace v1 CSVs**. `retention_resolver.py` verifies frozen operation/content/archive
+R-HARN-TRACE-18.6–18.7: `retention_resolver.py` verifies frozen operation/content/archive
 bindings, resolves under shared leases into bounded temporary storage, and rejects
-interrupted, ambiguous or tombstoned histories. The shared CPU/wait readers and
-performance source audit use it, including missing archived descendants of cited
-directories. `retention_readers.py` qualifies original/restored parser parity and
-binds source/archive/reader identities before referenced-file archival. Pins,
+interrupted, ambiguous or tombstoned histories. Pins,
 owner/recovery checks, analysis-use documentation and age gates remain active.
-Tests: `dxmt9-retention-resolver`, `dxmt9-retention-readers`,
-`dxmt9-cpu-supply-analysis`, `dxmt9-wait-trace-spec`, and
-`dxmt9-audit-perf-docs-sources`. Other formats, native Perfetto/SQLite readers and
-large directory-bundle eviction remain outside this admission scope.
+Tests: `dxmt9-retention-resolver`, `dxmt9-retention-archive`,
+`dxmt9-trace-retention`, and `dxmt9-audit-perf-docs-sources`. Native Perfetto/SQLite
+readers and large directory-bundle eviction remain outside this admission scope.
 
 ## External Collection
 
@@ -108,16 +103,8 @@ particular live trace window captured a collector's periodic or shutdown report.
 External Instruments/Processor Trace/Xcode capture retain separate acquisition
 and join only through qualified identity, clock and artifact provenance.
 
-- `src/dxmt9/dxmt9_cpu_supply_trace.{hpp,cpp}` and
-  `scripts/tools/analyze_cpu_supply.py` (`load`, `pair`).
-- `src/dxmt9/dxmt9_wait_trace.{hpp,cpp}` and
-  `scripts/tools/summarize_wait_trace.py` (`load`, `summarize`).
-- `scripts/tools/join_replay_wait_trace.py` (`join`).
 - `src/d3d9/d3d9_pe_thread_sampler.hpp`,
   `scripts/tools/symbolicate_xctrace_pe.py`, and
   `scripts/tools/summarize_guest_pc_window.py` (`summarize`).
-- `src/dxmt9/dxmt9_signposts.{hpp,cpp}` and
-  `scripts/tools/summarize_xctrace_metal_intervals.py`.
-- `tests/scripts/test_cpu_supply_trace.py`,
-  `tests/scripts/test_wait_trace.py`, and
+- `scripts/tools/summarize_xctrace_metal_intervals.py` and
   `tests/scripts/test_summarize_xctrace_metal_intervals.py`.
