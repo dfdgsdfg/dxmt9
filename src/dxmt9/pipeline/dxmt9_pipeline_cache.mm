@@ -1318,8 +1318,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
     std::optional<d3d9bc::SpirvModule> cachedFsDec;
     std::optional<ir::IrModule> cachedFsIr;
 
-    if (preferred == ShaderBackendKind::DirectAir && !key.usesColorAttachmentMapping &&
-        shaderSource.fusedTileInputSamplers[0] >= core::kMaxFragmentSamplers &&
+    if (preferred == ShaderBackendKind::DirectAir &&
         shaderSource.vertexShader.isBytecode() &&
         (key.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
       auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.vertexShader, true,

@@ -157,7 +157,8 @@ struct ShaderVariantKey {
   // the common no-bias draw skips the per-draw slot-4 upload + bind. bias-on
   // and bias-off draws therefore hash to distinct PSOs (mirrors tileFfpMode).
   bool samplerLodBias = false;
-  // Opt-in clean-room AIR metallib backend (`DXMT9_SHADER_AIR_BACKEND=1`).
+  // Clean-room Direct AIR metallib backend (default ON; opt-out via
+  // `DXMT9_SHADER_AIR_BACKEND=0`). Always partitions PSO & archive keys from MSL.
   // Participates in the hash so AIR-backed and MSL-backed PSOs never alias.
   bool airBackend = false;
   // ATI FETCH4 compatibility mask. Bits identify active fragment samplers

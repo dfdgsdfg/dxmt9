@@ -1,6 +1,7 @@
 #include "dxmt9_shader_air_emitter.hpp"
 
 #include "dxmt9_air_bitcode_writer.hpp"
+#include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_vs_const_banks.hpp"
 #include "../../util/util_overloaded.hpp"
 
@@ -87,8 +88,11 @@ constexpr u32 kFuncInstStore = 44u;
 constexpr u32 kBinopAdd = 0u;
 constexpr u32 kBinopSub = 1u;
 constexpr u32 kBinopMul = 2u;
+constexpr u32 kBinopUDiv = 3u;
 constexpr u32 kBinopFDiv = 4u;
+constexpr u32 kBinopShl = 7u;
 constexpr u32 kBinopLshr = 8u;
+constexpr u32 kBinopAshr = 9u;
 constexpr u32 kBinopAnd = 10u;
 constexpr u32 kBinopOr = 11u;
 constexpr u32 kBinopXor = 12u;
@@ -212,6 +216,7 @@ public:
   u32 voidTy = 0;
   u32 i1Ty = 0;
   u32 i8Ty = 0;
+  u32 i16Ty = 0;
   u32 i32Ty = 0;
   u32 f16Ty = 0;
   u32 f32Ty = 0;
@@ -221,6 +226,7 @@ public:
     voidTy = internType({kTypeVoid, {}});
     i1Ty = internType({kTypeInteger, {1u}});
     i8Ty = internType({kTypeInteger, {8u}});
+    i16Ty = internType({kTypeInteger, {16u}});
     i32Ty = internType({kTypeInteger, {32u}});
     f16Ty = internType({kTypeHalf, {}});
     f32Ty = internType({kTypeFloat, {}});
@@ -790,24 +796,30 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     if (abi.useFunctionConstants) {
       return std::unexpected(std::string("function_constant not enabled in AIR emitter"));
     }
-    if (isVs && abi.vertexFetchMode == VertexFetchMode::RawBufferPull) {
-      return std::unexpected(std::string("RawBufferPull vertex fetch not enabled in AIR emitter"));
-    }
-    if (isVs && abi.vertexFetchMode == VertexFetchMode::StageIn) {
-      for (const auto& vb : abi.vertexInputs) {
-        if (!vb.valid || !vb.read) continue;
-        // UDEC3 (13u) requires 10/10/10 bit-field unpacking; keep on MSL fallback.
-        if (vb.d3dType == 13u) {
-          return std::unexpected(
-              std::string("UDEC3 StageIn attribute format not enabled in AIR emitter"));
-        }
-      }
-    }
     if (abi.forceFullscreenVertex || abi.forceFragmentColor || abi.fragmentDebugMode != 0u ||
         abi.sanitizeNonFinite) {
       return std::unexpected(std::string("shader debug override uses MSL emitter"));
     }
   }
+
+  const bool isRawBufferPull =
+      isVs && mod.abiContract.has_value() &&
+      mod.abiContract->vertexFetchMode == VertexFetchMode::RawBufferPull;
+  const u32 i8DevPtrTy = isRawBufferPull ? b.getPointerTy(b.i8Ty, kAddrSpaceDevice) : kInvalidId;
+  const u32 i16DevPtrTy = isRawBufferPull ? b.getPointerTy(b.i16Ty, kAddrSpaceDevice) : kInvalidId;
+  const u32 i32DevPtrTy = isRawBufferPull ? b.getPointerTy(b.i32Ty, kAddrSpaceDevice) : kInvalidId;
+  const u32 f16DevPtrTy = isRawBufferPull ? b.getPointerTy(b.f16Ty, kAddrSpaceDevice) : kInvalidId;
+  const u32 f32DevPtrTy = isRawBufferPull ? b.getPointerTy(b.f32Ty, kAddrSpaceDevice) : kInvalidId;
+
+  auto fusedTileSlotForSampler = [&](u32 samplerStage) -> std::optional<u8> {
+    if (!isVs && mod.abiContract.has_value()) {
+      const i32 idx = mod.abiContract->findFusedTileInputIndex(samplerStage);
+      if (idx >= 0) {
+        return mod.abiContract->fusedTileLogicalSlots[static_cast<size_t>(idx)];
+      }
+    }
+    return std::nullopt;
+  };
 
   const bool useDirectBanks =
       mod.abiContract.has_value() && ((isVs && mod.abiContract->usesVsBankedFloat) ||
@@ -824,8 +836,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   bool usesProgVsFixup = false;
   bool usesFfpPsConsts = false;
   bool usesSamplerLodBias = false;
-  bool usesDrawVolatile = false;
+  bool usesDrawVolatile = isRawBufferPull;
   bool usesFsVolatile = false;
+  bool hasRawClampLoad = false;
   for (const auto& inst : mod.instructions) {
     if (inst.dead) continue;
     if (const auto* cf = std::get_if<LoadConstFloat>(&inst.payload)) {
@@ -872,9 +885,15 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         default:
           return std::unexpected(std::string("unsupported RuntimeUniformSource in AIR emitter"));
       }
-    } else if (std::holds_alternative<LoadFunctionConstant>(inst.payload) ||
-               std::holds_alternative<LoadVertexStream>(inst.payload)) {
-      return std::unexpected(std::string("post-ABI node not yet enabled in AIR emitter"));
+    } else if (std::holds_alternative<LoadFunctionConstant>(inst.payload)) {
+      return std::unexpected(std::string("LoadFunctionConstant not enabled in AIR emitter"));
+    } else if (const auto* lvs = std::get_if<LoadVertexStream>(&inst.payload)) {
+      if (!isRawBufferPull || lvs->stream >= 16u) {
+        return std::unexpected(std::string("invalid LoadVertexStream in AIR emitter"));
+      }
+      if (lvs->d3dType == 9u || lvs->d3dType == 10u || lvs->d3dType == 14u) {
+        hasRawClampLoad = true;
+      }
     }
   }
 
@@ -907,6 +926,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         return i32x4Ty;
       case 6u:  // SHORT2 -> int2
         return i32x2Ty;
+      case 13u:  // UDEC3 -> uint (packed 10/10/10)
+        return b.i32Ty;
       case 15u:  // FLOAT16_2 -> half2
         return f16x2Ty;
       case 16u:  // FLOAT16_4 -> half4
@@ -924,6 +945,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         return 30u;  // MTLDataTypeInt2
       case 7u:
         return 32u;  // MTLDataTypeInt4
+      case 13u:
+        return 33u;  // MTLDataTypeUInt
       case 15u:
         return 17u;  // MTLDataTypeHalf2
       case 16u:
@@ -941,6 +964,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         return "int2";
       case 7u:
         return "int4";
+      case 13u:
+        return "uint";
       case 15u:
         return "half2";
       case 16u:
@@ -950,34 +975,190 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     }
   };
 
+  enum class PsInputBindingKind : u8 {
+    StageInDirect,
+    VPos,
+    VFace,
+    LocnFloat4,
+    LocnScalarF32,
+    ConstZero,
+    ConstOne,
+    ConstTexDefault,
+  };
+  struct PsInputResolution {
+    PsInputBindingKind kind = PsInputBindingKind::StageInDirect;
+    u32 locn = 0u;
+  };
+  auto resolvePsInput = [&](const InputDecl& in) -> PsInputResolution {
+    if (isVs) return {PsInputBindingKind::StageInDirect, in.locationIndex};
+    if (in.semantic == InputSemantic::VPos) return {PsInputBindingKind::VPos, 0u};
+    if (in.semantic == InputSemantic::VFace) return {PsInputBindingKind::VFace, 0u};
+    if (!mod.abiContract.has_value()) {
+      if (useRuntimeSlots && in.semantic == InputSemantic::Fog) {
+        return {PsInputBindingKind::LocnScalarF32, in.locationIndex};
+      }
+      return {PsInputBindingKind::StageInDirect, in.locationIndex};
+    }
+    const auto& layout = mod.abiContract->vsOutLayout;
+    switch (in.semantic) {
+      case InputSemantic::Fog:
+        return layout.fogFactor ? PsInputResolution{PsInputBindingKind::LocnScalarF32, 10u}
+                                : PsInputResolution{PsInputBindingKind::ConstOne, 0u};
+      case InputSemantic::PointSize:
+        return layout.pointSize ? PsInputResolution{PsInputBindingKind::LocnScalarF32, 11u}
+                                : PsInputResolution{PsInputBindingKind::ConstOne, 0u};
+      case InputSemantic::Texcoord: {
+        const u32 tcIdx = mod.major >= 3u ? in.usageIndex : in.registerIndex;
+        if (tcIdx < core::kMaxTextureStages && (layout.texcoordMask & (1u << tcIdx)) != 0u) {
+          return {PsInputBindingKind::LocnFloat4, 2u + tcIdx};
+        }
+        return {PsInputBindingKind::ConstTexDefault, 0u};
+      }
+      case InputSemantic::Color: {
+        if (mod.major >= 3u) {
+          if (in.usageIndex == 0u) {
+            return layout.color ? PsInputResolution{PsInputBindingKind::LocnFloat4, 0u}
+                                : PsInputResolution{PsInputBindingKind::ConstOne, 0u};
+          }
+          if (in.usageIndex == 1u) {
+            return layout.secondaryColor ? PsInputResolution{PsInputBindingKind::LocnFloat4, 1u}
+                                         : PsInputResolution{PsInputBindingKind::ConstZero, 0u};
+          }
+          return {PsInputBindingKind::ConstZero, 0u};
+        }
+        if (in.registerIndex == 0u) {
+          return layout.color ? PsInputResolution{PsInputBindingKind::LocnFloat4, 0u}
+                              : PsInputResolution{PsInputBindingKind::ConstOne, 0u};
+        }
+        if (in.registerIndex == 1u) {
+          return layout.secondaryColor ? PsInputResolution{PsInputBindingKind::LocnFloat4, 1u}
+                                       : PsInputResolution{PsInputBindingKind::ConstZero, 0u};
+        }
+        if (in.registerIndex == 3u) {
+          return layout.fogFactor ? PsInputResolution{PsInputBindingKind::LocnScalarF32, 10u}
+                                  : PsInputResolution{PsInputBindingKind::ConstZero, 0u};
+        }
+        return {PsInputBindingKind::ConstZero, 0u};
+      }
+      case InputSemantic::Other: {
+        if (in.registerIndex < core::kMaxTextureStages &&
+            (layout.texcoordMask & (1u << in.registerIndex)) != 0u) {
+          return {PsInputBindingKind::LocnFloat4, 2u + in.registerIndex};
+        }
+        return {PsInputBindingKind::ConstTexDefault, 0u};
+      }
+      default:
+        return {PsInputBindingKind::ConstZero, 0u};
+    }
+  };
+
+  std::vector<bool> inputUsedByLiveInst(mod.inputs.size(), false);
+  for (const auto& inst : mod.instructions) {
+    if (inst.dead) continue;
+    if (const auto* li = std::get_if<LoadInput>(&inst.payload)) {
+      if (li->input.id < inputUsedByLiveInst.size()) {
+        inputUsedByLiveInst[li->input.id] = true;
+      }
+    }
+  }
+  std::vector<PsInputResolution> inputResolutions(mod.inputs.size());
+  std::vector<bool> inputOwnsParam(mod.inputs.size(), false);
+  std::unordered_map<u32, u32> psLocnToParamIdx;
   for (size_t i = 0; i < mod.inputs.size(); ++i) {
     const auto& in = mod.inputs[i];
-    if (!isVs && in.semantic == InputSemantic::VPos) {
-      hasFragPosInput = true;
-      fragPosParamIndex = static_cast<u32>(paramTypes.size());
-      inputParamIndices[i] = fragPosParamIndex;
-      paramTypes.push_back(f32x4Ty);
-    } else if (!isVs && in.semantic == InputSemantic::VFace) {
-      inputParamIndices[i] = static_cast<u32>(paramTypes.size());
-      paramTypes.push_back(b.i1Ty);
-    } else if (!isVs && useRuntimeSlots && in.semantic == InputSemantic::Fog) {
-      inputParamIndices[i] = static_cast<u32>(paramTypes.size());
-      paramTypes.push_back(b.f32Ty);
+    if (isRawBufferPull) {
+      continue;
+    }
+    const auto res = resolvePsInput(in);
+    inputResolutions[i] = res;
+    if (!isVs) {
+      if (mod.abiContract.has_value() && !inputUsedByLiveInst[i]) {
+        continue;
+      }
+      if (res.kind == PsInputBindingKind::ConstZero || res.kind == PsInputBindingKind::ConstOne ||
+          res.kind == PsInputBindingKind::ConstTexDefault) {
+        continue;
+      }
+      if (res.kind == PsInputBindingKind::VPos) {
+        if (!hasFragPosInput) {
+          hasFragPosInput = true;
+          fragPosParamIndex = static_cast<u32>(paramTypes.size());
+          paramTypes.push_back(f32x4Ty);
+          inputOwnsParam[i] = true;
+        }
+        inputParamIndices[i] = fragPosParamIndex;
+      } else if (res.kind == PsInputBindingKind::VFace) {
+        inputParamIndices[i] = static_cast<u32>(paramTypes.size());
+        paramTypes.push_back(b.i1Ty);
+        inputOwnsParam[i] = true;
+      } else if (res.kind == PsInputBindingKind::LocnScalarF32 ||
+                 res.kind == PsInputBindingKind::LocnFloat4) {
+        if (auto it = psLocnToParamIdx.find(res.locn); it != psLocnToParamIdx.end()) {
+          inputParamIndices[i] = it->second;
+        } else {
+          const u32 pIdx = static_cast<u32>(paramTypes.size());
+          psLocnToParamIdx[res.locn] = pIdx;
+          inputParamIndices[i] = pIdx;
+          inputOwnsParam[i] = true;
+          paramTypes.push_back(res.kind == PsInputBindingKind::LocnScalarF32 ? b.f32Ty : f32x4Ty);
+        }
+      } else {
+        inputParamIndices[i] = static_cast<u32>(paramTypes.size());
+        paramTypes.push_back(llvmTypeForIr(in.type));
+        inputOwnsParam[i] = true;
+      }
     } else {
       const auto d3dType = stageInD3dTypeForInput(in);
       inputParamIndices[i] = static_cast<u32>(paramTypes.size());
       paramTypes.push_back(stageInParamLlvmTy(d3dType, in.type));
-      if (isVs) {
-        mtlbAttrs.push_back(MetallibVertexAttribute{
-            static_cast<u8>(in.locationIndex),
-            stageInMetallibDataType(d3dType),
-            "in" + std::to_string(in.id.id),
-        });
-      }
+      inputOwnsParam[i] = true;
+      mtlbAttrs.push_back(MetallibVertexAttribute{
+          static_cast<u8>(in.locationIndex),
+          stageInMetallibDataType(d3dType),
+          "in" + std::to_string(in.id.id),
+      });
     }
   }
   (void)hasFragPosInput;
   (void)fragPosParamIndex;
+
+  // Fused TBDR subpass tile-color inputs (`float4 [[color(k)]]`) for fragment shaders.
+  std::array<u32, 8> tileColorParamIndices{};
+  tileColorParamIndices.fill(kInvalidId);
+  if (!isVs && mod.abiContract.has_value()) {
+    const auto& abi = *mod.abiContract;
+    for (u8 ti = 0u; ti < abi.fusedTileInputCount && ti < abi.fusedTileInputSamplers.size(); ++ti) {
+      if (abi.fusedTileInputSamplers[ti] < core::kMaxFragmentSamplers &&
+          abi.fusedTileLogicalSlots[ti] < 8u) {
+        const u8 slot = abi.fusedTileLogicalSlots[ti];
+        if (tileColorParamIndices[slot] == kInvalidId) {
+          tileColorParamIndices[slot] = static_cast<u32>(paramTypes.size());
+          paramTypes.push_back(f32x4Ty);
+        }
+      }
+    }
+  }
+
+  // RawBufferPull vertex stream buffers + vertex_id / instance_id.
+  std::array<u32, 16> rawStreamParamIndices{};
+  rawStreamParamIndices.fill(kInvalidId);
+  u32 vertexIdParamIndex = kInvalidId;
+  u32 instanceIdParamIndex = kInvalidId;
+  if (isRawBufferPull) {
+    const auto& abi = *mod.abiContract;
+    for (u32 s = 0u; s < 16u; ++s) {
+      if ((abi.vertexStreamMask & (1u << s)) != 0u) {
+        rawStreamParamIndices[s] = static_cast<u32>(paramTypes.size());
+        paramTypes.push_back(i8DevPtrTy);
+      }
+    }
+    vertexIdParamIndex = static_cast<u32>(paramTypes.size());
+    paramTypes.push_back(b.i32Ty);
+    if ((abi.vertexStreamMask & ~1u) != 0u) {
+      instanceIdParamIndex = static_cast<u32>(paramTypes.size());
+      paramTypes.push_back(b.i32Ty);
+    }
+  }
 
   u32 constPtrParamIndex = kInvalidId;
   if (usesConsts) {
@@ -1021,6 +1202,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   std::vector<u32> texParamIndices(mod.samplers.size(), kInvalidId);
   std::vector<u32> smpParamIndices(mod.samplers.size(), kInvalidId);
   for (size_t s = 0; s < mod.samplers.size(); ++s) {
+    if (fusedTileSlotForSampler(mod.samplers[s].index).has_value()) {
+      continue;
+    }
     texParamIndices[s] = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(
         llvmTexPtrTy(mod.samplers[s].textureType, isDepthSampler(mod.samplers[s])));
@@ -1187,6 +1371,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             },
             [&](const SampleTex& st) {
               const auto& sd = mod.samplers[st.sampler.id];
+              if (fusedTileSlotForSampler(sd.index).has_value()) {
+                return;
+              }
               const auto tt = sd.textureType;
               const bool isDepth = isDepthSampler(sd);
               const u32 tPtr = llvmTexPtrTy(tt, isDepth);
@@ -1197,8 +1384,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 getOrDeclareIntrinsic("air.get_width_" + suffix, b.i32Ty, {tPtr, b.i32Ty});
                 getOrDeclareIntrinsic("air.get_height_" + suffix, b.i32Ty, {tPtr, b.i32Ty});
                 if (isDepth) {
-                  getOrDeclareIntrinsic("air.gather_depth_2d.v4f32", sampleResultTy,
-                                        {tPtr, samplerPtrTy, f32x2Ty, b.i1Ty, i32x2Ty, b.i32Ty});
+                  getOrDeclareIntrinsic(
+                      "air.gather_depth_2d.v4f32", sampleResultTy,
+                      {tPtr, samplerPtrTy, b.i32Ty, f32x2Ty, b.i1Ty, i32x2Ty, b.i32Ty});
                 } else {
                   getOrDeclareIntrinsic(
                       "air.gather_texture_2d.v4f32", sampleResultTy,
@@ -1216,6 +1404,10 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                   getOrDeclareIntrinsic(base + "_grad" + retSuffix, resTy,
                                         {tPtr, samplerPtrTy, f32x3Ty, f32x3Ty, f32x3Ty, b.f32Ty,
                                          b.i1Ty, i32x3Ty, b.i32Ty});
+                } else if (isDepth) {
+                  getOrDeclareIntrinsic(base + "_grad" + retSuffix, resTy,
+                                        {tPtr, samplerPtrTy, b.i32Ty, f32x2Ty, f32x2Ty, f32x2Ty,
+                                         b.f32Ty, b.i1Ty, i32x2Ty, b.i32Ty});
                 } else {
                   getOrDeclareIntrinsic(base + "_grad" + retSuffix, resTy,
                                         {tPtr, samplerPtrTy, f32x2Ty, f32x2Ty, f32x2Ty, b.f32Ty,
@@ -1230,6 +1422,10 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                   getOrDeclareIntrinsic(base + retSuffix, resTy,
                                         {tPtr, samplerPtrTy, f32x3Ty, b.i1Ty, i32x3Ty, b.i1Ty,
                                          b.f32Ty, b.f32Ty, b.i32Ty});
+                } else if (isDepth) {
+                  getOrDeclareIntrinsic(base + retSuffix, resTy,
+                                        {tPtr, samplerPtrTy, b.i32Ty, f32x2Ty, b.i1Ty, i32x2Ty,
+                                         b.i1Ty, b.f32Ty, b.f32Ty, b.i32Ty});
                 } else {
                   getOrDeclareIntrinsic(base + retSuffix, resTy,
                                         {tPtr, samplerPtrTy, f32x2Ty, b.i1Ty, i32x2Ty, b.i1Ty,
@@ -1242,10 +1438,33 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         },
         inst.payload);
   }
+  if (hasRawClampLoad) {
+    getOrDeclareIntrinsic("air.fast_fmin.f32", b.f32Ty, {b.f32Ty, b.f32Ty});
+    getOrDeclareIntrinsic("air.fast_fmax.f32", b.f32Ty, {b.f32Ty, b.f32Ty});
+  }
 
   // Reserve useful constants before emitting function body.
   const u32 cZeroF32 = b.getOrAddConstFloat(0.0f);
   const u32 cOneF32 = b.getOrAddConstFloat(1.0f);
+  const u32 cNegOneF32 = b.getOrAddConstFloat(-1.0f);
+  const u32 cInv255F32 = b.getOrAddConstFloat(1.0f / 255.0f);
+  const u32 cInv32767F32 = b.getOrAddConstFloat(1.0f / 32767.0f);
+  const u32 cInv65535F32 = b.getOrAddConstFloat(1.0f / 65535.0f);
+  const u32 cInv511F32 = b.getOrAddConstFloat(1.0f / 511.0f);
+  const u32 cFsTri0F32x4 =
+      b.getOrAddConstFloatVec(std::array<float, 4>{-1.0f, -1.0f, 0.0f, 1.0f});
+  const u32 cFsTri1F32x4 =
+      b.getOrAddConstFloatVec(std::array<float, 4>{3.0f, -1.0f, 0.0f, 1.0f});
+  const u32 cFsTri2F32x4 =
+      b.getOrAddConstFloatVec(std::array<float, 4>{-1.0f, 3.0f, 0.0f, 1.0f});
+  (void)cNegOneF32;
+  (void)cInv255F32;
+  (void)cInv32767F32;
+  (void)cInv65535F32;
+  (void)cInv511F32;
+  (void)cFsTri0F32x4;
+  (void)cFsTri1F32x4;
+  (void)cFsTri2F32x4;
   const u32 cFetch4OfsF32x2 =
       b.getOrAddConstFloatVec(std::array<float, 2>{0.498046875f, 0.498046875f});
   const u32 cLog2EF32 = b.getOrAddConstFloat(1.4426950408889634f);
@@ -1267,6 +1486,35 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cOneI32 = b.getOrAddConstInt(b.i32Ty, 1);
   const u32 cTwoI32 = b.getOrAddConstInt(b.i32Ty, 2);
   const u32 cThreeI32 = b.getOrAddConstInt(b.i32Ty, 3);
+  const u32 cFourI32 = b.getOrAddConstInt(b.i32Ty, 4);
+  const u32 cSixI32 = b.getOrAddConstInt(b.i32Ty, 6);
+  const u32 cEightI32 = b.getOrAddConstInt(b.i32Ty, 8);
+  const u32 cTenI32 = b.getOrAddConstInt(b.i32Ty, 10);
+  const u32 cTwelveI32 = b.getOrAddConstInt(b.i32Ty, 12);
+  const u32 cTwentyI32 = b.getOrAddConstInt(b.i32Ty, 20);
+  const u32 cTwentyTwoI32 = b.getOrAddConstInt(b.i32Ty, 22);
+  const u32 cMask10I32 = b.getOrAddConstInt(b.i32Ty, 0x3ff);
+  (void)cFourI32;
+  (void)cSixI32;
+  (void)cEightI32;
+  (void)cTenI32;
+  (void)cTwelveI32;
+  (void)cTwentyI32;
+  (void)cTwentyTwoI32;
+  (void)cMask10I32;
+  u32 cDefaultStrideI32 = cZeroI32;
+  std::array<u32, 16> cStreamStrideI32{};
+  cStreamStrideI32.fill(cZeroI32);
+  if (isRawBufferPull) {
+    const auto& abi = *mod.abiContract;
+    cDefaultStrideI32 = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(abi.vertexDefaultStride));
+    for (u32 s = 1u; s < 16u; ++s) {
+      if ((abi.vertexStreamMask & (1u << s)) != 0u) {
+        cStreamStrideI32[s] =
+            b.getOrAddConstInt(b.i32Ty, static_cast<i64>(abi.vertexStreamStrides[s]));
+      }
+    }
+  }
   const u32 cZeroI32x2 = b.getOrAddConstIntVec(std::array<i32, 2>{0, 0});
   const u32 cZeroI32x3 = b.getOrAddConstIntVec(std::array<i32, 3>{0, 0, 0});
   const u32 cFetch4ZxywI32x4 = b.getOrAddConstIntVec(std::array<i32, 4>{2, 0, 1, 3});
@@ -1454,8 +1702,16 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 writeMaskShuffleConstIdx[i] = b.getOrAddConstIntVec(mask);
               }
             },
+            [&](const LoadVertexStream& x) {
+              loadConstIdxConstIdx[i] =
+                  b.getOrAddConstInt(b.i32Ty, static_cast<i64>(x.offsetBytes));
+            },
             [&](const SampleTex& st) {
-              const auto tt = mod.samplers[st.sampler.id].textureType;
+              const auto& sd = mod.samplers[st.sampler.id];
+              if (fusedTileSlotForSampler(sd.index).has_value()) {
+                return;
+              }
+              const auto tt = sd.textureType;
               if (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) {
                 crsShuffleCache[2] = b.getOrAddConstIntVec(std::array<i32, 2>{0, 1});
               } else {
@@ -1600,6 +1856,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     for (size_t i = 0; i < mod.inputs.size(); ++i) {
       const auto& in = mod.inputs[i];
       const u32 pIdx = inputParamIndices[i];
+      if (pIdx == kInvalidId || !inputOwnsParam[i]) continue;
       if (isVs) {
         const auto d3dType = stageInD3dTypeForInput(in);
         inMds.push_back(b.mdTuple({
@@ -1613,7 +1870,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             b.mdString("air.arg_name"),
             b.mdString("in" + std::to_string(in.id.id)),
         }));
-      } else if (in.semantic == InputSemantic::VPos) {
+      } else if (inputResolutions[i].kind == PsInputBindingKind::VPos) {
         inMds.push_back(b.mdTuple({
             b.mdInt32(pIdx),
             b.mdString("air.position"),
@@ -1624,7 +1881,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             b.mdString("air.arg_name"),
             b.mdString("position"),
         }));
-      } else if (in.semantic == InputSemantic::VFace) {
+      } else if (inputResolutions[i].kind == PsInputBindingKind::VFace) {
         inMds.push_back(b.mdTuple({
             b.mdInt32(pIdx),
             b.mdString("air.front_facing"),
@@ -1634,12 +1891,14 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             b.mdString("frontFacing"),
         }));
       } else {
-        const bool isScalar =
-            ((useRuntimeSlots && in.semantic == InputSemantic::Fog) || in.type.lanes == 1u);
+        const bool isScalar = (inputResolutions[i].kind == PsInputBindingKind::LocnScalarF32) ||
+                              (inputResolutions[i].kind == PsInputBindingKind::StageInDirect &&
+                               in.type.lanes == 1u);
+        const u32 locn = inputResolutions[i].locn;
         inMds.push_back(b.mdTuple({
             b.mdInt32(pIdx),
             b.mdString("air.fragment_input"),
-            b.mdString("user(locn" + std::to_string(in.locationIndex) + ")"),
+            b.mdString("user(locn" + std::to_string(locn) + ")"),
             b.mdString(in.centroid ? "air.centroid" : "air.center"),
             b.mdString("air.perspective"),
             b.mdString("air.arg_type_name"),
@@ -1648,6 +1907,61 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
             b.mdString("in" + std::to_string(in.id.id)),
         }));
       }
+    }
+    for (u8 slot = 0u; slot < 8u; ++slot) {
+      if (tileColorParamIndices[slot] != kInvalidId) {
+        inMds.push_back(b.mdTuple({
+            b.mdInt32(tileColorParamIndices[slot]),
+            b.mdString("air.render_target"),
+            b.mdInt32(slot),
+            b.mdString("air.arg_type_name"),
+            b.mdString("float4"),
+            b.mdString("air.arg_name"),
+            b.mdString("dxmt9_tile_color_in_" + std::to_string(slot)),
+        }));
+      }
+    }
+    for (u32 s = 0u; s < 16u; ++s) {
+      if (rawStreamParamIndices[s] != kInvalidId) {
+        inMds.push_back(b.mdTuple({
+            b.mdInt32(rawStreamParamIndices[s]),
+            b.mdString("air.buffer"),
+            b.mdString("air.location_index"),
+            b.mdInt32(ffp::vertexShaderStreamBufferSlot(s)),
+            b.mdInt32(1u),
+            b.mdString("air.read"),
+            b.mdString("air.address_space"),
+            b.mdInt32(static_cast<u32>(kAddrSpaceDevice)),
+            b.mdString("air.arg_type_size"),
+            b.mdInt32(1u),
+            b.mdString("air.arg_type_align_size"),
+            b.mdInt32(1u),
+            b.mdString("air.arg_type_name"),
+            b.mdString("uchar"),
+            b.mdString("air.arg_name"),
+            b.mdString("stream" + std::to_string(s)),
+        }));
+      }
+    }
+    if (vertexIdParamIndex != kInvalidId) {
+      inMds.push_back(b.mdTuple({
+          b.mdInt32(vertexIdParamIndex),
+          b.mdString("air.vertex_id"),
+          b.mdString("air.arg_type_name"),
+          b.mdString("uint"),
+          b.mdString("air.arg_name"),
+          b.mdString("vid"),
+      }));
+    }
+    if (instanceIdParamIndex != kInvalidId) {
+      inMds.push_back(b.mdTuple({
+          b.mdInt32(instanceIdParamIndex),
+          b.mdString("air.instance_id"),
+          b.mdString("air.arg_type_name"),
+          b.mdString("uint"),
+          b.mdString("air.arg_name"),
+          b.mdString("iid"),
+      }));
     }
     auto addBufferInMd = [&](u32 pIdx, u32 slot, u32 byteSize, const char* typeName,
                              const char* argName) {
@@ -1701,6 +2015,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
       addBufferInMd(fsVolatilePtrParamIndex, 5u, 16u, "FsVolatile", "fsVolatile");
     }
     for (size_t s = 0; s < mod.samplers.size(); ++s) {
+      if (texParamIndices[s] == kInvalidId) continue;
       const auto& smpDecl = mod.samplers[s];
       const bool isDepth = isDepthSampler(smpDecl);
       inMds.push_back(b.mdTuple({
@@ -1891,11 +2206,61 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     }
   }
 
+  std::array<u32, 16> rawStreamBaseVals{};
+  rawStreamBaseVals.fill(kInvalidId);
+  if (isRawBufferPull && !fnBlocks.empty()) {
+    const auto& abi = *mod.abiContract;
+    const u32 dvPtr = paramBaseValId + drawVolatilePtrParamIndex;
+    const u32 dv0Gep = emitInstr(0u, kFuncInstGep, true,
+                                 {1u, f32x4Ty, dvPtr, b.constValueId(cZeroI32)},
+                                 {false, false, true, true});
+    const u32 dv0 = emitInstr(0u, kFuncInstLoad, true, {dv0Gep, f32x4Ty, 5u, 0u},
+                              {true, false, false, false});
+    auto extractDvI32 = [&](u32 vec, u32 lane) -> u32 {
+      const u32 f = emitInstr(0u, kFuncInstExtractElt, true,
+                              {vec, b.constValueId(laneConstI32(lane))}, {true, true});
+      return emitInstr(0u, kFuncInstCast, true, {f, b.i32Ty, kCastBitcast}, {true, false, false});
+    };
+    const u32 vBaseIdx = extractDvI32(dv0, 0u);
+    const u32 vStreamOff = extractDvI32(dv0, 1u);
+    const u32 vStreamStride = extractDvI32(dv0, 2u);
+    const u32 hasDynStride = emitIcmp(0u, kIcmpNe, vStreamStride, b.constValueId(cZeroI32));
+    const u32 stride0 = emitSelect(0u, hasDynStride, vStreamStride, b.constValueId(cDefaultStrideI32));
+    const u32 vidVal = paramBaseValId + vertexIdParamIndex;
+    const u32 vIdxSum = emitBinop(0u, kBinopAdd, vidVal, vBaseIdx);
+    const u32 vIdxNeg = emitIcmp(0u, kIcmpSlt, vIdxSum, b.constValueId(cZeroI32));
+    const u32 vertexIndex = emitSelect(0u, vIdxNeg, b.constValueId(cZeroI32), vIdxSum);
+    const u32 vMulStride0 = emitBinop(0u, kBinopMul, vertexIndex, stride0);
+    rawStreamBaseVals[0] = emitBinop(0u, kBinopAdd, vStreamOff, vMulStride0);
+
+    std::array<u32, 4> divVecs{};
+    divVecs.fill(kInvalidId);
+    for (u32 s = 1u; s < 16u; ++s) {
+      if ((abi.vertexStreamMask & (1u << s)) == 0u) continue;
+      const u32 vecSlot = s >> 2u;
+      if (divVecs[vecSlot] == kInvalidId) {
+        const u32 gep = emitInstr(0u, kFuncInstGep, true,
+                                  {1u, f32x4Ty, dvPtr, b.constValueId(laneConstI32(1u + vecSlot))},
+                                  {false, false, true, true});
+        divVecs[vecSlot] = emitInstr(0u, kFuncInstLoad, true, {gep, f32x4Ty, 5u, 0u},
+                                     {true, false, false, false});
+      }
+      const u32 divS = extractDvI32(divVecs[vecSlot], s & 3u);
+      const u32 hasDiv = emitIcmp(0u, kIcmpNe, divS, b.constValueId(cZeroI32));
+      const u32 safeDiv = emitSelect(0u, hasDiv, divS, b.constValueId(cOneI32));
+      const u32 iidVal = paramBaseValId + instanceIdParamIndex;
+      const u32 instElem = emitBinop(0u, kBinopUDiv, iidVal, safeDiv);
+      const u32 elemS = emitSelect(0u, hasDiv, instElem, vertexIndex);
+      rawStreamBaseVals[s] = emitBinop(0u, kBinopMul, elemS, b.constValueId(cStreamStrideI32[s]));
+    }
+  }
+
   std::vector<u32> fetch4OfsVal(mod.samplers.size(), kInvalidId);
   for (const auto& inst : mod.instructions) {
     if (inst.dead) continue;
     if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
       if (st->kind == SampleKind::Fetch4 && st->sampler.id < mod.samplers.size() &&
+          texParamIndices[st->sampler.id] != kInvalidId &&
           fetch4OfsVal[st->sampler.id] == kInvalidId) {
         const auto& sd = mod.samplers[st->sampler.id];
         if (sd.textureType == core::TextureType::TwoD) {
@@ -1951,20 +2316,57 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 irValToLlvmVal[instIdx] = b.constValueId(irConstToConstIdx[instIdx]);
               },
               [&](const LoadInput& x) {
+                if (isRawBufferPull) {
+                  if (mod.inputs[x.input.id].registerIndex == 0u &&
+                      vertexIdParamIndex != kInvalidId) {
+                    const u32 vidVal = paramBaseValId + vertexIdParamIndex;
+                    const u32 q = emitBinop(bbIdx, kBinopUDiv, vidVal, b.constValueId(cThreeI32));
+                    const u32 q3 = emitBinop(bbIdx, kBinopMul, q, b.constValueId(cThreeI32));
+                    const u32 rem = emitBinop(bbIdx, kBinopSub, vidVal, q3);
+                    const u32 is0 = emitIcmp(bbIdx, kIcmpEq, rem, b.constValueId(cZeroI32));
+                    const u32 is1 = emitIcmp(bbIdx, kIcmpEq, rem, b.constValueId(cOneI32));
+                    const u32 v12 = emitSelect(bbIdx, is1, b.constValueId(cFsTri1F32x4),
+                                               b.constValueId(cFsTri2F32x4));
+                    irValToLlvmVal[instIdx] =
+                        emitSelect(bbIdx, is0, b.constValueId(cFsTri0F32x4), v12);
+                  } else {
+                    irValToLlvmVal[instIdx] = b.constValueId(cZeroF32x4);
+                  }
+                  return;
+                }
+                if (!isVs) {
+                  const auto& res = inputResolutions[x.input.id];
+                  if (res.kind == PsInputBindingKind::ConstZero) {
+                    irValToLlvmVal[instIdx] = b.constValueId(cZeroF32x4);
+                    return;
+                  }
+                  if (res.kind == PsInputBindingKind::ConstOne) {
+                    irValToLlvmVal[instIdx] = b.constValueId(cOneF32x4);
+                    return;
+                  }
+                  if (res.kind == PsInputBindingKind::ConstTexDefault) {
+                    irValToLlvmVal[instIdx] = b.constValueId(cPosInitF32x4);
+                    return;
+                  }
+                  const u32 pVal = paramBaseValId + inputParamIndices[x.input.id];
+                  if (res.kind == PsInputBindingKind::VPos) {
+                    // VPos in D3D9 is integer center: float4(pos.xy - 0.5, pos.zw).
+                    const u32 halfC = b.constValueId(cVPosOffsetF32x4);
+                    irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopSub, pVal, halfC);
+                  } else if (res.kind == PsInputBindingKind::VFace) {
+                    irValToLlvmVal[instIdx] = emitSelect(bbIdx, pVal, b.constValueId(cOneF32x4),
+                                                         b.constValueId(cNegOneF32x4));
+                  } else if (res.kind == PsInputBindingKind::LocnScalarF32 &&
+                             mod.inputs[x.input.id].type.lanes == 4u) {
+                    irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, pVal, 4u);
+                  } else {
+                    irValToLlvmVal[instIdx] = pVal;
+                  }
+                  return;
+                }
                 const u32 pVal = paramBaseValId + inputParamIndices[x.input.id];
                 const auto d3dType = stageInD3dTypeForInput(mod.inputs[x.input.id]);
-                if (!isVs && mod.inputs[x.input.id].semantic == InputSemantic::VPos) {
-                  // VPos in D3D9 is integer center: float4(pos.xy - 0.5, pos.zw).
-                  const u32 halfC = b.constValueId(cVPosOffsetF32x4);
-                  irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopSub, pVal, halfC);
-                } else if (!isVs && mod.inputs[x.input.id].semantic == InputSemantic::VFace) {
-                  irValToLlvmVal[instIdx] = emitSelect(bbIdx, pVal, b.constValueId(cOneF32x4),
-                                                       b.constValueId(cNegOneF32x4));
-                } else if (!isVs && useRuntimeSlots &&
-                           mod.inputs[x.input.id].semantic == InputSemantic::Fog &&
-                           mod.inputs[x.input.id].type.lanes == 4u) {
-                  irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, pVal, 4u);
-                } else if (d3dType && *d3dType == 5u) {
+                if (d3dType && *d3dType == 5u) {
                   irValToLlvmVal[instIdx] =
                       emitInstr(bbIdx, kFuncInstCast, true, {pVal, f32x4Ty, kCastUiToFp},
                                 {true, false, false});
@@ -1972,6 +2374,27 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                   irValToLlvmVal[instIdx] =
                       emitInstr(bbIdx, kFuncInstCast, true, {pVal, f32x4Ty, kCastSiToFp},
                                 {true, false, false});
+                } else if (d3dType && *d3dType == 13u) {
+                  // UDEC3: unpack 10/10/10 unsigned integer components with w = 1.0.
+                  const u32 xInt = emitBinop(bbIdx, kBinopAnd, pVal, b.constValueId(cMask10I32));
+                  const u32 ySh = emitBinop(bbIdx, kBinopLshr, pVal, b.constValueId(cTenI32));
+                  const u32 yInt = emitBinop(bbIdx, kBinopAnd, ySh, b.constValueId(cMask10I32));
+                  const u32 zSh = emitBinop(bbIdx, kBinopLshr, pVal, b.constValueId(cTwentyI32));
+                  const u32 zInt = emitBinop(bbIdx, kBinopAnd, zSh, b.constValueId(cMask10I32));
+                  const u32 xf = emitInstr(bbIdx, kFuncInstCast, true, {xInt, b.f32Ty, kCastUiToFp},
+                                           {true, false, false});
+                  const u32 yf = emitInstr(bbIdx, kFuncInstCast, true, {yInt, b.f32Ty, kCastUiToFp},
+                                           {true, false, false});
+                  const u32 zf = emitInstr(bbIdx, kFuncInstCast, true, {zInt, b.f32Ty, kCastUiToFp},
+                                           {true, false, false});
+                  u32 vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                      {b.constValueId(cPosInitF32x4), xf, b.constValueId(cZeroI32)},
+                                      {true, true, true});
+                  vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                  {vec, yf, b.constValueId(cOneI32)}, {true, true, true});
+                  irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                                      {vec, zf, b.constValueId(cTwoI32)},
+                                                      {true, true, true});
                 } else if (d3dType && *d3dType == 16u) {
                   irValToLlvmVal[instIdx] =
                       emitInstr(bbIdx, kFuncInstCast, true, {pVal, f32x4Ty, kCastFpExt},
@@ -1998,6 +2421,210 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                                 {true, true, true});
                 } else {
                   irValToLlvmVal[instIdx] = pVal;
+                }
+              },
+              [&](const LoadVertexStream& lvs) {
+                const u32 streamPtr = paramBaseValId + rawStreamParamIndices[lvs.stream];
+                const u32 elemBase =
+                    emitBinop(bbIdx, kBinopAdd, rawStreamBaseVals[lvs.stream],
+                              b.constValueId(loadConstIdxConstIdx[instIdx]));
+                auto loadTypedAt = [&](u32 byteDeltaConstIdx, u32 elemTy, u32 elemPtrTy) -> u32 {
+                  const u32 off =
+                      (byteDeltaConstIdx == cZeroI32)
+                          ? elemBase
+                          : emitBinop(bbIdx, kBinopAdd, elemBase, b.constValueId(byteDeltaConstIdx));
+                  const u32 bytePtr = emitInstr(bbIdx, kFuncInstGep, true,
+                                                {1u, b.i8Ty, streamPtr, off},
+                                                {false, false, true, true});
+                  const u32 typedPtr =
+                      (elemPtrTy == i8DevPtrTy)
+                          ? bytePtr
+                          : emitInstr(bbIdx, kFuncInstCast, true,
+                                      {bytePtr, elemPtrTy, kCastBitcast}, {true, false, false});
+                  return emitInstr(bbIdx, kFuncInstLoad, true, {typedPtr, elemTy, 1u /* align 1 */, 0u},
+                                   {true, false, false, false});
+                };
+                auto loadF32At = [&](u32 deltaConst) -> u32 {
+                  return loadTypedAt(deltaConst, b.f32Ty, f32DevPtrTy);
+                };
+                auto loadU8FloatAt = [&](u32 deltaConst) -> u32 {
+                  const u32 raw = loadTypedAt(deltaConst, b.i8Ty, i8DevPtrTy);
+                  return emitInstr(bbIdx, kFuncInstCast, true, {raw, b.f32Ty, kCastUiToFp},
+                                   {true, false, false});
+                };
+                auto loadI16FloatAt = [&](u32 deltaConst) -> u32 {
+                  const u32 raw = loadTypedAt(deltaConst, b.i16Ty, i16DevPtrTy);
+                  return emitInstr(bbIdx, kFuncInstCast, true, {raw, b.f32Ty, kCastSiToFp},
+                                   {true, false, false});
+                };
+                auto loadU16FloatAt = [&](u32 deltaConst) -> u32 {
+                  const u32 raw = loadTypedAt(deltaConst, b.i16Ty, i16DevPtrTy);
+                  return emitInstr(bbIdx, kFuncInstCast, true, {raw, b.f32Ty, kCastUiToFp},
+                                   {true, false, false});
+                };
+                auto loadF16FloatAt = [&](u32 deltaConst) -> u32 {
+                  const u32 raw = loadTypedAt(deltaConst, b.f16Ty, f16DevPtrTy);
+                  return emitInstr(bbIdx, kFuncInstCast, true, {raw, b.f32Ty, kCastFpExt},
+                                   {true, false, false});
+                };
+                auto clampSnorm = [&](u32 val) -> u32 {
+                  const u32 hi = emitCall(bbIdx, intrinsicFnIndices["air.fast_fmin.f32"], true,
+                                          {val, b.constValueId(cOneF32)});
+                  return emitCall(bbIdx, intrinsicFnIndices["air.fast_fmax.f32"], true,
+                                  {hi, b.constValueId(cNegOneF32)});
+                };
+                auto pack4 = [&](u32 x, u32 y, u32 z, u32 w) -> u32 {
+                  u32 v = b.constValueId(cUndefF32x4);
+                  v = emitInstr(bbIdx, kFuncInstInsertElt, true, {v, x, b.constValueId(cZeroI32)},
+                                {true, true, true});
+                  v = emitInstr(bbIdx, kFuncInstInsertElt, true, {v, y, b.constValueId(cOneI32)},
+                                {true, true, true});
+                  v = emitInstr(bbIdx, kFuncInstInsertElt, true, {v, z, b.constValueId(cTwoI32)},
+                                {true, true, true});
+                  return emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                   {v, w, b.constValueId(cThreeI32)}, {true, true, true});
+                };
+                const u32 z0 = b.constValueId(cZeroF32);
+                const u32 o1 = b.constValueId(cOneF32);
+                switch (lvs.d3dType) {
+                  case 0u:  // FLOAT1
+                    irValToLlvmVal[instIdx] = pack4(loadF32At(cZeroI32), z0, z0, o1);
+                    break;
+                  case 1u:  // FLOAT2
+                    irValToLlvmVal[instIdx] =
+                        pack4(loadF32At(cZeroI32), loadF32At(cFourI32), z0, o1);
+                    break;
+                  case 2u:  // FLOAT3
+                    irValToLlvmVal[instIdx] = pack4(loadF32At(cZeroI32), loadF32At(cFourI32),
+                                                    loadF32At(cEightI32), o1);
+                    break;
+                  case 3u:  // FLOAT4
+                    irValToLlvmVal[instIdx] =
+                        pack4(loadF32At(cZeroI32), loadF32At(cFourI32), loadF32At(cEightI32),
+                              loadF32At(cTwelveI32));
+                    break;
+                  case 4u: {  // D3DCOLOR (BGRA unorm)
+                    const u32 r = emitBinop(bbIdx, kBinopMul, loadU8FloatAt(cTwoI32),
+                                            b.constValueId(cInv255F32), true);
+                    const u32 g = emitBinop(bbIdx, kBinopMul, loadU8FloatAt(cOneI32),
+                                            b.constValueId(cInv255F32), true);
+                    const u32 bl = emitBinop(bbIdx, kBinopMul, loadU8FloatAt(cZeroI32),
+                                             b.constValueId(cInv255F32), true);
+                    const u32 a = emitBinop(bbIdx, kBinopMul, loadU8FloatAt(cThreeI32),
+                                            b.constValueId(cInv255F32), true);
+                    irValToLlvmVal[instIdx] = pack4(r, g, bl, a);
+                    break;
+                  }
+                  case 5u:  // UBYTE4
+                    irValToLlvmVal[instIdx] =
+                        pack4(loadU8FloatAt(cZeroI32), loadU8FloatAt(cOneI32),
+                              loadU8FloatAt(cTwoI32), loadU8FloatAt(cThreeI32));
+                    break;
+                  case 6u:  // SHORT2
+                    irValToLlvmVal[instIdx] =
+                        pack4(loadI16FloatAt(cZeroI32), loadI16FloatAt(cTwoI32), z0, o1);
+                    break;
+                  case 7u:  // SHORT4
+                    irValToLlvmVal[instIdx] =
+                        pack4(loadI16FloatAt(cZeroI32), loadI16FloatAt(cTwoI32),
+                              loadI16FloatAt(cFourI32), loadI16FloatAt(cSixI32));
+                    break;
+                  case 8u: {  // UBYTE4N
+                    const u32 x = emitBinop(bbIdx, kBinopMul, loadU8FloatAt(cZeroI32),
+                                            b.constValueId(cInv255F32), true);
+                    const u32 y = emitBinop(bbIdx, kBinopMul, loadU8FloatAt(cOneI32),
+                                            b.constValueId(cInv255F32), true);
+                    const u32 z = emitBinop(bbIdx, kBinopMul, loadU8FloatAt(cTwoI32),
+                                            b.constValueId(cInv255F32), true);
+                    const u32 w = emitBinop(bbIdx, kBinopMul, loadU8FloatAt(cThreeI32),
+                                            b.constValueId(cInv255F32), true);
+                    irValToLlvmVal[instIdx] = pack4(x, y, z, w);
+                    break;
+                  }
+                  case 9u: {  // SHORT2N
+                    const u32 x = clampSnorm(emitBinop(bbIdx, kBinopMul, loadI16FloatAt(cZeroI32),
+                                                       b.constValueId(cInv32767F32), true));
+                    const u32 y = clampSnorm(emitBinop(bbIdx, kBinopMul, loadI16FloatAt(cTwoI32),
+                                                       b.constValueId(cInv32767F32), true));
+                    irValToLlvmVal[instIdx] = pack4(x, y, z0, o1);
+                    break;
+                  }
+                  case 10u: {  // SHORT4N
+                    const u32 x = clampSnorm(emitBinop(bbIdx, kBinopMul, loadI16FloatAt(cZeroI32),
+                                                       b.constValueId(cInv32767F32), true));
+                    const u32 y = clampSnorm(emitBinop(bbIdx, kBinopMul, loadI16FloatAt(cTwoI32),
+                                                       b.constValueId(cInv32767F32), true));
+                    const u32 z = clampSnorm(emitBinop(bbIdx, kBinopMul, loadI16FloatAt(cFourI32),
+                                                       b.constValueId(cInv32767F32), true));
+                    const u32 w = clampSnorm(emitBinop(bbIdx, kBinopMul, loadI16FloatAt(cSixI32),
+                                                       b.constValueId(cInv32767F32), true));
+                    irValToLlvmVal[instIdx] = pack4(x, y, z, w);
+                    break;
+                  }
+                  case 11u: {  // USHORT2N
+                    const u32 x = emitBinop(bbIdx, kBinopMul, loadU16FloatAt(cZeroI32),
+                                            b.constValueId(cInv65535F32), true);
+                    const u32 y = emitBinop(bbIdx, kBinopMul, loadU16FloatAt(cTwoI32),
+                                            b.constValueId(cInv65535F32), true);
+                    irValToLlvmVal[instIdx] = pack4(x, y, z0, o1);
+                    break;
+                  }
+                  case 12u: {  // USHORT4N
+                    const u32 x = emitBinop(bbIdx, kBinopMul, loadU16FloatAt(cZeroI32),
+                                            b.constValueId(cInv65535F32), true);
+                    const u32 y = emitBinop(bbIdx, kBinopMul, loadU16FloatAt(cTwoI32),
+                                            b.constValueId(cInv65535F32), true);
+                    const u32 z = emitBinop(bbIdx, kBinopMul, loadU16FloatAt(cFourI32),
+                                            b.constValueId(cInv65535F32), true);
+                    const u32 w = emitBinop(bbIdx, kBinopMul, loadU16FloatAt(cSixI32),
+                                            b.constValueId(cInv65535F32), true);
+                    irValToLlvmVal[instIdx] = pack4(x, y, z, w);
+                    break;
+                  }
+                  case 13u: {  // UDEC3
+                    const u32 raw = loadTypedAt(cZeroI32, b.i32Ty, i32DevPtrTy);
+                    const u32 xi = emitBinop(bbIdx, kBinopAnd, raw, b.constValueId(cMask10I32));
+                    const u32 ySh = emitBinop(bbIdx, kBinopLshr, raw, b.constValueId(cTenI32));
+                    const u32 yi = emitBinop(bbIdx, kBinopAnd, ySh, b.constValueId(cMask10I32));
+                    const u32 zSh = emitBinop(bbIdx, kBinopLshr, raw, b.constValueId(cTwentyI32));
+                    const u32 zi = emitBinop(bbIdx, kBinopAnd, zSh, b.constValueId(cMask10I32));
+                    const u32 x = emitInstr(bbIdx, kFuncInstCast, true, {xi, b.f32Ty, kCastUiToFp},
+                                            {true, false, false});
+                    const u32 y = emitInstr(bbIdx, kFuncInstCast, true, {yi, b.f32Ty, kCastUiToFp},
+                                            {true, false, false});
+                    const u32 z = emitInstr(bbIdx, kFuncInstCast, true, {zi, b.f32Ty, kCastUiToFp},
+                                            {true, false, false});
+                    irValToLlvmVal[instIdx] = pack4(x, y, z, o1);
+                    break;
+                  }
+                  case 14u: {  // DEC3N (signed 10/10/10 normalized)
+                    const u32 raw = loadTypedAt(cZeroI32, b.i32Ty, i32DevPtrTy);
+                    auto decodeSnorm10 = [&](u32 shlConst) -> u32 {
+                      const u32 shifted = emitBinop(bbIdx, kBinopShl, raw, b.constValueId(shlConst));
+                      const u32 sext =
+                          emitBinop(bbIdx, kBinopAshr, shifted, b.constValueId(cTwentyTwoI32));
+                      const u32 flt = emitInstr(bbIdx, kFuncInstCast, true,
+                                                {sext, b.f32Ty, kCastSiToFp}, {true, false, false});
+                      return clampSnorm(
+                          emitBinop(bbIdx, kBinopMul, flt, b.constValueId(cInv511F32), true));
+                    };
+                    irValToLlvmVal[instIdx] =
+                        pack4(decodeSnorm10(cTwentyTwoI32), decodeSnorm10(cTwelveI32),
+                              decodeSnorm10(cTwoI32), o1);
+                    break;
+                  }
+                  case 15u:  // FLOAT16_2
+                    irValToLlvmVal[instIdx] =
+                        pack4(loadF16FloatAt(cZeroI32), loadF16FloatAt(cTwoI32), z0, o1);
+                    break;
+                  case 16u:  // FLOAT16_4
+                    irValToLlvmVal[instIdx] =
+                        pack4(loadF16FloatAt(cZeroI32), loadF16FloatAt(cTwoI32),
+                              loadF16FloatAt(cFourI32), loadF16FloatAt(cSixI32));
+                    break;
+                  default:
+                    irValToLlvmVal[instIdx] = b.constValueId(cZeroF32x4);
+                    break;
                 }
               },
               [&](const LoadConstFloat& x) {
@@ -2639,6 +3266,17 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               },
               [&](const SampleTex& st) {
                 const auto& sd = mod.samplers[st.sampler.id];
+                if (const auto tileSlot = fusedTileSlotForSampler(sd.index); tileSlot.has_value()) {
+                  const u32 tileVal = paramBaseValId + tileColorParamIndices[*tileSlot];
+                  if (inst.type.scalar == ScalarType::Float16) {
+                    irValToLlvmVal[instIdx] =
+                        emitInstr(bbIdx, kFuncInstCast, true, {tileVal, f16x4Ty, kCastFpTrunc},
+                                  {true, false, false});
+                  } else {
+                    irValToLlvmVal[instIdx] = tileVal;
+                  }
+                  return;
+                }
                 const auto tt = sd.textureType;
                 const bool isDepth = isDepthSampler(sd);
                 const u32 texArg = paramBaseValId + texParamIndices[st.sampler.id];
@@ -2679,8 +3317,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                   if (isDepth) {
                     const u32 fnIdx = intrinsicFnIndices["air.gather_depth_2d.v4f32"];
                     callAgg = emitCall(bbIdx, fnIdx, true,
-                                       {texArg, smpArg, gatherCoord, b.constValueId(cTrueI1),
-                                        b.constValueId(cZeroI32x2), b.constValueId(cZeroI32)});
+                                       {texArg, smpArg, b.constValueId(cOneI32), gatherCoord,
+                                        b.constValueId(cTrueI1), b.constValueId(cZeroI32x2),
+                                        b.constValueId(cZeroI32)});
                   } else {
                     const u32 fnIdx = intrinsicFnIndices["air.gather_texture_2d.v4f32"];
                     callAgg = emitCall(bbIdx, fnIdx, true,
@@ -2708,6 +3347,11 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                     callAgg = emitCall(bbIdx, fnIdx, true,
                                        {texArg, smpArg, coordVec, ddx, ddy,
                                         b.constValueId(cZeroF32), b.constValueId(cZeroI32)});
+                  } else if (isDepth) {
+                    callAgg = emitCall(bbIdx, fnIdx, true,
+                                       {texArg, smpArg, b.constValueId(cOneI32), coordVec, ddx, ddy,
+                                        b.constValueId(cZeroF32), b.constValueId(cTrueI1),
+                                        b.constValueId(cZeroI32x2), b.constValueId(cZeroI32)});
                   } else {
                     const u32 zeroOff =
                         b.constValueId(tt == core::TextureType::Volume ? cZeroI32x3 : cZeroI32x2);
@@ -2732,6 +3376,12 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                     callAgg = emitCall(bbIdx, fnIdx, true,
                                        {texArg, smpArg, coordVec, isLod, args1,
                                         b.constValueId(cZeroF32), b.constValueId(cZeroI32)});
+                  } else if (isDepth) {
+                    callAgg =
+                        emitCall(bbIdx, fnIdx, true,
+                                 {texArg, smpArg, b.constValueId(cOneI32), coordVec,
+                                  b.constValueId(cTrueI1), b.constValueId(cZeroI32x2), isLod, args1,
+                                  b.constValueId(cZeroF32), b.constValueId(cZeroI32)});
                   } else {
                     const u32 zeroOff =
                         b.constValueId(tt == core::TextureType::Volume ? cZeroI32x3 : cZeroI32x2);

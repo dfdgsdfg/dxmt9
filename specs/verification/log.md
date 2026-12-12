@@ -11,6 +11,7 @@ Domain-level maintenance history for `verification/` specs. Keep current impleme
 
 ## 2026-12-12
 
+- Added [`DirectAirDefaultPromotionAndTileInput.tla`](tla/DirectAirDefaultPromotionAndTileInput.tla) plus 3 counterexamples (`omit_air_backend_key`, `wrong_tile_logical_slot`, `skip_msl_fallback`) and synced exact inventory counts across `specs/` to **82 safety + 4 progress + 209 counterexamples = 295 configurations**.
 - Added [`SpscQueuePagedArenaAndCommitOptsPool.tla`](tla/SpscQueuePagedArenaAndCommitOptsPool.tla) plus 3 counterexamples (`spsc_lost_wakeup`, `paged_arena_publish_before_init`, `commit_opts_reuse_while_inflight`) and synced exact inventory counts across `specs/` to **81 safety + 4 progress + 206 counterexamples = 291 configurations**.
 - Added [`ZeroCopyManagedUmaAndLockSplit.tla`](tla/ZeroCopyManagedUmaAndLockSplit.tla) plus 3 counterexamples (`managed_write_while_inflight`, `heap_reclaim_lock_inversion`, `nooverwrite_missing_rotate_epoch`) and synced exact inventory counts across `specs/` to **80 safety + 4 progress + 203 counterexamples = 287 configurations**.
 - Added [`EncodeInitResidencyAndCompletionPool.tla`](tla/EncodeInitResidencyAndCompletionPool.tla) plus 3 counterexamples (`gpu_zero_init_without_barrier`, `residency_lock_order_inversion`, `pooled_cb_reuse_before_release`) and synced exact inventory counts across `specs/` to **79 safety + 4 progress + 200 counterexamples = 283 configurations**.
