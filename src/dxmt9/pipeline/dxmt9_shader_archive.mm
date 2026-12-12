@@ -81,11 +81,6 @@ void initShaderArchive(WMT::Device& device, const std::string& path,
   archiveOut = initShaderArchive(device, path);
 }
 
-void persistShaderArchive(WMT::BinaryArchive& archive, const std::string& path) {
-  (void)archive;
-  (void)path;
-}
-
 namespace {
 
 void persistArchiveSerialized(WMT::Device device, const std::string& path, bool writeDelta) {

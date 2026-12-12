@@ -540,11 +540,6 @@ struct WMTScissorRect {
   uint64_t height;
 };
 
-enum WMTCaptureDestination : uint8_t {
-  WMTCaptureDestinationDeveloperTools = 1,
-  WMTCaptureDestinationGPUTraceDocument = 2,
-};
-
 struct WMTLayerProps {
   obj_handle_t device;
   double contents_scale;
@@ -590,29 +585,5 @@ enum WMTResourceStorageMode : uint32_t {
   WMTStorageModeManaged = 1,
   WMTStorageModePrivate = 2,
   WMTStorageModeMemoryless = 3,
-};
-
-// -- Argument buffer / argument encoder --
-// MTLResourceID is a 64-bit GPU-resolvable handle in Metal; we expose it as
-// uint64_t so the bridge stays opaque-integer. The value is what writes into a
-// Tier 2 argument buffer slot.
-
-// -- Tile-stage pipeline + encoder ops (R-BACK-13.* prerequisite) --
-//
-// Minimal descriptor surface for MTLTileRenderPipelineDescriptor. The
-// portable-PSO `WMTTileRenderPipelineInfo` above carries the full DXMT-style
-// surface (binary archives, immutable buffer mask, etc); this descriptor
-// exposes only the subset Tile-FFP needs so the runtime can build a
-// per-RenderPass tile pipeline cheaply. The dxmt9 emitter that populates
-// `tileFunction` (makeFfpTilePixelSource) is not in scope here — see
-// R-BACK-13.* follow-up. The encoder selects between this and the portable
-// PSO at use time.
-struct WMTTileRenderPipelineDescriptor {
-  obj_handle_t tile_function;  // MTLFunction handle
-  uint32_t raster_sample_count;
-  uint32_t threadgroup_size_matches_tile_size;  // bool
-  uint32_t max_total_threads_per_threadgroup;
-  uint32_t color_attachment_count;
-  enum WMTPixelFormat color_attachment_pixel_formats[8];
 };
 

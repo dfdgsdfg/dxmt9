@@ -490,9 +490,6 @@ void recordPsoCacheDistinctKeyAxis(PsoCacheKeyAxis axis) noexcept {
     case PsoCacheKeyAxis::FragmentSource:
       counter = &c.psoCacheDistinctFragmentSources;
       break;
-    case PsoCacheKeyAxis::TileSource:
-      counter = &c.psoCacheDistinctTileSources;
-      break;
     case PsoCacheKeyAxis::VsoutShape:
       counter = &c.psoCacheDistinctVsoutShapes;
       break;
@@ -713,13 +710,6 @@ void countGpuCommandBufferTime(std::uint64_t nanoseconds) {
   recordRing(counters().gpuCommandBufferTimeRing, nanoseconds);
 }
 
-void countTransientUploadCpuTime(std::uint64_t nanoseconds, std::size_t bytes) {
-  add(counters().transientUploadCalls);
-  add(counters().transientUploadBytes, static_cast<std::uint64_t>(bytes));
-  add(counters().transientUploadCpuNs, nanoseconds);
-  updateMax(counters().transientUploadCpuMaxNs, nanoseconds);
-  recordRing(counters().transientUploadCpuRing, nanoseconds);
-}
 
 void countD3D9BufferLock(std::uint64_t nanoseconds, std::uint64_t bytes,
                          std::uint64_t shadowAllocNanoseconds, std::uint64_t shadowCopyNanoseconds,
@@ -931,9 +921,6 @@ void countHeapCompaction() {
 }
 void countHeapAllocFailure() {
   add(counters().heapAllocFailureCount);
-}
-void countUseResource() {
-  add(counters().useResourceCalls);
 }
 
 void countSurfaceLockShadowPoolHit() {

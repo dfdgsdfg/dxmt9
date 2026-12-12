@@ -15,7 +15,6 @@ struct PsoCacheKeyAxes {
   std::uint64_t backendIdentityHash = 0;
   std::uint64_t vertexSourceHash = 0;
   std::uint64_t fragmentSourceHash = 0;
-  std::uint64_t tileSourceHash = 0;
   std::uint64_t vsoutShapeHash = 0;
   std::uint64_t textureMask = 0;
   std::uint64_t textureTypesHash = 0;
@@ -49,7 +48,7 @@ struct PsoBackendIdentityAxes {
 
 class PsoCacheKeyCardinality {
 public:
-  static constexpr std::size_t kAxisCount = 16;
+  static constexpr std::size_t kAxisCount = 15;
   static constexpr std::size_t kBackendAxisCount = 12;
   static constexpr std::size_t kDefaultCapacity = 4096;
 

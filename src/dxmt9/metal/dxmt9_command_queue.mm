@@ -63,7 +63,6 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
     residencySet_.shutdown();
     return;
   }
-  transientArena_.init(device_, &residencySet_);
   pool_.setHasUnifiedMemory([mtlDev hasUnifiedMemory] != NO);
   pool_.setSupportsApple3([mtlDev supportsFamily:MTLGPUFamilyApple3] != NO);
   pool_.setResidencySet(&residencySet_);
@@ -80,15 +79,9 @@ CommandQueue::~CommandQueue() {
   if (metal4_) {
     metal4_->waitUntilIdle();
   }
-  transientArena_.purgeAll();
   pool_.purgeAll();
   metal4_.reset();
   residencySet_.shutdown();
-}
-CommandQueue::TransientBufferReservation CommandQueue::reserveTransientBuffer(std::size_t size,
-                                                                              std::size_t alignment,
-                                                                              std::uint64_t seqId) {
-  return transientArena_.reserveBuffer(size, alignment, seqId, completedSeqIdAcquire());
 }
 void* CommandQueue::mapBuffer(core::BufferHandle handle, std::uint32_t flags) {
   const auto waitSeq = pool_.mapWaitSeqId(handle, flags);
@@ -333,7 +326,6 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
       directEncodeQueue_.publishCompletedPresentOrdinal(completedPresentOrdinal_);
     }
     pool_.reclaimCompleted(seq);
-    transientArena_.reclaim(seq);
   }
   presentCompletedCv_.notify_all();
 }

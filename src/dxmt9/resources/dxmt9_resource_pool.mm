@@ -386,7 +386,6 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
           device, info.length, static_cast<MTLResourceOptions>(info.options), &record.contents);
       if (record.buffer) {
         perf::countMetalBuffer(static_cast<std::size_t>(info.length));
-        perf::countUseResource();
       }
     }
     if (record.buffer) {
@@ -1938,7 +1937,6 @@ ReorderedIndexBufferLookup Pool::getOrCreateReorderedIndexBuffer(
       return;
     }
     perf::countMetalBuffer(bytes.size());
-    perf::countUseResource();
     @autoreleasepool {
       [metal_direct::mtlBuffer(WMT::Buffer{buffer.handle})
           setLabel:[NSString stringWithFormat:@"pool_reordered_ib_h0x%llx_s%u_n%llu",
@@ -2053,7 +2051,6 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
   if (entry.buffer) {
     entry.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{entry.buffer.handle});
     perf::countMetalBuffer(static_cast<std::size_t>(record.desc.size));
-    perf::countUseResource();
     if (residencySet) {
       residencySet->addAllocation(entry.buffer.handle);
     }
@@ -2339,7 +2336,6 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
           metal_direct::bufferGpuAddress(WMT::Buffer{freshEntries[i].buffer.handle});
       freshEntries[i].lastUsedSeqId = 0u;
       perf::countMetalBuffer(alignedLen);
-      perf::countUseResource();
     }
     for (u32 i = 1u; i < requestedSlabs; ++i) {
       if (residencySet_) {

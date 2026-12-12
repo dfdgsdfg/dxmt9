@@ -29,18 +29,17 @@ PsoCacheKeyAxes axes(std::uint64_t seed) {
       .backendIdentityHash = seed + 2u,
       .vertexSourceHash = seed + 3u,
       .fragmentSourceHash = seed + 4u,
-      .tileSourceHash = seed + 5u,
-      .vsoutShapeHash = seed + 6u,
-      .textureMask = seed + 7u,
-      .textureTypesHash = seed + 8u,
-      .sampledDepthShapeHash = seed + 9u,
-      .fetch4ShapeHash = seed + 10u,
-      .x8ShapeHash = seed + 11u,
-      .sampleCount = seed + 12u,
-      .colorFormatShapeHash = seed + 13u,
-      .blendShapeHash = seed + 14u,
-      .depthStencilShapeHash = seed + 15u,
-      .modeBits = seed + 16u,
+      .vsoutShapeHash = seed + 5u,
+      .textureMask = seed + 6u,
+      .textureTypesHash = seed + 7u,
+      .sampledDepthShapeHash = seed + 8u,
+      .fetch4ShapeHash = seed + 9u,
+      .x8ShapeHash = seed + 10u,
+      .sampleCount = seed + 11u,
+      .colorFormatShapeHash = seed + 12u,
+      .blendShapeHash = seed + 13u,
+      .depthStencilShapeHash = seed + 14u,
+      .modeBits = seed + 15u,
   };
 }
 
@@ -77,8 +76,8 @@ void testAxisCardinalityIsDistinctAndBounded() {
   changed.blendShapeHash = 900u;
   const auto delta = cardinality.observe(changed);
   check(!delta.newAxes[0], "unchanged source tuple remains canonical");
-  check(delta.newAxes[13], "changed blend shape is a new axis value");
-  check(!delta.newAxes[12], "unchanged color shape remains canonical");
+  check(delta.newAxes[12], "changed blend shape is a new axis value");
+  check(!delta.newAxes[11], "unchanged color shape remains canonical");
 
   // A requested capacity of two is a genuinely bounded two-entry table. The
   // third value is intentionally under-counted instead of growing storage.

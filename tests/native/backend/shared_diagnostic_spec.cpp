@@ -171,7 +171,7 @@ int main() {
   assert(fields.at("sync_waits") == UINT64_MAX);
   assert(fields.at("sync_wait_ms") == 1234567);
   assert(fields.at("sync_wait_p50_ms") == 9876543);
-  assert(typed >= 350 && loads >= 320);
+  assert(typed >= 340 && loads >= 300);
   // Source-defined table fields remain exact even when legacy rendering rounds.
   assert(losses == 2);
 }
