@@ -9,7 +9,7 @@ tags: [specs, backend, pass-lowering, conservative, tbdr, metal4, spec]
 
 Companions: [requirements.md](requirements.md), [gap.md](gap.md),
 [Backend spec](../spec.md), [DirectWireEncode spec](../direct-wire-encode/spec.md),
-[Unified IR dual shader backends](../../d3d9/shader/unified_ir_backends_spec.md).
+[Unified IR dual shader backends](../../d3d9/shader/unified-ir/spec.md).
 
 ---
 

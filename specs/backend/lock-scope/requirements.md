@@ -1,22 +1,15 @@
 ---
-type: "Spec"
-title: "Bounded queue/arena lock-scope refinement"
-description: "Reference-preserving upload, captured-stamp and immutable-preparation lock scopes."
-tags: [specs, backend, synchronization, verification]
+type: "Spec Requirements"
+title: "Lock-Scope Refinement Requirements"
+description: "Reference-preserving upload, captured-stamp and immutable-preparation lock-scope requirements."
+tags: [specs, backend, lock-scope, requirements]
 ---
 
-# Bounded queue/arena lock-scope refinement
+# Lock-Scope Refinement Requirements
 
-Range-upload arena serialization, bounded captured-stamp batches and immutable
-preparation are the sole runtime path. Safety, progress, lock work and tail latency remain
-separate evidence dimensions; this is not a new rendering provider.
-
-Under R-VERIF-1.5–1.8 this is a stateful synchronization refinement, not a
-pure byte-layout cleanup. The Unix device owns range admission, the resource
-Pool owns arena mutation, and CommandQueue owns final sequence/publication.
-The PE wire ABI, encoder policy and completion waterline protocol are unchanged.
-
-## Reference and permitted changes
+Ownership, ordering, and formal verification boundaries live in [spec](spec.md).
+Status and remaining arbitrary-multithreading/tail-latency qualification live
+in [backend gap](../gap.md).
 
 **R-BACK-SYNC-1 — range upload.** A DEFAULT+DYNAMIC range upload keeps its
 caller-validated offset/extent, NOOVERWRITE or already-rotated DISCARD
@@ -78,9 +71,3 @@ non-regression result. Keep unresolved performance and arbitrary-MT coverage
 in the owning gap. A subsequently demonstrated material regression must be
 investigated rather than dismissed because lock counts decreased. Formal/native
 success does not prove driver behavior, allocator economics or all interleavings.
-
-The conservative full-upload watermark read, complete off-slot reserve/copy/
-commit, per-resource lock sharding, lock primitive replacement, and publication
-mark suppression are outside this candidate. Existing `ProducerMarkReclaim`,
-`BufferBackingVersioning`, `NoOverwriteByteRange` and queue lifecycle contracts
-continue to apply.

@@ -17,7 +17,7 @@ qualified PE point-bracket fixture remains open. REA-guided target probes and a
 separate QEMU structural lane have explicit acceptance contracts in the
 [tracing spec](../tracing/spec.md).
 
-The [external probe contract](../tracing/external-probes.md) adds
+The [external probe contract](../tracing/external-probes/spec.md) adds
 platform-qualified address/register and CPU-sampling evidence. Linux perf
 sources remain optional reference lanes, not macOS collector dependencies.
 

@@ -808,7 +808,7 @@ into `dxmt9::ir::IrModule` via a pure two-stage pipeline: D3DBC semantic
 lowering (`lowerD3dbcToSsaIr` + `verifyIr` + `optimizeSsaIr` + `inferPrecision`)
 followed by a dedicated `lowerRuntimeAbi(IrModule&, const ShaderSourceContext&)`
 pass producing one verified post-ABI `IrModule` shared by both `emitRuntimeMsl`
-and `emitSsaIrToMetallib` ([unified_ir_backends_spec.md](unified_ir_backends_spec.md)).
+and `emitSsaIrToMetallib` ([unified-ir/spec.md](unified-ir/spec.md)).
 
 **R-CORE-SHADER-13.2** `IrModule` (`IrAbiContract` + typed uniform/resource
 nodes) must represent `ArgbufHybrid` (`buffer(30)` `ArgbufLayout` with

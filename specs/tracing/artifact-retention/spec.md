@@ -1,5 +1,5 @@
 ---
-type: "Design"
+type: "Spec"
 title: "Trace and Analysis Artifact Retention"
 description: "Bounded storage, recoverable compression and evidence-aware cleanup."
 tags: [specs, tracing, storage, provenance]
@@ -10,7 +10,7 @@ tags: [specs, tracing, storage, provenance]
 Defines R-HARN-TRACE-18.1–18.7 for trace/analysis artifacts under explicitly
 selected `experiments/output/` and `traces/` roots. It does not authorize
 blanket cleanup of all experiment outputs, worktrees, Wine prefixes or builds.
-Current implementation limits are recorded in [gap](gap.md#artifact-retention).
+Current implementation limits are recorded in [gap](../gap.md#artifact-retention).
 
 ## Retention classes and default review ages
 
@@ -107,7 +107,7 @@ Verification must cover pinned/referenced inputs, live owners/WAL, stale plans,
 incomplete manifests, corrupt/truncated archives, restore digest mismatch,
 expansion limits, interrupted publication/deletion and exact reader revalidation.
 Permanent deletion leaves a tombstone and updates dependent evidence claims;
-follow [documentation rules](../../agents/rules/documentation.rules.md#the-outdated-key-for-docsperfomance-leaves)
+follow [documentation rules](../../../agents/rules/documentation.rules.md#the-outdated-key-for-docsperfomance-leaves)
 when cited evidence is lost. Preserve unknown or failed outcomes explicitly.
 
 ## Archive-aware resolution and admission

@@ -17,6 +17,10 @@ remain local-only and are excluded from the spec metadata sweep.
 - Promoted `specs/experiments/harness/tracing/` to top-level `specs/tracing/`
   with its own [tracing/log](tracing/log.md) and root rollup entry in
   [gap](gap.md).
+- Normalized sidecar spec documents across `specs/` into standard topic/subtopic
+  layout (`requirements.md` / `spec.md` / `gap.md`), fixed broken relative links
+  and frontmatter keys/`type` values, updated `README.md` TLC expectations, and
+  indexed all topics and subtopics in [index](index.md).
 - Refreshed stale pre-reorganization `src/d3d9/` and `src/dxmt9/` flat paths
   across durable spec documents to their domain-qualified locations.
 

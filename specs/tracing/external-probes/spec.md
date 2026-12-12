@@ -7,9 +7,9 @@ tags: [specs, tracing, probes, rea]
 
 # External Address and Register Probe Contract
 
-Implements R-HARN-TRACE-11.1–11.8 in [requirements](requirements.md), extending
-[target instrumentation](spec.md#7-rea-and-target-instrumentation). This is a
-collector contract; implementation status belongs to [gap](gap.md). It does
+Implements R-HARN-TRACE-11.1–11.8 in [requirements](../requirements.md), extending
+[target instrumentation](../spec.md#7-rea-and-target-instrumentation). This is a
+collector contract; implementation status belongs to [gap](../gap.md). It does
 not add a mandatory dependency to the engine-integrated Perfetto SDK.
 
 ## Ownership and Platform Selection

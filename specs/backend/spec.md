@@ -79,8 +79,8 @@ drain the ring/FIFO and GPU before mutating worker-owned state.
   matrix, zero-copy `SharedUploadRing`, sub-allocation dynamic rename, dense
   generation-tagged slot tables, and sequence-ID dual reclamation (`R-BACK-48.1`–`48.9`).
 - [Surface operations](surface-ops/spec.md): copy/fill/scale/readback semantics.
-- [Lock-scope refinement](lock-scope-refinement.md): bounded synchronization
-  contract for texture/surface upload and lock scopes.
+- [Lock-scope refinement](lock-scope/spec.md): bounded synchronization
+  contract ([requirements](lock-scope/requirements.md)) for texture/surface upload and lock scopes.
 - [Verification suite](../verification/spec.md): active TLA+ inventory and its
   scope (`R-VERIF-2.26` tracks `SharedCommandRing.tla`, `SharedUploadRing.tla`,
   and `SharedQueryTable.tla`).
