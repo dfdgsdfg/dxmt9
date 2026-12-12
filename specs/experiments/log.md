@@ -12,7 +12,7 @@ Domain-level maintenance history for `experiments/` specs. Keep current implemen
 ## 2026-10-17
 
 - Added R-HARN-TRACE-11.1–11.8 and the
-  [external address/register probe contract](harness/tracing/external-probes.md).
+  [external address/register probe contract](../tracing/external-probes.md).
   Linux ptrace/perf sources and the identified trishume/perftrace reference
   remain distinct from macOS/Wine collection. Added address/ABI, thread coverage,
   transport loss, debugger lifecycle, observer-cost and Perfetto join gates;
@@ -23,7 +23,7 @@ Domain-level maintenance history for `experiments/` specs. Keep current implemen
   runner-verified receipt. Offline JSON conversion remains a compatibility
   surface. Added build/runtime, lifecycle, native consumer and observer-cost
   acceptance gates; SDK implementation and runtime qualification remain open.
-- Added the cross-domain [detailed performance tracing contract](harness/tracing/spec.md)
+- Added the cross-domain [detailed performance tracing contract](../tracing/spec.md)
   with stable `R-HARN-TRACE-*` requirements and a dedicated gap inventory.
   It preserves the seven harness domains and defines shared run provenance,
   clock/identity joins, Perfetto export, REA-guided target probes, and a

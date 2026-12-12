@@ -2,7 +2,7 @@
 type: "Spec Gap"
 title: "Detailed Performance Tracing Gaps"
 description: "Existing observation primitives and missing integrated trace qualification."
-tags: [specs, experiments, harness, tracing, gap]
+tags: [specs, tracing, gap]
 ---
 
 # Detailed Performance Tracing Gaps
@@ -46,7 +46,7 @@ qualify an unavailable external collector or establish negligible overhead.
 ## Optional cross-run analytics
 
 Optional [cross-run DuckDB/Parquet analysis](spec.md#optional-cross-run-analytics)
-has a documented [directory layout](../../../../experiments/analysis/README.md)
+has a documented [directory layout](../../experiments/analysis/README.md)
 and a developer CLI entry in `Brewfile`. No integrated exporter or scale/parity
 benchmark is provided. Adoption is conditional on a measured analytical query need;
 this is not a required runtime collector or a gap in per-run SQLite publication.
@@ -71,7 +71,7 @@ other archive-aware analysis adapters, integrated 10 GiB analysis quotas and
 unattended interrupted-operation recovery remain unimplemented. The mutation
 lease does not lock producers; explicit offline owner closure is required.
 Unqualified consumers require materialized source paths or explicit restoration. No automatic expiry or cleanup timer is enabled. See the
-[operational workflow](../../../../experiments/analysis/retention.md).
+[operational workflow](../../experiments/analysis/retention.md).
 
 R-HARN-TRACE-18.6–18.7: `retention_resolver.py` verifies frozen operation/content/archive
 bindings, resolves under shared leases into bounded temporary storage, and rejects

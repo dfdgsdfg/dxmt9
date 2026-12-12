@@ -169,7 +169,7 @@ into the launched subprocess. `experiments/launchers/common.sh` (a
 script this domain owns) then reads `DXMT_EXPERIMENT_PROFILE` to
 select `DXMT_VALIDATE`/`DXMT_LOG_LEVEL`/`DXMT9_OFFLOAD_COMMIT_REPLAY`
 defaults, and the dxmt9 runtime itself reads
-`DXMT_EXPERIMENT_CAPTURE_DIR` directly (`src/d3d9/core.cpp`) — neither
+`DXMT_EXPERIMENT_CAPTURE_DIR` directly (`src/d3d9/core/core.cpp`) — neither
 is ever assigned by a `runner`-domain script. Ownership of both
 variables belongs to the `probe` domain; this domain's contract is
 limited to reading (`DXMT_EXPERIMENT_PROFILE`, for its own launcher
@@ -201,7 +201,7 @@ name per variable rather than paper over:
   fixed owning domain the way `specs/experiments/harness/spec.md` §4
   Rule 1 expects. This is a genuine deviation from that rule, not a
   documentation gap: both call sites are named here so a future
-  `specs/experiments/harness/gap.md` entry can cite them without
+  `specs/experiments/gap.md` entry can cite them without
   re-deriving the finding.
 - `DXMT_3DMARK05_DIRECT_TIMEOUT` is set only by this domain's
   `run_app-d3d9-3dmark05-verify_direct.sh`; no `probe`-domain

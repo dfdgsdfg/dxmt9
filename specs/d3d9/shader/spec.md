@@ -136,7 +136,7 @@ a wide rename churn. The migration target is:
 
 - Spec text: always *ShaderIR* or *IR*.
 - Source: alias `using ShaderIR = SpirvModule;` is defined in
-  `src/dxmt9/dxmt9_d3d9_bytecode.hpp`; incremental caller renaming
+  `src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp`; incremental caller renaming
   remains non-blocking.
 
 ---

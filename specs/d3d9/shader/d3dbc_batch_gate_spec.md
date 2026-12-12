@@ -34,7 +34,7 @@ flowchart LR
 
 | Stage / Artifact | Owner | Purpose | Wine Required |
 |---|---|---|---|
-| D3DBC Capture (`*.bin`) | `src/d3d9/device_c_shader_dump.cpp` (`DXMT_DUMP_SHADER_BYTECODE_DIR`) | One-time capture of raw `uint32_t` D3DBC token streams (`<label>-<hash>.bin`) | Yes (once per game/build) |
+| D3DBC Capture (`*.bin`) | `src/d3d9/provider/device_c_shader_dump.cpp` (`DXMT_DUMP_SHADER_BYTECODE_DIR`) | One-time capture of raw `uint32_t` D3DBC token streams (`<label>-<hash>.bin`) | Yes (once per game/build) |
 | Batch Runner (`dxmt9-shader-air-batch-gate`) | `tests/native/shader/` (pure MIT host binary) | Recursive `.bin` scan, SSA IR/AIR emit, live Metal load, synthetic GPU pixel diff, AGX batch audit | No (~1-15s native) |
 | Self-Test (`dxmt9-shader-air-batch-gate-selftest`) | `tests/native/shader/` | Clean-room Meson CI target generating temporary synthetic `.bin` dumps (pass + injected failure cases) | No |
 
@@ -43,7 +43,7 @@ flowchart LR
 ## 2. Ownership, Cache Convention & Provenance Boundary
 
 1. **Producer (`DXMT_DUMP_SHADER_BYTECODE_DIR`)**:
-   `maybeDumpShaderBytecode()` in `src/d3d9/device_c_shader_dump.cpp` writes raw
+   `maybeDumpShaderBytecode()` in `src/d3d9/provider/device_c_shader_dump.cpp` writes raw
    binary D3DBC DWORD streams as `<label>-<hash>.bin` alongside human-readable
    hex dumps (`<label>-<hash>.txt`). Existing probe tooling
    (`scripts/tools/run_3dmark05_perf_probe.sh`) already supports setting this

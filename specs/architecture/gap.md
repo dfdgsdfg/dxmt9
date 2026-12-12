@@ -2,7 +2,7 @@
 type: "Spec Gap"
 title: "Architecture Gap"
 description: "Implementation and evidence gaps for Metal 4 DirectWireEncode over Shared-Ring architecture."
-tags: [specs, gap, archicture, shared-ring]
+tags: [specs, gap, architecture, shared-ring]
 ---
 
 # Architecture Gap

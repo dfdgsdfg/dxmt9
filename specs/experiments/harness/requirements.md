@@ -230,7 +230,7 @@ profiles: `draw-slice`, `frame-tape`, and `sequence-tape`. The existing
 ## Shared Observation Evidence
 
 **R-HARN-8.1** Traced experiments must publish the Perfetto overview and the
-companion SQLite evidence contract in [tracing requirements](tracing/requirements.md)
+companion SQLite evidence contract in [tracing requirements](../../tracing/requirements.md)
 R-HARN-TRACE-12.1–12.6. The final artifact graph must bind the database digest;
 workload correctness, collector qualification and supplemental import failures
 must remain independently identifiable. Baseline runs must remain observer-off.

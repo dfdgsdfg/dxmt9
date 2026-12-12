@@ -2,7 +2,7 @@
 type: "Spec Requirements"
 title: "Detailed Performance Tracing Requirements"
 description: "Contracts for correlated application, PE, replay, CPU, wait, and Metal performance evidence."
-tags: [specs, experiments, harness, tracing, requirements]
+tags: [specs, tracing, requirements]
 ---
 
 # Detailed Performance Tracing Requirements
@@ -51,7 +51,7 @@ native counter round trips through the pinned Trace Processor. Observer-on/off
 and live runtime performance qualification remain separate evidence gates.
 
 This is a cross-domain tracing contract under the existing
-[harness requirements](../requirements.md), not an eighth harness domain.
+[harness requirements](../experiments/harness/requirements.md), not an eighth harness domain.
 It adds measurement interpretation contracts to the parent's artifact
 contracts. Scope is dxmt9 under the qualified Wine runtime on macOS, including
 guest x86/x64 and host CPU/GPU observations. Requirement IDs use

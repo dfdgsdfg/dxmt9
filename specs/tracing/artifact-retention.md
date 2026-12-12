@@ -2,7 +2,7 @@
 type: "Design"
 title: "Trace and Analysis Artifact Retention"
 description: "Bounded storage, recoverable compression and evidence-aware cleanup."
-tags: [specs, experiments, tracing, storage, provenance]
+tags: [specs, tracing, storage, provenance]
 ---
 
 # Trace and Analysis Artifact Retention
@@ -107,7 +107,7 @@ Verification must cover pinned/referenced inputs, live owners/WAL, stale plans,
 incomplete manifests, corrupt/truncated archives, restore digest mismatch,
 expansion limits, interrupted publication/deletion and exact reader revalidation.
 Permanent deletion leaves a tombstone and updates dependent evidence claims;
-follow [documentation rules](../../../../agents/rules/documentation.rules.md#the-outdated-key-for-docsperfomance-leaves)
+follow [documentation rules](../../agents/rules/documentation.rules.md#the-outdated-key-for-docsperfomance-leaves)
 when cited evidence is lost. Preserve unknown or failed outcomes explicitly.
 
 ## Archive-aware resolution and admission

@@ -15,8 +15,8 @@ does not yet satisfy it.
 
 | Concern | Exact owner | Must not own |
 |---|---|---|
-| COM validation, app-visible state, getters | `D3D9DeviceImpl` in `src/d3d9/d3d9_pe_device_impl.hpp` and its cold COM TUs | Metal objects, unix queue state |
-| State-domain value types and typed keys | `src/d3d9/d3d9_pe_state_shadow.hpp`, `d3d9_pe_const_shadow.hpp` | COM lifetime, capture journaling |
+| COM validation, app-visible state, getters | `D3D9DeviceImpl` in `src/d3d9/pe/d3d9_pe_device_impl.hpp` and its cold COM TUs | Metal objects, unix queue state |
+| State-domain value types and typed keys | `src/d3d9/pe/d3d9_pe_state_shadow.hpp`, `d3d9_pe_const_shadow.hpp` | COM lifetime, capture journaling |
 | Sparse normalization | a recorder-capability-bound compact shadow plan or bounded `SparseStateInput` feeds one prepared section/identity witness; `PeSemanticBatchOwner` owns canonical payload and qualified pins | a second production builder, retention or pending consumption during pure preparation |
 | Record/chunk transaction | mandatory `PeProductionSemanticRecorderState` / `PeSemanticBatchOwner` and `D3D9DeviceImpl::appendRecord` / `flushPendingCommandChunk`; `CommandChunkBuilder` is limited to tests and Render Tape bootstrap construction | D3D9 getter authority, Metal execution |
 | PE local pinning | the semantic owner's kind-qualified pin arenas and bounded retainer own physical retain/rollback | Render Tape logical settlement |
@@ -26,8 +26,8 @@ does not yet satisfy it.
 | Import, replay, execution | unix importer and `CommandQueue` | reading PE `LiveShadow` or COM pointers |
 
 `D3D9DeviceImpl::QueryInterface` remains declaration-only in
-`src/d3d9/d3d9_pe_device_impl.hpp`, with its unchanged body out-of-line in
-`src/d3d9/d3d9_pe_device.cpp`. It is the first declared non-pure, non-inline
+`src/d3d9/pe/d3d9_pe_device_impl.hpp`, with its unchanged body out-of-line in
+`src/d3d9/pe/d3d9_pe_device.cpp`. It is the first declared non-pure, non-inline
 virtual and deliberately anchors the vtable and inline virtual bodies in the
 owning TU. `FlushPeRecorderForChild` is a private nonvirtual helper. Cold-
 interface cleanup must preserve the QueryInterface placement unless codegen
@@ -287,7 +287,7 @@ plans retain pending state and the prepared retry witness.
 
 The production source of truth for this settlement is the fixed-size
 `settleRecorderCommit` algebra in
-`src/d3d9/d3d9_pe_commit_transition.hpp`. `flushPendingCommandChunk` binds
+`src/d3d9/pe/d3d9_pe_commit_transition.hpp`. `flushPendingCommandChunk` binds
 each seal, bridge, capture, drain, builder-reset, and warm-retainer transition
 to that algebra while retaining the existing successful command cadence.
 The current PE/unix ABI returns one HRESULT and cannot distinguish a

@@ -2,7 +2,7 @@
 type: "Spec Evidence"
 title: "Detailed Performance Tracing Evidence Matrix"
 description: "Requirement-to-code, deterministic tests, and platform qualification evidence."
-tags: [specs, experiments, harness, tracing, evidence]
+tags: [specs, tracing, evidence]
 ---
 
 # Detailed Performance Tracing Evidence Matrix
@@ -16,10 +16,10 @@ formal models live under `specs/verification/tla`.
 
 | Requirement | Contract | Code | Tests/model | Evidence and limits |
 |---|---|---|---|---|
-| R-HARN-TRACE-1.1 | Catalogue profiles, dry-run and bounded request | `scripts/run_apps/tracing_harness.py; scripts/run_apps/run_experiment.py` | `test_tracing_harness.py` | Profile fixtures/dry-run and live `conf-d3d9-triangle` x64 wrapper timeline runs pass; see the [CPU tracing](../../../../agents/skills/cputrace/SKILL.md) and [GPU tracing](../../../../agents/skills/gputrace/SKILL.md) and the captured attempt artifacts below. |
+| R-HARN-TRACE-1.1 | Catalogue profiles, dry-run and bounded request | `scripts/run_apps/tracing_harness.py; scripts/run_apps/run_experiment.py` | `test_tracing_harness.py` | Profile fixtures/dry-run and live `conf-d3d9-triangle` x64 wrapper timeline runs pass; see the [CPU tracing](../../agents/skills/cputrace/SKILL.md) and [GPU tracing](../../agents/skills/gputrace/SKILL.md) and the captured attempt artifacts below. |
 | R-HARN-TRACE-1.2 | Unique attempts and content provenance | `scripts/run_apps/tracing_harness.py: source_identity, attempt_paths` | `test_tracing_harness.py` | Hash-bound request and live wrapper artifact graph/manifest verified for the qualified 500 ms x64 timeline attempt. |
 | R-HARN-TRACE-1.3 | Separate workload/collector outcomes | `scripts/run_apps/run_experiment.py; tracing_harness.py: verify_engine_receipt` | `test_tracing_harness.py` | Missing/failed required collector rejects; optional outcomes retained. |
-| R-HARN-TRACE-2.1 | Incarnations and source records | `src/dxmt9/dxmt9_trace.cpp; dxmt9_trace_bindings.cpp; tracing_normalize.py` | `tracing_concurrency_spec.cpp; test_tracing_normalize.py` | Generation/admission fixtures pass; native CPU round-trip qualifies exact original timestamps and thread tracks. |
+| R-HARN-TRACE-2.1 | Incarnations and source records | `src/dxmt9/tracing/dxmt9_trace.cpp; dxmt9_trace_bindings.cpp; tracing_normalize.py` | `tracing_concurrency_spec.cpp; test_tracing_normalize.py` | Generation/admission fixtures pass; native CPU round-trip qualifies exact original timestamps and thread tracks. |
 | R-HARN-TRACE-2.2 | Typed producer-consumer bindings | `device_c_chunk_replay.cpp; dxmt9_queue.mm; tracing/perfetto_export.cpp` | `test_tracing_consumer.py` | Exact typed annotations and `submitted_in` endpoints pass on qualified native and Wine x64 command-buffer/stage captures. |
 | R-HARN-TRACE-2.3 | Raw/queue/CB identity separation | `dxmt9_trace_gpu_bridge.mm; device_c_chunk_replay.cpp; dxmt9_queue.mm` | `tracing_gpu_spec.cpp; test_tracing_normalize.py` | Native M1 smoke binds the observed submit to its GPU command buffer; broad many-source/shared-CB fan-out qualification remains pending. |
 | R-HARN-TRACE-3.1 | Clock declarations and rational mapping | `scripts/tools/tracing_normalize.py; dxmt9_trace_gpu.mm` | `test_tracing_normalize.py; tracing_gpu_spec.cpp` | Native M1 and Wine x64 stage captures preserve qualified Metal clock calibration; Wine x86/x64 PE point brackets now qualify at the unchanged 1000 ns policy; see [PE clock repair](pe-clock.md#qualification). |
@@ -38,7 +38,7 @@ formal models live under `specs/verification/tla`.
 | R-HARN-TRACE-6.4 | Actual activation/hit distinction | `scripts/tools/tracing_external.py` | `test_tracing_external.py` | Static validation never establishes runtime hits; live target probes unavailable. |
 | R-HARN-TRACE-7.3 | Separate emulated lane | `tracing_harness.py: TRACE_PROFILES; tracing_external.py` | `test_tracing_external.py` | QEMU optional, not launched or claimed equivalent to Wine/Metal. |
 | R-HARN-TRACE-8.1 | Matched observer controls | `tools/tracing_gpu_smoke.mm; tracing_runtime_spec.cpp` | `tracing_gpu_smoke.mm` | Three matched 256-event native controls and three actual Metal OFF/ON pairs pass their declared fixture budgets and output hashes. |
-| R-HARN-TRACE-8.2 | Performance claim limits | [Perfetto rules](../../../../agents/rules/trace_perfetto.rules.md); `tracing_harness.py` | `Acceptance artifacts below` | Three matched baseline/timeline pairs per x64 and x86 wrapper (12 runs) pass with identical `actual.bmp` hash; screenshot/catalogue-launch timing is not throughput and establishes no speedup or negligible-overhead claim. |
+| R-HARN-TRACE-8.2 | Performance claim limits | [Perfetto rules](../../agents/rules/trace_perfetto.rules.md); `tracing_harness.py` | `Acceptance artifacts below` | Three matched baseline/timeline pairs per x64 and x86 wrapper (12 runs) pass with identical `actual.bmp` hash; screenshot/catalogue-launch timing is not throughput and establishes no speedup or negligible-overhead claim. |
 | R-HARN-TRACE-8.3 | Fixtures and model/code evidence | `tests/scripts/test_tracing_*.py; scripts/check/check_tracing_*.py` | `CPU/GPU TLA models and native specs` | CPU/GPU model safety/progress plus 11 deliberate tracing mutants pass; final runtime acceptance below. |
 | R-HARN-TRACE-9.1 | In-process SDK producer | `dxmt9_trace.cpp; tracing/perfetto_export.cpp` | `tracing_runtime_spec.cpp` | Actual native producer export passed pinned consumer; concurrent independent SDK instance test passes. |
 | R-HARN-TRACE-9.2 | Opt-in private SDK pin | `meson.options; src/dxmt9/meson.build; subprojects/perfetto/PINNED.md` | `Native/PE build matrix` | Default off; PE option rejected; license/digests retained. |

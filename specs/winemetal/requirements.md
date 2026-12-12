@@ -43,7 +43,7 @@ Current support and missing evidence are tracked in [gap.md](gap.md).
 
 **R-WMB-1.1** This spec covers the symbol-exposure contract between
 dxmt9's unix-side bridge (`src/winemetal/unix/winemetal_private_api.mm`,
-`src/dxmt9/dxmt9_presenter_macdrv.cpp`) and Wine's `winemac.so`. It
+`src/dxmt9/present/dxmt9_presenter_macdrv.mm`) and Wine's `winemac.so`. It
 does not redefine the D3D9 WSI semantics in `specs/d3d9/wsi/`, only
 how the underlying Cocoa/Metal handle is obtained.
 

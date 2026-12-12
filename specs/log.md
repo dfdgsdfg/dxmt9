@@ -10,6 +10,16 @@ tags: [specs, log]
 Root-level maintenance history for durable spec documents. Implementation plans
 remain local-only and are excluded from the spec metadata sweep.
 
+## 2026-12-12
+
+- Renamed the architecture domain directory to `specs/architecture/` and
+  updated internal spec references to remove the former directory-name typo.
+- Promoted `specs/experiments/harness/tracing/` to top-level `specs/tracing/`
+  with its own [tracing/log](tracing/log.md) and root rollup entry in
+  [gap](gap.md).
+- Refreshed stale pre-reorganization `src/d3d9/` and `src/dxmt9/` flat paths
+  across durable spec documents to their domain-qualified locations.
+
 ## 2026-07-08
 
 - Added lightweight YAML frontmatter to durable `specs/**/*.md` documents except
@@ -18,7 +28,7 @@ remain local-only and are excluded from the spec metadata sweep.
 - Added this shared [log](log.md) for spec-tree maintenance history.
 - Left local-only `*.plan.md` and `specs/**/plan.md` files without metadata.
 - Split the former root gap tracker into domain-owned `gap.md` files under
-  `specs/{archicture,d3d9,backend,deploy,verification,tests,experiments,benchmarks,d3d8,d3d7}/`.
+  `specs/{architecture,d3d9,backend,deploy,verification,tests,experiments,benchmarks,d3d8,d3d7}/`.
 - Moved the D3D9 API coverage inventory to [d3d9/gap_d3d9](d3d9/gap_d3d9.md)
   and the Wine D3D9 test inventory to
   [tests/gap_d3d9_wine_test](tests/gap_d3d9_wine_test.md).

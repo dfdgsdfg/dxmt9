@@ -2,7 +2,7 @@
 type: "Spec"
 title: "Architecture Spec"
 description: "Project-wide DirectWireEncode over Shared-Ring Flat Opcode Stream architecture, memory layout, stream-ordered lifecycle, conditional doorbell, and verification mapping."
-tags: [specs, archicture, shared-ring, spec]
+tags: [specs, architecture, shared-ring, spec]
 ---
 
 # Architecture Spec

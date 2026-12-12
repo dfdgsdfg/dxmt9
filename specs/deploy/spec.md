@@ -200,7 +200,7 @@ scripts/run_python.sh scripts/tools/package_app_local.py --clean --output-dir di
 
 This lane is planned for future native Apple Silicon Wine runtimes (`ARM64EC` +
 FEX) and is not part of the active four-directory Rosetta staging contract in
-`AGENTS.md`. See [`specs/archicture/spec.md`](../archicture/spec.md) and
+`AGENTS.md`. See [`specs/architecture/spec.md`](../architecture/spec.md) and
 [`docs/research/arm64-metal-execution-paths.md`](../../docs/research/arm64-metal-execution-paths.md).
 
 | Build dir (planned) | Target / cross-file | Artifact installed | Runtime subdir |
