@@ -1,6 +1,5 @@
 #pragma once
 
-#include "dxmt9/device_c.h"
 #include "util_buffer.hpp"
 
 #include <cstdint>
@@ -144,7 +143,8 @@ struct LockedRect32 {
   uint32_t bits;
 };
 
-inline void storeLockedRect(LockedRect32* out, const D9CLockedRect& native) {
+template <typename NativeLockedRect>
+inline void storeLockedRect(LockedRect32* out, const NativeLockedRect& native) {
   if (!out) {
     return;
   }

@@ -3,7 +3,6 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9/metal/dxmt9_device.hpp"
 #include "../dxmt9/present/dxmt9_presenter.hpp"
-#include "util/util_bmp.hpp"
 #include "util/config/config.hpp"
 #include "util/log/log.hpp"
 

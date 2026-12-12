@@ -1,8 +1,9 @@
 #include "util_hash.hpp"
 
-#include "dxmt9/core.hpp"
-
+#include <cstddef>
+#include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace dxmt9::util {
 
