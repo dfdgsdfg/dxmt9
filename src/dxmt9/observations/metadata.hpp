@@ -299,9 +299,12 @@ inline std::size_t field_count(std::uint16_t source) noexcept {
       return 0;
   }
 }
-inline constexpr std::size_t max_snapshot_fields = std::size(perf_fields);
+inline constexpr std::size_t max_snapshot_fields =
+    std::max({std::size(backend_fields), std::size(receipt_fields), std::size(perf_fields),
+              std::size(append_fields)});
 static_assert(std::size(backend_fields) <= max_snapshot_fields &&
               std::size(receipt_fields) <= max_snapshot_fields &&
+              std::size(perf_fields) <= max_snapshot_fields &&
               std::size(append_fields) <= max_snapshot_fields);
 inline Field field(std::uint16_t source, std::uint16_t index) noexcept {
   switch (static_cast<Source>(source)) {

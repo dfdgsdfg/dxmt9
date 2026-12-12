@@ -1,7 +1,5 @@
 #include "dxmt9_perf_counters.hpp"
 #include "../observations/diagnostic_sink.hpp"
-#include "dxmt9_cpu_supply_trace.hpp"
-#include "dxmt9_wait_trace.hpp"
 
 #include "dxmt9_perf_counters_internal.hpp"
 #include "dxmt9_process_memory_observer.hpp"
@@ -1094,8 +1092,6 @@ void countPresentEncoded() {
     return;
   }
   const auto value = counters().presentEncoded.fetch_add(1, std::memory_order_relaxed) + 1;
-  if (::dxmt9::supply::enabled()) ::dxmt9::supply::present(value);
-  if (::dxmt9::waittrace::enabled()) ::dxmt9::waittrace::present(value);
   const auto memoryInterval = processMemoryPresentInterval();
   if (memoryInterval != 0 && value % memoryInterval == 0) {
     sampleProcessMemory();

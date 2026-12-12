@@ -399,11 +399,7 @@ def assess(repo, value, action, review, *, at=None, scan=True):
     result['reference_scan'] = refs
     qualification = None
     if action == 'archive' and review and review.get('reader_contract'):
-        try:
-            from scripts.tools.retention_readers import validate_qualification
-            qualification = validate_qualification(repo, path, result['snapshot'], review)
-        except (OSError, ValueError, KeyError, TypeError) as error:
-            result['blockers'].append(f'reader qualification unavailable: {error}')
+        result['blockers'].append('reader qualification unavailable: legacy CSV contracts removed')
     result['reader_qualification'] = qualification
     if action != 'archive-copy':
         if refs['references'] and not qualification:

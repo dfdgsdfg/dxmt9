@@ -2,8 +2,6 @@
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
-#include "perf/dxmt9_wait_trace.hpp"
-#include "perf/dxmt9_cpu_supply_trace.hpp"
 #include "config/config.hpp"
 
 // Needed so dxmt9c_stateblock_apply can mark the per-frequency uniform

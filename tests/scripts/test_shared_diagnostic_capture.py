@@ -41,7 +41,7 @@ def verify(parent, mode='deferred', collectors='dual'):
         assert db.execute("SELECT count(*) FROM observation_field WHERE key='omitted_samples' AND value_exact='3'").fetchone()[0] >= 1
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []
         sources = {r[0] for r in db.execute('SELECT DISTINCT source FROM observation_report')}
-        assert {'query-report','perf-report','process-memory','cpu-detail','wait-detail',
+        assert {'query-report','perf-report','process-memory',
                 'pe-report','queue-report','signpost','renderer'} <= sources, sources
         assert db.execute("SELECT value_exact FROM observation_report WHERE schema='exact-counter-fixture'").fetchone()[0] == str(2**64-1)
         assert db.execute("SELECT payload FROM observation_report WHERE schema='unicode-fragment-fixture'").fetchone()[0] == 'x'*190+'한글'
@@ -50,8 +50,6 @@ def verify(parent, mode='deferred', collectors='dual'):
         assert db.execute('SELECT status FROM test_result').fetchall() == [('pass',)]
         assert db.execute("SELECT COUNT(*) FROM observation_report WHERE schema='pe-pc-sample-v1' AND encoding=4 AND status='complete'").fetchone()[0] == 1
         assert db.execute("SELECT COUNT(*) FROM observation_field WHERE key='qpc_frequency'").fetchone()[0] == 1
-        assert db.execute("SELECT COUNT(*) FROM observation_report WHERE schema='cpu-supply-row-v2' AND encoding=4").fetchone()[0] > 0
-        assert db.execute("SELECT COUNT(*) FROM observation_report WHERE schema='wait-row-v2' AND encoding=4").fetchone()[0] > 0
         print('Shared diagnostic reports:', db.execute('SELECT count(*) FROM observation_report').fetchone()[0], capture)
     engine_receipt = json.loads((capture / 'receipt.json').read_text())
     assert engine_receipt['transport']['mode'] == mode
