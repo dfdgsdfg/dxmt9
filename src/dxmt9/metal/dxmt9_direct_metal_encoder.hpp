@@ -110,8 +110,32 @@ struct DirectEncodeChunkResult {
   std::uint32_t elidedSubpassStores = 0;
 };
 
+enum class SubpassFusionDiagReason : std::uint8_t {
+  None = 0,
+  FusedSubpasses,
+  ElidedStores,
+  AdjacentPairs,
+  ChunkSkipOpenPass,
+  ChunkSkipInStreamUpload,
+  ChunkSkipShortPrefix,
+  RejectStageMeta,
+  RejectNoPs,
+  RejectViewport,
+  RejectSrgb,
+  RejectIndexedDraw,
+  RejectPrimCount,
+  RejectVsNotPassthrough,
+  RejectPsCoord,
+  RejectTexFormat,
+  RejectVertexData,
+  RejectMultiDrawMismatch,
+  RejectLiveAfter,
+  RejectPlannerOther,
+};
+
 struct SubpassDrawFusionCheck {
   bool eligible = false;
+  SubpassFusionDiagReason rejectReason = SubpassFusionDiagReason::None;
   std::array<std::uint8_t, kMaxTileReadsPerSubpass> tileInputSamplers{0xffu, 0xffu, 0xffu, 0xffu};
   std::array<std::uint64_t, kMaxTileReadsPerSubpass> tileInputOwningIds{};
   std::uint8_t tileInputCount = 0u;
@@ -237,6 +261,11 @@ public:
   virtual bool supportsInPassQueries() const noexcept { return false; }
   virtual bool preservesMetal4TablesOnPassOpen() const noexcept { return false; }
   virtual bool supportsSubpassFusion() const noexcept { return false; }
+  virtual void noteSubpassFusionDiag(SubpassFusionDiagReason reason,
+                                     std::uint64_t delta = 1u) noexcept {
+    (void)reason;
+    (void)delta;
+  }
   virtual bool resolveSubpassSurfaceMeta(core::Handle surface, SubpassSurfaceMeta& out) const {
     (void)surface;
     (void)out;

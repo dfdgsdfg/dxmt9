@@ -1224,6 +1224,72 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   return true;
 }
 
+void MetalDirectBackendOps::noteSubpassFusionDiag(SubpassFusionDiagReason reason,
+                                                  std::uint64_t delta) noexcept {
+  if (!countersEnabled_ || delta == 0u) return;
+  switch (reason) {
+    case SubpassFusionDiagReason::FusedSubpasses:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::FusedSubpasses, delta);
+      break;
+    case SubpassFusionDiagReason::ElidedStores:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::ElidedStores, delta);
+      break;
+    case SubpassFusionDiagReason::AdjacentPairs:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::AdjacentPairs, delta);
+      break;
+    case SubpassFusionDiagReason::ChunkSkipOpenPass:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::ChunkSkipOpenPass, delta);
+      break;
+    case SubpassFusionDiagReason::ChunkSkipInStreamUpload:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::ChunkSkipInStreamUpload, delta);
+      break;
+    case SubpassFusionDiagReason::ChunkSkipShortPrefix:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::ChunkSkipShortPrefix, delta);
+      break;
+    case SubpassFusionDiagReason::RejectStageMeta:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectStageMeta, delta);
+      break;
+    case SubpassFusionDiagReason::RejectNoPs:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectNoPs, delta);
+      break;
+    case SubpassFusionDiagReason::RejectViewport:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectViewport, delta);
+      break;
+    case SubpassFusionDiagReason::RejectSrgb:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectSrgb, delta);
+      break;
+    case SubpassFusionDiagReason::RejectIndexedDraw:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectIndexedDraw, delta);
+      break;
+    case SubpassFusionDiagReason::RejectPrimCount:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectPrimCount, delta);
+      break;
+    case SubpassFusionDiagReason::RejectVsNotPassthrough:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectVsNotPassthrough, delta);
+      break;
+    case SubpassFusionDiagReason::RejectPsCoord:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectPsCoord, delta);
+      break;
+    case SubpassFusionDiagReason::RejectTexFormat:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectTexFormat, delta);
+      break;
+    case SubpassFusionDiagReason::RejectVertexData:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectVertexData, delta);
+      break;
+    case SubpassFusionDiagReason::RejectMultiDrawMismatch:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectMultiDrawMismatch, delta);
+      break;
+    case SubpassFusionDiagReason::RejectLiveAfter:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectLiveAfter, delta);
+      break;
+    case SubpassFusionDiagReason::RejectPlannerOther:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectPlannerOther, delta);
+      break;
+    case SubpassFusionDiagReason::None:
+      break;
+  }
+}
+
 bool MetalDirectBackendOps::resolveSubpassSurfaceMeta(core::Handle surface,
                                                       SubpassSurfaceMeta& out) const {
   out = {};

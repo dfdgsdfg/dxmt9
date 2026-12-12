@@ -420,6 +420,25 @@ struct Counters {
   std::atomic<std::uint64_t> renderPassStoreActionDepthDontCare{0};
   std::atomic<std::uint64_t> renderPassStoreActionStencilStore{0};
   std::atomic<std::uint64_t> renderPassStoreActionStencilDontCare{0};
+  std::atomic<std::uint64_t> subpassFusionFusedSubpasses{0};
+  std::atomic<std::uint64_t> subpassFusionElidedStores{0};
+  std::atomic<std::uint64_t> subpassFusionAdjacentPairs{0};
+  std::atomic<std::uint64_t> subpassFusionChunkSkipOpenPass{0};
+  std::atomic<std::uint64_t> subpassFusionChunkSkipInStreamUpload{0};
+  std::atomic<std::uint64_t> subpassFusionChunkSkipShortPrefix{0};
+  std::atomic<std::uint64_t> subpassFusionRejectStageMeta{0};
+  std::atomic<std::uint64_t> subpassFusionRejectNoPs{0};
+  std::atomic<std::uint64_t> subpassFusionRejectViewport{0};
+  std::atomic<std::uint64_t> subpassFusionRejectSrgb{0};
+  std::atomic<std::uint64_t> subpassFusionRejectIndexedDraw{0};
+  std::atomic<std::uint64_t> subpassFusionRejectPrimCount{0};
+  std::atomic<std::uint64_t> subpassFusionRejectVsNotPassthrough{0};
+  std::atomic<std::uint64_t> subpassFusionRejectPsCoord{0};
+  std::atomic<std::uint64_t> subpassFusionRejectTexFormat{0};
+  std::atomic<std::uint64_t> subpassFusionRejectVertexData{0};
+  std::atomic<std::uint64_t> subpassFusionRejectMultiDrawMismatch{0};
+  std::atomic<std::uint64_t> subpassFusionRejectLiveAfter{0};
+  std::atomic<std::uint64_t> subpassFusionRejectPlannerOther{0};
   // Command-chunk boundary B2 — commit_chunk bridge-call latency
   // (countBridgeCommitLatencyNs). This is broader than the bridge ABI
   // crossing: it includes unix-side import/replay/queue-submit work, but

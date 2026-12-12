@@ -580,6 +580,44 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     return true;
   };
 
+  auto countAdjacentProducerConsumerPairs = [](std::span<const ChunkPassDag::DagEvent> evs) noexcept
+      -> std::uint64_t {
+    std::uint64_t pairs = 0u;
+    for (std::size_t a = 0u; a + 1u < evs.size(); ++a) {
+      if (evs[a].isLookahead || evs[a + 1u].isLookahead) break;
+      if (evs[a].kind != ChunkPassDag::EventKind::Pass ||
+          evs[a + 1u].kind != ChunkPassDag::EventKind::Pass) {
+        continue;
+      }
+      bool feeds = false;
+      for (std::uint8_t s = 0u; s < 4u && !feeds; ++s) {
+        const std::uint64_t own = evs[a].rtOwningTex[s];
+        if (own == 0u) continue;
+        for (std::uint8_t k = 0u;
+             k < evs[a + 1u].sampledTexCount && k < evs[a + 1u].sampledTexIds.size(); ++k) {
+          if (evs[a + 1u].sampledTexIds[k] == own) {
+            feeds = true;
+            break;
+          }
+        }
+      }
+      if (feeds) ++pairs;
+    }
+    return pairs;
+  };
+  const bool diagFusion = options.countersEnabled && tbdr && ops.supportsSubpassFusion();
+  if (diagFusion && passDag_.valid()) {
+    const std::uint64_t allPairs = countAdjacentProducerConsumerPairs(passDag_.events());
+    if (allPairs != 0u) {
+      ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AdjacentPairs, allPairs);
+      if (state_.passOpen || state_.pendingClear.aspects != 0u) {
+        ops.noteSubpassFusionDiag(SubpassFusionDiagReason::ChunkSkipOpenPass, allPairs);
+      } else if (!chunk.inStreamUploads.empty()) {
+        ops.noteSubpassFusionDiag(SubpassFusionDiagReason::ChunkSkipInStreamUpload, allPairs);
+      }
+    }
+  }
+
   bool executedStructured = false;
   if (tbdr && passDag_.valid() && !state_.passOpen && state_.pendingClear.aspects == 0u &&
       chunk.inStreamUploads.empty() && !chunk.hasReadback &&
@@ -604,6 +642,12 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       }
       expectedStart = ev.endSegmentRecordIndex;
       ++passPrefixCount;
+    }
+    if (diagFusion && passPrefixCount < 2u) {
+      const std::uint64_t skippedPairs = countAdjacentProducerConsumerPairs(allEvents);
+      if (skippedPairs != 0u) {
+        ops.noteSubpassFusionDiag(SubpassFusionDiagReason::ChunkSkipShortPrefix, skippedPairs);
+      }
     }
     if (passPrefixCount >= 2u && expectedStart > 0u) {
       const auto prefixEvents = allEvents.subspan(0u, passPrefixCount);
@@ -754,8 +798,27 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             if (canFuse && pos + 1u < passPrefixCount) {
               const std::uint16_t orig0 = activeOrder.order[pos];
               const auto& ev0 = prefixEvents[orig0];
-              if (!segInfo[orig0].complexClear && !segInfo[orig0].hasSrgbWrite &&
-                  !ev0.openAtChunkEnd) {
+              const auto& evNext = prefixEvents[activeOrder.order[pos + 1u]];
+              const bool pairFeedsRt = [&]() noexcept -> bool {
+                for (std::uint8_t s = 0u; s < 4u; ++s) {
+                  const std::uint64_t own = ev0.rtOwningTex[s];
+                  if (own == 0u) continue;
+                  for (std::uint8_t k = 0u;
+                       k < evNext.sampledTexCount && k < evNext.sampledTexIds.size(); ++k) {
+                    if (evNext.sampledTexIds[k] == own) return true;
+                  }
+                }
+                return false;
+              }();
+              SubpassFusionDiagReason pairRejectReason = SubpassFusionDiagReason::None;
+              if (segInfo[orig0].complexClear || segInfo[orig0].hasSrgbWrite ||
+                  ev0.openAtChunkEnd) {
+                if (pairFeedsRt) {
+                  pairRejectReason = segInfo[orig0].hasSrgbWrite
+                                         ? SubpassFusionDiagReason::RejectSrgb
+                                         : SubpassFusionDiagReason::RejectStageMeta;
+                }
+              } else {
                 MultiSubpassFusionPlan bestPlan{};
                 std::uint8_t bestLen = 0u;
                 std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> bestClears{};
@@ -796,6 +859,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                   req.stages[0].rts[s] = meta;
                   addEarlierWritten(meta.owningTex);
                 }
+                if (!stage0Valid && pairFeedsRt) {
+                  pairRejectReason = SubpassFusionDiagReason::RejectStageMeta;
+                }
                 if (stage0Valid && refW > 0u && refH > 0u && earlierWrittenCount > 0u) {
                   std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> curClears{};
                   std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
@@ -811,16 +877,31 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                     const std::uint16_t candOrig = activeOrder.order[pos + sp];
                     const auto& candEv = prefixEvents[candOrig];
                     if (segInfo[candOrig].complexClear || segInfo[candOrig].hasSrgbWrite) {
+                      if (len == 2u && pairFeedsRt) {
+                        pairRejectReason = segInfo[candOrig].hasSrgbWrite
+                                               ? SubpassFusionDiagReason::RejectSrgb
+                                               : SubpassFusionDiagReason::RejectStageMeta;
+                      }
                       break;
                     }
                     if (candEv.dsHandle != 0u) {
-                      if (chainDs && chainDs.value != candEv.dsHandle) break;
+                      if (chainDs && chainDs.value != candEv.dsHandle) {
+                        if (len == 2u && pairFeedsRt) {
+                          pairRejectReason = SubpassFusionDiagReason::RejectStageMeta;
+                        }
+                        break;
+                      }
                       chainDs = core::Handle{candEv.dsHandle};
                     }
                     // Reject consumer clear on DS or on any RT already written by earlier subpasses.
                     if (segInfo[candOrig].clear.has_value()) {
                       const auto& pc = *segInfo[candOrig].clear;
-                      if ((pc.aspects & (2u | 4u)) != 0u) break;
+                      if ((pc.aspects & (2u | 4u)) != 0u) {
+                        if (len == 2u && pairFeedsRt) {
+                          pairRejectReason = SubpassFusionDiagReason::RejectStageMeta;
+                        }
+                        break;
+                      }
                       bool clearsEarlierRt = false;
                       for (std::uint8_t s = 0u; s < 4u; ++s) {
                         if (!pc.renderTargets[s]) continue;
@@ -832,7 +913,12 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                           }
                         }
                       }
-                      if (clearsEarlierRt) break;
+                      if (clearsEarlierRt) {
+                        if (len == 2u && pairFeedsRt) {
+                          pairRejectReason = SubpassFusionDiagReason::RejectStageMeta;
+                        }
+                        break;
+                      }
                     }
 
                     bool rtsValid = true;
@@ -848,13 +934,19 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                       }
                       req.stages[sp].rts[s] = meta;
                     }
-                    if (!rtsValid) break;
+                    if (!rtsValid) {
+                      if (len == 2u && pairFeedsRt) {
+                        pairRejectReason = SubpassFusionDiagReason::RejectStageMeta;
+                      }
+                      break;
+                    }
 
                     // Inspect EVERY draw in candidate consumer pass for exact 1:1 pixel alignment.
                     inspectState.copyLogicalStateFrom(*passEntryStatePool_[candOrig]);
                     bool allDrawsEligible = true;
                     bool sawConsumerDraw = false;
                     SubpassDrawFusionCheck stageCheck{};
+                    SubpassFusionDiagReason drawRejectReason = SubpassFusionDiagReason::None;
                     for (std::uint32_t r = candEv.firstSegmentRecordIndex;
                          r < candEv.endSegmentRecordIndex && allDrawsEligible; ++r) {
                       const auto rec = load<D9CCommandChunkWireRecordHeader>(
@@ -867,6 +959,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                       if (rKind == DirectWireOpcodeClass::ConstantUpload) {
                         if (!inspectState.applyConstantRecord(rec.type, pay)) {
                           allDrawsEligible = false;
+                          drawRejectReason = SubpassFusionDiagReason::RejectStageMeta;
                         }
                       } else if (rKind == DirectWireOpcodeClass::ApplyState ||
                                  rKind == DirectWireOpcodeClass::Draw) {
@@ -875,6 +968,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                                 pay, std::span<const DirectWireHandleRef>(chunk.handles),
                                 (dr.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0)) {
                           allDrawsEligible = false;
+                          drawRejectReason = SubpassFusionDiagReason::RejectStageMeta;
                           break;
                         }
                         if (rKind == DirectWireOpcodeClass::Draw) {
@@ -892,6 +986,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                               refW, refH);
                           if (!chk.eligible || chk.tileInputCount == 0u) {
                             allDrawsEligible = false;
+                            drawRejectReason = (chk.rejectReason != SubpassFusionDiagReason::None)
+                                                   ? chk.rejectReason
+                                                   : SubpassFusionDiagReason::RejectStageMeta;
                             break;
                           }
                           if (!sawConsumerDraw) {
@@ -901,18 +998,28 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                                      chk.tileInputSamplers != stageCheck.tileInputSamplers ||
                                      chk.tileInputOwningIds != stageCheck.tileInputOwningIds) {
                             allDrawsEligible = false;
+                            drawRejectReason = SubpassFusionDiagReason::RejectMultiDrawMismatch;
                             break;
                           }
                         }
                       } else if (rKind == DirectWireOpcodeClass::Clear) {
                         if (r != segInfo[candOrig].clearRecordIndex) {
                           allDrawsEligible = false;
+                          drawRejectReason = SubpassFusionDiagReason::RejectStageMeta;
                         }
                       } else {
                         allDrawsEligible = false;
+                        drawRejectReason = SubpassFusionDiagReason::RejectStageMeta;
                       }
                     }
-                    if (!allDrawsEligible || !sawConsumerDraw) break;
+                    if (!allDrawsEligible || !sawConsumerDraw) {
+                      if (len == 2u && pairFeedsRt) {
+                        pairRejectReason = (drawRejectReason != SubpassFusionDiagReason::None)
+                                               ? drawRejectReason
+                                               : SubpassFusionDiagReason::RejectStageMeta;
+                      }
+                      break;
+                    }
 
                     req.stages[sp].tileReadCount = stageCheck.tileInputCount;
                     req.stages[sp].tileReadOwningIds = stageCheck.tileInputOwningIds;
@@ -932,12 +1039,17 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                         break;
                       }
                     }
+                    bool anyDeadFusedInput = false;
                     for (std::uint8_t stIdx = 0u; stIdx < len; ++stIdx) {
                       for (std::uint8_t s = 0u; s < 4u; ++s) {
                         if (req.stages[stIdx].pass.rtHandles[s] == 0u) continue;
                         const std::uint64_t own = req.stages[stIdx].rts[s].owningTex;
-                        req.stages[stIdx].rts[s].liveAfterConsumer =
+                        const bool live =
                             hasInvertedTail || passDag_.isColorLiveAfterEvent(candOrig, own);
+                        req.stages[stIdx].rts[s].liveAfterConsumer = live;
+                        if (stIdx + 1u < len && !live) {
+                          anyDeadFusedInput = true;
+                        }
                       }
                     }
 
@@ -953,6 +1065,11 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                         }
                       }
                     } else {
+                      if (len == 2u && pairFeedsRt) {
+                        pairRejectReason = anyDeadFusedInput
+                                               ? SubpassFusionDiagReason::RejectPlannerOther
+                                               : SubpassFusionDiagReason::RejectLiveAfter;
+                      }
                       break;
                     }
                   }
@@ -1104,7 +1221,13 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                     }
 
                     close(0u, 0u);
-                    result.fusedSubpasses += static_cast<std::uint32_t>(bestLen - 1u);
+                    const std::uint32_t fusedDelta = static_cast<std::uint32_t>(bestLen - 1u);
+                    result.fusedSubpasses += fusedDelta;
+                    if (diagFusion) {
+                      ops.noteSubpassFusionDiag(SubpassFusionDiagReason::FusedSubpasses,
+                                                fusedDelta);
+                      ops.noteSubpassFusionDiag(SubpassFusionDiagReason::ElidedStores, elidedCount);
+                    }
                     const bool moreAfterChain =
                         (pos + bestLen < passPrefixCount) || (expectedStart < header.recordCount);
                     if (!split(moreAfterChain, true)) return fail();
@@ -1112,6 +1235,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                     fusedThisPos = true;
                   }
                 }
+              }
+              if (!fusedThisPos && diagFusion && pairFeedsRt &&
+                  pairRejectReason != SubpassFusionDiagReason::None) {
+                ops.noteSubpassFusionDiag(pairRejectReason);
               }
             }
 
