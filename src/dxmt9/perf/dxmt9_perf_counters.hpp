@@ -148,26 +148,6 @@ enum class RenderPassLateStoreResolutionCause : std::uint8_t {
   Error,
 };
 
-// Frame-allocator arena identity for ring_arena_heap_fallback_*
-// counters (R-BACK-2.27). Aggregate (`Unknown`) is reported when the
-// caller does not have access to the FrameAllocators tag.
-enum class RingArenaKind : std::uint8_t {
-  Unknown = 0,
-  Argbuf,
-  LambdaStore,
-  Staging,
-  CopyTemp,
-};
-
-enum class DrawUniformPayloadMaterializeSite : std::uint8_t {
-  Other = 0,
-  DrawEncoderCommand,
-  DrawEncoderParam,
-  FramegraphCommand,
-  FramegraphParam,
-  QueueObservation,
-};
-
 enum class ChunkPublishReason : std::uint8_t {
   Unknown = 0,
   DrawLimit,
@@ -262,10 +242,6 @@ struct ReplayEmissionPlanObservation {
   std::uint64_t capacityDimensionAddVisits = 0;
   std::uint64_t capacityDimensionNonzeroVisits = 0;
 };
-// Compatibility-lane draw-run island batching (see
-// include/dxmt9/core_compat_draw_batch.hpp). `published` counts queue
-// acquisitions: one per island, however many draws it folded.
-void countRingArenaHeapFallback(RingArenaKind kind, std::uint64_t bytes);
 
 void countStretchBlitCopy();
 void countStretchRenderPass();

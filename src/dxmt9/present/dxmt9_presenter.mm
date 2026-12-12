@@ -254,7 +254,7 @@ PresentOutputTarget OffscreenPresentOutput::acquire(std::uint64_t) noexcept {
   return target_;
 }
 
-void OffscreenPresentOutput::schedule(WMT::CommandBuffer&, std::uint64_t) noexcept {
+void OffscreenPresentOutput::schedule(std::uint64_t) noexcept {
   scheduledCount_.fetch_add(1u, std::memory_order_release);
 }
 
@@ -934,8 +934,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       perf::countPresentPass(params.width, params.height, targetWidth, targetHeight);
       perf::countPresentSchedule(params.displaySyncEnabled, params.minimumPresentDuration);
       if (output_) {
-        WMT::CommandBuffer dummyCb{};
-        output_->schedule(dummyCb, params.seqId);
+        output_->schedule(params.seqId);
       } else {
         outPresent.drawable = WMT::Reference<WMT::MetalDrawable>(drawable);
         outPresent.minPresentDuration = params.minimumPresentDuration;

@@ -90,12 +90,6 @@ struct Counters {
   // predicate-vs-restore drift guard and must stay zero.
   // Heavy opt-in planReplayEmission / RecordCapacityDelta attribution. These
   // are published once per raw source from a producer-local aggregate.
-  std::atomic<std::uint64_t> ringArenaHeapFallbackCount{0};
-  std::atomic<std::uint64_t> ringArenaHeapFallbackBytes{0};
-  std::atomic<std::uint64_t> ringArenaHeapFallbackCountArgbuf{0};
-  std::atomic<std::uint64_t> ringArenaHeapFallbackCountLambda{0};
-  std::atomic<std::uint64_t> ringArenaHeapFallbackCountStaging{0};
-  std::atomic<std::uint64_t> ringArenaHeapFallbackCountCopyTemp{0};
   std::atomic<std::uint64_t> stretchBlitCopy{0};
   std::atomic<std::uint64_t> stretchRenderPass{0};
   std::atomic<std::uint64_t> stretchFullscreen{0};

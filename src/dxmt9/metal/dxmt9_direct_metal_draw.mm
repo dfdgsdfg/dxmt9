@@ -12,7 +12,6 @@
 #include "../shader/dxmt9_shader_translator.hpp"
 #include "../shader/dxmt9_draw_shader.hpp"
 #include "../shader/dxmt9_shader_sources.hpp"
-#include "../shader/dxmt9_uniform_dirty.hpp"
 #include "../shader/dxmt9_vs_const_banks.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../perf/dxmt9_perf_counters_internal.hpp"
@@ -3381,17 +3380,36 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       fastConstClean_[1] = !useArgbuf;
       return true;
     }
+    const auto shaderConstantUploadBytes = [](core::ShaderConstantUsageBounds u,
+                                              u32 maxFloatCount, u64 fullStructBytes) noexcept
+        -> u64 {
+      constexpr u64 kFloat4Bytes = 16u;
+      constexpr u64 kInt4Bytes = 16u;
+      if (u.unknown || u.indexedFloat || u.indexedInt) {
+        return fullStructBytes;
+      }
+      const u64 floatCount = std::min<u64>(u.floatCount, maxFloatCount);
+      const u64 intCount = std::min<u64>(u.intCount, core::kMaxIntegerConstants);
+      const u64 floatEnd = floatCount * kFloat4Bytes;
+      const u64 intEnd = intCount == 0u ? 0u
+                                        : static_cast<u64>(maxFloatCount) * kFloat4Bytes +
+                                              intCount * kInt4Bytes;
+      const u64 prefixBytes = std::max(floatEnd, intEnd);
+      return prefixBytes == 0u ? kFloat4Bytes : prefixBytes;
+    };
     const auto bytes = [&]() noexcept -> u64 {
       if (vertex) {
         if (usage.indexedFloat && !usage.indexedInt && !usage.unknown && usage.intCount == 0u) {
           return sizeof(s.vsConstF);
         }
-        return uniform::vsConstantUploadBytes(uniform::makeVsConstantUploadPlan({}, usage));
+        return shaderConstantUploadBytes(usage, static_cast<u32>(core::kMaxVertexConstants),
+                                         sizeof(state::VsConsts));
       }
       if (usage.indexedFloat && !usage.indexedInt && !usage.unknown && usage.intCount == 0u) {
         return sizeof(s.psConstF);
       }
-      return uniform::psConstantUploadBytes(uniform::makePsConstantUploadPlan({}, usage));
+      return shaderConstantUploadBytes(usage, static_cast<u32>(core::kMaxPixelConstants),
+                                       sizeof(state::PsConsts));
     }();
     const bool zeroUsage = !usage.unknown && !usage.indexedFloat && !usage.indexedInt &&
                            !usage.floatCount && !usage.intCount;

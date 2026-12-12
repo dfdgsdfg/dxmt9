@@ -1,10 +1,4 @@
 # key	kind-or-percentile
-ring_arena_heap_fallback_count	UnsignedCount
-ring_arena_heap_fallback_bytes	UnsignedCount
-ring_arena_heap_fallback_argbuf	UnsignedCount
-ring_arena_heap_fallback_lambda	UnsignedCount
-ring_arena_heap_fallback_staging	UnsignedCount
-ring_arena_heap_fallback_copytemp	UnsignedCount
 stretch_copy	UnsignedCount
 stretch_pass	UnsignedCount
 stretch_full	UnsignedCount

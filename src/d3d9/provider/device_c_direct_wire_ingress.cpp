@@ -949,14 +949,6 @@ void releaseSharedCommandSlot(void* ctx, std::size_t slotIndex) noexcept {
                               __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
 
-bool validateDeferredChunkSections(
-    std::span<const std::byte> slab, std::uint32_t recordCount, std::uint32_t handleCount,
-    const D9CCommandChunkProducerIdentity& producerIdentity) noexcept {
-  const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, recordCount, handleCount,
-                                      producerIdentity};
-  return validateCommandChunk(slab, envelope).valid();
-}
-
 }  // namespace
 
 std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chunk,
