@@ -1838,6 +1838,58 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
     check(pso != nil, "Unwritten PS varying AIR PSO link failed: " +
                           std::string(err ? [[err localizedDescription] UTF8String] : ""));
   }
+
+  // --- 4) StageIn VS declaring v1 absent from MTLVertexDescriptor (SFIV pattern) ---
+  {
+    std::vector<u32> vsMissingV1 = {
+        0xfffe0200u,
+        0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
+        0x0200001fu, 0x8000000au, 0x900f0001u,  // dcl_color v1 (NOT in vertexDecl!)
+        0x02000001u, 0xc00f0000u, 0x90e40000u,  // mov oPos, v0
+        0x02000001u, 0xd00f0000u, 0x90e40001u,  // mov oD0, v1
+        0x0000ffffu,
+    };
+    std::vector<u32> psPassColor = {
+        0xffff0200u,
+        0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl v0
+        0x02000001u, 0x800f0800u, 0x90e40000u,  // mov oC0, v0
+        0x0000ffffu,
+    };
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = makeShaderRef(0x53a00003u, vsMissingV1);
+    ctx.pixelShader = makeShaderRef(0x53a00004u, psPassColor);
+    ctx.useStageInVertexFetch = true;
+    ctx.vsDirectBankedFloat = true;
+    ctx.psDirectBankedFloat = true;
+    ctx.vsOutLayout.color = true;
+    ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}};  // ONLY position v0!
+    auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+    auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+    IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+    IrModule psIr = lowerD3dbcToSsaIr(psDec);
+    optimizeSsaIr(vsIr);
+    optimizeSsaIr(psIr);
+    lowerRuntimeAbi(vsIr, &vsDec, ctx);
+    lowerRuntimeAbi(psIr, &psDec, ctx);
+    const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
+    const auto psAir = emitSsaIrToMetallib(psIr, {.abiMode = AirAbiMode::RuntimeDirect});
+    check(vsAir.has_value() && psAir.has_value(), "Missing StageIn attribute AIR emit failed");
+    MTLVertexDescriptor* vdesc = [MTLVertexDescriptor vertexDescriptor];
+    vdesc.attributes[0].format = MTLVertexFormatFloat4;
+    vdesc.attributes[0].offset = 0;
+    vdesc.attributes[0].bufferIndex = 1;
+    vdesc.layouts[1].stride = 16;
+    vdesc.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+    MTLRenderPipelineDescriptor* rpd = [[MTLRenderPipelineDescriptor alloc] init];
+    rpd.vertexFunction = [loadAirLib(vsAir->metallibBytes) newFunctionWithName:@"dxmt9_vs"];
+    rpd.fragmentFunction = [loadAirLib(psAir->metallibBytes) newFunctionWithName:@"dxmt9_fs"];
+    rpd.vertexDescriptor = vdesc;
+    rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    NSError* err = nil;
+    id<MTLRenderPipelineState> pso = [dev newRenderPipelineStateWithDescriptor:rpd error:&err];
+    check(pso != nil, "Missing StageIn attribute AIR PSO link failed: " +
+                          std::string(err ? [[err localizedDescription] UTF8String] : ""));
+  }
   std::cout << "  Direct AIR Subpass Fusion [[color(0)]], RawBufferPull & UDEC3 GPU parity: PASS\n";
 }
 
