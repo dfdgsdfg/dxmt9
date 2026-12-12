@@ -1,7 +1,7 @@
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
-#include "../d3d9/provider/device_c_chunk_schema.hpp"
+#include "../d3d9/wire/device_c_chunk_schema.hpp"
 #include "dxmt9/device_c.h"
 
 #include <array>

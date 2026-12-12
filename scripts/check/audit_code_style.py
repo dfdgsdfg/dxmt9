@@ -30,6 +30,12 @@ APPLE_IMPORT_RE = re.compile(
 )
 UNIX_MEMPTR_RE = re.compile(r"\bWMT(?:Const)?MemoryPointer\b|\.get(?:_accessible_or_null)?\s*\(")
 C_INC_HPP_RE = re.compile(r'^\s*#include\s+"[^"]+\.hpp"', re.M)
+PE_FORBIDDEN_INCLUDE_RE = re.compile(
+    r'^\s*#include\s+"(?:[^"]*/)?(?:provider|core|bridge)/'
+    r'|^\s*#include\s+"(?:\.\./)+dxmt9/'
+    r'|^\s*#include\s+"dxmt9/(?:metal|resources|shader|pipeline|present|perf|tracing|observations)/',
+    re.M,
+)
 
 
 def is_pe_side(rel: str) -> bool:
@@ -79,6 +85,21 @@ def audit_file(path: Path, rel: str) -> list[str]:
     if rel.startswith("src/winemetal/unix/") and UNIX_MEMPTR_RE.search(text):
         errors.append(
             f"{rel}: unix-side winemetal must not reference or dereference WMTMemoryPointer"
+        )
+
+    if rel.startswith("src/dxmt9/shader/"):
+        if path.suffix in {".mm", ".m"}:
+            errors.append(
+                f"{rel}: pure-C++ shader domain must not contain Objective-C++ (.mm/.m) sources"
+            )
+        if APPLE_IMPORT_RE.search(text):
+            errors.append(
+                f"{rel}: pure-C++ shader domain must not include/import Apple or Metal frameworks"
+            )
+
+    if rel.startswith("src/d3d9/pe/") and PE_FORBIDDEN_INCLUDE_RE.search(text):
+        errors.append(
+            f"{rel}: PE-side code must not include unix provider, core, bridge, or dxmt9 runtime headers"
         )
 
     return errors

@@ -19,7 +19,7 @@
 
 #include "dxmt9/core.hpp"
 #include "../../../src/dxmt9/metal/dxmt9_format_convert.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_pipeline_cache.hpp"
+#include "../../../src/dxmt9/pipeline/dxmt9_pipeline_cache.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;

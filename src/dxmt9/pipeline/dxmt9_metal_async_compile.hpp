@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../metal/dxmt9_metal_handle.hpp"
-#include "dxmt9_vertex_descriptor.hpp"
+#include "../shader/dxmt9_vertex_descriptor.hpp"
 
 #include <cstdint>
 #include <functional>

@@ -11,7 +11,7 @@
 // the depth/stencil state builder.
 
 #include "dxmt9/core.hpp"
-#include "dxmt9_draw_shader.hpp"
+#include "../shader/dxmt9_draw_shader.hpp"
 #include "../metal/dxmt9_metal_handle.hpp"
 
 #include <array>

@@ -65,7 +65,8 @@ dxmt9_frontend_export_srcs = files(
   'pe/d3d9_pe_validator.cpp',
 )
 
-dxmt9_d3d9_internal_inc = include_directories('.', 'pe', 'core', 'provider', 'bridge', '..')
+dxmt9_d3d9_pe_inc = include_directories('pe', 'wire')
+dxmt9_d3d9_internal_inc = include_directories('.', 'pe', 'wire', 'core', 'provider', 'bridge', '..')
 
 if host_machine.system() == 'windows'
   cpp = meson.get_compiler('cpp')
@@ -75,14 +76,14 @@ if host_machine.system() == 'windows'
   dxmt9_pe_core_lib = static_library(
     'dxmt9_pe_core',
     dxmt9_pe_core_srcs,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc],
     dependencies: [dxmt9_util_dep, gdi32_dep],
     install: false,
   )
 
   dxmt9_pe_core_dep = declare_dependency(
     link_with: dxmt9_pe_core_lib,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc],
     dependencies: [dxmt9_util_dep, gdi32_dep],
   )
 endif
@@ -164,7 +165,7 @@ if host_machine.system() == 'windows'
   dxmt9_d3d9_forwarder_lib = static_library(
     'dxmt9_d3d9_forwarder',
     dxmt9_frontend_export_srcs + [bridge_codegen[1]],
-    include_directories: [dxmt9_inc, bridge_gen_inc, dxmt9_d3d9_internal_inc],
+    include_directories: [dxmt9_inc, bridge_gen_inc, dxmt9_d3d9_pe_inc],
     dependencies: dxmt9_d3d9_forwarder_deps,
     cpp_args: dxmt9_d3d9_forwarder_cpp_args,
     install: false,
@@ -172,7 +173,7 @@ if host_machine.system() == 'windows'
 
   dxmt9_d3d9_forwarder_dep = declare_dependency(
     link_with: dxmt9_d3d9_forwarder_lib,
-    include_directories: [dxmt9_inc, bridge_gen_inc, dxmt9_d3d9_internal_inc],
+    include_directories: [dxmt9_inc, bridge_gen_inc, dxmt9_d3d9_pe_inc],
     dependencies: dxmt9_d3d9_forwarder_deps,
   )
 endif
