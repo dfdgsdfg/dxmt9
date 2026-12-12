@@ -141,8 +141,9 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
   const u32 pitch = w * 4u;
   std::vector<u8> bytes(static_cast<std::size_t>(pitch) * h);
   void* readPtr = nullptr;
-  auto readBuf =
-      metal_direct::newBufferDirect(device, bytes.size(), MTLResourceStorageModeShared, &readPtr);
+  auto readBuf = metal_direct::newBufferDirect(
+      device, bytes.size(), MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+      &readPtr);
   if (!readBuf || !readPtr) return;
   perf::countMetalBuffer(bytes.size());
 
