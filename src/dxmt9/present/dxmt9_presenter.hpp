@@ -19,7 +19,6 @@
 #include <cstdint>
 #include <atomic>
 #include <condition_variable>
-#include <deque>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -299,8 +298,6 @@ public:
   WMT::MetalLayer layer() const noexcept { return layer_; }
   AcquirePolicy acquirePolicy() const noexcept { return policy_; }
 
-  std::shared_ptr<PresentDrawableToken> acquireDrawable(const AcquireParams& params);
-  std::shared_ptr<PresentDrawableToken> beginAcquireDrawable(const AcquireParams& params);
   EncodeResult encodeCommandsMetal4(metal4::Metal4ActiveRecording& rec,
                                     metal4::Metal4LayerResidencyTarget& m4ctx,
                                     const EncodeParams& params, const Metal4PresentSync& sync,
@@ -322,8 +319,6 @@ private:
   void configureLayer(const AcquireParams& params);
   WMT::Reference<WMT::MetalDrawable> takeOrWaitForPrefetchedDrawable();
   void discardPrefetchedDrawable();
-  void finishAsyncAcquireToken();
-  void runAsyncAcquireLoop();
   void runPreAcquireLoop();
   bool takePresentMirror(PresentOutputTarget& target,
                          std::shared_ptr<PresentMirrorTicket>& ticket) noexcept;
@@ -355,7 +350,6 @@ private:
   };
   std::mutex mirrorMutex_{};
   std::optional<ReservedPresentMirror> mirror_{};
-  std::mutex stateMutex_{};
   WMTLayerProps cachedLayerProps_{};
   uint32_t cachedMaxDrawableCount_ = 0;
   bool cachedLayerPropsValid_ = false;
@@ -369,17 +363,6 @@ private:
   bool preAcquireStop_ = false;
   bool preAcquireRequested_ = false;
   bool preAcquireInFlight_ = false;
-
-  struct AsyncAcquireRequest {
-    AcquireParams params{};
-    std::shared_ptr<PresentDrawableToken> token{};
-  };
-  std::mutex asyncAcquireMutex_{};
-  std::condition_variable asyncAcquireCv_{};
-  std::thread asyncAcquireThread_{};
-  std::deque<AsyncAcquireRequest> asyncAcquireRequests_{};
-  bool asyncAcquireDrawableHeld_ = false;
-  bool asyncAcquireStop_ = false;
 
   // Borrowed from DeviceImpl; used by the async pipeline builder.
   WMT::Reference<WMT::BinaryArchive>* archive_ = nullptr;

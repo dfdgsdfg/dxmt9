@@ -328,33 +328,19 @@ Presenter::~Presenter() {
     }
     mirror_.reset();
   }
-  {
-    std::lock_guard lock(asyncAcquireMutex_);
-    asyncAcquireStop_ = true;
-    for (auto& request : asyncAcquireRequests_) {
-      if (request.token) {
-        request.token->fail();
-      }
+  if (policy_ == AcquirePolicy::PreAcquire || preAcquireThread_.joinable()) {
+    {
+      std::lock_guard lock(preAcquireMutex_);
+      preAcquireStop_ = true;
+      preAcquireRequested_ = false;
+      ++preAcquireGeneration_;
     }
-    asyncAcquireRequests_.clear();
-    asyncAcquireDrawableHeld_ = false;
+    preAcquireCv_.notify_all();
+    if (preAcquireThread_.joinable()) {
+      preAcquireThread_.join();
+    }
+    discardPrefetchedDrawable();
   }
-  asyncAcquireCv_.notify_all();
-  if (asyncAcquireThread_.joinable()) {
-    asyncAcquireThread_.join();
-  }
-
-  {
-    std::lock_guard lock(preAcquireMutex_);
-    preAcquireStop_ = true;
-    preAcquireRequested_ = false;
-    ++preAcquireGeneration_;
-  }
-  preAcquireCv_.notify_all();
-  if (preAcquireThread_.joinable()) {
-    preAcquireThread_.join();
-  }
-  discardPrefetchedDrawable();
   presentimpl::releaseLayerAcquisition(acquisition_);
   layer_ = WMT::MetalLayer{};
 }
@@ -391,7 +377,9 @@ void Presenter::configureLayer(const AcquireParams& params) {
   const auto maxDrawableCount = std::clamp<uint32_t>(params.maxDrawableCount, 1u, 3u);
   if (!cachedLayerPropsValid_ || !sameLayerProps(cachedLayerProps_, props) ||
       cachedMaxDrawableCount_ != maxDrawableCount) {
-    discardPrefetchedDrawable();
+    if (policy_ == AcquirePolicy::PreAcquire) {
+      discardPrefetchedDrawable();
+    }
     const auto propsStarted = std::chrono::steady_clock::now();
     setLayerPropsOnMain(layer_.handle, props, maxDrawableCount);
     const auto propsElapsed = std::chrono::steady_clock::now() - propsStarted;
@@ -403,59 +391,10 @@ void Presenter::configureLayer(const AcquireParams& params) {
   }
 }
 
-std::shared_ptr<PresentDrawableToken> Presenter::acquireDrawable(const AcquireParams& params) {
-  if (!layer_) {
-    return {};
-  }
-
-  {
-    std::lock_guard lock(stateMutex_);
-    configureLayer(params);
-  }
-
-  presentimpl::traceEvent("nextDrawable.submit.begin", params.seqId, hwnd_);
-  const auto acquireStarted = std::chrono::steady_clock::now();
-  WMT::Reference<WMT::MetalDrawable> drawable{};
-  @autoreleasepool {
-    drawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
-        [metal_direct::mtlLayer(layer_) nextDrawable]);
-  }
-  const auto acquireElapsed = std::chrono::steady_clock::now() - acquireStarted;
-  const auto acquireNs = static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count());
-  perf::countPresentAcquireWait(acquireNs);
-  if (!drawable) {
-    presentimpl::traceEvent("nextDrawable.submit.nil", params.seqId, hwnd_);
-    return {};
-  }
-  presentimpl::traceEvent("nextDrawable.submit.ok", params.seqId, hwnd_);
-  return std::make_shared<PresentDrawableToken>(std::move(drawable));
-}
-
-std::shared_ptr<PresentDrawableToken> Presenter::beginAcquireDrawable(const AcquireParams& params) {
-  if (!layer_) {
-    return {};
-  }
-  auto token = std::make_shared<PresentDrawableToken>();
-  {
-    std::lock_guard lock(asyncAcquireMutex_);
-    if (asyncAcquireStop_) {
-      token->fail();
-      return token;
-    }
-    if (!asyncAcquireThread_.joinable()) {
-      asyncAcquireThread_ = std::thread([this] { runAsyncAcquireLoop(); });
-    }
-    asyncAcquireRequests_.push_back(AsyncAcquireRequest{
-        .params = params,
-        .token = token,
-    });
-  }
-  asyncAcquireCv_.notify_one();
-  return token;
-}
-
 WMT::Reference<WMT::MetalDrawable> Presenter::takeOrWaitForPrefetchedDrawable() {
+  if (policy_ != AcquirePolicy::PreAcquire) {
+    return {};
+  }
   std::unique_lock lock(preAcquireMutex_);
   if (!prefetchedDrawable_ && preAcquireInFlight_) {
     preAcquireCv_.wait(
@@ -466,17 +405,12 @@ WMT::Reference<WMT::MetalDrawable> Presenter::takeOrWaitForPrefetchedDrawable() 
 }
 
 void Presenter::discardPrefetchedDrawable() {
+  if (policy_ != AcquirePolicy::PreAcquire) {
+    return;
+  }
   std::lock_guard lock(preAcquireMutex_);
   prefetchedDrawable_ = nullptr;
   ++preAcquireGeneration_;
-}
-
-void Presenter::finishAsyncAcquireToken() {
-  {
-    std::lock_guard lock(asyncAcquireMutex_);
-    asyncAcquireDrawableHeld_ = false;
-  }
-  asyncAcquireCv_.notify_one();
 }
 
 void Presenter::preAcquireNextDrawable(uint64_t seqId) {
@@ -496,74 +430,6 @@ void Presenter::preAcquireNextDrawable(uint64_t seqId) {
     perf::countPresentPreAcquireRequest();
   }
   preAcquireCv_.notify_one();
-}
-
-void Presenter::runAsyncAcquireLoop() {
-  // Worker thread has no AppKit run loop, so it owns no top-level
-  // autorelease pool. `layer_.nextDrawableRetained()` crosses into
-  // the unix .mm provider where `[CAMetalLayer nextDrawable]` and any
-  // QuartzCore/Foundation temporaries it spawns would otherwise
-  // accumulate until thread exit. Wrap each iteration's acquire body
-  // in @autoreleasepool to drain those temporaries per-frame. See
-  // agents/rules/codebase_conventions.rules.md "Metal / ObjC++
-  // Runtime" — Presenter is the runtime-side drawable owner.
-  while (true) {
-    @autoreleasepool {
-      AsyncAcquireRequest request{};
-      {
-        std::unique_lock lock(asyncAcquireMutex_);
-        asyncAcquireCv_.wait(lock, [this] {
-          return asyncAcquireStop_ ||
-                 (!asyncAcquireRequests_.empty() && !asyncAcquireDrawableHeld_);
-        });
-        if (asyncAcquireStop_ && asyncAcquireRequests_.empty()) {
-          return;
-        }
-        if (asyncAcquireStop_) {
-          return;
-        }
-        request = std::move(asyncAcquireRequests_.front());
-        asyncAcquireRequests_.pop_front();
-        asyncAcquireDrawableHeld_ = true;
-      }
-
-      if (!request.token) {
-        finishAsyncAcquireToken();
-        continue;
-      }
-      if (!layer_) {
-        request.token->fail();
-        finishAsyncAcquireToken();
-        continue;
-      }
-
-      {
-        std::lock_guard lock(stateMutex_);
-        configureLayer(request.params);
-      }
-
-      presentimpl::traceEvent("asyncAcquire.begin", request.params.seqId, hwnd_);
-      const auto acquireStarted = std::chrono::steady_clock::now();
-      WMT::Reference<WMT::MetalDrawable> drawable{};
-      @autoreleasepool {
-        drawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
-            [metal_direct::mtlLayer(layer_) nextDrawable]);
-      }
-      const auto acquireElapsed = std::chrono::steady_clock::now() - acquireStarted;
-      const auto acquireNs = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count());
-      perf::countPresentAcquireWait(acquireNs);
-      perf::countPresentAsyncAcquireWait(acquireNs);
-      if (!drawable) {
-        presentimpl::traceEvent("asyncAcquire.nil", request.params.seqId, hwnd_);
-        request.token->fail();
-        finishAsyncAcquireToken();
-        continue;
-      }
-      presentimpl::traceEvent("asyncAcquire.ok", request.params.seqId, hwnd_);
-      request.token->complete(std::move(drawable));
-    }  // @autoreleasepool
-  }
 }
 
 void Presenter::runPreAcquireLoop() {
@@ -630,18 +496,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
         .seqId = params.seqId,
     };
     if (!output_) {
-      switch (policy_) {
-        case AcquirePolicy::SyncOnSubmit:
-        case AcquirePolicy::Async: {
-          std::lock_guard lock(stateMutex_);
-          configureLayer(acquireParams);
-          break;
-        }
-        case AcquirePolicy::Sync:
-        case AcquirePolicy::PreAcquire:
-          configureLayer(acquireParams);
-          break;
-      }
+      configureLayer(acquireParams);
       if (attachedMetal4Queue_ != m4ctx.queueHandle()) {
         m4ctx.ensureLayerResidencyAttached(layer_.handle);
         attachedMetal4Queue_ = m4ctx.queueHandle();
@@ -689,7 +544,6 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
       const auto tokenWaitElapsed = std::chrono::steady_clock::now() - tokenWaitStarted;
       perf::countPresentTokenWait(static_cast<std::uint64_t>(
           std::chrono::duration_cast<std::chrono::nanoseconds>(tokenWaitElapsed).count()));
-      finishAsyncAcquireToken();
       if (!drawable) {
         presentimpl::traceEvent("nextDrawable.token-missing", params.seqId, hwnd_);
         return result;
@@ -703,7 +557,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
     }
     auto prefetchedDrawable = WMT::Reference<WMT::MetalDrawable>{};
     if (!output_) {
-      if (!drawable) {
+      if (!drawable && policy_ == AcquirePolicy::PreAcquire) {
         prefetchedDrawable = takeOrWaitForPrefetchedDrawable();
       }
       if (!drawable && prefetchedDrawable) {

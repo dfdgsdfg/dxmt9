@@ -15,6 +15,15 @@ Apple Silicon devices supporting `MTLGPUFamilyMetal4`.
 See [DirectWireEncode requirements](../../specs/backend/direct-wire-encode/requirements.md)
 and [qualification gaps](../../specs/backend/direct-wire-encode/gap.md).
 
+## Pass lowering policy
+
+| Var | Purpose | Default |
+|---|---|---|
+| `DXMT9_PASS_LOWERING` | Select orthogonal pass-lowering mode over the single Metal 4 backend: `tbdr` (default Apple Silicon tile-memory lowering) or `conservative` / `0` / `off` / `imr` (DRAM-persistent control/oracle disabling cross-pass store elision, MSAA discard-resolve, combined `D24S8` aspect pruning, `Memoryless` surfaces, read-only DS hazard relaxation, and shadow-pass hoisting). Resolver: `dxmt9::direct_wire::resolvePassLoweringMode` in `src/dxmt9/metal/dxmt9_direct_metal_encoder.hpp`. Verified by `dxmt9-pass-lowering-differential-oracle-spec`. | `tbdr` |
+
+See [Pass lowering spec](../../specs/backend/pass-lowering/spec.md) and
+[gaps](../../specs/backend/pass-lowering/gap.md).
+
 ## General renderer controls
 
 Shader, Metal encoding, caches and debug controls remain owned by their domain

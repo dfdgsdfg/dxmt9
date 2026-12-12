@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <span>
 
@@ -25,6 +26,51 @@ enum class MidChunkCommitPolicy : std::uint8_t {
   PerNRecords = 2,
 };
 
+// R-BACK-46.1: Orthogonal pass-lowering policy over the single Metal 4 backend.
+// Conservative: DRAM-persistent control / differential oracle (no cross-pass
+// store elision, no Memoryless, no DS aspect omission, no shadow hoisting, no
+// read-only DS hazard relaxation). Tbdr: default Apple Silicon tile-memory lowering.
+enum class PassLoweringMode : std::uint8_t {
+  Conservative = 0,
+  Tbdr = 1,
+};
+
+inline PassLoweringMode resolvePassLoweringMode(const char* env) noexcept {
+  if (!env || env[0] == '\0') return PassLoweringMode::Tbdr;
+  auto eqCi = [](const char* a, const char* b) noexcept {
+    while (*a && *b) {
+      char ca = *a++;
+      char cb = *b++;
+      if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca - 'A' + 'a');
+      if (cb >= 'A' && cb <= 'Z') cb = static_cast<char>(cb - 'A' + 'a');
+      if (ca != cb) return false;
+    }
+    return *a == '\0' && *b == '\0';
+  };
+  if (eqCi(env, "conservative") || eqCi(env, "0") || eqCi(env, "off") || eqCi(env, "imr")) {
+    return PassLoweringMode::Conservative;
+  }
+  return PassLoweringMode::Tbdr;
+}
+
+inline PassLoweringMode resolvePassLoweringModeFromEnv() noexcept {
+  static const PassLoweringMode mode =
+      resolvePassLoweringMode(std::getenv("DXMT9_PASS_LOWERING"));
+  return mode;
+}
+
+struct PassLoweringStats {
+  std::uint64_t openedPasses = 0;
+  std::uint64_t discardedColorStores = 0;
+  std::uint64_t discardedDepthStores = 0;
+  std::uint64_t discardedStencilStores = 0;
+  std::uint64_t hoistedShadowPasses = 0;
+  std::uint64_t coalescedSplitPasses = 0;
+  std::uint64_t memorylessSurfacesCreated = 0;
+  std::uint64_t conservativeChunks = 0;
+  std::uint64_t tbdrChunks = 0;
+};
+
 struct DirectEncodeChunkOptions {
   MidChunkCommitPolicy midChunkPolicy = MidChunkCommitPolicy::PerRenderPass;
   std::uint32_t midChunkCap = 4;
@@ -33,6 +79,7 @@ struct DirectEncodeChunkOptions {
   bool countersEnabled = false;
   bool signpostsEnabled = false;
   bool deferEndOfChunkClose = false;
+  PassLoweringMode passLoweringMode = PassLoweringMode::Tbdr;
   std::span<const ChunkLookaheadView> lookaheadChunks{};
 };
 

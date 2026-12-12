@@ -9,6 +9,17 @@ test('dxmt9-direct-wire-metal-oracle-spec', direct_wire_metal_oracle_spec,
   env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
   is_parallel: false, timeout: 60)
 
+pass_lowering_differential_oracle_spec = executable(
+  'dxmt9-pass-lowering-differential-oracle-spec', 'pass_lowering_differential_oracle_spec.mm',
+  include_directories: dxmt9_inc,
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
+    dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-pass-lowering-differential-oracle-spec', pass_lowering_differential_oracle_spec,
+  env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
+  is_parallel: false, timeout: 60)
+
 direct_wire_metal_lifecycle_spec = executable(
   'dxmt9-direct-wire-metal-lifecycle-spec', 'direct_wire_metal_lifecycle_spec.mm',
   include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc],

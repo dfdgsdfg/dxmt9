@@ -65,6 +65,7 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
   }
   pool_.setHasUnifiedMemory([mtlDev hasUnifiedMemory] != NO);
   pool_.setSupportsApple3([mtlDev supportsFamily:MTLGPUFamilyApple3] != NO);
+  pool_.setAllowTbdrSurfaceOpts(passLoweringMode() == direct_wire::PassLoweringMode::Tbdr);
   pool_.setResidencySet(&residencySet_);
   pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, &residencySet_);
   initializer_ = std::make_unique<resources::Initializer>(*this, pool_, device_);
@@ -619,6 +620,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       direct_wire::DirectEncodeChunkOptions options;
       options.countersEnabled = perf::enabled();
       options.midChunkPolicy = direct_wire::MidChunkCommitPolicy::Off;
+      options.passLoweringMode = passLoweringMode();
       const bool canDefer =
           !chunk.hasPresent && !chunk.hasReadback && chunksInOpenCb + 1 < kMaxChunksPerCb &&
           passesInOpenCb < kMaxPassesPerCb && inPassQueriesInOpenCb < kMaxInPassQueriesPerCb &&
@@ -633,10 +635,24 @@ void CommandQueue::runDirectWireEncodeLoop() {
       options.lookaheadChunks =
           std::span<const direct_wire::ChunkLookaheadView>(lookahead.data(), lookaheadCount);
       ops.setDeferTailCommit(canDefer);
-      ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled);
+      ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled,
+                     options.passLoweringMode);
       if (encoder.state().passOpen && !ops.hasOpenRenderPass())
         encoder.noteExternalRenderPassClosed();
       const auto result = encoder.encodeWireChunk(chunk, ops, options);
+      passLoweringOpenedPasses_.fetch_add(result.openedPasses, std::memory_order_relaxed);
+      passLoweringDiscardedColor_.fetch_add(result.discardedColorStores, std::memory_order_relaxed);
+      passLoweringDiscardedDepth_.fetch_add(result.discardedDepthStores, std::memory_order_relaxed);
+      passLoweringDiscardedStencil_.fetch_add(result.discardedStencilStores,
+                                              std::memory_order_relaxed);
+      passLoweringHoistedShadows_.fetch_add(result.hoistedShadowPasses, std::memory_order_relaxed);
+      passLoweringCoalescedSplits_.fetch_add(result.coalescedSplitPasses,
+                                             std::memory_order_relaxed);
+      if (options.passLoweringMode == direct_wire::PassLoweringMode::Conservative) {
+        passLoweringConservativeChunks_.fetch_add(1u, std::memory_order_relaxed);
+      } else {
+        passLoweringTbdrChunks_.fetch_add(1u, std::memory_order_relaxed);
+      }
       const auto seq = chunk.chunkSeqId;
       encodedSeq = seq;
       direct_wire::DirectWireCompletionRecord completion;

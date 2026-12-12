@@ -252,7 +252,7 @@ bool MetalDirectBackendOps::resolveSurfaceIsDiscardable(core::Handle surface) co
 
 std::uint8_t MetalDirectBackendOps::resolveSurfaceCrossFrameDiscardMask(
     core::Handle surface) const {
-  if (!surface) return 0u;
+  if (!surface || passLoweringMode_ != PassLoweringMode::Tbdr) return 0u;
   const auto* s = findCachedSurface(surface.value);
   if (!s) return 0u;
   std::uint8_t mask =
@@ -390,6 +390,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   std::array<PendingColorAttach, 4> colorAttach{};
   std::uint8_t colorResolveMask = 0u;
   std::uint8_t colorDiscardMask = 0u;
+  const bool tbdr = (passLoweringMode_ == PassLoweringMode::Tbdr);
   const auto color = clearColor(clear ? clear->colorARGB : 0);
   auto& pool = queue_.pool();
   for (std::size_t i = 0; i < rts.size(); ++i) {
@@ -402,13 +403,14 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     if (s->desc.depthStencil || !include(*s, rts[i])) return logDirectWireFailure(activeSeqId_);
     const bool clearing = clear && (clear->aspects & 1u) && clear->renderTargets[i] == rts[i];
     const bool hasResolve = static_cast<bool>(s->resolveTexture);
-    const bool discardColor = ((hints.colorDiscardMask & (1u << i)) != 0u);
+    const bool discardColor = tbdr && ((hints.colorDiscardMask & (1u << i)) != 0u);
     const bool deferColor =
-        !hasResolve && !discardColor && ((hints.deferColorStoreMask & (1u << i)) != 0u);
+        tbdr && !hasResolve && !discardColor && ((hints.deferColorStoreMask & (1u << i)) != 0u);
+    const bool allowDontCareColor =
+        tbdr ? ((s->undefinedAspectMask & 1u) != 0u) : ((s->undefinedAspectMask & 8u) != 0u);
     const MTLLoadAction colorLoad =
-        clearing
-            ? MTLLoadActionClear
-            : ((s->undefinedAspectMask & 1u) != 0u ? MTLLoadActionDontCare : MTLLoadActionLoad);
+        clearing ? MTLLoadActionClear
+                 : (allowDontCareColor ? MTLLoadActionDontCare : MTLLoadActionLoad);
     MTLStoreAction colorStore;
     if (deferColor) {
       colorStore = MTLStoreActionUnknown;
@@ -474,12 +476,12 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     id<MTLTexture> probedDsTex = metal_direct::mtlTexture(s->texture);
     const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([probedDsTex pixelFormat]);
     const bool match = clear && clear->depthStencil == ds;
-    const bool deferStore = hints.deferDsStore;
+    const bool deferStore = tbdr && hints.deferDsStore;
     const bool hasDepthAspect = convert::formatHasDepthAspect(s->desc.format);
     const bool hasStencilAspect = convert::formatHasStencilAspect(s->desc.format);
     const bool candidateClearDepth = match && (clear->aspects & 2u);
     const bool candidateClearStencil = match && (clear->aspects & 4u);
-    const bool canOmitDsAspect = hints.valid;
+    const bool canOmitDsAspect = tbdr && hints.valid;
     const bool omitDepth =
         hasDepthAspect && canOmitDsAspect && !hints.passUsesDepth && !candidateClearDepth &&
         (any || (hasStencilAspect && (hints.passUsesStencil || candidateClearStencil)));
@@ -487,11 +489,12 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
       dsHasDepth = true;
       depthFormat = dsFmt;
       dsClearDepth = candidateClearDepth;
-      depthEagerDiscard = ((hints.dsDiscardMask & 2u) != 0u);
+      depthEagerDiscard = tbdr && ((hints.dsDiscardMask & 2u) != 0u);
       depthStorePending = deferStore && !depthEagerDiscard;
       depthLoad = dsClearDepth ? MTLLoadActionClear
-                               : ((s->undefinedAspectMask & 2u) != 0u ? MTLLoadActionDontCare
-                                                                      : MTLLoadActionLoad);
+                               : ((tbdr && (s->undefinedAspectMask & 2u) != 0u)
+                                      ? MTLLoadActionDontCare
+                                      : MTLLoadActionLoad);
       depthStore = depthStorePending
                        ? MTLStoreActionUnknown
                        : (depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
@@ -503,11 +506,12 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         dsHasStencil = true;
         stencilFormat = dsFmt;
         dsClearStencil = candidateClearStencil;
-        stencilEagerDiscard = ((hints.dsDiscardMask & 4u) != 0u);
+        stencilEagerDiscard = tbdr && ((hints.dsDiscardMask & 4u) != 0u);
         stencilStorePending = deferStore && !stencilEagerDiscard;
         stencilLoad = dsClearStencil ? MTLLoadActionClear
-                                     : ((s->undefinedAspectMask & 4u) != 0u ? MTLLoadActionDontCare
-                                                                            : MTLLoadActionLoad);
+                                     : ((tbdr && (s->undefinedAspectMask & 4u) != 0u)
+                                            ? MTLLoadActionDontCare
+                                            : MTLLoadActionLoad);
         stencilStore = stencilStorePending
                            ? MTLStoreActionUnknown
                            : (stencilEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
@@ -697,7 +701,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           }
         }
         const bool dsWrittenInPass = ds && (dsHasDepth || dsHasStencil) &&
-                                     (dsClearDepth || dsClearStencil || !hints.valid ||
+                                     (!tbdr || dsClearDepth || dsClearStencil || !hints.valid ||
                                       hints.passWritesDepth || hints.passWritesStencil);
         std::uint64_t hazardDsReadId = 0u;
         if (ds) {
@@ -836,6 +840,10 @@ void MetalDirectBackendOps::closeRenderPass() {
 
 void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspects,
                                                        std::uint8_t colorDiscardMask) {
+  if (passLoweringMode_ != PassLoweringMode::Tbdr) {
+    discardAspects = 0u;
+    colorDiscardMask = 0u;
+  }
   auto& pool = queue_.pool();
   if (renderPassOpen_) {
     if (activeMetal4RenderEncoder_) {

@@ -5,6 +5,7 @@
 #include "../metal_base/dxmt9_metal_handle.hpp"
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_direct_encode_state.hpp"
+#include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_metal4_backend.hpp"
 #include "../pipeline/dxmt9_pipeline_cache.hpp"
 #include "../present/dxmt9_present_policy.hpp"
@@ -45,6 +46,38 @@ public:
   bool started() const noexcept { return static_cast<bool>(metal4_); }
   direct_wire::ExecutionLane executionLane() const noexcept {
     return direct_wire::ExecutionLane::DirectWireEncode;
+  }
+  direct_wire::PassLoweringMode passLoweringMode() const noexcept {
+    return passLoweringMode_.load(std::memory_order_acquire);
+  }
+  void setPassLoweringModeForTest(direct_wire::PassLoweringMode mode) {
+    (void)drainDirectEncodeQueue();
+    passLoweringMode_.store(mode, std::memory_order_release);
+    pool_.setAllowTbdrSurfaceOpts(mode == direct_wire::PassLoweringMode::Tbdr);
+  }
+  direct_wire::PassLoweringStats passLoweringStatsForTest() const noexcept {
+    direct_wire::PassLoweringStats out{};
+    out.openedPasses = passLoweringOpenedPasses_.load(std::memory_order_relaxed);
+    out.discardedColorStores = passLoweringDiscardedColor_.load(std::memory_order_relaxed);
+    out.discardedDepthStores = passLoweringDiscardedDepth_.load(std::memory_order_relaxed);
+    out.discardedStencilStores = passLoweringDiscardedStencil_.load(std::memory_order_relaxed);
+    out.hoistedShadowPasses = passLoweringHoistedShadows_.load(std::memory_order_relaxed);
+    out.coalescedSplitPasses = passLoweringCoalescedSplits_.load(std::memory_order_relaxed);
+    out.memorylessSurfacesCreated = pool_.memorylessSurfacesCreated();
+    out.conservativeChunks = passLoweringConservativeChunks_.load(std::memory_order_relaxed);
+    out.tbdrChunks = passLoweringTbdrChunks_.load(std::memory_order_relaxed);
+    return out;
+  }
+  void resetPassLoweringStatsForTest() noexcept {
+    passLoweringOpenedPasses_.store(0u, std::memory_order_relaxed);
+    passLoweringDiscardedColor_.store(0u, std::memory_order_relaxed);
+    passLoweringDiscardedDepth_.store(0u, std::memory_order_relaxed);
+    passLoweringDiscardedStencil_.store(0u, std::memory_order_relaxed);
+    passLoweringHoistedShadows_.store(0u, std::memory_order_relaxed);
+    passLoweringCoalescedSplits_.store(0u, std::memory_order_relaxed);
+    pool_.resetMemorylessSurfacesCreatedForTest();
+    passLoweringConservativeChunks_.store(0u, std::memory_order_relaxed);
+    passLoweringTbdrChunks_.store(0u, std::memory_order_relaxed);
   }
   direct_wire::DirectWireSlabPool& directWireSlabPool() noexcept { return directWireSlabPool_; }
   direct_wire::DirectEncodeQueue& directEncodeQueue() noexcept { return directEncodeQueue_; }
@@ -126,6 +159,16 @@ private:
   direct_wire::DirectEncodeDefaults directEncodeDefaults_{};  // Protected by mutex_.
   std::atomic<bool> directEncodeResetPending_{false};
   std::atomic<bool> queryPendingTerminal_{false};
+  std::atomic<direct_wire::PassLoweringMode> passLoweringMode_{
+      direct_wire::resolvePassLoweringModeFromEnv()};
+  std::atomic<std::uint64_t> passLoweringOpenedPasses_{0u};
+  std::atomic<std::uint64_t> passLoweringDiscardedColor_{0u};
+  std::atomic<std::uint64_t> passLoweringDiscardedDepth_{0u};
+  std::atomic<std::uint64_t> passLoweringDiscardedStencil_{0u};
+  std::atomic<std::uint64_t> passLoweringHoistedShadows_{0u};
+  std::atomic<std::uint64_t> passLoweringCoalescedSplits_{0u};
+  std::atomic<std::uint64_t> passLoweringConservativeChunks_{0u};
+  std::atomic<std::uint64_t> passLoweringTbdrChunks_{0u};
   std::condition_variable presentCompletedCv_;
   bool stop_ = false;
   bool wsiQuiescenceActive_ = false;

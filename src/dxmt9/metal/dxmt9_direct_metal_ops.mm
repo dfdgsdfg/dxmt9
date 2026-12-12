@@ -350,9 +350,9 @@ void MetalDirectBackendOps::notifyPresentDiscard(core::Handle autoDepthStencil,
                                                  bool discardBackbuffer, bool discardDepthStencil) {
   auto& pool = queue_.pool();
   if (discardBackbuffer && stagedPresentPending_ && stagedPresentPayload_.sourceSurface) {
-    pool.updateSurfaceUndefinedAspectMask(stagedPresentPayload_.sourceSurface, 0u, 1u);
+    pool.updateSurfaceUndefinedAspectMask(stagedPresentPayload_.sourceSurface, 0u, 1u | 8u);
   }
-  if (discardDepthStencil && autoDepthStencil) {
+  if (passLoweringMode_ == PassLoweringMode::Tbdr && discardDepthStencil && autoDepthStencil) {
     pool.updateSurfaceUndefinedAspectMask(autoDepthStencil, 0u, 2u | 4u);
   }
 }
