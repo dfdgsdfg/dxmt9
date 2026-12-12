@@ -2932,16 +2932,6 @@ public:
            PendingDelta::pendingLightEnableValidMask_ != 0u;
   }
 
-  bool hasPendingHandleOrColdHotState() const noexcept {
-    return PendingDelta::pendingTextureMask_ != 0u || PendingDelta::pendingStreamMask_ != 0u ||
-           PendingDelta::pendingFvf_ || PendingDelta::pendingVs_ || PendingDelta::pendingPs_ ||
-           PendingDelta::pendingVdecl_ || PendingDelta::pendingIb_ ||
-           PendingDelta::pendingRtMask_ != 0u || PendingDelta::pendingDs_ ||
-           PendingDelta::pendingMaterial_ || PendingDelta::pendingClipPlaneMask_ != 0u ||
-           !LiveShadow::transforms_.pendingEmpty() || PendingDelta::pendingLightSlotMask_ != 0u ||
-           PendingDelta::pendingLightEnableValidMask_ != 0u;
-  }
-
   bool hasPendingColdHotState() const noexcept {
     return PendingDelta::pendingMaterial_ || PendingDelta::pendingClipPlaneMask_ != 0u ||
            !LiveShadow::transforms_.pendingEmpty() || PendingDelta::pendingLightSlotMask_ != 0u ||

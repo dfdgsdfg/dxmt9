@@ -42,9 +42,7 @@
 #undef dxmt9c_device_update_surface
 #undef dxmt9c_device_update_texture
 #undef dxmt9c_device_set_maximum_frame_latency
-#undef dxmt9c_device_get_maximum_frame_latency
 #undef dxmt9c_device_wait_for_vblank
-#undef dxmt9c_device_check_device_multisample
 #undef dxmt9c_device_get_swap_chain
 #undef dxmt9c_device_get_swap_chain_count
 #undef dxmt9c_device_create_additional_swap_chain

@@ -523,6 +523,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   static constexpr std::size_t kPeStagedUploadCapacity = 16u * 1024u * 1024u;
   static constexpr std::size_t kPeStagedMaxSingleRange = 4u * 1024u * 1024u;
   void ensureSharedCommandRingInitializedLocked() noexcept;
+  void ensureSharedUploadRingInitializedLocked() noexcept;
   void ensureDirectRingSlotAttachedLocked() noexcept;
   HRESULT maybeEmitInStreamSharedUploadRangesLocked(bool allowFlushBeforeDiscard) noexcept;
   HRESULT flushPeStagedBufferUploadsLocked() noexcept;
@@ -1227,12 +1228,6 @@ public:
                                           std::uint64_t& outCompletedProducerSeq) noexcept;
   void CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
                                       std::uint32_t slabIndex) noexcept;
-  bool TryAcquireStagedNoOverwriteForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                           std::uint32_t dstOffset, std::uint32_t size,
-                                           void** outPtr, std::uint32_t& outSrcOffset) noexcept;
-  void CommitStagedNoOverwriteForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                       std::uint32_t dstOffset, std::uint32_t srcOffset,
-                                       std::uint32_t size) noexcept;
   HRESULT FlushStagedBufferUploadsIfPendingForChild() noexcept;
   HRESULT FlushPeRecorderForTextureHazardForChild(
       const dxmt9::d3d9::pe::TextureRef& texture) noexcept;

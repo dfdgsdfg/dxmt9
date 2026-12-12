@@ -157,20 +157,9 @@ extern "C" int32_t dxmt9c_device_set_maximum_frame_latency(D9CDevice* arg0, uint
   return dxmt9p_device_set_maximum_frame_latency(arg0, arg1);
 }
 
-extern "C" uint32_t dxmt9c_device_get_maximum_frame_latency(D9CDevice* arg0) {
-  DXMT9_TERMINAL_OR_RETURN(arg0);
-  return dxmt9p_device_get_maximum_frame_latency(arg0);
-}
-
 extern "C" int32_t dxmt9c_device_wait_for_vblank(D9CDevice* arg0, uint32_t swapChainIndex) {
   DXMT9_DRAIN_OR_RETURN(arg0, "dxmt9c_device_wait_for_vblank");
   return dxmt9p_device_wait_for_vblank(arg0, swapChainIndex);
-}
-
-extern "C" int32_t dxmt9c_device_check_device_multisample(D9CDevice* arg0, uint32_t fmt,
-                                                          uint32_t msType, uint32_t windowed) {
-  DXMT9_TERMINAL_OR_RETURN(arg0);
-  return dxmt9p_device_check_device_multisample(arg0, fmt, msType, windowed);
 }
 
 #undef DXMT9_DRAIN_OR_RETURN_VOID

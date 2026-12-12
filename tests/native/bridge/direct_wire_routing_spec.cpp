@@ -212,10 +212,6 @@ int main() {
   };
   D9CCaps caps{};
   checkDrain([&] { return dxmt9c_device_get_caps(device, &caps) == core::D3D_OK; }, true);
-  checkDrain(
-      [&] { return dxmt9c_device_check_device_multisample(device, 21, 0, 1) == core::D3D_OK; },
-      true);
-  checkDrain([&] { return dxmt9c_device_get_maximum_frame_latency(device) != 0; }, true);
   checkDrain([&] { return dxmt9c_device_test_cooperative_level(device) == core::D3D_OK; }, true);
   checkDrain([&] { return dxmt9c_device_check_device_state(device, 0) == core::D3D_OK; }, true);
   checkDrain([&] { return dxmt9c_device_get_swap_chain_count(device) == 1; }, true);
@@ -447,8 +443,6 @@ int main() {
   managedTex->sharedOpened = false;
   upper->directEncodeQueue()->enterFailStop();
   assert(dxmt9c_device_get_caps(device, &caps) == core::D3DERR_DEVICELOST);
-  assert(dxmt9c_device_check_device_multisample(device, 21, 0, 1) == core::D3DERR_DEVICELOST);
-  assert(dxmt9c_device_get_maximum_frame_latency(device) == 0);
   assert(dxmt9c_device_test_cooperative_level(device) == core::D3DERR_DEVICELOST);
   assert(dxmt9c_device_check_device_state(device, 0) == core::D3DERR_DEVICELOST);
   assert(dxmt9c_device_get_swap_chain_count(device) == 0);

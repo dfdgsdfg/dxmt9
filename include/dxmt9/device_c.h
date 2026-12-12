@@ -1154,10 +1154,7 @@ DXMT9_NODISCARD int32_t dxmt9c_device_update_surface(D9CDevice*, D9CSurface* src
 DXMT9_NODISCARD int32_t dxmt9c_device_update_texture(D9CDevice*, D9CTexture* src, D9CTexture* dst);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_set_maximum_frame_latency(D9CDevice*, uint32_t);
-uint32_t dxmt9c_device_get_maximum_frame_latency(D9CDevice*);
 DXMT9_NODISCARD int32_t dxmt9c_device_wait_for_vblank(D9CDevice*, uint32_t swapChainIndex);
-DXMT9_NODISCARD int32_t dxmt9c_device_check_device_multisample(D9CDevice*, uint32_t fmt,
-                                                               uint32_t msType, uint32_t windowed);
 DXMT9_NODISCARD D9CSwapChain* dxmt9c_device_get_swap_chain(D9CDevice*, uint32_t index);
 uint32_t dxmt9c_device_get_swap_chain_count(D9CDevice*);
 DXMT9_NODISCARD D9CSwapChain* dxmt9c_device_create_additional_swap_chain(D9CDevice*,
@@ -1301,9 +1298,6 @@ DXMT9_NODISCARD int32_t dxmt9c_query_get_data_wait_hint(D9CQuery*, void* data, u
 DXMT9_NODISCARD uint32_t dxmt9c_query_get_shared_slot(D9CQuery*);
 uint32_t dxmt9c_query_get_data_size(D9CQuery*);
 uint32_t dxmt9c_query_get_type(D9CQuery*);
-
-/* ── state block ─────────────────────────────────────────────────────────── */
-
 
 /* ── vertex declaration ──────────────────────────────────────────────────── */
 

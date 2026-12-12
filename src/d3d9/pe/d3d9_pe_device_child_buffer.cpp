@@ -341,8 +341,8 @@ struct D3D9PeBufferLockState {
       (flags & D3DLOCK_NOOVERWRITE) != 0u && (flags & D3DLOCK_DISCARD) == 0u && actualSize > 0u) {
     std::uint32_t stagedSrcOffset = 0u;
     void* stagedPtr = nullptr;
-    if (recorder->TryAcquireStagedNoOverwriteForChild(wireObject, off, actualSize, &stagedPtr,
-                                                      stagedSrcOffset)) {
+    if (recorder->TryAcquireStagedDynamicForChild(wireObject, off, actualSize, /*isDiscard=*/false,
+                                                  &stagedPtr, stagedSrcOffset)) {
       *pp = stagedPtr;
       state.locked = true;
       state.servedFromReadonlyCache = false;

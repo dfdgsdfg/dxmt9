@@ -953,6 +953,32 @@ void D3D9DeviceImpl::ensureSharedCommandRingInitializedLocked() noexcept {
   }
 }
 
+void D3D9DeviceImpl::ensureSharedUploadRingInitializedLocked() noexcept {
+  if (!semanticRecorderState_) return;
+  auto& state = *semanticRecorderState_;
+  if (state.sharedUploadRingChecked) return;
+  state.sharedUploadRingChecked = true;
+  const auto* sp = state.sharedQueueProgress;
+  if (sp != nullptr &&
+      (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
+       D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING) != 0u &&
+      sp->sharedUploadRingAddr != 0u &&
+      (sizeof(void*) == 8u || sp->sharedUploadRingAddr <= 0xffffffffull) &&
+      sp->sharedUploadRingCapacity >= 64u * 1024u) {
+    auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(
+        static_cast<std::uintptr_t>(sp->sharedUploadRingAddr));
+    state.sharedUploadRingHeader = hdr;
+    state.sharedUploadRingData = reinterpret_cast<std::byte*>(hdr + 1);
+    state.sharedUploadRingCapacity = static_cast<std::uint32_t>(sp->sharedUploadRingCapacity);
+    state.sharedUploadRingWritePos = 0u;
+    state.sharedUploadRingActive = true;
+    try {
+      state.peStagedUploadRanges.reserve(256u);
+    } catch (...) {
+    }
+  }
+}
+
 bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
@@ -1170,28 +1196,7 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
   auto& state = *semanticRecorderState_;
   auto& stagedRanges = state.peStagedUploadRanges;
   auto& activeLocks = state.peStagedActiveLocks;
-  if (!state.sharedUploadRingChecked) {
-    state.sharedUploadRingChecked = true;
-    const auto* sp = state.sharedQueueProgress;
-    if (sp != nullptr &&
-        (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
-         D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING) != 0u &&
-        sp->sharedUploadRingAddr != 0u &&
-        (sizeof(void*) == 8u || sp->sharedUploadRingAddr <= 0xffffffffull) &&
-        sp->sharedUploadRingCapacity >= 64u * 1024u) {
-      auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(
-          static_cast<std::uintptr_t>(sp->sharedUploadRingAddr));
-      state.sharedUploadRingHeader = hdr;
-      state.sharedUploadRingData = reinterpret_cast<std::byte*>(hdr + 1);
-      state.sharedUploadRingCapacity = static_cast<std::uint32_t>(sp->sharedUploadRingCapacity);
-      state.sharedUploadRingWritePos = 0u;
-      state.sharedUploadRingActive = true;
-      try {
-        stagedRanges.reserve(256u);
-      } catch (...) {
-      }
-    }
-  }
+  ensureSharedUploadRingInitializedLocked();
   if (state.sharedUploadRingActive) {
     constexpr std::uint32_t kGap = 64u;
     const std::uint32_t allocSize = (size + 15u) & ~15u;
@@ -1340,24 +1345,7 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
   }
   auto& state = *semanticRecorderState_;
   ensureSharedCommandRingInitializedLocked();
-  if (!state.sharedUploadRingChecked) {
-    state.sharedUploadRingChecked = true;
-    const auto* sp = state.sharedQueueProgress;
-    if (sp != nullptr &&
-        (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
-         D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING) != 0u &&
-        sp->sharedUploadRingAddr != 0u &&
-        (sizeof(void*) == 8u || sp->sharedUploadRingAddr <= 0xffffffffull) &&
-        sp->sharedUploadRingCapacity >= 64u * 1024u) {
-      auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(
-          static_cast<std::uintptr_t>(sp->sharedUploadRingAddr));
-      state.sharedUploadRingHeader = hdr;
-      state.sharedUploadRingData = reinterpret_cast<std::byte*>(hdr + 1);
-      state.sharedUploadRingCapacity = static_cast<std::uint32_t>(sp->sharedUploadRingCapacity);
-      state.sharedUploadRingWritePos = 0u;
-      state.sharedUploadRingActive = true;
-    }
-  }
+  ensureSharedUploadRingInitializedLocked();
   if (!state.sharedCommandRingActive || !state.sharedCommandRingHeader ||
       !state.sharedUploadRingActive) {
     return false;
@@ -1392,21 +1380,6 @@ void D3D9DeviceImpl::CommitDirectSlabSwitchForChild(const dxmt9::d3d9::pe::Buffe
   }
 }
 
-bool D3D9DeviceImpl::TryAcquireStagedNoOverwriteForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                                         std::uint32_t dstOffset,
-                                                         std::uint32_t size, void** outPtr,
-                                                         std::uint32_t& outSrcOffset) noexcept {
-  return TryAcquireStagedDynamicForChild(buffer, dstOffset, size, /*isDiscard=*/false, outPtr,
-                                         outSrcOffset);
-}
-
-void D3D9DeviceImpl::CommitStagedNoOverwriteForChild(const dxmt9::d3d9::pe::BufferRef& buffer,
-                                                     std::uint32_t dstOffset,
-                                                     std::uint32_t srcOffset,
-                                                     std::uint32_t size) noexcept {
-  CommitStagedDynamicForChild(buffer, dstOffset, srcOffset, size, /*isDiscard=*/false);
-}
-
 bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize, void** outPtr,
                                                           std::uint32_t& outRingOffset) noexcept {
   constexpr std::uint32_t kMaxUmaTexUploadBytes = 8u * 1024u * 1024u;
@@ -1428,24 +1401,7 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
       __atomic_load_n(&state.sharedCommandRingHeader->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return false;
   }
-  if (!state.sharedUploadRingChecked) {
-    state.sharedUploadRingChecked = true;
-    const auto* sp = state.sharedQueueProgress;
-    if (sp != nullptr &&
-        (__atomic_load_n(&sp->sharedFlags, __ATOMIC_ACQUIRE) &
-         D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING) != 0u &&
-        sp->sharedUploadRingAddr != 0u &&
-        (sizeof(void*) == 8u || sp->sharedUploadRingAddr <= 0xffffffffull) &&
-        sp->sharedUploadRingCapacity >= 64u * 1024u) {
-      auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(
-          static_cast<std::uintptr_t>(sp->sharedUploadRingAddr));
-      state.sharedUploadRingHeader = hdr;
-      state.sharedUploadRingData = reinterpret_cast<std::byte*>(hdr + 1);
-      state.sharedUploadRingCapacity = static_cast<std::uint32_t>(sp->sharedUploadRingCapacity);
-      state.sharedUploadRingWritePos = 0u;
-      state.sharedUploadRingActive = true;
-    }
-  }
+  ensureSharedUploadRingInitializedLocked();
   if (!state.sharedUploadRingActive || !state.sharedUploadRingHeader ||
       !state.sharedUploadRingData) {
     return false;
@@ -2427,23 +2383,6 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
                 producer, recordType, zeroDeltaHeader, sourceOrd, recordOrd);
           });
       if (fastHr != S_FALSE) return fastHr;
-    } else if (!isUp && bindingsChunkRetained &&
-               !recorderState_.peState.hasPendingHandleOrColdHotState() &&
-               (inlineConstDelta || !recorderState_.peConsts.anyDirty())) {
-#ifndef NDEBUG
-      if (isIndexed) {
-        DXMT_ASSERT(submittedIndexBufferKnown_);
-        DXMT_ASSERT(semanticOwner->referencesBuffer(recorderState_.peBindingView.indexBuffer));
-      }
-#endif
-      const HRESULT fastHr =
-          commitDirectDraw(baseCadenceBytes + pendingConstBytes,
-                           [&](std::uint64_t sourceOrd, std::uint64_t recordOrd) noexcept {
-                             return semanticOwner->tryAppendHandleFreeDrawRecord(
-                                 producer, recordType, zeroDeltaHeader, recorderState_.peState,
-                                 recorderState_.peConsts, inlineConstDelta, sourceOrd, recordOrd);
-                           });
-      if (fastHr != S_FALSE) return fastHr;
     } else if (inlineConstDelta || !recorderState_.peConsts.anyDirty()) {
       for (int attempt = 0; attempt < 2; ++attempt) {
         const std::uint32_t curUnretainedStreams =
@@ -2504,41 +2443,6 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
               return dxmt9::d3d9::pe::sparseStateInputConstantPayloadBytes(
                   recorderState_.peSparseState);
             }));
-  }
-
-  if (!recorderState_.stateBlockTransaction.isPoisoned() && recorderState_.commandChunkNegotiated &&
-      !faultsEnabled && semanticRecorderState_ != nullptr && semanticOwner != nullptr &&
-      !recorderState_.chunkTransaction.retryable()) {
-    HRESULT fusedHr = E_FAIL;
-    const bool ok = recorderLock.withCapability(
-        recorderState_.recorderOwnership, recorderState_.stateBlockTransaction.capabilityEpoch(),
-        [&](const auto& access) noexcept -> bool {
-          if (!buildSparseStatePlanForRecord(access, params, inlineConstDelta)) {
-            fusedHr = D3DERR_INVALIDCALL;
-            return false;
-          }
-          std::size_t constantPayloadBytes = 0u;
-          if (inlineConstDelta) {
-            const auto* const source = semanticRecorderState_->stagedSparsePlan.source(access);
-            if (!source) {
-              fusedHr = D3DERR_INVALIDCALL;
-              return false;
-            }
-            constantPayloadBytes =
-                dxmt9::d3d9::pe::peSemanticConstantPayloadBytes(true, [&]() noexcept {
-                  return dxmt9::d3d9::pe::sparseStatePlanConstantPayloadBytes(*source);
-                });
-          }
-          armSemanticSparsePlan(producer, recordType);
-          const std::size_t totalBytes = baseCadenceBytes + constantPayloadBytes;
-          dxmt9::d3d9::pe::PeSemanticSparseAppendPreparation preparation{
-              .plan = &semanticRecorderState_->stagedSparsePlan, .producer = producer};
-          fusedHr = appendSemanticRecordPrepared(recordType, totalBytes, semanticOwner, preparation,
-                                                 &access);
-          if (FAILED(fusedHr)) clearSemanticRecordInput();
-          return SUCCEEDED(fusedHr);
-        });
-    return ok ? fusedHr : (fusedHr != E_FAIL ? fusedHr : D3DERR_INVALIDCALL);
   }
 
   std::size_t constantPayloadBytes = 0u;
