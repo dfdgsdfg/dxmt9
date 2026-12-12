@@ -1,7 +1,7 @@
 #pragma once
 
 #include "d3d9_pe.hpp"
-#include "d3d9_pe_chunk_builder.hpp"
+#include "d3d9_pe_wire_types.hpp"
 #include "d3d9_pe_state_shadow.hpp"
 
 #include <cstddef>

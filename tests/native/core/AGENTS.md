@@ -15,7 +15,6 @@ Each spec is a standalone executable wired into Meson via
 | `state_draw_transform_spec.cpp` | `makeCanonicalDrawStateFromState()` end-to-end across draw args / viewport / RS/SAMP/TSS / clip planes / shader refs / streams / FVF / RT/DS (`R-CORE-11.*`, `R-ARCH-2.*`) |
 | `dod_state_format_spec.cpp` | DOD state record + format pack/unpack POD invariants (`R-ARCH-2.*`) |
 | `draw_uniforms_layout_spec.cpp` | Per-frequency uniform struct layout asserts (`R-BACK-12.16-12.18`) |
-| `draw_uniforms_dirty_spec.cpp` | DirtyMask + range counter contract (`R-BACK-12.8-12.12`) |
 | `chunk_record_micro_spec.cpp` | CPU-only canonical sparse chunk build/seal/preflight microbenchmark (B1) |
 | `core_d3d9_process_vertices_spec.cpp` | Wine-free `ProcessVertices` oracle: fixed-function WORLD*VIEW*PROJ + viewport map, XYZRHW/rhw contract, simple-VS interpreter composition rule, SHORT2/UBYTE4N/D3DCOLOR decode |
 

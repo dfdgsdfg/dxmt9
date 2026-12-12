@@ -120,12 +120,6 @@ BACKEND_COUNTER_FIELDS = [
     # under DXMT9_MID_CHUNK_COMMIT_POLICY=per-render-pass / per-n-records.
     "sub_command_buffers",
     "chunk_subcb_count_max",
-    "ring_arena_heap_fallback_count",
-    "ring_arena_heap_fallback_bytes",
-    "ring_arena_heap_fallback_argbuf",
-    "ring_arena_heap_fallback_lambda",
-    "ring_arena_heap_fallback_staging",
-    "ring_arena_heap_fallback_copytemp",
     # GPU faults (M5). Always-zero in healthy runs; surfaced so the A/B
     # diff cannot silently regress to a faulting policy.
     "gpu_command_buffer_errors",
@@ -173,8 +167,6 @@ BOUNDARY_COUNTER_FIELDS = {
         "chunk_subcb_count_max",
         "queue_writer_wait_ms",
         "queue_commit_wait_ms",
-        "ring_arena_heap_fallback_count",
-        "ring_arena_heap_fallback_bytes",
     ],
     # B4 — encode thread → Metal CB (W1-B encode-replay,
     # W2 chain-parametric, plus the 4 existing ffp/multi-rt/depth/skeletal).
@@ -544,8 +536,6 @@ def write_markdown(path: Path, payload: dict[str, object]) -> None:
             [
                 ("chunk_admit", "chunk.admit", 0),
                 ("chunk_reject", "chunk.reject", 0),
-                ("ring_arena_heap_fallback_count", "heap.fb.count", 0),
-                ("ring_arena_heap_fallback_bytes", "heap.fb.bytes", 0),
             ],
         ),
     ]

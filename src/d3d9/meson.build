@@ -20,7 +20,7 @@ dxmt9_frontend_provider_srcs = files(
   'provider/device_c_direct_wire_ingress.cpp',
   'provider/device_c_chunk_registry.cpp',
   'provider/device_c_chunk_validate.cpp',
-  'provider/device_c_draw.cpp',
+  'provider/device_c_present_surface.cpp',
   'provider/device_c_factory.cpp',
   'provider/device_c_format_utils.cpp',
   'provider/device_c_marshal.cpp',

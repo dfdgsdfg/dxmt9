@@ -18,8 +18,10 @@ using namespace dxmt9::direct_wire;
 
 int main() {
   for (const char* value :
-       std::array<const char*, 7>{nullptr, "", "serial", "0", "off", "false", "foo"})
+       std::array<const char*, 7>{nullptr, "", "serial", "0", "off", "false", "foo"}) {
+    (void)value;
     assert(resolveExecutionLane(value, false) == ExecutionLane::DirectWireEncode);
+  }
   assert(resolveExecutionLane("direct-wire", false) == ExecutionLane::DirectWireEncode);
   assert(resolveExecutionLane("direct-wire", true) == ExecutionLane::DirectWireEncode);
   unsetenv("DXMT9_EXECUTION_LANE");
@@ -248,6 +250,7 @@ int main() {
       return d3d9::commitDirectWireChunk(device, chunk, fullPool, queue, true);
     });
     const auto blocked = producer.wait_for(std::chrono::milliseconds(50));
+    (void)blocked;
     // A malformed wire must reject without joining this otherwise blocked wait.
     auto malformed = chunk;
     malformed.recordCount = 0;
@@ -267,6 +270,7 @@ int main() {
       return d3d9::commitDirectWireChunk(device, chunk, pool, queue, true);
     });
     const auto blocked = producer.wait_for(std::chrono::milliseconds(50));
+    (void)blocked;
     held.reset();
     assert(blocked == std::future_status::timeout);
     assert(producer.wait_for(std::chrono::seconds(2)) == std::future_status::ready);

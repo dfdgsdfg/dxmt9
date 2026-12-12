@@ -8,7 +8,7 @@
 //
 // See: `include/dxmt9/core_constants.hpp` (key definitions + lifecycle
 // comment), `include/dxmt9/core_snapshots.hpp` (builder declarations),
-// `src/d3d9/core_draw.cpp` (builder implementations).
+// `src/d3d9/core/core_ffp_keys.cpp` (builder implementations).
 
 #include <array>
 #include <cstdlib>

@@ -19,7 +19,7 @@
 // PeChunkContext is passed as data rather than reached for through
 // CommandChunkBuilder so a native differential test can drive it.
 
-#include "d3d9_pe_chunk_builder.hpp"
+#include "d3d9_pe_wire_types.hpp"
 #include "d3d9_pe_state_shadow.hpp"
 #include "device_c_chunk_schema.hpp"
 #include "dxmt9/device_c.h"

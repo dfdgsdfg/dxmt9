@@ -1,6 +1,6 @@
 #pragma once
 
-#include "d3d9_pe_chunk_builder.hpp"
+#include "d3d9_pe_wire_types.hpp"
 
 namespace dxmt9::d3d9::pe {
 
