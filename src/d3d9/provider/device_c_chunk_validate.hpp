@@ -113,8 +113,4 @@ bool importPrevalidatedCommandChunk(std::span<const std::byte> blob,
                                     const CommandChunkEnvelope& envelope,
                                     ImportedChunkView& out) noexcept;
 
-CommandChunkValidationResult validateContiguousChunkIngressHeader(
-    std::span<const std::byte> blob, const CommandChunkEnvelope& envelope,
-    ImportedChunkView* out = nullptr) noexcept;
-
 }  // namespace dxmt9::d3d9

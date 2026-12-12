@@ -32,12 +32,10 @@ static_assert(sizeof(D9CWireObjectIdentity) == 16u);
 static_assert(alignof(D9CWireObjectIdentity) == 8u);
 static_assert(sizeof(D9CCommandChunkNegotiation) == 32u);
 static_assert(alignof(D9CCommandChunkNegotiation) == 4u);
-static_assert(sizeof(D9CCommandChunk) == 80u);
+static_assert(sizeof(D9CCommandChunk) == 56u);
 static_assert(alignof(D9CCommandChunk) == 8u);
 static_assert(offsetof(D9CCommandChunk, records) == 12u);
-static_assert(offsetof(D9CCommandChunk, handles) == 24u);
-static_assert(offsetof(D9CCommandChunk, renderTapeCaptureToken) == 32u);
-static_assert(offsetof(D9CCommandChunk, renderTapeEventOrdinal) == 40u);
+static_assert(offsetof(D9CCommandChunk, producerIdentity) == 24u);
 
 static_assert(offsetof(D9CCommandChunkWireHeader, recordTableOffset) == 16u);
 static_assert(offsetof(D9CCommandChunkWireHeader, handleTableOffset) == 24u);
