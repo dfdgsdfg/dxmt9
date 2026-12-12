@@ -1,7 +1,7 @@
 #include "dxmt9_trace_gpu_bridge.hpp"
 #include "observations/gpu_source.hpp"
 
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 
 #import <Metal/Metal.h>
 

@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "../winemetal/winemetal.h"
+#include "dxmt9_metal_types.h"
 #include "tracing/gpu_retirement_state.hpp"
 
 namespace WMT {

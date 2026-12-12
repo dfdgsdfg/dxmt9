@@ -1,7 +1,7 @@
 #include "../../../src/dxmt9/observations/gpu_source.hpp"
 #include "../../../src/dxmt9/observations/bounded_records.hpp"
 #include "../../../src/dxmt9/dxmt9_trace_gpu.hpp"
-#include "../../../src/winemetal/Metal.hpp"
+#include "../../../src/dxmt9/dxmt9_metal_handle.hpp"
 #import <Metal/Metal.h>
 #include <array>
 #include <atomic>

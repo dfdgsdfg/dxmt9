@@ -4,7 +4,7 @@
 
 #include "../../../src/dxmt9/dxmt9_buffer_use_batch.hpp"
 #include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
-#include "../../../src/winemetal/winemetal.h"
+#include "../../../src/dxmt9/dxmt9_metal_types.h"
 
 #include <array>
 #include <cstdint>

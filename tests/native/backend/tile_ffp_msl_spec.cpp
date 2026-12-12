@@ -25,7 +25,7 @@
 #include "dxmt9/core.hpp"
 #include "../../../src/dxmt9/dxmt9_draw_shader.hpp"
 #include "../../../src/dxmt9/dxmt9_ffp_shaders.hpp"
-#include "../../../src/winemetal/Metal.hpp"
+#include "../../../src/dxmt9/dxmt9_metal_handle.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;

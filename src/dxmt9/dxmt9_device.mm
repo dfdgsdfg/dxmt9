@@ -2,7 +2,7 @@
 
 #include "dxmt9_device.hpp"
 #include "dxmt9_metal_direct.hpp"
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 #include "dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_perf_counters.hpp"

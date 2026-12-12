@@ -6,7 +6,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9_pipeline_cache.hpp"
 #include "dxmt9_resource_pool.hpp"
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 
 #include <optional>
 

@@ -2,10 +2,9 @@
 
 // DirectWire execution service. One encode consumer owns Metal state; completion
 // callbacks advance the GPU waterline before any backing can be reclaimed.
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_direct_encode_state.hpp"
-#include "dxmt9_hud.hpp"
 #include "dxmt9_metal4_backend.hpp"
 #include "dxmt9_pipeline_cache.hpp"
 #include "dxmt9_present_policy.hpp"
@@ -119,7 +118,6 @@ public:
   std::uint64_t completedSeqIdAcquire() const noexcept {
     return completedSeqId_.load(std::memory_order_acquire);
   }
-  core::metalhud::SubmissionDiagnosticsController submissionDiagnostics_;
 
 private:
   direct_wire::DirectWireSlabPool directWireSlabPool_;

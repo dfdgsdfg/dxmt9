@@ -1,60 +1,32 @@
-#ifndef _WINEMETAL_H
-#define _WINEMETAL_H
+#pragma once
 
-#ifdef __cplusplus
-#include <cstdint>
-#include <cassert>
-#define STATIC_ASSERT(x) static_assert(x)
-#else
-#include <stdint.h>
 #include <stdbool.h>
-#define STATIC_ASSERT(x)
-#endif
-
-#ifdef _WIN32
-#define WINEMETAL_IMPORT __declspec(dllimport)
+#include <stddef.h>
+#include <stdint.h>
+#ifdef __APPLE__
+#include <mach/port.h>
 #else
-#define WINEMETAL_IMPORT
-#endif
-
-#ifndef WINEMETAL_API
-#ifdef __cplusplus
-#define WINEMETAL_API extern "C" WINEMETAL_IMPORT
-#else
-#define WINEMETAL_API WINEMETAL_IMPORT
-#endif
-#endif
-
-typedef uint64_t obj_handle_t;
-
-#define NULL_OBJECT_HANDLE 0
-
-#ifndef _MACH_PORT_T
 typedef uint32_t mach_port_t;
 #endif
 
-WINEMETAL_API void NSObject_retain(obj_handle_t obj);
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-WINEMETAL_API void NSObject_release(obj_handle_t obj);
+typedef uint64_t obj_handle_t;
+#define NULL_OBJECT_HANDLE 0
 
-WINEMETAL_API obj_handle_t NSArray_object(obj_handle_t array, uint64_t index);
+void NSObject_retain(obj_handle_t obj);
+void NSObject_release(obj_handle_t obj);
+obj_handle_t dxmt9CopyDefaultMetalDevice(void);
+obj_handle_t MacdrvMetalDevice_create(void);
+void MacdrvMetalDevice_release(obj_handle_t device);
+obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t device, obj_handle_t* layer);
+void ReleaseMetalView(obj_handle_t view);
 
-WINEMETAL_API uint64_t NSArray_count(obj_handle_t array);
-
-WINEMETAL_API obj_handle_t WMTCopyAllDevices();
-
-WINEMETAL_API obj_handle_t MacdrvMetalDevice_create();
-
-WINEMETAL_API void MacdrvMetalDevice_release(obj_handle_t device);
-
-enum WMTCommandBufferStatus : uint64_t {
-  WMTCommandBufferStatusNotEnqueued = 0,
-  WMTCommandBufferStatusEnqueued = 1,
-  WMTCommandBufferStatusCommitted = 2,
-  WMTCommandBufferStatusScheduled = 3,
-  WMTCommandBufferStatusCompleted = 4,
-  WMTCommandBufferStatusError = 5,
-};
+#ifdef __cplusplus
+}  // extern "C"
+#endif
 
 enum WMTResourceOptions : uint64_t {
   WMTResourceCPUCacheModeDefaultCache = 0,
@@ -84,90 +56,14 @@ enum WMTResourceOptions : uint64_t {
 //      shared-memory-mapped pointer the PE side then reads).
 //   2. Round-tripped values that the unix side never reads — only stores
 //      and returns to PE.
-//
-// If a future change adds a unix-side `.get()` on a PE-supplied pointer,
-// it is a UAF / sign-extension hazard. Audit script:
-//   grep -rn "WMTMemoryPointer\|WMTConstMemoryPointer\|\.get()" src/winemetal/unix/
-//
-// On 32-bit PE, `high_part` carries the upper 32 bits of a 64-bit unix
-// pointer that was pinned at PE side; `get()` fails-fast on x86 if the
-// pointer is unreachable from a 32-bit address space.
-struct WMTMemoryPointer {
-  void* ptr;
-#if defined(__i386__)
-  uint32_t high_part;
-#endif
-
-#ifdef __cplusplus
-  void set(void* p) {
-#if defined(__i386__)
-    high_part = 0;
-#endif
-    ptr = p;
-  }
-
-  // WINEMETAL_PROCESS_LOCAL_PTR: only callable in the process that ran set().
-  void* get() {
-#if defined(__i386__)
-    assert(!high_part && "inaccessible 64-bit pointer");
-#endif
-    return ptr;
-  }
-
-  // WINEMETAL_PROCESS_LOCAL_PTR: only callable in the process that ran set().
-  void* get_accessible_or_null() {
-#if defined(__i386__)
-    if (high_part) return nullptr;
-#endif
-    return ptr;
-  }
-#endif
-};
-
-// WINEMETAL_PROCESS_LOCAL_PTR — see WMTMemoryPointer above for the contract.
-struct WMTConstMemoryPointer {
-  const void* ptr;
-#if defined(__i386__)
-  uint32_t high_part;
-#endif
-
-#ifdef __cplusplus
-  void set(const void* p) {
-#if defined(__i386__)
-    high_part = 0;
-#endif
-    ptr = p;
-  }
-
-  // WINEMETAL_PROCESS_LOCAL_PTR: only callable in the process that ran set().
-  const void* get() {
-#if defined(__i386__)
-    assert(!high_part && "inaccessible 64-bit pointer");
-#endif
-    return ptr;
-  }
-#endif
-};
-
-#if defined(__i386__)
-#define WMT_MEMPTR_SET(obj, value) \
-  obj.high_part = 0;               \
-  obj.ptr = value
-#else
-#define WMT_MEMPTR_SET(obj, value) obj.ptr = value
-#endif
-
-STATIC_ASSERT(sizeof(WMTMemoryPointer) == 8);
-STATIC_ASSERT(sizeof(WMTConstMemoryPointer) == 8);
-
 struct WMTBufferInfo {
   uint64_t length;                  // in
   enum WMTResourceOptions options;  // in
-  struct WMTMemoryPointer memory;   // inout
+  void* memory;   // inout
   uint64_t gpu_address;             // out
 };
 
-STATIC_ASSERT(sizeof(WMTBufferInfo) == 32);
+static_assert(sizeof(WMTBufferInfo) == 32);
 
 enum WMTSamplerBorderColor : uint8_t {
   WMTSamplerBorderColorTransparentBlack = 0,
@@ -224,7 +120,7 @@ struct WMTSamplerInfo {
   uint64_t gpu_resource_id;  // out
 };
 
-STATIC_ASSERT(sizeof(WMTSamplerInfo) == 32);
+static_assert(sizeof(WMTSamplerInfo) == 32);
 
 enum WMTStencilOperation : uint8_t {
   WMTStencilOperationKeep = 0,
@@ -416,8 +312,6 @@ enum WMTPixelFormat : uint32_t {
       WMTPixelFormat0R01Swizzle | WMTPixelFormatGBARSwizzle,
 };
 
-#define ORIGINAL_FORMAT(format) (format & ~WMTPixelFormatCustomSwizzle)
-
 enum WMTTextureType : uint32_t {
   WMTTextureType1D = 0,
   WMTTextureType1DArray = 1,
@@ -492,80 +386,10 @@ enum WMTStoreAction {
 // WMTMultisampleDepthResolveFilterSample (pick sample 0), matching D3D9's
 // "resolve the multisampled depth into the bound INTZ texture" semantics
 // where no min/max reduction is implied.
-enum WMTMultisampleDepthResolveFilter {
-  WMTMultisampleDepthResolveFilterSample = 0,
-  WMTMultisampleDepthResolveFilterMin = 1,
-  WMTMultisampleDepthResolveFilterMax = 2,
-};
-
-struct WMTClearColor {
-  double r;
-  double g;
-  double b;
-  double a;
-};
-
-struct WMTColorAttachmentInfo {
-  obj_handle_t texture;
-  enum WMTLoadAction load_action;
-  enum WMTStoreAction store_action;
-  uint16_t level;
-  uint16_t slice;
-  uint32_t depth_plane;
-  struct WMTClearColor clear_color;
-  obj_handle_t resolve_texture;
-  uint16_t resolve_level;
-  uint16_t resolve_slice;
-  uint32_t resolve_depth_plane;
-};
-
-struct WMTDepthAttachmentInfo {
-  obj_handle_t texture;
-  enum WMTLoadAction load_action;
-  enum WMTStoreAction store_action;
-  uint16_t level;
-  uint16_t slice;
-  uint32_t depth_plane;
-  float clear_depth;
-  // R-FORMAT-11 — multisample depth resolve. When `resolve_texture` is set
-  // and `store_action` is WMTStoreActionMultisampleResolve (or
-  // WMTStoreActionStoreAndMultisampleResolve), the unix importer wires
-  // MTLRenderPassDescriptor.depthAttachment.resolveTexture and
-  // .depthResolveFilter. Mirrors the WMTColorAttachmentInfo resolve shape.
-  obj_handle_t resolve_texture;
-  enum WMTMultisampleDepthResolveFilter resolve_filter;
-};
-
-struct WMTStencilAttachmentInfo {
-  obj_handle_t texture;
-  enum WMTLoadAction load_action;
-  enum WMTStoreAction store_action;
-  uint16_t level;
-  uint16_t slice;
-  uint32_t depth_plane;
-  uint8_t clear_stencil;
-};
-
 struct WMTSampleBufferAttachmentInfo {
   obj_handle_t sample_buffer;
   uint64_t start_of_encoder_sample_index;
   uint64_t end_of_encoder_sample_index;
-};
-
-struct WMTRenderPassInfo {
-  struct WMTColorAttachmentInfo colors[8];
-  struct WMTDepthAttachmentInfo depth;
-  struct WMTStencilAttachmentInfo stencil;
-  struct WMTSampleBufferAttachmentInfo sample_buffer_attachments[4];
-  uint8_t default_raster_sample_count;
-  uint8_t render_target_array_length;
-  uint8_t tile_width;
-  uint8_t tile_height;
-  uint8_t num_sample_buffer_attachments;
-  uint8_t padding[3];
-  uint32_t render_target_height;
-  uint32_t render_target_width;
-  obj_handle_t visibility_buffer;
 };
 
 enum WMTTessellationPartitionMode : uint8_t {
@@ -682,21 +506,6 @@ struct WMTRenderPipelineInfo {
   enum WMTTessellationFactorStepFunction tessellation_factor_step;
 };
 
-enum WMTResourceUsage {
-  WMTResourceUsageRead = 1,
-  WMTResourceUsageWrite = 2,
-  WMTResourceUsageSample = 4,
-};
-
-enum WMTRenderStages : uint8_t {
-  WMTRenderStageVertex = 1,
-  WMTRenderStageFragment = 2,
-  WMTRenderStageTile = 4,
-  WMTRenderStageObject = 8,
-  WMTRenderStageMesh = 16,
-  WMTRenderStagePreRaster = WMTRenderStageVertex | WMTRenderStageObject | WMTRenderStageMesh,
-};
-
 enum WMTTriangleFillMode : uint8_t {
   WMTTriangleFillModeFill = 0,
   WMTTriangleFillModeLines = 1,
@@ -758,11 +567,6 @@ struct WMTLayerProps {
   enum WMTPixelFormat pixel_format;
 };
 
-WINEMETAL_API obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t device,
-                                                   obj_handle_t* layer);
-
-WINEMETAL_API void ReleaseMetalView(obj_handle_t view);
-
 // M6 — counter-sampling capability discovery. Mirrors Apple's
 // MTLCounterSamplingPoint.
 
@@ -823,4 +627,3 @@ struct WMTTileRenderPipelineDescriptor {
   enum WMTPixelFormat color_attachment_pixel_formats[8];
 };
 
-#endif

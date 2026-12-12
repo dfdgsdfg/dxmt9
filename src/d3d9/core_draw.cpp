@@ -840,24 +840,6 @@ u64 hashDrawUniformPayload(const DrawUniformPayload& payload,
   return combineDrawUniformPayloadHashes(hashes, payload.clipPlaneMask);
 }
 
-void applyDrawUniformPayloadHashes(FlatDrawStateRecord& hot,
-                                   const DrawUniformPayloadHashes& hashes) {
-  hot.vertexConstantsHash = hashes.vertexConstantsHash;
-  hot.pixelConstantsHash = hashes.pixelConstantsHash;
-  hot.worldViewProjHash = hashes.worldViewProjHash;
-  hot.ffpBlendWorldViewProjHash = hashes.ffpBlendWorldViewProjHash;
-  hot.textureTransformsHash = hashes.textureTransformsHash;
-  hot.nonIdentityTextureTransformStageMask = hashes.nonIdentityTextureTransformStageMask;
-  hot.clipPlanesHash = hashes.clipPlanesHash;
-  hot.key.vertexConstantsHash = hashes.vertexConstantsHash;
-  hot.key.pixelConstantsHash = hashes.pixelConstantsHash;
-  hot.key.worldViewProjHash = hashes.worldViewProjHash;
-  hot.key.ffpBlendWorldViewProjHash = hashes.ffpBlendWorldViewProjHash;
-  hot.key.textureTransformsHash = hashes.textureTransformsHash;
-  hot.key.nonIdentityTextureTransformStageMask = hashes.nonIdentityTextureTransformStageMask;
-  hot.key.clipPlanesHash = hashes.clipPlanesHash;
-}
-
 u64 hashViewportScissor(const ViewportScissor& viewport) {
   u64 hash = hashCombine(kFnvOffset, hashTrivial(viewport.viewport));
   hash = hashCombine(hash, hashTrivial(viewport.scissor));
@@ -1769,13 +1751,6 @@ FlatDrawStateRecord makeFlatDrawStateRecord(const DrawDesc& desc) {
 }  // namespace fixture
 
 namespace {
-
-void bumpGeneration(u64& generation) noexcept {
-  ++generation;
-  if (generation == 0) {
-    generation = 1;
-  }
-}
 
 struct FlatDrawStateUniformInputs {
   const DrawUniformPayloadHashes* hashes = nullptr;

@@ -7,7 +7,7 @@
 #include "../../../src/dxmt9/dxmt9_command_queue.hpp"
 #include "../../../src/dxmt9/dxmt9_direct_metal_encoder.hpp"
 #include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
-#include "../../../src/winemetal/Metal.hpp"
+#include "../../../src/dxmt9/dxmt9_metal_handle.hpp"
 
 #include <algorithm>
 #include <array>
@@ -357,12 +357,12 @@ void testDepthStencilAspectPreservation(dxmt9::CommandQueue& queue) {
 }  // namespace
 
 int main() {
-  auto devices = WMT::CopyAllDevices();
-  if (!devices || devices.count() == 0u) {
+  auto ownedDevice = WMT::CopyDefaultDevice();
+  if (!ownedDevice) {
     std::cerr << "SKIP: no Metal device\n";
     return 77;
   }
-  WMT::Device device = devices.object(0u);
+  WMT::Device device = ownedDevice;
   BackendLimits limits{};
   // Exercise the production float32/stencil8 fallback on Apple Silicon,
   // which does not expose the desktop-only packed depth24/stencil8 format.

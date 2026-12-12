@@ -5,7 +5,7 @@
 
 #include "../src/dxmt9/dxmt9_trace.hpp"
 #include "../src/dxmt9/dxmt9_trace_gpu_bridge.hpp"
-#include "../src/winemetal/Metal.hpp"
+#include "../src/dxmt9/dxmt9_metal_handle.hpp"
 
 #include <algorithm>
 #include <array>

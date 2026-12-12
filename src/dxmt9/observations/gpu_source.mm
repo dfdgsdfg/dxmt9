@@ -1,6 +1,6 @@
 #include "gpu_source.hpp"
 #include "once_sample.hpp"
-#include "../../winemetal/Metal.hpp"
+#include "../dxmt9_metal_handle.hpp"
 
 #import <Metal/Metal.h>
 #import <objc/runtime.h>

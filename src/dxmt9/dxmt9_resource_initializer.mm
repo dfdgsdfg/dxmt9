@@ -38,7 +38,6 @@ using core::TextureHandle;
 using dxmt9::core::metalcapture::gpuDumpTextureHandle;
 using dxmt9::core::metalcapture::gpuDumpTexturePath;
 using dxmt9::core::metalcapture::writeTextureBmp;
-using dxmt9::core::metalqueue::CommandBufferDiagnostics;
 using dxmt9::core::metalqueue::emitTextureTraceLine;
 
 using u8 = std::uint8_t;

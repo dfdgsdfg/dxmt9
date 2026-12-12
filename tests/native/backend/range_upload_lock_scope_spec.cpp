@@ -15,7 +15,7 @@
 #include <thread>
 #include <vector>
 
-#include "../../../src/winemetal/Metal.hpp"
+#include "../../../src/dxmt9/dxmt9_metal_handle.hpp"
 
 namespace {
 
@@ -68,13 +68,13 @@ struct MutexHolder {
 };
 
 void testProductionRangeUpload() {
-  auto devices = WMT::CopyAllDevices();
-  if (!devices || devices.count() == 0u) {
+  auto ownedDevice = WMT::CopyDefaultDevice();
+  if (!ownedDevice) {
     std::cerr << "SKIP: no Metal device\n";
     std::exit(77);
   }
 
-  auto upper = dxmt9::CreateDXMT9Device(dxmt9::DEVICE_DESC{.device = devices.object(0u)});
+  auto upper = dxmt9::CreateDXMT9Device(dxmt9::DEVICE_DESC{.device = WMT::Device{ownedDevice}});
   if (!upper) {
     std::cerr << "SKIP: production dxmt9 device is unavailable\n";
     std::exit(77);

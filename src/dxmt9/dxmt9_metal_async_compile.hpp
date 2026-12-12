@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
 
 #include <cstdint>

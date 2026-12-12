@@ -49,7 +49,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9_residency_set.hpp"
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 
 #include <array>
 #include <cstdint>

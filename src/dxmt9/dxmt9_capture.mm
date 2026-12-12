@@ -4,7 +4,7 @@
 #include "dxmt9_capture.hpp"
 
 #include "dxmt9_metal_direct.hpp"
-#include "../winemetal/Metal.hpp"
+#include "dxmt9_metal_handle.hpp"
 #include "util/util_bmp.hpp"
 #include "util/log/log.hpp"
 

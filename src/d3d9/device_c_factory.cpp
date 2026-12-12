@@ -5,7 +5,7 @@
 
 #include "dxmt9/dxmt9_device.hpp"
 #include "dxmt9/dxmt9_perf_counters.hpp"
-#include "../winemetal/Metal.hpp"
+#include "../dxmt9/dxmt9_metal_handle.hpp"
 #include "util/log/log.hpp"
 
 #include <cstring>
@@ -94,13 +94,13 @@ extern "C" D9CFactory* dxmt9c_factory_create(void) {
   // Top-down creation: pick a WMT Metal device, wrap in the upper dxmt9::Device,
   // then hand ownership to the COM factory. Matches dxmt's D3D11CoreCreateDevice
   // / CreateDXMTDevice flow (dxmt/src/d3d11/d3d11.cpp).
-  auto wmtDevices = WMT::CopyAllDevices();
-  if (!wmtDevices || wmtDevices.count() == 0) {
-    dxmt9DebugLog("factory_create: no WMT devices");
+  auto wmtDevice = WMT::CopyDefaultDevice();
+  if (!wmtDevice) {
+    dxmt9DebugLog("factory_create: no Metal device");
     return nullptr;
   }
   dxmt9::DEVICE_DESC desc{};
-  desc.device = WMT::Device{wmtDevices.object(0)};
+  desc.device = WMT::Device{wmtDevice};
   auto device = dxmt9::CreateDXMT9Device(desc);
   if (!device) {
     dxmt9DebugLog("factory_create: CreateDXMT9Device failed");
