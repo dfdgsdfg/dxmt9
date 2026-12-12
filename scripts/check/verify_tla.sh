@@ -91,10 +91,10 @@ normal_models=(
   DepthAspectOmissionAndFixedPointIr
 )
 
-expected_normal_count=80
+expected_normal_count=79
 expected_progress_count=4
-expected_counterexample_count=200
-expected_cfg_count=284
+expected_counterexample_count=194
+expected_cfg_count=277
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
