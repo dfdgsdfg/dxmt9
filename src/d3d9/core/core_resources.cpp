@@ -282,7 +282,7 @@ QueryPollSnapshot Device::captureQueryPollSnapshot(const std::shared_ptr<Query>&
   snapshot.resolvedValue = query->resolvedValue_;
   snapshot.backendFence = query->backendFence_;
   snapshot.occlusionResult = query->occlusionResult_;
-  snapshot.backend = backend_;
+  snapshot.backend = upperDevice_;
 
   // Constants and pre-issue queries do not need a backend receipt. A
   // synchronous legacy query with an issued END is intentionally ineligible:
@@ -300,7 +300,7 @@ QueryPollSnapshot Device::captureQueryPollSnapshot(const std::shared_ptr<Query>&
 }
 
 bool Device::queryPollSnapshotCurrent(const QueryPollSnapshot& snapshot) const noexcept {
-  return snapshot.identity && snapshot.owner == this && snapshot.backend.get() == backend_.get() &&
+  return snapshot.identity && snapshot.owner == this && snapshot.backend.get() == upperDevice_.get() &&
          !queryResetInProgress_.load(std::memory_order_acquire) &&
          !deviceLost_.load(std::memory_order_acquire) &&
          (!snapshot.issueOrdinal ||
@@ -309,7 +309,7 @@ bool Device::queryPollSnapshotCurrent(const QueryPollSnapshot& snapshot) const n
 
 bool Device::promotePublishedQueryPollSnapshot(QueryPollSnapshot& snapshot) const {
   const auto epoch = queryDeviceEpoch_.load(std::memory_order_acquire);
-  if (!snapshot.identity || snapshot.owner != this || snapshot.backend.get() != backend_.get() ||
+  if (!snapshot.identity || snapshot.owner != this || snapshot.backend.get() != upperDevice_.get() ||
       queryResetInProgress_.load(std::memory_order_acquire) ||
       deviceLost_.load(std::memory_order_acquire) || !snapshot.issueOrdinal ||
       snapshot.issueDeviceEpoch != epoch || snapshot.constant() || snapshot.active ||
@@ -338,7 +338,7 @@ HResult Device::pollQuerySnapshot(const QueryPollSnapshot& snapshot, void* outpu
   // This method deliberately reads no mutable Query state and no ordinary
   // Device cursor. The atomics are the only control state observed here.
   const auto epoch = queryDeviceEpoch_.load(std::memory_order_acquire);
-  if (!snapshot.identity || snapshot.owner != this || snapshot.backend.get() != backend_.get() ||
+  if (!snapshot.identity || snapshot.owner != this || snapshot.backend.get() != upperDevice_.get() ||
       queryResetInProgress_.load(std::memory_order_acquire) ||
       deviceLost_.load(std::memory_order_acquire) ||
       (snapshot.issueOrdinal && snapshot.issueDeviceEpoch != epoch)) {
@@ -757,131 +757,6 @@ std::shared_ptr<SwapChain> Device::swapChain(size_t index) const {
   return swapChains_[index];
 }
 
-ClearDesc Device::snapshotClearDesc(const ClearDesc& desc) const {
-  ClearDesc snapshot = desc;
-  if (snapshot.clearColor) {
-    bool hasExplicitColor = false;
-    for (const auto& attachment : snapshot.colorAttachments) {
-      if (attachment.handle) {
-        hasExplicitColor = true;
-        break;
-      }
-    }
-    if (!hasExplicitColor) {
-      snapshot.colorAttachments = state_.renderTargets;
-    }
-  }
-  if ((snapshot.clearDepth || snapshot.clearStencil) && !snapshot.depthStencil.handle) {
-    snapshot.depthStencil = state_.depthStencil;
-  }
-  return snapshot;
-}
-
-HResult Device::clear(const ClearDesc& desc) {
-  // Flush before mutating CPU-visible attachment shadows. If publication
-  // fails, Clear must be externally visible as failure and must not leave a
-  // shadow mutation whose GPU command was never submitted.
-  if (deviceLost_ || !upperDevice_) {
-    deviceLost_ = true;
-    return D3DERR_DEVICELOST;
-  }
-  auto snapshot = snapshotClearDesc(desc);
-  if (snapshot.clearColor) {
-    for (const auto& attachment : snapshot.colorAttachments) {
-      if (!attachment.handle) {
-        continue;
-      }
-      for (auto& surface : surfaces_) {
-        if (auto sp = surface.lock(); sp && sp->handle() == attachment.handle && sp->valid()) {
-          if (detail::backendOwnsAttachmentContents(backend_) &&
-              detail::backendOwnsSurfaceContents(sp->desc())) {
-            continue;
-          }
-          if (snapshot.rects.empty()) {
-            sp->fillColor(nullptr, snapshot.color);
-          } else {
-            for (const auto& rect : snapshot.rects) {
-              sp->fillColor(&rect, snapshot.color);
-            }
-          }
-        }
-      }
-      for (auto& texture : textures_) {
-        if (auto tp = texture.lock(); tp && tp->handle() == attachment.handle && tp->valid()) {
-          if (detail::backendOwnsAttachmentContents(backend_) &&
-              detail::backendOwnsTextureContents(tp->desc())) {
-            continue;
-          }
-          if (snapshot.rects.empty()) {
-            tp->fillColor(nullptr, snapshot.color);
-          } else {
-            for (const auto& rect : snapshot.rects) {
-              tp->fillColor(&rect, snapshot.color);
-            }
-          }
-        }
-      }
-    }
-  }
-
-  if (snapshot.clearDepth || snapshot.clearStencil) {
-    const auto applyDepthClear = [&](const std::shared_ptr<Surface>& surface) {
-      if (!surface || !surface->valid()) {
-        return;
-      }
-      const auto& surfaceDesc = surface->desc();
-      if (detail::backendOwnsAttachmentContents(backend_) &&
-          detail::backendOwnsSurfaceContents(surfaceDesc)) {
-        return;
-      }
-      if (!surfaceDesc.depthStencil) {
-        return;
-      }
-      if (snapshot.rects.empty()) {
-        auto region = surface->lockRect(nullptr, 0);
-        if (region.data) {
-          std::vector<u8> scratch(static_cast<size_t>(region.pitch) * surfaceDesc.height, 0);
-          fillDepthStencil(scratch, region.pitch, surfaceDesc.width, surfaceDesc.height,
-                           surfaceDesc.format, nullptr, snapshot.clearDepth, snapshot.depth,
-                           snapshot.clearStencil, snapshot.stencil);
-          std::memcpy(region.data, scratch.data(), scratch.size());
-        }
-        surface->unlockRect();
-      } else {
-        for (const auto& rect : snapshot.rects) {
-          auto region = surface->lockRect(&rect, 0);
-          if (!region.data) {
-            continue;
-          }
-          auto* bytes = static_cast<u8*>(region.data);
-          const u32 rectWidth = static_cast<u32>(std::max(0, rect.right - rect.left));
-          const u32 rectHeight = static_cast<u32>(std::max(0, rect.bottom - rect.top));
-          std::vector<u8> scratch(static_cast<size_t>(region.pitch) * rectHeight, 0);
-          // Fill a temporary region, then copy it into the locked surface area.
-          fillDepthStencil(scratch, region.pitch, rectWidth, rectHeight, surfaceDesc.format,
-                           nullptr, snapshot.clearDepth, snapshot.depth, snapshot.clearStencil,
-                           snapshot.stencil);
-          for (u32 y = 0; y < rectHeight; ++y) {
-            std::memcpy(bytes + static_cast<size_t>(y) * region.pitch,
-                        scratch.data() + static_cast<size_t>(y) * region.pitch,
-                        static_cast<size_t>(rectWidth) * bytesPerPixel(surfaceDesc.format));
-          }
-          surface->unlockRect();
-        }
-      }
-    };
-
-    if (snapshot.depthStencil.handle) {
-      for (auto& surface : surfaces_) {
-        if (auto sp = surface.lock(); sp && sp->handle() == snapshot.depthStencil.handle) {
-          applyDepthClear(sp);
-        }
-      }
-    }
-  }
-  return submitClearInternal(snapshot);
-}
-
 HResult Device::issueDirectWireQuery(const std::shared_ptr<Query>& value, bool begin,
                                      u64 chunkSeqId, bool& scopeChanged,
                                      query::OcclusionScopeRef& scope) {
@@ -1054,7 +929,7 @@ HResult Device::getQueryData(const std::shared_ptr<Query>& query, void* output, 
       // to resolve a GPU receipt. Existing result-byte formatting is unchanged.
       return query->getData(output, size, flags, query->issuedSequenceId_);
     }
-    if ((flags & QUERY_GETDATA_FLUSH) != 0 && backend_) {
+    if ((flags & QUERY_GETDATA_FLUSH) != 0 && upperDevice_) {
       upperDevice_->flush();
       completeUpTo(submittedSequenceId_);
     }
@@ -1099,30 +974,6 @@ void Device::invalidateDefaultPoolResources() {
   invalidateWeak(buffers_);
   invalidateWeak(textures_);
   invalidateWeak(surfaces_);
-}
-
-HResult Device::submitClearInternal(const ClearDesc& desc) {
-  if (deviceLost_ || !upperDevice_) {
-    deviceLost_ = true;
-    return D3DERR_DEVICELOST;
-  }
-  if (detail::renderTraceEnabled()) {
-    detail::emitRenderTrace(
-        "clear seq=%llu color=%d depth=%d stencil=%d color0=0x%llx "
-        "depthStencil=0x%llx rects=%zu rgba=(%.3f,%.3f,%.3f,%.3f) "
-        "depthValue=%.3f stencilValue=%u",
-        static_cast<unsigned long long>(submittedSequenceId_ + 1), desc.clearColor ? 1 : 0,
-        desc.clearDepth ? 1 : 0, desc.clearStencil ? 1 : 0,
-        static_cast<unsigned long long>(desc.colorAttachments[0].handle.value),
-        static_cast<unsigned long long>(desc.depthStencil.handle.value), desc.rects.size(),
-        desc.color.r, desc.color.g, desc.color.b, desc.color.a, desc.depth, desc.stencil);
-  }
-  upperDevice_->submitClear(desc);
-  ++submittedSequenceId_;
-  // SeqIdSafety: a submission can advance the current sequence, but never
-  // below the completed sequence.
-  DXMT_ASSERT(submittedSequenceId_ >= completedSequenceId_);
-  return D3D_OK;
 }
 
 u32 Device::experimentCaptureRequestedCount() const {
