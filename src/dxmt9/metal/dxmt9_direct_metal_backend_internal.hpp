@@ -171,6 +171,27 @@ public:
                       std::uint64_t chunkSeqId) override;
   bool supportsInPassQueries() const noexcept override { return true; }
   bool preservesMetal4TablesOnPassOpen() const noexcept override { return true; }
+  bool supportsSubpassFusion() const noexcept override {
+    return passLoweringMode_ == PassLoweringMode::Tbdr;
+  }
+  bool resolveSubpassSurfaceMeta(core::Handle surface, SubpassSurfaceMeta& out) const override;
+  SubpassDrawFusionCheck inspectSubpassDrawFusion(
+      const DirectEncodeState& state, std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::span<const std::byte> upVertexBytes,
+      std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
+      std::uint32_t rtHeight) override;
+  bool openFusedSubpassRenderPass(
+      const MultiSubpassFusionPlan& plan,
+      const std::array<std::optional<PendingClearState>, kMaxFusedSubpasses>& stageClears,
+      core::Handle sharedDs, const PassDagHints& mergedHints, ActivePassWriteTextures& writesOut,
+      bool& outStencilAttached, bool* outDepthAttached = nullptr) override;
+  bool advanceFusedSubpass(
+      std::uint8_t subpassIndex, const MultiSubpassFusionPlan& plan,
+      const std::array<core::Handle, 4>& logicalRts,
+      const std::array<std::uint8_t, kMaxTileReadsPerSubpass>& tileInputSamplers) override;
   InPassQueryResult tryEmitInPassQueryIssue(std::span<const std::byte> payload,
                                             std::span<const DirectWireHandleRef> resolvedHandles,
                                             std::uint64_t chunkSeqId) override;
@@ -214,6 +235,18 @@ private:
     shaders::VSOutLayout psLivenessNoFog{};
     shaders::VSOutLayout psLivenessWithFog{};
     shaders::ProgrammableVertexDclSemantics vertexInputs{};
+    // TBDR Subpass Fusion static proof metadata (cached once per shader):
+    // For PS: `psDirectTexcoordSamplerInput[s]` is `0..7` iff EVERY sample on
+    // fragment sampler `s` is plain 2D TEXLD reading unmodified `TEXCOORD[k].xy`;
+    // `-1` if unused or ineligible.
+    std::array<std::int8_t, 16> psDirectTexcoordSamplerInput{
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+    // For VS: true iff `oPos` is a direct unmodified `MOV` of input `POSITION`
+    // with no control flow or vertex texture sampling.
+    bool vsIsDirectNdcPassThrough = false;
+    // For VS: maps output `TEXCOORD[t]` -> input `TEXCOORD[k]` when copied by
+    // direct unmodified `MOV`, else `-1`.
+    std::array<std::int8_t, 8> vsPassthroughTexcoord{-1, -1, -1, -1, -1, -1, -1, -1};
   };
   CachedShaderUsage resolveShaderUsage(const core::ShaderRef& ref, bool vertex);
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(const core::ShaderRef& ref,
@@ -492,10 +525,20 @@ private:
       ResidencySetTracker& residency, std::vector<resources::Pool::StagingCopy>& copies) noexcept;
   ActivePassWriteTextures activeWriteTextures_{};
   ActivePassWriteTextures activeHazardWrites_{};
+  std::array<std::uint64_t, kMaxPhysicalColorAttachments + 1u> activeFusedHazardWrites_{};
+  std::uint8_t activeFusedHazardWriteCount_ = 0u;
   std::uint64_t activeHazardDsReadId_ = 0u;
   std::array<WMT::Reference<WMT::DepthStencilState>, 4> clearDepthStencilStates_{};
   std::array<WMT::Reference<WMT::SamplerState>, 2> stretchSamplers_{};
   std::array<WMTPixelFormat, 4> activeColorFormats_{};
+  std::array<WMTPixelFormat, kMaxPhysicalColorAttachments> activePhysicalColorFormats_{};
+  bool activeFusedSubpassActive_ = false;
+  std::array<std::uint8_t, kMaxTileReadsPerSubpass> activeSubpassFusedTileSamplers_{0xffu, 0xffu,
+                                                                                    0xffu, 0xffu};
+  std::array<std::uint8_t, kMaxTileReadsPerSubpass> activeSubpassFusedTileLogicalSlots_{
+      0xffu, 0xffu, 0xffu, 0xffu};
+  std::array<std::uint32_t, kMaxTileReadsPerSubpass> activeSubpassFusedTileFormats_{};
+  std::uint32_t activeSubpassFusedSamplerMask_ = 0u;
   WMTPixelFormat activeDepthFormat_ = WMTPixelFormatInvalid;
   WMTPixelFormat activeStencilFormat_ = WMTPixelFormatInvalid;
   std::uint32_t activeSampleCount_ = 1;

@@ -244,8 +244,7 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
     st.projected = true;
   }
 
-  const bool isFusedTileInput =
-      (stage == abi.fusedTileInputSampler && abi.fusedTileLogicalSlot < 4u);
+  const bool isFusedTileInput = (abi.findFusedTileInputIndex(stage) >= 0);
   if (isFusedTileInput) {
     st.kind = SampleKind::Plain;
     st.projected = false;
@@ -786,12 +785,33 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
   abi.fetch4SamplerMask = static_cast<u16>(ctx.fetch4SamplerMask & 0xffffu);
   abi.x8AlphaOneTextureMask = static_cast<u16>(ctx.x8AlphaOneTextureMask & 0xffffu);
   abi.sampledDepthTextureMask = static_cast<u16>(ctx.sampledDepthTextureMask & 0xffffu);
-  if (mod.stage == D3DShaderStage::Pixel &&
-      ctx.fusedTileInputSampler < core::kMaxFragmentSamplers && ctx.fusedTileLogicalSlot < 4u) {
-    abi.fusedTileInputSampler = ctx.fusedTileInputSampler;
-    abi.fusedTileLogicalSlot = ctx.fusedTileLogicalSlot;
-    abi.usedSamplerMask =
-        static_cast<u16>(abi.usedSamplerMask & ~(1u << abi.fusedTileInputSampler));
+  if (mod.stage == D3DShaderStage::Pixel) {
+    auto addFusedTileInput = [&](u8 sampler, u8 logicalSlot) {
+      if (sampler >= core::kMaxFragmentSamplers || logicalSlot >= 8u) return;
+      if (abi.fusedTileInputCount >= abi.fusedTileInputSamplers.size()) return;
+      for (u8 i = 0u; i < abi.fusedTileInputCount; ++i) {
+        if (abi.fusedTileInputSamplers[i] == sampler) return;
+      }
+      const u8 idx = abi.fusedTileInputCount++;
+      abi.fusedTileInputSamplers[idx] = sampler;
+      abi.fusedTileLogicalSlots[idx] = logicalSlot;
+      if (idx == 0u) {
+        abi.fusedTileInputSampler = sampler;
+        abi.fusedTileLogicalSlot = logicalSlot;
+      }
+      abi.usedSamplerMask = static_cast<u16>(abi.usedSamplerMask & ~(1u << sampler));
+    };
+    bool anyArrayEntries = false;
+    for (size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
+      if (ctx.fusedTileInputSamplers[i] < core::kMaxFragmentSamplers &&
+          ctx.fusedTileLogicalSlots[i] < 8u) {
+        addFusedTileInput(ctx.fusedTileInputSamplers[i], ctx.fusedTileLogicalSlots[i]);
+        anyArrayEntries = true;
+      }
+    }
+    if (!anyArrayEntries) {
+      addFusedTileInput(ctx.fusedTileInputSampler, ctx.fusedTileLogicalSlot);
+    }
   }
   abi.samplerLodBias =
       (mod.stage == D3DShaderStage::Pixel) && ctx.samplerLodBias && (abi.usedSamplerMask != 0u);

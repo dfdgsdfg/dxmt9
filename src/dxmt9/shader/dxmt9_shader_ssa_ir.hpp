@@ -590,6 +590,21 @@ struct IrAbiContract {
   bool usesCompactIntConsts = false;
   u8 fusedTileInputSampler = 0xffu;
   u8 fusedTileLogicalSlot = 0xffu;
+  u8 fusedTileInputCount = 0u;
+  std::array<u8, 4> fusedTileInputSamplers{0xffu, 0xffu, 0xffu, 0xffu};
+  std::array<u8, 4> fusedTileLogicalSlots{0xffu, 0xffu, 0xffu, 0xffu};
+
+  i32 findFusedTileInputIndex(u32 samplerStage) const noexcept {
+    for (u8 i = 0u; i < fusedTileInputCount && i < fusedTileInputSamplers.size(); ++i) {
+      if (fusedTileInputSamplers[i] == samplerStage && fusedTileLogicalSlots[i] < 8u) {
+        return static_cast<i32>(i);
+      }
+    }
+    if (fusedTileInputSampler == samplerStage && fusedTileLogicalSlot < 8u) {
+      return 0;
+    }
+    return -1;
+  }
 };
 
 struct IrModule {

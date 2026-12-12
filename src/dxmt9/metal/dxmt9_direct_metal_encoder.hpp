@@ -3,13 +3,16 @@
 #include "dxmt9_chunk_pass_dag.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
+#include "dxmt9_tbdr_subpass_fusion.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <span>
+#include <vector>
 
 namespace dxmt9 {
 class CommandQueue;
@@ -66,6 +69,8 @@ struct PassLoweringStats {
   std::uint64_t discardedStencilStores = 0;
   std::uint64_t hoistedShadowPasses = 0;
   std::uint64_t coalescedSplitPasses = 0;
+  std::uint64_t fusedSubpasses = 0;
+  std::uint64_t elidedSubpassStores = 0;
   std::uint64_t memorylessSurfacesCreated = 0;
   std::uint64_t conservativeChunks = 0;
   std::uint64_t tbdrChunks = 0;
@@ -101,6 +106,15 @@ struct DirectEncodeChunkResult {
   std::uint32_t discardedStencilStores = 0;
   std::uint32_t hoistedShadowPasses = 0;
   std::uint32_t coalescedSplitPasses = 0;
+  std::uint32_t fusedSubpasses = 0;
+  std::uint32_t elidedSubpassStores = 0;
+};
+
+struct SubpassDrawFusionCheck {
+  bool eligible = false;
+  std::array<std::uint8_t, kMaxTileReadsPerSubpass> tileInputSamplers{0xffu, 0xffu, 0xffu, 0xffu};
+  std::array<std::uint64_t, kMaxTileReadsPerSubpass> tileInputOwningIds{};
+  std::uint8_t tileInputCount = 0u;
 };
 
 enum class InPassQueryResult : std::uint8_t {
@@ -222,6 +236,55 @@ public:
                               std::uint64_t chunkSeqId) = 0;
   virtual bool supportsInPassQueries() const noexcept { return false; }
   virtual bool preservesMetal4TablesOnPassOpen() const noexcept { return false; }
+  virtual bool supportsSubpassFusion() const noexcept { return false; }
+  virtual bool resolveSubpassSurfaceMeta(core::Handle surface, SubpassSurfaceMeta& out) const {
+    (void)surface;
+    (void)out;
+    return false;
+  }
+  virtual SubpassDrawFusionCheck inspectSubpassDrawFusion(
+      const DirectEncodeState& state, std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::span<const DirectWireHandleRef> resolvedHandles,
+      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::span<const std::byte> upVertexBytes,
+      std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
+      std::uint32_t rtHeight) {
+    (void)state;
+    (void)recordType;
+    (void)drawHeader;
+    (void)resolvedHandles;
+    (void)bufferSnapshots;
+    (void)upVertexBytes;
+    (void)earlierWrittenOwningIds;
+    (void)rtWidth;
+    (void)rtHeight;
+    return {};
+  }
+  virtual bool openFusedSubpassRenderPass(
+      const MultiSubpassFusionPlan& plan,
+      const std::array<std::optional<PendingClearState>, kMaxFusedSubpasses>& stageClears,
+      core::Handle sharedDs, const PassDagHints& mergedHints, ActivePassWriteTextures& writesOut,
+      bool& outStencilAttached, bool* outDepthAttached = nullptr) {
+    (void)plan;
+    (void)stageClears;
+    (void)sharedDs;
+    (void)mergedHints;
+    (void)writesOut;
+    outStencilAttached = false;
+    if (outDepthAttached) *outDepthAttached = false;
+    return false;
+  }
+  virtual bool advanceFusedSubpass(
+      std::uint8_t subpassIndex, const MultiSubpassFusionPlan& plan,
+      const std::array<core::Handle, 4>& logicalRts,
+      const std::array<std::uint8_t, kMaxTileReadsPerSubpass>& tileInputSamplers) {
+    (void)subpassIndex;
+    (void)plan;
+    (void)logicalRts;
+    (void)tileInputSamplers;
+    return false;
+  }
   virtual InPassQueryResult tryEmitInPassQueryIssue(
       std::span<const std::byte> payload, std::span<const DirectWireHandleRef> resolvedHandles,
       std::uint64_t chunkSeqId) {
@@ -259,7 +322,7 @@ public:
   DirectEncodeChunkResult encodeWireChunk(ValidatedWireChunk& chunk, DirectMetalBackendOps& ops,
                                           const DirectEncodeChunkOptions& options);
 
-  bool finishDeferredPass(DirectMetalBackendOps& ops);
+  bool finishDeferredPass(DirectMetalBackendOps& ops, bool* outOpenedPass = nullptr);
   void noteExternalRenderPassClosed() noexcept;
 
   DirectEncodeState& state() noexcept { return state_; }
@@ -269,6 +332,10 @@ public:
 private:
   DirectEncodeState state_;
   ChunkPassDag passDag_{};
+  // Reusable scratch states for pass-reorder / subpass-fusion dry-run replay
+  // (avoids per-chunk heap allocation of multi-KB DirectEncodeState objects).
+  std::unique_ptr<DirectEncodeState> dryRunScratchState_{};
+  std::vector<std::unique_ptr<DirectEncodeState>> passEntryStatePool_{};
 };
 
 // Real implementation split: MetalDirectBackendOps' pass/clear/hazard methods

@@ -239,6 +239,16 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info, const ShaderVariant
         convert::toBlendFactor(sourceKey.blend[i].destinationAlphaBlendFactor, true);
     ca.write_mask = convert::toColorWriteMask(sourceKey.blend[i].colorWriteMask);
   }
+  for (std::size_t r = 0; r < sourceKey.fusedTileLogicalSlots.size(); ++r) {
+    const std::uint8_t slot = sourceKey.fusedTileLogicalSlots[r];
+    const u32 fmt = sourceKey.fusedTilePixelFormats[r];
+    if (slot < 8u && fmt != 0u) {
+      auto& ca = info.colors[slot];
+      ca.pixel_format = static_cast<WMTPixelFormat>(fmt);
+      ca.blending_enabled = false;
+      ca.write_mask = 0u;
+    }
+  }
 }
 
 template <typename Fn>
@@ -758,6 +768,11 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   hash = mix(hash, static_cast<u64>(key.fragmentlessDepthOnly));
   hash = mix(hash, static_cast<u64>(key.fusedTileInputSampler));
   hash = mix(hash, static_cast<u64>(key.fusedTileLogicalSlot));
+  for (std::size_t r = 0; r < key.fusedTileInputSamplers.size(); ++r) {
+    hash = mix(hash, static_cast<u64>(key.fusedTileInputSamplers[r]));
+    hash = mix(hash, static_cast<u64>(key.fusedTileLogicalSlots[r]));
+    hash = mix(hash, static_cast<u64>(key.fusedTilePixelFormats[r]));
+  }
   hash = mix(hash, static_cast<u64>(key.usesColorAttachmentMapping));
   hash = mix(hash, key.vsOutLayoutKey);
   hash = mix(hash, key.x8AlphaOneTextureMask);
@@ -1307,6 +1322,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
 
     if (preferred == ShaderBackendKind::DirectAir && !key.usesColorAttachmentMapping &&
         shaderSource.fusedTileInputSampler >= core::kMaxFragmentSamplers &&
+        shaderSource.fusedTileInputSamplers[0] >= core::kMaxFragmentSamplers &&
         shaderSource.vertexShader.isBytecode() &&
         (key.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
       auto vsDec = translator::detail_::translateD3DBytecodeToSpirv(shaderSource.vertexShader, true,

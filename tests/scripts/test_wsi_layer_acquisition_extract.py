@@ -243,7 +243,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         self.assertIn("releaseLegacyHostViewClaim", legacy)
         self.assertLess(
             legacy.index("legacyHostViewClaims().release"),
-            legacy.index("WMT::MacdrvMetalView{acquisition.metalViewHandle}.release"),
+            legacy.index("WMT::MacdrvMetalView{layer.metalViewHandle}.release"),
         )
 
         create = legacy[

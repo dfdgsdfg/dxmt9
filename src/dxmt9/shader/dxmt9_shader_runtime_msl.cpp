@@ -512,9 +512,16 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod,
     if (abi.usesVFaceInput) {
       fsParams.push_back("bool frontFacing [[front_facing]]");
     }
-    if (abi.fusedTileInputSampler < core::kMaxFragmentSamplers && abi.fusedTileLogicalSlot < 4u) {
-      fsParams.push_back("float4 dxmt9_tile_color_in [[color(" +
-                         std::to_string(static_cast<u32>(abi.fusedTileLogicalSlot)) + ")]]");
+    auto tileInputVarName = [](u8 idx) -> std::string {
+      return idx == 0u ? std::string("dxmt9_tile_color_in")
+                       : ("dxmt9_tile_color_in_" + std::to_string(static_cast<u32>(idx)));
+    };
+    for (u8 ti = 0u; ti < abi.fusedTileInputCount && ti < abi.fusedTileInputSamplers.size(); ++ti) {
+      if (abi.fusedTileInputSamplers[ti] < core::kMaxFragmentSamplers &&
+          abi.fusedTileLogicalSlots[ti] < 8u) {
+        fsParams.push_back("float4 " + tileInputVarName(ti) + " [[color(" +
+                           std::to_string(static_cast<u32>(abi.fusedTileLogicalSlots[ti])) + ")]]");
+      }
     }
     if (abi.usesPsConsts) {
       if (directPsBanked && abi.usesCompactIntConsts) {
@@ -1136,8 +1143,12 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod,
             [&](const SampleTex& x) {
               const auto& sDecl = mod.samplers[x.sampler.id];
               const u32 stage = sDecl.index;
-              if (stage == abi.fusedTileInputSampler && abi.fusedTileLogicalSlot < 4u) {
-                std::string tileExpr = "dxmt9_tile_color_in";
+              const i32 fusedIdx = abi.findFusedTileInputIndex(stage);
+              if (fusedIdx >= 0) {
+                std::string tileExpr =
+                    (fusedIdx == 0)
+                        ? std::string("dxmt9_tile_color_in")
+                        : ("dxmt9_tile_color_in_" + std::to_string(static_cast<u32>(fusedIdx)));
                 if (dstScalar == ScalarType::Float16) {
                   tileExpr = dstTypeStr + "(" + tileExpr + ")";
                 }
