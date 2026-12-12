@@ -20,7 +20,7 @@ sequence IDs, resource retention, and encoder lifecycle as draw and present work
 | `UpdateSurface` | `MTLBlitCommandEncoder copyFromBuffer:toTexture:` |
 | `UpdateTexture` | One or more `copyFromBuffer:toTexture:` uploads |
 | Same-size `StretchRect` | `MTLBlitCommandEncoder copyFromTexture:toTexture:` |
-| Scaled `StretchRect` | `MTLRenderCommandEncoder` textured triangle pass |
+| Scaled `StretchRect` | `MTL4RenderCommandEncoder` textured triangle pass |
 | Full-surface `ColorFill` | Render pass `MTLLoadActionClear` |
 | Partial `ColorFill` | Scissored render pass with constant-color shader |
 | `GetRenderTargetData` | `copyFromTexture:toBuffer:` plus command-buffer wait |

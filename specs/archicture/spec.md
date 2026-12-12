@@ -31,45 +31,45 @@ flowchart TD
     end
 
     subgraph PE["PE side"]
-        VALID["Windows D3D validation: HRESULTs, caps, state blocks"]
-        DELTA["Dirty-delta state shadow & flat RingPacketHeader writer"]
-        BULK["WoW64 Bulk Transfer Pool writer"]
+        VALID["Windows D3D validation: HRESULTs, caps, state blocks, MT entry serialize"]
+        DELTA["Dirty-delta state shadow & SPSC SharedCommandRing writer"]
+        UMA["Zero-copy UMA SharedUploadRing writer & SharedQueryTable reader"]
     end
 
     subgraph Bridge["winemetal bridge"]
         ABI["Control-plane C ABI: negotiation, conditional doorbell, sync drains"]
     end
 
-    subgraph Shared["Shared low-4GB memory"]
-        CTRL["4 KiB Control Page (tail line vs head/consumerState/D9CSharedQueueProgress line)"]
-        RING["2-4 MiB Hot Opcode Ring (forward-only OP_WRAP)"]
-        POOL["8-16 MiB Bulk Transfer Pool (Low4GBBackingBudget)"]
+    subgraph Shared["Shared low-4GB memory (128B cache-line isolated)"]
+        CTRL["D9CSharedQueueProgress (completedSeqId, failStopOrLost, ring descriptors)"]
+        RING["SharedCommandRing (16 slots, SPSC consumerSeq/producerSeq)"]
+        POOL["SharedUploadRing (Zero-copy GPU-visible UMA) + SharedQueryTable"]
     end
 
     subgraph Unix["Unix provider"]
-        ENCODE["Encode thread: copy-once TOCTOU validate -> DirectEncodeState -> DirectMetalEncoder"]
-        FINISH["Completion / Finish: completedSeqId & presentCompletedSeqId"]
+        ENCODE["Encode thread: copy-once validate -> DenseDeviceSlotTable -> DirectEncodeState -> Conservative/TBDR -> DirectMetalEncoder"]
+        FINISH["Completion / Finish: MTL4CommitFeedback -> completedSeqId & presentCompletedSeqId"]
         PRESENT["Presenter: CAMetalLayer + drawable tokens"]
     end
 
-    subgraph Metal["Metal / GPU"]
-        PSO["PSO / DSS / Sampler cache"]
-        CB["MTL4CommandBuffer (1..N sub-CBs)"]
-        GPU["GPU execution"]
+    subgraph Metal["Metal 4 / Apple Silicon GPU"]
+        PSO["MTL4Compiler / MTL4Archive / DSS / Sampler cache"]
+        CB["MTL4CommandAllocator + MTL4CommandBuffer (1..N sub-CBs) + MTL4ArgumentTable + MTLResidencySet"]
+        GPU["Apple Silicon TBDR GPU"]
     end
 
     D7 --> D9
     D8 --> D9
     D9 --> VALID --> DELTA --> RING
-    DELTA --> BULK --> POOL
+    DELTA --> UMA --> POOL
     DELTA --> CTRL
     DELTA -.->|"conditional wine_unix_call wake"| ABI --> ENCODE
     CTRL --> ENCODE
-    RING -->|"copy-once read + head reclaim"| ENCODE
-    POOL -->|"waterline read"| ENCODE
+    RING -->|"copy-once read + consumerSeq reclaim"| ENCODE
+    POOL -->|"zero-copy gpuAddress + offset / blit"| ENCODE
     ENCODE --> PSO --> CB --> GPU --> FINISH
     ENCODE --> PRESENT --> CB
-    FINISH -->|"completedSeqId + bulk/object reclaim"| CTRL
+    FINISH -->|"completedSeqId + UMA/allocator/residency/handle reclaim"| CTRL
 ```
 
 Ownership remains DXMT-shaped: PE owns D3D9 semantics and dirty-delta
@@ -82,34 +82,32 @@ pointer-free POD layouts across the PE/unix boundary and low-4GB mappings for
 ## 2. Shared-Ring Memory Layout & WoW64 Low-4GB Discipline
 
 To support 32-bit WoW64 prefixes without exhausting sub-4GB virtual address
-space (`include/dxmt9/core_low4gb_backing.hpp`, `src/d3d9/device_c_low4gb_pool.hpp`),
-shared PE-visible memory is strictly bounded and partitioned by lifetime:
+space (`include/dxmt9/core_low4gb_backing.hpp`), shared PE-visible memory is
+strictly bounded and partitioned into three lock-free SPSC regions
+(`R-BACK-45.15`, `R-BACK-48.2`–`48.3`):
 
 | Region | Size & Placement | Cache-Line / Access Rules | Reclamation Authority |
 |---|---|---|---|
-| **Control Page** | 4 KiB, fixed low-4GB | **Line 0 (PE-written):** 64-bit `tail`, producer epoch. **Line 1 (Unix-written):** 64-bit `head`, `consumerState` (`ACTIVE`/`SLEEPING`), `D9CSharedQueueProgress`. | Device teardown. |
-| **Hot Opcode Ring** | 2–4 MiB (power-of-two), fixed low-4GB | Flat 8-byte aligned `RingPacketHeader` (`opcode`, `flags`, `byteSize`) + POD payload. Forward-only `OP_WRAP` pads ring tail when trailing space `< packetBytes`; no split packets and no arbitrary `kJump`. | **Decode-time (`head` advance)** immediately after Encode copies the packet into private scratch. |
-| **Bulk Transfer Pool** | 8–16 MiB bounded under `Low4GBBackingBudget` | Staged `Draw*UP` vertex/index spans, large constant blocks, and dynamic uploads referenced by `(poolSlot, generation, offset, size)`. | **GPU waterline (`completedSeqId >= lastUsedSeqId`)** via `DirectWireCompletionRecord`. |
-| **Oversized Fallback** | Dynamic synchronous call | Payloads exceeding a single Bulk Transfer Pool slot use synchronous `wine_unix_call` transfer so pool size stays bounded. | Synchronous / GPU waterline. |
+| **Progress Region (`D9CSharedQueueProgress`)** | Fixed low-4GB, `vm_page_size`-aligned | Unix-published `completedSeqId`, `encodedOrdinal`, `lastAdmittedOrdinal`, `deviceEpoch`, `failStopOrLost`, and ring addresses/capacities. | Device teardown. |
+| **`SharedCommandRing` (`D9CSharedCommandRingHeader`)** | Fixed low-4GB (16 slots) | 128B cache-line split across immutable header, PE `producerSeq`/`producerPresentOrdinal`, Unix `consumerSleeping`/`consumerSeq`, and GPU `completedPresentOrdinal`/`completedProducerSeq`. Copy-once TOCTOU validated. | **Decode-time (`consumerSeq` advance)** immediately after Encode copies the slot into private scratch. |
+| **`SharedUploadRing` (`D9CSharedUploadRingHeader`)** | Bounded low-4GB `MTLStorageModeShared` UMA buffer | 128B cache-line split (`producerOffset` vs `consumerOffset`), 256B Metal offset alignment. Carries `Draw*UP`, dynamic/managed updates, constants, and texture subresource uploads directly to GPU with zero intermediate copy. | **GPU waterline (`completedSeqId >= lastUsedSeqId`)**. |
+| **`SharedQueryTable` (`D9CSharedQuerySlot`)** | Fixed low-4GB slot array | Per-slot `activeToken`, `readyGen`, `endSeqId`, `resultValue`, `epoch`, `failed`. Lock-free PE polling against `completedSeqId`. | Query destruction after GPU completion. |
+| **Oversized Spill / Fallback** | Bounded dynamic fallback / synchronous call | Payloads exceeding `SharedUploadRing` contiguous capacity spill cleanly so low-4GB pools stay bounded. | Immediate / GPU waterline. |
 
 ---
 
 ## 3. Flat Opcode Stream & Minimal-Copy Ownership Refinement
 
-Intermediate `ChunkSlot` SoA/AoSoA arrays, `DrawRunSubmission`, Replay
-workers, and `DirectWireSlabPool` whole-chunk copies are retired on the target
-lane (`R-ARCH-2.1`, `R-ARCH-7.1`–`7.10`).
-
 Every hot-path command traverses one linear ownership refinement (`R-ARCH-7.8`):
 
 ```mermaid
 flowchart LR
-    S1["PeWriting"] -->|"tail.store(release)"| S2["RingPublished"]
+    S1["PeWriting"] -->|"release seq/offset"| S2["RingPublished"]
     S2 -->|"copy-once to worker scratch + validate"| S3["ConsumerCopiedLocal"]
-    S3 -->|"head.store(release) reclaims ring bytes"| S4["Encoding (Metal CB)"]
+    S3 -->|"consumerSeq.store(release) reclaims command slot"| S4["Encoding (Metal 4 CB)"]
     S4 -->|"CB commit"| S5["GPUInFlight"]
     S5 -->|"tail CB completion advances completedSeqId"| S6["Completed"]
-    S6 -->|"retire bulk slots & OP_RELEASE_OBJECT"| S7["Reclaimed"]
+    S6 -->|"retire UMA slices, allocators, residency & handles"| S7["Reclaimed"]
 ```
 
 - PE state shadows (`src/d3d9/pe/d3d9_pe_state_shadow.hpp`,
@@ -147,9 +145,9 @@ the hot draw path:
 
 | Agent | Owns | Concurrent With | Must Never |
 |---|---|---|---|
-| **PE Producer Thread** | D3D9 COM state, `DeviceState`, ring write (`tail`), bulk slot write, conditional wake | Encode thread, Finish path | Mutate already-published ring bytes (`< tail`), write `head`, or call Metal. |
-| **Unix Encode Thread** | Copy-once decode, `DirectEncodeState`, `DirectMetalEncoder`, `head`, `consumerState` | PE producer, Finish path | Trust uncopied ring bytes across two reads, allocate on warm heap, or read PE COM memory. |
-| **Finish / GPU Completion** | `completedSeqId`, `presentCompletedSeqId`, `D9CSharedQueueProgress`, bulk/object retirement | PE producer, Encode thread | Retire bulk slots or `OP_RELEASE_OBJECT` handles before `lastUsedSeqId <= completedSeqId`. |
+| **PE Producer Thread** | D3D9 COM state, `DeviceState`, `SharedCommandRing` write (`producerSeq`), zero-copy `SharedUploadRing` write, conditional wake | Encode thread, Finish path | Mutate already-published ring bytes, write `consumerSeq`, or call Metal. |
+| **Unix Encode Thread** | Copy-once decode, `DirectEncodeState`, `DirectMetalEncoder`, `consumerSeq`, `consumerSleeping` | PE producer, Finish path | Trust uncopied command bytes across two reads, allocate on warm heap, or read PE COM memory. |
+| **Finish / GPU Completion** | `completedSeqId`, `presentCompletedSeqId`, `D9CSharedQueueProgress`, UMA/allocator/residency/handle retirement | PE producer, Encode thread | Retire `SharedUploadRing` slices, allocators, residency, or deferred handles before `lastUsedSeqId <= completedSeqId`. |
 | **Presenter** | `CAMetalLayer` drawable acquisition and tail `Present` | PE producer (latency-capped) | Acquire drawables on non-final sub-CBs. |
 
 ### 5.2 Conditional Doorbell & Copy-Once Validation (`R-ARCH-6.24`, `R-BACK-45.17`–`45.18`)
@@ -176,7 +174,7 @@ flowchart LR
     subgraph CPU["CPU / Boundary Signals"]
         C1["doorbell wakes vs elided wakes"]
         C2["ring occupancy (tail - head) & ring-full waits"]
-        C3["bulk pool occupancy & oversized fallbacks"]
+        C3["SharedUploadRing occupancy, zero-copy hits & spill fallbacks"]
         C4["copy-once decode / encode CPU time"]
     end
 
@@ -239,7 +237,7 @@ flowchart LR
     end
 
     subgraph SharedMem["Shared Low-4 GiB POD Rings (Explicit Atomics)"]
-        RING64["Control Page + Hot Opcode Ring + Bulk Pool"]
+        RING64["D9CSharedQueueProgress + SharedCommandRing + SharedUploadRing (UMA) + SharedQueryTable"]
     end
 
     subgraph UnixARM64["Native arm64 Unix Host"]
@@ -260,9 +258,9 @@ flowchart LR
 | Layer | Design Rule | Owning Surface |
 |---|---|---|
 | **Memory ordering (`R-ARCH-8.2`)** | Use explicit C11/C++20 `acquire`/`release`/`seq_cst` atomics across shared rings and progress signals; never rely on x86 TSO ordering guarantees. | `include/dxmt9/device_c.h` (`D9CSharedQueueProgress`, `D9CSharedCommandRingHeader`, `D9CSharedUploadRingHeader`, `D9CSharedQuerySlot`), `DirectEncodeQueue` |
-| **Preprocessor & intrinsics (`R-ARCH-8.3`)** | Guard x86-only intrinsics and spin-wait pause hints with `!defined(__arm64ec__) && !defined(_M_ARM64EC)` and provide a native ARM64 `yield` fallback. | `src/d3d9/d3d9_pe_device_recorder.cpp` (`D3D9DeviceImpl::TryAcquireStagedDynamicForChild`), shared PE/unix headers |
+| **Preprocessor & intrinsics (`R-ARCH-8.3`)** | Guard x86-only intrinsics and spin-wait pause hints with `!defined(__arm64ec__) && !defined(_M_ARM64EC)` and provide a native ARM64 `yield` fallback. | `src/d3d9/pe/d3d9_pe_device_recorder.cpp` (`D3D9DeviceImpl::TryAcquireStagedDynamicForChild`), shared PE/unix headers |
 | **Wire & control-bridge ABI (`R-ARCH-8.4`)** | Keep fixed-width, little-endian, pointer-free POD layouts and one uniform `DXMT9_WINEMETAL_CALL_ABI_HASH` across `x86_64`, `i386`, `arm64ec`, and `arm64`. | `include/dxmt9/device_c.h`, `src/winemetal/winemetal_thunks.hpp`, `scripts/codegen/gen_wine_bridge.py` |
-| **Page size & granularity (`R-ARCH-8.6`)** | Align macOS host mappings to `max(16 KiB, vm_page_size)` and Windows-shared pools to `64 KiB` granularity (`max(4 KiB, hostPageSize)` backing for the 4 KiB Control Page). | `src/dxmt9/dxmt9_resource_pool.mm` (`allocateDirectDynamicBuffer`), `src/d3d9/device_c_low4gb_pool.hpp` (`Low4GBBlockPool`) |
+| **Page size & granularity (`R-ARCH-8.6`)** | Align macOS host mappings to `max(16 KiB, vm_page_size)` and Windows-shared pools to `64 KiB` granularity (`max(4 KiB, hostPageSize)` backing for the 4 KiB Control Page). | `src/dxmt9/resources/dxmt9_resource_pool.mm` (`allocateDirectDynamicBuffer`), `src/d3d9/provider/device_c_low4gb_pool.hpp` (`Low4GBBlockPool`) |
 | **WoW64 continuity (`R-ARCH-8.5`)** | Export lockstep `__wine_unix_call_funcs` and `__wine_unix_call_wow64_funcs` on `aarch64-unix` and enforce strict sub-4 GiB shared buffers (`Low4GBBackingBudget`). | `src/winemetal/unix/winemetal_unix.cpp`, `include/dxmt9/core_low4gb_backing.hpp` |
 | **WSI & Metal ownership (`R-ARCH-8.1`, `R-ARCH-8.7`)** | Keep WSI surface acquisition (`specs/winemetal/spec.md`) and Metal 4 encoding host-architecture neutral; Rosetta-only out-of-process sidecars remain non-default absent `xctrace` bottleneck proof. | `specs/winemetal/spec.md`, `DirectMetalEncoder`, `CommandQueue` |
 
@@ -355,10 +353,10 @@ at every step (`R-ARCH-9.6`):
 | Requirement area | Evidence |
 |---|---|
 | `R-ARCH-1.*` DXMT ownership | `specs/backend/direct-wire-encode/spec.md`, native ingress/queue tests |
-| `R-ARCH-2.*` DOD flat ring & bulk pool | `RingPacketHeader` layout tests, `Low4GBBackingBudget` tests, warm-path zero-alloc tests |
+| `R-ARCH-2.*` DOD 3-ring & UMA layout | `D9CSharedCommandRingHeader` / `D9CSharedUploadRingHeader` / `D9CSharedQuerySlot` layout tests, `Low4GBBackingBudget` tests, warm-path zero-alloc tests |
 | `R-ARCH-3.*` TOCTOU & fail-stop | Copy-once concurrent-mutation tests, fuzz suite, `DirectEncodeQueue::enterFailStop` tests |
 | `R-ARCH-4.*` Provenance | Conformance manifest provenance, `docs/research/shared-ring-flat-opcode-stream.md` license boundary |
-| `R-ARCH-5.*`–`6.*` Concurrency & pacing | `SharedRingTransport.tla` (`R-VERIF-2.26`), `DirectWireEncodeLifecycle.tla`, `ConcurrentProgressSignals.tla`, `PresentFrameLatency.tla`, `ResourceLifetime.tla`, `EncoderLifecycle.tla` |
+| `R-ARCH-5.*`–`6.*` Concurrency & pacing | `SharedCommandRing.tla`, `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`, `SharedQueryTable.tla`, `ZeroCopyUmaRingAndRename.tla`, `DenseResourceIdAndSpscQueue.tla`, `Metal4CommandAllocatorAndSync.tla`, `DirectWireEncodeLifecycle.tla`, `ConcurrentProgressSignals.tla`, `PresentFrameLatency.tla`, `ResourceLifetime.tla` (`R-VERIF-2.26`) |
 | `R-ARCH-7.*` Minimal-copy & promotion | Boundary-isolated B1–B3 benchmarks (`docs/research/boundary-benchmarks.md`), deterministic GPU oracles, supervised wild Wine gates |
 | `R-ARCH-8.*` ARM64 / ARM64EC readiness | Cross-arch POD layout/`DXMT9_WINEMETAL_CALL_ABI_HASH` parity checks, preprocessor/intrinsic hygiene checks, TLA+ weak-ordering/doorbell verification, page-size alignment tests, and future ARM64EC + WoW64 FEX runtime smoke (tracked in [`gap.md`](gap.md)) |
 | `R-ARCH-9.*` Source tree boundary & domain layout | Narrow Meson `include_directories` / target ownership, `scripts/check/audit_code_style.py` (`dxmt9-code-style-audit`), follow-on include-graph audit, and domain migration tracking in [`gap.md`](gap.md) |

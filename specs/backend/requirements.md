@@ -9,12 +9,13 @@ tags: [specs, backend, requirements]
 
 DirectWireEncode over a **Shared-Ring Flat Opcode Stream** on Metal 4 is the
 sole backend execution architecture (`docs/research/shared-ring-flat-opcode-stream.md`).
-Retired requirement numbers are never reassigned. The detailed execution contract is
-[DirectWireEncode requirements](direct-wire-encode/requirements.md)
-(`R-BACK-45.1`–`R-BACK-45.18`), and the dual-mode render-pass lowering contract
-(`Conservative` vs `TBDR`) is
-[Pass Lowering requirements](pass-lowering/requirements.md)
-(`R-BACK-46.1`–`R-BACK-46.9`). Shared contracts below remain applicable.
+Retired requirement numbers are never reassigned. The detailed backend contracts live in four subtopics:
+- [DirectWireEncode & Three-Ring Shared Transport](direct-wire-encode/requirements.md) (`R-BACK-45.1`–`R-BACK-45.18`)
+- [Pass Lowering (`Conservative` / `TBDR`)](pass-lowering/requirements.md) (`R-BACK-46.1`–`R-BACK-46.9`)
+- [Metal 4 Runtime](metal4/requirements.md) (`R-BACK-47.1`–`R-BACK-47.9`)
+- [Zero-Copy UMA, Dynamic Rename & Lock-Free Lifetime](memory-lifetime/requirements.md) (`R-BACK-48.1`–`R-BACK-48.9`)
+
+Shared contracts below remain applicable.
 
 ## 1. Correctness of Translation
 
@@ -34,10 +35,11 @@ read/write dependencies; a draw must not read stale attachment contents.
 flat opcode stream and translate commands to Metal; the application thread writes
 flat POD opcodes and issues conditional wakes, never Metal encoding.
 
-**R-BACK-2.2** Producer and Encode must communicate through a bounded
-shared-ring FIFO (`head`/`tail`) plus a bounded WoW64 Bulk Transfer Pool with
-explicit back-pressure, stop/failure wakeups, decode-time `head` reclamation,
-and GPU completion-based bulk/resource reclamation.
+**R-BACK-2.2** Producer and Encode must communicate through bounded lock-free
+SPSC shared rings (`SharedCommandRing`, zero-copy UMA `SharedUploadRing`, and
+`SharedQueryTable`, `R-BACK-45.15`) with explicit back-pressure, stop/failure
+wakeups, decode-time command-ring reclamation, and GPU completion-based UMA
+upload and resource reclamation.
 
 **R-BACK-2.3** Warm-path encoding must reuse bounded storage rather than allocate
 per draw/state operation from the system heap.
@@ -64,8 +66,9 @@ private local storage before validating bounds, alignment, integer overflow,
 and handle identities (`R-BACK-45.18`), rejecting malformed input before any
 Metal effect.
 
-**R-BACK-2.10** Bounded ring capacity, packet size limits, and Bulk Transfer
-Pool budgets (`R-BACK-45.15`) must bound all inflight work.
+**R-BACK-2.10** Bounded ring capacities, packet size limits, and
+`SharedUploadRing` low-4GB budgets (`R-BACK-45.15`, `R-BACK-48.3`) must bound
+all inflight work.
 
 **R-BACK-2.11** The wire ABI must remain POD, fixed-layout, versioned and pointer-free.
 
@@ -73,9 +76,11 @@ Pool budgets (`R-BACK-45.15`) must bound all inflight work.
 batch's tail command buffer; prefix completion cannot retire the logical batch.
 
 **R-BACK-2.13** The Encode/Queue layer owns stream consumption, submission,
-completion, and dual reclamation: Hot Opcode Ring bytes reclaim via `head` upon
-decode, while Bulk Transfer Pool slots, deferred `OP_RELEASE_OBJECT` handles,
-and concrete backing leases survive until `completedSeqId >= lastUsedSeqId`.
+completion, and dual reclamation (`R-BACK-48.8`): `SharedCommandRing` slots
+reclaim via `consumerSeq`/`head` upon copy-once decode, while `SharedUploadRing`
+UMA slices, dynamic rename slabs, deferred `OP_RELEASE_OBJECT` handles,
+`MTL4CommandAllocator` slots, and deferred `MTLResidencySet` removals survive
+until `completedSeqId >= lastUsedSeqId`.
 
 *Retired:* `R-BACK-2.14` (synchronous per-chunk borrowed-span ingress) is
 retired and superseded by `R-BACK-45.15`–`R-BACK-45.18`.
@@ -191,13 +196,13 @@ mixed-version builds.
 **R-BACK-2.55** *(Canonical sparse draw packets.)* A canonical draw packet must
 store fixed draw arguments plus a canonical, typed section-descriptor array (or
 inline sparse payload). Only changed state sections and required draw/UP data
-may ride the packet or Bulk Transfer Pool slice; absent sections mean no delta,
-while explicit null identities mean unbind. Section kinds must be unique and
-sorted, and every `{offset, byteSize, elementSize, count}` must pass
+may ride the packet or `SharedUploadRing` UMA slice; absent sections mean no
+delta, while explicit null identities mean unbind. Section kinds must be unique
+and sorted, and every `{offset, byteSize, elementSize, count}` must pass
 overflow-safe alignment, non-overlap, and schema-size validation before
 applying any state.
 
-**R-BACK-2.56** PE ring/bulk writers and Encode local scratch must preserve
+**R-BACK-2.56** PE shared-ring writers and Encode local scratch must preserve
 bounded reusable capacity after warmup and use exact rollback or fail-stop
 boundaries.
 
@@ -231,8 +236,9 @@ depth write, depth func, front/back stencil ops and masks).
 on a background thread; the encode thread blocks on first use if compilation is not
 yet complete.
 
-**R-BACK-3.7** The PSO cache must be load-warmable from the on-disk
-`MTLBinaryArchive` using compatible, retained pipeline descriptors. Device
+**R-BACK-3.7** The PSO cache must be load-warmable from the on-disk Metal 4
+`MTL4Archive` (plus rolling `.delta.0`–`.delta.3` companion archives under
+`R-BACK-47.6`) using compatible, retained pipeline descriptors. Device
 creation must schedule preparation without waiting for all entries; individual
 draws may use completed entries or demand compilation under R-BACK-3.9 and
 R-BACK-3.18. An archive alone is not an enumerable PSO descriptor database.
@@ -396,9 +402,10 @@ not part of normal rendering correctness and must stay independent from
 `[[clip_distance]]` outputs in the vertex shader. This is a Metal hardware feature
 that must not be emulated with fragment shader discards.
 
-**R-BACK-4.8** The shader compile path must persist every produced
-`MTLLibrary` / `MTLFunction` to a process-shared on-disk
-`MTLBinaryArchive`, keyed by SHA-1 of the input bytecode plus variant key.
+**R-BACK-4.8** The shader compile path must persist compiled pipeline data sets
+to a process-shared on-disk Metal 4 `MTL4Archive` (base + rolling `.delta.0`–`.delta.3`,
+serialized under `SerializerGate` per `R-BACK-47.6`), keyed by SHA-1 of the
+input bytecode plus variant key.
 Subsequent process starts must load from this archive before any compile
 attempt; archive misses fall through to compile and write back. The archive
 identity (file path, version) must be cross-process consistent so multiple
@@ -444,10 +451,12 @@ R-BACK-3.18/3.19 and the explicit profile in R-BACK-4.10.
 
 ## 5. Resource Allocation
 
-**R-BACK-5.1** `createBuffer()` must return a handle to a GPU-accessible `MTLBuffer`.
-The storage mode must be appropriate for the pool and usage: `D3DPOOL_DEFAULT` with
-no CPU writes maps to private storage; `D3DPOOL_DEFAULT` with `D3DUSAGE_DYNAMIC` maps
-to shared or managed storage.
+**R-BACK-5.1** `createBuffer()` must return a handle to a GPU-accessible
+`MTLBuffer` allocated with `MTLResourceHazardTrackingModeUntracked`
+(`R-BACK-47.5`). The storage mode must follow the Apple Silicon UMA matrix in
+`R-BACK-48.1`: `D3DPOOL_DEFAULT` with no CPU writes maps to
+`MTLStorageModePrivate`; `D3DPOOL_DEFAULT | D3DUSAGE_DYNAMIC` and
+`D3DPOOL_MANAGED` map to `MTLStorageModeShared`.
 
 **R-BACK-5.2** `createTexture()` must return a handle to a `MTLTexture` with the
 correct pixel format, dimensions, mip count, array count, and texture type (2D, cube,
@@ -469,68 +478,50 @@ contract in R-BACK-5.11.
 **R-BACK-5.6** `destroyBuffer()` and `destroyTexture()` must not free the underlying
 Metal object until all in-flight GPU commands that reference it have completed.
 
-**R-BACK-5.7** D3D9 pool / usage combinations must map to Metal storage modes
-according to the following contract. The mapping must be selected at resource
-create time, must not change for the resource's lifetime, and must be
-identical between buffers and textures of the same pool/usage class.
-
-| D3D9 pool | D3D9 usage | Apple Silicon (unified memory) | Intel/AMD (discrete-style) |
-|---|---|---|---|
-| `D3DPOOL_DEFAULT` | none / `RENDERTARGET` / `DEPTHSTENCIL` | `MTLStorageModePrivate` | `MTLStorageModePrivate` |
-| `D3DPOOL_DEFAULT` | `D3DUSAGE_DYNAMIC` | `MTLStorageModeShared` (rename ring) | `MTLStorageModeShared` (rename ring) |
-| `D3DPOOL_MANAGED` | any | `MTLStorageModeShared` (no staging copy) | `MTLStorageModeManaged` (with staging) |
-| `D3DPOOL_SYSTEMMEM` | any | host malloc + `MTLStorageModeShared` upload buffer | host malloc + staging |
-| `D3DPOOL_SCRATCH` | any | host malloc only (never reaches GPU) | host malloc only |
-
-Unified-memory detection must use `MTLDevice.hasUnifiedMemory`. The intent is
-that on Apple Silicon, `MANAGED` pool resources do **not** require a separate
-private-storage copy and CPU↔GPU upload — both sides see the same backing.
+**R-BACK-5.7** D3D9 pool / usage combinations must map to Apple Silicon Metal 4
+UMA storage modes (`MTLResourceHazardTrackingModeUntracked`) according to
+`R-BACK-48.1`. The mapping must be selected at resource create time, must not
+change for the resource's lifetime (except explicit `Memoryless -> Private`
+promotion under `R-BACK-46.6`), and must be identical between buffers and
+textures of the same pool/usage class. Discrete Intel/AMD `MTLStorageModeManaged`
+staging branches are retired.
 
 **R-BACK-5.8** `D3DUSAGE_DYNAMIC` buffer rename (on `D3DLOCK_DISCARD`) must
-draw from a per-frame ring of `MTLStorageModeShared` allocations. A rename
-that finds no free allocation in the ring must fall back to a fresh
-`newBufferWithLength:options:` rather than blocking on prior GPU completion.
+draw non-overlapping `(mtlBuffer, offset, size)` slices from a GPU-visible UMA
+slab ring (`R-BACK-48.4`). If all slabs in the ring are in flight, the backend
+must allocate a bounded overflow slab rather than blocking on prior GPU
+completion.
 
 **R-BACK-5.9** Many small textures (sub-`64 KB` allocation footprint, e.g.
 D3D9 lightmaps, decals, glyph atlases, particle sprites) must be backed by a
-shared `MTLHeap` of appropriate storage mode rather than individual
-`newTextureWithDescriptor:`. Heap residency tracking is per-heap, not
-per-texture; per-texture residency calls on heap-backed textures must be
-elided. Textures larger than the heap-eligibility threshold or with usage
-flags incompatible with heap allocation (e.g., specific `framebufferOnly`
-combinations) fall through to direct allocation.
+shared `MTLHeap` (`MTLResourceHazardTrackingModeUntracked`) of appropriate
+storage mode rather than individual `newTextureWithDescriptor:`. Heap residency
+is tracked at the queue-wide `MTLResidencySet` level (`R-BACK-47.4`), eliding
+per-texture residency tracking. Textures larger than the heap-eligibility
+threshold or with usage flags incompatible with heap allocation fall through to
+direct allocation.
 
 **R-BACK-5.10** `MTLHeap` capacity must grow geometrically with a configurable
 ceiling. Heap exhaustion must trigger allocation of a new heap rather than
 falling back to direct allocation, so subsequent residency cost stays bounded.
 Heap reclamation is deferred until all heap-backed textures are freed (same
-DXMT-style sequence-ID gate as direct allocations).
+sequence-ID waterline gate as direct allocations, `R-BACK-48.8`).
 
-**R-BACK-5.11** A writable `D3DPOOL_MANAGED` buffer lock must return immediately
-from the buffer's CPU-authoritative shadow without waiting for an in-flight Metal
-backing. Writable unlock/upload must copy the complete CPU shadow, including
-bytes outside a partial lock range, into the active backing when it is idle or
-otherwise rotate to another idle `MTLStorageModeShared` backing. If no backing is
-idle, upload must allocate a fresh backing rather than wait for GPU completion.
-Every draw that references a versioned MANAGED buffer must snapshot the concrete
-Metal buffer handle and CPU-visible contents associated with that draw. Each
-backing has its own last-used sequence watermark and must not be overwritten or
-reused until that sequence is at or below the completed watermark. The logical
-buffer retains a monotonic aggregate last-used watermark so destruction cannot
-release any version still referenced by queued or in-flight work. Read-only
-locks do not rotate or upload a backing.
+**R-BACK-5.11** A writable `D3DPOOL_MANAGED` buffer lock must never block on an
+in-flight GPU backing (`R-BACK-48.6`). On Apple Silicon UMA, an idle
+`MTLStorageModeShared` backing updates in place; if the active backing is still
+in flight, the write rotates to another idle or freshly allocated versioned
+backing. Every draw referencing a versioned `MANAGED` buffer captures its
+concrete backing generation, each backing carries its own last-used sequence
+watermark, and retirement waits for `completedSeqId >= lastUsedSeqId`
+(`BufferBackingVersioning.tla`). Read-only locks must not rotate or upload.
 
-**R-BACK-5.12** A successful `D3DPOOL_DEFAULT | D3DUSAGE_DYNAMIC` lock carrying
-`D3DLOCK_NOOVERWRITE` must publish only its successful `(offset, size)` byte
-range at unlock. The CPU shadow remains complete, but the backend upload must
-not copy unrelated shadow bytes into the active Metal backing: those bytes may
-still be read by in-flight draws. Range arithmetic is overflow-safe and rejects
-an out-of-bounds publication before touching either shadow or Metal contents.
-`DISCARD`, plain writable locks, and `D3DPOOL_MANAGED` retain their existing
-full-shadow upload contracts. The production path is implemented by the
-`core::Buffer` lock metadata → `Device::uploadBufferDataRange` →
-`Pool::uploadBufferDataRange` seam; the bounded `NoOverwriteByteRange.tla`
-model and native range/sentinel specs are required evidence.
+**R-BACK-5.12** A `D3DPOOL_DEFAULT | D3DUSAGE_DYNAMIC` lock carrying
+`D3DLOCK_NOOVERWRITE` must write directly into and publish only its validated
+`(offset, size)` sub-range in the active UMA slice (`R-BACK-48.5`) without
+copying or mutating unrelated bytes that may still be read by in-flight draws.
+Range arithmetic must be overflow-safe and reject out-of-bounds publications
+before modifying memory (`NoOverwriteByteRange.tla`).
 
 **R-BACK-5.13** *(Texture usage policy.)* Texture descriptors must derive
 `ShaderRead`, `RenderTarget`, `ShaderWrite`, and `PixelFormatView` usage from
@@ -643,17 +634,21 @@ drains.
 
 ## 7. Thread Safety
 
-**R-BACK-7.1** The backend interface (`commitChunk`, resource create/destroy,
-map/unmap, shader compile, frame-token waits, etc.) must be safe to call from a
-single thread (the Wine/application thread). No concurrent calls from multiple
-threads are required.
+**R-BACK-7.1** Shared-ring submission between PE and Unix is strictly lock-free
+SPSC (`R-BACK-45.16`). When an application enables `D3DCREATE_MULTITHREADED`,
+PE must serialize concurrent caller threads at the COM entry boundary before
+writing to any shared ring.
 
-**R-BACK-7.2** Internal backend threads (encode thread, completion thread) must not
-be visible to or callable by the core.
+**R-BACK-7.2** Internal backend threads (Encode thread, completion feedback,
+async compiler workers) must not be visible to or callable by PE, and hot-path
+resource lookup must use lock-free dense generation-tagged slot tables rather
+than per-draw mutexes (`R-BACK-48.7`).
 
-**R-BACK-7.3** Resource destruction (`destroyBuffer`, `destroyTexture`) must be safe
-to call while in-flight GPU work references the resource. The destruction must be
-deferred until GPU completion.
+**R-BACK-7.3** Resource destruction (`destroyBuffer`, `destroyTexture`, and
+deferred `OP_RELEASE_OBJECT`) must be safe to invoke while in-flight GPU work
+references the resource, retiring allocations, `MTLResidencySet` entries, UMA
+slices, and dense slots strictly after GPU `completedSeqId >= lastUsedSeqId`
+(`R-BACK-47.4`, `R-BACK-48.8`).
 
 ---
 
@@ -677,9 +672,9 @@ per command batch when the Encode consumer is active (`R-BACK-45.17`).
 
 **R-BACK-8.5** The Wine bridge must expose diagnostic counters for bridge calls and
 time spent in each bridge class. At minimum this includes ring doorbell wakes,
-elided wakes, ring-full waits, Bulk Transfer Pool allocations and oversized
-fallbacks, resource create/destroy/map/unmap calls, frame-token waits, shader
-compiler calls, and any compatibility fallback.
+elided wakes, ring-full waits, `SharedUploadRing` allocations / zero-copy hits
+and oversized fallbacks, resource create/destroy/map/unmap calls, frame-token
+waits, shader compiler calls, and any compatibility fallback.
 
 ---
 

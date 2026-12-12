@@ -25,18 +25,23 @@ PE/unix boundary:
 
 - PE D3D9 layer owns COM ABI, Windows-visible validation, state shadowing,
   getters, state blocks, and HRESULT policy.
-- PE ring/bulk writer owns dirty-delta filtering, flat 8-byte aligned POD
-  opcode construction (`RingPacketHeader` + payload), Bulk Transfer Pool slot
-  writes, `tail` publication, and conditional doorbell wakes.
+- PE shared-ring writer owns `D3DCREATE_MULTITHREADED` entry serialization,
+  dirty-delta filtering, flat 8-byte aligned POD command emission into
+  `SharedCommandRing`, zero-copy UMA writes into `SharedUploadRing`, lock-free
+  `SharedQueryTable` polling, cursor publication, and conditional doorbell
+  wakes (`R-BACK-45.15`–`45.17`, `R-BACK-48.2`).
 - `winemetal` bridge owns ABI marshalling only (negotiation, conditional
   doorbell wakes, oversized synchronous fallback, hard sync drains, and WSI
   control).
-- Dedicated unix Encode thread owns copy-once TOCTOU validation, handle lookup,
-  stream-ordered lifecycle (`OP_BUFFER_REBIND`, deferred `OP_RELEASE_OBJECT`),
-  persistent `DirectEncodeState`, and Metal command encoding.
+- Dedicated unix Encode thread owns copy-once TOCTOU validation, lock-free
+  dense ID lookup (`DenseDeviceSlotTable`), persistent `DirectEncodeState`,
+  `Conservative`/`TBDR` pass lowering (`R-BACK-46.*`), and Metal 4 command
+  encoding (`R-BACK-47.*`).
 - `CommandQueue` / Finish path owns sequence IDs (`completedSeqId`,
-  `presentCompletedSeqId`), GPU-waterline retirement of bulk-pool slots and
-  retained objects, and fail-stop broadcast.
+  `presentCompletedSeqId`), GPU-waterline retirement of `SharedUploadRing` UMA
+  slices, rename slabs, `MTL4CommandAllocator` slots, deferred
+  `MTLResidencySet` removals, and deferred handles (`R-BACK-48.8`), and
+  fail-stop broadcast.
 - `Presenter` owns drawable acquisition and tail `Present` encoding.
 
 **R-ARCH-1.2** Hot-path D3D9 traffic must preserve deferred execution through
@@ -57,37 +62,39 @@ must not create a second backend execution architecture.
 
 ## 2. Data-Oriented Design
 
-**R-ARCH-2.1** Hot-path communication must be expressed as a flat, pointer-free
-POD opcode stream in the Hot Opcode Ring, paired with fixed-capacity
-worker-owned flat state (`DirectEncodeState`) on the Encode thread. Intermediate
-Replay workers and `ChunkSlot` SoA/AoSoA materialization are retired.
+**R-ARCH-2.1** Hot-path communication must be expressed as flat, pointer-free
+POD command records in `SharedCommandRing`, paired with zero-copy UMA payloads
+in `SharedUploadRing`, lock-free query slots in `SharedQueryTable`, and
+fixed-capacity worker-owned flat state (`DirectEncodeState`) on the Encode
+thread (`R-BACK-45.15`, `R-BACK-48.2`).
 
-**R-ARCH-2.2** Every PE/unix wire packet, Control Page field, and bulk-transfer
+**R-ARCH-2.2** Every PE/unix wire packet, progress header, and shared-ring
 descriptor must be little-endian, versioned, fixed-layout, bounds-checked, and
 pointer-free. Wire payloads must not contain COM pointers, Objective-C object
 pointers, unix object pointers, vtables, lambdas, `std::function`,
 allocator-owned containers, or process-local pointers.
 
-**R-ARCH-2.3** Hot opcode traffic must stay compact and separated from
-oversized user payloads: state deltas, draw packets, small inline constants,
-and stream-ordered lifecycle opcodes flow through the Hot Opcode Ring, while
-`Draw*UP` geometry and large staging uploads route through the bounded WoW64
-Bulk Transfer Pool (with synchronous fallback only above slot capacity).
+**R-ARCH-2.3** Hot command traffic must stay compact and separated from
+variable upload payloads: state deltas, draw packets, small inline constants,
+and lifecycle records flow through `SharedCommandRing`, while `Draw*UP`
+geometry, dynamic/managed updates, large constants, and texture subresource
+uploads write zero-copy into the GPU-visible UMA `SharedUploadRing` (with
+bounded spill/synchronous fallback only above ring capacity, `R-BACK-48.2`–`48.3`).
 
-**R-ARCH-2.4** Shared ring bytes written by PE remain writable in the PE address
-domain; the unix Encode consumer must copy each packet once into consumer-private
-storage before validation and execution and must never retain pointers into
-unvalidated ring memory.
+**R-ARCH-2.4** Shared command bytes written by PE remain writable in the PE
+address domain; the unix Encode consumer must copy each command packet once
+into consumer-private storage before validation and execution and must never
+retain pointers into unvalidated command-ring memory.
 
 **R-ARCH-2.5** Warm-path CPU byte copies are allowed only to write contiguous
-POD packets into the shared ring, stage user-provided D3D9 memory into the Bulk
-Transfer Pool or Metal transient ring, or perform the single TOCTOU-safe
-copy-once read on the Encode thread. Warm-path per-draw system-heap allocation
-is forbidden.
+POD packets into `SharedCommandRing`, write user-provided D3D9 memory directly
+once into `SharedUploadRing` / UMA rename slabs (`R-BACK-48.2`–`48.4`), or
+perform the single TOCTOU-safe copy-once read on the Encode thread. Warm-path
+per-draw system-heap allocation is forbidden.
 
 **R-ARCH-2.6** Architecture-sensitive performance regressions must be measured by
 logical D3D9 operation count, doorbell wake vs. elided-wake counts, ring-full
-stalls, bulk-pool allocations and oversized fallbacks, warm-path heap
+stalls, `SharedUploadRing` zero-copy hits vs. spill fallbacks, warm-path heap
 allocation count, payload bytes, and frame or boundary-isolated CPU timing.
 
 **R-ARCH-2.7** The architecture design must keep an end-to-end render flow from
@@ -188,29 +195,30 @@ Replay workers and parallel partition workers are retired.
 **R-ARCH-6.2** Ordinary hot-path submission must be fire-and-forget. `Set*`,
 ordinary `Draw*`, ordinary `Clear`, `OP_BUFFER_REBIND`, `OP_RELEASE_OBJECT`,
 and ordinary queued copy/present work must not wait for GPU completion unless a
-ring-full/bulk-pool back-pressure limit or D3D9-visible synchronization rule
-applies.
+ring-full back-pressure limit or D3D9-visible synchronization rule applies.
 
 **R-ARCH-6.3** Explicit synchronization boundaries must be named in the owning
-design: `Lock` readbacks, `Texture`/`Surface` `Lock` targeted `ringTail` drains,
-`GetData(..., D3DGETDATA_FLUSH)` when `encodedTail < query.ringTail`,
-`WaitForVBlank`, present frame-latency gates, ring/bulk-pool back-pressure,
+design: `Lock` readbacks, `Texture`/`Surface` `Lock` targeted drains,
+`GetData(..., D3DGETDATA_FLUSH)` when Encode has not yet passed the query,
+`WaitForVBlank`, present frame-latency gates, shared-ring back-pressure,
 reset or lost-device drains, and shutdown.
 
-**R-ARCH-6.4** CPU/GPU lifetime safety must enforce dual reclamation: Hot Opcode
-Ring space (`head`) reclaims immediately upon Encode copy/decode, while Bulk
-Transfer Pool slots, deferred `OP_RELEASE_OBJECT` handles, and GPU-referenced
-backing allocations reclaim only after GPU `completedSeqId >= lastUsedSeqId`.
+**R-ARCH-6.4** CPU/GPU lifetime safety must enforce dual reclamation
+(`R-BACK-48.8`): `SharedCommandRing` slots (`consumerSeq`) reclaim immediately
+upon Encode copy-once decode, while `SharedUploadRing` UMA slices, dynamic
+rename slabs, `MTL4CommandAllocator` slots, deferred `MTLResidencySet`
+removals, and deferred object releases reclaim only after GPU
+`completedSeqId >= lastUsedSeqId`.
 
-**R-ARCH-6.5** All shared buffers must be bounded inside WoW64-safe low-4GB
-budgets (`Low4GBBackingBudget`): a fixed 2–4 MiB Hot Opcode Ring, a fixed
-8–16 MiB Bulk Transfer Pool, and bounded present-frame-latency tokens provide
+**R-ARCH-6.5** All shared rings must be bounded inside WoW64-safe low-4GB
+budgets (`Low4GBBackingBudget`): `SharedCommandRing`, `SharedUploadRing`,
+`SharedQueryTable`, and bounded present-frame-latency tokens provide
 deterministic back-pressure without unbounded memory growth.
 
-**R-ARCH-6.6** Cross-thread shared state must have one writer per cache line or
-an explicit atomic/mutex/condvar protocol. Producer (`tail`) and consumer
-(`head`, `consumerState`, `D9CSharedQueueProgress`) fields on the 4 KiB Control
-Page must reside on distinct cache lines.
+**R-ARCH-6.6** Cross-thread shared state must have one writer per 128-byte
+Apple Silicon cache line or an explicit atomic/condvar protocol. Producer,
+consumer, and GPU-completion atomics in `D9CSharedCommandRingHeader` and
+`D9CSharedUploadRingHeader` must reside on distinct 128-byte cache lines.
 
 **R-ARCH-6.7** Concurrency guarantees must be evidenced with TLA+ models,
 debug-mode assertions, deterministic observer/TOCTOU tests, or benchmark
@@ -224,8 +232,9 @@ advancing progress signals:
   immediately after copy-once decode; consumed by producer ring-space
   back-pressure;
 - `completedSeqId` — advanced by GPU command-buffer tail completion in
-  `D9CSharedQueueProgress`; consumed by lock-free `Query->GetData()`, readback
-  waits, Bulk Transfer Pool slot reclamation, and deferred object release;
+  `D9CSharedQueueProgress`; consumed by lock-free `SharedQueryTable` polling,
+  readback waits, `SharedUploadRing` slice reclamation, and deferred resource /
+  allocator / residency retirement;
 - `presentCompletedSeqId` (frame token) — advanced only by present-bearing
   tail command-buffer completion; consumed by `SetMaximumFrameLatency` gates.
 
@@ -233,19 +242,18 @@ Waiting on one signal must not block progress on the others beyond the formal
 invariant `presentCompletedSeqId <= completedSeqId`.
 
 **R-ARCH-6.9** Pacing independence must be observable via counters for ring
-occupancy (`tail - head`), `completedSeqId - presentCompletedSeqId` spread,
-bulk-pool occupancy, doorbell wakes vs. elided wakes, and wait time attributed
-to each signal separately.
+occupancy, `completedSeqId - presentCompletedSeqId` spread, `SharedUploadRing`
+occupancy and zero-copy hits, doorbell wakes vs. elided wakes, and wait time
+attributed to each signal separately.
 
-*Retired:* `R-ARCH-6.10` through `R-ARCH-6.21` (legacy Replay-worker,
-`EncodeSession`, parallel partition-worker, Render-Tape batch-cut DP search,
-and `prepareOffloadChunk` admission rules) are retired with the cutover to
-DirectWireEncode over the Shared-Ring Flat Opcode Stream.
+*Retired:* `R-ARCH-6.10` through `R-ARCH-6.21` (retired pre-DirectWire replay
+and parallel partition contracts).
 
 **R-ARCH-6.22** Application-thread submission work must stay minimal: state-shadow
-delta compression, flat POD packet emission into the shared ring (or bulk-pool
-staging), monotonic `tail` publication, and conditional doorbell wake only when
-`consumerState == SLEEPING` or a hard sync fence requires it.
+delta compression, flat POD packet emission into `SharedCommandRing`, zero-copy
+payload write into `SharedUploadRing`, monotonic cursor publication, and
+conditional doorbell wake only when `consumerSleeping != 0` or a hard sync
+fence requires it.
 
 **R-ARCH-6.23** Each semantic fact (dirty state delta, draw parameters, shader
 constants, stream-ordered backing change) must be produced once by PE and
@@ -271,67 +279,67 @@ and `Query->GetData()` polling must order strictly against ring `tail` and GPU
 ## 7. Minimal-Copy Policy
 
 This section states the warm-path materialization floor: each unique command
-payload reaches shared ring/pool storage once from PE and private decode storage
-once on the Encode thread, with zero intermediate Replay or `ChunkSlot` carriers.
+payload reaches `SharedCommandRing` once from PE and private decode storage
+once on the Encode thread, while upload data writes zero-copy once into the
+GPU-visible `SharedUploadRing` (`R-BACK-48.2`).
 
 **R-ARCH-7.1** A CPU byte copy on the warm draw path is permitted only to: (a)
-write contiguous POD flat opcode packets into the Hot Opcode Ring, (b) stage
-`Draw*UP` / large upload payloads into the Bulk Transfer Pool or Metal transient
-ring, or (c) perform the single TOCTOU-safe copy-once read on the Encode thread.
-Any other per-draw byte copy after warm-up is a regression (`R-ARCH-2.5`).
+write contiguous POD packets into `SharedCommandRing`, (b) write user-provided
+D3D9 memory directly once into `SharedUploadRing` / UMA dynamic rename slabs,
+or (c) perform the single TOCTOU-safe copy-once read on the Encode thread. Any
+other per-draw byte copy after warm-up is a regression (`R-ARCH-2.5`).
 
-**R-ARCH-7.2** PE state shadowing (`d3d9_pe_state_shadow.hpp`) must filter
-redundant unchanged state before writing to the Hot Opcode Ring; unchanged state
-must not be re-emitted unless an explicit full-snapshot diagnostic flag is set.
+**R-ARCH-7.2** PE state shadowing (`src/d3d9/pe/d3d9_pe_state_shadow.hpp`) must
+filter redundant unchanged state before writing to `SharedCommandRing`;
+unchanged state must not be re-emitted unless an explicit full-snapshot
+diagnostic flag is set.
 
-**R-ARCH-7.3** Large draw payloads (`Draw*UP` geometry, large constant blocks,
-dynamic staging updates) must be staged out-of-band in the WoW64 Bulk Transfer
-Pool and referenced in the Hot Opcode Ring via compact `(poolSlot, generation,
-offset, size)` descriptors rather than bloating the Hot Opcode Ring.
+**R-ARCH-7.3** Large draw and upload payloads (`Draw*UP` geometry, large
+constant blocks, dynamic/managed updates, texture subresource uploads) must
+write directly into the GPU-visible UMA `SharedUploadRing` (`R-BACK-48.2`) and
+be referenced from `SharedCommandRing` via compact offset/length descriptors.
 
-**R-ARCH-7.4** PE must construct flat packets directly into the Hot Opcode Ring
-and Bulk Transfer Pool slots without assembling intermediate multi-vector chunk
-blobs (`CommandChunkBuilder` 3-segment copies are retired once `SharedRingV1`
-replaces `SegmentedTransportV1`).
+**R-ARCH-7.4** PE must write flat packets directly into `SharedCommandRing` and
+`SharedUploadRing` without assembling intermediate multi-vector chunk blobs.
 
-**R-ARCH-7.5** On unified-memory Apple Silicon devices, Metal-visible uploads
-written by the Encode thread (constant rings, `Draw*UP` slices, `TriangleFan`
-decomposition) must write directly into shared-storage Metal transient ring
-allocations gated by `completedSeqId`.
+**R-ARCH-7.5** On unified-memory Apple Silicon devices, Metal 4 transient
+uploads written by PE (`SharedUploadRing`, dynamic rename slabs) or by the
+Encode thread (constant rings, `TriangleFan` index decomposition) must write
+directly into `MTLStorageModeShared | MTLResourceHazardTrackingModeUntracked`
+ring allocations gated by `completedSeqId`.
 
 **R-ARCH-7.6** Conformance to this section must be evidenced by per-class copy
-and byte counters, ring/bulk-pool byte counters, doorbell wake vs. elided-wake
-counts, and warm-path heap-allocation counters (`R-ARCH-2.6`).
+and byte counters, `SharedUploadRing` zero-copy hit counters, doorbell wake vs.
+elided-wake counts, and warm-path heap-allocation counters (`R-ARCH-2.6`).
 
-**R-ARCH-7.7** Copy/materialization ledger classes must distinguish PE ring
-writes, Bulk Transfer Pool staging, Encode copy-once validation reads, and
-Metal transient uploads, with zero clock or allocation overhead when disabled.
+**R-ARCH-7.7** Copy/materialization ledger classes must distinguish PE command
+ring writes, zero-copy `SharedUploadRing` writes, Encode copy-once validation
+reads, and Metal 4 transient uploads, with zero clock or allocation overhead
+when disabled.
 
 **R-ARCH-7.8** Encoder-visible work follows the abstract ownership refinement:
 `PeWriting -> RingPublished -> ConsumerCopiedLocal -> Encoding -> GPUInFlight ->
-Completed -> Reclaimed`. Hot Opcode Ring byte space transitions to reclaimed
-immediately upon `ConsumerCopiedLocal`; Bulk Transfer Pool slots,
-`OP_RELEASE_OBJECT` handles, and backing allocations remain live until
+Completed -> Reclaimed`. `SharedCommandRing` slots transition to reclaimed
+immediately upon `ConsumerCopiedLocal`; `SharedUploadRing` UMA slices, dynamic
+rename slabs, `MTL4CommandAllocator` slots, deferred `MTLResidencySet`
+removals, and deferred resource releases remain live until
 `Completed -> Reclaimed` (`completedSeqId >= lastUsedSeqId`).
 
-**R-ARCH-7.9** Removing `SegmentedTransportV1` slab copies in favor of the
-shared ring must preserve the pointer-free ABI, effective D3D9 command order,
-generation-checked handle validation, fail-stop semantics, and completion
-waterlines, backed by a differential equivalence harness during negotiated
-rollout.
+**R-ARCH-7.9** The three-ring shared-memory transport must preserve the
+pointer-free ABI, effective D3D9 command order, generation-checked dense ID
+validation (`R-BACK-48.7`), fail-stop semantics, and completion waterlines.
 
-**R-ARCH-7.10** Promoting `SharedRingV1` to the sole default requires, in order:
-bounded TLA+ proof (`SharedRingTransport.tla`), native model/code + wraparound
-+ concurrent TOCTOU-mutation/fuzz tests, deterministic GPU readback/pixel
-oracles, supervised wild Wine correctness, and matched observer-off B1/B2/B3 +
-end-to-end performance improvements without displaced waits or WoW64 memory
-regressions.
+**R-ARCH-7.10** Qualification of the three-ring Metal 4 UMA baseline requires,
+in order: bounded TLA+ proof (`SharedCommandRing.tla`,
+`SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`, `SharedQueryTable.tla`,
+`ZeroCopyUmaRingAndRename.tla`, `DenseResourceIdAndSpscQueue.tla`,
+`Metal4CommandAllocatorAndSync.tla`), native model/code + wraparound +
+concurrent TOCTOU-mutation/fuzz tests, deterministic Metal 4 GPU readback
+oracles, supervised wild Wine correctness, and matched observer-off A/B
+performance evidence without displaced waits or WoW64 memory regressions.
 
-*Retired:* `R-ARCH-7.11` through `R-ARCH-7.28` (legacy `ChunkSlot` /
-`DrawRunSubmission` / `OwnedRawFinalChunkSlot` / `ReplayBorrowed` /
-`ExplicitParallelCompactSoA` / `UnixOwnedSourceLeaseV1` materialization-floor
-contracts) are retired and superseded by DirectWireEncode over Shared-Ring Flat
-Opcode Stream (`R-ARCH-7.1`–`7.10`, `R-BACK-45.1`–`45.18`).
+*Retired:* `R-ARCH-7.11` through `R-ARCH-7.28` (retired pre-shared-ring
+materialization contracts).
 
 ---
 

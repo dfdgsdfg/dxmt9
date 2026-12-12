@@ -35,20 +35,19 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
   `R-BACK-2.8`, `R-BACK-2.11`). Hot-path `Set*`, `Draw*`, and ordinary `Clear`
   calls must never regress to per-call `wine_unix_call` crossings.
 
-- **R-BACK-45.3 (No intermediate Replay worker, ChunkSlot SoA, or slab copy)**
-  On the shared-ring DirectWireEncode lane, flat opcode packets written by PE
-  flow directly through the bounded shared-memory ring into the dedicated
-  Encode thread (`R-BACK-2.1`). The lane must not hop through a Replay worker,
-  materialize `ChunkSlot` SoA arrays or `CanonicalDrawState` copies, or perform
-  an intermediate `DirectWireSlabPool` whole-chunk memcpy.
+- **R-BACK-45.3 (Direct single-pass shared-ring execution)**
+  On the DirectWireEncode lane, flat POD command records written by PE flow
+  directly through the persistent shared-memory rings (`SharedCommandRing`,
+  `SharedUploadRing`, `SharedQueryTable`) into the dedicated Encode thread
+  (`R-BACK-2.1`) without intermediate replay workers, staging SoA copies, or
+  whole-chunk slab copies.
 
 - **R-BACK-45.4 (Complete single-pass native opcode coverage)** Once a device
   selects DirectWireEncode, every valid D3D9 record opcode (`include/dxmt9/device_c.h`)
   together with shared-ring lifecycle and control opcodes (`OP_WRAP`,
-  `OP_BUFFER_REBIND`, `OP_RELEASE_OBJECT`, and bulk-pool descriptors) must
-  execute natively inside the Encode thread's single-pass decoder without
-  mirroring a parallel legacy `D9CDevice` replay state machine or falling back
-  mid-stream.
+  `OP_BUFFER_REBIND`, `OP_RELEASE_OBJECT`, and `SharedUploadRing` slice
+  descriptors) must execute natively inside the Encode thread's single-pass
+  decoder without falling back mid-stream.
 
 ---
 
@@ -88,13 +87,15 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
 
 - **R-BACK-45.7 (Dual reclamation and single drain fence)** Reclamation must
   separate control-stream storage from GPU-referenced lifetimes:
-  1. **Hot Opcode Ring reclamation:** Ring byte space (`head`) reclaims
-     immediately after the Encode thread copies and decodes a packet into
-     Metal commands (`DirectMetalEncoder`), without waiting for GPU completion.
-  2. **GPU waterline reclamation:** Bulk Transfer Pool slots, deferred
-     `OP_RELEASE_OBJECT` resources, and versioned buffer backings remain
-     resident until `completedSeqId >= lastUsedSeqId` advances on the tail
-     Metal command buffer's completion callback (`R-BACK-2.13`).
+  1. **Hot command ring reclamation (`SharedCommandRing`):** Command slot / byte
+     space (`consumerSeq` / `head`) reclaims immediately after the Encode
+     thread copies and decodes a packet into Metal 4 commands
+     (`DirectMetalEncoder`), without waiting for GPU completion.
+  2. **GPU waterline reclamation:** `SharedUploadRing` UMA slices, dynamic
+     rename slabs, deferred `OP_RELEASE_OBJECT` resources, `MTL4CommandAllocator`
+     slots, and deferred `MTLResidencySet` removals remain live until
+     `completedSeqId >= lastUsedSeqId` advances on the tail Metal 4 command
+     buffer's completion callback (`R-BACK-2.13`, `R-BACK-48.8`).
   3. **Single drain fence:** Synchronous ordering fences (`Reset`, non-versioned
      `Map`, `GetRenderTargetData`) synchronize against the single Encode ring/FIFO
      drain fence and sequence waterline; no second independent worker drain
@@ -106,45 +107,48 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
 
 - **R-BACK-45.8 (Single worker-owned state machine with dirty bitmasks)** The
   Encode thread must own one flat, fixed-capacity `DirectEncodeState`
-  (`src/dxmt9/dxmt9_direct_encode_state.hpp`, guarded by debug thread-affinity
-  assertions). State-delta payloads, `OP_BUFFER_REBIND` backing updates, and
-  constant uploads must update `DirectEncodeState` in place and set fine-grained
-  dirty bits (and dirty register ranges `[minReg, maxReg)` for shader constants)
-  with zero system-heap allocation on the warm path (`R-BACK-2.3`).
+  (`src/dxmt9/metal/dxmt9_direct_encode_state.hpp`, guarded by debug
+  thread-affinity assertions). State-delta payloads, `OP_BUFFER_REBIND` backing
+  updates, and constant uploads must update `DirectEncodeState` in place and
+  set fine-grained dirty bits (and dirty register ranges `[minReg, maxReg)` for
+  shader constants) with zero system-heap allocation on the warm path
+  (`R-BACK-2.3`).
 
 - **R-BACK-45.9 (Exact encoder-boundary re-emission invariant)** At every
-  emitted draw, the Metal state bound on the active `MTLRenderCommandEncoder`
-  (PSO, depth-stencil state, viewport, scissor, stencil reference, blend factor,
-  cull/rasterizer state, vertex streams, index buffer, textures, samplers, and
-  shader constant/FFP/volatile buffers) must match the serial D3D9 effective
-  state after applying all prior records in wire order. Whenever a new
-  `MTLRenderCommandEncoder` opens (render-target switch, hazard split,
-  mid-batch sub-CB split, or post-blit resume), the encoder-bound dirty mask
-  must be reset to full re-emission while preserving `DirectEncodeState` values
-  so no stale binding or omitted rebind can occur on any draw in the pass.
+  emitted draw, the Metal 4 state bound on the active `MTL4RenderCommandEncoder`
+  and `MTL4ArgumentTable` (PSO, depth-stencil state, viewport, scissor, stencil
+  reference, blend factor, cull/rasterizer state, vertex streams, index buffer,
+  textures, samplers, and shader constant/FFP/volatile buffers) must match the
+  serial D3D9 effective state after applying all prior records in wire order.
+  Whenever a new `MTL4RenderCommandEncoder` opens (render-target switch, hazard
+  split, mid-batch sub-CB split, or post-blit resume), the encoder-bound dirty
+  mask must be reset to full re-emission while preserving `DirectEncodeState`
+  values so no stale binding or omitted rebind can occur on any draw in the
+  pass.
 
 - **R-BACK-45.10 (Lazy render-pass open and built-in pending Clear fusion)**
   Eligible full-surface `D9C_COMMAND_RECORD_CLEAR` records must not immediately
-  open a `MTLRenderCommandEncoder`; they must record aspect-qualified clear
-  intent in a `worker-owned` `PendingClearState` and fold into
-  `MTLLoadActionClear` when a compatible `DRAW_*` opens the render pass
-  (`R-BACK-2.5`). Any non-compatible transition (attachment change, barrier,
-  `PRESENT`, `READBACK`, surface op, partial-rect/scissored clear, or batch-end
-  flush boundary with unconsumed pending clear on a preserved attachment) must
-  flush the pending clear before executing the transition so cleared contents
-  are never lost. Partial-rect or scissored clears must bypass load-action
-  fusion and execute with exact D3D9 clip/rect semantics.
+  open a `MTL4RenderCommandEncoder`; they must record aspect-qualified clear
+  intent in a worker-owned `PendingClearState` and fold into `MTLLoadActionClear`
+  when a compatible `DRAW_*` opens the render pass (`R-BACK-2.5`). Any
+  non-compatible transition (attachment change, barrier, `PRESENT`, `READBACK`,
+  surface op, partial-rect/scissored clear, or batch-end flush boundary with
+  unconsumed pending clear on a preserved attachment) must flush the pending
+  clear before executing the transition so cleared contents are never lost.
+  Partial-rect or scissored clears must bypass load-action fusion and execute
+  with exact D3D9 clip/rect semantics.
 
 - **R-BACK-45.11 (O(1) active-pass hazard detection)** The Encode thread must
-  maintain the active render pass's written attachment set (at most 4 color render targets plus 1
-  depth-stencil attachment, canonicalized to owning backend texture identity so
-  surface aliases resolve identically). Before issuing a draw, if any active
-  sampled texture aliases an attachment written by the open render pass (RAW
-  hazard) or if bound RT/DS attachments changed (`R-BACK-2.6`), the Encode
-  thread must terminate the current `MTLRenderCommandEncoder` and open a new
-  one (`R-BACK-1.3`, `R-BACK-2.4`). Attachment store actions must default
-  conservatively to `MTLStoreActionStore` unless an explicit, proven single-pass
-  relaxation rule applies.
+  maintain the active render pass's written attachment set (at most 4 color
+  render targets plus 1 depth-stencil attachment, canonicalized to owning
+  backend texture identity so surface aliases resolve identically). Before
+  issuing a draw, if any active sampled texture aliases an attachment written
+  by the open render pass (RAW hazard) or if bound RT/DS attachments changed
+  (`R-BACK-2.6`), the Encode thread must terminate the current
+  `MTL4RenderCommandEncoder` and open a new one (`R-BACK-1.3`, `R-BACK-2.4`).
+  Attachment store actions must default conservatively to `MTLStoreActionStore`
+  (`R-BACK-46.3`) unless an explicit, proven `TBDR` relaxation rule applies
+  (`R-BACK-46.5`–`46.8`).
 
 - **R-BACK-45.12 (Sub-CB chaining, Present tail, and fail-stop prefix drain)**
   The Encode thread must preserve `R-BACK-2.29`–`R-BACK-2.34` (per-render-pass
@@ -163,50 +167,65 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
 
 ## 4. Shared-Ring Transport, Memory Layout, Doorbell, and TOCTOU Contracts
 
-- **R-BACK-45.15 (Shared-ring memory layout and WoW64 low-4GB budget)** The
-  shared-ring transport must partition PE↔unix shared memory into bounded,
-  WoW64-safe regions (all PE-mapped regions below 4 GiB under
-  `Low4GBBackingBudget` in `include/dxmt9/core_low4gb_backing.hpp`):
-  1. **Control Page (4 KiB):** Cache-line isolated shared state — producer cache
-     line for PE-written `tail` and producer epoch; separate consumer cache line
-     for unix-written `head`, `consumerState`, and `D9CSharedQueueProgress`.
-  2. **Hot Opcode Ring (2–4 MiB, power-of-two):** Allocated once at device
-     creation in low-4GB memory; carries state deltas, draw packets, small
-     inline constants, and stream-ordered lifecycle opcodes.
-  3. **Bulk Transfer Pool (8–16 MiB bounded):** Allocated in low-4GB memory for
-     `Draw*UP` geometry, large constant blocks, and dynamic staging payloads
-     referenced out-of-band by `(poolSlot, generation, offset, size)` and
-     reclaimed by GPU `completedSeqId` waterline.
-  4. **Oversized Synchronous Fallback:** Payloads exceeding the single-slot bulk
-     pool maximum must fall back to synchronous `wine_unix_call` transfer so
-     32-bit WoW64 virtual address space is never exhausted.
+- **R-BACK-45.15 (Three-ring lock-free shared memory layout and WoW64 low-4GB budget)**
+  PE↔unix hot-path communication must partition shared memory into bounded,
+  WoW64-safe low-4GB regions (`Low4GBBackingBudget` in
+  `include/dxmt9/core_low4gb_backing.hpp`, aligned to `max(4 KiB, vm_page_size)`
+  under `R-ARCH-8.6`) with 128-byte Apple Silicon cache-line isolation between
+  producer, consumer, and GPU-completion atomics:
+  1. **Control Progress Region (`D9CSharedQueueProgress`):** Exposes
+     `completedSeqId`, `encodedOrdinal`, `lastAdmittedOrdinal`, `deviceEpoch`,
+     `failStopOrLost`, and shared-region descriptors (`sharedFlags` advertising
+     `QUERY_TABLE`, `UPLOAD_RING`, and `COMMAND_RING`).
+  2. **`SharedCommandRing` (`D9CSharedCommandRingHeader` + `D9CSharedCommandSlotMeta`):**
+     Lock-free SPSC command ring (`D9C_SHARED_COMMAND_RING_SLOTS`, 128B
+     cache-line split across immutable header, producer `producerSeq` /
+     `producerPresentOrdinal`, consumer `consumerSleeping` / `consumerSeq`, and
+     GPU completion `completedPresentOrdinal` / `completedProducerSeq`).
+     Carries flat POD command payloads and handle tables; slots reclaim
+     immediately on copy-once decode (`consumerSeq`).
+  3. **`SharedUploadRing` (`D9CSharedUploadRingHeader`):** Zero-copy
+     GPU-visible `MTLStorageModeShared` UMA ring (`R-BACK-48.2`–`48.3`) for
+     `Draw*UP` geometry, dynamic/managed updates, large constants, and texture
+     subresource uploads, reclaimed strictly by GPU `completedSeqId`. Payloads
+     exceeding ring capacity spill via bounded fallback or synchronous transfer.
+  4. **`SharedQueryTable` (`D9CSharedQuerySlot`):** Fixed-slot shared table
+     (`activeToken`, `readyGen`, `endSeqId`, `resultValue`, `epoch`, `failed`)
+     enabling lock-free PE `Query->GetData()` polling against `completedSeqId`
+     and `readyGen` without `wine_unix_call` crossings.
 
-- **R-BACK-45.16 (Flat opcode framing, monotonic cursors, and forward-only `OP_WRAP`)**
-  PE state-shadow and dirty-delta filtering (`src/d3d9/d3d9_pe_state_shadow.hpp`,
-  `src/d3d9/d3d9_pe_const_shadow.hpp`) remain the upstream producer front end.
-  When writing to the Hot Opcode Ring:
-  1. Every packet must begin with an 8-byte aligned POD `RingPacketHeader`
-     (`uint16_t opcode`, `uint16_t flags`, `uint32_t byteSize`) followed
-     immediately by inline POD payload.
-  2. `head` and `tail` must be 64-bit monotonic byte counters masked by
-     `(ringSize - 1)` only when computing ring byte offsets, eliminating ABA and
-     simplifying occupancy (`tail - head`).
-  3. If remaining trailing space `ringSize - offset < packetBytes`, PE must emit
-     a forward-only `OP_WRAP` sentinel and write the complete packet
-     contiguously at offset `0`. Split-packet wraparound and backward or
-     arbitrary jump opcodes are forbidden.
+- **R-BACK-45.16 (SPSC entry serialization, monotonic cursors, and ARM64-safe memory ordering)**
+  PE state-shadow and dirty-delta filtering
+  (`src/d3d9/pe/d3d9_pe_state_shadow.hpp`,
+  `src/d3d9/pe/d3d9_pe_const_shadow.hpp`) remain the upstream producer front
+  end. Across all three shared rings:
+  1. **Strict SPSC discipline:** The shared rings are lock-free SPSC channels
+     between one PE producer and one unix Encode consumer. When an application
+     enables `D3DCREATE_MULTITHREADED`, PE must serialize concurrent caller
+     threads at the COM entry boundary before writing to any shared ring.
+  2. **Monotonic cursors & framing:** All cursors (`producerSeq`, `consumerSeq`,
+     `completedSeqId`, `readyGen`, and byte-stream `head`/`tail`) must be
+     monotonic 64-bit counters (or bounded offset cursors with explicit
+     wrap/spill bounds on `SharedUploadRing`) with 8-byte aligned POD packets
+     and forward-only wrap; split-packet wraparound and arbitrary jumps are
+     forbidden.
+  3. **Weak-memory-order safety (ARM64EC portable):** Every producer payload
+     write must happen-before cursor publication via `memory_order_release`,
+     every consumer read must synchronize via `memory_order_acquire`, and
+     doorbell sleep/wake transitions must use `seq_cst` store-load barriers.
+     Code must never rely on x86_64 TSO implicit ordering.
 
 - **R-BACK-45.17 (Conditional doorbell and lost-wakeup-free wake protocol)**
-  1. While `head < tail`, the unix Encode consumer must drain packets without
-     blocking. When `head == tail`, it may spin/relax for a bounded tunable
-     window (default 50–200 µs), then publish `consumerState = SLEEPING` with
-     `seq_cst` ordering, re-read `tail`, and sleep on a condvar/ulock only if
-     `head == tail` still holds.
-  2. After writing a packet, PE must publish `tail` (`memory_order_release`
-     followed by `atomic_thread_fence(seq_cst)`), load `consumerState`, and
-     invoke the `wine_unix_call` doorbell only when `consumerState == SLEEPING`
-     or at hard synchronization boundaries (`Present` frame-latency cap,
-     ring-full back-pressure, `Lock` readback, `Reset`, or device teardown).
+  1. While unread commands exist (`consumerSeq < producerSeq`), the unix Encode
+     consumer drains without blocking. When empty, it spins/relaxes for a
+     bounded tunable window, publishes `consumerSleeping = 1` with `seq_cst`
+     ordering, re-reads `producerSeq`, and blocks on a condvar/ulock only if
+     the ring is still empty.
+  2. After publishing a slot (`producerSeq.store(..., release)` +
+     `atomic_thread_fence(seq_cst)`), PE loads `consumerSleeping` and invokes
+     the `wine_unix_call` doorbell only when `consumerSleeping != 0` or at hard
+     synchronization boundaries (`Present` frame-latency cap, ring-full
+     back-pressure, synchronous readback, `Reset`, or device teardown).
 
 - **R-BACK-45.18 (Copy-once TOCTOU validation and fail-stop)** Because shared
   ring memory remains writable in the PE address domain while the unix consumer
@@ -239,11 +258,11 @@ DXMT-aligned queue ownership, and data-oriented hot-path execution.
   DirectWireEncode over the Shared-Ring Flat Opcode Stream requires all five
   layers under `R-VERIF-1.5`–`1.8`:
   1. Bounded TLA+ safety and liveness models with expected-failure
-     counterexample configs covering `SharedRingTransport.tla` (`R-VERIF-2.26`:
-     monotonic `head`/`tail`, `OP_WRAP`, conditional doorbell lost-wakeup
-     freedom, back-pressure, stream-ordered `OP_BUFFER_REBIND` / deferred
-     `Release`, dual reclamation, and fail-stop drain) alongside
-     `DirectWireEncodeLifecycle.tla` and `DirectWireStateRefinement.tla`.
+     counterexample configs covering `SharedCommandRing.tla`,
+     `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`,
+     `SharedQueryTable.tla`, `DirectRingPayloadAndUploadCommit.tla`,
+     `ChunkSharedHandlesAndRingCacheLine.tla`, `DirectWireEncodeLifecycle.tla`,
+     and `DirectWireStateRefinement.tla` (`R-VERIF-2.26`).
   2. Shared pure C++ transition predicates bound to native truth-table,
      fake-backend, wraparound, and concurrent TOCTOU-mutation / fuzz tests
      covering `A -> B -> A` state generations, encoder re-emission, pending-clear

@@ -51,8 +51,10 @@ status, and [log](log.md) for spec-tree maintenance history.
 
 - archicture: [requirements](archicture/requirements.md), [spec](archicture/spec.md) - project architecture and DOD contracts.
 - backend: [requirements](backend/requirements.md), [spec](backend/spec.md) - Metal 4 DirectWireEncode backend contracts.
-- backend/direct-wire-encode: [requirements](backend/direct-wire-encode/requirements.md), [spec](backend/direct-wire-encode/spec.md), [gap](backend/direct-wire-encode/gap.md) - DirectWireEncode over Shared-Ring flat opcode stream.
+- backend/direct-wire-encode: [requirements](backend/direct-wire-encode/requirements.md), [spec](backend/direct-wire-encode/spec.md), [gap](backend/direct-wire-encode/gap.md) - DirectWireEncode over three-ring lock-free shared transport (`R-BACK-45.1`–`45.18`).
 - backend/pass-lowering: [requirements](backend/pass-lowering/requirements.md), [spec](backend/pass-lowering/spec.md), [gap](backend/pass-lowering/gap.md) - `Conservative` vs `TBDR` dual pass lowering over the single Metal 4 backend (`R-BACK-46.1`–`46.9`).
+- backend/metal4: [requirements](backend/metal4/requirements.md), [spec](backend/metal4/spec.md), [gap](backend/metal4/gap.md) - Metal 4 sole GPU runtime: allocators, argument tables, split residency sets, untracked explicit barriers, and compiler/archive concurrency (`R-BACK-47.1`–`47.9`).
+- backend/memory-lifetime: [requirements](backend/memory-lifetime/requirements.md), [spec](backend/memory-lifetime/spec.md), [gap](backend/memory-lifetime/gap.md) - Apple Silicon zero-copy UMA rings, sub-allocation dynamic rename, dense device-local IDs, and lock-free sequence-ID lifetime (`R-BACK-48.1`–`48.9`).
 - benchmarks: [requirements](benchmarks/requirements.md), [spec](benchmarks/spec.md) - benchmark and regression policy.
 - d3d7: [requirements](d3d7/requirements.md), [spec](d3d7/spec.md) - D3D7 / DirectDraw shim contracts.
 - d3d8: [requirements](d3d8/requirements.md), [spec](d3d8/spec.md) - D3D8 shim contracts.
