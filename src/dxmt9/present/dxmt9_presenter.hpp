@@ -285,9 +285,9 @@ public:
   // archive + archivePath are borrowed pointers (owned by DeviceImpl) used
   // for pipeline persistence — pass nullptr to skip.
   Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint64_t layerToken,
-            WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
+            WMT::Reference<WMT::Archive>* archive, const std::string* archivePath);
   Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
-            WMT::Reference<WMT::BinaryArchive>* archive, const std::string* archivePath);
+            WMT::Reference<WMT::Archive>* archive, const std::string* archivePath);
   ~Presenter();
 
   Presenter(const Presenter&) = delete;
@@ -365,7 +365,7 @@ private:
   bool preAcquireInFlight_ = false;
 
   // Borrowed from DeviceImpl; used by the async pipeline builder.
-  WMT::Reference<WMT::BinaryArchive>* archive_ = nullptr;
+  WMT::Reference<WMT::Archive>* archive_ = nullptr;
   const std::string* archivePath_ = nullptr;
   void* reusablePresentPassDesc4_ = nullptr;  // retained MTL4RenderPassDescriptor*
 };

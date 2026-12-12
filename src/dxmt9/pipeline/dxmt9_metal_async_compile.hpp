@@ -33,18 +33,18 @@ void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
                          std::function<void(WMT::Reference<WMT::Library>)> onDone);
 
 // Loads a read-only Metal 4 MTL4Archive from `path` (plus rolling `.delta.0..3`
-// companion archives if present), wrapped in the opaque WMT::BinaryArchive handle.
+// companion archives if present), wrapped in the opaque WMT::Archive handle.
 // Returns an empty reference when the file does not exist or fails validation;
 // when `outErrorCode` is non-null, writes the NSError code on failure (0 otherwise).
-WMT::Reference<WMT::BinaryArchive> loadMetal4Archive(WMT::Device device, const std::string& path,
+WMT::Reference<WMT::Archive> loadMetal4Archive(WMT::Device device, const std::string& path,
                                                      std::int64_t* outErrorCode = nullptr);
 
 // Releases companion delta archives retained for `base` before `base` is dropped.
-void releaseMetal4ArchiveDeltas(WMT::BinaryArchive base) noexcept;
+void releaseMetal4ArchiveDeltas(WMT::Archive base) noexcept;
 
 WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
     WMT::Device device, const Metal4RenderStageFunctions& stages, const WMTRenderPipelineInfo& info,
-    WMT::BinaryArchive archive, bool& outArchiveHit,
+    WMT::Archive archive, bool& outArchiveHit,
     const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr);
 
 // Serializes the per-device MTL4PipelineDataSetSerializer binaries to `path`

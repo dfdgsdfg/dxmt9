@@ -43,14 +43,6 @@ void countStretchFullscreen();
 void countCommandBuffer();
 void countGpuCommandBufferError();
 void countMetalBuffer(std::size_t bytes);
-// R-BACK-39.2 (Task B11, L1 subset) — frame-graph observe-path counters,
-// driven from FrameGraphBackend's observe path
-// (render/framegraph_backend.cpp). built/coalesced/dead/memoryless read the
-// built FrameGraph + OptimizerStats that runOptimizer produces per observed
-// chunk; the dump counter bumps once per observe export. DEFERRED to L2/
-// on-device (no L1 callsite, would fail audit_perf_counter_callsites.py):
-// framegraph_icb_* and
-// framegraph_virtual_attachment_misclassification_stale_persistent.
 void countPipelineBuild();
 void countPipelineCacheHit(PipelineKind kind);
 void countPipelineCacheMiss(PipelineKind kind);
@@ -337,32 +329,7 @@ void countRenderPassStoreActionDepth(std::uint32_t action);
 void countRenderPassStoreActionStencil(std::uint32_t action);
 // R-VERIF / command-chunk boundary B2 — wall-clock latency of one
 // commit_chunk()
-// round trip (PE -> unix import/replay/queue submit -> return). Sampled
-// at dxmt9c_device_commit_chunk in device_c_chunk_replay.cpp. This excludes
-// asynchronous encode and GPU work after the call returns, but includes
-// importer validation, handle/resource marking, record replay, and queued
-// draw submission construction.
-// Commit-replay offload path: CPU cost of the
-// deferred replayRawChunk() call on the ReplayOffloadWorker thread. See
-// device_c_replay_offload.{hpp,cpp} and the commit-chunk offload branch in
-// device_c_chunk_replay.cpp.
-// ReplayOffloadQueue::depth() sampled just before each push(), mirroring
-// countEncodeDequeueReadyDepth's "depth before pop" convention.
-// Drain-fence prologue (drainDeferredReplay in device_c_replay_offload.cpp):
-// every direct (non-commit_chunk) dxmt9c_device_* bridge call fences on a
-// non-empty ReplayOffloadQueue before issuing its own PE-side effect, so app
-// reads/writes observe offload-replayed state in program order. Counted only
-// on the non-empty-queue path (queue().depth() == 0 is a plain return with
-// no counter touch), mirroring countPresentBoundaryDeferredWait's
-// count-only-when-actually-waited convention.
-// Offload backpressure attribution (count-only-when-actually-waited for the
-// push/idle pair; commit-app is the app thread's full offload-branch wall).
-// presentWait is broken out because the parent timer includes a blocking wait;
-// leaving it lumped overstates the CPU terms.
-// Of that mark phase, how much was spent acquiring the CommandQueue mutex.
-// Wired into both the legacy markChunkResources path and the default
-// markChunkResourcesAndCaptureBufferBindings path (2026-08-20; the latter was
-// previously unwired and always reported 0 for this counter).
+// DirectWire chunk-commit and wait attribution helpers.
 // Sub-phase split of commit_chunk_phase_mark_cpu_ms itself, attributing the
 // mark phase's ~56.5us/call (GT2, 62% of the sync half) to its three PE-side
 // owners: the resolved-handle dedup loop, the upperDevice mark/capture call

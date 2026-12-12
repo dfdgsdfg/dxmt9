@@ -264,7 +264,7 @@ std::string makeGammaApplyFragmentSource(u64 variantHash, bool forceOpaqueAlpha)
   return out.str();
 }
 
-// Library / BinaryArchive constructors moved to dxmt9_shader_archive.mm so
+// Library / Archive constructors moved to dxmt9_shader_archive.mm so
 // dxmt9_shader_sources.cpp stays pure C++.
 
 std::string makeShaderPrelude(const ShaderPreludeOptions& options) {

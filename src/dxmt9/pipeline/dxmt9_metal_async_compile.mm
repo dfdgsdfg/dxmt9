@@ -412,7 +412,7 @@ MTL4RenderPipelineDescriptor* newMetal4RenderPipelineDescriptor(
 }
 
 API_AVAILABLE(macos(26.0))
-id<MTLRenderPipelineState> tryLookupMetal4Archive(WMT::BinaryArchive archive,
+id<MTLRenderPipelineState> tryLookupMetal4Archive(WMT::Archive archive,
                                                   MTL4RenderPipelineDescriptor* desc) {
   if (!archive || !desc) {
     return nil;
@@ -439,7 +439,7 @@ id<MTLRenderPipelineState> tryLookupMetal4Archive(WMT::BinaryArchive archive,
 }
 
 API_AVAILABLE(macos(26.0))
-MTL4CompilerTaskOptions* makeTaskOptionsForArchive(WMT::BinaryArchive archive) {
+MTL4CompilerTaskOptions* makeTaskOptionsForArchive(WMT::Archive archive) {
   if (!archive) {
     return nil;
   }
@@ -580,7 +580,7 @@ void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
   if (onDone) onDone({});
 }
 
-WMT::Reference<WMT::BinaryArchive> loadMetal4Archive(WMT::Device device, const std::string& path,
+WMT::Reference<WMT::Archive> loadMetal4Archive(WMT::Device device, const std::string& path,
                                                      std::int64_t* outErrorCode) {
   if (outErrorCode) *outErrorCode = 0;
   id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
@@ -626,13 +626,13 @@ WMT::Reference<WMT::BinaryArchive> loadMetal4Archive(WMT::Device device, const s
         }
         vec = std::move(loadedDeltas);
       }
-      return metal_direct::adoptNewRetained<WMT::BinaryArchive>(base);
+      return metal_direct::adoptNewRetained<WMT::Archive>(base);
     }
   }
   return {};
 }
 
-void releaseMetal4ArchiveDeltas(WMT::BinaryArchive base) noexcept {
+void releaseMetal4ArchiveDeltas(WMT::Archive base) noexcept {
   if (!base) {
     return;
   }
@@ -654,7 +654,7 @@ void releaseMetal4ArchiveDeltas(WMT::BinaryArchive base) noexcept {
 
 WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
     WMT::Device device, const Metal4RenderStageFunctions& stages, const WMTRenderPipelineInfo& info,
-    WMT::BinaryArchive archive, bool& outArchiveHit,
+    WMT::Archive archive, bool& outArchiveHit,
     const shaders::VertexDescriptorSpec* vertexDescriptor) {
   outArchiveHit = false;
   if (!device || !stages.vertexLibrary) {

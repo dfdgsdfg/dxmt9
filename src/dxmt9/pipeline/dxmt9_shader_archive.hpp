@@ -1,6 +1,6 @@
 #pragma once
 
-// Shader-cache / binary-archive service. Holds the WMT::BinaryArchive
+// Shader-cache / MTL4Archive service. Holds the WMT::Archive
 // reference + on-disk cache path, and persists the archive on
 // destruction. Previously the persist step lived inside
 // CommandQueue::~CommandQueue — moved here so the execution service
@@ -57,10 +57,10 @@ bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibDa
 // Open the on-disk shader binary archive; archiveOut is assigned the result
 // (possibly empty on failure).
 void initShaderArchive(WMT::Device& device, const std::string& path,
-                       WMT::Reference<WMT::BinaryArchive>& archiveOut);
+                       WMT::Reference<WMT::Archive>& archiveOut);
 
 // Value-returning overload for in-place member initialization.
-WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path);
+WMT::Reference<WMT::Archive> initShaderArchive(WMT::Device device, const std::string& path);
 
 class Archive {
 public:
@@ -83,7 +83,7 @@ public:
   Archive& operator=(Archive&&) = delete;
 
   bool valid() const noexcept { return static_cast<bool>(ref_); }
-  WMT::Reference<WMT::BinaryArchive>& reference() noexcept { return ref_; }
+  WMT::Reference<WMT::Archive>& reference() noexcept { return ref_; }
   const std::string& path() const noexcept { return path_; }
 
   // R-BACK-3.9 — begin the async Full-mode load. Sets path() to `path`
@@ -115,7 +115,7 @@ private:
   void triggerSave(const char* reason);
 
   WMT::Reference<WMT::Device> device_{};
-  WMT::Reference<WMT::BinaryArchive> ref_{};
+  WMT::Reference<WMT::Archive> ref_{};
   std::string path_{};
   bool baseExistedOnLoad_ = false;
 
