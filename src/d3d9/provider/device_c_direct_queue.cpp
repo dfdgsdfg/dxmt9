@@ -12,6 +12,9 @@ constexpr std::uint32_t kD3DUsageDynamic = 0x00000200u;
 constexpr std::uint32_t kD3DLockReadOnly = 0x00000010u;
 constexpr std::uint32_t kD3DLockNoOverwrite = 0x00001000u;
 constexpr std::uint32_t kD3DLockDiscard = 0x00002000u;
+
+}  // namespace
+
 bool textureEligibleForInlineUnlockStaging(const D9CTexture* tex, std::uint32_t level) noexcept {
   if (!tex || !tex->obj || !tex->device || !tex->device->directWireEnabled || tex->palettized ||
       tex->sharedOpened) {
@@ -24,8 +27,6 @@ bool textureEligibleForInlineUnlockStaging(const D9CTexture* tex, std::uint32_t 
   const auto expectedBytes = tex->obj->levelExpectedByteSize(level);
   return expectedBytes > 0u && expectedBytes <= 16u * 1024u * 1024u;
 }
-
-}  // namespace
 
 bool drainDirectQueue(D9CDevice* device) {
   if (!device) return true;
@@ -326,19 +327,6 @@ std::int32_t pollDirectWireQueryDataWithHint(D9CQuery* query, void* data, std::u
     }
   }
   return result;
-}
-
-bool textureEligibleForInlineUnlockStaging(const D9CTexture* tex, std::uint32_t level) noexcept {
-  if (!tex || !tex->obj || !tex->device || !tex->device->directWireEnabled || tex->palettized ||
-      tex->sharedOpened) {
-    return false;
-  }
-  const auto& desc = tex->obj->desc();
-  if ((desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u) {
-    return false;
-  }
-  const auto expectedBytes = tex->obj->levelExpectedByteSize(level);
-  return expectedBytes > 0u && expectedBytes <= 16u * 1024u * 1024u;
 }
 
 }  // namespace dxmt9::d3d9

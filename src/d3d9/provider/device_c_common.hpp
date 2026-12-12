@@ -711,13 +711,6 @@ struct SharedUploadChunkRecordInput {
   std::uint32_t recordIndex = 0u;
   std::span<const std::uint8_t> zeroCopyEligible{};
 };
-bool prepareSharedUploadRingRangesForIngress(D9CDevice* device, const D9CBufferRangeUpload* ranges,
-                                             std::uint32_t rangeCount,
-                                             std::uint32_t newProducerOffset,
-                                             std::uint32_t recordIndex,
-                                             dxmt9::direct_wire::DirectInStreamUpload& outUpload,
-                                             std::span<const std::uint8_t> zeroCopyEligible = {},
-                                             bool* outUsedZeroCopy = nullptr) noexcept;
 // Batched chunk preparation: acquires bufferArena_ once across all upload
 // records in a chunk instead of once per COMMIT_SHARED_UPLOAD_RANGES record.
 bool prepareSharedUploadRingChunkBatchForIngress(

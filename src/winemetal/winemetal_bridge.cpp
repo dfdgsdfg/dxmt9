@@ -116,17 +116,12 @@ struct BridgeState {
   const WCHAR* module_name = nullptr;
   BridgeLocatorMode locator_mode = BridgeLocatorMode::AppLocal;
   HMODULE ntdll = nullptr;
-  WineUnloadUnixLibFn unload_unix_lib = nullptr;
   WineUnixCallDispatcherVar dispatcher = nullptr;
-  WineUnixCallDispatcherVar fallback_dispatcher = nullptr;
-  WineInitUnixCallFn init_unix_call = nullptr;
   NtQueryVirtualMemoryFn nt_query_virtual_memory = nullptr;
   RtlDosPathNameToNtPathNameWithStatusFn rtl_dos_to_nt_path = nullptr;
   RtlFreeUnicodeStringFn rtl_free_unicode_string = nullptr;
-  unixlib_handle_t* unixlib_handle_ptr = nullptr;
   unixlib_module_t module = 0;
   unixlib_handle_t handle = 0;
-  unixlib_handle_t fallback_handle = 0;
   NTSTATUS status = DXMT9_STATUS_NOT_SUPPORTED;
 };
 
@@ -404,8 +399,6 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_query_get_wire_identity:
       return BridgeClass::Query;
 
-      return BridgeClass::StateBlock;
-
     case BridgeOpcode::dxmt9c_trace_clock_probe:
     case BridgeOpcode::dxmt9c_device_trace_batch:
     case BridgeOpcode::dxmt9c_device_diagnostic_report:
@@ -435,12 +428,8 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
     case BridgeOpcode::dxmt9c_device_present:
       detail = BridgeDetail::Present;
       return true;
-      detail = BridgeDetail::Present;
-      return true;
     case BridgeOpcode::dxmt9c_swapchain_present:
       detail = BridgeDetail::SwapchainPresent;
-      return true;
-      detail = BridgeDetail::Clear;
       return true;
     case BridgeOpcode::dxmt9c_device_create_texture:
     case BridgeOpcode::dxmt9c_device_create_cube_texture:
@@ -847,10 +836,6 @@ void initializeBridgeState(BridgeState& state) {
                    reinterpret_cast<void*>(state.dispatcher));
   }
 
-  state.init_unix_call = resolveProc<WineInitUnixCallFn>(state.ntdll, "__wine_init_unix_call");
-  state.unixlib_handle_ptr = dxmt9::util::resolveModuleSymbol<unixlib_handle_t*>(
-      reinterpret_cast<void*>(state.ntdll), "__wine_unixlib_handle");
-  state.unload_unix_lib = resolveProc<WineUnloadUnixLibFn>(state.ntdll, "__wine_unload_unix_lib");
   state.nt_query_virtual_memory =
       resolveProc<NtQueryVirtualMemoryFn>(state.ntdll, "NtQueryVirtualMemory");
   state.rtl_dos_to_nt_path = resolveProc<RtlDosPathNameToNtPathNameWithStatusFn>(
