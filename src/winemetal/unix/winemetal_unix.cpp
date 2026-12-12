@@ -1,6 +1,6 @@
 #if defined(WINE_UNIX_LIB)
 #include "../wineunixlib.h"
-#include "../../dxmt9/dxmt9_provider_shader_handlers.hpp"
+#include "../../dxmt9/shader/dxmt9_provider_shader_handlers.hpp"
 #include "../winemetal_thunks.hpp"
 #include "dxmt9_bridge_ops.generated.h"
 

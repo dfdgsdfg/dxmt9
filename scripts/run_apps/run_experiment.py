@@ -166,7 +166,7 @@ class ExperimentApp:
     # result.json:launcher_env.
     launcher_env: dict[str, str] = field(default_factory=dict)
     # Optional probe-level expected-range gate. Each entry maps a counter
-    # key (matching kCounterTable in src/dxmt9/dxmt9_perf_counters.cpp) to
+    # key (matching kCounterTable in src/dxmt9/perf/dxmt9_perf_counters.cpp) to
     # an inclusive {min, max} range. Either bound may be omitted. Absent
     # counters are treated as 0 so min-bound checks still fire on a
     # regression to zero.

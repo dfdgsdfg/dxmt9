@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/dxmt9_capture.hpp"
+#include "../../../src/dxmt9/perf/dxmt9_capture.hpp"
 
 #include <cstdlib>
 #include <iostream>

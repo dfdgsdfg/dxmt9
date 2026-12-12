@@ -1,7 +1,7 @@
 #include "device_c_provider_api.hpp"
 #include "d3d9_pe_trace.hpp"
 
-#include "dxmt9/dxmt9_trace.hpp"
+#include "dxmt9/tracing/dxmt9_trace.hpp"
 #include "dxmt9/observations/diagnostic_sink.hpp"
 
 #include <array>

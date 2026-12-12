@@ -17,7 +17,7 @@
 // boundary, replacing the old process-global offloadCommitReplayEnabled()
 // check that incorrectly suppressed the boundary for every present in the
 // process).
-#include "../../../src/dxmt9/dxmt9_command_queue.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_command_queue.hpp"
 
 #include <atomic>
 #include <chrono>

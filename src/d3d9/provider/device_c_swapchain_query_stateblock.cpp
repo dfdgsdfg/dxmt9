@@ -1,16 +1,16 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
-#include "dxmt9/dxmt9_trace_bindings.hpp"
-#include "dxmt9/dxmt9_wait_trace.hpp"
-#include "dxmt9/dxmt9_cpu_supply_trace.hpp"
+#include "dxmt9/tracing/dxmt9_trace_bindings.hpp"
+#include "dxmt9/perf/dxmt9_wait_trace.hpp"
+#include "dxmt9/perf/dxmt9_cpu_supply_trace.hpp"
 #include "util/config/config.hpp"
 
 // Needed so dxmt9c_stateblock_apply can mark the per-frequency uniform
 // DirtyState on the queue. A state-block apply is bulk state mutation
 // that bypasses per-record dirty marking; flagging every DirtyBit
 // matches Wine's "stateblock apply re-derives derived state" oracle.
-#include "dxmt9/dxmt9_device.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
 
 #include <new>
 

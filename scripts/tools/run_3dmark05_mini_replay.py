@@ -1176,7 +1176,7 @@ def draw_cull_mode(state: dict[str, Any]) -> int:
 def draw_fs_volatile(state: dict[str, Any], ordinal: int) -> tuple[int, float]:
     """The subset of per-draw state that feeds the fragment-stage FsVolatile
     binding: (alphaTest, alphaRef). Mirrors makeFsVolatile/buildFsVolatile
-    (src/dxmt9/dxmt9_draw_state.cpp:514-543): alphaTest folds enable+func into
+    (src/dxmt9/shader/dxmt9_draw_state.cpp:514-543): alphaTest folds enable+func into
     one field (0 = alpha test disabled, otherwise the raw D3DCMPFUNC), and
     alphaRef is the raw RS_ALPHA_REF byte scaled by 1.0f/255.0f. sampleMask
     is not part of this tuple -- mini-replay is always single-sample, so the

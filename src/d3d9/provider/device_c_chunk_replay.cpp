@@ -1,6 +1,6 @@
 #include "device_c_provider.hpp"
 #include "device_c_direct_wire_ingress.hpp"
-#include "dxmt9/dxmt9_device.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
 #include "util/log/log.hpp"
 #include "util/config/config.hpp"
 

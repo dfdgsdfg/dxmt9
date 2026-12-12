@@ -29,9 +29,9 @@
 //     here.
 //   - No Metal device is created.
 //
-// See: `src/dxmt9/dxmt9_shader_sources.hpp`,
-// `src/dxmt9/dxmt9_draw_shader.hpp`, `src/dxmt9/dxmt9_ffp_shaders.hpp`,
-// `src/dxmt9/dxmt9_shader_translator.hpp`,
+// See: `src/dxmt9/shader/dxmt9_shader_sources.hpp`,
+// `src/dxmt9/shader/dxmt9_draw_shader.hpp`, `src/dxmt9/shader/dxmt9_ffp_shaders.hpp`,
+// `src/dxmt9/shader/dxmt9_shader_translator.hpp`,
 // `tests/native/backend/argbuf_hybrid_msl_spec.cpp` (fixture pattern),
 // `tests/native/backend/ffp_key_determinism_spec.cpp` (key-side guard).
 
@@ -49,10 +49,10 @@
 #include <vector>
 
 #include "dxmt9/core.hpp"
-#include "../../../src/dxmt9/dxmt9_draw_shader.hpp"
-#include "../../../src/dxmt9/dxmt9_ffp_shaders.hpp"
-#include "../../../src/dxmt9/dxmt9_shader_sources.hpp"
-#include "../../../src/dxmt9/dxmt9_shader_translator.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_draw_shader.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_ffp_shaders.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_shader_sources.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_shader_translator.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;

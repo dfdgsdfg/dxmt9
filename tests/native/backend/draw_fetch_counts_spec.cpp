@@ -1,4 +1,4 @@
-#include "dxmt9/dxmt9_draw_fetch_counts.hpp"
+#include "dxmt9/metal/dxmt9_draw_fetch_counts.hpp"
 
 #include <algorithm>
 #include <array>

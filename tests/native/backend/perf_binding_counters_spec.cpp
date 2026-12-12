@@ -1,4 +1,4 @@
-#include "dxmt9/dxmt9_perf_counters.hpp"
+#include "dxmt9/perf/dxmt9_perf_counters.hpp"
 
 #include <array>
 #include <cstdint>

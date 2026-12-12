@@ -189,7 +189,7 @@ class TestSupply(unittest.TestCase):
         self.assertEqual(supply.analyze(meta, rows, 1), expected)
 
     def test_supply_event_schema_order(self):
-        header = (ROOT/'src/dxmt9/dxmt9_cpu_supply_trace.hpp').read_text()
+        header = (ROOT/'src/dxmt9/perf/dxmt9_cpu_supply_trace.hpp').read_text()
         body = re.search(r'enum class Event[^\{]*\{(.*?)\};', header, re.S)[1]
         names = [s.strip() for s in body.split(',') if s.strip()]
         snake = [re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower()

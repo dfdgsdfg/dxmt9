@@ -7,7 +7,7 @@
 // None of these functions touch a Metal device or the filesystem, so
 // this spec runs without a GPU.
 
-#include "../../../src/dxmt9/dxmt9_archive_prewarm.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_archive_prewarm.hpp"
 
 #include <cstdint>
 #include <exception>

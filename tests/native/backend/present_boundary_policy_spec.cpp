@@ -10,7 +10,7 @@
 // legacy presentBoundaryWaitsForPresentCompletion lambda); only an
 // explicit "0" demotes us to the lower-priority branches.
 
-#include "../../../src/dxmt9/dxmt9_presenter.hpp"
+#include "../../../src/dxmt9/present/dxmt9_presenter.hpp"
 
 #include <cstdint>
 #include <exception>

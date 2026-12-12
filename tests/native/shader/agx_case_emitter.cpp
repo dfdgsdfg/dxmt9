@@ -1,7 +1,7 @@
 #include "dxmt9/core.hpp"
-#include "../../../src/dxmt9/dxmt9_d3d9_bytecode.hpp"
-#include "../../../src/dxmt9/dxmt9_draw_shader.hpp"
-#include "../../../src/dxmt9/dxmt9_ffp_shaders.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_draw_shader.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_ffp_shaders.hpp"
 
 #include <cstdint>
 #include <cstdio>

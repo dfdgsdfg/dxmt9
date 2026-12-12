@@ -3,7 +3,7 @@
 // (Async > SyncOnSubmit > PreAcquire > Sync) and the "0" / empty-string
 // treatment of the three DXMT9_PRESENT_* env strings.
 
-#include "../../../src/dxmt9/dxmt9_presenter.hpp"
+#include "../../../src/dxmt9/present/dxmt9_presenter.hpp"
 
 #include <cstdint>
 #include <exception>

@@ -3,9 +3,9 @@
 #import <mach/mach_time.h>
 #import <CommonCrypto/CommonDigest.h>
 
-#include "../src/dxmt9/dxmt9_trace.hpp"
-#include "../src/dxmt9/dxmt9_trace_gpu_bridge.hpp"
-#include "../src/dxmt9/dxmt9_metal_handle.hpp"
+#include "../src/dxmt9/tracing/dxmt9_trace.hpp"
+#include "../src/dxmt9/tracing/dxmt9_trace_gpu_bridge.hpp"
+#include "../src/dxmt9/metal/dxmt9_metal_handle.hpp"
 
 #include <algorithm>
 #include <array>

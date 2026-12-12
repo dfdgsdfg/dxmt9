@@ -18,7 +18,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-PERF_DIR = REPO_ROOT / "src" / "dxmt9"
+PERF_DIR = REPO_ROOT / "src" / "dxmt9" / "perf"
 INTERNAL_HEADER = PERF_DIR / "dxmt9_perf_counters_internal.hpp"
 REPORT_SOURCE = PERF_DIR / "dxmt9_perf_counters_report.cpp"
 IMPLEMENTATION_GLOB = "dxmt9_perf_counters*.cpp"

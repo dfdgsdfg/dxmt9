@@ -1,10 +1,10 @@
 #import <Metal/Metal.h>
 
-#include "../../../src/dxmt9/dxmt9_blit_encoders.hpp"
-#include "../../../src/dxmt9/dxmt9_command_queue.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_blit_encoders.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_command_queue.hpp"
 #include "dxmt9/device_c.h"
-#include "../../../src/dxmt9/dxmt9_perf_counters.hpp"
-#include "../../../src/dxmt9/dxmt9_direct_metal_backend_internal.hpp"
+#include "../../../src/dxmt9/perf/dxmt9_perf_counters.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_direct_metal_backend_internal.hpp"
 
 #include <array>
 #include <atomic>

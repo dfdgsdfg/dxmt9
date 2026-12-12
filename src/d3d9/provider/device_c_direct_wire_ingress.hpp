@@ -2,7 +2,7 @@
 
 #include "device_c_chunk_registry.hpp"
 #include "device_c_chunk_validate.hpp"
-#include "../dxmt9/dxmt9_direct_encode_queue.hpp"
+#include "../dxmt9/metal/dxmt9_direct_encode_queue.hpp"
 #include "dxmt9/core_snapshots.hpp"
 
 struct D9CDevice;

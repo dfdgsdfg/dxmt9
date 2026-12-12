@@ -1,0 +1,173 @@
+#pragma once
+
+// DirectWire execution service. One encode consumer owns Metal state; completion
+// callbacks advance the GPU waterline before any backing can be reclaimed.
+#include "dxmt9_metal_handle.hpp"
+#include "dxmt9_direct_encode_queue.hpp"
+#include "dxmt9_direct_encode_state.hpp"
+#include "dxmt9_metal4_backend.hpp"
+#include "../shader/dxmt9_pipeline_cache.hpp"
+#include "../present/dxmt9_present_policy.hpp"
+#include "../present/dxmt9_presenter.hpp"
+#include "../resources/dxmt9_residency_set.hpp"
+#include "../resources/dxmt9_resource_pool.hpp"
+#include "../shader/dxmt9_shader_archive.hpp"
+#include "../resources/dxmt9_transient_resource_arena.hpp"
+#include "dxmt9/wsi_surface_protocol.hpp"
+#include "dxmt9/query_end_marker.hpp"
+#include "dxmt9/query_occlusion.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <thread>
+#include <vector>
+
+namespace dxmt9 {
+namespace resources {
+class Initializer;
+}
+// Pure present frame-latency and boundary policy helpers live in
+// dxmt9_present_policy.hpp.
+
+class CommandQueue {
+public:
+  CommandQueue(WMT::Device device, core::BackendLimits limits);
+  ~CommandQueue();
+  CommandQueue(const CommandQueue&) = delete;
+  CommandQueue& operator=(const CommandQueue&) = delete;
+
+  bool started() const noexcept { return static_cast<bool>(metal4_); }
+  direct_wire::ExecutionLane executionLane() const noexcept {
+    return direct_wire::ExecutionLane::DirectWireEncode;
+  }
+  direct_wire::DirectWireSlabPool& directWireSlabPool() noexcept { return directWireSlabPool_; }
+  direct_wire::DirectEncodeQueue& directEncodeQueue() noexcept { return directEncodeQueue_; }
+  bool drainDirectEncodeQueue();
+  void resetDirectEncodeState() { resetDirectEncodeState({}); }
+  void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults);
+  void runDirectWireEncodeLoop();
+  void completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
+                               bool succeeded);
+
+  WMT::Device device() const noexcept { return device_; }
+  resources::Pool& pool() noexcept { return pool_; }
+  pipeline::Cache& pipelineCache() noexcept { return pipelineCache_; }
+  shaders::Archive& shaderArchive() noexcept { return shaderArchive_; }
+  ResidencySetTracker& residencySet() noexcept { return residencySet_; }
+  bool usesFullResidencySet() const noexcept { return residencySet_.active(); }
+  void commitResidencySetIfDirty() noexcept { residencySet_.commitIfDirty(); }
+  metal4::Metal4Context* metal4() noexcept { return metal4_.get(); }
+  const core::BackendLimits& limits() const noexcept { return limits_; }
+
+  struct InitializerFlush {
+    WMT::Event event{};
+    std::uint64_t value = 0;
+    bool didFlush = false;
+  };
+  InitializerFlush flushInitializerUploads();
+  bool hasPendingInitializerUploads() const noexcept;
+  void uploadTextureLevel(core::TextureHandle handle, std::uint32_t level, std::uint32_t width,
+                          std::uint32_t height, std::uint32_t depth, std::uint32_t pitch,
+                          std::uint32_t slicePitch, std::span<const std::uint8_t> bytes);
+  bool supportsManagedTextureMirrorRelease() const noexcept { return pool_.hasUnifiedMemory(); }
+  bool readbackManagedTextureLevel(core::TextureHandle handle, std::uint32_t level,
+                                   std::uint32_t width, std::uint32_t height, std::uint32_t depth,
+                                   std::uint32_t pitch, std::uint32_t slicePitch,
+                                   std::span<std::uint8_t> dst);
+  void initializeTextureZero(core::TextureHandle handle);
+  core::HResult generateTextureMipSublevels(core::TextureHandle handle);
+  using TransientBufferSlice = transient::BufferSlice;
+  using TransientBufferReservation = transient::BufferReservation;
+  TransientBufferReservation reserveTransientBuffer(std::size_t size, std::size_t alignment,
+                                                    std::uint64_t seqId);
+  void* mapBuffer(core::BufferHandle handle, std::uint32_t flags);
+  bool readbackSurface(const core::ReadbackDesc&, core::ReadbackPixels&);
+  void submitFlush();
+  bool waitDirectEncodeSeq(std::uint64_t waitSeq);
+  core::HResult waitForVBlank();
+  std::uint64_t queryQueueIdentity() const noexcept { return queryQueueIdentity_; }
+  query::Progress queryProgress() noexcept;
+  query::Poll pollQueryFence(const query::EndReceipt&, bool flush) noexcept;
+  query::EndReceipt publishQueryEnd() noexcept;
+  void waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32_t latency,
+                                  std::uint32_t backBufferCount, bool displaySyncEnabled);
+  void abortPresentOrdinalWaits();
+  void notePresentDequeued(std::uint64_t seqId);
+  void noteOrphanBlitSubmitted() noexcept;
+  void completeOrphanBlit(bool succeeded) noexcept;
+  wsi::QuiescenceDisposition beginWsiQuiescence() noexcept;
+  wsi::QuiescenceDisposition beginFinalWsiQuiescence() noexcept;
+  void endWsiQuiescence() noexcept;
+  void requestSchedulingStopLocked() noexcept;
+
+  core::PresentId registerPresenter(Presenter*) noexcept;
+  void unregisterPresenter(core::PresentId) noexcept;
+  Presenter* lookupPresenter(core::PresentId) const;
+  void stashDrawableToken(core::PresentId, std::shared_ptr<PresentDrawableToken>);
+  std::shared_ptr<PresentDrawableToken> takeDrawableToken(core::PresentId);
+
+  std::mutex mutex_;
+  std::atomic<std::uint64_t> completedSeqId_{0};
+  std::uint64_t completedSeqIdAcquire() const noexcept {
+    return completedSeqId_.load(std::memory_order_acquire);
+  }
+
+private:
+  direct_wire::DirectWireSlabPool directWireSlabPool_;
+  direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
+  // Queue progress exposes FIFO ordinals (including CPU mutations), not
+  // encoded chunk sequences. Publish the latter only after tail submission.
+  std::atomic<std::uint64_t> directEncodedSeqId_{0};
+  std::atomic<std::uint64_t> orphanBlitSubmitted_{0};
+  std::atomic<std::uint64_t> orphanBlitCompleted_{0};
+  std::atomic<bool> orphanCbActive_{false};
+  direct_wire::DirectEncodeDefaults directEncodeDefaults_{};  // Protected by mutex_.
+  std::atomic<bool> directEncodeResetPending_{false};
+  std::atomic<bool> queryPendingTerminal_{false};
+  std::condition_variable presentCompletedCv_;
+  bool stop_ = false;
+  bool wsiQuiescenceActive_ = false;
+  bool presentOrdinalAborted_ = false;
+  std::uint64_t completedPresentOrdinal_ = 0;
+  std::uint64_t presentCompletedSeqId_ = 0;
+  const std::uint64_t queryQueueIdentity_;
+  WMT::Reference<WMT::Device> device_;
+  core::BackendLimits limits_;
+  ResidencySetTracker residencySet_{};
+  std::unique_ptr<metal4::Metal4Context> metal4_;
+  resources::Pool pool_;
+  pipeline::Cache pipelineCache_;
+  shaders::Archive shaderArchive_;
+  std::unique_ptr<resources::Initializer> initializer_;
+  transient::ResourceArena transientArena_;
+  std::thread directEncodeThread_;
+
+  struct PresenterSlot {
+    Presenter* presenter = nullptr;
+    std::uint32_t generation = 0;
+    std::int32_t nextFree = -1;
+    detail::SingleUseTokenSlot<PresentDrawableToken> pendingToken{};
+  };
+  static constexpr std::uint64_t encodePresentId(std::uint32_t slot,
+                                                 std::uint32_t generation) noexcept {
+    return (std::uint64_t(generation) << 32) | (std::uint64_t(slot) + 1);
+  }
+  static constexpr std::uint32_t decodePresentIdSlot(core::PresentId id) noexcept {
+    return std::uint32_t((id.value & 0xffffffffull) - 1);
+  }
+  static constexpr std::uint32_t decodePresentIdGeneration(core::PresentId id) noexcept {
+    return std::uint32_t(id.value >> 32);
+  }
+  mutable std::mutex presenterRegistryMutex_;
+  std::vector<PresenterSlot> presenterSlots_;
+  std::int32_t presenterFreeHead_ = -1;
+  bool testOnlyFailNextPresenterRegistration_ = false;
+};
+}  // namespace dxmt9

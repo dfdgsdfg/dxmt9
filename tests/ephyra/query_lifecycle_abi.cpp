@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "query_lifecycle_abi.h"
 #include "../../include/dxmt9/query_occlusion.hpp"
-#include "../../src/dxmt9/dxmt9_direct_wire_predicates.hpp"
+#include "../../src/dxmt9/metal/dxmt9_direct_wire_predicates.hpp"
 
 #include <array>
 #include <cstdint>

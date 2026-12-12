@@ -1,6 +1,6 @@
 #include "core_spec_fixtures.hpp"
 
-#include "../../../src/dxmt9/dxmt9_device.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_device.hpp"
 
 #include <array>
 #include <cstdint>

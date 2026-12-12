@@ -1,5 +1,5 @@
 #include "device_c_provider.hpp"
-#include "dxmt9/dxmt9_device.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
 #include "util/config/config.hpp"
 #include <cstdlib>
 #include <limits>

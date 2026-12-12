@@ -1,7 +1,7 @@
 #pragma once
 
 #include "dxmt9/core.hpp"
-#include "../dxmt9/dxmt9_query_timeline_observer.hpp"
+#include "../dxmt9/perf/dxmt9_query_timeline_observer.hpp"
 #include "util/log/log.hpp"
 
 #include <array>

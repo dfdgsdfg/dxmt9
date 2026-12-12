@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/dxmt9_trace_gpu.hpp"
+#include "../../../src/dxmt9/tracing/dxmt9_trace_gpu.hpp"
 
 #include <cstdint>
 #include <iostream>

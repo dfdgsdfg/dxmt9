@@ -2,7 +2,7 @@
 //
 // These tests pin the contract of the C1-owned dirty tracker
 // (`dxmt9::uniform::DirtyState` + `apply*` helpers in
-// `src/dxmt9/dxmt9_uniform_dirty.hpp`) so that:
+// `src/dxmt9/shader/dxmt9_uniform_dirty.hpp`) so that:
 //   - the bitmask granularity matches §3.1 of the requirements
 //   - each apply* helper ORs in only the matching bit
 //   - constant-set helpers update the per-stage high-water counter
@@ -12,7 +12,7 @@
 //
 // The dirty tracker is a pure value transform; no Metal / Wine / queue
 // state is required, so this is a free-standing native unit test.
-#include "../../../src/dxmt9/dxmt9_uniform_dirty.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_uniform_dirty.hpp"
 
 #include <array>
 #include <cstdint>

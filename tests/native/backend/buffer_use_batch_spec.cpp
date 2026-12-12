@@ -2,9 +2,9 @@
 // synthetic WMT handles because the pool's arena and rename-ring policy are
 // the subject under test; no Metal device is required.
 
-#include "../../../src/dxmt9/dxmt9_buffer_use_batch.hpp"
-#include "../../../src/dxmt9/dxmt9_resource_pool.hpp"
-#include "../../../src/dxmt9/dxmt9_metal_types.h"
+#include "../../../src/dxmt9/resources/dxmt9_buffer_use_batch.hpp"
+#include "../../../src/dxmt9/resources/dxmt9_resource_pool.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_metal_types.h"
 
 #include <array>
 #include <cstdint>

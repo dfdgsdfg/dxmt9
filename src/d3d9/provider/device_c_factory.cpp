@@ -1,11 +1,11 @@
 #include "dxmt9/core_low4gb_backing.hpp"
-#include "dxmt9/dxmt9_trace_bindings.hpp"
+#include "dxmt9/tracing/dxmt9_trace_bindings.hpp"
 #include "device_c_provider.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 
-#include "dxmt9/dxmt9_device.hpp"
-#include "dxmt9/dxmt9_perf_counters.hpp"
-#include "../dxmt9/dxmt9_metal_handle.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
+#include "dxmt9/perf/dxmt9_perf_counters.hpp"
+#include "../dxmt9/metal/dxmt9_metal_handle.hpp"
 #include "util/log/log.hpp"
 
 #include <cstring>

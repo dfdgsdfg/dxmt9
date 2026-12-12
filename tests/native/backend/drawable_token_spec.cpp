@@ -1,5 +1,5 @@
-#include "../../../src/dxmt9/dxmt9_drawable_token_state.hpp"
-#include "../../../src/dxmt9/dxmt9_presenter.hpp"
+#include "../../../src/dxmt9/present/dxmt9_drawable_token_state.hpp"
+#include "../../../src/dxmt9/present/dxmt9_presenter.hpp"
 
 #include <exception>
 #include <iostream>

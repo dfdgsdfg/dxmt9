@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/dxmt9_query_poll_observer.hpp"
+#include "../../../src/dxmt9/perf/dxmt9_query_poll_observer.hpp"
 #include "device_c_query_receipt_observer.hpp"
 #include "../../../src/dxmt9/observations/perf_snapshot.hpp"
 #include <cassert>

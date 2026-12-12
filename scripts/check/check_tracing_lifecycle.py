@@ -154,7 +154,7 @@ def main() -> int:
                 f"batch counterexample no longer targets {invariant}")
     require("persistBatch" in transport_test and "mayRearmDiagnostic" in transport_test,
             "slow/failed persistence and retained-owner fixture are missing")
-    controller = read(ROOT / "src/dxmt9/dxmt9_trace.cpp")
+    controller = read(ROOT / "src/dxmt9/tracing/dxmt9_trace.cpp")
     for fragment in ("persistBatch(events", "mayRearmDiagnostic", "controller_done", "drain_done", "decideDiagnosticCompletion", "outcome.compare_exchange_strong",
                      "lockDiagnosticBefore(lock, deadline)", "stop_waiters", "finish_async_drain"):
         require(fragment in controller, f"retained diagnostic deadline owner lost {fragment}")

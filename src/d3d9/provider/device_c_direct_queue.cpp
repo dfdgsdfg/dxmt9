@@ -1,8 +1,8 @@
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
-#include "dxmt9/dxmt9_device.hpp"
-#include "../dxmt9/dxmt9_mutation_offload_predicates.hpp"
-#include "../dxmt9/dxmt9_query_policy.hpp"
+#include "dxmt9/metal/dxmt9_device.hpp"
+#include "../dxmt9/resources/dxmt9_mutation_offload_predicates.hpp"
+#include "../dxmt9/metal/dxmt9_query_policy.hpp"
 
 namespace dxmt9::d3d9 {
 namespace {

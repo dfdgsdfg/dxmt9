@@ -1,0 +1,223 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+#include "dxmt9_shader_archive.hpp"
+
+#include "dxmt9_metal_async_compile.hpp"
+#include "../metal/dxmt9_metal_direct.hpp"
+#include "../perf/dxmt9_perf_counters.hpp"
+#include "dxmt9_shader_sources.hpp"
+#include "../../winemetal/unix/winemetal_shader_compile_profile.hpp"
+#include "util/log/log.hpp"
+
+#include <cstdlib>
+#include <dispatch/dispatch.h>
+#include <string_view>
+#include <utility>
+
+namespace dxmt9::shaders {
+
+WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string& source) {
+  return metal_async::compileLibrarySync(device, source);
+}
+
+WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
+                                                 std::span<const std::uint8_t> metallibData) {
+  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
+  if (!mtlDev || metallibData.empty()) {
+    return {};
+  }
+  @autoreleasepool {
+    dispatch_data_t data = dispatch_data_create(metallibData.data(), metallibData.size(), nullptr,
+                                                DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    if (!data) {
+      return {};
+    }
+    NSError* error = nil;
+    id<MTLLibrary> lib = [mtlDev newLibraryWithData:data error:&error];
+    dispatch_release(data);
+    return metal_direct::adoptNewRetained<WMT::Library>(lib);
+  }
+}
+
+bool useAirShaderBackend() {
+  const char* env = std::getenv("DXMT9_SHADER_AIR_BACKEND");
+  return env != nullptr && std::string_view(env) == "1";
+}
+
+bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibData) {
+  if (metallibData.empty()) {
+    return false;
+  }
+  @autoreleasepool {
+    id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+    if (!dev) {
+      return false;
+    }
+    dispatch_data_t data = dispatch_data_create(metallibData.data(), metallibData.size(), nullptr,
+                                                DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    if (!data) {
+      [dev release];
+      return false;
+    }
+    NSError* error = nil;
+    id<MTLLibrary> lib = [dev newLibraryWithData:data error:&error];
+    const bool ok = (lib != nil);
+    if (lib) {
+      [lib release];
+    }
+    dispatch_release(data);
+    [dev release];
+    return ok;
+  }
+}
+
+WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path) {
+  return metal_async::loadMetal4Archive(device, path);
+}
+
+void initShaderArchive(WMT::Device& device, const std::string& path,
+                       WMT::Reference<WMT::BinaryArchive>& archiveOut) {
+  archiveOut = initShaderArchive(device, path);
+}
+
+void persistShaderArchive(WMT::BinaryArchive& archive, const std::string& path) {
+  (void)archive;
+  (void)path;
+}
+
+namespace {
+
+void persistArchiveSerialized(WMT::Device device, const std::string& path, bool writeDelta) {
+  if (!device || path.empty()) {
+    return;
+  }
+  const int lockFd = archive_prewarm::acquireArchiveWriteLock(path);
+  if (lockFd < 0) {
+    return;
+  }
+  std::string errMsg;
+  const bool ok = metal_async::serializeMetal4Archive(device, path, writeDelta, errMsg);
+  archive_prewarm::releaseArchiveWriteLock(lockFd);
+  if (!ok) {
+    dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-archive",
+                      "serializeMetal4Archive failed: path=\"%s\" delta=%u err=\"%s\"",
+                      path.c_str(), writeDelta ? 1u : 0u,
+                      errMsg.empty() ? "unknown" : errMsg.c_str());
+  }
+}
+
+}  // namespace
+
+Archive::Archive(WMT::Device device, std::string path) : device_(device), path_(std::move(path)) {
+  if (path_.empty()) {
+    return;
+  }
+  ref_ = initShaderArchive(device, path_);
+  baseExistedOnLoad_ = static_cast<bool>(ref_);
+}
+
+Archive::~Archive() {
+  // Joining first establishes a happens-before edge for the unguarded
+  // ref_/path_ reads below: once loadThread_ (whose body calls the
+  // beginAsyncFullLoad() completion callback that writes ref_ under
+  // mutex_) and saveThread_ (which reads ref_/path_ to persist) have
+  // both returned, no other thread can still be touching this Archive.
+  if (loadThread_.joinable()) {
+    loadThread_.join();
+  }
+  if (saveThread_.joinable()) {
+    saveThread_.join();
+  }
+  if (device_) {
+    archive_prewarm::clearLoadedArchiveForDevice(WMT::Device{device_.handle});
+  }
+  if (!device_ || path_.empty()) {
+    return;
+  }
+  if (archive_prewarm::archiveEntriesCompiledTotal() == 0u) {
+    return;
+  }
+  if (savePoisoned_) {
+    // R-BACK-3.11 — this session ran with a non-default shader debug-env
+    // key; do not let a probe/diagnostic build's variants pollute the
+    // shared production archive. Load already happened normally (only
+    // save is gated).
+    perf::countPrewarmSaveSkippedDebugEnv();
+    dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
+                      "shutdown save skipped: path=\"%s\" reason=debug_env_non_default",
+                      path_.c_str());
+    return;
+  }
+  persistArchiveSerialized(WMT::Device{device_.handle}, path_, baseExistedOnLoad_);
+}
+
+void Archive::beginAsyncFullLoad(WMT::Device device, std::string path) {
+  device_ = WMT::Reference<WMT::Device>(device);
+  path_ = std::move(path);
+  if (path_.empty()) {
+    return;
+  }
+  loadThread_ = archive_prewarm::beginAsyncFullLoad(
+      device, path_, [this](WMT::Reference<WMT::BinaryArchive> loaded) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        baseExistedOnLoad_ = static_cast<bool>(loaded);
+        ref_ = std::move(loaded);
+      });
+}
+
+void Archive::notePresent() {
+  // R-BACK-3.9 interplay: while the async load is still in flight there
+  // is nothing valid to evaluate yet (ref_ may still be empty, or about
+  // to be overwritten by the attach callback) — skip this present's
+  // milestone bookkeeping rather than take mutex_ and race the attach.
+  // The next Present after attach picks the tracker back up; the
+  // presentCount undercount this causes is bounded by how long the load
+  // itself takes, which R-BACK-3.9's size guard already bounds.
+  if (archive_prewarm::archiveLoadInFlight()) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!device_ || path_.empty()) {
+    // Disabled mode, or no device/cache path. Nothing to persist.
+    return;
+  }
+  milestone_.presentCount++;
+  milestone_.savePoisoned = savePoisoned_;
+  const auto totalEntries = archive_prewarm::archiveEntriesCompiledTotal();
+  if (totalEntries != milestone_.entriesAddedThisSession) {
+    milestone_.entriesAddedThisSession = totalEntries;
+    milestone_.lastNewEntryPresent = milestone_.presentCount;
+  }
+  if (!archive_prewarm::shouldMilestoneSave(milestone_)) {
+    return;
+  }
+  milestone_.entriesAddedAtLastSave = milestone_.entriesAddedThisSession;
+  milestone_.savesPerformed++;
+  perf::countPrewarmMilestoneSave();
+  triggerSave("milestone");
+}
+
+void Archive::poisonSave() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  savePoisoned_ = true;
+}
+
+void Archive::triggerSave(const char* reason) {
+  // At most two milestone saves per process (shouldMilestoneSave's
+  // savesPerformed >= 2 gate), so this reassignment happens at most
+  // once; join defensively rather than assume the prior save finished —
+  // reassigning over a still-joinable std::thread calls std::terminate.
+  if (saveThread_.joinable()) {
+    saveThread_.join();
+  }
+  const bool writeDelta = baseExistedOnLoad_;
+  saveThread_ = std::thread([this, writeDelta, reasonTag = std::string(reason)]() {
+    persistArchiveSerialized(WMT::Device{device_.handle}, path_, writeDelta);
+    dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
+                      "mid-session save: path=\"%s\" delta=%u reason=%s", path_.c_str(),
+                      writeDelta ? 1u : 0u, reasonTag.c_str());
+  });
+}
+
+}  // namespace dxmt9::shaders

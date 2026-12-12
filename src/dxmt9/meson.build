@@ -1,14 +1,26 @@
+dxmt9_runtime_internal_inc = include_directories(
+  '.',
+  'metal',
+  'resources',
+  'shader',
+  'present',
+  'perf',
+  'tracing',
+  'observations',
+  '..',
+)
+
 # The SDK is compiled and linked privately. No SDK include directory or type
 # propagates through dxmt9_runtime_dep or the generated PE bridge.
 dxmt9_trace_srcs = files(
-  'dxmt9_trace.cpp',
+  'tracing/dxmt9_trace.cpp',
   'tracing/config.cpp',
   'tracing/artifact.cpp',
   'tracing/relations.cpp',
-  'dxmt9_trace_bindings.cpp',
-  'dxmt9_trace_gpu.cpp',
-  'dxmt9_trace_gpu.mm',
-  'dxmt9_trace_gpu_bridge.mm',
+  'tracing/dxmt9_trace_bindings.cpp',
+  'tracing/dxmt9_trace_gpu.cpp',
+  'tracing/dxmt9_trace_gpu.mm',
+  'tracing/dxmt9_trace_gpu_bridge.mm',
   'observations/gpu_source.mm',
 )
 dxmt9_trace_links = []
@@ -19,7 +31,7 @@ if get_option('dxmt9_perfetto')
   dxmt9_perfetto_private_dep = dxmt9_perfetto_project.get_variable('perfetto_private_dep')
   dxmt9_perfetto_export = static_library(
     'dxmt9_perfetto_export', 'tracing/perfetto_export.cpp',
-    include_directories: [dxmt9_inc, include_directories('..')],
+    include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
     dependencies: dxmt9_perfetto_private_dep,
     gnu_symbol_visibility: 'hidden',
     install: false,
@@ -29,7 +41,7 @@ if get_option('dxmt9_perfetto')
 endif
 dxmt9_trace_lib = static_library(
   'dxmt9_trace', dxmt9_trace_srcs,
-  include_directories: [dxmt9_inc, include_directories('..')] + dxmt9_trace_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc] + dxmt9_trace_inc,
   cpp_args: dxmt9_trace_args,
   objcpp_args: dxmt9_trace_args,
   link_with: dxmt9_trace_links,
@@ -38,11 +50,12 @@ dxmt9_trace_lib = static_library(
 )
 dxmt9_trace_dep = declare_dependency(
   link_with: dxmt9_trace_lib,
+  include_directories: [dxmt9_runtime_internal_inc],
   dependencies: dependency('appleframeworks', modules: ['Foundation', 'Metal']),
 )
 
-dxmt9_shader_service_core_srcs = files('dxmt9_shader_service.cpp')
-dxmt9_provider_service_abi_srcs = files('dxmt9_shader_service_exports.cpp')
+dxmt9_shader_service_core_srcs = files('shader/dxmt9_shader_service.cpp')
+dxmt9_provider_service_abi_srcs = files('shader/dxmt9_shader_service_exports.cpp')
 
 # Shader-source-generation pipeline — used by both the GPU runtime (encoders
 # + pipeline cache) AND the ELF winemetal_dxmt9.so unix module (for the shader
@@ -51,62 +64,61 @@ dxmt9_provider_service_abi_srcs = files('dxmt9_shader_service_exports.cpp')
 # winemetal_dxmt9.so resolves shader_service::compile without dragging the GPU
 # runtime in.
 dxmt9_shader_pipeline_srcs = files(
-  'dxmt9_air_bitcode_writer.cpp',
-  'dxmt9_draw_shader.cpp',
-  'dxmt9_ffp_shaders.cpp',
-  'dxmt9_shader_air_emitter.cpp',
-  'dxmt9_shader_decoder.cpp',
-  'dxmt9_shader_request.cpp',
-  'dxmt9_shader_runtime_abi.cpp',
-  'dxmt9_shader_runtime_msl.cpp',
-  'dxmt9_shader_sources.cpp',
-  'dxmt9_shader_ssa_ir.cpp',
-  'dxmt9_shader_translator.cpp',
+  'shader/dxmt9_air_bitcode_writer.cpp',
+  'shader/dxmt9_draw_shader.cpp',
+  'shader/dxmt9_ffp_shaders.cpp',
+  'shader/dxmt9_shader_air_emitter.cpp',
+  'shader/dxmt9_shader_decoder.cpp',
+  'shader/dxmt9_shader_request.cpp',
+  'shader/dxmt9_shader_runtime_abi.cpp',
+  'shader/dxmt9_shader_runtime_msl.cpp',
+  'shader/dxmt9_shader_sources.cpp',
+  'shader/dxmt9_shader_ssa_ir.cpp',
+  'shader/dxmt9_shader_translator.cpp',
 )
 
 dxmt9_runtime_srcs = files(
-  'dxmt9_direct_metal_encoder_core.cpp',
-  'dxmt9_direct_metal_pass.mm',
-  'dxmt9_direct_metal_draw.mm',
-  'dxmt9_direct_metal_ops.mm',
-  'dxmt9_direct_metal_encoder.mm',
-  'dxmt9_direct_encode_state.cpp',
-  'dxmt9_archive_prewarm.mm',
-  'dxmt9_command_queue.mm',
-  'dxmt9_direct_wire_storage.cpp',
-  'dxmt9_direct_encode_queue.cpp',
-  'dxmt9_cpu_supply_trace.cpp',
-  'dxmt9_wait_trace.cpp',
-  'dxmt9_compat.cpp',
-  'dxmt9_capture.mm',
-  'dxmt9_blit_encoders.mm',
-  'dxmt9_debug_trace.cpp',
-  'dxmt9_device.mm',
-  'dxmt9_draw_state.cpp',
-  'dxmt9_format_convert.cpp',
-  'dxmt9_heap_manager.mm',
-  'dxmt9_metal4_backend.mm',
-  'dxmt9_metal_async_compile.mm',
-  'dxmt9_pipeline_cache.mm',
-  'dxmt9_pso_cache_diagnostics.cpp',
-  'dxmt9_resource_initializer.mm',
-  'dxmt9_resource_pool.mm',
-  'dxmt9_shader_archive.mm',
-  'dxmt9_perf_counters.cpp',
-  'dxmt9_perf_counters_output.cpp',
-  'dxmt9_perf_counters_report.cpp',
-  'dxmt9_perf_counters_test.cpp',
-  'dxmt9_presenter.mm',
-  'dxmt9_presenter_macdrv.mm',
-  'dxmt9_residency_set.mm',
-  'dxmt9_signposts.cpp',
-  'dxmt9_transient_resource_arena.mm',
-  'dxmt9_upload_arena_lock_diag.cpp',
-  'dxmt9_queue_trace.cpp',
-  'dxmt9_uniform_dirty.cpp',
+  'metal/dxmt9_direct_metal_encoder_core.cpp',
+  'metal/dxmt9_direct_metal_pass.mm',
+  'metal/dxmt9_direct_metal_draw.mm',
+  'metal/dxmt9_direct_metal_ops.mm',
+  'metal/dxmt9_direct_metal_encoder.mm',
+  'metal/dxmt9_direct_encode_state.cpp',
+  'metal/dxmt9_command_queue.mm',
+  'metal/dxmt9_direct_wire_storage.cpp',
+  'metal/dxmt9_direct_encode_queue.cpp',
+  'metal/dxmt9_compat.cpp',
+  'metal/dxmt9_blit_encoders.mm',
+  'metal/dxmt9_device.mm',
+  'metal/dxmt9_format_convert.cpp',
+  'metal/dxmt9_metal4_backend.mm',
+  'resources/dxmt9_heap_manager.mm',
+  'resources/dxmt9_residency_set.mm',
+  'resources/dxmt9_resource_initializer.mm',
+  'resources/dxmt9_resource_pool.mm',
+  'resources/dxmt9_transient_resource_arena.mm',
+  'shader/dxmt9_archive_prewarm.mm',
+  'shader/dxmt9_draw_state.cpp',
+  'shader/dxmt9_metal_async_compile.mm',
+  'shader/dxmt9_pipeline_cache.mm',
+  'shader/dxmt9_shader_archive.mm',
+  'shader/dxmt9_uniform_dirty.cpp',
+  'present/dxmt9_presenter.mm',
+  'present/dxmt9_presenter_macdrv.mm',
+  'perf/dxmt9_capture.mm',
+  'perf/dxmt9_cpu_supply_trace.cpp',
+  'perf/dxmt9_debug_trace.cpp',
+  'perf/dxmt9_perf_counters.cpp',
+  'perf/dxmt9_perf_counters_output.cpp',
+  'perf/dxmt9_perf_counters_report.cpp',
+  'perf/dxmt9_perf_counters_test.cpp',
+  'perf/dxmt9_pso_cache_diagnostics.cpp',
+  'perf/dxmt9_queue_trace.cpp',
+  'perf/dxmt9_signposts.cpp',
+  'perf/dxmt9_upload_arena_lock_diag.cpp',
+  'perf/dxmt9_wait_trace.cpp',
 ) + dxmt9_shader_pipeline_srcs
 
-dxmt9_runtime_internal_inc = include_directories('.', '..')
 dxmt9_runtime_cpp_args = []
 
 dxmt9_shader_service_core_lib = static_library(

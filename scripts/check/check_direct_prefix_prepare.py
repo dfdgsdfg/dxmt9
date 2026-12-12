@@ -62,7 +62,7 @@ def check(queue, header, source, gate, model):
 
 
 def main():
-    queue = (ROOT / "src/dxmt9/dxmt9_command_queue.mm").read_text()
+    queue = (ROOT / "src/dxmt9/metal/dxmt9_command_queue.mm").read_text()
     rest = [(ROOT / path).read_text() for path in (
         "src/dxmt9/dxmt9_source_payload.hpp", "src/dxmt9/dxmt9_source_payload.cpp",
         "src/dxmt9/dxmt9_prefix_prepare.hpp", "specs/verification/tla/DirectPrefixPrepare.tla")]

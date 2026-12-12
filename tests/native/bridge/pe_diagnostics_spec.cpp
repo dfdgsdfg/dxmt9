@@ -489,12 +489,12 @@ void testSourceContracts(const std::filesystem::path& root) {
   const auto coreResources = readTextFile(root / "src/d3d9/core/core_resources.cpp");
   const auto coreDraw = readTextFile(root / "src/d3d9/core/core_draw.cpp");
   const auto coreSnapshots = readTextFile(root / "include/dxmt9/core_snapshots.hpp");
-  const auto transientArena = readTextFile(root / "src/dxmt9/dxmt9_transient_resource_arena.mm");
-  const auto resourcePool = readTextFile(root / "src/dxmt9/dxmt9_resource_pool.mm");
-  const auto queue = readTextFile(root / "src/dxmt9/dxmt9_command_queue.mm");
-  const auto commandQueueHeader = readTextFile(root / "src/dxmt9/dxmt9_command_queue.hpp");
-  const auto deviceInterface = readTextFile(root / "src/dxmt9/dxmt9_device.hpp");
-  const auto deviceImplementation = readTextFile(root / "src/dxmt9/dxmt9_device.mm");
+  const auto transientArena = readTextFile(root / "src/dxmt9/resources/dxmt9_transient_resource_arena.mm");
+  const auto resourcePool = readTextFile(root / "src/dxmt9/resources/dxmt9_resource_pool.mm");
+  const auto queue = readTextFile(root / "src/dxmt9/metal/dxmt9_command_queue.mm");
+  const auto commandQueueHeader = readTextFile(root / "src/dxmt9/metal/dxmt9_command_queue.hpp");
+  const auto deviceInterface = readTextFile(root / "src/dxmt9/metal/dxmt9_device.hpp");
+  const auto deviceImplementation = readTextFile(root / "src/dxmt9/metal/dxmt9_device.mm");
   const auto copyLedger = readTextFile(root / "include/dxmt9/copy_materialization_ledger.hpp");
   for (const std::string_view coldOwner :
        {"D3D9DeviceImpl::PrepareStateBlockApplyForChild",

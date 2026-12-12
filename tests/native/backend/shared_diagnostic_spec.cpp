@@ -1,7 +1,7 @@
 #include "dxmt9/observations/diagnostic_sink.hpp"
 #include "dxmt9/observations/endpoint.hpp"
-#include "dxmt9/dxmt9_perf_counters.hpp"
-#include "dxmt9/dxmt9_perf_counters_internal.hpp"
+#include "dxmt9/perf/dxmt9_perf_counters.hpp"
+#include "dxmt9/perf/dxmt9_perf_counters_internal.hpp"
 #include "dxmt9/diagnostic_report.h"
 #include <cassert>
 #include <vector>

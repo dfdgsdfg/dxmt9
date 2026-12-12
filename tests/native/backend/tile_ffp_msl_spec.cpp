@@ -23,9 +23,9 @@
 #include <utility>
 
 #include "dxmt9/core.hpp"
-#include "../../../src/dxmt9/dxmt9_draw_shader.hpp"
-#include "../../../src/dxmt9/dxmt9_ffp_shaders.hpp"
-#include "../../../src/dxmt9/dxmt9_metal_handle.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_draw_shader.hpp"
+#include "../../../src/dxmt9/shader/dxmt9_ffp_shaders.hpp"
+#include "../../../src/dxmt9/metal/dxmt9_metal_handle.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;

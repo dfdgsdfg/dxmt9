@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/dxmt9_query_poll_observer.hpp"
+#include "../../../src/dxmt9/perf/dxmt9_query_poll_observer.hpp"
 #include <iostream>
 #include <stdexcept>
 namespace diag = dxmt9::query::polldiag;
