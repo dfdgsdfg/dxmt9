@@ -955,7 +955,7 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
                                    direct_wire::DirectWireSlabPool& pool,
                                    direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
                                    std::uint64_t* outPresentOrdinal) noexcept {
-  if (!device || chunk.version != D9C_COMMAND_CHUNK_VERSION || wireHandleValue(chunk.handles) ||
+  if (!device || chunk.version != D9C_COMMAND_CHUNK_VERSION ||
       !chunk.recordBytes || chunk.recordBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES)
     return core::D3DERR_INVALIDCALL;
   const CommandChunkEnvelope envelope{chunk.version, chunk.recordCount, chunk.handleCount,

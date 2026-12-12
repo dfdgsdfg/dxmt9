@@ -1038,9 +1038,6 @@ typedef struct D9CCommandChunk {
   uint32_t recordBytes;
   D9CWireHandle records;
   uint32_t handleCount;
-  D9CWireHandle handles;
-  uint64_t renderTapeCaptureToken;
-  uint64_t renderTapeEventOrdinal;
   D9CCommandChunkProducerIdentity producerIdentity;
 } D9CCommandChunk;
 

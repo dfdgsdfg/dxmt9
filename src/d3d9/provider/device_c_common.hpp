@@ -224,10 +224,6 @@ struct D9CDevice {
   std::atomic<uint32_t> refs{1};
   std::array<std::shared_ptr<dxmt9::core::Surface>, dxmt9::core::kMaxRenderTargets> renderTargets;
   std::array<bool, dxmt9::core::kMaxRenderTargets> renderTargetExplicit{};
-  bool stateBlockRecording = false;
-  std::optional<dxmt9::core::DeviceState> stateBlockBaseState;
-  std::unordered_set<uint32_t> stateBlockRenderStates;
-  std::unordered_map<uint32_t, uint32_t> stateBlockRenderStateValues;
   // Mock upper devices may omit the physical DirectWire queue.
   bool directWireEnabled = false;
   std::unique_ptr<dxmt9::direct_wire::DirectWireSlabPool> directWireSlabPool;

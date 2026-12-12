@@ -363,8 +363,6 @@ void testCommitChunkArgsPreservePointerAndWireValues() {
   checkEq(capture.chunk->version, D9C_COMMAND_CHUNK_VERSION, "commit advertises only canonical");
   checkSamePtr(wireHandlePtr(capture.chunk->records), fixture.blob.data(),
                "commit preserves canonical blob pointer");
-  checkEq(wireHandleValue(capture.chunk->handles), 0ull,
-          "retired external handle pointer stays empty");
 
   const auto header = readObject<D9CCommandChunkWireHeader>(fixture.blob, 0u);
   checkEq(header.version, D9C_COMMAND_CHUNK_WIRE_VERSION,

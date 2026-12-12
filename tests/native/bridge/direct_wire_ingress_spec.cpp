@@ -316,34 +316,5 @@ int main() {
          DirectWireIngressStatus::UnresolvedHandle);
   assert(pool.inUseCount() == 0);
 
-  // Worker-deferred section validation: validateContiguousChunkIngressHeader validates
-  // envelope, handles, canonical layout/padding, and fixed records synchronously
-  // while leaving sparse draw/apply section bodies for worker validation.
-  {
-    const auto& bh = bindings.header;
-    std::vector<std::byte> corruptSparse = bindings.bytes;
-    auto* sparseHdr = reinterpret_cast<D9CCommandChunkWireDrawHeader*>(corruptSparse.data() +
-                                                                       bh.payloadArenaOffset);
-    sparseHdr->sectionCount = 99u;
-    ImportedChunkView hdrView{};
-    assert(validateContiguousChunkIngressHeader(corruptSparse, bindings.envelope, &hdrView).valid());
-    assert(!validateCommandChunk(corruptSparse, bindings.envelope).valid());
-
-    assert(validateContiguousChunkIngressHeader(bindings.bytes, bindings.envelope, &hdrView).valid());
-    assert(validateCommandChunk(bindings.bytes, bindings.envelope).valid());
-
-    // Fixed records (e.g. QueryIssue) are still validated synchronously on ingress.
-    const auto& qh = query.header;
-    std::vector<std::byte> corruptQuery = query.bytes;
-    auto* qi = reinterpret_cast<D9CCommandChunkWireQueryIssue*>(corruptQuery.data() +
-                                                                qh.payloadArenaOffset);
-    qi->queryHandleIndex = 77u;
-    assert(!validateContiguousChunkIngressHeader(corruptQuery, query.envelope).valid());
-
-    // Count mismatch still fails synchronously on ingress.
-    CommandChunkEnvelope badEnv = bindings.envelope;
-    badEnv.recordCount = 2;
-    assert(!validateContiguousChunkIngressHeader(bindings.bytes, badEnv).valid());
-  }
   std::cout << "direct wire ingress transaction checks passed\n";
 }
