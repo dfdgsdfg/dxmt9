@@ -47,28 +47,6 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChun
   return hr;
 }
 
-extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
-    D9CDevice* d, const D9CCommandChunkSegmentedTransportV1* transport) {
-  if (!d || !transport || d->commandChunkTransport != D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1)
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  logCommitChunkEntry(d, transport->header.recordCount, transport->header.handleCount);
-  const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(d, true);
-  if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
-  const auto upper = d->dev().upperDevice();
-  if (!upper || !upper->directEncodeQueue()) return dxmt9::core::D3DERR_DEVICELOST;
-  if (!d->directWireSlabPool) return dxmt9::core::D3DERR_INVALIDCALL;
-  std::uint64_t presentOrdinal = 0;
-  const auto hr = dxmt9::d3d9::commitDirectWireChunkSegmentedDeferredValidation(
-      d, *transport, *d->directWireSlabPool, *upper->directEncodeQueue(), true, &presentOrdinal);
-  if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
-    const auto& pp = d->dev().presentParameters();
-    upper->waitPresentOrdinalBoundary(
-        presentOrdinal, pp.backBufferCount,
-        pp.presentationInterval != dxmt9::core::PresentInterval::Immediate);
-  }
-  return hr;
-}
-
 extern "C" int32_t dxmt9c_device_commit_shared_command_slot(
     D9CDevice* d, uint32_t slotIndex, uint32_t wireBytes,
     const D9CCommandChunkProducerIdentity* producerIdentity) {

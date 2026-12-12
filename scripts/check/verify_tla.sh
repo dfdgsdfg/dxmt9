@@ -48,7 +48,6 @@ normal_models=(
   QueryInitializerFence
   QueryOcclusionResults
   QueueLifecycleRefinement
-  SegmentedTransportV1
   SharedCommandRing
   SharedCommandRingDoorbell
   SharedQueryTable
@@ -242,12 +241,6 @@ counterexample_models=(
   "ResourceLifetime|.counterexample|Invariant NoUseAfterFree is violated"
   "PsoSlotPublication|.counterexample|Invariant LookupFailClosed is violated"
   "StateBlockOrderedReplay|.non-fifo.counterexample|Invariant CompletedIsAcceptedPrefix is violated"
-  "SegmentedTransportV1|.partial-reservation.counterexample|Invariant ReservationIsComplete is violated"
-  "SegmentedTransportV1|.partial-adoption.counterexample|Invariant AdoptionIsAtomic is violated"
-  "SegmentedTransportV1|.fallback-after-effect.counterexample|Invariant NoFallbackAfterEffect is violated"
-  "SegmentedTransportV1|.lost-checkpoint.counterexample|Invariant RollbackRestoresCheckpoint is violated"
-  "SegmentedTransportV1|.partial-ledger.counterexample|Invariant LedgerConserved is violated"
-  "SegmentedTransportV1|.missing-wake.counterexample|Invariant WakeOnReclaim is violated"
   "SharedQueryTable|.missing-pending-zero.counterexample|Invariant ReadExactSamples is violated"
   "SharedQueryTable|.stale-gen-read.counterexample|Invariant NoStaleIssueRead is violated"
   "SharedUploadRing|.overwrite-before-copy.counterexample|Invariant RingBytesPreserved is violated"

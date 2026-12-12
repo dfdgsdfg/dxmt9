@@ -391,7 +391,7 @@ void testSourceContracts(const std::filesystem::path& root) {
   const auto stateBlockShadow = readTextFile(root / "src/d3d9/pe/d3d9_pe_stateblock_shadow.hpp");
   const auto device = readTextFile(root / "src/d3d9/pe/d3d9_pe_device_impl.hpp");
   const auto deviceOwner = readTextFile(root / "src/d3d9/pe/d3d9_pe_device.cpp");
-  const auto presentBatch = readTextFile(root / "src/d3d9/pe/d3d9_pe_batch.hpp");
+  const auto presentBatch = readTextFile(root / "src/d3d9/pe/d3d9_pe_chunk_builder.hpp");
   for (const std::string_view fragment :
        {"d3d9_pe_device_state_core.inc.hpp", "d3d9_pe_device_state_texture_fvf.inc.hpp",
         "d3d9_pe_device_state_shader_stream.inc.hpp"}) {

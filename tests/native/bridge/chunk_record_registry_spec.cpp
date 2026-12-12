@@ -293,16 +293,15 @@ void testPerDeviceVersionNegotiation() {
   D9CCommandChunkNegotiation automatic{
       .peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT,
       .pePreferredVersion = D9C_COMMAND_CHUNK_DEFAULT_WIRE_VERSION,
-      .peSupportedTransports =
-          D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS | D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1,
-      .pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1,
+      .peSupportedTransports = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS,
+      .pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS,
   };
   check(dxmt9p_device_negotiate_command_chunk(device, &automatic) == 0 &&
             automatic.unixSupportedVersions == D9C_COMMAND_CHUNK_CAP_CURRENT &&
             automatic.selectedVersion == D9C_COMMAND_CHUNK_VERSION &&
-            automatic.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1 &&
+            automatic.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS &&
             device->commandChunkNegotiated,
-        "canonical peers negotiate wire version 2 and segmented transport");
+        "canonical peers negotiate wire version 2 and contiguous transport");
 
   auto repeated = automatic;
   repeated.unixSupportedVersions = 0u;
@@ -311,7 +310,7 @@ void testPerDeviceVersionNegotiation() {
   repeated.selectedTransport = 0u;
   check(dxmt9p_device_negotiate_command_chunk(device, &repeated) == 0 &&
             repeated.selectedVersion == D9C_COMMAND_CHUNK_VERSION &&
-            repeated.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1,
+            repeated.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS,
         "identical negotiation is idempotent");
 
   D9CCommandChunkNegotiation versionOne{
@@ -324,12 +323,12 @@ void testPerDeviceVersionNegotiation() {
         "numeric wire version 1 is rejected");
 
   auto changedTransport = automatic;
-  changedTransport.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+  changedTransport.pePreferredTransport = 0x00000002u;
   changedTransport.selectedVersion = 0u;
   changedTransport.selectedTransport = 0u;
   check(dxmt9p_device_negotiate_command_chunk(device, &changedTransport) < 0 &&
             changedTransport.selectedVersion == 0u && changedTransport.selectedTransport == 0u &&
-            device->commandChunkTransport == D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1,
+            device->commandChunkTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS,
         "a second negotiation cannot mutate the latched transport");
 
   D9CCommandChunkNegotiation unsupported{

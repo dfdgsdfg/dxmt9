@@ -37,11 +37,6 @@ DirectWireIngressStatus prepareDirectWireChunk(std::span<const std::byte> blob,
                                                const DirectWireIngressHooks& hooks,
                                                direct_wire::DirectWireSlabPool& pool,
                                                direct_wire::ValidatedWireChunk& out) noexcept;
-DirectWireIngressStatus prepareDirectWireChunk(
-    const D9CCommandChunkSegmentedTransportV1& transport, std::span<const std::byte> records,
-    std::span<const std::byte> handles, std::span<const std::byte> payload,
-    const WireObjectRegistry& registry, const DirectWireIngressHooks& hooks,
-    direct_wire::DirectWireSlabPool& pool, direct_wire::ValidatedWireChunk& out) noexcept;
 DirectWireIngressStatus submitDirectWireChunk(direct_wire::ValidatedWireChunk&& chunk,
                                               direct_wire::DirectEncodeQueue& queue,
                                               bool waitIfFull,
@@ -54,16 +49,6 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
                                    direct_wire::DirectWireSlabPool& pool,
                                    direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
                                    std::uint64_t* outPresentOrdinal = nullptr) noexcept;
-std::int32_t commitDirectWireChunk(D9CDevice* device,
-                                   const D9CCommandChunkSegmentedTransportV1& transport,
-                                   direct_wire::DirectWireSlabPool& pool,
-                                   direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
-                                   std::uint64_t* outPresentOrdinal = nullptr) noexcept;
-
-std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
-    D9CDevice* device, const D9CCommandChunkSegmentedTransportV1& transport,
-    direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
-    std::uint64_t* outPresentOrdinal = nullptr) noexcept;
 
 std::int32_t commitDirectWireSharedCommandSlot(
     D9CDevice* device, std::uint32_t slotIndex, std::uint32_t wireBytes,

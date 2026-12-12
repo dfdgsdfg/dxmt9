@@ -391,20 +391,6 @@ pub struct WireRegistryResult {
     pub failed_step: u32,
 }
 
-#[link(name = "dxmt9_ephyra_segmented_transport_registry")]
-extern "C" {
-    fn dxmt9_ephyra_segmented_transport_registry(
-        commands: *const WireRegistryCommand,
-        count: usize,
-    ) -> WireRegistryResult;
-}
-
-pub fn segmented_transport_registry_sequence(
-    commands: &[WireRegistryCommand],
-) -> WireRegistryResult {
-    unsafe { dxmt9_ephyra_segmented_transport_registry(commands.as_ptr(), commands.len()) }
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PresentWsiCommand {

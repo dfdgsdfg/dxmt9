@@ -151,18 +151,12 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
     D9CCommandChunkNegotiation negotiation{};
     negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
     negotiation.pePreferredVersion = D9C_COMMAND_CHUNK_VERSION;
-    negotiation.peSupportedTransports =
-        D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS | D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1;
-    const char* segmentedTransport = std::getenv("DXMT9_PE_SEGMENTED_TRANSPORT");
-    const bool useSegmented =
-        !segmentedTransport || segmentedTransport[0] == '\0' || segmentedTransport[0] != '0';
-    negotiation.pePreferredTransport = useSegmented ? D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1
-                                                    : D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+    negotiation.peSupportedTransports = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+    negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
     const HRESULT negotiationHr = hr32(dxmt9c_device_negotiate_command_chunk(dev_, &negotiation));
     recorderState_.commandChunkNegotiated =
         SUCCEEDED(negotiationHr) && negotiation.selectedVersion == D9C_COMMAND_CHUNK_VERSION &&
-        (negotiation.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS ||
-         negotiation.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1);
+        negotiation.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
     if (recorderState_.commandChunkNegotiated) {
       recorderState_.commandChunkTransport =
           static_cast<std::uint8_t>(negotiation.selectedTransport);

@@ -680,23 +680,6 @@ DirectWireIngressStatus prepareDirectWireChunk(std::span<const std::byte> blob,
     return DirectWireIngressStatus::AllocationFailed;
   }
 }
-DirectWireIngressStatus prepareDirectWireChunk(
-    const D9CCommandChunkSegmentedTransportV1& transport, std::span<const std::byte> records,
-    std::span<const std::byte> handles, std::span<const std::byte> payload,
-    const WireObjectRegistry& registry, const DirectWireIngressHooks& hooks,
-    direct_wire::DirectWireSlabPool& pool, direct_wire::ValidatedWireChunk& out) noexcept {
-  try {
-    ImportedChunkView view;
-    const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, transport.header.recordCount,
-                                        transport.header.handleCount, transport.producerIdentity};
-    if (!validateSegmentedCommandChunk(transport, records, handles, payload, envelope, &view)
-             .valid())
-      return DirectWireIngressStatus::InvalidWire;
-    return capture(view, registry, hooks, &pool, out);
-  } catch (...) {
-    return DirectWireIngressStatus::AllocationFailed;
-  }
-}
 DirectWireIngressStatus submitDirectWireChunk(direct_wire::ValidatedWireChunk&& chunk,
                                               direct_wire::DirectEncodeQueue& queue,
                                               bool waitIfFull, std::uint64_t* outPresentOrdinal,
@@ -995,71 +978,6 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
         return captureValidatedView(view, device->wireObjects, directHooks(device), &pool, owned,
                                     queryIssues, nullptr, &device->warmPinCache,
                                     queue.completedSeqIdFast(), &touchedSlots, device);
-      },
-      &device->warmPinCache, &observedPresentOrd);
-  if (hr == core::D3D_OK && observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
-    device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
-  }
-  return hr;
-}
-std::int32_t commitDirectWireChunk(D9CDevice* device,
-                                   const D9CCommandChunkSegmentedTransportV1& transport,
-                                   direct_wire::DirectWireSlabPool& pool,
-                                   direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
-                                   std::uint64_t* outPresentOrdinal) noexcept {
-  if (!device) return core::D3DERR_INVALIDCALL;
-  const auto records = directSpan(transport.records, transport.recordBytes);
-  const auto handles = directSpan(transport.handles, transport.handleBytes);
-  const auto payload = directSpan(transport.payload, transport.payloadBytes);
-  const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, transport.header.recordCount,
-                                      transport.header.handleCount, transport.producerIdentity};
-  ImportedChunkView view;
-  if (!validateSegmentedCommandChunk(transport, records, handles, payload, envelope, &view).valid())
-    return core::D3DERR_INVALIDCALL;
-  const auto wireBytes = static_cast<std::size_t>(transport.header.payloadArenaOffset) +
-                         transport.header.payloadArenaSize;
-  std::uint64_t observedPresentOrd = 0u;
-  const auto hr = commitPrepared(
-      wireBytes, &pool, queue, waitIfFull, outPresentOrdinal,
-      [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
-        return captureValidatedView(view, device->wireObjects, directHooks(device), &pool, owned,
-                                    queryIssues, nullptr, &device->warmPinCache,
-                                    queue.completedSeqIdFast(), &touchedSlots, device);
-      },
-      &device->warmPinCache, &observedPresentOrd);
-  if (hr == core::D3D_OK && observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
-    device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
-  }
-  return hr;
-}
-std::int32_t commitDirectWireChunkSegmentedDeferredValidation(
-    D9CDevice* device, const D9CCommandChunkSegmentedTransportV1& transport,
-    direct_wire::DirectWireSlabPool& pool, direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
-    std::uint64_t* outPresentOrdinal) noexcept {
-  if (!device) return core::D3DERR_INVALIDCALL;
-  const auto records = directSpan(transport.records, transport.recordBytes);
-  const auto handles = directSpan(transport.handles, transport.handleBytes);
-  const auto payload = directSpan(transport.payload, transport.payloadBytes);
-  const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, transport.header.recordCount,
-                                      transport.header.handleCount, transport.producerIdentity};
-  ImportedChunkView view;
-  if (!validateSegmentedChunkIngressHeader(transport, records, handles, payload, envelope, &view)
-           .valid())
-    return core::D3DERR_INVALIDCALL;
-  const auto wireBytes = static_cast<std::size_t>(transport.header.payloadArenaOffset) +
-                         transport.header.payloadArenaSize;
-  std::uint64_t observedPresentOrd = 0u;
-  const auto hr = commitPrepared(
-      wireBytes, &pool, queue, waitIfFull, outPresentOrdinal,
-      [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
-        const auto status = captureValidatedView(
-            view, device->wireObjects, directHooks(device), &pool, owned, queryIssues, nullptr,
-            &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots, device);
-        if (status != DirectWireIngressStatus::Accepted) return status;
-        owned.sectionsValidated = false;
-        owned.producerIdentity = transport.producerIdentity;
-        owned.deferredValidateFn = &validateDeferredChunkSections;
-        return status;
       },
       &device->warmPinCache, &observedPresentOrd);
   if (hr == core::D3D_OK && observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {

@@ -3,6 +3,7 @@
 #include "d3d9_pe_recorder_state.hpp"
 #include "d3d9_pe_state_shadow.hpp"
 #include "d3d9_pe_recorder.hpp"
+#include "d3d9_pe_semantic_owner.hpp"
 
 #include <array>
 #include <cstdint>
@@ -371,34 +372,40 @@ void testRecorderChunkTransactionAndPendingTicket() {
             poisoned.poisoned() && poisoned.recordCapacityPostResult(false) && poisoned.poisoned(),
         "capacity-pre failure cannot reopen an effect-unknown owner");
 
-  // This is deliberately a bounded transaction seam rather than a
-  // D3D9DeviceImpl/COM fixture. CommandChunkBuilder is only the differential
-  // byte oracle; PeRecorderState owns no compatibility builder in production.
+  // This is deliberately a bounded transaction seam using the real production
+  // PeSemanticBatchOwner rather than a D3D9DeviceImpl/COM fixture.
   pe::PeRecorderState productionState;
-  pe::CommandChunkBuilder oracle;
+  pe::PeSemanticBatchOwner<16u, 16u, 4096u, 16u, 64u> owner;
   const auto pendingKey = renderStateSlotKey(7u);
   productionState.peState.transition().setRenderState(pendingKey, 1u);
   const auto pendingTicket = productionState.peState.pendingTicket();
   const D9CCommandChunkWireClear clear{
       .flags = 1u, .colorARGB = 0xff102030u, .z = 0.5f, .stencil = 3u};
-  const std::array<D9CRect, 0u> rects{};
+  pe::PeSemanticRecordInput clearInput{};
+  clearInput.producer = pe::PeSemanticProducerKind::Clear;
+  clearInput.recordType = D9C_COMMAND_RECORD_CLEAR;
+  clearInput.sourceOrdinal = 1u;
+  clearInput.recordOrdinal = 1u;
+  clearInput.clear = clear;
+  pe::PeSemanticEmissionFrontier frontier{};
   check(
       productionState.prepareChunkRecord(D9C_COMMAND_RECORD_CLEAR, sizeof(clear), false, 0u, 0u, 0u,
                                          0u) &&
           productionState.chunkTransaction.pendingTicket().generation == pendingTicket.generation &&
-          dxmt9::d3d9::pe::appendClear(oracle, clear, rects) &&
-          productionState.settleSemanticEmitter(true, oracle.recordCount(), oracle.handleCount(),
-                                                oracle.payloadBytes(),
-                                                oracle.retainedObjectCount()),
+          owner.tryAppendOwnedRecord(clearInput, []() noexcept { return true; }) &&
+          owner.emissionFrontier(frontier) &&
+          productionState.settleSemanticEmitter(true, owner.size(), frontier.handleCount,
+                                                frontier.payloadBytes, owner.retainedCount()),
       "production-type append records through the persistent owner");
-  const auto sealed = oracle.seal();
-  check(sealed.valid() && productionState.chunkTransaction.recordSealResult(true) &&
-            productionState.recordChunkSealedEvidence(oracle.recordCount(), oracle.handleCount(),
-                                                      oracle.payloadBytes(),
-                                                      oracle.retainedObjectCount()) &&
-            productionState.sealedEvidenceMatchesChunk(oracle.recordCount(), oracle.handleCount(),
-                                                       oracle.payloadBytes(),
-                                                       oracle.retainedObjectCount()) &&
+  pe::PeSemanticExactFixedEmission emitted{};
+  check(owner.emitExactFixed(emitted) && emitted.valid() &&
+            productionState.chunkTransaction.recordSealResult(true) &&
+            productionState.recordChunkSealedEvidence(owner.size(), frontier.handleCount,
+                                                      frontier.payloadBytes,
+                                                      owner.retainedCount()) &&
+            productionState.sealedEvidenceMatchesChunk(owner.size(), frontier.handleCount,
+                                                       frontier.payloadBytes,
+                                                       owner.retainedCount()) &&
             productionState.chunkTransaction.recordCaptureReservation(0u, 0u, false) &&
             productionState.chunkTransaction.recordBridgeResult(true) &&
             productionState.chunkTransaction.recordCaptureResult(
@@ -407,10 +414,9 @@ void testRecorderChunkTransactionAndPendingTicket() {
             productionState.chunkTransaction.complete() &&
             productionState.chunkTransaction.completed(),
         "production-type seal freezes storage before bridge settlement");
-  oracle.reset();
+  owner.reset();
   productionState.chunkTransaction.discard();
-  check(!oracle.sealed() && oracle.recordCount() == 0u &&
-            productionState.chunkTransaction.phase() == Phase::Idle,
+  check(owner.size() == 0u && productionState.chunkTransaction.phase() == Phase::Idle,
         "production-type reset releases sealed storage and owner");
 
   PeHotStateShadow shadow{};

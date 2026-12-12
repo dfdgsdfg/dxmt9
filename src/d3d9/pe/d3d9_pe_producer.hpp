@@ -24,7 +24,6 @@
 // See docs/superpowers/specs/2026-07-29-pe-legacy-record-removal-design.md §4.
 
 #include "d3d9_pe_producer_views.hpp"
-#include "d3d9_pe_batch.hpp"
 #include "d3d9_pe_semantic_tokens.hpp"
 #include "d3d9_pe_state_shadow.hpp"
 #include "d3d9_pe_wire_handle.hpp"
@@ -158,15 +157,6 @@ bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
   return invoked && finalized && plan.validFor(access);
 }
 
-// Pass 2: materializes every selected row directly into the builder's final
-// payload and retains binding handles through the active-record checkpoint.
-// The access witness must be reacquired from the live recorder guard for this
-// pass; a plan's source epoch alone is not sufficient.
-bool appendSparseStatePlan(const RecorderLockCapability& access, CommandChunkBuilder& builder,
-                           std::uint32_t type, const SparseStatePlan& plan) noexcept;
-bool appendApplyStatePlan(const RecorderLockCapability& access, CommandChunkBuilder& builder,
-                          std::uint32_t flags, const SparseStatePlan& plan) noexcept;
-
 // Accepts exactly the source witness selected and emitted by a durable plan.
 // Settlement mutates recorder state and therefore requires fresh access.
 bool acceptSparseStatePlan(const RecorderLockCapability& access, PeHotStateShadow& shadow,
@@ -190,14 +180,6 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& con
                                PeScalarSemanticTokenLedger* tokens = nullptr,
                                std::uint64_t recordOrdinal = 0u,
                                PendingDeltaTicket transactionTicket = {}) noexcept;
-
-// Builds the value-owned checkpoint form used by Render Tape. Unlike the
-// normal draw path this preserves the complete constant shadow rather than
-// consuming only dirty ranges; the caller may then append the result to a
-// temporary APPLY_STATE builder without touching the live command chunk.
-bool buildFullSnapshotState(const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
-                            const PeBindingView& bindings, PeSparseScratch& scratch,
-                            D9CCommandChunkWireDrawHeader& header, SparseStateInput& out) noexcept;
 
 // Applies destination-chunk re-emission on top of a buildSparseState result.
 // Draw sites only: the barrier path never calls this, matching production.

@@ -139,11 +139,6 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* arg0, const D9CCommandC
   return dxmt9p_device_commit_chunk(arg0, chunk);
 }
 
-extern "C" int32_t dxmt9c_device_commit_chunk_segmented(
-    D9CDevice* arg0, const D9CCommandChunkSegmentedTransportV1* transport) {
-  return dxmt9p_device_commit_chunk_segmented(arg0, transport);
-}
-
 extern "C" int32_t dxmt9c_device_commit_shared_command_slot(
     D9CDevice* arg0, uint32_t slotIndex, uint32_t wireBytes,
     const D9CCommandChunkProducerIdentity* producerIdentity) {

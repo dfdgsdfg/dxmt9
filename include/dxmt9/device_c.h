@@ -385,8 +385,6 @@ enum {
 #define D9C_COMMAND_CHUNK_CAP_CURRENT 0x00000002u
 #define D9C_COMMAND_CHUNK_DEFAULT_WIRE_VERSION 2u
 #define D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS 0x00000001u
-#define D9C_COMMAND_CHUNK_TRANSPORT_SEGMENTED_V1 0x00000002u
-#define D9C_COMMAND_CHUNK_SEGMENTED_TRANSPORT_V1 1u
 #define D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES (32u * 1024u * 1024u)
 
 #define D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE 0u
@@ -439,31 +437,6 @@ typedef struct D9CCommandChunkProducerIdentity {
   uint64_t firstSourceOrdinal;
   uint64_t lastSourceOrdinal;
 } D9CCommandChunkProducerIdentity;
-
-/* Fixed-role SegmentedTransportV1 descriptor. The canonical V2 header is
- * passed by value; each role token names only the live bytes of one client
- * span. recordBytes and handleBytes exclude the canonical zero-alignment gaps
- * between tables. The unix importer reconstructs those gaps from the header
- * offsets, so PE vectors never need to carry padding or expose bytes past
- * their logical ends. No role table or variable-width descriptor is
- * permitted. */
-typedef struct D9CCommandChunkSegmentedTransportV1 {
-  D9CCommandChunkWireHeader header;
-  D9CWireHandle records;
-  uint32_t recordBytes;
-  uint32_t recordReserved;
-  D9CWireHandle handles;
-  uint32_t handleBytes;
-  uint32_t handleReserved;
-  D9CWireHandle payload;
-  uint32_t payloadBytes;
-  uint32_t payloadReserved;
-  uint64_t renderTapeCaptureToken;
-  uint64_t renderTapeEventOrdinal;
-  D9CCommandChunkProducerIdentity producerIdentity;
-} D9CCommandChunkSegmentedTransportV1;
-
-#define D9C_COMMAND_CHUNK_SEGMENTED_TRANSPORT_V1_SIZE 144u
 
 typedef struct D9CCommandChunkWireRecordHeader {
   uint32_t type;
@@ -1157,8 +1130,6 @@ DXMT9_NODISCARD int32_t dxmt9c_device_set_depth_stencil(D9CDevice*, D9CSurface*)
 DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice*);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_commit_chunk(D9CDevice*, const D9CCommandChunk*);
-DXMT9_NODISCARD int32_t
-dxmt9c_device_commit_chunk_segmented(D9CDevice*, const D9CCommandChunkSegmentedTransportV1*);
 DXMT9_NODISCARD int32_t
 dxmt9c_device_commit_shared_command_slot(D9CDevice*, uint32_t slotIndex, uint32_t wireBytes,
                                          const D9CCommandChunkProducerIdentity* producerIdentity);

@@ -1680,7 +1680,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
       PeRecorderFlushReason commitReason, const D9CCommandChunk& chunk,
       const PeCommandChunkCommitInfo& info,
       dxmt9::d3d9::pe::RecorderCommitPhase* settledPhase = nullptr,
-      const dxmt9::d3d9::pe::SegmentedCommandChunk* segmented = nullptr,
       std::uint32_t sharedCommandSlotIndex = D9C_SHARED_QUERY_INVALID_SLOT);
 
   HRESULT flushPendingCommandChunk(

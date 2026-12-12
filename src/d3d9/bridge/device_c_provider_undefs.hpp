@@ -36,7 +36,6 @@
 #undef dxmt9c_device_set_depth_stencil
 #undef dxmt9c_device_get_depth_stencil
 #undef dxmt9c_device_commit_chunk
-#undef dxmt9c_device_commit_chunk_segmented
 #undef dxmt9c_device_commit_shared_command_slot
 #undef dxmt9c_device_upload_buffer_ranges
 #undef dxmt9c_device_upload_shared_ring_ranges

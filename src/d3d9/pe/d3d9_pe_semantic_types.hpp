@@ -1878,39 +1878,21 @@ struct PeSemanticRecordReceipt {
 static_assert(std::is_trivially_copyable_v<PeSemanticRecordReceipt>);
 static_assert(sizeof(PeSemanticRecordReceipt) <= 40u);
 
-// Emission never allocates. The caller supplies the three fixed-role regions
-// for normal segmented transport or one aligned extent for the contiguous
-// ExactFixed differential oracle; the owner only writes after a complete
-// checked plan has been formed.
-struct PeSemanticSegmentedEmission {
-  D9CCommandChunkSegmentedTransportV1 transport{};
-  std::uint32_t wireBytes = 0u;
-
-  bool valid() const noexcept {
-    return transport.header.recordCount != 0u && wireBytes != 0u &&
-           transport.recordReserved == 0u && transport.handleReserved == 0u &&
-           transport.payloadReserved == 0u && transport.producerIdentity.firstEventOrdinal != 0u &&
-           transport.producerIdentity.lastEventOrdinal >=
-               transport.producerIdentity.firstEventOrdinal &&
-           transport.producerIdentity.firstSourceOrdinal != 0u &&
-           transport.producerIdentity.lastSourceOrdinal >=
-               transport.producerIdentity.firstSourceOrdinal;
-  }
-};
-
+// Emission never allocates. The caller supplies one aligned extent for the
+// contiguous ExactFixed wire blob or a direct SharedCommandRing slot; the
+// owner only writes after a complete checked plan has been formed.
 struct PeSemanticExactFixedEmission {
-  D9CCommandChunkSegmentedTransportV1 transport{};
+  D9CCommandChunkWireHeader header{};
+  D9CCommandChunkProducerIdentity producerIdentity{};
   std::span<const std::byte> wire{};
   std::uint32_t wireBytes = 0u;
 
   bool valid() const noexcept {
-    return wireBytes != 0u && wire.size() == wireBytes && transport.header.recordCount != 0u &&
-           transport.producerIdentity.firstEventOrdinal != 0u &&
-           transport.producerIdentity.lastEventOrdinal >=
-               transport.producerIdentity.firstEventOrdinal &&
-           transport.producerIdentity.firstSourceOrdinal != 0u &&
-           transport.producerIdentity.lastSourceOrdinal >=
-               transport.producerIdentity.firstSourceOrdinal;
+    return wireBytes != 0u && wire.size() == wireBytes && header.recordCount != 0u &&
+           producerIdentity.firstEventOrdinal != 0u &&
+           producerIdentity.lastEventOrdinal >= producerIdentity.firstEventOrdinal &&
+           producerIdentity.firstSourceOrdinal != 0u &&
+           producerIdentity.lastSourceOrdinal >= producerIdentity.firstSourceOrdinal;
   }
 };
 
