@@ -1108,6 +1108,19 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         inputOwnsParam[i] = true;
       }
     } else {
+      const bool stageInContract = mod.abiContract.has_value() &&
+                                   mod.abiContract->vertexFetchMode == VertexFetchMode::StageIn;
+      const bool hasStageInBinding =
+          !stageInContract ||
+          (in.registerIndex < mod.abiContract->vertexInputs.size() &&
+           mod.abiContract->vertexInputs[in.registerIndex].valid &&
+           mod.abiContract->vertexInputs[in.registerIndex].read);
+      if (!hasStageInBinding) {
+        // Missing or unread StageIn vertex attribute: omit [[attribute(N)]] so
+        // MTL4Compiler does not reject PSOs whose MTLVertexDescriptor omits
+        // the slot. LoadInput substitutes float4(0.0f), matching MSL.
+        continue;
+      }
       const auto d3dType = stageInD3dTypeForInput(in);
       inputParamIndices[i] = static_cast<u32>(paramTypes.size());
       paramTypes.push_back(stageInParamLlvmTy(d3dType, in.type));
@@ -2348,7 +2361,11 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                     irValToLlvmVal[instIdx] = b.constValueId(cPosInitF32x4);
                     return;
                   }
-                  const u32 pVal = paramBaseValId + inputParamIndices[x.input.id];
+                  if (inputParamIndices[x.input.id] == kInvalidId) {
+                  irValToLlvmVal[instIdx] = b.constValueId(cZeroF32x4);
+                  return;
+                }
+                const u32 pVal = paramBaseValId + inputParamIndices[x.input.id];
                   if (res.kind == PsInputBindingKind::VPos) {
                     // VPos in D3D9 is integer center: float4(pos.xy - 0.5, pos.zw).
                     const u32 halfC = b.constValueId(cVPosOffsetF32x4);
@@ -2362,6 +2379,10 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                   } else {
                     irValToLlvmVal[instIdx] = pVal;
                   }
+                  return;
+                }
+                if (inputParamIndices[x.input.id] == kInvalidId) {
+                  irValToLlvmVal[instIdx] = b.constValueId(cZeroF32x4);
                   return;
                 }
                 const u32 pVal = paramBaseValId + inputParamIndices[x.input.id];
