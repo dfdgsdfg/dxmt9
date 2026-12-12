@@ -64,8 +64,7 @@ void testDiscardLockRoutingFollowsEnv() {
   check(device != nullptr, "device for DISCARD range routing");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     auto* buffer =
         dxmt9c_device_create_vertex_buffer(&cDevice, 256, kUsageDynamic, 0, kPoolDefault);
     check(buffer != nullptr, "create Default+Dynamic buffer");
@@ -135,8 +134,7 @@ void testNoOverwriteRoutingUnaffectedByEnv() {
   check(device != nullptr, "device for NOOVERWRITE env-independence");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     auto* buffer =
         dxmt9c_device_create_vertex_buffer(&cDevice, 256, kUsageDynamic, 0, kPoolDefault);
     check(buffer != nullptr, "create Default+Dynamic buffer for NOOVERWRITE");
@@ -184,8 +182,7 @@ void testManagedDiscardRoutingUnaffectedByEnv() {
   check(device != nullptr, "device for Managed DISCARD env-independence");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     // Managed buffers are never Dynamic in this fixture; DISCARD on Managed
     // must always take the full-shadow path regardless of the env.
     auto* buffer = dxmt9c_device_create_vertex_buffer(&cDevice, 64, 0, 0, kPoolManaged);
@@ -222,8 +219,7 @@ void testPlainDefaultDiscardRoutingUnaffectedByEnv() {
   check(device != nullptr, "device for plain Default DISCARD env-independence");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     // Default pool without D3DUSAGE_DYNAMIC: discardRange requires Dynamic,
     // so this must always take the full-shadow path regardless of the env.
     auto* buffer = dxmt9c_device_create_vertex_buffer(&cDevice, 64, 0, 0, kPoolDefault);
@@ -262,8 +258,7 @@ void testReadonlyDiscardUnlockUploadsNothingRegardlessOfEnv() {
   check(device != nullptr, "device for readonly DISCARD env-independence");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     auto* buffer =
         dxmt9c_device_create_vertex_buffer(&cDevice, 256, kUsageDynamic, 0, kPoolDefault);
     check(buffer != nullptr, "create Default+Dynamic buffer for readonly");

@@ -1033,7 +1033,6 @@ public:
   void fillColor(const Rect* rect, ColorRGBA color);
   void copyFrom(const Texture& src);
   HResult generateMipSubLevels();
-  HResult enqueueGenerateMipSubLevels();
   void invalidate();
 
 private:
@@ -1305,7 +1304,6 @@ public:
   // that specific present. Not reentrant across multiple pending presents —
   // the caller sets it and dispatches the paced present synchronously, with
   // no other presentEx() call able to interleave.
-  void setNextPresentPacedByOrdinal(bool paced) noexcept { nextPresentPacedByOrdinal_ = paced; }
   HResult setMaximumFrameLatency(u32 latency);
   u32 maximumFrameLatency() const noexcept { return maximumFrameLatency_; }
   HResult waitForVBlank(size_t swapChainIndex = 0);
@@ -1319,9 +1317,7 @@ public:
   void setPresentOccluded(bool occluded) noexcept { presentOccluded_ = occluded; }
 
   HResult setRenderState(u32 key, u32 value);
-  HResult setRenderStateFloat(u32 key, f32 value);
   u32 getRenderState(u32 key) const;
-  f32 getRenderStateFloat(u32 key, f32 defaultValue = 0.0f) const;
   HResult setTextureStageState(u32 stage, u32 key, u32 value);
   u32 getTextureStageState(u32 stage, u32 key) const;
   HResult setSamplerState(u32 sampler, u32 key, u32 value);
@@ -1432,9 +1428,7 @@ private:
   void maybeCaptureExperimentFrame();
   u32 experimentCaptureRequestedCount() const;
   void recordExperimentCaptureSkip(const std::string& capturePath, const char* reason);
-  void resetState();
   HResult resetValidated(const PresentParameters& params);
-  void notifyTextureLodChanged(const Texture& texture);
 
   AdapterInfo adapter_{};
   BackendLimits limits_{};
@@ -1449,8 +1443,6 @@ private:
   PresentParameters presentParameters_{};
   [[maybe_unused]] u32 behaviorFlags_ = 0;
   bool extendedDevice_ = false;
-  // R-BACK-2.51(g) — see setNextPresentPacedByOrdinal() doc above.
-  bool nextPresentPacedByOrdinal_ = false;
   DeviceState state_{};
   std::vector<std::weak_ptr<Buffer>> buffers_;
   std::vector<std::weak_ptr<Texture>> textures_;

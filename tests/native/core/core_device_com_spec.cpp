@@ -145,8 +145,7 @@ void testComWrappersEx() {
   checkEq(queriedDevice->Release(), 1u, "device ex qi release");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
 
     uint64_t sharedTextureHandle = 0;
     auto* sharedTexture = dxmt9c_device_create_texture_shared(
@@ -468,8 +467,8 @@ void testPalettizedTextureExpansion() {
   check(d3d != nullptr, "factory for p8 texture");
 
   {
-    d3d->AddRef();
-    D9CFactory cFactory(d3d);
+    auto coreFactory = std::make_shared<dxmt9::core::Factory>(dxmt9::core::BackendLimits{}, backend);
+    D9CFactory cFactory(coreFactory);
     checkEq(dxmt9c_factory_check_device_format2(&cFactory, 0, 41u, 0, 3u), D3D_OK,
             "P8 texture CheckDeviceFormat support");
     checkEq(dxmt9c_factory_check_device_format2(&cFactory, 0, 40u, 0, 3u), D3D_OK,
@@ -501,8 +500,7 @@ void testPalettizedTextureExpansion() {
   };
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     {
       auto* texture = dxmt9c_device_create_texture(&cDevice, 2, 2, 1, 0, 41u, 1u);
       check(texture != nullptr, "create P8 texture");
@@ -1411,8 +1409,7 @@ void testReadOnlyBufferUnlockSkipsUpload() {
   check(device != nullptr, "device for readonly buffer unlock");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     auto* buffer = dxmt9c_device_create_vertex_buffer(&cDevice, 4, 0, 0, 2u);
     check(buffer != nullptr, "create readonly unlock buffer");
 
@@ -1461,8 +1458,7 @@ void testZeroSizeBufferLockUsesTailRange() {
   check(device != nullptr, "device for zero-size buffer lock");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     auto* buffer = dxmt9c_device_create_vertex_buffer(&cDevice, 16, 0, 0, 2u);
     check(buffer != nullptr, "create zero-size lock buffer");
 
@@ -1507,8 +1503,7 @@ void testBufferLockSuccessGateClearsFailedClassification() {
   check(device != nullptr, "device for buffer lock success gate");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     auto* buffer = dxmt9c_device_create_vertex_buffer(&cDevice, 16, 0x00000200u, 0, 0u);
     check(buffer != nullptr, "dynamic buffer for lock success gate");
     void* data = nullptr;
@@ -1552,8 +1547,7 @@ void testManagedPartialBufferLockUploadsFullCpuShadow() {
   check(device != nullptr, "device for MANAGED partial buffer lock");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     // D3DPOOL_MANAGED == 1. R-BACK-5.11 keeps the complete CPU shadow
     // authoritative even when a writable lock exposes only a subrange.
     auto* buffer = dxmt9c_device_create_vertex_buffer(&cDevice, 8, 0, 0, 1u);
@@ -1600,8 +1594,7 @@ void testDynamicNoOverwriteBufferLockUploadsExactRange() {
   check(device != nullptr, "device for dynamic NOOVERWRITE buffer");
 
   {
-    device->AddRef();
-    D9CDevice cDevice(device);
+    D9CDevice cDevice(device->coreDevice().shared_from_this());
     // D3DUSAGE_DYNAMIC == 0x200, D3DLOCK_NOOVERWRITE == 0x1000.
     auto* buffer = dxmt9c_device_create_vertex_buffer(&cDevice, 256, 0x200u, 0, 0u);
     check(buffer != nullptr, "create dynamic NOOVERWRITE buffer");

@@ -84,32 +84,20 @@ public:
     return kEmpty;
   }
 
-  // Shared backend implementation — for now, the concrete MetalBackendDevice.
-  // Downstream core::Factory / core::Device consume this while the full
-  // dissolution into Renderer/CommandQueue/Presenter is completed in
-  // subsequent passes.
-  virtual std::shared_ptr<core::BackendDevice> backend() = 0;
-
   // Shader archive accessors — borrowed pointers used by Presenter to build
   // its present pipeline with cache persistence. May return nullptr on test
   // paths (StubDxmt9Device) or when the archive was not initialized.
   virtual WMT::Reference<WMT::BinaryArchive>* shaderArchive() { return nullptr; }
   virtual const std::string* shaderArchivePath() { return nullptr; }
 
-  // Resource pool + pipeline cache accessors. CommandQueue reads these
-  // through the upper Device at construction so its ctor signature
-  // stays narrow. Default to nullptr for test paths (StubDxmt9Device)
-  // that don't construct a real CommandQueue.
+  // Resource pool accessor. CommandQueue reads this through the upper Device
+  // at construction so its ctor signature stays narrow. Defaults to nullptr
+  // for test paths (StubDxmt9Device) that don't construct a real CommandQueue.
   virtual resources::Pool* pool() { return nullptr; }
-  virtual pipeline::Cache* pipelineCache() { return nullptr; }
 
-  // Device-level observers and frame-latency governor. Previously on
-  // BackendDevice; migrated up so the backend is a pure Renderer.
-  // DeviceImpl stores them; the backend invokes the notify* variants.
+  // Device-level observers and frame-latency governor.
   virtual void setDeviceLostObserver(core::BackendDevice::DeviceLostObserver) {}
   virtual void setPresentationStatusObserver(core::BackendDevice::PresentationStatusObserver) {}
-  virtual void notifyDeviceLost(bool /*lost*/) {}
-  virtual void notifyPresentationStatus(bool /*occluded*/) {}
   virtual void setMaxFrameLatency(std::uint32_t /*latency*/) {}
   virtual std::uint32_t maxFrameLatency() const { return core::kDefaultFrameLatency; }
 
@@ -244,7 +232,6 @@ public:
   virtual void submitReadback(const core::ReadbackDesc&) {}
   virtual void submitColorFill(const core::ColorFillDesc&) {}
   virtual void submitDepthResolve(const core::DepthResolveDesc&) {}
-  virtual void submitGenerateMipmaps(const core::GenerateMipmapsDesc&) {}
   virtual void present(const core::SwapDesc&) {}
   // Commit-replay offload present-ordinal boundary. `ordinal` counts
   // present-bearing commits 1,2,3... from the caller's own tracking (not a
@@ -260,12 +247,6 @@ public:
   // submitPresent()'s own inline boundary is skipped for the specific
   // present this ordinal wait paces.
   virtual void waitPresentOrdinalBoundary(std::uint64_t, std::uint32_t, bool) {}
-  // Sticky release valve for waitPresentOrdinalBoundary waiters. Called by
-  // DirectWire's fail-stop path once
-  // a deferred commit-replay failure means no further present ordinal can
-  // ever be retired on this device, so any thread parked (or about to park)
-  // in waitPresentOrdinalBoundary must be released instead of hanging.
-  virtual void abortPresentOrdinalWaits() {}
   virtual void flush() {}
   virtual bool waitForTextureGpuIdle(core::TextureHandle) { return true; }
   virtual bool waitForSurfaceGpuIdle(core::SurfaceHandle, core::TextureHandle) { return true; }

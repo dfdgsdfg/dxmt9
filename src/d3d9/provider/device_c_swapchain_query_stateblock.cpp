@@ -1,3 +1,4 @@
+#include "core_private.hpp"
 #include "device_c_provider.hpp"
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
@@ -36,25 +37,20 @@ std::optional<dxmt9::core::QueryType> queryTypeFromD3D(uint32_t type) {
 }  // namespace
 
 extern "C" D9CSwapChain* dxmt9c_device_get_swap_chain(D9CDevice* d, uint32_t idx) {
-  dxmt9::com::IDirect3DSwapChain9* swapChain = nullptr;
-  try {
-    swapChain = d && d->iface ? d->iface->GetSwapChain(idx) : nullptr;
-    if (!swapChain) {
-      return nullptr;
-    }
-    auto* out = new D9CSwapChain(swapChain);
-    out->owner = d;
-    return out;
-  } catch (...) {
-    if (swapChain) {
-      swapChain->Release();
-    }
+  auto swapChain = d && d->coreDev ? d->dev().swapChain(idx) : nullptr;
+  if (!swapChain) {
     return nullptr;
   }
+  auto* out = new (std::nothrow) D9CSwapChain(std::move(swapChain));
+  if (!out) {
+    return nullptr;
+  }
+  out->owner = d;
+  return out;
 }
 
 extern "C" uint32_t dxmt9c_device_get_swap_chain_count(D9CDevice* d) {
-  return static_cast<uint32_t>(d->iface->GetSwapChainCount());
+  return static_cast<uint32_t>(d->dev().swapChainCount());
 }
 
 extern "C" D9CSwapChain* dxmt9c_device_create_additional_swap_chain(D9CDevice* d,
@@ -62,31 +58,26 @@ extern "C" D9CSwapChain* dxmt9c_device_create_additional_swap_chain(D9CDevice* d
   if (!pp) {
     return nullptr;
   }
-  dxmt9::com::IDirect3DSwapChain9* swapChain = nullptr;
-  try {
-    swapChain = d && d->iface ? d->iface->CreateAdditionalSwapChain(ppFromC(*pp)) : nullptr;
-    if (!swapChain) {
-      return nullptr;
-    }
-    auto* out = new D9CSwapChain(swapChain);
-    out->owner = d;
-    return out;
-  } catch (...) {
-    if (swapChain) {
-      swapChain->Release();
-    }
+  auto swapChain = d && d->coreDev ? d->dev().createAdditionalSwapChain(ppFromC(*pp)) : nullptr;
+  if (!swapChain) {
     return nullptr;
   }
+  auto* out = new (std::nothrow) D9CSwapChain(std::move(swapChain));
+  if (!out) {
+    return nullptr;
+  }
+  out->owner = d;
+  return out;
 }
 
 extern "C" int32_t dxmt9c_swapchain_adopt_wsi_surface(D9CSwapChain* s,
                                                       const D9CWsiSurfaceBinding* binding) {
-  if (!s || !s->iface || !binding || binding->structSize != sizeof(D9CWsiSurfaceBinding)) {
+  if (!s || !s->obj || !binding || binding->structSize != sizeof(D9CWsiSurfaceBinding)) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   try {
-    return s->iface->coreSwapChain().adoptWsiSurface(binding->protocol, binding->hwnd,
-                                                     binding->surfaceToken, binding->layerToken);
+    return s->obj->adoptWsiSurface(binding->protocol, binding->hwnd, binding->surfaceToken,
+                                   binding->layerToken);
   } catch (const std::bad_alloc&) {
     return dxmt9::core::E_OUTOFMEMORY;
   } catch (...) {
@@ -95,11 +86,11 @@ extern "C" int32_t dxmt9c_swapchain_adopt_wsi_surface(D9CSwapChain* s,
 }
 
 extern "C" int32_t dxmt9c_swapchain_teardown_wsi_surface(D9CSwapChain* s) {
-  if (!s || !s->iface) {
+  if (!s || !s->obj) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   try {
-    return s->iface->coreSwapChain().teardownWsiSurface();
+    return s->obj->teardownWsiSurface();
   } catch (...) {
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }
@@ -110,7 +101,7 @@ extern "C" D9CQuery* dxmt9c_device_create_query(D9CDevice* d, uint32_t type) {
   if (!queryType) {
     return nullptr;
   }
-  auto query = d->iface->CreateQuery(*queryType);
+  auto query = d->dev().createQuery(*queryType);
   if (!query) {
     return nullptr;
   }
@@ -134,11 +125,19 @@ extern "C" uint32_t dxmt9c_swapchain_release(D9CSwapChain* s) {
 
 extern "C" int32_t dxmt9c_swapchain_present(D9CSwapChain* s, const D9CRect*, const D9CRect*,
                                             uint64_t, const void*, uint32_t) {
-  return s->iface->Present();
+  if (!s || !s->obj || !s->owner || !s->owner->coreDev) {
+    return dxmt9::core::D3DERR_INVALIDCALL;
+  }
+  auto desc = dxmt9::core::makeSwapDesc(s->obj->params());
+  if (auto backBuffer = s->obj->backBuffer()) {
+    desc.sourceSurface = backBuffer->handle();
+  }
+  desc.presentId = s->obj->snapshotPresentId();
+  return s->obj->present(s->owner->dev().backend(), desc);
 }
 
 extern "C" D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain* s, uint32_t, uint32_t) {
-  auto surface = s->iface->backBuffer();
+  auto surface = s->obj->backBuffer();
   if (!surface) {
     return nullptr;
   }
@@ -149,7 +148,7 @@ extern "C" int32_t dxmt9c_swapchain_get_present_params(D9CSwapChain* s, D9CPrese
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  auto& params = s->iface->presentParameters();
+  auto& params = s->obj->params();
   std::memset(out, 0, sizeof(*out));
   out->backBufferWidth = params.backBufferWidth;
   out->backBufferHeight = params.backBufferHeight;

@@ -1,9 +1,6 @@
 #include "dxmt9/com.hpp"
 
-// Full dxmt9::Device definition — needed because this TU implements the
-// Direct3DCreate9(unique_ptr<dxmt9::Device>) overloads that destruct the
-// passed-in unique_ptr. Reaches into src/dxmt9/ via the d3d9 layer's
-// internal include dirs ('.', '..') configured in src/d3d9/meson.build.
+#include "core_private.hpp"
 #include "metal/dxmt9_device.hpp"
 
 #include <algorithm>
@@ -28,20 +25,6 @@ protected:
 private:
   std::atomic<u32> refCount_{1};
 };
-
-core::SwapDesc makeSwapDesc(const core::PresentParameters& params) {
-  core::SwapDesc desc;
-  desc.window = params.deviceWindow;
-  desc.width = params.backBufferWidth;
-  desc.height = params.backBufferHeight;
-  desc.format = params.backBufferFormat;
-  desc.interval = params.presentationInterval;
-  desc.windowed = params.windowed;
-  desc.backBufferCount = std::max(1u, params.backBufferCount);
-  desc.displaySyncEnabled = params.presentationInterval != core::PresentInterval::Immediate;
-  desc.multiSampleType = params.multiSampleType;
-  return desc;
-}
 
 core::DisplayModeEx makeDisplayModeEx(const core::DisplayMode& mode) {
   return {mode.width, mode.height, mode.refreshRate, mode.format,
@@ -93,7 +76,7 @@ public:
     if (!device_ || !swapChain_) {
       return core::D3DERR_INVALIDCALL;
     }
-    auto desc = makeSwapDesc(swapChain_->params());
+    auto desc = core::makeSwapDesc(swapChain_->params());
     if (auto backBuffer = swapChain_->backBuffer()) {
       desc.sourceSurface = backBuffer->handle();
     }
@@ -166,22 +149,9 @@ public:
     return new Direct3DSwapChain9Impl(device_, std::move(swapChain));
   }
 
-  core::HResult Present() override { return device_->present(); }
-  core::HResult BeginScene() override { return device_->beginScene(); }
-  core::HResult EndScene() override { return device_->endScene(); }
-  core::HResult Clear(const core::ClearDesc& desc) override { return device_->clear(desc); }
-  core::HResult SetRenderState(u32 key, u32 value) override {
-    return device_->setRenderState(key, value);
-  }
   u32 GetRenderState(u32 key) const override { return device_->getRenderState(key); }
-  core::HResult SetTextureStageState(u32 stage, u32 key, u32 value) override {
-    return device_->setTextureStageState(stage, key, value);
-  }
   u32 GetTextureStageState(u32 stage, u32 key) const override {
     return device_->getTextureStageState(stage, key);
-  }
-  core::HResult SetSamplerState(u32 sampler, u32 key, u32 value) override {
-    return device_->setSamplerState(sampler, key, value);
   }
   u32 GetSamplerState(u32 sampler, u32 key) const override {
     return device_->getSamplerState(sampler, key);
@@ -195,44 +165,6 @@ public:
   core::HResult LightEnable(u32 index, bool enable) override {
     return device_->lightEnable(index, enable);
   }
-  core::HResult SetMaterial(const core::Material& material) override {
-    return device_->setMaterial(material);
-  }
-  core::HResult SetTexture(u32 stage, std::shared_ptr<core::Texture> texture) override {
-    return device_->setTexture(stage, std::move(texture));
-  }
-  core::HResult SetStreamSource(u32 stream, std::shared_ptr<core::Buffer> buffer, u32 offset,
-                                u32 stride) override {
-    return device_->setStreamSource(stream, std::move(buffer), offset, stride);
-  }
-  core::HResult SetStreamSourceFreq(u32 stream, u32 frequency) override {
-    return device_->setStreamSourceFreq(stream, frequency);
-  }
-  core::HResult SetIndices(std::shared_ptr<core::Buffer> buffer,
-                           core::IndexType indexType) override {
-    return device_->setIndices(std::move(buffer), indexType);
-  }
-  core::HResult SetFVF(u32 fvf) override { return device_->setFVF(fvf); }
-  core::HResult SetVertexDeclaration(std::vector<core::VertexElement> elements) override {
-    return device_->setVertexDeclaration(std::move(elements));
-  }
-  core::HResult SetVertexShader(const core::ShaderRef& shader) override {
-    return device_->setVertexShader(shader);
-  }
-  core::HResult SetPixelShader(const core::ShaderRef& shader) override {
-    return device_->setPixelShader(shader);
-  }
-  core::HResult SetClipPlane(u32 index, const core::ClipPlane& plane) override {
-    return device_->setClipPlane(index, plane);
-  }
-  core::HResult SetViewport(const core::Viewport& viewport) override {
-    return device_->setViewport(viewport);
-  }
-  core::Viewport GetViewport() const override { return device_->viewport(); }
-  core::HResult SetScissorRect(const core::Rect& rect) override {
-    return device_->setScissorRect(rect);
-  }
-  core::Rect GetScissorRect() const override { return device_->scissorRect(); }
   core::HResult SetRenderTarget(u32 index, std::shared_ptr<core::Surface> surface) override {
     return device_->setRenderTarget(index, std::move(surface));
   }
@@ -255,21 +187,9 @@ public:
                                            core::MultiSampleType type) const override {
     return device_->checkDeviceMultiSampleType(format, type);
   }
-  core::HResult IssueQuery(const std::shared_ptr<core::Query>& query, bool begin) override {
-    return device_->issueQuery(query, begin);
-  }
   core::HResult GetQueryData(const std::shared_ptr<core::Query>& query, void* output, size_t size,
                              u32 flags) override {
     return device_->getQueryData(query, output, size, flags);
-  }
-  core::HResult FillSurface(const std::shared_ptr<core::Surface>& surface, const core::Rect* rect,
-                            core::ColorRGBA color) override {
-    return device_->fillSurface(surface, rect, color);
-  }
-  core::HResult StretchRect(const std::shared_ptr<core::Surface>& src, const core::Rect* srcRect,
-                            const std::shared_ptr<core::Surface>& dst, const core::Rect* dstRect,
-                            bool linear) override {
-    return device_->stretchRect(src, srcRect, dst, dstRect, linear);
   }
   core::HResult UpdateSurface(const std::shared_ptr<core::Surface>& src, const core::Rect* srcRect,
                               const std::shared_ptr<core::Surface>& dst, core::i32 dstX,

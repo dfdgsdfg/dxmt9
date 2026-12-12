@@ -1395,7 +1395,6 @@ u32 formatRowPitch(Format format, u32 width);
 u32 formatRowCount(Format format, u32 height);
 std::size_t formatByteSize(Format format, u32 width, u32 height);
 std::string formatName(Format format);
-std::string backendFormatName(BackendPixelFormat format);
 // makeBackendDevice and makeSimBackendDevice have been retired. The upper
 // runtime creation path is dxmt9::CreateDXMT9Device() (see
 // src/dxmt9/dxmt9_device.hpp). Downstream consumers receive the

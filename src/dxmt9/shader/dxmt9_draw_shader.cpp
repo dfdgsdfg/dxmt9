@@ -244,35 +244,6 @@ ShaderSourceContext makeShaderSourceContext(const DrawShaderLayoutContext& layou
   return context;
 }
 
-ShaderSourceContext makeShaderSourceContext(const fixture::DrawDesc& desc) {
-  const auto layout = fixture::makeDrawShaderLayoutContext(desc);
-  ShaderSourceContext context{};
-  context.vertexDecl = layout.vertexDecl;
-  context.vertexShader = layout.vertexShader;
-  context.pixelShader = layout.pixelShader;
-  for (std::size_t i = 0; i < context.textures.size(); ++i) {
-    context.textures[i] = desc.textures[i].handle != Handle{};
-    context.textureTypes[i] = textureTypeFromStateValue(desc.textures[i].stageStates.valueOr(
-        TSS_TEXTURE_TYPE, static_cast<u32>(TextureType::TwoD)));
-  }
-  context.sampleCount = std::max(1u, desc.rts.color[0].sampleCount);
-  context.clipPlaneMask = layout.clipPlaneMask;
-  // Mirror the production flat-state overload so fixture-generated sources
-  // carry the same compile-time fog and alpha-test tail gates for the same
-  // logical draw state.
-  context.fogActive = state::fragmentFogCouldApply(desc.rs);
-  context.alphaTestActive = state::fragmentAlphaTestEnabled(desc.rs);
-  {
-    const auto it = desc.rs.values.find(RS_MULTISAMPLE_MASK);
-    const u32 sampleMask = it != desc.rs.values.end() ? it->second : 0xffffffffu;
-    const u32 allSampleBits =
-        context.sampleCount >= 32u ? 0xffffffffu : ((1u << context.sampleCount) - 1u);
-    context.multisampleMaskActive =
-        context.sampleCount > 1u && ((sampleMask & allSampleBits) != allSampleBits);
-  }
-  return context;
-}
-
 std::string makeDrawShaderSource(const ShaderSourceContext& context, bool vertex) {
   if (vertex) {
     if (context.vertexShader.kind == ShaderRef::Kind::Bytecode) {

@@ -1,4 +1,5 @@
 #include "device_c_common.hpp"
+#include "dxmt9/com.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
 

@@ -235,13 +235,6 @@ HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect,
     return D3DERR_DEVICELOST;
   }
   auto desc = snapshotSwapDesc();
-  // R-BACK-2.51(g) — consume the per-present pacing flag set by the
-  // chunk-replay path (see setNextPresentPacedByOrdinal() doc). Any caller
-  // that did not just set it (direct COM presents, synchronous non-offload
-  // chunk replay) leaves the flag false here, so this present keeps the
-  // inline seqId-based boundary in CommandQueue::submitPresent.
-  desc.pacedByPresentOrdinal = nextPresentPacedByOrdinal_;
-  nextPresentPacedByOrdinal_ = false;
   const bool synchronizePresent = desc.displaySyncEnabled;
   const auto submitResult = submitPresentInternal(desc);
   if (submitResult != D3D_OK) {
@@ -290,7 +283,13 @@ HResult Device::resetValidated(const PresentParameters& params) {
     upperDevice_->flush();
   }
   if (activeGpuOcclusionScope_) {
-    if (!upperDevice_ || !upperDevice_->setOcclusionScope({})) return D3DERR_DEVICELOST;
+    // DirectWire owns occlusion scopes inside the encode queue rather than
+    // DeviceImpl::setOcclusionScope; only invoke setOcclusionScope on backends
+    // that opt into Metal-side direct occlusion scopes without DirectEncodeQueue.
+    if (!upperDevice_) return D3DERR_DEVICELOST;
+    if (!upperDevice_->directEncodeQueue() && !upperDevice_->setOcclusionScope({})) {
+      return D3DERR_DEVICELOST;
+    }
     activeGpuOcclusionScope_.reset();
   }
   activeOcclusionQuery_.reset();

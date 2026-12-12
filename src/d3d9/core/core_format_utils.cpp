@@ -182,63 +182,6 @@ bool encodeColor(Format format, ColorRGBA c, u8* dst) {
   }
 }
 
-[[maybe_unused]] bool isColorRenderable(Format format) {
-  switch (format) {
-    case Format::A8R8G8B8:
-    case Format::X8R8G8B8:
-    case Format::A8B8G8R8:
-    case Format::X8B8G8R8:
-    case Format::R5G6B5:
-    case Format::A1R5G5B5:
-    case Format::X1R5G5B5:
-    case Format::A4R4G4B4:
-    case Format::A8:
-    case Format::A16B16G16R16F:
-    case Format::A32B32G32R32F:
-    case Format::G16R16F:
-    case Format::R16F:
-    case Format::G32R32F:
-    case Format::R32F:
-    case Format::A16B16G16R16:
-    case Format::Q16W16V16U16:
-    case Format::G16R16:
-    case Format::A2R10G10B10:
-    case Format::A2B10G10R10:
-    case Format::L8:
-    case Format::L16:
-    case Format::A8L8:
-    case Format::V8U8:
-    case Format::Q8W8V8U8:
-    case Format::V16U16:
-      return true;
-    default:
-      return false;
-  }
-}
-
-bool isDepthFormat(Format format) {
-  switch (format) {
-    case Format::D24S8:
-    case Format::D24X8:
-    case Format::D16:
-    case Format::D32:
-    case Format::D32F_LOCKABLE:
-    case Format::D32_LOCKABLE:
-    case Format::D16_LOCKABLE:
-    case Format::D24FS8:
-    case Format::INTZ:
-    case Format::DF16:
-    case Format::DF24:
-      return true;
-    default:
-      return false;
-  }
-}
-
-[[maybe_unused]] bool isSupportedDataFormat(Format format) {
-  return bytesPerPixel(format) != 0 && !isCompressedFormat(format) && !isDepthFormat(format);
-}
-
 }  // namespace
 
 u32 pitchForFormat(Format format, u32 width) {

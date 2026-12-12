@@ -175,9 +175,18 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> makeReadyPipelineFu
 
 using PipelineCompileQueue = PriorityCompileQueue<WMT::Reference<WMT::RenderPipelineState>>;
 
+std::atomic<bool> pipelineCompileQueueDestroyed{false};
+
+struct PipelineCompileQueueGuard {
+  PipelineCompileQueue queue{};
+  ~PipelineCompileQueueGuard() {
+    pipelineCompileQueueDestroyed.store(true, std::memory_order_release);
+  }
+};
+
 PipelineCompileQueue& pipelineCompileQueue() {
-  static PipelineCompileQueue queue;
-  return queue;
+  static PipelineCompileQueueGuard guard;
+  return guard.queue;
 }
 
 WMT::Reference<WMT::BinaryArchive> resolveArchiveForWorker(
@@ -1151,7 +1160,9 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildSt
 
 void Cache::shutdown() noexcept {
   alive_->store(false, std::memory_order_release);
-  pipelineCompileQueue().cancelPendingPrefetch();
+  if (!pipelineCompileQueueDestroyed.load(std::memory_order_acquire)) {
+    pipelineCompileQueue().cancelPendingPrefetch();
+  }
   std::unique_lock lock(prefetchWaitMutex_);
   prefetchWaitCv_.wait(lock,
                        [this] { return activePrefetches_ == 0u && activeAsyncBuilds_ == 0u; });

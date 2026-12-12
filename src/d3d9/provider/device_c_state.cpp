@@ -24,9 +24,7 @@ D9CDevice::~D9CDevice() {
     directWireSlabPool.reset();
   }
   warmPinCache.drainAll();
-  if (iface) {
-    iface->Release();
-  }
+  coreDev.reset();
   dxmt9::tracing::unregister_owner(this);
 }
 
@@ -58,7 +56,7 @@ extern "C" int32_t dxmt9c_device_get_caps(D9CDevice* d, D9CCaps* out) {
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  fillCCaps(d->iface->GetDeviceCaps(), out);
+  fillCCaps(d->dev().caps(), out);
   dxmt9DebugLog(
       "device_get_caps vs=0x%x ps=0x%x maxTex=%ux%u maxRT=%u maxLights=%u maxStreams=%u "
       "maxAniso=%u intervals=0x%x devCaps=0x%x rasterCaps=0x%x texCaps=0x%x "
@@ -71,11 +69,12 @@ extern "C" int32_t dxmt9c_device_get_caps(D9CDevice* d, D9CCaps* out) {
 }
 
 extern "C" int32_t dxmt9c_device_test_cooperative_level(D9CDevice* d) {
-  return d->iface->TestCooperativeLevel();
+  return d->dev().testCooperativeLevel();
 }
 
 extern "C" int32_t dxmt9c_device_check_device_state(D9CDevice* d, uint64_t w) {
-  return d->iface->CheckDeviceState({w});
+  (void)w;
+  return d->dev().checkDeviceState();
 }
 
 extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp) {
@@ -87,7 +86,7 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp)
   if (d->directWireEnabled && !dxmt9::d3d9::drainDirectQueue(d))
     return dxmt9::core::D3DERR_DEVICELOST;
   d->warmPinCache.drainAll();
-  const int32_t hr = d->iface->Reset(ppFromC(*pp));
+  const int32_t hr = d->dev().reset(ppFromC(*pp));
   if (hr == dxmt9::core::D3D_OK) {
     clearBoundRenderTargetCache(d);
     if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
@@ -110,7 +109,7 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
   auto params = ppFromC(*pp);
   if (dm) {
     auto dmex = dmExFromC(*dm);
-    const int32_t hr = d->iface->ResetEx(params, &dmex);
+    const int32_t hr = d->dev().resetEx(params, &dmex);
     if (hr == dxmt9::core::D3D_OK) {
       clearBoundRenderTargetCache(d);
       if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
@@ -119,7 +118,7 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
     }
     return hr;
   }
-  const int32_t hr = d->iface->ResetEx(params, nullptr);
+  const int32_t hr = d->dev().resetEx(params, nullptr);
   if (hr == dxmt9::core::D3D_OK) {
     clearBoundRenderTargetCache(d);
     if (auto upper = d->dev().upperDevice(); upper && upper->directEncodeQueue()) {
@@ -147,7 +146,7 @@ extern "C" int32_t dxmt9c_device_set_transform(D9CDevice* d, uint32_t state, con
   }
   dxmt9::core::Matrix4x4 mat;
   std::memcpy(mat.m.data(), m->m, 16 * sizeof(float));
-  return d->iface->SetTransform(transformStateFromD3D(state), mat);
+  return d->dev().setTransform(transformStateFromD3D(state), mat);
 }
 
 extern "C" int32_t dxmt9c_device_get_transform(D9CDevice* d, uint32_t state, D9CMatrix* m) {
@@ -183,24 +182,24 @@ extern "C" int32_t dxmt9c_device_set_light(D9CDevice* d, uint32_t idx, const D9C
   light.attenuation2 = l->attenuation2;
   light.theta = l->theta;
   light.phi = l->phi;
-  return d->iface->SetLight(idx, light);
+  return d->dev().setLight(idx, light);
 }
 
 extern "C" int32_t dxmt9c_device_light_enable(D9CDevice* d, uint32_t i, uint32_t en) {
-  return d->iface->LightEnable(i, en != 0);
+  return d->dev().lightEnable(i, en != 0);
 }
 
 extern "C" uint32_t dxmt9c_device_get_render_state(D9CDevice* d, uint32_t s) {
-  return d->iface->GetRenderState(s);
+  return d->dev().getRenderState(s);
 }
 
 extern "C" uint32_t dxmt9c_device_get_texture_stage_state(D9CDevice* d, uint32_t st,
                                                           uint32_t type) {
-  return d->iface->GetTextureStageState(st, type);
+  return d->dev().getTextureStageState(st, type);
 }
 
 extern "C" uint32_t dxmt9c_device_get_sampler_state(D9CDevice* d, uint32_t s, uint32_t type) {
-  return d->iface->GetSamplerState(s, type);
+  return d->dev().getSamplerState(s, type);
 }
 
 extern "C" void dxmt9c_device_set_gamma_ramp(D9CDevice* d, const uint16_t* ramp) {
@@ -213,15 +212,15 @@ extern "C" void dxmt9c_device_set_gamma_ramp(D9CDevice* d, const uint16_t* ramp)
 }
 
 extern "C" int32_t dxmt9c_device_set_maximum_frame_latency(D9CDevice* d, uint32_t l) {
-  return d->iface->SetMaximumFrameLatency(l);
+  return d->dev().setMaximumFrameLatency(l);
 }
 
 extern "C" uint32_t dxmt9c_device_get_maximum_frame_latency(D9CDevice* d) {
-  return d->iface->GetMaximumFrameLatency();
+  return d->dev().maximumFrameLatency();
 }
 
 extern "C" int32_t dxmt9c_device_wait_for_vblank(D9CDevice* d, uint32_t idx) {
-  return d->iface->WaitForVBlank(idx);
+  return d->dev().waitForVBlank(idx);
 }
 
 extern "C" int32_t dxmt9c_device_check_device_multisample(D9CDevice* d, uint32_t fmt,
@@ -230,5 +229,5 @@ extern "C" int32_t dxmt9c_device_check_device_multisample(D9CDevice* d, uint32_t
     (void)windowed;
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }
-  return d->iface->CheckDeviceMultiSampleType(fmtFromD3D(fmt), msTypeFromD3D(msType));
+  return d->dev().checkDeviceMultiSampleType(fmtFromD3D(fmt), msTypeFromD3D(msType));
 }

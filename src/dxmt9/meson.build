@@ -113,6 +113,7 @@ dxmt9_runtime_srcs = files(
 dxmt9_perf_counters_test_lib = static_library(
   'dxmt9_perf_counters_test',
   'perf/dxmt9_perf_counters_test.cpp',
+  'shader/dxmt9_shader_test_helpers.cpp',
   include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
   dependencies: [dxmt9_util_dep],
   install: false,

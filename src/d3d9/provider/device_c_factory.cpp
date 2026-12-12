@@ -107,13 +107,9 @@ extern "C" D9CFactory* dxmt9c_factory_create(void) {
     return nullptr;
   }
 
-  auto* ex = dxmt9::com::Direct3DCreate9Ex(dxmt9::com::D3D_SDK_VERSION, std::move(device));
-  if (!ex) {
-    dxmt9DebugLog("factory_create failed");
-    return nullptr;
-  }
-  dxmt9DebugLog("factory_create ok iface=%p", static_cast<void*>(ex));
-  return new D9CFactory(ex);
+  auto factory = std::make_shared<dxmt9::core::Factory>(std::move(device));
+  dxmt9DebugLog("factory_create ok factory=%p", static_cast<void*>(factory.get()));
+  return new D9CFactory(std::move(factory));
 }
 
 extern "C" uint32_t dxmt9c_factory_release(D9CFactory* f) {
@@ -128,7 +124,7 @@ extern "C" uint32_t dxmt9c_factory_release(D9CFactory* f) {
 }
 
 extern "C" uint32_t dxmt9c_factory_adapter_count(D9CFactory* f) {
-  return static_cast<uint32_t>(f->iface->GetAdapterCount());
+  return static_cast<uint32_t>(f->fac().adapterCount());
 }
 
 extern "C" int32_t dxmt9c_factory_get_adapter_identifier(D9CFactory* f, uint32_t adapter,
@@ -136,10 +132,10 @@ extern "C" int32_t dxmt9c_factory_get_adapter_identifier(D9CFactory* f, uint32_t
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  if (adapter >= f->iface->GetAdapterCount()) {
+  if (adapter >= f->fac().adapterCount()) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  auto id = f->iface->GetAdapterIdentifier(adapter);
+  auto id = f->fac().getAdapterIdentifier(adapter);
   std::memset(out, 0, sizeof(*out));
   std::strncpy(out->driver, id.driver.c_str(), sizeof(out->driver) - 1);
   std::strncpy(out->description, id.description.c_str(), sizeof(out->description) - 1);
@@ -161,10 +157,10 @@ extern "C" int32_t dxmt9c_factory_get_adapter_identifier(D9CFactory* f, uint32_t
 
 extern "C" uint32_t dxmt9c_factory_get_adapter_mode_count(D9CFactory* f, uint32_t adapter,
                                                           uint32_t d3dFmt) {
-  if (adapter >= f->iface->GetAdapterCount()) {
+  if (adapter >= f->fac().adapterCount()) {
     return 0;
   }
-  auto modes = f->iface->EnumAdapterModes(adapter, fmtFromD3D(d3dFmt));
+  auto modes = f->fac().enumAdapterModes(adapter, fmtFromD3D(d3dFmt));
   return static_cast<uint32_t>(modes.size());
 }
 
@@ -172,10 +168,10 @@ extern "C" int32_t dxmt9c_factory_enum_adapter_modes(D9CFactory* f, uint32_t ada
                                                      uint32_t d3dFmt, uint32_t modeIdx,
                                                      uint32_t* outW, uint32_t* outH,
                                                      uint32_t* outRefresh, uint32_t* outFmt) {
-  if (adapter >= f->iface->GetAdapterCount()) {
+  if (adapter >= f->fac().adapterCount()) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  auto modes = f->iface->EnumAdapterModes(adapter, fmtFromD3D(d3dFmt));
+  auto modes = f->fac().enumAdapterModes(adapter, fmtFromD3D(d3dFmt));
   if (modeIdx >= modes.size()) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
@@ -198,10 +194,10 @@ extern "C" int32_t dxmt9c_factory_enum_adapter_modes(D9CFactory* f, uint32_t ada
 extern "C" int32_t dxmt9c_factory_get_adapter_display_mode(D9CFactory* f, uint32_t adapter,
                                                            uint32_t* outW, uint32_t* outH,
                                                            uint32_t* outRefresh, uint32_t* outFmt) {
-  if (adapter >= f->iface->GetAdapterCount()) {
+  if (adapter >= f->fac().adapterCount()) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  const auto mode = f->iface->GetAdapterDisplayMode(adapter);
+  const auto mode = f->fac().getAdapterDisplayMode(adapter);
   if (outW) {
     *outW = mode.width;
   }
@@ -218,17 +214,17 @@ extern "C" int32_t dxmt9c_factory_get_adapter_display_mode(D9CFactory* f, uint32
 }
 
 extern "C" uint64_t dxmt9c_factory_get_adapter_monitor(D9CFactory* f, uint32_t adapter) {
-  if (adapter >= f->iface->GetAdapterCount()) {
+  if (adapter >= f->fac().adapterCount()) {
     return 0;
   }
-  return static_cast<uint64_t>(f->iface->GetAdapterMonitor(adapter));
+  return static_cast<uint64_t>(f->fac().getAdapterMonitor(adapter));
 }
 
 extern "C" int32_t dxmt9c_factory_check_device_type(D9CFactory* f, uint32_t adapter,
                                                     uint32_t devType, uint32_t adapterFmt,
                                                     uint32_t backFmt, uint32_t windowed) {
-  return f->iface->CheckDeviceType(adapter, static_cast<dxmt9::core::DeviceType>(devType),
-                                   fmtFromD3D(adapterFmt), fmtFromD3D(backFmt), windowed != 0);
+  return f->fac().checkDeviceType(adapter, static_cast<dxmt9::core::DeviceType>(devType),
+                                  fmtFromD3D(adapterFmt), fmtFromD3D(backFmt), windowed != 0);
 }
 
 extern "C" int32_t dxmt9c_factory_check_device_format2(D9CFactory* f, uint32_t adapter,
@@ -238,7 +234,7 @@ extern "C" int32_t dxmt9c_factory_check_device_format2(D9CFactory* f, uint32_t a
   if (supportedPalettizedTextureQuery(d3dFmt, usage, resourceType)) {
     return dxmt9::core::D3D_OK;
   }
-  return f->iface->CheckDeviceFormat(
+  return f->fac().checkDeviceFormat(
       adapter, fmtFromD3D(d3dFmt),
       checkDeviceFormatUsageFromD3D(usage) | usageFromResourceType(resourceType));
 }
@@ -250,17 +246,17 @@ extern "C" int32_t dxmt9c_factory_check_device_multisample(D9CFactory* f, uint32
     (void)windowed;
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }
-  return f->iface->CheckDeviceMultiSampleType(adapter, fmtFromD3D(d3dFmt), msTypeFromD3D(msType));
+  return f->fac().checkDeviceMultiSampleType(adapter, fmtFromD3D(d3dFmt), msTypeFromD3D(msType));
 }
 
 extern "C" int32_t dxmt9c_factory_get_caps(D9CFactory* f, uint32_t adapter, D9CCaps* out) {
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  if (adapter >= f->iface->GetAdapterCount()) {
+  if (adapter >= f->fac().adapterCount()) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  fillCCaps(f->iface->GetDeviceCaps(adapter), out);
+  fillCCaps(f->fac().caps(adapter), out);
   out->adapterOrdinal = adapter;
   dxmt9DebugLog(
       "factory_get_caps adapter=%u vs=0x%x ps=0x%x maxTex=%ux%u maxRT=%u maxLights=%u "
@@ -275,15 +271,17 @@ extern "C" int32_t dxmt9c_factory_get_caps(D9CFactory* f, uint32_t adapter, D9CC
 
 extern "C" int32_t dxmt9c_factory_get_adapter_luid(D9CFactory* f, uint32_t adapter,
                                                    uint32_t* lowPart, int32_t* highPart) {
-  dxmt9::core::Luid luid{};
-  if (!f->iface->GetAdapterLUID(adapter, &luid)) {
+  const auto* info = f && f->factory ? f->fac().tryAdapter(adapter) : nullptr;
+  if (!info) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
+  const dxmt9::core::u64 raw =
+      info->registryId != 0 ? info->registryId : static_cast<dxmt9::core::u64>(info->ordinal + 1);
   if (lowPart) {
-    *lowPart = luid.lowPart;
+    *lowPart = static_cast<uint32_t>(raw & 0xffffffffu);
   }
   if (highPart) {
-    *highPart = luid.highPart;
+    *highPart = static_cast<int32_t>(raw >> 32);
   }
   return dxmt9::core::D3D_OK;
 }
@@ -305,7 +303,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   if (outDevice) {
     *outDevice = nullptr;
   }
-  if (!f || !f->iface || !pp || !outDevice) {
+  if (!f || !f->factory || !pp || !outDevice) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   dxmt9DebugLog(
@@ -316,20 +314,20 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   const bool tracingConfigured = dxmt9::tracing::initialize_from_environment();
   registerLow4GBTextureBackingOpsOnce();
   auto params = ppFromC(*pp);
-  dxmt9::com::IDirect3DDevice9Ex* dev = nullptr;
+  std::shared_ptr<dxmt9::core::Device> dev;
 
   if (fullscreen) {
     auto dmex = dmExFromC(*fullscreen);
-    dev = f->iface->CreateDeviceEx(adapter, params, &dmex, behaviorFlags);
+    dev = f->fac().createDeviceEx(adapter, params, &dmex, behaviorFlags);
   } else {
-    dev = f->iface->CreateDeviceEx(adapter, params, nullptr, behaviorFlags);
+    dev = f->fac().createDeviceEx(adapter, params, nullptr, behaviorFlags);
   }
   if (!dev) {
     dxmt9DebugLog("factory_create_device failed");
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  dxmt9DebugLog("factory_create_device ok iface=%p", static_cast<void*>(dev));
-  *outDevice = new D9CDevice(dev);
+  dxmt9DebugLog("factory_create_device ok device=%p", static_cast<void*>(dev.get()));
+  *outDevice = new D9CDevice(std::move(dev));
   auto* d = *outDevice;
   auto upper = d->dev().upperDevice();
   if (upper && upper->directEncodeQueue()) {

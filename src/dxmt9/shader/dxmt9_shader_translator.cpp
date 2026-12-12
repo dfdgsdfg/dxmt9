@@ -85,13 +85,6 @@ std::string makeTranslatedFragmentSource(const ::dxmt9::core::ShaderRef& shader,
 
 namespace test {
 
-::dxmt9::d3d9bc::SpirvModule decodeD3DBytecodeForTest(
-    const ::dxmt9::core::ShaderRef& shader, bool vertex,
-    const ::dxmt9::core::fixture::DrawDesc& desc) {
-  return detail_::translateD3DBytecodeToSpirv(shader, vertex,
-                                              ::dxmt9::drawshader::makeShaderSourceContext(desc));
-}
-
 ::dxmt9::d3d9bc::D3DRegisterRef decodeRegisterRefForTest(std::uint32_t token,
                                                          ::dxmt9::d3d9bc::D3DShaderStage stage) {
   return detail_::decodeRegisterRef(token, stage);

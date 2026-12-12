@@ -16,7 +16,7 @@
 #include "metal/dxmt9_direct_wire_storage.hpp"
 
 #include "dxmt9/device_c.h"
-#include "dxmt9/com.hpp"
+#include "dxmt9/core_snapshots.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/core_snapshots.hpp"
 
@@ -179,15 +179,11 @@ uint32_t transformStateFromD3D(uint32_t state);
 }  // namespace dxmt9::d3d9::devicec
 
 struct D9CFactory {
-  dxmt9::com::IDirect3D9Ex* iface;
+  std::shared_ptr<dxmt9::core::Factory> factory;
   std::atomic<uint32_t> refs{1};
 
-  explicit D9CFactory(dxmt9::com::IDirect3D9Ex* i) : iface(i) {}
-  ~D9CFactory() {
-    if (iface) {
-      iface->Release();
-    }
-  }
+  explicit D9CFactory(std::shared_ptr<dxmt9::core::Factory> f) : factory(std::move(f)) {}
+  dxmt9::core::Factory& fac() { return *factory; }
 };
 
 struct D9CSharedQueryTableStorage {
@@ -220,7 +216,7 @@ struct D9CSharedCommandRingStorage {
 };
 
 struct D9CDevice {
-  dxmt9::com::IDirect3DDevice9Ex* iface;
+  std::shared_ptr<dxmt9::core::Device> coreDev;
   std::atomic<uint32_t> refs{1};
   std::array<std::shared_ptr<dxmt9::core::Surface>, dxmt9::core::kMaxRenderTargets> renderTargets;
   std::array<bool, dxmt9::core::kMaxRenderTargets> renderTargetExplicit{};
@@ -282,31 +278,20 @@ struct D9CDevice {
     sharedQueryFreeSlots.push_back(idx);
   }
 
-  explicit D9CDevice(dxmt9::com::IDirect3DDevice9Ex* i) : iface(i) {}
+  explicit D9CDevice(std::shared_ptr<dxmt9::core::Device> d) : coreDev(std::move(d)) {}
+  explicit D9CDevice(std::nullptr_t) : coreDev(nullptr) {}
   // Drains the direct queue before releasing the provider.
   ~D9CDevice();
 
-  dxmt9::core::Device& dev() { return iface->coreDevice(); }
+  dxmt9::core::Device& dev() { return *coreDev; }
 };
 
 struct D9CSwapChain {
-  dxmt9::com::IDirect3DSwapChain9* iface;
+  std::shared_ptr<dxmt9::core::SwapChain> obj;
   std::atomic<uint32_t> refs{1};
-  // Owning device, set by both creation paths (dxmt9c_device_get_swap_chain
-  // and dxmt9c_device_create_additional_swap_chain in
-  // device_c_swapchain_query_stateblock.cpp) right after construction.
-  // D9CSwapChain has no other reachable D9CDevice* -- only the PE-side
-  // `iface` -- so this backpointer exists solely to let
-  // dxmt9c_swapchain_present fence via drainDirectQueue() without a
-  // round-trip through PE COM.
   D9CDevice* owner = nullptr;
 
-  explicit D9CSwapChain(dxmt9::com::IDirect3DSwapChain9* i) : iface(i) {}
-  ~D9CSwapChain() {
-    if (iface) {
-      iface->Release();
-    }
-  }
+  explicit D9CSwapChain(std::shared_ptr<dxmt9::core::SwapChain> sc) : obj(std::move(sc)) {}
 };
 
 struct TextureUploadSyncState {

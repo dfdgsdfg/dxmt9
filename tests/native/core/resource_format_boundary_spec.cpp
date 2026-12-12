@@ -127,7 +127,7 @@ struct PublicDevice {
 
     device = d3d->CreateDeviceEx(0, params);
     check(device != nullptr, "create public D3D9Ex device");
-    cDevice = std::make_unique<D9CDevice>(device);
+    cDevice = std::make_unique<D9CDevice>(device->coreDevice().shared_from_this());
   }
 
   PublicDevice(const PublicDevice&) = delete;
@@ -135,6 +135,9 @@ struct PublicDevice {
 
   ~PublicDevice() {
     cDevice.reset();
+    if (device) {
+      device->Release();
+    }
     if (d3d) {
       d3d->Release();
     }
