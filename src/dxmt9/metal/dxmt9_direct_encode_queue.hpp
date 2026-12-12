@@ -181,31 +181,50 @@ private:
   void syncSharedFlushRequestLocked(D9CSharedCommandRingHeader* hdr) noexcept;
   bool spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hdr,
                                  bool checkFlushRequests) const noexcept;
+  std::size_t queuedItemsFast() const noexcept {
+    const std::uint64_t h = spscHead_.load(std::memory_order_acquire);
+    const std::uint64_t t = spscTail_.load(std::memory_order_acquire);
+    return t >= h ? static_cast<std::size_t>(t - h) : 0u;
+  }
   void broadcast();
+
+  static constexpr std::size_t kSpscRingCapacity = 32u;
+  static constexpr std::size_t kSpscRingMask = kSpscRingCapacity - 1u;
+  static_assert((kSpscRingCapacity & kSpscRingMask) == 0u && kSpscRingCapacity > kDefaultMaxItems,
+                "SPSC ring capacity must be a power of 2 > kDefaultMaxItems");
+
+  const std::size_t effectiveMaxItems_;
   const std::size_t maxBytes_;
+  // Serializes cold multi-producer uploads against hot worker ring polls
+  // without ever blocking lock-free consumer dequeue/markItemEncoded/lookahead
+  // or GPU completion retirement.
+  mutable std::mutex producerMutex_;
+  // Cold sleep/wake, flush-request, and GPU completion-retirement mutex.
   mutable std::mutex mutex_;
   std::condition_variable admissionCv_, consumerCv_, drainCv_;
-  std::vector<std::optional<DirectQueueItem>> ring_;
-  std::size_t head_ = 0;
+  std::array<std::optional<DirectQueueItem>, kSpscRingCapacity> spscRing_{};
+  alignas(128) std::atomic<std::uint64_t> spscTail_{0u};
+  alignas(128) std::atomic<std::uint64_t> spscHead_{0u};
+  std::atomic<std::uint64_t> nextExecuteOrdinalAtomic_{1u};
+  std::atomic<std::uint64_t> executingOrdinalAtomic_{0u};
   bool flushRequested_ = false;
   std::uint64_t flushThroughSeqId_ = 0;
   std::uint64_t committedSeqId_ = 0;
   std::uint64_t acknowledgedSharedFlushSeq_ = 0;
-  std::uint64_t nextExecuteOrdinal_ = 1, executingOrdinal_ = 0;
   std::uint64_t failedSeqId_ = 0;  // Never advance success across a failed tail.
   std::size_t retiringCompletions_ = 0;
-  std::uint32_t admissionWaiters_ = 0u;
-  std::uint32_t drainWaiters_ = 0u;
+  std::atomic<std::uint32_t> admissionWaitersAtomic_{0u};
+  std::atomic<std::uint32_t> drainWaitersAtomic_{0u};
   std::vector<DirectWireCompletionRecord> retiredCompletions_;
   std::atomic<std::uint64_t> lastAdmittedSeqAtomic_{0};
   std::atomic<std::uint64_t> lastAdmittedOrdinalAtomic_{0};
+  std::atomic<std::uint64_t> lastPresentOrdinalAtomic_{0};
   std::atomic<std::uint64_t> encodedOrdinalAtomic_{0};
   std::atomic<std::uint64_t> completedSeqAtomic_{0};
   std::atomic<std::uint64_t> presentCompletedSeqAtomic_{0};
   std::atomic<std::uint64_t> committedSeqAtomic_{0};
   std::atomic<std::uint64_t> flushThroughSeqAtomic_{0};
   std::atomic<std::uint64_t> acknowledgedSharedFlushSeqAtomic_{0};
-  std::atomic<std::size_t> queuedItemsAtomic_{0};
   std::atomic<std::size_t> queuedBytesAtomic_{0};
   std::atomic<std::uint32_t> deviceEpochAtomic_{0};
   std::atomic<bool> flushRequestedAtomic_{false};
@@ -218,7 +237,7 @@ private:
   void* ingestCtx_ = nullptr;
   std::atomic<D9CSharedCommandRingHeader*> sharedRingHeaderAtomic_{nullptr};
   std::shared_ptr<void> sharedProgressOwner_;
-  D9CSharedQueueProgress* sharedProgress_ = nullptr;
+  std::atomic<D9CSharedQueueProgress*> sharedProgressAtomic_{nullptr};
   DirectQueueProgress progress_;
   std::deque<DirectWireCompletionRecord> pending_;
 };

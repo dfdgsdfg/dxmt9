@@ -227,9 +227,55 @@ void MetalDirectBackendOps::recordTimestampQuery(query::TimestampResultRef resul
   result->publish(fallbackSeq, true);
 }
 
+void MetalDirectBackendOps::beginStageBoundaryTimestamp(void* renderEncoder4,
+                                                        std::uint32_t) noexcept {
+  activePassStageHeap_ = nullptr;
+  activePassStageStartSlot_ = 0u;
+  if (!tracing::enabled() || !renderEncoder4) return;
+  if (@available(macOS 26.0, *)) {
+    if (ensureCbTimestampHeap() && activeCbTimestampNextSlot_ + 1u < kTimestampSlotsPerHeap) {
+      const std::size_t startSlot = activeCbTimestampNextSlot_++;
+      id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)activeCbTimestampHeap_;
+      [(__bridge id<MTL4RenderCommandEncoder>)renderEncoder4
+          writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
+                             afterStage:MTLStageVertex
+                               intoHeap:heap
+                                atIndex:startSlot];
+      activePassStageHeap_ = activeCbTimestampHeap_;
+      activePassStageStartSlot_ = startSlot;
+    }
+  }
+}
+
+void MetalDirectBackendOps::endStageBoundaryTimestamp(void* renderEncoder4,
+                                                      std::uint32_t stageKind) noexcept {
+  if (!activePassStageHeap_ || !renderEncoder4) {
+    activePassStageHeap_ = nullptr;
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    if (activePassStageHeap_ == activeCbTimestampHeap_ &&
+        activeCbTimestampNextSlot_ < kTimestampSlotsPerHeap) {
+      const std::size_t endSlot = activeCbTimestampNextSlot_++;
+      id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)activePassStageHeap_;
+      [(__bridge id<MTL4RenderCommandEncoder>)renderEncoder4
+          writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
+                             afterStage:MTLStageFragment
+                               intoHeap:heap
+                                atIndex:endSlot];
+      stageBoundarySamples_.push_back(
+          {activePassStageHeap_, activePassStageStartSlot_, endSlot, stageKind});
+    }
+  }
+  activePassStageHeap_ = nullptr;
+  activePassStageStartSlot_ = 0u;
+}
+
 void MetalDirectBackendOps::resolveTimestampContributions(
     const std::shared_ptr<TimestampHeapPool>& pool, std::vector<void*>&& heaps,
-    const std::vector<TimestampContribution>& contributions, bool completedOk) noexcept {
+    const std::vector<TimestampContribution>& contributions,
+    const std::vector<StageBoundarySample>& stageSamples, std::uint64_t queueOwner,
+    std::uint64_t seq, std::uint64_t cbTraceId, bool completedOk) noexcept {
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       for (const auto& c : contributions) {
@@ -248,6 +294,21 @@ void MetalDirectBackendOps::resolveTimestampContributions(
           }
         }
         c.result->publish(ts, true);
+      }
+      if (completedOk && tracing::enabled()) {
+        for (const auto& st : stageSamples) {
+          if (!st.heap || st.endSlot <= st.startSlot) continue;
+          id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)st.heap;
+          const std::size_t count = (st.endSlot - st.startSlot) + 1u;
+          NSData* resolved = [heap resolveCounterRange:NSMakeRange(st.startSlot, count)];
+          if (resolved && resolved.length >= count * sizeof(MTL4TimestampHeapEntry)) {
+            const auto* entries = static_cast<const MTL4TimestampHeapEntry*>(resolved.bytes);
+            const std::uint64_t t0 = entries[0].timestamp;
+            const std::uint64_t t1 = entries[count - 1u].timestamp;
+            tracing::record_gpu_stage_boundary_sample(queueOwner, seq, cbTraceId, st.stageKind, t0,
+                                                      t1, true);
+          }
+        }
       }
       constexpr std::size_t kMaxPooledTimestampHeaps = 8u;
       for (void* rawHeap : heaps) {
@@ -376,6 +437,7 @@ MetalDirectBackendOps::CbCompletionPayload* MetalDirectBackendOps::acquireCbComp
   p->contributions.clear();
   p->visBuffers.clear();
   p->tsContributions.clear();
+  p->stageSamples.clear();
   p->tsHeaps.clear();
   p->inlineCopies.clear();
   return p;
@@ -393,6 +455,7 @@ void MetalDirectBackendOps::releaseCbCompletionPayload(CbCompletionPayload* p) n
   p->contributions.clear();
   p->visBuffers.clear();
   p->tsContributions.clear();
+  p->stageSamples.clear();
   p->tsHeaps.clear();
   p->inlineCopies.clear();
   p->owner = nullptr;
@@ -424,8 +487,10 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
   if (!p->contributions.empty()) {
     resolveOcclusionContributions(p->contributions, ok);
   }
-  if (!p->tsContributions.empty() || !p->tsHeaps.empty()) {
-    resolveTimestampContributions(p->tsPool, std::move(p->tsHeaps), p->tsContributions, ok);
+  if (!p->tsContributions.empty() || !p->stageSamples.empty() || !p->tsHeaps.empty()) {
+    resolveTimestampContributions(p->tsPool, std::move(p->tsHeaps), p->tsContributions,
+                                  p->stageSamples, reinterpret_cast<std::uint64_t>(queue), seq,
+                                  cbTraceId, ok);
   }
   if (!p->visBuffers.empty()) {
     returnVisibilityBuffersToPool(p->visPool, std::move(p->visBuffers));
@@ -491,11 +556,14 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   if (!payload->visBuffers.empty()) payload->visPool = visibilityPool_;
   payload->tsContributions.swap(timestampContributions_);
   timestampContributions_.clear();
+  payload->stageSamples.swap(stageBoundarySamples_);
+  stageBoundarySamples_.clear();
   payload->tsHeaps.swap(cbTimestampHeaps_);
   cbTimestampHeaps_.clear();
   activeCbTimestampHeap_ = nullptr;
   activeCbTimestampNextSlot_ = 0u;
-  if (!payload->tsContributions.empty() || !payload->tsHeaps.empty()) {
+  if (!payload->tsContributions.empty() || !payload->stageSamples.empty() ||
+      !payload->tsHeaps.empty()) {
     payload->tsPool = timestampHeapPool_;
   }
   retireCbRingSpans(0u, false, false);
@@ -537,11 +605,14 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       if (!payload->visBuffers.empty()) payload->visPool = visibilityPool_;
       payload->tsContributions.swap(timestampContributions_);
       timestampContributions_.clear();
+      payload->stageSamples.swap(stageBoundarySamples_);
+      stageBoundarySamples_.clear();
       payload->tsHeaps.swap(cbTimestampHeaps_);
       cbTimestampHeaps_.clear();
       activeCbTimestampHeap_ = nullptr;
       activeCbTimestampNextSlot_ = 0u;
-      if (!payload->tsContributions.empty() || !payload->tsHeaps.empty()) {
+      if (!payload->tsContributions.empty() || !payload->stageSamples.empty() ||
+          !payload->tsHeaps.empty()) {
         payload->tsPool = timestampHeapPool_;
       }
       payload->inlineCopies.swap(cbInlineStagingCopies_);
@@ -666,11 +737,14 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   if (!payload->visBuffers.empty()) payload->visPool = visibilityPool_;
   payload->tsContributions.swap(timestampContributions_);
   timestampContributions_.clear();
+  payload->stageSamples.swap(stageBoundarySamples_);
+  stageBoundarySamples_.clear();
   payload->tsHeaps.swap(cbTimestampHeaps_);
   cbTimestampHeaps_.clear();
   activeCbTimestampHeap_ = nullptr;
   activeCbTimestampNextSlot_ = 0u;
-  if (!payload->tsContributions.empty() || !payload->tsHeaps.empty()) {
+  if (!payload->tsContributions.empty() || !payload->stageSamples.empty() ||
+      !payload->tsHeaps.empty()) {
     payload->tsPool = timestampHeapPool_;
   }
   payload->prefixFailed = chunkPrefixFailed_;
@@ -711,6 +785,9 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
       c.scope->results[i]->pending.fetch_sub(1, std::memory_order_release);
   }
   occlusionContributions_.clear();
+  stageBoundarySamples_.clear();
+  activePassStageHeap_ = nullptr;
+  activePassStageStartSlot_ = 0u;
   unpinInlineStagingResidency(queue_.residencySet(), cbInlineStagingCopies_);
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};

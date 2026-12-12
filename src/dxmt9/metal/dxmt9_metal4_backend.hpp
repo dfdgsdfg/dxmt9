@@ -262,6 +262,11 @@ private:
                 "CommitFeedbackSlot must remain trivially copyable POD");
   static constexpr std::size_t kFeedbackPoolSize = 64u;
   std::array<CommitFeedbackSlot, kFeedbackPoolSize> feedbackPool_{};
+  // Per-slot cached heap-copied MTL4CommitFeedbackHandler block pointing at
+  // &feedbackPool_[idx] (retained +1, released in ~Metal4Context()). Avoids
+  // per-CB ObjC block heap copies while passing a fresh MTL4CommitOptions to
+  // macOS 26 Metal 4 commit:count:options: (which consumes options per commit).
+  std::array<void*, kFeedbackPoolSize> feedbackHandlerBlocks_{};
   std::atomic<std::uint64_t> feedbackFreeMask_{~0ull};
 
   CommitFeedbackSlot* acquireFeedbackSlot(std::uint64_t seq,

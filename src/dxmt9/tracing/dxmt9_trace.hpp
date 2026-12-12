@@ -188,6 +188,13 @@ void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, ui
                                       double gpu_start_sec, double gpu_end_sec,
                                       bool ok) noexcept;
 
+// Metal 4 MTL4CounterHeap stage-boundary GPU timeline sample (RenderPass/Blit).
+// Lock-free fast-path no-op when GPU tracing is inactive; emits paired
+// GpuStageBegin/End events on kMetalGpuCounterClockId when active.
+void record_gpu_stage_boundary_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
+                                      uint32_t stage_kind, uint64_t start_ticks,
+                                      uint64_t end_ticks, bool ok) noexcept;
+
 // Emission consumes only POD values. No SDK call, lock, bridge operation or
 // heap allocation occurs here. Callers should first test enabled().
 bool emit(const TraceEvent& event) noexcept;
