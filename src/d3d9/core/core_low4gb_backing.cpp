@@ -1,6 +1,6 @@
 #include "dxmt9/core_low4gb_backing.hpp"
 
-#include "util/config/config.hpp"
+#include "config/config.hpp"
 
 #include <algorithm>
 #include <atomic>

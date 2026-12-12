@@ -1,7 +1,7 @@
 #include "core_format_utils.hpp"
 #include "core_resources_internal.hpp"
 #include "dxmt9/core.hpp"
-#include "dxmt9/metal/dxmt9_device.hpp"
+#include "metal/dxmt9_device.hpp"
 
 #include <algorithm>
 #include <cstddef>

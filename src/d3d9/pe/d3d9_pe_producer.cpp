@@ -3,7 +3,7 @@
 #include "d3d9_pe_sparse_iteration.hpp"
 #include "d3d9_pe_wire_handle.hpp"
 #include "dxmt9/assert.hpp"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <cstddef>
 #include <cstdint>

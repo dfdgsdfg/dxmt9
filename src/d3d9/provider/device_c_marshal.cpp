@@ -1,9 +1,9 @@
 #include "device_c_common.hpp"
 
 #include "device_c_low4gb_pool.hpp"
-#include "dxmt9/perf/dxmt9_perf_counters.hpp"
-#include "util/dynamic_symbol.hpp"
-#include "util/log/log.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "dynamic_symbol.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <atomic>

@@ -4,6 +4,7 @@
 #include "dxmt9/core.hpp"
 #include "../../../src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp"
 #include "../../../src/dxmt9/shader/dxmt9_draw_shader.hpp"
+#include "../../../src/dxmt9/pipeline/dxmt9_shader_archive.hpp"
 #include "../../../src/dxmt9/shader/dxmt9_shader_air_emitter.hpp"
 #include "../../../src/dxmt9/shader/dxmt9_shader_sources.hpp"
 #include "../../../src/dxmt9/shader/dxmt9_shader_ssa_ir.hpp"

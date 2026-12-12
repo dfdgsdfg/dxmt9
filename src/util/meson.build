@@ -34,7 +34,7 @@ endif
 
 dxmt9_util_srcs = dxmt9_util_com_core_srcs + dxmt9_util_com_leaf_srcs + dxmt9_util_common_srcs + dxmt9_util_wsi_leaf_srcs
 
-dxmt9_util_internal_inc = include_directories('.', '..')
+dxmt9_util_internal_inc = include_directories('.')
 
 dxmt9_util_lib = static_library(
   'dxmt9_util',

@@ -53,3 +53,11 @@ option(
   value: false,
   description: 'Private unix Perfetto tracing SDK (runtime opt-in remains required).',
 )
+
+option(
+  'dxmt9_libcpp_hardening',
+  type: 'combo',
+  choices: ['auto', 'none', 'fast', 'extensive', 'debug'],
+  value: 'auto',
+  description: 'libc++ hardening mode. auto enables extensive in debug and native non-cross test builds; none in release/cross builds until perf-qualified.',
+)

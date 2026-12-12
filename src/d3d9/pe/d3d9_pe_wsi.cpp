@@ -1,6 +1,6 @@
 #include "d3d9_pe_wsi.hpp"
 
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <atomic>
 

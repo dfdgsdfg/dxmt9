@@ -6,8 +6,8 @@
 #include "device_c_common.hpp"
 #include "device_c_chunk_validate.hpp"
 #include "device_c_direct_wire_ingress.hpp"
-#include "dxmt9/metal/dxmt9_device.hpp"
-#include "dxmt9/metal/dxmt9_command_queue.hpp"
+#include "metal/dxmt9_device.hpp"
+#include "metal/dxmt9_command_queue.hpp"
 
 #include <algorithm>
 #include <array>

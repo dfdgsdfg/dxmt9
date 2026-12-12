@@ -4,7 +4,7 @@
 // Direct3DCreate9(unique_ptr<dxmt9::Device>) overloads that destruct the
 // passed-in unique_ptr. Reaches into src/dxmt9/ via the d3d9 layer's
 // internal include dirs ('.', '..') configured in src/d3d9/meson.build.
-#include "dxmt9/metal/dxmt9_device.hpp"
+#include "metal/dxmt9_device.hpp"
 
 #include <algorithm>
 

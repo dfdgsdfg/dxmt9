@@ -6,7 +6,7 @@
 #include "dxmt9_metal4_backend.hpp"
 #include "dxmt9_metal_direct.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <cstdlib>

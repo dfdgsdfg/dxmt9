@@ -1,5 +1,5 @@
 #include "dxmt9_format_convert.hpp"
-#include "util/config/config.hpp"
+#include "config/config.hpp"
 
 namespace dxmt9::convert {
 

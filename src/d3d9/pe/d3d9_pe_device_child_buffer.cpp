@@ -8,9 +8,9 @@
 
 #include "d3d9_pe_buffer_readonly_cache.hpp"
 #include "d3d9_pe_buffer_hazard.hpp"
-#include "util/com/com_private_data.hpp"
-#include "util/config/config.hpp"
-#include "util/log/log.hpp"
+#include "com/com_private_data.hpp"
+#include "config/config.hpp"
+#include "log/log.hpp"
 
 #include <atomic>
 #include <cstdarg>

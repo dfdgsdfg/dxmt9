@@ -27,6 +27,7 @@
 #include "dxmt9/pe_recorder_lock.hpp"
 
 #include <cstdint>
+#include <thread>
 #include <type_traits>
 
 using namespace dxmt9::core::spec;

@@ -13,7 +13,7 @@
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "../shader/dxmt9_draw_state.hpp"
 #include "../shader/dxmt9_vertex_descriptor.hpp"
-#include "util/config/config.hpp"
+#include "config/config.hpp"
 
 #include <array>
 #include <cstdlib>

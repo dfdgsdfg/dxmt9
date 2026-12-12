@@ -13,7 +13,7 @@
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>

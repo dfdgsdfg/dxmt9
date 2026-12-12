@@ -7,7 +7,7 @@
 
 #include "d3d9_pe.hpp"
 #include "dxmt9/device_c.h"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <atomic>
 #include <cstdarg>

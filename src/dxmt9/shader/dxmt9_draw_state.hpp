@@ -5,7 +5,6 @@
 // flat draw state — no dependency on backend state.
 
 #include "dxmt9/core.hpp"
-#include "../pipeline/dxmt9_pipeline_cache.hpp"
 
 #include <array>
 #include <cstddef>
@@ -229,8 +228,5 @@ DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset, u32 
 // upload semantics in fillFfpPsConsts.
 FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc, u32 alphaTestRefRaw,
                           u32 sampleMask = 0xffffffffu, u32 psBoolMask = 0);
-
-// Compose a depth/stencil cache key from flat render-state storage.
-pipeline::DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state);
 
 }  // namespace dxmt9::state

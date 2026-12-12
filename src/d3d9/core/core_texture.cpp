@@ -1,8 +1,8 @@
 #include "core_format_utils.hpp"
 #include "core_resources_internal.hpp"
 #include "dxmt9/core.hpp"
-#include "dxmt9/metal/dxmt9_device.hpp"
-#include "dxmt9/perf/dxmt9_perf_counters.hpp"
+#include "metal/dxmt9_device.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>
 #include <chrono>

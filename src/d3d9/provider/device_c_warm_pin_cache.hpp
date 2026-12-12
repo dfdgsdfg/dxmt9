@@ -1,7 +1,7 @@
 #pragma once
 
 #include "../wire/device_c_chunk_schema.hpp"
-#include "../dxmt9/metal/dxmt9_direct_wire_storage.hpp"
+#include "metal/dxmt9_direct_wire_storage.hpp"
 
 #include <array>
 #include <cstddef>

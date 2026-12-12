@@ -5,7 +5,7 @@ project(
   meson_version: '>=1.10.0',
   default_options: [
     'warning_level=2',
-    'cpp_std=c++20',
+    'cpp_std=c++23',
     'c_std=c17',
     'b_ndebug=if-release',
     'buildtype=debugoptimized',
@@ -16,6 +16,32 @@ add_project_arguments(
   meson.get_compiler('c').get_supported_arguments(['-Wstrict-prototypes']),
   language: 'c',
 )
+
+dxmt9_hardening_mode = get_option('dxmt9_libcpp_hardening')
+if dxmt9_hardening_mode == 'auto'
+  if get_option('buildtype') == 'debug' or (
+    get_option('buildtype') == 'debugoptimized'
+    and not meson.is_cross_build()
+    and get_option('build_tests')
+  )
+    dxmt9_hardening_mode = 'extensive'
+  else
+    dxmt9_hardening_mode = 'none'
+  endif
+endif
+
+dxmt9_libcpp_hardening_args = []
+if dxmt9_hardening_mode == 'fast'
+  dxmt9_libcpp_hardening_args = ['-U_LIBCPP_HARDENING_MODE', '-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST']
+elif dxmt9_hardening_mode == 'extensive'
+  dxmt9_libcpp_hardening_args = ['-U_LIBCPP_HARDENING_MODE', '-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_EXTENSIVE']
+elif dxmt9_hardening_mode == 'debug'
+  dxmt9_libcpp_hardening_args = ['-U_LIBCPP_HARDENING_MODE', '-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_DEBUG']
+endif
+
+if dxmt9_libcpp_hardening_args.length() > 0
+  add_project_arguments(dxmt9_libcpp_hardening_args, language: 'cpp')
+endif
 
 dxmt9_inc = include_directories('include')
 bridge_gen_inc = include_directories('.')
@@ -71,6 +97,9 @@ bridge_codegen = custom_target(
 
 if host_machine.system() == 'darwin'
   add_languages('objc', 'objcpp', native: false)
+  if dxmt9_libcpp_hardening_args.length() > 0
+    add_project_arguments(dxmt9_libcpp_hardening_args, language: 'objcpp')
+  endif
   subdir('include')
   subdir('src')
   subdir('tools')

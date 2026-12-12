@@ -1,4 +1,4 @@
-dxmt9_winemetal_internal_inc = include_directories('.', '..', '../dxmt9')
+dxmt9_winemetal_internal_inc = include_directories('.')
 fs = import('fs')
 
 if host_machine.system() == 'windows'
@@ -165,14 +165,15 @@ if host_machine.system() == 'windows'
   subdir_done()
 endif
 
+dxmt9_provider_service_abi_srcs = files('unix/dxmt9_shader_service_exports.cpp')
+
 dxmt9_provider_service_abi_lib = static_library(
   'dxmt9_provider_service_abi',
   dxmt9_provider_service_abi_srcs,
   include_directories: [
     dxmt9_inc,
     dxmt9_winemetal_internal_inc,
-    dxmt9_runtime_internal_inc,
-    include_directories('..'),
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [
     dxmt9_util_dep,

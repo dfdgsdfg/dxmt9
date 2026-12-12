@@ -1,7 +1,7 @@
 #pragma once
 
-#include "d3d9/core/core_query_observer.hpp"
-#include "util/log/log.hpp"
+#include "core/core_query_observer.hpp"
+#include "log/log.hpp"
 
 #include <array>
 #include <chrono>

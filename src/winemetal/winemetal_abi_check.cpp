@@ -15,11 +15,11 @@
 //   * sizeof(Dxmt9WinemetalAbiHashParams) == sizeof(uint64_t) — the
 //     params struct is single-field POD shared by both sides.
 
-#include "winemetal_abi_check.hpp"
+#include "winemetal_abi_check.h"
 
 #include "dxmt9/wineunixlib.h"
 #include "dxmt9_bridge_ops.generated.h"
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 #include "winemetal_thunks.hpp"
 
 #include <cstdint>

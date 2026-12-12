@@ -35,19 +35,6 @@ using core::RS_Z_WRITE_ENABLE;
 
 namespace {
 
-bool probeDisableDepthWriteIsScoped() {
-  return debug::probeDisableDepthWriteRow().enabled ||
-         debug::probeDisableDepthWriteRows().enabled ||
-         debug::probeDisableDepthWriteClassFilter() != debug::IndexedTriangleClassFilter::Any ||
-         debug::probeDisableDepthWriteClassFilters().count != 0;
-}
-
-bool probeDepthFuncAlwaysIsScoped() {
-  return debug::probeDepthFuncAlwaysRow().enabled || debug::probeDepthFuncAlwaysRows().enabled ||
-         debug::probeDepthFuncAlwaysClassFilter() != debug::IndexedTriangleClassFilter::Any ||
-         debug::probeDepthFuncAlwaysClassFilters().count != 0;
-}
-
 // Shared fog-mode resolution over either render-state storage shape.
 template <typename StateOr>
 ResolvedFragmentFog resolveFragmentFogImpl(StateOr&& stateOr) {
@@ -210,61 +197,6 @@ FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc, u32 alphaTestR
     out.alphaRef = static_cast<f32>(alphaTestRefRaw) / 255.0f;
   }
   return out;
-}
-
-pipeline::DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
-  const auto& rs = state.hot->renderStates;
-  pipeline::DepthStencilKey key;
-  if (debug::forceVisibleDraw()) {
-    return key;
-  }
-  key.depthEnable = core::flatStateOr(rs, RS_Z_ENABLE, 0u) != 0;
-  const bool globalDisableDepthWrite =
-      debug::probeDisableDepthWrite() && !probeDisableDepthWriteIsScoped();
-  const bool globalDepthFuncAlways =
-      debug::probeDepthFuncAlways() && !probeDepthFuncAlwaysIsScoped();
-  key.depthWrite = key.depthEnable && !globalDisableDepthWrite &&
-                   core::flatStateOr(rs, RS_Z_WRITE_ENABLE, 0u) != 0;
-  key.depthFunc = key.depthEnable && !globalDepthFuncAlways
-                      ? core::flatStateOr(rs, RS_Z_FUNC, static_cast<u32>(CompareFunc::Always))
-                      : static_cast<u32>(CompareFunc::Always);
-  key.front.enabled = core::flatStateOr(rs, RS_STENCIL_ENABLE, 0u) != 0;
-  key.front.compareFunction =
-      core::flatStateOr(rs, RS_STENCIL_FUNC, static_cast<u32>(CompareFunc::Always));
-  key.front.failureOperation =
-      core::flatStateOr(rs, RS_STENCIL_FAIL, static_cast<u32>(StencilOp::Keep));
-  key.front.depthFailureOperation =
-      core::flatStateOr(rs, RS_STENCIL_ZFAIL, static_cast<u32>(StencilOp::Keep));
-  key.front.passOperation =
-      core::flatStateOr(rs, RS_STENCIL_PASS, static_cast<u32>(StencilOp::Keep));
-  key.front.readMask = core::flatStateOr(rs, RS_STENCIL_MASK, 0xffu);
-  key.front.writeMask = core::flatStateOr(rs, RS_STENCIL_WRITEMASK, 0xffu);
-  // D3DRS_TWOSIDEDSTENCILMODE (185): when FALSE (default) back faces use the
-  // same ops/func as front; when TRUE back faces use the CCW family
-  // (D3DRS_CCW_STENCILFAIL/ZFAIL/PASS/FUNC, slots 186-189). Metal exposes
-  // these via MTLDepthStencilDescriptor.backFaceStencil. The stencil
-  // reference (computeStencilRef) and read/write masks are single in D3D9 —
-  // there is no D3DRS_CCW_STENCILREF / CCW mask — so they stay shared.
-  const bool twoSided = core::flatStateOr(rs, RS_TWO_SIDED_STENCIL_MODE, 0u) != 0;
-  if (twoSided) {
-    key.back.compareFunction =
-        core::flatStateOr(rs, RS_STENCIL_CCW_FUNC, key.front.compareFunction);
-    key.back.failureOperation =
-        core::flatStateOr(rs, RS_STENCIL_CCW_FAIL, key.front.failureOperation);
-    key.back.depthFailureOperation =
-        core::flatStateOr(rs, RS_STENCIL_CCW_ZFAIL, key.front.depthFailureOperation);
-    key.back.passOperation = core::flatStateOr(rs, RS_STENCIL_CCW_PASS, key.front.passOperation);
-  } else {
-    key.back.compareFunction = key.front.compareFunction;
-    key.back.failureOperation = key.front.failureOperation;
-    key.back.depthFailureOperation = key.front.depthFailureOperation;
-    key.back.passOperation = key.front.passOperation;
-  }
-  // Masks are shared across both faces in D3D9 regardless of mode.
-  key.back.readMask = key.front.readMask;
-  key.back.writeMask = key.front.writeMask;
-  key.back.enabled = key.front.enabled;
-  return key;
 }
 
 }  // namespace dxmt9::state

@@ -453,4 +453,7 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
                                       u32 depthFormat, u32 stencilFormat,
                                       std::optional<bool> forceTextureWhiteOverride = std::nullopt);
 
+// Compose a depth/stencil cache key from flat render-state storage.
+DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state);
+
 }  // namespace dxmt9::pipeline

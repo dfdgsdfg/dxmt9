@@ -14,7 +14,7 @@
 
 #include "dxmt9/wineunixlib.h"
 #include "dxmt9_bridge_ops.generated.h"
-#include "util/unixcall_marshal.hpp"
+#include "unixcall_marshal.hpp"
 
 namespace {
 

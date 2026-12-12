@@ -8,8 +8,8 @@
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_query_policy.hpp"
 #include "../perf/dxmt9_upload_arena_lock_diag.hpp"
-#include "util/config/config.hpp"
-#include "util/log/log.hpp"
+#include "config/config.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <cstdlib>

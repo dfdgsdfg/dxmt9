@@ -3,6 +3,7 @@
 #include "dxmt9_metal_handle.hpp"
 #include "../resources/dxmt9_residency_set.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <condition_variable>

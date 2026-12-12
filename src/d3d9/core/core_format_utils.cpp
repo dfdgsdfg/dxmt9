@@ -1,7 +1,7 @@
 #include "core_format_utils.hpp"
 
 #include "dxmt9/core.hpp"
-#include "util/util_bmp.hpp"
+#include "util_bmp.hpp"
 
 #include <algorithm>
 #include <array>

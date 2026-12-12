@@ -1,6 +1,6 @@
 #pragma once
 
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 #include "../dxmt9/observations/snapshot_sink.hpp"
 #include <array>
 #include <atomic>

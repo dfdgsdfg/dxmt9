@@ -39,7 +39,7 @@ test('dxmt9-core-device-lifecycle-spec', core_device_lifecycle_spec,
 core_device_com_spec = executable(
   'dxmt9-core-device-com-spec',
   'core_device_com_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -242,7 +242,7 @@ test('dxmt9-resource-format-boundary-spec', resource_format_boundary_spec,
 core_d3d9_generate_mipmaps_spec = executable(
   'dxmt9-core-d3d9-generate-mipmaps-spec',
   'core_d3d9_generate_mipmaps_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )

@@ -1,6 +1,6 @@
 #include "core_private.hpp"
 #include "dxmt9/core.hpp"
-#include "util/config/config.hpp"
+#include "config/config.hpp"
 
 #include <algorithm>
 #include <array>

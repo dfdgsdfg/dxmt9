@@ -32,10 +32,35 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 
 namespace dxmt9::shaders {
+
+// Compile a source string into a WMT::Library (Metal Shading Language).
+// Returns an empty reference on failure.
+WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string& source);
+
+// Load a prebuilt .metallib byte buffer (clean-room AIR backend) into a WMT::Library.
+// Returns an empty reference on failure.
+WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
+                                                 std::span<const std::uint8_t> metallibData);
+
+// Returns true when DXMT9_SHADER_AIR_BACKEND=1 opt-in is active (default false).
+bool useAirShaderBackend();
+
+// Returns true if the system default Metal device successfully loads metallibData.
+// Used by pure-C++ corpus/verification harnesses without importing Objective-C++.
+bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibData);
+
+// Open the on-disk shader binary archive; archiveOut is assigned the result
+// (possibly empty on failure).
+void initShaderArchive(WMT::Device& device, const std::string& path,
+                       WMT::Reference<WMT::BinaryArchive>& archiveOut);
+
+// Value-returning overload for in-place member initialization.
+WMT::Reference<WMT::BinaryArchive> initShaderArchive(WMT::Device device, const std::string& path);
 
 class Archive {
 public:

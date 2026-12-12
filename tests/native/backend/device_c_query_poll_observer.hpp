@@ -1,6 +1,6 @@
 #pragma once
 
-#include "util/log/log.hpp"
+#include "log/log.hpp"
 
 #include <array>
 #include <chrono>

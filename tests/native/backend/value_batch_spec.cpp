@@ -1,4 +1,4 @@
-#include "dxmt9/observations/value_batch.hpp"
+#include "observations/value_batch.hpp"
 
 #include <array>
 #include <cassert>
