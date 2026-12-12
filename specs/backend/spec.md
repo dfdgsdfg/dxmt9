@@ -64,6 +64,9 @@ drain the ring/FIFO and GPU before mutating worker-owned state.
   caches, resources, presentation, multisampling, and Wine boundary contracts.
 - [DirectWireEncode spec](direct-wire-encode/spec.md): detailed memory layout,
   `RingPacketHeader`, stream-ordered lifecycle, and opcode routing.
+- [Pass lowering spec](pass-lowering/spec.md): dual-mode `Conservative`
+  (oracle/fail-closed) vs `TBDR` (elision, `Memoryless`, hoist, Metal 4 subpass
+  fusion) pass lowering over the single Metal 4 backend (`R-BACK-46.1`–`46.9`).
 - [Surface operations](surface-ops/spec.md): copy/fill/scale/readback semantics.
 - [Lock-scope refinement](lock-scope-refinement.md): bounded synchronization
   contract for texture/surface upload and lock scopes.
