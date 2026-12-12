@@ -1237,17 +1237,23 @@ void MetalDirectBackendOps::noteSubpassFusionDiag(SubpassFusionDiagReason reason
     case SubpassFusionDiagReason::AdjacentPairs:
       perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::AdjacentPairs, delta);
       break;
-    case SubpassFusionDiagReason::ChunkSkipOpenPass:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::ChunkSkipOpenPass, delta);
+    case SubpassFusionDiagReason::IslandsAnalyzed:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::IslandsAnalyzed, delta);
       break;
     case SubpassFusionDiagReason::ChunkSkipInStreamUpload:
       perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::ChunkSkipInStreamUpload, delta);
       break;
-    case SubpassFusionDiagReason::ChunkSkipShortPrefix:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::ChunkSkipShortPrefix, delta);
+    case SubpassFusionDiagReason::RejectSizeMismatch:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectSizeMismatch, delta);
       break;
-    case SubpassFusionDiagReason::RejectStageMeta:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectStageMeta, delta);
+    case SubpassFusionDiagReason::RejectDsMismatch:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectDsMismatch, delta);
+      break;
+    case SubpassFusionDiagReason::RejectComplexClear:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectComplexClear, delta);
+      break;
+    case SubpassFusionDiagReason::RejectSurfaceIneligible:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectSurfaceIneligible, delta);
       break;
     case SubpassFusionDiagReason::RejectNoPs:
       perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectNoPs, delta);
@@ -1258,8 +1264,8 @@ void MetalDirectBackendOps::noteSubpassFusionDiag(SubpassFusionDiagReason reason
     case SubpassFusionDiagReason::RejectSrgb:
       perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectSrgb, delta);
       break;
-    case SubpassFusionDiagReason::RejectIndexedDraw:
-      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectIndexedDraw, delta);
+    case SubpassFusionDiagReason::RejectUnreadableBuffer:
+      perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectUnreadableBuffer, delta);
       break;
     case SubpassFusionDiagReason::RejectPrimCount:
       perf::countSubpassFusionDiag(perf::SubpassFusionDiagBucket::RejectPrimCount, delta);
