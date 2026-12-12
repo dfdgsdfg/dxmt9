@@ -362,7 +362,14 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
   record.isManagedVersioned = desc.pool == core::Pool::Managed;
   if (desc.pool != core::Pool::SystemMem && desc.pool != core::Pool::Scratch) {
     WMTBufferInfo info{};
-    info.length = desc.size;
+    constexpr u64 kUmaRemapPageBytes = 16384u;
+    const bool wantsPageAlignedUma =
+        (record.isManagedVersioned && desc.size >= 4096u) ||
+        (record.isDynamicRename && (desc.usage & core::UsageWriteOnly) != 0u &&
+         desc.size >= 256u && desc.size <= 4u * 1024u * 1024u);
+    info.length = wantsPageAlignedUma
+                      ? ((desc.size + kUmaRemapPageBytes - 1u) & ~(kUmaRemapPageBytes - 1u))
+                      : desc.size;
     info.options = static_cast<WMTResourceOptions>(WMTResourceStorageModeShared |
                                                    WMTResourceHazardTrackingModeUntracked);
     {
@@ -397,6 +404,7 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
       entry.buffer = record.buffer;
       entry.contents = record.contents;
       entry.gpuAddress = record.gpuAddress;
+      entry.allocatedBytes = info.length;
       entry.lastUsedSeqId = 0;
       record.renameRing.push_back(std::move(entry));
       record.renameActiveIndex = 0;
@@ -405,7 +413,15 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
   if (record.contents == nullptr) {
     record.shadow.resize(static_cast<std::size_t>(desc.size));
   }
+  const bool allocatedOnHeap = record.isHeapBacked;
+  const obj_handle_t allocatedHeapHandle = record.heap.handle;
   const auto handle = bufferArena_.insert(std::move(record));
+  if (!handle) {
+    if (allocatedOnHeap && allocatedHeapHandle != 0u) {
+      heapManager_.releaseHeapMember(allocatedHeapHandle, 0);
+    }
+    return handle;
+  }
   if (auto* stored = bufferArena_.find(handle.value); stored && stored->buffer) {
     static const bool kResourceLabels = []() noexcept {
       const char* cap = std::getenv("DXMT_METAL_CAPTURE_DESTINATION");
@@ -423,9 +439,9 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
                                                 static_cast<unsigned long long>(desc.size)]];
       }
     }
-    if (stored->isHeapBacked) {
-      heapManager_.retainHeapMember(stored->heap.handle, 0);
-    } else if (residencySet_) {
+    // HeapManager::allocBuffer already incremented liveMembers atomically under
+    // HeapManager::mutex_; non-heap allocations register directly in residencySet_.
+    if (!stored->isHeapBacked && residencySet_) {
       residencySet_->addAllocation(stored->buffer.handle);
     }
   }
@@ -578,7 +594,15 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
     record.srgbShaderReadGpuResourceId =
         metal_direct::textureGpuResourceId(WMT::Texture{record.srgbShaderReadTexture.handle});
   }
+  const bool allocatedOnHeap = record.isHeapBacked;
+  const obj_handle_t allocatedHeapHandle = record.heap.handle;
   const auto handle = textureArena_.insert(std::move(record));
+  if (!handle) {
+    if (allocatedOnHeap && allocatedHeapHandle != 0u) {
+      heapManager_.releaseHeapMember(allocatedHeapHandle, 0);
+    }
+    return handle;
+  }
   auto* stored = textureArena_.find(handle.value);
   static const bool kTexLabels = []() noexcept {
     const char* cap = std::getenv("DXMT_METAL_CAPTURE_DESTINATION");
@@ -613,9 +637,9 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
       }
     }
   }
-  if (stored && stored->isHeapBacked) {
-    heapManager_.retainHeapMember(stored->heap.handle, 0);
-  } else if (stored && stored->texture && residencySet_) {
+  // HeapManager::allocTexture already incremented liveMembers atomically under
+  // HeapManager::mutex_; non-heap textures register directly in residencySet_.
+  if (stored && !stored->isHeapBacked && stored->texture && residencySet_) {
     residencySet_->addAllocation(stored->texture.handle);
   }
   if (stored && residencySet_) {
@@ -1793,14 +1817,21 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
   // No idle entry anywhere — fresh-allocate per R-BACK-5.8. Do NOT
   // block on GPU completion; the spec explicitly requires growth over
   // wait.
+  constexpr u64 kUmaRemapPageBytes = 16384u;
+  const bool wantsPageAlignedUma = record.isManagedVersioned && record.desc.size >= 4096u;
+  const u64 allocLen =
+      wantsPageAlignedUma
+          ? ((record.desc.size + kUmaRemapPageBytes - 1u) & ~(kUmaRemapPageBytes - 1u))
+          : record.desc.size;
   BufferRenameRingEntry entry;
   entry.buffer = metal_direct::newBufferDirect(
-      device, record.desc.size,
+      device, allocLen,
       MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &entry.contents);
+  entry.allocatedBytes = allocLen;
   entry.lastUsedSeqId = 0;
   if (entry.buffer) {
     entry.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{entry.buffer.handle});
-    perf::countMetalBuffer(static_cast<std::size_t>(record.desc.size));
+    perf::countMetalBuffer(static_cast<std::size_t>(allocLen));
     if (residencySet) {
       residencySet->addAllocation(entry.buffer.handle);
     }
@@ -1814,6 +1845,85 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
   return BufferBackingSelection::Fresh;
 }
 }  // namespace
+
+bool Pool::acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 offset, u64 size,
+                                       bool readOnly, u64 completedSeqId,
+                                       DirectManagedUmaLockResult& out) {
+  out = {};
+  if (!hasUnifiedMemory_) {
+    return false;
+  }
+  if (readOnly) {
+    bufferArena_.inspect(handleValue, [&](const BufferRecord& record) {
+      if (!record.isManagedVersioned || record.isHeapBacked || record.renameRing.empty() ||
+          record.renameActiveIndex >= record.renameRing.size() || !record.contents ||
+          !record.buffer || offset > record.desc.size || size > record.desc.size - offset) {
+        return;
+      }
+      const auto& active = record.renameRing[record.renameActiveIndex];
+      out.ok = true;
+      out.contents = active.contents;
+      out.metalHandle = active.buffer ? active.buffer.handle : 0u;
+      out.allocatedBytes = active.allocatedBytes ? active.allocatedBytes : record.desc.size;
+      out.contentRevision = record.contentRevision;
+      out.rotated = false;
+    });
+    return out.ok;
+  }
+  bufferArena_.update(handleValue, [&](BufferRecord& record) {
+    if (!record.isManagedVersioned || record.isHeapBacked || record.renameRing.empty() ||
+        record.renameActiveIndex >= record.renameRing.size() || !record.contents || !record.buffer ||
+        offset > record.desc.size || size > record.desc.size - offset) {
+      return;
+    }
+    const u32 prevIdx = record.renameActiveIndex;
+    void* prevPtr = record.renameRing[prevIdx].contents;
+    const auto selection = rotateBufferBacking(device, record, completedSeqId, residencySet_);
+    // TLA+: ZeroCopyManagedUmaAndLockSplit.NoInFlightManagedOverwrite.
+    DXMT_ASSERT(record.renameActiveIndex < record.renameRing.size());
+    DXMT_ASSERT(record.renameRing[record.renameActiveIndex].lastUsedSeqId <= completedSeqId);
+    auto& active = record.renameRing[record.renameActiveIndex];
+    if (!active.contents || !active.buffer) {
+      return;
+    }
+    const bool rotated = (record.renameActiveIndex != prevIdx);
+    if (rotated && prevPtr != nullptr) {
+      const auto totalSize = static_cast<std::size_t>(record.desc.size);
+      const auto lockOff = static_cast<std::size_t>(offset);
+      const auto lockLen = static_cast<std::size_t>(size);
+      const auto tailOff = lockOff + lockLen;
+      const auto tailLen = totalSize - tailOff;
+      auto* dst = static_cast<std::uint8_t*>(active.contents);
+      const auto* src = static_cast<const std::uint8_t*>(prevPtr);
+      if (lockOff != 0u) {
+        std::memcpy(dst, src, lockOff);
+      }
+      if (tailLen != 0u) {
+        std::memcpy(dst + tailOff, src + tailOff, tailLen);
+      }
+    }
+    ++record.contentRevision;
+    perf::countManagedBufferUpload(size);
+    switch (selection) {
+      case BufferBackingSelection::ActiveIdle:
+        perf::countManagedBufferBackingInPlace();
+        break;
+      case BufferBackingSelection::ReusedIdle:
+        perf::countManagedBufferBackingReuse();
+        break;
+      case BufferBackingSelection::Fresh:
+        perf::countManagedBufferBackingFresh();
+        break;
+    }
+    out.ok = true;
+    out.contents = active.contents;
+    out.metalHandle = active.buffer.handle;
+    out.allocatedBytes = active.allocatedBytes ? active.allocatedBytes : record.desc.size;
+    out.contentRevision = record.contentRevision;
+    out.rotated = rotated;
+  });
+  return out.ok;
+}
 
 bool Pool::uploadBufferData(WMT::Device device, u64 handleValue, const std::uint8_t* bytes,
                             std::size_t byteCount, u64 completedSeqId) {
@@ -1981,11 +2091,12 @@ bool Pool::uploadBufferDataRange(WMT::Device device, u64 handleValue, u64 offset
                                  u64 completedSeqId) {
   (void)device;
   (void)completedSeqId;
-  // R-BACK-43.4/43.5 — arena-protected capture read-set writer
-  // (NOOVERWRITE range upload; bumps contentRevision and writes `contents`
-  // in place under the buffer arena's unique lock).
+  // R-BACK-43.4/43.5 — in-place NOOVERWRITE / range upload writes `contents`
+  // without rotating `record.buffer` / `record.gpuAddress`, so we use
+  // `updateMetadata` (no `structureEpoch_` bump) to avoid flushing the encode
+  // thread's `HandleEncodeCache` on every dynamic range write.
   bool accepted = false;
-  const bool found = bufferArena_.update(handleValue, [&](BufferRecord& record) {
+  const bool found = bufferArena_.updateMetadata(handleValue, [&](BufferRecord& record) {
     // This entry point is intentionally narrow. A range upload is valid for
     // the D3D9 DEFAULT+DYNAMIC ring under two admitted contracts: the
     // NOOVERWRITE contract, whose disjoint-range promise keeps the
@@ -2086,6 +2197,7 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
       freshEntries[i].contents = contents;
       freshEntries[i].gpuAddress =
           metal_direct::bufferGpuAddress(WMT::Buffer{freshEntries[i].buffer.handle});
+      freshEntries[i].allocatedBytes = alignedLen;
       freshEntries[i].lastUsedSeqId = 0u;
       perf::countMetalBuffer(alignedLen);
     }

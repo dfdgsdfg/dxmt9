@@ -23,8 +23,6 @@
 #include <deque>
 #include <mutex>
 #include <tuple>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace dxmt9::direct_wire {
@@ -256,8 +254,8 @@ private:
   core::ShaderConstantUsageBounds resolveShaderConstantUsage(const core::ShaderRef& ref,
                                                              bool vertex);
   SoaFlatL0Cache<CachedShaderUsage, 64u> shaderUsageCache_{};
-  std::unordered_set<std::uint64_t> prefetchedShaderHandles_;
-  std::unordered_set<pipeline::ShaderVariantKey, pipeline::ShaderVariantKeyHash> prefetchedPsoKeys_;
+  FlatOpenHashSet<std::uint64_t, U64MixHash> prefetchedShaderHandles_{};
+  FlatOpenHashSet<pipeline::ShaderVariantKey, pipeline::ShaderVariantKeyHash> prefetchedPsoKeys_{};
   std::uint64_t activeCbEpoch_ = 1u;
   std::uint64_t lastConstBoundPassGen_ = 0;
   std::uint64_t lastSeenResetGeneration_ = 0;
@@ -432,9 +430,9 @@ private:
     obj_handle_t psoHandle = NULL_OBJECT_HANDLE;
   };
   std::array<FastPsoL0Entry, kFastPsoL0Slots> fastPsoL0_{};
-  std::unordered_map<pipeline::ShaderVariantKey, WMT::Reference<WMT::RenderPipelineState>,
-                     pipeline::ShaderVariantKeyHash>
-      localPsoCache_;
+  FlatOpenHashCache<pipeline::ShaderVariantKey, WMT::Reference<WMT::RenderPipelineState>,
+                    pipeline::ShaderVariantKeyHash, 16u>
+      localPsoCache_{};
   FlatOpenHashCache<DirectSamplerKey, DirectCachedSampler, DirectSamplerKeyHash, 16u>
       localSamplerCache_{};
   FlatOpenHashCache<pipeline::DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
@@ -594,8 +592,20 @@ private:
   CbHazardTracker cbHazardTracker_{};
   CrossFrameTransientLedger crossFrameLedger_{};
   PassDagHints activePassHints_{};
+  struct PrefixFailLatch {
+    std::atomic<bool> failed{false};
+    std::atomic<std::uint32_t> refs{0u};
+    std::int32_t poolIndex = -1;  // >= 0: pooled slot; -1: heap fallback
+  };
+  static constexpr std::size_t kPrefixFailLatchPoolSize = 64u;
+  std::array<PrefixFailLatch, kPrefixFailLatchPoolSize> prefixFailLatchPool_{};
+  std::atomic<std::uint64_t> prefixFailLatchFreeMask_{~0ull};
+  PrefixFailLatch* acquirePrefixFailLatch() noexcept;
+  static void retainPrefixFailLatch(PrefixFailLatch* latch) noexcept;
+  void releasePrefixFailLatch(PrefixFailLatch* latch) noexcept;
+
   std::vector<resources::Pool::StagingCopy> cbInlineStagingCopies_;
-  std::shared_ptr<std::atomic<bool>> chunkPrefixFailed_;
+  PrefixFailLatch* chunkPrefixFailed_ = nullptr;
   bool activeCbHasEncodedWork_ = false;
   bool deferTailCommit_ = false;
   std::uint64_t deferredTailSeq_ = 0;
@@ -624,7 +634,7 @@ private:
     std::uint64_t seq = 0u;
     std::uint64_t ordinal = 0u;
     std::uint64_t cbTraceId = 0u;
-    std::shared_ptr<std::atomic<bool>> prefixFailed;
+    PrefixFailLatch* prefixFailed = nullptr;
     std::shared_ptr<VisibilityBufferPool> visPool;
     std::shared_ptr<TimestampHeapPool> tsPool;
     std::vector<OcclusionContribution> contributions;

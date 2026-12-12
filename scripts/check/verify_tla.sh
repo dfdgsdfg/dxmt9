@@ -89,12 +89,13 @@ normal_models=(
   SharedRingPresentPacingAndLazyArena
   DepthAspectOmissionAndFixedPointIr
   EncodeInitResidencyAndCompletionPool
+  ZeroCopyManagedUmaAndLockSplit
 )
 
-expected_normal_count=79
+expected_normal_count=80
 expected_progress_count=4
-expected_counterexample_count=200
-expected_cfg_count=283
+expected_counterexample_count=203
+expected_cfg_count=287
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -337,6 +338,9 @@ counterexample_models=(
   "EncodeInitResidencyAndCompletionPool|.gpu_zero_init_without_barrier.counterexample|Invariant NoZeroInitOrderingHazard is violated"
   "EncodeInitResidencyAndCompletionPool|.residency_lock_order_inversion.counterexample|Invariant NoResidencySplitLockDeadlock is violated"
   "EncodeInitResidencyAndCompletionPool|.pooled_cb_reuse_before_release.counterexample|Invariant NoPrematureCompletionSlotReuse is violated"
+  "ZeroCopyManagedUmaAndLockSplit|.managed_write_while_inflight.counterexample|Invariant NoInFlightManagedOverwrite is violated"
+  "ZeroCopyManagedUmaAndLockSplit|.heap_reclaim_lock_inversion.counterexample|Invariant NoLockOrderInversion is violated"
+  "ZeroCopyManagedUmaAndLockSplit|.nooverwrite_missing_rotate_epoch.counterexample|Invariant ObservedBackingMatchesActive is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

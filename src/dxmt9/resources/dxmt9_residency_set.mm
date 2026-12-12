@@ -72,12 +72,11 @@ void ResidencySetTracker::shutdown() noexcept {
       s.hasDeferred.store(false, std::memory_order_release);
       outRaw = s.residencySet;
       s.residencySet = nullptr;
-      for (auto& [h, e] : s.entries) {
-        (void)h;
+      s.entries.forEachOccupied([&](obj_handle_t, Entry& e) noexcept {
         if (e.retainedAlloc) {
           toRelease.push_back(e.retainedAlloc);
         }
-      }
+      });
       s.entries.clear();
       s.deferredHandles.clear();
     };
@@ -159,7 +158,7 @@ void ResidencySetTracker::addToSet(SetState& s, obj_handle_t allocHandle) noexce
       if (!s.residencySet) {
         return;
       }
-      auto& entry = s.entries[allocHandle];
+      auto& entry = s.entries.findOrInsert(allocHandle);
       if (entry.refCount == 0u) {
         if (entry.retainedAlloc != nullptr) {
           cancelledRetain = entry.retainedAlloc;
@@ -191,16 +190,16 @@ void ResidencySetTracker::removeFromSet(SetState& s, obj_handle_t allocHandle) n
     if (!s.residencySet) {
       return;
     }
-    auto it = s.entries.find(allocHandle);
-    if (it == s.entries.end() || it->second.refCount == 0u) {
+    auto* entry = s.entries.find(allocHandle);
+    if (!entry || entry->refCount == 0u) {
       return;
     }
-    if (--it->second.refCount == 0u) {
+    if (--entry->refCount == 0u) {
       id<MTLAllocation> alloc = (__bridge id<MTLAllocation>)(void*)allocHandle;
-      it->second.retainedAlloc = (void*)[alloc retain];
-      it->second.retireAfterSeq = currentRetireWatermark();
-      if (!it->second.inDeferredList) {
-        it->second.inDeferredList = true;
+      entry->retainedAlloc = (void*)[alloc retain];
+      entry->retireAfterSeq = currentRetireWatermark();
+      if (!entry->inDeferredList) {
+        entry->inDeferredList = true;
         s.deferredHandles.push_back(allocHandle);
       }
       s.hasDeferred.store(true, std::memory_order_release);
@@ -232,13 +231,12 @@ void ResidencySetTracker::commitSetLocked(SetState& s, std::vector<void*>& toRel
     if (!s.residencySet) {
       s.dirty.store(false, std::memory_order_release);
       s.hasDeferred.store(false, std::memory_order_release);
-      for (auto& [h, e] : s.entries) {
-        (void)h;
+      s.entries.forEachOccupied([&](obj_handle_t, Entry& e) noexcept {
         if (e.retainedAlloc) {
           toRelease.push_back(e.retainedAlloc);
           e.retainedAlloc = nullptr;
         }
-      }
+      });
       s.entries.clear();
       s.deferredHandles.clear();
       return;
@@ -250,19 +248,19 @@ void ResidencySetTracker::commitSetLocked(SetState& s, std::vector<void*>& toRel
       std::size_t keepIdx = 0u;
       for (std::size_t i = 0u; i < s.deferredHandles.size(); ++i) {
         const obj_handle_t h = s.deferredHandles[i];
-        auto it = s.entries.find(h);
-        if (it == s.entries.end()) {
+        auto* entry = s.entries.find(h);
+        if (!entry) {
           continue;
         }
-        if (it->second.refCount > 0u || it->second.retainedAlloc == nullptr) {
-          it->second.inDeferredList = false;
+        if (entry->refCount > 0u || entry->retainedAlloc == nullptr) {
+          entry->inDeferredList = false;
           continue;
         }
-        if (it->second.retireAfterSeq <= completed) {
-          id<MTLAllocation> alloc = (__bridge id<MTLAllocation>)it->second.retainedAlloc;
+        if (entry->retireAfterSeq <= completed) {
+          id<MTLAllocation> alloc = (__bridge id<MTLAllocation>)entry->retainedAlloc;
           [set removeAllocation:alloc];
-          toRelease.push_back(it->second.retainedAlloc);
-          s.entries.erase(it);
+          toRelease.push_back(entry->retainedAlloc);
+          s.entries.erase(h);
           needCommit = true;
         } else {
           s.deferredHandles[keepIdx++] = h;
@@ -291,7 +289,8 @@ void ResidencySetTracker::commitIfDirty() noexcept {
     return;
   }
   if (@available(macOS 15.0, *)) {
-    std::vector<void*> toRelease;
+    thread_local std::vector<void*> toRelease;
+    toRelease.clear();
     if (staticNeedsWork) {
       std::lock_guard lock(staticSet_.mutex);
       commitSetLocked(staticSet_, toRelease);
@@ -308,6 +307,7 @@ void ResidencySetTracker::commitIfDirty() noexcept {
           }
         }
       }
+      toRelease.clear();
     }
   }
 }

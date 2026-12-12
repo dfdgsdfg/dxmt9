@@ -635,7 +635,7 @@ HRESULT D3D9DeviceImpl::retryPendingSemanticChunk() {
   dxmt9::d3d9::pe::PeSemanticEmissionFrontier frontier{};
   const bool retryBytes =
       owner != nullptr && owner->size() != 0u && owner->emissionFrontier(frontier);
-  if (!peRecorderRetryBytesReady(false, retryBytes, true)) {
+  if (!peRecorderRetryBytesReady(retryBytes, true)) {
     (void)recorderState_.chunkTransaction.poison();
     poisonStateBlockTransaction();
     return D3DERR_DEVICELOST;
@@ -1665,7 +1665,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
   if (!semanticOwner) return D3DERR_NOTAVAILABLE;
   const bool semanticRetryBytes =
       semanticOwner->size() != 0u && semanticOwner->emissionFrontier(semanticRetryFrontier);
-  if (peRecorderRetryBytesReady(false, semanticRetryBytes,
+  if (peRecorderRetryBytesReady(semanticRetryBytes,
                                 recorderState_.chunkTransaction.retryable())) {
     if (!recorderState_.chunkTransaction.reopenBridgePreEffectRetry()) {
       (void)recorderState_.chunkTransaction.poison();

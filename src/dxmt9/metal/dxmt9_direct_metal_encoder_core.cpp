@@ -829,8 +829,11 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       }
       deferredPassFromPrevChunk = false;
 
-      DirectEncodeState inspectState;
-      inspectState.bindToCurrentThread();
+      if (!inspectScratchState_) {
+        inspectScratchState_ = std::make_unique<DirectEncodeState>();
+        inspectScratchState_->bindToCurrentThread();
+      }
+      DirectEncodeState& inspectState = *inspectScratchState_;
 
       std::uint32_t pos = 0u;
       while (pos < islandLen) {

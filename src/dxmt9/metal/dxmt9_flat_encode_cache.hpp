@@ -279,4 +279,107 @@ private:
   std::size_t count_ = 0u;
 };
 
+struct U64MixHash {
+  std::size_t operator()(std::uint64_t k) const noexcept {
+    return static_cast<std::size_t>(mixCacheHash64(k));
+  }
+};
+
+// Flat open-addressed hash set with zero per-entry heap nodes.
+// Replaces `std::unordered_set` on hot encode/prefetch paths.
+template <typename Key, typename HashFn = U64MixHash>
+class FlatOpenHashSet {
+public:
+  FlatOpenHashSet() = default;
+
+  void reserve(std::size_t expectedEntries) {
+    std::size_t cap = 64u;
+    const std::size_t need = expectedEntries + (expectedEntries / 2u) + 8u;
+    while (cap < need) cap <<= 1u;
+    if (cap > slots_.size()) {
+      rehash(cap);
+    }
+  }
+
+  std::size_t size() const noexcept { return count_; }
+  std::size_t capacity() const noexcept { return slots_.size(); }
+
+  void clear() noexcept {
+    for (auto& s : slots_) {
+      if (s.hash != 0u) {
+        s.hash = 0u;
+        s.key = Key{};
+      }
+    }
+    count_ = 0u;
+  }
+
+  bool contains(const Key& key) const noexcept {
+    if (count_ == 0u || slots_.empty()) return false;
+    const std::uint64_t h = computeHash(key);
+    const std::size_t mask = slots_.size() - 1u;
+    std::size_t idx = static_cast<std::size_t>(h) & mask;
+    for (std::size_t probes = 0u; probes < slots_.size(); ++probes) {
+      const auto& s = slots_[idx];
+      if (s.hash == 0u) return false;
+      if (s.hash == h && s.key == key) return true;
+      idx = (idx + 1u) & mask;
+    }
+    return false;
+  }
+
+  // Returns true if inserted (was not already present).
+  bool insert(const Key& key) {
+    if (slots_.empty()) {
+      rehash(64u);
+    } else if ((count_ + 1u) * 10u >= slots_.size() * 7u) {
+      rehash(slots_.size() << 1u);
+    }
+    const std::uint64_t h = computeHash(key);
+    const std::size_t mask = slots_.size() - 1u;
+    std::size_t idx = static_cast<std::size_t>(h) & mask;
+    for (;;) {
+      auto& s = slots_[idx];
+      if (s.hash == 0u) {
+        s.hash = h;
+        s.key = key;
+        ++count_;
+        return true;
+      }
+      if (s.hash == h && s.key == key) {
+        return false;
+      }
+      idx = (idx + 1u) & mask;
+    }
+  }
+
+private:
+  struct Slot {
+    std::uint64_t hash = 0u;  // 0 = empty
+    Key key{};
+  };
+
+  static std::uint64_t computeHash(const Key& key) noexcept {
+    const std::uint64_t raw = static_cast<std::uint64_t>(HashFn{}(key));
+    return raw ? raw : 1ull;
+  }
+
+  void rehash(std::size_t newCap) {
+    std::vector<Slot> next(newCap);
+    const std::size_t mask = newCap - 1u;
+    for (auto& old : slots_) {
+      if (old.hash == 0u) continue;
+      std::size_t idx = static_cast<std::size_t>(old.hash) & mask;
+      while (next[idx].hash != 0u) {
+        idx = (idx + 1u) & mask;
+      }
+      next[idx] = std::move(old);
+    }
+    slots_.swap(next);
+  }
+
+  std::vector<Slot> slots_{};
+  std::size_t count_ = 0u;
+};
+
 }  // namespace dxmt9::direct_wire

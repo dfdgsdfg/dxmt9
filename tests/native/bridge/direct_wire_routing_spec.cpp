@@ -324,10 +324,15 @@ int main() {
   managed->lastLockReadOnly = false;
   managed->lastLockFlags = 0x1000;
   checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(managed); }, false);
-  // A real writable managed lock plans offload; neither helper drains it.
+  // A real writable managed lock either maps UMA backing zero-copy directly
+  // (`directUmaManagedLock`, zero core::Buffer::storage_ shadow) or plans
+  // offload on non-UMA/stub backends; neither helper drains the queue.
   assert(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
   checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(managed); }, true);
-  assert(managed->mutationOffloadPlanned);
+  assert(managed->directUmaManagedLock || managed->mutationOffloadPlanned);
+  if (managed->directUmaManagedLock) {
+    assert(!managed->obj->hasCpuStorage());
+  }
   assert(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
   assert(d3d9::drainDirectQueue(device));
   checkDrain(

@@ -61,4 +61,13 @@ struct ManagedBufferMutationApplyResult {
   std::uint64_t patchBytes = 0;
 };
 
+struct DirectManagedUmaLockResult {
+  bool ok = false;
+  void* contents = nullptr;
+  std::uint64_t metalHandle = 0u;
+  std::uint64_t allocatedBytes = 0u;
+  std::uint64_t contentRevision = 0u;
+  bool rotated = false;
+};
+
 }  // namespace dxmt9::resources

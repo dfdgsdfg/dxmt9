@@ -947,6 +947,8 @@ public:
   void unlockDirectRange(std::span<const u8> writtenRange);
   void invalidate();
   std::span<const u8> bytes() const noexcept { return storage_; }
+  bool hasCpuStorage() const noexcept { return !storage_.empty(); }
+  void seedStorageFromExternal(const void* src, size_t byteCount);
 
   // R-BACK-44.2 — the Managed mutation-offload transaction needs the live lock
   // extent to stage the exact dirty span, and it must still be readable AFTER

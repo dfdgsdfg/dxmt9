@@ -24,7 +24,7 @@ Domain-owned implementation and evidence gap tracker for
 - **Persistent shared command/upload/query rings & Metal 4 sole backend (`R-ARCH-1.*`–`7.*`) — ✅:**
   `SharedCommandRing`, `SharedUploadRing`, `SharedQueryTable`, zero-copy UMA
   rings, dense device-local resource IDs, and Metal 4 DirectWireEncode are
-  implemented and formally verified across the active 283-config TLA+ suite.
+  implemented and formally verified across the active 287-config TLA+ suite.
 
 ## Active Architecture Gaps
 

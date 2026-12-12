@@ -277,7 +277,24 @@ public:
     bool fenceUpdated = false;
   };
 
-  using UploadBytesFn = std::function<std::uint64_t(const void* data, std::size_t bytes)>;
+  /// Zero-allocation POD callback to upload gamma ramp bytes into the active
+  /// command buffer's GPU-visible constant ring.
+  struct UploadBytesCallback {
+    using Fn = std::uint64_t (*)(void* userData, const void* data, std::size_t bytes) noexcept;
+    Fn fn = nullptr;
+    void* userData = nullptr;
+
+    constexpr UploadBytesCallback() noexcept = default;
+    constexpr UploadBytesCallback(Fn f, void* u) noexcept : fn(f), userData(u) {}
+
+    explicit constexpr operator bool() const noexcept { return fn != nullptr; }
+    std::uint64_t invoke(const void* data, std::size_t bytes) const noexcept {
+      return fn ? fn(userData, data, bytes) : 0u;
+    }
+  };
+  static_assert(std::is_trivially_copyable_v<UploadBytesCallback>,
+                "UploadBytesCallback must remain trivially copyable POD");
+  using UploadBytesFn = UploadBytesCallback;
 
   // Adopt the protocol-qualified hwnd binding up-front; on failure valid()
   // is false. ExtEscape layers are borrowed and pinned by PE's Wine surface
@@ -339,6 +356,10 @@ private:
   // are not constructed until the first non-identity SetGammaRamp present
   // selects them, so the steady-state cost for apps that never call
   // SetGammaRamp is exactly one pipeline build per opaqueAlpha flavor.
+  // Cached resolved PSOs (indexed by (applyGamma ? 2 : 0) | (opaqueAlpha ? 1 : 0))
+  // so steady-state Present avoids copying/dereferencing std::shared_future per frame.
+  WMT::RenderPipelineState resolvePipeline(bool opaqueAlpha, bool applyGamma);
+  std::array<WMT::Reference<WMT::RenderPipelineState>, 4> resolvedPipelines_{};
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>> pipelineAlpha_{};
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>> pipelineOpaque_{};
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>> pipelineGammaAlpha_{};
@@ -348,6 +369,7 @@ private:
     PresentOutputTarget target{};
     std::shared_ptr<PresentMirrorTicket> ticket{};
   };
+  std::atomic<bool> hasPendingMirror_{false};
   std::mutex mirrorMutex_{};
   std::optional<ReservedPresentMirror> mirror_{};
   WMTLayerProps cachedLayerProps_{};

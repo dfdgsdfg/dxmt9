@@ -1388,6 +1388,26 @@ void testFlatEncodeCachesAndL0Coherence() {
   soa.clear();
   require(soa.size() == 0u && soa.capacity() == capBeforeClear && soa.find(0ull) == nullptr,
           "SoaFlatL0Cache clear() must retain capacity and invalidate L0");
+
+  // 3) FlatOpenHashSet: hash collisions, duplicate rejection, rehash, and capacity-preserving clear().
+  FlatOpenHashSet<CollidingKey, CollidingHash> flatSet;
+  flatSet.reserve(32u);
+  for (std::uint32_t i = 0u; i < 600u; ++i) {
+    const CollidingKey k{i, i & 7u};
+    require(flatSet.insert(k), "FlatOpenHashSet first insert must return true");
+    require(!flatSet.insert(k), "FlatOpenHashSet duplicate insert must return false");
+  }
+  require(flatSet.size() == 600u, "FlatOpenHashSet must track exact unique element count");
+  for (std::uint32_t i = 0u; i < 600u; ++i) {
+    require(flatSet.contains(CollidingKey{i, i & 7u}), "FlatOpenHashSet must contain inserted key");
+    require(!flatSet.contains(CollidingKey{i + 1000u, i & 7u}),
+            "FlatOpenHashSet must reject absent colliding key");
+  }
+  const std::size_t setCap = flatSet.capacity();
+  flatSet.clear();
+  require(flatSet.size() == 0u && flatSet.capacity() == setCap &&
+              !flatSet.contains(CollidingKey{0u, 0u}),
+          "FlatOpenHashSet clear() must retain capacity and remove all keys");
 }
 
 }  // namespace

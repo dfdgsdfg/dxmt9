@@ -204,8 +204,26 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
   // and bind zero-copy directly from the GPU-visible shared upload ring.
   const bool ringZeroCopyCapable = ring->metalBufferHandle != 0u;
   bool anyZeroCopy = false;
-  std::vector<std::uint8_t> allZcFlags;
-  std::vector<std::size_t> recOffsets;
+  // Thread-local reusable scratch buffers avoid per-chunk heap allocations on
+  // chunks containing in-stream SharedUploadRing buffer/texture uploads.
+  struct InStreamUploadScratch {
+    std::vector<std::uint8_t> allZcFlags;
+    std::vector<std::size_t> recOffsets;
+    std::vector<SharedUploadChunkRecordInput> bufBatch;
+    std::vector<std::size_t> bufRecPositions;
+    std::vector<DirectInStreamUpload> preparedBufUploads;
+  };
+  thread_local InStreamUploadScratch scratch;
+  auto& allZcFlags = scratch.allZcFlags;
+  auto& recOffsets = scratch.recOffsets;
+  auto& bufBatch = scratch.bufBatch;
+  auto& bufRecPositions = scratch.bufRecPositions;
+  auto& preparedBufUploads = scratch.preparedBufUploads;
+  allZcFlags.clear();
+  recOffsets.clear();
+  bufBatch.clear();
+  bufRecPositions.clear();
+  preparedBufUploads.clear();
   if (ringZeroCopyCapable) {
     recOffsets.resize(recCount);
     std::size_t totalRanges = 0u;
@@ -273,9 +291,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
       }
     }
   }
-  std::vector<SharedUploadChunkRecordInput> bufBatch;
   bufBatch.reserve(recCount);
-  std::vector<std::size_t> bufRecPositions;
   bufRecPositions.reserve(recCount);
   owned.inStreamUploads.resize(recCount);
   for (std::size_t u = 0u; u < recCount; ++u) {
@@ -329,17 +345,19 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     bufRecPositions.push_back(u);
   }
   if (!bufBatch.empty()) {
-    std::vector<DirectInStreamUpload> preparedBufUploads;
+    preparedBufUploads.clear();
     bool batchUsedZc = false;
     if (!prepareSharedUploadRingChunkBatchForIngress(device, bufBatch, preparedBufUploads,
                                                      &batchUsedZc) ||
         preparedBufUploads.size() != bufBatch.size()) {
+      preparedBufUploads.clear();
       return false;
     }
     anyZeroCopy |= batchUsedZc;
     for (std::size_t bi = 0u; bi < bufBatch.size(); ++bi) {
       owned.inStreamUploads[bufRecPositions[bi]] = std::move(preparedBufUploads[bi]);
     }
+    preparedBufUploads.clear();
   }
   if (anyZeroCopy) {
     for (auto& up : owned.inStreamUploads) {

@@ -43,8 +43,13 @@
 // `lastUsedSeqId` <= the completed waterline; each retirement advances
 // `heap_compaction_count`.
 //
-// Concurrency: HeapManager has no internal mutex. It is accessed under
-// the same lock as resources::Pool (currently CommandQueue::mutex_).
+// Concurrency: HeapManager owns an internal mutex (`mutex_`) so Pool resource
+// creation and GPU completion reclamation execute concurrently without holding
+// CommandQueue::mutex_. Canonical lock hierarchy:
+//   HandleArena::mutex_ -> HeapManager::mutex_ -> ResidencySetTracker::staticSet_.mutex.
+// `allocBuffer`/`allocTexture` atomically increment `liveMembers` under `mutex_`
+// before returning so concurrent `retireFreedHeaps` cannot retire a freshly
+// allocated heap before arena insertion.
 
 #include "dxmt9/core.hpp"
 #include "dxmt9/core_constants.hpp"
@@ -52,7 +57,9 @@
 #include "../metal_base/dxmt9_metal_handle.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <vector>
 
@@ -169,11 +176,12 @@ private:
   // counter).
   Instance* growFamily(Family& family);
 
+  mutable std::mutex mutex_{};
   std::array<Family, static_cast<std::size_t>(HeapFamily::Count)> families_{};
   WMT::Device device_{};
   ResidencySetTracker* sharedResidency_ = nullptr;
-  bool hasUnifiedMemory_ = false;
-  bool initialized_ = false;
+  std::atomic<bool> hasUnifiedMemory_{false};
+  std::atomic<bool> initialized_{false};
 };
 
 }  // namespace dxmt9::resources

@@ -37,7 +37,9 @@ Buffer::Buffer(std::shared_ptr<Device> owner, BufferHandle handle, BufferDesc de
     : owner_(std::move(owner)),
       handle_(handle),
       desc_(desc),
-      storage_(desc.pool == Pool::Default ? 0u : static_cast<size_t>(desc.size)) {
+      storage_((desc.pool == Pool::Default || desc.pool == Pool::Managed)
+                   ? 0u
+                   : static_cast<size_t>(desc.size)) {
   if (auto ownerPtr = owner_.lock()) {
     backend_ = ownerPtr->upperDevice();
   }
@@ -167,6 +169,14 @@ void Buffer::finishDeferredUnlock() {
   lockedOffset_ = 0;
   lockedSize_ = 0;
   lockedFlags_ = 0;
+}
+
+void Buffer::seedStorageFromExternal(const void* src, size_t byteCount) {
+  const size_t target = static_cast<size_t>(desc_.size);
+  storage_.resize(target);
+  if (src != nullptr && byteCount != 0u) {
+    std::memcpy(storage_.data(), src, std::min(byteCount, target));
+  }
 }
 
 void Buffer::invalidate() {
