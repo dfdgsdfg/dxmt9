@@ -236,8 +236,12 @@ private:
   std::atomic<std::uint64_t> passLoweringElidedSubpassStores_{0u};
   std::atomic<std::uint64_t> passLoweringConservativeChunks_{0u};
   std::atomic<std::uint64_t> passLoweringTbdrChunks_{0u};
+  // Dedicated completion mutex protecting GPU completion waterlines,
+  // presentCompletedCv_, and presentOrdinalAborted_ so GPU completion
+  // callbacks never contend with CommandQueue::mutex_.
+  mutable std::mutex completionMutex_;
   std::condition_variable presentCompletedCv_;
-  bool stop_ = false;
+  std::atomic<bool> stop_{false};
   bool wsiQuiescenceActive_ = false;
   bool presentOrdinalAborted_ = false;
   std::uint64_t completedPresentOrdinal_ = 0;

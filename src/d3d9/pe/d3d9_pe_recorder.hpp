@@ -43,12 +43,11 @@ constexpr PeRecorderFlushAction planPeRecorderFlush(PeRecorderFlushDisposition d
   return recorderPoisoned ? PeRecorderFlushAction::RejectPoisoned : PeRecorderFlushAction::Submit;
 }
 
-// BridgePre retry admission is transport-agnostic: either the legacy builder
-// is sealed or the semantic owner has a valid immutable emission. Empty owner
-// state is not retry bytes, and a non-retryable transaction must never reopen.
-constexpr bool peRecorderRetryBytesReady(bool legacySealed, bool semanticEmissionValid,
+// BridgePre retry admission: the semantic owner must hold a valid immutable
+// emission, and a non-retryable transaction must never reopen.
+constexpr bool peRecorderRetryBytesReady(bool semanticEmissionValid,
                                          bool transactionRetryable) noexcept {
-  return transactionRetryable && (legacySealed || semanticEmissionValid);
+  return transactionRetryable && semanticEmissionValid;
 }
 
 // A healthy Reset is an ordering boundary: queued command work must reach the

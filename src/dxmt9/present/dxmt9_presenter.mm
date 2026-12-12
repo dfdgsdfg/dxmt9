@@ -267,6 +267,7 @@ bool Presenter::reservePresentMirror(PresentOutputTarget target,
     return false;
   }
   mirror_ = ReservedPresentMirror{.target = target, .ticket = std::move(ticket)};
+  hasPendingMirror_.store(true, std::memory_order_release);
   return true;
 }
 
@@ -275,6 +276,7 @@ void Presenter::cancelPresentMirror(const std::shared_ptr<PresentMirrorTicket>& 
   if (mirror_ && mirror_->ticket == ticket) {
     mirror_->ticket->cancel();
     mirror_.reset();
+    hasPendingMirror_.store(false, std::memory_order_release);
   } else if (ticket) {
     ticket->cancel();
   }
@@ -282,13 +284,18 @@ void Presenter::cancelPresentMirror(const std::shared_ptr<PresentMirrorTicket>& 
 
 bool Presenter::takePresentMirror(PresentOutputTarget& target,
                                   std::shared_ptr<PresentMirrorTicket>& ticket) noexcept {
+  if (!hasPendingMirror_.load(std::memory_order_acquire)) {
+    return false;
+  }
   std::lock_guard lock(mirrorMutex_);
   if (!mirror_) {
+    hasPendingMirror_.store(false, std::memory_order_release);
     return false;
   }
   target = mirror_->target;
   ticket = std::move(mirror_->ticket);
   mirror_.reset();
+  hasPendingMirror_.store(false, std::memory_order_release);
   return true;
 }
 
@@ -357,6 +364,20 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>>& Presenter::pipelin
                                                 archive_, archivePath_);
   }
   return slot;
+}
+
+WMT::RenderPipelineState Presenter::resolvePipeline(bool opaqueAlpha, bool applyGamma) {
+  const std::size_t idx = (applyGamma ? 2u : 0u) | (opaqueAlpha ? 1u : 0u);
+  if (resolvedPipelines_[idx]) {
+    return WMT::RenderPipelineState{resolvedPipelines_[idx].handle};
+  }
+  auto& fut = pipelineFor(opaqueAlpha, applyGamma);
+  auto built = fut.get();
+  if (built) {
+    resolvedPipelines_[idx] = std::move(built);
+    return WMT::RenderPipelineState{resolvedPipelines_[idx].handle};
+  }
+  return {};
 }
 
 void Presenter::configureLayer(const AcquireParams& params) {
@@ -504,8 +525,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
     }
 
     const bool applyGamma = !params.gammaRampIsIdentity && params.gammaRamp != nullptr;
-    auto pipelineFuture = pipelineFor(params.opaqueAlpha, applyGamma);
-    auto pipeline = pipelineFuture.get();
+    const auto pipeline = resolvePipeline(params.opaqueAlpha, applyGamma);
     if (!pipeline) {
       presentimpl::traceEvent("pipeline.nil", params.seqId, hwnd_);
       return result;
@@ -592,7 +612,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
 
     std::uint64_t gammaGpuAddr = 0;
     if (applyGamma && uploadBytes) {
-      gammaGpuAddr = uploadBytes(params.gammaRamp, sizeof(core::GammaRamp));
+      gammaGpuAddr = uploadBytes.invoke(params.gammaRamp, sizeof(core::GammaRamp));
       if (!gammaGpuAddr) {
         return result;
       }
@@ -637,8 +657,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
             }
             syncConsumed = true;
           }
-          [comp setLabel:[NSString stringWithFormat:@"PresentBlit4[seq=%llu]",
-                                                    static_cast<unsigned long long>(params.seqId)]];
+          [comp setLabel:@"PresentBlit4"];
           [comp copyFromTexture:sourceMtlTex
                     sourceSlice:0
                     sourceLevel:0

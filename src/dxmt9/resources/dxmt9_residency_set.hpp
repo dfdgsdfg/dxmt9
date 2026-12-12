@@ -6,7 +6,6 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace dxmt9 {
@@ -72,6 +71,134 @@ private:
     bool inDeferredList = false;
   };
 
+  // Flat open-addressed hash table (power-of-2 with tombstones) replacing
+  // `std::unordered_map<obj_handle_t, Entry>` so hot transient pin/unpin
+  // performs zero per-entry heap node allocations.
+  class FlatEntryTable {
+  public:
+    struct Slot {
+      obj_handle_t key = 0u;
+      Entry value{};
+      std::uint8_t state = 0u;  // 0 = empty, 1 = occupied, 2 = tombstone
+    };
+
+    void clear() noexcept {
+      for (auto& s : slots_) {
+        s.key = 0u;
+        s.value = {};
+        s.state = 0u;
+      }
+      occupied_ = 0u;
+      tombstones_ = 0u;
+    }
+
+    Entry* find(obj_handle_t key) noexcept {
+      if (occupied_ == 0u || slots_.empty()) return nullptr;
+      const std::size_t mask = slots_.size() - 1u;
+      std::size_t idx = hashKey(key) & mask;
+      for (std::size_t probes = 0u; probes < slots_.size(); ++probes) {
+        auto& s = slots_[idx];
+        if (s.state == 0u) return nullptr;
+        if (s.state == 1u && s.key == key) return &s.value;
+        idx = (idx + 1u) & mask;
+      }
+      return nullptr;
+    }
+
+    Entry& findOrInsert(obj_handle_t key) {
+      if (slots_.empty()) {
+        rehash(64u);
+      } else if ((occupied_ + tombstones_ + 1u) * 10u >= slots_.size() * 7u) {
+        const std::size_t nextCap =
+            (occupied_ * 2u >= slots_.size()) ? (slots_.size() << 1u) : slots_.size();
+        rehash(nextCap);
+      }
+      const std::size_t mask = slots_.size() - 1u;
+      std::size_t idx = hashKey(key) & mask;
+      std::size_t firstTomb = slots_.size();
+      for (;;) {
+        auto& s = slots_[idx];
+        if (s.state == 0u) {
+          const std::size_t dstIdx = (firstTomb < slots_.size()) ? firstTomb : idx;
+          auto& dst = slots_[dstIdx];
+          if (dst.state == 2u) {
+            --tombstones_;
+          }
+          dst.key = key;
+          dst.value = {};
+          dst.state = 1u;
+          ++occupied_;
+          return dst.value;
+        }
+        if (s.state == 1u && s.key == key) {
+          return s.value;
+        }
+        if (s.state == 2u && firstTomb == slots_.size()) {
+          firstTomb = idx;
+        }
+        idx = (idx + 1u) & mask;
+      }
+    }
+
+    void erase(obj_handle_t key) noexcept {
+      if (occupied_ == 0u || slots_.empty()) return;
+      const std::size_t mask = slots_.size() - 1u;
+      std::size_t idx = hashKey(key) & mask;
+      for (std::size_t probes = 0u; probes < slots_.size(); ++probes) {
+        auto& s = slots_[idx];
+        if (s.state == 0u) return;
+        if (s.state == 1u && s.key == key) {
+          s.key = 0u;
+          s.value = {};
+          s.state = 2u;
+          --occupied_;
+          ++tombstones_;
+          return;
+        }
+        idx = (idx + 1u) & mask;
+      }
+    }
+
+    template <typename Fn>
+    void forEachOccupied(Fn&& fn) noexcept {
+      for (auto& s : slots_) {
+        if (s.state == 1u) {
+          fn(s.key, s.value);
+        }
+      }
+    }
+
+  private:
+    static std::size_t hashKey(obj_handle_t k) noexcept {
+      std::uint64_t x = static_cast<std::uint64_t>(k);
+      x ^= x >> 33u;
+      x *= 0xff51afd7ed558ccdull;
+      x ^= x >> 33u;
+      x *= 0xc4ceb9fe1a85ec53ull;
+      x ^= x >> 33u;
+      return static_cast<std::size_t>(x);
+    }
+
+    void rehash(std::size_t newCap) {
+      std::vector<Slot> next(newCap);
+      const std::size_t mask = newCap - 1u;
+      for (auto& old : slots_) {
+        if (old.state != 1u) continue;
+        std::size_t idx = hashKey(old.key) & mask;
+        while (next[idx].state != 0u) {
+          idx = (idx + 1u) & mask;
+        }
+        next[idx] = old;
+      }
+      slots_.swap(next);
+      tombstones_ = 0u;
+    }
+
+    std::vector<Slot> slots_{};
+    std::size_t occupied_ = 0u;
+    std::size_t tombstones_ = 0u;
+  };
+
   std::uint64_t currentRetireWatermark() const noexcept {
     const std::uint64_t sub = submittedSeq_.load(std::memory_order_acquire);
     const std::uint32_t rec = activeRecordings_.load(std::memory_order_acquire);
@@ -83,7 +210,7 @@ private:
   struct alignas(128) SetState {
     mutable std::mutex mutex{};
     void* residencySet = nullptr;
-    std::unordered_map<obj_handle_t, Entry> entries{};
+    FlatEntryTable entries{};
     std::vector<obj_handle_t> deferredHandles{};
     std::atomic<bool> dirty{false};
     std::atomic<bool> hasDeferred{false};

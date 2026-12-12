@@ -248,15 +248,12 @@ struct Counters {
   std::atomic<std::uint64_t> drawGeometryNonZeroStream0Offset{0};
   std::atomic<std::uint64_t> drawGeometryLastStream0Stride{0};
   std::atomic<std::uint64_t> drawGeometryLastVertexDeclHash{0};
-  // M4 — per-command-buffer GPU time, sampled via MTLCommandBuffer.GPUStartTime
-  // / GPUEndTime when the buffer reaches Completed. Skipped on samples where
-  // the driver returns 0 / non-monotonic values.
+  // Per-command-buffer GPU time sampled via MTL4CommitFeedback GPUStartTime /
+  // GPUEndTime when the buffer completes. Skipped when the driver returns 0 /
+  // non-monotonic timestamps.
   std::atomic<std::uint64_t> gpuCommandBufferTimeNs{0};
   std::atomic<std::uint64_t> gpuCommandBufferTimeMaxNs{0};
   std::atomic<std::uint64_t> gpuCommandBufferTimeSamples{0};
-  // Stage-boundary MTLCounterSampleBuffer path. These counters close the
-  // in-process feedback loop that previously required xctrace's
-  // metal-gpu-intervals table for per-render-encoder timings.
   std::atomic<std::uint64_t> d3d9BufferLockCalls{0};
   std::atomic<std::uint64_t> d3d9BufferLockNs{0};
   std::atomic<std::uint64_t> d3d9BufferLockMaxNs{0};

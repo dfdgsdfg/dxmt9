@@ -365,8 +365,10 @@ private:
   DirectEncodeState state_;
   ChunkPassDag passDag_{};
   // Reusable scratch states for pass-reorder / subpass-fusion dry-run replay
-  // (avoids per-chunk heap allocation of multi-KB DirectEncodeState objects).
+  // and per-island draw inspection (avoids per-chunk/per-island ~45 KiB stack
+  // or heap DirectEncodeState instantiation).
   std::unique_ptr<DirectEncodeState> dryRunScratchState_{};
+  std::unique_ptr<DirectEncodeState> inspectScratchState_{};
   std::vector<std::unique_ptr<DirectEncodeState>> passEntryStatePool_{};
 };
 

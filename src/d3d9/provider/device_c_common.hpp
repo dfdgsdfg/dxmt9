@@ -502,6 +502,8 @@ struct D9CBuffer {
   bool written = false;
   // Admission is decided once before the unlock mutates backing storage.
   bool mutationOffloadPlanned = false;
+  bool directUmaManagedLock = false;
+  dxmt9::d3d9::devicec::Low4GBRemap managedUmaRemap{};
   std::array<dxmt9::d3d9::devicec::Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS>
       directRingRemaps{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> directRingSlabAddrs{};

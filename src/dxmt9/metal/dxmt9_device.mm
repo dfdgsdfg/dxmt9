@@ -174,67 +174,51 @@ public:
   std::uint32_t maxFrameLatency() const override { return maxFrameLatency_; }
 
   core::BufferHandle createBuffer(const core::BufferDesc& desc) override {
-    std::lock_guard lock(queue_.mutex_);
     return queue_.pool().createBuffer(wmt_device_, desc);
   }
   core::TextureHandle createTexture(const core::TextureDesc& desc) override {
-    core::TextureHandle handle{};
-    {
-      std::lock_guard lock(queue_.mutex_);
-      handle = queue_.pool().createTexture(wmt_device_, limits_, desc);
-    }
+    const core::TextureHandle handle = queue_.pool().createTexture(wmt_device_, limits_, desc);
     if (handle && shouldInitializeTextureWithZero(desc)) {
       queue_.initializeTextureZero(handle);
     }
     return handle;
   }
   core::SurfaceHandle createSurface(const core::SurfaceDesc& desc) override {
-    std::lock_guard lock(queue_.mutex_);
     return queue_.pool().createSurface(wmt_device_, limits_, desc);
   }
   core::SurfaceHandle createSurfaceForTexture(core::TextureHandle handle, std::uint32_t level,
                                               const core::SurfaceDesc& desc) override {
-    std::lock_guard lock(queue_.mutex_);
     return queue_.pool().createSurfaceForTexture(handle, level, desc);
   }
   bool exportSharedBuffer(core::BufferHandle handle, SharedBufferBacking& out) override {
-    std::lock_guard lock(queue_.mutex_);
     return queue_.pool().exportSharedBuffer(handle, out);
   }
   core::BufferHandle importSharedBuffer(const core::BufferDesc& desc,
                                         const SharedBufferBacking& backing) override {
-    std::lock_guard lock(queue_.mutex_);
     return queue_.pool().importSharedBuffer(desc, backing);
   }
   bool exportSharedTexture(core::TextureHandle handle, SharedTextureBacking& out) override {
-    std::lock_guard lock(queue_.mutex_);
     return queue_.pool().exportSharedTexture(handle, out);
   }
   core::TextureHandle importSharedTexture(const core::TextureDesc& desc,
                                           const SharedTextureBacking& backing) override {
-    std::lock_guard lock(queue_.mutex_);
     return queue_.pool().importSharedTexture(desc, backing);
   }
   bool exportSharedSurface(core::SurfaceHandle handle, SharedSurfaceBacking& out) override {
-    std::lock_guard lock(queue_.mutex_);
     return queue_.pool().exportSharedSurface(handle, out);
   }
   core::SurfaceHandle importSharedSurface(const core::SurfaceDesc& desc,
                                           const SharedSurfaceBacking& backing) override {
-    std::lock_guard lock(queue_.mutex_);
     return queue_.pool().importSharedSurface(desc, backing);
   }
   void destroyBuffer(core::BufferHandle handle) override {
-    std::lock_guard lock(queue_.mutex_);
-    queue_.pool().markBufferDestroyAndGc(handle.value, queue_.completedSeqId_);
+    queue_.pool().markBufferDestroyAndGc(handle.value, queue_.completedSeqIdAcquire());
   }
   void destroyTexture(core::TextureHandle handle) override {
-    std::lock_guard lock(queue_.mutex_);
-    queue_.pool().markTextureDestroyAndGc(handle.value, queue_.completedSeqId_);
+    queue_.pool().markTextureDestroyAndGc(handle.value, queue_.completedSeqIdAcquire());
   }
   void destroySurface(core::SurfaceHandle handle) override {
-    std::lock_guard lock(queue_.mutex_);
-    queue_.pool().markSurfaceDestroyAndGc(handle.value, queue_.completedSeqId_);
+    queue_.pool().markSurfaceDestroyAndGc(handle.value, queue_.completedSeqIdAcquire());
   }
   void uploadBufferData(core::BufferHandle handle, std::span<const std::uint8_t> bytes) override {
     // Buffer mutation is serialized by the buffer HandleArena's unique lock;
@@ -377,6 +361,12 @@ public:
   }
   bool bufferHasVersionedBacking(core::BufferHandle handle) override {
     return queue_.pool().bufferHasVersionedBacking(handle.value);
+  }
+  bool acquireDirectManagedUmaLock(core::BufferHandle handle, std::uint64_t offset,
+                                   std::uint64_t size, bool readOnly,
+                                   resources::DirectManagedUmaLockResult& out) override {
+    return queue_.pool().acquireDirectManagedUmaLock(wmt_device_, handle.value, offset, size,
+                                                     readOnly, queue_.completedSeqIdAcquire(), out);
   }
   resources::ManagedBufferMutationLease rotateManagedBufferForMutation(
       core::BufferHandle handle) override {

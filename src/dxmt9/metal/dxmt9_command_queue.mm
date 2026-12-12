@@ -128,19 +128,26 @@ void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32
                                                                      : latency;
   const auto target = presentOrdinalBoundaryTarget(ordinal, effectiveLatency);
   if (target == 0) return;
-  std::unique_lock lock(mutex_);
-  if (completedPresentOrdinal_ >= target || presentOrdinalAborted_ || stop_) return;
+  std::unique_lock lock(completionMutex_);
+  if (completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
+      stop_.load(std::memory_order_acquire)) {
+    return;
+  }
   perf::countPresentOrdinalBoundaryWait();
   const auto begin = std::chrono::steady_clock::now();
-  presentCompletedCv_.wait(
-      lock, [&] { return completedPresentOrdinal_ >= target || presentOrdinalAborted_ || stop_; });
+  presentCompletedCv_.wait(lock, [&] {
+    return completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
+           stop_.load(std::memory_order_acquire);
+  });
   perf::countPresentOrdinalBoundaryWaitNs(static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - begin)
           .count()));
 }
 void CommandQueue::abortPresentOrdinalWaits() {
-  std::lock_guard lock(mutex_);
-  presentOrdinalAborted_ = true;
+  {
+    std::lock_guard lock(completionMutex_);
+    presentOrdinalAborted_ = true;
+  }
   presentCompletedCv_.notify_all();
 }
 void CommandQueue::notePresentDequeued(std::uint64_t) {
@@ -149,13 +156,16 @@ void CommandQueue::notePresentDequeued(std::uint64_t) {
 void CommandQueue::requestSchedulingStopLocked() noexcept {
   queryPendingTerminal_.store(true, std::memory_order_release);
   directEncodeQueue_.enterFailStop();
-  presentOrdinalAborted_ = true;
+  {
+    std::lock_guard lock(completionMutex_);
+    presentOrdinalAborted_ = true;
+  }
   presentCompletedCv_.notify_all();
 }
 wsi::QuiescenceDisposition CommandQueue::beginWsiQuiescence() noexcept {
   {
     std::lock_guard lock(mutex_);
-    if (stop_) return wsi::QuiescenceDisposition::QueueStopped;
+    if (stop_.load(std::memory_order_acquire)) return wsi::QuiescenceDisposition::QueueStopped;
     if (wsiQuiescenceActive_) return wsi::QuiescenceDisposition::AlreadyActive;
     wsiQuiescenceActive_ = true;
   }
@@ -253,7 +263,7 @@ bool CommandQueue::drainDirectEncodeQueue() {
       orphanBlitCompleted_.load(std::memory_order_acquire) <
           orphanBlitSubmitted_.load(std::memory_order_acquire)) {
     directEncodeQueue_.requestFlush();
-    std::unique_lock lock(mutex_);
+    std::unique_lock lock(completionMutex_);
     presentCompletedCv_.wait(lock, [&] {
       return (completedSeqIdAcquire() >= target &&
               !orphanCbActive_.load(std::memory_order_acquire) &&
@@ -278,6 +288,9 @@ void CommandQueue::completeOrphanBlit(bool succeeded) noexcept {
     return;
   }
   orphanBlitCompleted_.fetch_add(1, std::memory_order_acq_rel);
+  {
+    std::lock_guard lock(completionMutex_);
+  }
   presentCompletedCv_.notify_all();
 }
 
@@ -290,7 +303,7 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
   }
   if (completedSeqIdAcquire() < waitSeq) {
     directEncodeQueue_.requestFlush();
-    std::unique_lock lock(mutex_);
+    std::unique_lock lock(completionMutex_);
     presentCompletedCv_.wait(
         lock, [&] { return completedSeqIdAcquire() >= waitSeq || queryPendingTerminal_.load(); });
   }
@@ -300,14 +313,16 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
 void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
                                            bool succeeded) {
   if (!succeeded) {
-    std::lock_guard lock(mutex_);
-    util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-               "completion failed seq=%llu present=%u ordinal=%llu",
-               static_cast<unsigned long long>(seq), present,
-               static_cast<unsigned long long>(ordinal));
-    directEncodeQueue_.enterFailStop();
-    queryPendingTerminal_.store(true, std::memory_order_release);
-    presentOrdinalAborted_ = true;
+    {
+      std::lock_guard lock(completionMutex_);
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
+                 "completion failed seq=%llu present=%u ordinal=%llu",
+                 static_cast<unsigned long long>(seq), present,
+                 static_cast<unsigned long long>(ordinal));
+      directEncodeQueue_.enterFailStop();
+      queryPendingTerminal_.store(true, std::memory_order_release);
+      presentOrdinalAborted_ = true;
+    }
     presentCompletedCv_.notify_all();
     return;
   }
@@ -316,19 +331,22 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
     return;
   }
   {
-    std::lock_guard lock(mutex_);
-    if (seq > completedSeqId_.load(std::memory_order_acquire)) {
-      completedSeqId_.store(seq, std::memory_order_release);
-    }
+    std::lock_guard lock(completionMutex_);
+    std::uint64_t cur = completedSeqId_.load(std::memory_order_acquire);
+    while (seq > cur &&
+           !completedSeqId_.compare_exchange_weak(cur, seq, std::memory_order_acq_rel,
+                                                  std::memory_order_acquire)) {}
     if (present) {
       perf::countCompletedPresentOrdinal();
       presentCompletedSeqId_ = std::max(presentCompletedSeqId_, seq);
       completedPresentOrdinal_ = std::max(completedPresentOrdinal_, ordinal);
       directEncodeQueue_.publishCompletedPresentOrdinal(completedPresentOrdinal_);
     }
-    pool_.reclaimCompleted(seq);
   }
   presentCompletedCv_.notify_all();
+  // Pool reclamation is independently thread-safe (HandleArena + HeapManager +
+  // ResidencySetTracker) and runs outside both completionMutex_ and CommandQueue::mutex_.
+  pool_.reclaimCompleted(seq);
 }
 
 void CommandQueue::resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults) {
@@ -385,7 +403,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       passesInOpenCb = 0;
       if (!ops.hasActiveCommandBuffer()) {
         if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
-          std::lock_guard lock(mutex_);
+          {
+            std::lock_guard lock(completionMutex_);
+          }
           presentCompletedCv_.notify_all();
         }
         return true;
@@ -398,9 +418,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       const bool committed = ops.commitOrphanActiveCommandBuffer();
       orphanCbActive_.store(false, std::memory_order_release);
       {
-        std::lock_guard lock(mutex_);
-        presentCompletedCv_.notify_all();
+        std::lock_guard lock(completionMutex_);
       }
+      presentCompletedCv_.notify_all();
       return committed;
     }
     const auto first = firstDeferredSeq;
@@ -677,7 +697,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
       if (!directEncodeQueue_.recordPendingCompletion(std::move(completion))) std::terminate();
       if (!succeeded) {
         if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
-          std::lock_guard lock(mutex_);
+          {
+            std::lock_guard lock(completionMutex_);
+          }
           presentCompletedCv_.notify_all();
         }
         if (drained) retireFailed(firstDeferredSeq ? firstDeferredSeq : seq);
@@ -685,7 +707,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         chunksInOpenCb = passesInOpenCb = inPassQueriesInOpenCb = 0;
       } else if (canDefer) {
         if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
-          std::lock_guard lock(mutex_);
+          {
+            std::lock_guard lock(completionMutex_);
+          }
           presentCompletedCv_.notify_all();
         }
         if (!firstDeferredSeq) firstDeferredSeq = seq;
@@ -700,7 +724,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         }
       } else {
         if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
-          std::lock_guard lock(mutex_);
+          {
+            std::lock_guard lock(completionMutex_);
+          }
           presentCompletedCv_.notify_all();
         }
         firstDeferredSeq = lastDeferredSeq = 0;
@@ -719,7 +745,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
   }
   (void)flushDeferred();
   if (orphanCbActive_.exchange(false, std::memory_order_acq_rel)) {
-    std::lock_guard lock(mutex_);
+    {
+      std::lock_guard lock(completionMutex_);
+    }
     presentCompletedCv_.notify_all();
   }
 }

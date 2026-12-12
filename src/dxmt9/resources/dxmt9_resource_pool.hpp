@@ -317,6 +317,7 @@ struct BufferRenameRingEntry {
   WMT::Reference<WMT::Buffer> buffer;
   void* contents = nullptr;  // shared-mode CPU pointer
   u64 gpuAddress = 0;
+  u64 allocatedBytes = 0;    // underlying MTLBuffer byte length (>= desc.size)
   AtomicSeqWatermark lastUsedSeqId{0};
   // One reference belongs to this ring entry; admitted raw chunks copy it
   // into ChunkBufferBindingSnapshot. A use_count above one therefore means
@@ -1242,6 +1243,14 @@ public:
   // MANAGED backing.
   void* finalizeBufferMap(WMT::Device device, core::BufferHandle handle, u32 flags,
                           u64 completedSeqId);
+
+  // Zero-copy UMA D3DPOOL_MANAGED lock acquisition: returns the active
+  // StorageModeShared MTLBuffer.contents directly (rotating to an idle backing
+  // and preserving untouched prefix/suffix bytes if the active backing is
+  // currently in-flight or replay-resident).
+  bool acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 offset, u64 size,
+                                   bool readOnly, u64 completedSeqId,
+                                   DirectManagedUmaLockResult& out);
 
   // Allocate a new buffer record (shared-mode WMT buffer + shadow).
   // Pool::Scratch / Pool::SystemMem skip the WMT allocation.

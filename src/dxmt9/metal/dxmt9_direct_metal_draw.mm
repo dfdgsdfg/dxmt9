@@ -2053,8 +2053,8 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
       if (h.kind == D9C_CHUNK_HANDLE_KIND_SHADER && h.handle) {
         const u64 vsTag = h.handle.value << 1u;
         const u64 psTag = vsTag | 1ull;
-        if (prefetchedShaderHandles_.find(vsTag) == prefetchedShaderHandles_.end() &&
-            prefetchedShaderHandles_.find(psTag) == prefetchedShaderHandles_.end()) {
+        if (!prefetchedShaderHandles_.contains(vsTag) &&
+            !prefetchedShaderHandles_.contains(psTag)) {
           return true;
         }
       }
@@ -2178,7 +2178,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           if (!h) continue;
           const u64 tagged = (h.value << 1u) | (binding.stage == 0u ? 0ull : 1ull);
           if (newShadersResolved < kMaxNewShadersPerChunk &&
-              prefetchedShaderHandles_.insert(tagged).second) {
+              prefetchedShaderHandles_.insert(tagged)) {
             ShaderRef ref;
             const bool isVs = (binding.stage == 0u);
             const bool ok =
@@ -2342,8 +2342,8 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
         }
         const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
-        if (localPsoCache_.find(probeKey) == localPsoCache_.end() &&
-            !cache.findCachedDrawPipeline(key) && prefetchedPsoKeys_.insert(probeKey).second) {
+        if (!localPsoCache_.find(probeKey) && !cache.findCachedDrawPipeline(key) &&
+            prefetchedPsoKeys_.insert(probeKey)) {
           (void)vsUsage;
           (void)pool;
           DrawShaderLayoutContext layout{};
@@ -3037,11 +3037,11 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
         perf::countPipelineCacheHit(perf::PipelineKind::Draw);
         pso = WMT::RenderPipelineState{l0Slot.psoHandle};
-      } else if (auto it = localPsoCache_.find(probeKey); it != localPsoCache_.end()) {
+      } else if (auto* cachedPso = localPsoCache_.find(probeKey)) {
         if (perf::psoCacheDiagnosticsEnabled())
           perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
         perf::countPipelineCacheHit(perf::PipelineKind::Draw);
-        pso = WMT::RenderPipelineState{it->second.handle};
+        pso = WMT::RenderPipelineState{cachedPso->handle};
         l0Slot.key = probeKey;
         l0Slot.psoHandle = pso.handle;
       } else {

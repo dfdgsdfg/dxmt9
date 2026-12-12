@@ -611,9 +611,22 @@ bool applyColorAttachmentMap(void* renderEncoder4,
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)renderEncoder4;
-      MTLLogicalToPhysicalColorAttachmentMap* map =
-          [[[MTLLogicalToPhysicalColorAttachmentMap alloc] init] autorelease];
+      // Reuse a single retained MTLLogicalToPhysicalColorAttachmentMap per encode
+      // thread to eliminate per-subpass ObjC alloc/init/autorelease churn.
+      struct ReusableAttachmentMap {
+        MTLLogicalToPhysicalColorAttachmentMap* map = nil;
+        ReusableAttachmentMap() { map = [[MTLLogicalToPhysicalColorAttachmentMap alloc] init]; }
+        ~ReusableAttachmentMap() {
+          if (map) {
+            [map release];
+            map = nil;
+          }
+        }
+      };
+      thread_local ReusableAttachmentMap tlsMap;
+      MTLLogicalToPhysicalColorAttachmentMap* map = tlsMap.map;
       if (!map) return false;
+      [map reset];
       const std::uint8_t count = std::min<std::uint8_t>(entryCount, 8u);
       for (std::uint8_t logical = 0u; logical < count; ++logical) {
         const std::uint8_t physical = logicalToPhysical[logical];

@@ -69,6 +69,12 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
     b->mutationOffloadPlanned = false;
     return false;
   }
+  if (b->directUmaManagedLock) {
+    // Zero-copy UMA D3DPOOL_MANAGED lock already rotated away from any
+    // in-flight backing at Lock time; Unlock needs neither drain nor offload.
+    b->mutationOffloadPlanned = false;
+    return true;
+  }
   const auto upper = b->obj ? b->obj->backend() : nullptr;
   b->mutationOffloadPlanned = upper && b->lastLockSucceeded && b->obj->locked() &&
                               resources::mutation_offload::admitsManagedMutationOffload(

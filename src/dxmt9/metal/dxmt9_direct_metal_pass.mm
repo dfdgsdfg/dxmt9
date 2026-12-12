@@ -16,6 +16,10 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
   if (auto* m4 = queue_.metal4()) {
     m4->waitUntilIdle();
   }
+  if (chunkPrefixFailed_) {
+    releasePrefixFailLatch(chunkPrefixFailed_);
+    chunkPrefixFailed_ = nullptr;
+  }
   closeComputeEncoder();
   if (reusablePassDesc4_) {
     if (@available(macOS 26.0, *)) {

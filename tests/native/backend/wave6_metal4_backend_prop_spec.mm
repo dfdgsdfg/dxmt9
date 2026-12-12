@@ -1058,6 +1058,199 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
       "PASS: wave6-suite9-gpu-zero-init-clear-residency-split-and-pod-completion-pool (72 CBs)\n");
 }
 
+// Suite 10: Track 1 + Track 2 verification on live Apple Silicon Metal 4:
+//  1) Zero-Copy UMA D3DPOOL_MANAGED buffer lock (idle in-place, busy partial
+//     rotate preserving prefix/suffix, busy full rotate 0-copy, read-only).
+//  2) HandleArena non-epoch NOOVERWRITE vs epoch-bumping backing rotation.
+//  3) DirectEncodeQueue worker direct-handoff bypassing ring_[] push+pop.
+//  4) FlatEntryTable ResidencySetTracker tombstone/rehash stress +
+//     multi-threaded HeapManager concurrent alloc/release/retire safety.
+void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  check(dev != nil, "MTLCreateSystemDefaultDevice returned nil");
+  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+    [dev release];
+    return;
+  }
+
+  // 1) Zero-Copy UMA D3DPOOL_MANAGED lock/rotate/preserve + non-epoch NOOVERWRITE.
+  {
+    resources::Pool pool;
+    pool.setHasUnifiedMemory([dev hasUnifiedMemory] != NO);
+    ResidencySetTracker residency;
+    residency.init(wmtDev);
+    pool.setResidencySet(&residency);
+    pool.heapManager().init(wmtDev, [dev hasUnifiedMemory] != NO, &residency);
+
+    core::BufferDesc managedDesc{};
+    managedDesc.size = 8192u;
+    managedDesc.pool = core::Pool::Managed;
+    managedDesc.usage = 0u;
+    const auto h = pool.createBuffer(wmtDev, managedDesc);
+    check(static_cast<bool>(h), "Suite 10 createBuffer(Managed) failed");
+
+    // 1a) Idle in-place write (rotated == false, page-aligned for WoW64 remap).
+    resources::DirectManagedUmaLockResult r0{};
+    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, managedDesc.size,
+                                           /*readOnly=*/false, /*completedSeqId=*/0u, r0),
+          "Suite 10 idle managed UMA lock failed");
+    check(r0.ok && r0.contents != nullptr && !r0.rotated,
+          "Suite 10 idle managed lock must succeed in-place without rotation");
+    check((reinterpret_cast<std::uintptr_t>(r0.contents) & 16383u) == 0u &&
+              r0.allocatedBytes >= 16384u,
+          "Suite 10 >=4KiB managed UMA buffer must be 16KiB page-aligned");
+    std::memset(r0.contents, 0x11, 2048u);
+    std::memset(static_cast<std::uint8_t*>(r0.contents) + 2048u, 0x22, 4096u);
+    std::memset(static_cast<std::uint8_t*>(r0.contents) + 6144u, 0x33, 2048u);
+
+    // 1b) Mark backing 0 in-flight at seq 5 (completed = 2) -> partial write MUST rotate
+    //     and preserve untouched prefix [0..2048) and suffix [6144..8192) while leaving
+    //     old in-flight backing 0 completely untouched!
+    core::DrawBufferBindingSnapshot snap0{};
+    snap0.metalHandle = r0.metalHandle;
+    snap0.byteSize = managedDesc.size;
+    pool.markBufferSnapshotUse(h, snap0, /*seqId=*/5u);
+
+    resources::DirectManagedUmaLockResult r1{};
+    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 2048u, 4096u,
+                                           /*readOnly=*/false, /*completedSeqId=*/2u, r1),
+          "Suite 10 busy partial managed UMA lock failed");
+    check(r1.ok && r1.rotated && r1.contents != nullptr && r1.metalHandle != r0.metalHandle,
+          "Suite 10 busy managed lock must rotate away from in-flight backing");
+    const auto* newBytes = static_cast<const std::uint8_t*>(r1.contents);
+    check(newBytes[0] == 0x11u && newBytes[2047] == 0x11u && newBytes[6144] == 0x33u &&
+              newBytes[8191] == 0x33u,
+          "Suite 10 rotated partial managed lock must preserve prefix and suffix");
+    std::memset(static_cast<std::uint8_t*>(r1.contents) + 2048u, 0x77, 4096u);
+    const auto* oldBytes = static_cast<const std::uint8_t*>(r0.contents);
+    check(oldBytes[2048] == 0x22u && oldBytes[6143] == 0x22u,
+          "Suite 10 in-flight backing 0 must remain untouched after rotation");
+
+    // 1c) Read-only lock must NOT rotate even while active backing is in-flight.
+    core::DrawBufferBindingSnapshot snap1{};
+    snap1.metalHandle = r1.metalHandle;
+    snap1.byteSize = managedDesc.size;
+    pool.markBufferSnapshotUse(h, snap1, /*seqId=*/6u);
+    resources::DirectManagedUmaLockResult rRo{};
+    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, managedDesc.size,
+                                           /*readOnly=*/true, /*completedSeqId=*/2u, rRo),
+          "Suite 10 readonly managed UMA lock failed");
+    check(rRo.ok && !rRo.rotated && rRo.metalHandle == r1.metalHandle,
+          "Suite 10 readonly lock must return active backing without rotating");
+    check(static_cast<const std::uint8_t*>(rRo.contents)[2048] == 0x77u,
+          "Suite 10 readonly lock must see latest written bytes");
+
+    // 1d) Dynamic NOOVERWRITE range upload must NOT flush HandleEncodeCache (no structureEpoch bump).
+    core::BufferDesc dynDesc{};
+    dynDesc.size = 4096u;
+    dynDesc.pool = core::Pool::Default;
+    dynDesc.usage = core::UsageDynamic | core::UsageWriteOnly;
+    const auto dh = pool.createBuffer(wmtDev, dynDesc);
+    check(static_cast<bool>(dh), "Suite 10 createBuffer(Dynamic) failed");
+    resources::BufferHandleCache cache{};
+    auto* cachedBefore = pool.findBuffer(dh.value, cache);
+    check(cachedBefore != nullptr, "Suite 10 prime BufferHandleCache failed");
+    const std::uint64_t epochBefore = cache.observedEpoch;
+    std::array<std::uint8_t, 64> patch{};
+    patch.fill(0xABu);
+    check(pool.uploadBufferDataRange(wmtDev, dh.value, 128u, patch.data(), patch.size(), 0u),
+          "Suite 10 NOOVERWRITE uploadBufferDataRange failed");
+    auto* cachedAfter = pool.findBuffer(dh.value, cache);
+    check(cachedAfter == cachedBefore && cache.observedEpoch == epochBefore,
+          "Suite 10 NOOVERWRITE upload must not bump structureEpoch or flush HandleEncodeCache");
+
+    pool.purgeAll();
+    residency.shutdown();
+  }
+
+  // 2) DirectEncodeQueue worker direct-handoff (bypasses ring_[] push+pop on 1st slot).
+  {
+    direct_wire::DirectEncodeQueue q(8u, 1024u * 1024u);
+    D9CSharedCommandRingHeader hdr{};
+    __atomic_store_n(&hdr.producerSeq, 2u, __ATOMIC_RELEASE);
+    __atomic_store_n(&hdr.consumerSeq, 0u, __ATOMIC_RELEASE);
+    struct IngestCtx {
+      direct_wire::DirectEncodeQueue* queue = nullptr;
+      D9CSharedCommandRingHeader* hdr = nullptr;
+    } ctx{&q, &hdr};
+    auto ingestFn = [](void* raw) noexcept -> bool {
+      auto* c = static_cast<IngestCtx*>(raw);
+      static std::array<std::byte, 64> dummyBytes{};
+      bool any = false;
+      for (int i = 0; i < 2; ++i) {
+        direct_wire::ValidatedWireChunk ch{};
+        ch.slab = direct_wire::DirectWireSlab::adoptExternal(
+            dummyBytes.data(), dummyBytes.size(), dummyBytes.size(), static_cast<std::size_t>(i),
+            [](void*, std::size_t) noexcept {}, nullptr, {});
+        ch.producerSeq = static_cast<std::uint64_t>(i + 1);
+        if (c->queue->enqueueWireChunk(std::move(ch), false)) {
+          any = true;
+        }
+      }
+      __atomic_store_n(&c->hdr->consumerSeq, 2u, __ATOMIC_RELEASE);
+      return any;
+    };
+    q.setSharedCommandIngestCallback(ingestFn, &ctx, &hdr);
+    direct_wire::DirectQueueItem item1{};
+    bool tookDirect = false;
+    check(q.pollSharedCommandIngest(&item1, &tookDirect) && tookDirect,
+          "Suite 10 pollSharedCommandIngest must directly hand off 1st wire chunk");
+    const auto* w1 = std::get_if<direct_wire::ValidatedWireChunk>(&item1.payload);
+    check(w1 != nullptr && w1->producerSeq == 1u && w1->chunkSeqId == 1u,
+          "Suite 10 direct-handoff chunk must be exact FIFO item 1");
+    check(q.progress().queuedItems == 1u,
+          "Suite 10 2nd polled chunk must remain queued in ring_[] for lookahead");
+    check(q.markItemEncoded(item1.fifoOrdinal), "Suite 10 markItemEncoded(1) failed");
+    direct_wire::DirectQueueItem item2{};
+    check(q.dequeueNext(item2, false), "Suite 10 dequeueNext(2) failed");
+    const auto* w2 = std::get_if<direct_wire::ValidatedWireChunk>(&item2.payload);
+    check(w2 != nullptr && w2->producerSeq == 2u && w2->chunkSeqId == 2u,
+          "Suite 10 queued 2nd chunk must dequeue cleanly in FIFO order");
+    check(q.markItemEncoded(item2.fifoOrdinal), "Suite 10 markItemEncoded(2) failed");
+    q.clearSharedCommandIngestCallback();
+  }
+
+  // 3) Multi-threaded HeapManager alloc/release/retire + FlatEntryTable ResidencySetTracker stress.
+  {
+    ResidencySetTracker residency;
+    residency.init(wmtDev);
+    resources::HeapManager hm;
+    hm.init(wmtDev, [dev hasUnifiedMemory] != NO, &residency);
+
+    std::atomic<bool> stopRetire{false};
+    std::atomic<std::uint64_t> retiredSeq{0u};
+    std::thread retiree([&] {
+      while (!stopRetire.load(std::memory_order_acquire)) {
+        const std::uint64_t s = retiredSeq.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+        (void)hm.retireFreedHeaps(s);
+        residency.noteCompletedSeq(s);
+        residency.commitIfDirty();
+      }
+    });
+
+    for (std::uint32_t iter = 0u; iter < 80u; ++iter) {
+      WMT::Heap heap{};
+      void* contents = nullptr;
+      auto buf = hm.allocBuffer(resources::HeapFamily::SharedBuffer, 1024u,
+                                WMTResourceStorageModeShared, heap, &contents);
+      check(static_cast<bool>(buf) && heap.handle != 0u && contents != nullptr,
+            "Suite 10 concurrent HeapManager::allocBuffer failed");
+      residency.addTransientAllocation(buf.handle);
+      residency.removeTransientAllocation(buf.handle);
+      hm.releaseHeapMember(heap.handle, retiredSeq.load(std::memory_order_acquire));
+    }
+    stopRetire.store(true, std::memory_order_release);
+    retiree.join();
+    hm.purgeAll();
+    residency.shutdown();
+  }
+
+  [dev release];
+  std::printf(
+      "PASS: wave6-suite10-zero-copy-managed-uma-direct-handoff-flat-residency-and-heap-mt\n");
+}
+
 }  // namespace
 
 int main() {
@@ -1071,7 +1264,8 @@ int main() {
     testSuite7ResidencySetDeferredRetirement();
     testSuite8SerializerFlushConcurrentCompileSafety();
     testSuite9GpuZeroInitClearResidencySplitAndCompletionPool();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 9 SUITES PASSED\n");
+    testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 10 SUITES PASSED\n");
   }
   return 0;
 }

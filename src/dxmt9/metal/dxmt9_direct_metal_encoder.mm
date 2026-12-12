@@ -74,7 +74,10 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
     if (!activeMetal4_.valid()) {
       activeCbHasEncodedWork_ = false;
     }
-    chunkPrefixFailed_.reset();
+    if (chunkPrefixFailed_) {
+      releasePrefixFailLatch(chunkPrefixFailed_);
+      chunkPrefixFailed_ = nullptr;
+    }
   }
   if (activeMetal4_.valid() && queue_.hasPendingInitializerUploads()) {
     if (renderPassOpen_) closeRenderPass();
@@ -298,6 +301,49 @@ void MetalDirectBackendOps::unpinInlineStagingResidency(
   copies.clear();
 }
 
+MetalDirectBackendOps::PrefixFailLatch*
+MetalDirectBackendOps::acquirePrefixFailLatch() noexcept {
+  PrefixFailLatch* latch = nullptr;
+  std::uint64_t mask = prefixFailLatchFreeMask_.load(std::memory_order_acquire);
+  while (mask != 0u) {
+    const unsigned idx = static_cast<unsigned>(__builtin_ctzll(mask));
+    const std::uint64_t bit = 1ull << idx;
+    if (prefixFailLatchFreeMask_.compare_exchange_weak(
+            mask, mask & ~bit, std::memory_order_acq_rel, std::memory_order_acquire)) {
+      latch = &prefixFailLatchPool_[idx];
+      latch->poolIndex = static_cast<std::int32_t>(idx);
+      break;
+    }
+  }
+  if (!latch) {
+    latch = new PrefixFailLatch{};
+    latch->poolIndex = -1;
+  }
+  latch->failed.store(false, std::memory_order_relaxed);
+  latch->refs.store(1u, std::memory_order_release);
+  return latch;
+}
+
+void MetalDirectBackendOps::retainPrefixFailLatch(PrefixFailLatch* latch) noexcept {
+  if (latch) {
+    latch->refs.fetch_add(1u, std::memory_order_relaxed);
+  }
+}
+
+void MetalDirectBackendOps::releasePrefixFailLatch(PrefixFailLatch* latch) noexcept {
+  if (!latch) return;
+  if (latch->refs.fetch_sub(1u, std::memory_order_acq_rel) != 1u) {
+    return;
+  }
+  const std::int32_t idx = latch->poolIndex;
+  if (idx >= 0 && static_cast<std::size_t>(idx) < kPrefixFailLatchPoolSize) {
+    prefixFailLatchFreeMask_.fetch_or(1ull << static_cast<unsigned>(idx),
+                                      std::memory_order_release);
+  } else {
+    delete latch;
+  }
+}
+
 MetalDirectBackendOps::CbCompletionPayload* MetalDirectBackendOps::acquireCbCompletionPayload(
     CbCompletionKind kind) noexcept {
   CbCompletionPayload* p = nullptr;
@@ -324,7 +370,7 @@ MetalDirectBackendOps::CbCompletionPayload* MetalDirectBackendOps::acquireCbComp
   p->seq = 0u;
   p->ordinal = 0u;
   p->cbTraceId = 0u;
-  p->prefixFailed.reset();
+  p->prefixFailed = nullptr;
   p->visPool.reset();
   p->tsPool.reset();
   p->contributions.clear();
@@ -338,7 +384,10 @@ MetalDirectBackendOps::CbCompletionPayload* MetalDirectBackendOps::acquireCbComp
 void MetalDirectBackendOps::releaseCbCompletionPayload(CbCompletionPayload* p) noexcept {
   if (!p) return;
   const std::int32_t idx = p->poolIndex;
-  p->prefixFailed.reset();
+  if (p->prefixFailed) {
+    releasePrefixFailLatch(p->prefixFailed);
+    p->prefixFailed = nullptr;
+  }
   p->visPool.reset();
   p->tsPool.reset();
   p->contributions.clear();
@@ -370,7 +419,7 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
     unpinInlineStagingResidency(queue->residencySet(), p->inlineCopies);
   }
   if (kind == CbCompletionKind::MidChunk && !ok && p->prefixFailed) {
-    p->prefixFailed->store(true, std::memory_order_release);
+    p->prefixFailed->failed.store(true, std::memory_order_release);
   }
   if (!p->contributions.empty()) {
     resolveOcclusionContributions(p->contributions, ok);
@@ -383,7 +432,7 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
   }
   const bool prefixLatchOk =
       (kind != CbCompletionKind::TailChunk) || !p->prefixFailed ||
-      !p->prefixFailed->load(std::memory_order_acquire);
+      !p->prefixFailed->failed.load(std::memory_order_acquire);
   MetalDirectBackendOps* owner = p->owner;
   owner->releaseCbCompletionPayload(p);
 
@@ -498,8 +547,9 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       payload->inlineCopies.swap(cbInlineStagingCopies_);
       cbInlineStagingCopies_.clear();
       if (!chunkPrefixFailed_) {
-        chunkPrefixFailed_ = std::make_shared<std::atomic<bool>>(false);
+        chunkPrefixFailed_ = acquirePrefixFailLatch();
       }
+      retainPrefixFailLatch(chunkPrefixFailed_);
       payload->prefixFailed = chunkPrefixFailed_;
       payload->recordPerf = countersEnabled_;
       payload->seq = seq;
@@ -534,17 +584,20 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   if (stagedPresentPending_) {
     auto& desc = stagedPresentPayload_;
     queue_.notePresentDequeued(seq);
-    const auto uploadBytes = [this](const void* data, std::size_t bytes) -> std::uint64_t {
-      if (!data || bytes == 0u) return 0u;
+    const auto uploadPresentGammaBytes = [](void* ud, const void* data,
+                                            std::size_t bytes) noexcept -> std::uint64_t {
+      auto* self = static_cast<MetalDirectBackendOps*>(ud);
+      if (!self || !data || bytes == 0u) return 0u;
       WMT::Buffer buf{};
       std::uint64_t off = 0u;
       std::byte* ptr = nullptr;
-      if (!reserveConstBump(bytes, 16u, bytes, buf, off, ptr) || !ptr) {
+      if (!self->reserveConstBump(bytes, 16u, bytes, buf, off, ptr) || !ptr) {
         return 0u;
       }
       std::memcpy(ptr, data, bytes);
-      return constRing_.gpuAddress + off;
+      return self->constRing_.gpuAddress + off;
     };
+    const Presenter::UploadBytesCallback uploadBytes{uploadPresentGammaBytes, this};
     const std::uint64_t presentSrcOwningId =
         desc.sourceSurface ? resolveOwningTextureId(desc.sourceSurface) : 0u;
     Presenter::Metal4PresentSync presentSync{};
@@ -620,7 +673,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   if (!payload->tsContributions.empty() || !payload->tsHeaps.empty()) {
     payload->tsPool = timestampHeapPool_;
   }
-  payload->prefixFailed = std::move(chunkPrefixFailed_);
+  payload->prefixFailed = chunkPrefixFailed_;
+  chunkPrefixFailed_ = nullptr;
   payload->inlineCopies.swap(cbInlineStagingCopies_);
   cbInlineStagingCopies_.clear();
   payload->recordPerf = countersEnabled_;
@@ -638,7 +692,6 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   if (lastCommittedMetal4Seq_ == 0u) {
     releaseCbCompletionPayload(payload);
   }
-  chunkPrefixFailed_.reset();
   activeCbHasEncodedWork_ = false;
   onCommandBufferCommitted();
   deferredTailSeq_ = 0;
@@ -666,7 +719,10 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
     m4->abortCommandBuffer(activeMetal4_);
     activeCbHasEncodedWork_ = false;
     resetQueueHazardState();
-    chunkPrefixFailed_.reset();
+    if (chunkPrefixFailed_) {
+      releasePrefixFailLatch(chunkPrefixFailed_);
+      chunkPrefixFailed_ = nullptr;
+    }
     retireCbRingSpans(0u, false, true);
     m4->waitUntilIdle();
     return true;

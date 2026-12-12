@@ -65,10 +65,11 @@ HeapManager::~HeapManager() {
 
 void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
                        ResidencySetTracker* sharedResidency) noexcept {
+  std::lock_guard lock(mutex_);
   device_ = device;
   sharedResidency_ = sharedResidency;
-  hasUnifiedMemory_ = hasUnifiedMemory;
-  initialized_ = true;
+  hasUnifiedMemory_.store(hasUnifiedMemory, std::memory_order_release);
+  initialized_.store(true, std::memory_order_release);
   for (std::size_t i = 0; i < families_.size(); ++i) {
     families_[i].nextHeapBytes = kHeapInitialBytes;
     families_[i].storageOptions = familyStorageOptions(static_cast<HeapFamily>(i));
@@ -77,7 +78,7 @@ void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
 
 std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core::Pool pool,
                                                        u32 usage) const noexcept {
-  if (!initialized_) {
+  if (!initialized_.load(std::memory_order_acquire)) {
     return std::nullopt;
   }
   if (footprintBytes == 0 || footprintBytes > kHeapEligibilityFootprintBytes) {
@@ -96,7 +97,7 @@ std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core:
       // R-BACK-14.1 SharedTextureUm: MANAGED textures only land in a
       // shared heap on a unified-memory device. On discrete the storage
       // mode is Managed and the heap profile (Shared) does not match.
-      if (hasUnifiedMemory_) {
+      if (hasUnifiedMemory_.load(std::memory_order_acquire)) {
         return HeapFamily::SharedTextureUm;
       }
       return std::nullopt;
@@ -112,7 +113,7 @@ std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core:
 
 std::optional<HeapFamily> HeapManager::classifyBuffer(u64 footprintBytes, core::Pool pool,
                                                       u32 usage) const noexcept {
-  if (!initialized_) {
+  if (!initialized_.load(std::memory_order_acquire)) {
     return std::nullopt;
   }
   if (footprintBytes == 0 || footprintBytes > kHeapEligibilityFootprintBytes) {
@@ -128,7 +129,7 @@ std::optional<HeapFamily> HeapManager::classifyBuffer(u64 footprintBytes, core::
 }
 
 HeapManager::Instance* HeapManager::growFamily(Family& family) {
-  if (!initialized_) {
+  if (!initialized_.load(std::memory_order_acquire)) {
     return nullptr;
   }
   WMT::Reference<WMT::Heap> heap{};
@@ -180,7 +181,8 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
   if (outContents) {
     *outContents = nullptr;
   }
-  if (!initialized_) {
+  std::lock_guard lock(mutex_);
+  if (!initialized_.load(std::memory_order_acquire)) {
     return {};
   }
   auto& family = familyRef(f);
@@ -198,6 +200,7 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
     id<MTLBuffer> buf = [mtlHeap newBufferWithLength:static_cast<NSUInteger>(length)
                                              options:mtlOpts];
     if (buf) {
+      ++instance.liveMembers;
       outHeap = WMT::Heap{instance.heap.handle};
       if (outContents) {
         *outContents = ([buf storageMode] == MTLStorageModePrivate) ? nullptr : [buf contents];
@@ -226,6 +229,7 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
     perf::countHeapAllocFailure();
     return {};
   }
+  ++fresh->liveMembers;
   outHeap = WMT::Heap{fresh->heap.handle};
   if (outContents) {
     *outContents = ([buf storageMode] == MTLStorageModePrivate) ? nullptr : [buf contents];
@@ -236,7 +240,8 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
 
 WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f, WMTTextureInfo& info,
                                                        WMT::Heap& outHeap) {
-  if (!initialized_) {
+  std::lock_guard lock(mutex_);
+  if (!initialized_.load(std::memory_order_acquire)) {
     return {};
   }
   auto& family = familyRef(f);
@@ -253,6 +258,7 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f, WMTTextureI
     id<MTLTexture> tex = [mtlHeap newTextureWithDescriptor:texDesc];
     if (tex) {
       [texDesc release];
+      ++instance.liveMembers;
       outHeap = WMT::Heap{instance.heap.handle};
       perf::countHeapAlloc(info.width * info.height * std::max<u64>(1u, info.depth));
       return metal_direct::adoptNewRetained<WMT::Texture>(tex);
@@ -275,6 +281,7 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f, WMTTextureI
     perf::countHeapAllocFailure();
     return {};
   }
+  ++fresh->liveMembers;
   outHeap = WMT::Heap{fresh->heap.handle};
   perf::countHeapAlloc(info.width * info.height * std::max<u64>(1u, info.depth));
   return metal_direct::adoptNewRetained<WMT::Texture>(tex);
@@ -295,6 +302,7 @@ HeapManager::Instance* HeapManager::findInstance(obj_handle_t heapHandle) noexce
 }
 
 void HeapManager::retainHeapMember(obj_handle_t heapHandle, u64 seqId) noexcept {
+  std::lock_guard lock(mutex_);
   auto* instance = findInstance(heapHandle);
   if (!instance) {
     return;
@@ -304,6 +312,7 @@ void HeapManager::retainHeapMember(obj_handle_t heapHandle, u64 seqId) noexcept 
 }
 
 void HeapManager::releaseHeapMember(obj_handle_t heapHandle, u64 seqId) noexcept {
+  std::lock_guard lock(mutex_);
   auto* instance = findInstance(heapHandle);
   if (!instance) {
     return;
@@ -315,6 +324,7 @@ void HeapManager::releaseHeapMember(obj_handle_t heapHandle, u64 seqId) noexcept
 }
 
 u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
+  std::lock_guard lock(mutex_);
   u32 retired = 0;
   for (auto& family : families_) {
     auto& heaps = family.heaps;
@@ -344,6 +354,7 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
 }
 
 void HeapManager::purgeAll() noexcept {
+  std::lock_guard lock(mutex_);
   if (sharedResidency_ && sharedResidency_->active()) {
     for (const auto& family : families_) {
       for (const auto& instance : family.heaps) {
@@ -360,10 +371,12 @@ void HeapManager::purgeAll() noexcept {
 }
 
 u32 HeapManager::instanceCount(HeapFamily family) const noexcept {
+  std::lock_guard lock(mutex_);
   return static_cast<u32>(familyRef(family).heaps.size());
 }
 
 u32 HeapManager::totalInstanceCount() const noexcept {
+  std::lock_guard lock(mutex_);
   u32 total = 0;
   for (const auto& family : families_) {
     total += static_cast<u32>(family.heaps.size());

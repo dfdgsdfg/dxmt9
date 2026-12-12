@@ -195,6 +195,11 @@ public:
   // `bufferHasVersionedBacking` returning false makes the shared admission
   // predicate reject, which is the same answer the mode-off rollback gives.
   virtual bool bufferHasVersionedBacking(core::BufferHandle) { return false; }
+  virtual bool acquireDirectManagedUmaLock(core::BufferHandle /*handle*/, std::uint64_t /*offset*/,
+                                           std::uint64_t /*size*/, bool /*readOnly*/,
+                                           resources::DirectManagedUmaLockResult& /*out*/) {
+    return false;
+  }
   virtual resources::ManagedBufferMutationLease rotateManagedBufferForMutation(core::BufferHandle) {
     return {};
   }

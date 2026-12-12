@@ -1579,7 +1579,7 @@ std::atomic<std::size_t>& directDynamicRingVaBudgetUsed() noexcept {
   static std::atomic<std::size_t> used{0u};
   return used;
 }
-constexpr std::size_t kDirectDynamicRingVaBudgetMax = 48u * 1024u * 1024u;
+constexpr std::size_t kDirectDynamicRingVaBudgetMax = 64u * 1024u * 1024u;
 }  // namespace
 
 extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
@@ -1589,6 +1589,11 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
   const uint32_t refs = b->refs.fetch_sub(1) - 1;
   if (refs == 0) {
     releaseShadowLock(b->wow64Lock);
+    if (b->managedUmaRemap) {
+      unmapLow4GBRemap(b->managedUmaRemap);
+      b->managedUmaRemap = {};
+    }
+    b->directUmaManagedLock = false;
     for (std::uint32_t i = 0u; i < b->directRingSlabCount && i < D9C_BUFFER_DIRECT_RING_MAX_SLABS;
          ++i) {
       if (b->directRingRemaps[i]) {
@@ -1644,6 +1649,65 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   const bool perfEnabled = dxmt9::perf::enabled();
   const auto start =
       perfEnabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  // Zero-copy UMA path for D3DPOOL_MANAGED buffers: map active StorageModeShared
+  // MTLBuffer.contents directly (or transient low-4GB mach_vm_remap on WoW64)
+  // with zero core::Buffer::storage_ allocation and zero lock/unlock memcpy.
+  if (desc.pool == dxmt9::core::Pool::Managed && !b->sharedOpened && !b->obj->hasCpuStorage() &&
+      actualSize > 0u) {
+    if (const auto upper = b->obj->backend()) {
+      dxmt9::resources::DirectManagedUmaLockResult umaRes{};
+      const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
+      if (upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize, isReadOnly,
+                                             umaRes) &&
+          umaRes.ok && umaRes.contents != nullptr) {
+        void* mappedPtr = nullptr;
+        const std::uint64_t rawAddr =
+            static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(umaRes.contents));
+        if (!requiresWow64PointerShadow() ||
+            (rawAddr < 0x100000000ull && rawAddr + desc.size <= 0x100000000ull)) {
+          mappedPtr = static_cast<std::uint8_t*>(umaRes.contents) + offset;
+        } else {
+          constexpr std::size_t kUmaPageBytes = 16384u;
+          const std::size_t alignedLen =
+              (static_cast<std::size_t>(desc.size) + kUmaPageBytes - 1u) & ~(kUmaPageBytes - 1u);
+          if ((rawAddr & (kUmaPageBytes - 1u)) == 0u && umaRes.allocatedBytes >= alignedLen) {
+            if (b->managedUmaRemap) {
+              unmapLow4GBRemap(b->managedUmaRemap);
+              b->managedUmaRemap = {};
+            }
+            b->managedUmaRemap = remapMemoryToLow4GB(umaRes.contents, alignedLen);
+            if (b->managedUmaRemap) {
+              mappedPtr = static_cast<std::uint8_t*>(b->managedUmaRemap.ptr) + offset;
+            }
+          }
+        }
+        if (mappedPtr != nullptr) {
+          b->directUmaManagedLock = true;
+          *data = mappedPtr;
+          if (perfEnabled) {
+            const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now() - start)
+                                       .count();
+            dxmt9::perf::countD3D9BufferLock(static_cast<std::uint64_t>(elapsedNs), actualSize, 0u,
+                                             0u, flags, b->desc.usage,
+                                             static_cast<std::uint32_t>(b->desc.pool),
+                                             offset == 0u && actualSize == desc.size, false);
+          }
+          b->lastLockReadOnly = isReadOnly;
+          b->lastLockOffset = offset;
+          b->lastLockSize = actualSize;
+          b->lastLockFlags = flags;
+          b->lastLockSucceeded = true;
+          return dxmt9::core::D3D_OK;
+        }
+        // Fallback to core::Buffer::storage_ when low-4GB remap cannot satisfy
+        // this buffer: preserve previously written UMA contents first.
+        if (b->written) {
+          b->obj->seedStorageFromExternal(umaRes.contents, static_cast<std::size_t>(desc.size));
+        }
+      }
+    }
+  }
   auto lock = b->obj->lock(offset, actualSize, lockFlagsToCore(flags));
   *data = lock.data;
   bool shadowCopy = false;
@@ -1739,6 +1803,27 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   const bool traceBuffer = shouldTraceBufferHandle(b);
   const bool shadowActive = b->wow64Lock.active;
   const bool wasReadOnly = b->lastLockReadOnly;
+  if (b->directUmaManagedLock) {
+    if (b->managedUmaRemap) {
+      unmapLow4GBRemap(b->managedUmaRemap);
+      b->managedUmaRemap = {};
+    }
+    b->directUmaManagedLock = false;
+    if (!wasReadOnly) {
+      b->written = true;
+    }
+    b->lastLockReadOnly = false;
+    b->lastLockOffset = 0;
+    b->lastLockSize = 0;
+    b->lastLockFlags = 0;
+    b->lastLockSucceeded = false;
+    const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now() - start)
+                               .count();
+    dxmt9::perf::countD3D9BufferUnlock(static_cast<std::uint64_t>(elapsedNs), 0u, 0u, 0u,
+                                       !wasReadOnly, false);
+    return dxmt9::core::D3D_OK;
+  }
   std::uint64_t writebackNs = 0;
   std::uint64_t writebackBytes = 0;
   std::uint64_t coreNs = 0;
@@ -1937,9 +2022,26 @@ bool prepareSharedUploadRingChunkBatchForIngress(
       totalRanges += rec.rangeCount;
     }
 
-    std::vector<void*> allObjects(totalRanges);
-    std::vector<dxmt9::core::BufferRangeUploadSpec> allSpecs(totalRanges);
-    std::vector<std::size_t> recOffsets(nRecs, 0u);
+    struct BatchIngressScratch {
+      std::vector<void*> allObjects;
+      std::vector<dxmt9::core::BufferRangeUploadSpec> allSpecs;
+      std::vector<std::size_t> recOffsets;
+      std::vector<dxmt9::core::BufferRangeUploadSpec> batchedCopySpecs;
+      std::vector<std::uint32_t> copySpecOwnerRec;
+      std::vector<dxmt9::direct_wire::DirectBufferUploadCopy> allCopies;
+      std::vector<dxmt9::direct_wire::DirectBufferUploadOverride> allPoolOverrides;
+    };
+    thread_local BatchIngressScratch batchScratch;
+    auto& allObjects = batchScratch.allObjects;
+    auto& allSpecs = batchScratch.allSpecs;
+    auto& recOffsets = batchScratch.recOffsets;
+    auto& batchedCopySpecs = batchScratch.batchedCopySpecs;
+    auto& copySpecOwnerRec = batchScratch.copySpecOwnerRec;
+    auto& allCopies = batchScratch.allCopies;
+    auto& allPoolOverrides = batchScratch.allPoolOverrides;
+    allObjects.resize(totalRanges);
+    allSpecs.resize(totalRanges);
+    recOffsets.assign(nRecs, 0u);
     std::size_t cursor = 0u;
     for (std::size_t ri = 0u; ri < nRecs; ++ri) {
       recOffsets[ri] = cursor;
@@ -1956,8 +2058,8 @@ bool prepareSharedUploadRingChunkBatchForIngress(
     }
 
     const bool ringHwReady = ring->metalBufferHandle != 0u && ring->metalGpuAddress != 0u;
-    std::vector<dxmt9::core::BufferRangeUploadSpec> batchedCopySpecs;
-    std::vector<std::uint32_t> copySpecOwnerRec;
+    batchedCopySpecs.clear();
+    copySpecOwnerRec.clear();
     batchedCopySpecs.reserve(totalRanges);
     copySpecOwnerRec.reserve(totalRanges);
 
@@ -2017,12 +2119,14 @@ bool prepareSharedUploadRingChunkBatchForIngress(
     }
 
     if (!batchedCopySpecs.empty()) {
-      std::vector<dxmt9::direct_wire::DirectBufferUploadCopy> allCopies;
-      std::vector<dxmt9::direct_wire::DirectBufferUploadOverride> allPoolOverrides;
+      allCopies.clear();
+      allPoolOverrides.clear();
       std::uint64_t totalOffloadBytes = 0u;
       if (!upper->prepareOffloadedBufferDataRanges(batchedCopySpecs, ring->data, ring->capacity,
                                                    allCopies, totalOffloadBytes,
                                                    &allPoolOverrides)) {
+        allCopies.clear();
+        allPoolOverrides.clear();
         outUploads.resize(baseOutIdx);
         return false;
       }
@@ -2054,6 +2158,8 @@ bool prepareSharedUploadRingChunkBatchForIngress(
         outUploads[baseOutIdx + copySpecOwnerRec.back()].copies.push_back(
             std::move(allCopies[copyIdx++]));
       }
+      allCopies.clear();
+      allPoolOverrides.clear();
     }
 
     if (outAnyZeroCopy) *outAnyZeroCopy = anyZeroCopy;
@@ -2259,7 +2365,7 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
   }
   const auto& desc = b->obj->desc();
   if (desc.pool != dxmt9::core::Pool::Default || (desc.usage & dxmt9::core::UsageDynamic) == 0u ||
-      (desc.usage & dxmt9::core::UsageWriteOnly) == 0u || desc.size < 4096u ||
+      (desc.usage & dxmt9::core::UsageWriteOnly) == 0u || desc.size < 256u ||
       desc.size > 4u * 1024u * 1024u) {
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }

@@ -124,7 +124,8 @@ public:
   void setSharedCommandIngestCallback(SharedCommandIngestFn fn, void* ctx,
                                       D9CSharedCommandRingHeader* hdr) noexcept;
   void clearSharedCommandIngestCallback() noexcept;
-  bool pollSharedCommandIngest() noexcept;
+  bool pollSharedCommandIngest(DirectQueueItem* directOut = nullptr,
+                               bool* tookDirect = nullptr) noexcept;
   void notifyConsumer() noexcept;
   bool hasAdmissionRoom(std::size_t bytes) const noexcept;
   DequeueStatus dequeueNextWireChunkForDeferred(DirectQueueItem& out,

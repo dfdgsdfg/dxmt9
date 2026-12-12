@@ -23,6 +23,14 @@ inline void cpuRelax() noexcept {
 constexpr std::uint32_t kSharedRingSpinInnerBatch = 64u;
 constexpr std::int64_t kSharedRingTightSpinUs = 25;
 constexpr std::int64_t kSharedRingSpinWindowUs = 100;
+
+// Encode-worker thread-local direct-handoff target: when the worker polls
+// SharedCommandRing while DirectEncodeQueue is empty, the first admitted wire
+// chunk moves directly into the worker's output slot instead of pushing to
+// ring_[] and immediately re-locking to pop it.
+thread_local DirectEncodeQueue* gWorkerDirectQueue = nullptr;
+thread_local DirectQueueItem* gWorkerDirectOut = nullptr;
+thread_local bool gWorkerTookDirect = false;
 }  // namespace
 
 DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
@@ -243,7 +251,9 @@ void DirectEncodeQueue::clearSharedCommandIngestCallback() noexcept {
   ingestCtx_ = nullptr;
 }
 
-bool DirectEncodeQueue::pollSharedCommandIngest() noexcept {
+bool DirectEncodeQueue::pollSharedCommandIngest(DirectQueueItem* directOut,
+                                                bool* tookDirect) noexcept {
+  if (tookDirect) *tookDirect = false;
   auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
   if (!hdr) return false;
   if (__atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) <=
@@ -253,8 +263,23 @@ bool DirectEncodeQueue::pollSharedCommandIngest() noexcept {
   ingestActiveCount_.fetch_add(1u, std::memory_order_acq_rel);
   struct ActiveGuard {
     std::atomic<std::uint32_t>& count;
-    ~ActiveGuard() noexcept { count.fetch_sub(1u, std::memory_order_release); }
-  } guard{ingestActiveCount_};
+    DirectEncodeQueue* prevQueue;
+    DirectQueueItem* prevOut;
+    bool prevTook;
+    bool* outTook;
+    ~ActiveGuard() noexcept {
+      if (outTook) *outTook = gWorkerTookDirect;
+      gWorkerDirectQueue = prevQueue;
+      gWorkerDirectOut = prevOut;
+      gWorkerTookDirect = prevTook;
+      count.fetch_sub(1u, std::memory_order_release);
+    }
+  } guard{ingestActiveCount_, gWorkerDirectQueue, gWorkerDirectOut, gWorkerTookDirect, tookDirect};
+  if (directOut && tookDirect) {
+    gWorkerDirectQueue = this;
+    gWorkerDirectOut = directOut;
+    gWorkerTookDirect = false;
+  }
   if (!ingestEnabled_.load(std::memory_order_acquire) ||
       !sharedRingHeaderAtomic_.load(std::memory_order_acquire) || !ingestFn_ || !ingestCtx_) {
     return false;
@@ -306,6 +331,20 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
   if (outPresentOrdinal) *outPresentOrdinal = wire ? wire->presentOrdinal : 0;
   if (outFifoOrdinal) *outFifoOrdinal = item.fifoOrdinal;
   if (outChunkSeqId) *outChunkSeqId = wire ? wire->chunkSeqId : 0;
+  // Direct worker handoff: bypass ring_[] push+pop when the encode worker is
+  // polling SharedCommandRing into an empty idle queue. Subsequent chunks in
+  // the same poll batch still land in ring_[] for multi-chunk TBDR lookahead.
+  if (wire && gWorkerDirectQueue == this && gWorkerDirectOut != nullptr && !gWorkerTookDirect &&
+      progress_.queuedItems == 0 && executingOrdinal_ == 0 &&
+      canExecuteDirectWireFifoItem(nextExecuteOrdinal_, item.fifoOrdinal,
+                                   progress_.stopped || progress_.failStop)) {
+    flushRequested_ = false;
+    flushRequestedAtomic_.store(false, std::memory_order_release);
+    executingOrdinal_ = item.fifoOrdinal;
+    *gWorkerDirectOut = std::move(item);
+    gWorkerTookDirect = true;
+    return true;
+  }
   progress_.queuedBytes += item.chargedBytes;
   ring_[(head_ + progress_.queuedItems) % ring_.size()].emplace(std::move(item));
   ++progress_.queuedItems;
@@ -354,7 +393,9 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
         return false;
       }
     }
-    if (pollSharedCommandIngest()) {
+    bool tookDirect = false;
+    if (pollSharedCommandIngest(&out, &tookDirect)) {
+      if (tookDirect) return true;
       continue;
     }
     if (auto* spinHdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
@@ -511,7 +552,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
         return DequeueStatus::FlushRequested;
       }
     }
-    if (pollSharedCommandIngest()) {
+    bool tookDirect = false;
+    if (pollSharedCommandIngest(&out, &tookDirect)) {
+      if (tookDirect) return DequeueStatus::Item;
       continue;
     }
     if (std::chrono::steady_clock::now() >= deadline) {
@@ -609,7 +652,11 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       return DequeueStatus::FlushRequested;
     }
     if (timedOut) {
-      if (pollSharedCommandIngest()) continue;
+      bool tookDirect = false;
+      if (pollSharedCommandIngest(&out, &tookDirect)) {
+        if (tookDirect) return DequeueStatus::Item;
+        continue;
+      }
       return DequeueStatus::Timeout;
     }
   }
