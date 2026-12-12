@@ -37,32 +37,33 @@ three binaries.
 
 ## Performance
 
-Measured on a 16 GB MacBook Air with an Apple M1 8-core GPU. The dxmt9,
-Sikarugir D9VK/MoltenVK, and both WineD3D SFIV columns were refreshed
-2026-08-29; the remaining WineD3D rows retain the 2026-08-25/26 Sikarugir and
-Heroic Wine Staging 11.16 baselines:
+Measured on a 16 GB MacBook Air with an Apple M1 8-core GPU. The dxmt9 column
+was refreshed 2026-12-13 (default Metal 4 DirectWire + Direct AIR + TBDR, with
+3-minute thermal cooldowns between runs). The Sikarugir D9VK/MoltenVK and both
+WineD3D SFIV columns retain the 2026-08-29 baselines; the remaining WineD3D rows
+retain the 2026-08-25/26 Sikarugir and Heroic Wine Staging 11.16 baselines:
 
 
 | Workload                    | dxmt9 / Metal (Sikarugir) | D9VK / MoltenVK (Sikarugir) | WineD3D / OpenGL (Sikarugir) | WineD3D / OpenGL (Heroic 11.16) |
 | --------------------------- | -------------------------: | ---------------------------: | ----------------------------: | -------------------------------: |
-| 3DMark05 GT1                | `31.2`                     | `28.8`                       | `31.4`                        | `27.7`                           |
-| 3DMark05 GT2                | `30.1`                     | `27.0`                       | `30.7`                        | `21.7`                           |
-| 3DMark05 GT3                | `66.5`                     | `46.6`                       | `61.0`                        | `57.4`                           |
-| 3DMark06 GT1                | `15.7`                     | `16.1`                       | `16.0`                        | `14.9`                           |
-| 3DMark06 GT2                | `18.1`                     | `19.2`                       | `18.9`                        | `16.5`                           |
-| 3DMark06 HDR1               | `37.0`                     | `46.5`                       | `37.6`                        | `29.7`                           |
-| 3DMark06 HDR2               | `16.0`                     | `17.1`                       | `15.6`                        | `13.6`                           |
-| Street Fighter IV Benchmark | `44.3`                     | `46.8`                       | `43.8`                        | `63.3`                           |
+| 3DMark05 GT1                | `35.2`                     | `28.8`                       | `31.4`                        | `27.7`                           |
+| 3DMark05 GT2                | `39.5`                     | `27.0`                       | `30.7`                        | `21.7`                           |
+| 3DMark05 GT3                | `84.0`                     | `46.6`                       | `61.0`                        | `57.4`                           |
+| 3DMark06 GT1                | `16.7`                     | `16.1`                       | `16.0`                        | `14.9`                           |
+| 3DMark06 GT2                | `20.9`                     | `19.2`                       | `18.9`                        | `16.5`                           |
+| 3DMark06 HDR1               | `51.8`                     | `46.5`                       | `37.6`                        | `29.7`                           |
+| 3DMark06 HDR2               | `17.3`                     | `17.1`                       | `15.6`                        | `13.6`                           |
+| Street Fighter IV Benchmark | `55.9`                     | `46.8`                       | `43.8`                        | `63.3`                           |
 
 Each dxmt9 value is one `perf` run. Measurement modes:
 
 - 3DMark05
-  - All renderers: 1024x768
+  - All renderers: 1024x768 (dxmt9 uses the official `.3dr` FPS)
 - 3DMark06
-  - dxmt9: 1280x720
+  - dxmt9: 1280x720 (scene-frame sampling excluding loading frames)
   - D9VK/MoltenVK and WineD3D: 1280x800
 - Street Fighter IV
-  - dxmt9 and Sikarugir WineD3D: 1280x720
+  - dxmt9 and Sikarugir WineD3D: 1280x720 (dxmt9 uses positive-wall frame sampling with `WINEESYNC=1`)
   - D9VK/MoltenVK and Heroic 11.16 WineD3D: 1280x800
   - Non-dxmt9 values use the 240-second benchmark-overlay average
 
@@ -70,20 +71,22 @@ Each dxmt9 value is one `perf` run. Measurement modes:
 
 | Scene     | API / backend                       | Min FPS | Average FPS | Max FPS |
 | --------- | ----------------------------------- | ------: | ----------: | ------: |
-| Day       | D3D9 / dxmt9 / Metal                | `4.1`   | `12.5`      | `30.0`  |
+| Day       | D3D9 / dxmt9 / Metal                | `3.5`   | `28.5`      | `65.4`  |
 | Day       | D3D9 / WineD3D / OpenGL (Sikarugir) | `6.3`   | `23.4`      | `60.8`  |
 | Day       | D3D9 / D9VK / MoltenVK 1.4.1        | `2.9`   | `30.4`      | `76.6`  |
-| Night     | D3D9 / dxmt9 / Metal                | `3.4`   | `13.8`      | `36.4`  |
+| Night     | D3D9 / dxmt9 / Metal                | `5.8`   | `27.8`      | `63.4`  |
 | Night     | D3D9 / WineD3D / OpenGL (Sikarugir) | `6.1`   | `23.3`      | `59.0`  |
 | Night     | D3D9 / D9VK / MoltenVK 1.4.1        | `4.4`   | `31.8`      | `78.3`  |
-| Rain      | D3D9 / dxmt9 / Metal                | `3.3`   | `17.0`      | `40.2`  |
+| Rain      | D3D9 / dxmt9 / Metal                | `4.3`   | `32.7`      | `77.1`  |
 | Rain      | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.7`   | `25.8`      | `60.6`  |
 | Rain      | D3D9 / D9VK / MoltenVK 1.4.1        | `5.5`   | `37.5`      | `93.0`  |
-| Sunshafts | D3D9 / dxmt9 / Metal                | `3.5`   | `11.2`      | `27.3`  |
+| Sunshafts | D3D9 / dxmt9 / Metal                | `4.4`   | `27.4`      | `59.7`  |
 | Sunshafts | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.1`   | `21.1`      | `59.3`  |
 | Sunshafts | D3D9 / D9VK / MoltenVK 1.4.1        | `4.0`   | `31.9`      | `75.9`  |
 
-Measured 2026-08-31 on the same M1 system with the High preset,
+The dxmt9 rows were refreshed 2026-12-13 (with no engine thread limit and
+3-minute cooldowns between scenes) and the WineD3D/D9VK rows retain the
+2026-08-31 baselines on the same M1 system with the High preset,
 `renderer_r2.5`, and a 1280x720 window. Each row is one `perf` run and uses the
 benchmark-owned `.result` statistics. The WineD3D rows use the pristine
 Sikarugir builtin D3D9 after one cold shader-cache warm-up. The D9VK rows use
@@ -92,9 +95,9 @@ one state-cache-building run. Additional API rows, including D3D11, can be
 added using the same convention.
 
 See the [performance overview](docs/perfomance/overview.md) for methodology and
-[wild FPS refresh](docs/perfomance/baselines/baselines-wild-fps-refresh.04.md)
-and [3DMark06 WineD3D baseline](docs/perfomance/baselines/baselines-3dmark06-wined3d.05.md)
-and [Sikarugir D9VK/MoltenVK baseline](docs/perfomance/baselines/baselines-d9vk-moltenvk.06.md)
+[baselines overview](docs/perfomance/baselines/overview.md),
+[3DMark06 WineD3D baseline](docs/perfomance/baselines/baselines-3dmark06-wined3d.05.md),
+[Sikarugir D9VK/MoltenVK baseline](docs/perfomance/baselines/baselines-d9vk-moltenvk.06.md),
 and [SFIV WineD3D baseline](docs/perfomance/baselines/baselines-sfiv-wined3d.07.md)
 for the measurements and limitations.
 
