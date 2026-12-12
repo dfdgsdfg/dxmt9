@@ -218,11 +218,8 @@ struct D9CSharedCommandRingStorage {
 struct D9CDevice {
   std::shared_ptr<dxmt9::core::Device> coreDev;
   std::atomic<uint32_t> refs{1};
-  std::array<std::shared_ptr<dxmt9::core::Surface>, dxmt9::core::kMaxRenderTargets> renderTargets;
-  std::array<bool, dxmt9::core::kMaxRenderTargets> renderTargetExplicit{};
   // Mock upper devices may omit the physical DirectWire queue.
   bool directWireEnabled = false;
-  std::unique_ptr<dxmt9::direct_wire::DirectWireSlabPool> directWireSlabPool;
   std::atomic<std::uint64_t> directMetadataEpoch{1u};
   dxmt9::d3d9::DenseHandleMetadataTable<dxmt9::core::IndexType> directIndexTypes;
   dxmt9::d3d9::DenseHandleMetadataTable<std::uint32_t> directTextureLods;

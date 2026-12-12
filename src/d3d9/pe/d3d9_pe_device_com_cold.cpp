@@ -190,6 +190,9 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
     if (chain) {
       D9CPresentParams cpp{};
       if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &cpp)))) {
+        if (semanticRecorderState_) {
+          semanticRecorderState_->enableAutoDepthStencil = cpp.enableAutoDepthStencil != 0u;
+        }
         const uint32_t w = std::max<uint32_t>(1u, cpp.backBufferWidth);
         const uint32_t h = std::max<uint32_t>(1u, cpp.backBufferHeight);
         recorderState_.peState.maintenance().viewportShadow() = D9CViewport{0, 0, w, h, 0.0f, 1.0f};
@@ -437,7 +440,9 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
       outWriter.renderStates().forEach([&](RenderStateSlot state, std::uint32_t /*prior*/) {
         std::uint32_t latest = 0u;
         if (!recorderState_.peState.renderStateShadowTyped().get(state, latest)) {
-          latest = dxmt9c_device_get_render_state(dev_, rawSlot(state));
+          latest = dxmt9::d3d9::defaultRenderStateValue(
+              rawSlot(state),
+              semanticRecorderState_ && semanticRecorderState_->enableAutoDepthStencil);
         }
         outWriter.renderStates().set(state, latest);
       });
@@ -445,7 +450,7 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
           [&](TextureStageIndex stage, TextureStageStateType type, std::uint32_t /*prior*/) {
             std::uint32_t latest = 0u;
             if (!recorderState_.peState.tssShadowTyped().get(stage, type, latest)) {
-              latest = dxmt9c_device_get_texture_stage_state(dev_, rawSlot(stage), rawSlot(type));
+              latest = dxmt9::d3d9::defaultTextureStageStateValue(rawSlot(stage), rawSlot(type));
             }
             outWriter.textureStageStates().set(stage, type, latest);
           });
@@ -453,15 +458,23 @@ HRESULT D3D9DeviceImpl::CaptureStateBlockShadowForChild(
           [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t /*prior*/) {
             std::uint32_t latest = 0u;
             if (!recorderState_.peState.samplerStateShadowTyped().get(sampler, type, latest)) {
-              latest = dxmt9c_device_get_sampler_state(dev_, rawSlot(sampler), rawSlot(type));
+              latest = dxmt9::d3d9::defaultSamplerStateValue(rawSlot(sampler), rawSlot(type));
             }
             outWriter.samplerStates().set(sampler, type, latest);
           });
       outWriter.transforms().forEach([&](TransformState state, const D9CMatrix& /*prior*/) {
         D9CMatrix latest{};
         if (!recorderState_.peState.transformShadowTyped().get(state, latest)) {
-          latest = identityTransformMatrix();
-          (void)dxmt9c_device_get_transform(dev_, rawSlot(state), &latest);
+          if (semanticRecorderState_) {
+            if (const auto it = semanticRecorderState_->coldTransforms.find(rawSlot(state));
+                it != semanticRecorderState_->coldTransforms.end()) {
+              latest = it->second;
+            } else {
+              latest = identityTransformMatrix();
+            }
+          } else {
+            latest = identityTransformMatrix();
+          }
         }
         outWriter.transforms().set(state, latest);
       });
@@ -919,6 +932,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
     // PresentParameters.Flags so future GetSwapChain wrapper
     // creations see the updated value.
     implicitSwapchainFlagsShadow_ = pPP->Flags;
+    if (semanticRecorderState_) {
+      semanticRecorderState_->enableAutoDepthStencil = cpp.enableAutoDepthStencil != 0u;
+    }
     // T2: per Wine d3d9_device_Reset, viewport and scissor must
     // be set to {0, 0, BackBufferWidth, BackBufferHeight, 0, 1}
     // after a successful Reset. The core::Device already sets
@@ -1863,7 +1879,16 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTransform(D3DTRANSFORMSTATETYPE sta
     std::memcpy(pM, &wireM, sizeof(wireM));
     return S_OK;
   }
-  return hr32(dxmt9c_device_get_transform(dev_, stateKey, reinterpret_cast<D9CMatrix*>(pM)));
+  if (semanticRecorderState_) {
+    if (const auto it = semanticRecorderState_->coldTransforms.find(stateKey);
+        it != semanticRecorderState_->coldTransforms.end()) {
+      std::memcpy(pM, &it->second, sizeof(D9CMatrix));
+      return S_OK;
+    }
+  }
+  const D9CMatrix id = identityTransformMatrix();
+  std::memcpy(pM, &id, sizeof(id));
+  return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetViewport(D3DVIEWPORT9* pVP) noexcept {
@@ -1990,7 +2015,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderState(D3DRENDERSTATETYPE stat
     *pValue = shadowValue;
     return S_OK;
   }
-  *pValue = dxmt9c_device_get_render_state(dev_, (uint32_t)state);
+  *pValue = dxmt9::d3d9::defaultRenderStateValue(
+      static_cast<uint32_t>(state),
+      semanticRecorderState_ && semanticRecorderState_->enableAutoDepthStencil);
   return S_OK;
 }
 
@@ -2095,7 +2122,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetTextureStageState(DWORD stage,
     *pValue = shadowValue;
     return S_OK;
   }
-  *pValue = dxmt9c_device_get_texture_stage_state(dev_, rawSlot(stageKey), rawSlot(typeKey));
+  *pValue = dxmt9::d3d9::defaultTextureStageStateValue(rawSlot(stageKey), rawSlot(typeKey));
   return S_OK;
 }
 
@@ -2121,7 +2148,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSamplerState(DWORD sampler, D3DSAMP
       return S_OK;
     }
   }
-  *pValue = dxmt9c_device_get_sampler_state(dev_, rawSlot(samplerIndexKeyVal), (uint32_t)type);
+  *pValue = dxmt9::d3d9::defaultSamplerStateValue(rawSlot(samplerIndexKeyVal),
+                                                  static_cast<uint32_t>(type));
   return S_OK;
 }
 
@@ -2493,6 +2521,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ProcessVertices(UINT srcStart, UINT ds
       .textures = std::span<IDirect3DBaseTexture9* const, D9C_DRAW_PACKET_MAX_TEXTURES>{textures_},
       .state = recorderState_.peState,
       .constants = recorderState_.peConsts,
+      .enableAutoDepthStencil =
+          semanticRecorderState_ && semanticRecorderState_->enableAutoDepthStencil,
   };
   return processVertices(context, srcStart, dstIndex, vertexCount, dstBuffer, declaration, flags);
 }
@@ -2712,6 +2742,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
     inScene_ = false;
     // Same flags-capture as Reset().
     implicitSwapchainFlagsShadow_ = pPP->Flags;
+    if (semanticRecorderState_) {
+      semanticRecorderState_->enableAutoDepthStencil = cpp.enableAutoDepthStencil != 0u;
+    }
     // T2: same viewport/scissor reset semantics as Reset().
     const uint32_t w = std::max<uint32_t>(1u, cpp.backBufferWidth);
     const uint32_t h = std::max<uint32_t>(1u, cpp.backBufferHeight);

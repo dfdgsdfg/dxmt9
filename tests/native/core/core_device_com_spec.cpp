@@ -301,16 +301,11 @@ void testComWrappersEx() {
     check(renderTargetTexture != nullptr, "create c render target texture");
     auto* renderTargetSurface = dxmt9c_texture_get_surface_level(renderTargetTexture, 0);
     check(renderTargetSurface != nullptr, "get c render target surface level");
-    checkEq(dxmt9c_device_set_render_target(&cDevice, 0, renderTargetSurface), D3D_OK,
-            "set c render target surface");
     auto* currentRenderTarget = dxmt9c_device_get_render_target(&cDevice, 0);
-    check(currentRenderTarget != nullptr, "get c current render target");
-    check(currentRenderTarget->obj == renderTargetSurface->obj,
-          "c get render target returns currently bound surface");
-    checkEq(dxmt9c_surface_release(currentRenderTarget), 0u, "release c current render target");
-
-    checkEq(dxmt9c_device_set_render_target(&cDevice, kMaxRenderTargets, renderTargetSurface),
-            D3DERR_INVALIDCALL, "reject c render target index past max");
+    check(currentRenderTarget != nullptr, "get c implicit backbuffer render target");
+    checkEq(dxmt9c_surface_release(currentRenderTarget), 0u, "release c implicit backbuffer");
+    check(dxmt9c_device_get_render_target(&cDevice, 1) == nullptr,
+          "get c render target slot 1 returns null");
     check(dxmt9c_device_get_render_target(&cDevice, kMaxRenderTargets) == nullptr,
           "get c render target index past max returns null");
 
@@ -320,23 +315,6 @@ void testComWrappersEx() {
     check(renderTargetTexture1 != nullptr, "create c render target texture slot 1");
     auto* renderTargetSurface1 = dxmt9c_texture_get_surface_level(renderTargetTexture1, 0);
     check(renderTargetSurface1 != nullptr, "get c render target surface level slot 1");
-    checkEq(dxmt9c_device_set_render_target(&cDevice, 1, renderTargetSurface1), D3D_OK,
-            "set c render target surface slot 1");
-    auto* currentRenderTarget1 = dxmt9c_device_get_render_target(&cDevice, 1);
-    check(currentRenderTarget1 != nullptr, "get c current render target slot 1");
-    check(currentRenderTarget1->obj == renderTargetSurface1->obj,
-          "c get render target slot 1 returns currently bound surface");
-    checkEq(dxmt9c_surface_release(currentRenderTarget1), 0u,
-            "release c current render target slot 1");
-
-    checkEq(dxmt9c_device_set_render_target(&cDevice, 1, nullptr), D3D_OK,
-            "detach c render target slot 1");
-    check(dxmt9c_device_get_render_target(&cDevice, 1) == nullptr,
-          "c get render target slot 1 after detach returns null");
-    checkEq(dxmt9c_device_set_render_target(&cDevice, 0, nullptr), D3D_OK,
-            "detach c render target slot 0");
-    check(dxmt9c_device_get_render_target(&cDevice, 0) == nullptr,
-          "c get render target slot 0 after explicit detach returns null");
 
     D9CPresentParams resetParams{};
     resetParams.backBufferWidth = 320;

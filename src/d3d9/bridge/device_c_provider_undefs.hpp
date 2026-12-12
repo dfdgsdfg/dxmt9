@@ -24,16 +24,7 @@
 #undef dxmt9c_device_reset
 #undef dxmt9c_device_reset_ex
 #undef dxmt9c_device_present
-#undef dxmt9c_device_set_transform
-#undef dxmt9c_device_get_transform
-#undef dxmt9c_device_set_light
-#undef dxmt9c_device_light_enable
-#undef dxmt9c_device_get_render_state
-#undef dxmt9c_device_get_texture_stage_state
-#undef dxmt9c_device_get_sampler_state
-#undef dxmt9c_device_set_render_target
 #undef dxmt9c_device_get_render_target
-#undef dxmt9c_device_set_depth_stencil
 #undef dxmt9c_device_get_depth_stencil
 #undef dxmt9c_device_commit_chunk
 #undef dxmt9c_device_commit_shared_command_slot

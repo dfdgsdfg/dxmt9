@@ -1104,7 +1104,9 @@ DWORD D3D9DeviceImpl::renderStateValue(D3DRENDERSTATETYPE state) const {
           renderStateSlotKey(static_cast<uint32_t>(state)), shadowValue)) {
     return shadowValue;
   }
-  return dxmt9c_device_get_render_state(dev_, static_cast<uint32_t>(state));
+  return dxmt9::d3d9::defaultRenderStateValue(
+      static_cast<uint32_t>(state),
+      semanticRecorderState_ && semanticRecorderState_->enableAutoDepthStencil);
 }
 
 D9CSwapChain* D3D9DeviceImpl::borrowSwapChainHandle(UINT index) {
@@ -1172,21 +1174,11 @@ void D3D9DeviceImpl::releaseAllBound() {
     if (chain) dxmt9c_swapchain_release(chain);
   }
   swapchainHandles_.clear();
-  // T2 device-lost: explicitly nullify the device's primary RT slot
-  // and depth-stencil on the C side so no stale Metal surface handle
-  // survives a Reset(). The PE shadow's pendingRtMask/pendingDs is
-  // cleared via clearPendingHotState() in clearPeStateTracking, but
-  // the server-side core::Device state must also lose the prior
-  // attachment references — invalidateDefaultPoolResources() clears
-  // the resource itself but not the bound-slot pointer.
-  if (dev_) {
-    (void)dxmt9c_device_set_render_target(dev_, 0, nullptr);
-    (void)dxmt9c_device_set_depth_stencil(dev_, nullptr);
-  }
 }
 
 bool D3D9DeviceImpl::clearPeStateTracking() {
   clearSemanticRecordInput();
+  if (semanticRecorderState_) semanticRecorderState_->coldTransforms.clear();
   (void)recorderState_.stateBlockTransaction.invalidateRecorderCapabilities();
   recorderState_.peState.maintenance().clearServerShadowTables();
   recorderState_.peState.consume().clearPendingHotState();
@@ -2064,9 +2056,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetLight(DWORD idx, const D3DLIGHT9* p
     recorderState_.peState.transition().setLight(idx, cl);
     return S_OK;
   }
-  const HRESULT flushHr = flushPeRecorder();
-  if (FAILED(flushHr)) return flushHr;
-  return hr32(dxmt9c_device_set_light(dev_, idx, &cl));
+  return D3DERR_INVALIDCALL;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::LightEnable(DWORD idx, BOOL en) noexcept {
@@ -2096,9 +2086,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::LightEnable(DWORD idx, BOOL en) noexce
     recorderState_.peState.transition().setLightEnable(idx, wantEnabled);
     return S_OK;
   }
-  const HRESULT flushHr = flushPeRecorder();
-  if (FAILED(flushHr)) return flushHr;
-  return hr32(dxmt9c_device_light_enable(dev_, idx, en ? 1u : 0u));
+  return D3DERR_INVALIDCALL;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetClipPlane(DWORD idx, const float* pPlane) noexcept {
@@ -2158,9 +2146,8 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
   const std::uint32_t stateKey = static_cast<std::uint32_t>(state);
   std::uint32_t transformSlotIndex = 0u;
   if (!FixedTransformTable::slotForState(stateKey, transformSlotIndex)) {
-    const HRESULT flushHr = flushPeRecorder();
-    if (FAILED(flushHr)) return flushHr;
-    return hr32(dxmt9c_device_set_transform(dev_, stateKey, &wireM));
+    if (semanticRecorderState_) semanticRecorderState_->coldTransforms[stateKey] = wireM;
+    return S_OK;
   }
 
   const TransformState key = transformStateKey(stateKey);
@@ -2187,10 +2174,6 @@ HRESULT D3D9DeviceImpl::setTransformNormalized(D3DTRANSFORMSTATETYPE state, cons
 
   if (plan.directOrderedCall() && recorderState_.peState.pendingTransformsTyped().contains(key)) {
     return D3DERR_INVALIDCALL;
-  }
-  if (plan.directOrderedCall()) {
-    const HRESULT hr = hr32(dxmt9c_device_set_transform(dev_, stateKey, &wireM));
-    if (FAILED(hr)) return hr;
   }
   if (plan.writeRecorded()) {
     recorderState_.stateBlockTransaction.withRecordingWriter(

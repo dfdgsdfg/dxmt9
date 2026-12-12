@@ -578,7 +578,6 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
                                                       d->sharedQueueProgressOwner);
       }
     }
-    d->directWireSlabPool = std::make_unique<direct_wire::DirectWireSlabPool>();
     direct_wire::DirectDrawResourceAdapter draw;
     draw.userdata = d;
     draw.resolveVertexShader = [](void* ctx, core::Handle h, core::ShaderRef& out) noexcept {
