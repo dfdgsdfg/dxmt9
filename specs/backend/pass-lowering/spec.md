@@ -1,7 +1,7 @@
 ---
 type: "Spec"
 title: "Backend Pass Lowering Specification (Conservative / TBDR)"
-description: "Architecture, ownership, fail-closed contracts, and formal verification mapping for Conservative and TBDR pass lowering over the single Metal 4 backend."
+description: "First-principles architecture, shared base vs Conservative/TBDR policy boundary, fail-closed matrix, and verification mapping over the single Metal 4 backend."
 tags: [specs, backend, pass-lowering, conservative, tbdr, metal4, spec]
 ---
 
@@ -13,43 +13,66 @@ Companions: [requirements.md](requirements.md), [gap.md](gap.md),
 
 ---
 
-## 1. Design Rationale and Architecture
+## 1. First-Principles Model and Architecture
 
 Metal 4 targets Apple Silicon GPUs exclusively, all of which are Tile-Based
-Deferred Renderers (TBDR). As Apple Silicon generations scale compute faster
-than unified-memory bandwidth, keeping transient color/depth traffic in on-chip
-tile memory becomes increasingly valuable for multi-pass D3D9 workloads
-(deferred G-buffer lighting, shadow maps, and HDR/post-process chains).
+Deferred Renderers (TBDR). As Apple Silicon generations scale ALU throughput
+faster than unified-memory bandwidth, keeping transient color/depth/MSAA
+traffic in on-chip tile memory becomes increasingly important for multi-pass
+D3D9 titles (deferred G-buffer lighting, shadow maps, and HDR/post-process
+chains).
 
-At the same time, D3D9 does not declare subpass graphs or attachment lifetimes
-explicitly; TBDR optimizations rely on static/cross-frame inference and
-therefore carry correctness risk on edge-case titles. Mirroring the shader
-compiler's dual-backend architecture (`IrModule -> {emitSsaIrToMetallib |
-emitRuntimeMsl}`), `dxmt9` keeps **one** Metal 4 backend and splits render-pass
-lowering into two explicit policies over a shared pass-graph representation:
+Because D3D9 does not declare render passes, subpasses, or attachment lifetimes
+explicitly, TBDR optimizations depend on static and cross-frame inference.
+Mirroring the shader compiler's single-IR dual-backend design (`IrModule ->
+{emitSsaIrToMetallib | emitRuntimeMsl}`), `dxmt9` keeps **one** Metal 4 backend
+and splits render-pass lowering cleanly into:
+
+1. **Shared Single-Pass Base Layer (`R-BACK-46.1`):** Canonical pass
+   partitioning (RT/DS-change and active-pass RAW-hazard splits), lazy
+   render-pass open with eligible full-surface `PendingClearState` load fusion,
+   base `CbHazardTracker` stage barriers, `MTL4ArgumentTable` / `MTLResidencySet`
+   management, completion waterline, and deterministic mid-chunk sub-CB
+   splitting.
+2. **`Conservative` Policy (`R-BACK-46.3`):** **DRAM-persistent attachment
+   model** across canonical pass boundaries, strictly in D3D9 stream order,
+   with portable fragment shading. Sharing the single-pass base makes
+   `Conservative` simultaneously a clean **TBDR A/B benchmark control** and a
+   **differential GPU oracle / per-pass fail-closed baseline** for every TBDR
+   optimization.
+3. **`TBDR` Policy (`R-BACK-46.5`–`46.8`):** Composes formally proven
+   tile-memory and pass-graph optimizations over the same shared base, failing
+   closed per pass or attachment to `Conservative` whenever any precondition is
+   unproven.
 
 ```mermaid
 flowchart LR
-  STREAM["Shared-Ring Local Packet Stream"] --> DAG["Shared Pass-Graph Analysis (ChunkPassDag, Liveness, Hazards)"]
+  STREAM["Shared-Ring Local Packet Stream"] --> BASE["Shared Single-Pass Base (Canonical RT/DS & RAW Pass Partitioning, PendingClear Fusion, Sub-CB Policy)"]
+  BASE --> DAG["Shared Pass-Graph Analysis (ChunkPassDag, Liveness, Hazards)"]
   DAG --> SEL{"Pass Lowering Policy"}
-  SEL -->|"Conservative (Oracle / Fail-Closed)"| CONS["1:1 Metal 4 Passes (Store/Load Preserved, Private Storage, Stream Order)"]
-  SEL -->|"TBDR (Apple Silicon Default)"| OPT["TBDR Lowering Stages (Elision, Memoryless, Hoist, Metal 4 Subpass Fusion)"]
-  OPT -.->|"Precondition Failed (Per-Pass Fail-Closed)"| CONS
+  SEL -->|"Conservative (Control / Oracle / Fail-Closed)"| CONS["DRAM-Persistent Model (Store/Load, StoreAndMultisampleResolve, Full DS Aspects, Private Storage, Stream Order, Conservative DS Hazards, Portable FFP)"]
+  SEL -->|"TBDR (Apple Silicon Default)"| OPT["TBDR Stages (DontCare Elision, MSAA Discard-Resolve, Aspect Pruning, Memoryless, Read-Only DS, Shadow Hoist, Metal 4 Subpass Fusion, Qualified Tile FFP)"]
+  OPT -.->|"Unproven Precondition (Per-Pass Fail-Closed)"| CONS
   CONS --> ENC["Single Metal 4 DirectMetalEncoder + CbHazardTracker + MTL4CommandQueue"]
   OPT --> ENC
 ```
 
-### 1.1 Why Two Lowering Policies Instead of Two Backends
+### 1.1 Explicit Oracle Scope Boundary
 
-- **No duplicated Metal stack:** Argument tables, residency sets, pipeline
-  compilation, dynamic rings, completion waterlines, and presentation are
-  identical in both modes (`R-BACK-46.1`).
-- **Built-in GPU differential oracle:** Running the same scene under
-  `Conservative` and `TBDR` isolates pass-graph optimization bugs directly
-  without needing an external driver oracle (`R-BACK-46.9`).
-- **Clean per-pass fail-closed boundary:** When a pass pair cannot satisfy
-  TBDR preconditions (for example, non-1:1 sampling or a live intermediate RT),
-  only that pass pair falls back to `Conservative` encoding (`R-BACK-46.4`).
+Because `Conservative` intentionally shares the single-pass base layer
+(`R-BACK-46.1`) to avoid confounding A/B benchmarks or duplicating the encoder:
+
+- **`Conservative == TBDR` GPU differential parity proves:** zero regressions
+  from cross-pass store elision, MSAA discard-on-resolve, combined DS aspect
+  pruning, `Memoryless` allocation/promotion, read-only DS barrier relaxation,
+  shadow-pass hoisting, Metal 4 subpass fusion (`setColorAttachmentMap:` +
+  `[[color(k)]]`), and tile-shader FFP.
+- **Single-pass base invariants** (eligible full-clear fusion in
+  `PendingClearState`, O(1) active-pass RAW detection, base `CbHazardTracker`
+  stage-barrier epochs, and sub-CB chaining) are verified independently by
+  `DirectWireEncode` TLA+ models (`DirectWireStateRefinement.tla`,
+  `TbdrBarrierLiveness.tla`), native unit/property tests, and reference
+  `shader_runner_dxmt9` pixel readbacks.
 
 ---
 
@@ -57,44 +80,59 @@ flowchart LR
 
 | Component | Owner / Module | Responsibility | Must NOT Do |
 |---|---|---|---|
-| Pass-graph & liveness analysis | `src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp` (`ChunkPassDag`), `dxmt9_pass_store_elision.hpp` (`predictEagerDsDiscardWithStatus`), `dxmt9_cross_frame_elision.hpp` (`CrossFrameTransientLedger`) | Pure value transforms deriving per-pass attachment writes, reads, clears, aspect liveness, and stencil write classification from local decoded packets | Emit Metal calls, mutate PE state, or depend on wallclock/GPU progress |
-| Reorder & subpass planner | `src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp` (`planShadowPassHoist`, `planTbdrSubpassFusion`, `planMultiSubpassTbdrFusion`) | Deterministic pass-reorder safety verification and 1:1 / multi-subpass physical attachment mapping plans | Mutate `DirectEncodeState` directly or emit speculative plans without proven preconditions |
+| Pass-graph & liveness analysis | `src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp` (`ChunkPassDag`, `drawWritesStencil`), `dxmt9_pass_store_elision.hpp` (`predictEagerDsDiscardWithStatus`), `dxmt9_cross_frame_elision.hpp` (`CrossFrameTransientLedger`) | Pure deterministic transforms deriving per-pass attachment writes, reads, clears, aspect liveness, and stencil-write classification from local decoded packets | Emit Metal calls, mutate PE state, or depend on wallclock/GPU progress |
+| Reorder & subpass planner | `src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp` (`planShadowPassHoist`, `planTbdrSubpassFusion`, `planMultiSubpassTbdrFusion`) | Deterministic pass-reorder safety proofs and 1:1 / multi-subpass physical attachment mapping plans | Mutate `DirectEncodeState` directly or emit speculative plans without proven preconditions |
 | Metal 4 attachment-map bridge | `src/dxmt9/metal/dxmt9_metal4_backend.hpp` / `.mm` (`setRenderPassSupportColorAttachmentMapping`, `setPipelineColorAttachmentMappingInherited`, `applyColorAttachmentMap`, `applySubpassFusionAttachmentMap`) | Translate validated subpass plans into Metal 4 descriptor/encoder calls | Decide fusion eligibility or bypass planner safety gates |
-| Shader tile-input lowering | `src/dxmt9/shader/` (`lowerRuntimeAbi`, `emitRuntimeMsl`, `emitSsaIrToMetallib`) + `src/dxmt9/pipeline/dxmt9_metal_async_compile.mm` | Lower eligible fused sampler slot to fragment `[[color(k)]]` and set `colorAttachmentMappingState = Inherited` on the pipeline descriptor | Silently drop tile-input lowering requirements; must return fail-closed if unsupported |
-| Single-queue hazard & fence tracker | `src/dxmt9/metal/dxmt9_tbdr_barrier_tracker.hpp` (`CbHazardTracker`) | Track 3x3 `(consumerStage x producerStage)` barrier epochs and multi-reader fences identically for both `Conservative` and `TBDR` lowering | Reset epoch tracking on mid-chunk CB commits or conflate producer stages |
-| Single Metal 4 encoder | `src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp` (`DirectMetalEncoder`) | Apply selected policy (`Conservative` or `TBDR`), enforce per-pass fail-closed fallback, and emit `MTL4RenderCommandEncoder` commands | Fork parallel command-queue or resource-lifetime paths |
+| Shader tile-input lowering | `src/dxmt9/shader/` (`lowerRuntimeAbi`, `emitRuntimeMsl`, `emitSsaIrToMetallib`) + `src/dxmt9/pipeline/dxmt9_metal_async_compile.mm` | Lower eligible fused sampler slot to fragment `[[color(k)]]` and set `colorAttachmentMappingState = Inherited` on the pipeline descriptor | Silently drop tile-input lowering requirements; must fail closed if unsupported |
+| Single-queue hazard & fence tracker | `src/dxmt9/metal/dxmt9_tbdr_barrier_tracker.hpp` (`CbHazardTracker`) | Enforce 3x3 `(consumerStage x producerStage)` barrier epochs and multi-reader fences; honor conservative DS write classification under `Conservative` | Reset epoch tracking on mid-chunk CB commits or conflate producer stages |
+| Single Metal 4 encoder | `src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp` (`DirectMetalEncoder`) | Run shared single-pass base, dispatch selected policy (`Conservative` vs `TBDR`), enforce per-pass fail-closed fallback, and emit `MTL4RenderCommandEncoder` commands | Fork parallel command-queue or resource-lifetime paths |
 
 ---
 
-## 3. Policy Comparison (`Conservative` vs `TBDR`)
+## 3. Shared Base vs Policy Matrix (`Conservative` vs `TBDR`)
 
-| Dimension | `Conservative` | `TBDR` |
+### 3.1 Shared Single-Pass Base (Identical in Both Modes)
+
+| Mechanism | Contract |
+|---|---|
+| Canonical pass partitioning (RT/DS change + O(1) active-pass RAW split) | `R-BACK-2.4`, `R-BACK-45.11` |
+| Lazy render-pass open & eligible full-surface `PendingClearState` load fusion | `R-BACK-2.5`, `R-BACK-45.10` |
+| Base single-queue Metal 4 stage barriers (`CbHazardTracker`) | `R-BACK-1.3`, `TbdrBarrierLiveness.tla` |
+| Deterministic mid-chunk sub-CB chaining (`cap = 4` default) | `R-BACK-2.29`–`2.34` |
+| Single `MTL4CommandQueue`, `MTL4ArgumentTable`, `MTLResidencySet`, and completion waterline | `R-BACK-45.7`, `R-BACK-46.1` |
+
+### 3.2 Divergent Policy Surface (`Conservative` vs `TBDR`)
+
+| Optimization Axis | `Conservative` (`R-BACK-46.3`) | `TBDR` (`R-BACK-46.5`–`46.8`) |
 |---|---|---|
-| Lazy pass open & full-clear load fusion (`R-BACK-45.10`) | Enabled (shared base contract) | Enabled (shared base contract) |
-| O(1) active-pass RAW hazard splits (`R-BACK-45.11`) | Enabled (shared base contract) | Enabled (shared base contract) |
-| Post-present back-buffer discard (`R-BACK-6.3`) | Enabled (D3D9 `D3DSWAPEFFECT_DISCARD` contract) | Enabled |
-| Explicit Metal 4 stage barriers (`CbHazardTracker`) | Enabled (shared single-queue contract) | Enabled |
-| Load/Store elision (`MTLStoreActionDontCare`) | Disabled (`MTLStoreActionStore` / `Load`) | Enabled when proven dead (`R-BACK-46.5`) |
-| Unused depth/stencil aspect omission | Disabled | Enabled when proven unused (`R-BACK-46.5`) |
-| `MTLStorageModeMemoryless` transient backing | Disabled (`Private` storage) | Enabled with mandatory promotion to `Private` on `Load`/`Store` (`R-BACK-46.6`) |
-| Shadow-pass hoisting (`planShadowPassHoist`) | Disabled (strict stream order) | Enabled under proven zero RAW/WAR/WAW + exact state restore (`R-BACK-46.7`) |
-| Metal 4 subpass fusion (`setColorAttachmentMap:` + `[[color(k)]]`) | Disabled (separate encoders) | Enabled under strict 1:1 tile-read, dead intermediate RT, `<= 4` physical slots, and shader lowering success (`R-BACK-46.8`) |
-| Role | GPU differential oracle & fail-closed fallback | Default Apple Silicon fast path |
+| Non-MSAA color / DS store action | Always `MTLStoreActionStore` | `MTLStoreActionDontCare` when proven dead |
+| Non-cleared load action | Always `MTLLoadActionLoad` (except `D3DSWAPEFFECT_DISCARD` post-present back buffer under `R-BACK-6.3`) | `MTLLoadActionDontCare` when attachment/aspect is proven undefined or dead |
+| Resolved MSAA store action | Always `MTLStoreActionStoreAndMultisampleResolve` | `MTLStoreActionMultisampleResolve` (discard MSAA samples) when MSAA buffer is proven dead after resolve |
+| Combined DS (`D24S8`) unused aspect | Preserved (both depth and stencil attached with `Load`/`Store`) | Unused depth or stencil aspect omitted when proven untouched |
+| Transient attachment storage | Always `Private` (DRAM-backed) | `MTLStorageModeMemoryless` with mandatory promotion to `Private` before any `Load`/`Store`/sample |
+| Read-only DS / stencil-write hazard relaxation | Disabled (bound DS always classified as written) | Enabled via exact `drawWritesStencil` / depth-write proof |
+| Shadow / prepass hoisting (`planShadowPassHoist`) | Disabled (strict D3D9 stream order) | Enabled under proven zero RAW/WAR/WAW + exact post-chunk state restoration |
+| Metal 4 subpass fusion (`setColorAttachmentMap:` + `[[color(k)]]`) | Disabled (separate `MTL4RenderCommandEncoder` per pass) | Enabled under strict 1:1 pixel read, dead intermediate RT, `<= 4` physical slots, and shader lowering success |
+| Tile-shader FFP (`R-BACK-13.*`) | Disabled (portable fragment FFP only) | Allowed only when all `R-BACK-13.1`–`13.8` gates pass; fails closed to portable FFP otherwise |
 
 ---
 
-## 4. Runtime Ordering and Fail-Closed Matrix
+## 4. Runtime Fail-Closed Matrix (`R-BACK-46.4`)
 
-Every `TBDR` optimization stage checks its preconditions deterministically
-before encoding and falls back per-pass or per-attachment to `Conservative`
-behavior on any violation (`R-BACK-46.4`):
+Every `TBDR` stage checks its preconditions deterministically before encoding
+and degrades per pass or attachment to `Conservative` behavior on any unproven
+condition:
 
-| TBDR Stage | Triggering Failure / Unproven Condition | Required Fail-Closed Behavior |
+| TBDR Stage | Unproven / Failing Precondition | Required Fail-Closed Action (`Conservative`) |
 |---|---|---|
-| Eager / DAG / cross-frame store elision | Intervening sample, partial clear, surface op, readback, present read, or unknown future chunk use | Keep `MTLStoreActionStore` (and `MTLLoadActionLoad` on subsequent pass) |
-| `Memoryless` attachment | Pass requires `MTLLoadActionLoad`, `MTLStoreActionStore`, texture sampling, or host/surface op | Promote backing to `Private` and add to `MTLResidencySet` before opening pass |
+| Color / DS store elision | Intervening sample, partial clear, surface op, readback, present read, or unknown future chunk use | Keep `MTLStoreActionStore` (and `MTLLoadActionLoad` on subsequent pass) |
+| MSAA discard-on-resolve | MSAA surface reused in a subsequent pass, readback, or unproven liveness | Use `MTLStoreActionStoreAndMultisampleResolve` |
+| Combined DS aspect pruning | Pass enables or clears the aspect, or aspect liveness is uncertain | Attach both depth and stencil aspects with `Load`/`Store` |
+| `Memoryless` attachment | Pass requires `MTLLoadActionLoad`, `MTLStoreActionStore`, `StoreAndMultisampleResolve`, texture sampling, or surface/host op | Promote backing to `Private` and add to `MTLResidencySet` before opening pass |
+| Read-only DS classification | Depth write enabled, or `stencilWriteMask != 0` with any non-`Keep` stencil op | Classify DS as written (retain full WAW barrier) |
 | Shadow-pass hoist | Non-empty `inStreamUploads`, non-partitioning segments, or any RAW/WAR/WAW hazard across boundary | Replay chunk strictly in original D3D9 stream order |
 | Metal 4 subpass fusion | Non-1:1 pixel read, intermediate RT live after consumer, physical attachment count `> 4`, or shader tile-input rewrite unavailable | Close producer `MTL4RenderCommandEncoder` with `MTLStoreActionStore` and open separate consumer pass sampling the texture normally |
+| Tile-shader FFP | Any `R-BACK-13.2` / `13.7` / `13.8` corner case or unclosed coverage gate | Route pass to portable fragment FFP |
 
 ---
 
@@ -102,8 +140,8 @@ behavior on any violation (`R-BACK-46.4`):
 
 | Evidence Layer | Artifacts | Requirements Covered | Explicit Scope / Exclusions |
 |---|---|---|---|
-| **1. Formal TLA+ (Load/Store & Memoryless)** | `RenderPassLoadAndMemoryless.tla`, `PassStoreElisionRefinement.tla`, `ChunkPassDagRefinement.tla`, `CrossChunkRenderGraph.tla`, `Metal4ArchiveAndCrossFrameElision.tla`, `DepthAspectOmissionAndFixedPointIr.tla` + counterexamples | `R-BACK-46.5`, `R-BACK-46.6`, `R-VERIF-1.5` | Proves bounded no-garbage-read and `Memoryless`->`Private` promotion invariants. Does not prove Metal driver behavior or pixel precision. |
-| **2. Formal TLA+ (Barriers, Hoist & Subpass Fusion)** | `TbdrBarrierLiveness.tla`, `Metal4PassFenceAndVisibility.tla`, `MultiReaderFenceAndPresentSync.tla`, `DualMaskConstUploadAndHazardRetirement.tla`, `TbdrPassReorderAndSubpassFusion.tla`, `MultiSubpassTbdrFusion.tla`, `LiveSubpassTileRewriteAndHoistExecution.tla` + counterexamples | `R-BACK-46.7`, `R-BACK-46.8`, `R-VERIF-1.5` | Proves hazard-free hoist, 1:1 multi-subpass physical-slot & liveness safety, tile-rewrite preconditions, and single-queue stage-barrier epochs. |
+| **1. Formal TLA+ (Elision, Aspects & Memoryless)** | `RenderPassLoadAndMemoryless.tla`, `PassStoreElisionRefinement.tla`, `ChunkPassDagRefinement.tla`, `CrossChunkRenderGraph.tla`, `Metal4ArchiveAndCrossFrameElision.tla`, `DepthAspectOmissionAndFixedPointIr.tla` + counterexamples | `R-BACK-46.5`, `R-BACK-46.6`, `R-VERIF-1.5` | Proves bounded no-garbage-read, aspect-omission safety, and `Memoryless`->`Private` promotion invariants. Does not prove Metal driver behavior or pixel precision. |
+| **2. Formal TLA+ (Barriers, Read-Only DS, Hoist & Subpass Fusion)** | `TbdrBarrierLiveness.tla`, `Metal4PassFenceAndVisibility.tla`, `MultiReaderFenceAndPresentSync.tla`, `DualMaskConstUploadAndHazardRetirement.tla`, `TbdrPassReorderAndSubpassFusion.tla`, `MultiSubpassTbdrFusion.tla`, `LiveSubpassTileRewriteAndHoistExecution.tla` + counterexamples | `R-BACK-46.7`, `R-BACK-46.8`, `R-VERIF-1.5` | Proves hazard-free hoist, exact stencil read-only DS classification, 1:1 multi-subpass physical-slot & liveness safety, tile-rewrite preconditions, and single-queue stage-barrier epochs. |
 | **3. Native Pure-Transform & Property Tests** | `dxmt9-stage123-v2-fundamental-opt-prop-spec`, `dxmt9-direct-wire-encode-spec`, `dxmt9-direct-wire-metal-oracle-spec` | `R-BACK-46.2`, `R-BACK-46.4`–`46.8`, `R-VERIF-1.6` | Binds C++ planner/DAG/elision/barrier predicates directly to the TLA+ invariants. |
-| **4. GPU Differential Oracle (`Conservative` vs `TBDR`)** | `shader_runner_dxmt9` and Metal readback suites comparing `Conservative` vs `TBDR` outputs on identical workloads | `R-BACK-46.3`, `R-BACK-46.9`, `R-VERIF-1.7` | Proves concrete Metal 4 tile-memory, attachment-map, and pixel parity on Apple Silicon hardware. |
-| **5. Wild Correctness & Matched A/B Benchmarks** | Supervised observer-off A/B runs (`Conservative` vs `TBDR`) on S.T.A.L.K.E.R. CoP, 3DMark05/06, and SFIV | `R-BACK-46.9`, `R-VERIF-1.8`, `R-BENCH-2.3`–`2.5` | Measures real DRAM/tile savings and ensures zero visual regressions across Apple Silicon generations. |
+| **4. GPU Differential Oracle (`Conservative` vs `TBDR`)** | `shader_runner_dxmt9` and Metal readback suites comparing `Conservative` vs `TBDR` outputs on identical workloads (including multi-pass MSAA, combined `D24S8`, shadow hoist, and subpass fusion scenes) | `R-BACK-46.3`, `R-BACK-46.9`, `R-VERIF-1.7` | Proves concrete Metal 4 tile-memory, MSAA preserve/resolve, attachment-map, and pixel parity on Apple Silicon hardware. |
+| **5. Wild Correctness & Matched A/B Benchmarks** | Supervised observer-off A/B runs (`Conservative` vs `TBDR`) on S.T.A.L.K.E.R. CoP, 3DMark05/06, and SFIV | `R-BACK-46.9`, `R-VERIF-1.8`, `R-BENCH-2.3`–`2.5` | Isolates pure TBDR tile/bandwidth gains under identical shared-base encoding and confirms zero visual regressions across Apple Silicon generations. |
