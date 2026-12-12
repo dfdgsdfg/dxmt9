@@ -103,7 +103,6 @@ public:
 
 class Event : public Object {};
 class SharedEvent : public Event {};
-class CounterSampleBuffer : public Object {};
 class Texture : public Object {};
 class Buffer : public Object {};
 class SamplerState : public Object {};
@@ -112,7 +111,6 @@ class Heap : public Object {};
 class RenderPipelineState : public Object {};
 class MetalDrawable : public Object {};
 class MetalLayer : public Object {};
-class CommandBuffer : public Object {};
 class ResidencySet : public Object {};
 class Function : public Object {};
 class Library : public Object {};

@@ -11,35 +11,6 @@ constexpr uint32_t kD3DPRESENT_INTERVAL_ONE = 0x00000001u;
 constexpr uint32_t kD3DPRESENT_INTERVAL_TWO = 0x00000002u;
 constexpr uint32_t kD3DPRESENT_INTERVAL_IMMEDIATE = 0x80000000u;
 
-template <typename Constants>
-std::size_t clampedFloatConstantCount(const Constants& constants, uint32_t start,
-                                      uint32_t count) noexcept {
-  const auto capacity = constants.float4.size();
-  if (start >= capacity) {
-    return 0u;
-  }
-  return std::min<std::size_t>(count, capacity - start);
-}
-
-template <typename Constants>
-bool floatConstantsMatch(const Constants& constants, uint32_t start, const float* data,
-                         std::size_t count) noexcept {
-  for (std::size_t i = 0; i < count; ++i) {
-    if (std::memcmp(constants.float4[start + i].data(), data + i * 4u, sizeof(float) * 4u) != 0) {
-      return false;
-    }
-  }
-  return true;
-}
-
-template <typename Constants>
-void writeFloatConstants(Constants& constants, uint32_t start, const float* data,
-                         std::size_t count) noexcept {
-  for (std::size_t i = 0; i < count; ++i) {
-    std::memcpy(constants.float4[start + i].data(), data + i * 4u, sizeof(float) * 4u);
-  }
-}
-
 }  // namespace
 
 uint32_t usageFromD3D(uint32_t usage) {
@@ -590,28 +561,6 @@ uint32_t transformStateFromD3D(uint32_t state) {
     return dxmt9::core::XFORM_WORLD_BASE + (state - 256u);
   }
   return state;
-}
-
-int32_t setShaderFloatConst(D9CDevice* d, uint32_t start, const float* data, uint32_t cnt,
-                            bool pixelShader) {
-  if (pixelShader) {
-    const auto& current = d->dev().state().psConst;
-    const auto effectiveCount = clampedFloatConstantCount(current, start, cnt);
-    if (effectiveCount == 0u || floatConstantsMatch(current, start, data, effectiveCount)) {
-      return dxmt9::core::D3D_OK;
-    }
-    auto& consts = d->dev().mutablePixelShaderFloatConstantsState(start, effectiveCount).psConst;
-    writeFloatConstants(consts, start, data, effectiveCount);
-  } else {
-    const auto& current = d->dev().state().vsConst;
-    const auto effectiveCount = clampedFloatConstantCount(current, start, cnt);
-    if (effectiveCount == 0u || floatConstantsMatch(current, start, data, effectiveCount)) {
-      return dxmt9::core::D3D_OK;
-    }
-    auto& consts = d->dev().mutableVertexShaderFloatConstantsState(start, effectiveCount).vsConst;
-    writeFloatConstants(consts, start, data, effectiveCount);
-  }
-  return dxmt9::core::D3D_OK;
 }
 
 }  // namespace dxmt9::d3d9::devicec

@@ -215,6 +215,19 @@ bool Collector::isOpen() const noexcept {
   return open_.load(std::memory_order_acquire);
 }
 
+bool Collector::canRetire() const noexcept {
+  bool allFree = true;
+  for (const auto& slot : slots_) {
+    if (slot.state.load(std::memory_order_acquire) != static_cast<std::uint8_t>(SlotState::Free)) {
+      allFree = false;
+      break;
+    }
+  }
+  return retirement::mayRetireStorage(open_.load(std::memory_order_acquire),
+                                      activeReservers_.load(std::memory_order_acquire), 0u,
+                                      allFree, 0u);
+}
+
 Counters Collector::counters() const noexcept {
   return Counters{
       .selected = selected_.load(std::memory_order_relaxed),

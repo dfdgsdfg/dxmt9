@@ -11,7 +11,7 @@
 #include "batch_transport.hpp"
 #include "diagnostic_record.hpp"
 #include "dxmt9_trace_bindings.hpp"
-#include "dxmt9_trace_gpu_bridge.hpp"
+#include "dxmt9_trace_gpu.hpp"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <mach/mach_time.h>
@@ -344,10 +344,6 @@ const char* event_name(uint16_t event) {
     default:
       return "unknown";
   }
-}
-
-uint64_t gpu_track_id(uint64_t generation) noexcept {
-  return (generation << 32) | 0xfffffff0u;
 }
 
 bool assign_gpu_tracks(std::vector<TraceEvent>& events, uint64_t generation,
@@ -881,10 +877,8 @@ bool publish_receipt(Session& s, const char* status, const char* flush_status,
         if (category < category_counts.size()) ++category_counts[category];
       }
     }
-    const trace::gpu::Counters gpu =
-        s.gpu_initialized ? trace::gpu::processGpuTraceCounters() : trace::gpu::Counters{};
-    const trace::gpu::StageCounters stage =
-        s.gpu_initialized ? trace::gpu::processGpuStageCounters() : trace::gpu::StageCounters{};
+    const trace::gpu::Counters gpu{};
+    const trace::gpu::StageCounters stage{};
     const uint64_t gpu_valid_samples = s.gpu_valid_samples.load(std::memory_order_relaxed);
     const uint64_t gpu_calibrated_samples =
         s.gpu_calibrated_samples.load(std::memory_order_relaxed);
@@ -1062,17 +1056,6 @@ bool publish_receipt(Session& s, const char* status, const char* flush_status,
   }
 }
 
-void append_gpu_sample(void* context, const trace::gpu::Sample& sample) noexcept;
-void append_gpu_stage_sample(void* context, const trace::gpu::StageSample& sample) noexcept;
-void poll_and_drain_gpu(Session& s) noexcept;
-
-void poll_and_drain_gpu(Session& s) noexcept {
-  if (!s.gpu_initialized) return;
-  (void)trace::gpu::pollProcessGpuTrace();
-  (void)trace::gpu::drainProcessGpuTrace(append_gpu_sample, &s);
-  (void)trace::gpu::drainProcessGpuStageSamples(append_gpu_stage_sample, &s);
-}
-
 // This worker owns the file and every consumer-owned block through a blocked
 // write/fsync. Session itself is process-lifetime storage; timeout never joins
 // or frees it. A subsequent arm requires worker quiescence first.
@@ -1207,21 +1190,6 @@ void publish_completion_proof(Session& s) noexcept {
     publish_receipt(s, "incomplete", "incomplete", 0, 0, 0, false);
     return false;
   }
-  if (s.gpu_initialized) {
-    trace::gpu::closeProcessGpuTrace();
-    trace::gpu::closeProcessGpuStageSamples();
-    do {
-      poll_and_drain_gpu(s);
-      if (trace::gpu::processGpuTraceDrained() && trace::gpu::processGpuStageSamplesDrained())
-        break;
-      std::this_thread::yield();
-    } while (std::chrono::steady_clock::now() < deadline);
-    if (!trace::gpu::processGpuTraceDrained() || !trace::gpu::processGpuStageSamplesDrained()) {
-      s.state.store(TraceState::Failed, std::memory_order_release);
-      publish_receipt(s, "incomplete", "incomplete", 0, 0, 0, false);
-      return false;
-    }
-  }
   if (s.asynchronous && !finish_async_drain(s, deadline)) {
     s.state.store(TraceState::Failed, std::memory_order_release);
     publish_receipt(s, "incomplete", "incomplete", 0, 0, 0, false);
@@ -1266,10 +1234,8 @@ void publish_completion_proof(Session& s) noexcept {
     const detail::ExportResult export_result{};
     const bool trace_ok = false;
 #endif
-    const trace::gpu::Counters gpu_counters =
-        s.gpu_initialized ? trace::gpu::processGpuTraceCounters() : trace::gpu::Counters{};
-    const trace::gpu::StageCounters stage_counters =
-        s.gpu_initialized ? trace::gpu::processGpuStageCounters() : trace::gpu::StageCounters{};
+    const trace::gpu::Counters gpu_counters{};
+    const trace::gpu::StageCounters stage_counters{};
     const bool no_gpu_loss = gpu_counters.lostCapacity == 0 && gpu_counters.invalid == 0 &&
                              gpu_counters.stale == 0 && stage_counters.lostCapacity == 0 &&
                              stage_counters.invalid == 0 && stage_counters.stale == 0;
@@ -1333,148 +1299,6 @@ struct WriterLease {
 };
 
 void record_loss_for_generation(uint64_t generation, uint64_t count) noexcept;
-
-bool append_finalizer_event(Session& s, TraceEvent event) noexcept {
-  const uint32_t index = thread_slot(s);
-  if (index == UINT32_MAX) return false;
-  ThreadBuffer& thread = s.threads[index];
-  if (s.asynchronous) {
-    const bool accepted = s.transport.append(
-        index, std::span<const TraceEvent>(&event, 1), false,
-        s.generation.load(std::memory_order_relaxed),
-        [&](TraceEvent value) {
-          if (!value.source_record)
-            value.source_record = s.source_order.fetch_add(1, std::memory_order_relaxed) + 1;
-          if (!value.thread_id) value.thread_id = thread.native_tid;
-          if (!value.track_id) value.track_id = thread.track_id;
-          if (!value.process_id) value.process_id = s.process_id;
-          return value;
-        },
-        [](const TraceEvent&) { return true; });
-    if (!accepted) s.total_dropped.fetch_add(1, std::memory_order_relaxed);
-    return accepted;
-  }
-  if (thread.count == thread.capacity) {
-    ++thread.dropped;
-    s.total_dropped.fetch_add(1, std::memory_order_relaxed);
-    return false;
-  }
-  if (!event.source_record)
-    event.source_record = s.source_order.fetch_add(1, std::memory_order_relaxed) + 1;
-  if (!event.thread_id) event.thread_id = thread.native_tid;
-  if (!event.track_id) event.track_id = thread.track_id;
-  if (!event.process_id) event.process_id = s.process_id;
-  thread.events[thread.count++] = event;
-  return true;
-}
-
-void append_gpu_sample(void* context, const trace::gpu::Sample& sample) noexcept {
-  auto& s = *static_cast<Session*>(context);
-  if (sample.validity != trace::gpu::ResultValidity::Valid || sample.gpuStartNs == 0 ||
-      sample.gpuEndNs <= sample.gpuStartNs) {
-    s.total_dropped.fetch_add(1, std::memory_order_relaxed);
-    return;
-  }
-  const bool selectedLevel = sample.level == s.gpu_level;
-  if (selectedLevel) s.gpu_valid_samples.fetch_add(1, std::memory_order_relaxed);
-  if (!sample.calibrationApplies || !sample.calibration.valid || sample.calibration.scale <= 0.0)
-    return;
-  const uint64_t scopeId =
-      sample.work.commandBufferId ? sample.work.commandBufferId : sample.work.sequenceId;
-  TraceEvent begin{};
-  begin.timestamp_ns = sample.gpuStartNs;
-  begin.clock_id = 3;
-  begin.source_timestamp = sample.gpuStartNs;
-  begin.work_id = sample.work.sequenceId;
-  begin.scope_id = scopeId;
-  begin.arg0 = sample.work.commandBufferId;
-  begin.related_owner_id = sample.work.queueGeneration;
-  begin.device_generation = sample.work.deviceGeneration;
-  begin.lane_id = sample.work.queueGeneration;
-  begin.track_id = gpu_track_id(s.generation.load(std::memory_order_relaxed));
-  begin.thread_id = 0;
-  begin.uncertainty_ns = sample.calibration.uncertaintyNs;
-  begin.source_clock_id = sample.sourceClockId;
-  begin.calibration_id = sample.calibration.mappingId;
-  begin.calibration_scale = sample.calibration.scale;
-  begin.calibration_offset = sample.calibration.offset;
-  begin.calibration_source_first = sample.calibration.firstSourceObservation;
-  begin.calibration_host_first_ns = sample.calibration.firstHostObservationNs;
-  begin.calibration_source_second = sample.calibration.secondSourceObservation;
-  begin.calibration_host_second_ns = sample.calibration.secondHostObservationNs;
-  begin.calibration_valid_begin = sample.calibration.validBegin;
-  begin.calibration_valid_end = sample.calibration.validEnd;
-  begin.event_id = static_cast<uint16_t>(EventId::GpuCommandBufferBegin);
-  begin.category = static_cast<uint8_t>(Category::Gpu);
-  begin.phase = static_cast<uint8_t>(Phase::Begin);
-  TraceEvent end = begin;
-  end.timestamp_ns = sample.gpuEndNs;
-  end.source_timestamp = sample.gpuEndNs;
-  end.event_id = static_cast<uint16_t>(EventId::GpuCommandBufferEnd);
-  end.phase = static_cast<uint8_t>(Phase::End);
-  if (append_finalizer_event(s, begin) && append_finalizer_event(s, end) && selectedLevel)
-    s.gpu_calibrated_samples.fetch_add(1, std::memory_order_relaxed);
-}
-
-void append_gpu_stage_sample(void* context, const trace::gpu::StageSample& sample) noexcept {
-  auto& s = *static_cast<Session*>(context);
-  if (sample.result.validity != trace::gpu::ResultValidity::Valid) {
-    s.total_dropped.fetch_add(1, std::memory_order_relaxed);
-    return;
-  }
-  const bool selectedLevel = s.gpu_level == trace::gpu::Level::EncoderStage;
-  if (selectedLevel) s.gpu_valid_samples.fetch_add(1, std::memory_order_relaxed);
-  if (!sample.calibrationApplies || sample.calibration.scale <= 0.0) return;
-  const auto toNs = [&](uint64_t tick) {
-    const long double ns = static_cast<long double>(sample.calibration.scale) * tick +
-                           static_cast<long double>(sample.calibration.offset);
-    return ns <= 0 || ns >= std::ldexp(1.0L, 64) ? uint64_t{0} : static_cast<uint64_t>(ns);
-  };
-  const uint64_t start = toNs(sample.result.startTimestamp);
-  const uint64_t end = toNs(sample.result.endTimestamp);
-  if (!start || end <= start) {
-    s.total_dropped.fetch_add(1, std::memory_order_relaxed);
-    return;
-  }
-  // Stage pair indices are unique while reserved. Give their bounded index a
-  // disjoint scope namespace instead of hashing slot generations, which can
-  // collide with command-buffer scopes.
-  const uint64_t scopeId = (uint64_t{1} << 63) | sample.pairIndex;
-  TraceEvent begin{};
-  begin.timestamp_ns = start;
-  begin.clock_id = 3;
-  begin.source_timestamp = sample.result.startTimestamp;
-  begin.work_id = sample.work.sequenceId;
-  begin.scope_id = scopeId;
-  begin.arg0 = sample.work.commandBufferId;
-  begin.related_owner_id = sample.work.queueGeneration;
-  begin.device_generation = sample.work.deviceGeneration;
-  begin.lane_id = sample.work.queueGeneration;
-  begin.track_id = gpu_track_id(s.generation.load(std::memory_order_relaxed));
-  begin.thread_id = 0;
-  begin.uncertainty_ns = sample.calibration.uncertaintyNs;
-  begin.source_clock_id =
-      sample.calibration.sourceClockId ? sample.calibration.sourceClockId : sample.sourceClockId;
-  begin.calibration_id = sample.calibration.mappingId;
-  begin.calibration_scale = sample.calibration.scale;
-  begin.calibration_offset = sample.calibration.offset;
-  begin.calibration_source_first = sample.calibration.firstSourceObservation;
-  begin.calibration_host_first_ns = sample.calibration.firstHostObservationNs;
-  begin.calibration_source_second = sample.calibration.secondSourceObservation;
-  begin.calibration_host_second_ns = sample.calibration.secondHostObservationNs;
-  begin.calibration_valid_begin = sample.calibration.validBegin;
-  begin.calibration_valid_end = sample.calibration.validEnd;
-  begin.event_id = static_cast<uint16_t>(EventId::GpuStageBegin);
-  begin.category = static_cast<uint8_t>(Category::Gpu);
-  begin.phase = static_cast<uint8_t>(Phase::Begin);
-  TraceEvent finish = begin;
-  finish.timestamp_ns = end;
-  finish.source_timestamp = sample.result.endTimestamp;
-  finish.event_id = static_cast<uint16_t>(EventId::GpuStageEnd);
-  finish.phase = static_cast<uint8_t>(Phase::End);
-  if (append_finalizer_event(s, begin) && append_finalizer_event(s, finish) && selectedLevel)
-    s.gpu_calibrated_samples.fetch_add(1, std::memory_order_relaxed);
-}
 
 bool emit_batch_for_generation(std::span<const TraceEvent> inputs, uint64_t requestedGeneration,
                                uint64_t lossCount = 0,
@@ -1821,7 +1645,6 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
                   return s.stop_requested.load(std::memory_order_acquire);
                 }))
               break;
-            poll_and_drain_gpu(s);
           }
         }
         lock.unlock();
@@ -1880,20 +1703,11 @@ bool attach_metal_device(uintptr_t device_handle) noexcept {
     return false;
   }
   s.gpu_attach_attempted = true;
-  trace::gpu::SessionConfig gpuConfig{};
-  gpuConfig.sessionGeneration = s.generation.load(std::memory_order_relaxed);
-  gpuConfig.capacity = std::min<uint32_t>(trace::gpu::kMaxSamples, std::max(1u, s.gpu_capacity));
-  gpuConfig.level = s.gpu_level;
-  gpuConfig.required = s.gpu_required;
-  if (s.gpu_calibration) {
-    gpuConfig.calibration = trace::gpu::commandBufferHostTimeCalibration(
-        gpuConfig.sessionGeneration, s.started_ns, UINT64_MAX, 0);
-  }
-  s.gpu_initialized = trace::gpu::initializeProcessGpuTraceHandle(
-      static_cast<std::uintptr_t>(device_handle), gpuConfig);
-  if (!s.gpu_initialized && s.gpu_required)
-    report_start_rejection("required Metal GPU trace attachment failed");
-  return s.gpu_initialized || !s.gpu_required;
+  (void)device_handle;
+  s.gpu_initialized = false;
+  if (s.gpu_required)
+    report_start_rejection("required Metal GPU trace attachment unavailable");
+  return !s.gpu_required;
 }
 
 void counter(Category category, Metric metric, uint64_t value, uint64_t owner,

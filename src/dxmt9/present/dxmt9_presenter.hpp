@@ -86,7 +86,7 @@ class PresentOutput {
 public:
   virtual ~PresentOutput() = default;
   virtual PresentOutputTarget acquire(std::uint64_t seqId) noexcept = 0;
-  virtual void schedule(WMT::CommandBuffer& commandBuffer, std::uint64_t seqId) noexcept = 0;
+  virtual void schedule(std::uint64_t seqId) noexcept = 0;
 };
 
 class OffscreenPresentOutput final : public PresentOutput {
@@ -98,7 +98,7 @@ public:
                 .loadPolicy = PresentOutputLoadPolicy::DeterministicClear} {}
 
   PresentOutputTarget acquire(std::uint64_t seqId) noexcept override;
-  void schedule(WMT::CommandBuffer& commandBuffer, std::uint64_t seqId) noexcept override;
+  void schedule(std::uint64_t seqId) noexcept override;
   std::uint64_t scheduledCount() const noexcept {
     return scheduledCount_.load(std::memory_order_acquire);
   }
@@ -256,7 +256,6 @@ public:
     // from the SwapDesc snapshot.
     const core::GammaRamp* gammaRamp = nullptr;
     bool gammaRampIsIdentity = true;
-    std::span<const WMTSampleBufferAttachmentInfo> sampleBufferAttachments{};
   };
 
   struct EncodeResult {

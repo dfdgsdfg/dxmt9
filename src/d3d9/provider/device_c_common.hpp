@@ -175,8 +175,6 @@ private:
 };
 
 uint32_t transformStateFromD3D(uint32_t state);
-int32_t setShaderFloatConst(D9CDevice* device, uint32_t start, const float* data, uint32_t count,
-                            bool pixelShader);
 
 }  // namespace dxmt9::d3d9::devicec
 

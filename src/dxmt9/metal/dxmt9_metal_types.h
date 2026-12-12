@@ -381,17 +381,6 @@ enum WMTStoreAction {
   WMTStoreActionCustomSampleDepthStore = 5,
 };
 
-// R-FORMAT-11 — multisample depth-resolve filter. Mirrors
-// MTLMultisampleDepthResolveFilter. The RESZ depth resolve uses
-// WMTMultisampleDepthResolveFilterSample (pick sample 0), matching D3D9's
-// "resolve the multisampled depth into the bound INTZ texture" semantics
-// where no min/max reduction is implied.
-struct WMTSampleBufferAttachmentInfo {
-  obj_handle_t sample_buffer;
-  uint64_t start_of_encoder_sample_index;
-  uint64_t end_of_encoder_sample_index;
-};
-
 enum WMTTessellationPartitionMode : uint8_t {
   WMTTessellationPartitionModePow2 = 0,
   WMTTessellationPartitionModeInteger = 1,

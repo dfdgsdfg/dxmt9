@@ -3,7 +3,6 @@
 #include "../../../src/dxmt9/perf/dxmt9_wait_trace.hpp"
 #include "../../../src/dxmt9/tracing/config.hpp"
 
-#include "../../../src/dxmt9/perf/dxmt9_query_poll_observer.hpp"
 #include "device_c_query_receipt_observer.hpp"
 #include "../../../src/dxmt9/observations/perf_snapshot.hpp"
 
@@ -45,18 +44,6 @@ std::string sha256(const std::string& text) {
   for (unsigned char byte : digest) {
     result.push_back(hex[byte >> 4]);
     result.push_back(hex[byte & 15]);
-  }
-  return result;
-}
-
-std::string hexBytes(const void* data, size_t size) {
-  const auto* bytes = static_cast<const unsigned char*>(data);
-  static constexpr char digits[] = "0123456789abcdef";
-  std::string result;
-  result.reserve(size * 2u);
-  for (size_t i = 0; i < size; ++i) {
-    result.push_back(digits[bytes[i] >> 4]);
-    result.push_back(digits[bytes[i] & 0xf]);
   }
   return result;
 }
@@ -199,19 +186,6 @@ int main(int argc, char** argv) {
   if (drainMode == "async") std::this_thread::sleep_for(std::chrono::milliseconds(2));
   if (legacyOnly) g_trace_enabled.store(true, std::memory_order_relaxed);
   {
-    namespace backend = dxmt9::query::polldiag;
-    backend::Sample sample;
-    sample.timed = true;
-    sample.last = 100;
-    sample.at(backend::Phase::QueueWait, 137);
-    backend::Totals totals;
-    totals.add(sample, true, dxmt9::query::Poll::Pending);
-    sample.at(backend::Phase::Exit, 1);  // Invalid clocks retain census only.
-    totals.add(sample, false, dxmt9::query::Poll::Failed);
-    backend::project(totals, 2);
-    backend::Totals counts;
-    counts.add({}, false, dxmt9::query::Poll::Pending);
-    backend::project(counts, 1);
     namespace receipt = dxmt9::d3d9::query_receipt_diag;
     receipt::Sample r;
     r.timed = true;

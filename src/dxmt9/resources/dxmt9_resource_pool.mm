@@ -1680,20 +1680,6 @@ u64 Pool::surfaceLastUsedSeqId(core::Handle handle) const noexcept {
   return aliasTex ? std::max(seq, textureLastUsedSeqId(aliasTex)) : seq;
 }
 
-void Pool::markDrawResources(const core::FlatDrawStateRecord& hot, u64 seqId) {
-  markBufferUse(hot.indexBuffer, seqId);
-  for (auto handle : hot.streamBuffers) {
-    markBufferUse(handle, seqId);
-  }
-  for (auto handle : hot.textures) {
-    markTextureUse(handle, seqId);
-  }
-  for (const auto& rt : hot.colorAttachments) {
-    markSurfaceUse(rt.handle, seqId);
-  }
-  markSurfaceUse(hot.depthStencil.handle, seqId);
-}
-
 void Pool::markBufferUsesBatch(std::span<const core::Handle> handles, u64 seqId) {
   bufferArena_.updateManyMetadata(handles, [seqId](BufferRecord& rec) {
     rec.lastUsedSeqId = markStampUpper(rec.lastUsedSeqId, seqId);

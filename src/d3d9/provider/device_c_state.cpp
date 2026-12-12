@@ -41,64 +41,6 @@ void clearBoundRenderTargetCache(D9CDevice* d) {
   d->renderTargetExplicit.fill(false);
 }
 
-template <typename Constants>
-std::size_t clampedIntConstantCount(const Constants& constants, uint32_t start,
-                                    uint32_t count) noexcept {
-  const auto capacity = constants.int4.size();
-  if (start >= capacity) {
-    return 0u;
-  }
-  return std::min<std::size_t>(count, capacity - start);
-}
-
-template <typename Constants>
-std::size_t clampedBoolConstantCount(const Constants& constants, uint32_t start,
-                                     uint32_t count) noexcept {
-  const auto capacity = constants.bools.size();
-  if (start >= capacity) {
-    return 0u;
-  }
-  return std::min<std::size_t>(count, capacity - start);
-}
-
-template <typename Constants>
-bool intConstantsMatch(const Constants& constants, uint32_t start, const int32_t* data,
-                       std::size_t count) noexcept {
-  for (std::size_t i = 0; i < count; ++i) {
-    if (std::memcmp(constants.int4[start + i].data(), data + i * 4u, sizeof(int32_t) * 4u) != 0) {
-      return false;
-    }
-  }
-  return true;
-}
-
-template <typename Constants>
-bool boolConstantsMatch(const Constants& constants, uint32_t start, const uint32_t* data,
-                        std::size_t count) noexcept {
-  for (std::size_t i = 0; i < count; ++i) {
-    if (constants.bools[start + i] != (data[i] != 0)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-template <typename Constants>
-void writeIntConstants(Constants& constants, uint32_t start, const int32_t* data,
-                       std::size_t count) noexcept {
-  for (std::size_t i = 0; i < count; ++i) {
-    std::memcpy(constants.int4[start + i].data(), data + i * 4u, sizeof(int32_t) * 4u);
-  }
-}
-
-template <typename Constants>
-void writeBoolConstants(Constants& constants, uint32_t start, const uint32_t* data,
-                        std::size_t count) noexcept {
-  for (std::size_t i = 0; i < count; ++i) {
-    constants.bools[start + i] = data[i] != 0;
-  }
-}
-
 }  // namespace
 
 extern "C" uint32_t dxmt9c_device_release(D9CDevice* d) {

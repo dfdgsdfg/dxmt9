@@ -537,23 +537,6 @@ void testDeviceCPresentIntervalMapping() {
   checkEq(pMs.fullScreenRefreshRateInHz, 60u, "present params copy fullscreen refresh rate");
 }
 
-void testRingArenaExhaustionFallsBack() {
-  dxmt9::scratch::RingArena arena{64};
-
-  auto* first = arena.allocateBytes(48, 16, 1);
-  check(first != nullptr, "ring arena first allocation");
-  auto* second = arena.allocateBytes(32, 16, 2);
-  check(second == nullptr, "ring arena exhaustion returns null");
-
-  arena.reclaim(1);
-  auto* third = arena.allocateBytes(32, 16, 3);
-  check(third != nullptr, "ring arena reuses reclaimed storage");
-
-  arena.reclaim(3);
-  auto* fourth = arena.allocateBytes(64, 16, 4);
-  check(fourth != nullptr, "ring arena resets after full reclaim");
-}
-
 }  // namespace
 
 int main() {
@@ -566,7 +549,6 @@ int main() {
     testFourccPseudoFormatClassification();
     testHelpers();
     testDeviceCPresentIntervalMapping();
-    testRingArenaExhaustionFallsBack();
   } catch (const TestFailure& error) {
     std::cerr << error.what() << '\n';
     return EXIT_FAILURE;

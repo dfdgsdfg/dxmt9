@@ -77,14 +77,6 @@ test('dxmt9-query-covered-pending-sync-disabled-spec', query_covered_pending_spe
      args: ['--expect-disabled'], env: dxmt9_native_test_env_vars + [
        'DXMT9_QUERY_COVERED_PENDING=1', 'DXMT9_ASYNC_QUERY_FENCES=0'])
 
-query_backend_observer_spec = executable(
-  'dxmt9-query-backend-observer-spec', 'query_backend_observer_spec.cpp',
-  include_directories: dxmt9_inc, dependencies: [dxmt9_util_dep, dxmt9_trace_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-query-backend-observer-spec', query_backend_observer_spec,
-     env: dxmt9_native_test_env)
-
 query_receipt_observer_spec = executable(
   'dxmt9-query-receipt-observer-spec', 'query_receipt_observer_spec.cpp',
   include_directories: dxmt9_inc, dependencies: [dxmt9_util_dep, dxmt9_trace_dep, dxmt9_winemetal_dep],
@@ -427,16 +419,6 @@ tile_ffp_msl_spec = executable(
 )
 test('dxmt9-tile-ffp-msl-spec', tile_ffp_msl_spec)
 
-presence_table_spec = executable(
-  'dxmt9-presence-table-spec',
-  'presence_table_spec.cpp',
-  include_directories: dxmt9_d3d9_internal_inc,
-  dependencies: [dxmt9_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-presence-table-spec', presence_table_spec,
-     env: dxmt9_native_test_env)
-
 present_ordinal_boundary_spec = executable(
   'dxmt9-present-ordinal-boundary-spec',
   'present_ordinal_boundary_spec.cpp',
@@ -539,14 +521,6 @@ tracing_relations_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-tracing-relations-spec', tracing_relations_spec)
-
-shared_observation_spec = executable(
-  'dxmt9-shared-observation-spec', 'shared_observation_spec.mm',
-  include_directories: [dxmt9_inc, include_directories('../../../src')],
-  dependencies: [dxmt9_trace_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-shared-observation-spec', shared_observation_spec, env: dxmt9_native_test_env)
 
 shared_snapshot_spec = executable(
   'dxmt9-shared-snapshot-spec', 'shared_snapshot_spec.cpp',

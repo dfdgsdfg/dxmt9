@@ -5,12 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "../metal/dxmt9_metal_types.h"
 #include "gpu_retirement_state.hpp"
-
-namespace WMT {
-class Device;
-}
 
 namespace dxmt9::trace::gpu {
 
@@ -140,78 +135,12 @@ struct Counters {
   std::uint64_t stale = 0;
 };
 
-struct StagePairTicket {
-  std::uint64_t sessionGeneration = 0;
-  std::uint32_t pairIndex = 0;
-  std::uint64_t pairGeneration = 0;
-
-  explicit operator bool() const noexcept { return sessionGeneration != 0 && pairGeneration != 0; }
-};
-
-struct StagePairReservation {
-  StagePairTicket ticket{};
-  WMTSampleBufferAttachmentInfo attachment{};
-
-  explicit operator bool() const noexcept { return static_cast<bool>(ticket); }
-};
-
-struct StagePairResult {
-  std::uint64_t startTimestamp = 0;
-  std::uint64_t endTimestamp = 0;
-  ResultValidity validity = ResultValidity::MissingTimestamp;
-};
-
-struct StageSample {
-  std::uint64_t sessionGeneration = 0;
-  std::uint64_t slotGeneration = 0;
-  std::uint32_t pairIndex = 0;
-  WorkIdentity work{};
-  std::uint64_t sourceClockId = kMetalGpuCounterClockId;
-  StagePairResult result{};
-  Calibration calibration{};
-  bool calibrationApplies = false;
-};
-
 struct StageCounters {
   std::uint64_t selected = 0;
   std::uint64_t resolved = 0;
   std::uint64_t lostCapacity = 0;
   std::uint64_t invalid = 0;
   std::uint64_t stale = 0;
-};
-
-struct CompletionEvidence {
-  WorkIdentity work{};
-  CommandBufferStatus status = CommandBufferStatus::Unknown;
-  bool observedAfterCompletion = false;
-};
-
-class StageSampleBuffer {
-public:
-  StageSampleBuffer() noexcept = default;
-  ~StageSampleBuffer();
-  StageSampleBuffer(const StageSampleBuffer&) = delete;
-  StageSampleBuffer& operator=(const StageSampleBuffer&) = delete;
-  StageSampleBuffer(StageSampleBuffer&& other) noexcept;
-  StageSampleBuffer& operator=(StageSampleBuffer&& other) noexcept;
-
-  bool start(WMT::Device& device, std::uint64_t sessionGeneration,
-             std::uint32_t pairCapacity) noexcept;
-  StagePairReservation reserve(
-      const WorkIdentity& work,
-      const WMTSampleBufferAttachmentInfo* sharedAttachment = nullptr) noexcept;
-  bool resolve(StagePairTicket ticket, const CompletionEvidence& evidence,
-               StagePairResult& result) noexcept;
-  static bool resolveQuarantined(StagePairTicket ticket, const CompletionEvidence& evidence,
-                                 StagePairResult& result) noexcept;
-  void close() noexcept;
-  bool isOpen() const noexcept;
-  bool canRetire() const noexcept;
-  StageCounters counters() const noexcept;
-
-private:
-  mutable std::atomic<void*> impl_{nullptr};
-  mutable std::atomic<std::uint64_t> callGate_{0};
 };
 
 class Collector {
@@ -227,6 +156,7 @@ public:
   void recordLostCapacity() noexcept;
   void close() noexcept;
   bool isOpen() const noexcept;
+  bool canRetire() const noexcept;
   Counters counters() const noexcept;
 
 private:
@@ -261,7 +191,5 @@ bool calibrateFromAnchors(std::uint64_t mappingId, std::uint64_t sourceClockId,
 Calibration commandBufferHostTimeCalibration(std::uint64_t mappingId, std::uint64_t validBeginNs,
                                              std::uint64_t validEndNs,
                                              std::uint64_t uncertaintyNs) noexcept;
-bool sampleClockAnchor(WMT::Device& device, ClockAnchor& anchor) noexcept;
-Capabilities queryCapabilities(WMT::Device& device) noexcept;
 
 }  // namespace dxmt9::trace::gpu

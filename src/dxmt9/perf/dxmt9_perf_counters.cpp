@@ -331,27 +331,6 @@ bool enabled() {
   return enabledFlag();
 }
 
-void countRingArenaHeapFallback(RingArenaKind kind, std::uint64_t bytes) {
-  if (!enabled()) return;
-  add(counters().ringArenaHeapFallbackCount);
-  add(counters().ringArenaHeapFallbackBytes, bytes);
-  switch (kind) {
-    case RingArenaKind::Argbuf:
-      add(counters().ringArenaHeapFallbackCountArgbuf);
-      break;
-    case RingArenaKind::LambdaStore:
-      add(counters().ringArenaHeapFallbackCountLambda);
-      break;
-    case RingArenaKind::Staging:
-      add(counters().ringArenaHeapFallbackCountStaging);
-      break;
-    case RingArenaKind::CopyTemp:
-      add(counters().ringArenaHeapFallbackCountCopyTemp);
-      break;
-    case RingArenaKind::Unknown:
-      break;
-  }
-}
 void countStretchBlitCopy() {
   add(counters().stretchBlitCopy);
 }

@@ -19,9 +19,6 @@ dxmt9_trace_srcs = files(
   'tracing/relations.cpp',
   'tracing/dxmt9_trace_bindings.cpp',
   'tracing/dxmt9_trace_gpu.cpp',
-  'tracing/dxmt9_trace_gpu.mm',
-  'tracing/dxmt9_trace_gpu_bridge.mm',
-  'observations/gpu_source.mm',
 )
 dxmt9_trace_links = []
 dxmt9_trace_inc = []
@@ -87,7 +84,6 @@ dxmt9_runtime_srcs = files(
   'metal/dxmt9_command_queue.mm',
   'metal/dxmt9_direct_wire_storage.cpp',
   'metal/dxmt9_direct_encode_queue.cpp',
-  'metal/dxmt9_compat.cpp',
   'metal/dxmt9_blit_encoders.mm',
   'metal/dxmt9_device.mm',
   'metal/dxmt9_format_convert.cpp',
@@ -102,7 +98,6 @@ dxmt9_runtime_srcs = files(
   'shader/dxmt9_metal_async_compile.mm',
   'shader/dxmt9_pipeline_cache.mm',
   'shader/dxmt9_shader_archive.mm',
-  'shader/dxmt9_uniform_dirty.cpp',
   'present/dxmt9_presenter.mm',
   'present/dxmt9_presenter_macdrv.mm',
   'perf/dxmt9_capture.mm',

@@ -39,7 +39,6 @@ def main() -> int:
     model = (TLA / "TracingGpuRetirement.tla").read_text()
     predicates = (ROOT / "src/dxmt9/tracing/gpu_retirement_state.hpp").read_text()
     collector = (ROOT / "src/dxmt9/tracing/dxmt9_trace_gpu.cpp").read_text()
-    bridge = (ROOT / "src/dxmt9/tracing/dxmt9_trace_gpu_bridge.mm").read_text()
     native = (ROOT / "tests/native/backend/tracing_gpu_retirement_spec.cpp").read_text()
     enum = re.search(r"enum class SlotState\s*:\s*std::uint8_t\s*\{([^}]+)\}", predicates)
     states = re.search(r"SlotStates\s*==\s*\{([^}]+)\}", model)
@@ -50,7 +49,7 @@ def main() -> int:
     for predicate in ("completionTicketMatches", "canBeginSession", "mayRetireStorage"):
         require(f"constexpr bool {predicate}(" in predicates and predicate in native,
                 f"shared GPU predicate/native binding missing: {predicate}")
-        require(predicate in collector or predicate in bridge,
+        require(predicate in collector,
                 f"GPU production no longer consumes predicate: {predicate}")
 
     reserve = collector.split("Ticket Collector::reserve(", 1)[1].split(

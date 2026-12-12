@@ -1,4 +1,3 @@
-#include "../../../src/dxmt9/perf/dxmt9_query_poll_observer.hpp"
 #include "device_c_query_receipt_observer.hpp"
 #include "../../../src/dxmt9/observations/perf_snapshot.hpp"
 #include <cassert>
@@ -39,30 +38,6 @@ bool emit_batch_captured(std::span<const TraceEvent>, std::uint64_t captured,
 int main() {
   using namespace dxmt9;
   using namespace tracing;
-  namespace backend = query::polldiag;
-  backend::Sample s;
-  s.timed = true;
-  s.last = 10;
-  s.at(backend::Phase::QueueWait, 47);
-  backend::Totals totals;
-  totals.add(s, true, query::Poll::Pending);
-  s.at(backend::Phase::Exit, 1);
-  totals.add(s, false, query::Poll::Failed);
-  backend::project(totals, 2);
-  assert(records.size() == std::size(observations::backend_fields));
-  assert(clockReads == 1 && records[0].metric_value == 2);
-  assert(records[2].metric_value == 1 && records[3].metric_value == 1);
-  assert(records[15].metric_value == 37 && records[23].metric_value == 37);
-  for (const auto& e : records) {
-    assert(e.timestamp_ns == 123456 && e.observation_record == 1);
-    assert(e.observation_mode == 2 && e.observation_stride == 64);
-  }
-  records.clear();
-  backend::Totals counts;
-  counts.add({}, false, query::Poll::Pending);
-  backend::project(counts, 1);
-  assert(records[0].metric_value == 1 && records[2].metric_value == 0);
-  assert(records[0].observation_stride == 0 && records[15].metric_value == 0);
 
   namespace receipt = d3d9::query_receipt_diag;
   receipt::Sample r;
@@ -128,23 +103,9 @@ int main() {
     assert(partial.value(0, 1));
   }
   assert(records.empty());
-
-  // Production ledger cadence: first call, periodic 4096 and final snapshot.
-  setenv("DXMT9_QUERY_BACKEND_OBSERVER", "counts", 1);
-  records.clear();
-  {
-    backend::Ledger ledger;
-    for (unsigned i = 0; i < 4096; ++i)
-      ledger.add({}, false, query::Poll::Pending);
-    assert(records.size() == 2 * std::size(observations::backend_fields));
-    assert(records[0].metric_value == 1);
-    assert(records[std::size(observations::backend_fields)].metric_value == 4096);
-  }
-  assert(records.size() == 3 * std::size(observations::backend_fields));
   records.clear();
   g_trace_enabled = false;
   const auto reads = clockReads;
-  backend::project(totals, 2);
   observations::SnapshotSink off(observations::Source::PerfFrame, 1, 0);
   assert(!off.value(0, 1) && clockReads == reads && records.empty());
 }
