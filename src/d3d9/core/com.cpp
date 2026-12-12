@@ -174,12 +174,6 @@ public:
     return device_->setRenderState(key, value);
   }
   u32 GetRenderState(u32 key) const override { return device_->getRenderState(key); }
-  core::HResult SetRenderStateFloat(u32 key, float value) override {
-    return device_->setRenderStateFloat(key, value);
-  }
-  float GetRenderStateFloat(u32 key, float defaultValue) const override {
-    return device_->getRenderStateFloat(key, defaultValue);
-  }
   core::HResult SetTextureStageState(u32 stage, u32 key, u32 value) override {
     return device_->setTextureStageState(stage, key, value);
   }

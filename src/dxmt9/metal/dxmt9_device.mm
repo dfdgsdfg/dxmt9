@@ -44,17 +44,6 @@ direct_wire::DirectEncodeDefaults directEncodeDefaultsFromDevice(const core::Dev
 
 namespace {
 
-WMTMetalVersion selectMetalVersion(WMT::Device device) {
-  // Conservative default without an OS-version probe: Apple GPUs get
-  // Metal 3.2, everything else caps at 3.1 (matching dxmt's fallback for
-  // non-Apple-family devices where 3.2 features aren't available).
-  id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
-  if (mtlDev && [mtlDev supportsFamily:MTLGPUFamilyApple7]) {
-    return WMTMetal320;
-  }
-  return WMTMetal310;
-}
-
 core::BackendLimits finalizeLimits(core::BackendLimits base, WMT::Device device) {
   id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
   if (mtlDev) {
@@ -144,7 +133,6 @@ class DeviceImpl final : public Device {
 public:
   explicit DeviceImpl(const DEVICE_DESC& desc)
       : wmt_device_(desc.device),
-        metalVersion_(selectMetalVersion(wmt_device_)),
         limits_(finalizeLimits(desc.limits, wmt_device_)),
         capabilities_(probeCapabilities(wmt_device_)),
         metalOcclusionEnabled_(query::metalOcclusionEnabled()),
@@ -156,7 +144,6 @@ public:
   ~DeviceImpl() override = default;
 
   WMT::Device wmtDevice() override { return wmt_device_; }
-  WMTMetalVersion metalVersion() const override { return metalVersion_; }
   CommandQueue& queue() override { return queue_; }
   direct_wire::ExecutionLane executionLane() const noexcept override {
     return direct_wire::ExecutionLane::DirectWireEncode;
@@ -544,7 +531,6 @@ private:
   // CommandQueue (matches upstream dxmt). DeviceImpl forwards the
   // virtual accessors above to queue_'s queue-owned members.
   WMT::Reference<WMT::Device> wmt_device_;
-  WMTMetalVersion metalVersion_ = WMTMetalVersionMax;
   core::BackendLimits limits_{};
   DeviceCapabilities capabilities_{};
   core::BackendDevice::DeviceLostObserver deviceLostObserver_{};
