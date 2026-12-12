@@ -325,6 +325,29 @@ void countPrewarmSaveSkippedDebugEnv();
 void countRenderPassStoreActionColor(std::uint32_t action);
 void countRenderPassStoreActionDepth(std::uint32_t action);
 void countRenderPassStoreActionStencil(std::uint32_t action);
+// Metal 4 TBDR Subpass Fusion diagnostic funnel (gated by DXMT_PERF_COUNTERS=1).
+enum class SubpassFusionDiagBucket : std::uint8_t {
+  FusedSubpasses = 0,
+  ElidedStores,
+  AdjacentPairs,
+  ChunkSkipOpenPass,
+  ChunkSkipInStreamUpload,
+  ChunkSkipShortPrefix,
+  RejectStageMeta,
+  RejectNoPs,
+  RejectViewport,
+  RejectSrgb,
+  RejectIndexedDraw,
+  RejectPrimCount,
+  RejectVsNotPassthrough,
+  RejectPsCoord,
+  RejectTexFormat,
+  RejectVertexData,
+  RejectMultiDrawMismatch,
+  RejectLiveAfter,
+  RejectPlannerOther,
+};
+void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta = 1u);
 // R-VERIF / command-chunk boundary B2 — wall-clock latency of one
 // commit_chunk()
 // DirectWire chunk-commit and wait attribution helpers.

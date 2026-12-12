@@ -1053,6 +1053,70 @@ void countRenderPassStoreActionStencil(std::uint32_t action) {
       break;
   }
 }
+
+void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta) {
+  if (delta == 0u) return;
+  auto& c = counters();
+  switch (bucket) {
+    case SubpassFusionDiagBucket::FusedSubpasses:
+      add(c.subpassFusionFusedSubpasses, delta);
+      break;
+    case SubpassFusionDiagBucket::ElidedStores:
+      add(c.subpassFusionElidedStores, delta);
+      break;
+    case SubpassFusionDiagBucket::AdjacentPairs:
+      add(c.subpassFusionAdjacentPairs, delta);
+      break;
+    case SubpassFusionDiagBucket::ChunkSkipOpenPass:
+      add(c.subpassFusionChunkSkipOpenPass, delta);
+      break;
+    case SubpassFusionDiagBucket::ChunkSkipInStreamUpload:
+      add(c.subpassFusionChunkSkipInStreamUpload, delta);
+      break;
+    case SubpassFusionDiagBucket::ChunkSkipShortPrefix:
+      add(c.subpassFusionChunkSkipShortPrefix, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectStageMeta:
+      add(c.subpassFusionRejectStageMeta, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectNoPs:
+      add(c.subpassFusionRejectNoPs, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectViewport:
+      add(c.subpassFusionRejectViewport, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectSrgb:
+      add(c.subpassFusionRejectSrgb, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectIndexedDraw:
+      add(c.subpassFusionRejectIndexedDraw, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectPrimCount:
+      add(c.subpassFusionRejectPrimCount, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectVsNotPassthrough:
+      add(c.subpassFusionRejectVsNotPassthrough, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectPsCoord:
+      add(c.subpassFusionRejectPsCoord, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectTexFormat:
+      add(c.subpassFusionRejectTexFormat, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectVertexData:
+      add(c.subpassFusionRejectVertexData, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectMultiDrawMismatch:
+      add(c.subpassFusionRejectMultiDrawMismatch, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectLiveAfter:
+      add(c.subpassFusionRejectLiveAfter, delta);
+      break;
+    case SubpassFusionDiagBucket::RejectPlannerOther:
+      add(c.subpassFusionRejectPlannerOther, delta);
+      break;
+  }
+}
 void countSyncWait(std::uint64_t nanoseconds) {
   add(counters().syncWaits);
   add(counters().syncWaitNs, nanoseconds);

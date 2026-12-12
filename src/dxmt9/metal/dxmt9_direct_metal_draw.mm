@@ -1705,35 +1705,51 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     std::uint32_t rtHeight) {
   (void)resolvedHandles;
   SubpassDrawFusionCheck out{};
-  if (passLoweringMode_ != PassLoweringMode::Tbdr || !s.pixelShader || rtWidth == 0u ||
-      rtHeight == 0u || earlierWrittenOwningIds.empty()) {
+  auto reject = [&](SubpassFusionDiagReason r) noexcept -> SubpassDrawFusionCheck {
+    out.eligible = false;
+    out.rejectReason = r;
     return out;
+  };
+  if (passLoweringMode_ != PassLoweringMode::Tbdr || rtWidth == 0u || rtHeight == 0u ||
+      earlierWrittenOwningIds.empty()) {
+    return reject(SubpassFusionDiagReason::RejectStageMeta);
+  }
+  if (!s.pixelShader) {
+    return reject(SubpassFusionDiagReason::RejectNoPs);
   }
   if (debug::forcePixelVFlip() || debug::forceTextureWhite() ||
       debug::forceFullscreenVertexShader() || debug::forceFragmentShaderColor()) {
-    return out;
+    return reject(SubpassFusionDiagReason::RejectStageMeta);
   }
   if (s.viewport.x != 0u || s.viewport.y != 0u || s.viewport.width != rtWidth ||
       s.viewport.height != rtHeight) {
-    return out;
+    return reject(SubpassFusionDiagReason::RejectViewport);
   }
   if (s.renderStates[RS_SRGB_WRITE_ENABLE] != 0u) {
-    return out;
+    return reject(SubpassFusionDiagReason::RejectSrgb);
+  }
+  if (recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE ||
+      recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+    return reject(SubpassFusionDiagReason::RejectIndexedDraw);
   }
   if (recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP &&
       recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE) {
-    return out;
+    return reject(SubpassFusionDiagReason::RejectIndexedDraw);
   }
   const auto topology = static_cast<PrimitiveType>(drawHeader.primitiveType);
   std::uint32_t vertexCount = 0u;
   if (topology == PrimitiveType::TriangleList) {
-    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) return out;
+    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) {
+      return reject(SubpassFusionDiagReason::RejectPrimCount);
+    }
     vertexCount = drawHeader.primitiveCount * 3u;
   } else if (topology == PrimitiveType::TriangleStrip) {
-    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) return out;
+    if (drawHeader.primitiveCount < 1u || drawHeader.primitiveCount > 2u) {
+      return reject(SubpassFusionDiagReason::RejectPrimCount);
+    }
     vertexCount = drawHeader.primitiveCount + 2u;
   } else {
-    return out;
+    return reject(SubpassFusionDiagReason::RejectPrimCount);
   }
 
   auto adapter = cachedDrawAdapter_;
@@ -1743,19 +1759,25 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     queue_.copyDirectAdapters(adapter, qTmp, pTmp);
     cachedDrawAdapter_ = adapter;
   }
-  if (!adapter.resolvePixelShader) return out;
+  if (!adapter.resolvePixelShader) return reject(SubpassFusionDiagReason::RejectNoPs);
 
   ShaderRef psRef{};
-  if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) return out;
+  if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) {
+    return reject(SubpassFusionDiagReason::RejectNoPs);
+  }
   const CachedShaderUsage psUsage = resolveShaderUsage(psRef, false);
 
   CachedShaderUsage vsUsage{};
   if (s.vertexShader) {
-    if (!adapter.resolveVertexShader) return out;
+    if (!adapter.resolveVertexShader) return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
     ShaderRef vsRef{};
-    if (!adapter.resolveVertexShader(adapter.userdata, s.vertexShader, vsRef)) return out;
+    if (!adapter.resolveVertexShader(adapter.userdata, s.vertexShader, vsRef)) {
+      return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
+    }
     vsUsage = resolveShaderUsage(vsRef, true);
-    if (!vsUsage.vsIsDirectNdcPassThrough) return out;
+    if (!vsUsage.vsIsDirectNdcPassThrough) {
+      return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
+    }
   }
 
   auto isEarlierWritten = [&](std::uint64_t owningId) noexcept -> bool {
@@ -1772,7 +1794,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     if ((vsSamp & (1u << v)) == 0u) continue;
     const core::Handle texH = s.textures[kVertexTextureSampler0 + v];
     if (texH && isEarlierWritten(resolveSampledTextureOwningId(texH))) {
-      return out;
+      return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
     }
   }
 
@@ -1788,32 +1810,40 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
 
     // This sampler reads an earlier subpass RT -> MUST satisfy strict 1:1 tile-read proof.
     const std::int8_t tcIdx = psUsage.psDirectTexcoordSamplerInput[stage];
-    if (tcIdx < 0 || tcIdx >= 8) return out;
-    if (s.samplerStates[stage][SAMP_SRGB_TEXTURE] != 0u) return out;
-    if (s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4) return out;
+    if (tcIdx < 0 || tcIdx >= 8) return reject(SubpassFusionDiagReason::RejectPsCoord);
+    if (s.samplerStates[stage][SAMP_SRGB_TEXTURE] != 0u) {
+      return reject(SubpassFusionDiagReason::RejectSrgb);
+    }
+    if (s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4) {
+      return reject(SubpassFusionDiagReason::RejectTexFormat);
+    }
     const auto* texRec = findCachedTexture(texH.value);
-    if (!texRec || !texRec->texture) return out;
+    if (!texRec || !texRec->texture) return reject(SubpassFusionDiagReason::RejectTexFormat);
     if (texRec->desc.type != TextureType::TwoD || texRec->desc.width != rtWidth ||
         texRec->desc.height != rtHeight || texRec->desc.levels > 1u) {
-      return out;
+      return reject(SubpassFusionDiagReason::RejectTexFormat);
     }
-    if ((texRec->desc.usage & core::UsageDepthStencil) != 0u) return out;
+    if ((texRec->desc.usage & core::UsageDepthStencil) != 0u) {
+      return reject(SubpassFusionDiagReason::RejectTexFormat);
+    }
     if (texRec->desc.format == Format::X8R8G8B8 || texRec->desc.format == Format::X8B8G8R8) {
-      return out;
+      return reject(SubpassFusionDiagReason::RejectTexFormat);
     }
     for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
       if (out.tileInputOwningIds[r] == owningId) {
-        return out;  // duplicate sampler aliasing same RT in one subpass -> fail closed
+        return reject(SubpassFusionDiagReason::RejectPlannerOther);
       }
     }
-    if (out.tileInputCount >= kMaxTileReadsPerSubpass) return out;
+    if (out.tileInputCount >= kMaxTileReadsPerSubpass) {
+      return reject(SubpassFusionDiagReason::RejectPlannerOther);
+    }
     const std::uint8_t slot = out.tileInputCount++;
     out.tileInputSamplers[slot] = static_cast<std::uint8_t>(stage);
     out.tileInputOwningIds[slot] = owningId;
     requiredTc[slot] = tcIdx;
   }
 
-  if (out.tileInputCount == 0u) return out;
+  if (out.tileInputCount == 0u) return reject(SubpassFusionDiagReason::RejectStageMeta);
 
   // Resolve stream-0 vertex bytes and stride for geometry 1:1 proof.
   const std::byte* vertexBytes = nullptr;
@@ -1825,7 +1855,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     stride = drawHeader.stride;
   } else {
     const auto& st0 = s.streams[0];
-    if (!st0.handle || st0.stride == 0u) return out;
+    if (!st0.handle || st0.stride == 0u) return reject(SubpassFusionDiagReason::RejectVertexData);
     stride = st0.stride;
     const std::uint64_t startByte =
         static_cast<std::uint64_t>(st0.offset) +
@@ -1851,7 +1881,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       }
     }
   }
-  if (!vertexBytes || stride == 0u) return out;
+  if (!vertexBytes || stride == 0u) return reject(SubpassFusionDiagReason::RejectVertexData);
 
   // Resolve stream-0 Position / Texcoord byte offsets from VertexDecl or FVF.
   bool foundPos = false;
@@ -1863,7 +1893,9 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
 
   if (s.vertexDeclaration && adapter.resolveVertexDecl) {
     VertexDeclSnapshot decl{};
-    if (!adapter.resolveVertexDecl(adapter.userdata, s.vertexDeclaration, decl)) return out;
+    if (!adapter.resolveVertexDecl(adapter.userdata, s.vertexDeclaration, decl)) {
+      return reject(SubpassFusionDiagReason::RejectVertexData);
+    }
     for (std::uint32_t e = 0u; e < decl.elements.count && e < decl.elements.data.size(); ++e) {
       const auto& el = decl.elements.data[e];
       if (el.stream != 0u || el.method != 0u) continue;
@@ -1899,7 +1931,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       posOffset = 0u;
       off = 12u;
     } else {
-      return out;
+      return reject(SubpassFusionDiagReason::RejectVertexData);
     }
     if ((s.fvf & 0x0010u) != 0u) off += 12u;  // D3DFVF_NORMAL
     if ((s.fvf & 0x0020u) != 0u) off += 4u;   // D3DFVF_PSIZE
@@ -1916,35 +1948,40 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     }
   }
 
-  if (!foundPos) return out;
+  if (!foundPos) return reject(SubpassFusionDiagReason::RejectVertexData);
   if (!s.vertexShader) {
-    if (!posIsPretransformed) return out;
+    if (!posIsPretransformed) return reject(SubpassFusionDiagReason::RejectVertexData);
     for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
       const std::int8_t tc = requiredTc[r];
-      if (tc < 0 || tc >= 8 || uvOffsets[tc] < 0) return out;
+      if (tc < 0 || tc >= 8 || uvOffsets[tc] < 0) {
+        return reject(SubpassFusionDiagReason::RejectVertexData);
+      }
       if (!isPositionTQuadPixelAligned1To1(vertexBytes, vertexByteSize, stride, vertexCount,
                                            posOffset, static_cast<std::uint32_t>(uvOffsets[tc]),
                                            rtWidth, rtHeight)) {
-        return out;
+        return reject(SubpassFusionDiagReason::RejectVertexData);
       }
     }
   } else {
-    if (posIsPretransformed) return out;
+    if (posIsPretransformed) return reject(SubpassFusionDiagReason::RejectVertexData);
     for (std::uint8_t r = 0u; r < out.tileInputCount; ++r) {
       const std::int8_t outTc = requiredTc[r];
-      if (outTc < 0 || outTc >= 8) return out;
+      if (outTc < 0 || outTc >= 8) return reject(SubpassFusionDiagReason::RejectVertexData);
       const std::int8_t inTc = vsUsage.vsPassthroughTexcoord[outTc];
-      if (inTc < 0 || inTc >= 8 || uvOffsets[inTc] < 0) return out;
+      if (inTc < 0 || inTc >= 8 || uvOffsets[inTc] < 0) {
+        return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
+      }
       if (!isNdcPassThroughQuadPixelAligned1To1(vertexBytes, vertexByteSize, stride, vertexCount,
                                                posOffset, posHasW,
                                                static_cast<std::uint32_t>(uvOffsets[inTc]), rtWidth,
                                                rtHeight)) {
-        return out;
+        return reject(SubpassFusionDiagReason::RejectVertexData);
       }
     }
   }
 
   out.eligible = true;
+  out.rejectReason = SubpassFusionDiagReason::None;
   return out;
 }
 

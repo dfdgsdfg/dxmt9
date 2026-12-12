@@ -174,6 +174,8 @@ public:
   bool supportsSubpassFusion() const noexcept override {
     return passLoweringMode_ == PassLoweringMode::Tbdr;
   }
+  void noteSubpassFusionDiag(SubpassFusionDiagReason reason,
+                             std::uint64_t delta = 1u) noexcept override;
   bool resolveSubpassSurfaceMeta(core::Handle surface, SubpassSurfaceMeta& out) const override;
   SubpassDrawFusionCheck inspectSubpassDrawFusion(
       const DirectEncodeState& state, std::uint32_t recordType,
