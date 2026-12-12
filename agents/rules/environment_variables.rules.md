@@ -17,7 +17,7 @@ documented otherwise.
 
 | Domain file | Covers |
 |---|---|
-| [`environment_variables_capture.rules.md`](environment_variables_capture.rules.md) | **Capture / Debug** — frame capture, texture/shader dumps, validation, and **mini-replay** per-draw payload capture. |
+| [`environment_variables_capture.rules.md`](environment_variables_capture.rules.md) | **Capture / Debug** — frame capture, texture/shader dumps, and validation. |
 | [`environment_variables_logging.rules.md`](environment_variables_logging.rules.md) | **Logging / Tracing** — log level, log path, trace switches. |
 | [`environment_variables_perf.rules.md`](environment_variables_perf.rules.md) | **Perf counters** — counter system, per-frame snapshot, and 3DMark05 GT1 perf-probe launcher knobs. |
 | [`environment_variables_present.rules.md`](environment_variables_present.rules.md) | **Present policy** — present-acquire / boundary / latency tuning. |

@@ -84,33 +84,6 @@ diagnostic/Xcode-counter routes, not normal wall-clock FPS samples; use
 `--allow-3dmark05` or `DXMT9_ALLOW_3DMARK05_CAPTURE_LAYER=1` only for a
 deliberate capture run and pair it with a no-gputrace scout for FPS claims.
 
-For render-pass dependency debugging, use the Frame Graph DAG dump as a
-no-Xcode sidecar before escalating to another `.gputrace`. It is an
-observation-only channel on both the traditional and framegraph backends:
-
-```sh
-bash scripts/tools/run_3dmark05_perf_probe.sh \
-  --suffix <tag> --frame <N> --no-gputrace --timeout 120 \
-  --dump-framegraph-dag \
-  --framegraph-dag-frame <N> \
-  --framegraph-dag-frame-radius 2 \
-  --framegraph-dag-formats json,mermaid \
-  --framegraph-dag-optimize passcoalesce
-# Add --framegraph-dag-draws when JSON draw ownership is needed.
-```
-
-Do not leave the DAG frame filter unset on 3DMark05 unless you are deliberately
-collecting a flood of chunks. The wrapper stores raw dumps under
-`traces/<app-runid>/analysis/dag` and writes combined
-`framegraph-dag-summary.{md,csv}` / `framegraph-dag-candidates.csv`, plus
-stage-specific `framegraph-dag-preopt-*` and `framegraph-dag-postopt-*`
-summaries. Use pre-opt candidates to find legal-looking coalesce targets, and
-post-opt summaries to confirm the analysis optimizer removed those re-entry
-pairs from the exported DAG.
-Interpret `--framegraph-dag-optimize passcoalesce` as a structural proof of
-candidate coalescing only; production encode still has to be verified
-separately by byte-equal output and Xcode counters.
-
 ```sh
 # capture (no-gputrace scout = 120s, .gputrace/Xcode candidate = 420s)
 bash scripts/tools/run_3dmark05_perf_probe.sh \
@@ -163,21 +136,13 @@ the active Wine unix `winemetal_dxmt9.so` before reading FPS or route timing.
 | Accepted / explicit index-cache opt | `--optimize-opaque-depth-index-cache[-min-gain-pct]` + `--require-opaque-depth-index-cache-proof`; explicit-tolerance screen-blend `--optimize-screen-blend-index-cache[-min-gain-pct]` + `--require-screen-blend-cache-proof` + `--semantic-image-policy exact|lsb1` | `index-cache-locality.md` |
 | Const / cbuf upload | encoder-breakdown cbuf class/field rows | `const-upload.md` |
 | Render-pass store policy | `--aggressive-color-dontcare` (`DXMT9_AGGRESSIVE_COLOR_DONTCARE`), `--aggressive-depth-dontcare` (`DXMT9_AGGRESSIVE_DEPTH_DONTCARE`) | `render-pass-store.md` |
-| Attachment pixel-format view | `--suppress-rt-pixel-format-view`, `--suppress-x8-rt-pixel-format-view`, `--x8-shader-alpha-fill` | `attachment-pixelformat.md` |
-| Mini-replay + bisection | `--dump-indexed-geometry[-cbufs]` (`-vs`/`-ps`/`-max-draws`), `--dump-depth-attachment-{handle,seq,enc,path}` (`DXMT9_DUMP_DEPTH_ATTACHMENT_*`), then `run_3dmark05_mini_replay.py --primitive-order {reverse-triangles,sort-min-index,sort-max-index,cache-opt-lru32,cache-opt-lru64} --vertex-order {original,first-reference,scatter} --draw-order {original,reverse} --depth-input <sidecar>` | `mini-replay-bisection.md` |
+| Attachment pixel-format view | `--suppress-rt-pixel-format-view`, `--suppress-x8-rt-pixel-format-view`, `--x8-shader-alpha-fill` | `attachment-pixelformat` |
 
-Flag names above are taken from `run_3dmark05_perf_probe.sh --help` and
-`run_3dmark05_mini_replay.py --help`; the wrapper exposes many more
-scoped `-row/-rows/-class/-classes` variants and `--require-*` proof
-gates (see [Xcode exports](xcode-counters.md) and the full `--help`). Mini-replay selects encoder
-draws via the dumped manifest, not a draw-index flag — use
-`--primitive-order` / `--vertex-order` / `--draw-order` / `--depth-input`
-for A/B probes. The `--vertex-order` lanes reorder vertex storage and
-rewrite indices to match, so they are bit-exact permutations that must
-produce a pixel-identical image: gate them by comparing the color-output
-hash against the `original` lane, and treat a mismatch as a remap bug
-rather than a finding. `--primitive-order` lanes legitimately differ.
+Flag names above are taken from `run_3dmark05_perf_probe.sh --help`; the
+wrapper exposes additional scoped `-row/-rows/-class/-classes` variants and
+`--require-*` proof gates (see [Xcode exports](xcode-counters.md) and the full
+`--help`).
 
-See also: `docs/perfomance/overview-3dmark05-gt1.md` (experiment
-knowledge graph) and `agents/rules/environment_variables.rules.md`
-(every `DXMT*`/`DXMT9*` knob these flags set).
+See also: `docs/perfomance/overview.md` and
+`agents/rules/environment_variables.rules.md` (every `DXMT*`/`DXMT9*` knob
+these flags set).

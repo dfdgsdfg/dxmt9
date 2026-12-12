@@ -51,15 +51,14 @@ participates in:
 |---|---|---|
 | `runner` | `scripts/run_apps/run_experiment.py`, the catalogue launchers under `experiments/launchers/`, `scripts/run_apps/*.sh`, `scripts/run_suites/*` | `build-stage`, `run-capture` |
 | `probe` | `scripts/tools/run_3dmark05_perf_probe.sh`, `scripts/tools/run_with_wine_metal_capture_layer.sh`, `scripts/tools/run_3dmark05_system_trace_sidecar.sh` | `run-capture`, `dump-extract` |
-| `replay` | The implemented `draw-slice` scripts: `scripts/tools/build_3dmark05_mini_replay_manifest.py`, `scripts/tools/plan_3dmark05_mini_replay.py`, `scripts/tools/run_3dmark05_mini_replay.py`; plus the planned `frame-tape`/`sequence-tape` capture validator and production-path replayer specified in `replay/spec.md` §8 | `run-capture`, `dump-extract`, `offline-replay` |
-| `reduce` | the `scripts/tools/summarize_*` that read dxmt9's own logs, including `summarize_3dmark05_perf.py`, `summarize_index_cache_runtime.py`, `summarize_framegraph_dag.py` | `log-reduce` |
+| `reduce` | the `scripts/tools/summarize_*` that read dxmt9's own logs, including `summarize_3dmark05_perf.py`, `summarize_index_cache_runtime.py` | `log-reduce` |
 | `join` | `scripts/tools/finalize_3dmark05_perf_probe.sh`, `scripts/tools/summarize_xcode_encoder_counters.py`, `scripts/tools/summarize_xctrace_metal_intervals.py`, `scripts/tools/summarize_xctrace_cpu_threads.py` | `external-join` |
 | `gate` | `scripts/tools/compare_*`, `scripts/tools/analyze_xcode_replay_variance.py` | `compare-gate` |
 | `audit` | `scripts/check/*` | `record` |
 
 **`reduce` versus `join`.** A summariser belongs to `reduce` when its
-input is a dxmt9-produced log — a `[dxmt9-perf*]` stderr line, a
-`result.json`, a `DXMT9_RENDERER_DUMP_DAG` JSON file. A summariser
+input is a dxmt9-produced log — a `[dxmt9-perf*]` stderr line or a
+`result.json`. A summariser
 belongs to `join` when its input is an external tool's export — an
 Xcode "Export Encoder Counters" CSV, an `xctrace` XML/TSV export.
 The distinction is the origin of the input artifact, not the shape of

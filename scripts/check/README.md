@@ -14,14 +14,9 @@ Validation and audit scripts. Entries are wired into Meson tests under
   reports current pass/fail status (test
   `dxmt9-d3d9-conformance-status-report`).
 - `verify_tla.sh` — checks the exact active DirectWireEncode, PE, queue,
-  resource, lock, encoder, WSI, query and tracing suite: 37 safety + 4 progress +
-  98 expected counterexamples = 139 configurations (test `dxmt9-verify-tla`).
-  See `specs/verification/spec.md` for the complete inventory. Retired replay,
-  final-slot, tape, session and parallel-provider models are not run.
-- `check_direct_prefix_prepare.py` — pins the private suffix-prepare capability
-  factory, queue guards, live identity fields and shared gate/model spellings;
-  four source mutations test the structural audit itself (test
-  `dxmt9-direct-prefix-prepare-binding`). This is not a C++ concurrency proof.
+  resource, lock, encoder, WSI, query and tracing suite: 78 safety + 4 progress +
+  192 expected counterexamples = 274 configurations (test `dxmt9-verify-tla`).
+  See `specs/verification/spec.md` for the complete inventory.
 - `gen_pe_transition_table.py` — generates or checks the TLA translation of
   the production PE recorder transition table; `verify_tla.sh` rejects stale
   output before starting TLC.

@@ -57,7 +57,7 @@ separate acquisition and qualified joins.
 
 ## Structural renderer evidence
 
-DAG, framegraph, draw/encoder, PSO and resource diagnostics project bounded owned
+Draw/encoder, PSO and resource diagnostics project bounded owned
 structural records at their existing observation site. Native source keys link
 to directly imported SQLite rows without requiring a successful intermediate
 JSON/CSV file. Preserve field order, exact integers, record identity, completeness

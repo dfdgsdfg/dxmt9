@@ -1,9 +1,9 @@
 # tests/native/backend
 
-Metal backend specs — descriptor/key transforms, render-pass actions, queue
-observer, and Apple-Silicon Stage 2 features (argbuf hybrid, tile FFP, MTLHeap
-pooling). Most are CPU-only; a few hold `WMT::Reference<>` defaults so
-NSObject release symbols link against winemetal.
+Metal 4 backend specs — DirectWire GPU oracles, TBDR pass fusion, descriptor/key
+transforms, render-pass actions, queue observer, and MTLHeap pooling. Most are
+CPU-only; a few hold `WMT::Reference<>` defaults so NSObject release symbols
+link against winemetal.
 
 | Spec | Covers (R-* anchor) |
 |------|---------------------|
@@ -13,10 +13,7 @@ NSObject release symbols link against winemetal.
 | `resource_lifetime_spec.cpp` | Initializer/reference lifetime truth tables plus direct HandleArena ABA reuse (`R-VERIF-3.1`–`3.4`) |
 | `resource_hazard_spec.cpp` | Encoder hazard FSM via fake backend (`R-BACK-2.14-2.28`, `R-VERIF-4.4`) |
 | `allocation_counter_spec.cpp` | Real perf-counter emission for Metal buffer allocations (wrapped via `assert_perf_counters`) (`R-BENCH-2.5`) |
-| `metalcapture_spec.cpp` | MetalCapture marker placement + counter |
 | `heap_pooling_spec.cpp` | MTLHeap small-resource pooling classify + lifetime (`R-BACK-5.9, 5.10, 14.*`) |
-| `tile_ffp_selector_spec.cpp` | Tile-shader FFP capability gate + per-pass selector (`R-BACK-13.*`) |
-| `tile_ffp_msl_spec.cpp` | Tile-FFP MSL emitter source contract |
 | `wave5_metal_hw_opt_prop_spec.mm` | Untracked heap/mirror dedup, memoryless depth/load-action, and function-constant PSO specialization property & GPU oracle tests |
 | `wave6_metal4_backend_prop_spec.mm` | Metal 4 command-allocator ring property tests, live Metal 4 GPU oracle, allocator stress, and offscreen present |
 
