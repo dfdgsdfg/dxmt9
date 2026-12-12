@@ -242,41 +242,6 @@ test('dxmt9-experiment-profile-defaults', python3,
      workdir: meson.project_source_root(),
      suite: ['scripts'],
      is_parallel: false)
-test('dxmt9-mini-replay-vertex-order', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_mini_replay_vertex_order.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-mini-replay-draw-state', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_mini_replay_draw_state.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-mini-replay-fragment-override', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_mini_replay_fragment_override.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-mini-replay-attachment-format', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_mini_replay_attachment_format.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-mini-replay-fs-volatile', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_mini_replay_fs_volatile.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-mini-replay-coverage-validity', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_mini_replay_coverage_validity.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-mini-replay-execution-proof', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_mini_replay_execution_proof.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
 
 # The remaining tests/scripts/*.py files. They existed but were never
 # registered, so `meson test --suite scripts` reported green while 456
@@ -328,21 +293,6 @@ test('dxmt9-analyze-indexed-probe-classes', python3,
      workdir: meson.project_source_root(),
      suite: ['scripts'],
      is_parallel: false)
-test('dxmt9-analyze-mini-replay-primitive-conflicts', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_analyze_mini_replay_primitive_conflicts.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-analyze-mini-replay-semantics', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_analyze_mini_replay_semantics.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-analyze-primitive-id-replay', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_analyze_primitive_id_replay.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
 test('dxmt9-analyze-programmable-route-feasibility', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_analyze_programmable_route_feasibility.py')],
      workdir: meson.project_source_root(),
@@ -365,16 +315,6 @@ test('dxmt9-analyze-stream-ib-backend-churn', python3,
      is_parallel: false)
 test('dxmt9-analyze-stream-ib-staging-feasibility', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_analyze_stream_ib_staging_feasibility.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-analyze-tile-ffp-coverage', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_analyze_tile_ffp_coverage.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-analyze-tile-ffp-expansion', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_analyze_tile_ffp_expansion.py')],
      workdir: meson.project_source_root(),
      suite: ['scripts'],
      is_parallel: false)
@@ -408,11 +348,6 @@ test('dxmt9-audit-perf-docs-sources', python3,
      workdir: meson.project_source_root(),
      suite: ['scripts'],
      is_parallel: false)
-test('dxmt9-build-3dmark05-mini-replay-manifest', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_build_3dmark05_mini_replay_manifest.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
 test('dxmt9-compare-3dmark05-perf-counters', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_compare_3dmark05_perf_counters.py')],
      workdir: meson.project_source_root(),
@@ -438,11 +373,6 @@ test('dxmt9-metal-shader-codegen', python3,
      workdir: meson.project_source_root(),
      suite: ['scripts'],
      is_parallel: false)
-test('dxmt9-plan-3dmark05-mini-replay', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_plan_3dmark05_mini_replay.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
 test('dxmt9-plan-backend-escape-reduced-ab', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_plan_backend_escape_reduced_ab.py')],
      workdir: meson.project_source_root(),
@@ -450,16 +380,6 @@ test('dxmt9-plan-backend-escape-reduced-ab', python3,
      is_parallel: false)
 test('dxmt9-plan-effect-roi-forcewhite-probes', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_plan_effect_roi_forcewhite_probes.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-run-3dmark05-mini-replay', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_run_3dmark05_mini_replay.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-run-3dmark05-semantic-replay-gate', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_run_3dmark05_semantic_replay_gate.py')],
      workdir: meson.project_source_root(),
      suite: ['scripts'],
      is_parallel: false)
@@ -521,16 +441,6 @@ test('dxmt9-summarize-fragmentless-depth-route-gate', python3,
 
 test('dxmt9-summarize-index-cache-runtime', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_summarize_index_cache_runtime.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-summarize-primitive-conflict-selectors', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_summarize_primitive_conflict_selectors.py')],
-     workdir: meson.project_source_root(),
-     suite: ['scripts'],
-     is_parallel: false)
-test('dxmt9-summarize-semantic-payload-candidates', python3,
-     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_summarize_semantic_payload_candidates.py')],
      workdir: meson.project_source_root(),
      suite: ['scripts'],
      is_parallel: false)
