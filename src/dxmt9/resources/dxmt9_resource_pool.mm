@@ -364,7 +364,7 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
     WMTBufferInfo info{};
     constexpr u64 kUmaRemapPageBytes = 16384u;
     const bool wantsPageAlignedUma =
-        (record.isManagedVersioned && desc.size >= 4096u) ||
+        (record.isManagedVersioned && desc.size > 0u) ||
         (record.isDynamicRename && (desc.usage & core::UsageWriteOnly) != 0u &&
          desc.size >= 256u && desc.size <= 4u * 1024u * 1024u);
     info.length = wantsPageAlignedUma
@@ -1818,7 +1818,7 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
   // block on GPU completion; the spec explicitly requires growth over
   // wait.
   constexpr u64 kUmaRemapPageBytes = 16384u;
-  const bool wantsPageAlignedUma = record.isManagedVersioned && record.desc.size >= 4096u;
+  const bool wantsPageAlignedUma = record.isManagedVersioned && record.desc.size > 0u;
   const u64 allocLen =
       wantsPageAlignedUma
           ? ((record.desc.size + kUmaRemapPageBytes - 1u) & ~(kUmaRemapPageBytes - 1u))

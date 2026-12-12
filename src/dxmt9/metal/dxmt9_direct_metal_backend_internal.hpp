@@ -508,19 +508,31 @@ private:
     std::size_t slot = 0u;
     std::uint64_t fallbackSeq = 0u;
   };
+  struct StageBoundarySample {
+    void* heap = nullptr;  // borrowed from cbTimestampHeaps_ for this CB
+    std::size_t startSlot = 0u;
+    std::size_t endSlot = 0u;
+    std::uint32_t stageKind = 1u;  // 1 = RenderPass, 2 = Blit/Compute
+  };
   std::shared_ptr<TimestampHeapPool> timestampHeapPool_ = std::make_shared<TimestampHeapPool>();
   void* activeCbTimestampHeap_ =
       nullptr;  // retained id<MTL4CounterHeap> owned by cbTimestampHeaps_
   std::size_t activeCbTimestampNextSlot_ = 0u;
   std::vector<void*> cbTimestampHeaps_;
   std::vector<TimestampContribution> timestampContributions_;
+  std::vector<StageBoundarySample> stageBoundarySamples_;
+  void* activePassStageHeap_ = nullptr;
+  std::size_t activePassStageStartSlot_ = 0u;
   bool ensureCbTimestampHeap();
   void recordTimestampQuery(query::TimestampResultRef result, bool inPass,
                             std::uint64_t fallbackSeq) noexcept;
-  static void resolveTimestampContributions(const std::shared_ptr<TimestampHeapPool>& pool,
-                                            std::vector<void*>&& heaps,
-                                            const std::vector<TimestampContribution>& contributions,
-                                            bool completedOk) noexcept;
+  void beginStageBoundaryTimestamp(void* renderEncoder4, std::uint32_t stageKind) noexcept;
+  void endStageBoundaryTimestamp(void* renderEncoder4, std::uint32_t stageKind) noexcept;
+  static void resolveTimestampContributions(
+      const std::shared_ptr<TimestampHeapPool>& pool, std::vector<void*>&& heaps,
+      const std::vector<TimestampContribution>& contributions,
+      const std::vector<StageBoundarySample>& stageSamples, std::uint64_t queueOwner,
+      std::uint64_t seq, std::uint64_t cbTraceId, bool completedOk) noexcept;
   static void pinInlineStagingResidency(ResidencySetTracker& residency,
                                         const resources::Pool::StagingCopy& sc) noexcept;
   static void unpinInlineStagingResidency(
@@ -640,6 +652,7 @@ private:
     std::vector<OcclusionContribution> contributions;
     std::vector<VisibilityBufferSlice> visBuffers;
     std::vector<TimestampContribution> tsContributions;
+    std::vector<StageBoundarySample> stageSamples;
     std::vector<void*> tsHeaps;
     std::vector<resources::Pool::StagingCopy> inlineCopies;
   };

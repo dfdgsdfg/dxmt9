@@ -183,6 +183,12 @@ Metal4Context::~Metal4Context() {
         }
       }
       allocators_.clear();
+      for (void*& rawBlock : feedbackHandlerBlocks_) {
+        if (rawBlock) {
+          [(__bridge id)rawBlock release];
+          rawBlock = nullptr;
+        }
+      }
       if (vsTable_) {
         [(__bridge id<MTL4ArgumentTable>)vsTable_ release];
         vsTable_ = nullptr;
@@ -392,28 +398,65 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
       auto* state = acquireFeedbackSlot(seq, onComplete);
 
       MTL4CommitOptions* opts = [[MTL4CommitOptions alloc] init];
-      [opts addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
-        NSError* fbErr = feedback.error;
-        const bool ok = (fbErr == nil);
-        if (!ok) {
-          NSString* descStr = [fbErr description];
-          util::logf(util::LogLevel::Error, "dxmt9-metal4",
-                     "commit seq=%llu feedback error: domain=%s code=%ld desc=%s",
-                     static_cast<unsigned long long>(state->seq),
-                     fbErr.domain ? fbErr.domain.UTF8String : "nil", static_cast<long>(fbErr.code),
-                     descStr ? descStr.UTF8String : "unknown");
+      if (opts) {
+        if (state->poolIndex >= 0 &&
+            static_cast<std::size_t>(state->poolIndex) < kFeedbackPoolSize) {
+          void*& cachedBlock =
+              feedbackHandlerBlocks_[static_cast<std::size_t>(state->poolIndex)];
+          if (!cachedBlock) {
+            CommitFeedbackSlot* fixedSlot =
+                &feedbackPool_[static_cast<std::size_t>(state->poolIndex)];
+            MTL4CommitFeedbackHandler handler = [^(id<MTL4CommitFeedback> feedback) {
+              NSError* fbErr = feedback.error;
+              const bool ok = (fbErr == nil);
+              if (!ok) {
+                NSString* descStr = [fbErr description];
+                util::logf(util::LogLevel::Error, "dxmt9-metal4",
+                           "commit seq=%llu feedback error: domain=%s code=%ld desc=%s",
+                           static_cast<unsigned long long>(fixedSlot->seq),
+                           fbErr.domain ? fbErr.domain.UTF8String : "nil",
+                           static_cast<long>(fbErr.code),
+                           descStr ? descStr.UTF8String : "unknown");
+              }
+              const double gpuStart = feedback.GPUStartTime;
+              const double gpuEnd = feedback.GPUEndTime;
+              Metal4Context* ctx = fixedSlot->ctx;
+              const std::uint64_t fbSeq = fixedSlot->seq;
+              const CommitCompletionCallback cbFn = fixedSlot->onComplete;
+              ctx->releaseFeedbackSlot(fixedSlot);
+              ctx->finishCommitFeedback(fbSeq, ok, gpuStart, gpuEnd, cbFn);
+            } copy];
+            cachedBlock = (void*)handler;  // retained (+1), released in ~Metal4Context()
+          }
+          [opts addFeedbackHandler:(__bridge MTL4CommitFeedbackHandler)cachedBlock];
+        } else {
+          [opts addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
+            NSError* fbErr = feedback.error;
+            const bool ok = (fbErr == nil);
+            if (!ok) {
+              NSString* descStr = [fbErr description];
+              util::logf(util::LogLevel::Error, "dxmt9-metal4",
+                         "commit seq=%llu feedback error: domain=%s code=%ld desc=%s",
+                         static_cast<unsigned long long>(state->seq),
+                         fbErr.domain ? fbErr.domain.UTF8String : "nil",
+                         static_cast<long>(fbErr.code),
+                         descStr ? descStr.UTF8String : "unknown");
+            }
+            const double gpuStart = feedback.GPUStartTime;
+            const double gpuEnd = feedback.GPUEndTime;
+            Metal4Context* ctx = state->ctx;
+            const std::uint64_t fbSeq = state->seq;
+            const CommitCompletionCallback cbFn = state->onComplete;
+            ctx->releaseFeedbackSlot(state);
+            ctx->finishCommitFeedback(fbSeq, ok, gpuStart, gpuEnd, cbFn);
+          }];
         }
-        const double gpuStart = feedback.GPUStartTime;
-        const double gpuEnd = feedback.GPUEndTime;
-        Metal4Context* ctx = state->ctx;
-        const std::uint64_t fbSeq = state->seq;
-        const CommitCompletionCallback cbFn = state->onComplete;
-        ctx->releaseFeedbackSlot(state);
-        ctx->finishCommitFeedback(fbSeq, ok, gpuStart, gpuEnd, cbFn);
-      }];
+      }
 
       [q commit:&cb count:1 options:opts];
-      [opts release];
+      if (opts) {
+        [opts release];
+      }
 
       if (mtlDrawable) {
         [q signalDrawable:mtlDrawable];

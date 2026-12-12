@@ -1756,6 +1756,44 @@ void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, ui
   }
 }
 
+void record_gpu_stage_boundary_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
+                                      uint32_t stage_kind, uint64_t start_ticks,
+                                      uint64_t end_ticks, bool ok) noexcept {
+  if (!enabled()) return;
+  Session& s = session();
+  if (!s.gpu_active.load(std::memory_order_acquire)) return;
+  if (!ok || start_ticks == 0u || end_ticks <= start_ticks) return;
+  const uint64_t dev_gen = s.gpu_device_generation.load(std::memory_order_acquire);
+  const uint64_t res_ns = clock_resolution_ns();
+  TraceEvent pair[2]{};
+  pair[0].timestamp_ns = start_ticks;
+  pair[0].work_id = work_id;
+  pair[0].scope_id = cb_id;
+  pair[0].arg0 = queue_owner;
+  pair[0].arg1 = stage_kind;
+  pair[0].related_owner_id = queue_owner;
+  pair[0].device_generation = dev_gen;
+  pair[0].lane_id = queue_owner;
+  pair[0].source_timestamp = start_ticks;
+  pair[0].source_clock_id = trace::gpu::kMetalGpuCounterClockId;
+  pair[0].calibration_id = 0u;
+  pair[0].calibration_scale = 1.0;
+  pair[0].calibration_offset = 0.0;
+  pair[0].calibration_resolution_ns = res_ns;
+  pair[0].event_id = static_cast<uint16_t>(EventId::GpuStageBegin);
+  pair[0].category = static_cast<uint8_t>(Category::Gpu);
+  pair[0].phase = static_cast<uint8_t>(Phase::Begin);
+
+  pair[1] = pair[0];
+  pair[1].timestamp_ns = end_ticks;
+  pair[1].source_timestamp = end_ticks;
+  pair[1].event_id = static_cast<uint16_t>(EventId::GpuStageEnd);
+  pair[1].phase = static_cast<uint8_t>(Phase::End);
+
+  s.gpu_valid_samples.fetch_add(1u, std::memory_order_relaxed);
+  (void)emit_batch(std::span<const TraceEvent>(pair, 2));
+}
+
 void counter(Category category, Metric metric, uint64_t value, uint64_t owner,
              uint64_t work) noexcept {
   if (value > static_cast<uint64_t>(INT64_MAX)) {

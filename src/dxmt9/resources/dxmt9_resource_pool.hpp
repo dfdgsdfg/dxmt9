@@ -70,7 +70,7 @@
 //      - A concurrent worker-driven reclaim of some OTHER record is safe on
 //        the arena's own terms, not the queue mutex's: each probe holds
 //        HandleArena's shared lock, `gcArena` takes its unique lock, and slot
-//        storage is a pointer-stable `std::deque` (R-VERIF-3.4, below).
+//        storage is a pointer-stable paged lock-free array (R-VERIF-3.4, below).
 //
 //    (3) THE MAP FAST PATH — `mapWaitSeqId` + `finalizeBufferMap` when
 //    `mapWaitSeqId` returned 0 (design T2c). Also outside the queue mutex.
@@ -114,8 +114,9 @@
 //    cross-buffer consistency requirement, breaks this and must re-derive it.
 //
 //  * **Lookup ops** (`findBuffer`/`findTexture`/`findSurface`) may be
-//    called without the queue mutex. HandleArena serializes its own slot
-//    metadata with a shared mutex, so encoder-side lookups do not race
+//    called without the queue mutex. HandleArena's `find()` and `findCached()`
+//    are wait-free lock-free via atomic page pointers + acquire/release
+//    generation-tagged slot metadata, so encoder-side lookups never contend
 //    with PE-thread insert/reclaim even though `encodeChunk` runs with
 //    `CommandQueue::mutex_` released.
 //
@@ -123,10 +124,9 @@
 //    stays valid for the entire lifetime of a single `encodeChunk`
 //    even if a PE-thread `createBuffer`/`createTexture` runs in
 //    parallel. Two reasons:
-//      - `HandleArena::slots_` is a `std::deque`, whose `push_back`
-//        preserves every previously-handed-out element address. Arena
-//        mutation is serialized against lookup before the pointer is
-//        handed out.
+//      - `HandleArena::pages_` allocates fixed-size heap pages whose element
+//        addresses never relocate for the lifetime of the arena, and new slots
+//        are published release-after-init via atomic `Slot::tag`.
 //      - The TLA+ `NoUseAfterFree` invariant guarantees a record is
 //        not released into the free list while its `lastUsedSeqId`
 //        is ahead of the GPU-completed watermark; chunk N's encoder
@@ -165,7 +165,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -496,6 +495,16 @@ class HandleArena {
 public:
   using RecordType = Record;
 
+  HandleArena() = default;
+  HandleArena(const HandleArena&) = delete;
+  HandleArena& operator=(const HandleArena&) = delete;
+  ~HandleArena() {
+    for (auto& pageAtom : pages_) {
+      Page* p = pageAtom.exchange(nullptr, std::memory_order_acq_rel);
+      delete p;
+    }
+  }
+
   core::Handle insert(Record&& record) {
     std::unique_lock lock(mutex_);
     EpochWriteGuard epochGuard(structureEpoch_);
@@ -504,72 +513,92 @@ public:
       index = freeList_.back();
       freeList_.pop_back();
     } else {
-      if (slots_.size() >= static_cast<std::size_t>(std::numeric_limits<u32>::max())) {
+      const u32 curAllocated = allocatedSlots_.load(std::memory_order_relaxed);
+      if (curAllocated >= kMaxTotalSlots) {
         return {};
       }
-      index = static_cast<u32>(slots_.size());
-      slots_.push_back({});
+      const u32 pageIdx = curAllocated >> kPageShift;
+      if (pages_[pageIdx].load(std::memory_order_relaxed) == nullptr) {
+        pages_[pageIdx].store(new Page{}, std::memory_order_release);
+      }
+      index = curAllocated;
+      allocatedSlots_.store(curAllocated + 1u, std::memory_order_release);
     }
 
-    auto& slot = slots_[index];
+    auto& slot = slotAtUnlocked(index);
     if (slot.generation == 0) {
       slot.generation = 1;
     }
     slot.record.emplace(std::move(record));
+    // Release-publish live tag AFTER constructing slot.record so wait-free
+    // readers observing `tag == (gen << 1) | 1` always see a valid Record.
+    slot.tag.store((static_cast<u64>(slot.generation) << 1u) | 1ull, std::memory_order_release);
     return core::Handle{encode(index, slot.generation)};
   }
 
+  // Wait-free lock-free lookup over pointer-stable 256-slot pages.
+  // Eliminates shared_mutex acquisition on hot resource resolution.
   Record* find(u64 handleValue) noexcept {
-    if (!decode(handleValue)) {
+    const auto decoded = decode(handleValue);
+    if (!decoded) {
       return nullptr;
     }
-    // The lock protects decoding and slot resolution only. Pointer-stable
-    // deque storage plus the resource-lifetime protocol keeps the returned
-    // address valid; callers do not retain this shared lock while reading.
-    std::shared_lock lock(mutex_);
-    return findUnlocked(handleValue);
+    const u32 pageIdx = decoded->index >> kPageShift;
+    if (pageIdx >= kMaxPages) {
+      return nullptr;
+    }
+    Page* page = pages_[pageIdx].load(std::memory_order_acquire);
+    if (!page) {
+      return nullptr;
+    }
+    Slot& slot = page->slots[decoded->index & kPageMask];
+    const u64 expectedTag = (static_cast<u64>(decoded->generation) << 1u) | 1ull;
+    if (slot.tag.load(std::memory_order_acquire) != expectedTag) {
+      return nullptr;
+    }
+    Record* rec = &*slot.record;
+    if (slot.tag.load(std::memory_order_acquire) != expectedTag) {
+      return nullptr;
+    }
+    return rec;
   }
 
   const Record* find(u64 handleValue) const noexcept {
-    if (!decode(handleValue)) {
-      return nullptr;
-    }
-    std::shared_lock lock(mutex_);
-    return findUnlocked(handleValue);
+    return const_cast<HandleArena*>(this)->find(handleValue);
   }
 
-  // Encode-thread fast path (verified in LockFreeHandleCache.tla). When no
-  // structural/reclaim/backing mutation has bumped `structureEpoch_`, hits
-  // resolve lock-free after pre/post even-epoch validation.
+  // Encode-thread fast path (verified in LockFreeHandleCache.tla). Both L0
+  // hits AND misses resolve wait-free over pointer-stable pages with zero
+  // shared_mutex acquisition; L0 cache refreshes only when structureEpoch_ is
+  // stable and even.
   Record* findCached(u64 handleValue, HandleEncodeCache<Record>& cache) noexcept {
     if (!decode(handleValue)) {
       return nullptr;
     }
-    if (cache.ownerArena == this) {
-      const u64 e0 = structureEpoch_.load(std::memory_order_acquire);
-      if ((e0 & 1u) == 0u && e0 == cache.observedEpoch) {
-        const auto& entry = cache.entries[HandleEncodeCache<Record>::slotIndex(handleValue)];
-        if (entry.gen == cache.cacheGen && entry.handle == handleValue) {
-          std::atomic_thread_fence(std::memory_order_acquire);
-          if (structureEpoch_.load(std::memory_order_acquire) == e0) {
-            return entry.record;
-          }
+    const u64 e0 = structureEpoch_.load(std::memory_order_acquire);
+    if (cache.ownerArena == this && (e0 & 1u) == 0u && e0 == cache.observedEpoch) {
+      const auto& entry = cache.entries[HandleEncodeCache<Record>::slotIndex(handleValue)];
+      if (entry.gen == cache.cacheGen && entry.handle == handleValue) {
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (structureEpoch_.load(std::memory_order_acquire) == e0) {
+          return entry.record;
         }
       }
     }
-    std::shared_lock lock(mutex_);
-    Record* rec = findUnlocked(handleValue);
-    const u64 eLocked = structureEpoch_.load(std::memory_order_acquire);
-    if (cache.ownerArena != this || eLocked != cache.observedEpoch) {
-      cache.invalidate();
-      cache.ownerArena = this;
-      cache.observedEpoch = eLocked;
-    }
-    if (rec && (eLocked & 1u) == 0u) {
-      auto& entry = cache.entries[HandleEncodeCache<Record>::slotIndex(handleValue)];
-      entry.handle = handleValue;
-      entry.record = rec;
-      entry.gen = cache.cacheGen;
+    Record* rec = find(handleValue);
+    const u64 e1 = structureEpoch_.load(std::memory_order_acquire);
+    if ((e0 & 1u) == 0u && e0 == e1) {
+      if (cache.ownerArena != this || e1 != cache.observedEpoch) {
+        cache.invalidate();
+        cache.ownerArena = this;
+        cache.observedEpoch = e1;
+      }
+      if (rec) {
+        auto& entry = cache.entries[HandleEncodeCache<Record>::slotIndex(handleValue)];
+        entry.handle = handleValue;
+        entry.record = rec;
+        entry.gen = cache.cacheGen;
+      }
     }
     return rec;
   }
@@ -796,7 +825,7 @@ public:
         return false;
       }
       record->destroyPending = true;
-      auto& slot = slots_[decoded->index];
+      auto& slot = slotAtUnlocked(decoded->index);
       if (canReclaimRecord(record->destroyPending, record->lastUsedSeqId, completedSeqId)) {
         EpochWriteGuard epochGuard(structureEpoch_);
         beforeErase(*record);
@@ -823,15 +852,16 @@ public:
     return withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() {
       std::size_t reclaimedCount = 0u;
       std::optional<EpochWriteGuard> epochGuard;
+      const u32 totalSlots = allocatedSlots_.load(std::memory_order_relaxed);
       std::size_t i = 0u;
       while (i < pendingDestroySlots_.size()) {
         const u32 index = pendingDestroySlots_[i];
-        if (index >= slots_.size()) {
+        if (index >= totalSlots) {
           pendingDestroySlots_[i] = pendingDestroySlots_.back();
           pendingDestroySlots_.pop_back();
           continue;
         }
-        auto& slot = slots_[index];
+        auto& slot = slotAtUnlocked(index);
         if (!slot.record || !slot.record->destroyPending) {
           slot.pendingDestroyTracked = false;
           pendingDestroySlots_[i] = pendingDestroySlots_.back();
@@ -861,8 +891,9 @@ public:
   void reclaimCompleted(u64 completedSeqId, BeforeErase&& beforeErase) {
     withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() {
       std::optional<EpochWriteGuard> epochGuard;
-      for (std::size_t i = 0; i < slots_.size(); ++i) {
-        auto& slot = slots_[i];
+      const u32 totalSlots = allocatedSlots_.load(std::memory_order_relaxed);
+      for (u32 i = 0u; i < totalSlots; ++i) {
+        auto& slot = slotAtUnlocked(i);
         if (!slot.record) {
           continue;
         }
@@ -874,7 +905,7 @@ public:
             epochGuard.emplace(structureEpoch_);
           }
           beforeErase(record);
-          releaseSlot(static_cast<u32>(i));
+          releaseSlot(i);
         }
       }
     });
@@ -884,12 +915,22 @@ public:
   void clear(BeforeErase&& beforeErase) noexcept {
     std::unique_lock lock(mutex_);
     EpochWriteGuard epochGuard(structureEpoch_);
-    for (auto& slot : slots_) {
+    const u32 totalSlots = allocatedSlots_.load(std::memory_order_relaxed);
+    for (u32 i = 0u; i < totalSlots; ++i) {
+      auto& slot = slotAtUnlocked(i);
+      slot.tag.store(0u, std::memory_order_release);
       if (slot.record) {
         beforeErase(*slot.record);
+        slot.record.reset();
       }
+      slot.pendingDestroyTracked = false;
+      slot.generation = nextGeneration(slot.generation);
     }
-    slots_.clear();
+    allocatedSlots_.store(0u, std::memory_order_release);
+    for (auto& pageAtom : pages_) {
+      Page* p = pageAtom.exchange(nullptr, std::memory_order_acq_rel);
+      delete p;
+    }
     freeList_.clear();
     pendingDestroySlots_.clear();
     pendingDestroyCount_.store(0u, std::memory_order_release);
@@ -954,11 +995,32 @@ private:
     u32 generation = 0;
   };
 
+  static constexpr u32 kPageShift = 8u;
+  static constexpr u32 kPageSize = 1u << kPageShift;  // 256 slots/page
+  static constexpr u32 kPageMask = kPageSize - 1u;
+  static constexpr std::size_t kMaxPages = 4096u;  // 1,048,576 concurrent slots
+  static constexpr u32 kMaxTotalSlots = static_cast<u32>(kMaxPages * kPageSize);
+
   struct Slot {
+    std::atomic<u64> tag{0u};  // (generation << 1) | liveBit
     std::optional<Record> record;
     u32 generation = 1;
     bool pendingDestroyTracked = false;
   };
+
+  struct Page {
+    std::array<Slot, kPageSize> slots{};
+  };
+
+  Slot& slotAtUnlocked(u32 index) noexcept {
+    Page* page = pages_[index >> kPageShift].load(std::memory_order_relaxed);
+    return page->slots[index & kPageMask];
+  }
+
+  const Slot& slotAtUnlocked(u32 index) const noexcept {
+    const Page* page = pages_[index >> kPageShift].load(std::memory_order_relaxed);
+    return page->slots[index & kPageMask];
+  }
 
   Record* findUnlocked(u64 handleValue) noexcept {
     const auto decoded = decode(handleValue);
@@ -966,10 +1028,10 @@ private:
       return nullptr;
     }
     auto& [index, generation] = *decoded;
-    if (index >= slots_.size()) {
+    if (index >= allocatedSlots_.load(std::memory_order_relaxed)) {
       return nullptr;
     }
-    auto& slot = slots_[index];
+    auto& slot = slotAtUnlocked(index);
     if (!slot.record || slot.generation != generation) {
       return nullptr;
     }
@@ -982,10 +1044,10 @@ private:
       return nullptr;
     }
     auto& [index, generation] = *decoded;
-    if (index >= slots_.size()) {
+    if (index >= allocatedSlots_.load(std::memory_order_relaxed)) {
       return nullptr;
     }
-    const auto& slot = slots_[index];
+    const auto& slot = slotAtUnlocked(index);
     if (!slot.record || slot.generation != generation) {
       return nullptr;
     }
@@ -1031,37 +1093,31 @@ private:
   }
 
   void releaseSlot(u32 index) noexcept {
-    auto& slot = slots_[index];
+    auto& slot = slotAtUnlocked(index);
+    const u32 nextGen = nextGeneration(slot.generation);
+    slot.generation = nextGen;
+    // Clear liveBit + advance generation BEFORE resetting slot.record so
+    // wait-free readers fail tag verification before destruction.
+    slot.tag.store(static_cast<u64>(nextGen) << 1u, std::memory_order_release);
     slot.record.reset();
     slot.pendingDestroyTracked = false;
-    slot.generation = nextGeneration(slot.generation);
     freeList_.push_back(index);
   }
 
-  // std::deque keeps `Slot` storage pointer-stable across `push_back` so
-  // that a record pointer returned by `find()` remains valid while the
-  // encoder thread runs without the queue mutex (PE-thread `insert` can
-  // grow this container concurrently). The TLA+ `NoUseAfterFree`
-  // invariant separately ensures `releaseSlot` cannot fire on a record
-  // the encoder is currently consuming (its `lastUsedSeqId` is ahead of
-  // the completed watermark).
-  //
-  // R-VERIF-3.4 (SlotIdentityStable): the slot container must be
-  // std::deque because its growth must not invalidate previously
-  // handed-out element addresses. Swapping to std::vector silently
-  // breaks the encoder-side pointer contract on the first reallocation.
-  // The static_assert below pins this at compile time so a casual edit
-  // tripping the TLC invariant in `ResourceLifetime.tla` would also
-  // refuse to build.
+  // Fixed 256-slot heap pages guarantee permanent pointer stability across
+  // growth (R-VERIF-3.4 SlotIdentityStable) while enabling wait-free lock-free
+  // `find()` and `findCached()` lookups via atomic page pointers and
+  // generation-tagged slot states.
   mutable std::shared_mutex mutex_;
   std::atomic<u64> structureEpoch_{0};
-  std::deque<Slot> slots_;
+  std::array<std::atomic<Page*>, kMaxPages> pages_{};
+  std::atomic<u32> allocatedSlots_{0u};
   std::vector<u32> freeList_;
   std::vector<u32> pendingDestroySlots_;
   std::atomic<std::size_t> pendingDestroyCount_{0};
 
-  static_assert(std::is_same_v<decltype(slots_), std::deque<Slot>>,
-                "HandleArena::slots_ must be std::deque — R-VERIF-3.4 "
+  static_assert(std::is_same_v<decltype(pages_), std::array<std::atomic<Page*>, kMaxPages>>,
+                "HandleArena::pages_ must be a fixed pointer-stable page table — R-VERIF-3.4 "
                 "SlotIdentityStable depends on pointer-stable growth");
 };
 

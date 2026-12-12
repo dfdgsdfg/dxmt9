@@ -90,12 +90,13 @@ normal_models=(
   DepthAspectOmissionAndFixedPointIr
   EncodeInitResidencyAndCompletionPool
   ZeroCopyManagedUmaAndLockSplit
+  SpscQueuePagedArenaAndCommitOptsPool
 )
 
-expected_normal_count=80
+expected_normal_count=81
 expected_progress_count=4
-expected_counterexample_count=203
-expected_cfg_count=287
+expected_counterexample_count=206
+expected_cfg_count=291
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -341,6 +342,9 @@ counterexample_models=(
   "ZeroCopyManagedUmaAndLockSplit|.managed_write_while_inflight.counterexample|Invariant NoInFlightManagedOverwrite is violated"
   "ZeroCopyManagedUmaAndLockSplit|.heap_reclaim_lock_inversion.counterexample|Invariant NoLockOrderInversion is violated"
   "ZeroCopyManagedUmaAndLockSplit|.nooverwrite_missing_rotate_epoch.counterexample|Invariant ObservedBackingMatchesActive is violated"
+  "SpscQueuePagedArenaAndCommitOptsPool|.spsc_lost_wakeup.counterexample|Invariant NoLostConsumerWakeup is violated"
+  "SpscQueuePagedArenaAndCommitOptsPool|.paged_arena_publish_before_init.counterexample|Invariant NoUninitializedRead is violated"
+  "SpscQueuePagedArenaAndCommitOptsPool|.commit_opts_reuse_while_inflight.counterexample|Invariant NoInFlightCommitOptsOverwrite is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

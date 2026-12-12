@@ -57,11 +57,14 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
     for (const auto& v : visibilityPool_->freeList)
       untrackBuf(v.buffer.handle);
   }
-  if (!cbTimestampHeaps_.empty() || !timestampContributions_.empty()) {
+  if (!cbTimestampHeaps_.empty() || !timestampContributions_.empty() ||
+      !stageBoundarySamples_.empty()) {
     resolveTimestampContributions(timestampHeapPool_, std::move(cbTimestampHeaps_),
-                                  timestampContributions_, false);
+                                  timestampContributions_, stageBoundarySamples_,
+                                  0u, 0u, 0u, false);
     cbTimestampHeaps_.clear();
     timestampContributions_.clear();
+    stageBoundarySamples_.clear();
     activeCbTimestampHeap_ = nullptr;
     activeCbTimestampNextSlot_ = 0u;
   }
@@ -803,6 +806,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   activeDepthEagerDiscard_ = depthEagerDiscard;
   activeStencilEagerDiscard_ = stencilEagerDiscard;
   if (countersEnabled_) perf::countRenderPassBegin();
+  beginStageBoundaryTimestamp(activeMetal4RenderEncoder_, /*RenderPass=*/1u);
   return true;
 }
 
@@ -925,6 +929,7 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
             !activePassHints_.valid || activePassHints_.readsAllTextures,
             activePassHints_.hasVertexSampledTex);
         updateMetal4RenderFence(activeMetal4RenderEncoder_, fenceUpd);
+        endStageBoundaryTimestamp(activeMetal4RenderEncoder_, /*RenderPass=*/1u);
         [enc4 endEncoding];
         [enc4 release];
       }
@@ -1724,6 +1729,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
   outStencilAttached = dsHasStencil;
   if (outDepthAttached) *outDepthAttached = dsHasDepth;
   if (countersEnabled_) perf::countRenderPassBegin();
+  beginStageBoundaryTimestamp(activeMetal4RenderEncoder_, /*RenderPass=*/1u);
   return true;
 }
 

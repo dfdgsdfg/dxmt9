@@ -13,6 +13,7 @@
 #include "dxmt9_presenter.hpp"
 #include "dxmt9_resource_initializer.hpp"
 #include "dxmt9_resource_pool.hpp"
+#include "dxmt9_trace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1251,6 +1252,204 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
       "PASS: wave6-suite10-zero-copy-managed-uma-direct-handoff-flat-residency-and-heap-mt\n");
 }
 
+// Suite 11: Phase 1 lock-free/zero-alloc verification on live Apple Silicon Metal 4:
+//  1) 128-CB burst (> 64 pooled feedbackCommitOptions_) verifying reusable MTL4CommitOptions
+//     and overflow fallback under MTL_DEBUG_LAYER=1.
+//  2) < 4 KiB (128 B) D3DPOOL_MANAGED buffer Zero-Copy Direct UMA page alignment + busy rotate.
+//  3) Multi-threaded paged lock-free HandleArena find()/findCached() across > 512 slots (> 2 pages)
+//     verifying pointer stability and zero generation ABA.
+//  4) Multi-threaded SPSC DirectEncodeQueue burst (256 wire chunks) + lookahead + waitDrained.
+//  5) MTL4CounterHeap stage-boundary trace emission smoke check.
+void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  check(dev != nil, "MTLCreateSystemDefaultDevice returned nil");
+  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+    [dev release];
+    return;
+  }
+
+  // 1) 128-CB burst (> 64 pooled feedbackCommitOptions_).
+  {
+    ResidencySetTracker residency;
+    residency.init(wmtDev);
+    auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+    check(m4 != nullptr, "Suite 11 Metal4Context::create failed");
+    std::atomic<std::uint32_t> doneCount{0u};
+    const auto onPodDone = [](void* ud, bool ok, double, double) noexcept {
+      if (!ok) std::abort();
+      static_cast<std::atomic<std::uint32_t>*>(ud)->fetch_add(1u, std::memory_order_acq_rel);
+    };
+    constexpr std::uint32_t kBurst = 128u;
+    for (std::uint32_t i = 0u; i < kBurst; ++i) {
+      auto rec = m4->beginCommandBuffer();
+      check(rec.valid(), "Suite 11 beginCommandBuffer failed");
+      const auto seq = m4->commitCommandBuffer(
+          rec, NULL_OBJECT_HANDLE, 0.0,
+          metal4::Metal4Context::CommitCompletionCallback{onPodDone, &doneCount});
+      check(seq != 0u, "Suite 11 commitCommandBuffer failed");
+    }
+    m4->waitUntilIdle();
+    check(doneCount.load(std::memory_order_acquire) == kBurst,
+          "Suite 11 all 128 pooled/overflow MTL4CommitOptions callbacks must complete");
+    m4.reset();
+    residency.shutdown();
+  }
+
+  // 2) < 4 KiB (128 B) D3DPOOL_MANAGED buffer Zero-Copy UMA + busy partial rotate.
+  {
+    resources::Pool pool;
+    pool.setHasUnifiedMemory([dev hasUnifiedMemory] != NO);
+    ResidencySetTracker residency;
+    residency.init(wmtDev);
+    pool.setResidencySet(&residency);
+    pool.heapManager().init(wmtDev, [dev hasUnifiedMemory] != NO, &residency);
+
+    core::BufferDesc tinyDesc{};
+    tinyDesc.size = 128u;
+    tinyDesc.pool = core::Pool::Managed;
+    tinyDesc.usage = 0u;
+    const auto h = pool.createBuffer(wmtDev, tinyDesc);
+    check(static_cast<bool>(h), "Suite 11 createBuffer(128B Managed) failed");
+
+    resources::DirectManagedUmaLockResult r0{};
+    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, tinyDesc.size,
+                                           /*readOnly=*/false, /*completedSeqId=*/0u, r0),
+          "Suite 11 tiny managed UMA lock failed");
+    check(r0.ok && r0.contents != nullptr && !r0.rotated,
+          "Suite 11 tiny idle managed lock must succeed in-place");
+    check((reinterpret_cast<std::uintptr_t>(r0.contents) & 16383u) == 0u &&
+              r0.allocatedBytes >= 16384u,
+          "Suite 11 <4KiB managed UMA buffer must be 16KiB page-aligned");
+    std::memset(r0.contents, 0x3A, 64u);
+    std::memset(static_cast<std::uint8_t*>(r0.contents) + 64u, 0x5C, 64u);
+
+    core::DrawBufferBindingSnapshot snap0{};
+    snap0.metalHandle = r0.metalHandle;
+    snap0.byteSize = tinyDesc.size;
+    pool.markBufferSnapshotUse(h, snap0, /*seqId=*/10u);
+
+    resources::DirectManagedUmaLockResult r1{};
+    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 64u, 64u,
+                                           /*readOnly=*/false, /*completedSeqId=*/2u, r1),
+          "Suite 11 busy tiny managed UMA rotate failed");
+    check(r1.ok && r1.rotated && r1.metalHandle != r0.metalHandle &&
+              (reinterpret_cast<std::uintptr_t>(r1.contents) & 16383u) == 0u,
+          "Suite 11 busy tiny managed lock must rotate to fresh page-aligned backing");
+    const auto* rotatedBytes = static_cast<const std::uint8_t*>(r1.contents);
+    check(rotatedBytes[0] == 0x3Au && rotatedBytes[63] == 0x3Au,
+          "Suite 11 rotated tiny managed buffer must preserve untouched prefix");
+
+    pool.purgeAll();
+    residency.shutdown();
+  }
+
+  // 3) Multi-threaded paged lock-free HandleArena find()/findCached() across > 512 slots (> 2 pages).
+  {
+    struct TestRec {
+      std::uint64_t magic = 0u;
+      std::uint32_t value = 0u;
+      std::uint64_t lastUsedSeqId = 0u;
+      bool destroyPending = false;
+    };
+    resources::detail::HandleArena<TestRec, resources::detail::ResourceHandleKind::Buffer> arena;
+    std::vector<std::uint64_t> handles;
+    std::vector<TestRec*> ptrs;
+    handles.reserve(600u);
+    ptrs.reserve(600u);
+    for (std::uint32_t i = 0u; i < 600u; ++i) {
+      const auto h = arena.insert(TestRec{0xCAFE0000ull | i, i, 0u, false}).value;
+      handles.push_back(h);
+      TestRec* p = arena.find(h);
+      check(p != nullptr && p->value == i, "Suite 11 paged HandleArena insert/find mismatch");
+      ptrs.push_back(p);
+    }
+    // Pointer stability across 3 pages (0..255, 256..511, 512..599).
+    for (std::uint32_t i = 0u; i < 600u; ++i) {
+      check(arena.find(handles[i]) == ptrs[i],
+            "Suite 11 paged HandleArena must keep Record* permanently pointer-stable");
+    }
+    // Concurrent lock-free readers while writer inserts/reclaims extra slots on pages 3..4.
+    std::atomic<bool> stopReaders{false};
+    std::thread reader([&] {
+      resources::HandleEncodeCache<TestRec> cache{};
+      while (!stopReaders.load(std::memory_order_acquire)) {
+        for (std::uint32_t i = 0u; i < 600u; ++i) {
+          TestRec* p = arena.findCached(handles[i], cache);
+          if (p != ptrs[i] || p->magic != (0xCAFE0000ull | i)) {
+            std::abort();
+          }
+        }
+      }
+    });
+    std::vector<std::uint64_t> churn;
+    for (std::uint32_t round = 0u; round < 3u; ++round) {
+      churn.clear();
+      for (std::uint32_t j = 0u; j < 200u; ++j) {
+        churn.push_back(arena.insert(TestRec{0xBEEF0000ull | j, j, 0u, false}).value);
+      }
+      for (std::uint64_t ch : churn) {
+        TestRec* p = arena.find(ch);
+        check(p != nullptr, "Suite 11 churn handle missing");
+        bool reclaimed = false;
+        check(arena.markDestroyAndTryReclaim(ch, /*completedSeqId=*/100u, [](TestRec&) {},
+                                             &reclaimed) &&
+                  reclaimed,
+              "Suite 11 churn markDestroyAndTryReclaim failed");
+        check(arena.find(ch) == nullptr, "Suite 11 reclaimed handle must not resolve (ABA guard)");
+      }
+    }
+    stopReaders.store(true, std::memory_order_release);
+    reader.join();
+  }
+
+  // 4) Multi-threaded lock-free SPSC DirectEncodeQueue burst (256 chunks) + lookahead + waitDrained.
+  {
+    direct_wire::DirectEncodeQueue q(16u, 1024u * 1024u);
+    static std::array<std::byte, 64> spscPayload{};
+    constexpr std::uint32_t kTotal = 256u;
+    std::atomic<std::uint32_t> consumed{0u};
+    std::thread consumer([&] {
+      std::uint64_t expectedSeq = 1u;
+      while (consumed.load(std::memory_order_relaxed) < kTotal) {
+        direct_wire::DirectQueueItem item{};
+        if (!q.dequeueNext(item, /*waitIfEmpty=*/true)) break;
+        const auto* wire = std::get_if<direct_wire::ValidatedWireChunk>(&item.payload);
+        if (!wire || wire->producerSeq != expectedSeq) std::abort();
+        std::array<direct_wire::ChunkLookaheadView, 4> look{};
+        (void)q.peekQueuedWireChunkLookahead(look);
+        if (!q.markItemEncoded(item.fifoOrdinal)) std::abort();
+        ++expectedSeq;
+        consumed.fetch_add(1u, std::memory_order_release);
+      }
+    });
+    for (std::uint32_t i = 0u; i < kTotal; ++i) {
+      direct_wire::ValidatedWireChunk ch{};
+      ch.slab = direct_wire::DirectWireSlab::adoptExternal(
+          spscPayload.data(), spscPayload.size(), spscPayload.size(), i,
+          [](void*, std::size_t) noexcept {}, nullptr, {});
+      ch.producerSeq = static_cast<std::uint64_t>(i + 1u);
+      check(q.enqueueWireChunk(std::move(ch), /*waitIfFull=*/true),
+            "Suite 11 SPSC enqueueWireChunk failed");
+    }
+    check(q.waitDrained(), "Suite 11 SPSC waitDrained failed");
+    consumer.join();
+    check(consumed.load(std::memory_order_acquire) == kTotal,
+          "Suite 11 SPSC consumer must process all 256 chunks in strict FIFO order");
+  }
+
+  // 5) MTL4CounterHeap stage-boundary tracing API smoke check (safe no-op when disabled).
+  {
+    tracing::record_gpu_stage_boundary_sample(1u, 42u, 7u, 1u, 1000u, 2000u, true);
+    tracing::record_gpu_stage_boundary_sample(1u, 42u, 7u, 1u, 2000u, 1000u, true);
+    tracing::record_gpu_stage_boundary_sample(1u, 42u, 7u, 1u, 1000u, 2000u, false);
+  }
+
+  [dev release];
+  std::printf(
+      "PASS: wave6-suite11-phase1-commit-opts-pool-tiny-uma-paged-arena-and-spsc-queue\n");
+}
+
 }  // namespace
 
 int main() {
@@ -1265,7 +1464,8 @@ int main() {
     testSuite8SerializerFlushConcurrentCompileSafety();
     testSuite9GpuZeroInitClearResidencySplitAndCompletionPool();
     testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 10 SUITES PASSED\n");
+    testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 11 SUITES PASSED\n");
   }
   return 0;
 }
