@@ -45,7 +45,10 @@ WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
 
 bool useAirShaderBackend() {
   const char* env = std::getenv("DXMT9_SHADER_AIR_BACKEND");
-  return env != nullptr && std::string_view(env) == "1";
+  if (!env || env[0] == '\0') {
+    return true;
+  }
+  return std::string_view(env) != "0";
 }
 
 bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibData) {

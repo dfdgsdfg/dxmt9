@@ -47,7 +47,8 @@ WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string&
 WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
                                                  std::span<const std::uint8_t> metallibData);
 
-// Returns true when DXMT9_SHADER_AIR_BACKEND=1 opt-in is active (default false).
+// Returns true when the clean-room Direct AIR `.metallib` backend is active
+// (default true; set DXMT9_SHADER_AIR_BACKEND=0 to force MSL).
 bool useAirShaderBackend();
 
 // Returns true if the system default Metal device successfully loads metallibData.

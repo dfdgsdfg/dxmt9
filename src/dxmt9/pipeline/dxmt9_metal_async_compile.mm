@@ -4,6 +4,7 @@
 #include "dxmt9_metal_async_compile.hpp"
 #include "../metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
+#include "log/log.hpp"
 
 #include <condition_variable>
 #include <cstdlib>
@@ -687,6 +688,12 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
         compiledPso = [bundle->compiler newRenderPipelineStateWithDescriptor:desc
                                                          compilerTaskOptions:taskOpts
                                                                        error:&compileError];
+      }
+      if (!compiledPso && compileError) {
+        NSString* errDesc = [compileError localizedDescription];
+        util::logf(util::LogLevel::Error, "dxmt9-metal4-compiler",
+                   "render PSO compile failed: %s",
+                   errDesc ? errDesc.UTF8String : "unknown");
       }
       if (taskOpts) [taskOpts release];
       [desc release];

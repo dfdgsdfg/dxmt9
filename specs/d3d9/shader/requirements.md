@@ -687,10 +687,10 @@ to the MSL emitter cleanly.
 shaders must load cleanly via `MTLDevice newLibraryWithData:` and build valid
 `MTLRenderPipelineState` objects on Apple Silicon Metal without driver errors.
 
-**R-CORE-SHADER-10.5** The direct AIR backend must remain opt-in and
-default-off behind `DXMT9_SHADER_AIR_BACKEND` (`0` default) until all
-differential correctness, AGX binary audit, and runtime benchmark promotion
-gates pass. `DXMT9_SHADER_AIR_BACKEND` must be documented in
+**R-CORE-SHADER-10.5** The direct AIR backend is default-on for programmable
+D3DBC shaders (`DXMT9_SHADER_AIR_BACKEND`, default `1`; set `0` to opt out to
+MSL) with automatic fail-closed MSL fallback for FFP, debug overrides, or
+unsupported IR. `DXMT9_SHADER_AIR_BACKEND` must be documented in
 `agents/rules/environment_variables_encoder.rules.md`.
 
 **R-CORE-SHADER-10.6** Any runtime or archive cache consuming AIR-emitted

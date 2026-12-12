@@ -413,7 +413,12 @@ float fp16ToFloat(uint16_t h) {
 }
 
 void runDeterminismAndHooksCheck() {
-  check(!dxmt9::shaders::useAirShaderBackend(), "DXMT9_SHADER_AIR_BACKEND must default OFF");
+  unsetenv("DXMT9_SHADER_AIR_BACKEND");
+  check(dxmt9::shaders::useAirShaderBackend(), "DXMT9_SHADER_AIR_BACKEND must default ON");
+  setenv("DXMT9_SHADER_AIR_BACKEND", "0", 1);
+  check(!dxmt9::shaders::useAirShaderBackend(),
+        "DXMT9_SHADER_AIR_BACKEND=0 must disable AIR backend");
+  unsetenv("DXMT9_SHADER_AIR_BACKEND");
   const auto pair = buildRandomShaderPair(1u, true, false);
   const auto r1 = emitSsaIrToMetallib(pair.vs);
   const auto r2 = emitSsaIrToMetallib(pair.vs);

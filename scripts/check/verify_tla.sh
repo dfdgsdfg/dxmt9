@@ -91,12 +91,13 @@ normal_models=(
   EncodeInitResidencyAndCompletionPool
   ZeroCopyManagedUmaAndLockSplit
   SpscQueuePagedArenaAndCommitOptsPool
+  DirectAirDefaultPromotionAndTileInput
 )
 
-expected_normal_count=81
+expected_normal_count=82
 expected_progress_count=4
-expected_counterexample_count=206
-expected_cfg_count=291
+expected_counterexample_count=209
+expected_cfg_count=295
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -345,6 +346,9 @@ counterexample_models=(
   "SpscQueuePagedArenaAndCommitOptsPool|.spsc_lost_wakeup.counterexample|Invariant NoLostConsumerWakeup is violated"
   "SpscQueuePagedArenaAndCommitOptsPool|.paged_arena_publish_before_init.counterexample|Invariant NoUninitializedRead is violated"
   "SpscQueuePagedArenaAndCommitOptsPool|.commit_opts_reuse_while_inflight.counterexample|Invariant NoInFlightCommitOptsOverwrite is violated"
+  "DirectAirDefaultPromotionAndTileInput|.omit_air_backend_key.counterexample|Invariant NoCrossBackendArchiveAlias is violated"
+  "DirectAirDefaultPromotionAndTileInput|.wrong_tile_logical_slot.counterexample|Invariant NoTileInputSlotMismatch is violated"
+  "DirectAirDefaultPromotionAndTileInput|.skip_msl_fallback.counterexample|Invariant NoDroppedUnsupportedFallback is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

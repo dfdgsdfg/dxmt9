@@ -40,7 +40,7 @@ flowchart LR
     VER1 --> OPT["Pure SSA Opt & Precision\n(fold, CSE, DCE, FP16 plan)"]
     OPT --> VER2["Post-Opt Verifier\n(verifyIr)"]
     VER2 -->|"Oracle / Fallback"| MSL["MSL Emitter\n(emitSsaIrToMsl)"]
-    VER2 -->|"Opt-In DXMT9_SHADER_AIR_BACKEND=1"| AIR["Clean-Room AIR Emitter\n(dxmt9_shader_air_emitter.cpp)"]
+    VER2 -->|"Default-ON (DXMT9_SHADER_AIR_BACKEND=1)"| AIR["Clean-Room AIR Emitter\n(dxmt9_shader_air_emitter.cpp)"]
     AIR --> BCW["Bitcode + MTLB Writer\n(dxmt9_air_bitcode_writer.cpp)"]
     MSL -->|"MTL4Compiler newLibraryWithDescriptor:"| LIB["MTLLibrary / BinaryArchive"]
     BCW -->|"newLibraryWithData:"| LIB
@@ -51,10 +51,10 @@ Ownership map:
 
 | Stage | File | Owns |
 |---|---|---|
-| Typed SSA IR, lowering, verifier, opt, precision, MSL emit | `src/dxmt9/dxmt9_shader_ssa_ir.{hpp,cpp}` | `dxmt9::ir` ADT types, D3DBC-to-SSA mem2reg lowering, dominance/type verification, optimization passes, precision plan, and SSA-to-MSL emitter |
-| Clean-room LLVM Bitcode & `MTLB` container | `src/dxmt9/dxmt9_air_bitcode_writer.{hpp,cpp}` | Bitstream encoding, FIPS 180-4 SHA-256, `MTLB` header and section tags |
-| SSA IR to AIR bitcode lowering | `src/dxmt9/dxmt9_shader_air_emitter.{hpp,cpp}` | LLVM Bitcode v2 module construction, `air.*` intrinsics, AIR metadata schema, fail-closed `AirEmitResult` |
-| Metal library loading | `src/dxmt9/dxmt9_shader_archive.{hpp,mm}` | `makeLibraryFromData()` (`newLibraryWithData:`), archive integration |
+| Typed SSA IR, lowering, verifier, opt, precision, MSL emit | `src/dxmt9/shader/dxmt9_shader_ssa_ir.{hpp,cpp}` | `dxmt9::ir` ADT types, D3DBC-to-SSA mem2reg lowering, dominance/type verification, optimization passes, precision plan, and SSA-to-MSL emitter |
+| Clean-room LLVM Bitcode & `MTLB` container | `src/dxmt9/shader/dxmt9_air_bitcode_writer.{hpp,cpp}` | Bitstream encoding, FIPS 180-4 SHA-256, `MTLB` header and section tags |
+| SSA IR to AIR bitcode lowering | `src/dxmt9/shader/dxmt9_shader_air_emitter.{hpp,cpp}` | LLVM Bitcode v2 module construction, `air.*` intrinsics, AIR metadata schema (including `[[color(k)]]` tile inputs, `RawBufferPull`, `UDEC3`, `depth2d`), fail-closed `AirEmitResult` |
+| Metal library loading | `src/dxmt9/pipeline/dxmt9_shader_archive.{hpp,mm}` | `makeLibraryFromData()` (`newLibraryWithData:`), archive integration, `useAirShaderBackend()` (default ON) |
 
 Boundary rules:
 
@@ -212,22 +212,26 @@ or `makeTranslated*Source`).
 
 ## 5. Dual-Backend ABI & Fallback Policy
 
-- **Default-off opt-in & fail-closed PipelineCache fallback**:
-  `DXMT9_SHADER_AIR_BACKEND` defaults to `0` (MSL backend). Setting
-  `DXMT9_SHADER_AIR_BACKEND=1` enables the experimental clean-room AIR
-  `.metallib` route inside `dxmt9::pipeline::Cache` (`getOrBuildDrawPipeline` /
-  `getOrLoadAirLibraryLocked`), falling back fail-closed to MSL (without
-  poisoning cached AIR entries) on any `!ok` emission or `newLibraryWithData:`
-  load error.
+- **Default-on Direct AIR & fail-closed PipelineCache fallback**:
+  `DXMT9_SHADER_AIR_BACKEND` defaults to `1` (clean-room Direct AIR `.metallib`
+  primary backend inside `dxmt9::pipeline::Cache` `getOrBuildDrawPipeline` /
+  `getOrLoadAirLibraryLocked`). Setting `DXMT9_SHADER_AIR_BACKEND=0` forces the
+  MSL backend as an opt-out oracle. FFP shaders, debug overrides, or any `!ok`
+  emission / `newLibraryWithData:` load error fall back fail-closed to MSL
+  without poisoning cached AIR entries.
 - **Cache key isolation**: AIR-emitted libraries carry explicit backend
   discriminants (`ShaderVariantKey::airBackend`,
   `ShaderSourceDebugEnvKey::airShaderBackend`, hashed into `ShaderVariantKeyHash`
-  and `makePsoCacheKeyAxes`) so AIR and MSL artifacts never collide or alias.
-- **Formal cache safety & property binding**: `specs/verification/tla/ShaderDualBackendCache.tla`
-  model-checks backend key isolation, fail-closed MSL fallback without caching
-  failed AIR entries, and cross-backend archive separation (plus 3 failing
-  `.counterexample.cfg` mutations), bound to runtime C++ behavior via
-  `dxmt9-shader-dual-backend-prop-spec`.
+  and `makePsoCacheKeyAxes`) so AIR and MSL artifacts never collide or alias in
+  the shared `MTL4Archive`.
+- **Formal cache safety & property binding**:
+  `specs/verification/tla/ShaderDualBackendCache.tla` and
+  `specs/verification/tla/DirectAirDefaultPromotionAndTileInput.tla` model-check
+  backend key isolation, Subpass Fusion `[[color(k)]]` logical-slot binding,
+  fail-closed MSL fallback without caching failed AIR entries, and cross-backend
+  archive separation (plus failing `.counterexample.cfg` mutations), bound to
+  runtime C++ behavior via `dxmt9-shader-dual-backend-prop-spec` and
+  `dxmt9-shader-air-runtime-abi-spec`.
 - **ABI drift resilience**: Because Apple AIR is a private Apple bitcode ABI,
   any future macOS change that rejects emitted `.metallib` bytes automatically
   falls back to the MSL emitter without breaking rendering.
@@ -270,13 +274,12 @@ combining static `.metallib` loading, synthetic-input PS/VS GPU pixel diff,
 and opt-in `applegpu` AGX disassembly over locally cached application shader
 dumps.
 
-Promotion from default-off (`DXMT9_SHADER_AIR_BACKEND=0`) to default-on is
-blocked until all legacy runtime MSL semantics and ABI knobs (`argbufHybrid`,
-`fog`/`alphaTest` tails, `clipPlanes`, `fetch4`, `x8AlphaOne`, `loop`/`subroutine`,
-`setp`, and complete SM 1.x opcodes) are unified into `IrModule` per
-[unified-ir/spec.md](../unified-ir/spec.md) (`R-CORE-SHADER-13.*`),
-dual MSL/AIR backends achieve full corpus/batch parity, and wild benchmark lanes
-(3DMark05, SFIV) show zero pixel regressions and neutral/improved GPU counters.
+Direct AIR is promoted to default-on (`DXMT9_SHADER_AIR_BACKEND=1`, opt-out
+`0`) for programmable D3DBC shaders (including TBDR Subpass Fusion
+`[[color(k)]]` tile inputs, `RawBufferPull` `LoadVertexStream`, `StageIn`
+`UDEC3`, `depth2d` sampling, `Fetch4`, and `fragmentlessDepthOnly`) while
+retaining automatic fail-closed MSL fallback for FFP shaders, debug overrides,
+and any unsupported IR construct.
 
 ---
 

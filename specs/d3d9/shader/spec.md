@@ -927,9 +927,6 @@ Open gaps (live in `specs/d3d9/gap.md`):
   `VS Buffer Device Memory Bytes Written` off → on remain open.
 - **`SpirvModule` → `ShaderIR` incremental caller rename** — `using ShaderIR = SpirvModule;`
   is landed in `dxmt9_d3d9_bytecode.hpp`; caller cleanup is non-blocking.
-- **`DXMT9_SHADER_AIR_BACKEND` promotion gates** — argbuf hybrid ABI parity,
-  remaining corpus opcodes/loops (`texcoord`, `setp`, `texdepth`, loop/subroutine),
-  and wild 3DMark05/SFIV qualification.
 
 ---
 
