@@ -18,17 +18,17 @@ Domain-owned implementation and evidence gap tracker for
   separate subsystem TUs, and `scripts/check/audit_d3d9_pe_abi_codegen.py`
   enforces the x64/x86 PE codegen boundary against `pe_device_abi_manifest.toml`.
 - **Source tree boundary & domain layout (`R-ARCH-9.*`) — ✅:**
-  `src/d3d9/` is partitioned into `pe/`, `core/`, `provider/`, and `bridge/`;
-  `src/dxmt9/` is partitioned into `metal/`, `resources/`, `shader/`,
-  `present/`, `perf/`, `tracing/`, and `observations/`.
+  `src/d3d9/` is partitioned into `pe/`, `wire/`, `core/`, and `provider/`;
+  `src/dxmt9/` is partitioned into `metal_base/`, `metal/`, `resources/`, `shader/`,
+  `pipeline/`, `present/`, `perf/`, `tracing/`, and `observations/`.
 - **Persistent shared command/upload/query rings & Metal 4 sole backend (`R-ARCH-1.*`–`7.*`) — ✅:**
   `SharedCommandRing`, `SharedUploadRing`, `SharedQueryTable`, zero-copy UMA
   rings, dense device-local resource IDs, and Metal 4 DirectWireEncode are
-  implemented and formally verified across the active 274-config TLA+ suite.
+  implemented and formally verified across the active 283-config TLA+ suite.
 
 ## Active Architecture Gaps
 
 | Area | Status | Current evidence | Missing work | Requirements |
 |---|---|---|---|---|
 | Next-generation ARM64 / ARM64EC target readiness | partial | `src/winemetal/unix/meson.build` (`aarch64-unix`), `src/winemetal/meson.build` (`aarch64-windows`), pointer-free POD thunks + `__wine_unix_call_wow64_funcs`, `Low4GBBlockPool::kMinBucketBytes` (`64 KiB`), `allocateDirectDynamicBuffer` (`vm_page_size` alignment), `__arm64ec__`/`_M_ARM64EC` pause-intrinsic guards in `src/d3d9/pe/d3d9_pe_device_recorder.cpp` and `src/dxmt9/metal/dxmt9_direct_encode_queue.cpp` (`R-ARCH-8.3`), and prior art in `docs/research/arm64-metal-execution-paths.md` | Add `cross/arm64ec-windows.ini` and cross-arch ABI/hash layout parity tests, audit host page-size assumptions on shared-ring mappings (`R-ARCH-8.6`), and qualify an ARM64EC + FEX Wine runtime | `R-ARCH-8.1`, `R-ARCH-8.4`–`8.7` |
-| Source tree boundary & domain layout | partial | `src/util/` acyclic bottom layer (enforced by `src/util/meson.build` and `audit_code_style.py`), `src/d3d9/{pe,wire,core,provider,bridge}/` (`R-ARCH-9.1` shared `d3d9_wire_trace.hpp` + narrowed PE/Unix include dirs), `src/dxmt9/{metal_base,metal,resources,shader,pipeline,present,perf,tracing,observations}/` (`metal_base/` leaf breaks `metal <-> pipeline`; `metal_base/dxmt9_metal4_recording.hpp` breaks `metal <-> present`; `perf/perf_snapshot.hpp` relocation breaks `observations <-> perf`), zero `-Isrc` / `include/dxmt9/` namespace collisions (`R-ARCH-9.3`), pure-C++ `shader/` isolated from `pipeline/`/`metal/`/`winemetal/` (`R-ARCH-9.5`), and mechanical include/Meson boundary audits in `scripts/check/audit_code_style.py` (`R-ARCH-9.6`) | Decouple `src/d3d9/core/` from `src/dxmt9/` headers and break remaining internal runtime 2-cycles (`metal <-> resources`, `observations <-> tracing`) as follow-on work | `R-ARCH-9.2` (internal runtime DAG follow-on) |
+| Source tree boundary & domain layout | partial | `src/util/` acyclic bottom layer (enforced by `src/util/meson.build` and `audit_code_style.py`), `src/d3d9/{pe,wire,core,provider}/` (`R-ARCH-9.1` shared `d3d9_wire_trace.hpp` + narrowed PE/Unix include dirs), `src/dxmt9/{metal_base,metal,resources,shader,pipeline,present,perf,tracing,observations}/` (`metal_base/` leaf breaks `metal <-> pipeline`; `metal_base/dxmt9_metal4_recording.hpp` breaks `metal <-> present`; `perf/perf_snapshot.hpp` relocation breaks `observations <-> perf`), zero `-Isrc` / `include/dxmt9/` namespace collisions (`R-ARCH-9.3`), pure-C++ `shader/` isolated from `pipeline/`/`metal/`/`winemetal/` (`R-ARCH-9.5`), and mechanical include/Meson boundary audits in `scripts/check/audit_code_style.py` (`R-ARCH-9.6`) | Decouple `src/d3d9/core/` from `src/dxmt9/` headers and break remaining internal runtime 2-cycles (`metal <-> resources`, `observations <-> tracing`) as follow-on work | `R-ARCH-9.2` (internal runtime DAG follow-on) |

@@ -10,11 +10,11 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 namespace dxmt9::metal4 {
@@ -175,7 +175,22 @@ public:
   Metal4ActiveRecording beginCommandBuffer() noexcept;
   void abortCommandBuffer(Metal4ActiveRecording& rec) noexcept;
 
-  using CommitCompletionFn = std::function<void(bool ok, double gpuStart, double gpuEnd)>;
+  /// Zero-allocation POD completion callback invoked from Metal 4 commit feedback.
+  struct CommitCompletionCallback {
+    using Fn = void (*)(void* userData, bool ok, double gpuStart, double gpuEnd) noexcept;
+    Fn fn = nullptr;
+    void* userData = nullptr;
+
+    constexpr CommitCompletionCallback() noexcept = default;
+    constexpr CommitCompletionCallback(Fn f, void* u) noexcept : fn(f), userData(u) {}
+
+    explicit constexpr operator bool() const noexcept { return fn != nullptr; }
+    void invoke(bool ok, double gpuStart, double gpuEnd) const noexcept {
+      if (fn) fn(userData, ok, gpuStart, gpuEnd);
+    }
+  };
+  static_assert(std::is_trivially_copyable_v<CommitCompletionCallback>,
+                "CommitCompletionCallback must remain trivially copyable POD");
 
   /// Commits `rec` onto the single `MTL4CommandQueue`. Thread-safe (serialized
   /// via `commitMutex_`): when `serializeWithPrevious` is false (DirectWire
@@ -183,7 +198,7 @@ public:
   /// `barrierAfterQueueStages:` synchronization instead of full-queue drains;
   /// `queryCompletedSeq()` strictly follows `contiguousCompletedSeq_`.
   std::uint64_t commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
-                                    double minPresentDuration, CommitCompletionFn onComplete,
+                                    double minPresentDuration, CommitCompletionCallback onComplete,
                                     obj_handle_t extraSignalEvent = NULL_OBJECT_HANDLE,
                                     std::uint64_t extraSignalValue = 0u,
                                     bool serializeWithPrevious = true) noexcept;
@@ -240,19 +255,21 @@ private:
   struct CommitFeedbackSlot {
     Metal4Context* ctx = nullptr;
     std::uint64_t seq = 0;
-    CommitCompletionFn onComplete;
+    CommitCompletionCallback onComplete{};
     std::int32_t poolIndex = -1;  // >= 0: pooled slot; -1: heap-allocated fallback
   };
+  static_assert(std::is_trivially_copyable_v<CommitFeedbackSlot>,
+                "CommitFeedbackSlot must remain trivially copyable POD");
   static constexpr std::size_t kFeedbackPoolSize = 64u;
   std::array<CommitFeedbackSlot, kFeedbackPoolSize> feedbackPool_{};
   std::atomic<std::uint64_t> feedbackFreeMask_{~0ull};
 
   CommitFeedbackSlot* acquireFeedbackSlot(std::uint64_t seq,
-                                          CommitCompletionFn&& onComplete) noexcept;
+                                          CommitCompletionCallback onComplete) noexcept;
   void releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept;
 
   void finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
-                            CommitCompletionFn& onComplete) noexcept;
+                            CommitCompletionCallback onComplete) noexcept;
 };
 
 }  // namespace dxmt9::metal4

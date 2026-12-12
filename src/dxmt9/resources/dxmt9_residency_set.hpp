@@ -2,6 +2,7 @@
 
 #include "../metal_base/dxmt9_metal_handle.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -11,9 +12,13 @@
 namespace dxmt9 {
 
 // Queue-wide MTLResidencySet tracker (macOS 26+ Metal 4, pure C++ header surface).
-// Tracks long-lived heaps, standalone buffers/textures/surfaces, transient
-// slabs, and direct-wire backend buffers so resources stay resident across all
-// MTL4CommandBuffer submissions on the single MTL4CommandQueue.
+// Tracks long-lived heaps, standalone buffers/textures/surfaces (staticSet_), and
+// transient slabs/staging allocations (transientSet_) under disjoint cache-line-
+// isolated locks so hot per-frame transient pinning/committing never contends with
+// static resource creation/teardown.
+//
+// Canonical lock order when both sets are locked (lifecycle ops only):
+//   `staticSet_.mutex` before `transientSet_.mutex` via `std::scoped_lock`.
 class ResidencySetTracker {
 public:
   ResidencySetTracker() = default;
@@ -55,7 +60,7 @@ public:
   }
 
   std::size_t deferredRemovalCountForTest() const noexcept {
-    std::lock_guard lock(mutex_);
+    std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
     return staticSet_.deferredHandles.size() + transientSet_.deferredHandles.size();
   }
 
@@ -73,7 +78,10 @@ private:
     return sub + static_cast<std::uint64_t>(rec);
   }
 
-  struct SetState {
+  // Isolated to Apple Silicon 128-byte cache lines to eliminate false sharing
+  // between long-lived staticSet_ mutations and hot per-CB transientSet_ ops.
+  struct alignas(128) SetState {
+    mutable std::mutex mutex{};
     void* residencySet = nullptr;
     std::unordered_map<obj_handle_t, Entry> entries{};
     std::vector<obj_handle_t> deferredHandles{};
@@ -85,7 +93,6 @@ private:
   void removeFromSet(SetState& s, obj_handle_t allocHandle) noexcept;
   void commitSetLocked(SetState& s, std::vector<void*>& toRelease) noexcept;
 
-  mutable std::mutex mutex_{};
   SetState staticSet_{};
   SetState transientSet_{};
   std::atomic<bool> active_{false};
@@ -96,6 +103,7 @@ private:
 
 // RAII pin for temporary Metal 4 allocations (readback/capture/seed buffers &
 // staging textures) that must remain resident until GPU completion.
+// Inline small-buffer storage avoids heap allocation for <= 8 pinned handles.
 class ScopedResidencyPin {
 public:
   explicit ScopedResidencyPin(ResidencySetTracker* tracker) noexcept : tracker_(tracker) {}
@@ -106,23 +114,34 @@ public:
   void pin(obj_handle_t handle) noexcept {
     if (!tracker_ || !handle) return;
     tracker_->addTransientAllocation(handle);
-    handles_.push_back(handle);
+    if (inlineCount_ < inlineHandles_.size()) {
+      inlineHandles_[inlineCount_++] = handle;
+    } else {
+      overflowHandles_.push_back(handle);
+    }
   }
 
   void releaseAll() noexcept {
     if (!tracker_) {
-      handles_.clear();
+      inlineCount_ = 0u;
+      overflowHandles_.clear();
       return;
     }
-    for (obj_handle_t h : handles_) {
+    for (std::uint8_t i = 0u; i < inlineCount_; ++i) {
+      tracker_->removeTransientAllocation(inlineHandles_[i]);
+    }
+    for (obj_handle_t h : overflowHandles_) {
       tracker_->removeTransientAllocation(h);
     }
-    handles_.clear();
+    inlineCount_ = 0u;
+    overflowHandles_.clear();
   }
 
 private:
   ResidencySetTracker* tracker_ = nullptr;
-  std::vector<obj_handle_t> handles_{};
+  std::array<obj_handle_t, 8> inlineHandles_{};
+  std::uint8_t inlineCount_ = 0u;
+  std::vector<obj_handle_t> overflowHandles_{};
 };
 
 }  // namespace dxmt9

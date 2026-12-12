@@ -27,18 +27,20 @@ bool submitMetal4AndWait(CommandQueue& queue, metal4::Metal4ActiveRecording& rec
   auto* m4 = queue.metal4();
   if (!m4 || !rec.valid()) return false;
   queue.commitResidencySetIfDirty();
-  auto okFlag = std::make_shared<std::atomic<bool>>(false);
+  std::atomic<bool> okFlag{false};
+  const auto onDone = [](void* ud, bool ok, double, double) noexcept {
+    static_cast<std::atomic<bool>*>(ud)->store(ok, std::memory_order_release);
+  };
   const auto started = std::chrono::steady_clock::now();
   const std::uint64_t seq = m4->commitCommandBuffer(
-      rec, NULL_OBJECT_HANDLE, 0.0,
-      [okFlag](bool ok, double, double) { okFlag->store(ok, std::memory_order_release); });
+      rec, NULL_OBJECT_HANDLE, 0.0, metal4::Metal4Context::CommitCompletionCallback{onDone, &okFlag});
   if (seq == 0u) return false;
   m4->waitForSeq(seq);
   perf::countSyncWait(
       static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                      std::chrono::steady_clock::now() - started)
                                      .count()));
-  return okFlag->load(std::memory_order_acquire);
+  return okFlag.load(std::memory_order_acquire);
 }
 
 }  // namespace

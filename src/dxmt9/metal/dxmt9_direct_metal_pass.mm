@@ -13,6 +13,9 @@
 namespace dxmt9::direct_wire {
 
 MetalDirectBackendOps::~MetalDirectBackendOps() {
+  if (auto* m4 = queue_.metal4()) {
+    m4->waitUntilIdle();
+  }
   closeComputeEncoder();
   if (reusablePassDesc4_) {
     if (@available(macOS 26.0, *)) {
