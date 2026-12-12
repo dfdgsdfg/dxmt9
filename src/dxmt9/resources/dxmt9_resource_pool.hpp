@@ -1053,6 +1053,20 @@ struct Pool {
   bool supportsApple3_ = false;
   void setSupportsApple3(bool value) noexcept { supportsApple3_ = value; }
   bool supportsApple3() const noexcept { return supportsApple3_; }
+  std::atomic<bool> allowTbdrSurfaceOpts_{true};
+  void setAllowTbdrSurfaceOpts(bool value) noexcept {
+    allowTbdrSurfaceOpts_.store(value, std::memory_order_release);
+  }
+  bool allowTbdrSurfaceOpts() const noexcept {
+    return allowTbdrSurfaceOpts_.load(std::memory_order_acquire);
+  }
+  std::atomic<std::uint64_t> memorylessSurfacesCreated_{0u};
+  std::uint64_t memorylessSurfacesCreated() const noexcept {
+    return memorylessSurfacesCreated_.load(std::memory_order_relaxed);
+  }
+  void resetMemorylessSurfacesCreatedForTest() noexcept {
+    memorylessSurfacesCreated_.store(0u, std::memory_order_relaxed);
+  }
 
   // R-BACK-14.* — small-resource heap pooling. Owned by the pool so the
   // create/destroy paths can route eligible allocations through the heap

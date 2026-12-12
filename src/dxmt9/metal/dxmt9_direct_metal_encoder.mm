@@ -14,7 +14,9 @@ std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue&
   return std::make_unique<MetalDirectBackendOps>(queue);
 }
 
-void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool signposts) {
+void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool signposts,
+                                       PassLoweringMode passLoweringMode) {
+  passLoweringMode_ = passLoweringMode;
   cachedDrawAdapter_ = lookupDirectDrawResourceAdapter(queue_);
   cachedQueryAdapter_ = lookupDirectQueryIssueAdapter(queue_);
   cachedPresentAdapter_ = lookupDirectPresentDescAdapter(queue_);

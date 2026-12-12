@@ -108,7 +108,8 @@ public:
     cbHazardTracker_.setFencePoolEnabled(true);
   }
   ~MetalDirectBackendOps() override;
-  void beginChunk(std::uint64_t seq, bool counters, bool signposts);
+  void beginChunk(std::uint64_t seq, bool counters, bool signposts,
+                  PassLoweringMode passLoweringMode = PassLoweringMode::Tbdr);
   void setDeferTailCommit(bool defer) noexcept { deferTailCommit_ = defer; }
   bool hasOpenRenderPass() const noexcept { return renderPassOpen_; }
   bool flushDeferredTail(std::uint64_t seq);
@@ -558,6 +559,7 @@ private:
   bool failed_ = false;
   bool countersEnabled_ = false;
   bool signpostsEnabled_ = false;
+  PassLoweringMode passLoweringMode_ = PassLoweringMode::Tbdr;
 };
 
 }  // namespace dxmt9::direct_wire

@@ -144,9 +144,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     }
     chunk.sectionsValidated = true;
   }
+  const bool tbdr = options.passLoweringMode == PassLoweringMode::Tbdr;
   const auto header = load<D9CCommandChunkWireHeader>(chunk.slab.data());
   passDag_.reset();
-  if (chunkPassDagEnabled()) {
+  if (tbdr && chunkPassDagEnabled()) {
     const bool perNEnabled =
         options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords && options.midChunkCap != 0u;
     const bool chunkEndCanDefer =
@@ -316,7 +317,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           auto* pending = state_.pendingClear.aspects ? &state_.pendingClear : nullptr;
           core::Handle passDs = state_.depthStencil;
           const bool pendingNeedsDs = pending && ((pending->aspects & (2u | 4u)) != 0u);
-          if (passDs && !needDs && !pendingNeedsDs) {
+          if (tbdr && passDs && !needDs && !pendingNeedsDs) {
             bool hasAnyRtHandle = false;
             for (auto rt : state_.renderTargets) {
               if (rt) {
@@ -342,7 +343,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
               effHints.dsDiscardMask = 0u;
               effHints.deferDsStore = false;
             }
-          } else if (passDs) {
+          } else if (tbdr && passDs) {
             const bool perNEnabled = options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
                                      options.midChunkCap != 0u;
             const std::uint32_t perNRemaining = perNEnabled && options.midChunkCap > recordsInWindow
@@ -431,11 +432,12 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       facts.activePassOpen = false;
       const bool wasOpen = state_.passOpen;
       std::uint8_t discardAspects =
-          wasOpen ? computePassCloseDiscardAspects(state_.openDs.value, state_.depthStencil.value,
-                                                   facts, clear.rectCount)
-                  : 0u;
+          (tbdr && wasOpen)
+              ? computePassCloseDiscardAspects(state_.openDs.value, state_.depthStencil.value,
+                                               facts, clear.rectCount)
+              : 0u;
       std::uint8_t colorDiscardMask = 0u;
-      if (wasOpen && (clear.flags & 1u) != 0u && clear.rectCount == 0u &&
+      if (tbdr && wasOpen && (clear.flags & 1u) != 0u && clear.rectCount == 0u &&
           facts.viewportCoversAttachment &&
           (!facts.scissorEnabled || facts.scissorCoversAttachment) &&
           facts.preservesUnclearedAspects && (facts.backingPresentAspects & 1u) != 0u) {
@@ -486,7 +488,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       const bool boundary = state_.passOpen || state_.pendingClear.aspects;
       std::uint8_t closeDsDiscard = 0u;
       std::uint8_t closeColorDiscard = 0u;
-      if (state_.passOpen) {
+      if (tbdr && state_.passOpen) {
         if (kind == DirectWireOpcodeClass::Present) {
           if (state_.openDs && ((state_.discardDepthStencilOnPresent &&
                                  state_.openDs == state_.autoDepthStencilHandle) ||
@@ -579,7 +581,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
   };
 
   bool executedHoisted = false;
-  if (passDag_.valid() && !state_.passOpen && state_.pendingClear.aspects == 0u &&
+  if (tbdr && passDag_.valid() && !state_.passOpen && state_.pendingClear.aspects == 0u &&
       chunk.inStreamUploads.empty() && !chunk.hasPresent && !chunk.hasReadback &&
       options.midChunkPolicy != MidChunkCommitPolicy::PerNRecords) {
     const auto allEvents = passDag_.events();

@@ -717,8 +717,9 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
             ? baseStorage
             : static_cast<WMTResourceOptions>(baseStorage | WMTResourceHazardTrackingModeUntracked);
     info.usage = formatPolicy.usage;
-    const bool eligibleMemoryless = hasUnifiedMemory_ && supportsApple3_ && desc.discardable &&
-                                    !desc.lockable && !desc.shared &&
+    const bool tbdrOpts = allowTbdrSurfaceOpts();
+    const bool eligibleMemoryless = tbdrOpts && hasUnifiedMemory_ && supportsApple3_ &&
+                                    desc.discardable && !desc.lockable && !desc.shared &&
                                     (desc.depthStencil || sc > 1u) &&
                                     baseStorage == WMTResourceStorageModePrivate;
     if (eligibleMemoryless) {
@@ -729,6 +730,7 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
       record.texture = metal_direct::newTextureDirect(device, mlInfo);
       if (record.texture) {
         record.isMemoryless = true;
+        memorylessSurfacesCreated_.fetch_add(1u, std::memory_order_relaxed);
       }
     }
     if (!record.texture) {
@@ -751,7 +753,7 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
           static_cast<WMTTextureUsage>(WMTTextureUsageShaderRead | WMTTextureUsageRenderTarget);
       record.resolveTexture = metal_direct::newTextureDirect(device, resolveInfo);
     }
-    record.undefinedAspectMask = !desc.shared ? 0x7u : 0u;
+    record.undefinedAspectMask = (tbdrOpts && !desc.shared) ? 0x7u : 0u;
   }
   const auto handle = surfaceArena_.insert(std::move(record));
   auto* stored = surfaceArena_.find(handle.value);
@@ -959,17 +961,19 @@ bool Pool::promoteMemorylessSurfaceToPrivate(WMT::Device device, const core::Bac
 void Pool::setSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t mask) noexcept {
   surfaceArena_.updateMetadata(handle.value, [mask](SurfaceRecord& record) {
     if (!record.aliasTexture && !record.desc.shared) {
-      record.undefinedAspectMask = static_cast<std::uint8_t>(mask & 0x7u);
+      record.undefinedAspectMask = static_cast<std::uint8_t>(mask & 0xFu);
     }
   });
 }
 
 void Pool::updateSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t clearBits,
                                             std::uint8_t setBits) noexcept {
-  surfaceArena_.updateMetadata(handle.value, [clearBits, setBits](SurfaceRecord& record) {
+  const std::uint8_t effClear =
+      static_cast<std::uint8_t>(clearBits | ((clearBits & 1u) != 0u ? 8u : 0u));
+  surfaceArena_.updateMetadata(handle.value, [effClear, setBits](SurfaceRecord& record) {
     if (!record.aliasTexture && !record.desc.shared) {
       record.undefinedAspectMask =
-          static_cast<std::uint8_t>(((record.undefinedAspectMask & ~clearBits) | setBits) & 0x7u);
+          static_cast<std::uint8_t>(((record.undefinedAspectMask & ~effClear) | setBits) & 0xFu);
     }
   });
 }
