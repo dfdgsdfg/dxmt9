@@ -642,7 +642,11 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
 
   // Compute exact backward demanded-lane masks per input declaration so
   // texcoord varyings narrow to float/float2/float3 instead of always float4.
-  const std::vector<u8> demanded = computeIrDemandedLaneMasks(mod);
+  // Non-shadow-compare 2D samplers only demand `.xy`; draws that bind a
+  // hardware shadow-compare depth texture widen active texcoords to >= 3 lanes
+  // when resolving `VSOutLayout`.
+  const std::vector<u8> demanded =
+      computeIrDemandedLaneMasks(mod, /*preserveShadowCompareZ=*/false);
   std::vector<u8> inputDemanded(mod.inputs.size(), 0u);
   bool anyInputLoadSeen = false;
   for (u32 idx = 0u; idx < mod.instructions.size(); ++idx) {

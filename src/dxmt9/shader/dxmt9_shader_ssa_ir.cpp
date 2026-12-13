@@ -3701,7 +3701,7 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
   return std::move(b.mod);
 }
 
-std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod) {
+std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveShadowCompareZ) {
   std::vector<u8> demanded(mod.instructions.size(), 0u);
   if (mod.blocks.empty() || mod.instructions.empty()) {
     return demanded;
@@ -3729,16 +3729,29 @@ std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod) {
   };
   auto sampleCoordMask = [&](const SampleTex& st) noexcept -> u8 {
     core::TextureType tt = core::TextureType::TwoD;
+    u32 samplerIndex = 0u;
     if (st.sampler.valid() && st.sampler.id < mod.samplers.size()) {
       tt = mod.samplers[st.sampler.id].textureType;
+      samplerIndex = mod.samplers[st.sampler.id].index;
     }
     const bool is3d = (tt == core::TextureType::Cube || tt == core::TextureType::Volume);
+    // D3D9 pixel-shader 2D samples can bind hardware shadow-compare depth textures
+    // (D24X8/D24S8/D16/D32/D24FS8) at draw time where lane `.z` carries the
+    // shadow-compare reference depth (e.g. `tex2Dproj` / `tex2Dlod` in HWDST/PCF).
+    // Preserve lane `.z` unless ABI lowering has already proven the sampler is not
+    // shadow-compare.
+    const bool mayCompareZ =
+        (mod.stage == D3DShaderStage::Pixel) && (tt == core::TextureType::TwoD) &&
+        ((mod.abiContract.has_value() && samplerIndex < 16u &&
+          ((mod.abiContract->shadowCompareUsedMask & (1u << samplerIndex)) != 0u)) ||
+         (!mod.abiContract.has_value() && preserveShadowCompareZ));
+    const u8 baseMask = (is3d || mayCompareZ) ? 0x7u : 0x3u;
     if (st.projected || st.kind == SampleKind::Project ||
         ((st.kind == SampleKind::Bias || st.kind == SampleKind::Lod) &&
          !st.biasOrLod.has_value())) {
-      return is3d ? 0xfu : 0xbu;
+      return static_cast<u8>(baseMask | 0x8u);
     }
-    return is3d ? 0x7u : 0x3u;
+    return baseMask;
   };
   auto sampleDerivMask = [&](const SampleTex& st) noexcept -> u8 {
     core::TextureType tt = core::TextureType::TwoD;

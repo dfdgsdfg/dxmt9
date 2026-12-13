@@ -1334,103 +1334,14 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     return intrinsicFnIndices[name] = fnIdx;
   };
 
-  // Target 2B: Compute sound FP16 (`half`) SSA value mask for fragment shaders
-  // from `ir::inferPrecision` + `halfSampleSafeMask`, keeping CFG Phis, scratch
-  // arrays, transcendentals, and comparisons in exact FP32.
-  const auto precPlan = ir::inferPrecision(mod, !isVs && opts.fastMath);
-  std::vector<bool> isHalfVal(mod.instructions.size(), false);
-  if (!isVs && opts.fastMath) {
-    auto isHalfEligibleOp = [&](const IrInstruction& inst) -> bool {
-      if (inst.dead || inst.type.scalar != ScalarType::Float32) return false;
-      if (inst.type.lanes < 1u || inst.type.lanes > 4u) return false;
-      const u32 idx = inst.result.id;
-      if (idx >= precPlan.valuePrecision.size() ||
-          precPlan.valuePrecision[idx] != Precision::Half) {
-        return false;
-      }
-      return std::visit(
-          Overloaded{
-              [&](const ConstFloat&) { return true; },
-              [&](const ConstFloat4&) { return true; },
-              [&](const UnaryOp& u) {
-                return u.op == UnaryKind::Neg || u.op == UnaryKind::Abs ||
-                       u.op == UnaryKind::Saturate;
-              },
-              [&](const BinaryOp& bin) {
-                return bin.op == BinaryKind::Add || bin.op == BinaryKind::Sub ||
-                       bin.op == BinaryKind::Mul || bin.op == BinaryKind::Min ||
-                       bin.op == BinaryKind::Max || bin.op == BinaryKind::Dp2 ||
-                       bin.op == BinaryKind::Dp3 || bin.op == BinaryKind::Dp4;
-              },
-              [&](const TernaryOp& t) {
-                return t.op == TernaryKind::Mad || t.op == TernaryKind::Lrp;
-              },
-              [&](const WriteMaskMerge&) { return true; },
-              [&](const SampleTex& st) {
-                if (st.sampler.id >= mod.samplers.size()) return false;
-                const auto& sd = mod.samplers[st.sampler.id];
-                return !fusedTileSlotForSampler(sd.index).has_value() &&
-                       st.kind != SampleKind::Fetch4 && isHalfSampler(sd);
-              },
-              [&](const auto&) { return false; },
-          },
-          inst.payload);
-    };
-    for (u32 i = 0; i < mod.instructions.size(); ++i) {
-      if (isHalfEligibleOp(mod.instructions[i])) {
-        isHalfVal[i] = true;
-      }
-    }
-    // Propagate half through Swizzle / ExtractLane when source is already half.
-    for (int pass = 0; pass < 3; ++pass) {
-      for (u32 i = 0; i < mod.instructions.size(); ++i) {
-        const auto& inst = mod.instructions[i];
-        if (inst.dead || isHalfVal[i] || inst.type.scalar != ScalarType::Float32) continue;
-        if (precPlan.valuePrecision[i] != Precision::Half) continue;
-        if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
-          if (mod.instructions[swz->src.id].type.scalar == ScalarType::Float16 ||
-              isHalfVal[swz->src.id]) {
-            isHalfVal[i] = true;
-          }
-        } else if (const auto* ex = std::get_if<ExtractLane>(&inst.payload)) {
-          if (mod.instructions[ex->src.id].type.scalar == ScalarType::Float16 ||
-              isHalfVal[ex->src.id]) {
-            isHalfVal[i] = true;
-          }
-        }
-      }
-    }
-    // Scrub any value feeding a CFG Phi so Phi incoming types always match `llvmTypeForIr(phi.type)`.
-    for (const auto& inst : mod.instructions) {
-      if (inst.dead) continue;
-      if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
-        for (const auto& [predBb, inVal] : phi->incoming) {
-          (void)predBb;
-          if (inVal.valid() && inVal.id < isHalfVal.size()) {
-            isHalfVal[inVal.id] = false;
-          }
-        }
-      }
-    }
-    // Re-validate Swizzle / ExtractLane if their source was scrubbed above.
-    for (int pass = 0; pass < 3; ++pass) {
-      for (u32 i = 0; i < mod.instructions.size(); ++i) {
-        if (!isHalfVal[i]) continue;
-        const auto& inst = mod.instructions[i];
-        if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
-          if (mod.instructions[swz->src.id].type.scalar != ScalarType::Float16 &&
-              !isHalfVal[swz->src.id]) {
-            isHalfVal[i] = false;
-          }
-        } else if (const auto* ex = std::get_if<ExtractLane>(&inst.payload)) {
-          if (mod.instructions[ex->src.id].type.scalar != ScalarType::Float16 &&
-              !isHalfVal[ex->src.id]) {
-            isHalfVal[i] = false;
-          }
-        }
-      }
-    }
-  }
+  // Keep all `_pp` (partial-precision) ALU in exact FP32, matching desktop D3D9
+  // GPUs (NVIDIA/AMD), DXVK/D9VK, and the MSL backend. Real D3D9 titles (e.g.
+  // X-Ray `accum_volumetric_sun.ps`) apply `_pp` to world-space shadow matrix
+  // projections (`dp4_pp` at >100m) and raymarch loop counts (`mul_pp(-0.3,
+  // rcp(0.0))`), where IEEE binary16 overflows to +-inf / loses shadow-map
+  // precision. Lossless FP16 texture fetches (`halfSampleSafeMask` -> `v4f16`
+  // widened to `v4f32`) and `halfColorOutputMask` remain active.
+  const std::vector<bool> isHalfVal(mod.instructions.size(), false);
   auto isValHalf = [&](u32 id) -> bool {
     return mod.instructions[id].type.scalar == ScalarType::Float16 || isHalfVal[id];
   };
@@ -1665,6 +1576,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cZeroF32 = b.getOrAddConstFloat(0.0f);
   const u32 cOneF32 = b.getOrAddConstFloat(1.0f);
   const u32 cNegOneF32 = b.getOrAddConstFloat(-1.0f);
+  const u32 cFltMaxF32 = b.getOrAddConstFloat(3.402823466e+38f);
+  const u32 cNegFltMaxF32 = b.getOrAddConstFloat(-3.402823466e+38f);
   const u32 cInv255F32 = b.getOrAddConstFloat(1.0f / 255.0f);
   const u32 cInv32767F32 = b.getOrAddConstFloat(1.0f / 32767.0f);
   const u32 cInv65535F32 = b.getOrAddConstFloat(1.0f / 65535.0f);
@@ -1692,6 +1605,10 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cNegZeroF16 = b.getOrAddConstHalf(-0.0f);
   const u32 cZeroF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
   const u32 cOneF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f});
+  const u32 cFltMaxF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{
+      3.402823466e+38f, 3.402823466e+38f, 3.402823466e+38f, 3.402823466e+38f});
+  const u32 cNegFltMaxF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{
+      -3.402823466e+38f, -3.402823466e+38f, -3.402823466e+38f, -3.402823466e+38f});
   const u32 cNegOneF32x4 =
       b.getOrAddConstFloatVec(std::array<float, 4>{-1.0f, -1.0f, -1.0f, -1.0f});
   const u32 cHalfF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.5f, 0.5f, 0.5f, 0.5f});
@@ -3152,8 +3069,21 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                         emitCall(bbIdx, intrinsicFnIndices["air.fabs" + suffix], true, {s});
                     break;
                   case UnaryKind::Rcp: {
-                    const u32 one = b.constValueId(inst.type.lanes == 1u ? cOneF32 : cOneF32x4);
-                    irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopFDiv, one, s, true);
+                    // D3D9 SM2/3 RCP(±0.0) = +FLT_MAX and overflow clamps to ±FLT_MAX
+                    // (strict IEEE fdiv without ninf/nnan) so downstream `frc(±inf) -> NaN`
+                    // never breaks dynamic loop bounds (e.g. X-Ray accum_volumetric_sun sky).
+                    const bool isScalar = inst.type.lanes == 1u;
+                    const u32 one = b.constValueId(isScalar ? cOneF32 : cOneF32x4);
+                    const u32 zero = b.constValueId(isScalar ? cZeroF32 : cZeroF32x4);
+                    const u32 fltMax = b.constValueId(isScalar ? cFltMaxF32 : cFltMaxF32x4);
+                    const u32 negFltMax = b.constValueId(isScalar ? cNegFltMaxF32 : cNegFltMaxF32x4);
+                    const u32 rawDiv = emitBinop(bbIdx, kBinopFDiv, one, s, /*fpFastMath=*/false);
+                    const u32 tooHigh = emitFcmp(bbIdx, kFcmpOgt, rawDiv, fltMax);
+                    const u32 clampedHi = emitSelect(bbIdx, tooHigh, fltMax, rawDiv);
+                    const u32 tooLow = emitFcmp(bbIdx, kFcmpOlt, clampedHi, negFltMax);
+                    const u32 clamped = emitSelect(bbIdx, tooLow, negFltMax, clampedHi);
+                    const u32 isZero = emitFcmp(bbIdx, kFcmpOeq, s, zero);
+                    irValToLlvmVal[instIdx] = emitSelect(bbIdx, isZero, fltMax, clamped);
                     break;
                   }
                   case UnaryKind::Rsq:

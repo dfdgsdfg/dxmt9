@@ -214,12 +214,13 @@ WMTPixelFormat toPixelFormat(Format format, const core::BackendLimits& limits, b
 
 float toMetalDepthBiasConstant(float normalizedBias, Format logicalDepthFormat,
                                WMTPixelFormat metalDepthFormat) {
-  // DF24 is a fixed 24-bit D3D9 vendor format even though Metal has no
-  // sampleable Depth24 texture and therefore backs it with Depth32Float.
-  // Applications choose their normalized bias against the advertised DF24
-  // precision, so using the physical float format's 2^23 unit would halve
-  // the requested offset and reintroduce shadow acne.
-  if (logicalDepthFormat == Format::DF24) {
+  // DF24/D24X8/D24S8 are fixed 24-bit D3D9 depth formats even when Apple Silicon
+  // backs them with Depth32Float / Depth32Float_Stencil8. Applications choose
+  // their normalized bias against the advertised 24-bit precision, so using the
+  // physical float format's 2^23 unit would halve the requested offset and
+  // reintroduce shadow acne.
+  if (logicalDepthFormat == Format::DF24 || logicalDepthFormat == Format::D24X8 ||
+      logicalDepthFormat == Format::D24S8) {
     return normalizedBias * 16777216.0f;
   }
 
