@@ -41,21 +41,20 @@ Measured on a 16 GB MacBook Air with an Apple M1 8-core GPU. The dxmt9 column
 was refreshed 2026-12-13 (default Metal 4 DirectWire + Direct AIR + TBDR +
 NVIDIA `HWDST/PCF` + `D24X8` Depth32Float + fused-subpass overwrite load
 elision, with 2-minute thermal cooldowns between runs). The Sikarugir
-D9VK/MoltenVK and both WineD3D SFIV columns retain the 2026-08-29 baselines;
-the remaining WineD3D rows retain the 2026-08-25/26 Sikarugir and Heroic Wine
-Staging 11.16 baselines:
+D9VK/MoltenVK column and WineD3D SFIV row retain the 2026-08-29 baselines;
+the remaining WineD3D rows retain the 2026-08-25/26 Sikarugir baselines:
 
 
-| Workload                    | dxmt9 / Metal (Sikarugir) | D9VK / MoltenVK (Sikarugir) | WineD3D / OpenGL (Sikarugir) | WineD3D / OpenGL (Heroic 11.16) |
-| --------------------------- | -------------------------: | ---------------------------: | ----------------------------: | -------------------------------: |
-| 3DMark05 GT1                | `35.3`                     | `28.8`                       | `31.4`                        | `27.7`                           |
-| 3DMark05 GT2                | `39.4`                     | `27.0`                       | `30.7`                        | `21.7`                           |
-| 3DMark05 GT3                | `83.5`                     | `46.6`                       | `61.0`                        | `57.4`                           |
-| 3DMark06 GT1                | `17.1`                     | `16.1`                       | `16.0`                        | `14.9`                           |
-| 3DMark06 GT2                | `21.1`                     | `19.2`                       | `18.9`                        | `16.5`                           |
-| 3DMark06 HDR1               | `51.8`                     | `46.5`                       | `37.6`                        | `29.7`                           |
-| 3DMark06 HDR2               | `17.2`                     | `17.1`                       | `15.6`                        | `13.6`                           |
-| Street Fighter IV Benchmark | `70.2`                     | `46.8`                       | `43.8`                        | `63.3`                           |
+| Workload                    | dxmt9 / Metal (Sikarugir) | D9VK / MoltenVK (Sikarugir) | WineD3D / OpenGL (Sikarugir) |
+| --------------------------- | -------------------------: | ---------------------------: | ----------------------------: |
+| 3DMark05 GT1                | `35.3`                     | `28.8`                       | `31.4`                        |
+| 3DMark05 GT2                | `39.4`                     | `27.0`                       | `30.7`                        |
+| 3DMark05 GT3                | `83.5`                     | `46.6`                       | `61.0`                        |
+| 3DMark06 GT1                | `17.1`                     | `16.1`                       | `16.0`                        |
+| 3DMark06 GT2                | `21.1`                     | `19.2`                       | `18.9`                        |
+| 3DMark06 HDR1               | `51.8`                     | `46.5`                       | `37.6`                        |
+| 3DMark06 HDR2               | `17.2`                     | `17.1`                       | `15.6`                        |
+| Street Fighter IV Benchmark | `70.2`                     | `46.8`                       | `43.8`                        |
 
 Each dxmt9 value is one `perf` run. Measurement modes:
 
@@ -65,8 +64,8 @@ Each dxmt9 value is one `perf` run. Measurement modes:
   - dxmt9: 1280x720 (scene-frame sampling excluding loading frames)
   - D9VK/MoltenVK and WineD3D: 1280x800
 - Street Fighter IV
-  - dxmt9 and Sikarugir WineD3D: 1280x720 (dxmt9 uses positive-wall frame sampling over the 300s benchmark window with VSync OFF by default and `WINEESYNC=1`; median steady-frame FPS `113.4`)
-  - D9VK/MoltenVK and Heroic 11.16 WineD3D: 1280x800
+  - dxmt9 and WineD3D: 1280x720 (dxmt9 uses positive-wall frame sampling over the 300s benchmark window with VSync OFF by default and `WINEESYNC=1`; median steady-frame FPS `113.4`)
+  - D9VK/MoltenVK: 1280x800
   - Non-dxmt9 values use the 240-second benchmark-overlay average
 
 ### S.T.A.L.K.E.R.: Call of Pripyat Benchmark
@@ -152,29 +151,6 @@ Do not use `d3d9=b` — it bypasses the app-local DLLs entirely.
 
 To install dxmt9 into the Wine runtime itself (the builtin lane), or to
 build from source, see [docs/build.md](docs/build.md).
-
-## Formal verification
-
-The concurrency-sensitive parts of the backend are specified in 85 TLA+
-safety modules (308 TLC model configs: 85 safety, 4 progress, 219 negative-control
-counterexamples) under [`specs/verification/tla/`](specs/verification/tla/):
-
-
-| Area                           | Key Specs                                                                                                                                                                                                                                            |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Command queue &amp; encoding   | `CommandQueue`, `EncoderLifecycle`, `DirectWireEncodeLifecycle`, `DirectWireStateRefinement`, `ChunkPassDagRefinement`, `CrossChunkRenderGraph`, `RenderPassLoadAndMemoryless`, `MultiSubpassTbdrFusion`, `LiveSubpassTileRewriteAndHoistExecution` |
-| Shared rings &amp; transport   | `SharedCommandRing`, `SharedCommandRingDoorbell`, `SharedUploadRing`, `UmaConstRingDirectBind`, `PackedSuballocTrimAndUploadCursor`, `SharedQueryTable`, `DirectRingPayloadAndUploadCommit`, `SurfaceUploadRing`, `DirectDynamicSlabRingAndConstBuckets` |
-| Resource &amp; buffer lifetime | `ResourceLifetime`, `BufferBackingVersioning`, `HeapUntrackedAndMirrorDedup`, `LockFreeHandleCache`, `ZeroCopyManagedUmaAndLockSplit`, `InlineTextureStaging`, `EncodeInitResidencyAndCompletionPool`                                                |
-| Present &amp; Metal 4 sync     | `PresentFrameLatency`, `DrawableToken`, `PresentIdAba`, `PresentCbSplit`, `Metal4CommandAllocatorAndSync`, `Metal4PassFenceAndVisibility`, `SpscQueuePagedArenaAndCommitOptsPool`                                                                    |
-| Shader &amp; PSO pipeline      | `UnifiedShaderIrPipeline`, `ShaderDualBackendCache`, `DirectAirDefaultPromotionAndTileInput`, `AsyncPsoPrefetch`, `VsConstantBankSplit`, `FunctionConstantSpecialization`                                                                            |
-| Query &amp; PE protocol        | `QuerySeqId`, `QueryReplayReceipt`, `WireObjectRegistry`, `PeRecorderTransition`, `PeRecorderCommit`, `PeConstCutAndEventStallKick`, `PeStateBlockTransaction`                                                                                       |
-
-
-`meson test` runs TLC over every model; to run them alone:
-
-```sh
-bash scripts/check/verify_tla.sh
-```
 
 ## Status
 
