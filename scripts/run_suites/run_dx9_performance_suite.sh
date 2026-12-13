@@ -30,7 +30,7 @@ Options:
                               agents/rules/test_wild.rules.md — never default
                               to a Wine-*-DXMT / Wine-*-VK build).
   --timeout <seconds>         Override timeout for every experiment.
-  --log-level <level>         DXMT_LOG_LEVEL for perf runs. Default: warn.
+  --log-level <level>         DXMT9_LOG_LEVEL for perf runs. Default: warn.
   --keep-prefixes             Do not delete auto-created temp prefixes.
   --app <name>                Run only the named catalogue app. Repeatable.
   --help                      Show this message.
@@ -132,7 +132,7 @@ run_lane() {
   cmd+=("$@")
 
   printf '==> %s %s\n' "$app" "$lane" | tee -a "$suite_log"
-  if ! DXMT_EXPERIMENT_WINE_DLLOVERRIDES='d3d9=b' DXMT_LOG_LEVEL="$log_level" DXMT_PERF_COUNTERS="${DXMT_PERF_COUNTERS:-1}" "${cmd[@]}" | tee -a "$suite_log"; then
+  if ! DXMT_EXPERIMENT_WINE_DLLOVERRIDES='d3d9=b' DXMT9_LOG_LEVEL="$log_level" DXMT9_PERF_COUNTERS="${DXMT9_PERF_COUNTERS:-1}" "${cmd[@]}" | tee -a "$suite_log"; then
     printf 'warning: %s %s failed\n' "$app" "$lane" | tee -a "$suite_log"
   fi
   printf '\n' | tee -a "$suite_log"

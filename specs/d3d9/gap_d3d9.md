@@ -1150,7 +1150,7 @@ Anchor: `include/dxmt9/core_constants.hpp:751-765` (core), `include/dxmt9/device
 | MultiSampleQuality | OK | OK (`multiSampleQuality`) | OK | OK | Copied by `ppFromC`; validation and resource descriptors preserve the selected quality index. Metal sample-count mapping does not expose vendor-specific quality modes. |
 | SwapEffect | OK | OK | OK | OK | validated 1..3 (non-Ex), 1..5 (Ex). `core::PresentParameters::swapEffect` is raw u32. |
 | hDeviceWindow | OK (`deviceWindow` Handle) | OK (`deviceWindow` u64) | OK | OK | |
-| Windowed | OK | OK | OK | OK | `DXMT_FORCE_WINDOWED` env override (`core_present.cpp:12`). |
+| Windowed | OK | OK | OK | OK | `DXMT9_FORCE_WINDOWED` env override (`core_present.cpp:12`). |
 | EnableAutoDepthStencil | OK | OK | OK | OK | |
 | AutoDepthStencilFormat | OK | OK | OK | OK | defaults to D24S8. |
 | Flags | OK | OK (`flags`) | partial | warn | Copied by `ppFromC` and reported by the swap chain; individual `D3DPRESENTFLAG_*` backend effects still require per-flag audit. |
@@ -1180,12 +1180,12 @@ Anchor: `include/dxmt9/core_constants.hpp:854-864`, `include/dxmt9/device_c.h:80
 
 | Field | defined | mapped | runtime-use | test | Notes |
 |---|---|---|---|---|---|
-| Driver | OK | OK | OK | warn | env override `DXMT_ADAPTER_DRIVER`, default `"nvd3dum.dll"`. |
-| Description | OK | OK | OK | warn | env override `DXMT_ADAPTER_NAME`, default `"NVIDIA GeForce 6800"`. |
+| Driver | OK | OK | OK | warn | env override `DXMT9_ADAPTER_DRIVER`, default `"nvd3dum.dll"`. |
+| Description | OK | OK | OK | warn | env override `DXMT9_ADAPTER_NAME`, default `"NVIDIA GeForce 6800"`. |
 | DeviceName | OK | OK | OK | warn | hard-coded `"\\.\DISPLAY1"`. |
 | DriverVersion | OK | OK | OK | warn | derived from `adapter.registryId` (default `1`); a `LARGE_INTEGER` in D3D, written as `LONGLONG`. |
-| VendorId | OK | OK | OK | OK | env override `DXMT_ADAPTER_VENDOR_ID`, default `0x10de` (NVIDIA). |
-| DeviceId | OK | OK | OK | OK | env override `DXMT_ADAPTER_DEVICE_ID`, default `0x0041` (GeForce 6800 PCI id). |
+| VendorId | OK | OK | OK | OK | env override `DXMT9_ADAPTER_VENDOR_ID`, default `0x10de` (NVIDIA). |
+| DeviceId | OK | OK | OK | OK | env override `DXMT9_ADAPTER_DEVICE_ID`, default `0x0041` (GeForce 6800 PCI id). |
 | SubSysId | OK | OK | OK | warn | hard-coded `0`. |
 | Revision | OK | OK | OK | warn | hard-coded `0`. |
 | DeviceIdentifier | OK | OK | OK | OK | Core derives a stable per-adapter 16-byte identifier from vendor, device, and description; D9C and PE copy it into the public GUID. |

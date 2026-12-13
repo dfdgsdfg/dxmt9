@@ -37,7 +37,7 @@ int main() {
   unsetenv("DXMT9_EXECUTION_LANE");
   unsetenv("DXMT9_CPU_READY_TAPE");
   unsetenv("DXMT9_RENDER_TAPE_CAPTURE");
-  unsetenv("DXMT_TRACE_RENDER");
+  unsetenv("DXMT9_TRACE_RENDER");
   unsetenv("DXMT9_RENDER_PARTITION_MODE");
   D9CPresentParams params{};
   params.backBufferWidth = 4;

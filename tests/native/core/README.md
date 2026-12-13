@@ -27,8 +27,8 @@ meson test -C build-x86_64-builtin dxmt9-core-device-lifecycle-spec
 ```
 
 Two `dxmt9-core-shader-translator-spec` variants run under env-var gates
-(`DXMT9_CORE_SPEC_SOURCE_CONTRACT_ONLY=1` + `DXMT_DEBUG_FORCE_PIXEL_V_FLIP=1`
-or `DXMT_DEBUG_FLIP_VERTEX_Y=1`) to validate orientation contracts.
+(`DXMT9_CORE_SPEC_SOURCE_CONTRACT_ONLY=1` + `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP=1`
+or `DXMT9_DEBUG_FLIP_VERTEX_Y=1`) to validate orientation contracts.
 
 ## Conventions
 

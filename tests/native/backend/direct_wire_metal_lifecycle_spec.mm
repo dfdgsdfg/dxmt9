@@ -33,7 +33,7 @@ void require(bool value, std::source_location where = std::source_location::curr
 
 int main() {
   @autoreleasepool {
-    setenv("DXMT_PERF_COUNTERS", "1", 1);
+    setenv("DXMT9_PERF_COUNTERS", "1", 1);
     id<MTLDevice> native = MTLCreateSystemDefaultDevice();
     require(native != nil);
     WMT::Device device{reinterpret_cast<obj_handle_t>(native)};

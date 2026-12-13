@@ -7,7 +7,7 @@ query_poll_snapshot_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-query-poll-snapshot-spec', query_poll_snapshot_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # R-CORE-REC-7.42–7.43/7.46: production constant writers, interval clear and
 # flush dispatch refine the six-family reference without Wine or a GPU.
@@ -33,7 +33,7 @@ core_device_lifecycle_spec = executable(
 )
 
 test('dxmt9-core-device-lifecycle-spec', core_device_lifecycle_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 core_device_com_spec = executable(
   'dxmt9-core-device-com-spec',
@@ -44,7 +44,7 @@ core_device_com_spec = executable(
 )
 
 test('dxmt9-core-device-com-spec', core_device_com_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Buffer::unlock exact-range upload routing for Default+Dynamic+DISCARD locks.
 discard_range_upload_spec = executable(
@@ -57,7 +57,7 @@ discard_range_upload_spec = executable(
 
 test('dxmt9-discard-range-upload-spec', discard_range_upload_spec,
      env: dxmt9_native_test_env_vars + [
-       'DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1',
+       'DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1',
      ])
 
 # Device-free pin on the shared D3D9 private-data store
@@ -76,7 +76,7 @@ core_private_data_spec = executable(
 )
 
 test('dxmt9-core-private-data-spec', core_private_data_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 core_device_coverage_spec = executable(
   'dxmt9-core-device-coverage-spec',
@@ -87,7 +87,7 @@ core_device_coverage_spec = executable(
 )
 
 test('dxmt9-core-device-coverage-spec', core_device_coverage_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Factory HRESULT / enum validation parity. Locks the shared
 # dxmt9::com / core::Factory validation contract behind the PE-side
@@ -107,7 +107,7 @@ core_factory_validation_spec = executable(
 )
 
 test('dxmt9-core-factory-validation-spec', core_factory_validation_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 core_ffp_state_key_spec = executable(
   'dxmt9-core-ffp-state-key-spec',
@@ -118,7 +118,7 @@ core_ffp_state_key_spec = executable(
 )
 
 test('dxmt9-core-ffp-state-key-spec', core_ffp_state_key_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 core_format_caps_spec = executable(
   'dxmt9-core-format-caps-spec',
@@ -129,7 +129,7 @@ core_format_caps_spec = executable(
 )
 
 test('dxmt9-core-format-caps-spec', core_format_caps_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 core_shader_translator_spec = executable(
   'dxmt9-core-shader-translator-spec',
@@ -140,11 +140,11 @@ core_shader_translator_spec = executable(
 )
 
 test('dxmt9-core-shader-translator-spec', core_shader_translator_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 test('dxmt9-core-shader-translator-spec-pixel-vflip-contract', core_shader_translator_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT9_CORE_SPEC_SOURCE_CONTRACT_ONLY=1', 'DXMT_DEBUG_FORCE_PIXEL_V_FLIP=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_CORE_SPEC_SOURCE_CONTRACT_ONLY=1', 'DXMT9_DEBUG_FORCE_PIXEL_V_FLIP=1'])
 test('dxmt9-core-shader-translator-spec-vertex-yflip-contract', core_shader_translator_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT9_CORE_SPEC_SOURCE_CONTRACT_ONLY=1', 'DXMT_DEBUG_FLIP_VERTEX_Y=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_CORE_SPEC_SOURCE_CONTRACT_ONLY=1', 'DXMT9_DEBUG_FLIP_VERTEX_Y=1'])
 
 # Byte-equal determinism + sensitivity regression guard for the MSL
 # source generators (translator + FFP + dispatch wrapper). Pairs with
@@ -161,11 +161,11 @@ shader_source_determinism_spec = executable(
 )
 
 test('dxmt9-shader-source-determinism-spec', shader_source_determinism_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Decoder safe-rejection spec — defense-in-depth on malformed D3DBC
 # bytecode input (truncated / unsupported version / OOB register /
-# missing END / invalid opcode). DXMT_PERF_COUNTERS=1 is required so
+# missing END / invalid opcode). DXMT9_PERF_COUNTERS=1 is required so
 # the count*() helpers are not no-ops during the snapshot deltas.
 shader_bytecode_validation_spec = executable(
   'dxmt9-shader-bytecode-validation-spec',
@@ -176,7 +176,7 @@ shader_bytecode_validation_spec = executable(
 )
 
 test('dxmt9-shader-bytecode-validation-spec', shader_bytecode_validation_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1', 'DXMT_PERF_COUNTERS=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1', 'DXMT9_PERF_COUNTERS=1'])
 
 state_draw_transform_spec = executable(
   'dxmt9-state-draw-transform-spec',
@@ -220,7 +220,7 @@ resource_format_boundary_spec = executable(
 )
 
 test('dxmt9-resource-format-boundary-spec', resource_format_boundary_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # G2-D unknown-disposition audit follow-up: regression guard for the
 # IDirect3DBaseTexture9::GenerateMipSubLevels promotion across Texture,
@@ -237,7 +237,7 @@ core_d3d9_generate_mipmaps_spec = executable(
 )
 
 test('dxmt9-core-d3d9-generate-mipmaps-spec', core_d3d9_generate_mipmaps_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Wine D3D9 behavioral oracle: test_miptree_layout. Pure value-level
 # pin on the NPOT mip-chain dimension / pitch / byte-size contract for
@@ -265,10 +265,10 @@ core_d3d9_gamma_ramp_spec = executable(
 )
 
 test('dxmt9-core-d3d9-miptree-layout-spec', core_d3d9_miptree_layout_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 test('dxmt9-core-d3d9-gamma-ramp-spec', core_d3d9_gamma_ramp_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Wine D3D9 behavioral oracle: test_multiply_transform. Pure value-level
 # pin on the row-major 4x4 multiply convention used by
@@ -285,7 +285,7 @@ core_d3d9_multiply_transform_spec = executable(
 )
 
 test('dxmt9-core-d3d9-multiply-transform-spec', core_d3d9_multiply_transform_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Wine-free native coverage of IDirect3DDevice9::ProcessVertices
 # (src/d3d9/d3d9_pe_process_vertices.cpp), the fixed-function
@@ -310,7 +310,7 @@ core_d3d9_process_vertices_spec = executable(
 )
 
 test('dxmt9-core-d3d9-process-vertices-spec', core_d3d9_process_vertices_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Wine D3D9 behavioral oracle: present-parameter validation
 # (test_present_parameter_validation / test_present_parameter_normalization),
@@ -331,7 +331,7 @@ core_d3d9_device_validation_spec = executable(
 )
 
 test('dxmt9-core-d3d9-device-validation-spec', core_d3d9_device_validation_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Pure value-level pin on the PE-side recorder-lock resolution predicate
 # (dxmt9PeRecorderLockRequired in src/d3d9/d3d9_pe_device.cpp) that gates
@@ -347,7 +347,7 @@ core_d3d9_recorder_lock_spec = executable(
 )
 
 test('dxmt9-core-d3d9-recorder-lock-spec', core_d3d9_recorder_lock_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Pure bookkeeping pin on the wow64 low-4GB shadow-lock block pool
 # (src/d3d9/device_c_low4gb_pool.hpp): bucket sizing, hit/miss/eviction
@@ -379,7 +379,7 @@ low4gb_texture_backing_prop_spec = executable(
 )
 
 test('dxmt9-low4gb-texture-backing-prop-spec', low4gb_texture_backing_prop_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Wine D3D9 behavioral oracle: shared-handle / user-memory argument
 # validation (test_shared_handle_policy / test_ex_shared_handle_policy).
@@ -400,7 +400,7 @@ core_d3d9_shared_handle_spec = executable(
 )
 
 test('dxmt9-core-d3d9-shared-handle-spec', core_d3d9_shared_handle_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # CPU-only canonical chunk-build microbenchmark (boundary B1). Times typed sparse
 # record construction, sealing, and canonical preflight without bridge/Metal/GPU. Output

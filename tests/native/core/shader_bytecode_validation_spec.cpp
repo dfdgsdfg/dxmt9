@@ -15,7 +15,7 @@
 // `agents/rules/codebase_conventions.rules.md` ("translation boundaries:
 // test exact value propagation at the boundary").
 //
-// Env var DXMT_PERF_COUNTERS=1 (set by meson) is required for counter
+// Env var DXMT9_PERF_COUNTERS=1 (set by meson) is required for counter
 // increments to be visible — the count*() helpers no-op when the global
 // flag is unset (perf::enabledFlag), so the spec snapshots before/after
 // each case and asserts the delta on exactly one bucket.

@@ -8,7 +8,7 @@ namespace dxmt9::core::metalcapture {
 
 u64 gpuDumpTextureHandle() {
   static const u64 handle = [] {
-    const char* env = std::getenv("DXMT_DUMP_GPU_TEXTURE_HANDLE");
+    const char* env = std::getenv("DXMT9_DUMP_GPU_TEXTURE_HANDLE");
     if (!env || env[0] == '\0') {
       return 0ull;
     }
@@ -18,7 +18,7 @@ u64 gpuDumpTextureHandle() {
 }
 
 const char* gpuDumpTexturePath() {
-  static const char* path = std::getenv("DXMT_DUMP_GPU_TEXTURE_PATH");
+  static const char* path = std::getenv("DXMT9_DUMP_GPU_TEXTURE_PATH");
   return path && path[0] != '\0' ? path : nullptr;
 }
 

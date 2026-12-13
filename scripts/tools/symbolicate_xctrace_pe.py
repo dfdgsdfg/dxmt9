@@ -174,7 +174,7 @@ class SamplerReport:
 
 def parse_sampler_log(path: Path) -> Optional[SamplerReport]:
     """Parse the LAST cumulative [dxmt9-pe-sampler] group, or None if the log
-    has no group at all (sampler never started, or DXMT_LOG_LEVEL hid it)."""
+    has no group at all (sampler never started, or DXMT9_LOG_LEVEL hid it)."""
     lines = [
         line
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -753,7 +753,7 @@ def run_sampler_mode(
         print(
             "error: no [dxmt9-pe-sampler] emission group found in "
             f"{args.sampler_log} (was DXMT9_PE_THREAD_SAMPLER=1 set, with "
-            "DXMT_LOG_LEVEL=info?)",
+            "DXMT9_LOG_LEVEL=info?)",
             file=sys.stderr,
         )
         return 1

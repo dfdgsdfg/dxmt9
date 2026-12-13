@@ -34,7 +34,7 @@ experiments/output/*
 # live under experiments/render-tapes/curated/ and are added deliberately with
 # `git add -f`; already tracked fixtures remain visible regardless of this rule.
 experiments/render-tapes/
-# Local real-world D3DBC shader bytecode dumps (`DXMT_DUMP_SHADER_BYTECODE_DIR`)
+# Local real-world D3DBC shader bytecode dumps (`DXMT9_DUMP_SHADER_BYTECODE_DIR`)
 # and per-bundle provenance manifests (`experiments/shader-dumps/<bundle-id>/`)
 # are local-only derived artifacts and must never be committed.
 experiments/shader-dumps/*

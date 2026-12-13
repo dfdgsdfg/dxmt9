@@ -94,8 +94,8 @@ dxmt9::tracing::TraceEvent event(uint16_t event_id, uint8_t category, uint64_t t
 int main(int argc, char** argv) {
   using namespace dxmt9::tracing;
   unsetenv("DXMT9_TRACE_CONFIG");
-  setenv("DXMT_PERF_COUNTERS", "1", 1);
-  setenv("DXMT_TRACE_QUEUE", "1", 1);
+  setenv("DXMT9_PERF_COUNTERS", "1", 1);
+  setenv("DXMT9_TRACE_QUEUE", "1", 1);
   setenv("DXMT9_PERF_PROCESS_MEMORY_PRESENTS", "1", 1);
   if (argc > 2) return 2;
   const bool preserve_artifacts = argc == 2;

@@ -60,11 +60,11 @@ Two roots are involved for one probe run, both keyed by
 |---|---|---|
 | `traces/<run-id>/frame<N>.gputrace` | gputrace capture on (default) and `--metal-capture-destination` is a file destination (`gpuTraceDocument`/`gputrace`/`file`, not `developerTools`/`xcode`) | dxmt9 runtime, via `DXMT_METAL_CAPTURE_FRAME`/`PATH` this domain sets (`run_3dmark05_perf_probe.sh:4175`: `capture_path="$trace_dir/frame${frame}.gputrace"`) |
 | `traces/<run-id>/analysis/geometry/seq<S>-enc<E>-draw<D>-slot<K>.bin` + `.meta` | `--dump-indexed-geometry` | dxmt9 runtime via `DXMT9_DUMP_INDEXED_GEOMETRY_DIR` |
-| `traces/<run-id>/analysis/shaders/msl/*.metal`, `analysis/shaders/bytecode/*` | `--dump-shaders` | dxmt9 runtime via `DXMT_DUMP_SHADER_DIR` / `_BYTECODE_DIR` (`run_3dmark05_perf_probe.sh:4112-4113,5079-5080`) |
+| `traces/<run-id>/analysis/shaders/msl/*.metal`, `analysis/shaders/bytecode/*` | `--dump-shaders` | dxmt9 runtime via `DXMT9_DUMP_SHADER_DIR` / `_BYTECODE_DIR` (`run_3dmark05_perf_probe.sh:4112-4113,5079-5080`) |
 | `traces/<run-id>/analysis/frame<N>-depth.bin` + `.bin.json` | `--dump-depth-attachment-handle` | dxmt9 runtime via `DXMT9_DUMP_DEPTH_ATTACHMENT_PATH` (`run_3dmark05_perf_probe.sh:4136-4138`) |
 | `traces/<run-id>/analysis/frame<N>-color.bin` or `analysis/color-s<S>-e<E>-after-draw-d<N>.bin` | `--dump-color-attachment-*` | dxmt9 runtime via `DXMT9_DUMP_COLOR_ATTACHMENT_*` |
 | `traces/<run-id>/analysis/textures/*` | `--dump-draw-texture-*` | dxmt9 runtime via `DXMT9_DUMP_DRAW_TEXTURE_DIR` (`run_3dmark05_perf_probe.sh:4164-4166`) |
-| `traces/<run-id>/analysis/captures/*.bmp` | `--capture-frames`/`--capture-range` without `--capture-dir` | dxmt9 runtime via `DXMT_CAPTURE_FRAMES`/`_RANGE` + `DXMT_EXPERIMENT_CAPTURE_DIR` (`run_3dmark05_perf_probe.sh:4130`) |
+| `traces/<run-id>/analysis/captures/*.bmp` | `--capture-frames`/`--capture-range` without `--capture-dir` | dxmt9 runtime via `DXMT9_CAPTURE_FRAMES`/`_RANGE` + `DXMT9_EXPERIMENT_CAPTURE_DIR` (`run_3dmark05_perf_probe.sh:4130`) |
 | `traces/<run-id>/analysis/dag/*.{json,dot,mmd}` | `--dump-framegraph-dag` | dxmt9 runtime via `DXMT9_RENDERER_DUMP_DAG` (`run_3dmark05_perf_probe.sh:4115`: `framegraph_dag_dir="$analysis_dir/dag"`) |
 | `experiments/output/<run-id>/3dmark05-trace-artifacts.json` | always, once `dump-extract` completes | this domain's own script writes the initial manifest (`run_3dmark05_perf_probe.sh:6114-6188`); the `join`-domain `finalize_3dmark05_perf_probe.sh` reads and rewrites the same file in place once Xcode exports exist (`finalize_3dmark05_perf_probe.sh:1680-1758`), refreshing its `paths`/`exists` fields without changing its schema |
 
@@ -264,7 +264,7 @@ above.
 | Var | Purpose |
 |---|---|
 | `DXMT_EXPERIMENT_PROFILE` | `perf` (`run_3dmark05_perf_probe.sh:4198`) — selects the `runner`-domain launcher's perf-profile validation/logging/offload defaults. |
-| `DXMT_EXPERIMENT_CAPTURE_DIR` | Forwarded only when `--capture-dir`/`--capture-frames`/`--capture-range` is used (`:5074`) — directory for `DXMT_CAPTURE_FRAMES`/`_RANGE` internal backbuffer dumps; read directly by the dxmt9 runtime (`src/d3d9/core/core.cpp:159`). |
+| `DXMT9_EXPERIMENT_CAPTURE_DIR` | Forwarded only when `--capture-dir`/`--capture-frames`/`--capture-range` is used (`:5074`) — directory for `DXMT9_CAPTURE_FRAMES`/`_RANGE` internal backbuffer dumps; read directly by the dxmt9 runtime (`src/d3d9/core/core.cpp:159`). |
 | `DXMT_3DMARK05_PREFIX` | Resolved 3DMark05 Wine prefix (`:4200`). |
 | `DXMT_3DMARK05_WINE_ROOT` | Resolved Wine root for the direct-launcher path (`:4201`). |
 | `DXMT_3DMARK05_WINESERVER` | Resolved `wineserver` binary path (`:4202`). |
@@ -272,7 +272,7 @@ above.
 | `DXMT_3DMARK05_LOG` | `$output_dir/3dmark05-direct.log` (`:4205`). |
 | `DXMT_3DMARK05_DIRECT` | `1` (`:4199`) — **dual-owner deviation** (R-HARN-PROBE-6.3): also set by the `runner`-domain `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh:15`, on a mutually exclusive invocation path. Neither domain owns this variable alone. |
 | `DXMT_DISABLE_AUTO_EXPAND_INDEXED` | `1` (`:4203`) — compiled-in default with **no wrapper flag**, unconditionally set in the same `env_args` initializer as the seven variables above and the `DXMT9_OFFLOAD_COMMIT_REPLAY` pair (R-HARN-PROBE-6.4's "compiled-in default the script itself pins for recipe determinism" class). Unlike `DXMT9_OFFLOAD_COMMIT_REPLAY=${DXMT9_OFFLOAD_COMMIT_REPLAY:-1}` two lines below it, this assignment has no `${...:-}` fallback, so a caller's pre-set environment value cannot override it. Per `agents/rules/environment_variables_encoder.rules.md`, the variable "disable[s] compatibility heuristic that auto-expands selected indexed draws" and its engine default is `0`; this domain pins it to `1` for every run it launches, so every 3DMark05 perf number this probe produces is measured with that heuristic off against an engine default of on, a fact no other document previously recorded. |
-| `DXMT_CAPTURE_FRAMES` / `DXMT_CAPTURE_RANGE` | `--capture-frames`/`--capture-range` values, when given. |
+| `DXMT9_CAPTURE_FRAMES` / `DXMT9_CAPTURE_RANGE` | `--capture-frames`/`--capture-range` values, when given. |
 | `DXMT_METAL_CAPTURE_FRAME` / `_PATH` / `_DESTINATION` | Gputrace capture target frame, `$capture_path`, and `--metal-capture-destination`, when gputrace capture is on. |
 | every other flag-forwarded `DXMT9_*`/`DXMT_*` variable in §7 | Forwarded verbatim from the matching `--flag`; see §7 for the mapping. |
 
@@ -341,14 +341,14 @@ re-deriving each row's semantics, which already live in
 | `--wait-unlocked-sec` / `--wait-unlocked-interval-sec` | Polls macOS lock state before the session-lock preflight fails. |
 | `--keep-frontmost[-interval-sec/-process]` | Periodically refocuses the 3DMark05 process during the run; changes scene-progress/FPS fidelity, not artifact shape. |
 | `--capture-delay-sec` | Overrides the on-screen capture delay `run_experiment.py` uses; also feeds the outer watchdog's `watchdog_base_sec` (§3). |
-| `--capture-frames` / `--capture-range` / `--capture-dir` | Sets `DXMT_CAPTURE_FRAMES`/`_RANGE`/`DXMT_EXPERIMENT_CAPTURE_DIR`; writes `analysis/captures/*.bmp`. |
+| `--capture-frames` / `--capture-range` / `--capture-dir` | Sets `DXMT9_CAPTURE_FRAMES`/`_RANGE`/`DXMT9_EXPERIMENT_CAPTURE_DIR`; writes `analysis/captures/*.bmp`. |
 | `--result-file` | `DXMT_3DMARK05_RESULT_FILE`. |
 | `--min-free-mb` | Free-space preflight threshold (§3 steps 3/6); gputrace runs below the recommended minimum need `DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1`. |
 | `--dry-run` | Preflight preview only; `exit 0` before any `mkdir`/launch (§3, R-HARN-PROBE-2.2). |
 | `--encoder-breakdown-seq[-range]` / `--encoder-breakdown-all-frames` / `--no-encoder-breakdown` | `DXMT9_PERF_ENCODER_BREAKDOWN[_SEQ[_MIN/MAX]]`; scopes or disables per-encoder log detail. |
 | `--pe-recorder-stats` / `--pe-recorder-chunk-log` / `--pe-draw-full-snapshot` / `--pe-chunk-max-records` / `--pe-chunk-max-bytes` | `DXMT9_PE_RECORDER_STATS`/`_CHUNK_LOG`/`_DRAW_FULL_SNAPSHOT`/`_CHUNK_MAX_RECORDS`/`_CHUNK_MAX_BYTES`. |
-| `--dxmt-log-level` | `DXMT_LOG_LEVEL` for the wrapped run. |
-| `--dump-shaders` | `DXMT_DUMP_SHADER_DIR`/`_BYTECODE_DIR`; writes `analysis/shaders/{msl,bytecode}/`. |
+| `--dxmt-log-level` | `DXMT9_LOG_LEVEL` for the wrapped run. |
+| `--dump-shaders` | `DXMT9_DUMP_SHADER_DIR`/`_BYTECODE_DIR`; writes `analysis/shaders/{msl,bytecode}/`. |
 | `--dump-indexed-geometry[-cbufs/-max-draws/-vs/-ps/-texture0*]` | `DXMT9_DUMP_INDEXED_GEOMETRY_*`; writes `analysis/geometry/*.{bin,meta}` (§5). |
 | `--dump-depth-attachment-{handle,seq,enc,path}` | `DXMT9_DUMP_DEPTH_ATTACHMENT_*`; writes `analysis/frame<N>-depth.bin` (+ `.bin.json`). |
 | `--dump-color-attachment-*` (18 sub-flags) | `DXMT9_DUMP_COLOR_ATTACHMENT_*`; writes `analysis/frame<N>-color.bin` or `analysis/color-s<S>-e<E>-after-draw-d<N>.bin`. |
@@ -487,8 +487,8 @@ except for the older `DXMT_DEBUG_*`/`DXMT_*` (no `9`) family, where
 the flag spelling omits the `DEBUG`/`9` segment the variable carries
 — for example `--force-cull-mode` sets `DXMT_DEBUG_FORCE_CULL_MODE`,
 `--disable-cull` sets `DXMT_DISABLE_CULL`, `--force-texture-white`
-sets `DXMT_FORCE_TEXTURE_WHITE`, and `--force-visible` sets
-`DXMT_DEBUG_FORCE_VISIBLE` (verified at
+sets `DXMT9_FORCE_TEXTURE_WHITE`, and `--force-visible` sets
+`DXMT9_DEBUG_FORCE_VISIBLE` (verified at
 `run_3dmark05_perf_probe.sh:2269-2287,2526,1824`). This covers the
 `--probe-*`, `--split-large-indexed-draws*`, `--optimize-*`,
 `--index-cache-candidate-*`, `--trim-*`, and row/class/texture-scoped

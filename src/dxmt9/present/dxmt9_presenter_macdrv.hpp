@@ -43,7 +43,7 @@ struct LayerAcquisition {
   }
 };
 
-// Trace an event to the queue trace log (opt-in via DXMT_QUEUE_TRACE).
+// Trace an event to the queue trace log (opt-in via DXMT9_TRACE_QUEUE).
 void traceEvent(const char* event, u64 seqId, u64 hwnd);
 
 // Adopt a Wine-pinned borrowed CAMetalLayer token from the ExtEscape path.

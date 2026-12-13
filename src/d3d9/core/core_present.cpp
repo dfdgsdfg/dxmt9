@@ -8,7 +8,7 @@
 namespace dxmt9::core {
 
 PresentParameters normalizePresentParameters(const AdapterInfo& adapter, PresentParameters params) {
-  if (dxmt9::util::getenvFlag("DXMT_FORCE_WINDOWED")) {
+  if (dxmt9::util::getenvFlag("DXMT9_FORCE_WINDOWED")) {
     params.windowed = true;
   }
   if (params.backBufferCount == 0) {

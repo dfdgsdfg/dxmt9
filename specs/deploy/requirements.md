@@ -351,7 +351,7 @@ documentation.)* A user-facing `docs/configuration.md` guide (linked from
 `dxmt9.conf` syntax, `MTL_HUD_ENABLED=1`, `DXMT9_CACHE_DIR`, shader cache
 clearing (`install.sh --clear-cache` / `DXMT9_CLEAR_SHADER_CACHE=1`, noting not
 to leave `dxmt9.clearShaderCache = True` enabled permanently in `dxmt9.conf`),
-`DXMT_LOG_LEVEL` / `DXMT_LOG_PATH`, and common Wine troubleshooting — kept
+`DXMT9_LOG_LEVEL` / `DXMT9_LOG_PATH`, and common Wine troubleshooting — kept
 separate from internal developer / diagnostic flags in
 `agents/rules/environment_variables*.rules.md`.
 

@@ -68,7 +68,7 @@ while its behavioral contract lives in the owning domain specification:
 | `d3d9.forceAspectRatio`, `d3d9.customVendorId`, `d3d9.customDeviceId`, `d3d9.customDeviceDesc`, `d3d9.customDriver`, `d3d9.hideNvidiaGpu`, `d3d9.hideAmdGpu`, `d3d9.hideIntelGpu` (`DXMT_ADAPTER_*`), `d3d9.dpiAware`, `d3d9.maxAvailableMemory` | D3D9 frontend & device lifecycle | [d3d9/requirements.md](../d3d9/requirements.md) (`R-CORE-1.16`–`1.18`, `R-CORE-2.9`) |
 | `d3d9.shaderModel` | D3D9 caps | [d3d9/caps/requirements.md](../d3d9/caps/requirements.md) (`R-CAPS-10`) |
 | Annotated `dxmt9.conf` template, `install.sh`, `DXMT9_VERSION`, `docs/configuration.md` | Deployment & packaging | [deploy/requirements.md](../deploy/requirements.md) (`R-DEPLOY-5.7`–`5.10`) |
-| `DXMT_LOG_LEVEL`, `DXMT_LOG_PATH`, `DXMT9_CACHE_DIR` | Configuration diagnostics | [requirements.md](requirements.md) (`R-CFG-2.1`) |
+| `DXMT9_LOG_LEVEL`, `DXMT9_LOG_PATH`, `DXMT9_CACHE_DIR` | Configuration diagnostics | [requirements.md](requirements.md) (`R-CFG-2.1`) |
 
 ---
 
@@ -78,7 +78,7 @@ while its behavioral contract lives in the owning domain specification:
 |---|---|---|
 | Missing, unreadable, or malformed `dxmt9.conf` | Log one `Warn` (for syntax/range errors); fall back to default per key; never fail `Direct3DCreate9*` | `R-CFG-1.5` |
 | Unknown key in `dxmt9.conf` or `DXMT9_CONFIG` | Log one `Warn` and ignore the unknown key | `R-CFG-1.5` |
-| `DXMT_LOG_PATH` directory unwritable or non-existent | Log warning to `stderr` and continue without failing device init | `R-CFG-2.1` |
+| `DXMT9_LOG_PATH` directory unwritable or non-existent | Log warning to `stderr` and continue without failing device init | `R-CFG-2.1` |
 
 ---
 
@@ -89,5 +89,5 @@ while its behavioral contract lives in the owning domain specification:
   `DXMT9_CONFIG` semicolon parsing, five-tier precedence, malformed-line
   isolation, non-reading of `dxmt.conf`/`DXMT_CONFIG`, and POD snapshot layout.
 - **Directory log path test (`R-CFG-2.1`):** Native test confirming
-  `<exe_basename>_dxmt9.log` creation when `DXMT_LOG_PATH` is a directory and
+  `<exe_basename>_dxmt9.log` creation when `DXMT9_LOG_PATH` is a directory and
   clean fallback when unwritable.

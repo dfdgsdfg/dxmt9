@@ -284,10 +284,10 @@ void testVendorDepthPseudoFormats() {
             "NVIDIA default adapter supports D24S8 hardware shadow map");
   }
   {
-    const char* prevVendor = std::getenv("DXMT_ADAPTER_VENDOR_ID");
+    const char* prevVendor = std::getenv("DXMT9_ADAPTER_VENDOR_ID");
     std::string savedVendor = prevVendor ? std::string(prevVendor) : std::string();
     const bool hadVendor = prevVendor != nullptr;
-    setenv("DXMT_ADAPTER_VENDOR_ID", "0x1002", 1);
+    setenv("DXMT9_ADAPTER_VENDOR_ID", "0x1002", 1);
     Factory amdFactory(limits);
     checkEq(amdFactory.checkDeviceFormat(0, Format::DF16, UsageDepthStencil), D3D_OK,
             "AMD adapter advertises DF16 depth-stencil texture support");
@@ -298,9 +298,9 @@ void testVendorDepthPseudoFormats() {
     checkEq(amdFactory.checkDeviceFormat(0, Format::DF24, UsageRenderTarget), D3DERR_NOTAVAILABLE,
             "DF24 color render-target usage rejected");
     if (hadVendor) {
-      setenv("DXMT_ADAPTER_VENDOR_ID", savedVendor.c_str(), 1);
+      setenv("DXMT9_ADAPTER_VENDOR_ID", savedVendor.c_str(), 1);
     } else {
-      unsetenv("DXMT_ADAPTER_VENDOR_ID");
+      unsetenv("DXMT9_ADAPTER_VENDOR_ID");
     }
   }
 }

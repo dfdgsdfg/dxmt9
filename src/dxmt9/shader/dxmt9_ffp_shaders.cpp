@@ -1053,15 +1053,15 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     return ", bias(samplerLodBias.bias[" + std::to_string(stage) + "])";
   };
   const bool debugFfpUv = [] {
-    const char* env = std::getenv("DXMT_DEBUG_FFP_UV");
+    const char* env = std::getenv("DXMT9_DEBUG_FFP_UV");
     return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
   }();
   const bool debugFfpTexture = [] {
-    const char* env = std::getenv("DXMT_DEBUG_FFP_TEXTURE");
+    const char* env = std::getenv("DXMT9_DEBUG_FFP_TEXTURE");
     return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
   }();
   const bool debugFfpAlpha = [] {
-    const char* env = std::getenv("DXMT_DEBUG_FFP_ALPHA");
+    const char* env = std::getenv("DXMT9_DEBUG_FFP_ALPHA");
     return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
   }();
   const bool fcEnabled = context.useFunctionConstants;

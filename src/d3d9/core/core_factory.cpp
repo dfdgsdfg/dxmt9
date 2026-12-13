@@ -29,7 +29,7 @@ Factory::Factory(std::shared_ptr<dxmt9::Device> device)
     : device_(std::move(device)), limits_(device_ ? device_->limits() : BackendLimits{}) {
   AdapterInfo adapter;
   adapter.ordinal = 0;
-  adapter.name = getenvString("DXMT_ADAPTER_NAME");
+  adapter.name = getenvString("DXMT9_ADAPTER_NAME");
   if (adapter.name.empty()) {
     adapter.name = "NVIDIA GeForce 6800";
   }
@@ -118,13 +118,13 @@ AdapterIdentifier Factory::getAdapterIdentifier(size_t index) const {
   AdapterIdentifier identifier;
   identifier.description = info->name;
   identifier.deviceName = "\\\\.\\DISPLAY1";
-  identifier.driver = getenvString("DXMT_ADAPTER_DRIVER");
+  identifier.driver = getenvString("DXMT9_ADAPTER_DRIVER");
   if (identifier.driver.empty()) {
     identifier.driver = "nvd3dum.dll";
   }
   identifier.driverVersion = info->registryId;
-  identifier.vendorId = parseEnvU32Auto("DXMT_ADAPTER_VENDOR_ID").value_or(0x10deu);
-  identifier.deviceId = parseEnvU32Auto("DXMT_ADAPTER_DEVICE_ID").value_or(0x0041u);
+  identifier.vendorId = parseEnvU32Auto("DXMT9_ADAPTER_VENDOR_ID").value_or(0x10deu);
+  identifier.deviceId = parseEnvU32Auto("DXMT9_ADAPTER_DEVICE_ID").value_or(0x0041u);
   identifier.subSysId = 0;
   identifier.revision = 0;
   identifier.monitor = info->displayId;
@@ -192,9 +192,9 @@ HRESULT Factory::checkDeviceFormat(size_t adapterIndex, Format format, u32 usage
   // Align with NVIDIA D3D9 hardware / D9VK (`m_dfSupport = !isNvidia`):
   // NVIDIA GPUs expose D24X8/D24S8/D16 hardware shadow PCF instead of ATI's
   // DF16/DF24 pseudo-formats. Non-NVIDIA adapters (e.g. AMD via
-  // DXMT_ADAPTER_VENDOR_ID=0x1002) continue to expose DF16/DF24.
+  // DXMT9_ADAPTER_VENDOR_ID=0x1002) continue to expose DF16/DF24.
   if ((format == Format::DF16 || format == Format::DF24) &&
-      parseEnvU32Auto("DXMT_ADAPTER_VENDOR_ID").value_or(0x10deu) == 0x10deu) {
+      parseEnvU32Auto("DXMT9_ADAPTER_VENDOR_ID").value_or(0x10deu) == 0x10deu) {
     return D3DERR_NOTAVAILABLE;
   }
   return formatSupportsUsage(format, usage, limits_) ? D3D_OK : D3DERR_NOTAVAILABLE;

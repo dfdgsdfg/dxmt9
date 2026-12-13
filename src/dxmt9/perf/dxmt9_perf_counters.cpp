@@ -39,7 +39,7 @@ namespace {
 
 bool enabledFlag() {
   static const bool value = [] {
-    const char* env = std::getenv("DXMT_PERF_COUNTERS");
+    const char* env = std::getenv("DXMT9_PERF_COUNTERS");
     return env && env[0] != '\0' && env[0] != '0';
   }();
   return value;
@@ -55,7 +55,7 @@ bool psoCacheDiagnosticsFlag() {
 
 std::uint64_t periodicPresentInterval() {
   static const std::uint64_t value = [] {
-    const char* env = std::getenv("DXMT_PERF_COUNTERS_PERIODIC_PRESENTS");
+    const char* env = std::getenv("DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS");
     if (!env || env[0] == '\0' || env[0] == '0') {
       return 0ull;
     }

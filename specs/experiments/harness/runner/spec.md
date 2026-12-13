@@ -49,7 +49,7 @@ This domain writes:
 | `result.json` | `run-capture` was reached (R-HARN-RUN-2.2) | Full run result: `status`, `returncode`, `timed_out`, `performance`, the counter payload, `image_metrics`, `failures`, `wine`, `wsi`. |
 | `dxmt9.log` | same | The launcher subprocess's captured combined stdout+stderr. |
 | `actual.png` | a screen or internal capture succeeded | On-screen (or internal-dump-derived) frame image. |
-| `actual.bmp` | the `DXMT_EXPERIMENT_CAPTURE_PATH` internal dump fired | Raw internal backbuffer dump, source for `actual.png` when present. |
+| `actual.bmp` | the `DXMT9_EXPERIMENT_CAPTURE_PATH` internal dump fired | Raw internal backbuffer dump, source for `actual.png` when present. |
 | `reference.png` | `app.reference_path` exists | Symlink to the catalogue reference image. |
 | `diff.png` | both `actual.png` and a reference exist | Heat-diff image from `write_diff_image`. |
 | `ssim.txt` | both exist and SSIM was computed | SSIM score, 6 decimal places. |
@@ -79,7 +79,7 @@ the path in band — and separately invokes
 `scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-3dmark05
 --output-suffix "$suffix"` so both scripts' outputs land in the same
 directory. `3DMark05_dxmt9.log` specifically is the dxmt9 runtime's
-own default-named log file: the probe wrapper points `DXMT_LOG_PATH`
+own default-named log file: the probe wrapper points `DXMT9_LOG_PATH`
 at the output directory (a `probe`-domain env choice; see
 `agents/rules/environment_variables_logging.rules.md`), which is a
 different file from this domain's own `dxmt9.log` (the captured
@@ -142,11 +142,11 @@ code normally.
 | `DXMT_EXPERIMENT_UNIX_BUILD_DIR` | Unix build dir containing `winemetal_dxmt9.so`. |
 | `DXMT_EXPERIMENT_OUTPUT_DIR` | This run's `experiments/output/<app-runid>/` path. |
 | `DXMT_EXPERIMENT_LOG` | Path to this domain's own `dxmt9.log` (the captured launcher stdout+stderr file). |
-| `DXMT_EXPERIMENT_CAPTURE_PATH` | Path the launcher should pass through for dxmt9's internal backbuffer dump (`actual.bmp`). |
+| `DXMT9_EXPERIMENT_CAPTURE_PATH` | Path the launcher should pass through for dxmt9's internal backbuffer dump (`actual.bmp`). |
 | `DXMT_EXPERIMENT_SKIP_STAGE` | `"1"` when `--skip-stage`/catalogue `skip_stage` suppressed the `build-stage` install step. |
 | `DXMT_EXPERIMENT_WINE_DLLOVERRIDES` | Forwarded verbatim from the catalogue's `wine_dll_overrides` key, when set. |
 | `DXMT_EXPERIMENT_CX_BOTTLE` | Forwarded verbatim from the catalogue's `cx_bottle` key, when set. |
-| `DXMT_CAPTURE_FRAME` | The catalogue's `capture_frame` key — the internal backbuffer capture frame number. |
+| `DXMT9_CAPTURE_FRAME` | The catalogue's `capture_frame` key — the internal backbuffer capture frame number. |
 
 `DXMT_EXPERIMENT_WINE_ID` is a variable this domain **reads**, not
 sets: `resolve_wine_id()` consults `os.environ.get("DXMT_EXPERIMENT_WINE_ID")`
@@ -156,24 +156,24 @@ launched subprocess's environment, so it falls outside the
 single-setter rule of R-HARN-RUN-5.1, which governs only variables
 this domain assigns *into* the run it launches.
 
-`DXMT_EXPERIMENT_PROFILE` and `DXMT_EXPERIMENT_CAPTURE_DIR` also carry
+`DXMT_EXPERIMENT_PROFILE` and `DXMT9_EXPERIMENT_CAPTURE_DIR` also carry
 the `DXMT_EXPERIMENT_*` prefix but are **not** set by this domain
 (R-HARN-RUN-5.3): `scripts/tools/run_3dmark05_perf_probe.sh` (the
 `probe` domain) assigns both directly — `DXMT_EXPERIMENT_PROFILE=perf`
-at line 4198 and `DXMT_EXPERIMENT_CAPTURE_DIR=$capture_dir` at line
+at line 4198 and `DXMT9_EXPERIMENT_CAPTURE_DIR=$capture_dir` at line
 5074 — before invoking `run_experiment.py`. Because
 `run_experiment.py`'s subprocess environment starts from
 `os.environ.copy()` and its `env.update()` dict (§4 above) never
 touches either key, both values pass through this domain unchanged
 into the launched subprocess. `experiments/launchers/common.sh` (a
 script this domain owns) then reads `DXMT_EXPERIMENT_PROFILE` to
-select `DXMT_VALIDATE`/`DXMT_LOG_LEVEL`/`DXMT9_OFFLOAD_COMMIT_REPLAY`
+select `DXMT_VALIDATE`/`DXMT9_LOG_LEVEL`/`DXMT9_OFFLOAD_COMMIT_REPLAY`
 defaults, and the dxmt9 runtime itself reads
-`DXMT_EXPERIMENT_CAPTURE_DIR` directly (`src/d3d9/core/core.cpp`) — neither
+`DXMT9_EXPERIMENT_CAPTURE_DIR` directly (`src/d3d9/core/core.cpp`) — neither
 is ever assigned by a `runner`-domain script. Ownership of both
 variables belongs to the `probe` domain; this domain's contract is
 limited to reading (`DXMT_EXPERIMENT_PROFILE`, for its own launcher
-defaults) or purely forwarding (`DXMT_EXPERIMENT_CAPTURE_DIR`) them.
+defaults) or purely forwarding (`DXMT9_EXPERIMENT_CAPTURE_DIR`) them.
 
 `experiments/launchers/app-d3d9-3dmark05.sh` additionally reads a
 `DXMT_3DMARK05_*` variable family that selects its standalone
@@ -317,7 +317,7 @@ copy errors enter `failures` as `benchmark_result_capture`.
 |---|---|
 | `render_mode` | Forwarded as `DXMT9_RENDER_MODE` for the launched process; selects the traditional vs. framegraph backend. |
 | `capture_delay_sec` | Default wait before on-screen capture (see `--capture-delay-sec`). |
-| `capture_frame` | Forwarded as `DXMT_CAPTURE_FRAME`; selects the internal backbuffer capture frame. |
+| `capture_frame` | Forwarded as `DXMT9_CAPTURE_FRAME`; selects the internal backbuffer capture frame. |
 | `run_timeout_sec` | Default `--timeout` value. |
 | `allow_timeout` | When true, a `timed_out` run is not also recorded as a `process_exit` failure. |
 | `require_positive_timeout` | Rejects a non-positive effective timeout at both catalogue-load and CLI-invocation time (R-HARN-RUN-3.1/3.2). |

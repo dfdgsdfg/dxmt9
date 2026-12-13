@@ -44,7 +44,7 @@ option(
   'dxmt9_per_draw_alloc_guard',
   type: 'feature',
   value: 'auto',
-  description: 'Compile the per-draw heap allocation guard. auto = enabled in buildtype=debug only. Runtime override via DXMT_DEBUG_NO_PER_DRAW_ALLOC env (set to "0" to disable).',
+  description: 'Compile the per-draw heap allocation guard. auto = enabled in buildtype=debug only. Runtime override via DXMT9_DEBUG_NO_PER_DRAW_ALLOC env (set to "0" to disable).',
 )
 
 option(

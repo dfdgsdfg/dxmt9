@@ -870,7 +870,7 @@ namespace {
 
 std::uint64_t forcedPresentTextureHandle() {
   static const std::uint64_t value = [] {
-    const char* env = std::getenv("DXMT_FORCE_PRESENT_TEXTURE_HANDLE");
+    const char* env = std::getenv("DXMT9_FORCE_PRESENT_TEXTURE_HANDLE");
     if (!env || env[0] == '\0') {
       return 0ull;
     }

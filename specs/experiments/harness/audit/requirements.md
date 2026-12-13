@@ -263,7 +263,7 @@ equivalent, applied to this domain's own inventory.
 
 **R-HARN-AUDIT-6.2** `assert_perf_counters.py` is a narrow, stated
 exception to R-HARN-AUDIT-6.1's spirit, not a violation of it: it sets
-`DXMT_PERF_COUNTERS=1` (`spec.md` §7) into the environment of the one
+`DXMT9_PERF_COUNTERS=1` (`spec.md` §7) into the environment of the one
 subprocess it directly launches and immediately asserts against — a
 Meson-built native test executable it invokes as `argv[1:]` — not into
 a shared experiment run another domain coordinates. Parent spec.md
@@ -271,7 +271,7 @@ a shared experiment run another domain coordinates. Parent spec.md
 variable for a given run") is not violated here because the two
 setters never share a run:
 `specs/experiments/harness/reduce/spec.md` §"Environment Variables"
-already records `DXMT_PERF_COUNTERS` as `runner`-owned for a real
+already records `DXMT9_PERF_COUNTERS` as `runner`-owned for a real
 catalogue/Wine experiment run (set in
 `experiments/launchers/common.sh`), and this domain's own use is
 scoped entirely to a one-shot native unit-test invocation that never

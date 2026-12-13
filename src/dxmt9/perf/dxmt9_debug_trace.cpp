@@ -9,7 +9,7 @@ namespace {
 
 u64 traceTextureHandle() {
   static const u64 handle = [] {
-    const char* env = std::getenv("DXMT_TRACE_TEXTURE_HANDLE");
+    const char* env = std::getenv("DXMT9_TRACE_TEXTURE_HANDLE");
     if (!env || env[0] == '\0') {
       return 0ull;
     }
@@ -21,47 +21,47 @@ u64 traceTextureHandle() {
 }  // namespace
 
 bool forceVisibleDraw() {
-  static const bool v = util::getenvFlag("DXMT_DEBUG_FORCE_VISIBLE");
+  static const bool v = util::getenvFlag("DXMT9_DEBUG_FORCE_VISIBLE");
   return v;
 }
 
 bool forceFullscreenVertexShader() {
-  static const bool v = util::getenvFlag("DXMT_DEBUG_FORCE_FULLSCREEN_VERTEX");
+  static const bool v = util::getenvFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX");
   return v;
 }
 
 bool forceFragmentShaderColor() {
-  static const bool v = util::getenvFlag("DXMT_DEBUG_FORCE_FRAGMENT_COLOR");
+  static const bool v = util::getenvFlag("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR");
   return v;
 }
 
 bool flipTranslatedVertexY() {
-  static const bool v = util::getenvFlag("DXMT_DEBUG_FLIP_VERTEX_Y");
+  static const bool v = util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y");
   return v;
 }
 
 bool forcePixelVFlip() {
-  static const bool v = util::getenvFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP");
+  static const bool v = util::getenvFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP");
   return v;
 }
 
 bool disableAlphaTest() {
-  static const bool v = util::getenvFlag("DXMT_DISABLE_ALPHA_TEST");
+  static const bool v = util::getenvFlag("DXMT9_DISABLE_ALPHA_TEST");
   return v;
 }
 
 bool disableFog() {
-  static const bool v = util::getenvFlag("DXMT_DISABLE_FOG");
+  static const bool v = util::getenvFlag("DXMT9_DISABLE_FOG");
   return v;
 }
 
 bool forceTextureWhite() {
-  static const bool v = util::getenvFlag("DXMT_FORCE_TEXTURE_WHITE");
+  static const bool v = util::getenvFlag("DXMT9_FORCE_TEXTURE_WHITE");
   return v;
 }
 
 bool forceSampledDepthWhite() {
-  static const bool v = util::getenvFlag("DXMT_FORCE_SAMPLED_DEPTH_WHITE");
+  static const bool v = util::getenvFlag("DXMT9_FORCE_SAMPLED_DEPTH_WHITE");
   return v;
 }
 

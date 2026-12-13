@@ -17,7 +17,7 @@
 //
 // Knobs (read once, R-BACK-2.31 determinism analogue):
 //   BRIDGE_EMPTY_ITERATIONS  - inner loop count, default 100000
-//   DXMT_EXPERIMENT_CAPTURE_PATH / DXMT_CAPTURE_FRAME — kept off by default
+//   DXMT9_EXPERIMENT_CAPTURE_PATH / DXMT9_CAPTURE_FRAME — kept off by default
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>

@@ -134,18 +134,18 @@ bool backendOwnsAttachmentContents(const std::shared_ptr<dxmt9::Device>& backend
 }
 
 bool renderTraceEnabled() {
-  static const bool enabled = [] { return dxmt9::util::getenvFlag("DXMT_TRACE_RENDER"); }();
+  static const bool enabled = [] { return dxmt9::util::getenvFlag("DXMT9_TRACE_RENDER"); }();
   return enabled;
 }
 
 std::optional<u64> textureDumpHandle() {
-  static const auto value = dxmt9::util::getenvU64Auto("DXMT_DUMP_TEXTURE_HANDLE");
+  static const auto value = dxmt9::util::getenvU64Auto("DXMT9_DUMP_TEXTURE_HANDLE");
   return value;
 }
 
 std::string textureDumpDir() {
   static const std::string value = [] {
-    const auto env = getenvString("DXMT_DUMP_TEXTURE_DIR");
+    const auto env = getenvString("DXMT9_DUMP_TEXTURE_DIR");
     return env.empty() ? std::string("/tmp") : env;
   }();
   return value;

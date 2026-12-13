@@ -278,7 +278,7 @@ BindingCounterSnapshot snapshotBindingCounters();
 
 // Test-only seam: snapshot the `shader_decoder_reject_*` buckets in
 // declaration order. Returned values are raw counter atoms — when
-// `DXMT_PERF_COUNTERS` is unset the count*() helpers no-op and the
+// `DXMT9_PERF_COUNTERS` is unset the count*() helpers no-op and the
 // snapshot reads zero. Spec callers set the env var before invoking
 // the decoder.
 struct ShaderDecoderRejectSnapshot {
@@ -325,7 +325,7 @@ void countRenderPassStoreActionColor(std::uint32_t action);
 void countRenderPassStoreActionDepth(std::uint32_t action);
 void countRenderPassStoreActionStencil(std::uint32_t action);
 void countRenderPassLoadActionColorDontCare(bool fullscreenOverwrite);
-// Metal 4 TBDR Subpass Fusion diagnostic funnel (gated by DXMT_PERF_COUNTERS=1).
+// Metal 4 TBDR Subpass Fusion diagnostic funnel (gated by DXMT9_PERF_COUNTERS=1).
 enum class SubpassFusionDiagBucket : std::uint8_t {
   FusedSubpasses = 0,
   ElidedStores,

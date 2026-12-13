@@ -233,7 +233,7 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument("--timeout", type=str, default="60", help="Per-run timeout seconds. Default: 60.")
-    parser.add_argument("--log-level", default="warn", help="DXMT_LOG_LEVEL. Default: warn.")
+    parser.add_argument("--log-level", default="warn", help="DXMT9_LOG_LEVEL. Default: warn.")
     parser.add_argument("--wine-root", type=Path, default=DEFAULT_WINE_ROOT, help="DXMT Wine root.")
     parser.add_argument("--tag", default="", help="Output tag. Default: timestamp.")
     parser.add_argument("--keep-prefixes", action="store_true", help="Keep temporary Wine prefixes.")
@@ -342,8 +342,8 @@ def run_one(
     env.update(
         {
             "DXMT_EXPERIMENT_WINE_DLLOVERRIDES": "d3d9=b",
-            "DXMT_LOG_LEVEL": args.log_level,
-            "DXMT_PERF_COUNTERS": env.get("DXMT_PERF_COUNTERS", "1"),
+            "DXMT9_LOG_LEVEL": args.log_level,
+            "DXMT9_PERF_COUNTERS": env.get("DXMT9_PERF_COUNTERS", "1"),
         }
     )
     for key in MODE_ENV:

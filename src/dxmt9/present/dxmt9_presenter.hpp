@@ -394,7 +394,7 @@ private:
 };
 
 // Orchestrates a present: resolves the source surface via `pool`, applies
-// the DXMT_FORCE_PRESENT_TEXTURE_HANDLE override (debug-only), builds
+// the DXMT9_FORCE_PRESENT_TEXTURE_HANDLE override (debug-only), builds
 // EncodeParams from `present`, calls Presenter::encodeCommands, and fires
 // present.notifyPresentationStatus based on the nextDrawable outcome.
 // Returns true if the presenter drew (caller may then set a

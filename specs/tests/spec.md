@@ -314,9 +314,9 @@ notice visually:
   green, bottom-left blue, and bottom-right white. A default pixel-shader V flip
   swaps the vertical quadrants and fails the test.
 - Pixel shader source-contract tests run both with and without
-  `DXMT_DEBUG_FORCE_PIXEL_V_FLIP`. The default source must preserve D3D texture
+  `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP`. The default source must preserve D3D texture
   V, while the debug run must visibly emit the forced `1.0f - v` transform.
-- Vertex shader source-contract tests use `DXMT_DEBUG_FLIP_VERTEX_Y` separately
+- Vertex shader source-contract tests use `DXMT9_DEBUG_FLIP_VERTEX_Y` separately
   and assert that vertex clip-space Y debugging does not imply a pixel sampler
   V flip.
 
@@ -324,8 +324,8 @@ The debug-source variants run as separate Meson tests with
 `DXMT9_CORE_SPEC_SOURCE_CONTRACT_ONLY=1` so they validate generated shader text
 without depending on a Metal render/readback path:
 `dxmt9-core-spec-pixel-vflip-contract` sets
-`DXMT_DEBUG_FORCE_PIXEL_V_FLIP=1`, and
-`dxmt9-core-spec-vertex-yflip-contract` sets `DXMT_DEBUG_FLIP_VERTEX_Y=1`.
+`DXMT9_DEBUG_FORCE_PIXEL_V_FLIP=1`, and
+`dxmt9-core-spec-vertex-yflip-contract` sets `DXMT9_DEBUG_FLIP_VERTEX_Y=1`.
 
 ### 4.2 Extended Probe Layer
 

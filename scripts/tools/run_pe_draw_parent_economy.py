@@ -196,8 +196,8 @@ def main() -> int:
         "winemac.so": wine_root / "lib/wine/x86_64-unix/winemac.so",
     }
     wine_before = {name: identity(runtime_paths[name]) for name in ("ntdll.so", "winemac.so")}
-    explicit = {"DXMT_LOG_LEVEL": "info" if args.mode == "trace" else "warn",
-                "DXMT_LOG_PATH": "none", "WINEDEBUG": "-all", "DXMT_PERF_COUNTERS": "0",
+    explicit = {"DXMT9_LOG_LEVEL": "info" if args.mode == "trace" else "warn",
+                "DXMT9_LOG_PATH": "none", "WINEDEBUG": "-all", "DXMT9_PERF_COUNTERS": "0",
                 "DXMT9_OFFLOAD_COMMIT_REPLAY": "1", "DXMT9_PE_INLINE_CONST_DELTA": "0",
                 "DXMT9_PE_SEGMENTED_TRANSPORT": "0", "DXMT9_PE_CHUNK_MAX_RECORDS": "256",
                 "DXMT9_PE_CHUNK_MAX_BYTES": "1310720", "DXMT9_CPU_READY_TAPE": "0",

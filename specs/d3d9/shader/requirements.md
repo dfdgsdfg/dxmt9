@@ -156,13 +156,13 @@ toggles, off by default, with scope strictly limited as listed:
 
 | Flag | Scope |
 |---|---|
-| `DXMT_DEBUG_FLIP_VERTEX_Y` | translated VS clip-space output only |
-| `DXMT_DEBUG_FORCE_PIXEL_V_FLIP` | translated PS texture sampling only |
-| `DXMT_DEBUG_FORCE_FRAGMENT_COLOR` | translated PS final colour write only |
-| `DXMT_DEBUG_FORCE_FULLSCREEN_VERTEX` | translated VS position output only |
+| `DXMT9_DEBUG_FLIP_VERTEX_Y` | translated VS clip-space output only |
+| `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP` | translated PS texture sampling only |
+| `DXMT9_DEBUG_FORCE_FRAGMENT_COLOR` | translated PS final colour write only |
+| `DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX` | translated VS position output only |
 
 These flags must not bleed into other semantic decisions; in particular,
-`DXMT_DEBUG_FLIP_VERTEX_Y` must not disable the half-pixel fixup.
+`DXMT9_DEBUG_FLIP_VERTEX_Y` must not disable the half-pixel fixup.
 
 ### 2.6 SM 1.x Output Clamp
 
@@ -481,12 +481,12 @@ disabled`. The selected mode must be resolved once at process init.
 
 ## 7. Diagnostics and Debug Knobs
 
-**R-CORE-SHADER-7.1** `DXMT_DUMP_SHADER_BYTECODE_DIR`, when set, must cause the
+**R-CORE-SHADER-7.1** `DXMT9_DUMP_SHADER_BYTECODE_DIR`, when set, must cause the
 decoder to write each decoded shader's raw token stream to the named
 directory keyed by IR hash. The dump format must round-trip through the
 decoder.
 
-**R-CORE-SHADER-7.2** `DXMT_DUMP_SHADER_DIR`, when set, must cause the emitter
+**R-CORE-SHADER-7.2** `DXMT9_DUMP_SHADER_DIR`, when set, must cause the emitter
 to write each emitted MSL translation unit to the named directory keyed by
 (IR hash, source hash). The source hash must be sufficient to disambiguate
 multiple plan combinations that share an IR hash.
@@ -741,7 +741,7 @@ cold-compile latency comparing `newLibraryWithSource:` (MSL) against
 
 **R-CORE-SHADER-12.1** An offline native batch verification runner
 (`dxmt9-shader-air-batch-gate`) must accept a directory containing captured raw
-D3DBC bytecode dumps (`DXMT_DUMP_SHADER_BYTECODE_DIR`, `*.bin`), validate its
+D3DBC bytecode dumps (`DXMT9_DUMP_SHADER_BYTECODE_DIR`, `*.bin`), validate its
 per-bundle `MANIFEST.toml` provenance (`dxmt9.d3dbc_dump_manifest.v1`) by default
 unless `--allow-unmanifested` is specified, check alignment and size bounds
 (`byteSize % 4 == 0`, `<= 65536` DWORDs, valid D3DBC version header), and

@@ -252,9 +252,9 @@ std::string resolveArchivePath(WMT::Device device, Mode mode) {
     return {};
   }
   // Legacy escape hatch — keeps the existing
-  // DXMT_DEBUG_DISABLE_SHADER_ARCHIVE behaviour: empty path → archive
+  // DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE behaviour: empty path → archive
   // module no-ops the open + serialize.
-  if (envFlagSet("DXMT_DEBUG_DISABLE_SHADER_ARCHIVE")) {
+  if (envFlagSet("DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE")) {
     return {};
   }
   const auto cacheRoot = resolveCacheRoot();

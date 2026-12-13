@@ -29,7 +29,7 @@ path under `traces/`, since that tree is gitignored.
 
 | Script | Lines (`wc -l`) | Role |
 |---|---:|---|
-| `assert_perf_counters.py` | 417 | Runs a given native test executable with `DXMT_PERF_COUNTERS=1` set, greps its stderr for the single `[dxmt9-perf] ` line, and asserts an exact fixed set of counter key/value pairs plus the presence (not the value) of ~190 `encodeDraw()` sub-phase timer keys. Not a citation auditor — a native-test output assertion wrapper. |
+| `assert_perf_counters.py` | 417 | Runs a given native test executable with `DXMT9_PERF_COUNTERS=1` set, greps its stderr for the single `[dxmt9-perf] ` line, and asserts an exact fixed set of counter key/value pairs plus the presence (not the value) of ~190 `encodeDraw()` sub-phase timer keys. Not a citation auditor — a native-test output assertion wrapper. |
 | `audit_perf_counter_callsites.py` | 158 | Text-based audit: every `count*()` declared in `dxmt9_perf_counters.hpp` must have >=1 call site under `src/` outside the perf-counters translation unit itself. |
 | `audit_perf_counter_table.py` | 98 | Text-based audit: every field declared in the `Counters` struct (`dxmt9_perf_counters.cpp`) must be referenced by at least one `kCounterTable` row (`&Counters::NAME`). |
 | `audit_perf_docs_sources.py` | 107 | Audits newly added `docs/perfomance` leaf files for a frontmatter `source:` field that does not cite the retired `specs/perfomance.plan.md`. §2 gives the full checks-versus-does-not-check table. |
@@ -285,7 +285,7 @@ local-jar override, out of scope for R-HARN-AUDIT-6.1's `DXMT9_*`/
 | `check_d3d9_conformance_status.py` | `--format {text,markdown,mermaid}` | Selects the rendered report shape; does not change pass/fail. | No — default `text`. |
 | `check_d3d9_conformance_status.py` | `--fail-if-full-support-missing` | Exits `1` if any case's `status != "passing"` (verified live in §3.3: exits `1` on the current manifest when passed, `0` when omitted). | No — `dxmt9-d3d9-conformance-status-report` passes no arguments (§5), so this domain's CI membership for this script proves only "the manifest parses and renders," never "every case is passing." |
 | `check_drift.sh` | `"$@"` (forwarded verbatim) | Passes through to `shader_corpus_tool.py drift`; that script's own flags are out of scope for this document (it lives under `scripts/tools/`, not `scripts/check/`). | N/A — `dxmt9-drift-report` invokes with no extra arguments. |
-| `assert_perf_counters.py` | `argv[1:]` (positional) | The executable (and its own arguments) to run under `DXMT_PERF_COUNTERS=1` before asserting its `[dxmt9-perf]` line; not a flag in the usual sense, but the one input this script's behavior is parameterized by. | Yes — `dxmt9-allocation-counter-spec` passes `[allocation_counter_spec]` (§5). |
+| `assert_perf_counters.py` | `argv[1:]` (positional) | The executable (and its own arguments) to run under `DXMT9_PERF_COUNTERS=1` before asserting its `[dxmt9-perf]` line; not a flag in the usual sense, but the one input this script's behavior is parameterized by. | Yes — `dxmt9-allocation-counter-spec` passes `[allocation_counter_spec]` (§5). |
 
 ---
 
@@ -298,16 +298,16 @@ scripts named in §1: the only match anywhere in this domain is
 
 ```python
 env = os.environ.copy()
-env["DXMT_PERF_COUNTERS"] = "1"
+env["DXMT9_PERF_COUNTERS"] = "1"
 ```
 
-This sets `DXMT_PERF_COUNTERS=1` only in the environment of the
+This sets `DXMT9_PERF_COUNTERS=1` only in the environment of the
 subprocess this one script directly launches and immediately asserts
 against (a Meson-built native test binary passed as `argv[1]`), never
 into this domain's own process environment or into any experiment run
 another domain coordinates. Per R-HARN-AUDIT-6.2,
 `specs/experiments/harness/reduce/spec.md`'s own environment-variable
-table already records `DXMT_PERF_COUNTERS` as `runner`-owned for a
+table already records `DXMT9_PERF_COUNTERS` as `runner`-owned for a
 real catalogue/Wine run (`experiments/launchers/common.sh:146-147,163-164`);
 that ownership and this domain's narrow, single-subprocess use do not
 conflict because the two never share a run. No other script in this

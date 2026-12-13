@@ -15,7 +15,7 @@ current `dxmt9` runtime.
 | `analysis/` | yes | Reusable offline analysis definitions and SQL queries; see [analysis layout](analysis/README.md). |
 | `output/` | partial (`.gitkeep` only) | Run results. |
 | `output/analysis/<analysis-id>/` | no | Derived analysis manifests, DuckDB databases, Parquet tables and query results. |
-| `shader-dumps/` | partial (`README.md` only) | Local D3DBC bytecode dumps (`DXMT_DUMP_SHADER_BYTECODE_DIR`) + per-bundle `MANIFEST.toml` provenance; bundles ignored. |
+| `shader-dumps/` | partial (`README.md` only) | Local D3DBC bytecode dumps (`DXMT9_DUMP_SHADER_BYTECODE_DIR`) + per-bundle `MANIFEST.toml` provenance; bundles ignored. |
 | `references/` | yes | Reference screenshots. |
 | `CATALOGUE.toml` | yes | Manifest of every experiment. |
 

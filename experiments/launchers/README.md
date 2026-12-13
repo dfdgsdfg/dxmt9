@@ -67,9 +67,9 @@ Commercial / 3rd-party titles (require external prefix):
   and `exp_run_wine_binary`. Per-app variation comes from CATALOGUE
   fields (`binary`, `window_title`, `capture_frame`, env vars).
 - `DXMT_EXPERIMENT_PROFILE` selects shared runtime defaults:
-  - `debug` (default): `DXMT_VALIDATE=1`, `DXMT_LOG_LEVEL=debug`.
-  - `perf`: `DXMT_VALIDATE=0`, `DXMT_LOG_LEVEL=warn`,
-    `DXMT_PERF_COUNTERS=1`, `DXMT_PERF_COUNTERS_PERIODIC_PRESENTS=60`,
+  - `debug` (default): `DXMT_VALIDATE=1`, `DXMT9_LOG_LEVEL=debug`.
+  - `perf`: `DXMT_VALIDATE=0`, `DXMT9_LOG_LEVEL=warn`,
+    `DXMT9_PERF_COUNTERS=1`, `DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS=60`,
     `WINEDEBUG=-all`.
   - For encoder-level attribution runs, add
     `DXMT9_PERF_ENCODER_BREAKDOWN=1`; it emits one
@@ -316,23 +316,23 @@ Commercial / 3rd-party titles (require external prefix):
     hypothesis; gate it with Xcode counters and semantic images before treating
     it as more than a backend-shape classifier.
     Use `--force-fragment-color` as a constant-fragment control. This sets
-    `DXMT_DEBUG_FORCE_FRAGMENT_COLOR=1`, keeps the current VSOut layout, and
+    `DXMT9_DEBUG_FORCE_FRAGMENT_COLOR=1`, keeps the current VSOut layout, and
     forces translated/FFP fragment shaders to return a constant color. Compare
     it against the same baseline before attributing position-only movement to
     VSOut width.
     If `--force-fragment-color` moves Xcode's VS-write counters, use
     `--disable-alpha-test` as the next narrower classifier. This sets
-    `DXMT_DISABLE_ALPHA_TEST=1`, keeps the normal fragment shader body apart
+    `DXMT9_DISABLE_ALPHA_TEST=1`, keeps the normal fragment shader body apart
     from the alpha-test branch, strips the generated `discard_fragment()` path,
     and also forces `FfpPsConsts.alphaTestEnable = 0`. Treat it as a
     correctness-invalid discard/raster backend probe, not as an optimization.
     Use `--disable-fog` as the matching fog-source classifier. This sets
-    `DXMT_DISABLE_FOG=1`, keeps the normal fragment shader body and VSOut
+    `DXMT9_DISABLE_FOG=1`, keeps the normal fragment shader body and VSOut
     shape, but strips generated fog blending from translated, FFP, and
     tile-FFP paths. Treat it as a correctness-invalid fog/raster backend
     probe.
     Use `--force-texture-white` as the matching texture-source classifier.
-    This sets `DXMT_FORCE_TEXTURE_WHITE=1`, keeps the normal fragment shader
+    This sets `DXMT9_FORCE_TEXTURE_WHITE=1`, keeps the normal fragment shader
     body and VSOut shape, but replaces generated fragment texture sample
     results with `float4(1.0f)`. Treat it as a correctness-invalid
     texture/raster backend probe.

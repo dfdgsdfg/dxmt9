@@ -1445,8 +1445,8 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 "DXMT_EXPERIMENT_UNIX_BUILD_DIR": str(unix_build_dir),
                 "DXMT_EXPERIMENT_OUTPUT_DIR": str(output_dir),
                 "DXMT_EXPERIMENT_LOG": str(log_path),
-                "DXMT_EXPERIMENT_CAPTURE_PATH": str(actual_dump_path),
-                "DXMT_CAPTURE_FRAME": str(app.capture_frame),
+                "DXMT9_EXPERIMENT_CAPTURE_PATH": str(actual_dump_path),
+                "DXMT9_CAPTURE_FRAME": str(app.capture_frame),
                 "DXMT_EXPERIMENT_SKIP_STAGE": "1" if skip_stage else "",
                 # R-BACK-39.5: resolve the per-app renderer ONCE here, at the
                 # single point where the wine process is spawned, so it persists

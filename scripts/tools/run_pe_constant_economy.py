@@ -56,8 +56,8 @@ def main() -> int:
                "--aux-exe", fixture.name, "--winemetal-so", str(provider),
                "--prefix", str(args.prefix.resolve()), "--wine-id", "sikarugir-cx-24.0.7",
                "--output", str(output / "verdicts.json")]
-    recipe = dict(DXMT9_TEST_INLINE_CONSTANT_CASE="setter-economy", DXMT_LOG_LEVEL="warn",
-                  DXMT_LOG_PATH="none", DXMT_PERF_COUNTERS="0", WINEDEBUG="-all",
+    recipe = dict(DXMT9_TEST_INLINE_CONSTANT_CASE="setter-economy", DXMT9_LOG_LEVEL="warn",
+                  DXMT9_LOG_PATH="none", DXMT9_PERF_COUNTERS="0", WINEDEBUG="-all",
                   DXMT9_PE_INLINE_CONST_DELTA="0", DXMT9_OFFLOAD_COMMIT_REPLAY="1",
                   DXMT9_PE_SEGMENTED_TRANSPORT="0", DXMT9_CPU_READY_TAPE="0",
                   DXMT9_OPTIMIZE_OPAQUE_DEPTH_INDEX_CACHE="0")

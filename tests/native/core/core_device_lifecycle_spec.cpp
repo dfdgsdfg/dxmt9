@@ -1301,11 +1301,11 @@ void testExperimentCaptureFrameListAndRangeWriteInternalFrames() {
   const auto captureDir = root / "internal_frames";
   std::filesystem::remove_all(root);
 
-  ScopedEnv capturePath("DXMT_EXPERIMENT_CAPTURE_PATH", (root / "legacy.bmp").string().c_str());
-  ScopedEnv captureDirEnv("DXMT_EXPERIMENT_CAPTURE_DIR", captureDir.string().c_str());
-  ScopedEnv captureFrame("DXMT_CAPTURE_FRAME", "1");
-  ScopedEnv captureFrames("DXMT_CAPTURE_FRAMES", "2,4");
-  ScopedEnv captureRange("DXMT_CAPTURE_RANGE", "3:5:2");
+  ScopedEnv capturePath("DXMT9_EXPERIMENT_CAPTURE_PATH", (root / "legacy.bmp").string().c_str());
+  ScopedEnv captureDirEnv("DXMT9_EXPERIMENT_CAPTURE_DIR", captureDir.string().c_str());
+  ScopedEnv captureFrame("DXMT9_CAPTURE_FRAME", "1");
+  ScopedEnv captureFrames("DXMT9_CAPTURE_FRAMES", "2,4");
+  ScopedEnv captureRange("DXMT9_CAPTURE_RANGE", "3:5:2");
 
   auto backend = std::make_shared<RecordingBackend>();
   Factory factory({}, backend);
@@ -1334,11 +1334,11 @@ void testExperimentCaptureFrameListAndRangeWriteInternalFrames() {
   checkEq(device->present(), D3D_OK, "present capture frame 3");
 
   check(fileExistsWithBmpHeader(root / "legacy.bmp"),
-        "legacy DXMT_CAPTURE_FRAME writes single capture path");
+        "legacy DXMT9_CAPTURE_FRAME writes single capture path");
   check(fileExistsWithBmpHeader(captureDir / "frame000002.bmp"),
-        "DXMT_CAPTURE_FRAMES writes requested frame");
+        "DXMT9_CAPTURE_FRAMES writes requested frame");
   check(fileExistsWithBmpHeader(captureDir / "frame000003.bmp"),
-        "DXMT_CAPTURE_RANGE writes interval frame");
+        "DXMT9_CAPTURE_RANGE writes interval frame");
   check(!std::filesystem::exists(captureDir / "frame000001.bmp"),
         "multi-frame dir does not duplicate legacy single-frame capture");
 
@@ -1351,11 +1351,11 @@ void testResetRestartsExperimentCaptureFrameCounter() {
   const auto capturePath = root / "frame2.bmp";
   std::filesystem::remove_all(root);
 
-  ScopedEnv capturePathEnv("DXMT_EXPERIMENT_CAPTURE_PATH", capturePath.string().c_str());
-  ScopedEnv captureDirEnv("DXMT_EXPERIMENT_CAPTURE_DIR", "");
-  ScopedEnv captureFrame("DXMT_CAPTURE_FRAME", "2");
-  ScopedEnv captureFrames("DXMT_CAPTURE_FRAMES", "");
-  ScopedEnv captureRange("DXMT_CAPTURE_RANGE", "");
+  ScopedEnv capturePathEnv("DXMT9_EXPERIMENT_CAPTURE_PATH", capturePath.string().c_str());
+  ScopedEnv captureDirEnv("DXMT9_EXPERIMENT_CAPTURE_DIR", "");
+  ScopedEnv captureFrame("DXMT9_CAPTURE_FRAME", "2");
+  ScopedEnv captureFrames("DXMT9_CAPTURE_FRAMES", "");
+  ScopedEnv captureRange("DXMT9_CAPTURE_RANGE", "");
 
   auto backend = std::make_shared<RecordingBackend>();
   Factory factory({}, backend);
@@ -1425,8 +1425,8 @@ void testExperimentCaptureWriteFailureEmitsSkipSidecar() {
   const auto blockedPath = root / "blocked.bmp";
   std::filesystem::create_directories(blockedPath);
 
-  ScopedEnv capturePath("DXMT_EXPERIMENT_CAPTURE_PATH", blockedPath.string().c_str());
-  ScopedEnv captureFrame("DXMT_CAPTURE_FRAME", "1");
+  ScopedEnv capturePath("DXMT9_EXPERIMENT_CAPTURE_PATH", blockedPath.string().c_str());
+  ScopedEnv captureFrame("DXMT9_CAPTURE_FRAME", "1");
 
   auto backend = std::make_shared<RecordingBackend>();
   Factory factory({}, backend);

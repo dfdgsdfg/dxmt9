@@ -13,7 +13,7 @@ namespace dxmt9::d3d9::devicec {
 namespace {
 
 const char* dxmt9ShaderDumpDir() {
-  static const std::string path = dxmt9::util::getenvString("DXMT_DUMP_SHADER_BYTECODE_DIR");
+  static const std::string path = dxmt9::util::getenvString("DXMT9_DUMP_SHADER_BYTECODE_DIR");
   return path.empty() ? nullptr : path.c_str();
 }
 
