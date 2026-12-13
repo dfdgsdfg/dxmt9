@@ -16,6 +16,10 @@ code/test mapping. Implementation and platform qualification remain distinct.
 Native SDK import, deterministic fixtures, and device smoke do not by themselves
 qualify an unavailable external collector or establish negligible overhead.
 
+Current DirectWire production wiring and its native Metal capture evidence are
+recorded in [production path qualification](#directwire-production-path-qualification).
+Historical Wine fixtures below do not by themselves qualify this newer path.
+
 | Contract | Implementation | Qualification and remaining limits |
 |---|---|---|
 | R-HARN-TRACE-17.1–17.6 | Implemented: independent CPU/wait consumers, binary rows/endpoints, raw PE samples and population summaries, log-independent reports, direct structural SQL and selection provenance. | SDK-on/off and six deferred/async × dual/trace-only/unwritable-path native/SQL captures pass. PE sampling retains source QPC without invented native alignment; late/final reports outside admission remain legacy evidence. See [independent collector evidence](#independent-collectors-and-batch-transport). |
@@ -42,6 +46,56 @@ qualify an unavailable external collector or establish negligible overhead.
 | R-HARN-TRACE-11.1–11.3 | Platform-qualified manifests, loaded-site/ABI validation and thread/installation coverage accounting. | Live Linux perf/ptrace and macOS/Wine breakpoint adapters are unavailable and unqualified. |
 | R-HARN-TRACE-11.4–11.6 | Portable wrap-safe perf parsing, loss/throttle records, sample/register semantics and attribution exclusions. | Fixtures do not establish live Linux scheduling or macOS target coverage. |
 | R-HARN-TRACE-11.7–11.8 | Owned bounded attach/detach state model and fail-closed capability admission. | No live target mutation occurs without an admitted adapter. No perftrace code or mandatory dependency is included. |
+
+## DirectWire production path qualification
+
+R-HARN-TRACE-2, 3, 4, 9 and 10 now have production DirectWire callsites in
+`device_c_direct_wire_ingress.cpp`, `dxmt9_direct_encode_queue.cpp`,
+`dxmt9_command_queue.mm`, `dxmt9_direct_metal_encoder.mm` and the presenter.
+The recorded chain is ingress/replay → queue publication → encode → submit →
+completion observation. Typed `publishes`, `consumes`, `encoded_in`,
+`submitted_in` and `observed_complete` edges use exact owner/work/CB identities;
+membership does not assign exclusive GPU cost.
+
+Wait scopes cover queue/slab capacity, upload capacity and consumption, worker
+parking, ordinal drains, resource completion, frame latency, drawable acquisition,
+pre-acquire joins, drawable tokens and offscreen output acquisition. PE upload
+waits use the existing point-calibrated batch bridge. Their source QPC metadata
+and guest identities survive the `wait` category.
+
+`tracing_production_capture_spec.mm` publishes canonical shared-ring records,
+calls the production doorbell and contiguous ingress, waits for actual Metal
+completion and checks the expected BGRA clear pixel. Its Python driver requires
+a connected flow chain and a paired production worker wait, then performs strict
+normalization and pinned Trace Processor qualification for CPU-only,
+command-buffer and encoder-stage captures. It does not inject synthetic engine
+events. `tracing_session_spec.cpp` separately tests held GPU callback admission,
+closure/rearm rejection and isolation from previous-generation callbacks.
+
+Retained native Apple M1 evidence lives under
+`experiments/output/tracing-production-wiring-20261213/`. The
+`qualified-final-02/` capture qualifies all three levels. Encoder-stage captures
+retain two paired intervals, a queried 24 MHz frequency, two-anchor calibration
+and zero loss. Calibrated stage endpoints also agree with the independent Metal
+commit-feedback host intervals. Earlier attempts retain the rejected calibration ranges, source
+API annotation mismatch and quoted-CSV mismatch that the production test exposed.
+The consumer now transfers annotation values as SQL hex to preserve embedded
+quotes exactly.
+
+SDK-on tracing/DirectWire regression passes 27/27; SDK-off passes 26 with the
+SDK-only production capture skipped. Native and x86_64 unix builds pass, as do
+both PE builds and install-name audits. The TLA inventory passes 82 safety,
+4 progress and 210 expected counterexample configurations. Validation logs are
+retained under `validation/`. `pe-wait-roundtrip-04/` additionally retains the
+accepted PE upload-wait receiver fixture, qualified native trace and SQLite
+integrity/field checks. Its catalogue check now compares the current complete
+counter-key set rather than the historical count of retired counters.
+
+This evidence covers the native provider and actual Metal 4 execution. It does
+not qualify live Wine PE publication-to-ingress flows, every Present or upload
+contention scenario, other GPU clock domains, or matched observer overhead.
+PE x86/x64 compilation and batch fixtures cover transport compatibility; fresh
+Wine and workload-specific contention captures remain separate evidence.
 
 ## Optional cross-run analytics
 

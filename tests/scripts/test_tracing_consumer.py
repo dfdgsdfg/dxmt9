@@ -198,6 +198,13 @@ class TracingConsumerTests(unittest.TestCase):
         self.assertEqual(len(rows), 6)
         self.assertEqual({r["value"] for r in rows if r["key"] == "debug.observation_source"}, {"wait"})
 
+    def test_annotation_csv_preserves_quoted_payload_bytes(self):
+        value = 'archive="a,b"\nUnicode: 한글'
+        rows = consumer._csv_rows('"value_hex"\n"' + value.encode().hex() + '"\n')
+        self.assertEqual(consumer._annotation_value(rows[0]), value)
+        with self.assertRaises(consumer.ConsumerError):
+            consumer._annotation_value({"value_hex": "invalid"})
+
     def test_counter_csv_decimal_is_exact_and_fractional_is_rejected(self):
         self.assertEqual(consumer._counter_integer('123456789.000000'),123456789)
         for invalid in ('1.25','NaN','Infinity'):
@@ -362,6 +369,44 @@ class TracingConsumerTests(unittest.TestCase):
         bundle["events"][2]["attrs"]["relation_queue_identity"] = "45"
         with self.assertRaisesRegex(consumer.ConsumerError, "exact evidence binding"):
             consumer.derive_expected(bundle)
+
+    def test_encode_to_submit_flow_requires_exact_membership(self):
+        bundle = normalized_bundle()
+        bundle["events"][0]["attrs"].update({"event_type": "6", "owner_id": "7",
+                                               "work_id": "8"})
+        bundle["events"][1]["attrs"].update({"event_type": "26", "owner_id": "44",
+                                               "work_id": "55"})
+        bundle["events"][2]["attrs"].update({"event_type": "13", "owner_id": "7",
+            "work_id": "8", "relation_queue_identity": "44", "related_id": "55"})
+        bundle["relations"] = [{"relation_id": "r1", "source_event": "p",
+            "target_event": "b", "evidence_event": "e", "type": "encoded_in",
+            "evidence": "observed_binding", "flow": True,
+            "source_id": "44", "target_id": "55"}]
+        self.assertEqual(len(consumer.derive_expected(bundle)["flow_rows"]), 1)
+        for field, value in (("owner_id", "9"), ("work_id", "9"),
+                             ("relation_queue_identity", "45"), ("related_id", "56")):
+            broken = {**bundle, "events": [dict(e, attrs=dict(e["attrs"]))
+                for e in bundle["events"]]}
+            broken["events"][2]["attrs"][field] = value
+            with self.assertRaisesRegex(consumer.ConsumerError, "exact membership binding"):
+                consumer.derive_expected(broken)
+
+    def test_submit_to_completion_flow_requires_exact_identity(self):
+        bundle = normalized_bundle()
+        bundle["events"][0]["attrs"].update({"event_type": "26", "owner_id": "44",
+                                               "work_id": "55"})
+        bundle["events"][1]["attrs"].update({"event_type": "14", "owner_id": "44",
+                                               "work_id": "55"})
+        bundle["relations"] = [{"relation_id": "r1", "source_event": "p",
+            "target_event": "b", "type": "observed_complete", "evidence": "observed_binding",
+            "flow": True, "source_id": "44", "target_id": "55"}]
+        self.assertEqual(len(consumer.derive_expected(bundle)["flow_rows"]), 1)
+        for field, value in (("owner_id", "45"), ("work_id", "56")):
+            broken = {**bundle, "events": [dict(e, attrs=dict(e["attrs"]))
+                for e in bundle["events"]]}
+            broken["events"][1]["attrs"][field] = value
+            with self.assertRaisesRegex(consumer.ConsumerError, "exact queue/command-buffer binding"):
+                consumer.derive_expected(broken)
 
     def test_submit_to_gpu_flow_requires_exact_queue_and_command_buffer(self):
         bundle = normalized_bundle()

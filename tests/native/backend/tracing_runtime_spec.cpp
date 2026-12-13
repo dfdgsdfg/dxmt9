@@ -5,6 +5,7 @@
 #include "../../../src/dxmt9/perf/perf_snapshot.hpp"
 
 #include "../../../src/dxmt9/observations/diagnostic_sink.hpp"
+#include "../../../src/dxmt9/observations/endpoint.hpp"
 #include "../../../src/dxmt9/perf/dxmt9_perf_counters_internal.hpp"
 #include "dxmt9/device_c.h"
 #include "../../../src/dxmt9/perf/dxmt9_queue.hpp"
@@ -22,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -46,6 +48,18 @@ std::string sha256(const std::string& text) {
 }
 
 #if DXMT9_TEST_PERFETTO
+std::string hexBytes(const void* data, std::size_t size) {
+  static constexpr char digits[] = "0123456789abcdef";
+  const auto* bytes = static_cast<const unsigned char*>(data);
+  std::string result;
+  result.reserve(size * 2u);
+  for (std::size_t i = 0; i < size; ++i) {
+    result.push_back(digits[bytes[i] >> 4u]);
+    result.push_back(digits[bytes[i] & 0x0fu]);
+  }
+  return result;
+}
+
 dxmt9::tracing::TraceEvent event(uint16_t event_id, uint8_t category, uint64_t timestamp,
                                  uint64_t thread_id) {
   dxmt9::tracing::TraceEvent result{};
@@ -145,6 +159,13 @@ int main(int argc, char** argv) {
   counter(Category::Queue, Metric::QueueReady, 17, 88);
   counter(Category::Queue, Metric::QueueReady, 9, 99);
   counter(Category::Replay, Metric::NativeThreadCpuNs, 123456789, 123);
+  {
+    // This runtime spec exercises TraceScope directly for every configured
+    // category; the production capture spec separately drives real chunk import.
+    TraceScope importScope(static_cast<uint8_t>(Category::Import),
+                           static_cast<uint16_t>(EventId::ImportBegin),
+                           static_cast<uint16_t>(EventId::ImportEnd), 0, 9000, 77, 88);
+  }
   if (drainMode == "async") std::this_thread::sleep_for(std::chrono::milliseconds(2));
   {
     namespace receipt = dxmt9::d3d9::query_receipt_diag;
@@ -252,18 +273,17 @@ int main(int argc, char** argv) {
       ledger.report();
     }
     // A deterministic qualified endpoint pair exercises native interval export.
-    DiagnosticContext c;
-    const Endpoint first{100, c.timestamp, c.timestamp + 2};
-    const Endpoint last{200, c.timestamp + 100, c.timestamp + 102};
+    dxmt9::observations::DiagnosticContext c;
+    const dxmt9::observations::Endpoint first{100, c.timestamp, c.timestamp + 2};
+    const dxmt9::observations::Endpoint last{200, c.timestamp + 100, c.timestamp + 102};
     const TraceEvent endpoints[] = {
-        endpoint_event(Source::WaitDetail, c, first, "fixture.wait", Phase::Begin, 910001),
-        endpoint_event(Source::WaitDetail, c, last, "fixture.wait", Phase::End, 910001)};
+        dxmt9::observations::endpoint_event(dxmt9::observations::Source::WaitDetail, c, first,
+                                            "fixture.wait", Phase::Begin, 910001),
+        dxmt9::observations::endpoint_event(dxmt9::observations::Source::WaitDetail, c, last,
+                                            "fixture.wait", Phase::End, 910001)};
     assert(emit_observations(endpoints, c.generation));
-    dxmt9::core::metalqueue::QueueTraceSnapshot queue;
-    queue.eventSeqId = 123;
-    queue.readyCount = 7;
-    queue.inflightCount = 2;
-    dxmt9::core::metalqueue::traceQueueEvent("fixture", queue, "shared=1");
+    dxmt9::core::metalqueue::emitQueueTraceLine(
+        "event_seq=123 ready=7 inflight=2 shared=1");
     const auto path = base / "renderer-structure.json";
     {
       dxmt9::diagnostics::OutputFile out(path.string(), std::ios::trunc);
@@ -295,11 +315,25 @@ int main(int argc, char** argv) {
       TraceScope encode(static_cast<uint8_t>(Category::Encode),
                         static_cast<uint16_t>(EventId::EncodeBegin),
                         static_cast<uint16_t>(EventId::EncodeEnd), 0, 9001, 88);
+    }
+    // A distinct work item has unambiguous submission membership.
+    publication.work_id = 9004;
+    publication.timestamp_ns = now_ns();
+    assert(emit(publication));
+    {
+      TraceScope encode(static_cast<uint8_t>(Category::Encode),
+                        static_cast<uint16_t>(EventId::EncodeBegin),
+                        static_cast<uint16_t>(EventId::EncodeEnd), 0, 9004, 88);
       auto member = event(static_cast<uint16_t>(EventId::SubmitMember),
                           static_cast<uint8_t>(Category::Submit), now_ns(), main_tid);
+      member.work_id = 9004;
       member.arg0 = 88;
       member.arg1 = 99;
+      member.related_owner_id = 66;
       assert(emit(member));
+      TraceScope submit(static_cast<uint8_t>(Category::Submit),
+                        static_cast<uint16_t>(EventId::SubmitBegin),
+                        static_cast<uint16_t>(EventId::Submit), 0, 99, 66);
     }
   }
 
@@ -362,6 +396,34 @@ int main(int argc, char** argv) {
               24'240'001u, peHostBase + 9'998u, peHostBase + 10'000u, 1u)};
   assert(emit_batch_captured(pePoints, peGeneration));
 
+  // Exercise the actual PE->unix receiver with an upload wait bracket. Reuse
+  // the same qualified QPC point fixtures and guest identity while assigning
+  // a distinct source order, so this checks the receiver's calibration and
+  // identity transfer without colliding with the synthetic commit points.
+  constexpr uint64_t uploadWaitSourceOrder = 91017u;
+  constexpr uint64_t uploadWaitScopeId = 910017u;
+  D9CTraceBatch uploadWaitBatch{};
+  uploadWaitBatch.structSize = sizeof(uploadWaitBatch);
+  uploadWaitBatch.version = D9C_TRACE_BATCH_VERSION;
+  uploadWaitBatch.eventCount = D9C_TRACE_BATCH_MAX_EVENTS;
+  uploadWaitBatch.guestProcessId = 0x1234u;
+  uploadWaitBatch.guestThreadId = 0x5678u;
+  uploadWaitBatch.processCreateTime100ns = 0x1111222233334444ull;
+  uploadWaitBatch.threadCreateTime100ns = 0x5555666677778888ull;
+  uploadWaitBatch.qpcFrequency = qpcFrequency;
+  uploadWaitBatch.sessionGeneration = peGeneration;
+  uploadWaitBatch.nativeThreadId = main_tid;
+  uploadWaitBatch.events[0] = {24'000'001u, uploadWaitSourceOrder, uploadWaitScopeId,
+                               peHostBase + 1000u, peHostBase + 1002u, hostResolutionNs,
+                               D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN, 0u};
+  uploadWaitBatch.events[1] = {24'240'001u, uploadWaitSourceOrder, uploadWaitScopeId,
+                               peHostBase + 7'998u, peHostBase + 8'000u, hostResolutionNs,
+                               D9C_TRACE_EVENT_UPLOAD_WAIT_END, 0u};
+  D9CTraceBatchReceipt uploadWaitReceipt{};
+  assert(dxmt9c_device_trace_batch(nullptr, &uploadWaitBatch, &uploadWaitReceipt) == 0);
+  assert(dxmt9c_trace_batch_receipt_validate(&uploadWaitReceipt) == 0);
+  assert(uploadWaitReceipt.status == D9C_TRACE_RECEIPT_ACCEPTED);
+
   std::array<std::thread, 4> producers;
   for (size_t i = 0; i < producers.size(); ++i) {
     producers[i] = std::thread([i, base_time] {
@@ -412,7 +474,10 @@ int main(int argc, char** argv) {
   std::ifstream raw(raw_path, std::ios::binary);
   const std::string raw_text(std::istreambuf_iterator<char>(raw), {});
   assert(raw_text.find("\"schema\":\"dxmt9.trace.raw.v1\"") != std::string::npos);
+  assert(raw_text.find("\"category\":\"import\"") != std::string::npos);
   assert(raw_text.find("\"diagnostic_schema\":\"pe-pc-sample-v1\"") != std::string::npos);
+  assert(raw_text.find("\"diagnostic_schema\":\"queue-snapshot-v1\"") !=
+         std::string::npos);
   assert(raw_text.find("\"diagnostic_payload\":\"" + peRawHex + "\"") != std::string::npos);
   assert(raw_text.find("\"diagnostic_encoding\":\"4\"") != std::string::npos);
   assert(raw_text.find("\"observation_record\":\"91017\"") != std::string::npos);
@@ -427,6 +492,42 @@ int main(int argc, char** argv) {
   assert(raw_text.find("\"scale\":\"41.666") != std::string::npos);
   assert(raw_text.find("\"calibration_id\":\"18006\"") != std::string::npos);
   assert(raw_text.find("\"calibration_id\":\"18007\"") != std::string::npos);
+  const auto hasUploadWaitEndpoint = [&](uint32_t eventId, uint64_t qpcTicks,
+                                         uint64_t calibrationId) {
+    std::istringstream lines(raw_text);
+    std::string line;
+    const std::string eventMarker = "\"event_type\":" + std::to_string(eventId);
+    const std::string qpcMarker = "\"source_timestamp\":\"" + std::to_string(qpcTicks) + "\"";
+    const std::string calibrationMarker =
+        "\"calibration_id\":\"" + std::to_string(calibrationId) + "\"";
+    while (std::getline(lines, line)) {
+      if (line.find(eventMarker) != std::string::npos &&
+          line.find("\"category\":\"wait\"") != std::string::npos &&
+          line.find("\"scope_id\":\"" + std::to_string(uploadWaitScopeId) + "\"") !=
+              std::string::npos &&
+          line.find(qpcMarker) != std::string::npos &&
+          line.find(calibrationMarker) != std::string::npos &&
+          line.find("\"source_clock_id\":\"1146638672\"") != std::string::npos &&
+          line.find("\"clock_frequency\":\"24000000\"") != std::string::npos &&
+          line.find("\"guest_process_id\":\"4660\"") != std::string::npos &&
+          line.find("\"guest_thread_id\":\"22136\"") != std::string::npos &&
+          line.find("\"process_create_time100ns\":\"1229801703532086340\"") !=
+              std::string::npos &&
+          line.find("\"thread_create_time100ns\":\"6148933456521300104\"") !=
+              std::string::npos) {
+        return true;
+      }
+    }
+    return false;
+  };
+  assert(hasUploadWaitEndpoint(static_cast<uint32_t>(EventId::UploadWaitBegin), 24'000'001u,
+                               uploadWaitSourceOrder * 2u));
+  assert(hasUploadWaitEndpoint(static_cast<uint32_t>(EventId::UploadWaitEnd), 24'240'001u,
+                               uploadWaitSourceOrder * 2u + 1u));
+  assert(raw_text.find("\"mapping_kind\":\"point_bracket\",\"calibration_id\":\"182034\"") !=
+         std::string::npos);
+  assert(raw_text.find("\"mapping_kind\":\"point_bracket\",\"calibration_id\":\"182035\"") !=
+         std::string::npos);
   assert(raw_text.find("\"frequency\":\"24000000\"") != std::string::npos);
   assert(raw_text.find("\"source_ticks\":\"24000001\"") != std::string::npos);
   assert(raw_text.find("\"source_ticks\":\"24240001\"") != std::string::npos);

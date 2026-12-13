@@ -46,7 +46,7 @@ direct_wire_queue_spec = executable(
   '../../../src/dxmt9/metal/dxmt9_direct_encode_queue.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
   include_directories: dxmt9_inc,
-  dependencies: dependency('threads'),
+  dependencies: [dependency('threads'), dxmt9_trace_dep],
 )
 test('dxmt9-direct-wire-queue-spec', direct_wire_queue_spec)
 
@@ -469,6 +469,20 @@ tracing_runtime_spec = executable(
 )
 test('dxmt9-tracing-runtime-spec', tracing_runtime_spec, env: dxmt9_native_test_env)
 
+tracing_production_capture_spec = executable(
+  'dxmt9-tracing-production-capture-spec', 'tracing_production_capture_spec.mm',
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc, dxmt9_runtime_root_inc],
+  objcpp_args: ['-DDXMT9_TEST_PERFETTO=' + (get_option('dxmt9_perfetto') ? '1' : '0')],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_trace_dep, dxmt9_winemetal_dep,
+    dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-tracing-production-capture', python3,
+     args: [join_paths(meson.project_source_root(),
+            'scripts/check/test_tracing_production_capture.py'),
+            tracing_production_capture_spec.full_path()],
+     env: dxmt9_native_test_env, is_parallel: false, timeout: 240)
+
 tracing_artifact_spec = executable(
   'dxmt9-tracing-artifact-spec', 'tracing_artifact_spec.cpp',
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
@@ -530,7 +544,7 @@ shared_upload_ring_prop_spec = executable(
   '../../../src/dxmt9/metal/dxmt9_direct_encode_queue.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
   include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
-  dependencies: dependency('threads'),
+  dependencies: [dependency('threads'), dxmt9_trace_dep],
 )
 test('dxmt9-shared-upload-ring-prop-spec', shared_upload_ring_prop_spec,
      env: dxmt9_native_test_env)
@@ -554,7 +568,7 @@ shared_command_ring_prop_spec = executable(
   '../../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
   include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_wire_inc],
-  dependencies: [dependency('threads'), dxmt9_util_dep],
+  dependencies: [dependency('threads'), dxmt9_util_dep, dxmt9_trace_dep],
 )
 test('dxmt9-shared-command-ring-prop-spec', shared_command_ring_prop_spec,
      env: dxmt9_native_test_env)

@@ -14,6 +14,21 @@
 #include <thread>
 
 namespace {
+class PeTraceWaitScope {
+public:
+  PeTraceWaitScope(D9CDevice* device, std::uint32_t kind) noexcept
+      : device_(device), token_(dxmt9PeTraceEnabled() ? dxmt9PeTraceWaitBegin(device, kind) : 0u) {}
+  PeTraceWaitScope(const PeTraceWaitScope&) = delete;
+  PeTraceWaitScope& operator=(const PeTraceWaitScope&) = delete;
+  ~PeTraceWaitScope() {
+    if (token_ != 0u) dxmt9PeTraceWaitEnd(device_, token_);
+  }
+
+private:
+  D9CDevice* device_;
+  std::uint64_t token_;
+};
+
 inline void peCpuRelax() noexcept {
 #if defined(__aarch64__) || defined(_M_ARM64) || defined(__arm64ec__) || defined(_M_ARM64EC)
   asm volatile("yield" ::: "memory");
@@ -1220,6 +1235,7 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
       if (activeLocks != 0u) {
         return false;
       }
+      PeTraceWaitScope traceWait(dev_, D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN);
       if (!stagedRanges.empty() || state.sharedUploadRingNeedsConsumerAdvance ||
           state.chunkHasInStreamUploadCommit) {
         if (FAILED(flushPeStagedBufferUploadsLocked())) {
@@ -1428,6 +1444,7 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
     if (state.peStagedActiveLocks != 0u) {
       return false;
     }
+    PeTraceWaitScope traceWait(dev_, D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN);
     if (!state.peStagedUploadRanges.empty() || state.sharedUploadRingNeedsConsumerAdvance ||
         state.chunkHasInStreamUploadCommit) {
       if (FAILED(flushPeStagedBufferUploadsLocked())) {

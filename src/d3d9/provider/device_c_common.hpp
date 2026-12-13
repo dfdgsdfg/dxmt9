@@ -14,6 +14,7 @@
 #include "device_c_dense_table.hpp"
 #include "device_c_warm_pin_cache.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
+#include "tracing/dxmt9_trace.hpp"
 
 #include "dxmt9/device_c.h"
 #include "dxmt9/core_snapshots.hpp"
@@ -326,6 +327,13 @@ struct TextureUploadSyncState {
       return;
     }
     std::unique_lock lock(mutex);
+    dxmt9::tracing::TraceScope trace;
+    if (dxmt9::tracing::enabled()) {
+      trace = dxmt9::tracing::TraceScope(
+          static_cast<uint8_t>(dxmt9::tracing::Category::Wait),
+          static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitBegin),
+          static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitEnd), 0u, subresource);
+    }
     cv.wait(lock, [&] {
       return subresource < 64u ? (pendingSubresourceMask & (1ull << subresource)) == 0u
                                : pendingOverflowCount == 0u;
@@ -337,6 +345,13 @@ struct TextureUploadSyncState {
       return;
     }
     std::unique_lock lock(mutex);
+    dxmt9::tracing::TraceScope trace;
+    if (dxmt9::tracing::enabled()) {
+      trace = dxmt9::tracing::TraceScope(
+          static_cast<uint8_t>(dxmt9::tracing::Category::Wait),
+          static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitBegin),
+          static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitEnd), 0u, 0u);
+    }
     cv.wait(lock, [&] { return totalPending.load(std::memory_order_acquire) == 0u; });
   }
 };

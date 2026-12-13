@@ -61,7 +61,7 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
       !stageBoundarySamples_.empty()) {
     resolveTimestampContributions(timestampHeapPool_, std::move(cbTimestampHeaps_),
                                   timestampContributions_, stageBoundarySamples_,
-                                  0u, 0u, 0u, false);
+                                  0u, 0u, 0u, 0u, {}, false);
     cbTimestampHeaps_.clear();
     timestampContributions_.clear();
     stageBoundarySamples_.clear();

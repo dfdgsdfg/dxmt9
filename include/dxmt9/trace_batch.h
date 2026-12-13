@@ -14,6 +14,10 @@ extern "C" {
 typedef enum D9CTraceBatchEventKind {
   D9C_TRACE_EVENT_SCOPE_BEGIN = 1u,
   D9C_TRACE_EVENT_SCOPE_END = 2u,
+  D9C_TRACE_EVENT_RING_WAIT_BEGIN = 3u,
+  D9C_TRACE_EVENT_RING_WAIT_END = 4u,
+  D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN = 5u,
+  D9C_TRACE_EVENT_UPLOAD_WAIT_END = 6u,
 } D9CTraceBatchEventKind;
 
 typedef enum D9CTraceBatchReceiptStatus {
@@ -83,8 +87,17 @@ static inline uint32_t dxmt9c_trace_batch_validate(const D9CTraceBatch* batch) {
       batch->qpcFrequency == 0u || batch->processCreateTime100ns == 0u ||
       batch->threadCreateTime100ns == 0u)
     return 5u;
-  if (batch->events[0].eventKind != D9C_TRACE_EVENT_SCOPE_BEGIN ||
-      batch->events[1].eventKind != D9C_TRACE_EVENT_SCOPE_END || batch->events[0].reserved != 0u ||
+  const uint32_t beginKind = batch->events[0].eventKind;
+  const uint32_t endKind = batch->events[1].eventKind;
+  const uint32_t expectedEndKind =
+      beginKind == D9C_TRACE_EVENT_SCOPE_BEGIN
+          ? D9C_TRACE_EVENT_SCOPE_END
+          : (beginKind == D9C_TRACE_EVENT_RING_WAIT_BEGIN
+                 ? D9C_TRACE_EVENT_RING_WAIT_END
+                 : (beginKind == D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN
+                        ? D9C_TRACE_EVENT_UPLOAD_WAIT_END
+                        : 0u));
+  if (expectedEndKind == 0u || endKind != expectedEndKind || batch->events[0].reserved != 0u ||
       batch->events[1].reserved != 0u || batch->events[0].sourceOrder == 0u ||
       batch->events[0].sourceOrder > (UINT64_MAX - 1u) / 2u ||
       batch->events[0].sourceOrder != batch->events[1].sourceOrder ||

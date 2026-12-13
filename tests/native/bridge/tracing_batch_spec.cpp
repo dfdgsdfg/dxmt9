@@ -85,6 +85,26 @@ void testRejectMalformedBatches() {
         "point bracket without clock resolution must be rejected");
 }
 
+void testReasonSpecificWaitBrackets() {
+  auto batch = validBatch();
+  batch.events[0].eventKind = D9C_TRACE_EVENT_RING_WAIT_BEGIN;
+  batch.events[1].eventKind = D9C_TRACE_EVENT_RING_WAIT_END;
+  check(dxmt9c_trace_batch_validate(&batch) == 0,
+        "ring wait uses the fixed-size trace batch scope contract");
+  batch.events[0].eventKind = D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN;
+  batch.events[1].eventKind = D9C_TRACE_EVENT_UPLOAD_WAIT_END;
+  check(dxmt9c_trace_batch_validate(&batch) == 0,
+        "upload wait uses the fixed-size trace batch scope contract");
+  batch.events[1].eventKind = D9C_TRACE_EVENT_RING_WAIT_END;
+  check(dxmt9c_trace_batch_validate(&batch) != 0,
+        "mismatched wait reason endpoints are rejected");
+  batch.events[0].eventKind = D9C_TRACE_EVENT_RING_WAIT_BEGIN;
+  batch.events[1].eventKind = D9C_TRACE_EVENT_RING_WAIT_END;
+  batch.events[0].reserved = 1u;
+  check(dxmt9c_trace_batch_validate(&batch) != 0,
+        "wait endpoint extension bytes remain reserved and zero");
+}
+
 void testPointBracketErrorAndSelection() {
   uint64_t uncertainty = 0;
   check(dxmt9PeTracePointUncertainty(100u, 102u, 1u, 10'000'000u, &uncertainty) &&
@@ -175,6 +195,7 @@ int main() {
   try {
     testPointerFreePodLayoutAndCurrentBatchBrackets();
     testRejectMalformedBatches();
+    testReasonSpecificWaitBrackets();
     testPointBracketErrorAndSelection();
     testGenerationAndCalibrationIdentity();
     testReceiptValidation();

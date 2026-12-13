@@ -36,8 +36,12 @@ const char* relation_type_name(RelationType type) noexcept {
       return "publishes";
     case RelationType::QueueToEncode:
       return "consumes";
+    case RelationType::EncodeToSubmit:
+      return "encoded_in";
     case RelationType::SubmitToGpuCommandBuffer:
       return "submitted_in";
+    case RelationType::SubmitToCompletion:
+      return "observed_complete";
   }
   return "unknown";
 }
@@ -64,6 +68,9 @@ RelationBuildResult build_relations(std::span<const TraceEvent> events) {
           &event);
     } else if (is(event, EventId::SubmitBegin)) {
       submits_by_process_queue_cb[{event.process_id, event.arg0, event.work_id}].push_back(&event);
+    } else if (is(event, EventId::CompletionDequeue)) {
+      // Same owner/work tuple as submit: the dequeue identifies the CB whose
+      // completion callback the Unix queue observed.
     } else if (is(event, EventId::GpuCommandBufferBegin)) {
       gpu_by_process_queue_cb[{event.process_id, event.related_owner_id, event.arg0}].push_back(
           &event);
@@ -130,6 +137,45 @@ RelationBuildResult build_relations(std::span<const TraceEvent> events) {
         ++result.diagnostics.unmatched_submit_begin;
       } else {
         add_relation(result, RelationType::SubmitToGpuCommandBuffer, event, *it->second.front(),
+                     source_counts);
+      }
+    } else if (is(event, EventId::SubmitMember)) {
+      if (!event.process_id || !event.arg0 || !event.work_id || !event.arg1 ||
+          !event.related_owner_id) {
+        ++result.diagnostics.unmatched_submit_member;
+        continue;
+      }
+      const auto encodes = encodes_by_process_owner_sequence.find(
+          {event.process_id, event.arg0, event.work_id});
+      const auto submits = submits_by_process_queue_cb.find(
+          {event.process_id, event.related_owner_id, event.arg1});
+      const size_t encodeCount = encodes == encodes_by_process_owner_sequence.end()
+                                     ? 0u
+                                     : encodes->second.size();
+      const size_t submitCount = submits == submits_by_process_queue_cb.end()
+                                     ? 0u
+                                     : submits->second.size();
+      if (encodeCount == 1u && submitCount == 1u) {
+        add_relation(result, RelationType::EncodeToSubmit, *encodes->second.front(),
+                     *submits->second.front(), source_counts, event.source_record);
+      } else if (encodeCount > 1u || submitCount > 1u) {
+        ++result.diagnostics.ambiguous_submit_member;
+      } else {
+        ++result.diagnostics.unmatched_submit_member;
+      }
+    } else if (is(event, EventId::CompletionDequeue)) {
+      if (!event.process_id || !event.arg0 || !event.work_id) {
+        ++result.diagnostics.unmatched_completion_dequeue;
+        continue;
+      }
+      const auto submits = submits_by_process_queue_cb.find(
+          {event.process_id, event.arg0, event.work_id});
+      if (submits == submits_by_process_queue_cb.end() || submits->second.empty()) {
+        ++result.diagnostics.unmatched_completion_dequeue;
+      } else if (submits->second.size() != 1u) {
+        ++result.diagnostics.ambiguous_completion_dequeue;
+      } else {
+        add_relation(result, RelationType::SubmitToCompletion, *submits->second.front(), event,
                      source_counts);
       }
     }

@@ -41,9 +41,12 @@ int main() {
       // A matching sequence on another queue is not a valid join.
       event(8, EventId::QueuePublish, 11, 55),
       event(9, EventId::EncodeBegin, 12, 55),
+      event(10, EventId::EncodeBegin, 12, 56),
+      event(11, EventId::SubmitMember, 12, 56, 800, 10),
+      event(12, EventId::CompletionDequeue, 10, 800),
   };
   auto result = build_relations(events);
-  assert(result.relations.size() == 4);
+  assert(result.relations.size() == 6);
   assert(result.relations[0].relation_id == 1);
   assert(result.relations[0].type == RelationType::ReplayToQueue);
   assert(result.relations[0].source_record == 1);
@@ -53,9 +56,16 @@ int main() {
   assert(result.relations[1].target_record == 4);
   assert(result.relations[2].source_record == 3);
   assert(result.relations[2].target_record == 5);
-  assert(result.relations[3].type == RelationType::SubmitToGpuCommandBuffer);
-  assert(result.relations[3].source_record == 6);
-  assert(result.relations[3].target_record == 7);
+  assert(result.relations[3].type == RelationType::EncodeToSubmit);
+  assert(result.relations[3].source_record == 10);
+  assert(result.relations[3].target_record == 6);
+  assert(result.relations[3].evidence_record == 11);
+  assert(result.relations[4].type == RelationType::SubmitToGpuCommandBuffer);
+  assert(result.relations[4].source_record == 6);
+  assert(result.relations[4].target_record == 7);
+  assert(result.relations[5].type == RelationType::SubmitToCompletion);
+  assert(result.relations[5].source_record == 6);
+  assert(result.relations[5].target_record == 12);
   assert(result.diagnostics.unmatched_queue_publish == 1);
   assert(result.diagnostics.unmatched_replay_publish == 0);
   assert(result.diagnostics.unmatched_submit_begin == 0);
@@ -77,8 +87,10 @@ int main() {
   assert(duplicate.diagnostics.duplicate_source_records == 1);
   assert(duplicate.diagnostics.ambiguous_replay_publish == 1);
   assert(duplicate.diagnostics.ambiguous_queue_publish == 2);
-  assert(duplicate.relations.size() == 1);
-  assert(duplicate.relations.front().type == RelationType::SubmitToGpuCommandBuffer);
+  assert(duplicate.relations.size() == 3);
+  assert(duplicate.relations[0].type == RelationType::EncodeToSubmit);
+  assert(duplicate.relations[1].type == RelationType::SubmitToGpuCommandBuffer);
+  assert(duplicate.relations[2].type == RelationType::SubmitToCompletion);
 
   std::cout << "Tracing relation builder passed\n";
 }

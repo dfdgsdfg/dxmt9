@@ -11,6 +11,7 @@
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../pipeline/dxmt9_pipeline_cache.hpp"
 #include "../perf/dxmt9_queue.hpp"
+#include "../tracing/dxmt9_trace_bindings.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 
 #include <algorithm>
@@ -311,7 +312,9 @@ Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint6
       layer_(acquisition_.layerHandle()),
       policy_(resolveAcquirePolicyFromEnv()),
       archive_(archive),
-      archivePath_(archivePath) {}
+      archivePath_(archivePath) {
+  if (tracing::session_configured()) tracing::register_owner(this);
+}
 
 Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
                      WMT::Reference<WMT::Archive>* archive, const std::string* archivePath)
@@ -319,7 +322,9 @@ Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
       output_(std::move(output)),
       policy_(AcquirePolicy::Sync),
       archive_(archive),
-      archivePath_(archivePath) {}
+      archivePath_(archivePath) {
+  if (tracing::session_configured()) tracing::register_owner(this);
+}
 
 Presenter::~Presenter() {
   if (reusablePresentPassDesc4_) {
@@ -350,6 +355,7 @@ Presenter::~Presenter() {
   }
   presentimpl::releaseLayerAcquisition(acquisition_);
   layer_ = WMT::MetalLayer{};
+  tracing::unregister_owner(this);
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>>& Presenter::pipelineFor(
@@ -418,6 +424,14 @@ WMT::Reference<WMT::MetalDrawable> Presenter::takeOrWaitForPrefetchedDrawable() 
   }
   std::unique_lock lock(preAcquireMutex_);
   if (!prefetchedDrawable_ && preAcquireInFlight_) {
+    tracing::TraceScope waitScope{};
+    if (tracing::enabled()) {
+      waitScope = tracing::TraceScope(
+          static_cast<std::uint8_t>(tracing::Category::Wait),
+          static_cast<std::uint16_t>(tracing::EventId::PresentPreAcquireWaitBegin),
+          static_cast<std::uint16_t>(tracing::EventId::PresentPreAcquireWaitEnd), 0u, preAcquireSeqId_,
+          tracing::owner_id(this));
+    }
     preAcquireCv_.wait(
         lock, [this] { return preAcquireStop_ || prefetchedDrawable_ || !preAcquireInFlight_; });
   }
@@ -473,6 +487,14 @@ void Presenter::runPreAcquireLoop() {
     const auto acquireStarted = std::chrono::steady_clock::now();
     WMT::Reference<WMT::MetalDrawable> drawable{};
     @autoreleasepool {
+      tracing::TraceScope waitScope{};
+      if (tracing::enabled()) {
+        waitScope = tracing::TraceScope(
+            static_cast<std::uint8_t>(tracing::Category::Wait),
+            static_cast<std::uint16_t>(tracing::EventId::DrawableWaitBegin),
+            static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd), 0u, seqId,
+            tracing::owner_id(this));
+      }
       drawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
           [metal_direct::mtlLayer(layer_) nextDrawable]);
     }
@@ -552,6 +574,14 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
     WMT::MetalDrawable drawable{};
     PresentOutputTarget outputTarget{};
     if (output_) {
+      tracing::TraceScope waitScope{};
+      if (tracing::enabled()) {
+        waitScope = tracing::TraceScope(
+            static_cast<std::uint8_t>(tracing::Category::Wait),
+            static_cast<std::uint16_t>(tracing::EventId::OffscreenAcquireWaitBegin),
+            static_cast<std::uint16_t>(tracing::EventId::OffscreenAcquireWaitEnd), 0u, params.seqId,
+            tracing::owner_id(this));
+      }
       outputTarget = output_->acquire(params.seqId);
       if (!outputTarget.texture) {
         presentimpl::traceEvent("presentOutput.nil", params.seqId, hwnd_);
@@ -560,6 +590,14 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
       result.acquired = true;
     } else if (params.drawableToken) {
       const auto tokenWaitStarted = std::chrono::steady_clock::now();
+      tracing::TraceScope waitScope{};
+      if (tracing::enabled()) {
+        waitScope = tracing::TraceScope(
+            static_cast<std::uint8_t>(tracing::Category::Wait),
+            static_cast<std::uint16_t>(tracing::EventId::PresentTokenWaitBegin),
+            static_cast<std::uint16_t>(tracing::EventId::PresentTokenWaitEnd), 0u, params.seqId,
+            tracing::owner_id(this));
+      }
       drawable = params.drawableToken->waitDrawable();
       const auto tokenWaitElapsed = std::chrono::steady_clock::now() - tokenWaitStarted;
       perf::countPresentTokenWait(static_cast<std::uint64_t>(
@@ -589,6 +627,14 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
         }
         if (!drawable) {
           @autoreleasepool {
+            tracing::TraceScope waitScope{};
+            if (tracing::enabled()) {
+              waitScope = tracing::TraceScope(
+                  static_cast<std::uint8_t>(tracing::Category::Wait),
+                  static_cast<std::uint16_t>(tracing::EventId::DrawableWaitBegin),
+                  static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd), 0u, params.seqId,
+                  tracing::owner_id(this));
+            }
             prefetchedDrawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
                 [metal_direct::mtlLayer(layer_) nextDrawable]);
           }

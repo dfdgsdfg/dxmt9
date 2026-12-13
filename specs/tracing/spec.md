@@ -446,6 +446,47 @@ native-only capture declares missing PE/application scopes. Later PE batches
 use the generated, ABI-matched bridge and retain original clocks/order; they
 never serialize SDK objects or add a bridge call per D3D9 event.
 
+The DirectWire production path records import/validation and replay/admission
+scopes, a queue publication before SPSC release or worker direct handoff, and an
+encode scope on the actual consumer thread. `ReplayPublish` binds ingress work
+to the admitted queue sequence. `SubmitMember` binds each contributing encode
+sequence to a distinct command-buffer observation ID, including coalesced and
+split command buffers. The `encoded_in` relation expresses membership, not
+exclusive GPU cost. `SubmitBegin` and Metal commit feedback share the command
+buffer ID and the registered CommandQueue owner; queue addresses are not IDs.
+The `observed_complete` relation binds submission to its completion callback by
+that same owner/command-buffer identity. Completion and retirement events remain
+CPU observations of production progress.
+
+Wait scopes distinguish command-ring/admission capacity, upload capacity or
+pending upload consumption, worker parking, CPU ordinal drains, GPU resource
+waterlines, and Present frame pacing, drawable acquisition, pre-acquire joins,
+drawable-token waits and offscreen output acquisition. These measure elapsed wait
+or acquisition-call time, not scheduler residency. PE upload waits use bounded
+nested diagnostic storage and the existing opt-in, point-calibrated POD batch
+transport. No wait instrumentation may force a production wake, flush or drain.
+
+GPU collection levels gate physical acquisition: a CPU-only capture does not
+install counter writes or sample GPU clocks, and command-buffer timing does not
+install render-stage counter writes. Each render-stage interval has a distinct
+observation ID and retains its raw device timestamps plus a bounded mapping from
+paired `sampleTimestamps` anchors around that command buffer. Uncalibrated or
+invalid intervals invalidate the requested evidence rather than receiving an
+assumed identity clock mapping. Admitted callbacks retain diagnostic ownership
+until completion; closing a capture must not change production GPU lifetime.
+
+Metal 4 heap timestamps retain raw ticks and the device's
+`queryTimestampFrequency` result. On the qualified Apple M1 path, the legacy
+`sampleTimestamps` GPU values are in nanoseconds; anchors are converted to the
+heap tick domain using that frequency before fitting the two-anchor mapping.
+The valid interval is rounded inward, and the error bound includes one counter
+tick of conversion uncertainty. Frequency changes, invalid anchors, samples
+outside that interval and excessive mapping error reject qualification. This
+mapping must also place every stage interval inside the independent
+`MTL4CommitFeedback` command-buffer interval, within the declared error bound;
+otherwise the stage sample is invalid. This does not establish the clock
+contract on untested GPU families.
+
 Built-in Metal timing follows the [GPU timing contract](clocks/spec.md), with
 command-buffer intervals and separately qualified encoder/pass-stage samples.
 Scheduler observations remain external. SDK integration alone does not establish
