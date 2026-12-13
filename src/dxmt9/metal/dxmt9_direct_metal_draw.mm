@@ -2604,8 +2604,16 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         if (key.sampledDepthTextureMask)
           key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
         key.shadowCompareMask = shadowMask;
-        if (key.shadowCompareMask)
+        if (key.shadowCompareMask) {
           key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
+          for (u32 tc = 0u; tc < core::kMaxTextureStages; ++tc) {
+            if ((resolvedVsOut.texcoordMask & (1u << tc)) != 0u &&
+                resolvedVsOut.texcoordWidth[tc] < 3u) {
+              resolvedVsOut.texcoordWidth[tc] = 3u;
+            }
+          }
+          key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+        }
         key.vsDirectBankedFloat =
             !vsUsage.constants.indexedFloat && !vsUsage.constants.unknown && ensureDirectVsBankDummy();
         key.psDirectBankedFloat =
@@ -3293,8 +3301,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (key.sampledDepthTextureMask)
       key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
     key.shadowCompareMask = shadowMask;
-    if (key.shadowCompareMask)
+    if (key.shadowCompareMask) {
       key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
+      for (u32 tc = 0u; tc < core::kMaxTextureStages; ++tc) {
+        if ((resolvedVsOut.texcoordMask & (1u << tc)) != 0u &&
+            resolvedVsOut.texcoordWidth[tc] < 3u) {
+          resolvedVsOut.texcoordWidth[tc] = 3u;
+        }
+      }
+      key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+    }
     key.vsDirectBankedFloat = useDirectVsBanks;
     key.psDirectBankedFloat = useDirectPsBanks;
     if (s.pixelShader) {

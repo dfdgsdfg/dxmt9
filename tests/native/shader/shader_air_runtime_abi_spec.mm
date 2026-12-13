@@ -2304,8 +2304,8 @@ void testHardwareShadowCompareDirectAirAndMslParity(id<MTLDevice> dev, id<MTLCom
     [enc setVertexBytes:&dv length:sizeof(dv) atIndex:2];
     [enc setVertexBytes:&ffpVs length:sizeof(ffpVs) atIndex:3];
     [enc setFragmentBuffer:psBuf offset:0 atIndex:0];
-    [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:2];
-    [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:3];
+    [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:3];
+    [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
     [enc setFragmentTexture:shadowDepthTex atIndex:0];
     [enc setFragmentSamplerState:cmpSamp atIndex:0];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
@@ -2330,6 +2330,233 @@ void testHardwareShadowCompareDirectAirAndMslParity(id<MTLDevice> dev, id<MTLCom
   std::cout << "  Hardware Shadow Compare (D24X8 sample_compare) Direct AIR vs MSL GPU Parity: PASS\n";
 }
 
+// Regression test for S.T.A.L.K.E.R. CoP `accum_volumetric_sun.ps` sky pixels under HWDST/PCF
+// (`SUNSHAFTS_DYNAMIC`):
+//   rcp_pp(0.0) -> mul_pp(-0.3, rcp) -> frc_pp -> add_pp -> rep 255 { breakc_ge i, n; ... }
+// Must execute 0 iterations for sky pixels (deltaDepth == 0.0) in both Direct AIR and Runtime MSL
+// (if rcp(0) produces +inf or _pp ALU overflows in FP16, frc(±inf) yields NaN, breakc_ge fails,
+// and all 255 iterations run, blowing out the sky to pure white 1.0).
+void testRcpZeroDynamicRepLoopParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr u32 kD3DSPDM_SATURATE = 0x100000u;
+  constexpr u32 kD3DSPDM_PARTIALPRECISION = 0x200000u;
+  constexpr u32 kD3DSPSM_NEG = 1u;
+  constexpr u32 kD3DSPC_GE = 3u;
+  constexpr u32 kSwizX = 0x00u;
+  constexpr u32 kSwizY = 0x55u;
+  constexpr u32 kSwizZ = 0xaau;
+  constexpr u32 kSwizW = 0xffu;
+
+  const auto vsBc = makeStandardVs();
+  std::vector<u32> psBc = {
+      makeVersionToken(false, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),
+  };
+  emitDef(psBc, 0u, -0.3f, 0.25f, 0.1f, 1.0f);
+  emitDef(psBc, 1u, 0.0f, 0.0f, 0.0f, 0.0f);
+  // defi i0, 255, 0, 0, 0
+  psBc.push_back(makeInst(kD3DSIO_DEFI, 5u));
+  psBc.push_back(makeDst(kD3DSPR_CONSTINT, 0u));
+  psBc.push_back(255u);
+  psBc.push_back(0u);
+  psBc.push_back(0u);
+  psBc.push_back(0u);
+  // rcp_pp r1.x, v1.x
+  psBc.push_back(makeInst(kD3DSIO_RCP, 2u));
+  psBc.push_back(makeDst(kD3DSPR_TEMP, 1u, 0x1u) | kD3DSPDM_PARTIALPRECISION);
+  psBc.push_back(makeSrc(kD3DSPR_INPUT, 1u, kSwizX));
+  // mul_pp r2.x, c0.x, r1.x
+  psBc.push_back(makeInst(kD3DSIO_MUL, 3u));
+  psBc.push_back(makeDst(kD3DSPR_TEMP, 2u, 0x1u) | kD3DSPDM_PARTIALPRECISION);
+  psBc.push_back(makeSrc(kD3DSPR_CONST, 0u, kSwizX));
+  psBc.push_back(makeSrc(kD3DSPR_TEMP, 1u, kSwizX));
+  // frc_pp r2.y, r2.x
+  psBc.push_back(makeInst(kD3DSIO_FRC, 2u));
+  psBc.push_back(makeDst(kD3DSPR_TEMP, 2u, 0x2u) | kD3DSPDM_PARTIALPRECISION);
+  psBc.push_back(makeSrc(kD3DSPR_TEMP, 2u, kSwizX));
+  // add_pp r2.z, r2.x, -r2.y
+  psBc.push_back(makeInst(kD3DSIO_ADD, 3u));
+  psBc.push_back(makeDst(kD3DSPR_TEMP, 2u, 0x4u) | kD3DSPDM_PARTIALPRECISION);
+  psBc.push_back(makeSrc(kD3DSPR_TEMP, 2u, kSwizX));
+  psBc.push_back(makeSrc(kD3DSPR_TEMP, 2u, kSwizY, kD3DSPSM_NEG));
+  // mov r0, c0.yyyy   (res = 0.25)
+  psBc.push_back(makeInst(kD3DSIO_MOV, 2u));
+  psBc.push_back(makeDst(kD3DSPR_TEMP, 0u));
+  psBc.push_back(makeSrc(kD3DSPR_CONST, 0u, kSwizY));
+  // mov r3.x, c1.x    (i = 0.0)
+  psBc.push_back(makeInst(kD3DSIO_MOV, 2u));
+  psBc.push_back(makeDst(kD3DSPR_TEMP, 3u, 0x1u));
+  psBc.push_back(makeSrc(kD3DSPR_CONST, 1u, kSwizX));
+  // rep i0
+  psBc.push_back(makeInst(kD3DSIO_REP, 1u));
+  psBc.push_back(makeSrc(kD3DSPR_CONSTINT, 0u));
+  //   breakc_ge r3.x, r2.z
+  psBc.push_back(makeInst(kD3DSIO_BREAKC, 2u, kD3DSPC_GE));
+  psBc.push_back(makeSrc(kD3DSPR_TEMP, 3u, kSwizX));
+  psBc.push_back(makeSrc(kD3DSPR_TEMP, 2u, kSwizZ));
+  //   add_pp r0, r0, c0.zzzz   (res += 0.1)
+  psBc.push_back(makeInst(kD3DSIO_ADD, 3u));
+  psBc.push_back(makeDst(kD3DSPR_TEMP, 0u) | kD3DSPDM_PARTIALPRECISION);
+  psBc.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+  psBc.push_back(makeSrc(kD3DSPR_CONST, 0u, kSwizZ));
+  //   add r3.x, r3.x, c0.wwww  (i += 1.0)
+  psBc.push_back(makeInst(kD3DSIO_ADD, 3u));
+  psBc.push_back(makeDst(kD3DSPR_TEMP, 3u, 0x1u));
+  psBc.push_back(makeSrc(kD3DSPR_TEMP, 3u, kSwizX));
+  psBc.push_back(makeSrc(kD3DSPR_CONST, 0u, kSwizW));
+  // endrep
+  psBc.push_back(makeInst(kD3DSIO_ENDREP, 0u));
+  // mov_sat oC0, r0
+  psBc.push_back(makeInst(kD3DSIO_MOV, 2u));
+  psBc.push_back(makeDst(kD3DSPR_COLOROUT, 0u) | kD3DSPDM_SATURATE);
+  psBc.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+  psBc.push_back(makeInst(kD3DSIO_END, 0u));
+
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ctx.vertexShader = makeShaderRef(0x54a00011u, vsBc);
+  ctx.pixelShader = makeShaderRef(0x54a00012u, psBc);
+  ctx.useStageInVertexFetch = true;
+  ctx.vsOutLayout.color = true;
+  ctx.vsOutLayout.texcoordMask = 1u;
+  ctx.vsOutLayout.texcoordWidth[0] = 4u;
+  ctx.vertexDecl.elements = {
+      {0u, 0u, 3u, 0u, 0u, 0u},
+      {0u, 16u, 3u, 0u, 10u, 0u},
+      {0u, 32u, 3u, 0u, 5u, 0u},
+  };
+  ctx.vertexDescriptor.attributeCount = 3u;
+  for (u8 i = 0u; i < 3u; ++i) {
+    ctx.vertexDescriptor.attributes[i] = dxmt9::shaders::VertexAttributeDesc{
+        i, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, static_cast<u16>(i * 16u)};
+  }
+  ctx.vertexDescriptor.layoutCount = 1u;
+  ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+      1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+
+  auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+  auto psDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  IrModule psIr = lowerD3dbcToSsaIr(psDec);
+  optimizeSsaIr(vsIr);
+  optimizeSsaIr(psIr);
+  lowerRuntimeAbi(vsIr, &vsDec, ctx);
+  lowerRuntimeAbi(psIr, &psDec, ctx);
+
+  const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  const auto psAir = emitSsaIrToMetallib(psIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  check(vsAir.has_value() && psAir.has_value(),
+        "RcpZeroLoop AIR emit failed: " + (psAir ? "" : psAir.error()));
+  const std::string vsMsl =
+      dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx).value();
+  const std::string psMsl =
+      dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx).value();
+
+  NSError* err = nil;
+  auto loadAir = [&](const std::vector<u8>& bytes) -> id<MTLLibrary> {
+    dispatch_data_t d = dispatch_data_create(bytes.data(), bytes.size(), nullptr,
+                                             DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    id<MTLLibrary> lib = [dev newLibraryWithData:d error:&err];
+    check(lib != nil, "RcpZeroLoop AIR newLibraryWithData failed: " +
+                          std::string(err ? [[err localizedDescription] UTF8String] : ""));
+    return lib;
+  };
+  id<MTLRenderPipelineState> mslPso = compileRuntimeMslPso(dev, vsMsl, psMsl, ctx);
+  MTLVertexDescriptor* vdesc = [MTLVertexDescriptor vertexDescriptor];
+  for (u8 i = 0u; i < 3u; ++i) {
+    vdesc.attributes[i].format = MTLVertexFormatFloat4;
+    vdesc.attributes[i].offset = i * 16u;
+    vdesc.attributes[i].bufferIndex = 1;
+  }
+  vdesc.layouts[1].stride = sizeof(Vertex);
+  vdesc.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  MTLRenderPipelineDescriptor* rpd = [MTLRenderPipelineDescriptor new];
+  rpd.vertexFunction = [loadAir(vsAir->metallibBytes) newFunctionWithName:@"dxmt9_vs"];
+  rpd.fragmentFunction = [loadAir(psAir->metallibBytes) newFunctionWithName:@"dxmt9_fs"];
+  rpd.vertexDescriptor = vdesc;
+  rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+  id<MTLRenderPipelineState> airPso = [dev newRenderPipelineStateWithDescriptor:rpd error:&err];
+  check(airPso != nil, "RcpZeroLoop AIR PSO compile failed: " +
+                           std::string(err ? [[err localizedDescription] UTF8String] : ""));
+
+  auto runCase = [&](id<MTLRenderPipelineState> pso, float deltaDepth) -> std::array<u8, 4> {
+    MTLTextureDescriptor* rtTd =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                           width:8
+                                                          height:8
+                                                       mipmapped:NO];
+    rtTd.usage = MTLTextureUsageRenderTarget;
+    rtTd.storageMode = MTLStorageModeShared;
+    id<MTLTexture> rt = [dev newTextureWithDescriptor:rtTd];
+    const Vertex verts[3] = {
+        {{-1.f, -1.f, 0.f, 1.f}, {1.f, 1.f, 1.f, 1.f}, {deltaDepth, 0.f, 0.f, 1.f}},
+        {{3.f, -1.f, 0.f, 1.f}, {1.f, 1.f, 1.f, 1.f}, {deltaDepth, 0.f, 0.f, 1.f}},
+        {{-1.f, 3.f, 0.f, 1.f}, {1.f, 1.f, 1.f, 1.f}, {deltaDepth, 0.f, 0.f, 1.f}},
+    };
+    id<MTLBuffer> vb = [dev newBufferWithBytes:verts
+                                        length:sizeof(verts)
+                                       options:MTLResourceStorageModeShared];
+    HostVsConsts vsC{};
+    HostPsConsts psC{};
+    id<MTLBuffer> vsBuf = [dev newBufferWithBytes:&vsC
+                                           length:sizeof(vsC)
+                                          options:MTLResourceStorageModeShared];
+    id<MTLBuffer> psBuf = [dev newBufferWithBytes:&psC
+                                           length:sizeof(psC)
+                                          options:MTLResourceStorageModeShared];
+    HostProgVsFixup ffpVs{};
+    HostFfpPsConsts ffpPs{};
+    HostDrawVolatile dv{};
+    HostFsVolatile fsv{};
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = rt;
+    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    rp.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 1.0);
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vb offset:0 atIndex:1];
+    [enc setVertexBuffer:vsBuf offset:0 atIndex:0];
+    [enc setVertexBytes:&dv length:sizeof(dv) atIndex:2];
+    [enc setVertexBytes:&ffpVs length:sizeof(ffpVs) atIndex:3];
+    [enc setFragmentBuffer:psBuf offset:0 atIndex:0];
+    [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:3];
+    [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    std::array<u8, 4> px{};
+    [rt getBytes:px.data() bytesPerRow:8 * 4 fromRegion:MTLRegionMake2D(4, 4, 1, 1) mipmapLevel:0];
+    return px;
+  };
+
+  // Sky pixel (deltaDepth == 0.0): must break immediately -> output stays 0.25 (~64), NOT 1.0 (255).
+  const auto mslSky = runCase(mslPso, 0.0f);
+  const auto airSky = runCase(airPso, 0.0f);
+  check(std::abs(static_cast<int>(mslSky[0]) - 64) <= 1,
+        "MSL rcp_pp(0.0) rep loop must break on iteration 0 (got " + std::to_string(mslSky[0]) +
+            ")");
+  check(airSky == mslSky, "Direct AIR rcp_pp(0.0) rep loop must match MSL (got " +
+                              std::to_string(airSky[0]) + ")");
+
+  // Non-sky pixel (deltaDepth == -0.1): floor(-0.3 / -0.1) = 3 iterations -> 0.25 + 0.3 = 0.55 (~140).
+  const auto mslHit = runCase(mslPso, -0.1f);
+  const auto airHit = runCase(airPso, -0.1f);
+  check(std::abs(static_cast<int>(mslHit[0]) - 140) <= 2,
+        "MSL rcp_pp(-0.1) rep loop expected 3 iterations (~140, got " + std::to_string(mslHit[0]) +
+            ")");
+  check(airHit == mslHit, "Direct AIR rcp_pp(-0.1) rep loop must match MSL (got " +
+                              std::to_string(airHit[0]) + ")");
+
+  std::cout << "  Rcp(0.0) + _pp Dynamic Rep Loop (CoP Sky) Direct AIR vs MSL GPU Parity: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -2348,6 +2575,7 @@ int main() {
       testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(dev, q);
       testDirectAirFp16AndStageCacheReuse(dev, q);
       testHardwareShadowCompareDirectAirAndMslParity(dev, q);
+      testRcpZeroDynamicRepLoopParity(dev, q);
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";

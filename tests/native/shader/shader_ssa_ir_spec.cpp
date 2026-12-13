@@ -1053,6 +1053,75 @@ void testFmaFusionMulAdd() {
   check(foundMad && !foundMul, "single-use Mul+Add must fuse into TernaryKind::Mad and DCE Mul");
 }
 
+void testShadowCompareCoordZPreservedThroughOptimizeIr() {
+  // Regression test: X-Ray HWDST/PCF shaders compute light-space shadow coords
+  // `PS = mul(m_shadow, _P)` (4x dp4 into r0.x, r0.y, r0.z, r0.w) and feed `r0`
+  // to 2D `texldp` (accum_sun_near) or `texldl` (accum_volumetric_sun).
+  // `optimizeSsaIr` (demanded-lane DCE) runs before draw-time ABI lowering and
+  // MUST keep the `dp4 r0.z` computation live so `.z` (shadow-compare ref) is
+  // never stripped.
+  auto checkPreservesDp4Z = [](u32 sampleOp, u32 sampleControls, std::uint64_t hash,
+                               std::string_view label) {
+    const std::vector<u32> words = {
+        0xffff0300u,  // ps_3_0
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u, /*texSampler=*/true),
+        makeDst(kD3DSPR_SAMPLER, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u, /*texSampler=*/false),  // TEXCOORD0
+        makeDst(kD3DSPR_INPUT, 0u),
+        // dp4 r0.x, v0, c0
+        makeInst(kD3DSIO_DP4, 3u),
+        makeDst(kD3DSPR_TEMP, 0u, 0x1u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        // dp4 r0.y, v0, c1
+        makeInst(kD3DSIO_DP4, 3u),
+        makeDst(kD3DSPR_TEMP, 0u, 0x2u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_CONST, 1u),
+        // dp4 r0.z, v0, c2  <-- shadow-compare reference depth!
+        makeInst(kD3DSIO_DP4, 3u),
+        makeDst(kD3DSPR_TEMP, 0u, 0x4u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_CONST, 2u),
+        // dp4 r0.w, v0, c3
+        makeInst(kD3DSIO_DP4, 3u),
+        makeDst(kD3DSPR_TEMP, 0u, 0x8u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_CONST, 3u),
+        // texldp / texldl oC0, r0, s0
+        makeInst(sampleOp, 3u, sampleControls),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_SAMPLER, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const SpirvModule decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+        makeShaderRef(hash, words), false, DrawDesc{});
+    IrModule ir = lowerD3dbcToSsaIr(decoded);
+    optimizeSsaIr(ir);
+    const VerifyResult vr = verifyIr(ir);
+    check(vr.has_value(), std::string(label) + ": optimized IR must verify");
+    bool foundConst2Load = false;
+    u32 liveDp4Count = 0u;
+    for (const auto& inst : ir.instructions) {
+      if (inst.dead) continue;
+      if (const auto* lc = std::get_if<LoadConstFloat>(&inst.payload)) {
+        if (lc->index == 2u) foundConst2Load = true;
+      } else if (const auto* bin = std::get_if<BinaryOp>(&inst.payload)) {
+        if (bin->op == BinaryKind::Dp4) ++liveDp4Count;
+      }
+    }
+    check(foundConst2Load, std::string(label) + ": c2 (shadow depth row) must remain live");
+    check(liveDp4Count >= 3u,
+          std::string(label) + ": dp4 for .z must not be stripped by demanded-lane DCE");
+  };
+
+  checkPreservesDp4Z(kD3DSIO_TEX, kD3DSI_TEXLD_PROJECT, 0x9202u, "ps_3_0 texldp shadow ref");
+  checkPreservesDp4Z(kD3DSIO_TEXLDL, 0u, 0x9203u, "ps_3_0 texldl shadow ref");
+}
+
 }  // namespace
 
 int main() {
@@ -1063,6 +1132,7 @@ int main() {
     testPs30FogAndTexcoordLocationNoCollision();
     testCseAndDeadBranchKeepIfNodeCondValid();
     testFmaFusionMulAdd();
+    testShadowCompareCoordZPreservedThroughOptimizeIr();
     std::cout << "dxmt9-shader-ssa-ir-spec: PASS\n";
     return 0;
   } catch (const std::exception& e) {

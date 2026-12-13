@@ -691,7 +691,11 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
 
 // Computes a sound backward 4-bit demanded-lane bitmask for every SSA value
 // in `mod` (bit k set iff lane k can reach a side-effecting root / output).
-std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod);
+// When `preserveShadowCompareZ` is true (default, used by IR DCE before draw-time
+// sampler bindings are known), 2D pixel-shader `SampleTex` preserves lane `.z`
+// so hardware shadow-compare reference depths are never eliminated.
+std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod,
+                                           bool preserveShadowCompareZ = true);
 
 // Runs monotone {Float, Half} precision inference over `mod`.
 ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecision = true);
