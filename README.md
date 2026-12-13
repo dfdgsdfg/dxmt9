@@ -22,11 +22,11 @@ The PE side records D3D9 commands into flat, pointer-free chunks; the
 unix side replays them into Metal command buffers and presents through
 `CAMetalLayer` via `winemac.drv`. Design points, stated plainly:
 
-- **Direct Metal encoding.** One translation step instead of
+- **Direct Metal 4 encoding.** One translation step (DirectWire + TBDR pass lowering + Direct AIR shader backend) instead of
 D3D9 → Vulkan → Metal.
 - **Formally verified concurrency.** The concurrency-sensitive
 subsystems — command queue, resource lifetime, encoder lifecycle,
-present pacing, bridge wire protocol, Metal 4 allocator sync — are modeled in 66 TLA+ specs (211 TLC configs)
+present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 82 TLA+ safety models (297 TLC configs)
 checked with TLC on every test run. Debug builds assert the same
 invariants at runtime.
 - **Data-oriented hot paths.** Draw/state/bridge paths use flat records
@@ -71,7 +71,7 @@ Each dxmt9 value is one `perf` run. Measurement modes:
 
 | Scene     | API / backend                       | Min FPS | Average FPS | Max FPS |
 | --------- | ----------------------------------- | ------: | ----------: | ------: |
-| Day       | D3D9 / dxmt9 / Metal                | `3.5`   | `28.5`      | `65.4`  |
+| Day       | D3D9 / dxmt9 / Metal                | `14.0`  | `36.0`      | `66.6`  |
 | Day       | D3D9 / WineD3D / OpenGL (Sikarugir) | `6.3`   | `23.4`      | `60.8`  |
 | Day       | D3D9 / D9VK / MoltenVK 1.4.1        | `2.9`   | `30.4`      | `76.6`  |
 | Night     | D3D9 / dxmt9 / Metal                | `5.8`   | `27.8`      | `63.4`  |
@@ -84,8 +84,11 @@ Each dxmt9 value is one `perf` run. Measurement modes:
 | Sunshafts | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.1`   | `21.1`      | `59.3`  |
 | Sunshafts | D3D9 / D9VK / MoltenVK 1.4.1        | `4.0`   | `31.9`      | `75.9`  |
 
-The dxmt9 rows were refreshed 2026-12-13 (with no engine thread limit and
-3-minute cooldowns between scenes) and the WineD3D/D9VK rows retain the
+The dxmt9 rows were refreshed 2026-12-13 (Night/Rain/Sunshafts with no engine
+thread limit and 3-minute cooldowns; Day refreshed after the fullscreen-overwrite
+load elision, Direct AIR FP16, per-stage IR/AIR cache, and ThinLTO pass with
+`-max-threads 2` and `snd_targets=16` to avoid X-Ray worker/OpenAL contention
+under Rosetta 2) and the WineD3D/D9VK rows retain the
 2026-08-31 baselines on the same M1 system with the High preset,
 `renderer_r2.5`, and a 1280x720 window. Each row is one `perf` run and uses the
 benchmark-owned `.result` statistics. The WineD3D rows use the pristine
@@ -151,18 +154,19 @@ build from source, see [docs/build.md](docs/build.md).
 
 ## Formal verification
 
-The concurrency-sensitive parts of the backend are specified in 66 TLA+
-modules (211 TLC model configs) under [`specs/verification/tla/`](specs/verification/tla/):
+The concurrency-sensitive parts of the backend are specified in 82 TLA+
+safety modules (297 TLC model configs: 82 safety, 4 progress, 211 negative-control
+counterexamples) under [`specs/verification/tla/`](specs/verification/tla/):
 
 
-| Area                           | Key Specs                                                                                                                                                                                                    |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Command queue &amp; encoding   | `CommandQueue`, `EncoderLifecycle`, `DirectWireEncodeLifecycle`, `DirectWireStateRefinement`, `DirectWireWarmPinCache`, `ChunkPassDag`, `CrossChunkRenderGraph`, `RenderPassLoadAndMemoryless`, `Metal4CommandAllocatorAndSync` |
-| Shared rings &amp; transport   | `SharedCommandRing`, `SharedUploadRing`, `SharedQueryTable`, `DirectRingPayloadAndUploadCommit`, `SurfaceUploadRing`                                                                                         |
-| Resource &amp; buffer lifetime | `ResourceLifetime`, `BufferBackingVersioning`, `HeapUntrackedAndMirrorDedup`, `LockFreeHandleCache`, `ResidencySetLifecycle`, `InlineTextureStaging`                                                         |
-| Present pacing                 | `PresentFrameLatency`, `DrawableToken`, `PresentIdAba`, `PresentCbSplit`                                                                                                                                     |
-| Shader &amp; PSO pipeline      | `AsyncShaderCompile`, `AsyncPsoPrefetch`, `DirectArgbufCache`, `VsConstBankSplit`, `FunctionConstantSpecialization`                                                                                          |
-| Query &amp; bridge protocol    | `QuerySeqId`, `WireObjectRegistry`, `BufferMutationOffload`, `PeRecorderState`, `SegmentedTransport`                                                                                                         |
+| Area                           | Key Specs                                                                                                                                                                                                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command queue &amp; encoding   | `CommandQueue`, `EncoderLifecycle`, `DirectWireEncodeLifecycle`, `DirectWireStateRefinement`, `ChunkPassDagRefinement`, `CrossChunkRenderGraph`, `RenderPassLoadAndMemoryless`, `MultiSubpassTbdrFusion`, `LiveSubpassTileRewriteAndHoistExecution` |
+| Shared rings &amp; transport   | `SharedCommandRing`, `SharedCommandRingDoorbell`, `SharedUploadRing`, `SharedQueryTable`, `DirectRingPayloadAndUploadCommit`, `SurfaceUploadRing`, `DirectDynamicSlabRingAndConstBuckets`                                                            |
+| Resource &amp; buffer lifetime | `ResourceLifetime`, `BufferBackingVersioning`, `HeapUntrackedAndMirrorDedup`, `LockFreeHandleCache`, `ZeroCopyManagedUmaAndLockSplit`, `InlineTextureStaging`, `EncodeInitResidencyAndCompletionPool`                                                |
+| Present &amp; Metal 4 sync     | `PresentFrameLatency`, `DrawableToken`, `PresentIdAba`, `PresentCbSplit`, `Metal4CommandAllocatorAndSync`, `Metal4PassFenceAndVisibility`, `SpscQueuePagedArenaAndCommitOptsPool`                                                                    |
+| Shader &amp; PSO pipeline      | `UnifiedShaderIrPipeline`, `ShaderDualBackendCache`, `DirectAirDefaultPromotionAndTileInput`, `AsyncPsoPrefetch`, `VsConstantBankSplit`, `FunctionConstantSpecialization`                                                                            |
+| Query &amp; PE protocol        | `QuerySeqId`, `QueryReplayReceipt`, `WireObjectRegistry`, `PeRecorderTransition`, `PeRecorderCommit`, `PeStateBlockTransaction`                                                                                                                      |
 
 
 `meson test` runs TLC over every model; to run them alone:
