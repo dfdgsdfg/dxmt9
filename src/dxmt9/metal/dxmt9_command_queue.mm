@@ -251,6 +251,49 @@ core::HResult CommandQueue::generateTextureMipSublevels(core::TextureHandle hand
   return core::D3D_OK;
 }
 
+bool CommandQueue::patchManagedBufferRangeGpu(core::BufferHandle handle, std::uint64_t offset,
+                                              std::span<const std::uint8_t> patchBytes) {
+  if (!handle || !metal4_ || patchBytes.empty()) {
+    return false;
+  }
+  WMT::Reference<WMT::Buffer> dstBuffer;
+  std::uint64_t dstSubOffset = 0u;
+  std::shared_ptr<std::atomic<std::uint32_t>> pendingCounter;
+  if (!pool_.prepareManagedGpuPatch(handle.value, offset, patchBytes.size(), dstBuffer,
+                                    dstSubOffset, pendingCounter) ||
+      !dstBuffer || !pendingCounter) {
+    return false;
+  }
+  struct ManagedPatchKeepAlive {
+    WMT::Reference<WMT::Buffer> dstBuffer;
+    ResidencySetTracker* residency = nullptr;
+    std::shared_ptr<std::atomic<std::uint32_t>> pendingCounter;
+    ~ManagedPatchKeepAlive() {
+      if (dstBuffer && residency) {
+        residency->removeAllocation(dstBuffer.handle);
+      }
+      if (pendingCounter) {
+        pendingCounter->fetch_sub(1u, std::memory_order_acq_rel);
+      }
+    }
+  };
+  auto keepAlive = std::make_shared<ManagedPatchKeepAlive>();
+  const std::uint64_t dstMetalHandle = dstBuffer.handle;
+  residencySet_.addAllocation(dstMetalHandle);
+  keepAlive->dstBuffer = std::move(dstBuffer);
+  keepAlive->residency = &residencySet_;
+  keepAlive->pendingCounter = std::move(pendingCounter);
+
+  direct_wire::DirectBufferPatchTask task;
+  task.buffer = handle;
+  task.dstMetalHandle = dstMetalHandle;
+  task.dstSubOffset = dstSubOffset;
+  task.dstOffset = dstSubOffset + offset;
+  task.bytes.assign(patchBytes.begin(), patchBytes.end());
+  task.completionToken = std::move(keepAlive);
+  return directEncodeQueue_.enqueueBufferPatch(std::move(task), /*waitIfFull=*/true);
+}
+
 CommandQueue::InitializerFlush CommandQueue::flushInitializerUploads() {
   if (!initializer_) {
     return {};
@@ -528,24 +571,32 @@ void CommandQueue::runDirectWireEncodeLoop() {
       if (!flushDeferred()) return;
       succeeded = mutation->applyFn && mutation->applyFn(mutation->applyCtx, *mutation);
     } else if (auto* upload = std::get_if<direct_wire::DirectBufferUploadTask>(&item.payload)) {
-      bool valid = (upload->advanceConsumerOffset == 0xffffffffu ||
-                    upload->advanceConsumerOffset < upload->ringCapacity);
-      if (valid) {
-        for (const auto& c : upload->copies) {
-          if (c.srcOffset > upload->ringCapacity || c.size > upload->ringCapacity - c.srcOffset ||
-              (c.size != 0u && (!c.dst || !upload->ringData))) {
-            valid = false;
-            break;
-          }
-          if (c.size != 0u) {
-            std::memcpy(c.dst, upload->ringData + c.srcOffset, c.size);
-          }
+      bool valid = true;
+      for (const auto& c : upload->copies) {
+        if (c.srcOffset > upload->ringCapacity || c.size > upload->ringCapacity - c.srcOffset ||
+            (c.size != 0u && (!c.dst || !upload->ringData))) {
+          valid = false;
+          break;
+        }
+        if (c.size != 0u) {
+          std::memcpy(c.dst, upload->ringData + c.srcOffset, c.size);
         }
       }
       if (valid) {
-        if (upload->ringHeader && upload->advanceConsumerOffset < upload->ringCapacity) {
-          __atomic_store_n(&upload->ringHeader->consumerOffset, upload->advanceConsumerOffset,
-                           __ATOMIC_RELEASE);
+        if (upload->ringHeader &&
+            upload->advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
+          if (upload->consumerTracker) {
+            upload->consumerTracker->completeNonDeferredUpload(upload->advanceConsumerCursor,
+                                                               upload->ringHeader);
+          } else {
+            std::uint64_t prev =
+                __atomic_load_n(&upload->ringHeader->consumerCursor, __ATOMIC_RELAXED);
+            while (upload->advanceConsumerCursor > prev &&
+                   !__atomic_compare_exchange_n(&upload->ringHeader->consumerCursor, &prev,
+                                                upload->advanceConsumerCursor, /*weak=*/true,
+                                                __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+            }
+          }
         }
         succeeded = true;
       } else {
@@ -575,6 +626,23 @@ void CommandQueue::runDirectWireEncodeLoop() {
       } else {
         if (!flushDeferred()) return;
         succeeded = texUpload->applyFn && texUpload->applyFn(texUpload->applyCtx);
+      }
+    } else if (auto* bufPatch = std::get_if<direct_wire::DirectBufferPatchTask>(&item.payload)) {
+      succeeded = ops.encodeInlineBufferPatch(bufPatch->buffer, bufPatch->dstMetalHandle,
+                                              bufPatch->dstSubOffset, bufPatch->dstOffset,
+                                              bufPatch->bytes,
+                                              std::move(bufPatch->completionToken));
+      if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
+        encoder.noteExternalRenderPassClosed();
+      }
+      if (succeeded && ops.hasActiveCommandBuffer()) {
+        ++passesInOpenCb;
+        if (lastDeferredSeq == 0) {
+          orphanCbActive_.store(true, std::memory_order_release);
+        }
+        if (passesInOpenCb >= kMaxPassesPerCb) {
+          if (!flushDeferred()) return;
+        }
       }
     } else {
       ops.syncSharedConstRingBinding();
@@ -660,18 +728,19 @@ void CommandQueue::runDirectWireEncodeLoop() {
       if (!markSurfs.empty()) pool_.markSurfaceUsesBatch(markSurfs, chunk.chunkSeqId);
       for (const auto& snapshot : chunk.bufferSnapshots) {
         if (!snapshot.buffer) continue;
-        if (!markSnaps.append(snapshot.buffer, snapshot.backingIdentity)) {
+        if (!markSnaps.append(snapshot.buffer, snapshot.backingIdentity, snapshot.offset)) {
           if (!markSnaps.empty()) {
             pool_.markBufferSnapshotUsesBatch(markSnaps, chunk.chunkSeqId);
             markSnaps.clear();
           }
           if (snapshot.backingIdentity == 0 ||
-              !markSnaps.append(snapshot.buffer, snapshot.backingIdentity)) {
+              !markSnaps.append(snapshot.buffer, snapshot.backingIdentity, snapshot.offset)) {
             pool_.markBufferSnapshotUse(
                 snapshot.buffer,
                 core::DrawBufferBindingSnapshot{.metalHandle = snapshot.backingIdentity,
                                                 .contentsAddress = snapshot.contentsAddress,
                                                 .gpuAddress = snapshot.gpuAddress,
+                                                .baseOffset = snapshot.offset,
                                                 .byteSize = snapshot.size,
                                                 .contentRevision = snapshot.contentRevision},
                 chunk.chunkSeqId);
@@ -681,17 +750,18 @@ void CommandQueue::runDirectWireEncodeLoop() {
       for (const auto& up : chunk.inStreamUploads) {
         for (const auto& ov : up.overrides) {
           if (ov.zeroCopyRing || !ov.buffer || !ov.backingIdentity) continue;
-          if (!markSnaps.append(ov.buffer, ov.backingIdentity)) {
+          if (!markSnaps.append(ov.buffer, ov.backingIdentity, ov.offset)) {
             if (!markSnaps.empty()) {
               pool_.markBufferSnapshotUsesBatch(markSnaps, chunk.chunkSeqId);
               markSnaps.clear();
             }
-            if (!markSnaps.append(ov.buffer, ov.backingIdentity)) {
+            if (!markSnaps.append(ov.buffer, ov.backingIdentity, ov.offset)) {
               pool_.markBufferSnapshotUse(
                   ov.buffer,
                   core::DrawBufferBindingSnapshot{.metalHandle = ov.backingIdentity,
                                                   .contentsAddress = ov.contentsAddress,
                                                   .gpuAddress = ov.gpuAddress,
+                                                  .baseOffset = ov.offset,
                                                   .byteSize = ov.size,
                                                   .contentRevision = 0u},
                   chunk.chunkSeqId);

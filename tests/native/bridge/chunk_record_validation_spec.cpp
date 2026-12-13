@@ -406,7 +406,7 @@ void testBidirectionalHandleRejects() {
     D9CBufferRangeUpload range;
   };
   const CommitPayload commitOk{
-      .header = {.rangeCount = 1u, .newProducerOffset = 64u},
+      .header = {.rangeCount = 1u, .reserved0 = 0u, .newProducerCursor = 64u},
       .range = {.objectId = 0x50001ull,
                 .generation = 1u,
                 .dstOffset = 0u,

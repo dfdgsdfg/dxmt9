@@ -33,39 +33,6 @@ using dxmt9::direct_wire::DirectWireSlab;
 using dxmt9::direct_wire::DirectWireSlabPool;
 using dxmt9::direct_wire::ValidatedWireChunk;
 
-bool tryAllocSharedRingAt(std::uint32_t writePos, std::uint32_t consumerPos, std::uint32_t capacity,
-                          std::uint32_t allocSize, std::uint32_t gap, std::uint32_t& outOffset,
-                          std::uint32_t& outNextWrite) noexcept {
-  if (capacity == 0u || allocSize + gap >= capacity) {
-    return false;
-  }
-  if (writePos >= consumerPos) {
-    if ((consumerPos == 0u && writePos + allocSize + gap <= capacity) ||
-        (consumerPos > 0u && writePos + allocSize < capacity)) {
-      outOffset = writePos;
-      outNextWrite = writePos + allocSize;
-      return true;
-    }
-    if (consumerPos > 0u && writePos + allocSize == capacity) {
-      outOffset = writePos;
-      outNextWrite = 0u;
-      return true;
-    }
-    if (allocSize + gap <= consumerPos) {
-      outOffset = 0u;
-      outNextWrite = allocSize;
-      return true;
-    }
-    return false;
-  }
-  if (writePos + allocSize + gap <= consumerPos) {
-    outOffset = writePos;
-    outNextWrite = writePos + allocSize;
-    return true;
-  }
-  return false;
-}
-
 }  // namespace
 
 int main() {
@@ -74,8 +41,7 @@ int main() {
   static_assert(!std::is_copy_constructible_v<DirectQueueItem>);
   static_assert(std::is_nothrow_move_constructible_v<DirectQueueItem>);
 
-  constexpr std::uint32_t kCapacity = 4096u;
-  constexpr std::uint32_t kGap = 64u;
+  constexpr std::uint32_t kCapacity = 65536u;
   constexpr std::uint32_t kDestSize = 512u;
 
   std::vector<std::uint8_t> backingMem(sizeof(D9CSharedUploadRingHeader) + kCapacity, 0u);
@@ -83,9 +49,10 @@ int main() {
   auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(backingMem.data());
   auto* ringData = backingMem.data() + sizeof(D9CSharedUploadRingHeader);
   hdr->capacity = kCapacity;
-  hdr->consumerOffset = 0u;
-  hdr->producerOffset = 0u;
+  hdr->consumerCursor = 0u;
+  hdr->producerCursor = 0u;
   hdr->failStop = 0u;
+  dxmt9::d3d9::SharedUploadRingConsumerTracker tracker;
 
   std::vector<std::uint8_t> gpuDest(kDestSize, 0u);
   std::vector<std::uint8_t> modelBuf(kDestSize, 0u);
@@ -113,9 +80,9 @@ int main() {
             std::memcpy(c.dst, upload->ringData + c.srcOffset, c.size);
           }
         }
-        if (upload->ringHeader && upload->advanceConsumerOffset < upload->ringCapacity) {
-          __atomic_store_n(&upload->ringHeader->consumerOffset, upload->advanceConsumerOffset,
-                           __ATOMIC_RELEASE);
+        if (upload->ringHeader &&
+            upload->advanceConsumerCursor != dxmt9::d3d9::kSharedUploadNoAdvance) {
+          tracker.completeNonDeferredUpload(upload->advanceConsumerCursor, upload->ringHeader);
         }
         if (!queue.markItemEncoded(item.fifoOrdinal)) {
           std::fprintf(stderr, "markItemEncoded failed for upload\n");
@@ -141,7 +108,8 @@ int main() {
   });
 
   std::mt19937_64 rng(0x501ad2uLL);
-  std::uint32_t writePos = 0u;
+  dxmt9::d3d9::SharedUploadRingAllocator alloc{};
+  alloc.capacity = kCapacity;
   struct PendingRange {
     std::uint32_t dstOff;
     std::uint32_t srcOff;
@@ -160,9 +128,11 @@ int main() {
     DirectBufferUploadTask task;
     task.ringOwner = ringOwner;
     task.ringHeader = hdr;
+    task.consumerTracker = &tracker;
     task.ringData = ringData;
     task.ringCapacity = kCapacity;
-    task.advanceConsumerOffset = consumerCanAdvance ? writePos : 0xffffffffu;
+    task.advanceConsumerCursor =
+        consumerCanAdvance ? alloc.writeCursor : dxmt9::d3d9::kSharedUploadNoAdvance;
     for (const auto& s : staged) {
       task.copies.push_back(DirectBufferUploadCopy{
           .backingOwner = ringOwner,
@@ -182,20 +152,17 @@ int main() {
     const std::uint32_t allocSize = (rawSize + 15u) & ~15u;
     const std::uint32_t dstOff = static_cast<std::uint32_t>(rng() % (kDestSize - rawSize + 1u));
 
-    std::uint32_t off = 0u;
-    std::uint32_t nextW = 0u;
-    bool acquired = false;
-    std::uint32_t r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
-    if (tryAllocSharedRingAt(writePos, r, kCapacity, allocSize, kGap, off, nextW)) {
-      acquired = true;
-    } else if (!holdActiveLock) {
+    auto loadConsumer = [&]() noexcept {
+      return __atomic_load_n(&hdr->consumerCursor, __ATOMIC_ACQUIRE);
+    };
+    auto allocRes = alloc.tryAllocateCached(allocSize, loadConsumer);
+    if (!allocRes.ok && !holdActiveLock) {
       if (!staged.empty() || needsConsumerAdvance) {
         flushStaged(true);
       }
       for (int spin = 0; spin < 10000; ++spin) {
-        r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
-        if (tryAllocSharedRingAt(writePos, r, kCapacity, allocSize, kGap, off, nextW)) {
-          acquired = true;
+        allocRes = alloc.tryAllocateCached(allocSize, loadConsumer);
+        if (allocRes.ok) {
           break;
         }
         std::this_thread::yield();
@@ -206,7 +173,7 @@ int main() {
     for (std::uint32_t i = 0; i < rawSize; ++i) {
       pattern[i] = static_cast<std::uint8_t>((step * 17u + i) & 0xffu);
     }
-    if (!acquired) {
+    if (!allocRes.ok) {
       // Simulate direct-lock fallback after draining staged writes up to date.
       if (holdActiveLock) {
         staged.push_back({heldDst, heldOff, heldSize});
@@ -220,9 +187,9 @@ int main() {
       continue;
     }
 
-    require(nextW < kCapacity);
+    const std::uint32_t off = allocRes.physOffset;
+    require(off + allocSize <= kCapacity);
     std::memcpy(ringData + off, pattern.data(), rawSize);
-    writePos = nextW;
 
     // Occasionally simulate flushing while an active lock is still open (passing 0xffffffffu)
     if (!holdActiveLock && (rng() % 7u) == 0u && !staged.empty()) {
@@ -281,7 +248,7 @@ int main() {
   require(!workerFailed.load());
   require(drawsChecked.load() > 0u);
   require(std::memcmp(gpuDest.data(), modelBuf.data(), kDestSize) == 0);
-  require(__atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE) == writePos);
+  require(__atomic_load_n(&hdr->consumerCursor, __ATOMIC_ACQUIRE) == alloc.writeCursor);
 
   std::printf("shared_upload_ring_prop_spec: 300 trials, %u draws verified\n", drawsChecked.load());
   return 0;

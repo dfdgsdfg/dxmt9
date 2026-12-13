@@ -124,7 +124,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     std::uint32_t recordIndex = 0u;
     bool isTextureUpload = false;
     std::uint32_t rangeCount = 0u;
-    std::uint32_t newProducerOffset = 0xffffffffu;
+    std::uint64_t newProducerCursor = dxmt9::d3d9::kSharedUploadNoAdvance;
     const D9CBufferRangeUpload* ranges = nullptr;
     D9CCommandRecordUploadTextureSubresource texUpload{};
   };
@@ -157,14 +157,13 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
           !owned.handles[texRec.textureHandleIndex].handle || texRec.byteSize == 0u ||
           texRec.width == 0u || texRec.height == 0u || texRec.rowPitch == 0u ||
           texRec.ringOffset > ring->capacity ||
-          texRec.byteSize > ring->capacity - texRec.ringOffset ||
-          (texRec.newProducerOffset != 0xffffffffu && texRec.newProducerOffset >= ring->capacity)) {
+          texRec.byteSize > ring->capacity - texRec.ringOffset || texRec.reserved0 != 0u) {
         return false;
       }
       ParsedUploadRec pr{};
       pr.recordIndex = i;
       pr.isTextureUpload = true;
-      pr.newProducerOffset = texRec.newProducerOffset;
+      pr.newProducerCursor = texRec.newProducerCursor;
       pr.texUpload = texRec;
       pushRec(pr);
       continue;
@@ -176,9 +175,10 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     }
     D9CCommandRecordCommitSharedUploadRanges hdr{};
     std::memcpy(&hdr, view.payloadArena.data() + rec.payloadOffset, sizeof(hdr));
-    if (hdr.rangeCount == 0u || static_cast<std::size_t>(hdr.rangeCount) >
-                                    (std::numeric_limits<std::size_t>::max() - sizeof(hdr)) /
-                                        sizeof(D9CBufferRangeUpload)) {
+    if (hdr.rangeCount == 0u || hdr.reserved0 != 0u ||
+        static_cast<std::size_t>(hdr.rangeCount) >
+            (std::numeric_limits<std::size_t>::max() - sizeof(hdr)) /
+                sizeof(D9CBufferRangeUpload)) {
       return false;
     }
     const std::size_t expectedBytes =
@@ -192,7 +192,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     pr.recordIndex = i;
     pr.isTextureUpload = false;
     pr.rangeCount = hdr.rangeCount;
-    pr.newProducerOffset = hdr.newProducerOffset;
+    pr.newProducerCursor = hdr.newProducerCursor;
     pr.ranges = ranges;
     pushRec(pr);
   }
@@ -312,9 +312,10 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
       upload.recordIndex = ur.recordIndex;
       upload.ringOwner = ring;
       upload.ringHeader = ring->header;
+      upload.consumerTracker = &ring->consumerTracker;
       upload.ringData = ring->data;
       upload.ringCapacity = ring->capacity;
-      upload.advanceConsumerOffset = ur.newProducerOffset;
+      upload.advanceConsumerCursor = ur.newProducerCursor;
       upload.totalBytes = t.byteSize;
       upload.deferConsumerAdvanceToGpu = ringZeroCopyCapable;
       upload.textureUploads.push_back(DirectTextureUploadOp{
@@ -339,7 +340,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     bufBatch.push_back(SharedUploadChunkRecordInput{
         .ranges = ur.ranges,
         .rangeCount = ur.rangeCount,
-        .newProducerOffset = ur.newProducerOffset,
+        .newProducerCursor = ur.newProducerCursor,
         .recordIndex = ur.recordIndex,
         .zeroCopyEligible = zcSpan,
     });
@@ -635,6 +636,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
     ref.backingIdentity = snapshot.snapshot.metalHandle;
     ref.contentsAddress = snapshot.snapshot.contentsAddress;
     ref.gpuAddress = snapshot.snapshot.gpuAddress;
+    ref.offset = snapshot.snapshot.baseOffset;
     ref.size = snapshot.snapshot.byteSize;
     ref.contentRevision = snapshot.snapshot.contentRevision;
     ref.sharedResidency = snapshot.backingResidency;

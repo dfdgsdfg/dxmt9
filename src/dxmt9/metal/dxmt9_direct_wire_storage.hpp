@@ -2,6 +2,7 @@
 
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9/device_c.h"
+#include "../../d3d9/wire/d3d9_shared_upload_ring.hpp"
 #include "../resources/dxmt9_buffer_upload_types.hpp"
 
 #include <chrono>
@@ -124,7 +125,8 @@ struct DirectWireBufferSnapshot {
 struct DeferredRingConsumerAdvance {
   std::shared_ptr<void> ringOwner;
   D9CSharedUploadRingHeader* ringHeader = nullptr;
-  std::uint32_t advanceConsumerOffset = 0xffffffffu;
+  d3d9::SharedUploadRingConsumerTracker* consumerTracker = nullptr;
+  std::uint64_t advanceConsumerCursor = d3d9::kSharedUploadNoAdvance;
 };
 
 struct DirectTextureUploadOp {
@@ -143,9 +145,10 @@ struct DirectInStreamUpload {
   std::uint32_t recordIndex = 0u;
   std::shared_ptr<void> ringOwner;
   D9CSharedUploadRingHeader* ringHeader = nullptr;
+  d3d9::SharedUploadRingConsumerTracker* consumerTracker = nullptr;
   const std::uint8_t* ringData = nullptr;
   std::uint32_t ringCapacity = 0u;
-  std::uint32_t advanceConsumerOffset = 0xffffffffu;
+  std::uint64_t advanceConsumerCursor = d3d9::kSharedUploadNoAdvance;
   std::uint64_t totalBytes = 0u;
   bool deferConsumerAdvanceToGpu = false;
   std::vector<DirectBufferUploadCopy> copies;

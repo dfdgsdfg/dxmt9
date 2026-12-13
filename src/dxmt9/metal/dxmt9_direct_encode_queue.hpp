@@ -36,9 +36,10 @@ struct DirectBufferUploadTask {
   DirectBufferUploadTask& operator=(DirectBufferUploadTask&&) noexcept = default;
   std::shared_ptr<void> ringOwner;
   D9CSharedUploadRingHeader* ringHeader = nullptr;
+  d3d9::SharedUploadRingConsumerTracker* consumerTracker = nullptr;
   const std::uint8_t* ringData = nullptr;
   std::uint32_t ringCapacity = 0u;
-  std::uint32_t advanceConsumerOffset = 0xffffffffu;
+  std::uint64_t advanceConsumerCursor = d3d9::kSharedUploadNoAdvance;
   std::vector<DirectBufferUploadCopy> copies;
   std::uint64_t totalBytes = 0u;
 };
@@ -64,9 +65,23 @@ struct DirectTextureUploadTask {
   std::size_t uploadBytes = 0u;
 };
 
+struct DirectBufferPatchTask {
+  DirectBufferPatchTask() = default;
+  DirectBufferPatchTask(const DirectBufferPatchTask&) = delete;
+  DirectBufferPatchTask& operator=(const DirectBufferPatchTask&) = delete;
+  DirectBufferPatchTask(DirectBufferPatchTask&&) noexcept = default;
+  DirectBufferPatchTask& operator=(DirectBufferPatchTask&&) noexcept = default;
+  core::Handle buffer{};
+  std::uint64_t dstMetalHandle = 0u;
+  std::uint64_t dstSubOffset = 0u;
+  std::uint64_t dstOffset = 0u;
+  std::vector<std::uint8_t> bytes;
+  std::shared_ptr<void> completionToken;
+};
+
 struct DirectQueueItem {
   std::variant<ValidatedWireChunk, DirectManagedMutationTask, DirectBufferUploadTask,
-               DirectTextureUploadTask>
+               DirectTextureUploadTask, DirectBufferPatchTask>
       payload;
   std::uint64_t fifoOrdinal = 0;
   std::size_t chargedBytes = 0;
@@ -114,6 +129,7 @@ public:
   bool enqueueManagedMutation(DirectManagedMutationTask&& task, bool waitIfFull);
   bool enqueueBufferUpload(DirectBufferUploadTask&& task, bool waitIfFull);
   bool enqueueTextureUpload(DirectTextureUploadTask&& task, bool waitIfFull);
+  bool enqueueBufferPatch(DirectBufferPatchTask&& task, bool waitIfFull);
   bool dequeueNext(DirectQueueItem& out, bool waitIfEmpty);
   void requestFlush();
   bool isFlushRequested() const;

@@ -94,12 +94,13 @@ normal_models=(
   DirectAirDefaultPromotionAndTileInput
   PeConstCutAndEventStallKick
   UmaConstRingDirectBind
+  PackedSuballocTrimAndUploadCursor
 )
 
-expected_normal_count=84
+expected_normal_count=85
 expected_progress_count=4
-expected_counterexample_count=215
-expected_cfg_count=303
+expected_counterexample_count=219
+expected_cfg_count=308
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -357,6 +358,10 @@ counterexample_models=(
   "UmaConstRingDirectBind|.partial_inline_without_sync.counterexample|Invariant NoPartialSyncLoss is violated"
   "UmaConstRingDirectBind|.release_past_live_bank.counterexample|Invariant NoInFlightRingCorruption is violated"
   "UmaConstRingDirectBind|.skip_flat_mat_on_bank.counterexample|Invariant NoPartialSyncLoss is violated"
+  "PackedSuballocTrimAndUploadCursor|.stamp-ignores-suboffset.counterexample|Invariant PackedSlotsSafe is violated"
+  "PackedSuballocTrimAndUploadCursor|.trim-active-or-direct-ring.counterexample|Invariant TrimPreservesLiveAndDirectRing is violated"
+  "PackedSuballocTrimAndUploadCursor|.nondeferred-overtakes-deferred.counterexample|Invariant DeferredUploadBytesIntact is violated"
+  "PackedSuballocTrimAndUploadCursor|.partial-patch-skip-wait.counterexample|Invariant ManagedPatchCoherent is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

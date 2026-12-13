@@ -457,8 +457,8 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           }
           if (rawHdr && ringMemOwner) {
             rawHdr->capacity = D9CSharedUploadRingStorage::kDefaultCapacity;
-            rawHdr->consumerOffset = 0u;
-            rawHdr->producerOffset = 0u;
+            rawHdr->consumerCursor = 0u;
+            rawHdr->producerCursor = 0u;
             rawHdr->failStop = 0u;
             auto ringStorage = std::make_shared<D9CSharedUploadRingStorage>();
             ringStorage->header = rawHdr;

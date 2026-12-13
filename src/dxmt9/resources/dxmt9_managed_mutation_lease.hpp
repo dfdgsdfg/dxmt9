@@ -68,6 +68,12 @@ struct DirectManagedUmaLockResult {
   std::uint64_t allocatedBytes = 0u;
   std::uint64_t contentRevision = 0u;
   bool rotated = false;
+  // True when an active GPU-busy large MANAGED buffer takes the partial GPU
+  // patch path instead of full-buffer rotation + memcpy.
+  bool partialPatch = false;
+  // True when a prior partial GPU patch blit into `active` is still pending on
+  // the GPU; caller must drain the queue and retry so CPU reads observe it.
+  bool needsPendingPatchDrain = false;
 };
 
 }  // namespace dxmt9::resources

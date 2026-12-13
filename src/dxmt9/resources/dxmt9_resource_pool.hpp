@@ -151,6 +151,7 @@
 
 #include "dxmt9/core.hpp"
 #include "dxmt9_buffer_read_proof.hpp"
+#include "dxmt9_buffer_rename_ring.hpp"
 #include "dxmt9_buffer_use_batch.hpp"
 #include "dxmt9_buffer_upload_types.hpp"
 #include "dxmt9_heap_manager.hpp"
@@ -314,9 +315,10 @@ struct AtomicAspectMask {
 
 struct BufferRenameRingEntry {
   WMT::Reference<WMT::Buffer> buffer;
-  void* contents = nullptr;  // shared-mode CPU pointer
-  u64 gpuAddress = 0;
-  u64 allocatedBytes = 0;    // underlying MTLBuffer byte length (>= desc.size)
+  void* contents = nullptr;  // shared-mode CPU pointer (already includes subOffset)
+  u64 gpuAddress = 0;        // base MTLBuffer GPU address
+  u64 subOffset = 0;         // byte offset inside `buffer` (non-zero for packed single-page slabs)
+  u64 allocatedBytes = 0;    // byte span owned by this slot (>= desc.size)
   AtomicSeqWatermark lastUsedSeqId{0};
   // One reference belongs to this ring entry; admitted raw chunks copy it
   // into ChunkBufferBindingSnapshot. A use_count above one therefore means
@@ -342,6 +344,7 @@ struct BufferRecord {
   WMT::Reference<WMT::Buffer> buffer;
   void* contents = nullptr;  // CPU-mapped pointer (shared mode only)
   u64 gpuAddress = 0;
+  u64 bufferSubOffset = 0;
   std::vector<u8> shadow;
   bool destroyPending = false;
   AtomicSeqWatermark lastUsedSeqId{0};
@@ -374,8 +377,13 @@ struct BufferRecord {
   bool isManagedVersioned = false;
   u32 renameActiveIndex = 0;
   // Number of leading renameRing slots [0..directRingSlabCount) exclusively
-  // managed by the PE direct-mapped dynamic buffer ring protocol.
+  // managed by the PE direct-mapped dynamic buffer ring protocol (never TTL trimmed).
   u32 directRingSlabCount = 0;
+  bool directRingPackedPage = false;
+  // Reference-counted in-flight counter for ordered GPU partial-patch blits
+  // into `active` on a large D3DPOOL_MANAGED buffer (lazily allocated only if
+  // the partial-patch path is taken).
+  std::shared_ptr<std::atomic<u32>> pendingGpuPatchCounter;
   std::vector<BufferRenameRingEntry> renameRing;
 
   bool hasVersionedBacking() const noexcept { return isDynamicRename || isManagedVersioned; }
@@ -1304,10 +1312,18 @@ public:
   // Zero-copy UMA D3DPOOL_MANAGED lock acquisition: returns the active
   // StorageModeShared MTLBuffer.contents directly (rotating to an idle backing
   // and preserving untouched prefix/suffix bytes if the active backing is
-  // currently in-flight or replay-resident).
+  // currently in-flight or replay-resident, or selecting the partial GPU patch
+  // path for small partial locks of large GPU-busy MANAGED buffers).
   bool acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 offset, u64 size,
                                    bool readOnly, u64 completedSeqId,
                                    DirectManagedUmaLockResult& out);
+
+  // Prepares an ordered GPU partial-patch blit into the active backing of a
+  // D3DPOOL_MANAGED buffer, retaining the active Metal buffer and incrementing
+  // `pendingGpuPatchCounter` until the GPU CB completes.
+  bool prepareManagedGpuPatch(u64 handleValue, u64 offset, u64 size,
+                              WMT::Reference<WMT::Buffer>& outBuffer, u64& outSubOffset,
+                              std::shared_ptr<std::atomic<u32>>& outPendingCounter);
 
   // Allocate a new buffer record (shared-mode WMT buffer + shadow).
   // Pool::Scratch / Pool::SystemMem skip the WMT allocation.
@@ -1493,6 +1509,20 @@ public:
   // Cold coherent batch observation. The same shared arena lock covers every
   // record/backing qualification and every memcmp; no per-member inspect lock
   // is nested. All request/range/byte sums are bounded before comparisons.
+  // Reclaim any trailing idle renameRing slots past `kRenameRingKeepMinSlots`
+  // whose `lastUsedSeqId + ttlSeqs <= completedSeqId`.
+  std::uint32_t trimIdleRenameRings(u64 completedSeqId,
+                                    u64 ttlSeqs = kRenameRingTrimTtlSeqs);
+
+  // Lightweight 32-bit allocation throttling signal (DXVK 10 MiB threshold):
+  // true when fresh rename-ring growth since the last GPU reclaim exceeded
+  // `kFreshAllocThrottleThresholdBytes` so callers can trigger an eager flush.
+  static constexpr u64 kFreshAllocThrottleThresholdBytes = 10u * 1024u * 1024u;
+  [[nodiscard]] bool shouldThrottleAllocations() const noexcept {
+    return freshAllocBytesSinceReclaim_.load(std::memory_order_relaxed) >=
+           kFreshAllocThrottleThresholdBytes;
+  }
+
   BufferReadProofBatchResult proveBufferReadFootprints(
       std::span<const BufferReadProofRequest> requests,
       BufferReadProofBatchLimits limits = {}) const noexcept;
@@ -1502,9 +1532,23 @@ private:
     WMT::Reference<WMT::Texture> texture;
     u64 lastUsedSeqId = 0;
   };
+  struct RetiredBuffer {
+    WMT::Reference<WMT::Buffer> buffer;
+    u64 lastUsedSeqId = 0;
+    bool removeResidency = false;
+  };
+  void noteTrimmableRenameBuffer(u64 handleValue);
   std::atomic<bool> hasRetiredTextures_{false};
   std::mutex retiredTexturesMutex_;
   std::vector<RetiredTexture> retiredTextures_;
+  std::atomic<bool> hasRetiredBuffers_{false};
+  std::mutex retiredBuffersMutex_;
+  std::vector<RetiredBuffer> retiredBuffers_;
+  std::atomic<bool> hasTrimmableRenameBuffers_{false};
+  std::atomic<u64> nextRenameTrimSeq_{0u};
+  std::mutex trimmableRenameMutex_;
+  std::vector<u64> trimmableRenameHandles_;
+  std::atomic<u64> freshAllocBytesSinceReclaim_{0u};
   detail::HandleArena<BufferRecord, detail::ResourceHandleKind::Buffer> bufferArena_;
   detail::HandleArena<TextureRecord, detail::ResourceHandleKind::Texture> textureArena_;
   detail::HandleArena<SurfaceRecord, detail::ResourceHandleKind::Surface> surfaceArena_;

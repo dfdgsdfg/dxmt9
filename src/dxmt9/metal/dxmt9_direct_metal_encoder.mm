@@ -557,6 +557,7 @@ MetalDirectBackendOps::CbCompletionPayload* MetalDirectBackendOps::acquireCbComp
   p->stageSamples.clear();
   p->tsHeaps.clear();
   p->inlineCopies.clear();
+  p->completionTokens.clear();
   return p;
 }
 
@@ -596,6 +597,7 @@ void MetalDirectBackendOps::releaseCbCompletionPayload(CbCompletionPayload* p) n
   p->stageSamples.clear();
   p->tsHeaps.clear();
   p->inlineCopies.clear();
+  p->completionTokens.clear();
   p->umaConstRingHeader = nullptr;
   p->umaConstRingReleaseCursor = 0u;
   p->owner = nullptr;
@@ -739,14 +741,17 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   }
   closeComputeEncoder();
   if (!activeCbHasEncodedWork_ && cbInlineStagingCopies_.empty() &&
-      occlusionContributions_.empty() && cbVisibilityBuffers_.empty() &&
-      timestampContributions_.empty() && cbTimestampHeaps_.empty()) {
+      cbCompletionTokens_.empty() && occlusionContributions_.empty() &&
+      cbVisibilityBuffers_.empty() && timestampContributions_.empty() &&
+      cbTimestampHeaps_.empty()) {
     m4->abortCommandBuffer(activeMetal4_);
     return true;
   }
   auto* payload = acquireCbCompletionPayload(CbCompletionKind::OrphanBlit);
   payload->inlineCopies.swap(cbInlineStagingCopies_);
   cbInlineStagingCopies_.clear();
+  payload->completionTokens.swap(cbCompletionTokens_);
+  cbCompletionTokens_.clear();
   payload->visBuffers.swap(cbVisibilityBuffers_);
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};
@@ -821,6 +826,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       }
       payload->inlineCopies.swap(cbInlineStagingCopies_);
       cbInlineStagingCopies_.clear();
+      payload->completionTokens.swap(cbCompletionTokens_);
+      cbCompletionTokens_.clear();
       if (!chunkPrefixFailed_) {
         chunkPrefixFailed_ = acquirePrefixFailLatch();
       }
@@ -960,6 +967,8 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   chunkPrefixFailed_ = nullptr;
   payload->inlineCopies.swap(cbInlineStagingCopies_);
   cbInlineStagingCopies_.clear();
+  payload->completionTokens.swap(cbCompletionTokens_);
+  cbCompletionTokens_.clear();
   payload->recordPerf = countersEnabled_;
   payload->seq = seq;
   payload->present = present;
@@ -1003,6 +1012,7 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   activePassStageHeap_ = nullptr;
   activePassStageStartSlot_ = 0u;
   unpinInlineStagingResidency(queue_.residencySet(), cbInlineStagingCopies_);
+  cbCompletionTokens_.clear();
   cbVisibilityBuffers_.clear();
   activeCbVisibility_ = {};
   activeCbVisibilityNextSlot_ = 0;

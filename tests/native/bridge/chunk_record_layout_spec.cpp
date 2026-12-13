@@ -70,7 +70,9 @@ static_assert(sizeof(D9CCommandChunkWireQueryIssue) == 8u);
 static_assert(sizeof(D9CCommandChunkWireReadback) == 8u);
 static_assert(sizeof(D9CCommandChunkWireReszDepthResolve) == 8u);
 static_assert(isWirePod<D9CCommandRecordCommitSharedUploadRanges>);
-static_assert(sizeof(D9CCommandRecordCommitSharedUploadRanges) == 8u);
+static_assert(sizeof(D9CCommandRecordCommitSharedUploadRanges) == 16u);
+static_assert(isWirePod<D9CCommandRecordUploadTextureSubresource>);
+static_assert(sizeof(D9CCommandRecordUploadTextureSubresource) == 40u);
 
 }  // namespace
 

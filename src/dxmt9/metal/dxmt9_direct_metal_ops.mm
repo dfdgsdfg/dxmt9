@@ -1121,4 +1121,95 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
   return true;
 }
 
+bool MetalDirectBackendOps::encodeInlineBufferPatch(core::Handle buffer,
+                                                    std::uint64_t dstMetalHandle,
+                                                    std::uint64_t dstSubOffset,
+                                                    std::uint64_t dstOffset,
+                                                    std::span<const std::uint8_t> bytes,
+                                                    std::shared_ptr<void> completionToken) {
+  if (failed_) {
+    return false;
+  }
+  if (!buffer || dstMetalHandle == 0u || bytes.empty()) {
+    return true;
+  }
+  if (renderPassOpen_) {
+    closeRenderPass();
+  }
+  if (!ensureActiveCommandBuffer()) {
+    return false;
+  }
+  WMT::Buffer srcBuf{};
+  std::uint64_t srcOffset = 0u;
+  std::byte* ringPtr = nullptr;
+  struct OwnedStagingBuf {
+    WMT::Reference<WMT::Buffer> buf;
+    ResidencySetTracker* residency = nullptr;
+    ~OwnedStagingBuf() {
+      if (buf && residency) {
+        residency->removeAllocation(buf.handle);
+      }
+    }
+  };
+  std::shared_ptr<void> ownedStagingToken;
+  if (reserveRingBump(texUploadRing_, bytes.size(), 16u, bytes.size(), srcBuf, srcOffset,
+                      ringPtr)) {
+    std::memcpy(ringPtr, bytes.data(), bytes.size());
+  } else {
+    void* stagingPtr = nullptr;
+    auto stagingRef = metal_direct::newBufferDirect(
+        queue_.device(), bytes.size(),
+        MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &stagingPtr);
+    if (!stagingRef || !stagingPtr) {
+      return logDirectWireFailure(activeSeqId_);
+    }
+    std::memcpy(stagingPtr, bytes.data(), bytes.size());
+    queue_.residencySet().addAllocation(stagingRef.handle);
+    srcBuf = WMT::Buffer{stagingRef.handle};
+    srcOffset = 0u;
+    auto holder = std::make_shared<OwnedStagingBuf>();
+    holder->buf = std::move(stagingRef);
+    holder->residency = &queue_.residencySet();
+    ownedStagingToken = std::move(holder);
+  }
+
+  const auto patchPlan = cbHazardTracker_.planBufferPatchBlit();
+  bool blitOk = false;
+  id<MTLBuffer> srcMtl = metal_direct::mtlBuffer(srcBuf);
+  id<MTLBuffer> dstMtl = metal_direct::mtlBuffer(WMT::Buffer{dstMetalHandle});
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      void* rawComp = ensureActiveComputeEncoder(patchPlan, 0u, buffer.value);
+      id<MTL4ComputeCommandEncoder> comp =
+          metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
+      if (comp && srcMtl && dstMtl) {
+        [comp copyFromBuffer:srcMtl
+                sourceOffset:static_cast<NSUInteger>(srcOffset)
+                    toBuffer:dstMtl
+           destinationOffset:static_cast<NSUInteger>(dstOffset)
+                        size:static_cast<NSUInteger>(bytes.size())];
+        cbHazardTracker_.recordActiveComputeBufferPatch();
+        blitOk = true;
+      }
+    }
+  }
+  if (!blitOk) {
+    return logDirectWireFailure(activeSeqId_);
+  }
+  if (activeSeqId_ != 0u) {
+    queue_.pool().markBufferSnapshotUse(
+        buffer,
+        core::DrawBufferBindingSnapshot{.metalHandle = dstMetalHandle, .baseOffset = dstSubOffset},
+        activeSeqId_);
+  }
+  if (ownedStagingToken) {
+    cbCompletionTokens_.push_back(std::move(ownedStagingToken));
+  }
+  if (completionToken) {
+    cbCompletionTokens_.push_back(std::move(completionToken));
+  }
+  activeCbHasEncodedWork_ = true;
+  return true;
+}
+
 }  // namespace dxmt9::direct_wire

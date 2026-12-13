@@ -204,6 +204,12 @@ public:
                                            resources::DirectManagedUmaLockResult& /*out*/) {
     return false;
   }
+  virtual bool patchManagedBufferRangeGpu(core::BufferHandle /*handle*/, std::uint64_t /*offset*/,
+                                          std::span<const std::uint8_t> /*patchBytes*/) {
+    return false;
+  }
+  virtual bool shouldThrottleAllocations() const noexcept { return false; }
+  virtual void kickThrottleFlush() noexcept {}
   virtual resources::ManagedBufferMutationLease rotateManagedBufferForMutation(core::BufferHandle) {
     return {};
   }

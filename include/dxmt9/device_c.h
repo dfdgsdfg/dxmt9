@@ -509,15 +509,16 @@ typedef struct D9CSharedQuerySlot {
 } D9CSharedQuerySlot;
 
 /* Cache-line isolated (128B per Apple Silicon cache line, 256B total for
- * Metal UMA buffer offset alignment): producerOffset and consumerOffset sit
- * on disjoint cache lines to eliminate false sharing across PE/unix threads. */
+ * Metal UMA buffer offset alignment): 64-bit monotonic producerCursor and
+ * consumerCursor sit on disjoint cache lines to eliminate wrap ambiguity and
+ * false sharing across PE/unix threads. */
 typedef struct D9CSharedUploadRingHeader {
   uint32_t capacity;
   uint32_t failStop;
-  uint32_t producerOffset;
-  uint32_t padProducer[29];
-  uint32_t consumerOffset;
-  uint32_t padConsumer[31];
+  uint64_t producerCursor;
+  uint64_t padProducer[14];
+  uint64_t consumerCursor;
+  uint64_t padConsumer[15];
 } D9CSharedUploadRingHeader;
 
 /* Cache-line isolated (128B per Apple Silicon cache line, 256B total for
@@ -840,7 +841,8 @@ typedef struct D9CCommandChunkWireGenerateMipmaps {
  * dynamically on ingress before bufferSnapshots are captured. */
 typedef struct D9CCommandRecordCommitSharedUploadRanges {
   uint32_t rangeCount;
-  uint32_t newProducerOffset;
+  uint32_t reserved0;
+  uint64_t newProducerCursor;
 } D9CCommandRecordCommitSharedUploadRanges;
 
 /* Fixed-size in-stream zero-copy UMA texture subresource upload.
@@ -854,7 +856,8 @@ typedef struct D9CCommandRecordUploadTextureSubresource {
   uint32_t rowPitch;
   uint32_t width;
   uint32_t height;
-  uint32_t newProducerOffset;
+  uint32_t reserved0;
+  uint64_t newProducerCursor;
 } D9CCommandRecordUploadTextureSubresource;
 
 enum {
@@ -1143,7 +1146,7 @@ DXMT9_NODISCARD int32_t dxmt9c_device_upload_buffer_ranges(D9CDevice*,
 DXMT9_NODISCARD int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice*,
                                                                 const D9CBufferRangeUpload* ranges,
                                                                 uint32_t rangeCount,
-                                                                uint32_t newProducerOffset);
+                                                                uint64_t newProducerCursor);
 /* Optional diagnostic host-clock probe. It emits no trace event. */
 int32_t dxmt9c_device_diagnostic_report(D9CDevice*, const D9CDiagnosticReport* report);
 

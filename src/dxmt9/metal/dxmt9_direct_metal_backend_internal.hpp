@@ -123,6 +123,10 @@ public:
                                  std::uint32_t width, std::uint32_t height, std::uint32_t depth,
                                  std::uint32_t pitch, std::uint32_t slicePitch,
                                  std::span<const std::uint8_t> bytes);
+  bool encodeInlineBufferPatch(core::Handle buffer, std::uint64_t dstMetalHandle,
+                               std::uint64_t dstSubOffset, std::uint64_t dstOffset,
+                               std::span<const std::uint8_t> bytes,
+                               std::shared_ptr<void> completionToken);
 
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
                       const PendingClearState* pendingClear, ActivePassWriteTextures& writesOut,
@@ -658,6 +662,7 @@ private:
   void releasePrefixFailLatch(PrefixFailLatch* latch) noexcept;
 
   std::vector<resources::Pool::StagingCopy> cbInlineStagingCopies_;
+  std::vector<std::shared_ptr<void>> cbCompletionTokens_;
   PrefixFailLatch* chunkPrefixFailed_ = nullptr;
   bool activeCbHasEncodedWork_ = false;
   bool deferTailCommit_ = false;
@@ -700,6 +705,7 @@ private:
     std::vector<StageBoundarySample> stageSamples;
     std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>> tsHeaps;
     std::vector<resources::Pool::StagingCopy> inlineCopies;
+    std::vector<std::shared_ptr<void>> completionTokens;
     D9CSharedConstRingHeader* umaConstRingHeader = nullptr;
     std::uint64_t umaConstRingReleaseCursor = 0u;
   };

@@ -42,8 +42,8 @@ void test128FenceHashTrackerAndRingLayout() {
                 "Stage 1A expanded fence pool to 128 slots");
   static_assert(sizeof(D9CSharedUploadRingHeader) == 256u,
                 "SharedUploadRingHeader must be 2x128B (256B aligned for Metal UMA)");
-  static_assert(offsetof(D9CSharedUploadRingHeader, consumerOffset) >= 128u,
-                "producerOffset and consumerOffset must be on disjoint 128B cache lines");
+  static_assert(offsetof(D9CSharedUploadRingHeader, consumerCursor) >= 128u,
+                "producerCursor and consumerCursor must be on disjoint 128B cache lines");
   static_assert(offsetof(D9CSharedCommandRingHeader, consumerSeq) >= 128u,
                 "producerSeq and consumerSeq must be on disjoint 128B cache lines");
   static_assert(offsetof(D9CSharedCommandRingHeader, producerPresentOrdinal) < 128u,

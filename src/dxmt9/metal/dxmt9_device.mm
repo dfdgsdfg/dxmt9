@@ -379,9 +379,28 @@ public:
   bool acquireDirectManagedUmaLock(core::BufferHandle handle, std::uint64_t offset,
                                    std::uint64_t size, bool readOnly,
                                    resources::DirectManagedUmaLockResult& out) override {
-    return queue_.pool().acquireDirectManagedUmaLock(wmt_device_, handle.value, offset, size,
-                                                     readOnly, queue_.completedSeqIdAcquire(), out);
+    if (queue_.pool().acquireDirectManagedUmaLock(wmt_device_, handle.value, offset, size, readOnly,
+                                                  queue_.completedSeqIdAcquire(), out)) {
+      return true;
+    }
+    if (out.needsPendingPatchDrain) {
+      if (!queue_.drainDirectEncodeQueue()) {
+        out = {};
+        return false;
+      }
+      return queue_.pool().acquireDirectManagedUmaLock(
+          wmt_device_, handle.value, offset, size, readOnly, queue_.completedSeqIdAcquire(), out);
+    }
+    return false;
   }
+  bool patchManagedBufferRangeGpu(core::BufferHandle handle, std::uint64_t offset,
+                                  std::span<const std::uint8_t> patchBytes) override {
+    return queue_.patchManagedBufferRangeGpu(handle, offset, patchBytes);
+  }
+  bool shouldThrottleAllocations() const noexcept override {
+    return queue_.pool().shouldThrottleAllocations();
+  }
+  void kickThrottleFlush() noexcept override { queue_.kickThrottleFlush(); }
   resources::ManagedBufferMutationLease rotateManagedBufferForMutation(
       core::BufferHandle handle) override {
     // Record mutation is serialized by the buffer HandleArena's unique lock;
