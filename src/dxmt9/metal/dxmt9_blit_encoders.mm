@@ -123,7 +123,7 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, WMT::Reference<
   bool encoded = false;
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      id<MTL4CommandBuffer> cb4 = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
       id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
       if (comp) {
         [comp barrierAfterQueueStages:MTLStageAll

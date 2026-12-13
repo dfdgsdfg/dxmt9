@@ -8,6 +8,7 @@
 #import <objc/message.h>
 
 #include "dxmt9_metal_handle.hpp"
+#include "dxmt9_objc_handle.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -15,15 +16,42 @@
 #include <cstring>
 #include <dispatch/dispatch.h>
 
-#ifndef DXMT9_UNSAFE_UNRETAINED
-#if __has_feature(objc_arc)
-#define DXMT9_UNSAFE_UNRETAINED __unsafe_unretained
-#else
-#define DXMT9_UNSAFE_UNRETAINED
-#endif
-#endif
-
 namespace dxmt9::metal_direct {
+
+template <typename ObjCType>
+inline ObjCType objcCast(void* ptr) noexcept {
+  return (__bridge ObjCType)ptr;
+}
+
+template <typename ObjCType>
+inline ObjCType objcCast(obj_handle_t handle) noexcept {
+  return (__bridge ObjCType)reinterpret_cast<void*>(static_cast<std::uintptr_t>(handle));
+}
+
+template <typename ObjCType, typename Tag>
+inline ObjCType objcGet(const metal_base::RetainedObjC<Tag>& h) noexcept {
+  return (__bridge ObjCType)h.get();
+}
+
+template <typename Tag, typename ObjCType>
+inline metal_base::RetainedObjC<Tag> adoptRetainedObjC(ObjCType obj) noexcept {
+  return metal_base::RetainedObjC<Tag>::adopt((__bridge void*)obj);
+}
+
+template <typename Tag, typename ObjCType>
+inline metal_base::RetainedObjC<Tag> retainObjC(ObjCType obj) noexcept {
+  return metal_base::RetainedObjC<Tag>::retain((__bridge void*)obj);
+}
+
+template <typename ObjCType>
+inline void* objcRawPtr(ObjCType obj) noexcept {
+  return (__bridge void*)obj;
+}
+
+template <typename ObjCType>
+inline const void* objcConstRawPtr(ObjCType obj) noexcept {
+  return (__bridge const void*)obj;
+}
 
 inline id<MTLDevice> mtlDevice(WMT::Device d) noexcept {
   return (__bridge id<MTLDevice>)(void*)d.handle;

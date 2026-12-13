@@ -327,12 +327,9 @@ Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
 }
 
 Presenter::~Presenter() {
-  if (reusablePresentPassDesc4_) {
-    if (@available(macOS 26.0, *)) {
-      [(__bridge MTL4RenderPassDescriptor*)reusablePresentPassDesc4_ release];
+    if (reusablePresentPassDesc4_) {
+      reusablePresentPassDesc4_.reset();
     }
-    reusablePresentPassDesc4_ = nullptr;
-  }
   {
     std::lock_guard lock(mirrorMutex_);
     if (mirror_ && mirror_->ticket) {
@@ -665,9 +662,9 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
     }
 
     @autoreleasepool {
-      id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      id<MTL4CommandBuffer> cb = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
       id<MTL4ArgumentTable> fsTable =
-          (__bridge id<MTL4ArgumentTable>)(rec.auxFsTable ? rec.auxFsTable : rec.fsTable);
+          metal_direct::objcCast<id<MTL4ArgumentTable>>(rec.auxFsTable ? rec.auxFsTable : rec.fsTable);
       id<CAMetalDrawable> mtlDrawableObj = drawable ? metal_direct::mtlDrawable(drawable) : nil;
       id<MTLTexture> drawableMtlTex =
           output_ ? metal_direct::mtlTexture(outputTarget.texture) : [mtlDrawableObj texture];
@@ -691,7 +688,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
           if (!syncConsumed) {
             for (std::uint8_t fi = 0u; fi < sync.fenceCount; ++fi) {
               if (sync.waitFences[fi]) {
-                [comp waitForFence:(__bridge id<MTLFence>)sync.waitFences[fi]
+                [comp waitForFence:metal_direct::objcCast<id<MTLFence>>(sync.waitFences[fi])
                     beforeEncoderStages:MTLStageBlit];
               }
             }
@@ -714,7 +711,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
                destinationLevel:0
               destinationOrigin:MTLOriginMake(0, 0, 0)];
           if (sync.updateFence) {
-            [comp updateFence:(__bridge id<MTLFence>)sync.updateFence
+            [comp updateFence:metal_direct::objcCast<id<MTLFence>>(sync.updateFence)
                 afterEncoderStages:MTLStageBlit];
             outPresent.fenceUpdated = true;
           }
@@ -727,10 +724,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
       if (!encodedPrimary) {
         MTL4RenderPassDescriptor* desc =
             reusablePresentPassDesc4_
-                ? (__bridge MTL4RenderPassDescriptor*)reusablePresentPassDesc4_
+                ? metal_direct::objcGet<MTL4RenderPassDescriptor*>(reusablePresentPassDesc4_)
                 : [[MTL4RenderPassDescriptor alloc] init];
         if (desc && !reusablePresentPassDesc4_) {
-          reusablePresentPassDesc4_ = (void*)desc;
+          reusablePresentPassDesc4_ =
+              metal_direct::adoptRetainedObjC<metal_base::Mtl4RenderPassDescTag>(desc);
         }
         id<MTL4RenderCommandEncoder> enc = nil;
         if (desc) {
@@ -754,7 +752,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
         if (!syncConsumed) {
           for (std::uint8_t fi = 0u; fi < sync.fenceCount; ++fi) {
             if (sync.waitFences[fi]) {
-              [enc waitForFence:(__bridge id<MTLFence>)sync.waitFences[fi]
+              [enc waitForFence:metal_direct::objcCast<id<MTLFence>>(sync.waitFences[fi])
                   beforeEncoderStages:MTLStageFragment];
             }
           }
@@ -785,7 +783,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
         [enc setScissorRect:MTLScissorRect{0, 0, targetWidth, targetHeight}];
         [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         if (sync.updateFence) {
-          [enc updateFence:(__bridge id<MTLFence>)sync.updateFence
+          [enc updateFence:metal_direct::objcCast<id<MTLFence>>(sync.updateFence)
               afterEncoderStages:MTLStageFragment];
           outPresent.fenceUpdated = true;
         }
@@ -797,10 +795,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
       if (takePresentMirror(mirrorTarget, mirrorTicket)) {
         MTL4RenderPassDescriptor* mirrorDesc =
             reusablePresentPassDesc4_
-                ? (__bridge MTL4RenderPassDescriptor*)reusablePresentPassDesc4_
+                ? metal_direct::objcGet<MTL4RenderPassDescriptor*>(reusablePresentPassDesc4_)
                 : [[MTL4RenderPassDescriptor alloc] init];
         if (mirrorDesc && !reusablePresentPassDesc4_) {
-          reusablePresentPassDesc4_ = (void*)mirrorDesc;
+          reusablePresentPassDesc4_ =
+              metal_direct::adoptRetainedObjC<metal_base::Mtl4RenderPassDescTag>(mirrorDesc);
         }
         id<MTL4RenderCommandEncoder> mirrorEnc = nil;
         if (mirrorDesc) {

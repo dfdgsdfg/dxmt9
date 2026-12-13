@@ -1,11 +1,13 @@
 #pragma once
 
 #include "../metal_base/dxmt9_metal_handle.hpp"
+#include "../metal_base/dxmt9_objc_handle.hpp"
 
 #include <array>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace dxmt9 {
@@ -66,7 +68,7 @@ public:
 private:
   struct Entry {
     std::uint32_t refCount = 0u;
-    void* retainedAlloc = nullptr;
+    metal_base::RetainedObjC<metal_base::MtlAllocationTag> retainedAlloc{};
     std::uint64_t retireAfterSeq = 0u;
     bool inDeferredList = false;
   };
@@ -188,7 +190,7 @@ private:
         while (next[idx].state != 0u) {
           idx = (idx + 1u) & mask;
         }
-        next[idx] = old;
+        next[idx] = std::move(old);
       }
       slots_.swap(next);
       tombstones_ = 0u;
@@ -209,7 +211,7 @@ private:
   // between long-lived staticSet_ mutations and hot per-CB transientSet_ ops.
   struct alignas(128) SetState {
     mutable std::mutex mutex{};
-    void* residencySet = nullptr;
+    metal_base::RetainedObjC<metal_base::MtlResidencySetTag> residencySet{};
     FlatEntryTable entries{};
     std::vector<obj_handle_t> deferredHandles{};
     std::atomic<bool> dirty{false};
@@ -218,7 +220,8 @@ private:
 
   void addToSet(SetState& s, obj_handle_t allocHandle) noexcept;
   void removeFromSet(SetState& s, obj_handle_t allocHandle) noexcept;
-  void commitSetLocked(SetState& s, std::vector<void*>& toRelease) noexcept;
+  void commitSetLocked(
+      SetState& s, std::vector<metal_base::RetainedObjC<metal_base::MtlAllocationTag>>& toRelease) noexcept;
 
   SetState staticSet_{};
   SetState transientSet_{};

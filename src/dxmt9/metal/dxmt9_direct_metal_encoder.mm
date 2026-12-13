@@ -227,15 +227,8 @@ void MetalDirectBackendOps::returnVisibilityBuffersToPool(
 }
 
 MetalDirectBackendOps::TimestampHeapPool::~TimestampHeapPool() {
-  if (@available(macOS 26.0, *)) {
-    std::lock_guard lock(mutex);
-    for (void* h : freeList) {
-      if (h) {
-        [(__bridge id<MTL4CounterHeap>)h release];
-      }
-    }
-    freeList.clear();
-  }
+  std::lock_guard lock(mutex);
+  freeList.clear();
 }
 
 bool MetalDirectBackendOps::ensureCbTimestampHeap() {
@@ -243,11 +236,11 @@ bool MetalDirectBackendOps::ensureCbTimestampHeap() {
     return true;
   }
   if (@available(macOS 26.0, *)) {
-    void* heap = nullptr;
+    metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag> heap;
     if (timestampHeapPool_) {
       std::lock_guard lock(timestampHeapPool_->mutex);
       if (!timestampHeapPool_->freeList.empty()) {
-        heap = timestampHeapPool_->freeList.back();
+        heap = std::move(timestampHeapPool_->freeList.back());
         timestampHeapPool_->freeList.pop_back();
       }
     }
@@ -258,20 +251,17 @@ bool MetalDirectBackendOps::ensureCbTimestampHeap() {
           desc.type = MTL4CounterHeapTypeTimestamp;
           desc.count = kTimestampSlotsPerHeap;
           NSError* err = nil;
-          id<MTL4CounterHeap> created =
+          heap = metal_direct::adoptRetainedObjC<metal_base::Mtl4CounterHeapTag>(
               [metal_direct::mtlDevice(queue_.device()) newCounterHeapWithDescriptor:desc
-                                                                               error:&err];
+                                                                               error:&err]);
           [desc release];
-          if (created) {
-            heap = (void*)created;  // already retained (+1)
-          }
         }
       }
     }
     if (!heap) return false;
-    activeCbTimestampHeap_ = heap;
+    activeCbTimestampHeap_ = heap.get();
     activeCbTimestampNextSlot_ = 0u;
-    cbTimestampHeaps_.push_back(heap);
+    cbTimestampHeaps_.push_back(std::move(heap));
     return true;
   }
   return false;
@@ -283,9 +273,9 @@ void MetalDirectBackendOps::recordTimestampQuery(query::TimestampResultRef resul
   if (@available(macOS 26.0, *)) {
     if (ensureCbTimestampHeap()) {
       const std::size_t slot = activeCbTimestampNextSlot_++;
-      id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)activeCbTimestampHeap_;
+      id<MTL4CounterHeap> heap = metal_direct::objcCast<id<MTL4CounterHeap>>(activeCbTimestampHeap_);
       if (inPass && activeMetal4RenderEncoder_) {
-        [(__bridge id<MTL4RenderCommandEncoder>)activeMetal4RenderEncoder_
+        [metal_direct::objcGet<id<MTL4RenderCommandEncoder>>(activeMetal4RenderEncoder_)
             writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
                                afterStage:MTLStageFragment
                                  intoHeap:heap
@@ -295,8 +285,9 @@ void MetalDirectBackendOps::recordTimestampQuery(query::TimestampResultRef resul
         return;
       }
       if (!inPass && activeMetal4_.commandBuffer) {
-        [(__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer writeTimestampIntoHeap:heap
-                                                                                    atIndex:slot];
+        [metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer)
+            writeTimestampIntoHeap:heap
+                           atIndex:slot];
         timestampContributions_.push_back(
             {std::move(result), activeCbTimestampHeap_, slot, fallbackSeq});
         return;
@@ -324,8 +315,8 @@ void MetalDirectBackendOps::beginStageBoundaryTimestamp(void* renderEncoder4,
       const std::size_t startSlot = activeCbTimestampNextSlot_++;
       const std::uint64_t stageId = tracing::next_gpu_observation_id();
       if (stageId == 0u) return;
-      id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)activeCbTimestampHeap_;
-      [(__bridge id<MTL4RenderCommandEncoder>)renderEncoder4
+      id<MTL4CounterHeap> heap = metal_direct::objcCast<id<MTL4CounterHeap>>(activeCbTimestampHeap_);
+      [metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(renderEncoder4)
           writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
                              afterStage:MTLStageVertex
                                intoHeap:heap
@@ -352,8 +343,8 @@ void MetalDirectBackendOps::endStageBoundaryTimestamp(void* renderEncoder4,
     if (activePassStageHeap_ == activeCbTimestampHeap_ &&
         activeCbTimestampNextSlot_ < kTimestampSlotsPerHeap) {
       const std::size_t endSlot = activeCbTimestampNextSlot_++;
-      id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)activePassStageHeap_;
-      [(__bridge id<MTL4RenderCommandEncoder>)renderEncoder4
+      id<MTL4CounterHeap> heap = metal_direct::objcCast<id<MTL4CounterHeap>>(activePassStageHeap_);
+      [metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(renderEncoder4)
           writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
                              afterStage:MTLStageFragment
                                intoHeap:heap
@@ -372,7 +363,8 @@ void MetalDirectBackendOps::endStageBoundaryTimestamp(void* renderEncoder4,
 }
 
 void MetalDirectBackendOps::resolveTimestampContributions(
-    const std::shared_ptr<TimestampHeapPool>& pool, std::vector<void*>&& heaps,
+    const std::shared_ptr<TimestampHeapPool>& pool,
+    std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>>&& heaps,
     const std::vector<TimestampContribution>& contributions,
     const std::vector<StageBoundarySample>& stageSamples, std::uint64_t queueOwner,
     std::uint64_t seq, std::uint64_t cbTraceId, std::uint64_t traceGeneration,
@@ -386,7 +378,7 @@ void MetalDirectBackendOps::resolveTimestampContributions(
           c.result->publish(0u, false);
           continue;
         }
-        id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)c.heap;
+        id<MTL4CounterHeap> heap = metal_direct::objcCast<id<MTL4CounterHeap>>(c.heap);
         NSData* resolved = [heap resolveCounterRange:NSMakeRange(c.slot, 1u)];
         std::uint64_t ts = c.fallbackSeq;
         if (resolved && resolved.length >= sizeof(MTL4TimestampHeapEntry)) {
@@ -400,7 +392,7 @@ void MetalDirectBackendOps::resolveTimestampContributions(
       if (traceGeneration != 0u) {
         for (const auto& st : stageSamples) {
           if (completedOk && st.heap && st.endSlot > st.startSlot) {
-            id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)st.heap;
+            id<MTL4CounterHeap> heap = metal_direct::objcCast<id<MTL4CounterHeap>>(st.heap);
             const std::size_t count = (st.endSlot - st.startSlot) + 1u;
             NSData* resolved = [heap resolveCounterRange:NSMakeRange(st.startSlot, count)];
             if (resolved && resolved.length >= count * sizeof(MTL4TimestampHeapEntry)) {
@@ -432,20 +424,15 @@ void MetalDirectBackendOps::resolveTimestampContributions(
         }
       }
       constexpr std::size_t kMaxPooledTimestampHeaps = 8u;
-      for (void* rawHeap : heaps) {
-        if (!rawHeap) continue;
-        id<MTL4CounterHeap> heap = (__bridge id<MTL4CounterHeap>)rawHeap;
+      for (auto& heapHolder : heaps) {
+        if (!heapHolder) continue;
+        id<MTL4CounterHeap> heap = metal_direct::objcGet<id<MTL4CounterHeap>>(heapHolder);
         [heap invalidateCounterRange:NSMakeRange(0u, kTimestampSlotsPerHeap)];
-        bool returned = false;
         if (pool) {
           std::lock_guard lock(pool->mutex);
           if (pool->freeList.size() < kMaxPooledTimestampHeaps) {
-            pool->freeList.push_back(rawHeap);
-            returned = true;
+            pool->freeList.push_back(std::move(heapHolder));
           }
-        }
-        if (!returned) {
-          [heap release];
         }
       }
     }
@@ -890,7 +877,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
            ++fi) {
         const std::uint8_t slot = presPlan.fenceWaits[fi].fenceSlot;
         if (slot < fencePool_.size() && fencePool_[slot]) {
-          presentSync.waitFences[presentSync.fenceCount++] = fencePool_[slot];
+          presentSync.waitFences[presentSync.fenceCount++] = fencePool_[slot].get();
         } else {
           presentSync.needsBarrier = true;
           presentSync.needsDeviceVisibility = true;
@@ -900,7 +887,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
         const std::uint8_t nextSlot = static_cast<std::uint8_t>(
             (cbHazardTracker_.currentEpoch() + 1u) & (CbHazardTracker::kFencePoolSize - 1u));
         if (nextSlot < fencePool_.size() && fencePool_[nextSlot]) {
-          presentSync.updateFence = fencePool_[nextSlot];
+          presentSync.updateFence = fencePool_[nextSlot].get();
         }
       }
     } else {

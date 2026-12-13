@@ -21,18 +21,8 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
     chunkPrefixFailed_ = nullptr;
   }
   closeComputeEncoder();
-  if (reusablePassDesc4_) {
-    if (@available(macOS 26.0, *)) {
-      [(__bridge MTL4RenderPassDescriptor*)reusablePassDesc4_ release];
-    }
-    reusablePassDesc4_ = nullptr;
-  }
-  if (reusableAuxPassDesc4_) {
-    if (@available(macOS 26.0, *)) {
-      [(__bridge MTL4RenderPassDescriptor*)reusableAuxPassDesc4_ release];
-    }
-    reusableAuxPassDesc4_ = nullptr;
-  }
+  reusablePassDesc4_.reset();
+  reusableAuxPassDesc4_.reset();
   auto& residency = queue_.residencySet();
   unpinInlineStagingResidency(residency, cbInlineStagingCopies_);
   auto untrackBuf = [&](obj_handle_t h) {
@@ -68,17 +58,9 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
     activeCbTimestampHeap_ = nullptr;
     activeCbTimestampNextSlot_ = 0u;
   }
-  if (activeMetal4RenderEncoder_) {
-    if (@available(macOS 26.0, *)) {
-      [(__bridge id<MTL4RenderCommandEncoder>)activeMetal4RenderEncoder_ release];
-    }
-    activeMetal4RenderEncoder_ = nullptr;
-  }
-  for (void*& f : fencePool_) {
-    if (f) {
-      [(__bridge id<MTLFence>)f release];
-      f = nullptr;
-    }
+  activeMetal4RenderEncoder_.reset();
+  for (auto& f : fencePool_) {
+    f.reset();
   }
 }
 
@@ -87,7 +69,8 @@ void MetalDirectBackendOps::clearAuxPassDesc4Attachments() noexcept {
     return;
   }
   if (@available(macOS 26.0, *)) {
-    MTL4RenderPassDescriptor* desc4 = (__bridge MTL4RenderPassDescriptor*)reusableAuxPassDesc4_;
+    MTL4RenderPassDescriptor* desc4 =
+        metal_direct::objcGet<MTL4RenderPassDescriptor*>(reusableAuxPassDesc4_);
     MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[0];
     ca.texture = nil;
     ca.resolveTexture = nil;
@@ -107,16 +90,18 @@ void MetalDirectBackendOps::clearAuxPassDesc4Attachments() noexcept {
 void* MetalDirectBackendOps::acquireFreshAuxPassDesc4() noexcept {
   if (@available(macOS 26.0, *)) {
     MTL4RenderPassDescriptor* desc4 =
-        reusableAuxPassDesc4_ ? (__bridge MTL4RenderPassDescriptor*)reusableAuxPassDesc4_
-                              : [[MTL4RenderPassDescriptor alloc] init];
+        reusableAuxPassDesc4_
+            ? metal_direct::objcGet<MTL4RenderPassDescriptor*>(reusableAuxPassDesc4_)
+            : [[MTL4RenderPassDescriptor alloc] init];
     if (!desc4) {
       return nullptr;
     }
     if (!reusableAuxPassDesc4_) {
-      reusableAuxPassDesc4_ = (void*)desc4;
+      reusableAuxPassDesc4_ =
+          metal_direct::adoptRetainedObjC<metal_base::Mtl4RenderPassDescTag>(desc4);
     }
     clearAuxPassDesc4Attachments();
-    return reusableAuxPassDesc4_;
+    return reusableAuxPassDesc4_.get();
   }
   return nullptr;
 }
@@ -129,12 +114,11 @@ void* MetalDirectBackendOps::ensureFenceAt(std::uint8_t slot) noexcept {
     @autoreleasepool {
       id<MTLDevice> dev = metal_direct::mtlDevice(queue_.device());
       if (dev) {
-        id<MTLFence> f = [dev newFence];
-        fencePool_[slot] = (void*)f;
+        fencePool_[slot] = metal_direct::adoptRetainedObjC<metal_base::MtlFenceTag>([dev newFence]);
       }
     }
   }
-  return fencePool_[slot];
+  return fencePool_[slot].get();
 }
 
 void MetalDirectBackendOps::waitMetal4RenderBarrierPlan(void* enc4,
@@ -143,7 +127,7 @@ void MetalDirectBackendOps::waitMetal4RenderBarrierPlan(void* enc4,
     return;
   }
   if (@available(macOS 26.0, *)) {
-    id<MTL4RenderCommandEncoder> enc = (__bridge id<MTL4RenderCommandEncoder>)enc4;
+    id<MTL4RenderCommandEncoder> enc = metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(enc4);
     if (plan.waitNeeded) {
       MTLStages prod = 0;
       if ((plan.producerStages & cb_stage::Blit) != 0u) prod |= MTLStageBlit;
@@ -160,13 +144,13 @@ void MetalDirectBackendOps::waitMetal4RenderBarrierPlan(void* enc4,
     }
     for (std::uint8_t i = 0u; i < plan.fenceWaitCount; ++i) {
       const auto& fw = plan.fenceWaits[i];
-      void* rawFence = (fw.fenceSlot < fencePool_.size()) ? fencePool_[fw.fenceSlot] : nullptr;
+      void* rawFence = (fw.fenceSlot < fencePool_.size()) ? fencePool_[fw.fenceSlot].get() : nullptr;
       if (!rawFence) continue;
       MTLStages cons = 0;
       if ((fw.consumerStages & cb_stage::Vertex) != 0u) cons |= MTLStageVertex;
       if ((fw.consumerStages & cb_stage::Fragment) != 0u) cons |= MTLStageFragment;
       if (cons == 0) cons = MTLStageFragment;
-      [enc waitForFence:(__bridge id<MTLFence>)rawFence beforeEncoderStages:cons];
+      [enc waitForFence:metal_direct::objcCast<id<MTLFence>>(rawFence) beforeEncoderStages:cons];
     }
   }
 }
@@ -177,7 +161,8 @@ void MetalDirectBackendOps::waitMetal4ComputeBarrierPlan(void* comp4,
     return;
   }
   if (@available(macOS 26.0, *)) {
-    id<MTL4ComputeCommandEncoder> comp = (__bridge id<MTL4ComputeCommandEncoder>)comp4;
+    id<MTL4ComputeCommandEncoder> comp =
+        metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(comp4);
     if (plan.waitNeeded) {
       MTLStages prod = 0;
       if ((plan.producerStages & cb_stage::Blit) != 0u) prod |= MTLStageBlit;
@@ -190,9 +175,10 @@ void MetalDirectBackendOps::waitMetal4ComputeBarrierPlan(void* comp4,
     }
     for (std::uint8_t i = 0u; i < plan.fenceWaitCount; ++i) {
       const auto& fw = plan.fenceWaits[i];
-      void* rawFence = (fw.fenceSlot < fencePool_.size()) ? fencePool_[fw.fenceSlot] : nullptr;
+      void* rawFence = (fw.fenceSlot < fencePool_.size()) ? fencePool_[fw.fenceSlot].get() : nullptr;
       if (!rawFence) continue;
-      [comp waitForFence:(__bridge id<MTLFence>)rawFence beforeEncoderStages:MTLStageBlit];
+      [comp waitForFence:metal_direct::objcCast<id<MTLFence>>(rawFence)
+          beforeEncoderStages:MTLStageBlit];
     }
   }
 }
@@ -208,8 +194,9 @@ void MetalDirectBackendOps::updateMetal4RenderFence(void* enc4, const CbFenceUpd
     if ((upd.producerStages & cb_stage::Vertex) != 0u) after |= MTLStageVertex;
     if ((upd.producerStages & cb_stage::Fragment) != 0u) after |= MTLStageFragment;
     if (after == 0) after = MTLStageFragment;
-    [(__bridge id<MTL4RenderCommandEncoder>)enc4 updateFence:(__bridge id<MTLFence>)rawFence
-                                          afterEncoderStages:after];
+    [metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(enc4)
+               updateFence:metal_direct::objcCast<id<MTLFence>>(rawFence)
+        afterEncoderStages:after];
   }
 }
 
@@ -221,8 +208,9 @@ void MetalDirectBackendOps::updateMetal4ComputeFence(void* comp4,
   if (@available(macOS 26.0, *)) {
     void* rawFence = ensureFenceAt(upd.fenceSlot);
     if (!rawFence) return;
-    [(__bridge id<MTL4ComputeCommandEncoder>)comp4 updateFence:(__bridge id<MTLFence>)rawFence
-                                            afterEncoderStages:MTLStageBlit];
+    [metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(comp4)
+               updateFence:metal_direct::objcCast<id<MTLFence>>(rawFence)
+        afterEncoderStages:MTLStageBlit];
   }
 }
 namespace {
@@ -619,14 +607,16 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   std::uint8_t colorStorePendingMask = 0u;
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      MTL4RenderPassDescriptor* desc4 = reusablePassDesc4_
-                                            ? (__bridge MTL4RenderPassDescriptor*)reusablePassDesc4_
-                                            : [[MTL4RenderPassDescriptor alloc] init];
+      MTL4RenderPassDescriptor* desc4 =
+          reusablePassDesc4_ ? metal_direct::objcGet<MTL4RenderPassDescriptor*>(reusablePassDesc4_)
+                             : [[MTL4RenderPassDescriptor alloc] init];
       if (desc4 && !reusablePassDesc4_) {
-        reusablePassDesc4_ = (void*)desc4;
+        reusablePassDesc4_ =
+            metal_direct::adoptRetainedObjC<metal_base::Mtl4RenderPassDescTag>(desc4);
       }
       if (desc4) {
-        (void)metal4::setRenderPassSupportColorAttachmentMapping((__bridge void*)desc4, false);
+        (void)metal4::setRenderPassSupportColorAttachmentMapping(metal_direct::objcRawPtr(desc4),
+                                                                 false);
         const MTLClearColor mtlClearColor = MTLClearColorMake(color.r, color.g, color.b, color.a);
         for (std::size_t i = 0; i < colorAttach.size(); ++i) {
           MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[i];
@@ -707,7 +697,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           desc4.visibilityResultBuffer = nil;
           desc4.visibilityResultType = MTLVisibilityResultTypeReset;
         }
-        id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
+        id<MTL4CommandBuffer> cb4 =
+            metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
         id<MTL4RenderCommandEncoder> rawEnc4 =
             cb4 ? [cb4 renderCommandEncoderWithDescriptor:desc4] : nil;
         if (!rawEnc4) {
@@ -747,12 +738,14 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
             std::span<const std::uint64_t>(hazardWrites.owningTextures.data(), hazardWrites.count),
             std::span<const std::uint64_t>(passReads.data(), passReadCount),
             !hints.valid || hints.readsAllTextures, hints.hasVertexSampledTex);
-        waitMetal4RenderBarrierPlan((__bridge void*)rawEnc4, barrierPlan);
+        waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(rawEnc4), barrierPlan);
         activeHazardWrites_ = hazardWrites;
         activeHazardDsReadId_ = hazardDsReadId;
-        [rawEnc4 setArgumentTable:(__bridge id<MTL4ArgumentTable>)activeMetal4_.vsTable
+        [rawEnc4 setArgumentTable:metal_direct::objcCast<id<MTL4ArgumentTable>>(
+                                      activeMetal4_.vsTable)
                          atStages:MTLRenderStageVertex];
-        [rawEnc4 setArgumentTable:(__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable
+        [rawEnc4 setArgumentTable:metal_direct::objcCast<id<MTL4ArgumentTable>>(
+                                      activeMetal4_.fsTable)
                          atStages:MTLRenderStageFragment];
         const std::uint64_t texEpoch = pool.textureArenaEpoch();
         if (texEpoch != lastTableTexEpoch_) {
@@ -777,7 +770,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
             scope->results[i]->pending.fetch_add(1, std::memory_order_relaxed);
           occlusionContributions_.push_back({std::move(scope), &activeCbVisibility_.ptr[visSlot]});
         }
-        activeMetal4RenderEncoder_ = (void*)[rawEnc4 retain];
+        activeMetal4RenderEncoder_ =
+            metal_direct::retainObjC<metal_base::Mtl4RenderEncoderTag>(rawEnc4);
       }
     }
   }
@@ -811,7 +805,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   activeDepthEagerDiscard_ = depthEagerDiscard;
   activeStencilEagerDiscard_ = stencilEagerDiscard;
   if (countersEnabled_) perf::countRenderPassBegin();
-  beginStageBoundaryTimestamp(activeMetal4RenderEncoder_, /*RenderPass=*/1u);
+  beginStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*RenderPass=*/1u);
   return true;
 }
 
@@ -873,7 +867,7 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
     if (activeMetal4RenderEncoder_) {
       if (@available(macOS 26.0, *)) {
         id<MTL4RenderCommandEncoder> enc4 =
-            (__bridge id<MTL4RenderCommandEncoder>)activeMetal4RenderEncoder_;
+            metal_direct::objcGet<id<MTL4RenderCommandEncoder>>(activeMetal4RenderEncoder_);
         for (std::size_t i = 0u; i < 4u; ++i) {
           const std::uint8_t bit = static_cast<std::uint8_t>(1u << i);
           if ((activeColorStorePendingMask_ & bit) != 0u) {
@@ -933,12 +927,11 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
             closeWrites, std::span<const std::uint64_t>(closeReads.data(), closeReadCount),
             !activePassHints_.valid || activePassHints_.readsAllTextures,
             activePassHints_.hasVertexSampledTex);
-        updateMetal4RenderFence(activeMetal4RenderEncoder_, fenceUpd);
-        endStageBoundaryTimestamp(activeMetal4RenderEncoder_, /*RenderPass=*/1u);
+        updateMetal4RenderFence(activeMetal4RenderEncoder_.get(), fenceUpd);
+        endStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*RenderPass=*/1u);
         [enc4 endEncoding];
-        [enc4 release];
       }
-      activeMetal4RenderEncoder_ = nullptr;
+      activeMetal4RenderEncoder_.reset();
     }
     if (countersEnabled_) perf::countRenderPassEnd(perf::EncoderSplitReason::Final);
   }
@@ -1085,7 +1078,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           std::memcpy(rgbaPtr, rgba, sizeof(rgba));
           const std::uint64_t rgbaAddr = constRing_.gpuAddress + rgbaOff;
           MTL4RenderPassDescriptor* desc4 =
-              (__bridge MTL4RenderPassDescriptor*)acquireFreshAuxPassDesc4();
+              metal_direct::objcCast<MTL4RenderPassDescriptor*>(acquireFreshAuxPassDesc4());
           if (desc4) {
             MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[0];
             ca.texture = mtlTex;
@@ -1095,17 +1088,16 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
             if (s->resolveTexture) {
               ca.resolveTexture = metal_direct::mtlTexture(WMT::Texture{s->resolveTexture.handle});
             }
-            id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
+            id<MTL4CommandBuffer> cb4 =
+                metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
             id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
             if (encoder) {
               const std::uint64_t clearWriteId = resolveOwningTextureId(h);
               const auto clearPlan = cbHazardTracker_.planRenderPass(
                   std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
-              waitMetal4RenderBarrierPlan((__bridge void*)encoder, clearPlan);
-              id<MTL4ArgumentTable> fsTable =
-                  (__bridge id<MTL4ArgumentTable>)(activeMetal4_.auxFsTable
-                                                       ? activeMetal4_.auxFsTable
-                                                       : activeMetal4_.fsTable);
+              waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), clearPlan);
+              id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
+                  activeMetal4_.auxFsTable ? activeMetal4_.auxFsTable : activeMetal4_.fsTable);
               [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
               [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
               [fsTable setAddress:rgbaAddr atIndex:0];
@@ -1113,7 +1105,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
               drawRects(encoder, *s);
               const auto clearUpd = cbHazardTracker_.recordRenderPass(
                   std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
-              updateMetal4RenderFence((__bridge void*)encoder, clearUpd);
+              updateMetal4RenderFence(metal_direct::objcRawPtr(encoder), clearUpd);
               [encoder endEncoding];
               pool.updateSurfaceUndefinedAspectMask(h, 1u, 0u);
               activeCbHasEncodedWork_ = true;
@@ -1193,7 +1185,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
         depthAddr = constRing_.gpuAddress + depthOff;
       }
       MTL4RenderPassDescriptor* desc4 =
-          (__bridge MTL4RenderPassDescriptor*)acquireFreshAuxPassDesc4();
+          metal_direct::objcCast<MTL4RenderPassDescriptor*>(acquireFreshAuxPassDesc4());
       if (desc4) {
         if (hasDepth) {
           desc4.depthAttachment.texture = dsTex;
@@ -1205,16 +1197,16 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           desc4.stencilAttachment.loadAction = MTLLoadActionLoad;
           desc4.stencilAttachment.storeAction = MTLStoreActionStore;
         }
-        id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
+        id<MTL4CommandBuffer> cb4 =
+            metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
         id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
         if (encoder) {
           const std::uint64_t dsWriteId = resolveOwningTextureId(ds);
           const auto dsPlan = cbHazardTracker_.planRenderPass(
               std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false);
-          waitMetal4RenderBarrierPlan((__bridge void*)encoder, dsPlan);
-          id<MTL4ArgumentTable> fsTable =
-              (__bridge id<MTL4ArgumentTable>)(activeMetal4_.auxFsTable ? activeMetal4_.auxFsTable
-                                                                        : activeMetal4_.fsTable);
+          waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), dsPlan);
+          id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
+              activeMetal4_.auxFsTable ? activeMetal4_.auxFsTable : activeMetal4_.fsTable);
           [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
           [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
           [encoder setDepthStencilState:metal_direct::mtlDepthStencil(
@@ -1227,7 +1219,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           drawRects(encoder, *s);
           const auto dsUpd = cbHazardTracker_.recordRenderPass(
               std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false);
-          updateMetal4RenderFence((__bridge void*)encoder, dsUpd);
+          updateMetal4RenderFence(metal_direct::objcRawPtr(encoder), dsUpd);
           [encoder endEncoding];
           pool.updateSurfaceUndefinedAspectMask(
               ds, static_cast<std::uint8_t>((hasDepth ? 2u : 0u) | (hasStencil ? 4u : 0u)), 0u);
@@ -1569,14 +1561,16 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
 
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      MTL4RenderPassDescriptor* desc4 = reusablePassDesc4_
-                                            ? (__bridge MTL4RenderPassDescriptor*)reusablePassDesc4_
-                                            : [[MTL4RenderPassDescriptor alloc] init];
+      MTL4RenderPassDescriptor* desc4 =
+          reusablePassDesc4_ ? metal_direct::objcGet<MTL4RenderPassDescriptor*>(reusablePassDesc4_)
+                             : [[MTL4RenderPassDescriptor alloc] init];
       if (desc4 && !reusablePassDesc4_) {
-        reusablePassDesc4_ = (void*)desc4;
+        reusablePassDesc4_ =
+            metal_direct::adoptRetainedObjC<metal_base::Mtl4RenderPassDescTag>(desc4);
       }
       if (desc4) {
-        if (!metal4::setRenderPassSupportColorAttachmentMapping((__bridge void*)desc4, true)) {
+        if (!metal4::setRenderPassSupportColorAttachmentMapping(metal_direct::objcRawPtr(desc4),
+                                                                true)) {
           return false;
         }
         for (std::uint8_t p = 0u; p < kMaxPhysicalColorAttachments; ++p) {
@@ -1637,7 +1631,8 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
         desc4.visibilityResultBuffer = nil;
         desc4.visibilityResultType = MTLVisibilityResultTypeReset;
 
-        id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)activeMetal4_.commandBuffer;
+        id<MTL4CommandBuffer> cb4 =
+            metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
         id<MTL4RenderCommandEncoder> rawEnc4 =
             cb4 ? [cb4 renderCommandEncoderWithDescriptor:desc4] : nil;
         if (!rawEnc4) {
@@ -1647,10 +1642,12 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
             std::span<const std::uint64_t>(fusedHazardWrites.data(), fusedHazardWriteCount),
             std::span<const std::uint64_t>(passReads.data(), passReadCount),
             !mergedHints.valid || mergedHints.readsAllTextures, mergedHints.hasVertexSampledTex);
-        waitMetal4RenderBarrierPlan((__bridge void*)rawEnc4, barrierPlan);
-        [rawEnc4 setArgumentTable:(__bridge id<MTL4ArgumentTable>)activeMetal4_.vsTable
+        waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(rawEnc4), barrierPlan);
+        [rawEnc4 setArgumentTable:metal_direct::objcCast<id<MTL4ArgumentTable>>(
+                                      activeMetal4_.vsTable)
                          atStages:MTLRenderStageVertex];
-        [rawEnc4 setArgumentTable:(__bridge id<MTL4ArgumentTable>)activeMetal4_.fsTable
+        [rawEnc4 setArgumentTable:metal_direct::objcCast<id<MTL4ArgumentTable>>(
+                                      activeMetal4_.fsTable)
                          atStages:MTLRenderStageFragment];
         const std::uint64_t texEpoch = pool.textureArenaEpoch();
         if (texEpoch != lastTableTexEpoch_) {
@@ -1668,12 +1665,14 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
           tableBufInvalidated_ = true;
           lastTableBufEpoch_ = bufEpoch;
         }
-        if (!metal4::applyColorAttachmentMap((__bridge void*)rawEnc4, plan.logicalToPhysical[0],
+        if (!metal4::applyColorAttachmentMap(metal_direct::objcRawPtr(rawEnc4),
+                                             plan.logicalToPhysical[0],
                                              kMaxPhysicalColorAttachments)) {
           [rawEnc4 endEncoding];
           return logDirectWireFailure(activeSeqId_);
         }
-        activeMetal4RenderEncoder_ = (void*)[rawEnc4 retain];
+        activeMetal4RenderEncoder_ =
+            metal_direct::retainObjC<metal_base::Mtl4RenderEncoderTag>(rawEnc4);
       }
     }
   }
@@ -1739,7 +1738,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
   outStencilAttached = dsHasStencil;
   if (outDepthAttached) *outDepthAttached = dsHasDepth;
   if (countersEnabled_) perf::countRenderPassBegin();
-  beginStageBoundaryTimestamp(activeMetal4RenderEncoder_, /*RenderPass=*/1u);
+  beginStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*RenderPass=*/1u);
   return true;
 }
 
@@ -1751,7 +1750,7 @@ bool MetalDirectBackendOps::advanceFusedSubpass(
       subpassIndex >= plan.stageCount) {
     return false;
   }
-  if (!metal4::applyColorAttachmentMap(activeMetal4RenderEncoder_,
+  if (!metal4::applyColorAttachmentMap(activeMetal4RenderEncoder_.get(),
                                        plan.logicalToPhysical[subpassIndex],
                                        kMaxPhysicalColorAttachments)) {
     return logDirectWireFailure(activeSeqId_);

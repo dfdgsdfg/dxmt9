@@ -16,7 +16,7 @@ public:
 
   void release() noexcept { MacdrvMetalDevice_release(handle); }
 
-  operator bool() const noexcept { return handle != 0; }
+  explicit operator bool() const noexcept { return handle != 0; }
   operator obj_handle_t() const noexcept { return handle; }
 };
 
@@ -29,7 +29,7 @@ public:
 
   void release() noexcept { ReleaseMetalView(handle); }
 
-  operator bool() const noexcept { return handle != 0; }
+  explicit operator bool() const noexcept { return handle != 0; }
   operator obj_handle_t() const noexcept { return handle; }
 };
 
@@ -48,7 +48,7 @@ public:
   bool operator==(Object obj) const noexcept { return handle == obj.handle; }
   bool operator!=(Object obj) const noexcept { return handle != obj.handle; }
 
-  operator bool() const noexcept { return handle != 0; }
+  explicit operator bool() const noexcept { return handle != 0; }
   operator obj_handle_t() const noexcept { return handle; }
 };
 

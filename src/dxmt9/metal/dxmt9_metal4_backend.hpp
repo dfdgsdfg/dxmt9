@@ -2,6 +2,7 @@
 
 #include "../metal_base/dxmt9_metal_handle.hpp"
 #include "../metal_base/dxmt9_metal4_recording.hpp"
+#include "../metal_base/dxmt9_objc_handle.hpp"
 #include "../resources/dxmt9_residency_set.hpp"
 
 #include <algorithm>
@@ -166,7 +167,7 @@ public:
   Metal4Context(const Metal4Context&) = delete;
   Metal4Context& operator=(const Metal4Context&) = delete;
 
-  void* queueHandle() const noexcept override { return queue_; }
+  void* queueHandle() const noexcept override { return queue_.get(); }
   void ensureLayerResidencyAttached(obj_handle_t caMetalLayer) noexcept override;
   void* createArgumentTable(std::uint32_t maxBuffers, std::uint32_t maxTextures,
                             std::uint32_t maxSamplers,
@@ -220,22 +221,24 @@ private:
   Metal4Context() = default;
 
   struct AllocatorObj {
-    void* allocator = nullptr;      // retained id<MTL4CommandAllocator>
-    void* commandBuffer = nullptr;  // retained id<MTL4CommandBuffer>
-    void* doneEvent = nullptr;      // retained id<MTLSharedEvent>
+    metal_base::RetainedObjC<metal_base::Mtl4CommandAllocatorTag> allocator;
+    metal_base::RetainedObjC<metal_base::Mtl4CommandBufferTag> commandBuffer;
+    metal_base::RetainedObjC<metal_base::MtlSharedEventTag> doneEvent;
     std::uint64_t lastSubmittedSeq = 0;
   };
 
-  void* device_ = nullptr;           // retained id<MTLDevice>
-  void* queue_ = nullptr;            // retained id<MTL4CommandQueue>
-  void* completionEvent_ = nullptr;  // retained id<MTLSharedEvent>
-  void* vsTable_ = nullptr;          // retained id<MTL4ArgumentTable>
-  void* fsTable_ = nullptr;          // retained id<MTL4ArgumentTable>
-  void* auxFsTable_ = nullptr;       // retained id<MTL4ArgumentTable> for aux passes
+  metal_base::RetainedObjC<metal_base::MtlDeviceTag> device_;
+  metal_base::RetainedObjC<metal_base::Mtl4CommandQueueTag> queue_;
+  metal_base::RetainedObjC<metal_base::MtlSharedEventTag> completionEvent_;
+  metal_base::RetainedObjC<metal_base::Mtl4ArgumentTableTag> vsTable_;
+  metal_base::RetainedObjC<metal_base::Mtl4ArgumentTableTag> fsTable_;
+  metal_base::RetainedObjC<metal_base::Mtl4ArgumentTableTag> auxFsTable_;
   ResidencySetTracker* residencySet_ = nullptr;
 
   std::mutex layerMutex_;
-  std::vector<std::pair<void*, void*>> attachedLayers_;  // (CAMetalLayer*, MTLResidencySet*)
+  // (CAMetalLayer*, retained MTLResidencySet*)
+  std::vector<std::pair<void*, metal_base::RetainedObjC<metal_base::MtlResidencySetTag>>>
+      attachedLayers_;
 
   std::mutex commitMutex_;
   mutable std::mutex allocMutex_;
@@ -266,7 +269,8 @@ private:
   // &feedbackPool_[idx] (retained +1, released in ~Metal4Context()). Avoids
   // per-CB ObjC block heap copies while passing a fresh MTL4CommitOptions to
   // macOS 26 Metal 4 commit:count:options: (which consumes options per commit).
-  std::array<void*, kFeedbackPoolSize> feedbackHandlerBlocks_{};
+  std::array<metal_base::RetainedObjC<metal_base::ObjcBlockTag>, kFeedbackPoolSize>
+      feedbackHandlerBlocks_{};
   std::atomic<std::uint64_t> feedbackFreeMask_{~0ull};
 
   CommitFeedbackSlot* acquireFeedbackSlot(std::uint64_t seq,

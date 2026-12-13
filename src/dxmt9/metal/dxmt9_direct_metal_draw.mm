@@ -25,12 +25,6 @@
 #include <limits>
 #include <mutex>
 
-#if __has_feature(objc_arc)
-#define DXMT9_UNSAFE_UNRETAINED __unsafe_unretained
-#else
-#define DXMT9_UNSAFE_UNRETAINED
-#endif
-
 namespace dxmt9::direct_wire {
 // Native oracle seam: keep the production diagnostics interfaces unchanged.
 __attribute__((visibility("default"))) std::array<std::uint64_t, 2>
@@ -291,49 +285,51 @@ struct DirectRenderEncoder {
         uploadCtx(ctx),
         imps(&argTableImps()),
         encImps(&renderEncImps()) {
-    if (vsTable) imps->resolve((__bridge id)vsTable);
-    if (mtl4) encImps->resolve((__bridge id)mtl4);
+    if (vsTable) imps->resolve(metal_direct::objcCast<id>(vsTable));
+    if (mtl4) encImps->resolve(metal_direct::objcCast<id>(mtl4));
   }
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
   void setRenderPipelineState(WMT::RenderPipelineState pso) {
-    id obj = (__bridge id)(void*)pso.handle;
-    encImps->impSetPso((__bridge id)mtl4, encImps->selSetPso, obj);
+    id obj = metal_direct::objcCast<id>(pso.handle);
+    encImps->impSetPso(metal_direct::objcCast<id>(mtl4), encImps->selSetPso, obj);
   }
 
   void setDepthStencilStateOnly(WMT::DepthStencilState dss) {
-    id obj = (__bridge id)(void*)dss.handle;
-    encImps->impSetDss((__bridge id)mtl4, encImps->selSetDss, obj);
+    id obj = metal_direct::objcCast<id>(dss.handle);
+    encImps->impSetDss(metal_direct::objcCast<id>(mtl4), encImps->selSetDss, obj);
   }
 
   void setDepthStencilState(WMT::DepthStencilState dss, std::uint8_t stencilRef) {
-    id obj = (__bridge id)(void*)dss.handle;
-    id enc = (__bridge id)mtl4;
+    id obj = metal_direct::objcCast<id>(dss.handle);
+    id enc = metal_direct::objcCast<id>(mtl4);
     encImps->impSetDss(enc, encImps->selSetDss, obj);
     encImps->impSetStencilRef(enc, encImps->selSetStencilRef, stencilRef);
   }
 
   void setStencilReferenceValue(std::uint8_t stencilRef) {
-    encImps->impSetStencilRef((__bridge id)mtl4, encImps->selSetStencilRef, stencilRef);
+    encImps->impSetStencilRef(metal_direct::objcCast<id>(mtl4), encImps->selSetStencilRef,
+                              stencilRef);
   }
 
   void setBlendColorAndStencilRef(float r, float g, float b, float a, std::uint8_t stencilRef) {
-    id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
+    id<MTL4RenderCommandEncoder> enc4 = metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(mtl4);
     [enc4 setBlendColorRed:r green:g blue:b alpha:a];
-    encImps->impSetStencilRef((__bridge id)mtl4, encImps->selSetStencilRef, stencilRef);
+    encImps->impSetStencilRef(metal_direct::objcCast<id>(mtl4), encImps->selSetStencilRef,
+                              stencilRef);
   }
 
   void setRasterizerStateDelta(const DirectBindingShadow::RasterizerBindDelta& delta,
                                WMTTriangleFillMode fillMode, WMTCullMode cullMode,
                                WMTDepthClipMode clipMode, WMTWinding winding, float depthBias,
                                float slopeScale, float depthBiasClamp) {
-    id<MTL4RenderCommandEncoder> enc4 = (__bridge id<MTL4RenderCommandEncoder>)mtl4;
+    id<MTL4RenderCommandEncoder> enc4 = metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(mtl4);
     if (delta.fillChanged) {
       [enc4 setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
     }
     if (delta.cullChanged) {
-      encImps->impSetCull((__bridge id)mtl4, encImps->selSetCull,
+      encImps->impSetCull(metal_direct::objcCast<id>(mtl4), encImps->selSetCull,
                           static_cast<MTLCullMode>(cullMode));
     }
     if (delta.initClipWinding) {
@@ -347,44 +343,44 @@ struct DirectRenderEncoder {
 
   void setViewport(const WMTViewport& vp) {
     const MTLViewport mv{vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar};
-    encImps->impSetViewport((__bridge id)mtl4, encImps->selSetViewport, mv);
+    encImps->impSetViewport(metal_direct::objcCast<id>(mtl4), encImps->selSetViewport, mv);
   }
 
   void setScissorRect(const WMTScissorRect& sr) {
     const MTLScissorRect msr{static_cast<NSUInteger>(sr.x), static_cast<NSUInteger>(sr.y),
                              static_cast<NSUInteger>(sr.width), static_cast<NSUInteger>(sr.height)};
-    encImps->impSetScissor((__bridge id)mtl4, encImps->selSetScissor, msr);
+    encImps->impSetScissor(metal_direct::objcCast<id>(mtl4), encImps->selSetScissor, msr);
   }
 
   void setVertexBufferAddress(u64 gpuAddr, u32 idx) {
-    id tbl = (__bridge id)vsTable;
+    id tbl = metal_direct::objcCast<id>(vsTable);
     imps->impSetAddr(tbl, imps->selSetAddr, gpuAddr, idx);
   }
 
   void setFragmentBufferAddress(u64 gpuAddr, u32 idx) {
-    id tbl = (__bridge id)fsTable;
+    id tbl = metal_direct::objcCast<id>(fsTable);
     imps->impSetAddr(tbl, imps->selSetAddr, gpuAddr, idx);
   }
 
   void setVertexBuffer(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
     const std::uint64_t addr =
         cachedGpuAddr ? (cachedGpuAddr + off)
-                      : (buf.handle ? static_cast<std::uint64_t>(
-                                          [(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) +
-                                          off
-                                    : 0u);
-    imps->impSetAddr((__bridge id)vsTable, imps->selSetAddr, addr, idx);
+                      : (buf.handle
+                             ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) +
+                                   off
+                             : 0u);
+    imps->impSetAddr(metal_direct::objcCast<id>(vsTable), imps->selSetAddr, addr, idx);
   }
 
   void setVertexBufferWithStride(WMT::Buffer buf, u64 off, u32 stride, u32 idx,
                                  u64 cachedGpuAddr = 0u) {
     const std::uint64_t addr =
         cachedGpuAddr ? (cachedGpuAddr + off)
-                      : (buf.handle ? static_cast<std::uint64_t>(
-                                          [(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) +
-                                          off
-                                    : 0u);
-    imps->impSetAddrStride((__bridge id)vsTable, imps->selSetAddrStride, addr,
+                      : (buf.handle
+                             ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) +
+                                   off
+                             : 0u);
+    imps->impSetAddrStride(metal_direct::objcCast<id>(vsTable), imps->selSetAddrStride, addr,
                            static_cast<NSUInteger>(stride), idx);
   }
 
@@ -395,11 +391,11 @@ struct DirectRenderEncoder {
   void setFragmentBuffer(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
     const std::uint64_t addr =
         cachedGpuAddr ? (cachedGpuAddr + off)
-                      : (buf.handle ? static_cast<std::uint64_t>(
-                                          [(__bridge id<MTLBuffer>)(void*)buf.handle gpuAddress]) +
-                                          off
-                                    : 0u);
-    imps->impSetAddr((__bridge id)fsTable, imps->selSetAddr, addr, idx);
+                      : (buf.handle
+                             ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) +
+                                   off
+                             : 0u);
+    imps->impSetAddr(metal_direct::objcCast<id>(fsTable), imps->selSetAddr, addr, idx);
   }
 
   void setFragmentBufferOffset(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
@@ -408,31 +404,32 @@ struct DirectRenderEncoder {
 
   void setVertexBytes(const void* ptr, std::size_t len, u32 idx) {
     const std::uint64_t addr = uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
-    imps->impSetAddr((__bridge id)vsTable, imps->selSetAddr, addr, idx);
+    imps->impSetAddr(metal_direct::objcCast<id>(vsTable), imps->selSetAddr, addr, idx);
   }
 
   void setFragmentBytes(const void* ptr, std::size_t len, u32 idx) {
     const std::uint64_t addr = uploadBytes ? uploadBytes(uploadCtx, ptr, len) : 0u;
-    imps->impSetAddr((__bridge id)fsTable, imps->selSetAddr, addr, idx);
+    imps->impSetAddr(metal_direct::objcCast<id>(fsTable), imps->selSetAddr, addr, idx);
   }
 
   void setFragmentTexture(WMT::Texture tex, u32 idx, u64 cachedGpuId = 0u) {
     const MTLResourceID rid =
         cachedGpuId ? MTLResourceID{cachedGpuId}
-                    : (tex.handle ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
+                    : (tex.handle ? [metal_direct::mtlTexture(tex) gpuResourceID]
                                   : MTLResourceID{0});
-    imps->impSetTex((__bridge id)fsTable, imps->selSetTex, rid, idx);
+    imps->impSetTex(metal_direct::objcCast<id>(fsTable), imps->selSetTex, rid, idx);
   }
 
   void setFragmentTextures(const WMT::Texture* texs, const u64* cachedGpuIds, u32 start,
                            u32 count) {
-    id tbl = (__bridge id)fsTable;
+    id tbl = metal_direct::objcCast<id>(fsTable);
     for (u32 i = 0; i < count; ++i) {
       const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
       const auto h = texs[start + i].handle;
       const MTLResourceID rid =
           cid ? MTLResourceID{cid}
-              : (h ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID] : MTLResourceID{0});
+              : (h ? [metal_direct::mtlTexture(WMT::Texture{h}) gpuResourceID]
+                   : MTLResourceID{0});
       imps->impSetTex(tbl, imps->selSetTex, rid, start + i);
     }
   }
@@ -440,19 +437,20 @@ struct DirectRenderEncoder {
   void setVertexTexture(WMT::Texture tex, u32 idx, u64 cachedGpuId = 0u) {
     const MTLResourceID rid =
         cachedGpuId ? MTLResourceID{cachedGpuId}
-                    : (tex.handle ? [(__bridge id<MTLTexture>)(void*)tex.handle gpuResourceID]
+                    : (tex.handle ? [metal_direct::mtlTexture(tex) gpuResourceID]
                                   : MTLResourceID{0});
-    imps->impSetTex((__bridge id)vsTable, imps->selSetTex, rid, idx);
+    imps->impSetTex(metal_direct::objcCast<id>(vsTable), imps->selSetTex, rid, idx);
   }
 
   void setVertexTextures(const WMT::Texture* texs, const u64* cachedGpuIds, u32 start, u32 count) {
-    id tbl = (__bridge id)vsTable;
+    id tbl = metal_direct::objcCast<id>(vsTable);
     for (u32 i = 0; i < count; ++i) {
       const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
       const auto h = texs[start + i].handle;
       const MTLResourceID rid =
           cid ? MTLResourceID{cid}
-              : (h ? [(__bridge id<MTLTexture>)(void*)h gpuResourceID] : MTLResourceID{0});
+              : (h ? [metal_direct::mtlTexture(WMT::Texture{h}) gpuResourceID]
+                   : MTLResourceID{0});
       imps->impSetTex(tbl, imps->selSetTex, rid, start + i);
     }
   }
@@ -461,20 +459,20 @@ struct DirectRenderEncoder {
     const MTLResourceID rid =
         cachedGpuId
             ? MTLResourceID{cachedGpuId}
-            : (samp.handle ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
-                           : MTLResourceID{0});
-    imps->impSetSamp((__bridge id)fsTable, imps->selSetSamp, rid, idx);
+            : (samp.handle ? [metal_direct::mtlSampler(samp) gpuResourceID] : MTLResourceID{0});
+    imps->impSetSamp(metal_direct::objcCast<id>(fsTable), imps->selSetSamp, rid, idx);
   }
 
   void setFragmentSamplerStates(const WMT::SamplerState* samps, const u64* cachedGpuIds, u32 start,
                                 u32 count) {
-    id tbl = (__bridge id)fsTable;
+    id tbl = metal_direct::objcCast<id>(fsTable);
     for (u32 i = 0; i < count; ++i) {
       const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
       const auto h = samps[start + i].handle;
       const MTLResourceID rid =
           cid ? MTLResourceID{cid}
-              : (h ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID] : MTLResourceID{0});
+              : (h ? [metal_direct::mtlSampler(WMT::SamplerState{h}) gpuResourceID]
+                   : MTLResourceID{0});
       imps->impSetSamp(tbl, imps->selSetSamp, rid, start + i);
     }
   }
@@ -483,20 +481,20 @@ struct DirectRenderEncoder {
     const MTLResourceID rid =
         cachedGpuId
             ? MTLResourceID{cachedGpuId}
-            : (samp.handle ? [(__bridge id<MTLSamplerState>)(void*)samp.handle gpuResourceID]
-                           : MTLResourceID{0});
-    imps->impSetSamp((__bridge id)vsTable, imps->selSetSamp, rid, idx);
+            : (samp.handle ? [metal_direct::mtlSampler(samp) gpuResourceID] : MTLResourceID{0});
+    imps->impSetSamp(metal_direct::objcCast<id>(vsTable), imps->selSetSamp, rid, idx);
   }
 
   void setVertexSamplerStates(const WMT::SamplerState* samps, const u64* cachedGpuIds, u32 start,
                               u32 count) {
-    id tbl = (__bridge id)vsTable;
+    id tbl = metal_direct::objcCast<id>(vsTable);
     for (u32 i = 0; i < count; ++i) {
       const u64 cid = cachedGpuIds ? cachedGpuIds[start + i] : 0u;
       const auto h = samps[start + i].handle;
       const MTLResourceID rid =
           cid ? MTLResourceID{cid}
-              : (h ? [(__bridge id<MTLSamplerState>)(void*)h gpuResourceID] : MTLResourceID{0});
+              : (h ? [metal_direct::mtlSampler(WMT::SamplerState{h}) gpuResourceID]
+                   : MTLResourceID{0});
       imps->impSetSamp(tbl, imps->selSetSamp, rid, start + i);
     }
   }
@@ -504,7 +502,7 @@ struct DirectRenderEncoder {
   void drawIndexedPrimitives(WMTPrimitiveType prim, WMTIndexType idxType, u64 count, WMT::Buffer ib,
                              u64 ibOff, u32 instances, std::int32_t baseVertex, u32 baseInstance,
                              u64 cachedIbGpuAddr = 0u, u64 cachedIbBytes = 0u) {
-    id<MTLBuffer> mtlIb = (__bridge id<MTLBuffer>)(void*)ib.handle;
+    id<MTLBuffer> mtlIb = metal_direct::mtlBuffer(ib);
     const std::uint64_t ibLen =
         cachedIbBytes ? cachedIbBytes : (mtlIb ? static_cast<std::uint64_t>([mtlIb length]) : 0u);
     const std::uint64_t ibAddr =
@@ -512,14 +510,14 @@ struct DirectRenderEncoder {
                         : (mtlIb ? static_cast<std::uint64_t>([mtlIb gpuAddress]) + ibOff : 0u);
     const std::uint64_t availLen = ibLen > ibOff ? (ibLen - ibOff) : 0u;
     encImps->impDrawIndexed(
-        (__bridge id)mtl4, encImps->selDrawIndexed, static_cast<MTLPrimitiveType>(prim),
+        metal_direct::objcCast<id>(mtl4), encImps->selDrawIndexed, static_cast<MTLPrimitiveType>(prim),
         static_cast<NSUInteger>(count), static_cast<MTLIndexType>(idxType), ibAddr,
         static_cast<NSUInteger>(availLen), static_cast<NSUInteger>(instances),
         static_cast<NSInteger>(baseVertex), static_cast<NSUInteger>(baseInstance));
   }
 
   void drawPrimitives(WMTPrimitiveType prim, u32 vertexStart, u32 count, u32 instances) {
-    encImps->impDrawPrim((__bridge id)mtl4, encImps->selDrawPrim,
+    encImps->impDrawPrim(metal_direct::objcCast<id>(mtl4), encImps->selDrawPrim,
                          static_cast<MTLPrimitiveType>(prim), static_cast<NSUInteger>(vertexStart),
                          static_cast<NSUInteger>(count), static_cast<NSUInteger>(instances), 0);
   }
@@ -2858,7 +2856,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     }
     return static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off;
   };
-  DirectRenderEncoder encoder(activeMetal4RenderEncoder_, activeMetal4_.vsTable,
+  DirectRenderEncoder encoder(activeMetal4RenderEncoder_.get(), activeMetal4_.vsTable,
                               activeMetal4_.fsTable, uploadBytesForMetal4, this);
   auto& pool = queue_.pool();
   auto& cache = queue_.pipelineCache();
@@ -4256,7 +4254,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             const auto texHazardPlan =
                 cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
             if (texHazardPlan.hasAnySync()) {
-              waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_, texHazardPlan);
+              waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_.get(), texHazardPlan);
             }
             cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage,
                                                             isWritableAttachment);
@@ -4366,7 +4364,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           const auto texHazardPlan =
               cbHazardTracker_.planDrawSampledTexture(texOwningId, isVertStage);
           if (texHazardPlan.hasAnySync()) {
-            waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_, texHazardPlan);
+            waitMetal4RenderBarrierPlan(activeMetal4RenderEncoder_.get(), texHazardPlan);
           }
           cbHazardTracker_.recordActivePassSampledTexture(texOwningId, isVertStage, true);
           const auto* deferredTex = findCachedTexture(texOwningId);
