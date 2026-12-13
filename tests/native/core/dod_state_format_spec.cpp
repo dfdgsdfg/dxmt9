@@ -1,4 +1,5 @@
 #include "dxmt9/core.hpp"
+#include "dxmt9/d3d9_format_pairs.hpp"
 #include "device_c_common.hpp"
 #include "../../../src/dxmt9/metal_base/dxmt9_format_convert.hpp"
 
@@ -275,6 +276,21 @@ void testD24S8FallbackPolicy() {
           "Factory keeps D24S8 depth-stencil support advertised across backend fallback");
   checkEq(factory.checkDeviceFormat(0, Format::D24S8, UsageRenderTarget), D3DERR_NOTAVAILABLE,
           "Factory does not advertise D24S8 as a color render target");
+
+  // HDR/float render targets (e.g. R32F shadow maps and A16B16G16R16F HDR buffers)
+  // must match standard depth-stencil formats via CheckDepthStencilMatch.
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 114u, 75u),
+        "CheckDepthStencilMatch accepts R32F + D24S8");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 114u, 77u),
+        "CheckDepthStencilMatch accepts R32F + D24X8");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 113u, 75u),
+        "CheckDepthStencilMatch accepts A16B16G16R16F + D24S8");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 111u, 80u),
+        "CheckDepthStencilMatch accepts R16F + D16");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 0x4C4C554Eu, 75u),
+        "CheckDepthStencilMatch accepts NULL + D24S8");
+  check(!dxmt9FormatPair_isDepthStencilCompatible(22u, 114u, 21u),
+        "CheckDepthStencilMatch rejects non-DS format A8R8G8B8");
 }
 
 void testShaderReadSwizzlePolicyForExpandedShaderReadFormats() {
