@@ -325,7 +325,6 @@ upload_arena_lock_diag_spec = executable(
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_util_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
-  cpp_args: ['-UNDEBUG'],
 )
 test('dxmt9-upload-arena-lock-diag-spec', upload_arena_lock_diag_spec,
      env: ['DXMT9_PERF_UPLOAD_ARENA_LOCK_SPLIT=1'])

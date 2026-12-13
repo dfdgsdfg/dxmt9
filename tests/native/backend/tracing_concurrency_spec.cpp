@@ -1,10 +1,21 @@
 #include "tracing/session_state.hpp"
 
 #include <atomic>
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <iostream>
 #include <thread>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "Assertion failed: %s (line %d)\n", expr, line);
+    std::abort();
+  }
+}
+}  // namespace
+#define require(expr) requireCheck(static_cast<bool>(expr), #expr, __LINE__)
 
 int main() {
   using namespace dxmt9::tracing;
@@ -14,34 +25,34 @@ int main() {
   // must reject the old token instead of admitting into N+1 storage.
   std::atomic<uint64_t> gate{makeAdmissionGate(41, 0, false)};
   const uint64_t delayedGeneration = captureAdmissionGeneration(gate);
-  assert(delayedGeneration == 41);
-  assert(mayAcquireWriter(TraceState::Collecting, gate.load(std::memory_order_acquire),
+  require(delayedGeneration == 41);
+  require(mayAcquireWriter(TraceState::Collecting, gate.load(std::memory_order_acquire),
                           delayedGeneration));
   closeAdmission(gate);
-  assert(admissionClosed(gate));
-  assert(!mayAcquireWriter(TraceState::Collecting, gate.load(std::memory_order_acquire),
+  require(admissionClosed(gate));
+  require(!mayAcquireWriter(TraceState::Collecting, gate.load(std::memory_order_acquire),
                            delayedGeneration));
-  assert(admissionWriters(gate.load(std::memory_order_acquire)) == 0);
+  require(admissionWriters(gate.load(std::memory_order_acquire)) == 0);
   openAdmission(gate, 42);
-  assert(!tryAcquireWriter(gate, TraceState::Collecting, delayedGeneration));
-  assert(admissionWriters(gate.load(std::memory_order_acquire)) == 0);
-  assert(tryAcquireWriter(gate, TraceState::Collecting, captureAdmissionGeneration(gate)));
-  assert(admissionWriters(gate.load(std::memory_order_acquire)) == 1);
+  require(!tryAcquireWriter(gate, TraceState::Collecting, delayedGeneration));
+  require(admissionWriters(gate.load(std::memory_order_acquire)) == 0);
+  require(tryAcquireWriter(gate, TraceState::Collecting, captureAdmissionGeneration(gate)));
+  require(admissionWriters(gate.load(std::memory_order_acquire)) == 1);
   closeAdmission(gate);
-  assert(!tryAcquireWriter(gate, TraceState::Collecting, 42));
+  require(!tryAcquireWriter(gate, TraceState::Collecting, 42));
   releaseWriter(gate);
-  assert(admissionWriters(gate.load(std::memory_order_acquire)) == 0);
+  require(admissionWriters(gate.load(std::memory_order_acquire)) == 0);
 
   // A rejected stale probe may be paused between its fetch_add and undo.
   // Reopen must never overwrite that count and let the undo corrupt N+1.
   std::atomic<uint64_t> probeGate{makeAdmissionGate(50, 0, true)};
   const uint64_t rejectedProbe = probeGate.fetch_add(1, std::memory_order_acq_rel);
-  assert(!mayAcquireWriter(TraceState::Collecting, rejectedProbe, 49));
-  assert(!openAdmission(probeGate, 51));
+  require(!mayAcquireWriter(TraceState::Collecting, rejectedProbe, 49));
+  require(!openAdmission(probeGate, 51));
   releaseWriter(probeGate);
-  assert(openAdmission(probeGate, 51));
-  assert(admissionGeneration(probeGate.load()) == 51);
-  assert(admissionWriters(probeGate.load()) == 0);
+  require(openAdmission(probeGate, 51));
+  require(admissionGeneration(probeGate.load()) == 51);
+  require(admissionWriters(probeGate.load()) == 0);
 
   // Exercise the close/admit linearization under simultaneous contenders.
   // Once closeAdmission returns, no new producer may acquire a lease. A
@@ -61,10 +72,10 @@ int main() {
     closeAdmission(raceGate);
     producer.join();
     const uint32_t count = admissionWriters(raceGate.load(std::memory_order_acquire));
-    assert(count == (admitted.load(std::memory_order_acquire) ? 1u : 0u));
+    require(count == (admitted.load(std::memory_order_acquire) ? 1u : 0u));
     if (count) releaseWriter(raceGate);
-    assert(admissionWriters(raceGate.load(std::memory_order_acquire)) == 0);
-    assert(!tryAcquireWriter(raceGate, TraceState::Collecting, generation));
+    require(admissionWriters(raceGate.load(std::memory_order_acquire)) == 0);
+    require(!tryAcquireWriter(raceGate, TraceState::Collecting, generation));
   }
 
   std::cout << "TracingSession atomic admission interleavings passed\n";

@@ -61,3 +61,10 @@ option(
   value: 'auto',
   description: 'libc++ hardening mode. auto enables extensive in debug and native non-cross test builds; none in release/cross builds until perf-qualified.',
 )
+
+option(
+  'dxmt9_werror',
+  type: 'boolean',
+  value: true,
+  description: 'Treat compiler warnings as errors in dxmt9 targets (does not apply to subprojects).',
+)

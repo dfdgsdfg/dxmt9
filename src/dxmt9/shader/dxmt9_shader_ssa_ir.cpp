@@ -8,12 +8,14 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <expected>
 #include <iomanip>
 #include <limits>
 #include <map>
 #include <queue>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -2967,34 +2969,29 @@ VerifyResult verifyIr(const IrModule& mod) {
 
   const CfgAnalysis cfg = analyzeCfg(mod);
 
-  auto checkValue = [&](ValueId v, u32 useBlock, u32 usePos, bool phiIncoming,
-                        std::string& err) -> bool {
+  auto checkValue = [&](ValueId v, u32 useBlock, u32 usePos,
+                        bool phiIncoming) -> std::expected<void, std::string_view> {
     if (!v.valid() || v.id >= numInsts) {
-      err = "operand ValueId out of range";
-      return false;
+      return std::unexpected("operand ValueId out of range");
     }
     const u32 db = defBlock[v.id];
     if (db == kInvalidId || !cfg.reachable[db]) {
-      err = "operand ValueId is undefined or unreachable";
-      return false;
+      return std::unexpected("operand ValueId is undefined or unreachable");
     }
     if (phiIncoming) {
       if (!cfg.dominates(db, useBlock)) {
-        err = "Phi incoming value does not dominate predecessor block exit";
-        return false;
+        return std::unexpected("Phi incoming value does not dominate predecessor block exit");
       }
-      return true;
+      return {};
     }
     if (db == useBlock) {
       if (defPos[v.id] >= usePos) {
-        err = "same-block operand used before definition";
-        return false;
+        return std::unexpected("same-block operand used before definition");
       }
     } else if (!cfg.dominates(db, useBlock)) {
-      err = "cross-block operand does not dominate use";
-      return false;
+      return std::unexpected("cross-block operand does not dominate use");
     }
-    return true;
+    return {};
   };
 
   for (u32 b = 0; b < numBlocks; ++b) {
@@ -3007,7 +3004,13 @@ VerifyResult verifyIr(const IrModule& mod) {
       const auto& inst = mod.instructions[idx];
       std::string err;
 
-      auto checkOperand = [&](ValueId v) -> bool { return checkValue(v, b, pos, false, err); };
+      auto checkOperand = [&](ValueId v) -> bool {
+        if (auto r = checkValue(v, b, pos, false); !r) {
+          err = std::string(r.error());
+          return false;
+        }
+        return true;
+      };
 
       bool ok = std::visit(
           Overloaded{
@@ -3456,9 +3459,11 @@ VerifyResult verifyIr(const IrModule& mod) {
                     err = "Phi contains duplicate predecessor";
                     return false;
                   }
-                  if (!checkValue(inVal, predBb.id,
-                                  static_cast<u32>(mod.blocks[predBb.id].instIndices.size()), true,
-                                  err)) {
+                  if (auto r = checkValue(
+                          inVal, predBb.id,
+                          static_cast<u32>(mod.blocks[predBb.id].instIndices.size()), true);
+                      !r) {
+                    err = std::string(r.error());
                     return false;
                   }
                   if (mod.instructions[inVal.id].type != inst.type) {
@@ -3477,10 +3482,9 @@ VerifyResult verifyIr(const IrModule& mod) {
     }
 
     if (const auto* cbr = std::get_if<CondBranch>(&bb.terminator)) {
-      std::string err;
       const u32 endPos = static_cast<u32>(bb.instIndices.size());
-      if (!checkValue(cbr->cond, b, endPos, false, err)) {
-        return reject(std::move(err), b);
+      if (auto r = checkValue(cbr->cond, b, endPos, false); !r) {
+        return reject(std::string(r.error()), b);
       }
       if (mod.instructions[cbr->cond.id].type != ValueType::boolTy(1u)) {
         return reject("CondBranch condition must be scalar Bool", b);

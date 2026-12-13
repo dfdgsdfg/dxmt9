@@ -1,11 +1,22 @@
 #include "tracing/config.hpp"
 
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <unistd.h>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "Assertion failed: %s (line %d)\n", expr, line);
+    std::abort();
+  }
+}
+}  // namespace
+#define require(expr) requireCheck(static_cast<bool>(expr), #expr, __LINE__)
 
 int main() {
   using dxmt9::tracing::parse_request;
@@ -19,8 +30,8 @@ int main() {
       file << request;
     }
     const auto parsed = parse_request(path.string());
-    assert(!parsed);
-    assert(!parsed.error().empty());
+    require(!parsed);
+    require(!parsed.error().empty());
   };
 
   rejects(R"({"schema":"dxmt9.trace.request.v1","schema":"dxmt9.trace.request.v1"})");
