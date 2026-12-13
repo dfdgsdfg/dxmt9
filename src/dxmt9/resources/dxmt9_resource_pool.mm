@@ -1268,7 +1268,7 @@ namespace {
 // logical/current stamp additionally raises the backing that is active at the
 // instant the arena lock reaches the record.
 void applyBufferUseStamp(BufferRecord& rec, const BufferUseStamp& stamp, u64 seqId) {
-  const u64 logicalAfter = rec.lastUsedSeqId.stampUpper(seqId);
+  [[maybe_unused]] const u64 logicalAfter = rec.lastUsedSeqId.stampUpper(seqId);
   if (!rec.hasVersionedBacking()) {
     return;
   }
@@ -1276,7 +1276,7 @@ void applyBufferUseStamp(BufferRecord& rec, const BufferUseStamp& stamp, u64 seq
   if (stamp.backing == 0) {
     if (rec.renameActiveIndex < rec.renameRing.size()) {
       auto& active = rec.renameRing[rec.renameActiveIndex];
-      const u64 activeAfter = active.lastUsedSeqId.stampUpper(seqId);
+      [[maybe_unused]] const u64 activeAfter = active.lastUsedSeqId.stampUpper(seqId);
       // TLA+: BufferBackingVersioning.LogicalWatermarkCoversEveryBacking.
       DXMT_ASSERT(activeAfter <= logicalAfter || activeAfter <= rec.lastUsedSeqId.load());
     }
@@ -1285,7 +1285,7 @@ void applyBufferUseStamp(BufferRecord& rec, const BufferUseStamp& stamp, u64 seq
 
   for (auto& entry : rec.renameRing) {
     if (entry.buffer && entry.buffer.handle == stamp.backing) {
-      const u64 entryAfter = entry.lastUsedSeqId.stampUpper(seqId);
+      [[maybe_unused]] const u64 entryAfter = entry.lastUsedSeqId.stampUpper(seqId);
       // TLA+: BufferBackingVersioning.LogicalWatermarkCoversEveryBacking.
       DXMT_ASSERT(entryAfter <= logicalAfter || entryAfter <= rec.lastUsedSeqId.load());
       return;
@@ -1709,10 +1709,10 @@ u64 Pool::surfaceLastUsedSeqId(core::Handle handle) const noexcept {
 
 void Pool::markBufferUsesBatch(std::span<const core::Handle> handles, u64 seqId) {
   bufferArena_.updateManyMetadataShared(handles, [seqId](BufferRecord& rec) {
-    const u64 logicalAfter = rec.lastUsedSeqId.stampUpper(seqId);
+    [[maybe_unused]] const u64 logicalAfter = rec.lastUsedSeqId.stampUpper(seqId);
     if (rec.hasVersionedBacking() && rec.renameActiveIndex < rec.renameRing.size()) {
       auto& active = rec.renameRing[rec.renameActiveIndex];
-      const u64 activeAfter = active.lastUsedSeqId.stampUpper(seqId);
+      [[maybe_unused]] const u64 activeAfter = active.lastUsedSeqId.stampUpper(seqId);
       DXMT_ASSERT(activeAfter <= logicalAfter || activeAfter <= rec.lastUsedSeqId.load());
     }
   });

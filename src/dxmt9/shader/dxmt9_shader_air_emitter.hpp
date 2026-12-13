@@ -18,7 +18,7 @@ enum class AirAbiMode : std::uint8_t {
 };
 
 struct AirEmitOptions {
-  std::string entryName;
+  std::string entryName{};
   bool fastMath = true;
   AirAbiMode abiMode = AirAbiMode::Standalone;
 };

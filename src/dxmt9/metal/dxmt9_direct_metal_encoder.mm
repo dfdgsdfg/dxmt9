@@ -51,14 +51,16 @@ tracing::TraceScope submitTraceScope(std::uint64_t cbId, const CommandQueue* que
 void recordSubmitMember(std::uint64_t seq, std::uint64_t cbId, std::uint64_t encodeOwner,
                         std::uint64_t queueOwner) noexcept {
   if (!tracing::enabled() || seq == 0u || cbId == 0u) return;
-  (void)tracing::emit({.timestamp_ns = tracing::now_ns(),
-                       .work_id = seq,
-                       .arg0 = encodeOwner,
-                       .arg1 = cbId,
-                       .related_owner_id = queueOwner,
-                       .event_id = static_cast<std::uint16_t>(tracing::EventId::SubmitMember),
-                       .category = static_cast<std::uint8_t>(tracing::Category::Submit),
-                       .phase = static_cast<std::uint8_t>(tracing::Phase::Instant)});
+  tracing::TraceEvent ev{};
+  ev.timestamp_ns = tracing::now_ns();
+  ev.work_id = seq;
+  ev.arg0 = encodeOwner;
+  ev.arg1 = cbId;
+  ev.related_owner_id = queueOwner;
+  ev.event_id = static_cast<std::uint16_t>(tracing::EventId::SubmitMember);
+  ev.category = static_cast<std::uint8_t>(tracing::Category::Submit);
+  ev.phase = static_cast<std::uint8_t>(tracing::Phase::Instant);
+  (void)tracing::emit(ev);
 }
 
 }  // namespace

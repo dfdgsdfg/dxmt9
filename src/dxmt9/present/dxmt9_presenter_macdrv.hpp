@@ -4,7 +4,7 @@
 // stay in a .cpp file; all ObjC lives in dxmt9_presenter_macdrv.mm.
 
 #include "../metal_base/dxmt9_metal_types.h"
-#include "../../util/util_overloaded.hpp"
+#include "util_overloaded.hpp"
 
 #include <cstdint>
 #include <variant>
@@ -12,6 +12,8 @@
 namespace dxmt9::presentimpl {
 
 using u64 = std::uint64_t;
+
+struct EmptyLayer {};
 
 struct BorrowedLayer {
   obj_handle_t layerHandle = 0;  // unretained ExtEscape-pinned token
@@ -26,14 +28,14 @@ struct OwnedLegacyLayer {
 // Per-hwnd resources acquired from macdrv (or the direct-layer fallback).
 // Owned by exactly one Presenter; released via releaseLayerAcquisition().
 struct LayerAcquisition {
-  std::variant<std::monostate, BorrowedLayer, OwnedLegacyLayer> state{};
+  std::variant<EmptyLayer, BorrowedLayer, OwnedLegacyLayer> state{};
 
   bool valid() const noexcept { return layerHandle() != 0; }
   bool ownsLayer() const noexcept { return std::holds_alternative<OwnedLegacyLayer>(state); }
   obj_handle_t layerHandle() const noexcept {
     return std::visit(
         util::Overloaded{
-            [](std::monostate) -> obj_handle_t { return 0; },
+            [](EmptyLayer) -> obj_handle_t { return 0; },
             [](const BorrowedLayer& layer) -> obj_handle_t { return layer.layerHandle; },
             [](const OwnedLegacyLayer& layer) -> obj_handle_t { return layer.layerHandle; },
         },

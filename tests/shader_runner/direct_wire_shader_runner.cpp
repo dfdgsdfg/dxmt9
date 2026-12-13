@@ -135,13 +135,14 @@ void runDirectWire(const CorpusTest& test) {
           test.textureTransformSetups.empty() && test.textureUpdates.empty() &&
           test.textureMipGenerations.empty() && test.textureLods.empty(),
       "fixture uses an unsupported direct parity operation");
-  const D9CPresentParams params{.backBufferWidth = 64,
-                                .backBufferHeight = 64,
-                                .backBufferFormat = 21,
-                                .backBufferCount = 1,
-                                .swapEffect = 1,
-                                .windowed = 1,
-                                .presentationInterval = 0x80000000u};
+  D9CPresentParams params{};
+  params.backBufferWidth = 64;
+  params.backBufferHeight = 64;
+  params.backBufferFormat = 21;
+  params.backBufferCount = 1;
+  params.swapEffect = 1;
+  params.windowed = 1;
+  params.presentationInterval = 0x80000000u;
   auto factory = dxmt9c_factory_create();
   parityCheck(factory != nullptr, "parity factory creation failed");
   auto device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());

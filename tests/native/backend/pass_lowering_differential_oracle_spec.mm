@@ -307,13 +307,14 @@ struct ModeFixture {
   explicit ModeFixture(PassLoweringMode mode) {
     factory = dxmt9c_factory_create();
     check(factory != nullptr, "factory create");
-    const D9CPresentParams params{.backBufferWidth = kSize,
-                                  .backBufferHeight = kSize,
-                                  .backBufferFormat = 21,  // A8R8G8B8
-                                  .backBufferCount = 1,
-                                  .swapEffect = 1,  // DISCARD
-                                  .windowed = 1,
-                                  .presentationInterval = 0x80000000u};
+    D9CPresentParams params{};
+    params.backBufferWidth = kSize;
+    params.backBufferHeight = kSize;
+    params.backBufferFormat = 21;  // A8R8G8B8
+    params.backBufferCount = 1;
+    params.swapEffect = 1;  // DISCARD
+    params.windowed = 1;
+    params.presentationInterval = 0x80000000u;
     device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
     check(device && device->directWireEnabled, "direct wire device create");
     upper()->queue().setPassLoweringModeForTest(mode);

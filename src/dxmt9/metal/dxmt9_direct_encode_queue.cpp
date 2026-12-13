@@ -75,12 +75,14 @@ bool isUploadTask(const DirectQueueItem& item) noexcept {
 
 void recordQueuePublish(const DirectEncodeQueue* queue, std::uint64_t chunkSeqId) noexcept {
   if (!tracing::enabled()) return;
-  (void)tracing::emit({.timestamp_ns = tracing::now_ns(),
-                       .work_id = chunkSeqId,
-                       .arg0 = tracing::owner_id(queue),
-                       .event_id = static_cast<std::uint16_t>(tracing::EventId::QueuePublish),
-                       .category = static_cast<std::uint8_t>(tracing::Category::Queue),
-                       .phase = static_cast<std::uint8_t>(tracing::Phase::Instant)});
+  tracing::TraceEvent ev{};
+  ev.timestamp_ns = tracing::now_ns();
+  ev.work_id = chunkSeqId;
+  ev.arg0 = tracing::owner_id(queue);
+  ev.event_id = static_cast<std::uint16_t>(tracing::EventId::QueuePublish);
+  ev.category = static_cast<std::uint8_t>(tracing::Category::Queue);
+  ev.phase = static_cast<std::uint8_t>(tracing::Phase::Instant);
+  (void)tracing::emit(ev);
 }
 }  // namespace
 

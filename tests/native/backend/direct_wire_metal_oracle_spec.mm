@@ -149,13 +149,14 @@ struct Fixture {
   Fixture() {
     factory = dxmt9c_factory_create();
     check(factory, "factory");
-    const D9CPresentParams params{.backBufferWidth = kSize,
-                                  .backBufferHeight = kSize,
-                                  .backBufferFormat = 21,
-                                  .backBufferCount = 1,
-                                  .swapEffect = 1,
-                                  .windowed = 1,
-                                  .presentationInterval = 0x80000000u};
+    D9CPresentParams params{};
+    params.backBufferWidth = kSize;
+    params.backBufferHeight = kSize;
+    params.backBufferFormat = 21;
+    params.backBufferCount = 1;
+    params.swapEffect = 1;
+    params.windowed = 1;
+    params.presentationInterval = 0x80000000u;
     device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
     check(device && device->directWireEnabled, "device lane selected explicitly");
     check(upper()->executionLane() == direct_wire::ExecutionLane::DirectWireEncode,
@@ -390,15 +391,16 @@ int main() {
                     seq,
                 "implicit DS stamped without wire handle");
         }
-        const D9CPresentParams params{.backBufferWidth = kSize,
-                                      .backBufferHeight = kSize,
-                                      .backBufferFormat = 21,
-                                      .backBufferCount = 1,
-                                      .swapEffect = 1,
-                                      .windowed = 1,
-                                      .enableAutoDepthStencil = 1,
-                                      .autoDepthStencilFormat = 75,
-                                      .presentationInterval = 0x80000000u};
+        D9CPresentParams params{};
+        params.backBufferWidth = kSize;
+        params.backBufferHeight = kSize;
+        params.backBufferFormat = 21;
+        params.backBufferCount = 1;
+        params.swapEffect = 1;
+        params.windowed = 1;
+        params.enableAutoDepthStencil = 1;
+        params.autoDepthStencilFormat = 75;
+        params.presentationInterval = 0x80000000u;
         for (unsigned ex = 0; ex < 2; ++ex) {
           dxmt9c_surface_release(implicit.target);
           implicit.target = nullptr;

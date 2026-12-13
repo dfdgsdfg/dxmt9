@@ -1961,14 +1961,14 @@ void end_gpu_command_buffer(uint64_t generation, uint64_t queue_owner, uint64_t 
       releaseWriter(session.admission_gate);
     }
   } release{s, *lease};
-  const TraceEvent completionDequeue{
-      .timestamp_ns = now_ns(),
-      .work_id = cb_id,
-      .arg0 = queue_owner,
-      .related_owner_id = queue_owner,
-      .event_id = static_cast<uint16_t>(EventId::CompletionDequeue),
-      .category = static_cast<uint8_t>(Category::Completion),
-      .phase = static_cast<uint8_t>(Phase::Instant)};
+  TraceEvent completionDequeue{};
+  completionDequeue.timestamp_ns = now_ns();
+  completionDequeue.work_id = cb_id;
+  completionDequeue.arg0 = queue_owner;
+  completionDequeue.related_owner_id = queue_owner;
+  completionDequeue.event_id = static_cast<uint16_t>(EventId::CompletionDequeue);
+  completionDequeue.category = static_cast<uint8_t>(Category::Completion);
+  completionDequeue.phase = static_cast<uint8_t>(Phase::Instant);
   (void)emit_batch_for_generation(std::span<const TraceEvent>(&completionDequeue, 1), generation,
                                   0u, false, true);
   if (!ok || !(gpu_start_sec > 0.0) || !(gpu_end_sec > gpu_start_sec)) {
@@ -2153,13 +2153,15 @@ void counter(Category category, Metric metric, uint64_t value, uint64_t owner,
     record_loss(0);
     return;
   }
-  (void)emit({.work_id = work,
-              .arg0 = owner,
-              .metric_value = value,
-              .metric_id = static_cast<uint16_t>(metric),
-              .event_id = static_cast<uint16_t>(EventId::Metric),
-              .category = static_cast<uint8_t>(category),
-              .phase = static_cast<uint8_t>(Phase::Counter)});
+  TraceEvent ev{};
+  ev.work_id = work;
+  ev.arg0 = owner;
+  ev.metric_value = value;
+  ev.metric_id = static_cast<uint16_t>(metric);
+  ev.event_id = static_cast<uint16_t>(EventId::Metric);
+  ev.category = static_cast<uint8_t>(category);
+  ev.phase = static_cast<uint8_t>(Phase::Counter);
+  (void)emit(ev);
 }
 
 bool emit(const TraceEvent& input) noexcept {

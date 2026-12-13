@@ -1,7 +1,7 @@
 #include "dxmt9_shader_ssa_ir.hpp"
 
 #include "dxmt9_shader_decoder.hpp"
-#include "../../util/util_overloaded.hpp"
+#include "util_overloaded.hpp"
 
 #include <algorithm>
 #include <array>

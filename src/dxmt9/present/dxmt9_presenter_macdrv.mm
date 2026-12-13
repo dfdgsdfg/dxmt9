@@ -309,7 +309,7 @@ LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
 void releaseLayerAcquisition(LayerAcquisition& acquisition) {
   std::visit(
       util::Overloaded{
-          [](std::monostate) {},
+          [](EmptyLayer) {},
           [](const BorrowedLayer&) {},
           [](const OwnedLegacyLayer& layer) {
             if (layer.metalViewHandle && legacyHostViewClaims().release(layer.metalViewHandle)) {
@@ -324,7 +324,7 @@ void releaseLayerAcquisition(LayerAcquisition& acquisition) {
           },
       },
       acquisition.state);
-  acquisition.state = std::monostate{};
+  acquisition.state = EmptyLayer{};
 }
 
 }  // namespace dxmt9::presentimpl

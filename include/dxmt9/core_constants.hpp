@@ -932,6 +932,9 @@ struct ShaderRef {
     FixedFunctionPixel,
   };
 
+  struct Empty {
+    friend bool operator==(const Empty&, const Empty&) = default;
+  };
   struct BytecodePayload {
     ShaderBytecode bytecode;
     friend bool operator==(const BytecodePayload&, const BytecodePayload&) = default;
@@ -946,7 +949,7 @@ struct ShaderRef {
   };
 
   using Payload =
-      std::variant<std::monostate, BytecodePayload, FfpVertexPayload, FfpPixelPayload>;
+      std::variant<Empty, BytecodePayload, FfpVertexPayload, FfpPixelPayload>;
 
   u64 hash = 0;
   Payload payload{};
