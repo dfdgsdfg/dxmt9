@@ -212,15 +212,36 @@ encodings MUST fail closed instead of silently sampling as ordinary `TEX`.
 
 ## 3. Precision and VSOut Layout
 
-This section is the shader-layer contract that backs the FP16 and VSOut-trim
-candidates. The rationale and rejected-hypothesis history are documented in
-`spec.md` §8 (Performance-Driven Decisions Log).
+This section defines the shader-layer precision boundary and `VSOut` layout
+contract.
 
-### 3.1 Per-Register Precision
+> **Precision scope decision (2026-12-13):** Shader-body ALU FP16 (`_pp` /
+> `D3DSPDM_PARTIALPRECISION` arithmetic demotion) and per-output `VSOut` FP16
+> are explicitly **out of scope (non-goals)** for D3D9→Metal translation.
+> All shader ALU executes in exact FP32, matching desktop D3D9 GPUs and
+> DXVK/D9VK (`dxso_decoder.cpp` parses `_pp` and `dxso_compiler.cpp` ignores it
+> completely). Production FP16 is strictly restricted to **format-proven
+> lossless I/O boundaries**:
+> - **Texture fetches (`halfSampleSafeMask`)**: `texture*<half>` sampling
+>   (`air.sample_texture_*.v4f16`, widened immediately to FP32) only when the
+>   bound texture pixel format has `<= 16-bit` precision (`UNORM8`, `BC1–3`,
+>   `RGBA16Float`; never `R32F`/`RG32F`/`RGBA32Float` or depth formats).
+> - **Fragment color outputs (`halfColorOutputMask`)**: `half4` fragment output
+>   only when the bound render target pixel format has `<= 16-bit` precision
+>   (`BGRA8Unorm`, `RGBA8Unorm`, `RGBA16Float`; never `RGBA32Float`).
+>
+> Rationale: D3D9 `_pp` is a historical hint, not a sound value-range proof
+> (real shaders such as S.T.A.L.K.E.R. CoP `accum_volumetric_sun.ps` attach
+> `_pp` to `mul_pp(-0.3, rcp_pp(0.0))` and world-space `dp4_pp(m_shadow, P)`,
+> overflowing FP16 into `NaN` loop runaway and distant shadow quantization),
+> and runtime constant buffers (`c[N]`) prevent sound static range proofs on
+> general D3D9 shaders.
 
-**R-CORE-SHADER-3.1** The IR analysis surface must expose, for every shader
-register, a precision classification of `Float` or `Half`. The default
-classification of every register is `Float`. `Half` is opt-in.
+### 3.1 Per-Register Precision (Historical Opt-In / Non-Goal for Production)
+
+**R-CORE-SHADER-3.1** All production shader ALU registers execute in `Float`
+(FP32). The IR analysis surface (`dxmt9::ir::inferPrecision`) remains
+non-production / opt-in only; ALU FP16 promotion is out of scope.
 
 **R-CORE-SHADER-3.2** A register classified as `Half` must be emitted as a
 `half` / `half2` / `half3` / `half4` MSL type. A register classified as

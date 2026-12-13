@@ -150,10 +150,13 @@ accidentally mixed:
 4. Worklist Dead-Code Elimination (DCE) seeded by side-effecting roots
    (`StoreOutput`, `StoreScratch`, `Discard`, `CondBranch` conditions).
 
-`inferPrecision()` implements the monotone `{Float, Half}` dataflow lattice
-specified in [spec.md](spec.md) §4 (`R-CORE-SHADER-3.1`–`3.7`) over the typed
-SSA graph, seeding `Float` at mandatory-Float roots and emitting explicit
-`ShaderPrecisionPlan` boundary cast sites.
+Production shader ALU in both Direct AIR and default MSL executes in exact
+FP32 (matching desktop D3D9 GPUs and DXVK/D9VK); `_pp` ALU FP16 demotion and
+`VSOut` FP16 are explicitly **out of scope** (see [spec.md](spec.md) §4).
+Lossless format-proven FP16 remains active at I/O boundaries only:
+`halfSampleSafeMask` (`air.sample_texture_*.v4f16` widened immediately via
+`fpext` to `v4f32`) and `halfColorOutputMask` (`half4` fragment output for
+`<= 16-bit` RT formats). `inferPrecision()` remains opt-in/test-only.
 
 ---
 
