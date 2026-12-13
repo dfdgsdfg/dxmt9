@@ -1,11 +1,23 @@
 #include "../../../src/dxmt9/metal/dxmt9_direct_encode_queue.hpp"
 
 #include <atomic>
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <chrono>
 #include <future>
 #include <iostream>
 #include <type_traits>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 using namespace dxmt9::direct_wire;
 using namespace std::chrono_literals;
@@ -42,32 +54,32 @@ void admissionAndPresentOrdinals() {
   DirectWireSlabPool pool;
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue queue(1, 8);
-  assert(queue.maxBytes() == 8);
-  assert(!queue.waitAdmission(0) && !queue.waitAdmission(9));
+  require(queue.maxBytes() == 8);
+  require(!queue.waitAdmission(0) && !queue.waitAdmission(9));
   DirectEncodeQueue empty(0, 8);
-  assert(!empty.waitAdmission(1));
+  require(!empty.waitAdmission(1));
   for (std::uint64_t i = 0; i < 3; ++i) {
     std::uint64_t ordinal = 99;
-    assert(queue.enqueueWireChunk(chunk(pool, releases, i != 0), false, &ordinal));
-    assert(ordinal == i);
+    require(queue.enqueueWireChunk(chunk(pool, releases, i != 0), false, &ordinal));
+    require(ordinal == i);
     auto waiter = std::async(std::launch::async, [&] { return queue.waitAdmission(8); });
-    assert(waiter.wait_for(20ms) == std::future_status::timeout);
+    require(waiter.wait_for(20ms) == std::future_status::timeout);
     DirectQueueItem item;
-    assert(queue.dequeueNext(item, false));
-    assert(waiter.get());
-    assert(queue.markItemEncoded(i + 1));
+    require(queue.dequeueNext(item, false));
+    require(waiter.get());
+    require(queue.markItemEncoded(i + 1));
   }
   for (bool fail : {false, true}) {
     DirectEncodeQueue terminal(1, 8);
-    assert(terminal.enqueueWireChunk(chunk(pool, releases), false));
+    require(terminal.enqueueWireChunk(chunk(pool, releases), false));
     auto waiter = std::async(std::launch::async, [&] { return terminal.waitAdmission(8); });
-    assert(waiter.wait_for(20ms) == std::future_status::timeout);
+    require(waiter.wait_for(20ms) == std::future_status::timeout);
     if (fail)
       terminal.enterFailStop();
     else
       terminal.requestShutdown();
-    assert(waiter.wait_for(200ms) == std::future_status::ready && !waiter.get());
-    assert(terminal.isStoppedOrFailStopped());
+    require(waiter.wait_for(200ms) == std::future_status::ready && !waiter.get());
+    require(terminal.isStoppedOrFailStopped());
   }
 }
 void deferredDequeue() {
@@ -75,40 +87,40 @@ void deferredDequeue() {
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue queue;
   DirectQueueItem item;
-  assert(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::Timeout);
+  require(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::Timeout);
   auto waiter = std::async(std::launch::async,
                            [&] { return queue.dequeueNextWireChunkForDeferred(item, 1s); });
-  assert(waiter.wait_for(20ms) == std::future_status::timeout);
+  require(waiter.wait_for(20ms) == std::future_status::timeout);
   queue.requestFlush();
-  assert(waiter.wait_for(200ms) == std::future_status::ready);
-  assert(waiter.get() == DequeueStatus::FlushRequested);
-  assert(!queue.isFlushRequested());
-  assert(queue.enqueueWireChunk(chunk(pool, releases), false));
+  require(waiter.wait_for(200ms) == std::future_status::ready);
+  require(waiter.get() == DequeueStatus::FlushRequested);
+  require(!queue.isFlushRequested());
+  require(queue.enqueueWireChunk(chunk(pool, releases), false));
   queue.requestFlush();
-  assert(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::Item);
-  assert(!queue.isFlushRequested());
-  assert(item.fifoOrdinal == 1 && queue.progress().queuedBytes == 0);
-  assert(queue.markItemEncoded(1));
-  assert(queue.enqueueManagedMutation(mutation(releases), false));
-  assert(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::FlushRequested);
-  assert(queue.progress().queuedItems == 1 && queue.progress().encodedOrdinal == 1);
+  require(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::Item);
+  require(!queue.isFlushRequested());
+  require(item.fifoOrdinal == 1 && queue.progress().queuedBytes == 0);
+  require(queue.markItemEncoded(1));
+  require(queue.enqueueManagedMutation(mutation(releases), false));
+  require(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::FlushRequested);
+  require(queue.progress().queuedItems == 1 && queue.progress().encodedOrdinal == 1);
   queue.requestFlush();
-  assert(queue.dequeueNext(item, false));
-  assert(!queue.isFlushRequested());
-  assert(item.fifoOrdinal == 2 && queue.markItemEncoded(2));
+  require(queue.dequeueNext(item, false));
+  require(!queue.isFlushRequested());
+  require(item.fifoOrdinal == 2 && queue.markItemEncoded(2));
   for (bool fail : {false, true}) {
     DirectEncodeQueue terminal;
     auto stopped = std::async(std::launch::async, [&] {
       DirectQueueItem next;
       return terminal.dequeueNextWireChunkForDeferred(next, 1s);
     });
-    assert(stopped.wait_for(20ms) == std::future_status::timeout);
+    require(stopped.wait_for(20ms) == std::future_status::timeout);
     if (fail)
       terminal.enterFailStop();
     else
       terminal.requestShutdown();
-    assert(stopped.wait_for(200ms) == std::future_status::ready);
-    assert(stopped.get() == DequeueStatus::Stopped);
+    require(stopped.wait_for(200ms) == std::future_status::ready);
+    require(stopped.get() == DequeueStatus::Stopped);
   }
 }
 void fifoAndDrain() {
@@ -116,77 +128,77 @@ void fifoAndDrain() {
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue queue;
   std::byte backing{};
-  assert(queue.enqueueManagedMutation(mutation(releases, &backing), false));
-  assert(queue.enqueueWireChunk(chunk(pool, releases, true), false));
-  assert(queue.enqueueManagedMutation(mutation(releases, &backing), false));
-  assert(queue.enqueueWireChunk(chunk(pool, releases), false));
+  require(queue.enqueueManagedMutation(mutation(releases, &backing), false));
+  require(queue.enqueueWireChunk(chunk(pool, releases, true), false));
+  require(queue.enqueueManagedMutation(mutation(releases, &backing), false));
+  require(queue.enqueueWireChunk(chunk(pool, releases), false));
   auto drain = std::async(std::launch::async, [&] { return queue.waitDrained(); });
   auto fence = std::async(std::launch::async, [&] { return queue.waitOrdinalEncoded(2); });
-  assert(drain.wait_for(20ms) == std::future_status::timeout);
+  require(drain.wait_for(20ms) == std::future_status::timeout);
   DirectQueueItem item;
   for (std::uint64_t ordinal = 1; ordinal <= 4; ++ordinal) {
-    assert(queue.dequeueNext(item, false));
-    assert(item.fifoOrdinal == ordinal);
+    require(queue.dequeueNext(item, false));
+    require(item.fifoOrdinal == ordinal);
     DirectQueueItem forbidden;
-    assert(!queue.dequeueNext(forbidden, false));  // Only one outstanding consumer item.
-    assert(!queue.markItemEncoded(ordinal + 1));
+    require(!queue.dequeueNext(forbidden, false));  // Only one outstanding consumer item.
+    require(!queue.markItemEncoded(ordinal + 1));
     if (auto* task = std::get_if<DirectManagedMutationTask>(&item.payload)) {
-      assert(task->applyFn(task->applyCtx, *task));
+      require(task->applyFn(task->applyCtx, *task));
     } else {
       const auto& wire = std::get<ValidatedWireChunk>(item.payload);
-      assert(backing == std::byte{42});  // MutationBeforeDraw.
-      assert(wire.chunkSeqId == ordinal / 2);
-      assert(wire.presentOrdinal == (ordinal == 2 ? 1 : 0));
+      require(backing == std::byte{42});  // MutationBeforeDraw.
+      require(wire.chunkSeqId == ordinal / 2);
+      require(wire.presentOrdinal == (ordinal == 2 ? 1 : 0));
     }
-    assert(drain.wait_for(10ms) == std::future_status::timeout);
-    if (ordinal <= 2) assert(fence.wait_for(10ms) == std::future_status::timeout);
-    assert(queue.markItemEncoded(ordinal));
-    if (ordinal == 2) assert(fence.get());
+    require(drain.wait_for(10ms) == std::future_status::timeout);
+    if (ordinal <= 2) require(fence.wait_for(10ms) == std::future_status::timeout);
+    require(queue.markItemEncoded(ordinal));
+    if (ordinal == 2) require(fence.get());
   }
-  assert(drain.get());
-  assert(!queue.waitOrdinalEncoded(5));
-  assert(queue.waitOrdinalEncoded(4));
-  assert(queue.progress().lastAdmittedSeqId == 2);
+  require(drain.get());
+  require(!queue.waitOrdinalEncoded(5));
+  require(queue.waitOrdinalEncoded(4));
+  require(queue.progress().lastAdmittedSeqId == 2);
 }
 void backPressureAndRollback() {
   DirectWireSlabPool pool;
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue queue(1, 8);
-  assert(queue.enqueueWireChunk(chunk(pool, releases, true), false));
-  assert(!queue.enqueueWireChunk(chunk(pool, releases, true), false));
-  assert(releases == 1 && pool.inUseCount() == 1);
-  assert(queue.progress().lastAdmittedSeqId == 1);
-  assert(queue.progress().lastPresentOrdinal == 1);
+  require(queue.enqueueWireChunk(chunk(pool, releases, true), false));
+  require(!queue.enqueueWireChunk(chunk(pool, releases, true), false));
+  require(releases == 1 && pool.inUseCount() == 1);
+  require(queue.progress().lastAdmittedSeqId == 1);
+  require(queue.progress().lastPresentOrdinal == 1);
   auto producer = std::async(
       std::launch::async, [&] { return queue.enqueueManagedMutation(mutation(releases), true); });
-  assert(producer.wait_for(20ms) == std::future_status::timeout);
+  require(producer.wait_for(20ms) == std::future_status::timeout);
   DirectQueueItem item;
-  assert(queue.dequeueNext(item, false));
-  assert(producer.get());  // Space frees at dequeue, NOT at GPU completion.
-  assert(queue.markItemEncoded(1));
-  assert(queue.dequeueNext(item, false));
-  assert(item.fifoOrdinal == 2);
-  assert(queue.markItemEncoded(2));
-  assert(!queue.enqueueWireChunk(chunk(pool, releases, false, 9), true));
+  require(queue.dequeueNext(item, false));
+  require(producer.get());  // Space frees at dequeue, NOT at GPU completion.
+  require(queue.markItemEncoded(1));
+  require(queue.dequeueNext(item, false));
+  require(item.fifoOrdinal == 2);
+  require(queue.markItemEncoded(2));
+  require(!queue.enqueueWireChunk(chunk(pool, releases, false, 9), true));
   auto before = queue.progress();
   queue.requestShutdown();
-  assert(!queue.enqueueWireChunk(chunk(pool, releases, true), true));
-  assert(!queue.enqueueManagedMutation(mutation(releases), true));
+  require(!queue.enqueueWireChunk(chunk(pool, releases, true), true));
+  require(!queue.enqueueManagedMutation(mutation(releases), true));
   auto after = queue.progress();
-  assert(before.lastAdmittedSeqId == after.lastAdmittedSeqId);
-  assert(before.lastAdmittedOrdinal == after.lastAdmittedOrdinal);
+  require(before.lastAdmittedSeqId == after.lastAdmittedSeqId);
+  require(before.lastAdmittedOrdinal == after.lastAdmittedOrdinal);
 
   // Byte cap back-pressure independently of item cap.
   DirectEncodeQueue bytes(4, 8);
-  assert(bytes.enqueueWireChunk(chunk(pool, releases), false));
-  assert(!bytes.enqueueManagedMutation(mutation(releases), false));
-  assert(bytes.progress().lastAdmittedOrdinal == 1);
+  require(bytes.enqueueWireChunk(chunk(pool, releases), false));
+  require(!bytes.enqueueManagedMutation(mutation(releases), false));
+  require(bytes.progress().lastAdmittedOrdinal == 1);
 }
 void terminalBroadcast(bool failStop) {
   DirectWireSlabPool pool;
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue full(1, 8), empty;
-  assert(full.enqueueWireChunk(chunk(pool, releases), false));
+  require(full.enqueueWireChunk(chunk(pool, releases), false));
   auto producer = std::async(
       std::launch::async, [&] { return full.enqueueWireChunk(chunk(pool, releases, true), true); });
   auto drain = std::async(std::launch::async, [&] { return full.waitDrained(); });
@@ -194,9 +206,9 @@ void terminalBroadcast(bool failStop) {
     DirectQueueItem item;
     return empty.dequeueNext(item, true);
   });
-  assert(producer.wait_for(20ms) == std::future_status::timeout);
-  assert(drain.wait_for(20ms) == std::future_status::timeout);
-  assert(consumer.wait_for(20ms) == std::future_status::timeout);
+  require(producer.wait_for(20ms) == std::future_status::timeout);
+  require(drain.wait_for(20ms) == std::future_status::timeout);
+  require(consumer.wait_for(20ms) == std::future_status::timeout);
   if (failStop) {
     full.enterFailStop();
     empty.enterFailStop();
@@ -204,70 +216,70 @@ void terminalBroadcast(bool failStop) {
     full.requestShutdown();
     empty.requestShutdown();
   }
-  assert(!producer.get() && !drain.get() && !consumer.get());
-  assert(releases == 1);
-  assert(!full.enqueueManagedMutation(mutation(releases), false));
-  assert(!full.enqueueWireChunk(chunk(pool, releases, true), false));
+  require(!producer.get() && !drain.get() && !consumer.get());
+  require(releases == 1);
+  require(!full.enqueueManagedMutation(mutation(releases), false));
+  require(!full.enqueueWireChunk(chunk(pool, releases, true), false));
   const auto progress = full.progress();
-  assert(progress.lastAdmittedOrdinal == 1 && progress.lastAdmittedSeqId == 1);
-  assert(progress.lastPresentOrdinal == 0);
+  require(progress.lastAdmittedOrdinal == 1 && progress.lastAdmittedSeqId == 1);
+  require(progress.lastPresentOrdinal == 0);
   DirectQueueItem item;
-  assert(!full.dequeueNext(item, false));
+  require(!full.dequeueNext(item, false));
 }
 void validationAndLateCompletion() {
   DirectWireSlabPool pool;
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue queue;
-  assert(!queue.enqueueWireChunk(ValidatedWireChunk{}, false));
+  require(!queue.enqueueWireChunk(ValidatedWireChunk{}, false));
   auto invalid = mutation(releases);
   invalid.size = 2;
-  assert(!queue.enqueueManagedMutation(std::move(invalid), false));
-  assert(releases == 1);
-  assert(queue.progress().lastAdmittedOrdinal == 0);
-  assert(queue.enqueueWireChunk(chunk(pool, releases), false));
+  require(!queue.enqueueManagedMutation(std::move(invalid), false));
+  require(releases == 1);
+  require(queue.progress().lastAdmittedOrdinal == 0);
+  require(queue.enqueueWireChunk(chunk(pool, releases), false));
   DirectQueueItem item;
-  assert(queue.dequeueNext(item, false));
+  require(queue.dequeueNext(item, false));
   auto completion = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
-  assert(completion && queue.markItemEncoded(1));
-  assert(queue.advanceWaterlineAndRetire(1, 0));
-  assert(releases == 1);
+  require(completion && queue.markItemEncoded(1));
+  require(queue.advanceWaterlineAndRetire(1, 0));
+  require(releases == 1);
   // A fast tail callback can beat the Encode ownership handoff.
-  assert(queue.recordPendingCompletion(std::move(*completion)));
-  assert(releases == 2 && queue.progress().pendingCompletions == 0);
+  require(queue.recordPendingCompletion(std::move(*completion)));
+  require(releases == 2 && queue.progress().pendingCompletions == 0);
 }
 void completionRetirement() {
   DirectWireSlabPool pool;
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue queue;
   for (unsigned i = 0; i != 3; ++i)
-    assert(queue.enqueueWireChunk(chunk(pool, releases, i == 0), false));
+    require(queue.enqueueWireChunk(chunk(pool, releases, i == 0), false));
   for (unsigned i = 1; i <= 3; ++i) {
     DirectQueueItem item;
-    assert(queue.dequeueNext(item, false));
+    require(queue.dequeueNext(item, false));
     auto completion = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
-    assert(completion);
+    require(completion);
     if (i == 3) completion->terminalFailure = true;
-    assert(queue.recordPendingCompletion(std::move(*completion)));
-    if (i < 3) assert(queue.markItemEncoded(i));
+    require(queue.recordPendingCompletion(std::move(*completion)));
+    if (i < 3) require(queue.markItemEncoded(i));
   }
-  assert(pool.inUseCount() == 0 && releases == 0);
-  assert(!queue.advanceWaterlineAndRetire(4, 0));
-  assert(!queue.advanceWaterlineAndRetire(1, 2));
-  assert(queue.advanceWaterlineAndRetire(1, 1));
-  assert(releases == 1);
-  assert(!queue.advanceWaterlineAndRetire(0, 0));
-  assert(!queue.advanceWaterlineAndRetire(2, 0));  // Present watermark cannot regress.
-  assert(queue.advanceWaterlineAndRetire(2, 1));
-  assert(releases == 2 && queue.progress().pendingCompletions == 1);
-  assert(!queue.advanceWaterlineAndRetire(3, 1));  // Failed tail is never success.
-  assert(queue.advanceWaterlineAndRetire(2, 1));
-  assert(releases == 2);  // terminalFailure alone does not permit release.
-  assert(queue.markFailedPrefixDrained(3));
-  assert(queue.advanceWaterlineAndRetire(2, 1));
-  assert(releases == 3 && queue.progress().pendingCompletions == 0);
-  assert(!queue.advanceWaterlineAndRetire(3, 1));  // Remember failed tail after retirement.
-  assert(queue.progress().completedSeqId == 2);
-  assert(!queue.waitDrained());
+  require(pool.inUseCount() == 0 && releases == 0);
+  require(!queue.advanceWaterlineAndRetire(4, 0));
+  require(!queue.advanceWaterlineAndRetire(1, 2));
+  require(queue.advanceWaterlineAndRetire(1, 1));
+  require(releases == 1);
+  require(!queue.advanceWaterlineAndRetire(0, 0));
+  require(!queue.advanceWaterlineAndRetire(2, 0));  // Present watermark cannot regress.
+  require(queue.advanceWaterlineAndRetire(2, 1));
+  require(releases == 2 && queue.progress().pendingCompletions == 1);
+  require(!queue.advanceWaterlineAndRetire(3, 1));  // Failed tail is never success.
+  require(queue.advanceWaterlineAndRetire(2, 1));
+  require(releases == 2);  // terminalFailure alone does not permit release.
+  require(queue.markFailedPrefixDrained(3));
+  require(queue.advanceWaterlineAndRetire(2, 1));
+  require(releases == 3 && queue.progress().pendingCompletions == 0);
+  require(!queue.advanceWaterlineAndRetire(3, 1));  // Remember failed tail after retirement.
+  require(queue.progress().completedSeqId == 2);
+  require(!queue.waitDrained());
 }
 void perSeqFlushAndCommit() {
   DirectWireSlabPool pool;
@@ -279,77 +291,77 @@ void perSeqFlushAndCommit() {
   queue.markSeqCommitted(2);
   queue.requestFlushThroughSeq(1);
   queue.requestFlushThroughSeq(2);
-  assert(!queue.isFlushRequestedForSeq(3));
-  assert(queue.dequeueNextWireChunkForDeferred(item, 1ms, 2) == DequeueStatus::Timeout);
+  require(!queue.isFlushRequestedForSeq(3));
+  require(queue.dequeueNextWireChunkForDeferred(item, 1ms, 2) == DequeueStatus::Timeout);
 
   // Target seq ahead of committed boundary wakes deferred wait once lastDeferredSeq covers it.
   queue.requestFlushThroughSeq(4);
-  assert(!queue.isFlushRequestedForSeq(3));
-  assert(queue.isFlushRequestedForSeq(4));
-  assert(queue.isFlushRequestedForSeq(5));
-  assert(queue.dequeueNextWireChunkForDeferred(item, 1s, 4) == DequeueStatus::FlushRequested);
+  require(!queue.isFlushRequestedForSeq(3));
+  require(queue.isFlushRequestedForSeq(4));
+  require(queue.isFlushRequestedForSeq(5));
+  require(queue.dequeueNextWireChunkForDeferred(item, 1s, 4) == DequeueStatus::FlushRequested);
 
   // When a target chunk is queued ahead of lastDeferredSeq, Item dequeues first.
-  assert(queue.enqueueWireChunk(chunk(pool, releases), false));  // seq=1
-  assert(queue.enqueueWireChunk(chunk(pool, releases), false));  // seq=2
+  require(queue.enqueueWireChunk(chunk(pool, releases), false));  // seq=1
+  require(queue.enqueueWireChunk(chunk(pool, releases), false));  // seq=2
   DirectEncodeQueue seqQueue;
-  assert(seqQueue.enqueueWireChunk(chunk(pool, releases), false));  // seq=1
-  assert(seqQueue.enqueueWireChunk(chunk(pool, releases), false));  // seq=2
-  assert(seqQueue.dequeueNext(item, false));
-  assert(seqQueue.markItemEncoded(1));
+  require(seqQueue.enqueueWireChunk(chunk(pool, releases), false));  // seq=1
+  require(seqQueue.enqueueWireChunk(chunk(pool, releases), false));  // seq=2
+  require(seqQueue.dequeueNext(item, false));
+  require(seqQueue.markItemEncoded(1));
   seqQueue.requestFlushThroughSeq(2);
-  assert(seqQueue.dequeueNextWireChunkForDeferred(item, 1ms, 1) == DequeueStatus::Item);
-  assert(std::get<ValidatedWireChunk>(item.payload).chunkSeqId == 2);
-  assert(seqQueue.markItemEncoded(2));
+  require(seqQueue.dequeueNextWireChunkForDeferred(item, 1ms, 1) == DequeueStatus::Item);
+  require(std::get<ValidatedWireChunk>(item.payload).chunkSeqId == 2);
+  require(seqQueue.markItemEncoded(2));
   seqQueue.markSeqCommitted(2);
-  assert(!seqQueue.isFlushRequestedForSeq(3));
-  assert(seqQueue.dequeueNextWireChunkForDeferred(item, 1ms, 2) == DequeueStatus::Timeout);
+  require(!seqQueue.isFlushRequestedForSeq(3));
+  require(seqQueue.dequeueNextWireChunkForDeferred(item, 1ms, 2) == DequeueStatus::Timeout);
 
   // Lock-free query fast-progress & idempotent flush request checks.
   DirectEncodeQueue fastQueue;
   auto fast0 = fastQueue.queryProgressFast();
-  assert(fast0.lastAdmittedSeqId == 0 && fast0.completedSeqId == 0 && !fast0.failStop);
-  assert(fastQueue.lastAdmittedSeqFast() == 0);
-  assert(fastQueue.enqueueWireChunk(chunk(pool, releases), false));  // seq=1
-  assert(fastQueue.enqueueWireChunk(chunk(pool, releases), false));  // seq=2
-  assert(fastQueue.lastAdmittedSeqFast() == 2);
+  require(fast0.lastAdmittedSeqId == 0 && fast0.completedSeqId == 0 && !fast0.failStop);
+  require(fastQueue.lastAdmittedSeqFast() == 0);
+  require(fastQueue.enqueueWireChunk(chunk(pool, releases), false));  // seq=1
+  require(fastQueue.enqueueWireChunk(chunk(pool, releases), false));  // seq=2
+  require(fastQueue.lastAdmittedSeqFast() == 2);
   auto fast1 = fastQueue.queryProgressFast();
-  assert(fast1.lastAdmittedSeqId == 2 && fast1.completedSeqId == 0 && !fast1.failStop);
+  require(fast1.lastAdmittedSeqId == 2 && fast1.completedSeqId == 0 && !fast1.failStop);
   fastQueue.requestFlushThroughSeq(2);
   fastQueue.requestFlushThroughSeq(1);
   fastQueue.requestFlushThroughSeq(2);
-  assert(fastQueue.isFlushRequestedForSeq(2));
-  assert(fastQueue.dequeueNext(item, false));
-  assert(fastQueue.markItemEncoded(1));
-  assert(fastQueue.dequeueNext(item, false));
-  assert(fastQueue.markItemEncoded(2));
+  require(fastQueue.isFlushRequestedForSeq(2));
+  require(fastQueue.dequeueNext(item, false));
+  require(fastQueue.markItemEncoded(1));
+  require(fastQueue.dequeueNext(item, false));
+  require(fastQueue.markItemEncoded(2));
   fastQueue.markSeqCommitted(2);
-  assert(!fastQueue.isFlushRequestedForSeq(3));
-  assert(fastQueue.advanceWaterlineAndRetire(2, 0));
+  require(!fastQueue.isFlushRequestedForSeq(3));
+  require(fastQueue.advanceWaterlineAndRetire(2, 0));
   auto fast2 = fastQueue.queryProgressFast();
-  assert(fast2.completedSeqId == 2);
+  require(fast2.completedSeqId == 2);
 
   // Shared progress table mirrors lastAdmittedOrdinal, encodedOrdinal, completedSeqId,
   // deviceEpoch, failStopOrLost, and lock-free isStoppedOrFailStoppedFast().
   DirectEncodeQueue sharedQueue;
   auto shared = std::make_shared<D9CSharedQueueProgress>();
   sharedQueue.setSharedProgress(shared.get(), shared);
-  assert(!sharedQueue.isStoppedOrFailStoppedFast());
-  assert(shared->deviceEpoch == 0 && shared->failStopOrLost == 0);
+  require(!sharedQueue.isStoppedOrFailStoppedFast());
+  require(shared->deviceEpoch == 0 && shared->failStopOrLost == 0);
   std::uint64_t fifoOrd = 0;
-  assert(sharedQueue.enqueueWireChunk(chunk(pool, releases), false, nullptr, &fifoOrd));
-  assert(fifoOrd == 1 && shared->lastAdmittedOrdinal == 1);
-  assert(sharedQueue.lastAdmittedOrdinalFast() == 1);
-  assert(sharedQueue.dequeueNext(item, false));
-  assert(sharedQueue.markItemEncoded(fifoOrd));
-  assert(shared->encodedOrdinal == 1 && sharedQueue.encodedOrdinalFast() == 1);
-  assert(sharedQueue.advanceWaterlineAndRetire(1, 0));
-  assert(shared->completedSeqId == 1);
+  require(sharedQueue.enqueueWireChunk(chunk(pool, releases), false, nullptr, &fifoOrd));
+  require(fifoOrd == 1 && shared->lastAdmittedOrdinal == 1);
+  require(sharedQueue.lastAdmittedOrdinalFast() == 1);
+  require(sharedQueue.dequeueNext(item, false));
+  require(sharedQueue.markItemEncoded(fifoOrd));
+  require(shared->encodedOrdinal == 1 && sharedQueue.encodedOrdinalFast() == 1);
+  require(sharedQueue.advanceWaterlineAndRetire(1, 0));
+  require(shared->completedSeqId == 1);
   sharedQueue.bumpSharedProgressEpoch();
-  assert(shared->deviceEpoch == 1 && sharedQueue.sharedProgressEpochFast() == 1);
+  require(shared->deviceEpoch == 1 && sharedQueue.sharedProgressEpochFast() == 1);
   sharedQueue.enterFailStop();
-  assert(sharedQueue.isStoppedOrFailStoppedFast());
-  assert(shared->failStopOrLost == 1);
+  require(sharedQueue.isStoppedOrFailStoppedFast());
+  require(shared->failStopOrLost == 1);
 }
 }  // namespace
 

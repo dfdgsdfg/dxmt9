@@ -216,7 +216,9 @@ u64 hashShaderRefSummary(const ShaderRef& shader) {
   const u64 bcHash = std::visit(
       util::Overloaded{
           [](const ShaderRef::BytecodePayload& p) -> u64 { return p.bytecode.hash; },
-          [](const auto&) -> u64 { return 0ull; },
+          [](const ShaderRef::Empty&) -> u64 { return 0ull; },
+          [](const ShaderRef::FfpVertexPayload&) -> u64 { return 0ull; },
+          [](const ShaderRef::FfpPixelPayload&) -> u64 { return 0ull; },
       },
       shader.payload);
   hash = hashCombine(hash, bcHash);

@@ -17,7 +17,8 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -28,6 +29,17 @@
 #include <thread>
 #include <vector>
 #include <unistd.h>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 #ifndef DXMT9_TEST_PERFETTO
 #define DXMT9_TEST_PERFETTO 0
@@ -136,24 +148,24 @@ int main(int argc, char** argv) {
     out << request;
   }
   const auto parsedRes = parse_request(config_path.string());
-  assert(parsedRes);
+  require(parsedRes);
   const ParsedConfig& parsed = *parsedRes;
-  assert(parsed.config_sha256 == digest);
-  assert(parsed.raw_path == raw_path.string());
+  require(parsed.config_sha256 == digest);
+  require(parsed.raw_path == raw_path.string());
 
-  assert(!initialize_from_environment());
+  require(!initialize_from_environment());
   TraceConfig config{config_path.c_str(), receipt_path.c_str(), raw_path.c_str(),
                      trace_path.c_str()};
 #if DXMT9_TEST_PERFETTO
-  assert(prepare_and_start(config));
+  require(prepare_and_start(config));
   for (unsigned attempt = 0; attempt < 500 && !enabled(); ++attempt)
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  assert(enabled());
+  require(enabled());
   TraceEvent filtered{};
   filtered.category = static_cast<uint8_t>(Category::Detail);
-  assert(!emit_observation(filtered, capture_generation()));
+  require(!emit_observation(filtered, capture_generation()));
   filtered.category = static_cast<uint8_t>(Category::Replay);
-  assert(!emit_observation(filtered, capture_generation() + 1));
+  require(!emit_observation(filtered, capture_generation() + 1));
 
   counter(Category::Queue, Metric::QueueReady, 0, 88);
   counter(Category::Queue, Metric::QueueReady, 17, 88);
@@ -190,11 +202,11 @@ int main(int argc, char** argv) {
     for (const auto source :
          {Source::QueryReport, Source::PerfReport, Source::ProcessMemory, Source::PeReport,
           Source::QueueReport, Source::Signpost, Source::Renderer}) {
-      assert(report(source, "shared-report-fixture-v1",
+      require(report(source, "shared-report-fixture-v1",
                     "samples=11 omitted=3 identity=18446744073709551615"));
       if (drainMode == "async") std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    assert(value(Source::PerfReport, "exact-counter-fixture", UINT64_MAX, "id:latest"));
+    require(value(Source::PerfReport, "exact-counter-fixture", UINT64_MAX, "id:latest"));
     dxmt9::perf::countPresentEncoded();  // One real OS memory sample, shared output.
     dxmt9::perf::detail::report();       // Entire production table, including ring populations.
     if (drainMode == "async") std::this_thread::sleep_for(std::chrono::milliseconds(2));
@@ -212,12 +224,12 @@ int main(int argc, char** argv) {
     std::strcpy(wire.schema, "dxmt9-pe-sampler");
     std::strcpy(wire.payload, "samples=11 omitted_samples=3 overflow_samples=1 mode=top");
     wire.length = std::strlen(wire.payload);
-    assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 0);
+    require(dxmt9c_device_diagnostic_report(nullptr, &wire) == 0);
     wire.version = 1;
-    assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
+    require(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
     wire.version = D9C_DIAGNOSTIC_REPORT_VERSION;
     ++wire.sessionGeneration;
-    assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 3);
+    require(dxmt9c_device_diagnostic_report(nullptr, &wire) == 3);
     const uint64_t peRawFields[] = {1u,
                                     17u,
                                     0x1234u,
@@ -246,21 +258,21 @@ int main(int argc, char** argv) {
     std::strcpy(wire.schema, "pe-pc-sample-v1");
     std::memcpy(wire.payload, peRawFields, sizeof(peRawFields));
     wire.length = sizeof(peRawFields);
-    assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 0);
+    require(dxmt9c_device_diagnostic_report(nullptr, &wire) == 0);
     wire.length -= 1u;
-    assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
+    require(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
     wire.length += 1u;
     wire.encoding = 99u;
-    assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
+    require(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
     wire.encoding = D9C_DIAGNOSTIC_ENCODING_U64_LE;
     wire.version = 1u;
-    assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
+    require(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
     wire.version = D9C_DIAGNOSTIC_REPORT_VERSION;
     const uint64_t badRecordVersion = 2u;
     std::memcpy(wire.payload, &badRecordVersion, sizeof(badRecordVersion));
-    assert(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
+    require(dxmt9c_device_diagnostic_report(nullptr, &wire) == 2);
     const std::string splitUtf8 = std::string(190, 'x') + "한글";
-    assert(report(Source::Renderer, "unicode-fragment-fixture", splitUtf8));
+    require(report(Source::Renderer, "unicode-fragment-fixture", splitUtf8));
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-query-timeline",
                       "queue=%llu query=%llu issue=%u", 17ull, 19ull, 2u);
     {
@@ -281,7 +293,7 @@ int main(int argc, char** argv) {
                                             "fixture.wait", Phase::Begin, 910001),
         dxmt9::observations::endpoint_event(dxmt9::observations::Source::WaitDetail, c, last,
                                             "fixture.wait", Phase::End, 910001)};
-    assert(emit_observations(endpoints, c.generation));
+    require(emit_observations(endpoints, c.generation));
     dxmt9::core::metalqueue::emitQueueTraceLine(
         "event_seq=123 ready=7 inflight=2 shared=1");
     const auto path = base / "renderer-structure.json";
@@ -301,13 +313,13 @@ int main(int argc, char** argv) {
                              static_cast<uint8_t>(Category::Queue), now_ns(), main_tid);
     publication.arg0 = 88;
     publication.arg1 = 0;
-    assert(emit(publication));
+    require(emit(publication));
     auto binding = event(static_cast<uint16_t>(EventId::ReplayPublish),
                          static_cast<uint8_t>(Category::Replay), now_ns(), main_tid);
     binding.work_id = 9002;
     binding.arg1 = 9001;
     binding.related_owner_id = 88;
-    assert(emit(binding));
+    require(emit(binding));
 
     // One publication may feed more than one encode invocation. Native flows
     // must preserve both exact endpoints without chaining the two children.
@@ -319,7 +331,7 @@ int main(int argc, char** argv) {
     // A distinct work item has unambiguous submission membership.
     publication.work_id = 9004;
     publication.timestamp_ns = now_ns();
-    assert(emit(publication));
+    require(emit(publication));
     {
       TraceScope encode(static_cast<uint8_t>(Category::Encode),
                         static_cast<uint16_t>(EventId::EncodeBegin),
@@ -330,7 +342,7 @@ int main(int argc, char** argv) {
       member.arg0 = 88;
       member.arg1 = 99;
       member.related_owner_id = 66;
-      assert(emit(member));
+      require(emit(member));
       TraceScope submit(static_cast<uint8_t>(Category::Submit),
                         static_cast<uint16_t>(EventId::SubmitBegin),
                         static_cast<uint16_t>(EventId::Submit), 0, 99, 66);
@@ -341,19 +353,19 @@ int main(int argc, char** argv) {
   // QPC at 24 MHz has a non-integral ns/tick scale, and each endpoint maps
   // only its exact source tick to the host midpoint.
   const uint64_t peGeneration = capture_generation();
-  assert(peGeneration != 0u);
+  require(peGeneration != 0u);
   constexpr uint64_t qpcFrequency = 24'000'000u;
   constexpr uint64_t sourceOrder = 9003u;
   constexpr uint64_t scopeId = 9003u;
   peHostBase = now_ns();
   mach_timebase_info_data_t timebase{};
-  assert(mach_timebase_info(&timebase) == KERN_SUCCESS && timebase.denom != 0u);
+  require(mach_timebase_info(&timebase) == KERN_SUCCESS && timebase.denom != 0u);
   const uint64_t hostResolutionNs = std::max<uint64_t>(
       1u, timebase.numer / timebase.denom + (timebase.numer % timebase.denom != 0u));
   const uint64_t qpcResolutionNs =
       1'000'000'000u / qpcFrequency + (1'000'000'000u % qpcFrequency != 0u);
   const uint64_t pointErrorNs = 1u + qpcResolutionNs + hostResolutionNs;
-  assert(pointErrorNs <= 1000u);
+  require(pointErrorNs <= 1000u);
   const auto pePoint = [main_tid, pointErrorNs, hostResolutionNs](
                            uint16_t eventId, uint8_t phase, uint64_t qpc, uint64_t hostBefore,
                            uint64_t hostAfter, uint64_t endpoint) {
@@ -394,7 +406,7 @@ int main(int argc, char** argv) {
               static_cast<uint8_t>(Phase::Begin), 24'000'001u, peHostBase - 2u, peHostBase, 0u),
       pePoint(static_cast<uint16_t>(EventId::PeChunkCommitEnd), static_cast<uint8_t>(Phase::End),
               24'240'001u, peHostBase + 9'998u, peHostBase + 10'000u, 1u)};
-  assert(emit_batch_captured(pePoints, peGeneration));
+  require(emit_batch_captured(pePoints, peGeneration));
 
   // Exercise the actual PE->unix receiver with an upload wait bracket. Reuse
   // the same qualified QPC point fixtures and guest identity while assigning
@@ -420,9 +432,9 @@ int main(int argc, char** argv) {
                                peHostBase + 7'998u, peHostBase + 8'000u, hostResolutionNs,
                                D9C_TRACE_EVENT_UPLOAD_WAIT_END, 0u};
   D9CTraceBatchReceipt uploadWaitReceipt{};
-  assert(dxmt9c_device_trace_batch(nullptr, &uploadWaitBatch, &uploadWaitReceipt) == 0);
-  assert(dxmt9c_trace_batch_receipt_validate(&uploadWaitReceipt) == 0);
-  assert(uploadWaitReceipt.status == D9C_TRACE_RECEIPT_ACCEPTED);
+  require(dxmt9c_device_trace_batch(nullptr, &uploadWaitBatch, &uploadWaitReceipt) == 0);
+  require(dxmt9c_trace_batch_receipt_validate(&uploadWaitReceipt) == 0);
+  require(uploadWaitReceipt.status == D9C_TRACE_RECEIPT_ACCEPTED);
 
   std::array<std::thread, 4> producers;
   for (size_t i = 0; i < producers.size(); ++i) {
@@ -432,14 +444,14 @@ int main(int argc, char** argv) {
         const auto item =
             event(static_cast<uint16_t>(EventId::Completion),
                   static_cast<uint8_t>(Category::Completion), base_time + 2000 + i * 100 + j, tid);
-        assert(emit(item));
+        require(emit(item));
       }
     });
   }
   for (auto& producer : producers)
     producer.join();
   std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  assert(stop_and_finalize());
+  require(stop_and_finalize());
   {
     // A sample racing with close must count as omitted, not accepted.
     D9CDiagnosticReport closed{};
@@ -454,44 +466,44 @@ int main(int argc, char** argv) {
     closed.sourceOrder = 1;
     std::strcpy(closed.schema, "pe-pc-sample-v1");
     closed.payload[0] = 1;
-    assert(dxmt9c_device_diagnostic_report(nullptr, &closed) == 4);
+    require(dxmt9c_device_diagnostic_report(nullptr, &closed) == 4);
   }
   const auto proof_path = std::filesystem::path(receipt_path.string() + ".completion.json");
   const auto proof_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
   while (!std::filesystem::exists(proof_path) && std::chrono::steady_clock::now() < proof_deadline)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
-  assert(std::filesystem::exists(proof_path));
+  require(std::filesystem::exists(proof_path));
   std::ifstream completionProof(proof_path, std::ios::binary);
   const std::string proofText(std::istreambuf_iterator<char>(completionProof), {});
-  assert(proofText.find("\"schema\":\"dxmt9.trace.completion.v1\"") != std::string::npos);
-  assert(proofText.find("\"status\":\"complete\"") != std::string::npos);
-  assert(proofText.find("\"run_id\":\"run\"") != std::string::npos);
-  assert(proofText.find("\"attempt_id\":\"attempt\"") != std::string::npos);
-  assert(proofText.find("\"config_sha256\":\"" + digest + "\"") != std::string::npos);
+  require(proofText.find("\"schema\":\"dxmt9.trace.completion.v1\"") != std::string::npos);
+  require(proofText.find("\"status\":\"complete\"") != std::string::npos);
+  require(proofText.find("\"run_id\":\"run\"") != std::string::npos);
+  require(proofText.find("\"attempt_id\":\"attempt\"") != std::string::npos);
+  require(proofText.find("\"config_sha256\":\"" + digest + "\"") != std::string::npos);
 
-  assert(std::filesystem::file_size(trace_path) > 0);
-  assert(std::filesystem::file_size(raw_path) > 0);
+  require(std::filesystem::file_size(trace_path) > 0);
+  require(std::filesystem::file_size(raw_path) > 0);
   std::ifstream raw(raw_path, std::ios::binary);
   const std::string raw_text(std::istreambuf_iterator<char>(raw), {});
-  assert(raw_text.find("\"schema\":\"dxmt9.trace.raw.v1\"") != std::string::npos);
-  assert(raw_text.find("\"category\":\"import\"") != std::string::npos);
-  assert(raw_text.find("\"diagnostic_schema\":\"pe-pc-sample-v1\"") != std::string::npos);
-  assert(raw_text.find("\"diagnostic_schema\":\"queue-snapshot-v1\"") !=
+  require(raw_text.find("\"schema\":\"dxmt9.trace.raw.v1\"") != std::string::npos);
+  require(raw_text.find("\"category\":\"import\"") != std::string::npos);
+  require(raw_text.find("\"diagnostic_schema\":\"pe-pc-sample-v1\"") != std::string::npos);
+  require(raw_text.find("\"diagnostic_schema\":\"queue-snapshot-v1\"") !=
          std::string::npos);
-  assert(raw_text.find("\"diagnostic_payload\":\"" + peRawHex + "\"") != std::string::npos);
-  assert(raw_text.find("\"diagnostic_encoding\":\"4\"") != std::string::npos);
-  assert(raw_text.find("\"observation_record\":\"91017\"") != std::string::npos);
-  assert(raw_text.find("\"relations\":[{\"relation_id\":") != std::string::npos);
-  assert(raw_text.find("\"work_ids\":[\"9001\"]") != std::string::npos);
+  require(raw_text.find("\"diagnostic_payload\":\"" + peRawHex + "\"") != std::string::npos);
+  require(raw_text.find("\"diagnostic_encoding\":\"4\"") != std::string::npos);
+  require(raw_text.find("\"observation_record\":\"91017\"") != std::string::npos);
+  require(raw_text.find("\"relations\":[{\"relation_id\":") != std::string::npos);
+  require(raw_text.find("\"work_ids\":[\"9001\"]") != std::string::npos);
   const std::string pointMapping = "\"mapping_kind\":\"point_bracket\"";
   const size_t firstPointMapping = raw_text.find(pointMapping);
-  assert(firstPointMapping != std::string::npos);
-  assert(raw_text.find(pointMapping, firstPointMapping + pointMapping.size()) != std::string::npos);
-  assert(raw_text.find("\"calibration_resolution_ns\":\"" + std::to_string(hostResolutionNs) +
+  require(firstPointMapping != std::string::npos);
+  require(raw_text.find(pointMapping, firstPointMapping + pointMapping.size()) != std::string::npos);
+  require(raw_text.find("\"calibration_resolution_ns\":\"" + std::to_string(hostResolutionNs) +
                        "\"") != std::string::npos);
-  assert(raw_text.find("\"scale\":\"41.666") != std::string::npos);
-  assert(raw_text.find("\"calibration_id\":\"18006\"") != std::string::npos);
-  assert(raw_text.find("\"calibration_id\":\"18007\"") != std::string::npos);
+  require(raw_text.find("\"scale\":\"41.666") != std::string::npos);
+  require(raw_text.find("\"calibration_id\":\"18006\"") != std::string::npos);
+  require(raw_text.find("\"calibration_id\":\"18007\"") != std::string::npos);
   const auto hasUploadWaitEndpoint = [&](uint32_t eventId, uint64_t qpcTicks,
                                          uint64_t calibrationId) {
     std::istringstream lines(raw_text);
@@ -520,61 +532,61 @@ int main(int argc, char** argv) {
     }
     return false;
   };
-  assert(hasUploadWaitEndpoint(static_cast<uint32_t>(EventId::UploadWaitBegin), 24'000'001u,
+  require(hasUploadWaitEndpoint(static_cast<uint32_t>(EventId::UploadWaitBegin), 24'000'001u,
                                uploadWaitSourceOrder * 2u));
-  assert(hasUploadWaitEndpoint(static_cast<uint32_t>(EventId::UploadWaitEnd), 24'240'001u,
+  require(hasUploadWaitEndpoint(static_cast<uint32_t>(EventId::UploadWaitEnd), 24'240'001u,
                                uploadWaitSourceOrder * 2u + 1u));
-  assert(raw_text.find("\"mapping_kind\":\"point_bracket\",\"calibration_id\":\"182034\"") !=
+  require(raw_text.find("\"mapping_kind\":\"point_bracket\",\"calibration_id\":\"182034\"") !=
          std::string::npos);
-  assert(raw_text.find("\"mapping_kind\":\"point_bracket\",\"calibration_id\":\"182035\"") !=
+  require(raw_text.find("\"mapping_kind\":\"point_bracket\",\"calibration_id\":\"182035\"") !=
          std::string::npos);
-  assert(raw_text.find("\"frequency\":\"24000000\"") != std::string::npos);
-  assert(raw_text.find("\"source_ticks\":\"24000001\"") != std::string::npos);
-  assert(raw_text.find("\"source_ticks\":\"24240001\"") != std::string::npos);
-  assert(raw_text.find("\"source_before\":\"24000001\"") != std::string::npos);
-  assert(raw_text.find("\"source_after\":\"24240001\"") != std::string::npos);
-  assert(raw_text.find("\"host_ns\":\"" + std::to_string(peHostBase - 1u) + "\"") !=
+  require(raw_text.find("\"frequency\":\"24000000\"") != std::string::npos);
+  require(raw_text.find("\"source_ticks\":\"24000001\"") != std::string::npos);
+  require(raw_text.find("\"source_ticks\":\"24240001\"") != std::string::npos);
+  require(raw_text.find("\"source_before\":\"24000001\"") != std::string::npos);
+  require(raw_text.find("\"source_after\":\"24240001\"") != std::string::npos);
+  require(raw_text.find("\"host_ns\":\"" + std::to_string(peHostBase - 1u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"host_ns\":\"" + std::to_string(peHostBase + 9'999u) + "\"") !=
+  require(raw_text.find("\"host_ns\":\"" + std::to_string(peHostBase + 9'999u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"host_before_ns\":\"" + std::to_string(peHostBase - 2u) + "\"") !=
+  require(raw_text.find("\"host_before_ns\":\"" + std::to_string(peHostBase - 2u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"host_before_ns\":\"" + std::to_string(peHostBase + 9'998u) + "\"") !=
+  require(raw_text.find("\"host_before_ns\":\"" + std::to_string(peHostBase + 9'998u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"host_after_ns\":\"" + std::to_string(peHostBase + 10'000u) + "\"") !=
+  require(raw_text.find("\"host_after_ns\":\"" + std::to_string(peHostBase + 10'000u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"track_id\":\"" + std::to_string((peGeneration << 32) | 1u) + "\"") !=
+  require(raw_text.find("\"track_id\":\"" + std::to_string((peGeneration << 32) | 1u) + "\"") !=
          std::string::npos);
-  assert(raw_text.find("\"native_tid\":\"" + std::to_string(main_tid) + "\"") != std::string::npos);
+  require(raw_text.find("\"native_tid\":\"" + std::to_string(main_tid) + "\"") != std::string::npos);
   const auto assertPeEventTrack = [&](uint16_t eventId) {
     const std::string eventType = "\"event_type\":" + std::to_string(eventId);
     const size_t eventPosition = raw_text.find(eventType);
-    assert(eventPosition != std::string::npos);
+    require(eventPosition != std::string::npos);
     const std::string track = "\"track_id\":\"" + std::to_string((peGeneration << 32) | 1u) + "\"";
     const size_t trackPosition = raw_text.find(track, eventPosition);
-    assert(trackPosition != std::string::npos);
+    require(trackPosition != std::string::npos);
   };
   assertPeEventTrack(static_cast<uint16_t>(EventId::PeChunkCommitBegin));
   assertPeEventTrack(static_cast<uint16_t>(EventId::PeChunkCommitEnd));
-  assert(raw_text.find("\"binding_kind\":\"raw_publication\"") != std::string::npos);
-  assert(raw_text.find("\"phase\":\"counter\"") != std::string::npos);
-  assert(raw_text.find("\"counter_value\":\"17\"") != std::string::npos);
-  assert(raw_text.find("queue_ready/owner/99/thread/") != std::string::npos);
-  assert(raw_text.find("observations.sqlite") != std::string::npos);
-  assert(raw_text.find("\"phase\":\"begin\"") != std::string::npos);
-  assert(raw_text.find("\"phase\":\"end\"") != std::string::npos);
-  assert(raw_text.find("\"scope_id\":\"") != std::string::npos);
+  require(raw_text.find("\"binding_kind\":\"raw_publication\"") != std::string::npos);
+  require(raw_text.find("\"phase\":\"counter\"") != std::string::npos);
+  require(raw_text.find("\"counter_value\":\"17\"") != std::string::npos);
+  require(raw_text.find("queue_ready/owner/99/thread/") != std::string::npos);
+  require(raw_text.find("observations.sqlite") != std::string::npos);
+  require(raw_text.find("\"phase\":\"begin\"") != std::string::npos);
+  require(raw_text.find("\"phase\":\"end\"") != std::string::npos);
+  require(raw_text.find("\"scope_id\":\"") != std::string::npos);
   std::ifstream receipt(receipt_path, std::ios::binary);
   const std::string receipt_text(std::istreambuf_iterator<char>(receipt), {});
-  assert(receipt_text.find("\"status\":\"complete\"") != std::string::npos);
-  assert(receipt_text.find("\"flush\":{\"status\":\"complete\"}") != std::string::npos);
-  assert(proofText.find("\"candidate_receipt_sha256\":\"" + sha256(receipt_text) + "\"") !=
+  require(receipt_text.find("\"status\":\"complete\"") != std::string::npos);
+  require(receipt_text.find("\"flush\":{\"status\":\"complete\"}") != std::string::npos);
+  require(proofText.find("\"candidate_receipt_sha256\":\"" + sha256(receipt_text) + "\"") !=
          std::string::npos);
   if (!preserve_artifacts) std::filesystem::remove_all(base);
   std::cout << "Tracing runtime smoke passed\n";
 #else
-  assert(!prepare_and_start(config));
-  assert(!enabled());
+  require(!prepare_and_start(config));
+  require(!enabled());
   if (!preserve_artifacts) std::filesystem::remove_all(base);
   std::cout << "Tracing SDK-off facade passed\n";
 #endif

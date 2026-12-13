@@ -1,8 +1,20 @@
 #include "../../../src/dxmt9/tracing/session_state.hpp"
 
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <iostream>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 int main() {
   using dxmt9::tracing::mayAppend;
@@ -22,24 +34,24 @@ int main() {
       for (uint64_t requested : generations) {
         const bool expected =
             state == TraceState::Collecting && current != 0 && current == requested;
-        assert(shouldAdmit(state, current, requested) == expected);
+        require(shouldAdmit(state, current, requested) == expected);
         for (bool sealed : {false, true}) {
           const bool writer_phase = state == TraceState::Collecting ||
                                     state == TraceState::Closing || state == TraceState::Draining;
           const bool may_append = writer_phase && !sealed && current != 0 && current == requested;
-          assert(mayAppend(state, current, requested, sealed) == may_append);
+          require(mayAppend(state, current, requested, sealed) == may_append);
         }
       }
     }
     for (uint32_t active : writers) {
-      assert(maySeal(state, active) == (state == TraceState::Draining && active == 0));
+      require(maySeal(state, active) == (state == TraceState::Draining && active == 0));
     }
   }
 
-  assert(!shouldAdmit(TraceState::Closing, 7, 7));
-  assert(mayAppend(TraceState::Closing, 7, 7, false));
-  assert(!mayAppend(TraceState::Draining, 7, 7, true));
-  assert(!mayAppend(TraceState::Draining, 8, 7, false));
-  assert(!maySeal(TraceState::Draining, 1));
+  require(!shouldAdmit(TraceState::Closing, 7, 7));
+  require(mayAppend(TraceState::Closing, 7, 7, false));
+  require(!mayAppend(TraceState::Draining, 7, 7, true));
+  require(!mayAppend(TraceState::Draining, 8, 7, false));
+  require(!maySeal(TraceState::Draining, 1));
   std::cout << "TracingSessionLifecycle predicates passed\n";
 }

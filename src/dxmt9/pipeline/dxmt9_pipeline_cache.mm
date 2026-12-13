@@ -565,7 +565,9 @@ u64 detail::makeBackendShaderIdentityHash(const core::ShaderRef& shader) noexcep
           [&](const core::ShaderRef::FfpPixelPayload& p) -> u64 {
             return hashFfpPixelBackendIdentity(p.key);
           },
-          [&](const auto&) -> u64 { return shader.hash; },
+          [&](const core::ShaderRef::Empty&) -> u64 { return shader.hash; },
+          [&](const core::ShaderRef::BytecodePayload&) -> u64 { return shader.hash; },
+          [&](const core::ShaderRef::FfpVertexPayload&) -> u64 { return shader.hash; },
       },
       shader.payload);
 }

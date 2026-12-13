@@ -1,8 +1,20 @@
 #include "device_c_query_receipt_observer.hpp"
 #include "../../../src/dxmt9/perf/perf_snapshot.hpp"
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <string_view>
 #include <vector>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 // Counting sink proves adapters neither poll nor measure phase clocks again.
 namespace dxmt9::tracing {
@@ -48,9 +60,9 @@ int main() {
   rt.add(r, 1, 0);
   records.clear();
   receipt::project(rt, 2);
-  assert(records.size() == std::size(observations::receipt_fields));
-  assert(records[0].metric_value == 1 && records[12].metric_value == 1);
-  assert(records[27].metric_value == 53 && records[32].metric_value == 53);
+  require(records.size() == std::size(observations::receipt_fields));
+  require(records[0].metric_value == 1 && records[12].metric_value == 1);
+  require(records[27].metric_value == 53 && records[32].metric_value == 53);
 
   perf::CounterSnapshot previous, current;
   previous.drawCalls = 3;
@@ -60,21 +72,21 @@ int main() {
   current.gpuCommandBufferTimeNs = 123456;
   records.clear();
   observations::project_frame(123, previous, current);
-  assert(records.size() == std::size(observations::perf_fields));
+  require(records.size() == std::size(observations::perf_fields));
   bool gpuTime = false, draw = false;
   for (const auto& e : records) {
     const auto f = observations::field(e.observation_kind, e.observation_field);
     if (std::string_view(f.name) == "draw_calls") {
-      assert(e.metric_value == 7);
+      require(e.metric_value == 7);
       draw = true;
     }
     if (std::string_view(f.name) == "gpu_command_buffer_time_ns") {
-      assert(e.metric_value == 123456 && e.phase == std::uint8_t(Phase::Counter));
+      require(e.metric_value == 123456 && e.phase == std::uint8_t(Phase::Counter));
       gpuTime = true;
     }
-    assert(e.work_id == 123);
+    require(e.work_id == 123);
   }
-  assert(gpuTime && draw && records.back().metric_value == 1);
+  require(gpuTime && draw && records.back().metric_value == 1);
 
   const auto complete = [](observations::SnapshotSink& sink) {
     bool accepted = false;
@@ -86,26 +98,26 @@ int main() {
   observations::SnapshotSink oldInvalid(observations::Source::QueryBackend, 2, 64);
   ++generation;
   records.clear();
-  assert(!complete(old) && records.empty());
-  assert(!oldInvalid.value(0, UINT64_MAX) && losses == 0);
+  require(!complete(old) && records.empty());
+  require(!oldInvalid.value(0, UINT64_MAX) && losses == 0);
   observations::SnapshotSink filtered(observations::Source::QueryBackend, 1, 0);
   selected = false;
-  assert(!complete(filtered) && records.empty());
+  require(!complete(filtered) && records.empty());
   selected = true;
   observations::SnapshotSink numeric(observations::Source::QueryBackend, 1, 0);
-  assert(!numeric.value(0, UINT64_MAX) && losses == 1 && records.empty());
+  require(!numeric.value(0, UINT64_MAX) && losses == 1 && records.empty());
   observations::SnapshotSink invalidField(observations::Source::QueryBackend, 1, 0);
-  assert(!invalidField.value(UINT16_MAX, 1) && losses == 2);
+  require(!invalidField.value(UINT16_MAX, 1) && losses == 2);
   observations::SnapshotSink badSource(static_cast<observations::Source>(99), 0, 0);
-  assert(!badSource.value(0, 1));
+  require(!badSource.value(0, 1));
   {
     observations::SnapshotSink partial(observations::Source::QueryBackend, 1, 0);
-    assert(partial.value(0, 1));
+    require(partial.value(0, 1));
   }
-  assert(records.empty());
+  require(records.empty());
   records.clear();
   traceEnabled = false;
   const auto reads = clockReads;
   observations::SnapshotSink off(observations::Source::PerfFrame, 1, 0);
-  assert(!off.value(0, 1) && clockReads == reads && records.empty());
+  require(!off.value(0, 1) && clockReads == reads && records.empty());
 }

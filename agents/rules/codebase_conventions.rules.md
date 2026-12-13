@@ -97,6 +97,7 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
 | **Preprocessor macros** | `ALL_CAPS` + prefix | `DXMT9_*` (or `D9C_*` / `WMT_*` in C ABI headers) to avoid global collisions |
 
 - **ABI and platform exceptions:** COM interface overrides (`IDirect3DDevice9Ex::DrawPrimitive`, `SetRenderState`, etc.) and Win32/D3D9 wire constants (`D3DRS_*`, `D3DFMT_*`) keep their Win32 spelling. Metal/Foundation selectors and Wine/C bridge entry points keep Apple/Wine spellings.
+- **Tracing & observation domains:** `src/dxmt9/tracing/` and `src/dxmt9/observations/` intentionally use `snake_case` for functions, locals, and event/metric fields so C++ symbols align 1:1 with Perfetto / trace-schema field names; keep new code in those two domains internally consistent in `snake_case`.
 
 ## C17 And C ABI Headers
 

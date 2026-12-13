@@ -5,7 +5,7 @@
 
 #include <array>
 #include <atomic>
-#include <cassert>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -13,6 +13,17 @@
 #include <stdexcept>
 #include <thread>
 #include <vector>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 namespace {
 
@@ -192,22 +203,22 @@ void testRandomizedInlineStagingOrderingAndRelockSafety() {
 
     while (queue.dequeueNext(item, true)) {
       if (auto* texUpload = std::get_if<DirectTextureUploadTask>(&item.payload)) {
-        assert(texUpload->inlineApplyFn);
+        require(texUpload->inlineApplyFn);
         const bool ok = texUpload->inlineApplyFn(texUpload->applyCtx, &encodeFakeInlineBlit,
                                                  texUpload->applyCtx);
-        assert(ok);
+        require(ok);
         if (!activeCb.empty()) {
           gpuTimelineVer = activeCb.back().expectedVer;
         }
         queue.markItemEncoded(item.fifoOrdinal);
       } else if (auto* chunk = std::get_if<ValidatedWireChunk>(&item.payload)) {
         const std::uint64_t drawVer = chunk->recordCount;
-        assert(drawVer == gpuTimelineVer);
+        require(drawVer == gpuTimelineVer);
         activeCb.push_back(InlineCmd{InlineCmd::Kind::Draw, drawVer, 0});
         DirectWireCompletionRecord comp{};
         const std::uint64_t seq = chunk->chunkSeqId;
-        assert(chunk->splitForCompletion(comp));
-        assert(queue.recordPendingCompletion(std::move(comp)));
+        require(chunk->splitForCompletion(comp));
+        require(queue.recordPendingCompletion(std::move(comp)));
         lastSeq = seq;
         if ((seq % 3u) == 0u) {
           commitActiveCb(seq);

@@ -3,7 +3,7 @@
 #include "dxmt9_direct_encode_queue.hpp"
 
 #include <atomic>
-#include <cassert>
+#include <cstdlib>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +11,17 @@
 #include <random>
 #include <thread>
 #include <vector>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 namespace {
 
@@ -24,8 +35,8 @@ struct DummyObj {
 
 void testDenseDeviceSlotTableAbaAndPaging() {
   DenseDeviceSlotTable<DummyObj> table;
-  assert(table.insert(nullptr) == 0u);
-  assert(table.findLockFree(0u) == nullptr);
+  require(table.insert(nullptr) == 0u);
+  require(table.findLockFree(0u) == nullptr);
 
   // Grow past 2 pages (600 objects).
   std::vector<std::unique_ptr<DummyObj>> objs;
@@ -34,8 +45,8 @@ void testDenseDeviceSlotTableAbaAndPaging() {
     auto o = std::make_unique<DummyObj>();
     o->magic = 0xCAFE0000ull + i;
     o->id = table.insert(o.get());
-    assert(o->id != 0u);
-    assert(table.findLockFree(o->id) == o.get());
+    require(o->id != 0u);
+    require(table.findLockFree(o->id) == o.get());
     objs.push_back(std::move(o));
   }
 
@@ -43,9 +54,9 @@ void testDenseDeviceSlotTableAbaAndPaging() {
   std::vector<std::uint64_t> staleIds;
   for (std::size_t i = 1; i < objs.size(); i += 2) {
     staleIds.push_back(objs[i]->id);
-    assert(table.erase(objs[i]->id, objs[i].get()));
-    assert(!table.erase(objs[i]->id, objs[i].get()));  // Double erase rejected.
-    assert(table.findLockFree(objs[i]->id) == nullptr);
+    require(table.erase(objs[i]->id, objs[i].get()));
+    require(!table.erase(objs[i]->id, objs[i].get()));  // Double erase rejected.
+    require(table.findLockFree(objs[i]->id) == nullptr);
   }
 
   std::vector<std::unique_ptr<DummyObj>> replacements;
@@ -53,23 +64,23 @@ void testDenseDeviceSlotTableAbaAndPaging() {
     auto r = std::make_unique<DummyObj>();
     r->magic = 0xBEEF0000ull + i;
     r->id = table.insert(r.get());
-    assert(r->id != 0u);
-    assert(table.findLockFree(r->id) == r.get());
+    require(r->id != 0u);
+    require(table.findLockFree(r->id) == r.get());
     replacements.push_back(std::move(r));
   }
 
   // Every stale ID MUST still fail lock-free lookup even though its slot was recycled!
   for (const auto stale : staleIds) {
-    assert(table.findLockFree(stale) == nullptr);
+    require(table.findLockFree(stale) == nullptr);
   }
 
   // Even indices remained undisturbed.
   for (std::size_t i = 0; i < objs.size(); i += 2) {
-    assert(table.findLockFree(objs[i]->id) == objs[i].get());
-    assert(table.erase(objs[i]->id, objs[i].get()));
+    require(table.findLockFree(objs[i]->id) == objs[i].get());
+    require(table.erase(objs[i]->id, objs[i].get()));
   }
   for (auto& r : replacements) {
-    assert(table.erase(r->id, r.get()));
+    require(table.erase(r->id, r.get()));
   }
 }
 
@@ -84,7 +95,7 @@ void testDenseDeviceSlotTableConcurrentStress() {
   std::array<std::atomic<std::uint64_t>, kPoolSize> publishedIds{};
   for (std::size_t i = 0; i < kPoolSize; ++i) {
     const auto id = table.insert(&storage[i]);
-    assert(id != 0u);
+    require(id != 0u);
     publishedIds[i].store(id, std::memory_order_release);
   }
 
@@ -100,9 +111,9 @@ void testDenseDeviceSlotTableConcurrentStress() {
       DummyObj* p = table.findLockFree(id);
       if (p != nullptr) {
         // Must NEVER observe a wrong slot or uninitialized memory.
-        assert(p >= storage.data() && p < storage.data() + kPoolSize);
+        require(p >= storage.data() && p < storage.data() + kPoolSize);
         const std::size_t resolvedIdx = static_cast<std::size_t>(p - storage.data());
-        assert(p->magic == 0x10000000ull + resolvedIdx);
+        require(p->magic == 0x10000000ull + resolvedIdx);
       }
       totalReads.fetch_add(1u, std::memory_order_relaxed);
     }
@@ -116,44 +127,44 @@ void testDenseDeviceSlotTableConcurrentStress() {
     const std::size_t idx = wrng() % kPoolSize;
     const auto oldId = publishedIds[idx].exchange(0u, std::memory_order_acq_rel);
     if (oldId != 0u) {
-      assert(table.erase(oldId, &storage[idx]));
+      require(table.erase(oldId, &storage[idx]));
       const auto newId = table.insert(&storage[idx]);
-      assert(newId != 0u && newId != oldId);
+      require(newId != 0u && newId != oldId);
       publishedIds[idx].store(newId, std::memory_order_release);
-      assert(table.findLockFree(oldId) == nullptr);
+      require(table.findLockFree(oldId) == nullptr);
     }
   }
 
   stop.store(true, std::memory_order_release);
   r1.join();
   r2.join();
-  assert(totalReads.load() > 0u);
+  require(totalReads.load() > 0u);
 }
 
 void testDenseHandleMetadataTable() {
   DenseHandleMetadataTable<std::uint32_t> table;
   std::uint32_t out = 0u;
-  assert(!table.findLockFree(0u, out));
-  assert(!table.findLockFree(1u, out));
+  require(!table.findLockFree(0u, out));
+  require(!table.findLockFree(1u, out));
 
   // Inline dense pages (across multiple 512-entry pages).
   for (std::uint64_t h = 1; h <= 2000; ++h) {
     table.set(h, static_cast<std::uint32_t>(h * 7u));
   }
   for (std::uint64_t h = 1; h <= 2000; ++h) {
-    assert(table.findLockFree(h, out));
-    assert(out == static_cast<std::uint32_t>(h * 7u));
+    require(table.findLockFree(h, out));
+    require(out == static_cast<std::uint32_t>(h * 7u));
   }
   table.erase(1024u);
-  assert(!table.findLockFree(1024u, out));
+  require(!table.findLockFree(1024u, out));
 
   // Overflow map fallback beyond kInlineCapacity.
   const std::uint64_t bigHandle = DenseHandleMetadataTable<std::uint32_t>::kInlineCapacity + 42u;
   table.set(bigHandle, 0x55AAu);
-  assert(table.findLockFree(bigHandle, out));
-  assert(out == 0x55AAu);
+  require(table.findLockFree(bigHandle, out));
+  require(out == 0x55AAu);
   table.erase(bigHandle);
-  assert(!table.findLockFree(bigHandle, out));
+  require(!table.findLockFree(bigHandle, out));
 }
 
 void testWireObjectRegistryLockFreeResolve() {
@@ -164,8 +175,8 @@ void testWireObjectRegistryLockFreeResolve() {
   for (std::size_t i = 0; i < objs.size(); ++i) {
     objs[i].magic = i + 1;
     ids[i] = registry.insert(D9C_CHUNK_HANDLE_KIND_BUFFER, &objs[i]);
-    assert(ids[i].objectId != 0u);
-    assert(registry.contains(ids[i], &objs[i]));
+    require(ids[i].objectId != 0u);
+    require(registry.contains(ids[i], &objs[i]));
   }
 
   // Batch lock-free resolve across 2 pages.
@@ -175,29 +186,29 @@ void testWireObjectRegistryLockFreeResolve() {
     batch[i].objectId = ids[i].objectId;
     batch[i].generation = ids[i].generation;
   }
-  assert(registry.resolveBorrowedBatch(D9C_CHUNK_HANDLE_KIND_BUFFER, batch, resolved));
+  require(registry.resolveBorrowedBatch(D9C_CHUNK_HANDLE_KIND_BUFFER, batch, resolved));
   for (std::size_t i = 0; i < 320; ++i) {
-    assert(resolved[i] == &objs[i]);
+    require(resolved[i] == &objs[i]);
   }
 
   // Erase one entry and re-insert into recycled slot: old batch must fail.
-  assert(registry.erase(ids[260], &objs[260]));
-  assert(!registry.contains(ids[260], &objs[260]));
-  assert(!registry.resolveBorrowedBatch(D9C_CHUNK_HANDLE_KIND_BUFFER, batch, resolved));
+  require(registry.erase(ids[260], &objs[260]));
+  require(!registry.contains(ids[260], &objs[260]));
+  require(!registry.resolveBorrowedBatch(D9C_CHUNK_HANDLE_KIND_BUFFER, batch, resolved));
 
   DummyObj fresh{};
   const auto freshId = registry.insert(D9C_CHUNK_HANDLE_KIND_BUFFER, &fresh);
-  assert(freshId.objectId == ids[260].objectId);
-  assert(freshId.generation == ids[260].generation + 1u);
+  require(freshId.objectId == ids[260].objectId);
+  require(freshId.generation == ids[260].generation + 1u);
   // Stale generation still rejected.
-  assert(!registry.contains(ids[260]));
-  assert(registry.contains(freshId, &fresh));
+  require(!registry.contains(ids[260]));
+  require(registry.contains(freshId, &fresh));
 }
 
 ValidatedWireChunk makeDummyChunk(DirectWireSlabPool& pool, std::size_t bytes = 64u) {
   ValidatedWireChunk chunk;
   const auto st = pool.tryAcquire(bytes, chunk.slab);
-  assert(st == SlabAcquireStatus::Acquired);
+  require(st == SlabAcquireStatus::Acquired);
   chunk.recordCount = 1u;
   return chunk;
 }
@@ -206,12 +217,12 @@ void testDirectEncodeQueueDequeAndFastPaths() {
   DirectWireSlabPool pool;
   DirectEncodeQueue queue(16, 4096);
 
-  assert(queue.hasAdmissionRoom(64u));
-  assert(!queue.hasAdmissionRoom(0u));
-  assert(!queue.hasAdmissionRoom(8192u));
-  assert(!queue.isFlushRequested());
-  assert(queue.completedSeqIdFast() == 0u);
-  assert(queue.presentCompletedSeqIdFast() == 0u);
+  require(queue.hasAdmissionRoom(64u));
+  require(!queue.hasAdmissionRoom(0u));
+  require(!queue.hasAdmissionRoom(8192u));
+  require(!queue.isFlushRequested());
+  require(queue.completedSeqIdFast() == 0u);
+  require(queue.presentCompletedSeqIdFast() == 0u);
 
   // Admit 12 chunks and record pending completions (including out-of-order + >8 inline retire).
   std::atomic<int> retiredCount{0};
@@ -221,11 +232,11 @@ void testDirectEncodeQueueDequeAndFastPaths() {
 
   for (int i = 0; i < 12; ++i) {
     std::uint64_t seq = 0;
-    assert(queue.enqueueWireChunk(makeDummyChunk(pool, 64u), false, nullptr, nullptr, &seq));
-    assert(seq == static_cast<std::uint64_t>(i + 1));
+    require(queue.enqueueWireChunk(makeDummyChunk(pool, 64u), false, nullptr, nullptr, &seq));
+    require(seq == static_cast<std::uint64_t>(i + 1));
     DirectQueueItem item;
-    assert(queue.dequeueNext(item, false));
-    assert(queue.markItemEncoded(item.fifoOrdinal));
+    require(queue.dequeueNext(item, false));
+    require(queue.markItemEncoded(item.fifoOrdinal));
   }
 
   // Record seq 1..10 in order, then 12, then 11 (out-of-order sorted insert), plus duplicate 5.
@@ -237,36 +248,36 @@ void testDirectEncodeQueueDequeAndFastPaths() {
     c.handles.push_back(ref);
     c.fallbackOwners.emplace_back(&retiredCount, releaseCount);
     auto recOpt = c.splitForCompletion();
-    assert(recOpt.has_value());
+    require(recOpt.has_value());
     return std::move(*recOpt);
   };
   for (std::uint64_t s = 1; s <= 10; ++s) {
-    assert(queue.recordPendingCompletion(makeRec(s)));
+    require(queue.recordPendingCompletion(makeRec(s)));
   }
-  assert(queue.recordPendingCompletion(makeRec(12)));
-  assert(queue.recordPendingCompletion(makeRec(11)));
+  require(queue.recordPendingCompletion(makeRec(12)));
+  require(queue.recordPendingCompletion(makeRec(11)));
 
   // Duplicate seq=5 MUST be rejected without destroying caller's ownership.
   DirectWireCompletionRecord dup = makeRec(5);
-  assert(!queue.recordPendingCompletion(std::move(dup)));
-  assert(!dup.empty());
-  assert(retiredCount.load() == 0);
+  require(!queue.recordPendingCompletion(std::move(dup)));
+  require(!dup.empty());
+  require(retiredCount.load() == 0);
   // Explicitly retire caller's rejected record before destruction.
-  assert(dup.retire(5));
-  assert(retiredCount.load() == 1);
+  require(dup.retire(5));
+  require(retiredCount.load() == 1);
   retiredCount.store(0);
 
   // Advance waterline to 10 (exceeds inline buffer of 8 -> exercises inline + overflow).
-  assert(queue.advanceWaterlineAndRetire(10, 4));
-  assert(queue.completedSeqIdFast() == 10u);
-  assert(queue.presentCompletedSeqIdFast() == 4u);
-  assert(retiredCount.load() == 10);
-  assert(queue.progress().pendingCompletions == 2u);
+  require(queue.advanceWaterlineAndRetire(10, 4));
+  require(queue.completedSeqIdFast() == 10u);
+  require(queue.presentCompletedSeqIdFast() == 4u);
+  require(retiredCount.load() == 10);
+  require(queue.progress().pendingCompletions == 2u);
 
   // Advance waterline to 12.
-  assert(queue.advanceWaterlineAndRetire(12, 12));
-  assert(retiredCount.load() == 12);
-  assert(queue.progress().pendingCompletions == 0u);
+  require(queue.advanceWaterlineAndRetire(12, 12));
+  require(retiredCount.load() == 12);
+  require(queue.progress().pendingCompletions == 0u);
 }
 
 void testDirectEncodeQueueSpscWakeupStress() {
@@ -279,25 +290,25 @@ void testDirectEncodeQueueSpscWakeupStress() {
     DirectQueueItem item;
     std::uint64_t expectedOrd = 1u;
     while (queue.dequeueNext(item, true)) {
-      assert(item.fifoOrdinal == expectedOrd++);
-      assert(queue.markItemEncoded(item.fifoOrdinal));
+      require(item.fifoOrdinal == expectedOrd++);
+      require(queue.markItemEncoded(item.fifoOrdinal));
       consumed.fetch_add(1, std::memory_order_release);
     }
   });
 
   for (int i = 0; i < kTotalChunks; ++i) {
     std::uint64_t seq = 0u;
-    assert(queue.enqueueWireChunk(makeDummyChunk(pool, 64u), true, nullptr, nullptr, &seq));
-    assert(seq == static_cast<std::uint64_t>(i + 1));
+    require(queue.enqueueWireChunk(makeDummyChunk(pool, 64u), true, nullptr, nullptr, &seq));
+    require(seq == static_cast<std::uint64_t>(i + 1));
     if ((i % 97) == 0) {
       // Force consumer to occasionally enter sleep state so wakeup handshake is stressed.
       std::this_thread::sleep_for(std::chrono::microseconds(50));
     }
   }
-  assert(queue.waitDrained());
+  require(queue.waitDrained());
   queue.requestShutdown();
   consumer.join();
-  assert(consumed.load() == kTotalChunks);
+  require(consumed.load() == kTotalChunks);
 }
 
 }  // namespace

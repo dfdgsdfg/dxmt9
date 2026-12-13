@@ -1,6 +1,5 @@
 #include "com_private_data.hpp"
 
-#include <cstdlib>
 #include <cstring>
 
 namespace dxmt9::util {
@@ -17,7 +16,7 @@ HRESULT ComPrivateDataEntry::get(UINT& size, void* data) const {
   if (type_ == ComPrivateDataType::Iface) {
     requiredSize = sizeof(IUnknown*);
   } else if (type_ == ComPrivateDataType::Data) {
-    requiredSize = size_;
+    requiredSize = static_cast<UINT>(data_.size());
   }
 
   if (!data) {
@@ -32,8 +31,8 @@ HRESULT ComPrivateDataEntry::get(UINT& size, void* data) const {
         iface_->AddRef();
       }
       std::memcpy(data, &iface_, requiredSize);
-    } else {
-      std::memcpy(data, data_, requiredSize);
+    } else if (requiredSize > 0u) {
+      std::memcpy(data, data_.data(), requiredSize);
     }
   }
 
@@ -42,15 +41,11 @@ HRESULT ComPrivateDataEntry::get(UINT& size, void* data) const {
 }
 
 void ComPrivateDataEntry::destroy() {
-  if (data_) {
-    std::free(data_);
-  }
+  data_.clear();
   if (iface_) {
     iface_->Release();
   }
-  data_ = nullptr;
   iface_ = nullptr;
-  size_ = 0;
   type_ = ComPrivateDataType::None;
 }
 
