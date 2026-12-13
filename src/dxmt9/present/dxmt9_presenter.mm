@@ -135,12 +135,8 @@ AcquirePolicy resolveAcquirePolicy(const char* asyncEnv, const char* onSubmitEnv
 
 AcquirePolicy resolveAcquirePolicyFromEnv() {
   static const AcquirePolicy value = [] {
-    const auto asyncAcquire = util::getenvOptionalString("DXMT9_PRESENT_ASYNC_ACQUIRE");
-    const auto acquireOnSubmit = util::getenvOptionalString("DXMT9_PRESENT_ACQUIRE_ON_SUBMIT");
     const auto preacquire = util::getenvOptionalString("DXMT9_PRESENT_PREACQUIRE");
-    return resolveAcquirePolicy(asyncAcquire ? asyncAcquire->c_str() : nullptr,
-                                acquireOnSubmit ? acquireOnSubmit->c_str() : nullptr,
-                                preacquire ? preacquire->c_str() : nullptr);
+    return resolveAcquirePolicy(nullptr, nullptr, preacquire ? preacquire->c_str() : nullptr);
   }();
   return value;
 }
@@ -199,23 +195,6 @@ BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv, const char* deferre
     return BoundaryPolicy::AfterAcquire;
   }
   return BoundaryPolicy::Default;
-}
-
-BoundaryPolicy resolveBoundaryPolicyFromEnv() {
-  static const BoundaryPolicy value = [] {
-    const auto disableEnv = util::getenvOptionalString("DXMT9_DISABLE_PRESENT_BOUNDARY");
-    const auto deferredEnv = util::getenvOptionalString("DXMT9_PRESENT_BOUNDARY_DEFERRED");
-    const auto presentCompletionEnv =
-        util::getenvOptionalString("DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION");
-    const auto completionEnv = util::getenvOptionalString("DXMT9_PRESENT_BOUNDARY_COMPLETION");
-    const auto afterAcquireEnv = util::getenvOptionalString("DXMT9_PRESENT_BOUNDARY_AFTER_ACQUIRE");
-    return resolveBoundaryPolicy(disableEnv ? disableEnv->c_str() : nullptr,
-                                 deferredEnv ? deferredEnv->c_str() : nullptr,
-                                 presentCompletionEnv ? presentCompletionEnv->c_str() : nullptr,
-                                 completionEnv ? completionEnv->c_str() : nullptr,
-                                 afterAcquireEnv ? afterAcquireEnv->c_str() : nullptr);
-  }();
-  return value;
 }
 
 bool resolveDisableVsync(const char* env) {
@@ -309,7 +288,7 @@ bool Presenter::takePresentMirror(PresentOutputTarget& target,
 }
 
 Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint64_t layerToken,
-                     WMT::Reference<WMT::Archive>* archive, const std::string* archivePath)
+                     WMT::Reference<WMT::Archive>* archive)
     : device_(device),
       hwnd_(hwnd),
       acquisition_(protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::ExtEscapeV1)
@@ -319,18 +298,16 @@ Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint6
                        : presentimpl::LayerAcquisition{}),
       layer_(acquisition_.layerHandle()),
       policy_(resolveAcquirePolicyFromEnv()),
-      archive_(archive),
-      archivePath_(archivePath) {
+      archive_(archive) {
   if (tracing::session_configured()) tracing::register_owner(this);
 }
 
 Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
-                     WMT::Reference<WMT::Archive>* archive, const std::string* archivePath)
+                     WMT::Reference<WMT::Archive>* archive)
     : device_(device),
       output_(std::move(output)),
       policy_(AcquirePolicy::Sync),
-      archive_(archive),
-      archivePath_(archivePath) {
+      archive_(archive) {
   if (tracing::session_configured()) tracing::register_owner(this);
 }
 
@@ -370,9 +347,9 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>>& Presenter::pipelin
   if (!slot.valid()) {
     slot = applyGamma
                ? pipeline::buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device>{device_},
-                                                          opaqueAlpha, archive_, archivePath_)
+                                                          opaqueAlpha, archive_)
                : pipeline::buildPresentPipeline(WMT::Reference<WMT::Device>{device_}, opaqueAlpha,
-                                                archive_, archivePath_);
+                                                archive_);
   }
   return slot;
 }
@@ -595,67 +572,39 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         return result;
       }
       result.acquired = true;
-    } else if (params.drawableToken) {
-      const auto tokenWaitStarted = std::chrono::steady_clock::now();
-      tracing::TraceScope waitScope{};
-      if (tracing::enabled()) {
-        waitScope =
-            tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
-                                static_cast<std::uint16_t>(tracing::EventId::PresentTokenWaitBegin),
-                                static_cast<std::uint16_t>(tracing::EventId::PresentTokenWaitEnd),
-                                0u, params.seqId, tracing::owner_id(this));
-      }
-      drawable = params.drawableToken->waitDrawable();
-      const auto tokenWaitElapsed = std::chrono::steady_clock::now() - tokenWaitStarted;
-      perf::countPresentTokenWait(static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(tokenWaitElapsed).count()));
-      if (!drawable) {
-        presentimpl::traceEvent("nextDrawable.token-missing", params.seqId, hwnd_);
-        return result;
-      }
-      result.acquired = true;
-      presentimpl::traceEvent("nextDrawable.token", params.seqId, hwnd_);
-    } else if (params.drawableTokenRequired) {
-      perf::countPresentAcquireWait(0);
-      presentimpl::traceEvent("nextDrawable.token-missing", params.seqId, hwnd_);
-      return result;
     }
     auto prefetchedDrawable = WMT::Reference<WMT::MetalDrawable>{};
     if (!output_) {
-      if (!drawable && policy_ == AcquirePolicy::PreAcquire) {
+      if (policy_ == AcquirePolicy::PreAcquire) {
         prefetchedDrawable = takeOrWaitForPrefetchedDrawable();
       }
-      if (!drawable && prefetchedDrawable) {
+      if (prefetchedDrawable) {
         perf::countPresentPreAcquireHit();
         drawable = WMT::MetalDrawable{prefetchedDrawable.handle};
       } else {
-        if (!drawable && policy_ == AcquirePolicy::PreAcquire) {
+        if (policy_ == AcquirePolicy::PreAcquire) {
           perf::countPresentPreAcquireMiss();
         }
-        if (!drawable) {
-          @autoreleasepool {
-            tracing::TraceScope waitScope{};
-            if (tracing::enabled()) {
-              waitScope = tracing::TraceScope(
-                  static_cast<std::uint8_t>(tracing::Category::Wait),
-                  static_cast<std::uint16_t>(tracing::EventId::DrawableWaitBegin),
-                  static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd), 0u, params.seqId,
-                  tracing::owner_id(this));
-            }
-            prefetchedDrawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
-                [metal_direct::mtlLayer(layer_) nextDrawable]);
+        @autoreleasepool {
+          tracing::TraceScope waitScope{};
+          if (tracing::enabled()) {
+            waitScope = tracing::TraceScope(
+                static_cast<std::uint8_t>(tracing::Category::Wait),
+                static_cast<std::uint16_t>(tracing::EventId::DrawableWaitBegin),
+                static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd), 0u, params.seqId,
+                tracing::owner_id(this));
           }
-          if (prefetchedDrawable) {
-            drawable = WMT::MetalDrawable{prefetchedDrawable.handle};
-          }
+          prefetchedDrawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
+              [metal_direct::mtlLayer(layer_) nextDrawable]);
+        }
+        if (prefetchedDrawable) {
+          drawable = WMT::MetalDrawable{prefetchedDrawable.handle};
         }
       }
     }
     const auto acquireElapsed = std::chrono::steady_clock::now() - acquireStarted;
-    if (!params.drawableToken) {
-      perf::countPresentAcquireWait(static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count()));
-    }
+    perf::countPresentAcquireWait(static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(acquireElapsed).count()));
     if (!output_ && !drawable) {
       presentimpl::traceEvent("nextDrawable.nil", params.seqId, hwnd_);
       return result;
@@ -888,9 +837,9 @@ std::uint64_t forcedPresentTextureHandle() {
 
 bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
                          metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool,
-                         Presenter* presenter, std::shared_ptr<PresentDrawableToken> drawableToken,
-                         const core::SwapDesc& present, core::Handle sourceHandle,
-                         std::uint64_t seqId, const Presenter::Metal4PresentSync& sync,
+                         Presenter* presenter, const core::SwapDesc& present,
+                         core::Handle sourceHandle, std::uint64_t seqId,
+                         const Presenter::Metal4PresentSync& sync,
                          const Presenter::UploadBytesFn& uploadBytes,
                          Presenter::Metal4PresentOutput& outPresent) {
   outPresent = {};
@@ -941,8 +890,6 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
   params.maxDrawableCount = kDefaultMetalDrawableCount;
   params.opaqueAlpha = opaqueAlpha;
   params.seqId = seqId;
-  params.drawableToken = std::move(drawableToken);
-  params.drawableTokenRequired = present.drawableTokenRequired;
   params.gammaRamp = &present.gammaRamp;
   params.gammaRampIsIdentity = present.gammaRampIsIdentity;
 

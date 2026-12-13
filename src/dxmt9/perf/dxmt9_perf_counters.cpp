@@ -1234,16 +1234,6 @@ void countPresentAcquireWait(std::uint64_t nanoseconds) {
   recordRing(counters().presentAcquireWaitRing, nanoseconds);
 }
 
-void countPresentTokenWait(std::uint64_t nanoseconds) {
-  add(counters().presentTokenWaits);
-  add(counters().presentTokenWaitNs, nanoseconds);
-  updateMax(counters().presentTokenWaitMaxNs, nanoseconds);
-  if (nanoseconds >= 1000000ull) {
-    add(counters().presentTokenSlowWaits);
-  }
-  recordRing(counters().presentTokenWaitRing, nanoseconds);
-}
-
 void countPresentPreAcquireRequest() {
   add(counters().presentPreAcquireRequests);
 }

@@ -49,10 +49,6 @@ bool shouldLabelMetalResource() noexcept {
 
 }  // namespace
 
-bool dynamicBufferRenameEnabled() noexcept {
-  return true;
-}
-
 BufferRecord* Pool::findBuffer(u64 handle) noexcept {
   return bufferArena_.find(handle);
 }
@@ -617,6 +613,7 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
   record.desc = desc;
   record.buffer = backing.buffer;
   record.contents = backing.contents;
+  record.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{record.buffer.handle});
   if (record.contents == nullptr) {
     record.shadow.resize(static_cast<std::size_t>(desc.size));
   }
@@ -627,6 +624,8 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
     BufferRenameRingEntry entry;
     entry.buffer = record.buffer;
     entry.contents = record.contents;
+    entry.gpuAddress = record.gpuAddress;
+    entry.allocatedBytes = static_cast<std::uint64_t>([metal_direct::mtlBuffer(record.buffer) length]);
     record.renameRing.push_back(std::move(entry));
   }
   const auto handle = bufferArena_.insert(std::move(record));
@@ -1915,7 +1914,7 @@ u64 Pool::mapWaitSeqId(core::BufferHandle handle, u32 flags) const noexcept {
     // Draw submissions snapshot the concrete Metal backing for dynamic
     // buffers, so DISCARD can rotate away from in-flight storage instead of
     // waiting for the logical BufferHandle to drain.
-    if (discard && record.isDynamicRename && dynamicBufferRenameEnabled()) {
+    if (discard && record.isDynamicRename) {
       return;
     }
     waitSeqId = record.lastUsedSeqId;
@@ -2471,8 +2470,7 @@ bool Pool::uploadBufferDataRangesImpl(
               return false;
             }
           } else if ((r.flags & 1u) != 0u &&
-                     (!record->isDynamicRename || !dynamicBufferRenameEnabled() ||
-                      record->renameRing.empty())) {
+                     (!record->isDynamicRename || record->renameRing.empty())) {
             return false;
           }
         }
@@ -2605,7 +2603,7 @@ void* Pool::finalizeBufferMap(WMT::Device device, core::BufferHandle handle, u32
     // R-BACK-5.8 — rotate before zero-fill so the bytes we clear belong to the
     // freshly active allocation, not the old (possibly still-in-flight) one.
     if ((flags & core::UsageDiscard) != 0 && record.isDynamicRename &&
-        dynamicBufferRenameEnabled() && !record.renameRing.empty()) {
+        !record.renameRing.empty()) {
       const auto selection = rotateBufferBacking(
           device, record, completedSeqId, replayWaterline_.completedWaterline(), residencySet_);
       if (selection == BufferBackingSelection::Fresh) {

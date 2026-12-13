@@ -1117,10 +1117,6 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     out << "  return color;\n";
     out << "}\n";
   }
-  // R-BACK-12.22..12.26 MSL routing — when argbufHybrid is set, the
-  // fragment entry point takes a single argument buffer at slot 30 for
-  // `psConsts`/`ffpPs`. Texture/sampler parameters remain direct so
-  // texture-bound Stage 2 draws share the proven Stage 1 resource lane.
   // POINTSPRITEENABLE: per D3D9, the FFP point primitive emits an
   // auto-generated [0,1]² texcoord at every fragment. Metal exposes the
   // same value via the [[point_coord]] attribute. We bind it as a

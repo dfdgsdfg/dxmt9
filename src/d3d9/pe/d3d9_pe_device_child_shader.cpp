@@ -62,9 +62,9 @@ public:
   std::uint64_t hash() const { return hash_; }
   dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return constMeta_; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++hot_.refs; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --hot_.refs;
+    ULONG r = hot_.decRef();
     if (!r) delete this;
     return r;
   }
@@ -134,9 +134,9 @@ public:
   std::uint64_t hash() const { return hash_; }
   dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return constMeta_; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++hot_.refs; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --hot_.refs;
+    ULONG r = hot_.decRef();
     if (!r) delete this;
     return r;
   }

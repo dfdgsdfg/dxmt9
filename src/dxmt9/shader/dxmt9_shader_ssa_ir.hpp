@@ -281,13 +281,12 @@ enum class VertexFetchMode : u8 {
 };
 
 enum class FunctionConstantId : u8 {
-  X8AlphaOneMask = 0,
   AlphaTestEnable = 1,
   FogEnable = 2,
 };
 
 struct LoadFunctionConstant {
-  FunctionConstantId id = FunctionConstantId::X8AlphaOneMask;
+  FunctionConstantId id = FunctionConstantId::AlphaTestEnable;
 };
 
 struct LoadVertexStream {

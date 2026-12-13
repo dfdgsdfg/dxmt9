@@ -3564,7 +3564,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           auto device = WMT::Reference<WMT::Device>(queue_.device());
           builtPso = cache
                          .getOrBuildDrawPipeline(device, key, std::move(source),
-                                                 &archive.reference(), &archive.path())
+                                                 &archive.reference())
                          .get();
         }
         if (builtPso) {
@@ -4552,7 +4552,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
             samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
           auto builtSampler =
-              cache.samplerStateFor(*samplerDevice, samplerStates, float(lod), false, depthCompare);
+              cache.samplerStateFor(*samplerDevice, samplerStates, float(lod), depthCompare);
           if (!builtSampler) return logDirectWireFailure(activeSeqId_);
           sampler = WMT::SamplerState{builtSampler.handle};
           sampGpuId = metal_direct::samplerGpuResourceId(sampler);

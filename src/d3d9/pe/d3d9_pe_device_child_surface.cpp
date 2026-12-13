@@ -1333,9 +1333,9 @@ public:
   const dxmt9::d3d9::pe::TextureRef& wireObject() const { return wireObject_; }
   PeAutogenMipmapState& autogenState() noexcept { return autogenState_; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++hot_.refs; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --hot_.refs;
+    ULONG r = hot_.decRef();
     if (!r) delete this;
     return r;
   }

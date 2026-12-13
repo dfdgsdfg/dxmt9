@@ -74,7 +74,7 @@ DirectDirtyMask renderBits(unsigned state) {
     case 208:
     case 209:
       return D::Pipeline;
-    // Alpha-test and multisample mask affect FsVolatile, tile-FFP FfpPsConsts,
+    // Alpha-test and multisample mask affect FsVolatile, FfpPsConsts,
     // and pipeline selection, never FfpVsConsts.
     case 15:
     case 24:

@@ -184,7 +184,7 @@ Metal4CompilerBundle* getOrCreateMetal4CompilerBundle(id<MTLDevice> mtlDevice) {
 
 // Multi-generation companion delta archive registry: maps a base
 // id<MTL4Archive> pointer to its companion delta archives loaded from
-// `path + ".delta"` (legacy) and `path + ".delta.0"` .. `".delta.3"`.
+// `path + ".delta.0"` .. `".delta.3"`.
 // Multi-gen deltas prevent a warm run with 1-2 late misses from clobbering
 // prior warm sessions' delta archives.
 constexpr std::uint32_t kMaxDeltaArchiveSlots = 4u;

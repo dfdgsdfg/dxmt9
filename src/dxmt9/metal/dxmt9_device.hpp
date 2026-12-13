@@ -234,7 +234,6 @@ public:
     snapshots.clear();
     return core::ChunkBufferBindingCaptureResult::Unsupported;
   }
-  virtual bool dynamicBufferRenameEnabled() const noexcept { return false; }
   virtual void submitClear(const core::ClearDesc&) {}
   virtual void submitSurfaceCopy(const core::SurfaceCopyDesc&) {}
   virtual void submitStretchRect(const core::StretchRectDesc&) {}

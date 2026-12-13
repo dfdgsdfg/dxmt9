@@ -315,8 +315,7 @@ int main() {
   require(d3d9::drainDirectQueueForBufferUnlock(nullptr));
   for (const auto flags : {0x10u, 0x1000u})
     checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(plain, flags); }, true);
-  checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(dynamic, 0x2000); },
-             upper->dynamicBufferRenameEnabled());
+  checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(dynamic, 0x2000); }, true);
   checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(managed, 0); }, true);
   checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(plain, 0); }, false);
   checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(plain, 0x2000); }, false);
@@ -325,8 +324,7 @@ int main() {
     dynamic->lastLockReadOnly = flags == 0x10u;
     dynamic->lastLockFlags = flags;
     checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(dynamic); },
-               flags == 0x10u || flags == 0x1000u ||
-                   (flags == 0x2000u && upper->dynamicBufferRenameEnabled()));
+               flags == 0x10u || flags == 0x1000u || flags == 0x2000u);
   }
   dynamic->lastLockSucceeded = false;
   checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(dynamic); }, false);

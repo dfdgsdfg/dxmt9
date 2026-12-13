@@ -466,7 +466,7 @@ tracing_production_capture_spec = executable(
   'dxmt9-tracing-production-capture-spec', 'tracing_production_capture_spec.mm',
   include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   objcpp_args: ['-DDXMT9_TEST_PERFETTO=' + (get_option('dxmt9_perfetto') ? '1' : '0')],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_trace_dep, dxmt9_winemetal_dep,
+  dependencies: [dxmt9_winemetal_dep, dxmt9_dep, dxmt9_frontend_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
   link_args: dxmt9_test_link_args,
 )
