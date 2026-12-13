@@ -5,9 +5,10 @@
 #include "dxmt9/assert.hpp"
 #include "log/log.hpp"
 
+#include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <bit>
 #include <cstring>
 #include <span>
 
@@ -770,11 +771,10 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
   // Public binding setters live in the TU no native test can compile. Logged once
   // per process so a hot path cannot flood the log.
   const auto reportUnusableRef = [](const char* section) {
-    static bool reported = false;
-    if (reported) {
+    static std::atomic<bool> reported{false};
+    if (reported.exchange(true, std::memory_order_relaxed)) {
       return;
     }
-    reported = true;
     dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-pe",
                       "buildSparseState: %s section carries a bound object "
                       "with an unusable wire identity; appendHandle will reject "
@@ -1055,9 +1055,8 @@ bool validRecordType(const PeDrawParams& params, const char* where) noexcept {
   if (params.recordType != 0u) {
     return true;
   }
-  static bool reported = false;
-  if (!reported) {
-    reported = true;
+  static std::atomic<bool> reported{false};
+  if (!reported.exchange(true, std::memory_order_relaxed)) {
     dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-pe",
                       "%s: params.recordType is 0. The caller did not stamp it, "
                       "so the index-buffer section would be suppressed and every "

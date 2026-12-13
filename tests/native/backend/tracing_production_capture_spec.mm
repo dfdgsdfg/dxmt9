@@ -142,13 +142,14 @@ struct Fixture {
   Fixture() {
     factory = dxmt9c_factory_create();
     check(factory != nullptr, "create provider factory");
-    const D9CPresentParams params{.backBufferWidth = kWidth,
-                                  .backBufferHeight = kHeight,
-                                  .backBufferFormat = 21u,
-                                  .backBufferCount = 1u,
-                                  .swapEffect = 1u,
-                                  .windowed = 1u,
-                                  .presentationInterval = 0x80000000u};
+    D9CPresentParams params{};
+    params.backBufferWidth = kWidth;
+    params.backBufferHeight = kHeight;
+    params.backBufferFormat = 21u;
+    params.backBufferCount = 1u;
+    params.swapEffect = 1u;
+    params.windowed = 1u;
+    params.presentationInterval = 0x80000000u;
     check(dxmt9c_factory_create_device2(factory, 0u, &params, 0u, nullptr, &device) == 0 && device,
           "create production D3D9 device");
     check(device->directWireEnabled && device->sharedCommandRing &&

@@ -685,7 +685,7 @@ struct ChunkBufferBindingSnapshot {
   // Opaque lease on the concrete rename-ring entry. The upper runtime owns
   // the token type; keeping this shared reference in RawCommandChunk makes
   // the pool reject that backing as a rename target until raw replay ends.
-  std::shared_ptr<void> backingResidency;
+  std::shared_ptr<void> backingResidency{};
   bool requiresCapturedBacking = false;
 };
 

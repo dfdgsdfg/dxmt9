@@ -402,9 +402,9 @@ struct SampleTex {
   SamplerId sampler{};
   SampleKind kind = SampleKind::Plain;
   ValueId coord{};
-  std::optional<ValueId> biasOrLod;
-  std::optional<ValueId> ddx;
-  std::optional<ValueId> ddy;
+  std::optional<ValueId> biasOrLod{};
+  std::optional<ValueId> ddx{};
+  std::optional<ValueId> ddy{};
   bool projected = false;
   bool flip2D = false;
 };
@@ -500,8 +500,8 @@ struct ReturnNode {
 
 struct BasicBlock {
   BlockId id{};
-  std::string label;
-  std::vector<u32> instIndices;
+  std::string label{};
+  std::vector<u32> instIndices{};
   Terminator terminator = Return{};
 };
 
@@ -672,7 +672,7 @@ struct ShaderPrecisionPlan {
 };
 
 struct MslEmitOptions {
-  std::string entryName;
+  std::string entryName{};
   bool emitHalfPrecision = false;
   bool emitEntryWrapper = true;
 };

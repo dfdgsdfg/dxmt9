@@ -29,13 +29,14 @@ int main() {
   unsetenv("DXMT9_RENDER_TAPE_CAPTURE");
   unsetenv("DXMT_TRACE_RENDER");
   unsetenv("DXMT9_RENDER_PARTITION_MODE");
-  const D9CPresentParams params{.backBufferWidth = 4,
-                                .backBufferHeight = 4,
-                                .backBufferFormat = 21,
-                                .backBufferCount = 1,
-                                .swapEffect = 1,
-                                .windowed = 1,
-                                .presentationInterval = 0x80000000u};
+  D9CPresentParams params{};
+  params.backBufferWidth = 4;
+  params.backBufferHeight = 4;
+  params.backBufferFormat = 21;
+  params.backBufferCount = 1;
+  params.swapEffect = 1;
+  params.windowed = 1;
+  params.presentationInterval = 0x80000000u;
   auto* factory = dxmt9c_factory_create();
   assert(factory);
   auto* legacy = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());

@@ -6,7 +6,7 @@
 #include "dxmt9_shader_decoder.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
 #include "dxmt9_vs_const_banks.hpp"
-#include "../../util/util_overloaded.hpp"
+#include "util_overloaded.hpp"
 
 #include <algorithm>
 #include <array>

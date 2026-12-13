@@ -4,7 +4,7 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_translator.hpp"
-#include "../../util/util_overloaded.hpp"
+#include "util_overloaded.hpp"
 
 #include <algorithm>
 #include <cstdlib>

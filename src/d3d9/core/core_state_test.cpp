@@ -89,7 +89,7 @@ u64 hashFfpPixelKeyForState(const FfpPixelKey& key) {
 u64 hashShaderRefForState(const ShaderRef& ref) {
   return std::visit(
       util::Overloaded{
-          [](std::monostate) -> u64 { return 0; },
+          [](const ShaderRef::Empty&) -> u64 { return 0; },
           [&](const ShaderRef::BytecodePayload& p) -> u64 {
             return ref.hash != 0 ? ref.hash
                                  : hashBytes(std::as_bytes(

@@ -9,7 +9,7 @@
 
 namespace {
 
-std::string read_file(const std::filesystem::path& path) {
+[[maybe_unused]] std::string read_file(const std::filesystem::path& path) {
   std::ifstream input(path, std::ios::binary);
   return std::string(std::istreambuf_iterator<char>(input), {});
 }
@@ -65,7 +65,7 @@ int main() {
     assert(!aborted.commit());
   }
   assert(!std::filesystem::exists(root / "aborted"));
-  for (const auto& entry : std::filesystem::directory_iterator(root))
+  for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator(root))
     assert(entry.path().filename().string().find(".dxmt9-artifact-") != 0);
 
   std::filesystem::remove_all(root);

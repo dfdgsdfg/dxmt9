@@ -23,7 +23,7 @@
 #include "../shader/dxmt9_shader_translator.hpp"
 #include "../shader/dxmt9_vs_const_banks.hpp"
 #include "log/log.hpp"
-#include "../../util/util_overloaded.hpp"
+#include "util_overloaded.hpp"
 
 #include <algorithm>
 #include <atomic>
