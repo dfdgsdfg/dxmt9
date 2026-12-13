@@ -10,7 +10,7 @@
 #include "../metal_base/dxmt9_metal_handle.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/query_upload_tracker.hpp"
-#include "dxmt9_resource_pool.hpp"
+#include "../resources/dxmt9_resource_pool.hpp"
 
 #include <array>
 #include <atomic>

@@ -91,7 +91,7 @@ dxmt9_runtime_srcs = files(
   'metal/dxmt9_metal4_backend.mm',
   'resources/dxmt9_heap_manager.mm',
   'resources/dxmt9_residency_set.mm',
-  'resources/dxmt9_resource_initializer.mm',
+  'metal/dxmt9_resource_initializer.mm',
   'resources/dxmt9_resource_pool.mm',
   'pipeline/dxmt9_archive_prewarm.mm',
   'shader/dxmt9_draw_state.cpp',

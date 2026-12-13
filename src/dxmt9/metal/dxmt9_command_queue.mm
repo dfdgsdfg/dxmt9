@@ -10,7 +10,7 @@
 #include "dxmt9_query_policy.hpp"
 #include "../pipeline/dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
-#include "../resources/dxmt9_resource_initializer.hpp"
+#include "dxmt9_resource_initializer.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../metal_base/dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"

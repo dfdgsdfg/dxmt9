@@ -1,6 +1,6 @@
 #include "dxmt9_trace.hpp"
-#include "../observations/diagnostic_sink.hpp"
-#include "../observations/reservation.hpp"
+#include "observation_diagnostic_sink.hpp"
+#include "observation_reservation.hpp"
 
 #include "config.hpp"
 #include "metrics.hpp"
