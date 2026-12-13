@@ -1,4 +1,4 @@
-#include "device_c_chunk_schema.hpp"
+#include "wire/device_c_chunk_schema.hpp"
 
 #include <cstddef>
 #include <cstdint>

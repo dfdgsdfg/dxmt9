@@ -5,8 +5,8 @@
 // nothing from them past the call. Scratch capacity must match the canonical section
 // caps, or a full-width delta silently truncates.
 
-#include "d3d9_pe_producer.hpp"
-#include "d3d9_pe_producer_views.hpp"
+#include "pe/d3d9_pe_producer.hpp"
+#include "pe/d3d9_pe_producer_views.hpp"
 
 #include <array>
 #include <cstdint>

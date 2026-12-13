@@ -1,4 +1,4 @@
-#include "d3d9_pe_public_allocation.hpp"
+#include "pe/d3d9_pe_public_allocation.hpp"
 
 #include <array>
 #include <cstddef>

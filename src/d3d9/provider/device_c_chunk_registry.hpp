@@ -1,6 +1,6 @@
 #pragma once
 
-#include "device_c_chunk_schema.hpp"
+#include "wire/device_c_chunk_schema.hpp"
 
 #include <array>
 #include <atomic>

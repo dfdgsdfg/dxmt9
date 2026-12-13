@@ -1,4 +1,4 @@
-#include "device_c_direct_wire_ingress.hpp"
+#include "provider/device_c_direct_wire_ingress.hpp"
 
 #include <cstdio>
 #include <cstdlib>

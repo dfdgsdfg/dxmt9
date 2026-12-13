@@ -1,9 +1,9 @@
-#include "d3d9_pe_commit_transition.hpp"
-#include "d3d9_pe_recorder_transaction.hpp"
-#include "d3d9_pe_recorder_state.hpp"
-#include "d3d9_pe_state_shadow.hpp"
-#include "d3d9_pe_recorder.hpp"
-#include "d3d9_pe_semantic_owner.hpp"
+#include "pe/d3d9_pe_commit_transition.hpp"
+#include "pe/d3d9_pe_recorder_transaction.hpp"
+#include "pe/d3d9_pe_recorder_state.hpp"
+#include "pe/d3d9_pe_state_shadow.hpp"
+#include "pe/d3d9_pe_recorder.hpp"
+#include "pe/d3d9_pe_semantic_owner.hpp"
 
 #include <array>
 #include <cstdint>

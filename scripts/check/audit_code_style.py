@@ -251,6 +251,9 @@ def audit_src_meson_files() -> tuple[list[str], int]:
         list((REPO_ROOT / "src").rglob("meson.build"))
         + list((REPO_ROOT / "tests").rglob("meson.build"))
     )
+    bench_meson = REPO_ROOT / "benchmarks" / "meson.build"
+    if bench_meson.exists():
+        meson_files.append(bench_meson)
     for meson_path in meson_files:
         rel = meson_path.relative_to(REPO_ROOT).as_posix()
         lines = meson_path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -265,6 +268,14 @@ def audit_src_meson_files() -> tuple[list[str], int]:
         if re.search(r"\bdxmt9_runtime_internal_inc\b", stripped):
             errors.append(
                 f"{rel}: references retired flat include bag dxmt9_runtime_internal_inc (use dxmt9_runtime_root_inc)"
+            )
+        if match := re.search(r"\bdxmt9_d3d9_(?:internal|unix|pe)_inc\b", stripped):
+            errors.append(
+                f"{rel}: references retired flat include bag {match.group(0)} (use dxmt9_d3d9_root_inc)"
+            )
+        if rel == "src/dxmt9/meson.build" and re.search(r"""include_directories\(\s*['"]shader['"]\s*\)""", stripped):
+            errors.append(
+                f"{rel}: exposes flat shader subdir include_directories('shader') (use dxmt9_runtime_root_inc + shader/ prefix)"
             )
     return errors, len(meson_files)
 

@@ -1,5 +1,5 @@
-#include "device_c_chunk_registry.hpp"
-#include "device_c_common.hpp"
+#include "provider/device_c_chunk_registry.hpp"
+#include "provider/device_c_common.hpp"
 
 #include <array>
 #include <atomic>

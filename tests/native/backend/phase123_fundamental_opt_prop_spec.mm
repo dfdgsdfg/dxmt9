@@ -2,7 +2,7 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9/device_c.h"
-#include "d3d9_pe_semantic_recorder_state.hpp"
+#include "pe/d3d9_pe_semantic_recorder_state.hpp"
 #include "pipeline/dxmt9_archive_prewarm.hpp"
 #include "metal/dxmt9_chunk_pass_dag.hpp"
 #include "metal/dxmt9_direct_encode_state.hpp"

@@ -1,5 +1,5 @@
-#include "d3d9_pe_semantic_owner.hpp"
-#include "d3d9_pe_producer.hpp"
+#include "pe/d3d9_pe_semantic_owner.hpp"
+#include "pe/d3d9_pe_producer.hpp"
 
 #include <array>
 #include <cstdint>

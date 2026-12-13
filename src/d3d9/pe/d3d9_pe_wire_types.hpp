@@ -2,7 +2,7 @@
 
 #include "d3d9_pe_retainer.hpp"
 #include "d3d9_pe_wire_handle.hpp"
-#include "device_c_chunk_schema.hpp"
+#include "wire/device_c_chunk_schema.hpp"
 
 #include <algorithm>
 #include <atomic>

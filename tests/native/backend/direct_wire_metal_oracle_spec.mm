@@ -1,11 +1,11 @@
-#include "device_c_direct_queue.hpp"
+#include "provider/device_c_direct_queue.hpp"
 // Standalone DirectWire Metal oracle: canonical V2 records, deterministic
 // expected pixels and GPU queries. Hashes are diagnostic provenance only.
 #import <Metal/Metal.h>
 
-#include "device_c_common.hpp"
-#include "device_c_chunk_validate.hpp"
-#include "device_c_direct_wire_ingress.hpp"
+#include "provider/device_c_common.hpp"
+#include "provider/device_c_chunk_validate.hpp"
+#include "provider/device_c_direct_wire_ingress.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "metal/dxmt9_command_queue.hpp"
 

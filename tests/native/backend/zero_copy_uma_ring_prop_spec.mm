@@ -2,8 +2,8 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9/device_c.h"
-#include "device_c_common.hpp"
-#include "device_c_direct_queue.hpp"
+#include "provider/device_c_common.hpp"
+#include "provider/device_c_direct_queue.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
 #include "metal/dxmt9_direct_encode_state.hpp"

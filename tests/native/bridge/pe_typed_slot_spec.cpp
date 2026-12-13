@@ -19,7 +19,7 @@
 // transitive include set (see pe_shadow_native_spec.cpp), so this spec
 // builds the same way.
 
-#include "d3d9_pe_state_shadow.hpp"
+#include "pe/d3d9_pe_state_shadow.hpp"
 
 #include <concepts>
 #include <cstdint>

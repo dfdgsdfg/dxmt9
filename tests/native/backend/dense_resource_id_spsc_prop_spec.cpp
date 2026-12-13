@@ -1,5 +1,5 @@
-#include "device_c_chunk_registry.hpp"
-#include "device_c_dense_table.hpp"
+#include "provider/device_c_chunk_registry.hpp"
+#include "provider/device_c_dense_table.hpp"
 #include "metal/dxmt9_direct_encode_queue.hpp"
 
 #include <atomic>

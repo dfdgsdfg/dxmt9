@@ -1,7 +1,7 @@
-#include "d3d9_pe_semantic_owner.hpp"
-#include "d3d9_pe_producer.hpp"
-#include "device_c_chunk_validate.hpp"
-#include "device_c_warm_pin_cache.hpp"
+#include "pe/d3d9_pe_semantic_owner.hpp"
+#include "pe/d3d9_pe_producer.hpp"
+#include "provider/device_c_chunk_validate.hpp"
+#include "provider/device_c_warm_pin_cache.hpp"
 
 #include <algorithm>
 #include <array>
