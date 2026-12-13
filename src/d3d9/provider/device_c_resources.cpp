@@ -1133,10 +1133,6 @@ extern "C" int32_t dxmt9c_texture_lock_rect(D9CTexture* t, uint32_t level, D9CLo
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  if (t && t->device) {
-    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(t->device, true);
-    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
-  }
   if (t->isLevelLocked(level)) {
     dxmt9DebugLog("texture_lock_rect rejected double-lock texture=%p level=%u",
                   static_cast<void*>(t), level);
@@ -1579,7 +1575,7 @@ std::atomic<std::size_t>& directDynamicRingVaBudgetUsed() noexcept {
   static std::atomic<std::size_t> used{0u};
   return used;
 }
-constexpr std::size_t kDirectDynamicRingVaBudgetMax = 64u * 1024u * 1024u;
+constexpr std::size_t kDirectDynamicRingVaBudgetMax = 128u * 1024u * 1024u;
 }  // namespace
 
 extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
@@ -2365,8 +2361,7 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
   }
   const auto& desc = b->obj->desc();
   if (desc.pool != dxmt9::core::Pool::Default || (desc.usage & dxmt9::core::UsageDynamic) == 0u ||
-      (desc.usage & dxmt9::core::UsageWriteOnly) == 0u || desc.size < 256u ||
-      desc.size > 4u * 1024u * 1024u) {
+      desc.size < 256u || desc.size > 4u * 1024u * 1024u) {
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }
   const auto upper = b->device->dev().upperDevice();
@@ -2377,7 +2372,9 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
   constexpr std::size_t pageSize = 16384u;
   const std::size_t alignedSlabBytes =
       (static_cast<std::size_t>(desc.size) + pageSize - 1u) & ~(pageSize - 1u);
-  const std::uint32_t wantSlabs = D9C_BUFFER_DIRECT_RING_MAX_SLABS;
+  const std::uint32_t wantSlabs = (desc.size <= 256u * 1024u)   ? 16u
+                                  : (desc.size <= 1024u * 1024u) ? 8u
+                                                                 : 4u;
   const std::size_t totalVaBytes = alignedSlabBytes * wantSlabs;
   auto& budget = directDynamicRingVaBudgetUsed();
   std::size_t prevUsed = budget.load(std::memory_order_relaxed);
@@ -2400,6 +2397,9 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
     budget.fetch_sub(totalVaBytes, std::memory_order_relaxed);
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }
+  const bool allow64BitDirectAddr =
+      b->device->sharedUploadRing != nullptr &&
+      !pointerFits32Bit(b->device->sharedUploadRing->header);
   std::array<Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS> remaps{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> addrs{};
   bool remapOk = true;
@@ -2411,11 +2411,14 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
       addrs[i] = static_cast<std::uint64_t>(rawAddr);
     } else {
       remaps[i] = remapMemoryToLow4GB(rawContents[i], alignedSlabBytes);
-      if (!remaps[i]) {
+      if (remaps[i]) {
+        addrs[i] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remaps[i].ptr));
+      } else if (allow64BitDirectAddr && rawAddr != 0u) {
+        addrs[i] = rawAddr;
+      } else {
         remapOk = false;
         break;
       }
-      addrs[i] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remaps[i].ptr));
     }
   }
   if (!remapOk) {

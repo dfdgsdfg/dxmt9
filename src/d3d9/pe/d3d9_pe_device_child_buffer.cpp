@@ -234,11 +234,13 @@ struct D3D9PeBufferLockState {
   const bool dynamicWriteOnly = dynamicMutable && (desc.usage & D3DUSAGE_WRITEONLY) != 0u;
   const UINT actualSize = descValid ? (size != 0u ? size : desc.size - off) : size;
 
-  // Phase 1A: Direct-mapped 4-slab GPU-visible ring for DEFAULT+DYNAMIC+WRITEONLY
-  // buffers (256 B..4 MiB). NOOVERWRITE writes straight into the active MTLBuffer
-  // slab with zero staging copy, zero upload wire record, and zero Unix lock;
-  // DISCARD switches in-stream to the next GPU-retired slab with zero chunk flush.
-  if (dynamicWriteOnly && recorder != nullptr && wireObject.valid() && actualSize > 0u &&
+  // Phase 1A: Direct-mapped multi-slab (4..16 slabs) GPU-visible UMA ring for
+  // DEFAULT+DYNAMIC buffers (256 B..4 MiB). NOOVERWRITE writes straight into
+  // the active MTLBuffer slab with zero staging copy, zero upload wire record,
+  // and zero Unix lock; DISCARD switches in-stream to the next GPU-retired slab
+  // with zero chunk flush. All slabs use StorageModeShared so CPU reads remain
+  // coherent even when D3DUSAGE_WRITEONLY is omitted.
+  if (dynamicMutable && recorder != nullptr && wireObject.valid() && actualSize > 0u &&
       desc.size >= 256u && desc.size <= 4u * 1024u * 1024u) {
     const bool isNoOverwrite =
         (flags & D3DLOCK_NOOVERWRITE) != 0u && (flags & D3DLOCK_DISCARD) == 0u;

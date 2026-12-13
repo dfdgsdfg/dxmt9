@@ -443,9 +443,21 @@ public:
         const std::span<const std::byte> payload(curSlab.data() + payOff, rec.payloadSize);
         const auto kind = classifyDirectWireOpcode(rec.type);
 
-        if (kind == DirectWireOpcodeClass::ConstantUpload ||
-            (kind == DirectWireOpcodeClass::UploadCommit &&
-             rec.type != D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE)) {
+        if (kind == DirectWireOpcodeClass::ConstantUpload) {
+          continue;
+        }
+        if (kind == DirectWireOpcodeClass::UploadCommit &&
+            rec.type != D9C_COMMAND_RECORD_UPLOAD_TEXTURE_SUBRESOURCE) {
+          // A buffer UploadCommit after the last draw of the preceding pass
+          // must not be swallowed into the next pass's segment span; advance
+          // `nextSegmentStart` past the upload whenever no pending clear is
+          // buffered so the following pass starts cleanly after the upload.
+          // If a later draw continues the already-open pass, that pass's
+          // `endSegmentRecordIndex` will advance past `i` and `hasUploadInRange`
+          // will exclude it from pass-island hoisting/fusion.
+          if (!inLookahead && pendingClear.aspects == 0u && (i + 1u) > nextSegmentStart) {
+            nextSegmentStart = i + 1u;
+          }
           continue;
         }
 

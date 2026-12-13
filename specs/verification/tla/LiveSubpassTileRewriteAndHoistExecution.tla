@@ -2,11 +2,12 @@
 EXTENDS Naturals, TLC
 
 \* Formal safety model for Phase 3A & 3B TBDR pass execution invariants:
-\*  1) Live shadow-pass hoist execution (`src/dxmt9/dxmt9_direct_metal_encoder_core.cpp`,
+\*  1) Live shadow-pass hoist execution (`src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp`,
 \*     `DirectMetalEncoder::encodeWireChunk`):
-\*     hoisted replay may fire only when segments strictly partition `[0, recordCount)`,
-\*     inStreamUploads is empty, `verifyPassReorderSafety` proves zero RAW/WAR/WAW hazards,
-\*     and post-chunk logical D3D9 state is restored identically from `scratch`.
+\*     hoisted replay may fire only on contiguous self-contained, upload-free pass
+\*     islands `[islandStartRec, islandEndRec)` where `verifyPassReorderSafety` proves
+\*     zero RAW/WAR/WAW hazards and post-island logical D3D9 state is restored
+\*     identically from `scratch`.
 \*  2) Live PS `SampleTex -> [[color(k)]]` tile-input lowering
 \*     (`src/dxmt9/shader/dxmt9_shader_runtime_abi.cpp`, `dxmt9_shader_runtime_msl.cpp`,
 \*      `dxmt9_metal_async_compile.mm`):
@@ -39,6 +40,13 @@ EXTENDS Naturals, TLC
 \*     must fail closed on control-flow merge, multi-tap offset, non-unit `texldp` W,
 \*     or non-1:1 `(scale, bias)`, and store-keeping subpass fusion must keep
 \*     `MTLStoreActionStore` and `write_mask = 0` on every live tile-read RT.
+\*  8) Per-island upload-free boundary (`dxmt9_chunk_pass_dag.hpp`,
+\*     `dxmt9_direct_metal_encoder_core.cpp`):
+\*     buffer `UploadCommit` records advance `nextSegmentStart` when no pending clear
+\*     is buffered and `isSelfContainedPass` rejects any pass containing an upload
+\*     (`!hasUploadInRange(firstSegmentRecordIndex, endSegmentRecordIndex)`), so
+\*     upload-free pass islands hoist/fuse freely while every in-stream upload replays
+\*     linearly in exact API order and never crosses an island reorder/fusion boundary.
 
 CONSTANTS
   EnforceHoistStateAndHazardSafety,
@@ -47,7 +55,8 @@ CONSTANTS
   EnforceMsaaStretchRectResolveLiveness,
   EnforceHoistBeforeFuseLivenessGuard,
   EnforceIslandGlobalIndexAndPreexistingClose,
-  EnforcePsAffineCoordAndStoreKeepingSafety
+  EnforcePsAffineCoordAndStoreKeepingSafety,
+  EnforceUploadFreeIslandBoundary
 
 ASSUME EnforceHoistStateAndHazardSafety \in BOOLEAN
 ASSUME EnforceTileInputRewritePreconditions \in BOOLEAN
@@ -56,8 +65,9 @@ ASSUME EnforceMsaaStretchRectResolveLiveness \in BOOLEAN
 ASSUME EnforceHoistBeforeFuseLivenessGuard \in BOOLEAN
 ASSUME EnforceIslandGlobalIndexAndPreexistingClose \in BOOLEAN
 ASSUME EnforcePsAffineCoordAndStoreKeepingSafety \in BOOLEAN
+ASSUME EnforceUploadFreeIslandBoundary \in BOOLEAN
 
-MaxStep == 7
+MaxStep == 8
 
 VARIABLES
   hoistPreconditionsMet,
@@ -67,6 +77,7 @@ VARIABLES
   fusedChainHasInvertedTail,
   islandHasNonZeroOffsetOrOpenPass,
   psAffineCoordAndStoreKeepSafe,
+  islandContainsInStreamUpload,
   stepCount,
   hoistHazardOrStateDriftFault,
   unsafeTileInputRewriteFault,
@@ -74,15 +85,16 @@ VARIABLES
   msaaStretchLivenessLossFault,
   hoistThenFuseLivenessFault,
   islandBoundaryOrIndexFault,
-  psAffineOrStoreKeepFault
+  psAffineOrStoreKeepFault,
+  uploadCrossingIslandFault
 
 vars == <<
   hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
   stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail, islandHasNonZeroOffsetOrOpenPass,
-  psAffineCoordAndStoreKeepSafe, stepCount,
+  psAffineCoordAndStoreKeepSafe, islandContainsInStreamUpload, stepCount,
   hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault, uploadedTextureLivenessLossFault,
   msaaStretchLivenessLossFault, hoistThenFuseLivenessFault, islandBoundaryOrIndexFault,
-  psAffineOrStoreKeepFault
+  psAffineOrStoreKeepFault, uploadCrossingIslandFault
 >>
 
 Init ==
@@ -93,6 +105,7 @@ Init ==
   /\ fusedChainHasInvertedTail \in BOOLEAN
   /\ islandHasNonZeroOffsetOrOpenPass \in BOOLEAN
   /\ psAffineCoordAndStoreKeepSafe \in BOOLEAN
+  /\ islandContainsInStreamUpload \in BOOLEAN
   /\ stepCount = 0
   /\ hoistHazardOrStateDriftFault = FALSE
   /\ unsafeTileInputRewriteFault = FALSE
@@ -101,6 +114,7 @@ Init ==
   /\ hoistThenFuseLivenessFault = FALSE
   /\ islandBoundaryOrIndexFault = FALSE
   /\ psAffineOrStoreKeepFault = FALSE
+  /\ uploadCrossingIslandFault = FALSE
 
 TypeOK ==
   /\ hoistPreconditionsMet \in BOOLEAN
@@ -110,6 +124,7 @@ TypeOK ==
   /\ fusedChainHasInvertedTail \in BOOLEAN
   /\ islandHasNonZeroOffsetOrOpenPass \in BOOLEAN
   /\ psAffineCoordAndStoreKeepSafe \in BOOLEAN
+  /\ islandContainsInStreamUpload \in BOOLEAN
   /\ stepCount \in 0..MaxStep
   /\ hoistHazardOrStateDriftFault \in BOOLEAN
   /\ unsafeTileInputRewriteFault \in BOOLEAN
@@ -118,6 +133,7 @@ TypeOK ==
   /\ hoistThenFuseLivenessFault \in BOOLEAN
   /\ islandBoundaryOrIndexFault \in BOOLEAN
   /\ psAffineOrStoreKeepFault \in BOOLEAN
+  /\ uploadCrossingIslandFault \in BOOLEAN
 
 AttemptLiveHoistedReplay ==
   /\ stepCount < MaxStep
@@ -129,9 +145,11 @@ AttemptLiveHoistedReplay ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
+                    islandContainsInStreamUpload,
                     unsafeTileInputRewriteFault, uploadedTextureLivenessLossFault,
                     msaaStretchLivenessLossFault, hoistThenFuseLivenessFault,
-                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault>>
+                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
+                    uploadCrossingIslandFault>>
 
 AttemptTileInputSamplerRewrite ==
   /\ stepCount < MaxStep
@@ -143,9 +161,11 @@ AttemptTileInputSamplerRewrite ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
+                    islandContainsInStreamUpload,
                     hoistHazardOrStateDriftFault, uploadedTextureLivenessLossFault,
                     msaaStretchLivenessLossFault, hoistThenFuseLivenessFault,
-                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault>>
+                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
+                    uploadCrossingIslandFault>>
 
 ProcessTextureSubresourceUpload ==
   /\ stepCount < MaxStep
@@ -157,9 +177,11 @@ ProcessTextureSubresourceUpload ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
+                    islandContainsInStreamUpload,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     msaaStretchLivenessLossFault, hoistThenFuseLivenessFault,
-                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault>>
+                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
+                    uploadCrossingIslandFault>>
 
 ProcessStretchRectSourceLiveness ==
   /\ stepCount < MaxStep
@@ -172,9 +194,11 @@ ProcessStretchRectSourceLiveness ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
+                    islandContainsInStreamUpload,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, hoistThenFuseLivenessFault,
-                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault>>
+                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
+                    uploadCrossingIslandFault>>
 
 AttemptHoistThenFuseStoreElision ==
   /\ stepCount < MaxStep
@@ -187,9 +211,11 @@ AttemptHoistThenFuseStoreElision ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
+                    islandContainsInStreamUpload,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
-                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault>>
+                    islandBoundaryOrIndexFault, psAffineOrStoreKeepFault,
+                    uploadCrossingIslandFault>>
 
 AttemptMidChunkIslandFusion ==
   /\ stepCount < MaxStep
@@ -201,9 +227,11 @@ AttemptMidChunkIslandFusion ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
+                    islandContainsInStreamUpload,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
-                    hoistThenFuseLivenessFault, psAffineOrStoreKeepFault>>
+                    hoistThenFuseLivenessFault, psAffineOrStoreKeepFault,
+                    uploadCrossingIslandFault>>
 
 AttemptPsAffineOrStoreKeepingFusion ==
   /\ stepCount < MaxStep
@@ -216,9 +244,28 @@ AttemptPsAffineOrStoreKeepingFusion ==
      /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
                     stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
                     islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
+                    islandContainsInStreamUpload,
                     hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
                     uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
-                    hoistThenFuseLivenessFault, islandBoundaryOrIndexFault>>
+                    hoistThenFuseLivenessFault, islandBoundaryOrIndexFault,
+                    uploadCrossingIslandFault>>
+
+AttemptUploadFreeIslandPartition ==
+  /\ stepCount < MaxStep
+  /\ LET allowIsland ==
+           IF EnforceUploadFreeIslandBoundary THEN ~islandContainsInStreamUpload ELSE TRUE
+         bad == allowIsland /\ islandContainsInStreamUpload
+     IN
+     /\ uploadCrossingIslandFault' = (uploadCrossingIslandFault \/ bad)
+     /\ stepCount' = stepCount + 1
+     /\ UNCHANGED <<hoistPreconditionsMet, tileRewriteSafe, uploadedTextureWasWrittenEarlier,
+                    stretchSrcIsMsaaColorResolve, fusedChainHasInvertedTail,
+                    islandHasNonZeroOffsetOrOpenPass, psAffineCoordAndStoreKeepSafe,
+                    islandContainsInStreamUpload,
+                    hoistHazardOrStateDriftFault, unsafeTileInputRewriteFault,
+                    uploadedTextureLivenessLossFault, msaaStretchLivenessLossFault,
+                    hoistThenFuseLivenessFault, islandBoundaryOrIndexFault,
+                    psAffineOrStoreKeepFault>>
 
 Done ==
   /\ stepCount >= MaxStep
@@ -232,6 +279,7 @@ Next ==
   \/ AttemptHoistThenFuseStoreElision
   \/ AttemptMidChunkIslandFusion
   \/ AttemptPsAffineOrStoreKeepingFusion
+  \/ AttemptUploadFreeIslandPartition
   \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -243,5 +291,6 @@ NoMsaaStretchLivenessLoss == ~msaaStretchLivenessLossFault
 NoHoistThenFuseLivenessFault == ~hoistThenFuseLivenessFault
 NoIslandBoundaryOrIndexFault == ~islandBoundaryOrIndexFault
 NoPsAffineOrStoreKeepFault == ~psAffineOrStoreKeepFault
+NoUploadCrossingIslandFault == ~uploadCrossingIslandFault
 
 ====

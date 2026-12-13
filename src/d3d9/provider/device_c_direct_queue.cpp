@@ -94,11 +94,17 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
 
 bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
   if (!texture || !texture->device) return true;
-  if (ingestPendingSharedCommandSlots(texture->device, true) != core::D3D_OK) return false;
   if (directQueueTerminal(texture->device)) return false;
   if (!texture->obj) return true;
   const auto& desc = texture->obj->desc();
-  if ((desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u) {
+  const bool isRtOrDs =
+      (desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u;
+  if (!isRtOrDs && !texture->everAdmittedToDirectWire.load(std::memory_order_acquire)) {
+    return true;
+  }
+  if (ingestPendingSharedCommandSlots(texture->device, true) != core::D3D_OK) return false;
+  if (directQueueTerminal(texture->device)) return false;
+  if (isRtOrDs) {
     return drainDirectQueue(texture->device);
   }
   return true;
@@ -106,7 +112,6 @@ bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
 
 bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) {
   if (!texture || !texture->device) return true;
-  if (ingestPendingSharedCommandSlots(texture->device, true) != core::D3D_OK) return false;
   if (directQueueTerminal(texture->device)) return false;
   if (!texture->obj) return true;
   if (texture->isLevelReadOnlyLocked(level)) {
@@ -115,6 +120,8 @@ bool drainDirectQueueForTextureUnlock(D9CTexture* texture, std::uint32_t level) 
   if (!texture->everAdmittedToDirectWire.load(std::memory_order_acquire)) {
     return true;
   }
+  if (ingestPendingSharedCommandSlots(texture->device, true) != core::D3D_OK) return false;
+  if (directQueueTerminal(texture->device)) return false;
   const auto upper = texture->device->dev().upperDevice();
   if (!texture->device->directWireEnabled || !upper || !upper->directEncodeQueue()) {
     return drainDirectQueue(texture->device);

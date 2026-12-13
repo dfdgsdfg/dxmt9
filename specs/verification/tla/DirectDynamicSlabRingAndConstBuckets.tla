@@ -2,16 +2,16 @@
 EXTENDS Naturals, TLC
 
 \* Formal safety model for Phase 1A & 1C memory-lifetime invariants:
-\*  1) Cross-chunk direct-mapped 4-slab dynamic VB/IB ring
-\*     (`include/dxmt9/device_c.h`, `src/dxmt9/dxmt9_resource_pool.mm`,
-\*      `src/d3d9/d3d9_pe_device_child_buffer.cpp`):
+\*  1) Cross-chunk direct-mapped size-scaled (4/8/16-slab) dynamic VB/IB ring
+\*     (`include/dxmt9/device_c.h`, `src/dxmt9/resources/dxmt9_resource_pool.mm`,
+\*      `src/d3d9/pe/d3d9_pe_device_child_buffer.cpp`):
 \*     PE may reuse slab `s` on `DISCARD` only when `slabSeq[s] <= completedProducerSeq`.
-\*  2) Fallback `rotateBufferBacking` (`src/dxmt9/dxmt9_resource_pool.mm`):
+\*  2) Fallback `rotateBufferBacking` (`src/dxmt9/resources/dxmt9_resource_pool.mm`):
 \*     must treat PE-owned slabs `0..directRingSlabCount-1` as replay-resident
 \*     so fallback DISCARD rotation never overwrites an active PE direct slab.
 \*  3) Disjoint `constRing_` reuse bucket pinning
-\*     (`src/dxmt9/dxmt9_direct_metal_backend_internal.hpp`,
-\*      `src/dxmt9/dxmt9_direct_metal_draw.mm`):
+\*     (`src/dxmt9/metal/dxmt9_direct_metal_backend_internal.hpp`,
+\*      `src/dxmt9/metal/dxmt9_direct_metal_draw.mm`):
 \*     per-CB bump allocation must never overlap any pinned reused bucket span.
 
 CONSTANTS

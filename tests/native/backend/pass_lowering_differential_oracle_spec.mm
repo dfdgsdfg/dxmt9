@@ -1320,6 +1320,96 @@ SceneOutput runScene16PsMovTexldlAndVPosSubpassFusion(PassLoweringMode mode) {
   return {f.readback(f.backbuffer), f.stats()};
 }
 
+// Scene 17: Per-island upload-free Subpass Fusion in a chunk that ALSO contains
+// leading and trailing in-stream buffer `UploadCommit` records!
+// Proves the whole-chunk `inStreamUploads.empty()` bailout is removed safely:
+// uploads execute in exact API order while upload-free pass islands fuse bit-exactly.
+SceneOutput runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode mode) {
+  ModeFixture f(mode);
+  check(f.device->sharedUploadRing != nullptr, "sharedUploadRing allocated for Scene 17");
+  D9CBuffer* dynVb =
+      dxmt9c_device_create_vertex_buffer_shared(f.device, 256u, 0x208u, 0u, 0u, nullptr);
+  check(dynVb != nullptr, "dynamic VB created for Scene 17");
+
+  const auto inter = f.createRtTexture();
+  D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.1875f));
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+
+  // Stage two different 64-byte payloads into the shared upload ring (leading + trailing).
+  std::array<std::uint32_t, 16> preData{};
+  preData.fill(0x11223344u);
+  std::array<std::uint32_t, 16> postData{};
+  postData.fill(0x55667788u);
+  std::memcpy(f.device->sharedUploadRing->data + 0u, preData.data(), sizeof(preData));
+  std::memcpy(f.device->sharedUploadRing->data + 64u, postData.data(), sizeof(postData));
+  __atomic_store_n(&f.device->sharedUploadRing->header->consumerOffset, 0u, __ATOMIC_RELEASE);
+
+  auto emitBufUploadCommit = [&](Wire& w, std::uint32_t ringSrcOff, std::uint32_t newProdOff) {
+    struct UploadPayload {
+      D9CCommandRecordCommitSharedUploadRanges hdr{};
+      D9CBufferRangeUpload range{};
+    };
+    UploadPayload p{};
+    p.hdr.rangeCount = 1u;
+    p.hdr.newProducerOffset = newProdOff;
+    p.range.objectId = dynVb->wireIdentity.objectId;
+    p.range.generation = dynVb->wireIdentity.generation;
+    p.range.dstOffset = 0u;
+    p.range.srcOffset = ringSrcOff;
+    p.range.size = 64u;
+    p.range.flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD;
+    std::vector<std::byte> bytes(sizeof(p));
+    std::memcpy(bytes.data(), &p, sizeof(p));
+    w.record(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, bytes);
+  };
+
+  Wire w;
+  // Leading in-stream buffer UploadCommit before the pass island.
+  emitBufUploadCommit(w, 0u, 64u);
+
+  // Upload-free pass island: Pass 0 (inter) -> Pass 1 (backbuffer reading inter 1:1).
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff305070u);
+  emitDrawQuad(w, 0, 0, 16, kSize, 0.5f, 0xff90b040u);
+
+  emitBindFusedPassState(w, {f.backbuffer, nullptr, nullptr, nullptr}, nullptr,
+                         {inter.tex, nullptr, nullptr, nullptr}, psPost, 0x144u, baseRs);
+  emitClear(w, 1u, 0xff000000u);
+  emitDrawQuadUv(w, 0.5f, 0xffffffffu);
+
+  // Trailing clear proves `inter` is dead after Pass 1 (enables Store-Eliding Fusion).
+  emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w, 1u, 0xff000000u);
+
+  // Trailing in-stream buffer UploadCommit after the pass island (must execute after!).
+  emitBufUploadCommit(w, 64u, 128u);
+
+  f.submit(w);
+  const auto pixels = f.readback(f.backbuffer);
+  const auto stats = f.stats();
+
+  // Verify the trailing UploadCommit executed in order and updated the Metal buffer backing.
+  const auto upper = f.device->dev().upperDevice();
+  const auto* bufRec = upper ? upper->pool()->findBuffer(dynVb->obj->handle().value) : nullptr;
+  check(bufRec != nullptr && bufRec->contents != nullptr, "dynVb contents valid after Scene 17");
+  check(std::memcmp(bufRec->contents, postData.data(), sizeof(postData)) == 0,
+        "trailing UploadCommit executed in exact API order after fused pass island");
+  check(__atomic_load_n(&f.device->sharedUploadRing->header->consumerOffset, __ATOMIC_ACQUIRE) ==
+            128u,
+        "sharedUploadRing consumerOffset advanced past both leading and trailing UploadCommits");
+
+  dxmt9c_buffer_release(dynVb);
+  return {pixels, stats};
+}
+
 void verifyResolver() {
   check(resolvePassLoweringMode(nullptr) == PassLoweringMode::Tbdr, "nullptr -> Tbdr");
   check(resolvePassLoweringMode("") == PassLoweringMode::Tbdr, "empty -> Tbdr");
@@ -1491,8 +1581,19 @@ int main() {
     check(tbdr.stats.openedPasses + 2u == cons.stats.openedPasses,
           "TBDR reduced 3 render passes to 1 on mov+texldl+VPOS chain");
   }
+  {
+    const auto cons = runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode::Conservative);
+    const auto tbdr = runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode::Tbdr);
+    checkExactParity("scene17-subpass-fusion-with-instream-upload-commit", cons, tbdr);
+    check(tbdr.stats.fusedSubpasses == 1u,
+          "TBDR fused upload-free pass island despite leading/trailing in-stream UploadCommits");
+    check(tbdr.stats.elidedSubpassStores == 1u,
+          "TBDR elided intermediate RT store inside upload-free island");
+    check(tbdr.stats.openedPasses < cons.stats.openedPasses,
+          "TBDR opened strictly fewer passes with leading/trailing in-stream UploadCommits");
+  }
 
   std::printf(
-      "PASS: pass_lowering_differential_oracle_spec (16 Metal 4 GPU scenes + resolver)\n");
+      "PASS: pass_lowering_differential_oracle_spec (17 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

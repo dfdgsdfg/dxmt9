@@ -365,8 +365,7 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
     constexpr u64 kUmaRemapPageBytes = 16384u;
     const bool wantsPageAlignedUma =
         (record.isManagedVersioned && desc.size > 0u) ||
-        (record.isDynamicRename && (desc.usage & core::UsageWriteOnly) != 0u &&
-         desc.size >= 256u && desc.size <= 4u * 1024u * 1024u);
+        (record.isDynamicRename && desc.size >= 256u && desc.size <= 4u * 1024u * 1024u);
     info.length = wantsPageAlignedUma
                       ? ((desc.size + kUmaRemapPageBytes - 1u) & ~(kUmaRemapPageBytes - 1u))
                       : desc.size;
@@ -2139,24 +2138,24 @@ bool Pool::uploadBufferDataRanges(WMT::Device device,
 }
 
 bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u32 requestedSlabs,
-                                         std::array<void*, 4>& outContents, u32& outSlabCount,
-                                         u32& outSlabSize, u32& outActiveSlab) {
+                                         std::array<void*, kDirectDynamicRingMaxSlabs>& outContents,
+                                         u32& outSlabCount, u32& outSlabSize, u32& outActiveSlab) {
   outContents = {};
   outSlabCount = 0u;
   outSlabSize = 0u;
   outActiveSlab = 0u;
-  if (!device || requestedSlabs < 2u || requestedSlabs > 4u) {
+  if (!device || requestedSlabs < 2u || requestedSlabs > kDirectDynamicRingMaxSlabs) {
     return false;
   }
   constexpr std::size_t pageSize = 16384u;
   bool ok = false;
   bufferArena_.update(handleValue, [&](BufferRecord& record) {
-    if (!record.isDynamicRename || record.isHeapBacked ||
-        (record.desc.usage & core::UsageWriteOnly) == 0u || record.desc.size == 0u ||
+    if (!record.isDynamicRename || record.isHeapBacked || record.desc.size == 0u ||
         record.desc.size > 4u * 1024u * 1024u || record.renameRing.empty() || !record.contents) {
       return;
     }
-    if (record.directRingSlabCount >= 2u && record.directRingSlabCount <= 4u) {
+    if (record.directRingSlabCount >= 2u &&
+        record.directRingSlabCount <= kDirectDynamicRingMaxSlabs) {
       for (u32 i = 0u; i < record.directRingSlabCount; ++i) {
         outContents[i] = record.renameRing[i].contents;
       }
@@ -2179,7 +2178,7 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
         static_cast<MTLResourceOptions>(
             convert::toResourceOptions(record.desc.pool, record.desc.usage, true)) |
         MTLResourceHazardTrackingModeUntracked;
-    std::array<BufferRenameRingEntry, 4> freshEntries{};
+    std::array<BufferRenameRingEntry, kDirectDynamicRingMaxSlabs> freshEntries{};
     for (u32 i = 1u; i < requestedSlabs; ++i) {
       void* contents = nullptr;
       auto buf = metal_direct::newBufferDirect(device, alignedLen, opts, &contents);

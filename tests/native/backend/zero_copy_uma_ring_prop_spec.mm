@@ -233,6 +233,117 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   dxmt9c_factory_release(fac);
 }
 
+void testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly() {
+  D9CFactory* fac = dxmt9c_factory_create();
+  require(fac != nullptr, "factory creation succeeded");
+  D9CPresentParams pp{};
+  pp.backBufferWidth = 64u;
+  pp.backBufferHeight = 64u;
+  pp.backBufferFormat = 21u;  // A8R8G8B8
+  pp.backBufferCount = 1u;
+  pp.swapEffect = 1u;  // DISCARD
+  pp.windowed = 1u;
+  D9CDevice* dev = ([&]() -> D9CDevice* {
+    D9CDevice* _dev = nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &_dev) == 0 ? _dev : nullptr;
+  }());
+  require(dev != nullptr, "device creation succeeded");
+
+  // 1) <= 256 KiB D3DUSAGE_DYNAMIC WITHOUT D3DUSAGE_WRITEONLY (0x200) -> 16 slabs!
+  D9CBuffer* smallBuf =
+      dxmt9c_device_create_vertex_buffer_shared(dev, 64u * 1024u, 0x200u, 0u, 0u, nullptr);
+  require(smallBuf != nullptr, "64 KiB dynamic (non-WriteOnly) VB created");
+  D9CBufferDirectRingDesc smallRing{};
+  require(dxmt9c_buffer_try_enable_direct_ring(smallBuf, &smallRing) == 0,
+          "enableDirectRing succeeded for non-WriteOnly 64 KiB dynamic VB");
+  require(smallRing.slabCount == 16u, "64 KiB dynamic VB must allocate 16 direct slabs");
+  for (std::uint32_t i = 0u; i < smallRing.slabCount; ++i) {
+    require(smallRing.slabAddrs[i] != 0u, "each direct ring slab address must be non-null");
+    for (std::uint32_t j = 0u; j < i; ++j) {
+      require(smallRing.slabAddrs[i] != smallRing.slabAddrs[j],
+              "all 16 direct ring slab addresses must be distinct");
+    }
+    auto* ptr = reinterpret_cast<std::uint32_t*>(static_cast<std::uintptr_t>(smallRing.slabAddrs[i]));
+    ptr[0] = 0x10000000u + i;
+  }
+  for (std::uint32_t i = 0u; i < smallRing.slabCount; ++i) {
+    const auto* ptr =
+        reinterpret_cast<const std::uint32_t*>(static_cast<std::uintptr_t>(smallRing.slabAddrs[i]));
+    require(ptr[0] == 0x10000000u + i, "all 16 direct ring slabs preserve independent UMA backing");
+  }
+
+  // 2) <= 1 MiB dynamic VB -> 8 slabs!
+  D9CBuffer* medBuf =
+      dxmt9c_device_create_vertex_buffer_shared(dev, 512u * 1024u, 0x208u, 0u, 0u, nullptr);
+  require(medBuf != nullptr, "512 KiB dynamic VB created");
+  D9CBufferDirectRingDesc medRing{};
+  require(dxmt9c_buffer_try_enable_direct_ring(medBuf, &medRing) == 0,
+          "enableDirectRing succeeded for 512 KiB dynamic VB");
+  require(medRing.slabCount == 8u, "512 KiB dynamic VB must allocate 8 direct slabs");
+
+  // 3) <= 4 MiB dynamic VB -> 4 slabs!
+  D9CBuffer* largeBuf =
+      dxmt9c_device_create_vertex_buffer_shared(dev, 2u * 1024u * 1024u, 0x208u, 0u, 0u, nullptr);
+  require(largeBuf != nullptr, "2 MiB dynamic VB created");
+  D9CBufferDirectRingDesc largeRing{};
+  require(dxmt9c_buffer_try_enable_direct_ring(largeBuf, &largeRing) == 0,
+          "enableDirectRing succeeded for 2 MiB dynamic VB");
+  require(largeRing.slabCount == 4u, "2 MiB dynamic VB must allocate 4 direct slabs");
+
+  dxmt9c_buffer_release(largeBuf);
+  dxmt9c_buffer_release(medBuf);
+  dxmt9c_buffer_release(smallBuf);
+  dxmt9c_device_release(dev);
+  dxmt9c_factory_release(fac);
+}
+
+void testUnadmittedTextureLockSkipsIngressDrain() {
+  D9CFactory* fac = dxmt9c_factory_create();
+  require(fac != nullptr, "factory creation succeeded");
+  D9CPresentParams pp{};
+  pp.backBufferWidth = 64u;
+  pp.backBufferHeight = 64u;
+  pp.backBufferFormat = 21u;  // A8R8G8B8
+  pp.backBufferCount = 1u;
+  pp.swapEffect = 1u;  // DISCARD
+  pp.windowed = 1u;
+  D9CDevice* dev = ([&]() -> D9CDevice* {
+    D9CDevice* _dev = nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &_dev) == 0 ? _dev : nullptr;
+  }());
+  require(dev != nullptr, "device creation succeeded");
+
+  // Create a plain MANAGED texture (not RT/DS, never admitted to DirectWire).
+  D9CTexture* tex =
+      dxmt9c_device_create_texture_shared(dev, 32u, 32u, 1u, 0u, 21u, 1u, nullptr);
+  require(tex != nullptr, "MANAGED texture created");
+  require(!tex->everAdmittedToDirectWire.load(std::memory_order_acquire),
+          "fresh MANAGED texture must start unadmitted to DirectWire");
+
+  D9CLockedRect locked{};
+  require(dxmt9c_texture_lock_rect(tex, 0u, &locked, nullptr, 0u) == 0,
+          "unadmitted MANAGED texture lock succeeded");
+  require(locked.bits != nullptr && locked.pitch >= static_cast<std::int32_t>(32u * 4u),
+          "locked rect valid");
+  std::memset(locked.bits, 0x5Au, static_cast<std::size_t>(locked.pitch) * 32u);
+  require(dxmt9c_texture_unlock_rect(tex, 0u) == 0, "unadmitted MANAGED texture unlock succeeded");
+
+  // Also test read-only lock/unlock fast path after marking admitted.
+  tex->everAdmittedToDirectWire.store(true, std::memory_order_release);
+  D9CLockedRect roLocked{};
+  require(dxmt9c_texture_lock_rect(tex, 0u, &roLocked, nullptr, 0x10u /*D3DLOCK_READONLY*/) == 0,
+          "admitted MANAGED texture READONLY lock succeeded");
+  require(roLocked.bits != nullptr, "read-only locked bits valid");
+  require(static_cast<const std::uint8_t*>(roLocked.bits)[0] == 0x5Au,
+          "read-only lock observes previously written texels");
+  require(dxmt9c_texture_unlock_rect(tex, 0u) == 0,
+          "admitted MANAGED texture READONLY unlock succeeded");
+
+  dxmt9c_texture_release(tex);
+  dxmt9c_device_release(dev);
+  dxmt9c_factory_release(fac);
+}
+
 }  // namespace
 
 int main() {
@@ -240,6 +351,8 @@ int main() {
     testSharedUploadRingGpuVisibleAndWaterlineRetire();
     testSinglePassConstantApplyMatchesExactDirtyMask();
     testSegmentedDeferredChunkPreparesInStreamUpload();
+    testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly();
+    testUnadmittedTextureLockSkipsIngressDrain();
   }
   std::printf("zero_copy_uma_ring_prop_spec: ALL PASS\n");
   return 0;
