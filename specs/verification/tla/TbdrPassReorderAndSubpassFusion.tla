@@ -2,15 +2,15 @@
 EXTENDS Naturals, TLC
 
 \* Formal safety model for Stages 2B & 3B TBDR pass optimization invariants:
-\*  1) Shadow-map pass hoisting (`src/dxmt9/dxmt9_tbdr_subpass_fusion.hpp`,
+\*  1) Shadow-map pass hoisting (`src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp`,
 \*     `planShadowPassHoist`): a shadow pass may hoist ahead of an earlier pass
 \*     only when RAW, WAR, and WAW hazards between them are all absent.
-\*  2) Metal 4 1:1 TBDR subpass fusion (`src/dxmt9/dxmt9_tbdr_subpass_fusion.hpp`,
+\*  2) Metal 4 1:1 TBDR subpass fusion (`src/dxmt9/metal/dxmt9_tbdr_subpass_fusion.hpp`,
 \*     `planMultiSubpassTbdrFusion`): fusing producer->consumer with
 \*     `MTLStoreActionDontCare` + `setColorAttachmentMap:` + `[[color(k)]]` is
 \*     permitted only when the consumer reads strictly 1:1 pixel-aligned AND the
 \*     intermediate producer RT is dead after the consumer (`~liveAfterConsumer`).
-\*  3) Exact stencil write classification (`src/dxmt9/dxmt9_chunk_pass_dag.hpp`,
+\*  3) Exact stencil write classification (`src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp`,
 \*     `drawWritesStencil`): a depth-stencil pass may be classified as read-only
 \*     DS (`hazardDsReadId`, omitting WAW barrier) only when `stencilWriteMask = 0`
 \*     or all enabled front/back stencil ops are `Keep`.

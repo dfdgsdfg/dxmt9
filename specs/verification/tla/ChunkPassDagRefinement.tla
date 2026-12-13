@@ -1,7 +1,7 @@
 ---- MODULE ChunkPassDagRefinement ----
 (*
  * Refinement model for dxmt9::direct_wire::ChunkPassDag
- * (src/dxmt9/dxmt9_chunk_pass_dag.hpp).
+ * (src/dxmt9/metal/dxmt9_chunk_pass_dag.hpp).
  *
  * Models a TBDR tile renderer across multiple passes (Color RT0, RT1 and
  * Depth/Stencil planes Depth, Stencil) within and across chunk boundaries against

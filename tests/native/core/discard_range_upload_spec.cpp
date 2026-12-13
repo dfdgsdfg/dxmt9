@@ -20,7 +20,7 @@ namespace {
 
 // D3DUSAGE_DYNAMIC / D3DLOCK_DISCARD / D3DLOCK_NOOVERWRITE / D3DLOCK_READONLY
 // raw bit values, matching lockFlagsToCore()'s constants in
-// src/d3d9/device_c_resources.cpp.
+// src/d3d9/provider/device_c_resources.cpp.
 constexpr std::uint32_t kUsageDynamic = 0x00000200u;
 constexpr std::uint32_t kLockDiscard = 0x00002000u;
 constexpr std::uint32_t kLockNoOverwrite = 0x00001000u;
@@ -59,7 +59,7 @@ void testDiscardLockRoutingFollowsEnv() {
 
     // D3DLOCK_DISCARD on a Default+Dynamic buffer zero-fills the whole
     // backing and always locks from offset 0 (Buffer::lock in
-    // src/d3d9/core_buffer.cpp treats DISCARD as "rename the whole
+    // src/d3d9/core/core_buffer.cpp treats DISCARD as "rename the whole
     // buffer"), regardless of the offset requested here. A 32-byte
     // partial-size DISCARD lock is still meaningful: it exercises the
     // range path with lockedOffset_==0, lockedSize_==32 < desc.size==256.

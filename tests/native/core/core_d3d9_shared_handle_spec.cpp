@@ -1,5 +1,5 @@
 // Pure value-level spec for the PE-side shared-handle / user-memory
-// argument-validation helpers in src/d3d9/d3d9_pe_device.cpp:
+// argument-validation helpers in src/d3d9/pe/d3d9_pe_device.cpp:
 //   * validateSharedHandleForTexture       — CreateTexture / CreateCubeTexture
 //                                             / CreateVolumeTexture
 //   * validateSharedHandleForBuffer         — CreateVertexBuffer / CreateIndexBuffer
@@ -80,7 +80,7 @@ constexpr bool kHandle = true;     // pSharedHandle != NULL
 constexpr bool kNoHandle = false;  // pSharedHandle == NULL
 
 // ---------------------------------------------------------------------------
-// Mirrors of the PE-side pure validators (src/d3d9/d3d9_pe_device.cpp).
+// Mirrors of the PE-side pure validators (src/d3d9/pe/d3d9_pe_device.cpp).
 // Kept byte-for-byte equivalent in logic.
 // ---------------------------------------------------------------------------
 

@@ -148,7 +148,7 @@ void countD3D9BufferUnlock(std::uint64_t nanoseconds, std::uint64_t writebackNan
 // rotated, no lock state cleared, retryable HRESULT returned to the app.
 // Buffer::unlock backend-call split (present-pacing-bridge-crossing-decomposition.237
 // R-237.4: decomposes d3d9_buffer_unlock_core_ms, the b->obj->unlock() span above,
-// into its three backend calls in src/d3d9/core_buffer.cpp). Full/range uploads are
+// into its three backend calls in src/d3d9/core/core_buffer.cpp). Full/range uploads are
 // mutually exclusive per unlock (exact-range NOOVERWRITE takes the range path; every
 // other upload takes the full path); unmap always runs. pool is the static_cast<u32>
 // of dxmt9::core::Pool at call time; only Default/Managed get a byte-and-call split,
@@ -178,7 +178,7 @@ void countSurfaceLockShadowCopy(std::uint64_t nanoseconds, std::uint64_t bytes);
 void countD3D9TextureLockRect(std::uint64_t coreNanoseconds, std::uint64_t shadowNanoseconds,
                               std::uint64_t bytes, bool discard);
 // Times the D3DLOCK_DISCARD zero-fill (`storage.bytes.assign(...)`) inside
-// core Texture::lockRect (src/d3d9/core_texture.cpp). Texture::lockRect is
+// core Texture::lockRect (src/d3d9/core/core_texture.cpp). Texture::lockRect is
 // the single non-palettized lockRect body shared by both
 // dxmt9c_texture_lock_rect and dxmt9c_surface_lock_rect (the latter via
 // Surface::lockRect's texture-container delegation), so this one counter

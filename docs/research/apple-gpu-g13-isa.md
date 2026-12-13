@@ -25,7 +25,7 @@ translation choices.
 The ownership boundary remains strict:
 
 - dxmt9 emits **MSL source** (`src/dxmt9/dxmt9_shader_metal_ir.cpp`,
-  `src/dxmt9/dxmt9_ffp_shaders.cpp`, `src/dxmt9/dxmt9_shader_sources.cpp`) and
+  `src/dxmt9/shader/dxmt9_ffp_shaders.cpp`, `src/dxmt9/shader/dxmt9_shader_sources.cpp`) and
   does not emit or patch native AGX machine binaries.
 - G13 ISA behavior is therefore an analytical cost model and offline compiler
   inspection aid, not a public Metal ABI guarantee across Apple GPU

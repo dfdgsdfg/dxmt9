@@ -1290,12 +1290,12 @@ interface implemented by dxmt9.
 - **native test**: `✅` covered by at least one `tests/native/core/*.cpp` spec / `⚠️` partial / `❌` none.
 
 Source anchors are absolute paths in this repo. Source files referenced:
-- `/Users/dididi/workspaces/dxmt9/src/d3d9/d3d9_pe_factory.cpp` (factory)
-- `/Users/dididi/workspaces/dxmt9/src/d3d9/d3d9_pe_device.cpp` (device)
-- `/Users/dididi/workspaces/dxmt9/src/d3d9/d3d9_pe_device_child_surface.cpp` (surface/texture/cube/volumetex/volume)
-- `/Users/dididi/workspaces/dxmt9/src/d3d9/d3d9_pe_device_child_buffer.cpp` (VB/IB)
-- `/Users/dididi/workspaces/dxmt9/src/d3d9/d3d9_pe_device_child_shader.cpp` (VS/PS)
-- `/Users/dididi/workspaces/dxmt9/src/d3d9/d3d9_pe_device_child_misc.cpp` (VertexDecl, Query, StateBlock, SwapChain9Ex)
+- `/Users/dididi/workspaces/dxmt9/src/d3d9/pe/d3d9_pe_factory.cpp` (factory)
+- `/Users/dididi/workspaces/dxmt9/src/d3d9/pe/d3d9_pe_device.cpp` (device)
+- `/Users/dididi/workspaces/dxmt9/src/d3d9/pe/d3d9_pe_device_child_surface.cpp` (surface/texture/cube/volumetex/volume)
+- `/Users/dididi/workspaces/dxmt9/src/d3d9/pe/d3d9_pe_device_child_buffer.cpp` (VB/IB)
+- `/Users/dididi/workspaces/dxmt9/src/d3d9/pe/d3d9_pe_device_child_shader.cpp` (VS/PS)
+- `/Users/dididi/workspaces/dxmt9/src/d3d9/pe/d3d9_pe_device_child_misc.cpp` (VertexDecl, Query, StateBlock, SwapChain9Ex)
 
 ### D.1 IUnknown (3 methods)
 

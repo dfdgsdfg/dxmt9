@@ -1,4 +1,4 @@
-/* src/d3d9/d3d9_pe_exports.cpp — frontend-owned PE export shims.
+/* src/d3d9/pe/d3d9_pe_exports.cpp — frontend-owned PE export shims.
  *
  * Object creation belongs to the D3D9 frontend layer. The win32 bridge stays
  * focused on PE/unix bootstrap and unixlib transport. */

@@ -1,4 +1,4 @@
-/* src/d3d9/d3d9_pe_device_child_misc.cpp — PE-side child COM wrappers
+/* src/d3d9/pe/d3d9_pe_device_child_misc.cpp — PE-side child COM wrappers
  * for IDirect3DVertexDeclaration9, IDirect3DQuery9, IDirect3DStateBlock9
  * and IDirect3DSwapChain9Ex (the non-resource families). */
 

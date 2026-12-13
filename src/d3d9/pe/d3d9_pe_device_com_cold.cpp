@@ -1,4 +1,4 @@
-/* src/d3d9/d3d9_pe_device_com_cold.cpp — D3D9DeviceImpl cold COM surface.
+/* src/d3d9/pe/d3d9_pe_device_com_cold.cpp — D3D9DeviceImpl cold COM surface.
  *
  * The IDirect3DDevice9Ex entry points an app calls at load, on a device
  * reset, or once per resource — not per draw and not per frame: every

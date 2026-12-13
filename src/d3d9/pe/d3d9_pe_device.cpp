@@ -1,4 +1,4 @@
-/* src/d3d9/d3d9_pe_device.cpp — PE-side IDirect3DDevice9Ex ABI owner.
+/* src/d3d9/pe/d3d9_pe_device.cpp — PE-side IDirect3DDevice9Ex ABI owner.
  * QueryInterface deliberately anchors the vtable here alongside the hot
  * state/draw/present definitions. */
 

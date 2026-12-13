@@ -1,5 +1,5 @@
 // Host coverage for the pure part of the wow64 low-4GB shadow-lock block
-// pool (`src/d3d9/device_c_low4gb_pool.hpp`). The real OS-backed allocator
+// pool (`src/d3d9/provider/device_c_low4gb_pool.hpp`). The real OS-backed allocator
 // (`allocateLow4GB`/`freeLow4GB`) lives in `device_c_marshal.cpp` and needs
 // __APPLE__/Wine symbol resolution, so only this policy core — bucket
 // selection, bounded capacity, and hit/miss/eviction accounting — is

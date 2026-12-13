@@ -2,15 +2,15 @@
 EXTENDS Naturals, TLC
 
 \* Formal safety model for Tiers 3 & 4 stateful structures:
-\*  1) `CrossFrameTransientLedger` (`src/dxmt9/dxmt9_cross_frame_elision.hpp`):
+\*  1) `CrossFrameTransientLedger` (`src/dxmt9/metal/dxmt9_cross_frame_elision.hpp`):
 \*     an aspect is eligible for Present-boundary `MTLStoreActionDontCare` only
 \*     when `~everReadBeforeClear /\ streak >= MinFrames`. Any read/load/sample
 \*     before clear permanently sets `everReadBeforeClear = TRUE` and forces
 \*     `MTLStoreActionStore` so temporal history buffers can never be elided.
-\*  2) Layered `MTL4Archive` persistence (`src/dxmt9/dxmt9_shader_archive.mm`,
+\*  2) Layered `MTL4Archive` persistence (`src/dxmt9/pipeline/dxmt9_shader_archive.mm`,
 \*     `dxmt9_archive_prewarm.mm`): cold boot writes base; warm boot with an
 \*     existing base writes only `.delta` and never overwrites/truncates base.
-\*  3) `MTL4CounterHeap` GPU timestamp publication (`src/dxmt9/dxmt9_direct_metal_encoder.mm`):
+\*  3) `MTL4CounterHeap` GPU timestamp publication (`src/dxmt9/metal/dxmt9_direct_metal_encoder.mm`):
 \*     timestamp heap entries are resolved and published before invalidating and
 \*     returning the counter heap to the free pool.
 

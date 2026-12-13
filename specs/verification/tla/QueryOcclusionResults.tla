@@ -16,9 +16,9 @@ EXTENDS Naturals, FiniteSets, TLC
  *   - include/dxmt9/query_occlusion.hpp: OcclusionResult::addSaturated,
  *     OcclusionResult::readableAfterFence, OcclusionScope's immutable 64-slot
  *     membership snapshot;
- *   - src/d3d9/core_resources.cpp: Device::getQueryData and issueQuery's
+ *   - src/d3d9/core/core_resources.cpp: Device::getQueryData and issueQuery's
  *     issue-qualified result/reissue and END receipt path;
- *   - src/dxmt9/dxmt9_command_queue.cpp: setOcclusionScope freezes a source
+ *   - src/dxmt9/metal/dxmt9_command_queue.mm: setOcclusionScope freezes a source
  *     boundary and prepareSlotForPublish carries that frozen scope;
  *   - src/dxmt9/dxmt9_draw_encoder_*: render-pass callback adds one pass
  *     contribution to every frozen result and decrements pending once.

@@ -32,7 +32,7 @@
  *     after re-acquiring the mutex and, if it moved, re-stamp before the
  *     append — a generalization of the existing production
  *     `forceDrawResourceMarkingAfterSplit_` mechanism
- *     (`src/dxmt9/dxmt9_command_queue.cpp`).
+ *     (`src/dxmt9/metal/dxmt9_command_queue.mm`).
  *
  * Before T2a/T2b, the queue mutex supplied these exclusions incidentally; the
  * production contract now relies on HandleArena locking, retainer pins, and
@@ -70,7 +70,7 @@
  *
  * The reclaim gate is modelled FAITHFULLY, not defensively: `Reclaim(r)`
  * tests only `destroyPending[r] /\ lastUsedSeqId[r] <= completedSeqId`, which
- * is exactly `gcArena`'s condition in `src/dxmt9/dxmt9_resource_pool.hpp`.
+ * is exactly `gcArena`'s condition in `src/dxmt9/resources/dxmt9_resource_pool.hpp`.
  * Pins never appear in that gate. They appear one step earlier, in
  * `SetDestroyPending(r)`: a pinned record has refs > 0, so its destructor
  * path cannot run. `PinDiscipline = "Removed"` deletes exactly that premise;
@@ -178,7 +178,7 @@ vars ==
    Shared predicate vocabulary
    ----------------------------------------------------------------
    These two operators are the model half of the shared pure predicates in
-   `src/dxmt9/dxmt9_mark_reclaim_predicates.hpp`. Production code and
+   `src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp`. Production code and
    `tests/native/backend/producer_mark_reclaim_spec.cpp` call the C++ twins by
    the same names, so a TLC trace is mechanically translatable into a native
    step sequence.

@@ -4,7 +4,7 @@
 //
 // Verifies that the row-major 4x4 multiply used by dxmt9's
 // IDirect3DDevice9::MultiplyTransform implementation (see
-// src/d3d9/d3d9_pe_device.cpp MultiplyTransform) matches the D3D9
+// src/d3d9/pe/d3d9_pe_device.cpp MultiplyTransform) matches the D3D9
 // semantics: applying MultiplyTransform(state, &M_new) is equivalent
 // to SetTransform(state, M_current * M_new).
 //

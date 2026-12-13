@@ -1,4 +1,4 @@
-/* src/d3d9/d3d9_pe_factory.cpp — PE-side IDirect3D9 / IDirect3D9Ex COM wrapper.
+/* src/d3d9/pe/d3d9_pe_factory.cpp — PE-side IDirect3D9 / IDirect3D9Ex COM wrapper.
  * All methods delegate to the dxmt9c_factory_* C API. */
 
 #include <array>

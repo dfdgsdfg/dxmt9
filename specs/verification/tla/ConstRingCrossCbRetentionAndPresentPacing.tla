@@ -3,14 +3,14 @@ EXTENDS Naturals, TLC
 
 \* Formal safety model for:
 \*  1) Phase A4: Cross-CB `constRing_` slice retention (`wrapEpoch`,
-\*     `cbReusedEarlierSlice`) in `src/dxmt9/dxmt9_direct_metal_draw.mm` &
+\*     `cbReusedEarlierSlice`) in `src/dxmt9/metal/dxmt9_direct_metal_draw.mm` &
 \*     `dxmt9_direct_metal_encoder.mm`. When CB_k reuses a cached constant bank
 \*     slice written by CB_{k-1} in the same linear ring pass (same `wrapEpoch`),
 \*     CB_k extends its retired span to [0, cursor) so reclaiming CB_{k-1}
 \*     cannot advance `tail` past the slice still read by in-flight CB_k!
 \*  2) Phase B2: Lock-free PE Present pacing (`wirePresentOrdinal` vs
 \*     `completedPresentOrdinal` capped at `MaxLatency = 2`) with strict
-\*     `syncRequired` precedence in `src/d3d9/d3d9_pe_device_recorder.cpp`.
+\*     `syncRequired` precedence in `src/d3d9/pe/d3d9_pe_device_recorder.cpp`.
 
 CONSTANTS
   ExtendSpanOnReuse,

@@ -3,7 +3,7 @@ EXTENDS Integers, TLC
 
 \* Formal safety refinement model for Phase A1:
 \*   - Per-pass MTLFence pool (`CbHazardTracker::kFencePoolSize`, `CbFenceWait`,
-\*     `CbFenceUpdate`) in `src/dxmt9/dxmt9_tbdr_barrier_tracker.hpp`.
+\*     `CbFenceUpdate`) in `src/dxmt9/metal/dxmt9_tbdr_barrier_tracker.hpp`.
 \*   - RAW/WAW `MTL4VisibilityOptionDevice` vs pure WAR `MTL4VisibilityOptionNone`.
 \*   - Intra-encoder fence dedup (`activeEncoderFenceMask_`) vs NEVER skipping
 \*     fence waits across distinct consumer encoders.

@@ -61,11 +61,11 @@ Current `dxmt9` references:
   `experiments/apps/conf-d3d9-buffer/conf_d3d9_buffer.cpp:40`.
 - Current lock-matrix app is
   `experiments/apps/conf-d3d9-lock-matrix/conf_d3d9_lock_matrix.cpp`.
-- Texture lock entry is `src/d3d9/core.cpp:1925`.
-- Surface lock entry is `src/d3d9/core.cpp:2096`.
+- Texture lock entry is `src/d3d9/core/core.cpp:1925`.
+- Surface lock entry is `src/d3d9/core/core.cpp:2096`.
 - C bridge forwards lock flags without much normalization in
-  `src/d3d9/device_c_resources.cpp:185` and
-  `src/d3d9/device_c_resources.cpp:404`.
+  `src/d3d9/provider/device_c_resources.cpp:185` and
+  `src/d3d9/provider/device_c_resources.cpp:404`.
 
 Required test shape:
 
@@ -137,7 +137,7 @@ Recommendation:
 Status:
 
 - `partial` coverage.
-- TSS clamp support is implemented in `src/d3d9/core.cpp`.
+- TSS clamp support is implemented in `src/d3d9/core/core.cpp`.
 - The app is intentionally opt-in until current PE artifacts can be rebuilt from
   source again.
 - `implementation-risk` remains until texcoord/DOTPRODUCT3/Dref shader lowering
@@ -163,7 +163,7 @@ DXVK behavior to mirror:
 
 Current `dxmt9` references:
 
-- Public C entry is `src/d3d9/device_c_factory.cpp:139`.
+- Public C entry is `src/d3d9/provider/device_c_factory.cpp:139`.
 - Core virtual entry is `include/dxmt9/com.hpp:61`.
 - Current implementation hook is `src/d3d9/com.cpp:425`.
 
@@ -205,9 +205,9 @@ Current `dxmt9` references:
 - Backbuffer usage is exercised indirectly by
   `experiments/apps/common/conf-d3d9-fast-sanity.hpp:230`.
 - Current command-queue tracking of the active backbuffer is in
-  `src/dxmt9/dxmt9_command_queue.cpp:236`,
-  `src/dxmt9/dxmt9_command_queue.cpp:245`, and
-  `src/dxmt9/dxmt9_command_queue.cpp:275`.
+  `src/dxmt9/metal/dxmt9_command_queue.mm:236`,
+  `src/dxmt9/metal/dxmt9_command_queue.mm:245`, and
+  `src/dxmt9/metal/dxmt9_command_queue.mm:275`.
 
 Required test shape:
 

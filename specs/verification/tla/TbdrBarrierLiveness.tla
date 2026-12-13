@@ -2,7 +2,7 @@
 EXTENDS Naturals, TLC
 
 \* Formal safety refinement model for `dxmt9::direct_wire::CbHazardTracker`
-\* (`src/dxmt9/dxmt9_tbdr_barrier_tracker.hpp`) on single-queue Metal 4.
+\* (`src/dxmt9/metal/dxmt9_tbdr_barrier_tracker.hpp`) on single-queue Metal 4.
 \*
 \* Models the 3x3 (consumerStage x producerStage) barrier epoch matrix across
 \* RenderPass (Vertex / Fragment stages), dynamic draw-time sampled textures,

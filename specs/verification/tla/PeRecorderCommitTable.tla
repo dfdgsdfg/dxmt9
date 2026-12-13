@@ -1,7 +1,7 @@
 ---- MODULE PeRecorderCommitTable ----
 EXTENDS Naturals, Sequences
 (***************************************************************************
- * Generated from src/d3d9/d3d9_pe_commit_transition.hpp.  Do not hand-edit.
+ * Generated from src/d3d9/pe/d3d9_pe_commit_transition.hpp.  Do not hand-edit.
  * This table is a freshness/isomorphism witness for the PE commit algebra.
  ***************************************************************************)
 CommitRows == <<

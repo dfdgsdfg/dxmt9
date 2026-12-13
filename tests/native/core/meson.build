@@ -91,7 +91,7 @@ test('dxmt9-core-device-coverage-spec', core_device_coverage_spec,
 
 # Factory HRESULT / enum validation parity. Locks the shared
 # dxmt9::com / core::Factory validation contract behind the PE-side
-# IDirect3D9 / IDirect3D9Ex wrapper (src/d3d9/d3d9_pe_factory.cpp):
+# IDirect3D9 / IDirect3D9Ex wrapper (src/d3d9/pe/d3d9_pe_factory.cpp):
 # CheckDeviceType adapter/availability, CheckDeviceMultiSampleType NONE
 # quality level + unsupported sample-count rejection, and Ex
 # adapter-ordinal validation (EnumAdapterModesEx /
@@ -225,7 +225,7 @@ test('dxmt9-resource-format-boundary-spec', resource_format_boundary_spec,
 # G2-D unknown-disposition audit follow-up: regression guard for the
 # IDirect3DBaseTexture9::GenerateMipSubLevels promotion across Texture,
 # CubeTexture, and VolumeTexture (PE wrappers in
-# src/d3d9/d3d9_pe_device_child_surface.cpp). Exercises the C ABI
+# src/d3d9/pe/d3d9_pe_device_child_surface.cpp). Exercises the C ABI
 # (dxmt9c_texture_generate_mip_sublevels) and the AUTOGENMIPMAP usage
 # round-trip the PE-side gate depends on.
 core_d3d9_generate_mipmaps_spec = executable(
@@ -288,7 +288,7 @@ test('dxmt9-core-d3d9-multiply-transform-spec', core_d3d9_multiply_transform_spe
      env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Wine-free native coverage of IDirect3DDevice9::ProcessVertices
-# (src/d3d9/d3d9_pe_process_vertices.cpp), the fixed-function
+# (src/d3d9/pe/d3d9_pe_process_vertices.cpp), the fixed-function
 # WORLD*VIEW*PROJ + viewport map, the XYZRHW output contract (rhw = 1/w,
 # including the w==0 fallback and the D3DRS_CLIPPING z-clamp), the simple-VS
 # interpreter's composition rule (no implicit transform is applied to either
@@ -318,7 +318,7 @@ test('dxmt9-core-d3d9-process-vertices-spec', core_d3d9_process_vertices_spec,
 # and query GetDataSize per-type sizes (test_query_get_data_size_policy /
 # occlusion_query_public_sizes / timestamp_query_public_sizes). Pure
 # value-level pins on the PE-side validators in
-# src/d3d9/d3d9_pe_device.cpp (pePresentParamsHResult /
+# src/d3d9/pe/d3d9_pe_device.cpp (pePresentParamsHResult /
 # peResetExModeHResult / peNormalizeBackBufferCount /
 # peQueryDataSizeForType) — d3d9_pe_device.cpp is a Windows-only TU so
 # the helpers are mirrored here at value level.
@@ -334,7 +334,7 @@ test('dxmt9-core-d3d9-device-validation-spec', core_d3d9_device_validation_spec,
      env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Pure value-level pin on the PE-side recorder-lock resolution predicate
-# (dxmt9PeRecorderLockRequired in src/d3d9/d3d9_pe_device.cpp) that gates
+# (dxmt9PeRecorderLockRequired in src/d3d9/pe/d3d9_pe_device.cpp) that gates
 # whether recorderMutex_ is taken on the hot PE-append path: flag x env ->
 # locked/unlocked. d3d9_pe_device.cpp is a Windows-only TU so the predicate
 # is mirrored here at value level.
@@ -350,7 +350,7 @@ test('dxmt9-core-d3d9-recorder-lock-spec', core_d3d9_recorder_lock_spec,
      env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'])
 
 # Pure bookkeeping pin on the wow64 low-4GB shadow-lock block pool
-# (src/d3d9/device_c_low4gb_pool.hpp): bucket sizing, hit/miss/eviction
+# (src/d3d9/provider/device_c_low4gb_pool.hpp): bucket sizing, hit/miss/eviction
 # accounting, and the per-bucket/total-byte caps. The real OS-backed
 # allocator (allocateLow4GB/freeLow4GB in device_c_marshal.cpp) needs
 # __APPLE__/Wine symbol resolution and is not host-testable, so only this
@@ -384,7 +384,7 @@ test('dxmt9-low4gb-texture-backing-prop-spec', low4gb_texture_backing_prop_spec,
 # Wine D3D9 behavioral oracle: shared-handle / user-memory argument
 # validation (test_shared_handle_policy / test_ex_shared_handle_policy).
 # Pure value-level pins on the PE-side validators in
-# src/d3d9/d3d9_pe_device.cpp (validateSharedHandleForTexture /
+# src/d3d9/pe/d3d9_pe_device.cpp (validateSharedHandleForTexture /
 # validateSharedHandleForBuffer / validateSharedHandleForSurface /
 # validateSharedHandleForDefaultSurface) — d3d9_pe_device.cpp is a
 # Windows-only TU so the helpers are mirrored here at value level.

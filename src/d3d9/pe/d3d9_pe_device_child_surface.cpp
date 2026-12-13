@@ -1,4 +1,4 @@
-/* src/d3d9/d3d9_pe_device_child_surface.cpp — PE-side child COM wrappers
+/* src/d3d9/pe/d3d9_pe_device_child_surface.cpp — PE-side child COM wrappers
  * for IDirect3DSurface9, IDirect3DTexture9, IDirect3DCubeTexture9,
  * IDirect3DVolumeTexture9 (and the inner IDirect3DVolume9 helper). */
 

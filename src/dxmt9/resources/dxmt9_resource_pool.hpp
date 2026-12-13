@@ -22,7 +22,7 @@
 //    therefore stamp retained objects with a seqId while holding no queue
 //    lock.
 //
-//    Three production callers use it (`src/dxmt9/dxmt9_command_queue.cpp`):
+//    Three production callers use it (`src/dxmt9/metal/dxmt9_command_queue.mm`):
 //      - strict arena publication, which pins the ticket/source transaction,
 //        releases the queue scheduling lock, and stamps with that ticket's
 //        exact seqId;

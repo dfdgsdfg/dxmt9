@@ -1,7 +1,7 @@
 ---- MODULE DirectBindingShadowRefinement ----
 (*
  * Refinement model for dxmt9::direct_wire::DirectBindingShadow
- * (src/dxmt9/dxmt9_direct_binding_shadow.hpp).
+ * (src/dxmt9/metal/dxmt9_direct_binding_shadow.hpp).
  *
  * Models per-pass encoder shadow invalidation, SetBuffer / SetOffset / Skip
  * transitions for stream0 & constant buffers, texture/PSO shadow dedup, and

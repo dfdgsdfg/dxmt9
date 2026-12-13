@@ -1,5 +1,5 @@
 // Pure value-level, Wine-free spec for IDirect3DDevice9::ProcessVertices
-// (src/d3d9/d3d9_pe_process_vertices.cpp).
+// (src/d3d9/pe/d3d9_pe_process_vertices.cpp).
 //
 // Why a value-level spec, and why this is the FIRST native coverage of
 // ProcessVertices:
@@ -55,7 +55,7 @@ using namespace dxmt9::core::spec;
 namespace {
 
 // ---------------------------------------------------------------------------
-// Mirrors of src/d3d9/d3d9_pe_process_vertices.cpp's pure value-level core.
+// Mirrors of src/d3d9/pe/d3d9_pe_process_vertices.cpp's pure value-level core.
 // ---------------------------------------------------------------------------
 
 struct Mat4 {
