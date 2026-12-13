@@ -189,6 +189,14 @@ HRESULT Factory::checkDeviceFormat(size_t adapterIndex, Format format, u32 usage
   if (adapterIndex >= adapters_.size()) {
     return D3DERR_INVALIDCALL;
   }
+  // Align with NVIDIA D3D9 hardware / D9VK (`m_dfSupport = !isNvidia`):
+  // NVIDIA GPUs expose D24X8/D24S8/D16 hardware shadow PCF instead of ATI's
+  // DF16/DF24 pseudo-formats. Non-NVIDIA adapters (e.g. AMD via
+  // DXMT_ADAPTER_VENDOR_ID=0x1002) continue to expose DF16/DF24.
+  if ((format == Format::DF16 || format == Format::DF24) &&
+      parseEnvU32Auto("DXMT_ADAPTER_VENDOR_ID").value_or(0x10deu) == 0x10deu) {
+    return D3DERR_NOTAVAILABLE;
+  }
   return formatSupportsUsage(format, usage, limits_) ? D3D_OK : D3DERR_NOTAVAILABLE;
 }
 

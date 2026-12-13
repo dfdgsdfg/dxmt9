@@ -412,6 +412,7 @@ private:
   struct DirectSamplerKey {
     std::array<std::uint32_t, 13> states{};
     std::uint32_t lodBits = 0;
+    bool depthCompare = false;
     bool operator==(const DirectSamplerKey&) const = default;
   };
   static_assert(std::tuple_size_v<decltype(DirectEncodeState::samplerStates)::value_type> == 14u,
@@ -424,6 +425,8 @@ private:
         h *= 1099511628211ull;
       }
       h ^= k.lodBits;
+      h *= 1099511628211ull;
+      h ^= k.depthCompare ? 1ull : 0ull;
       h *= 1099511628211ull;
       return static_cast<std::size_t>(h ^ (h >> 33));
     }

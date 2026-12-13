@@ -71,7 +71,7 @@ Each dxmt9 value is one `perf` run. Measurement modes:
 
 | Scene     | API / backend                       | Min FPS | Average FPS | Max FPS |
 | --------- | ----------------------------------- | ------: | ----------: | ------: |
-| Day       | D3D9 / dxmt9 / Metal                | `14.0`  | `36.0`      | `66.6`  |
+| Day       | D3D9 / dxmt9 / Metal                | `12.5`  | `37.0`      | `71.7`  |
 | Day       | D3D9 / WineD3D / OpenGL (Sikarugir) | `6.3`   | `23.4`      | `60.8`  |
 | Day       | D3D9 / D9VK / MoltenVK 1.4.1        | `2.9`   | `30.4`      | `76.6`  |
 | Night     | D3D9 / dxmt9 / Metal                | `5.8`   | `27.8`      | `63.4`  |
@@ -86,9 +86,9 @@ Each dxmt9 value is one `perf` run. Measurement modes:
 
 The dxmt9 rows were refreshed 2026-12-13 (Night/Rain/Sunshafts with no engine
 thread limit and 3-minute cooldowns; Day refreshed after the fullscreen-overwrite
-load elision, Direct AIR FP16, per-stage IR/AIR cache, and ThinLTO pass with
-`-max-threads 2` and `snd_targets=16` to avoid X-Ray worker/OpenAL contention
-under Rosetta 2) and the WineD3D/D9VK rows retain the
+load elision, Direct AIR FP16, per-stage IR/AIR cache, PE hot-path diet, NVIDIA
+`HWDST/PCF` hardware shadow-compare, and ThinLTO pass with `-max-threads 2` and
+`snd_targets=16` to avoid X-Ray worker/OpenAL contention under Rosetta 2) and the WineD3D/D9VK rows retain the
 2026-08-31 baselines on the same M1 system with the High preset,
 `renderer_r2.5`, and a 1280x720 window. Each row is one `perf` run and uses the
 benchmark-owned `.result` statistics. The WineD3D rows use the pristine

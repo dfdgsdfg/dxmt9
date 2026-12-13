@@ -696,14 +696,13 @@ public:
         return D3DERR_NOTAVAILABLE;
       }
     }
-    /* vendor_policy_fetch4_caps: sampleable-depth (USAGE_DEPTHSTENCIL on
-         * a TEXTURE resource) for D24S8 must report NOTAVAILABLE so apps
-         * fall off the FETCH4 fast path. dxmt9 does not implement
-         * depth-as-texture sampling. */
+    /* Hardware shadow depth textures (D24S8/D24X8/D16/D32/D24FS8) are supported
+     * via Metal depth2d<float>::sample_compare (MTLCompareFunctionLessEqual).
+     * Unsupported/lockable-only depth formats still report NOTAVAILABLE for
+     * D3DRTYPE_TEXTURE + D3DUSAGE_DEPTHSTENCIL. */
     if (rtype == D3DRTYPE_TEXTURE && (usage & D3DUSAGE_DEPTHSTENCIL) &&
-        (fmt == D3DFMT_D24S8 || fmt == D3DFMT_D24X8 || fmt == D3DFMT_D16 || fmt == D3DFMT_D32 ||
-         fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 || fmt == D3DFMT_D24FS8 ||
-         fmt == D3DFMT_D32F_LOCKABLE || fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE)) {
+        (fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 || fmt == D3DFMT_D32F_LOCKABLE ||
+         fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE)) {
       dxmt9FactoryDebugLog("CheckDeviceFormat -> depth-as-texture NOTAVAILABLE fmt=%u",
                            (unsigned)fmt);
       return D3DERR_NOTAVAILABLE;

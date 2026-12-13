@@ -515,28 +515,48 @@ inline void ValidatedConstWrite<ElemSize>::applyNonEmpty(ConstShadow& shadow, st
                                                          std::uint32_t end, const void* data) {
   const std::uint32_t count = end - start;
   const std::size_t needed = static_cast<std::size_t>(end) * ElemSize;
-  if (shadow.values.size() < needed) shadow.values.resize(needed);
+  if (__builtin_expect(shadow.values.size() < needed, 0)) {
+    if (!shadow.values.usingOverflow_ && needed <= InlineConstByteStorage::kInlineBytes) {
+      std::memset(shadow.values.inlineBuf_.data() + shadow.values.size_, 0,
+                  needed - shadow.values.size_);
+      shadow.values.size_ = needed;
+    } else {
+      shadow.values.resize(needed);
+    }
+  }
 
   // Storage is stable after materialization: the loop neither grows
   // storage nor calls out. Keep these borrows local to this one write.
-  auto* const values = shadow.values.data();
-  const auto* source = static_cast<const std::uint8_t*>(data);
+  auto* dst = shadow.values.data() + static_cast<std::size_t>(start) * ElemSize;
+  const auto* src = static_cast<const std::uint8_t*>(data);
   std::uint32_t firstChanged = count;
   std::uint32_t lastChanged = 0u;
-  for (std::uint32_t i = 0u; i < count; ++i) {
-    const std::uint32_t reg = start + i;
-    const std::size_t offset = static_cast<std::size_t>(reg) * ElemSize;
-    // Apply materializes before comparing: newly grown zero-filled
-    // registers keep the generic reducer's zero-extension dirty behavior.
-    const bool equals = constShadowFixedElemEquals<ElemSize>(
-        values + offset, source + static_cast<std::size_t>(i) * ElemSize);
-    if (!kConstShadowLiveWritesChangedValue || equals) continue;
-
-    const auto* element = source + static_cast<std::size_t>(i) * ElemSize;
-    constShadowFixedElemCopy<ElemSize>(values + offset, element);
-    shadow.markDirty(reg);
-    firstChanged = std::min(firstChanged, i);
-    lastChanged = i + 1u;
+  if constexpr (kConstShadowLiveWritesChangedValue) {
+    for (std::uint32_t i = 0u; i < count; ++i, dst += ElemSize, src += ElemSize) {
+      if constexpr (ElemSize == 16u) {
+#if defined(__SSE2__)
+        const __m128i b = _mm_loadu_si128(reinterpret_cast<const __m128i*>(src));
+        const __m128i a = _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst));
+        if (_mm_movemask_epi8(_mm_cmpeq_epi32(a, b)) == 0xffff) continue;
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dst), b);
+#elif defined(__ARM_NEON)
+        const uint32x4_t b = vld1q_u32(reinterpret_cast<const std::uint32_t*>(src));
+        const uint32x4_t a = vld1q_u32(reinterpret_cast<const std::uint32_t*>(dst));
+        if (vmaxvq_u32(veorq_u32(a, b)) == 0u) continue;
+        vst1q_u32(reinterpret_cast<std::uint32_t*>(dst), b);
+#else
+        if (constShadowFixedElemEquals<16u>(dst, src)) continue;
+        constShadowFixedElemCopy<16u>(dst, src);
+#endif
+      } else {
+        const std::uint32_t sv = constShadowFixedLoadWord(src);
+        if (constShadowFixedLoadWord(dst) == sv) continue;
+        constShadowFixedStoreWord(dst, sv);
+      }
+      shadow.markDirty(start + i);
+      if (firstChanged == count) firstChanged = i;
+      lastChanged = i + 1u;
+    }
   }
 
   // count is outside the visited index range, so it also represents the

@@ -337,6 +337,12 @@ struct FixedTransformTable {
 // Unified live+pending storage backed by a single value array so PeHotStateShadow
 // never stores duplicate 21+ KB state copies while live & pending remain independent
 // occupancy domains.
+enum class SplitStateFastSetStatus : std::uint8_t {
+  Unchanged,
+  Applied,
+  NeedBarrier,
+};
+
 template <std::size_t Slots>
 struct SplitFixedStateTable {
   FixedStateTable<Slots> live{};
@@ -346,6 +352,30 @@ struct SplitFixedStateTable {
   static constexpr bool valid(std::uint32_t slot) noexcept { return slot < Slots; }
   static constexpr std::uint64_t bit(std::uint32_t slot) noexcept { return 1ull << (slot & 63u); }
   static constexpr std::size_t word(std::uint32_t slot) noexcept { return slot >> 6; }
+  SplitStateFastSetStatus trySetLiveAndPending(std::uint32_t slot, std::uint32_t value,
+                                               std::uint32_t maxPending) noexcept {
+    if (__builtin_expect(!valid(slot), 0)) return SplitStateFastSetStatus::Unchanged;
+    const auto w = word(slot);
+    const auto b = bit(slot);
+    const bool livePresent = (live.occupied[w] & b) != 0u;
+    if (livePresent && live.values[slot] == value) {
+      return SplitStateFastSetStatus::Unchanged;
+    }
+    const bool pendingPresent = (pendingOccupied[w] & b) != 0u;
+    if (__builtin_expect(!pendingPresent && pendingCount >= maxPending, 0)) {
+      return SplitStateFastSetStatus::NeedBarrier;
+    }
+    if (!livePresent) {
+      live.occupied[w] |= b;
+      ++live.count;
+    }
+    if (!pendingPresent) {
+      pendingOccupied[w] |= b;
+      ++pendingCount;
+    }
+    live.values[slot] = value;
+    return SplitStateFastSetStatus::Applied;
+  }
   bool pendingContains(std::uint32_t slot) const noexcept {
     return valid(slot) && (pendingOccupied[word(slot)] & bit(slot)) != 0u;
   }
@@ -420,6 +450,36 @@ struct SplitFixedStateMatrix {
   }
   static constexpr std::uint64_t bit(std::uint32_t slot) noexcept { return 1ull << (slot & 63u); }
   static constexpr std::size_t word(std::uint32_t slot) noexcept { return slot >> 6; }
+  SplitStateFastSetStatus trySetLiveAndPending(std::uint32_t row, std::uint32_t slot,
+                                               std::uint32_t value,
+                                               std::uint32_t maxPending) noexcept {
+    if (__builtin_expect(!valid(row, slot), 0)) return SplitStateFastSetStatus::Unchanged;
+    const auto w = word(slot);
+    const auto b = bit(slot);
+    auto& liveRow = live.rows[row];
+    const bool livePresent = (liveRow.occupied[w] & b) != 0u;
+    if (livePresent && liveRow.values[slot] == value) {
+      return SplitStateFastSetStatus::Unchanged;
+    }
+    const bool pendingPresent = (pendingOccupied[row][w] & b) != 0u;
+    if (__builtin_expect(!pendingPresent && pendingCount >= maxPending, 0)) {
+      return SplitStateFastSetStatus::NeedBarrier;
+    }
+    const auto rowBit = std::uint32_t{1} << row;
+    if (!livePresent) {
+      liveRow.occupied[w] |= b;
+      ++liveRow.count;
+      ++live.count;
+      live.nonEmptyRowMask |= rowBit;
+    }
+    if (!pendingPresent) {
+      pendingOccupied[row][w] |= b;
+      ++pendingCount;
+      pendingNonEmptyRowMask |= rowBit;
+    }
+    liveRow.values[slot] = value;
+    return SplitStateFastSetStatus::Applied;
+  }
   bool pendingContains(std::uint32_t row, std::uint32_t slot) const noexcept {
     return valid(row, slot) && (pendingOccupied[row][word(slot)] & bit(slot)) != 0u;
   }
@@ -2301,15 +2361,45 @@ public:
       shadow_.LiveShadow::renderStates_.setBoth(rawSlot(key), value);
       shadow_.bumpPendingGeneration();
     }
+    SplitStateFastSetStatus trySetRenderStateFast(RenderStateSlot key, std::uint32_t value,
+                                                  std::uint32_t maxPending) noexcept {
+      const auto status =
+          shadow_.LiveShadow::renderStates_.trySetLiveAndPending(rawSlot(key), value, maxPending);
+      if (status == SplitStateFastSetStatus::Applied) {
+        shadow_.bumpPendingGeneration();
+      }
+      return status;
+    }
     void setTextureStageState(TextureStageIndex stage, TextureStageStateType type,
                               std::uint32_t value) noexcept {
       shadow_.LiveShadow::textureStageStates_.setBoth(rawSlot(stage), rawSlot(type), value);
       shadow_.bumpPendingGeneration();
     }
+    SplitStateFastSetStatus trySetTextureStageStateFast(TextureStageIndex stage,
+                                                        TextureStageStateType type,
+                                                        std::uint32_t value,
+                                                        std::uint32_t maxPending) noexcept {
+      const auto status = shadow_.LiveShadow::textureStageStates_.trySetLiveAndPending(
+          rawSlot(stage), rawSlot(type), value, maxPending);
+      if (status == SplitStateFastSetStatus::Applied) {
+        shadow_.bumpPendingGeneration();
+      }
+      return status;
+    }
     void setSamplerState(SamplerIndex sampler, SamplerStateType type,
                          std::uint32_t value) noexcept {
       shadow_.LiveShadow::samplerStates_.setBoth(rawSlot(sampler), rawSlot(type), value);
       shadow_.bumpPendingGeneration();
+    }
+    SplitStateFastSetStatus trySetSamplerStateFast(SamplerIndex sampler, SamplerStateType type,
+                                                   std::uint32_t value,
+                                                   std::uint32_t maxPending) noexcept {
+      const auto status = shadow_.LiveShadow::samplerStates_.trySetLiveAndPending(
+          rawSlot(sampler), rawSlot(type), value, maxPending);
+      if (status == SplitStateFastSetStatus::Applied) {
+        shadow_.bumpPendingGeneration();
+      }
+      return status;
     }
     void setTransform(TransformState key, const D9CMatrix& value) noexcept {
       shadow_.LiveShadow::transforms_.setBoth(rawSlot(key), value);

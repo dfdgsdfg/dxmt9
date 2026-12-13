@@ -561,6 +561,8 @@ struct IrAbiContract {
   u16 x8AlphaOneTextureMask = 0u;
   u16 sampledDepthTextureMask = 0u;
   u16 sampledDepthUsedMask = 0u;
+  u16 shadowCompareMask = 0u;
+  u16 shadowCompareUsedMask = 0u;
   u16 boundTextureMask = 0xffffu;
   bool samplerLodBias = false;
   bool unboundTextureFallback = false;

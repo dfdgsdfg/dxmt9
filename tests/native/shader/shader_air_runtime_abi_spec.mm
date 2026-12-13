@@ -2096,6 +2096,240 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   std::cout << "  Direct AIR FP16 (halfSampleSafeMask + _pp ALU) & Per-Stage IR/AIR Cache: PASS\n";
 }
 
+void testHardwareShadowCompareDirectAirAndMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  // VS 3.0: pass pos v0 -> o0, color v1 -> o1, full float4 projected shadow coord v2 -> o2.
+  const std::vector<u32> vsBc = {
+      makeVersionToken(true, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 2u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 2u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_TEXCRDOUT, 2u),
+      makeSrc(kD3DSPR_INPUT, 2u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+
+  // PS 3.0: texldp r0, v1, s0; mov oC0, r0
+  std::vector<u32> psBc = {
+      makeVersionToken(false, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u, 2u),
+      makeDst(kD3DSPR_SAMPLER, 0u),
+      makeInst(kD3DSIO_TEX, 3u, 1u /* D3DSI_TEXLD_PROJECT */),
+      makeDst(kD3DSPR_TEMP, 0u),
+      makeSrc(kD3DSPR_INPUT, 1u),
+      makeSrc(kD3DSPR_SAMPLER, 0u),
+      makeInst(kD3DSIO_MOV, 2u),
+      makeDst(kD3DSPR_COLOROUT, 0u),
+      makeSrc(kD3DSPR_TEMP, 0u),
+      makeInst(kD3DSIO_END, 0u),
+  };
+
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ctx.vertexShader = makeShaderRef(0x54a00001u, vsBc);
+  ctx.pixelShader = makeShaderRef(0x54a00002u, psBc);
+  ctx.textures[0] = true;
+  ctx.textureTypes[0] = dxmt9::core::TextureType::TwoD;
+  ctx.sampledDepthTextureMask = 1u;
+  ctx.shadowCompareMask = 1u;
+  ctx.fogActive = false;
+  ctx.alphaTestActive = false;
+  ctx.useStageInVertexFetch = true;
+  ctx.vsOutLayout.color = true;
+  ctx.vsOutLayout.texcoordMask = 1u;
+  ctx.vsOutLayout.texcoordWidth[0] = 4u;
+  ctx.vertexDecl.elements = {
+      {0u, 0u, 3u, 0u, 0u, 0u},
+      {0u, 16u, 3u, 0u, 10u, 0u},
+      {0u, 32u, 3u, 0u, 5u, 0u},
+  };
+  ctx.vertexDescriptor.attributeCount = 3u;
+  for (u8 i = 0u; i < 3u; ++i) {
+    ctx.vertexDescriptor.attributes[i] = dxmt9::shaders::VertexAttributeDesc{
+        i, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, static_cast<u16>(i * 16u)};
+  }
+  ctx.vertexDescriptor.layoutCount = 1u;
+  ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+      1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+
+  auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+  auto psDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  IrModule psIr = lowerD3dbcToSsaIr(psDec);
+  optimizeSsaIr(vsIr);
+  optimizeSsaIr(psIr);
+  lowerRuntimeAbi(vsIr, &vsDec, ctx);
+  lowerRuntimeAbi(psIr, &psDec, ctx);
+
+  const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  const auto psAir = emitSsaIrToMetallib(psIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  check(vsAir.has_value() && psAir.has_value(),
+        "ShadowCompare AIR emit failed: " + (psAir ? "" : psAir.error()));
+  const std::string vsMsl =
+      dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx).value();
+  const std::string psMsl =
+      dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx).value();
+  check(psMsl.find(".sample_compare(") != std::string::npos,
+        "ShadowCompare MSL must emit .sample_compare(...)");
+
+  NSError* err = nil;
+  auto loadAir = [&](const std::vector<u8>& bytes) -> id<MTLLibrary> {
+    dispatch_data_t d = dispatch_data_create(bytes.data(), bytes.size(), nullptr,
+                                             DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    id<MTLLibrary> lib = [dev newLibraryWithData:d error:&err];
+    check(lib != nil, "ShadowCompare AIR newLibraryWithData failed: " +
+                          std::string(err ? [[err localizedDescription] UTF8String] : ""));
+    return lib;
+  };
+  id<MTLRenderPipelineState> mslPso = compileRuntimeMslPso(dev, vsMsl, psMsl, ctx);
+  MTLVertexDescriptor* vdesc = [MTLVertexDescriptor vertexDescriptor];
+  for (u8 i = 0u; i < 3u; ++i) {
+    vdesc.attributes[i].format = MTLVertexFormatFloat4;
+    vdesc.attributes[i].offset = i * 16u;
+    vdesc.attributes[i].bufferIndex = 1;
+  }
+  vdesc.layouts[1].stride = sizeof(Vertex);
+  vdesc.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  MTLRenderPipelineDescriptor* rpd = [MTLRenderPipelineDescriptor new];
+  rpd.vertexFunction = [loadAir(vsAir->metallibBytes) newFunctionWithName:@"dxmt9_vs"];
+  rpd.fragmentFunction = [loadAir(psAir->metallibBytes) newFunctionWithName:@"dxmt9_fs"];
+  rpd.vertexDescriptor = vdesc;
+  rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+  id<MTLRenderPipelineState> airPso = [dev newRenderPipelineStateWithDescriptor:rpd error:&err];
+  check(airPso != nil, "ShadowCompare AIR PSO compile failed: " +
+                           std::string(err ? [[err localizedDescription] UTF8String] : ""));
+
+  // Create a Depth32Float_Stencil8 shadow map cleared to depth = 0.5f.
+  MTLTextureDescriptor* depthTd =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8
+                                                         width:16
+                                                        height:16
+                                                     mipmapped:NO];
+  depthTd.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  depthTd.storageMode = MTLStorageModePrivate;
+  id<MTLTexture> shadowDepthTex = [dev newTextureWithDescriptor:depthTd];
+  {
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* clearRp = [MTLRenderPassDescriptor renderPassDescriptor];
+    clearRp.depthAttachment.texture = shadowDepthTex;
+    clearRp.depthAttachment.loadAction = MTLLoadActionClear;
+    clearRp.depthAttachment.storeAction = MTLStoreActionStore;
+    clearRp.depthAttachment.clearDepth = 0.5;
+    clearRp.stencilAttachment.texture = shadowDepthTex;
+    clearRp.stencilAttachment.loadAction = MTLLoadActionClear;
+    clearRp.stencilAttachment.storeAction = MTLStoreActionStore;
+    clearRp.stencilAttachment.clearStencil = 0;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:clearRp];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+  }
+
+  MTLSamplerDescriptor* cmpSampDesc = [MTLSamplerDescriptor new];
+  cmpSampDesc.minFilter = MTLSamplerMinMagFilterLinear;
+  cmpSampDesc.magFilter = MTLSamplerMinMagFilterLinear;
+  cmpSampDesc.mipFilter = MTLSamplerMipFilterNotMipmapped;
+  cmpSampDesc.compareFunction = MTLCompareFunctionLessEqual;
+  cmpSampDesc.maxAnisotropy = 1;
+  id<MTLSamplerState> cmpSamp = [dev newSamplerStateWithDescriptor:cmpSampDesc];
+
+  auto runCase = [&](id<MTLRenderPipelineState> pso, float refZ) -> std::array<u8, 4> {
+    MTLTextureDescriptor* rtTd =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                           width:8
+                                                          height:8
+                                                       mipmapped:NO];
+    rtTd.usage = MTLTextureUsageRenderTarget;
+    rtTd.storageMode = MTLStorageModeShared;
+    id<MTLTexture> rt = [dev newTextureWithDescriptor:rtTd];
+    // Projected shadow coord in texcoord0 (v2): (u*w, v*w, refZ*w, w) with w=2.0f -> uv=(0.5, 0.5), z=refZ.
+    const Vertex verts[3] = {
+        {{-1.f, -1.f, 0.f, 1.f}, {1.f, 1.f, 1.f, 1.f}, {1.0f, 1.0f, refZ * 2.0f, 2.0f}},
+        {{3.f, -1.f, 0.f, 1.f}, {1.f, 1.f, 1.f, 1.f}, {1.0f, 1.0f, refZ * 2.0f, 2.0f}},
+        {{-1.f, 3.f, 0.f, 1.f}, {1.f, 1.f, 1.f, 1.f}, {1.0f, 1.0f, refZ * 2.0f, 2.0f}},
+    };
+    id<MTLBuffer> vb = [dev newBufferWithBytes:verts
+                                        length:sizeof(verts)
+                                       options:MTLResourceStorageModeShared];
+    HostVsConsts vsC{};
+    HostPsConsts psC{};
+    id<MTLBuffer> vsBuf = [dev newBufferWithBytes:&vsC
+                                           length:sizeof(vsC)
+                                          options:MTLResourceStorageModeShared];
+    id<MTLBuffer> psBuf = [dev newBufferWithBytes:&psC
+                                           length:sizeof(psC)
+                                          options:MTLResourceStorageModeShared];
+    HostProgVsFixup ffpVs{};
+    HostFfpPsConsts ffpPs{};
+    HostDrawVolatile dv{};
+    HostFsVolatile fsv{};
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = rt;
+    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    rp.colorAttachments[0].clearColor = MTLClearColorMake(0.2, 0.2, 0.2, 1.0);
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vb offset:0 atIndex:1];
+    [enc setVertexBuffer:vsBuf offset:0 atIndex:0];
+    [enc setVertexBytes:&dv length:sizeof(dv) atIndex:2];
+    [enc setVertexBytes:&ffpVs length:sizeof(ffpVs) atIndex:3];
+    [enc setFragmentBuffer:psBuf offset:0 atIndex:0];
+    [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:2];
+    [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:3];
+    [enc setFragmentTexture:shadowDepthTex atIndex:0];
+    [enc setFragmentSamplerState:cmpSamp atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    std::array<u8, 4> px{};
+    [rt getBytes:px.data() bytesPerRow:8 * 4 fromRegion:MTLRegionMake2D(4, 4, 1, 1) mipmapLevel:0];
+    return px;
+  };
+
+  const auto mslLit = runCase(mslPso, 0.25f);
+  const auto airLit = runCase(airPso, 0.25f);
+  const auto mslShad = runCase(mslPso, 0.75f);
+  const auto airShad = runCase(airPso, 0.75f);
+  check(mslLit[0] == 255u && mslLit[1] == 255u && mslLit[2] == 255u && mslLit[3] == 255u,
+        "MSL shadow_compare lit pixel expected 255");
+  check(airLit == mslLit, "Direct AIR shadow_compare lit pixel must match MSL");
+  check(mslShad[0] == 0u && mslShad[1] == 0u && mslShad[2] == 0u && mslShad[3] == 255u,
+        "MSL shadow_compare shadowed pixel expected 0");
+  check(airShad == mslShad, "Direct AIR shadow_compare shadowed pixel must match MSL");
+  std::cout << "  Hardware Shadow Compare (D24X8 sample_compare) Direct AIR vs MSL GPU Parity: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -2113,6 +2347,7 @@ int main() {
       testDirectAirBankedFloatAndCompactIntParity(dev);
       testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(dev, q);
       testDirectAirFp16AndStageCacheReuse(dev, q);
+      testHardwareShadowCompareDirectAirAndMslParity(dev, q);
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";

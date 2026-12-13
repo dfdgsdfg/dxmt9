@@ -34,6 +34,11 @@ struct ShaderSourceContext {
   // the D3D9 float4 contract.  The mask is resolved from the pool at PSO
   // construction time; zero is the ordinary color-texture path.
   std::uint32_t sampledDepthTextureMask = 0;
+  // Fragment sampler stages bound to hardware PCF depth textures
+  // (D24X8/D24S8/D16/D32/D24FS8). Subset of sampledDepthTextureMask that uses
+  // depth2d<float>::sample_compare with MTLCompareFunctionLessEqual and
+  // clamped reference coord.z (NVIDIA HWSMAP).
+  std::uint16_t shadowCompareMask = 0u;
   std::uint32_t sampleCount = 1;
   std::uint32_t clipPlaneMask = 0;
   bool unboundTextureFallback = false;

@@ -266,20 +266,43 @@ void testVendorDepthPseudoFormats() {
             "DF24 backend pixel format mirrors INTZ's Depth32Float target");
   }
 
-  // CheckDeviceFormat: like INTZ, depth-stencil texture usage succeeds
-  // and color render-target usage is rejected.
+  // CheckDeviceFormat: NVIDIA (0x10de default) rejects ATI DF16/DF24 (matching
+  // D9VK `m_dfSupport = !isNvidia`), while non-NVIDIA adapters (e.g. AMD 0x1002)
+  // advertise DF16/DF24 for depth-stencil usage and reject color render-target usage.
   BackendLimits limits{};
   limits.supportsDepth24Stencil8 = true;
   limits.supportsDepth32FloatStencil8 = true;
-  Factory factory(limits);
-  checkEq(factory.checkDeviceFormat(0, Format::DF16, UsageDepthStencil), D3D_OK,
-          "DF16 depth-stencil texture support");
-  checkEq(factory.checkDeviceFormat(0, Format::DF24, UsageDepthStencil), D3D_OK,
-          "DF24 depth-stencil texture support");
-  checkEq(factory.checkDeviceFormat(0, Format::DF16, UsageRenderTarget), D3DERR_NOTAVAILABLE,
-          "DF16 color render-target usage rejected");
-  checkEq(factory.checkDeviceFormat(0, Format::DF24, UsageRenderTarget), D3DERR_NOTAVAILABLE,
-          "DF24 color render-target usage rejected");
+  {
+    Factory nvFactory(limits);
+    checkEq(nvFactory.checkDeviceFormat(0, Format::DF16, UsageDepthStencil), D3DERR_NOTAVAILABLE,
+            "NVIDIA default adapter rejects ATI DF16");
+    checkEq(nvFactory.checkDeviceFormat(0, Format::DF24, UsageDepthStencil), D3DERR_NOTAVAILABLE,
+            "NVIDIA default adapter rejects ATI DF24");
+    checkEq(nvFactory.checkDeviceFormat(0, Format::D24X8, UsageDepthStencil), D3D_OK,
+            "NVIDIA default adapter supports D24X8 hardware shadow map");
+    checkEq(nvFactory.checkDeviceFormat(0, Format::D24S8, UsageDepthStencil), D3D_OK,
+            "NVIDIA default adapter supports D24S8 hardware shadow map");
+  }
+  {
+    const char* prevVendor = std::getenv("DXMT_ADAPTER_VENDOR_ID");
+    std::string savedVendor = prevVendor ? std::string(prevVendor) : std::string();
+    const bool hadVendor = prevVendor != nullptr;
+    setenv("DXMT_ADAPTER_VENDOR_ID", "0x1002", 1);
+    Factory amdFactory(limits);
+    checkEq(amdFactory.checkDeviceFormat(0, Format::DF16, UsageDepthStencil), D3D_OK,
+            "AMD adapter advertises DF16 depth-stencil texture support");
+    checkEq(amdFactory.checkDeviceFormat(0, Format::DF24, UsageDepthStencil), D3D_OK,
+            "AMD adapter advertises DF24 depth-stencil texture support");
+    checkEq(amdFactory.checkDeviceFormat(0, Format::DF16, UsageRenderTarget), D3DERR_NOTAVAILABLE,
+            "DF16 color render-target usage rejected");
+    checkEq(amdFactory.checkDeviceFormat(0, Format::DF24, UsageRenderTarget), D3DERR_NOTAVAILABLE,
+            "DF24 color render-target usage rejected");
+    if (hadVendor) {
+      setenv("DXMT_ADAPTER_VENDOR_ID", savedVendor.c_str(), 1);
+    } else {
+      unsetenv("DXMT_ADAPTER_VENDOR_ID");
+    }
+  }
 }
 
 void testD32LockableAndQ16W16V16U16Formats() {
