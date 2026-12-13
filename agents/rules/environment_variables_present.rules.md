@@ -39,7 +39,6 @@ others are ignored. See `dxmt9::resolveAcquirePolicy` in
 | `DXMT9_DISABLE_PRESENT_BOUNDARY` | Skip the present-boundary wait entirely (selects `BoundaryPolicy::Disabled`) | `0` |
 | `DXMT9_CAP_FRAME_LATENCY_TO_BACKBUFFERS` | Limit max frame latency to backbuffer count | `0` |
 | `DXMT9_MAX_FRAME_LATENCY` | Override max frame latency (numeric). When unset and an Immediate present carries the engine-default maximum of `4`, the scheduler applies the R-BACK-6.10 effective boundary of `1` without changing the public maximum. Explicit non-default values remain authoritative; synchronized presents retain the normal default. | unset |
-| `DXMT9_SYNC_PRESENT_FLUSH` | Flush synchronously after present for present-path triage | `0` |
 
 ## Boundary policy resolution
 

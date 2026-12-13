@@ -528,8 +528,6 @@ struct D9CBuffer {
   uint32_t lastLockFlags = 0;
   bool lastLockSucceeded = false;
   bool written = false;
-  // Admission is decided once before the unlock mutates backing storage.
-  bool mutationOffloadPlanned = false;
   bool directUmaManagedLock = false;
   bool managedPartialPatchActive = false;
   dxmt9::d3d9::devicec::Low4GBRemap managedUmaRemap{};
@@ -731,5 +729,5 @@ struct SharedUploadChunkRecordInput {
 bool prepareSharedUploadRingChunkBatchForIngress(
     D9CDevice* device, std::span<const SharedUploadChunkRecordInput> records,
     std::vector<dxmt9::direct_wire::DirectInStreamUpload>& outUploads,
-    bool* outAnyZeroCopy = nullptr) noexcept;
+    bool* outAnyZeroCopy = nullptr, std::uint64_t replayToken = 0u) noexcept;
 }  // namespace dxmt9::d3d9

@@ -31,9 +31,15 @@ void release(std::uint32_t, void* object) noexcept {
 dxmt9::core::Handle project(std::uint32_t, void*) noexcept {
   return {42};
 }
+dxmt9::resources::ReplayWaterlineTracker gTestReplayWaterline;
+dxmt9::resources::ReplayTokenGuard testBeginReplayToken(void*) noexcept {
+  return dxmt9::resources::ReplayTokenGuard(&gTestReplayWaterline,
+                                            gTestReplayWaterline.beginToken());
+}
 dxmt9::core::ChunkBufferBindingCaptureResult capture(
     void* context, std::span<const dxmt9::core::ChunkHandleEntry> resources,
-    std::vector<dxmt9::core::ChunkBufferBindingSnapshot>& snapshots) {
+    std::vector<dxmt9::core::ChunkBufferBindingSnapshot>& snapshots,
+    std::uint64_t /*replayToken*/) {
   if (!context) {
     for (const auto& resource : resources) {
       if (resource.kind != dxmt9::core::ChunkHandleKind::Buffer) continue;
@@ -42,7 +48,6 @@ dxmt9::core::ChunkBufferBindingCaptureResult capture(
       snapshot.snapshot.metalHandle = 77;
       snapshot.snapshot.byteSize = 128;
       snapshot.requiresCapturedBacking = true;
-      snapshot.backingResidency = std::make_shared<int>(1);
       snapshots.push_back(snapshot);
       snapshots.push_back(snapshot);  // Capture adapter must deduplicate.
     }
@@ -120,16 +125,14 @@ void equivalence(Fixture& fixture, WireObjectRegistry& registry, DirectWireIngre
     require(a.bufferSnapshots.size() == 1);
     require(a.bufferSnapshots[0].backingIdentity == 77);
     require(a.bufferSnapshots[0].generation == b.bufferSnapshots[0].generation);
-    std::weak_ptr<void> residency = a.bufferSnapshots[0].sharedResidency;
-    require(!residency.expired());
+    const std::uint64_t tokA = a.replayToken.token();
+    require(tokA != 0u && gTestReplayWaterline.isResident(tokA));
     a.chunkSeqId = 1;
     auto completion = a.splitForCompletion();
-    require(completion && !residency.expired());
+    require(completion && !gTestReplayWaterline.isResident(tokA));
     DirectWireCompletionRecord moved = std::move(*completion);
     require(completion->empty() && !moved.retire(0));
-    require(!residency.expired());
     require(moved.retire(1));
-    require(residency.expired());
   }
 }
 }  // namespace
@@ -138,7 +141,7 @@ int main() {
   Object object;
   auto identity = registry.insert(D9C_CHUNK_HANDLE_KIND_QUERY, &object);
   const auto entry = wireHandleEntry(identity);
-  DirectWireIngressHooks hooks{retain, release, project, capture, nullptr};
+  DirectWireIngressHooks hooks{retain, release, project, capture, nullptr, testBeginReplayToken};
   DirectWireSlabPool pool(4);
   Fixture query(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{0, 1},
                 std::span(&entry, 1));

@@ -135,7 +135,6 @@ int main() {
         consumerCanAdvance ? alloc.writeCursor : dxmt9::d3d9::kSharedUploadNoAdvance;
     for (const auto& s : staged) {
       task.copies.push_back(DirectBufferUploadCopy{
-          .backingOwner = ringOwner,
           .dst = gpuDest.data() + s.dstOff,
           .srcOffset = s.srcOff,
           .size = s.size,

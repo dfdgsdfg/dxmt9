@@ -351,7 +351,8 @@ public:
       std::span<const core::BufferRangeUploadSpec> ranges, const std::uint8_t* ringData,
       std::size_t ringCapacity, std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
       std::uint64_t& outOffloadBytes,
-      std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr) override {
+      std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr,
+      std::uint64_t replayToken = 0u) override {
     bool hasDiscard = false;
     for (const auto& r : ranges) {
       if ((r.flags & 1u) != 0u) {
@@ -362,7 +363,10 @@ public:
     const uint64_t completedSeqId = hasDiscard ? queue_.completedSeqIdAcquire() : 0u;
     return queue_.pool().prepareOffloadedBufferDataRanges(
         wmt_device_, ranges, ringData, ringCapacity, completedSeqId, outOffloadCopies,
-        outOffloadBytes, outOverrides);
+        outOffloadBytes, outOverrides, replayToken);
+  }
+  resources::ReplayTokenGuard beginReplayToken() noexcept override {
+    return queue_.pool().beginReplayToken();
   }
   bool enableDirectDynamicBufferRing(
       core::BufferHandle handle, std::uint32_t requestedSlabs,
@@ -401,26 +405,6 @@ public:
     return queue_.pool().shouldThrottleAllocations();
   }
   void kickThrottleFlush() noexcept override { queue_.kickThrottleFlush(); }
-  resources::ManagedBufferMutationLease rotateManagedBufferForMutation(
-      core::BufferHandle handle) override {
-    // Record mutation is serialized by the buffer HandleArena's unique lock;
-    // the GPU completion watermark is published atomically on CommandQueue.
-    return queue_.pool().rotateManagedBufferForMutation(wmt_device_, handle.value,
-                                                        queue_.completedSeqIdAcquire());
-  }
-  resources::ManagedBufferMutationApplyResult applyManagedBufferMutation(
-      core::BufferHandle handle, const resources::ManagedBufferMutationLease& lease,
-      std::uint64_t offset, std::span<const std::uint8_t> bytes) override {
-    // Deliberately WITHOUT the queue mutex: the apply reads and writes only
-    // arena-protected record state (`shadow`, the leased ring entry's
-    // `contents`) and needs no GPU watermark, and it runs on the replay
-    // offload worker, which already holds the queue mutex for large stretches
-    // of replay draw submission. The record cannot be reclaimed underneath it
-    // because the task holds a `core::Buffer` retention (R-BACK-44.2a), which
-    // is what keeps `destroyBuffer`/`destroyPending` unreachable.
-    return queue_.pool().applyManagedBufferMutation(handle.value, lease, offset, bytes.data(),
-                                                    bytes.size());
-  }
   void* mapBuffer(core::BufferHandle handle, std::uint32_t flags) override {
     return queue_.mapBuffer(handle, flags);
   }
@@ -445,8 +429,9 @@ public:
 
   core::ChunkBufferBindingCaptureResult captureChunkBufferBindings(
       std::span<const core::ChunkHandleEntry> entries,
-      std::vector<core::ChunkBufferBindingSnapshot>& snapshots) override {
-    return queue_.pool().captureChunkBufferBindings(entries, snapshots);
+      std::vector<core::ChunkBufferBindingSnapshot>& snapshots,
+      std::uint64_t replayToken = 0u) override {
+    return queue_.pool().captureChunkBufferBindings(entries, snapshots, replayToken);
   }
   bool dynamicBufferRenameEnabled() const noexcept override {
     return resources::dynamicBufferRenameEnabled();

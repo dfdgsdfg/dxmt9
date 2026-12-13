@@ -68,9 +68,9 @@ tracing::TraceScope queueWaitScope(tracing::EventId begin, tracing::EventId end,
 }
 
 bool isUploadTask(const DirectQueueItem& item) noexcept {
-  return std::holds_alternative<DirectManagedMutationTask>(item.payload) ||
-         std::holds_alternative<DirectBufferUploadTask>(item.payload) ||
-         std::holds_alternative<DirectTextureUploadTask>(item.payload);
+  return std::holds_alternative<DirectBufferUploadTask>(item.payload) ||
+         std::holds_alternative<DirectTextureUploadTask>(item.payload) ||
+         std::holds_alternative<DirectBufferPatchTask>(item.payload);
 }
 
 void recordQueuePublish(const DirectEncodeQueue* queue, std::uint64_t chunkSeqId) noexcept {
@@ -128,17 +128,6 @@ void DirectEncodeQueue::bumpSharedProgressEpoch() noexcept {
   }
 }
 
-bool DirectEncodeQueue::enqueueManagedMutation(DirectManagedMutationTask&& task, bool waitIfFull) {
-  DirectQueueItem item;
-  item.chargedBytes = task.stagedBytes.size();
-  item.payload = std::move(task);
-  const auto& mutation = std::get<DirectManagedMutationTask>(item.payload);
-  if (!mutation.applyFn || mutation.size != mutation.stagedBytes.size() ||
-      mutation.offset > std::numeric_limits<std::uint64_t>::max() - mutation.size)
-    return false;
-  return enqueue(std::move(item), waitIfFull);
-}
-
 bool DirectEncodeQueue::enqueueBufferUpload(DirectBufferUploadTask&& task, bool waitIfFull) {
   for (const auto& c : task.copies) {
     if (c.srcOffset > task.ringCapacity || c.size > task.ringCapacity - c.srcOffset ||
@@ -161,7 +150,8 @@ bool DirectEncodeQueue::enqueueTextureUpload(DirectTextureUploadTask&& task, boo
     return false;
   }
   DirectQueueItem item;
-  item.chargedBytes = std::clamp<std::size_t>(task.uploadBytes, 64u, maxBytes_);
+  const std::size_t minCharge = std::min<std::size_t>(64u, maxBytes_);
+  item.chargedBytes = std::clamp<std::size_t>(task.uploadBytes, minCharge, maxBytes_);
   item.payload = std::move(task);
   return enqueue(std::move(item), waitIfFull);
 }
@@ -625,8 +615,7 @@ bool DirectEncodeQueue::isFlushRequestedForSeq(std::uint64_t seqId) const {
 
 DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem& out,
                                                                  std::chrono::milliseconds timeout,
-                                                                 std::uint64_t lastDeferredSeq,
-                                                                 bool allowManagedMutation) {
+                                                                 std::uint64_t lastDeferredSeq) {
   const auto deadline = std::chrono::steady_clock::now() + timeout;
   const auto seqFlushPendingFast = [&]() noexcept {
     const std::uint64_t fts = flushThroughSeqAtomic_.load(std::memory_order_acquire);
@@ -657,9 +646,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       auto& slot = spscRing_[static_cast<std::size_t>(head & kSpscRingMask)];
       auto& item = *slot;
       const auto* texTask = std::get_if<DirectTextureUploadTask>(&item.payload);
-      if ((!allowManagedMutation &&
-           std::holds_alternative<DirectManagedMutationTask>(item.payload)) ||
-          (texTask && !texTask->inlineApplyFn)) {
+      if (texTask && !texTask->inlineApplyFn) {
         flushRequestedAtomic_.store(false, std::memory_order_release);
         return DequeueStatus::FlushRequested;
       }

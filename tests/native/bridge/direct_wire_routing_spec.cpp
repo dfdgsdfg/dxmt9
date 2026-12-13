@@ -195,18 +195,17 @@ int main() {
     struct Gate {
       std::atomic<bool> entered{false}, release{false};
     } gate;
-    DirectManagedMutationTask task;
-    task.size = 1;
-    task.stagedBytes.resize(1);
+    DirectTextureUploadTask task;
+    task.uploadBytes = 1u;
     task.applyCtx = &gate;
-    task.applyFn = [](void* p, const DirectManagedMutationTask&) noexcept {
+    task.applyFn = [](void* p) noexcept {
       auto& g = *static_cast<Gate*>(p);
       g.entered.store(true);
       while (!g.release.load())
         std::this_thread::yield();
       return true;
     };
-    require(upper->directEncodeQueue()->enqueueManagedMutation(std::move(task), true));
+    require(upper->directEncodeQueue()->enqueueTextureUpload(std::move(task), true));
     while (!gate.entered.load())
       std::this_thread::yield();
     auto result = std::async(std::launch::async, operation);
@@ -335,15 +334,13 @@ int main() {
   managed->lastLockReadOnly = false;
   managed->lastLockFlags = 0x1000;
   checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(managed); }, false);
-  // A real writable managed lock either maps UMA backing zero-copy directly
-  // (`directUmaManagedLock`, zero core::Buffer::storage_ shadow) or plans
-  // offload on non-UMA/stub backends; neither helper drains the queue.
+  // A real writable managed lock on Apple Silicon maps UMA backing zero-copy
+  // directly (`directUmaManagedLock`, zero core::Buffer::storage_ shadow) and
+  // needs no synchronous queue drain on unlock.
   require(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
   checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(managed); }, true);
-  require(managed->directUmaManagedLock || managed->mutationOffloadPlanned);
-  if (managed->directUmaManagedLock) {
-    require(!managed->obj->hasCpuStorage());
-  }
+  require(managed->directUmaManagedLock);
+  require(!managed->obj->hasCpuStorage());
   require(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
   require(d3d9::drainDirectQueue(device));
   checkDrain(
@@ -468,9 +465,7 @@ int main() {
     dynamic->lastLockSucceeded = true;
     dynamic->lastLockReadOnly = flags == 0x10u;
     dynamic->lastLockFlags = flags;
-    dynamic->mutationOffloadPlanned = true;
     require(!d3d9::drainDirectQueueForBufferUnlock(dynamic));
-    require(!dynamic->mutationOffloadPlanned);
     mapped = dynamic;
     require(dxmt9c_buffer_lock(dynamic, 0, 16, &mapped, flags) == core::D3DERR_DEVICELOST);
     require(mapped == nullptr);

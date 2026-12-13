@@ -414,7 +414,7 @@ void testEventlessDoorbellAndDekkerStress() {
       bool got = false;
       if (lastDeferredSeq != 0u) {
         const auto dq = ctx.queue.dequeueNextWireChunkForDeferred(
-            item, std::chrono::milliseconds(1), lastDeferredSeq, false);
+            item, std::chrono::milliseconds(1), lastDeferredSeq);
         if (dq == DequeueStatus::Stopped) break;
         if (dq == DequeueStatus::FlushRequested || dq == DequeueStatus::Timeout) {
           ctx.queue.markSeqCommitted(lastDeferredSeq);
@@ -619,7 +619,7 @@ void testZeroCrossingFlushAndCompletedPresentOrdinal() {
     // wake us promptly as DequeueStatus::FlushRequested, not Timeout.
     const auto t0 = std::chrono::steady_clock::now();
     const auto status =
-        queue.dequeueNextWireChunkForDeferred(item, std::chrono::milliseconds(2000), seqId, false);
+        queue.dequeueNextWireChunkForDeferred(item, std::chrono::milliseconds(2000), seqId);
     const auto elapsedMs =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
             .count();

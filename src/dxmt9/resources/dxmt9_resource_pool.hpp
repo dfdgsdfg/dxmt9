@@ -102,16 +102,15 @@
 //      - A rotate can never hand out a backing an in-flight replay still
 //        uses, and the guard for that is NOT `lastUsedSeqId` — the worker may
 //        not have stamped it yet, and `submitDrawRun` already unlocks between
-//        its snapshot and its mark. It is
-//        `BufferRenameRingEntry::replayResidency`, a `shared_ptr` whose count
-//        the commit-time `ChunkBufferBindingSnapshot` holds for the whole
-//        lifetime of the chunk that names the buffer;
-//        `rotateBufferBacking`'s idle test reads it through
-//        `replayResident()` inside the same `arena.update()`. Refcount and
-//        test are both correct without any queue lock.
-//    A change that makes the rotate's idle test depend on a seq stamp instead
-//    of that residency ref, or that gives the worker's snapshot loop a
-//    cross-buffer consistency requirement, breaks this and must re-derive it.
+//        its snapshot and its mark. It is the monotonic
+//        `BufferRenameRingEntry::lastReplaySeq` compared against
+//        `Pool::replayCompletedWaterline()`, stamped under commit-time capture
+//        with a `ReplayTokenGuard` held until `splitForCompletion()` (right
+//        after `markBufferSnapshotUsesBatch`); `rotateBufferBacking`'s idle
+//        test reads `replayResident(replayCompletedWaterline)` inside the same
+//        `arena.update()`. Zero heap allocations and zero refcount traffic.
+//    A change that releases the replay token before `markBufferSnapshotUsesBatch`
+//    or skips `lastReplaySeq` checks breaks `ReplayWaterlineAndNoSharedPtr.tla`.
 //
 //  * **Lookup ops** (`findBuffer`/`findTexture`/`findSurface`) may be
 //    called without the queue mutex. HandleArena's `find()` and `findCached()`
@@ -157,6 +156,7 @@
 #include "dxmt9_heap_manager.hpp"
 #include "dxmt9_managed_mutation_lease.hpp"
 #include "dxmt9_mark_reclaim_predicates.hpp"
+#include "dxmt9_replay_waterline.hpp"
 #include "dxmt9_residency_set.hpp"
 #include "dxmt9_resource_lifetime.hpp"
 #include "perf/dxmt9_upload_arena_lock_diag.hpp"
@@ -245,7 +245,7 @@ enum class CapturedBufferSnapshotStatus : u8 {
 // contention against ingress captureChunkBufferBindings). Moves only happen
 // under the arena unique_lock during insert or vector growth.
 struct AtomicSeqWatermark {
-  std::atomic<u64> value{0};
+  mutable std::atomic<u64> value{0};
 
   AtomicSeqWatermark() noexcept = default;
   explicit AtomicSeqWatermark(u64 v) noexcept : value(v) {}
@@ -267,7 +267,7 @@ struct AtomicSeqWatermark {
   }
   operator u64() const noexcept { return value.load(std::memory_order_acquire); }
   u64 load() const noexcept { return value.load(std::memory_order_acquire); }
-  u64 stampUpper(u64 seqId) noexcept {
+  u64 stampUpper(u64 seqId) const noexcept {
     u64 cur = value.load(std::memory_order_relaxed);
     while (seqId > cur &&
            !value.compare_exchange_weak(cur, seqId, std::memory_order_acq_rel,
@@ -320,20 +320,19 @@ struct BufferRenameRingEntry {
   u64 subOffset = 0;         // byte offset inside `buffer` (non-zero for packed single-page slabs)
   u64 allocatedBytes = 0;    // byte span owned by this slot (>= desc.size)
   AtomicSeqWatermark lastUsedSeqId{0};
-  // One reference belongs to this ring entry; admitted raw chunks copy it
-  // into ChunkBufferBindingSnapshot. A use_count above one therefore means
-  // replay has not consumed every immutable snapshot of this backing yet.
-  std::shared_ptr<void> replayResidency = std::make_shared<std::byte>();
+  // Highest monotonic ReplayWaterlineTracker admission token that captured or
+  // targeted this concrete backing. Resident iff `lastReplaySeq > completedWaterline`.
+  AtomicSeqWatermark lastReplaySeq{0};
 
-  bool replayResident() const noexcept {
-    return replayResidency && replayResidency.use_count() > 1;
+  bool replayResident(u64 replayCompletedWaterline) const noexcept {
+    return lastReplaySeq.load() > replayCompletedWaterline;
   }
 };
 
 struct BufferRecord {
   // R-BACK-43.4 — the fields `Pool::captureChunkBufferBinding` reads
   // (`desc.size`, `buffer`, `contents`, `contentRevision`,
-  // `renameActiveIndex`, `renameRing[].replayResidency`, and the
+  // `renameActiveIndex`, `renameRing[].lastReplaySeq`, and the
   // `isDynamicRename` / `isManagedVersioned` flavor flags) form the chunk
   // buffer-binding CAPTURE READ-SET. Mutation and commit-time capture are
   // serialized by the buffer HandleArena's unique/shared lock. Capture copies
@@ -348,6 +347,7 @@ struct BufferRecord {
   std::vector<u8> shadow;
   bool destroyPending = false;
   AtomicSeqWatermark lastUsedSeqId{0};
+  AtomicSeqWatermark lastReplaySeq{0};
   // Content revision invalidates derived immutable buffers, such as
   // cached reordered index buffers, without freeing in-flight entries.
   u64 contentRevision = 1;
@@ -817,9 +817,20 @@ public:
     return pendingDestroyCount_.load(std::memory_order_acquire) != 0u;
   }
 
+  static bool recordReplayIdle(const Record& record, u64 replayCompletedWaterline) noexcept {
+    if constexpr (requires { record.lastReplaySeq; }) {
+      return record.lastReplaySeq.load() <= replayCompletedWaterline;
+    } else {
+      (void)record;
+      (void)replayCompletedWaterline;
+      return true;
+    }
+  }
+
   template <typename BeforeErase>
   bool markDestroyAndTryReclaim(u64 handleValue, u64 completedSeqId, BeforeErase&& beforeErase,
-                                bool* outReclaimed = nullptr) {
+                                bool* outReclaimed = nullptr,
+                                u64 replayCompletedWaterline = ~u64{0u}) {
     if (outReclaimed) {
       *outReclaimed = false;
     }
@@ -834,7 +845,8 @@ public:
       }
       record->destroyPending = true;
       auto& slot = slotAtUnlocked(decoded->index);
-      if (canReclaimRecord(record->destroyPending, record->lastUsedSeqId, completedSeqId)) {
+      if (canReclaimRecord(record->destroyPending, record->lastUsedSeqId, completedSeqId) &&
+          recordReplayIdle(*record, replayCompletedWaterline)) {
         EpochWriteGuard epochGuard(structureEpoch_);
         beforeErase(*record);
         releaseSlot(decoded->index);
@@ -853,7 +865,8 @@ public:
   }
 
   template <typename BeforeErase>
-  std::size_t reclaimTrackedPending(u64 completedSeqId, BeforeErase&& beforeErase) {
+  std::size_t reclaimTrackedPending(u64 completedSeqId, BeforeErase&& beforeErase,
+                                    u64 replayCompletedWaterline = ~u64{0u}) {
     if (pendingDestroyCount_.load(std::memory_order_acquire) == 0u) {
       return 0u;
     }
@@ -877,7 +890,8 @@ public:
           continue;
         }
         if (canReclaimRecord(slot.record->destroyPending, slot.record->lastUsedSeqId,
-                             completedSeqId)) {
+                             completedSeqId) &&
+            recordReplayIdle(*slot.record, replayCompletedWaterline)) {
           if (!epochGuard) {
             epochGuard.emplace(structureEpoch_);
           }
@@ -1241,11 +1255,22 @@ struct Pool {
       const std::uint8_t* ringData, std::size_t ringCapacity, u64 completedSeqId,
       std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
       std::uint64_t& outOffloadBytes,
-      std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr);
+      std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr,
+      u64 replayToken = 0u);
   static constexpr u32 kDirectDynamicRingMaxSlabs = 16u;
   bool enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u32 requestedSlabs,
                                      std::array<void*, kDirectDynamicRingMaxSlabs>& outContents,
                                      u32& outSlabCount, u32& outSlabSize, u32& outActiveSlab);
+
+  [[nodiscard]] ReplayTokenGuard beginReplayToken() noexcept {
+    return ReplayTokenGuard(&replayWaterline_, replayWaterline_.beginToken());
+  }
+  [[nodiscard]] u64 replayCompletedWaterline() const noexcept {
+    return replayWaterline_.completedWaterline();
+  }
+  [[nodiscard]] ReplayWaterlineTracker& replayWaterlineForTest() noexcept {
+    return replayWaterline_;
+  }
 
 private:
   bool uploadBufferDataRangesImpl(
@@ -1253,37 +1278,13 @@ private:
       const std::uint8_t* data, std::size_t dataBytes, u64 completedSeqId,
       std::vector<direct_wire::DirectBufferUploadCopy>* outOffloadCopies,
       std::uint64_t* outOffloadBytes,
-      std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr);
+      std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr,
+      u64 replayToken = 0u);
 
 public:
-  // R-BACK-44.1 — the pool record's own rename-ring test, exposed so the
-  // producer can evaluate the shared admission predicate
-  // (`dxmt9_mutation_offload_predicates.hpp`) without reaching into a raw
-  // `findBuffer` view. Arena shared lock only; false for a missing handle.
+  // Exposes whether the buffer record uses a versioned rename ring (Managed or
+  // Default+Dynamic) under the arena shared lock; false for missing handles.
   bool bufferHasVersionedBacking(u64 handleValue) const noexcept;
-
-  // R-BACK-44.2 step 2 — the LOGICAL half of a Managed writable-unlock upload:
-  // backing selection under the same R-BACK-5.8 / 5.11 rules
-  // `uploadBufferData` uses, the `renameActiveIndex` / `buffer` / `contents`
-  // mirror update, and the `contentRevision` bump — with the two byte copies
-  // left for `applyManagedBufferMutation` on the offload worker. Returns the
-  // concrete ring-entry lease (R-BACK-44.2a) the task will apply to; an
-  // invalid lease means nothing was rotated. Same locking as
-  // `uploadBufferData`: the buffer arena's unique lock, no queue mutex needed.
-  ManagedBufferMutationLease rotateManagedBufferForMutation(WMT::Device device, u64 handleValue,
-                                                            u64 completedSeqId);
-
-  // R-BACK-44.3 — the BYTE half, run on the offload worker at the task's
-  // reserved FIFO position. Copies the untouched region forward from
-  // `record.shadow` (which at this point holds exactly the pre-mutation
-  // content, by induction over the same FIFO order) into the LEASED backing,
-  // then patches the staged dirty span into both the leased backing and the
-  // shadow. Writes nothing and reports `applied=false` when the lease no
-  // longer names the same ring entry, which the caller must treat as a
-  // fail-stop rather than a skip.
-  ManagedBufferMutationApplyResult applyManagedBufferMutation(
-      u64 handleValue, const ManagedBufferMutationLease& lease, u64 offset,
-      const std::uint8_t* bytes, std::size_t byteCount);
 
   // Returns the seqId the CPU should wait on before this buffer is safe
   // to CPU-map, given `flags`. Returns 0 if the caller may proceed
@@ -1475,7 +1476,8 @@ public:
   void markTextureUsesBatch(std::span<const core::Handle> handles, u64 seqId);
   void markSurfaceUsesBatch(std::span<const core::Handle> handles, u64 seqId);
 
-  core::ChunkBufferBindingSnapshot captureChunkBufferBinding(core::Handle handle) const noexcept;
+  core::ChunkBufferBindingSnapshot captureChunkBufferBinding(core::Handle handle,
+                                                             u64 replayToken = 0u) const noexcept;
 
   // T2b — the commit-time binding capture for one chunk's whole resource
   // ledger, callable WITHOUT `CommandQueue::mutex_`; see this header's
@@ -1487,7 +1489,7 @@ public:
   // synchronized even when sequential callers alternate threads.
   core::ChunkBufferBindingCaptureResult captureChunkBufferBindings(
       std::span<const core::ChunkHandleEntry> entries,
-      std::vector<core::ChunkBufferBindingSnapshot>& snapshots) const;
+      std::vector<core::ChunkBufferBindingSnapshot>& snapshots, u64 replayToken = 0u) const;
 
   CapturedBufferSnapshotStatus validateCapturedBufferSnapshot(
       core::Handle handle, const core::DrawBufferBindingSnapshot& snapshot) const noexcept;
@@ -1535,9 +1537,11 @@ private:
   struct RetiredBuffer {
     WMT::Reference<WMT::Buffer> buffer;
     u64 lastUsedSeqId = 0;
+    u64 lastReplaySeq = 0;
     bool removeResidency = false;
   };
   void noteTrimmableRenameBuffer(u64 handleValue);
+  ReplayWaterlineTracker replayWaterline_{};
   std::atomic<bool> hasRetiredTextures_{false};
   std::mutex retiredTexturesMutex_;
   std::vector<RetiredTexture> retiredTextures_;

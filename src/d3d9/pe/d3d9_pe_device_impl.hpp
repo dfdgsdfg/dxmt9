@@ -513,7 +513,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   D3D9PeQueryContext queryContext_{};
   D3D9PePresentationContext presentationContext_{};
   D3D9PeShaderDeclarationContext shaderDeclarationContext_{};
-  static constexpr std::size_t kPeStagedUploadCapacity = 16u * 1024u * 1024u;
   static constexpr std::size_t kPeStagedMaxSingleRange = 4u * 1024u * 1024u;
   void ensureSharedCommandRingInitializedLocked() noexcept;
   void ensureSharedUploadRingInitializedLocked() noexcept;

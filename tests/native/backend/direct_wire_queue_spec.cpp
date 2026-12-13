@@ -26,18 +26,22 @@ namespace {
 void release(void* ctx) noexcept {
   ++*static_cast<std::atomic<unsigned>*>(ctx);
 }
-bool apply(void* ctx, const DirectManagedMutationTask& task) noexcept {
-  *static_cast<std::byte*>(ctx) = task.stagedBytes[0];
+bool applyUploadTask(void* ctx) noexcept {
+  if (ctx) {
+    *static_cast<std::byte*>(ctx) = std::byte{42};
+  }
   return true;
 }
-DirectManagedMutationTask mutation(std::atomic<unsigned>& releases,
-                                   std::byte* destination = nullptr) {
-  DirectManagedMutationTask task;
-  task.stagedBytes = {std::byte{42}};
-  task.size = 1;
-  task.applyFn = apply;
+DirectTextureUploadTask uploadTask(std::atomic<unsigned>& releases,
+                                   std::byte* destination = nullptr,
+                                   std::size_t bytes = 1u) {
+  DirectTextureUploadTask task;
+  task.uploadBytes = bytes;
+  task.applyFn = applyUploadTask;
   task.applyCtx = destination;
-  task.residencyLease = DirectWireOwner(&releases, release);
+  task.stateOwner = std::shared_ptr<void>(&releases, [](void* p) noexcept {
+    release(p);
+  });
   return task;
 }
 ValidatedWireChunk chunk(DirectWireSlabPool& pool, std::atomic<unsigned>& releases,
@@ -101,7 +105,7 @@ void deferredDequeue() {
   require(!queue.isFlushRequested());
   require(item.fifoOrdinal == 1 && queue.progress().queuedBytes == 0);
   require(queue.markItemEncoded(1));
-  require(queue.enqueueManagedMutation(mutation(releases), false));
+  require(queue.enqueueTextureUpload(uploadTask(releases), false));
   require(queue.dequeueNextWireChunkForDeferred(item, 1ms) == DequeueStatus::FlushRequested);
   require(queue.progress().queuedItems == 1 && queue.progress().encodedOrdinal == 1);
   queue.requestFlush();
@@ -128,9 +132,9 @@ void fifoAndDrain() {
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue queue;
   std::byte backing{};
-  require(queue.enqueueManagedMutation(mutation(releases, &backing), false));
+  require(queue.enqueueTextureUpload(uploadTask(releases, &backing), false));
   require(queue.enqueueWireChunk(chunk(pool, releases, true), false));
-  require(queue.enqueueManagedMutation(mutation(releases, &backing), false));
+  require(queue.enqueueTextureUpload(uploadTask(releases, &backing), false));
   require(queue.enqueueWireChunk(chunk(pool, releases), false));
   auto drain = std::async(std::launch::async, [&] { return queue.waitDrained(); });
   auto fence = std::async(std::launch::async, [&] { return queue.waitOrdinalEncoded(2); });
@@ -142,11 +146,11 @@ void fifoAndDrain() {
     DirectQueueItem forbidden;
     require(!queue.dequeueNext(forbidden, false));  // Only one outstanding consumer item.
     require(!queue.markItemEncoded(ordinal + 1));
-    if (auto* task = std::get_if<DirectManagedMutationTask>(&item.payload)) {
-      require(task->applyFn(task->applyCtx, *task));
+    if (auto* task = std::get_if<DirectTextureUploadTask>(&item.payload)) {
+      require(task->applyFn(task->applyCtx));
     } else {
       const auto& wire = std::get<ValidatedWireChunk>(item.payload);
-      require(backing == std::byte{42});  // MutationBeforeDraw.
+      require(backing == std::byte{42});  // UploadBeforeDraw.
       require(wire.chunkSeqId == ordinal / 2);
       require(wire.presentOrdinal == (ordinal == 2 ? 1 : 0));
     }
@@ -170,7 +174,7 @@ void backPressureAndRollback() {
   require(queue.progress().lastAdmittedSeqId == 1);
   require(queue.progress().lastPresentOrdinal == 1);
   auto producer = std::async(
-      std::launch::async, [&] { return queue.enqueueManagedMutation(mutation(releases), true); });
+      std::launch::async, [&] { return queue.enqueueTextureUpload(uploadTask(releases), true); });
   require(producer.wait_for(20ms) == std::future_status::timeout);
   DirectQueueItem item;
   require(queue.dequeueNext(item, false));
@@ -183,7 +187,7 @@ void backPressureAndRollback() {
   auto before = queue.progress();
   queue.requestShutdown();
   require(!queue.enqueueWireChunk(chunk(pool, releases, true), true));
-  require(!queue.enqueueManagedMutation(mutation(releases), true));
+  require(!queue.enqueueTextureUpload(uploadTask(releases), true));
   auto after = queue.progress();
   require(before.lastAdmittedSeqId == after.lastAdmittedSeqId);
   require(before.lastAdmittedOrdinal == after.lastAdmittedOrdinal);
@@ -191,7 +195,7 @@ void backPressureAndRollback() {
   // Byte cap back-pressure independently of item cap.
   DirectEncodeQueue bytes(4, 8);
   require(bytes.enqueueWireChunk(chunk(pool, releases), false));
-  require(!bytes.enqueueManagedMutation(mutation(releases), false));
+  require(!bytes.enqueueTextureUpload(uploadTask(releases), false));
   require(bytes.progress().lastAdmittedOrdinal == 1);
 }
 void terminalBroadcast(bool failStop) {
@@ -218,7 +222,6 @@ void terminalBroadcast(bool failStop) {
   }
   require(!producer.get() && !drain.get() && !consumer.get());
   require(releases == 1);
-  require(!full.enqueueManagedMutation(mutation(releases), false));
   require(!full.enqueueWireChunk(chunk(pool, releases, true), false));
   const auto progress = full.progress();
   require(progress.lastAdmittedOrdinal == 1 && progress.lastAdmittedSeqId == 1);
@@ -231,10 +234,7 @@ void validationAndLateCompletion() {
   std::atomic<unsigned> releases{0};
   DirectEncodeQueue queue;
   require(!queue.enqueueWireChunk(ValidatedWireChunk{}, false));
-  auto invalid = mutation(releases);
-  invalid.size = 2;
-  require(!queue.enqueueManagedMutation(std::move(invalid), false));
-  require(releases == 1);
+  require(releases == 0);
   require(queue.progress().lastAdmittedOrdinal == 0);
   require(queue.enqueueWireChunk(chunk(pool, releases), false));
   DirectQueueItem item;
@@ -242,10 +242,10 @@ void validationAndLateCompletion() {
   auto completion = std::get<ValidatedWireChunk>(item.payload).splitForCompletion();
   require(completion && queue.markItemEncoded(1));
   require(queue.advanceWaterlineAndRetire(1, 0));
-  require(releases == 1);
+  require(releases == 0);
   // A fast tail callback can beat the Encode ownership handoff.
   require(queue.recordPendingCompletion(std::move(*completion)));
-  require(releases == 2 && queue.progress().pendingCompletions == 0);
+  require(releases == 1 && queue.progress().pendingCompletions == 0);
 }
 void completionRetirement() {
   DirectWireSlabPool pool;
@@ -366,7 +366,7 @@ void perSeqFlushAndCommit() {
 }  // namespace
 
 int main() {
-  static_assert(!std::is_copy_constructible_v<DirectManagedMutationTask>);
+  static_assert(!std::is_copy_constructible_v<DirectBufferPatchTask>);
   static_assert(!std::is_copy_constructible_v<DirectQueueItem>);
   static_assert(std::is_nothrow_move_constructible_v<DirectQueueItem>);
   admissionAndPresentOrdinals();

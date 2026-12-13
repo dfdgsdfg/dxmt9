@@ -1,17 +1,6 @@
-// R-237.5 (docs/perfomance/present-pacing/
-// present-pacing-bridge-crossing-decomposition.237.md, "Lane spec:
-// DXMT9_DISCARD_RANGE_UPLOAD (V1, experimental candidate)"): pins
-// Buffer::unlock route selection for a Default-pool + Dynamic + DISCARD
-// writable unlock behind DXMT9_DISCARD_RANGE_UPLOAD, and pins that
-// NOOVERWRITE / Managed / plain / readonly routing is unaffected.
-//
-// The env resolver in src/d3d9/core_buffer.cpp caches on first use, so the
-// two states (env unset/"0" vs set) are exercised as two separate test()
-// registrations against this one executable (see meson.build), matching the
-// dxmt9-replay-byte-identity-{off,on}-spec precedent. This file reads the
-// env directly (not through the production resolver) purely to select which
-// assertions apply in-process; production route selection is exercised only
-// through the real dxmt9c_buffer_lock/unlock entry points below.
+// Pins Buffer::unlock exact-range upload route selection for Default-pool +
+// Dynamic + DISCARD writable unlocks and verifies NOOVERWRITE / Managed /
+// plain / readonly routing is unaffected.
 
 #include "core_spec_fixtures.hpp"
 #include "device_c_common.hpp"
@@ -36,14 +25,6 @@ constexpr std::uint32_t kUsageDynamic = 0x00000200u;
 constexpr std::uint32_t kLockDiscard = 0x00002000u;
 constexpr std::uint32_t kLockNoOverwrite = 0x00001000u;
 constexpr std::uint32_t kLockReadOnly = 0x00000010u;
-
-bool discardRangeUploadEnvSet() {
-  const char* env = std::getenv("DXMT9_DISCARD_RANGE_UPLOAD");
-  if (!env || !*env) {
-    return true;
-  }
-  return getenvFlag("DXMT9_DISCARD_RANGE_UPLOAD");
-}
 
 // D3DPOOL_DEFAULT == 0, D3DPOOL_MANAGED == 1.
 constexpr std::uint32_t kPoolDefault = 0u;
@@ -88,30 +69,17 @@ void testDiscardLockRoutingFollowsEnv() {
     std::memset(data, 0xa5, 32);
     checkEq(dxmt9c_buffer_unlock(buffer), D3D_OK, "Default+Dynamic DISCARD partial unlock");
 
-    if (discardRangeUploadEnvSet()) {
-      checkEq(backend->bufferUploads.size(), size_t{1},
-              "env on: DISCARD unlock does not add a full upload");
-      checkEq(backend->bufferRangeUploads.size(), size_t{1},
-              "env on: DISCARD unlock enqueues one range upload");
-      const auto& range = backend->bufferRangeUploads.back();
-      checkEq(range.offset, std::uint64_t{0}, "env on: DISCARD lock always resets to offset 0");
-      checkEq(range.bytes.size(), size_t{32},
-              "env on: DISCARD range upload preserves the lock size");
-      check(std::all_of(range.bytes.begin(), range.bytes.end(),
-                        [](std::uint8_t value) { return value == 0xa5u; }),
-            "env on: DISCARD range upload carries only the written bytes");
-    } else {
-      checkEq(backend->bufferUploads.size(), size_t{2},
-              "env off: DISCARD unlock takes the full-upload path");
-      checkEq(backend->bufferRangeUploads.size(), size_t{0},
-              "env off: DISCARD unlock enqueues no range upload");
-      const auto& upload = backend->bufferUploads.back().second;
-      checkEq(upload.size(), size_t{256},
-              "env off: DISCARD full upload carries the whole buffer extent");
-      check(upload[0] == 0xa5u && upload[31] == 0xa5u,
-            "env off: DISCARD full upload includes the written subrange");
-      check(upload[32] == 0u, "env off: DISCARD zero-fills the rest of the renamed backing");
-    }
+    checkEq(backend->bufferUploads.size(), size_t{1},
+            "DISCARD unlock does not add a full upload");
+    checkEq(backend->bufferRangeUploads.size(), size_t{1},
+            "DISCARD unlock enqueues one range upload");
+    const auto& range = backend->bufferRangeUploads.back();
+    checkEq(range.offset, std::uint64_t{0}, "DISCARD lock always resets to offset 0");
+    checkEq(range.bytes.size(), size_t{32},
+            "DISCARD range upload preserves the lock size");
+    check(std::all_of(range.bytes.begin(), range.bytes.end(),
+                      [](std::uint8_t value) { return value == 0xa5u; }),
+          "DISCARD range upload carries only the written bytes");
 
     checkEq(dxmt9c_buffer_release(buffer), 0u, "release DISCARD routing buffer");
   }

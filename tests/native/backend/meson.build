@@ -432,16 +432,6 @@ producer_mark_reclaim_spec = executable(
 test('dxmt9-producer-mark-reclaim-spec', producer_mark_reclaim_spec,
      env: dxmt9_native_test_env)
 
-buffer_mutation_offload_spec = executable(
-  'dxmt9-buffer-mutation-offload-spec',
-  'buffer_mutation_offload_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-buffer-mutation-offload-spec', buffer_mutation_offload_spec,
-     env: dxmt9_native_test_env)
-
 texture_upload_outcome_spec = executable(
   'dxmt9-texture-upload-outcome-spec',
   'texture_upload_outcome_spec.cpp',

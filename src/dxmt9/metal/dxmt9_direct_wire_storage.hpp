@@ -4,6 +4,7 @@
 #include "dxmt9/device_c.h"
 #include "d3d9_shared_upload_ring.hpp"
 #include "resources/dxmt9_buffer_upload_types.hpp"
+#include "resources/dxmt9_replay_waterline.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -119,7 +120,6 @@ struct DirectWireBufferSnapshot {
   std::uint64_t backingIdentity = 0, contentsAddress = 0, gpuAddress = 0;
   std::uint64_t offset = 0, size = 0, contentRevision = 0;
   DirectWireOwner residency;
-  std::shared_ptr<void> sharedResidency;
 };
 
 struct DeferredRingConsumerAdvance {
@@ -180,7 +180,6 @@ private:
   std::vector<DirectWireHandleRef> handles_;
   std::vector<DirectWireOwner> fallbackOwners_;
   std::vector<DirectWireBufferSnapshot> snapshots_;
-  std::vector<std::shared_ptr<void>> overrideResidencies_;
   std::vector<DeferredRingConsumerAdvance> deferredRingAdvances_;
   bool pending_ = false;
 };
@@ -198,6 +197,7 @@ struct ValidatedWireChunk {
   std::vector<DirectWireOwner> fallbackOwners;
   std::vector<DirectWireBufferSnapshot> bufferSnapshots;
   std::vector<DirectInStreamUpload> inStreamUploads;
+  resources::ReplayTokenGuard replayToken;
   std::uint64_t chunkSeqId = 0, presentOrdinal = 0, producerSeq = 0;
   bool hasPresent = false, hasReadback = false;
   std::uint32_t recordCount = 0, handleCount = 0;

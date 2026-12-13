@@ -107,7 +107,7 @@ struct DynamicFixture {
     captured = pool.captureChunkBufferBinding(handle);
     check(captured.requiresCapturedBacking && captured.snapshot.valid() &&
               captured.snapshot.contentsAddress != 0u &&
-              captured.snapshot.byteSize == expected.size() && captured.backingResidency,
+              captured.snapshot.byteSize == expected.size(),
           "capture owns a real Shared backing with its complete extent");
     if (stamp) {
       pool.markBufferSnapshotUse(handle, captured.snapshot, kSource);
@@ -152,7 +152,7 @@ struct BatchFixture {
             "batch fixture uploads the complete expected image under the arena lock");
       if (versioned) {
         captured[index] = pool.captureChunkBufferBinding(handles[index]);
-        check(captured[index].snapshot.valid() && captured[index].backingResidency,
+        check(captured[index].snapshot.valid(),
               "each versioned batch member owns its genuine captured backing");
         pool.markBufferSnapshotUse(handles[index], captured[index].snapshot, kSource);
       } else

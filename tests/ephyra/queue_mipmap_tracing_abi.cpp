@@ -33,7 +33,7 @@ void releaseDummyOwner(void* raw) noexcept {
   }
 }
 
-bool applyDummyMutation(void* raw, const DirectManagedMutationTask&) noexcept {
+bool applyDummyUpload(void* raw) noexcept {
   auto* ctx = static_cast<OwnerContext*>(raw);
   if (ctx) {
     ctx->mutationCalls.fetch_add(1u, std::memory_order_acq_rel);
@@ -164,17 +164,15 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
           break;
         }
         case 1u: {
-          // Enqueue DirectManagedMutationTask
-          DirectManagedMutationTask task{};
+          // Enqueue DirectTextureUploadTask (non-inline CPU callback)
+          DirectTextureUploadTask task{};
           const size_t n = std::clamp<size_t>(cmd.size, 8u, 128u);
-          task.stagedBytes.resize(n, std::byte{0x5au});
-          task.offset = 0u;
-          task.size = n;
-          task.applyFn = &applyDummyMutation;
+          task.uploadBytes = n;
+          task.applyFn = &applyDummyUpload;
           task.applyCtx = &ctx;
           ctx.aliveOwners.fetch_add(1, std::memory_order_acq_rel);
-          task.residencyLease = DirectWireOwner(&ctx, &releaseDummyOwner);
-          if (queue.enqueueManagedMutation(std::move(task), false)) {
+          task.stateOwner = std::shared_ptr<void>(&ctx, &releaseDummyOwner);
+          if (queue.enqueueTextureUpload(std::move(task), false)) {
             expectedAdmittedOrdinal += 1u;
             res.mutations_enqueued += 1u;
           } else {
@@ -203,8 +201,8 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
             }
             maxQueuedSeqPending = std::max(maxQueuedSeqPending, comp->chunkSeqId);
             awaitingSubmit.push_back(std::move(*comp));
-          } else if (auto* mut = std::get_if<DirectManagedMutationTask>(&item.payload)) {
-            (void)mut->applyFn(mut->applyCtx, *mut);
+          } else if (auto* tex = std::get_if<DirectTextureUploadTask>(&item.payload)) {
+            (void)tex->applyFn(tex->applyCtx);
           }
 
           if (!queue.markItemEncoded(item.fifoOrdinal)) return fail(3u, i);
@@ -445,8 +443,8 @@ Dxmt9QueueMipmapTracingResult dxmt9_ephyra_queue_mipmap_tracing(
             return fail(8u, count);
           }
         }
-      } else if (auto* mut = std::get_if<DirectManagedMutationTask>(&rem.payload)) {
-        (void)mut->applyFn(mut->applyCtx, *mut);
+      } else if (auto* tex = std::get_if<DirectTextureUploadTask>(&rem.payload)) {
+        (void)tex->applyFn(tex->applyCtx);
       }
       (void)queue.markItemEncoded(rem.fifoOrdinal);
     }

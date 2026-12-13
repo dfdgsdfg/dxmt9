@@ -10,6 +10,8 @@
 #include "metal/dxmt9_command_queue.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "resources/dxmt9_buffer_rename_ring.hpp"
+#include "resources/dxmt9_buffer_upload_types.hpp"
+#include "resources/dxmt9_replay_waterline.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
 
 #include <algorithm>
@@ -20,6 +22,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -284,7 +287,59 @@ void testPureProperties() {
     require(hdr.consumerCursor == 8192u,
             "draining last deferred upload must flush parked non-deferred cursor");
   }
-  std::printf("  [PASS] pure properties (packed layout, TTL trim, monotonic cursor, tracker, partial patch)\n");
+
+  // Zero-shared_ptr static contract + ReplayWaterlineTracker (monotonic out-of-order waterline)
+  {
+    static_assert(std::is_trivially_destructible_v<dxmt9::core::ChunkBufferBindingSnapshot>,
+                  "ChunkBufferBindingSnapshot must carry zero std::shared_ptr overhead");
+    static_assert(std::is_trivially_destructible_v<dxmt9::direct_wire::DirectBufferUploadCopy>,
+                  "DirectBufferUploadCopy must carry zero std::shared_ptr overhead");
+    static_assert(std::is_trivially_destructible_v<dxmt9::direct_wire::DirectBufferUploadOverride>,
+                  "DirectBufferUploadOverride must carry zero std::shared_ptr overhead");
+
+    ReplayWaterlineTracker tracker;
+    require(tracker.completedWaterline() == 0u, "initial replay waterline must be 0");
+    auto makeGuard = [&]() { return ReplayTokenGuard(&tracker, tracker.beginToken()); };
+
+    // In-order + out-of-order retirement (matches ReplayWaterlineAndNoSharedPtr.tla):
+    {
+      auto t1 = makeGuard();
+      auto t2 = makeGuard();
+      auto t3 = makeGuard();
+      require(t1.token() == 1u && t2.token() == 2u && t3.token() == 3u, "monotonic replay tokens");
+      // Retire token 2 before token 1 -> waterline MUST stay 0!
+      t2.release();
+      require(tracker.completedWaterline() == 0u,
+              "out-of-order release of token 2 must not overtake live token 1");
+      // Move-construct t1 into t1Moved -> still live!
+      ReplayTokenGuard t1Moved(std::move(t1));
+      require(!static_cast<bool>(t1) && t1Moved.token() == 1u, "move transfers ownership cleanly");
+      require(tracker.completedWaterline() == 0u, "moving live token 1 must not advance waterline");
+      // Release token 1 -> contiguous retired prefix [1, 2] advances waterline to 2!
+      t1Moved.release();
+      require(tracker.completedWaterline() == 2u,
+              "retiring token 1 must coalesce already-retired token 2 to waterline 2");
+      // Scope exit releases token 3 -> waterline advances to 3!
+    }
+    require(tracker.completedWaterline() == 3u, "RAII destruction of token 3 advances waterline to 3");
+
+    // Overflow beyond 64-bit sliding bitmask: hold token 4, retire 5..80, then release 4.
+    {
+      auto blocker = makeGuard();
+      require(blocker.token() == 4u, "blocker token is 4");
+      for (int i = 0; i < 76; ++i) {
+        auto g = makeGuard();
+        g.release();
+      }
+      require(tracker.completedWaterline() == 3u,
+              "waterline must remain pinned at 3 while blocker token 4 is live (76 retired ahead)");
+      blocker.release();
+      require(tracker.completedWaterline() == 80u,
+              "releasing blocker token 4 must drain both 64-bit bitmask and overflow vector to 80");
+    }
+  }
+  std::printf(
+      "  [PASS] pure properties (packed layout, TTL trim, monotonic cursor, tracker, partial patch, replay waterline)\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -664,6 +719,53 @@ void testLiveMetal4Oracles() {
     dxmt9c_buffer_release(managedVb);
   }
   std::printf("  [PASS] Oracle C: 128 KiB MANAGED small partial-lock GPU patch + RMW coherence\n");
+
+  // --- Oracle D: Monotonic ReplayWaterline protects live-replay backing & destroy reclaim ---
+  {
+    D9CBuffer* tempVb =
+        dxmt9c_device_create_vertex_buffer_shared(dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u,
+                                                  0u /*DEFAULT*/, nullptr);
+    require(tempVb != nullptr, "temp dynamic VB created");
+    const auto h = tempVb->obj->handle();
+
+    // 1. Capture binding under an active ReplayTokenGuard (simulating an enqueued chunk).
+    auto replayGuard = queue->pool().beginReplayToken();
+    const auto snap = queue->pool().captureChunkBufferBinding(h, replayGuard.token());
+    require(snap.snapshot.metalHandle != 0u, "captured buffer binding must have valid handle");
+    {
+      const auto* rec = queue->pool().findBuffer(h.value);
+      require(rec != nullptr && rec->lastReplaySeq.load() == replayGuard.token(),
+              "Oracle D: capture must stamp BufferRecord::lastReplaySeq");
+      require(rec->renameRing[rec->renameActiveIndex].replayResident(
+                  queue->pool().replayCompletedWaterline()),
+              "Oracle D: active backing must report replayResident while token is live");
+    }
+
+    // 2. DISCARD while replay token is live (even with GPU completedSeqId == UINT64_MAX) MUST rotate,
+    //    NEVER reuse the replay-resident slot!
+    const std::uint64_t completedBefore = queue->completedSeqIdAcquire();
+    void* rotatedPtr = queue->pool().finalizeBufferMap(queue->device(), h, dxmt9::core::UsageDiscard,
+                                                       completedBefore + 1000u);
+    require(rotatedPtr != nullptr, "Oracle D: DISCARD during active replay must succeed");
+    {
+      const auto* rec = queue->pool().findBuffer(h.value);
+      require(rec != nullptr && rec->renameRing.size() == 2u && rec->renameActiveIndex == 1u,
+              "Oracle D: DISCARD during live replay token MUST rotate away from slot 0");
+    }
+
+    // 3. Destroy buffer while replay token is STILL live: HandleArena MUST defer reclaim!
+    dxmt9c_buffer_release(tempVb);
+    queue->pool().reclaimCompleted(completedBefore + 1000u);
+    require(queue->pool().findBuffer(h.value) != nullptr,
+            "Oracle D: destroyed buffer MUST stay alive while ReplayTokenGuard is active");
+
+    // 4. Release replay token -> next reclaimCompleted frees the destroyed record cleanly!
+    replayGuard.release();
+    queue->pool().reclaimCompleted(completedBefore + 1000u);
+    require(queue->pool().findBuffer(h.value) == nullptr,
+            "Oracle D: destroyed buffer must be reclaimed once replay waterline passes its token");
+  }
+  std::printf("  [PASS] Oracle D: monotonic ReplayWaterline (zero shared_ptr) protects rotate + destroy\n");
 
   dxmt9c_buffer_release(packedVb);
   dxmt9c_shader_release(ps);
