@@ -86,7 +86,7 @@ attach if they drift.
 
 Full prerequisites (`llvm-mingw`, `uv`, `WINE_ROOT`, etc.) are in
 `docs/build.md`.
-Toolchain is **Meson + Ninja, C++20 / C17**. The repo keeps four staging build
+Toolchain is **Meson + Ninja, C++23 / C17**. The repo keeps four staging build
 dirs (the runner scripts and `test_wild.rules.md` expect these exact names):
 
 Python tooling is one uv-owned locked environment. `.python-version` pins the
@@ -121,9 +121,12 @@ smallest relevant target for the change. For queue / resource-lifetime / present
 / encoder / query changes, run `dxmt9-verify-tla` or
 `bash scripts/check/verify_tla.sh` (needs `TLA2TOOLS_JAR` set — see README).
 
-There is **no `.clang-format` / `.clang-tidy` / `werror`** yet: do not mass-format;
-match local file style, keep edits scoped to changed lines, and treat
-`warning_level=2` warnings as real. `git diff --check` must pass.
+Formatting and static checks use `.clang-format`, `.clang-tidy`,
+`.editorconfig`, `scripts/check/audit_code_style.py` (`dxmt9-code-style-audit`),
+and `scripts/check/run_clang_tidy_diff.py`; do not mass-format unrelated files.
+Keep edits scoped to changed lines, build with `warning_level=2` and
+`-Ddxmt9_werror=true` (default), and ensure `dxmt9-code-style-audit` and
+`git diff --check` pass.
 
 ## Tests layout (`tests/`)
 

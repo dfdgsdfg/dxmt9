@@ -5,13 +5,23 @@
 #include "device_c_chunk_validate.hpp"
 #include "metal/dxmt9_device.hpp"
 
-#include <cassert>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <atomic>
 #include <chrono>
 #include <future>
 #include <thread>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "Assertion failed: %s (line %d)\n", expr, line);
+    std::abort();
+  }
+}
+}  // namespace
+#define require(expr) requireCheck(static_cast<bool>(expr), #expr, __LINE__)
 
 using namespace dxmt9;
 using namespace dxmt9::direct_wire;
@@ -20,10 +30,10 @@ int main() {
   for (const char* value :
        std::array<const char*, 7>{nullptr, "", "serial", "0", "off", "false", "foo"}) {
     (void)value;
-    assert(resolveExecutionLane(value, false) == ExecutionLane::DirectWireEncode);
+    require(resolveExecutionLane(value, false) == ExecutionLane::DirectWireEncode);
   }
-  assert(resolveExecutionLane("direct-wire", false) == ExecutionLane::DirectWireEncode);
-  assert(resolveExecutionLane("direct-wire", true) == ExecutionLane::DirectWireEncode);
+  require(resolveExecutionLane("direct-wire", false) == ExecutionLane::DirectWireEncode);
+  require(resolveExecutionLane("direct-wire", true) == ExecutionLane::DirectWireEncode);
   unsetenv("DXMT9_EXECUTION_LANE");
   unsetenv("DXMT9_CPU_READY_TAPE");
   unsetenv("DXMT9_RENDER_TAPE_CAPTURE");
@@ -38,23 +48,23 @@ int main() {
   params.windowed = 1;
   params.presentationInterval = 0x80000000u;
   auto* factory = dxmt9c_factory_create();
-  assert(factory);
+  require(factory);
   auto* legacy = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
-  assert(legacy && legacy->directWireEnabled);
-  assert(legacy->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
+  require(legacy && legacy->directWireEnabled);
+  require(legacy->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(legacy);
   dxmt9c_factory_release(factory);
 
   setenv("DXMT9_EXECUTION_LANE", "direct-wire", 1);
   factory = dxmt9c_factory_create();
-  assert(factory);
+  require(factory);
   auto* device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
-  assert(device && device->directWireEnabled);
+  require(device && device->directWireEnabled);
   auto upper = device->dev().upperDevice();
-  assert(upper->executionLane() == ExecutionLane::DirectWireEncode);
+  require(upper->executionLane() == ExecutionLane::DirectWireEncode);
   auto* rt = dxmt9c_device_get_render_target(device, 0);
   auto* query = dxmt9c_device_create_query(device, 8);
-  assert(rt && query);
+  require(rt && query);
 
   D9CCommandChunkWireDrawHeader state{};
   state.sectionCount = 2;
@@ -145,16 +155,16 @@ int main() {
     std::fprintf(stderr, "validation=%u record=%u section=%u handle=%u\n",
                  static_cast<unsigned>(validation.status), validation.failedRecordIndex,
                  validation.failedSectionIndex, validation.failedHandleIndex);
-  assert(dxmt9c_device_commit_chunk(device, &chunk) == core::D3D_OK);
-  assert(d3d9::drainDirectQueue(device, "routing-spec"));
-  assert(upper->queue().directWireSlabPool().inUseCount() == 0);
-  assert(upper->directEncodeQueue()->progress().completedSeqId == 1);
-  assert(query->obj->backendFence().sequence == 1);
+  require(dxmt9c_device_commit_chunk(device, &chunk) == core::D3D_OK);
+  require(d3d9::drainDirectQueue(device, "routing-spec"));
+  require(upper->queue().directWireSlabPool().inUseCount() == 0);
+  require(upper->directEncodeQueue()->progress().completedSeqId == 1);
+  require(query->obj->backendFence().sequence == 1);
   core::ReadbackDesc readback{};
   readback.source = rt->obj->handle();
   core::ReadbackPixels pixels;
-  assert(upper->readbackSurface(readback, pixels));
-  assert(pixels.bytes.size() >= pixels.pitch * 4);
+  require(upper->readbackSurface(readback, pixels));
+  require(pixels.bytes.size() >= pixels.pitch * 4);
   [[maybe_unused]] bool sawClear = false, sawDraw = false;
   for (unsigned y = 0; y < 4; ++y) {
     for (unsigned x = 0; x < 4; ++x) {
@@ -163,22 +173,22 @@ int main() {
       sawDraw |= p[0] == 0 && p[1] == 0 && p[2] == 0xff;
     }
   }
-  assert(sawClear && sawDraw);
+  require(sawClear && sawDraw);
   upper->resetDirectEncodeState();
-  assert(dxmt9c_device_commit_chunk(device, &chunk) == core::D3D_OK);
-  assert(d3d9::drainDirectQueue(device, "routing-after-reset"));
-  assert(upper->directEncodeQueue()->progress().completedSeqId == 2);
-  assert(query->obj->backendFence().sequence == 2);
+  require(dxmt9c_device_commit_chunk(device, &chunk) == core::D3D_OK);
+  require(d3d9::drainDirectQueue(device, "routing-after-reset"));
+  require(upper->directEncodeQueue()->progress().completedSeqId == 2);
+  require(query->obj->backendFence().sequence == 2);
   auto* managed = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 1, nullptr);
-  assert(managed);
+  require(managed);
   void* mapped = nullptr;
-  assert(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
+  require(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
   std::memset(mapped, 0x5a, 16);
-  assert(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
-  assert(d3d9::drainDirectQueue(device, "routing-managed-mutation"));
+  require(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
+  require(d3d9::drainDirectQueue(device, "routing-managed-mutation"));
   [[maybe_unused]] auto* record = upper->pool()->findBuffer(managed->obj->handle().value);
-  assert(record && record->contents);
-  assert(static_cast<const unsigned char*>(record->contents)[15] == 0x5a);
+  require(record && record->contents);
+  require(static_cast<const unsigned char*>(record->contents)[15] == 0x5a);
   // Hold the encode worker on CPU-only work: bypasses return while a true
   // drain waits. Always release the gate before asserting to keep failures bounded.
   auto checkDrain = [&](auto operation, [[maybe_unused]] bool bypass, int line = 0) {
@@ -196,20 +206,20 @@ int main() {
         std::this_thread::yield();
       return true;
     };
-    assert(upper->directEncodeQueue()->enqueueManagedMutation(std::move(task), true));
+    require(upper->directEncodeQueue()->enqueueManagedMutation(std::move(task), true));
     while (!gate.entered.load())
       std::this_thread::yield();
     auto result = std::async(std::launch::async, operation);
     [[maybe_unused]] const bool ready =
         result.wait_for(std::chrono::milliseconds(100)) == std::future_status::ready;
     gate.release.store(true);
-    assert(result.get());
+    require(result.get());
     if (ready != bypass) {
       std::fprintf(stderr, "checkDrain mismatch at line %d: ready=%d bypass=%d\n", line,
                    ready ? 1 : 0, bypass ? 1 : 0);
     }
-    assert(ready == bypass);
-    assert(d3d9::drainDirectQueue(device));
+    require(ready == bypass);
+    require(d3d9::drainDirectQueue(device));
   };
   D9CCaps caps{};
   checkDrain([&] { return dxmt9c_device_get_caps(device, &caps) == core::D3D_OK; }, true);
@@ -235,7 +245,7 @@ int main() {
         return true;
       },
       false);
-  assert(accepted == 36);
+  require(accepted == 36);
 
   // Exercise the slab-wait branch independently of admission (a different
   // producer can consume the last slab between admission and capture).
@@ -251,12 +261,12 @@ int main() {
     // A malformed wire must reject without joining this otherwise blocked wait.
     auto malformed = chunk;
     malformed.recordCount = 0;
-    assert(d3d9::commitDirectWireChunk(device, malformed, fullPool, queue, true) ==
+    require(d3d9::commitDirectWireChunk(device, malformed, fullPool, queue, true) ==
            core::D3DERR_INVALIDCALL);
     queue.enterFailStop();
-    assert(blocked == std::future_status::timeout);
-    assert(producer.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
-    assert(producer.get() == core::D3DERR_DEVICELOST);
+    require(blocked == std::future_status::timeout);
+    require(producer.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    require(producer.get() == core::D3DERR_DEVICELOST);
   }
 
   {
@@ -269,13 +279,13 @@ int main() {
     const auto blocked = producer.wait_for(std::chrono::milliseconds(50));
     (void)blocked;
     held.reset();
-    assert(blocked == std::future_status::timeout);
-    assert(producer.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
-    assert(producer.get() == core::D3D_OK);
+    require(blocked == std::future_status::timeout);
+    require(producer.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    require(producer.get() == core::D3D_OK);
     DirectQueueItem item;
-    assert(queue.dequeueNext(item, false));
-    assert(queue.markItemEncoded(item.fifoOrdinal));
-    assert(d3d9::commitDirectWireChunk(device, chunk, empty, queue, true) == core::E_OUTOFMEMORY);
+    require(queue.dequeueNext(item, false));
+    require(queue.markItemEncoded(item.fifoOrdinal));
+    require(d3d9::commitDirectWireChunk(device, chunk, empty, queue, true) == core::E_OUTOFMEMORY);
   }
 
   // Null-Metal queue isolates ordinal wake policy from driver timing.
@@ -285,25 +295,25 @@ int main() {
     ValidatedWireChunk wire;
     wire.slab = std::move(*pool.tryAcquire(8));
     wire.hasPresent = true;
-    assert(queue.directEncodeQueue().enqueueWireChunk(std::move(wire), false));
+    require(queue.directEncodeQueue().enqueueWireChunk(std::move(wire), false));
     auto paced =
         std::async(std::launch::async, [&] { queue.waitPresentOrdinalBoundary(2, 1, 1, true); });
-    assert(paced.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout);
+    require(paced.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout);
     queue.completeDirectWireChunk(1, true, 1, true);
-    assert(paced.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    require(paced.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     paced.get();
     auto aborted =
         std::async(std::launch::async, [&] { queue.waitPresentOrdinalBoundary(3, 1, 1, true); });
-    assert(aborted.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout);
+    require(aborted.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout);
     queue.abortPresentOrdinalWaits();
-    assert(aborted.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
+    require(aborted.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     aborted.get();
   }
   auto* plain = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 0, nullptr);
   auto* dynamic = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0x200, 0, 0, nullptr);
-  assert(plain && dynamic);
-  assert(d3d9::drainDirectQueueForBufferLock(nullptr, 0));
-  assert(d3d9::drainDirectQueueForBufferUnlock(nullptr));
+  require(plain && dynamic);
+  require(d3d9::drainDirectQueueForBufferLock(nullptr, 0));
+  require(d3d9::drainDirectQueueForBufferUnlock(nullptr));
   for (const auto flags : {0x10u, 0x1000u})
     checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(plain, flags); }, true);
   checkDrain([&] { return d3d9::drainDirectQueueForBufferLock(dynamic, 0x2000); },
@@ -328,14 +338,14 @@ int main() {
   // A real writable managed lock either maps UMA backing zero-copy directly
   // (`directUmaManagedLock`, zero core::Buffer::storage_ shadow) or plans
   // offload on non-UMA/stub backends; neither helper drains the queue.
-  assert(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
+  require(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
   checkDrain([&] { return d3d9::drainDirectQueueForBufferUnlock(managed); }, true);
-  assert(managed->directUmaManagedLock || managed->mutationOffloadPlanned);
+  require(managed->directUmaManagedLock || managed->mutationOffloadPlanned);
   if (managed->directUmaManagedLock) {
-    assert(!managed->obj->hasCpuStorage());
+    require(!managed->obj->hasCpuStorage());
   }
-  assert(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
-  assert(d3d9::drainDirectQueue(device));
+  require(dxmt9c_buffer_unlock(managed) == core::D3D_OK);
+  require(d3d9::drainDirectQueue(device));
   checkDrain(
       [&] {
         auto* t = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr);
@@ -363,7 +373,7 @@ int main() {
   auto* managedTex = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr);
   auto* managedSurf = managedTex ? dxmt9c_texture_get_surface_level(managedTex, 0) : nullptr;
   auto* sysmemSurf = dxmt9c_device_create_offscreen_surface(device, 4, 4, 21, 2, nullptr);
-  assert(managedTex && managedSurf && sysmemSurf);
+  require(managedTex && managedSurf && sysmemSurf);
   D9CLockedRect texLr{};
   checkDrain(
       [&] { return dxmt9c_texture_lock_rect(managedTex, 0, &texLr, nullptr, 0) == core::D3D_OK; },
@@ -430,10 +440,10 @@ int main() {
     bindChunk.recordBytes = texBlob.size();
     bindChunk.records = {static_cast<std::uint32_t>(bindAddr),
                          static_cast<std::uint32_t>(bindAddr >> 32)};
-    assert(dxmt9c_device_commit_chunk(device, &bindChunk) == core::D3D_OK);
-    assert(d3d9::drainDirectQueue(device, "admit-managed-tex"));
+    require(dxmt9c_device_commit_chunk(device, &bindChunk) == core::D3D_OK);
+    require(d3d9::drainDirectQueue(device, "admit-managed-tex"));
   }
-  assert(managedTex->everAdmittedToDirectWire.load());
+  require(managedTex->everAdmittedToDirectWire.load());
   checkDrain([&] { return d3d9::drainDirectQueueForTextureLock(managedTex, 0); }, true, __LINE__);
   // Eligible <=16 MiB non-RT/DS textures with a valid level bypass GPU-idle drain via inline staging.
   checkDrain([&] { return d3d9::drainDirectQueueForTextureUnlock(managedTex, 0); }, true, __LINE__);
@@ -448,31 +458,31 @@ int main() {
   checkDrain([&] { return d3d9::drainDirectQueueForSurfaceUnlock(managedSurf); }, false, __LINE__);
   managedTex->sharedOpened = false;
   upper->directEncodeQueue()->enterFailStop();
-  assert(dxmt9c_device_get_caps(device, &caps) == core::D3DERR_DEVICELOST);
-  assert(dxmt9c_device_test_cooperative_level(device) == core::D3DERR_DEVICELOST);
-  assert(dxmt9c_device_check_device_state(device, 0) == core::D3DERR_DEVICELOST);
-  assert(dxmt9c_device_get_swap_chain_count(device) == 0);
-  assert(dxmt9c_device_get_swap_chain(device, 0) == nullptr);
+  require(dxmt9c_device_get_caps(device, &caps) == core::D3DERR_DEVICELOST);
+  require(dxmt9c_device_test_cooperative_level(device) == core::D3DERR_DEVICELOST);
+  require(dxmt9c_device_check_device_state(device, 0) == core::D3DERR_DEVICELOST);
+  require(dxmt9c_device_get_swap_chain_count(device) == 0);
+  require(dxmt9c_device_get_swap_chain(device, 0) == nullptr);
   for (const auto flags : {0u, 0x10u, 0x1000u, 0x2000u}) {
-    assert(!d3d9::drainDirectQueueForBufferLock(dynamic, flags));
+    require(!d3d9::drainDirectQueueForBufferLock(dynamic, flags));
     dynamic->lastLockSucceeded = true;
     dynamic->lastLockReadOnly = flags == 0x10u;
     dynamic->lastLockFlags = flags;
     dynamic->mutationOffloadPlanned = true;
-    assert(!d3d9::drainDirectQueueForBufferUnlock(dynamic));
-    assert(!dynamic->mutationOffloadPlanned);
+    require(!d3d9::drainDirectQueueForBufferUnlock(dynamic));
+    require(!dynamic->mutationOffloadPlanned);
     mapped = dynamic;
-    assert(dxmt9c_buffer_lock(dynamic, 0, 16, &mapped, flags) == core::D3DERR_DEVICELOST);
-    assert(mapped == nullptr);
-    assert(dxmt9c_buffer_unlock(dynamic) == core::D3DERR_DEVICELOST);
+    require(dxmt9c_buffer_lock(dynamic, 0, 16, &mapped, flags) == core::D3DERR_DEVICELOST);
+    require(mapped == nullptr);
+    require(dxmt9c_buffer_unlock(dynamic) == core::D3DERR_DEVICELOST);
   }
-  assert(dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr) == nullptr);
+  require(dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr) == nullptr);
   texLr.bits = managedTex;
-  assert(dxmt9c_texture_lock_rect(managedTex, 0, &texLr, nullptr, 0) == core::D3DERR_DEVICELOST);
-  assert(texLr.bits == nullptr && texLr.pitch == 0);
+  require(dxmt9c_texture_lock_rect(managedTex, 0, &texLr, nullptr, 0) == core::D3DERR_DEVICELOST);
+  require(texLr.bits == nullptr && texLr.pitch == 0);
   texLr.bits = sysmemSurf;
-  assert(dxmt9c_surface_lock_rect(sysmemSurf, &texLr, nullptr, 0) == core::D3DERR_DEVICELOST);
-  assert(texLr.bits == nullptr && texLr.pitch == 0);
+  require(dxmt9c_surface_lock_rect(sysmemSurf, &texLr, nullptr, 0) == core::D3DERR_DEVICELOST);
+  require(texLr.bits == nullptr && texLr.pitch == 0);
   dxmt9c_surface_release(sysmemSurf);
   dxmt9c_surface_release(managedSurf);
   dxmt9c_texture_release(managedTex);
@@ -485,10 +495,10 @@ int main() {
   dxmt9c_factory_release(factory);
   setenv("DXMT9_RENDER_TAPE_CAPTURE", "1", 1);
   factory = dxmt9c_factory_create();
-  assert(factory);
+  require(factory);
   auto* conflict = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
-  assert(conflict && conflict->directWireEnabled);
-  assert(conflict->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
+  require(conflict && conflict->directWireEnabled);
+  require(conflict->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(conflict);
   dxmt9c_factory_release(factory);
   unsetenv("DXMT9_RENDER_TAPE_CAPTURE");

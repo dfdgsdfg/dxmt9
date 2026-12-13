@@ -32,6 +32,7 @@ C_INC_HPP_RE = re.compile(r'^\s*#include\s+"[^"]+\.hpp"', re.M)
 TESTS_RELATIVE_ROOT_INCLUDE_RE = re.compile(
     r'^\s*#include\s+"(?:\.\./)+(?:src|include|dxmt9|d3d9)/', re.M
 )
+RUNTIME_ASSERT_MACRO_RE = re.compile(r"\bassert\s*\(")
 QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
 INCLUDE_DIRS_CALL_RE = re.compile(r"\binclude_directories\s*\((.*?)\)", re.S)
 PARENT_INC_ARG_RE = re.compile(r"""['"]\.\.(?:/\.\.)*(?:/src)?['"]""")
@@ -121,6 +122,13 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
         errors.append(
             f"{rel}: uses relative traversal include into src/ or include/ (use Meson include_directories)"
         )
+
+    if rel.startswith(("src/", "tests/")):
+        non_comment = "\n".join(line.split("//", 1)[0] for line in lines)
+        if RUNTIME_ASSERT_MACRO_RE.search(non_comment):
+            errors.append(
+                f"{rel}: uses standard assert() (use release-safe checks / require() in tests)"
+            )
 
     if not check_boundaries:
         return errors

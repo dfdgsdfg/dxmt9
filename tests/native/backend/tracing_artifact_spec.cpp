@@ -1,11 +1,22 @@
 #include "tracing/artifact.hpp"
 
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
 #include <unistd.h>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "Assertion failed: %s (line %d)\n", expr, line);
+    std::abort();
+  }
+}
+}  // namespace
+#define require(expr) requireCheck(static_cast<bool>(expr), #expr, __LINE__)
 
 namespace {
 
@@ -27,19 +38,19 @@ int main() {
   const auto output = root / "trace.pftrace";
   {
     AtomicArtifact artifact(output.string());
-    assert(artifact.open());
-    assert(artifact.write("trace"));
-    assert(artifact.commit());
+    require(artifact.open());
+    require(artifact.write("trace"));
+    require(artifact.commit());
   }
-  assert(read_file(output) == "trace");
+  require(read_file(output) == "trace");
 
   {
     AtomicArtifact collision(output.string());
-    assert(collision.open());
-    assert(collision.write("replacement"));
-    assert(!collision.commit());
+    require(collision.open());
+    require(collision.write("replacement"));
+    require(!collision.commit());
   }
-  assert(read_file(output) == "trace");
+  require(read_file(output) == "trace");
 
   const auto target = root / "target";
   const auto symlink = root / "symlink.pftrace";
@@ -47,26 +58,26 @@ int main() {
     std::ofstream sentinel(target, std::ios::binary);
     sentinel << "sentinel";
   }
-  assert(::symlink(target.c_str(), symlink.c_str()) == 0);
+  require(::symlink(target.c_str(), symlink.c_str()) == 0);
   {
     AtomicArtifact through_symlink(symlink.string());
-    assert(through_symlink.open());
-    assert(through_symlink.write("overwrite"));
-    assert(!through_symlink.commit());
+    require(through_symlink.open());
+    require(through_symlink.write("overwrite"));
+    require(!through_symlink.commit());
   }
-  assert(read_file(target) == "sentinel");
-  assert(std::filesystem::is_symlink(symlink));
+  require(read_file(target) == "sentinel");
+  require(std::filesystem::is_symlink(symlink));
 
   {
     AtomicArtifact aborted((root / "aborted").string());
-    assert(aborted.open());
-    assert(aborted.write("discard"));
+    require(aborted.open());
+    require(aborted.write("discard"));
     aborted.abort();
-    assert(!aborted.commit());
+    require(!aborted.commit());
   }
-  assert(!std::filesystem::exists(root / "aborted"));
+  require(!std::filesystem::exists(root / "aborted"));
   for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator(root))
-    assert(entry.path().filename().string().find(".dxmt9-artifact-") != 0);
+    require(entry.path().filename().string().find(".dxmt9-artifact-") != 0);
 
   std::filesystem::remove_all(root);
 }

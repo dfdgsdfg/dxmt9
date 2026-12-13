@@ -16,6 +16,9 @@ add_project_arguments(
   meson.get_compiler('c').get_supported_arguments(['-Wstrict-prototypes']),
   language: 'c',
 )
+if get_option('dxmt9_werror')
+  add_project_arguments(['-Werror'], language: ['c', 'cpp'])
+endif
 
 dxmt9_hardening_mode = get_option('dxmt9_libcpp_hardening')
 if dxmt9_hardening_mode == 'auto'
@@ -97,6 +100,9 @@ bridge_codegen = custom_target(
 
 if host_machine.system() == 'darwin'
   add_languages('objc', 'objcpp', native: false)
+  if get_option('dxmt9_werror')
+    add_project_arguments(['-Werror'], language: ['objc', 'objcpp'])
+  endif
   if dxmt9_libcpp_hardening_args.length() > 0
     add_project_arguments(dxmt9_libcpp_hardening_args, language: 'objcpp')
   endif

@@ -12,7 +12,6 @@ link against winemetal.
 | `drawable_token_spec.cpp` | Production stash/take/complete/fail predicates and deterministic wait handoff (`R-VERIF-3.6`) |
 | `resource_lifetime_spec.cpp` | Initializer/reference lifetime truth tables plus direct HandleArena ABA reuse (`R-VERIF-3.1`–`3.4`) |
 | `resource_hazard_spec.cpp` | Encoder hazard FSM via fake backend (`R-BACK-2.14-2.28`, `R-VERIF-4.4`) |
-| `allocation_counter_spec.cpp` | Real perf-counter emission for Metal buffer allocations (wrapped via `assert_perf_counters`) (`R-BENCH-2.5`) |
 | `heap_pooling_spec.cpp` | MTLHeap small-resource pooling classify + lifetime (`R-BACK-5.9, 5.10, 14.*`) |
 | `wave5_metal_hw_opt_prop_spec.mm` | Untracked heap/mirror dedup, memoryless depth/load-action, and function-constant PSO specialization property & GPU oracle tests |
 | `wave6_metal4_backend_prop_spec.mm` | Metal 4 command-allocator ring property tests, live Metal 4 GPU oracle, allocator stress, and offscreen present |
@@ -23,10 +22,6 @@ link against winemetal.
 meson test -C build dxmt9-resource-hazard-spec
 meson test -C build dxmt9-wave6-metal4-backend-prop-spec
 ```
-
-`dxmt9-allocation-counter-spec` runs the test exe via the
-`scripts/check/assert_perf_counters.py` wrapper to verify expected counter
-keys appear in the perf JSON.
 
 ## Conventions
 
