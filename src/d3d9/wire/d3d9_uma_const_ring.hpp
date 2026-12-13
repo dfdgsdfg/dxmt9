@@ -1,0 +1,131 @@
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+
+namespace dxmt9::d3d9 {
+
+inline constexpr std::uint32_t kUmaVsBankCount = 11u;
+inline constexpr std::uint32_t kUmaVsSubBankCount = 4u;
+inline constexpr std::uint32_t kUmaVsSubBankRegs = 8u;
+inline constexpr std::uint32_t kUmaCoarseBankRegs = 32u;
+inline constexpr std::uint32_t kUmaPsBankCount = 7u;
+inline constexpr std::uint32_t kUmaMaxBanksPerDraw = kUmaVsBankCount + kUmaPsBankCount;
+inline constexpr std::uint32_t kUmaConstRingAlign = 256u;
+inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u;
+
+[[nodiscard]] constexpr std::uint32_t umaBankCount(std::uint32_t stage) noexcept {
+  return stage == 0u ? kUmaVsBankCount : (stage == 1u ? kUmaPsBankCount : 0u);
+}
+
+[[nodiscard]] constexpr std::uint32_t umaBankStartReg(std::uint32_t stage,
+                                                      std::uint32_t bank) noexcept {
+  if (stage == 0u) {
+    return bank < kUmaVsSubBankCount ? (bank * kUmaVsSubBankRegs)
+                                     : ((bank - 3u) * kUmaCoarseBankRegs);
+  }
+  return bank * kUmaCoarseBankRegs;
+}
+
+[[nodiscard]] constexpr std::uint32_t umaBankRegCount(std::uint32_t stage,
+                                                      std::uint32_t bank) noexcept {
+  if (stage == 0u) {
+    return bank < kUmaVsSubBankCount ? kUmaVsSubBankRegs : kUmaCoarseBankRegs;
+  }
+  return kUmaCoarseBankRegs;
+}
+
+[[nodiscard]] constexpr std::uint32_t umaBankByteSize(std::uint32_t stage,
+                                                      std::uint32_t bank) noexcept {
+  return umaBankRegCount(stage, bank) * 16u;
+}
+
+[[nodiscard]] constexpr std::uint32_t umaBankAlignedSpan(std::uint32_t stage,
+                                                         std::uint32_t bank) noexcept {
+  const std::uint32_t bytes = umaBankByteSize(stage, bank);
+  return (bytes + kUmaConstRingAlign - 1u) & ~(kUmaConstRingAlign - 1u);
+}
+
+[[nodiscard]] constexpr std::uint32_t umaBankForReg(std::uint32_t stage,
+                                                    std::uint32_t reg) noexcept {
+  if (stage == 0u) {
+    return reg < 32u ? (reg >> 3u) : (3u + (reg >> 5u));
+  }
+  return reg >> 5u;
+}
+
+[[nodiscard]] constexpr bool umaBankValid(std::uint32_t stage, std::uint32_t bank,
+                                          std::uint32_t regCount) noexcept {
+  if (stage > 1u || bank >= umaBankCount(stage)) return false;
+  return regCount == umaBankRegCount(stage, bank);
+}
+
+[[nodiscard]] constexpr bool umaConstRingCapacityValid(std::uint32_t capacity) noexcept {
+  return capacity >= 4096u && (capacity & (capacity - 1u)) == 0u;
+}
+
+// Anti-deadlock static-bank promotion predicate: once the monotonic write high-
+// water mark advances at least capacity/4 past an UmaLive bank's cursor, the
+// encode thread snapshots that bank into DirectEncodeState::{vs,ps}ConstF and
+// unpins it from the UMA ring so gpuCompletedCursor always makes forward progress.
+[[nodiscard]] constexpr bool shouldPromoteStaticUmaBank(std::uint64_t highWaterCursor,
+                                                        std::uint64_t bankCursor,
+                                                        std::uint32_t capacity) noexcept {
+  if (capacity == 0u || highWaterCursor <= bankCursor) return false;
+  return (highWaterCursor - bankCursor) >= (static_cast<std::uint64_t>(capacity) >> 2u);
+}
+
+struct UmaConstRingAllocResult {
+  bool ok = false;
+  std::uint64_t cursor = 0u;
+  std::uint32_t physOffset = 0u;
+  std::uint32_t alignedBytes = 0u;
+};
+
+// Pure lock-free monotonic 64-bit ring bump allocator for 256B-aligned bank
+// slices. Never straddles physical offset 0 (skips tail padding to next wrap
+// boundary), and never overwrites bytes beyond gpuCompletedCursor + capacity.
+struct UmaConstRingAllocator {
+  std::uint64_t writeCursor = 0u;
+  std::uint64_t cachedCompleted = 0u;
+  std::uint32_t capacity = 0u;
+
+  [[nodiscard]] UmaConstRingAllocResult tryAllocate(std::uint32_t alignedBytes,
+                                                    std::uint64_t gpuCompletedCursor) noexcept {
+    UmaConstRingAllocResult out{};
+    if (!umaConstRingCapacityValid(capacity) || alignedBytes == 0u ||
+        (alignedBytes & (kUmaConstRingAlign - 1u)) != 0u || alignedBytes > capacity) {
+      return out;
+    }
+    const std::uint64_t mask = static_cast<std::uint64_t>(capacity) - 1u;
+    std::uint64_t cand = writeCursor;
+    const std::uint32_t phys = static_cast<std::uint32_t>(cand & mask);
+    if (phys + alignedBytes > capacity) {
+      cand += static_cast<std::uint64_t>(capacity - phys);
+    }
+    if (cand + alignedBytes < gpuCompletedCursor) {
+      return out;
+    }
+    if ((cand + alignedBytes) - gpuCompletedCursor > static_cast<std::uint64_t>(capacity)) {
+      return out;
+    }
+    writeCursor = cand + alignedBytes;
+    out.ok = true;
+    out.cursor = cand;
+    out.physOffset = static_cast<std::uint32_t>(cand & mask);
+    out.alignedBytes = alignedBytes;
+    return out;
+  }
+
+  template <typename LoadCompletedFn>
+  [[nodiscard]] UmaConstRingAllocResult tryAllocateCached(
+      std::uint32_t alignedBytes, LoadCompletedFn&& loadCompleted) noexcept {
+    UmaConstRingAllocResult res = tryAllocate(alignedBytes, cachedCompleted);
+    if (res.ok) return res;
+    cachedCompleted = loadCompleted();
+    return tryAllocate(alignedBytes, cachedCompleted);
+  }
+};
+
+}  // namespace dxmt9::d3d9

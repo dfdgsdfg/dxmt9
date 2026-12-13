@@ -30,6 +30,14 @@ struct DirectConstBankRange {
   void clear() noexcept { minDirtyReg = maxDirtyReg = 0; }
 };
 
+struct DirectUmaConstBankSlot {
+  bool live = false;
+  std::uint64_t cursor = 0u;
+  std::uint64_t endCursor = 0u;
+  std::uint32_t physOffset = 0u;
+  std::uint32_t bytes = 0u;
+};
+
 struct DirectStreamBinding {
   core::Handle handle{};
   std::uint32_t handleIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
@@ -96,6 +104,11 @@ struct DirectEncodeState {
   std::array<DirectConstBankRange, 6> constDirtyRanges{};
   std::array<std::array<std::uint64_t, 4>, 2> dirtyConstFloatMask{};
   std::array<bool, 2> dirtyConstInt{};
+  std::array<DirectUmaConstBankSlot, 11> umaVsBanks{};
+  std::array<DirectUmaConstBankSlot, 7> umaPsBanks{};
+  const std::byte* umaConstRingCpuData = nullptr;
+  std::uint32_t umaConstRingCapacity = 0u;
+  std::uint64_t umaConstRingHighWater = 0u;
   std::uint64_t vsConstVersion = 1, psConstVersion = 1, renderPassGeneration = 0;
   std::uint64_t resetGeneration = 0;
   std::uint64_t vsBufferConstVersion = 1, psBufferConstVersion = 1;
@@ -113,6 +126,12 @@ struct DirectEncodeState {
   ActivePassWriteTextures activeWriteTextures{};
 
   void bindToCurrentThread() noexcept { ownership_.bindToCurrentThread(); }
+  void setUmaConstRing(const std::byte* cpuData, std::uint32_t capacity) noexcept {
+    umaConstRingCpuData = cpuData;
+    umaConstRingCapacity = capacity;
+  }
+  bool materializeUmaBankToShadow(std::uint32_t stage, std::uint32_t bank) noexcept;
+  bool materializeAllUmaBanksToShadow(std::uint32_t stage) noexcept;
   void reset() noexcept;
   void copyLogicalStateFrom(const DirectEncodeState& src) noexcept;
   void applyDefaults(const DirectEncodeDefaults& defaults) noexcept;

@@ -120,7 +120,9 @@
       std::uint32_t unretainedNonNullStreamMask, bool indexBufferKnown,
       std::uint64_t submittedIndexBufferWire, bool chunkRetainedIndexBuffer,
       std::uint64_t sourceOrdinal, std::uint64_t recordOrdinal,
-      PeDirectSparseDrawReceipt& outReceipt, const PeDrawPayloads& upPayloads = {}) noexcept {
+      PeDirectSparseDrawReceipt& outReceipt, const PeDrawPayloads& upPayloads = {},
+      std::uint32_t vsFloatConstLimit = 256u, std::uint32_t psFloatConstLimit = 224u,
+      std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks = {}) noexcept {
     outReceipt = {};
     lastAdmissionFailure_ = AdmissionFailure::None;
       if (!ready_) {
@@ -316,18 +318,24 @@
           {D9C_COMMAND_CHUNK_SECTION_PS_CONST_B, 4u, &constants.psConstB, 0u, 0u, 0u, false},
       };
       std::size_t constSemanticBytes = 0u;
+      const std::size_t umaBankBytes =
+          umaConstBanks.size() * sizeof(D9CCommandChunkWireUmaConstBank);
       std::uint32_t sectionCount =
           (rsCount != 0u) + (texCount != 0u) + (streamCount != 0u) + (shaderCount != 0u) +
           (viCount != 0u) + (ibCount != 0u) + (rtCount != 0u) + (dsCount != 0u) + (vpCount != 0u) +
           (scCount != 0u) + (matCount != 0u) + (cpCount != 0u) + (tssCount != 0u) +
           (smpCount != 0u) + (tfCount != 0u) + (ltCount != 0u) + (leCount != 0u) +
-          (upIdxBytes != 0u) + (upVtxBytes != 0u);
+          (upIdxBytes != 0u) + (upVtxBytes != 0u) + (umaBankBytes != 0u);
       if (inlineConstDelta) {
+        const std::uint32_t constLimits[D9C_DRAW_PACKET_CONST_DELTA_COUNT] = {
+            vsFloatConstLimit, 16u, 16u, psFloatConstLimit, 16u, 16u,
+        };
         for (std::uint32_t k = 0u; k < D9C_DRAW_PACKET_CONST_DELTA_COUNT; ++k) {
           auto& desc = constDescs[k];
-          if (!desc.shadow->dirty()) continue;
-          const std::uint32_t start = desc.shadow->dirtyStart;
-          const std::uint32_t count = desc.shadow->dirtyEnd - start;
+          std::uint32_t start = 0u;
+          std::uint32_t end = 0u;
+          if (!desc.shadow->dirtyRangeBelow(constLimits[k], start, end)) continue;
+          const std::uint32_t count = end - start;
           if (!d9c_draw_packet_const_delta_section_range_valid(k, start, count)) {
             lastAdmissionFailure_ = AdmissionFailure::Malformed;
             return false;
@@ -359,6 +367,11 @@
       const std::size_t upPadBetween = (upIdxBytes != 0u && upVtxBytes != 0u)
                                            ? ((upIdxBytes + 3u) & ~std::size_t{3u}) - upIdxBytes
                                            : 0u;
+      const std::size_t upLastBytes = upVtxBytes != 0u ? upVtxBytes : upIdxBytes;
+      const std::size_t umaPadBefore =
+          (umaBankBytes != 0u && upLastBytes != 0u)
+              ? (((upLastBytes + 3u) & ~std::size_t{3u}) - upLastBytes)
+              : 0u;
       std::size_t upSemanticBytes = 0u;
       if (upIdxBytes > MaxSemanticBytes - constSemanticBytes - semanticBytes_ ||
           upVtxBytes > MaxSemanticBytes - constSemanticBytes - semanticBytes_ - upIdxBytes) {
@@ -394,7 +407,7 @@
           sectionDataBytes += sizeof(D9CCommandChunkWireConstantRange) + desc.regBytes;
         }
       }
-      sectionDataBytes += upIdxBytes + upPadBetween + upVtxBytes;
+      sectionDataBytes += upIdxBytes + upPadBetween + upVtxBytes + umaPadBefore + umaBankBytes;
 
       const std::size_t sectionTableOffset = sizeof(D9CCommandChunkWireDrawHeader);
       const std::size_t sectionPayloadOffset =
@@ -539,6 +552,21 @@
           std::memcpy(recBase + dataCursor, upPayloads.upVertex.data(), upVtxBytes);
           dataCursor += static_cast<std::uint32_t>(upVtxBytes);
         }
+        if (umaBankBytes != 0u) {
+          if (umaPadBefore != 0u) {
+            std::fill_n(recBase + dataCursor, umaPadBefore, std::byte{0});
+            dataCursor += static_cast<std::uint32_t>(umaPadBefore);
+          }
+          tablePtr[secIdx++] = {
+              .kind = D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK,
+              .elementSize = static_cast<std::uint16_t>(sizeof(D9CCommandChunkWireUmaConstBank)),
+              .count = static_cast<std::uint32_t>(umaConstBanks.size()),
+              .payloadOffset = dataCursor,
+              .byteSize = static_cast<std::uint32_t>(umaBankBytes),
+          };
+          std::memcpy(recBase + dataCursor, umaConstBanks.data(), umaBankBytes);
+          dataCursor += static_cast<std::uint32_t>(umaBankBytes);
+        }
         storage_->wireRecords[recordCount_] = {
             .type = recordType,
             .flags = D9C_COMMAND_CHUNK_RECORD_FLAG_NONE,
@@ -568,7 +596,19 @@
         if (rsCount != 0u) consumer.acceptAllRenderStates();
         if (vertexInput) consumer.acceptFvf();
         for (auto& desc : constDescs) {
-          if (desc.active) desc.shadow->clear();
+          if (desc.active) {
+            desc.shadow->clearDirtyRange(desc.startRegister,
+                                         desc.startRegister + desc.registerCount);
+          }
+        }
+        for (const auto& ub : umaConstBanks) {
+          auto& sh = (ub.stage == 0u) ? constants.vsConstF : constants.psConstF;
+          const std::uint32_t start =
+              (ub.stage == 0u)
+                  ? (ub.bank < 4u ? (static_cast<std::uint32_t>(ub.bank) * 8u)
+                                  : ((static_cast<std::uint32_t>(ub.bank) - 3u) * 32u))
+                  : (static_cast<std::uint32_t>(ub.bank) * 32u);
+          sh.clearDirtyRange(start, start + ub.regCount);
         }
         outReceipt.emittedStreamMask = 0u;
         outReceipt.hasIndexedReceipt = false;
@@ -1130,6 +1170,21 @@
         std::memcpy(recBase + dataCursor, upPayloads.upVertex.data(), upVtxBytes);
         dataCursor += static_cast<std::uint32_t>(upVtxBytes);
       }
+      if (umaBankBytes != 0u) {
+        if (umaPadBefore != 0u) {
+          std::fill_n(recBase + dataCursor, umaPadBefore, std::byte{0});
+          dataCursor += static_cast<std::uint32_t>(umaPadBefore);
+        }
+        tablePtr[secIdx++] = {
+            .kind = D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK,
+            .elementSize = static_cast<std::uint16_t>(sizeof(D9CCommandChunkWireUmaConstBank)),
+            .count = static_cast<std::uint32_t>(umaConstBanks.size()),
+            .payloadOffset = dataCursor,
+            .byteSize = static_cast<std::uint32_t>(umaBankBytes),
+        };
+        std::memcpy(recBase + dataCursor, umaConstBanks.data(), umaBankBytes);
+        dataCursor += static_cast<std::uint32_t>(umaBankBytes);
+      }
 
       const std::size_t nextHandles = emissionHandleCount_ + localHandleCount;
       if (nextHandles > std::numeric_limits<std::uint32_t>::max() ||
@@ -1234,7 +1289,19 @@
         if (leMask != 0u) consumer.acceptLightEnableMask(leMask);
       }
       for (auto& desc : constDescs) {
-        if (desc.active) desc.shadow->clear();
+        if (desc.active) {
+          desc.shadow->clearDirtyRange(desc.startRegister,
+                                       desc.startRegister + desc.registerCount);
+        }
+      }
+      for (const auto& ub : umaConstBanks) {
+        auto& sh = (ub.stage == 0u) ? constants.vsConstF : constants.psConstF;
+        const std::uint32_t start =
+            (ub.stage == 0u)
+                ? (ub.bank < 4u ? (static_cast<std::uint32_t>(ub.bank) * 8u)
+                                : ((static_cast<std::uint32_t>(ub.bank) - 3u) * 32u))
+                : (static_cast<std::uint32_t>(ub.bank) * 32u);
+        sh.clearDirtyRange(start, start + ub.regCount);
       }
       outReceipt.emittedStreamMask = streamMask;
       outReceipt.hasIndexedReceipt = emitIndex;

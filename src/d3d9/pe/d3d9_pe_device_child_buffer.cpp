@@ -45,12 +45,24 @@ static inline HRESULT hr32(int32_t r) {
   return (HRESULT)r;
 }
 
-static void dxmt9DeviceDebugLog(const char* fmt, ...) {
+static void dxmt9DeviceDebugLogImpl(const char* fmt, ...) noexcept {
   va_list args;
   va_start(args, fmt);
   dxmt9::util::vlogf(dxmt9::util::LogLevel::Debug, "dxmt9-device", fmt, args);
   va_end(args);
 }
+
+static inline bool dxmt9DeviceDebugLogEnabled() noexcept {
+  static const bool enabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug);
+  return enabled;
+}
+
+#define dxmt9DeviceDebugLog(...)               \
+  do {                                         \
+    if (dxmt9DeviceDebugLogEnabled()) {        \
+      dxmt9DeviceDebugLogImpl(__VA_ARGS__);    \
+    }                                          \
+  } while (0)
 
 [[nodiscard]] static HRESULT setPrivateData(dxmt9::util::ComPrivateData& storage, REFGUID guid,
                                             const void* data, DWORD size, DWORD flags,

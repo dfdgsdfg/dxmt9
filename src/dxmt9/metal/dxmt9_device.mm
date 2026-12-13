@@ -334,6 +334,19 @@ public:
         });
     return true;
   }
+  void setSharedConstRing(D9CSharedConstRingHeader* header, const std::byte* cpuData,
+                          std::uint64_t gpuDataAddr, std::uint32_t capacity,
+                          std::shared_ptr<void> memoryOwner,
+                          std::shared_ptr<void> metalBufferOwner) noexcept override {
+    queue_.setSharedConstRing(CommandQueue::SharedConstRingBinding{
+        .header = header,
+        .cpuData = cpuData,
+        .gpuDataAddr = gpuDataAddr,
+        .capacity = capacity,
+        .memoryOwner = std::move(memoryOwner),
+        .metalBufferOwner = std::move(metalBufferOwner),
+    });
+  }
   bool prepareOffloadedBufferDataRanges(
       std::span<const core::BufferRangeUploadSpec> ranges, const std::uint8_t* ringData,
       std::size_t ringCapacity, std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,

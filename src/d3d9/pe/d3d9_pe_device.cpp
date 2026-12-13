@@ -466,6 +466,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9
   recorderState_.peState.transition().bindVertexShader([&]() noexcept {
     setRef(vs_, pVS);
     recorderState_.peBindingView.vs = validatedShader.wire();
+    if (semanticRecorderState_) {
+      const auto meta = D3D9PeGetVertexShaderConstMeta(pVS);
+      semanticRecorderState_->boundVsMaxConstF = meta.maxConstF;
+      semanticRecorderState_->boundVsIndexedFloat = meta.indexedFloat;
+    }
   });
   return S_OK;
 }
@@ -594,6 +599,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShader(IDirect3DPixelShader9* 
   recorderState_.peState.transition().bindPixelShader([&]() noexcept {
     setRef(ps_, pPS);
     recorderState_.peBindingView.ps = validatedShader.wire();
+    if (semanticRecorderState_) {
+      const auto meta = D3D9PeGetPixelShaderConstMeta(pPS);
+      semanticRecorderState_->boundPsMaxConstF = meta.maxConstF;
+      semanticRecorderState_->boundPsIndexedFloat = meta.indexedFloat;
+    }
   });
   return S_OK;
 }
@@ -1168,6 +1178,10 @@ bool D3D9DeviceImpl::clearPeStateTracking() {
     semanticRecorderState_->nonNullStreamMask = 0u;
     semanticRecorderState_->chunkRetainedStreamMask = 0u;
     semanticRecorderState_->chunkRetainedIndexBuffer = false;
+    semanticRecorderState_->boundVsMaxConstF = 0u;
+    semanticRecorderState_->boundPsMaxConstF = 0u;
+    semanticRecorderState_->boundVsIndexedFloat = false;
+    semanticRecorderState_->boundPsIndexedFloat = false;
   }
   fvf_ = 0;
   // D3D9 default stream-source frequency divider is 1 (not 0,
@@ -1290,22 +1304,17 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecord(D3DPRIMITIVETYPE type, UINT 
       (vertexBytes != 0 && !data)) {
     return D3DERR_INVALIDCALL;
   }
-  dxmt9::d3d9::pe::PeDrawParams params{};
-  params.recordType = D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP;
-  params.primitiveType = static_cast<std::uint32_t>(type);
-  params.primitiveCount = count;
-  params.stride = stride;
   D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
-  zeroDeltaHeader.primitiveType = params.primitiveType;
-  zeroDeltaHeader.primitiveCount = params.primitiveCount;
-  zeroDeltaHeader.stride = params.stride;
+  zeroDeltaHeader.primitiveType = static_cast<std::uint32_t>(type);
+  zeroDeltaHeader.primitiveCount = count;
+  zeroDeltaHeader.stride = stride;
   const dxmt9::d3d9::pe::PeDrawPayloads payloads{
       .upVertex = std::span<const std::byte>(static_cast<const std::byte*>(data), vertexBytes),
   };
   const HRESULT fastHr = appendDrawRecordFast(
       dxmt9::d3d9::pe::PeSemanticProducerKind::DrawPrimitiveUp,
       D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, kStableDrawPrimitiveUPCadenceBytes + vertexBytes,
-      params, zeroDeltaHeader, payloads);
+      zeroDeltaHeader, payloads);
   if (fastHr != S_FALSE) {
     return fastHr;
   }
@@ -1424,21 +1433,13 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecord(D3DPRIMITIVETYPE type
       (indexBytes != 0 && !indexData) || (vertexBytes != 0 && !vertexData)) {
     return D3DERR_INVALIDCALL;
   }
-  dxmt9::d3d9::pe::PeDrawParams params{};
-  params.recordType = D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
-  params.primitiveType = static_cast<std::uint32_t>(type);
-  params.minVertex = minVertex;
-  params.numVertices = numVertices;
-  params.primitiveCount = count;
-  params.stride = stride;
-  params.indexFormat = static_cast<std::uint32_t>(indexFormat);
   D9CCommandChunkWireDrawHeader zeroDeltaHeader{};
-  zeroDeltaHeader.primitiveType = params.primitiveType;
-  zeroDeltaHeader.minVertex = params.minVertex;
-  zeroDeltaHeader.numVertices = params.numVertices;
-  zeroDeltaHeader.primitiveCount = params.primitiveCount;
-  zeroDeltaHeader.stride = params.stride;
-  zeroDeltaHeader.indexFormat = params.indexFormat;
+  zeroDeltaHeader.primitiveType = static_cast<std::uint32_t>(type);
+  zeroDeltaHeader.minVertex = minVertex;
+  zeroDeltaHeader.numVertices = numVertices;
+  zeroDeltaHeader.primitiveCount = count;
+  zeroDeltaHeader.stride = stride;
+  zeroDeltaHeader.indexFormat = static_cast<std::uint32_t>(indexFormat);
   const dxmt9::d3d9::pe::PeDrawPayloads payloads{
       .upIndex = std::span<const std::byte>(static_cast<const std::byte*>(indexData), indexBytes),
       .upVertex =
@@ -1448,7 +1449,7 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecord(D3DPRIMITIVETYPE type
       appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducerKind::DrawIndexedPrimitiveUp,
                            D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
                            kStableDrawIndexedPrimitiveUPCadenceBytes + indexBytes + vertexBytes,
-                           params, zeroDeltaHeader, payloads);
+                           zeroDeltaHeader, payloads);
   if (fastHr != S_FALSE) {
     return fastHr;
   }

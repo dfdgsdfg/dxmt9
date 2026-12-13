@@ -26,7 +26,7 @@ unix side replays them into Metal command buffers and presents through
 D3D9 → Vulkan → Metal.
 - **Formally verified concurrency.** The concurrency-sensitive
 subsystems — command queue, resource lifetime, encoder lifecycle,
-present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 82 TLA+ safety models (297 TLC configs)
+present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 84 TLA+ safety models (302 TLC configs)
 checked with TLC on every test run. Debug builds assert the same
 invariants at runtime.
 - **Data-oriented hot paths.** Draw/state/bridge paths use flat records
@@ -73,16 +73,16 @@ Each dxmt9 value is one `perf` run. Measurement modes:
 
 | Scene     | API / backend                       | Min FPS | Average FPS | Max FPS |
 | --------- | ----------------------------------- | ------: | ----------: | ------: |
-| Day       | D3D9 / dxmt9 / Metal                | `13.8`  | `37.4`      | `73.2`  |
+| Day       | D3D9 / dxmt9 / Metal                | `13.7`  | `40.7`      | `97.5`  |
 | Day       | D3D9 / WineD3D / OpenGL (Sikarugir) | `6.3`   | `23.4`      | `60.8`  |
 | Day       | D3D9 / D9VK / MoltenVK 1.4.1        | `2.9`   | `30.4`      | `76.6`  |
-| Night     | D3D9 / dxmt9 / Metal                | `12.2`  | `37.6`      | `66.7`  |
+| Night     | D3D9 / dxmt9 / Metal                | `12.2`  | `39.8`      | `115.4` |
 | Night     | D3D9 / WineD3D / OpenGL (Sikarugir) | `6.1`   | `23.3`      | `59.0`  |
 | Night     | D3D9 / D9VK / MoltenVK 1.4.1        | `4.4`   | `31.8`      | `78.3`  |
 | Rain      | D3D9 / dxmt9 / Metal                | `13.7`  | `44.9`      | `103.8` |
 | Rain      | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.7`   | `25.8`      | `60.6`  |
 | Rain      | D3D9 / D9VK / MoltenVK 1.4.1        | `5.5`   | `37.5`      | `93.0`  |
-| Sunshafts | D3D9 / dxmt9 / Metal                | `14.0`  | `36.1`      | `65.2`  |
+| Sunshafts | D3D9 / dxmt9 / Metal                | `12.0`  | `38.8`      | `89.7`  |
 | Sunshafts | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.1`   | `21.1`      | `59.3`  |
 | Sunshafts | D3D9 / D9VK / MoltenVK 1.4.1        | `4.0`   | `31.9`      | `75.9`  |
 
@@ -155,19 +155,19 @@ build from source, see [docs/build.md](docs/build.md).
 
 ## Formal verification
 
-The concurrency-sensitive parts of the backend are specified in 82 TLA+
-safety modules (297 TLC model configs: 82 safety, 4 progress, 211 negative-control
+The concurrency-sensitive parts of the backend are specified in 84 TLA+
+safety modules (302 TLC model configs: 84 safety, 4 progress, 214 negative-control
 counterexamples) under [`specs/verification/tla/`](specs/verification/tla/):
 
 
 | Area                           | Key Specs                                                                                                                                                                                                                                            |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Command queue &amp; encoding   | `CommandQueue`, `EncoderLifecycle`, `DirectWireEncodeLifecycle`, `DirectWireStateRefinement`, `ChunkPassDagRefinement`, `CrossChunkRenderGraph`, `RenderPassLoadAndMemoryless`, `MultiSubpassTbdrFusion`, `LiveSubpassTileRewriteAndHoistExecution` |
-| Shared rings &amp; transport   | `SharedCommandRing`, `SharedCommandRingDoorbell`, `SharedUploadRing`, `SharedQueryTable`, `DirectRingPayloadAndUploadCommit`, `SurfaceUploadRing`, `DirectDynamicSlabRingAndConstBuckets`                                                            |
+| Shared rings &amp; transport   | `SharedCommandRing`, `SharedCommandRingDoorbell`, `SharedUploadRing`, `UmaConstRingDirectBind`, `SharedQueryTable`, `DirectRingPayloadAndUploadCommit`, `SurfaceUploadRing`, `DirectDynamicSlabRingAndConstBuckets`                                  |
 | Resource &amp; buffer lifetime | `ResourceLifetime`, `BufferBackingVersioning`, `HeapUntrackedAndMirrorDedup`, `LockFreeHandleCache`, `ZeroCopyManagedUmaAndLockSplit`, `InlineTextureStaging`, `EncodeInitResidencyAndCompletionPool`                                                |
 | Present &amp; Metal 4 sync     | `PresentFrameLatency`, `DrawableToken`, `PresentIdAba`, `PresentCbSplit`, `Metal4CommandAllocatorAndSync`, `Metal4PassFenceAndVisibility`, `SpscQueuePagedArenaAndCommitOptsPool`                                                                    |
 | Shader &amp; PSO pipeline      | `UnifiedShaderIrPipeline`, `ShaderDualBackendCache`, `DirectAirDefaultPromotionAndTileInput`, `AsyncPsoPrefetch`, `VsConstantBankSplit`, `FunctionConstantSpecialization`                                                                            |
-| Query &amp; PE protocol        | `QuerySeqId`, `QueryReplayReceipt`, `WireObjectRegistry`, `PeRecorderTransition`, `PeRecorderCommit`, `PeStateBlockTransaction`                                                                                                                      |
+| Query &amp; PE protocol        | `QuerySeqId`, `QueryReplayReceipt`, `WireObjectRegistry`, `PeRecorderTransition`, `PeRecorderCommit`, `PeConstCutAndEventStallKick`, `PeStateBlockTransaction`                                                                                       |
 
 
 `meson test` runs TLC over every model; to run them alone:

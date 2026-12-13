@@ -30,12 +30,15 @@ class D3D9VertexShaderImpl final : public IDirect3DVertexShader9 {
   IDirect3DDevice9* device_;
   [[maybe_unused]] D3D9PeShaderDeclarationContext* context_;
   std::uint64_t hash_ = 0;
+  dxmt9::d3d9::pe::PeShaderConstMeta constMeta_ =
+      dxmt9::d3d9::pe::PeShaderConstMeta::conservative(true);
   dxmt9::d3d9::pe::ShaderRef wireObject_{};
 
 public:
   D3D9VertexShaderImpl(D9CShader* s, IDirect3DDevice9* device, std::uint64_t hash,
-                       D3D9PeShaderDeclarationContext* recorder)
-      : s_(s), device_(device), context_(recorder), hash_(hash) {
+                       D3D9PeShaderDeclarationContext* recorder,
+                       dxmt9::d3d9::pe::PeShaderConstMeta constMeta)
+      : s_(s), device_(device), context_(recorder), hash_(hash), constMeta_(constMeta) {
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_);
   }
@@ -48,6 +51,7 @@ public:
   IDirect3DDevice9* ownerDevice() const { return device_; }
   const dxmt9::d3d9::pe::ShaderRef& wireObject() const { return wireObject_; }
   std::uint64_t hash() const { return hash_; }
+  dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return constMeta_; }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
@@ -90,12 +94,15 @@ class D3D9PixelShaderImpl final : public IDirect3DPixelShader9 {
   IDirect3DDevice9* device_;
   [[maybe_unused]] D3D9PeShaderDeclarationContext* context_;
   std::uint64_t hash_ = 0;
+  dxmt9::d3d9::pe::PeShaderConstMeta constMeta_ =
+      dxmt9::d3d9::pe::PeShaderConstMeta::conservative(false);
   dxmt9::d3d9::pe::ShaderRef wireObject_{};
 
 public:
   D3D9PixelShaderImpl(D9CShader* s, IDirect3DDevice9* device, std::uint64_t hash,
-                      D3D9PeShaderDeclarationContext* recorder)
-      : s_(s), device_(device), context_(recorder), hash_(hash) {
+                      D3D9PeShaderDeclarationContext* recorder,
+                      dxmt9::d3d9::pe::PeShaderConstMeta constMeta)
+      : s_(s), device_(device), context_(recorder), hash_(hash), constMeta_(constMeta) {
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_);
   }
@@ -108,6 +115,7 @@ public:
   IDirect3DDevice9* ownerDevice() const { return device_; }
   const dxmt9::d3d9::pe::ShaderRef& wireObject() const { return wireObject_; }
   std::uint64_t hash() const { return hash_; }
+  dxmt9::d3d9::pe::PeShaderConstMeta constMeta() const noexcept { return constMeta_; }
 
   ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
@@ -150,10 +158,11 @@ std::atomic<const void*> vertexShaderVtable{nullptr};
 std::atomic<const void*> pixelShaderVtable{nullptr};
 }  // namespace
 
-IDirect3DVertexShader9* CreatePeVertexShader(D9CShader* shader, IDirect3DDevice9* device,
-                                             std::uint64_t hash,
-                                             D3D9PeShaderDeclarationContext* recorder) noexcept {
-  auto* impl = peNewNoexcept<D3D9VertexShaderImpl>(shader, device, hash, recorder);
+IDirect3DVertexShader9* CreatePeVertexShader(
+    D9CShader* shader, IDirect3DDevice9* device, std::uint64_t hash,
+    D3D9PeShaderDeclarationContext* recorder,
+    dxmt9::d3d9::pe::PeShaderConstMeta constMeta) noexcept {
+  auto* impl = peNewNoexcept<D3D9VertexShaderImpl>(shader, device, hash, recorder, constMeta);
   if (impl && !vertexShaderVtable.load(std::memory_order_relaxed)) {
     vertexShaderVtable.store(
         *reinterpret_cast<const void* const*>(static_cast<IDirect3DVertexShader9*>(impl)),
@@ -164,14 +173,37 @@ IDirect3DVertexShader9* CreatePeVertexShader(D9CShader* shader, IDirect3DDevice9
 
 IDirect3DPixelShader9* CreatePePixelShader(D9CShader* shader, IDirect3DDevice9* device,
                                            std::uint64_t hash,
-                                           D3D9PeShaderDeclarationContext* recorder) noexcept {
-  auto* impl = peNewNoexcept<D3D9PixelShaderImpl>(shader, device, hash, recorder);
+                                           D3D9PeShaderDeclarationContext* recorder,
+                                           dxmt9::d3d9::pe::PeShaderConstMeta constMeta) noexcept {
+  auto* impl = peNewNoexcept<D3D9PixelShaderImpl>(shader, device, hash, recorder, constMeta);
   if (impl && !pixelShaderVtable.load(std::memory_order_relaxed)) {
     pixelShaderVtable.store(
         *reinterpret_cast<const void* const*>(static_cast<IDirect3DPixelShader9*>(impl)),
         std::memory_order_release);
   }
   return impl;
+}
+
+dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetVertexShaderConstMeta(
+    IDirect3DVertexShader9* object) noexcept {
+  if (!object) return dxmt9::d3d9::pe::PeShaderConstMeta::unused();
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = vertexShaderVtable.load(std::memory_order_acquire);
+  const auto* impl = (vptr && vptr == expectedVptr)
+                         ? static_cast<const D3D9VertexShaderImpl*>(object)
+                         : dynamic_cast<const D3D9VertexShaderImpl*>(object);
+  return impl ? impl->constMeta() : dxmt9::d3d9::pe::PeShaderConstMeta::conservative(true);
+}
+
+dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetPixelShaderConstMeta(
+    IDirect3DPixelShader9* object) noexcept {
+  if (!object) return dxmt9::d3d9::pe::PeShaderConstMeta::unused();
+  const void* vptr = *reinterpret_cast<const void* const*>(object);
+  const void* expectedVptr = pixelShaderVtable.load(std::memory_order_acquire);
+  const auto* impl = (vptr && vptr == expectedVptr)
+                         ? static_cast<const D3D9PixelShaderImpl*>(object)
+                         : dynamic_cast<const D3D9PixelShaderImpl*>(object);
+  return impl ? impl->constMeta() : dxmt9::d3d9::pe::PeShaderConstMeta::conservative(false);
 }
 
 namespace {

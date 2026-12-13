@@ -1,4 +1,5 @@
 #include "device_c_chunk_validate.hpp"
+#include "d3d9_uma_const_ring.hpp"
 
 #include <algorithm>
 #include <array>
@@ -487,6 +488,19 @@ CommandChunkValidationResult validateSectionElements(
         load(bytes, elementOffset, value);
         if (value.reserved != 0u) {
           return failure(CommandChunkValidationStatus::NonZeroReserved, recordIndex, sectionIndex);
+        }
+        break;
+      }
+      case D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK: {
+        D9CCommandChunkWireUmaConstBank value{};
+        load(bytes, elementOffset, value);
+        if (value.reserved != 0u) {
+          return failure(CommandChunkValidationStatus::NonZeroReserved, recordIndex, sectionIndex);
+        }
+        if (!umaBankValid(value.stage, value.bank, value.regCount) ||
+            (value.ringCursor & (kUmaConstRingAlign - 1u)) != 0u) {
+          return failure(CommandChunkValidationStatus::InvalidSectionSchema, recordIndex,
+                         sectionIndex);
         }
         break;
       }

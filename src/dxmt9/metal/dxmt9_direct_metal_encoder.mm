@@ -596,6 +596,8 @@ void MetalDirectBackendOps::releaseCbCompletionPayload(CbCompletionPayload* p) n
   p->stageSamples.clear();
   p->tsHeaps.clear();
   p->inlineCopies.clear();
+  p->umaConstRingHeader = nullptr;
+  p->umaConstRingReleaseCursor = 0u;
   p->owner = nullptr;
   p->queue = nullptr;
   p->gpuTraceGeneration = 0u;
@@ -680,6 +682,15 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
   if (!p->visBuffers.empty()) {
     returnVisibilityBuffersToPool(p->visPool, std::move(p->visBuffers));
   }
+  if (p->umaConstRingHeader != nullptr && p->umaConstRingReleaseCursor > 0u) {
+    auto* const hdr = p->umaConstRingHeader;
+    const std::uint64_t releaseCursor = p->umaConstRingReleaseCursor;
+    std::uint64_t cur = __atomic_load_n(&hdr->gpuCompletedCursor, __ATOMIC_RELAXED);
+    while (releaseCursor > cur &&
+           !__atomic_compare_exchange_n(&hdr->gpuCompletedCursor, &cur, releaseCursor, true,
+                                        __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+    }
+  }
   const bool prefixLatchOk =
       (kind != CbCompletionKind::TailChunk) || !p->prefixFailed ||
       !p->prefixFailed->failed.load(std::memory_order_acquire);
@@ -754,6 +765,7 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
     payload->tsPool = timestampHeapPool_;
   }
   prepareGpuTrace(payload, 0u);
+  retireUmaConstRingAtCbCommit(payload);
   retireCbRingSpans(0u, false, false);
   queue_.commitResidencySetIfDirty();
   queue_.noteOrphanBlitSubmitted();
@@ -817,6 +829,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       payload->recordPerf = countersEnabled_;
       payload->seq = seq;
       prepareGpuTrace(payload, seq);
+      retireUmaConstRingAtCbCommit(payload);
       retireCbRingSpans(seq, false, false);
       queue_.commitResidencySetIfDirty();
       auto submitScope = submitTraceScope(payload->cbTraceId, &queue_);
@@ -952,6 +965,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   payload->present = present;
   payload->ordinal = ordinal;
   prepareGpuTrace(payload, seq);
+  retireUmaConstRingAtCbCommit(payload);
   retireCbRingSpans(seq, true, false);
   queue_.commitResidencySetIfDirty();
   auto submitScope = submitTraceScope(payload->cbTraceId, &queue_);
@@ -1002,6 +1016,7 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
     }
     retireCbRingSpans(0u, false, true);
     m4->waitUntilIdle();
+    releaseUmaConstRingOnDrain();
     return true;
   }
   return false;
