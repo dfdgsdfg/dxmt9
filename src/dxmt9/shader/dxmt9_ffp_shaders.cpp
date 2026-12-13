@@ -1,5 +1,5 @@
 #include "dxmt9_ffp_shaders.hpp"
-#include "../perf/dxmt9_debug_trace.hpp"
+#include "perf/dxmt9_debug_trace.hpp"
 #include "dxmt9_draw_shader.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_vertex_descriptor.hpp"

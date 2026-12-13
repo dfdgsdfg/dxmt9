@@ -1,9 +1,9 @@
 #include "dxmt9_direct_metal_backend_internal.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_blit_encoders.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>
 #include <cstring>

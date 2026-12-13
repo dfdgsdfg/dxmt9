@@ -54,7 +54,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9_residency_set.hpp"
-#include "../metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_metal_handle.hpp"
 
 #include <array>
 #include <atomic>

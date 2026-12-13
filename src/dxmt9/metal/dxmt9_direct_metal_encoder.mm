@@ -1,12 +1,12 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_direct_metal_backend_internal.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
-#include "../present/dxmt9_presenter.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
+#include "present/dxmt9_presenter.hpp"
 #include "dxmt9_direct_wire_error.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
-#include "../tracing/dxmt9_trace.hpp"
-#include "../tracing/dxmt9_trace_bindings.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "tracing/dxmt9_trace.hpp"
+#include "tracing/dxmt9_trace_bindings.hpp"
 
 #include <algorithm>
 #include <cmath>

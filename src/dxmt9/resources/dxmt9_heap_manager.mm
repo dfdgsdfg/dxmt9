@@ -4,8 +4,8 @@
 #include "dxmt9_heap_manager.hpp"
 
 #include "dxmt9/assert.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>
 #include <cstdio>

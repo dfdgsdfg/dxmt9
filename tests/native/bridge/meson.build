@@ -33,20 +33,30 @@ pe_retainer_spec = executable(
 
 test('dxmt9-pe-retainer-spec', pe_retainer_spec)
 
+dxmt9_pe_producer_seam_test_lib = static_library(
+  'dxmt9_pe_producer_seam_test',
+  '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_d3d9_internal_inc,
+  ],
+  dependencies: [dxmt9_util_dep],
+  cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
+  install: false,
+)
+
 # P1 host-only semantic owner coverage. Admission copies typed fixed values,
 # constants/UP bytes, rectangles, and sparse rows while typed physical pins
 # stay owned until reset/settlement. The real sparse producer is wired here for
 # the compact max-family differential; the generic builder remains its oracle.
 pe_semantic_owner_spec = executable(
   'dxmt9-pe-semantic-owner-spec',
-  [
-    'pe_semantic_owner_spec.cpp',
-    '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
-  ],
+  'pe_semantic_owner_spec.cpp',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
   ],
+  link_with: dxmt9_pe_producer_seam_test_lib,
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
   link_args: dxmt9_test_link_args,
@@ -71,9 +81,9 @@ test('dxmt9-pe-constant-settlement-spec', pe_constant_settlement_spec)
 
 pe_append_preparation_spec = executable(
   'dxmt9-pe-append-preparation-spec',
-  ['pe_append_preparation_spec.cpp',
-   '../../../src/d3d9/pe/d3d9_pe_producer.cpp'],
+  'pe_append_preparation_spec.cpp',
   include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+  link_with: dxmt9_pe_producer_seam_test_lib,
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
   link_args: dxmt9_test_link_args,
@@ -91,8 +101,9 @@ test('dxmt9-pe-binding-reuse-spec', pe_binding_reuse_spec)
 
 pe_aggregate_retainer_spec = executable(
   'dxmt9-pe-aggregate-retainer-spec',
-  ['pe_aggregate_retainer_spec.cpp', '../../../src/d3d9/pe/d3d9_pe_producer.cpp'],
+  'pe_aggregate_retainer_spec.cpp',
   include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+  link_with: dxmt9_pe_producer_seam_test_lib,
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
   link_args: dxmt9_test_link_args,
@@ -345,14 +356,12 @@ test('dxmt9-pe-stateblock-category-spec',
 
 pe_producer_views_spec = executable(
   'dxmt9-pe-producer-views-spec',
-  [
-    'pe_producer_views_spec.cpp',
-    '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
-  ],
+  'pe_producer_views_spec.cpp',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
   ],
+  link_with: dxmt9_pe_producer_seam_test_lib,
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
   link_args: dxmt9_test_link_args,
@@ -435,14 +444,12 @@ test('dxmt9-shared-query-table-prop-spec', shared_query_table_prop_spec,
 
 wave4_pe_ring_warm_pin_prop_spec = executable(
   'dxmt9-wave4-pe-ring-warm-pin-prop-spec',
-  [
-    'wave4_pe_ring_warm_pin_prop_spec.cpp',
-    '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
-  ],
+  'wave4_pe_ring_warm_pin_prop_spec.cpp',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
   ],
+  link_with: dxmt9_pe_producer_seam_test_lib,
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dependency('threads')],
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
   link_args: dxmt9_test_link_args,

@@ -5,14 +5,14 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9_command_queue.hpp"
-#include "../perf/dxmt9_capture.hpp"
-#include "../perf/dxmt9_debug_trace.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_capture.hpp"
+#include "perf/dxmt9_debug_trace.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_query_policy.hpp"
-#include "../perf/dxmt9_queue.hpp"
-#include "../resources/dxmt9_resource_pool.hpp"
-#include "../resources/dxmt9_texture_upload_outcome.hpp"
+#include "perf/dxmt9_queue.hpp"
+#include "resources/dxmt9_resource_pool.hpp"
+#include "resources/dxmt9_texture_upload_outcome.hpp"
 
 #include <algorithm>
 #include <array>

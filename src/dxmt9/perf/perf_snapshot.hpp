@@ -1,5 +1,5 @@
 #pragma once
-#include "../observations/snapshot_sink.hpp"
+#include "observations/snapshot_sink.hpp"
 #include "dxmt9_perf_counters.hpp"
 
 namespace dxmt9::observations {
@@ -18,7 +18,7 @@ inline void project_frame(std::uint64_t frame, const perf::CounterSnapshot& prev
     regressions += regressed;                                              \
     sink.value(index++, regressed ? 0 : current.member - previous.member); \
   }
-#include "../observations/perf_fields.inc"
+#include "observations/perf_fields.inc"
 #undef X
   sink.value(index, regressions);
 }

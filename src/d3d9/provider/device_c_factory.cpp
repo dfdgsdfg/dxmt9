@@ -91,19 +91,12 @@ bool supportedPalettizedTextureQuery(uint32_t d3dFmt, uint32_t usage, uint32_t r
 extern "C" D9CFactory* dxmt9c_factory_create(void) {
   dxmt9DebugLog("factory_create begin");
 
-  // Top-down creation: pick a WMT Metal device, wrap in the upper dxmt9::Device,
-  // then hand ownership to the COM factory. Matches dxmt's D3D11CoreCreateDevice
-  // / CreateDXMTDevice flow (dxmt/src/d3d11/d3d11.cpp).
-  auto wmtDevice = WMT::CopyDefaultDevice();
-  if (!wmtDevice) {
-    dxmt9DebugLog("factory_create: no Metal device");
-    return nullptr;
-  }
-  dxmt9::DEVICE_DESC desc{};
-  desc.device = WMT::Device{wmtDevice};
-  auto device = dxmt9::CreateDXMT9Device(desc);
+  // Top-down creation: ask dxmt9 to open the default Metal device and wrap it
+  // in dxmt9::Device, then hand ownership to the COM factory. Matches dxmt's
+  // D3D11CoreCreateDevice / CreateDXMTDevice flow (dxmt/src/d3d11/d3d11.cpp).
+  auto device = dxmt9::CreateDefaultDXMT9Device();
   if (!device) {
-    dxmt9DebugLog("factory_create: CreateDXMT9Device failed");
+    dxmt9DebugLog("factory_create: no Metal device or CreateDefaultDXMT9Device failed");
     return nullptr;
   }
 

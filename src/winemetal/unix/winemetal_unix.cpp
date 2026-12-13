@@ -1,6 +1,6 @@
 #if defined(WINE_UNIX_LIB)
 #include "dxmt9/wineunixlib.h"
-#include "../winemetal_thunks.hpp"
+#include "winemetal_thunks.hpp"
 #include "dxmt9_bridge_ops.generated.h"
 
 // Reserved ABI-hash handler — slot 0 of the unified dispatch table. Returns

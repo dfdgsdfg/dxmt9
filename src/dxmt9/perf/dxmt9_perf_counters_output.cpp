@@ -1,4 +1,4 @@
-#include "../tracing/dxmt9_trace.hpp"
+#include "tracing/dxmt9_trace.hpp"
 #include "dxmt9_perf_counters.hpp"
 #include "perf_snapshot.hpp"
 

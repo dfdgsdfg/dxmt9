@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../tracing/dxmt9_trace.hpp"
+#include "tracing/dxmt9_trace.hpp"
 #include "metadata.hpp"
 #include <cstdint>
 

@@ -4,8 +4,8 @@
 #import <dispatch/dispatch.h>
 
 #include "dxmt9_metal4_backend.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 #include "log/log.hpp"
 
 #include <algorithm>

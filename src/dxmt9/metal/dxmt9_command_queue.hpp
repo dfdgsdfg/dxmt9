@@ -2,19 +2,19 @@
 
 // DirectWire execution service. One encode consumer owns Metal state; completion
 // callbacks advance the GPU waterline before any backing can be reclaimed.
-#include "../metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_metal_handle.hpp"
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_metal_encoder.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_metal4_backend.hpp"
-#include "../pipeline/dxmt9_pipeline_cache.hpp"
-#include "../present/dxmt9_present_policy.hpp"
-#include "../present/dxmt9_presenter.hpp"
-#include "../resources/dxmt9_residency_set.hpp"
-#include "../resources/dxmt9_resource_pool.hpp"
-#include "../pipeline/dxmt9_shader_archive.hpp"
+#include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "present/dxmt9_present_policy.hpp"
+#include "present/dxmt9_presenter.hpp"
+#include "resources/dxmt9_residency_set.hpp"
+#include "resources/dxmt9_resource_pool.hpp"
+#include "pipeline/dxmt9_shader_archive.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "dxmt9/query_end_marker.hpp"
 #include "dxmt9/query_occlusion.hpp"
@@ -41,6 +41,7 @@ class Initializer;
 class CommandQueue {
 public:
   CommandQueue(WMT::Device device, core::BackendLimits limits);
+  explicit CommandQueue(core::BackendLimits limits);
   ~CommandQueue();
   CommandQueue(const CommandQueue&) = delete;
   CommandQueue& operator=(const CommandQueue&) = delete;

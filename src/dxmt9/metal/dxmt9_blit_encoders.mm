@@ -5,10 +5,10 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9_command_queue.hpp"
-#include "../metal_base/dxmt9_format_convert.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
-#include "../metal_base/dxmt9_metal_labels.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
+#include "metal_base/dxmt9_format_convert.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
+#include "metal_base/dxmt9_metal_labels.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 #include <algorithm>
 #include <atomic>

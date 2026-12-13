@@ -1,8 +1,8 @@
 #pragma once
 
 #include "d3d9_pe_semantic_owner.hpp"
-#include "../wire/d3d9_uma_const_ring.hpp"
-#include "../wire/d3d9_shared_upload_ring.hpp"
+#include "d3d9_uma_const_ring.hpp"
+#include "d3d9_shared_upload_ring.hpp"
 #include "dxmt9/device_c.h"
 
 #include <cstddef>

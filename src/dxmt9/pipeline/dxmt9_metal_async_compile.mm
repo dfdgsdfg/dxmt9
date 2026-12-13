@@ -2,7 +2,7 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_metal_async_compile.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
 #include "log/log.hpp"
 

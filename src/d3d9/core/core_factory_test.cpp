@@ -29,9 +29,8 @@ class StubDxmt9Device final : public dxmt9::Device {
 public:
   StubDxmt9Device(BackendLimits limits, std::shared_ptr<BackendDevice> backend)
       : limits_(limits),
-        queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_),
+        queue_(limits_),
         backend_(std::move(backend)) {}
-  WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
   dxmt9::CommandQueue& queue() override { return queue_; }
   dxmt9::direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
     return &queue_.directEncodeQueue();
@@ -149,14 +148,8 @@ private:
 };
 
 std::shared_ptr<dxmt9::Device> bootstrapDeviceForTests(BackendLimits limits) {
-  auto wmtDevice = WMT::CopyDefaultDevice();
-  if (wmtDevice) {
-    dxmt9::DEVICE_DESC desc{};
-    desc.device = WMT::Device{wmtDevice};
-    desc.limits = limits;
-    if (auto upper = dxmt9::CreateDXMT9Device(desc)) {
-      return std::shared_ptr<dxmt9::Device>(std::move(upper));
-    }
+  if (auto upper = dxmt9::CreateDefaultDXMT9Device(limits)) {
+    return std::shared_ptr<dxmt9::Device>(std::move(upper));
   }
   return std::make_shared<StubDxmt9Device>(limits, std::make_shared<NullBackendDevice>());
 }
