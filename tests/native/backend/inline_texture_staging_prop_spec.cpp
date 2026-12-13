@@ -104,7 +104,7 @@ void testDeferredDequeueAllowsInlineTasksOnly() {
 
   DirectQueueItem out{};
   const auto statusInline = queue.dequeueNextWireChunkForDeferred(
-      out, std::chrono::milliseconds(10), /*lastDeferredSeq=*/1u, false);
+      out, std::chrono::milliseconds(10), /*lastDeferredSeq=*/1u);
   check(statusInline == DequeueStatus::Item,
         "deferred dequeue admits inline-staged texture upload into open CB");
   queue.markItemEncoded(out.fifoOrdinal);
@@ -116,7 +116,7 @@ void testDeferredDequeueAllowsInlineTasksOnly() {
   check(queue.enqueueTextureUpload(std::move(nonInlineTask), false), "enqueue non-inline");
 
   const auto statusFallback = queue.dequeueNextWireChunkForDeferred(
-      out, std::chrono::milliseconds(10), /*lastDeferredSeq=*/2u, false);
+      out, std::chrono::milliseconds(10), /*lastDeferredSeq=*/2u);
   check(statusFallback == DequeueStatus::FlushRequested,
         "deferred dequeue still flushes open CB for non-inline texture upload");
 }

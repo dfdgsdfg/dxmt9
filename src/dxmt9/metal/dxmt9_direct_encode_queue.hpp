@@ -14,20 +14,6 @@
 
 namespace dxmt9::direct_wire {
 
-struct DirectManagedMutationTask {
-  DirectManagedMutationTask() = default;
-  DirectManagedMutationTask(const DirectManagedMutationTask&) = delete;
-  DirectManagedMutationTask& operator=(const DirectManagedMutationTask&) = delete;
-  DirectManagedMutationTask(DirectManagedMutationTask&&) noexcept = default;
-  DirectManagedMutationTask& operator=(DirectManagedMutationTask&&) noexcept = default;
-  core::Handle buffer{};
-  std::vector<std::byte> stagedBytes;
-  std::uint64_t offset = 0, size = 0;
-  bool (*applyFn)(void* ctx, const DirectManagedMutationTask&) noexcept = nullptr;
-  void* applyCtx = nullptr;
-  DirectWireOwner residencyLease;
-};
-
 struct DirectBufferUploadTask {
   DirectBufferUploadTask() = default;
   DirectBufferUploadTask(const DirectBufferUploadTask&) = delete;
@@ -42,6 +28,7 @@ struct DirectBufferUploadTask {
   std::uint64_t advanceConsumerCursor = d3d9::kSharedUploadNoAdvance;
   std::vector<DirectBufferUploadCopy> copies;
   std::uint64_t totalBytes = 0u;
+  resources::ReplayTokenGuard replayToken;
 };
 
 using DirectInlineTextureEncodeFn = bool (*)(void* encoderCtx, core::TextureHandle handle,
@@ -80,8 +67,8 @@ struct DirectBufferPatchTask {
 };
 
 struct DirectQueueItem {
-  std::variant<ValidatedWireChunk, DirectManagedMutationTask, DirectBufferUploadTask,
-               DirectTextureUploadTask, DirectBufferPatchTask>
+  std::variant<ValidatedWireChunk, DirectBufferUploadTask, DirectTextureUploadTask,
+               DirectBufferPatchTask>
       payload;
   std::uint64_t fifoOrdinal = 0;
   std::size_t chargedBytes = 0;
@@ -126,7 +113,6 @@ public:
   std::size_t maxBytes() const noexcept { return maxBytes_; }
   bool isStoppedOrFailStopped() const;
   bool waitAdmission(std::size_t bytes);
-  bool enqueueManagedMutation(DirectManagedMutationTask&& task, bool waitIfFull);
   bool enqueueBufferUpload(DirectBufferUploadTask&& task, bool waitIfFull);
   bool enqueueTextureUpload(DirectTextureUploadTask&& task, bool waitIfFull);
   bool enqueueBufferPatch(DirectBufferPatchTask&& task, bool waitIfFull);
@@ -146,8 +132,7 @@ public:
   bool hasAdmissionRoom(std::size_t bytes) const noexcept;
   DequeueStatus dequeueNextWireChunkForDeferred(DirectQueueItem& out,
                                                 std::chrono::milliseconds timeout,
-                                                std::uint64_t lastDeferredSeq = 0,
-                                                bool allowManagedMutation = false);
+                                                std::uint64_t lastDeferredSeq = 0);
   bool hasNextWireChunkReady() const;
   std::size_t peekQueuedWireChunkLookahead(std::span<ChunkLookaheadView> out) const noexcept;
   bool markItemEncoded(std::uint64_t fifoOrdinal);

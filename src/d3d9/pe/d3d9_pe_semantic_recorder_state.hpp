@@ -166,9 +166,6 @@ struct PeProductionSemanticRecorderState {
   // side effect.
   std::size_t cadenceBytes = 0u;
   const D9CSharedQueueProgress* sharedQueueProgress = nullptr;
-  std::unique_ptr<std::byte[]> peStagedUploadBuf{};
-  std::size_t peStagedUploadSize = 0u;
-  std::size_t peStagedUploadCapacity = 0u;
   std::vector<D9CBufferRangeUpload> peStagedUploadRanges{};
   std::uint32_t peStagedActiveLocks = 0u;
   D9CSharedUploadRingHeader* sharedUploadRingHeader = nullptr;

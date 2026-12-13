@@ -660,35 +660,28 @@ void testSuite4UploadRingAndMirrorDedup() {
   check(pool.uploadBufferData(wmtDev, mbH.value, initBytes.data(), initBytes.size(), 0u),
         "initial full upload to Managed buffer");
 
-  // Idle buffer -> in-place reuse: copyForwardBytes == 0
-  auto lease1 = pool.rotateManagedBufferForMutation(wmtDev, mbH.value, 0u);
-  check(lease1.valid && lease1.prevRenameIndex == lease1.renameIndex,
+  // Idle buffer -> in-place UMA reuse: rotated == false
+  resources::DirectManagedUmaLockResult uma1{};
+  check(pool.acquireDirectManagedUmaLock(wmtDev, mbH.value, 16u, 8u, false, 0u, uma1) && uma1.ok &&
+            !uma1.rotated && uma1.contents != nullptr,
         "idle Managed buffer reuses active slot in-place");
   const std::array<std::uint8_t, 8> patch1{{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x11, 0x22}};
-  const auto res1 =
-      pool.applyManagedBufferMutation(mbH.value, lease1, 16u, patch1.data(), patch1.size());
-  check(res1.applied && res1.copyForwardBytes == 0u && res1.patchBytes == 8u,
-        "in-place Managed mutation skips copy-forward");
-  lease1 = {};
+  std::memcpy(static_cast<std::uint8_t*>(uma1.contents) + 16u, patch1.data(), patch1.size());
 
-  // Busy buffer (marked at future seqId = 999) -> rotates slot and copies prefix/tail from prevContents
+  // Busy buffer (marked at future seqId = 999) -> rotates slot and preserves untouched prefix/tail
   pool.markBufferUse(core::Handle{mbH.value}, 999u);
-  auto lease2 = pool.rotateManagedBufferForMutation(wmtDev, mbH.value, 0u);
-  check(lease2.valid && lease2.prevRenameIndex != lease2.renameIndex &&
-            lease2.prevContents != nullptr,
-        "in-flight Managed buffer rotates to new slot capturing prevContents");
+  resources::DirectManagedUmaLockResult uma2{};
+  check(pool.acquireDirectManagedUmaLock(wmtDev, mbH.value, 32u, 4u, false, 0u, uma2) && uma2.ok &&
+            uma2.rotated && uma2.contents != nullptr && uma2.metalHandle != uma1.metalHandle,
+        "in-flight Managed buffer rotates to new slot preserving previous bytes");
   const std::array<std::uint8_t, 4> patch2{{0x77, 0x66, 0x55, 0x44}};
-  const auto res2 =
-      pool.applyManagedBufferMutation(mbH.value, lease2, 32u, patch2.data(), patch2.size());
-  check(res2.applied && res2.copyForwardBytes == 60u && res2.patchBytes == 4u,
-        "rotated Managed mutation copies prefix+tail from prevContents");
+  std::memcpy(static_cast<std::uint8_t*>(uma2.contents) + 32u, patch2.data(), patch2.size());
   const auto* postRec = pool.findBuffer(mbH.value);
   check(postRec && postRec->shadow.empty() && postRec->contents != nullptr,
         "Managed buffer retains empty shadow");
   const auto* got = static_cast<const std::uint8_t*>(postRec->contents);
   check(got[0] == 1u && got[16] == 0xaa && got[32] == 0x77 && got[63] == 64u,
         "prefix, earlier patch, new patch, and tail preserved after rotation");
-  lease2 = {};
 
   // 4B. Persistent texUploadRing_ inline upload: A8R8G8B8 + X8R8G8B8 + DXT1 mip chain
   MetalDirectBackendOps ops(q);

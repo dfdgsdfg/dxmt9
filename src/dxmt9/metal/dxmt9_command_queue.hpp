@@ -241,8 +241,6 @@ public:
   }
 
 private:
-  direct_wire::DirectWireSlabPool directWireSlabPool_;
-  direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
   // Queue progress exposes FIFO ordinals (including CPU mutations), not
   // encoded chunk sequences. Publish the latter only after tail submission.
   std::atomic<std::uint64_t> directEncodedSeqId_{0};
@@ -281,6 +279,10 @@ private:
   ResidencySetTracker residencySet_{};
   std::unique_ptr<metal4::Metal4Context> metal4_;
   resources::Pool pool_;
+  // Declared after `pool_` so `DirectQueueItem::replayToken` guards always
+  // release against a live `Pool::replayWaterline_` on teardown.
+  direct_wire::DirectWireSlabPool directWireSlabPool_;
+  direct_wire::DirectEncodeQueue directEncodeQueue_{kMaxQueuedChunks};
   pipeline::Cache pipelineCache_;
   shaders::Archive shaderArchive_;
   std::unique_ptr<resources::Initializer> initializer_;

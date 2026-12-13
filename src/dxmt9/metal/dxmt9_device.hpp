@@ -184,9 +184,11 @@ public:
       std::size_t /*ringCapacity*/,
       std::vector<direct_wire::DirectBufferUploadCopy>& /*outOffloadCopies*/,
       std::uint64_t& /*outOffloadBytes*/,
-      std::vector<direct_wire::DirectBufferUploadOverride>* /*outOverrides*/ = nullptr) {
+      std::vector<direct_wire::DirectBufferUploadOverride>* /*outOverrides*/ = nullptr,
+      std::uint64_t /*replayToken*/ = 0u) {
     return false;
   }
+  virtual resources::ReplayTokenGuard beginReplayToken() noexcept { return {}; }
   virtual bool enableDirectDynamicBufferRing(
       core::BufferHandle /*handle*/, std::uint32_t /*requestedSlabs*/,
       std::array<void*, resources::Pool::kDirectDynamicRingMaxSlabs>& /*outContents*/,
@@ -210,14 +212,6 @@ public:
   }
   virtual bool shouldThrottleAllocations() const noexcept { return false; }
   virtual void kickThrottleFlush() noexcept {}
-  virtual resources::ManagedBufferMutationLease rotateManagedBufferForMutation(core::BufferHandle) {
-    return {};
-  }
-  virtual resources::ManagedBufferMutationApplyResult applyManagedBufferMutation(
-      core::BufferHandle, const resources::ManagedBufferMutationLease&, std::uint64_t /*offset*/,
-      std::span<const std::uint8_t> /*bytes*/) {
-    return {};
-  }
   virtual void uploadTextureLevel(core::TextureHandle, std::uint32_t /*level*/,
                                   std::uint32_t /*width*/, std::uint32_t /*height*/,
                                   std::uint32_t /*depth*/, std::uint32_t /*pitch*/,
@@ -235,7 +229,8 @@ public:
 
   virtual core::ChunkBufferBindingCaptureResult captureChunkBufferBindings(
       std::span<const core::ChunkHandleEntry> entries,
-      std::vector<core::ChunkBufferBindingSnapshot>& snapshots) {
+      std::vector<core::ChunkBufferBindingSnapshot>& snapshots,
+      std::uint64_t /*replayToken*/ = 0u) {
     (void)entries;
     snapshots.clear();
     return core::ChunkBufferBindingCaptureResult::Unsupported;

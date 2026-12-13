@@ -15,24 +15,6 @@ namespace dxmt9::core {
 // Device factory/registration entry points. See core_resources.cpp for the
 // shared anonymous-namespace helpers and Device cross-cutting state.
 
-namespace {
-
-// R-237.5 (present-pacing-bridge-crossing-decomposition.237): route
-// Default+Dynamic+DISCARD unlocks through range upload instead of full upload.
-// Default ON; set DXMT9_DISCARD_RANGE_UPLOAD=0 to restore full-buffer upload.
-bool discardRangeUploadEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_DISCARD_RANGE_UPLOAD");
-    if (!env || !*env) {
-      return true;
-    }
-    return dxmt9::util::getenvFlag("DXMT9_DISCARD_RANGE_UPLOAD");
-  }();
-  return enabled;
-}
-
-}  // namespace
-
 Buffer::Buffer(std::shared_ptr<Device> owner, BufferHandle handle, BufferDesc desc)
     : owner_(std::move(owner)),
       handle_(handle),
@@ -65,7 +47,7 @@ LockedRegion Buffer::lock(u64 offset, u64 size, u32 flags) {
       return {};
     }
     const size_t targetSize = static_cast<size_t>(std::max<u64>(size, desc_.size));
-    if (discardRangeUploadEnabled() && desc_.pool == Pool::Default) {
+    if (desc_.pool == Pool::Default) {
       if (storage_.size() < targetSize) {
         storage_.resize(targetSize);
       }
@@ -95,15 +77,10 @@ void Buffer::unlock(bool upload) {
         locked_ && desc_.pool == Pool::Default && (desc_.usage & UsageDynamic) != 0 &&
         (lockedFlags_ & UsageNoOverwrite) != 0 && (lockedFlags_ & UsageDiscard) == 0 &&
         lockedOffset_ <= storage_.size() && lockedSize_ <= storage_.size() - lockedOffset_;
-    // R-237.5: env-gated second admitted range-upload contract. Unlike
-    // exactNoOverwrite, this fires on a DISCARD lock; safe because the
-    // Default+Dynamic backing was already rotated at lock time
-    // (finalizeBufferMap, R-BACK-5.8), so the range write lands on the
-    // freshly selected backing exactly as the full write does today.
     const bool discardRange =
-        discardRangeUploadEnabled() && locked_ && desc_.pool == Pool::Default &&
-        (desc_.usage & UsageDynamic) != 0 && (lockedFlags_ & UsageDiscard) != 0 &&
-        lockedOffset_ <= storage_.size() && lockedSize_ <= storage_.size() - lockedOffset_;
+        locked_ && desc_.pool == Pool::Default && (desc_.usage & UsageDynamic) != 0 &&
+        (lockedFlags_ & UsageDiscard) != 0 && lockedOffset_ <= storage_.size() &&
+        lockedSize_ <= storage_.size() - lockedOffset_;
     if (exactNoOverwrite || discardRange) {
       const auto rangeStart = std::chrono::steady_clock::now();
       backend_->uploadBufferDataRange(handle_, storage_, lockedOffset_, lockedSize_);
@@ -136,7 +113,7 @@ bool Buffer::canDirectUnlockRange(size_t rangeSize) const noexcept {
   }
   const bool exactNoOverwrite =
       (lockedFlags_ & UsageNoOverwrite) != 0 && (lockedFlags_ & UsageDiscard) == 0;
-  const bool discardRange = discardRangeUploadEnabled() && (lockedFlags_ & UsageDiscard) != 0;
+  const bool discardRange = (lockedFlags_ & UsageDiscard) != 0;
   return exactNoOverwrite || discardRange;
 }
 

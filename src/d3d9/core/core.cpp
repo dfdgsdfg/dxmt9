@@ -99,14 +99,6 @@ bool parseFrameRange(const std::string& text, u32& start, u32& end, u32& interva
   return true;
 }
 
-bool syncPresentFlushEnabled() {
-  static const bool enabled = [] {
-    const auto value = getenvString("DXMT9_SYNC_PRESENT_FLUSH");
-    return !value.empty() && value != "0";
-  }();
-  return enabled;
-}
-
 bool renderTraceEnabled() {
   static const bool enabled = [] { return dxmt9::util::getenvFlag("DXMT_TRACE_RENDER"); }();
   return enabled;
@@ -224,17 +216,10 @@ HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect,
     return D3DERR_DEVICELOST;
   }
   auto desc = snapshotSwapDesc();
-  const bool synchronizePresent = desc.displaySyncEnabled;
   const auto submitResult = submitPresentInternal(desc);
   if (submitResult != D3D_OK) {
     deviceLost_ = true;
     return submitResult;
-  }
-  // Immediate presents must not synchronously wait for the Metal presenter:
-  // some windowed apps submit before their message pump has made a drawable
-  // available, and waiting here can deadlock that first frame.
-  if (upperDevice_ && synchronizePresent && syncPresentFlushEnabled()) {
-    upperDevice_->flush();
   }
   completeUpTo(submittedSequenceId_);
   ++presentCount_;

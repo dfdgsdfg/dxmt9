@@ -112,7 +112,8 @@ bool validateInternalChunksEnabled() noexcept {
 bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& view,
                                     std::span<const std::uint32_t> uploadRecordIndices,
                                     std::span<void* const> resolvedObjects,
-                                    ValidatedWireChunk& owned) noexcept {
+                                    ValidatedWireChunk& owned,
+                                    std::uint64_t replayToken) noexcept {
   owned.inStreamUploads.clear();
   if (uploadRecordIndices.empty()) return true;
   if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
@@ -350,7 +351,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
     preparedBufUploads.clear();
     bool batchUsedZc = false;
     if (!prepareSharedUploadRingChunkBatchForIngress(device, bufBatch, preparedBufUploads,
-                                                     &batchUsedZc) ||
+                                                     &batchUsedZc, replayToken) ||
         preparedBufUploads.size() != bufBatch.size()) {
       preparedBufUploads.clear();
       return false;
@@ -591,7 +592,11 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
       }
     }
   }
-  if (!hooks.capture || hooks.capture(hooks.context, resources, snapshots) ==
+  if (hooks.beginReplayToken && (hasBuffer || (uploadDevice && uploadRecCount != 0u))) {
+    candidate.replayToken = hooks.beginReplayToken(hooks.context);
+  }
+  const std::uint64_t replayToken = candidate.replayToken.token();
+  if (!hooks.capture || hooks.capture(hooks.context, resources, snapshots, replayToken) ==
                             core::ChunkBufferBindingCaptureResult::MissingRequired) {
     return DirectWireIngressStatus::MissingSnapshot;
   }
@@ -618,8 +623,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
     // Non-versioned buffers have no captured backing; the encoder resolves
     // their retained pool record. An empty entry would mask that valid record.
     if (!snapshot.requiresCapturedBacking && !snapshot.snapshot.valid()) continue;
-    if (snapshot.requiresCapturedBacking &&
-        (!snapshot.snapshot.valid() || !snapshot.backingResidency))
+    if (snapshot.requiresCapturedBacking && !snapshot.snapshot.valid())
       return DirectWireIngressStatus::MissingSnapshot;
     DirectWireBufferSnapshot ref;
     ref.buffer = snapshot.buffer;
@@ -639,7 +643,6 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
     ref.offset = snapshot.snapshot.baseOffset;
     ref.size = snapshot.snapshot.byteSize;
     ref.contentRevision = snapshot.snapshot.contentRevision;
-    ref.sharedResidency = snapshot.backingResidency;
     candidate.bufferSnapshots.push_back(std::move(ref));
   }
   candidate.recordCount = view.header.recordCount;
@@ -680,7 +683,8 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
   if (uploadDevice && uploadRecCount != 0u) {
     const std::span<const std::uint32_t> upIndices(
         heapUploadRecs.empty() ? stackUploadRecs.data() : heapUploadRecs.data(), uploadRecCount);
-    if (!prepareInStreamUploadsForChunk(uploadDevice, view, upIndices, objects, candidate)) {
+    if (!prepareInStreamUploadsForChunk(uploadDevice, view, upIndices, objects, candidate,
+                                        replayToken)) {
       return DirectWireIngressStatus::InvalidWire;
     }
   }
@@ -821,14 +825,20 @@ core::Handle directProject(std::uint32_t kind, void* object) noexcept {
 }
 core::ChunkBufferBindingCaptureResult directCapture(
     void* context, std::span<const core::ChunkHandleEntry> resources,
-    std::vector<core::ChunkBufferBindingSnapshot>& snapshots) {
+    std::vector<core::ChunkBufferBindingSnapshot>& snapshots, std::uint64_t replayToken) {
   auto* device = static_cast<D9CDevice*>(context);
   const auto upper = device->dev().upperDevice();
-  return upper ? upper->captureChunkBufferBindings(resources, snapshots)
+  return upper ? upper->captureChunkBufferBindings(resources, snapshots, replayToken)
                : core::ChunkBufferBindingCaptureResult::MissingRequired;
 }
+resources::ReplayTokenGuard directBeginReplayToken(void* context) noexcept {
+  auto* device = static_cast<D9CDevice*>(context);
+  const auto upper = device->dev().upperDevice();
+  return upper ? upper->beginReplayToken() : resources::ReplayTokenGuard{};
+}
 DirectWireIngressHooks directHooks(D9CDevice* device) noexcept {
-  return {retainWrapper, directRelease, directProject, directCapture, device};
+  return {retainWrapper, directRelease, directProject, directCapture, device,
+          directBeginReplayToken};
 }
 std::int32_t directResult(DirectWireIngressStatus status) noexcept {
   if (status == DirectWireIngressStatus::Accepted) return core::D3D_OK;

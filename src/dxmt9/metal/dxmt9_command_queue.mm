@@ -545,7 +545,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       const std::uint32_t waitTimeoutMs =
           ops.hasOpenRenderPass() ? kDeferredCbOpenPassTimeoutMs : kDeferredCbTimeoutMs;
       const auto dq = directEncodeQueue_.dequeueNextWireChunkForDeferred(
-          item, std::chrono::milliseconds(waitTimeoutMs), lastDeferredSeq, false);
+          item, std::chrono::milliseconds(waitTimeoutMs), lastDeferredSeq);
       if (dq == direct_wire::DequeueStatus::FlushRequested ||
           dq == direct_wire::DequeueStatus::Timeout) {
         if (!flushDeferred()) return;
@@ -570,10 +570,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     }
     bool succeeded = false;
     std::uint64_t encodedSeq = 0;
-    if (auto* mutation = std::get_if<direct_wire::DirectManagedMutationTask>(&item.payload)) {
-      if (!flushDeferred()) return;
-      succeeded = mutation->applyFn && mutation->applyFn(mutation->applyCtx, *mutation);
-    } else if (auto* upload = std::get_if<direct_wire::DirectBufferUploadTask>(&item.payload)) {
+    if (auto* upload = std::get_if<direct_wire::DirectBufferUploadTask>(&item.payload)) {
       bool valid = true;
       for (const auto& c : upload->copies) {
         if (c.srcOffset > upload->ringCapacity || c.size > upload->ringCapacity - c.srcOffset ||
@@ -586,6 +583,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
         }
       }
       if (valid) {
+        upload->replayToken.release();
         if (upload->ringHeader &&
             upload->advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
           if (upload->consumerTracker) {

@@ -1,7 +1,6 @@
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 #include "metal/dxmt9_device.hpp"
-#include "resources/dxmt9_mutation_offload_predicates.hpp"
 #include "metal/dxmt9_query_policy.hpp"
 
 namespace dxmt9::d3d9 {
@@ -62,25 +61,18 @@ bool drainDirectQueueForBufferLock(D9CBuffer* b, std::uint32_t lockFlags) {
 bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
   if (!b || !b->device) return true;
   if (ingestPendingSharedCommandSlots(b->device, true) != core::D3D_OK) {
-    b->mutationOffloadPlanned = false;
     return false;
   }
   if (directQueueTerminal(b->device)) {
-    b->mutationOffloadPlanned = false;
     return false;
   }
   if (b->directUmaManagedLock) {
     // Zero-copy UMA D3DPOOL_MANAGED lock already rotated away from any
-    // in-flight backing at Lock time; Unlock needs neither drain nor offload.
-    b->mutationOffloadPlanned = false;
+    // in-flight backing at Lock time (or staged an ordered GPU partial patch);
+    // Unlock needs no synchronous queue drain.
     return true;
   }
   const auto upper = b->obj ? b->obj->backend() : nullptr;
-  b->mutationOffloadPlanned = upper && b->lastLockSucceeded && b->obj->locked() &&
-                              resources::mutation_offload::admitsManagedMutationOffload(
-                                  true, true, b->desc.pool, b->lastLockFlags,
-                                  upper->bufferHasVersionedBacking(b->obj->handle()));
-  if (b->mutationOffloadPlanned) return true;
   if (b->lastLockSucceeded &&
       (b->lastLockReadOnly ||
        (b->desc.pool == kD3DPoolDefault && (b->lastLockFlags & kD3DLockNoOverwrite) != 0u) ||
@@ -88,7 +80,6 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
         (b->lastLockFlags & kD3DLockDiscard) != 0u && upper &&
         upper->dynamicBufferRenameEnabled())))
     return true;
-  // Managed NOOVERWRITE must serialize with earlier offloaded mutations.
   return drainDirectQueue(b->device);
 }
 
@@ -179,56 +170,6 @@ bool drainDirectQueueForSurfaceUnlock(D9CSurface* surface) {
   return upper->waitForSurfaceGpuIdle(surface->obj->handle(), surface->ownerTex->obj
                                                                   ? surface->ownerTex->obj->handle()
                                                                   : core::TextureHandle{});
-}
-
-DirectMutationResult enqueueDirectManagedMutation(D9CBuffer* b) {
-  if (!b || !b->obj || !b->device) return DirectMutationResult::NotAdmitted;
-  const auto upper = b->obj->backend();
-  if (!upper || !upper->directEncodeQueue()) return DirectMutationResult::NotAdmitted;
-  struct MutationOwner {
-    std::shared_ptr<core::Buffer> buffer;
-    resources::ManagedBufferMutationLease lease;
-    std::size_t offset = 0;
-  };
-  try {
-    auto owner = std::make_unique<MutationOwner>();
-    owner->buffer = b->obj;
-    const auto bytes = b->obj->bytes();
-    const auto offset = std::min<std::size_t>(b->obj->lockedOffset(), bytes.size());
-    const auto length = std::min<std::size_t>(b->obj->lockedSize(), bytes.size() - offset);
-    if (!length || length > direct_wire::DirectEncodeQueue::kDefaultMaxBytes)
-      return DirectMutationResult::NotAdmitted;
-    owner->offset = offset;
-    direct_wire::DirectManagedMutationTask task;
-    task.buffer = b->obj->handle();
-    task.offset = offset;
-    task.size = length;
-    task.stagedBytes.resize(length);
-    std::memcpy(task.stagedBytes.data(), bytes.data() + offset, length);
-    task.applyCtx = owner.get();
-    task.applyFn = [](void* ctx, const direct_wire::DirectManagedMutationTask& direct) noexcept {
-      auto* mutation = static_cast<MutationOwner*>(ctx);
-      const auto runtime = mutation->buffer->backend();
-      return runtime && runtime
-                            ->applyManagedBufferMutation(
-                                mutation->buffer->handle(), mutation->lease, mutation->offset,
-                                std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(
-                                                                  direct.stagedBytes.data()),
-                                                              direct.stagedBytes.size()))
-                            .applied;
-    };
-    owner->lease = upper->rotateManagedBufferForMutation(b->obj->handle());
-    if (!owner->lease.valid) return DirectMutationResult::RejectedPreEffect;
-    task.residencyLease = direct_wire::DirectWireOwner(
-        owner.release(), [](void* ctx) noexcept { delete static_cast<MutationOwner*>(ctx); });
-    if (!upper->directEncodeQueue()->enqueueManagedMutation(std::move(task), true)) {
-      upper->directEncodeQueue()->enterFailStop();
-      return DirectMutationResult::NotAdmitted;
-    }
-    return DirectMutationResult::Committed;
-  } catch (...) {
-    return DirectMutationResult::RejectedPreEffect;
-  }
 }
 
 std::int32_t pollDirectWireQueryData(D9CQuery* query, void* data, std::uint32_t size,

@@ -16,9 +16,10 @@ struct DirectWireIngressHooks {
   void (*release)(std::uint32_t, void*) noexcept = nullptr;
   core::Handle (*project)(std::uint32_t, void*) noexcept = nullptr;
   core::ChunkBufferBindingCaptureResult (*capture)(void*, std::span<const core::ChunkHandleEntry>,
-                                                   std::vector<core::ChunkBufferBindingSnapshot>&) =
-      nullptr;
+                                                   std::vector<core::ChunkBufferBindingSnapshot>&,
+                                                   std::uint64_t replayToken) = nullptr;
   void* context = nullptr;
+  resources::ReplayTokenGuard (*beginReplayToken)(void*) noexcept = nullptr;
 };
 
 enum class DirectWireIngressStatus {

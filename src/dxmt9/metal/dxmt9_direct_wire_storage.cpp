@@ -206,7 +206,6 @@ DirectWireCompletionRecord& DirectWireCompletionRecord::operator=(
   handles_ = std::move(other.handles_);
   fallbackOwners_ = std::move(other.fallbackOwners_);
   snapshots_ = std::move(other.snapshots_);
-  overrideResidencies_ = std::move(other.overrideResidencies_);
   deferredRingAdvances_ = std::move(other.deferredRingAdvances_);
   chunkSeqId = std::exchange(other.chunkSeqId, 0);
   presentOrdinal = std::exchange(other.presentOrdinal, 0);
@@ -225,10 +224,8 @@ bool DirectWireCompletionRecord::retire(std::uint64_t completedSeqId) noexcept {
   fallbackOwners_.clear();
   for (auto& snapshot : snapshots_) {
     snapshot.residency.reset();
-    snapshot.sharedResidency.reset();
   }
   snapshots_.clear();
-  overrideResidencies_.clear();
   for (auto& adv : deferredRingAdvances_) {
     if (adv.ringHeader && adv.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
       if (adv.consumerTracker) {
@@ -267,17 +264,12 @@ bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destinat
   destination.handles_.swap(handles);
   destination.fallbackOwners_.swap(fallbackOwners);
   destination.snapshots_.swap(bufferSnapshots);
-  destination.overrideResidencies_.clear();
   destination.deferredRingAdvances_.clear();
   for (auto& up : inStreamUploads) {
-    for (auto& ov : up.overrides) {
-      if (ov.sharedResidency) {
-        destination.overrideResidencies_.push_back(std::move(ov.sharedResidency));
-      }
-    }
-    if (up.deferConsumerAdvanceToGpu && up.ringHeader &&
-        up.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
-      if (up.consumerTracker) {
+    if (up.deferConsumerAdvanceToGpu &&
+        (up.ringOwner ||
+         (up.ringHeader && up.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance))) {
+      if (up.consumerTracker && up.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
         up.consumerTracker->noteDeferredUpload(up.advanceConsumerCursor);
       }
       destination.deferredRingAdvances_.push_back(DeferredRingConsumerAdvance{
@@ -289,6 +281,9 @@ bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destinat
     }
   }
   inStreamUploads.clear();
+  // Release replay admission token strictly after encodeChunk + markBufferSnapshotUsesBatch
+  // have transferred ownership to `entry.lastUsedSeqId = chunkSeqId`.
+  replayToken.release();
   destination.chunkSeqId = std::exchange(chunkSeqId, 0);
   destination.presentOrdinal = std::exchange(presentOrdinal, 0);
   destination.producerSeq = std::exchange(producerSeq, 0);

@@ -65,16 +65,15 @@ int main() {
     auto* managedRecord = queue.pool().findBuffer(managed.value);
     require(managedRecord && managedRecord->contents);
     std::memset(managedRecord->contents, 0, 4);
-    DirectManagedMutationTask mutation;
-    mutation.stagedBytes = {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
-    mutation.size = 4;
-    mutation.buffer = core::Handle{managed.value};
-    mutation.applyCtx = managedRecord->contents;
-    mutation.applyFn = [](void* p, const DirectManagedMutationTask& task) noexcept {
-      std::memcpy(p, task.stagedBytes.data(), task.size);
+    DirectTextureUploadTask cpuWrite;
+    cpuWrite.uploadBytes = 4u;
+    cpuWrite.applyCtx = managedRecord->contents;
+    cpuWrite.applyFn = [](void* p) noexcept {
+      const std::byte data[4] = {std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4}};
+      std::memcpy(p, data, 4);
       return true;
     };
-    require(queue.directEncodeQueue().enqueueManagedMutation(std::move(mutation), true));
+    require(queue.directEncodeQueue().enqueueTextureUpload(std::move(cpuWrite), true));
 
     // APPLY_STATE binds a real attachment and full viewport, then a clear-only
     // chunk exercises lazy load-action fusion without shader compilation.
@@ -153,10 +152,14 @@ int main() {
     chunk.handles.push_back(handle);
     chunk.fallbackOwners.emplace_back(&leases, releaseOwner);
     // A captured managed backing must stamp that backing, even after the
-    // producer rotates its logical buffer to a new version. capture retains
-    // replayResidency until this scope exits, preventing premature reuse.
+    // producer rotates its logical buffer to a new version. The chunk's
+    // ReplayTokenGuard keeps the captured backing replay-resident until
+    // encodeChunk completes, preventing premature reuse.
     auto versioned = queue.pool().createBuffer(device, bufferDesc);
-    const auto captured = queue.pool().captureChunkBufferBinding(core::Handle{versioned.value});
+    chunk.replayToken = queue.pool().beginReplayToken();
+    const auto captured =
+        queue.pool().captureChunkBufferBinding(core::Handle{versioned.value},
+                                               chunk.replayToken.token());
     require(captured.snapshot.valid());
     DirectWireBufferSnapshot snapshot;
     snapshot.buffer = core::Handle{versioned.value};
@@ -169,8 +172,10 @@ int main() {
     versionedHandle.handle = core::Handle{versioned.value};
     versionedHandle.kind = D9C_CHUNK_HANDLE_KIND_BUFFER;
     chunk.handles.push_back(std::move(versionedHandle));
-    auto rotated = queue.pool().rotateManagedBufferForMutation(device, versioned.value, 0);
-    require(rotated.valid);
+    resources::DirectManagedUmaLockResult rotated{};
+    require(queue.pool().acquireDirectManagedUmaLock(device, versioned.value, 0u, 4u, false, 0u,
+                                                     rotated) &&
+            rotated.ok && rotated.rotated);
     auto* versionedRecord = queue.pool().findBuffer(versioned.value);
     require(versionedRecord->buffer.handle != captured.snapshot.metalHandle);
     require(queue.directEncodeQueue().enqueueWireChunk(std::move(chunk), true));
@@ -206,18 +211,17 @@ int main() {
     auto plain = queue.pool().createBuffer(device, plainDesc);
     queue.pool().markBufferUse(core::Handle{plain.value}, 1);
     std::atomic<bool> entered{false}, release{false};
-    DirectManagedMutationTask blocked;
-    blocked.size = 1;
-    blocked.stagedBytes.resize(1);
+    DirectTextureUploadTask blocked;
+    blocked.uploadBytes = 1u;
     blocked.applyCtx = &release;
-    blocked.applyFn = [](void* p, const DirectManagedMutationTask&) noexcept {
+    blocked.applyFn = [](void* p) noexcept {
       auto* gate = static_cast<std::atomic<bool>*>(p);
       while (!gate->load())
         std::this_thread::yield();
       return true;
     };
     // FIFO ensures the gate is active before the map's completion is tested.
-    require(queue.directEncodeQueue().enqueueManagedMutation(std::move(blocked), true));
+    require(queue.directEncodeQueue().enqueueTextureUpload(std::move(blocked), true));
     auto mapped = std::async(std::launch::async, [&] {
       entered.store(true);
       return queue.mapBuffer(plain, 0);
@@ -247,18 +251,17 @@ int main() {
       struct Gate {
         std::atomic<bool> entered{false}, release{false};
       } gate;
-      DirectManagedMutationTask task;
-      task.size = 1;
-      task.stagedBytes.resize(1);
+      DirectTextureUploadTask task;
+      task.uploadBytes = 1u;
       task.applyCtx = &gate;
-      task.applyFn = [](void* p, const DirectManagedMutationTask&) noexcept {
+      task.applyFn = [](void* p) noexcept {
         auto& g = *static_cast<Gate*>(p);
         g.entered.store(true);
         while (!g.release.load())
           std::this_thread::yield();
         return true;
       };
-      require(queue.directEncodeQueue().enqueueManagedMutation(std::move(task), true));
+      require(queue.directEncodeQueue().enqueueTextureUpload(std::move(task), true));
       while (!gate.entered.load())
         std::this_thread::yield();
       for (unsigned i = 0; i < count; ++i)
