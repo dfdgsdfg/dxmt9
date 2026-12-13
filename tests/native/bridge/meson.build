@@ -36,7 +36,7 @@ test('dxmt9-pe-retainer-spec', pe_retainer_spec)
 
 dxmt9_pe_producer_seam_test_lib = static_library(
   'dxmt9_pe_producer_seam_test',
-  '../../../src/d3d9/pe/d3d9_pe_producer.cpp',
+  dxmt9_pe_producer_src,
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_root_inc,

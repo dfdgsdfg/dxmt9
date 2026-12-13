@@ -52,6 +52,28 @@ assert_perf_counters = find_program(
   required: true,
 )
 
+dxmt9_native_test_support_lib = static_library(
+  'dxmt9_native_test_support',
+  dxmt9_frontend_core_test_srcs + files(
+    'native/support/core_factory_test.cpp',
+    'native/support/core_state_test.cpp',
+    'native/support/dxmt9_perf_counters_test.cpp',
+    'native/support/dxmt9_shader_test_helpers.cpp',
+  ),
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_d3d9_root_inc,
+    dxmt9_d3d9_wire_inc,
+    dxmt9_runtime_root_inc,
+  ],
+  dependencies: [dxmt9_util_dep, dxmt9_trace_dep],
+  install: false,
+)
+dxmt9_dep = declare_dependency(
+  link_with: dxmt9_native_test_support_lib,
+  dependencies: [dxmt9_dep],
+)
+
 smoke = executable(
   'dxmt9-smoke',
   'native/smoke/smoke.cpp',

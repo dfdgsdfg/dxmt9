@@ -1,6 +1,6 @@
-#include "dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
-#include "dxmt9_perf_counters_internal.hpp"
+#include "perf/dxmt9_perf_counters_internal.hpp"
 
 namespace dxmt9::perf::test {
 

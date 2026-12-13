@@ -98,13 +98,27 @@ dxmt9_runtime_srcs = files(
   'perf/dxmt9_upload_arena_lock_diag.cpp',
 ) + dxmt9_shader_pipeline_srcs
 
-dxmt9_perf_counters_test_lib = static_library(
-  'dxmt9_perf_counters_test',
-  'perf/dxmt9_perf_counters_test.cpp',
-  'shader/dxmt9_shader_test_helpers.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
-  dependencies: [dxmt9_util_dep],
-  install: false,
+dxmt9_direct_encode_state_src = files('metal/dxmt9_direct_encode_state.cpp')
+dxmt9_direct_wire_storage_src = files('metal/dxmt9_direct_wire_storage.cpp')
+dxmt9_direct_encode_queue_src = files('metal/dxmt9_direct_encode_queue.cpp')
+dxmt9_direct_metal_encoder_core_src = files('metal/dxmt9_direct_metal_encoder_core.cpp')
+dxmt9_direct_wire_cpu_srcs = dxmt9_direct_metal_encoder_core_src + dxmt9_direct_encode_state_src + dxmt9_direct_wire_storage_src + dxmt9_direct_encode_queue_src
+dxmt9_perf_cpu_srcs = files(
+  'perf/dxmt9_upload_arena_lock_diag.cpp',
+  'perf/dxmt9_perf_counters.cpp',
+  'perf/dxmt9_perf_counters_report.cpp',
+  'perf/dxmt9_queue_trace.cpp',
+)
+dxmt9_ephyra_shader_msl_srcs = files(
+  'shader/dxmt9_draw_shader.cpp',
+  'shader/dxmt9_ffp_shaders.cpp',
+  'shader/dxmt9_shader_decoder.cpp',
+  'shader/dxmt9_shader_request.cpp',
+  'shader/dxmt9_shader_runtime_abi.cpp',
+  'shader/dxmt9_shader_runtime_msl.cpp',
+  'shader/dxmt9_shader_sources.cpp',
+  'shader/dxmt9_shader_ssa_ir.cpp',
+  'shader/dxmt9_shader_translator.cpp',
 )
 
 dxmt9_runtime_cpp_args = []

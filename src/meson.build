@@ -39,10 +39,8 @@ dxmt9_native_lib = shared_library(
   # them visible.
   link_whole: [
     dxmt9_frontend_core_lib,
-    dxmt9_frontend_core_test_lib,
     dxmt9_frontend_provider_lib,
     dxmt9_runtime_lib,
-    dxmt9_perf_counters_test_lib,
     dxmt9_shader_service_core_lib,
     dxmt9_provider_service_abi_lib,
   ],

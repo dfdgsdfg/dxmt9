@@ -277,6 +277,10 @@ def audit_src_meson_files() -> tuple[list[str], int]:
             errors.append(
                 f"{rel}: exposes flat shader subdir include_directories('shader') (use dxmt9_runtime_root_inc + shader/ prefix)"
             )
+        if rel.startswith("tests/") and re.search(r"""['"](?:\.\./)+src/""", stripped):
+            errors.append(
+                f"{rel}: references relative src/ source path (export a files() variable from src/*/meson.build)"
+            )
     return errors, len(meson_files)
 
 
@@ -295,6 +299,10 @@ def main() -> int:
     all_errors: list[str] = []
     for file_path, check_boundaries in files:
         rel = file_path.relative_to(REPO_ROOT).as_posix()
+        if rel.startswith("src/") and re.search(r"_test(?:_helpers)?\.", file_path.name):
+            all_errors.append(
+                f"{rel}: test-only source file must live under tests/ instead of src/"
+            )
         all_errors.extend(audit_file(file_path, rel, check_boundaries=check_boundaries))
 
     meson_errors, meson_count = audit_src_meson_files()
