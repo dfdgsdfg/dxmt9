@@ -214,8 +214,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         if (!ops.encodeUmaTextureUploads(upload)) return false;
       }
       if (upload.deferConsumerAdvanceToGpu &&
-          upload.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance &&
-          upload.consumerTracker) {
+          upload.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance && upload.consumerTracker) {
         upload.consumerTracker->noteDeferredUpload(upload.advanceConsumerCursor);
       } else if (!upload.deferConsumerAdvanceToGpu &&
                  upload.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance &&
@@ -605,11 +604,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
 
   auto hasUploadInRange = [&](std::uint32_t beginRec, std::uint32_t endRec) noexcept -> bool {
     if (chunk.inStreamUploads.empty() || beginRec >= endRec) return false;
-    auto it = std::lower_bound(
-        chunk.inStreamUploads.begin(), chunk.inStreamUploads.end(), beginRec,
-        [](const DirectInStreamUpload& u, std::uint32_t target) noexcept {
-          return u.recordIndex < target;
-        });
+    auto it = std::lower_bound(chunk.inStreamUploads.begin(), chunk.inStreamUploads.end(), beginRec,
+                               [](const DirectInStreamUpload& u, std::uint32_t target) noexcept {
+                                 return u.recordIndex < target;
+                               });
     return it != chunk.inStreamUploads.end() && it->recordIndex < endRec;
   };
   auto countAdjacentProducerConsumerPairs =
@@ -833,10 +831,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           } else if (rKind == DirectWireOpcodeClass::Clear) {
             const auto cl = load<D9CCommandChunkWireClear>(pay.data());
             const bool scEn = scratch.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u;
-            auto facts = ops.resolveAttachmentClearFacts(scratch.renderTargets,
-                                                         scratch.depthStencil, cl.flags,
-                                                         scratch.viewport, scratch.scissorRect,
-                                                         scEn);
+            auto facts = ops.resolveAttachmentClearFacts(
+                scratch.renderTargets, scratch.depthStencil, cl.flags, scratch.viewport,
+                scratch.scissorRect, scEn);
             facts.rectCount = cl.rectCount;
             facts.activePassOpen = false;
             if (!sawDrawInSeg && !segInfo[e].clear.has_value() && cl.rectCount == 0u &&
@@ -917,11 +914,13 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> bestClears{};
             std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
                 bestSamplers{};
-            for (auto& row : bestSamplers) row.fill(0xffu);
+            for (auto& row : bestSamplers)
+              row.fill(0xffu);
 
             MultiSubpassFusionRequest req{};
             bool stage0Valid = true;
-            SubpassFusionDiagReason stage0FailReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
+            SubpassFusionDiagReason stage0FailReason =
+                SubpassFusionDiagReason::RejectSurfaceIneligible;
             std::uint32_t refW = 0u, refH = 0u;
             std::array<std::uint64_t, kMaxPhysicalColorAttachments> earlierWrittenOwning{};
             std::uint8_t earlierWrittenCount = 0u;
@@ -962,7 +961,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
               std::array<std::optional<PendingClearState>, kMaxFusedSubpasses> curClears{};
               std::array<std::array<std::uint8_t, kMaxTileReadsPerSubpass>, kMaxFusedSubpasses>
                   curSamplers{};
-              for (auto& row : curSamplers) row.fill(0xffu);
+              for (auto& row : curSamplers)
+                row.fill(0xffu);
               curClears[0] = segInfo[orig0].clear;
               core::Handle chainDs = core::Handle{ev0.dsHandle};
 
@@ -1018,7 +1018,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                 }
 
                 bool rtsValid = true;
-                SubpassFusionDiagReason rtFailReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
+                SubpassFusionDiagReason rtFailReason =
+                    SubpassFusionDiagReason::RejectSurfaceIneligible;
                 req.stages[sp] = {};
                 req.stages[sp].pass = candEv;
                 for (std::uint8_t s = 0u; s < 4u; ++s) {
@@ -1147,8 +1148,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                   for (std::uint8_t s = 0u; s < 4u; ++s) {
                     if (req.stages[stIdx].pass.rtHandles[s] == 0u) continue;
                     const std::uint64_t own = req.stages[stIdx].rts[s].owningTex;
-                    const bool live = hasInvertedTail ||
-                                      passDag_.isColorLiveAfterEvent(globalCandEventIdx, own);
+                    const bool live =
+                        hasInvertedTail || passDag_.isColorLiveAfterEvent(globalCandEventIdx, own);
                     req.stages[stIdx].rts[s].liveAfterConsumer = live;
                   }
                 }
@@ -1195,12 +1196,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                   mergedHints.passUsesDepth = mergedHints.passUsesDepth || ev.usesDepth;
                   mergedHints.passUsesStencil = mergedHints.passUsesStencil || ev.usesStencil;
                   mergedHints.passWritesDepth = mergedHints.passWritesDepth || ev.writesDepth;
-                  mergedHints.passWritesStencil =
-                      mergedHints.passWritesStencil || ev.writesStencil;
+                  mergedHints.passWritesStencil = mergedHints.passWritesStencil || ev.writesStencil;
                   mergedHints.dsDiscardMask = ev.hints.dsDiscardMask;
                 }
-                mergedHints.readsAllTextures =
-                    mergedHints.readsAllTextures || ev.readsAllTextures;
+                mergedHints.readsAllTextures = mergedHints.readsAllTextures || ev.readsAllTextures;
                 mergedHints.hasVertexSampledTex =
                     mergedHints.hasVertexSampledTex || ev.hasVertexSampledTex;
                 for (std::uint8_t k = 0u; k < ev.sampledTexCount && k < ev.sampledTexIds.size();
@@ -1270,10 +1269,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                   for (std::uint8_t l = 0u; l < 4u; ++l) {
                     if (bestPlan.logicalToPhysical[sp][l] == p) {
                       writtenHere = true;
-                      const bool stageClearing =
-                          bestClears[sp].has_value() && (bestClears[sp]->aspects & 1u) != 0u &&
-                          bestClears[sp]->renderTargets[l] ==
-                              core::Handle{bestPlan.physicalRtHandles[p]};
+                      const bool stageClearing = bestClears[sp].has_value() &&
+                                                 (bestClears[sp]->aspects & 1u) != 0u &&
+                                                 bestClears[sp]->renderTargets[l] ==
+                                                     core::Handle{bestPlan.physicalRtHandles[p]};
                       if (!stageClearing &&
                           (stageOverwriteMasks[sp] & static_cast<std::uint8_t>(1u << l)) != 0u) {
                         physOverwriteMask |= static_cast<std::uint8_t>(1u << p);

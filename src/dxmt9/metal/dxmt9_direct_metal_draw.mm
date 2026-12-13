@@ -365,22 +365,22 @@ struct DirectRenderEncoder {
 
   void setVertexBuffer(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
     const std::uint64_t addr =
-        cachedGpuAddr ? (cachedGpuAddr + off)
-                      : (buf.handle
-                             ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) +
-                                   off
-                             : 0u);
+        cachedGpuAddr
+            ? (cachedGpuAddr + off)
+            : (buf.handle
+                   ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off
+                   : 0u);
     imps->impSetAddr(metal_direct::objcCast<id>(vsTable), imps->selSetAddr, addr, idx);
   }
 
   void setVertexBufferWithStride(WMT::Buffer buf, u64 off, u32 stride, u32 idx,
                                  u64 cachedGpuAddr = 0u) {
     const std::uint64_t addr =
-        cachedGpuAddr ? (cachedGpuAddr + off)
-                      : (buf.handle
-                             ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) +
-                                   off
-                             : 0u);
+        cachedGpuAddr
+            ? (cachedGpuAddr + off)
+            : (buf.handle
+                   ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off
+                   : 0u);
     imps->impSetAddrStride(metal_direct::objcCast<id>(vsTable), imps->selSetAddrStride, addr,
                            static_cast<NSUInteger>(stride), idx);
   }
@@ -391,11 +391,11 @@ struct DirectRenderEncoder {
 
   void setFragmentBuffer(WMT::Buffer buf, u64 off, u32 idx, u64 cachedGpuAddr = 0u) {
     const std::uint64_t addr =
-        cachedGpuAddr ? (cachedGpuAddr + off)
-                      : (buf.handle
-                             ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) +
-                                   off
-                             : 0u);
+        cachedGpuAddr
+            ? (cachedGpuAddr + off)
+            : (buf.handle
+                   ? static_cast<std::uint64_t>([metal_direct::mtlBuffer(buf) gpuAddress]) + off
+                   : 0u);
     imps->impSetAddr(metal_direct::objcCast<id>(fsTable), imps->selSetAddr, addr, idx);
   }
 
@@ -415,9 +415,9 @@ struct DirectRenderEncoder {
 
   void setFragmentTexture(WMT::Texture tex, u32 idx, u64 cachedGpuId = 0u) {
     const MTLResourceID rid =
-        cachedGpuId ? MTLResourceID{cachedGpuId}
-                    : (tex.handle ? [metal_direct::mtlTexture(tex) gpuResourceID]
-                                  : MTLResourceID{0});
+        cachedGpuId
+            ? MTLResourceID{cachedGpuId}
+            : (tex.handle ? [metal_direct::mtlTexture(tex) gpuResourceID] : MTLResourceID{0});
     imps->impSetTex(metal_direct::objcCast<id>(fsTable), imps->selSetTex, rid, idx);
   }
 
@@ -429,17 +429,16 @@ struct DirectRenderEncoder {
       const auto h = texs[start + i].handle;
       const MTLResourceID rid =
           cid ? MTLResourceID{cid}
-              : (h ? [metal_direct::mtlTexture(WMT::Texture{h}) gpuResourceID]
-                   : MTLResourceID{0});
+              : (h ? [metal_direct::mtlTexture(WMT::Texture{h}) gpuResourceID] : MTLResourceID{0});
       imps->impSetTex(tbl, imps->selSetTex, rid, start + i);
     }
   }
 
   void setVertexTexture(WMT::Texture tex, u32 idx, u64 cachedGpuId = 0u) {
     const MTLResourceID rid =
-        cachedGpuId ? MTLResourceID{cachedGpuId}
-                    : (tex.handle ? [metal_direct::mtlTexture(tex) gpuResourceID]
-                                  : MTLResourceID{0});
+        cachedGpuId
+            ? MTLResourceID{cachedGpuId}
+            : (tex.handle ? [metal_direct::mtlTexture(tex) gpuResourceID] : MTLResourceID{0});
     imps->impSetTex(metal_direct::objcCast<id>(vsTable), imps->selSetTex, rid, idx);
   }
 
@@ -450,8 +449,7 @@ struct DirectRenderEncoder {
       const auto h = texs[start + i].handle;
       const MTLResourceID rid =
           cid ? MTLResourceID{cid}
-              : (h ? [metal_direct::mtlTexture(WMT::Texture{h}) gpuResourceID]
-                   : MTLResourceID{0});
+              : (h ? [metal_direct::mtlTexture(WMT::Texture{h}) gpuResourceID] : MTLResourceID{0});
       imps->impSetTex(tbl, imps->selSetTex, rid, start + i);
     }
   }
@@ -510,11 +508,12 @@ struct DirectRenderEncoder {
         cachedIbGpuAddr ? (cachedIbGpuAddr + ibOff)
                         : (mtlIb ? static_cast<std::uint64_t>([mtlIb gpuAddress]) + ibOff : 0u);
     const std::uint64_t availLen = ibLen > ibOff ? (ibLen - ibOff) : 0u;
-    encImps->impDrawIndexed(
-        metal_direct::objcCast<id>(mtl4), encImps->selDrawIndexed, static_cast<MTLPrimitiveType>(prim),
-        static_cast<NSUInteger>(count), static_cast<MTLIndexType>(idxType), ibAddr,
-        static_cast<NSUInteger>(availLen), static_cast<NSUInteger>(instances),
-        static_cast<NSInteger>(baseVertex), static_cast<NSUInteger>(baseInstance));
+    encImps->impDrawIndexed(metal_direct::objcCast<id>(mtl4), encImps->selDrawIndexed,
+                            static_cast<MTLPrimitiveType>(prim), static_cast<NSUInteger>(count),
+                            static_cast<MTLIndexType>(idxType), ibAddr,
+                            static_cast<NSUInteger>(availLen), static_cast<NSUInteger>(instances),
+                            static_cast<NSInteger>(baseVertex),
+                            static_cast<NSUInteger>(baseInstance));
   }
 
   void drawPrimitives(WMTPrimitiveType prim, u32 vertexStart, u32 count, u32 instances) {
@@ -840,8 +839,7 @@ void MetalDirectBackendOps::materializeStageUmaFlatToShadow(DirectEncodeState& s
       uploadedVsBankSeq_[b] = 0u;
     }
   } else {
-    constexpr std::array<std::uint64_t, 4> kPsFull{
-        ~0ull, ~0ull, ~0ull, 0x00000000ffffffffull};
+    constexpr std::array<std::uint64_t, 4> kPsFull{~0ull, ~0ull, ~0ull, 0x00000000ffffffffull};
     everWrittenConstFloatMask_[1] = kPsFull;
     staleBankConstFloatMask_[1] = kPsFull;
     staleFlatConstFloatMask_[1] = kPsFull;
@@ -869,8 +867,8 @@ void MetalDirectBackendOps::retireUmaConstRingAtCbCommit(CbCompletionPayload* pa
     auto promoteOrPinStage = [&](std::uint32_t stage) noexcept {
       const std::uint32_t count = d3d9::umaBankCount(stage);
       for (std::uint32_t b = 0u; b < count; ++b) {
-        auto& slot = (stage == 0u) ? activeEncodeState_->umaVsBanks[b]
-                                   : activeEncodeState_->umaPsBanks[b];
+        auto& slot =
+            (stage == 0u) ? activeEncodeState_->umaVsBanks[b] : activeEncodeState_->umaPsBanks[b];
         if (!slot.live) continue;
         if (d3d9::shouldPromoteStaticUmaBank(umaConstRingHighWater_, slot.cursor,
                                              umaConstRingCapacity_)) {
@@ -933,8 +931,7 @@ void MetalDirectBackendOps::releaseUmaConstRingOnDrain() noexcept {
   }
   activeCbMaxUmaConstCursor_ = 0u;
   if (umaConstRingHighWater_ > 0u) {
-    std::uint64_t cur =
-        __atomic_load_n(&umaConstRingHeader_->gpuCompletedCursor, __ATOMIC_RELAXED);
+    std::uint64_t cur = __atomic_load_n(&umaConstRingHeader_->gpuCompletedCursor, __ATOMIC_RELAXED);
     while (umaConstRingHighWater_ > cur &&
            !__atomic_compare_exchange_n(&umaConstRingHeader_->gpuCompletedCursor, &cur,
                                         umaConstRingHighWater_, true, __ATOMIC_RELEASE,
@@ -1582,10 +1579,9 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
           if (opcodeWritesFirstOperand(instruction.opcode) && !instruction.operands.empty()) {
             const u32 dstTok = instruction.operands[0];
             const auto dst = decodeRegisterRef(dstTok, module.stage);
-            const bool isPosOut =
-                (dst.kind == D3DRegisterKind::RastOut && dst.index == 0u) ||
-                (module.major >= 3u && dst.kind == D3DRegisterKind::TexCoordOut &&
-                 dst.index < 16u && vsOutSemantic[dst.index] == -2);
+            const bool isPosOut = (dst.kind == D3DRegisterKind::RastOut && dst.index == 0u) ||
+                                  (module.major >= 3u && dst.kind == D3DRegisterKind::TexCoordOut &&
+                                   dst.index < 16u && vsOutSemantic[dst.index] == -2);
             std::int8_t outTc = -1;
             if (module.major < 3u && dst.kind == D3DRegisterKind::TexCoordOut && dst.index < 8u) {
               outTc = static_cast<std::int8_t>(dst.index);
@@ -1876,7 +1872,8 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   CachedShaderUsage vsUsage{};
   bool hasResolvedVs = false;
   if (s.vertexShader) {
-    if (!adapter.resolveVertexShader) return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
+    if (!adapter.resolveVertexShader)
+      return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
     ShaderRef vsRef{};
     if (!adapter.resolveVertexShader(adapter.userdata, s.vertexShader, vsRef)) {
       return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
@@ -2143,7 +2140,10 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
     const std::uint32_t texCount = (s.fvf >> 8u) & 0xfu;
     for (std::uint32_t t = 0u; t < texCount && t < 8u; ++t) {
       const std::uint32_t fmtBits = (s.fvf >> (16u + t * 2u)) & 0x3u;
-      const std::uint32_t comps = (fmtBits == 0u) ? 2u : (fmtBits == 1u) ? 3u : (fmtBits == 2u) ? 4u : 1u;
+      const std::uint32_t comps = (fmtBits == 0u)   ? 2u
+                                  : (fmtBits == 1u) ? 3u
+                                  : (fmtBits == 2u) ? 4u
+                                                    : 1u;
       if (comps >= 2u) {
         uvOffsets[t] = static_cast<std::int32_t>(off);
         uvComps[t] = static_cast<std::uint8_t>(comps);
@@ -2162,8 +2162,7 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       if (tc < 0 || tc >= 8 || uvOffsets[tc] < 0 || (needZW && uvComps[tc] < 4u)) {
         return reject(SubpassFusionDiagReason::RejectVertexData);
       }
-      const std::uint32_t uvOff =
-          static_cast<std::uint32_t>(uvOffsets[tc]) + (needZW ? 8u : 0u);
+      const std::uint32_t uvOff = static_cast<std::uint32_t>(uvOffsets[tc]) + (needZW ? 8u : 0u);
       const bool aligned =
           isIndexed ? isIndexedPositionTQuadPixelAligned1To1(
                           vertexBytes, vertexByteSize, stride, baseVertex, indexBytes,
@@ -2189,20 +2188,18 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
       if (inTc < 0 || inTc >= 8 || uvOffsets[inTc] < 0 || (needZW && uvComps[inTc] < 4u)) {
         return reject(SubpassFusionDiagReason::RejectVsNotPassthrough);
       }
-      const std::uint32_t uvOff =
-          static_cast<std::uint32_t>(uvOffsets[inTc]) + (needZW ? 8u : 0u);
+      const std::uint32_t uvOff = static_cast<std::uint32_t>(uvOffsets[inTc]) + (needZW ? 8u : 0u);
       const bool aligned =
-          isIndexed ? isIndexedNdcPassThroughQuadPixelAligned1To1(
-                          vertexBytes, vertexByteSize, stride, baseVertex, indexBytes,
-                          indexByteSize, indexIs32Bit, startIndex, vertexCount, posOffset, posHasW,
-                          uvOff, rtWidth, rtHeight, requiredInputs[r].scaleU,
-                          requiredInputs[r].biasU, requiredInputs[r].scaleV,
-                          requiredInputs[r].biasV)
-                    : isNdcPassThroughQuadPixelAligned1To1(
-                          vertexBytes, vertexByteSize, stride, vertexCount, posOffset, posHasW,
-                          uvOff, rtWidth, rtHeight, requiredInputs[r].scaleU,
-                          requiredInputs[r].biasU, requiredInputs[r].scaleV,
-                          requiredInputs[r].biasV);
+          isIndexed
+              ? isIndexedNdcPassThroughQuadPixelAligned1To1(
+                    vertexBytes, vertexByteSize, stride, baseVertex, indexBytes, indexByteSize,
+                    indexIs32Bit, startIndex, vertexCount, posOffset, posHasW, uvOff, rtWidth,
+                    rtHeight, requiredInputs[r].scaleU, requiredInputs[r].biasU,
+                    requiredInputs[r].scaleV, requiredInputs[r].biasV)
+              : isNdcPassThroughQuadPixelAligned1To1(
+                    vertexBytes, vertexByteSize, stride, vertexCount, posOffset, posHasW, uvOff,
+                    rtWidth, rtHeight, requiredInputs[r].scaleU, requiredInputs[r].biasU,
+                    requiredInputs[r].scaleV, requiredInputs[r].biasV);
       if (!aligned) {
         return reject(SubpassFusionDiagReason::RejectVertexData);
       }
@@ -2271,8 +2268,8 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     } else if (surf->desc.width != rtW || surf->desc.height != rtH) {
       return 0u;
     }
-    const bool alreadyCleared =
-        pendingClear && (pendingClear->aspects & 1u) != 0u && pendingClear->renderTargets[i] == rtHdl;
+    const bool alreadyCleared = pendingClear && (pendingClear->aspects & 1u) != 0u &&
+                                pendingClear->renderTargets[i] == rtHdl;
     if (alreadyCleared) continue;
     if ((s.renderStates[kColorWriteRs[i]] & 0xfu) != 0xfu) continue;
     candidateMask |= static_cast<std::uint8_t>(1u << i);
@@ -2379,9 +2376,8 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
       baseVertex = drawHeader.baseVertex;
       startIndex = drawHeader.startIndex;
     } else {
-      const std::uint64_t startByte =
-          static_cast<std::uint64_t>(stream0.offset) +
-          static_cast<std::uint64_t>(drawHeader.startVertex) * stride;
+      const std::uint64_t startByte = static_cast<std::uint64_t>(stream0.offset) +
+                                      static_cast<std::uint64_t>(drawHeader.startVertex) * stride;
       resolveReadableBuffer(stream0.handle, startByte, vertexBytes, vertexByteSize);
     }
   }
@@ -2481,8 +2477,9 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     }
   }
 
-  if (!isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>>(pts.data(), vertexCount),
-                                       isStrip, rtW, rtH, cullMode)) {
+  if (!isFullscreenRectCoveredByPixels(
+          std::span<const std::array<float, 2>>(pts.data(), vertexCount), isStrip, rtW, rtH,
+          cullMode)) {
     return 0u;
   }
   return candidateMask;
@@ -2775,10 +2772,10 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           }
           key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
         }
-        key.vsDirectBankedFloat =
-            !vsUsage.constants.indexedFloat && !vsUsage.constants.unknown && ensureDirectVsBankDummy();
-        key.psDirectBankedFloat =
-            !psUsage.constants.indexedFloat && !psUsage.constants.unknown && ensureDirectVsBankDummy();
+        key.vsDirectBankedFloat = !vsUsage.constants.indexedFloat && !vsUsage.constants.unknown &&
+                                  ensureDirectVsBankDummy();
+        key.psDirectBankedFloat = !psUsage.constants.indexedFloat && !psUsage.constants.unknown &&
+                                  ensureDirectVsBankDummy();
         if (currentState.pixelShader.value != 0u) {
           u16 halfMask = 0u;
           u32 psSamp = psUsage.samplerMask & 0xffffu;
@@ -3197,7 +3194,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       std::optional<shaders::VertexDescriptorSpec> stageInSpecOpt;
       if (s.vertexShader) {
         stageInSpecOpt = shaders::buildProgrammableVertexDescriptorSpec(
-            cachedDeclSnapshot_, cachedVsUsage_.vertexInputs, streamFacts, indexed, draw.baseVertex);
+            cachedDeclSnapshot_, cachedVsUsage_.vertexInputs, streamFacts, indexed,
+            draw.baseVertex);
       } else if (fixedFfpLayout && !baseVertexNeg) {
         stageInSpecOpt = ffp::buildFfpVertexDescriptorSpec(
             *fixedFfpLayout, stride, (streamFacts.nonNullMask & 1u) != 0u,
@@ -3834,8 +3832,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
             b, bankUsedMask, bankStaleMask, indexedOrUnknown, bankEverWritten, sliceValidInEpoch,
             uploadedVsBankBytes_[b]);
         if (dec.useDummy) {
-          if (indexedOrUnknown &&
-              bindingShadow_.decideVsBankBind(b, directVsBankDummyGpuAddr_)) {
+          if (indexedOrUnknown && bindingShadow_.decideVsBankBind(b, directVsBankDummyGpuAddr_)) {
             encoder.setVertexBufferAddress(directVsBankDummyGpuAddr_,
                                            uniform::vsDirectBankMetalSlot(b));
           }
@@ -3916,10 +3913,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       } else {
         const u64 intBytes = sizeof(s.vsConstI);
         const bool intStale = staleConstInt_[0];
-        const bool intSliceFresh = uploadedConstBuffer_[0] &&
-                                   uploadedConstSeq_[0] == constRing_.wrapEpoch &&
-                                   uploadedConstIsCompactInt_[0] &&
-                                   uploadedConstBytes_[0] >= intBytes && !intStale;
+        const bool intSliceFresh =
+            uploadedConstBuffer_[0] && uploadedConstSeq_[0] == constRing_.wrapEpoch &&
+            uploadedConstIsCompactInt_[0] && uploadedConstBytes_[0] >= intBytes && !intStale;
         if (!intSliceFresh) {
           WMT::Buffer dstBuf{};
           u64 dstOffset = 0;
@@ -3951,9 +3947,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           uploadedConstCbEpoch_[0] = activeCbEpoch_;
         }
         const u64 constOffset = uploadedConstOffset_[0];
-        const u64 constBaseGpuAddr = uploadedConstGpuAddr_[0] >= constOffset
-                                         ? (uploadedConstGpuAddr_[0] - constOffset)
-                                         : 0u;
+        const u64 constBaseGpuAddr =
+            uploadedConstGpuAddr_[0] >= constOffset ? (uploadedConstGpuAddr_[0] - constOffset) : 0u;
         const auto action =
             bindingShadow_.decideConstBind(0, uploadedConstBuffer_[0].handle, constOffset);
         if (action == BufferBindAction::SetOffset) {
@@ -3994,8 +3989,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                                            uniform::kPsConstBankRegs);
             {
               const u32 bStart = b * uniform::kPsConstBankRegs;
-              everWrittenConstFloatMask_[1][b >> 1u] |=
-                  (0xffffffffull << ((b & 1u) * 32u));
+              everWrittenConstFloatMask_[1][b >> 1u] |= (0xffffffffull << ((b & 1u) * 32u));
               (void)bStart;
             }
             uploadedPsBankBuffer_[b] = {};
@@ -4154,9 +4148,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       return true;
     }
     materializeStageUmaBanksToShadow(s, stage);
-    const auto shaderConstantUploadBytes = [](core::ShaderConstantUsageBounds u,
-                                              u32 maxFloatCount, u64 fullStructBytes) noexcept
-        -> u64 {
+    const auto shaderConstantUploadBytes = [](core::ShaderConstantUsageBounds u, u32 maxFloatCount,
+                                              u64 fullStructBytes) noexcept -> u64 {
       constexpr u64 kFloat4Bytes = 16u;
       constexpr u64 kInt4Bytes = 16u;
       if (u.unknown || u.indexedFloat || u.indexedInt) {
@@ -4165,9 +4158,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       const u64 floatCount = std::min<u64>(u.floatCount, maxFloatCount);
       const u64 intCount = std::min<u64>(u.intCount, core::kMaxIntegerConstants);
       const u64 floatEnd = floatCount * kFloat4Bytes;
-      const u64 intEnd = intCount == 0u ? 0u
-                                        : static_cast<u64>(maxFloatCount) * kFloat4Bytes +
-                                              intCount * kInt4Bytes;
+      const u64 intEnd =
+          intCount == 0u ? 0u
+                         : static_cast<u64>(maxFloatCount) * kFloat4Bytes + intCount * kInt4Bytes;
       const u64 prefixBytes = std::max(floatEnd, intEnd);
       return prefixBytes == 0u ? kFloat4Bytes : prefixBytes;
     };
@@ -4354,8 +4347,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         if (vertex)
           encoder.setVertexBuffer(uploadedConstBuffer_[stage], constOffset, 0, constBaseGpuAddr);
         else
-          encoder.setFragmentBuffer(uploadedConstBuffer_[stage], constOffset, 0,
-                                    constBaseGpuAddr);
+          encoder.setFragmentBuffer(uploadedConstBuffer_[stage], constOffset, 0, constBaseGpuAddr);
       }
       boundConstVersion_[stage] = version;
       boundConstBytes_[stage] = uploadedConstBytes_[stage];
@@ -4542,25 +4534,25 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           s.dirtySamplerMask &= ~bit;
           continue;
         }
-          const bool depthCompare =
-              (i < kMaxFragmentSamplers) && ((boundTexShapes_[i] & 0x10u) != 0u);
-          DirectSamplerKey skey{};
+        const bool depthCompare =
+            (i < kMaxFragmentSamplers) && ((boundTexShapes_[i] & 0x10u) != 0u);
+        DirectSamplerKey skey{};
+        for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+          skey.states[j - 1] = s.samplerStates[i][j];
+        skey.lodBits = std::bit_cast<u32>(float(lod));
+        skey.depthCompare = depthCompare;
+        WMT::SamplerState sampler{};
+        u64 sampGpuId = 0u;
+        if (auto* hit = localSamplerCache_.find(skey)) {
+          sampler = WMT::SamplerState{hit->state.handle};
+          sampGpuId = hit->gpuResourceId;
+        } else {
+          if (!samplerDevice) samplerDevice.emplace(queue_.device());
+          core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
           for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-            skey.states[j - 1] = s.samplerStates[i][j];
-          skey.lodBits = std::bit_cast<u32>(float(lod));
-          skey.depthCompare = depthCompare;
-          WMT::SamplerState sampler{};
-          u64 sampGpuId = 0u;
-          if (auto* hit = localSamplerCache_.find(skey)) {
-            sampler = WMT::SamplerState{hit->state.handle};
-            sampGpuId = hit->gpuResourceId;
-          } else {
-            if (!samplerDevice) samplerDevice.emplace(queue_.device());
-            core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
-            for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-              samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
-            auto builtSampler = cache.samplerStateFor(*samplerDevice, samplerStates, float(lod),
-                                                      false, depthCompare);
+            samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
+          auto builtSampler =
+              cache.samplerStateFor(*samplerDevice, samplerStates, float(lod), false, depthCompare);
           if (!builtSampler) return logDirectWireFailure(activeSeqId_);
           sampler = WMT::SamplerState{builtSampler.handle};
           sampGpuId = metal_direct::samplerGpuResourceId(sampler);

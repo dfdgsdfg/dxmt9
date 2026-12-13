@@ -375,7 +375,8 @@ inline std::array<PsSamplerTileCoordProof, 16> analyzePixelShaderTileCoords(
         const bool isLodOrGradTex =
             (inst.opcode == kD3DSIO_TEXLDL || inst.opcode == kD3DSIO_TEXLDD);
         if ((isStandardTex || isProjTex || isLodOrGradTex) && inst.operands.size() >= 3u &&
-            samplerIs2D[s] && !hasRelAddr(inst, 1u) && decodeSourceModifier(inst.operands[1]) == 0u) {
+            samplerIs2D[s] && !hasRelAddr(inst, 1u) &&
+            decodeSourceModifier(inst.operands[1]) == 0u) {
           const PsAffineLane laneU = readSrcLane(inst, 1u, 0u);
           const PsAffineLane laneV = readSrcLane(inst, 1u, 1u);
           bool projOk = true;
@@ -390,8 +391,8 @@ inline std::array<PsSamplerTileCoordProof, 16> analyzePixelShaderTileCoords(
           }
           if (projOk) {
             if (laneU.origin == PsAffineLane::Origin::Texcoord &&
-                laneV.origin == PsAffineLane::Origin::Texcoord &&
-                laneU.tcIndex == laneV.tcIndex && laneU.tcIndex < 8u &&
+                laneV.origin == PsAffineLane::Origin::Texcoord && laneU.tcIndex == laneV.tcIndex &&
+                laneU.tcIndex < 8u &&
                 ((laneU.baseLane == 0u && laneV.baseLane == 1u) ||
                  (laneU.baseLane == 2u && laneV.baseLane == 3u))) {
               site.kind = (laneU.baseLane == 0u) ? PsSamplerTileCoordProof::Kind::TexcoordXY
@@ -436,8 +437,8 @@ inline std::array<PsSamplerTileCoordProof, 16> analyzePixelShaderTileCoords(
       const u32 dstIdx = decodeRegisterIndex(dstTok);
       if (dstType == kD3DSPR_TEMP && dstIdx < temps.size()) {
         const u32 wmask = decodeWriteMask(dstTok) & 0xfu;
-        const bool cleanDst = !inst.predicated && !hasRelAddr(inst, 0u) &&
-                              decodeDestModifier(dstTok) == 0u;
+        const bool cleanDst =
+            !inst.predicated && !hasRelAddr(inst, 0u) && decodeDestModifier(dstTok) == 0u;
         std::array<PsAffineLane, 4> next = temps[dstIdx];
         if (!cleanDst) {
           for (std::uint32_t c = 0u; c < 4u; ++c) {
@@ -529,8 +530,7 @@ inline bool evaluatePsVPosPixelAligned1To1(const PsSamplerTileCoordProof& proof,
   if (pointFilter) {
     return bu >= 0.05f * invW && bu <= 0.95f * invW && bv >= 0.05f * invH && bv <= 0.95f * invH;
   }
-  return std::fabs(bu - 0.5f * invW) <= 0.01f * invW &&
-         std::fabs(bv - 0.5f * invH) <= 0.01f * invH;
+  return std::fabs(bu - 0.5f * invW) <= 0.01f * invW && std::fabs(bv - 0.5f * invH) <= 0.01f * invH;
 }
 
 }  // namespace dxmt9::direct_wire

@@ -176,8 +176,7 @@ public:
   }
   virtual void setSharedConstRing(D9CSharedConstRingHeader* /*header*/,
                                   const std::byte* /*cpuData*/, std::uint64_t /*gpuDataAddr*/,
-                                  std::uint32_t /*capacity*/,
-                                  std::shared_ptr<void> /*memoryOwner*/,
+                                  std::uint32_t /*capacity*/, std::shared_ptr<void> /*memoryOwner*/,
                                   std::shared_ptr<void> /*metalBufferOwner*/) noexcept {}
   virtual bool prepareOffloadedBufferDataRanges(
       std::span<const core::BufferRangeUploadSpec> /*ranges*/, const std::uint8_t* /*ringData*/,

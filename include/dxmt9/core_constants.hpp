@@ -948,8 +948,7 @@ struct ShaderRef {
     friend bool operator==(const FfpPixelPayload&, const FfpPixelPayload&) = default;
   };
 
-  using Payload =
-      std::variant<Empty, BytecodePayload, FfpVertexPayload, FfpPixelPayload>;
+  using Payload = std::variant<Empty, BytecodePayload, FfpVertexPayload, FfpPixelPayload>;
 
   u64 hash = 0;
   Payload payload{};

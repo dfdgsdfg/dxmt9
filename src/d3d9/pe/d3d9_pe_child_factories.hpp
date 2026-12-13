@@ -33,10 +33,8 @@ IDirect3DPixelShader9* CreatePePixelShader(
     D9CShader*, IDirect3DDevice9*, std::uint64_t, D3D9PeShaderDeclarationContext* = nullptr,
     dxmt9::d3d9::pe::PeShaderConstMeta =
         dxmt9::d3d9::pe::PeShaderConstMeta::conservative(false)) noexcept;
-dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetVertexShaderConstMeta(
-    IDirect3DVertexShader9*) noexcept;
-dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetPixelShaderConstMeta(
-    IDirect3DPixelShader9*) noexcept;
+dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetVertexShaderConstMeta(IDirect3DVertexShader9*) noexcept;
+dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetPixelShaderConstMeta(IDirect3DPixelShader9*) noexcept;
 IDirect3DVertexDeclaration9* CreatePeVertexDecl(D9CVertexDecl*, IDirect3DDevice9*,
                                                 D3D9PeShaderDeclarationContext* = nullptr) noexcept;
 IDirect3DQuery9* CreatePeQuery(D9CQuery*, IDirect3DDevice9*, D3D9PeQueryContext* = nullptr,

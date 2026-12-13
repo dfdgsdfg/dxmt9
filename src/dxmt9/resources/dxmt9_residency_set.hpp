@@ -221,7 +221,8 @@ private:
   void addToSet(SetState& s, obj_handle_t allocHandle) noexcept;
   void removeFromSet(SetState& s, obj_handle_t allocHandle) noexcept;
   void commitSetLocked(
-      SetState& s, std::vector<metal_base::RetainedObjC<metal_base::MtlAllocationTag>>& toRelease) noexcept;
+      SetState& s,
+      std::vector<metal_base::RetainedObjC<metal_base::MtlAllocationTag>>& toRelease) noexcept;
 
   SetState staticSet_{};
   SetState transientSet_{};

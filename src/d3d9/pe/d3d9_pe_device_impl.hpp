@@ -1129,12 +1129,12 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
       ConstShadow& live, StateBlockConstShadow PeStateBlockConstRecorded::* recordedMember,
       std::uint32_t start, std::uint32_t count, const void* data) noexcept {
     static_assert(ElemSize == 4u || ElemSize == 16u);
-    return applyConstStateWriteImpl(
-        live, recordedMember, start, count, data, ElemSize,
-        [](ConstShadow& shadow, std::uint32_t applyStart, std::uint32_t applyCount,
-           const void* applyData) noexcept {
-          applyConstShadowLiveFixedWidth<ElemSize>(shadow, applyStart, applyCount, applyData);
-        });
+    return applyConstStateWriteImpl(live, recordedMember, start, count, data, ElemSize,
+                                    [](ConstShadow& shadow, std::uint32_t applyStart,
+                                       std::uint32_t applyCount, const void* applyData) noexcept {
+                                      applyConstShadowLiveFixedWidth<ElemSize>(
+                                          shadow, applyStart, applyCount, applyData);
+                                    });
   }
 
   template <std::size_t ElemSize, std::uint32_t MaxRegisters>
@@ -1295,7 +1295,7 @@ public:
   // the recorder safe, so any thread may proceed.
   void assertRecorderThreadConfined() const noexcept {
     DXMT9_ASSERT_OWNED_BY_OR_LOCKED(recorderState_.recorderOwnership,
-                                   recorderState_.recorderLockRequired);
+                                    recorderState_.recorderLockRequired);
   }
 
   ~D3D9DeviceImpl();
@@ -1976,17 +1976,17 @@ public:
     std::vector<std::uint8_t> swvpIndices{};
     D3DFORMAT swvpIndexFormat = D3DFMT_UNKNOWN;
     HRESULT hr = prepareSoftwareDrawCandidate([&] {
-      HRESULT candidateHr = trySoftwareFfpDrawIndexedPrimitive(
-          type, baseVertex, minVertex, numVertices, startIndex, count, swvpDraw, swvpIndices,
-          swvpIndexFormat);
+      HRESULT candidateHr =
+          trySoftwareFfpDrawIndexedPrimitive(type, baseVertex, minVertex, numVertices, startIndex,
+                                             count, swvpDraw, swvpIndices, swvpIndexFormat);
       if (candidateHr == S_FALSE) {
         candidateHr = trySoftwareProgrammableDrawIndexedPrimitive(
             type, baseVertex, minVertex, numVertices, startIndex, count, swvpDraw, swvpIndices,
             swvpIndexFormat);
       }
       if (candidateHr == S_OK) {
-        candidateHr = filterSoftwareIndexedDrawOutsideClipPrimitives(swvpDraw, swvpIndices,
-                                                                     swvpIndexFormat);
+        candidateHr =
+            filterSoftwareIndexedDrawOutsideClipPrimitives(swvpDraw, swvpIndices, swvpIndexFormat);
       }
       return candidateHr;
     });

@@ -21,10 +21,7 @@ ComPrivateDataEntry::~ComPrivateDataEntry() {
 }
 
 ComPrivateDataEntry::ComPrivateDataEntry(ComPrivateDataEntry&& other) noexcept
-    : guid_(other.guid_),
-      type_(other.type_),
-      data_(std::move(other.data_)),
-      iface_(other.iface_) {
+    : guid_(other.guid_), type_(other.type_), data_(std::move(other.data_)), iface_(other.iface_) {
   other.guid_ = GUID{};
   other.type_ = ComPrivateDataType::None;
   other.iface_ = nullptr;

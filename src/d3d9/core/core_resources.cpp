@@ -300,7 +300,8 @@ QueryPollSnapshot Device::captureQueryPollSnapshot(const std::shared_ptr<Query>&
 }
 
 bool Device::queryPollSnapshotCurrent(const QueryPollSnapshot& snapshot) const noexcept {
-  return snapshot.identity && snapshot.owner == this && snapshot.backend.get() == upperDevice_.get() &&
+  return snapshot.identity && snapshot.owner == this &&
+         snapshot.backend.get() == upperDevice_.get() &&
          !queryResetInProgress_.load(std::memory_order_acquire) &&
          !deviceLost_.load(std::memory_order_acquire) &&
          (!snapshot.issueOrdinal ||
@@ -309,7 +310,8 @@ bool Device::queryPollSnapshotCurrent(const QueryPollSnapshot& snapshot) const n
 
 bool Device::promotePublishedQueryPollSnapshot(QueryPollSnapshot& snapshot) const {
   const auto epoch = queryDeviceEpoch_.load(std::memory_order_acquire);
-  if (!snapshot.identity || snapshot.owner != this || snapshot.backend.get() != upperDevice_.get() ||
+  if (!snapshot.identity || snapshot.owner != this ||
+      snapshot.backend.get() != upperDevice_.get() ||
       queryResetInProgress_.load(std::memory_order_acquire) ||
       deviceLost_.load(std::memory_order_acquire) || !snapshot.issueOrdinal ||
       snapshot.issueDeviceEpoch != epoch || snapshot.constant() || snapshot.active ||
@@ -338,7 +340,8 @@ HResult Device::pollQuerySnapshot(const QueryPollSnapshot& snapshot, void* outpu
   // This method deliberately reads no mutable Query state and no ordinary
   // Device cursor. The atomics are the only control state observed here.
   const auto epoch = queryDeviceEpoch_.load(std::memory_order_acquire);
-  if (!snapshot.identity || snapshot.owner != this || snapshot.backend.get() != upperDevice_.get() ||
+  if (!snapshot.identity || snapshot.owner != this ||
+      snapshot.backend.get() != upperDevice_.get() ||
       queryResetInProgress_.load(std::memory_order_acquire) ||
       deviceLost_.load(std::memory_order_acquire) ||
       (snapshot.issueOrdinal && snapshot.issueDeviceEpoch != epoch)) {

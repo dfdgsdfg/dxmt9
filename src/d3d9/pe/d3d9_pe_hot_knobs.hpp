@@ -54,9 +54,8 @@ inline PeHotKnobs gPeHotKnobs{};
   }
   if (const auto maxBytes = dxmt9::util::getenvU64("DXMT9_PE_CHUNK_MAX_BYTES");
       maxBytes && *maxBytes != 0u) {
-    gPeHotKnobs.maxPendingCommandBytes =
-        std::min<std::size_t>(static_cast<std::size_t>(*maxBytes),
-                              PeHotKnobs::kAbsoluteMaxPendingCommandBytes);
+    gPeHotKnobs.maxPendingCommandBytes = std::min<std::size_t>(
+        static_cast<std::size_t>(*maxBytes), PeHotKnobs::kAbsoluteMaxPendingCommandBytes);
   }
   gPeHotKnobs.initialized.store(true, std::memory_order_release);
 }

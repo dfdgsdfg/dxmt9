@@ -126,8 +126,8 @@ bool DirectEncodeState::materializeUmaFlatToShadow(std::uint32_t stage) noexcept
   if (umaConstRingCpuData != nullptr && umaConstRingCapacity != 0u &&
       slot.physOffset <= umaConstRingCapacity &&
       slot.bytes <= umaConstRingCapacity - slot.physOffset) {
-    void* dst = (stage == 0u) ? static_cast<void*>(vsConstF.data())
-                              : static_cast<void*>(psConstF.data());
+    void* dst =
+        (stage == 0u) ? static_cast<void*>(vsConstF.data()) : static_cast<void*>(psConstF.data());
     std::memcpy(dst, umaConstRingCpuData + slot.physOffset, slot.bytes);
   }
   slot.live = false;

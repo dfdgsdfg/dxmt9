@@ -7,6 +7,7 @@
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal_base/dxmt9_metal_handle.hpp"
 #include "log/log.hpp"
+#include "util_string.hpp"
 
 #include <cstring>
 #if defined(__APPLE__)
@@ -130,9 +131,9 @@ extern "C" int32_t dxmt9c_factory_get_adapter_identifier(D9CFactory* f, uint32_t
   }
   auto id = f->fac().getAdapterIdentifier(adapter);
   std::memset(out, 0, sizeof(*out));
-  std::strncpy(out->driver, id.driver.c_str(), sizeof(out->driver) - 1);
-  std::strncpy(out->description, id.description.c_str(), sizeof(out->description) - 1);
-  std::strncpy(out->deviceName, id.deviceName.c_str(), sizeof(out->deviceName) - 1);
+  dxmt9::util::str::strlcpy(out->driver, id.driver.c_str(), sizeof(out->driver));
+  dxmt9::util::str::strlcpy(out->description, id.description.c_str(), sizeof(out->description));
+  dxmt9::util::str::strlcpy(out->deviceName, id.deviceName.c_str(), sizeof(out->deviceName));
   out->driverVersion = id.driverVersion;
   out->vendorId = id.vendorId;
   out->deviceId = id.deviceId;
@@ -554,10 +555,9 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             constStorage->metalBufferHandle = constUmaRing.metalHandle;
             constStorage->metalGpuAddress = constUmaRing.gpuAddress;
             constStorage->metalBufferOwner = constUmaRing.bufferOwner;
-            upper->setSharedConstRing(rawConstHdr,
-                                      reinterpret_cast<const std::byte*>(constStorage->data),
-                                      gpuDataAddr, constStorage->capacity, constStorage->memoryOwner,
-                                      constStorage->metalBufferOwner);
+            upper->setSharedConstRing(
+                rawConstHdr, reinterpret_cast<const std::byte*>(constStorage->data), gpuDataAddr,
+                constStorage->capacity, constStorage->memoryOwner, constStorage->metalBufferOwner);
             d->sharedConstRing = std::move(constStorage);
             d->sharedQueueProgress->sharedConstRingAddr =
                 static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawConstHdr));

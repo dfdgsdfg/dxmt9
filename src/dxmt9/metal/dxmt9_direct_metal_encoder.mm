@@ -188,12 +188,10 @@ std::uint64_t MetalDirectBackendOps::ensureActiveCbTraceId() noexcept {
 }
 
 void MetalDirectBackendOps::recordActiveCbMember(std::uint64_t seq) noexcept {
-  if (!tracing::enabled() || seq == 0u || activeCbTraceId_ == 0u ||
-      activeCbLastMemberSeq_ == seq) {
+  if (!tracing::enabled() || seq == 0u || activeCbTraceId_ == 0u || activeCbLastMemberSeq_ == seq) {
     return;
   }
-  recordSubmitMember(seq, activeCbTraceId_,
-                     tracing::owner_id(&queue_.directEncodeQueue()),
+  recordSubmitMember(seq, activeCbTraceId_, tracing::owner_id(&queue_.directEncodeQueue()),
                      tracing::owner_id(&queue_));
   activeCbLastMemberSeq_ = seq;
 }
@@ -273,7 +271,8 @@ void MetalDirectBackendOps::recordTimestampQuery(query::TimestampResultRef resul
   if (@available(macOS 26.0, *)) {
     if (ensureCbTimestampHeap()) {
       const std::size_t slot = activeCbTimestampNextSlot_++;
-      id<MTL4CounterHeap> heap = metal_direct::objcCast<id<MTL4CounterHeap>>(activeCbTimestampHeap_);
+      id<MTL4CounterHeap> heap =
+          metal_direct::objcCast<id<MTL4CounterHeap>>(activeCbTimestampHeap_);
       if (inPass && activeMetal4RenderEncoder_) {
         [metal_direct::objcGet<id<MTL4RenderCommandEncoder>>(activeMetal4RenderEncoder_)
             writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
@@ -315,7 +314,8 @@ void MetalDirectBackendOps::beginStageBoundaryTimestamp(void* renderEncoder4,
       const std::size_t startSlot = activeCbTimestampNextSlot_++;
       const std::uint64_t stageId = tracing::next_gpu_observation_id();
       if (stageId == 0u) return;
-      id<MTL4CounterHeap> heap = metal_direct::objcCast<id<MTL4CounterHeap>>(activeCbTimestampHeap_);
+      id<MTL4CounterHeap> heap =
+          metal_direct::objcCast<id<MTL4CounterHeap>>(activeCbTimestampHeap_);
       [metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(renderEncoder4)
           writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
                              afterStage:MTLStageVertex
@@ -368,8 +368,8 @@ void MetalDirectBackendOps::resolveTimestampContributions(
     const std::vector<TimestampContribution>& contributions,
     const std::vector<StageBoundarySample>& stageSamples, std::uint64_t queueOwner,
     std::uint64_t seq, std::uint64_t cbTraceId, std::uint64_t traceGeneration,
-    const trace::gpu::Calibration& calibration, bool completedOk,
-    double gpuStartSec, double gpuEndSec) noexcept {
+    const trace::gpu::Calibration& calibration, bool completedOk, double gpuStartSec,
+    double gpuEndSec) noexcept {
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       for (const auto& c : contributions) {
@@ -402,25 +402,25 @@ void MetalDirectBackendOps::resolveTimestampContributions(
               // Independently check the converted counter domain against the
               // actual MTL4 feedback interval. A different device clock
               // convention must fail closed, not yield a plausible timeline.
-              const long double start = static_cast<long double>(calibration.scale) * t0 +
-                                         calibration.offset;
-              const long double end = static_cast<long double>(calibration.scale) * t1 +
-                                       calibration.offset;
+              const long double start =
+                  static_cast<long double>(calibration.scale) * t0 + calibration.offset;
+              const long double end =
+                  static_cast<long double>(calibration.scale) * t1 + calibration.offset;
               const long double error = calibration.uncertaintyNs;
               const bool withinCommandBuffer =
-                  gpuStartSec > 0.0 && gpuEndSec > gpuStartSec &&
-                  std::isfinite(start) && std::isfinite(end) &&
+                  gpuStartSec > 0.0 && gpuEndSec > gpuStartSec && std::isfinite(start) &&
+                  std::isfinite(end) &&
                   start + error >= static_cast<long double>(gpuStartSec) * 1.0e9L &&
                   end <= static_cast<long double>(gpuEndSec) * 1.0e9L + error;
-              tracing::record_gpu_stage_boundary_sample(
-                  traceGeneration, queueOwner, seq, cbTraceId, st.stageId, st.stageKind, t0, t1,
-                  withinCommandBuffer, calibration);
+              tracing::record_gpu_stage_boundary_sample(traceGeneration, queueOwner, seq, cbTraceId,
+                                                        st.stageId, st.stageKind, t0, t1,
+                                                        withinCommandBuffer, calibration);
               continue;
             }
           }
-          tracing::record_gpu_stage_boundary_sample(
-              traceGeneration, queueOwner, seq, cbTraceId, st.stageId, st.stageKind, 0u, 0u,
-              false, calibration);
+          tracing::record_gpu_stage_boundary_sample(traceGeneration, queueOwner, seq, cbTraceId,
+                                                    st.stageId, st.stageKind, 0u, 0u, false,
+                                                    calibration);
         }
       }
       constexpr std::size_t kMaxPooledTimestampHeaps = 8u;
@@ -441,9 +441,9 @@ void MetalDirectBackendOps::resolveTimestampContributions(
       if (c.result) c.result->publish(completedOk ? c.fallbackSeq : 0u, completedOk);
     }
     for (const auto& st : stageSamples) {
-      tracing::record_gpu_stage_boundary_sample(
-          traceGeneration, queueOwner, seq, cbTraceId, st.stageId, st.stageKind, 0u, 0u,
-          false, calibration);
+      tracing::record_gpu_stage_boundary_sample(traceGeneration, queueOwner, seq, cbTraceId,
+                                                st.stageId, st.stageKind, 0u, 0u, false,
+                                                calibration);
     }
   }
 }
@@ -475,15 +475,14 @@ void MetalDirectBackendOps::unpinInlineStagingResidency(
   copies.clear();
 }
 
-MetalDirectBackendOps::PrefixFailLatch*
-MetalDirectBackendOps::acquirePrefixFailLatch() noexcept {
+MetalDirectBackendOps::PrefixFailLatch* MetalDirectBackendOps::acquirePrefixFailLatch() noexcept {
   PrefixFailLatch* latch = nullptr;
   std::uint64_t mask = prefixFailLatchFreeMask_.load(std::memory_order_acquire);
   while (mask != 0u) {
     const unsigned idx = static_cast<unsigned>(__builtin_ctzll(mask));
     const std::uint64_t bit = 1ull << idx;
-    if (prefixFailLatchFreeMask_.compare_exchange_weak(
-            mask, mask & ~bit, std::memory_order_acq_rel, std::memory_order_acquire)) {
+    if (prefixFailLatchFreeMask_.compare_exchange_weak(mask, mask & ~bit, std::memory_order_acq_rel,
+                                                       std::memory_order_acquire)) {
       latch = &prefixFailLatchPool_[idx];
       latch->poolIndex = static_cast<std::int32_t>(idx);
       break;
@@ -562,17 +561,17 @@ MetalDirectBackendOps::CbCompletionPayload* MetalDirectBackendOps::acquireCbComp
 }
 
 void MetalDirectBackendOps::prepareGpuTrace(CbCompletionPayload* payload,
-                                           std::uint64_t seq) noexcept {
+                                            std::uint64_t seq) noexcept {
   if (!payload || !tracing::enabled()) return;
   payload->cbTraceId = ensureActiveCbTraceId();
   if (payload->cbTraceId == 0u) return;
   payload->gpuTraceQueueOwner = tracing::owner_id(&queue_);
   if (!tracing::gpu_enabled()) return;
-  payload->gpuTraceGeneration = tracing::begin_gpu_command_buffer(payload->gpuTraceQueueOwner, seq,
-                                                                  payload->cbTraceId);
+  payload->gpuTraceGeneration =
+      tracing::begin_gpu_command_buffer(payload->gpuTraceQueueOwner, seq, payload->cbTraceId);
   if (payload->gpuTraceGeneration == 0u || payload->stageSamples.empty()) return;
-  payload->hasGpuTraceAnchor = sampleGpuTraceAnchor(
-      metal_direct::mtlDevice(queue_.device()), payload->gpuTraceAnchor);
+  payload->hasGpuTraceAnchor =
+      sampleGpuTraceAnchor(metal_direct::mtlDevice(queue_.device()), payload->gpuTraceAnchor);
 }
 
 void MetalDirectBackendOps::abandonGpuTrace(CbCompletionPayload* payload) noexcept {
@@ -627,8 +626,8 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
   const std::uint64_t cbTraceId = p->cbTraceId;
   const std::uint64_t gpuTraceGeneration = p->gpuTraceGeneration;
   if (gpuTraceGeneration == 0u && cbTraceId != 0u && tracing::enabled()) {
-    tracing::observe(tracing::Category::Completion, tracing::EventId::CompletionDequeue,
-                     queueOwner, cbTraceId);
+    tracing::observe(tracing::Category::Completion, tracing::EventId::CompletionDequeue, queueOwner,
+                     cbTraceId);
   }
   trace::gpu::Calibration stageCalibration{};
   if (gpuTraceGeneration != 0u) {
@@ -639,16 +638,15 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
     if (p->stageSamples.empty() || !ok || !p->hasGpuTraceAnchor || !haveSecond ||
         p->gpuTraceAnchor.gpuTimestampFrequency == 0u ||
         p->gpuTraceAnchor.gpuTimestampFrequency != second.gpuTimestampFrequency ||
-        !trace::gpu::calibrateFromAnchors(
-            cbTraceId, trace::gpu::kMetalGpuCounterClockId,
-            trace::gpu::kMachAbsoluteTimeClockId, p->gpuTraceAnchor, second, calibration)) {
+        !trace::gpu::calibrateFromAnchors(cbTraceId, trace::gpu::kMetalGpuCounterClockId,
+                                          trace::gpu::kMachAbsoluteTimeClockId, p->gpuTraceAnchor,
+                                          second, calibration)) {
       stageCalibration = {};
     } else {
-      const long double firstTicks =
-          static_cast<long double>(p->gpuTraceAnchor.gpuTimestampRaw) *
-          p->gpuTraceAnchor.gpuTimestampFrequency / 1.0e9L;
-      const long double secondTicks = static_cast<long double>(second.gpuTimestampRaw) *
-                                      second.gpuTimestampFrequency / 1.0e9L;
+      const long double firstTicks = static_cast<long double>(p->gpuTraceAnchor.gpuTimestampRaw) *
+                                     p->gpuTraceAnchor.gpuTimestampFrequency / 1.0e9L;
+      const long double secondTicks =
+          static_cast<long double>(second.gpuTimestampRaw) * second.gpuTimestampFrequency / 1.0e9L;
       if (firstTicks <= static_cast<long double>(UINT64_MAX) &&
           secondTicks <= static_cast<long double>(UINT64_MAX) && firstTicks < secondTicks) {
         calibration.validBegin = static_cast<std::uint64_t>(std::ceil(firstTicks));
@@ -656,10 +654,9 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
         const std::uint64_t tickNs =
             (1'000'000'000u + p->gpuTraceAnchor.gpuTimestampFrequency - 1u) /
             p->gpuTraceAnchor.gpuTimestampFrequency;
-        calibration.uncertaintyNs =
-            calibration.uncertaintyNs > UINT64_MAX - tickNs
-                ? UINT64_MAX
-                : calibration.uncertaintyNs + tickNs;
+        calibration.uncertaintyNs = calibration.uncertaintyNs > UINT64_MAX - tickNs
+                                        ? UINT64_MAX
+                                        : calibration.uncertaintyNs + tickNs;
         calibration.sourceClockFrequency = p->gpuTraceAnchor.gpuTimestampFrequency;
         if (calibration.validBegin < calibration.validEnd) {
           stageCalibration = calibration;
@@ -678,8 +675,8 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
   }
   if (!p->tsContributions.empty() || !p->stageSamples.empty() || !p->tsHeaps.empty()) {
     resolveTimestampContributions(p->tsPool, std::move(p->tsHeaps), p->tsContributions,
-                                  p->stageSamples, queueOwner, seq, cbTraceId,
-                                  gpuTraceGeneration, stageCalibration, ok, gpuStart, gpuEnd);
+                                  p->stageSamples, queueOwner, seq, cbTraceId, gpuTraceGeneration,
+                                  stageCalibration, ok, gpuStart, gpuEnd);
   }
   if (!p->visBuffers.empty()) {
     returnVisibilityBuffersToPool(p->visPool, std::move(p->visBuffers));
@@ -693,9 +690,8 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
                                         __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
     }
   }
-  const bool prefixLatchOk =
-      (kind != CbCompletionKind::TailChunk) || !p->prefixFailed ||
-      !p->prefixFailed->failed.load(std::memory_order_acquire);
+  const bool prefixLatchOk = (kind != CbCompletionKind::TailChunk) || !p->prefixFailed ||
+                             !p->prefixFailed->failed.load(std::memory_order_acquire);
   MetalDirectBackendOps* owner = p->owner;
   owner->releaseCbCompletionPayload(p);
   if (gpuTraceGeneration != 0u) {
@@ -710,8 +706,8 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
   if (!ok) {
     perf::countGpuCommandBufferError();
     if (kind == CbCompletionKind::MidChunk) {
-      util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
-                 "Metal 4 GPU prefix failed seq=%llu", static_cast<unsigned long long>(seq));
+      util::logf(util::LogLevel::Error, "dxmt9-direct-wire", "Metal 4 GPU prefix failed seq=%llu",
+                 static_cast<unsigned long long>(seq));
     } else {
       util::logf(util::LogLevel::Error, "dxmt9-direct-wire",
                  "Metal 4 GPU tail failed seq=%llu present=%u ordinal=%llu",
@@ -740,10 +736,9 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
     closeRenderPass();
   }
   closeComputeEncoder();
-  if (!activeCbHasEncodedWork_ && cbInlineStagingCopies_.empty() &&
-      cbCompletionTokens_.empty() && occlusionContributions_.empty() &&
-      cbVisibilityBuffers_.empty() && timestampContributions_.empty() &&
-      cbTimestampHeaps_.empty()) {
+  if (!activeCbHasEncodedWork_ && cbInlineStagingCopies_.empty() && cbCompletionTokens_.empty() &&
+      occlusionContributions_.empty() && cbVisibilityBuffers_.empty() &&
+      timestampContributions_.empty() && cbTimestampHeaps_.empty()) {
     m4->abortCommandBuffer(activeMetal4_);
     return true;
   }
@@ -775,11 +770,11 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   queue_.commitResidencySetIfDirty();
   queue_.noteOrphanBlitSubmitted();
   auto submitScope = submitTraceScope(payload->cbTraceId, &queue_);
-  lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
-      activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
-      metal4::Metal4Context::CommitCompletionCallback{&MetalDirectBackendOps::onCbCompleted,
-                                                      payload},
-      NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
+  lastCommittedMetal4Seq_ =
+      m4->commitCommandBuffer(activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
+                              metal4::Metal4Context::CommitCompletionCallback{
+                                  &MetalDirectBackendOps::onCbCompleted, payload},
+                              NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
   if (lastCommittedMetal4Seq_ == 0u) {
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);
@@ -840,11 +835,11 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       retireCbRingSpans(seq, false, false);
       queue_.commitResidencySetIfDirty();
       auto submitScope = submitTraceScope(payload->cbTraceId, &queue_);
-      lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
-          activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
-          metal4::Metal4Context::CommitCompletionCallback{&MetalDirectBackendOps::onCbCompleted,
-                                                          payload},
-          NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
+      lastCommittedMetal4Seq_ =
+          m4->commitCommandBuffer(activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
+                                  metal4::Metal4Context::CommitCompletionCallback{
+                                      &MetalDirectBackendOps::onCbCompleted, payload},
+                                  NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
       if (lastCommittedMetal4Seq_ == 0u) {
         abandonGpuTrace(payload);
         releaseCbCompletionPayload(payload);

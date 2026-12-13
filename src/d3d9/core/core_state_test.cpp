@@ -87,23 +87,22 @@ u64 hashFfpPixelKeyForState(const FfpPixelKey& key) {
 }
 
 u64 hashShaderRefForState(const ShaderRef& ref) {
-  return std::visit(
-      util::Overloaded{
-          [](const ShaderRef::Empty&) -> u64 { return 0; },
-          [&](const ShaderRef::BytecodePayload& p) -> u64 {
-            return ref.hash != 0 ? ref.hash
-                                 : hashBytes(std::as_bytes(
-                                       std::span<const u8>(p.bytecode.bytes.data(),
-                                                           p.bytecode.bytes.size())));
-          },
-          [](const ShaderRef::FfpVertexPayload& p) -> u64 {
-            return p.key.hash ? p.key.hash : hashFfpVertexKeyForState(p.key);
-          },
-          [](const ShaderRef::FfpPixelPayload& p) -> u64 {
-            return p.key.hash ? p.key.hash : hashFfpPixelKeyForState(p.key);
-          },
-      },
-      ref.payload);
+  return std::visit(util::Overloaded{
+                        [](const ShaderRef::Empty&) -> u64 { return 0; },
+                        [&](const ShaderRef::BytecodePayload& p) -> u64 {
+                          return ref.hash != 0
+                                     ? ref.hash
+                                     : hashBytes(std::as_bytes(std::span<const u8>(
+                                           p.bytecode.bytes.data(), p.bytecode.bytes.size())));
+                        },
+                        [](const ShaderRef::FfpVertexPayload& p) -> u64 {
+                          return p.key.hash ? p.key.hash : hashFfpVertexKeyForState(p.key);
+                        },
+                        [](const ShaderRef::FfpPixelPayload& p) -> u64 {
+                          return p.key.hash ? p.key.hash : hashFfpPixelKeyForState(p.key);
+                        },
+                    },
+                    ref.payload);
 }
 
 constexpr u32 kRsPositionDegree = 172;
@@ -415,7 +414,8 @@ HResult Device::setRenderState(u32 key, u32 value) {
 }
 
 u32 Device::getRenderState(u32 key) const {
-  if (auto it = ensureTestState().renderStates.find(key); it != ensureTestState().renderStates.end()) {
+  if (auto it = ensureTestState().renderStates.find(key);
+      it != ensureTestState().renderStates.end()) {
     return it->second;
   }
   switch (key) {
@@ -541,7 +541,8 @@ HResult Device::setStreamSource(u32 stream, std::shared_ptr<Buffer> buffer, u32 
   if (stream >= kMaxStreams) {
     return D3DERR_INVALIDCALL;
   }
-  if (ensureTestState().streamBuffers[stream] == buffer && ensureTestState().streamOffsets[stream] == offset &&
+  if (ensureTestState().streamBuffers[stream] == buffer &&
+      ensureTestState().streamOffsets[stream] == offset &&
       ensureTestState().streamStrides[stream] == stride) {
     return D3D_OK;
   }
@@ -648,9 +649,10 @@ HResult Device::setRenderTarget(u32 index, std::shared_ptr<Surface> surface) {
 }
 
 HResult Device::setDepthStencilSurface(std::shared_ptr<Surface> surface) {
-  ensureTestState().depthStencil = surface ? RenderTargetAttachment{surface->handle(), surface->level(),
-                                                         surface->multiSampleCount()}
-                                : RenderTargetAttachment{};
+  ensureTestState().depthStencil =
+      surface
+          ? RenderTargetAttachment{surface->handle(), surface->level(), surface->multiSampleCount()}
+          : RenderTargetAttachment{};
   return D3D_OK;
 }
 

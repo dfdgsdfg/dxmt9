@@ -16,46 +16,46 @@ inline constexpr std::uint32_t defaultRenderStateValue(std::uint32_t key,
   switch (key) {
     case 7u:  // D3DRS_ZENABLE
       return enableAutoDepthStencil ? 1u : 0u;
-    case 8u:  // D3DRS_FILLMODE
+    case 8u:      // D3DRS_FILLMODE
       return 3u;  // D3DFILL_SOLID
-    case 9u:  // D3DRS_SHADEMODE
+    case 9u:      // D3DRS_SHADEMODE
       return 2u;  // D3DSHADE_GOURAUD
-    case 14u:  // D3DRS_ZWRITEENABLE
-    case 16u:  // D3DRS_LASTPIXEL
-    case 136u:  // D3DRS_CLIPPING
-    case 137u:  // D3DRS_LIGHTING
-    case 141u:  // D3DRS_COLORVERTEX
-    case 142u:  // D3DRS_LOCALVIEWER
-    case 145u:  // D3DRS_DIFFUSEMATERIALSOURCE
-    case 161u:  // D3DRS_MULTISAMPLEANTIALIAS
-    case 171u:  // D3DRS_BLENDOP (D3DBLENDOP_ADD = 1)
-    case 173u:  // D3DRS_NORMALDEGREE (D3DDEGREE_LINEAR = 1)
-    case 209u:  // D3DRS_BLENDOPALPHA (D3DBLENDOP_ADD = 1)
+    case 14u:     // D3DRS_ZWRITEENABLE
+    case 16u:     // D3DRS_LASTPIXEL
+    case 136u:    // D3DRS_CLIPPING
+    case 137u:    // D3DRS_LIGHTING
+    case 141u:    // D3DRS_COLORVERTEX
+    case 142u:    // D3DRS_LOCALVIEWER
+    case 145u:    // D3DRS_DIFFUSEMATERIALSOURCE
+    case 161u:    // D3DRS_MULTISAMPLEANTIALIAS
+    case 171u:    // D3DRS_BLENDOP (D3DBLENDOP_ADD = 1)
+    case 173u:    // D3DRS_NORMALDEGREE (D3DDEGREE_LINEAR = 1)
+    case 209u:    // D3DRS_BLENDOPALPHA (D3DBLENDOP_ADD = 1)
       return 1u;
-    case 19u:  // D3DRS_SRCBLEND (D3DBLEND_ONE = 2)
+    case 19u:   // D3DRS_SRCBLEND (D3DBLEND_ONE = 2)
     case 146u:  // D3DRS_SPECULARMATERIALSOURCE
     case 207u:  // D3DRS_SRCBLENDALPHA (D3DBLEND_ONE = 2)
       return 2u;
-    case 20u:  // D3DRS_DESTBLEND (D3DBLEND_ZERO = 1)
+    case 20u:   // D3DRS_DESTBLEND (D3DBLEND_ZERO = 1)
     case 208u:  // D3DRS_DESTBLENDALPHA (D3DBLEND_ZERO = 1)
-    case 53u:  // D3DRS_STENCILFAIL (D3DSTENCILOP_KEEP = 1)
-    case 54u:  // D3DRS_STENCILZFAIL (D3DSTENCILOP_KEEP = 1)
-    case 55u:  // D3DRS_STENCILPASS (D3DSTENCILOP_KEEP = 1)
+    case 53u:   // D3DRS_STENCILFAIL (D3DSTENCILOP_KEEP = 1)
+    case 54u:   // D3DRS_STENCILZFAIL (D3DSTENCILOP_KEEP = 1)
+    case 55u:   // D3DRS_STENCILPASS (D3DSTENCILOP_KEEP = 1)
     case 186u:  // D3DRS_CCW_STENCILFAIL (D3DSTENCILOP_KEEP = 1)
     case 187u:  // D3DRS_CCW_STENCILZFAIL (D3DSTENCILOP_KEEP = 1)
     case 188u:  // D3DRS_CCW_STENCILPASS (D3DSTENCILOP_KEEP = 1)
       return 1u;
-    case 22u:  // D3DRS_CULLMODE (D3DCULL_CCW = 3)
+    case 22u:   // D3DRS_CULLMODE (D3DCULL_CCW = 3)
     case 172u:  // D3DRS_POSITIONDEGREE (D3DDEGREE_CUBIC = 3)
       return 3u;
     case 23u:  // D3DRS_ZFUNC (D3DCMP_LESSEQUAL = 4)
       return 4u;
-    case 25u:  // D3DRS_ALPHAFUNC (D3DCMP_ALWAYS = 8)
-    case 56u:  // D3DRS_STENCILFUNC (D3DCMP_ALWAYS = 8)
+    case 25u:   // D3DRS_ALPHAFUNC (D3DCMP_ALWAYS = 8)
+    case 56u:   // D3DRS_STENCILFUNC (D3DCMP_ALWAYS = 8)
     case 189u:  // D3DRS_CCW_STENCILFUNC (D3DCMP_ALWAYS = 8)
       return 8u;
-    case 37u:  // D3DRS_FOGEND
-    case 38u:  // D3DRS_FOGDENSITY
+    case 37u:   // D3DRS_FOGEND
+    case 38u:   // D3DRS_FOGDENSITY
     case 154u:  // D3DRS_POINTSIZE
     case 155u:  // D3DRS_POINTSIZE_MIN
     case 158u:  // D3DRS_POINTSCALE_A
@@ -65,9 +65,9 @@ inline constexpr std::uint32_t defaultRenderStateValue(std::uint32_t key,
       return std::bit_cast<std::uint32_t>(1.0f);
     case 166u:  // D3DRS_POINTSIZE_MAX
       return std::bit_cast<std::uint32_t>(maxPointSize);
-    case 58u:  // D3DRS_STENCILMASK
-    case 59u:  // D3DRS_STENCILWRITEMASK
-    case 60u:  // D3DRS_TEXTUREFACTOR
+    case 58u:   // D3DRS_STENCILMASK
+    case 59u:   // D3DRS_STENCILWRITEMASK
+    case 60u:   // D3DRS_TEXTUREFACTOR
     case 162u:  // D3DRS_MULTISAMPLEMASK
     case 193u:  // D3DRS_BLENDFACTOR
       return 0xffffffffu;
@@ -92,8 +92,8 @@ inline constexpr std::uint32_t defaultTextureStageStateValue(std::uint32_t stage
     case 2u:  // D3DTSS_COLORARG1 (D3DTA_TEXTURE = 2)
     case 5u:  // D3DTSS_ALPHAARG1 (D3DTA_TEXTURE = 2)
       return 2u;
-    case 3u:  // D3DTSS_COLORARG2 (D3DTA_CURRENT = 1)
-    case 6u:  // D3DTSS_ALPHAARG2 (D3DTA_CURRENT = 1)
+    case 3u:   // D3DTSS_COLORARG2 (D3DTA_CURRENT = 1)
+    case 6u:   // D3DTSS_ALPHAARG2 (D3DTA_CURRENT = 1)
     case 26u:  // D3DTSS_COLORARG0 (D3DTA_CURRENT = 1)
     case 27u:  // D3DTSS_ALPHAARG0 (D3DTA_CURRENT = 1)
     case 28u:  // D3DTSS_RESULTARG (D3DTA_CURRENT = 1)
@@ -113,11 +113,11 @@ inline constexpr std::uint32_t defaultSamplerStateValue(std::uint32_t sampler,
     return 0u;
   }
   switch (key) {
-    case 1u:  // D3DSAMP_ADDRESSU (D3DTADDRESS_WRAP = 1)
-    case 2u:  // D3DSAMP_ADDRESSV
-    case 3u:  // D3DSAMP_ADDRESSW
-    case 5u:  // D3DSAMP_MAGFILTER (D3DTEXF_POINT = 1)
-    case 6u:  // D3DSAMP_MINFILTER (D3DTEXF_POINT = 1)
+    case 1u:   // D3DSAMP_ADDRESSU (D3DTADDRESS_WRAP = 1)
+    case 2u:   // D3DSAMP_ADDRESSV
+    case 3u:   // D3DSAMP_ADDRESSW
+    case 5u:   // D3DSAMP_MAGFILTER (D3DTEXF_POINT = 1)
+    case 6u:   // D3DSAMP_MINFILTER (D3DTEXF_POINT = 1)
     case 10u:  // D3DSAMP_MAXANISOTROPY
       return 1u;
     default:

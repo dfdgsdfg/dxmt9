@@ -551,8 +551,7 @@ private:
     std::uint32_t stageKind = 1u;  // 1 = RenderPass, 2 = Blit/Compute
   };
   std::shared_ptr<TimestampHeapPool> timestampHeapPool_ = std::make_shared<TimestampHeapPool>();
-  void* activeCbTimestampHeap_ =
-      nullptr;  // non-owning pointer into cbTimestampHeaps_
+  void* activeCbTimestampHeap_ = nullptr;  // non-owning pointer into cbTimestampHeaps_
   std::size_t activeCbTimestampNextSlot_ = 0u;
   std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>> cbTimestampHeaps_;
   std::vector<TimestampContribution> timestampContributions_;
@@ -573,8 +572,8 @@ private:
       const std::vector<TimestampContribution>& contributions,
       const std::vector<StageBoundarySample>& stageSamples, std::uint64_t queueOwner,
       std::uint64_t seq, std::uint64_t cbTraceId, std::uint64_t traceGeneration,
-      const trace::gpu::Calibration& calibration, bool completedOk,
-      double gpuStartSec = 0.0, double gpuEndSec = 0.0) noexcept;
+      const trace::gpu::Calibration& calibration, bool completedOk, double gpuStartSec = 0.0,
+      double gpuEndSec = 0.0) noexcept;
   std::uint64_t ensureActiveCbTraceId() noexcept;
   void recordActiveCbMember(std::uint64_t seq) noexcept;
   static void pinInlineStagingResidency(ResidencySetTracker& residency,

@@ -24,6 +24,7 @@ namespace dxmt9::ir {
 namespace {
 
 using namespace ::dxmt9::d3d9bc;
+using ::dxmt9::util::Overloaded;
 using translator::detail_::decodeDestModifier;
 using translator::detail_::decodeRegisterIndex;
 using translator::detail_::decodeRegisterRef;
@@ -41,7 +42,6 @@ using translator::detail_::kD3DDeclUsagePSize;
 using translator::detail_::kD3DDeclUsageTexcoord;
 using translator::detail_::opcodeWritesFirstOperand;
 using translator::detail_::tokenHasRelativeAddressing;
-using ::dxmt9::util::Overloaded;
 
 struct RegKey {
   D3DRegisterKind kind = D3DRegisterKind::Unknown;
@@ -675,8 +675,8 @@ struct SsaBuilder {
       if (auto it = currentRegs.find(tk); it != currentRegs.end()) {
         return it->second;
       }
-      const InputSemantic sem = classifyInputSemantic(
-          mod.stage, reg.kind, reg.index, kD3DDeclUsageTexcoord, reg.index, false);
+      const InputSemantic sem = classifyInputSemantic(mod.stage, reg.kind, reg.index,
+                                                      kD3DDeclUsageTexcoord, reg.index, false);
       InputId inId = ensureInput(reg.index, reg.kind, sem, kD3DDeclUsageTexcoord, reg.index, false);
       ValueId loaded = emitValue(ValueType::f32Ty(4u), LoadInput{inId});
       if (mod.major == 1u) {
@@ -685,8 +685,8 @@ struct SsaBuilder {
       return loaded;
     }
     if (reg.kind == D3DRegisterKind::Input || reg.kind == D3DRegisterKind::MiscType) {
-      const InputSemantic sem = classifyInputSemantic(
-          mod.stage, reg.kind, reg.index, kD3DDeclUsageTexcoord, reg.index, false);
+      const InputSemantic sem = classifyInputSemantic(mod.stage, reg.kind, reg.index,
+                                                      kD3DDeclUsageTexcoord, reg.index, false);
       InputId inId = ensureInput(reg.index, reg.kind, sem, kD3DDeclUsageTexcoord, reg.index, false);
       return emitValue(ValueType::f32Ty(4u), LoadInput{inId});
     }
@@ -2922,7 +2922,8 @@ VerifyResult verifyIr(const IrModule& mod) {
       }
       ++clipDistOutCount;
       if (clipDistOutCount > 1u) {
-        return reject("multiple ClipDistance outputs violate Apple Metal single clip_distance limit");
+        return reject(
+            "multiple ClipDistance outputs violate Apple Metal single clip_distance limit");
       }
     }
     if (out.semantic == OutputSemantic::SampleMask && out.type != ValueType::u32Ty(1u)) {
@@ -3612,11 +3613,10 @@ IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
       } else if (decoded.stage == D3DShaderStage::Pixel &&
                  (reg.kind == D3DRegisterKind::TexCoordOut ||
                   reg.kind == D3DRegisterKind::MiscType)) {
-        const u32 usage =
-            (decoded.major >= 3u)
-                ? ((semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT)
-                : (reg.kind == D3DRegisterKind::TexCoordOut ? kD3DDeclUsageTexcoord
-                                                            : kD3DDeclUsagePosition);
+        const u32 usage = (decoded.major >= 3u)
+                              ? ((semTok & kD3DSP_DCL_USAGE_MASK) >> kD3DSP_DCL_USAGE_SHIFT)
+                              : (reg.kind == D3DRegisterKind::TexCoordOut ? kD3DDeclUsageTexcoord
+                                                                          : kD3DDeclUsagePosition);
         const u32 usageIdx =
             (decoded.major >= 3u)
                 ? ((semTok & kD3DSP_DCL_USAGEINDEX_MASK) >> kD3DSP_DCL_USAGEINDEX_SHIFT)

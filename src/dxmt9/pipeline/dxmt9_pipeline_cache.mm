@@ -147,19 +147,19 @@ void traceDrawPipelineBuild(const char* stage, const ShaderVariantKey& key, u64 
   if (!pipelineBuildTraceEnabled()) {
     return;
   }
-  util::logf(util::LogLevel::Info, "dxmt9-pipeline-cache",
-             "draw-pso %s variant=0x%llx source=0x%llx "
-             "fetch4=0x%x "
-             "sampled_depth=0x%x fragmentless=%u sample=%u "
-             "color0=%u depth=%u stencil=%u vsout=0x%x alpha_to_coverage=%u",
-             stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
-             static_cast<unsigned long long>(sourceHash), static_cast<unsigned>(key.fetch4SamplerMask),
-             static_cast<unsigned>(key.sampledDepthTextureMask),
-             key.fragmentlessDepthOnly ? 1u : 0u,
-             static_cast<unsigned>(std::max(1u, key.sampleCount)),
-             static_cast<unsigned>(key.colorFormats[0]), static_cast<unsigned>(key.depthFormat),
-             static_cast<unsigned>(key.stencilFormat), static_cast<unsigned>(key.vsOutLayoutKey),
-             key.alphaToCoverage ? 1u : 0u);
+  util::logf(
+      util::LogLevel::Info, "dxmt9-pipeline-cache",
+      "draw-pso %s variant=0x%llx source=0x%llx "
+      "fetch4=0x%x "
+      "sampled_depth=0x%x fragmentless=%u sample=%u "
+      "color0=%u depth=%u stencil=%u vsout=0x%x alpha_to_coverage=%u",
+      stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
+      static_cast<unsigned long long>(sourceHash), static_cast<unsigned>(key.fetch4SamplerMask),
+      static_cast<unsigned>(key.sampledDepthTextureMask), key.fragmentlessDepthOnly ? 1u : 0u,
+      static_cast<unsigned>(std::max(1u, key.sampleCount)),
+      static_cast<unsigned>(key.colorFormats[0]), static_cast<unsigned>(key.depthFormat),
+      static_cast<unsigned>(key.stencilFormat), static_cast<unsigned>(key.vsOutLayoutKey),
+      key.alphaToCoverage ? 1u : 0u);
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> makeReadyPipelineFuture(
@@ -185,9 +185,9 @@ PipelineCompileQueue& pipelineCompileQueue() {
   return guard.queue;
 }
 
-WMT::Reference<WMT::Archive> resolveArchiveForWorker(
-    WMT::Device device, WMT::Reference<WMT::Archive> snapshot,
-    bool allowPrewarmArchive) noexcept {
+WMT::Reference<WMT::Archive> resolveArchiveForWorker(WMT::Device device,
+                                                     WMT::Reference<WMT::Archive> snapshot,
+                                                     bool allowPrewarmArchive) noexcept {
   if (snapshot) {
     return snapshot;
   }
@@ -365,8 +365,9 @@ void logPipelineBuildFailureOnce(const char* stage, const ShaderVariantKey& key,
              "draw pipeline build failed: stage=%s variant=0x%llx source=0x%llx "
              "color0fmt=%u depthfmt=%u stencilfmt=%u",
              stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
-             static_cast<unsigned long long>(sourceHash), static_cast<unsigned>(key.colorFormats[0]),
-             static_cast<unsigned>(key.depthFormat), static_cast<unsigned>(key.stencilFormat));
+             static_cast<unsigned long long>(sourceHash),
+             static_cast<unsigned>(key.colorFormats[0]), static_cast<unsigned>(key.depthFormat),
+             static_cast<unsigned>(key.stencilFormat));
 }
 
 }  // namespace
@@ -423,9 +424,8 @@ u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride
     auto compute = [&](bool forceTextureWhite) noexcept {
       return makeShaderSourceDebugEnvKey(
           trimUnusedVaryings, forceFullscreenVertex, flipVertexY, forceFragmentColor,
-          disableAlphaTest, disableFog, forceTextureWhite, forceSampledDepthWhite,
-          fragmentModeView, forcePixelVFlip, debugFfpUv, debugFfpTexture, debugFfpAlpha,
-          airShaderBackend);
+          disableAlphaTest, disableFog, forceTextureWhite, forceSampledDepthWhite, fragmentModeView,
+          forcePixelVFlip, debugFfpUv, debugFfpTexture, debugFfpAlpha, airShaderBackend);
     };
     const u64 keyFalse = compute(false);
     const u64 keyTrue = compute(true);
@@ -554,8 +554,8 @@ template <typename StateOr>
 std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeysImpl(
     StateOr&& stateOr, bool forceVisibleDraw, bool disableAlphaBlend) {
   std::array<BlendAttachmentKey, core::kMaxRenderTargets> blendAttachments{};
-  const bool blendEnabled = !forceVisibleDraw && !disableAlphaBlend &&
-                            stateOr(core::RS_ALPHABLEND_ENABLE, 0u) != 0;
+  const bool blendEnabled =
+      !forceVisibleDraw && !disableAlphaBlend && stateOr(core::RS_ALPHABLEND_ENABLE, 0u) != 0;
   const bool separateAlphaBlend = stateOr(core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0;
   const u32 rgbBlendOperation = stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
   const u32 alphaBlendOperation =
@@ -985,8 +985,8 @@ WMT::Reference<WMT::SamplerState> Cache::samplerStateFor(
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildFillPipeline(
-    WMT::Reference<WMT::Device> device, u32 pixelFormat,
-    WMT::Reference<WMT::Archive>* archive, const std::string* archivePath, u32 sampleCount) {
+    WMT::Reference<WMT::Device> device, u32 pixelFormat, WMT::Reference<WMT::Archive>* archive,
+    const std::string* archivePath, u32 sampleCount) {
   (void)archivePath;
   const ShaderVariantKey key = detail::makeFillPipelineKey(pixelFormat, sampleCount);
   std::lock_guard lock(mutex);
@@ -1047,8 +1047,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildFi
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
 Cache::getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device, u32 depthFormat,
                                            u32 stencilFormat, u32 sampleCount, bool writeDepth,
-                                           bool writeStencil,
-                                           WMT::Reference<WMT::Archive>* archive,
+                                           bool writeStencil, WMT::Reference<WMT::Archive>* archive,
                                            const std::string* archivePath) {
   (void)archivePath;
   const ShaderVariantKey key =
@@ -1184,8 +1183,7 @@ struct StageIrCacheKeyHash {
     m(k.bytecodeHash);
     m(k.vertexDeclHash);
     m(k.clipPlaneMask);
-    m((k.isVertex ? 1ull : 0ull) | (k.tex0Bound ? 2ull : 0ull) |
-      (k.msaaSampleMask ? 4ull : 0ull));
+    m((k.isVertex ? 1ull : 0ull) | (k.tex0Bound ? 2ull : 0ull) | (k.msaaSampleMask ? 4ull : 0ull));
     return static_cast<std::size_t>(h);
   }
 };
@@ -1291,7 +1289,8 @@ u64 hashVsOutLayoutFull(const shaders::VSOutLayout& l) noexcept {
     h *= 1099511628211ull;
   };
   m(l.texcoordMask);
-  for (std::uint8_t w : l.texcoordWidth) m(w);
+  for (std::uint8_t w : l.texcoordWidth)
+    m(w);
   m((l.color ? 1ull : 0ull) | (l.secondaryColor ? 2ull : 0ull) | (l.fogFactor ? 4ull : 0ull) |
     (l.pointSize ? 8ull : 0ull));
   return h;
@@ -1352,7 +1351,9 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
 }  // namespace
 
 Cache::Cache() : stageCache_(std::make_shared<StageShaderCacheImpl>()) {}
-Cache::~Cache() { shutdown(); }
+Cache::~Cache() {
+  shutdown();
+}
 
 StageShaderCacheStats Cache::stageCacheStatsForTest() const noexcept {
   StageShaderCacheStats s{};
@@ -1409,8 +1410,7 @@ bool Cache::prefetchDrawPipeline(WMT::Reference<WMT::Device> device, const Shade
       return false;
     }
   }
-  WMT::Reference<WMT::Archive> archiveCopy =
-      archive ? *archive : WMT::Reference<WMT::Archive>{};
+  WMT::Reference<WMT::Archive> archiveCopy = archive ? *archive : WMT::Reference<WMT::Archive>{};
   const bool allowPrewarmArchive = archive != nullptr;
   {
     std::lock_guard lock(prefetchWaitMutex_);
@@ -1505,7 +1505,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
   }
 
   auto getOrBuildStageIr =
-      [&](bool isVertex, const core::ShaderRef& shader) -> std::shared_ptr<const CachedStageIrEntry> {
+      [&](bool isVertex,
+          const core::ShaderRef& shader) -> std::shared_ptr<const CachedStageIrEntry> {
     if (!shader.isBytecode()) return {};
     const StageIrCacheKey irKey = makeStageIrCacheKey(isVertex, shader, shaderSource);
     if (stageCache_) {
@@ -1643,8 +1644,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
   std::optional<CompiledDrawShaderArtifact> artifact;
   WMT::Reference<WMT::Library> preloadedAirVsLib{};
   WMT::Reference<WMT::Library> preloadedAirFsLib{};
-  if (preferredBackend == ShaderBackendKind::DirectAir &&
-      shaderSource.vertexShader.isBytecode() &&
+  if (preferredBackend == ShaderBackendKind::DirectAir && shaderSource.vertexShader.isBytecode() &&
       (key.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
     auto vsAir = getOrBuildStageAir(true, shaderSource.vertexShader, cachedVsIrEntry);
     if (vsAir) {
@@ -1751,8 +1751,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       return stages;
     };
     auto buildDrawPso = [device, sourceKey, vertexLibrary, fragmentLibrary, archiveSnapshot,
-                         allowPrewarmArchive, vdOpt, makeDrawStages]() mutable
-        -> WMT::Reference<WMT::RenderPipelineState> {
+                         allowPrewarmArchive, vdOpt,
+                         makeDrawStages]() mutable -> WMT::Reference<WMT::RenderPipelineState> {
       auto vsLib = vertexLibrary.get();
       WMT::Reference<WMT::Library> fsLib{};
       if (!sourceKey.fragmentlessDepthOnly) {
@@ -1794,12 +1794,12 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       } else {
         @autoreleasepool {
           metal_direct::setPipelineLabelDirect(
-              pso, [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
-                                              static_cast<unsigned long long>(sourceKey.hash),
-                                              static_cast<unsigned>(sourceKey.vsOutLayoutKey),
-                                              static_cast<unsigned>(
-                                                  std::max(1u, sourceKey.sampleCount)),
-                                              static_cast<unsigned>(sourceKey.colorFormats[0])]);
+              pso,
+              [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
+                                         static_cast<unsigned long long>(sourceKey.hash),
+                                         static_cast<unsigned>(sourceKey.vsOutLayoutKey),
+                                         static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
+                                         static_cast<unsigned>(sourceKey.colorFormats[0])]);
         }
       }
       return pso;
@@ -1823,9 +1823,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
       shared = promise->get_future().share();
       pipelineCompileQueue().submitDetached(
           [buildDrawPso = std::move(buildDrawPso), asyncSlot = std::move(asyncSlot),
-           promise = std::move(promise)]() mutable {
-            promise->set_value(buildDrawPso());
-          });
+           promise = std::move(promise)]() mutable { promise->set_value(buildDrawPso()); });
     } else {
       shared = submitPipelineBuild(std::move(buildDrawPso));
     }
@@ -1839,14 +1837,14 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipeline(
-    WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-    WMT::Reference<WMT::Archive>* archive, const std::string* archivePath) {
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive,
+    const std::string* archivePath) {
   (void)archivePath;
   WMT::Reference<WMT::Archive> archiveSnapshot =
       (archive && *archive) ? *archive : WMT::Reference<WMT::Archive>{};
   const bool archiveEnabled = archive != nullptr;
-  return submitPipelineBuild(
-      [device, opaqueAlpha, archiveSnapshot = std::move(archiveSnapshot), archiveEnabled]() mutable {
+  return submitPipelineBuild([device, opaqueAlpha, archiveSnapshot = std::move(archiveSnapshot),
+                              archiveEnabled]() mutable {
     auto vsLib = shaders::makeLibrary(
         device, shaders::makeTexturedVertexSource(shaders::makeHash("present")));
     auto fsLib = shaders::makeLibrary(
@@ -1859,8 +1857,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipelin
     info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
-    auto resolvedArchive = resolveArchiveForWorker(
-        WMT::Device{device.handle}, std::move(archiveSnapshot), archiveEnabled);
+    auto resolvedArchive = resolveArchiveForWorker(WMT::Device{device.handle},
+                                                   std::move(archiveSnapshot), archiveEnabled);
     WMT::Archive archiveRef =
         resolvedArchive ? WMT::Archive{resolvedArchive.handle} : WMT::Archive{};
     metal_async::Metal4RenderStageFunctions stages{};
@@ -1883,14 +1881,14 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipelin
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPresentPipeline(
-    WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-    WMT::Reference<WMT::Archive>* archive, const std::string* archivePath) {
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive,
+    const std::string* archivePath) {
   (void)archivePath;
   WMT::Reference<WMT::Archive> archiveSnapshot =
       (archive && *archive) ? *archive : WMT::Reference<WMT::Archive>{};
   const bool archiveEnabled = archive != nullptr;
-  return submitPipelineBuild(
-      [device, opaqueAlpha, archiveSnapshot = std::move(archiveSnapshot), archiveEnabled]() mutable {
+  return submitPipelineBuild([device, opaqueAlpha, archiveSnapshot = std::move(archiveSnapshot),
+                              archiveEnabled]() mutable {
     auto vsLib = shaders::makeLibrary(
         device, shaders::makeTexturedVertexSource(shaders::makeHash("present-gamma")));
     auto fsLib = shaders::makeLibrary(
@@ -1904,8 +1902,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPres
     info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
     info.colors[0].write_mask = WMTColorWriteMaskAll;
     info.rasterization_enabled = true;
-    auto resolvedArchive = resolveArchiveForWorker(
-        WMT::Device{device.handle}, std::move(archiveSnapshot), archiveEnabled);
+    auto resolvedArchive = resolveArchiveForWorker(WMT::Device{device.handle},
+                                                   std::move(archiveSnapshot), archiveEnabled);
     WMT::Archive archiveRef =
         resolvedArchive ? WMT::Archive{resolvedArchive.handle} : WMT::Archive{};
     metal_async::Metal4RenderStageFunctions stages{};
@@ -1943,9 +1941,8 @@ ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
   key.sourceLayoutVersion = kShaderSourceLayoutVersion;
   key.debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
   key.debugEnvKey = currentShaderSourceDebugEnvKey(forceTextureWhiteOverride);
-  const auto layout = vertexShader.isFfpVertex()
-                          ? ffp::decodeFixedFunctionVertexLayout(vertexDecl)
-                          : std::optional<ffp::FixedFunctionVertexLayout>{};
+  const auto layout = vertexShader.isFfpVertex() ? ffp::decodeFixedFunctionVertexLayout(vertexDecl)
+                                                 : std::optional<ffp::FixedFunctionVertexLayout>{};
   const u64 layoutHash = layout ? layout->hash : ffp::hashVertexDeclaration(vertexDecl);
   const u64 pixelBackendIdentity = detail::makeBackendShaderIdentityHash(pixelShader);
   if (perf::psoCacheDiagnosticsEnabled()) {
@@ -2054,8 +2051,7 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.sourceLayoutVersion = kShaderSourceLayoutVersion;
   key.debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
   key.debugEnvKey = currentShaderSourceDebugEnvKey(input.forceTextureWhiteOverride);
-  const u64 pixelBackendIdentity =
-      detail::makeBackendShaderIdentityHash(input.pixelShader);
+  const u64 pixelBackendIdentity = detail::makeBackendShaderIdentityHash(input.pixelShader);
   key.hash = input.vertexShader.hash ^ (pixelBackendIdentity << 1) ^ input.clipPlaneMask ^
              input.depthFormat ^ (input.stencilFormat << 1) ^ (input.declLayoutHash << 1) ^
              input.fvf;
@@ -2128,10 +2124,9 @@ DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
   }
   key.depthEnable = core::flatStateOr(rs, core::RS_Z_ENABLE, 0u) != 0;
   key.depthWrite = key.depthEnable && core::flatStateOr(rs, core::RS_Z_WRITE_ENABLE, 0u) != 0;
-  key.depthFunc =
-      key.depthEnable
-          ? core::flatStateOr(rs, core::RS_Z_FUNC, static_cast<u32>(core::CompareFunc::Always))
-          : static_cast<u32>(core::CompareFunc::Always);
+  key.depthFunc = key.depthEnable ? core::flatStateOr(rs, core::RS_Z_FUNC,
+                                                      static_cast<u32>(core::CompareFunc::Always))
+                                  : static_cast<u32>(core::CompareFunc::Always);
   key.front.enabled = core::flatStateOr(rs, core::RS_STENCIL_ENABLE, 0u) != 0;
   key.front.compareFunction =
       core::flatStateOr(rs, core::RS_STENCIL_FUNC, static_cast<u32>(core::CompareFunc::Always));
@@ -2151,7 +2146,8 @@ DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
         core::flatStateOr(rs, core::RS_STENCIL_CCW_FAIL, key.front.failureOperation);
     key.back.depthFailureOperation =
         core::flatStateOr(rs, core::RS_STENCIL_CCW_ZFAIL, key.front.depthFailureOperation);
-    key.back.passOperation = core::flatStateOr(rs, core::RS_STENCIL_CCW_PASS, key.front.passOperation);
+    key.back.passOperation =
+        core::flatStateOr(rs, core::RS_STENCIL_CCW_PASS, key.front.passOperation);
   } else {
     key.back.compareFunction = key.front.compareFunction;
     key.back.failureOperation = key.front.failureOperation;

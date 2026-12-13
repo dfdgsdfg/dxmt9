@@ -795,8 +795,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
     dxmt9c_swapchain_release(sc);
     return D3DERR_NOTAVAILABLE;
   }
-  *ppSC = CreatePeSwapChain(sc, this, presentationContext(),
-                            extended_, pPP->Flags, std::move(wsiBinding));
+  *ppSC = CreatePeSwapChain(sc, this, presentationContext(), extended_, pPP->Flags,
+                            std::move(wsiBinding));
   if (!*ppSC) {
     dxmt9c_swapchain_release(sc);
     return E_OUTOFMEMORY;
@@ -835,8 +835,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSwapChain(UINT index,
   // and that path already sets the shadow. For lazy-created index-0
   // wrappers fall back to the device's captured implicit flags.
   const DWORD wrapperFlags = (index == 0) ? implicitSwapchainFlagsShadow_ : 0;
-  auto* wrapper = CreatePeSwapChain(sc, this, presentationContext(),
-                                    extended_, wrapperFlags, {}, index == 0);
+  auto* wrapper =
+      CreatePeSwapChain(sc, this, presentationContext(), extended_, wrapperFlags, {}, index == 0);
   if (!wrapper) {
     dxmt9c_swapchain_release(sc);
     return E_OUTOFMEMORY;
@@ -1101,8 +1101,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_TEXTURE, w, h, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, 1u);
-  *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), userPtr,
-                           userPitch, &seededDesc, seededLevels);
+  *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), userPtr, userPitch, &seededDesc,
+                           seededLevels);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
     return E_OUTOFMEMORY;
@@ -1152,8 +1152,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UI
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_VOLUMETEXTURE, w, h, d, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, d);
-  *ppTex = CreatePeVolumeTexture(t, this, surfaceTextureContext(),
-                                 &seededDesc, seededLevels);
+  *ppTex = CreatePeVolumeTexture(t, this, surfaceTextureContext(), &seededDesc, seededLevels);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
     return E_OUTOFMEMORY;
@@ -1194,8 +1193,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT leve
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_CUBETEXTURE, size, size, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, size, size, 1u);
-  *ppTex = CreatePeCubeTexture(t, this, surfaceTextureContext(),
-                               &seededDesc, seededLevels);
+  *ppTex = CreatePeCubeTexture(t, this, surfaceTextureContext(), &seededDesc, seededLevels);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
     return E_OUTOFMEMORY;
@@ -1230,8 +1228,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usa
   if (!b) return D3DERR_INVALIDCALL;
   const D9CBufferDesc seededDesc{len, static_cast<uint32_t>(usage), static_cast<uint32_t>(pool),
                                  static_cast<uint32_t>(fvf), 0u};
-  *ppBuf =
-      CreatePeVertexBuffer(b, this, bufferContext(), &seededDesc);
+  *ppBuf = CreatePeVertexBuffer(b, this, bufferContext(), &seededDesc);
   if (!*ppBuf) {
     dxmt9c_buffer_release(b);
     return E_OUTOFMEMORY;
@@ -1327,8 +1324,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
       makeSeededSurfaceDesc(w, h, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, ms);
-  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                         true, nullptr, 0, &seededDesc);
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc);
   if (!*ppS) {
     dxmt9c_surface_release(s);
     return E_OUTOFMEMORY;
@@ -1365,8 +1361,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
       makeSeededSurfaceDesc(w, h, D3DUSAGE_DEPTHSTENCIL, fmt, D3DPOOL_DEFAULT, ms);
-  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                         true, nullptr, 0, &seededDesc);
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc);
   if (!*ppS) {
     dxmt9c_surface_release(s);
     return E_OUTOFMEMORY;
@@ -1777,8 +1772,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UI
                                                          providerShared);
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc = makeSeededSurfaceDesc(w, h, 0u, fmt, pool, D3DMULTISAMPLE_NONE);
-  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
-                         true, userPtr, userPitch, &seededDesc);
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, userPtr, userPitch,
+                         &seededDesc);
   if (!*ppS) {
     dxmt9c_surface_release(s);
     return E_OUTOFMEMORY;
@@ -1853,8 +1848,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDepthStencilSurface(IDirect3DSurfac
     }
   }
   D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_);
-  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false)
-           : nullptr;
+  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false) : nullptr;
   if (s && !*ppS) {
     dxmt9c_surface_release(s);
     return E_OUTOFMEMORY;
@@ -2041,8 +2035,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateStateBlock(D3DSTATEBLOCKTYPE typ
     return hr32(injectedHr);
   }
   dxmt9DeviceDebugLog("device_create_state_block device=%p type=%u", this, (unsigned)type);
-  *ppSB = CreatePeStateBlock(this, stateBlockContext(),
-                             stateBlockCaptureDispositionFromType(static_cast<std::uint32_t>(type)));
+  *ppSB =
+      CreatePeStateBlock(this, stateBlockContext(),
+                         stateBlockCaptureDispositionFromType(static_cast<std::uint32_t>(type)));
   if (!*ppSB) return E_OUTOFMEMORY;
   return S_OK;
 }
@@ -2101,7 +2096,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndStateBlock(IDirect3DStateBlock9** p
   *ppSB = CreatePeStateBlock(this, stateBlockContext(), StateBlockCaptureDisposition::Explicit);
   if (!*ppSB) {
     DXMT9_ASSERT(peStateBlockEndTransition(PeStateBlockEndPhase::Wrapper, false) ==
-                PeStateBlockEndAction::Poison);
+                 PeStateBlockEndAction::Poison);
     // Wrapper publication failure is fail-stop rather than a retryable End.
     recorderState_.stateBlockTransaction.finishEndPublication(false, d3d9PeReleaseStateBlockRef);
     return E_OUTOFMEMORY;
@@ -2454,8 +2449,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreatePixelShader(const DWORD* pFn,
   }
   const auto psConstMeta = dxmt9::d3d9::pe::analyzeD3dbcConstMeta(
       reinterpret_cast<const uint32_t*>(pFn), /*isVertex=*/false);
-  *ppPS = CreatePePixelShader(s, this, hashValidatedShaderBytecode(pFn),
-                              shaderDeclarationContext(), psConstMeta);
+  *ppPS = CreatePePixelShader(s, this, hashValidatedShaderBytecode(pFn), shaderDeclarationContext(),
+                              psConstMeta);
   if (!*ppPS) {
     dxmt9c_shader_release(s);
     return E_OUTOFMEMORY;

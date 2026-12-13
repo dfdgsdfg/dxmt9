@@ -145,16 +145,14 @@ RelationBuildResult build_relations(std::span<const TraceEvent> events) {
         ++result.diagnostics.unmatched_submit_member;
         continue;
       }
-      const auto encodes = encodes_by_process_owner_sequence.find(
-          {event.process_id, event.arg0, event.work_id});
-      const auto submits = submits_by_process_queue_cb.find(
-          {event.process_id, event.related_owner_id, event.arg1});
-      const size_t encodeCount = encodes == encodes_by_process_owner_sequence.end()
-                                     ? 0u
-                                     : encodes->second.size();
-      const size_t submitCount = submits == submits_by_process_queue_cb.end()
-                                     ? 0u
-                                     : submits->second.size();
+      const auto encodes =
+          encodes_by_process_owner_sequence.find({event.process_id, event.arg0, event.work_id});
+      const auto submits =
+          submits_by_process_queue_cb.find({event.process_id, event.related_owner_id, event.arg1});
+      const size_t encodeCount =
+          encodes == encodes_by_process_owner_sequence.end() ? 0u : encodes->second.size();
+      const size_t submitCount =
+          submits == submits_by_process_queue_cb.end() ? 0u : submits->second.size();
       if (encodeCount == 1u && submitCount == 1u) {
         add_relation(result, RelationType::EncodeToSubmit, *encodes->second.front(),
                      *submits->second.front(), source_counts, event.source_record);
@@ -168,8 +166,8 @@ RelationBuildResult build_relations(std::span<const TraceEvent> events) {
         ++result.diagnostics.unmatched_completion_dequeue;
         continue;
       }
-      const auto submits = submits_by_process_queue_cb.find(
-          {event.process_id, event.arg0, event.work_id});
+      const auto submits =
+          submits_by_process_queue_cb.find({event.process_id, event.arg0, event.work_id});
       if (submits == submits_by_process_queue_cb.end() || submits->second.empty()) {
         ++result.diagnostics.unmatched_completion_dequeue;
       } else if (submits->second.size() != 1u) {

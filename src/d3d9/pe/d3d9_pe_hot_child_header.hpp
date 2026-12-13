@@ -49,10 +49,8 @@ struct PeHotChildHeader {
   }
 };
 
-inline constexpr std::ptrdiff_t kPeHotChildHeaderOffset =
-    static_cast<std::ptrdiff_t>((sizeof(void*) < alignof(PeHotChildHeader))
-                                    ? alignof(PeHotChildHeader)
-                                    : sizeof(void*));
+inline constexpr std::ptrdiff_t kPeHotChildHeaderOffset = static_cast<std::ptrdiff_t>(
+    (sizeof(void*) < alignof(PeHotChildHeader)) ? alignof(PeHotChildHeader) : sizeof(void*));
 
 // Process-wide published COM vtable pointers for hot inline validation.
 inline std::atomic<const void*> gPeTexture2DVtable{nullptr};
@@ -70,8 +68,7 @@ inline void publishHotChildVtable(std::atomic<const void*>& slot, const void* co
 }
 
 inline void verifyHotChildLayout(const void* self, const PeHotChildHeader* hotPtr) noexcept {
-  const auto actual =
-      reinterpret_cast<const char*>(hotPtr) - reinterpret_cast<const char*>(self);
+  const auto actual = reinterpret_cast<const char*>(hotPtr) - reinterpret_cast<const char*>(self);
   DXMT9_ASSERT(actual == kPeHotChildHeaderOffset);
   (void)actual;
 }

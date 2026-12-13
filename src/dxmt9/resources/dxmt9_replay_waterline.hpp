@@ -106,8 +106,7 @@ public:
   ReplayTokenGuard& operator=(const ReplayTokenGuard&) = delete;
 
   ReplayTokenGuard(ReplayTokenGuard&& other) noexcept
-      : tracker_(std::exchange(other.tracker_, nullptr)),
-        token_(std::exchange(other.token_, 0u)) {}
+      : tracker_(std::exchange(other.tracker_, nullptr)), token_(std::exchange(other.token_, 0u)) {}
 
   ReplayTokenGuard& operator=(ReplayTokenGuard&& other) noexcept {
     if (this != &other) {

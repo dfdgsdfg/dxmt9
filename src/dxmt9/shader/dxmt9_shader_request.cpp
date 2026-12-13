@@ -51,16 +51,16 @@ std::string makeShaderSourceFromRequestInternal(const WinemetalShaderCompileRequ
       return makeDrawShaderSource(context, false).value_or(std::string{});
     }
     case WinemetalShaderKind_FfpVertex: {
-      FfpVertexKey key =
-          request.variantKey ? *reinterpret_cast<const FfpVertexKey*>(request.variantKey)
+      FfpVertexKey key = request.variantKey
+                             ? *reinterpret_cast<const FfpVertexKey*>(request.variantKey)
                              : FfpVertexKey{};
       context.vertexShader = ShaderRef::makeFfpVertex(key.hash, std::move(key));
       return makeDrawShaderSource(context, true).value_or(std::string{});
     }
     case WinemetalShaderKind_FfpPixel: {
-      FfpPixelKey key =
-          request.variantKey ? *reinterpret_cast<const FfpPixelKey*>(request.variantKey)
-                             : FfpPixelKey{};
+      FfpPixelKey key = request.variantKey
+                            ? *reinterpret_cast<const FfpPixelKey*>(request.variantKey)
+                            : FfpPixelKey{};
       context.pixelShader = ShaderRef::makeFfpPixel(key.hash, std::move(key));
       return makeDrawShaderSource(context, false).value_or(std::string{});
     }

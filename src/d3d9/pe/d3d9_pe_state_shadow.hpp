@@ -61,10 +61,12 @@ static constexpr std::uint32_t kPeTransformSlots =
 template <std::size_t Slots>
 class FixedStateTable {
 public:
-  using Word = std::conditional_t<(Slots <= 16u), std::uint16_t,
-                                  std::conditional_t<(Slots <= 32u), std::uint32_t, std::uintptr_t>>;
+  using Word =
+      std::conditional_t<(Slots <= 16u), std::uint16_t,
+                         std::conditional_t<(Slots <= 32u), std::uint32_t, std::uintptr_t>>;
   static constexpr std::size_t kWordBits = sizeof(Word) * 8u;
-  static constexpr std::size_t kWordShift = (kWordBits == 16u) ? 4u : ((kWordBits == 32u) ? 5u : 6u);
+  static constexpr std::size_t kWordShift =
+      (kWordBits == 16u) ? 4u : ((kWordBits == 32u) ? 5u : 6u);
   static constexpr std::size_t kWordMask = kWordBits - 1u;
   static constexpr std::size_t kWordCount = (Slots + kWordBits - 1u) / kWordBits;
 
@@ -2517,9 +2519,9 @@ public:
       shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatTss;
       shadow_.bumpPendingGeneration();
     }
-    __attribute__((always_inline)) SplitStateFastSetStatus trySetTextureStageStateFast(
-        TextureStageIndex stage, TextureStageStateType type, std::uint32_t value,
-        std::uint32_t maxPending) noexcept {
+    __attribute__((always_inline)) SplitStateFastSetStatus
+    trySetTextureStageStateFast(TextureStageIndex stage, TextureStageStateType type,
+                                std::uint32_t value, std::uint32_t maxPending) noexcept {
       const auto status = shadow_.LiveShadow::textureStageStates_.trySetLiveAndPending(
           rawSlot(stage), rawSlot(type), value, maxPending);
       if (status == SplitStateFastSetStatus::Applied) {
@@ -2534,9 +2536,9 @@ public:
       shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatSamplers;
       shadow_.bumpPendingGeneration();
     }
-    __attribute__((always_inline)) SplitStateFastSetStatus trySetSamplerStateFast(
-        SamplerIndex sampler, SamplerStateType type, std::uint32_t value,
-        std::uint32_t maxPending) noexcept {
+    __attribute__((always_inline)) SplitStateFastSetStatus
+    trySetSamplerStateFast(SamplerIndex sampler, SamplerStateType type, std::uint32_t value,
+                           std::uint32_t maxPending) noexcept {
       const auto status = shadow_.LiveShadow::samplerStates_.trySetLiveAndPending(
           rawSlot(sampler), rawSlot(type), value, maxPending);
       if (status == SplitStateFastSetStatus::Applied) {
@@ -3260,9 +3262,7 @@ public:
     return count;
   }
 
-  std::uint32_t pendingCategoryMask() const noexcept {
-    return PendingDelta::pendingCategoryMask_;
-  }
+  std::uint32_t pendingCategoryMask() const noexcept { return PendingDelta::pendingCategoryMask_; }
 
   std::uint32_t computeExactPendingCategoryMask() const noexcept {
     std::uint32_t mask = 0u;

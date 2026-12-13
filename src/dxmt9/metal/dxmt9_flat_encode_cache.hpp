@@ -34,7 +34,8 @@ public:
   void reserve(std::size_t expectedEntries) {
     std::size_t cap = 64u;
     const std::size_t need = expectedEntries + (expectedEntries / 2u) + 8u;
-    while (cap < need) cap <<= 1u;
+    while (cap < need)
+      cap <<= 1u;
     if (cap > slots_.size()) {
       rehash(cap);
     }
@@ -167,7 +168,8 @@ public:
   void reserve(std::size_t expectedEntries) {
     std::size_t cap = 128u;
     const std::size_t need = expectedEntries + (expectedEntries / 2u) + 8u;
-    while (cap < need) cap <<= 1u;
+    while (cap < need)
+      cap <<= 1u;
     if (cap > keys_.size()) {
       rehash(cap);
     }
@@ -295,7 +297,8 @@ public:
   void reserve(std::size_t expectedEntries) {
     std::size_t cap = 64u;
     const std::size_t need = expectedEntries + (expectedEntries / 2u) + 8u;
-    while (cap < need) cap <<= 1u;
+    while (cap < need)
+      cap <<= 1u;
     if (cap > slots_.size()) {
       rehash(cap);
     }

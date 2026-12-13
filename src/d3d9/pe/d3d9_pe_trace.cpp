@@ -378,9 +378,9 @@ void dxmt9PeTraceWaitEnd(D9CDevice* device, uint64_t token) noexcept {
                                : D9C_TRACE_EVENT_UPLOAD_WAIT_END;
   if (!state.identityValid || end.disabled || scope.begin.generationMismatch ||
       end.generationMismatch || scope.begin.sessionGeneration == 0u ||
-      scope.begin.sessionGeneration != end.sessionGeneration ||
-      scope.begin.nativeThreadId == 0u || scope.begin.nativeThreadId != end.nativeThreadId ||
-      scope.begin.qpcTicks == 0u || end.qpcTicks < scope.begin.qpcTicks) {
+      scope.begin.sessionGeneration != end.sessionGeneration || scope.begin.nativeThreadId == 0u ||
+      scope.begin.nativeThreadId != end.nativeThreadId || scope.begin.qpcTicks == 0u ||
+      end.qpcTicks < scope.begin.qpcTicks) {
     noteDrop(state);
     SetLastError(savedError);
     return;
@@ -397,10 +397,15 @@ void dxmt9PeTraceWaitEnd(D9CDevice* device, uint64_t token) noexcept {
   batch.qpcFrequency = state.qpcFrequency;
   batch.sessionGeneration = scope.begin.sessionGeneration;
   batch.nativeThreadId = scope.begin.nativeThreadId;
-  batch.events[0] = {scope.begin.qpcTicks, token, token, scope.begin.hostBeforeNs,
-                     scope.begin.hostAfterNs, scope.begin.hostResolutionNs,
-                     scope.beginKind, 0u};
-  batch.events[1] = {end.qpcTicks, token, token, end.hostBeforeNs, end.hostAfterNs,
+  batch.events[0] = {scope.begin.qpcTicks,
+                     token,
+                     token,
+                     scope.begin.hostBeforeNs,
+                     scope.begin.hostAfterNs,
+                     scope.begin.hostResolutionNs,
+                     scope.beginKind,
+                     0u};
+  batch.events[1] = {end.qpcTicks,         token,   token, end.hostBeforeNs, end.hostAfterNs,
                      end.hostResolutionNs, endKind, 0u};
   if (!scope.begin.present || !end.present) noteDrop(state);
   batch.droppedBatchCount = state.droppedBatchCount;
@@ -410,8 +415,8 @@ void dxmt9PeTraceWaitEnd(D9CDevice* device, uint64_t token) noexcept {
   const int32_t transportStatus = dxmt9c_device_trace_batch(device, &batch, &receipt);
   const bool receiptValid = dxmt9c_trace_batch_receipt_validate(&receipt) == 0u;
   const auto action = dxmt9PeTraceReceiptAction(transportStatus, receiptValid, receipt.status);
-  state.droppedBatchCount = dxmt9PeTraceTransitionReceipt(state.droppedBatchCount, action)
-                                .droppedBatchCount;
+  state.droppedBatchCount =
+      dxmt9PeTraceTransitionReceipt(state.droppedBatchCount, action).droppedBatchCount;
   SetLastError(savedError);
 }
 

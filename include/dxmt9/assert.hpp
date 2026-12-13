@@ -14,7 +14,7 @@ namespace dxmt9::core::detail {
 }  // namespace dxmt9::core::detail
 
 #ifndef NDEBUG
-#define DXMT9_ASSERT(expr)                                                     \
+#define DXMT9_ASSERT(expr)                                                    \
   do {                                                                        \
     if (!(expr)) {                                                            \
       ::dxmt9::core::detail::assertFail(#expr, __FILE__, __LINE__, __func__); \

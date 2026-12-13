@@ -55,11 +55,11 @@ static inline bool dxmt9DeviceDebugLogEnabled() noexcept {
   return dxmt9::d3d9::pe::dxmt9PeHotDebugLogEnabledDirect();
 }
 
-#define dxmt9DeviceDebugLog(...)               \
-  do {                                         \
-    if (dxmt9DeviceDebugLogEnabled()) {        \
-      dxmt9DeviceDebugLogImpl(__VA_ARGS__);    \
-    }                                          \
+#define dxmt9DeviceDebugLog(...)            \
+  do {                                      \
+    if (dxmt9DeviceDebugLogEnabled()) {     \
+      dxmt9DeviceDebugLogImpl(__VA_ARGS__); \
+    }                                       \
   } while (0)
 
 static D9CRect toR(const RECT& r) {

@@ -773,8 +773,8 @@ private:
     const PreparedAppendAuthority authority(&prepared, *this, input);
     using Staging = std::conditional_t<
         PeSemanticConstantInputLike<Input>, PeSemanticConstantRecordStaging,
-        std::conditional_t<PeSemanticSparsePlanInputLike<Input>,
-                           PeSemanticSparsePlanRecordStaging, PeSemanticRecordSlot>>;
+        std::conditional_t<PeSemanticSparsePlanInputLike<Input>, PeSemanticSparsePlanRecordStaging,
+                           PeSemanticRecordSlot>>;
     Staging slot;
     if (!copyPreparedFixedAndDirect(input, slot, prepared, authority)) {
       rollback(checkpoint);
@@ -2323,9 +2323,9 @@ bool resolvePeSemanticCadenceMetrics(const Owner& owner, std::size_t& handles, s
 
 template <std::size_t MaxRecords, std::size_t MaxPins, std::size_t MaxSemanticBytes,
           std::size_t MaxRects, std::size_t MaxSparseValues>
-bool appendOwnedRecord(PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects,
-                                            MaxSparseValues>& owner,
-                       const PeSemanticRecordInput& input) noexcept {
+bool appendOwnedRecord(
+    PeSemanticBatchOwner<MaxRecords, MaxPins, MaxSemanticBytes, MaxRects, MaxSparseValues>& owner,
+    const PeSemanticRecordInput& input) noexcept {
   return owner.appendOwnedRecord(input);
 }
 

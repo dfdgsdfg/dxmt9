@@ -94,9 +94,8 @@ static inline uint32_t dxmt9c_trace_batch_validate(const D9CTraceBatch* batch) {
           ? D9C_TRACE_EVENT_SCOPE_END
           : (beginKind == D9C_TRACE_EVENT_RING_WAIT_BEGIN
                  ? D9C_TRACE_EVENT_RING_WAIT_END
-                 : (beginKind == D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN
-                        ? D9C_TRACE_EVENT_UPLOAD_WAIT_END
-                        : 0u));
+                 : (beginKind == D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN ? D9C_TRACE_EVENT_UPLOAD_WAIT_END
+                                                                   : 0u));
   if (expectedEndKind == 0u || endKind != expectedEndKind || batch->events[0].reserved != 0u ||
       batch->events[1].reserved != 0u || batch->events[0].sourceOrder == 0u ||
       batch->events[0].sourceOrder > (UINT64_MAX - 1u) / 2u ||

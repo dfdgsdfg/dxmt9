@@ -86,14 +86,14 @@ BmpRgba decodeBmpColor(BmpPixelFormat format, const std::uint8_t* src) {
     case BmpPixelFormat::A8L8:
       return {src[0] / 255.0f, src[0] / 255.0f, src[0] / 255.0f, src[1] / 255.0f};
     case BmpPixelFormat::A2R10G10B10: {
-      const auto v = std::bit_cast<std::uint32_t>(
-          std::array<std::uint8_t, 4>{src[0], src[1], src[2], src[3]});
+      const auto v =
+          std::bit_cast<std::uint32_t>(std::array<std::uint8_t, 4>{src[0], src[1], src[2], src[3]});
       return {((v >> 20) & 0x3ff) / 1023.0f, ((v >> 10) & 0x3ff) / 1023.0f, (v & 0x3ff) / 1023.0f,
               ((v >> 30) & 0x3) / 3.0f};
     }
     case BmpPixelFormat::A2B10G10R10: {
-      const auto v = std::bit_cast<std::uint32_t>(
-          std::array<std::uint8_t, 4>{src[0], src[1], src[2], src[3]});
+      const auto v =
+          std::bit_cast<std::uint32_t>(std::array<std::uint8_t, 4>{src[0], src[1], src[2], src[3]});
       return {(v & 0x3ff) / 1023.0f, ((v >> 10) & 0x3ff) / 1023.0f, ((v >> 20) & 0x3ff) / 1023.0f,
               ((v >> 30) & 0x3) / 3.0f};
     }
