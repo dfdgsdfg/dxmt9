@@ -240,8 +240,9 @@ contract.
 ### 3.1 Per-Register Precision (Historical Opt-In / Non-Goal for Production)
 
 **R-CORE-SHADER-3.1** All production shader ALU registers execute in `Float`
-(FP32). The IR analysis surface (`dxmt9::ir::inferPrecision`) remains
-non-production / opt-in only; ALU FP16 promotion is out of scope.
+(FP32). ALU and `VSOut` FP16 promotion (`R-CORE-SHADER-3.10`) is explicitly out
+of scope; format-proven lossless I/O FP16 (`halfSampleSafeMask` texture fetches
+and `halfColorOutputMask` color outputs) is the sole FP16 surface.
 
 **R-CORE-SHADER-3.2** A register classified as `Half` must be emitted as a
 `half` / `half2` / `half3` / `half4` MSL type. A register classified as
@@ -306,24 +307,13 @@ load-bearing invariant for correctness).
 
 ### 3.4 Opt-In Policy
 
-**R-CORE-SHADER-3.9** Half-precision emission must remain opt-in and
-default-off until all audit and counter gates in §8 and `R-CORE-SHADER-3.10`
-pass. `dxmt9::ir::inferPrecision` (with `MslEmitOptions::emitHalfPrecision`) is
-the IR-level precision-inference pass; runtime `VSOut` per-output plan wiring
-remains gated on `R-CORE-SHADER-3.10`.
+**R-CORE-SHADER-3.9** Shader ALU and `VSOut` half-precision emission is retired
+and out of scope (all shader ALU executes in exact FP32, matching desktop D3D9
+GPUs and DXVK/D9VK).
 
-**R-CORE-SHADER-3.10** Promotion of half precision (or of any layout-changing
-opt-in pass) to default-on MUST require all of the following:
-
-- the IR-level precision pass (§4.4) replaces the text-rewrite pass;
-- the multi-axis correctness oracle (§8.3) passes across every state class
-  it enumerates, on a paired VS+FS replay, above the active-pixel coverage
-  gate;
-- at least one Xcode encoder export shows
-  `VS Buffer Device Memory Bytes Written` decreasing from off → on at the
-  3DMark05 GT1 baseline scale documented in `spec.md` §8.1.
-
-Until every condition above is met, the opt-in MUST remain off in production
+**R-CORE-SHADER-3.10** Closed as wontfix / out-of-scope (2026-12-13); format-proven
+lossless I/O FP16 (`halfSampleSafeMask`, `halfColorOutputMask`) covers the
+sound FP16 surface without ALU/VSOut range hazards.
 builds. Promotion without measurable counter movement is forbidden — a
 correctness-equivalent rewrite that does not move the counter is correctness
 debt without payoff.
@@ -376,8 +366,7 @@ default emit. Removing any of these passes must fail an audit test.
 correctness oracle (§8) is green:
 
 - VSOut liveness (default enabled `1` via `DXMT9_TRIM_UNUSED_VARYINGS`; `0` opts out).
-- Precision inference (opt-in / default-off via `dxmt9::ir::inferPrecision`
-  until §8 and counter gates pass).
+- Lossless format-proven I/O FP16 (`halfSampleSafeMask`, `halfColorOutputMask`; default enabled). Shader ALU / `VSOut` FP16 is retired as out of scope.
 
 **R-CORE-SHADER-4.7** An optional pass must contribute to the cache key only
 when it is enabled. When it is disabled, its absence must not change the
@@ -676,10 +665,8 @@ folding, algebraic simplification, dominator-scoped CSE, dead-branch folding,
 and worklist DCE) must be deterministic pure value transforms that preserve
 `verifyIr()` invariants and observable shader semantics.
 
-**R-CORE-SHADER-9.5** `inferPrecision()` must execute the `{Float, Half}`
-dataflow lattice (`R-CORE-SHADER-3.1`–`3.7`) over the SSA IR without modifying
-IR validity, and `emitSsaIrToMsl()` must emit deterministic, valid MSL from
-`IrModule`.
+**R-CORE-SHADER-9.5** `emitSsaIrToMsl()` must emit deterministic, valid FP32
+ALU MSL (with format-proven I/O FP16 when contracted) from `IrModule`.
 
 **R-CORE-SHADER-9.6** All `dxmt9::ir` lowering, verification, optimization,
 precision, and emission modules must compile and pass native tests without
@@ -826,7 +813,7 @@ GPU/VM/AGX regressions.
 **R-CORE-SHADER-13.1** All remaining D3D9 shader translation semantics and
 runtime ABI lowering required for D3D9 runtime execution must be absorbed
 into `dxmt9::ir::IrModule` via a pure two-stage pipeline: D3DBC semantic
-lowering (`lowerD3dbcToSsaIr` + `verifyIr` + `optimizeSsaIr` + `inferPrecision`)
+lowering (`lowerD3dbcToSsaIr` + `verifyIr` + `optimizeSsaIr`)
 followed by a dedicated `lowerRuntimeAbi(IrModule&, const ShaderSourceContext&)`
 pass producing one verified post-ABI `IrModule` shared by both `emitRuntimeMsl`
 and `emitSsaIrToMetallib` ([unified-ir/spec.md](unified-ir/spec.md)).

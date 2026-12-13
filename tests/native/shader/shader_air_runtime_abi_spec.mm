@@ -2093,7 +2093,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   check(st3.airHits == 3u && st3.airMisses == 3u && st3.irHits == 1u && st3.irMisses == 2u,
         "StageCache PSO 3 must reuse VS AIR library + reuse PS optimized SSA IR");
 
-  std::cout << "  Direct AIR FP16 (halfSampleSafeMask + _pp ALU) & Per-Stage IR/AIR Cache: PASS\n";
+  std::cout << "  Direct AIR Lossless I/O FP16 (halfSampleSafeMask + halfColorOutputMask) & Per-Stage IR/AIR Cache: PASS\n";
 }
 
 void testHardwareShadowCompareDirectAirAndMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {

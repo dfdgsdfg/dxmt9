@@ -215,8 +215,8 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVer
                                 u32 forceTextureWhiteSamplerMask, bool forceSampledDepthWhite,
                                 std::string_view fragmentMode, bool forcePixelVFlip,
                                 bool debugFfpUv, bool debugFfpTexture, bool debugFfpAlpha,
-                                bool probeFragmentlessKeepVSOut, bool airShaderBackend = false,
-                                bool shaderFp16 = false) noexcept;
+                                bool probeFragmentlessKeepVSOut,
+                                bool airShaderBackend = false) noexcept;
 
 // Reads the current process env knobs that can change emitted draw MSL.
 u64 currentShaderSourceDebugEnvKey() noexcept;

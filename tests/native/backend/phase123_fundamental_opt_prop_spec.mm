@@ -279,16 +279,9 @@ void testPhase2ShaderAndAirContracts() {
             "Pow(x, 0.5) AIR emission must succeed");
   }
 
-  // 3) PrecisionHint::Partial preserved across emitSampleTransform + DXMT9_SHADER_FP16 env key.
+  // 3) Format-proven lossless I/O FP16 (`halfSampleSafeMask` + `halfColorOutputMask`) while keeping
+  //    `_pp` shader ALU in exact FP32.
   {
-    const auto kOff = pipeline::makeShaderSourceDebugEnvKey(
-        true, false, false, false, false, false, false, 0u, false, "", false, false, false, false,
-        false, false, /*shaderFp16=*/false);
-    const auto kOn = pipeline::makeShaderSourceDebugEnvKey(
-        true, false, false, false, false, false, false, 0u, false, "", false, false, false, false,
-        false, false, /*shaderFp16=*/true);
-    require(kOff != kOn, "DXMT9_SHADER_FP16 must distinguish shader debug env keys");
-
     IrModule mod{};
     mod.stage = d3d9bc::D3DShaderStage::Pixel;
     mod.major = 2u;
@@ -337,15 +330,17 @@ void testPhase2ShaderAndAirContracts() {
 
     drawshader::ShaderSourceContext ctx{};
     ctx.textures[0] = true;
+    ctx.halfSampleSafeMask = 1u;
+    ctx.halfColorOutputMask = 1u;
     ctx.useFunctionConstants = true;
     ctx.fogActive = false;
     ctx.alphaTestActive = false;
     lowerRuntimeAbi(mod, nullptr, ctx);
-    RuntimeMslOptions mslOpts{};
-    mslOpts.emitHalfPrecision = true;
-    const std::string msl = tryEmitRuntimeMsl(mod, mslOpts).value();
-    require(msl.find("half4") != std::string::npos,
-            "Partial SampleTex must preserve FP16 half4 through emitSampleTransform");
+    const std::string msl = tryEmitRuntimeMsl(mod).value();
+    require(msl.find("texture2d<half> tex0") != std::string::npos,
+            "halfSampleSafeMask=1 must emit texture2d<half> tex0");
+    require(msl.find("half4 color0") != std::string::npos,
+            "halfColorOutputMask=1 must emit half4 color0");
   }
 
   // 4) Direct AIR dynamic a0.x 11-bank pointer-select + Fetch4 LICM load cleanly on Metal 4 GPU!

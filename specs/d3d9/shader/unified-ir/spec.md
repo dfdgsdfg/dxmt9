@@ -40,7 +40,7 @@ so that both runtime backends—runtime MSL (`emitRuntimeMsl`) and direct AIR
 flowchart LR
     D3DBC["D3DBC Bytecode"] --> DEC["D3DBC Decoder & Call Inliner"]
     DEC --> CORE["lowerD3dbcToSsaIr -> IrModule (Pure D3D9 Semantics)"]
-    CORE --> V1["verifyIr + optimizeSsaIr + inferPrecision"]
+    CORE --> V1["verifyIr + optimizeSsaIr"]
     CTX["ShaderSourceContext (Runtime ABI & Pipeline Knobs)"] --> ABI["lowerRuntimeAbi(IrModule, ShaderSourceContext)"]
     V1 --> ABI
     ABI --> V2["verifyIr (Post-ABI Structural Check)"]
@@ -218,8 +218,8 @@ instruction set into `IrModule`:
 ## 3. Runtime ABI Lowering Pass (`lowerRuntimeAbi`)
 
 `lowerRuntimeAbi(IrModule&, const ShaderSourceContext&)` is a deterministic,
-pure IR->IR pass invoked **after** `verifyIr()` + `optimizeSsaIr()` +
-`inferPrecision()` and **before** either backend emits output:
+pure IR->IR pass invoked **after** `verifyIr()` + `optimizeSsaIr()` and
+**before** either backend emits output:
 
 1. **Contract Attachment**: populates `IrModule::abiContract` from
    `ShaderSourceContext` (failing closed if any requested combination is invalid

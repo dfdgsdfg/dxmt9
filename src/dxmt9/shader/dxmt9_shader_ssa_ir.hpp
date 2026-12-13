@@ -102,12 +102,7 @@ struct ValueType {
 
 enum class PrecisionHint : u8 {
   Full,
-  Partial,  // D3DSPDM_PARTIALPRECISION (_pp)
-};
-
-enum class Precision : u8 {
-  Float,
-  Half,
+  Partial,  // D3DSPDM_PARTIALPRECISION (_pp); metadata only — all shader ALU executes in FP32
 };
 
 enum class UnaryKind : u8 {
@@ -657,23 +652,8 @@ struct IrOptOptions {
   bool enableDce = true;
 };
 
-struct BoundaryCastSite {
-  u32 instIndex = 0;
-  u32 operandIndex = 0;
-  Precision targetPrecision = Precision::Float;
-};
-
-struct ShaderPrecisionPlan {
-  std::vector<Precision> valuePrecision;   // indexed by ValueId::id
-  std::vector<Precision> outputPrecision;  // indexed by OutputId::id
-  std::vector<BoundaryCastSite> boundaryCastSites;
-  bool converged = false;
-  u32 iterations = 0;
-};
-
 struct MslEmitOptions {
   std::string entryName{};
-  bool emitHalfPrecision = false;
   bool emitEntryWrapper = true;
 };
 
@@ -696,9 +676,6 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
 // so hardware shadow-compare reference depths are never eliminated.
 std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod,
                                            bool preserveShadowCompareZ = true);
-
-// Runs monotone {Float, Half} precision inference over `mod`.
-ShaderPrecisionPlan inferPrecision(const IrModule& mod, bool enablePartialPrecision = true);
 
 // Emits deterministic standalone MSL source from a verified `IrModule`.
 std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts = {});

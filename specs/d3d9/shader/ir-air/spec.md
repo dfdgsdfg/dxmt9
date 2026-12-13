@@ -156,7 +156,7 @@ FP32 (matching desktop D3D9 GPUs and DXVK/D9VK); `_pp` ALU FP16 demotion and
 Lossless format-proven FP16 remains active at I/O boundaries only:
 `halfSampleSafeMask` (`air.sample_texture_*.v4f16` widened immediately via
 `fpext` to `v4f32`) and `halfColorOutputMask` (`half4` fragment output for
-`<= 16-bit` RT formats). `inferPrecision()` remains opt-in/test-only.
+`<= 16-bit` RT formats).
 
 ---
 

@@ -400,14 +400,14 @@ void testNumericalEdgesAndDerivatives(id<MTLDevice> dev, id<MTLCommandQueue> q) 
   }
 }
 
-// Five-state-class FP16 precision oracle (R-CORE-SHADER-3.10, R-CORE-SHADER-8.3)
-void testFiveStateClassFp16Oracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+// Five-state-class Direct AIR vs MSL parity oracle on `_pp` shader (R-CORE-SHADER-8.3)
+void testFiveStateClassDirectAirVsMslOracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   const auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(
       makeShaderRef(0xc100u, makeBaseVs()), true, DrawDesc{});
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   optimizeSsaIr(vsIr);
 
-  // _pp fragment ALU chain feeding color output so inferPrecision yields Half on internal arithmetic.
+  // _pp fragment ALU chain executes in exact FP32 across both MSL and Direct AIR.
   std::vector<u32> ps = {
       makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
       makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
@@ -432,24 +432,25 @@ void testFiveStateClassFp16Oracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
   optimizeSsaIr(fsIr);
 
-  const std::string vsMsl = emitSsaIrToMsl(vsIr, {.emitHalfPrecision = false});
-  const std::string fsMslF32 = emitSsaIrToMsl(fsIr, {.emitHalfPrecision = false});
-  const std::string fsMslF16 = emitSsaIrToMsl(fsIr, {.emitHalfPrecision = true});
-  check(fsMslF16.find("half4") != std::string::npos, "FP16 oracle expected half4 codegen");
+  const std::string vsMsl = emitSsaIrToMsl(vsIr);
+  const std::string fsMsl = emitSsaIrToMsl(fsIr);
+  const auto fsAir = emitSsaIrToMetallib(fsIr);
+  check(fsAir.has_value() && !fsAir->metallibBytes.empty(), "5-class Direct AIR emit failed");
+  check(fsMsl.find("half4") == std::string::npos, "_pp ALU must remain exact FP32");
 
   NSError* err = nil;
   id<MTLLibrary> vsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:vsMsl.c_str()]
                                            options:nil
                                              error:&err];
-  id<MTLLibrary> fsLibF32 =
-      [dev newLibraryWithSource:[NSString stringWithUTF8String:fsMslF32.c_str()]
+  id<MTLLibrary> fsLibMsl =
+      [dev newLibraryWithSource:[NSString stringWithUTF8String:fsMsl.c_str()]
                         options:nil
                           error:&err];
-  id<MTLLibrary> fsLibF16 =
-      [dev newLibraryWithSource:[NSString stringWithUTF8String:fsMslF16.c_str()]
-                        options:nil
-                          error:&err];
-  check(vsLib && fsLibF32 && fsLibF16, "5-class precision library build failed");
+  dispatch_data_t airData = dispatch_data_create(
+      fsAir->metallibBytes.data(), fsAir->metallibBytes.size(), nullptr,
+      DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  id<MTLLibrary> fsLibAir = [dev newLibraryWithData:airData error:&err];
+  check(vsLib && fsLibMsl && fsLibAir, "5-class Direct AIR vs MSL library build failed");
 
   struct StateClass {
     const char* name;
@@ -553,21 +554,22 @@ void testFiveStateClassFp16Oracle(id<MTLDevice> dev, id<MTLCommandQueue> q) {
       return out;
     };
 
-    const auto p32 = runClass(fsLibF32);
-    const auto p16 = runClass(fsLibF16);
+    const auto pMsl = runClass(fsLibMsl);
+    const auto pAir = runClass(fsLibAir);
     u32 changedFromClear = 0u;
-    for (size_t i = 0; i < p32.size(); i += 4u) {
-      if (p32[i] != 64u || p32[i + 1] != 64u) ++changedFromClear;
+    for (size_t i = 0; i < pMsl.size(); i += 4u) {
+      if (pMsl[i] != 64u || pMsl[i + 1] != 64u) ++changedFromClear;
       for (size_t c = 0; c < 4u; ++c) {
-        const int diff = std::abs(static_cast<int>(p32[i + c]) - static_cast<int>(p16[i + c]));
+        const int diff = std::abs(static_cast<int>(pMsl[i + c]) - static_cast<int>(pAir[i + c]));
         if (diff > 1) {
-          fail(std::string("FP16 oracle > 1 LSB in ") + sc.name +
-               " fp32=" + std::to_string(p32[i + c]) + " fp16=" + std::to_string(p16[i + c]));
+          fail(std::string("5-class AIR vs MSL oracle > 1 LSB in ") + sc.name +
+               " msl=" + std::to_string(pMsl[i + c]) + " air=" + std::to_string(pAir[i + c]));
         }
       }
     }
-    check(changedFromClear > 0u, std::string("FP16 oracle zero active pixels in ") + sc.name);
-    std::cout << "  FP16 oracle [" << sc.name << "]: PASS\n";
+    check(changedFromClear > 0u,
+          std::string("5-class AIR vs MSL oracle zero active pixels in ") + sc.name);
+    std::cout << "  5-class AIR vs MSL oracle [" << sc.name << "]: PASS\n";
   }
 }
 
@@ -814,7 +816,7 @@ int main(int argc, char** argv) {
       check(q != nil, "no command queue");
 
       testNumericalEdgesAndDerivatives(dev, q);
-      testFiveStateClassFp16Oracle(dev, q);
+      testFiveStateClassDirectAirVsMslOracle(dev, q);
       testAgxBatchGate(tools);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-adversarial-spec FAIL: " << ex.what() << "\n";
