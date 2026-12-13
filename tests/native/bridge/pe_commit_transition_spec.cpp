@@ -400,12 +400,10 @@ void testRecorderChunkTransactionAndPendingTicket() {
   pe::PeSemanticExactFixedEmission emitted{};
   check(owner.emitExactFixed(emitted) && emitted.valid() &&
             productionState.chunkTransaction.recordSealResult(true) &&
-            productionState.recordChunkSealedEvidence(owner.size(), frontier.handleCount,
-                                                      frontier.payloadBytes,
-                                                      owner.retainedCount()) &&
-            productionState.sealedEvidenceMatchesChunk(owner.size(), frontier.handleCount,
-                                                       frontier.payloadBytes,
-                                                       owner.retainedCount()) &&
+            productionState.recordChunkSealedEvidence(
+                owner.size(), frontier.handleCount, frontier.payloadBytes, owner.retainedCount()) &&
+            productionState.sealedEvidenceMatchesChunk(
+                owner.size(), frontier.handleCount, frontier.payloadBytes, owner.retainedCount()) &&
             productionState.chunkTransaction.recordCaptureReservation(0u, 0u, false) &&
             productionState.chunkTransaction.recordBridgeResult(true) &&
             productionState.chunkTransaction.recordCaptureResult(

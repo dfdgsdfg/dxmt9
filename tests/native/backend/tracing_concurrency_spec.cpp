@@ -27,11 +27,11 @@ int main() {
   const uint64_t delayedGeneration = captureAdmissionGeneration(gate);
   require(delayedGeneration == 41);
   require(mayAcquireWriter(TraceState::Collecting, gate.load(std::memory_order_acquire),
-                          delayedGeneration));
+                           delayedGeneration));
   closeAdmission(gate);
   require(admissionClosed(gate));
   require(!mayAcquireWriter(TraceState::Collecting, gate.load(std::memory_order_acquire),
-                           delayedGeneration));
+                            delayedGeneration));
   require(admissionWriters(gate.load(std::memory_order_acquire)) == 0);
   openAdmission(gate, 42);
   require(!tryAcquireWriter(gate, TraceState::Collecting, delayedGeneration));

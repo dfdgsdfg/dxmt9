@@ -234,11 +234,9 @@ id<MTLRenderPipelineState> buildPso(id<MTLDevice> dev, const IrModule& vsIr, con
   const AirEmitOptions airOpts{.abiMode = AirAbiMode::RuntimeDirect};
   if (useAir) {
     const auto vsAir = emitSsaIrToMetallib(vsIr, airOpts);
-    check(vsAir.has_value(),
-          "RuntimeDirect VS AIR emit failed: " + (vsAir ? "" : vsAir.error()));
+    check(vsAir.has_value(), "RuntimeDirect VS AIR emit failed: " + (vsAir ? "" : vsAir.error()));
     const auto fsAir = emitSsaIrToMetallib(fsIr, airOpts);
-    check(fsAir.has_value(),
-          "RuntimeDirect FS AIR emit failed: " + (fsAir ? "" : fsAir.error()));
+    check(fsAir.has_value(), "RuntimeDirect FS AIR emit failed: " + (fsAir ? "" : fsAir.error()));
     dispatch_data_t vd =
         dispatch_data_create(vsAir->metallibBytes.data(), vsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
@@ -838,8 +836,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
   auto ctxFallback = ctx;
   ctxFallback.useFunctionConstants = true;
   ctxFallback.alphaTestActive = true;
-  auto psoFallback =
-      cache.getOrBuildDrawPipeline(wmtDev, keyFallback, ctxFallback, nullptr).get();
+  auto psoFallback = cache.getOrBuildDrawPipeline(wmtDev, keyFallback, ctxFallback, nullptr).get();
   check(bool(psoFallback), "PipelineCache fail-closed fallback to MSL PSO failed");
   unsetenv("DXMT9_SHADER_AIR_BACKEND");
   std::cout << "  PipelineCache dual-backend routing & fail-closed fallback: PASS\n";
@@ -1093,78 +1090,77 @@ void testShadowRuntimeMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
                                          length:sizeof(psC)
                                         options:MTLResourceStorageModeShared];
 
-  auto runParityCase = [&](const std::string& label, const std::vector<u32>& vWords,
-                           const std::vector<u32>& pWords,
-                           dxmt9::drawshader::ShaderSourceContext ctx, id<MTLTexture> tex0,
-                           const HostProgVsFixup& ffpVs, const HostFfpPsConsts& ffpPs,
-                           const HostFsVolatile& fsv, float lodBias = 0.0f, u32 fcX8Mask = 0u,
-                           bool fcAlpha = false, bool fcFog = false) {
-    ctx.vertexShader = makeShaderRef(0xca5e0001u, vWords);
-    ctx.pixelShader = makeShaderRef(0xca5e0002u, pWords);
-    ctx.vertexDecl.elements = {
-        {0u, 0u, 3u, 0u, 0u, 0u},
-        {0u, 16u, 3u, 0u, 10u, 0u},
-        {0u, 32u, 3u, 0u, 5u, 0u},
-    };
-    ctx.vertexDescriptor.attributeCount = 3u;
-    for (u8 i = 0u; i < 3u; ++i) {
-      ctx.vertexDescriptor.attributes[i] = dxmt9::shaders::VertexAttributeDesc{
-          i, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, static_cast<u16>(i * 16u)};
-    }
-    ctx.vertexDescriptor.layoutCount = 1u;
-    ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
-        1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
-    ctx.textures[0] = true;
+  auto runParityCase =
+      [&](const std::string& label, const std::vector<u32>& vWords, const std::vector<u32>& pWords,
+          dxmt9::drawshader::ShaderSourceContext ctx, id<MTLTexture> tex0,
+          const HostProgVsFixup& ffpVs, const HostFfpPsConsts& ffpPs, const HostFsVolatile& fsv,
+          float lodBias = 0.0f, u32 fcX8Mask = 0u, bool fcAlpha = false, bool fcFog = false) {
+        ctx.vertexShader = makeShaderRef(0xca5e0001u, vWords);
+        ctx.pixelShader = makeShaderRef(0xca5e0002u, pWords);
+        ctx.vertexDecl.elements = {
+            {0u, 0u, 3u, 0u, 0u, 0u},
+            {0u, 16u, 3u, 0u, 10u, 0u},
+            {0u, 32u, 3u, 0u, 5u, 0u},
+        };
+        ctx.vertexDescriptor.attributeCount = 3u;
+        for (u8 i = 0u; i < 3u; ++i) {
+          ctx.vertexDescriptor.attributes[i] = dxmt9::shaders::VertexAttributeDesc{
+              i, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, static_cast<u16>(i * 16u)};
+        }
+        ctx.vertexDescriptor.layoutCount = 1u;
+        ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+            1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+        ctx.textures[0] = true;
 
-    const std::string legVs =
-        dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx).value();
-    const std::string legFs =
-        dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx).value();
+        const std::string legVs =
+            dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx).value();
+        const std::string legFs =
+            dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx).value();
 
-    const auto vsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-    const auto fsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
-    IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
-    IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
-    optimizeSsaIr(vsIr);
-    optimizeSsaIr(fsIr);
-    lowerRuntimeAbi(vsIr, &vsDec, ctx);
-    lowerRuntimeAbi(fsIr, &fsDec, ctx);
-    const auto vsV = verifyIr(vsIr);
-    const auto fsV = verifyIr(fsIr);
-    check(vsV.has_value(),
-          label + " unified VS verifyIr failed: " + (vsV ? "" : vsV.error().message));
-    check(fsV.has_value(),
-          label + " unified FS verifyIr failed: " + (fsV ? "" : fsV.error().message));
-    const std::string uniVs = tryEmitRuntimeMsl(vsIr).value();
-    const std::string uniFs = tryEmitRuntimeMsl(fsIr).value();
+        const auto vsDec =
+            dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+        const auto fsDec =
+            dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+        IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+        IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
+        optimizeSsaIr(vsIr);
+        optimizeSsaIr(fsIr);
+        lowerRuntimeAbi(vsIr, &vsDec, ctx);
+        lowerRuntimeAbi(fsIr, &fsDec, ctx);
+        const auto vsV = verifyIr(vsIr);
+        const auto fsV = verifyIr(fsIr);
+        check(vsV.has_value(),
+              label + " unified VS verifyIr failed: " + (vsV ? "" : vsV.error().message));
+        check(fsV.has_value(),
+              label + " unified FS verifyIr failed: " + (fsV ? "" : fsV.error().message));
+        const std::string uniVs = tryEmitRuntimeMsl(vsIr).value();
+        const std::string uniFs = tryEmitRuntimeMsl(fsIr).value();
 
-    const auto legLiveness = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(
-        fsDec, ctx.fogActive && !ctx.stripFogForDebug);
-    const auto irLiveness = collectIrFragmentVaryingLiveness(
-        lowerD3dbcToSsaIr(fsDec), ctx.fogActive && !ctx.stripFogForDebug);
-    check(irLiveness.color == legLiveness.color &&
-              irLiveness.secondaryColor == legLiveness.secondaryColor &&
-              irLiveness.texcoordMask == legLiveness.texcoordMask &&
-              irLiveness.fogFactor == legLiveness.fogFactor &&
-              irLiveness.pointSize == legLiveness.pointSize,
-          label + " collectIrFragmentVaryingLiveness mismatch");
+        const auto legLiveness = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(
+            fsDec, ctx.fogActive && !ctx.stripFogForDebug);
+        const auto irLiveness = collectIrFragmentVaryingLiveness(
+            lowerD3dbcToSsaIr(fsDec), ctx.fogActive && !ctx.stripFogForDebug);
+        check(irLiveness.color == legLiveness.color &&
+                  irLiveness.secondaryColor == legLiveness.secondaryColor &&
+                  irLiveness.texcoordMask == legLiveness.texcoordMask &&
+                  irLiveness.fogFactor == legLiveness.fogFactor &&
+                  irLiveness.pointSize == legLiveness.pointSize,
+              label + " collectIrFragmentVaryingLiveness mismatch");
 
-    id<MTLFunction> legFsFn = nil;
-    id<MTLFunction> uniFsFn = nil;
-    id<MTLRenderPipelineState> legPso = compileRuntimeMslPso(
-        dev, legVs, legFs, ctx, &legFsFn, ctx.useFunctionConstants, fcX8Mask, fcAlpha, fcFog);
-    id<MTLRenderPipelineState> uniPso = compileRuntimeMslPso(
-        dev, uniVs, uniFs, ctx, &uniFsFn, ctx.useFunctionConstants, fcX8Mask, fcAlpha, fcFog);
+        id<MTLFunction> legFsFn = nil;
+        id<MTLFunction> uniFsFn = nil;
+        id<MTLRenderPipelineState> legPso = compileRuntimeMslPso(
+            dev, legVs, legFs, ctx, &legFsFn, ctx.useFunctionConstants, fcX8Mask, fcAlpha, fcFog);
+        id<MTLRenderPipelineState> uniPso = compileRuntimeMslPso(
+            dev, uniVs, uniFs, ctx, &uniFsFn, ctx.useFunctionConstants, fcX8Mask, fcAlpha, fcFog);
 
-    HostDrawVolatile dv{};
-    const auto legPx = drawRuntimeMslAndReadback(dev, q, legPso, ctx, legFsFn, tex0, vsBuf, psBuf,
-                                                 ffpVs, ffpPs, dv, fsv, lodBias);
-    const auto uniPx = drawRuntimeMslAndReadback(dev, q, uniPso, ctx, uniFsFn, tex0, vsBuf, psBuf,
-                                                 ffpVs, ffpPs, dv, fsv, lodBias);
-    check(legPx == uniPx, label + " legacy MSL vs unified MSL GPU pixel diff!");
-  };
+        HostDrawVolatile dv{};
+        const auto legPx = drawRuntimeMslAndReadback(dev, q, legPso, ctx, legFsFn, tex0, vsBuf,
+                                                     psBuf, ffpVs, ffpPs, dv, fsv, lodBias);
+        const auto uniPx = drawRuntimeMslAndReadback(dev, q, uniPso, ctx, uniFsFn, tex0, vsBuf,
+                                                     psBuf, ffpVs, ffpPs, dv, fsv, lodBias);
+        check(legPx == uniPx, label + " legacy MSL vs unified MSL GPU pixel diff!");
+      };
 
   HostProgVsFixup fix{};
   HostFfpPsConsts ffp{};
@@ -1218,10 +1214,10 @@ void testShadowRuntimeMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     HostFsVolatile fsvGe = fsv;
     fsvGe.alphaTest = 7u;
     fsvGe.alphaRef = 0.35f;
-    runParityCase("direct_fc_on", vsWords, psTex30, ctx, texColor, fix, fogExp, fsvGe,
-                  0.0f, 1u, true, true);
-    runParityCase("direct_fc_off", vsWords, psTex30, ctx, texColor, fix, fogExp, fsvGe,
-                  0.0f, 0u, false, false);
+    runParityCase("direct_fc_on", vsWords, psTex30, ctx, texColor, fix, fogExp, fsvGe, 0.0f, 1u,
+                  true, true);
+    runParityCase("direct_fc_off", vsWords, psTex30, ctx, texColor, fix, fogExp, fsvGe, 0.0f, 0u,
+                  false, false);
   }
 
   // 4. Fetch4 + MSAA sampleMask + sampledDepth + trimmed VSOut
@@ -1469,12 +1465,14 @@ void testDirectAirBankedFloatAndCompactIntParity(id<MTLDevice> dev) {
   check(psAir.has_value(), "Direct AIR banked PS failed: " + (psAir ? "" : psAir.error()));
 
   NSError* err = nil;
-  dispatch_data_t vd = dispatch_data_create(vsAir->metallibBytes.data(), vsAir->metallibBytes.size(),
-                                            nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  dispatch_data_t vd =
+      dispatch_data_create(vsAir->metallibBytes.data(), vsAir->metallibBytes.size(), nullptr,
+                           DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> vsLib = [dev newLibraryWithData:vd error:&err];
   check(vsLib != nil, "Banked AIR vsLib load failed");
-  dispatch_data_t pd = dispatch_data_create(psAir->metallibBytes.data(), psAir->metallibBytes.size(),
-                                            nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  dispatch_data_t pd =
+      dispatch_data_create(psAir->metallibBytes.data(), psAir->metallibBytes.size(), nullptr,
+                           DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> psLib = [dev newLibraryWithData:pd error:&err];
   check(psLib != nil, "Banked AIR psLib load failed");
   id<MTLFunction> vf = [vsLib newFunctionWithName:@"dxmt9_vs"];
@@ -1507,8 +1505,8 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
                                                              id<MTLCommandQueue> q) {
   auto loadAirLib = [&](const std::vector<u8>& bytes) -> id<MTLLibrary> {
     NSError* err = nil;
-    dispatch_data_t data = dispatch_data_create(bytes.data(), bytes.size(), nullptr,
-                                                DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    dispatch_data_t data =
+        dispatch_data_create(bytes.data(), bytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> lib = [dev newLibraryWithData:data error:&err];
     check(lib != nil, "Expanded AIR newLibraryWithData failed: " +
                           std::string(err ? [[err localizedDescription] UTF8String] : ""));
@@ -1528,22 +1526,20 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
   {
     // VS 2.0: oPos = v0; oT0 = v1
     std::vector<u32> vsWords = {
-        0xfffe0200u,
-        0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
-        0x0200001fu, 0x80000005u, 0x900f0001u,  // dcl_texcoord0 v1
-        0x02000001u, 0xc00f0000u, 0x90e40000u,  // mov oPos, v0
-        0x02000001u, 0xe00f0000u, 0x90e40001u,  // mov oT0, v1
+        0xfffe0200u, 0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
+        0x0200001fu, 0x80000005u, 0x900f0001u,               // dcl_texcoord0 v1
+        0x02000001u, 0xc00f0000u, 0x90e40000u,               // mov oPos, v0
+        0x02000001u, 0xe00f0000u, 0x90e40001u,               // mov oT0, v1
         0x0000ffffu,
     };
     // PS 2.0: texld r0, t0, s0; def c0 = (0.5, 1.0, 0.5, 1.0); mul oC0, r0, c0
     auto fbits = [](float f) { return std::bit_cast<u32>(f); };
     std::vector<u32> psWords = {
-        0xffff0200u,
-        0x05000051u, 0xa00f0000u, fbits(0.5f), fbits(1.0f), fbits(0.5f), fbits(1.0f),
-        0x0200001fu, 0x80000000u, 0xb00f0000u,  // dcl t0
-        0x0200001fu, 0x90000000u, 0xa00f0800u,  // dcl_2d s0
-        0x03000042u, 0x800f0000u, 0xb0e40000u, 0xa0e40800u,  // texld r0, t0, s0
-        0x03000005u, 0x800f0800u, 0x80e40000u, 0xa0e40000u,  // mul oC0, r0, c0
+        0xffff0200u, 0x05000051u, 0xa00f0000u, fbits(0.5f), fbits(1.0f),
+        fbits(0.5f), fbits(1.0f), 0x0200001fu, 0x80000000u, 0xb00f0000u,  // dcl t0
+        0x0200001fu, 0x90000000u, 0xa00f0800u,                            // dcl_2d s0
+        0x03000042u, 0x800f0000u, 0xb0e40000u, 0xa0e40800u,               // texld r0, t0, s0
+        0x03000005u, 0x800f0800u, 0x80e40000u, 0xa0e40000u,               // mul oC0, r0, c0
         0x0000ffffu,
     };
     dxmt9::drawshader::ShaderSourceContext ctx{};
@@ -1561,8 +1557,10 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
     ctx.fusedTileInputSamplers[0] = 0u;
     ctx.fusedTileLogicalSlots[0] = 0u;
 
-    auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-    auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+    auto vsDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+    auto psDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule psIr = lowerD3dbcToSsaIr(psDec);
     optimizeSsaIr(vsIr);
@@ -1610,7 +1608,10 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
       td.storageMode = MTLStorageModeShared;
       id<MTLTexture> rt = [dev newTextureWithDescriptor:td];
 
-      struct V { float p[4]; float t[4]; };
+      struct V {
+        float p[4];
+        float t[4];
+      };
       V verts[3] = {
           {{-1.f, -1.f, 0.f, 1.f}, {0.f, 0.f, 0.f, 1.f}},
           {{3.f, -1.f, 0.f, 1.f}, {2.f, 0.f, 0.f, 1.f}},
@@ -1640,7 +1641,8 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
       return px;
     };
 
-    const auto airPx = runFusedPass(loadAirLib(vsAir->metallibBytes), loadAirLib(psAir->metallibBytes));
+    const auto airPx =
+        runFusedPass(loadAirLib(vsAir->metallibBytes), loadAirLib(psAir->metallibBytes));
     const auto mslPx = runFusedPass(loadMslLib(*vsMsl), loadMslLib(*psMsl));
     for (int c = 0; c < 4; ++c) {
       check(std::abs(int(airPx[c]) - int(mslPx[c])) <= 1,
@@ -1657,37 +1659,37 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
     // VS 2.0: oPos = v0; oD0 = v1 * (1/1023) for UDEC3 or direct v1 for D3DCOLOR.
     auto fbits = [](float f) { return std::bit_cast<u32>(f); };
     std::vector<u32> vsUdec3Words = {
-        0xfffe0200u,
-        0x05000051u, 0xa00f0000u, fbits(1.0f / 1023.0f), fbits(1.0f / 1023.0f),
-        fbits(1.0f / 1023.0f), fbits(1.0f),
-        0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
-        0x0200001fu, 0x8000000au, 0x900f0001u,  // dcl_color0 v1
-        0x02000001u, 0xc00f0000u, 0x90e40000u,  // mov oPos, v0
-        0x03000005u, 0xd00f0000u, 0x90e40001u, 0xa0e40000u,  // mul oD0, v1, c0
+        0xfffe0200u,           0x05000051u,           0xa00f0000u, fbits(1.0f / 1023.0f),
+        fbits(1.0f / 1023.0f), fbits(1.0f / 1023.0f), fbits(1.0f), 0x0200001fu,
+        0x80000000u,           0x900f0000u,                                      // dcl_position v0
+        0x0200001fu,           0x8000000au,           0x900f0001u,               // dcl_color0 v1
+        0x02000001u,           0xc00f0000u,           0x90e40000u,               // mov oPos, v0
+        0x03000005u,           0xd00f0000u,           0x90e40001u, 0xa0e40000u,  // mul oD0, v1, c0
         0x0000ffffu,
     };
     std::vector<u32> psPassColorWords = {
-        0xffff0200u,
-        0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl v0
-        0x02000001u, 0x800f0800u, 0x90e40000u,  // mov oC0, v0
+        0xffff0200u, 0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl v0
+        0x02000001u, 0x800f0800u, 0x90e40000u,               // mov oC0, v0
         0x0000ffffu,
     };
     auto testVertexFetchMode = [&](bool stageIn, u8 colorD3dType, u32 packedColorWord) {
       dxmt9::drawshader::ShaderSourceContext ctx{};
-      ctx.vertexShader = makeShaderRef(stageIn ? 0x52a00001u : (0x52b00000u + colorD3dType),
-                                       vsUdec3Words);
+      ctx.vertexShader =
+          makeShaderRef(stageIn ? 0x52a00001u : (0x52b00000u + colorD3dType), vsUdec3Words);
       ctx.pixelShader = makeShaderRef(0x52a00002u, psPassColorWords);
       ctx.useStageInVertexFetch = stageIn;
       ctx.vsDirectBankedFloat = true;
       ctx.psDirectBankedFloat = true;
       ctx.vsOutLayout.color = true;
       ctx.vertexDecl.elements = {
-          {0u, 0u, 2u, 0u, 0u, 0u},               // FLOAT3 pos
-          {0u, 12u, colorD3dType, 0u, 10u, 0u},   // colorD3dType
+          {0u, 0u, 2u, 0u, 0u, 0u},              // FLOAT3 pos
+          {0u, 12u, colorD3dType, 0u, 10u, 0u},  // colorD3dType
       };
 
-      auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-      auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+      auto vsDec =
+          dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+      auto psDec =
+          dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
       IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
       IrModule psIr = lowerD3dbcToSsaIr(psDec);
       optimizeSsaIr(vsIr);
@@ -1697,9 +1699,8 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
 
       const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
       const auto psAir = emitSsaIrToMetallib(psIr, {.abiMode = AirAbiMode::RuntimeDirect});
-      check(vsAir.has_value() && psAir.has_value(),
-            "Direct AIR UDEC3/RawBufferPull emit failed: " +
-                (vsAir ? std::string{} : vsAir.error()));
+      check(vsAir.has_value() && psAir.has_value(), "Direct AIR UDEC3/RawBufferPull emit failed: " +
+                                                        (vsAir ? std::string{} : vsAir.error()));
       const auto vsMsl = tryEmitRuntimeMsl(vsIr);
       const auto psMsl = tryEmitRuntimeMsl(psIr);
       check(vsMsl.has_value() && psMsl.has_value(), "MSL UDEC3/RawBufferPull emit failed");
@@ -1735,7 +1736,10 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
         td.storageMode = MTLStorageModeShared;
         id<MTLTexture> rt = [dev newTextureWithDescriptor:td];
 
-        struct RawVert { float x, y, z; u32 packed; };
+        struct RawVert {
+          float x, y, z;
+          u32 packed;
+        };
         RawVert verts[3] = {
             {-1.f, -1.f, 0.f, packedColorWord},
             {3.f, -1.f, 0.f, packedColorWord},
@@ -1773,7 +1777,8 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
         return px;
       };
 
-      const auto airPx = runDraw(loadAirLib(vsAir->metallibBytes), loadAirLib(psAir->metallibBytes));
+      const auto airPx =
+          runDraw(loadAirLib(vsAir->metallibBytes), loadAirLib(psAir->metallibBytes));
       const auto mslPx = runDraw(loadMslLib(*vsMsl), loadMslLib(*psMsl));
       for (int c = 0; c < 4; ++c) {
         check(std::abs(int(airPx[c]) - int(mslPx[c])) <= 1,
@@ -1792,14 +1797,12 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
   // --- 3) PS reading unwritten VS texcoord (`t1` / locn3 when VS only writes `t0`) ---
   {
     std::vector<u32> vsOnlyT0 = {
-        0xfffe0200u,
-        0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
-        0x02000001u, 0xc00f0000u, 0x90e40000u,  // mov oPos, v0
+        0xfffe0200u, 0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
+        0x02000001u, 0xc00f0000u, 0x90e40000u,               // mov oPos, v0
         0x0000ffffu,
     };
     std::vector<u32> psReadsUnwrittenT1 = {
-        0xffff0200u,
-        0x0200001fu, 0x80000000u, 0xb00f0001u,  // dcl t1 (locn3 — NOT written by VS!)
+        0xffff0200u, 0x0200001fu, 0x80000000u, 0xb00f0001u,  // dcl t1 (locn3 — NOT written by VS!)
         0x02000001u, 0x800f0800u, 0xb0e40001u,  // mov oC0, t1 -> must default to (0,0,0,1)
         0x0000ffffu,
     };
@@ -1811,8 +1814,10 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
     ctx.psDirectBankedFloat = true;
     ctx.vsOutLayout.texcoordMask = 0u;  // VS writes NO texcoords!
     ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}};
-    auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-    auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+    auto vsDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+    auto psDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule psIr = lowerD3dbcToSsaIr(psDec);
     optimizeSsaIr(vsIr);
@@ -1842,17 +1847,15 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
   // --- 4) StageIn VS declaring v1 absent from MTLVertexDescriptor (SFIV pattern) ---
   {
     std::vector<u32> vsMissingV1 = {
-        0xfffe0200u,
-        0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
-        0x0200001fu, 0x8000000au, 0x900f0001u,  // dcl_color v1 (NOT in vertexDecl!)
-        0x02000001u, 0xc00f0000u, 0x90e40000u,  // mov oPos, v0
-        0x02000001u, 0xd00f0000u, 0x90e40001u,  // mov oD0, v1
+        0xfffe0200u, 0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl_position v0
+        0x0200001fu, 0x8000000au, 0x900f0001u,               // dcl_color v1 (NOT in vertexDecl!)
+        0x02000001u, 0xc00f0000u, 0x90e40000u,               // mov oPos, v0
+        0x02000001u, 0xd00f0000u, 0x90e40001u,               // mov oD0, v1
         0x0000ffffu,
     };
     std::vector<u32> psPassColor = {
-        0xffff0200u,
-        0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl v0
-        0x02000001u, 0x800f0800u, 0x90e40000u,  // mov oC0, v0
+        0xffff0200u, 0x0200001fu, 0x80000000u, 0x900f0000u,  // dcl v0
+        0x02000001u, 0x800f0800u, 0x90e40000u,               // mov oC0, v0
         0x0000ffffu,
     };
     dxmt9::drawshader::ShaderSourceContext ctx{};
@@ -1863,8 +1866,10 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
     ctx.psDirectBankedFloat = true;
     ctx.vsOutLayout.color = true;
     ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}};  // ONLY position v0!
-    auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-    auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+    auto vsDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+    auto psDec =
+        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule psIr = lowerD3dbcToSsaIr(psDec);
     optimizeSsaIr(vsIr);
@@ -1903,15 +1908,9 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   constexpr u32 kD3DSPDM_PARTIALPRECISION = 0x200000u;
   const auto vsWords = makeStandardVs();
   std::vector<u32> psPpWords = {
-      makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(10u, 0u),
-      makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(5u, 0u),
-      makeDst(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(0u, 0u, 2u),
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u),
       makeDst(kD3DSPR_SAMPLER, 0u),
   };
   emitDef(psPpWords, 0u, 0.5f, 0.25f, 0.75f, 1.0f);
@@ -1980,8 +1979,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
       1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
 
   auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-  auto psDec =
-      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule psIr = lowerD3dbcToSsaIr(psDec);
   optimizeSsaIr(vsIr);
@@ -2019,8 +2017,8 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   // Render Direct AIR FP16 path on live GPU using the exact same drawRuntimeMslAndReadback helper!
   NSError* err = nil;
   auto loadAir = [&](const std::vector<u8>& bytes) -> id<MTLLibrary> {
-    dispatch_data_t d = dispatch_data_create(bytes.data(), bytes.size(), nullptr,
-                                             DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    dispatch_data_t d =
+        dispatch_data_create(bytes.data(), bytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> lib = [dev newLibraryWithData:d error:&err];
     check(lib != nil, "FP16 AIR newLibraryWithData failed: " +
                           std::string(err ? [[err localizedDescription] UTF8String] : ""));
@@ -2093,41 +2091,23 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   check(st3.airHits == 3u && st3.airMisses == 3u && st3.irHits == 1u && st3.irMisses == 2u,
         "StageCache PSO 3 must reuse VS AIR library + reuse PS optimized SSA IR");
 
-  std::cout << "  Direct AIR Lossless I/O FP16 (halfSampleSafeMask + halfColorOutputMask) & Per-Stage IR/AIR Cache: PASS\n";
+  std::cout << "  Direct AIR Lossless I/O FP16 (halfSampleSafeMask + halfColorOutputMask) & "
+               "Per-Stage IR/AIR Cache: PASS\n";
 }
 
 void testHardwareShadowCompareDirectAirAndMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   // VS 3.0: pass pos v0 -> o0, color v1 -> o1, full float4 projected shadow coord v2 -> o2.
   const std::vector<u32> vsBc = {
-      makeVersionToken(true, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(0u, 0u),
-      makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(10u, 0u),
-      makeDst(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(5u, 0u),
-      makeDst(kD3DSPR_INPUT, 2u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(0u, 0u),
-      makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(10u, 0u),
-      makeDst(kD3DSPR_TEXCRDOUT, 1u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(5u, 0u),
-      makeDst(kD3DSPR_TEXCRDOUT, 2u),
-      makeInst(kD3DSIO_MOV, 2u),
-      makeDst(kD3DSPR_TEXCRDOUT, 0u),
-      makeSrc(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_MOV, 2u),
-      makeDst(kD3DSPR_TEXCRDOUT, 1u),
-      makeSrc(kD3DSPR_INPUT, 1u),
-      makeInst(kD3DSIO_MOV, 2u),
-      makeDst(kD3DSPR_TEXCRDOUT, 2u),
-      makeSrc(kD3DSPR_INPUT, 2u),
-      makeInst(kD3DSIO_END, 0u),
+      makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 2u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u), makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 2u), makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 2u),
+      makeSrc(kD3DSPR_INPUT, 2u),     makeInst(kD3DSIO_END, 0u),
   };
 
   // PS 3.0: texldp r0, v1, s0; mov oC0, r0
@@ -2180,8 +2160,7 @@ void testHardwareShadowCompareDirectAirAndMslParity(id<MTLDevice> dev, id<MTLCom
       1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
 
   auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-  auto psDec =
-      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule psIr = lowerD3dbcToSsaIr(psDec);
   optimizeSsaIr(vsIr);
@@ -2202,8 +2181,8 @@ void testHardwareShadowCompareDirectAirAndMslParity(id<MTLDevice> dev, id<MTLCom
 
   NSError* err = nil;
   auto loadAir = [&](const std::vector<u8>& bytes) -> id<MTLLibrary> {
-    dispatch_data_t d = dispatch_data_create(bytes.data(), bytes.size(), nullptr,
-                                             DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    dispatch_data_t d =
+        dispatch_data_create(bytes.data(), bytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> lib = [dev newLibraryWithData:d error:&err];
     check(lib != nil, "ShadowCompare AIR newLibraryWithData failed: " +
                           std::string(err ? [[err localizedDescription] UTF8String] : ""));
@@ -2327,7 +2306,8 @@ void testHardwareShadowCompareDirectAirAndMslParity(id<MTLDevice> dev, id<MTLCom
   check(mslShad[0] == 0u && mslShad[1] == 0u && mslShad[2] == 0u && mslShad[3] == 255u,
         "MSL shadow_compare shadowed pixel expected 0");
   check(airShad == mslShad, "Direct AIR shadow_compare shadowed pixel must match MSL");
-  std::cout << "  Hardware Shadow Compare (D24X8 sample_compare) Direct AIR vs MSL GPU Parity: PASS\n";
+  std::cout
+      << "  Hardware Shadow Compare (D24X8 sample_compare) Direct AIR vs MSL GPU Parity: PASS\n";
 }
 
 // Regression test for S.T.A.L.K.E.R. CoP `accum_volumetric_sun.ps` sky pixels under HWDST/PCF
@@ -2348,12 +2328,8 @@ void testRcpZeroDynamicRepLoopParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 
   const auto vsBc = makeStandardVs();
   std::vector<u32> psBc = {
-      makeVersionToken(false, 3u, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(10u, 0u),
-      makeDst(kD3DSPR_INPUT, 0u),
-      makeInst(kD3DSIO_DCL, 2u),
-      makeDcl(5u, 0u),
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
       makeDst(kD3DSPR_INPUT, 1u),
   };
   emitDef(psBc, 0u, -0.3f, 0.25f, 0.1f, 1.0f);
@@ -2438,8 +2414,7 @@ void testRcpZeroDynamicRepLoopParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
       1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
 
   auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-  auto psDec =
-      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule psIr = lowerD3dbcToSsaIr(psDec);
   optimizeSsaIr(vsIr);
@@ -2458,8 +2433,8 @@ void testRcpZeroDynamicRepLoopParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 
   NSError* err = nil;
   auto loadAir = [&](const std::vector<u8>& bytes) -> id<MTLLibrary> {
-    dispatch_data_t d = dispatch_data_create(bytes.data(), bytes.size(), nullptr,
-                                             DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    dispatch_data_t d =
+        dispatch_data_create(bytes.data(), bytes.size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     id<MTLLibrary> lib = [dev newLibraryWithData:d error:&err];
     check(lib != nil, "RcpZeroLoop AIR newLibraryWithData failed: " +
                           std::string(err ? [[err localizedDescription] UTF8String] : ""));
@@ -2539,11 +2514,11 @@ void testRcpZeroDynamicRepLoopParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   // Sky pixel (deltaDepth == 0.0): must break immediately -> output stays 0.25 (~64), NOT 1.0 (255).
   const auto mslSky = runCase(mslPso, 0.0f);
   const auto airSky = runCase(airPso, 0.0f);
-  check(std::abs(static_cast<int>(mslSky[0]) - 64) <= 1,
-        "MSL rcp_pp(0.0) rep loop must break on iteration 0 (got " + std::to_string(mslSky[0]) +
-            ")");
-  check(airSky == mslSky, "Direct AIR rcp_pp(0.0) rep loop must match MSL (got " +
-                              std::to_string(airSky[0]) + ")");
+  check(
+      std::abs(static_cast<int>(mslSky[0]) - 64) <= 1,
+      "MSL rcp_pp(0.0) rep loop must break on iteration 0 (got " + std::to_string(mslSky[0]) + ")");
+  check(airSky == mslSky,
+        "Direct AIR rcp_pp(0.0) rep loop must match MSL (got " + std::to_string(airSky[0]) + ")");
 
   // Non-sky pixel (deltaDepth == -0.1): floor(-0.3 / -0.1) = 3 iterations -> 0.25 + 0.3 = 0.55 (~140).
   const auto mslHit = runCase(mslPso, -0.1f);
@@ -2551,8 +2526,8 @@ void testRcpZeroDynamicRepLoopParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   check(std::abs(static_cast<int>(mslHit[0]) - 140) <= 2,
         "MSL rcp_pp(-0.1) rep loop expected 3 iterations (~140, got " + std::to_string(mslHit[0]) +
             ")");
-  check(airHit == mslHit, "Direct AIR rcp_pp(-0.1) rep loop must match MSL (got " +
-                              std::to_string(airHit[0]) + ")");
+  check(airHit == mslHit,
+        "Direct AIR rcp_pp(-0.1) rep loop must match MSL (got " + std::to_string(airHit[0]) + ")");
 
   std::cout << "  Rcp(0.0) + _pp Dynamic Rep Loop (CoP Sky) Direct AIR vs MSL GPU Parity: PASS\n";
 }

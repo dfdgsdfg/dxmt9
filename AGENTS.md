@@ -60,7 +60,7 @@ Key boundaries, all enforced (see `codebase_conventions.rules.md`):
 
 Domain layout:
 - `src/d3d9/`: `pe/` (PE COM surface, recorder, semantic owner, PE-native StateBlock),
-  `core/` (Unix D3D9 resource/swapchain core; test-only COM/state/mock helpers in `dxmt9_frontend_core_test_lib`),
+  `core/` (Unix D3D9 resource/swapchain core; test-only COM/state/mock helpers live in `tests/native/support/`),
   `provider/` (Unix C-ABI `dxmt9c_*` entry points, DirectWire ingress, dense slot tables, `DirectWireWarmPinCache`).
 - `src/dxmt9/`: `metal_base/` (thin `WMT::*` handles, format conversion, Metal direct helpers),
   `metal/` (Metal 4 DirectWire pass/draw/queue/TBDR/blit/encoder),

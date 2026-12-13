@@ -526,8 +526,8 @@ bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> outpu
   WsiQuiescenceScope quiescenceScope(*upper);
   std::unique_ptr<dxmt9::Presenter> candidate;
   try {
-    candidate = std::make_unique<dxmt9::Presenter>(
-        upper->wmtDevice(), std::move(output), upper->shaderArchive());
+    candidate = std::make_unique<dxmt9::Presenter>(upper->wmtDevice(), std::move(output),
+                                                   upper->shaderArchive());
   } catch (...) {
     return false;
   }

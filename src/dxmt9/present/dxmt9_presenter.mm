@@ -304,10 +304,7 @@ Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint6
 
 Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
                      WMT::Reference<WMT::Archive>* archive)
-    : device_(device),
-      output_(std::move(output)),
-      policy_(AcquirePolicy::Sync),
-      archive_(archive) {
+    : device_(device), output_(std::move(output)), policy_(AcquirePolicy::Sync), archive_(archive) {
   if (tracing::session_configured()) tracing::register_owner(this);
 }
 
@@ -345,11 +342,10 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>>& Presenter::pipelin
   auto& slot = applyGamma ? (opaqueAlpha ? pipelineGammaOpaque_ : pipelineGammaAlpha_)
                           : (opaqueAlpha ? pipelineOpaque_ : pipelineAlpha_);
   if (!slot.valid()) {
-    slot = applyGamma
-               ? pipeline::buildGammaApplyPresentPipeline(WMT::Reference<WMT::Device>{device_},
-                                                          opaqueAlpha, archive_)
-               : pipeline::buildPresentPipeline(WMT::Reference<WMT::Device>{device_}, opaqueAlpha,
-                                                archive_);
+    slot = applyGamma ? pipeline::buildGammaApplyPresentPipeline(
+                            WMT::Reference<WMT::Device>{device_}, opaqueAlpha, archive_)
+                      : pipeline::buildPresentPipeline(WMT::Reference<WMT::Device>{device_},
+                                                       opaqueAlpha, archive_);
   }
   return slot;
 }
@@ -588,11 +584,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         @autoreleasepool {
           tracing::TraceScope waitScope{};
           if (tracing::enabled()) {
-            waitScope = tracing::TraceScope(
-                static_cast<std::uint8_t>(tracing::Category::Wait),
-                static_cast<std::uint16_t>(tracing::EventId::DrawableWaitBegin),
-                static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd), 0u, params.seqId,
-                tracing::owner_id(this));
+            waitScope =
+                tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                                    static_cast<std::uint16_t>(tracing::EventId::DrawableWaitBegin),
+                                    static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd),
+                                    0u, params.seqId, tracing::owner_id(this));
           }
           prefetchedDrawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
               [metal_direct::mtlLayer(layer_) nextDrawable]);

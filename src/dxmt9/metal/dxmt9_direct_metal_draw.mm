@@ -3562,10 +3562,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           }
           auto& archive = queue_.shaderArchive();
           auto device = WMT::Reference<WMT::Device>(queue_.device());
-          builtPso = cache
-                         .getOrBuildDrawPipeline(device, key, std::move(source),
-                                                 &archive.reference())
-                         .get();
+          builtPso =
+              cache.getOrBuildDrawPipeline(device, key, std::move(source), &archive.reference())
+                  .get();
         }
         if (builtPso) {
           pso = WMT::RenderPipelineState{builtPso.handle};

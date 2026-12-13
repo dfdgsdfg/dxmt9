@@ -185,7 +185,11 @@ struct Fixture {
     params.autoDepthStencilFormat = 75;
     params.flags = 0x2u;
     params.presentationInterval = 0x80000000u;
-    device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
+    device = ([&]() -> D9CDevice* {
+      D9CDevice* _dev = nullptr;
+      return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+                                                                                        : nullptr;
+    }());
     check(device && device->directWireEnabled, "device with DirectWire");
     D9CCommandChunkNegotiation negotiation{};
     negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
@@ -198,7 +202,8 @@ struct Fixture {
         dxmt9c_device_create_render_target(device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);
     depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
     // D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1 = 0x04 | 0x40 | 0x100 = 0x144
-    vb = dxmt9c_device_create_vertex_buffer_shared(device, 8 * sizeof(TexturedVertex), 0, 0x144, 0, nullptr);
+    vb = dxmt9c_device_create_vertex_buffer_shared(device, 8 * sizeof(TexturedVertex), 0, 0x144, 0,
+                                                   nullptr);
     ib16 = dxmt9c_device_create_index_buffer_shared(device, 24, 0, 101, 0, nullptr);
     tex = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, kD3DFmtA8R8G8B8, 1, nullptr);
     check(target && copyDst && depth && vb && ib16 && tex, "fixture objects");
@@ -812,9 +817,9 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
     return;
   }
 
-  const std::string archivePath =
-      "/tmp/dxmt9-wave6-suite8-" + std::to_string(static_cast<unsigned long>(::getpid())) +
-      ".metallib-archive";
+  const std::string archivePath = "/tmp/dxmt9-wave6-suite8-" +
+                                  std::to_string(static_cast<unsigned long>(::getpid())) +
+                                  ".metallib-archive";
   (void)::unlink(archivePath.c_str());
 
   std::atomic<bool> stop{false};
@@ -834,15 +839,15 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
     workers.emplace_back([&, t]() {
       for (int i = 0; i < 6; ++i) {
         const int id = t * 100 + i;
-        const std::string src =
-            "#include <metal_stdlib>\nusing namespace metal;\n"
-            "vertex float4 dxmt9_s8_vs_" +
-            std::to_string(id) +
-            "(uint vid [[vertex_id]]) { return float4(float(vid + " + std::to_string(id) +
-            "), 0.0f, 0.0f, 1.0f); }\n"
-            "fragment float4 dxmt9_s8_fs_" +
-            std::to_string(id) + "() { return float4(" + std::to_string(0.001f * (id + 1)) +
-            "f, 0.0f, 0.0f, 1.0f); }\n";
+        const std::string src = "#include <metal_stdlib>\nusing namespace metal;\n"
+                                "vertex float4 dxmt9_s8_vs_" +
+                                std::to_string(id) +
+                                "(uint vid [[vertex_id]]) { return float4(float(vid + " +
+                                std::to_string(id) +
+                                "), 0.0f, 0.0f, 1.0f); }\n"
+                                "fragment float4 dxmt9_s8_fs_" +
+                                std::to_string(id) + "() { return float4(" +
+                                std::to_string(0.001f * (id + 1)) + "f, 0.0f, 0.0f, 1.0f); }\n";
         auto lib = metal_async::compileLibrarySync(wmtDev, src);
         check(static_cast<bool>(lib), "Suite 8 compileLibrarySync failed");
 
@@ -939,8 +944,8 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
       std::vector<std::uint8_t> out(dim * dim * 4u, 0xffu);
       void* readPtr = nullptr;
       auto readBuf = metal_direct::newBufferDirect(
-          wmtDev, out.size(),
-          MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &readPtr);
+          wmtDev, out.size(), MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+          &readPtr);
       check(bool(readBuf) && readPtr != nullptr, "Suite 9 readback buffer alloc failed");
       ScopedResidencyPin pin(&queue.residencySet());
       pin.pin(readBuf.handle);
@@ -994,7 +999,8 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
     }
     std::atomic<bool> start{false};
     std::thread tStatic([&]() {
-      while (!start.load(std::memory_order_acquire)) {}
+      while (!start.load(std::memory_order_acquire)) {
+      }
       for (int iter = 0; iter < 300; ++iter) {
         for (int i = 0; i < 6; ++i) {
           const obj_handle_t h = reinterpret_cast<obj_handle_t>((__bridge void*)staticBufs[i]);
@@ -1005,7 +1011,8 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
       }
     });
     std::thread tTransient([&]() {
-      while (!start.load(std::memory_order_acquire)) {}
+      while (!start.load(std::memory_order_acquire)) {
+      }
       for (int iter = 0; iter < 300; ++iter) {
         ScopedResidencyPin pin(&residency);
         for (int i = 0; i < 12; ++i) {  // > 8 inline capacity exercises overflow vector too!
@@ -1022,8 +1029,10 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
     check(residency.deferredRemovalCountForTest() == 0u,
           "Suite 9 all split-lock deferred removals must retire cleanly");
     residency.shutdown();
-    for (id<MTLBuffer> b : staticBufs) [b release];
-    for (id<MTLBuffer> b : transBufs) [b release];
+    for (id<MTLBuffer> b : staticBufs)
+      [b release];
+    for (id<MTLBuffer> b : transBufs)
+      [b release];
   }
 
   // 3) 72-CB burst (>64 pooled feedback slots) POD CommitCompletionCallback stress!
@@ -1393,8 +1402,8 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
         TestRec* p = arena.find(ch);
         check(p != nullptr, "Suite 11 churn handle missing");
         bool reclaimed = false;
-        check(arena.markDestroyAndTryReclaim(ch, /*completedSeqId=*/100u, [](TestRec&) {},
-                                             &reclaimed) &&
+        check(arena.markDestroyAndTryReclaim(
+                  ch, /*completedSeqId=*/100u, [](TestRec&) {}, &reclaimed) &&
                   reclaimed,
               "Suite 11 churn markDestroyAndTryReclaim failed");
         check(arena.find(ch) == nullptr, "Suite 11 reclaimed handle must not resolve (ABA guard)");
@@ -1447,8 +1456,7 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
   }
 
   [dev release];
-  std::printf(
-      "PASS: wave6-suite11-phase1-commit-opts-pool-tiny-uma-paged-arena-and-spsc-queue\n");
+  std::printf("PASS: wave6-suite11-phase1-commit-opts-pool-tiny-uma-paged-arena-and-spsc-queue\n");
 }
 
 }  // namespace

@@ -96,8 +96,7 @@ void testReasonSpecificWaitBrackets() {
   check(dxmt9c_trace_batch_validate(&batch) == 0,
         "upload wait uses the fixed-size trace batch scope contract");
   batch.events[1].eventKind = D9C_TRACE_EVENT_RING_WAIT_END;
-  check(dxmt9c_trace_batch_validate(&batch) != 0,
-        "mismatched wait reason endpoints are rejected");
+  check(dxmt9c_trace_batch_validate(&batch) != 0, "mismatched wait reason endpoints are rejected");
   batch.events[0].eventKind = D9C_TRACE_EVENT_RING_WAIT_BEGIN;
   batch.events[1].eventKind = D9C_TRACE_EVENT_RING_WAIT_END;
   batch.events[0].reserved = 1u;

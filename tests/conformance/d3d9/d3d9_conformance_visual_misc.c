@@ -3773,10 +3773,22 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
     if (render_target && readback && split_vertex_decl && position_quad_buffer && color_buffer) {
       DWORD red, green, blue;
       D3DMATRIX identity_world = {{{
-          1.0f, 0.0f, 0.0f, 0.0f,
-          0.0f, 1.0f, 0.0f, 0.0f,
-          0.0f, 0.0f, 1.0f, 0.0f,
-          0.0f, 0.0f, 0.0f, 1.0f,
+          1.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          1.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          1.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          1.0f,
       }}};
 
       CHECK_HR(IDirect3DDevice9_BeginScene(device_swvp), D3D_OK);
@@ -3825,10 +3837,22 @@ void test_visual_mvp_software_vp_policy(const struct d3d9_api* api) {
         strip_index_buffer) {
       DWORD red, green, blue;
       D3DMATRIX identity_world = {{{
-          1.0f, 0.0f, 0.0f, 0.0f,
-          0.0f, 1.0f, 0.0f, 0.0f,
-          0.0f, 0.0f, 1.0f, 0.0f,
-          0.0f, 0.0f, 0.0f, 1.0f,
+          1.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          1.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          1.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          0.0f,
+          1.0f,
       }}};
 
       CHECK_HR(IDirect3DDevice9_BeginScene(device_swvp), D3D_OK);

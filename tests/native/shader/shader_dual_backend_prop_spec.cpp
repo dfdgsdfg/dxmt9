@@ -81,9 +81,8 @@ void testDualBackendCacheKeyModelBinding() {
     base.hash = pairHash;
     base.alphaTestActive = (rng() & 2u) != 0u;
     base.fogActive = (rng() & 4u) != 0u;
-    base.debugEnvKey =
-        makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false, false, {},
-                                    false, false, false, false, reqAir);
+    base.debugEnvKey = makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false,
+                                                   false, {}, false, false, false, false, reqAir);
 
     // Distinct backend keys must hash and compare unequal even when source hashes differ or match.
     ShaderVariantKey keyMsl = base;
@@ -101,12 +100,10 @@ void testDualBackendCacheKeyModelBinding() {
           "ShaderVariantKeyHash must separate airBackend");
 
     // Verify debugEnvKey separates DXMT9_SHADER_AIR_BACKEND=0 vs 1 for identical state.
-    const u64 envOff =
-        makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false, false, {},
-                                    false, false, false, false, false);
-    const u64 envOn =
-        makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false, false, {},
-                                    false, false, false, false, true);
+    const u64 envOff = makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false,
+                                                   false, {}, false, false, false, false, false);
+    const u64 envOn = makeShaderSourceDebugEnvKey(true, false, false, false, false, false, false,
+                                                  false, {}, false, false, false, false, true);
     check(envOff != envOn, "makeShaderSourceDebugEnvKey must isolate DXMT9_SHADER_AIR_BACKEND");
 
     // Step TLA-equivalent dual-backend lookup/store.

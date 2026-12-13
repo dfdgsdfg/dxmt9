@@ -97,8 +97,7 @@ void testDodChunkBridgeOpsStaySingleCallShape() {
 
   check(commitChunk >= first && commitChunk < first + count,
         "DOD commit chunk opcode is inside generated bridge range");
-  check(commitChunk != presentOp,
-        "DOD commit chunk remains distinct from present bridge op");
+  check(commitChunk != presentOp, "DOD commit chunk remains distinct from present bridge op");
 }
 
 void testWow64OpaqueHandleRegistryKeepsRetainedTokensAlive() {

@@ -167,9 +167,9 @@ void testPublicTextureCreationPreservesD3DValuesAndUploadPitch() {
   PublicDevice fixture;
   const auto before = fixture.backend->createdTextures.size();
 
-  auto texture = UniqueTexture(
-      dxmt9c_device_create_texture_shared(fixture.c(), 13, 5, 3, kD3DUsageDynamic | kD3DUsageAutoGenMipmap,
-                                   kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
+  auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(
+      fixture.c(), 13, 5, 3, kD3DUsageDynamic | kD3DUsageAutoGenMipmap, kD3DFmtA8R8G8B8,
+      kD3DPoolManaged, nullptr));
   check(texture != nullptr, "public A8R8G8B8 texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), before + size_t{1},
           "public texture reaches backend creation path");
@@ -233,8 +233,8 @@ void testNpotMiptreeLayoutBoundaryValues() {
   PublicDevice fixture;
   const auto before = fixture.backend->createdTextures.size();
 
-  auto texture = UniqueTexture(
-      dxmt9c_device_create_texture_shared(fixture.c(), 13, 9, 4, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
+  auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(
+      fixture.c(), 13, 9, 4, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
   check(texture != nullptr, "NPOT mip texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), before + size_t{1},
           "NPOT mip texture reaches backend creation path");
@@ -286,8 +286,8 @@ void testZeroLevelRequestsCreateFullMipChains() {
   PublicDevice fixture;
 
   const auto textureBefore = fixture.backend->createdTextures.size();
-  auto texture = UniqueTexture(
-      dxmt9c_device_create_texture_shared(fixture.c(), 17, 9, 0, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
+  auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(
+      fixture.c(), 17, 9, 0, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
   check(texture != nullptr, "2D zero-level texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), textureBefore + size_t{1},
           "2D zero-level texture reaches backend");
@@ -301,8 +301,8 @@ void testZeroLevelRequestsCreateFullMipChains() {
   checkEq(texture->obj->levelBytes(4).size(), size_t{4}, "2D final mip owns one BGRA texel");
 
   const auto cubeBefore = fixture.backend->createdTextures.size();
-  auto cube = UniqueTexture(
-      dxmt9c_device_create_cube_texture_shared(fixture.c(), 8, 0, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
+  auto cube = UniqueTexture(dxmt9c_device_create_cube_texture_shared(
+      fixture.c(), 8, 0, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
   check(cube != nullptr, "cube zero-level texture creation succeeds");
   checkEq(dxmt9c_texture_get_level_count(cube.get()), 4u,
           "cube zero-level request expands to full face mip chain");
@@ -382,8 +382,8 @@ void testComponentOrderAlphaAndSrgbCompatibility() {
   PublicDevice fixture;
   for (const auto& testCase : cases) {
     const auto before = fixture.backend->createdTextures.size();
-    auto texture = UniqueTexture(
-        dxmt9c_device_create_texture_shared(fixture.c(), 2, 1, 1, 0, testCase.d3dFormat, kD3DPoolManaged, nullptr));
+    auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(
+        fixture.c(), 2, 1, 1, 0, testCase.d3dFormat, kD3DPoolManaged, nullptr));
     check(texture != nullptr, testCase.label);
     checkEq(fixture.backend->createdTextures.size(), before + size_t{1}, testCase.label);
 
@@ -466,8 +466,8 @@ void testLuminanceDefaultChannelPolicy() {
   PublicDevice fixture;
   for (const auto& testCase : cases) {
     const auto before = fixture.backend->createdTextures.size();
-    auto texture = UniqueTexture(
-        dxmt9c_device_create_texture_shared(fixture.c(), 4, 4, 1, 0, testCase.d3dFormat, kD3DPoolManaged, nullptr));
+    auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(
+        fixture.c(), 4, 4, 1, 0, testCase.d3dFormat, kD3DPoolManaged, nullptr));
     check(texture != nullptr, testCase.label);
     checkEq(fixture.backend->createdTextures.size(), before + size_t{1}, testCase.label);
 
@@ -509,8 +509,8 @@ void testCompressedCreationAndBlockRowRounding() {
   PublicDevice fixture;
   const auto before = fixture.backend->createdTextures.size();
 
-  auto texture = UniqueTexture(
-      dxmt9c_device_create_texture_shared(fixture.c(), 16, 16, 5, 0, kD3DFmtDXT5, kD3DPoolManaged, nullptr));
+  auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(
+      fixture.c(), 16, 16, 5, 0, kD3DFmtDXT5, kD3DPoolManaged, nullptr));
   check(texture != nullptr, "public DXT5 texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), before + size_t{1},
           "DXT5 creation reaches backend");
@@ -561,8 +561,8 @@ void testCompressedCreationAndBlockRowRounding() {
   checkEq(upload.bytes.size(), size_t{16}, "DXT5 upload byte count");
 
   const auto invalidBefore = fixture.backend->createdTextures.size();
-  auto* invalid =
-      dxmt9c_device_create_texture_shared(fixture.c(), 18, 16, 1, 0, kD3DFmtDXT5, kD3DPoolManaged, nullptr);
+  auto* invalid = dxmt9c_device_create_texture_shared(fixture.c(), 18, 16, 1, 0, kD3DFmtDXT5,
+                                                      kD3DPoolManaged, nullptr);
   check(invalid == nullptr, "public DXT5 rejects non-block-aligned width");
   checkEq(fixture.backend->createdTextures.size(), invalidBefore,
           "invalid compressed texture does not reach backend");
@@ -661,8 +661,8 @@ void testCubeAndVolumeSubresourceUploadMetadata() {
   PublicDevice fixture;
 
   const auto cubeBefore = fixture.backend->createdTextures.size();
-  auto cube = UniqueTexture(
-      dxmt9c_device_create_cube_texture_shared(fixture.c(), 8, 4, 0, kD3DFmtDXT5, kD3DPoolManaged, nullptr));
+  auto cube = UniqueTexture(dxmt9c_device_create_cube_texture_shared(
+      fixture.c(), 8, 4, 0, kD3DFmtDXT5, kD3DPoolManaged, nullptr));
   check(cube != nullptr, "compressed cube texture creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), cubeBefore + size_t{1},
           "compressed cube reaches backend");
@@ -782,8 +782,8 @@ void testCubeTextureFaceMajorMiptreeSubresourceBoundaries() {
   PublicDevice fixture;
 
   const auto cubeBefore = fixture.backend->createdTextures.size();
-  auto cube = UniqueTexture(
-      dxmt9c_device_create_cube_texture_shared(fixture.c(), 16, 5, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
+  auto cube = UniqueTexture(dxmt9c_device_create_cube_texture_shared(
+      fixture.c(), 16, 5, 0, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
   check(cube != nullptr, "cube miptree creation succeeds");
   checkEq(fixture.backend->createdTextures.size(), cubeBefore + size_t{1},
           "cube miptree reaches backend");

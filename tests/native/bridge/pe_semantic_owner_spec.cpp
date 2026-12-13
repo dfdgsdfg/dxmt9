@@ -27,18 +27,42 @@ struct D9CShader : RefCounter {};
 struct D9CVertexDecl : RefCounter {};
 struct D9CQuery : RefCounter {};
 
-extern "C" void dxmt9c_surface_addref(D9CSurface* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_surface_release(D9CSurface* p) { return --p->refs; }
-extern "C" void dxmt9c_texture_addref(D9CTexture* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_texture_release(D9CTexture* p) { return --p->refs; }
-extern "C" void dxmt9c_buffer_addref(D9CBuffer* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_buffer_release(D9CBuffer* p) { return --p->refs; }
-extern "C" void dxmt9c_shader_addref(D9CShader* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_shader_release(D9CShader* p) { return --p->refs; }
-extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_vdecl_release(D9CVertexDecl* p) { return --p->refs; }
-extern "C" void dxmt9c_query_addref(D9CQuery* p) { ++p->refs; }
-extern "C" std::uint32_t dxmt9c_query_release(D9CQuery* p) { return --p->refs; }
+extern "C" void dxmt9c_surface_addref(D9CSurface* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_surface_release(D9CSurface* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_texture_addref(D9CTexture* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_texture_release(D9CTexture* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_buffer_addref(D9CBuffer* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_buffer_release(D9CBuffer* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_shader_addref(D9CShader* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_shader_release(D9CShader* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_vdecl_addref(D9CVertexDecl* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_vdecl_release(D9CVertexDecl* p) {
+  return --p->refs;
+}
+extern "C" void dxmt9c_query_addref(D9CQuery* p) {
+  ++p->refs;
+}
+extern "C" std::uint32_t dxmt9c_query_release(D9CQuery* p) {
+  return --p->refs;
+}
 
 namespace {
 
@@ -93,8 +117,7 @@ void testSizeBudgetsAndUnavailableOwner() {
   input.recordType = D9C_COMMAND_RECORD_PRESENT;
   input.sourceOrdinal = 1u;
   input.recordOrdinal = 1u;
-  check(!unavailable.constructionSucceeded() && !unavailable.admit(input) &&
-            !unavailable.settle(),
+  check(!unavailable.constructionSucceeded() && !unavailable.admit(input) && !unavailable.settle(),
         "unavailable owner fails closed");
   unavailable.reset();
   check(!unavailable.constructionSucceeded() && unavailable.retainedCount() == 0u,
@@ -177,8 +200,8 @@ void testDirectRingSlotPayloadFirstEmission() {
   clear.recordType = D9C_COMMAND_RECORD_CLEAR;
   clear.sourceOrdinal = 10u;
   clear.recordOrdinal = 10u;
-  clear.clear = D9CCommandChunkWireClear{
-      .flags = 1u, .colorARGB = 0xff445566u, .z = 1.0f, .stencil = 0u};
+  clear.clear =
+      D9CCommandChunkWireClear{.flags = 1u, .colorARGB = 0xff445566u, .z = 1.0f, .stencil = 0u};
   check(owner.tryAppendOwnedRecord(clear, []() noexcept { return true; }),
         "append clear into direct ring slot succeeds");
 
@@ -311,10 +334,11 @@ void testCapacityOverflowIsPreEffect() {
 
   bool settlementCalled = false;
   clear.sourceOrdinal = clear.recordOrdinal = 3u;
-  check(!owner.tryAppendOwnedRecord(clear, [&]() noexcept {
-    settlementCalled = true;
-    return true;
-  }),
+  check(!owner.tryAppendOwnedRecord(clear,
+                                    [&]() noexcept {
+                                      settlementCalled = true;
+                                      return true;
+                                    }),
         "record 3 rejected on capacity");
   check(!settlementCalled && owner.size() == 2u, "capacity overflow is pre-effect");
 

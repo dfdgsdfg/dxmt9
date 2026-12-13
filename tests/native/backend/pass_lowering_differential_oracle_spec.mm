@@ -75,8 +75,8 @@ std::vector<std::byte> makeStatePayload(D9CCommandChunkWireDrawHeader header,
             [](const Section& a, const Section& b) { return a.kind < b.kind; });
   header.sectionCount = static_cast<unsigned>(sections.size());
   header.sectionTableOffset = sizeof(header);
-  header.sectionPayloadOffset =
-      static_cast<unsigned>(sizeof(header) + sections.size() * sizeof(D9CCommandChunkWireSectionDesc));
+  header.sectionPayloadOffset = static_cast<unsigned>(
+      sizeof(header) + sections.size() * sizeof(D9CCommandChunkWireSectionDesc));
   std::vector<std::byte> result(header.sectionPayloadOffset);
   std::memcpy(result.data(), &header, sizeof(header));
   for (std::size_t i = 0; i < sections.size(); ++i) {
@@ -128,8 +128,10 @@ struct Wire {
         0};
     std::vector<std::byte> bytes;
     append(bytes, h);
-    for (const auto& r : records) append(bytes, r);
-    for (const auto& entry : handles) append(bytes, entry);
+    for (const auto& r : records)
+      append(bytes, r);
+    for (const auto& entry : handles)
+      append(bytes, entry);
     bytes.insert(bytes.end(), payload.begin(), payload.end());
     return bytes;
   }
@@ -227,8 +229,7 @@ constexpr std::uint32_t d3dDst(std::uint32_t type, std::uint32_t idx, std::uint3
   return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) | (idx & 0x7ffu) |
          ((mask & 0xfu) << 16u);
 }
-constexpr std::uint32_t d3dSrc(std::uint32_t type, std::uint32_t idx,
-                               std::uint32_t swiz = 0xe4u) {
+constexpr std::uint32_t d3dSrc(std::uint32_t type, std::uint32_t idx, std::uint32_t swiz = 0xe4u) {
   return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) | (idx & 0x7ffu) |
          ((swiz & 0xffu) << 16u);
 }
@@ -240,8 +241,8 @@ std::uint32_t f32Bits(float v) {
 
 void emitClear(Wire& w, unsigned flags, unsigned color, float z = 1.0f, unsigned stencil = 0u) {
   std::vector<std::byte> bytes;
-  append(bytes, D9CCommandChunkWireClear{flags, color, z, stencil, 0u,
-                                         sizeof(D9CCommandChunkWireClear)});
+  append(bytes,
+         D9CCommandChunkWireClear{flags, color, z, stencil, 0u, sizeof(D9CCommandChunkWireClear)});
   w.record(D9C_COMMAND_RECORD_CLEAR, bytes);
 }
 
@@ -277,12 +278,12 @@ void emitBindTargets(Wire& w, D9CSurface* rt, D9CSurface* ds,
       section(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, D9CViewport{0, 0, kSize, kSize, 0.0f, 1.0f}));
   sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_TEXTURE,
                              D9CCommandChunkWireTextureBinding{0, 1, kNull, 0}));
-  sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE,
-                                  std::array<D9CDrawPacketTextureStageState, 4>{
-                                      {{0, 1, 2}, {0, 2, 0}, {0, 4, 2}, {0, 5, 0}}}));
-  sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_SHADER,
-                                  std::array<D9CCommandChunkWireShaderBinding, 2>{
-                                      {{0, 1, kNull, 0}, {1, 1, kNull, 0}}}));
+  sections.push_back(arraySection(
+      D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE,
+      std::array<D9CDrawPacketTextureStageState, 4>{{{0, 1, 2}, {0, 2, 0}, {0, 4, 2}, {0, 5, 0}}}));
+  sections.push_back(arraySection(
+      D9C_COMMAND_CHUNK_SECTION_SHADER,
+      std::array<D9CCommandChunkWireShaderBinding, 2>{{{0, 1, kNull, 0}, {1, 1, kNull, 0}}}));
   sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
                              D9CCommandChunkWireVertexInput{1, 0, 0x44, kNull}));
   if (!rsList.empty()) {
@@ -290,7 +291,8 @@ void emitBindTargets(Wire& w, D9CSurface* rt, D9CSurface* ds,
                   sizeof(D9CCommandChunkWireRenderState),
                   static_cast<unsigned>(rsList.size()),
                   {}};
-    for (const auto& rs : rsList) append(rsSec.bytes, rs);
+    for (const auto& rs : rsList)
+      append(rsSec.bytes, rs);
     sections.push_back(std::move(rsSec));
   }
   w.record(D9C_COMMAND_RECORD_APPLY_STATE, makeStatePayload({}, std::move(sections)));
@@ -315,7 +317,11 @@ struct ModeFixture {
     params.swapEffect = 1;  // DISCARD
     params.windowed = 1;
     params.presentationInterval = 0x80000000u;
-    device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
+    device = ([&]() -> D9CDevice* {
+      D9CDevice* _dev = nullptr;
+      return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+                                                                                        : nullptr;
+    }());
     check(device && device->directWireEnabled, "direct wire device create");
     upper()->queue().setPassLoweringModeForTest(mode);
     upper()->queue().resetPassLoweringStatsForTest();
@@ -355,10 +361,9 @@ struct ModeFixture {
   };
 
   RtTexturePair createRtTexture(unsigned width = kSize, unsigned height = kSize) {
-    D9CTexture* tex = dxmt9c_device_create_texture_shared(device, width, height, 1u,
-                                                          1u /* D3DUSAGE_RENDERTARGET */,
-                                                          21u /* A8R8G8B8 */, 0u /* DEFAULT */,
-                                                          nullptr);
+    D9CTexture* tex = dxmt9c_device_create_texture_shared(
+        device, width, height, 1u, 1u /* D3DUSAGE_RENDERTARGET */, 21u /* A8R8G8B8 */,
+        0u /* DEFAULT */, nullptr);
     check(tex != nullptr, "create RT texture");
     D9CSurface* surf = dxmt9c_texture_get_surface_level(tex, 0u);
     check(surf != nullptr, "get RT texture surface level 0");
@@ -376,9 +381,11 @@ struct ModeFixture {
 
   void commitChunk(const Wire& wire) {
     const auto bytes = wire.blob();
-    const auto valid = d3d9::validateCommandChunk(
-        bytes, {D9C_COMMAND_CHUNK_VERSION, static_cast<unsigned>(wire.records.size()),
-                static_cast<unsigned>(wire.handles.size()), {}});
+    const auto valid =
+        d3d9::validateCommandChunk(bytes, {D9C_COMMAND_CHUNK_VERSION,
+                                           static_cast<unsigned>(wire.records.size()),
+                                           static_cast<unsigned>(wire.handles.size()),
+                                           {}});
     check(valid.valid(), "chunk valid");
     D9CCommandChunk chunk{};
     chunk.version = D9C_COMMAND_CHUNK_VERSION;
@@ -414,9 +421,12 @@ struct ModeFixture {
   PassLoweringStats stats() { return upper()->queue().passLoweringStatsForTest(); }
 
   ~ModeFixture() {
-    for (auto* sh : ownedShaders) dxmt9c_shader_release(sh);
-    for (auto* s : ownedSurfaces) dxmt9c_surface_release(s);
-    for (auto* t : ownedTextures) dxmt9c_texture_release(t);
+    for (auto* sh : ownedShaders)
+      dxmt9c_shader_release(sh);
+    for (auto* s : ownedSurfaces)
+      dxmt9c_surface_release(s);
+    for (auto* t : ownedTextures)
+      dxmt9c_texture_release(t);
     dxmt9c_surface_release(backbuffer);
     dxmt9c_device_release(device);
     dxmt9c_factory_release(factory);
@@ -438,10 +448,11 @@ void checkExactParity(const char* name, const SceneOutput& conservative, const S
         ++diffCount;
       }
     }
-    std::fprintf(stderr,
-                 "[FAIL] %s pixel mismatch: %zu byte diffs (first at byte %zu: cons=0x%02x tbdr=0x%02x)\n",
-                 name, diffCount, firstDiff, unsigned(conservative.pixels[firstDiff]),
-                 unsigned(tbdr.pixels[firstDiff]));
+    std::fprintf(
+        stderr,
+        "[FAIL] %s pixel mismatch: %zu byte diffs (first at byte %zu: cons=0x%02x tbdr=0x%02x)\n",
+        name, diffCount, firstDiff, unsigned(conservative.pixels[firstDiff]),
+        unsigned(tbdr.pixels[firstDiff]));
     throw std::runtime_error(std::string(name) + " pixel mismatch");
   }
   check(conservative.stats.discardedColorStores == 0u, "conservative discardedColorStores == 0");
@@ -690,9 +701,9 @@ void emitBindFusedPassState(Wire& w, std::array<D9CSurface*, 4> rts, D9CSurface*
     sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_TEXTURE, texBindings));
   }
   const unsigned psIdx = ps ? w.handle(ps->wireIdentity) : kNull;
-  sections.push_back(arraySection(D9C_COMMAND_CHUNK_SECTION_SHADER,
-                                  std::array<D9CCommandChunkWireShaderBinding, 2>{
-                                      {{0u, 1u, kNull, 0u}, {1u, 1u, psIdx, 0u}}}));
+  sections.push_back(arraySection(
+      D9C_COMMAND_CHUNK_SECTION_SHADER,
+      std::array<D9CCommandChunkWireShaderBinding, 2>{{{0u, 1u, kNull, 0u}, {1u, 1u, psIdx, 0u}}}));
   sections.push_back(section(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
                              D9CCommandChunkWireVertexInput{1u, 0u, fvf, kNull}));
   if (!rsList.empty()) {
@@ -700,7 +711,8 @@ void emitBindFusedPassState(Wire& w, std::array<D9CSurface*, 4> rts, D9CSurface*
                   sizeof(D9CCommandChunkWireRenderState),
                   static_cast<unsigned>(rsList.size()),
                   {}};
-    for (const auto& rs : rsList) append(rsSec.bytes, rs);
+    for (const auto& rs : rsList)
+      append(rsSec.bytes, rs);
     sections.push_back(std::move(rsSec));
   }
   w.record(D9C_COMMAND_RECORD_APPLY_STATE, makeStatePayload({}, std::move(sections)));
@@ -911,11 +923,8 @@ SceneOutput runScene7SubpassFusion1To1(PassLoweringMode mode) {
   const auto inter = f.createRtTexture();
   D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.25f, 0.125f, 0.375f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
   Wire w;
   // Pass 0 (Producer): clear inter RT to dark blue, draw red-green left half.
@@ -950,11 +959,8 @@ SceneOutput runScene8MultiSubpassDeferredChain(PassLoweringMode mode) {
   D9CShader* psLight = f.createPixelShader(makePs3DualSampleMul());
   D9CShader* psTone = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.0625f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
   Wire w;
   // Subpass 0: 2-RT G-Buffer (albedo + normal).
@@ -988,14 +994,11 @@ SceneOutput runScene8MultiSubpassDeferredChain(PassLoweringMode mode) {
 SceneOutput runScene9SubpassFusionFailClosed(PassLoweringMode mode, bool offsetShader) {
   ModeFixture f(mode);
   const auto inter = f.createRtTexture();
-  D9CShader* ps = f.createPixelShader(
-      offsetShader ? makePs3OffsetUvSample() : makePs3SampleAddConst(0.1f, 0.1f, 0.1f));
+  D9CShader* ps = f.createPixelShader(offsetShader ? makePs3OffsetUvSample()
+                                                   : makePs3SampleAddConst(0.1f, 0.1f, 0.1f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
   Wire w;
   emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
@@ -1046,11 +1049,8 @@ SceneOutput runScene11HoistThenSubpassFusion(PassLoweringMode mode) {
   D9CSurface* shadowDs = f.createDs(kSize, kSize, 0u, /*discard=*/0u);
   D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.25f, 0.25f, 0.0f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
   Wire w;
   // Pass 0: Producer writes inter RT.
@@ -1091,11 +1091,8 @@ SceneOutput runScene12IndexedSubpassFusion(PassLoweringMode mode) {
   const auto inter = f.createRtTexture();
   D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.1875f, 0.3125f, 0.125f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
   Wire w;
   emitBindFusedPassState(w, {inter.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
@@ -1127,11 +1124,8 @@ SceneOutput runScene13MidChunkIslandAfterOpenPassAndStretchRect(PassLoweringMode
   const auto inter = f.createRtTexture();
   D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.25f, 0.125f, 0.25f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
 
   // Chunk 1: leaves a deferred pass open on scratchA (no trailing flush/present).
@@ -1180,11 +1174,8 @@ SceneOutput runScene14StoreKeepingSubpassFusionLiveInter(PassLoweringMode mode) 
   D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.125f));
   D9CShader* psCombine = f.createPixelShader(makePs3DualSampleMul());
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
   Wire w;
   // Pass 0: Producer writes inter RT.
@@ -1223,11 +1214,8 @@ SceneOutput runScene15PingPongWarAliasFailClosed(PassLoweringMode mode) {
   D9CShader* psStep1 = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.0625f, 0.0f));
   D9CShader* psStep2 = f.createPixelShader(makePs3SampleAddConst(0.0f, 0.125f, 0.25f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
   Wire w;
   // Seed rtB in a separate chunk first so Pass 0 reads populated rtB.
@@ -1265,11 +1253,8 @@ SceneOutput runScene16PsMovTexldlAndVPosSubpassFusion(PassLoweringMode mode) {
   D9CShader* psMovTexldl = f.createPixelShader(makePs3MovTexldlAddConst(0.125f, 0.125f, 0.0625f));
   D9CShader* psVPosMad = f.createPixelShader(makePs3VPosMadAddConst(0.0625f, 0.1875f, 0.25f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
   Wire w;
   // Subpass 0: Producer writes interA.
@@ -1302,11 +1287,13 @@ SceneOutput runScene16PsMovTexldlAndVPosSubpassFusion(PassLoweringMode mode) {
       }
     }
     D9CCommandChunkWireDrawHeader dh{};
-    dh.primitiveType = 4;  // D3DPT_TRIANGLELIST
-    dh.primitiveCount = 8; // > 2 triangles! Only VPOS proof allows arbitrary geometry!
+    dh.primitiveType = 4;   // D3DPT_TRIANGLELIST
+    dh.primitiveCount = 8;  // > 2 triangles! Only VPOS proof allows arbitrary geometry!
     dh.stride = sizeof(Vertex);
-    Section up{D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA, 1,
-               static_cast<unsigned>(gridVerts.size() * sizeof(Vertex)), {}};
+    Section up{D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA,
+               1,
+               static_cast<unsigned>(gridVerts.size() * sizeof(Vertex)),
+               {}};
     up.bytes.resize(gridVerts.size() * sizeof(Vertex));
     std::memcpy(up.bytes.data(), gridVerts.data(), up.bytes.size());
     w.record(D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, makeStatePayload(dh, {up}));
@@ -1335,11 +1322,8 @@ SceneOutput runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode mod
   const auto inter = f.createRtTexture();
   D9CShader* psPost = f.createPixelShader(makePs3SampleAddConst(0.125f, 0.25f, 0.1875f));
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
-      {core::RS_CULL_MODE, 1u},
-      {core::RS_LIGHTING, 0u},
-      {core::RS_Z_ENABLE, 0u},
-      {core::RS_STENCIL_ENABLE, 0u},
-      {core::RS_SRGB_WRITE_ENABLE, 0u},
+      {core::RS_CULL_MODE, 1u},      {core::RS_LIGHTING, 0u},          {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u}, {core::RS_SRGB_WRITE_ENABLE, 0u},
   };
 
   // Stage two different 64-byte payloads into the shared upload ring (leading + trailing).
@@ -1428,48 +1412,32 @@ enum class Scene18Variant : std::uint8_t {
 std::vector<std::uint32_t> makePs3SolidColor(float r, float g, float b, float a) {
   std::vector<std::uint32_t> w = {
       0xffff0300u,  // ps_3_0
-      d3dInst(0x0051u, 5u),
-      d3dDst(2u, 0u),
-      f32Bits(r),
-      f32Bits(g),
-      f32Bits(b),
-      f32Bits(a),  // def c0, r, g, b, a
-      d3dInst(0x0001u, 2u),
-      d3dDst(8u, 0u),
-      d3dSrc(2u, 0u),  // mov oC0, c0
+      d3dInst(0x0051u, 5u), d3dDst(2u, 0u), f32Bits(r),     f32Bits(g), f32Bits(b),
+      f32Bits(a),                                            // def c0, r, g, b, a
+      d3dInst(0x0001u, 2u), d3dDst(8u, 0u), d3dSrc(2u, 0u),  // mov oC0, c0
       0x0000ffffu,
   };
   return w;
 }
 
 std::vector<std::uint32_t> makePs3TexkillColor() {
-  std::vector<std::uint32_t> w = {
-      0xffff0300u,  // ps_3_0
-      d3dInst(0x001fu, 2u),
-      0x80000005u,
-      d3dDst(1u, 0u),  // dcl_texcoord0 v0
-      d3dInst(0x0051u, 5u),
-      d3dDst(2u, 0u),
-      f32Bits(0.25f),
-      f32Bits(0.75f),
-      f32Bits(0.5f),
-      f32Bits(1.0f),  // def c0
-      d3dInst(0x0051u, 5u),
-      d3dDst(2u, 1u),
-      f32Bits(-0.5f),
-      f32Bits(-0.5f),
-      f32Bits(0.0f),
-      f32Bits(0.0f),  // def c1
-      d3dInst(0x0002u, 3u),
-      d3dDst(0u, 0u),
-      d3dSrc(1u, 0u),
-      d3dSrc(2u, 1u),  // add r0, v0, c1 (negative for u < 0.5 or v < 0.5)
-      d3dInst(0x0041u, 1u),
-      d3dDst(0u, 0u),  // texkill r0
-      d3dInst(0x0001u, 2u),
-      d3dDst(8u, 0u),
-      d3dSrc(2u, 0u),  // mov oC0, c0
-      0x0000ffffu,
+  std::
+      vector<std::uint32_t>
+          w =
+              {
+                  0xffff0300u,                                           // ps_3_0
+                  d3dInst(0x001fu, 2u), 0x80000005u,    d3dDst(1u, 0u),  // dcl_texcoord0 v0
+                  d3dInst(0x0051u, 5u), d3dDst(2u, 0u), f32Bits(0.25f),
+                  f32Bits(0.75f),       f32Bits(0.5f),
+                  f32Bits(1.0f),  // def c0
+                  d3dInst(0x0051u, 5u), d3dDst(2u, 1u), f32Bits(-0.5f),
+                  f32Bits(-0.5f),       f32Bits(0.0f),
+                  f32Bits(0.0f),  // def c1
+                  d3dInst(0x0002u, 3u), d3dDst(0u, 0u), d3dSrc(1u, 0u),
+                  d3dSrc(2u, 1u),  // add r0, v0, c1 (negative for u < 0.5 or v < 0.5)
+                  d3dInst(0x0041u, 1u), d3dDst(0u, 0u),                  // texkill r0
+                  d3dInst(0x0001u, 2u), d3dDst(8u, 0u), d3dSrc(2u, 0u),  // mov oC0, c0
+                  0x0000ffffu,
   };
   return w;
 }
@@ -1713,7 +1681,8 @@ int main() {
           "TBDR reduced 3 render passes to 1 on mov+texldl+VPOS chain");
   }
   {
-    const auto cons = runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode::Conservative);
+    const auto cons =
+        runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode::Conservative);
     const auto tbdr = runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode::Tbdr);
     checkExactParity("scene17-subpass-fusion-with-instream-upload-commit", cons, tbdr);
     check(tbdr.stats.fusedSubpasses == 1u,
@@ -1724,20 +1693,20 @@ int main() {
           "TBDR opened strictly fewer passes with leading/trailing in-stream UploadCommits");
   }
   {
-    const auto consPos =
-        runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Conservative, Scene18Variant::OpaqueFullscreen);
-    const auto tbdrPos =
-        runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Tbdr, Scene18Variant::OpaqueFullscreen);
+    const auto consPos = runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Conservative,
+                                                             Scene18Variant::OpaqueFullscreen);
+    const auto tbdrPos = runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Tbdr,
+                                                             Scene18Variant::OpaqueFullscreen);
     checkExactParity("scene18a-fullscreen-opaque-overwrite-dontcare", consPos, tbdrPos);
     check(tbdrPos.stats.fullscreenOverwriteDontCareLoads >= 1u,
           "TBDR elided color load via MTLLoadActionDontCare on opaque fullscreen quad");
     check(consPos.stats.fullscreenOverwriteDontCareLoads == 0u,
           "Conservative kept MTLLoadActionLoad on opaque fullscreen quad");
 
-    const auto consCullPos =
-        runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Conservative, Scene18Variant::CullCcwFrontFacing);
-    const auto tbdrCullPos =
-        runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Tbdr, Scene18Variant::CullCcwFrontFacing);
+    const auto consCullPos = runScene18FullscreenOpaqueOverwrite(
+        PassLoweringMode::Conservative, Scene18Variant::CullCcwFrontFacing);
+    const auto tbdrCullPos = runScene18FullscreenOpaqueOverwrite(
+        PassLoweringMode::Tbdr, Scene18Variant::CullCcwFrontFacing);
     checkExactParity("scene18f-cull-ccw-front-facing-dontcare", consCullPos, tbdrCullPos);
     check(tbdrCullPos.stats.fullscreenOverwriteDontCareLoads >= 1u,
           "TBDR elided color load on front-facing CW quad under D3DCULL_CCW");
@@ -1757,7 +1726,6 @@ int main() {
     }
   }
 
-  std::printf(
-      "PASS: pass_lowering_differential_oracle_spec (18 Metal 4 GPU scenes + resolver)\n");
+  std::printf("PASS: pass_lowering_differential_oracle_spec (18 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

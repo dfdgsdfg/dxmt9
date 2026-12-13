@@ -442,13 +442,12 @@ void testFiveStateClassDirectAirVsMslOracle(id<MTLDevice> dev, id<MTLCommandQueu
   id<MTLLibrary> vsLib = [dev newLibraryWithSource:[NSString stringWithUTF8String:vsMsl.c_str()]
                                            options:nil
                                              error:&err];
-  id<MTLLibrary> fsLibMsl =
-      [dev newLibraryWithSource:[NSString stringWithUTF8String:fsMsl.c_str()]
-                        options:nil
-                          error:&err];
-  dispatch_data_t airData = dispatch_data_create(
-      fsAir->metallibBytes.data(), fsAir->metallibBytes.size(), nullptr,
-      DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  id<MTLLibrary> fsLibMsl = [dev newLibraryWithSource:[NSString stringWithUTF8String:fsMsl.c_str()]
+                                              options:nil
+                                                error:&err];
+  dispatch_data_t airData =
+      dispatch_data_create(fsAir->metallibBytes.data(), fsAir->metallibBytes.size(), nullptr,
+                           DISPATCH_DATA_DESTRUCTOR_DEFAULT);
   id<MTLLibrary> fsLibAir = [dev newLibraryWithData:airData error:&err];
   check(vsLib && fsLibMsl && fsLibAir, "5-class Direct AIR vs MSL library build failed");
 

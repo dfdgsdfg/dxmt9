@@ -2576,9 +2576,8 @@ int runDiffAirManifest(const std::string& manifestPath) {
         std::cerr << "AIR fail-closed violation on invalid SSA IR in " << file << "\n";
         ++airMismatch;
       }
-      const std::string key =
-          std::string("ssa_verify:") +
-          (vr.error().message.empty() ? "unknown" : vr.error().message);
+      const std::string key = std::string("ssa_verify:") +
+                              (vr.error().message.empty() ? "unknown" : vr.error().message);
       ++fallbackCounts[key];
       return;
     }

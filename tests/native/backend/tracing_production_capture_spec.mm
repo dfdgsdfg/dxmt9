@@ -52,7 +52,8 @@ Section section(std::uint16_t kind, const T& value) {
 template <typename T, std::size_t N>
 Section arraySection(std::uint16_t kind, const std::array<T, N>& values) {
   Section result{kind, static_cast<std::uint16_t>(sizeof(T)), static_cast<std::uint32_t>(N), {}};
-  for (const auto& value : values) append(result.bytes, value);
+  for (const auto& value : values)
+    append(result.bytes, value);
   return result;
 }
 
@@ -63,15 +64,16 @@ std::vector<std::byte> drawState(std::vector<Section> sections) {
   header.sectionCount = static_cast<std::uint32_t>(sections.size());
   header.sectionTableOffset = sizeof(header);
   header.sectionPayloadOffset =
-      sizeof(header) + static_cast<std::uint32_t>(sections.size() * sizeof(D9CCommandChunkWireSectionDesc));
+      sizeof(header) +
+      static_cast<std::uint32_t>(sections.size() * sizeof(D9CCommandChunkWireSectionDesc));
   std::vector<std::byte> result(header.sectionPayloadOffset);
   std::memcpy(result.data(), &header, sizeof(header));
   for (std::size_t i = 0; i < sections.size(); ++i) {
     const auto& part = sections[i];
     result.resize((result.size() + 3u) & ~std::size_t{3u});
-    const D9CCommandChunkWireSectionDesc desc{
-        part.kind, part.elementSize, part.count, static_cast<std::uint32_t>(result.size()),
-        static_cast<std::uint32_t>(part.bytes.size())};
+    const D9CCommandChunkWireSectionDesc desc{part.kind, part.elementSize, part.count,
+                                              static_cast<std::uint32_t>(result.size()),
+                                              static_cast<std::uint32_t>(part.bytes.size())};
     std::memcpy(result.data() + sizeof(header) + i * sizeof(desc), &desc, sizeof(desc));
     result.insert(result.end(), part.bytes.begin(), part.bytes.end());
   }
@@ -89,9 +91,8 @@ struct Wire {
   }
   void record(std::uint32_t type, std::span<const std::byte> data) {
     payload.resize((payload.size() + 3u) & ~std::size_t{3u});
-    const std::uint32_t first = records.empty()
-                                    ? 0u
-                                    : records.back().firstHandle + records.back().handleCount;
+    const std::uint32_t first =
+        records.empty() ? 0u : records.back().firstHandle + records.back().handleCount;
     records.push_back({type, 0u, static_cast<std::uint32_t>(payload.size()),
                        static_cast<std::uint32_t>(data.size()), first,
                        static_cast<std::uint32_t>(handles.size()) - first, 0u, 0u});
@@ -112,23 +113,24 @@ struct Wire {
         recordOffset + static_cast<std::uint32_t>(records.size() * sizeof(records[0]));
     const std::uint32_t payloadOffset =
         handlesOffset + static_cast<std::uint32_t>(handles.size() * sizeof(handles[0]));
-    const D9CCommandChunkWireHeader header{
-        D9C_COMMAND_CHUNK_WIRE_VERSION,
-        D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
-        D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE,
-        D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE,
-        recordOffset,
-        static_cast<std::uint32_t>(records.size()),
-        handlesOffset,
-        static_cast<std::uint32_t>(handles.size()),
-        payloadOffset,
-        static_cast<std::uint32_t>(payload.size()),
-        0u,
-        0u};
+    const D9CCommandChunkWireHeader header{D9C_COMMAND_CHUNK_WIRE_VERSION,
+                                           D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE,
+                                           D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE,
+                                           D9C_COMMAND_CHUNK_WIRE_HANDLE_ENTRY_SIZE,
+                                           recordOffset,
+                                           static_cast<std::uint32_t>(records.size()),
+                                           handlesOffset,
+                                           static_cast<std::uint32_t>(handles.size()),
+                                           payloadOffset,
+                                           static_cast<std::uint32_t>(payload.size()),
+                                           0u,
+                                           0u};
     std::vector<std::byte> result;
     append(result, header);
-    for (const auto& record : records) append(result, record);
-    for (const auto& handle : handles) append(result, handle);
+    for (const auto& record : records)
+      append(result, record);
+    for (const auto& handle : handles)
+      append(result, handle);
     result.insert(result.end(), payload.begin(), payload.end());
     return result;
   }
@@ -192,7 +194,7 @@ struct Fixture {
     __atomic_store_n(&meta.state, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&header->producerSeq, producerSeq + 1u, __ATOMIC_SEQ_CST);
     check(dxmt9c_device_commit_shared_command_slot(device, D9C_SHARED_COMMAND_RING_DOORBELL, 0u,
-                                                    &meta.producerIdentity) == 0,
+                                                   &meta.producerIdentity) == 0,
           "doorbell published production shared command slot");
     check(d3d9::drainDirectQueue(device, "perfetto-production-capture"),
           "production shared ring ingress and encode drained");
@@ -213,13 +215,13 @@ struct Fixture {
   void submitContiguous(const Wire& wire) {
     const auto bytes = wire.blob();
     const auto address = reinterpret_cast<std::uintptr_t>(bytes.data());
-    const D9CCommandChunk chunk{D9C_COMMAND_CHUNK_VERSION,
-                                static_cast<std::uint32_t>(wire.records.size()),
-                                static_cast<std::uint32_t>(bytes.size()),
-                                {static_cast<std::uint32_t>(address),
-                                 static_cast<std::uint32_t>(address >> 32)},
-                                static_cast<std::uint32_t>(wire.handles.size()),
-                                {1u, 1u, 1u, 1u}};
+    const D9CCommandChunk chunk{
+        D9C_COMMAND_CHUNK_VERSION,
+        static_cast<std::uint32_t>(wire.records.size()),
+        static_cast<std::uint32_t>(bytes.size()),
+        {static_cast<std::uint32_t>(address), static_cast<std::uint32_t>(address >> 32)},
+        static_cast<std::uint32_t>(wire.handles.size()),
+        {1u, 1u, 1u, 1u}};
     check(dxmt9c_device_commit_chunk(device, &chunk) == 0,
           "production contiguous DirectWire ingress accepts canonical V2 chunk");
     check(d3d9::drainDirectQueue(device, "perfetto-production-contiguous-capture"),
@@ -246,24 +248,26 @@ struct Fixture {
 [[maybe_unused]] void produceClear(Fixture& fixture) {
   Wire wire;
   const auto rt = wire.handle(fixture.target->wireIdentity);
-  wire.record(28, drawState({
-                         section(7, D9CCommandChunkWireRenderTargetBinding{0u, 1u, rt, 0u}),
-                         section(9, D9CViewport{0u, 0u, kWidth, kHeight, 0.0f, 1.0f}),
-                         arraySection(1, std::array<D9CCommandChunkWireRenderState, 4>{
-                                             {{22u, 1u}, {137u, 0u}, {7u, 0u}, {174u, 0u}}}),
-                         section(2, D9CCommandChunkWireTextureBinding{0u, 1u,
-                                                                      D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX,
-                                                                      0u}),
-                         arraySection(13, std::array<D9CDrawPacketTextureStageState, 4>{
-                                             {{0u, 1u, 2u}, {0u, 2u, 0u}, {0u, 4u, 2u},
-                                              {0u, 5u, 0u}}}),
-                         arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
-                                             {{0u, 1u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0u},
-                                              {1u, 1u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0u}}}),
-                         section(5, D9CCommandChunkWireVertexInput{1u, 0u, 0x44u,
-                                                                    D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX})}));
-  const D9CCommandChunkWireClear clear{1u, 0xff123456u, 1.0f, 0u, 0u,
-                                      sizeof(D9CCommandChunkWireClear)};
+  wire.record(
+      28, drawState({section(7, D9CCommandChunkWireRenderTargetBinding{0u, 1u, rt, 0u}),
+                     section(9, D9CViewport{0u, 0u, kWidth, kHeight, 0.0f, 1.0f}),
+                     arraySection(1,
+                                  std::array<D9CCommandChunkWireRenderState, 4>{
+                                      {{22u, 1u}, {137u, 0u}, {7u, 0u}, {174u, 0u}}}),
+                     section(2,
+                             D9CCommandChunkWireTextureBinding{
+                                 0u, 1u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0u}),
+                     arraySection(13,
+                                  std::array<D9CDrawPacketTextureStageState, 4>{
+                                      {{0u, 1u, 2u}, {0u, 2u, 0u}, {0u, 4u, 2u}, {0u, 5u, 0u}}}),
+                     arraySection(4,
+                                  std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                      {{0u, 1u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0u},
+                                       {1u, 1u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX, 0u}}}),
+                     section(5, D9CCommandChunkWireVertexInput{
+                                    1u, 0u, 0x44u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX})}));
+  const D9CCommandChunkWireClear clear{1u, 0xff123456u, 1.0f,
+                                       0u, 0u,          sizeof(D9CCommandChunkWireClear)};
   wire.record(20, clear);
   fixture.awaitWorkerPark();
   fixture.submitSharedRing(wire);
@@ -285,8 +289,8 @@ int main(int argc, char** argv) {
       const auto parsed = parse_request(requestPath.string());
       check(parsed.has_value(), "trace request parses");
       const auto& request = *parsed;
-      TraceConfig config{requestPath.c_str(), request.receipt_path.c_str(), request.raw_path.c_str(),
-                         request.pftrace_path.c_str()};
+      TraceConfig config{requestPath.c_str(), request.receipt_path.c_str(),
+                         request.raw_path.c_str(), request.pftrace_path.c_str()};
       check(prepare_and_start(config), "trace session starts through production facade");
       for (unsigned i = 0; i != 500 && !enabled(); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -303,8 +307,8 @@ int main(int argc, char** argv) {
       }
       const auto receipt = std::filesystem::path(request.receipt_path);
       check(std::filesystem::exists(receipt), "production capture receipt exists");
-      std::cout << "production trace artifacts: " << request.raw_path << " "
-                << request.pftrace_path << "\n";
+      std::cout << "production trace artifacts: " << request.raw_path << " " << request.pftrace_path
+                << "\n";
     }
   } catch (const std::exception& error) {
     std::cerr << "production trace capture failed: " << error.what() << '\n';
