@@ -62,9 +62,7 @@ dxmt9_frontend_export_srcs = files(
 )
 
 dxmt9_d3d9_wire_inc = include_directories('wire')
-dxmt9_d3d9_pe_inc = include_directories('pe', 'wire')
-dxmt9_d3d9_unix_inc = include_directories('.', 'wire', 'core', 'provider')
-dxmt9_d3d9_internal_inc = include_directories('.', 'pe', 'wire', 'core', 'provider')
+dxmt9_d3d9_root_inc = include_directories('.')
 
 if host_machine.system() == 'windows'
   cpp = meson.get_compiler('cpp')
@@ -74,14 +72,14 @@ if host_machine.system() == 'windows'
   dxmt9_pe_core_lib = static_library(
     'dxmt9_pe_core',
     dxmt9_pe_core_srcs,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc],
     dependencies: [dxmt9_util_dep, gdi32_dep],
     install: false,
   )
 
   dxmt9_pe_core_dep = declare_dependency(
     link_with: dxmt9_pe_core_lib,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc],
     dependencies: [dxmt9_util_dep, gdi32_dep],
   )
 endif
@@ -92,7 +90,7 @@ if host_machine.system() != 'windows'
   dxmt9_frontend_core_lib = static_library(
     'dxmt9_frontend_core',
     dxmt9_frontend_core_srcs,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_d3d9_runtime_inc],
     dependencies: [dxmt9_util_dep],
     install: false,
   )
@@ -100,21 +98,21 @@ if host_machine.system() != 'windows'
   dxmt9_frontend_core_test_lib = static_library(
     'dxmt9_frontend_core_test',
     dxmt9_frontend_core_test_srcs,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_d3d9_runtime_inc],
     dependencies: [dxmt9_util_dep],
     install: false,
   )
 
   dxmt9_frontend_core_dep = declare_dependency(
     link_with: dxmt9_frontend_core_lib,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_d3d9_runtime_inc],
     dependencies: [dxmt9_util_dep],
   )
 
   dxmt9_frontend_provider_lib = static_library(
     'dxmt9_frontend_provider',
     dxmt9_frontend_provider_srcs,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_d3d9_runtime_inc],
     dependencies: [
       dxmt9_util_dep,
       dxmt9_frontend_core_dep,
@@ -124,7 +122,7 @@ if host_machine.system() != 'windows'
 
   dxmt9_frontend_provider_dep = declare_dependency(
     link_with: dxmt9_frontend_provider_lib,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_d3d9_runtime_inc],
     dependencies: [
       dxmt9_util_dep,
       dxmt9_frontend_core_dep,
@@ -132,7 +130,7 @@ if host_machine.system() != 'windows'
   )
 
   dxmt9_frontend_dep = declare_dependency(
-    include_directories: [dxmt9_inc, dxmt9_d3d9_unix_inc, dxmt9_d3d9_runtime_inc],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_d3d9_runtime_inc],
     dependencies: [
       dxmt9_frontend_core_dep,
       dxmt9_frontend_provider_dep,
@@ -160,7 +158,7 @@ if host_machine.system() == 'windows'
   dxmt9_d3d9_forwarder_lib = static_library(
     'dxmt9_d3d9_forwarder',
     dxmt9_frontend_export_srcs + [bridge_codegen[1]],
-    include_directories: [dxmt9_inc, bridge_gen_inc, dxmt9_d3d9_pe_inc, dxmt9_winemetal_internal_inc],
+    include_directories: [dxmt9_inc, bridge_gen_inc, dxmt9_d3d9_root_inc, dxmt9_winemetal_internal_inc],
     dependencies: dxmt9_d3d9_forwarder_deps,
     cpp_args: dxmt9_d3d9_forwarder_cpp_args,
     install: false,
@@ -168,7 +166,7 @@ if host_machine.system() == 'windows'
 
   dxmt9_d3d9_forwarder_dep = declare_dependency(
     link_with: dxmt9_d3d9_forwarder_lib,
-    include_directories: [dxmt9_inc, bridge_gen_inc, dxmt9_d3d9_pe_inc, dxmt9_winemetal_internal_inc],
+    include_directories: [dxmt9_inc, bridge_gen_inc, dxmt9_d3d9_root_inc, dxmt9_winemetal_internal_inc],
     dependencies: dxmt9_d3d9_forwarder_deps,
   )
 endif

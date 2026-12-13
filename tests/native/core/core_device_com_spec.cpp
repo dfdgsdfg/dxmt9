@@ -1,8 +1,8 @@
 #include "core_spec_fixtures.hpp"
-#include "device_c_common.hpp"
-#include "d3d9_pe_buffer_readonly_cache.hpp"
-#include "d3d9_pe_const_shadow.hpp"
-#include "d3d9_pe_shader_bytecode_scan.hpp"
+#include "provider/device_c_common.hpp"
+#include "pe/d3d9_pe_buffer_readonly_cache.hpp"
+#include "pe/d3d9_pe_const_shadow.hpp"
+#include "pe/d3d9_pe_shader_bytecode_scan.hpp"
 
 #include <algorithm>
 #include <array>

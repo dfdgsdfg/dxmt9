@@ -13,7 +13,7 @@
 #include "device_c_chunk_registry.hpp"
 #include "device_c_dense_table.hpp"
 #include "device_c_warm_pin_cache.hpp"
-#include "d3d9_shared_upload_ring.hpp"
+#include "wire/d3d9_shared_upload_ring.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
 #include "tracing/dxmt9_trace.hpp"
 

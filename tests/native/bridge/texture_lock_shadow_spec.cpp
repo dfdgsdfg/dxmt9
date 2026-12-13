@@ -26,7 +26,7 @@
 // first four slices; D3DX then faulted at shadowBase + 0x10000 while beginning
 // slice 4. Volume shadows must preserve both slice stride and slice count.
 
-#include "device_c_common.hpp"
+#include "provider/device_c_common.hpp"
 
 #include <cstdlib>
 #include <exception>

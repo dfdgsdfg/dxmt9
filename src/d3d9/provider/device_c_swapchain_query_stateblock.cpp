@@ -1,4 +1,4 @@
-#include "core_private.hpp"
+#include "core/core_private.hpp"
 #include "device_c_provider.hpp"
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"

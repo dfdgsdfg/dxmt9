@@ -2,7 +2,7 @@
 // cadence accounting.  This is a bounded value-level proof, not a COM/Wine
 // end-to-end test.
 
-#include "d3d9_pe_append_preparation.hpp"
+#include "pe/d3d9_pe_append_preparation.hpp"
 
 #include <array>
 #include <cstdint>

@@ -1,6 +1,6 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/d3d9_format_pairs.hpp"
-#include "device_c_common.hpp"
+#include "provider/device_c_common.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 
 #include <array>

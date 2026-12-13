@@ -2,11 +2,11 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9/device_c.h"
-#include "d3d9_shared_upload_ring.hpp"
-#include "device_c_chunk_validate.hpp"
-#include "device_c_common.hpp"
-#include "device_c_direct_queue.hpp"
-#include "device_c_direct_wire_ingress.hpp"
+#include "wire/d3d9_shared_upload_ring.hpp"
+#include "provider/device_c_chunk_validate.hpp"
+#include "provider/device_c_common.hpp"
+#include "provider/device_c_direct_queue.hpp"
+#include "provider/device_c_direct_wire_ingress.hpp"
 #include "metal/dxmt9_command_queue.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "resources/dxmt9_buffer_rename_ring.hpp"

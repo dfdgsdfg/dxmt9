@@ -7,7 +7,7 @@
 #include <windows.h>
 #include <d3d9.h>
 
-#include "d3d9_pe_exports.hpp"
+#include "pe/d3d9_pe_exports.hpp"
 
 extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
   if (reason == DLL_PROCESS_ATTACH) {

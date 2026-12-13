@@ -2,7 +2,7 @@
 //
 // Measures a representative sparse APPLY_STATE, two constant uploads, eight
 // draws, canonical table/arena sealing, and unix-side canonical preflight validation.
-#include "device_c_chunk_validate.hpp"
+#include "provider/device_c_chunk_validate.hpp"
 
 #include <algorithm>
 #include <array>

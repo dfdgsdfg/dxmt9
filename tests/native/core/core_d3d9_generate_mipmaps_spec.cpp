@@ -26,7 +26,7 @@
 //   - dlls/d3d9/texture.c::d3d9_texture_gen_auto_mipmap
 
 #include "core_spec_fixtures.hpp"
-#include "d3d9_pe_autogen_mipmap.hpp"
+#include "pe/d3d9_pe_autogen_mipmap.hpp"
 
 #include <memory>
 

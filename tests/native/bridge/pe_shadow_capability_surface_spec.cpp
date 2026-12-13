@@ -1,5 +1,5 @@
-#include "d3d9_pe_state_shadow.hpp"
-#include "d3d9_pe_validated_object.hpp"
+#include "pe/d3d9_pe_state_shadow.hpp"
+#include "pe/d3d9_pe_validated_object.hpp"
 
 #include <concepts>
 #include <cstddef>

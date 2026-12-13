@@ -1,5 +1,5 @@
-#include "d3d9_pe_com_cache.hpp"
-#include "d3d9_pe_cached_com_lifetime.hpp"
+#include "pe/d3d9_pe_com_cache.hpp"
+#include "pe/d3d9_pe_cached_com_lifetime.hpp"
 
 #include <cstdlib>
 #include <iostream>

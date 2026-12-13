@@ -3,7 +3,7 @@
 // plain / readonly routing is unaffected.
 
 #include "core_spec_fixtures.hpp"
-#include "device_c_common.hpp"
+#include "provider/device_c_common.hpp"
 
 #include <algorithm>
 #include <array>

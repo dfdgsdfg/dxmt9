@@ -6,7 +6,7 @@ endif
 v2_validator = shared_library(
   'dxmt9_ephyra_v2_validator',
   ['v2_validator_abi.cpp', '../../src/d3d9/provider/device_c_chunk_validate.cpp'],
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -135,7 +135,7 @@ pe_recorder_stateblock = shared_library(
   ['pe_recorder_stateblock_abi.cpp'],
   include_directories: [
     dxmt9_inc,
-    dxmt9_d3d9_internal_inc,
+    dxmt9_d3d9_root_inc,
   ],
   dependencies: [dxmt9_util_dep],
   cpp_args: coverage_args,
@@ -221,7 +221,8 @@ resource_lifetime_reclaim = shared_library(
   include_directories: [
     dxmt9_inc,
     dxmt9_runtime_root_inc,
-    dxmt9_d3d9_internal_inc,
+    dxmt9_d3d9_root_inc,
+    dxmt9_d3d9_wire_inc,
   ],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
@@ -275,7 +276,8 @@ queue_mipmap_tracing = shared_library(
   include_directories: [
     dxmt9_inc,
     dxmt9_runtime_root_inc,
-    dxmt9_d3d9_internal_inc,
+    dxmt9_d3d9_root_inc,
+    dxmt9_d3d9_wire_inc,
   ],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],

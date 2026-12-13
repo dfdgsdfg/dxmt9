@@ -95,7 +95,8 @@ dxmt9_winemetal_unix_module = shared_library(
     dxmt9_inc,
     bridge_gen_inc,
     dxmt9_winemetal_internal_inc,
-    dxmt9_d3d9_unix_inc,
+    dxmt9_d3d9_root_inc,
+    dxmt9_d3d9_wire_inc,
     dxmt9_runtime_root_inc,
   ],
   # link_whole the full native runtime + frontend so the generated

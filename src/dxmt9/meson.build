@@ -112,14 +112,14 @@ dxmt9_runtime_cpp_args = []
 dxmt9_shader_service_core_lib = static_library(
   'dxmt9_shader_service_core',
   dxmt9_shader_service_core_srcs,
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, include_directories('shader')],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_util_dep],
   install: false,
 )
 
 dxmt9_shader_service_core_dep = declare_dependency(
   link_with: dxmt9_shader_service_core_lib,
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, include_directories('shader')],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_util_dep],
 )
 

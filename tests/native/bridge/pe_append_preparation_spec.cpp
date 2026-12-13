@@ -2,9 +2,9 @@
 // Real owner inputs are compared with direct inputs/canonical builder bytes.
 // This is not an end-to-end COM-device HRESULT/cadence harness.
 
-#include "d3d9_pe_append_preparation.hpp"
-#include "d3d9_pe_producer.hpp"
-#include "d3d9_pe_semantic_owner.hpp"
+#include "pe/d3d9_pe_append_preparation.hpp"
+#include "pe/d3d9_pe_producer.hpp"
+#include "pe/d3d9_pe_semantic_owner.hpp"
 
 #include <algorithm>
 #include <array>

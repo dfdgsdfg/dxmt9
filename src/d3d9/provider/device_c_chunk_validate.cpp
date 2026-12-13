@@ -1,5 +1,5 @@
 #include "device_c_chunk_validate.hpp"
-#include "d3d9_uma_const_ring.hpp"
+#include "wire/d3d9_uma_const_ring.hpp"
 
 #include <algorithm>
 #include <array>
