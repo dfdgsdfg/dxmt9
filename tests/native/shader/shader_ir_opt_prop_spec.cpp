@@ -705,111 +705,6 @@ void runWave2MovaAndVsOutDceTests() {
                    "trimmed VSOut without pointSize must omit [[point_size]]");
 }
 
-void runPrecisionInferenceLiteralSoundnessTests() {
-  using namespace dxmt9::ir;
-  // 1. A module with NO `_pp` hints must keep all ConstFloat/ConstFloat4 at FP32.
-  {
-    IrModule mod;
-    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
-    mod.major = 3u;
-    mod.minor = 0u;
-    BasicBlock bb;
-    bb.id = BlockId{0u};
-    bb.label = "entry";
-    IrInstruction c0;
-    c0.result = ValueId{0u};
-    c0.type = ValueType::f32Ty(4u);
-    c0.payload = ConstFloat4{{1.234567f, 2.0f, 3.0f, 4.0f}};
-    mod.instructions.push_back(c0);
-    bb.instIndices.push_back(0u);
-    bb.terminator = Return{};
-    mod.blocks.push_back(std::move(bb));
-
-    const auto plan = inferPrecision(mod, /*enablePartialPrecision=*/true);
-    check(plan.converged, "non-_pp inferPrecision must converge");
-    check(plan.valuePrecision[0] == Precision::Float,
-          "non-_pp shader must NOT demote FP32 literals to Half");
-  }
-  // 2. A shared ConstFloat4 consumed by both a `_pp` op and an FP32 op must
-  //    promote back to FP32 so the FP32 op never receives a truncated Half literal.
-  {
-    IrModule mod;
-    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
-    mod.major = 3u;
-    mod.minor = 0u;
-    BasicBlock bb;
-    bb.id = BlockId{0u};
-    bb.label = "entry";
-    IrInstruction lit;
-    lit.result = ValueId{0u};
-    lit.type = ValueType::f32Ty(4u);
-    lit.payload = ConstFloat4{{100000.0f, 1.0f, 1.0f, 1.0f}};
-    IrInstruction ppOp;
-    ppOp.result = ValueId{1u};
-    ppOp.type = ValueType::f32Ty(4u);
-    ppOp.precision = PrecisionHint::Partial;
-    ppOp.payload = BinaryOp{BinaryKind::Add, ValueId{0u}, ValueId{0u}};
-    IrInstruction fp32Op;
-    fp32Op.result = ValueId{2u};
-    fp32Op.type = ValueType::f32Ty(4u);
-    fp32Op.precision = PrecisionHint::Full;
-    fp32Op.payload = BinaryOp{BinaryKind::Mul, ValueId{0u}, ValueId{0u}};
-    mod.instructions.push_back(lit);
-    mod.instructions.push_back(ppOp);
-    mod.instructions.push_back(fp32Op);
-    bb.instIndices = {0u, 1u, 2u};
-    bb.terminator = Return{};
-    mod.blocks.push_back(std::move(bb));
-
-    const auto plan = inferPrecision(mod, /*enablePartialPrecision=*/true);
-    check(plan.converged, "mixed _pp/FP32 inferPrecision must converge");
-    check(plan.valuePrecision[0] == Precision::Float,
-          "shared ConstFloat4 read by FP32 op must stay Float");
-    check(plan.valuePrecision[1] == Precision::Half, "_pp op itself stays Half");
-    check(plan.valuePrecision[2] == Precision::Float, "FP32 op stays Float");
-  }
-  {
-    // Out-of-range FP16 literals (>65504 or non-zero subnormal) MUST stay Float
-    // even when ONLY consumed by a _pp instruction.
-    IrModule mod;
-    mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
-    mod.major = 3u;
-    mod.minor = 0u;
-    BasicBlock bb;
-    bb.id = BlockId{0u};
-    bb.label = "entry";
-    IrInstruction bigLit;
-    bigLit.result = ValueId{0u};
-    bigLit.type = ValueType::f32Ty(4u);
-    bigLit.payload = ConstFloat4{{100000.0f, 1.0f, 1.0f, 1.0f}};
-    IrInstruction tinyLit;
-    tinyLit.result = ValueId{1u};
-    tinyLit.type = ValueType::f32Ty(1u);
-    tinyLit.payload = ConstFloat{1.0e-7f};
-    IrInstruction normalLit;
-    normalLit.result = ValueId{2u};
-    normalLit.type = ValueType::f32Ty(4u);
-    normalLit.payload = ConstFloat4{{0.5f, 1.0f, 2.0f, 4.0f}};
-    IrInstruction ppOp;
-    ppOp.result = ValueId{3u};
-    ppOp.type = ValueType::f32Ty(4u);
-    ppOp.precision = PrecisionHint::Partial;
-    ppOp.payload = BinaryOp{BinaryKind::Add, ValueId{0u}, ValueId{2u}};
-    mod.instructions = {bigLit, tinyLit, normalLit, ppOp};
-    bb.instIndices = {0u, 1u, 2u, 3u};
-    bb.terminator = Return{};
-    mod.blocks.push_back(std::move(bb));
-    const auto plan = inferPrecision(mod, /*enablePartialPrecision=*/true);
-    check(plan.converged, "FP16 range-guard inferPrecision must converge");
-    check(plan.valuePrecision[0] == Precision::Float,
-          "ConstFloat4 > 65504 must stay Float even under _pp consumer");
-    check(plan.valuePrecision[1] == Precision::Float,
-          "Subnormal ConstFloat must stay Float even under _pp consumer");
-    check(plan.valuePrecision[2] == Precision::Half,
-          "Normal-range ConstFloat4 feeding only _pp op may promote to Half");
-  }
-}
-
 void runPhase3ScalarIrAndDceTests() {
   // 1) Scalar RCP/RSQ/EXP/LOG/POW must lower to f32Ty(1u) ops (not 4-lane vector SFU ops).
   std::vector<u32> words;
@@ -955,14 +850,12 @@ void runPhase3ScalarIrAndDceTests() {
     bb.terminator = Return{};
     mod.blocks.push_back(std::move(bb));
     mod.structuredBody.push_back(BlockNode{BlockId{0u}});
-    dxmt9::drawshader::ShaderSourceContext fp16Ctx{};
-    fp16Ctx.vsOutLayout.texcoordMask = 0x3u;
-    lowerRuntimeAbi(mod, nullptr, fp16Ctx);
-    RuntimeMslOptions mslOpts{};
-    mslOpts.emitHalfPrecision = true;
-    const auto msl = tryEmitRuntimeMsl(mod, mslOpts).value();
-    checkContains(msl, "half(0.0h)", "FP16 Crs must emit half(0.0h) instead of 0.0f");
-    checkContains(msl, "float4(", "FP16 value stored to float4 output must cast to float4");
+    dxmt9::drawshader::ShaderSourceContext fp32Ctx{};
+    fp32Ctx.vsOutLayout.texcoordMask = 0x3u;
+    lowerRuntimeAbi(mod, nullptr, fp32Ctx);
+    const auto msl = tryEmitRuntimeMsl(mod).value();
+    checkContains(msl, "float4(cross(", "_pp Crs must emit exact FP32 float4(cross(...))");
+    checkNotContains(msl, "half(0.0h)", "_pp Crs must not demote ALU to FP16");
   }
 }
 
@@ -974,7 +867,6 @@ int main() {
     runFunctionConstantDedupTests();
     runEndToEndTranslationOptTests();
     runWave2MovaAndVsOutDceTests();
-    runPrecisionInferenceLiteralSoundnessTests();
     runPhase3ScalarIrAndDceTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;

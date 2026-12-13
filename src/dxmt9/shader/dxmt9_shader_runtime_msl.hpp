@@ -11,16 +11,11 @@
 
 namespace dxmt9::ir {
 
-struct RuntimeMslOptions {
-  bool emitHalfPrecision = false;
-};
-
 // Bit-classified, locale-independent float literal formatting for MSL.
 std::string formatMslFloatLiteralBits(std::uint32_t bits);
 
 // Emits standalone runtime MSL source (`dxmt9_vs` / `dxmt9_fs`) from a verified
 // post-ABI `IrModule` (`mod.abiContract` required).
-std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod,
-                                                          const RuntimeMslOptions& opts = {});
+std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod);
 
 }  // namespace dxmt9::ir

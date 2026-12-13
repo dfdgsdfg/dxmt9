@@ -693,57 +693,6 @@ void runVerifierNegativeTests() {
   }
 }
 
-void runPrecisionLatticePropertyTests() {
-  // Verify R-CORE-SHADER-8.5 invariants:
-  // 1) Monotone convergence to Float
-  // 2) Mandatory-Float outputs (Position/Depth) & Float-only ops stay Float
-  // 3) Mixed _pp / non-_pp collapses conservatively to Float
-  // 4) Boundary cast sites emitted whenever Half flows to Float
-  IrModule m;
-  m.stage = D3DShaderStage::Vertex;
-  m.inputs.push_back(
-      InputDecl{InputId{0}, 0, 0, InputSemantic::Position, 0, 0, false, ValueType::f32Ty(4u)});
-  m.inputs.push_back(
-      InputDecl{InputId{1}, 1, 1, InputSemantic::Color, 10, 0, false, ValueType::f32Ty(4u)});
-  m.outputs.push_back(
-      OutputDecl{OutputId{0}, 0, 0, OutputSemantic::Position, 0, 0, ValueType::f32Ty(4u)});
-  m.outputs.push_back(
-      OutputDecl{OutputId{1}, 0, 0, OutputSemantic::Color, 10, 0, ValueType::f32Ty(4u)});
-
-  // v0: LoadInput(pos) -> mandatory Float
-  // v1: ConstFloat4(0.5)
-  // v2: Partial Add(v1, v1) -> Half
-  // v3: Partial Mul(v2, v1) -> Half -> Color output (Half)
-  // v4: Full Add(v2, v0) -> Float (boundary cast on v2!)
-  // StoreOutput(Pos, v4), StoreOutput(Color, v3)
-  m.instructions.push_back(IrInstruction{ValueId{0}, ValueType::f32Ty(4u), PrecisionHint::Full,
-                                         false, LoadInput{InputId{0}}});
-  m.instructions.push_back(IrInstruction{ValueId{1}, ValueType::f32Ty(4u), PrecisionHint::Full,
-                                         false, ConstFloat4{{0.5f, 0.5f, 0.5f, 1.0f}}});
-  m.instructions.push_back(IrInstruction{ValueId{2}, ValueType::f32Ty(4u), PrecisionHint::Partial,
-                                         false, BinaryOp{BinaryKind::Add, ValueId{1}, ValueId{1}}});
-  m.instructions.push_back(IrInstruction{ValueId{3}, ValueType::f32Ty(4u), PrecisionHint::Partial,
-                                         false, BinaryOp{BinaryKind::Mul, ValueId{2}, ValueId{1}}});
-  m.instructions.push_back(IrInstruction{ValueId{4}, ValueType::f32Ty(4u), PrecisionHint::Full,
-                                         false, BinaryOp{BinaryKind::Add, ValueId{2}, ValueId{0}}});
-  m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full, false,
-                                         StoreOutput{OutputId{0}, ValueId{4}}});
-  m.instructions.push_back(IrInstruction{ValueId{}, ValueType::voidTy(), PrecisionHint::Full, false,
-                                         StoreOutput{OutputId{1}, ValueId{3}}});
-  m.blocks.push_back(BasicBlock{BlockId{0}, "entry", {0u, 1u, 2u, 3u, 4u, 5u, 6u}, Return{}});
-
-  check(verifyIr(m).has_value(), "precision test module must verify");
-  const auto plan = inferPrecision(m, true);
-  check(plan.converged, "precision lattice must converge");
-  check(plan.valuePrecision[0] == Precision::Float, "Position input must stay Float");
-  check(plan.valuePrecision[2] == Precision::Half, "Pure _pp op should be Half");
-  check(plan.valuePrecision[3] == Precision::Half, "_pp chain to Color should be Half");
-  check(plan.valuePrecision[4] == Precision::Float, "Position output chain must stay Float");
-  check(plan.outputPrecision[0] == Precision::Float, "Position output must be Float");
-  check(plan.outputPrecision[1] == Precision::Half, "Color output can be Half");
-  check(!plan.boundaryCastSites.empty(), "Half -> Float crossing must record boundary cast site");
-}
-
 void runDifferentialVmPropertyTests() {
   std::mt19937 rng(0x7E57A112u);
   auto randFloat = [&](float lo, float hi) {
@@ -1127,7 +1076,6 @@ void testShadowCompareCoordZPreservedThroughOptimizeIr() {
 int main() {
   try {
     runVerifierNegativeTests();
-    runPrecisionLatticePropertyTests();
     runDifferentialVmPropertyTests();
     testPs30FogAndTexcoordLocationNoCollision();
     testCseAndDeadBranchKeepIfNodeCondValid();

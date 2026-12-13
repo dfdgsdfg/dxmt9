@@ -296,8 +296,7 @@ std::string formatMslFloatLiteralBits(std::uint32_t bits) {
   return text;
 }
 
-std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod,
-                                                          const RuntimeMslOptions& opts) {
+std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
   if (mod.hasUnsupportedLowering) {
     return std::unexpected(mod.diagnostic.empty() ? std::string("unsupported IR lowering")
                                                   : mod.diagnostic);
@@ -661,14 +660,8 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod,
         << "[i] = float4(0.0f); }\n";
   }
 
-  const ShaderPrecisionPlan precPlan = inferPrecision(mod, opts.emitHalfPrecision);
   auto effScalar = [&](u32 instIdx) -> ScalarType {
-    const auto& inst = mod.instructions[instIdx];
-    if (opts.emitHalfPrecision && inst.type.isFloat() && instIdx < precPlan.valuePrecision.size() &&
-        precPlan.valuePrecision[instIdx] == Precision::Half) {
-      return ScalarType::Float16;
-    }
-    return inst.type.scalar;
+    return mod.instructions[instIdx].type.scalar;
   };
   auto effTypeName = [&](u32 instIdx) {
     return scalarTypeMslName(effScalar(instIdx), mod.instructions[instIdx].type.lanes);

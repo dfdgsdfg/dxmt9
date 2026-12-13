@@ -15,14 +15,6 @@ namespace dxmt9::translator {
 
 namespace {
 
-bool shaderFp16Enabled() noexcept {
-  static const bool enabled = []() noexcept {
-    const char* env = std::getenv("DXMT9_SHADER_FP16");
-    return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-  }();
-  return enabled;
-}
-
 std::expected<std::string, std::string> translateViaUnifiedPipeline(
     const ::dxmt9::core::ShaderRef& shader, bool vertex,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
@@ -43,9 +35,7 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
     ir::optimizeSsaIr(ir);
   }
   ir::lowerRuntimeAbi(ir, &dec, context);
-  ir::RuntimeMslOptions mslOpts{};
-  mslOpts.emitHalfPrecision = !vertex && shaderFp16Enabled();
-  return ir::tryEmitRuntimeMsl(ir, mslOpts);
+  return ir::tryEmitRuntimeMsl(ir);
 }
 
 }  // namespace
@@ -53,10 +43,9 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
 std::expected<std::string, std::string> emitTranslatedMslFromOptimizedIr(
     ir::IrModule ir, const d3d9bc::SpirvModule& dec, bool vertex,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
+  (void)vertex;
   ir::lowerRuntimeAbi(ir, &dec, context);
-  ir::RuntimeMslOptions mslOpts{};
-  mslOpts.emitHalfPrecision = !vertex && shaderFp16Enabled();
-  return ir::tryEmitRuntimeMsl(ir, mslOpts);
+  return ir::tryEmitRuntimeMsl(ir);
 }
 
 std::expected<std::string, std::string> makeTranslatedVertexSource(

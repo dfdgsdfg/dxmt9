@@ -80,7 +80,7 @@ normal_models=(
   LayeredArchiveMultiGenAndSubBankConsts
   TbdrPassReorderAndSubpassFusion
   DirectDynamicSlabRingAndConstBuckets
-  SelectiveFp16AndAirDynamicBankSwitch
+  AirDynamicBankSwitch
   LiveSubpassTileRewriteAndHoistExecution
   ConstBankSliceCacheRetention
   ChunkSharedHandlesAndRingCacheLine
@@ -309,9 +309,7 @@ counterexample_models=(
   "DirectDynamicSlabRingAndConstBuckets|.stale_slab_reuse.counterexample|Invariant NoPrematureSlabReuse is violated"
   "DirectDynamicSlabRingAndConstBuckets|.fallback_clobber_pe_slab.counterexample|Invariant NoPeSlabClobber is violated"
   "DirectDynamicSlabRingAndConstBuckets|.const_bucket_overlap.counterexample|Invariant NoConstBucketOverlap is violated"
-  "SelectiveFp16AndAirDynamicBankSwitch|.lost_partial_hint.counterexample|Invariant NoLostPartialPrecision is violated"
-  "SelectiveFp16AndAirDynamicBankSwitch|.fp16_cache_alias.counterexample|Invariant NoFp16ArchiveAlias is violated"
-  "SelectiveFp16AndAirDynamicBankSwitch|.oob_bank_load.counterexample|Invariant NoOutOfBoundsOrMultiBankLoad is violated"
+  "AirDynamicBankSwitch|.oob_bank_load.counterexample|Invariant NoOutOfBoundsOrMultiBankLoad is violated"
   "LiveSubpassTileRewriteAndHoistExecution|.hoist_state_drift.counterexample|Invariant NoHoistHazardOrStateDrift is violated"
   "LiveSubpassTileRewriteAndHoistExecution|.unsafe_tile_rewrite.counterexample|Invariant NoUnsafeTileInputRewrite is violated"
   "LiveSubpassTileRewriteAndHoistExecution|.upload_liveness_drop.counterexample|Invariant NoUploadedTextureLivenessLoss is violated"

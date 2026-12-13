@@ -320,89 +320,9 @@ silently falling back to ordinary `TEX` is not a compatible recovery path.
 > outputs for `<= 16-bit` RT formats). **Shader-body ALU FP16 (`_pp` demotion)
 > and per-output `VSOut` FP16 are explicitly out of scope (non-goals)**,
 > matching desktop D3D9 GPUs and DXVK/D9VK (which execute 100% FP32 ALU).
-> `dxmt9::ir::inferPrecision` (`src/dxmt9/shader/dxmt9_shader_ssa_ir.{hpp,cpp}`)
-> is retained only as historical opt-in/test infrastructure and is never enabled
-> in production Direct AIR or default MSL emission; `R-CORE-SHADER-3.10` is
-> closed as **wontfix / out-of-scope** rather than an open promotion gate.
-
-### 4.1 Inputs and Outputs
-
-Input:
-
-- The IR (`SpirvModule`).
-- An optional paired-stage plan: for a VS this is the FS pixel-input
-  semantics + (when available) the FS precision plan; for a FS this is the
-  VS output precision plan.
-
-Output: `ShaderPrecisionPlan`, a value type:
-
-```cpp
-enum class Precision : u8 { Float, Half };
-
-struct ShaderPrecisionPlan {
-  std::vector<Precision> tempRegPrecision;   // r0..rN
-  std::vector<Precision> outRegPrecision;    // oT0..oTN, oD, oPos, etc.
-  std::vector<u32>       boundaryCastSites;  // instruction indices where
-                                             // emitter must cast operand
-};
-```
-
-### 4.2 Algorithm
-
-The pass is a forward dataflow on a small register file:
-
-1. Seed every register's precision from the §3.2 mandatory-Float regions
-   (R-CORE-SHADER-3.4):
-   - position output, depth output: `Float`.
-   - texture-coordinate operand at every sample site: `Float`.
-   - every register sourced by a Float-only opcode: `Float`.
-2. Seed remaining temps and outputs from their reaching writes. A register is
-   eligible for `Half` only when every reaching write is either `_pp` or comes
-   from an explicit pass-owned opt-in source, and no mandatory-Float ancestry
-   reaches it. `_pp` alone never inserts an eager `float -> half -> float`
-   conversion. Mixed `_pp` / non-`_pp` writes collapse to `Float` unless a
-   future component-local analysis proves the written components independent.
-3. Propagate `Float` forward to a fixed point: any value written from a
-   `Float` source, or consumed at a Float-only site, becomes `Float`.
-4. Insert boundary cast sites where a `Half`-classified value flows into a
-   `Float`-classified consumer or vice versa.
-
-The pass terminates because the lattice has two values and propagation is
-monotonically Float-ward.
-
-### 4.3 Boundary Cast Policy
-
-A cast site is `(instruction index, operand index, target precision)`. The
-emitter is responsible for emitting the cast when it reaches that operand;
-the pass does not modify the IR.
-
-Cast direction is `half ↔ float` only. Vector width is preserved.
-
-### 4.4 VS-First Strategy
-
-The performance evidence in §8 motivates emitting `Half` for VS outputs
-*before* converting fragment shader bodies. A VS-only precision plan with
-`tempRegPrecision = Float` and selected user varyings in `outRegPrecision =
-Half` (subject to §3.2 / R-CORE-SHADER-3.4 and paired-FS consumer safety)
-exercises the half-precision path without changing arithmetic inside either
-shader body.
-
-The remaining production implementation steps are:
-
-1. Wire `dxmt9::ir::inferPrecision`'s per-output `outputPrecision` plan into
-   the runtime `VSOut` layout selector (`tempRegPrecision` stays `Float`).
-2. Keep VSOut field order and semantic mapping stable while narrowing only
-   selected output fields.
-3. Have the runtime FS emitter accept `half` stage-in fields for matching slots
-   and insert boundary casts only where the consumer requires `float`.
-4. Satisfy the mandatory Xcode VS-buffer-write counter gate (`R-CORE-SHADER-3.10`).
-
-### 4.5 Cache Key Contribution
-
-The plan contributes to the cache key by serialising
-`(outRegPrecision, tempRegPrecision)` into a fixed-width descriptor and
-mixing it into the hash. `boundaryCastSites` is derived from the
-precision vectors and need not be hashed separately.
+> The experimental `inferPrecision` / `emitHalfPrecision` / `DXMT9_SHADER_FP16`
+> path has been removed and `R-CORE-SHADER-3.10` is closed as **wontfix /
+> out-of-scope**.
 
 ---
 
@@ -436,7 +356,7 @@ These passes are the minimum set required for a correct default emit
 | Pass | Current control | Status | gap.md row |
 |---|---|---|---|
 | VSOut liveness | `DXMT9_TRIM_UNUSED_VARYINGS` | implemented, default enabled (`1`; `0` opts out) | tracked |
-| Precision inference (§4) | `dxmt9::ir::inferPrecision` | **out-of-scope (non-goal)** for production ALU / `VSOut` FP16; production FP16 is strictly format-proven lossless I/O (`halfSampleSafeMask`, `halfColorOutputMask`) | closed (wontfix) |
+| Precision policy (§4) | format-proven I/O FP16 (`halfSampleSafeMask`, `halfColorOutputMask`) | **ALU / `VSOut` FP16 removed (non-goal)**; lossless I/O FP16 default-ON | closed |
 
 Each optional pass produces a value-type plan and participates in the cache
 key only when enabled (R-CORE-SHADER-4.7). When disabled, the emit must match
@@ -911,7 +831,7 @@ refactoring; pinning it as a property forecloses that drift.
 |---|---|
 | R-CORE-SHADER-1.1..1.6 | `dxmt9-shader-bytecode-validation-spec` (decode), `dxmt9-shader-transform-spec` (IR shape), hash determinism asserted in those targets |
 | R-CORE-SHADER-2.1..2.16 | `dxmt9-shader-transform-spec` semantic snapshots (including SM 1.x clamp, reciprocal edges, vPos, and TEX instruction controls); runtime alpha-test, half-pixel, NDC, SM 1.x output-range, projective-TEX, and TEXLDB-plus-sampler-bias Metal readback probes in the `shader_runner_dxmt9` corpus under `tests/shader_runner/corpus/` |
-| R-CORE-SHADER-3.1..3.10 | `dxmt9::ir::inferPrecision` (`dxmt9-shader-ssa-ir.{hpp,cpp}`), `dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-dual-backend-prop-spec`, and 5-state-class FP16 correctness oracle in `dxmt9-shader-air-adversarial-spec` (runtime `VSOut` wiring + Xcode counter gate open in `gap.md`) |
+| R-CORE-SHADER-3.1..3.10 | Exact FP32 ALU + lossless format-proven I/O FP16 (`halfSampleSafeMask`, `halfColorOutputMask`) verified by `dxmt9-shader-air-runtime-abi-spec`, `dxmt9-shader-dual-backend-prop-spec`, and 5-state-class Direct AIR vs MSL GPU oracle in `dxmt9-shader-air-adversarial-spec` (`R-CORE-SHADER-3.10` closed as non-goal) |
 | R-CORE-SHADER-4.1..4.11 | per-pass purity + determinism tests under `dxmt9-shader-transform-spec`; emitter precondition assert covered by emit-side cases in the same target |
 | R-CORE-SHADER-5.1..5.6 | `dxmt9-shader-source-determinism-spec` (emitter determinism); MSL snapshot tests (§9.4); archive build at conformance run; variant-classification audit (R-CORE-SHADER-5.6) proving every spec axis is in exactly one of the function-constant / library-variant buckets defined in §6.6 |
 | R-CORE-SHADER-6.1..6.4 | shader-archive load/save test; env-var-flip cache-miss test |

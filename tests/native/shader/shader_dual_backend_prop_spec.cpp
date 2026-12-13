@@ -308,16 +308,13 @@ void testExpandedAirLoweringsAndPrecision() {
     const auto decPp = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(0x7400u, psPp), false, DrawDesc{});
     const IrModule irPp = lowerD3dbcToSsaIr(decPp);
-    const auto plan = inferPrecision(irPp, true);
-    check(plan.converged, "inferPrecision must converge");
-    bool sawHalf = false;
-    for (Precision p : plan.valuePrecision) {
-      if (p == Precision::Half) sawHalf = true;
-    }
-    check(sawHalf, "R-CORE-SHADER-8.5: _pp chain must yield at least one Half precision value");
-    const std::string halfMsl = emitSsaIrToMsl(irPp, {.emitHalfPrecision = true});
-    check(halfMsl.find("half4") != std::string::npos,
-          "emitHalfPrecision must emit half4 arithmetic when inferPrecision selects Half");
+    check(verifyIr(irPp).has_value(), "_pp bytecode must lower to valid SSA IR");
+    const std::string msl = emitSsaIrToMsl(irPp);
+    check(msl.find("half4") == std::string::npos,
+          "_pp ALU must stay exact FP32 (no half4 ALU emission)");
+    const auto air = emitSsaIrToMetallib(irPp);
+    check(air.has_value() && !air->metallibBytes.empty(),
+          "_pp bytecode must emit valid Direct AIR metallib");
   }
 }
 

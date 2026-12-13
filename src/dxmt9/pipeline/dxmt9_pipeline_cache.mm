@@ -384,8 +384,7 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVer
                                 u32 forceTextureWhiteSamplerMask, bool forceSampledDepthWhite,
                                 std::string_view fragmentMode, bool forcePixelVFlip,
                                 bool debugFfpUv, bool debugFfpTexture, bool debugFfpAlpha,
-                                bool probeFragmentlessKeepVSOut, bool airShaderBackend,
-                                bool shaderFp16) noexcept {
+                                bool probeFragmentlessKeepVSOut, bool airShaderBackend) noexcept {
   u64 hash = kFnvOffset;
   hash = mix(hash, kShaderDebugEnvSchemaVersion);
   hash = mix(hash, static_cast<u64>(trimUnusedVaryings));
@@ -407,9 +406,6 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVer
   }
   if (airShaderBackend) {
     hash = mix(hash, 0x4149524241434b31ull);
-  }
-  if (shaderFp16) {
-    hash = mix(hash, 0x4650313653484144ull);
   }
   return hash;
 }
@@ -439,13 +435,12 @@ u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride
     const bool debugFfpAlpha = envFlag("DXMT_DEBUG_FFP_ALPHA");
     const bool probeFragmentlessKeepVSOut = debug::probeFragmentlessDepthOnlyKeepVSOut();
     const bool airShaderBackend = shaders::useAirShaderBackend();
-    const bool shaderFp16 = envFlag("DXMT9_SHADER_FP16");
     auto compute = [&](bool forceTextureWhite) noexcept {
       return makeShaderSourceDebugEnvKey(
           trimUnusedVaryings, forceFullscreenVertex, flipVertexY, forceFragmentColor,
           disableAlphaTest, disableFog, forceTextureWhite, forceTextureWhiteMask,
           forceSampledDepthWhite, fragmentModeView, forcePixelVFlip, debugFfpUv, debugFfpTexture,
-          debugFfpAlpha, probeFragmentlessKeepVSOut, airShaderBackend, shaderFp16);
+          debugFfpAlpha, probeFragmentlessKeepVSOut, airShaderBackend);
     };
     const u64 keyFalse = compute(false);
     const u64 keyTrue = compute(true);

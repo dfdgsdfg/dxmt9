@@ -20,7 +20,6 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT_DEBUG_FFP_ALPHA` / `DXMT_DEBUG_FFP_TEXTURE` / `DXMT_DEBUG_FFP_UV` | FFP pipeline debug toggles | `0` |
 | `DXMT_DEBUG_DISABLE_SHADER_ARCHIVE` | Skip shader archive load/save | `0` |
 | `DXMT9_SHADER_AIR_BACKEND` | Clean-room direct AIR `.metallib` shader backend (`R-CORE-SHADER-10.5`, default ON; set `0` to force MSL). Supports direct VS/PS constant banks, Subpass Fusion `[[color(k)]]` tile inputs, `RawBufferPull` (`LoadVertexStream`), `StageIn` `UDEC3`, `depth2d`, `Fetch4`, `fragmentlessDepthOnly`, and `air.fma`/`air.invariant`, with automatic fail-closed MSL fallback for FFP, debug overrides, or unsupported IR | `1` |
-| `DXMT9_SHADER_FP16` | Opt-in experimental half-precision (FP16) fragment emission for D3D9 `_pp` partial-precision shaders | `0` |
 | `DXMT_DISABLE_ALPHA_TEST` | Disable alpha-test state and strip generated alpha-test `discard_fragment()` from FFP/translated fragment source; participates in the shader debug-env key. Correctness-invalid diagnostic for paired probes | `0` |
 | `DXMT9_DISCARD_RANGE_UPLOAD` | Route Default-pool dynamic `DISCARD` writable unlocks through exact-range upload instead of full-buffer upload and skip full-backing `DISCARD` zero-fill. Default ON (`1`); set `0` to restore full-buffer zero-fill and full upload | `1` |
 | `DXMT_FORCE_WINDOWED` | Force windowed mode | `0` |
