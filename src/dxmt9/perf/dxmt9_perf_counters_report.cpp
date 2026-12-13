@@ -1,6 +1,6 @@
 #include "dxmt9_perf_counters.hpp"
-#include "../observations/diagnostic_sink.hpp"
-#include "../observations/value_batch.hpp"
+#include "observations/diagnostic_sink.hpp"
+#include "observations/value_batch.hpp"
 
 #include "dxmt9_perf_counters_internal.hpp"
 #include "util_overloaded.hpp"

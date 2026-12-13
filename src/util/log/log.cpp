@@ -1,8 +1,8 @@
 #include "log.hpp"
-#include "../diagnostic_report.hpp"
+#include "diagnostic_report.hpp"
 
-#include "../config/config.hpp"
-#include "../util_string.hpp"
+#include "config/config.hpp"
+#include "util_string.hpp"
 
 #include <array>
 #include <cstdio>

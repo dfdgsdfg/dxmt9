@@ -7,10 +7,10 @@
 // batch before each chunk via flushToWait(), which returns the
 // (event, value) pair for the render command buffer to wait on.
 
-#include "../metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_metal_handle.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/query_upload_tracker.hpp"
-#include "../resources/dxmt9_resource_pool.hpp"
+#include "resources/dxmt9_resource_pool.hpp"
 
 #include <array>
 #include <atomic>

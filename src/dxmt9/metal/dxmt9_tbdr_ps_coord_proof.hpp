@@ -18,8 +18,8 @@
 //   4. When a sampler is sampled multiple times, ALL sample sites must match the EXACT same
 //      `PsSamplerTileCoordProof`; any multi-tap or offset read disqualifies the sampler.
 
-#include "../shader/dxmt9_d3d9_bytecode.hpp"
-#include "../shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_d3d9_bytecode.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
 
 #include <array>
 #include <cmath>

@@ -2,7 +2,7 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_residency_set.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 
 #include <cstdlib>
 #include <cstring>

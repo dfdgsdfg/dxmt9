@@ -7,7 +7,7 @@
 // hold a shared_ptr to it. The Device owns the WMT Metal device, the command
 // queue, and the backend implementation (built around WMT wrappers).
 
-#include "../metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_metal_handle.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/attachment_contents.hpp"
 #include "dxmt9_command_queue.hpp"
@@ -55,7 +55,7 @@ public:
   virtual ~Device() = default;
 
   // The retained WMT Metal device.
-  virtual WMT::Device wmtDevice() = 0;
+  virtual WMT::Device wmtDevice() { return WMT::Device{NULL_OBJECT_HANDLE}; }
 
   // The upper-runtime CommandQueue (owns the WMT::CommandQueue handle).
   // Matches dxmt::Device::queue() in public shape. Returns a null-valued
@@ -302,5 +302,6 @@ struct DEVICE_DESC {
 direct_wire::DirectEncodeDefaults directEncodeDefaultsFromDevice(const core::Device& dev);
 
 std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc);
+std::unique_ptr<Device> CreateDefaultDXMT9Device(core::BackendLimits limits = {});
 
 }  // namespace dxmt9

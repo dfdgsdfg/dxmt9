@@ -2,21 +2,21 @@
 #import <objc/runtime.h>
 
 #include "dxmt9_direct_metal_backend_internal.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_error.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
-#include "../shader/dxmt9_draw_state.hpp"
-#include "../shader/dxmt9_ffp_shaders.hpp"
-#include "../perf/dxmt9_debug_trace.hpp"
-#include "../shader/dxmt9_shader_decoder.hpp"
-#include "../shader/dxmt9_shader_translator.hpp"
-#include "../shader/dxmt9_draw_shader.hpp"
-#include "../shader/dxmt9_shader_sources.hpp"
-#include "../shader/dxmt9_vs_const_banks.hpp"
+#include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_ffp_shaders.hpp"
+#include "perf/dxmt9_debug_trace.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_translator.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_shader_sources.hpp"
+#include "shader/dxmt9_vs_const_banks.hpp"
 #include "d3d9_uma_const_ring.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
-#include "../perf/dxmt9_perf_counters_internal.hpp"
-#include "../metal_base/dxmt9_metal_labels.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_perf_counters_internal.hpp"
+#include "metal_base/dxmt9_metal_labels.hpp"
 
 #include <algorithm>
 #include <array>

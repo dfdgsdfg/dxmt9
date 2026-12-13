@@ -2,7 +2,7 @@
 
 #include "dxmt9_d3d9_bytecode.hpp"
 #include "dxmt9_draw_shader.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 #include "dxmt9/assert.hpp"
 
 #include <algorithm>

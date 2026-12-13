@@ -1,6 +1,6 @@
 #include "dxmt9_queue.hpp"
 #include <cstdio>
-#include "../observations/diagnostic_sink.hpp"
+#include "observations/diagnostic_sink.hpp"
 #include "config/config.hpp"
 namespace dxmt9::core::metalqueue {
 bool queueTraceEnabled() {

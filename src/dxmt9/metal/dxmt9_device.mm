@@ -1,14 +1,14 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_device.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
-#include "../metal_base/dxmt9_metal_handle.hpp"
-#include "../pipeline/dxmt9_archive_prewarm.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
+#include "metal_base/dxmt9_metal_handle.hpp"
+#include "pipeline/dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_query_policy.hpp"
-#include "../perf/dxmt9_upload_arena_lock_diag.hpp"
-#include "../tracing/dxmt9_trace.hpp"
+#include "perf/dxmt9_upload_arena_lock_diag.hpp"
+#include "tracing/dxmt9_trace.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
 
@@ -552,6 +552,17 @@ std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc) {
                       path->c_str());
   }
   return device;
+}
+
+std::unique_ptr<Device> CreateDefaultDXMT9Device(core::BackendLimits limits) {
+  auto wmtDevice = WMT::CopyDefaultDevice();
+  if (!wmtDevice) {
+    return nullptr;
+  }
+  DEVICE_DESC desc{};
+  desc.device = WMT::Device{wmtDevice};
+  desc.limits = limits;
+  return CreateDXMT9Device(desc);
 }
 
 }  // namespace dxmt9

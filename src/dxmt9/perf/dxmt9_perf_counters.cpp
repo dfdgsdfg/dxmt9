@@ -1,5 +1,5 @@
 #include "dxmt9_perf_counters.hpp"
-#include "../observations/diagnostic_sink.hpp"
+#include "observations/diagnostic_sink.hpp"
 
 #include "dxmt9_perf_counters_internal.hpp"
 #include "dxmt9_process_memory_observer.hpp"

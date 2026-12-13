@@ -1,18 +1,18 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "../resources/dxmt9_buffer_use_batch.hpp"
+#include "resources/dxmt9_buffer_use_batch.hpp"
 #include "dxmt9_command_queue.hpp"
-#include "../tracing/dxmt9_trace_bindings.hpp"
+#include "tracing/dxmt9_trace_bindings.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
 #include "dxmt9_query_policy.hpp"
-#include "../pipeline/dxmt9_archive_prewarm.hpp"
+#include "pipeline/dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
 #include "dxmt9_resource_initializer.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
-#include "../metal_base/dxmt9_metal_labels.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "metal_base/dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"
 #include "log/log.hpp"
 #include <algorithm>
@@ -36,6 +36,9 @@ std::uint32_t vsyncOffDefaultFrameLatency() noexcept {
   return value;
 }
 }  // namespace
+CommandQueue::CommandQueue(core::BackendLimits limits)
+    : CommandQueue(WMT::Device{NULL_OBJECT_HANDLE}, limits) {}
+
 CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
     : queryQueueIdentity_(nextQueueIdentity.fetch_add(1)),
       device_(device),

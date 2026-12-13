@@ -11,11 +11,11 @@
 #include "dxmt9_present_policy.hpp"
 #include "dxmt9_presenter_macdrv.hpp"
 #include "dxmt9_drawable_token_state.hpp"
-#include "../metal_base/dxmt9_metal4_recording.hpp"
-#include "../resources/dxmt9_resource_pool.hpp"
+#include "metal_base/dxmt9_metal4_recording.hpp"
+#include "resources/dxmt9_resource_pool.hpp"
 #include "dxmt9/core.hpp"
-#include "../metal_base/dxmt9_metal_handle.hpp"
-#include "../metal_base/dxmt9_objc_handle.hpp"
+#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <cstdint>
 #include <atomic>

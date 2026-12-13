@@ -1,3 +1,3 @@
 #pragma once
 
-#include "../tracing/observation_diagnostic_sink.hpp"
+#include "tracing/observation_diagnostic_sink.hpp"

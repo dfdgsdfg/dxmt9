@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../wire/device_c_chunk_schema.hpp"
+#include "device_c_chunk_schema.hpp"
 
 #include <cstddef>
 #include <cstdint>

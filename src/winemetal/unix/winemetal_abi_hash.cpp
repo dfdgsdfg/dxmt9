@@ -14,7 +14,7 @@
 #if defined(WINE_UNIX_LIB)
 
 #include "dxmt9/wineunixlib.h"
-#include "../winemetal_thunks.hpp"
+#include "winemetal_thunks.hpp"
 #include "dxmt9_bridge_ops.generated.h"
 
 namespace {

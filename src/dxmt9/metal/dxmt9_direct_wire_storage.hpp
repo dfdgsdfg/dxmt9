@@ -2,8 +2,8 @@
 
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9/device_c.h"
-#include "../../d3d9/wire/d3d9_shared_upload_ring.hpp"
-#include "../resources/dxmt9_buffer_upload_types.hpp"
+#include "d3d9_shared_upload_ring.hpp"
+#include "resources/dxmt9_buffer_upload_types.hpp"
 
 #include <chrono>
 #include <condition_variable>

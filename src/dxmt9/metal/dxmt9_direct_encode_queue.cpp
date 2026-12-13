@@ -1,5 +1,5 @@
 #include "dxmt9_direct_encode_queue.hpp"
-#include "../tracing/dxmt9_trace_bindings.hpp"
+#include "tracing/dxmt9_trace_bindings.hpp"
 
 #include <algorithm>
 #include <limits>

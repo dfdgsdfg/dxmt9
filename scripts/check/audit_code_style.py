@@ -33,6 +33,8 @@ TESTS_RELATIVE_ROOT_INCLUDE_RE = re.compile(
     r'^\s*#include\s+"(?:\.\./)+(?:src|include|dxmt9|d3d9)/', re.M
 )
 RUNTIME_ASSERT_MACRO_RE = re.compile(r"\bassert\s*\(")
+SRC_RELATIVE_PARENT_INCLUDE_RE = re.compile(r'^\s*#include\s+"\.\./', re.M)
+D3D9_WMT_TOKEN_RE = re.compile(r"\b(?:WMT::|WMT[A-Z])")
 QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
 INCLUDE_DIRS_CALL_RE = re.compile(r"\binclude_directories\s*\((.*?)\)", re.S)
 PARENT_INC_ARG_RE = re.compile(r"""['"]\.\.(?:/\.\.)*(?:/src)?['"]""")
@@ -132,6 +134,18 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
 
     if not check_boundaries:
         return errors
+
+    if rel.startswith(("src/", "include/")) and SRC_RELATIVE_PARENT_INCLUDE_RE.search(text):
+        errors.append(
+            f"{rel}: uses relative '../' include (use Meson include_directories domain path)"
+        )
+
+    if rel.startswith("src/d3d9/"):
+        non_comment = "\n".join(line.split("//", 1)[0] for line in lines)
+        if D3D9_WMT_TOKEN_RE.search(non_comment):
+            errors.append(
+                f"{rel}: src/d3d9/ must not reference WMT types directly (encapsulate in src/dxmt9/)"
+            )
 
     if is_apple_framework_forbidden(rel) and APPLE_IMPORT_RE.search(text):
         errors.append(f"{rel}: non-Metal / PE / util / shader code must not include/import Apple or Metal frameworks")

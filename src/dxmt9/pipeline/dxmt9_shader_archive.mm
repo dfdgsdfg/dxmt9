@@ -4,9 +4,9 @@
 #include "dxmt9_shader_archive.hpp"
 
 #include "dxmt9_metal_async_compile.hpp"
-#include "../metal_base/dxmt9_metal_direct.hpp"
-#include "../perf/dxmt9_perf_counters.hpp"
-#include "../shader/dxmt9_shader_sources.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "shader/dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
 #include "log/log.hpp"
 

@@ -1,5 +1,5 @@
 #include "dxmt9_draw_state.hpp"
-#include "../perf/dxmt9_debug_trace.hpp"
+#include "perf/dxmt9_debug_trace.hpp"
 
 #include <algorithm>
 #include <bit>
