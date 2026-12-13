@@ -112,9 +112,9 @@ public:
   IDirect3DDevice9* ownerDevice() const { return device_; }
   const dxmt9::d3d9::pe::DeclarationRef& wireObject() const { return wireObject_; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++hot_.refs; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return hot_.addRef(); }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --hot_.refs;
+    ULONG r = hot_.decRef();
     if (!r) delete this;
     return r;
   }

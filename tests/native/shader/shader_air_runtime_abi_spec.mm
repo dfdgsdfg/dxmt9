@@ -777,7 +777,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
   setenv("DXMT9_SHADER_AIR_BACKEND", "0", 1);
   dxmt9::pipeline::ShaderVariantKey keyMsl = keyBase;
   keyMsl.airBackend = false;
-  auto psoMsl = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr, nullptr).get();
+  auto psoMsl = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
   check(bool(psoMsl), "PipelineCache MSL PSO build failed");
 
   unsetenv("DXMT9_SHADER_AIR_BACKEND");
@@ -817,7 +817,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
     check(fsLib != nil, "fsLib load failed: " +
                             std::string(libErr ? [[libErr localizedDescription] UTF8String] : ""));
   }
-  auto psoAir = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr, nullptr).get();
+  auto psoAir = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
   check(bool(psoAir), "PipelineCache AIR PSO build failed");
   check(psoMsl.handle != psoAir.handle, "PipelineCache must keep MSL and AIR PSOs distinct");
 
@@ -827,7 +827,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
     keyFog.fogActive = true;
     auto ctxFog = ctx;
     ctxFog.fogActive = true;
-    auto psoFogAir = cache.getOrBuildDrawPipeline(wmtDev, keyFog, ctxFog, nullptr, nullptr).get();
+    auto psoFogAir = cache.getOrBuildDrawPipeline(wmtDev, keyFog, ctxFog, nullptr).get();
     check(bool(psoFogAir), "PipelineCache DirectSlots AIR fogActive PSO build failed");
   }
 
@@ -839,7 +839,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
   ctxFallback.useFunctionConstants = true;
   ctxFallback.alphaTestActive = true;
   auto psoFallback =
-      cache.getOrBuildDrawPipeline(wmtDev, keyFallback, ctxFallback, nullptr, nullptr).get();
+      cache.getOrBuildDrawPipeline(wmtDev, keyFallback, ctxFallback, nullptr).get();
   check(bool(psoFallback), "PipelineCache fail-closed fallback to MSL PSO failed");
   unsetenv("DXMT9_SHADER_AIR_BACKEND");
   std::cout << "  PipelineCache dual-backend routing & fail-closed fallback: PASS\n";
@@ -2066,7 +2066,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   k1.halfSampleSafeMask = 1u;
   k1.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
 
-  auto pso1 = cache.getOrBuildDrawPipeline(wmtDev, k1, ctx, nullptr, nullptr).get();
+  auto pso1 = cache.getOrBuildDrawPipeline(wmtDev, k1, ctx, nullptr).get();
   check(bool(pso1), "StageCache PSO 1 build failed");
   const auto st1 = cache.stageCacheStatsForTest();
   check(st1.airMisses == 2u && st1.irMisses == 2u,
@@ -2077,7 +2077,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   k2.blend[0].blendingEnabled = true;
   k2.blend[0].sourceRGBBlendFactor = 4u;
   k2.blend[0].destinationRGBBlendFactor = 5u;
-  auto pso2 = cache.getOrBuildDrawPipeline(wmtDev, k2, ctx, nullptr, nullptr).get();
+  auto pso2 = cache.getOrBuildDrawPipeline(wmtDev, k2, ctx, nullptr).get();
   check(bool(pso2), "StageCache PSO 2 (blend permutation) build failed");
   const auto st2 = cache.stageCacheStatsForTest();
   check(st2.airHits == 2u && st2.airMisses == 2u && st2.irMisses == 2u,
@@ -2087,7 +2087,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   // stageAirCache_ while PS misses stageAirCache_ but HITS stageIrCache_ (0 decode/optimizeSsaIr)!
   dxmt9::pipeline::ShaderVariantKey k3 = k1;
   k3.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA32Float);
-  auto pso3 = cache.getOrBuildDrawPipeline(wmtDev, k3, ctx, nullptr, nullptr).get();
+  auto pso3 = cache.getOrBuildDrawPipeline(wmtDev, k3, ctx, nullptr).get();
   check(bool(pso3), "StageCache PSO 3 (float32 RT) build failed");
   const auto st3 = cache.stageCacheStatsForTest();
   check(st3.airHits == 3u && st3.airMisses == 3u && st3.irHits == 1u && st3.irMisses == 2u,

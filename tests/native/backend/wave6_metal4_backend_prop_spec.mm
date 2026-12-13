@@ -568,7 +568,7 @@ void testSuite4OffscreenPresentMetal4() {
       bytesPerImage:0];
 
   auto output = std::make_shared<OffscreenPresentOutput>(WMT::Texture{dstTex.handle}, kSize, kSize);
-  Presenter presenter(wmtDev, output, nullptr, nullptr);
+  Presenter presenter(wmtDev, output, nullptr);
 
   auto rec = queue.metal4()->beginCommandBuffer();
   check(rec.valid(), "Metal 4 recording begun");

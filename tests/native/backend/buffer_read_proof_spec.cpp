@@ -236,8 +236,6 @@ void testCurrentVersionObservation(WMT::Device device) {
   // Retain and stamp a genuine capture before DISCARD. The observation itself
   // grants no pin; its revision describes only the current logical image.
   pool.markBufferSnapshotUse(handle, capturedA.snapshot, 7u);
-  check(dxmt9::resources::dynamicBufferRenameEnabled(),
-        "version oracle requires the default dynamic rename policy");
   check(pool.finalizeBufferMap(device, handle, dxmt9::core::UsageDiscard, 0u) != nullptr,
         "DISCARD rotates under the production arena lock");
   const auto discarded = expectVersion(pool, handle, VersionStatus::Valid,
@@ -448,8 +446,6 @@ void testRequestAndSnapshotValidation(WMT::Device device) {
 void testOldDiscardBacking(WMT::Device device) {
   DynamicFixture fixture(device);
   const std::array<Range, 1> whole = {{{0u, DynamicFixture::kBytes}}};
-  check(dxmt9::resources::dynamicBufferRenameEnabled(),
-        "this oracle requires the default dynamic rename policy");
   check(fixture.pool.finalizeBufferMap(device, fixture.handle, dxmt9::core::UsageDiscard, 0u) !=
             nullptr,
         "DISCARD selects a mapped real backing");

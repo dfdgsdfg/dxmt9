@@ -209,8 +209,6 @@ using u8 = std::uint8_t;
 using u32 = std::uint32_t;
 using u64 = std::uint64_t;
 
-bool dynamicBufferRenameEnabled() noexcept;
-
 inline u32 fullTextureMipLevelCount(u32 width, u32 height, u32 depth) noexcept {
   u32 dimension = std::max({std::max(1u, width), std::max(1u, height), std::max(1u, depth)});
   u32 levels = 1u;
@@ -1162,10 +1160,9 @@ struct Pool {
   bool hasUnifiedMemory_ = false;
   void setHasUnifiedMemory(bool value) noexcept { hasUnifiedMemory_ = value; }
 
-  // R-BACK-13.* — Apple3 GPU family capability cache. Set once at device
-  // init via `setSupportsApple3` so the tile-shader FFP path can gate on
-  // a single bool without re-querying Metal per encoder. The selector at
-  // BeginRenderPass reads this via the encoder context.
+  // Apple3 GPU family capability cache. Set once at device init via
+  // `setSupportsApple3` so memoryless surface eligibility can gate on a
+  // single bool without re-querying Metal.
   bool supportsApple3_ = false;
   void setSupportsApple3(bool value) noexcept { supportsApple3_ = value; }
   bool supportsApple3() const noexcept { return supportsApple3_; }

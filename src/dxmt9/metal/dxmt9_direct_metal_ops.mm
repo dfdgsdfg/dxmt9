@@ -572,7 +572,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           queue_.pipelineCache()
               .getOrBuildFillPipeline(WMT::Reference<WMT::Device>(queue_.device()),
                                       static_cast<WMTPixelFormat>([dstTex pixelFormat]),
-                                      &archive.reference(), &archive.path(),
+                                      &archive.reference(),
                                       std::max(1u, core::sampleCount(dst->desc.multiSampleType)))
               .get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
@@ -719,7 +719,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     auto pipeline = queue_.pipelineCache()
                         .getOrBuildStretchPipeline(
                             device, stretch, static_cast<WMTPixelFormat>([dstTex pixelFormat]),
-                            &archive.reference(), &archive.path())
+                            &archive.reference())
                         .get();
     if (!pipeline) return logDirectWireFailure(activeSeqId_);
     const std::size_t samplerIdx = stretch.linear ? 1u : 0u;

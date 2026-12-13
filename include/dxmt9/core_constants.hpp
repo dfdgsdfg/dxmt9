@@ -1086,14 +1086,9 @@ struct SwapDesc {
   bool gammaRampIsIdentity = true;
   // Queue-local handle for the per-window Presenter binding registered by
   // the owning core::SwapChain. The unix-side CommandQueue resolves this
-  // back to a Presenter* (and any pending drawable token from
-  // acquire-before-present experiments). A zero value means no presenter
-  // is associated with this packet — typical for the test / no-Metal
-  // path. Keeping a POD identifier here (instead of a raw Presenter
-  // pointer + shared_ptr<PresentDrawableToken>) is what makes SwapDesc
-  // safe to cross the PE/unix wire.
+  // back to a Presenter*. A zero value means no presenter is associated
+  // with this packet — typical for the test / no-Metal path.
   PresentId presentId{};
-  bool drawableTokenRequired = false;
   // Per-present back-channels — DeviceImpl::present() fills these from its
   // own observers + maxFrameLatency_ before forwarding to the queue. Frame
   // latency is the app-facing pacing limit, not the Metal drawable count.

@@ -186,14 +186,6 @@ BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv, const char* deferre
                                      const char* presentCompletionEnv, const char* completionEnv,
                                      const char* afterAcquireEnv);
 
-// Process-once env reader; reads DXMT9_DISABLE_PRESENT_BOUNDARY /
-// DXMT9_PRESENT_BOUNDARY_DEFERRED /
-// DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION /
-// DXMT9_PRESENT_BOUNDARY_COMPLETION /
-// DXMT9_PRESENT_BOUNDARY_AFTER_ACQUIRE via std::getenv on first call
-// and caches the result.
-BoundaryPolicy resolveBoundaryPolicyFromEnv();
-
 // DXMT9_DISABLE_VSYNC — runtime "vsync off" override. When set to a
 // non-empty non-"0" value, the presenter forces both
 // CAMetalLayer.displaySyncEnabled and the software
@@ -245,8 +237,6 @@ public:
     uint32_t maxDrawableCount = kDefaultMetalDrawableCount;  // CAMetalLayer.maximumDrawableCount
     bool opaqueAlpha = false;                                // X8R8G8B8/X8B8G8R8 → force alpha=1
     uint64_t seqId = 0;                                      // for trace events
-    std::shared_ptr<PresentDrawableToken> drawableToken{};
-    bool drawableTokenRequired = false;
     // G2-B Option A — per-present gamma ramp. When gammaRampIsIdentity is
     // true the encoder selects the standard textured-blit PSO (fast path,
     // matches the pre-G2-B present behavior); when false the encoder
@@ -300,12 +290,12 @@ public:
   // Adopt the protocol-qualified hwnd binding up-front; on failure valid()
   // is false. ExtEscape layers are borrowed and pinned by PE's Wine surface
   // token; the exact legacy path owns its macdrv handles locally.
-  // archive + archivePath are borrowed pointers (owned by DeviceImpl) used
-  // for pipeline persistence — pass nullptr to skip.
+  // `archive` is a borrowed pointer (owned by DeviceImpl) used for pipeline
+  // archive lookup — pass nullptr to skip.
   Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint64_t layerToken,
-            WMT::Reference<WMT::Archive>* archive, const std::string* archivePath);
+            WMT::Reference<WMT::Archive>* archive);
   Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
-            WMT::Reference<WMT::Archive>* archive, const std::string* archivePath);
+            WMT::Reference<WMT::Archive>* archive);
   ~Presenter();
 
   Presenter(const Presenter&) = delete;
@@ -389,7 +379,6 @@ private:
 
   // Borrowed from DeviceImpl; used by the async pipeline builder.
   WMT::Reference<WMT::Archive>* archive_ = nullptr;
-  const std::string* archivePath_ = nullptr;
   metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusablePresentPassDesc4_{};
 };
 
@@ -404,15 +393,11 @@ private:
 // on `present.presentId`); a null pointer means the swapchain either
 // never had a layer (test path) or was destroyed between submission and
 // encode — both fall through to a skipped present.
-// `drawableToken` is the optional queue-stashed token from an
-// acquire-before-present experiment (CommandQueue::takeDrawableToken on
-// the same id). The legacy shared_ptr / Presenter* fields no longer
-// live on the PE-visible core::SwapDesc.
 bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
                          metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool,
-                         Presenter* presenter, std::shared_ptr<PresentDrawableToken> drawableToken,
-                         const core::SwapDesc& present, core::Handle sourceHandle,
-                         std::uint64_t seqId, const Presenter::Metal4PresentSync& sync,
+                         Presenter* presenter, const core::SwapDesc& present,
+                         core::Handle sourceHandle, std::uint64_t seqId,
+                         const Presenter::Metal4PresentSync& sync,
                          const Presenter::UploadBytesFn& uploadBytes,
                          Presenter::Metal4PresentOutput& outPresent);
 

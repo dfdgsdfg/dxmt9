@@ -488,7 +488,7 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(u32 protocol, u
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::ExtEscapeV1) {
     try {
       return std::make_unique<dxmt9::Presenter>(wmtDevice, hwnd, protocol, layerToken,
-                                                upper->shaderArchive(), upper->shaderArchivePath());
+                                                upper->shaderArchive());
     } catch (const std::bad_alloc&) {
       failure = E_OUTOFMEMORY;
       return {};
@@ -499,7 +499,7 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(u32 protocol, u
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) {
     try {
       return std::make_unique<dxmt9::Presenter>(wmtDevice, hwnd, protocol, 0ull,
-                                                upper->shaderArchive(), upper->shaderArchivePath());
+                                                upper->shaderArchive());
     } catch (const std::bad_alloc&) {
       failure = E_OUTOFMEMORY;
       return {};
@@ -527,7 +527,7 @@ bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> outpu
   std::unique_ptr<dxmt9::Presenter> candidate;
   try {
     candidate = std::make_unique<dxmt9::Presenter>(
-        upper->wmtDevice(), std::move(output), upper->shaderArchive(), upper->shaderArchivePath());
+        upper->wmtDevice(), std::move(output), upper->shaderArchive());
   } catch (...) {
     return false;
   }

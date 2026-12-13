@@ -761,10 +761,10 @@ void testPeHotPathDietAndInlineBindProperty() {
             .objectId = objId,
         };
       }
-      std::uint32_t AddRef() noexcept override { return ++hot_.refs; }
+      std::uint32_t AddRef() noexcept override { return hot_.addRef(); }
       std::uint32_t Release() noexcept override {
         if (virtualReleaseCalls) ++(*virtualReleaseCalls);
-        const std::uint32_t r = --hot_.refs;
+        const std::uint32_t r = hot_.decRef();
         if (r == 0u && destroyedFlag) *destroyedFlag = true;
         return r;
       }
@@ -805,16 +805,17 @@ void testPeHotPathDietAndInlineBindProperty() {
     MockComInterface* slot = nullptr;
     // Bind obj1: refs 1 -> 2, 0 virtual Release calls
     swapHotChildRef(slot, static_cast<MockComInterface*>(&obj1), hdr1, testVtable);
-    check(slot == &obj1 && obj1.hot_.refs == 2u && relCalls1 == 0u,
+    check(slot == &obj1 && obj1.hot_.refs.load() == 2u && relCalls1 == 0u,
           "swapHotChildRef increments refs inline without virtual AddRef");
     // Swap to obj2 while app still holds obj1: obj1 refs 2 -> 1 with 0 virtual Release calls!
     swapHotChildRef(slot, static_cast<MockComInterface*>(&obj2), hdr2, testVtable);
-    check(slot == &obj2 && obj1.hot_.refs == 1u && relCalls1 == 0u && obj2.hot_.refs == 2u,
+    check(slot == &obj2 && obj1.hot_.refs.load() == 1u && relCalls1 == 0u &&
+              obj2.hot_.refs.load() == 2u,
           "swapHotChildRef decrements refs > 1 inline with ZERO virtual Release calls");
     // App releases obj2 (refs 2 -> 1), then device unbinds obj2: MUST hit virtual Release (1 -> 0)!
-    obj2.hot_.refs = 1u;
+    obj2.hot_.refs.store(1u);
     swapHotChildRef(slot, static_cast<MockComInterface*>(nullptr), nullptr, testVtable);
-    check(slot == nullptr && obj2.hot_.refs == 0u && relCalls2 == 1u && destroyed2,
+    check(slot == nullptr && obj2.hot_.refs.load() == 0u && relCalls2 == 1u && destroyed2,
           "swapHotChildRef invokes virtual Release when last ref drops 1 -> 0");
   }
 }

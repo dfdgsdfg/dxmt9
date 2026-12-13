@@ -25,7 +25,7 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW` | Omit `PixelFormatView` usage and swizzled shader-read views on float render targets (`R32F`, `R16F`, `G16R16F`, `G32R32F`) to preserve Apple Silicon lossless framebuffer compression (default ON; set `0` to opt out) | `1` |
 | `DXMT9_SUPPRESS_X8_RT_PIXEL_FORMAT_VIEW` | Opt-in experiment: for X8R8G8B8/X8B8G8R8 render targets only, omit `PixelFormatView` usage and the swizzled shader-read texture view | `0` |
 | `DXMT9_TRIM_UNUSED_VARYINGS` | Pair-local VSOut liveness trim (default enabled; set `0` to opt out). The fragment shader's actual stage-in reads (plus `fogFactor` only when fog is active) select the shared VS/FS `VSOut` layout | `1` |
-| `DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES` / `_PS_HASHES` | Optional comma-separated VS/PS shader hash allowlists scoping `DXMT9_TRIM_UNUSED_VARYINGS` for visual bisection | unset |
+| `DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES` / `DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES` | Optional comma-separated VS/PS shader hash allowlists scoping `DXMT9_TRIM_UNUSED_VARYINGS` for visual bisection | unset |
 | `DXMT9_DISABLE_FOG` | Global fog-disable classifier: strips generated fog blend from FFP/translated fragment source and participates in the shader debug-env key | `0` |
 | `DXMT9_FORCE_TEXTURE_WHITE` | Global texture classifier: replace fragment texture samples with white | `0` |
 | `DXMT9_FORCE_SAMPLED_DEPTH_WHITE` | Global sampled-depth classifier: replace only fragment samples from typed `DF16`/`DF24`/`INTZ` depth stages with white | `0` |
@@ -33,5 +33,6 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT9_VSYNC_OFF_FRAME_LATENCY` | Overrides the effective present-ordinal frame latency (`1..3`) used when `D3DPRESENT_INTERVAL_IMMEDIATE` is active and max frame latency is still at `core::kDefaultFrameLatency` | `3` |
 | `DXMT9_MAX_CHUNKS_PER_CB` | Maximum number of DirectWire command chunks coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
 | `DXMT9_MAX_PASSES_PER_CB` | Maximum number of opened Metal render passes coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
+| `DXMT9_EARLY_KICK_PASSES` | Optional mid-frame early command-buffer kick threshold in opened render passes (`0` = disabled) | `0` |
 | `DXMT9_MAX_IN_PASS_QUERIES_PER_CB` | Maximum number of in-pass occlusion queries coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `256` |
 | `DXMT9_DEFERRED_CB_TIMEOUT_MS` | Idle timeout in milliseconds before flushing an open deferred Metal command buffer when the DirectWire encode queue is empty (`>= 1`). When unset, defaults to `3` ms idle and `8` ms while a render pass is open | `3` (idle) / `8` (open pass) |

@@ -31,12 +31,15 @@ struct PeHotChildHeader {
   static constexpr std::uint8_t kFlagIndexedFloat = 1u << 0u;
   static constexpr std::uint8_t kFlagAutogenMip = 1u << 1u;
 
-  std::uint32_t refs = 1u;
+  std::atomic<std::uint32_t> refs{1u};
   std::uint16_t maxConstF = 0u;
   std::uint8_t flags = 0u;
   std::uint8_t kind = 0u;
   IDirect3DDevice9* ownerDevice = nullptr;
   PeWireObjectRef wire{};
+
+  std::uint32_t addRef() noexcept { return refs.fetch_add(1u, std::memory_order_relaxed) + 1u; }
+  std::uint32_t decRef() noexcept { return refs.fetch_sub(1u, std::memory_order_acq_rel) - 1u; }
 
   constexpr bool indexedFloat() const noexcept { return (flags & kFlagIndexedFloat) != 0u; }
   constexpr bool autogenMip() const noexcept { return (flags & kFlagAutogenMip) != 0u; }
@@ -105,7 +108,7 @@ inline __attribute__((always_inline)) void swapHotChildRef(
     Interface*& slot, Interface* next, PeHotChildHeader* nextHdr,
     const std::atomic<const void*>& expectedVtable) noexcept {
   if (nextHdr != nullptr) {
-    ++nextHdr->refs;
+    nextHdr->addRef();
   } else if (next != nullptr) {
     next->AddRef();
   }
@@ -113,8 +116,13 @@ inline __attribute__((always_inline)) void swapHotChildRef(
   slot = next;
   if (prev != nullptr) {
     auto* const prevHdr = tryHotChildHeader(prev, expectedVtable);
-    if (__builtin_expect(prevHdr != nullptr && prevHdr->refs > 1u, 1)) {
-      --prevHdr->refs;
+    if (__builtin_expect(prevHdr != nullptr, 1)) {
+      if (__builtin_expect(prevHdr->decRef() == 0u, 0)) {
+        // Sole remaining ref just hit 0; restore 1 and invoke virtual Release()
+        // so the wrapper executes its full destructor/cleanup path.
+        prevHdr->refs.store(1u, std::memory_order_relaxed);
+        prev->Release();
+      }
     } else {
       prev->Release();
     }

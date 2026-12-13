@@ -270,7 +270,7 @@ typedef struct D9CDrawPacketTransform {
   D9CMatrix matrix;
 } D9CDrawPacketTransform;
 
-/* R-BACK-2.52 (inline const delta, opt-in via DXMT9_PE_INLINE_CONST_DELTA):
+/* R-BACK-2.52 (inline const delta):
  * register-file caps for the six per-draw const-delta sections below. These
  * mirror the D3D9 register-file limits enforced PE-side by
  * D3D9DeviceImpl::kVsConstFMax / kVsConstIMax / kVsConstBMax / kPsConstFMax /
@@ -299,7 +299,7 @@ enum {
   D9C_DRAW_PACKET_CONST_DELTA_COUNT = 6,
 };
 
-/* R-BACK-2.52 (inline const delta, opt-in via DXMT9_PE_INLINE_CONST_DELTA):
+/* R-BACK-2.52 (inline const delta):
  * the register-file caps above bound how many shader constants one record may
  * carry inline instead of shipping a standalone
  * D9C_COMMAND_RECORD_SET_*_CONST_* record.

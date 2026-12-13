@@ -23,9 +23,9 @@ enum dxmt9_winemetal_call_id {
 // Layout for the params struct passed to slot DXMT9_WINEMETAL_CALL_ABI_HASH.
 // Pointer-free POD so the same struct works for native, PE→ELF, and wow64
 // dispatch paths without translation.
-struct Dxmt9WinemetalAbiHashParams {
+typedef struct Dxmt9WinemetalAbiHashParams {
   uint64_t hash;
-};
+} Dxmt9WinemetalAbiHashParams;
 
 #ifdef __cplusplus
 }

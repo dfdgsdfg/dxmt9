@@ -93,20 +93,6 @@ struct Counters {
   std::atomic<std::uint64_t> stretchBlitCopy{0};
   std::atomic<std::uint64_t> stretchRenderPass{0};
   std::atomic<std::uint64_t> stretchFullscreen{0};
-  // Tape-gated CPU-ready session join lane (DXMT9_CPU_READY_TAPE):
-  // Heavy opt-in per-child phase split (`DXMT9_PERF_PARALLEL_CHILD_SPLIT`),
-  // sized to calibrate the Q16.16 per-child setup term in
-  // `buildParallelPassCandidateCost`. Setup covers Metal encoder obtain plus
-  // binding/state prologue up to the first draw issue; body covers the draw
-  // loop; end covers the child's `endEncoding()`. Sample counters are kept
-  // per phase so ms/child is directly computable even if a phase is skipped
-  // by an early return.
-  // Typed breakdown of adapter-considered candidates whose certificate was
-  // valid but the proof-core selector still rejected them
-  // (`decision.certificateValid() && !decision.selected()`), keyed by
-  // `ParallelPassCandidateSelectionFailure`. `None` never appears here: it
-  // means the candidate was selected. Their sum equals
-  // `parallelPassAdapterCertificateValid - parallelPassAdapterSelected`.
   std::atomic<std::uint64_t> commandBuffers{0};
   // R-BACK-2.29..2.32 — sub-command-buffer chain instrumentation.
   // subCommandBufferCommits aggregates every mid-chunk commit that a
@@ -372,9 +358,7 @@ struct Counters {
   std::atomic<std::uint64_t> surfaceLockShadowPoolHits{0};
   std::atomic<std::uint64_t> surfaceLockShadowPoolMisses{0};
   std::atomic<std::uint64_t> surfaceLockShadowPoolEvictions{0};
-  // R-BACK-13.* — Tile-Shader FFP fast-path counters (Apple Silicon only).
-  // R-BACK-12.22~12.26 — Stage 2 Argbuf hybrid counters.
-  // R-BACK-3.7 / 3.8 / 4.8: binary-archive prewarming counters.
+  // R-BACK-3.7 / 3.8 / 4.8: Metal 4 archive prewarming counters.
   std::atomic<std::uint64_t> prewarmEntriesLoaded{0};
   std::atomic<std::uint64_t> prewarmLoadCpuNs{0};
   std::atomic<std::uint64_t> prewarmFailureCorrupt{0};
@@ -440,35 +424,6 @@ struct Counters {
   std::atomic<std::uint64_t> subpassFusionRejectMultiDrawMismatch{0};
   std::atomic<std::uint64_t> subpassFusionRejectWarAlias{0};
   std::atomic<std::uint64_t> subpassFusionRejectPlannerOther{0};
-  // Command-chunk boundary B2 — commit_chunk bridge-call latency
-  // (countBridgeCommitLatencyNs). This is broader than the bridge ABI
-  // crossing: it includes unix-side import/replay/queue-submit work, but
-  // excludes asynchronous encode and GPU work after commit_chunk returns.
-  // Retired importer phase columns are kept at zero for stable perf output.
-  // The raw-enqueue phase columns are retired; the canonical offload counters
-  // beginning at offloadReplayCpuNs remain live.
-  // Drain-fence prologue (drainDeferredReplay).
-  // Offload backpressure attribution: app-thread commit wall (entry to
-  // offload-branch return, incl. push/ordinal waits), producer push waits
-  // against the bounded raw queue, and worker pop-idle time.
-  // Heavy opt-in phase split of the synchronous half of commit_chunk
-  // (DXMT9_PERF_COMMIT_CHUNK_PHASE_SPLIT). offloadCommitAppNs is one clock pair
-  // around the whole call; these five decompose it. presentWait is separated
-  // deliberately because it is a blocking wait the parent timer includes, so
-  // leaving it lumped makes the CPU terms look larger than they are.
-  // Sub-phase split of the mark phase (see dxmt9_perf_counters.hpp for the
-  // owner mapping): PE-side handle-dedup loop, the upperDevice mark/capture
-  // call, and the buffer-snapshot sort, plus per-call handle/buffer counts.
-  // R-BACK-43.6 frozen-ticket re-stamp protocol
-  // (`restampIfTicketAdvancedLocked`, src/dxmt9/metal/dxmt9_command_queue.mm). The
-  // window it closes is model-checked but was unmeasured in the wild: `checks`
-  // counts every frozen-ticket re-read, `fires` the subset where the ticket
-  // had actually moved and the stamp loop was replayed. `fires/checks` is how
-  // often a concurrent publish really lands inside a lock-free mark window.
-  // R-BACK-44.3 — worker-side application of Managed buffer mutation tasks.
-  // `CopyForwardBytes` is what the untouched region cost (pool shadow -> leased
-  // backing) and `PatchBytes` what the app actually wrote, so the ratio sizes
-  // how much of the old full-buffer upload the staged-dirty-span split removed.
   std::atomic<std::uint64_t> syncWaits{0};
   std::atomic<std::uint64_t> syncWaitNs{0};
   std::atomic<std::uint64_t> syncWaitMaxNs{0};
@@ -524,10 +479,6 @@ struct Counters {
   std::atomic<std::uint64_t> presentAcquireWaitNs{0};
   std::atomic<std::uint64_t> presentAcquireWaitMaxNs{0};
   std::atomic<std::uint64_t> presentAcquireSlowWaits{0};
-  std::atomic<std::uint64_t> presentTokenWaits{0};
-  std::atomic<std::uint64_t> presentTokenWaitNs{0};
-  std::atomic<std::uint64_t> presentTokenWaitMaxNs{0};
-  std::atomic<std::uint64_t> presentTokenSlowWaits{0};
   std::atomic<std::uint64_t> presentPreAcquireRequests{0};
   std::atomic<std::uint64_t> presentPreAcquireHits{0};
   std::atomic<std::uint64_t> presentPreAcquireMisses{0};
@@ -547,7 +498,6 @@ struct Counters {
   // Historical boundary B2 — paired with bridgeCommitLatency*Ns above.
   PercentileRing syncWaitRing;
   PercentileRing presentAcquireWaitRing;
-  PercentileRing presentTokenWaitRing;
   PercentileRing presentPreAcquireWaitRing;
   PercentileRing presentSetPropsWaitRing;
 };

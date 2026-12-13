@@ -910,7 +910,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       presentSync.needsDeviceVisibility = true;
     }
     encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
-                        {}, desc, desc.sourceSurface, seq, presentSync, uploadBytes, presentOut);
+                        desc, desc.sourceSurface, seq, presentSync, uploadBytes, presentOut);
     if (presentSrcOwningId != 0u) {
       crossFrameLedger_.noteReadOrLoad(presentSrcOwningId, 1u);
       if (presentOut.usedBlit) {

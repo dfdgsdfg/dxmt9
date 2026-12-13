@@ -35,7 +35,6 @@ CounterSnapshot snapshot() {
   s.bindPipeline = load(c.bindPipeline);
   s.presentEncoded = load(c.presentEncoded);
   s.presentAcquireWaitNs = load(c.presentAcquireWaitNs);
-  s.presentTokenWaitNs = load(c.presentTokenWaitNs);
   s.gpuCommandBufferTimeNs = load(c.gpuCommandBufferTimeNs);
   s.gpuCommandBufferTimeSamples = load(c.gpuCommandBufferTimeSamples);
   s.gpuCommandBufferErrors = load(c.gpuCommandBufferErrors);
@@ -76,7 +75,7 @@ void emitFrameDelta(std::uint64_t frameId, const CounterSnapshot& prev,
       "draw_calls=%llu draw_indexed=%llu draw_primitives=%llu "
       "draw_triangles=%llu draw_vertices=%llu bind_pipeline=%llu "
       "present_encoded=%llu "
-      "present_acquire_wait_ms=%.3f present_token_wait_ms=%.3f "
+      "present_acquire_wait_ms=%.3f "
       "gpu_command_buffer_time_ms=%.3f gpu_command_buffer_time_samples=%llu "
       "gpu_command_buffer_errors=%llu]\n",
       static_cast<unsigned long long>(frameId), wallMs, fps,
@@ -91,7 +90,6 @@ void emitFrameDelta(std::uint64_t frameId, const CounterSnapshot& prev,
       static_cast<unsigned long long>(delta(prev.bindPipeline, curr.bindPipeline)),
       static_cast<unsigned long long>(delta(prev.presentEncoded, curr.presentEncoded)),
       static_cast<double>(delta(prev.presentAcquireWaitNs, curr.presentAcquireWaitNs)) / 1000000.0,
-      static_cast<double>(delta(prev.presentTokenWaitNs, curr.presentTokenWaitNs)) / 1000000.0,
       static_cast<double>(delta(prev.gpuCommandBufferTimeNs, curr.gpuCommandBufferTimeNs)) /
           1000000.0,
       static_cast<unsigned long long>(

@@ -809,7 +809,6 @@ std::size_t SamplerKeyHash::operator()(const SamplerKey& key) const noexcept {
     hash = mix(hash, key.states.entries[i].value);
   }
   hash = mix(hash, key.lodMinClampBits);
-  hash = mix(hash, static_cast<u64>(key.supportArgumentBuffers));
   hash = mix(hash, static_cast<u64>(key.depthCompare));
   return static_cast<std::size_t>(hash);
 }
@@ -949,11 +948,7 @@ WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>
   }
   info.max_anisotroy = maxAnisotropy;
   info.normalized_coords = true;
-  // R-BACK-12.22..12.26 (resource-array sub-mode): samplers that ride the
-  // slot-30 argbuf need supportArgumentBuffers=YES for a valid gpuResourceID
-  // (else .sample() page-faults). Gated on the opt-in lane; default
-  // direct-bind path is byte-identical.
-  info.support_argument_buffers = false;
+  info.support_argument_buffers = true;
   return info;
 }
 
@@ -961,11 +956,10 @@ WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>
 
 WMT::Reference<WMT::SamplerState> Cache::samplerStateFor(
     WMT::Reference<WMT::Device> device, const core::FlatStateSet<core::kMaxSamplerStates>& states,
-    float lodMinClamp, bool supportArgumentBuffers, bool depthCompare) {
+    float lodMinClamp, bool depthCompare) {
   SamplerKey key{
       .states = states,
       .lodMinClampBits = std::bit_cast<u32>(lodMinClamp),
-      .supportArgumentBuffers = supportArgumentBuffers,
       .depthCompare = depthCompare,
   };
   std::lock_guard lock(mutex);
@@ -973,7 +967,6 @@ WMT::Reference<WMT::SamplerState> Cache::samplerStateFor(
     return it->second;
   }
   auto info = makeSamplerInfo(states, lodMinClamp);
-  info.support_argument_buffers = supportArgumentBuffers;
   if (depthCompare) {
     info.compare_function = WMTCompareFunctionLessEqual;
     info.max_anisotroy = 1;
@@ -986,8 +979,7 @@ WMT::Reference<WMT::SamplerState> Cache::samplerStateFor(
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildFillPipeline(
     WMT::Reference<WMT::Device> device, u32 pixelFormat, WMT::Reference<WMT::Archive>* archive,
-    const std::string* archivePath, u32 sampleCount) {
-  (void)archivePath;
+    u32 sampleCount) {
   const ShaderVariantKey key = detail::makeFillPipelineKey(pixelFormat, sampleCount);
   std::lock_guard lock(mutex);
   if (auto it = fill.find(key); it != fill.end()) {
@@ -1047,9 +1039,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildFi
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>>
 Cache::getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device, u32 depthFormat,
                                            u32 stencilFormat, u32 sampleCount, bool writeDepth,
-                                           bool writeStencil, WMT::Reference<WMT::Archive>* archive,
-                                           const std::string* archivePath) {
-  (void)archivePath;
+                                           bool writeStencil,
+                                           WMT::Reference<WMT::Archive>* archive) {
   const ShaderVariantKey key =
       detail::makeDepthStencilClearPipelineKey(0u, 0u, sampleCount, writeDepth, writeStencil);
   std::lock_guard lock(mutex);
@@ -1107,8 +1098,7 @@ Cache::getOrBuildDepthStencilClearPipeline(WMT::Reference<WMT::Device> device, u
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildStretchPipeline(
     WMT::Reference<WMT::Device> device, const core::StretchRectDesc& stretch, u32 pixelFormat,
-    WMT::Reference<WMT::Archive>* archive, const std::string* archivePath) {
-  (void)archivePath;
+    WMT::Reference<WMT::Archive>* archive) {
   const ShaderVariantKey key = detail::makeStretchPipelineKey(stretch, pixelFormat);
   std::lock_guard lock(mutex);
   if (auto it = this->stretch.find(key); it != this->stretch.end()) {
@@ -1442,15 +1432,13 @@ bool Cache::prefetchDrawPipeline(WMT::Reference<WMT::Device> device, const Shade
         auto resolvedArchive = resolveArchiveForWorker(WMT::Device{device.handle},
                                                        std::move(archiveCopy), allowPrewarmArchive);
         (void)getOrBuildDrawPipeline(std::move(device), key, std::move(shaderSource),
-                                     allowPrewarmArchive ? &resolvedArchive : nullptr, nullptr);
+                                     allowPrewarmArchive ? &resolvedArchive : nullptr);
       });
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDrawPipeline(
     WMT::Reference<WMT::Device> device, const ShaderVariantKey& key,
-    drawshader::ShaderSourceContext shaderSource, WMT::Reference<WMT::Archive>* archive,
-    const std::string* archivePath) {
-  (void)archivePath;
+    drawshader::ShaderSourceContext shaderSource, WMT::Reference<WMT::Archive>* archive) {
   const bool diagnose = perf::psoCacheDiagnosticsEnabled();
   const ShaderVariantKey probeKey = makeShaderVariantProbeKey(key);
   {
@@ -1837,9 +1825,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipeline(
-    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive,
-    const std::string* archivePath) {
-  (void)archivePath;
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive) {
   WMT::Reference<WMT::Archive> archiveSnapshot =
       (archive && *archive) ? *archive : WMT::Reference<WMT::Archive>{};
   const bool archiveEnabled = archive != nullptr;
@@ -1881,9 +1867,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipelin
 }
 
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPresentPipeline(
-    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive,
-    const std::string* archivePath) {
-  (void)archivePath;
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive) {
   WMT::Reference<WMT::Archive> archiveSnapshot =
       (archive && *archive) ? *archive : WMT::Reference<WMT::Archive>{};
   const bool archiveEnabled = archive != nullptr;

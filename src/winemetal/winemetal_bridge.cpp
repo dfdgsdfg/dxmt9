@@ -103,8 +103,12 @@ enum class BridgeDetail : std::size_t {
 struct BridgeState {
   std::once_flag initialized;
   std::atomic<bool> ready{false};
-  const WCHAR* module_name = nullptr;
+  const WCHAR* module_name = L"winemetal_dxmt9.so";
+#if defined(DXMT9_WINE_BUILTIN_DLL)
+  BridgeLocatorMode locator_mode = BridgeLocatorMode::Builtin;
+#else
   BridgeLocatorMode locator_mode = BridgeLocatorMode::AppLocal;
+#endif
   HMODULE ntdll = nullptr;
   WineUnixCallDispatcherVar dispatcher = nullptr;
   NtQueryVirtualMemoryFn nt_query_virtual_memory = nullptr;
@@ -113,6 +117,12 @@ struct BridgeState {
   unixlib_module_t module = 0;
   unixlib_handle_t handle = 0;
   NTSTATUS status = DXMT9_STATUS_NOT_SUPPORTED;
+  bool trace_enabled = false;
+#if DXMT9_BRIDGE_PERF_COUNTERS
+  bool record_perf = false;
+  bool trace_calls = false;
+  bool time_call = false;
+#endif
 };
 
 #if DXMT9_BRIDGE_PERF_COUNTERS
@@ -137,12 +147,6 @@ struct BridgePerfCounters {
 
 BridgeState& winemetalUnixBridgeState() {
   static BridgeState state{};
-  state.module_name = L"winemetal_dxmt9.so";
-#if defined(DXMT9_WINE_BUILTIN_DLL)
-  state.locator_mode = BridgeLocatorMode::Builtin;
-#else
-  state.locator_mode = BridgeLocatorMode::AppLocal;
-#endif
   return state;
 }
 
@@ -794,7 +798,14 @@ void initializeBridgeState(BridgeState& state) {
 }
 
 void initializeWinemetalUnixBridge() {
-  initializeBridgeState(winemetalUnixBridgeState());
+  auto& state = winemetalUnixBridgeState();
+  state.trace_enabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Trace);
+#if DXMT9_BRIDGE_PERF_COUNTERS
+  state.record_perf = bridgePerfEnabledFlag();
+  state.trace_calls = bridgeTraceCallsEnabled();
+  state.time_call = state.record_perf || state.trace_calls;
+#endif
+  initializeBridgeState(state);
 }
 
 NTSTATUS ensureBridgeReady(BridgeState& state, void (*initializer)()) {
@@ -818,27 +829,24 @@ extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void* args) {
                    static_cast<unsigned long>(status));
     return status;
   }
-  static const bool traceEnabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Trace);
-  if (traceEnabled) [[unlikely]] {
+  if (state.trace_enabled) [[unlikely]] {
     bridgeTraceLog("dxmt9_winemetal_unix_call: handle=0x%llx code=%u dispatcher=%p",
                    static_cast<unsigned long long>(state.handle), code,
                    reinterpret_cast<void*>(state.dispatcher));
   }
 #if DXMT9_BRIDGE_PERF_COUNTERS
-  static const bool record_perf = bridgePerfEnabledFlag();
-  static const bool trace_calls = bridgeTraceCallsEnabled();
-  static const bool time_call = record_perf || trace_calls;
+  const bool time_call = state.time_call;
   const auto start =
       time_call ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   const NTSTATUS call_status = state.dispatcher(state.handle, code, args);
-  if (time_call) {
+  if (time_call) [[unlikely]] {
     const auto end = std::chrono::steady_clock::now();
     const auto nanoseconds = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
-    if (record_perf) {
+    if (state.record_perf) {
       recordBridgePerf(code, nanoseconds);
     }
-    if (trace_calls) {
+    if (state.trace_calls) {
       traceBridgeCall(code, args, call_status, nanoseconds);
     }
   }

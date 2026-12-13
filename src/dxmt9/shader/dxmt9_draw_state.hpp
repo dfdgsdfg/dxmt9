@@ -127,14 +127,11 @@ struct DrawVolatile {
 };
 static_assert(sizeof(DrawVolatile) == 80, "DrawVolatile layout must match MSL prelude declaration");
 
-// H228 — per-draw fragment immediate carrying the alpha-test state. Bound via
-// setFragmentBytes at fragment buffer slot 5 (the fragment-stage mirror of the
-// vertex DrawVolatile slot-5 immediate lane; fragment slots 0/3 are the direct
-// cbufs, 4 is SamplerLodBias, 30 is the argbuf — 5 is free in every binding
-// mode and, like DrawVolatile, stays direct under the argbuf hybrid). The
-// generated fragment alpha-test tail is a SINGLE shader variant that reads
-// this struct at runtime, so draw runs / submission batches can span per-draw
-// alpha-test toggles without a PSO switch.
+// H228 — per-draw fragment immediate carrying the alpha-test state. Bound at
+// fragment buffer slot 5 (mirroring vertex DrawVolatile slot 5; fragment slots
+// 0/3 are direct cbufs and 4 is SamplerLodBias). The generated fragment
+// alpha-test tail is a SINGLE shader variant that reads this struct at runtime,
+// so draw runs can span per-draw alpha-test toggles without a PSO switch.
 struct FsVolatile {
   u32 alphaTest = 0;    // 0 = alpha test off, else D3DCMPFUNC (1..8)
   f32 alphaRef = 0.0f;  // RS_ALPHA_REF DWORD / 255.0f (matches fillFfpPsConsts)
@@ -160,10 +157,8 @@ constexpr u32 packBoolConstantMask(const std::array<T, core::kMaxBoolConstants>&
 // Per-sampler mip LOD bias (D3DSAMP_MIPMAPLODBIAS, gap_d3d9 B.3). Metal's
 // MTLSamplerDescriptor has no LOD-bias field — the bias is applied at sample
 // time in the shader via `texture.sample(sampler, coord, bias(b))`. This is a
-// dedicated fragment uniform bound at buffer slot 4 (textures/samplers also
-// stay direct, including under the argbuf-hybrid path, so slot 4 is consistent
-// in both modes). 8 slots mirror the 8 FFP/translated texture stages; the
-// emitters declare a byte-identical `struct SamplerLodBias` inline (the shader
+// dedicated fragment uniform bound at buffer slot 4. 8 slots mirror the 8
+// FFP/translated texture stages; the emitters declare a byte-identical `struct SamplerLodBias` inline (the shader
 // prelude is intentionally untouched). Default 0.0 makes every `bias(0.0)` a
 // runtime no-op, so the common no-bias draw renders unchanged.
 struct SamplerLodBias {

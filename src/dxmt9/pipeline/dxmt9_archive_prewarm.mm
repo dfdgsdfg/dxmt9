@@ -319,21 +319,8 @@ void renameAside(const std::string& path, const char* suffix) {
 
 namespace {
 
-// Mirror of MTLBinaryArchiveError (Metal/MTLBinaryArchive.h). Inlined here
-// so the prewarm module does not pull <Metal/Metal.h>; the values are ABI
-// for the framework and have not changed since macOS 11.
-//   MTLBinaryArchiveErrorNone               = 0
-//   MTLBinaryArchiveErrorInvalidFile        = 1  → corrupt
-//   MTLBinaryArchiveErrorUnexpectedElement  = 2  → schema (closest
-//       semantic match: an element from a different emitter / schema is
-//       unexpected by the current Metal / dxmt9 ABI). The public Metal
-//       header has no dedicated VersionMismatch code, so we treat
-//       UnexpectedElement as the schema-mismatch signal.
-//   MTLBinaryArchiveErrorCompilationFailure = 3  → ignored at prewarm
-//       time (compile-on-load failures only surface during actual PSO
-//       creation).
-//   MTLBinaryArchiveErrorInternalError      = 4  → not classified;
-//       reported through the existing magic-size fallback when present.
+// Archive error code constants matching Metal's stable archive error enum
+// (InvalidFile = 1 -> corrupt, UnexpectedElement = 2 -> schema mismatch).
 constexpr int64_t kMetal4ArchiveErrorInvalidFile = 1;
 constexpr int64_t kMetal4ArchiveErrorUnexpectedElement = 2;
 

@@ -1064,7 +1064,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
       auto pipeline =
           cache
               .getOrBuildFillPipeline(device, static_cast<WMTPixelFormat>([mtlTex pixelFormat]),
-                                      &archive.reference(), &archive.path(), samples)
+                                      &archive.reference(), samples)
               .get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
       bool ok = false;
@@ -1143,7 +1143,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
                       .getOrBuildDepthStencilClearPipeline(
                           device, hasDepth ? dsFmt : 0u, hasStencil ? dsFmt : 0u,
                           std::max(1u, core::sampleCount(s->desc.multiSampleType)), writeDepth,
-                          writeStencil, &archive.reference(), &archive.path())
+                          writeStencil, &archive.reference())
                       .get();
   if (!pipeline) return logDirectWireFailure(activeSeqId_);
   const std::size_t dssIdx = (writeDepth ? 1u : 0u) | (writeStencil ? 2u : 0u);

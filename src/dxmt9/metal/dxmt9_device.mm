@@ -417,9 +417,6 @@ public:
       std::uint64_t replayToken = 0u) override {
     return queue_.pool().captureChunkBufferBindings(entries, snapshots, replayToken);
   }
-  bool dynamicBufferRenameEnabled() const noexcept override {
-    return resources::dynamicBufferRenameEnabled();
-  }
   void waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32_t backBufferCount,
                                   bool displaySyncEnabled) override {
     queue_.waitPresentOrdinalBoundary(ordinal, maxFrameLatency_, backBufferCount,

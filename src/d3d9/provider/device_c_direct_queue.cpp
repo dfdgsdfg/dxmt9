@@ -51,7 +51,7 @@ bool drainDirectQueueForBufferLock(D9CBuffer* b, std::uint32_t lockFlags) {
   if ((lockFlags & kD3DLockReadOnly) != 0u ||
       (b->desc.pool == kD3DPoolDefault && (lockFlags & kD3DLockNoOverwrite) != 0u) ||
       (b->desc.pool == kD3DPoolDefault && (b->desc.usage & kD3DUsageDynamic) != 0u &&
-       (lockFlags & kD3DLockDiscard) != 0u && upper && upper->dynamicBufferRenameEnabled()) ||
+       (lockFlags & kD3DLockDiscard) != 0u && upper) ||
       (b->desc.pool == kD3DPoolManaged && b->obj && upper &&
        upper->bufferHasVersionedBacking(b->obj->handle())))
     return true;
@@ -77,8 +77,7 @@ bool drainDirectQueueForBufferUnlock(D9CBuffer* b) {
       (b->lastLockReadOnly ||
        (b->desc.pool == kD3DPoolDefault && (b->lastLockFlags & kD3DLockNoOverwrite) != 0u) ||
        (b->desc.pool == kD3DPoolDefault && (b->desc.usage & kD3DUsageDynamic) != 0u &&
-        (b->lastLockFlags & kD3DLockDiscard) != 0u && upper &&
-        upper->dynamicBufferRenameEnabled())))
+        (b->lastLockFlags & kD3DLockDiscard) != 0u && upper)))
     return true;
   return drainDirectQueue(b->device);
 }
