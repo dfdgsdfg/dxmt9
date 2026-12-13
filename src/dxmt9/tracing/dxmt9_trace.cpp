@@ -102,6 +102,14 @@ constexpr uint32_t kMaxScopes = 65'536;
 std::array<ScopeEntry, kMaxScopes> scope_entries{};
 std::atomic<uint32_t> scope_cursor{0};
 
+struct GpuLeaseEntry {
+  std::atomic<uint8_t> state{0};
+  std::atomic<uint64_t> generation{0};
+  std::atomic<uint64_t> queue{0};
+  std::atomic<uint64_t> work{0};
+  std::atomic<uint64_t> commandBuffer{0};
+};
+
 struct Session {
   std::atomic<TraceState> state{TraceState::Idle};
   std::atomic<uint64_t> generation{0};
@@ -115,6 +123,16 @@ struct Session {
   // timestamp pair that was mapped and appended successfully.
   std::atomic<uint64_t> gpu_valid_samples{0};
   std::atomic<uint64_t> gpu_calibrated_samples{0};
+  std::atomic<uint64_t> gpu_pending_callbacks{0};
+  std::atomic<uint64_t> gpu_lost_capacity{0};
+  std::atomic<uint64_t> gpu_invalid{0};
+  std::atomic<uint64_t> gpu_stale{0};
+  std::atomic<uint64_t> gpu_stage_samples{0};
+  std::atomic<uint64_t> gpu_stage_resolved{0};
+  std::atomic<uint64_t> gpu_stage_lost_capacity{0};
+  std::atomic<uint64_t> gpu_stage_invalid{0};
+  std::atomic<uint64_t> gpu_stage_stale{0};
+  std::array<GpuLeaseEntry, trace::gpu::kMaxSamples> gpu_leases{};
   std::atomic<bool> gpu_active{false};
   std::atomic<uint64_t> gpu_device_generation{0};
   std::atomic<bool> storage_sealed{false};
@@ -132,7 +150,7 @@ struct Session {
   uint32_t gpu_capacity = 0;
   uint32_t category_mask = 0;
   bool gpu_calibration = false;
-  trace::gpu::Level gpu_level = trace::gpu::Level::CommandBuffer;
+  std::atomic<trace::gpu::Level> gpu_level{trace::gpu::Level::CommandBuffer};
   bool gpu_initialized = false;
   bool gpu_attach_attempted = false;
   uint32_t delay_ms = 0;
@@ -173,11 +191,22 @@ struct Session {
   int spool_fd = -1;
 };
 
+std::atomic<uint64_t> nextGpuObservationId{1};
+
 Session& session() {
   // Intentionally retained for process lifetime so late writers cannot touch
   // destroyed diagnostic state during loader/process teardown.
   static Session* instance = new Session();
   return *instance;
+}
+
+uint64_t gpu_loss_total(const Session& s) noexcept {
+  return s.gpu_lost_capacity.load(std::memory_order_relaxed) +
+         s.gpu_invalid.load(std::memory_order_relaxed) +
+         s.gpu_stale.load(std::memory_order_relaxed) +
+         s.gpu_stage_lost_capacity.load(std::memory_order_relaxed) +
+         s.gpu_stage_invalid.load(std::memory_order_relaxed) +
+         s.gpu_stage_stale.load(std::memory_order_relaxed);
 }
 
 uint64_t native_tid() noexcept {
@@ -343,6 +372,46 @@ const char* event_name(uint16_t event) {
       return "diagnostic";
     case EventId::DiagnosticEndpoint:
       return "diagnostic.endpoint";
+    case EventId::RingWaitBegin:
+      return "ring_wait_begin";
+    case EventId::RingWaitEnd:
+      return "ring_wait_end";
+    case EventId::UploadWaitBegin:
+      return "upload_wait_begin";
+    case EventId::UploadWaitEnd:
+      return "upload_wait_end";
+    case EventId::PresentWaitBegin:
+      return "present_wait_begin";
+    case EventId::PresentWaitEnd:
+      return "present_wait_end";
+    case EventId::WorkerWaitBegin:
+      return "worker_wait_begin";
+    case EventId::WorkerWaitEnd:
+      return "worker_wait_end";
+    case EventId::ResourceWaitBegin:
+      return "resource_wait_begin";
+    case EventId::ResourceWaitEnd:
+      return "resource_wait_end";
+    case EventId::DrainWaitBegin:
+      return "drain_wait_begin";
+    case EventId::DrainWaitEnd:
+      return "drain_wait_end";
+    case EventId::DrawableWaitBegin:
+      return "drawable_wait_begin";
+    case EventId::DrawableWaitEnd:
+      return "drawable_wait_end";
+    case EventId::PresentPreAcquireWaitBegin:
+      return "present_pre_acquire_wait_begin";
+    case EventId::PresentPreAcquireWaitEnd:
+      return "present_pre_acquire_wait_end";
+    case EventId::PresentTokenWaitBegin:
+      return "present_token_wait_begin";
+    case EventId::PresentTokenWaitEnd:
+      return "present_token_wait_end";
+    case EventId::OffscreenAcquireWaitBegin:
+      return "offscreen_acquire_wait_begin";
+    case EventId::OffscreenAcquireWaitEnd:
+      return "offscreen_acquire_wait_end";
     default:
       return "unknown";
   }
@@ -476,7 +545,8 @@ bool write_raw(Session& s, std::chrono::steady_clock::time_point deadline) {
                    s.diagnostic_events + s.diagnostic_count.load());
   for (const auto& e : rawEvents) {
     if (((scan++) & 0xffu) == 0 && std::chrono::steady_clock::now() >= deadline) return false;
-    if (e.category != static_cast<uint8_t>(Category::Pe)) continue;
+    if (e.category != static_cast<uint8_t>(Category::Pe) &&
+        !(e.guest_process_id && e.clock_frequency && e.source_timestamp)) continue;
     const std::pair<uint64_t, uint64_t> hostThread{e.track_id, e.thread_id};
     if (seenPeHostThreads.insert(hostThread).second) peHostThreads.push_back(hostThread);
     if (!e.guest_process_id || !e.guest_thread_id || !e.process_create_time100ns ||
@@ -615,10 +685,8 @@ bool write_raw(Session& s, std::chrono::steady_clock::time_point deadline) {
     if (((calibrationScan++) & 0xffu) == 0 && std::chrono::steady_clock::now() >= deadline)
       return false;
     const bool peCalibration = e.event_id == static_cast<uint16_t>(EventId::PeClockCalibration);
-    const bool pePointCalibration =
-        e.calibration_id != 0 &&
-        (e.event_id == static_cast<uint16_t>(EventId::PeChunkCommitBegin) ||
-         e.event_id == static_cast<uint16_t>(EventId::PeChunkCommitEnd));
+    const bool pePointCalibration = e.calibration_id != 0 && e.guest_process_id &&
+                                    e.clock_frequency && e.source_timestamp && !peCalibration;
     const bool gpuCalibration = e.event_id == static_cast<uint16_t>(EventId::GpuStageBegin) ||
                                 e.event_id == static_cast<uint16_t>(EventId::GpuCommandBufferBegin);
     if (gpuCalibration && !e.calibration_id && e.calibration_scale == 0.0 &&
@@ -657,7 +725,7 @@ bool write_raw(Session& s, std::chrono::steady_clock::time_point deadline) {
   out << "],\"qualification_policy\":{\"max_clock_error_ns\":\"" << s.max_clock_error_ns << "\"},"
       << "\"window\":{\"start_ns\":\"" << s.started_ns << "\",\"end_ns\":\"" << s.stopped_ns
       << "\",\"clock_id\":\"3\""
-      << ",\"closed\":true},\"loss\":{\"total\":\"" << s.total_dropped.load()
+      << ",\"closed\":true},\"loss\":{\"total\":\"" << (s.total_dropped.load() + gpu_loss_total(s))
       << "\"},\"coverage\":{"
          "\"native_engine\":{\"observed\":\""
       << nativeCount << "\",\"population\":\"" << nativeCount << "\"},"
@@ -690,6 +758,11 @@ bool write_raw(Session& s, std::chrono::steady_clock::time_point deadline) {
                          "replay_queue");
   addRelationRequirement(categorySelected(Category::Queue) && categorySelected(Category::Encode),
                          "queue_encode");
+  addRelationRequirement(categorySelected(Category::Encode) && categorySelected(Category::Submit),
+                         "encode_submit");
+  addRelationRequirement(categorySelected(Category::Submit) &&
+                             categorySelected(Category::Completion),
+                         "submit_completion");
   addRelationRequirement(s.gpu_requested && s.gpu_initialized, "submit_gpu");
   out << "],\"relation_diagnostics\":{\"unmatched_replay_publish\":\""
       << diagnostics.unmatched_replay_publish << "\",\"ambiguous_replay_publish\":\""
@@ -698,9 +771,13 @@ bool write_raw(Session& s, std::chrono::steady_clock::time_point deadline) {
       << diagnostics.ambiguous_queue_publish << "\",\"unmatched_encode_begin\":\""
       << diagnostics.unmatched_encode_begin << "\",\"unmatched_submit_begin\":\""
       << diagnostics.unmatched_submit_begin << "\",\"ambiguous_submit_begin\":\""
-      << diagnostics.ambiguous_submit_begin << "\",\"unmatched_gpu_command_buffer\":\""
+      << diagnostics.ambiguous_submit_begin << "\",\"unmatched_submit_member\":\""
+      << diagnostics.unmatched_submit_member << "\",\"ambiguous_submit_member\":\""
+      << diagnostics.ambiguous_submit_member << "\",\"unmatched_gpu_command_buffer\":\""
       << diagnostics.unmatched_gpu_command_buffer << "\",\"ambiguous_gpu_command_buffer\":\""
-      << diagnostics.ambiguous_gpu_command_buffer << "\",\"duplicate_source_records\":\""
+      << diagnostics.ambiguous_gpu_command_buffer << "\",\"unmatched_completion_dequeue\":\""
+      << diagnostics.unmatched_completion_dequeue << "\",\"ambiguous_completion_dequeue\":\""
+      << diagnostics.ambiguous_completion_dequeue << "\",\"duplicate_source_records\":\""
       << diagnostics.duplicate_source_records << "\"}}\n";
   size_t eventScan = 0;
   for (const TraceEvent& e : rawEvents) {
@@ -816,15 +893,16 @@ bool write_raw(Session& s, std::chrono::steady_clock::time_point deadline) {
           e.event_id == static_cast<uint16_t>(EventId::GpuCommandBufferEnd);
       out << ",\"source_timestamp_unit\":\"" << (commandBuffer ? "ns" : "ticks") << '"';
       if (commandBuffer)
-        out << ",\"source_api\":\"MTL4CommandBuffer::"
-            << (e.phase == static_cast<uint8_t>(Phase::Begin) ? "gpuStartTime" : "gpuEndTime")
+        out << ",\"source_api\":\"MTL4CommitFeedback::"
+            << (e.phase == static_cast<uint8_t>(Phase::Begin) ? "GPUStartTime" : "GPUEndTime")
             << "\"";
       else
         out << ",\"source_api\":\"MTL4CounterHeap::timestamp "
             << (e.phase == static_cast<uint8_t>(Phase::Begin) ? "startOfVertex" : "endOfFragment")
             << "\"";
     }
-    if (e.category == static_cast<uint8_t>(Category::Pe)) {
+    if (e.category == static_cast<uint8_t>(Category::Pe) ||
+        (e.guest_process_id && e.clock_frequency && e.source_timestamp)) {
       out << ",\"source_timestamp_unit\":\"ticks\","
           << "\"source_api\":\"QueryPerformanceCounter\","
           << "\"native_observation\":{\"source_order\":\"" << e.work_id
@@ -879,19 +957,36 @@ bool publish_receipt(Session& s, const char* status, const char* flush_status,
         if (category < category_counts.size()) ++category_counts[category];
       }
     }
-    const trace::gpu::Counters gpu{};
-    const trace::gpu::StageCounters stage{};
+    const trace::gpu::Counters gpuCounters{
+        .selected = s.gpu_valid_samples.load(std::memory_order_relaxed),
+        .completed = s.gpu_calibrated_samples.load(std::memory_order_relaxed),
+        .lostCapacity = s.gpu_lost_capacity.load(std::memory_order_relaxed),
+        .invalid = s.gpu_invalid.load(std::memory_order_relaxed),
+        .stale = s.gpu_stale.load(std::memory_order_relaxed)};
+    const trace::gpu::StageCounters stage{.selected = s.gpu_stage_samples.load(),
+                                          .resolved = s.gpu_stage_resolved.load(),
+                                          .lostCapacity = s.gpu_stage_lost_capacity.load(),
+                                          .invalid = s.gpu_stage_invalid.load(),
+                                          .stale = s.gpu_stage_stale.load()};
     const uint64_t gpu_valid_samples = s.gpu_valid_samples.load(std::memory_order_relaxed);
     const uint64_t gpu_calibrated_samples =
         s.gpu_calibrated_samples.load(std::memory_order_relaxed);
-    const char* metal_timing_status = s.gpu_initialized && gpu_calibrated_samples != 0
-                                          ? "complete"
-                                          : (gpu_valid_samples != 0 ? "failed" : "unavailable");
-    const uint64_t gpu_loss = gpu.lostCapacity + gpu.invalid + gpu.stale + stage.lostCapacity +
+    const uint64_t gpu_loss = gpuCounters.lostCapacity + gpuCounters.invalid + gpuCounters.stale + stage.lostCapacity +
                               stage.invalid + stage.stale;
+    const bool encoder_stage_requested =
+        s.gpu_level.load(std::memory_order_acquire) == trace::gpu::Level::EncoderStage;
+    const bool timing_samples_resolved = encoder_stage_requested
+                                             ? stage.selected != 0 && stage.resolved != 0 && gpu_loss == 0
+                                             : gpu_calibrated_samples != 0 && gpu_loss == 0;
+    const char* metal_timing_status =
+        s.gpu_initialized && timing_samples_resolved
+            ? "complete"
+            : ((gpu_valid_samples != 0 || stage.selected != 0 || gpu_loss != 0) ? "failed"
+                                                                                : "unavailable");
     const uint64_t loss_total = s.total_dropped.load() + gpu_loss + sdk_lost_packets +
                                 sdk_overwritten_bytes + sdk_discarded_chunks;
     std::vector<std::string> resolved;
+    bool requiredCategoriesPresent = true;
     std::ostringstream applicability;
     applicability << '{';
     for (size_t i = 0; i < s.categories.size(); ++i) {
@@ -919,11 +1014,12 @@ bool publish_receipt(Session& s, const char* status, const char* flush_status,
         count = category_counts[static_cast<size_t>(Category::Detail)];
       const bool required = std::find(s.required_categories.begin(), s.required_categories.end(),
                                       category) != s.required_categories.end();
-      const bool required_gpu_missing = required && category == "gpu" && count == 0;
-      if (!required_gpu_missing) resolved.push_back(category);
+      const bool required_missing = required && count == 0;
+      requiredCategoriesPresent &= !required_missing;
+      if (!required_missing) resolved.push_back(category);
       if (i) applicability << ',';
       applicability << '"' << escape_json(category) << "\":{\"status\":\""
-                    << (required_gpu_missing ? "failed" : (count ? "observed" : "not_applicable"))
+                    << (required_missing ? "failed" : (count ? "observed" : "not_applicable"))
                     << "\",\"count\":" << count << '}';
     }
     applicability << '}';
@@ -934,7 +1030,7 @@ bool publish_receipt(Session& s, const char* status, const char* flush_status,
       const auto& collector = s.optional_collectors[i];
       const bool observed =
           collector == "metal-timing"
-              ? gpu_calibrated_samples != 0
+              ? timing_samples_resolved
               : (collector == "pe-events" ? category_counts[static_cast<size_t>(Category::Pe)] != 0
                                           : false);
       const char* collector_status = collector == "metal-timing"
@@ -1025,13 +1121,14 @@ bool publish_receipt(Session& s, const char* status, const char* flush_status,
       out << '"' << sdk_discarded_chunks << '"';
     else
       out << "null";
-    out << ",\"gpu_capacity\":\"" << (gpu.lostCapacity + stage.lostCapacity)
-        << "\",\"gpu_invalid\":\"" << (gpu.invalid + stage.invalid) << "\",\"gpu_stale\":\""
-        << (gpu.stale + stage.stale) << "\"},\"categories_requested\":" << json_array(s.categories)
+    out << ",\"gpu_capacity\":\"" << (gpuCounters.lostCapacity + stage.lostCapacity)
+        << "\",\"gpu_invalid\":\"" << (gpuCounters.invalid + stage.invalid) << "\",\"gpu_stale\":\""
+        << (gpuCounters.stale + stage.stale) << "\"},\"categories_requested\":" << json_array(s.categories)
         << ",\"categories_resolved\":" << json_array(resolved)
         << ",\"applicability\":" << applicability.str()
         << ",\"collector_status\":{\"engine-perfetto\":{\"status\":\""
-        << ((std::strcmp(status, "complete") == 0) ? "complete" : "failed")
+        << ((std::strcmp(status, "complete") == 0 && requiredCategoriesPresent) ? "complete"
+                                                                                  : "failed")
         << "\"},\"metal-timing\":{\"status\":\"" << metal_timing_status
         << "\"}},\"optional_collectors\":" << optional.str()
         << ",\"sdk\":{\"enabled\":" << (DXMT9_HAS_PERFETTO ? "true" : "false") << ",\"revision\":\""
@@ -1169,12 +1266,13 @@ void publish_completion_proof(Session& s) noexcept {
     }
   } finalOwnerGuard{s};
   disable_owner_registration();
+  s.stopped_ns = now_ns();
+  s.decision_deadline_ns = s.stopped_ns + uint64_t(s.deadline_ms.load(std::memory_order_acquire)) * 1000000;
+  s.gpu_active.store(false, std::memory_order_release);
   closeAdmission(s.admission_gate);
   s.state.store(TraceState::Closing, std::memory_order_release);
   traceEnabled.store(false, std::memory_order_release);
   traceDetailEnabled.store(false, std::memory_order_relaxed);
-  s.stopped_ns = now_ns();
-  s.decision_deadline_ns = s.stopped_ns + uint64_t(s.deadline_ms) * 1000000;
   s.state.store(TraceState::Draining, std::memory_order_release);
   const auto deadline = std::chrono::steady_clock::now() +
                         std::chrono::milliseconds(s.deadline_ms.load(std::memory_order_acquire));
@@ -1182,7 +1280,8 @@ void publish_completion_proof(Session& s) noexcept {
          std::chrono::steady_clock::now() < deadline)
     std::this_thread::yield();
   if (!maySeal(TraceState::Draining,
-               admissionWriters(s.admission_gate.load(std::memory_order_acquire)))) {
+               admissionWriters(s.admission_gate.load(std::memory_order_acquire))) ||
+      s.gpu_pending_callbacks.load(std::memory_order_acquire) != 0) {
     s.state.store(TraceState::Failed, std::memory_order_release);
     publish_receipt(s, "incomplete", "incomplete", 0, 0, 0, false);
     return false;
@@ -1212,6 +1311,14 @@ void publish_completion_proof(Session& s) noexcept {
     }
     events.insert(events.end(), s.diagnostic_events,
                   s.diagnostic_events + s.diagnostic_count.load());
+    bool requiredCategoriesPresent = true;
+    for (const std::string& required : s.required_categories) {
+      const bool observed = std::any_of(events.begin(), events.end(), [&](const TraceEvent& event) {
+        return event.category < static_cast<uint8_t>(Category::Count) &&
+               required == category_name(event.category);
+      });
+      requiredCategoriesPresent &= observed;
+    }
     std::stable_sort(events.begin(), events.end(), [](const auto& a, const auto& b) {
       if (a.timestamp_ns != b.timestamp_ns) return a.timestamp_ns < b.timestamp_ns;
       return a.source_record < b.source_record;
@@ -1236,15 +1343,26 @@ void publish_completion_proof(Session& s) noexcept {
     const detail::ExportResult export_result{};
     const bool trace_ok = false;
 #endif
-    const trace::gpu::Counters gpu_counters{};
-    const trace::gpu::StageCounters stage_counters{};
+    const trace::gpu::Counters gpu_counters{
+        .selected = s.gpu_valid_samples.load(std::memory_order_relaxed),
+        .completed = s.gpu_calibrated_samples.load(std::memory_order_relaxed),
+        .lostCapacity = s.gpu_lost_capacity.load(std::memory_order_relaxed),
+        .invalid = s.gpu_invalid.load(std::memory_order_relaxed),
+        .stale = s.gpu_stale.load(std::memory_order_relaxed)};
+    const trace::gpu::StageCounters stage_counters{
+        .selected = s.gpu_stage_samples.load(std::memory_order_relaxed),
+        .resolved = s.gpu_stage_resolved.load(std::memory_order_relaxed),
+        .lostCapacity = s.gpu_stage_lost_capacity.load(std::memory_order_relaxed),
+        .invalid = s.gpu_stage_invalid.load(std::memory_order_relaxed),
+        .stale = s.gpu_stage_stale.load(std::memory_order_relaxed)};
     const bool no_gpu_loss = gpu_counters.lostCapacity == 0 && gpu_counters.invalid == 0 &&
                              gpu_counters.stale == 0 && stage_counters.lostCapacity == 0 &&
                              stage_counters.invalid == 0 && stage_counters.stale == 0;
     const bool no_sdk_loss = export_result.lost_packets == 0 &&
                              export_result.overwritten_bytes == 0 &&
                              export_result.discarded_chunks == 0;
-    bool ok = s.capture_started && raw_ok && trace_ok && s.total_dropped.load() == 0 &&
+    bool ok = s.capture_started && raw_ok && trace_ok && requiredCategoriesPresent &&
+              s.total_dropped.load() == 0 &&
               no_gpu_loss && no_sdk_loss;
     // This receipt is a candidate until the independently hashed terminal proof
     // confirms the completion decision after its durable commit returned.
@@ -1297,21 +1415,32 @@ namespace {
 
 struct WriterLease {
   std::atomic<uint64_t>& gate;
-  ~WriterLease() { releaseWriter(gate); }
+  bool owns = true;
+  ~WriterLease() {
+    if (owns) releaseWriter(gate);
+  }
 };
 
 void record_loss_for_generation(uint64_t generation, uint64_t count) noexcept;
 
 bool emit_batch_for_generation(std::span<const TraceEvent> inputs, uint64_t requestedGeneration,
                                uint64_t lossCount = 0,
-                               bool requireMatchingCategory = false) noexcept {
+                               bool requireMatchingCategory = false,
+                               bool alreadyAdmitted = false) noexcept {
   if (inputs.empty()) return true;
   Session& s = session();
   const TraceState state = s.state.load(std::memory_order_acquire);
-  if (!tryAcquireWriter(s.admission_gate, state, requestedGeneration)) {
+  WriterLease writer{s.admission_gate, false};
+  if (alreadyAdmitted) {
+    if (!mayAppend(state, admissionGeneration(s.admission_gate.load(std::memory_order_acquire)),
+                   requestedGeneration, s.storage_sealed.load(std::memory_order_acquire)))
+      return false;
+    writer.owns = false;
+  } else if (!tryAcquireWriter(s.admission_gate, state, requestedGeneration)) {
     return false;
+  } else {
+    writer.owns = true;
   }
-  WriterLease writer{s.admission_gate};
   if (s.generation.load(std::memory_order_relaxed) != requestedGeneration ||
       s.storage_sealed.load(std::memory_order_acquire)) {
     return false;
@@ -1512,13 +1641,23 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
     s.gpu_required = parsed.gpu_required;
     s.gpu_capacity = parsed.gpu_capacity;
     s.gpu_calibration = parsed.gpu_calibration;
-    s.gpu_level = parsed.gpu_level == "encoder-stage" ? trace::gpu::Level::EncoderStage
-                                                      : trace::gpu::Level::CommandBuffer;
+    s.gpu_level.store(parsed.gpu_level == "encoder-stage" ? trace::gpu::Level::EncoderStage
+                                                           : trace::gpu::Level::CommandBuffer,
+                      std::memory_order_release);
     s.gpu_initialized = false;
     s.gpu_attach_attempted = false;
     s.gpu_active.store(false, std::memory_order_release);
     s.gpu_valid_samples.store(0, std::memory_order_relaxed);
     s.gpu_calibrated_samples.store(0, std::memory_order_relaxed);
+    s.gpu_pending_callbacks.store(0, std::memory_order_relaxed);
+    s.gpu_lost_capacity.store(0, std::memory_order_relaxed);
+    s.gpu_invalid.store(0, std::memory_order_relaxed);
+    s.gpu_stale.store(0, std::memory_order_relaxed);
+    s.gpu_stage_samples.store(0, std::memory_order_relaxed);
+    s.gpu_stage_resolved.store(0, std::memory_order_relaxed);
+    s.gpu_stage_lost_capacity.store(0, std::memory_order_relaxed);
+    s.gpu_stage_invalid.store(0, std::memory_order_relaxed);
+    s.gpu_stage_stale.store(0, std::memory_order_relaxed);
     s.started_ns = 0;
     s.stopped_ns = 0;
     s.capture_started = false;
@@ -1714,84 +1853,298 @@ bool attach_metal_device(uintptr_t device_handle) noexcept {
   return true;
 }
 
-void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
-                                      double gpu_start_sec, double gpu_end_sec,
-                                      bool ok) noexcept {
-  if (!enabled()) return;
+bool gpu_enabled() noexcept {
+  const Session& s = session();
+  return enabled() && s.gpu_active.load(std::memory_order_acquire) &&
+         (s.category_mask & (uint32_t{1} << static_cast<uint8_t>(Category::Gpu))) != 0u;
+}
+
+bool gpu_stage_enabled() noexcept {
+  const Session& s = session();
+  return gpu_enabled() &&
+         s.gpu_level.load(std::memory_order_acquire) == trace::gpu::Level::EncoderStage;
+}
+
+uint64_t next_gpu_observation_id() noexcept {
+  uint64_t id = nextGpuObservationId.fetch_add(1u, std::memory_order_relaxed);
+  if (id == 0u) id = nextGpuObservationId.fetch_add(1u, std::memory_order_relaxed);
+  return id;
+}
+
+uint64_t begin_gpu_command_buffer(uint64_t queue_owner, uint64_t work_id,
+                                 uint64_t cb_id) noexcept {
   Session& s = session();
-  if (!s.gpu_active.load(std::memory_order_acquire)) return;
-  if (!ok || !(gpu_start_sec > 0.0) || !(gpu_end_sec > gpu_start_sec)) return;
-  const uint64_t start_ns = static_cast<uint64_t>(gpu_start_sec * 1.0e9);
-  const uint64_t end_ns = static_cast<uint64_t>(gpu_end_sec * 1.0e9);
-  if (end_ns <= start_ns) return;
-  const uint64_t dev_gen = s.gpu_device_generation.load(std::memory_order_acquire);
-  const uint64_t res_ns = clock_resolution_ns();
+  if (!gpu_enabled()) return 0u;
+  const uint64_t generation = captureAdmissionGeneration(s.admission_gate);
+  if (!generation) return 0u;
+  const TraceState state = s.state.load(std::memory_order_acquire);
+  if (!tryAcquireWriter(s.admission_gate, state, generation)) return 0u;
+  if (!gpu_enabled() || generation != s.generation.load(std::memory_order_acquire)) {
+    releaseWriter(s.admission_gate);
+    return 0u;
+  }
+  const uint64_t capacity = s.gpu_capacity
+                                ? std::min<uint64_t>(s.gpu_capacity, trace::gpu::kMaxSamples)
+                                : trace::gpu::kMaxSamples;
+  uint64_t pending = s.gpu_pending_callbacks.load(std::memory_order_relaxed);
+  while (pending < capacity) {
+    if (s.gpu_pending_callbacks.compare_exchange_weak(pending, pending + 1u,
+                                                      std::memory_order_acq_rel,
+                                                      std::memory_order_relaxed)) {
+      for (GpuLeaseEntry& entry : s.gpu_leases) {
+        uint8_t free = 0u;
+        if (!entry.state.compare_exchange_strong(free, 1u, std::memory_order_acq_rel,
+                                                 std::memory_order_relaxed))
+          continue;
+        entry.generation.store(generation, std::memory_order_relaxed);
+        entry.queue.store(queue_owner, std::memory_order_relaxed);
+        entry.work.store(work_id, std::memory_order_relaxed);
+        entry.commandBuffer.store(cb_id, std::memory_order_relaxed);
+        entry.state.store(2u, std::memory_order_release);
+        return generation;
+      }
+      s.gpu_pending_callbacks.fetch_sub(1u, std::memory_order_release);
+      s.gpu_lost_capacity.fetch_add(1u, std::memory_order_relaxed);
+      releaseWriter(s.admission_gate);
+      return 0u;
+    }
+  }
+  s.gpu_lost_capacity.fetch_add(1u, std::memory_order_relaxed);
+  releaseWriter(s.admission_gate);
+  return 0u;
+}
+
+void end_gpu_command_buffer(uint64_t generation, uint64_t queue_owner, uint64_t work_id,
+                            uint64_t cb_id, double gpu_start_sec, double gpu_end_sec,
+                            bool ok) noexcept {
+  Session& s = session();
+  if (!generation || generation != s.generation.load(std::memory_order_acquire)) {
+    return;
+  }
+  GpuLeaseEntry* lease = nullptr;
+  for (GpuLeaseEntry& candidate : s.gpu_leases) {
+    if (candidate.state.load(std::memory_order_acquire) != 2u ||
+        candidate.generation.load(std::memory_order_relaxed) != generation ||
+        candidate.queue.load(std::memory_order_relaxed) != queue_owner ||
+        candidate.work.load(std::memory_order_relaxed) != work_id ||
+        candidate.commandBuffer.load(std::memory_order_relaxed) != cb_id)
+      continue;
+    uint8_t active = 2u;
+    if (candidate.state.compare_exchange_strong(active, 3u, std::memory_order_acq_rel,
+                                                std::memory_order_relaxed)) {
+      if (candidate.generation.load(std::memory_order_relaxed) != generation ||
+          candidate.queue.load(std::memory_order_relaxed) != queue_owner ||
+          candidate.work.load(std::memory_order_relaxed) != work_id ||
+          candidate.commandBuffer.load(std::memory_order_relaxed) != cb_id) {
+        candidate.state.store(2u, std::memory_order_release);
+        continue;
+      }
+      lease = &candidate;
+      break;
+    }
+  }
+  if (!lease) {
+    // A duplicate can be delayed across rearm after the first generation check.
+    // Attribute rejection only while holding admission for that generation.
+    if (tryAcquireWriter(s.admission_gate, s.state.load(std::memory_order_acquire), generation)) {
+      WriterLease writer{s.admission_gate};
+      s.gpu_stale.fetch_add(1u, std::memory_order_relaxed);
+    }
+    return;
+  }
+  struct PendingRelease {
+    Session& session;
+    GpuLeaseEntry& lease;
+    ~PendingRelease() {
+      lease.state.store(0u, std::memory_order_release);
+      session.gpu_pending_callbacks.fetch_sub(1u, std::memory_order_release);
+      releaseWriter(session.admission_gate);
+    }
+  } release{s, *lease};
+  const TraceEvent completionDequeue{
+      .timestamp_ns = now_ns(),
+      .work_id = cb_id,
+      .arg0 = queue_owner,
+      .related_owner_id = queue_owner,
+      .event_id = static_cast<uint16_t>(EventId::CompletionDequeue),
+      .category = static_cast<uint8_t>(Category::Completion),
+      .phase = static_cast<uint8_t>(Phase::Instant)};
+  (void)emit_batch_for_generation(std::span<const TraceEvent>(&completionDequeue, 1), generation,
+                                  0u, false, true);
+  if (!ok || !(gpu_start_sec > 0.0) || !(gpu_end_sec > gpu_start_sec)) {
+    s.gpu_invalid.fetch_add(1u, std::memory_order_relaxed);
+    return;
+  }
+  const long double startValue = static_cast<long double>(gpu_start_sec) * 1.0e9L;
+  const long double endValue = static_cast<long double>(gpu_end_sec) * 1.0e9L;
+  if (startValue > static_cast<long double>(UINT64_MAX) ||
+      endValue > static_cast<long double>(UINT64_MAX)) {
+    s.gpu_invalid.fetch_add(1u, std::memory_order_relaxed);
+    return;
+  }
+  const uint64_t startNs = static_cast<uint64_t>(startValue);
+  const uint64_t endNs = static_cast<uint64_t>(endValue);
+  if (endNs <= startNs) {
+    s.gpu_invalid.fetch_add(1u, std::memory_order_relaxed);
+    return;
+  }
+  const uint64_t deviceGeneration = s.gpu_device_generation.load(std::memory_order_acquire);
+  const uint64_t resolutionNs = clock_resolution_ns();
   TraceEvent pair[2]{};
-  pair[0].timestamp_ns = start_ns;
+  pair[0].timestamp_ns = startNs;
   pair[0].work_id = work_id;
   pair[0].scope_id = cb_id;
-  pair[0].arg0 = queue_owner;
+  pair[0].arg0 = cb_id;
   pair[0].related_owner_id = queue_owner;
-  pair[0].device_generation = dev_gen;
+  pair[0].device_generation = deviceGeneration;
   pair[0].lane_id = queue_owner;
-  pair[0].source_timestamp = start_ns;
+  pair[0].source_timestamp = startNs;
   pair[0].source_clock_id = trace::gpu::kMachAbsoluteTimeClockId;
-  pair[0].calibration_id = 1u;
+  pair[0].calibration_id = next_gpu_observation_id();
   pair[0].calibration_scale = 1.0;
   pair[0].calibration_offset = 0.0;
-  pair[0].calibration_resolution_ns = res_ns;
+  pair[0].calibration_resolution_ns = resolutionNs;
+  pair[0].calibration_source_first = startNs;
+  pair[0].calibration_host_first_ns = startNs;
+  pair[0].calibration_source_second = endNs;
+  pair[0].calibration_host_second_ns = endNs;
+  pair[0].calibration_valid_begin = startNs;
+  pair[0].calibration_valid_end = endNs;
   pair[0].event_id = static_cast<uint16_t>(EventId::GpuCommandBufferBegin);
   pair[0].category = static_cast<uint8_t>(Category::Gpu);
   pair[0].phase = static_cast<uint8_t>(Phase::Begin);
-
   pair[1] = pair[0];
-  pair[1].timestamp_ns = end_ns;
-  pair[1].source_timestamp = end_ns;
+  pair[1].timestamp_ns = endNs;
+  pair[1].source_timestamp = endNs;
   pair[1].event_id = static_cast<uint16_t>(EventId::GpuCommandBufferEnd);
   pair[1].phase = static_cast<uint8_t>(Phase::End);
-
-  s.gpu_valid_samples.fetch_add(1u, std::memory_order_relaxed);
-  if (emit_batch(std::span<const TraceEvent>(pair, 2))) {
-    s.gpu_calibrated_samples.fetch_add(1u, std::memory_order_relaxed);
+  if (!emit_batch_for_generation(std::span<const TraceEvent>(pair, 2), generation, 0u, false,
+                                true)) {
+    s.gpu_lost_capacity.fetch_add(1u, std::memory_order_relaxed);
+    return;
   }
+  s.gpu_valid_samples.fetch_add(1u, std::memory_order_relaxed);
+  s.gpu_calibrated_samples.fetch_add(1u, std::memory_order_relaxed);
+}
+
+void record_gpu_stage_boundary_sample(uint64_t generation, uint64_t queue_owner,
+                                      uint64_t work_id, uint64_t cb_id, uint64_t stage_id,
+                                      uint32_t stage_kind, uint64_t start_ticks,
+                                      uint64_t end_ticks, bool ok,
+                                      const trace::gpu::Calibration& calibration) noexcept {
+  Session& s = session();
+  if (!generation || generation != s.generation.load(std::memory_order_acquire)) {
+    return;
+  }
+  bool admitted = false;
+  for (const GpuLeaseEntry& lease : s.gpu_leases) {
+    if (lease.state.load(std::memory_order_acquire) == 2u &&
+        lease.generation.load(std::memory_order_relaxed) == generation &&
+        lease.queue.load(std::memory_order_relaxed) == queue_owner &&
+        lease.work.load(std::memory_order_relaxed) == work_id &&
+        lease.commandBuffer.load(std::memory_order_relaxed) == cb_id &&
+        lease.state.load(std::memory_order_acquire) == 2u) {
+      admitted = true;
+      break;
+    }
+  }
+  if (!admitted) {
+    if (tryAcquireWriter(s.admission_gate, s.state.load(std::memory_order_acquire), generation)) {
+      WriterLease writer{s.admission_gate};
+      s.gpu_stage_stale.fetch_add(1u, std::memory_order_relaxed);
+    }
+    return;
+  }
+  s.gpu_stage_samples.fetch_add(1u, std::memory_order_relaxed);
+  if (!ok || !start_ticks || end_ticks <= start_ticks || !calibration.valid ||
+      calibration.sourceClockId != trace::gpu::kMetalGpuCounterClockId ||
+      calibration.hostClockId != trace::gpu::kMachAbsoluteTimeClockId ||
+      start_ticks < calibration.validBegin || end_ticks > calibration.validEnd ||
+      !std::isfinite(calibration.scale) || calibration.scale <= 0.0 ||
+      !std::isfinite(calibration.offset)) {
+    s.gpu_stage_invalid.fetch_add(1u, std::memory_order_relaxed);
+    return;
+  }
+  const long double startMapped = static_cast<long double>(calibration.scale) * start_ticks +
+                                  calibration.offset;
+  const long double endMapped = static_cast<long double>(calibration.scale) * end_ticks +
+                                calibration.offset;
+  if (!(startMapped > 0.0L) || endMapped <= startMapped ||
+      endMapped > static_cast<long double>(UINT64_MAX)) {
+    s.gpu_stage_invalid.fetch_add(1u, std::memory_order_relaxed);
+    return;
+  }
+  const uint64_t startNs = static_cast<uint64_t>(startMapped);
+  const uint64_t endNs = static_cast<uint64_t>(endMapped);
+  if (endNs <= startNs) {
+    s.gpu_stage_invalid.fetch_add(1u, std::memory_order_relaxed);
+    return;
+  }
+  TraceEvent pair[2]{};
+  pair[0].timestamp_ns = startNs;
+  pair[0].work_id = work_id;
+  pair[0].scope_id = stage_id;
+  pair[0].arg0 = cb_id;
+  pair[0].arg1 = stage_kind;
+  pair[0].related_owner_id = queue_owner;
+  pair[0].device_generation = s.gpu_device_generation.load(std::memory_order_acquire);
+  pair[0].lane_id = queue_owner;
+  pair[0].source_timestamp = start_ticks;
+  pair[0].source_clock_id = calibration.sourceClockId;
+  pair[0].clock_frequency = calibration.sourceClockFrequency;
+  pair[0].calibration_id = calibration.mappingId;
+  pair[0].calibration_scale = calibration.scale;
+  pair[0].calibration_offset = calibration.offset;
+  pair[0].calibration_source_first = calibration.firstSourceObservation;
+  pair[0].calibration_host_first_ns = calibration.firstHostObservationNs;
+  pair[0].calibration_source_second = calibration.secondSourceObservation;
+  pair[0].calibration_host_second_ns = calibration.secondHostObservationNs;
+  pair[0].calibration_valid_begin = calibration.validBegin;
+  pair[0].calibration_valid_end = calibration.validEnd;
+  pair[0].calibration_resolution_ns = calibration.uncertaintyNs;
+  pair[0].uncertainty_ns = calibration.uncertaintyNs;
+  pair[0].event_id = static_cast<uint16_t>(EventId::GpuStageBegin);
+  pair[0].category = static_cast<uint8_t>(Category::Gpu);
+  pair[0].phase = static_cast<uint8_t>(Phase::Begin);
+  pair[1] = pair[0];
+  pair[1].timestamp_ns = endNs;
+  pair[1].source_timestamp = end_ticks;
+  pair[1].event_id = static_cast<uint16_t>(EventId::GpuStageEnd);
+  pair[1].phase = static_cast<uint8_t>(Phase::End);
+  if (!emit_batch_for_generation(std::span<const TraceEvent>(pair, 2), generation, 0u, false,
+                                true)) {
+    s.gpu_stage_lost_capacity.fetch_add(1u, std::memory_order_relaxed);
+  } else {
+    s.gpu_stage_resolved.fetch_add(1u, std::memory_order_relaxed);
+  }
+}
+
+void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
+                                      double gpu_start_sec, double gpu_end_sec,
+                                      bool ok) noexcept {
+  const uint64_t generation = begin_gpu_command_buffer(queue_owner, work_id, cb_id);
+  if (generation)
+    end_gpu_command_buffer(generation, queue_owner, work_id, cb_id, gpu_start_sec, gpu_end_sec,
+                           ok);
 }
 
 void record_gpu_stage_boundary_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
                                       uint32_t stage_kind, uint64_t start_ticks,
                                       uint64_t end_ticks, bool ok) noexcept {
-  if (!enabled()) return;
+  (void)queue_owner;
+  (void)work_id;
+  (void)cb_id;
+  (void)stage_kind;
+  (void)start_ticks;
+  (void)end_ticks;
+  if (!ok || !gpu_enabled()) return;
   Session& s = session();
-  if (!s.gpu_active.load(std::memory_order_acquire)) return;
-  if (!ok || start_ticks == 0u || end_ticks <= start_ticks) return;
-  const uint64_t dev_gen = s.gpu_device_generation.load(std::memory_order_acquire);
-  const uint64_t res_ns = clock_resolution_ns();
-  TraceEvent pair[2]{};
-  pair[0].timestamp_ns = start_ticks;
-  pair[0].work_id = work_id;
-  pair[0].scope_id = cb_id;
-  pair[0].arg0 = queue_owner;
-  pair[0].arg1 = stage_kind;
-  pair[0].related_owner_id = queue_owner;
-  pair[0].device_generation = dev_gen;
-  pair[0].lane_id = queue_owner;
-  pair[0].source_timestamp = start_ticks;
-  pair[0].source_clock_id = trace::gpu::kMetalGpuCounterClockId;
-  pair[0].calibration_id = 0u;
-  pair[0].calibration_scale = 1.0;
-  pair[0].calibration_offset = 0.0;
-  pair[0].calibration_resolution_ns = res_ns;
-  pair[0].event_id = static_cast<uint16_t>(EventId::GpuStageBegin);
-  pair[0].category = static_cast<uint8_t>(Category::Gpu);
-  pair[0].phase = static_cast<uint8_t>(Phase::Begin);
-
-  pair[1] = pair[0];
-  pair[1].timestamp_ns = end_ticks;
-  pair[1].source_timestamp = end_ticks;
-  pair[1].event_id = static_cast<uint16_t>(EventId::GpuStageEnd);
-  pair[1].phase = static_cast<uint8_t>(Phase::End);
-
-  s.gpu_valid_samples.fetch_add(1u, std::memory_order_relaxed);
-  (void)emit_batch(std::span<const TraceEvent>(pair, 2));
+  const uint64_t generation = captureAdmissionGeneration(s.admission_gate);
+  if (!generation) return;
+  if (tryAcquireWriter(s.admission_gate, s.state.load(std::memory_order_acquire), generation)) {
+    WriterLease writer{s.admission_gate};
+    s.gpu_stage_invalid.fetch_add(1u, std::memory_order_relaxed);
+  }
 }
 
 void counter(Category category, Metric metric, uint64_t value, uint64_t owner,

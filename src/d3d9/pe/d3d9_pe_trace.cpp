@@ -22,6 +22,12 @@ struct PeTraceThreadState {
   uint64_t lastSessionGeneration = 0;
   Dxmt9PeTracePointBracket pendingBegin{};
   uint64_t pendingSourceOrder = 0;
+  struct WaitScope {
+    Dxmt9PeTracePointBracket begin{};
+    uint64_t token = 0;
+    uint32_t beginKind = 0;
+  } waitScopes[8]{};
+  uint32_t waitDepth = 0;
   bool identityValid = false;
 };
 
@@ -321,6 +327,92 @@ void dxmt9PeTraceChunkEnd(D9CDevice* device) noexcept {
   const auto transition = dxmt9PeTraceTransitionReceipt(state.droppedBatchCount, action);
   state.droppedBatchCount = transition.droppedBatchCount;
   SetLastError(priorError);
+}
+
+uint64_t dxmt9PeTraceWaitBegin(D9CDevice* device, uint32_t eventKind) noexcept {
+  if (eventKind != D9C_TRACE_EVENT_RING_WAIT_BEGIN &&
+      eventKind != D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN) {
+    return 0u;
+  }
+  const DWORD savedError = GetLastError();
+  PeTraceThreadState& state = threadState();
+  if (!state.identityValid || state.waitDepth >= 8u) {
+    noteDrop(state);
+    SetLastError(savedError);
+    return 0u;
+  }
+  Dxmt9PeTracePointBracket begin = samplePoint(device);
+  if (begin.disabled || begin.sessionGeneration == 0u || begin.nativeThreadId == 0u) {
+    SetLastError(savedError);
+    return 0u;
+  }
+  if (state.lastSessionGeneration != begin.sessionGeneration) {
+    state.droppedBatchCount = 0u;
+    state.lastSessionGeneration = begin.sessionGeneration;
+  }
+  const uint64_t token = peTraceSourceOrder.fetch_add(1u, std::memory_order_relaxed);
+  if (token == 0u || token > (UINT64_MAX - 1u) / 2u) {
+    noteDrop(state);
+    SetLastError(savedError);
+    return 0u;
+  }
+  state.waitScopes[state.waitDepth++] = {begin, token, eventKind};
+  SetLastError(savedError);
+  return token;
+}
+
+void dxmt9PeTraceWaitEnd(D9CDevice* device, uint64_t token) noexcept {
+  if (token == 0u) return;
+  const DWORD savedError = GetLastError();
+  PeTraceThreadState& state = threadState();
+  if (state.waitDepth == 0u || state.waitScopes[state.waitDepth - 1u].token != token) {
+    noteDrop(state);
+    SetLastError(savedError);
+    return;
+  }
+  const auto scope = state.waitScopes[--state.waitDepth];
+  state.waitScopes[state.waitDepth] = {};
+  const Dxmt9PeTracePointBracket end = samplePoint(device);
+  const uint32_t endKind = scope.beginKind == D9C_TRACE_EVENT_RING_WAIT_BEGIN
+                               ? D9C_TRACE_EVENT_RING_WAIT_END
+                               : D9C_TRACE_EVENT_UPLOAD_WAIT_END;
+  if (!state.identityValid || end.disabled || scope.begin.generationMismatch ||
+      end.generationMismatch || scope.begin.sessionGeneration == 0u ||
+      scope.begin.sessionGeneration != end.sessionGeneration ||
+      scope.begin.nativeThreadId == 0u || scope.begin.nativeThreadId != end.nativeThreadId ||
+      scope.begin.qpcTicks == 0u || end.qpcTicks < scope.begin.qpcTicks) {
+    noteDrop(state);
+    SetLastError(savedError);
+    return;
+  }
+
+  D9CTraceBatch batch{};
+  batch.structSize = static_cast<uint32_t>(sizeof(batch));
+  batch.version = D9C_TRACE_BATCH_VERSION;
+  batch.eventCount = D9C_TRACE_BATCH_MAX_EVENTS;
+  batch.guestProcessId = state.processId;
+  batch.guestThreadId = state.threadId;
+  batch.processCreateTime100ns = state.processCreateTime100ns;
+  batch.threadCreateTime100ns = state.threadCreateTime100ns;
+  batch.qpcFrequency = state.qpcFrequency;
+  batch.sessionGeneration = scope.begin.sessionGeneration;
+  batch.nativeThreadId = scope.begin.nativeThreadId;
+  batch.events[0] = {scope.begin.qpcTicks, token, token, scope.begin.hostBeforeNs,
+                     scope.begin.hostAfterNs, scope.begin.hostResolutionNs,
+                     scope.beginKind, 0u};
+  batch.events[1] = {end.qpcTicks, token, token, end.hostBeforeNs, end.hostAfterNs,
+                     end.hostResolutionNs, endKind, 0u};
+  if (!scope.begin.present || !end.present) noteDrop(state);
+  batch.droppedBatchCount = state.droppedBatchCount;
+  D9CTraceBatchReceipt receipt{};
+  receipt.structSize = static_cast<uint32_t>(sizeof(receipt));
+  receipt.version = D9C_TRACE_BATCH_VERSION;
+  const int32_t transportStatus = dxmt9c_device_trace_batch(device, &batch, &receipt);
+  const bool receiptValid = dxmt9c_trace_batch_receipt_validate(&receipt) == 0u;
+  const auto action = dxmt9PeTraceReceiptAction(transportStatus, receiptValid, receipt.status);
+  state.droppedBatchCount = dxmt9PeTraceTransitionReceipt(state.droppedBatchCount, action)
+                                .droppedBatchCount;
+  SetLastError(savedError);
 }
 
 namespace {

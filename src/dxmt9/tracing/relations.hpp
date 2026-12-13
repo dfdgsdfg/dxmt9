@@ -11,7 +11,9 @@ namespace dxmt9::tracing::detail {
 enum class RelationType : uint8_t {
   ReplayToQueue,
   QueueToEncode,
+  EncodeToSubmit,
   SubmitToGpuCommandBuffer,
+  SubmitToCompletion,
 };
 
 struct TraceRelation {
@@ -30,6 +32,10 @@ struct RelationDiagnostics {
   uint64_t unmatched_encode_begin = 0;
   uint64_t unmatched_submit_begin = 0;
   uint64_t ambiguous_submit_begin = 0;
+  uint64_t unmatched_submit_member = 0;
+  uint64_t ambiguous_submit_member = 0;
+  uint64_t unmatched_completion_dequeue = 0;
+  uint64_t ambiguous_completion_dequeue = 0;
   uint64_t unmatched_gpu_command_buffer = 0;
   uint64_t ambiguous_gpu_command_buffer = 0;
   uint64_t duplicate_source_records = 0;

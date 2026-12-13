@@ -15,6 +15,7 @@
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "../shader/dxmt9_draw_state.hpp"
 #include "../shader/dxmt9_vertex_descriptor.hpp"
+#include "../tracing/dxmt9_trace_gpu.hpp"
 #include "config/config.hpp"
 
 #include <array>
@@ -497,6 +498,7 @@ private:
                                             std::vector<VisibilityBufferSlice>&& buffers) noexcept;
 
   static constexpr std::size_t kTimestampSlotsPerHeap = 256u;
+  static constexpr std::size_t kMaxStageBoundarySamples = 128u;
   struct TimestampHeapPool {
     std::mutex mutex;
     std::vector<void*> freeList;  // retained id<MTL4CounterHeap>
@@ -512,6 +514,7 @@ private:
     void* heap = nullptr;  // borrowed from cbTimestampHeaps_ for this CB
     std::size_t startSlot = 0u;
     std::size_t endSlot = 0u;
+    std::uint64_t stageId = 0u;
     std::uint32_t stageKind = 1u;  // 1 = RenderPass, 2 = Blit/Compute
   };
   std::shared_ptr<TimestampHeapPool> timestampHeapPool_ = std::make_shared<TimestampHeapPool>();
@@ -523,6 +526,9 @@ private:
   std::vector<StageBoundarySample> stageBoundarySamples_;
   void* activePassStageHeap_ = nullptr;
   std::size_t activePassStageStartSlot_ = 0u;
+  std::uint64_t activePassStageId_ = 0u;
+  std::uint64_t activeCbTraceId_ = 0u;
+  std::uint64_t activeCbLastMemberSeq_ = 0u;
   bool ensureCbTimestampHeap();
   void recordTimestampQuery(query::TimestampResultRef result, bool inPass,
                             std::uint64_t fallbackSeq) noexcept;
@@ -532,7 +538,11 @@ private:
       const std::shared_ptr<TimestampHeapPool>& pool, std::vector<void*>&& heaps,
       const std::vector<TimestampContribution>& contributions,
       const std::vector<StageBoundarySample>& stageSamples, std::uint64_t queueOwner,
-      std::uint64_t seq, std::uint64_t cbTraceId, bool completedOk) noexcept;
+      std::uint64_t seq, std::uint64_t cbTraceId, std::uint64_t traceGeneration,
+      const trace::gpu::Calibration& calibration, bool completedOk,
+      double gpuStartSec = 0.0, double gpuEndSec = 0.0) noexcept;
+  std::uint64_t ensureActiveCbTraceId() noexcept;
+  void recordActiveCbMember(std::uint64_t seq) noexcept;
   static void pinInlineStagingResidency(ResidencySetTracker& residency,
                                         const resources::Pool::StagingCopy& sc) noexcept;
   static void unpinInlineStagingResidency(
@@ -646,6 +656,10 @@ private:
     std::uint64_t seq = 0u;
     std::uint64_t ordinal = 0u;
     std::uint64_t cbTraceId = 0u;
+    std::uint64_t gpuTraceGeneration = 0u;
+    std::uint64_t gpuTraceQueueOwner = 0u;
+    bool hasGpuTraceAnchor = false;
+    trace::gpu::ClockAnchor gpuTraceAnchor{};
     PrefixFailLatch* prefixFailed = nullptr;
     std::shared_ptr<VisibilityBufferPool> visPool;
     std::shared_ptr<TimestampHeapPool> tsPool;
@@ -662,6 +676,8 @@ private:
 
   CbCompletionPayload* acquireCbCompletionPayload(CbCompletionKind kind) noexcept;
   void releaseCbCompletionPayload(CbCompletionPayload* payload) noexcept;
+  void prepareGpuTrace(CbCompletionPayload* payload, std::uint64_t seq) noexcept;
+  void abandonGpuTrace(CbCompletionPayload* payload) noexcept;
   static void onCbCompleted(void* userData, bool ok, double gpuStart, double gpuEnd) noexcept;
 };
 

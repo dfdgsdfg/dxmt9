@@ -5,6 +5,7 @@
 #include <limits>
 #include <mutex>
 #include "device_c_direct_wire_ingress.hpp"
+#include "tracing/dxmt9_trace_bindings.hpp"
 #include "log/log.hpp"
 
 #ifdef __APPLE__
@@ -848,6 +849,15 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
                             std::uint64_t* outPresentOrdinal, Prepare prepare,
                             DirectWireWarmPinCache* warmPinCache = nullptr,
                             std::uint64_t* outPresentOrdInternal = nullptr) noexcept {
+  tracing::TraceScope replay;
+  std::uint64_t traceWork = 0u;
+  if (tracing::enabled()) {
+    traceWork = tracing::next_observation_id();
+    replay = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Replay),
+                                static_cast<std::uint16_t>(tracing::EventId::ReplayBegin),
+                                static_cast<std::uint16_t>(tracing::EventId::ReplayEnd),
+                                0u, traceWork, tracing::owner_id(&queue));
+  }
   direct_wire::ValidatedWireChunk owned;
   queue.recycleRetiredChunkVectors(owned);
   thread_local QueryIssueBatch queryIssues;
@@ -887,6 +897,13 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
       status = DirectWireIngressStatus::QueueRejected;
       break;
     }
+    tracing::TraceScope wait;
+    if (tracing::enabled()) {
+      wait = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                                static_cast<std::uint16_t>(tracing::EventId::RingWaitBegin),
+                                static_cast<std::uint16_t>(tracing::EventId::RingWaitEnd),
+                                0u, traceWork, tracing::owner_id(&queue));
+    }
     pool->waitForFreeSlot(std::chrono::milliseconds(1));
   }
   if (status == DirectWireIngressStatus::Accepted) {
@@ -903,6 +920,11 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
       *outPresentOrdInternal = outPresentOrdinal ? *outPresentOrdinal : localPresentOrdinal;
     }
     if (status == DirectWireIngressStatus::Accepted) {
+      if (tracing::enabled() && traceWork != 0u) {
+        const auto owner = tracing::owner_id(&queue);
+        tracing::observe(tracing::Category::Replay, tracing::EventId::ReplayPublish,
+                         owner, traceWork, admittedSeq, tracing::Phase::Instant, owner);
+      }
       queryBatchScope.admittedSeq = admittedSeq;
       queryBatchScope.accepted = true;
       queryBatchScope.finishNow();
@@ -983,6 +1005,13 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
   const CommandChunkEnvelope envelope{chunk.version, chunk.recordCount, chunk.handleCount,
                                       chunk.producerIdentity};
   const auto blob = directSpan(chunk.records, chunk.recordBytes);
+  tracing::TraceScope ingress;
+  if (tracing::enabled()) {
+    ingress = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Import),
+                                 static_cast<std::uint16_t>(tracing::EventId::ImportBegin),
+                                 static_cast<std::uint16_t>(tracing::EventId::ImportEnd),
+                                 0u, tracing::next_observation_id(), tracing::owner_id(&queue));
+  }
   ImportedChunkView view;
   if (!validateCommandChunk(blob, envelope, &view).valid()) return core::D3DERR_INVALIDCALL;
   std::uint64_t observedPresentOrd = 0u;
@@ -1061,6 +1090,13 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     std::byte* slotPtr = reinterpret_cast<std::byte*>(
         ring->data + static_cast<std::size_t>(slotIndex) * ring->slotCapacity);
     const std::span<const std::byte> blob(slotPtr, wireBytes);
+    tracing::TraceScope ingress;
+    if (tracing::enabled()) {
+      ingress = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Import),
+                                   static_cast<std::uint16_t>(tracing::EventId::ImportBegin),
+                                   static_cast<std::uint16_t>(tracing::EventId::ImportEnd),
+                                   0u, cons + 1u, tracing::owner_id(&queue));
+    }
     const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, slotMeta.recordCount,
                                         slotMeta.handleCount, slotMeta.producerIdentity};
     const bool isPayloadFirst = (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST) != 0u;

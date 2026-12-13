@@ -192,7 +192,7 @@ OBSERVATION_FIELDS = (
 )
 
 OBSERVATION_COUNTER_QUERY = """
-SELECT c.ts, tr.name AS track_name, a.key, a.display_value AS value
+SELECT c.ts, tr.name AS track_name, a.key, hex(a.display_value) AS value_hex
 FROM counter c JOIN track tr ON tr.id = c.track_id
 JOIN args a ON a.arg_set_id = c.arg_set_id
 WHERE a.key IN ('debug.observation_source', 'debug.observation_record',
@@ -219,7 +219,7 @@ SELECT s.ts, s.dur, s.name,
        CASE WHEN tt.id IS NOT NULL THEN 'thread'
             WHEN pt.id IS NOT NULL THEN 'process' ELSE 'other' END AS track_kind,
        th.tid AS tid, COALESCE(p_thread.pid, p_process.pid) AS pid,
-       a.key, a.display_value AS value
+       a.key, hex(a.display_value) AS value_hex
 FROM slice s JOIN args a ON a.arg_set_id = s.arg_set_id
 LEFT JOIN thread_track tt ON tt.id = s.track_id
 LEFT JOIN thread th ON th.utid = tt.utid
@@ -227,7 +227,7 @@ LEFT JOIN process p_thread ON p_thread.upid = th.upid
 LEFT JOIN process_track pt ON pt.id = s.track_id
 LEFT JOIN process p_process ON p_process.upid = pt.upid
 WHERE a.key GLOB 'debug.*'
-ORDER BY s.ts, s.dur, s.name, track_kind, pid, tid, a.key, value
+ORDER BY s.ts, s.dur, s.name, track_kind, pid, tid, a.key, a.display_value
 """
 
 DIAGNOSTIC_QUERY = """
@@ -260,6 +260,15 @@ def _first_csv(stdout: str) -> dict[str, str]:
 
 def _csv_rows(stdout: str) -> list[dict[str, str]]:
     return list(csv.DictReader(io.StringIO(stdout.strip())))
+
+
+def _annotation_value(row: dict[str, str]) -> str:
+    # The pinned shell's CSV output does not escape embedded quotes reliably.
+    # Transfer annotation bytes as SQL hex, then decode without altering data.
+    try:
+        return bytes.fromhex(row["value_hex"]).decode("utf-8")
+    except (KeyError, ValueError, UnicodeDecodeError) as exc:
+        raise ConsumerError("invalid hex-encoded Trace Processor annotation") from exc
 
 
 def _counter_integer(value: str) -> int:
@@ -502,6 +511,37 @@ def derive_expected(bundle: dict[str, Any]) -> dict[str, Any]:
                         (relation.get("target_id") is not None and
                          str(relation["target_id"]) != sequence_id)):
                     raise ConsumerError("queue-to-encode flow lacks exact queue/sequence binding")
+            elif relation["type"] == "encoded_in" and (source_code, target_code) == ("6", "26"):
+                evidence = event_by_id.get(relation.get("evidence_event"))
+                evidence_attrs = evidence.get("attrs", {}) if evidence else {}
+                evidence_code = str(evidence_attrs.get("event_type",
+                    evidence_attrs.get("event_code", "")))
+                queue_id = str(target_attrs.get("owner_id", "0"))
+                command_buffer = str(target_attrs.get("work_id", "0"))
+                if (evidence_code != "13" or queue_id in ("", "0") or
+                        command_buffer in ("", "0") or
+                        str(source_attrs.get("owner_id", "0")) in ("", "0") or
+                        str(source_attrs.get("work_id", "0")) in ("", "0") or
+                        str(evidence_attrs.get("owner_id", "")) != str(source_attrs.get("owner_id", "")) or
+                        str(evidence_attrs.get("work_id", "")) != str(source_attrs.get("work_id", "")) or
+                        str(evidence_attrs.get("relation_queue_identity", "")) != queue_id or
+                        str(evidence_attrs.get("related_id", "")) != command_buffer or
+                        (relation.get("source_id") is not None and
+                         str(relation["source_id"]) != queue_id) or
+                        (relation.get("target_id") is not None and
+                         str(relation["target_id"]) != command_buffer)):
+                    raise ConsumerError("encode-to-submit flow lacks exact membership binding")
+            elif relation["type"] == "observed_complete" and (source_code, target_code) == ("26", "14"):
+                queue_id = str(source_attrs.get("owner_id", "0"))
+                command_buffer = str(source_attrs.get("work_id", "0"))
+                if (queue_id in ("", "0") or command_buffer in ("", "0") or
+                        queue_id != str(target_attrs.get("owner_id", "")) or
+                        command_buffer != str(target_attrs.get("work_id", "")) or
+                        (relation.get("source_id") is not None and
+                         str(relation["source_id"]) != queue_id) or
+                        (relation.get("target_id") is not None and
+                         str(relation["target_id"]) != command_buffer)):
+                    raise ConsumerError("submit-to-completion flow lacks exact queue/command-buffer binding")
             elif relation["type"] == "submitted_in" and (source_code, target_code) == ("26", "18"):
                 queue_id = str(source_attrs.get("owner_id", "0"))
                 command_buffer = str(source_attrs.get("work_id", "0"))
@@ -623,7 +663,7 @@ def qualify_trace(trace: Path, *, tp: Path | None = None,
         "counter_rows": [{"ts": int(r["ts"]), "value": _counter_integer(r["value"]),
                           "track_name": r["track_name"]} for r in counter_rows],
         "observation_counter_rows": [{"ts": int(r["ts"]), "track_name": r["track_name"],
-                                      "key": r["key"], "value": r["value"]}
+                                      "key": r["key"], "value": _annotation_value(r)}
                                      for r in observation_counter_rows],
         "process_track_uuids": sorted(int(r["track_uuid"]) & ((1 << 64) - 1)
                                       for r in process_track_ids),
@@ -631,7 +671,7 @@ def qualify_trace(trace: Path, *, tp: Path | None = None,
                               "track_kind": r["track_kind"],
                               "tid": None if r["tid"] == "[NULL]" else int(r["tid"]),
                               "pid": None if r["pid"] == "[NULL]" else int(r["pid"]),
-                              "key": r["key"], "value": r["value"]}
+                              "key": r["key"], "value": _annotation_value(r)}
                              for r in annotation_rows]}
     diagnostics_text = _run_query(tp, trace, DIAGNOSTIC_QUERY).strip()
     diagnostics = [] if not diagnostics_text else list(csv.DictReader(io.StringIO(diagnostics_text)))

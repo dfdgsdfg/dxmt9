@@ -59,13 +59,16 @@ WAIT_SITES = {0: "query_receipt", 1: "resource_replay", 2: "buffer_lock",
 INT = re.compile(r"(?:0|[1-9][0-9]*)\Z")
 SIGNED_INT = re.compile(r"(?:0|-?[1-9][0-9]*)\Z")
 VALID_RELATIONS = {"contains", "publishes", "consumes", "waits_for",
-                   "submitted_in", "observed_complete", "caller_context",
+                   "submitted_in", "encoded_in", "observed_complete", "caller_context",
                    "annotates", "flow"}
-RELATION_REQUIREMENTS = {"replay_queue", "queue_encode", "submit_gpu"}
+RELATION_REQUIREMENTS = {"replay_queue", "queue_encode", "encode_submit", "submit_gpu",
+                         "submit_completion"}
 RELATION_DIAGNOSTICS = {
     "replay_queue": ("unmatched_replay_publish", "ambiguous_replay_publish"),
     "queue_encode": ("unmatched_queue_publish", "ambiguous_queue_publish",
                      "unmatched_encode_begin"),
+    "encode_submit": ("unmatched_submit_member", "ambiguous_submit_member"),
+    "submit_completion": ("unmatched_completion_dequeue", "ambiguous_completion_dequeue"),
     "submit_gpu": ("unmatched_submit_begin", "ambiguous_submit_begin",
                    "unmatched_gpu_command_buffer", "ambiguous_gpu_command_buffer"),
 }

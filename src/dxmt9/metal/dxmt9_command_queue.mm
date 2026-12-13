@@ -3,6 +3,7 @@
 
 #include "../resources/dxmt9_buffer_use_batch.hpp"
 #include "dxmt9_command_queue.hpp"
+#include "../tracing/dxmt9_trace_bindings.hpp"
 #include "dxmt9_direct_metal_backend_internal.hpp"
 #include "../metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"
@@ -70,6 +71,10 @@ CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
   pool_.setResidencySet(&residencySet_);
   pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, &residencySet_);
   initializer_ = std::make_unique<resources::Initializer>(*this, pool_, device_);
+  if (tracing::session_configured()) {
+    tracing::register_owner(this);
+    tracing::register_owner(&directEncodeQueue_);
+  }
   directEncodeThread_ = std::thread([this] { runDirectWireEncodeLoop(); });
 }
 CommandQueue::~CommandQueue() {
@@ -84,6 +89,8 @@ CommandQueue::~CommandQueue() {
   pool_.purgeAll();
   metal4_.reset();
   residencySet_.shutdown();
+  tracing::unregister_owner(&directEncodeQueue_);
+  tracing::unregister_owner(this);
 }
 void* CommandQueue::mapBuffer(core::BufferHandle handle, std::uint32_t flags) {
   const auto waitSeq = pool_.mapWaitSeqId(handle, flags);
@@ -110,6 +117,18 @@ query::EndReceipt CommandQueue::publishQueryEnd() noexcept {
   return {queryQueueIdentity_, p.lastAdmittedSeqId, 0};
 }
 query::Poll CommandQueue::pollQueryFence(const query::EndReceipt& receipt, bool flush) noexcept {
+  tracing::TraceScope trace;
+  if (flush && tracing::enabled()) {
+    trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                               static_cast<std::uint16_t>(tracing::EventId::QueryPollBegin),
+                               static_cast<std::uint16_t>(tracing::EventId::QueryPollEnd),
+                               0u, receipt.snapshot().sequence, tracing::owner_id(this));
+  } else if (!flush && tracing::enabled_detail()) {
+    trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Detail),
+                               static_cast<std::uint16_t>(tracing::EventId::QueryPollBegin),
+                               static_cast<std::uint16_t>(tracing::EventId::QueryPollEnd),
+                               0u, receipt.snapshot().sequence, tracing::owner_id(this));
+  }
   if (flush && receipt.valid() && receipt.prefix.queue == queryQueueIdentity_) {
     const auto targetSeq = receipt.snapshot().sequence;
     if (targetSeq != 0) {
@@ -136,6 +155,13 @@ void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32
   }
   perf::countPresentOrdinalBoundaryWait();
   const auto begin = std::chrono::steady_clock::now();
+  tracing::TraceScope trace;
+  if (tracing::enabled()) {
+    trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                               static_cast<std::uint16_t>(tracing::EventId::PresentWaitBegin),
+                               static_cast<std::uint16_t>(tracing::EventId::PresentWaitEnd),
+                               0u, target, tracing::owner_id(this));
+  }
   presentCompletedCv_.wait(lock, [&] {
     return completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
            stop_.load(std::memory_order_acquire);
@@ -265,6 +291,13 @@ bool CommandQueue::drainDirectEncodeQueue() {
           orphanBlitSubmitted_.load(std::memory_order_acquire)) {
     directEncodeQueue_.requestFlush();
     std::unique_lock lock(completionMutex_);
+    tracing::TraceScope trace;
+    if (tracing::enabled()) {
+      trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                                 static_cast<std::uint16_t>(tracing::EventId::ResourceWaitBegin),
+                                 static_cast<std::uint16_t>(tracing::EventId::ResourceWaitEnd),
+                                 0u, target, tracing::owner_id(this));
+    }
     presentCompletedCv_.wait(lock, [&] {
       return (completedSeqIdAcquire() >= target &&
               !orphanCbActive_.load(std::memory_order_acquire) &&
@@ -305,6 +338,13 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
   if (completedSeqIdAcquire() < waitSeq) {
     directEncodeQueue_.requestFlush();
     std::unique_lock lock(completionMutex_);
+    tracing::TraceScope trace;
+    if (tracing::enabled()) {
+      trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                                 static_cast<std::uint16_t>(tracing::EventId::ResourceWaitBegin),
+                                 static_cast<std::uint16_t>(tracing::EventId::ResourceWaitEnd),
+                                 0u, waitSeq, tracing::owner_id(this));
+    }
     presentCompletedCv_.wait(
         lock, [&] { return completedSeqIdAcquire() >= waitSeq || queryPendingTerminal_.load(); });
   }
@@ -313,6 +353,10 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
 
 void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
                                            bool succeeded) {
+  if (tracing::enabled()) {
+    tracing::observe(tracing::Category::Completion, tracing::EventId::Completion,
+                     tracing::owner_id(&directEncodeQueue_), seq);
+  }
   if (!succeeded) {
     {
       std::lock_guard lock(completionMutex_);
@@ -348,6 +392,12 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
   // Pool reclamation is independently thread-safe (HandleArena + HeapManager +
   // ResidencySetTracker) and runs outside both completionMutex_ and CommandQueue::mutex_.
   pool_.reclaimCompleted(seq);
+  if (tracing::enabled()) {
+    tracing::observe(tracing::Category::Completion, tracing::EventId::Retire,
+                     tracing::owner_id(&directEncodeQueue_), seq);
+    tracing::counter(tracing::Category::Queue, tracing::Metric::QueueCompleted, seq,
+                     tracing::owner_id(&directEncodeQueue_), seq);
+  }
 }
 
 void CommandQueue::resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults) {
@@ -527,6 +577,14 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
     } else {
       auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);
+      tracing::TraceScope encodeTrace;
+      if (tracing::enabled()) {
+        encodeTrace = tracing::TraceScope(
+            static_cast<std::uint8_t>(tracing::Category::Encode),
+            static_cast<std::uint16_t>(tracing::EventId::EncodeBegin),
+            static_cast<std::uint16_t>(tracing::EventId::EncodeEnd), 0u,
+            chunk.chunkSeqId, tracing::owner_id(&directEncodeQueue_));
+      }
       // Stamp before encoding can commit a tail CB and race its completion.
       // Captured backings, not the producer's possibly rotated active backing,
       // own versioned uses (ProducerMarkReclaim / SeqIdSafety).

@@ -1,4 +1,5 @@
 #include "dxmt9_direct_encode_queue.hpp"
+#include "../tracing/dxmt9_trace_bindings.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -31,6 +32,32 @@ constexpr std::int64_t kSharedRingSpinWindowUs = 100;
 thread_local DirectEncodeQueue* gWorkerDirectQueue = nullptr;
 thread_local DirectQueueItem* gWorkerDirectOut = nullptr;
 thread_local bool gWorkerTookDirect = false;
+
+tracing::TraceScope queueWaitScope(tracing::EventId begin, tracing::EventId end,
+                                   const DirectEncodeQueue* queue,
+                                   std::uint64_t workId = 0u) noexcept {
+  if (!tracing::enabled()) return {};
+  return tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                             static_cast<std::uint16_t>(begin),
+                             static_cast<std::uint16_t>(end), 0u,
+                             workId, tracing::owner_id(queue));
+}
+
+bool isUploadTask(const DirectQueueItem& item) noexcept {
+  return std::holds_alternative<DirectManagedMutationTask>(item.payload) ||
+         std::holds_alternative<DirectBufferUploadTask>(item.payload) ||
+         std::holds_alternative<DirectTextureUploadTask>(item.payload);
+}
+
+void recordQueuePublish(const DirectEncodeQueue* queue, std::uint64_t chunkSeqId) noexcept {
+  if (!tracing::enabled()) return;
+  (void)tracing::emit({.timestamp_ns = tracing::now_ns(),
+                       .work_id = chunkSeqId,
+                       .arg0 = tracing::owner_id(queue),
+                       .event_id = static_cast<std::uint16_t>(tracing::EventId::QueuePublish),
+                       .category = static_cast<std::uint8_t>(tracing::Category::Queue),
+                       .phase = static_cast<std::uint8_t>(tracing::Phase::Instant)});
+}
 }  // namespace
 
 DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
@@ -129,6 +156,8 @@ bool DirectEncodeQueue::waitAdmission(std::size_t bytes) {
   }
   std::unique_lock lock(mutex_);
   admissionWaitersAtomic_.fetch_add(1u, std::memory_order_seq_cst);
+  auto waitScope = queueWaitScope(tracing::EventId::RingWaitBegin,
+                                  tracing::EventId::RingWaitEnd, this);
   admissionCv_.wait(lock, [&] {
     const std::size_t qBytes = queuedBytesAtomic_.load(std::memory_order_seq_cst);
     const std::uint64_t h = spscHead_.load(std::memory_order_seq_cst);
@@ -325,6 +354,11 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
   if (waitIfFull && !isStoppedOrFailStoppedFast() && isFull()) {
     std::unique_lock lock(mutex_);
     admissionWaitersAtomic_.fetch_add(1u, std::memory_order_seq_cst);
+    const auto waitKind = isUploadTask(item) ? tracing::EventId::UploadWaitBegin
+                                             : tracing::EventId::RingWaitBegin;
+    const auto waitEnd = isUploadTask(item) ? tracing::EventId::UploadWaitEnd
+                                            : tracing::EventId::RingWaitEnd;
+    auto waitScope = queueWaitScope(waitKind, waitEnd, this);
     admissionCv_.wait(lock, [&] { return isStoppedOrFailStoppedFast() || !isFull(); });
     admissionWaitersAtomic_.fetch_sub(1u, std::memory_order_release);
   }
@@ -358,6 +392,7 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
   if (outPresentOrdinal) *outPresentOrdinal = wire ? wire->presentOrdinal : 0;
   if (outFifoOrdinal) *outFifoOrdinal = item.fifoOrdinal;
   if (outChunkSeqId) *outChunkSeqId = wire ? wire->chunkSeqId : 0;
+  const std::uint64_t publishChunkSeqId = wire ? wire->chunkSeqId : 0u;
   // Direct worker handoff: bypass spscRing_[] push+pop when the encode worker
   // is polling SharedCommandRing into an empty idle queue.
   const std::uint64_t tail = spscTail_.load(std::memory_order_relaxed);
@@ -368,12 +403,14 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
                                    item.fifoOrdinal, isStoppedOrFailStoppedFast())) {
     flushRequestedAtomic_.store(false, std::memory_order_release);
     executingOrdinalAtomic_.store(item.fifoOrdinal, std::memory_order_release);
+    recordQueuePublish(this, wire->chunkSeqId);
     *gWorkerDirectOut = std::move(item);
     gWorkerTookDirect = true;
     return true;
   }
   queuedBytesAtomic_.fetch_add(item.chargedBytes, std::memory_order_acq_rel);
   spscRing_[static_cast<std::size_t>(tail & kSpscRingMask)].emplace(std::move(item));
+  if (publishChunkSeqId != 0u) recordQueuePublish(this, publishChunkSeqId);
   // Release-store with seq_cst Dekker check against consumerWaitingAtomic_.
   spscTail_.store(tail + 1u, std::memory_order_seq_cst);
   if (consumerWaitingAtomic_.load(std::memory_order_seq_cst)) {
@@ -446,6 +483,8 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
       const auto cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
       if (prod > cons) {
         consumerWaitingAtomic_.store(true, std::memory_order_seq_cst);
+        auto waitScope = queueWaitScope(tracing::EventId::WorkerWaitBegin,
+                                        tracing::EventId::WorkerWaitEnd, this, cons + 1u);
         consumerCv_.wait_for(lock, std::chrono::milliseconds(1), [&] {
           return isStoppedOrFailStoppedFast() || hasReady() ||
                  sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
@@ -462,6 +501,8 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
         __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
         continue;
       }
+      auto waitScope = queueWaitScope(tracing::EventId::WorkerWaitBegin,
+                                      tracing::EventId::WorkerWaitEnd, this);
       consumerCv_.wait(lock, [&] {
         return isStoppedOrFailStoppedFast() || hasReady() ||
                __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) == 0u ||
@@ -475,6 +516,8 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
     }
     consumerWaitingAtomic_.store(true, std::memory_order_seq_cst);
     if (!hasReady() && !isStoppedOrFailStoppedFast()) {
+      auto waitScope = queueWaitScope(tracing::EventId::WorkerWaitBegin,
+                                      tracing::EventId::WorkerWaitEnd, this);
       consumerCv_.wait(lock, [&] {
         return isStoppedOrFailStoppedFast() || hasReady() ||
                sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
@@ -631,6 +674,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
         const auto wakeDeadline =
             std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(1));
         consumerWaitingAtomic_.store(true, std::memory_order_seq_cst);
+        auto waitScope = queueWaitScope(tracing::EventId::WorkerWaitBegin,
+                                        tracing::EventId::WorkerWaitEnd, this,
+                                        lastDeferredSeq);
         timedOut = !consumerCv_.wait_until(lock, wakeDeadline, [&] {
           return isStoppedOrFailStoppedFast() ||
                  flushRequestedAtomic_.load(std::memory_order_acquire) ||
@@ -661,6 +707,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
         __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
         continue;
       }
+      auto waitScope = queueWaitScope(tracing::EventId::WorkerWaitBegin,
+                                      tracing::EventId::WorkerWaitEnd, this,
+                                      lastDeferredSeq);
       timedOut = !consumerCv_.wait_until(lock, deadline, [&] {
         return isStoppedOrFailStoppedFast() ||
                flushRequestedAtomic_.load(std::memory_order_acquire) ||
@@ -679,6 +728,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       __atomic_store_n(&hdr->consumerSleeping, 0u, __ATOMIC_RELEASE);
     } else {
       consumerWaitingAtomic_.store(true, std::memory_order_seq_cst);
+      auto waitScope = queueWaitScope(tracing::EventId::WorkerWaitBegin,
+                                      tracing::EventId::WorkerWaitEnd, this,
+                                      lastDeferredSeq);
       timedOut = !consumerCv_.wait_until(lock, deadline, [&] {
         return isStoppedOrFailStoppedFast() ||
                flushRequestedAtomic_.load(std::memory_order_acquire) ||
@@ -957,6 +1009,8 @@ bool DirectEncodeQueue::waitOrdinalLocked(std::unique_lock<std::mutex>& lock,
   if (target > lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire)) return false;
   if (encodedOrdinalAtomic_.load(std::memory_order_acquire) >= target) return true;
   drainWaitersAtomic_.fetch_add(1u, std::memory_order_seq_cst);
+  auto waitScope = queueWaitScope(tracing::EventId::DrainWaitBegin,
+                                  tracing::EventId::DrainWaitEnd, this, target);
   drainCv_.wait(lock, [&] {
     return encodedOrdinalAtomic_.load(std::memory_order_seq_cst) >= target ||
            isStoppedOrFailStoppedFast();

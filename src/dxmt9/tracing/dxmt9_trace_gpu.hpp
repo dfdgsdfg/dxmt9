@@ -54,6 +54,7 @@ struct Calibration {
   std::uint64_t mappingId = 0;
   std::uint64_t sourceClockId = 0;
   std::uint64_t hostClockId = 0;
+  std::uint64_t sourceClockFrequency = 0;
   double scale = 0.0;
   double offset = 0.0;
   std::uint64_t validBegin = 0;
@@ -71,6 +72,8 @@ struct ClockAnchor {
   std::uint64_t hostBeforeNs = 0;
   std::uint64_t cpuTimestamp = 0;
   std::uint64_t gpuTimestamp = 0;
+  std::uint64_t gpuTimestampRaw = 0;
+  std::uint64_t gpuTimestampFrequency = 0;
   std::uint64_t hostAfterNs = 0;
 };
 

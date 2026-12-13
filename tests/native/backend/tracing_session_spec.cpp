@@ -47,10 +47,12 @@ struct Capture {
   std::filesystem::path raw_path;
 
   Capture(const std::filesystem::path& root, const std::string& name, uint32_t max_events = 64,
-          bool include_policy = true, uint32_t delay_ms = 0, bool optional_metal_timing = false)
+          bool include_policy = true, uint32_t delay_ms = 0, bool optional_metal_timing = false,
+          bool request_gpu = false)
       : directory(root / name),
         include_policy_(include_policy),
-        optional_metal_timing_(optional_metal_timing) {
+        optional_metal_timing_(optional_metal_timing),
+        request_gpu_(request_gpu) {
     std::filesystem::create_directories(directory);
     request_path = directory / "request.json";
     trace_path = directory / "trace.pftrace";
@@ -76,21 +78,33 @@ struct Capture {
 private:
   bool include_policy_;
   bool optional_metal_timing_;
+  bool request_gpu_;
 
   void writeRequest(uint32_t max_events, uint32_t delay_ms) {
-    constexpr char categories[] = "[\"replay\",\"wait\",\"encode\"]";
+    const std::string categories = request_gpu_
+                                       ? "[\"gpu\",\"replay\",\"wait\",\"encode\"]"
+                                       : "[\"replay\",\"wait\",\"encode\"]";
     const std::string optional_collectors = optional_metal_timing_ ? "[\"metal-timing\"]" : "[]";
+    const std::string gpu = request_gpu_
+                                ? ",\"gpu_timing\":{\"level\":\"command-buffer\",\"capacity\":8,"
+                                  "\"required\":false,\"calibration\":true}"
+                                : "";
+    const std::string canonical_gpu = request_gpu_
+                                          ? ",\"gpu_timing\":{\"calibration\":true,\"capacity\":8,"
+                                            "\"level\":\"command-buffer\",\"required\":false}"
+                                          : "";
     const std::string policy =
         include_policy_ ? "\"qualification_policy\":{\"max_clock_error_ns\":1000}," : "";
     const std::string canonical =
         "{\"attempt_id\":\"attempt-" + directory.filename().string() +
-        "\",\"categories\":[\"replay\",\"wait\",\"encode\"],\"limits\":{\"finalize_timeout_ms\":"
+        "\",\"categories\":" + categories + canonical_gpu +
+        ",\"limits\":{\"finalize_timeout_ms\":"
         "5000,\"max_bytes\":16777216,\"max_events\":" +
         std::to_string(max_events) + "},\"optional_collectors\":" + optional_collectors +
         ",\"output\":{\"pftrace\":\"" + trace_path.string() + "\",\"receipt\":\"" +
         receipt_path.string() + "\"},\"profile_id\":\"profile\"," + policy +
         "\"question\":\"session-spec\","
-        "\"required_categories\":[\"replay\",\"wait\",\"encode\"],\"required_collectors\":["
+        "\"required_categories\":[\"replay\"],\"required_collectors\":["
         "\"engine-perfetto\"],"
         "\"run_id\":\"run-" +
         directory.filename().string() +
@@ -101,8 +115,8 @@ private:
         "{\"schema\":\"dxmt9.trace.request.v1\",\"run_id\":\"run-" + directory.filename().string() +
         "\",\"attempt_id\":\"attempt-" + directory.filename().string() +
         "\",\"profile_id\":\"profile\",\"question\":\"session-spec\"," + policy +
-        "\"categories\":" + categories + ",\"required_categories\":" + categories +
-        ",\"required_collectors\":[\"engine-perfetto\"],\"optional_collectors\":" +
+        "\"categories\":" + categories + gpu + ",\"required_categories\":[\"replay\"],"
+        "\"required_collectors\":[\"engine-perfetto\"],\"optional_collectors\":" +
         optional_collectors +
         ","
         "\"window\":{\"mode\":\"duration\",\"delay_ms\":" +
@@ -228,16 +242,74 @@ int main() {
       noGpuReceipt.find("\"optional_collectors\":{\"metal-timing\":{\"status\":\"unavailable\"") !=
       std::string::npos);
 
+  // A submitted GPU callback retains its admission through finalization. The
+  // callback may complete while the finalizer drains, and its old generation
+  // cannot contaminate the next session.
+  Capture gpuLease(root, "gpu-callback-lease", 4096, true, 0, true, true);
+  assert(prepare_and_start(gpuLease.config()));
+  waitForCollection();
+  assert(!begin_gpu_command_buffer(31, 41, 51));
+  assert(attach_metal_device(1));
+  const uint64_t gpuGeneration = begin_gpu_command_buffer(31, 41, 51);
+  assert(gpuGeneration == capture_generation());
+  assert(emit(replayEvent()));
+  std::atomic<bool> finalized{false};
+  std::thread gpuStopper([&] { finalized.store(stop_and_finalize(), std::memory_order_release); });
+  for (unsigned i = 0; i < 1000 && enabled(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  assert(!enabled());
+  assert(!finalized.load(std::memory_order_acquire));
+  Capture gpuRearmed(root, "gpu-callback-rearmed", 4096, true, 0, true, true);
+  assert(!prepare_and_start(gpuRearmed.config()));
+  const double gpuEnd = static_cast<double>(now_ns()) / 1.0e9;
+  end_gpu_command_buffer(gpuGeneration, 31, 41, 51, gpuEnd - 0.001, gpuEnd, true);
+  gpuStopper.join();
+  assert(finalized.load(std::memory_order_acquire));
+  assert(prepare_and_start(gpuRearmed.config()));
+  waitForCollection();
+  assert(attach_metal_device(2));
+  end_gpu_command_buffer(gpuGeneration, 31, 41, 51, 12.0, 13.0, true);
+  assert(emit(replayEvent()));
+  assert(stop_and_finalize());
+  assert(gpuRearmed.readReceipt().find("\"gpu_stale\":\"0\"") != std::string::npos);
+
+  // Invalid GPU completion arriving during Draining must be counted exactly
+  // once across both the receipt and raw loss total (not doubled in Collecting
+  // or dropped in Draining).
+  Capture gpuDrainLoss(root, "gpu-drain-loss", 4096, true, 0, true, true);
+  assert(prepare_and_start(gpuDrainLoss.config()));
+  waitForCollection();
+  assert(attach_metal_device(3));
+  const uint64_t gpuDrainGeneration = begin_gpu_command_buffer(31, 42, 52);
+  assert(gpuDrainGeneration == capture_generation());
+  assert(emit(replayEvent()));
+  std::atomic<bool> drainLossFinalized{false};
+  std::thread drainLossStopper(
+      [&] { drainLossFinalized.store(stop_and_finalize(), std::memory_order_release); });
+  for (unsigned i = 0; i < 1000 && enabled(); ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  assert(!enabled());
+  assert(!drainLossFinalized.load(std::memory_order_acquire));
+  end_gpu_command_buffer(gpuDrainGeneration, 31, 42, 52, 0.0, 0.0, false);
+  drainLossStopper.join();
+  assert(!drainLossFinalized.load(std::memory_order_acquire));
+  const std::string gpuDrainReceipt = gpuDrainLoss.readReceipt();
+  assert(gpuDrainReceipt.find("\"status\":\"incomplete\"") != std::string::npos);
+  assert(gpuDrainReceipt.find("\"gpu_invalid\":\"1\"") != std::string::npos);
+  assert(gpuDrainReceipt.find("\"loss\":{\"total\":\"1\"") != std::string::npos);
+  assert(gpuDrainLoss.readRaw().find("\"loss\":{\"total\":\"1\"}") != std::string::npos);
+
   // An owner from generation N unregistering after N+1 arms must not close
   // N+1 or disable its owner registration gate.
   Capture ownerOld(root, "owner-old-generation");
   Capture ownerNew(root, "owner-new-generation");
   int oldOwner = 0;
   int newOwner = 0;
-  assert(prepare_and_start(ownerOld.config()));
+  assert(prepareAfterOwnerRelease(ownerOld));
   waitForCollection();
   register_owner(&oldOwner);
   assert(owner_id(&oldOwner) != 0);
+  assert(emit(replayEvent()));
   assert(stop_and_finalize());
   assert(prepare_and_start(ownerNew.config()));
   waitForCollection();
@@ -290,6 +362,7 @@ int main() {
   waitForCollection();
   const uint64_t oldGeneration = capture_generation();
   assert(oldGeneration != 0);
+  assert(emit(replayEvent()));
   assert(stop_and_finalize());
   assert(prepare_and_start(delayedNew.config()));
   waitForCollection();

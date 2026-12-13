@@ -1,6 +1,7 @@
 """R-HARN-TRACE-15 native consumer and immutable structured store round trip."""
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -36,7 +37,20 @@ def verify(parent, mode='deferred', collectors='dual'):
     (capture / 'store-receipt.json').write_text(json.dumps(store, indent=2))
     with sqlite3.connect(database) as db:
         assert db.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
-        assert db.execute("SELECT count(*) FROM observation_report WHERE source='perf-report' AND encoding=2").fetchone()[0] > 2300
+        # Qualify the current catalogue exactly; an old aggregate row count
+        # becomes stale when retired counters are removed from the producer.
+        catalogue = (ROOT / 'src/dxmt9/perf/dxmt9_perf_counters_report.cpp').read_text()
+        fields = re.findall(r'\{"([^\"]+)", CounterEntry::(\w+)\{', catalogue)
+        assert fields
+        expected_fields = {key for key, _ in fields}
+        expected_fields.update(key + '.samples' for key, kind in fields if kind == 'PercentileMs')
+        expected_fields.update(key + '.height' for key, kind in fields if kind == 'WidthByHeight')
+        observed_fields = db.execute(
+            "SELECT schema FROM observation_report WHERE source='perf-report' AND encoding=2 "
+            "AND schema!='exact-counter-fixture'"
+        ).fetchall()
+        assert len(observed_fields) == len(expected_fields)
+        assert {row[0] for row in observed_fields} == expected_fields
         assert db.execute("SELECT count(*) FROM observation_report WHERE source='process-memory' AND schema='sample_status'").fetchone()[0] == 1
         assert db.execute("SELECT count(*) FROM observation_field WHERE key='omitted_samples' AND value_exact='3'").fetchone()[0] >= 1
         assert db.execute('PRAGMA foreign_key_check').fetchall() == []

@@ -4,6 +4,10 @@
 #include <cstdint>
 #include <span>
 
+namespace dxmt9::trace::gpu {
+struct Calibration;
+}
+
 namespace dxmt9::tracing {
 
 // Event and track names are resolved on the control/export path. These numeric
@@ -56,6 +60,26 @@ enum class EventId : uint16_t {
   Metric = 35,
   Diagnostic = 36,
   DiagnosticEndpoint = 37,
+  RingWaitBegin = 38,
+  RingWaitEnd = 39,
+  UploadWaitBegin = 40,
+  UploadWaitEnd = 41,
+  PresentWaitBegin = 42,
+  PresentWaitEnd = 43,
+  WorkerWaitBegin = 44,
+  WorkerWaitEnd = 45,
+  ResourceWaitBegin = 46,
+  ResourceWaitEnd = 47,
+  DrainWaitBegin = 48,
+  DrainWaitEnd = 49,
+  DrawableWaitBegin = 50,
+  DrawableWaitEnd = 51,
+  PresentPreAcquireWaitBegin = 52,
+  PresentPreAcquireWaitEnd = 53,
+  PresentTokenWaitBegin = 54,
+  PresentTokenWaitEnd = 55,
+  OffscreenAcquireWaitBegin = 56,
+  OffscreenAcquireWaitEnd = 57,
 };
 
 enum class Phase : uint8_t { Instant, Begin, End, Counter };
@@ -187,6 +211,16 @@ bool attach_metal_device(uintptr_t device_handle) noexcept;
 void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
                                       double gpu_start_sec, double gpu_end_sec,
                                       bool ok) noexcept;
+// Reserve a bounded callback lease when the command buffer is submitted. The
+// matching end call releases it after all attached stage samples are recorded.
+uint64_t begin_gpu_command_buffer(uint64_t queue_owner, uint64_t work_id,
+                                  uint64_t cb_id) noexcept;
+void end_gpu_command_buffer(uint64_t generation, uint64_t queue_owner, uint64_t work_id,
+                            uint64_t cb_id, double gpu_start_sec, double gpu_end_sec,
+                            bool ok) noexcept;
+bool gpu_enabled() noexcept;
+bool gpu_stage_enabled() noexcept;
+uint64_t next_gpu_observation_id() noexcept;
 
 // Metal 4 MTL4CounterHeap stage-boundary GPU timeline sample (RenderPass/Blit).
 // Lock-free fast-path no-op when GPU tracing is inactive; emits paired
@@ -194,6 +228,11 @@ void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, ui
 void record_gpu_stage_boundary_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
                                       uint32_t stage_kind, uint64_t start_ticks,
                                       uint64_t end_ticks, bool ok) noexcept;
+void record_gpu_stage_boundary_sample(uint64_t generation, uint64_t queue_owner,
+                                      uint64_t work_id, uint64_t cb_id, uint64_t stage_id,
+                                      uint32_t stage_kind, uint64_t start_ticks,
+                                      uint64_t end_ticks, bool ok,
+                                      const trace::gpu::Calibration& calibration) noexcept;
 
 // Emission consumes only POD values. No SDK call, lock, bridge operation or
 // heap allocation occurs here. Callers should first test enabled().

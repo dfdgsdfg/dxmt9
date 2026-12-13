@@ -14,6 +14,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace dxmt9::tracing::detail {
@@ -138,6 +139,46 @@ const char* event_name(uint16_t event) {
       return "diagnostic";
     case EventId::DiagnosticEndpoint:
       return "diagnostic.endpoint";
+    case EventId::RingWaitBegin:
+      return "ring_wait_begin";
+    case EventId::RingWaitEnd:
+      return "ring_wait_end";
+    case EventId::UploadWaitBegin:
+      return "upload_wait_begin";
+    case EventId::UploadWaitEnd:
+      return "upload_wait_end";
+    case EventId::PresentWaitBegin:
+      return "present_wait_begin";
+    case EventId::PresentWaitEnd:
+      return "present_wait_end";
+    case EventId::WorkerWaitBegin:
+      return "worker_wait_begin";
+    case EventId::WorkerWaitEnd:
+      return "worker_wait_end";
+    case EventId::ResourceWaitBegin:
+      return "resource_wait_begin";
+    case EventId::ResourceWaitEnd:
+      return "resource_wait_end";
+    case EventId::DrainWaitBegin:
+      return "drain_wait_begin";
+    case EventId::DrainWaitEnd:
+      return "drain_wait_end";
+    case EventId::DrawableWaitBegin:
+      return "drawable_wait_begin";
+    case EventId::DrawableWaitEnd:
+      return "drawable_wait_end";
+    case EventId::PresentPreAcquireWaitBegin:
+      return "present_pre_acquire_wait_begin";
+    case EventId::PresentPreAcquireWaitEnd:
+      return "present_pre_acquire_wait_end";
+    case EventId::PresentTokenWaitBegin:
+      return "present_token_wait_begin";
+    case EventId::PresentTokenWaitEnd:
+      return "present_token_wait_end";
+    case EventId::OffscreenAcquireWaitBegin:
+      return "offscreen_acquire_wait_begin";
+    case EventId::OffscreenAcquireWaitEnd:
+      return "offscreen_acquire_wait_end";
   }
   return "engine_event";
 }
@@ -436,13 +477,14 @@ void write_event(const TraceEvent& event, uint64_t pid, uint64_t counter_track,
       api->set_name(annotation_name(event.phase, "source_api"));
       api->set_string_value(command_buffer
                                 ? (event.phase == static_cast<uint8_t>(Phase::Begin)
-                                       ? "MTL4CommandBuffer::gpuStartTime"
-                                       : "MTL4CommandBuffer::gpuEndTime")
+                                       ? "MTL4CommitFeedback::GPUStartTime"
+                                       : "MTL4CommitFeedback::GPUEndTime")
                                 : (event.phase == static_cast<uint8_t>(Phase::Begin)
                                        ? "MTL4CounterHeap::timestamp startOfVertex"
                                        : "MTL4CounterHeap::timestamp endOfFragment"));
     }
-    if (event.category == static_cast<uint8_t>(Category::Pe)) {
+    if (event.category == static_cast<uint8_t>(Category::Pe) ||
+        (event.guest_process_id && event.clock_frequency && event.source_timestamp)) {
       auto* unit = track_event->add_debug_annotations();
       unit->set_name(annotation_name(event.phase, "source_timestamp_unit"));
       unit->set_string_value("ticks");
@@ -674,7 +716,9 @@ ExportResult export_pftrace(std::span<const TraceEvent> events, const char* path
       return result;
 
     AtomicArtifact output(path);
-    if (!output.open() || !output.write(read_state->bytes)) return result;
+    if (!output.open() ||
+        !output.write(std::string_view(read_state->bytes.data(), read_state->bytes.size())))
+      return result;
     result.success = output.commit();
     return result;
   } catch (...) {

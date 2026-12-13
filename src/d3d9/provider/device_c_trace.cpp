@@ -143,11 +143,38 @@ extern "C" int32_t dxmt9c_device_trace_batch(D9CDevice*, const D9CTraceBatch* ba
     } else {
       event.calibration_id = 0u;
     }
-    event.event_id = static_cast<uint16_t>(source.eventKind == D9C_TRACE_EVENT_SCOPE_BEGIN
-                                               ? dxmt9::tracing::EventId::PeChunkCommitBegin
-                                               : dxmt9::tracing::EventId::PeChunkCommitEnd);
-    event.category = static_cast<uint8_t>(dxmt9::tracing::Category::Pe);
+    switch (source.eventKind) {
+      case D9C_TRACE_EVENT_SCOPE_BEGIN:
+        event.event_id = static_cast<uint16_t>(dxmt9::tracing::EventId::PeChunkCommitBegin);
+        event.category = static_cast<uint8_t>(dxmt9::tracing::Category::Pe);
+        break;
+      case D9C_TRACE_EVENT_SCOPE_END:
+        event.event_id = static_cast<uint16_t>(dxmt9::tracing::EventId::PeChunkCommitEnd);
+        event.category = static_cast<uint8_t>(dxmt9::tracing::Category::Pe);
+        break;
+      case D9C_TRACE_EVENT_RING_WAIT_BEGIN:
+        event.event_id = static_cast<uint16_t>(dxmt9::tracing::EventId::RingWaitBegin);
+        event.category = static_cast<uint8_t>(dxmt9::tracing::Category::Wait);
+        break;
+      case D9C_TRACE_EVENT_RING_WAIT_END:
+        event.event_id = static_cast<uint16_t>(dxmt9::tracing::EventId::RingWaitEnd);
+        event.category = static_cast<uint8_t>(dxmt9::tracing::Category::Wait);
+        break;
+      case D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN:
+        event.event_id = static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitBegin);
+        event.category = static_cast<uint8_t>(dxmt9::tracing::Category::Wait);
+        break;
+      case D9C_TRACE_EVENT_UPLOAD_WAIT_END:
+        event.event_id = static_cast<uint16_t>(dxmt9::tracing::EventId::UploadWaitEnd);
+        event.category = static_cast<uint8_t>(dxmt9::tracing::Category::Wait);
+        break;
+      default:
+        outReceipt->status = D9C_TRACE_RECEIPT_REJECTED;
+        return 2;
+    }
     event.phase = static_cast<uint8_t>(source.eventKind == D9C_TRACE_EVENT_SCOPE_BEGIN
+                                           || source.eventKind == D9C_TRACE_EVENT_RING_WAIT_BEGIN
+                                           || source.eventKind == D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN
                                            ? dxmt9::tracing::Phase::Begin
                                            : dxmt9::tracing::Phase::End);
   }
