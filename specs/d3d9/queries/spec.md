@@ -129,9 +129,7 @@ initializer completion is observed independently.
 An occlusion query counts the number of samples that pass the depth-stencil test
 between `BEGIN` and `END`.
 
-The bounded `DXMT9_METAL_OCCLUSION` candidate uses Metal visibility buffers;
-the existing default primitive-count approximation is not GPU visibility.
-The candidate is opt-in until its remaining integration evidence is qualified.
+`DXMT9_METAL_OCCLUSION` defaults to `1` and DirectWire unconditionally uses Metal 4 visibility result buffers (`MTLVisibilityResultModeCounting`) with lock-free shared query table completion.
 
 The PE QueryIssue wire record is unchanged. Unix core BEGIN creates an
 `OcclusionResult` qualified by object identity, issue generation and reset epoch.

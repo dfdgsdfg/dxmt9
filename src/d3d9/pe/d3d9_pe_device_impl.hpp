@@ -1716,17 +1716,18 @@ public:
     dxmt9DeviceDebugLog("device_set_stream_source device=%p stream=%u buf=%p offset=%u stride=%u",
                         this, stream, pBuf, offset, stride);
     if (stream >= 16) return D3DERR_INVALIDCALL;
-    if (pBuf != nullptr && streamSrc_[stream] == pBuf) {
+    if (__builtin_expect(!recorderState_.stateBlockTransaction.isRecording() &&
+                             streamSrc_[stream] == pBuf,
+                         1)) {
       auto& binding = recorderState_.peBindingView.streams[stream];
-      const auto retained = dxmt9::d3d9::pe::PeSemanticRetainedBinding{
-          .ownerDevice = static_cast<const IDirect3DDevice9*>(this),
-          .publicIdentity = streamSrc_[stream],
-          .wire = binding.buffer,
-      };
-      if (dxmt9::d3d9::pe::peSemanticCanReuseRetainedBinding(
-              recorderState_.stateBlockTransaction.writeAllowed(),
-              recorderState_.stateBlockTransaction.isRecording(), pBuf, retained,
-              static_cast<const IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
+      if (pBuf == nullptr) {
+        if (offset == 0u && stride == 0u) {
+          return S_OK;
+        }
+        if (binding.offset == offset && binding.stride == stride) {
+          return S_OK;
+        }
+      } else if (binding.buffer.valid()) {
         // The slot already owns this validated VB. Layout changes
         // still dirty the stream, without reconstructing membership
         // or changing the retained object/wire pair.

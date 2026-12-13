@@ -146,14 +146,13 @@ void test_vendor_policy_fetch4_caps(const struct d3d9_api* api) {
   }
 
   /*
-     * AMD FETCH4 enable token query: dxmt9 reports unsupported for the
-     * paired D24S8 sampleable-depth + GET4 cap query. Both must return
-     * D3DERR_NOTAVAILABLE to prevent apps from enabling a FETCH4 path
-     * that dxmt9 does not implement.
+     * Hardware shadow depth texture (D24S8 + D3DUSAGE_DEPTHSTENCIL on TEXTURE)
+     * is now supported via Metal depth2d<float>::sample_compare, while the
+     * explicit AMD GET4 FOURCC cap probe still reports D3DERR_NOTAVAILABLE.
      */
   hr = IDirect3D9_CheckDeviceFormat(d3d9, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8,
                                     D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_TEXTURE, D3DFMT_D24S8);
-  CHECK_HR(hr, D3DERR_NOTAVAILABLE);
+  CHECK_HR(hr, D3D_OK);
 
   hr = IDirect3D9_CheckDeviceFormat(d3d9, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, 0,
                                     D3DRTYPE_TEXTURE, fetch4_format);

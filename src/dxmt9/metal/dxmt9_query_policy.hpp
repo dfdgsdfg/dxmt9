@@ -6,7 +6,7 @@ namespace dxmt9::query {
 inline bool metalOcclusionEnabled() noexcept {
   static const bool enabled = [] {
     const char* value = std::getenv("DXMT9_METAL_OCCLUSION");
-    return value && value[0] && value[0] != '0';
+    return !value || (value[0] && value[0] != '0');
   }();
   return enabled;
 }

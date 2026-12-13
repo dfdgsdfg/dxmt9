@@ -256,12 +256,15 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
 
   const bool isFetch4 = !isFusedTileInput && stage < core::kMaxSamplers &&
                         (abi.fetch4SamplerMask & (1u << stage)) != 0u;
+  const bool isShadowCompare = !isFusedTileInput && stage < core::kMaxSamplers &&
+                               (abi.shadowCompareMask & (1u << stage)) != 0u &&
+                               sDecl.textureType == core::TextureType::TwoD;
   if (isFetch4 && sDecl.textureType == core::TextureType::TwoD) {
     st.kind = SampleKind::Fetch4;
     st.biasOrLod.reset();
     st.ddx.reset();
     st.ddy.reset();
-  } else if (!isFusedTileInput) {
+  } else if (!isFusedTileInput && !isShadowCompare) {
     if (abi.samplerLodBias && stage < core::kMaxTextureStages &&
         (st.kind == SampleKind::Plain || st.kind == SampleKind::Project ||
          st.kind == SampleKind::Bias)) {
@@ -755,8 +758,9 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
   abi.fcFogEligible = false;
   abi.vsOutLayout = toContractLayout(ctx.vsOutLayout);
   abi.halfColorOutputMask = ctx.halfColorOutputMask;
-  abi.halfSampleSafeMask = static_cast<u16>(ctx.halfSampleSafeMask & ~ctx.sampledDepthTextureMask &
-                                            ~ctx.fetch4SamplerMask);
+  abi.halfSampleSafeMask =
+      static_cast<u16>(ctx.halfSampleSafeMask & ~ctx.sampledDepthTextureMask &
+                       ~ctx.shadowCompareMask & ~ctx.fetch4SamplerMask);
   abi.clipPlaneMask = static_cast<u8>(ctx.clipPlaneMask & 0x3fu);
   abi.isPointPrimitive = ctx.isPointPrimitive;
   abi.fragmentlessDepthOnly = ctx.fragmentlessDepthOnly;
@@ -784,7 +788,9 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
   abi.sanitizeNonFinite = (mod.stage == D3DShaderStage::Pixel) && isSanitizeNonFiniteDebugMode();
   abi.fetch4SamplerMask = static_cast<u16>(ctx.fetch4SamplerMask & 0xffffu);
   abi.x8AlphaOneTextureMask = static_cast<u16>(ctx.x8AlphaOneTextureMask & 0xffffu);
-  abi.sampledDepthTextureMask = static_cast<u16>(ctx.sampledDepthTextureMask & 0xffffu);
+  abi.shadowCompareMask = static_cast<u16>(ctx.shadowCompareMask & 0xffffu);
+  abi.sampledDepthTextureMask =
+      static_cast<u16>((ctx.sampledDepthTextureMask | ctx.shadowCompareMask) & 0xffffu);
   if (mod.stage == D3DShaderStage::Pixel) {
     auto addFusedTileInput = [&](u8 sampler, u8 logicalSlot) {
       if (sampler >= core::kMaxFragmentSamplers || logicalSlot >= 8u) return;
@@ -814,6 +820,7 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
     }
   }
   abi.sampledDepthUsedMask = static_cast<u16>(abi.usedSamplerMask & abi.sampledDepthTextureMask);
+  abi.shadowCompareUsedMask = static_cast<u16>(abi.usedSamplerMask & abi.shadowCompareMask);
 
   if (mod.stage == D3DShaderStage::Vertex) {
     std::array<bool, 16> reads{};

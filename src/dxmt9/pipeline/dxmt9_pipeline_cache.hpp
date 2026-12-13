@@ -123,6 +123,7 @@ struct ShaderVariantKey {
   // Fragment stages bound to DF16/DF24/INTZ depth resources. This changes the
   // Metal resource declaration and therefore is part of PSO identity.
   u32 sampledDepthTextureMask = 0;
+  std::uint16_t shadowCompareMask = 0u;
   bool linear = false;
   bool clipPlanes = false;
   // H224 — fragment fog-tail PSO-variant gate. True iff the resolved draw
@@ -326,6 +327,7 @@ struct SamplerKey {
   core::FlatStateSet<core::kMaxSamplerStates> states{};
   u32 lodMinClampBits = 0;
   bool supportArgumentBuffers = false;
+  bool depthCompare = false;
 
   friend bool operator==(const SamplerKey&, const SamplerKey&) = default;
 };
@@ -384,7 +386,7 @@ public:
   // a fresh MTL sampler per bind.
   WMT::Reference<WMT::SamplerState> samplerStateFor(
       WMT::Reference<WMT::Device> device, const core::FlatStateSet<core::kMaxSamplerStates>& states,
-      float lodMinClamp, bool supportArgumentBuffers);
+      float lodMinClamp, bool supportArgumentBuffers, bool depthCompare = false);
 
   // Look up or build a uniform-color fill pipeline keyed by (pixelFormat, sampleCount).
   // archive + archivePath are borrowed pointers for cache persistence; pass

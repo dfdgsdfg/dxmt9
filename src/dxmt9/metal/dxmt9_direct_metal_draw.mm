@@ -2580,6 +2580,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
         u32 fetch4Mask = 0u;
         u32 depthMask = 0u;
+        u16 shadowMask = 0u;
         for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
           const u32 bit = 1u << stage;
           if ((key.textureMask & bit) == 0u) continue;
@@ -2593,6 +2594,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
             fetch4Mask |= bit;
           } else if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
             depthMask |= bit;
+            if ((shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
           }
         }
         key.fetch4SamplerMask = fetch4Mask;
@@ -2601,6 +2603,9 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         key.sampledDepthTextureMask = depthMask;
         if (key.sampledDepthTextureMask)
           key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
+        key.shadowCompareMask = shadowMask;
+        if (key.shadowCompareMask)
+          key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
         key.vsDirectBankedFloat =
             !vsUsage.constants.indexedFloat && !vsUsage.constants.unknown && ensureDirectVsBankDummy();
         key.psDirectBankedFloat =
@@ -2681,6 +2686,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           }
           source.fetch4SamplerMask = key.fetch4SamplerMask;
           source.sampledDepthTextureMask = key.sampledDepthTextureMask;
+          source.shadowCompareMask = key.shadowCompareMask;
           source.samplerLodBias = key.samplerLodBias;
           source.vsDirectBankedFloat = key.vsDirectBankedFloat;
           source.psDirectBankedFloat = key.psDirectBankedFloat;
@@ -2912,9 +2918,13 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       std::uint8_t shape = 0;
       if (t) {
         const auto format = t->desc.format;
-        const bool depth =
+        const bool rawDepth =
             format == Format::INTZ || format == Format::DF16 || format == Format::DF24;
-        const bool fetch4 = depth || format == Format::R16F || format == Format::R32F ||
+        const bool shadowDepth = format == Format::D24S8 || format == Format::D24X8 ||
+                                 format == Format::D16 || format == Format::D32 ||
+                                 format == Format::D24FS8;
+        const bool depth = rawDepth || shadowDepth;
+        const bool fetch4 = rawDepth || format == Format::R16F || format == Format::R32F ||
                             format == Format::A8 || format == Format::L8 || format == Format::L16;
         const bool halfSafe =
             !depth &&
@@ -2927,13 +2937,20 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
              format == Format::A16B16G16R16F || format == Format::G16R16F ||
              format == Format::R16F || format == Format::V8U8 || format == Format::Q8W8V8U8 ||
              format == Format::ATI1 || format == Format::ATI2);
-        shape = 1u | (static_cast<std::uint8_t>(t->desc.type) << 1) | (halfSafe ? 0x20u : 0u) |
-                (depth ? 0x40u : 0u) | (fetch4 ? 0x80u : 0u);
+        shape = 1u | (static_cast<std::uint8_t>(t->desc.type) << 1) | (shadowDepth ? 0x10u : 0u) |
+                (halfSafe ? 0x20u : 0u) | (depth ? 0x40u : 0u) | (fetch4 ? 0x80u : 0u);
       }
       if (shape != boundTexShapes_[i]) {
+        const bool shadowFlipped = ((shape ^ boundTexShapes_[i]) & 0x10u) != 0u;
         boundTexShapes_[i] = shape;
         dirty = dirty | DirectDirtyMask::Pipeline;
         if (!s.pixelShader) dirty = dirty | DirectDirtyMask::FfpPs;
+        if (shadowFlipped && static_cast<u32>(i) < kMaxFragmentSamplers) {
+          const u32 sbit = 1u << i;
+          s.dirtySamplerMask |= sbit;
+          s.dirtySamplerStateOnlyMask |= sbit;
+          dirty = dirty | DirectDirtyMask::Samplers;
+        }
       }
     }
   }
@@ -3253,6 +3270,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
     u32 fetch4Mask = 0u;
     u32 depthMask = 0u;
+    u16 shadowMask = 0u;
     for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
       const u32 bit = 1u << stage;
       if ((key.textureMask & bit) == 0u) continue;
@@ -3265,6 +3283,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         fetch4Mask |= bit;
       } else if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
         depthMask |= bit;
+        if ((shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
       }
     }
     key.fetch4SamplerMask = fetch4Mask;
@@ -3273,6 +3292,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     key.sampledDepthTextureMask = depthMask;
     if (key.sampledDepthTextureMask)
       key.hash = mix(mix(key.hash, 0x64657074685f6d61ull), key.sampledDepthTextureMask);
+    key.shadowCompareMask = shadowMask;
+    if (key.shadowCompareMask)
+      key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
     key.vsDirectBankedFloat = useDirectVsBanks;
     key.psDirectBankedFloat = useDirectPsBanks;
     if (s.pixelShader) {
@@ -3352,6 +3374,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           }
           source.fetch4SamplerMask = key.fetch4SamplerMask;
           source.sampledDepthTextureMask = key.sampledDepthTextureMask;
+          source.shadowCompareMask = key.shadowCompareMask;
           source.samplerLodBias = key.samplerLodBias;
           source.vsDirectBankedFloat = key.vsDirectBankedFloat;
           source.psDirectBankedFloat = key.psDirectBankedFloat;
@@ -4269,22 +4292,25 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           s.dirtySamplerMask &= ~bit;
           continue;
         }
-        DirectSamplerKey skey{};
-        for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-          skey.states[j - 1] = s.samplerStates[i][j];
-        skey.lodBits = std::bit_cast<u32>(float(lod));
-        WMT::SamplerState sampler{};
-        u64 sampGpuId = 0u;
-        if (auto* hit = localSamplerCache_.find(skey)) {
-          sampler = WMT::SamplerState{hit->state.handle};
-          sampGpuId = hit->gpuResourceId;
-        } else {
-          if (!samplerDevice) samplerDevice.emplace(queue_.device());
-          core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
+          const bool depthCompare =
+              (i < kMaxFragmentSamplers) && ((boundTexShapes_[i] & 0x10u) != 0u);
+          DirectSamplerKey skey{};
           for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
-            samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
-          auto builtSampler = cache.samplerStateFor(*samplerDevice, samplerStates, float(lod),
-                                                    false);
+            skey.states[j - 1] = s.samplerStates[i][j];
+          skey.lodBits = std::bit_cast<u32>(float(lod));
+          skey.depthCompare = depthCompare;
+          WMT::SamplerState sampler{};
+          u64 sampGpuId = 0u;
+          if (auto* hit = localSamplerCache_.find(skey)) {
+            sampler = WMT::SamplerState{hit->state.handle};
+            sampGpuId = hit->gpuResourceId;
+          } else {
+            if (!samplerDevice) samplerDevice.emplace(queue_.device());
+            core::FlatStateSet<core::kMaxSamplerStates> samplerStates;
+            for (u32 j = 1; j < s.samplerStates[i].size(); ++j)
+              samplerStates.entries[samplerStates.count++] = {j, s.samplerStates[i][j]};
+            auto builtSampler = cache.samplerStateFor(*samplerDevice, samplerStates, float(lod),
+                                                      false, depthCompare);
           if (!builtSampler) return logDirectWireFailure(activeSeqId_);
           sampler = WMT::SamplerState{builtSampler.handle};
           sampGpuId = metal_direct::samplerGpuResourceId(sampler);

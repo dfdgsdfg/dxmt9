@@ -107,7 +107,8 @@ diagnostics::PsoCacheKeyAxes makePsoCacheKeyAxes(const ShaderVariantKey& key) no
       .vsoutShapeHash = key.vsOutLayoutKey,
       .textureMask = key.textureMask,
       .textureTypesHash = hashValues(key.textureTypes),
-      .sampledDepthShapeHash = key.sampledDepthTextureMask,
+      .sampledDepthShapeHash =
+          key.sampledDepthTextureMask | (static_cast<u64>(key.shadowCompareMask) << 32u),
       .fetch4ShapeHash = key.fetch4SamplerMask,
       .x8ShapeHash = key.x8AlphaOneTextureMask | (static_cast<u64>(key.halfSampleSafeMask) << 32u),
       .sampleCount = key.sampleCount,
@@ -742,6 +743,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // Depth-as-texture stages use depth2d<float> declarations and scalar
   // sample widening; keep them in a distinct PSO cache lane.
   hash = mix(hash, key.sampledDepthTextureMask);
+  hash = mix(hash, static_cast<u64>(key.shadowCompareMask));
   // fogActive and alphaTestActive gate compile-time fragment tails (2x each):
   // opaque draws omit discard_fragment() to keep AGX Early-Z / HSR active,
   // while alpha-tested draws share one runtime fsVolatile.alphaTest switch
@@ -829,6 +831,7 @@ std::size_t SamplerKeyHash::operator()(const SamplerKey& key) const noexcept {
   }
   hash = mix(hash, key.lodMinClampBits);
   hash = mix(hash, static_cast<u64>(key.supportArgumentBuffers));
+  hash = mix(hash, static_cast<u64>(key.depthCompare));
   return static_cast<std::size_t>(hash);
 }
 
@@ -979,11 +982,12 @@ WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>
 
 WMT::Reference<WMT::SamplerState> Cache::samplerStateFor(
     WMT::Reference<WMT::Device> device, const core::FlatStateSet<core::kMaxSamplerStates>& states,
-    float lodMinClamp, bool supportArgumentBuffers) {
+    float lodMinClamp, bool supportArgumentBuffers, bool depthCompare) {
   SamplerKey key{
       .states = states,
       .lodMinClampBits = std::bit_cast<u32>(lodMinClamp),
       .supportArgumentBuffers = supportArgumentBuffers,
+      .depthCompare = depthCompare,
   };
   std::lock_guard lock(mutex);
   if (auto it = sampler.find(key); it != sampler.end()) {
@@ -991,6 +995,10 @@ WMT::Reference<WMT::SamplerState> Cache::samplerStateFor(
   }
   auto info = makeSamplerInfo(states, lodMinClamp);
   info.support_argument_buffers = supportArgumentBuffers;
+  if (depthCompare) {
+    info.compare_function = WMTCompareFunctionLessEqual;
+    info.max_anisotroy = 1;
+  }
   DXMT_ASSERT(device && "samplerStateFor called with stale/null Metal device handle");
   auto state = metal_direct::newSamplerStateDirect(device, info);
   sampler.emplace(std::move(key), state);
@@ -1346,6 +1354,7 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
     m(ctx.fetch4SamplerMask);
     m(ctx.x8AlphaOneTextureMask);
     m(ctx.sampledDepthTextureMask);
+    m(ctx.shadowCompareMask);
     m((ctx.alphaTestActive ? 1ull : 0ull) | (ctx.fogActive ? 2ull : 0ull) |
       (ctx.stripAlphaTestForDebug ? 4ull : 0ull) | (ctx.stripFogForDebug ? 8ull : 0ull) |
       (ctx.samplerLodBias ? 16ull : 0ull) | (ctx.psDirectBankedFloat ? 32ull : 0ull) |

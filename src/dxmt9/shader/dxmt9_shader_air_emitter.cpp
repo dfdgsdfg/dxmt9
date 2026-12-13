@@ -764,6 +764,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
 
   const u32 sampledDepthMask =
       mod.abiContract.has_value() ? mod.abiContract->sampledDepthUsedMask : 0u;
+  const u32 shadowCompareMask =
+      mod.abiContract.has_value() ? mod.abiContract->shadowCompareUsedMask : 0u;
   const u32 halfSampleMask =
       mod.abiContract.has_value() ? mod.abiContract->halfSampleSafeMask : 0u;
   u32 fetch4UsedMask = mod.abiContract.has_value() ? mod.abiContract->fetch4SamplerMask : 0u;
@@ -779,6 +781,10 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   auto isDepthSampler = [&](const SamplerDecl& sd) -> bool {
     return !isVs && sd.textureType == core::TextureType::TwoD && sd.index < 16u &&
            ((sampledDepthMask & (1u << sd.index)) != 0u);
+  };
+  auto isShadowCompareSampler = [&](const SamplerDecl& sd) -> bool {
+    return !isVs && sd.textureType == core::TextureType::TwoD && sd.index < 16u &&
+           ((shadowCompareMask & (1u << sd.index)) != 0u);
   };
   auto isHalfSampler = [&](const SamplerDecl& sd) -> bool {
     return !isVs && sd.index < 16u && !isDepthSampler(sd) &&
@@ -1577,6 +1583,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               }
               const auto tt = sd.textureType;
               const bool isDepth = isDepthSampler(sd);
+              const bool isShadowCompare = isShadowCompareSampler(sd);
               const bool isHalf = isHalfSampler(sd);
               const u32 tPtr = llvmTexPtrTy(tt, isDepth);
               const u32 resTy =
@@ -1595,6 +1602,14 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                       "air.gather_texture_2d.v4f32", sampleResultTy,
                       {tPtr, samplerPtrTy, f32x2Ty, b.i1Ty, i32x2Ty, b.i32Ty, b.i32Ty});
                 }
+                return;
+              }
+              if (isShadowCompare) {
+                getOrDeclareIntrinsic("air.saturate.f32", b.f32Ty, {b.f32Ty});
+                getOrDeclareIntrinsic(
+                    "air.sample_compare_depth_2d.f32", depthSampleResultTy,
+                    {tPtr, samplerPtrTy, b.i32Ty, f32x2Ty, b.f32Ty, b.i1Ty, i32x2Ty, b.i1Ty,
+                     b.f32Ty, b.f32Ty, b.i32Ty});
                 return;
               }
               const std::string base = std::string("air.sample_") + airTexSuffix(tt, isDepth);
@@ -3613,6 +3628,35 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                   irValToLlvmVal[instIdx] = emitInstr(
                       bbIdx, kFuncInstShuffleVec, true,
                       {gathered, gathered, b.constValueId(cFetch4ZxywI32x4)}, {true, true, true});
+                  return;
+                }
+                if (isShadowCompareSampler(sd)) {
+                  const u32 rawRef =
+                      (coordLanes >= 3u)
+                          ? emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                      {coord, b.constValueId(cTwoI32)}, {true, true})
+                          : b.constValueId(cZeroF32);
+                  const u32 ref =
+                      emitCall(bbIdx, intrinsicFnIndices["air.saturate.f32"], true, {rawRef});
+                  u32 args1 = b.constValueId(cZeroF32);
+                  if (st.kind == SampleKind::Lod && st.biasOrLod.has_value()) {
+                    const u32 rawArg = getValAsF32(bbIdx, st.biasOrLod->id);
+                    args1 = (mod.instructions[st.biasOrLod->id].type.lanes > 1u)
+                                ? emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                            {rawArg, b.constValueId(cZeroI32)}, {true, true})
+                                : rawArg;
+                  }
+                  const u32 isLod =
+                      b.constValueId((st.kind == SampleKind::Lod) ? cTrueI1 : cFalseI1);
+                  const u32 fnIdx = intrinsicFnIndices["air.sample_compare_depth_2d.f32"];
+                  const u32 callAgg =
+                      emitCall(bbIdx, fnIdx, true,
+                               {texArg, smpArg, b.constValueId(cOneI32), coordVec, ref,
+                                b.constValueId(cTrueI1), b.constValueId(cZeroI32x2), isLod, args1,
+                                b.constValueId(cZeroF32), b.constValueId(cZeroI32)});
+                  const u32 rawTexel =
+                      emitInstr(bbIdx, kFuncInstExtractVal, true, {callAgg, 0u}, {true, false});
+                  irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, rawTexel, 4u);
                   return;
                 }
                 const std::string fnBase = std::string("air.sample_") + airTexSuffix(tt, isDepth);
