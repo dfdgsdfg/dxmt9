@@ -835,11 +835,22 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   const auto normalized = resources::Pool::normalizeTextureUploadBytes(
       target.desc.format, mipWidth, mipHeight, mipDepth, pitch, srcImagePitch, bytes, tlsScratch);
 
-  // Fast Path A: unified-memory Shared texture that is completely idle (either
-  // never referenced on the GPU yet or retired past completedSeqId) and
+  const bool isDepthStencil = convert::formatHasDepthAspect(target.desc.format) ||
+                              convert::formatHasStencilAspect(target.desc.format);
+  constexpr std::size_t kMaxRingUploadBytes = 16u * 1024u * 1024u;
+  // Offload large (> 32 KiB) or compressed (> 8 KiB) uploads to the persistent
+  // GPU-visible texUploadRing_ so Apple Silicon's hardware blit engine handles
+  // tiled/DXT swizzling instead of burning CPU time in [MTLTexture replaceRegion:].
+  const bool preferGpuRingDma =
+      !isDepthStencil && normalized.size() <= kMaxRingUploadBytes &&
+      (normalized.size() > 32u * 1024u ||
+       (core::isCompressedFormat(target.desc.format) && normalized.size() > 8u * 1024u));
+
+  // Fast Path A: small unified-memory Shared texture that is completely idle
+  // (either never referenced on the GPU yet or retired past completedSeqId) and
   // untouched by any open CB can be written directly via replaceRegion.
-  if (!target.needsStagingBlit && !activeCbHasEncodedWork_ && !hasActiveCommandBuffer() &&
-      target.lastUsedSeqId <= queue_.completedSeqIdAcquire()) {
+  if (!preferGpuRingDma && !target.needsStagingBlit && !activeCbHasEncodedWork_ &&
+      !hasActiveCommandBuffer() && target.lastUsedSeqId <= queue_.completedSeqIdAcquire()) {
     [metal_direct::mtlTexture(WMT::Texture{target.texture.handle})
         replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
           mipmapLevel:target.mipLevel
@@ -853,9 +864,6 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   // Fast Path B: copy through persistent GPU-visible Shared texUploadRing_
   // via [blit copyFromBuffer:toTexture:], eliminating per-upload staging
   // MTLTexture creation for all non-depth/stencil mips up to 16 MB.
-  const bool isDepthStencil = convert::formatHasDepthAspect(target.desc.format) ||
-                              convert::formatHasStencilAspect(target.desc.format);
-  constexpr std::size_t kMaxRingUploadBytes = 16u * 1024u * 1024u;
   if (!isDepthStencil) {
     const bool compressed = core::isCompressedFormat(target.desc.format);
     const std::size_t elementBytes =

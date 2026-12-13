@@ -3,7 +3,8 @@ EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS
   SkipPromoteOnLoadOrStore,
-  ForceDontCareAfterStore
+  ForceDontCareAfterStore,
+  AllowPartialFullscreenOverwrite
 
 Aspects == {"Color", "Depth"}
 MaxWrites == 3
@@ -39,6 +40,7 @@ RunPass ==
   /\ nextWriteVal <= MaxWrites
   /\ \E useMask \in (SUBSET Aspects) \ {{}},
         clearMask \in SUBSET Aspects,
+        fullscreenOpaqueMask \in SUBSET Aspects,
         liveAfterMask \in SUBSET Aspects :
        LET loadAction == [a \in useMask |->
              IF ForceDontCareAfterStore /\ (a \notin undefinedAspects)
@@ -47,7 +49,11 @@ RunPass ==
                   THEN "Clear"
                   ELSE IF a \in undefinedAspects
                        THEN "DontCare"
-                       ELSE "Load"]
+                       ELSE IF a \in fullscreenOpaqueMask
+                            THEN "DontCare"
+                            ELSE IF AllowPartialFullscreenOverwrite
+                                 THEN "DontCare"
+                                 ELSE "Load"]
            storeAction == [a \in useMask |->
              IF a \in liveAfterMask
              THEN "Store"
@@ -64,6 +70,8 @@ RunPass ==
            mismatchNow ==
              \E a \in useMask :
                /\ hasValidData[a]
+               /\ a \notin clearMask
+               /\ a \notin fullscreenOpaqueMask
                /\ (loadAction[a] = "DontCare" \/
                    (loadAction[a] = "Load" /\ dramVal[a] # logicalVal[a]))
        IN /\ storageMode' = nextStorage

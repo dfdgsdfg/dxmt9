@@ -1328,7 +1328,17 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
         if (!samplers[s]) continue;
         samplerMask |= (1u << s);
       }
+      std::array<std::uint8_t, 4> writtenColorChans{};
+      std::uint32_t cfDepth = 0u;
       for (const auto& instruction : module.instructions) {
+        if (instruction.opcode == kD3DSIO_IF || instruction.opcode == kD3DSIO_IFC ||
+            instruction.opcode == kD3DSIO_LOOP || instruction.opcode == kD3DSIO_REP ||
+            instruction.opcode == kD3DSIO_CALL || instruction.opcode == kD3DSIO_CALLNZ) {
+          ++cfDepth;
+        } else if (instruction.opcode == kD3DSIO_ENDIF || instruction.opcode == kD3DSIO_ENDLOOP ||
+                   instruction.opcode == kD3DSIO_ENDREP) {
+          if (cfDepth > 0u) --cfDepth;
+        }
         if (instruction.opcode == kD3DSIO_TEXBEM || instruction.opcode == kD3DSIO_TEXBEML ||
             instruction.opcode == kD3DSIO_BEM) {
           result.readsFfpPs = true;
@@ -1340,6 +1350,18 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
           const auto dst = decodeRegisterRef(instruction.operands[0], module.stage);
           if (dst.kind == D3DRegisterKind::DepthOut) {
             result.psWritesDepth = true;
+          } else if (cfDepth == 0u && dst.kind == D3DRegisterKind::ColorOut && dst.index < 4u) {
+            writtenColorChans[dst.index] |=
+                static_cast<std::uint8_t>(decodeWriteMask(instruction.operands[0]) & 0xfu);
+          }
+        }
+      }
+      if (module.major <= 1u) {
+        result.psWrittenColorMask = 1u;
+      } else {
+        for (std::uint8_t c = 0u; c < 4u; ++c) {
+          if (writtenColorChans[c] == 0xfu) {
+            result.psWrittenColorMask |= static_cast<std::uint8_t>(1u << c);
           }
         }
       }
@@ -2029,6 +2051,280 @@ SubpassDrawFusionCheck MetalDirectBackendOps::inspectSubpassDrawFusion(
   out.eligible = true;
   out.rejectReason = SubpassFusionDiagReason::None;
   return out;
+}
+
+std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
+    const DirectEncodeState& s, std::uint32_t recordType,
+    const D9CCommandChunkWireDrawHeader& drawHeader,
+    std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+    std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
+    const PendingClearState* pendingClear) {
+  if (passLoweringMode_ != PassLoweringMode::Tbdr) return 0u;
+  // Fast O(1) render-state rejection: require opaque, unblended, un-tested, solid,
+  // unculled, unclipped draw with no depth/stencil rejection.
+  const std::uint32_t cullMode = s.renderStates[RS_CULL_MODE];
+  if (s.renderStates[RS_ALPHABLEND_ENABLE] != 0u || s.renderStates[RS_ALPHA_TEST_ENABLE] != 0u ||
+      s.renderStates[RS_STENCIL_ENABLE] != 0u || s.renderStates[RS_CLIP_PLANE_ENABLE] != 0u ||
+      s.renderStates[RS_FILL_MODE] != 3u /* D3DFILL_SOLID */ ||
+      (cullMode != 1u /* NONE */ && cullMode != 2u /* CW */ && cullMode != 3u /* CCW */)) {
+    return 0u;
+  }
+  if (s.renderStates[RS_Z_ENABLE] != 0u && s.renderStates[RS_Z_FUNC] != 8u /* D3DCMP_ALWAYS */) {
+    return 0u;
+  }
+
+  // Wire primitiveType is 1-based D3DPRIMITIVETYPE (4=TRIANGLELIST, 5=TRIANGLESTRIP).
+  const bool isTriList = (drawHeader.primitiveType == 4u /* D3DPT_TRIANGLELIST */);
+  const bool isStrip = (drawHeader.primitiveType == 5u /* D3DPT_TRIANGLESTRIP */);
+  if ((!isTriList && !isStrip) || drawHeader.primitiveCount == 0u ||
+      drawHeader.primitiveCount > 2u || (isStrip && drawHeader.primitiveCount != 2u)) {
+    return 0u;
+  }
+  const std::uint32_t vertexCount =
+      isStrip ? (drawHeader.primitiveCount + 2u) : (drawHeader.primitiveCount * 3u);
+
+  const bool isIndexed = (recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE ||
+                          recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP);
+  const bool isUp = (recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                     recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP);
+  if (!isIndexed && recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP &&
+      recordType != D9C_COMMAND_RECORD_DRAW_PRIMITIVE) {
+    return 0u;
+  }
+
+  // Determine common RT dimensions & candidate RT mask (skipping already-cleared or
+  // masked-write RTs).
+  std::uint32_t rtW = 0u, rtH = 0u;
+  std::uint8_t candidateMask = 0u;
+  constexpr std::array<std::uint32_t, 4> kColorWriteRs = {
+      RS_COLOR_WRITE_ENABLE, RS_COLOR_WRITE_ENABLE1, RS_COLOR_WRITE_ENABLE2,
+      RS_COLOR_WRITE_ENABLE3};
+  for (std::uint8_t i = 0u; i < 4u; ++i) {
+    const core::Handle rtHdl = s.renderTargets[i];
+    if (!rtHdl) continue;
+    const auto* surf = findCachedSurface(rtHdl.value);
+    if (!surf || !surf->texture || surf->desc.depthStencil) continue;
+    if (rtW == 0u) {
+      rtW = surf->desc.width;
+      rtH = surf->desc.height;
+    } else if (surf->desc.width != rtW || surf->desc.height != rtH) {
+      return 0u;
+    }
+    const bool alreadyCleared =
+        pendingClear && (pendingClear->aspects & 1u) != 0u && pendingClear->renderTargets[i] == rtHdl;
+    if (alreadyCleared) continue;
+    if ((s.renderStates[kColorWriteRs[i]] & 0xfu) != 0xfu) continue;
+    candidateMask |= static_cast<std::uint8_t>(1u << i);
+  }
+  if (candidateMask == 0u || rtW == 0u || rtH == 0u) return 0u;
+
+  // Viewport & scissor must cover the full RT.
+  if (s.viewport.x != 0u || s.viewport.y != 0u || s.viewport.width < rtW ||
+      s.viewport.height < rtH) {
+    return 0u;
+  }
+  if (s.renderStates[RS_SCISSOR_TEST_ENABLE] != 0u) {
+    if (s.scissorRect.left > 0 || s.scissorRect.top > 0 ||
+        s.scissorRect.right < static_cast<std::int32_t>(rtW) ||
+        s.scissorRect.bottom < static_cast<std::int32_t>(rtH)) {
+      return 0u;
+    }
+  }
+
+  auto adapter = cachedDrawAdapter_;
+  if (!adapter.resolvePixelShader) {
+    DirectQueryIssueAdapter qTmp{};
+    DirectPresentDescAdapter pTmp{};
+    queue_.copyDirectAdapters(adapter, qTmp, pTmp);
+    cachedDrawAdapter_ = adapter;
+  }
+
+  // Pixel shader proof: must not discard (`texkill`), and only RTs unconditionally
+  // written with full `xyzw` mask qualify.
+  if (s.pixelShader) {
+    if (!adapter.resolvePixelShader) return 0u;
+    ShaderRef psRef{};
+    if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) return 0u;
+    const CachedShaderUsage psUsage = resolveShaderUsage(psRef, false);
+    if (psUsage.psUsesDiscard) return 0u;
+    candidateMask &= psUsage.psWrittenColorMask;
+  } else {
+    candidateMask &= 1u;  // FFP writes RT0 only.
+  }
+  if (candidateMask == 0u) return 0u;
+
+  // Vertex shader proof: either pre-transformed POSITIONT (`!s.vertexShader`) OR
+  // direct unmodified NDC passthrough VS.
+  if (s.vertexShader) {
+    if (!adapter.resolveVertexShader) return 0u;
+    ShaderRef vsRef{};
+    if (!adapter.resolveVertexShader(adapter.userdata, s.vertexShader, vsRef)) return 0u;
+    const CachedShaderUsage vsUsage = resolveShaderUsage(vsRef, true);
+    if (!vsUsage.vsIsDirectNdcPassThrough) return 0u;
+  }
+
+  // Resolve readable vertex/index bytes.
+  auto resolveReadableBuffer = [&](core::Handle h, std::uint64_t byteOffset,
+                                   const std::byte*& outPtr, std::size_t& outSize) noexcept {
+    outPtr = nullptr;
+    outSize = 0u;
+    if (!h) return;
+    for (const auto& snap : bufferSnapshots) {
+      if (snap.buffer == h && snap.contentsAddress != 0u && snap.size >= byteOffset) {
+        outPtr =
+            reinterpret_cast<const std::byte*>(static_cast<std::uintptr_t>(snap.contentsAddress)) +
+            byteOffset;
+        outSize = static_cast<std::size_t>(snap.size - byteOffset);
+        return;
+      }
+    }
+    const auto* bufRec = findCachedBuffer(h.value);
+    if (bufRec && bufRec->contents != nullptr && bufRec->desc.size >= byteOffset) {
+      outPtr = static_cast<const std::byte*>(bufRec->contents) + byteOffset;
+      outSize = static_cast<std::size_t>(bufRec->desc.size - byteOffset);
+    }
+  };
+
+  const std::byte* vertexBytes = nullptr;
+  std::size_t vertexByteSize = 0u;
+  std::uint32_t stride = 0u;
+  const std::byte* indexBytes = nullptr;
+  std::size_t indexByteSize = 0u;
+  bool indexIs32Bit = false;
+  std::int32_t baseVertex = 0;
+  std::uint32_t startIndex = 0u;
+
+  if (isUp) {
+    vertexBytes = upVertexBytes.data();
+    vertexByteSize = upVertexBytes.size();
+    stride = drawHeader.stride;
+    if (isIndexed) {
+      indexBytes = upIndexBytes.data();
+      indexByteSize = upIndexBytes.size();
+      indexIs32Bit = (drawHeader.indexFormat == 102u /* D3DFMT_INDEX32 */);
+    }
+  } else {
+    const auto& stream0 = s.streams[0];
+    if (!stream0.handle || stream0.stride == 0u) return 0u;
+    if (stream0.frequency != 0u && stream0.frequency != 1u) return 0u;
+    stride = stream0.stride;
+    if (isIndexed) {
+      if (!s.indexBuffer || !adapter.resolveIndexType) return 0u;
+      IndexType idxType = IndexType::UInt16;
+      if (!adapter.resolveIndexType(adapter.userdata, s.indexBuffer, idxType)) return 0u;
+      indexIs32Bit = (idxType == IndexType::UInt32);
+      resolveReadableBuffer(s.indexBuffer, 0u, indexBytes, indexByteSize);
+      resolveReadableBuffer(stream0.handle, stream0.offset, vertexBytes, vertexByteSize);
+      baseVertex = drawHeader.baseVertex;
+      startIndex = drawHeader.startIndex;
+    } else {
+      const std::uint64_t startByte =
+          static_cast<std::uint64_t>(stream0.offset) +
+          static_cast<std::uint64_t>(drawHeader.startVertex) * stride;
+      resolveReadableBuffer(stream0.handle, startByte, vertexBytes, vertexByteSize);
+    }
+  }
+  if (!vertexBytes || stride < 12u || (isIndexed && !indexBytes)) return 0u;
+
+  // Locate POSITION / POSITIONT element on stream 0.
+  bool foundPos = false;
+  bool posIsPretransformed = false;
+  bool posHasW = false;
+  std::uint32_t posOffset = 0u;
+  if (s.vertexDeclaration) {
+    if (!adapter.resolveVertexDecl) return 0u;
+    VertexDeclSnapshot decl{};
+    if (!adapter.resolveVertexDecl(adapter.userdata, s.vertexDeclaration, decl)) return 0u;
+    for (std::uint32_t e = 0u; e < decl.elements.count && e < decl.elements.data.size(); ++e) {
+      const auto& el = decl.elements.data[e];
+      if (el.stream != 0u || el.method != 0u) continue;
+      if (el.usage == ffp::kD3DDeclUsagePositionT && el.usageIndex == 0u && el.type == 3u) {
+        foundPos = true;
+        posIsPretransformed = true;
+        posHasW = true;
+        posOffset = el.offset;
+        break;
+      }
+      if (el.usage == ffp::kD3DDeclUsagePosition && el.usageIndex == 0u &&
+          (el.type == 2u || el.type == 3u)) {
+        foundPos = true;
+        posIsPretransformed = false;
+        posHasW = (el.type == 3u);
+        posOffset = el.offset;
+        break;
+      }
+    }
+  } else if (s.fvf != 0u) {
+    const std::uint32_t posMask = s.fvf & 0x000eu;
+    if (posMask == 0x0004u /* D3DFVF_XYZRHW */) {
+      foundPos = true;
+      posIsPretransformed = true;
+      posHasW = true;
+      posOffset = 0u;
+    } else if (posMask == 0x0002u /* D3DFVF_XYZ */) {
+      foundPos = true;
+      posIsPretransformed = false;
+      posHasW = false;
+      posOffset = 0u;
+    }
+  }
+  if (!foundPos) return 0u;
+  if (!s.vertexShader && !posIsPretransformed) return 0u;
+  if (s.vertexShader && posIsPretransformed) return 0u;
+  const std::uint32_t posBytes = posHasW ? 16u : 12u;
+  if (stride < posOffset + posBytes) return 0u;
+
+  // Extract 2D pixel coordinates for the 3..6 vertices and verify convex fullscreen coverage.
+  std::array<std::array<float, 2>, 6> pts{};
+  const std::size_t idxElemSize = indexIs32Bit ? 4u : 2u;
+  if (isIndexed) {
+    const std::uint64_t endIdx =
+        static_cast<std::uint64_t>(startIndex) + static_cast<std::uint64_t>(vertexCount);
+    if (endIdx * idxElemSize > indexByteSize) return 0u;
+  } else if (static_cast<std::uint64_t>(vertexCount) * stride > vertexByteSize) {
+    return 0u;
+  }
+
+  for (std::uint32_t k = 0u; k < vertexCount; ++k) {
+    std::int64_t vertIdx = static_cast<std::int64_t>(k);
+    if (isIndexed) {
+      const std::byte* idxPtr =
+          indexBytes + (static_cast<std::size_t>(startIndex) + k) * idxElemSize;
+      std::uint32_t rawIdx = 0u;
+      if (indexIs32Bit) {
+        std::memcpy(&rawIdx, idxPtr, 4u);
+      } else {
+        std::uint16_t raw16 = 0u;
+        std::memcpy(&raw16, idxPtr, 2u);
+        rawIdx = raw16;
+      }
+      vertIdx = static_cast<std::int64_t>(baseVertex) + static_cast<std::int64_t>(rawIdx);
+      if (vertIdx < 0) return 0u;
+    }
+    const std::uint64_t vertOff = static_cast<std::uint64_t>(vertIdx) * stride;
+    if (vertOff + stride > vertexByteSize) return 0u;
+    float pos[4]{0.0f, 0.0f, 0.0f, 1.0f};
+    std::memcpy(pos, vertexBytes + vertOff + posOffset, posBytes);
+    if (!std::isfinite(pos[0]) || !std::isfinite(pos[1]) || !std::isfinite(pos[2]) ||
+        !std::isfinite(pos[3])) {
+      return 0u;
+    }
+    if (pos[2] < 0.0f || pos[2] > 1.0f) return 0u;  // Guard against near/far clip plane clipping!
+    if (posIsPretransformed) {
+      if (pos[3] <= 1.0e-6f) return 0u;
+      pts[k] = {pos[0] + 0.5f, pos[1] + 0.5f};
+    } else {
+      if (std::fabs(pos[3] - 1.0f) > 1.0e-5f) return 0u;
+      pts[k] = {(pos[0] * 0.5f + 0.5f) * static_cast<float>(rtW) + 0.5f,
+                (-pos[1] * 0.5f + 0.5f) * static_cast<float>(rtH) - 0.5f};
+    }
+  }
+
+  if (!isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>>(pts.data(), vertexCount),
+                                       isStrip, rtW, rtH, cullMode)) {
+    return 0u;
+  }
+  return candidateMask;
 }
 
 void MetalDirectBackendOps::prefetchLookaheadShaders(

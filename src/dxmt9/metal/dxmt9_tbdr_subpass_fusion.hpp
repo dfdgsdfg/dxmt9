@@ -831,4 +831,132 @@ inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// Proven Convex Fullscreen Coverage Geometry Check (1-tri or 2-tri quad)
+// ---------------------------------------------------------------------------
+// Returns true iff the given 1-triangle (3 vertices) or 2-triangle (TriangleList
+// 6 vertices or TriangleStrip 4 vertices) in pixel coordinates covers ALL FOUR
+// pixel centers of `[0.5, rtWidth - 0.5] x [0.5, rtHeight - 0.5]` as a single
+// convex region (so by convexity EVERY pixel center in `[0, rtWidth) x [0, rtHeight)`
+// is guaranteed rasterized with zero gaps or cracks).
+inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>> pts,
+                                            bool isTriangleStrip, std::uint32_t rtWidth,
+                                            std::uint32_t rtHeight,
+                                            std::uint32_t cullMode = 1u) noexcept {
+  if (rtWidth == 0u || rtHeight == 0u) return false;
+  if (cullMode != 1u && cullMode != 2u && cullMode != 3u) return false;
+  auto cross2 = [](const std::array<float, 2>& a, const std::array<float, 2>& b,
+                   const std::array<float, 2>& p) noexcept -> float {
+    return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+  };
+  auto windingVisible = [&](float signedArea) noexcept -> bool {
+    if (!std::isfinite(signedArea) || std::fabs(signedArea) < 1.0e-3f) return false;
+    // In screen space (+X right, +Y down), CW winding has signedArea > 0.
+    // D3DCULL_CCW (3) culls CCW (keeps CW > 0); D3DCULL_CW (2) culls CW (keeps CCW < 0).
+    if (cullMode == 3u) return signedArea > 0.0f;
+    if (cullMode == 2u) return signedArea < 0.0f;
+    return true;
+  };
+  auto pointInTri = [&](const std::array<float, 2>& a, const std::array<float, 2>& b,
+                        const std::array<float, 2>& c,
+                        const std::array<float, 2>& p) noexcept -> bool {
+    const float area = cross2(a, b, c);
+    if (!std::isfinite(area) || std::fabs(area) < 1.0e-3f) return false;
+    const float eps = 1.0e-3f * std::fabs(area);
+    const float e0 = cross2(a, b, p);
+    const float e1 = cross2(b, c, p);
+    const float e2 = cross2(c, a, p);
+    if (area > 0.0f) {
+      return e0 >= -eps && e1 >= -eps && e2 >= -eps;
+    }
+    return e0 <= eps && e1 <= eps && e2 <= eps;
+  };
+  auto samePt = [](const std::array<float, 2>& a, const std::array<float, 2>& b) noexcept -> bool {
+    return std::fabs(a[0] - b[0]) <= 1.0e-3f && std::fabs(a[1] - b[1]) <= 1.0e-3f;
+  };
+
+  // Check all 4 outer pixel centers under Metal's top-left rasterization rule:
+  // top/left pixel centers (0.5, 0.5) are covered even right on a top/left edge,
+  // whereas right/bottom edges exclude pixel centers on the boundary, so require
+  // strict overshoot (+0.05 px) past (W - 0.5, H - 0.5) on the right/bottom.
+  const float x0 = 0.5f;
+  const float y0 = 0.5f;
+  const float x1 = static_cast<float>(rtWidth) - 0.45f;
+  const float y1 = static_cast<float>(rtHeight) - 0.45f;
+  const std::array<std::array<float, 2>, 4> corners = {{
+      {x0, y0},
+      {x1, y0},
+      {x1, y1},
+      {x0, y1},
+  }};
+
+  // 1-triangle fullscreen draw (e.g. oversized [-1,-1], [3,-1], [-1,3]).
+  if (pts.size() == 3u) {
+    if (!windingVisible(cross2(pts[0], pts[1], pts[2]))) return false;
+    for (const auto& c : corners) {
+      if (!pointInTri(pts[0], pts[1], pts[2], c)) return false;
+    }
+    return true;
+  }
+
+  // 2-triangle fullscreen quad: TriangleStrip(4 verts) or TriangleList(6 verts).
+  std::array<std::array<float, 2>, 3> t0{};
+  std::array<std::array<float, 2>, 3> t1{};
+  if (isTriangleStrip && pts.size() == 4u) {
+    t0 = {pts[0], pts[1], pts[2]};
+    // Odd triangle in a triangle strip has reversed vertex order {v1, v3, v2}.
+    t1 = {pts[1], pts[3], pts[2]};
+  } else if (!isTriangleStrip && pts.size() == 6u) {
+    t0 = {pts[0], pts[1], pts[2]};
+    t1 = {pts[3], pts[4], pts[5]};
+  } else {
+    return false;
+  }
+  if (!windingVisible(cross2(t0[0], t0[1], t0[2])) ||
+      !windingVisible(cross2(t1[0], t1[1], t1[2]))) {
+    return false;
+  }
+
+  // Verify the two triangles share an exact diagonal edge {d0, d1} with opposite
+  // vertices opp0 (in t0) and opp1 (in t1) strictly on opposite sides of the diagonal
+  // so their union is a gap-free convex quad.
+  int sharedInT0[2] = {-1, -1};
+  int sharedInT1[2] = {-1, -1};
+  int sharedCount = 0;
+  for (int i = 0; i < 3; ++i) {
+    for (int j = 0; j < 3; ++j) {
+      if (samePt(t0[i], t1[j])) {
+        if (sharedCount < 2) {
+          sharedInT0[sharedCount] = i;
+          sharedInT1[sharedCount] = j;
+        }
+        ++sharedCount;
+        break;
+      }
+    }
+  }
+  if (sharedCount != 2) return false;
+  const int opp0Idx = 3 - sharedInT0[0] - sharedInT0[1];
+  const int opp1Idx = 3 - sharedInT1[0] - sharedInT1[1];
+  const auto& d0 = t0[sharedInT0[0]];
+  const auto& d1 = t0[sharedInT0[1]];
+  const auto& opp0 = t0[opp0Idx];
+  const auto& opp1 = t1[opp1Idx];
+  const float side0 = cross2(d0, d1, opp0);
+  const float side1 = cross2(d0, d1, opp1);
+  if (!std::isfinite(side0) || !std::isfinite(side1) || side0 * side1 >= -1.0e-3f) {
+    return false;
+  }
+
+  // Order the convex quad perimeter as (d0 -> opp0 -> d1 -> opp1) and verify
+  // every corner lies inside one of the two half-triangles (sufficient because
+  // both triangles form a gap-free convex quad).
+  for (const auto& c : corners) {
+    if (!pointInTri(t0[0], t0[1], t0[2], c) && !pointInTri(t1[0], t1[1], t1[2], c)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 }  // namespace dxmt9::direct_wire

@@ -1893,6 +1893,209 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
   std::cout << "  Direct AIR Subpass Fusion [[color(0)]], RawBufferPull & UDEC3 GPU parity: PASS\n";
 }
 
+// Target 2 + Target 3 verification:
+//   - Direct AIR FP16 texture sampling (`halfSampleSafeMask` -> `texture2d<half, access::sample>` +
+//     `air.sample_texture_2d.v4f16`) and native `_pp` partial-precision FP16 ALU (`mad_pp`,
+//     `dp3_pp`, `add_pp`, `mul_pp`, `min_pp`, `max_pp`, `abs_pp`, `mov_sat_pp`) on live M1 GPU.
+//   - Per-stage IR + AIR library cache reuse across distinct blend / half-RT PSOs in `pipeline::Cache`.
+void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  constexpr u32 kD3DSPDM_SATURATE = 0x100000u;
+  constexpr u32 kD3DSPDM_PARTIALPRECISION = 0x200000u;
+  const auto vsWords = makeStandardVs();
+  std::vector<u32> psPpWords = {
+      makeVersionToken(false, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(5u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(0u, 0u, 2u),
+      makeDst(kD3DSPR_SAMPLER, 0u),
+  };
+  emitDef(psPpWords, 0u, 0.5f, 0.25f, 0.75f, 1.0f);
+  emitDef(psPpWords, 1u, 0.1f, 0.2f, 0.3f, 0.0f);
+  emitDef(psPpWords, 2u, 0.05f, 0.05f, 0.05f, 0.05f);
+  emitDef(psPpWords, 3u, 0.95f, 0.95f, 0.95f, 1.0f);
+  // texld_pp r0, v1, s0  (uses halfSampleSafeMask -> air.sample_texture_2d.v4f16)
+  psPpWords.push_back(makeInst(kD3DSIO_TEX, 3u));
+  psPpWords.push_back(makeDst(kD3DSPR_TEMP, 0u) | kD3DSPDM_PARTIALPRECISION);
+  psPpWords.push_back(makeSrc(kD3DSPR_INPUT, 1u));
+  psPpWords.push_back(makeSrc(kD3DSPR_SAMPLER, 0u));
+  // mad_pp r1, r0, c0, c1  (air.fma.v4f16)
+  psPpWords.push_back(makeInst(kD3DSIO_MAD, 4u));
+  psPpWords.push_back(makeDst(kD3DSPR_TEMP, 1u) | kD3DSPDM_PARTIALPRECISION);
+  psPpWords.push_back(makeSrc(kD3DSPR_TEMP, 0u));
+  psPpWords.push_back(makeSrc(kD3DSPR_CONST, 0u));
+  psPpWords.push_back(makeSrc(kD3DSPR_CONST, 1u));
+  // dp3_pp r2, r1, c0  (air.dot.v3f16)
+  psPpWords.push_back(makeInst(kD3DSIO_DP3, 3u));
+  psPpWords.push_back(makeDst(kD3DSPR_TEMP, 2u) | kD3DSPDM_PARTIALPRECISION);
+  psPpWords.push_back(makeSrc(kD3DSPR_TEMP, 1u));
+  psPpWords.push_back(makeSrc(kD3DSPR_CONST, 0u));
+  // add_pp r3, r1, r2  (half fadd)
+  psPpWords.push_back(makeInst(kD3DSIO_ADD, 3u));
+  psPpWords.push_back(makeDst(kD3DSPR_TEMP, 3u) | kD3DSPDM_PARTIALPRECISION);
+  psPpWords.push_back(makeSrc(kD3DSPR_TEMP, 1u));
+  psPpWords.push_back(makeSrc(kD3DSPR_TEMP, 2u));
+  // max_pp r3, r3, c2  (air.fast_fmax.v4f16)
+  psPpWords.push_back(makeInst(kD3DSIO_MAX, 3u));
+  psPpWords.push_back(makeDst(kD3DSPR_TEMP, 3u) | kD3DSPDM_PARTIALPRECISION);
+  psPpWords.push_back(makeSrc(kD3DSPR_TEMP, 3u));
+  psPpWords.push_back(makeSrc(kD3DSPR_CONST, 2u));
+  // min_pp r3, r3, c3  (air.fast_fmin.v4f16)
+  psPpWords.push_back(makeInst(kD3DSIO_MIN, 3u));
+  psPpWords.push_back(makeDst(kD3DSPR_TEMP, 3u) | kD3DSPDM_PARTIALPRECISION);
+  psPpWords.push_back(makeSrc(kD3DSPR_TEMP, 3u));
+  psPpWords.push_back(makeSrc(kD3DSPR_CONST, 3u));
+  // mov_sat_pp oC0, r3  (air.saturate.v4f16)
+  psPpWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  psPpWords.push_back(makeDst(kD3DSPR_COLOROUT, 0u) | kD3DSPDM_PARTIALPRECISION |
+                      kD3DSPDM_SATURATE);
+  psPpWords.push_back(makeSrc(kD3DSPR_TEMP, 3u));
+  psPpWords.push_back(makeInst(kD3DSIO_END, 0u));
+
+  dxmt9::drawshader::ShaderSourceContext ctx{};
+  ctx.vertexShader = makeShaderRef(0xf1600001u, vsWords);
+  ctx.pixelShader = makeShaderRef(0xf1600002u, psPpWords);
+  ctx.useStageInVertexFetch = true;
+  ctx.textures[0] = true;
+  ctx.halfSampleSafeMask = 1u;
+  ctx.halfColorOutputMask = 1u;
+  ctx.vsOutLayout.color = true;
+  ctx.vsOutLayout.texcoordMask = 1u;
+  ctx.vertexDecl.elements = {
+      {0u, 0u, 3u, 0u, 0u, 0u},
+      {0u, 16u, 3u, 0u, 10u, 0u},
+      {0u, 32u, 3u, 0u, 5u, 0u},
+  };
+  ctx.vertexDescriptor.attributeCount = 3u;
+  for (u8 i = 0u; i < 3u; ++i) {
+    ctx.vertexDescriptor.attributes[i] = dxmt9::shaders::VertexAttributeDesc{
+        i, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, static_cast<u16>(i * 16u)};
+  }
+  ctx.vertexDescriptor.layoutCount = 1u;
+  ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+      1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+
+  auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+  auto psDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  IrModule psIr = lowerD3dbcToSsaIr(psDec);
+  optimizeSsaIr(vsIr);
+  optimizeSsaIr(psIr);
+  lowerRuntimeAbi(vsIr, &vsDec, ctx);
+  lowerRuntimeAbi(psIr, &psDec, ctx);
+
+  // Verify AIR compiles cleanly on live M1 MTL4Compiler and matches MSL GPU pixels!
+  const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  const auto psAir = emitSsaIrToMetallib(psIr, {.abiMode = AirAbiMode::RuntimeDirect});
+  check(vsAir.has_value() && psAir.has_value(),
+        "FP16 AIR emit failed: " + (psAir ? "" : psAir.error()));
+  const std::string vsMsl =
+      dxmt9::translator::makeTranslatedVertexSource(ctx.vertexShader, ctx).value();
+  const std::string psMsl =
+      dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx).value();
+
+  id<MTLTexture> tex0 = makeMipTest2DTexture(dev);
+  HostVsConsts vsC{};
+  HostPsConsts psC{};
+  HostProgVsFixup ffpVs{};
+  HostFfpPsConsts ffpPs{};
+  HostDrawVolatile dv{};
+  HostFsVolatile fsv{};
+  id<MTLBuffer> vsBuf = [dev newBufferWithBytes:&vsC
+                                         length:sizeof(vsC)
+                                        options:MTLResourceStorageModeShared];
+  id<MTLBuffer> psBuf = [dev newBufferWithBytes:&psC
+                                         length:sizeof(psC)
+                                        options:MTLResourceStorageModeShared];
+  id<MTLRenderPipelineState> mslPso = compileRuntimeMslPso(dev, vsMsl, psMsl, ctx);
+  const auto pxMsl = drawRuntimeMslAndReadback(dev, q, mslPso, ctx, nil, tex0, vsBuf, psBuf, ffpVs,
+                                               ffpPs, dv, fsv);
+
+  // Render Direct AIR FP16 path on live GPU using the exact same drawRuntimeMslAndReadback helper!
+  NSError* err = nil;
+  auto loadAir = [&](const std::vector<u8>& bytes) -> id<MTLLibrary> {
+    dispatch_data_t d = dispatch_data_create(bytes.data(), bytes.size(), nullptr,
+                                             DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    id<MTLLibrary> lib = [dev newLibraryWithData:d error:&err];
+    check(lib != nil, "FP16 AIR newLibraryWithData failed: " +
+                          std::string(err ? [[err localizedDescription] UTF8String] : ""));
+    return lib;
+  };
+  MTLVertexDescriptor* vdesc = [MTLVertexDescriptor vertexDescriptor];
+  for (u8 i = 0u; i < 3u; ++i) {
+    vdesc.attributes[i].format = MTLVertexFormatFloat4;
+    vdesc.attributes[i].offset = i * 16u;
+    vdesc.attributes[i].bufferIndex = 1;
+  }
+  vdesc.layouts[1].stride = sizeof(Vertex);
+  vdesc.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+  MTLRenderPipelineDescriptor* rpd = [MTLRenderPipelineDescriptor new];
+  rpd.vertexFunction = [loadAir(vsAir->metallibBytes) newFunctionWithName:@"dxmt9_vs"];
+  rpd.fragmentFunction = [loadAir(psAir->metallibBytes) newFunctionWithName:@"dxmt9_fs"];
+  rpd.vertexDescriptor = vdesc;
+  rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+  id<MTLRenderPipelineState> airPso = [dev newRenderPipelineStateWithDescriptor:rpd error:&err];
+  check(airPso != nil, "FP16 AIR PSO compile failed: " +
+                           std::string(err ? [[err localizedDescription] UTF8String] : ""));
+
+  const auto pxAir = drawRuntimeMslAndReadback(dev, q, airPso, ctx, nil, tex0, vsBuf, psBuf, ffpVs,
+                                               ffpPs, dv, fsv);
+  check(pxMsl.size() == pxAir.size(), "FP16 AIR vs MSL output size mismatch");
+  int maxDiff = 0;
+  for (size_t i = 0; i < pxAir.size(); ++i) {
+    maxDiff = std::max(maxDiff, std::abs(static_cast<int>(pxAir[i]) - static_cast<int>(pxMsl[i])));
+  }
+  check(maxDiff <= 2,
+        "FP16 AIR vs MSL pixel diff exceeded tolerance (maxDiff=" + std::to_string(maxDiff) + ")");
+
+  // Target 3: Verify per-stage IR + AIR library cache reuse across distinct blend / RT-format PSOs.
+  unsetenv("DXMT9_SHADER_AIR_BACKEND");
+  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::pipeline::Cache cache{};
+  dxmt9::pipeline::ShaderVariantKey k1{};
+  k1.hash = 0x77110001u;
+  k1.useStageInVertexFetch = true;
+  k1.airBackend = true;
+  k1.textured = true;
+  k1.textureMask = 1u;
+  k1.halfSampleSafeMask = 1u;
+  k1.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
+
+  auto pso1 = cache.getOrBuildDrawPipeline(wmtDev, k1, ctx, nullptr, nullptr).get();
+  check(bool(pso1), "StageCache PSO 1 build failed");
+  const auto st1 = cache.stageCacheStatsForTest();
+  check(st1.airMisses == 2u && st1.irMisses == 2u,
+        "StageCache PSO 1 expected 2 AIR misses and 2 IR misses");
+
+  // PSO 2: Same VS+PS, DIFFERENT blend state -> MUST hit stageAirCache_ on BOTH VS and PS!
+  dxmt9::pipeline::ShaderVariantKey k2 = k1;
+  k2.blend[0].blendingEnabled = true;
+  k2.blend[0].sourceRGBBlendFactor = 4u;
+  k2.blend[0].destinationRGBBlendFactor = 5u;
+  auto pso2 = cache.getOrBuildDrawPipeline(wmtDev, k2, ctx, nullptr, nullptr).get();
+  check(bool(pso2), "StageCache PSO 2 (blend permutation) build failed");
+  const auto st2 = cache.stageCacheStatsForTest();
+  check(st2.airHits == 2u && st2.airMisses == 2u && st2.irMisses == 2u,
+        "StageCache PSO 2 must hit AIR library cache for both VS and PS with 0 IR rebuilds");
+
+  // PSO 3: Same VS+PS, RGBA32Float RT -> PS halfColorOutputMask changes (0 vs 1), so VS hits
+  // stageAirCache_ while PS misses stageAirCache_ but HITS stageIrCache_ (0 decode/optimizeSsaIr)!
+  dxmt9::pipeline::ShaderVariantKey k3 = k1;
+  k3.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA32Float);
+  auto pso3 = cache.getOrBuildDrawPipeline(wmtDev, k3, ctx, nullptr, nullptr).get();
+  check(bool(pso3), "StageCache PSO 3 (float32 RT) build failed");
+  const auto st3 = cache.stageCacheStatsForTest();
+  check(st3.airHits == 3u && st3.airMisses == 3u && st3.irHits == 1u && st3.irMisses == 2u,
+        "StageCache PSO 3 must reuse VS AIR library + reuse PS optimized SSA IR");
+
+  std::cout << "  Direct AIR FP16 (halfSampleSafeMask + _pp ALU) & Per-Stage IR/AIR Cache: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -1909,6 +2112,7 @@ int main() {
       testRealPipelineCacheDualBackend(dev);
       testDirectAirBankedFloatAndCompactIntParity(dev);
       testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(dev, q);
+      testDirectAirFp16AndStageCacheReuse(dev, q);
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";

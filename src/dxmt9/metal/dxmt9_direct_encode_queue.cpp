@@ -5,6 +5,9 @@
 #include <limits>
 #include <thread>
 #include <utility>
+#ifdef __APPLE__
+#include <mach/mach_time.h>
+#endif
 
 namespace dxmt9::direct_wire {
 
@@ -19,11 +22,32 @@ inline void cpuRelax() noexcept {
 
 // Adaptive spin window before the worker parks on consumerCv_ and sets
 // consumerSleeping=1. Tight pause spin for the first 25 us covers immediate
-// burst chunks, followed by yield-assisted polling up to 100 us to suppress
-// mid-frame PE->Unix doorbell syscalls without burning thermal headroom.
-constexpr std::uint32_t kSharedRingSpinInnerBatch = 64u;
+// burst chunks, followed by yield-assisted polling up to 100 us using
+// zero-syscall mach_approximate_time() to suppress PE->Unix doorbell syscalls
+// without burning clock_gettime overhead.
+constexpr std::uint32_t kSharedRingSpinInnerBatch = 128u;
 constexpr std::int64_t kSharedRingTightSpinUs = 25;
 constexpr std::int64_t kSharedRingSpinWindowUs = 100;
+
+#ifdef __APPLE__
+struct MachTimebaseScale {
+  std::uint32_t numer = 1u;
+  std::uint32_t denom = 1u;
+  MachTimebaseScale() noexcept {
+    mach_timebase_info_data_t info{};
+    if (mach_timebase_info(&info) == KERN_SUCCESS && info.numer != 0u && info.denom != 0u) {
+      numer = info.numer;
+      denom = info.denom;
+    }
+  }
+};
+
+inline std::uint64_t microsecondsToMachTicks(std::int64_t us) noexcept {
+  static const MachTimebaseScale scale{};
+  const std::uint64_t ns = static_cast<std::uint64_t>(us > 0 ? us : 0) * 1000ull;
+  return (ns * static_cast<std::uint64_t>(scale.denom)) / static_cast<std::uint64_t>(scale.numer);
+}
+#endif
 
 // Encode-worker thread-local direct-handoff target: when the worker polls
 // SharedCommandRing while DirectEncodeQueue is empty, the first admitted wire
@@ -260,6 +284,24 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
     if (pollOnce()) return true;
     cpuRelax();
   }
+#ifdef __APPLE__
+  const std::uint64_t start = mach_approximate_time();
+  const std::uint64_t tightDeadline = start + microsecondsToMachTicks(kSharedRingTightSpinUs);
+  const std::uint64_t deadline = start + microsecondsToMachTicks(kSharedRingSpinWindowUs);
+  while (true) {
+    const std::uint64_t now = mach_approximate_time();
+    if (now >= deadline) break;
+    if (now < tightDeadline) {
+      for (std::uint32_t i = 0u; i < kSharedRingSpinInnerBatch; ++i) {
+        if (pollOnce()) return true;
+        cpuRelax();
+      }
+    } else {
+      if (pollOnce()) return true;
+      std::this_thread::yield();
+    }
+  }
+#else
   const auto start = std::chrono::steady_clock::now();
   const auto tightDeadline = start + std::chrono::microseconds(kSharedRingTightSpinUs);
   const auto deadline = start + std::chrono::microseconds(kSharedRingSpinWindowUs);
@@ -276,6 +318,7 @@ bool DirectEncodeQueue::spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hd
       std::this_thread::yield();
     }
   }
+#endif
   return false;
 }
 

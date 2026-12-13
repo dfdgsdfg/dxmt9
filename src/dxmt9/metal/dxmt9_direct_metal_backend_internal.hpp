@@ -187,6 +187,12 @@ public:
       std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
       std::span<const std::uint64_t> earlierWrittenOwningIds, std::uint32_t rtWidth,
       std::uint32_t rtHeight) override;
+  std::uint8_t computeFullscreenOpaqueOverwriteMask(
+      const DirectEncodeState& state, std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
+      const PendingClearState* pendingClear) override;
   bool openFusedSubpassRenderPass(
       const MultiSubpassFusionPlan& plan,
       const std::array<std::optional<PendingClearState>, kMaxFusedSubpasses>& stageClears,
@@ -235,6 +241,7 @@ private:
     bool readsFfpPs = false;
     bool psWritesDepth = false;
     bool psUsesDiscard = false;
+    std::uint8_t psWrittenColorMask = 0u;
     bool hasPsLiveness = false;
     shaders::VSOutLayout psLivenessNoFog{};
     shaders::VSOutLayout psLivenessWithFog{};

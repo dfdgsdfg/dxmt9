@@ -1410,6 +1410,134 @@ SceneOutput runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode mod
   return {pixels, stats};
 }
 
+// Scene 18: Target 1 — Fullscreen Opaque Overwrite Load Elision (`MTLLoadActionDontCare`)
+// + Fail-Closed Matrix (alpha-blend, partial quad, scissor, texkill).
+enum class Scene18Variant : std::uint8_t {
+  OpaqueFullscreen = 0,
+  AlphaBlendedFullscreen = 1,
+  PartialQuad = 2,
+  ScissoredFullscreen = 3,
+  TexkillFullscreen = 4,
+  CullCcwFrontFacing = 5,
+  CullCcwBackFacing = 6,
+};
+
+std::vector<std::uint32_t> makePs3SolidColor(float r, float g, float b, float a) {
+  std::vector<std::uint32_t> w = {
+      0xffff0300u,  // ps_3_0
+      d3dInst(0x0051u, 5u),
+      d3dDst(2u, 0u),
+      f32Bits(r),
+      f32Bits(g),
+      f32Bits(b),
+      f32Bits(a),  // def c0, r, g, b, a
+      d3dInst(0x0001u, 2u),
+      d3dDst(8u, 0u),
+      d3dSrc(2u, 0u),  // mov oC0, c0
+      0x0000ffffu,
+  };
+  return w;
+}
+
+std::vector<std::uint32_t> makePs3TexkillColor() {
+  std::vector<std::uint32_t> w = {
+      0xffff0300u,  // ps_3_0
+      d3dInst(0x001fu, 2u),
+      0x80000005u,
+      d3dDst(1u, 0u),  // dcl_texcoord0 v0
+      d3dInst(0x0051u, 5u),
+      d3dDst(2u, 0u),
+      f32Bits(0.25f),
+      f32Bits(0.75f),
+      f32Bits(0.5f),
+      f32Bits(1.0f),  // def c0
+      d3dInst(0x0051u, 5u),
+      d3dDst(2u, 1u),
+      f32Bits(-0.5f),
+      f32Bits(-0.5f),
+      f32Bits(0.0f),
+      f32Bits(0.0f),  // def c1
+      d3dInst(0x0002u, 3u),
+      d3dDst(0u, 0u),
+      d3dSrc(1u, 0u),
+      d3dSrc(2u, 1u),  // add r0, v0, c1 (negative for u < 0.5 or v < 0.5)
+      d3dInst(0x0041u, 1u),
+      d3dDst(0u, 0u),  // texkill r0
+      d3dInst(0x0001u, 2u),
+      d3dDst(8u, 0u),
+      d3dSrc(2u, 0u),  // mov oC0, c0
+      0x0000ffffu,
+  };
+  return w;
+}
+
+SceneOutput runScene18FullscreenOpaqueOverwrite(PassLoweringMode mode, Scene18Variant variant) {
+  ModeFixture f(mode);
+  const auto rt = f.createRtTexture();
+  D9CShader* psSolid = f.createPixelShader(makePs3SolidColor(0.2f, 0.8f, 0.4f, 0.5f));
+  D9CShader* psKill = f.createPixelShader(makePs3TexkillColor());
+  const std::vector<D9CCommandChunkWireRenderState> baseRs = {
+      {core::RS_CULL_MODE, 1u},
+      {core::RS_FILL_MODE, 3u},
+      {core::RS_LIGHTING, 0u},
+      {core::RS_Z_ENABLE, 0u},
+      {core::RS_STENCIL_ENABLE, 0u},
+      {core::RS_ALPHABLEND_ENABLE, 0u},
+      {core::RS_ALPHA_TEST_ENABLE, 0u},
+      {core::RS_CLIP_PLANE_ENABLE, 0u},
+      {core::RS_SCISSOR_TEST_ENABLE, 0u},
+      {core::RS_COLOR_WRITE_ENABLE, 0xfu},
+      {core::RS_SRGB_WRITE_ENABLE, 0u},
+  };
+
+  // Pass 0 (Chunk 1): Seed `rt` with red + a blue corner square and store to DRAM.
+  Wire w1;
+  emitBindFusedPassState(w1, {rt.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
+                         baseRs);
+  emitClear(w1, 1u, 0xffcc2211u);
+  emitDrawQuad(w1, 0, 0, 12, 12, 0.5f, 0xff1144eeu);
+  f.submit(w1);
+
+  // Pass 1 (Chunk 2, NO Clear!): Re-open `rt` and draw the candidate quad.
+  Wire w2;
+  std::vector<D9CCommandChunkWireRenderState> rs2 = baseRs;
+  D9CShader* ps2 = psSolid;
+  D9CRect scissor{0, 0, static_cast<std::int32_t>(kSize), static_cast<std::int32_t>(kSize)};
+  if (variant == Scene18Variant::AlphaBlendedFullscreen) {
+    rs2.push_back({core::RS_ALPHABLEND_ENABLE, 1u});
+    rs2.push_back({core::RS_SRC_BLEND, 5u});   // SRCALPHA
+    rs2.push_back({core::RS_DEST_BLEND, 6u});  // INVSRCALPHA
+  } else if (variant == Scene18Variant::ScissoredFullscreen) {
+    rs2.push_back({core::RS_SCISSOR_TEST_ENABLE, 1u});
+    scissor = {0, 0, 16, 16};
+  } else if (variant == Scene18Variant::TexkillFullscreen) {
+    ps2 = psKill;
+  } else if (variant == Scene18Variant::CullCcwFrontFacing ||
+             variant == Scene18Variant::CullCcwBackFacing) {
+    rs2.push_back({core::RS_CULL_MODE, 3u /* D3DCULL_CCW */});
+  }
+
+  const std::uint32_t fvf = (variant == Scene18Variant::TexkillFullscreen) ? 0x144u : 0x44u;
+  emitBindFusedPassState(w2, {rt.surf, nullptr, nullptr, nullptr}, nullptr, {}, ps2, fvf, rs2);
+  w2.record(D9C_COMMAND_RECORD_APPLY_STATE,
+            makeStatePayload({}, {section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, scissor)}));
+
+  if (variant == Scene18Variant::PartialQuad) {
+    emitDrawQuad(w2, 0.0f, 0.0f, 16.0f, 16.0f, 0.5f, 0xffffffffu);
+  } else if (variant == Scene18Variant::TexkillFullscreen) {
+    emitDrawQuadUv(w2, 0.5f, 0xffffffffu);
+  } else if (variant == Scene18Variant::CullCcwBackFacing) {
+    // Reversed (CCW in screen space) fullscreen quad -> culled under D3DCULL_CCW!
+    emitDrawQuad(w2, static_cast<float>(kSize) - 0.5f, -0.5f, -0.5f,
+                 static_cast<float>(kSize) - 0.5f, 0.5f, 0xffffffffu);
+  } else {
+    emitDrawQuad(w2, -0.5f, -0.5f, static_cast<float>(kSize) - 0.5f,
+                 static_cast<float>(kSize) - 0.5f, 0.5f, 0xffffffffu);
+  }
+  f.submit(w2);
+  return {f.readback(rt.surf), f.stats()};
+}
+
 void verifyResolver() {
   check(resolvePassLoweringMode(nullptr) == PassLoweringMode::Tbdr, "nullptr -> Tbdr");
   check(resolvePassLoweringMode("") == PassLoweringMode::Tbdr, "empty -> Tbdr");
@@ -1592,8 +1720,41 @@ int main() {
     check(tbdr.stats.openedPasses < cons.stats.openedPasses,
           "TBDR opened strictly fewer passes with leading/trailing in-stream UploadCommits");
   }
+  {
+    const auto consPos =
+        runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Conservative, Scene18Variant::OpaqueFullscreen);
+    const auto tbdrPos =
+        runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Tbdr, Scene18Variant::OpaqueFullscreen);
+    checkExactParity("scene18a-fullscreen-opaque-overwrite-dontcare", consPos, tbdrPos);
+    check(tbdrPos.stats.fullscreenOverwriteDontCareLoads >= 1u,
+          "TBDR elided color load via MTLLoadActionDontCare on opaque fullscreen quad");
+    check(consPos.stats.fullscreenOverwriteDontCareLoads == 0u,
+          "Conservative kept MTLLoadActionLoad on opaque fullscreen quad");
+
+    const auto consCullPos =
+        runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Conservative, Scene18Variant::CullCcwFrontFacing);
+    const auto tbdrCullPos =
+        runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Tbdr, Scene18Variant::CullCcwFrontFacing);
+    checkExactParity("scene18f-cull-ccw-front-facing-dontcare", consCullPos, tbdrCullPos);
+    check(tbdrCullPos.stats.fullscreenOverwriteDontCareLoads >= 1u,
+          "TBDR elided color load on front-facing CW quad under D3DCULL_CCW");
+
+    const std::array<std::pair<Scene18Variant, const char*>, 5> failClosedCases = {{
+        {Scene18Variant::AlphaBlendedFullscreen, "scene18b-fail-closed-alpha-blend"},
+        {Scene18Variant::PartialQuad, "scene18c-fail-closed-partial-quad"},
+        {Scene18Variant::ScissoredFullscreen, "scene18d-fail-closed-scissor"},
+        {Scene18Variant::TexkillFullscreen, "scene18e-fail-closed-texkill"},
+        {Scene18Variant::CullCcwBackFacing, "scene18g-fail-closed-cull-ccw-backfacing"},
+    }};
+    for (const auto& [v, name] : failClosedCases) {
+      const auto c = runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Conservative, v);
+      const auto t = runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Tbdr, v);
+      checkExactParity(name, c, t);
+      check(t.stats.fullscreenOverwriteDontCareLoads == 0u, name);
+    }
+  }
 
   std::printf(
-      "PASS: pass_lowering_differential_oracle_spec (17 Metal 4 GPU scenes + resolver)\n");
+      "PASS: pass_lowering_differential_oracle_spec (18 Metal 4 GPU scenes + resolver)\n");
   return 0;
 }

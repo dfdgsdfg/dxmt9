@@ -142,6 +142,26 @@ u64 fnv1a64(std::span<const u8> bytes, u64 seed = 14695981039346656037ull) {
   return h;
 }
 
+u16 floatToHalfBits(float v) noexcept {
+  const u32 bits = std::bit_cast<u32>(v);
+  const u32 sign = (bits >> 16u) & 0x8000u;
+  const u32 exp = (bits >> 23u) & 0xffu;
+  const u32 mant = bits & 0x7fffffu;
+  if (exp == 0xffu) {
+    return static_cast<u16>(sign | 0x7c00u | (mant ? 0x0200u : 0u));
+  }
+  const i32 unbiased = static_cast<i32>(exp) - 127;
+  if (unbiased > 15) return static_cast<u16>(sign | 0x7c00u);
+  if (unbiased < -24) return static_cast<u16>(sign);
+  if (unbiased < -14) {
+    const u32 sub = (mant | 0x800000u) >> static_cast<u32>(-14 - unbiased + 13);
+    return static_cast<u16>(sign | sub);
+  }
+  const u32 hExp = static_cast<u32>(unbiased + 15) << 10u;
+  const u32 hMant = (mant + 0x1000u) >> 13u;
+  return static_cast<u16>(sign | (hExp + hMant));
+}
+
 // --- Clean-Room LLVM Bitcode v2 Module Builder ------------------------------
 
 struct LlvmTypeDesc {
@@ -326,12 +346,36 @@ public:
     return constCache_[key] = id;
   }
 
+  u32 getOrAddConstHalf(float val) {
+    const u16 bits = floatToHalfBits(val);
+    const std::string key = "f16:" + std::to_string(bits);
+    if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
+    const u32 id = static_cast<u32>(constants.size());
+    constants.push_back({f16Ty, LlvmConstFloat{static_cast<u32>(bits)}});
+    return constCache_[key] = id;
+  }
+
   u32 getOrAddConstFloatVec(std::span<const float> elems) {
     const u32 vecTy = getVectorTy(f32Ty, static_cast<u32>(elems.size()));
     std::vector<u32> elemConstIds;
     std::string key = "fv:" + std::to_string(vecTy);
     for (float f : elems) {
       const u32 cid = getOrAddConstFloat(f);
+      elemConstIds.push_back(cid);
+      key += ":" + std::to_string(cid);
+    }
+    if (auto it = constCache_.find(key); it != constCache_.end()) return it->second;
+    const u32 id = static_cast<u32>(constants.size());
+    constants.push_back({vecTy, LlvmConstAggregate{std::move(elemConstIds)}});
+    return constCache_[key] = id;
+  }
+
+  u32 getOrAddConstHalfVec(std::span<const float> elems) {
+    const u32 vecTy = getVectorTy(f16Ty, static_cast<u32>(elems.size()));
+    std::vector<u32> elemConstIds;
+    std::string key = "hv:" + std::to_string(vecTy);
+    for (float f : elems) {
+      const u32 cid = getOrAddConstHalf(f);
       elemConstIds.push_back(cid);
       key += ":" + std::to_string(cid);
     }
@@ -693,6 +737,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   output.entryName = entryName;
 
   AirLlvmBuilder b;
+  const u32 f16x2Ty = b.getVectorTy(b.f16Ty, 2u);
+  const u32 f16x3Ty = b.getVectorTy(b.f16Ty, 3u);
+  const u32 f16x4Ty = b.getVectorTy(b.f16Ty, 4u);
   const u32 f32x2Ty = b.getVectorTy(b.f32Ty, 2u);
   const u32 f32x3Ty = b.getVectorTy(b.f32Ty, 3u);
   const u32 f32x4Ty = b.getVectorTy(b.f32Ty, 4u);
@@ -702,6 +749,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 boolx4Ty = b.getVectorTy(b.i1Ty, 4u);
   const u32 f32x4ConstPtrTy = b.getPointerTy(f32x4Ty, kAddrSpaceConstant);
   const u32 sampleResultTy = b.getStructTy(std::array<u32, 2>{f32x4Ty, b.i8Ty}, false);
+  const u32 halfSampleResultTy = b.getStructTy(std::array<u32, 2>{f16x4Ty, b.i8Ty}, false);
   const u32 depthSampleResultTy = b.getStructTy(std::array<u32, 2>{b.f32Ty, b.i8Ty}, false);
   const u32 samplerStructTy = b.getOpaqueStructTy("struct._sampler_t");
   const u32 samplerPtrTy = b.getPointerTy(samplerStructTy, kAddrSpaceConstant);
@@ -716,9 +764,26 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
 
   const u32 sampledDepthMask =
       mod.abiContract.has_value() ? mod.abiContract->sampledDepthUsedMask : 0u;
+  const u32 halfSampleMask =
+      mod.abiContract.has_value() ? mod.abiContract->halfSampleSafeMask : 0u;
+  u32 fetch4UsedMask = mod.abiContract.has_value() ? mod.abiContract->fetch4SamplerMask : 0u;
+  for (const auto& inst : mod.instructions) {
+    if (inst.dead) continue;
+    if (const auto* st = std::get_if<SampleTex>(&inst.payload)) {
+      if (st->kind == SampleKind::Fetch4 && st->sampler.id < mod.samplers.size()) {
+        const u32 sIdx = mod.samplers[st->sampler.id].index;
+        if (sIdx < 16u) fetch4UsedMask |= (1u << sIdx);
+      }
+    }
+  }
   auto isDepthSampler = [&](const SamplerDecl& sd) -> bool {
     return !isVs && sd.textureType == core::TextureType::TwoD && sd.index < 16u &&
            ((sampledDepthMask & (1u << sd.index)) != 0u);
+  };
+  auto isHalfSampler = [&](const SamplerDecl& sd) -> bool {
+    return !isVs && sd.index < 16u && !isDepthSampler(sd) &&
+           ((fetch4UsedMask & (1u << sd.index)) == 0u) &&
+           ((halfSampleMask & (1u << sd.index)) != 0u);
   };
 
   auto llvmTexPtrTy = [&](core::TextureType tt, bool isDepth = false) -> u32 {
@@ -747,19 +812,21 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
         return "texture_2d";
     }
   };
-  auto airTexArgTypeName = [&](core::TextureType tt, bool isDepth = false) -> const char* {
+  auto airTexArgTypeName = [&](core::TextureType tt, bool isDepth = false,
+                               bool isHalf = false) -> const char* {
     if (isDepth) return "depth2d<float, access::sample>";
     switch (tt) {
       case core::TextureType::Cube:
-        return "texturecube<float, access::sample>";
+        return isHalf ? "texturecube<half, access::sample>" : "texturecube<float, access::sample>";
       case core::TextureType::Volume:
-        return "texture3d<float, access::sample>";
+        return isHalf ? "texture3d<half, access::sample>" : "texture3d<float, access::sample>";
       case core::TextureType::TwoD:
       case core::TextureType::Array2D:
       default:
-        return "texture2d<float, access::sample>";
+        return isHalf ? "texture2d<half, access::sample>" : "texture2d<float, access::sample>";
     }
   };
+  (void)f16x3Ty;
 
   // Pre-register scratch array types in builder type table.
   std::vector<u32> scratchArrayTys(mod.scratches.size(), kInvalidId);
@@ -908,8 +975,6 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const bool useRuntimeSlots =
       (opts.abiMode == AirAbiMode::RuntimeDirect || mod.abiContract.has_value());
 
-  const u32 f16x2Ty = b.getVectorTy(b.f16Ty, 2u);
-  const u32 f16x4Ty = b.getVectorTy(b.f16Ty, 4u);
   auto stageInD3dTypeForInput = [&](const InputDecl& in) -> std::optional<u8> {
     if (isVs && mod.abiContract && mod.abiContract->vertexFetchMode == VertexFetchMode::StageIn &&
         in.registerIndex < mod.abiContract->vertexInputs.size() &&
@@ -1263,13 +1328,128 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     return intrinsicFnIndices[name] = fnIdx;
   };
 
+  // Target 2B: Compute sound FP16 (`half`) SSA value mask for fragment shaders
+  // from `ir::inferPrecision` + `halfSampleSafeMask`, keeping CFG Phis, scratch
+  // arrays, transcendentals, and comparisons in exact FP32.
+  const auto precPlan = ir::inferPrecision(mod, !isVs && opts.fastMath);
+  std::vector<bool> isHalfVal(mod.instructions.size(), false);
+  if (!isVs && opts.fastMath) {
+    auto isHalfEligibleOp = [&](const IrInstruction& inst) -> bool {
+      if (inst.dead || inst.type.scalar != ScalarType::Float32) return false;
+      if (inst.type.lanes < 1u || inst.type.lanes > 4u) return false;
+      const u32 idx = inst.result.id;
+      if (idx >= precPlan.valuePrecision.size() ||
+          precPlan.valuePrecision[idx] != Precision::Half) {
+        return false;
+      }
+      return std::visit(
+          Overloaded{
+              [&](const ConstFloat&) { return true; },
+              [&](const ConstFloat4&) { return true; },
+              [&](const UnaryOp& u) {
+                return u.op == UnaryKind::Neg || u.op == UnaryKind::Abs ||
+                       u.op == UnaryKind::Saturate;
+              },
+              [&](const BinaryOp& bin) {
+                return bin.op == BinaryKind::Add || bin.op == BinaryKind::Sub ||
+                       bin.op == BinaryKind::Mul || bin.op == BinaryKind::Min ||
+                       bin.op == BinaryKind::Max || bin.op == BinaryKind::Dp2 ||
+                       bin.op == BinaryKind::Dp3 || bin.op == BinaryKind::Dp4;
+              },
+              [&](const TernaryOp& t) {
+                return t.op == TernaryKind::Mad || t.op == TernaryKind::Lrp;
+              },
+              [&](const WriteMaskMerge&) { return true; },
+              [&](const SampleTex& st) {
+                if (st.sampler.id >= mod.samplers.size()) return false;
+                const auto& sd = mod.samplers[st.sampler.id];
+                return !fusedTileSlotForSampler(sd.index).has_value() &&
+                       st.kind != SampleKind::Fetch4 && isHalfSampler(sd);
+              },
+              [&](const auto&) { return false; },
+          },
+          inst.payload);
+    };
+    for (u32 i = 0; i < mod.instructions.size(); ++i) {
+      if (isHalfEligibleOp(mod.instructions[i])) {
+        isHalfVal[i] = true;
+      }
+    }
+    // Propagate half through Swizzle / ExtractLane when source is already half.
+    for (int pass = 0; pass < 3; ++pass) {
+      for (u32 i = 0; i < mod.instructions.size(); ++i) {
+        const auto& inst = mod.instructions[i];
+        if (inst.dead || isHalfVal[i] || inst.type.scalar != ScalarType::Float32) continue;
+        if (precPlan.valuePrecision[i] != Precision::Half) continue;
+        if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
+          if (mod.instructions[swz->src.id].type.scalar == ScalarType::Float16 ||
+              isHalfVal[swz->src.id]) {
+            isHalfVal[i] = true;
+          }
+        } else if (const auto* ex = std::get_if<ExtractLane>(&inst.payload)) {
+          if (mod.instructions[ex->src.id].type.scalar == ScalarType::Float16 ||
+              isHalfVal[ex->src.id]) {
+            isHalfVal[i] = true;
+          }
+        }
+      }
+    }
+    // Scrub any value feeding a CFG Phi so Phi incoming types always match `llvmTypeForIr(phi.type)`.
+    for (const auto& inst : mod.instructions) {
+      if (inst.dead) continue;
+      if (const auto* phi = std::get_if<Phi>(&inst.payload)) {
+        for (const auto& [predBb, inVal] : phi->incoming) {
+          (void)predBb;
+          if (inVal.valid() && inVal.id < isHalfVal.size()) {
+            isHalfVal[inVal.id] = false;
+          }
+        }
+      }
+    }
+    // Re-validate Swizzle / ExtractLane if their source was scrubbed above.
+    for (int pass = 0; pass < 3; ++pass) {
+      for (u32 i = 0; i < mod.instructions.size(); ++i) {
+        if (!isHalfVal[i]) continue;
+        const auto& inst = mod.instructions[i];
+        if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
+          if (mod.instructions[swz->src.id].type.scalar != ScalarType::Float16 &&
+              !isHalfVal[swz->src.id]) {
+            isHalfVal[i] = false;
+          }
+        } else if (const auto* ex = std::get_if<ExtractLane>(&inst.payload)) {
+          if (mod.instructions[ex->src.id].type.scalar != ScalarType::Float16 &&
+              !isHalfVal[ex->src.id]) {
+            isHalfVal[i] = false;
+          }
+        }
+      }
+    }
+  }
+  auto isValHalf = [&](u32 id) -> bool {
+    return mod.instructions[id].type.scalar == ScalarType::Float16 || isHalfVal[id];
+  };
+  auto actualLlvmTypeForInst = [&](u32 id) -> u32 {
+    const auto& inst = mod.instructions[id];
+    if (isHalfVal[id]) {
+      return b.getVectorTy(b.f16Ty, inst.type.lanes);
+    }
+    return llvmTypeForIr(inst.type);
+  };
+  auto actualFloatSuffixForInst = [&](u32 id) -> std::string {
+    const auto& inst = mod.instructions[id];
+    const char* sc = isValHalf(id) ? "f16" : "f32";
+    return (inst.type.lanes > 1u) ? (".v" + std::to_string(inst.type.lanes) + sc)
+                                  : (std::string(".") + sc);
+  };
+
   // Pre-scan IR instructions so every required intrinsic declaration is added
   // to `b.functions` BEFORE constants and metadata value IDs are finalized!
-  for (const auto& inst : mod.instructions) {
+  for (u32 instIdx = 0; instIdx < mod.instructions.size(); ++instIdx) {
+    const auto& inst = mod.instructions[instIdx];
     if (inst.dead) continue;
-    const u32 irTy = llvmTypeForIr(inst.type);
-    const std::string suffix =
-        (inst.type.lanes > 1u) ? (".v" + std::to_string(inst.type.lanes) + "f32") : ".f32";
+    const bool instHalf = isValHalf(instIdx);
+    const u32 irTy = actualLlvmTypeForInst(instIdx);
+    const std::string suffix = actualFloatSuffixForInst(instIdx);
     std::visit(
         Overloaded{
             [&](const UnaryOp& u) {
@@ -1358,18 +1538,26 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                   break;
                 }
                 case BinaryKind::Dp2: {
-                  const u32 v2Ty = b.getVectorTy(b.f32Ty, 2u);
-                  getOrDeclareIntrinsic("air.dot.v2f32", b.f32Ty, {v2Ty, v2Ty});
+                  const u32 scTy = instHalf ? b.f16Ty : b.f32Ty;
+                  const u32 v2Ty = b.getVectorTy(scTy, 2u);
+                  getOrDeclareIntrinsic(instHalf ? "air.dot.v2f16" : "air.dot.v2f32", scTy,
+                                        {v2Ty, v2Ty});
                   break;
                 }
                 case BinaryKind::Dp3: {
-                  const u32 v3Ty = b.getVectorTy(b.f32Ty, 3u);
-                  getOrDeclareIntrinsic("air.dot.v3f32", b.f32Ty, {v3Ty, v3Ty});
+                  const u32 scTy = instHalf ? b.f16Ty : b.f32Ty;
+                  const u32 v3Ty = b.getVectorTy(scTy, 3u);
+                  getOrDeclareIntrinsic(instHalf ? "air.dot.v3f16" : "air.dot.v3f32", scTy,
+                                        {v3Ty, v3Ty});
                   break;
                 }
-                case BinaryKind::Dp4:
-                  getOrDeclareIntrinsic("air.dot.v4f32", b.f32Ty, {f32x4Ty, f32x4Ty});
+                case BinaryKind::Dp4: {
+                  const u32 scTy = instHalf ? b.f16Ty : b.f32Ty;
+                  const u32 v4Ty = instHalf ? f16x4Ty : f32x4Ty;
+                  getOrDeclareIntrinsic(instHalf ? "air.dot.v4f16" : "air.dot.v4f32", scTy,
+                                        {v4Ty, v4Ty});
                   break;
+                }
                 default:
                   break;
               }
@@ -1389,9 +1577,11 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               }
               const auto tt = sd.textureType;
               const bool isDepth = isDepthSampler(sd);
+              const bool isHalf = isHalfSampler(sd);
               const u32 tPtr = llvmTexPtrTy(tt, isDepth);
-              const u32 resTy = isDepth ? depthSampleResultTy : sampleResultTy;
-              const std::string retSuffix = isDepth ? ".f32" : ".v4f32";
+              const u32 resTy =
+                  isDepth ? depthSampleResultTy : (isHalf ? halfSampleResultTy : sampleResultTy);
+              const std::string retSuffix = isDepth ? ".f32" : (isHalf ? ".v4f16" : ".v4f32");
               if (st.kind == SampleKind::Fetch4 && tt == core::TextureType::TwoD) {
                 const std::string suffix = isDepth ? "depth_2d" : "texture_2d";
                 getOrDeclareIntrinsic("air.get_width_" + suffix, b.i32Ty, {tPtr, b.i32Ty});
@@ -1484,6 +1674,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cLog2EF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{
       1.4426950408889634f, 1.4426950408889634f, 1.4426950408889634f, 1.4426950408889634f});
   const u32 cNegZeroF32 = b.getOrAddConstFloat(-0.0f);
+  const u32 cNegZeroF16 = b.getOrAddConstHalf(-0.0f);
   const u32 cZeroF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
   const u32 cOneF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f});
   const u32 cNegOneF32x4 =
@@ -1491,9 +1682,12 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   const u32 cHalfF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.5f, 0.5f, 0.5f, 0.5f});
   const u32 cNegZeroF32x4 =
       b.getOrAddConstFloatVec(std::array<float, 4>{-0.0f, -0.0f, -0.0f, -0.0f});
+  const u32 cNegZeroF16x4 =
+      b.getOrAddConstHalfVec(std::array<float, 4>{-0.0f, -0.0f, -0.0f, -0.0f});
   const u32 cPosInitF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f});
   const u32 cUndefF32x2 = b.getOrAddConstUndef(f32x2Ty);
   const u32 cUndefF32x4 = b.getOrAddConstUndef(f32x4Ty);
+  const u32 cUndefF16x4 = b.getOrAddConstUndef(f16x4Ty);
   const u32 cUndefOutStruct = b.getOrAddConstUndef(outStructTy);
   const u32 cZeroI32 = b.getOrAddConstInt(b.i32Ty, 0);
   const u32 cOneI32 = b.getOrAddConstInt(b.i32Ty, 1);
@@ -1587,8 +1781,14 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     if (inst.dead) continue;
     std::visit(
         Overloaded{
-            [&](const ConstFloat& x) { irConstToConstIdx[i] = b.getOrAddConstFloat(x.value); },
-            [&](const ConstFloat4& x) { irConstToConstIdx[i] = b.getOrAddConstFloatVec(x.value); },
+            [&](const ConstFloat& x) {
+              irConstToConstIdx[i] =
+                  isHalfVal[i] ? b.getOrAddConstHalf(x.value) : b.getOrAddConstFloat(x.value);
+            },
+            [&](const ConstFloat4& x) {
+              irConstToConstIdx[i] = isHalfVal[i] ? b.getOrAddConstHalfVec(x.value)
+                                                  : b.getOrAddConstFloatVec(x.value);
+            },
             [&](const ConstInt& x) { irConstToConstIdx[i] = b.getOrAddConstInt(b.i32Ty, x.value); },
             [&](const ConstUInt& x) {
               irConstToConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(x.value));
@@ -1743,8 +1943,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     const auto& inst = mod.instructions[i];
     if (inst.dead) continue;
     if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
-      instUndefConstIdx[i] =
-          b.getOrAddConstUndef(llvmTypeForIr(mod.instructions[swz->src.id].type));
+      instUndefConstIdx[i] = b.getOrAddConstUndef(
+          isHalfVal[i] ? actualLlvmTypeForInst(swz->src.id)
+                       : llvmTypeForIr(mod.instructions[swz->src.id].type));
     } else if (std::holds_alternative<ConstructVec>(inst.payload)) {
       instUndefConstIdx[i] = b.getOrAddConstUndef(llvmTypeForIr(inst.type));
     }
@@ -2031,6 +2232,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
       if (texParamIndices[s] == kInvalidId) continue;
       const auto& smpDecl = mod.samplers[s];
       const bool isDepth = isDepthSampler(smpDecl);
+      const bool isHalf = isHalfSampler(smpDecl);
       inMds.push_back(b.mdTuple({
           b.mdInt32(texParamIndices[s]),
           b.mdString("air.texture"),
@@ -2039,7 +2241,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
           b.mdInt32(1u),
           b.mdString("air.sample"),
           b.mdString("air.arg_type_name"),
-          b.mdString(airTexArgTypeName(smpDecl.textureType, isDepth)),
+          b.mdString(airTexArgTypeName(smpDecl.textureType, isDepth, isHalf)),
           b.mdString("air.arg_name"),
           b.mdString("tex" + std::to_string(smpDecl.index)),
       }));
@@ -2165,8 +2367,10 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     return emitInstr(bbIdx, kFuncInstBinop, true, {lhsAbs, rhsAbs, binopCode}, {true, true, false});
   };
 
-  auto emitFneg = [&](u32 bbIdx, u32 srcAbs, u8 lanes) -> u32 {
-    const u32 zeroAbs = b.constValueId(lanes == 1u ? cNegZeroF32 : cNegZeroF32x4);
+  auto emitFneg = [&](u32 bbIdx, u32 srcAbs, u8 lanes, bool isHalf = false) -> u32 {
+    const u32 zeroAbs = b.constValueId(
+        isHalf ? (lanes == 1u ? cNegZeroF16 : cNegZeroF16x4)
+               : (lanes == 1u ? cNegZeroF32 : cNegZeroF32x4));
     return emitBinop(bbIdx, kBinopSub, zeroAbs, srcAbs, true);
   };
 
@@ -2182,14 +2386,27 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     return emitInstr(bbIdx, kFuncInstCmp2, true, {lhsAbs, rhsAbs, pred}, {true, true, false});
   };
 
-  auto emitSplatFloat = [&](u32 bbIdx, u32 scalarAbs, u8 lanes) -> u32 {
+  auto emitSplatFloat = [&](u32 bbIdx, u32 scalarAbs, u8 lanes, bool isHalf = false) -> u32 {
     if (lanes == 1u) return scalarAbs;
-    u32 vec = b.constValueId(cUndefF32x4);
+    u32 vec = b.constValueId(isHalf ? cUndefF16x4 : cUndefF32x4);
     for (u8 c = 0; c < lanes; ++c) {
       vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
                       {vec, scalarAbs, b.constValueId(laneConstI32(c))}, {true, true, true});
     }
     return vec;
+  };
+
+  auto getValAsF32 = [&](u32 bbIdx, u32 id) -> u32 {
+    const u32 v = irValToLlvmVal[id];
+    if (!mod.instructions[id].type.isFloat() || !isValHalf(id)) return v;
+    const u32 dstTy = b.getVectorTy(b.f32Ty, mod.instructions[id].type.lanes);
+    return emitInstr(bbIdx, kFuncInstCast, true, {v, dstTy, kCastFpExt}, {true, false, false});
+  };
+  auto getValAsF16 = [&](u32 bbIdx, u32 id) -> u32 {
+    const u32 v = irValToLlvmVal[id];
+    if (!mod.instructions[id].type.isFloat() || isValHalf(id)) return v;
+    const u32 dstTy = b.getVectorTy(b.f16Ty, mod.instructions[id].type.lanes);
+    return emitInstr(bbIdx, kFuncInstCast, true, {v, dstTy, kCastFpTrunc}, {true, false, false});
   };
 
   auto clampIntRange = [&](u32 bbIdx, u32 valAbs, u32 minAbs, u32 maxAbs) -> u32 {
@@ -2307,9 +2524,9 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
     for (u32 instIdx : bb.instIndices) {
       const auto& inst = mod.instructions[instIdx];
       if (inst.dead) continue;
-      const u32 irTy = llvmTypeForIr(inst.type);
-      const std::string suffix =
-          (inst.type.lanes > 1u) ? (".v" + std::to_string(inst.type.lanes) + "f32") : ".f32";
+      const bool instHalf = isValHalf(instIdx);
+      const u32 irTy = actualLlvmTypeForInst(instIdx);
+      const std::string suffix = actualFloatSuffixForInst(instIdx);
 
       std::visit(
           Overloaded{
@@ -2888,7 +3105,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                               {1u, scratchArrayTys[x.scratch.id], scratchAllocaVals[x.scratch.id],
                                b.constValueId(cZeroI32), clampedIdx},
                               {false, false, true, true, true});
-                u32 storeVal = irValToLlvmVal[x.value.id];
+                u32 storeVal = getValAsF32(bbIdx, x.value.id);
                 if (x.writeMask != 0xfu) {
                   const u32 cur = emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, f32x4Ty, 5u, 0u},
                                             {true, false, false, false});
@@ -2901,10 +3118,19 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                                 {true, true, false, false});
               },
               [&](const UnaryOp& u) {
-                const u32 s = irValToLlvmVal[u.src.id];
+                const bool useHalf = instHalf &&
+                                     (u.op == UnaryKind::Neg || u.op == UnaryKind::Abs ||
+                                      u.op == UnaryKind::Saturate);
+                const u32 s = useHalf
+                                  ? getValAsF16(bbIdx, u.src.id)
+                                  : ((u.op == UnaryKind::CastF16ToF32)
+                                         ? getValAsF16(bbIdx, u.src.id)
+                                         : (mod.instructions[u.src.id].type.isFloat()
+                                                ? getValAsF32(bbIdx, u.src.id)
+                                                : irValToLlvmVal[u.src.id]));
                 switch (u.op) {
                   case UnaryKind::Neg:
-                    irValToLlvmVal[instIdx] = emitFneg(bbIdx, s, inst.type.lanes);
+                    irValToLlvmVal[instIdx] = emitFneg(bbIdx, s, inst.type.lanes, useHalf);
                     break;
                   case UnaryKind::Abs:
                     irValToLlvmVal[instIdx] =
@@ -3011,8 +3237,20 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 }
               },
               [&](const BinaryOp& bin) {
-                const u32 a = irValToLlvmVal[bin.lhs.id];
-                const u32 rhs = irValToLlvmVal[bin.rhs.id];
+                const bool useHalf =
+                    instHalf &&
+                    (bin.op == BinaryKind::Add || bin.op == BinaryKind::Sub ||
+                     bin.op == BinaryKind::Mul || bin.op == BinaryKind::Min ||
+                     bin.op == BinaryKind::Max || bin.op == BinaryKind::Dp2 ||
+                     bin.op == BinaryKind::Dp3 || bin.op == BinaryKind::Dp4);
+                const u32 a = useHalf ? getValAsF16(bbIdx, bin.lhs.id)
+                                      : (mod.instructions[bin.lhs.id].type.isFloat()
+                                             ? getValAsF32(bbIdx, bin.lhs.id)
+                                             : irValToLlvmVal[bin.lhs.id]);
+                const u32 rhs = useHalf ? getValAsF16(bbIdx, bin.rhs.id)
+                                        : (mod.instructions[bin.rhs.id].type.isFloat()
+                                               ? getValAsF32(bbIdx, bin.rhs.id)
+                                               : irValToLlvmVal[bin.rhs.id]);
                 switch (bin.op) {
                   case BinaryKind::Add:
                     irValToLlvmVal[instIdx] =
@@ -3163,7 +3401,8 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                       rhsVec = emitInstr(bbIdx, kFuncInstShuffleVec, true, {rhs, rhs, maskVal},
                                          {true, true, true});
                     }
-                    const std::string dSuf = ".v" + std::to_string(wantLanes) + "f32";
+                    const std::string dSuf =
+                        ".v" + std::to_string(wantLanes) + (useHalf ? "f16" : "f32");
                     irValToLlvmVal[instIdx] = emitCall(bbIdx, intrinsicFnIndices["air.dot" + dSuf],
                                                        true, {lhsVec, rhsVec});
                     break;
@@ -3202,9 +3441,16 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 }
               },
               [&](const TernaryOp& t) {
-                const u32 av = irValToLlvmVal[t.a.id];
-                const u32 bv = irValToLlvmVal[t.b.id];
-                const u32 cv = irValToLlvmVal[t.c.id];
+                const bool useHalf =
+                    instHalf && (t.op == TernaryKind::Mad || t.op == TernaryKind::Lrp);
+                auto fetchOp = [&](u32 id) -> u32 {
+                  if (useHalf) return getValAsF16(bbIdx, id);
+                  return mod.instructions[id].type.isFloat() ? getValAsF32(bbIdx, id)
+                                                             : irValToLlvmVal[id];
+                };
+                const u32 av = fetchOp(t.a.id);
+                const u32 bv = fetchOp(t.b.id);
+                const u32 cv = fetchOp(t.c.id);
                 switch (t.op) {
                   case TernaryKind::Mad:
                     irValToLlvmVal[instIdx] =
@@ -3247,10 +3493,13 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 }
               },
               [&](const Swizzle& swz) {
-                const u32 s = irValToLlvmVal[swz.src.id];
+                const u32 s = instHalf ? getValAsF16(bbIdx, swz.src.id)
+                                       : (mod.instructions[swz.src.id].type.isFloat()
+                                              ? getValAsF32(bbIdx, swz.src.id)
+                                              : irValToLlvmVal[swz.src.id]);
                 const u32 srcLanes = mod.instructions[swz.src.id].type.lanes;
                 if (srcLanes == 1u) {
-                  irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, s, swz.outLanes);
+                  irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, s, swz.outLanes, instHalf);
                 } else if (swz.outLanes == 1u) {
                   irValToLlvmVal[instIdx] =
                       emitInstr(bbIdx, kFuncInstExtractElt, true,
@@ -3263,7 +3512,10 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 }
               },
               [&](const ExtractLane& ex) {
-                const u32 s = irValToLlvmVal[ex.src.id];
+                const u32 s = instHalf ? getValAsF16(bbIdx, ex.src.id)
+                                       : (mod.instructions[ex.src.id].type.isFloat()
+                                              ? getValAsF32(bbIdx, ex.src.id)
+                                              : irValToLlvmVal[ex.src.id]);
                 irValToLlvmVal[instIdx] =
                     emitInstr(bbIdx, kFuncInstExtractElt, true,
                               {s, b.constValueId(laneConstI32(ex.lane))}, {true, true});
@@ -3271,16 +3523,23 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
               [&](const ConstructVec& cv) {
                 u32 vec = b.constValueId(instUndefConstIdx[instIdx]);
                 for (u8 c = 0; c < cv.count; ++c) {
-                  vec = emitInstr(
-                      bbIdx, kFuncInstInsertElt, true,
-                      {vec, irValToLlvmVal[cv.elems[c].id], b.constValueId(laneConstI32(c))},
-                      {true, true, true});
+                  const u32 el = mod.instructions[cv.elems[c].id].type.isFloat()
+                                     ? getValAsF32(bbIdx, cv.elems[c].id)
+                                     : irValToLlvmVal[cv.elems[c].id];
+                  vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                  {vec, el, b.constValueId(laneConstI32(c))}, {true, true, true});
                 }
                 irValToLlvmVal[instIdx] = vec;
               },
               [&](const WriteMaskMerge& wm) {
-                const u32 bv = irValToLlvmVal[wm.base.id];
-                const u32 vv = irValToLlvmVal[wm.value.id];
+                const u32 bv = instHalf ? getValAsF16(bbIdx, wm.base.id)
+                                        : (mod.instructions[wm.base.id].type.isFloat()
+                                               ? getValAsF32(bbIdx, wm.base.id)
+                                               : irValToLlvmVal[wm.base.id]);
+                const u32 vv = instHalf ? getValAsF16(bbIdx, wm.value.id)
+                                        : (mod.instructions[wm.value.id].type.isFloat()
+                                               ? getValAsF32(bbIdx, wm.value.id)
+                                               : irValToLlvmVal[wm.value.id]);
                 const u32 maskVal = b.constValueId(writeMaskShuffleConstIdx[instIdx]);
                 irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstShuffleVec, true,
                                                     {bv, vv, maskVal}, {true, true, true});
@@ -3300,9 +3559,10 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 }
                 const auto tt = sd.textureType;
                 const bool isDepth = isDepthSampler(sd);
+                const bool isHalf = isHalfSampler(sd);
                 const u32 texArg = paramBaseValId + texParamIndices[st.sampler.id];
                 const u32 smpArg = paramBaseValId + smpParamIndices[st.sampler.id];
-                u32 coord = irValToLlvmVal[st.coord.id];
+                u32 coord = getValAsF32(bbIdx, st.coord.id);
                 if ((st.projected || st.kind == SampleKind::Project) &&
                     tt != core::TextureType::Cube) {
                   const u32 w = emitInstr(bbIdx, kFuncInstExtractElt, true,
@@ -3356,13 +3616,13 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                   return;
                 }
                 const std::string fnBase = std::string("air.sample_") + airTexSuffix(tt, isDepth);
-                const std::string retSuffix = isDepth ? ".f32" : ".v4f32";
+                const std::string retSuffix = isDepth ? ".f32" : (isHalf ? ".v4f16" : ".v4f32");
                 u32 callAgg = kInvalidId;
                 if (st.kind == SampleKind::Grad) {
-                  const u32 ddx =
-                      sliceVec(irValToLlvmVal[st.ddx->id], mod.instructions[st.ddx->id].type.lanes);
-                  const u32 ddy =
-                      sliceVec(irValToLlvmVal[st.ddy->id], mod.instructions[st.ddy->id].type.lanes);
+                  const u32 ddx = sliceVec(getValAsF32(bbIdx, st.ddx->id),
+                                           mod.instructions[st.ddx->id].type.lanes);
+                  const u32 ddy = sliceVec(getValAsF32(bbIdx, st.ddy->id),
+                                           mod.instructions[st.ddy->id].type.lanes);
                   const u32 fnIdx = intrinsicFnIndices[fnBase + "_grad" + retSuffix];
                   if (tt == core::TextureType::Cube) {
                     callAgg = emitCall(bbIdx, fnIdx, true,
@@ -3384,7 +3644,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 } else {
                   u32 args1 = b.constValueId(cZeroF32);
                   if (st.biasOrLod.has_value()) {
-                    const u32 rawArg = irValToLlvmVal[st.biasOrLod->id];
+                    const u32 rawArg = getValAsF32(bbIdx, st.biasOrLod->id);
                     args1 = (mod.instructions[st.biasOrLod->id].type.lanes > 1u)
                                 ? emitInstr(bbIdx, kFuncInstExtractElt, true,
                                             {rawArg, b.constValueId(cZeroI32)}, {true, true})
@@ -3414,7 +3674,15 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 }
                 const u32 rawTexel =
                     emitInstr(bbIdx, kFuncInstExtractVal, true, {callAgg, 0u}, {true, false});
-                irValToLlvmVal[instIdx] = isDepth ? emitSplatFloat(bbIdx, rawTexel, 4u) : rawTexel;
+                if (isDepth) {
+                  irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, rawTexel, 4u);
+                } else if (isHalf && !instHalf) {
+                  irValToLlvmVal[instIdx] = emitInstr(
+                      bbIdx, kFuncInstCast, true, {rawTexel, f32x4Ty, kCastFpExt},
+                      {true, false, false});
+                } else {
+                  irValToLlvmVal[instIdx] = rawTexel;
+                }
               },
               [&](const Discard& d) {
                 if (!d.condition.has_value()) {
@@ -3422,7 +3690,12 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
                 }
               },
               [&](const StoreOutput& so) {
-                const u32 valAbs = irValToLlvmVal[so.value.id];
+                const auto outScalar = mod.outputs[so.output.id].type.scalar;
+                const u32 valAbs =
+                    (outScalar == ScalarType::Float16)
+                        ? getValAsF16(bbIdx, so.value.id)
+                        : (outScalar == ScalarType::Float32 ? getValAsF32(bbIdx, so.value.id)
+                                                            : irValToLlvmVal[so.value.id]);
                 const u32 fieldIdx = outFieldIndex[so.output.id];
                 outAggVal = emitInstr(bbIdx, kFuncInstInsertVal, true,
                                       {outAggVal, valAbs, fieldIdx}, {true, true, false});

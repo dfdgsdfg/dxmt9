@@ -11,6 +11,7 @@ Domain-level maintenance history for `verification/` specs. Keep current impleme
 
 ## 2026-12-13
 
+- Extended [`RenderPassLoadAndMemoryless.tla`](tla/RenderPassLoadAndMemoryless.tla) with `AllowPartialFullscreenOverwrite` + `fullscreenOpaqueMask` + `partial-overwrite-dontcare.counterexample.cfg` proving that `MTLLoadActionDontCare` on opaque fullscreen quad overwrites preserves `ObservedMatchesReference` while partial/blended draws violate it, and synced exact inventory counts across `specs/` to **82 safety + 4 progress + 211 counterexamples = 297 configurations**.
 - Extended [`LiveSubpassTileRewriteAndHoistExecution.tla`](tla/LiveSubpassTileRewriteAndHoistExecution.tla) with `EnforceUploadFreeIslandBoundary` / `NoUploadCrossingIslandFault` + `upload_crossing_island.counterexample.cfg` for per-island upload-free pass partitioning (`!hasUploadInRange` + `UploadCommit` `nextSegmentStart` advancement), updated [`DirectDynamicSlabRingAndConstBuckets.tla`](tla/DirectDynamicSlabRingAndConstBuckets.tla) for the size-scaled 4/8/16-slab direct dynamic ring, and synced exact inventory counts across `specs/` to **82 safety + 4 progress + 210 counterexamples = 296 configurations**.
 
 ## 2026-12-12

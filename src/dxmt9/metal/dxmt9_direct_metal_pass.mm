@@ -416,11 +416,16 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     const bool discardColor = tbdr && ((hints.colorDiscardMask & (1u << i)) != 0u);
     const bool deferColor = tbdr && !discardColor && (!hasResolve || !s->isMemoryless) &&
                             ((hints.deferColorStoreMask & (1u << i)) != 0u);
+    const bool fullscreenOverwrite = tbdr && ((hints.colorLoadDontCareMask & (1u << i)) != 0u);
     const bool allowDontCareColor =
-        tbdr ? ((s->undefinedAspectMask & 1u) != 0u) : ((s->undefinedAspectMask & 8u) != 0u);
+        tbdr ? (((s->undefinedAspectMask & 1u) != 0u) || fullscreenOverwrite)
+             : ((s->undefinedAspectMask & 8u) != 0u);
     const MTLLoadAction colorLoad =
         clearing ? MTLLoadActionClear
                  : (allowDontCareColor ? MTLLoadActionDontCare : MTLLoadActionLoad);
+    if (countersEnabled_ && colorLoad == MTLLoadActionDontCare) {
+      perf::countRenderPassLoadActionColorDontCare(fullscreenOverwrite);
+    }
     MTLStoreAction colorStore;
     if (deferColor) {
       colorStore = MTLStoreActionUnknown;

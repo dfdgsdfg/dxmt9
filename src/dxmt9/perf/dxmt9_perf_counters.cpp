@@ -1054,6 +1054,14 @@ void countRenderPassStoreActionStencil(std::uint32_t action) {
   }
 }
 
+void countRenderPassLoadActionColorDontCare(bool fullscreenOverwrite) {
+  auto& c = counters();
+  add(c.renderPassLoadActionDontCare);
+  if (fullscreenOverwrite) {
+    add(c.renderPassFullscreenOverwriteDontCare);
+  }
+}
+
 void countSubpassFusionDiag(SubpassFusionDiagBucket bucket, std::uint64_t delta) {
   if (delta == 0u) return;
   auto& c = counters();
