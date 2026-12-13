@@ -137,6 +137,9 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
       semanticRecorderState_(std::make_unique<PeProductionSemanticRecorderState>()),
       creationWindow_(window),
       implicitSwapchainFlagsShadow_(implicitSwapchainFlags) {
+  dxmt9::d3d9::pe::dxmt9PeEnsureHotKnobsInitialized();
+  dxmt9::d3d9::pe::dxmt9PeSetHotDebugLogEnabled(
+      dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug));
   stateBlockContext_.device = this;
   bufferContext_.device = this;
   surfaceTextureContext_.device = this;

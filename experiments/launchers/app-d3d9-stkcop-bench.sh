@@ -16,9 +16,9 @@ set -euo pipefail
 #                         engine clamps to what its HW probe accepts)
 #   DXMT9_STKCOP_VID_MODE  WxH (default 1280x720), windowed
 #   DXMT9_STKCOP_EXTRA_ARGS extra engine args appended verbatim
-#                         (default "-max-threads 2"; set empty to disable cap)
-#   DXMT9_STKCOP_SND_TARGETS 4..32 voice cap (default 4; set empty to preserve
-#                         preset)
+#                         (default empty = unrestricted engine threads)
+#   DXMT9_STKCOP_SND_TARGETS 4..32 voice cap (default empty = preserve preset
+#                         32 voices; pairs with OpenAL Soft wasapi + EAX off)
 #
 # The engine needs native d3dx9 (its runtime-compiled SM1/SM3 shaders break
 # Wine's vkd3d-shader HLSL frontend: E5017 "SM1 non-float expression"), so
@@ -36,8 +36,8 @@ lane=${DXMT9_STKCOP_LANE:-day}
 preset=${DXMT9_STKCOP_PRESET:-high}
 renderer=${DXMT9_STKCOP_RENDERER:-renderer_r2.5}
 vid_mode=${DXMT9_STKCOP_VID_MODE:-1280x720}
-snd_targets=${DXMT9_STKCOP_SND_TARGETS-4}
-extra_args_str=${DXMT9_STKCOP_EXTRA_ARGS--max-threads 2}
+snd_targets=${DXMT9_STKCOP_SND_TARGETS:-}
+extra_args_str=${DXMT9_STKCOP_EXTRA_ARGS:-}
 if [[ -n "$snd_targets" ]] && ! [[ "$snd_targets" =~ ^([4-9]|[12][0-9]|3[0-2])$ ]]; then
   echo "[stkcop] DXMT9_STKCOP_SND_TARGETS must be an integer 4..32, or empty" >&2
   exit 2
@@ -100,7 +100,7 @@ generate_stkcop_config() {
     cp "$appdata/test.ltx" "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-requested.ltx"
     printf 'snd_targets_override=%s\nextra_args=%s\nqualification=%s\n' \
       "${snd_targets:-unset}" "${extra_args_str}" \
-      'default Rosetta contention mitigation (-max-threads 2, snd_targets=4); set empty env to restore preset' \
+      'unrestricted threads + unmodified preset snd_targets (OpenAL Soft wasapi + EAX off)' \
       > "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-controls.txt"
   fi
   echo "[stkcop] config: lane=$lane preset=$preset renderer=$renderer vid_mode=$vid_mode"

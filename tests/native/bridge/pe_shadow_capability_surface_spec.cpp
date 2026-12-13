@@ -34,7 +34,7 @@ static_assert(requires(PeHotStateShadow& shadow, RenderStateSlot slot) {
 static_assert(sizeof(PeHotStateShadow::Transition) == sizeof(void*));
 static_assert(sizeof(PeHotStateShadow::Consumer) == sizeof(void*));
 static_assert(sizeof(PeHotStateShadow::ConditionalPendingConsumer) == sizeof(void*) * 2u);
-static_assert(sizeof(PeHotStateShadow) == 23344u);
+static_assert(sizeof(PeHotStateShadow) == 5952u);
 
 using ValidatedSurfaceObject =
     D3D9PeValidatedObject<IDirect3DSurface9, D9CSurface, dxmt9::d3d9::pe::SurfaceRef>;

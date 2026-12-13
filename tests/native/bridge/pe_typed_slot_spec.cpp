@@ -76,13 +76,14 @@ static_assert(sizeof(FixedStateTable<kPeRenderStateSlots>) == 1064,
 static_assert(sizeof(FixedStateMatrix<kPeTextureStageSlots, kPeTextureStageStateSlots>) == 2184,
               "TSS FixedStateMatrix storage size changed (was 2184 bytes before "
               "typed keys)");
-static_assert(sizeof(FixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots>) == 1608,
-              "sampler FixedStateMatrix storage size changed (was 1608 bytes before "
-              "typed keys)");
+static_assert(sizeof(FixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots>) == 1448,
+              "sampler FixedStateMatrix storage size changed (1448 bytes with "
+              "16-bit sampler occupancy masks)");
 static_assert(sizeof(FixedTransformTable) == 17072,
               "FixedTransformTable storage size changed (was 17072 bytes "
               "before typed keys)");
-static_assert(sizeof(PeHotStateShadow) == 23344, "PeHotStateShadow storage size changed");
+static_assert(sizeof(PeHotStateShadow) == 5952,
+              "PeHotStateShadow storage size changed (5952 bytes after cold transform heap split)");
 
 template <typename T>
 concept ExposesRawValues = requires(T& value) { value.values; };

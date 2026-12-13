@@ -36,6 +36,8 @@
 #include <unistd.h>
 #endif
 #include "d3d9_pe.hpp"
+#include "d3d9_pe_hot_child_header.hpp"
+#include "d3d9_pe_hot_knobs.hpp"
 #if defined(_WIN32)
 // tlhelp32.h requires windows.h (pulled in by d3d9_pe.hpp above) to already
 // be visible for HANDLE / DWORD / SIZE_T / ULONG_PTR / WINBOOL.
@@ -105,8 +107,7 @@ inline void dxmt9DeviceDebugLogImpl(const char* fmt, ...) noexcept {
 }
 
 inline bool dxmt9DeviceDebugLogEnabled() noexcept {
-  static const bool enabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug);
-  return enabled;
+  return dxmt9::d3d9::pe::dxmt9PeHotDebugLogEnabledDirect();
 }
 
 // Keep disabled debug calls at one cached branch: arguments are not evaluated,
@@ -129,9 +130,8 @@ inline void dxmt9DeviceInfoLog(const char* fmt, ...) noexcept {
   va_end(args);
 }
 
-inline bool dxmt9PeRecorderChunkLogEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_RECORDER_CHUNK_LOG");
-  return enabled;
+inline bool dxmt9PeRecorderChunkLogEnabled() noexcept {
+  return dxmt9::d3d9::pe::gPeHotKnobs.recorderChunkLog;
 }
 
 // DXMT9_PE_MODULE_MAP (diagnostic, Tier 1 of PE 32-bit symbolication): dump
@@ -477,21 +477,11 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   static constexpr size_t kDefaultMaxPendingCommandBytes = 896u * 1024u;
   static constexpr UINT kAbsoluteMaxPendingCommandRecords = 4096;
   static constexpr size_t kAbsoluteMaxPendingCommandBytes = 16 * 1024 * 1024;
-  static UINT maxPendingCommandRecords() {
-    static const UINT cached = []() -> UINT {
-      const auto envValue = dxmt9::util::getenvU32("DXMT9_PE_CHUNK_MAX_RECORDS");
-      if (!envValue || *envValue == 0) return kDefaultMaxPendingCommandRecords;
-      return std::min<UINT>(*envValue, kAbsoluteMaxPendingCommandRecords);
-    }();
-    return cached;
+  static UINT maxPendingCommandRecords() noexcept {
+    return dxmt9::d3d9::pe::dxmt9PeHotMaxPendingCommandRecordsDirect();
   }
-  static size_t maxPendingCommandBytes() {
-    static const size_t cached = []() -> size_t {
-      const auto envValue = dxmt9::util::getenvU64("DXMT9_PE_CHUNK_MAX_BYTES");
-      if (!envValue || *envValue == 0) return kDefaultMaxPendingCommandBytes;
-      return std::min<size_t>(*envValue, kAbsoluteMaxPendingCommandBytes);
-    }();
-    return cached;
+  static size_t maxPendingCommandBytes() noexcept {
+    return dxmt9::d3d9::pe::dxmt9PeHotMaxPendingCommandBytesDirect();
   }
 
   std::atomic<ULONG> refs_{1};
@@ -1114,10 +1104,15 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   }
 
   template <typename LiveApply>
-  HRESULT applyConstStateWriteImpl(
+  HRESULT __attribute__((always_inline)) applyConstStateWriteImpl(
       ConstShadow& live, StateBlockConstShadow PeStateBlockConstRecorded::* recordedMember,
       std::uint32_t start, std::uint32_t count, const void* data, std::size_t elemSize,
       LiveApply&& applyLive) noexcept {
+    if (__builtin_expect(recorderState_.stateBlockTransaction.isIdle(), 1)) {
+      if (__builtin_expect(count == 0u, 0)) return S_OK;
+      std::forward<LiveApply>(applyLive)(live, start, count, data);
+      return S_OK;
+    }
     if (!recorderState_.stateBlockTransaction.writeAllowed()) {
       return D3DERR_DEVICELOST;
     }
@@ -1125,7 +1120,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
     if (recorderState_.stateBlockTransaction.isRecording()) {
       return recordConstStateWrite(live, recordedMember, start, count, data, elemSize);
     }
-
     std::forward<LiveApply>(applyLive)(live, start, count, data);
     return S_OK;
   }
@@ -1147,11 +1141,20 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   HRESULT __attribute__((always_inline)) applyConstStateWriteValidated(
       ConstShadow& live, StateBlockConstShadow PeStateBlockConstRecorded::* recordedMember,
       std::uint32_t start, std::uint32_t count, const void* data) noexcept {
+    if (__builtin_expect(recorderState_.stateBlockTransaction.isIdle(), 1)) {
+      return ValidatedConstWrite<ElemSize>::template withCheckedRange<MaxRegisters>(
+          start, count, data,
+          [&](const auto& write) __attribute__((always_inline)) noexcept -> HRESULT {
+            write.applyLive(live);
+            return S_OK;
+          },
+          []() noexcept -> HRESULT { return S_OK; },
+          []() noexcept -> HRESULT { return D3DERR_INVALIDCALL; });
+    }
+    if (recorderState_.stateBlockTransaction.isPoisoned()) return D3DERR_DEVICELOST;
     return ValidatedConstWrite<ElemSize>::template withCheckedRange<MaxRegisters>(
         start, count, data,
         [&](const auto& write) __attribute__((always_inline)) -> HRESULT {
-          // Range authority does not grant phase permission. The same
-          // writeAllowed/Recording envelope still owns this dispatch.
           return applyConstStateWriteImpl(
               live, recordedMember, start, count, data, ElemSize,
               [&](ConstShadow& shadow, auto, auto, auto) noexcept { write.applyLive(shadow); });
@@ -1700,33 +1703,44 @@ public:
                                             UINT stride) noexcept override {
     assertRecorderThreadConfined();
     PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-    if (!recorderState_.stateBlockTransaction.writeAllowed()) {
-      return D3DERR_DEVICELOST;
-    }
     dxmt9DeviceDebugLog("device_set_stream_source device=%p stream=%u buf=%p offset=%u stride=%u",
                         this, stream, pBuf, offset, stride);
-    if (stream >= 16) return D3DERR_INVALIDCALL;
-    if (__builtin_expect(!recorderState_.stateBlockTransaction.isRecording() &&
-                             streamSrc_[stream] == pBuf,
-                         1)) {
+    const bool isIdlePhase = recorderState_.stateBlockTransaction.isIdle();
+    if (__builtin_expect(!isIdlePhase && !recorderState_.stateBlockTransaction.writeAllowed(), 0)) {
+      return D3DERR_DEVICELOST;
+    }
+    if (__builtin_expect(stream >= 16u, 0)) return D3DERR_INVALIDCALL;
+    if (__builtin_expect(isIdlePhase, 1)) {
       auto& binding = recorderState_.peBindingView.streams[stream];
-      if (pBuf == nullptr) {
-        if (offset == 0u && stride == 0u) {
+      if (streamSrc_[stream] == pBuf) {
+        if (pBuf == nullptr) {
+          if ((offset == 0u && stride == 0u) ||
+              (binding.offset == offset && binding.stride == stride)) {
+            return S_OK;
+          }
+        } else {
+          if (binding.offset != offset || binding.stride != stride) {
+            recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
+              binding.offset = offset;
+              binding.stride = stride;
+            });
+          }
           return S_OK;
         }
-        if (binding.offset == offset && binding.stride == stride) {
-          return S_OK;
-        }
-      } else if (binding.buffer.valid()) {
-        // The slot already owns this validated VB. Layout changes
-        // still dirty the stream, without reconstructing membership
-        // or changing the retained object/wire pair.
-        if (binding.offset != offset || binding.stride != stride) {
-          recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-            binding.offset = offset;
-            binding.stride = stride;
-          });
-        }
+      } else if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
+                     pBuf, dxmt9::d3d9::pe::gPeVertexBufferVtable,
+                     static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
+        recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
+          dxmt9::d3d9::pe::swapHotChildRef(streamSrc_[stream], pBuf, hdr,
+                                           dxmt9::d3d9::pe::gPeVertexBufferVtable);
+          binding.buffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
+          binding.offset = offset;
+          binding.stride = stride;
+          if (semanticRecorderState_) {
+            semanticRecorderState_->nonNullStreamMask |= (1u << stream);
+            semanticRecorderState_->chunkRetainedStreamMask &= ~(1u << stream);
+          }
+        });
         return S_OK;
       }
     }

@@ -10,10 +10,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 class D3D9DeviceImpl;
 
@@ -57,11 +61,20 @@ static constexpr std::uint32_t kPeTransformSlots =
 template <std::size_t Slots>
 class FixedStateTable {
 public:
+  using Word = std::conditional_t<(Slots <= 16u), std::uint16_t,
+                                  std::conditional_t<(Slots <= 32u), std::uint32_t, std::uintptr_t>>;
+  static constexpr std::size_t kWordBits = sizeof(Word) * 8u;
+  static constexpr std::size_t kWordShift = (kWordBits == 16u) ? 4u : ((kWordBits == 32u) ? 5u : 6u);
+  static constexpr std::size_t kWordMask = kWordBits - 1u;
+  static constexpr std::size_t kWordCount = (Slots + kWordBits - 1u) / kWordBits;
+
   static constexpr bool valid(std::uint32_t slot) noexcept { return slot < Slots; }
-  static constexpr std::uint64_t bit(std::uint32_t slot) noexcept { return 1ull << (slot & 63u); }
-  static constexpr std::size_t word(std::uint32_t slot) noexcept { return slot >> 6; }
+  static constexpr Word bit(std::uint32_t slot) noexcept {
+    return static_cast<Word>(Word{1} << (slot & kWordMask));
+  }
+  static constexpr std::size_t word(std::uint32_t slot) noexcept { return slot >> kWordShift; }
   bool contains(std::uint32_t slot) const noexcept {
-    return valid(slot) && (occupied[word(slot)] & bit(slot)) != 0;
+    return valid(slot) && (occupied[word(slot)] & bit(slot)) != 0u;
   }
   bool empty() const noexcept { return count == 0; }
   std::uint32_t size() const noexcept { return count; }
@@ -78,8 +91,8 @@ public:
     }
     const auto w = word(slot);
     const auto b = bit(slot);
-    if ((occupied[w] & b) == 0) {
-      occupied[w] |= b;
+    if ((occupied[w] & b) == 0u) {
+      occupied[w] = static_cast<Word>(occupied[w] | b);
       ++count;
     }
     values[slot] = value;
@@ -88,7 +101,7 @@ public:
     if (!contains(slot)) {
       return;
     }
-    occupied[word(slot)] &= ~bit(slot);
+    occupied[word(slot)] = static_cast<Word>(occupied[word(slot)] & ~bit(slot));
     --count;
   }
   void clear() noexcept {
@@ -101,27 +114,27 @@ public:
   template <typename Fn>
   void forEach(Fn&& fn) const {
     for (std::size_t w = 0; w < occupied.size(); ++w) {
-      std::uint64_t bits = occupied[w];
-      while (bits != 0) {
+      Word bits = occupied[w];
+      while (bits != 0u) {
         const auto b = static_cast<std::uint32_t>(std::countr_zero(bits));
-        const auto slot = static_cast<std::uint32_t>(w * 64u + b);
+        const auto slot = static_cast<std::uint32_t>(w * kWordBits + b);
         if (slot < Slots) {
           fn(slot, values[slot]);
         }
-        bits &= bits - 1u;
+        bits = static_cast<Word>(bits & static_cast<Word>(bits - 1u));
       }
     }
   }
   bool popFirst(std::uint32_t& slot, std::uint32_t& value) noexcept {
     for (std::size_t w = 0; w < occupied.size(); ++w) {
-      std::uint64_t bits = occupied[w];
-      if (bits == 0) {
+      const Word bits = occupied[w];
+      if (bits == 0u) {
         continue;
       }
       const auto b = static_cast<std::uint32_t>(std::countr_zero(bits));
-      slot = static_cast<std::uint32_t>(w * 64u + b);
+      slot = static_cast<std::uint32_t>(w * kWordBits + b);
       value = values[slot];
-      occupied[w] &= ~bit(slot);
+      occupied[w] = static_cast<Word>(occupied[w] & ~bit(slot));
       --count;
       return true;
     }
@@ -130,7 +143,7 @@ public:
 
 private:
   std::array<std::uint32_t, Slots> values{};
-  std::array<std::uint64_t, (Slots + 63u) / 64u> occupied{};
+  std::array<Word, kWordCount> occupied{};
   std::uint32_t count = 0;
   template <std::size_t>
   friend struct SplitFixedStateTable;
@@ -345,13 +358,21 @@ enum class SplitStateFastSetStatus : std::uint8_t {
 
 template <std::size_t Slots>
 struct SplitFixedStateTable {
+  using Word = typename FixedStateTable<Slots>::Word;
+  static constexpr std::size_t kWordBits = FixedStateTable<Slots>::kWordBits;
+  static constexpr std::size_t kWordCount = FixedStateTable<Slots>::kWordCount;
+
   FixedStateTable<Slots> live{};
-  std::array<std::uint64_t, (Slots + 63u) / 64u> pendingOccupied{};
+  std::array<Word, kWordCount> pendingOccupied{};
   std::uint32_t pendingCount = 0u;
 
   static constexpr bool valid(std::uint32_t slot) noexcept { return slot < Slots; }
-  static constexpr std::uint64_t bit(std::uint32_t slot) noexcept { return 1ull << (slot & 63u); }
-  static constexpr std::size_t word(std::uint32_t slot) noexcept { return slot >> 6; }
+  static constexpr Word bit(std::uint32_t slot) noexcept {
+    return FixedStateTable<Slots>::bit(slot);
+  }
+  static constexpr std::size_t word(std::uint32_t slot) noexcept {
+    return FixedStateTable<Slots>::word(slot);
+  }
   SplitStateFastSetStatus trySetLiveAndPending(std::uint32_t slot, std::uint32_t value,
                                                std::uint32_t maxPending) noexcept {
     if (__builtin_expect(!valid(slot), 0)) return SplitStateFastSetStatus::Unchanged;
@@ -366,11 +387,11 @@ struct SplitFixedStateTable {
       return SplitStateFastSetStatus::NeedBarrier;
     }
     if (!livePresent) {
-      live.occupied[w] |= b;
+      live.occupied[w] = static_cast<Word>(live.occupied[w] | b);
       ++live.count;
     }
     if (!pendingPresent) {
-      pendingOccupied[w] |= b;
+      pendingOccupied[w] = static_cast<Word>(pendingOccupied[w] | b);
       ++pendingCount;
     }
     live.values[slot] = value;
@@ -391,7 +412,7 @@ struct SplitFixedStateTable {
     const auto w = word(slot);
     const auto b = bit(slot);
     if ((pendingOccupied[w] & b) == 0u) {
-      pendingOccupied[w] |= b;
+      pendingOccupied[w] = static_cast<Word>(pendingOccupied[w] | b);
       ++pendingCount;
     }
     live.values[slot] = value;
@@ -401,18 +422,18 @@ struct SplitFixedStateTable {
     const auto w = word(slot);
     const auto b = bit(slot);
     if ((live.occupied[w] & b) == 0u) {
-      live.occupied[w] |= b;
+      live.occupied[w] = static_cast<Word>(live.occupied[w] | b);
       ++live.count;
     }
     if ((pendingOccupied[w] & b) == 0u) {
-      pendingOccupied[w] |= b;
+      pendingOccupied[w] = static_cast<Word>(pendingOccupied[w] | b);
       ++pendingCount;
     }
     live.values[slot] = value;
   }
   void pendingErase(std::uint32_t slot) noexcept {
     if (!pendingContains(slot)) return;
-    pendingOccupied[word(slot)] &= ~bit(slot);
+    pendingOccupied[word(slot)] = static_cast<Word>(pendingOccupied[word(slot)] & ~bit(slot));
     --pendingCount;
   }
   void clearPending() noexcept {
@@ -423,14 +444,14 @@ struct SplitFixedStateTable {
   template <typename Fn>
   void pendingForEach(Fn&& fn) const {
     for (std::size_t w = 0; w < pendingOccupied.size(); ++w) {
-      std::uint64_t bits = pendingOccupied[w];
+      Word bits = pendingOccupied[w];
       while (bits != 0u) {
         const auto b = static_cast<std::uint32_t>(std::countr_zero(bits));
-        const auto slot = static_cast<std::uint32_t>(w * 64u + b);
+        const auto slot = static_cast<std::uint32_t>(w * kWordBits + b);
         if (slot < Slots) {
           fn(slot, live.values[slot]);
         }
-        bits &= bits - 1u;
+        bits = static_cast<Word>(bits & static_cast<Word>(bits - 1u));
       }
     }
   }
@@ -439,17 +460,24 @@ struct SplitFixedStateTable {
 template <std::size_t Rows, std::size_t Slots>
 struct SplitFixedStateMatrix {
   static_assert(Rows <= 32u, "SplitFixedStateMatrix pendingNonEmptyRowMask requires Rows <= 32");
-  static constexpr std::size_t kRowWords = (Slots + 63u) / 64u;
+  using Word = typename FixedStateTable<Slots>::Word;
+  static constexpr std::size_t kWordBits = FixedStateTable<Slots>::kWordBits;
+  static constexpr std::size_t kRowWords = FixedStateTable<Slots>::kWordCount;
+
   FixedStateMatrix<Rows, Slots> live{};
-  std::array<std::array<std::uint64_t, kRowWords>, Rows> pendingOccupied{};
+  std::array<std::array<Word, kRowWords>, Rows> pendingOccupied{};
   std::uint32_t pendingNonEmptyRowMask = 0u;
   std::uint32_t pendingCount = 0u;
 
   static constexpr bool valid(std::uint32_t row, std::uint32_t slot) noexcept {
     return row < Rows && slot < Slots;
   }
-  static constexpr std::uint64_t bit(std::uint32_t slot) noexcept { return 1ull << (slot & 63u); }
-  static constexpr std::size_t word(std::uint32_t slot) noexcept { return slot >> 6; }
+  static constexpr Word bit(std::uint32_t slot) noexcept {
+    return FixedStateTable<Slots>::bit(slot);
+  }
+  static constexpr std::size_t word(std::uint32_t slot) noexcept {
+    return FixedStateTable<Slots>::word(slot);
+  }
   SplitStateFastSetStatus trySetLiveAndPending(std::uint32_t row, std::uint32_t slot,
                                                std::uint32_t value,
                                                std::uint32_t maxPending) noexcept {
@@ -467,13 +495,13 @@ struct SplitFixedStateMatrix {
     }
     const auto rowBit = std::uint32_t{1} << row;
     if (!livePresent) {
-      liveRow.occupied[w] |= b;
+      liveRow.occupied[w] = static_cast<Word>(liveRow.occupied[w] | b);
       ++liveRow.count;
       ++live.count;
       live.nonEmptyRowMask |= rowBit;
     }
     if (!pendingPresent) {
-      pendingOccupied[row][w] |= b;
+      pendingOccupied[row][w] = static_cast<Word>(pendingOccupied[row][w] | b);
       ++pendingCount;
       pendingNonEmptyRowMask |= rowBit;
     }
@@ -495,7 +523,7 @@ struct SplitFixedStateMatrix {
     const auto w = word(slot);
     const auto b = bit(slot);
     if ((pendingOccupied[row][w] & b) == 0u) {
-      pendingOccupied[row][w] |= b;
+      pendingOccupied[row][w] = static_cast<Word>(pendingOccupied[row][w] | b);
       ++pendingCount;
       pendingNonEmptyRowMask |= (std::uint32_t{1} << row);
     }
@@ -507,13 +535,13 @@ struct SplitFixedStateMatrix {
     const auto b = bit(slot);
     auto& liveRow = live.rows[row];
     if ((liveRow.occupied[w] & b) == 0u) {
-      liveRow.occupied[w] |= b;
+      liveRow.occupied[w] = static_cast<Word>(liveRow.occupied[w] | b);
       ++liveRow.count;
       ++live.count;
       live.nonEmptyRowMask |= (std::uint32_t{1} << row);
     }
     if ((pendingOccupied[row][w] & b) == 0u) {
-      pendingOccupied[row][w] |= b;
+      pendingOccupied[row][w] = static_cast<Word>(pendingOccupied[row][w] | b);
       ++pendingCount;
       pendingNonEmptyRowMask |= (std::uint32_t{1} << row);
     }
@@ -521,7 +549,8 @@ struct SplitFixedStateMatrix {
   }
   void pendingErase(std::uint32_t row, std::uint32_t slot) noexcept {
     if (!pendingContains(row, slot)) return;
-    pendingOccupied[row][word(slot)] &= ~bit(slot);
+    pendingOccupied[row][word(slot)] =
+        static_cast<Word>(pendingOccupied[row][word(slot)] & ~bit(slot));
     --pendingCount;
     bool any = false;
     for (const auto mask : pendingOccupied[row]) {
@@ -551,14 +580,14 @@ struct SplitFixedStateMatrix {
     while (mask != 0u) {
       const auto row = static_cast<std::uint32_t>(std::countr_zero(mask));
       for (std::size_t w = 0; w < kRowWords; ++w) {
-        std::uint64_t bits = pendingOccupied[row][w];
+        Word bits = pendingOccupied[row][w];
         while (bits != 0u) {
           const auto b = static_cast<std::uint32_t>(std::countr_zero(bits));
-          const auto slot = static_cast<std::uint32_t>(w * 64u + b);
+          const auto slot = static_cast<std::uint32_t>(w * kWordBits + b);
           if (slot < Slots) {
             fn(row, slot, live.rows[row].values[slot]);
           }
-          bits &= bits - 1u;
+          bits = static_cast<Word>(bits & static_cast<Word>(bits - 1u));
         }
       }
       mask &= mask - 1u;
@@ -1789,13 +1818,82 @@ inline D9CMatrix identityTransformMatrix() noexcept {
 }
 
 inline bool matrixEquals(const D9CMatrix& a, const D9CMatrix& b) noexcept {
+#if defined(__SSE2__)
+  const auto* pa = reinterpret_cast<const __m128i*>(a.m);
+  const auto* pb = reinterpret_cast<const __m128i*>(b.m);
+  __m128i diff = _mm_xor_si128(_mm_loadu_si128(pa + 0), _mm_loadu_si128(pb + 0));
+  diff = _mm_or_si128(diff, _mm_xor_si128(_mm_loadu_si128(pa + 1), _mm_loadu_si128(pb + 1)));
+  diff = _mm_or_si128(diff, _mm_xor_si128(_mm_loadu_si128(pa + 2), _mm_loadu_si128(pb + 2)));
+  diff = _mm_or_si128(diff, _mm_xor_si128(_mm_loadu_si128(pa + 3), _mm_loadu_si128(pb + 3)));
+  return _mm_movemask_epi8(_mm_cmpeq_epi32(diff, _mm_setzero_si128())) == 0xffff;
+#else
   return std::memcmp(&a, &b, sizeof(D9CMatrix)) == 0;
+#endif
 }
 
 struct PeHotStateShadow;
 
 class LiveShadow {
+public:
+  LiveShadow() noexcept = default;
+  LiveShadow(const LiveShadow& rhs)
+      : viewportShadow_(rhs.viewportShadow_),
+        scissorShadow_(rhs.scissorShadow_),
+        materialShadow_(rhs.materialShadow_),
+        lightEnableShadow_(rhs.lightEnableShadow_),
+        renderStates_(rhs.renderStates_),
+        textureStageStates_(rhs.textureStageStates_),
+        samplerStates_(rhs.samplerStates_),
+        transforms_(rhs.transforms_ ? std::make_unique<SplitFixedTransformTable>(*rhs.transforms_)
+                                    : nullptr) {
+    std::memcpy(clipPlaneShadow_, rhs.clipPlaneShadow_, sizeof(clipPlaneShadow_));
+    std::memcpy(lightShadow_, rhs.lightShadow_, sizeof(lightShadow_));
+  }
+  LiveShadow& operator=(const LiveShadow& rhs) {
+    if (this == &rhs) return *this;
+    viewportShadow_ = rhs.viewportShadow_;
+    scissorShadow_ = rhs.scissorShadow_;
+    materialShadow_ = rhs.materialShadow_;
+    std::memcpy(clipPlaneShadow_, rhs.clipPlaneShadow_, sizeof(clipPlaneShadow_));
+    std::memcpy(lightShadow_, rhs.lightShadow_, sizeof(lightShadow_));
+    lightEnableShadow_ = rhs.lightEnableShadow_;
+    renderStates_ = rhs.renderStates_;
+    textureStageStates_ = rhs.textureStageStates_;
+    samplerStates_ = rhs.samplerStates_;
+    if (rhs.transforms_) {
+      if (transforms_) {
+        *transforms_ = *rhs.transforms_;
+      } else {
+        transforms_ = std::make_unique<SplitFixedTransformTable>(*rhs.transforms_);
+      }
+    } else if (transforms_) {
+      transforms_->live.clear();
+      transforms_->clearPending();
+    }
+    return *this;
+  }
+  LiveShadow(LiveShadow&&) noexcept = default;
+  LiveShadow& operator=(LiveShadow&&) noexcept = default;
+
 private:
+  static const SplitFixedTransformTable& emptyTransforms() noexcept {
+    static const SplitFixedTransformTable kEmpty{};
+    return kEmpty;
+  }
+  [[gnu::noinline]] SplitFixedTransformTable& allocateTransformsSlow() noexcept {
+    transforms_.reset(new (std::nothrow) SplitFixedTransformTable());
+    return *transforms_;
+  }
+  SplitFixedTransformTable& ensureTransforms() noexcept {
+    if (__builtin_expect(!transforms_, 0)) {
+      return allocateTransformsSlow();
+    }
+    return *transforms_;
+  }
+  bool transformsPendingEmpty() const noexcept {
+    return !transforms_ || transforms_->pendingEmpty();
+  }
+
   D9CViewport viewportShadow_{};
   D9CRect scissorShadow_{};
   D9CMaterial materialShadow_{};
@@ -1809,7 +1907,7 @@ private:
     return SamplerStateTableView(samplerStates_.live);
   }
   TypedTransformTableView transforms() noexcept {
-    return TypedTransformTableView(transforms_.live);
+    return TypedTransformTableView(ensureTransforms().live);
   }
   PendingRenderStateTableView pendingRenderStates() noexcept {
     return PendingRenderStateTableView(renderStates_);
@@ -1821,7 +1919,7 @@ private:
     return PendingSamplerStateTableView(samplerStates_);
   }
   PendingTypedTransformTableView pendingTransforms() noexcept {
-    return PendingTypedTransformTableView(transforms_);
+    return PendingTypedTransformTableView(ensureTransforms());
   }
 
 public:
@@ -1835,7 +1933,7 @@ public:
     return ConstSamplerStateTableView(samplerStates_.live);
   }
   ConstTypedTransformTableView transforms() const noexcept {
-    return ConstTypedTransformTableView(transforms_.live);
+    return ConstTypedTransformTableView((transforms_ ? *transforms_ : emptyTransforms()).live);
   }
   ConstPendingRenderStateTableView pendingRenderStates() const noexcept {
     return ConstPendingRenderStateTableView(renderStates_);
@@ -1847,7 +1945,7 @@ public:
     return ConstPendingSamplerStateTableView(samplerStates_);
   }
   ConstPendingTypedTransformTableView pendingTransforms() const noexcept {
-    return ConstPendingTypedTransformTableView(transforms_);
+    return ConstPendingTypedTransformTableView(transforms_ ? *transforms_ : emptyTransforms());
   }
 
 private:
@@ -1855,22 +1953,51 @@ private:
     renderStates_.live.clear();
     textureStageStates_.live.clear();
     samplerStates_.live.clear();
-    transforms_.live.clear();
+    if (transforms_) transforms_->live.clear();
   }
   void clearPendingTables() noexcept {
     renderStates_.clearPending();
     textureStageStates_.clearPending();
     samplerStates_.clearPending();
-    transforms_.clearPending();
+    if (transforms_) transforms_->clearPending();
   }
 
 private:
   SplitFixedStateTable<kPeRenderStateSlots> renderStates_{};
   SplitFixedStateMatrix<kPeTextureStageSlots, kPeTextureStageStateSlots> textureStageStates_{};
   SplitFixedStateMatrix<kPeSamplerSlots, kPeSamplerStateSlots> samplerStates_{};
-  SplitFixedTransformTable transforms_{};
+  // Cold 17.1 KB FFP transform table lazily allocated only on first SetTransform.
+  std::unique_ptr<SplitFixedTransformTable> transforms_{};
   friend struct PeHotStateShadow;
 };
+
+// One-word summary bits for `PendingDelta::pendingCategoryMask_`.
+inline constexpr std::uint32_t kPePendingCatRenderStates = 1u << 0u;
+inline constexpr std::uint32_t kPePendingCatTextures = 1u << 1u;
+inline constexpr std::uint32_t kPePendingCatStreams = 1u << 2u;
+inline constexpr std::uint32_t kPePendingCatFvf = 1u << 3u;
+inline constexpr std::uint32_t kPePendingCatVs = 1u << 4u;
+inline constexpr std::uint32_t kPePendingCatPs = 1u << 5u;
+inline constexpr std::uint32_t kPePendingCatVdecl = 1u << 6u;
+inline constexpr std::uint32_t kPePendingCatIb = 1u << 7u;
+inline constexpr std::uint32_t kPePendingCatRt = 1u << 8u;
+inline constexpr std::uint32_t kPePendingCatDs = 1u << 9u;
+inline constexpr std::uint32_t kPePendingCatViewport = 1u << 10u;
+inline constexpr std::uint32_t kPePendingCatScissor = 1u << 11u;
+inline constexpr std::uint32_t kPePendingCatMaterial = 1u << 12u;
+inline constexpr std::uint32_t kPePendingCatClipPlanes = 1u << 13u;
+inline constexpr std::uint32_t kPePendingCatTss = 1u << 14u;
+inline constexpr std::uint32_t kPePendingCatSamplers = 1u << 15u;
+inline constexpr std::uint32_t kPePendingCatTransforms = 1u << 16u;
+inline constexpr std::uint32_t kPePendingCatLights = 1u << 17u;
+inline constexpr std::uint32_t kPePendingCatLightEnables = 1u << 18u;
+inline constexpr std::uint32_t kPePendingCatColdMask =
+    kPePendingCatRt | kPePendingCatDs | kPePendingCatViewport | kPePendingCatScissor |
+    kPePendingCatMaterial | kPePendingCatClipPlanes | kPePendingCatTss | kPePendingCatSamplers |
+    kPePendingCatTransforms | kPePendingCatLights | kPePendingCatLightEnables;
+inline constexpr std::uint32_t kPePendingCatColdHotMask =
+    kPePendingCatMaterial | kPePendingCatClipPlanes | kPePendingCatTransforms |
+    kPePendingCatLights | kPePendingCatLightEnables;
 
 // Generation-qualified witness for a PendingDelta snapshot.  The generation
 // lives in PeHotStateShadow's existing layout reservation so this capability
@@ -1895,6 +2022,12 @@ constexpr std::uint32_t consumeRepresentedMask(std::uint32_t pending,
 
 class alignas(std::uint64_t) PendingDelta {
 private:
+  // One-word summary bitmask across all 19 pending state categories so
+  // `hasPendingHotState()` and `anyCold` evaluate in a single instruction.
+  std::uint32_t pendingCategoryMask_ = 0u;
+  // Compact 32-bit monotonic generation co-located in the hot PendingDelta
+  // cache line (avoiding 64-bit addl/adcl emulation on 32-bit x86).
+  std::uint32_t pendingGeneration_ = 1u;
   // Scalar pending categories stay flat and allocation-free. Keyed pending
   // occupancy bitmasks share single value storage in LiveShadow::SplitFixed*.
   std::uint32_t pendingTextureMask_ = 0;
@@ -1915,6 +2048,7 @@ private:
   std::uint32_t pendingLightEnableMask_ = 0;
 
   void clearScalarHotState() noexcept {
+    pendingCategoryMask_ = 0u;
     pendingTextureMask_ = 0;
     pendingStreamMask_ = 0;
     pendingFvf_ = false;
@@ -2352,84 +2486,100 @@ private:
     }
     PeHotStateShadow& shadow_;
     friend struct PeHotStateShadow;
+
+  public:
+    ~Maintenance() noexcept { shadow_.recomputePendingCategoryMask(); }
   };
 
 public:
   class Transition {
   public:
-    void setRenderState(RenderStateSlot key, std::uint32_t value) noexcept {
+    __attribute__((always_inline)) void setRenderState(RenderStateSlot key,
+                                                       std::uint32_t value) noexcept {
       shadow_.LiveShadow::renderStates_.setBoth(rawSlot(key), value);
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatRenderStates;
       shadow_.bumpPendingGeneration();
     }
-    SplitStateFastSetStatus trySetRenderStateFast(RenderStateSlot key, std::uint32_t value,
-                                                  std::uint32_t maxPending) noexcept {
+    __attribute__((always_inline)) SplitStateFastSetStatus trySetRenderStateFast(
+        RenderStateSlot key, std::uint32_t value, std::uint32_t maxPending) noexcept {
       const auto status =
           shadow_.LiveShadow::renderStates_.trySetLiveAndPending(rawSlot(key), value, maxPending);
       if (status == SplitStateFastSetStatus::Applied) {
+        shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatRenderStates;
         shadow_.bumpPendingGeneration();
       }
       return status;
     }
-    void setTextureStageState(TextureStageIndex stage, TextureStageStateType type,
-                              std::uint32_t value) noexcept {
+    __attribute__((always_inline)) void setTextureStageState(TextureStageIndex stage,
+                                                             TextureStageStateType type,
+                                                             std::uint32_t value) noexcept {
       shadow_.LiveShadow::textureStageStates_.setBoth(rawSlot(stage), rawSlot(type), value);
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatTss;
       shadow_.bumpPendingGeneration();
     }
-    SplitStateFastSetStatus trySetTextureStageStateFast(TextureStageIndex stage,
-                                                        TextureStageStateType type,
-                                                        std::uint32_t value,
-                                                        std::uint32_t maxPending) noexcept {
+    __attribute__((always_inline)) SplitStateFastSetStatus trySetTextureStageStateFast(
+        TextureStageIndex stage, TextureStageStateType type, std::uint32_t value,
+        std::uint32_t maxPending) noexcept {
       const auto status = shadow_.LiveShadow::textureStageStates_.trySetLiveAndPending(
           rawSlot(stage), rawSlot(type), value, maxPending);
       if (status == SplitStateFastSetStatus::Applied) {
+        shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatTss;
         shadow_.bumpPendingGeneration();
       }
       return status;
     }
-    void setSamplerState(SamplerIndex sampler, SamplerStateType type,
-                         std::uint32_t value) noexcept {
+    __attribute__((always_inline)) void setSamplerState(SamplerIndex sampler, SamplerStateType type,
+                                                        std::uint32_t value) noexcept {
       shadow_.LiveShadow::samplerStates_.setBoth(rawSlot(sampler), rawSlot(type), value);
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatSamplers;
       shadow_.bumpPendingGeneration();
     }
-    SplitStateFastSetStatus trySetSamplerStateFast(SamplerIndex sampler, SamplerStateType type,
-                                                   std::uint32_t value,
-                                                   std::uint32_t maxPending) noexcept {
+    __attribute__((always_inline)) SplitStateFastSetStatus trySetSamplerStateFast(
+        SamplerIndex sampler, SamplerStateType type, std::uint32_t value,
+        std::uint32_t maxPending) noexcept {
       const auto status = shadow_.LiveShadow::samplerStates_.trySetLiveAndPending(
           rawSlot(sampler), rawSlot(type), value, maxPending);
       if (status == SplitStateFastSetStatus::Applied) {
+        shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatSamplers;
         shadow_.bumpPendingGeneration();
       }
       return status;
     }
     void setTransform(TransformState key, const D9CMatrix& value) noexcept {
-      shadow_.LiveShadow::transforms_.setBoth(rawSlot(key), value);
+      shadow_.LiveShadow::ensureTransforms().setBoth(rawSlot(key), value);
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatTransforms;
       shadow_.bumpPendingGeneration();
     }
     void setViewport(const D9CViewport& value) noexcept {
       shadow_.LiveShadow::viewportShadow_ = value;
       shadow_.PendingDelta::pendingViewport_ = true;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatViewport;
       shadow_.bumpPendingGeneration();
     }
     void setScissor(const D9CRect& value) noexcept {
       shadow_.LiveShadow::scissorShadow_ = value;
       shadow_.PendingDelta::pendingScissor_ = true;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatScissor;
       shadow_.bumpPendingGeneration();
     }
     void setMaterial(const D9CMaterial& value) noexcept {
       shadow_.LiveShadow::materialShadow_ = value;
       shadow_.PendingDelta::pendingMaterial_ = true;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatMaterial;
       shadow_.bumpPendingGeneration();
     }
     void setClipPlane(std::uint32_t slot, const float* value) noexcept {
       if (slot >= 6u || !value) return;
       std::memcpy(shadow_.LiveShadow::clipPlaneShadow_ + slot * 4u, value, sizeof(float) * 4u);
       shadow_.PendingDelta::pendingClipPlaneMask_ |= 1u << slot;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatClipPlanes;
       shadow_.bumpPendingGeneration();
     }
     void setLight(std::uint32_t slot, const D9CLight& value) noexcept {
       if (slot >= D9C_DRAW_PACKET_MAX_LIGHTS) return;
       shadow_.LiveShadow::lightShadow_[slot] = value;
       shadow_.PendingDelta::pendingLightSlotMask_ |= 1u << slot;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatLights;
       shadow_.bumpPendingGeneration();
     }
     void setLightEnable(std::uint32_t slot, bool enabled) noexcept {
@@ -2443,67 +2593,76 @@ public:
         shadow_.PendingDelta::pendingLightEnableMask_ &= ~bit;
         shadow_.LiveShadow::lightEnableShadow_ &= ~bit;
       }
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatLightEnables;
       shadow_.bumpPendingGeneration();
     }
 
     template <typename Fn>
       requires std::is_nothrow_invocable_v<Fn&&>
-    void bindTexture(std::uint32_t slot, Fn&& bind) noexcept {
+    __attribute__((always_inline)) void bindTexture(std::uint32_t slot, Fn&& bind) noexcept {
       if (slot >= D9C_DRAW_PACKET_MAX_TEXTURES) return;
       std::forward<Fn>(bind)();
       shadow_.PendingDelta::pendingTextureMask_ |= 1u << slot;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatTextures;
       shadow_.bumpPendingGeneration();
     }
     template <typename Fn>
       requires std::is_nothrow_invocable_v<Fn&&>
-    void bindStream(std::uint32_t slot, Fn&& bind) noexcept {
+    __attribute__((always_inline)) void bindStream(std::uint32_t slot, Fn&& bind) noexcept {
       if (slot >= D9C_DRAW_PACKET_MAX_STREAMS) return;
       std::forward<Fn>(bind)();
       shadow_.PendingDelta::pendingStreamMask_ |= 1u << slot;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatStreams;
       shadow_.bumpPendingGeneration();
     }
     template <typename Fn>
       requires std::is_nothrow_invocable_v<Fn&&>
-    void bindRenderTarget(std::uint32_t slot, Fn&& bind) noexcept {
+    __attribute__((always_inline)) void bindRenderTarget(std::uint32_t slot, Fn&& bind) noexcept {
       if (slot >= D9C_DRAW_PACKET_MAX_RENDER_TARGETS) return;
       std::forward<Fn>(bind)();
       shadow_.PendingDelta::pendingRtMask_ |= 1u << slot;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatRt;
       shadow_.bumpPendingGeneration();
     }
     template <typename Fn>
       requires std::is_nothrow_invocable_v<Fn&&>
-    void bindDepthStencil(Fn&& bind) noexcept {
+    __attribute__((always_inline)) void bindDepthStencil(Fn&& bind) noexcept {
       std::forward<Fn>(bind)();
       shadow_.PendingDelta::pendingDs_ = true;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatDs;
       shadow_.bumpPendingGeneration();
     }
     template <typename Fn>
       requires std::is_nothrow_invocable_v<Fn&&>
-    void bindVertexInput(Fn&& bind) noexcept {
+    __attribute__((always_inline)) void bindVertexInput(Fn&& bind) noexcept {
       std::forward<Fn>(bind)();
       shadow_.PendingDelta::pendingFvf_ = true;
       shadow_.PendingDelta::pendingVdecl_ = true;
+      shadow_.PendingDelta::pendingCategoryMask_ |= (kPePendingCatFvf | kPePendingCatVdecl);
       shadow_.bumpPendingGeneration();
     }
     template <typename Fn>
       requires std::is_nothrow_invocable_v<Fn&&>
-    void bindVertexShader(Fn&& bind) noexcept {
+    __attribute__((always_inline)) void bindVertexShader(Fn&& bind) noexcept {
       std::forward<Fn>(bind)();
       shadow_.PendingDelta::pendingVs_ = true;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatVs;
       shadow_.bumpPendingGeneration();
     }
     template <typename Fn>
       requires std::is_nothrow_invocable_v<Fn&&>
-    void bindPixelShader(Fn&& bind) noexcept {
+    __attribute__((always_inline)) void bindPixelShader(Fn&& bind) noexcept {
       std::forward<Fn>(bind)();
       shadow_.PendingDelta::pendingPs_ = true;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatPs;
       shadow_.bumpPendingGeneration();
     }
     template <typename Fn>
       requires std::is_nothrow_invocable_v<Fn&&>
-    void bindIndexBuffer(Fn&& bind) noexcept {
+    __attribute__((always_inline)) void bindIndexBuffer(Fn&& bind) noexcept {
       std::forward<Fn>(bind)();
       shadow_.PendingDelta::pendingIb_ = true;
+      shadow_.PendingDelta::pendingCategoryMask_ |= kPePendingCatIb;
       shadow_.bumpPendingGeneration();
     }
 
@@ -2664,6 +2823,9 @@ public:
       for (const auto& entry : accepted) {
         table.erase(renderStateSlotKey(entry.state));
       }
+      if (shadow_.LiveShadow::renderStates_.pendingEmpty()) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatRenderStates;
+      }
       return true;
     }
     bool acceptTextureStageStateBatch(std::span<const D9CDrawPacketTextureStageState> accepted,
@@ -2680,6 +2842,9 @@ public:
       auto table = shadow_.LiveShadow::pendingTextureStageStates();
       for (const auto& entry : accepted) {
         table.erase(textureStageIndexKey(entry.stage), textureStageStateTypeKey(entry.type));
+      }
+      if (shadow_.LiveShadow::textureStageStates_.pendingEmpty()) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatTss;
       }
       return true;
     }
@@ -2698,6 +2863,9 @@ public:
       for (const auto& entry : accepted) {
         table.erase(SamplerIndex::fromRaw(entry.sampler), SamplerStateType::fromRaw(entry.type));
       }
+      if (shadow_.LiveShadow::samplerStates_.pendingEmpty()) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatSamplers;
+      }
       return true;
     }
     bool acceptTransformBatch(std::span<const D9CDrawPacketTransform> accepted,
@@ -2708,9 +2876,14 @@ public:
       for (const auto& entry : accepted) {
         if (!transformStateKey(entry.state).valid()) return false;
       }
-      auto table = shadow_.LiveShadow::pendingTransforms();
-      for (const auto& entry : accepted) {
-        table.erase(transformStateKey(entry.state));
+      if (!shadow_.LiveShadow::transformsPendingEmpty()) {
+        auto table = shadow_.LiveShadow::pendingTransforms();
+        for (const auto& entry : accepted) {
+          table.erase(transformStateKey(entry.state));
+        }
+      }
+      if (shadow_.LiveShadow::transformsPendingEmpty()) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatTransforms;
       }
       return true;
     }
@@ -2718,35 +2891,60 @@ public:
       shadow_.LiveShadow::clearPendingTables();
       shadow_.PendingDelta::clearScalarHotState();
     }
-    void acceptAllRenderStates() noexcept { shadow_.LiveShadow::renderStates_.clearPending(); }
+    void acceptAllRenderStates() noexcept {
+      shadow_.LiveShadow::renderStates_.clearPending();
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatRenderStates;
+    }
     void acceptAllTextureStageStates() noexcept {
       shadow_.LiveShadow::textureStageStates_.clearPending();
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatTss;
     }
-    void acceptAllSamplerStates() noexcept { shadow_.LiveShadow::samplerStates_.clearPending(); }
-    void acceptAllTransforms() noexcept { shadow_.LiveShadow::transforms_.clearPending(); }
+    void acceptAllSamplerStates() noexcept {
+      shadow_.LiveShadow::samplerStates_.clearPending();
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatSamplers;
+    }
+    void acceptAllTransforms() noexcept {
+      if (shadow_.LiveShadow::transforms_) shadow_.LiveShadow::transforms_->clearPending();
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatTransforms;
+    }
     void acceptTextureMask(std::uint32_t represented) noexcept {
       shadow_.PendingDelta::pendingTextureMask_ =
           consumeRepresentedMask<D9C_DRAW_PACKET_MAX_TEXTURES>(
               shadow_.PendingDelta::pendingTextureMask_, represented);
+      if (shadow_.PendingDelta::pendingTextureMask_ == 0u) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatTextures;
+      }
     }
     void acceptStreamMask(std::uint32_t represented) noexcept {
       shadow_.PendingDelta::pendingStreamMask_ =
           consumeRepresentedMask<D9C_DRAW_PACKET_MAX_STREAMS>(
               shadow_.PendingDelta::pendingStreamMask_, represented);
+      if (shadow_.PendingDelta::pendingStreamMask_ == 0u) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatStreams;
+      }
     }
     void acceptRenderTargetMask(std::uint32_t represented) noexcept {
       shadow_.PendingDelta::pendingRtMask_ =
           consumeRepresentedMask<D9C_DRAW_PACKET_MAX_RENDER_TARGETS>(
               shadow_.PendingDelta::pendingRtMask_, represented);
+      if (shadow_.PendingDelta::pendingRtMask_ == 0u) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatRt;
+      }
     }
     void acceptClipPlaneMask(std::uint32_t represented) noexcept {
       shadow_.PendingDelta::pendingClipPlaneMask_ =
           consumeRepresentedMask<6u>(shadow_.PendingDelta::pendingClipPlaneMask_, represented);
+      if (shadow_.PendingDelta::pendingClipPlaneMask_ == 0u) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatClipPlanes;
+      }
     }
     void acceptLightMask(std::uint32_t represented) noexcept {
       shadow_.PendingDelta::pendingLightSlotMask_ =
           consumeRepresentedMask<D9C_DRAW_PACKET_MAX_LIGHTS>(
               shadow_.PendingDelta::pendingLightSlotMask_, represented);
+      if (shadow_.PendingDelta::pendingLightSlotMask_ == 0u) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatLights;
+      }
     }
     void acceptLightEnableMask(std::uint32_t represented) noexcept {
       const auto pending = consumeRepresentedMask<D9C_DRAW_PACKET_MAX_LIGHTS>(
@@ -2755,43 +2953,95 @@ public:
           shadow_.PendingDelta::pendingLightEnableMask_, represented);
       shadow_.PendingDelta::pendingLightEnableValidMask_ = pending;
       shadow_.PendingDelta::pendingLightEnableMask_ = enabled;
+      if (pending == 0u) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatLightEnables;
+      }
     }
     void acceptTexture(std::uint32_t slot) noexcept {
-      if (slot < D9C_DRAW_PACKET_MAX_TEXTURES)
+      if (slot < D9C_DRAW_PACKET_MAX_TEXTURES) {
         shadow_.PendingDelta::pendingTextureMask_ &= ~(1u << slot);
+        if (shadow_.PendingDelta::pendingTextureMask_ == 0u) {
+          shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatTextures;
+        }
+      }
     }
     void acceptStream(std::uint32_t slot) noexcept {
-      if (slot < D9C_DRAW_PACKET_MAX_STREAMS)
+      if (slot < D9C_DRAW_PACKET_MAX_STREAMS) {
         shadow_.PendingDelta::pendingStreamMask_ &= ~(1u << slot);
+        if (shadow_.PendingDelta::pendingStreamMask_ == 0u) {
+          shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatStreams;
+        }
+      }
     }
-    void acceptVertexShader() noexcept { shadow_.PendingDelta::pendingVs_ = false; }
-    void acceptPixelShader() noexcept { shadow_.PendingDelta::pendingPs_ = false; }
+    void acceptVertexShader() noexcept {
+      shadow_.PendingDelta::pendingVs_ = false;
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatVs;
+    }
+    void acceptPixelShader() noexcept {
+      shadow_.PendingDelta::pendingPs_ = false;
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatPs;
+    }
     void acceptVertexDeclaration() noexcept {
       shadow_.PendingDelta::pendingVdecl_ = false;
       shadow_.PendingDelta::pendingFvf_ = false;
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~(kPePendingCatVdecl | kPePendingCatFvf);
     }
-    void acceptFvf() noexcept { shadow_.PendingDelta::pendingFvf_ = false; }
-    void acceptIndexBuffer() noexcept { shadow_.PendingDelta::pendingIb_ = false; }
+    void acceptFvf() noexcept {
+      shadow_.PendingDelta::pendingFvf_ = false;
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatFvf;
+    }
+    void acceptIndexBuffer() noexcept {
+      shadow_.PendingDelta::pendingIb_ = false;
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatIb;
+    }
     void acceptRenderTarget(std::uint32_t slot) noexcept {
-      if (slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS)
+      if (slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS) {
         shadow_.PendingDelta::pendingRtMask_ &= ~(1u << slot);
+        if (shadow_.PendingDelta::pendingRtMask_ == 0u) {
+          shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatRt;
+        }
+      }
     }
-    void acceptDepthStencil() noexcept { shadow_.PendingDelta::pendingDs_ = false; }
-    void acceptViewport() noexcept { shadow_.PendingDelta::pendingViewport_ = false; }
-    void acceptScissor() noexcept { shadow_.PendingDelta::pendingScissor_ = false; }
-    void acceptMaterial() noexcept { shadow_.PendingDelta::pendingMaterial_ = false; }
+    void acceptDepthStencil() noexcept {
+      shadow_.PendingDelta::pendingDs_ = false;
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatDs;
+    }
+    void acceptViewport() noexcept {
+      shadow_.PendingDelta::pendingViewport_ = false;
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatViewport;
+    }
+    void acceptScissor() noexcept {
+      shadow_.PendingDelta::pendingScissor_ = false;
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatScissor;
+    }
+    void acceptMaterial() noexcept {
+      shadow_.PendingDelta::pendingMaterial_ = false;
+      shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatMaterial;
+    }
     void acceptClipPlane(std::uint32_t slot) noexcept {
-      if (slot < 6u) shadow_.PendingDelta::pendingClipPlaneMask_ &= ~(1u << slot);
+      if (slot < 6u) {
+        shadow_.PendingDelta::pendingClipPlaneMask_ &= ~(1u << slot);
+        if (shadow_.PendingDelta::pendingClipPlaneMask_ == 0u) {
+          shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatClipPlanes;
+        }
+      }
     }
     void acceptLight(std::uint32_t slot) noexcept {
-      if (slot < D9C_DRAW_PACKET_MAX_LIGHTS)
+      if (slot < D9C_DRAW_PACKET_MAX_LIGHTS) {
         shadow_.PendingDelta::pendingLightSlotMask_ &= ~(1u << slot);
+        if (shadow_.PendingDelta::pendingLightSlotMask_ == 0u) {
+          shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatLights;
+        }
+      }
     }
     void acceptLightEnable(std::uint32_t slot) noexcept {
       if (slot >= D9C_DRAW_PACKET_MAX_LIGHTS) return;
       const std::uint32_t bit = 1u << slot;
       shadow_.PendingDelta::pendingLightEnableValidMask_ &= ~bit;
       shadow_.PendingDelta::pendingLightEnableMask_ &= ~bit;
+      if (shadow_.PendingDelta::pendingLightEnableValidMask_ == 0u) {
+        shadow_.PendingDelta::pendingCategoryMask_ &= ~kPePendingCatLightEnables;
+      }
     }
 
     bool valid() const noexcept { return true; }
@@ -2906,10 +3156,11 @@ public:
   }
 
   PendingDeltaTicket pendingTicket() const noexcept {
-    return PendingDeltaTicket{pendingGeneration_};
+    return PendingDeltaTicket{static_cast<std::uint64_t>(PendingDelta::pendingGeneration_)};
   }
   bool pendingTicketMatches(PendingDeltaTicket ticket) const noexcept {
-    return ticket.valid() && ticket.generation == pendingGeneration_;
+    return ticket.valid() &&
+           ticket.generation == static_cast<std::uint64_t>(PendingDelta::pendingGeneration_);
   }
 
 #if defined(DXMT9_PE_SHADOW_TEST_SEAM)
@@ -3009,23 +3260,44 @@ public:
     return count;
   }
 
-  bool hasPendingHotState() const noexcept {
-    return !LiveShadow::renderStates_.pendingEmpty() || PendingDelta::pendingTextureMask_ != 0u ||
-           PendingDelta::pendingStreamMask_ != 0u || PendingDelta::pendingFvf_ ||
-           PendingDelta::pendingVs_ || PendingDelta::pendingPs_ || PendingDelta::pendingVdecl_ ||
-           PendingDelta::pendingIb_ || PendingDelta::pendingRtMask_ != 0u ||
-           PendingDelta::pendingDs_ || PendingDelta::pendingViewport_ ||
-           PendingDelta::pendingScissor_ || !LiveShadow::textureStageStates_.pendingEmpty() ||
-           !LiveShadow::samplerStates_.pendingEmpty() || PendingDelta::pendingMaterial_ ||
-           PendingDelta::pendingClipPlaneMask_ != 0u || !LiveShadow::transforms_.pendingEmpty() ||
-           PendingDelta::pendingLightSlotMask_ != 0u ||
-           PendingDelta::pendingLightEnableValidMask_ != 0u;
+  std::uint32_t pendingCategoryMask() const noexcept {
+    return PendingDelta::pendingCategoryMask_;
   }
 
-  bool hasPendingColdHotState() const noexcept {
-    return PendingDelta::pendingMaterial_ || PendingDelta::pendingClipPlaneMask_ != 0u ||
-           !LiveShadow::transforms_.pendingEmpty() || PendingDelta::pendingLightSlotMask_ != 0u ||
-           PendingDelta::pendingLightEnableValidMask_ != 0u;
+  std::uint32_t computeExactPendingCategoryMask() const noexcept {
+    std::uint32_t mask = 0u;
+    if (!LiveShadow::renderStates_.pendingEmpty()) mask |= kPePendingCatRenderStates;
+    if (PendingDelta::pendingTextureMask_ != 0u) mask |= kPePendingCatTextures;
+    if (PendingDelta::pendingStreamMask_ != 0u) mask |= kPePendingCatStreams;
+    if (PendingDelta::pendingFvf_) mask |= kPePendingCatFvf;
+    if (PendingDelta::pendingVs_) mask |= kPePendingCatVs;
+    if (PendingDelta::pendingPs_) mask |= kPePendingCatPs;
+    if (PendingDelta::pendingVdecl_) mask |= kPePendingCatVdecl;
+    if (PendingDelta::pendingIb_) mask |= kPePendingCatIb;
+    if (PendingDelta::pendingRtMask_ != 0u) mask |= kPePendingCatRt;
+    if (PendingDelta::pendingDs_) mask |= kPePendingCatDs;
+    if (PendingDelta::pendingViewport_) mask |= kPePendingCatViewport;
+    if (PendingDelta::pendingScissor_) mask |= kPePendingCatScissor;
+    if (PendingDelta::pendingMaterial_) mask |= kPePendingCatMaterial;
+    if (PendingDelta::pendingClipPlaneMask_ != 0u) mask |= kPePendingCatClipPlanes;
+    if (!LiveShadow::textureStageStates_.pendingEmpty()) mask |= kPePendingCatTss;
+    if (!LiveShadow::samplerStates_.pendingEmpty()) mask |= kPePendingCatSamplers;
+    if (!LiveShadow::transformsPendingEmpty()) mask |= kPePendingCatTransforms;
+    if (PendingDelta::pendingLightSlotMask_ != 0u) mask |= kPePendingCatLights;
+    if (PendingDelta::pendingLightEnableValidMask_ != 0u) mask |= kPePendingCatLightEnables;
+    return mask;
+  }
+
+  void recomputePendingCategoryMask() noexcept {
+    PendingDelta::pendingCategoryMask_ = computeExactPendingCategoryMask();
+  }
+
+  __attribute__((always_inline)) bool hasPendingHotState() const noexcept {
+    return PendingDelta::pendingCategoryMask_ != 0u;
+  }
+
+  __attribute__((always_inline)) bool hasPendingColdHotState() const noexcept {
+    return (PendingDelta::pendingCategoryMask_ & kPePendingCatColdHotMask) != 0u;
   }
 
   bool renderStateEqualsTyped(RenderStateSlot state, std::uint32_t value) const noexcept {
@@ -3037,27 +3309,21 @@ private:
   Maintenance maintenance() noexcept { return Maintenance(*this); }
   friend class D3D9DeviceImpl;
 
-  // Keep the two hot domains naturally aligned without folding the cold
-  // StateBlockRecorded owner back into this object.
-  void bumpPendingGeneration() noexcept {
-    ++pendingGeneration_;
-    if (pendingGeneration_ == 0u) pendingGeneration_ = 1u;
+  __attribute__((always_inline)) void bumpPendingGeneration() noexcept {
+    const std::uint32_t next = PendingDelta::pendingGeneration_ + 1u;
+    PendingDelta::pendingGeneration_ = next != 0u ? next : 1u;
   }
-  std::uint64_t pendingGeneration_ = 1u;
 };
 
-static_assert(sizeof(LiveShadow) == 23296u);
-static_assert(sizeof(PendingDelta) == 40u);
-static_assert(sizeof(PeHotStateShadow) == 23344u);
+static_assert(sizeof(PendingDelta) == 48u);
+static_assert(sizeof(LiveShadow) < 6400u);
+static_assert(sizeof(PeHotStateShadow) < 6500u);
 static_assert(sizeof(PendingRenderStateTableView) == sizeof(void*));
 static_assert(sizeof(PendingTssTableView) == sizeof(void*));
 static_assert(sizeof(PendingSamplerStateTableView) == sizeof(void*));
 static_assert(sizeof(PendingTypedTransformTableView) == sizeof(void*));
-static_assert(alignof(LiveShadow) == alignof(std::uint64_t));
 static_assert(alignof(PendingDelta) == alignof(std::uint64_t));
 static_assert(alignof(StateBlockRecorded) == alignof(std::uint64_t));
 static_assert(alignof(PeHotStateShadow) == alignof(std::uint64_t));
-static_assert(std::is_trivially_copyable_v<LiveShadow>);
 static_assert(std::is_trivially_copyable_v<PendingDelta>);
 static_assert(std::is_trivially_copyable_v<StateBlockRecorded>);
-static_assert(std::is_trivially_copyable_v<PeHotStateShadow>);

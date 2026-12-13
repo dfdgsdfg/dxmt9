@@ -1,0 +1,127 @@
+#pragma once
+
+// Common hot prefix placed as the very first data member right after the COM
+// vtable pointer on PE child COM wrappers (Texture2D, VertexBuffer,
+// IndexBuffer, VertexShader, PixelShader, VertexDecl).
+//
+// Invariant:
+//   - On every participating single-inheritance COM wrapper `T`, `hot_` is the
+//     first non-static data member, so its byte offset from `this` is strictly
+//     `kPeHotChildHeaderOffset` (`max(sizeof(void*), alignof(PeHotChildHeader))`).
+//   - `hot_.refs` is the wrapper's sole COM reference count (`AddRef`/`Release`
+//     mutate `hot_.refs` directly).
+//   - A caller may ONLY read `PeHotChildHeader` from an arbitrary COM pointer
+//     after proving `*(const void* const*)ptr == expectedVtable.load(acquire)`.
+//     Foreign COM objects, Cube/Volume textures, or unrecognized pointers miss
+//     the vtable equality check and fall back to out-of-line `D3D9PeValidate*`.
+
+#include "d3d9_pe_wire_types.hpp"
+#include "dxmt9/assert.hpp"
+#include "dxmt9/device_c.h"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+struct IDirect3DDevice9;
+
+namespace dxmt9::d3d9::pe {
+
+struct PeHotChildHeader {
+  static constexpr std::uint8_t kFlagIndexedFloat = 1u << 0u;
+  static constexpr std::uint8_t kFlagAutogenMip = 1u << 1u;
+
+  std::uint32_t refs = 1u;
+  std::uint16_t maxConstF = 0u;
+  std::uint8_t flags = 0u;
+  std::uint8_t kind = 0u;
+  IDirect3DDevice9* ownerDevice = nullptr;
+  PeWireObjectRef wire{};
+
+  constexpr bool indexedFloat() const noexcept { return (flags & kFlagIndexedFloat) != 0u; }
+  constexpr bool autogenMip() const noexcept { return (flags & kFlagAutogenMip) != 0u; }
+
+  template <std::uint32_t Kind>
+  PeLocalObjectRef<Kind> wireAs() const noexcept {
+    PeLocalObjectRef<Kind> out{};
+    static_cast<PeWireObjectRef&>(out) = wire;
+    return out;
+  }
+};
+
+inline constexpr std::ptrdiff_t kPeHotChildHeaderOffset =
+    static_cast<std::ptrdiff_t>((sizeof(void*) < alignof(PeHotChildHeader))
+                                    ? alignof(PeHotChildHeader)
+                                    : sizeof(void*));
+
+// Process-wide published COM vtable pointers for hot inline validation.
+inline std::atomic<const void*> gPeTexture2DVtable{nullptr};
+inline std::atomic<const void*> gPeVertexBufferVtable{nullptr};
+inline std::atomic<const void*> gPeIndexBufferVtable{nullptr};
+inline std::atomic<const void*> gPeVertexShaderVtable{nullptr};
+inline std::atomic<const void*> gPePixelShaderVtable{nullptr};
+inline std::atomic<const void*> gPeVertexDeclVtable{nullptr};
+
+inline void publishHotChildVtable(std::atomic<const void*>& slot, const void* comObj) noexcept {
+  if (!comObj) return;
+  if (__builtin_expect(slot.load(std::memory_order_relaxed) == nullptr, 0)) {
+    slot.store(*reinterpret_cast<const void* const*>(comObj), std::memory_order_release);
+  }
+}
+
+inline void verifyHotChildLayout(const void* self, const PeHotChildHeader* hotPtr) noexcept {
+  const auto actual =
+      reinterpret_cast<const char*>(hotPtr) - reinterpret_cast<const char*>(self);
+  DXMT9_ASSERT(actual == kPeHotChildHeaderOffset);
+  (void)actual;
+}
+
+inline __attribute__((always_inline)) PeHotChildHeader* tryHotChildHeader(
+    void* comObj, const std::atomic<const void*>& expectedVtable) noexcept {
+  if (!comObj) return nullptr;
+  const void* const vt = expectedVtable.load(std::memory_order_acquire);
+  if (__builtin_expect(vt == nullptr || *reinterpret_cast<const void* const*>(comObj) != vt, 0)) {
+    return nullptr;
+  }
+  return reinterpret_cast<PeHotChildHeader*>(reinterpret_cast<char*>(comObj) +
+                                             kPeHotChildHeaderOffset);
+}
+
+inline __attribute__((always_inline)) PeHotChildHeader* tryFastValidateHotChild(
+    void* comObj, const std::atomic<const void*>& expectedVtable,
+    const IDirect3DDevice9* expectedOwner, std::uint32_t expectedKind) noexcept {
+  auto* const hdr = tryHotChildHeader(comObj, expectedVtable);
+  if (__builtin_expect(hdr == nullptr, 0)) return nullptr;
+  if (__builtin_expect(hdr->ownerDevice != expectedOwner || !hdr->wire.valid(expectedKind), 0)) {
+    return nullptr;
+  }
+  return hdr;
+}
+
+// Inline non-virtual refcount swap for validated PE child wrappers.
+// Increments `newHdr->refs` directly and decrements `oldHdr->refs` directly
+// whenever `refs > 1`; only falls back to virtual `Release()` on final
+// destruction (`refs == 1`) or if the prior pointer was a non-fast subtype
+// (e.g., CubeTexture / VolumeTexture).
+template <typename Interface>
+inline __attribute__((always_inline)) void swapHotChildRef(
+    Interface*& slot, Interface* next, PeHotChildHeader* nextHdr,
+    const std::atomic<const void*>& expectedVtable) noexcept {
+  if (nextHdr != nullptr) {
+    ++nextHdr->refs;
+  } else if (next != nullptr) {
+    next->AddRef();
+  }
+  Interface* const prev = slot;
+  slot = next;
+  if (prev != nullptr) {
+    auto* const prevHdr = tryHotChildHeader(prev, expectedVtable);
+    if (__builtin_expect(prevHdr != nullptr && prevHdr->refs > 1u, 1)) {
+      --prevHdr->refs;
+    } else {
+      prev->Release();
+    }
+  }
+}
+
+}  // namespace dxmt9::d3d9::pe

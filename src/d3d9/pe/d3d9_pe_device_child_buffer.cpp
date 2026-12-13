@@ -4,6 +4,8 @@
 #include "d3d9_pe_child_factories.hpp"
 #include "d3d9_pe_child_scopes.hpp"
 #include "d3d9_pe_child_validation.hpp"
+#include "d3d9_pe_hot_child_header.hpp"
+#include "d3d9_pe_hot_knobs.hpp"
 #include "d3d9_pe_validated_object_writer.hpp"
 
 #include "d3d9_pe_buffer_readonly_cache.hpp"
@@ -53,8 +55,7 @@ static void dxmt9DeviceDebugLogImpl(const char* fmt, ...) noexcept {
 }
 
 static inline bool dxmt9DeviceDebugLogEnabled() noexcept {
-  static const bool enabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug);
-  return enabled;
+  return dxmt9::d3d9::pe::dxmt9PeHotDebugLogEnabledDirect();
 }
 
 #define dxmt9DeviceDebugLog(...)               \
@@ -517,7 +518,7 @@ struct D3D9PeBufferLockState {
  */
 
 class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
-  ULONG refs_ = 1;
+  dxmt9::d3d9::pe::PeHotChildHeader hot_{};
   D9CBuffer* b_;
   IDirect3DDevice9* device_;
   D3D9PeBufferContext* context_;
@@ -534,9 +535,15 @@ public:
                        D3D9PeBufferContext* recorder = nullptr,
                        const D9CBufferDesc* seededDesc = nullptr)
       : b_(b), device_(device), context_(recorder) {
+    dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DVertexBuffer9*>(this), &hot_);
+    hot_.ownerDevice = device;
+    hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
     publishBufferVtable(vertexBufferVtable, static_cast<IDirect3DVertexBuffer9*>(this));
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPeVertexBufferVtable,
+                                           static_cast<IDirect3DVertexBuffer9*>(this));
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
+    hot_.wire = wireObject_;
     if (seededDesc && b_) {
       desc_ = *seededDesc;
       descValid_ = true;
@@ -559,9 +566,9 @@ public:
   const dxmt9::d3d9::pe::BufferRef& wireObject() const { return wireObject_; }
   void invalidateReadonlyCache() noexcept { lockState_.readonlyCache.invalidate(); }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++hot_.refs; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --refs_;
+    ULONG r = --hot_.refs;
     if (!r) delete this;
     return r;
   }
@@ -633,7 +640,7 @@ public:
  */
 
 class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
-  ULONG refs_ = 1;
+  dxmt9::d3d9::pe::PeHotChildHeader hot_{};
   D9CBuffer* b_;
   IDirect3DDevice9* device_;
   D3D9PeBufferContext* context_;
@@ -650,9 +657,15 @@ public:
                       D3D9PeBufferContext* recorder = nullptr,
                       const D9CBufferDesc* seededDesc = nullptr)
       : b_(b), device_(device), context_(recorder) {
+    dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DIndexBuffer9*>(this), &hot_);
+    hot_.ownerDevice = device;
+    hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
     publishBufferVtable(indexBufferVtable, static_cast<IDirect3DIndexBuffer9*>(this));
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPeIndexBufferVtable,
+                                           static_cast<IDirect3DIndexBuffer9*>(this));
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
+    hot_.wire = wireObject_;
     if (seededDesc && b_) {
       desc_ = *seededDesc;
       descValid_ = true;
@@ -675,9 +688,9 @@ public:
   const dxmt9::d3d9::pe::BufferRef& wireObject() const { return wireObject_; }
   void invalidateReadonlyCache() noexcept { lockState_.readonlyCache.invalidate(); }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++hot_.refs; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --refs_;
+    ULONG r = --hot_.refs;
     if (!r) delete this;
     return r;
   }

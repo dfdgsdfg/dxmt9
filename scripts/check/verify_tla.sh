@@ -96,12 +96,13 @@ normal_models=(
   UmaConstRingDirectBind
   PackedSuballocTrimAndUploadCursor
   ReplayWaterlineAndNoSharedPtr
+  PeHotPathDietAndInlineBind
 )
 
-expected_normal_count=86
+expected_normal_count=87
 expected_progress_count=4
-expected_counterexample_count=222
-expected_cfg_count=312
+expected_counterexample_count=225
+expected_cfg_count=316
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -366,6 +367,9 @@ counterexample_models=(
   "ReplayWaterlineAndNoSharedPtr|.out-of-order-overtake.counterexample|Invariant NoReplayOverwrite is violated"
   "ReplayWaterlineAndNoSharedPtr|.release-before-mark.counterexample|Invariant NoReplayOverwrite is violated"
   "ReplayWaterlineAndNoSharedPtr|.reclaim-during-replay.counterexample|Invariant NoReclaimDuringReplay is violated"
+  "PeHotPathDietAndInlineBind|.stale-category-mask.counterexample|Invariant CategoryMaskSound is violated"
+  "PeHotPathDietAndInlineBind|.uma-drops-high-dirty.counterexample|Invariant HighDirtyPreserved is violated"
+  "PeHotPathDietAndInlineBind|.skip-vtable-or-ref-zero.counterexample|Invariant InlineBindAndRefcountSafe is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

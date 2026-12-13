@@ -26,7 +26,7 @@ unix side replays them into Metal command buffers and presents through
 D3D9 → Vulkan → Metal.
 - **Formally verified concurrency.** The concurrency-sensitive
 subsystems — command queue, resource lifetime, encoder lifecycle,
-present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 86 TLA+ safety models (312 TLC configs)
+present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 87 TLA+ safety models (316 TLC configs)
 checked with TLC on every test run. Debug builds assert the same
 invariants at runtime.
 - **Data-oriented hot paths.** Draw/state/bridge paths use flat records
@@ -72,7 +72,7 @@ Each dxmt9 value is one `perf` run. Measurement modes:
 
 | Scene     | API / backend                       | Min FPS | Average FPS | Max FPS |
 | --------- | ----------------------------------- | ------: | ----------: | ------: |
-| Day       | D3D9 / dxmt9 / Metal                | `13.7`  | `40.7`      | `97.5`  |
+| Day       | D3D9 / dxmt9 / Metal                | `7.0`   | `31.3`      | `78.5`  |
 | Day       | D3D9 / WineD3D / OpenGL (Sikarugir) | `6.3`   | `23.4`      | `60.8`  |
 | Day       | D3D9 / D9VK / MoltenVK 1.4.1        | `2.9`   | `30.4`      | `76.6`  |
 | Night     | D3D9 / dxmt9 / Metal                | `12.2`  | `39.8`      | `115.4` |
@@ -85,13 +85,14 @@ Each dxmt9 value is one `perf` run. Measurement modes:
 | Sunshafts | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.1`   | `21.1`      | `59.3`  |
 | Sunshafts | D3D9 / D9VK / MoltenVK 1.4.1        | `4.0`   | `31.9`      | `75.9`  |
 
-The dxmt9 rows were refreshed 2026-12-13 across all four scenes with 2-minute
-thermal cooldowns using the launcher defaults (`-max-threads 2`,
-`snd_targets=4` to avoid X-Ray worker-thread spin and OpenAL voice contention
-under Rosetta 2; set empty env vars to restore the unmodified preset) and the
-WineD3D/D9VK rows retain the 2026-08-31 baselines on the same M1 system with
-the High preset, `renderer_r2.5`, and a 1280x720 window. Each row is one `perf`
-run and uses the benchmark-owned `.result` statistics. The WineD3D rows use the
+The dxmt9 Day row was refreshed 2026-12-13 using the new unrestricted launcher
+defaults (unthrottled engine threads, unmodified preset `snd_targets=32`,
+OpenAL Soft `wasapi` with `[eax] enable = false`; with `-max-threads 2` the
+same Day build scores `12.5 / 40.7 / 99.7 FPS`). The Night/Rain/Sunshafts dxmt9
+rows retain their 2026-12-13 `-max-threads 2` / `snd_targets=4` runs pending
+unrestricted refresh, and the WineD3D/D9VK rows retain the 2026-08-31
+unrestricted baselines on the same M1 system with the High preset,
+`renderer_r2.5`, and a 1280x720 window. Each row is one `perf` run and uses the
 pristine Sikarugir builtin D3D9 after one cold shader-cache warm-up. The D9VK
 rows use Sikarugir D9VK `v1.10.3-20250511-async` and the current MoltenVK 1.4.1
 after one state-cache-building run. Additional API rows, including D3D11, can
