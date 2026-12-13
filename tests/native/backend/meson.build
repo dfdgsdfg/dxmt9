@@ -33,12 +33,7 @@ test('dxmt9-direct-wire-metal-lifecycle-spec', direct_wire_metal_lifecycle_spec,
 
 dxmt9_direct_wire_cpu_test_lib = static_library(
   'dxmt9_direct_wire_cpu_test',
-  [
-    '../../../src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp',
-    '../../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
-    '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
-    '../../../src/dxmt9/metal/dxmt9_direct_encode_queue.cpp',
-  ],
+  dxmt9_direct_wire_cpu_srcs,
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc],
   dependencies: [dxmt9_util_dep, dxmt9_trace_dep],
   install: false,
@@ -333,13 +328,7 @@ test('dxmt9-render-pass-roundtrip-metal-spec',
 
 dxmt9_perf_cpu_test_lib = static_library(
   'dxmt9_perf_cpu_test',
-  [
-    '../../../src/dxmt9/perf/dxmt9_upload_arena_lock_diag.cpp',
-    '../../../src/dxmt9/perf/dxmt9_perf_counters.cpp',
-    '../../../src/dxmt9/perf/dxmt9_perf_counters_report.cpp',
-    '../../../src/d3d9/provider/device_c_trace.cpp',
-    '../../../src/dxmt9/perf/dxmt9_queue_trace.cpp',
-  ],
+  dxmt9_perf_cpu_srcs + dxmt9_device_c_trace_src,
   include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_util_dep, dxmt9_trace_dep],
   install: false,

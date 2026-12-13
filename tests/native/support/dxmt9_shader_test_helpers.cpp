@@ -1,7 +1,7 @@
-#include "dxmt9_draw_shader.hpp"
-#include "dxmt9_draw_state.hpp"
-#include "dxmt9_shader_decoder.hpp"
-#include "dxmt9_shader_translator.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_translator.hpp"
 
 #include <algorithm>
 

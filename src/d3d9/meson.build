@@ -13,11 +13,13 @@ dxmt9_frontend_core_srcs = files(
 
 dxmt9_frontend_core_test_srcs = files(
   'core/com.cpp',
-  'core/core_factory_test.cpp',
   'core/core_ffp_keys.cpp',
   'core/core_state.cpp',
-  'core/core_state_test.cpp',
 )
+
+dxmt9_chunk_validate_src = files('provider/device_c_chunk_validate.cpp')
+dxmt9_device_c_trace_src = files('provider/device_c_trace.cpp')
+dxmt9_pe_producer_src = files('pe/d3d9_pe_producer.cpp')
 
 dxmt9_frontend_provider_srcs = files(
   'provider/device_c_direct_queue.cpp',
@@ -90,14 +92,6 @@ if host_machine.system() != 'windows'
   dxmt9_frontend_core_lib = static_library(
     'dxmt9_frontend_core',
     dxmt9_frontend_core_srcs,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_d3d9_runtime_inc],
-    dependencies: [dxmt9_util_dep],
-    install: false,
-  )
-
-  dxmt9_frontend_core_test_lib = static_library(
-    'dxmt9_frontend_core_test',
-    dxmt9_frontend_core_test_srcs,
     include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_d3d9_runtime_inc],
     dependencies: [dxmt9_util_dep],
     install: false,

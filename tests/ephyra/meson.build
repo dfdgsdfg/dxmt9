@@ -5,7 +5,7 @@ if not meson.get_compiler('cpp').has_multi_arguments(coverage_args)
 endif
 v2_validator = shared_library(
   'dxmt9_ephyra_v2_validator',
-  ['v2_validator_abi.cpp', '../../src/d3d9/provider/device_c_chunk_validate.cpp'],
+  ['v2_validator_abi.cpp'] + dxmt9_chunk_validate_src,
   include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
@@ -23,7 +23,7 @@ test('dxmt9-ephyra-v2-validator-smoke', v2_smoke)
 
 direct_state = shared_library(
   'dxmt9_ephyra_direct_state',
-  ['direct_state_abi.cpp', '../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp'],
+  ['direct_state_abi.cpp'] + dxmt9_direct_encode_state_src,
   include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
@@ -40,8 +40,8 @@ test('dxmt9-ephyra-direct-state-smoke', direct_smoke)
 
 direct_encoder = shared_library(
   'dxmt9_ephyra_direct_encoder',
-  ['direct_encoder_abi.cpp', '../../src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp',
-   '../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp', '../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp'],
+  ['direct_encoder_abi.cpp'] + dxmt9_direct_metal_encoder_core_src +
+  dxmt9_direct_encode_state_src + dxmt9_direct_wire_storage_src,
   include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   dependencies: dxmt9_util_dep,
   cpp_args: coverage_args,
@@ -108,8 +108,8 @@ test('dxmt9-ephyra-buffer-rename-ring-smoke', rename_smoke)
 
 pass_store_elision = shared_library(
   'dxmt9_ephyra_pass_store_elision',
-  ['pass_store_elision_abi.cpp', '../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
-   '../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp'],
+  ['pass_store_elision_abi.cpp'] + dxmt9_direct_encode_state_src +
+  dxmt9_direct_wire_storage_src,
   include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
@@ -182,18 +182,7 @@ test('dxmt9-ephyra-query-lifecycle-smoke', query_smoke)
 
 d3dbc_msl_lowering = shared_library(
   'dxmt9_ephyra_d3dbc_msl_lowering',
-  [
-    'd3dbc_msl_lowering_abi.cpp',
-    '../../src/dxmt9/shader/dxmt9_draw_shader.cpp',
-    '../../src/dxmt9/shader/dxmt9_ffp_shaders.cpp',
-    '../../src/dxmt9/shader/dxmt9_shader_decoder.cpp',
-    '../../src/dxmt9/shader/dxmt9_shader_request.cpp',
-    '../../src/dxmt9/shader/dxmt9_shader_runtime_abi.cpp',
-    '../../src/dxmt9/shader/dxmt9_shader_runtime_msl.cpp',
-    '../../src/dxmt9/shader/dxmt9_shader_sources.cpp',
-    '../../src/dxmt9/shader/dxmt9_shader_ssa_ir.cpp',
-    '../../src/dxmt9/shader/dxmt9_shader_translator.cpp',
-  ],
+  ['d3dbc_msl_lowering_abi.cpp'] + dxmt9_ephyra_shader_msl_srcs,
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: coverage_args,
@@ -268,11 +257,8 @@ test('dxmt9-ephyra-present-wsi-tokens-smoke', pwt_smoke)
 
 queue_mipmap_tracing = shared_library(
   'dxmt9_ephyra_queue_mipmap_tracing',
-  [
-    'queue_mipmap_tracing_abi.cpp',
-    '../../src/dxmt9/metal/dxmt9_direct_encode_queue.cpp',
-    '../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
-  ],
+  ['queue_mipmap_tracing_abi.cpp'] + dxmt9_direct_encode_queue_src +
+  dxmt9_direct_wire_storage_src,
   include_directories: [
     dxmt9_inc,
     dxmt9_runtime_root_inc,

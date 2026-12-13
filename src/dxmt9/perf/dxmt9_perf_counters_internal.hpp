@@ -552,8 +552,8 @@ struct Counters {
   PercentileRing presentSetPropsWaitRing;
 };
 
-__attribute__((visibility("hidden"))) Counters& counters();
-__attribute__((visibility("hidden"))) std::uint64_t load(const std::atomic<std::uint64_t>& value);
+Counters& counters();
+std::uint64_t load(const std::atomic<std::uint64_t>& value);
 __attribute__((visibility("hidden"))) void report();
 
 }  // namespace dxmt9::perf::detail
