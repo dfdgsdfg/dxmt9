@@ -54,8 +54,11 @@ assert_perf_counters = find_program(
 
 dxmt9_native_test_support_lib = static_library(
   'dxmt9_native_test_support',
-  dxmt9_frontend_core_test_srcs + files(
+  files(
+    'native/support/com.cpp',
     'native/support/core_factory_test.cpp',
+    'native/support/core_ffp_keys.cpp',
+    'native/support/core_state.cpp',
     'native/support/core_state_test.cpp',
     'native/support/dxmt9_perf_counters_test.cpp',
     'native/support/dxmt9_shader_test_helpers.cpp',
@@ -100,6 +103,13 @@ test('dxmt9-d3d9-pe-process-vertices-split-audit', python3,
 
 test('dxmt9-code-style-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_code_style.py')])
+
+clang_format = find_program('clang-format', required: false)
+if clang_format.found()
+  test('dxmt9-clang-format-audit', python3,
+       args: [join_paths(meson.project_source_root(), 'scripts/check/audit_clang_format.py'),
+              '--clang-format', clang_format.full_path()])
+endif
 
 test('dxmt9-specs-hygiene-audit', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_specs_hygiene.py')])

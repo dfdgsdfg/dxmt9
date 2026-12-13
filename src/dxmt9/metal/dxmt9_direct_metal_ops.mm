@@ -568,13 +568,12 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
     WMT::RenderPipelineState pipeline{};
     if (!fullRectFill) {
-      pipeline =
-          queue_.pipelineCache()
-              .getOrBuildFillPipeline(WMT::Reference<WMT::Device>(queue_.device()),
-                                      static_cast<WMTPixelFormat>([dstTex pixelFormat]),
-                                      &archive.reference(),
-                                      std::max(1u, core::sampleCount(dst->desc.multiSampleType)))
-              .get();
+      pipeline = queue_.pipelineCache()
+                     .getOrBuildFillPipeline(
+                         WMT::Reference<WMT::Device>(queue_.device()),
+                         static_cast<WMTPixelFormat>([dstTex pixelFormat]), &archive.reference(),
+                         std::max(1u, core::sampleCount(dst->desc.multiSampleType)))
+                     .get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
     }
     if (fullRectFill) {

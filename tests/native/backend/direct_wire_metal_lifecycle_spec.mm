@@ -157,9 +157,8 @@ int main() {
     // encodeChunk completes, preventing premature reuse.
     auto versioned = queue.pool().createBuffer(device, bufferDesc);
     chunk.replayToken = queue.pool().beginReplayToken();
-    const auto captured =
-        queue.pool().captureChunkBufferBinding(core::Handle{versioned.value},
-                                               chunk.replayToken.token());
+    const auto captured = queue.pool().captureChunkBufferBinding(core::Handle{versioned.value},
+                                                                 chunk.replayToken.token());
     require(captured.snapshot.valid());
     DirectWireBufferSnapshot snapshot;
     snapshot.buffer = core::Handle{versioned.value};

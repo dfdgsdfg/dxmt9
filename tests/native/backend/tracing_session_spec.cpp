@@ -92,9 +92,8 @@ private:
   bool request_gpu_;
 
   void writeRequest(uint32_t max_events, uint32_t delay_ms) {
-    const std::string categories = request_gpu_
-                                       ? "[\"gpu\",\"replay\",\"wait\",\"encode\"]"
-                                       : "[\"replay\",\"wait\",\"encode\"]";
+    const std::string categories = request_gpu_ ? "[\"gpu\",\"replay\",\"wait\",\"encode\"]"
+                                                : "[\"replay\",\"wait\",\"encode\"]";
     const std::string optional_collectors = optional_metal_timing_ ? "[\"metal-timing\"]" : "[]";
     const std::string gpu = request_gpu_
                                 ? ",\"gpu_timing\":{\"level\":\"command-buffer\",\"capacity\":8,"
@@ -126,7 +125,8 @@ private:
         "{\"schema\":\"dxmt9.trace.request.v1\",\"run_id\":\"run-" + directory.filename().string() +
         "\",\"attempt_id\":\"attempt-" + directory.filename().string() +
         "\",\"profile_id\":\"profile\",\"question\":\"session-spec\"," + policy +
-        "\"categories\":" + categories + gpu + ",\"required_categories\":[\"replay\"],"
+        "\"categories\":" + categories + gpu +
+        ",\"required_categories\":[\"replay\"],"
         "\"required_collectors\":[\"engine-perfetto\"],\"optional_collectors\":" +
         optional_collectors +
         ","

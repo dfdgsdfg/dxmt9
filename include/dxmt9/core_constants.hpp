@@ -843,9 +843,9 @@ struct ShaderConstantUsageBounds {
 // Lifecycle:
 //   - Sole canonical builder: `dxmt9::core::makeFfpVertexKey(const
 //     DeviceState&)` (declared in `core_snapshots.hpp`, implemented in
-//     `src/d3d9/core/core_ffp_keys.cpp`). The builder reads each render state with
+//     `tests/native/support/core_ffp_keys.cpp`). The builder reads each render state with
 //     D3D9 defaults when absent so missing entries do not perturb the key.
-//   - Hashed by `hashFfpVertexKey()` in `src/d3d9/core/core_ffp_keys.cpp`; the
+//   - Hashed by `hashFfpVertexKey()` in `tests/native/support/core_ffp_keys.cpp`; the
 //     result is stored in `hash` and is also consumed via
 //     `hashShaderRef()` when this key is wrapped in a `ShaderRef`.
 //   - Tests in `tests/native/core/core_ffp_state_key_spec.cpp` and
@@ -905,8 +905,8 @@ struct FfpPixelStage {
 // Lifecycle:
 //   - Sole canonical builder: `dxmt9::core::makeFfpPixelKey(const
 //     DeviceState&)` (declared in `core_snapshots.hpp`, implemented in
-//     `src/d3d9/core/core_ffp_keys.cpp`).
-//   - Hashed by `hashFfpPixelKey()` in `src/d3d9/core/core_ffp_keys.cpp`.
+//     `tests/native/support/core_ffp_keys.cpp`).
+//   - Hashed by `hashFfpPixelKey()` in `tests/native/support/core_ffp_keys.cpp`.
 //   - One-bit perturbations in any `FfpPixelStage` field (e.g. flipping
 //     `TSS_COLOR_OP` from `SelectArg1` to `Modulate`) MUST produce a key
 //     that compares unequal — the shader source generator branches on

@@ -1,6 +1,6 @@
 #include "dxmt9/com.hpp"
 
-#include "core_private.hpp"
+#include "core/core_private.hpp"
 #include "metal/dxmt9_device.hpp"
 
 #include <algorithm>

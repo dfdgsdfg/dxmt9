@@ -33,15 +33,12 @@ bool applyUploadTask(void* ctx) noexcept {
   return true;
 }
 DirectTextureUploadTask uploadTask(std::atomic<unsigned>& releases,
-                                   std::byte* destination = nullptr,
-                                   std::size_t bytes = 1u) {
+                                   std::byte* destination = nullptr, std::size_t bytes = 1u) {
   DirectTextureUploadTask task;
   task.uploadBytes = bytes;
   task.applyFn = applyUploadTask;
   task.applyCtx = destination;
-  task.stateOwner = std::shared_ptr<void>(&releases, [](void* p) noexcept {
-    release(p);
-  });
+  task.stateOwner = std::shared_ptr<void>(&releases, [](void* p) noexcept { release(p); });
   return task;
 }
 ValidatedWireChunk chunk(DirectWireSlabPool& pool, std::atomic<unsigned>& releases,

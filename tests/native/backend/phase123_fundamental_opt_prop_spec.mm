@@ -810,10 +810,8 @@ void testPhase3BTranslatedD3d9SubpassFusionLiveGpuOracle() {
   fusedCtx.fusedTileInputSamplers[0] = 0u;
   fusedCtx.fusedTileLogicalSlots[0] = 1u;
 
-  const std::string dramFsMsl =
-      translator::makeTranslatedFragmentSource(psRef, dramCtx).value();
-  const std::string fusedFsMsl =
-      translator::makeTranslatedFragmentSource(psRef, fusedCtx).value();
+  const std::string dramFsMsl = translator::makeTranslatedFragmentSource(psRef, dramCtx).value();
+  const std::string fusedFsMsl = translator::makeTranslatedFragmentSource(psRef, fusedCtx).value();
 
   require(dramFsMsl.find("tex0.sample(samp0") != std::string::npos,
           "DRAM translated PS must sample tex0");
@@ -852,8 +850,7 @@ void testPhase3BTranslatedD3d9SubpassFusionLiveGpuOracle() {
   req.stages[1].readsOnlyPixelAligned1To1 = true;
   const auto plan = planMultiSubpassTbdrFusion(req);
   require(plan.eligible && plan.tileReadLogicalSlot[1][0] == 1u &&
-              plan.logicalToPhysical[1][1] == 0u &&
-              (plan.elidedStorePhysicalMask & 1u) != 0u,
+              plan.logicalToPhysical[1][1] == 0u && (plan.elidedStorePhysicalMask & 1u) != 0u,
           "MultiSubpassFusionPlan must fuse producer->consumer with DontCare on physical slot 0");
 
   // Execute BOTH the real translated DRAM PS (2 passes) and the real translated Fused PS (1 pass,
@@ -1054,15 +1051,15 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
 
         id<MTL4RenderCommandEncoder> encFused = [cb4 renderCommandEncoderWithDescriptor:rpFused];
         // Subpass 0 (producer): logical 0 -> physical 0
-        require(metal4::applyColorAttachmentMap((__bridge void*)encFused,
-                                                plan.logicalToPhysical[0], 8u),
+        require(metal4::applyColorAttachmentMap((__bridge void*)encFused, plan.logicalToPhysical[0],
+                                                8u),
                 "applyColorAttachmentMap (producer) failed");
         [encFused setRenderPipelineState:psoProdFused];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
         // Subpass 1 (consumer): logical 0 -> physical 1, logical 1 ([[color(1)]]) -> physical 0
-        require(metal4::applyColorAttachmentMap((__bridge void*)encFused,
-                                                plan.logicalToPhysical[1], 8u),
+        require(metal4::applyColorAttachmentMap((__bridge void*)encFused, plan.logicalToPhysical[1],
+                                                8u),
                 "applyColorAttachmentMap (consumer) failed");
         [fsTableFused setAddress:psConstsBuf.gpuAddress atIndex:0];
         [fsTableFused setAddress:fsVolBuf.gpuAddress atIndex:5];

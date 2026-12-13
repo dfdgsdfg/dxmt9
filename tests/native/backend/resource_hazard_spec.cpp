@@ -325,10 +325,10 @@ void testEncodePresentRejectsMissingSourceWithoutStatusCallback() {
   present.height = 32u;
   present.notifyPresentationStatus = [&](bool) { statusNotified = true; };
 
-  const bool encoded = dxmt9::encodePresentMetal4(
-      rec, /*m4ctx=*/nullptr, resourcePool,
-      /*presenter=*/nullptr, present, SurfaceHandle{0x12345678u}, 9u,
-      dxmt9::Presenter::Metal4PresentSync{}, {}, presentOut);
+  const bool encoded =
+      dxmt9::encodePresentMetal4(rec, /*m4ctx=*/nullptr, resourcePool,
+                                 /*presenter=*/nullptr, present, SurfaceHandle{0x12345678u}, 9u,
+                                 dxmt9::Presenter::Metal4PresentSync{}, {}, presentOut);
   check(!encoded, "encodePresentMetal4 rejects a missing source surface");
   check(!statusNotified,
         "missing source does not report presentation status without drawable work");
@@ -361,10 +361,10 @@ void testEncodePresentRejectsSourceWithoutTexture() {
   present.height = 32u;
   present.notifyPresentationStatus = [&](bool) { statusNotified = true; };
 
-  const bool encoded = dxmt9::encodePresentMetal4(
-      rec, /*m4ctx=*/nullptr, resourcePool,
-      /*presenter=*/nullptr, present, source, 10u,
-      dxmt9::Presenter::Metal4PresentSync{}, {}, presentOut);
+  const bool encoded =
+      dxmt9::encodePresentMetal4(rec, /*m4ctx=*/nullptr, resourcePool,
+                                 /*presenter=*/nullptr, present, source, 10u,
+                                 dxmt9::Presenter::Metal4PresentSync{}, {}, presentOut);
   check(!encoded, "encodePresentMetal4 rejects a surface with no texture");
   check(!statusNotified,
         "textureless source does not report presentation status without drawable work");

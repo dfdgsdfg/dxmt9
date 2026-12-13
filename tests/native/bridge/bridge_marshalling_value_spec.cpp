@@ -391,9 +391,8 @@ void testRepresentativeGeneratedStateArgsPreserveValues() {
   dxmt9::bridge::Args_dxmt9c_device_set_maximum_frame_latency latency{};
   latency.arg0 = fakeDevice();
   latency.arg1 = 3u;
-  auto* decodedLatency =
-      dxmt9::util::marshal::decodeOpaque<dxmt9::bridge::Args_dxmt9c_device_set_maximum_frame_latency>(
-          &latency);
+  auto* decodedLatency = dxmt9::util::marshal::decodeOpaque<
+      dxmt9::bridge::Args_dxmt9c_device_set_maximum_frame_latency>(&latency);
   checkSamePtr(decodedLatency->arg0, fakeDevice(),
                "generated latency args preserve device pointer");
   checkEq(decodedLatency->arg1, 3u, "generated latency args preserve latency");

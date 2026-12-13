@@ -315,9 +315,8 @@ void testMakeDrawShaderSourceIsDeterministic() {
   {
     const auto vs = makeBytecodeShaderRef(makeVs30Bytecode());
     const auto context = makeContext(makeBytecodeDrawDesc(vs, ShaderRef{}));
-    assertByteStable(
-        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
-        "makeDrawShaderSource(bytecode VS)");
+    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
+                     "makeDrawShaderSource(bytecode VS)");
   }
   {
     const auto ps = makeBytecodeShaderRef(kPs20Bytecode);
@@ -330,9 +329,8 @@ void testMakeDrawShaderSourceIsDeterministic() {
     auto desc = makeFfpDrawDesc();
     desc.vertexShader = ShaderRef::makeFfpVertex(0ull, makeRepresentativeFfpVertexKey());
     const auto context = makeContext(desc);
-    assertByteStable(
-        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
-        "makeDrawShaderSource(FFP VS)");
+    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
+                     "makeDrawShaderSource(FFP VS)");
   }
   {
     DrawDesc desc{};
@@ -346,9 +344,8 @@ void testMakeDrawShaderSourceIsDeterministic() {
   {
     DrawDesc desc{};
     const auto context = makeContext(desc);
-    assertByteStable(
-        [&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
-        "makeDrawShaderSource(builtin VS)");
+    assertByteStable([&] { return dxmt9::drawshader::makeDrawShaderSource(context, true).value(); },
+                     "makeDrawShaderSource(builtin VS)");
     assertByteStable(
         [&] { return dxmt9::drawshader::makeDrawShaderSource(context, false).value(); },
         "makeDrawShaderSource(builtin PS)");

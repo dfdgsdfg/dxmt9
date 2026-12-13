@@ -108,14 +108,14 @@ void equivalence(Fixture& fixture, WireObjectRegistry& registry, DirectWireIngre
                      ->type
               << " status " << static_cast<int>(validation.status) << '\n';
   require(prepareDirectWireChunk(fixture.bytes, fixture.envelope, registry, hooks, pool, a) ==
-         DirectWireIngressStatus::Accepted);
+          DirectWireIngressStatus::Accepted);
   {
     auto dirty = pool.tryAcquire(fixture.bytes.size());
     require(dirty);
     std::memset(dirty->data(), 0x5a, dirty->size());
   }
   require(prepareDirectWireChunk(fixture.bytes, fixture.envelope, registry, hooks, pool, b) ==
-         DirectWireIngressStatus::Accepted);
+          DirectWireIngressStatus::Accepted);
   require(a.slab.size() == b.slab.size());
   require(std::memcmp(a.slab.data(), b.slab.data(), a.slab.size()) == 0);
   require(std::memcmp(a.slab.data(), fixture.bytes.data(), a.slab.size()) == 0);
@@ -243,7 +243,7 @@ int main() {
   const auto reject = [&](Fixture& fixture) {
     const auto retained = object.retained;
     require(prepareDirectWireChunk(fixture.bytes, fixture.envelope, registry, hooks, pool, out) ==
-           DirectWireIngressStatus::InvalidWire);
+            DirectWireIngressStatus::InvalidWire);
     require(object.retained == retained && pool.inUseCount() == 0);
   };
   query.envelope.version = 0;
@@ -295,22 +295,22 @@ int main() {
   equivalence(bindings, registry, hooks, pool);
   hooks.context = &buffer;
   require(prepareDirectWireChunk(bindings.bytes, bindings.envelope, registry, hooks, pool, out) ==
-         DirectWireIngressStatus::MissingSnapshot);
+          DirectWireIngressStatus::MissingSnapshot);
   require(buffer.retained == buffer.released && pool.inUseCount() == 0);
   hooks.context = nullptr;
   DirectWireSlabPool empty(0);
   require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, empty, out) ==
-         DirectWireIngressStatus::NoStorage);
+          DirectWireIngressStatus::NoStorage);
   hooks.context = &object;
   require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
-         DirectWireIngressStatus::MissingSnapshot);
+          DirectWireIngressStatus::MissingSnapshot);
   hooks.context = nullptr;
   DirectEncodeQueue queue(1);
   for (int i = 0; i < 3; ++i) {
     require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
-           DirectWireIngressStatus::Accepted);
+            DirectWireIngressStatus::Accepted);
     require(submitDirectWireChunk(std::move(out), queue, false) ==
-           (i == 0 ? DirectWireIngressStatus::Accepted : DirectWireIngressStatus::QueueRejected));
+            (i == 0 ? DirectWireIngressStatus::Accepted : DirectWireIngressStatus::QueueRejected));
   }
   DirectQueueItem item;
   require(queue.dequeueNext(item, false));
@@ -322,13 +322,13 @@ int main() {
   require(queue.advanceWaterlineAndRetire(1, 0));
   queue.enterFailStop();
   require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
-         DirectWireIngressStatus::Accepted);
+          DirectWireIngressStatus::Accepted);
   require(submitDirectWireChunk(std::move(out), queue, false) ==
-         DirectWireIngressStatus::QueueRejected);
+          DirectWireIngressStatus::QueueRejected);
   require(object.retained == object.released && pool.inUseCount() == 0);
   require(registry.erase(identity, &object));
   require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
-         DirectWireIngressStatus::UnresolvedHandle);
+          DirectWireIngressStatus::UnresolvedHandle);
   require(pool.inUseCount() == 0);
 
   std::cout << "direct wire ingress transaction checks passed\n";

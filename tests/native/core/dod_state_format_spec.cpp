@@ -262,8 +262,8 @@ void testD24S8FallbackPolicy() {
   fallbackStencil.supportsDepth32FloatStencil8 = true;
   checkEq(dxmt9::convert::toPixelFormat(Format::D24S8, fallbackStencil),
           WMTPixelFormatDepth32Float_Stencil8, "D24S8 falls back to Depth32FloatStencil8");
-  checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, fallbackStencil),
-          WMTPixelFormatDepth32Float, "D24X8 falls back to depth-only Depth32Float (4 Bpp)");
+  checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, fallbackStencil), WMTPixelFormatDepth32Float,
+          "D24X8 falls back to depth-only Depth32Float (4 Bpp)");
 
   BackendLimits fallbackDepthOnly = fallbackStencil;
   fallbackDepthOnly.supportsDepth32FloatStencil8 = false;

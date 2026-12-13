@@ -145,7 +145,11 @@ void runDirectWire(const CorpusTest& test) {
   params.presentationInterval = 0x80000000u;
   auto factory = dxmt9c_factory_create();
   parityCheck(factory != nullptr, "parity factory creation failed");
-  auto device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
+  auto device = ([&]() -> D9CDevice* {
+    D9CDevice* _dev = nullptr;
+    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+                                                                                      : nullptr;
+  }());
   parityCheck(device && device->directWireEnabled,
               "direct-wire lane was not selected (or replay worker exists)");
   auto rt = dxmt9c_device_get_render_target(device, 0);
@@ -212,7 +216,7 @@ void runDirectWire(const CorpusTest& test) {
                 "direct parity texture format not implemented");
     const auto& level = setup.levels.front();
     auto texture = dxmt9c_device_create_texture_shared(device, level.width, level.height,
-                                                setup.levels.size(), 0, 21, 1, nullptr);
+                                                       setup.levels.size(), 0, 21, 1, nullptr);
     parityCheck(texture != nullptr, "parity texture creation failed");
     textures.push_back(texture);
     textureIds[setup.id] = texture;

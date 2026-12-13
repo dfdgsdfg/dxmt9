@@ -119,7 +119,7 @@ a `file:line` anchor checked against the live tree.
 | `D3DCLIPSTATUS9` Set/GetClipStatus — Wine-matching stub + defined default (closed 2026-05-24) | B.8/D.* | `6f190b9`+`fbfd917` (A'); reject null, accept-without-store, GetClipStatus returns the defined all-visible default. No HW clip-flag accumulation exists (matches wined3d). Gate `dxmt9-core-device-com-spec` (native) + `d3d9_device_misc.cpp` (conformance, compiles; Wine-run deferred). |
 | COM silent-`S_OK` stub gates — SetNPatchMode/GetNPatchMode, DeletePatch, Set/GetClipStatus (closed 2026-05-24) | D.* | `6f190b9`; conformance gates in `d3d9_device_misc.cpp` pin the documented no-op/INVALIDCALL contracts (compiles in the win32 PE build; Wine-run validation deferred). |
 | Shader dst modifiers `_SATURATE`, `_PARTIALPRECISION`, and `_MSAMPCENTROID` | A.6 | `_SATURATE` clamps destination values, `_PARTIALPRECISION` remains decoded metadata but executes at full precision until a proved precision plan selects `Half`, and `_MSAMPCENTROID` marks matching PS inputs as `[[centroid_perspective]]`; gate `shader_transform_spec.cpp:testD3DBCDestModifierPartialPrecisionUsesFullPrecision`, `testPs30CentroidInputModifierLowersToMslInterpolation`, and `test_visual_process_vertices_xyzhw_policy` |
-| `D3DRS_COLORVERTEX` FFP material-source gate | B.1 | `src/d3d9/core/core_ffp_keys.cpp:2169-2170`; gate `ffp_key_determinism_spec.cpp` |
+| `D3DRS_COLORVERTEX` FFP material-source gate | B.1 | `tests/native/support/core_ffp_keys.cpp:2169-2170`; gate `ffp_key_determinism_spec.cpp` |
 | D3D9 initial state defaults | B.1/B.2/B.3 | `DeviceState::reset()` now uses `FOGVERTEXMODE=NONE`, `FOGSTART=0.0f`, and full-width stencil masks; device construction/reset derives `ZENABLE` from `EnableAutoDepthStencil`; getter fallbacks expose FILLMODE, TEXTUREFACTOR, point/tessellation, and TSS ARG0 defaults without expanding hot draw snapshots. Full native matrix: `state_draw_transform_spec:testInitialD3D9StateMatrix`; PE TSS defaults: `test_texture_stage_states`. |
 | Missing NORMAL FFP lighting contract | B.1/B.5 | FFP MSL emits a zero lighting normal when the declaration has no NORMAL, including POSITIONT and no-layout fallback paths, so all light dot products are zero as required; gate `core_ffp_state_key_spec:testFixedFunctionDeclarationMissingInputsEmitD3DDefaults`. |
 | DITHER capability consistency | C.7 | `RasterCaps` no longer advertises `D3DPRASTERCAPS_DITHER` while `D3DRS_DITHERENABLE` remains shadow-only; `core_format_caps_spec` pins the R-CAPS-1 contract. |
@@ -874,7 +874,7 @@ grep -n "D3DLIGHT9\|D3DMATERIAL9\|D3DVIEWPORT9\|D3DCLIPSTATUS9\|D3DGAMMARAMP" \
 # 2. dxmt9 constant defines.
 grep -n "RS_\|TSS_\|SAMP_\|XFORM_" include/dxmt9/core_constants.hpp
 grep -n "constexpr u32 kRs\|renderStates.set\|RS_\|TSS_\|SAMP_" \
-  src/d3d9/core/core_state.cpp
+  tests/native/support/core_state.cpp
 
 # 3. PE shadow surface.
 grep -n "renderStateShadow\|tssShadow\|samplerStateShadow\|transformShadow\|\

@@ -69,7 +69,7 @@ int main() {
   static_assert(observations::detail_event_count<observations::wait_row_fields.size()> == 2);
   require(waitEvents[0].diagnostic_size == observations::detail_payload_capacity);
   require(waitEvents[1].diagnostic_size ==
-         wait.size() * sizeof(std::uint64_t) - observations::detail_payload_capacity);
+          wait.size() * sizeof(std::uint64_t) - observations::detail_payload_capacity);
   require(waitEvents[0].diagnostic_part == 0 && waitEvents[1].diagnostic_part == 1);
   require(waitEvents[0].diagnostic_parts == 2 && waitEvents[1].diagnostic_parts == 2);
   require(decode_u64(waitEvents[0].diagnostic_payload) == 1000);
@@ -83,7 +83,7 @@ int main() {
   require(decode_u64(endpointEvent.diagnostic_payload) == endpoint.source);
   require(decode_u64(endpointEvent.diagnostic_payload + sizeof(std::uint64_t)) == endpoint.before);
   require(decode_u64(endpointEvent.diagnostic_payload + 2 * sizeof(std::uint64_t)) ==
-         endpoint.after);
+          endpoint.after);
   require(decode_u64(endpointEvent.diagnostic_payload + 3 * sizeof(std::uint64_t)) ==
-         endpoint.resolution);
+          endpoint.resolution);
 }

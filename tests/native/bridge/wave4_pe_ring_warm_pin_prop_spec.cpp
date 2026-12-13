@@ -519,9 +519,7 @@ void testFfpAndUpSinglePassDifferential() {
           settleRecorderAppend({.phase = AppendSettlement::Prepared, .appendSucceeded = true});
       return owner.tryAppendSparseStatePlan(
           access, plan, prod, p.recordType, D9C_COMMAND_CHUNK_RECORD_FLAG_NONE, ord, ord,
-          [&]() noexcept {
-            return acceptSparseStatePlan(access, shadow, constants, plan, acc);
-          });
+          [&]() noexcept { return acceptSparseStatePlan(access, shadow, constants, plan, acc); });
     });
     check(ok, "Reference SparseStatePlan FFP/UP append succeeded");
   };
@@ -721,9 +719,8 @@ void testPeHotPathDietAndInlineBindProperty() {
     auto noopRelease = [](auto) noexcept {};
     check(tx.beginAccepted(noopRelease), "BeginStateBlock lazily allocates StateBlockRecorded");
     check(!tx.isIdle() && tx.isRecording(), "Tx transitions to Recording");
-    check(tx.withRecordingWriter([](auto& w) noexcept {
-      w.renderStates().set(renderStateSlotKey(7u), 123u);
-    }),
+    check(tx.withRecordingWriter(
+              [](auto& w) noexcept { w.renderStates().set(renderStateSlotKey(7u), 123u); }),
           "Recording writer writes into lazily allocated StateBlockRecorded");
     std::uint32_t recordedVal = 0u;
     check(tx.recordedSnapshot().renderStates().get(renderStateSlotKey(7u), recordedVal) &&

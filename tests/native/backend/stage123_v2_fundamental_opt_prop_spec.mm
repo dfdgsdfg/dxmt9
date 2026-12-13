@@ -403,7 +403,8 @@ void testMultiSubpassTbdrFusionAndLiveMetal4GpuOracle() {
   // while keeping MTLStoreActionStore on every live attachment (`elidedStorePhysicalMask == 0`).
   {
     auto allLiveReq = req;
-    for (std::uint8_t s = 0u; s < 3u; ++s) allLiveReq.stages[0].rts[s].liveAfterConsumer = true;
+    for (std::uint8_t s = 0u; s < 3u; ++s)
+      allLiveReq.stages[0].rts[s].liveAfterConsumer = true;
     allLiveReq.stages[1].rts[0].liveAfterConsumer = true;
     const auto allLivePlan = planMultiSubpassTbdrFusion(allLiveReq);
     require(allLivePlan.eligible && verifyMultiSubpassFusionPlan(allLiveReq, allLivePlan) &&
@@ -953,10 +954,10 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
 
   auto shiftedPosT = validPosT;
   shiftedPosT[1].u += 0.02f;
-  require(!isPositionTQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(shiftedPosT.data()),
-                                           sizeof(shiftedPosT), sizeof(PosTUv), 4u, 0u, 16u, kW,
-                                           kH),
-          "shifted POSITIONT UV must fail closed");
+  require(
+      !isPositionTQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(shiftedPosT.data()),
+                                       sizeof(shiftedPosT), sizeof(PosTUv), 4u, 0u, 16u, kW, kH),
+      "shifted POSITIONT UV must fail closed");
 
   auto perspPosT = validPosT;
   perspPosT[2].rhw = 0.5f;
@@ -983,10 +984,10 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
 
   auto badW = validNdcTri;
   badW[1].w = 2.0f;
-  require(!isNdcPassThroughQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(badW.data()),
-                                                sizeof(badW), sizeof(NdcUv), 3u, 0u, true, 16u, kW,
-                                                kH),
-          "non-unit W must fail closed");
+  require(
+      !isNdcPassThroughQuadPixelAligned1To1(reinterpret_cast<const std::byte*>(badW.data()),
+                                            sizeof(badW), sizeof(NdcUv), 3u, 0u, true, 16u, kW, kH),
+      "non-unit W must fail closed");
 
   // 2b) Indexed 16-bit & 32-bit POSITIONT and NDC pass-through 1:1 verifiers
   // (nonzero baseVertex, nonzero startIndex, negative/OOB index & shifted UV fail-closed).
@@ -1000,18 +1001,18 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
   }};
   const std::array<std::uint16_t, 7> idx16 = {99u, 0u, 1u, 2u, 1u, 3u, 2u};
   const std::array<std::uint32_t, 7> idx32 = {99u, 0u, 1u, 2u, 1u, 3u, 2u};
-  require(isIndexedPositionTQuadPixelAligned1To1(
-              reinterpret_cast<const std::byte*>(paddedPosT.data()), sizeof(paddedPosT),
-              sizeof(PosTUv), /*baseVertex=*/2, reinterpret_cast<const std::byte*>(idx16.data()),
-              sizeof(idx16), /*indexIs32Bit=*/false, /*startIndex=*/1u, /*indexCount=*/6u, 0u, 16u,
-              kW, kH),
-          "16-bit indexed POSITIONT quad with baseVertex=2, startIndex=1 must verify");
-  require(isIndexedPositionTQuadPixelAligned1To1(
-              reinterpret_cast<const std::byte*>(paddedPosT.data()), sizeof(paddedPosT),
-              sizeof(PosTUv), /*baseVertex=*/2, reinterpret_cast<const std::byte*>(idx32.data()),
-              sizeof(idx32), /*indexIs32Bit=*/true, /*startIndex=*/1u, /*indexCount=*/6u, 0u, 16u,
-              kW, kH),
-          "32-bit indexed POSITIONT quad with baseVertex=2, startIndex=1 must verify");
+  require(
+      isIndexedPositionTQuadPixelAligned1To1(
+          reinterpret_cast<const std::byte*>(paddedPosT.data()), sizeof(paddedPosT), sizeof(PosTUv),
+          /*baseVertex=*/2, reinterpret_cast<const std::byte*>(idx16.data()), sizeof(idx16),
+          /*indexIs32Bit=*/false, /*startIndex=*/1u, /*indexCount=*/6u, 0u, 16u, kW, kH),
+      "16-bit indexed POSITIONT quad with baseVertex=2, startIndex=1 must verify");
+  require(
+      isIndexedPositionTQuadPixelAligned1To1(
+          reinterpret_cast<const std::byte*>(paddedPosT.data()), sizeof(paddedPosT), sizeof(PosTUv),
+          /*baseVertex=*/2, reinterpret_cast<const std::byte*>(idx32.data()), sizeof(idx32),
+          /*indexIs32Bit=*/true, /*startIndex=*/1u, /*indexCount=*/6u, 0u, 16u, kW, kH),
+      "32-bit indexed POSITIONT quad with baseVertex=2, startIndex=1 must verify");
   require(!isIndexedPositionTQuadPixelAligned1To1(
               reinterpret_cast<const std::byte*>(paddedPosT.data()), sizeof(paddedPosT),
               sizeof(PosTUv), /*baseVertex=*/-1, reinterpret_cast<const std::byte*>(idx16.data()),
@@ -1024,12 +1025,12 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
           "out-of-bounds vertex index must fail closed");
   auto shiftedIndexedPosT = paddedPosT;
   shiftedIndexedPosT[5].u += 0.03f;
-  require(!isIndexedPositionTQuadPixelAligned1To1(
-              reinterpret_cast<const std::byte*>(shiftedIndexedPosT.data()),
-              sizeof(shiftedIndexedPosT), sizeof(PosTUv), 2,
-              reinterpret_cast<const std::byte*>(idx16.data()), sizeof(idx16), false, 1u, 6u, 0u,
-              16u, kW, kH),
-          "shifted indexed POSITIONT UV must fail closed");
+  require(
+      !isIndexedPositionTQuadPixelAligned1To1(
+          reinterpret_cast<const std::byte*>(shiftedIndexedPosT.data()), sizeof(shiftedIndexedPosT),
+          sizeof(PosTUv), 2, reinterpret_cast<const std::byte*>(idx16.data()), sizeof(idx16), false,
+          1u, 6u, 0u, 16u, kW, kH),
+      "shifted indexed POSITIONT UV must fail closed");
 
   const std::array<NdcUv, 5> paddedNdc = {{
       {99.0f, 99.0f, 0.0f, 1.0f, 0.0f, 0.0f},  // sentinel slot 0
@@ -1093,12 +1094,12 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
     return res;
   };
   const auto uv = addPs(ir::ValueType::f32Ty(4u), ir::LoadInput{ir::InputId{0u}});
-  const auto t0 = addPs(ir::ValueType::f32Ty(4u),
-                        ir::SampleTex{.sampler = ir::SamplerId{0u}, .coord = uv});
-  const auto t1 = addPs(ir::ValueType::f32Ty(4u),
-                        ir::SampleTex{.sampler = ir::SamplerId{1u}, .coord = uv});
-  const auto t2 = addPs(ir::ValueType::f32Ty(4u),
-                        ir::SampleTex{.sampler = ir::SamplerId{2u}, .coord = uv});
+  const auto t0 =
+      addPs(ir::ValueType::f32Ty(4u), ir::SampleTex{.sampler = ir::SamplerId{0u}, .coord = uv});
+  const auto t1 =
+      addPs(ir::ValueType::f32Ty(4u), ir::SampleTex{.sampler = ir::SamplerId{1u}, .coord = uv});
+  const auto t2 =
+      addPs(ir::ValueType::f32Ty(4u), ir::SampleTex{.sampler = ir::SamplerId{2u}, .coord = uv});
   const auto sum01 = addPs(ir::ValueType::f32Ty(4u), ir::BinaryOp{ir::BinaryKind::Add, t0, t1});
   const auto sum012 = addPs(ir::ValueType::f32Ty(4u), ir::BinaryOp{ir::BinaryKind::Add, sum01, t2});
   addPs(ir::ValueType::voidTy(), ir::StoreOutput{ir::OutputId{0u}, sum012});
@@ -1147,12 +1148,12 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
   {
     using namespace dxmt9::d3d9bc;
     auto mkDst = [](u32 type, u32 idx, u32 mask = 0xfu) -> u32 {
-      return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) | (idx & 0x7ffu) |
-             ((mask & 0xfu) << 16u);
+      return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) |
+             (idx & 0x7ffu) | ((mask & 0xfu) << 16u);
     };
     auto mkSrc = [](u32 type, u32 idx, u32 swiz = 0xe4u, u32 mod = 0u) -> u32 {
-      return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) | (idx & 0x7ffu) |
-             ((swiz & 0xffu) << 16u) | ((mod & 0xfu) << 24u);
+      return 0x80000000u | ((type & 0x7u) << 28u) | (((type >> 3u) & 0x3u) << 11u) |
+             (idx & 0x7ffu) | ((swiz & 0xffu) << 16u) | ((mod & 0xfu) << 24u);
     };
     auto fBits = [](float f) -> u32 {
       u32 u = 0u;
@@ -1165,9 +1166,12 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
       m.major = 3u;
       m.minor = 0u;
       // dcl_texcoord0 v0; dcl_2d s0; dcl_2d s1
-      m.instructions.push_back({kD3DSIO_DCL, 0u, false, false, {0x80000005u, mkDst(kD3DSPR_INPUT, 0u)}, {}});
-      m.instructions.push_back({kD3DSIO_DCL, 0u, false, false, {0x90000000u, mkDst(kD3DSPR_SAMPLER, 0u)}, {}});
-      m.instructions.push_back({kD3DSIO_DCL, 0u, false, false, {0x90000000u, mkDst(kD3DSPR_SAMPLER, 1u)}, {}});
+      m.instructions.push_back(
+          {kD3DSIO_DCL, 0u, false, false, {0x80000005u, mkDst(kD3DSPR_INPUT, 0u)}, {}});
+      m.instructions.push_back(
+          {kD3DSIO_DCL, 0u, false, false, {0x90000000u, mkDst(kD3DSPR_SAMPLER, 0u)}, {}});
+      m.instructions.push_back(
+          {kD3DSIO_DCL, 0u, false, false, {0x90000000u, mkDst(kD3DSPR_SAMPLER, 1u)}, {}});
       return m;
     };
 
@@ -1175,13 +1179,23 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
     {
       auto m = makePs3Base();
       // swiz .zwzw = (2,3,2,3) = 0xee
-      m.instructions.push_back({kD3DSIO_MOV, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u, 0xeeu)}, {}});
-      m.instructions.push_back({kD3DSIO_TEXLDL, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_MOV,
+                                0u,
+                                false,
+                                false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u, 0xeeu)},
+                                {}});
+      m.instructions.push_back(
+          {kD3DSIO_TEXLDL,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)},
+           {}});
       const auto proofs = analyzePixelShaderTileCoords(m);
-      require(proofs[0].kind == PsSamplerTileCoordProof::Kind::TexcoordZW && proofs[0].tcIndex == 0u,
-              "mov r0.xy, v0.zw + texldl must prove TexcoordZW");
+      require(
+          proofs[0].kind == PsSamplerTileCoordProof::Kind::TexcoordZW && proofs[0].tcIndex == 0u,
+          "mov r0.xy, v0.zw + texldl must prove TexcoordZW");
       float su = 0, bu = 0, sv = 0, bv = 0;
       require(evaluatePsTexcoordAffine(proofs[0], {}, su, bu, sv, bv) && su == 1.0f && bu == 0.0f &&
                   sv == 1.0f && bv == 0.0f,
@@ -1191,14 +1205,32 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
     // 5b) texldp (projective) with def c0.w = 1.0 passes; def c0.w = 2.0 fails closed!
     {
       auto m = makePs3Base();
-      m.instructions.push_back({kD3DSIO_DEF, 0u, false, false,
-                                {mkDst(kD3DSPR_CONST, 0u), fBits(0.0f), fBits(0.0f), fBits(0.0f), fBits(1.0f)}, {}});
-      m.instructions.push_back({kD3DSIO_MOV, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u)}, {}});
-      m.instructions.push_back({kD3DSIO_MOV, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 0u, 0x8u), mkSrc(kD3DSPR_CONST, 0u)}, {}});
-      m.instructions.push_back({kD3DSIO_TEX, kD3DSI_TEXLD_PROJECT, false, false,
-                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      m.instructions.push_back(
+          {kD3DSIO_DEF,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_CONST, 0u), fBits(0.0f), fBits(0.0f), fBits(0.0f), fBits(1.0f)},
+           {}});
+      m.instructions.push_back({kD3DSIO_MOV,
+                                0u,
+                                false,
+                                false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u)},
+                                {}});
+      m.instructions.push_back({kD3DSIO_MOV,
+                                0u,
+                                false,
+                                false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x8u), mkSrc(kD3DSPR_CONST, 0u)},
+                                {}});
+      m.instructions.push_back(
+          {kD3DSIO_TEX,
+           kD3DSI_TEXLD_PROJECT,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)},
+           {}});
       const auto proofs = analyzePixelShaderTileCoords(m);
       float su = 0, bu = 0, sv = 0, bv = 0;
       require(proofs[0].requiresProjWOne && evaluatePsTexcoordAffine(proofs[0], {}, su, bu, sv, bv),
@@ -1213,16 +1245,25 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
     {
       auto m = makePs3Base();
       // c0 = {1/64, 1/32, 0.5/64, 0.5/32}
-      m.instructions.push_back({kD3DSIO_MAD, 0u, false, false,
+      m.instructions.push_back({kD3DSIO_MAD,
+                                0u,
+                                false,
+                                false,
                                 {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_MISCTYPE, 0u),
                                  mkSrc(kD3DSPR_CONST, 0u, 0xe4u), mkSrc(kD3DSPR_CONST, 0u, 0xeeu)},
                                 {}});
-      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      m.instructions.push_back(
+          {kD3DSIO_TEX,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)},
+           {}});
       const auto proofs = analyzePixelShaderTileCoords(m);
       require(proofs[0].isVPos(), "mad vPos * c0.xy + c0.zw must prove VPos");
       const std::array<float, 4> exactC0 = {1.0f / 64.0f, 1.0f / 32.0f, 0.5f / 64.0f, 0.5f / 32.0f};
-      const std::array<float, 4> badBiasC0 = {1.0f / 64.0f, 1.0f / 32.0f, 1.5f / 64.0f, 0.5f / 32.0f};
+      const std::array<float, 4> badBiasC0 = {1.0f / 64.0f, 1.0f / 32.0f, 1.5f / 64.0f,
+                                              0.5f / 32.0f};
       require(evaluatePsVPosPixelAligned1To1(proofs[0], exactC0, 64u, 32u, false),
               "exact VPOS mad constants must verify 1:1 under LINEAR");
       require(!evaluatePsVPosPixelAligned1To1(proofs[0], badBiasC0, 64u, 32u, false),
@@ -1231,35 +1272,72 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
     {
       // (vPos + def(0.5)) * c0.xy
       auto m = makePs3Base();
-      m.instructions.push_back({kD3DSIO_DEF, 0u, false, false,
-                                {mkDst(kD3DSPR_CONST, 1u), fBits(0.5f), fBits(0.5f), fBits(0.0f), fBits(1.0f)}, {}});
-      m.instructions.push_back({kD3DSIO_ADD, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_MISCTYPE, 0u),
-                                 mkSrc(kD3DSPR_CONST, 1u)},
-                                {}});
-      m.instructions.push_back({kD3DSIO_MUL, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_TEMP, 0u),
-                                 mkSrc(kD3DSPR_CONST, 0u)},
-                                {}});
-      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      m.instructions.push_back(
+          {kD3DSIO_DEF,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_CONST, 1u), fBits(0.5f), fBits(0.5f), fBits(0.0f), fBits(1.0f)},
+           {}});
+      m.instructions.push_back(
+          {kD3DSIO_ADD,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_MISCTYPE, 0u), mkSrc(kD3DSPR_CONST, 1u)},
+           {}});
+      m.instructions.push_back(
+          {kD3DSIO_MUL,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_CONST, 0u)},
+           {}});
+      m.instructions.push_back(
+          {kD3DSIO_TEX,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)},
+           {}});
       const auto proofs = analyzePixelShaderTileCoords(m);
       const std::array<float, 4> invResC0 = {1.0f / 64.0f, 1.0f / 32.0f, 0.0f, 0.0f};
-      require(proofs[0].isVPos() && evaluatePsVPosPixelAligned1To1(proofs[0], invResC0, 64u, 32u, false),
+      require(proofs[0].isVPos() &&
+                  evaluatePsVPosPixelAligned1To1(proofs[0], invResC0, 64u, 32u, false),
               "(vPos + 0.5) * c0 must compose and verify 1:1");
     }
 
     // 5d) Negative: multi-tap blur sampling s0 at BOTH v0 and v0+c0 MUST disqualify s0!
     {
       auto m = makePs3Base();
-      m.instructions.push_back({kD3DSIO_DEF, 0u, false, false,
-                                {mkDst(kD3DSPR_CONST, 0u), fBits(0.125f), fBits(0.0f), fBits(0.0f), fBits(0.0f)}, {}});
-      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_INPUT, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
-      m.instructions.push_back({kD3DSIO_ADD, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 1u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u), mkSrc(kD3DSPR_CONST, 0u)}, {}});
-      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 2u), mkSrc(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      m.instructions.push_back(
+          {kD3DSIO_DEF,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_CONST, 0u), fBits(0.125f), fBits(0.0f), fBits(0.0f), fBits(0.0f)},
+           {}});
+      m.instructions.push_back(
+          {kD3DSIO_TEX,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_INPUT, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)},
+           {}});
+      m.instructions.push_back(
+          {kD3DSIO_ADD,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 1u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u), mkSrc(kD3DSPR_CONST, 0u)},
+           {}});
+      m.instructions.push_back(
+          {kD3DSIO_TEX,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 2u), mkSrc(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_SAMPLER, 0u)},
+           {}});
       const auto proofs = analyzePixelShaderTileCoords(m);
       require(!proofs[0].isValid(), "multi-tap sampling on s0 must disqualify s0");
     }
@@ -1267,12 +1345,21 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
     // 5e) Negative: control-flow boundary between mov and texld MUST invalidate temp!
     {
       auto m = makePs3Base();
-      m.instructions.push_back({kD3DSIO_MOV, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u)}, {}});
+      m.instructions.push_back({kD3DSIO_MOV,
+                                0u,
+                                false,
+                                false,
+                                {mkDst(kD3DSPR_TEMP, 0u, 0x3u), mkSrc(kD3DSPR_INPUT, 0u)},
+                                {}});
       m.instructions.push_back({kD3DSIO_IF, 0u, false, false, {mkSrc(kD3DSPR_CONSTBOOL, 0u)}, {}});
       m.instructions.push_back({kD3DSIO_ENDIF, 0u, false, false, {}, {}});
-      m.instructions.push_back({kD3DSIO_TEX, 0u, false, false,
-                                {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)}, {}});
+      m.instructions.push_back(
+          {kD3DSIO_TEX,
+           0u,
+           false,
+           false,
+           {mkDst(kD3DSPR_TEMP, 1u), mkSrc(kD3DSPR_TEMP, 0u), mkSrc(kD3DSPR_SAMPLER, 0u)},
+           {}});
       const auto proofs = analyzePixelShaderTileCoords(m);
       require(!proofs[0].isValid(), "control-flow boundary must invalidate temp affine origin");
     }

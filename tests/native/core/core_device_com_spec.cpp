@@ -295,9 +295,9 @@ void testComWrappersEx() {
     checkEq(dxmt9c_texture_release(sampleTexture), 0u, "release c sample texture");
 
     constexpr uint32_t d3dUsageRenderTarget = 0x00000001u;
-    auto* renderTargetTexture =
-        dxmt9c_device_create_texture_shared(&cDevice, 64, 64, 1, d3dUsageRenderTarget,
-                                     dxmt9::d3d9::devicec::fmtToD3D(Format::A8R8G8B8), 0, nullptr);
+    auto* renderTargetTexture = dxmt9c_device_create_texture_shared(
+        &cDevice, 64, 64, 1, d3dUsageRenderTarget, dxmt9::d3d9::devicec::fmtToD3D(Format::A8R8G8B8),
+        0, nullptr);
     check(renderTargetTexture != nullptr, "create c render target texture");
     auto* renderTargetSurface = dxmt9c_texture_get_surface_level(renderTargetTexture, 0);
     check(renderTargetSurface != nullptr, "get c render target surface level");
@@ -309,9 +309,9 @@ void testComWrappersEx() {
     check(dxmt9c_device_get_render_target(&cDevice, kMaxRenderTargets) == nullptr,
           "get c render target index past max returns null");
 
-    auto* renderTargetTexture1 =
-        dxmt9c_device_create_texture_shared(&cDevice, 64, 64, 1, d3dUsageRenderTarget,
-                                     dxmt9::d3d9::devicec::fmtToD3D(Format::A8R8G8B8), 0, nullptr);
+    auto* renderTargetTexture1 = dxmt9c_device_create_texture_shared(
+        &cDevice, 64, 64, 1, d3dUsageRenderTarget, dxmt9::d3d9::devicec::fmtToD3D(Format::A8R8G8B8),
+        0, nullptr);
     check(renderTargetTexture1 != nullptr, "create c render target texture slot 1");
     auto* renderTargetSurface1 = dxmt9c_texture_get_surface_level(renderTargetTexture1, 0);
     check(renderTargetSurface1 != nullptr, "get c render target surface level slot 1");
@@ -445,7 +445,8 @@ void testPalettizedTextureExpansion() {
   check(d3d != nullptr, "factory for p8 texture");
 
   {
-    auto coreFactory = std::make_shared<dxmt9::core::Factory>(dxmt9::core::BackendLimits{}, backend);
+    auto coreFactory =
+        std::make_shared<dxmt9::core::Factory>(dxmt9::core::BackendLimits{}, backend);
     D9CFactory cFactory(coreFactory);
     checkEq(dxmt9c_factory_check_device_format2(&cFactory, 0, 41u, 0, 3u), D3D_OK,
             "P8 texture CheckDeviceFormat support");
@@ -609,8 +610,10 @@ void testPalettizedTextureExpansion() {
       checkEq(dxmt9c_texture_release(texture), 0u, "locked P8 palette texture release");
     }
     {
-      auto* srcTexture = dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 41u, 1u, nullptr);
-      auto* dstTexture = dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 41u, 1u, nullptr);
+      auto* srcTexture =
+          dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 41u, 1u, nullptr);
+      auto* dstTexture =
+          dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 41u, 1u, nullptr);
       check(srcTexture != nullptr, "create source P8 update texture");
       check(dstTexture != nullptr, "create destination P8 update texture");
 
@@ -720,8 +723,10 @@ void testPalettizedTextureExpansion() {
       // no surface copy is queued (the routing contract), and the
       // destination's INDEX shadow is written (the reason a later palette
       // switch survives).
-      auto* srcTexture = dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 41u, 1u, nullptr);
-      auto* dstTexture = dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 41u, 1u, nullptr);
+      auto* srcTexture =
+          dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 41u, 1u, nullptr);
+      auto* dstTexture =
+          dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 41u, 1u, nullptr);
       check(srcTexture != nullptr, "create source P8 update-surface texture");
       check(dstTexture != nullptr, "create destination P8 update-surface texture");
 
@@ -802,8 +807,10 @@ void testPalettizedTextureExpansion() {
       // Rectangular P8 UpdateSurface must edit only the addressed index-shadow
       // texels. The subsequent whole-subresource expansion is correct only if
       // every untouched index remains available to rebuild its old colour.
-      auto* srcTexture = dxmt9c_device_create_texture_shared(&cDevice, 4, 3, 1, 0, 41u, 1u, nullptr);
-      auto* dstTexture = dxmt9c_device_create_texture_shared(&cDevice, 5, 4, 1, 0, 41u, 1u, nullptr);
+      auto* srcTexture =
+          dxmt9c_device_create_texture_shared(&cDevice, 4, 3, 1, 0, 41u, 1u, nullptr);
+      auto* dstTexture =
+          dxmt9c_device_create_texture_shared(&cDevice, 5, 4, 1, 0, 41u, 1u, nullptr);
       check(srcTexture != nullptr, "create source P8 rect texture");
       check(dstTexture != nullptr, "create destination P8 rect texture");
 
@@ -1071,8 +1078,10 @@ void testPalettizedTextureExpansion() {
       checkEq(dxmt9c_texture_release(texture), 0u, "locked A8P8 palette texture release");
     }
     {
-      auto* srcTexture = dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 40u, 1u, nullptr);
-      auto* dstTexture = dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 40u, 1u, nullptr);
+      auto* srcTexture =
+          dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 40u, 1u, nullptr);
+      auto* dstTexture =
+          dxmt9c_device_create_texture_shared(&cDevice, 2, 1, 1, 0, 40u, 1u, nullptr);
       check(srcTexture != nullptr, "create source A8P8 update texture");
       check(dstTexture != nullptr, "create destination A8P8 update texture");
 
@@ -1259,7 +1268,8 @@ void testPalettizedTextureExpansion() {
       checkEq(dxmt9c_texture_release(texture), 0u, "cube A8P8 texture release");
     }
     {
-      auto* texture = dxmt9c_device_create_volume_texture_shared(&cDevice, 2, 1, 2, 1, 0, 41u, 1u, nullptr);
+      auto* texture =
+          dxmt9c_device_create_volume_texture_shared(&cDevice, 2, 1, 2, 1, 0, 41u, 1u, nullptr);
       check(texture != nullptr, "create volume P8 texture");
       checkEq(texture->obj->desc().format, Format::A8R8G8B8, "volume P8 texture uses RGBA backing");
 
@@ -1310,7 +1320,8 @@ void testPalettizedTextureExpansion() {
       checkEq(dxmt9c_texture_release(texture), 0u, "volume P8 texture release");
     }
     {
-      auto* texture = dxmt9c_device_create_volume_texture_shared(&cDevice, 2, 1, 2, 1, 0, 40u, 1u, nullptr);
+      auto* texture =
+          dxmt9c_device_create_volume_texture_shared(&cDevice, 2, 1, 2, 1, 0, 40u, 1u, nullptr);
       check(texture != nullptr, "create volume A8P8 texture");
       checkEq(texture->obj->desc().format, Format::A8R8G8B8,
               "volume A8P8 texture uses RGBA backing");
@@ -1482,7 +1493,8 @@ void testBufferLockSuccessGateClearsFailedClassification() {
 
   {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
-    auto* buffer = dxmt9c_device_create_vertex_buffer_shared(&cDevice, 16, 0x00000200u, 0, 0u, nullptr);
+    auto* buffer =
+        dxmt9c_device_create_vertex_buffer_shared(&cDevice, 16, 0x00000200u, 0, 0u, nullptr);
     check(buffer != nullptr, "dynamic buffer for lock success gate");
     void* data = nullptr;
     checkEq(dxmt9c_buffer_lock(buffer, 0, 16, &data, 0x00002000u), D3D_OK,

@@ -625,7 +625,8 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
     entry.buffer = record.buffer;
     entry.contents = record.contents;
     entry.gpuAddress = record.gpuAddress;
-    entry.allocatedBytes = static_cast<std::uint64_t>([metal_direct::mtlBuffer(record.buffer) length]);
+    entry.allocatedBytes =
+        static_cast<std::uint64_t>([metal_direct::mtlBuffer(record.buffer) length]);
     record.renameRing.push_back(std::move(entry));
   }
   const auto handle = bufferArena_.insert(std::move(record));
@@ -2602,8 +2603,7 @@ void* Pool::finalizeBufferMap(WMT::Device device, core::BufferHandle handle, u32
   bufferArena_.update(handle.value, [&](BufferRecord& record) {
     // R-BACK-5.8 — rotate before zero-fill so the bytes we clear belong to the
     // freshly active allocation, not the old (possibly still-in-flight) one.
-    if ((flags & core::UsageDiscard) != 0 && record.isDynamicRename &&
-        !record.renameRing.empty()) {
+    if ((flags & core::UsageDiscard) != 0 && record.isDynamicRename && !record.renameRing.empty()) {
       const auto selection = rotateBufferBacking(
           device, record, completedSeqId, replayWaterline_.completedWaterline(), residencySet_);
       if (selection == BufferBackingSelection::Fresh) {

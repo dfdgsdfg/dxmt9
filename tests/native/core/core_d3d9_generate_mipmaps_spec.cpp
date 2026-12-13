@@ -190,8 +190,8 @@ void testGenerateMipSubLevelsNullHandle() {
 void testGenerateMipSubLevelsBackendIsUngated() {
   PublicDevice fixture;
 
-  auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(fixture.c(), 4, 4, 0, /*usage*/ 0u,
-                                                            kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
+  auto texture = UniqueTexture(dxmt9c_device_create_texture_shared(
+      fixture.c(), 4, 4, 0, /*usage*/ 0u, kD3DFmtA8R8G8B8, kD3DPoolManaged, nullptr));
   check(texture != nullptr, "non-AUTOGENMIPMAP texture creation");
 
   D9CSurfaceDesc desc{};

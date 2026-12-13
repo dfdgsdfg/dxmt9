@@ -203,7 +203,7 @@ int main(int argc, char** argv) {
          {Source::QueryReport, Source::PerfReport, Source::ProcessMemory, Source::PeReport,
           Source::QueueReport, Source::Signpost, Source::Renderer}) {
       require(report(source, "shared-report-fixture-v1",
-                    "samples=11 omitted=3 identity=18446744073709551615"));
+                     "samples=11 omitted=3 identity=18446744073709551615"));
       if (drainMode == "async") std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     require(value(Source::PerfReport, "exact-counter-fixture", UINT64_MAX, "id:latest"));
@@ -294,8 +294,7 @@ int main(int argc, char** argv) {
         dxmt9::observations::endpoint_event(dxmt9::observations::Source::WaitDetail, c, last,
                                             "fixture.wait", Phase::End, 910001)};
     require(emit_observations(endpoints, c.generation));
-    dxmt9::core::metalqueue::emitQueueTraceLine(
-        "event_seq=123 ready=7 inflight=2 shared=1");
+    dxmt9::core::metalqueue::emitQueueTraceLine("event_seq=123 ready=7 inflight=2 shared=1");
     const auto path = base / "renderer-structure.json";
     {
       dxmt9::diagnostics::OutputFile out(path.string(), std::ios::trunc);
@@ -425,12 +424,22 @@ int main(int argc, char** argv) {
   uploadWaitBatch.qpcFrequency = qpcFrequency;
   uploadWaitBatch.sessionGeneration = peGeneration;
   uploadWaitBatch.nativeThreadId = main_tid;
-  uploadWaitBatch.events[0] = {24'000'001u, uploadWaitSourceOrder, uploadWaitScopeId,
-                               peHostBase + 1000u, peHostBase + 1002u, hostResolutionNs,
-                               D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN, 0u};
-  uploadWaitBatch.events[1] = {24'240'001u, uploadWaitSourceOrder, uploadWaitScopeId,
-                               peHostBase + 7'998u, peHostBase + 8'000u, hostResolutionNs,
-                               D9C_TRACE_EVENT_UPLOAD_WAIT_END, 0u};
+  uploadWaitBatch.events[0] = {24'000'001u,
+                               uploadWaitSourceOrder,
+                               uploadWaitScopeId,
+                               peHostBase + 1000u,
+                               peHostBase + 1002u,
+                               hostResolutionNs,
+                               D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN,
+                               0u};
+  uploadWaitBatch.events[1] = {24'240'001u,
+                               uploadWaitSourceOrder,
+                               uploadWaitScopeId,
+                               peHostBase + 7'998u,
+                               peHostBase + 8'000u,
+                               hostResolutionNs,
+                               D9C_TRACE_EVENT_UPLOAD_WAIT_END,
+                               0u};
   D9CTraceBatchReceipt uploadWaitReceipt{};
   require(dxmt9c_device_trace_batch(nullptr, &uploadWaitBatch, &uploadWaitReceipt) == 0);
   require(dxmt9c_trace_batch_receipt_validate(&uploadWaitReceipt) == 0);
@@ -488,8 +497,7 @@ int main(int argc, char** argv) {
   require(raw_text.find("\"schema\":\"dxmt9.trace.raw.v1\"") != std::string::npos);
   require(raw_text.find("\"category\":\"import\"") != std::string::npos);
   require(raw_text.find("\"diagnostic_schema\":\"pe-pc-sample-v1\"") != std::string::npos);
-  require(raw_text.find("\"diagnostic_schema\":\"queue-snapshot-v1\"") !=
-         std::string::npos);
+  require(raw_text.find("\"diagnostic_schema\":\"queue-snapshot-v1\"") != std::string::npos);
   require(raw_text.find("\"diagnostic_payload\":\"" + peRawHex + "\"") != std::string::npos);
   require(raw_text.find("\"diagnostic_encoding\":\"4\"") != std::string::npos);
   require(raw_text.find("\"observation_record\":\"91017\"") != std::string::npos);
@@ -498,9 +506,10 @@ int main(int argc, char** argv) {
   const std::string pointMapping = "\"mapping_kind\":\"point_bracket\"";
   const size_t firstPointMapping = raw_text.find(pointMapping);
   require(firstPointMapping != std::string::npos);
-  require(raw_text.find(pointMapping, firstPointMapping + pointMapping.size()) != std::string::npos);
+  require(raw_text.find(pointMapping, firstPointMapping + pointMapping.size()) !=
+          std::string::npos);
   require(raw_text.find("\"calibration_resolution_ns\":\"" + std::to_string(hostResolutionNs) +
-                       "\"") != std::string::npos);
+                        "\"") != std::string::npos);
   require(raw_text.find("\"scale\":\"41.666") != std::string::npos);
   require(raw_text.find("\"calibration_id\":\"18006\"") != std::string::npos);
   require(raw_text.find("\"calibration_id\":\"18007\"") != std::string::npos);
@@ -523,41 +532,40 @@ int main(int argc, char** argv) {
           line.find("\"clock_frequency\":\"24000000\"") != std::string::npos &&
           line.find("\"guest_process_id\":\"4660\"") != std::string::npos &&
           line.find("\"guest_thread_id\":\"22136\"") != std::string::npos &&
-          line.find("\"process_create_time100ns\":\"1229801703532086340\"") !=
-              std::string::npos &&
-          line.find("\"thread_create_time100ns\":\"6148933456521300104\"") !=
-              std::string::npos) {
+          line.find("\"process_create_time100ns\":\"1229801703532086340\"") != std::string::npos &&
+          line.find("\"thread_create_time100ns\":\"6148933456521300104\"") != std::string::npos) {
         return true;
       }
     }
     return false;
   };
   require(hasUploadWaitEndpoint(static_cast<uint32_t>(EventId::UploadWaitBegin), 24'000'001u,
-                               uploadWaitSourceOrder * 2u));
+                                uploadWaitSourceOrder * 2u));
   require(hasUploadWaitEndpoint(static_cast<uint32_t>(EventId::UploadWaitEnd), 24'240'001u,
-                               uploadWaitSourceOrder * 2u + 1u));
+                                uploadWaitSourceOrder * 2u + 1u));
   require(raw_text.find("\"mapping_kind\":\"point_bracket\",\"calibration_id\":\"182034\"") !=
-         std::string::npos);
+          std::string::npos);
   require(raw_text.find("\"mapping_kind\":\"point_bracket\",\"calibration_id\":\"182035\"") !=
-         std::string::npos);
+          std::string::npos);
   require(raw_text.find("\"frequency\":\"24000000\"") != std::string::npos);
   require(raw_text.find("\"source_ticks\":\"24000001\"") != std::string::npos);
   require(raw_text.find("\"source_ticks\":\"24240001\"") != std::string::npos);
   require(raw_text.find("\"source_before\":\"24000001\"") != std::string::npos);
   require(raw_text.find("\"source_after\":\"24240001\"") != std::string::npos);
   require(raw_text.find("\"host_ns\":\"" + std::to_string(peHostBase - 1u) + "\"") !=
-         std::string::npos);
+          std::string::npos);
   require(raw_text.find("\"host_ns\":\"" + std::to_string(peHostBase + 9'999u) + "\"") !=
-         std::string::npos);
+          std::string::npos);
   require(raw_text.find("\"host_before_ns\":\"" + std::to_string(peHostBase - 2u) + "\"") !=
-         std::string::npos);
+          std::string::npos);
   require(raw_text.find("\"host_before_ns\":\"" + std::to_string(peHostBase + 9'998u) + "\"") !=
-         std::string::npos);
+          std::string::npos);
   require(raw_text.find("\"host_after_ns\":\"" + std::to_string(peHostBase + 10'000u) + "\"") !=
-         std::string::npos);
+          std::string::npos);
   require(raw_text.find("\"track_id\":\"" + std::to_string((peGeneration << 32) | 1u) + "\"") !=
-         std::string::npos);
-  require(raw_text.find("\"native_tid\":\"" + std::to_string(main_tid) + "\"") != std::string::npos);
+          std::string::npos);
+  require(raw_text.find("\"native_tid\":\"" + std::to_string(main_tid) + "\"") !=
+          std::string::npos);
   const auto assertPeEventTrack = [&](uint16_t eventId) {
     const std::string eventType = "\"event_type\":" + std::to_string(eventId);
     const size_t eventPosition = raw_text.find(eventType);
@@ -581,7 +589,7 @@ int main(int argc, char** argv) {
   require(receipt_text.find("\"status\":\"complete\"") != std::string::npos);
   require(receipt_text.find("\"flush\":{\"status\":\"complete\"}") != std::string::npos);
   require(proofText.find("\"candidate_receipt_sha256\":\"" + sha256(receipt_text) + "\"") !=
-         std::string::npos);
+          std::string::npos);
   if (!preserve_artifacts) std::filesystem::remove_all(base);
   std::cout << "Tracing runtime smoke passed\n";
 #else

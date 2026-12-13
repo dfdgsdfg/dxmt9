@@ -49,7 +49,11 @@ int main() {
   params.presentationInterval = 0x80000000u;
   auto* factory = dxmt9c_factory_create();
   require(factory);
-  auto* legacy = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
+  auto* legacy = ([&]() -> D9CDevice* {
+    D9CDevice* _dev = nullptr;
+    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+                                                                                      : nullptr;
+  }());
   require(legacy && legacy->directWireEnabled);
   require(legacy->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(legacy);
@@ -58,7 +62,11 @@ int main() {
   setenv("DXMT9_EXECUTION_LANE", "direct-wire", 1);
   factory = dxmt9c_factory_create();
   require(factory);
-  auto* device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
+  auto* device = ([&]() -> D9CDevice* {
+    D9CDevice* _dev = nullptr;
+    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+                                                                                      : nullptr;
+  }());
   require(device && device->directWireEnabled);
   auto upper = device->dev().upperDevice();
   require(upper->executionLane() == ExecutionLane::DirectWireEncode);
@@ -261,7 +269,7 @@ int main() {
     auto malformed = chunk;
     malformed.recordCount = 0;
     require(d3d9::commitDirectWireChunk(device, malformed, fullPool, queue, true) ==
-           core::D3DERR_INVALIDCALL);
+            core::D3DERR_INVALIDCALL);
     queue.enterFailStop();
     require(blocked == std::future_status::timeout);
     require(producer.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
@@ -489,7 +497,11 @@ int main() {
   setenv("DXMT9_RENDER_TAPE_CAPTURE", "1", 1);
   factory = dxmt9c_factory_create();
   require(factory);
-  auto* conflict = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
+  auto* conflict = ([&]() -> D9CDevice* {
+    D9CDevice* _dev = nullptr;
+    return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+                                                                                      : nullptr;
+  }());
   require(conflict && conflict->directWireEnabled);
   require(conflict->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(conflict);

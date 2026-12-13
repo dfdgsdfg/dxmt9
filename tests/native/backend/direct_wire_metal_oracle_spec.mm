@@ -157,7 +157,11 @@ struct Fixture {
     params.swapEffect = 1;
     params.windowed = 1;
     params.presentationInterval = 0x80000000u;
-    device = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev : nullptr; }());
+    device = ([&]() -> D9CDevice* {
+      D9CDevice* _dev = nullptr;
+      return dxmt9c_factory_create_device2(factory, 0, &params, 0, nullptr, &_dev) == 0 ? _dev
+                                                                                        : nullptr;
+    }());
     check(device && device->directWireEnabled, "device lane selected explicitly");
     check(upper()->executionLane() == direct_wire::ExecutionLane::DirectWireEncode,
           "DirectWire sole architecture");
@@ -587,7 +591,8 @@ int main() {
         std::array<D9CTexture*, 2> textures{};
         const std::array<unsigned, 2> colors{0xffff0000, 0xff00ff00};
         for (unsigned i = 0; i < textures.size(); ++i) {
-          textures[i] = dxmt9c_device_create_texture_shared(direct.device, 1, 1, 1, 0, 21, 1, nullptr);
+          textures[i] =
+              dxmt9c_device_create_texture_shared(direct.device, 1, 1, 1, 0, 21, 1, nullptr);
           check(textures[i], "same-shape textures");
           D9CLockedRect lock{};
           check(dxmt9c_texture_lock_rect(textures[i], 0, &lock, nullptr, 0) == 0, "texture lock");
@@ -654,8 +659,8 @@ int main() {
           pixel(bytes, step * 4 + 1, 8, colors[step == 2]);
         // Color -> depth -> color changes the sampled texture ABI while
         // keeping the shader bytecode and all constant banks unchanged.
-        auto* depthTexture =
-            dxmt9c_device_create_texture_shared(direct.device, kSize, kSize, 1, 2, 0x5a544e49, 0, nullptr);
+        auto* depthTexture = dxmt9c_device_create_texture_shared(direct.device, kSize, kSize, 1, 2,
+                                                                 0x5a544e49, 0, nullptr);
         check(depthTexture, "INTZ shape-transition texture");
         auto* depthSurface = dxmt9c_texture_get_surface_level(depthTexture, 0);
         check(depthSurface, "INTZ surface");
@@ -900,7 +905,8 @@ int main() {
         dxmt9c_surface_release(dt);
       }
       {
-        auto* dt = dxmt9c_device_create_texture_shared(direct.device, kSize, kSize, 0, 0x401, 21, 0, nullptr);
+        auto* dt = dxmt9c_device_create_texture_shared(direct.device, kSize, kSize, 0, 0x401, 21, 0,
+                                                       nullptr);
         check(dt, "alias textures");
         auto* ds = dxmt9c_texture_get_surface_level(dt, 0);
         check(ds, "mip-zero surface aliases");
@@ -1017,9 +1023,12 @@ int main() {
         scene(b, direct);
         pixel(verify("event-occlusion", direct, b), 8, 8, 0xff336699);
         unsigned event = 0, samples = 0;
-        check(dxmt9c_query_get_data_wait_hint(direct.event, &event, sizeof(event), 1, nullptr, nullptr, nullptr) == 0 && event == 0,
+        check(dxmt9c_query_get_data_wait_hint(direct.event, &event, sizeof(event), 1, nullptr,
+                                              nullptr, nullptr) == 0 &&
+                  event == 0,
               "event completion preserves reference output contract");
-        check(dxmt9c_query_get_data_wait_hint(direct.occlusion, &samples, sizeof(samples), 1, nullptr, nullptr, nullptr) == 0 &&
+        check(dxmt9c_query_get_data_wait_hint(direct.occlusion, &samples, sizeof(samples), 1,
+                                              nullptr, nullptr, nullptr) == 0 &&
                   samples == kSize * kSize,
               "exact full-screen GPU visibility count");
       }
@@ -1044,12 +1053,14 @@ int main() {
         for (unsigned spin = 0; spin < 10000 && (hrOcc == 1 || hrEv == 1); ++spin) {
           if (hrOcc == 1) {
             samples = 0xdeadbeefu;
-            hrOcc = dxmt9c_query_get_data_wait_hint(asyncFixture.occlusion, &samples, sizeof(samples), 1, nullptr, nullptr, nullptr);
+            hrOcc = dxmt9c_query_get_data_wait_hint(asyncFixture.occlusion, &samples,
+                                                    sizeof(samples), 1, nullptr, nullptr, nullptr);
             if (hrOcc == 1) check(samples == 0xdeadbeefu, "async occlusion S_FALSE preserves out");
           }
           if (hrEv == 1) {
             ev = 0xbaadf00du;
-            hrEv = dxmt9c_query_get_data_wait_hint(asyncFixture.event, &ev, sizeof(ev), 1, nullptr, nullptr, nullptr);
+            hrEv = dxmt9c_query_get_data_wait_hint(asyncFixture.event, &ev, sizeof(ev), 1, nullptr,
+                                                   nullptr, nullptr);
             if (hrEv == 1) check(ev == 0xbaadf00du, "async event S_FALSE preserves out");
           }
           if (hrOcc == 1 || hrEv == 1) {
@@ -1073,8 +1084,8 @@ int main() {
         asyncFixture.commitAsync(emptyDraw);
 
         unsigned early = 0xdeadbeefu;
-        const int hrNoFlush =
-            dxmt9c_query_get_data_wait_hint(asyncFixture.occlusion, &early, sizeof(early), 0, nullptr, nullptr, nullptr);
+        const int hrNoFlush = dxmt9c_query_get_data_wait_hint(
+            asyncFixture.occlusion, &early, sizeof(early), 0, nullptr, nullptr, nullptr);
         if (hrNoFlush == 1) {
           check(early == 0xdeadbeefu, "re-issued non-flush S_FALSE preserves caller sentinel");
         } else {
@@ -1085,7 +1096,8 @@ int main() {
         int hrOcc2 = 1;
         for (unsigned spin = 0; spin < 10000 && hrOcc2 == 1; ++spin) {
           samples2 = 0xdeadbeefu;
-          hrOcc2 = dxmt9c_query_get_data_wait_hint(asyncFixture.occlusion, &samples2, sizeof(samples2), 1, nullptr, nullptr, nullptr);
+          hrOcc2 = dxmt9c_query_get_data_wait_hint(asyncFixture.occlusion, &samples2,
+                                                   sizeof(samples2), 1, nullptr, nullptr, nullptr);
           if (hrOcc2 == 1) {
             check(samples2 == 0xdeadbeefu, "re-issued FLUSH S_FALSE preserves out");
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -1144,9 +1156,10 @@ int main() {
         // Unused texture slot aliasing active RT must NOT split render pass,
         // while sampling that aliased slot MUST split cleanly.
         Fixture aliasFixture;
-        auto* rtTex =
-            dxmt9c_device_create_texture_shared(aliasFixture.device, kSize, kSize, 1, 0x401, 21, 0, nullptr);
-        auto* texOther = dxmt9c_device_create_texture_shared(aliasFixture.device, 1, 1, 1, 0, 21, 1, nullptr);
+        auto* rtTex = dxmt9c_device_create_texture_shared(aliasFixture.device, kSize, kSize, 1,
+                                                          0x401, 21, 0, nullptr);
+        auto* texOther =
+            dxmt9c_device_create_texture_shared(aliasFixture.device, 1, 1, 1, 0, 21, 1, nullptr);
         check(rtTex && texOther, "sampled-mask hazard test textures");
         auto* rtSurf = dxmt9c_texture_get_surface_level(rtTex, 0);
         check(rtSurf, "sampled-mask hazard RT surface");
@@ -1297,7 +1310,8 @@ int main() {
         // immediately by LockRect/UnlockRect overwrite must wait for `tex`'s GPU
         // completion before publishing the new bytes.
         Fixture warFixture;
-        auto* tex = dxmt9c_device_create_texture_shared(warFixture.device, 1, 1, 1, 0, 21, 1, nullptr);
+        auto* tex =
+            dxmt9c_device_create_texture_shared(warFixture.device, 1, 1, 1, 0, 21, 1, nullptr);
         auto* rtA = dxmt9c_device_create_render_target(warFixture.device, kSize, kSize, 21, 0, 0, 0,
                                                        nullptr);
         auto* rtB = dxmt9c_device_create_render_target(warFixture.device, kSize, kSize, 21, 0, 0, 0,
@@ -1470,7 +1484,8 @@ int main() {
         // flight forces ~D9CTexture -> DeviceImpl::destroyTexture on Metal's
         // completion callback thread; must not deadlock on CommandQueue::mutex_.
         Fixture dropFixture;
-        auto* tempTex = dxmt9c_device_create_texture_shared(dropFixture.device, 1, 1, 1, 0, 21, 1, nullptr);
+        auto* tempTex =
+            dxmt9c_device_create_texture_shared(dropFixture.device, 1, 1, 1, 0, 21, 1, nullptr);
         check(tempTex, "temp texture for completion release");
         Wire w;
         bind(w, dropFixture);
@@ -1525,10 +1540,13 @@ int main() {
         (void)submitCoalescedQueries(0xff336699u, 0xff44aa55u);
         const auto pixels = submitCoalescedQueries(0xff336699u, 0xff44aa55u);
         unsigned s1 = 0, s2 = 0;
-        check(dxmt9c_query_get_data_wait_hint(occFixture.occlusion, &s1, sizeof(s1), 1, nullptr, nullptr, nullptr) == 0 &&
+        check(dxmt9c_query_get_data_wait_hint(occFixture.occlusion, &s1, sizeof(s1), 1, nullptr,
+                                              nullptr, nullptr) == 0 &&
                   s1 == kSize * kSize,
               "in-pass Q1 visibility sample count");
-        check(dxmt9c_query_get_data_wait_hint(q2, &s2, sizeof(s2), 1, nullptr, nullptr, nullptr) == 0 && s2 == (kSize / 2) * kSize,
+        check(dxmt9c_query_get_data_wait_hint(q2, &s2, sizeof(s2), 1, nullptr, nullptr, nullptr) ==
+                      0 &&
+                  s2 == (kSize / 2) * kSize,
               "in-pass Q2 scissored visibility sample count");
         pixel(pixels, 2, 2, 0xff44aa55u);
         pixel(pixels, kSize - 2, 2, 0xff336699u);
@@ -1542,8 +1560,8 @@ int main() {
         Fixture batchFixture;
         constexpr unsigned kUsageDynamicWriteOnly =
             0x208u;  // D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY
-        auto* batchVb = dxmt9c_device_create_vertex_buffer_shared(batchFixture.device, 8 * sizeof(Vertex),
-                                                           kUsageDynamicWriteOnly, 0x44, 0, nullptr);
+        auto* batchVb = dxmt9c_device_create_vertex_buffer_shared(
+            batchFixture.device, 8 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x44, 0, nullptr);
         check(batchVb, "create batched dynamic write-only vb");
         D9CWireObjectIdentity wireId{};
         check(dxmt9c_buffer_get_wire_identity(batchVb, &wireId) == 0,
@@ -1671,10 +1689,10 @@ int main() {
         // transitions both within one render pass and across pass reopens.
         Fixture wave1;
         // 1) Stream VB offset advance + A -> B -> UP -> A within ONE render pass.
-        auto* vbTwo =
-            dxmt9c_device_create_vertex_buffer_shared(wave1.device, 8 * sizeof(Vertex), 0, 0x44, 0, nullptr);
-        auto* vbRed =
-            dxmt9c_device_create_vertex_buffer_shared(wave1.device, 4 * sizeof(Vertex), 0, 0x44, 0, nullptr);
+        auto* vbTwo = dxmt9c_device_create_vertex_buffer_shared(wave1.device, 8 * sizeof(Vertex), 0,
+                                                                0x44, 0, nullptr);
+        auto* vbRed = dxmt9c_device_create_vertex_buffer_shared(wave1.device, 4 * sizeof(Vertex), 0,
+                                                                0x44, 0, nullptr);
         check(vbTwo && vbRed, "wave1 vertex buffers");
         std::array<Vertex, 8> twoQuads{};
         const auto qGreen = Fixture::vertices(0xff00ff00u);
@@ -2125,8 +2143,10 @@ int main() {
         auto* ps = dxmt9c_device_create_pixel_shader(direct.device, psCode.data());
         check(vs && ps, "multi-pass RT chain argbuf shaders");
         constexpr unsigned kRtSize = kSize;
-        auto* rtA = dxmt9c_device_create_texture_shared(direct.device, kRtSize, kRtSize, 1, 1, 21, 0, nullptr);
-        auto* rtB = dxmt9c_device_create_texture_shared(direct.device, kRtSize, kRtSize, 1, 1, 21, 0, nullptr);
+        auto* rtA = dxmt9c_device_create_texture_shared(direct.device, kRtSize, kRtSize, 1, 1, 21,
+                                                        0, nullptr);
+        auto* rtB = dxmt9c_device_create_texture_shared(direct.device, kRtSize, kRtSize, 1, 1, 21,
+                                                        0, nullptr);
         check(rtA && rtB, "multi-pass RT chain textures");
         auto* rtASurf = dxmt9c_texture_get_surface_level(rtA, 0);
         auto* rtBSurf = dxmt9c_texture_get_surface_level(rtB, 0);
@@ -2243,8 +2263,8 @@ int main() {
         // -> Draw(GREEN) without queue drain or waitForTextureGpuIdle must inline-stage
         // onto the Metal command buffer so RT0 reads RED and RT1 reads GREEN.
         Fixture dynFixture;
-        auto* dynTex = dxmt9c_device_create_texture_shared(dynFixture.device, 1, 1, 1,
-                                                    dxmt9::core::UsageDynamic, 21, 0, nullptr);
+        auto* dynTex = dxmt9c_device_create_texture_shared(
+            dynFixture.device, 1, 1, 1, dxmt9::core::UsageDynamic, 21, 0, nullptr);
         auto* rt0 = dxmt9c_device_create_render_target(dynFixture.device, kSize, kSize, 21, 0, 0, 0,
                                                        nullptr);
         auto* rt1 = dxmt9c_device_create_render_target(dynFixture.device, kSize, kSize, 21, 0, 0, 0,

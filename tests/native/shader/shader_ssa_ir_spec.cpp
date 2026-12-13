@@ -822,7 +822,8 @@ void runDifferentialVmPropertyTests() {
 
     IrModule irPre = lowerD3dbcToSsaIr(decoded);
     const auto vrPre = verifyIr(irPre);
-    check(vrPre.has_value(), "pre-opt SSA IR failed verifyIr: " + (vrPre ? "" : vrPre.error().message));
+    check(vrPre.has_value(),
+          "pre-opt SSA IR failed verifyIr: " + (vrPre ? "" : vrPre.error().message));
 
     IrModule irOpt = irPre;
     const auto stats = optimizeSsaIr(irOpt);
@@ -833,7 +834,8 @@ void runDifferentialVmPropertyTests() {
     totalStats.dceEliminated += stats.dceEliminated;
 
     const auto vrOpt = verifyIr(irOpt);
-    check(vrOpt.has_value(), "post-opt SSA IR failed verifyIr: " + (vrOpt ? "" : vrOpt.error().message));
+    check(vrOpt.has_value(),
+          "post-opt SSA IR failed verifyIr: " + (vrOpt ? "" : vrOpt.error().message));
 
     // Determinism check for MSL emission.
     const std::string mslA = emitSsaIrToMsl(irOpt);
@@ -897,7 +899,8 @@ void testPs30FogAndTexcoordLocationNoCollision() {
   IrModule ir = lowerD3dbcToSsaIr(decoded);
   optimizeSsaIr(ir);
   const VerifyResult vr = verifyIr(ir);
-  check(vr.has_value(), "SFIV fog+texcoord ps_3_0 IR must verify: " + (vr ? "" : vr.error().message));
+  check(vr.has_value(),
+        "SFIV fog+texcoord ps_3_0 IR must verify: " + (vr ? "" : vr.error().message));
 
   std::set<u32> locs;
   bool sawFogAt10 = false;

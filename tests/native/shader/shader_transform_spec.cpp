@@ -2159,8 +2159,7 @@ void testPs20SamplerRegisterSlotMapping() {
                 "ps_2_0 texture sample uses the declared sampler register slot");
   checkContains(source, "in.texcoord0",
                 "ps_2_0 dcl t0 reads interpolated texcoord0, not vertex color");
-  checkNotContains(source, "in.color",
-                   "ps_2_0 shader without v0 does not misbind t0 to in.color");
+  checkNotContains(source, "in.color", "ps_2_0 shader without v0 does not misbind t0 to in.color");
 }
 
 void testPs20TexcoordAndColorInputSeparation() {
@@ -2170,12 +2169,10 @@ void testPs20TexcoordAndColorInputSeparation() {
   const auto texOnlyShader = makeShader(texOnlyBytecode);
   const auto liveness = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(
       texOnlyShader, dxmt9::drawshader::makeShaderSourceContext(DrawDesc{}));
-  checkEqual(liveness.texcoordMask, u8{0x1u},
-             "ps_2_0 t0.xy varying liveness marks texcoord0");
+  checkEqual(liveness.texcoordMask, u8{0x1u}, "ps_2_0 t0.xy varying liveness marks texcoord0");
   checkEqual(liveness.texcoordWidth[0], u8{2u},
              "ps_2_0 t0.xy varying liveness narrows texcoord0 width to float2");
-  checkEqual(liveness.color, false,
-             "ps_2_0 t0.xy varying liveness does not mark diffuse color");
+  checkEqual(liveness.color, false, "ps_2_0 t0.xy varying liveness does not mark diffuse color");
 
   // Verify ps_2_0 shader using t0, t1, v0, and v1 simultaneously keeps all four
   // input registers distinct (D3DSPR_TEXTURE t0..t7 vs D3DSPR_INPUT v0..v1).

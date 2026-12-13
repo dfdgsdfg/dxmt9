@@ -876,7 +876,7 @@ struct DeviceState;
 // flip the resulting key to compare unequal — otherwise PSO cache lookups
 // would silently merge unrelated shader variants. See the comments on
 // `FfpVertexKey` / `FfpPixelKey` in `core_constants.hpp`. Implementation
-// lives in `src/d3d9/core/core_ffp_keys.cpp`; regression-guarded by
+// lives in `tests/native/support/core_ffp_keys.cpp`; regression-guarded by
 // `tests/native/core/core_ffp_state_key_spec.cpp` and
 // `tests/native/backend/ffp_key_determinism_spec.cpp`.
 FfpVertexKey makeFfpVertexKey(const DeviceState& state);

@@ -46,8 +46,8 @@ void testDiscardLockRoutingFollowsEnv() {
 
   {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
-    auto* buffer =
-        dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0, kPoolDefault, nullptr);
+    auto* buffer = dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0,
+                                                             kPoolDefault, nullptr);
     check(buffer != nullptr, "create Default+Dynamic buffer");
 
     void* data = nullptr;
@@ -69,14 +69,12 @@ void testDiscardLockRoutingFollowsEnv() {
     std::memset(data, 0xa5, 32);
     checkEq(dxmt9c_buffer_unlock(buffer), D3D_OK, "Default+Dynamic DISCARD partial unlock");
 
-    checkEq(backend->bufferUploads.size(), size_t{1},
-            "DISCARD unlock does not add a full upload");
+    checkEq(backend->bufferUploads.size(), size_t{1}, "DISCARD unlock does not add a full upload");
     checkEq(backend->bufferRangeUploads.size(), size_t{1},
             "DISCARD unlock enqueues one range upload");
     const auto& range = backend->bufferRangeUploads.back();
     checkEq(range.offset, std::uint64_t{0}, "DISCARD lock always resets to offset 0");
-    checkEq(range.bytes.size(), size_t{32},
-            "DISCARD range upload preserves the lock size");
+    checkEq(range.bytes.size(), size_t{32}, "DISCARD range upload preserves the lock size");
     check(std::all_of(range.bytes.begin(), range.bytes.end(),
                       [](std::uint8_t value) { return value == 0xa5u; }),
           "DISCARD range upload carries only the written bytes");
@@ -103,8 +101,8 @@ void testNoOverwriteRoutingUnaffectedByEnv() {
 
   {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
-    auto* buffer =
-        dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0, kPoolDefault, nullptr);
+    auto* buffer = dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0,
+                                                             kPoolDefault, nullptr);
     check(buffer != nullptr, "create Default+Dynamic buffer for NOOVERWRITE");
 
     void* data = nullptr;
@@ -153,7 +151,8 @@ void testManagedDiscardRoutingUnaffectedByEnv() {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
     // Managed buffers are never Dynamic in this fixture; DISCARD on Managed
     // must always take the full-shadow path regardless of the env.
-    auto* buffer = dxmt9c_device_create_vertex_buffer_shared(&cDevice, 64, 0, 0, kPoolManaged, nullptr);
+    auto* buffer =
+        dxmt9c_device_create_vertex_buffer_shared(&cDevice, 64, 0, 0, kPoolManaged, nullptr);
     check(buffer != nullptr, "create Managed buffer for DISCARD");
 
     void* data = nullptr;
@@ -190,7 +189,8 @@ void testPlainDefaultDiscardRoutingUnaffectedByEnv() {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
     // Default pool without D3DUSAGE_DYNAMIC: discardRange requires Dynamic,
     // so this must always take the full-shadow path regardless of the env.
-    auto* buffer = dxmt9c_device_create_vertex_buffer_shared(&cDevice, 64, 0, 0, kPoolDefault, nullptr);
+    auto* buffer =
+        dxmt9c_device_create_vertex_buffer_shared(&cDevice, 64, 0, 0, kPoolDefault, nullptr);
     check(buffer != nullptr, "create plain Default buffer for DISCARD");
 
     void* data = nullptr;
@@ -227,8 +227,8 @@ void testReadonlyDiscardUnlockUploadsNothingRegardlessOfEnv() {
 
   {
     D9CDevice cDevice(device->coreDevice().shared_from_this());
-    auto* buffer =
-        dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0, kPoolDefault, nullptr);
+    auto* buffer = dxmt9c_device_create_vertex_buffer_shared(&cDevice, 256, kUsageDynamic, 0,
+                                                             kPoolDefault, nullptr);
     check(buffer != nullptr, "create Default+Dynamic buffer for readonly");
 
     void* data = nullptr;

@@ -86,15 +86,9 @@ void testAnalyzeD3dbcConstMeta() {
   // Direct VS reading c0 and c11 -> maxConstF = 12
   {
     const std::uint32_t words[] = {
-        0xFFFE0300u,
-        inst(kOpAdd, 3u),
-        regDst(kRegTemp, 0u),
-        regSrc(kRegConst, 0u),
-        regSrc(kRegConst, 11u),
-        inst(kOpMov, 2u),
-        regDst(kRegOut, 0u),
-        regSrc(kRegTemp, 0u),
-        kOpEnd,
+        0xFFFE0300u,           inst(kOpAdd, 3u),       regDst(kRegTemp, 0u),
+        regSrc(kRegConst, 0u), regSrc(kRegConst, 11u), inst(kOpMov, 2u),
+        regDst(kRegOut, 0u),   regSrc(kRegTemp, 0u),   kOpEnd,
     };
     const auto meta = analyzeD3dbcConstMeta(words, true);
     require(meta.maxConstF == 12u && !meta.indexedFloat, "direct VS c0,c11 must report 12");
@@ -107,11 +101,8 @@ void testAnalyzeD3dbcConstMeta() {
     std::uint16_t expectedMax;
   };
   const MatrixCase cases[] = {
-      {kOpM4x4, 4u, 8u},
-      {kOpM3x4, 12u, 16u},
-      {kOpM4x3, 20u, 23u},
-      {kOpM3x3, 28u, 31u},
-      {kOpM3x2, 40u, 42u},
+      {kOpM4x4, 4u, 8u},   {kOpM3x4, 12u, 16u}, {kOpM4x3, 20u, 23u},
+      {kOpM3x3, 28u, 31u}, {kOpM3x2, 40u, 42u},
   };
   for (const auto& mc : cases) {
     const std::uint32_t words[] = {
@@ -130,12 +121,9 @@ void testAnalyzeD3dbcConstMeta() {
   // Relative addressing c4[a0.x] -> conservative {256, true}
   {
     const std::uint32_t words[] = {
-        0xFFFE0300u,
-        inst(kOpMov, 3u),
-        regDst(kRegOut, 0u),
-        regSrc(kRegConst, 4u, /*rel=*/true),
-        regSrc(kRegAddr, 0u),
-        kOpEnd,
+        0xFFFE0300u,          inst(kOpMov, 3u),
+        regDst(kRegOut, 0u),  regSrc(kRegConst, 4u, /*rel=*/true),
+        regSrc(kRegAddr, 0u), kOpEnd,
     };
     const auto meta = analyzeD3dbcConstMeta(words, true);
     require(meta.maxConstF == 256u && meta.indexedFloat,
@@ -247,8 +235,8 @@ void testConstShadowPartialRangeDifferentialProperty() {
       if (shadow.dirtyRangeBelow(lim, emitStart, emitEnd)) {
         require(emitStart < emitEnd && emitEnd <= lim, "dirtyRangeBelow must be strictly < limit");
         for (std::uint32_t r = emitStart; r < emitEnd; ++r) {
-          std::memcpy(unixServer[r].data(), shadow.values.data() + static_cast<std::size_t>(r) * 16u,
-                      16u);
+          std::memcpy(unixServer[r].data(),
+                      shadow.values.data() + static_cast<std::size_t>(r) * 16u, 16u);
         }
         shadow.clearDirtyRange(emitStart, emitEnd);
       }
@@ -260,8 +248,8 @@ void testConstShadowPartialRangeDifferentialProperty() {
       // Barrier flush (full 256)
       if (shadow.dirty()) {
         for (std::uint32_t r = shadow.dirtyStart; r < shadow.dirtyEnd; ++r) {
-          std::memcpy(unixServer[r].data(), shadow.values.data() + static_cast<std::size_t>(r) * 16u,
-                      16u);
+          std::memcpy(unixServer[r].data(),
+                      shadow.values.data() + static_cast<std::size_t>(r) * 16u, 16u);
         }
         shadow.clear();
       }
@@ -472,9 +460,9 @@ void testLiveMetal4UmaConstRingGpuOracle() {
   require(dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &dev) == 0 && dev != nullptr,
           "D9CDevice creation succeeded");
   require(dev->sharedConstRing != nullptr, "sharedConstRing must be allocated on Apple Silicon");
-  require(dev->sharedConstRing->metalBufferHandle != 0u &&
-              dev->sharedConstRing->metalGpuAddress != 0u,
-          "sharedConstRing must expose GPU-visible MTLBuffer handle and gpuAddress");
+  require(
+      dev->sharedConstRing->metalBufferHandle != 0u && dev->sharedConstRing->metalGpuAddress != 0u,
+      "sharedConstRing must expose GPU-visible MTLBuffer handle and gpuAddress");
   require((dev->sharedQueueProgress->sharedFlags & D9C_SHARED_PROGRESS_FLAG_CONST_RING) != 0u,
           "D9C_SHARED_PROGRESS_FLAG_CONST_RING must be advertised");
   dev->commandChunkNegotiated = true;
@@ -524,18 +512,9 @@ void testLiveMetal4UmaConstRingGpuOracle() {
 
   // vs_3_0: dcl_position v0; dcl_position o0; add o0, v0, c0; end
   const std::uint32_t vsWords[] = {
-      0xFFFE0300u,
-      inst(kOpDcl, 2u),
-      0x80000000u,
-      regDst(kRegInput, 0u),
-      inst(kOpDcl, 2u),
-      0x80000000u,
-      regDst(kRegOut, 0u),
-      inst(kOpAdd, 3u),
-      regDst(kRegOut, 0u),
-      regSrc(kRegInput, 0u),
-      regSrc(kRegConst, 0u),
-      kOpEnd,
+      0xFFFE0300u,         inst(kOpDcl, 2u),      0x80000000u,           regDst(kRegInput, 0u),
+      inst(kOpDcl, 2u),    0x80000000u,           regDst(kRegOut, 0u),   inst(kOpAdd, 3u),
+      regDst(kRegOut, 0u), regSrc(kRegInput, 0u), regSrc(kRegConst, 0u), kOpEnd,
   };
   D9CShader* vs = dxmt9c_device_create_vertex_shader(dev, vsWords);
   require(vs != nullptr, "VS created");
@@ -569,12 +548,13 @@ void testLiveMetal4UmaConstRingGpuOracle() {
   UmaConstRingAllocator alloc{};
   alloc.capacity = dev->sharedConstRing->capacity;
 
-  auto writeUmaBank = [&](std::uint16_t stage, std::uint16_t bank,
-                          const std::vector<std::array<float, 4>>& regs) -> D9CCommandChunkWireUmaConstBank {
+  auto writeUmaBank =
+      [&](std::uint16_t stage, std::uint16_t bank,
+          const std::vector<std::array<float, 4>>& regs) -> D9CCommandChunkWireUmaConstBank {
     const std::uint32_t bRegs = umaBankRegCount(stage, bank);
     const std::uint32_t span = umaBankAlignedSpan(stage, bank);
-    const auto r = alloc.tryAllocate(
-        span, __atomic_load_n(&constHdr->gpuCompletedCursor, __ATOMIC_ACQUIRE));
+    const auto r =
+        alloc.tryAllocate(span, __atomic_load_n(&constHdr->gpuCompletedCursor, __ATOMIC_ACQUIRE));
     require(r.ok, "UMA const ring allocation must succeed");
     std::memset(constData + r.physOffset, 0, static_cast<std::size_t>(bRegs) * 16u);
     for (std::size_t i = 0u; i < std::min<std::size_t>(regs.size(), bRegs); ++i) {
@@ -591,9 +571,10 @@ void testLiveMetal4UmaConstRingGpuOracle() {
 
   auto submitAndFlush = [&](const WireBuilder& wb) {
     const auto blob = wb.finalize();
-    const auto valid = validateCommandChunk(
-        blob, {D9C_COMMAND_CHUNK_VERSION, static_cast<std::uint32_t>(wb.records.size()),
-               static_cast<std::uint32_t>(wb.handles.size()), {}});
+    const auto valid = validateCommandChunk(blob, {D9C_COMMAND_CHUNK_VERSION,
+                                                   static_cast<std::uint32_t>(wb.records.size()),
+                                                   static_cast<std::uint32_t>(wb.handles.size()),
+                                                   {}});
     require(valid.valid(), "wire chunk must pass validateCommandChunk");
     const auto addr = reinterpret_cast<std::uintptr_t>(blob.data());
     D9CCommandChunk chunk{};
@@ -622,8 +603,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
   // In D3DFMT_A8R8G8B8 (BGRA bytes): B=153, G=102, R=51, A=255.
   {
     const auto vsB0 = writeUmaBank(0u, 0u, {{0.0f, 0.0f, 0.0f, 0.0f}});
-    const auto psB0 =
-        writeUmaBank(1u, 0u, {{0.2f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.4f, 0.0f, 0.0f}});
+    const auto psB0 = writeUmaBank(1u, 0u, {{0.2f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.4f, 0.0f, 0.0f}});
     const auto psB1 = writeUmaBank(1u, 1u, {{0.0f, 0.0f, 0.6f, 0.0f}});
     const std::array<D9CCommandChunkWireUmaConstBank, 3> umaSec = {vsB0, psB0, psB1};
 
@@ -646,19 +626,19 @@ void testLiveMetal4UmaConstRingGpuOracle() {
     dh.primitiveType = 4u;  // TRIANGLELIST
     dh.primitiveCount = 1u;
     std::vector<SectionSpec> secs;
-    secs.push_back(makeArraySec<D9CCommandChunkWireRenderState>(
-        D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, rs));
+    secs.push_back(
+        makeArraySec<D9CCommandChunkWireRenderState>(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, rs));
     secs.push_back(
         makeSec(D9C_COMMAND_CHUNK_SECTION_STREAM,
                 D9CCommandChunkWireStreamBinding{0u, 1u, hVb, 0u, sizeof(Vertex), 1u, 0u}));
-    secs.push_back(makeArraySec<D9CCommandChunkWireShaderBinding>(
-        D9C_COMMAND_CHUNK_SECTION_SHADER, sh));
+    secs.push_back(
+        makeArraySec<D9CCommandChunkWireShaderBinding>(D9C_COMMAND_CHUNK_SECTION_SHADER, sh));
     secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
                            D9CCommandChunkWireVertexInput{1u, 1u, 0u, hVd}));
     secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
                            D9CCommandChunkWireRenderTargetBinding{0u, 1u, hRt, 0u}));
-    secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_VIEWPORT,
-                           D9CViewport{0u, 0u, 16u, 16u, 0.0f, 1.0f}));
+    secs.push_back(
+        makeSec(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, D9CViewport{0u, 0u, 16u, 16u, 0.0f, 1.0f}));
     secs.push_back(makeArraySec<D9CCommandChunkWireUmaConstBank>(
         D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec));
     wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, packDrawRecord(dh, std::move(secs)));
@@ -757,12 +737,24 @@ void testLiveMetal4UmaConstRingGpuOracle() {
     //         mov o0, v0; mova a0.x, c0.x; mov o1, c1[a0.x]; end
     const std::uint32_t vsIdxWords[] = {
         0xFFFE0300u,
-        inst(kOpDcl, 2u), 0x80000000u, regDst(kRegInput, 0u),
-        inst(kOpDcl, 2u), 0x80000000u, regDst(kRegOut, 0u),
-        inst(kOpDcl, 2u), 0x8000000Au, regDst(kRegOut, 1u),
-        inst(kOpMov, 2u), regDst(kRegOut, 0u), regSrc(kRegInput, 0u),
-        inst(kOpMova, 2u), regDst(kRegAddr, 0u, 1u), regSrc(kRegConst, 0u, false, 0x00u),
-        inst(kOpMov, 3u), regDst(kRegOut, 1u), regSrc(kRegConst, 1u, true),
+        inst(kOpDcl, 2u),
+        0x80000000u,
+        regDst(kRegInput, 0u),
+        inst(kOpDcl, 2u),
+        0x80000000u,
+        regDst(kRegOut, 0u),
+        inst(kOpDcl, 2u),
+        0x8000000Au,
+        regDst(kRegOut, 1u),
+        inst(kOpMov, 2u),
+        regDst(kRegOut, 0u),
+        regSrc(kRegInput, 0u),
+        inst(kOpMova, 2u),
+        regDst(kRegAddr, 0u, 1u),
+        regSrc(kRegConst, 0u, false, 0x00u),
+        inst(kOpMov, 3u),
+        regDst(kRegOut, 1u),
+        regSrc(kRegConst, 1u, true),
         regSrc(kRegAddr, 0u, false, 0x00u),
         kOpEnd,
     };
@@ -772,23 +764,20 @@ void testLiveMetal4UmaConstRingGpuOracle() {
     // vs_3_0: dcl_position v0; dcl_position o0; dcl_color0 o1;
     //         mov o0, v0; add o1, c0, c40; end
     const std::uint32_t vsDirWords[] = {
-        0xFFFE0300u,
-        inst(kOpDcl, 2u), 0x80000000u, regDst(kRegInput, 0u),
-        inst(kOpDcl, 2u), 0x80000000u, regDst(kRegOut, 0u),
-        inst(kOpDcl, 2u), 0x8000000Au, regDst(kRegOut, 1u),
-        inst(kOpMov, 2u), regDst(kRegOut, 0u), regSrc(kRegInput, 0u),
-        inst(kOpAdd, 3u), regDst(kRegOut, 1u), regSrc(kRegConst, 0u), regSrc(kRegConst, 40u),
-        kOpEnd,
+        0xFFFE0300u,           inst(kOpDcl, 2u),       0x80000000u,
+        regDst(kRegInput, 0u), inst(kOpDcl, 2u),       0x80000000u,
+        regDst(kRegOut, 0u),   inst(kOpDcl, 2u),       0x8000000Au,
+        regDst(kRegOut, 1u),   inst(kOpMov, 2u),       regDst(kRegOut, 0u),
+        regSrc(kRegInput, 0u), inst(kOpAdd, 3u),       regDst(kRegOut, 1u),
+        regSrc(kRegConst, 0u), regSrc(kRegConst, 40u), kOpEnd,
     };
     D9CShader* vsDir = dxmt9c_device_create_vertex_shader(dev, vsDirWords);
     require(vsDir != nullptr, "vsDir created");
 
     // ps_3_0: dcl_color0 v0; mov oC0, v0; end
     const std::uint32_t psColWords[] = {
-        0xFFFF0300u,
-        inst(kOpDcl, 2u), 0x8000000Au, regDst(kRegInput, 0u),
-        inst(kOpMov, 2u), regDst(kRegColorOut, 0u), regSrc(kRegInput, 0u),
-        kOpEnd,
+        0xFFFF0300u,      inst(kOpDcl, 2u),         0x8000000Au,           regDst(kRegInput, 0u),
+        inst(kOpMov, 2u), regDst(kRegColorOut, 0u), regSrc(kRegInput, 0u), kOpEnd,
     };
     D9CShader* psCol = dxmt9c_device_create_pixel_shader(dev, psColWords);
     require(psCol != nullptr, "psCol created");
@@ -817,12 +806,11 @@ void testLiveMetal4UmaConstRingGpuOracle() {
       D9CCommandChunkWireDrawHeader dh{};
       dh.primitiveType = 4u;
       dh.primitiveCount = 1u;
-      wb.addRecord(
-          D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
-          packDrawRecord(dh, {makeArraySec<D9CCommandChunkWireShaderBinding>(
-                                  D9C_COMMAND_CHUNK_SECTION_SHADER, sh),
-                              makeArraySec<D9CCommandChunkWireUmaConstBank>(
-                                  D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
+      wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                   packDrawRecord(dh, {makeArraySec<D9CCommandChunkWireShaderBinding>(
+                                           D9C_COMMAND_CHUNK_SECTION_SHADER, sh),
+                                       makeArraySec<D9CCommandChunkWireUmaConstBank>(
+                                           D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
       submitAndFlush(wb);
       const auto bgra = readPixel00();
       require(std::abs(int(bgra[0]) - 102) <= 1 && std::abs(int(bgra[1]) - 51) <= 1 &&

@@ -11,12 +11,6 @@ dxmt9_frontend_core_srcs = files(
   'core/core_texture.cpp',
 )
 
-dxmt9_frontend_core_test_srcs = files(
-  'core/com.cpp',
-  'core/core_ffp_keys.cpp',
-  'core/core_state.cpp',
-)
-
 dxmt9_chunk_validate_src = files('provider/device_c_chunk_validate.cpp')
 dxmt9_device_c_trace_src = files('provider/device_c_trace.cpp')
 dxmt9_pe_producer_src = files('pe/d3d9_pe_producer.cpp')

@@ -34,7 +34,10 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
   pp.backBufferCount = 1u;
   pp.swapEffect = 1u;  // DISCARD
   pp.windowed = 1u;
-  D9CDevice* dev = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &_dev) == 0 ? _dev : nullptr; }());
+  D9CDevice* dev = ([&]() -> D9CDevice* {
+    D9CDevice* _dev = nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &_dev) == 0 ? _dev : nullptr;
+  }());
   require(dev != nullptr, "device creation succeeded");
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
   require(
@@ -139,7 +142,10 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   pp.backBufferCount = 1u;
   pp.swapEffect = 1u;  // DISCARD
   pp.windowed = 1u;
-  D9CDevice* dev = ([&]() -> D9CDevice* { D9CDevice* _dev = nullptr; return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &_dev) == 0 ? _dev : nullptr; }());
+  D9CDevice* dev = ([&]() -> D9CDevice* {
+    D9CDevice* _dev = nullptr;
+    return dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &_dev) == 0 ? _dev : nullptr;
+  }());
   require(dev != nullptr, "device creation succeeded");
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
   dev->commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
@@ -266,7 +272,8 @@ void testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly() {
       require(smallRing.slabAddrs[i] != smallRing.slabAddrs[j],
               "all 16 direct ring slab addresses must be distinct");
     }
-    auto* ptr = reinterpret_cast<std::uint32_t*>(static_cast<std::uintptr_t>(smallRing.slabAddrs[i]));
+    auto* ptr =
+        reinterpret_cast<std::uint32_t*>(static_cast<std::uintptr_t>(smallRing.slabAddrs[i]));
     ptr[0] = 0x10000000u + i;
   }
   for (std::uint32_t i = 0u; i < smallRing.slabCount; ++i) {
@@ -317,8 +324,7 @@ void testUnadmittedTextureLockSkipsIngressDrain() {
   require(dev != nullptr, "device creation succeeded");
 
   // Create a plain MANAGED texture (not RT/DS, never admitted to DirectWire).
-  D9CTexture* tex =
-      dxmt9c_device_create_texture_shared(dev, 32u, 32u, 1u, 0u, 21u, 1u, nullptr);
+  D9CTexture* tex = dxmt9c_device_create_texture_shared(dev, 32u, 32u, 1u, 0u, 21u, 1u, nullptr);
   require(tex != nullptr, "MANAGED texture created");
   require(!tex->everAdmittedToDirectWire.load(std::memory_order_acquire),
           "fresh MANAGED texture must start unadmitted to DirectWire");

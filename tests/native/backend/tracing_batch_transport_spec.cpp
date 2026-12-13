@@ -138,10 +138,10 @@ int main() {
   // capacity rejection, partial sink failure, and a sink blocked past close.
   unsigned writes = 0;
   require(!dxmt9::tracing::persistBatch(std::span<const uint64_t>(pair), 3, 4,
-                                       [&](const char*, size_t size) {
-                                         ++writes;
-                                         return static_cast<long>(size);
-                                       }));
+                                        [&](const char*, size_t size) {
+                                          ++writes;
+                                          return static_cast<long>(size);
+                                        }));
   require(writes == 0);
   require(
       !dxmt9::tracing::persistBatch(std::span<const uint64_t>(pair), 0, 4,
@@ -152,11 +152,11 @@ int main() {
   std::atomic<bool> worker_done{false};
   std::thread blocked_worker([&] {
     require(dxmt9::tracing::persistBatch(std::span<const uint64_t>(pair), 0, 4,
-                                        [&](const char*, size_t size) {
-                                          sink_entered.set_value();
-                                          released.wait();
-                                          return static_cast<long>(size);
-                                        }));
+                                         [&](const char*, size_t size) {
+                                           sink_entered.set_value();
+                                           released.wait();
+                                           return static_cast<long>(size);
+                                         }));
     worker_done.store(true, std::memory_order_release);
   });
   sink_entered.get_future().wait();
@@ -197,7 +197,7 @@ int main() {
           const bool expected =
               initial == 1 || (initial == 0 && durable && sources && completed <= 10);
           require(dxmt9::tracing::decideDiagnosticCompletion(outcome, sources, durable, completed,
-                                                            10) == expected);
+                                                             10) == expected);
         }
       }
     }

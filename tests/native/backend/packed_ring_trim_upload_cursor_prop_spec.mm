@@ -250,8 +250,7 @@ void testPureProperties() {
     remoteCons = 65536u + 8192u;
     alloc.writeCursor = 65536u + 64000u;
     auto skipRes = alloc.tryAllocateCached(4096u, readCons);
-    require(skipRes.ok && skipRes.physOffset == 0u &&
-                skipRes.nextCursor == 131072u + 4096u,
+    require(skipRes.ok && skipRes.physOffset == 0u && skipRes.nextCursor == 131072u + 4096u,
             "tail wrap-skip must jump to next epoch offset 0 cleanly");
   }
 
@@ -275,8 +274,9 @@ void testPureProperties() {
     // 3. Second deferred [4096..6144) starts; first deferred completes -> advances to 2048!
     tracker.noteDeferredUpload(6144u);
     tracker.completeDeferredUpload(2048u, &hdr);
-    require(hdr.consumerCursor == 2048u,
-            "completing first deferred upload advances to its cursor while second is still in flight");
+    require(
+        hdr.consumerCursor == 2048u,
+        "completing first deferred upload advances to its cursor while second is still in flight");
 
     // 4. Another non-deferred [6144..8192) completes while [4096..6144) is still in flight.
     tracker.completeNonDeferredUpload(8192u, &hdr);
@@ -321,7 +321,8 @@ void testPureProperties() {
               "retiring token 1 must coalesce already-retired token 2 to waterline 2");
       // Scope exit releases token 3 -> waterline advances to 3!
     }
-    require(tracker.completedWaterline() == 3u, "RAII destruction of token 3 advances waterline to 3");
+    require(tracker.completedWaterline() == 3u,
+            "RAII destruction of token 3 advances waterline to 3");
 
     // Overflow beyond 64-bit sliding bitmask: hold token 4, retire 5..80, then release 4.
     {
@@ -338,8 +339,8 @@ void testPureProperties() {
               "releasing blocker token 4 must drain both 64-bit bitmask and overflow vector to 80");
     }
   }
-  std::printf(
-      "  [PASS] pure properties (packed layout, TTL trim, monotonic cursor, tracker, partial patch, replay waterline)\n");
+  std::printf("  [PASS] pure properties (packed layout, TTL trim, monotonic cursor, tracker, "
+              "partial patch, replay waterline)\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -389,24 +390,21 @@ void testLiveMetal4Oracles() {
 
   // vs_3_0: dcl_position v0; dcl_color v1; dcl_position o0; dcl_color o1; mov o0, v0; mov o1, v1; end
   const std::uint32_t vsWords[] = {
-      0xFFFE0300u,
-      inst(kOpDcl, 2u), 0x80000000u /*POSITION*/, regDst(kRegInput, 0u),
-      inst(kOpDcl, 2u), 0x8000000Au /*COLOR*/, regDst(kRegInput, 1u),
-      inst(kOpDcl, 2u), 0x80000000u /*POSITION*/, regDst(kRegOut, 0u),
-      inst(kOpDcl, 2u), 0x8000000Au /*COLOR*/, regDst(kRegOut, 1u),
-      inst(kOpMov, 2u), regDst(kRegOut, 0u), regSrc(kRegInput, 0u),
-      inst(kOpMov, 2u), regDst(kRegOut, 1u), regSrc(kRegInput, 1u),
-      kOpEnd,
+      0xFFFE0300u,           inst(kOpDcl, 2u), 0x80000000u /*POSITION*/,
+      regDst(kRegInput, 0u), inst(kOpDcl, 2u), 0x8000000Au /*COLOR*/,
+      regDst(kRegInput, 1u), inst(kOpDcl, 2u), 0x80000000u /*POSITION*/,
+      regDst(kRegOut, 0u),   inst(kOpDcl, 2u), 0x8000000Au /*COLOR*/,
+      regDst(kRegOut, 1u),   inst(kOpMov, 2u), regDst(kRegOut, 0u),
+      regSrc(kRegInput, 0u), inst(kOpMov, 2u), regDst(kRegOut, 1u),
+      regSrc(kRegInput, 1u), kOpEnd,
   };
   D9CShader* vs = dxmt9c_device_create_vertex_shader(dev, vsWords);
   require(vs != nullptr, "VS created");
 
   // ps_3_0: dcl_color v0; mov oC0, v0; end
   const std::uint32_t psWords[] = {
-      0xFFFF0300u,
-      inst(kOpDcl, 2u), 0x8000000Au /*COLOR*/, regDst(kRegInput, 0u),
-      inst(kOpMov, 2u), regDst(kRegColorOut, 0u), regSrc(kRegInput, 0u),
-      kOpEnd,
+      0xFFFF0300u,      inst(kOpDcl, 2u),         0x8000000Au /*COLOR*/, regDst(kRegInput, 0u),
+      inst(kOpMov, 2u), regDst(kRegColorOut, 0u), regSrc(kRegInput, 0u), kOpEnd,
   };
   D9CShader* ps = dxmt9c_device_create_pixel_shader(dev, psWords);
   require(ps != nullptr, "PS created");
@@ -419,9 +417,10 @@ void testLiveMetal4Oracles() {
 
   auto submitChunk = [&](const WireBuilder& wb, bool drain) {
     const auto blob = wb.finalize();
-    const auto valid = validateCommandChunk(
-        blob, {D9C_COMMAND_CHUNK_VERSION, static_cast<std::uint32_t>(wb.records.size()),
-               static_cast<std::uint32_t>(wb.handles.size()), {}});
+    const auto valid = validateCommandChunk(blob, {D9C_COMMAND_CHUNK_VERSION,
+                                                   static_cast<std::uint32_t>(wb.records.size()),
+                                                   static_cast<std::uint32_t>(wb.handles.size()),
+                                                   {}});
     require(valid.valid(), "wire chunk must pass validateCommandChunk");
     const auto addr = reinterpret_cast<std::uintptr_t>(blob.data());
     D9CCommandChunk chunk{};
@@ -465,26 +464,25 @@ void testLiveMetal4Oracles() {
     dh.primitiveType = 4u;  // TRIANGLELIST
     dh.primitiveCount = 1u;
     std::vector<SectionSpec> secs;
-    secs.push_back(makeArraySec<D9CCommandChunkWireRenderState>(
-        D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, rs));
-    secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_STREAM,
-                           D9CCommandChunkWireStreamBinding{0u, 1u, hVb, 0u,
-                                                            sizeof(PosColorVertex), 1u, 0u}));
-    secs.push_back(makeArraySec<D9CCommandChunkWireShaderBinding>(
-        D9C_COMMAND_CHUNK_SECTION_SHADER, sh));
+    secs.push_back(
+        makeArraySec<D9CCommandChunkWireRenderState>(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, rs));
+    secs.push_back(
+        makeSec(D9C_COMMAND_CHUNK_SECTION_STREAM,
+                D9CCommandChunkWireStreamBinding{0u, 1u, hVb, 0u, sizeof(PosColorVertex), 1u, 0u}));
+    secs.push_back(
+        makeArraySec<D9CCommandChunkWireShaderBinding>(D9C_COMMAND_CHUNK_SECTION_SHADER, sh));
     secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
                            D9CCommandChunkWireVertexInput{1u, 1u, 0u, hVd}));
     secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
                            D9CCommandChunkWireRenderTargetBinding{0u, 1u, hRt, 0u}));
-    secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_VIEWPORT,
-                           D9CViewport{0u, 0u, 16u, 16u, 0.0f, 1.0f}));
+    secs.push_back(
+        makeSec(D9C_COMMAND_CHUNK_SECTION_VIEWPORT, D9CViewport{0u, 0u, 16u, 16u, 0.0f, 1.0f}));
     wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, packDrawRecord(dh, std::move(secs)));
   };
 
   // --- Oracle A: Priority 1A — Single-Page Packed Direct Dynamic VB (512 B x 16) ---
-  D9CBuffer* packedVb =
-      dxmt9c_device_create_vertex_buffer_shared(dev, 512u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u,
-                                                0u /*DEFAULT*/, nullptr);
+  D9CBuffer* packedVb = dxmt9c_device_create_vertex_buffer_shared(
+      dev, 512u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr);
   require(packedVb != nullptr, "packed dynamic VB created");
   D9CBufferDirectRingDesc ringDesc{};
   require(dxmt9c_buffer_try_enable_direct_ring(packedVb, &ringDesc) == 0,
@@ -564,13 +562,13 @@ void testLiveMetal4Oracles() {
     require(bgra[0] == 0 && bgra[1] == 255 && bgra[2] == 0 && bgra[3] == 255,
             "Oracle A (slab 5): expected GREEN pixel from packed subOffset=2560");
   }
-  std::printf("  [PASS] Oracle A: single-page packed direct dynamic VB (16 slabs in 1 MTLBuffer)\n");
+  std::printf(
+      "  [PASS] Oracle A: single-page packed direct dynamic VB (16 slabs in 1 MTLBuffer)\n");
 
   // --- Oracle B: Priority 1B — renameRing TTL Trim & Direct-Ring Exemption ---
   {
-    D9CBuffer* growVb =
-        dxmt9c_device_create_vertex_buffer_shared(dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u,
-                                                  0u /*DEFAULT*/, nullptr);
+    D9CBuffer* growVb = dxmt9c_device_create_vertex_buffer_shared(
+        dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr);
     require(growVb != nullptr, "growable dynamic VB created");
     const auto h = growVb->obj->handle();
     // Force 8 distinct renameRing slots by stamping active slot with seqId > completedSeqId.
@@ -625,17 +623,17 @@ void testLiveMetal4Oracles() {
   // --- Oracle C: Priority 3A — Large 128 KiB MANAGED Small Partial Lock GPU Patch + RMW ---
   {
     constexpr std::uint32_t kManagedSize = 128u * 1024u;
-    D9CBuffer* managedVb =
-        dxmt9c_device_create_vertex_buffer_shared(dev, kManagedSize, 0u, 0u, 1u /*MANAGED*/,
-                                                  nullptr);
+    D9CBuffer* managedVb = dxmt9c_device_create_vertex_buffer_shared(dev, kManagedSize, 0u, 0u,
+                                                                     1u /*MANAGED*/, nullptr);
     require(managedVb != nullptr, "128 KiB MANAGED VB created");
     D9CWireObjectIdentity managedVbId{};
     require(dxmt9c_buffer_get_wire_identity(managedVb, &managedVbId) == 0, "managed vb id");
 
     // Initial full populate: BLUE triangle at offset 0, sentinel 0x5A everywhere else.
     void* initPtr = nullptr;
-    require(dxmt9c_buffer_lock(managedVb, 0u, kManagedSize, &initPtr, 0u) == 0 && initPtr != nullptr,
-            "initial managed lock");
+    require(
+        dxmt9c_buffer_lock(managedVb, 0u, kManagedSize, &initPtr, 0u) == 0 && initPtr != nullptr,
+        "initial managed lock");
     std::memset(initPtr, 0x5A, kManagedSize);
     const auto blueTri = makeTri(0.0f, 0.0f, 1.0f, 1.0f);
     std::memcpy(initPtr, blueTri.data(), sizeof(blueTri));
@@ -662,9 +660,9 @@ void testLiveMetal4Oracles() {
     }
     // Verify D3D9 Read-Modify-Write: patchPtr1 must contain BLUE (0, 0, 1, 1) from active backing!
     auto* verts1 = static_cast<PosColorVertex*>(patchPtr1);
-    require(verts1[0].r == 0.0f && verts1[0].g == 0.0f && verts1[0].b == 1.0f &&
-                verts1[0].a == 1.0f,
-            "Oracle C: partial lock 1 RMW pre-copy must observe BLUE");
+    require(
+        verts1[0].r == 0.0f && verts1[0].g == 0.0f && verts1[0].b == 1.0f && verts1[0].a == 1.0f,
+        "Oracle C: partial lock 1 RMW pre-copy must observe BLUE");
     // Modify ONLY R channel -> MAGENTA (1, 0, 1, 1)
     for (int i = 0; i < 3; ++i) {
       verts1[i].r = 1.0f;
@@ -685,9 +683,9 @@ void testLiveMetal4Oracles() {
                 patchPtr2 != nullptr,
             "partial managed lock 2");
     auto* verts2 = static_cast<PosColorVertex*>(patchPtr2);
-    require(verts2[0].r == 1.0f && verts2[0].g == 0.0f && verts2[0].b == 1.0f &&
-                verts2[0].a == 1.0f,
-            "Oracle C: lock 2 after pending GPU patch MUST observe MAGENTA (not stale BLUE!)");
+    require(
+        verts2[0].r == 1.0f && verts2[0].g == 0.0f && verts2[0].b == 1.0f && verts2[0].a == 1.0f,
+        "Oracle C: lock 2 after pending GPU patch MUST observe MAGENTA (not stale BLUE!)");
     // Modify ONLY G channel -> (1.0, 0.5, 1.0, 1.0)
     for (int i = 0; i < 3; ++i) {
       verts2[i].g = 0.5f;
@@ -701,9 +699,9 @@ void testLiveMetal4Oracles() {
       submitChunk(wb, /*drain=*/true);
     }
     const auto bgra = readPixel00();
-    require(bgra[0] == 255 && std::abs(int(bgra[1]) - 128) <= 1 && bgra[2] == 255 &&
-                bgra[3] == 255,
-            "Oracle C: GPU readback after chained partial GPU patches must be (R=255, G=128, B=255, A=255)");
+    require(bgra[0] == 255 && std::abs(int(bgra[1]) - 128) <= 1 && bgra[2] == 255 && bgra[3] == 255,
+            "Oracle C: GPU readback after chained partial GPU patches must be (R=255, G=128, "
+            "B=255, A=255)");
 
     // Read-only lock at offset 65536 to confirm untouched prefix/suffix bytes stayed 0x5A!
     void* roPtr = nullptr;
@@ -722,9 +720,8 @@ void testLiveMetal4Oracles() {
 
   // --- Oracle D: Monotonic ReplayWaterline protects live-replay backing & destroy reclaim ---
   {
-    D9CBuffer* tempVb =
-        dxmt9c_device_create_vertex_buffer_shared(dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u,
-                                                  0u /*DEFAULT*/, nullptr);
+    D9CBuffer* tempVb = dxmt9c_device_create_vertex_buffer_shared(
+        dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr);
     require(tempVb != nullptr, "temp dynamic VB created");
     const auto h = tempVb->obj->handle();
 
@@ -744,8 +741,8 @@ void testLiveMetal4Oracles() {
     // 2. DISCARD while replay token is live (even with GPU completedSeqId == UINT64_MAX) MUST rotate,
     //    NEVER reuse the replay-resident slot!
     const std::uint64_t completedBefore = queue->completedSeqIdAcquire();
-    void* rotatedPtr = queue->pool().finalizeBufferMap(queue->device(), h, dxmt9::core::UsageDiscard,
-                                                       completedBefore + 1000u);
+    void* rotatedPtr = queue->pool().finalizeBufferMap(
+        queue->device(), h, dxmt9::core::UsageDiscard, completedBefore + 1000u);
     require(rotatedPtr != nullptr, "Oracle D: DISCARD during active replay must succeed");
     {
       const auto* rec = queue->pool().findBuffer(h.value);
@@ -765,7 +762,8 @@ void testLiveMetal4Oracles() {
     require(queue->pool().findBuffer(h.value) == nullptr,
             "Oracle D: destroyed buffer must be reclaimed once replay waterline passes its token");
   }
-  std::printf("  [PASS] Oracle D: monotonic ReplayWaterline (zero shared_ptr) protects rotate + destroy\n");
+  std::printf(
+      "  [PASS] Oracle D: monotonic ReplayWaterline (zero shared_ptr) protects rotate + destroy\n");
 
   dxmt9c_buffer_release(packedVb);
   dxmt9c_shader_release(ps);

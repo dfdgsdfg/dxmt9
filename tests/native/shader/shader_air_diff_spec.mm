@@ -260,7 +260,8 @@ ShaderPair buildRandomShaderPair(u32 seed, bool allowIf, bool allowTexkill) {
       makeShaderRef(0x500001ull + seed * 2ull, fsWords), false, DrawDesc{});
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
-  check(verifyIr(vsIr).has_value() && verifyIr(fsIr).has_value(), "lowered fuzz IR failed verifyIr");
+  check(verifyIr(vsIr).has_value() && verifyIr(fsIr).has_value(),
+        "lowered fuzz IR failed verifyIr");
   optimizeSsaIr(vsIr);
   optimizeSsaIr(fsIr);
   check(verifyIr(vsIr).has_value() && verifyIr(fsIr).has_value(),
