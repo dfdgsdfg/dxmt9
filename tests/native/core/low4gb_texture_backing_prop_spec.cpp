@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +14,17 @@
 #include <random>
 #include <unordered_map>
 #include <vector>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 namespace {
 
@@ -67,12 +77,12 @@ struct MockLow4GBArena {
     std::lock_guard lock(mutex);
     ++releaseCount;
     const auto it = live.find(block.opaque0);
-    assert(it != live.end());
+    require(it != live.end());
     const auto& rec = *it->second;
-    assert(rec.ptr == block.ptr);
-    assert(rec.logicalCapacity == block.capacity);
+    require(rec.ptr == block.ptr);
+    require(rec.logicalCapacity == block.capacity);
     for (std::size_t i = rec.logicalCapacity; i < rec.logicalCapacity + kCanaryTailBytes; ++i) {
-      assert(rec.raw[i] == kCanaryByte);
+      require(rec.raw[i] == kCanaryByte);
     }
     live.erase(it);
     block = {};
@@ -114,7 +124,7 @@ struct ScopedMockLow4GBOps {
   ~ScopedMockLow4GBOps() {
     setLow4GBBackingOps(prev);
     g_arena = nullptr;
-    assert(arena.liveCount() == 0u);
+    require(arena.liveCount() == 0u);
   }
 };
 
@@ -138,23 +148,23 @@ void testLevelByteStorageStatefulProperty() {
   auto verifyAll = [&]() {
     std::size_t expectedBudget = 0u;
     for (const auto& slot : slots) {
-      assert(slot.sut.size() == slot.ref.size());
+      require(slot.sut.size() == slot.ref.size());
       if (!slot.ref.empty()) {
-        assert(std::memcmp(slot.sut.data(), slot.ref.data(), slot.ref.size()) == 0);
+        require(std::memcmp(slot.sut.data(), slot.ref.data(), slot.ref.size()) == 0);
       }
       if (slot.sut.isLow4GBPromoted()) {
-        assert(slot.sut.backingCapacity() >= slot.sut.size());
+        require(slot.sut.backingCapacity() >= slot.sut.size());
         expectedBudget += slot.sut.backingCapacity();
       }
       if (slot.locked) {
-        assert(slot.sut.isLow4GBPromoted() == slot.lockWasLow4GB);
-        assert(slot.sut.data() == slot.lockedPtr);
-        assert(slot.sut.backingCapacity() == slot.lockedCap);
+        require(slot.sut.isLow4GBPromoted() == slot.lockWasLow4GB);
+        require(slot.sut.data() == slot.lockedPtr);
+        require(slot.sut.backingCapacity() == slot.lockedCap);
       }
     }
-    assert(budget.usedBytes() == expectedBudget);
-    assert(budget.usedBytes() <= kBudgetCap);
-    assert(scope.arena.liveBytes() == expectedBudget);
+    require(budget.usedBytes() == expectedBudget);
+    require(budget.usedBytes() <= kBudgetCap);
+    require(scope.arena.liveBytes() == expectedBudget);
   };
 
   for (std::size_t step = 0u; step < 6000u; ++step) {
@@ -186,8 +196,8 @@ void testLevelByteStorageStatefulProperty() {
         const std::size_t prevCap = slot.sut.backingCapacity();
         const bool ok = slot.sut.tryPromoteToLow4GB(minCap, preserve, kBudgetCap, &budget);
         if (ok) {
-          assert(slot.sut.isLow4GBPromoted());
-          assert(slot.sut.backingCapacity() >= minCap);
+          require(slot.sut.isLow4GBPromoted());
+          require(slot.sut.backingCapacity() >= minCap);
           if (!preserve && !(wasPromoted && prevCap >= minCap)) {
             slot.ref.assign(slot.ref.size(), 0u);
           }
@@ -235,8 +245,8 @@ void testLevelByteStorageStatefulProperty() {
   }
 
   slots.clear();
-  assert(budget.usedBytes() == 0u);
-  assert(scope.arena.liveCount() == 0u);
+  require(budget.usedBytes() == 0u);
+  require(scope.arena.liveCount() == 0u);
 }
 
 void testCoreTextureAndSurfaceIntegration() {
@@ -245,13 +255,13 @@ void testCoreTextureAndSurfaceIntegration() {
   constexpr std::size_t kBudgetCap = 256u * 1024u;
 
   auto* d3d = dxmt9::com::Direct3DCreate9(dxmt9::com::D3D_SDK_VERSION);
-  assert(d3d != nullptr);
+  require(d3d != nullptr);
   PresentParameters params{};
   params.backBufferWidth = 64;
   params.backBufferHeight = 64;
   params.windowed = true;
   auto* comDevice = d3d->CreateDevice(0, params);
-  assert(comDevice != nullptr);
+  require(comDevice != nullptr);
   auto& coreDev = comDevice->coreDevice();
 
   // 1) SFIV BC3 tiny-mip headroom + byte preservation on non-discard promote.
@@ -263,39 +273,39 @@ void testCoreTextureAndSurfaceIntegration() {
   bc3Desc.format = Format::DXT5;
   bc3Desc.pool = Pool::Managed;
   auto tex = coreDev.createTexture(bc3Desc);
-  assert(tex != nullptr);
+  require(tex != nullptr);
 
   // Fill tiny mip level 8 (1x1 BC3) via heap lock first.
   auto tinyMip = tex->mipLevelForSubresource(8u);
-  assert(tinyMip == 8u);
+  require(tinyMip == 8u);
   auto preLock = tex->lockRect(8u, nullptr, 0u);
-  assert(preLock.data != nullptr && preLock.pitch >= 16u);
+  require(preLock.data != nullptr && preLock.pitch >= 16u);
   static_cast<std::uint8_t*>(preLock.data)[0] = 0x5au;
   static_cast<std::uint8_t*>(preLock.data)[7] = 0xa5u;
   tex->unlockRect(8u);
 
   // Refusal while locked vs promotion with SFIV overrun headroom.
   auto midLock = tex->lockRect(8u, nullptr, 0u);
-  assert(midLock.data != nullptr);
-  assert(!tex->tryPromoteLevelToLow4GB(8u, 16384u, true, kBudgetCap, &budget));
+  require(midLock.data != nullptr);
+  require(!tex->tryPromoteLevelToLow4GB(8u, 16384u, true, kBudgetCap, &budget));
   tex->unlockRect(8u);
 
   const std::size_t minFloor =
       computeShadowBytesUpperBound(preLock.pitch, 1u, formatBlockHeight(Format::DXT5));
-  assert(tex->tryPromoteLevelToLow4GB(8u, minFloor, true, kBudgetCap, &budget));
-  assert(tex->isLevelLow4GBPromoted(8u));
+  require(tex->tryPromoteLevelToLow4GB(8u, minFloor, true, kBudgetCap, &budget));
+  require(tex->isLevelLow4GBPromoted(8u));
   const auto bytes = tex->levelBytes(8u);
-  assert(bytes.size() == 16u);
-  assert(bytes[0] == 0x5au && bytes[7] == 0xa5u);
+  require(bytes.size() == 16u);
+  require(bytes[0] == 0x5au && bytes[7] == 0xa5u);
 
   // 2) CopyFrom preserves Low4GB promotion when destination capacity fits.
   auto texCopy = coreDev.createTexture(bc3Desc);
-  assert(texCopy != nullptr);
-  assert(texCopy->tryPromoteLevelToLow4GB(8u, minFloor, false, kBudgetCap, &budget));
+  require(texCopy != nullptr);
+  require(texCopy->tryPromoteLevelToLow4GB(8u, minFloor, false, kBudgetCap, &budget));
   texCopy->copyFrom(*tex);
-  assert(texCopy->isLevelLow4GBPromoted(8u));
-  assert(texCopy->levelBytes(8u)[0] == 0x5au);
-  assert(texCopy->levelBytes(8u)[7] == 0xa5u);
+  require(texCopy->isLevelLow4GBPromoted(8u));
+  require(texCopy->levelBytes(8u)[0] == 0x5au);
+  require(texCopy->levelBytes(8u)[7] == 0xa5u);
 
   // 3) Standalone device surface promotion + fillColor.
   SurfaceDesc surfDesc{};
@@ -304,28 +314,28 @@ void testCoreTextureAndSurfaceIntegration() {
   surfDesc.format = Format::A8R8G8B8;
   surfDesc.pool = Pool::SystemMem;
   auto surf = coreDev.createSurface(surfDesc);
-  assert(surf != nullptr);
-  assert(!surf->isStandaloneLow4GBPromoted());
-  assert(surf->tryPromoteStandaloneToLow4GB(4096u, true, kBudgetCap, &budget));
-  assert(surf->isStandaloneLow4GBPromoted());
+  require(surf != nullptr);
+  require(!surf->isStandaloneLow4GBPromoted());
+  require(surf->tryPromoteStandaloneToLow4GB(4096u, true, kBudgetCap, &budget));
+  require(surf->isStandaloneLow4GBPromoted());
   surf->fillColor(nullptr, ColorRGBA{0.0f, 1.0f, 0.0f, 1.0f});
   auto sl = surf->lockRect(nullptr, 0u);
-  assert(sl.data != nullptr && sl.pitch == 128u);
-  assert(static_cast<const std::uint8_t*>(sl.data)[1] == 0xffu);
+  require(sl.data != nullptr && sl.pitch == 128u);
+  require(static_cast<const std::uint8_t*>(sl.data)[1] == 0xffu);
   surf->unlockRect();
 
   // 4) Compressed multi-slice volume still requires shadow even under 32-bit ptr.
-  assert(textureLockRequiresPointerShadow(true, true, true, true, 4u, 4u));
-  assert(!textureLockRequiresPointerShadow(true, true, false, true, 1u, 1u));
-  assert(!textureLockRequiresPointerShadow(true, true, true, false, 4u, 4u));
+  require(textureLockRequiresPointerShadow(true, true, true, true, 4u, 4u));
+  require(!textureLockRequiresPointerShadow(true, true, false, true, 1u, 1u));
+  require(!textureLockRequiresPointerShadow(true, true, true, false, 4u, 4u));
 
   surf.reset();
   texCopy.reset();
   tex.reset();
   comDevice->Release();
   d3d->Release();
-  assert(budget.usedBytes() == 0u);
-  assert(scope.arena.liveCount() == 0u);
+  require(budget.usedBytes() == 0u);
+  require(scope.arena.liveCount() == 0u);
 }
 
 void testAllocatorFailureAndZeroBudgetFallback() {
@@ -336,27 +346,27 @@ void testAllocatorFailureAndZeroBudgetFallback() {
     LevelByteStorage full, blocked;
     full.resize(128u, 0x33u);
     blocked.resize(128u, 0x44u);
-    assert(full.tryPromoteToLow4GB(128u, true, 128u, &budget));
-    assert(budget.usedBytes() == full.backingCapacity());
+    require(full.tryPromoteToLow4GB(128u, true, 128u, &budget));
+    require(budget.usedBytes() == full.backingCapacity());
     const std::size_t beforeAcquire = scope.arena.acquireCount;
-    assert(!blocked.tryPromoteToLow4GB(128u, true, 128u, &budget));
-    assert(scope.arena.acquireCount == beforeAcquire);
-    assert(!blocked.isLow4GBPromoted());
-    assert(blocked[0] == 0x44u);
+    require(!blocked.tryPromoteToLow4GB(128u, true, 128u, &budget));
+    require(scope.arena.acquireCount == beforeAcquire);
+    require(!blocked.isLow4GBPromoted());
+    require(blocked[0] == 0x44u);
   }
   ScopedMockLow4GBOps scope(/*failAfter=*/1u);
   Low4GBBackingBudget budget;
   LevelByteStorage a, b;
   a.resize(256u, 0x11u);
   b.resize(256u, 0x22u);
-  assert(a.tryPromoteToLow4GB(256u, true, 1024u, &budget));
-  assert(a.isLow4GBPromoted());
-  assert(a[0] == 0x11u);
+  require(a.tryPromoteToLow4GB(256u, true, 1024u, &budget));
+  require(a.isLow4GBPromoted());
+  require(a[0] == 0x11u);
   // 2nd acquire fails -> stays safely on heap without corrupting bytes or budget.
-  assert(!b.tryPromoteToLow4GB(256u, true, 1024u, &budget));
-  assert(!b.isLow4GBPromoted());
-  assert(b[0] == 0x22u);
-  assert(budget.usedBytes() == a.backingCapacity());
+  require(!b.tryPromoteToLow4GB(256u, true, 1024u, &budget));
+  require(!b.isLow4GBPromoted());
+  require(b[0] == 0x22u);
+  require(budget.usedBytes() == a.backingCapacity());
 }
 
 }  // namespace

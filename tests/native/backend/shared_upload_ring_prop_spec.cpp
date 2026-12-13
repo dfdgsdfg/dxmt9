@@ -2,7 +2,7 @@
 #include "dxmt9_direct_encode_queue.hpp"
 
 #include <atomic>
-#include <cassert>
+#include <cstdlib>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -11,6 +11,17 @@
 #include <thread>
 #include <type_traits>
 #include <vector>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 namespace {
 
@@ -96,8 +107,8 @@ int main() {
       }
       if (auto* upload = std::get_if<DirectBufferUploadTask>(&item.payload)) {
         for (const auto& c : upload->copies) {
-          assert(c.srcOffset <= upload->ringCapacity);
-          assert(c.size <= upload->ringCapacity - c.srcOffset);
+          require(c.srcOffset <= upload->ringCapacity);
+          require(c.size <= upload->ringCapacity - c.srcOffset);
           if (c.size != 0u) {
             std::memcpy(c.dst, upload->ringData + c.srcOffset, c.size);
           }
@@ -113,7 +124,7 @@ int main() {
         }
       } else {
         auto& chunk = std::get<ValidatedWireChunk>(item.payload);
-        assert(chunk.slab.size() == kDestSize);
+        require(chunk.slab.size() == kDestSize);
         if (std::memcmp(gpuDest.data(), chunk.slab.data(), kDestSize) != 0) {
           std::fprintf(stderr, "MEMCMP mismatch at draw seq=%llu checked=%u\n",
                        (unsigned long long)chunk.chunkSeqId, drawsChecked.load());
@@ -122,8 +133,8 @@ int main() {
         }
         drawsChecked.fetch_add(1u, std::memory_order_release);
         const std::uint64_t seq = chunk.chunkSeqId;
-        assert(queue.markItemEncoded(item.fifoOrdinal));
-        assert(queue.advanceWaterlineAndRetire(seq, 0u));
+        require(queue.markItemEncoded(item.fifoOrdinal));
+        require(queue.advanceWaterlineAndRetire(seq, 0u));
       }
       item = DirectQueueItem{};
     }
@@ -163,7 +174,7 @@ int main() {
     }
     staged.clear();
     needsConsumerAdvance = !consumerCanAdvance;
-    assert(queue.enqueueBufferUpload(std::move(task), true));
+    require(queue.enqueueBufferUpload(std::move(task), true));
   };
 
   for (int step = 0; step < 300; ++step) {
@@ -203,13 +214,13 @@ int main() {
         holdActiveLock = false;
       }
       flushStaged(true);
-      assert(queue.waitDrained());
+      require(queue.waitDrained());
       std::memcpy(gpuDest.data() + dstOff, pattern.data(), rawSize);
       std::memcpy(modelBuf.data() + dstOff, pattern.data(), rawSize);
       continue;
     }
 
-    assert(nextW < kCapacity);
+    require(nextW < kCapacity);
     std::memcpy(ringData + off, pattern.data(), rawSize);
     writePos = nextW;
 
@@ -243,7 +254,7 @@ int main() {
       std::memcpy(slab->data(), modelBuf.data(), kDestSize);
       draw.slab = std::move(*slab);
       draw.recordCount = 1;
-      assert(queue.enqueueWireChunk(std::move(draw), true));
+      require(queue.enqueueWireChunk(std::move(draw), true));
     }
   }
 
@@ -262,15 +273,15 @@ int main() {
   std::memcpy(finalSlab->data(), modelBuf.data(), kDestSize);
   finalDraw.slab = std::move(*finalSlab);
   finalDraw.recordCount = 1;
-  assert(queue.enqueueWireChunk(std::move(finalDraw), true));
+  require(queue.enqueueWireChunk(std::move(finalDraw), true));
 
-  assert(queue.waitDrained());
+  require(queue.waitDrained());
   queue.requestShutdown();
   worker.join();
-  assert(!workerFailed.load());
-  assert(drawsChecked.load() > 0u);
-  assert(std::memcmp(gpuDest.data(), modelBuf.data(), kDestSize) == 0);
-  assert(__atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE) == writePos);
+  require(!workerFailed.load());
+  require(drawsChecked.load() > 0u);
+  require(std::memcmp(gpuDest.data(), modelBuf.data(), kDestSize) == 0);
+  require(__atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE) == writePos);
 
   std::printf("shared_upload_ring_prop_spec: 300 trials, %u draws verified\n", drawsChecked.load());
   return 0;

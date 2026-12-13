@@ -1,7 +1,7 @@
 #include "com_private_data.hpp"
 
-#include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace dxmt9::util {
 
@@ -10,8 +10,10 @@ ComPrivateDataEntry::ComPrivateDataEntry() {
 }
 
 ComPrivateDataEntry::ComPrivateDataEntry(REFGUID guid, UINT size, const void* data)
-    : guid_(guid), type_(ComPrivateDataType::Data), size_(size), data_(std::malloc(size)) {
-  std::memcpy(data_, data, size);
+    : guid_(guid), type_(ComPrivateDataType::Data), data_(size) {
+  if (size > 0u) {
+    std::memcpy(data_.data(), data, size);
+  }
 }
 
 ComPrivateDataEntry::~ComPrivateDataEntry() {
@@ -21,28 +23,25 @@ ComPrivateDataEntry::~ComPrivateDataEntry() {
 ComPrivateDataEntry::ComPrivateDataEntry(ComPrivateDataEntry&& other) noexcept
     : guid_(other.guid_),
       type_(other.type_),
-      size_(other.size_),
-      data_(other.data_),
+      data_(std::move(other.data_)),
       iface_(other.iface_) {
   other.guid_ = GUID{};
   other.type_ = ComPrivateDataType::None;
-  other.size_ = 0;
-  other.data_ = nullptr;
   other.iface_ = nullptr;
 }
 
 ComPrivateDataEntry& ComPrivateDataEntry::operator=(ComPrivateDataEntry&& other) noexcept {
+  if (this == &other) {
+    return *this;
+  }
   destroy();
   guid_ = other.guid_;
   type_ = other.type_;
-  size_ = other.size_;
-  data_ = other.data_;
+  data_ = std::move(other.data_);
   iface_ = other.iface_;
 
   other.guid_ = GUID{};
   other.type_ = ComPrivateDataType::None;
-  other.size_ = 0;
-  other.data_ = nullptr;
   other.iface_ = nullptr;
   return *this;
 }

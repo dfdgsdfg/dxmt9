@@ -1,5 +1,5 @@
 #if defined(WINE_UNIX_LIB)
-#include "../wineunixlib.h"
+#include "dxmt9/wineunixlib.h"
 #include "../winemetal_thunks.hpp"
 #include "dxmt9_bridge_ops.generated.h"
 

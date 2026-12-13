@@ -7,7 +7,7 @@
 
 #include <array>
 #include <atomic>
-#include <cassert>
+#include <cstdio>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -17,6 +17,17 @@
 #include <string>
 #include <thread>
 #include <unistd.h>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 #ifndef DXMT9_TEST_PERFETTO
 #define DXMT9_TEST_PERFETTO 0
@@ -129,7 +140,7 @@ private:
         "\"},\"config_sha256\":\"" + digest + "\"}";
     std::ofstream output(request_path, std::ios::binary);
     output << request;
-    assert(output.good());
+    require(output.good());
   }
 };
 
@@ -159,7 +170,7 @@ TraceEvent replayEvent(uint16_t event_id = static_cast<uint16_t>(EventId::Replay
 void waitForCollection() {
   for (unsigned i = 0; i < 1000 && !enabled(); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  assert(enabled());
+  require(enabled());
 }
 
 }  // namespace
@@ -177,68 +188,68 @@ int main() {
     std::ofstream output(malformed.request_path, std::ios::binary | std::ios::trunc);
     output << R"({"schema":)";
   }
-  assert(!prepare_and_start(malformed.config()));
-  assert(!enabled());
+  require(!prepare_and_start(malformed.config()));
+  require(!enabled());
 
   Capture defaultPolicy(root, "default-policy", 64, false);
   const auto parsedPolicy = parse_request(defaultPolicy.request_path.string());
-  assert(parsedPolicy);
-  assert(parsedPolicy->max_clock_error_ns == 1000);
+  require(parsedPolicy);
+  require(parsedPolicy->max_clock_error_ns == 1000);
   Capture explicitPolicy(root, "explicit-policy");
   const auto parsedExplicitPolicy = parse_request(explicitPolicy.request_path.string());
-  assert(parsedExplicitPolicy);
-  assert(parsedExplicitPolicy->max_clock_error_ns == 1000);
+  require(parsedExplicitPolicy);
+  require(parsedExplicitPolicy->max_clock_error_ns == 1000);
 
   // Owner registrations while the atomic generation gate is disabled must not
   // consume the permanently non-reused bounded registry slots.
   std::array<int, 300> inactiveOwners{};
   for (const int& owner : inactiveOwners)
     register_owner(&owner);
-  assert(owner_id(&inactiveOwners.front()) == 0);
+  require(owner_id(&inactiveOwners.front()) == 0);
 
 #if DXMT9_TEST_PERFETTO
   // Re-arm on one producer thread. Its thread-local slot cache must be
   // generation-qualified and the output paths must remain disjoint.
   Capture first(root, "generation-one");
   Capture second(root, "generation-two");
-  assert(prepare_and_start(first.config()));
+  require(prepare_and_start(first.config()));
   waitForCollection();
   dxmt9::observations::SnapshotSink oldSnapshot(dxmt9::observations::Source::QueryBackend, 2, 64);
-  assert(oldSnapshot.value(0, 123));  // Staged, no native rows before the final field.
+  require(oldSnapshot.value(0, 123));  // Staged, no native rows before the final field.
   dxmt9::observations::SnapshotSink oldInvalid(dxmt9::observations::Source::QueryBackend, 2, 64);
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
-  assert(!emit(replayEvent()));
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
+  require(!emit(replayEvent()));
   const std::string firstReceipt = first.readReceipt();
-  assert(firstReceipt.find("\"status\":\"complete\"") != std::string::npos);
-  assert(firstReceipt.find("\"engine-perfetto\":{\"status\":\"complete\"") != std::string::npos);
-  assert(firstReceipt.find("\"metal-timing\":{\"status\":\"unavailable\"") != std::string::npos);
+  require(firstReceipt.find("\"status\":\"complete\"") != std::string::npos);
+  require(firstReceipt.find("\"engine-perfetto\":{\"status\":\"complete\"") != std::string::npos);
+  require(firstReceipt.find("\"metal-timing\":{\"status\":\"unavailable\"") != std::string::npos);
 
-  assert(prepare_and_start(second.config()));
+  require(prepare_and_start(second.config()));
   waitForCollection();
   bool admitted = true;
   for (std::uint16_t i = 1; i < std::size(dxmt9::observations::backend_fields); ++i)
     admitted = oldSnapshot.value(i, 456);
-  assert(!admitted);
-  assert(!oldInvalid.value(0, UINT64_MAX));
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
+  require(!admitted);
+  require(!oldInvalid.value(0, UINT64_MAX));
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
   const std::string firstRaw = first.readRaw();
   const std::string secondRaw = second.readRaw();
-  assert(firstRaw.find("\"max_clock_error_ns\":\"1000\"") != std::string::npos);
-  assert(firstRaw.find("\"thread_id\":\"4294967297\"") != std::string::npos);
-  assert(secondRaw.find("\"thread_id\":\"8589934593\"") != std::string::npos);
+  require(firstRaw.find("\"max_clock_error_ns\":\"1000\"") != std::string::npos);
+  require(firstRaw.find("\"thread_id\":\"4294967297\"") != std::string::npos);
+  require(secondRaw.find("\"thread_id\":\"8589934593\"") != std::string::npos);
 
   // Requested optional timing is unavailable until a calibrated GPU sample
   // pair is appended. A normal engine event cannot make it appear complete.
   Capture noGpuSamples(root, "optional-metal-timing", 64, true, 0, true);
-  assert(prepare_and_start(noGpuSamples.config()));
+  require(prepare_and_start(noGpuSamples.config()));
   waitForCollection();
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
   const std::string noGpuReceipt = noGpuSamples.readReceipt();
-  assert(noGpuReceipt.find("\"metal-timing\":{\"status\":\"unavailable\"") != std::string::npos);
-  assert(
+  require(noGpuReceipt.find("\"metal-timing\":{\"status\":\"unavailable\"") != std::string::npos);
+  require(
       noGpuReceipt.find("\"optional_collectors\":{\"metal-timing\":{\"status\":\"unavailable\"") !=
       std::string::npos);
 
@@ -246,58 +257,58 @@ int main() {
   // callback may complete while the finalizer drains, and its old generation
   // cannot contaminate the next session.
   Capture gpuLease(root, "gpu-callback-lease", 4096, true, 0, true, true);
-  assert(prepare_and_start(gpuLease.config()));
+  require(prepare_and_start(gpuLease.config()));
   waitForCollection();
-  assert(!begin_gpu_command_buffer(31, 41, 51));
-  assert(attach_metal_device(1));
+  require(!begin_gpu_command_buffer(31, 41, 51));
+  require(attach_metal_device(1));
   const uint64_t gpuGeneration = begin_gpu_command_buffer(31, 41, 51);
-  assert(gpuGeneration == capture_generation());
-  assert(emit(replayEvent()));
+  require(gpuGeneration == capture_generation());
+  require(emit(replayEvent()));
   std::atomic<bool> finalized{false};
   std::thread gpuStopper([&] { finalized.store(stop_and_finalize(), std::memory_order_release); });
   for (unsigned i = 0; i < 1000 && enabled(); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  assert(!enabled());
-  assert(!finalized.load(std::memory_order_acquire));
+  require(!enabled());
+  require(!finalized.load(std::memory_order_acquire));
   Capture gpuRearmed(root, "gpu-callback-rearmed", 4096, true, 0, true, true);
-  assert(!prepare_and_start(gpuRearmed.config()));
+  require(!prepare_and_start(gpuRearmed.config()));
   const double gpuEnd = static_cast<double>(now_ns()) / 1.0e9;
   end_gpu_command_buffer(gpuGeneration, 31, 41, 51, gpuEnd - 0.001, gpuEnd, true);
   gpuStopper.join();
-  assert(finalized.load(std::memory_order_acquire));
-  assert(prepare_and_start(gpuRearmed.config()));
+  require(finalized.load(std::memory_order_acquire));
+  require(prepare_and_start(gpuRearmed.config()));
   waitForCollection();
-  assert(attach_metal_device(2));
+  require(attach_metal_device(2));
   end_gpu_command_buffer(gpuGeneration, 31, 41, 51, 12.0, 13.0, true);
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
-  assert(gpuRearmed.readReceipt().find("\"gpu_stale\":\"0\"") != std::string::npos);
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
+  require(gpuRearmed.readReceipt().find("\"gpu_stale\":\"0\"") != std::string::npos);
 
   // Invalid GPU completion arriving during Draining must be counted exactly
   // once across both the receipt and raw loss total (not doubled in Collecting
   // or dropped in Draining).
   Capture gpuDrainLoss(root, "gpu-drain-loss", 4096, true, 0, true, true);
-  assert(prepare_and_start(gpuDrainLoss.config()));
+  require(prepare_and_start(gpuDrainLoss.config()));
   waitForCollection();
-  assert(attach_metal_device(3));
+  require(attach_metal_device(3));
   const uint64_t gpuDrainGeneration = begin_gpu_command_buffer(31, 42, 52);
-  assert(gpuDrainGeneration == capture_generation());
-  assert(emit(replayEvent()));
+  require(gpuDrainGeneration == capture_generation());
+  require(emit(replayEvent()));
   std::atomic<bool> drainLossFinalized{false};
   std::thread drainLossStopper(
       [&] { drainLossFinalized.store(stop_and_finalize(), std::memory_order_release); });
   for (unsigned i = 0; i < 1000 && enabled(); ++i)
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  assert(!enabled());
-  assert(!drainLossFinalized.load(std::memory_order_acquire));
+  require(!enabled());
+  require(!drainLossFinalized.load(std::memory_order_acquire));
   end_gpu_command_buffer(gpuDrainGeneration, 31, 42, 52, 0.0, 0.0, false);
   drainLossStopper.join();
-  assert(!drainLossFinalized.load(std::memory_order_acquire));
+  require(!drainLossFinalized.load(std::memory_order_acquire));
   const std::string gpuDrainReceipt = gpuDrainLoss.readReceipt();
-  assert(gpuDrainReceipt.find("\"status\":\"incomplete\"") != std::string::npos);
-  assert(gpuDrainReceipt.find("\"gpu_invalid\":\"1\"") != std::string::npos);
-  assert(gpuDrainReceipt.find("\"loss\":{\"total\":\"1\"") != std::string::npos);
-  assert(gpuDrainLoss.readRaw().find("\"loss\":{\"total\":\"1\"}") != std::string::npos);
+  require(gpuDrainReceipt.find("\"status\":\"incomplete\"") != std::string::npos);
+  require(gpuDrainReceipt.find("\"gpu_invalid\":\"1\"") != std::string::npos);
+  require(gpuDrainReceipt.find("\"loss\":{\"total\":\"1\"") != std::string::npos);
+  require(gpuDrainLoss.readRaw().find("\"loss\":{\"total\":\"1\"}") != std::string::npos);
 
   // An owner from generation N unregistering after N+1 arms must not close
   // N+1 or disable its owner registration gate.
@@ -305,25 +316,25 @@ int main() {
   Capture ownerNew(root, "owner-new-generation");
   int oldOwner = 0;
   int newOwner = 0;
-  assert(prepareAfterOwnerRelease(ownerOld));
+  require(prepareAfterOwnerRelease(ownerOld));
   waitForCollection();
   register_owner(&oldOwner);
-  assert(owner_id(&oldOwner) != 0);
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
-  assert(prepare_and_start(ownerNew.config()));
+  require(owner_id(&oldOwner) != 0);
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
+  require(prepare_and_start(ownerNew.config()));
   waitForCollection();
   unregister_owner(&oldOwner);
   register_owner(&newOwner);
-  assert(owner_id(&newOwner) != 0);
-  assert(session_configured());
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
+  require(owner_id(&newOwner) != 0);
+  require(session_configured());
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
 
   // Concurrent environment initialization must converge on the same armed
   // session instead of reporting false while a peer prepares it.
   Capture initRace(root, "concurrent-initialize");
-  assert(setenv("DXMT9_TRACE_CONFIG", initRace.request_path.c_str(), 1) == 0);
+  require(setenv("DXMT9_TRACE_CONFIG", initRace.request_path.c_str(), 1) == 0);
   std::array<bool, 8> initResults{};
   std::array<std::thread, 8> initializers;
   for (size_t i = 0; i < initializers.size(); ++i) {
@@ -332,117 +343,117 @@ int main() {
   for (auto& initializer : initializers)
     initializer.join();
   for (bool initialized : initResults)
-    assert(initialized);
+    require(initialized);
   waitForCollection();
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
   unsetenv("DXMT9_TRACE_CONFIG");
 
   // Destroying a scope from the old generation after a new generation starts
   // must not append an end event to the new capture.
   Capture scoped(root, "old-scope");
   Capture afterScope(root, "after-old-scope");
-  assert(prepare_and_start(scoped.config()));
+  require(prepare_and_start(scoped.config()));
   waitForCollection();
   auto oldScope = std::make_unique<TraceScope>(static_cast<uint8_t>(Category::Replay),
                                                static_cast<uint16_t>(EventId::ReplayBegin),
                                                static_cast<uint16_t>(EventId::ReplayEnd), 0, 19);
-  assert(stop_and_finalize());
-  assert(prepare_and_start(afterScope.config()));
+  require(stop_and_finalize());
+  require(prepare_and_start(afterScope.config()));
   waitForCollection();
-  assert(emit(replayEvent()));
+  require(emit(replayEvent()));
   oldScope.reset();
-  assert(stop_and_finalize());
-  assert(afterScope.readRaw().find("\"name\":\"replay_end\"") == std::string::npos);
+  require(stop_and_finalize());
+  require(afterScope.readRaw().find("\"name\":\"replay_end\"") == std::string::npos);
 
   // Bridge-facing delayed callbacks and teardown are generation-qualified.
   Capture delayedOld(root, "delayed-old-generation");
   Capture delayedNew(root, "delayed-new-generation");
-  assert(prepare_and_start(delayedOld.config()));
+  require(prepare_and_start(delayedOld.config()));
   waitForCollection();
   const uint64_t oldGeneration = capture_generation();
-  assert(oldGeneration != 0);
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
-  assert(prepare_and_start(delayedNew.config()));
+  require(oldGeneration != 0);
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
+  require(prepare_and_start(delayedNew.config()));
   waitForCollection();
   const TraceEvent delayedEvent = replayEvent();
-  assert(!emit_batch_captured(std::span<const TraceEvent>(&delayedEvent, 1), oldGeneration, 1));
-  assert(!stop_and_finalize(oldGeneration));
-  assert(enabled());
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
-  assert(delayedNew.readRaw().find("\"loss\":{\"total\":\"0\"}") != std::string::npos);
+  require(!emit_batch_captured(std::span<const TraceEvent>(&delayedEvent, 1), oldGeneration, 1));
+  require(!stop_and_finalize(oldGeneration));
+  require(enabled());
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
+  require(delayedNew.readRaw().find("\"loss\":{\"total\":\"0\"}") != std::string::npos);
 
   // Exactly one concurrent caller owns finalization; both callers may return
   // without racing a second join or republishing the receipt.
   Capture concurrent(root, "concurrent-stop");
-  assert(prepare_and_start(concurrent.config()));
+  require(prepare_and_start(concurrent.config()));
   waitForCollection();
-  assert(emit(replayEvent()));
+  require(emit(replayEvent()));
   std::array<bool, 2> results{};
   std::array<std::thread, 2> stoppers{std::thread([&] { results[0] = stop_and_finalize(); }),
                                       std::thread([&] { results[1] = stop_and_finalize(); })};
   for (auto& stopper : stoppers)
     stopper.join();
-  assert(results[0] || results[1]);
-  assert(concurrent.readReceipt().find("\"status\":\"complete\"") != std::string::npos);
+  require(results[0] || results[1]);
+  require(concurrent.readReceipt().find("\"status\":\"complete\"") != std::string::npos);
 
   // Stopping during the armed delay seals an explicitly incomplete capture.
   Capture immediate(root, "immediate-stop", 64, true, 5000);
-  assert(prepare_and_start(immediate.config()));
-  assert(!stop_and_finalize());
-  assert(immediate.readReceipt().find("\"status\":\"incomplete\"") != std::string::npos);
+  require(prepare_and_start(immediate.config()));
+  require(!stop_and_finalize());
+  require(immediate.readReceipt().find("\"status\":\"incomplete\"") != std::string::npos);
 
   // Batch loss is admitted under the same generation writer lease as events.
   Capture lostBatch(root, "admitted-batch-loss");
-  assert(prepareAfterOwnerRelease(lostBatch));
+  require(prepareAfterOwnerRelease(lostBatch));
   waitForCollection();
   const TraceEvent lostEvent = replayEvent();
-  assert(emit_batch(std::span<const TraceEvent>(&lostEvent, 1), 1));
-  assert(!stop_and_finalize());
-  assert(lostBatch.readRaw().find("\"loss\":{\"total\":\"1\"}") != std::string::npos);
+  require(emit_batch(std::span<const TraceEvent>(&lostEvent, 1), 1));
+  require(!stop_and_finalize());
+  require(lostBatch.readRaw().find("\"loss\":{\"total\":\"1\"}") != std::string::npos);
 
   // A rearmed session starts with its own loss count.
   Capture afterLoss(root, "after-admitted-batch-loss");
-  assert(prepareAfterOwnerRelease(afterLoss));
+  require(prepareAfterOwnerRelease(afterLoss));
   waitForCollection();
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
-  assert(afterLoss.readRaw().find("\"loss\":{\"total\":\"0\"}") != std::string::npos);
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
+  require(afterLoss.readRaw().find("\"loss\":{\"total\":\"0\"}") != std::string::npos);
 
   Capture numericOverflow(root, "snapshot-numeric-overflow");
-  assert(prepare_and_start(numericOverflow.config()));
+  require(prepare_and_start(numericOverflow.config()));
   waitForCollection();
   dxmt9::observations::SnapshotSink numeric(dxmt9::observations::Source::PerfFrame, 1, 0);
-  assert(!numeric.value(0, UINT64_MAX));
-  assert(emit(replayEvent()));
-  assert(!stop_and_finalize());
-  assert(numericOverflow.readRaw().find("\"loss\":{\"total\":\"1\"}") != std::string::npos);
+  require(!numeric.value(0, UINT64_MAX));
+  require(emit(replayEvent()));
+  require(!stop_and_finalize());
+  require(numericOverflow.readRaw().find("\"loss\":{\"total\":\"1\"}") != std::string::npos);
 
   Capture overflow(root, "overflow", 1);
-  assert(prepareAfterOwnerRelease(overflow));
+  require(prepareAfterOwnerRelease(overflow));
   waitForCollection();
-  assert(emit(replayEvent()));
+  require(emit(replayEvent()));
   dxmt9::observations::SnapshotSink exhausted(dxmt9::observations::Source::QueryBackend, 1, 0);
   for (std::uint16_t i = 0; i < std::size(dxmt9::observations::backend_fields); ++i)
     admitted = exhausted.value(i, 1);
-  assert(!admitted);
-  assert(!emit(replayEvent()));
-  assert(!stop_and_finalize());
-  assert(overflow.readReceipt().find("\"status\":\"incomplete\"") != std::string::npos);
+  require(!admitted);
+  require(!emit(replayEvent()));
+  require(!stop_and_finalize());
+  require(overflow.readReceipt().find("\"status\":\"incomplete\"") != std::string::npos);
   // The final incomplete capture may still own proof I/O. A subsequent clean
   // capture proves owner release before this fixture removes its artifacts.
   Capture afterOverflow(root, "after-overflow-owner-release");
-  assert(prepareAfterOwnerRelease(afterOverflow));
+  require(prepareAfterOwnerRelease(afterOverflow));
   waitForCollection();
-  assert(emit(replayEvent()));
-  assert(stop_and_finalize());
+  require(emit(replayEvent()));
+  require(stop_and_finalize());
 #else
   Capture inactive(root, "sdk-off");
-  assert(!prepare_and_start(inactive.config()));
-  assert(!enabled());
-  assert(!stop_and_finalize());
+  require(!prepare_and_start(inactive.config()));
+  require(!enabled());
+  require(!stop_and_finalize());
 #endif
 
   std::filesystem::remove_all(root);

@@ -2,6 +2,7 @@
 
 #include "com_types.hpp"
 
+#include <cstddef>
 #include <vector>
 
 namespace dxmt9::util {
@@ -29,8 +30,7 @@ public:
 private:
   GUID guid_{};
   ComPrivateDataType type_ = ComPrivateDataType::None;
-  UINT size_ = 0;
-  void* data_ = nullptr;
+  std::vector<std::byte> data_;
   IUnknown* iface_ = nullptr;
 
   void destroy();

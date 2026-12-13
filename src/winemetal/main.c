@@ -1,7 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-#include "wineunixlib.h"
+#include "dxmt9/wineunixlib.h"
 #include "winemetal_abi_check.h"
 
 typedef NTSTATUS(WINAPI* WineInitUnixCallFn)(void);

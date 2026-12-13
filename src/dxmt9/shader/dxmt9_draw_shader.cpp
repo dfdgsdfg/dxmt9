@@ -205,7 +205,8 @@ shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& 
             layout = ffpPixelVaryingLivenessImpl(p.key, textureMask, context.fogActive,
                                                  context.stripFogForDebug);
           },
-          [](const auto&) {},
+          [](const ShaderRef::Empty&) {},
+          [](const ShaderRef::FfpVertexPayload&) {},
       },
       context.pixelShader.payload);
   // point_size is consumed by rasterization only for D3DPT_POINTLIST draws.
@@ -283,7 +284,10 @@ std::expected<std::string, std::string> makeDrawShaderSource(const ShaderSourceC
               maybeDumpShaderSource("ffp-vs", context.vertexShader.hash, source);
               return source;
             },
-            [&](const auto&) -> std::expected<std::string, std::string> {
+            [&](const ShaderRef::Empty&) -> std::expected<std::string, std::string> {
+              return makeBuiltin(context.vertexShader, true);
+            },
+            [&](const ShaderRef::FfpPixelPayload&) -> std::expected<std::string, std::string> {
               return makeBuiltin(context.vertexShader, true);
             },
         },
@@ -305,7 +309,10 @@ std::expected<std::string, std::string> makeDrawShaderSource(const ShaderSourceC
             maybeDumpShaderSource("ffp-fs", context.pixelShader.hash, source);
             return source;
           },
-          [&](const auto&) -> std::expected<std::string, std::string> {
+          [&](const ShaderRef::Empty&) -> std::expected<std::string, std::string> {
+            return makeBuiltin(context.pixelShader, false);
+          },
+          [&](const ShaderRef::FfpVertexPayload&) -> std::expected<std::string, std::string> {
             return makeBuiltin(context.pixelShader, false);
           },
       },

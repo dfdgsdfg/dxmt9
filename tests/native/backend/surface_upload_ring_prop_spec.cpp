@@ -5,7 +5,7 @@
 
 #include <array>
 #include <atomic>
-#include <cassert>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -14,6 +14,17 @@
 #include <random>
 #include <thread>
 #include <vector>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 namespace {
 
@@ -69,7 +80,7 @@ bool runSimUploadTask(void* rawCtx) noexcept {
   if (sim->activeWriter[sub].fetch_add(1, std::memory_order_acq_rel) != 0) {
     sim->concurrentRaceCount.fetch_add(1, std::memory_order_relaxed);
   }
-  assert(sim->shadowVersion[sub] == ctx->version);
+  require(sim->shadowVersion[sub] == ctx->version);
   sim->gpuVersion[sub] = ctx->version;
   sim->activeWriter[sub].fetch_sub(1, std::memory_order_release);
   ctx->releaseOnce();
@@ -91,18 +102,18 @@ void testConcurrentFifoAndPerSubresourceBarrier() {
     while (queue.dequeueNext(item, /*waitIfEmpty=*/true)) {
       if (auto* texUpload = std::get_if<DirectTextureUploadTask>(&item.payload)) {
         const bool ok = texUpload->applyFn && texUpload->applyFn(texUpload->applyCtx);
-        assert(ok);
+        require(ok);
       } else if (auto* chunk = std::get_if<ValidatedWireChunk>(&item.payload)) {
-        assert(chunk->slab.size() == sizeof(DrawPayload));
+        require(chunk->slab.size() == sizeof(DrawPayload));
         DrawPayload draw{};
         std::memcpy(&draw, chunk->slab.data(), sizeof(draw));
-        assert(draw.magic == kDrawMagic);
-        assert(draw.subresource < kNumSubresources);
+        require(draw.magic == kDrawMagic);
+        require(draw.subresource < kNumSubresources);
         if (sim.gpuVersion[draw.subresource] < draw.expectedVersion) {
           sim.staleDrawCount.fetch_add(1, std::memory_order_relaxed);
         }
       }
-      assert(queue.markItemEncoded(item.fifoOrdinal));
+      require(queue.markItemEncoded(item.fifoOrdinal));
       item.payload = ValidatedWireChunk{};
     }
   });
@@ -136,7 +147,7 @@ void testConcurrentFifoAndPerSubresourceBarrier() {
       task.applyFn = &runSimUploadTask;
       task.applyCtx = taskCtx.get();
       task.uploadBytes = 4096u;
-      assert(queue.enqueueTextureUpload(std::move(task), /*waitIfFull=*/true));
+      require(queue.enqueueTextureUpload(std::move(task), /*waitIfFull=*/true));
     } else {
       // Draw referencing sub at current cpuEpoch[sub]
       auto drawHolder = std::make_shared<DrawPayload>(DrawPayload{kDrawMagic, sub, cpuEpoch[sub]});
@@ -144,21 +155,21 @@ void testConcurrentFifoAndPerSubresourceBarrier() {
       chunk.slab = DirectWireSlab::adoptExternal(
           reinterpret_cast<std::byte*>(drawHolder.get()), sizeof(DrawPayload), sizeof(DrawPayload),
           0u, [](void*, std::size_t) noexcept {}, nullptr, drawHolder);
-      assert(queue.enqueueWireChunk(std::move(chunk), /*waitIfFull=*/true));
+      require(queue.enqueueWireChunk(std::move(chunk), /*waitIfFull=*/true));
     }
   }
 
-  assert(queue.waitDrained());
+  require(queue.waitDrained());
   sim.sync->waitAll();
   queue.requestShutdown();
   worker.join();
 
-  assert(sim.staleDrawCount.load() == 0);
-  assert(sim.concurrentRaceCount.load() == 0);
-  assert(sim.liveShadows.load() == 0);
-  assert(sim.peakShadows.load() <= 32);
+  require(sim.staleDrawCount.load() == 0);
+  require(sim.concurrentRaceCount.load() == 0);
+  require(sim.liveShadows.load() == 0);
+  require(sim.peakShadows.load() <= 32);
   for (std::uint32_t sub = 0; sub < kNumSubresources; ++sub) {
-    assert(sim.gpuVersion[sub] == cpuEpoch[sub]);
+    require(sim.gpuVersion[sub] == cpuEpoch[sub]);
   }
 }
 
@@ -181,28 +192,28 @@ void testFailStopAndShutdownRaiiCleanup() {
       task.applyFn = &runSimUploadTask;
       task.applyCtx = taskCtx.get();
       task.uploadBytes = 1024u;
-      assert(queue.enqueueTextureUpload(std::move(task), /*waitIfFull=*/false));
+      require(queue.enqueueTextureUpload(std::move(task), /*waitIfFull=*/false));
     }
-    assert(sim.liveShadows.load() == 12);
-    assert(sim.sync->totalPending.load() == 12u);
+    require(sim.liveShadows.load() == 12);
+    require(sim.sync->totalPending.load() == 12u);
 
     queue.enterFailStop();
     queue.requestShutdown();
   }
-  assert(sim.liveShadows.load() == 0);
-  assert(sim.sync->totalPending.load() == 0u);
+  require(sim.liveShadows.load() == 0);
+  require(sim.sync->totalPending.load() == 0u);
   sim.sync->waitAll();
 }
 
 void testLazyTextureAllocationAndDeferredBackingEquivalence() {
   auto* d3d = dxmt9::com::Direct3DCreate9(dxmt9::com::D3D_SDK_VERSION);
-  assert(d3d != nullptr);
+  require(d3d != nullptr);
   PresentParameters params{};
   params.backBufferWidth = 64u;
   params.backBufferHeight = 64u;
   params.windowed = true;
   auto* comDevice = d3d->CreateDevice(0u, params);
-  assert(comDevice != nullptr);
+  require(comDevice != nullptr);
   auto& dev = comDevice->coreDevice();
 
   // 1) 2D texture with mips: unallocated at creation, exact expected sizes.
@@ -215,11 +226,11 @@ void testLazyTextureAllocationAndDeferredBackingEquivalence() {
   d2.pool = Pool::Managed;
   auto texEager = dev.createTexture(d2);
   auto texDeferred = dev.createTexture(d2);
-  assert(texEager && texDeferred);
+  require(texEager && texDeferred);
   for (std::uint32_t lvl = 0; lvl < texEager->subresourceCount(); ++lvl) {
-    assert(!texEager->isLevelAllocated(lvl));
-    assert(!texDeferred->isLevelAllocated(lvl));
-    assert(texEager->levelExpectedByteSize(lvl) > 0u);
+    require(!texEager->isLevelAllocated(lvl));
+    require(!texDeferred->isLevelAllocated(lvl));
+    require(texEager->levelExpectedByteSize(lvl) > 0u);
   }
 
   // Write identical deterministic pattern through eager LockRect vs deferred path.
@@ -229,32 +240,32 @@ void testLazyTextureAllocationAndDeferredBackingEquivalence() {
     pattern[i] = static_cast<std::uint8_t>((i * 37u + 11u) & 0xffu);
   }
   auto rEager = texEager->lockRect(0u, nullptr, 0u);
-  assert(rEager.data != nullptr && rEager.pitch == pitch);
-  assert(texEager->isLevelAllocated(0u));
+  require(rEager.data != nullptr && rEager.pitch == pitch);
+  require(texEager->isLevelAllocated(0u));
   std::memcpy(rEager.data, pattern.data(), pattern.size());
   texEager->unlockRect(0u);
 
   auto rDef = texDeferred->lockRectDeferredBacking(0u, 0u);
-  assert(rDef.data == nullptr && rDef.pitch == pitch);
-  assert(!texDeferred->isLevelAllocated(0u));
+  require(rDef.data == nullptr && rDef.pitch == pitch);
+  require(!texDeferred->isLevelAllocated(0u));
   texDeferred->unlockRectDeferred(0u);
   auto* deferredDst = texDeferred->ensureAndGetLevelData(0u);
-  assert(deferredDst != nullptr && texDeferred->isLevelAllocated(0u));
+  require(deferredDst != nullptr && texDeferred->isLevelAllocated(0u));
   std::memcpy(deferredDst, pattern.data(), pattern.size());
   texDeferred->finishOffloadedUnlock(0u);
 
   const auto bEager = texEager->levelBytes(0u);
   const auto bDeferred = texDeferred->levelBytes(0u);
-  assert(bEager.size() == bDeferred.size());
-  assert(std::memcmp(bEager.data(), bDeferred.data(), bEager.size()) == 0);
+  require(bEager.size() == bDeferred.size());
+  require(std::memcmp(bEager.data(), bDeferred.data(), bEager.size()) == 0);
 
   // Reading untouched mip level lazily materializes zeroed bytes of exact size.
-  assert(!texDeferred->isLevelAllocated(2u));
+  require(!texDeferred->isLevelAllocated(2u));
   const auto mip2 = texDeferred->levelBytes(2u);
-  assert(texDeferred->isLevelAllocated(2u));
-  assert(mip2.size() == texDeferred->levelExpectedByteSize(2u));
+  require(texDeferred->isLevelAllocated(2u));
+  require(mip2.size() == texDeferred->levelExpectedByteSize(2u));
   for (std::uint8_t byte : mip2) {
-    assert(byte == 0u);
+    require(byte == 0u);
   }
 
   // 2) Cube & Volume & DXT5 creation also stays lazy until touched.
@@ -266,14 +277,14 @@ void testLazyTextureAllocationAndDeferredBackingEquivalence() {
   dCube.format = Format::DXT5;
   dCube.pool = Pool::Managed;
   auto cube = dev.createTexture(dCube);
-  assert(cube != nullptr);
-  assert(cube->subresourceCount() == 12u);
+  require(cube != nullptr);
+  require(cube->subresourceCount() == 12u);
   for (std::uint32_t s = 0; s < cube->subresourceCount(); ++s) {
-    assert(!cube->isLevelAllocated(s));
+    require(!cube->isLevelAllocated(s));
   }
-  assert(cube->levelBytes(5u).size() == cube->levelExpectedByteSize(5u));
-  assert(cube->isLevelAllocated(5u));
-  assert(!cube->isLevelAllocated(0u));
+  require(cube->levelBytes(5u).size() == cube->levelExpectedByteSize(5u));
+  require(cube->isLevelAllocated(5u));
+  require(!cube->isLevelAllocated(0u));
 
   TextureDesc dVol{};
   dVol.type = TextureType::Volume;
@@ -284,10 +295,10 @@ void testLazyTextureAllocationAndDeferredBackingEquivalence() {
   dVol.format = Format::DXT1;
   dVol.pool = Pool::Managed;
   auto vol = dev.createTexture(dVol);
-  assert(vol != nullptr);
-  assert(!vol->isLevelAllocated(0u));
-  assert(vol->levelBytes(1u).size() == vol->levelExpectedByteSize(1u));
-  assert(vol->isLevelAllocated(1u));
+  require(vol != nullptr);
+  require(!vol->isLevelAllocated(0u));
+  require(vol->levelBytes(1u).size() == vol->levelExpectedByteSize(1u));
+  require(vol->isLevelAllocated(1u));
 
   comDevice->Release();
   d3d->Release();

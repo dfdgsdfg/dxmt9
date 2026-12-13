@@ -2,7 +2,7 @@
 #include "dxmt9/query_occlusion.hpp"
 
 #include <atomic>
-#include <cassert>
+#include <cstdlib>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -10,6 +10,17 @@
 #include <random>
 #include <thread>
 #include <vector>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 namespace {
 
@@ -75,7 +86,7 @@ int main() {
 
     auto res = std::make_shared<OcclusionResult>(100u + trial, peEndGen + 1u, epoch);
     res->bindSharedSlot(slot, spin, fixture.owner, tok1, true);
-    assert(res->pending.load(std::memory_order_acquire) == 1u);
+    require(res->pending.load(std::memory_order_acquire) == 1u);
 
     // Optional stale re-BEGIN overwrite ABA check
     if ((rng() % 5u) == 0u) {
@@ -94,11 +105,11 @@ int main() {
       // activeToken mismatch MUST discard it without clobbering the new slot.
       staleRes->add(9999u);
       staleRes->markSharedSlotEnd(999999u, nextSeq + 1u, epoch, false, true);
-      assert(__atomic_load_n(&slot->readyGen, __ATOMIC_ACQUIRE) == 0u);
+      require(__atomic_load_n(&slot->readyGen, __ATOMIC_ACQUIRE) == 0u);
     }
 
     // Never readable before END
-    assert(!pePollSlot(progress, *slot, peEndGen + 1u, epoch, false).resolved);
+    require(!pePollSlot(progress, *slot, peEndGen + 1u, epoch, false).resolved);
 
     const std::uint64_t prefixContrib = (rng() % 2u) ? (10u + (rng() % 200u)) : 0u;
     const std::uint64_t tailContrib = (rng() % 2u) ? (5u + (rng() % 300u)) : 0u;
@@ -124,7 +135,7 @@ int main() {
       if (res->pending.fetch_sub(1u, std::memory_order_acq_rel) == 1u) {
         res->publishToSharedSlot();
       }
-      assert(__atomic_load_n(&slot->readyGen, __ATOMIC_ACQUIRE) == 0u);
+      require(__atomic_load_n(&slot->readyGen, __ATOMIC_ACQUIRE) == 0u);
     }
 
     const std::uint64_t endGen = ++peEndGen;
@@ -156,20 +167,20 @@ int main() {
     res->markSharedSlotEnd(endGen, endSeq, epoch, false, true);
     cbWorker.join();
 
-    assert(__atomic_load_n(&slot->readyGen, __ATOMIC_ACQUIRE) == endGen);
+    require(__atomic_load_n(&slot->readyGen, __ATOMIC_ACQUIRE) == endGen);
 
     // Must still wait until completedSeqId >= endSeq!
-    assert(!pePollSlot(progress, *slot, endGen, epoch, false).resolved);
+    require(!pePollSlot(progress, *slot, endGen, epoch, false).resolved);
 
     __atomic_store_n(&progress.completedSeqId, endSeq, __ATOMIC_RELEASE);
     const auto polled = pePollSlot(progress, *slot, endGen, epoch, false);
     if (failPrefix || failTail) {
-      assert(!polled.resolved);
+      require(!polled.resolved);
     } else {
-      assert(polled.resolved);
-      assert(polled.value == static_cast<std::uint32_t>(expectedSamples));
+      require(polled.resolved);
+      require(polled.value == static_cast<std::uint32_t>(expectedSamples));
       // Epoch bump (Reset) must invalidate stale read
-      assert(!pePollSlot(progress, *slot, endGen, epoch + 1u, false).resolved);
+      require(!pePollSlot(progress, *slot, endGen, epoch + 1u, false).resolved);
     }
   }
 

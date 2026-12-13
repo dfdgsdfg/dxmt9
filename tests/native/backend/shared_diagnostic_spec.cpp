@@ -3,13 +3,25 @@
 #include "perf/dxmt9_perf_counters.hpp"
 #include "perf/dxmt9_perf_counters_internal.hpp"
 #include "dxmt9/diagnostic_report.h"
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <vector>
 #include <cstring>
 #include <map>
 #include <thread>
 #include "observations/reservation.hpp"
 #include "diagnostic_file.hpp"
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 namespace {
 std::vector<dxmt9::tracing::TraceEvent> captured;
@@ -72,12 +84,12 @@ int main() {
       });
     for (auto& worker : workers)
       worker.join();
-    assert(cursor == slots.size());
+    require(cursor == slots.size());
     for (auto& slot : slots)
-      assert(slot == 1);
+      require(slot == 1);
     uint32_t first = 0;
-    assert(!reserve(cursor, slots.size(), UINT32_MAX, first));
-    assert(cursor == slots.size());
+    require(!reserve(cursor, slots.size(), UINT32_MAX, first));
+    require(cursor == slots.size());
   }
   DiagnosticContext context;
   install_diagnostic_consumer();
@@ -99,35 +111,35 @@ int main() {
       foundStructural = true;
     }
   }
-  assert(foundStructural && structuralJoined == structuralJson);
+  require(foundStructural && structuralJoined == structuralJson);
   captured.clear();
   std::string payload(500, 'a');
-  assert(report(Source::QueryReport, "query", payload, context));
-  assert(captured.size() == 3);
+  require(report(Source::QueryReport, "query", payload, context));
+  require(captured.size() == 3);
   std::string joined;
   for (size_t i = 0; i < captured.size(); ++i) {
-    assert(captured[i].diagnostic_part == i && captured[i].diagnostic_parts == 3);
-    assert(captured[i].observation_record == context.record);
+    require(captured[i].diagnostic_part == i && captured[i].diagnostic_parts == 3);
+    require(captured[i].observation_record == context.record);
     joined += captured[i].diagnostic_payload;
   }
-  assert(joined == payload);
+  require(joined == payload);
   const auto size = captured.size();
-  assert(!report(Source::QueryReport, "query", std::string(12225, 'x'), context));
-  assert(losses == 1 && captured.size() == size);
-  assert(!report(Source::QueryReport, "query", "truncated", context, true));
-  assert(losses == 2);
+  require(!report(Source::QueryReport, "query", std::string(12225, 'x'), context));
+  require(losses == 1 && captured.size() == size);
+  require(!report(Source::QueryReport, "query", "truncated", context, true));
+  require(losses == 2);
   auto stale = context;
   stale.generation = 6;
-  assert(!report(Source::QueryReport, "query", "stale", stale));
+  require(!report(Source::QueryReport, "query", "stale", stale));
   accepting = false;
-  assert(!report(Source::Renderer, "renderer", "full", context));
+  require(!report(Source::Renderer, "renderer", "full", context));
   accepting = true;
   tracing::traceEnabled = false;
-  assert(!report(Source::Renderer, "renderer", "disabled"));
+  require(!report(Source::Renderer, "renderer", "disabled"));
   tracing::traceEnabled = true;
   const Endpoint good{1, 100, 110}, reversed{1, 110, 100}, wide{1, 100, 2100}, missing{};
-  assert(good.qualified() && good.midpoint() == 105);
-  assert(!reversed.qualified() && !wide.qualified() && !missing.qualified());
+  require(good.qualified() && good.midpoint() == 105);
+  require(!reversed.qualified() && !wide.qualified() && !missing.qualified());
   D9CDiagnosticReport wire{};
   wire.structSize = sizeof(wire);
   wire.version = D9C_DIAGNOSTIC_REPORT_VERSION;
@@ -137,24 +149,24 @@ int main() {
   std::strcpy(wire.schema, "sampler");
   std::strcpy(wire.payload, "samples=3");
   wire.length = 9;
-  assert(dxmt9c_diagnostic_report_validate(&wire) == 0);
+  require(dxmt9c_diagnostic_report_validate(&wire) == 0);
   wire.length = 4096;
-  assert(dxmt9c_diagnostic_report_validate(&wire));
+  require(dxmt9c_diagnostic_report_validate(&wire));
   wire.length = 9;
   wire.version = 1;
-  assert(dxmt9c_diagnostic_report_validate(&wire));
+  require(dxmt9c_diagnostic_report_validate(&wire));
   wire.version = D9C_DIAGNOSTIC_REPORT_VERSION;
   wire.encoding = D9C_DIAGNOSTIC_ENCODING_U64_LE;
   std::memset(wire.payload, 0, sizeof(wire.payload));
   wire.length = 16;
-  assert(dxmt9c_diagnostic_report_validate(&wire) == 0);
+  require(dxmt9c_diagnostic_report_validate(&wire) == 0);
   wire.length = 15;
-  assert(dxmt9c_diagnostic_report_validate(&wire));
+  require(dxmt9c_diagnostic_report_validate(&wire));
   wire.length = 16;
   wire.encoding = D9C_DIAGNOSTIC_ENCODING_TEXT;
   wire.schema[127] = 'x';
   std::memset(wire.schema, 'x', 127);
-  assert(dxmt9c_diagnostic_report_validate(&wire));
+  require(dxmt9c_diagnostic_report_validate(&wire));
   captured.clear();
   auto& counters = perf::detail::counters();
   counters.syncWaits = UINT64_MAX;
@@ -168,10 +180,10 @@ int main() {
       fields[e.diagnostic_schema] = e.metric_value;
       ++typed;
     }
-  assert(fields.at("sync_waits") == UINT64_MAX);
-  assert(fields.at("sync_wait_ms") == 1234567);
-  assert(fields.at("sync_wait_p50_ms") == 9876543);
-  assert(typed >= 340 && loads >= 300);
+  require(fields.at("sync_waits") == UINT64_MAX);
+  require(fields.at("sync_wait_ms") == 1234567);
+  require(fields.at("sync_wait_p50_ms") == 9876543);
+  require(typed >= 340 && loads >= 300);
   // Source-defined table fields remain exact even when legacy rendering rounds.
-  assert(losses == 2);
+  require(losses == 2);
 }

@@ -1,8 +1,20 @@
 #include "device_c_direct_wire_ingress.hpp"
 
-#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
+
+namespace {
+[[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, line, expr);
+    std::abort();
+  }
+}
+}  // namespace
+
+#define require(...) requireCheck(static_cast<bool>(__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
 using namespace dxmt9::d3d9;
 using namespace dxmt9::direct_wire;
@@ -80,7 +92,7 @@ void equivalence(Fixture& fixture, WireObjectRegistry& registry, DirectWireIngre
   // logical bytes and canonical padding without relying on zeroed allocation.
   {
     auto dirty = pool.tryAcquire(fixture.bytes.size());
-    assert(dirty);
+    require(dirty);
     std::memset(dirty->data(), 0xa5, dirty->size());
   }
   const auto validation = validateCommandChunk(fixture.bytes, fixture.envelope);
@@ -90,34 +102,34 @@ void equivalence(Fixture& fixture, WireObjectRegistry& registry, DirectWireIngre
                      fixture.bytes.data() + fixture.header.recordTableOffset)
                      ->type
               << " status " << static_cast<int>(validation.status) << '\n';
-  assert(prepareDirectWireChunk(fixture.bytes, fixture.envelope, registry, hooks, pool, a) ==
+  require(prepareDirectWireChunk(fixture.bytes, fixture.envelope, registry, hooks, pool, a) ==
          DirectWireIngressStatus::Accepted);
   {
     auto dirty = pool.tryAcquire(fixture.bytes.size());
-    assert(dirty);
+    require(dirty);
     std::memset(dirty->data(), 0x5a, dirty->size());
   }
-  assert(prepareDirectWireChunk(fixture.bytes, fixture.envelope, registry, hooks, pool, b) ==
+  require(prepareDirectWireChunk(fixture.bytes, fixture.envelope, registry, hooks, pool, b) ==
          DirectWireIngressStatus::Accepted);
-  assert(a.slab.size() == b.slab.size());
-  assert(std::memcmp(a.slab.data(), b.slab.data(), a.slab.size()) == 0);
-  assert(std::memcmp(a.slab.data(), fixture.bytes.data(), a.slab.size()) == 0);
-  assert(a.hasPresent == b.hasPresent && a.hasReadback == b.hasReadback);
-  assert(a.bufferSnapshots.size() == b.bufferSnapshots.size());
+  require(a.slab.size() == b.slab.size());
+  require(std::memcmp(a.slab.data(), b.slab.data(), a.slab.size()) == 0);
+  require(std::memcmp(a.slab.data(), fixture.bytes.data(), a.slab.size()) == 0);
+  require(a.hasPresent == b.hasPresent && a.hasReadback == b.hasReadback);
+  require(a.bufferSnapshots.size() == b.bufferSnapshots.size());
   if (!a.bufferSnapshots.empty()) {
-    assert(a.bufferSnapshots.size() == 1);
-    assert(a.bufferSnapshots[0].backingIdentity == 77);
-    assert(a.bufferSnapshots[0].generation == b.bufferSnapshots[0].generation);
+    require(a.bufferSnapshots.size() == 1);
+    require(a.bufferSnapshots[0].backingIdentity == 77);
+    require(a.bufferSnapshots[0].generation == b.bufferSnapshots[0].generation);
     std::weak_ptr<void> residency = a.bufferSnapshots[0].sharedResidency;
-    assert(!residency.expired());
+    require(!residency.expired());
     a.chunkSeqId = 1;
     auto completion = a.splitForCompletion();
-    assert(completion && !residency.expired());
+    require(completion && !residency.expired());
     DirectWireCompletionRecord moved = std::move(*completion);
-    assert(completion->empty() && !moved.retire(0));
-    assert(!residency.expired());
-    assert(moved.retire(1));
-    assert(residency.expired());
+    require(completion->empty() && !moved.retire(0));
+    require(!residency.expired());
+    require(moved.retire(1));
+    require(residency.expired());
   }
 }
 }  // namespace
@@ -131,7 +143,7 @@ int main() {
   Fixture query(D9C_COMMAND_RECORD_QUERY_ISSUE, D9CCommandChunkWireQueryIssue{0, 1},
                 std::span(&entry, 1));
   equivalence(query, registry, hooks, pool);
-  assert(object.retained == 2 && object.released == 2 && pool.inUseCount() == 0);
+  require(object.retained == 2 && object.released == 2 && pool.inUseCount() == 0);
   for (std::uint32_t opcode = 14; opcode <= 19; ++opcode) {
     Fixture constants(opcode, D9CCommandChunkWireSetConst{0, 0});
     equivalence(constants, registry, hooks, pool);
@@ -223,13 +235,13 @@ int main() {
   Fixture resolve(D9C_COMMAND_RECORD_RESZ_DEPTH_RESOLVE, D9CCommandChunkWireReszDepthResolve{0, 1},
                   std::span(resolveHandles));
   equivalence(resolve, registry, hooks, pool);
-  assert(texture.retained == texture.released && surface.retained == surface.released);
+  require(texture.retained == texture.released && surface.retained == surface.released);
   ValidatedWireChunk out;
   const auto reject = [&](Fixture& fixture) {
     const auto retained = object.retained;
-    assert(prepareDirectWireChunk(fixture.bytes, fixture.envelope, registry, hooks, pool, out) ==
+    require(prepareDirectWireChunk(fixture.bytes, fixture.envelope, registry, hooks, pool, out) ==
            DirectWireIngressStatus::InvalidWire);
-    assert(object.retained == retained && pool.inUseCount() == 0);
+    require(object.retained == retained && pool.inUseCount() == 0);
   };
   query.envelope.version = 0;
   reject(query);
@@ -279,42 +291,42 @@ int main() {
                    std::span(&bufferEntry, 1));
   equivalence(bindings, registry, hooks, pool);
   hooks.context = &buffer;
-  assert(prepareDirectWireChunk(bindings.bytes, bindings.envelope, registry, hooks, pool, out) ==
+  require(prepareDirectWireChunk(bindings.bytes, bindings.envelope, registry, hooks, pool, out) ==
          DirectWireIngressStatus::MissingSnapshot);
-  assert(buffer.retained == buffer.released && pool.inUseCount() == 0);
+  require(buffer.retained == buffer.released && pool.inUseCount() == 0);
   hooks.context = nullptr;
   DirectWireSlabPool empty(0);
-  assert(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, empty, out) ==
+  require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, empty, out) ==
          DirectWireIngressStatus::NoStorage);
   hooks.context = &object;
-  assert(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
+  require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
          DirectWireIngressStatus::MissingSnapshot);
   hooks.context = nullptr;
   DirectEncodeQueue queue(1);
   for (int i = 0; i < 3; ++i) {
-    assert(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
+    require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
            DirectWireIngressStatus::Accepted);
-    assert(submitDirectWireChunk(std::move(out), queue, false) ==
+    require(submitDirectWireChunk(std::move(out), queue, false) ==
            (i == 0 ? DirectWireIngressStatus::Accepted : DirectWireIngressStatus::QueueRejected));
   }
   DirectQueueItem item;
-  assert(queue.dequeueNext(item, false));
+  require(queue.dequeueNext(item, false));
   auto& wire = std::get<ValidatedWireChunk>(item.payload);
-  assert(wire.slab.finishDecode());
+  require(wire.slab.finishDecode());
   auto completion = wire.splitForCompletion();
-  assert(completion && queue.recordPendingCompletion(std::move(*completion)));
-  assert(queue.markItemEncoded(item.fifoOrdinal));
-  assert(queue.advanceWaterlineAndRetire(1, 0));
+  require(completion && queue.recordPendingCompletion(std::move(*completion)));
+  require(queue.markItemEncoded(item.fifoOrdinal));
+  require(queue.advanceWaterlineAndRetire(1, 0));
   queue.enterFailStop();
-  assert(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
+  require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
          DirectWireIngressStatus::Accepted);
-  assert(submitDirectWireChunk(std::move(out), queue, false) ==
+  require(submitDirectWireChunk(std::move(out), queue, false) ==
          DirectWireIngressStatus::QueueRejected);
-  assert(object.retained == object.released && pool.inUseCount() == 0);
-  assert(registry.erase(identity, &object));
-  assert(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
+  require(object.retained == object.released && pool.inUseCount() == 0);
+  require(registry.erase(identity, &object));
+  require(prepareDirectWireChunk(query.bytes, query.envelope, registry, hooks, pool, out) ==
          DirectWireIngressStatus::UnresolvedHandle);
-  assert(pool.inUseCount() == 0);
+  require(pool.inUseCount() == 0);
 
   std::cout << "direct wire ingress transaction checks passed\n";
 }
