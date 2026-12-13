@@ -82,7 +82,7 @@ Each dxmt9 value is one `perf` run. Measurement modes:
 | Rain      | D3D9 / dxmt9 / Metal                | `13.7`  | `44.9`      | `103.8` |
 | Rain      | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.7`   | `25.8`      | `60.6`  |
 | Rain      | D3D9 / D9VK / MoltenVK 1.4.1        | `5.5`   | `37.5`      | `93.0`  |
-| Sunshafts | D3D9 / dxmt9 / Metal                | `0.7`   | `29.9`      | `63.5`  |
+| Sunshafts | D3D9 / dxmt9 / Metal                | `14.0`  | `36.1`      | `65.2`  |
 | Sunshafts | D3D9 / WineD3D / OpenGL (Sikarugir) | `5.1`   | `21.1`      | `59.3`  |
 | Sunshafts | D3D9 / D9VK / MoltenVK 1.4.1        | `4.0`   | `31.9`      | `75.9`  |
 
