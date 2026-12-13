@@ -4,13 +4,13 @@
 #include "device_c_chunk_validate.hpp"
 #include "device_c_common.hpp"
 #include "device_c_direct_wire_ingress.hpp"
-#include "dxmt9_command_queue.hpp"
-#include "dxmt9_device.hpp"
-#include "dxmt9_direct_metal_backend_internal.hpp"
-#include "dxmt9_ffp_shaders.hpp"
-#include "dxmt9_metal_direct.hpp"
-#include "dxmt9_resource_pool.hpp"
-#include "dxmt9_vertex_descriptor.hpp"
+#include "metal/dxmt9_command_queue.hpp"
+#include "metal/dxmt9_device.hpp"
+#include "metal/dxmt9_direct_metal_backend_internal.hpp"
+#include "shader/dxmt9_ffp_shaders.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
+#include "resources/dxmt9_resource_pool.hpp"
+#include "shader/dxmt9_vertex_descriptor.hpp"
 
 #include <algorithm>
 #include <array>

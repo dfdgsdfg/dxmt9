@@ -1,13 +1,13 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "dxmt9_cross_frame_elision.hpp"
-#include "dxmt9_draw_shader.hpp"
-#include "dxmt9_shader_air_emitter.hpp"
-#include "dxmt9_shader_runtime_abi.hpp"
-#include "dxmt9_shader_runtime_msl.hpp"
-#include "dxmt9_shader_ssa_ir.hpp"
-#include "dxmt9_tbdr_barrier_tracker.hpp"
+#include "metal/dxmt9_cross_frame_elision.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_runtime_msl.hpp"
+#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "metal/dxmt9_tbdr_barrier_tracker.hpp"
 
 #include <array>
 #include <cstdio>

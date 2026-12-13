@@ -2,19 +2,19 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9/device_c.h"
-#include "dxmt9_cross_frame_elision.hpp"
-#include "dxmt9_draw_shader.hpp"
-#include "dxmt9_flat_encode_cache.hpp"
-#include "dxmt9_shader_air_emitter.hpp"
-#include "dxmt9_shader_runtime_abi.hpp"
-#include "dxmt9_shader_runtime_msl.hpp"
-#include "dxmt9_shader_sources.hpp"
-#include "dxmt9_shader_ssa_ir.hpp"
-#include "dxmt9_shader_translator.hpp"
-#include "dxmt9_tbdr_barrier_tracker.hpp"
-#include "dxmt9_tbdr_ps_coord_proof.hpp"
-#include "dxmt9_tbdr_subpass_fusion.hpp"
-#include "dxmt9_vs_const_banks.hpp"
+#include "metal/dxmt9_cross_frame_elision.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+#include "metal/dxmt9_flat_encode_cache.hpp"
+#include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_runtime_msl.hpp"
+#include "shader/dxmt9_shader_sources.hpp"
+#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/dxmt9_shader_translator.hpp"
+#include "metal/dxmt9_tbdr_barrier_tracker.hpp"
+#include "metal/dxmt9_tbdr_ps_coord_proof.hpp"
+#include "metal/dxmt9_tbdr_subpass_fusion.hpp"
+#include "shader/dxmt9_vs_const_banks.hpp"
 
 #include <array>
 #include <cstdint>

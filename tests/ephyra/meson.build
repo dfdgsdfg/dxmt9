@@ -194,7 +194,7 @@ d3dbc_msl_lowering = shared_library(
     '../../src/dxmt9/shader/dxmt9_shader_ssa_ir.cpp',
     '../../src/dxmt9/shader/dxmt9_shader_translator.cpp',
   ],
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
@@ -220,7 +220,7 @@ resource_lifetime_reclaim = shared_library(
   ['resource_lifetime_reclaim_abi.cpp'],
   include_directories: [
     dxmt9_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
     dxmt9_d3d9_internal_inc,
   ],
   cpp_args: coverage_args,
@@ -245,7 +245,7 @@ test('dxmt9-ephyra-resource-lifetime-reclaim-smoke', rl_smoke)
 present_wsi_tokens = shared_library(
   'dxmt9_ephyra_present_wsi_tokens',
   ['present_wsi_tokens_abi.cpp'],
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -274,7 +274,7 @@ queue_mipmap_tracing = shared_library(
   ],
   include_directories: [
     dxmt9_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
     dxmt9_d3d9_internal_inc,
   ],
   cpp_args: coverage_args,

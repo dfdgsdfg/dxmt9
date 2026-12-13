@@ -96,7 +96,7 @@ dxmt9_winemetal_unix_module = shared_library(
     bridge_gen_inc,
     dxmt9_winemetal_internal_inc,
     dxmt9_d3d9_unix_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   # link_whole the full native runtime + frontend so the generated
   # dxmt9c_* server thunks resolve their callees end-to-end:

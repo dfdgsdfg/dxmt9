@@ -1,18 +1,18 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "dxmt9_chunk_pass_dag.hpp"
-#include "dxmt9_draw_state.hpp"
-#include "dxmt9_format_convert.hpp"
-#include "dxmt9_metal4_backend.hpp"
-#include "dxmt9_shader_air_emitter.hpp"
-#include "dxmt9_shader_runtime_abi.hpp"
-#include "dxmt9_shader_runtime_msl.hpp"
-#include "dxmt9_shader_ssa_ir.hpp"
-#include "dxmt9_shader_decoder.hpp"
-#include "dxmt9_shader_translator.hpp"
-#include "dxmt9_tbdr_subpass_fusion.hpp"
-#include "dxmt9_vs_const_banks.hpp"
+#include "metal/dxmt9_chunk_pass_dag.hpp"
+#include "shader/dxmt9_draw_state.hpp"
+#include "metal_base/dxmt9_format_convert.hpp"
+#include "metal/dxmt9_metal4_backend.hpp"
+#include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_runtime_msl.hpp"
+#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_translator.hpp"
+#include "metal/dxmt9_tbdr_subpass_fusion.hpp"
+#include "shader/dxmt9_vs_const_banks.hpp"
 
 #include <array>
 #include <cmath>

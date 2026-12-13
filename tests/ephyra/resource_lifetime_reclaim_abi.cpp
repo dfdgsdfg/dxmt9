@@ -2,9 +2,9 @@
 #include "resource_lifetime_reclaim_abi.h"
 
 #include "device_c_low4gb_pool.hpp"
-#include "dxmt9_lock_scope_policy.hpp"
-#include "dxmt9_mark_reclaim_predicates.hpp"
-#include "dxmt9_resource_lifetime.hpp"
+#include "resources/dxmt9_lock_scope_policy.hpp"
+#include "resources/dxmt9_mark_reclaim_predicates.hpp"
+#include "resources/dxmt9_resource_lifetime.hpp"
 
 #include <array>
 #include <cstddef>

@@ -1,6 +1,6 @@
 #include "seed_loader.hpp"
 #include "device_c_chunk_validate.hpp"
-#include "../tests/native/backend/direct_wire_reference.hpp"
+#include "direct_wire_reference.hpp"
 
 #include <mach/mach_time.h>
 #include <cstdlib>
