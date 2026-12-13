@@ -106,8 +106,10 @@ for the measurements and limitations.
 
 ## Requirements
 
-- macOS on Apple Silicon (current Wine hosts run the x86_64 lane under
-Rosetta 2).
+- **Apple Silicon Mac running macOS 26 (Tahoe) or newer** — `dxmt9` targets
+  **Metal 4** (`MTLGPUFamilyMetal4`) as its sole GPU runtime (Intel Macs and
+  macOS 15 or older are unsupported; current Wine hosts run the x86_64 lane
+  under Rosetta 2).
 - A Wine build whose `winemac.so` exports `_macdrv_functions` — dxmt9
 attaches its `CAMetalLayer` through that interface. This is the main
 compatibility constraint today:
@@ -121,6 +123,14 @@ compatibility constraint today:
 | Heroic / Gcenx Wine builds (`Wine-11.x`, `-DXMT` variants)                 | No     | `winemac.so` is stripped; dxmt9 cannot attach a layer                                                                                                                                                  |
 | CrossOver (the commercial product)                                         | No     | Wrapper/runtime layout blocks unixlib staging                                                                                                                                                          |
 | GPTK 1.1 (Wine 7.7)                                                        | No     | Too old for this unixlib bridge model                                                                                                                                                                  |
+
+> [!NOTE]
+> **Builtin vs. app-local Wine compatibility:** Wine 9-based runtimes
+> (`sikarugir-cx-24.0.7` and `3Shain/wine v9.9-mingw`) do not implement
+> `MemoryWineLoadUnixLibByName`, so they require the **builtin** installation
+> lane ([docs/build.md](docs/build.md#install-lane-1-wine-runtime-builtin)).
+> The **app-local** lane requires a Wine build that supports both
+> `MemoryWineLoadUnixLibByName` and a qualified Metal surface path.
 
 
 ## Installation
@@ -149,8 +159,31 @@ WINEDLLOVERRIDES="d3d9=n,b"
 
 Do not use `d3d9=b` — it bypasses the app-local DLLs entirely.
 
-To install dxmt9 into the Wine runtime itself (the builtin lane), or to
-build from source, see [docs/build.md](docs/build.md).
+### Verifying installation
+
+Launch the game with Metal HUD or `Info`-level logging to confirm Wine loaded
+`dxmt9` instead of falling back to WineD3D:
+
+```sh
+MTL_HUD_ENABLED=1 DXMT9_LOG_LEVEL=Info
+```
+
+### Uninstalling (app-local)
+
+Remove `d3d9.dll`, `winemetal_dxmt9.dll`, `winemetal_dxmt9.so`, `libc++.dll`,
+and `libunwind.dll` from `$GAME_DIR` (and remove any `WINEDLLOVERRIDES` you
+added) to restore the Wine prefix's previous D3D9 behavior.
+
+### Online / multiplayer games
+
+Replacing `d3d9.dll` in online or multiplayer games may be flagged as tampering
+by anti-cheat systems and can result in an account ban. **Use at your own
+risk.**
+
+See [Configuration](docs/configuration.md) for user runtime knobs,
+[Troubleshooting](docs/troubleshooting.md) for common fixes and log collection,
+and [docs/build.md](docs/build.md) for the Wine builtin lane and building from
+source.
 
 ## Status
 
