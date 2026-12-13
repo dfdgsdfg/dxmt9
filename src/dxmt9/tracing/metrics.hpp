@@ -1,7 +1,7 @@
 #pragma once
 
 #include "dxmt9_trace.hpp"
-#include "../observations/metadata.hpp"
+#include "observation_metadata.hpp"
 #include <string>
 
 namespace dxmt9::tracing {

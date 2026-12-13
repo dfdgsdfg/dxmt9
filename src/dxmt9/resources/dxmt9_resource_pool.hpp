@@ -152,7 +152,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9_buffer_read_proof.hpp"
 #include "dxmt9_buffer_use_batch.hpp"
-#include "../metal/dxmt9_direct_encode_queue.hpp"
+#include "dxmt9_buffer_upload_types.hpp"
 #include "dxmt9_heap_manager.hpp"
 #include "dxmt9_managed_mutation_lease.hpp"
 #include "dxmt9_mark_reclaim_predicates.hpp"

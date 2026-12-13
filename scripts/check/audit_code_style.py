@@ -52,6 +52,10 @@ METAL_BASE_FORBIDDEN_INCLUDE_RE = re.compile(
 )
 PIPELINE_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*metal/")
 PRESENT_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*metal/")
+RESOURCES_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*metal/")
+TRACING_FORBIDDEN_INCLUDE_RE = re.compile(
+    r"^(?:\.\./)*(?:observations|perf|metal_base|metal|resources|shader|pipeline|present)/"
+)
 OBSERVATIONS_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*perf/")
 DXMT9_FORBIDDEN_D3D9_RE = re.compile(r"^(?:\.\./)*d3d9/(?:pe|core|provider|bridge)/")
 UTIL_FORBIDDEN_INCLUDE_RE = re.compile(
@@ -162,6 +166,14 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
         elif rel.startswith("src/dxmt9/present/") and PRESENT_FORBIDDEN_INCLUDE_RE.search(inc):
             errors.append(
                 f"{rel}: present domain must not include '{inc}' (locks metal<->present cycle broken)"
+            )
+        elif rel.startswith("src/dxmt9/resources/") and RESOURCES_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: resources domain must not include '{inc}' (locks metal<->resources cycle broken)"
+            )
+        elif rel.startswith("src/dxmt9/tracing/") and TRACING_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(
+                f"{rel}: tracing leaf domain must not include '{inc}' (locks tracing<->observations cycle broken)"
             )
         elif rel.startswith("src/dxmt9/observations/") and OBSERVATIONS_FORBIDDEN_INCLUDE_RE.search(inc):
             errors.append(

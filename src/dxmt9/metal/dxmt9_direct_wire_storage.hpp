@@ -2,6 +2,7 @@
 
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9/device_c.h"
+#include "../resources/dxmt9_buffer_upload_types.hpp"
 
 #include <chrono>
 #include <condition_variable>
@@ -118,27 +119,6 @@ struct DirectWireBufferSnapshot {
   std::uint64_t offset = 0, size = 0, contentRevision = 0;
   DirectWireOwner residency;
   std::shared_ptr<void> sharedResidency;
-};
-
-struct DirectBufferUploadCopy {
-  std::shared_ptr<void> backingOwner;
-  std::uint8_t* dst = nullptr;
-  std::uint32_t srcOffset = 0u;
-  std::uint32_t size = 0u;
-};
-
-struct DirectBufferUploadOverride {
-  core::Handle buffer{};
-  std::uint64_t backingIdentity = 0u;
-  std::uint64_t gpuAddress = 0u;
-  std::uint64_t contentsAddress = 0u;
-  std::uint64_t offset = 0u;
-  std::uint64_t dstOffset = 0u;
-  std::uint64_t size = 0u;
-  std::shared_ptr<void> sharedResidency;
-  bool zeroCopyRing = false;
-  bool isSliceOverride = false;
-  bool isDiscard = false;
 };
 
 struct DeferredRingConsumerAdvance {
