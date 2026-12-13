@@ -12,6 +12,7 @@
 #include "../shader/dxmt9_vs_const_banks.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "../metal_base/dxmt9_format_convert.hpp"
+#include "../metal_base/dxmt9_objc_handle.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "../shader/dxmt9_draw_state.hpp"
 #include "../shader/dxmt9_vertex_descriptor.hpp"
@@ -471,7 +472,7 @@ private:
   state::FsVolatile lastFsVolatile_{};
   metal4::Metal4ActiveRecording activeMetal4_{};
   std::uint64_t lastCommittedMetal4Seq_ = 0;
-  void* activeMetal4RenderEncoder_ = nullptr;  // retained id<MTL4RenderCommandEncoder>
+  metal_base::RetainedObjC<metal_base::Mtl4RenderEncoderTag> activeMetal4RenderEncoder_{};
   bool renderPassOpen_ = false;
   std::uint8_t activeColorStorePendingMask_ = 0u;
   std::uint8_t activeColorDiscardMask_ = 0u;
@@ -511,7 +512,7 @@ private:
   static constexpr std::size_t kMaxStageBoundarySamples = 128u;
   struct TimestampHeapPool {
     std::mutex mutex;
-    std::vector<void*> freeList;  // retained id<MTL4CounterHeap>
+    std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>> freeList;
     ~TimestampHeapPool();
   };
   struct TimestampContribution {
@@ -529,9 +530,9 @@ private:
   };
   std::shared_ptr<TimestampHeapPool> timestampHeapPool_ = std::make_shared<TimestampHeapPool>();
   void* activeCbTimestampHeap_ =
-      nullptr;  // retained id<MTL4CounterHeap> owned by cbTimestampHeaps_
+      nullptr;  // non-owning pointer into cbTimestampHeaps_
   std::size_t activeCbTimestampNextSlot_ = 0u;
-  std::vector<void*> cbTimestampHeaps_;
+  std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>> cbTimestampHeaps_;
   std::vector<TimestampContribution> timestampContributions_;
   std::vector<StageBoundarySample> stageBoundarySamples_;
   void* activePassStageHeap_ = nullptr;
@@ -545,7 +546,8 @@ private:
   void beginStageBoundaryTimestamp(void* renderEncoder4, std::uint32_t stageKind) noexcept;
   void endStageBoundaryTimestamp(void* renderEncoder4, std::uint32_t stageKind) noexcept;
   static void resolveTimestampContributions(
-      const std::shared_ptr<TimestampHeapPool>& pool, std::vector<void*>&& heaps,
+      const std::shared_ptr<TimestampHeapPool>& pool,
+      std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>>&& heaps,
       const std::vector<TimestampContribution>& contributions,
       const std::vector<StageBoundarySample>& stageSamples, std::uint64_t queueOwner,
       std::uint64_t seq, std::uint64_t cbTraceId, std::uint64_t traceGeneration,
@@ -603,12 +605,13 @@ private:
                             const resources::SurfaceRecord& dst, const core::Rect& from,
                             const core::Rect& to, bool resolve = false);
 
-  void* activeMetal4ComputeEncoder_ = nullptr;  // retained id<MTL4ComputeCommandEncoder>
+  metal_base::RetainedObjC<metal_base::Mtl4ComputeEncoderTag> activeMetal4ComputeEncoder_{};
   std::vector<std::uint64_t> activeComputeWrittenTextures_;
   std::vector<std::uint64_t> activeComputeReadTextures_;
-  std::array<void*, CbHazardTracker::kFencePoolSize> fencePool_{};  // retained id<MTLFence>
-  void* reusablePassDesc4_ = nullptr;     // retained MTL4RenderPassDescriptor* (main draw pass)
-  void* reusableAuxPassDesc4_ = nullptr;  // retained MTL4RenderPassDescriptor* (aux passes)
+  std::array<metal_base::RetainedObjC<metal_base::MtlFenceTag>, CbHazardTracker::kFencePoolSize>
+      fencePool_{};
+  metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusablePassDesc4_{};
+  metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusableAuxPassDesc4_{};
   void* acquireFreshAuxPassDesc4() noexcept;
   void clearAuxPassDesc4Attachments() noexcept;
   struct SamplerMaskCacheEntry {
@@ -677,7 +680,7 @@ private:
     std::vector<VisibilityBufferSlice> visBuffers;
     std::vector<TimestampContribution> tsContributions;
     std::vector<StageBoundarySample> stageSamples;
-    std::vector<void*> tsHeaps;
+    std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>> tsHeaps;
     std::vector<resources::Pool::StagingCopy> inlineCopies;
   };
   static constexpr std::size_t kCbCompletionPoolSize = 64u;

@@ -130,6 +130,11 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
             f"{rel}: pure-C++ shader domain must not contain Objective-C++ (.mm/.m) sources"
         )
 
+    if rel.startswith("src/") and not rel.startswith("src/dxmt9/metal_base/") and "(__bridge" in text:
+        errors.append(
+            f"{rel}: scattered (__bridge ...) cast must be centralized in src/dxmt9/metal_base/dxmt9_metal_direct.hpp"
+        )
+
     for match in QUOTED_INCLUDE_RE.finditer(text):
         inc = match.group(1)
         if inc.startswith(("dxmt9/", "d3d9/", "util/", "winemetal/")):

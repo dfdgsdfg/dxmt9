@@ -2,9 +2,11 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_residency_set.hpp"
+#include "../metal_base/dxmt9_metal_direct.hpp"
 
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace dxmt9 {
 
@@ -19,7 +21,7 @@ void ResidencySetTracker::init(WMT::Device device) noexcept {
   }
   if (@available(macOS 15.0, *)) {
     @autoreleasepool {
-      id<MTLDevice> dev = (__bridge id<MTLDevice>)(void*)device.handle;
+      id<MTLDevice> dev = metal_direct::mtlDevice(device);
       if (!dev) {
         return;
       }
@@ -30,26 +32,28 @@ void ResidencySetTracker::init(WMT::Device device) noexcept {
       desc.label = @"dxmt9.queue.static";
       desc.initialCapacity = 256u;
       NSError* error = nil;
-      id<MTLResidencySet> staticSet = [dev newResidencySetWithDescriptor:desc error:&error];
+      auto staticSet = metal_direct::adoptRetainedObjC<metal_base::MtlResidencySetTag>(
+          [dev newResidencySetWithDescriptor:desc error:&error]);
       desc.label = @"dxmt9.queue.transient";
       desc.initialCapacity = 32u;
-      id<MTLResidencySet> transientSet = [dev newResidencySetWithDescriptor:desc error:&error];
+      auto transientSet = metal_direct::adoptRetainedObjC<metal_base::MtlResidencySetTag>(
+          [dev newResidencySetWithDescriptor:desc error:&error]);
       [desc release];
       if (!staticSet || !transientSet) {
-        if (staticSet) [staticSet release];
-        if (transientSet) [transientSet release];
         return;
       }
-      [staticSet commit];
-      [staticSet requestResidency];
-      [transientSet commit];
-      [transientSet requestResidency];
+      id<MTLResidencySet> staticObj = metal_direct::objcGet<id<MTLResidencySet>>(staticSet);
+      id<MTLResidencySet> transientObj = metal_direct::objcGet<id<MTLResidencySet>>(transientSet);
+      [staticObj commit];
+      [staticObj requestResidency];
+      [transientObj commit];
+      [transientObj requestResidency];
 
       std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
-      staticSet_.residencySet = (void*)staticSet;
+      staticSet_.residencySet = std::move(staticSet);
       staticSet_.dirty.store(false, std::memory_order_release);
       staticSet_.hasDeferred.store(false, std::memory_order_release);
-      transientSet_.residencySet = (void*)transientSet;
+      transientSet_.residencySet = std::move(transientSet);
       transientSet_.dirty.store(false, std::memory_order_release);
       transientSet_.hasDeferred.store(false, std::memory_order_release);
       submittedSeq_.store(0u, std::memory_order_release);
@@ -61,20 +65,20 @@ void ResidencySetTracker::init(WMT::Device device) noexcept {
 }
 
 void ResidencySetTracker::shutdown() noexcept {
-  void* rawStatic = nullptr;
-  void* rawTransient = nullptr;
-  std::vector<void*> toRelease;
+  metal_base::RetainedObjC<metal_base::MtlResidencySetTag> rawStatic;
+  metal_base::RetainedObjC<metal_base::MtlResidencySetTag> rawTransient;
+  std::vector<metal_base::RetainedObjC<metal_base::MtlAllocationTag>> toRelease;
   {
     std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
     active_.store(false, std::memory_order_release);
-    auto drain = [&](SetState& s, void*& outRaw) {
+    auto drain = [&](SetState& s,
+                     metal_base::RetainedObjC<metal_base::MtlResidencySetTag>& outRaw) {
       s.dirty.store(false, std::memory_order_release);
       s.hasDeferred.store(false, std::memory_order_release);
-      outRaw = s.residencySet;
-      s.residencySet = nullptr;
+      outRaw = std::move(s.residencySet);
       s.entries.forEachOccupied([&](obj_handle_t, Entry& e) noexcept {
         if (e.retainedAlloc) {
-          toRelease.push_back(e.retainedAlloc);
+          toRelease.push_back(std::move(e.retainedAlloc));
         }
       });
       s.entries.clear();
@@ -89,28 +93,20 @@ void ResidencySetTracker::shutdown() noexcept {
   if (@available(macOS 15.0, *)) {
     @autoreleasepool {
       if (rawStatic) {
-        id<MTLResidencySet> set = (__bridge id<MTLResidencySet>)rawStatic;
+        id<MTLResidencySet> set = metal_direct::objcGet<id<MTLResidencySet>>(rawStatic);
         [set removeAllAllocations];
         [set commit];
         [set endResidency];
       }
       if (rawTransient) {
-        id<MTLResidencySet> set = (__bridge id<MTLResidencySet>)rawTransient;
+        id<MTLResidencySet> set = metal_direct::objcGet<id<MTLResidencySet>>(rawTransient);
         [set removeAllAllocations];
         [set commit];
         [set endResidency];
       }
-      for (void* p : toRelease) {
-        if (p) {
-          [(__bridge id<MTLAllocation>)p release];
-        }
-      }
-      if (rawStatic) {
-        [(__bridge id<MTLResidencySet>)rawStatic release];
-      }
-      if (rawTransient) {
-        [(__bridge id<MTLResidencySet>)rawTransient release];
-      }
+      toRelease.clear();
+      rawStatic.reset();
+      rawTransient.reset();
     }
   }
 }
@@ -121,12 +117,12 @@ void ResidencySetTracker::attachToMetal4Queue(void* mtl4Queue) noexcept {
   }
   if (@available(macOS 26.0, *)) {
     std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
-    id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)mtl4Queue;
+    id<MTL4CommandQueue> q = metal_direct::objcCast<id<MTL4CommandQueue>>(mtl4Queue);
     if (staticSet_.residencySet) {
-      [q addResidencySet:(__bridge id<MTLResidencySet>)staticSet_.residencySet];
+      [q addResidencySet:metal_direct::objcGet<id<MTLResidencySet>>(staticSet_.residencySet)];
     }
     if (transientSet_.residencySet) {
-      [q addResidencySet:(__bridge id<MTLResidencySet>)transientSet_.residencySet];
+      [q addResidencySet:metal_direct::objcGet<id<MTLResidencySet>>(transientSet_.residencySet)];
     }
   }
 }
@@ -137,12 +133,12 @@ void ResidencySetTracker::detachFromMetal4Queue(void* mtl4Queue) noexcept {
   }
   if (@available(macOS 26.0, *)) {
     std::scoped_lock lock(staticSet_.mutex, transientSet_.mutex);
-    id<MTL4CommandQueue> q = (__bridge id<MTL4CommandQueue>)mtl4Queue;
+    id<MTL4CommandQueue> q = metal_direct::objcCast<id<MTL4CommandQueue>>(mtl4Queue);
     if (staticSet_.residencySet) {
-      [q removeResidencySet:(__bridge id<MTLResidencySet>)staticSet_.residencySet];
+      [q removeResidencySet:metal_direct::objcGet<id<MTLResidencySet>>(staticSet_.residencySet)];
     }
     if (transientSet_.residencySet) {
-      [q removeResidencySet:(__bridge id<MTLResidencySet>)transientSet_.residencySet];
+      [q removeResidencySet:metal_direct::objcGet<id<MTLResidencySet>>(transientSet_.residencySet)];
     }
   }
 }
@@ -152,7 +148,7 @@ void ResidencySetTracker::addToSet(SetState& s, obj_handle_t allocHandle) noexce
     return;
   }
   if (@available(macOS 15.0, *)) {
-    void* cancelledRetain = nullptr;
+    metal_base::RetainedObjC<metal_base::MtlAllocationTag> cancelledRetain;
     {
       std::lock_guard lock(s.mutex);
       if (!s.residencySet) {
@@ -160,13 +156,12 @@ void ResidencySetTracker::addToSet(SetState& s, obj_handle_t allocHandle) noexce
       }
       auto& entry = s.entries.findOrInsert(allocHandle);
       if (entry.refCount == 0u) {
-        if (entry.retainedAlloc != nullptr) {
-          cancelledRetain = entry.retainedAlloc;
-          entry.retainedAlloc = nullptr;
+        if (entry.retainedAlloc) {
+          cancelledRetain = std::move(entry.retainedAlloc);
           entry.retireAfterSeq = 0u;
         } else {
-          id<MTLResidencySet> set = (__bridge id<MTLResidencySet>)s.residencySet;
-          id<MTLAllocation> alloc = (__bridge id<MTLAllocation>)(void*)allocHandle;
+          id<MTLResidencySet> set = metal_direct::objcGet<id<MTLResidencySet>>(s.residencySet);
+          id<MTLAllocation> alloc = metal_direct::objcCast<id<MTLAllocation>>(allocHandle);
           [set addAllocation:alloc];
           s.dirty.store(true, std::memory_order_release);
         }
@@ -175,7 +170,7 @@ void ResidencySetTracker::addToSet(SetState& s, obj_handle_t allocHandle) noexce
     }
     if (cancelledRetain) {
       @autoreleasepool {
-        [(__bridge id<MTLAllocation>)cancelledRetain release];
+        cancelledRetain.reset();
       }
     }
   }
@@ -195,8 +190,8 @@ void ResidencySetTracker::removeFromSet(SetState& s, obj_handle_t allocHandle) n
       return;
     }
     if (--entry->refCount == 0u) {
-      id<MTLAllocation> alloc = (__bridge id<MTLAllocation>)(void*)allocHandle;
-      entry->retainedAlloc = (void*)[alloc retain];
+      id<MTLAllocation> alloc = metal_direct::objcCast<id<MTLAllocation>>(allocHandle);
+      entry->retainedAlloc = metal_direct::retainObjC<metal_base::MtlAllocationTag>(alloc);
       entry->retireAfterSeq = currentRetireWatermark();
       if (!entry->inDeferredList) {
         entry->inDeferredList = true;
@@ -223,7 +218,9 @@ void ResidencySetTracker::removeTransientAllocation(obj_handle_t allocHandle) no
   removeFromSet(transientSet_, allocHandle);
 }
 
-void ResidencySetTracker::commitSetLocked(SetState& s, std::vector<void*>& toRelease) noexcept {
+void ResidencySetTracker::commitSetLocked(
+    SetState& s,
+    std::vector<metal_base::RetainedObjC<metal_base::MtlAllocationTag>>& toRelease) noexcept {
   if (!s.dirty.load(std::memory_order_acquire) && !s.hasDeferred.load(std::memory_order_acquire)) {
     return;
   }
@@ -233,15 +230,14 @@ void ResidencySetTracker::commitSetLocked(SetState& s, std::vector<void*>& toRel
       s.hasDeferred.store(false, std::memory_order_release);
       s.entries.forEachOccupied([&](obj_handle_t, Entry& e) noexcept {
         if (e.retainedAlloc) {
-          toRelease.push_back(e.retainedAlloc);
-          e.retainedAlloc = nullptr;
+          toRelease.push_back(std::move(e.retainedAlloc));
         }
       });
       s.entries.clear();
       s.deferredHandles.clear();
       return;
     }
-    id<MTLResidencySet> set = (__bridge id<MTLResidencySet>)s.residencySet;
+    id<MTLResidencySet> set = metal_direct::objcGet<id<MTLResidencySet>>(s.residencySet);
     bool needCommit = s.dirty.exchange(false, std::memory_order_acq_rel);
     if (!s.deferredHandles.empty()) {
       const std::uint64_t completed = completedSeq_.load(std::memory_order_acquire);
@@ -252,14 +248,14 @@ void ResidencySetTracker::commitSetLocked(SetState& s, std::vector<void*>& toRel
         if (!entry) {
           continue;
         }
-        if (entry->refCount > 0u || entry->retainedAlloc == nullptr) {
+        if (entry->refCount > 0u || !entry->retainedAlloc) {
           entry->inDeferredList = false;
           continue;
         }
         if (entry->retireAfterSeq <= completed) {
-          id<MTLAllocation> alloc = (__bridge id<MTLAllocation>)entry->retainedAlloc;
+          id<MTLAllocation> alloc = metal_direct::objcGet<id<MTLAllocation>>(entry->retainedAlloc);
           [set removeAllocation:alloc];
-          toRelease.push_back(entry->retainedAlloc);
+          toRelease.push_back(std::move(entry->retainedAlloc));
           s.entries.erase(h);
           needCommit = true;
         } else {
@@ -289,7 +285,7 @@ void ResidencySetTracker::commitIfDirty() noexcept {
     return;
   }
   if (@available(macOS 15.0, *)) {
-    thread_local std::vector<void*> toRelease;
+    thread_local std::vector<metal_base::RetainedObjC<metal_base::MtlAllocationTag>> toRelease;
     toRelease.clear();
     if (staticNeedsWork) {
       std::lock_guard lock(staticSet_.mutex);
@@ -301,13 +297,8 @@ void ResidencySetTracker::commitIfDirty() noexcept {
     }
     if (!toRelease.empty()) {
       @autoreleasepool {
-        for (void* p : toRelease) {
-          if (p) {
-            [(__bridge id<MTLAllocation>)p release];
-          }
-        }
+        toRelease.clear();
       }
-      toRelease.clear();
     }
   }
 }

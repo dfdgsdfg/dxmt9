@@ -130,7 +130,7 @@ Metal4CompilerBundle* getOrCreateMetal4CompilerBundle(id<MTLDevice> mtlDevice) {
   }
   static std::mutex bundleMutex;
   static std::unordered_map<const void*, Metal4CompilerBundle*> bundles;
-  const void* key = (__bridge const void*)mtlDevice;
+  const void* key = metal_direct::objcConstRawPtr(mtlDevice);
   {
     std::lock_guard lock(bundleMutex);
     if (auto it = bundles.find(key); it != bundles.end()) {
@@ -245,7 +245,8 @@ API_AVAILABLE(macos(26.0))
 std::vector<id<MTL4Archive>> lookupDeltaArchives(id<MTL4Archive> base) {
   if (!base) return {};
   std::lock_guard lock(deltaArchiveMutex());
-  if (auto it = deltaArchiveMap().find((__bridge const void*)base); it != deltaArchiveMap().end()) {
+  if (auto it = deltaArchiveMap().find(metal_direct::objcConstRawPtr(base));
+      it != deltaArchiveMap().end()) {
     return it->second;
   }
   return {};
@@ -418,7 +419,7 @@ id<MTLRenderPipelineState> tryLookupMetal4Archive(WMT::Archive archive,
   if (!archive || !desc) {
     return nil;
   }
-  id<MTL4Archive> base = (__bridge id<MTL4Archive>)(void*)archive.handle;
+  id<MTL4Archive> base = metal_direct::objcCast<id<MTL4Archive>>(archive.handle);
   if (!base) {
     return nil;
   }
@@ -444,7 +445,7 @@ MTL4CompilerTaskOptions* makeTaskOptionsForArchive(WMT::Archive archive) {
   if (!archive) {
     return nil;
   }
-  id<MTL4Archive> base = (__bridge id<MTL4Archive>)(void*)archive.handle;
+  id<MTL4Archive> base = metal_direct::objcCast<id<MTL4Archive>>(archive.handle);
   if (!base) {
     return nil;
   }
@@ -621,7 +622,7 @@ std::expected<WMT::Reference<WMT::Archive>, ArchiveLoadError> loadMetal4Archive(
       }
       if (!loadedDeltas.empty()) {
         std::lock_guard lock(deltaArchiveMutex());
-        auto& vec = deltaArchiveMap()[(__bridge const void*)base];
+        auto& vec = deltaArchiveMap()[metal_direct::objcConstRawPtr(base)];
         for (id<MTL4Archive> prev : vec) {
           if (prev) [prev release];
         }
@@ -642,7 +643,8 @@ void releaseMetal4ArchiveDeltas(WMT::Archive base) noexcept {
     {
       std::lock_guard lock(deltaArchiveMutex());
       auto& map = deltaArchiveMap();
-      if (auto it = map.find((__bridge const void*)(void*)base.handle); it != map.end()) {
+      if (auto it = map.find(metal_direct::objcConstRawPtr(metal_direct::objcCast<id>(base.handle)));
+          it != map.end()) {
         toRelease = std::move(it->second);
         map.erase(it);
       }

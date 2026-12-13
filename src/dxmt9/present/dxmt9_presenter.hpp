@@ -15,6 +15,7 @@
 #include "../resources/dxmt9_resource_pool.hpp"
 #include "dxmt9/core.hpp"
 #include "../metal_base/dxmt9_metal_handle.hpp"
+#include "../metal_base/dxmt9_objc_handle.hpp"
 
 #include <cstdint>
 #include <atomic>
@@ -389,7 +390,7 @@ private:
   // Borrowed from DeviceImpl; used by the async pipeline builder.
   WMT::Reference<WMT::Archive>* archive_ = nullptr;
   const std::string* archivePath_ = nullptr;
-  void* reusablePresentPassDesc4_ = nullptr;  // retained MTL4RenderPassDescriptor*
+  metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusablePresentPassDesc4_{};
 };
 
 // Orchestrates a present: resolves the source surface via `pool`, applies

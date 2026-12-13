@@ -151,7 +151,7 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
   if (!rec.valid()) return;
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      id<MTL4CommandBuffer> cb4 = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
       id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
       if (!comp) {
         m4->abortCommandBuffer(rec);
@@ -439,7 +439,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   bool ok = false;
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+      id<MTL4CommandBuffer> cb4 = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
       bool encodeOk = (cb4 != nil);
       id<MTL4ComputeCommandEncoder> comp = nil;
       bool needInitialQueueBarrier = true;

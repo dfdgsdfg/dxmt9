@@ -278,10 +278,14 @@ type contracts, so the question of cost never reaches the call site.
 - **Explicit MRC policy:** `.mm` targets compile without `-fobjc-arc` (MRC). Do
   not mix raw `(void*)` casts with ARC `(__bridge ...)` annotations in the same
   file or expression, and do not add unused ARC helper macros; centralize
-  `WMT::` ↔ ObjC handle bridging in `src/dxmt9/dxmt9_metal_direct.hpp`.
+  ObjC handle bridging and `(__bridge ...)` casts inside
+  `src/dxmt9/metal_base/dxmt9_metal_direct.hpp`.
 - **RAII over raw `void*`:** do not add raw `void*` members owning retained
-  Objective-C objects with manual destructor `release` calls; wrap ownership in
-  `WMT::Reference` or a small typed RAII holder.
+  Objective-C objects with manual destructor `release` calls; wrap new ObjC++
+  ownership in `dxmt9::metal_base::RetainedObjC<Tag>`
+  (`src/dxmt9/metal_base/dxmt9_objc_handle.hpp`). Legacy `WMT::*` handles
+  (`src/dxmt9/metal_base/dxmt9_metal_handle.hpp`) are frozen during WMT
+  decommission and must not be expanded with new Metal 4 handle types.
 - **Thin ObjC++ surface:** avoid defining Objective-C classes
   (`@interface`/`@implementation`) in the runtime; keep pure logic in C++
   translation units.
