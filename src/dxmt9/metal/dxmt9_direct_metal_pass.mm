@@ -1394,10 +1394,15 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
 
     const bool elided = ((plan.elidedStorePhysicalMask & static_cast<std::uint8_t>(1u << p)) != 0u) ||
                         !plan.physicalLiveAfterChain[p];
-    const bool allowDontCareLoad = (s->undefinedAspectMask & 1u) != 0u;
+    const bool fullscreenOverwrite =
+        ((mergedHints.colorLoadDontCareMask & static_cast<std::uint8_t>(1u << p)) != 0u);
+    const bool allowDontCareLoad = ((s->undefinedAspectMask & 1u) != 0u) || fullscreenOverwrite;
     const MTLLoadAction loadAction =
         clearing ? MTLLoadActionClear
                  : (allowDontCareLoad ? MTLLoadActionDontCare : MTLLoadActionLoad);
+    if (countersEnabled_ && loadAction == MTLLoadActionDontCare) {
+      perf::countRenderPassLoadActionColorDontCare(fullscreenOverwrite);
+    }
     const MTLStoreAction storeAction = elided ? MTLStoreActionDontCare : MTLStoreActionStore;
     const bool needPrivate = (loadAction == MTLLoadActionLoad || storeAction == MTLStoreActionStore);
     if (s->isMemoryless && needPrivate) {

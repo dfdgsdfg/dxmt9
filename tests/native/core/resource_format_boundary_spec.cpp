@@ -933,8 +933,8 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
           "D24X8 D3DFORMAT maps to core");
   check(!dxmt9::convert::formatHasStencilAspect(Format::D24X8),
         "D24X8 has no stencil aspect even when storage fallback may include one");
-  checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, noDepth24),
-          WMTPixelFormatDepth32Float_Stencil8, "D24X8 follows D24S8 fallback storage policy");
+  checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, noDepth24), WMTPixelFormatDepth32Float,
+          "D24X8 falls back to depth-only Depth32Float on Apple Silicon");
 
   const auto dsPublic = surfaceDesc(depth.get(), "depth-stencil public desc");
   checkEq(dsPublic.format, kD3DFmtD24S8, "depth-stencil public format");

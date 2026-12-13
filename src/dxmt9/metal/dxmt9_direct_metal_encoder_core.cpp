@@ -1204,11 +1204,80 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                 }
               }
 
+              // Compute proven fullscreen opaque overwrite masks per fused subpass so
+              // physical attachments whose first writer overwrites 100% of pixels get
+              // MTLLoadActionDontCare and feed CrossFrameTransientLedger::noteFullClear
+              // instead of poisoning everReadBeforeClear via MTLLoadActionLoad.
+              std::array<std::uint8_t, kMaxFusedSubpasses> stageOverwriteMasks{};
+              for (std::uint8_t sp = 0u; sp < bestLen; ++sp) {
+                const std::uint16_t origIdx = activeOrder.order[pos + sp];
+                const auto& ev = islandEvents[origIdx];
+                if (!passEntryStatePool_[origIdx]) continue;
+                inspectState.copyLogicalStateFrom(*passEntryStatePool_[origIdx]);
+                for (std::uint32_t r = ev.firstSegmentRecordIndex; r < ev.endSegmentRecordIndex;
+                     ++r) {
+                  const auto rec = load<D9CCommandChunkWireRecordHeader>(
+                      chunk.slab.data() + header.recordTableOffset +
+                      r * sizeof(D9CCommandChunkWireRecordHeader));
+                  const std::span<const std::byte> pay(
+                      chunk.slab.data() + header.payloadArenaOffset + rec.payloadOffset,
+                      rec.payloadSize);
+                  const auto rKind = classifyDirectWireOpcode(rec.type);
+                  if (rKind == DirectWireOpcodeClass::ConstantUpload) {
+                    if (!inspectState.applyConstantRecord(rec.type, pay)) break;
+                    continue;
+                  }
+                  if (rKind == DirectWireOpcodeClass::ApplyState ||
+                      rKind == DirectWireOpcodeClass::Draw) {
+                    const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
+                    if (!inspectState.applyValidatedSparseSections(
+                            pay, std::span<const DirectWireHandleRef>(chunk.handles),
+                            (dr.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0))
+                      break;
+                    if (rKind == DirectWireOpcodeClass::Draw) {
+                      std::span<const std::byte> upV, upI;
+                      if (rec.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+                          rec.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+                        extractUpSpans(dr, pay, upV, upI);
+                      }
+                      stageOverwriteMasks[sp] = ops.computeFullscreenOpaqueOverwriteMask(
+                          inspectState, rec.type, dr, chunk.bufferSnapshots, upV, upI,
+                          bestClears[sp].has_value() ? &*bestClears[sp] : nullptr);
+                      break;
+                    }
+                  }
+                }
+              }
+              std::uint8_t physOverwriteMask = 0u;
+              for (std::uint8_t p = 0u; p < bestPlan.physicalColorCount; ++p) {
+                for (std::uint8_t sp = 0u; sp < bestPlan.stageCount; ++sp) {
+                  bool writtenHere = false;
+                  for (std::uint8_t l = 0u; l < 4u; ++l) {
+                    if (bestPlan.logicalToPhysical[sp][l] == p) {
+                      writtenHere = true;
+                      const bool stageClearing =
+                          bestClears[sp].has_value() && (bestClears[sp]->aspects & 1u) != 0u &&
+                          bestClears[sp]->renderTargets[l] ==
+                              core::Handle{bestPlan.physicalRtHandles[p]};
+                      if (!stageClearing &&
+                          (stageOverwriteMasks[sp] & static_cast<std::uint8_t>(1u << l)) != 0u) {
+                        physOverwriteMask |= static_cast<std::uint8_t>(1u << p);
+                      }
+                      break;
+                    }
+                  }
+                  if (writtenHere) break;
+                }
+              }
+              mergedHints.colorLoadDontCareMask = physOverwriteMask;
+
               ActivePassWriteTextures writes{};
               bool stencilAttached = false;
               bool depthAttached = false;
               if (ops.openFusedSubpassRenderPass(bestPlan, bestClears, sharedDs, mergedHints,
                                                  writes, stencilAttached, &depthAttached)) {
+                result.fullscreenOverwriteDontCareLoads +=
+                    static_cast<std::uint32_t>(std::popcount(physOverwriteMask));
                 std::array<core::Handle, 4> sub0Rts{};
                 for (std::uint8_t s = 0u; s < 4u; ++s) {
                   sub0Rts[s] = core::Handle{ev0.rtHandles[s]};

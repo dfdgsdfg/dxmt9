@@ -151,12 +151,18 @@ WMTPixelFormat toPixelFormat(Format format, const core::BackendLimits& limits) {
     case Format::BC5:
       return WMTPixelFormatBC5_RGUnorm;
     case Format::D24S8:
-    case Format::D24X8:
       if (limits.supportsDepth24Stencil8) {
         return WMTPixelFormatDepth24Unorm_Stencil8;
       }
       return limits.supportsDepth32FloatStencil8 ? WMTPixelFormatDepth32Float_Stencil8
                                                  : WMTPixelFormatDepth32Float;
+    case Format::D24X8:
+      // D24X8 has no stencil aspect (X8 is unused padding). On Apple Silicon
+      // (supportsDepth24Stencil8 == false), back it with 4-byte Depth32Float
+      // rather than 8-byte Depth32Float_Stencil8 (matching D9VK) to halve
+      // shadow-map VRAM and read/write bandwidth.
+      return limits.supportsDepth24Stencil8 ? WMTPixelFormatDepth24Unorm_Stencil8
+                                            : WMTPixelFormatDepth32Float;
     case Format::D16:
     case Format::D16_LOCKABLE:
     case Format::DF16:
