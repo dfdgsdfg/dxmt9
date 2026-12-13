@@ -27,6 +27,7 @@ pe_retainer_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
+    dxmt9_util_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
 )
@@ -428,7 +429,7 @@ test('dxmt9-draw-parent-completion-spec', draw_parent_completion_spec)
 
 tracing_batch_spec = executable(
   'dxmt9-tracing-batch-spec', 'tracing_batch_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc, dxmt9_util_internal_inc],
 )
 test('dxmt9-tracing-batch-spec', tracing_batch_spec)
 

@@ -6,6 +6,7 @@
 
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9/core_snapshots.hpp"
+#include "config/config.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -39,10 +40,7 @@ inline std::uint32_t backBufferLatencyCap(std::uint32_t backBufferCount) {
 
 // Read-once resolver for DXMT9_CAP_FRAME_LATENCY_TO_BACKBUFFERS.
 inline bool capFrameLatencyToBackBuffers() {
-  static const bool enabled = [] {
-    const char* env = std::getenv("DXMT9_CAP_FRAME_LATENCY_TO_BACKBUFFERS");
-    return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-  }();
+  static const bool enabled = util::getenvFlag("DXMT9_CAP_FRAME_LATENCY_TO_BACKBUFFERS");
   return enabled;
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "config/config.hpp"
+
 #include <algorithm>
 #include <condition_variable>
 #include <cstddef>
@@ -47,14 +49,8 @@ enum class SchedulerKeyState : std::uint8_t {
 };
 
 inline std::size_t resolveCompileWorkerCount() noexcept {
-  std::size_t workers = 0u;
-  if (const char* env = std::getenv("DXMT9_PSO_COMPILE_THREADS"); env && env[0] != '\0') {
-    char* end = nullptr;
-    const auto parsed = std::strtoull(env, &end, 10);
-    if (end != env) {
-      workers = static_cast<std::size_t>(parsed);
-    }
-  }
+  std::size_t workers = static_cast<std::size_t>(
+      dxmt9::util::getenvU64("DXMT9_PSO_COMPILE_THREADS").value_or(0ull));
   if (workers == 0u) {
     const auto hw = std::thread::hardware_concurrency();
     workers = hw == 0u ? 2u : std::min<std::size_t>(4u, std::max<std::size_t>(2u, hw / 2u));
@@ -63,12 +59,8 @@ inline std::size_t resolveCompileWorkerCount() noexcept {
 }
 
 inline std::size_t resolvePrefetchCapFromEnv(std::size_t defaultCap = 16u) noexcept {
-  if (const char* env = std::getenv("DXMT9_PSO_PREFETCH_CAP"); env && env[0] != '\0') {
-    char* end = nullptr;
-    const auto parsed = std::strtoull(env, &end, 10);
-    if (end != env) {
-      return static_cast<std::size_t>(parsed);
-    }
+  if (const auto parsed = dxmt9::util::getenvU64("DXMT9_PSO_PREFETCH_CAP")) {
+    return static_cast<std::size_t>(*parsed);
   }
   return defaultCap;
 }

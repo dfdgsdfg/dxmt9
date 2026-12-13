@@ -4,6 +4,7 @@
 #include "dxmt9_metal_async_compile.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
+#include "config/config.hpp"
 #include "log/log.hpp"
 
 #include <condition_variable>
@@ -21,11 +22,6 @@
 namespace dxmt9::metal_async {
 
 namespace {
-
-bool envFlag(const char* name) noexcept {
-  const char* env = std::getenv(name);
-  return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-}
 
 bool regularFileExists(const std::string& path) noexcept {
   if (path.empty()) return false;
@@ -495,9 +491,9 @@ struct AsyncLibContext {
 
 bool useDirectAsyncMetalCompile() noexcept {
   static const bool enabled =
-      !envFlag("DXMT9_SYNC_PSO_COMPILE") && !envFlag("MTL_CAPTURE_ENABLED") &&
-      !envFlag("METAL_CAPTURE_ENABLED") && !envFlag("DXMT9_TRACE_PIPELINE_BUILD") &&
-      !envFlag("DXMT9_TRACE_QUEUE") && !envFlag("DXMT9_DUMP_SHADER_DIR");
+      !util::getenvFlag("DXMT9_SYNC_PSO_COMPILE") && !util::getenvFlag("MTL_CAPTURE_ENABLED") &&
+      !util::getenvFlag("METAL_CAPTURE_ENABLED") && !util::getenvFlag("DXMT9_TRACE_PIPELINE_BUILD") &&
+      !util::getenvFlag("DXMT9_TRACE_QUEUE") && !util::getenvFlag("DXMT9_DUMP_SHADER_DIR");
   return enabled;
 }
 

@@ -82,7 +82,7 @@ HRESULT D3D9DeviceImpl::setRenderStateCore(D3DRENDERSTATETYPE state, DWORD value
     const HRESULT barrierHr = chunkBarrierFlush();
     if (FAILED(barrierHr)) return barrierHr;
   }
-  DXMT_ASSERT(!plan.directOrderedCall());
+  DXMT9_ASSERT(!plan.directOrderedCall());
   if (plan.writeRecorded()) {
     recorderState_.stateBlockTransaction.withRecordingWriter(
         [&](auto& writer) noexcept { writer.renderStates().set(renderKey, value); });
@@ -171,7 +171,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTextureStageState(DWORD stage,
     const HRESULT barrierHr = chunkBarrierFlush();
     if (FAILED(barrierHr)) return barrierHr;
   }
-  DXMT_ASSERT(!plan.directOrderedCall());
+  DXMT9_ASSERT(!plan.directOrderedCall());
   if (plan.writeRecorded()) {
     recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
       writer.textureStageStates().set(stageKey, typeKey, value);
@@ -237,7 +237,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetSamplerState(DWORD sampler, D3DSAMP
     const HRESULT barrierHr = chunkBarrierFlush();
     if (FAILED(barrierHr)) return barrierHr;
   }
-  DXMT_ASSERT(!plan.directOrderedCall());
+  DXMT9_ASSERT(!plan.directOrderedCall());
   if (plan.writeRecorded()) {
     recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
       writer.samplerStates().set(samplerIndexKeyVal, stateTypeKeyVal, value);

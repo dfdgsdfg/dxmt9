@@ -165,7 +165,7 @@ Device::~Device() {
   completeUpTo(submittedSequenceId_);
   // SeqIdSafety / drain-before-teardown: pending work is drained before the
   // default-pool resources are invalidated.
-  DXMT_ASSERT(completedSequenceId_ == submittedSequenceId_);
+  DXMT9_ASSERT(completedSequenceId_ == submittedSequenceId_);
   invalidateDefaultPoolResources();
 }
 
@@ -225,7 +225,7 @@ HResult Device::presentEx(const Rect* sourceRect, const Rect* destRect,
   ++presentCount_;
   maybeCaptureExperimentFrame();
   // SeqIdSafety: a completed present must not outrun the submitted sequence.
-  DXMT_ASSERT(completedSequenceId_ == submittedSequenceId_);
+  DXMT9_ASSERT(completedSequenceId_ == submittedSequenceId_);
   return D3D_OK;
 }
 
@@ -271,7 +271,7 @@ HResult Device::resetValidated(const PresentParameters& params) {
   completeUpTo(submittedSequenceId_);
   // Drain-before-teardown: Reset waits for queued work to drain before
   // invalidating default-pool resources.
-  DXMT_ASSERT(completedSequenceId_ == submittedSequenceId_);
+  DXMT9_ASSERT(completedSequenceId_ == submittedSequenceId_);
   invalidateDefaultPoolResources();
   state_.reset();
   for (auto& chain : swapChains_) {
@@ -380,7 +380,7 @@ HResult Device::submitPresentInternal(const SwapDesc& desc) {
   ++submittedSequenceId_;
   // SeqIdSafety: a submission can advance the current sequence, but never
   // below the completed sequence.
-  DXMT_ASSERT(submittedSequenceId_ >= completedSequenceId_);
+  DXMT9_ASSERT(submittedSequenceId_ >= completedSequenceId_);
   return D3D_OK;
 }
 

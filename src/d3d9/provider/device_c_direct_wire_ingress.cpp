@@ -102,10 +102,7 @@ struct ScratchScope {
 using QueryIssueBatch = std::vector<std::pair<std::shared_ptr<D9CQueryPollState>, std::uint64_t>>;
 
 bool validateInternalChunksEnabled() noexcept {
-  static const bool enabled = []() {
-    const char* env = std::getenv("DXMT9_VALIDATE_INTERNAL_CHUNKS");
-    return env != nullptr && env[0] == '1' && env[1] == '\0';
-  }();
+  static const bool enabled = dxmt9::util::getenvEquals("DXMT9_VALIDATE_INTERNAL_CHUNKS", "1");
   return enabled;
 }
 

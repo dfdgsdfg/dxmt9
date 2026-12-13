@@ -4,6 +4,7 @@
 #include "dxmt9_perf_counters_internal.hpp"
 #include "dxmt9_process_memory_observer.hpp"
 
+#include "config/config.hpp"
 #include "dxmt9/core.hpp"
 
 #include <array>
@@ -38,50 +39,24 @@ using detail::PercentileRing;
 namespace {
 
 bool enabledFlag() {
-  static const bool value = [] {
-    const char* env = std::getenv("DXMT9_PERF_COUNTERS");
-    return env && env[0] != '\0' && env[0] != '0';
-  }();
+  static const bool value = util::getenvFlag("DXMT9_PERF_COUNTERS");
   return value;
 }
 
 bool psoCacheDiagnosticsFlag() {
-  static const bool value = [] {
-    const char* env = std::getenv("DXMT9_PERF_PSO_CACHE_DIAGNOSTICS");
-    return env && env[0] != '\0' && env[0] != '0';
-  }();
+  static const bool value = util::getenvFlag("DXMT9_PERF_PSO_CACHE_DIAGNOSTICS");
   return value;
 }
 
 std::uint64_t periodicPresentInterval() {
-  static const std::uint64_t value = [] {
-    const char* env = std::getenv("DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS");
-    if (!env || env[0] == '\0' || env[0] == '0') {
-      return 0ull;
-    }
-    char* end = nullptr;
-    const auto parsed = std::strtoull(env, &end, 10);
-    return end != env ? parsed : 0ull;
-  }();
+  static const std::uint64_t value =
+      util::getenvU64("DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS").value_or(0ull);
   return value;
 }
 
 std::uint64_t processMemoryPresentInterval() {
-  static const std::uint64_t value = [] {
-    const char* env = std::getenv("DXMT9_PERF_PROCESS_MEMORY_PRESENTS");
-    if (!env || env[0] == '\0' || env[0] == '0') {
-      return 0ull;
-    }
-    for (const char* c = env; *c != '\0'; ++c) {
-      if (*c < '0' || *c > '9') {
-        return 0ull;
-      }
-    }
-    errno = 0;
-    char* end = nullptr;
-    const auto parsed = std::strtoull(env, &end, 10);
-    return end != env && *end == '\0' && errno != ERANGE ? parsed : 0ull;
-  }();
+  static const std::uint64_t value =
+      util::getenvU64("DXMT9_PERF_PROCESS_MEMORY_PRESENTS").value_or(0ull);
   return value;
 }
 

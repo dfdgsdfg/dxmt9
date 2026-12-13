@@ -99,29 +99,13 @@ void logCapabilities(const DeviceCapabilities& caps) {
       caps.counterSamplingAtTileDispatchBoundary ? 1 : 0);
 }
 
-std::optional<std::uint32_t> envU32(const char* name) {
-  const char* value = std::getenv(name);
-  if (!value || value[0] == '\0') {
-    return std::nullopt;
-  }
-  char* end = nullptr;
-  const unsigned long parsed = std::strtoul(value, &end, 10);
-  if (end == value) {
-    return std::nullopt;
-  }
-  if (parsed > std::numeric_limits<std::uint32_t>::max()) {
-    return std::numeric_limits<std::uint32_t>::max();
-  }
-  return static_cast<std::uint32_t>(parsed);
-}
-
 std::uint32_t normalizeMaxFrameLatency(std::uint32_t latency) {
   return latency == 0 ? core::kDefaultFrameLatency : std::min(latency, core::kMaxFrameLatency);
 }
 
 std::uint32_t effectiveMaxFrameLatency(std::uint32_t latency) {
   static const std::optional<std::uint32_t> override = [] {
-    const auto value = envU32("DXMT9_MAX_FRAME_LATENCY");
+    const auto value = util::getenvU32("DXMT9_MAX_FRAME_LATENCY");
     if (!value) {
       return std::optional<std::uint32_t>{};
     }

@@ -84,7 +84,7 @@ For each run, retain and inspect:
 jq '{status,returncode,timed_out,performance,profile,wine,wsi,
     staged_build,failures,dxmt9_perf_counters,dxmt9_pe_recorder_counters}' \
   experiments/output/app-d3d9-sfiv-benchmark-<suffix>/result.json
-rg -n '\[dxmt9-perf-frame\]|gpu_command_buffer_errors|DXMT_ASSERT|validation error' \
+rg -n '\[dxmt9-perf-frame\]|gpu_command_buffer_errors|DXMT9_ASSERT|validation error' \
   experiments/output/app-d3d9-sfiv-benchmark-<suffix>/dxmt9.log
 ```
 

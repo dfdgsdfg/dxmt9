@@ -22,7 +22,7 @@ Each experiment is a launcher script that:
 2. Runs the application for a fixed number of frames or wall-clock seconds
 3. Captures a screenshot at a fixed point
 4. Compares the screenshot against the reference image (SSIM)
-5. Checks Metal validation layer output and `DXMT_ASSERT` log for errors
+5. Checks Metal validation layer output and `DXMT9_ASSERT` log for errors
 
 ```mermaid
 graph LR
@@ -31,7 +31,7 @@ graph LR
         RUN["Run app for N frames"]
         SHOT["Capture screenshot"]
         CMP["SSIM vs reference\n≥ 0.90 = pass"]
-        LOG["Check Metal validation\n+ DXMT_ASSERT log"]
+        LOG["Check Metal validation\n+ DXMT9_ASSERT log"]
     end
 
     INJECT --> RUN --> SHOT --> CMP
@@ -107,7 +107,7 @@ experiments/output/<app-name>/
 ├── reference.png       Expected screenshot (symlink)
 ├── diff.png            Highlighted difference image
 ├── ssim.txt            SSIM score
-└── dxmt9.log           DXMT_ASSERT + Metal validation output
+└── dxmt9.log           DXMT9_ASSERT + Metal validation output
 ```
 
 The diff image uses a perceptual diff algorithm (perceptualdiff or similar)

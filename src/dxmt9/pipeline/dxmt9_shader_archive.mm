@@ -8,6 +8,7 @@
 #include "perf/dxmt9_perf_counters.hpp"
 #include "shader/dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
+#include "config/config.hpp"
 #include "log/log.hpp"
 
 #include <cstdlib>
@@ -44,11 +45,7 @@ WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
 }
 
 bool useAirShaderBackend() {
-  const char* env = std::getenv("DXMT9_SHADER_AIR_BACKEND");
-  if (!env || env[0] == '\0') {
-    return true;
-  }
-  return std::string_view(env) != "0";
+  return util::getenvFlagDefault("DXMT9_SHADER_AIR_BACKEND", true);
 }
 
 bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibData) {

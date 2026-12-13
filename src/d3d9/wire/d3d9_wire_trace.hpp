@@ -1,16 +1,13 @@
 #pragma once
 
 #include "dxmt9/device_c.h"
+#include "config/config.hpp"
 
 #include <array>
 #include <cstdint>
-#include <cstdlib>
 
 inline bool dxmt9PeTraceEnabled() noexcept {
-  static const bool enabled = []() noexcept {
-    const char* value = std::getenv("DXMT9_TRACE_PE");
-    return value && value[0] == '1' && value[1] == '\0';
-  }();
+  static const bool enabled = dxmt9::util::getenvEquals("DXMT9_TRACE_PE", "1");
   return enabled;
 }
 

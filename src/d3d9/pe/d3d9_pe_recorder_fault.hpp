@@ -5,6 +5,8 @@
 // is an existing nine-point COM contract and its point numbering is stable.
 // The recorder selector is used by bounded fresh-process tests only.
 
+#include "config/config.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -197,15 +199,12 @@ struct PeRecorderFaultState {
 inline PeRecorderFaultState& peRecorderFaultState() noexcept {
   static PeRecorderFaultState state{};
   static const bool initialized = [&] {
-    const char* selector = std::getenv("DXMT9_PE_RECORDER_FAULT");
-    std::size_t selectorBytes = 0u;
-    if (selector) {
-      while (selector[selectorBytes] != '\0' &&
-             selectorBytes + 1u < PeRecorderFaultState::maxSelectorBytes) {
-        state.selector[selectorBytes] = selector[selectorBytes];
-        ++selectorBytes;
-      }
-      if (selector[selectorBytes] != '\0') {
+    if (const auto selectorOpt = dxmt9::util::getenvOptionalString("DXMT9_PE_RECORDER_FAULT")) {
+      const std::string& selector = *selectorOpt;
+      if (selector.size() < PeRecorderFaultState::maxSelectorBytes) {
+        std::memcpy(state.selector, selector.data(), selector.size());
+        state.selector[selector.size()] = '\0';
+      } else {
         // An unbounded or truncated selector cannot produce an exact receipt.
         state.selector[0] = '\0';
       }

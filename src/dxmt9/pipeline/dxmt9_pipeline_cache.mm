@@ -22,6 +22,7 @@
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
 #include "shader/dxmt9_vs_const_banks.hpp"
+#include "config/config.hpp"
 #include "log/log.hpp"
 #include "util_overloaded.hpp"
 
@@ -129,19 +130,16 @@ void observeFinalPsoInsertion(const ShaderVariantKey& key) noexcept {
   diagnostics::observePsoCacheFinalFanout(axes.sourceTupleHash);
 }
 
-bool envFlag(const char* name) noexcept {
-  const char* env = std::getenv(name);
-  return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-}
-
 bool synchronousPsoCompileEnabled() noexcept {
-  static const bool enabled = envFlag("DXMT9_SYNC_PSO_COMPILE") || envFlag("MTL_CAPTURE_ENABLED") ||
-                              envFlag("METAL_CAPTURE_ENABLED");
+  static const bool enabled = util::getenvFlag("DXMT9_SYNC_PSO_COMPILE") ||
+                              util::getenvFlag("MTL_CAPTURE_ENABLED") ||
+                              util::getenvFlag("METAL_CAPTURE_ENABLED");
   return enabled;
 }
 
 bool pipelineBuildTraceEnabled() noexcept {
-  static const bool enabled = envFlag("DXMT9_TRACE_PIPELINE_BUILD") || envFlag("DXMT9_TRACE_QUEUE");
+  static const bool enabled =
+      util::getenvFlag("DXMT9_TRACE_PIPELINE_BUILD") || util::getenvFlag("DXMT9_TRACE_QUEUE");
   return enabled;
 }
 
@@ -407,21 +405,20 @@ u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride
     u64 keyForceWhiteTrue;
   };
   static const CachedKeys kCached = []() noexcept {
-    const char* fragmentMode = std::getenv("DXMT9_DEBUG_FRAGMENT_MODE");
-    const std::string_view fragmentModeView =
-        fragmentMode ? std::string_view(fragmentMode) : std::string_view{};
+    const std::string fragmentMode = util::getenvString("DXMT9_DEBUG_FRAGMENT_MODE");
+    const std::string_view fragmentModeView = fragmentMode;
     const bool trimUnusedVaryings = shaders::vsoutTrimEnabled();
-    const bool forceFullscreenVertex = envFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX");
-    const bool flipVertexY = envFlag("DXMT9_DEBUG_FLIP_VERTEX_Y");
-    const bool forceFragmentColor = envFlag("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR");
-    const bool disableAlphaTest = envFlag("DXMT9_DISABLE_ALPHA_TEST");
-    const bool disableFog = envFlag("DXMT9_DISABLE_FOG");
-    const bool forceTextureWhiteEnv = envFlag("DXMT9_FORCE_TEXTURE_WHITE");
-    const bool forceSampledDepthWhite = envFlag("DXMT9_FORCE_SAMPLED_DEPTH_WHITE");
-    const bool forcePixelVFlip = envFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP");
-    const bool debugFfpUv = envFlag("DXMT9_DEBUG_FFP_UV");
-    const bool debugFfpTexture = envFlag("DXMT9_DEBUG_FFP_TEXTURE");
-    const bool debugFfpAlpha = envFlag("DXMT9_DEBUG_FFP_ALPHA");
+    const bool forceFullscreenVertex = util::getenvFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX");
+    const bool flipVertexY = util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y");
+    const bool forceFragmentColor = util::getenvFlag("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR");
+    const bool disableAlphaTest = util::getenvFlag("DXMT9_DISABLE_ALPHA_TEST");
+    const bool disableFog = util::getenvFlag("DXMT9_DISABLE_FOG");
+    const bool forceTextureWhiteEnv = util::getenvFlag("DXMT9_FORCE_TEXTURE_WHITE");
+    const bool forceSampledDepthWhite = util::getenvFlag("DXMT9_FORCE_SAMPLED_DEPTH_WHITE");
+    const bool forcePixelVFlip = util::getenvFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP");
+    const bool debugFfpUv = util::getenvFlag("DXMT9_DEBUG_FFP_UV");
+    const bool debugFfpTexture = util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE");
+    const bool debugFfpAlpha = util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA");
     const bool airShaderBackend = shaders::useAirShaderBackend();
     auto compute = [&](bool forceTextureWhite) noexcept {
       return makeShaderSourceDebugEnvKey(
@@ -981,7 +978,7 @@ WMT::Reference<WMT::SamplerState> Cache::samplerStateFor(
     info.compare_function = WMTCompareFunctionLessEqual;
     info.max_anisotroy = 1;
   }
-  DXMT_ASSERT(device && "samplerStateFor called with stale/null Metal device handle");
+  DXMT9_ASSERT(device && "samplerStateFor called with stale/null Metal device handle");
   auto state = metal_direct::newSamplerStateDirect(device, info);
   sampler.emplace(std::move(key), state);
   return state;
@@ -1585,7 +1582,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
 
   auto buildMslArtifact = [&]() -> std::optional<CompiledDrawShaderArtifact> {
     // MSL backend (primary or fallback reusing cached optimized SSA IR).
-    const bool dumpDirSet = std::getenv("DXMT9_DUMP_SHADER_DIR") != nullptr;
+    const bool dumpDirSet = util::getenvOptionalString("DXMT9_DUMP_SHADER_DIR").has_value();
     if (!dumpDirSet && shaderSource.vertexShader.isBytecode() &&
         (shaderSource.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
       if (!cachedVsIrEntry) {

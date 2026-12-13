@@ -754,7 +754,7 @@ void testTraceCounterexampleLateStampAndCapture() {
 
   check(machine.useAfterFree(), "late stamp/capture on a freed record faults");
   // The stamp still ran and moved the watermark past the completed waterline —
-  // the state `gcArena`'s DXMT_ASSERT is written to catch.
+  // the state `gcArena`'s DXMT9_ASSERT is written to catch.
   checkEq(machine.lastUsedSeqId(kR1), u64{1}, "late stamp wrote the ticket");
   check(machine.lastUsedSeqId(kR1) > machine.completedSeqId(),
         "freed record's watermark now runs ahead of the GPU");

@@ -14,6 +14,7 @@
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"
+#include "config/config.hpp"
 #include "log/log.hpp"
 #include <algorithm>
 #include <chrono>
@@ -26,12 +27,9 @@ std::atomic<std::uint64_t> nextQueueIdentity{1};
 
 std::uint32_t vsyncOffDefaultFrameLatency() noexcept {
   static const std::uint32_t value = [] {
-    const char* env = std::getenv("DXMT9_VSYNC_OFF_FRAME_LATENCY");
-    if (!env || !*env) return core::kDefaultFrameLatency;
-    char* end = nullptr;
-    const unsigned long parsed = std::strtoul(env, &end, 10);
-    if (end == env || parsed == 0ul) return core::kDefaultFrameLatency;
-    return static_cast<std::uint32_t>(std::clamp<unsigned long>(parsed, 1ul, 3ul));
+    const auto parsed = util::getenvU32("DXMT9_VSYNC_OFF_FRAME_LATENCY");
+    if (!parsed || *parsed == 0u) return core::kDefaultFrameLatency;
+    return std::clamp(*parsed, 1u, 3u);
   }();
   return value;
 }

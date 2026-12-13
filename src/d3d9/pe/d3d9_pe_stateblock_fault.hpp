@@ -5,6 +5,8 @@
 // runs pay only the cached `enabled` branch on these cold COM calls, while
 // bounded tests can force a specific pre-effect or effect-unknown boundary.
 
+#include "config/config.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -130,7 +132,8 @@ struct PeStateBlockFaultState {
 inline PeStateBlockFaultState& peStateBlockFaultState() noexcept {
   static PeStateBlockFaultState state{};
   static const bool initialized = [&] {
-    state.config = peStateBlockFaultConfigFromString(std::getenv("DXMT9_PE_STATEBLOCK_FAULT"));
+    const auto env = dxmt9::util::getenvOptionalString("DXMT9_PE_STATEBLOCK_FAULT");
+    state.config = peStateBlockFaultConfigFromString(env ? env->c_str() : nullptr);
     state.remainingMask.store(state.config.mask, std::memory_order_relaxed);
     return true;
   }();

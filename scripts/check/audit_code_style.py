@@ -36,6 +36,7 @@ RUNTIME_ASSERT_MACRO_RE = re.compile(r"\bassert\s*\(")
 SRC_RELATIVE_PARENT_INCLUDE_RE = re.compile(r'^\s*#include\s+"\.\./', re.M)
 D3D9_WMT_TOKEN_RE = re.compile(r"\b(?:WMT::|WMT[A-Z])")
 LEGACY_DXMT_ENV_LITERAL_RE = re.compile(r'"DXMT_(?!9)[A-Z0-9_]+"')
+RAW_GETENV_RE = re.compile(r"\b(?:std::)?getenv\s*\(")
 QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
 INCLUDE_DIRS_CALL_RE = re.compile(r"\binclude_directories\s*\((.*?)\)", re.S)
 PARENT_INC_ARG_RE = re.compile(r"""['"]\.\.(?:/\.\.)*(?:/src)?['"]""")
@@ -144,10 +145,17 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
     if not check_boundaries:
         return errors
 
-    if rel.startswith(("src/", "include/")) and SRC_RELATIVE_PARENT_INCLUDE_RE.search(text):
-        errors.append(
-            f"{rel}: uses relative '../' include (use Meson include_directories domain path)"
-        )
+    if rel.startswith(("src/", "include/")):
+        non_comment = "\n".join(line.split("//", 1)[0] for line in lines)
+        if rel not in {"src/util/config/config.hpp", "src/util/config/config.cpp"}:
+            if RAW_GETENV_RE.search(non_comment):
+                errors.append(
+                    f"{rel}: direct getenv() call (use dxmt9::util::getenv* in config/config.hpp)"
+                )
+        if SRC_RELATIVE_PARENT_INCLUDE_RE.search(text):
+            errors.append(
+                f"{rel}: uses relative '../' include (use Meson include_directories domain path)"
+            )
 
     if rel.startswith("src/d3d9/"):
         non_comment = "\n".join(line.split("//", 1)[0] for line in lines)

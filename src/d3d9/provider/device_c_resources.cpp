@@ -132,13 +132,8 @@ uint64_t allocateSharedHandleLocked() {
 }
 
 uint64_t traceBufferHandleFilter() {
-  static const uint64_t filter = [] {
-    const char* env = std::getenv("DXMT9_TRACE_BUFFER_HANDLE");
-    if (!env || env[0] == '\0') {
-      return 0ull;
-    }
-    return std::strtoull(env, nullptr, 0);
-  }();
+  static const uint64_t filter =
+      dxmt9::util::getenvU64Auto("DXMT9_TRACE_BUFFER_HANDLE").value_or(0ull);
   return filter;
 }
 

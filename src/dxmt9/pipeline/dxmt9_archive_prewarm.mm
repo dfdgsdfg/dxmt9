@@ -6,6 +6,7 @@
 #include "dxmt9_metal_async_compile.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
+#include "config/config.hpp"
 #include "log/log.hpp"
 
 #include <algorithm>
@@ -37,11 +38,6 @@ constexpr auto kReaderLockTimeout = std::chrono::milliseconds(100);
 // Polling interval inside the lock retry loop; cheap because almost all
 // production runs hit the very first attempt.
 constexpr auto kReaderLockPoll = std::chrono::milliseconds(5);
-
-bool envFlagSet(const char* name) {
-  const char* v = std::getenv(name);
-  return v && v[0] != '\0' && std::strcmp(v, "0") != 0;
-}
 
 bool fileExists(const std::string& path) {
   if (path.empty()) {
@@ -148,12 +144,12 @@ Mode buildDefaultMode() {
 }
 
 Mode resolveMode() {
-  const char* env = std::getenv("DXMT9_PREWARM");
-  if (!env || env[0] == '\0') {
+  const auto env = util::getenvOptionalString("DXMT9_PREWARM");
+  if (!env || env->empty()) {
     return buildDefaultMode();
   }
   // Case-insensitive token match. Stable tokens documented in design.
-  std::string token(env);
+  std::string token(*env);
   std::transform(token.begin(), token.end(), token.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   if (token == "full" || token == "shipping" || token == "1" || token == "on") {
@@ -169,21 +165,20 @@ Mode resolveMode() {
 }
 
 std::string resolveCacheRoot() {
-  if (const char* explicitRoot = std::getenv("DXMT9_CACHE_DIR");
-      explicitRoot && explicitRoot[0] != '\0') {
-    std::string root(explicitRoot);
+  if (const auto explicitRoot = util::getenvOptionalString("DXMT9_CACHE_DIR");
+      explicitRoot && !explicitRoot->empty()) {
+    if (mkdirRecursive(*explicitRoot)) {
+      return *explicitRoot;
+    }
+  }
+  if (const auto xdg = util::getenvOptionalString("XDG_CACHE_HOME"); xdg && !xdg->empty()) {
+    std::string root = joinPath(*xdg, "dxmt9");
     if (mkdirRecursive(root)) {
       return root;
     }
   }
-  if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && xdg[0] != '\0') {
-    std::string root = joinPath(std::string(xdg), "dxmt9");
-    if (mkdirRecursive(root)) {
-      return root;
-    }
-  }
-  if (const char* home = std::getenv("HOME"); home && home[0] != '\0') {
-    std::string root = joinPath(joinPath(std::string(home), "Library"), "Caches");
+  if (const auto home = util::getenvOptionalString("HOME"); home && !home->empty()) {
+    std::string root = joinPath(joinPath(*home, "Library"), "Caches");
     root = joinPath(std::move(root), "dxmt9");
     if (mkdirRecursive(root)) {
       return root;
@@ -254,7 +249,7 @@ std::string resolveArchivePath(WMT::Device device, Mode mode) {
   // Legacy escape hatch — keeps the existing
   // DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE behaviour: empty path → archive
   // module no-ops the open + serialize.
-  if (envFlagSet("DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE")) {
+  if (util::getenvFlag("DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE")) {
     return {};
   }
   const auto cacheRoot = resolveCacheRoot();
@@ -533,8 +528,9 @@ std::optional<std::uint64_t> parseMaxPrewarmMb(const char* env) noexcept {
 }
 
 std::uint64_t resolveMaxPrewarmBytes() {
+  const auto env = util::getenvOptionalString("DXMT9_ARCHIVE_MAX_PREWARM_MB");
   const auto mb =
-      parseMaxPrewarmMb(std::getenv("DXMT9_ARCHIVE_MAX_PREWARM_MB")).value_or(kDefaultMaxPrewarmMb);
+      parseMaxPrewarmMb(env ? env->c_str() : nullptr).value_or(kDefaultMaxPrewarmMb);
   return mb * (1ull << 20);
 }
 

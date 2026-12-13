@@ -254,7 +254,7 @@ etc.) must be documented with their production counterparts so reviewers
 can assess coverage.
 
 **R-VERIF-6.3** Each C++ implementation of a verified subsystem must
-include debug-mode assertions (`DXMT_ASSERT`) for every safety invariant
+include debug-mode assertions (`DXMT9_ASSERT`) for every safety invariant
 in the corresponding TLA+ spec. The assertions must reference the TLA+
 invariant name in a comment.
 

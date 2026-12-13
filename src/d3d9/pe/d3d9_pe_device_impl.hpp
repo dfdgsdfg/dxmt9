@@ -215,7 +215,7 @@ inline void dxmt9PeDumpModuleMap() {
   // range: if it does not, the enumerated module list does not describe
   // this process's own address space and the join in
   // symbolicate_xctrace_pe.py cannot be trusted.
-  DXMT_ASSERT(probeContained);
+  DXMT9_ASSERT(probeContained);
 }
 #else
 inline void dxmt9PeDumpModuleMap() {
@@ -528,7 +528,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   //
   // Debug-only thread-confinement companion to the conditional lock: this
   // token binds to the constructing thread and assertRecorderThreadConfined()
-  // DXMT_ASSERTs that no other thread calls a recorder-guarded path while the
+  // DXMT9_ASSERTs that no other thread calls a recorder-guarded path while the
   // lock is skipped — catching app UB (calling cross-thread without
   // D3DCREATE_MULTITHREADED) loudly in debug builds instead of silently
   // corrupting the recorder. Shared helper per R-BACK-43.5; this site is the
@@ -1285,13 +1285,13 @@ public:
   // thread is the thread that created this device. A real cross-thread
   // call here is app UB per the D3D9 contract; catch it loudly in debug
   // builds instead of racing the unlocked recorder state. Compiles out
-  // under NDEBUG (release), same as every other DXMT_ASSERT.
+  // under NDEBUG (release), same as every other DXMT9_ASSERT.
   //
   // R-BACK-43.5 shape (c): `recorderState_.recorderLockRequired` is the lock witness —
   // when it is set, recorderState_.recorderMutex (not thread confinement) is what makes
   // the recorder safe, so any thread may proceed.
   void assertRecorderThreadConfined() const noexcept {
-    DXMT_ASSERT_OWNED_BY_OR_LOCKED(recorderState_.recorderOwnership,
+    DXMT9_ASSERT_OWNED_BY_OR_LOCKED(recorderState_.recorderOwnership,
                                    recorderState_.recorderLockRequired);
   }
 

@@ -10,6 +10,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winternl.h>
+#include "config/config.hpp"
 #include <atomic>
 #include <cstdarg>
 #include <cstdint>
@@ -152,10 +153,7 @@ BridgePerfCounters& bridgePerfCounters() {
 }
 
 bool bridgePerfEnabledFlag() {
-  static const bool value = [] {
-    const char* env = std::getenv("DXMT9_PERF_COUNTERS");
-    return env && env[0] != '\0' && env[0] != '0';
-  }();
+  static const bool value = dxmt9::util::getenvFlag("DXMT9_PERF_COUNTERS");
   return value;
 }
 
@@ -515,15 +513,8 @@ void recordBridgePerf(unsigned int code, std::uint64_t nanoseconds) {
   // chunk as a record in the hot path and never appears as a standalone
   // present-class bridge call.
   if (detail == BridgeDetail::CommitChunk) {
-    static const std::uint64_t cadence = [] {
-      const char* env = std::getenv("DXMT9_BRIDGE_PERF_PERIODIC_COMMITS");
-      if (!env || env[0] == '\0' || env[0] == '0') {
-        return 0ull;
-      }
-      char* end = nullptr;
-      const auto parsed = std::strtoull(env, &end, 10);
-      return end != env ? static_cast<std::uint64_t>(parsed) : 0ull;
-    }();
+    static const std::uint64_t cadence =
+        dxmt9::util::getenvU64("DXMT9_BRIDGE_PERF_PERIODIC_COMMITS").value_or(0ull);
     if (cadence != 0) {
       static std::atomic<std::uint64_t> commitCrossings{0};
       const std::uint64_t seen = commitCrossings.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -535,15 +526,8 @@ void recordBridgePerf(unsigned int code, std::uint64_t nanoseconds) {
 }
 
 std::uint64_t bridgeTraceCallLimit() {
-  static const std::uint64_t value = [] {
-    const char* env = std::getenv("DXMT9_BRIDGE_TRACE_CALLS");
-    if (!env || env[0] == '\0' || env[0] == '0') {
-      return 0ull;
-    }
-    char* end = nullptr;
-    const auto parsed = std::strtoull(env, &end, 0);
-    return end != env ? static_cast<std::uint64_t>(parsed) : 0ull;
-  }();
+  static const std::uint64_t value =
+      dxmt9::util::getenvU64Auto("DXMT9_BRIDGE_TRACE_CALLS").value_or(0ull);
   return value;
 }
 
@@ -620,8 +604,7 @@ NTSTATUS initializeDispatcherOnlyFallback(BridgeState& state) {
 }
 
 bool runtimeProviderFallbackAllowed() {
-  const char* env = std::getenv("DXMT9_ALLOW_RUNTIME_PROVIDER_FALLBACK");
-  return env && env[0] != '\0' && env[0] != '0';
+  return dxmt9::util::getenvFlag("DXMT9_ALLOW_RUNTIME_PROVIDER_FALLBACK");
 }
 
 UNICODE_STRING makeUnicodeString(const std::wstring& value) {

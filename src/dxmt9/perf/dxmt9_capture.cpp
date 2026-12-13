@@ -1,5 +1,6 @@
 #include "dxmt9_capture.hpp"
 
+#include "config/config.hpp"
 #include "util_bmp.hpp"
 
 #include <cstdlib>
@@ -7,19 +8,13 @@
 namespace dxmt9::core::metalcapture {
 
 u64 gpuDumpTextureHandle() {
-  static const u64 handle = [] {
-    const char* env = std::getenv("DXMT9_DUMP_GPU_TEXTURE_HANDLE");
-    if (!env || env[0] == '\0') {
-      return 0ull;
-    }
-    return static_cast<u64>(std::strtoull(env, nullptr, 0));
-  }();
+  static const u64 handle = util::getenvU64Auto("DXMT9_DUMP_GPU_TEXTURE_HANDLE").value_or(0ull);
   return handle;
 }
 
 const char* gpuDumpTexturePath() {
-  static const char* path = std::getenv("DXMT9_DUMP_GPU_TEXTURE_PATH");
-  return path && path[0] != '\0' ? path : nullptr;
+  static const std::string path = util::getenvString("DXMT9_DUMP_GPU_TEXTURE_PATH");
+  return path.empty() ? nullptr : path.c_str();
 }
 
 namespace {

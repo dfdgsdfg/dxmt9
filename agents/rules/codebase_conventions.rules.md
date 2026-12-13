@@ -198,7 +198,7 @@ General C++ rules:
 - Avoid per-draw or per-state heap allocation in normal rendering paths. If a
   vector or string is unavoidable, keep it in cold/debug/test code or reuse a
   scratch arena.
-- Use `DXMT_ASSERT` for debug-mode invariants that correspond to TLA+ safety,
+- Use `DXMT9_ASSERT` for debug-mode invariants that correspond to TLA+ safety,
   wire-format bounds, handle generation, queue ordering, or DOD storage shape.
 - Prefer pure value transforms for shader, state, descriptor, format, barrier,
   and retention decisions. They should be unit-testable without Wine, Metal, or

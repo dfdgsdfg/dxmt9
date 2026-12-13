@@ -4,6 +4,7 @@
 #include "dxmt9_ffp_shaders.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_shader_translator.hpp"
+#include "config/config.hpp"
 #include "util_overloaded.hpp"
 
 #include <algorithm>
@@ -21,8 +22,8 @@ using namespace ::dxmt9::core;
 namespace {
 
 const char* shaderDumpDir() {
-  static const char* dir = std::getenv("DXMT9_DUMP_SHADER_DIR");
-  return dir;
+  static const std::string dir = util::getenvString("DXMT9_DUMP_SHADER_DIR");
+  return dir.empty() ? nullptr : dir.c_str();
 }
 
 void maybeDumpShaderSource(const char* label, u64 shaderHash, const std::string& source) {
@@ -85,11 +86,6 @@ std::uint32_t activeFragmentTextureMaskForShader(const ShaderRef& pixelShader,
 
 namespace {
 
-bool envFlag(const char* name) {
-  const char* env = std::getenv(name);
-  return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-}
-
 bool hashListContains(const char* text, std::uint64_t hash) {
   if (!text || text[0] == '\0') {
     return true;
@@ -123,9 +119,10 @@ bool hashListContains(const char* text, std::uint64_t hash) {
 }
 
 bool trimAllowlistMatches(std::uint64_t vsHash, std::uint64_t psHash) {
-  const char* vsHashes = std::getenv("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES");
-  const char* psHashes = std::getenv("DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES");
-  return hashListContains(vsHashes, vsHash) && hashListContains(psHashes, psHash);
+  const auto vsHashes = util::getenvOptionalString("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES");
+  const auto psHashes = util::getenvOptionalString("DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES");
+  return hashListContains(vsHashes ? vsHashes->c_str() : nullptr, vsHash) &&
+         hashListContains(psHashes ? psHashes->c_str() : nullptr, psHash);
 }
 
 void keepTexcoord(shaders::VSOutLayout& layout, std::uint32_t index) {
@@ -146,9 +143,9 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(const core::FfpPixelKey& key,
     layout.fogFactor = true;
   }
 
-  const bool debugFfpUv = envFlag("DXMT9_DEBUG_FFP_UV");
-  const bool debugFfpTexture = envFlag("DXMT9_DEBUG_FFP_TEXTURE");
-  const bool debugFfpAlpha = envFlag("DXMT9_DEBUG_FFP_ALPHA");
+  const bool debugFfpUv = util::getenvFlag("DXMT9_DEBUG_FFP_UV");
+  const bool debugFfpTexture = util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE");
+  const bool debugFfpAlpha = util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA");
   if (debugFfpUv) {
     keepTexcoord(layout, 0u);
   }

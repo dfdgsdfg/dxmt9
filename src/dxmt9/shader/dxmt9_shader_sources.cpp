@@ -1,6 +1,7 @@
 #include "dxmt9_shader_sources.hpp"
 
 #include "dxmt9/core.hpp"
+#include "config/config.hpp"
 #include "log/log.hpp"
 
 #include <cstdlib>
@@ -14,8 +15,7 @@
 namespace dxmt9::shaders {
 
 bool vsoutTrimEnabled() {
-  const char* env = std::getenv("DXMT9_TRIM_UNUSED_VARYINGS");
-  return !env || env[0] == '\0' || std::strcmp(env, "0") != 0;
+  return util::getenvFlagDefault("DXMT9_TRIM_UNUSED_VARYINGS", true);
 }
 
 VSOutLayout minimalVSOutLayout() {
