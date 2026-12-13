@@ -7,7 +7,7 @@ developer can find every knob without grepping. Regenerate the raw var list
 from source on demand:
 
 ```sh
-rg -o '"DXMT9?_[A-Z0-9_]+|DXMT_[A-Z0-9_]+"' src scripts/run_apps scripts/run_suites scripts/tools | sort -u
+rg -o '"DXMT9_[A-Z0-9_]+"' src scripts/run_apps scripts/run_suites scripts/tools | sort -u
 ```
 
 A flag is "set" when its value is a non-empty string that is not `0`, unless

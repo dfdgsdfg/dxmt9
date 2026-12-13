@@ -8,10 +8,10 @@ the Wine launch, the final-frame hang timeout, capture/finalize, and the
 Xcode-counter ↔ dxmt-attribution join:
 
 For this specific 3DMark05 workflow, do not add `MTL_CAPTURE_ENABLED=1` or
-`METAL_CAPTURE_ENABLED=1` unless `DXMT_3DMARK05_SET_MTL_CAPTURE_ENABLED=1` is
+`METAL_CAPTURE_ENABLED=1` unless `DXMT9_3DMARK05_SET_MTL_CAPTURE_ENABLED=1` is
 deliberately requested. The capture-layer env path has reproduced black-screen
 startup with draw/present counters at zero; the standard wrapper uses dxmt9's
-`DXMT_METAL_CAPTURE_FRAME/PATH` trigger without it by default.
+`DXMT9_METAL_CAPTURE_FRAME/PATH` trigger without it by default.
 For draw-local force-white queues generated from effect-geometry CSVs, treat
 `command_index`/`command_draw_index` as a narrow replay target, not proof. The
 follow-up run is valid only when the perf summary reports nonzero
@@ -32,7 +32,7 @@ expected no-layer failure is `Capture layer is not inserted`.
 The standard 3DMark05 wrapper preflights file capture before launching Wine and
 fails early when both `wine.real` and `wine-preloader` lack
 `MetalCaptureEnabled` and no capture-layer env was requested. Use
-`DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1` only for an intentional late
+`DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1` only for an intentional late
 `Capture layer is not inserted` diagnostic.
 If normal rendering works but file capture fails with `Capture layer is not
 inserted`, only try an Xcode attach-after-normal-start route when the capture
@@ -74,7 +74,7 @@ original `wine.real` path even though `codesign --verify` passed. When wrapping
 `run_experiment.py` directly, pass the same `--wine-root <root>` to the child
 command; otherwise the wrapper can patch one Wine tree while the catalogue
 runner auto-detects and launches another one. Also pass
-`DXMT_METAL_CAPTURE_PATH` as an absolute path when using the manual wrapper:
+`DXMT9_METAL_CAPTURE_PATH` as an absolute path when using the manual wrapper:
 catalogue launchers `cd` into the app workdir before Wine starts, so a relative
 `traces/...` path is resolved under `experiments/apps/<app>/traces/...` instead
 of the repository trace root. The 3DMark05 probe wrapper already uses an

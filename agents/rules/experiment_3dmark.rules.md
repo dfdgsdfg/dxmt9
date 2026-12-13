@@ -58,11 +58,11 @@ precedence and is recorded as `custom`.
 Examples:
 
 ```sh
-DXMT_EXPERIMENT_PROFILE=perf DXMT_3DMARK05_LANE=gt2 \
+DXMT9_EXPERIMENT_PROFILE=perf DXMT9_3DMARK05_LANE=gt2 \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run \
   app-d3d9-3dmark05 --output-suffix gt2-perf-20260826
 
-DXMT_EXPERIMENT_PROFILE=perf DXMT_3DMARK06_LANE=hdr \
+DXMT9_EXPERIMENT_PROFILE=perf DXMT9_3DMARK06_LANE=hdr \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run \
   app-d3d9-3dmark06 --output-suffix hdr-perf-20260826
 ```
@@ -75,7 +75,7 @@ qualified named-lane result.
 3DMark06 per-test switches are a Professional Edition facility. An Advanced
 Edition installation may accept the arguments but remain at its GUI selection;
 record this explicitly and do not call the result a CLI-selected lane. Use
-`DXMT_3DMARK06_DRY_RUN=1 bash experiments/launchers/app-d3d9-3dmark06.sh` to
+`DXMT9_3DMARK06_DRY_RUN=1 bash experiments/launchers/app-d3d9-3dmark06.sh` to
 inspect the resolved command without staging or launching.
 
 Verified 2026-08-29 on this install: the UL-published legacy key
@@ -85,7 +85,7 @@ by writing the 3DMark05-style registry value
 `HKLM\Software\Wow6432Node\Futuremark\3DMark06\KeyCode` — no UI entry needed;
 the main window title flips to "3DMark06 - Advanced Edition". Per-test CLI
 selectors remain ignored even when registered (Professional-only), so
-unattended runs use `DXMT_3DMARK06_AUTORUN=1` (the CATALOGUE default for
+unattended runs use `DXMT9_3DMARK06_AUTORUN=1` (the CATALOGUE default for
 `app-d3d9-3dmark06` via `launcher_env`; export `0` for a manual-GUI run):
 the launcher waits for the
 `3DMark06 - <edition>` main window inside the prefix via
@@ -93,7 +93,7 @@ the launcher waits for the
 the Select Tests tree, checks exactly the requested row, accepts the dialog,
 and clicks the Run 3DMark button (control id 1). Other suite lanes retain the
 GUI-persisted selection. The path is focus-free and works with the window
-hidden behind macOS windows (`DXMT_3DMARK06_AUTORUN_SETTLE_SEC` tunes the
+hidden behind macOS windows (`DXMT9_3DMARK06_AUTORUN_SETTLE_SEC` tunes the
 post-window-ready delay, default 3). Build the helper with
 `scripts/build_apps/build_tool-winctl.sh` if the exe is missing.
 
@@ -102,8 +102,8 @@ graphics-scene promotion or GPU-performance claims.
 
 ## Profiles, FPS, and validity
 
-Use `DXMT_EXPERIMENT_PROFILE=perf` for measurements. The profile resolves to
-`DXMT_VALIDATE=0`, warn-level logging, perf counters, and `WINEDEBUG=-all` and
+Use `DXMT9_EXPERIMENT_PROFILE=perf` for measurements. The profile resolves to
+`DXMT9_VALIDATE=0`, warn-level logging, perf counters, and `WINEDEBUG=-all` and
 is recorded in `result.json:profile`. Never compare a `debug` run with a
 `perf` run; validation and debug logging materially alter throughput.
 
@@ -141,9 +141,9 @@ it and the useful benchmark interval, output, and counters are complete.
 
 ## `.3dr` result files
 
-`DXMT_3DMARK05_RESULT_FILE` and `DXMT_3DMARK06_RESULT_FILE` append a final
+`DXMT9_3DMARK05_RESULT_FILE` and `DXMT9_3DMARK06_RESULT_FILE` append a final
 result filename argument after the selected test switches. The benchmark writes
-that file relative to `DXMT_EXPERIMENT_WORKDIR`, not automatically into the
+that file relative to `DXMT9_EXPERIMENT_WORKDIR`, not automatically into the
 catalogue output directory. A result filename alone is therefore not evidence
 that a file was produced.
 

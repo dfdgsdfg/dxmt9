@@ -255,7 +255,7 @@ registration does not supply them.
 ## 6. Environment Variable Ownership
 
 **R-HARN-AUDIT-6.1** No script in this domain sets, exports, or reads
-a `DXMT9_*`/`DXMT_*` environment variable to change *its own*
+a `DXMT9_*` environment variable to change *its own*
 checking behavior — `spec.md` §7 records the verified grep across all
 10 scripts. This mirrors `specs/experiments/harness/gate/requirements.md`
 R-HARN-GATE-6.1 and `specs/experiments/harness/reduce/requirements.md`'s

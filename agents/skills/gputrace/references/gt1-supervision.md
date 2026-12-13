@@ -4,7 +4,7 @@ Read this before starting a 3DMark probe. Commands run from the repository root.
 
 Before starting a new 3DMark05 `.gputrace`, keep at least 2GiB free on the
 repository volume. The standard wrapper enforces this with
-`DXMT_3DMARK05_MIN_TRACE_FREE_MB` / `--min-free-mb`; do not bypass it unless
+`DXMT9_3DMARK05_MIN_TRACE_FREE_MB` / `--min-free-mb`; do not bypass it unless
 the run deliberately disables gputrace or the output volume has already been
 cleared. Use `--dry-run` first; if free space is below the guard, dry-run and
 guard failures print `space usage hints` plus `large trace/output files` to
@@ -18,7 +18,7 @@ paths consistently. The standard wrapper defaults to `120s` for no-gputrace
 scouts and `420s` for `.gputrace`/Xcode replay candidates, and passes that as
 an explicit `run_experiment.py --timeout`. It also wraps the entire
 `caffeinate run_experiment.py ...` command in a top-level watchdog at
-`timeout + effective capture delay + DXMT_3DMARK05_PROBE_TIMEOUT_SLACK`
+`timeout + effective capture delay + DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK`
 (default capture delay `70s`, default slack `45s`) so a detached
 Wine/final-frame hang still gets terminated after `run_experiment.py` has had
 time to timeout-finalize `result.json`. Override wrapper `--timeout` only when
@@ -56,19 +56,19 @@ For routine
 or pass an explicit positive `run_experiment.py --timeout N`; `--timeout 0` is
 rejected for this app. Do not run
 `experiments/launchers/app-d3d9-3dmark05.sh` or the
-`DXMT_3DMARK05_DIRECT=1` launcher path unsupervised from a shell. If the
+`DXMT9_3DMARK05_DIRECT=1` launcher path unsupervised from a shell. If the
 launcher is started directly and no `run_experiment.py` supervision is present,
-it applies a fallback positive timeout (`DXMT_3DMARK05_LAUNCHER_TIMEOUT`,
+it applies a fallback positive timeout (`DXMT9_3DMARK05_LAUNCHER_TIMEOUT`,
 default `120s`) and kills the child process group; set
-`DXMT_3DMARK05_ALLOW_UNSUPERVISED=1` only when another documented supervisor is
+`DXMT9_3DMARK05_ALLOW_UNSUPERVISED=1` only when another documented supervisor is
 active. For direct verify-prefix runs, prefer
 `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh`; it supervises the
-launcher with `DXMT_3DMARK05_DIRECT_TIMEOUT=120` by default and kills the
-process group on timeout. Use `DXMT_3DMARK05_DIRECT_DRY_RUN=1` first when
+launcher with `DXMT9_3DMARK05_DIRECT_TIMEOUT=120` by default and kills the
+process group on timeout. Use `DXMT9_3DMARK05_DIRECT_DRY_RUN=1` first when
 checking the resolved timeout/command, and record any non-default timeout
 budget in the run notes. The 3DMark05 direct launcher also traps `TERM`/`INT`
 and runs `wineserver -k` for the app prefix on exit by default
-(`DXMT_3DMARK05_KILL_SERVER_ON_EXIT=1`), so a timeout must not leave a
+(`DXMT9_3DMARK05_KILL_SERVER_ON_EXIT=1`), so a timeout must not leave a
 detached final-frame 3DMark05 process running.
 
 After Xcode encoder counters are exported, run

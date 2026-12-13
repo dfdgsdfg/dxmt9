@@ -6,13 +6,13 @@ source "$script_dir/common.sh"
 source "$script_dir/3dmark_lane_presets.sh"
 
 dxmt_resolve_3dmark_lane \
-  06 "${DXMT_3DMARK06_LANE:-gt1}" "${DXMT_3DMARK06_ARGS:-}"
+  06 "${DXMT9_3DMARK06_LANE:-gt1}" "${DXMT9_3DMARK06_ARGS:-}"
 dxmt_3dmark06_auto_enter_pid=""
 dxmt_3dmark06_autorun_pid=""
 
 append_result_file_3dmark06() {
-  if [[ -n "${DXMT_3DMARK06_RESULT_FILE:-}" ]]; then
-    dxmt_3dmark06_args+=("$DXMT_3DMARK06_RESULT_FILE")
+  if [[ -n "${DXMT9_3DMARK06_RESULT_FILE:-}" ]]; then
+    dxmt_3dmark06_args+=("$DXMT9_3DMARK06_RESULT_FILE")
   fi
 }
 
@@ -28,14 +28,14 @@ send_enter_3dmark06() {
 }
 
 require_unlocked_session_3dmark06() {
-  if [[ "${DXMT_3DMARK06_REQUIRE_UNLOCKED:-1}" == "0" ]]; then
+  if [[ "${DXMT9_3DMARK06_REQUIRE_UNLOCKED:-1}" == "0" ]]; then
     return 0
   fi
   if command -v ioreg >/dev/null 2>&1; then
     local session_state
     session_state=$(ioreg -n Root -d1 2>/dev/null || true)
     if [[ "$session_state" == *'"CGSSessionScreenIsLocked"=Yes'* ]]; then
-      echo "[3dmark06] macOS session is locked; unlock the desktop or set DXMT_3DMARK06_REQUIRE_UNLOCKED=0 to bypass" >&2
+      echo "[3dmark06] macOS session is locked; unlock the desktop or set DXMT9_3DMARK06_REQUIRE_UNLOCKED=0 to bypass" >&2
       exit 2
     fi
   fi
@@ -43,10 +43,10 @@ require_unlocked_session_3dmark06() {
 
 schedule_3dmark06_enter() {
   (
-    local delay=${DXMT_3DMARK06_ENTER_DELAY_SEC:-20}
-    local enter_count=${DXMT_3DMARK06_ENTER_COUNT:-3}
-    local enter_interval=${DXMT_3DMARK06_ENTER_INTERVAL_SEC:-2}
-    local remaining=${DXMT_3DMARK06_FOCUS_KEEPALIVE_SEC:-120}
+    local delay=${DXMT9_3DMARK06_ENTER_DELAY_SEC:-20}
+    local enter_count=${DXMT9_3DMARK06_ENTER_COUNT:-3}
+    local enter_interval=${DXMT9_3DMARK06_ENTER_INTERVAL_SEC:-2}
+    local remaining=${DXMT9_3DMARK06_FOCUS_KEEPALIVE_SEC:-120}
 
     echo "[3dmark06-auto-enter] delay=${delay}s count=${enter_count} interval=${enter_interval}s"
     sleep "$delay"
@@ -77,7 +77,7 @@ schedule_3dmark06_enter() {
   dxmt_3dmark06_auto_enter_pid=$!
 }
 
-# Win32-side unattended start (DXMT_3DMARK06_AUTORUN=1): wait for the main
+# Win32-side unattended start (DXMT9_3DMARK06_AUTORUN=1): wait for the main
 # GUI window inside the prefix via tool-winctl, then click the Run 3DMark
 # button (control id 1, IDOK). Unlike the osascript auto-enter path above,
 # this needs no focus, no Accessibility permission, and works while the
@@ -91,17 +91,17 @@ schedule_3dmark06_autorun() {
     return 0
   fi
   (
-    local wine_bin=${DXMT_EXPERIMENT_WINE_BIN:-wine}
-    local settle=${DXMT_3DMARK06_AUTORUN_SETTLE_SEC:-3}
-    local attempts=${DXMT_3DMARK06_AUTORUN_ATTEMPTS:-12}
-    export WINEPREFIX="$DXMT_EXPERIMENT_PREFIX"
+    local wine_bin=${DXMT9_EXPERIMENT_WINE_BIN:-wine}
+    local settle=${DXMT9_3DMARK06_AUTORUN_SETTLE_SEC:-3}
+    local attempts=${DXMT9_3DMARK06_AUTORUN_ATTEMPTS:-12}
+    export WINEPREFIX="$DXMT9_EXPERIMENT_PREFIX"
     echo "[3dmark06-autorun] waiting for main window"
     if ! "$wine_bin" "$winctl" wait --window "3DMark06 - " --timeout-ms 120000 >/dev/null 2>&1; then
       echo "[3dmark06-autorun] main window did not appear; leaving GUI untouched" >&2
       exit 0
     fi
     local tree_y=""
-    case "$DXMT_3DMARK_RESOLVED_LANE" in
+    case "$DXMT9_3DMARK_RESOLVED_LANE" in
       gt1) tree_y=21 ;;
       gt2) tree_y=34 ;;
       hdr1) tree_y=112 ;;
@@ -109,7 +109,7 @@ schedule_3dmark06_autorun() {
     esac
     if [[ -n "$tree_y" ]]; then
       sleep "$settle"
-      echo "[3dmark06-autorun] selecting only lane=$DXMT_3DMARK_RESOLVED_LANE"
+      echo "[3dmark06-autorun] selecting only lane=$DXMT9_3DMARK_RESOLVED_LANE"
       "$wine_bin" "$winctl" click --window "3DMark06 - " --control-id 35 >/dev/null
       if ! "$wine_bin" "$winctl" wait --window "Select Tests" --timeout-ms 10000 >/dev/null 2>&1; then
         echo "[3dmark06-autorun] Select Tests did not appear; leaving GUI untouched" >&2
@@ -154,18 +154,18 @@ cleanup_3dmark06() {
 }
 
 default_binary="$exp_repo_root/experiments/apps_3rd/app-d3d9-3dmark06/3DMark06.exe"
-binary=${DXMT_EXPERIMENT_BINARY:-$default_binary}
+binary=${DXMT9_EXPERIMENT_BINARY:-$default_binary}
 workdir=$(dirname -- "$binary")
-read -r -a dxmt_3dmark06_args <<< "$DXMT_3DMARK_RESOLVED_ARGS"
+read -r -a dxmt_3dmark06_args <<< "$DXMT9_3DMARK_RESOLVED_ARGS"
 append_result_file_3dmark06
 
-if [[ "${DXMT_3DMARK06_DRY_RUN:-0}" != "0" ]]; then
+if [[ "${DXMT9_3DMARK06_DRY_RUN:-0}" != "0" ]]; then
   echo "[3dmark06-dry-run] binary=$binary"
   echo "[3dmark06-dry-run] workdir=$workdir"
   dxmt_print_3dmark_lane_identity 06
   echo "[3dmark06-dry-run] args=${dxmt_3dmark06_args[*]}"
   printf '[3dmark06-dry-run] command='
-  printf ' %q' "${DXMT_EXPERIMENT_WINE_BIN:-wine}" "$binary" "${dxmt_3dmark06_args[@]}"
+  printf ' %q' "${DXMT9_EXPERIMENT_WINE_BIN:-wine}" "$binary" "${dxmt_3dmark06_args[@]}"
   printf '\n'
   exit 0
 fi
@@ -173,15 +173,15 @@ fi
 require_unlocked_session_3dmark06
 exp_stage_dxmt9
 
-export DXMT_EXPERIMENT_WORKDIR="$workdir"
+export DXMT9_EXPERIMENT_WORKDIR="$workdir"
 
 trap cleanup_3dmark06 EXIT
 trap 'cleanup_3dmark06; exit 130' INT
 trap 'cleanup_3dmark06; exit 143' TERM
-if [[ "${DXMT_3DMARK06_AUTO_ENTER:-0}" != "0" ]]; then
+if [[ "${DXMT9_3DMARK06_AUTO_ENTER:-0}" != "0" ]]; then
   schedule_3dmark06_enter
 fi
-if [[ "${DXMT_3DMARK06_AUTORUN:-0}" != "0" ]]; then
+if [[ "${DXMT9_3DMARK06_AUTORUN:-0}" != "0" ]]; then
   schedule_3dmark06_autorun
 fi
 

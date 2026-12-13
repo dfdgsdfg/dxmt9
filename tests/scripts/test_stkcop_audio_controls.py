@@ -34,20 +34,20 @@ exp_repo_root=$FIXTURE_ROOT
 exp_require_var() { :; }
 exp_stage_dxmt9() { :; }
 exp_run_wine_binary() {
-  printf '%s\\0' "$DXMT_EXPERIMENT_WORKDIR" "$@" > "$FIXTURE_ROOT/invocation.bin"
+  printf '%s\\0' "$DXMT9_EXPERIMENT_WORKDIR" "$@" > "$FIXTURE_ROOT/invocation.bin"
   if [[ "$FIXTURE_FAIL" == 1 ]]; then return 7; fi
   printf 'result' > "$exp_repo_root/experiments/apps_3rd/app-d3d9-stkcop-bench/app/_appdata_/Day.result"
 }
 ''')
             env = {k:v for k,v in os.environ.items() if not k.startswith('DXMT')}
             env.update(FIXTURE_ROOT=str(root), FIXTURE_FAIL=str(int(fail)),
-                       DXMT_EXPERIMENT_PREFIX=str(root/'prefix'),
-                       DXMT_EXPERIMENT_BINARY=binary or str(app/'bin_test/xrEngine.exe'),
-                       DXMT_EXPERIMENT_OUTPUT_DIR=str(root/'out'))
+                       DXMT9_EXPERIMENT_PREFIX=str(root/'prefix'),
+                       DXMT9_EXPERIMENT_BINARY=binary or str(app/'bin_test/xrEngine.exe'),
+                       DXMT9_EXPERIMENT_OUTPUT_DIR=str(root/'out'))
             if cap is not None:
-                env['DXMT_STKCOP_SND_TARGETS'] = cap
+                env['DXMT9_STKCOP_SND_TARGETS'] = cap
             if extra_args is not None:
-                env['DXMT_STKCOP_EXTRA_ARGS'] = extra_args
+                env['DXMT9_STKCOP_EXTRA_ARGS'] = extra_args
             proc = subprocess.run(['bash', str(launcher)], env=env, capture_output=True, text=True)
             for name in ('user.ltx', 'test.ltx'):
                 path = app/'_appdata_'/name
@@ -59,7 +59,7 @@ exp_run_wine_binary() {
             invocation = root/'invocation.bin'
             if invocation.exists():
                 expected_args = [
-                    str(app).encode(), env['DXMT_EXPERIMENT_BINARY'].encode(),
+                    str(app).encode(), env['DXMT9_EXPERIMENT_BINARY'].encode(),
                     b'-ltx', b'test.ltx', b'-silent_error_mode',
                     b'-openautomate', b'dayBenchmark.test',
                 ]

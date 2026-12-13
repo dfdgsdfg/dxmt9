@@ -200,7 +200,7 @@ run_lane() {
   fi
 
   printf '==> %s %s\n' "$app" "$lane" | tee -a "$suite_log"
-  if ! DXMT_EXPERIMENT_WINE_DLLOVERRIDES="$overrides" "${cmd[@]}" | tee -a "$suite_log"; then
+  if ! DXMT9_EXPERIMENT_WINE_DLLOVERRIDES="$overrides" "${cmd[@]}" | tee -a "$suite_log"; then
     status=1
   fi
   printf '\n' | tee -a "$suite_log"

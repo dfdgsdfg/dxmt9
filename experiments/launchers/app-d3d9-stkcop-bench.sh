@@ -10,14 +10,14 @@ set -euo pipefail
 # and copies the .result and engine log into the experiment output dir.
 #
 # Env knobs:
-#   DXMT_STKCOP_LANE      day | night | rain | sunshafts   (default day)
-#   DXMT_STKCOP_PRESET    minimum|low|default|high|extreme|ultra (default high)
-#   DXMT_STKCOP_RENDERER  engine renderer token (default renderer_r2.5; the
+#   DXMT9_STKCOP_LANE      day | night | rain | sunshafts   (default day)
+#   DXMT9_STKCOP_PRESET    minimum|low|default|high|extreme|ultra (default high)
+#   DXMT9_STKCOP_RENDERER  engine renderer token (default renderer_r2.5; the
 #                         engine clamps to what its HW probe accepts)
-#   DXMT_STKCOP_VID_MODE  WxH (default 1280x720), windowed
-#   DXMT_STKCOP_EXTRA_ARGS extra engine args appended verbatim
+#   DXMT9_STKCOP_VID_MODE  WxH (default 1280x720), windowed
+#   DXMT9_STKCOP_EXTRA_ARGS extra engine args appended verbatim
 #                         (default "-max-threads 2"; set empty to disable cap)
-#   DXMT_STKCOP_SND_TARGETS 4..32 voice cap (default 4; set empty to preserve
+#   DXMT9_STKCOP_SND_TARGETS 4..32 voice cap (default 4; set empty to preserve
 #                         preset)
 #
 # The engine needs native d3dx9 (its runtime-compiled SM1/SM3 shaders break
@@ -32,14 +32,14 @@ source "$script_dir/common.sh"
 app_root="$exp_repo_root/experiments/apps_3rd/app-d3d9-stkcop-bench/app"
 redist_dir="$exp_repo_root/experiments/apps_3rd/app-d3d9-stkcop-bench/redist"
 
-lane=${DXMT_STKCOP_LANE:-day}
-preset=${DXMT_STKCOP_PRESET:-high}
-renderer=${DXMT_STKCOP_RENDERER:-renderer_r2.5}
-vid_mode=${DXMT_STKCOP_VID_MODE:-1280x720}
-snd_targets=${DXMT_STKCOP_SND_TARGETS-4}
-extra_args_str=${DXMT_STKCOP_EXTRA_ARGS--max-threads 2}
+lane=${DXMT9_STKCOP_LANE:-day}
+preset=${DXMT9_STKCOP_PRESET:-high}
+renderer=${DXMT9_STKCOP_RENDERER:-renderer_r2.5}
+vid_mode=${DXMT9_STKCOP_VID_MODE:-1280x720}
+snd_targets=${DXMT9_STKCOP_SND_TARGETS-4}
+extra_args_str=${DXMT9_STKCOP_EXTRA_ARGS--max-threads 2}
 if [[ -n "$snd_targets" ]] && ! [[ "$snd_targets" =~ ^([4-9]|[12][0-9]|3[0-2])$ ]]; then
-  echo "[stkcop] DXMT_STKCOP_SND_TARGETS must be an integer 4..32, or empty" >&2
+  echo "[stkcop] DXMT9_STKCOP_SND_TARGETS must be an integer 4..32, or empty" >&2
   exit 2
 fi
 
@@ -49,20 +49,20 @@ case "$lane" in
   rain)      test_file="RainBenchmark.test" ;;
   sunshafts) test_file="SunShaftsBenchmark.test" ;;
   *)
-    echo "[stkcop] unknown DXMT_STKCOP_LANE '$lane'; expected day|night|rain|sunshafts" >&2
+    echo "[stkcop] unknown DXMT9_STKCOP_LANE '$lane'; expected day|night|rain|sunshafts" >&2
     exit 2
     ;;
 esac
 
 rspec="$app_root/BenchCfg/rspec_${preset}.ltx"
 if [[ ! -f "$rspec" ]]; then
-  echo "[stkcop] unknown DXMT_STKCOP_PRESET '$preset' (missing $rspec)" >&2
+  echo "[stkcop] unknown DXMT9_STKCOP_PRESET '$preset' (missing $rspec)" >&2
   exit 2
 fi
 
 stage_stkcop_redist() {
-  exp_require_var DXMT_EXPERIMENT_PREFIX
-  local syswow64="$DXMT_EXPERIMENT_PREFIX/drive_c/windows/syswow64"
+  exp_require_var DXMT9_EXPERIMENT_PREFIX
+  local syswow64="$DXMT9_EXPERIMENT_PREFIX/drive_c/windows/syswow64"
   if [[ ! -d "$syswow64" ]]; then
     echo "[stkcop] prefix syswow64 missing: $syswow64" >&2
     exit 2
@@ -95,20 +95,20 @@ generate_stkcop_config() {
   # The engine reads $app_data_root$/user.ltx earlier than the -ltx config;
   # keep both in sync so the renderer request is visible at every read point.
   cp "$appdata/test.ltx" "$appdata/user.ltx"
-  if [[ -n "${DXMT_EXPERIMENT_OUTPUT_DIR:-}" ]]; then
-    mkdir -p "$DXMT_EXPERIMENT_OUTPUT_DIR"
-    cp "$appdata/test.ltx" "$DXMT_EXPERIMENT_OUTPUT_DIR/stkcop-requested.ltx"
+  if [[ -n "${DXMT9_EXPERIMENT_OUTPUT_DIR:-}" ]]; then
+    mkdir -p "$DXMT9_EXPERIMENT_OUTPUT_DIR"
+    cp "$appdata/test.ltx" "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-requested.ltx"
     printf 'snd_targets_override=%s\nextra_args=%s\nqualification=%s\n' \
       "${snd_targets:-unset}" "${extra_args_str}" \
       'default Rosetta contention mitigation (-max-threads 2, snd_targets=4); set empty env to restore preset' \
-      > "$DXMT_EXPERIMENT_OUTPUT_DIR/stkcop-controls.txt"
+      > "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-controls.txt"
   fi
   echo "[stkcop] config: lane=$lane preset=$preset renderer=$renderer vid_mode=$vid_mode"
 }
 
 collect_stkcop_results() {
   local appdata="$app_root/_appdata_"
-  local out_dir="${DXMT_EXPERIMENT_OUTPUT_DIR:-}"
+  local out_dir="${DXMT9_EXPERIMENT_OUTPUT_DIR:-}"
   if [[ -z "$out_dir" ]]; then
     return 0
   fi
@@ -178,11 +178,11 @@ stage_stkcop_redist
 generate_stkcop_config
 rm -f "$app_root/_appdata_"/*.result
 
-export DXMT_EXPERIMENT_WORKDIR="$app_root"
+export DXMT9_EXPERIMENT_WORKDIR="$app_root"
 
 read -r -a extra_args <<< "${extra_args_str}"
 echo "[stkcop] running lane=$lane via $test_file"
-exp_run_wine_binary "$DXMT_EXPERIMENT_BINARY" \
+exp_run_wine_binary "$DXMT9_EXPERIMENT_BINARY" \
   -ltx test.ltx -silent_error_mode -openautomate "$test_file" \
   ${extra_args[@]+"${extra_args[@]}"}
 

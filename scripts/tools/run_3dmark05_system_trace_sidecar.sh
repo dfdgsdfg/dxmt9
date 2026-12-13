@@ -4,19 +4,19 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 
 wrapper="$repo_root/scripts/tools/run_3dmark05_perf_probe.sh"
-record_delay_sec=${DXMT_3DMARK05_SYSTEM_TRACE_DELAY_SEC:-75}
-record_time_limit_sec=${DXMT_3DMARK05_SYSTEM_TRACE_TIME_LIMIT_SEC:-25}
-summary_top=${DXMT_3DMARK05_SYSTEM_TRACE_TOP:-30}
-wait_unlocked_sec=${DXMT_3DMARK05_SYSTEM_TRACE_WAIT_UNLOCKED_SEC:-0}
-wait_unlocked_interval_sec=${DXMT_3DMARK05_SYSTEM_TRACE_WAIT_UNLOCKED_INTERVAL_SEC:-5}
-min_free_mb=${DXMT_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB:-4096}
+record_delay_sec=${DXMT9_3DMARK05_SYSTEM_TRACE_DELAY_SEC:-75}
+record_time_limit_sec=${DXMT9_3DMARK05_SYSTEM_TRACE_TIME_LIMIT_SEC:-25}
+summary_top=${DXMT9_3DMARK05_SYSTEM_TRACE_TOP:-30}
+wait_unlocked_sec=${DXMT9_3DMARK05_SYSTEM_TRACE_WAIT_UNLOCKED_SEC:-0}
+wait_unlocked_interval_sec=${DXMT9_3DMARK05_SYSTEM_TRACE_WAIT_UNLOCKED_INTERVAL_SEC:-5}
+min_free_mb=${DXMT9_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB:-4096}
 dry_run=0
 allow_gputrace=0
 skip_export_summary=0
 export_cpu_summary=0
 require_cpu_p4_positive=0
-cpu_producer_thread_regex=${DXMT_3DMARK05_SYSTEM_TRACE_CPU_PRODUCER_THREAD_REGEX:-}
-cpu_producer_from_pe_log=${DXMT_3DMARK05_SYSTEM_TRACE_CPU_PRODUCER_FROM_PE_LOG:-0}
+cpu_producer_thread_regex=${DXMT9_3DMARK05_SYSTEM_TRACE_CPU_PRODUCER_THREAD_REGEX:-}
+cpu_producer_from_pe_log=${DXMT9_3DMARK05_SYSTEM_TRACE_CPU_PRODUCER_FROM_PE_LOG:-0}
 encoder_breakdown_seq_range=
 xctrace_prefix=(xcrun xctrace)
 
@@ -44,7 +44,7 @@ Sidecar options:
   --wait-unlocked-interval-sec SEC
                                Poll interval for --wait-unlocked-sec. Default: 5.
   --min-free-mb N              Required free space before launching xctrace.
-                               Default: DXMT_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB
+                               Default: DXMT9_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB
                                or 4096.
   --wrapper PATH               Probe wrapper path. Default:
                                scripts/tools/run_3dmark05_perf_probe.sh.
@@ -244,7 +244,7 @@ if (( probe_disables_encoder_breakdown )); then
   fail "system trace sidecar requires encoder breakdown rows; remove --no-encoder-breakdown"
 fi
 if (( probe_scopes_encoder_breakdown )) ||
-   [[ -n "${DXMT_3DMARK05_ENCODER_BREAKDOWN_SEQ:-}" ||
+   [[ -n "${DXMT9_3DMARK05_ENCODER_BREAKDOWN_SEQ:-}" ||
       -n "${DXMT9_PERF_ENCODER_BREAKDOWN_SEQ:-}" ]]; then
   fail "system trace sidecar requires all-frame or range encoder breakdown; remove scoped encoder-breakdown seq settings"
 fi
@@ -332,7 +332,7 @@ load_preflight_fields() {
 run_probe_dry_run
 load_preflight_fields
 
-if [[ "${DXMT_3DMARK05_REQUIRE_UNLOCKED:-1}" != "0" &&
+if [[ "${DXMT9_3DMARK05_REQUIRE_UNLOCKED:-1}" != "0" &&
       "$session_locked" == yes &&
       "$dry_run" -eq 0 &&
       "$wait_unlocked_sec" -gt 0 ]]; then
@@ -415,7 +415,7 @@ printf 'system_trace_cpu_p4_positive_required: %s\n' "$([[ "$require_cpu_p4_posi
 printf 'system_trace_wrapper_log: %s\n' "$wrapper_log"
 printf 'system_trace_record_log: %s\n' "$xctrace_record_log"
 
-if [[ "${DXMT_3DMARK05_REQUIRE_UNLOCKED:-1}" != "0" && "$session_locked" == yes ]]; then
+if [[ "${DXMT9_3DMARK05_REQUIRE_UNLOCKED:-1}" != "0" && "$session_locked" == yes ]]; then
   if [[ "$wait_unlocked_sec" -gt 0 && "$dry_run" -eq 0 ]]; then
     fail "macOS session is locked after waiting ${wait_unlocked_sec}s; unlock the desktop before running 3DMark05 system trace sidecar"
   fi
@@ -487,7 +487,7 @@ fi
 
 if [[ "$free_mb" != unknown && "$min_free_mb" != 0 && "$free_mb" -lt "$min_free_mb" ]]; then
   echo "insufficient free space for 3DMark05 system trace sidecar: ${free_mb}MiB available, ${min_free_mb}MiB required" >&2
-  echo "free space under the repository volume or rerun with --min-free-mb N / DXMT_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB=N after deliberately accepting the risk" >&2
+  echo "free space under the repository volume or rerun with --min-free-mb N / DXMT9_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB=N after deliberately accepting the risk" >&2
   echo "non-destructive cleanup report: scripts/run_python.sh scripts/tools/summarize_3dmark05_cleanup_candidates.py" >&2
   exit 2
 fi

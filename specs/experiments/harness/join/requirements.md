@@ -195,9 +195,9 @@ of `reduce`'s.
 ## 6. This Domain Sets No Contract-Relevant Environment Variable
 
 **R-HARN-JOIN-6.1** No script in this domain sets, exports, or
-forwards any `DXMT9_*`/`DXMT_*` environment variable that changes what
+forwards any `DXMT9_*` environment variable that changes what
 a dxmt9-produced measurement means into a subprocess it launches. A
-wrapper-local `DXMT_3DMARK05_*` variable that only selects this
+wrapper-local `DXMT9_3DMARK05_*` variable that only selects this
 domain's own CLI-flag defaults (an output path, a gate threshold) is
 not contract-relevant in the parent spec.md §4 sense, because it does
 not change what a dxmt9 counter, image, or geometry payload means —

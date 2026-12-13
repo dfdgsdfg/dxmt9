@@ -191,7 +191,7 @@ lists instead of env vars).
 ## 6. This Domain Sets No Contract-Relevant Environment Variable
 
 **R-HARN-REDUCE-6.1** No script in this domain sets, exports, or
-forwards any `DXMT9_*`/`DXMT_*` environment variable into a
+forwards any `DXMT9_*` environment variable into a
 subprocess it launches — this domain's scripts read only file paths
 given on their own command line (a log path, a `result.json`
 directory, CSV paths, JSON dump paths). A change that adds an

@@ -20,7 +20,7 @@ the runner owns prefix bootstrap, DLL staging, logging, capture, and
 `result.json`:
 
 ```sh
-DXMT_EXPERIMENT_PROFILE=perf \
+DXMT9_EXPERIMENT_PROFILE=perf \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run \
   app-d3d9-sfiv-benchmark --output-suffix sfiv-perf-20260826
 ```
@@ -42,14 +42,14 @@ runtime probe and the small bridge sanity test.
 ## Profile and lane shape
 
 SFIV has one catalogue benchmark lane: the launcher invokes `-benchmark`.
-There is no `DXMT_3DMARK*_LANE` selector and no scene-by-scene CLI preset.
+There is no `DXMT9_3DMARK*_LANE` selector and no scene-by-scene CLI preset.
 `result.json:benchmark_lane` is consequently absent for SFIV; do not infer a
 3DMark lane from a SFIV log.
 
 Use the `perf` profile for FPS:
 
 ```sh
-DXMT_EXPERIMENT_PROFILE=perf \
+DXMT9_EXPERIMENT_PROFILE=perf \
 DXMT9_PERF_FRAME_SAMPLING=1 \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run \
   app-d3d9-sfiv-benchmark --output-suffix sfiv-frame-sampling-20260826

@@ -36,8 +36,8 @@ class BenchmarkResultCapturePlan:
 
 def benchmark_result_environment(app_name: str) -> tuple[str, str] | None:
     products = {
-        "app-d3d9-3dmark05": ("3dmark05", "DXMT_3DMARK05_RESULT_FILE"),
-        "app-d3d9-3dmark06": ("3dmark06", "DXMT_3DMARK06_RESULT_FILE"),
+        "app-d3d9-3dmark05": ("3dmark05", "DXMT9_3DMARK05_RESULT_FILE"),
+        "app-d3d9-3dmark06": ("3dmark06", "DXMT9_3DMARK06_RESULT_FILE"),
     }
     return products.get(app_name)
 

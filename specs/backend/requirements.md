@@ -265,7 +265,7 @@ be bounded (no per-present serialization).
 
 **R-BACK-3.11** *(Diagnostic-variant pollution guard.)* Shader variants whose
 identity includes a non-default shader debug-env key (the
-`DXMT_DISABLE_*` / `DXMT_FORCE_*` classifier family) must not be persisted
+`DXMT9_DISABLE_*` / `DXMT9_FORCE_*` classifier family) must not be persisted
 into the shared production archive: a session with a non-default shader
 debug-env key must skip archive save (load may proceed). Rationale: probe
 campaigns grew the shared archive `68KB -> 125MB`, which is what armed the

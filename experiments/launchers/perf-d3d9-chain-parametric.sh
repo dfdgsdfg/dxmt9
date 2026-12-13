@@ -5,8 +5,8 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$script_dir/common.sh"
 
 exp_stage_dxmt9
-export DXMT_EXPERIMENT_WORKDIR
-DXMT_EXPERIMENT_WORKDIR=$(dirname -- "$DXMT_EXPERIMENT_BINARY")
+export DXMT9_EXPERIMENT_WORKDIR
+DXMT9_EXPERIMENT_WORKDIR=$(dirname -- "$DXMT9_EXPERIMENT_BINARY")
 
 # Pass-through for CHAIN_* tunables. Wine inherits the parent environment,
 # so simply re-exporting (with defaults) makes them visible to the child
@@ -18,4 +18,4 @@ export CHAIN_LENGTH=${CHAIN_LENGTH:-4}
 export CHAIN_DRAWS_PER_PASS=${CHAIN_DRAWS_PER_PASS:-50}
 export CHAIN_ITERATIONS=${CHAIN_ITERATIONS:-1000}
 
-exp_run_wine_binary "$DXMT_EXPERIMENT_BINARY"
+exp_run_wine_binary "$DXMT9_EXPERIMENT_BINARY"

@@ -276,7 +276,7 @@ command-line arguments that change behavior (verified: none defines an
 `argparse`/manual-flag surface beyond a bare invocation; `verify_tla.sh`
 reads the non-`DXMT`-prefixed `TLA2TOOLS_JAR` env var as an optional
 local-jar override, out of scope for R-HARN-AUDIT-6.1's `DXMT9_*`/
-`DXMT_*` claim).
+`DXMT9_*` claim).
 
 | Script | Flag | Effect | Exercised by Meson registration? |
 |---|---|---|---|
@@ -311,4 +311,4 @@ table already records `DXMT9_PERF_COUNTERS` as `runner`-owned for a
 real catalogue/Wine run (`experiments/launchers/common.sh:146-147,163-164`);
 that ownership and this domain's narrow, single-subprocess use do not
 conflict because the two never share a run. No other script in this
-domain sets, reads, or forwards any `DXMT9_*`/`DXMT_*` variable.
+domain sets, reads, or forwards any `DXMT9_*` variable.

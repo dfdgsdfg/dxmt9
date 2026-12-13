@@ -87,8 +87,8 @@ Launcher change:
 - `experiments/launchers/common.sh` now defaults to
   `WINEDLLOVERRIDES=d3d9,winemetal=n,b`.
 - The same launcher injects `DXMT9_WINEMETAL_SO` from
-  `DXMT_EXPERIMENT_UNIX_BUILD_DIR/winemetal/unix/winemetal.so` when present.
-- If `DXMT_EXPERIMENT_WINE_ROOT` is known, the launcher prepends the matching
+  `DXMT9_EXPERIMENT_UNIX_BUILD_DIR/winemetal/unix/winemetal.so` when present.
+- If `DXMT9_EXPERIMENT_WINE_ROOT` is known, the launcher prepends the matching
   `lib/wine/*-unix` directory to `DYLD_LIBRARY_PATH` so app-local provider
   loading no longer depends on an out-of-band shell export.
 - `src/winemetal/unix/meson.build` now runs a Darwin install-name fixup for

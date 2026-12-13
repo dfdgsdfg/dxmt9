@@ -434,7 +434,7 @@ Ordinary `DrawIndexedPrimitive` records remain indexed through the default
 production path. The backend should issue direct indexed draws using the bound
 index buffer or UP index payload; expanding indexed geometry into a transient
 non-indexed vertex stream is an opt-in diagnostic path under
-`DXMT_FORCE_EXPAND_INDEXED=1`, not a default draw policy.
+`DXMT9_FORCE_EXPAND_INDEXED=1`, not a default draw policy.
 
 Bound draw state also carries all 16 stream-frequency values. Stream 0
 `INDEXEDDATA` derives `DrawParam::instanceCount`; each `INSTANCEDATA` stream is

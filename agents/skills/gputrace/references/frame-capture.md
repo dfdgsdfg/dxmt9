@@ -7,8 +7,8 @@ Metal capture in Xcode uses `MTL_CAPTURE_ENABLED` / Xcode attach; texture BMP
 dumps live in `src/dxmt9/perf/dxmt9_capture.{hpp,cpp}`.
 
 ```sh
-export DXMT_METAL_CAPTURE_FRAME=120          # capture the 120th present
-export DXMT_METAL_CAPTURE_PATH="$PWD/traces/<app-runid>/frame120.gputrace"
+export DXMT9_METAL_CAPTURE_FRAME=120          # capture the 120th present
+export DXMT9_METAL_CAPTURE_PATH="$PWD/traces/<app-runid>/frame120.gputrace"
 ./your-app
 # Use the supervised catalogue runner for Wine workloads.
 ```
@@ -17,15 +17,15 @@ For 3DMark05 perf probes, do **not** set `MTL_CAPTURE_ENABLED=1` or
 `METAL_CAPTURE_ENABLED=1` by default.
 It has reproduced black-screen startup with draw/present counters at zero.
 The standard wrapper therefore relies on dxmt9's own
-`DXMT_METAL_CAPTURE_FRAME/PATH` trigger and only adds Apple's capture-layer
-env when `DXMT_3DMARK05_SET_MTL_CAPTURE_ENABLED=1` is deliberately set.
+`DXMT9_METAL_CAPTURE_FRAME/PATH` trigger and only adds Apple's capture-layer
+env when `DXMT9_3DMARK05_SET_MTL_CAPTURE_ENABLED=1` is deliberately set.
 Apple's file `.gputrace` destination still requires the process capture layer
 (`MetalCaptureEnabled` Info.plist key or macOS capture-layer env), so without
 that layer the expected failure is `Capture layer is not inserted`.
 The standard 3DMark05 wrapper now preflights file capture before launching
 Wine and fails early when both `wine.real` and `wine-preloader` lack
 `MetalCaptureEnabled` and no capture-layer env was requested. Use
-`DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1` only when intentionally
+`DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1` only when intentionally
 collecting the late `Capture layer is not inserted` failure.
 For 3DMark05 file-capture diagnostics, prefer
 `scripts/tools/run_3dmark05_perf_probe.sh --with-wine-capture-layer ...`; it
@@ -46,7 +46,7 @@ when `codesign --verify` passed. If the wrapped child is a direct
 `run_experiment.py` invocation, pass the same `--wine-root <root>` to that
 child; patching one Wine tree while the catalogue runner auto-detects another
 one does not insert the capture layer into the launched process. Also pass
-`DXMT_METAL_CAPTURE_PATH` as an absolute path. Catalogue launchers `cd` into the
+`DXMT9_METAL_CAPTURE_PATH` as an absolute path. Catalogue launchers `cd` into the
 app workdir before Wine starts, so relative `traces/...` capture paths are
 resolved under `experiments/apps/<app>/traces` rather than the repository trace
 root. The 3DMark05 probe wrapper already uses an absolute
@@ -64,7 +64,7 @@ is unavailable and a long `developerTools` run should not be started. Use
 `run_3dmark05_perf_probe.sh --xcode-attach-preflight-only` for a no-launch
 check, and add `--require-xcode-attach-preflight` to fail before launch on a
 `developerTools` capture run. Also pick a target frame that the run is known to
-reach; a run that exits or times out before `DXMT_METAL_CAPTURE_FRAME` cannot
+reach; a run that exits or times out before `DXMT9_METAL_CAPTURE_FRAME` cannot
 prove capture-layer behavior because no start/stop log is expected. This route
 does not write
 `frame<N>.gputrace` directly, so the wrapper proves `destination=1` start/stop

@@ -66,9 +66,9 @@ Commercial / 3rd-party titles (require external prefix):
 - Each launcher sources `common.sh` first, then calls `exp_stage_dxmt9`
   and `exp_run_wine_binary`. Per-app variation comes from CATALOGUE
   fields (`binary`, `window_title`, `capture_frame`, env vars).
-- `DXMT_EXPERIMENT_PROFILE` selects shared runtime defaults:
-  - `debug` (default): `DXMT_VALIDATE=1`, `DXMT9_LOG_LEVEL=debug`.
-  - `perf`: `DXMT_VALIDATE=0`, `DXMT9_LOG_LEVEL=warn`,
+- `DXMT9_EXPERIMENT_PROFILE` selects shared runtime defaults:
+  - `debug` (default): `DXMT9_VALIDATE=1`, `DXMT9_LOG_LEVEL=debug`.
+  - `perf`: `DXMT9_VALIDATE=0`, `DXMT9_LOG_LEVEL=warn`,
     `DXMT9_PERF_COUNTERS=1`, `DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS=60`,
     `WINEDEBUG=-all`.
   - For encoder-level attribution runs, add
@@ -135,11 +135,11 @@ Commercial / 3rd-party titles (require external prefix):
   - `app-d3d9-3dmark05` requires an unlocked macOS desktop for its GUI
     launcher and foreground Wine window. The launcher fails early when
     `CGSSessionScreenIsLocked=Yes` unless
-    `DXMT_3DMARK05_REQUIRE_UNLOCKED=0` is set deliberately; locked-session
+    `DXMT9_3DMARK05_REQUIRE_UNLOCKED=0` is set deliberately; locked-session
     attempts otherwise produce factory-only perf logs and misleading black
     captures.
   - Both 3DMark launchers use reusable named presets. Set
-    `DXMT_3DMARK05_LANE` or `DXMT_3DMARK06_LANE`; both default to `gt1`.
+    `DXMT9_3DMARK05_LANE` or `DXMT9_3DMARK06_LANE`; both default to `gt1`.
     Every preset appends `-nosplash -nosysteminfo -noscreens`, and the resolved
     product/name/source is written to `result.json:benchmark_lane`.
 
@@ -152,12 +152,12 @@ Commercial / 3rd-party titles (require external prefix):
 
     CPU presets are scheduling/bridge diagnostics, and feature/batch presets
     are microbenchmarks; they are not graphics-scene promotion gates. The raw
-    `DXMT_3DMARK05_ARGS` and `DXMT_3DMARK06_ARGS` escape hatches remain, take
+    `DXMT9_3DMARK05_ARGS` and `DXMT9_3DMARK06_ARGS` escape hatches remain, take
     precedence over a named preset, and are recorded as lane `custom`.
-  - `DXMT_3DMARK05_RESULT_FILE=<name>.3dr` appends the documented result-file
+  - `DXMT9_3DMARK05_RESULT_FILE=<name>.3dr` appends the documented result-file
     argument after the test options, for example `-gt1 ... dxmt9_gt1.3dr`.
     Use it for unattended perf runs together with an unlocked desktop; keep
-    `DXMT_3DMARK05_AUTO_ENTER=1` available as a fallback for editions that do
+    `DXMT9_3DMARK05_AUTO_ENTER=1` available as a fallback for editions that do
     not honor command-line result runs. Catalogue runs inject a unique basename
     when this variable is unset, then atomically collect only result files that
     were created or modified during the run under
@@ -165,9 +165,9 @@ Commercial / 3rd-party titles (require external prefix):
     `result.json:benchmark_result_files` for provenance or `not_emitted`.
   - `app-d3d9-3dmark06` follows the same bounded-run convention without the
     3DMark05-only direct/probe wrapper. Its default arguments are
-    `-gt1 -nosplash -nosysteminfo -noscreens`; set `DXMT_3DMARK06_LANE` to
+    `-gt1 -nosplash -nosysteminfo -noscreens`; set `DXMT9_3DMARK06_LANE` to
     select a canonical lane, and set
-    `DXMT_3DMARK06_RESULT_FILE=<name>.3dr` to append the result file as the
+    `DXMT9_3DMARK06_RESULT_FILE=<name>.3dr` to append the result file as the
     final positional argument. The catalogue runner applies the same automatic
     request and bounded result collection used for 3DMark05. Most command-line
     test-selection switches are
@@ -175,11 +175,11 @@ Commercial / 3rd-party titles (require external prefix):
     edition must not be treated as a valid per-test lane until its own CLI
     behavior is observed. The switch definitions are recorded in Futuremark's
     [3DMark06 whitepaper](https://s3.amazonaws.com/download-aws.futuremark.com/3DMark06_Whitepaper.pdf).
-    Use `DXMT_3DMARK06_DRY_RUN=1 bash
+    Use `DXMT9_3DMARK06_DRY_RUN=1 bash
     experiments/launchers/app-d3d9-3dmark06.sh` to inspect the plan without
     staging or launching Wine. The unlocked-session guard defaults on, while
     the still-unqualified Enter fallback defaults off; enable it explicitly
-    with `DXMT_3DMARK06_AUTO_ENTER=1` only if the installed edition needs UI
+    with `DXMT9_3DMARK06_AUTO_ENTER=1` only if the installed edition needs UI
     confirmation.
   - `app-d3d9-3dmark05` is timeout-tolerant in the catalogue
     (`run_timeout_sec=180`, `allow_timeout=true`, `require_positive_timeout=true`)
@@ -190,28 +190,28 @@ Commercial / 3rd-party titles (require external prefix):
     is rejected for this app. If
     `experiments/launchers/app-d3d9-3dmark05.sh` is started directly from a
     shell without `run_experiment.py`, it now self-supervises with a positive
-    launcher timeout (`DXMT_3DMARK05_LAUNCHER_TIMEOUT`, default `180s`; set
-    `DXMT_3DMARK05_ALLOW_UNSUPERVISED=1` only for a deliberately external
+    launcher timeout (`DXMT9_3DMARK05_LAUNCHER_TIMEOUT`, default `180s`; set
+    `DXMT9_3DMARK05_ALLOW_UNSUPERVISED=1` only for a deliberately external
     supervisor). For verify-prefix direct runs, use
     `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh`; it defaults to
-    `DXMT_3DMARK05_DIRECT_TIMEOUT=180` and supports
-    `DXMT_3DMARK05_DIRECT_DRY_RUN=1` to verify the resolved command without
+    `DXMT9_3DMARK05_DIRECT_TIMEOUT=180` and supports
+    `DXMT9_3DMARK05_DIRECT_DRY_RUN=1` to verify the resolved command without
     starting Wine. The direct launcher traps `TERM`/`INT` and kills the app
     prefix wineserver on exit by default
-    (`DXMT_3DMARK05_KILL_SERVER_ON_EXIT=1`), preventing detached final-frame
+    (`DXMT9_3DMARK05_KILL_SERVER_ON_EXIT=1`), preventing detached final-frame
     Wine processes after timeout.
   - `scripts/tools/run_3dmark05_perf_probe.sh` wraps the current GT1 perf probe
     recipe: perf profile, direct 3DMark05 launcher, no auto indexed expansion,
-    encoder breakdown, optional `DXMT_METAL_CAPTURE_FRAME/PATH`, trace output
+    encoder breakdown, optional `DXMT9_METAL_CAPTURE_FRAME/PATH`, trace output
     under `traces/app-d3d9-3dmark05-<suffix>/`, and automatic
     `3dmark05-perf-summary.md` / CSV generation after the run. Use `--dry-run`
     first to verify paths, desktop lock state, free-space guard, and the
     downstream `run_experiment.py --timeout`. Because 3DMark05 can hang on the
     final frame, the wrapper always uses a positive runner timeout: `420s` by
     default with gputrace and `180s` with `--no-gputrace`, unless `--timeout`
-    or `DXMT_3DMARK05_PROBE_TIMEOUT` overrides it. It also wraps the full
+    or `DXMT9_3DMARK05_PROBE_TIMEOUT` overrides it. It also wraps the full
     `caffeinate run_experiment.py ...` command in a top-level watchdog at
-    timeout plus `DXMT_3DMARK05_PROBE_TIMEOUT_SLACK` (default `45s`), so a
+    timeout plus `DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK` (default `45s`), so a
     detached final-frame Wine process is still terminated and available logs are
     postprocessed. The wrapper scopes encoder breakdown to the requested frame
     by default for gputrace runs and for
@@ -225,15 +225,15 @@ Commercial / 3rd-party titles (require external prefix):
     `--no-encoder-breakdown`; do not use it for gputrace/Xcode proof runs,
     where joined encoder rows are required. The wrapper requires `2048MiB`
     free by default when gputrace capture is enabled
-    (`--min-free-mb N` / `DXMT_3DMARK05_MIN_TRACE_FREE_MB=N` overrides it).
+    (`--min-free-mb N` / `DXMT9_3DMARK05_MIN_TRACE_FREE_MB=N` overrides it).
     It does not set `MTL_CAPTURE_ENABLED=1` by default because that env can
     black-screen 3DMark05 before draw/present; use
-    `DXMT_3DMARK05_SET_MTL_CAPTURE_ENABLED=1` only for capture-layer
+    `DXMT9_3DMARK05_SET_MTL_CAPTURE_ENABLED=1` only for capture-layer
     experiments, and
-    `DXMT_3DMARK05_METAL_CAPTURE_DESTINATION=developerTools` for attached-Xcode
+    `DXMT9_3DMARK05_METAL_CAPTURE_DESTINATION=developerTools` for attached-Xcode
     capture-route experiments.
     Gputrace runs refuse lower guards unless
-    `DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1` is set deliberately; low-space
+    `DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1` is set deliberately; low-space
     captures can still export Xcode counters, but they risk Wine state-save
     failures and missing `result.json`, so they should not be used as strict
     proof runs. Add `--require-stable-frame-proof` to proof captures so the
@@ -248,7 +248,7 @@ Commercial / 3rd-party titles (require external prefix):
     probe draw telemetry is present, using the joined Xcode counters to rank
     row/state/class candidates by proxy hidden-backend bytes. The default
     queue length is `12`; override it with `--class-proxy-top N` or
-    `DXMT_3DMARK05_CLASS_PROXY_TOP=N`.
+    `DXMT9_3DMARK05_CLASS_PROXY_TOP=N`.
     Use `--measure-index-reuse` for the optional unique-index diagnostic; the
     final joined report will include `dxmt indexed references / unique
     estimate`, `VS invocations / dxmt indexed unique estimate`, and 16/32/64
@@ -501,7 +501,7 @@ Commercial / 3rd-party titles (require external prefix):
     writes off. Gate both with Xcode `VS Buffer Device Memory Bytes Written`
     deltas; they are not correctness-preserving optimizations by themselves.
     `--force-cull-mode none|front|back` sets
-    `DXMT_DEBUG_FORCE_CULL_MODE` and is the narrow cull/backend shape classifier
+    `DXMT9_DEBUG_FORCE_CULL_MODE` and is the narrow cull/backend shape classifier
     to use when broad `--disable-cull` has already been rejected. Pair it with
     Xcode counters and check whether `VS Invocations`, `VS B/invocation`, or
     hidden backend write move. Named tiled counters are subtype evidence, not
@@ -514,7 +514,7 @@ Commercial / 3rd-party titles (require external prefix):
     `--probe-force-cull-mode-classes`. Use the same row/geometry gates as
     split/reverse probes and confirm the target row's `cull n/f/b` bucket
     changes in the dxmt/Xcode joined report.
-    `--force-expand-indexed` sets `DXMT_FORCE_EXPAND_INDEXED=1`; it preserves
+    `--force-expand-indexed` sets `DXMT9_FORCE_EXPAND_INDEXED=1`; it preserves
     indexed geometry intent but changes vertex submission/cache behavior, so use
     it only as a primitive/backend pressure classifier and expect possible CPU
     and GPU regressions.
@@ -834,6 +834,6 @@ Commercial / 3rd-party titles (require external prefix):
 - Run via:
   ```
   scripts/run_python.sh scripts/run_apps/run_experiment.py run <name>
-  DXMT_EXPERIMENT_PROFILE=perf scripts/run_python.sh scripts/run_apps/run_experiment.py run <name>
+  DXMT9_EXPERIMENT_PROFILE=perf scripts/run_python.sh scripts/run_apps/run_experiment.py run <name>
   scripts/run_python.sh scripts/run_apps/run_experiment.py run <name> --build
   ```

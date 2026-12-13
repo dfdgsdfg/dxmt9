@@ -132,7 +132,7 @@ run_lane() {
   cmd+=("$@")
 
   printf '==> %s %s\n' "$app" "$lane" | tee -a "$suite_log"
-  if ! DXMT_EXPERIMENT_WINE_DLLOVERRIDES='d3d9=b' DXMT9_LOG_LEVEL="$log_level" DXMT9_PERF_COUNTERS="${DXMT9_PERF_COUNTERS:-1}" "${cmd[@]}" | tee -a "$suite_log"; then
+  if ! DXMT9_EXPERIMENT_WINE_DLLOVERRIDES='d3d9=b' DXMT9_LOG_LEVEL="$log_level" DXMT9_PERF_COUNTERS="${DXMT9_PERF_COUNTERS:-1}" "${cmd[@]}" | tee -a "$suite_log"; then
     printf 'warning: %s %s failed\n' "$app" "$lane" | tee -a "$suite_log"
   fi
   printf '\n' | tee -a "$suite_log"

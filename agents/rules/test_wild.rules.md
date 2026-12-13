@@ -57,7 +57,7 @@ spelled out under [How to Apply](#how-to-apply) below):
 | `run_suites/run_sfiv_benchmark_crossover_oracle.sh` | Passed `--host crossover`, which `run_experiment.py` does not accept, so it had been failing at argument parsing. CrossOver is a rejected runtime (table above). |
 
 The cost of a second invocation path is not the wrapper; it is that the two
-paths drift. SFIV's wrapper did not set `DXMT_EXPERIMENT_PROFILE`, so it
+paths drift. SFIV's wrapper did not set `DXMT9_EXPERIMENT_PROFILE`, so it
 silently measured the `debug` profile — validation layer on, debug logging —
 and produced `11.3` fps against a real `43.02`. That was investigated
 as a 4x renderer regression before the profile was found. The profile now

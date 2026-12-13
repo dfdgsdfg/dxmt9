@@ -510,7 +510,7 @@ for env vars is `agents/rules/environment_variables.rules.md` documentation
 
 ### 7.2 Archive Lifecycle
 
-- Load: at process init, when `DXMT_DISABLE_SHADER_ARCHIVE` is unset.
+- Load: at process init, when `DXMT9_DISABLE_SHADER_ARCHIVE` is unset.
 - Save: lazily on each successful PSO build of a not-yet-archived key.
 - Prewarm: governed by `DXMT9_PREWARM`. `full` materialises every archived
   entry at init; `lazy` is the debug-build default and materialises on
@@ -605,7 +605,7 @@ these in as the intended fix; the gap row for FP16 is the supersession.
 |---|---|---|
 | VSOut field omission moves VS buffer-write | `DXMT9_TRIM_UNUSED_VARYINGS`, `minimalVSOutLayout`, `positionOnlyVSOutLayout` | rejected — counter unchanged |
 | Render-pass merge / split | encoder-boundary probes | rejected |
-| State-bit ablation (alpha-test, cull, scissor, blend, fog) | `DXMT_DISABLE_*`, retired `DXMT9_PROBE_*` ablation hooks | rejected |
+| State-bit ablation (alpha-test, cull, scissor, blend, fog) | `DXMT9_DISABLE_*`, retired `DXMT9_PROBE_*` ablation hooks | rejected |
 | RT metadata removal | `DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW`, `DXMT9_SUPPRESS_X8_RT_PIXEL_FORMAT_VIEW` | rejected (texture writes dropped, VS buffer-write unchanged) |
 | Draw-call splits / merges | various probes | rejected (cost amplification) |
 | Drop VSOut point-size only | retired diagnostic variant | rejected |

@@ -133,7 +133,7 @@ does not apply to this boundary's fields.
 
 What crosses: the running process's log stream (stderr,
 `DXMT9_LOG_PATH`), the `.gputrace` bundle when
-`DXMT_METAL_CAPTURE_FRAME`/`PATH` fired, and any `DXMT9_DUMP_*`
+`DXMT9_METAL_CAPTURE_FRAME`/`PATH` fired, and any `DXMT9_DUMP_*`
 sidecar files (geometry payloads, depth attachment dumps). The
 consumer must not read GPU-side content out of a capture layer that
 was never inserted ([frame capture procedure](../../../agents/skills/gputrace/references/frame-capture.md)); a
@@ -391,7 +391,7 @@ what was *actually resolved* for one specific artifact.
 **Rule 3 — no silent default.** A contract-relevant variable's
 resolved value is never silently defaulted; it is recorded in
 `env_snapshot` whether it came from the caller's explicit env, from
-`DXMT_EXPERIMENT_PROFILE`'s profile substitution (see
+`DXMT9_EXPERIMENT_PROFILE`'s profile substitution (see
 `agents/rules/environment_variables_wine.rules.md`), or from the
 engine's own compiled-in default (as `DXMT9_OFFLOAD_COMMIT_REPLAY`
 and `DXMT9_OPTIMIZE_OPAQUE_DEPTH_INDEX_CACHE` are today, per

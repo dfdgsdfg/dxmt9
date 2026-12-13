@@ -46,19 +46,19 @@ class ThreeDMark05LaneTests(unittest.TestCase):
             env = os.environ.copy()
             env.update(
                 {
-                    "DXMT_EXPERIMENT_NAME": "3dmark05-lane-test",
-                    "DXMT_EXPERIMENT_PROFILE": "perf",
-                    "DXMT_3DMARK05_DIRECT": "1",
-                    "DXMT_3DMARK05_STAGE": "0",
-                    "DXMT_3DMARK05_KILL_SERVER": "0",
-                    "DXMT_3DMARK05_KILL_SERVER_ON_EXIT": "0",
-                    "DXMT_3DMARK05_AUTO_ENTER": "0",
-                    "DXMT_3DMARK05_REQUIRE_UNLOCKED": "0",
-                    "DXMT_3DMARK05_PREFIX": str(prefix),
-                    "DXMT_3DMARK05_WINE_ROOT": str(wine_root),
-                    "DXMT_3DMARK05_WINE_BIN": str(wine_bin),
-                    "DXMT_3DMARK05_WINESERVER": str(wineserver),
-                    "DXMT_3DMARK05_LOG": str(root / "3dmark05.log"),
+                    "DXMT9_EXPERIMENT_NAME": "3dmark05-lane-test",
+                    "DXMT9_EXPERIMENT_PROFILE": "perf",
+                    "DXMT9_3DMARK05_DIRECT": "1",
+                    "DXMT9_3DMARK05_STAGE": "0",
+                    "DXMT9_3DMARK05_KILL_SERVER": "0",
+                    "DXMT9_3DMARK05_KILL_SERVER_ON_EXIT": "0",
+                    "DXMT9_3DMARK05_AUTO_ENTER": "0",
+                    "DXMT9_3DMARK05_REQUIRE_UNLOCKED": "0",
+                    "DXMT9_3DMARK05_PREFIX": str(prefix),
+                    "DXMT9_3DMARK05_WINE_ROOT": str(wine_root),
+                    "DXMT9_3DMARK05_WINE_BIN": str(wine_bin),
+                    "DXMT9_3DMARK05_WINESERVER": str(wineserver),
+                    "DXMT9_3DMARK05_LOG": str(root / "3dmark05.log"),
                 }
             )
             env.update(overrides)
@@ -96,7 +96,7 @@ class ThreeDMark05LaneTests(unittest.TestCase):
 
         for lane, selection in expected.items():
             with self.subTest(lane=lane):
-                result = self.run_direct(DXMT_3DMARK05_LANE=lane)
+                result = self.run_direct(DXMT9_3DMARK05_LANE=lane)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(
                     f"[3dmark-lane] product=05 lane={lane} source=preset",
@@ -106,8 +106,8 @@ class ThreeDMark05LaneTests(unittest.TestCase):
 
     def test_raw_args_override_is_reported_as_custom(self) -> None:
         result = self.run_direct(
-            DXMT_3DMARK05_LANE="gt3",
-            DXMT_3DMARK05_ARGS="-cpu1 -nosplash",
+            DXMT9_3DMARK05_LANE="gt3",
+            DXMT9_3DMARK05_ARGS="-cpu1 -nosplash",
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -116,7 +116,7 @@ class ThreeDMark05LaneTests(unittest.TestCase):
         self.assertNotIn("<-nosysteminfo>", result.stdout)
 
     def test_invalid_named_preset_fails_before_launch(self) -> None:
-        result = self.run_direct(DXMT_3DMARK05_LANE="hdr1")
+        result = self.run_direct(DXMT9_3DMARK05_LANE="hdr1")
 
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown 3DMark05 lane 'hdr1'", result.stderr)

@@ -487,7 +487,7 @@ esac
             "--timeout",
             "10",
             "--dry-run",
-            env={"DXMT_3DMARK05_PROBE_TIMEOUT_SLACK": "7"},
+            env={"DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK": "7"},
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -603,11 +603,11 @@ esac
             RUN_WRAPPER,
             "--no-gputrace",
             "--dry-run",
-            env={"DXMT_3DMARK05_PROBE_TIMEOUT_SLACK": "bad"},
+            env={"DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK": "bad"},
         )
 
         self.assertEqual(result.returncode, 2)
-        self.assertIn("DXMT_3DMARK05_PROBE_TIMEOUT_SLACK must be", result.stderr)
+        self.assertIn("DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK must be", result.stderr)
 
     def test_run_with_timeout_kills_long_child(self) -> None:
         result = self.run_script(
@@ -673,14 +673,14 @@ esac
 
         self.assertEqual(result.returncode, 0, result.stderr)
         env_line = next(line for line in result.stdout.splitlines() if line.startswith("env:"))
-        self.assertIn("DXMT_3DMARK05_DIRECT=1", env_line)
+        self.assertIn("DXMT9_3DMARK05_DIRECT=1", env_line)
         self.assertIn(
-            "DXMT_3DMARK05_PREFIX="
+            "DXMT9_3DMARK05_PREFIX="
             f"{REPO_ROOT}/experiments/prefixs/app-d3d9-3dmark05",
             env_line,
         )
         self.assertIn(
-            "DXMT_3DMARK05_WINESERVER="
+            "DXMT9_3DMARK05_WINESERVER="
             f"{REPO_ROOT}/experiments/wine/sikarugir-cx-24.0.7/bin/wineserver",
             env_line,
         )
@@ -900,7 +900,7 @@ OUT
     def test_direct_wrapper_defaults_timeout(self) -> None:
         result = self.run_script(
             DIRECT_WRAPPER,
-            env={"DXMT_3DMARK05_DIRECT_DRY_RUN": "1"},
+            env={"DXMT9_3DMARK05_DIRECT_DRY_RUN": "1"},
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -912,45 +912,45 @@ OUT
         result = self.run_script(
             DIRECT_WRAPPER,
             env={
-                "DXMT_3DMARK05_DIRECT_DRY_RUN": "1",
-                "DXMT_3DMARK05_DIRECT_TIMEOUT": "0",
+                "DXMT9_3DMARK05_DIRECT_DRY_RUN": "1",
+                "DXMT9_3DMARK05_DIRECT_TIMEOUT": "0",
             },
         )
 
         self.assertEqual(result.returncode, 2)
-        self.assertIn("DXMT_3DMARK05_DIRECT_TIMEOUT must be positive numeric seconds", result.stderr)
+        self.assertIn("DXMT9_3DMARK05_DIRECT_TIMEOUT must be positive numeric seconds", result.stderr)
 
     def test_direct_launcher_self_timeout_dry_run(self) -> None:
         result = self.run_script(
             LAUNCHER,
             env={
-                "DXMT_3DMARK05_DIRECT_DRY_RUN": "1",
-                "DXMT_3DMARK05_LAUNCHER_TIMEOUT": "12",
+                "DXMT9_3DMARK05_DIRECT_DRY_RUN": "1",
+                "DXMT9_3DMARK05_LAUNCHER_TIMEOUT": "12",
             },
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("launcher_timeout: 12s", result.stdout)
-        self.assertIn("DXMT_3DMARK05_SELF_SUPERVISED=1", result.stdout)
+        self.assertIn("DXMT9_3DMARK05_SELF_SUPERVISED=1", result.stdout)
 
     def test_direct_launcher_rejects_disabled_self_timeout(self) -> None:
         result = self.run_script(
             LAUNCHER,
             env={
-                "DXMT_3DMARK05_DIRECT_DRY_RUN": "1",
-                "DXMT_3DMARK05_LAUNCHER_TIMEOUT": "0",
+                "DXMT9_3DMARK05_DIRECT_DRY_RUN": "1",
+                "DXMT9_3DMARK05_LAUNCHER_TIMEOUT": "0",
             },
         )
 
         self.assertEqual(result.returncode, 2)
-        self.assertIn("DXMT_3DMARK05_LAUNCHER_TIMEOUT must be positive numeric seconds", result.stderr)
+        self.assertIn("DXMT9_3DMARK05_LAUNCHER_TIMEOUT must be positive numeric seconds", result.stderr)
 
     def test_direct_launcher_traps_timeout_cleanup(self) -> None:
         text = LAUNCHER.read_text(encoding="utf-8")
 
         self.assertIn("dxmt_3dmark05_auto_enter_pid=$!", text)
-        self.assertIn("DXMT_3DMARK05_LAUNCHER_TIMEOUT", text)
-        self.assertIn("DXMT_3DMARK05_SELF_SUPERVISED", text)
+        self.assertIn("DXMT9_3DMARK05_LAUNCHER_TIMEOUT", text)
+        self.assertIn("DXMT9_3DMARK05_SELF_SUPERVISED", text)
         self.assertIn("trap 'cleanup_app_d3d9_3dmark05_direct 143' TERM", text)
         self.assertIn('WINEPREFIX="$prefix" "$wine_server" -k', text)
 
@@ -1179,12 +1179,12 @@ OUT
             "unsafe-low-gputrace-space",
             "--min-free-mb",
             "256",
-            env={"DXMT_3DMARK05_REQUIRE_UNLOCKED": "0"},
+            env={"DXMT9_3DMARK05_REQUIRE_UNLOCKED": "0"},
         )
 
         self.assertEqual(result.returncode, 2)
         self.assertIn("refusing low free-space gputrace launch guard", result.stderr)
-        self.assertIn("DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1", result.stderr)
+        self.assertIn("DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1", result.stderr)
 
     def test_wrapper_forwards_unexplained_write_gates_to_finalizer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2060,8 +2060,8 @@ OUT
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("DXMT_EXPERIMENT_PROFILE=perf", result.stdout)
-        self.assertIn("DXMT_DISABLE_AUTO_EXPAND_INDEXED=1", result.stdout)
+        self.assertIn("DXMT9_EXPERIMENT_PROFILE=perf", result.stdout)
+        self.assertIn("DXMT9_DISABLE_AUTO_EXPAND_INDEXED=1", result.stdout)
         # Offload remains promoted, while index reorder is explicit opt-in.
         self.assertIn("DXMT9_OFFLOAD_COMMIT_REPLAY=1", result.stdout)
         self.assertIn("DXMT9_OPTIMIZE_OPAQUE_DEPTH_INDEX_CACHE=0", result.stdout)
@@ -3068,8 +3068,8 @@ OUT
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("DXMT_DISABLE_CULL=1", result.stdout)
-        self.assertIn("DXMT_DISABLE_SCISSOR=1", result.stdout)
+        self.assertIn("DXMT9_DISABLE_CULL=1", result.stdout)
+        self.assertIn("DXMT9_DISABLE_SCISSOR=1", result.stdout)
         self.assertIn("DXMT9_PROBE_DISABLE_ALPHA_BLEND=1", result.stdout)
         self.assertIn(
             "DXMT9_PROBE_DISABLE_ALPHA_BLEND_TEXTURE0=0x200000100000080",
@@ -3089,7 +3089,7 @@ OUT
         )
         self.assertIn("DXMT9_PROBE_DISABLE_DEPTH_WRITE=1", result.stdout)
         self.assertIn("DXMT9_PROBE_DEPTH_FUNC_ALWAYS=1", result.stdout)
-        self.assertIn("DXMT_DEBUG_FORCE_CULL_MODE=back", result.stdout)
+        self.assertIn("DXMT9_DEBUG_FORCE_CULL_MODE=back", result.stdout)
         self.assertIn("DXMT9_DEBUG_FORCE_VISIBLE=1", result.stdout)
 
     def test_wrapper_dry_run_includes_scoped_depth_func_texture_env(self) -> None:
@@ -3343,7 +3343,7 @@ OUT
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("DXMT_FORCE_EXPAND_INDEXED=1", result.stdout)
+        self.assertIn("DXMT9_FORCE_EXPAND_INDEXED=1", result.stdout)
 
     def test_wrapper_dry_run_includes_scoped_force_expand_indexed_env(self) -> None:
         result = self.run_script(
@@ -3489,15 +3489,15 @@ OUT
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("DXMT_METAL_CAPTURE_FRAME=60", result.stdout)
-        self.assertIn("DXMT_METAL_CAPTURE_PATH=", result.stdout)
+        self.assertIn("DXMT9_METAL_CAPTURE_FRAME=60", result.stdout)
+        self.assertIn("DXMT9_METAL_CAPTURE_PATH=", result.stdout)
         self.assertNotIn("MTL_CAPTURE_ENABLED=1", result.stdout)
 
     def test_wrapper_dry_run_includes_metal_capture_layer_env_when_opted_in(self) -> None:
         result = self.run_script(
             RUN_WRAPPER,
             "--dry-run",
-            env={"DXMT_3DMARK05_SET_MTL_CAPTURE_ENABLED": "1"},
+            env={"DXMT9_3DMARK05_SET_MTL_CAPTURE_ENABLED": "1"},
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3522,9 +3522,9 @@ OUT
                 "--min-free-mb",
                 "0",
                 env={
-                    "DXMT_3DMARK05_WINE_ROOT": str(wine_root),
-                    "DXMT_3DMARK05_REQUIRE_UNLOCKED": "0",
-                    "DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB": "1",
+                    "DXMT9_3DMARK05_WINE_ROOT": str(wine_root),
+                    "DXMT9_3DMARK05_REQUIRE_UNLOCKED": "0",
+                    "DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB": "1",
                 },
             )
 
@@ -3533,7 +3533,7 @@ OUT
         self.assertIn("wine-binaries-lack-metal-capture-enabled", result.stdout)
         self.assertIn("Metal file capture requires Apple's capture layer", result.stderr)
         self.assertIn("--with-wine-capture-layer", result.stderr)
-        self.assertIn("DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1", result.stderr)
+        self.assertIn("DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1", result.stderr)
 
     def test_wrapper_dry_run_can_wrap_with_wine_capture_layer(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -3548,7 +3548,7 @@ OUT
                 "--min-free-mb",
                 "0",
                 "--dry-run",
-                env={"DXMT_3DMARK05_WINE_ROOT": str(wine_root)},
+                env={"DXMT9_3DMARK05_WINE_ROOT": str(wine_root)},
             )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3581,9 +3581,9 @@ OUT
                 "--min-free-mb",
                 "0",
                 env={
-                    "DXMT_3DMARK05_WINE_ROOT": str(wine_root),
-                    "DXMT_3DMARK05_REQUIRE_UNLOCKED": "0",
-                    "DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB": "1",
+                    "DXMT9_3DMARK05_WINE_ROOT": str(wine_root),
+                    "DXMT9_3DMARK05_REQUIRE_UNLOCKED": "0",
+                    "DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB": "1",
                 },
             )
 
@@ -3610,7 +3610,7 @@ OUT
                 "--min-free-mb",
                 "0",
                 "--dry-run",
-                env={"DXMT_3DMARK05_WINE_ROOT": str(wine_root)},
+                env={"DXMT9_3DMARK05_WINE_ROOT": str(wine_root)},
             )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3625,7 +3625,7 @@ OUT
         result = self.run_script(
             RUN_WRAPPER,
             "--dry-run",
-            env={"DXMT_3DMARK05_METAL_CAPTURE_DESTINATION": "developerTools"},
+            env={"DXMT9_3DMARK05_METAL_CAPTURE_DESTINATION": "developerTools"},
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -3684,8 +3684,8 @@ OUT
                 RUN_WRAPPER,
                 "--xcode-attach-preflight-only",
                 env={
-                    "DXMT_3DMARK05_OSASCRIPT_BIN": str(fake_osascript),
-                    "DXMT_3DMARK05_DEVTOOLS_SECURITY_BIN": str(fake_devtools),
+                    "DXMT9_3DMARK05_OSASCRIPT_BIN": str(fake_osascript),
+                    "DXMT9_3DMARK05_DEVTOOLS_SECURITY_BIN": str(fake_devtools),
                     "FAKE_OSASCRIPT_OUTPUT": (
                         "status=pass reason=attach-by-pid-enabled "
                         "attach_by_pid_found=true attach_by_pid_enabled=true"
@@ -3707,8 +3707,8 @@ OUT
                 RUN_WRAPPER,
                 "--xcode-attach-preflight-only",
                 env={
-                    "DXMT_3DMARK05_OSASCRIPT_BIN": str(fake_osascript),
-                    "DXMT_3DMARK05_DEVTOOLS_SECURITY_BIN": str(fake_devtools),
+                    "DXMT9_3DMARK05_OSASCRIPT_BIN": str(fake_osascript),
+                    "DXMT9_3DMARK05_DEVTOOLS_SECURITY_BIN": str(fake_devtools),
                     "FAKE_OSASCRIPT_OUTPUT": (
                         "status=fail reason=process-list-loading "
                         "attach_by_pid_found=true attach_by_pid_enabled=false "
@@ -3731,8 +3731,8 @@ OUT
                 RUN_WRAPPER,
                 "--xcode-attach-preflight-only",
                 env={
-                    "DXMT_3DMARK05_OSASCRIPT_BIN": str(fake_osascript),
-                    "DXMT_3DMARK05_DEVTOOLS_SECURITY_BIN": str(fake_devtools),
+                    "DXMT9_3DMARK05_OSASCRIPT_BIN": str(fake_osascript),
+                    "DXMT9_3DMARK05_DEVTOOLS_SECURITY_BIN": str(fake_devtools),
                     "FAKE_DEVTOOLS_SECURITY_OUTPUT": "Developer mode is currently disabled.",
                     "FAKE_OSASCRIPT_OUTPUT": (
                         "status=pass reason=attach-by-pid-enabled "
@@ -3757,9 +3757,9 @@ OUT
                 "--xcode-developer-tools-capture",
                 "--require-xcode-attach-preflight",
                 env={
-                    "DXMT_3DMARK05_REQUIRE_UNLOCKED": "0",
-                    "DXMT_3DMARK05_OSASCRIPT_BIN": str(fake_osascript),
-                    "DXMT_3DMARK05_DEVTOOLS_SECURITY_BIN": str(fake_devtools),
+                    "DXMT9_3DMARK05_REQUIRE_UNLOCKED": "0",
+                    "DXMT9_3DMARK05_OSASCRIPT_BIN": str(fake_osascript),
+                    "DXMT9_3DMARK05_DEVTOOLS_SECURITY_BIN": str(fake_devtools),
                     "FAKE_OSASCRIPT_OUTPUT": (
                         "status=fail reason=process-list-loading "
                         "attach_by_pid_found=true attach_by_pid_enabled=false "
@@ -3788,7 +3788,7 @@ OUT
             RUN_WRAPPER,
             "--no-gputrace",
             "--dry-run",
-            env={"DXMT_3DMARK05_METAL_CAPTURE_DESTINATION": "bad-destination"},
+            env={"DXMT9_3DMARK05_METAL_CAPTURE_DESTINATION": "bad-destination"},
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)

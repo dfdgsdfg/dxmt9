@@ -41,7 +41,7 @@ Scope:
   conditions (`agents/rules/rendering_correctness.rules.md`,
   `agents/rules/trace_perfetto.rules.md`).
 - S.T.A.L.K.E.R. CoP benchmark runs default to `-max-threads 2` and
-  `DXMT_STKCOP_SND_TARGETS=16`, with visual screenshot verification of cold and
+  `DXMT9_STKCOP_SND_TARGETS=16`, with visual screenshot verification of cold and
   warm runs.
 - Historical reference baselines live in [baselines](baselines/index.md), and
   AGX shader codegen analyses live in [shader-codegen](shader-codegen/index.md).

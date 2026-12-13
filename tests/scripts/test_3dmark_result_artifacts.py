@@ -50,7 +50,7 @@ class ThreeDMarkResultArtifactTests(unittest.TestCase):
 
             self.assertIsNotNone(plan)
             assert plan is not None
-            requested = env["DXMT_3DMARK06_RESULT_FILE"]
+            requested = env["DXMT9_3DMARK06_RESULT_FILE"]
             self.assertRegex(
                 requested,
                 r"^app-d3d9-3dmark06-hdr-run-\d+-\d+\.3dr$",
@@ -62,7 +62,7 @@ class ThreeDMarkResultArtifactTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             prefix = root / "prefix"
-            env = {"DXMT_3DMARK05_RESULT_FILE": r"C:\\results\\gt1.3dr"}
+            env = {"DXMT9_3DMARK05_RESULT_FILE": r"C:\\results\\gt1.3dr"}
 
             plan = run_experiment.prepare_benchmark_result_capture(
                 app_name="app-d3d9-3dmark05",
@@ -95,7 +95,7 @@ class ThreeDMarkResultArtifactTests(unittest.TestCase):
             modified.write_bytes(b"old result")
             ignored_target.write_bytes(b"not a result")
             (workdir / "ignored.3dr").symlink_to(ignored_target)
-            env = {"DXMT_3DMARK05_RESULT_FILE": modified.name}
+            env = {"DXMT9_3DMARK05_RESULT_FILE": modified.name}
             plan = run_experiment.prepare_benchmark_result_capture(
                 app_name="app-d3d9-3dmark05",
                 workdir=workdir,
@@ -138,7 +138,7 @@ class ThreeDMarkResultArtifactTests(unittest.TestCase):
             root = Path(temp_dir)
             workdir = root / "3DMark06"
             workdir.mkdir()
-            env = {"DXMT_3DMARK06_RESULT_FILE": "missing.3dr"}
+            env = {"DXMT9_3DMARK06_RESULT_FILE": "missing.3dr"}
             plan = run_experiment.prepare_benchmark_result_capture(
                 app_name="app-d3d9-3dmark06",
                 workdir=workdir,
@@ -164,7 +164,7 @@ class ThreeDMarkResultArtifactTests(unittest.TestCase):
             root = Path(temp_dir)
             workdir = root / "3DMark05"
             workdir.mkdir()
-            env = {"DXMT_3DMARK05_RESULT_FILE": "requested.3dr"}
+            env = {"DXMT9_3DMARK05_RESULT_FILE": "requested.3dr"}
             plan = run_experiment.prepare_benchmark_result_capture(
                 app_name="app-d3d9-3dmark05",
                 workdir=workdir,

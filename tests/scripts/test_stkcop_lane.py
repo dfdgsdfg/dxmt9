@@ -36,7 +36,7 @@ class StalkerCopLaneTests(unittest.TestCase):
         source = LAUNCHER.read_text()
 
         self.assertIn('-openautomate "$test_file"', source)
-        self.assertIn("DXMT_STKCOP_RENDERER:-renderer_r2.5", source)
+        self.assertIn("DXMT9_STKCOP_RENDERER:-renderer_r2.5", source)
         self.assertNotIn("-batch_benchmark", source)
         self.assertNotIn("-start \"server(", source)
         self.assertIn("without producing a benchmark result", source)

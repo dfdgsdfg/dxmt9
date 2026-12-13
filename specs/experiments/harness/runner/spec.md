@@ -22,7 +22,7 @@ from the parent spec rather than redefined here.
 |---|---|
 | `scripts/run_apps/run_experiment.py` | The domain's core. Loads `experiments/CATALOGUE.toml`, resolves the Wine manifest entry and prefix, optionally runs `stage_dxmt9()` (`build-stage`), spawns the catalogue launcher subprocess and captures the on-screen frame (`run-capture`), and writes `result.json`. |
 | `scripts/run_apps/benchmark_result_artifacts.py` | Cold 3DMark result custody helper. Plans the pre-spawn `.3dr` snapshot, detects created/modified regular files after settlement, and atomically publishes digest-qualified copies into the run artifact. |
-| `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh` | Direct (non-catalogue-supervised) wrapper around `experiments/launchers/app-d3d9-3dmark05.sh`, for standalone debugging outside `run_experiment.py`'s supervision. Applies its own `DXMT_3DMARK05_DIRECT_TIMEOUT` (default `120`) watchdog and kills the process group on timeout. |
+| `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh` | Direct (non-catalogue-supervised) wrapper around `experiments/launchers/app-d3d9-3dmark05.sh`, for standalone debugging outside `run_experiment.py`'s supervision. Applies its own `DXMT9_3DMARK05_DIRECT_TIMEOUT` (default `120`) watchdog and kills the process group on timeout. |
 | `experiments/launchers/*.sh` | One launcher per catalogue app (e.g. `app-d3d9-3dmark05.sh`, `conf-d3d9-fast-sanity.sh`, `perf-d3d9-present-loop.sh`), plus shared `common.sh`. These are the processes `run_experiment.py` spawns for `run-capture`; they start Wine and the target binary. |
 | `scripts/run_suites/*.sh` | Batch drivers invoking `run_experiment.py` (or the catalogue launchers) over a fixed app list: `run_dx9_fast_sanity_suite.sh`, `run_dx9_regression_suite.sh`, `run_dx9_performance_suite.sh`, `run_dx9_builtin_oracle_suite.sh`, `run_dx9_oracle_compare_suite.sh`, `run_d3d9_conformance_render_modes.sh`, `run_boundary_audit_suite.sh`. |
 
@@ -130,69 +130,69 @@ code normally.
 
 | Var | Purpose |
 |---|---|
-| `DXMT_EXPERIMENT_NAME` | The catalogue app name, for launcher/log self-identification. |
-| `DXMT_EXPERIMENT_BINARY` | Resolved binary path (or Wine drive-letter path) to launch. |
-| `DXMT_EXPERIMENT_PREFIX` | Wine prefix directory for this run. |
-| `DXMT_EXPERIMENT_WINE_ROOT` | Resolved Wine root directory (manifest-resolved or legacy-detected). |
-| `DXMT_EXPERIMENT_WINE_BIN` | Resolved `wine`/`wine64` executable path. |
-| `DXMT_EXPERIMENT_PE_BUILD_DIR` | Staged 64-bit PE build dir containing `d3d9.dll`. |
-| `DXMT_EXPERIMENT_RUNTIME_PE_BUILD_DIR` | Staged 64-bit builtin runtime `winemetal_dxmt9.dll` build dir. |
-| `DXMT_EXPERIMENT_WOW64_PE_BUILD_DIR` | Staged 32-bit PE build dir containing `d3d9.dll`. |
-| `DXMT_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR` | Staged 32-bit builtin runtime `winemetal_dxmt9.dll` build dir. |
-| `DXMT_EXPERIMENT_UNIX_BUILD_DIR` | Unix build dir containing `winemetal_dxmt9.so`. |
-| `DXMT_EXPERIMENT_OUTPUT_DIR` | This run's `experiments/output/<app-runid>/` path. |
-| `DXMT_EXPERIMENT_LOG` | Path to this domain's own `dxmt9.log` (the captured launcher stdout+stderr file). |
+| `DXMT9_EXPERIMENT_NAME` | The catalogue app name, for launcher/log self-identification. |
+| `DXMT9_EXPERIMENT_BINARY` | Resolved binary path (or Wine drive-letter path) to launch. |
+| `DXMT9_EXPERIMENT_PREFIX` | Wine prefix directory for this run. |
+| `DXMT9_EXPERIMENT_WINE_ROOT` | Resolved Wine root directory (manifest-resolved or legacy-detected). |
+| `DXMT9_EXPERIMENT_WINE_BIN` | Resolved `wine`/`wine64` executable path. |
+| `DXMT9_EXPERIMENT_PE_BUILD_DIR` | Staged 64-bit PE build dir containing `d3d9.dll`. |
+| `DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR` | Staged 64-bit builtin runtime `winemetal_dxmt9.dll` build dir. |
+| `DXMT9_EXPERIMENT_WOW64_PE_BUILD_DIR` | Staged 32-bit PE build dir containing `d3d9.dll`. |
+| `DXMT9_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR` | Staged 32-bit builtin runtime `winemetal_dxmt9.dll` build dir. |
+| `DXMT9_EXPERIMENT_UNIX_BUILD_DIR` | Unix build dir containing `winemetal_dxmt9.so`. |
+| `DXMT9_EXPERIMENT_OUTPUT_DIR` | This run's `experiments/output/<app-runid>/` path. |
+| `DXMT9_EXPERIMENT_LOG` | Path to this domain's own `dxmt9.log` (the captured launcher stdout+stderr file). |
 | `DXMT9_EXPERIMENT_CAPTURE_PATH` | Path the launcher should pass through for dxmt9's internal backbuffer dump (`actual.bmp`). |
-| `DXMT_EXPERIMENT_SKIP_STAGE` | `"1"` when `--skip-stage`/catalogue `skip_stage` suppressed the `build-stage` install step. |
-| `DXMT_EXPERIMENT_WINE_DLLOVERRIDES` | Forwarded verbatim from the catalogue's `wine_dll_overrides` key, when set. |
-| `DXMT_EXPERIMENT_CX_BOTTLE` | Forwarded verbatim from the catalogue's `cx_bottle` key, when set. |
+| `DXMT9_EXPERIMENT_SKIP_STAGE` | `"1"` when `--skip-stage`/catalogue `skip_stage` suppressed the `build-stage` install step. |
+| `DXMT9_EXPERIMENT_WINE_DLLOVERRIDES` | Forwarded verbatim from the catalogue's `wine_dll_overrides` key, when set. |
+| `DXMT9_EXPERIMENT_CX_BOTTLE` | Forwarded verbatim from the catalogue's `cx_bottle` key, when set. |
 | `DXMT9_CAPTURE_FRAME` | The catalogue's `capture_frame` key — the internal backbuffer capture frame number. |
 
-`DXMT_EXPERIMENT_WINE_ID` is a variable this domain **reads**, not
-sets: `resolve_wine_id()` consults `os.environ.get("DXMT_EXPERIMENT_WINE_ID")`
+`DXMT9_EXPERIMENT_WINE_ID` is a variable this domain **reads**, not
+sets: `resolve_wine_id()` consults `os.environ.get("DXMT9_EXPERIMENT_WINE_ID")`
 as one input (CLI `--wine-id` > this env var > catalogue `wine_id`)
 when resolving which manifest entry to use. It is not written into the
 launched subprocess's environment, so it falls outside the
 single-setter rule of R-HARN-RUN-5.1, which governs only variables
 this domain assigns *into* the run it launches.
 
-`DXMT_EXPERIMENT_PROFILE` and `DXMT9_EXPERIMENT_CAPTURE_DIR` also carry
-the `DXMT_EXPERIMENT_*` prefix but are **not** set by this domain
+`DXMT9_EXPERIMENT_PROFILE` and `DXMT9_EXPERIMENT_CAPTURE_DIR` also carry
+the `DXMT9_EXPERIMENT_*` prefix but are **not** set by this domain
 (R-HARN-RUN-5.3): `scripts/tools/run_3dmark05_perf_probe.sh` (the
-`probe` domain) assigns both directly — `DXMT_EXPERIMENT_PROFILE=perf`
+`probe` domain) assigns both directly — `DXMT9_EXPERIMENT_PROFILE=perf`
 at line 4198 and `DXMT9_EXPERIMENT_CAPTURE_DIR=$capture_dir` at line
 5074 — before invoking `run_experiment.py`. Because
 `run_experiment.py`'s subprocess environment starts from
 `os.environ.copy()` and its `env.update()` dict (§4 above) never
 touches either key, both values pass through this domain unchanged
 into the launched subprocess. `experiments/launchers/common.sh` (a
-script this domain owns) then reads `DXMT_EXPERIMENT_PROFILE` to
-select `DXMT_VALIDATE`/`DXMT9_LOG_LEVEL`/`DXMT9_OFFLOAD_COMMIT_REPLAY`
+script this domain owns) then reads `DXMT9_EXPERIMENT_PROFILE` to
+select `DXMT9_VALIDATE`/`DXMT9_LOG_LEVEL`/`DXMT9_OFFLOAD_COMMIT_REPLAY`
 defaults, and the dxmt9 runtime itself reads
 `DXMT9_EXPERIMENT_CAPTURE_DIR` directly (`src/d3d9/core/core.cpp`) — neither
 is ever assigned by a `runner`-domain script. Ownership of both
 variables belongs to the `probe` domain; this domain's contract is
-limited to reading (`DXMT_EXPERIMENT_PROFILE`, for its own launcher
+limited to reading (`DXMT9_EXPERIMENT_PROFILE`, for its own launcher
 defaults) or purely forwarding (`DXMT9_EXPERIMENT_CAPTURE_DIR`) them.
 
 `experiments/launchers/app-d3d9-3dmark05.sh` additionally reads a
-`DXMT_3DMARK05_*` variable family that selects its standalone
+`DXMT9_3DMARK05_*` variable family that selects its standalone
 direct-invocation mode, independent of `run_experiment.py`'s own
 supervision. Unlike the table in §4, this family does **not** have a
 single owning domain today, and the deviation is precise enough to
 name per variable rather than paper over:
 
-- `DXMT_3DMARK05_PREFIX`, `_WINE_ROOT`, `_WINESERVER`, and `_LOG` are set only
+- `DXMT9_3DMARK05_PREFIX`, `_WINE_ROOT`, `_WINESERVER`, and `_LOG` are set only
   by the `probe`-domain `scripts/tools/run_3dmark05_perf_probe.sh`;
   `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh` (this
   domain's own direct wrapper) does not set any of these four.
   Ownership belongs to `probe`, not to this domain.
-- `DXMT_3DMARK05_RESULT_FILE` is explicitly set by the probe domain for its
+- `DXMT9_3DMARK05_RESULT_FILE` is explicitly set by the probe domain for its
   direct path. On a catalogue path this runner preserves a caller value or
   conditionally injects a unique basename before spawn, then uses the same
   value to resolve R-HARN-RUN-6.5 capture provenance. The direct and catalogue
   setters are mutually exclusive within one run.
-- `DXMT_3DMARK05_DIRECT` is set by **both** domains, on different
+- `DXMT9_3DMARK05_DIRECT` is set by **both** domains, on different
   invocation paths: this domain's own
   `run_app-d3d9-3dmark05-verify_direct.sh` and the `probe`-domain
   `run_3dmark05_perf_probe.sh`. The two setters are mutually exclusive within any one
@@ -203,24 +203,24 @@ name per variable rather than paper over:
   documentation gap: both call sites are named here so a future
   `specs/experiments/gap.md` entry can cite them without
   re-deriving the finding.
-- `DXMT_3DMARK05_DIRECT_TIMEOUT` is set only by this domain's
+- `DXMT9_3DMARK05_DIRECT_TIMEOUT` is set only by this domain's
   `run_app-d3d9-3dmark05-verify_direct.sh`; no `probe`-domain
   script sets it. Ownership is genuinely this domain's.
-- `DXMT_3DMARK05_LANE`, `_ARGS`, `_KILL_SERVER_ON_EXIT`,
+- `DXMT9_3DMARK05_LANE`, `_ARGS`, `_KILL_SERVER_ON_EXIT`,
   `_ALLOW_UNSUPERVISED`, and `_REQUIRE_UNLOCKED` are read by
   `app-d3d9-3dmark05.sh` with inline
   bash defaults (`${VAR:-default}`) but are not assigned by any
   harness script in either domain; there is no ownership conflict
   because there is no in-repo setter to conflict.
 
-Catalogue pointer, corrected per variable: `DXMT_3DMARK05_DIRECT` and
-`DXMT_3DMARK05_LOG` are documented in
+Catalogue pointer, corrected per variable: `DXMT9_3DMARK05_DIRECT` and
+`DXMT9_3DMARK05_LOG` are documented in
 `agents/rules/environment_variables_wine.rules.md`;
-`DXMT_3DMARK05_DIRECT_TIMEOUT`, `_PREFIX`, `_RESULT_FILE`,
+`DXMT9_3DMARK05_DIRECT_TIMEOUT`, `_PREFIX`, `_RESULT_FILE`,
 `_KILL_SERVER_ON_EXIT`, `_ALLOW_UNSUPERVISED`, `_REQUIRE_UNLOCKED`,
 and `_LAUNCHER_TIMEOUT` are in
 `agents/rules/environment_variables_perf.rules.md`.
-`DXMT_3DMARK05_WINE_ROOT` and `DXMT_3DMARK05_WINESERVER` are not
+`DXMT9_3DMARK05_WINE_ROOT` and `DXMT9_3DMARK05_WINESERVER` are not
 documented in any `agents/rules/environment_variables_*.rules.md`
 file today — they exist only in
 `scripts/tools/run_3dmark05_perf_probe.sh` and
@@ -247,12 +247,12 @@ ownership and 3DMark06 remains a regular `run_experiment.py` launcher.
 | `batch` | `-batchall` | `-batchall` | Batch-size microbenchmarks |
 | `all` | `-gtall -cpuall -featureall -batchall` | same | Explicit exhaustive suite |
 
-`DXMT_3DMARK05_LANE` and `DXMT_3DMARK06_LANE` select those rows. A non-empty
+`DXMT9_3DMARK05_LANE` and `DXMT9_3DMARK06_LANE` select those rows. A non-empty
 product-specific `*_ARGS` value wins and is recorded as `custom`; this preserves
 the historical escape hatch without letting an unlabelled argument string look
 like a canonical lane. Both launchers emit `[3dmark-lane]`, and the catalogue
 runner copies it into `result.json:benchmark_lane`. Result-file arguments remain
-final positional arguments. `DXMT_3DMARK06_DRY_RUN` resolves and prints this
+final positional arguments. `DXMT9_3DMARK06_DRY_RUN` resolves and prints this
 same identity before staging or `run-capture`.
 
 The mapping defines invocations, not evidence. In particular, 3DMark06
@@ -263,8 +263,8 @@ graphics promotion metrics.
 ### 4.1 Benchmark result-file capture
 
 `prepare_benchmark_result_capture()` owns the pre-spawn side of
-R-HARN-RUN-6.5. It preserves an explicit `DXMT_3DMARK05_RESULT_FILE` or
-`DXMT_3DMARK06_RESULT_FILE`; otherwise it injects a run-unique relative
+R-HARN-RUN-6.5. It preserves an explicit `DXMT9_3DMARK05_RESULT_FILE` or
+`DXMT9_3DMARK06_RESULT_FILE`; otherwise it injects a run-unique relative
 basename, which the launcher appends as its final positional argument. The
 snapshot includes SHA-256 as well as size and nanosecond modification time so
 same-name overwrites are distinguishable from stale files.
@@ -294,7 +294,7 @@ copy errors enter `failures` as `benchmark_result_capture`.
 |---|---|
 | `--wine-root` | Overrides the resolved Wine root; changes which Wine build stages/runs the app. |
 | `--wine-bin` | Overrides the resolved `wine`/`wine64` binary directly. |
-| `--wine-id` | Selects a `experiments/wine/manifest.toml` entry, overriding catalogue `wine_id` and `DXMT_EXPERIMENT_WINE_ID`. |
+| `--wine-id` | Selects a `experiments/wine/manifest.toml` entry, overriding catalogue `wine_id` and `DXMT9_EXPERIMENT_WINE_ID`. |
 | `--wine-manifest` | Overrides the manifest file path used for `--wine-id`/catalogue `wine_id` resolution. |
 | `--rebuild-prefix` | Deletes and re-bootstraps `experiments/prefixs/<name>/` before the run. |
 | `--allow-non-vanilla` | Suppresses the non-vanilla-Wine warning line this domain would otherwise write to `dxmt9.log`. |
@@ -323,8 +323,8 @@ copy errors enter `failures` as `benchmark_result_capture`.
 | `require_positive_timeout` | Rejects a non-positive effective timeout at both catalogue-load and CLI-invocation time (R-HARN-RUN-3.1/3.2). |
 | `reference_optional` | When true, a missing catalogue reference image is not recorded as a `missing_reference` failure. |
 | `skip_stage` | Catalogue-level default for `--skip-stage`. |
-| `wine_dll_overrides` | Forwarded as `DXMT_EXPERIMENT_WINE_DLLOVERRIDES`. |
-| `cx_bottle` | Forwarded as `DXMT_EXPERIMENT_CX_BOTTLE`. |
+| `wine_dll_overrides` | Forwarded as `DXMT9_EXPERIMENT_WINE_DLLOVERRIDES`. |
+| `cx_bottle` | Forwarded as `DXMT9_EXPERIMENT_CX_BOTTLE`. |
 | `wine_id` / `wine_alternatives` | Select the manifest entry; a resolved non-vanilla variant not listed in `wine_alternatives` adds a warning line to `dxmt9.log` unless `--allow-non-vanilla` is also given. |
 | `install_drive_letter` | Changes how a drive-letter `binary` path is translated to a local filesystem path. |
 | `expected_counters` | Per-counter `{min, max}` bounds; a violation adds a `counter_out_of_range` failure entry (the `expected_counters` L3 gate). |

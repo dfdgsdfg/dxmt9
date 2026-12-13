@@ -6,7 +6,7 @@ source "$script_dir/common.sh"
 source "$script_dir/3dmark_lane_presets.sh"
 
 dxmt_resolve_3dmark_lane \
-  05 "${DXMT_3DMARK05_LANE:-gt1}" "${DXMT_3DMARK05_ARGS:-}"
+  05 "${DXMT9_3DMARK05_LANE:-gt1}" "${DXMT9_3DMARK05_ARGS:-}"
 dxmt_3dmark05_auto_enter_pid=""
 
 validate_timeout_app-d3d9-3dmark05() {
@@ -20,30 +20,30 @@ validate_timeout_app-d3d9-3dmark05() {
 }
 
 resolve_launcher_timeout_app-d3d9-3dmark05() {
-  if [[ -n "${DXMT_3DMARK05_LAUNCHER_TIMEOUT:-}" ]]; then
-    validate_timeout_app-d3d9-3dmark05 DXMT_3DMARK05_LAUNCHER_TIMEOUT "$DXMT_3DMARK05_LAUNCHER_TIMEOUT"
-    printf '%s\n' "$DXMT_3DMARK05_LAUNCHER_TIMEOUT"
-  elif [[ -n "${DXMT_3DMARK05_DIRECT_TIMEOUT:-}" ]]; then
-    validate_timeout_app-d3d9-3dmark05 DXMT_3DMARK05_DIRECT_TIMEOUT "$DXMT_3DMARK05_DIRECT_TIMEOUT"
-    printf '%s\n' "$DXMT_3DMARK05_DIRECT_TIMEOUT"
+  if [[ -n "${DXMT9_3DMARK05_LAUNCHER_TIMEOUT:-}" ]]; then
+    validate_timeout_app-d3d9-3dmark05 DXMT9_3DMARK05_LAUNCHER_TIMEOUT "$DXMT9_3DMARK05_LAUNCHER_TIMEOUT"
+    printf '%s\n' "$DXMT9_3DMARK05_LAUNCHER_TIMEOUT"
+  elif [[ -n "${DXMT9_3DMARK05_DIRECT_TIMEOUT:-}" ]]; then
+    validate_timeout_app-d3d9-3dmark05 DXMT9_3DMARK05_DIRECT_TIMEOUT "$DXMT9_3DMARK05_DIRECT_TIMEOUT"
+    printf '%s\n' "$DXMT9_3DMARK05_DIRECT_TIMEOUT"
   else
     printf '120\n'
   fi
 }
 
 self_supervise_app-d3d9-3dmark05_if_needed() {
-  if [[ "${DXMT_3DMARK05_SELF_SUPERVISED:-0}" != "0" ||
-        -n "${DXMT_EXPERIMENT_NAME:-}" ||
-        "${DXMT_3DMARK05_ALLOW_UNSUPERVISED:-0}" != "0" ]]; then
+  if [[ "${DXMT9_3DMARK05_SELF_SUPERVISED:-0}" != "0" ||
+        -n "${DXMT9_EXPERIMENT_NAME:-}" ||
+        "${DXMT9_3DMARK05_ALLOW_UNSUPERVISED:-0}" != "0" ]]; then
     return 0
   fi
 
   local timeout_sec
   timeout_sec=$(resolve_launcher_timeout_app-d3d9-3dmark05)
 
-  if [[ "${DXMT_3DMARK05_DIRECT_DRY_RUN:-0}" != "0" ]]; then
+  if [[ "${DXMT9_3DMARK05_DIRECT_DRY_RUN:-0}" != "0" ]]; then
     echo "launcher_timeout: ${timeout_sec}s"
-    printf 'launcher_cmd: DXMT_3DMARK05_SELF_SUPERVISED=1'
+    printf 'launcher_cmd: DXMT9_3DMARK05_SELF_SUPERVISED=1'
     printf ' %q' "$0" "$@"
     printf '\n'
     exit 0
@@ -77,7 +77,7 @@ def terminate_process_group(process, timeout):
 
 
 env = os.environ.copy()
-env["DXMT_3DMARK05_SELF_SUPERVISED"] = "1"
+env["DXMT9_3DMARK05_SELF_SUPERVISED"] = "1"
 
 print(f"[3dmark05-launcher-timeout] timeout={timeout_sec:g}s", flush=True)
 process = subprocess.Popen(cmd, cwd=os.getcwd(), env=env, start_new_session=True)
@@ -108,8 +108,8 @@ PY
 self_supervise_app-d3d9-3dmark05_if_needed "$@"
 
 append_result_file_app-d3d9-3dmark05() {
-  if [[ -n "${DXMT_3DMARK05_RESULT_FILE:-}" ]]; then
-    dxmt_3dmark05_args+=("$DXMT_3DMARK05_RESULT_FILE")
+  if [[ -n "${DXMT9_3DMARK05_RESULT_FILE:-}" ]]; then
+    dxmt_3dmark05_args+=("$DXMT9_3DMARK05_RESULT_FILE")
   fi
 }
 
@@ -125,14 +125,14 @@ send_enter_app-d3d9-3dmark05() {
 }
 
 require_unlocked_session_app-d3d9-3dmark05() {
-  if [[ "${DXMT_3DMARK05_REQUIRE_UNLOCKED:-1}" == "0" ]]; then
+  if [[ "${DXMT9_3DMARK05_REQUIRE_UNLOCKED:-1}" == "0" ]]; then
     return 0
   fi
   if command -v ioreg >/dev/null 2>&1; then
     local session_state
     session_state=$(ioreg -n Root -d1 2>/dev/null || true)
     if [[ "$session_state" == *'"CGSSessionScreenIsLocked"=Yes'* ]]; then
-      echo "[3dmark05] macOS session is locked; unlock the desktop or set DXMT_3DMARK05_REQUIRE_UNLOCKED=0 to bypass" >&2
+      echo "[3dmark05] macOS session is locked; unlock the desktop or set DXMT9_3DMARK05_REQUIRE_UNLOCKED=0 to bypass" >&2
       exit 2
     fi
   fi
@@ -141,11 +141,11 @@ require_unlocked_session_app-d3d9-3dmark05() {
 schedule_app-d3d9-3dmark05_enter() {
   local default_focus_keepalive=${1:-120}
   (
-    echo "[3dmark05-auto-enter] delay=${DXMT_3DMARK05_ENTER_DELAY_SEC:-20}s count=${DXMT_3DMARK05_ENTER_COUNT:-3} interval=${DXMT_3DMARK05_ENTER_INTERVAL_SEC:-2}s"
-    sleep "${DXMT_3DMARK05_ENTER_DELAY_SEC:-20}"
+    echo "[3dmark05-auto-enter] delay=${DXMT9_3DMARK05_ENTER_DELAY_SEC:-20}s count=${DXMT9_3DMARK05_ENTER_COUNT:-3} interval=${DXMT9_3DMARK05_ENTER_INTERVAL_SEC:-2}s"
+    sleep "${DXMT9_3DMARK05_ENTER_DELAY_SEC:-20}"
 
-    local enter_count=${DXMT_3DMARK05_ENTER_COUNT:-3}
-    local enter_interval=${DXMT_3DMARK05_ENTER_INTERVAL_SEC:-2}
+    local enter_count=${DXMT9_3DMARK05_ENTER_COUNT:-3}
+    local enter_interval=${DXMT9_3DMARK05_ENTER_INTERVAL_SEC:-2}
     if [[ ! "$enter_count" =~ ^[0-9]+$ ]]; then
       enter_count=3
     fi
@@ -165,7 +165,7 @@ schedule_app-d3d9-3dmark05_enter() {
       fi
     done
 
-    local remaining=${DXMT_3DMARK05_FOCUS_KEEPALIVE_SEC:-$default_focus_keepalive}
+    local remaining=${DXMT9_3DMARK05_FOCUS_KEEPALIVE_SEC:-$default_focus_keepalive}
     while [[ "$remaining" =~ ^[0-9]+$ ]] && (( remaining > 0 )); do
       sleep 1
       focus_app-d3d9-3dmark05 || true
@@ -175,14 +175,14 @@ schedule_app-d3d9-3dmark05_enter() {
   dxmt_3dmark05_auto_enter_pid=$!
 }
 
-if [[ "${DXMT_3DMARK05_DIRECT:-0}" != "0" ]]; then
-  prefix=${DXMT_3DMARK05_PREFIX:-"$exp_repo_root/experiments/prefixs/app-d3d9-3dmark05-verify"}
-  wine_root=${DXMT_3DMARK05_WINE_ROOT:-"$exp_repo_root/experiments/wine/sikarugir-cx-24.0.7"}
-  wine_bin=${DXMT_3DMARK05_WINE_BIN:-"$wine_root/bin/wine"}
-  wine_server=${DXMT_3DMARK05_WINESERVER:-"$wine_root/bin/wineserver"}
+if [[ "${DXMT9_3DMARK05_DIRECT:-0}" != "0" ]]; then
+  prefix=${DXMT9_3DMARK05_PREFIX:-"$exp_repo_root/experiments/prefixs/app-d3d9-3dmark05-verify"}
+  wine_root=${DXMT9_3DMARK05_WINE_ROOT:-"$exp_repo_root/experiments/wine/sikarugir-cx-24.0.7"}
+  wine_bin=${DXMT9_3DMARK05_WINE_BIN:-"$wine_root/bin/wine"}
+  wine_server=${DXMT9_3DMARK05_WINESERVER:-"$wine_root/bin/wineserver"}
   exe_dir="$prefix/drive_c/Program Files (x86)/Futuremark/3DMark05"
   exe="$exe_dir/3DMark05.exe"
-  log_path=${DXMT_3DMARK05_LOG:-/tmp/3dmark05-direct.log}
+  log_path=${DXMT9_3DMARK05_LOG:-/tmp/3dmark05-direct.log}
   winemetal_so=${DXMT9_WINEMETAL_SO:-"$exp_repo_root/build-x86_64-builtin/src/winemetal/unix/winemetal_dxmt9.so"}
 
   cleanup_app_d3d9_3dmark05_direct() {
@@ -191,7 +191,7 @@ if [[ "${DXMT_3DMARK05_DIRECT:-0}" != "0" ]]; then
     if [[ -n "${dxmt_3dmark05_auto_enter_pid:-}" ]]; then
       kill "$dxmt_3dmark05_auto_enter_pid" >/dev/null 2>&1 || true
     fi
-    if [[ "${DXMT_3DMARK05_KILL_SERVER_ON_EXIT:-1}" != "0" ]]; then
+    if [[ "${DXMT9_3DMARK05_KILL_SERVER_ON_EXIT:-1}" != "0" ]]; then
       WINEPREFIX="$prefix" "$wine_server" -k >/dev/null 2>&1 || true
     fi
     exit "$status"
@@ -211,30 +211,30 @@ if [[ "${DXMT_3DMARK05_DIRECT:-0}" != "0" ]]; then
     exit 2
   fi
 
-  export DXMT_EXPERIMENT_PREFIX="$prefix"
-  export DXMT_EXPERIMENT_WINE_ROOT="$wine_root"
-  export DXMT_EXPERIMENT_PE_BUILD_DIR="${DXMT_3DMARK05_PE_BUILD_DIR:-${DXMT_EXPERIMENT_PE_BUILD_DIR:-$exp_repo_root/build-win32-x64-builtin/src/win32}}"
-  export DXMT_EXPERIMENT_RUNTIME_PE_BUILD_DIR="${DXMT_3DMARK05_RUNTIME_PE_BUILD_DIR:-${DXMT_EXPERIMENT_RUNTIME_PE_BUILD_DIR:-$exp_repo_root/build-win32-x64-builtin/src/winemetal}}"
-  export DXMT_EXPERIMENT_WOW64_PE_BUILD_DIR="${DXMT_3DMARK05_WOW64_PE_BUILD_DIR:-${DXMT_EXPERIMENT_WOW64_PE_BUILD_DIR:-$exp_repo_root/build-win32-x86-builtin/src/win32}}"
-  export DXMT_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR="${DXMT_3DMARK05_WOW64_RUNTIME_PE_BUILD_DIR:-${DXMT_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR:-$exp_repo_root/build-win32-x86-builtin/src/winemetal}}"
-  export DXMT_EXPERIMENT_UNIX_BUILD_DIR="${DXMT_3DMARK05_UNIX_BUILD_DIR:-${DXMT_EXPERIMENT_UNIX_BUILD_DIR:-$exp_repo_root/build-x86_64-builtin/src}}"
+  export DXMT9_EXPERIMENT_PREFIX="$prefix"
+  export DXMT9_EXPERIMENT_WINE_ROOT="$wine_root"
+  export DXMT9_EXPERIMENT_PE_BUILD_DIR="${DXMT9_3DMARK05_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_PE_BUILD_DIR:-$exp_repo_root/build-win32-x64-builtin/src/win32}}"
+  export DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR="${DXMT9_3DMARK05_RUNTIME_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR:-$exp_repo_root/build-win32-x64-builtin/src/winemetal}}"
+  export DXMT9_EXPERIMENT_WOW64_PE_BUILD_DIR="${DXMT9_3DMARK05_WOW64_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_WOW64_PE_BUILD_DIR:-$exp_repo_root/build-win32-x86-builtin/src/win32}}"
+  export DXMT9_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR="${DXMT9_3DMARK05_WOW64_RUNTIME_PE_BUILD_DIR:-${DXMT9_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR:-$exp_repo_root/build-win32-x86-builtin/src/winemetal}}"
+  export DXMT9_EXPERIMENT_UNIX_BUILD_DIR="${DXMT9_3DMARK05_UNIX_BUILD_DIR:-${DXMT9_EXPERIMENT_UNIX_BUILD_DIR:-$exp_repo_root/build-x86_64-builtin/src}}"
 
-  if [[ "${DXMT_3DMARK05_STAGE:-1}" != "0" ]]; then
+  if [[ "${DXMT9_3DMARK05_STAGE:-1}" != "0" ]]; then
     exp_stage_dxmt9
   fi
 
-  if [[ "${DXMT_3DMARK05_KILL_SERVER:-1}" != "0" ]]; then
+  if [[ "${DXMT9_3DMARK05_KILL_SERVER:-1}" != "0" ]]; then
     WINEPREFIX="$prefix" "$wine_server" -k >/dev/null 2>&1 || true
   fi
 
   mkdir -p "$(dirname -- "$log_path")"
   : > "$log_path"
 
-  read -r -a dxmt_3dmark05_args <<< "$DXMT_3DMARK_RESOLVED_ARGS"
+  read -r -a dxmt_3dmark05_args <<< "$DXMT9_3DMARK_RESOLVED_ARGS"
   append_result_file_app-d3d9-3dmark05
 
-  export DXMT_EXPERIMENT_WORKDIR
-  DXMT_EXPERIMENT_WORKDIR="$exe_dir"
+  export DXMT9_EXPERIMENT_WORKDIR
+  DXMT9_EXPERIMENT_WORKDIR="$exe_dir"
 
   echo "[3dmark05-direct] prefix=$prefix"
   echo "[3dmark05-direct] wine=$wine_bin"
@@ -244,19 +244,19 @@ if [[ "${DXMT_3DMARK05_DIRECT:-0}" != "0" ]]; then
 
   require_unlocked_session_app-d3d9-3dmark05
 
-  if [[ "${DXMT_3DMARK05_AUTO_ENTER:-1}" != "0" ]]; then
+  if [[ "${DXMT9_3DMARK05_AUTO_ENTER:-1}" != "0" ]]; then
     schedule_app-d3d9-3dmark05_enter 0
   fi
 
   exp_resolve_profile_defaults
   echo "[3dmark05-direct] profile=$EXP_PROFILE_NAME"
 
-  cd "$DXMT_EXPERIMENT_WORKDIR"
+  cd "$DXMT9_EXPERIMENT_WORKDIR"
   WINEPREFIX="$prefix" \
-  WINEDLLOVERRIDES="${DXMT_3DMARK05_DLLOVERRIDES:-d3d9,winemetal_dxmt9=n,b;d3dx9_25,d3dx9_26,d3dx9_27,d3dx9_28,d3dcompiler_43,d3dcompiler_47=n,b}" \
+  WINEDLLOVERRIDES="${DXMT9_3DMARK05_DLLOVERRIDES:-d3d9,winemetal_dxmt9=n,b;d3dx9_25,d3dx9_26,d3dx9_27,d3dx9_28,d3dcompiler_43,d3dcompiler_47=n,b}" \
   WINEDEBUG="${WINEDEBUG:-$EXP_DEFAULT_WINEDEBUG}" \
   DYLD_LIBRARY_PATH="$wine_root/lib/wine/x86_64-unix${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" \
-  DXMT_VALIDATE="${DXMT_VALIDATE:-$EXP_DEFAULT_DXMT_VALIDATE}" \
+  DXMT9_VALIDATE="${DXMT9_VALIDATE:-$EXP_DEFAULT_DXMT_VALIDATE}" \
   DXMT9_PERF_COUNTERS="${DXMT9_PERF_COUNTERS:-$EXP_DEFAULT_DXMT_PERF_COUNTERS}" \
   DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS="${DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS:-$EXP_DEFAULT_DXMT_PERF_COUNTERS_PERIODIC_PRESENTS}" \
   DXMT9_OFFLOAD_COMMIT_REPLAY="${DXMT9_OFFLOAD_COMMIT_REPLAY:-$EXP_DEFAULT_DXMT9_OFFLOAD_COMMIT_REPLAY}" \
@@ -271,17 +271,17 @@ fi
 
 exp_stage_dxmt9
 
-export DXMT_EXPERIMENT_WORKDIR
-DXMT_EXPERIMENT_WORKDIR="$exp_repo_root/experiments/prefixs/app-d3d9-3dmark05/drive_c/Program Files (x86)/Futuremark/3DMark05"
+export DXMT9_EXPERIMENT_WORKDIR
+DXMT9_EXPERIMENT_WORKDIR="$exp_repo_root/experiments/prefixs/app-d3d9-3dmark05/drive_c/Program Files (x86)/Futuremark/3DMark05"
 
 require_unlocked_session_app-d3d9-3dmark05
 
-if [[ "${DXMT_3DMARK05_AUTO_ENTER:-1}" != "0" ]]; then
+if [[ "${DXMT9_3DMARK05_AUTO_ENTER:-1}" != "0" ]]; then
   schedule_app-d3d9-3dmark05_enter 120
 fi
 
-read -r -a dxmt_3dmark05_args <<< "$DXMT_3DMARK_RESOLVED_ARGS"
+read -r -a dxmt_3dmark05_args <<< "$DXMT9_3DMARK_RESOLVED_ARGS"
 append_result_file_app-d3d9-3dmark05
 dxmt_print_3dmark_lane_identity 05
 echo "[3dmark05] args=${dxmt_3dmark05_args[*]}"
-exp_run_wine_binary "$DXMT_EXPERIMENT_BINARY" "${dxmt_3dmark05_args[@]}"
+exp_run_wine_binary "$DXMT9_EXPERIMENT_BINARY" "${dxmt_3dmark05_args[@]}"
