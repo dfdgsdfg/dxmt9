@@ -1211,12 +1211,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     return s.str();
   };
   const auto sampleExpr = [&](size_t stage, std::string coord) {
-    const u32 whiteMask = context.forceTextureWhiteSamplerMaskForDebug;
-    const bool forceTextureWhite =
-        context.forceTextureWhiteForDebug &&
-        (whiteMask == 0u || (stage < kMaxTextureStages && (whiteMask & (1u << stage)) != 0u));
-    if (forceTextureWhite || (context.forceSampledDepthWhiteForDebug && stage < kMaxTextureStages &&
-                              (context.sampledDepthTextureMask & (1u << stage)) != 0u)) {
+    if (context.forceTextureWhiteForDebug ||
+        (context.forceSampledDepthWhiteForDebug && stage < kMaxTextureStages &&
+         (context.sampledDepthTextureMask & (1u << stage)) != 0u)) {
       return std::string("float4(1.0f)");
     }
     std::string sample;

@@ -826,6 +826,36 @@ void MetalDirectBackendOps::materializeStageUmaBanksToShadow(DirectEncodeState& 
   }
 }
 
+void MetalDirectBackendOps::materializeStageUmaFlatToShadow(DirectEncodeState& state,
+                                                            std::uint32_t stage) noexcept {
+  if (stage > 1u || !state.umaFlat[stage].live) return;
+  (void)state.materializeUmaFlatToShadow(stage);
+  if (stage == 0u) {
+    everWrittenConstFloatMask_[0].fill(~0ull);
+    staleBankConstFloatMask_[0].fill(~0ull);
+    staleFlatConstFloatMask_[0].fill(~0ull);
+    state.dirtyConstFloatMask[0].fill(0ull);
+    for (std::uint32_t b = 0u; b < uniform::kVsDirectBankCount; ++b) {
+      uploadedVsBankBuffer_[b] = {};
+      uploadedVsBankSeq_[b] = 0u;
+    }
+  } else {
+    constexpr std::array<std::uint64_t, 4> kPsFull{
+        ~0ull, ~0ull, ~0ull, 0x00000000ffffffffull};
+    everWrittenConstFloatMask_[1] = kPsFull;
+    staleBankConstFloatMask_[1] = kPsFull;
+    staleFlatConstFloatMask_[1] = kPsFull;
+    state.dirtyConstFloatMask[1].fill(0ull);
+    for (std::uint32_t b = 0u; b < uniform::kPsConstBankCount; ++b) {
+      uploadedPsBankBuffer_[b] = {};
+      uploadedPsBankSeq_[b] = 0u;
+    }
+  }
+  uploadedConstBuffer_[stage] = {};
+  uploadedConstSeq_[stage] = 0u;
+  fastConstClean_[stage] = false;
+}
+
 void MetalDirectBackendOps::retireUmaConstRingAtCbCommit(CbCompletionPayload* payload) noexcept {
   if (!umaConstRingHeader_ || umaConstRingCapacity_ == 0u) return;
   if (activeCbMaxUmaConstCursor_ > umaConstRingHighWater_) {
@@ -867,6 +897,15 @@ void MetalDirectBackendOps::retireUmaConstRingAtCbCommit(CbCompletionPayload* pa
           safeRelease = slot.cursor;
         }
       }
+      auto& flatSlot = activeEncodeState_->umaFlat[stage];
+      if (flatSlot.live) {
+        if (d3d9::shouldPromoteStaticUmaBank(umaConstRingHighWater_, flatSlot.cursor,
+                                             umaConstRingCapacity_)) {
+          materializeStageUmaFlatToShadow(*activeEncodeState_, stage);
+        } else if (flatSlot.cursor < safeRelease) {
+          safeRelease = flatSlot.cursor;
+        }
+      }
     };
     promoteOrPinStage(0u);
     promoteOrPinStage(1u);
@@ -887,6 +926,8 @@ void MetalDirectBackendOps::releaseUmaConstRingOnDrain() noexcept {
     if (activeEncodeState_->umaConstRingHighWater > umaConstRingHighWater_) {
       umaConstRingHighWater_ = activeEncodeState_->umaConstRingHighWater;
     }
+    materializeStageUmaFlatToShadow(*activeEncodeState_, 0u);
+    materializeStageUmaFlatToShadow(*activeEncodeState_, 1u);
     materializeStageUmaBanksToShadow(*activeEncodeState_, 0u);
     materializeStageUmaBanksToShadow(*activeEncodeState_, 1u);
   }
@@ -3550,21 +3591,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     pipeline::DepthStencilKey depthKey;
     const auto& r = s.renderStates;
     if (!debug::forceVisibleDraw()) {
-      const bool scopedWrite =
-          debug::probeDisableDepthWriteRow().enabled ||
-          debug::probeDisableDepthWriteRows().enabled ||
-          debug::probeDisableDepthWriteClassFilter() != debug::IndexedTriangleClassFilter::Any ||
-          debug::probeDisableDepthWriteClassFilters().count != 0;
-      const bool scopedFunc =
-          debug::probeDepthFuncAlwaysRow().enabled || debug::probeDepthFuncAlwaysRows().enabled ||
-          debug::probeDepthFuncAlwaysClassFilter() != debug::IndexedTriangleClassFilter::Any ||
-          debug::probeDepthFuncAlwaysClassFilters().count != 0;
       depthKey.depthEnable = r[RS_Z_ENABLE] != 0;
-      depthKey.depthWrite = depthKey.depthEnable && r[RS_Z_WRITE_ENABLE] != 0 &&
-                            !(debug::probeDisableDepthWrite() && !scopedWrite);
-      depthKey.depthFunc = depthKey.depthEnable && !(debug::probeDepthFuncAlways() && !scopedFunc)
-                               ? r[RS_Z_FUNC]
-                               : static_cast<u32>(CompareFunc::Always);
+      depthKey.depthWrite = depthKey.depthEnable && r[RS_Z_WRITE_ENABLE] != 0;
+      depthKey.depthFunc =
+          depthKey.depthEnable ? r[RS_Z_FUNC] : static_cast<u32>(CompareFunc::Always);
       auto& front = depthKey.front;
       front.enabled = r[RS_STENCIL_ENABLE] != 0;
       front.compareFunction = r[RS_STENCIL_FUNC];
@@ -3761,6 +3791,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       }
     }
     if (vertex && useDirectVsBanks && s.vertexShader) {
+      if (s.umaFlat[0].live) {
+        materializeStageUmaFlatToShadow(s, 0u);
+      }
       const bool indexedOrUnknown = usage.unknown || usage.indexedFloat || !shaderUsagePtr;
       for (u32 b = 0u; b < uniform::kVsDirectBankCount; ++b) {
         const u32 bankUsedMask =
@@ -3942,6 +3975,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       return true;
     }
     if (!vertex && useDirectPsBanks && s.pixelShader) {
+      if (s.umaFlat[1].live) {
+        materializeStageUmaFlatToShadow(s, 1u);
+      }
       const bool indexedOrUnknown = usage.unknown || usage.indexedFloat || !shaderUsagePtr;
       for (u32 b = 0u; b < uniform::kPsConstBankCount; ++b) {
         const u32 bankUsedMask = indexedOrUnknown
@@ -4154,7 +4190,41 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (zeroUsage || bytes == 0u) {
       boundConstVersion_[stage] = version;
       boundConstBytes_[stage] = 0u;
+    } else if (s.umaFlat[stage].live && umaConstRingGpuDataAddr_ != 0u &&
+               bytes <= s.umaFlat[stage].bytes) {
+      const auto& umaFlat = s.umaFlat[stage];
+      const std::uint64_t gpuAddr = umaConstRingGpuDataAddr_ + umaFlat.physOffset;
+      if (umaFlat.endCursor > activeCbMaxUmaConstCursor_) {
+        activeCbMaxUmaConstCursor_ = umaFlat.endCursor;
+      }
+      const std::size_t maxFloats = vertex ? 256u : 224u;
+      if (vertex) {
+        everWrittenConstFloatMask_[0].fill(~0ull);
+      } else {
+        everWrittenConstFloatMask_[1] = {~0ull, ~0ull, ~0ull, 0x00000000ffffffffull};
+      }
+      clearFloatMaskPrefix(staleFlatConstFloatMask_[stage], maxFloats);
+      uploadedConstBuffer_[stage] = {};
+      uploadedConstOffset_[stage] = 0u;
+      uploadedConstGpuAddr_[stage] = gpuAddr;
+      uploadedConstVersion_[stage] = version;
+      uploadedConstBytes_[stage] = umaFlat.bytes;
+      uploadedConstSeq_[stage] = 0u;
+      uploadedConstIsCompactInt_[stage] = false;
+      constexpr std::uint64_t kUmaFlatShadowHandle = ~std::uint64_t{0u};
+      const auto action = bindingShadow_.decideConstBind(stage, kUmaFlatShadowHandle, gpuAddr);
+      if (action != BufferBindAction::Skip) {
+        if (vertex)
+          encoder.setVertexBufferAddress(gpuAddr, 0);
+        else
+          encoder.setFragmentBufferAddress(gpuAddr, 0);
+      }
+      boundConstVersion_[stage] = version;
+      boundConstBytes_[stage] = umaFlat.bytes;
     } else {
+      if (s.umaFlat[stage].live) {
+        materializeStageUmaFlatToShadow(s, stage);
+      }
       const bool floatMaskActive =
           shaderUsagePtr && !usage.unknown && !usage.indexedFloat && !usage.indexedInt;
       const bool anyFloatStale = floatMaskActive ? masksIntersect(staleFlatConstFloatMask_[stage],
@@ -4349,14 +4419,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     for (unsigned i = 0; i < kMaxTextureStages; ++i) {
       const auto raw = s.samplerStates[i][SAMP_MIPMAP_LOD_BIAS];
       bias.bias[i] = raw == kFourCcGet4 || raw == kFourCcGet1 ? 0.0f : std::bit_cast<float>(raw);
-    }
-    const auto probePs = debug::probeForceSamplerMipNonePixelShaderHash();
-    const auto probeStage = debug::probeForceSamplerMipNoneStage();
-    const auto probeBias = debug::probeForceSamplerLodBias();
-    if (probePs && probeStage && probeBias && *probeStage < kMaxTextureStages) {
-      const auto psHash =
-          s.pixelShader ? cachedPsRef_.hash : pixelKey(s, pool, texHandleCache_).hash;
-      if (*probePs == psHash) bias.bias[*probeStage] = static_cast<float>(*probeBias);
     }
     if (!hasBoundLodBias_ || std::memcmp(&bias, &lastLodBias_, sizeof(bias)) != 0) {
       encoder.setFragmentBytes(&bias, sizeof(bias), 4);

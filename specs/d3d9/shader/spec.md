@@ -605,7 +605,7 @@ these in as the intended fix; the gap row for FP16 is the supersession.
 |---|---|---|
 | VSOut field omission moves VS buffer-write | `DXMT9_TRIM_UNUSED_VARYINGS`, `minimalVSOutLayout`, `positionOnlyVSOutLayout` | rejected — counter unchanged |
 | Render-pass merge / split | encoder-boundary probes | rejected |
-| State-bit ablation (alpha-test, cull, scissor, blend, fog) | `DXMT_DISABLE_*`, `DXMT9_PROBE_DISABLE_ALPHA_BLEND`, `DXMT9_PROBE_DEPTH_FUNC_ALWAYS` | rejected |
+| State-bit ablation (alpha-test, cull, scissor, blend, fog) | `DXMT_DISABLE_*`, retired `DXMT9_PROBE_*` ablation hooks | rejected |
 | RT metadata removal | `DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW`, `DXMT9_SUPPRESS_X8_RT_PIXEL_FORMAT_VIEW` | rejected (texture writes dropped, VS buffer-write unchanged) |
 | Draw-call splits / merges | various probes | rejected (cost amplification) |
 | Drop VSOut point-size only | retired diagnostic variant | rejected |

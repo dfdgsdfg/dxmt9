@@ -577,8 +577,8 @@ typedef struct D9CCommandChunkNegotiation {
   uint32_t unixSupportedVersions;
   uint32_t selectedVersion;
   /* Transport negotiation is independent from canonical wire-version
-     * negotiation. These slots were reserved in the original 32-byte
-     * exchange so adding SegmentedTransportV1 cannot change D9C V2. */
+   * negotiation. These slots keep the 32-byte D9C V2 negotiation struct layout
+   * stable across ABI revisions. */
   union {
     uint32_t peSupportedTransports;
     uint32_t reserved0;

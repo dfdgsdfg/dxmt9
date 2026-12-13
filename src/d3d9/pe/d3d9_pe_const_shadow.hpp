@@ -766,7 +766,7 @@ inline void touchConstShadow(ConstShadow& shadow, std::uint32_t start, std::uint
                                     ConstShadowTransitionMode::Apply, start, count, data, elemSize);
 }
 
-// R-BACK-2.52(b),(d) (DXMT9_PE_INLINE_CONST_DELTA fold): consume `shadow`'s
+// R-BACK-2.52(b),(d) (inline const-delta fold): consume `shadow`'s
 // merged dirty range directly into a draw packet's inline const-delta
 // section header plus the caller-owned trailing payload buffer, instead of
 // emitting a standalone D9C_COMMAND_RECORD_SET_*_CONST_* record. This MUST

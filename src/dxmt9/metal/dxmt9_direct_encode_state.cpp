@@ -118,10 +118,32 @@ bool DirectEncodeState::materializeUmaBankToShadow(std::uint32_t stage,
   return true;
 }
 
+bool DirectEncodeState::materializeUmaFlatToShadow(std::uint32_t stage) noexcept {
+  if (stage > 1u) return false;
+  auto& slot = umaFlat[stage];
+  if (!slot.live) return false;
+  const std::uint32_t regCount = d3d9::umaBankRegCount(stage, d3d9::kUmaFlatBank);
+  if (umaConstRingCpuData != nullptr && umaConstRingCapacity != 0u &&
+      slot.physOffset <= umaConstRingCapacity &&
+      slot.bytes <= umaConstRingCapacity - slot.physOffset) {
+    void* dst = (stage == 0u) ? static_cast<void*>(vsConstF.data())
+                              : static_cast<void*>(psConstF.data());
+    std::memcpy(dst, umaConstRingCpuData + slot.physOffset, slot.bytes);
+  }
+  slot.live = false;
+  if (stage == 0u) {
+    dirtyConstFloatMask[0].fill(~0ull);
+  } else {
+    dirtyConstFloatMask[1] = {~0ull, ~0ull, ~0ull, 0x00000000ffffffffull};
+  }
+  constDirtyRanges[stage == 0u ? 0u : 3u].include(0u, regCount);
+  return true;
+}
+
 bool DirectEncodeState::materializeAllUmaBanksToShadow(std::uint32_t stage) noexcept {
   if (stage > 1u) return false;
+  bool any = materializeUmaFlatToShadow(stage);
   const std::uint32_t count = d3d9::umaBankCount(stage);
-  bool any = false;
   for (std::uint32_t b = 0u; b < count; ++b) {
     if (materializeUmaBankToShadow(stage, b)) any = true;
   }
@@ -160,6 +182,16 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   psConstI = src.psConstI;
   psConstB = src.psConstB;
   if (src.umaConstRingCpuData != nullptr && src.umaConstRingCapacity != 0u) {
+    if (src.umaFlat[0].live && src.umaFlat[0].physOffset <= src.umaConstRingCapacity &&
+        src.umaFlat[0].bytes <= src.umaConstRingCapacity - src.umaFlat[0].physOffset) {
+      std::memcpy(vsConstF.data(), src.umaConstRingCpuData + src.umaFlat[0].physOffset,
+                  src.umaFlat[0].bytes);
+    }
+    if (src.umaFlat[1].live && src.umaFlat[1].physOffset <= src.umaConstRingCapacity &&
+        src.umaFlat[1].bytes <= src.umaConstRingCapacity - src.umaFlat[1].physOffset) {
+      std::memcpy(psConstF.data(), src.umaConstRingCpuData + src.umaFlat[1].physOffset,
+                  src.umaFlat[1].bytes);
+    }
     for (std::uint32_t b = 0u; b < d3d9::kUmaVsBankCount; ++b) {
       const auto& slot = src.umaVsBanks[b];
       if (slot.live && slot.physOffset <= src.umaConstRingCapacity &&
@@ -179,6 +211,7 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   }
   umaVsBanks = {};
   umaPsBanks = {};
+  umaFlat = {};
   ++vsConstVersion;
   ++psConstVersion;
   ++vsBufferConstVersion;
@@ -314,6 +347,7 @@ void DirectEncodeState::reset() noexcept {
   vsConstB = {};
   umaVsBanks = {};
   umaPsBanks = {};
+  umaFlat = {};
   psConstF = {};
   psConstI = {};
   psConstB = {};
@@ -384,6 +418,9 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   bool anyChanged = false;
   if (bank == 0 || bank == 3) {
     const unsigned stage = bank == 0 ? 0u : 1u;
+    if (materializeUmaFlatToShadow(stage)) {
+      anyChanged = true;
+    }
     const std::uint32_t firstBank = d3d9::umaBankForReg(stage, range.startRegister);
     const std::uint32_t lastBank =
         d3d9::umaBankForReg(stage, range.startRegister + range.registerCount - 1u);
@@ -766,14 +803,32 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
             return false;
           }
           if (apply) {
-            auto& slot = (v.stage == 0u) ? umaVsBanks[v.bank] : umaPsBanks[v.bank];
-            slot.live = true;
-            slot.cursor = v.ringCursor;
-            slot.endCursor = v.ringCursor + alignedSpan;
-            slot.physOffset = physOff;
-            slot.bytes = bytes;
-            if (slot.endCursor > umaConstRingHighWater) {
-              umaConstRingHighWater = slot.endCursor;
+            if (d3d9::umaIsFlatBank(v.bank)) {
+              if (v.stage == 0u) {
+                umaVsBanks = {};
+              } else {
+                umaPsBanks = {};
+              }
+              auto& slot = umaFlat[v.stage];
+              slot.live = true;
+              slot.cursor = v.ringCursor;
+              slot.endCursor = v.ringCursor + alignedSpan;
+              slot.physOffset = physOff;
+              slot.bytes = bytes;
+              if (slot.endCursor > umaConstRingHighWater) {
+                umaConstRingHighWater = slot.endCursor;
+              }
+            } else {
+              (void)materializeUmaFlatToShadow(v.stage);
+              auto& slot = (v.stage == 0u) ? umaVsBanks[v.bank] : umaPsBanks[v.bank];
+              slot.live = true;
+              slot.cursor = v.ringCursor;
+              slot.endCursor = v.ringCursor + alignedSpan;
+              slot.physOffset = physOff;
+              slot.bytes = bytes;
+              if (slot.endCursor > umaConstRingHighWater) {
+                umaConstRingHighWater = slot.endCursor;
+              }
             }
             if (v.stage == 0u) {
               ++vsConstVersion;

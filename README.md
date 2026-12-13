@@ -26,7 +26,7 @@ unix side replays them into Metal command buffers and presents through
 D3D9 → Vulkan → Metal.
 - **Formally verified concurrency.** The concurrency-sensitive
 subsystems — command queue, resource lifetime, encoder lifecycle,
-present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 84 TLA+ safety models (302 TLC configs)
+present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 84 TLA+ safety models (303 TLC configs)
 checked with TLC on every test run. Debug builds assert the same
 invariants at runtime.
 - **Data-oriented hot paths.** Draw/state/bridge paths use flat records
@@ -156,7 +156,7 @@ build from source, see [docs/build.md](docs/build.md).
 ## Formal verification
 
 The concurrency-sensitive parts of the backend are specified in 84 TLA+
-safety modules (302 TLC model configs: 84 safety, 4 progress, 214 negative-control
+safety modules (303 TLC model configs: 84 safety, 4 progress, 215 negative-control
 counterexamples) under [`specs/verification/tla/`](specs/verification/tla/):
 
 

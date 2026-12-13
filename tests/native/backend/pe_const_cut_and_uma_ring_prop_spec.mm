@@ -43,6 +43,7 @@ constexpr std::uint32_t kOpM3x4 = 22u;
 constexpr std::uint32_t kOpM3x3 = 23u;
 constexpr std::uint32_t kOpM3x2 = 24u;
 constexpr std::uint32_t kOpDcl = 31u;
+constexpr std::uint32_t kOpMova = 46u;
 constexpr std::uint32_t kOpDef = 81u;
 constexpr std::uint32_t kOpComment = 0xFFFEu;
 constexpr std::uint32_t kOpEnd = 0x0000FFFFu;
@@ -335,6 +336,17 @@ void testUmaConstRingAllocatorAndPromotion() {
   // Static-bank promotion threshold = capacity / 4.
   require(!shouldPromoteStaticUmaBank(1023u, 0u, 4096u), "below capacity/4 must not promote");
   require(shouldPromoteStaticUmaBank(1024u, 0u, 4096u), "at capacity/4 must promote");
+
+  // Indexed-float flat slice metadata (kUmaFlatBank = 0xFFFF).
+  require(umaIsFlatBank(kUmaFlatBank) && !umaIsFlatBank(0u), "umaIsFlatBank predicate");
+  require(umaBankValid(0u, kUmaFlatBank, 256u) && !umaBankValid(0u, kUmaFlatBank, 32u),
+          "VS flat bank must require 256 regs");
+  require(umaBankValid(1u, kUmaFlatBank, 224u) && !umaBankValid(1u, kUmaFlatBank, 256u),
+          "PS flat bank must require 224 regs");
+  require(umaBankStartReg(0u, kUmaFlatBank) == 0u && umaBankAlignedSpan(0u, kUmaFlatBank) == 4096u,
+          "VS flat bank span must be 4096B aligned");
+  require(umaBankStartReg(1u, kUmaFlatBank) == 0u && umaBankAlignedSpan(1u, kUmaFlatBank) == 3584u,
+          "PS flat bank span must be 3584B aligned");
 }
 
 // ---------------------------------------------------------------------------
@@ -729,6 +741,227 @@ void testLiveMetal4UmaConstRingGpuOracle() {
     require(std::abs(int(bgra[0]) - 153) <= 1 && std::abs(int(bgra[1]) - 51) <= 1 &&
                 std::abs(int(bgra[2]) - 102) <= 1 && bgra[3] == 255,
             "Subtest C: promoted static bank 1 must preserve exact GPU color");
+  }
+
+  // --- Subtest D: Indexed-Float VS (`c1[a0.x]`) 1-Hop UMA Flat Slice (`kUmaFlatBank`) ---
+  // Tests:
+  //   D1: Indexed VS reads c1[a0.x] via kUmaFlatBank (a0.x=5 -> c6, then a0.x=39 -> c40).
+  //   D2: Switch from UmaFlat VS -> Direct-Bank VS writing ONLY bank 0 (c0) while reading
+  //       c0 + c40 (bank 4) — proves UmaFlat materialized into shadow before bank 0 took UmaLive.
+  //   D3: Switch back to UmaFlat VS, then partial inline SET_VS_CONST_F modifying ONLY c0
+  //       (a0.x=39 -> c40) — proves inline update materialized UmaFlat without losing c40.
+  //   D4: Keep UmaFlat VS live while pumping PS bank 0 past capacity/4 -> verifies static
+  //       UmaFlat promotion advances gpuCompletedCursor AND keeps c40 bit-exact!
+  {
+    // vs_3_0: dcl_position v0; dcl_position o0; dcl_color0 o1;
+    //         mov o0, v0; mova a0.x, c0.x; mov o1, c1[a0.x]; end
+    const std::uint32_t vsIdxWords[] = {
+        0xFFFE0300u,
+        inst(kOpDcl, 2u), 0x80000000u, regDst(kRegInput, 0u),
+        inst(kOpDcl, 2u), 0x80000000u, regDst(kRegOut, 0u),
+        inst(kOpDcl, 2u), 0x8000000Au, regDst(kRegOut, 1u),
+        inst(kOpMov, 2u), regDst(kRegOut, 0u), regSrc(kRegInput, 0u),
+        inst(kOpMova, 2u), regDst(kRegAddr, 0u, 1u), regSrc(kRegConst, 0u, false, 0x00u),
+        inst(kOpMov, 3u), regDst(kRegOut, 1u), regSrc(kRegConst, 1u, true),
+        regSrc(kRegAddr, 0u, false, 0x00u),
+        kOpEnd,
+    };
+    D9CShader* vsIdx = dxmt9c_device_create_vertex_shader(dev, vsIdxWords);
+    require(vsIdx != nullptr, "vsIdx created");
+
+    // vs_3_0: dcl_position v0; dcl_position o0; dcl_color0 o1;
+    //         mov o0, v0; add o1, c0, c40; end
+    const std::uint32_t vsDirWords[] = {
+        0xFFFE0300u,
+        inst(kOpDcl, 2u), 0x80000000u, regDst(kRegInput, 0u),
+        inst(kOpDcl, 2u), 0x80000000u, regDst(kRegOut, 0u),
+        inst(kOpDcl, 2u), 0x8000000Au, regDst(kRegOut, 1u),
+        inst(kOpMov, 2u), regDst(kRegOut, 0u), regSrc(kRegInput, 0u),
+        inst(kOpAdd, 3u), regDst(kRegOut, 1u), regSrc(kRegConst, 0u), regSrc(kRegConst, 40u),
+        kOpEnd,
+    };
+    D9CShader* vsDir = dxmt9c_device_create_vertex_shader(dev, vsDirWords);
+    require(vsDir != nullptr, "vsDir created");
+
+    // ps_3_0: dcl_color0 v0; mov oC0, v0; end
+    const std::uint32_t psColWords[] = {
+        0xFFFF0300u,
+        inst(kOpDcl, 2u), 0x8000000Au, regDst(kRegInput, 0u),
+        inst(kOpMov, 2u), regDst(kRegColorOut, 0u), regSrc(kRegInput, 0u),
+        kOpEnd,
+    };
+    D9CShader* psCol = dxmt9c_device_create_pixel_shader(dev, psColWords);
+    require(psCol != nullptr, "psCol created");
+
+    D9CWireObjectIdentity vsIdxId{}, vsDirId{}, psColId{};
+    require(dxmt9c_shader_get_wire_identity(vsIdx, &vsIdxId) == 0, "vsIdx id");
+    require(dxmt9c_shader_get_wire_identity(vsDir, &vsDirId) == 0, "vsDir id");
+    require(dxmt9c_shader_get_wire_identity(psCol, &psColId) == 0, "psCol id");
+
+    // D1a: Bind vsIdx + psCol; write flat VS slice with c0.x=5 -> c1[5]=c6=(0.8, 0.2, 0.4, 1.0).
+    // Expected BGRA: B=102, G=51, R=204, A=255.
+    std::vector<std::array<float, 4>> vsRegs(256u, {0.0f, 0.0f, 0.0f, 0.0f});
+    vsRegs[0] = {5.0f, 0.0f, 0.0f, 0.0f};
+    vsRegs[6] = {0.8f, 0.2f, 0.4f, 1.0f};
+    vsRegs[40] = {0.0f, 0.6f, 0.8f, 1.0f};
+    {
+      const auto vsFlat = writeUmaBank(0u, kUmaFlatBank, vsRegs);
+      const std::array<D9CCommandChunkWireUmaConstBank, 1> umaSec = {vsFlat};
+      WireBuilder wb;
+      const unsigned hVsIdx = wb.addHandle(vsIdxId);
+      const unsigned hPsCol = wb.addHandle(psColId);
+      const std::array<D9CCommandChunkWireShaderBinding, 2> sh = {{
+          {0u, 1u, hVsIdx, 0u},
+          {1u, 1u, hPsCol, 0u},
+      }};
+      D9CCommandChunkWireDrawHeader dh{};
+      dh.primitiveType = 4u;
+      dh.primitiveCount = 1u;
+      wb.addRecord(
+          D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+          packDrawRecord(dh, {makeArraySec<D9CCommandChunkWireShaderBinding>(
+                                  D9C_COMMAND_CHUNK_SECTION_SHADER, sh),
+                              makeArraySec<D9CCommandChunkWireUmaConstBank>(
+                                  D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
+      submitAndFlush(wb);
+      const auto bgra = readPixel00();
+      require(std::abs(int(bgra[0]) - 102) <= 1 && std::abs(int(bgra[1]) - 51) <= 1 &&
+                  std::abs(int(bgra[2]) - 204) <= 1 && bgra[3] == 255,
+              "Subtest D1a: indexed VS kUmaFlatBank read c6 mismatch");
+    }
+
+    // D1b: Update flat VS slice with c0.x=39 -> c1[39]=c40=(0.0, 0.6, 0.8, 1.0).
+    // Expected BGRA: B=204, G=153, R=0, A=255.
+    vsRegs[0] = {39.0f, 0.0f, 0.0f, 0.0f};
+    {
+      const auto vsFlat = writeUmaBank(0u, kUmaFlatBank, vsRegs);
+      const std::array<D9CCommandChunkWireUmaConstBank, 1> umaSec = {vsFlat};
+      WireBuilder wb;
+      D9CCommandChunkWireDrawHeader dh{};
+      dh.primitiveType = 4u;
+      dh.primitiveCount = 1u;
+      wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                   packDrawRecord(dh, {makeArraySec<D9CCommandChunkWireUmaConstBank>(
+                                          D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
+      submitAndFlush(wb);
+      const auto bgra = readPixel00();
+      require(std::abs(int(bgra[0]) - 204) <= 1 && std::abs(int(bgra[1]) - 153) <= 1 &&
+                  bgra[2] <= 1 && bgra[3] == 255,
+              "Subtest D1b: indexed VS kUmaFlatBank read c40 mismatch");
+    }
+
+    // D2: Switch to direct-bank VS (`add o1, c0, c40`), sending ONLY bank 0 `c0=(0.4, 0, 0, 0)`!
+    // Bank 4 (`c40=(0.0, 0.6, 0.8, 1.0)`) MUST be preserved via UmaFlat->ShadowSync materialization!
+    // Expected RGBA=(0.4, 0.6, 0.8, 1.0) -> BGRA=(204, 153, 102, 255).
+    {
+      const auto vsB0 = writeUmaBank(0u, 0u, {{0.4f, 0.0f, 0.0f, 0.0f}});
+      const std::array<D9CCommandChunkWireUmaConstBank, 1> umaSec = {vsB0};
+      WireBuilder wb;
+      const unsigned hVsDir = wb.addHandle(vsDirId);
+      const D9CCommandChunkWireShaderBinding sh{0u, 1u, hVsDir, 0u};
+      D9CCommandChunkWireDrawHeader dh{};
+      dh.primitiveType = 4u;
+      dh.primitiveCount = 1u;
+      wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                   packDrawRecord(dh, {makeSec(D9C_COMMAND_CHUNK_SECTION_SHADER, sh),
+                                       makeArraySec<D9CCommandChunkWireUmaConstBank>(
+                                           D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
+      submitAndFlush(wb);
+      const auto bgra = readPixel00();
+      require(std::abs(int(bgra[0]) - 204) <= 1 && std::abs(int(bgra[1]) - 153) <= 1 &&
+                  std::abs(int(bgra[2]) - 102) <= 1 && bgra[3] == 255,
+              "Subtest D2: UmaFlat -> direct-bank switch lost untouched bank 4 c40");
+    }
+
+    // D3: Switch back to indexed VS with kUmaFlatBank (`c0.x=5`, `c40=(0.2, 0.8, 0.4, 1.0)`),
+    // then apply partial inline SET_VS_CONST_F modifying ONLY c0.x=39 (not c40!).
+    // Expected RGBA = c40 = (0.2, 0.8, 0.4, 1.0) -> BGRA=(102, 204, 51, 255).
+    vsRegs[0] = {5.0f, 0.0f, 0.0f, 0.0f};
+    vsRegs[40] = {0.2f, 0.8f, 0.4f, 1.0f};
+    {
+      const auto vsFlat = writeUmaBank(0u, kUmaFlatBank, vsRegs);
+      const std::array<D9CCommandChunkWireUmaConstBank, 1> umaSec = {vsFlat};
+      WireBuilder wb;
+      const unsigned hVsIdx = wb.addHandle(vsIdxId);
+      const D9CCommandChunkWireShaderBinding sh{0u, 1u, hVsIdx, 0u};
+      D9CCommandChunkWireDrawHeader dh{};
+      dh.primitiveType = 4u;
+      dh.primitiveCount = 1u;
+      wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                   packDrawRecord(dh, {makeSec(D9C_COMMAND_CHUNK_SECTION_SHADER, sh),
+                                       makeArraySec<D9CCommandChunkWireUmaConstBank>(
+                                           D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
+      struct InlineVsC0 {
+        D9CCommandChunkWireConstantRange range;
+        float val[4];
+      };
+      const InlineVsC0 c0{{0u, 1u}, {39.0f, 0.0f, 0.0f, 0.0f}};
+      std::vector<std::byte> c0Bytes(sizeof(c0));
+      std::memcpy(c0Bytes.data(), &c0, sizeof(c0));
+      wb.addRecord(D9C_COMMAND_RECORD_SET_VS_CONST_F, c0Bytes);
+      wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, packDrawRecord(dh, {}));
+      submitAndFlush(wb);
+      const auto bgra = readPixel00();
+      require(std::abs(int(bgra[0]) - 102) <= 1 && std::abs(int(bgra[1]) - 204) <= 1 &&
+                  std::abs(int(bgra[2]) - 51) <= 1 && bgra[3] == 255,
+              "Subtest D3: partial inline SET_VS_CONST_F after UmaFlat lost untouched c40");
+    }
+
+    // D4: Pin a static UmaFlat VS slice (c0.x=39 -> c40=(0.6, 0.4, 0.2, 1.0)) and pump
+    // PS bank 0 past capacity/4 to verify static UmaFlat promotion advances gpuCompletedCursor
+    // without deadlock AND preserves c40 bit-exact!
+    vsRegs[0] = {39.0f, 0.0f, 0.0f, 0.0f};
+    vsRegs[40] = {0.6f, 0.4f, 0.2f, 1.0f};
+    {
+      const auto vsFlat = writeUmaBank(0u, kUmaFlatBank, vsRegs);
+      const std::uint64_t flatStartCursor = vsFlat.ringCursor;
+      const std::array<D9CCommandChunkWireUmaConstBank, 1> umaSec = {vsFlat};
+      {
+        WireBuilder wb;
+        D9CCommandChunkWireDrawHeader dh{};
+        dh.primitiveType = 4u;
+        dh.primitiveCount = 1u;
+        wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                     packDrawRecord(dh, {makeArraySec<D9CCommandChunkWireUmaConstBank>(
+                                            D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, umaSec)}));
+        submitAndFlush(wb);
+      }
+      const std::uint64_t targetCursor = flatStartCursor + (alloc.capacity / 4u) + 16384u;
+      while (alloc.writeCursor < targetCursor) {
+        WireBuilder wb;
+        for (int i = 0; i < 64 && alloc.writeCursor < targetCursor; ++i) {
+          const auto psB0 = writeUmaBank(1u, 0u, {{0.1f, 0.2f, 0.3f, 1.0f}});
+          const std::array<D9CCommandChunkWireUmaConstBank, 1> psSec = {psB0};
+          D9CCommandChunkWireDrawHeader dh{};
+          dh.primitiveType = 4u;
+          dh.primitiveCount = 1u;
+          wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
+                       packDrawRecord(dh, {makeArraySec<D9CCommandChunkWireUmaConstBank>(
+                                              D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK, psSec)}));
+        }
+        submitAndFlush(wb);
+      }
+      const std::uint64_t completedAfter =
+          __atomic_load_n(&constHdr->gpuCompletedCursor, __ATOMIC_ACQUIRE);
+      require(completedAfter >= flatStartCursor + (alloc.capacity / 4u),
+              "Subtest D4: static UmaFlat promotion must advance gpuCompletedCursor");
+      {
+        WireBuilder wb;
+        D9CCommandChunkWireDrawHeader dh{};
+        dh.primitiveType = 4u;
+        dh.primitiveCount = 1u;
+        wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, packDrawRecord(dh, {}));
+        submitAndFlush(wb);
+      }
+      const auto bgra = readPixel00();
+      require(std::abs(int(bgra[0]) - 51) <= 1 && std::abs(int(bgra[1]) - 102) <= 1 &&
+                  std::abs(int(bgra[2]) - 153) <= 1 && bgra[3] == 255,
+              "Subtest D4: promoted static UmaFlat VS must preserve exact GPU color");
+    }
+
+    dxmt9c_shader_release(psCol);
+    dxmt9c_shader_release(vsDir);
+    dxmt9c_shader_release(vsIdx);
   }
 
   dxmt9c_shader_release(ps);

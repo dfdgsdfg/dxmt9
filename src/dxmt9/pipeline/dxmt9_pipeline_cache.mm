@@ -164,11 +164,6 @@ void traceDrawPipelineBuild(const char* stage, const ShaderVariantKey& key, u64 
              key.alphaToCoverage ? 1u : 0u);
 }
 
-bool probeDisableAlphaBlendEnabled() {
-  static const bool enabled = envFlag("DXMT9_PROBE_DISABLE_ALPHA_BLEND");
-  return enabled;
-}
-
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> makeReadyPipelineFuture(
     WMT::Reference<WMT::RenderPipelineState> value = {}) {
   std::promise<WMT::Reference<WMT::RenderPipelineState>> promise;
@@ -381,10 +376,9 @@ void logPipelineBuildFailureOnce(const char* stage, const ShaderVariantKey& key,
 u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVertex,
                                 bool flipTranslatedVertexY, bool forceFragmentShaderColor,
                                 bool disableAlphaTest, bool disableFog, bool forceTextureWhite,
-                                u32 forceTextureWhiteSamplerMask, bool forceSampledDepthWhite,
-                                std::string_view fragmentMode, bool forcePixelVFlip,
-                                bool debugFfpUv, bool debugFfpTexture, bool debugFfpAlpha,
-                                bool probeFragmentlessKeepVSOut, bool airShaderBackend) noexcept {
+                                bool forceSampledDepthWhite, std::string_view fragmentMode,
+                                bool forcePixelVFlip, bool debugFfpUv, bool debugFfpTexture,
+                                bool debugFfpAlpha, bool airShaderBackend) noexcept {
   u64 hash = kFnvOffset;
   hash = mix(hash, kShaderDebugEnvSchemaVersion);
   hash = mix(hash, static_cast<u64>(trimUnusedVaryings));
@@ -394,16 +388,12 @@ u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVer
   hash = mix(hash, static_cast<u64>(disableAlphaTest));
   hash = mix(hash, static_cast<u64>(disableFog));
   hash = mix(hash, static_cast<u64>(forceTextureWhite));
-  hash = mix(hash, static_cast<u64>(forceTextureWhiteSamplerMask));
   hash = mix(hash, static_cast<u64>(forceSampledDepthWhite));
   hash = mix(hash, core::hashString(fragmentMode));
   hash = mix(hash, static_cast<u64>(forcePixelVFlip));
   hash = mix(hash, static_cast<u64>(debugFfpUv));
   hash = mix(hash, static_cast<u64>(debugFfpTexture));
   hash = mix(hash, static_cast<u64>(debugFfpAlpha));
-  if (probeFragmentlessKeepVSOut) {
-    hash = mix(hash, 0x2849ee34d4c1c0e7ull);
-  }
   if (airShaderBackend) {
     hash = mix(hash, 0x4149524241434b31ull);
   }
@@ -427,20 +417,18 @@ u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride
     const bool disableAlphaTest = envFlag("DXMT_DISABLE_ALPHA_TEST");
     const bool disableFog = envFlag("DXMT_DISABLE_FOG");
     const bool forceTextureWhiteEnv = envFlag("DXMT_FORCE_TEXTURE_WHITE");
-    const u32 forceTextureWhiteMask = debug::forceTextureWhiteSamplerMask();
     const bool forceSampledDepthWhite = envFlag("DXMT_FORCE_SAMPLED_DEPTH_WHITE");
     const bool forcePixelVFlip = envFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP");
     const bool debugFfpUv = envFlag("DXMT_DEBUG_FFP_UV");
     const bool debugFfpTexture = envFlag("DXMT_DEBUG_FFP_TEXTURE");
     const bool debugFfpAlpha = envFlag("DXMT_DEBUG_FFP_ALPHA");
-    const bool probeFragmentlessKeepVSOut = debug::probeFragmentlessDepthOnlyKeepVSOut();
     const bool airShaderBackend = shaders::useAirShaderBackend();
     auto compute = [&](bool forceTextureWhite) noexcept {
       return makeShaderSourceDebugEnvKey(
           trimUnusedVaryings, forceFullscreenVertex, flipVertexY, forceFragmentColor,
-          disableAlphaTest, disableFog, forceTextureWhite, forceTextureWhiteMask,
-          forceSampledDepthWhite, fragmentModeView, forcePixelVFlip, debugFfpUv, debugFfpTexture,
-          debugFfpAlpha, probeFragmentlessKeepVSOut, airShaderBackend);
+          disableAlphaTest, disableFog, forceTextureWhite, forceSampledDepthWhite,
+          fragmentModeView, forcePixelVFlip, debugFfpUv, debugFfpTexture, debugFfpAlpha,
+          airShaderBackend);
     };
     const u64 keyFalse = compute(false);
     const u64 keyTrue = compute(true);
@@ -470,12 +458,10 @@ bool shaderSourceDebugEnvIsDefault() noexcept {
       /*forceFullscreenVertex=*/false, /*flipTranslatedVertexY=*/false,
       /*forceFragmentShaderColor=*/false, /*disableAlphaTest=*/false,
       /*disableFog=*/false, /*forceTextureWhite=*/false,
-      /*forceTextureWhiteSamplerMask=*/0u,
       /*forceSampledDepthWhite=*/false,
       /*fragmentMode=*/std::string_view{}, /*forcePixelVFlip=*/false,
       /*debugFfpUv=*/false, /*debugFfpTexture=*/false,
-      /*debugFfpAlpha=*/false, /*probeFragmentlessKeepVSOut=*/false,
-      /*airShaderBackend=*/airSelected);
+      /*debugFfpAlpha=*/false, /*airShaderBackend=*/airSelected);
   return currentShaderSourceDebugEnvKey() == defaultForBackend;
 }
 
@@ -571,8 +557,7 @@ template <typename StateOr>
 std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeysImpl(
     StateOr&& stateOr, bool forceVisibleDraw, bool disableAlphaBlend) {
   std::array<BlendAttachmentKey, core::kMaxRenderTargets> blendAttachments{};
-  const bool blendEnabled = !forceVisibleDraw &&
-                            !(probeDisableAlphaBlendEnabled() || disableAlphaBlend) &&
+  const bool blendEnabled = !forceVisibleDraw && !disableAlphaBlend &&
                             stateOr(core::RS_ALPHABLEND_ENABLE, 0u) != 0;
   const bool separateAlphaBlend = stateOr(core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0;
   const u32 rgbBlendOperation = stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
@@ -1358,7 +1343,6 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
       ((ctx.sampleCount > 1u && ctx.multisampleMaskActive) ? 64ull : 0ull) |
       (ctx.forceTextureWhiteForDebug ? 128ull : 0ull) |
       (ctx.forceSampledDepthWhiteForDebug ? 256ull : 0ull));
-    m(ctx.forceTextureWhiteSamplerMaskForDebug);
     for (std::size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
       m((static_cast<u64>(ctx.fusedTileInputSamplers[i]) << 8u) |
         static_cast<u64>(ctx.fusedTileLogicalSlots[i]));
@@ -2091,27 +2075,18 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
   key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
   bool lodBiasNonzero = false;
-  {
-    const auto probePs = debug::probeForceSamplerMipNonePixelShaderHash();
-    const auto probeStage = debug::probeForceSamplerMipNoneStage();
-    const auto probeBias = debug::probeForceSamplerLodBias();
-    if (probePs.has_value() && probeStage.has_value() && probeBias.has_value() &&
-        *probeStage < core::kMaxTextureStages && *probeBias != 0 &&
-        input.pixelShader.hash == *probePs) {
-      lodBiasNonzero = true;
-    } else if (input.samplerStates) {
-      for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
-        if ((input.psUsedSamplerMask & (1u << stage)) == 0u) {
-          continue;
-        }
-        const u32 rawBias = (*input.samplerStates)[stage][core::SAMP_MIPMAP_LOD_BIAS];
-        if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {
-          continue;
-        }
-        if (std::bit_cast<float>(rawBias) != 0.0f) {
-          lodBiasNonzero = true;
-          break;
-        }
+  if (input.samplerStates) {
+    for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
+      if ((input.psUsedSamplerMask & (1u << stage)) == 0u) {
+        continue;
+      }
+      const u32 rawBias = (*input.samplerStates)[stage][core::SAMP_MIPMAP_LOD_BIAS];
+      if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {
+        continue;
+      }
+      if (std::bit_cast<float>(rawBias) != 0.0f) {
+        lodBiasNonzero = true;
+        break;
       }
     }
   }
@@ -2148,23 +2123,6 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   return key;
 }
 
-namespace {
-
-bool probeDisableDepthWriteIsScoped() {
-  return debug::probeDisableDepthWriteRow().enabled ||
-         debug::probeDisableDepthWriteRows().enabled ||
-         debug::probeDisableDepthWriteClassFilter() != debug::IndexedTriangleClassFilter::Any ||
-         debug::probeDisableDepthWriteClassFilters().count != 0;
-}
-
-bool probeDepthFuncAlwaysIsScoped() {
-  return debug::probeDepthFuncAlwaysRow().enabled || debug::probeDepthFuncAlwaysRows().enabled ||
-         debug::probeDepthFuncAlwaysClassFilter() != debug::IndexedTriangleClassFilter::Any ||
-         debug::probeDepthFuncAlwaysClassFilters().count != 0;
-}
-
-}  // namespace
-
 DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
   const auto& rs = state.hot->renderStates;
   DepthStencilKey key;
@@ -2172,14 +2130,9 @@ DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
     return key;
   }
   key.depthEnable = core::flatStateOr(rs, core::RS_Z_ENABLE, 0u) != 0;
-  const bool globalDisableDepthWrite =
-      debug::probeDisableDepthWrite() && !probeDisableDepthWriteIsScoped();
-  const bool globalDepthFuncAlways =
-      debug::probeDepthFuncAlways() && !probeDepthFuncAlwaysIsScoped();
-  key.depthWrite = key.depthEnable && !globalDisableDepthWrite &&
-                   core::flatStateOr(rs, core::RS_Z_WRITE_ENABLE, 0u) != 0;
+  key.depthWrite = key.depthEnable && core::flatStateOr(rs, core::RS_Z_WRITE_ENABLE, 0u) != 0;
   key.depthFunc =
-      key.depthEnable && !globalDepthFuncAlways
+      key.depthEnable
           ? core::flatStateOr(rs, core::RS_Z_FUNC, static_cast<u32>(core::CompareFunc::Always))
           : static_cast<u32>(core::CompareFunc::Always);
   key.front.enabled = core::flatStateOr(rs, core::RS_STENCIL_ENABLE, 0u) != 0;

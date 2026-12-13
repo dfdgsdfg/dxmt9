@@ -94,9 +94,6 @@ struct ShaderSourceContext {
   // generated fragment shaders keep their normal body shape but replace texture
   // sample results with float4(1), isolating sample/texture source effects.
   bool forceTextureWhiteForDebug = false;
-  // Zero keeps the historical all-sampler white probe. Otherwise only the
-  // named sampler stages are substituted.
-  std::uint32_t forceTextureWhiteSamplerMaskForDebug = 0u;
   // Diagnostic sampled-depth source classifier. Unlike the broad white-texture
   // probe, this replaces only stages named by sampledDepthTextureMask and keeps
   // all material/color texture samples intact.

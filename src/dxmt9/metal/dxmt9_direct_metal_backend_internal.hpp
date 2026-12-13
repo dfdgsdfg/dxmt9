@@ -324,6 +324,7 @@ private:
   std::shared_ptr<void> umaConstRingMemOwner_{};
   std::shared_ptr<void> umaConstRingBufOwner_{};
   void materializeStageUmaBanksToShadow(DirectEncodeState& state, std::uint32_t stage) noexcept;
+  void materializeStageUmaFlatToShadow(DirectEncodeState& state, std::uint32_t stage) noexcept;
   void releaseUmaConstRingOnDrain() noexcept;
   void recomputeRingSafeEnd(SharedBumpRingState& ring) noexcept;
   void retireRingCbSpans(SharedBumpRingState& ring, std::uint64_t committedSeq, bool tailCommit,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "d3d9_pe_semantic_types.hpp"
+#include "d3d9_uma_const_ring.hpp"
 
 namespace dxmt9::d3d9::pe {
 

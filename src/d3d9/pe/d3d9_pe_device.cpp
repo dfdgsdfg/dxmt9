@@ -1248,7 +1248,7 @@ bool D3D9DeviceImpl::buildSparseStatePlanForRecord(
     return false;
   }
   auto& plan = semanticRecorderState_->stagedSparsePlan;
-  if (params.recordType == 0u || dxmt9::d3d9::pe::dxmt9PeFullSnapshotEnabled()) {
+  if (params.recordType == 0u) {
     if (plan.prepared()) plan.invalidate();
     return false;
   }

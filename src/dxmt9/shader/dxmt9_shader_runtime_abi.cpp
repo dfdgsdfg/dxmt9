@@ -226,10 +226,7 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
   const auto& sDecl = b.mod.samplers[st.sampler.id];
   const u32 stage = sDecl.index;
 
-  const bool forceWhite = (ctx.forceTextureWhiteForDebug &&
-                           (ctx.forceTextureWhiteSamplerMaskForDebug == 0u ||
-                            (stage < core::kMaxSamplers &&
-                             (ctx.forceTextureWhiteSamplerMaskForDebug & (1u << stage)) != 0u))) ||
+  const bool forceWhite = ctx.forceTextureWhiteForDebug ||
                           (ctx.forceSampledDepthWhiteForDebug && stage < core::kMaxSamplers &&
                            (ctx.sampledDepthTextureMask & (1u << stage)) != 0u);
   if (forceWhite) {
