@@ -8,7 +8,8 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 class StkcopControls(unittest.TestCase):
-    def run_lane(self, cap=None, fail=False, locked=False, originals=True, binary=None):
+    def run_lane(self, cap=None, fail=False, locked=False, originals=True, binary=None,
+                 extra_args=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             app = root / 'experiments/apps_3rd/app-d3d9-stkcop-bench/app'
@@ -45,6 +46,8 @@ exp_run_wine_binary() {
                        DXMT_EXPERIMENT_OUTPUT_DIR=str(root/'out'))
             if cap is not None:
                 env['DXMT_STKCOP_SND_TARGETS'] = cap
+            if extra_args is not None:
+                env['DXMT_STKCOP_EXTRA_ARGS'] = extra_args
             proc = subprocess.run(['bash', str(launcher)], env=env, capture_output=True, text=True)
             for name in ('user.ltx', 'test.ltx'):
                 path = app/'_appdata_'/name
@@ -55,11 +58,15 @@ exp_run_wine_binary() {
             self.assertEqual(lock.exists(), locked, proc.stderr)
             invocation = root/'invocation.bin'
             if invocation.exists():
-                self.assertEqual(invocation.read_bytes().split(b'\0')[:-1], [
+                expected_args = [
                     str(app).encode(), env['DXMT_EXPERIMENT_BINARY'].encode(),
                     b'-ltx', b'test.ltx', b'-silent_error_mode',
                     b'-openautomate', b'dayBenchmark.test',
-                ], proc.stderr)
+                ]
+                effective_extra = '-max-threads 2' if extra_args is None else extra_args
+                if effective_extra:
+                    expected_args.extend(tok.encode() for tok in effective_extra.split())
+                self.assertEqual(invocation.read_bytes().split(b'\0')[:-1], expected_args, proc.stderr)
             elif not locked and cap not in ('0', '3', '33', 'abc', '16\nsnd_volume_eff 0'):
                 self.fail(f'launcher did not dispatch: {proc.stderr}')
             config = root/'out/stkcop-requested.ltx'
@@ -67,9 +74,15 @@ exp_run_wine_binary() {
 
     def test_cap_and_baseline(self):
         self.assertTrue(self.run_lane('16')[1].endswith('snd_targets 16\n'))
+        # Default launcher applies snd_targets=4 and -max-threads 2.
         code, config = self.run_lane()
         self.assertEqual(code, 0)
-        self.assertNotIn('snd_targets 16', config)
+        self.assertTrue(config.endswith('snd_targets 4\n'))
+        # Empty string explicitly opts out back to preset/unthrottled baseline.
+        code_optout, config_optout = self.run_lane(cap='', extra_args='')
+        self.assertEqual(code_optout, 0)
+        self.assertNotIn('snd_targets 4', config_optout)
+        self.assertNotIn('snd_targets 16', config_optout)
 
     def test_failure_and_absence_restore(self):
         self.assertEqual(self.run_lane('16', fail=True)[0], 7)

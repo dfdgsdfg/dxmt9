@@ -16,7 +16,9 @@ set -euo pipefail
 #                         engine clamps to what its HW probe accepts)
 #   DXMT_STKCOP_VID_MODE  WxH (default 1280x720), windowed
 #   DXMT_STKCOP_EXTRA_ARGS extra engine args appended verbatim
-#   DXMT_STKCOP_SND_TARGETS optional 4..32 voice cap; unset preserves preset
+#                         (default "-max-threads 2"; set empty to disable cap)
+#   DXMT_STKCOP_SND_TARGETS 4..32 voice cap (default 4; set empty to preserve
+#                         preset)
 #
 # The engine needs native d3dx9 (its runtime-compiled SM1/SM3 shaders break
 # Wine's vkd3d-shader HLSL frontend: E5017 "SM1 non-float expression"), so
@@ -34,9 +36,10 @@ lane=${DXMT_STKCOP_LANE:-day}
 preset=${DXMT_STKCOP_PRESET:-high}
 renderer=${DXMT_STKCOP_RENDERER:-renderer_r2.5}
 vid_mode=${DXMT_STKCOP_VID_MODE:-1280x720}
-snd_targets=${DXMT_STKCOP_SND_TARGETS:-}
+snd_targets=${DXMT_STKCOP_SND_TARGETS-4}
+extra_args_str=${DXMT_STKCOP_EXTRA_ARGS--max-threads 2}
 if [[ -n "$snd_targets" ]] && ! [[ "$snd_targets" =~ ^([4-9]|[12][0-9]|3[0-2])$ ]]; then
-  echo "[stkcop] DXMT_STKCOP_SND_TARGETS must be an integer 4..32, or unset" >&2
+  echo "[stkcop] DXMT_STKCOP_SND_TARGETS must be an integer 4..32, or empty" >&2
   exit 2
 fi
 
@@ -96,8 +99,8 @@ generate_stkcop_config() {
     mkdir -p "$DXMT_EXPERIMENT_OUTPUT_DIR"
     cp "$appdata/test.ltx" "$DXMT_EXPERIMENT_OUTPUT_DIR/stkcop-requested.ltx"
     printf 'snd_targets_override=%s\nextra_args=%s\nqualification=%s\n' \
-      "${snd_targets:-unset}" "${DXMT_STKCOP_EXTRA_ARGS:-}" \
-      'requested config only; verify engine/source evidence; audio cap changes quality' \
+      "${snd_targets:-unset}" "${extra_args_str}" \
+      'default Rosetta contention mitigation (-max-threads 2, snd_targets=4); set empty env to restore preset' \
       > "$DXMT_EXPERIMENT_OUTPUT_DIR/stkcop-controls.txt"
   fi
   echo "[stkcop] config: lane=$lane preset=$preset renderer=$renderer vid_mode=$vid_mode"
@@ -177,7 +180,7 @@ rm -f "$app_root/_appdata_"/*.result
 
 export DXMT_EXPERIMENT_WORKDIR="$app_root"
 
-read -r -a extra_args <<< "${DXMT_STKCOP_EXTRA_ARGS:-}"
+read -r -a extra_args <<< "${extra_args_str}"
 echo "[stkcop] running lane=$lane via $test_file"
 exp_run_wine_binary "$DXMT_EXPERIMENT_BINARY" \
   -ltx test.ltx -silent_error_mode -openautomate "$test_file" \

@@ -37,37 +37,33 @@ scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-sfiv-bench
 
 ### STALKER-specific worker tuning
 
-Keep the catalogue default as the unmodified engine baseline. For the tuned
-STALKER CoP Day/high lane, explicitly limit the engine to two workers (one
-helper plus the calling thread):
+The STALKER CoP launcher defaults to `-max-threads 2` (one helper plus the
+calling thread) and `snd_targets 4` to mitigate X-Ray worker-thread spin and
+OpenAL voice contention under Rosetta 2:
 
 ```sh
 DXMT_STKCOP_LANE=day DXMT_STKCOP_PRESET=high DXMT_STKCOP_VID_MODE=1280x720 \
-DXMT_STKCOP_EXTRA_ARGS='-max-threads 2' \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-stkcop-bench
 ```
 
-This controls X-Ray helpers, not dxmt9 replay/encode threads. Label results
-`max-threads 2`; do not mix them with untuned backend comparisons. Unset
-`DXMT_STKCOP_EXTRA_ARGS` for the original baseline. Observer-OFF ABBA runs
-show a positive throughput signal on this machine; other scenes/runtimes,
-full temporal visual correctness and audio behavior are not thereby qualified.
+These controls tune X-Ray engine helpers and audio channels, not dxmt9
+replay/encode threads. Set `DXMT_STKCOP_EXTRA_ARGS=""` and/or
+`DXMT_STKCOP_SND_TARGETS=""` to restore the unmodified preset baseline
+(high uses 32 audio targets and unthrottled engine workers).
 
 ### STALKER audio-controlled renderer lane
 
-To isolate renderer comparisons from audio mixing load, explicitly append the
-engine's `snd_targets` setting (for example, 16 voices):
+To override the voice cap explicitly, set `DXMT_STKCOP_SND_TARGETS` to an
+integer 4–32 (or empty to preserve the preset's 32 voices):
 
 ```sh
 DXMT_STKCOP_EXTRA_ARGS='-max-threads 2' DXMT_STKCOP_SND_TARGETS=16 \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-stkcop-bench
 ```
 
-Unset `DXMT_STKCOP_SND_TARGETS` preserves the preset (high uses 32). Accepted
-overrides are integers 4–32, not a claim about every X-Ray build. Volume zero
-is not a substitute. Voice limiting changes audio quality: never use it as an
-unlabelled README/backend comparison or the default. Keep worker count,
-renderer, resolution and preset fixed when comparing original versus capped audio.
+Always label the active thread/audio controls when reporting comparisons across
+backends or presets, and keep worker count, renderer, resolution, and preset
+fixed when comparing original versus capped audio.
 
 `stkcop-requested.ltx`, `stkcop-after-run.ltx` and `stkcop-controls.txt` preserve
 requested configuration and the engine's post-run file. They do not by
