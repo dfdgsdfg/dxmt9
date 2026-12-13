@@ -312,14 +312,18 @@ silently falling back to ordinary `TEX` is not a compatible recovery path.
 
 ---
 
-## 4. Precision Inference Pass
+## 4. Precision Policy (Lossless I/O FP16 In-Scope; ALU / VSOut FP16 Out-of-Scope)
 
-`dxmt9::ir::inferPrecision` (`src/dxmt9/dxmt9_shader_ssa_ir.{hpp,cpp}`)
-implements the monotone `{Float, Half}` precision-inference pass over `IrModule`,
-paired with `MslEmitOptions::emitHalfPrecision` lowering and the 5-state-class
-FP16 precision oracle in `dxmt9-shader-air-adversarial-spec`. Runtime `VSOut`
-per-output plan wiring and the mandatory Xcode `VS Buffer Device Memory Bytes Written`
-counter gate (`R-CORE-SHADER-3.10`) remain open before any default-on promotion.
+> **Scope decision (2026-12-13):** Production FP16 is scoped strictly to
+> **format-proven lossless I/O boundaries** (`halfSampleSafeMask` texture
+> fetches widened immediately to FP32, and `halfColorOutputMask` `half4` color
+> outputs for `<= 16-bit` RT formats). **Shader-body ALU FP16 (`_pp` demotion)
+> and per-output `VSOut` FP16 are explicitly out of scope (non-goals)**,
+> matching desktop D3D9 GPUs and DXVK/D9VK (which execute 100% FP32 ALU).
+> `dxmt9::ir::inferPrecision` (`src/dxmt9/shader/dxmt9_shader_ssa_ir.{hpp,cpp}`)
+> is retained only as historical opt-in/test infrastructure and is never enabled
+> in production Direct AIR or default MSL emission; `R-CORE-SHADER-3.10` is
+> closed as **wontfix / out-of-scope** rather than an open promotion gate.
 
 ### 4.1 Inputs and Outputs
 
@@ -432,7 +436,7 @@ These passes are the minimum set required for a correct default emit
 | Pass | Current control | Status | gap.md row |
 |---|---|---|---|
 | VSOut liveness | `DXMT9_TRIM_UNUSED_VARYINGS` | implemented, default enabled (`1`; `0` opts out) | tracked |
-| Precision inference (§4) | `dxmt9::ir::inferPrecision` | implemented (opt-in / default-off; pending runtime VSOut plan wiring + counter gate) | tracked |
+| Precision inference (§4) | `dxmt9::ir::inferPrecision` | **out-of-scope (non-goal)** for production ALU / `VSOut` FP16; production FP16 is strictly format-proven lossless I/O (`halfSampleSafeMask`, `halfColorOutputMask`) | closed (wontfix) |
 
 Each optional pass produces a value-type plan and participates in the cache
 key only when enabled (R-CORE-SHADER-4.7). When disabled, the emit must match
@@ -921,12 +925,15 @@ refactoring; pinning it as a property forecloses that drift.
 
 Open gaps (live in `specs/d3d9/gap.md`):
 
-- **Runtime `VSOut` per-output FP16 wiring & Xcode counter gate (`R-CORE-SHADER-3.10`)** —
-  `dxmt9::ir::inferPrecision` and the 5-state-class oracle are built; wiring
-  selected FP16 outputs into runtime `VSOut` and measuring
-  `VS Buffer Device Memory Bytes Written` off → on remain open.
 - **`SpirvModule` → `ShaderIR` incremental caller rename** — `using ShaderIR = SpirvModule;`
   is landed in `dxmt9_d3d9_bytecode.hpp`; caller cleanup is non-blocking.
+
+Closed as non-goal (2026-12-13):
+
+- **Runtime `VSOut` per-output FP16 & `_pp` ALU FP16 (`R-CORE-SHADER-3.10`)** —
+  explicitly out of scope (all shader ALU runs in exact FP32, matching desktop
+  D3D9 GPUs and DXVK/D9VK; lossless format-proven FP16 remains active on
+  `halfSampleSafeMask` texture fetches and `halfColorOutputMask` RT outputs).
 
 ---
 
