@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <pthread.h>
 
 namespace dxmt9 {
 namespace {
@@ -360,6 +361,7 @@ void CommandQueue::resetDirectEncodeState(const direct_wire::DirectEncodeDefault
 }
 
 void CommandQueue::runDirectWireEncodeLoop() {
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
   direct_wire::DirectMetalEncoder encoder;
   encoder.state().bindToCurrentThread();
   direct_wire::MetalDirectBackendOps ops(*this);

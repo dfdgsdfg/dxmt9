@@ -9,6 +9,10 @@ tags: [specs, log, verification]
 
 Domain-level maintenance history for `verification/` specs. Keep current implementation and evidence status in [gap](gap.md), and use this log for structural edits, migrations, and older detail that should not stay in the current overview.
 
+## 2026-12-13
+
+- Extended [`LiveSubpassTileRewriteAndHoistExecution.tla`](tla/LiveSubpassTileRewriteAndHoistExecution.tla) with `EnforceUploadFreeIslandBoundary` / `NoUploadCrossingIslandFault` + `upload_crossing_island.counterexample.cfg` for per-island upload-free pass partitioning (`!hasUploadInRange` + `UploadCommit` `nextSegmentStart` advancement), updated [`DirectDynamicSlabRingAndConstBuckets.tla`](tla/DirectDynamicSlabRingAndConstBuckets.tla) for the size-scaled 4/8/16-slab direct dynamic ring, and synced exact inventory counts across `specs/` to **82 safety + 4 progress + 210 counterexamples = 296 configurations**.
+
 ## 2026-12-12
 
 - Added [`DirectAirDefaultPromotionAndTileInput.tla`](tla/DirectAirDefaultPromotionAndTileInput.tla) plus 3 counterexamples (`omit_air_backend_key`, `wrong_tile_logical_slot`, `skip_msl_fallback`) and synced exact inventory counts across `specs/` to **82 safety + 4 progress + 209 counterexamples = 295 configurations**.

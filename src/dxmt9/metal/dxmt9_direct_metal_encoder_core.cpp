@@ -580,9 +580,20 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     return true;
   };
 
-  auto countAdjacentProducerConsumerPairs = [](std::span<const ChunkPassDag::DagEvent> evs) noexcept
-      -> std::uint64_t {
+  auto hasUploadInRange = [&](std::uint32_t beginRec, std::uint32_t endRec) noexcept -> bool {
+    if (chunk.inStreamUploads.empty() || beginRec >= endRec) return false;
+    auto it = std::lower_bound(
+        chunk.inStreamUploads.begin(), chunk.inStreamUploads.end(), beginRec,
+        [](const DirectInStreamUpload& u, std::uint32_t target) noexcept {
+          return u.recordIndex < target;
+        });
+    return it != chunk.inStreamUploads.end() && it->recordIndex < endRec;
+  };
+  auto countAdjacentProducerConsumerPairs =
+      [&](std::span<const ChunkPassDag::DagEvent> evs,
+          std::uint64_t& outUploadBlockedPairs) noexcept -> std::uint64_t {
     std::uint64_t pairs = 0u;
+    outUploadBlockedPairs = 0u;
     for (std::size_t a = 0u; a + 1u < evs.size(); ++a) {
       if (evs[a].isLookahead || evs[a + 1u].isLookahead) break;
       if (evs[a].kind != ChunkPassDag::EventKind::Pass ||
@@ -601,17 +612,29 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           }
         }
       }
-      if (feeds) ++pairs;
+      if (feeds) {
+        ++pairs;
+        const bool blockedByUpload =
+            evs[a].firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
+            evs[a + 1u].firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
+            hasUploadInRange(evs[a].firstSegmentRecordIndex, evs[a + 1u].endSegmentRecordIndex);
+        if (blockedByUpload) {
+          ++outUploadBlockedPairs;
+        }
+      }
     }
     return pairs;
   };
   const bool diagFusion = options.countersEnabled && tbdr && ops.supportsSubpassFusion();
   if (diagFusion && passDag_.valid()) {
-    const std::uint64_t allPairs = countAdjacentProducerConsumerPairs(passDag_.events());
+    std::uint64_t uploadBlockedPairs = 0u;
+    const std::uint64_t allPairs =
+        countAdjacentProducerConsumerPairs(passDag_.events(), uploadBlockedPairs);
     if (allPairs != 0u) {
       ops.noteSubpassFusionDiag(SubpassFusionDiagReason::AdjacentPairs, allPairs);
-      if (!chunk.inStreamUploads.empty()) {
-        ops.noteSubpassFusionDiag(SubpassFusionDiagReason::ChunkSkipInStreamUpload, allPairs);
+      if (uploadBlockedPairs != 0u) {
+        ops.noteSubpassFusionDiag(SubpassFusionDiagReason::ChunkSkipInStreamUpload,
+                                  uploadBlockedPairs);
       }
     }
   }
@@ -632,14 +655,15 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     }
   };
 
-  // Unified Pass-Only Island Scanner: scans ALL contiguous self-contained pass
-  // islands `[islandBegin, islandEnd)` across the entire chunk (including after
-  // a preexisting deferred pass from the prior chunk, or after mid-chunk Clear /
-  // SurfaceOp / Query events), applying shadow-pass hoisting and Metal 4 TBDR
-  // Subpass Fusion per island with zero-overhead linear replay everywhere else.
+  // Unified Pass-Only Island Scanner: scans ALL contiguous self-contained,
+  // upload-free pass islands `[islandBegin, islandEnd)` across the entire chunk
+  // (including after a preexisting deferred pass from the prior chunk, or after
+  // mid-chunk UploadCommit / Clear / SurfaceOp / Query events), applying
+  // shadow-pass hoisting and Metal 4 TBDR Subpass Fusion per island with
+  // zero-overhead linear replay everywhere else.
   std::uint32_t recCursor = 0u;
   bool usedAnyIslandReplay = false;
-  if (tbdr && passDag_.valid() && chunk.inStreamUploads.empty() && !chunk.hasReadback &&
+  if (tbdr && passDag_.valid() && !chunk.hasReadback &&
       options.midChunkPolicy != MidChunkCommitPolicy::PerNRecords) {
     const auto allEvents = passDag_.events();
     std::uint32_t chunkEvCount = 0u;
@@ -653,7 +677,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
              ev.firstDrawRecordIndex != ChunkPassDag::kInvalidIndex &&
              ev.firstSegmentRecordIndex != ChunkPassDag::kInvalidIndex &&
              ev.endSegmentRecordIndex > ev.firstSegmentRecordIndex &&
-             ev.endSegmentRecordIndex <= header.recordCount;
+             ev.endSegmentRecordIndex <= header.recordCount &&
+             !hasUploadInRange(ev.firstSegmentRecordIndex, ev.endSegmentRecordIndex);
     };
 
     std::uint32_t evCursor = 0u;

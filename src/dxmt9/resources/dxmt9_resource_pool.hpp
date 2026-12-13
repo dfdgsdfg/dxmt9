@@ -1234,9 +1234,10 @@ struct Pool {
       std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
       std::uint64_t& outOffloadBytes,
       std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr);
+  static constexpr u32 kDirectDynamicRingMaxSlabs = 16u;
   bool enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u32 requestedSlabs,
-                                     std::array<void*, 4>& outContents, u32& outSlabCount,
-                                     u32& outSlabSize, u32& outActiveSlab);
+                                     std::array<void*, kDirectDynamicRingMaxSlabs>& outContents,
+                                     u32& outSlabCount, u32& outSlabSize, u32& outActiveSlab);
 
 private:
   bool uploadBufferDataRangesImpl(

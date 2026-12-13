@@ -96,8 +96,8 @@ normal_models=(
 
 expected_normal_count=82
 expected_progress_count=4
-expected_counterexample_count=209
-expected_cfg_count=295
+expected_counterexample_count=210
+expected_cfg_count=296
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -318,6 +318,7 @@ counterexample_models=(
   "LiveSubpassTileRewriteAndHoistExecution|.hoist_then_fuse_inverted_tail.counterexample|Invariant NoHoistThenFuseLivenessFault is violated"
   "LiveSubpassTileRewriteAndHoistExecution|.island_index_or_open_pass.counterexample|Invariant NoIslandBoundaryOrIndexFault is violated"
   "LiveSubpassTileRewriteAndHoistExecution|.ps_affine_or_store_keep_fault.counterexample|Invariant NoPsAffineOrStoreKeepFault is violated"
+  "LiveSubpassTileRewriteAndHoistExecution|.upload_crossing_island.counterexample|Invariant NoUploadCrossingIslandFault is violated"
   "ConstBankSliceCacheRetention|.skip_reused_slice_note.counterexample|Invariant NoStaleOrOverwrittenConstSlice is violated"
   "ConstBankSliceCacheRetention|.reuse_across_wrap_epoch.counterexample|Invariant NoStaleOrOverwrittenConstSlice is violated"
   "ConstBankSliceCacheRetention|.missing_memcmp_collision.counterexample|Invariant NoStaleOrOverwrittenConstSlice is violated"

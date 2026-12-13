@@ -351,10 +351,11 @@ public:
         wmt_device_, ranges, ringData, ringCapacity, completedSeqId, outOffloadCopies,
         outOffloadBytes, outOverrides);
   }
-  bool enableDirectDynamicBufferRing(core::BufferHandle handle, std::uint32_t requestedSlabs,
-                                     std::array<void*, 4>& outContents, std::uint32_t& outSlabCount,
-                                     std::uint32_t& outSlabSize,
-                                     std::uint32_t& outActiveSlab) override {
+  bool enableDirectDynamicBufferRing(
+      core::BufferHandle handle, std::uint32_t requestedSlabs,
+      std::array<void*, resources::Pool::kDirectDynamicRingMaxSlabs>& outContents,
+      std::uint32_t& outSlabCount, std::uint32_t& outSlabSize,
+      std::uint32_t& outActiveSlab) override {
     return queue_.pool().enableDirectDynamicBufferRing(wmt_device_, handle.value, requestedSlabs,
                                                        outContents, outSlabCount, outSlabSize,
                                                        outActiveSlab);
