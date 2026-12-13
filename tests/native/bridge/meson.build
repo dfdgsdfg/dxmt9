@@ -142,13 +142,6 @@ test('dxmt9-pe-buffer-lock-order-spec',
      pe_buffer_lock_order_spec,
      env: dxmt9_native_test_env)
 
-# Regression guard for DXMT9_PE_DRAW_FULL_SNAPSHOT (Phase 16 debug knob).
-# Runs the real producer in both modes over identical inputs and proves the
-# snapshot record is self-contained and the delta record is a subset of it. See
-# the header comment in the spec source for what this covers, and for what the
-# earlier mirror-based version covered that this does not.
-
-
 # Bounded native refinement for the PE autogen-mipmap binding mask and draw
 # settlement protocol. This target is host-only and has no Metal/GPU/Wine
 # dependency; the source contains its independent dense state oracle.

@@ -498,14 +498,12 @@ Dxmt9ShaderLoweringResult dxmt9_ephyra_run_d3dbc_msl(const Dxmt9ShaderLoweringCo
             /*disableAlphaTest=*/(cmd.flags & 4u) != 0u,
             /*disableFog=*/(cmd.flags & 8u) != 0u,
             /*forceTextureWhite=*/false,
-            /*forceTextureWhiteSamplerMask=*/0u,
             /*forceSampledDepthWhite=*/false,
             /*fragmentMode=*/std::string_view{},
             /*forcePixelVFlip=*/false,
             /*debugFfpUv=*/false,
             /*debugFfpTexture=*/false,
-            /*debugFfpAlpha=*/false,
-            /*probeFragmentlessKeepVSOut=*/false);
+            /*debugFfpAlpha=*/false);
         key.textured = (cmd.flags & 1u) != 0u;
         key.textureMask = cmd.reg_index & 0xffu;
         key.sampledDepthTextureMask = (cmd.flags >> 1u) & 0xfu;

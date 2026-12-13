@@ -426,8 +426,9 @@ lookup still validates the exact register counts and bytes before reuse.
 No D3D9 COM objects are referenced across the bridge - only opaque backend handles.
 `fixture::DrawDesc` is retained for tests/offline transforms only and is not a
 production backend input.
-`DXMT9_PE_DRAW_FULL_SNAPSHOT=1` may force self-contained draw packets, but that is a
-debug/stress mode because it increases wire size and disables cheap run coalescing.
+SWVP fallback draw helpers may explicitly request a self-contained snapshot record
+via the internal `forceFullSnapshot` parameter; ordinary draws always emit compact
+deltas with inline or 1-hop UMA constant updates.
 
 Ordinary `DrawIndexedPrimitive` records remain indexed through the default
 production path. The backend should issue direct indexed draws using the bound

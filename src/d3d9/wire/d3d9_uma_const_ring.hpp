@@ -11,9 +11,16 @@ inline constexpr std::uint32_t kUmaVsSubBankCount = 4u;
 inline constexpr std::uint32_t kUmaVsSubBankRegs = 8u;
 inline constexpr std::uint32_t kUmaCoarseBankRegs = 32u;
 inline constexpr std::uint32_t kUmaPsBankCount = 7u;
+inline constexpr std::uint16_t kUmaFlatBank = 0xffffu;
+inline constexpr std::uint32_t kUmaVsFlatRegs = 256u;
+inline constexpr std::uint32_t kUmaPsFlatRegs = 224u;
 inline constexpr std::uint32_t kUmaMaxBanksPerDraw = kUmaVsBankCount + kUmaPsBankCount;
 inline constexpr std::uint32_t kUmaConstRingAlign = 256u;
 inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u;
+
+[[nodiscard]] constexpr bool umaIsFlatBank(std::uint32_t bank) noexcept {
+  return bank == kUmaFlatBank;
+}
 
 [[nodiscard]] constexpr std::uint32_t umaBankCount(std::uint32_t stage) noexcept {
   return stage == 0u ? kUmaVsBankCount : (stage == 1u ? kUmaPsBankCount : 0u);
@@ -21,6 +28,7 @@ inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u
 
 [[nodiscard]] constexpr std::uint32_t umaBankStartReg(std::uint32_t stage,
                                                       std::uint32_t bank) noexcept {
+  if (umaIsFlatBank(bank)) return 0u;
   if (stage == 0u) {
     return bank < kUmaVsSubBankCount ? (bank * kUmaVsSubBankRegs)
                                      : ((bank - 3u) * kUmaCoarseBankRegs);
@@ -30,6 +38,9 @@ inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u
 
 [[nodiscard]] constexpr std::uint32_t umaBankRegCount(std::uint32_t stage,
                                                       std::uint32_t bank) noexcept {
+  if (umaIsFlatBank(bank)) {
+    return stage == 0u ? kUmaVsFlatRegs : (stage == 1u ? kUmaPsFlatRegs : 0u);
+  }
   if (stage == 0u) {
     return bank < kUmaVsSubBankCount ? kUmaVsSubBankRegs : kUmaCoarseBankRegs;
   }
@@ -57,7 +68,11 @@ inline constexpr std::uint32_t kUmaConstRingDefaultCapacity = 8u * 1024u * 1024u
 
 [[nodiscard]] constexpr bool umaBankValid(std::uint32_t stage, std::uint32_t bank,
                                           std::uint32_t regCount) noexcept {
-  if (stage > 1u || bank >= umaBankCount(stage)) return false;
+  if (stage > 1u) return false;
+  if (umaIsFlatBank(bank)) {
+    return regCount == umaBankRegCount(stage, bank);
+  }
+  if (bank >= umaBankCount(stage)) return false;
   return regCount == umaBankRegCount(stage, bank);
 }
 

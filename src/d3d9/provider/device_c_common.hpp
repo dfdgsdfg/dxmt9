@@ -240,8 +240,7 @@ struct D9CDevice {
   dxmt9::d3d9::DenseDeviceSlotTable<D9CQuery> directQueries;
   dxmt9::d3d9::WireObjectRegistry wireObjects;
   dxmt9::d3d9::DirectWireWarmPinCache warmPinCache;
-  // Latched by the one-time PE/unix negotiation. A segmented entry is
-  // rejected unless this device explicitly selected SegmentedTransportV1.
+  // Latched by the one-time PE/unix negotiation.
   bool commandChunkNegotiated = false;
   std::uint32_t commandChunkPeSupportedVersions = 0u;
   std::uint32_t commandChunkPePreferredVersion = 0u;

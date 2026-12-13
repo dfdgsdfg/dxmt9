@@ -603,11 +603,7 @@
         }
         for (const auto& ub : umaConstBanks) {
           auto& sh = (ub.stage == 0u) ? constants.vsConstF : constants.psConstF;
-          const std::uint32_t start =
-              (ub.stage == 0u)
-                  ? (ub.bank < 4u ? (static_cast<std::uint32_t>(ub.bank) * 8u)
-                                  : ((static_cast<std::uint32_t>(ub.bank) - 3u) * 32u))
-                  : (static_cast<std::uint32_t>(ub.bank) * 32u);
+          const std::uint32_t start = dxmt9::d3d9::umaBankStartReg(ub.stage, ub.bank);
           sh.clearDirtyRange(start, start + ub.regCount);
         }
         outReceipt.emittedStreamMask = 0u;
@@ -1296,11 +1292,7 @@
       }
       for (const auto& ub : umaConstBanks) {
         auto& sh = (ub.stage == 0u) ? constants.vsConstF : constants.psConstF;
-        const std::uint32_t start =
-            (ub.stage == 0u)
-                ? (ub.bank < 4u ? (static_cast<std::uint32_t>(ub.bank) * 8u)
-                                : ((static_cast<std::uint32_t>(ub.bank) - 3u) * 32u))
-                : (static_cast<std::uint32_t>(ub.bank) * 32u);
+        const std::uint32_t start = dxmt9::d3d9::umaBankStartReg(ub.stage, ub.bank);
         sh.clearDirtyRange(start, start + ub.regCount);
       }
       outReceipt.emittedStreamMask = streamMask;

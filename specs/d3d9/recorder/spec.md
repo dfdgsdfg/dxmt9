@@ -1509,94 +1509,26 @@ fallback cases; admitted continuation must not emit
 the reserved retired replay-copy/materialization ledger ordinals. Production
 has no carrier event class or call site.
 
-### 6.2 Fixed-role SegmentedTransportV1 and later ExactFixed Tape emission
-
-`SegmentedTransportV1` fixes one immutable semantic batch and three ordered
-roles:
-
-```text
-ReserveRole --ReserveAll--> AdoptRole --AdoptAll--> EmitRole --ExactFixed-->
-  FIFO settlement
-```
+### 6.2 Canonical contiguous V2 and shared command-ring emission
 
 The batch owner performs pure exact count/dedup first: record count, unique
 qualified-handle count, and total wire bytes (including header, tables,
 payload, alignment, and padding) are checked against the 32 MiB total-wire
 cap. Canonical D9C V2 contributes a 48-byte header, 32-byte record row,
-16-byte handle row, and 16-byte section descriptor. The fixed
-`D9CCommandChunkSegmentedTransportV1` descriptor is 144 bytes, ending in the
-16-byte capture-token/event-ordinal pair followed by the 32-byte immutable
-producer event/source interval; its role byte counts exclude
-inter-table alignment, which the importer reconstructs from header offsets.
-The emitter normalizes every zero-length role to a zero address token; a
-non-null arena backing does not make an empty role present. PE validates the
-selected segmented descriptor before marking the seal successful. A rejected
-descriptor takes the existing failed-seal settlement and never falls through
-to an unmaterialized ExactFixed result. Selection remains the negotiated
-transport (or the explicit capture representation), not descriptor validity.
+16-byte handle row, and 16-byte section descriptor.
 The trusted in-process recorder pointer boundary ends at this owner;
-the transport and Tape contain only validated value metadata and owned
-pointer-free storage. `ReserveAll` reserves the complete fixed layout and all
-capacity credits before adoption. `AdoptAll` transfers every record, retain,
-and semantic-ledger entry as one publication; no segment or partial ledger is
-visible independently.
+the transport and shared command ring contain only validated value metadata and
+owned pointer-free storage. Before adoption, a failed pre-effect transaction
+restores the complete checkpoint; after adoption or the first emission effect,
+failure is poison/fail-stop. FIFO settlement releases retained/capacity/ledger
+credits only after completion.
 
-`ExactFixed` is deliberately later than transport adoption. It emits the same
-immutable batch once into one contiguous final CPU Tape extent. Before
-adoption, a failed pre-effect transaction restores the complete checkpoint
-and may take one contiguous legacy fallback. After adoption or the first
-emission effect, failure is poison/fail-stop and never a legacy retry. FIFO
-settlement releases retained/capacity/ledger credits only after the final
-segment; reclaim wakes a blocked producer through the same generation-tested
-condition-variable predicate.
-
-`tla/SegmentedTransportV1.tla` is the bounded protocol model. Its production
-configuration checks role order, pure count/dedup, atomic adoption, exact
-wire emission, checkpoint/retain/capacity/ledger conservation, FIFO
-settlement, post-effect poison, and wake progress. Independent expected
-failures remove complete reservation, partial adoption, pre-effect-only
-fallback, checkpoint restoration, exact ledger publication, or reclaim wake
-publication. This
-model does not prove PE COM behavior, bridge ABI bytes, allocator internals,
-Objective-C/Metal ownership, or final pixels; those remain separate evidence
-layers. The runtime bridge is implemented behind opt-in
-`DXMT9_PE_SEGMENTED_TRANSPORT`: PE lends its immutable record, handle, and
-payload regions. Unix packs the three live roles into one 8-byte-aligned,
-move-only pooled extent while retaining three scatter copies totaling each
-live byte once; validation, qualified retains, exact-ledger settlement, and
-adoption remain all-or-nothing. Pool contention never introduces a queue wait:
-acquire cold-allocates and recycle evicts. Contiguous V2 remains the default and
-the Render Tape capture representation. A host-only immutable
-owner/count-plan/ExactFixed fixture compares all 21 producer families
-byte-for-byte with validated contiguous V2. The production semantic owner
-constructs their canonical record/handle/payload roles during admission;
-ExactFixed gathers those roles for contiguous/capture output and segmented
-emission aliases them. This is not a CPU-ready Tape default promotion.
-Segmented transport and later provider policy still require the layered gates
-in `R-VERIF-6.4` and the backend acceptance contract.
-
-Segmented Unix admission separates geometry from semantic authority.
-`prepareSegmentedOffloadChunk` snapshots the descriptor once and calls
-`validateSegmentedCommandChunkEnvelope` before pool acquisition. The latter
-checks identity, versions, reserved fields, exact region sizes, canonical
-offsets, alignment, and the 32 MiB virtual-wire bound without reading a role
-body or allocating validation scratch. The importer then copies the three
-regions and runs the full canonical validator on those owned bytes. Registry
-resolution/retention and publication follow only that successful owned pass.
-The saved transport address tokens describe the borrowed input, not relocated
-owned spans; token/extent pairing is checked by the C ABI entry point.
-
-A malformed body can now reach a bounded speculative pool allocation/copy;
-malformed geometry still cannot. Both semantic rejection and allocation
-failure remain the existing `segmented-chunk-admission` failure at the C entry
-point. Neither publishes a source or retains an object, and tentative storage
-is recycled. Diagnostic allocation/copy counts may differ from an earlier
-borrowed-body rejection. The finite native geometry/body/allocation/resolution
-matrix exercises this acceptance and conservation refinement through the
-production preparation function, while protected-span tests pin the no-read
-geometry boundary. The existing lifecycle model remains responsible for
-subsequent adoption, ordering, and reclaim; it does not prove the byte parser,
-allocator behavior, concurrent client mutation, or final pixels.
+The production semantic owner constructs canonical record, handle, and payload
+roles directly into the persistent lock-free shared command ring slot
+(`D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS` over the UMA shared ring). Unix
+validates/imports the contiguous V2 envelope directly from the shared ring slot
+with zero per-chunk scatter copies; `SegmentedTransportV1` has been retired and
+removed from the production bridge.
 
 ### 6.3 End-to-end source identity handoff
 
@@ -1604,9 +1536,8 @@ The recorder is the first concrete owner in the architecture contract
 R-ARCH-7.11 through R-ARCH-7.24; it does not own the whole lifecycle.
 `PeSemanticBatchOwner` seals the ordered semantic source and supplies the
 closed producer event/source interval, qualified resource/control identities,
-exact role extents, capture token, and byte ranges. Contiguous and segmented
-visitors read that same sealed source. The PE bridge passes only the
-pointer-free descriptor and lifetime contract defined by R-CORE-REC-7.6
+exact role extents, capture token, and byte ranges. The PE bridge passes only
+the pointer-free descriptor and lifetime contract defined by R-CORE-REC-7.6
 through R-CORE-REC-7.10.
 
 Unix import authenticates that descriptor and adds the raw/source, queue

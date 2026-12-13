@@ -134,14 +134,6 @@ inline bool dxmt9PeRecorderChunkLogEnabled() {
   return enabled;
 }
 
-inline bool dxmt9PeInlineConstDeltaEnabled() {
-  static const bool enabled = []() noexcept {
-    const char* env = std::getenv("DXMT9_PE_INLINE_CONST_DELTA");
-    return !env || env[0] == '\0' || std::strcmp(env, "0") != 0;
-  }();
-  return enabled;
-}
-
 // DXMT9_PE_MODULE_MAP (diagnostic, Tier 1 of PE 32-bit symbolication): dump
 // the process's loaded-module base/size map and one validation probe address
 // so xctrace `time-profile` samples of the opaque 32-bit game thread can be

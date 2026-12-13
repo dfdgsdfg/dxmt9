@@ -109,8 +109,8 @@ Every `IrModule` carries an optional (populated after `lowerRuntimeAbi`)
     `samplerLodBias`
   - `useFunctionConstants`
   - Debug/diagnostic flags: `stripAlphaTestForDebug`, `stripFogForDebug`,
-    `forceTextureWhiteForDebug`, `forceTextureWhiteSamplerMaskForDebug`,
-    `forceSampledDepthWhiteForDebug`, `sanitizeNonFinite`
+    `forceTextureWhiteForDebug`, `forceSampledDepthWhiteForDebug`,
+    `sanitizeNonFinite`
 
 ### 2.2 New Typed IR Instructions & Semantics
 

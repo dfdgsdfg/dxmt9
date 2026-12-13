@@ -578,20 +578,12 @@ validated source values; no pointer, borrow, span, COM identity, or callback
 capture may cross a role boundary or survive the call. A pure first pass must
 compute exact record count, unique qualified-handle count, and payload bytes
 without retaining, consuming `PendingDelta`, journaling capture, publishing a
-source, or changing application-visible state. The total final wire extent,
-including fixed header, record/handle tables, payload, alignment, and padding,
-must be bounded by 32 MiB; canonical D9C V2 sizes are a 48-byte header,
-32-byte record row, 16-byte handle row, and 16-byte section descriptor. The
-fixed `D9CCommandChunkSegmentedTransportV1` descriptor is 144 bytes, with its
-last 48 bytes carrying the capture token/event ordinal and the immutable
-producer event/source interval; role byte counts
-exclude inter-table alignment, which is reconstructed from canonical offsets.
-An overflow or invalid checked arithmetic result rejects before retention or
-publication.
-Each borrowed transport role must carry a zero address token if and only if
-its byte extent is zero, including empty spans backed by a nonempty arena.
-An invalid selected emission must not select a different, unmaterialized
-transport representation or enter the bridge with an empty outer chunk.
+source, or changing application-visible state. The total final wire extent, including fixed header, record/handle tables,
+payload, alignment, and padding, must be bounded by 32 MiB; canonical D9C V2
+sizes are a 48-byte header, 32-byte record row, 16-byte handle row, and
+16-byte section descriptor. An overflow or invalid checked arithmetic result
+rejects before retention or publication. An invalid emission must not enter the
+bridge with an empty outer chunk.
 
 **R-CORE-REC-7.7** The transport handoff must expose exactly three ordered
 roles: `ReserveRole`, `AdoptRole`, and `EmitRole`. `ReserveAll` reserves every

@@ -318,18 +318,6 @@ test('dxmt9-render-pass-roundtrip-metal-spec',
      is_parallel: false,
      timeout: 60)
 
-draw_seq_filter_spec = executable(
-  'dxmt9-draw-seq-filter-spec',
-  [
-    'draw_seq_filter_spec.cpp',
-    '../../../src/dxmt9/perf/dxmt9_debug_trace.cpp',
-  ],
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
-  dependencies: dxmt9_util_dep,
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-draw-seq-filter-spec', draw_seq_filter_spec)
-
 upload_arena_lock_diag_spec = executable(
   'dxmt9-upload-arena-lock-diag-spec',
   ['upload_arena_lock_diag_spec.cpp',

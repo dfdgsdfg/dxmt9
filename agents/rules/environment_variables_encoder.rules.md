@@ -27,13 +27,9 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT9_SUPPRESS_X8_RT_PIXEL_FORMAT_VIEW` | Opt-in experiment: for X8R8G8B8/X8B8G8R8 render targets only, omit `PixelFormatView` usage and the swizzled shader-read texture view | `0` |
 | `DXMT9_TRIM_UNUSED_VARYINGS` | Pair-local VSOut liveness trim (default enabled; set `0` to opt out). The fragment shader's actual stage-in reads (plus `fogFactor` only when fog is active) select the shared VS/FS `VSOut` layout | `1` |
 | `DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES` / `_PS_HASHES` | Optional comma-separated VS/PS shader hash allowlists scoping `DXMT9_TRIM_UNUSED_VARYINGS` for visual bisection | unset |
-| `DXMT9_PROBE_DISABLE_ALPHA_BLEND` | Opt-in diagnostic: force Metal color blending off while preserving color-write masks | `0` |
 | `DXMT_DISABLE_FOG` | Global fog-disable classifier: strips generated fog blend from FFP/translated fragment source and participates in the shader debug-env key | `0` |
 | `DXMT_FORCE_TEXTURE_WHITE` | Global texture classifier: replace fragment texture samples with white | `0` |
 | `DXMT_FORCE_SAMPLED_DEPTH_WHITE` | Global sampled-depth classifier: replace only fragment samples from typed `DF16`/`DF24`/`INTZ` depth stages with white | `0` |
-| `DXMT9_PROBE_FORCE_TEXTURE_WHITE_SAMPLER_MASK` | Optional bit mask that narrows an active white-texture probe to named fragment sampler stages (`0` replaces all samplers) | `0` |
-| `DXMT9_PROBE_FORCE_SAMPLER_MIP_NONE_PS` / `_STAGE` / `_VALUE` | Diagnostic-only sampler A/B for a selected original D3D pixel-shader hash and stage (`0` NONE, `1` POINT, `2` LINEAR) | unset / `0` |
-| `DXMT9_PROBE_FORCE_SAMPLER_LOD_BIAS` | Apply a signed integer LOD bias (`-16..16`) to the sampler selected by `..._PS` and `..._STAGE` | unset |
 | `DXMT9_LAYER_FRAMEBUFFER_ONLY` | Set `CAMetalLayer.framebufferOnly=true` (enabled by default). Set `0` to fall back to general drawable storage for non-D3D9 frameworks that read the presented drawable | `1` |
 | `DXMT9_VSYNC_OFF_FRAME_LATENCY` | Overrides the effective present-ordinal frame latency (`1..3`) used when `D3DPRESENT_INTERVAL_IMMEDIATE` is active and max frame latency is still at `core::kDefaultFrameLatency` | `3` |
 | `DXMT9_MAX_CHUNKS_PER_CB` | Maximum number of DirectWire command chunks coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |

@@ -34,19 +34,6 @@
 
 namespace dxmt9::d3d9::pe {
 
-// DXMT9_PE_DRAW_FULL_SNAPSHOT: emit a self-contained packet with every valid
-// bit set, read from the full shadow, instead of a delta. Costs ~10x wire
-// bandwidth and defeats importer run-coalescing; debug / stress /
-// out-of-order-replay only.
-//
-// Equivalence guarantee: applying a delta-mode packet sequence versus the
-// matching full-snapshot sequence yields identical effective state. The
-// regression guard is tests/native/bridge/pe_full_snapshot_equivalence_spec.cpp.
-inline bool dxmt9PeFullSnapshotEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_PE_DRAW_FULL_SNAPSHOT");
-  return enabled;
-}
-
 // `primitiveType` is the D3DPRIMITIVETYPE value widened to uint32_t; this TU
 // cannot see the D3D9 enum. Callers cast.
 // Fills SparseStateInput directly from the shadows and the binding view, with
@@ -55,7 +42,7 @@ inline bool dxmt9PeFullSnapshotEnabled() {
 // NOTE: no PeChunkContext. Destination-chunk re-emission is a draw-site step
 // applied after this function -- see the header comment in
 // d3d9_pe_producer_views.hpp.
-// `constants` is read when DXMT9_PE_INLINE_CONST_DELTA=1 so draw sites can fold
+// `constants` is read when `inlineConstDelta` is true so draw sites can fold
 // dirty ranges into the record instead of flushing standalone SET_CONST
 // records. Preparation is non-consuming; acceptInlineConstantDelta settles the
 // exact ranges only after the builder accepts their record.
@@ -198,8 +185,7 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& con
 // populateDrawPacketStreamDependencies only ever ADDED mask bits, so an all-ones
 // snapshot mask survived the dependency checkpoint untouched. Rebuilding the span
 // here would drop every bound-but-retained-and-clean slot and every null unbind,
-// breaking the self-contained-record contract DXMT9_PE_DRAW_FULL_SNAPSHOT exists
-// to provide.
+// breaking the self-contained-record contract full-snapshot callers require.
 bool addChunkContextSections(const PeChunkContext& chunk, const PeHotStateShadow& shadow,
                              const PeBindingView& bindings, const PeDrawParams& params,
                              PeSparseScratch& scratch, SparseStateInput& out) noexcept;

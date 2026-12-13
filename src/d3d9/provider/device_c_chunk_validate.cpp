@@ -1059,9 +1059,9 @@ CommandChunkValidationResult validateCommandChunkWithMode(std::span<const std::b
     return failure(CommandChunkValidationStatus::InvalidAlignment);
   }
 
-  // Keep all record/handle/payload semantics in the same validator used by
-  // SegmentedTransportV1. The contiguous envelope above contributes only its
-  // physical blob geometry and padding checks.
+  // Delegate all record/handle/payload semantics to validateCanonicalRegions;
+  // the contiguous envelope above contributes only physical blob geometry and
+  // padding checks.
   return validateCanonicalRegions(header, blob.subspan(header.recordTableOffset, recordBytes),
                                   blob.subspan(header.handleTableOffset, handleBytes),
                                   blob.subspan(header.payloadArenaOffset, header.payloadArenaSize),

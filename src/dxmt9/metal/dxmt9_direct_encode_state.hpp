@@ -106,6 +106,7 @@ struct DirectEncodeState {
   std::array<bool, 2> dirtyConstInt{};
   std::array<DirectUmaConstBankSlot, 11> umaVsBanks{};
   std::array<DirectUmaConstBankSlot, 7> umaPsBanks{};
+  std::array<DirectUmaConstBankSlot, 2> umaFlat{};
   const std::byte* umaConstRingCpuData = nullptr;
   std::uint32_t umaConstRingCapacity = 0u;
   std::uint64_t umaConstRingHighWater = 0u;
@@ -131,6 +132,7 @@ struct DirectEncodeState {
     umaConstRingCapacity = capacity;
   }
   bool materializeUmaBankToShadow(std::uint32_t stage, std::uint32_t bank) noexcept;
+  bool materializeUmaFlatToShadow(std::uint32_t stage) noexcept;
   bool materializeAllUmaBanksToShadow(std::uint32_t stage) noexcept;
   void reset() noexcept;
   void copyLogicalStateFrom(const DirectEncodeState& src) noexcept;

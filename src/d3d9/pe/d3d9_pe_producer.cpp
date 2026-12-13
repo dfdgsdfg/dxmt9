@@ -108,7 +108,7 @@ bool buildSparseStatePlan(const RecorderLockCapability& access, const PeHotState
     return false;
   }
   plan.source_.draw = params;
-  plan.source_.fullSnapshot = forceFullSnapshot || dxmt9PeFullSnapshotEnabled();
+  plan.source_.fullSnapshot = forceFullSnapshot;
   plan.source_.payloads = payloads;
 
   const auto renderStateCount = plan.source_.fullSnapshot
@@ -451,10 +451,7 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
                       const PeDrawParams& params, bool forceFullSnapshot, bool inlineConstDelta,
                       PeSparseScratch& scratch, D9CCommandChunkWireDrawHeader& header,
                       SparseStateInput& out) noexcept {
-  // Snapshot mode drains the whole shadow instead of the pending set, so the
-  // record is self-contained and replayable out of order. Same gate the fat-
-  // packet producer used.
-  const bool snapshot = forceFullSnapshot || dxmt9PeFullSnapshotEnabled();
+  const bool snapshot = forceFullSnapshot;
   out = SparseStateInput{};
   out.fullSnapshot = snapshot;
 
@@ -702,11 +699,8 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
   out.lightEnables = std::span(scratch.lightEnables).first(lightEnableCount);
 
   // --- constants -----------------------------------------------------------
-  // Under DXMT9_PE_INLINE_CONST_DELTA the draw sites deliberately do NOT call
-  // flushPendingConsts, and the dirty ranges ride inside the draw record
-  // instead. The legacy shape folded them into the fat packet's
-  // constDeltaSections; canonical expresses the same thing natively as
-  // constant-range sections, so this prepares those sections directly.
+  // Draw sites fold pending constant dirty ranges directly into canonical draw
+  // records instead of flushing standalone SET_CONST records.
   //
   // Preparation is non-consuming. The caller settles these exact ranges only
   // after appendSparseRecord accepts the record; a failed append therefore
