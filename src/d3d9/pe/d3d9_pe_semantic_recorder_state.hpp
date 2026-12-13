@@ -1,6 +1,7 @@
 #pragma once
 
 #include "d3d9_pe_semantic_owner.hpp"
+#include "../wire/d3d9_uma_const_ring.hpp"
 #include "dxmt9/device_c.h"
 
 #include <cstddef>
@@ -176,6 +177,11 @@ struct PeProductionSemanticRecorderState {
   bool sharedUploadRingChecked = false;
   bool sharedUploadRingActive = false;
   bool sharedUploadRingNeedsConsumerAdvance = false;
+  D9CSharedConstRingHeader* sharedConstRingHeader = nullptr;
+  std::byte* sharedConstRingData = nullptr;
+  dxmt9::d3d9::UmaConstRingAllocator sharedConstRingAlloc{};
+  bool sharedConstRingChecked = false;
+  bool sharedConstRingActive = false;
   D9CSharedCommandRingHeader* sharedCommandRingHeader = nullptr;
   std::uint8_t* sharedCommandRingData = nullptr;
   std::uint32_t sharedCommandRingSlotCount = 0u;
@@ -193,5 +199,9 @@ struct PeProductionSemanticRecorderState {
   IDirect3DSurface9* implicitDepthStencilSurface = nullptr;
   bool implicitDepthStencilAbsent = false;
   bool enableAutoDepthStencil = false;
+  std::uint16_t boundVsMaxConstF = 0u;
+  std::uint16_t boundPsMaxConstF = 0u;
+  bool boundVsIndexedFloat = false;
+  bool boundPsIndexedFloat = false;
   std::unordered_map<std::uint32_t, D9CMatrix> coldTransforms{};
 };

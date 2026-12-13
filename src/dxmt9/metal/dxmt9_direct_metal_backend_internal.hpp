@@ -177,6 +177,11 @@ public:
   bool supportsSubpassFusion() const noexcept override {
     return passLoweringMode_ == PassLoweringMode::Tbdr;
   }
+  void bindEncodeState(DirectEncodeState* state) noexcept {
+    activeEncodeState_ = state;
+    syncSharedConstRingBinding();
+  }
+  void syncSharedConstRingBinding() noexcept;
   void noteSubpassFusionDiag(SubpassFusionDiagReason reason,
                              std::uint64_t delta = 1u) noexcept override;
   bool resolveSubpassSurfaceMeta(core::Handle surface, SubpassSurfaceMeta& out) const override;
@@ -308,6 +313,18 @@ private:
   // (`texUploadRing_`, 16 MB initial).
   SharedBumpRingState constRing_{"direct_wire_const_ring", 8u * 1024u * 1024u};
   SharedBumpRingState texUploadRing_{"direct_wire_tex_upload_ring", 16u * 1024u * 1024u};
+  DirectEncodeState* activeEncodeState_ = nullptr;
+  D9CSharedConstRingHeader* umaConstRingHeader_ = nullptr;
+  const std::byte* umaConstRingCpuData_ = nullptr;
+  std::uint64_t umaConstRingGpuDataAddr_ = 0u;
+  std::uint32_t umaConstRingCapacity_ = 0u;
+  std::uint64_t umaConstRingEpoch_ = 0u;
+  std::uint64_t umaConstRingHighWater_ = 0u;
+  std::uint64_t activeCbMaxUmaConstCursor_ = 0u;
+  std::shared_ptr<void> umaConstRingMemOwner_{};
+  std::shared_ptr<void> umaConstRingBufOwner_{};
+  void materializeStageUmaBanksToShadow(DirectEncodeState& state, std::uint32_t stage) noexcept;
+  void releaseUmaConstRingOnDrain() noexcept;
   void recomputeRingSafeEnd(SharedBumpRingState& ring) noexcept;
   void retireRingCbSpans(SharedBumpRingState& ring, std::uint64_t committedSeq, bool tailCommit,
                          bool drainedCompleted) noexcept;
@@ -682,7 +699,10 @@ private:
     std::vector<StageBoundarySample> stageSamples;
     std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>> tsHeaps;
     std::vector<resources::Pool::StagingCopy> inlineCopies;
+    D9CSharedConstRingHeader* umaConstRingHeader = nullptr;
+    std::uint64_t umaConstRingReleaseCursor = 0u;
   };
+  void retireUmaConstRingAtCbCommit(CbCompletionPayload* payload) noexcept;
   static constexpr std::size_t kCbCompletionPoolSize = 64u;
   std::array<CbCompletionPayload, kCbCompletionPoolSize> cbCompletionPool_{};
   std::atomic<std::uint64_t> cbCompletionFreeMask_{~0ull};

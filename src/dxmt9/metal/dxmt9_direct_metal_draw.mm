@@ -13,6 +13,7 @@
 #include "../shader/dxmt9_draw_shader.hpp"
 #include "../shader/dxmt9_shader_sources.hpp"
 #include "../shader/dxmt9_vs_const_banks.hpp"
+#include "d3d9_uma_const_ring.hpp"
 #include "../perf/dxmt9_perf_counters.hpp"
 #include "../perf/dxmt9_perf_counters_internal.hpp"
 #include "../metal_base/dxmt9_metal_labels.hpp"
@@ -778,6 +779,127 @@ void MetalDirectBackendOps::retireRingCbSpans(SharedBumpRingState& ring, std::ui
   ring.cbHasSpan = false;
   ring.cbReusedSpanCount = 0u;
   recomputeRingSafeEnd(ring);
+}
+
+void MetalDirectBackendOps::syncSharedConstRingBinding() noexcept {
+  const std::uint64_t epoch = queue_.sharedConstRingEpoch();
+  if (__builtin_expect(epoch == umaConstRingEpoch_, 1)) return;
+  auto binding = queue_.sharedConstRing();
+  umaConstRingHeader_ = binding.header;
+  umaConstRingCpuData_ = binding.cpuData;
+  umaConstRingGpuDataAddr_ = binding.gpuDataAddr;
+  umaConstRingCapacity_ = binding.capacity;
+  umaConstRingMemOwner_ = std::move(binding.memoryOwner);
+  umaConstRingBufOwner_ = std::move(binding.metalBufferOwner);
+  umaConstRingEpoch_ = epoch;
+  if (activeEncodeState_) {
+    activeEncodeState_->setUmaConstRing(umaConstRingCpuData_, umaConstRingCapacity_);
+  }
+}
+
+void MetalDirectBackendOps::materializeStageUmaBanksToShadow(DirectEncodeState& state,
+                                                             std::uint32_t stage) noexcept {
+  if (stage > 1u) return;
+  const std::uint32_t bankCount = d3d9::umaBankCount(stage);
+  for (std::uint32_t b = 0u; b < bankCount; ++b) {
+    auto& slot = (stage == 0u) ? state.umaVsBanks[b] : state.umaPsBanks[b];
+    if (!slot.live) continue;
+    (void)state.materializeUmaBankToShadow(stage, b);
+    const std::uint32_t startReg = d3d9::umaBankStartReg(stage, b);
+    const std::uint32_t regCount = d3d9::umaBankRegCount(stage, b);
+    for (std::uint32_t r = 0u; r < regCount; ++r) {
+      const std::uint32_t reg = startReg + r;
+      const std::uint64_t bit = 1ull << (reg & 63u);
+      everWrittenConstFloatMask_[stage][reg >> 6u] |= bit;
+      staleBankConstFloatMask_[stage][reg >> 6u] |= bit;
+      staleFlatConstFloatMask_[stage][reg >> 6u] |= bit;
+      state.dirtyConstFloatMask[stage][reg >> 6u] &= ~bit;
+    }
+    if (stage == 0u) {
+      uploadedVsBankBuffer_[b] = {};
+      uploadedVsBankSeq_[b] = 0u;
+    } else {
+      uploadedPsBankBuffer_[b] = {};
+      uploadedPsBankSeq_[b] = 0u;
+    }
+    fastConstClean_[stage] = false;
+  }
+}
+
+void MetalDirectBackendOps::retireUmaConstRingAtCbCommit(CbCompletionPayload* payload) noexcept {
+  if (!umaConstRingHeader_ || umaConstRingCapacity_ == 0u) return;
+  if (activeCbMaxUmaConstCursor_ > umaConstRingHighWater_) {
+    umaConstRingHighWater_ = activeCbMaxUmaConstCursor_;
+  }
+  if (activeEncodeState_ && activeEncodeState_->umaConstRingHighWater > umaConstRingHighWater_) {
+    umaConstRingHighWater_ = activeEncodeState_->umaConstRingHighWater;
+  }
+  std::uint64_t safeRelease = umaConstRingHighWater_;
+  if (activeEncodeState_) {
+    auto promoteOrPinStage = [&](std::uint32_t stage) noexcept {
+      const std::uint32_t count = d3d9::umaBankCount(stage);
+      for (std::uint32_t b = 0u; b < count; ++b) {
+        auto& slot = (stage == 0u) ? activeEncodeState_->umaVsBanks[b]
+                                   : activeEncodeState_->umaPsBanks[b];
+        if (!slot.live) continue;
+        if (d3d9::shouldPromoteStaticUmaBank(umaConstRingHighWater_, slot.cursor,
+                                             umaConstRingCapacity_)) {
+          (void)activeEncodeState_->materializeUmaBankToShadow(stage, b);
+          const std::uint32_t startReg = d3d9::umaBankStartReg(stage, b);
+          const std::uint32_t regCount = d3d9::umaBankRegCount(stage, b);
+          for (std::uint32_t r = 0u; r < regCount; ++r) {
+            const std::uint32_t reg = startReg + r;
+            const std::uint64_t bit = 1ull << (reg & 63u);
+            everWrittenConstFloatMask_[stage][reg >> 6u] |= bit;
+            staleBankConstFloatMask_[stage][reg >> 6u] |= bit;
+            staleFlatConstFloatMask_[stage][reg >> 6u] |= bit;
+            activeEncodeState_->dirtyConstFloatMask[stage][reg >> 6u] &= ~bit;
+          }
+          if (stage == 0u) {
+            uploadedVsBankBuffer_[b] = {};
+            uploadedVsBankSeq_[b] = 0u;
+          } else {
+            uploadedPsBankBuffer_[b] = {};
+            uploadedPsBankSeq_[b] = 0u;
+          }
+          fastConstClean_[stage] = false;
+        } else if (slot.cursor < safeRelease) {
+          safeRelease = slot.cursor;
+        }
+      }
+    };
+    promoteOrPinStage(0u);
+    promoteOrPinStage(1u);
+  }
+  activeCbMaxUmaConstCursor_ = 0u;
+  if (payload && safeRelease > 0u) {
+    payload->umaConstRingHeader = umaConstRingHeader_;
+    payload->umaConstRingReleaseCursor = safeRelease;
+  }
+}
+
+void MetalDirectBackendOps::releaseUmaConstRingOnDrain() noexcept {
+  if (!umaConstRingHeader_) return;
+  if (activeCbMaxUmaConstCursor_ > umaConstRingHighWater_) {
+    umaConstRingHighWater_ = activeCbMaxUmaConstCursor_;
+  }
+  if (activeEncodeState_) {
+    if (activeEncodeState_->umaConstRingHighWater > umaConstRingHighWater_) {
+      umaConstRingHighWater_ = activeEncodeState_->umaConstRingHighWater;
+    }
+    materializeStageUmaBanksToShadow(*activeEncodeState_, 0u);
+    materializeStageUmaBanksToShadow(*activeEncodeState_, 1u);
+  }
+  activeCbMaxUmaConstCursor_ = 0u;
+  if (umaConstRingHighWater_ > 0u) {
+    std::uint64_t cur =
+        __atomic_load_n(&umaConstRingHeader_->gpuCompletedCursor, __ATOMIC_RELAXED);
+    while (umaConstRingHighWater_ > cur &&
+           !__atomic_compare_exchange_n(&umaConstRingHeader_->gpuCompletedCursor, &cur,
+                                        umaConstRingHighWater_, true, __ATOMIC_RELEASE,
+                                        __ATOMIC_RELAXED)) {
+    }
+  }
 }
 
 void MetalDirectBackendOps::retireCbRingSpans(std::uint64_t committedSeq, bool tailCommit,
@@ -3644,6 +3766,32 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         const u32 bankUsedMask =
             indexedOrUnknown ? uniform::vsDirectBankFullMask(b)
                              : uniform::extractVsDirectBankMask(shaderUsagePtr->usedFloatMask, b);
+        const auto& umaSlot = s.umaVsBanks[b];
+        if (umaSlot.live && umaConstRingGpuDataAddr_ != 0u) {
+          if (bankUsedMask != 0u) {
+            const std::uint64_t gpuAddr = umaConstRingGpuDataAddr_ + umaSlot.physOffset;
+            if (umaSlot.endCursor > activeCbMaxUmaConstCursor_) {
+              activeCbMaxUmaConstCursor_ = umaSlot.endCursor;
+            }
+            uniform::clearVsDirectBankMaskPrefix(staleBankConstFloatMask_[0], b,
+                                                 uniform::vsDirectBankRegCount(b));
+            {
+              const u32 bStart = uniform::vsDirectBankStartReg(b);
+              const u32 bRegs = uniform::vsDirectBankRegCount(b);
+              for (u32 r = 0u; r < bRegs; ++r) {
+                everWrittenConstFloatMask_[0][(bStart + r) >> 6u] |= (1ull << ((bStart + r) & 63u));
+              }
+            }
+            uploadedVsBankBuffer_[b] = {};
+            uploadedVsBankGpuAddr_[b] = gpuAddr;
+            uploadedVsBankBytes_[b] = umaSlot.bytes;
+            uploadedVsBankSeq_[b] = 0u;
+            if (bindingShadow_.decideVsBankBind(b, gpuAddr)) {
+              encoder.setVertexBufferAddress(gpuAddr, uniform::vsDirectBankMetalSlot(b));
+            }
+          }
+          continue;
+        }
         const u32 bankStaleMask = uniform::extractVsDirectBankMask(staleBankConstFloatMask_[0], b);
         const bool bankEverWritten =
             uniform::extractVsDirectBankMask(everWrittenConstFloatMask_[0], b) != 0u;
@@ -3799,6 +3947,31 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         const u32 bankUsedMask = indexedOrUnknown
                                      ? 0xffffffffu
                                      : uniform::extractVsBankMask(shaderUsagePtr->usedFloatMask, b);
+        const auto& umaSlot = s.umaPsBanks[b];
+        if (umaSlot.live && umaConstRingGpuDataAddr_ != 0u) {
+          if (bankUsedMask != 0u) {
+            const std::uint64_t gpuAddr = umaConstRingGpuDataAddr_ + umaSlot.physOffset;
+            if (umaSlot.endCursor > activeCbMaxUmaConstCursor_) {
+              activeCbMaxUmaConstCursor_ = umaSlot.endCursor;
+            }
+            uniform::clearVsBankMaskPrefix(staleBankConstFloatMask_[1], b,
+                                           uniform::kPsConstBankRegs);
+            {
+              const u32 bStart = b * uniform::kPsConstBankRegs;
+              everWrittenConstFloatMask_[1][b >> 1u] |=
+                  (0xffffffffull << ((b & 1u) * 32u));
+              (void)bStart;
+            }
+            uploadedPsBankBuffer_[b] = {};
+            uploadedPsBankGpuAddr_[b] = gpuAddr;
+            uploadedPsBankBytes_[b] = umaSlot.bytes;
+            uploadedPsBankSeq_[b] = 0u;
+            if (bindingShadow_.decidePsBankBind(b, gpuAddr)) {
+              encoder.setFragmentBufferAddress(gpuAddr, uniform::kPsConstBankDirectBaseSlot + b);
+            }
+          }
+          continue;
+        }
         const u32 bankStaleMask = uniform::extractVsBankMask(staleBankConstFloatMask_[1], b);
         const bool bankEverWritten =
             uniform::extractVsBankMask(everWrittenConstFloatMask_[1], b) != 0u;
@@ -3944,6 +4117,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       fastConstClean_[1] = true;
       return true;
     }
+    materializeStageUmaBanksToShadow(s, stage);
     const auto shaderConstantUploadBytes = [](core::ShaderConstantUsageBounds u,
                                               u32 maxFloatCount, u64 fullStructBytes) noexcept
         -> u64 {

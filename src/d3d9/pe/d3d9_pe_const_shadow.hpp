@@ -140,6 +140,86 @@ struct ConstShadow {
     return count;
   }
 
+  // Returns true iff at least one dirty register exists in [0, limit), and
+  // writes the tight [outStart, outEnd) bounding range strictly inside [0, limit).
+  bool dirtyRangeBelow(std::uint32_t limit, std::uint32_t& outStart,
+                       std::uint32_t& outEnd) const noexcept {
+    if (dirtyEnd <= dirtyStart || limit == 0u) return false;
+    const std::uint32_t capped =
+        std::min<std::uint32_t>(limit, static_cast<std::uint32_t>(kMaxRegisters));
+    if (dirtyStart >= capped) return false;
+    if (dirtyEnd <= capped) {
+      outStart = dirtyStart;
+      outEnd = dirtyEnd;
+      return true;
+    }
+    std::uint32_t first = capped;
+    std::uint32_t last = 0u;
+    const std::uint32_t lastWord = (capped - 1u) >> 6u;
+    for (std::uint32_t w = 0u; w <= lastWord; ++w) {
+      std::uint64_t bits = dirtyWords[w];
+      if (w == lastWord) {
+        const std::uint32_t rem = ((capped - 1u) & 63u) + 1u;
+        if (rem < 64u) {
+          bits &= (std::uint64_t{1} << rem) - 1u;
+        }
+      }
+      if (bits == 0u) continue;
+      if (first == capped) {
+        first = (w << 6u) + static_cast<std::uint32_t>(std::countr_zero(bits));
+      }
+      last = (w << 6u) + (64u - static_cast<std::uint32_t>(std::countl_zero(bits)));
+    }
+    if (first >= last) return false;
+    outStart = first;
+    outEnd = last;
+    return true;
+  }
+
+  // Clear dirty bits in [start, end) while preserving all dirty bits outside
+  // [start, end), and tighten [dirtyStart, dirtyEnd) to match remaining bits.
+  void clearDirtyRange(std::uint32_t start, std::uint32_t end) noexcept {
+    if (dirtyEnd <= dirtyStart) return;
+    const std::uint32_t clampedEnd =
+        std::min<std::uint32_t>(end, static_cast<std::uint32_t>(kMaxRegisters));
+    if (start >= clampedEnd) return;
+    if (start <= dirtyStart && clampedEnd >= dirtyEnd) {
+      clear();
+      return;
+    }
+    const std::uint32_t firstWord = start >> 6u;
+    const std::uint32_t lastWord = (clampedEnd - 1u) >> 6u;
+    for (std::uint32_t w = firstWord; w <= lastWord; ++w) {
+      const std::uint32_t lo = (w == firstWord) ? (start & 63u) : 0u;
+      const std::uint32_t hi = (w == lastWord) ? (((clampedEnd - 1u) & 63u) + 1u) : 64u;
+      const std::uint64_t mask =
+          (hi == 64u) ? (~std::uint64_t{0} << lo)
+                      : (((std::uint64_t{1} << hi) - 1u) & (~std::uint64_t{0} << lo));
+      dirtyWords[w] &= ~mask;
+    }
+    recomputeDirtyBounds();
+  }
+
+  void recomputeDirtyBounds() noexcept {
+    std::uint32_t first = static_cast<std::uint32_t>(kMaxRegisters);
+    std::uint32_t last = 0u;
+    for (std::uint32_t w = 0u; w < 4u; ++w) {
+      const std::uint64_t bits = dirtyWords[w];
+      if (bits == 0u) continue;
+      if (first == kMaxRegisters) {
+        first = (w << 6u) + static_cast<std::uint32_t>(std::countr_zero(bits));
+      }
+      last = (w << 6u) + (64u - static_cast<std::uint32_t>(std::countl_zero(bits)));
+    }
+    if (first < last) {
+      dirtyStart = first;
+      dirtyEnd = last;
+    } else {
+      dirtyStart = 0u;
+      dirtyEnd = 0u;
+    }
+  }
+
   bool dirty() const noexcept { return dirtyEnd > dirtyStart; }
   void clear() noexcept {
     dirtyWords = {};
@@ -192,6 +272,13 @@ struct PeConstShadowBlock {
   bool anyDirty() const noexcept {
     return vsConstF.dirty() || vsConstI.dirty() || vsConstB.dirty() || psConstF.dirty() ||
            psConstI.dirty() || psConstB.dirty();
+  }
+
+  bool anyDirtyForLimits(std::uint32_t vsFloatLimit, std::uint32_t psFloatLimit) const noexcept {
+    std::uint32_t s = 0u;
+    std::uint32_t e = 0u;
+    return vsConstF.dirtyRangeBelow(vsFloatLimit, s, e) || vsConstI.dirty() || vsConstB.dirty() ||
+           psConstF.dirtyRangeBelow(psFloatLimit, s, e) || psConstI.dirty() || psConstB.dirty();
   }
 };
 

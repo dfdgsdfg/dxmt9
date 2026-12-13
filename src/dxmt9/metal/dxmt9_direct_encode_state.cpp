@@ -1,6 +1,7 @@
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
 #include "device_c_chunk_schema.hpp"
+#include "d3d9_uma_const_ring.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -94,6 +95,39 @@ void DirectConstBankRange::include(std::uint32_t start, std::uint32_t count) noe
   maxDirtyReg = std::max(maxDirtyReg, start + count);
 }
 
+bool DirectEncodeState::materializeUmaBankToShadow(std::uint32_t stage,
+                                                   std::uint32_t bank) noexcept {
+  if (stage > 1u || bank >= d3d9::umaBankCount(stage)) return false;
+  auto& slot = (stage == 0u) ? umaVsBanks[bank] : umaPsBanks[bank];
+  if (!slot.live) return false;
+  const std::uint32_t startReg = d3d9::umaBankStartReg(stage, bank);
+  const std::uint32_t regCount = d3d9::umaBankRegCount(stage, bank);
+  if (umaConstRingCpuData != nullptr && umaConstRingCapacity != 0u &&
+      slot.physOffset <= umaConstRingCapacity &&
+      slot.bytes <= umaConstRingCapacity - slot.physOffset) {
+    void* dst = (stage == 0u) ? static_cast<void*>(&vsConstF[startReg])
+                              : static_cast<void*>(&psConstF[startReg]);
+    std::memcpy(dst, umaConstRingCpuData + slot.physOffset, slot.bytes);
+  }
+  slot.live = false;
+  for (std::uint32_t r = 0u; r < regCount; ++r) {
+    const std::uint32_t reg = startReg + r;
+    dirtyConstFloatMask[stage][reg >> 6u] |= (1ull << (reg & 63u));
+  }
+  constDirtyRanges[stage == 0u ? 0u : 3u].include(startReg, regCount);
+  return true;
+}
+
+bool DirectEncodeState::materializeAllUmaBanksToShadow(std::uint32_t stage) noexcept {
+  if (stage > 1u) return false;
+  const std::uint32_t count = d3d9::umaBankCount(stage);
+  bool any = false;
+  for (std::uint32_t b = 0u; b < count; ++b) {
+    if (materializeUmaBankToShadow(stage, b)) any = true;
+  }
+  return any;
+}
+
 void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexcept {
   renderStates = src.renderStates;
   viewport = src.viewport;
@@ -125,6 +159,26 @@ void DirectEncodeState::copyLogicalStateFrom(const DirectEncodeState& src) noexc
   psConstF = src.psConstF;
   psConstI = src.psConstI;
   psConstB = src.psConstB;
+  if (src.umaConstRingCpuData != nullptr && src.umaConstRingCapacity != 0u) {
+    for (std::uint32_t b = 0u; b < d3d9::kUmaVsBankCount; ++b) {
+      const auto& slot = src.umaVsBanks[b];
+      if (slot.live && slot.physOffset <= src.umaConstRingCapacity &&
+          slot.bytes <= src.umaConstRingCapacity - slot.physOffset) {
+        std::memcpy(&vsConstF[d3d9::umaBankStartReg(0u, b)],
+                    src.umaConstRingCpuData + slot.physOffset, slot.bytes);
+      }
+    }
+    for (std::uint32_t b = 0u; b < d3d9::kUmaPsBankCount; ++b) {
+      const auto& slot = src.umaPsBanks[b];
+      if (slot.live && slot.physOffset <= src.umaConstRingCapacity &&
+          slot.bytes <= src.umaConstRingCapacity - slot.physOffset) {
+        std::memcpy(&psConstF[d3d9::umaBankStartReg(1u, b)],
+                    src.umaConstRingCpuData + slot.physOffset, slot.bytes);
+      }
+    }
+  }
+  umaVsBanks = {};
+  umaPsBanks = {};
   ++vsConstVersion;
   ++psConstVersion;
   ++vsBufferConstVersion;
@@ -258,6 +312,8 @@ void DirectEncodeState::reset() noexcept {
   vsConstF = {};
   vsConstI = {};
   vsConstB = {};
+  umaVsBanks = {};
+  umaPsBanks = {};
   psConstF = {};
   psConstI = {};
   psConstB = {};
@@ -328,6 +384,14 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
   bool anyChanged = false;
   if (bank == 0 || bank == 3) {
     const unsigned stage = bank == 0 ? 0u : 1u;
+    const std::uint32_t firstBank = d3d9::umaBankForReg(stage, range.startRegister);
+    const std::uint32_t lastBank =
+        d3d9::umaBankForReg(stage, range.startRegister + range.registerCount - 1u);
+    for (std::uint32_t b = firstBank; b <= lastBank; ++b) {
+      if (materializeUmaBankToShadow(stage, b)) {
+        anyChanged = true;
+      }
+    }
 #if defined(__aarch64__)
     for (std::uint32_t r = 0; r < range.registerCount; ++r) {
       alignas(16) std::uint32_t curArr[4];
@@ -685,6 +749,44 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
         case D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA:
         case D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA:
           break;
+        case D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK: {
+          auto v = load<D9CCommandChunkWireUmaConstBank>(element);
+          if (v.reserved != 0u || !d3d9::umaBankValid(v.stage, v.bank, v.regCount) ||
+              (v.ringCursor & (d3d9::kUmaConstRingAlign - 1u)) != 0u) {
+            return false;
+          }
+          if (!d3d9::umaConstRingCapacityValid(umaConstRingCapacity)) {
+            return false;
+          }
+          const std::uint32_t physOff =
+              static_cast<std::uint32_t>(v.ringCursor & (umaConstRingCapacity - 1u));
+          const std::uint32_t bytes = static_cast<std::uint32_t>(v.regCount) * 16u;
+          const std::uint32_t alignedSpan = d3d9::umaBankAlignedSpan(v.stage, v.bank);
+          if (physOff > umaConstRingCapacity || bytes > umaConstRingCapacity - physOff) {
+            return false;
+          }
+          if (apply) {
+            auto& slot = (v.stage == 0u) ? umaVsBanks[v.bank] : umaPsBanks[v.bank];
+            slot.live = true;
+            slot.cursor = v.ringCursor;
+            slot.endCursor = v.ringCursor + alignedSpan;
+            slot.physOffset = physOff;
+            slot.bytes = bytes;
+            if (slot.endCursor > umaConstRingHighWater) {
+              umaConstRingHighWater = slot.endCursor;
+            }
+            if (v.stage == 0u) {
+              ++vsConstVersion;
+              ++vsBufferConstVersion;
+              mark(D::VsConstF);
+            } else {
+              ++psConstVersion;
+              ++psBufferConstVersion;
+              mark(D::PsConstF);
+            }
+          }
+          break;
+        }
         default:
           return false;
       }

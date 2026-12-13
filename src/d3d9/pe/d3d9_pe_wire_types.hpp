@@ -79,7 +79,8 @@ inline constexpr bool isWireSafePayloadValue =
   X(D9CDrawPacketSamplerState, D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE)              \
   X(D9CDrawPacketTransform, D9C_COMMAND_CHUNK_SECTION_TRANSFORM)                     \
   X(D9CCommandChunkWireLight, D9C_COMMAND_CHUNK_SECTION_LIGHT)                       \
-  X(D9CCommandChunkWireLightEnable, D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE)
+  X(D9CCommandChunkWireLightEnable, D9C_COMMAND_CHUNK_SECTION_LIGHT_ENABLE)          \
+  X(D9CCommandChunkWireUmaConstBank, D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK)
 
 template <typename T>
 struct ApprovedWireSectionPayload {

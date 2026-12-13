@@ -508,6 +508,77 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           }
         }
         {
+          static_assert(sizeof(D9CSharedConstRingHeader) == 256u);
+          constexpr std::size_t kConstPageAlign = 16384u;
+          const std::size_t rawConstBytes =
+              sizeof(D9CSharedConstRingHeader) + D9CSharedConstRingStorage::kDefaultCapacity;
+          const std::size_t constRingBytes =
+              (rawConstBytes + kConstPageAlign - 1u) & ~(kConstPageAlign - 1u);
+          dxmt9::Device::WrappedSharedRingBuffer constUmaRing{};
+          D9CSharedConstRingHeader* rawConstHdr = nullptr;
+          std::shared_ptr<void> constMemOwner;
+          bool constUmaReady = false;
+          if (upper->allocateSharedMetalRingBuffer(constRingBytes, constUmaRing) &&
+              constUmaRing.cpuPtr && constUmaRing.gpuAddress != 0u) {
+            if (pointerFits32Bit(constUmaRing.cpuPtr)) {
+              std::memset(constUmaRing.cpuPtr, 0, sizeof(D9CSharedConstRingHeader));
+              rawConstHdr = static_cast<D9CSharedConstRingHeader*>(constUmaRing.cpuPtr);
+              constMemOwner = constUmaRing.bufferOwner;
+              constUmaReady = true;
+            } else if (auto lowAlias = remapMemoryToLow4GB(constUmaRing.cpuPtr, constRingBytes);
+                       lowAlias && pointerFits32Bit(lowAlias.ptr)) {
+              std::memset(lowAlias.ptr, 0, sizeof(D9CSharedConstRingHeader));
+              rawConstHdr = static_cast<D9CSharedConstRingHeader*>(lowAlias.ptr);
+              auto backingOwner = constUmaRing.bufferOwner;
+              constMemOwner = std::shared_ptr<void>(
+                  lowAlias.ptr, [backingOwner = std::move(backingOwner), lowAlias](void*) noexcept {
+                    unmapLow4GBRemap(lowAlias);
+                  });
+              constUmaReady = true;
+            } else if constexpr (sizeof(void*) == 8u) {
+              // Native 64-bit host (e.g. macOS tests): bind the 64-bit
+              // StorageModeShared buffer directly. 32-bit WoW64 PE rejects
+              // >4GB pointers safely and falls back to inline constants.
+              std::memset(constUmaRing.cpuPtr, 0, sizeof(D9CSharedConstRingHeader));
+              rawConstHdr = static_cast<D9CSharedConstRingHeader*>(constUmaRing.cpuPtr);
+              constMemOwner = constUmaRing.bufferOwner;
+              constUmaReady = true;
+            }
+          }
+          if (constUmaReady && rawConstHdr && constMemOwner) {
+            const std::uint64_t gpuDataAddr =
+                constUmaRing.gpuAddress + sizeof(D9CSharedConstRingHeader);
+            rawConstHdr->capacity = D9CSharedConstRingStorage::kDefaultCapacity;
+            rawConstHdr->failStop = 0u;
+            rawConstHdr->gpuAddress = gpuDataAddr;
+            rawConstHdr->producerCursor = 0u;
+            rawConstHdr->gpuCompletedCursor = 0u;
+            auto constStorage = std::make_shared<D9CSharedConstRingStorage>();
+            constStorage->header = rawConstHdr;
+            constStorage->data = reinterpret_cast<std::uint8_t*>(rawConstHdr + 1);
+            constStorage->capacity = D9CSharedConstRingStorage::kDefaultCapacity;
+            constStorage->memoryOwner = constMemOwner;
+            constStorage->metalBufferHandle = constUmaRing.metalHandle;
+            constStorage->metalGpuAddress = constUmaRing.gpuAddress;
+            constStorage->metalBufferOwner = constUmaRing.bufferOwner;
+            upper->setSharedConstRing(rawConstHdr,
+                                      reinterpret_cast<const std::byte*>(constStorage->data),
+                                      gpuDataAddr, constStorage->capacity, constStorage->memoryOwner,
+                                      constStorage->metalBufferOwner);
+            d->sharedConstRing = std::move(constStorage);
+            d->sharedQueueProgress->sharedConstRingAddr =
+                static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawConstHdr));
+            d->sharedQueueProgress->sharedConstRingCapacity =
+                D9CSharedConstRingStorage::kDefaultCapacity;
+            d->sharedQueueProgress->sharedFlags |= D9C_SHARED_PROGRESS_FLAG_CONST_RING;
+            dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-uma-const-ring",
+                              "zero-copy UMA const ring active ptr=%p cap=%u gpuData=0x%llx",
+                              static_cast<void*>(rawConstHdr),
+                              D9CSharedConstRingStorage::kDefaultCapacity,
+                              static_cast<unsigned long long>(gpuDataAddr));
+          }
+        }
+        {
           const std::size_t cmdArenaBytes =
               static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOTS) *
               static_cast<std::size_t>(D9C_SHARED_COMMAND_RING_SLOT_SIZE);

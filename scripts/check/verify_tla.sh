@@ -92,12 +92,14 @@ normal_models=(
   ZeroCopyManagedUmaAndLockSplit
   SpscQueuePagedArenaAndCommitOptsPool
   DirectAirDefaultPromotionAndTileInput
+  PeConstCutAndEventStallKick
+  UmaConstRingDirectBind
 )
 
-expected_normal_count=82
+expected_normal_count=84
 expected_progress_count=4
-expected_counterexample_count=211
-expected_cfg_count=297
+expected_counterexample_count=214
+expected_cfg_count=302
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -349,6 +351,11 @@ counterexample_models=(
   "DirectAirDefaultPromotionAndTileInput|.omit_air_backend_key.counterexample|Invariant NoCrossBackendArchiveAlias is violated"
   "DirectAirDefaultPromotionAndTileInput|.wrong_tile_logical_slot.counterexample|Invariant NoTileInputSlotMismatch is violated"
   "DirectAirDefaultPromotionAndTileInput|.skip_msl_fallback.counterexample|Invariant NoDroppedUnsupportedFallback is violated"
+  "PeConstCutAndEventStallKick|.cut_drops_high_dirty.counterexample|Invariant (DirtyCoversDiff|NoStaleReadOnDraw) is violated"
+  "PeConstCutAndEventStallKick|.matrix_opcode_undercut.counterexample|Invariant NoStaleReadOnDraw is violated"
+  "UmaConstRingDirectBind|.reclaim_before_gpu_complete.counterexample|Invariant NoInFlightRingCorruption is violated"
+  "UmaConstRingDirectBind|.partial_inline_without_sync.counterexample|Invariant NoPartialSyncLoss is violated"
+  "UmaConstRingDirectBind|.release_past_live_bank.counterexample|Invariant NoInFlightRingCorruption is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

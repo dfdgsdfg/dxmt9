@@ -208,6 +208,17 @@ struct D9CSharedUploadRingStorage {
   std::shared_ptr<void> metalBufferOwner;
 };
 
+struct D9CSharedConstRingStorage {
+  static constexpr std::uint32_t kDefaultCapacity = 8u * 1024u * 1024u;
+  D9CSharedConstRingHeader* header = nullptr;
+  std::uint8_t* data = nullptr;
+  std::uint32_t capacity = 0u;
+  std::shared_ptr<void> memoryOwner;
+  std::uint64_t metalBufferHandle = 0u;
+  std::uint64_t metalGpuAddress = 0u;
+  std::shared_ptr<void> metalBufferOwner;
+};
+
 struct D9CSharedCommandRingStorage {
   D9CSharedCommandRingHeader* header = nullptr;
   std::uint8_t* data = nullptr;
@@ -243,6 +254,7 @@ struct D9CDevice {
   std::mutex sharedQueryTableMutex;
   std::vector<std::uint32_t> sharedQueryFreeSlots;
   std::shared_ptr<D9CSharedUploadRingStorage> sharedUploadRing;
+  std::shared_ptr<D9CSharedConstRingStorage> sharedConstRing;
   std::shared_ptr<D9CSharedCommandRingStorage> sharedCommandRing;
   std::mutex sharedCommandIngestMutex;
 

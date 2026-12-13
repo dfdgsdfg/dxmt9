@@ -3,6 +3,7 @@
  * and IDirect3DSwapChain9Ex (the non-resource families). */
 
 #include "d3d9_pe_device_child.hpp"
+#include "d3d9_pe_query_stall.hpp"
 #include "d3d9_pe_validated_object_writer.hpp"
 #include "d3d9_pe_com_cache.hpp"
 #include "d3d9_pe_cached_com_lifetime.hpp"
@@ -41,12 +42,24 @@ static D3DFORMAT exposeAdapterDisplayFormat(D3DFORMAT fmt) {
   return fmt;
 }
 
-static void dxmt9DeviceDebugLog(const char* fmt, ...) {
+static void dxmt9DeviceDebugLogImpl(const char* fmt, ...) noexcept {
   va_list args;
   va_start(args, fmt);
   dxmt9::util::vlogf(dxmt9::util::LogLevel::Debug, "dxmt9-device", fmt, args);
   va_end(args);
 }
+
+static inline bool dxmt9DeviceDebugLogEnabled() noexcept {
+  static const bool enabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug);
+  return enabled;
+}
+
+#define dxmt9DeviceDebugLog(...)               \
+  do {                                         \
+    if (dxmt9DeviceDebugLogEnabled()) {        \
+      dxmt9DeviceDebugLogImpl(__VA_ARGS__);    \
+    }                                          \
+  } while (0)
 
 static D9CRect toR(const RECT& r) {
   D9CRect c;
@@ -161,6 +174,13 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
   std::uint64_t peEndGen_ = 0u;
   std::uint32_t peIssueEpoch_ = 0u;
   bool inBeginOnly_ = false;
+  dxmt9::d3d9::pe::PeEventStallTracker eventStallTracker_{};
+
+  void noteEventStallIfFlush(DWORD flags) noexcept {
+    if (type_ == D3DQUERYTYPE_EVENT && (flags & D3DGETDATA_FLUSH) != 0u) {
+      eventStallTracker_.noteGetDataFlushStall();
+    }
+  }
 
   bool isConstantQuery() const noexcept {
     return type_ == D3DQUERYTYPE_TIMESTAMPFREQ || type_ == D3DQUERYTYPE_TIMESTAMPDISJOINT;
@@ -262,6 +282,19 @@ public:
         peEndGen_ = ++peEndGenCounter_;
         peIssueEpoch_ =
             sharedProgress_ ? __atomic_load_n(&sharedProgress_->deviceEpoch, __ATOMIC_ACQUIRE) : 0u;
+        if (type_ == D3DQUERYTYPE_EVENT) {
+          const bool eagerFlush = eventStallTracker_.shouldEagerFlushOnEnd();
+          eventStallTracker_.noteIssueEnd();
+          if (eagerFlush && sharedSlot_ != nullptr) {
+            const HRESULT flushHr = flushChildRecorder(context_);
+            if (FAILED(flushHr)) {
+              return flushHr;
+            }
+            if (context_->RequestSharedRingFlushForChild()) {
+              flushedForCurrentIssue_ = true;
+            }
+          }
+        }
       }
     }
     return hr;
@@ -341,17 +374,21 @@ public:
               return S_OK;
             }
             if ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_) {
+              noteEventStallIfFlush(flags);
               return S_FALSE;
             }
             if (context_ && context_->RequestSharedRingFlushForChild()) {
               flushedForCurrentIssue_ = true;
+              noteEventStallIfFlush(flags);
               return S_FALSE;
             }
           }
         } else if ((flags & D3DGETDATA_FLUSH) == 0u || flushedForCurrentIssue_) {
+          noteEventStallIfFlush(flags);
           return S_FALSE;
         } else if (context_ && context_->RequestSharedRingFlushForChild()) {
           flushedForCurrentIssue_ = true;
+          noteEventStallIfFlush(flags);
           return S_FALSE;
         }
       }
@@ -391,6 +428,7 @@ public:
     const HRESULT hr = hr32(dxmt9c_query_get_data_wait_hint(q_, pData, size, flags, &nextTarget,
                                                             &nextKind, &nextEpoch));
     if (hr == S_FALSE) {
+      noteEventStallIfFlush(flags);
       waitTarget_ = nextTarget;
       waitKind_ = nextKind;
       waitEpoch_ = nextEpoch;

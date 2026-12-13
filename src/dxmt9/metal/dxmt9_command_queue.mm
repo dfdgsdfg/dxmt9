@@ -415,6 +415,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
   direct_wire::DirectMetalEncoder encoder;
   encoder.state().bindToCurrentThread();
   direct_wire::MetalDirectBackendOps ops(*this);
+  ops.bindEncodeState(&encoder.state());
   direct_wire::DirectQueueItem item;
   std::vector<core::Handle> markBufs, markTexs, markSurfs;
   resources::BufferUseStampBatch markSnaps;
@@ -576,6 +577,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
         succeeded = texUpload->applyFn && texUpload->applyFn(texUpload->applyCtx);
       }
     } else {
+      ops.syncSharedConstRingBinding();
       auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);
       tracing::TraceScope encodeTrace;
       if (tracing::enabled()) {

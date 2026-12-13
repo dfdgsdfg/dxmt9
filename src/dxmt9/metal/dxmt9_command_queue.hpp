@@ -90,6 +90,26 @@ public:
   }
   direct_wire::DirectWireSlabPool& directWireSlabPool() noexcept { return directWireSlabPool_; }
   direct_wire::DirectEncodeQueue& directEncodeQueue() noexcept { return directEncodeQueue_; }
+  struct SharedConstRingBinding {
+    D9CSharedConstRingHeader* header = nullptr;
+    const std::byte* cpuData = nullptr;
+    std::uint64_t gpuDataAddr = 0u;
+    std::uint32_t capacity = 0u;
+    std::shared_ptr<void> memoryOwner;
+    std::shared_ptr<void> metalBufferOwner;
+  };
+  void setSharedConstRing(SharedConstRingBinding binding) noexcept {
+    std::lock_guard lock(directAdapterMutex_);
+    sharedConstRing_ = std::move(binding);
+    sharedConstRingEpoch_.fetch_add(1u, std::memory_order_release);
+  }
+  SharedConstRingBinding sharedConstRing() const noexcept {
+    std::lock_guard lock(directAdapterMutex_);
+    return sharedConstRing_;
+  }
+  std::uint64_t sharedConstRingEpoch() const noexcept {
+    return sharedConstRingEpoch_.load(std::memory_order_acquire);
+  }
   bool drainDirectEncodeQueue();
   void resetDirectEncodeState() { resetDirectEncodeState({}); }
   void resetDirectEncodeState(const direct_wire::DirectEncodeDefaults& defaults);
@@ -285,6 +305,8 @@ private:
   direct_wire::DirectDrawResourceAdapter directDrawAdapter_{};
   direct_wire::DirectQueryIssueAdapter directQueryAdapter_{};
   direct_wire::DirectPresentDescAdapter directPresentAdapter_{};
+  SharedConstRingBinding sharedConstRing_{};
+  std::atomic<std::uint64_t> sharedConstRingEpoch_{0u};
   std::atomic<bool> hasActiveOcclusionScope_{false};
   query::OcclusionScopeRef activeOcclusionScope_{};
 };

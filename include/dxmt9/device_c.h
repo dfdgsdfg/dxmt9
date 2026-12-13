@@ -467,6 +467,7 @@ typedef struct D9CWireObjectIdentity {
 #define D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE 1u
 #define D9C_SHARED_PROGRESS_FLAG_UPLOAD_RING 2u
 #define D9C_SHARED_PROGRESS_FLAG_COMMAND_RING 4u
+#define D9C_SHARED_PROGRESS_FLAG_CONST_RING 8u
 #define D9C_SHARED_QUERY_INVALID_SLOT 0xffffffffu
 #define D9C_SHARED_COMMAND_RING_SLOTS 16u
 #define D9C_SHARED_COMMAND_RING_SLOT_SIZE (2048u * 1024u)
@@ -493,6 +494,8 @@ typedef struct D9CSharedQueueProgress {
   uint64_t sharedCommandRingAddr;
   uint32_t sharedCommandRingSlotCount;
   uint32_t sharedCommandRingSlotCapacity;
+  uint64_t sharedConstRingAddr;
+  uint64_t sharedConstRingCapacity;
 } D9CSharedQueueProgress;
 
 typedef struct D9CSharedQuerySlot {
@@ -516,6 +519,20 @@ typedef struct D9CSharedUploadRingHeader {
   uint32_t consumerOffset;
   uint32_t padConsumer[31];
 } D9CSharedUploadRingHeader;
+
+/* Cache-line isolated (128B per Apple Silicon cache line, 256B total for
+ * Metal UMA buffer offset alignment): PE writes bank-granular float constant
+ * slices directly into the StorageModeShared ring and Metal 4 binds their GPU
+ * virtual addresses with zero Unix copies. */
+typedef struct D9CSharedConstRingHeader {
+  uint32_t capacity;
+  uint32_t failStop;
+  uint64_t gpuAddress;
+  uint64_t producerCursor;
+  uint64_t padProducer[13];
+  uint64_t gpuCompletedCursor;
+  uint64_t padConsumer[15];
+} D9CSharedConstRingHeader;
 
 typedef struct D9CSharedCommandSlotMeta {
   uint32_t state;
@@ -635,7 +652,8 @@ enum {
   D9C_COMMAND_CHUNK_SECTION_PS_CONST_B = 23,
   D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA = 24,
   D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA = 25,
-  D9C_COMMAND_CHUNK_SECTION_COUNT = 25,
+  D9C_COMMAND_CHUNK_SECTION_UMA_CONST_BANK = 26,
+  D9C_COMMAND_CHUNK_SECTION_COUNT = 26,
 };
 
 enum {
@@ -652,6 +670,14 @@ typedef struct D9CCommandChunkWireRenderState {
   uint32_t state;
   uint32_t value;
 } D9CCommandChunkWireRenderState;
+
+typedef struct D9CCommandChunkWireUmaConstBank {
+  uint64_t ringCursor;
+  uint16_t stage;
+  uint16_t bank;
+  uint16_t regCount;
+  uint16_t reserved;
+} D9CCommandChunkWireUmaConstBank;
 
 typedef struct D9CCommandChunkWireTextureBinding {
   uint32_t slot;

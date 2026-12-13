@@ -2354,8 +2354,10 @@ D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn, IDirect3DVertexShader9** pp
     *ppVS = nullptr;
     return D3DERR_INVALIDCALL;
   }
-  *ppVS =
-      CreatePeVertexShader(s, this, hashValidatedShaderBytecode(pFn), shaderDeclarationContext());
+  const auto vsConstMeta = dxmt9::d3d9::pe::analyzeD3dbcConstMeta(
+      reinterpret_cast<const uint32_t*>(pFn), /*isVertex=*/true);
+  *ppVS = CreatePeVertexShader(s, this, hashValidatedShaderBytecode(pFn),
+                               shaderDeclarationContext(), vsConstMeta);
   if (!*ppVS) {
     dxmt9c_shader_release(s);
     return E_OUTOFMEMORY;
@@ -2447,8 +2449,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreatePixelShader(const DWORD* pFn,
     *ppPS = nullptr;
     return D3DERR_INVALIDCALL;
   }
-  *ppPS =
-      CreatePePixelShader(s, this, hashValidatedShaderBytecode(pFn), shaderDeclarationContext());
+  const auto psConstMeta = dxmt9::d3d9::pe::analyzeD3dbcConstMeta(
+      reinterpret_cast<const uint32_t*>(pFn), /*isVertex=*/false);
+  *ppPS = CreatePePixelShader(s, this, hashValidatedShaderBytecode(pFn),
+                              shaderDeclarationContext(), psConstMeta);
   if (!*ppPS) {
     dxmt9c_shader_release(s);
     return E_OUTOFMEMORY;
@@ -3261,6 +3265,11 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
             }))
           return;
         recorderState_.peBindingView.vs = validated.wire();
+        if (semanticRecorderState_) {
+          const auto meta = D3D9PeGetVertexShaderConstMeta(vs_);
+          semanticRecorderState_->boundVsMaxConstF = meta.maxConstF;
+          semanticRecorderState_->boundVsIndexedFloat = meta.indexedFloat;
+        }
         recorderState_.peState.maintenance().pendingVs() = replayThroughPe;
       });
     } else if constexpr (category == Category::pixelShader) {
@@ -3274,6 +3283,11 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
             }))
           return;
         recorderState_.peBindingView.ps = validated.wire();
+        if (semanticRecorderState_) {
+          const auto meta = D3D9PeGetPixelShaderConstMeta(ps_);
+          semanticRecorderState_->boundPsMaxConstF = meta.maxConstF;
+          semanticRecorderState_->boundPsIndexedFloat = meta.indexedFloat;
+        }
         recorderState_.peState.maintenance().pendingPs() = replayThroughPe;
       });
     } else if constexpr (category == Category::fvf) {

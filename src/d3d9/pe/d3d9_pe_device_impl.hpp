@@ -1053,7 +1053,6 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
 
   HRESULT appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducerKind producer,
                                std::uint32_t recordType, std::size_t baseCadenceBytes,
-                               const dxmt9::d3d9::pe::PeDrawParams& params,
                                const D9CCommandChunkWireDrawHeader& zeroDeltaHeader,
                                const dxmt9::d3d9::pe::PeDrawPayloads& upPayloads = {});
 
