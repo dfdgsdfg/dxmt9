@@ -471,7 +471,7 @@ byte-identical MSL. Two cache keys that compare unequal must not collide
 with probability detectable in normal operation (64-bit-or-wider hash).
 
 **R-CORE-SHADER-6.3** Archive load and save must respect
-`DXMT_DISABLE_SHADER_ARCHIVE`. When disabled, the translator must continue
+`DXMT9_DISABLE_SHADER_ARCHIVE`. When disabled, the translator must continue
 to function without archive persistence.
 
 **R-CORE-SHADER-6.4** Archive prewarm must honour `DXMT9_PREWARM=full|lazy|

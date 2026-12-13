@@ -133,6 +133,14 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
                 f"{rel}: uses standard assert() (use release-safe checks / require() in tests)"
             )
 
+    if rel.startswith(("src/", "include/", "tools/", "tests/")):
+        non_comment = "\n".join(line.split("//", 1)[0] for line in lines)
+        match = LEGACY_DXMT_ENV_LITERAL_RE.search(non_comment)
+        if match:
+            errors.append(
+                f"{rel}: uses legacy env prefix {match.group(0)} (use DXMT9_*)"
+            )
+
     if not check_boundaries:
         return errors
 
@@ -140,14 +148,6 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
         errors.append(
             f"{rel}: uses relative '../' include (use Meson include_directories domain path)"
         )
-
-    if rel.startswith(("src/", "include/")):
-        non_comment = "\n".join(line.split("//", 1)[0] for line in lines)
-        match = LEGACY_DXMT_ENV_LITERAL_RE.search(non_comment)
-        if match:
-            errors.append(
-                f"{rel}: uses legacy env prefix {match.group(0)} (use DXMT9_*)"
-            )
 
     if rel.startswith("src/d3d9/"):
         non_comment = "\n".join(line.split("//", 1)[0] for line in lines)

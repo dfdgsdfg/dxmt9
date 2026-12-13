@@ -18,9 +18,9 @@ def dry_run(**overrides: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.update(
         {
-            "DXMT_3DMARK06_DRY_RUN": "1",
-            "DXMT_EXPERIMENT_BINARY": "/tmp/3DMark06 Install/3DMark06.exe",
-            "DXMT_EXPERIMENT_WINE_BIN": "/tmp/fake wine/bin/wine",
+            "DXMT9_3DMARK06_DRY_RUN": "1",
+            "DXMT9_EXPERIMENT_BINARY": "/tmp/3DMark06 Install/3DMark06.exe",
+            "DXMT9_EXPERIMENT_WINE_BIN": "/tmp/fake wine/bin/wine",
         }
     )
     env.update(overrides)
@@ -76,7 +76,7 @@ class ThreeDMark06LaneTests(unittest.TestCase):
 
         for lane, selection in expected.items():
             with self.subTest(lane=lane):
-                result = dry_run(DXMT_3DMARK06_LANE=lane)
+                result = dry_run(DXMT9_3DMARK06_LANE=lane)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(
                     f"[3dmark-lane] product=06 lane={lane} source=preset",
@@ -89,8 +89,8 @@ class ThreeDMark06LaneTests(unittest.TestCase):
 
     def test_raw_args_override_is_reported_as_custom(self) -> None:
         result = dry_run(
-            DXMT_3DMARK06_LANE="cpu",
-            DXMT_3DMARK06_ARGS="-hdr1 -nosplash",
+            DXMT9_3DMARK06_LANE="cpu",
+            DXMT9_3DMARK06_ARGS="-hdr1 -nosplash",
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -99,15 +99,15 @@ class ThreeDMark06LaneTests(unittest.TestCase):
         self.assertNotIn("args=-gt1", result.stdout)
 
     def test_invalid_named_preset_fails_before_staging(self) -> None:
-        result = dry_run(DXMT_3DMARK06_LANE="gt3")
+        result = dry_run(DXMT9_3DMARK06_LANE="gt3")
 
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown 3DMark06 lane 'gt3'", result.stderr)
 
     def test_result_file_is_the_last_positional_argument(self) -> None:
         result = dry_run(
-            DXMT_3DMARK06_LANE="gt2",
-            DXMT_3DMARK06_RESULT_FILE="dxmt9_gt2.3dr",
+            DXMT9_3DMARK06_LANE="gt2",
+            DXMT9_3DMARK06_RESULT_FILE="dxmt9_gt2.3dr",
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)

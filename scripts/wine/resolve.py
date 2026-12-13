@@ -145,7 +145,7 @@ def resolve_wine_id(
     by_id = {e.id: e for e in entries}
     candidates = (
         ("--wine-id", cli_arg),
-        ("DXMT_EXPERIMENT_WINE_ID", env_var),
+        ("DXMT9_EXPERIMENT_WINE_ID", env_var),
         (f"CATALOGUE [[{app_name}]].wine_id", catalogue_value),
     )
     for source, value in candidates:

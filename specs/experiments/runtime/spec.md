@@ -238,7 +238,7 @@ Resolution algorithm (R-RT-6.1) implemented in
 def resolve_wine_id(catalogue_app, cli_arg, env_var, manifest):
     candidates = [
         ("--wine-id",                   cli_arg),
-        ("DXMT_EXPERIMENT_WINE_ID",     env_var),
+        ("DXMT9_EXPERIMENT_WINE_ID",     env_var),
         (f"CATALOGUE [[{name}]].wine_id", catalogue_app.get("wine_id")),
     ]
     for source, value in candidates:

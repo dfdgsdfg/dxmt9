@@ -27,7 +27,7 @@ lines) at their line numbers on 2026-07-27, and against
 
 | Script | Role |
 |---|---|
-| `scripts/tools/run_3dmark05_perf_probe.sh` | The domain's core. Runs preflights, wraps a supervised `run_experiment.py run app-d3d9-3dmark05` invocation in an outer watchdog, sets `DXMT9_*`/`DXMT_*` capture and diagnostic env for the subprocess, and invokes `reduce`-domain summarizers inline after the run. |
+| `scripts/tools/run_3dmark05_perf_probe.sh` | The domain's core. Runs preflights, wraps a supervised `run_experiment.py run app-d3d9-3dmark05` invocation in an outer watchdog, sets `DXMT9_*` capture and diagnostic env for the subprocess, and invokes `reduce`-domain summarizers inline after the run. |
 | `scripts/tools/run_with_wine_metal_capture_layer.sh` | Temporarily replaces a Wine root's `bin/wine.real` / `bin/wine-preloader` with `MetalCaptureEnabled` copies for a file `.gputrace` diagnostic, then restores the originals even on signal. Invoked by the core script when `--with-wine-capture-layer` is passed. |
 | `scripts/tools/run_3dmark05_system_trace_sidecar.sh` | Wraps the core script's dry-run preflight, then records an `xctrace` Metal System Trace alongside a no-gputrace probe run and joins it against dxmt encoder attribution. Refuses a locked session before recording. |
 
@@ -58,7 +58,7 @@ Two roots are involved for one probe run, both keyed by
 
 | Path | Present when | Written by |
 |---|---|---|
-| `traces/<run-id>/frame<N>.gputrace` | gputrace capture on (default) and `--metal-capture-destination` is a file destination (`gpuTraceDocument`/`gputrace`/`file`, not `developerTools`/`xcode`) | dxmt9 runtime, via `DXMT_METAL_CAPTURE_FRAME`/`PATH` this domain sets (`run_3dmark05_perf_probe.sh:4175`: `capture_path="$trace_dir/frame${frame}.gputrace"`) |
+| `traces/<run-id>/frame<N>.gputrace` | gputrace capture on (default) and `--metal-capture-destination` is a file destination (`gpuTraceDocument`/`gputrace`/`file`, not `developerTools`/`xcode`) | dxmt9 runtime, via `DXMT9_METAL_CAPTURE_FRAME`/`PATH` this domain sets (`run_3dmark05_perf_probe.sh:4175`: `capture_path="$trace_dir/frame${frame}.gputrace"`) |
 | `traces/<run-id>/analysis/geometry/seq<S>-enc<E>-draw<D>-slot<K>.bin` + `.meta` | `--dump-indexed-geometry` | dxmt9 runtime via `DXMT9_DUMP_INDEXED_GEOMETRY_DIR` |
 | `traces/<run-id>/analysis/shaders/msl/*.metal`, `analysis/shaders/bytecode/*` | `--dump-shaders` | dxmt9 runtime via `DXMT9_DUMP_SHADER_DIR` / `_BYTECODE_DIR` (`run_3dmark05_perf_probe.sh:4112-4113,5079-5080`) |
 | `traces/<run-id>/analysis/frame<N>-depth.bin` + `.bin.json` | `--dump-depth-attachment-handle` | dxmt9 runtime via `DXMT9_DUMP_DEPTH_ATTACHMENT_PATH` (`run_3dmark05_perf_probe.sh:4136-4138`) |
@@ -107,10 +107,10 @@ edit to the script can move them again.
 1. `--dry-run` early exit (prints preflight previews, `exit 0`;
    `run_3dmark05_perf_probe.sh:5886-5903`).
 2. macOS session-lock wait/fail
-   (`DXMT_3DMARK05_REQUIRE_UNLOCKED`, default on; wait loop
+   (`DXMT9_3DMARK05_REQUIRE_UNLOCKED`, default on; wait loop
    `:5905-5922`, hard-exit check `:5924-5931`).
 3. Low free-space gputrace guard
-   (`DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB`; `:5933-5939`).
+   (`DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB`; `:5933-5939`).
 4. File `.gputrace` capture-layer preflight, direct
    (`run_file_capture_layer_preflight`, `:403-429`) or via
    `--with-wine-capture-layer`
@@ -119,13 +119,13 @@ edit to the script can move them again.
 5. `--require-xcode-attach-preflight` Xcode attach check, only for a
    `developerTools`/`xcode` capture destination (`:5961-5967`).
 6. General free-space guard (`--min-free-mb` /
-   `DXMT_3DMARK05_MIN_TRACE_FREE_MB`; `:5969-5974`).
+   `DXMT9_3DMARK05_MIN_TRACE_FREE_MB`; `:5969-5974`).
 
 Any failure of steps 2, 3, 5, or 6 above `exit 2`s; step 4's failure
 also `exit 2`s with a diagnostic naming which of the direct or
 wine-capture-layer variant failed and why (missing `wine.real`,
 missing `MetalCaptureEnabled`, etc.).
-`DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1` is the one documented
+`DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1` is the one documented
 escape hatch (R-HARN-PROBE-2.1
 compatibility exception per parent R-HARN-2.3): it disables step 4 for
 a deliberate late-failure diagnostic where the expected evidence is
@@ -149,7 +149,7 @@ subshell at `:6010` (the `(` line; `:6009` is the unrelated preceding
 `120` without, `--timeout` itself rejected unless `> 0` at
 `:3153-3157`) and
 `timeout_slack` defaults to `45`
-(`DXMT_3DMARK05_PROBE_TIMEOUT_SLACK`). `run_with_timeout.py` itself
+(`DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK`). `run_with_timeout.py` itself
 requires a positive `--timeout` and non-negative `--slack`
 (`positive_float`/`non_negative_float` argparse types), starts the
 child in a new process session (`start_new_session=True`), and on
@@ -263,35 +263,35 @@ above.
 
 | Var | Purpose |
 |---|---|
-| `DXMT_EXPERIMENT_PROFILE` | `perf` (`run_3dmark05_perf_probe.sh:4198`) — selects the `runner`-domain launcher's perf-profile validation/logging/offload defaults. |
+| `DXMT9_EXPERIMENT_PROFILE` | `perf` (`run_3dmark05_perf_probe.sh:4198`) — selects the `runner`-domain launcher's perf-profile validation/logging/offload defaults. |
 | `DXMT9_EXPERIMENT_CAPTURE_DIR` | Forwarded only when `--capture-dir`/`--capture-frames`/`--capture-range` is used (`:5074`) — directory for `DXMT9_CAPTURE_FRAMES`/`_RANGE` internal backbuffer dumps; read directly by the dxmt9 runtime (`src/d3d9/core/core.cpp:159`). |
-| `DXMT_3DMARK05_PREFIX` | Resolved 3DMark05 Wine prefix (`:4200`). |
-| `DXMT_3DMARK05_WINE_ROOT` | Resolved Wine root for the direct-launcher path (`:4201`). |
-| `DXMT_3DMARK05_WINESERVER` | Resolved `wineserver` binary path (`:4202`). |
-| `DXMT_3DMARK05_RESULT_FILE` | `--result-file` value, default `dxmt9_gt1.3dr` (`:4204`). |
-| `DXMT_3DMARK05_LOG` | `$output_dir/3dmark05-direct.log` (`:4205`). |
-| `DXMT_3DMARK05_DIRECT` | `1` (`:4199`) — **dual-owner deviation** (R-HARN-PROBE-6.3): also set by the `runner`-domain `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh:15`, on a mutually exclusive invocation path. Neither domain owns this variable alone. |
-| `DXMT_DISABLE_AUTO_EXPAND_INDEXED` | `1` (`:4203`) — compiled-in default with **no wrapper flag**, unconditionally set in the same `env_args` initializer as the seven variables above and the `DXMT9_OFFLOAD_COMMIT_REPLAY` pair (R-HARN-PROBE-6.4's "compiled-in default the script itself pins for recipe determinism" class). Unlike `DXMT9_OFFLOAD_COMMIT_REPLAY=${DXMT9_OFFLOAD_COMMIT_REPLAY:-1}` two lines below it, this assignment has no `${...:-}` fallback, so a caller's pre-set environment value cannot override it. Per `agents/rules/environment_variables_encoder.rules.md`, the variable "disable[s] compatibility heuristic that auto-expands selected indexed draws" and its engine default is `0`; this domain pins it to `1` for every run it launches, so every 3DMark05 perf number this probe produces is measured with that heuristic off against an engine default of on, a fact no other document previously recorded. |
+| `DXMT9_3DMARK05_PREFIX` | Resolved 3DMark05 Wine prefix (`:4200`). |
+| `DXMT9_3DMARK05_WINE_ROOT` | Resolved Wine root for the direct-launcher path (`:4201`). |
+| `DXMT9_3DMARK05_WINESERVER` | Resolved `wineserver` binary path (`:4202`). |
+| `DXMT9_3DMARK05_RESULT_FILE` | `--result-file` value, default `dxmt9_gt1.3dr` (`:4204`). |
+| `DXMT9_3DMARK05_LOG` | `$output_dir/3dmark05-direct.log` (`:4205`). |
+| `DXMT9_3DMARK05_DIRECT` | `1` (`:4199`) — **dual-owner deviation** (R-HARN-PROBE-6.3): also set by the `runner`-domain `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh:15`, on a mutually exclusive invocation path. Neither domain owns this variable alone. |
+| `DXMT9_DISABLE_AUTO_EXPAND_INDEXED` | `1` (`:4203`) — compiled-in default with **no wrapper flag**, unconditionally set in the same `env_args` initializer as the seven variables above and the `DXMT9_OFFLOAD_COMMIT_REPLAY` pair (R-HARN-PROBE-6.4's "compiled-in default the script itself pins for recipe determinism" class). Unlike `DXMT9_OFFLOAD_COMMIT_REPLAY=${DXMT9_OFFLOAD_COMMIT_REPLAY:-1}` two lines below it, this assignment has no `${...:-}` fallback, so a caller's pre-set environment value cannot override it. Per `agents/rules/environment_variables_encoder.rules.md`, the variable "disable[s] compatibility heuristic that auto-expands selected indexed draws" and its engine default is `0`; this domain pins it to `1` for every run it launches, so every 3DMark05 perf number this probe produces is measured with that heuristic off against an engine default of on, a fact no other document previously recorded. |
 | `DXMT9_CAPTURE_FRAMES` / `DXMT9_CAPTURE_RANGE` | `--capture-frames`/`--capture-range` values, when given. |
-| `DXMT_METAL_CAPTURE_FRAME` / `_PATH` / `_DESTINATION` | Gputrace capture target frame, `$capture_path`, and `--metal-capture-destination`, when gputrace capture is on. |
-| every other flag-forwarded `DXMT9_*`/`DXMT_*` variable in §7 | Forwarded verbatim from the matching `--flag`; see §7 for the mapping. |
+| `DXMT9_METAL_CAPTURE_FRAME` / `_PATH` / `_DESTINATION` | Gputrace capture target frame, `$capture_path`, and `--metal-capture-destination`, when gputrace capture is on. |
+| every other flag-forwarded `DXMT9_*` variable in §7 | Forwarded verbatim from the matching `--flag`; see §7 for the mapping. |
 
-`DXMT_3DMARK05_WINE_ROOT` and `DXMT_3DMARK05_WINESERVER` are not
+`DXMT9_3DMARK05_WINE_ROOT` and `DXMT9_3DMARK05_WINESERVER` are not
 documented in any `agents/rules/environment_variables_*.rules.md`
 file today (verified: `rg` over `agents/rules/` finds neither name).
 They exist only in `scripts/tools/run_3dmark05_perf_probe.sh` and are
 read with inline bash defaults
-(`${DXMT_3DMARK05_WINE_ROOT:-...}`,
-`${DXMT_3DMARK05_WINESERVER:-"$wine_root/bin/wineserver"}`) in
+(`${DXMT9_3DMARK05_WINE_ROOT:-...}`,
+`${DXMT9_3DMARK05_WINESERVER:-"$wine_root/bin/wineserver"}`) in
 `experiments/launchers/app-d3d9-3dmark05.sh:182,184`.
-`DXMT_3DMARK05_PREFIX`, `_RESULT_FILE`, and `_LOG` are documented in
+`DXMT9_3DMARK05_PREFIX`, `_RESULT_FILE`, and `_LOG` are documented in
 `agents/rules/environment_variables_perf.rules.md`;
-`DXMT_3DMARK05_DIRECT` is documented in
+`DXMT9_3DMARK05_DIRECT` is documented in
 `agents/rules/environment_variables_wine.rules.md`;
-`DXMT_DISABLE_AUTO_EXPAND_INDEXED` is documented in
+`DXMT9_DISABLE_AUTO_EXPAND_INDEXED` is documented in
 `agents/rules/environment_variables_encoder.rules.md`.
 
-`DXMT_EXPERIMENT_WINE_DLLOVERRIDES` and other `DXMT_EXPERIMENT_*`
+`DXMT9_EXPERIMENT_WINE_DLLOVERRIDES` and other `DXMT9_EXPERIMENT_*`
 variables not listed above remain owned by the `runner` domain per
 that domain's own `spec.md` §4 — this domain reads, but does not set,
 `run_experiment.py`'s standard CLI surface (`--output-suffix`,
@@ -334,7 +334,7 @@ re-deriving each row's semantics, which already live in
 | `--suffix` | Sets `<run-id>` (`app-d3d9-3dmark05-<suffix>`), i.e. both output roots in §2. |
 | `--frame` | 1-based capture frame (default `60`); selects `frame<N>.gputrace`/`frame<N>-depth.bin` naming and the encoder-breakdown auto-scope. |
 | `--timeout` | Inner `run_experiment.py --timeout`; also the base for the outer watchdog (§3). Rejected unless `> 0`. |
-| `--no-gputrace` | Disables `DXMT_METAL_CAPTURE_FRAME`/`PATH`; changes the default `--timeout` (420 → 120) and free-space guard (2048 → 256 MiB). |
+| `--no-gputrace` | Disables `DXMT9_METAL_CAPTURE_FRAME`/`PATH`; changes the default `--timeout` (420 → 120) and free-space guard (2048 → 256 MiB). |
 | `--metal-capture-destination` / `--xcode-developer-tools-capture` | Selects `gpuTraceDocument`/`gputrace`/`file` (direct `frame<N>.gputrace`) vs. `developerTools`/`xcode` (no direct file; Xcode-attach path). |
 | `--with-wine-capture-layer` | Routes the launch through `run_with_wine_metal_capture_layer.sh` (§4); changes which Wine root files are live during the run. |
 | `--require-xcode-attach-preflight` / `--xcode-attach-preflight-only` | Adds/isolates the Xcode attach preflight (§3 step 5). |
@@ -342,8 +342,8 @@ re-deriving each row's semantics, which already live in
 | `--keep-frontmost[-interval-sec/-process]` | Periodically refocuses the 3DMark05 process during the run; changes scene-progress/FPS fidelity, not artifact shape. |
 | `--capture-delay-sec` | Overrides the on-screen capture delay `run_experiment.py` uses; also feeds the outer watchdog's `watchdog_base_sec` (§3). |
 | `--capture-frames` / `--capture-range` / `--capture-dir` | Sets `DXMT9_CAPTURE_FRAMES`/`_RANGE`/`DXMT9_EXPERIMENT_CAPTURE_DIR`; writes `analysis/captures/*.bmp`. |
-| `--result-file` | `DXMT_3DMARK05_RESULT_FILE`. |
-| `--min-free-mb` | Free-space preflight threshold (§3 steps 3/6); gputrace runs below the recommended minimum need `DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1`. |
+| `--result-file` | `DXMT9_3DMARK05_RESULT_FILE`. |
+| `--min-free-mb` | Free-space preflight threshold (§3 steps 3/6); gputrace runs below the recommended minimum need `DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1`. |
 | `--dry-run` | Preflight preview only; `exit 0` before any `mkdir`/launch (§3, R-HARN-PROBE-2.2). |
 | `--encoder-breakdown-seq[-range]` / `--encoder-breakdown-all-frames` / `--no-encoder-breakdown` | `DXMT9_PERF_ENCODER_BREAKDOWN[_SEQ[_MIN/MAX]]`; scopes or disables per-encoder log detail. |
 | `--pe-recorder-stats` / `--pe-recorder-chunk-log` / `--pe-draw-full-snapshot` / `--pe-chunk-max-records` / `--pe-chunk-max-bytes` | `DXMT9_PE_RECORDER_STATS`/`_CHUNK_LOG`/`_DRAW_FULL_SNAPSHOT`/`_CHUNK_MAX_RECORDS`/`_CHUNK_MAX_BYTES`. |
@@ -428,10 +428,10 @@ exception. The check that matters is narrower than "does this
 variable's name appear anywhere in the script" — several of these
 flags' shell variables *do* appear elsewhere, as the default-value
 source for the wrapper's own `--flag` default:
-`${DXMT_3DMARK05_SEMANTIC_IMAGE_POLICY:-}` and six siblings
-(`:246-252`), `${DXMT_3DMARK05_VISIBILITY_SCOUT_SUMMARY_LIMIT:-12}`
-(`:243`), `${DXMT_3DMARK05_TOP_N:-3}` (`:365`), and
-`${DXMT_3DMARK05_HOT_GPU_SHARE:-95.0}` (`:366`). Each of those is a
+`${DXMT9_3DMARK05_SEMANTIC_IMAGE_POLICY:-}` and six siblings
+(`:246-252`), `${DXMT9_3DMARK05_VISIBILITY_SCOUT_SUMMARY_LIMIT:-12}`
+(`:243`), `${DXMT9_3DMARK05_TOP_N:-3}` (`:365`), and
+`${DXMT9_3DMARK05_HOT_GPU_SHARE:-95.0}` (`:366`). Each of those is a
 read that seeds this wrapper's own flag default from the caller's
 environment — a distinct mechanism from forwarding a value onward
 into the launched Wine subprocess — so a plain name-search wrongly
@@ -483,10 +483,10 @@ output are in this "no env var" bucket.
 Every flag not listed in §7.1, §7.2, or §7.2b sets exactly one
 environment variable via a direct, spellable rule: `--some-flag-name`
 sets `DXMT9_SOME_FLAG_NAME` (hyphens to underscores, uppercased),
-except for the older `DXMT_DEBUG_*`/`DXMT_*` (no `9`) family, where
+except for the older `DXMT9_DEBUG_*`/`DXMT_*` (no `9`) family, where
 the flag spelling omits the `DEBUG`/`9` segment the variable carries
-— for example `--force-cull-mode` sets `DXMT_DEBUG_FORCE_CULL_MODE`,
-`--disable-cull` sets `DXMT_DISABLE_CULL`, `--force-texture-white`
+— for example `--force-cull-mode` sets `DXMT9_DEBUG_FORCE_CULL_MODE`,
+`--disable-cull` sets `DXMT9_DISABLE_CULL`, `--force-texture-white`
 sets `DXMT9_FORCE_TEXTURE_WHITE`, and `--force-visible` sets
 `DXMT9_DEBUG_FORCE_VISIBLE` (verified at
 `run_3dmark05_perf_probe.sh:2269-2287,2526,1824`). This covers the
@@ -501,7 +501,7 @@ An earlier draft of this section asserted "none found" without having
 run that check — that assertion was false, and the 13 flags in §7.2b
 are what it missed. A future change to this domain's flag surface must
 re-run an equivalent check (grep the candidate flag's assigned
-variable name and its derived `DXMT9_*`/`DXMT_*` spelling for any
+variable name and its derived `DXMT9_*` spelling for any
 `env_args` occurrence) before repeating a "no exceptions" claim;
 R-HARN-PROBE-7.1 still requires any newly discovered exception to be
 named in §7.2b, not silently absorbed into this section's rule.

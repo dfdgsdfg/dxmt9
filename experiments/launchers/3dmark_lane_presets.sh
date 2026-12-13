@@ -2,7 +2,7 @@
 
 # Canonical 3DMark scene and suite selectors shared by the 05 and 06 launchers.
 # The caller supplies the product, requested preset, and optional complete raw
-# argument override. Results are returned through DXMT_3DMARK_RESOLVED_*.
+# argument override. Results are returned through DXMT9_3DMARK_RESOLVED_*.
 
 dxmt_resolve_3dmark_lane() {
   local product=$1
@@ -11,10 +11,10 @@ dxmt_resolve_3dmark_lane() {
   local selection_args=""
 
   if [[ -n "$raw_args" ]]; then
-    DXMT_3DMARK_RESOLVED_LANE="custom"
-    DXMT_3DMARK_RESOLVED_SOURCE="args"
-    DXMT_3DMARK_RESOLVED_SELECTION=""
-    DXMT_3DMARK_RESOLVED_ARGS="$raw_args"
+    DXMT9_3DMARK_RESOLVED_LANE="custom"
+    DXMT9_3DMARK_RESOLVED_SOURCE="args"
+    DXMT9_3DMARK_RESOLVED_SELECTION=""
+    DXMT9_3DMARK_RESOLVED_ARGS="$raw_args"
     return 0
   fi
 
@@ -48,13 +48,13 @@ dxmt_resolve_3dmark_lane() {
       ;;
   esac
 
-  DXMT_3DMARK_RESOLVED_LANE="$requested_lane"
-  DXMT_3DMARK_RESOLVED_SOURCE="preset"
-  DXMT_3DMARK_RESOLVED_SELECTION="$selection_args"
-  DXMT_3DMARK_RESOLVED_ARGS="$selection_args -nosplash -nosysteminfo -noscreens"
+  DXMT9_3DMARK_RESOLVED_LANE="$requested_lane"
+  DXMT9_3DMARK_RESOLVED_SOURCE="preset"
+  DXMT9_3DMARK_RESOLVED_SELECTION="$selection_args"
+  DXMT9_3DMARK_RESOLVED_ARGS="$selection_args -nosplash -nosysteminfo -noscreens"
 }
 
 dxmt_print_3dmark_lane_identity() {
   local product=$1
-  echo "[3dmark-lane] product=$product lane=$DXMT_3DMARK_RESOLVED_LANE source=$DXMT_3DMARK_RESOLVED_SOURCE"
+  echo "[3dmark-lane] product=$product lane=$DXMT9_3DMARK_RESOLVED_LANE source=$DXMT9_3DMARK_RESOLVED_SOURCE"
 }

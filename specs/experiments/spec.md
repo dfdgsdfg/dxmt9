@@ -49,13 +49,13 @@ For native macOS experiments, dxmt9 is injected via `DYLD_INSERT_LIBRARIES`:
 
 ```sh
 DYLD_INSERT_LIBRARIES=/path/to/libdxmt9.dylib \
-DXMT_VALIDATE=1 \
+DXMT9_VALIDATE=1 \
 DXMT9_LOG_LEVEL=debug \
 DXMT9_LOG_PATH=/tmp \
   ./app_binary --frames 300 --width 1280 --height 720
 ```
 
-`DXMT_VALIDATE=1` enables the Metal API validation layer for the duration of
+`DXMT9_VALIDATE=1` enables the Metal API validation layer for the duration of
 the experiment. `DXMT9_LOG_LEVEL` controls runtime verbosity and
 `DXMT9_LOG_PATH` stores per-executable dxmt9 logs for post-run analysis.
 

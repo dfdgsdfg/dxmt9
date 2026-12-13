@@ -42,22 +42,22 @@ calling thread) and `snd_targets 4` to mitigate X-Ray worker-thread spin and
 OpenAL voice contention under Rosetta 2:
 
 ```sh
-DXMT_STKCOP_LANE=day DXMT_STKCOP_PRESET=high DXMT_STKCOP_VID_MODE=1280x720 \
+DXMT9_STKCOP_LANE=day DXMT9_STKCOP_PRESET=high DXMT9_STKCOP_VID_MODE=1280x720 \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-stkcop-bench
 ```
 
 These controls tune X-Ray engine helpers and audio channels, not dxmt9
-replay/encode threads. Set `DXMT_STKCOP_EXTRA_ARGS=""` and/or
-`DXMT_STKCOP_SND_TARGETS=""` to restore the unmodified preset baseline
+replay/encode threads. Set `DXMT9_STKCOP_EXTRA_ARGS=""` and/or
+`DXMT9_STKCOP_SND_TARGETS=""` to restore the unmodified preset baseline
 (high uses 32 audio targets and unthrottled engine workers).
 
 ### STALKER audio-controlled renderer lane
 
-To override the voice cap explicitly, set `DXMT_STKCOP_SND_TARGETS` to an
+To override the voice cap explicitly, set `DXMT9_STKCOP_SND_TARGETS` to an
 integer 4–32 (or empty to preserve the preset's 32 voices):
 
 ```sh
-DXMT_STKCOP_EXTRA_ARGS='-max-threads 2' DXMT_STKCOP_SND_TARGETS=16 \
+DXMT9_STKCOP_EXTRA_ARGS='-max-threads 2' DXMT9_STKCOP_SND_TARGETS=16 \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-stkcop-bench
 ```
 
@@ -145,23 +145,23 @@ edition accepts the per-test command-line switches; those switches are normally
 a Professional Edition feature. Examples:
 
 ```sh
-DXMT_3DMARK06_LANE=gt1 \
-DXMT_3DMARK06_RESULT_FILE=dxmt9_gt1.3dr \
+DXMT9_3DMARK06_LANE=gt1 \
+DXMT9_3DMARK06_RESULT_FILE=dxmt9_gt1.3dr \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-3dmark06
 
-DXMT_3DMARK06_LANE=hdr1 \
-DXMT_3DMARK06_RESULT_FILE=dxmt9_hdr1.3dr \
+DXMT9_3DMARK06_LANE=hdr1 \
+DXMT9_3DMARK06_RESULT_FILE=dxmt9_hdr1.3dr \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-3dmark06
 
-DXMT_3DMARK06_LANE=cpu \
+DXMT9_3DMARK06_LANE=cpu \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-3dmark06
 ```
 
-3DMark05 uses the same convention through `DXMT_3DMARK05_LANE`. Named results
+3DMark05 uses the same convention through `DXMT9_3DMARK05_LANE`. Named results
 are preserved in `result.json:benchmark_lane`; reserve the product-specific
 `*_ARGS` variables for custom selections that have no canonical preset.
 Catalogue runs automatically supply a unique product-specific `.3dr` result
-basename when `DXMT_3DMARK*_RESULT_FILE` is unset. Newly created or overwritten
+basename when `DXMT9_3DMARK*_RESULT_FILE` is unset. Newly created or overwritten
 regular result files are copied atomically to `<output>/benchmark-results/` and
 listed with their source and digest in `result.json:benchmark_result_files`.
 Editions that do not emit a file record `status=not_emitted`; stale files in the

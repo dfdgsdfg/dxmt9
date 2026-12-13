@@ -161,7 +161,7 @@ class ExperimentApp:
     # launcher process only when the caller's environment does not already
     # define them, so an explicit process value stays a diagnostic-run
     # override (same precedence rule as render_mode). Harness-owned
-    # DXMT_EXPERIMENT_* / WSI-identity keys are applied after this and can
+    # DXMT9_EXPERIMENT_* / WSI-identity keys are applied after this and can
     # never be overridden from here. The effective values are recorded in
     # result.json:launcher_env.
     launcher_env: dict[str, str] = field(default_factory=dict)
@@ -227,7 +227,7 @@ class ExperimentApp:
                     f"{app.name}: launcher_env key {key!r} must be a non-empty "
                     "name without surrounding whitespace"
                 )
-            if key.startswith("DXMT_EXPERIMENT_") or key in (
+            if key.startswith("DXMT9_EXPERIMENT_") or key in (
                 "DXMT9_WINE_METAL_SURFACE_PROTOCOL",
                 "DXMT9_WINE_MANIFEST_ID",
             ):
@@ -900,7 +900,7 @@ def resolve_trace_runtime(app: ExperimentApp, args: argparse.Namespace) -> dict[
     entry: WineEntry | None = None
     source: str | None = None
     cli_wine_id = getattr(args, "wine_id", None)
-    env_wine_id = os.environ.get("DXMT_EXPERIMENT_WINE_ID")
+    env_wine_id = os.environ.get("DXMT9_EXPERIMENT_WINE_ID")
     if app.wine_id or cli_wine_id or env_wine_id:
         manifest_path = getattr(args, "wine_manifest", None) or DEFAULT_MANIFEST_PATH
         entries = load_manifest(manifest_path)
@@ -1235,7 +1235,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
     manifest_entry: WineEntry | None = None
     manifest_source: str | None = None
     cli_wine_id = getattr(args, "wine_id", None)
-    env_wine_id = os.environ.get("DXMT_EXPERIMENT_WINE_ID")
+    env_wine_id = os.environ.get("DXMT9_EXPERIMENT_WINE_ID")
     if app.wine_id or cli_wine_id or env_wine_id:
         manifest_path = getattr(args, "wine_manifest", None) or DEFAULT_MANIFEST_PATH
         try:
@@ -1431,23 +1431,23 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             effective_launcher_env[launcher_env_key] = env[launcher_env_key]
         env.update(
             {
-                "DXMT_EXPERIMENT_NAME": app.name,
-                "DXMT_EXPERIMENT_BINARY": (
+                "DXMT9_EXPERIMENT_NAME": app.name,
+                "DXMT9_EXPERIMENT_BINARY": (
                     args.binary if args.binary else app.binary_for_wine
                 ),
-                "DXMT_EXPERIMENT_PREFIX": str(prefix),
-                "DXMT_EXPERIMENT_WINE_ROOT": str(wine_root) if wine_root else "",
-                "DXMT_EXPERIMENT_WINE_BIN": str(wine_bin),
-                "DXMT_EXPERIMENT_PE_BUILD_DIR": str(pe_build_dir),
-                "DXMT_EXPERIMENT_RUNTIME_PE_BUILD_DIR": str(runtime_pe_build_dir),
-                "DXMT_EXPERIMENT_WOW64_PE_BUILD_DIR": str(wow64_pe_build_dir),
-                "DXMT_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR": str(wow64_runtime_pe_build_dir),
-                "DXMT_EXPERIMENT_UNIX_BUILD_DIR": str(unix_build_dir),
-                "DXMT_EXPERIMENT_OUTPUT_DIR": str(output_dir),
-                "DXMT_EXPERIMENT_LOG": str(log_path),
+                "DXMT9_EXPERIMENT_PREFIX": str(prefix),
+                "DXMT9_EXPERIMENT_WINE_ROOT": str(wine_root) if wine_root else "",
+                "DXMT9_EXPERIMENT_WINE_BIN": str(wine_bin),
+                "DXMT9_EXPERIMENT_PE_BUILD_DIR": str(pe_build_dir),
+                "DXMT9_EXPERIMENT_RUNTIME_PE_BUILD_DIR": str(runtime_pe_build_dir),
+                "DXMT9_EXPERIMENT_WOW64_PE_BUILD_DIR": str(wow64_pe_build_dir),
+                "DXMT9_EXPERIMENT_WOW64_RUNTIME_PE_BUILD_DIR": str(wow64_runtime_pe_build_dir),
+                "DXMT9_EXPERIMENT_UNIX_BUILD_DIR": str(unix_build_dir),
+                "DXMT9_EXPERIMENT_OUTPUT_DIR": str(output_dir),
+                "DXMT9_EXPERIMENT_LOG": str(log_path),
                 "DXMT9_EXPERIMENT_CAPTURE_PATH": str(actual_dump_path),
                 "DXMT9_CAPTURE_FRAME": str(app.capture_frame),
-                "DXMT_EXPERIMENT_SKIP_STAGE": "1" if skip_stage else "",
+                "DXMT9_EXPERIMENT_SKIP_STAGE": "1" if skip_stage else "",
                 # R-BACK-39.5: resolve the per-app renderer ONCE here, at the
                 # single point where the wine process is spawned, so it persists
                 # for that process lifetime. An explicit process environment
@@ -1494,7 +1494,7 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 "launcher_env": effective_launcher_env,
                 "env_snapshot": {
                     key: value for key, value in env.items()
-                    if key.startswith(("DXMT_", "DXMT9_", "DXMT_EXPERIMENT_"))
+                    if key.startswith("DXMT9_")
                     or key == "WINEDEBUG"
                 },
             }
@@ -1508,9 +1508,9 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
             ]
             atomic_write_json(trace_paths["state_manifest"], trace_manifest, replace_existing=True)  # type: ignore[index]
         if app.wine_dll_overrides:
-            env["DXMT_EXPERIMENT_WINE_DLLOVERRIDES"] = app.wine_dll_overrides
+            env["DXMT9_EXPERIMENT_WINE_DLLOVERRIDES"] = app.wine_dll_overrides
         if app.cx_bottle:
-            env["DXMT_EXPERIMENT_CX_BOTTLE"] = app.cx_bottle
+            env["DXMT9_EXPERIMENT_CX_BOTTLE"] = app.cx_bottle
 
         benchmark_result_plan = prepare_benchmark_result_capture(
             app_name=app.name,
@@ -2039,7 +2039,7 @@ def main() -> int:
     run_parser.add_argument(
         "--wine-id",
         help="Wine manifest id from experiments/wine/manifest.toml. "
-             "Overrides CATALOGUE [[app]].wine_id and DXMT_EXPERIMENT_WINE_ID.",
+             "Overrides CATALOGUE [[app]].wine_id and DXMT9_EXPERIMENT_WINE_ID.",
     )
     run_parser.add_argument(
         "--wine-manifest",

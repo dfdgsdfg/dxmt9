@@ -119,8 +119,8 @@ evaluates. Instantiates R-HARN-3.2.
 
 **R-HARN-RUN-5.1** Within one `run_experiment.py run <app>`
 invocation, this domain is the sole setter of every
-`DXMT_EXPERIMENT_*` variable it assigns into the launched subprocess's
-environment: `DXMT_EXPERIMENT_NAME`, `_BINARY`, `_PREFIX`,
+`DXMT9_EXPERIMENT_*` variable it assigns into the launched subprocess's
+environment: `DXMT9_EXPERIMENT_NAME`, `_BINARY`, `_PREFIX`,
 `_WINE_ROOT`, `_WINE_BIN`, `_PE_BUILD_DIR`, `_RUNTIME_PE_BUILD_DIR`,
 `_WOW64_PE_BUILD_DIR`, `_WOW64_RUNTIME_PE_BUILD_DIR`,
 `_UNIX_BUILD_DIR`, `_OUTPUT_DIR`, `_LOG`, `_CAPTURE_PATH`,
@@ -137,22 +137,22 @@ into the launched subprocess's environment from the catalogue's
 R-HARN-RUN-5.1 for a run this domain launched. Instantiates
 R-HARN-1.3.
 
-**R-HARN-RUN-5.3** Not every `DXMT_EXPERIMENT_*`-prefixed variable is
-owned by this domain: `DXMT_EXPERIMENT_PROFILE` and
+**R-HARN-RUN-5.3** Not every `DXMT9_EXPERIMENT_*`-prefixed variable is
+owned by this domain: `DXMT9_EXPERIMENT_PROFILE` and
 `DXMT9_EXPERIMENT_CAPTURE_DIR` carry the prefix but are set only by the
 `probe` domain (`scripts/tools/run_3dmark05_perf_probe.sh`, which
 assigns both directly before invoking `run_experiment.py`) and never
 by `run_experiment.py` itself, whose subprocess environment starts
 from `os.environ.copy()` and therefore forwards whatever value the
 caller already set, unchanged. This domain's own
-`experiments/launchers/common.sh` reads `DXMT_EXPERIMENT_PROFILE` to
+`experiments/launchers/common.sh` reads `DXMT9_EXPERIMENT_PROFILE` to
 select validation/logging/offload defaults but does not set it, and
 the dxmt9 runtime reads `DXMT9_EXPERIMENT_CAPTURE_DIR` directly without
 this domain ever inspecting it. R-HARN-RUN-5.1's single-setter claim
 governs only the 16 variables it lists; it must not be read as a
-claim that this domain owns the whole `DXMT_EXPERIMENT_*` namespace.
+claim that this domain owns the whole `DXMT9_EXPERIMENT_*` namespace.
 The `probe` domain's own `requirements.md` is where ownership of
-`DXMT_EXPERIMENT_PROFILE` and `DXMT9_EXPERIMENT_CAPTURE_DIR` belongs.
+`DXMT9_EXPERIMENT_PROFILE` and `DXMT9_EXPERIMENT_CAPTURE_DIR` belongs.
 Instantiates R-HARN-1.3.
 
 ---
@@ -166,10 +166,10 @@ the bounded `gt1` lane. A named lane must produce a fixed test-selection stream
 followed by `-nosplash -nosysteminfo -noscreens`; an unknown name must fail
 before Wine is launched.
 
-**R-HARN-RUN-6.2** `DXMT_3DMARK05_ARGS` and `DXMT_3DMARK06_ARGS` remain
+**R-HARN-RUN-6.2** `DXMT9_3DMARK05_ARGS` and `DXMT9_3DMARK06_ARGS` remain
 complete raw argument overrides for compatibility and experimental selections.
 When a raw override is non-empty it must take precedence over the corresponding
-`DXMT_3DMARK05_LANE` or `DXMT_3DMARK06_LANE`, and the resolved lane identity
+`DXMT9_3DMARK05_LANE` or `DXMT9_3DMARK06_LANE`, and the resolved lane identity
 must be `custom` with source `args`. The launcher must not append the standard
 headless arguments to a raw override.
 
@@ -187,7 +187,7 @@ coverage suites, not replacements for the scene-lane promotion gates.
 
 **R-HARN-RUN-6.5** A catalogue 3DMark05 or 3DMark06 run must request one
 run-unique `.3dr` basename when the caller did not set the product-specific
-`DXMT_3DMARK*_RESULT_FILE`. Before spawning the launcher, the runner must
+`DXMT9_3DMARK*_RESULT_FILE`. Before spawning the launcher, the runner must
 snapshot regular `.3dr` files under the benchmark working directory, the Wine
 prefix user tree, and the resolved requested-file parent. After the child has
 settled or been terminated, it must consider only newly created or

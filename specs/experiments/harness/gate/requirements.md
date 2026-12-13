@@ -265,7 +265,7 @@ which is R-HARN-JOIN-3.1/3.2's concern, not this domain's.
 ## 6. This Domain Sets No Contract-Relevant Environment Variable
 
 **R-HARN-GATE-6.1** No script in this domain sets, exports, reads, or
-forwards any `DXMT9_*`/`DXMT_*` environment variable — this domain's
+forwards any `DXMT9_*` environment variable — this domain's
 scripts read only the file paths and threshold values given on their
 own command line. `spec.md` §7 records the verified grep that finds no
 `os.environ`/`getenv` reference across all six scripts. A change that
@@ -274,7 +274,7 @@ reverted or must first update this document to state, and justify, the
 new ownership. Instantiates parent spec.md §4 Rule 1, mirrored from
 R-HARN-REDUCE-6.1/R-HARN-JOIN-6.1.
 
-**R-HARN-GATE-6.2** A `DXMT_3DMARK05_*` wrapper variable that a
+**R-HARN-GATE-6.2** A `DXMT9_3DMARK05_*` wrapper variable that a
 `probe`- or `join`-domain script reads to select a *default value* for
 one of this domain's own CLI flags (for example, a default regression
 tolerance) is not, by that fact alone, a variable this domain sets or

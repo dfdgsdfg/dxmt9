@@ -4,20 +4,20 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
 
-timeout_sec=${DXMT_3DMARK05_DIRECT_TIMEOUT:-120}
+timeout_sec=${DXMT9_3DMARK05_DIRECT_TIMEOUT:-120}
 
 if [[ ! "$timeout_sec" =~ ^[0-9]+([.][0-9]+)?$ ||
       "$timeout_sec" =~ ^0+([.]0+)?$ ]]; then
-  echo "DXMT_3DMARK05_DIRECT_TIMEOUT must be positive numeric seconds" >&2
+  echo "DXMT9_3DMARK05_DIRECT_TIMEOUT must be positive numeric seconds" >&2
   exit 2
 fi
 
-export DXMT_3DMARK05_DIRECT=1
-export DXMT_3DMARK05_DIRECT_TIMEOUT="$timeout_sec"
-export DXMT_3DMARK05_SELF_SUPERVISED=1
+export DXMT9_3DMARK05_DIRECT=1
+export DXMT9_3DMARK05_DIRECT_TIMEOUT="$timeout_sec"
+export DXMT9_3DMARK05_SELF_SUPERVISED=1
 
 launcher="$repo_root/experiments/launchers/app-d3d9-3dmark05.sh"
-if [[ "${DXMT_3DMARK05_DIRECT_DRY_RUN:-0}" != "0" ]]; then
+if [[ "${DXMT9_3DMARK05_DIRECT_DRY_RUN:-0}" != "0" ]]; then
   echo "timeout: ${timeout_sec}s"
   printf 'cmd:'
   printf ' %q' "$launcher" "$@"

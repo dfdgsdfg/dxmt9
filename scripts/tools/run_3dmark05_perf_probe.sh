@@ -3,15 +3,15 @@ set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 
-frame=${DXMT_3DMARK05_PROBE_FRAME:-60}
-timeout=${DXMT_3DMARK05_PROBE_TIMEOUT:-}
-timeout_slack=${DXMT_3DMARK05_PROBE_TIMEOUT_SLACK:-45}
-wait_unlocked_sec=${DXMT_3DMARK05_WAIT_UNLOCKED_SEC:-0}
-wait_unlocked_interval_sec=${DXMT_3DMARK05_WAIT_UNLOCKED_INTERVAL_SEC:-5}
-keep_frontmost=${DXMT_3DMARK05_KEEP_FRONTMOST:-0}
-keep_frontmost_interval_sec=${DXMT_3DMARK05_KEEP_FRONTMOST_INTERVAL_SEC:-1}
-keep_frontmost_process=${DXMT_3DMARK05_KEEP_FRONTMOST_PROCESS:-3DMark05.exe}
-capture_delay_sec=${DXMT_3DMARK05_CAPTURE_DELAY_SEC:-}
+frame=${DXMT9_3DMARK05_PROBE_FRAME:-60}
+timeout=${DXMT9_3DMARK05_PROBE_TIMEOUT:-}
+timeout_slack=${DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK:-45}
+wait_unlocked_sec=${DXMT9_3DMARK05_WAIT_UNLOCKED_SEC:-0}
+wait_unlocked_interval_sec=${DXMT9_3DMARK05_WAIT_UNLOCKED_INTERVAL_SEC:-5}
+keep_frontmost=${DXMT9_3DMARK05_KEEP_FRONTMOST:-0}
+keep_frontmost_interval_sec=${DXMT9_3DMARK05_KEEP_FRONTMOST_INTERVAL_SEC:-1}
+keep_frontmost_process=${DXMT9_3DMARK05_KEEP_FRONTMOST_PROCESS:-3DMark05.exe}
+capture_delay_sec=${DXMT9_3DMARK05_CAPTURE_DELAY_SEC:-}
 catalogue_capture_delay_sec=$("$repo_root/scripts/run_python.sh" - "$repo_root/experiments/CATALOGUE.toml" <<'PY'
 import sys
 import tomllib
@@ -27,12 +27,12 @@ else:
     print("70")
 PY
 )
-capture_frames=${DXMT_3DMARK05_CAPTURE_FRAMES:-}
-capture_range=${DXMT_3DMARK05_CAPTURE_RANGE:-}
-capture_dir=${DXMT_3DMARK05_CAPTURE_DIR:-}
-suffix=${DXMT_3DMARK05_PROBE_SUFFIX:-}
-build_root=${DXMT_3DMARK05_BUILD_ROOT:-}
-result_file=${DXMT_3DMARK05_RESULT_FILE:-dxmt9_gt1.3dr}
+capture_frames=${DXMT9_3DMARK05_CAPTURE_FRAMES:-}
+capture_range=${DXMT9_3DMARK05_CAPTURE_RANGE:-}
+capture_dir=${DXMT9_3DMARK05_CAPTURE_DIR:-}
+suffix=${DXMT9_3DMARK05_PROBE_SUFFIX:-}
+build_root=${DXMT9_3DMARK05_BUILD_ROOT:-}
+result_file=${DXMT9_3DMARK05_RESULT_FILE:-dxmt9_gt1.3dr}
 capture_gputrace=1
 dry_run=0
 dump_shaders=0
@@ -229,22 +229,22 @@ visibility_scout_path=
 visibility_scout_draw_indices=
 visibility_scout_summary_output=
 visibility_scout_summary_csv_output=
-visibility_scout_summary_limit=${DXMT_3DMARK05_VISIBILITY_SCOUT_SUMMARY_LIMIT:-12}
-compare_baseline_output=${DXMT_3DMARK05_COMPARE_BASELINE_OUTPUT:-}
-compare_baseline_joined=${DXMT_3DMARK05_COMPARE_BASELINE_JOINED:-}
-semantic_image_policy=${DXMT_3DMARK05_SEMANTIC_IMAGE_POLICY:-}
-semantic_image_before=${DXMT_3DMARK05_SEMANTIC_IMAGE_BEFORE:-}
-semantic_image_after=${DXMT_3DMARK05_SEMANTIC_IMAGE_AFTER:-}
-semantic_image_output=${DXMT_3DMARK05_SEMANTIC_IMAGE_OUTPUT:-}
-semantic_image_summary_output=${DXMT_3DMARK05_SEMANTIC_IMAGE_SUMMARY_OUTPUT:-}
-semantic_image_diff_output=${DXMT_3DMARK05_SEMANTIC_IMAGE_DIFF_OUTPUT:-}
-semantic_image_min_active_pct=${DXMT_3DMARK05_SEMANTIC_IMAGE_MIN_ACTIVE_PCT:-1}
-encoder_breakdown_seq=${DXMT_3DMARK05_ENCODER_BREAKDOWN_SEQ:-}
-encoder_breakdown_seq_min=${DXMT_3DMARK05_ENCODER_BREAKDOWN_SEQ_MIN:-}
-encoder_breakdown_seq_max=${DXMT_3DMARK05_ENCODER_BREAKDOWN_SEQ_MAX:-}
+visibility_scout_summary_limit=${DXMT9_3DMARK05_VISIBILITY_SCOUT_SUMMARY_LIMIT:-12}
+compare_baseline_output=${DXMT9_3DMARK05_COMPARE_BASELINE_OUTPUT:-}
+compare_baseline_joined=${DXMT9_3DMARK05_COMPARE_BASELINE_JOINED:-}
+semantic_image_policy=${DXMT9_3DMARK05_SEMANTIC_IMAGE_POLICY:-}
+semantic_image_before=${DXMT9_3DMARK05_SEMANTIC_IMAGE_BEFORE:-}
+semantic_image_after=${DXMT9_3DMARK05_SEMANTIC_IMAGE_AFTER:-}
+semantic_image_output=${DXMT9_3DMARK05_SEMANTIC_IMAGE_OUTPUT:-}
+semantic_image_summary_output=${DXMT9_3DMARK05_SEMANTIC_IMAGE_SUMMARY_OUTPUT:-}
+semantic_image_diff_output=${DXMT9_3DMARK05_SEMANTIC_IMAGE_DIFF_OUTPUT:-}
+semantic_image_min_active_pct=${DXMT9_3DMARK05_SEMANTIC_IMAGE_MIN_ACTIVE_PCT:-1}
+encoder_breakdown_seq=${DXMT9_3DMARK05_ENCODER_BREAKDOWN_SEQ:-}
+encoder_breakdown_seq_min=${DXMT9_3DMARK05_ENCODER_BREAKDOWN_SEQ_MIN:-}
+encoder_breakdown_seq_max=${DXMT9_3DMARK05_ENCODER_BREAKDOWN_SEQ_MAX:-}
 encoder_breakdown_all_frames=0
 encoder_breakdown_enabled=1
-render_pass_reentry_top=${DXMT_3DMARK05_RENDER_PASS_REENTRY_TOP:-}
+render_pass_reentry_top=${DXMT9_3DMARK05_RENDER_PASS_REENTRY_TOP:-}
 require_color_dontcare_increase=0
 require_depth_dontcare_increase=0
 require_tile_preservation_decrease=0
@@ -302,8 +302,8 @@ require_no_enqueue_wait_to_next_enqueue_decrease=0
 require_no_enqueue_before_publish_closure_decrease=0
 require_no_enqueue_before_publish_inter_replay_gap_decrease=0
 require_pe_focused_between_call_gap_residual_decrease=0
-max_gpu_command_buffer_regression_ms=${DXMT_3DMARK05_MAX_GPU_COMMAND_BUFFER_REGRESSION_MS:-}
-max_const_upload_break_count_ratio=${DXMT_3DMARK05_MAX_CONST_UPLOAD_BREAK_COUNT_RATIO:-}
+max_gpu_command_buffer_regression_ms=${DXMT9_3DMARK05_MAX_GPU_COMMAND_BUFFER_REGRESSION_MS:-}
+max_const_upload_break_count_ratio=${DXMT9_3DMARK05_MAX_CONST_UPLOAD_BREAK_COUNT_RATIO:-}
 require_result_json=0
 allow_partial_stable_frame_proof=0
 require_top_gpu_decrease=0
@@ -331,30 +331,30 @@ require_top_pso_attribution=0
 require_xcode_counter_coverage=0
 require_dxmt_join_coverage=0
 require_shader_dump_matches=0
-min_top_pso_samples_per_draw=${DXMT_3DMARK05_MIN_TOP_PSO_SAMPLES_PER_DRAW:-0.90}
-min_top_dxmt_joined_fraction=${DXMT_3DMARK05_MIN_TOP_DXMT_JOINED_FRACTION:-1.0}
-max_top_gpu_regression_ms=${DXMT_3DMARK05_MAX_TOP_GPU_REGRESSION_MS:-}
-max_top_buffer_write_regression_mib=${DXMT_3DMARK05_MAX_TOP_BUFFER_WRITE_REGRESSION_MIB:-}
-max_non_target_gpu_regression_ms=${DXMT_3DMARK05_MAX_NON_TARGET_GPU_REGRESSION_MS:-}
-max_non_target_vs_buffer_write_regression_mib=${DXMT_3DMARK05_MAX_NON_TARGET_VS_BUFFER_WRITE_REGRESSION_MIB:-}
-max_non_target_vs_invocations_regression_ratio=${DXMT_3DMARK05_MAX_NON_TARGET_VS_INVOCATIONS_REGRESSION_RATIO:-}
-max_non_target_draw_call_delta_ratio=${DXMT_3DMARK05_MAX_NON_TARGET_DRAW_CALL_DELTA_RATIO:-}
-max_non_target_vertex_count_delta_ratio=${DXMT_3DMARK05_MAX_NON_TARGET_VERTEX_COUNT_DELTA_RATIO:-}
-max_non_target_triangle_delta_ratio=${DXMT_3DMARK05_MAX_NON_TARGET_TRIANGLE_DELTA_RATIO:-}
-max_top_unexplained_buffer_write_ratio=${DXMT_3DMARK05_MAX_TOP_UNEXPLAINED_BUFFER_WRITE_RATIO:-}
-max_top_draw_call_delta_ratio=${DXMT_3DMARK05_MAX_TOP_DRAW_CALL_DELTA_RATIO:-}
-max_top_vertex_count_delta_ratio=${DXMT_3DMARK05_MAX_TOP_VERTEX_COUNT_DELTA_RATIO:-}
-max_top_triangle_delta_ratio=${DXMT_3DMARK05_MAX_TOP_TRIANGLE_DELTA_RATIO:-}
-top_n=${DXMT_3DMARK05_TOP_N:-3}
-hot_gpu_share=${DXMT_3DMARK05_HOT_GPU_SHARE:-95.0}
-min_free_mb=${DXMT_3DMARK05_MIN_TRACE_FREE_MB:-}
-metal_capture_destination=${DXMT_3DMARK05_METAL_CAPTURE_DESTINATION:-${DXMT9_METAL_CAPTURE_DESTINATION:-}}
+min_top_pso_samples_per_draw=${DXMT9_3DMARK05_MIN_TOP_PSO_SAMPLES_PER_DRAW:-0.90}
+min_top_dxmt_joined_fraction=${DXMT9_3DMARK05_MIN_TOP_DXMT_JOINED_FRACTION:-1.0}
+max_top_gpu_regression_ms=${DXMT9_3DMARK05_MAX_TOP_GPU_REGRESSION_MS:-}
+max_top_buffer_write_regression_mib=${DXMT9_3DMARK05_MAX_TOP_BUFFER_WRITE_REGRESSION_MIB:-}
+max_non_target_gpu_regression_ms=${DXMT9_3DMARK05_MAX_NON_TARGET_GPU_REGRESSION_MS:-}
+max_non_target_vs_buffer_write_regression_mib=${DXMT9_3DMARK05_MAX_NON_TARGET_VS_BUFFER_WRITE_REGRESSION_MIB:-}
+max_non_target_vs_invocations_regression_ratio=${DXMT9_3DMARK05_MAX_NON_TARGET_VS_INVOCATIONS_REGRESSION_RATIO:-}
+max_non_target_draw_call_delta_ratio=${DXMT9_3DMARK05_MAX_NON_TARGET_DRAW_CALL_DELTA_RATIO:-}
+max_non_target_vertex_count_delta_ratio=${DXMT9_3DMARK05_MAX_NON_TARGET_VERTEX_COUNT_DELTA_RATIO:-}
+max_non_target_triangle_delta_ratio=${DXMT9_3DMARK05_MAX_NON_TARGET_TRIANGLE_DELTA_RATIO:-}
+max_top_unexplained_buffer_write_ratio=${DXMT9_3DMARK05_MAX_TOP_UNEXPLAINED_BUFFER_WRITE_RATIO:-}
+max_top_draw_call_delta_ratio=${DXMT9_3DMARK05_MAX_TOP_DRAW_CALL_DELTA_RATIO:-}
+max_top_vertex_count_delta_ratio=${DXMT9_3DMARK05_MAX_TOP_VERTEX_COUNT_DELTA_RATIO:-}
+max_top_triangle_delta_ratio=${DXMT9_3DMARK05_MAX_TOP_TRIANGLE_DELTA_RATIO:-}
+top_n=${DXMT9_3DMARK05_TOP_N:-3}
+hot_gpu_share=${DXMT9_3DMARK05_HOT_GPU_SHARE:-95.0}
+min_free_mb=${DXMT9_3DMARK05_MIN_TRACE_FREE_MB:-}
+metal_capture_destination=${DXMT9_3DMARK05_METAL_CAPTURE_DESTINATION:-${DXMT9_METAL_CAPTURE_DESTINATION:-}}
 metal_capture_destination_explicit=0
-require_xcode_attach_preflight=${DXMT_3DMARK05_REQUIRE_XCODE_ATTACH_PREFLIGHT:-0}
+require_xcode_attach_preflight=${DXMT9_3DMARK05_REQUIRE_XCODE_ATTACH_PREFLIGHT:-0}
 xcode_attach_preflight_only=0
-with_wine_capture_layer=${DXMT_3DMARK05_WITH_WINE_CAPTURE_LAYER:-0}
-osascript_bin=${DXMT_3DMARK05_OSASCRIPT_BIN:-osascript}
-devtools_security_bin=${DXMT_3DMARK05_DEVTOOLS_SECURITY_BIN:-/usr/sbin/DevToolsSecurity}
+with_wine_capture_layer=${DXMT9_3DMARK05_WITH_WINE_CAPTURE_LAYER:-0}
+osascript_bin=${DXMT9_3DMARK05_OSASCRIPT_BIN:-osascript}
+devtools_security_bin=${DXMT9_3DMARK05_DEVTOOLS_SECURITY_BIN:-/usr/sbin/DevToolsSecurity}
 target_row_keys=()
 frontmost_loop_pid=
 
@@ -396,7 +396,7 @@ run_file_capture_layer_preflight() {
     wine_preloader_has=1
   fi
 
-  if [[ "${DXMT_3DMARK05_SET_MTL_CAPTURE_ENABLED:-0}" != "0" ||
+  if [[ "${DXMT9_3DMARK05_SET_MTL_CAPTURE_ENABLED:-0}" != "0" ||
         "${MTL_CAPTURE_ENABLED:-0}" != "0" ||
         "${METAL_CAPTURE_ENABLED:-0}" != "0" ]]; then
     echo "file_capture_layer_preflight: status=pass reason=metal-capture-enabled-env"
@@ -574,28 +574,28 @@ Options:
                       rebuild between runs -- interleaving A/B/A/B with a rebuild
                       at every switch injects build thermal load immediately
                       before each run, which is the confound the interleaving
-                      exists to remove. DXMT_3DMARK05_BUILD_ROOT sets a default.
+                      exists to remove. DXMT9_3DMARK05_BUILD_ROOT sets a default.
   --frame N           1-based Metal capture frame (default: 60)
   --timeout SEC       run_experiment timeout seconds (default: 420 with gputrace,
-                      120 with --no-gputrace; DXMT_3DMARK05_PROBE_TIMEOUT overrides)
-                      The wrapper watchdog uses SEC + DXMT_3DMARK05_PROBE_TIMEOUT_SLACK
+                      120 with --no-gputrace; DXMT9_3DMARK05_PROBE_TIMEOUT overrides)
+                      The wrapper watchdog uses SEC + DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK
                       (default: 45) to clean up detached final-frame hangs.
   --wait-unlocked-sec SEC
                       Poll the macOS lock state before launch until unlocked.
-                      Default: DXMT_3DMARK05_WAIT_UNLOCKED_SEC or 0.
+                      Default: DXMT9_3DMARK05_WAIT_UNLOCKED_SEC or 0.
   --wait-unlocked-interval-sec SEC
                       Poll interval for --wait-unlocked-sec. Default:
-                      DXMT_3DMARK05_WAIT_UNLOCKED_INTERVAL_SEC or 5.
+                      DXMT9_3DMARK05_WAIT_UNLOCKED_INTERVAL_SEC or 5.
   --keep-frontmost    While the probe is running, periodically make the
                       3DMark05 process frontmost using System Events. Use this
                       for no-gputrace frame-sampling A/B runs where losing
                       focus changes frame progress or FPS.
   --keep-frontmost-interval-sec SEC
                       Poll interval for --keep-frontmost. Default:
-                      DXMT_3DMARK05_KEEP_FRONTMOST_INTERVAL_SEC or 1.
+                      DXMT9_3DMARK05_KEEP_FRONTMOST_INTERVAL_SEC or 1.
   --keep-frontmost-process NAME
                       Process name made frontmost by --keep-frontmost.
-                      Default: DXMT_3DMARK05_KEEP_FRONTMOST_PROCESS or
+                      Default: DXMT9_3DMARK05_KEEP_FRONTMOST_PROCESS or
                       3DMark05.exe.
   --capture-delay-sec SEC
                       Override run_experiment capture delay seconds. Use this
@@ -611,15 +611,15 @@ Options:
   --capture-dir DIR   Set DXMT9_EXPERIMENT_CAPTURE_DIR for --capture-frames or
                       --capture-range. Relative paths resolve under repo root.
   --result-file NAME  3DMark05 result filename argument (default: dxmt9_gt1.3dr)
-  --no-gputrace       Do not set DXMT_METAL_CAPTURE_FRAME/PATH
+  --no-gputrace       Do not set DXMT9_METAL_CAPTURE_FRAME/PATH
                       The wrapper does not set MTL_CAPTURE_ENABLED by default:
                       current 3DMark05/Wine startup can black-screen with that
                       Apple capture-layer env present. Set
-                      DXMT_3DMARK05_SET_MTL_CAPTURE_ENABLED=1 only for
+                      DXMT9_3DMARK05_SET_MTL_CAPTURE_ENABLED=1 only for
                       deliberate capture-layer experiments. File capture
                       preflights the Wine child for MetalCaptureEnabled and
                       fails before launch when no capture layer is available;
-                      set DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1 only for
+                      set DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1 only for
                       a deliberate late-failure diagnostic.
   --metal-capture-destination DEST
                       Set DXMT9_METAL_CAPTURE_DESTINATION for gputrace runs.
@@ -782,7 +782,7 @@ Options:
                       Values are ANDed and may be comma/semicolon/space/+ or
                       & separated, e.g. large4096,standard-alpha
   --force-expand-indexed
-                      Set DXMT_FORCE_EXPAND_INDEXED=1 to expand indexed draws
+                      Set DXMT9_FORCE_EXPAND_INDEXED=1 to expand indexed draws
                       into flat vertex lists for primitive/backend pressure
                       classification
   --probe-force-expand-indexed
@@ -913,7 +913,7 @@ Options:
                       Set DXMT9_PROBE_FORCE_CULL_MODE_CLASSES=CLASSES. Values
                       are ANDed, e.g. opaque-depth-write,large4096
   --force-cull-mode MODE
-                      Set DXMT_DEBUG_FORCE_CULL_MODE=MODE where MODE is one of
+                      Set DXMT9_DEBUG_FORCE_CULL_MODE=MODE where MODE is one of
                       none, front, or back for cull/backend shape A/B probes
   --measure-index-reuse
                       Set DXMT9_MEASURE_INDEX_REUSE=1 to scan accessible
@@ -1056,8 +1056,8 @@ Options:
                       Set DXMT9_AGGRESSIVE_COLOR_DONTCARE=1 for the run
   --aggressive-depth-dontcare
                       Set DXMT9_AGGRESSIVE_DEPTH_DONTCARE=1 for the run
-  --disable-cull      Set DXMT_DISABLE_CULL=1 for render-state shape A/B
-  --disable-scissor   Set DXMT_DISABLE_SCISSOR=1 for render-state shape A/B
+  --disable-cull      Set DXMT9_DISABLE_CULL=1 for render-state shape A/B
+  --disable-scissor   Set DXMT9_DISABLE_SCISSOR=1 for render-state shape A/B
   --disable-alpha-test
                       Set DXMT9_DISABLE_ALPHA_TEST=1 to strip shader alpha-test
                       discard and isolate it from force-fragment-color
@@ -1524,7 +1524,7 @@ Options:
                       Aggregate (default: 95.0)
   --min-free-mb N     Required free space before launch (default: 2048 with gputrace, 256 without).
                       Gputrace runs refuse values below 2048 unless
-                      DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1 is set.
+                      DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1 is set.
   --dry-run           Print paths, env, and command without launching
   -h, --help          Show this help
 USAGE
@@ -3003,7 +3003,7 @@ if [[ ! "$timeout" =~ ^[0-9]+([.][0-9]+)?$ ||
 fi
 
 if [[ ! "$timeout_slack" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
-  echo "DXMT_3DMARK05_PROBE_TIMEOUT_SLACK must be non-negative numeric seconds" >&2
+  echo "DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK must be non-negative numeric seconds" >&2
   exit 2
 fi
 
@@ -3888,7 +3888,7 @@ print_space_hints() {
 }
 
 cleanup_3dmark05_probe_wineserver() {
-  if [[ "${DXMT_3DMARK05_KILL_SERVER_ON_EXIT:-1}" == "0" ]]; then
+  if [[ "${DXMT9_3DMARK05_KILL_SERVER_ON_EXIT:-1}" == "0" ]]; then
     return 0
   fi
   if [[ ! -x "$probe_wineserver" ]]; then
@@ -3903,8 +3903,8 @@ output_dir="$repo_root/experiments/output/$run_id"
 trace_dir="$repo_root/traces/$run_id"
 analysis_dir="$trace_dir/analysis"
 probe_prefix="$repo_root/experiments/prefixs/app-d3d9-3dmark05"
-probe_wine_root="${DXMT_3DMARK05_WINE_ROOT:-$repo_root/experiments/wine/sikarugir-cx-24.0.7}"
-probe_wineserver="${DXMT_3DMARK05_WINESERVER:-$probe_wine_root/bin/wineserver}"
+probe_wine_root="${DXMT9_3DMARK05_WINE_ROOT:-$repo_root/experiments/wine/sikarugir-cx-24.0.7}"
+probe_wineserver="${DXMT9_3DMARK05_WINESERVER:-$probe_wine_root/bin/wineserver}"
 shader_dump_dir="$analysis_dir/shaders"
 shader_msl_dump_dir="$shader_dump_dir/msl"
 shader_bytecode_dump_dir="$shader_dump_dir/bytecode"
@@ -3982,14 +3982,14 @@ fi
 session_locked=$(detect_session_locked)
 
 env_args=(
-  "DXMT_EXPERIMENT_PROFILE=perf"
-  "DXMT_3DMARK05_DIRECT=1"
-  "DXMT_3DMARK05_PREFIX=$probe_prefix"
-  "DXMT_3DMARK05_WINE_ROOT=$probe_wine_root"
-  "DXMT_3DMARK05_WINESERVER=$probe_wineserver"
-  "DXMT_DISABLE_AUTO_EXPAND_INDEXED=1"
-  "DXMT_3DMARK05_RESULT_FILE=$result_file"
-  "DXMT_3DMARK05_LOG=$output_dir/3dmark05-direct.log"
+  "DXMT9_EXPERIMENT_PROFILE=perf"
+  "DXMT9_3DMARK05_DIRECT=1"
+  "DXMT9_3DMARK05_PREFIX=$probe_prefix"
+  "DXMT9_3DMARK05_WINE_ROOT=$probe_wine_root"
+  "DXMT9_3DMARK05_WINESERVER=$probe_wineserver"
+  "DXMT9_DISABLE_AUTO_EXPAND_INDEXED=1"
+  "DXMT9_3DMARK05_RESULT_FILE=$result_file"
+  "DXMT9_3DMARK05_LOG=$output_dir/3dmark05-direct.log"
   # The promoted offload+index-cache pair is the engine default (H195/H216).
   # The wrapper still pins an explicit value for recipe determinism, but the
   # pinned default matches the engine: on, and the env is the off switch
@@ -4060,12 +4060,12 @@ if [[ -n "$dxmt_log_level" ]]; then
 fi
 
 if (( capture_gputrace )); then
-  if [[ "${DXMT_3DMARK05_SET_MTL_CAPTURE_ENABLED:-0}" != "0" ]]; then
+  if [[ "${DXMT9_3DMARK05_SET_MTL_CAPTURE_ENABLED:-0}" != "0" ]]; then
     env_args+=("MTL_CAPTURE_ENABLED=1")
   fi
   env_args+=(
-    "DXMT_METAL_CAPTURE_FRAME=$frame"
-    "DXMT_METAL_CAPTURE_PATH=$capture_path"
+    "DXMT9_METAL_CAPTURE_FRAME=$frame"
+    "DXMT9_METAL_CAPTURE_PATH=$capture_path"
   )
   if [[ -n "$metal_capture_destination" ]]; then
     env_args+=("DXMT9_METAL_CAPTURE_DESTINATION=$metal_capture_destination")
@@ -4162,7 +4162,7 @@ if [[ -n "$split_large_indexed_draws_classes" ]]; then
 fi
 
 if (( force_expand_indexed )); then
-  env_args+=("DXMT_FORCE_EXPAND_INDEXED=1")
+  env_args+=("DXMT9_FORCE_EXPAND_INDEXED=1")
 fi
 
 if (( probe_force_expand_indexed )); then
@@ -4319,7 +4319,7 @@ if [[ -n "$probe_force_cull_mode_classes" ]]; then
 fi
 
 if [[ -n "$force_cull_mode" ]]; then
-  env_args+=("DXMT_DEBUG_FORCE_CULL_MODE=$force_cull_mode")
+  env_args+=("DXMT9_DEBUG_FORCE_CULL_MODE=$force_cull_mode")
 fi
 
 if (( measure_index_reuse )); then
@@ -4474,11 +4474,11 @@ if (( aggressive_depth_dontcare )); then
 fi
 
 if (( disable_cull )); then
-  env_args+=("DXMT_DISABLE_CULL=1")
+  env_args+=("DXMT9_DISABLE_CULL=1")
 fi
 
 if (( disable_scissor )); then
-  env_args+=("DXMT_DISABLE_SCISSOR=1")
+  env_args+=("DXMT9_DISABLE_SCISSOR=1")
 fi
 
 if (( disable_alpha_test )); then
@@ -5487,7 +5487,7 @@ if [[ -n "$capture_dir" ]]; then
   echo "capture_dir: $capture_dir"
 fi
 if (( capture_gputrace )) && (( min_free_mb < recommended_gputrace_min_free_mb )); then
-  echo "warning: gputrace min_free_space_mb is below the recommended ${recommended_gputrace_min_free_mb}MiB launch guard; set DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1 only for deliberate partial-run risk."
+  echo "warning: gputrace min_free_space_mb is below the recommended ${recommended_gputrace_min_free_mb}MiB launch guard; set DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1 only for deliberate partial-run risk."
 fi
 if (( capture_gputrace )); then
   echo "metal_capture_destination: ${metal_capture_destination:-gpuTraceDocument}"
@@ -5619,7 +5619,7 @@ fi
 if (( dry_run )); then
   if (( capture_gputrace )) &&
      capture_destination_is_file "$metal_capture_destination" &&
-     [[ "${DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER:-0}" != "1" ]]; then
+     [[ "${DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER:-0}" != "1" ]]; then
     if (( with_wine_capture_layer )); then
       if ! run_wine_capture_layer_wrapper_preflight "$probe_wine_root"; then
         echo "dry-run: file capture layer preflight would fail for --with-wine-capture-layer"
@@ -5635,7 +5635,7 @@ if (( dry_run )); then
   exit 0
 fi
 
-if [[ "${DXMT_3DMARK05_REQUIRE_UNLOCKED:-1}" != "0" &&
+if [[ "${DXMT9_3DMARK05_REQUIRE_UNLOCKED:-1}" != "0" &&
       "$session_locked" == yes &&
       "$wait_unlocked_sec" -gt 0 ]]; then
   waited_sec=0
@@ -5654,7 +5654,7 @@ if [[ "${DXMT_3DMARK05_REQUIRE_UNLOCKED:-1}" != "0" &&
   echo "session_locked_after_wait: $session_locked"
 fi
 
-if [[ "${DXMT_3DMARK05_REQUIRE_UNLOCKED:-1}" != "0" && "$session_locked" == yes ]]; then
+if [[ "${DXMT9_3DMARK05_REQUIRE_UNLOCKED:-1}" != "0" && "$session_locked" == yes ]]; then
   if [[ "$wait_unlocked_sec" -gt 0 ]]; then
     echo "macOS session is locked after waiting ${wait_unlocked_sec}s; unlock the desktop before running 3DMark05 perf/gputrace" >&2
   else
@@ -5665,15 +5665,15 @@ fi
 
 if (( capture_gputrace )) &&
    (( min_free_mb < recommended_gputrace_min_free_mb )) &&
-   [[ "${DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB:-0}" != "1" ]]; then
+   [[ "${DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB:-0}" != "1" ]]; then
   echo "refusing low free-space gputrace launch guard: --min-free-mb ${min_free_mb} is below the recommended ${recommended_gputrace_min_free_mb}MiB" >&2
-  echo "raise --min-free-mb, free disk space, or set DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1 after deliberately accepting partial-run/no-result.json risk" >&2
+  echo "raise --min-free-mb, free disk space, or set DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1 after deliberately accepting partial-run/no-result.json risk" >&2
   exit 2
 fi
 
 if (( capture_gputrace )) &&
    capture_destination_is_file "$metal_capture_destination" &&
-   [[ "${DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER:-0}" != "1" ]]; then
+   [[ "${DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER:-0}" != "1" ]]; then
   if (( with_wine_capture_layer )); then
     if ! run_wine_capture_layer_wrapper_preflight "$probe_wine_root"; then
       echo "Metal file capture was requested through the Wine capture-layer wrapper, but the capture-enabled Wine copies are unavailable." >&2
@@ -5685,8 +5685,8 @@ if (( capture_gputrace )) &&
   elif ! run_file_capture_layer_preflight "$probe_wine_root"; then
     echo "Metal file capture requires Apple's capture layer in the Wine child." >&2
     echo "The current Wine launcher lacks MetalCaptureEnabled and no Metal capture-layer env was requested." >&2
-    echo "Use --with-wine-capture-layer for a deliberate file .gputrace diagnostic, --xcode-developer-tools-capture with a passing Xcode attach preflight, or set DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1 for a deliberate late-failure diagnostic." >&2
-    echo "Do not use DXMT_3DMARK05_SET_MTL_CAPTURE_ENABLED=1 as a normal 3DMark05 perf path; it can SIGKILL/black-screen before draw/present." >&2
+    echo "Use --with-wine-capture-layer for a deliberate file .gputrace diagnostic, --xcode-developer-tools-capture with a passing Xcode attach preflight, or set DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1 for a deliberate late-failure diagnostic." >&2
+    echo "Do not use DXMT9_3DMARK05_SET_MTL_CAPTURE_ENABLED=1 as a normal 3DMark05 perf path; it can SIGKILL/black-screen before draw/present." >&2
     exit 2
   fi
 fi
@@ -5701,7 +5701,7 @@ fi
 
 if [[ "$free_mb" != unknown && "$min_free_mb" != 0 && "$free_mb" -lt "$min_free_mb" ]]; then
   echo "insufficient free space for 3DMark05 perf probe: ${free_mb}MiB available, ${min_free_mb}MiB required" >&2
-  echo "free space under the repository volume or rerun with --min-free-mb N / DXMT_3DMARK05_MIN_TRACE_FREE_MB=N after deliberately accepting the risk" >&2
+  echo "free space under the repository volume or rerun with --min-free-mb N / DXMT9_3DMARK05_MIN_TRACE_FREE_MB=N after deliberately accepting the risk" >&2
   print_space_hints 2
   exit 2
 fi

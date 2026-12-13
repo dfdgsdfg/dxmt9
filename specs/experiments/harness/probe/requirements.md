@@ -81,9 +81,9 @@ not "skip evaluating them."
 
 **R-HARN-PROBE-2.3** A gputrace-capturing invocation whose resolved
 free-space guard falls under the recommended gputrace minimum
-(`DXMT_3DMARK05_MIN_TRACE_FREE_MB` default, distinct from the smaller
+(`DXMT9_3DMARK05_MIN_TRACE_FREE_MB` default, distinct from the smaller
 no-gputrace default) exits non-zero unless
-`DXMT_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1` is explicitly set; the
+`DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1` is explicitly set; the
 opt-out is a named escape hatch, not a default fallback, satisfying
 R-HARN-2.3.
 
@@ -120,7 +120,7 @@ Instantiates R-HARN-2.1.
 
 **R-HARN-PROBE-3.3** The outer watchdog's own timeout and slack
 arguments are validated as positive/non-negative before use; an
-invalid `DXMT_3DMARK05_PROBE_TIMEOUT_SLACK` fails the invocation with
+invalid `DXMT9_3DMARK05_PROBE_TIMEOUT_SLACK` fails the invocation with
 a diagnostic naming the variable rather than silently coercing it to a
 default. Instantiates R-HARN-2.2.
 
@@ -196,19 +196,19 @@ consumer wrongly relied on).
 ## 6. Environment Variables Forwarded to the Runtime Appear in `env_snapshot`
 
 **R-HARN-PROBE-6.1** This domain is the sole setter, for a run it
-launches, of `DXMT_EXPERIMENT_PROFILE` and `DXMT9_EXPERIMENT_CAPTURE_DIR`
-among the `DXMT_EXPERIMENT_*`-prefixed variables — both carry that
+launches, of `DXMT9_EXPERIMENT_PROFILE` and `DXMT9_EXPERIMENT_CAPTURE_DIR`
+among the `DXMT9_EXPERIMENT_*`-prefixed variables — both carry that
 prefix but are excluded from the `runner` domain's own single-setter
 list per that domain's R-HARN-RUN-5.3. No `runner`, `replay`,
 `reduce`, `join`, `gate`, or `audit` domain script may set either
 variable for a run this domain launches. Instantiates R-HARN-1.3.
 
 **R-HARN-PROBE-6.2** This domain is the sole setter, for a run it
-launches, of `DXMT_3DMARK05_PREFIX`, `DXMT_3DMARK05_WINE_ROOT`,
-`DXMT_3DMARK05_WINESERVER`, `DXMT_3DMARK05_RESULT_FILE`, and
-`DXMT_3DMARK05_LOG`. Instantiates R-HARN-1.3.
+launches, of `DXMT9_3DMARK05_PREFIX`, `DXMT9_3DMARK05_WINE_ROOT`,
+`DXMT9_3DMARK05_WINESERVER`, `DXMT9_3DMARK05_RESULT_FILE`, and
+`DXMT9_3DMARK05_LOG`. Instantiates R-HARN-1.3.
 
-**R-HARN-PROBE-6.3** `DXMT_3DMARK05_DIRECT` is a genuine dual-owner
+**R-HARN-PROBE-6.3** `DXMT9_3DMARK05_DIRECT` is a genuine dual-owner
 deviation from parent spec.md §4 Rule 1, not a documentation gap: this
 domain's core script sets it (alongside the five variables in
 R-HARN-PROBE-6.2) on the probe-driven invocation path, and the
@@ -222,10 +222,10 @@ setting it without updating both this file and the `runner` domain's
 own R-HARN-RUN-5.3-adjacent documentation of the same deviation.
 Instantiates R-HARN-1.3.
 
-**R-HARN-PROBE-6.4** Every contract-relevant `DXMT9_*`/`DXMT_*`
+**R-HARN-PROBE-6.4** Every contract-relevant `DXMT9_*`
 variable this domain's core script resolves and forwards into the
 supervised subprocess's environment — whether from an explicit
-`--flag`, from a `DXMT_3DMARK05_*`-prefixed override, or from a
+`--flag`, from a `DXMT9_3DMARK05_*`-prefixed override, or from a
 compiled-in default the script itself pins for recipe determinism
 (e.g. its pinned `DXMT9_OFFLOAD_COMMIT_REPLAY` /
 `DXMT9_OPTIMIZE_OPAQUE_DEPTH_INDEX_CACHE` values) — is a candidate for

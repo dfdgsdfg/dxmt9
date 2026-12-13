@@ -115,7 +115,7 @@ run_lane() {
     cmd+=(--keep-temp-prefix)
   fi
 
-  DXMT_EXPERIMENT_WINE_DLLOVERRIDES="$overrides" "${cmd[@]}" | tee -a "$suite_log" || true
+  DXMT9_EXPERIMENT_WINE_DLLOVERRIDES="$overrides" "${cmd[@]}" | tee -a "$suite_log" || true
   printf '\n' | tee -a "$suite_log"
 }
 

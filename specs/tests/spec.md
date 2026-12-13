@@ -1038,10 +1038,10 @@ The sync workflow is separate:
 
 ```sh
 # Refresh vkd3d-sourced tests from a local upstream checkout.
-DXMT_UPSTREAM_ROOT=/path/to/vkd3d bash scripts/tools/sync_corpus.sh
+DXMT9_UPSTREAM_ROOT=/path/to/vkd3d bash scripts/tools/sync_corpus.sh
 
 # Report which tracked vkd3d files are behind that checkout.
-DXMT_UPSTREAM_ROOT=/path/to/vkd3d bash scripts/check/check_drift.sh
+DXMT9_UPSTREAM_ROOT=/path/to/vkd3d bash scripts/check/check_drift.sh
 ```
 
 ### Queries
@@ -1055,7 +1055,7 @@ scripts/run_python.sh scripts/tools/shader_corpus_tool.py list-files --status pa
 
 # Tests behind upstream vkd3d HEAD:
 # (compare recorded provenance commits against the configured checkout)
-DXMT_UPSTREAM_ROOT=/path/to/vkd3d scripts/check/check_drift.sh
+DXMT9_UPSTREAM_ROOT=/path/to/vkd3d scripts/check/check_drift.sh
 
 # Count by shader model:
 tomlq -r '.test[] | .models[]' MANIFEST.toml | sort | uniq -c

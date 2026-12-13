@@ -165,7 +165,7 @@ ${trace_dir}/analysis/frame${frame}-counters-xcode.csv
 
 where `trace_dir` defaults to `$repo_root/traces/$run_id` (`:1125-1127`)
 and `frame` defaults to `60` (`:6`, overridable by
-`DXMT_3DMARK05_PROBE_FRAME` or `--frame`). This is the exact path
+`DXMT9_3DMARK05_PROBE_FRAME` or `--frame`). This is the exact path
 [Xcode export procedure](../../../../agents/skills/gputrace/references/xcode-counters.md)'s step 6 instructs a human
 to save the export to.
 
@@ -461,14 +461,14 @@ list, not just the one `gate`-domain reader.
 
 Per R-HARN-JOIN-6.1, verified `grep -n "os.environ\|getenv"` across
 all three Python scripts in this domain returns no match on
-2026-07-27 — none of them reads or sets a `DXMT9_*`/`DXMT_*` variable.
+2026-07-27 — none of them reads or sets a `DXMT9_*` variable.
 `finalize_3dmark05_perf_probe.sh` reads a family of its own
-`DXMT_3DMARK05_*` variables (`:6-22`, `:84-128`) purely to source this
+`DXMT9_3DMARK05_*` variables (`:6-22`, `:84-128`) purely to source this
 domain's own CLI-flag defaults (frame number, output paths, gate
 thresholds, comparison labels); verified `grep -n "^export\|os.environ\["
 scripts/tools/finalize_3dmark05_perf_probe.sh` returns no match — this
-script never forwards a `DXMT9_*`/`DXMT_*` variable into a subprocess
-it launches. None of these `DXMT_3DMARK05_*` variables changes what a
+script never forwards a `DXMT9_*` variable into a subprocess
+it launches. None of these `DXMT9_3DMARK05_*` variables changes what a
 dxmt9-produced counter, image, or geometry payload means; per the
 parent spec.md §4 "contract-relevant, defined" test, they select which
 of this domain's own paths, gates, or thresholds apply to one

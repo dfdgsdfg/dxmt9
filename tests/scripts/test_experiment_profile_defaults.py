@@ -3,7 +3,7 @@
 Two contracts are covered:
 
 1. `experiments/launchers/common.sh::exp_resolve_profile_defaults` resolves
-   `perf` when neither `DXMT_EXPERIMENT_PROFILE` nor `DXMT_PROFILE` is set.
+   `perf` when neither `DXMT9_EXPERIMENT_PROFILE` nor `DXMT9_PROFILE` is set.
    `perf` is the measurement-safe configuration (validation layer off, warn
    logging, `WINEDEBUG=-all`); `debug` remains the explicit opt-in for
    diagnosing a wild failure.
@@ -111,44 +111,44 @@ class ProfileResolutionTests(unittest.TestCase):
         )
 
     def test_explicit_debug_still_selects_debug_defaults(self):
-        values = resolved_vars({"DXMT_EXPERIMENT_PROFILE": "debug"})
+        values = resolved_vars({"DXMT9_EXPERIMENT_PROFILE": "debug"})
         self.assertEqual(values["EXP_PROFILE_NAME"], "debug")
-        self.assertEqual(values["EXP_PROFILE_SOURCE"], "DXMT_EXPERIMENT_PROFILE")
+        self.assertEqual(values["EXP_PROFILE_SOURCE"], "DXMT9_EXPERIMENT_PROFILE")
         self.assertEqual(values["EXP_DEFAULT_DXMT_VALIDATE"], "1")
         self.assertEqual(values["EXP_DEFAULT_DXMT_LOG_LEVEL"], "debug")
         self.assertEqual(values["EXP_DEFAULT_WINEDEBUG"], "")
         self.assertEqual(values["EXP_DEFAULT_DXMT_PERF_COUNTERS"], "")
 
     def test_secondary_dxmt_profile_variable_still_works(self):
-        values = resolved_vars({"DXMT_PROFILE": "debug"})
+        values = resolved_vars({"DXMT9_PROFILE": "debug"})
         self.assertEqual(values["EXP_PROFILE_NAME"], "debug")
-        self.assertEqual(values["EXP_PROFILE_SOURCE"], "DXMT_PROFILE")
+        self.assertEqual(values["EXP_PROFILE_SOURCE"], "DXMT9_PROFILE")
         self.assertEqual(values["EXP_DEFAULT_DXMT_VALIDATE"], "1")
 
     def test_experiment_profile_takes_precedence_over_dxmt_profile(self):
         values = resolved_vars(
-            {"DXMT_EXPERIMENT_PROFILE": "perf", "DXMT_PROFILE": "debug"}
+            {"DXMT9_EXPERIMENT_PROFILE": "perf", "DXMT9_PROFILE": "debug"}
         )
         self.assertEqual(values["EXP_PROFILE_NAME"], "perf")
-        self.assertEqual(values["EXP_PROFILE_SOURCE"], "DXMT_EXPERIMENT_PROFILE")
+        self.assertEqual(values["EXP_PROFILE_SOURCE"], "DXMT9_EXPERIMENT_PROFILE")
 
     def test_empty_profile_value_falls_through_to_the_default(self):
         # `${VAR:-...}` semantics: an exported-but-empty value must not be
         # read as a profile selection.
-        values = resolved_vars({"DXMT_EXPERIMENT_PROFILE": "", "DXMT_PROFILE": ""})
+        values = resolved_vars({"DXMT9_EXPERIMENT_PROFILE": "", "DXMT9_PROFILE": ""})
         self.assertEqual(values["EXP_PROFILE_NAME"], "perf")
         self.assertEqual(values["EXP_PROFILE_SOURCE"], "default")
 
     def test_uppercase_profile_value_is_normalised(self):
-        values = resolved_vars({"DXMT_EXPERIMENT_PROFILE": "DEBUG"})
+        values = resolved_vars({"DXMT9_EXPERIMENT_PROFILE": "DEBUG"})
         self.assertEqual(values["EXP_PROFILE_NAME"], "debug")
         self.assertEqual(values["EXP_DEFAULT_DXMT_VALIDATE"], "1")
 
     def test_invalid_profile_exits_2_with_the_existing_message(self):
-        completed = resolve_profile({"DXMT_EXPERIMENT_PROFILE": "fast"})
+        completed = resolve_profile({"DXMT9_EXPERIMENT_PROFILE": "fast"})
         self.assertEqual(completed.returncode, 2, completed.stdout)
         self.assertIn(
-            "invalid DXMT_EXPERIMENT_PROFILE: fast (expected debug or perf)",
+            "invalid DXMT9_EXPERIMENT_PROFILE: fast (expected debug or perf)",
             completed.stderr,
         )
 
@@ -178,10 +178,10 @@ class ProfileRecordEmissionTests(unittest.TestCase):
 
     def test_debug_run_records_the_debug_configuration(self):
         parsed = run_experiment.parse_experiment_profile_line(
-            self._profile_line({"DXMT_EXPERIMENT_PROFILE": "debug"})
+            self._profile_line({"DXMT9_EXPERIMENT_PROFILE": "debug"})
         )
         self.assertEqual(parsed["name"], "debug")
-        self.assertEqual(parsed["source"], "DXMT_EXPERIMENT_PROFILE")
+        self.assertEqual(parsed["source"], "DXMT9_EXPERIMENT_PROFILE")
         self.assertEqual(parsed["validate"], "1")
         self.assertEqual(parsed["log_level"], "debug")
         # Empty profile values are recorded as an explicit token so the record
@@ -250,7 +250,7 @@ class ProfileExtractionTests(unittest.TestCase):
     def test_first_emission_wins_when_a_launcher_runs_twice(self):
         log = self._log_with(
             "[experiment] profile: name=perf source=default\n"
-            "[experiment] profile: name=debug source=DXMT_EXPERIMENT_PROFILE\n"
+            "[experiment] profile: name=debug source=DXMT9_EXPERIMENT_PROFILE\n"
         )
         self.assertEqual(
             run_experiment.extract_experiment_profile(log)["name"], "perf"
@@ -258,7 +258,7 @@ class ProfileExtractionTests(unittest.TestCase):
 
     def test_values_stay_strings_so_the_record_is_unambiguous(self):
         log = self._log_with(
-            "[experiment] profile: name=debug source=DXMT_PROFILE validate=1\n"
+            "[experiment] profile: name=debug source=DXMT9_PROFILE validate=1\n"
         )
         extracted = run_experiment.extract_experiment_profile(log)
         self.assertIsInstance(extracted["validate"], str)

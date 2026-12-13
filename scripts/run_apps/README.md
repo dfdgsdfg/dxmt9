@@ -38,29 +38,29 @@ through `run_experiment.py`; its per-test selection and `.3dr` output inputs
 are documented in `experiments/launchers/README.md`.
 
 - `run_app-d3d9-3dmark05-verify_direct.sh` — direct foreground runner for the
-  existing 3DMark05 verify prefix. It enables `DXMT_3DMARK05_DIRECT=1` on the
-  regular 3DMark05 launcher and uses the same `DXMT_3DMARK05_LANE` presets as
-  catalogue runs. `DXMT_3DMARK05_ARGS` remains the raw custom escape hatch.
+  existing 3DMark05 verify prefix. It enables `DXMT9_3DMARK05_DIRECT=1` on the
+  regular 3DMark05 launcher and uses the same `DXMT9_3DMARK05_LANE` presets as
+  catalogue runs. `DXMT9_3DMARK05_ARGS` remains the raw custom escape hatch.
   The default run enables only the first benchmark, GT1:
   `-gt1 -nosplash -nosysteminfo -noscreens`. GT2/GT3/CPU/feature tests stay
-  disabled unless requested explicitly. Use `DXMT_3DMARK05_LANE=all` for the
-  full suite or `DXMT_3DMARK05_LANE=cpu` for the CPU diagnostics. By default it
+  disabled unless requested explicitly. Use `DXMT9_3DMARK05_LANE=all` for the
+  full suite or `DXMT9_3DMARK05_LANE=cpu` for the CPU diagnostics. By default it
   stages the current dxmt9 x64/x86 PE DLLs
   plus the unix provider into the verify prefix before launch; set
-  `DXMT_3DMARK05_STAGE=0` only when intentionally testing the already-installed
+  `DXMT9_3DMARK05_STAGE=0` only when intentionally testing the already-installed
   prefix binaries. The direct wrapper supervises the launcher with
-  `DXMT_3DMARK05_DIRECT_TIMEOUT=180` by default because 3DMark05 can hang on
+  `DXMT9_3DMARK05_DIRECT_TIMEOUT=180` by default because 3DMark05 can hang on
   the final frame after useful output is written; set a different positive
   timeout for longer manual suites. The catalogue entry also requires a
   positive timeout and rejects `run_experiment.py --timeout 0`. Use
-  `DXMT_3DMARK05_DIRECT_DRY_RUN=1` to
+  `DXMT9_3DMARK05_DIRECT_DRY_RUN=1` to
   verify the resolved timeout and launcher command without starting Wine.
   The launcher also has a direct-shell fallback timeout
-  (`DXMT_3DMARK05_LAUNCHER_TIMEOUT=180` by default) when it is not already
+  (`DXMT9_3DMARK05_LAUNCHER_TIMEOUT=180` by default) when it is not already
   supervised by `run_experiment.py` or this wrapper. It traps `TERM`/`INT` and
   kills the verify-prefix wineserver on exit by default
-  (`DXMT_3DMARK05_KILL_SERVER_ON_EXIT=1`), which prevents a final-frame hang
+  (`DXMT9_3DMARK05_KILL_SERVER_ON_EXIT=1`), which prevents a final-frame hang
   from leaving detached Wine processes after a timeout.
   Auto-Enter is controlled with
-  `DXMT_3DMARK05_AUTO_ENTER`, `DXMT_3DMARK05_ENTER_DELAY_SEC`,
-  `DXMT_3DMARK05_ENTER_COUNT`, and `DXMT_3DMARK05_ENTER_INTERVAL_SEC`.
+  `DXMT9_3DMARK05_AUTO_ENTER`, `DXMT9_3DMARK05_ENTER_DELAY_SEC`,
+  `DXMT9_3DMARK05_ENTER_COUNT`, and `DXMT9_3DMARK05_ENTER_INTERVAL_SEC`.

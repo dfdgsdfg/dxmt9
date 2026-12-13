@@ -103,7 +103,7 @@ class ResolveWineIdTests(unittest.TestCase):
             app_name="x",
         )
         self.assertEqual(entry.id, "fake-vanilla")
-        self.assertEqual(source, "DXMT_EXPERIMENT_WINE_ID")
+        self.assertEqual(source, "DXMT9_EXPERIMENT_WINE_ID")
 
     def test_catalogue_used_when_no_cli_or_env(self):
         entry, source = resolve.resolve_wine_id(
@@ -185,7 +185,7 @@ class RunnerPreSpawnGateTests(unittest.TestCase):
     def assert_env_selection_never_spawns(self, wine_id: str) -> int:
         with tempfile.TemporaryDirectory() as temp_dir, mock.patch.dict(
             os.environ,
-            {"DXMT_EXPERIMENT_WINE_ID": wine_id},
+            {"DXMT9_EXPERIMENT_WINE_ID": wine_id},
             clear=False,
         ), mock.patch.object(
             run_experiment, "DEFAULT_OUTPUT_ROOT", Path(temp_dir)

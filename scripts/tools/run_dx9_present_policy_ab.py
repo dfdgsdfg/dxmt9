@@ -341,7 +341,7 @@ def run_one(
     env = os.environ.copy()
     env.update(
         {
-            "DXMT_EXPERIMENT_WINE_DLLOVERRIDES": "d3d9=b",
+            "DXMT9_EXPERIMENT_WINE_DLLOVERRIDES": "d3d9=b",
             "DXMT9_LOG_LEVEL": args.log_level,
             "DXMT9_PERF_COUNTERS": env.get("DXMT9_PERF_COUNTERS", "1"),
         }

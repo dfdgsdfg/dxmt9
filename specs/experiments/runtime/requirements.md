@@ -183,7 +183,7 @@ prefix isolation).
 **R-RT-6.1** The harness resolves a wine root in this order, highest priority
 first:
 1. CLI flag: `--wine-id <id>`
-2. Environment variable: `DXMT_EXPERIMENT_WINE_ID=<id>`
+2. Environment variable: `DXMT9_EXPERIMENT_WINE_ID=<id>`
 3. CATALOGUE entry: `[[app]].wine_id`
 4. Hard error if none of the above resolve to a valid manifest entry.
 

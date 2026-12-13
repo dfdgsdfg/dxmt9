@@ -218,7 +218,7 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   staging path now builds `build-x86_64-builtin/src/winemetal/unix/winemetal_dxmt9.so`
   before copying it, but manual installs must do the same or new env filters
   will not exist in the active Wine provider. The sidecar also has a
-  `--min-free-mb N` / `DXMT_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB` launch guard
+  `--min-free-mb N` / `DXMT9_3DMARK05_SYSTEM_TRACE_MIN_FREE_MB` launch guard
   because normal Metal System Trace bundles can be large; the default is
   `4096` after a 10s all-processes 3DMark05 trace failed during Instruments
   trim with about `2.4GiB` free. Dry-runs print the free-space decision without
@@ -252,7 +252,7 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   restore paths use same-directory temp files plus `mv`, not in-place `cp`
   overwrites; this avoids stale macOS code-signing vnode/cache state that can
   kill Rosetta Wine with `SIGKILL (Code Signature Invalid)`. Use it for
-  Wine/D3D9 `.gputrace` diagnostics when `DXMT_METAL_CAPTURE_FRAME/PATH`
+  Wine/D3D9 `.gputrace` diagnostics when `DXMT9_METAL_CAPTURE_FRAME/PATH`
   reports `Capture layer is not inserted`. 3DMark05 command lines are still
   rejected by default because an inserted capture layer is a diagnostic/Xcode
   counter route, not a normal FPS sample; pass `--allow-3dmark05` or set
@@ -394,14 +394,14 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   with `--dump-color-attachment-enc`: the first matching after-draw dump ends
   the current render encoder, so the next draw can move to `enc+1` while the
   command index remains the more useful local identifier.
-  For gputrace runs, the wrapper now sets `DXMT_METAL_CAPTURE_FRAME/PATH`
+  For gputrace runs, the wrapper now sets `DXMT9_METAL_CAPTURE_FRAME/PATH`
   without `MTL_CAPTURE_ENABLED=1` by default because that Apple capture-layer
   env has reproduced 3DMark05 black-screen startup with draw/present counters
-  at zero. Use `DXMT_3DMARK05_SET_MTL_CAPTURE_ENABLED=1` only for deliberate
+  at zero. Use `DXMT9_3DMARK05_SET_MTL_CAPTURE_ENABLED=1` only for deliberate
   capture-layer experiments. File `.gputrace` runs now preflight the Wine
   child before launch and fail early when both `wine.real` and
   `wine-preloader` lack `MetalCaptureEnabled`; set
-  `DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1` only for an intentional late
+  `DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1` only for an intentional late
   `Capture layer is not inserted` diagnostic. Use
   `--xcode-developer-tools-capture` or
   `--metal-capture-destination developerTools` only for an explicit
