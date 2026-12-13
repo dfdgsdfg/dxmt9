@@ -60,7 +60,7 @@ constexpr std::array kFamilies{
 
 struct ShadowSnapshot {
   std::vector<std::uint8_t> values;
-  std::array<std::uint64_t, 4> dirtyWords;
+  decltype(ConstShadow::dirtyWords) dirtyWords;
   std::uint32_t dirtyStart;
   std::uint32_t dirtyEnd;
 };

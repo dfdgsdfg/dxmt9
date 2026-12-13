@@ -3,6 +3,8 @@
  * and IDirect3DSwapChain9Ex (the non-resource families). */
 
 #include "d3d9_pe_device_child.hpp"
+#include "d3d9_pe_hot_child_header.hpp"
+#include "d3d9_pe_hot_knobs.hpp"
 #include "d3d9_pe_query_stall.hpp"
 #include "d3d9_pe_validated_object_writer.hpp"
 #include "d3d9_pe_com_cache.hpp"
@@ -50,8 +52,7 @@ static void dxmt9DeviceDebugLogImpl(const char* fmt, ...) noexcept {
 }
 
 static inline bool dxmt9DeviceDebugLogEnabled() noexcept {
-  static const bool enabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug);
-  return enabled;
+  return dxmt9::d3d9::pe::dxmt9PeHotDebugLogEnabledDirect();
 }
 
 #define dxmt9DeviceDebugLog(...)               \
@@ -83,7 +84,7 @@ static bool isChildStateBlockRecording(D3D9PeStateBlockContext* recorder) {
  */
 
 class D3D9VertexDeclImpl final : public IDirect3DVertexDeclaration9 {
-  ULONG refs_ = 1;
+  dxmt9::d3d9::pe::PeHotChildHeader hot_{};
   D9CVertexDecl* d_;
   IDirect3DDevice9* device_;
   [[maybe_unused]] D3D9PeShaderDeclarationContext* context_;
@@ -93,8 +94,14 @@ public:
   D3D9VertexDeclImpl(D9CVertexDecl* d, IDirect3DDevice9* device,
                      D3D9PeShaderDeclarationContext* recorder)
       : d_(d), device_(device), context_(recorder) {
+    dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DVertexDeclaration9*>(this), &hot_);
+    hot_.ownerDevice = device;
+    hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(d_, dxmt9c_vdecl_get_wire_identity, wireObject_);
+    hot_.wire = wireObject_;
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPeVertexDeclVtable,
+                                           static_cast<IDirect3DVertexDeclaration9*>(this));
   }
   ~D3D9VertexDeclImpl() {
     dxmt9c_vdecl_release(d_);
@@ -105,9 +112,9 @@ public:
   IDirect3DDevice9* ownerDevice() const { return device_; }
   const dxmt9::d3d9::pe::DeclarationRef& wireObject() const { return wireObject_; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++hot_.refs; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --refs_;
+    ULONG r = --hot_.refs;
     if (!r) delete this;
     return r;
   }

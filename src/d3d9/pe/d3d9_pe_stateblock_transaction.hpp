@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -260,8 +262,8 @@ public:
     template <typename Fn>
       requires std::is_nothrow_invocable_v<Fn&&, StateBlockRecorded::Writer&>
     bool withWriter(Fn&& fn) noexcept {
-      if (!static_cast<bool>(*this)) return false;
-      auto writer = owner_->recorded_.writer();
+      if (!static_cast<bool>(*this) || !owner_->recorded_) return false;
+      auto writer = owner_->recorded_->writer();
       std::forward<Fn>(fn)(writer);
       return true;
     }
@@ -285,13 +287,20 @@ public:
     return recordingCapability().withWriter(std::forward<Fn>(fn));
   }
 
-  const StateBlockRecorded& recordedSnapshot() const noexcept { return recorded_.snapshot(); }
+  const StateBlockRecorded& recordedSnapshot() const noexcept {
+    return (recorded_ ? *recorded_ : emptyRecorded()).snapshot();
+  }
 
   // Reset owns candidate cleanup while the phase is not Recording; this is
   // deliberately separate from the issued recording capability.
-  void clearRecordedCandidateForReset() noexcept { recorded_.writer().constants().clearForBegin(); }
+  void clearRecordedCandidateForReset() noexcept {
+    if (recorded_) recorded_->writer().constants().clearForBegin();
+  }
 
   PeStateBlockPhase phase() const noexcept { return phase_; }
+  __attribute__((always_inline)) bool isIdle() const noexcept {
+    return phase_ == PeStateBlockPhase::Idle;
+  }
   bool isRecording() const noexcept { return phase_ == PeStateBlockPhase::Recording; }
   bool isInsideEnd() const noexcept { return phase_ == PeStateBlockPhase::EndPublication; }
   bool isPoisoned() const noexcept { return phase_ == PeStateBlockPhase::Poisoned; }
@@ -319,6 +328,13 @@ public:
     if (!epoch.valid) {
       poison(std::forward<Release>(release));
       return false;
+    }
+    if (!recorded_) {
+      recorded_.reset(new (std::nothrow) StateBlockRecorded());
+      if (!recorded_) {
+        poison(std::forward<Release>(release));
+        return false;
+      }
     }
     if (plan.candidateEffect() == PeStateBlockCandidateEffect::Discard)
       discardRecorded(std::forward<Release>(release));
@@ -559,10 +575,16 @@ private:
     return plan;
   }
 
+  static const StateBlockRecorded& emptyRecorded() noexcept {
+    static const StateBlockRecorded kEmpty{};
+    return kEmpty;
+  }
+
   template <typename Release>
   void discardRecorded(Release&& release) noexcept {
-    recorded_.snapshot().forEachOwnedComRef(release);
-    recorded_.writer().clear();
+    if (!recorded_) return;
+    recorded_->snapshot().forEachOwnedComRef(release);
+    recorded_->writer().clear();
   }
   template <typename Ref, typename Retain>
     requires std::is_nothrow_invocable_v<Retain&, Ref>
@@ -607,7 +629,8 @@ private:
 
   PeStateBlockPhase phase_ = PeStateBlockPhase::Idle;
   std::uint64_t recordingEpoch_ = 0u;
-  StateBlockRecorded recorded_{};
+  // Cold ~50 KB recording table lazily allocated only on BeginStateBlock.
+  std::unique_ptr<StateBlockRecorded> recorded_{};
   std::array<StateBlockTextureRef, kPeTextureSlots> stagedTextures_{};
   std::uint32_t stagedTextureMask_ = 0u;
   std::array<StateBlockStreamSourceValue, D9C_DRAW_PACKET_MAX_STREAMS> stagedStreams_{};

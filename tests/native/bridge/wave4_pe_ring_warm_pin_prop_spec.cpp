@@ -1,5 +1,7 @@
-#include "pe/d3d9_pe_semantic_owner.hpp"
+#include "pe/d3d9_pe_hot_child_header.hpp"
 #include "pe/d3d9_pe_producer.hpp"
+#include "pe/d3d9_pe_semantic_owner.hpp"
+#include "pe/d3d9_pe_stateblock_transaction.hpp"
 #include "provider/device_c_chunk_validate.hpp"
 #include "provider/device_c_warm_pin_cache.hpp"
 
@@ -100,7 +102,7 @@ D9CCommandChunkProducerIdentity makeTestProducerIdentity() noexcept {
 // Property 1: SplitFixed* shadow layout & live-vs-pending differential oracle
 // ---------------------------------------------------------------------------
 void testSplitFixedShadowProperty() {
-  static_assert(sizeof(PeHotStateShadow) == 23344u);
+  static_assert(sizeof(PeHotStateShadow) == 5952u);
   static_assert(sizeof(PendingRenderStateTableView) == sizeof(void*));
   static_assert(sizeof(PendingTssTableView) == sizeof(void*));
   static_assert(sizeof(PendingSamplerStateTableView) == sizeof(void*));
@@ -599,6 +601,224 @@ void testFfpAndUpSinglePassDifferential() {
         "FFP + DrawPrimitiveUP + DrawIndexedPrimitiveUP match SparseStatePlan byte-for-byte");
 }
 
+// ---------------------------------------------------------------------------
+// Property 5: Stages 1-3 PE Hot-Path Diet (pendingCategoryMask_, sized
+// PeConstShadowBlock + single-scan PeConstDirtySummary, lazy StateBlockRecorded
+// / transforms_, and PeHotChildHeader vtable-guarded inline bind & ref swap)
+// ---------------------------------------------------------------------------
+void testPeHotPathDietAndInlineBindProperty() {
+  // 5A. Structural footprint assertions proving hot/cold separation.
+  static_assert(sizeof(PeConstShadowBlock) < 9200u,
+                "PeConstShadowBlock must use right-sized inline storage (<9.2 KB)");
+  static_assert(sizeof(PeStateBlockTransactionState) < 1024u,
+                "PeStateBlockTransactionState must heap-allocate cold ~50 KB StateBlockRecorded");
+
+  // 5B. Randomized pendingCategoryMask_ exactness across Transition, partial
+  //     Consumer accepts, lazy transforms_, and value copy/move.
+  {
+    PeHotStateShadow shadow;
+    std::mt19937 rng(0x5A17C0DEu);
+    for (int step = 0; step < 500; ++step) {
+      const int op = static_cast<int>(rng() % 14);
+      switch (op) {
+        case 0:
+          (void)shadow.transition().trySetRenderStateFast(
+              renderStateSlotKey(static_cast<std::uint32_t>(rng() % 32u)),
+              static_cast<std::uint32_t>(rng()), D9C_DRAW_PACKET_MAX_RENDER_STATES);
+          break;
+        case 1:
+          (void)shadow.transition().trySetTextureStageStateFast(
+              textureStageIndexKey(static_cast<std::uint32_t>(rng() % 4u)),
+              textureStageStateTypeKey(1u + static_cast<std::uint32_t>(rng() % 10u)),
+              static_cast<std::uint32_t>(rng()), D9C_DRAW_PACKET_MAX_TSS);
+          break;
+        case 2:
+          (void)shadow.transition().trySetSamplerStateFast(
+              SamplerIndex::fromRaw(static_cast<std::uint32_t>(rng() % 8u)),
+              SamplerStateType::fromRaw(1u + static_cast<std::uint32_t>(rng() % 12u)),
+              static_cast<std::uint32_t>(rng()), D9C_DRAW_PACKET_MAX_SAMPLER);
+          break;
+        case 3:
+          shadow.transition().bindTexture(static_cast<std::uint32_t>(rng() % 8u), []() noexcept {});
+          break;
+        case 4:
+          shadow.transition().bindRenderTarget(static_cast<std::uint32_t>(rng() % 4u),
+                                               []() noexcept {});
+          break;
+        case 5: {
+          D9CMatrix m = identityTransformMatrix();
+          m.m[12] = static_cast<float>(step);
+          shadow.transition().setTransform(transformStateKey(kD3dTsWorld), m);
+          break;
+        }
+        case 6:
+          shadow.transition().setViewport(D9CViewport{0u, 0u, 640u, 480u, 0.0f, 1.0f});
+          break;
+        case 7:
+          shadow.consume().acceptRenderTarget(static_cast<std::uint32_t>(rng() % 4u));
+          break;
+        case 8:
+          shadow.consume().acceptTexture(static_cast<std::uint32_t>(rng() % 8u));
+          break;
+        case 9:
+          shadow.consume().acceptAllRenderStates();
+          break;
+        case 10:
+          shadow.consume().acceptAllTextureStageStates();
+          break;
+        case 11:
+          shadow.consume().acceptAllSamplerStates();
+          break;
+        case 12:
+          shadow.consume().acceptAllTransforms();
+          break;
+        case 13:
+          shadow.consume().clearPendingHotState();
+          break;
+      }
+      check(shadow.pendingCategoryMask() == shadow.computeExactPendingCategoryMask(),
+            "pendingCategoryMask_ must exactly equal recomputed pending category bits");
+      check(shadow.hasPendingHotState() == (shadow.computeExactPendingCategoryMask() != 0u),
+            "hasPendingHotState() matches exact category mask");
+    }
+    // Deep-copy preservation of lazy transforms_
+    PeHotStateShadow copy = shadow;
+    check(copy.pendingCategoryMask() == shadow.pendingCategoryMask(),
+          "Copied PeHotStateShadow preserves pendingCategoryMask_");
+  }
+
+  // 5C. Sized PeConstShadowBlock + single-scan PeConstDirtySummary + UMA batch
+  //     clear preserving dirty registers >= boundMaxConstF.
+  {
+    PeConstShadowBlock consts;
+    std::array<float, 4> lowVal{1.0f, 2.0f, 3.0f, 4.0f};
+    std::array<float, 4> highVal{5.0f, 6.0f, 7.0f, 8.0f};
+    ValidatedConstWrite<16u>::withCheckedRange<256u>(
+        4u, 1u, lowVal.data(), [&](const auto& w) { w.applyLive(consts.vsConstF); }, [] {}, [] {});
+    ValidatedConstWrite<16u>::withCheckedRange<256u>(
+        64u, 1u, highVal.data(), [&](const auto& w) { w.applyLive(consts.vsConstF); }, [] {},
+        [] {});
+    const auto summary = consts.computeDirtySummary(/*vsFloatLimit=*/32u, /*psFloatLimit=*/32u);
+    check(summary.ranges[0].active && summary.ranges[0].start == 4u && summary.ranges[0].end == 5u,
+          "Single-scan PeConstDirtySummary computes tight range strictly below limit");
+    // Batch-clear bank [0..32) without losing dirty reg 64 >= limit!
+    const bool needsRecompute = consts.vsConstF.clearDirtyBitsNoRecompute(0u, 32u);
+    check(needsRecompute, "Clearing low range while high dirty exists requests recompute");
+    consts.vsConstF.recomputeDirtyBounds();
+    check(consts.vsConstF.dirty() && consts.vsConstF.dirtyStart == 64u &&
+              consts.vsConstF.dirtyEnd == 65u,
+          "UMA batch clear + recomputeDirtyBounds preserves dirty regs >= limit");
+    // Verify copy preserves right-sized inline buffers
+    PeConstShadowBlock constsCopy = consts;
+    check(constsCopy.vsConstF.values == consts.vsConstF.values,
+          "Copied PeConstShadowBlock preserves inline constant values");
+  }
+
+  // 5D. Lazy PeStateBlockTransactionState lifecycle & isIdle() single-branch.
+  {
+    PeStateBlockTransactionState tx;
+    check(tx.isIdle() && tx.writeAllowed() && !tx.isRecording(), "Initial tx is Idle");
+    auto noopRelease = [](auto) noexcept {};
+    check(tx.beginAccepted(noopRelease), "BeginStateBlock lazily allocates StateBlockRecorded");
+    check(!tx.isIdle() && tx.isRecording(), "Tx transitions to Recording");
+    check(tx.withRecordingWriter([](auto& w) noexcept {
+      w.renderStates().set(renderStateSlotKey(7u), 123u);
+    }),
+          "Recording writer writes into lazily allocated StateBlockRecorded");
+    std::uint32_t recordedVal = 0u;
+    check(tx.recordedSnapshot().renderStates().get(renderStateSlotKey(7u), recordedVal) &&
+              recordedVal == 123u,
+          "Recorded snapshot exposes lazily written RS");
+    tx.discardAll(noopRelease);
+    check(!tx.isIdle() && !tx.writeAllowed(), "Teardown enters Terminal");
+  }
+
+  // 5E. PeHotChildHeader layout, vtable-guarded inline validation & non-virtual
+  //     refcount swap (matching PeHotPathDietAndInlineBind.tla Contract 3).
+  {
+    struct MockComInterface {
+      virtual ~MockComInterface() = default;
+      virtual std::uint32_t AddRef() noexcept = 0;
+      virtual std::uint32_t Release() noexcept = 0;
+    };
+    struct MockNativeChild final : public MockComInterface {
+      PeHotChildHeader hot_{};
+      std::uint32_t* virtualReleaseCalls = nullptr;
+      bool* destroyedFlag = nullptr;
+
+      MockNativeChild(IDirect3DDevice9* dev, std::uint64_t objId, std::uint16_t maxConstF,
+                      bool indexed, std::uint32_t* relCalls, bool* destroyed)
+          : virtualReleaseCalls(relCalls), destroyedFlag(destroyed) {
+        verifyHotChildLayout(static_cast<MockComInterface*>(this), &hot_);
+        hot_.ownerDevice = dev;
+        hot_.maxConstF = maxConstF;
+        hot_.flags = indexed ? PeHotChildHeader::kFlagIndexedFloat : 0u;
+        hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_SHADER);
+        hot_.wire.object = this;
+        hot_.wire.identity = {
+            .kind = D9C_CHUNK_HANDLE_KIND_SHADER,
+            .generation = 1u,
+            .objectId = objId,
+        };
+      }
+      std::uint32_t AddRef() noexcept override { return ++hot_.refs; }
+      std::uint32_t Release() noexcept override {
+        if (virtualReleaseCalls) ++(*virtualReleaseCalls);
+        const std::uint32_t r = --hot_.refs;
+        if (r == 0u && destroyedFlag) *destroyedFlag = true;
+        return r;
+      }
+    };
+    struct MockForeignChild final : public MockComInterface {
+      std::uint32_t AddRef() noexcept override { return 1u; }
+      std::uint32_t Release() noexcept override { return 1u; }
+    };
+
+    std::atomic<const void*> testVtable{nullptr};
+    auto* const fakeDevA = reinterpret_cast<IDirect3DDevice9*>(std::uintptr_t{0x1000u});
+    auto* const fakeDevB = reinterpret_cast<IDirect3DDevice9*>(std::uintptr_t{0x2000u});
+    std::uint32_t relCalls1 = 0u, relCalls2 = 0u;
+    bool destroyed1 = false, destroyed2 = false;
+    MockNativeChild obj1(fakeDevA, 101u, 48u, true, &relCalls1, &destroyed1);
+    MockNativeChild obj2(fakeDevA, 102u, 16u, false, &relCalls2, &destroyed2);
+    MockNativeChild wrongDev(fakeDevB, 103u, 8u, false, nullptr, nullptr);
+    MockForeignChild foreign;
+
+    publishHotChildVtable(testVtable, static_cast<MockComInterface*>(&obj1));
+    // Foreign and wrong-device objects MUST fail fast validation!
+    check(tryFastValidateHotChild(static_cast<MockComInterface*>(&foreign), testVtable, fakeDevA,
+                                  D9C_CHUNK_HANDLE_KIND_SHADER) == nullptr,
+          "Foreign COM wrapper must fail vtable-guarded fast validation");
+    check(tryFastValidateHotChild(static_cast<MockComInterface*>(&wrongDev), testVtable, fakeDevA,
+                                  D9C_CHUNK_HANDLE_KIND_SHADER) == nullptr,
+          "Wrong-device wrapper must fail ownerDevice fast validation");
+
+    auto* hdr1 = tryFastValidateHotChild(static_cast<MockComInterface*>(&obj1), testVtable,
+                                         fakeDevA, D9C_CHUNK_HANDLE_KIND_SHADER);
+    auto* hdr2 = tryFastValidateHotChild(static_cast<MockComInterface*>(&obj2), testVtable,
+                                         fakeDevA, D9C_CHUNK_HANDLE_KIND_SHADER);
+    check(hdr1 != nullptr && hdr1->maxConstF == 48u && hdr1->indexedFloat(),
+          "Fast validation reads shader constMeta in 1 pass");
+    check(hdr2 != nullptr && hdr2->maxConstF == 16u && !hdr2->indexedFloat(),
+          "Fast validation reads non-indexed shader constMeta in 1 pass");
+
+    MockComInterface* slot = nullptr;
+    // Bind obj1: refs 1 -> 2, 0 virtual Release calls
+    swapHotChildRef(slot, static_cast<MockComInterface*>(&obj1), hdr1, testVtable);
+    check(slot == &obj1 && obj1.hot_.refs == 2u && relCalls1 == 0u,
+          "swapHotChildRef increments refs inline without virtual AddRef");
+    // Swap to obj2 while app still holds obj1: obj1 refs 2 -> 1 with 0 virtual Release calls!
+    swapHotChildRef(slot, static_cast<MockComInterface*>(&obj2), hdr2, testVtable);
+    check(slot == &obj2 && obj1.hot_.refs == 1u && relCalls1 == 0u && obj2.hot_.refs == 2u,
+          "swapHotChildRef decrements refs > 1 inline with ZERO virtual Release calls");
+    // App releases obj2 (refs 2 -> 1), then device unbinds obj2: MUST hit virtual Release (1 -> 0)!
+    obj2.hot_.refs = 1u;
+    swapHotChildRef(slot, static_cast<MockComInterface*>(nullptr), nullptr, testVtable);
+    check(slot == nullptr && obj2.hot_.refs == 0u && relCalls2 == 1u && destroyed2,
+          "swapHotChildRef invokes virtual Release when last ref drops 1 -> 0");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -606,6 +826,7 @@ int main() {
   testWarmPinCacheProperty();
   testPayloadFirstAndPrevalidatedProperty();
   testFfpAndUpSinglePassDifferential();
+  testPeHotPathDietAndInlineBindProperty();
   std::cout << "wave4_pe_ring_warm_pin_prop_spec passed (" << gChecks << " checks)\n";
   return 0;
 }

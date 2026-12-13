@@ -7,6 +7,8 @@
 #include "d3d9_pe_autogen_mipmap.hpp"
 #include "d3d9_pe_child_scopes.hpp"
 #include "d3d9_pe_child_validation.hpp"
+#include "d3d9_pe_hot_child_header.hpp"
+#include "d3d9_pe_hot_knobs.hpp"
 #include "d3d9_pe_validated_object_writer.hpp"
 
 #include "d3d9_pe_level_surface_cache.hpp"
@@ -84,8 +86,7 @@ static void dxmt9DeviceDebugLogImpl(const char* fmt, ...) noexcept {
 }
 
 static inline bool dxmt9DeviceDebugLogEnabled() noexcept {
-  static const bool enabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug);
-  return enabled;
+  return dxmt9::d3d9::pe::dxmt9PeHotDebugLogEnabledDirect();
 }
 
 #define dxmt9DeviceDebugLog(...)               \
@@ -1244,7 +1245,7 @@ public:
  */
 
 class D3D9TextureImpl final : public IDirect3DTexture9 {
-  ULONG refs_ = 1;
+  dxmt9::d3d9::pe::PeHotChildHeader hot_{};
   D9CTexture* t_;
   IDirect3DDevice9* device_;
   D3D9PeSurfaceTextureContext* context_;
@@ -1292,12 +1293,21 @@ public:
         levelCount_(seededLevelCount != 0u ? seededLevelCount
                                            : (t_ ? dxmt9c_texture_get_level_count(t_) : 0u)),
         autogenState_(level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) {
+    dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DBaseTexture9*>(this), &hot_);
+    hot_.ownerDevice = device;
+    hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_TEXTURE);
+    hot_.flags = (level0DescValid_ && (level0Desc_.usage & D3DUSAGE_AUTOGENMIPMAP) != 0u)
+                     ? dxmt9::d3d9::pe::PeHotChildHeader::kFlagAutogenMip
+                     : 0u;
     publishTextureVtable(texture2dVtable, static_cast<IDirect3DBaseTexture9*>(this));
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPeTexture2DVtable,
+                                           static_cast<IDirect3DBaseTexture9*>(this));
     if (device_) {
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
     }
     dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_);
+    hot_.wire = wireObject_;
     trackDefaultPoolResource(context_, defaultPoolTracked_,
                              level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
   }
@@ -1323,9 +1333,9 @@ public:
   const dxmt9::d3d9::pe::TextureRef& wireObject() const { return wireObject_; }
   PeAutogenMipmapState& autogenState() noexcept { return autogenState_; }
 
-  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++refs_; }
+  ULONG STDMETHODCALLTYPE AddRef() noexcept override { return ++hot_.refs; }
   ULONG STDMETHODCALLTYPE Release() noexcept override {
-    ULONG r = --refs_;
+    ULONG r = --hot_.refs;
     if (!r) delete this;
     return r;
   }

@@ -347,7 +347,7 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
       params.primitiveCount = stagedInput.draw.primitiveCount;
       return addChunkContextSections(currentChunkContext(), recorderState_.peState,
                                      recorderState_.peBindingView, params,
-                                     recorderState_.peSparseScratch, destinationSparse);
+                                     recorderState_.sparseScratch(), destinationSparse);
     }
   };
   const auto rebaseInputView = [&]() noexcept { return rebase(); };
@@ -1983,43 +1983,40 @@ HRESULT D3D9DeviceImpl::drainOversizedPendingStateAsApplyStateRecords() {
   // visits its bitmap from the lowest set bit and its rows in order.
   // appendPlainSection does not enforce ordering for these four categories,
   // but emitting them out of order would still change the wire shape.
+  auto& sparseScratch = recorderState_.sparseScratch();
   auto renderStates = recorderState_.peState.pendingRenderStatesTyped();
   while (!renderStates.empty()) {
     const std::size_t n =
-        recorderState_.peState.prepareRenderStateBatch(recorderState_.peSparseScratch.renderStates);
+        recorderState_.peState.prepareRenderStateBatch(sparseScratch.renderStates);
     const HRESULT hr = appendSingleCategoryApplyState([&] {
-      recorderState_.peSparseState.renderStates =
-          std::span(recorderState_.peSparseScratch.renderStates).first(n);
+      recorderState_.peSparseState.renderStates = std::span(sparseScratch.renderStates).first(n);
     });
     if (FAILED(hr)) return hr;
   }
   auto textureStageStates = recorderState_.peState.pendingTssTyped();
   while (!textureStageStates.empty()) {
-    const std::size_t n = recorderState_.peState.prepareTextureStageStateBatch(
-        recorderState_.peSparseScratch.textureStageStates);
+    const std::size_t n =
+        recorderState_.peState.prepareTextureStageStateBatch(sparseScratch.textureStageStates);
     const HRESULT hr = appendSingleCategoryApplyState([&] {
       recorderState_.peSparseState.textureStageStates =
-          std::span(recorderState_.peSparseScratch.textureStageStates).first(n);
+          std::span(sparseScratch.textureStageStates).first(n);
     });
     if (FAILED(hr)) return hr;
   }
   auto samplerStates = recorderState_.peState.pendingSamplerStatesTyped();
   while (!samplerStates.empty()) {
-    const std::size_t n = recorderState_.peState.prepareSamplerStateBatch(
-        recorderState_.peSparseScratch.samplerStates);
+    const std::size_t n =
+        recorderState_.peState.prepareSamplerStateBatch(sparseScratch.samplerStates);
     const HRESULT hr = appendSingleCategoryApplyState([&] {
-      recorderState_.peSparseState.samplerStates =
-          std::span(recorderState_.peSparseScratch.samplerStates).first(n);
+      recorderState_.peSparseState.samplerStates = std::span(sparseScratch.samplerStates).first(n);
     });
     if (FAILED(hr)) return hr;
   }
   auto transforms = recorderState_.peState.pendingTransformsTyped();
   while (!transforms.empty()) {
-    const std::size_t n =
-        recorderState_.peState.prepareTransformBatch(recorderState_.peSparseScratch.transforms);
+    const std::size_t n = recorderState_.peState.prepareTransformBatch(sparseScratch.transforms);
     const HRESULT hr = appendSingleCategoryApplyState([&] {
-      recorderState_.peSparseState.transforms =
-          std::span(recorderState_.peSparseScratch.transforms).first(n);
+      recorderState_.peSparseState.transforms = std::span(sparseScratch.transforms).first(n);
     });
     if (FAILED(hr)) return hr;
   }
@@ -2060,7 +2057,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
 
-  const bool faultsEnabled = dxmt9PeRecorderFaultsEnabled();
+  const bool faultsEnabled = dxmt9::d3d9::pe::dxmt9PeHotRecorderFaultsEnabledDirect();
   const bool isIndexed = recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE;
   const bool isUp = recordType == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
                     recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP;
@@ -2098,12 +2095,18 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       }
     }
 
+    // Single-scan dirty constant summary: computed ONCE per draw and threaded
+    // through UMA staging, wide-run splitting, byte estimation, and direct draw
+    // packet emission (replacing up to 5 redundant dirtyRangeBelow() scans).
+    PeConstDirtySummary dirtySummary =
+        recorderState_.peConsts.computeDirtySummary(vsFloatLimit, psFloatLimit);
     std::array<D9CCommandChunkWireUmaConstBank, dxmt9::d3d9::kUmaMaxBanksPerDraw> umaBanks{};
     std::uint32_t umaBankCount = 0u;
     std::uint64_t savedUmaCursor = semanticRecorderState_->sharedConstRingAlloc.writeCursor;
     bool vsUsedUma = false;
     bool psUsedUma = false;
-    if (semanticRecorderState_->sharedConstRingActive &&
+    if ((dirtySummary.ranges[0].active || dirtySummary.ranges[3].active) &&
+        semanticRecorderState_->sharedConstRingActive &&
         semanticRecorderState_->sharedConstRingHeader != nullptr &&
         __atomic_load_n(&semanticRecorderState_->sharedConstRingHeader->failStop,
                         __ATOMIC_ACQUIRE) == 0u) {
@@ -2111,11 +2114,10 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
       std::byte* const constRingData = semanticRecorderState_->sharedConstRingData;
       auto& constAlloc = semanticRecorderState_->sharedConstRingAlloc;
       auto stageUmaStageBanks = [&](const ConstShadow& shadow, std::uint16_t stage,
-                                    std::uint32_t limit, bool indexedFloat) noexcept -> bool {
-        if (limit == 0u) return false;
-        std::uint32_t dStart = 0u;
-        std::uint32_t dEnd = 0u;
-        if (!shadow.dirtyRangeBelow(limit, dStart, dEnd)) return false;
+                                    std::uint32_t summaryIdx, std::uint32_t limit,
+                                    bool indexedFloat) noexcept -> bool {
+        const auto& rng = dirtySummary.ranges[summaryIdx];
+        if (!rng.active) return false;
         if (indexedFloat) {
           const std::uint32_t alignedSpan =
               dxmt9::d3d9::umaBankAlignedSpan(stage, dxmt9::d3d9::kUmaFlatBank);
@@ -2141,12 +2143,13 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
               .regCount = static_cast<std::uint16_t>(flatRegs),
               .reserved = 0u,
           };
+          dirtySummary.clearBank(summaryIdx);
           return true;
         }
         const std::uint64_t stageSavedCursor = constAlloc.writeCursor;
         const std::uint32_t stageSavedCount = umaBankCount;
-        const std::uint32_t firstBank = dxmt9::d3d9::umaBankForReg(stage, dStart);
-        const std::uint32_t lastBank = dxmt9::d3d9::umaBankForReg(stage, dEnd - 1u);
+        const std::uint32_t firstBank = dxmt9::d3d9::umaBankForReg(stage, rng.start);
+        const std::uint32_t lastBank = dxmt9::d3d9::umaBankForReg(stage, rng.end - 1u);
         for (std::uint32_t b = firstBank; b <= lastBank; ++b) {
           const std::uint32_t bStart = dxmt9::d3d9::umaBankStartReg(stage, b);
           const std::uint32_t bRegs = dxmt9::d3d9::umaBankRegCount(stage, b);
@@ -2181,29 +2184,40 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
               .reserved = 0u,
           };
         }
-        return umaBankCount > stageSavedCount;
+        if (umaBankCount > stageSavedCount) {
+          dirtySummary.clearBank(summaryIdx);
+          return true;
+        }
+        return false;
       };
-      vsUsedUma = stageUmaStageBanks(recorderState_.peConsts.vsConstF, 0u, vsFloatLimit,
-                                     semanticRecorderState_->boundVsIndexedFloat);
-      psUsedUma = stageUmaStageBanks(recorderState_.peConsts.psConstF, 1u, psFloatLimit,
-                                     semanticRecorderState_->boundPsIndexedFloat);
+      if (dirtySummary.ranges[0].active) {
+        vsUsedUma = stageUmaStageBanks(recorderState_.peConsts.vsConstF, 0u, 0u, vsFloatLimit,
+                                       semanticRecorderState_->boundVsIndexedFloat);
+      }
+      if (dirtySummary.ranges[3].active) {
+        psUsedUma = stageUmaStageBanks(recorderState_.peConsts.psConstF, 1u, 3u, psFloatLimit,
+                                       semanticRecorderState_->boundPsIndexedFloat);
+      }
     }
 
     const std::uint32_t inlineVsFloatLimit = vsUsedUma ? 0u : vsFloatLimit;
     const std::uint32_t inlinePsFloatLimit = psUsedUma ? 0u : psFloatLimit;
+    const bool vsNeedsWideSplit = dirtySummary.ranges[0].active &&
+                                  (dirtySummary.ranges[0].end - dirtySummary.ranges[0].start) >=
+                                      48u &&
+                                  dirtySummary.ranges[0].end <= 256u;
+    const bool psNeedsWideSplit = dirtySummary.ranges[3].active &&
+                                  (dirtySummary.ranges[3].end - dirtySummary.ranges[3].start) >=
+                                      48u &&
+                                  dirtySummary.ranges[3].end <= 256u;
     // Phase 1B: Split wide disjoint VS/PS float constant bounding boxes using
-    // the exact dirtyWords[4] bitmap when a clean gap >= 16 registers separates
+    // the exact dirtyWords bitmap when a clean gap >= 16 registers separates
     // leading dirty runs from the tail run, avoiding 10-25x wire amplification.
-    if (inlineVsFloatLimit != 0u || inlinePsFloatLimit != 0u) {
-      auto splitWideConstRuns = [&](ConstShadow& shadow, std::uint32_t limit,
+    if (__builtin_expect(vsNeedsWideSplit || psNeedsWideSplit, 0)) {
+      auto splitWideConstRuns = [&](ConstShadow& shadow, std::uint32_t summaryIdx,
+                                    std::uint32_t limit,
                                     dxmt9::d3d9::pe::PeSemanticProducerKind constProducer,
                                     std::uint32_t constRecordType) noexcept -> HRESULT {
-        std::uint32_t boundStart = 0u;
-        std::uint32_t boundEnd = 0u;
-        if (!shadow.dirtyRangeBelow(limit, boundStart, boundEnd) ||
-            (boundEnd - boundStart) < 48u || boundEnd > 256u) {
-          return S_OK;
-        }
         // Extract contiguous dirty runs strictly below limit (merging gaps < 16 registers).
         struct Run {
           std::uint32_t start = 0u;
@@ -2214,19 +2228,19 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
         std::uint32_t curStart = 0xffffffffu;
         std::uint32_t curEnd = 0u;
         const std::uint32_t capped = std::min<std::uint32_t>(limit, 256u);
-        const std::uint32_t lastWord = (capped - 1u) >> 6u;
+        const std::uint32_t lastWord = (capped - 1u) >> ConstShadow::kDirtyWordShift;
         for (std::uint32_t w = 0u; w <= lastWord; ++w) {
-          std::uint64_t bits = shadow.dirtyWords[w];
+          ConstShadow::DirtyWord bits = shadow.dirtyWords[w];
           if (w == lastWord) {
-            const std::uint32_t rem = ((capped - 1u) & 63u) + 1u;
-            if (rem < 64u) {
-              bits &= (std::uint64_t{1} << rem) - 1u;
+            const std::uint32_t rem = ((capped - 1u) & ConstShadow::kDirtyWordMask) + 1u;
+            if (rem < ConstShadow::kDirtyWordBits) {
+              bits &= (ConstShadow::DirtyWord{1} << rem) - 1u;
             }
           }
           while (bits != 0u) {
-            const std::uint32_t bit = static_cast<std::uint32_t>(__builtin_ctzll(bits));
+            const std::uint32_t bit = static_cast<std::uint32_t>(std::countr_zero(bits));
             bits &= bits - 1u;
-            const std::uint32_t reg = w * 64u + bit;
+            const std::uint32_t reg = (w << ConstShadow::kDirtyWordShift) + bit;
             if (curStart == 0xffffffffu) {
               curStart = reg;
               curEnd = reg + 1u;
@@ -2253,6 +2267,7 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
         if (runCount < 2u) return S_OK;
         const auto maxRecs = maxPendingCommandRecords();
         const auto maxBytes = maxPendingCommandBytes();
+        bool emittedAny = false;
         // Emit leading runs [0 .. runCount-2] as compact constant records, leaving
         // only the tight final run [runCount-1] for inline const delta.
         for (std::uint32_t ri = 0u; ri + 1u < runCount; ++ri) {
@@ -2305,53 +2320,55 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
             return D3DERR_DEVICELOST;
           }
           semanticRecorderState_->cadenceBytes = frontier.payloadBytes;
+          emittedAny = true;
+        }
+        if (emittedAny) {
+          std::uint32_t ns = 0u;
+          std::uint32_t ne = 0u;
+          if (shadow.dirtyRangeBelow(limit, ns, ne)) {
+            dirtySummary.ranges[summaryIdx] = {ns, ne, true};
+          } else {
+            dirtySummary.clearBank(summaryIdx);
+          }
         }
         return S_OK;
       };
-      const HRESULT vsSplitHr =
-          inlineVsFloatLimit != 0u
-              ? splitWideConstRuns(recorderState_.peConsts.vsConstF, inlineVsFloatLimit,
-                                   dxmt9::d3d9::pe::PeSemanticProducerKind::VsFloatConstant,
-                                   D9C_COMMAND_RECORD_SET_VS_CONST_F)
-              : S_OK;
-      if (FAILED(vsSplitHr)) {
-        semanticRecorderState_->sharedConstRingAlloc.writeCursor = savedUmaCursor;
-        return vsSplitHr;
+      if (vsNeedsWideSplit) {
+        const HRESULT vsSplitHr = splitWideConstRuns(
+            recorderState_.peConsts.vsConstF, 0u, inlineVsFloatLimit,
+            dxmt9::d3d9::pe::PeSemanticProducerKind::VsFloatConstant,
+            D9C_COMMAND_RECORD_SET_VS_CONST_F);
+        if (FAILED(vsSplitHr)) {
+          semanticRecorderState_->sharedConstRingAlloc.writeCursor = savedUmaCursor;
+          return vsSplitHr;
+        }
       }
-      const HRESULT psSplitHr =
-          inlinePsFloatLimit != 0u
-              ? splitWideConstRuns(recorderState_.peConsts.psConstF, inlinePsFloatLimit,
-                                   dxmt9::d3d9::pe::PeSemanticProducerKind::PsFloatConstant,
-                                   D9C_COMMAND_RECORD_SET_PS_CONST_F)
-              : S_OK;
-      if (FAILED(psSplitHr)) {
-        semanticRecorderState_->sharedConstRingAlloc.writeCursor = savedUmaCursor;
-        return psSplitHr;
+      if (psNeedsWideSplit) {
+        const HRESULT psSplitHr = splitWideConstRuns(
+            recorderState_.peConsts.psConstF, 3u, inlinePsFloatLimit,
+            dxmt9::d3d9::pe::PeSemanticProducerKind::PsFloatConstant,
+            D9C_COMMAND_RECORD_SET_PS_CONST_F);
+        if (FAILED(psSplitHr)) {
+          semanticRecorderState_->sharedConstRingAlloc.writeCursor = savedUmaCursor;
+          return psSplitHr;
+        }
       }
     }
 
-    const bool anyConstDirty =
-        umaBankCount != 0u ||
-        recorderState_.peConsts.anyDirtyForLimits(inlineVsFloatLimit, inlinePsFloatLimit);
-    const std::size_t pendingConstBytes = [&]() noexcept -> std::size_t {
-      if (!anyConstDirty) return 0u;
-      std::size_t constBytes = umaBankCount * sizeof(D9CCommandChunkWireUmaConstBank);
-      const auto addConst = [&](const ConstShadow& s, std::uint32_t limit,
-                                std::size_t elem) noexcept {
-        std::uint32_t start = 0u;
-        std::uint32_t end = 0u;
-        if (s.dirtyRangeBelow(limit, start, end)) {
-          constBytes += static_cast<std::size_t>(end - start) * elem;
-        }
-      };
-      addConst(recorderState_.peConsts.vsConstF, inlineVsFloatLimit, 16u);
-      addConst(recorderState_.peConsts.vsConstI, 16u, 16u);
-      addConst(recorderState_.peConsts.vsConstB, 16u, 4u);
-      addConst(recorderState_.peConsts.psConstF, inlinePsFloatLimit, 16u);
-      addConst(recorderState_.peConsts.psConstI, 16u, 16u);
-      addConst(recorderState_.peConsts.psConstB, 16u, 4u);
-      return constBytes;
-    }();
+    const bool anyConstDirty = umaBankCount != 0u || dirtySummary.anyActive();
+    std::size_t pendingConstBytes = 0u;
+    if (anyConstDirty) {
+      pendingConstBytes = umaBankCount * sizeof(D9CCommandChunkWireUmaConstBank);
+      static constexpr std::uint8_t kElemBytes[D9C_DRAW_PACKET_CONST_DELTA_COUNT] = {
+          16u, 16u, 4u, 16u, 16u, 4u};
+      std::uint8_t m = dirtySummary.activeMask;
+      while (m != 0u) {
+        const std::uint32_t k = static_cast<std::uint32_t>(std::countr_zero(m));
+        m &= static_cast<std::uint8_t>(m - 1u);
+        const auto& r = dirtySummary.ranges[k];
+        pendingConstBytes += static_cast<std::size_t>(r.end - r.start) * kElemBytes[k];
+      }
+    }
     const std::size_t estDrawPayload = sizeof(D9CCommandChunkWireDrawHeader) + 128u +
                                        pendingConstBytes + upPayloads.upVertex.size() +
                                        upPayloads.upIndex.size();
@@ -2464,7 +2481,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
                   curUnretainedStreams, submittedIndexBufferKnown_, submittedIndexBufferWireValue_,
                   semanticRecorderState_->chunkRetainedIndexBuffer, sourceOrd, recordOrd, receipt,
                   upPayloads, inlineVsFloatLimit, inlinePsFloatLimit,
-                  std::span<const D9CCommandChunkWireUmaConstBank>(umaBanks.data(), umaBankCount));
+                  std::span<const D9CCommandChunkWireUmaConstBank>(umaBanks.data(), umaBankCount),
+                  attempt == 0 ? &dirtySummary : nullptr);
             });
         if (fastHr == S_OK) {
           semanticRecorderState_->chunkRetainedStreamMask |=

@@ -37,24 +37,23 @@ scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-sfiv-bench
 
 ### STALKER-specific worker tuning
 
-The STALKER CoP launcher defaults to `-max-threads 2` (one helper plus the
-calling thread) and `snd_targets 4` to mitigate X-Ray worker-thread spin and
-OpenAL voice contention under Rosetta 2:
+The STALKER CoP launcher defaults to unrestricted engine threads and unmodified
+preset `snd_targets` (32 voices on High), paired with OpenAL Soft (`wasapi`,
+`[eax] enable = false`, `stereo-encoding = basic`, `resampler = linear`):
 
 ```sh
 DXMT9_STKCOP_LANE=day DXMT9_STKCOP_PRESET=high DXMT9_STKCOP_VID_MODE=1280x720 \
   scripts/run_python.sh scripts/run_apps/run_experiment.py run app-d3d9-stkcop-bench
 ```
 
-These controls tune X-Ray engine helpers and audio channels, not dxmt9
-replay/encode threads. Set `DXMT9_STKCOP_EXTRA_ARGS=""` and/or
-`DXMT9_STKCOP_SND_TARGETS=""` to restore the unmodified preset baseline
-(high uses 32 audio targets and unthrottled engine workers).
+Optional overrides (`DXMT9_STKCOP_EXTRA_ARGS` and `DXMT9_STKCOP_SND_TARGETS`)
+tune X-Ray engine helpers and audio channels, not dxmt9 replay/encode threads.
 
 ### STALKER audio-controlled renderer lane
 
-To override the voice cap explicitly, set `DXMT9_STKCOP_SND_TARGETS` to an
-integer 4–32 (or empty to preserve the preset's 32 voices):
+To cap threads or voices explicitly (for example when testing legacy Creative
+`wrap_oal`), set `DXMT9_STKCOP_EXTRA_ARGS` and/or `DXMT9_STKCOP_SND_TARGETS`
+(4–32):
 
 ```sh
 DXMT9_STKCOP_EXTRA_ARGS='-max-threads 2' DXMT9_STKCOP_SND_TARGETS=16 \

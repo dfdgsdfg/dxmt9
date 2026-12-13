@@ -6,6 +6,7 @@
 // The recorder selector is used by bounded fresh-process tests only.
 
 #include "config/config.hpp"
+#include "d3d9_pe_hot_knobs.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -244,8 +245,8 @@ inline bool dxmt9PeTakeRecorderRetainFaultResult(std::int32_t& result) noexcept 
 }
 
 inline bool dxmt9PeRecorderFaultsEnabled() noexcept {
-  static const bool enabled = peRecorderFaultState().config.mask != 0u;
-  return enabled;
+  dxmt9::d3d9::pe::dxmt9PeEnsureHotKnobsInitialized();
+  return dxmt9::d3d9::pe::dxmt9PeHotRecorderFaultsEnabledDirect();
 }
 
 // Only the failed admission exit may consume this receipt, after rollback.

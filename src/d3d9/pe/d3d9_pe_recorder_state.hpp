@@ -5,7 +5,9 @@
 // aliases that could obscure ownership or outlive a future owner move. The
 // owner adds no allocation or virtual dispatch to setter and draw paths.
 
+#include <memory>
 #include <mutex>
+#include <new>
 #include <type_traits>
 
 #include "d3d9_pe_wire_types.hpp"
@@ -38,10 +40,19 @@ struct PeRecorderState {
   // APPLY_STATE/draw production; they remain for oversized batches, Render
   // Tape checkpointing, and SWVP override projections.
   mutable PeBindingView peBindingView{};
-  mutable PeSparseScratch peSparseScratch{};
+  // Cold ~9.5 KB sparse-state staging scratch lazily allocated only for
+  // oversized batches, Render Tape checkpointing, and SWVP override paths.
+  mutable std::unique_ptr<PeSparseScratch> peSparseScratch_{};
   mutable SparseStateInput peSparseState{};
   mutable D9CCommandChunkWireDrawHeader peSparseHeader{};
   mutable PeDrawPayloads peSparsePayloads{};
+
+  PeSparseScratch& sparseScratch() const noexcept {
+    if (__builtin_expect(!peSparseScratch_, 0)) {
+      peSparseScratch_.reset(new (std::nothrow) PeSparseScratch());
+    }
+    return *peSparseScratch_;
+  }
 
   // One persistent identity bridges append intent, seal/bridge, capture, and
   // owner reset. Payload/retainer/capture storage remains in their owners.
@@ -113,14 +124,14 @@ struct PeRecorderState {
 // phase/checkpoint state replaces the former split local observers.
 // (Includes inline alignas(16) ConstShadow storage for zero-heap SSE2 writes.)
 #if defined(_WIN64)
-static_assert(sizeof(PeRecorderState) == 107304u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 107480u);
+static_assert(sizeof(PeRecorderState) == 17328u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 17504u);
 #elif defined(_WIN32)
-static_assert(sizeof(PeRecorderState) == 106608u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 106728u);
+static_assert(sizeof(PeRecorderState) == 16664u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 16784u);
 #else
-static_assert(sizeof(PeRecorderState) == 107328u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 107504u);
+static_assert(sizeof(PeRecorderState) == 17352u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 17528u);
 #endif
 
 }  // namespace dxmt9::d3d9::pe

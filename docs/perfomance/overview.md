@@ -40,8 +40,9 @@ Scope:
 - Performance claims require observer-OFF runs under matched build/cache/scene
   conditions (`agents/rules/rendering_correctness.rules.md`,
   `agents/rules/trace_perfetto.rules.md`).
-- S.T.A.L.K.E.R. CoP benchmark runs default to `-max-threads 2` and
-  `DXMT9_STKCOP_SND_TARGETS=16`, with visual screenshot verification of cold and
+- S.T.A.L.K.E.R. CoP benchmark runs default to unrestricted engine threads and
+  unmodified preset `snd_targets` (32 voices) with OpenAL Soft (`wasapi`,
+  `[eax] enable = false`), with visual screenshot verification of cold and
   warm runs.
 - Historical reference baselines live in [baselines](baselines/index.md), and
   AGX shader codegen analyses live in [shader-codegen](shader-codegen/index.md).

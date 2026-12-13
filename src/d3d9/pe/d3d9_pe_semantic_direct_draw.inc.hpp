@@ -112,6 +112,212 @@
   // DrawPrimitiveUP / DrawIndexedPrimitiveUP (all 25 canonical sections).
   // Deduplicates handles within the record, resolves warm pins in pinIndex_,
   // retains new pins atomically, and writes canonicalPayload + wireHandles +
+  struct DirectDrawConstRangeDesc {
+    std::uint16_t sectionKind;
+    std::uint16_t elemSize;
+    ConstShadow* shadow;
+    std::uint32_t startRegister;
+    std::uint32_t registerCount;
+    std::size_t regBytes;
+    bool active;
+  };
+
+  struct DirectDrawSlowParams {
+    PeSemanticProducerKind producer;
+    std::uint32_t recordType;
+    const D9CCommandChunkWireDrawHeader* drawHeader;
+    PeHotStateShadow* shadow;
+    PeConstShadowBlock* constants;
+    const PeBindingView* bindings;
+    const PeDrawPayloads* upPayloads;
+    std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks;
+    const DirectDrawConstRangeDesc* constDescs;
+    std::uint64_t sourceOrdinal;
+    std::uint64_t recordOrdinal;
+    std::uint64_t ibWire;
+    std::size_t aligned;
+    std::size_t sectionTableOffset;
+    std::size_t sectionPayloadOffset;
+    std::size_t recordPayloadBytes;
+    std::size_t nextPayload;
+    std::size_t constSemanticBytes;
+    std::size_t upSemanticBytes;
+    std::size_t upIdxBytes;
+    std::size_t upVtxBytes;
+    std::size_t upPadBetween;
+    std::size_t umaPadBefore;
+    std::size_t umaBankBytes;
+    std::size_t rsCount;
+    std::size_t texCount;
+    std::size_t streamCount;
+    std::size_t shaderCount;
+    std::size_t viCount;
+    std::size_t ibCount;
+    std::size_t rtCount;
+    std::size_t dsCount;
+    std::size_t vpCount;
+    std::size_t scCount;
+    std::size_t matCount;
+    std::size_t cpCount;
+    std::size_t tssCount;
+    std::size_t smpCount;
+    std::size_t tfCount;
+    std::size_t ltCount;
+    std::size_t leCount;
+    std::uint32_t sectionCount;
+    std::uint32_t texMask;
+    std::uint32_t streamMask;
+    std::uint32_t shaderMask;
+    std::uint32_t vertexInputKind;
+    std::uint32_t rtMask;
+    std::uint32_t cpMask;
+    std::uint32_t ltMask;
+    std::uint32_t leMask;
+    bool vertexInput;
+    bool emitIndex;
+    bool ibBound;
+    bool hasHandles;
+    bool anyCold;
+  };
+
+  struct DirectWireHandleScratch {
+    std::array<D9CCommandChunkWireHandleEntry, kPeSemanticMaxBindingOccurrences> localHandles;
+    std::array<const void*, kPeSemanticMaxBindingOccurrences> localObjects;
+    std::array<std::uint32_t*, kPeSemanticMaxBindingOccurrences> assignedPinWireIndices;
+    std::uint32_t localHandleCount = 0u;
+    std::uint32_t assignedPinWireCount = 0u;
+    bool capacityRejected = false;
+  };
+
+  static void clearUmaConstDirtyBatch(
+      PeConstShadowBlock& constants,
+      std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks) noexcept {
+    if (umaConstBanks.empty()) return;
+    bool vsNeedsRecompute = false;
+    bool psNeedsRecompute = false;
+    for (const auto& ub : umaConstBanks) {
+      auto& sh = (ub.stage == 0u) ? constants.vsConstF : constants.psConstF;
+      const std::uint32_t start = dxmt9::d3d9::umaBankStartReg(ub.stage, ub.bank);
+      const bool needsRecompute = sh.clearDirtyBitsNoRecompute(start, start + ub.regCount);
+      if (ub.stage == 0u) {
+        vsNeedsRecompute = vsNeedsRecompute || needsRecompute;
+      } else {
+        psNeedsRecompute = psNeedsRecompute || needsRecompute;
+      }
+    }
+    if (vsNeedsRecompute) constants.vsConstF.recomputeDirtyBounds();
+    if (psNeedsRecompute) constants.psConstF.recomputeDirtyBounds();
+  }
+
+  // Single non-templated wire-handle acquisition helper shared across all 5
+  // resource kinds, replacing 5 duplicated ~700-instruction template lambdas.
+  [[gnu::noinline]] bool acquireWireHandleUnified(const PeWireObjectRef& ref,
+                                                  DirectWireHandleScratch& scratch,
+                                                  bool dedupChunkHandles,
+                                                  std::uint32_t& outWireIndex) noexcept {
+    if (ref.object == nullptr) {
+      outWireIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
+      return true;
+    }
+    if (!dedupChunkHandles) {
+      for (std::uint32_t k = 0u; k < scratch.localHandleCount; ++k) {
+        const auto& h = scratch.localHandles[k];
+        if (h.kind == ref.identity.kind && h.generation == ref.identity.generation &&
+            h.objectId == ref.identity.objectId) {
+          if (scratch.localObjects[k] != ref.object) return false;
+          outWireIndex = static_cast<std::uint32_t>(emissionHandleCount_ + k);
+          return true;
+        }
+      }
+    }
+
+    std::uint32_t* existingWireIndexPtr = nullptr;
+    auto resolvePin = [&]<typename Object, typename Identity, typename PinArray, typename Retain>(
+                          PinArray& pins, std::size_t& pinCount, Retain retain) noexcept -> bool {
+      auto& indexTable = pinIndex<Object, Identity>();
+      bool found = false;
+      std::size_t existingPin = 0u;
+      if (!checkedPinHit(indexTable, pins, pinCount, ref.identity, ref.object, found,
+                         existingPin)) {
+        return false;
+      }
+      if (!found) {
+        if (pinCount >= MaxPins ||
+            (!retainer_.hasHeadroom(1u, warmRetainerCapacity) &&
+             !retainer_.containsWireObject(ref.identity.kind, ref.object))) {
+          scratch.capacityRejected = true;
+          return false;
+        }
+        const Identity identity{.value = ref.identity};
+        if (!retain(static_cast<Object*>(ref.object), retainedCheckpoint_)) {
+          scratch.capacityRejected = !retainer_.hasHeadroom(1u, warmRetainerCapacity);
+          return false;
+        }
+        existingPin = pinCount;
+        pins[pinCount] = {.object = static_cast<Object*>(ref.object),
+                          .identity = identity,
+                          .chunkWireIndex = kPeSemanticNoSlot};
+        if (!insertPinIndex(indexTable, ref.identity, static_cast<std::uint32_t>(existingPin),
+                            pinIndexGeneration_)) {
+          return false;
+        }
+        ++pinCount;
+      }
+      existingWireIndexPtr = &pins[existingPin].chunkWireIndex;
+      return true;
+    };
+
+    bool pinOk = false;
+    switch (ref.identity.kind) {
+      case D9C_CHUNK_HANDLE_KIND_TEXTURE:
+        pinOk = resolvePin.template operator()<D9CTexture, PeSemanticTextureIdentity>(
+            storage_->textures, textureCount_, retainTextureFn());
+        break;
+      case D9C_CHUNK_HANDLE_KIND_BUFFER:
+        pinOk = resolvePin.template operator()<D9CBuffer, PeSemanticBufferIdentity>(
+            storage_->buffers, bufferCount_, retainBufferFn());
+        break;
+      case D9C_CHUNK_HANDLE_KIND_SHADER:
+        pinOk = resolvePin.template operator()<D9CShader, PeSemanticShaderIdentity>(
+            storage_->shaders, shaderCount_, retainShaderFn());
+        break;
+      case D9C_CHUNK_HANDLE_KIND_VERTEX_DECL:
+        pinOk = resolvePin.template operator()<D9CVertexDecl, PeSemanticDeclarationIdentity>(
+            storage_->declarations, declarationCount_, retainDeclarationFn());
+        break;
+      case D9C_CHUNK_HANDLE_KIND_SURFACE:
+        pinOk = resolvePin.template operator()<D9CSurface, PeSemanticSurfaceIdentity>(
+            storage_->surfaces, surfaceCount_, retainSurfaceFn());
+        break;
+      default:
+        return false;
+    }
+    if (!pinOk) return false;
+
+    if (dedupChunkHandles && *existingWireIndexPtr != kPeSemanticNoSlot) {
+      outWireIndex = *existingWireIndexPtr;
+      return true;
+    }
+    if (scratch.localHandleCount >= kPeSemanticMaxBindingOccurrences ||
+        scratch.localHandleCount >= Storage::maxWireHandles - emissionHandleCount_) {
+      scratch.capacityRejected = true;
+      return false;
+    }
+    scratch.localHandles[scratch.localHandleCount] = {
+        .kind = ref.identity.kind,
+        .generation = ref.identity.generation,
+        .objectId = ref.identity.objectId,
+    };
+    scratch.localObjects[scratch.localHandleCount] = ref.object;
+    outWireIndex = static_cast<std::uint32_t>(emissionHandleCount_ + scratch.localHandleCount);
+    if (dedupChunkHandles) {
+      *existingWireIndexPtr = outWireIndex;
+      scratch.assignedPinWireIndices[scratch.assignedPinWireCount++] = existingWireIndexPtr;
+    }
+    ++scratch.localHandleCount;
+    return true;
+  }
+
   // wireRecords in one pass.
   bool tryAppendDirectSparseDrawRecord(
       PeSemanticProducerKind producer, std::uint32_t recordType,
@@ -122,7 +328,8 @@
       std::uint64_t sourceOrdinal, std::uint64_t recordOrdinal,
       PeDirectSparseDrawReceipt& outReceipt, const PeDrawPayloads& upPayloads = {},
       std::uint32_t vsFloatConstLimit = 256u, std::uint32_t psFloatConstLimit = 224u,
-      std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks = {}) noexcept {
+      std::span<const D9CCommandChunkWireUmaConstBank> umaConstBanks = {},
+      const PeConstDirtySummary* precomputedConsts = nullptr) noexcept {
     outReceipt = {};
     lastAdmissionFailure_ = AdmissionFailure::None;
       if (!ready_) {
@@ -178,17 +385,21 @@
         }
       }
 
+      const std::uint32_t catMask = shadow.pendingCategoryMask();
+      const bool anyCold = (catMask & kPePendingCatColdMask) != 0u;
+
       const auto renderStates = shadow.pendingRenderStatesTyped();
-      const auto tss = shadow.pendingTssTyped();
-      const auto samplers = shadow.pendingSamplerStatesTyped();
-      const auto transforms = shadow.pendingTransformsTyped();
-      const std::size_t rsCount = renderStates.size();
-      const std::size_t texCount = static_cast<std::size_t>(std::popcount(texMask));
+      const std::size_t rsCount =
+          ((catMask & kPePendingCatRenderStates) != 0u) ? renderStates.size() : 0u;
+      const std::size_t texCount =
+          (texMask != 0u) ? static_cast<std::size_t>(std::popcount(texMask)) : 0u;
       const std::uint32_t streamMask = isUp ? 0u : (pendingStreamMask | addedStreamMask);
-      const std::size_t streamCount = static_cast<std::size_t>(std::popcount(streamMask));
+      const std::size_t streamCount =
+          (streamMask != 0u) ? static_cast<std::size_t>(std::popcount(streamMask)) : 0u;
       const std::uint32_t shaderMask =
           (shadow.pendingVs() ? 1u : 0u) | (shadow.pendingPs() ? 2u : 0u);
-      const std::size_t shaderCount = static_cast<std::size_t>(std::popcount(shaderMask));
+      const std::size_t shaderCount =
+          (shaderMask != 0u) ? static_cast<std::size_t>(std::popcount(shaderMask)) : 0u;
       const bool vertexInput = shadow.pendingVdecl() || shadow.pendingFvf();
       const std::uint32_t vertexInputKind = shadow.pendingVdecl()
                                                 ? D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION
@@ -202,22 +413,40 @@
                                            submittedIndexBufferWire != ibWire ||
                                            (!chunkRetainedIndexBuffer && ibBound));
       const std::size_t ibCount = emitIndex ? 1u : 0u;
-      const std::uint32_t rtMask = shadow.pendingRtMask() & kAllRts;
-      const std::size_t rtCount = static_cast<std::size_t>(std::popcount(rtMask));
-      const std::size_t dsCount = shadow.pendingDs() ? 1u : 0u;
-      const std::size_t vpCount = shadow.pendingViewport() ? 1u : 0u;
-      const std::size_t scCount = shadow.pendingScissor() ? 1u : 0u;
-      const std::size_t matCount = shadow.pendingMaterial() ? 1u : 0u;
-      const std::uint32_t cpMask = shadow.pendingClipPlaneMask() & 0x3fu;
-      const std::size_t cpCount = static_cast<std::size_t>(std::popcount(cpMask));
-      const std::size_t tssCount = tss.size();
-      const std::size_t smpCount = samplers.size();
-      const std::size_t tfCount = transforms.size();
-      constexpr std::uint32_t kAllLights = (1u << D9C_DRAW_PACKET_MAX_LIGHTS) - 1u;
-      const std::uint32_t ltMask = shadow.pendingLightSlotMask() & kAllLights;
-      const std::size_t ltCount = static_cast<std::size_t>(std::popcount(ltMask));
-      const std::uint32_t leMask = shadow.pendingLightEnableValidMask() & kAllLights;
-      const std::size_t leCount = static_cast<std::size_t>(std::popcount(leMask));
+
+      std::uint32_t rtMask = 0u;
+      std::size_t rtCount = 0u;
+      std::size_t dsCount = 0u;
+      std::size_t vpCount = 0u;
+      std::size_t scCount = 0u;
+      std::size_t matCount = 0u;
+      std::uint32_t cpMask = 0u;
+      std::size_t cpCount = 0u;
+      std::size_t tssCount = 0u;
+      std::size_t smpCount = 0u;
+      std::size_t tfCount = 0u;
+      std::uint32_t ltMask = 0u;
+      std::size_t ltCount = 0u;
+      std::uint32_t leMask = 0u;
+      std::size_t leCount = 0u;
+      if (__builtin_expect(anyCold, 0)) {
+        constexpr std::uint32_t kAllLights = (1u << D9C_DRAW_PACKET_MAX_LIGHTS) - 1u;
+        rtMask = shadow.pendingRtMask() & kAllRts;
+        rtCount = static_cast<std::size_t>(std::popcount(rtMask));
+        dsCount = shadow.pendingDs() ? 1u : 0u;
+        vpCount = shadow.pendingViewport() ? 1u : 0u;
+        scCount = shadow.pendingScissor() ? 1u : 0u;
+        matCount = shadow.pendingMaterial() ? 1u : 0u;
+        cpMask = shadow.pendingClipPlaneMask() & 0x3fu;
+        cpCount = static_cast<std::size_t>(std::popcount(cpMask));
+        tssCount = shadow.pendingTssTyped().size();
+        smpCount = shadow.pendingSamplerStatesTyped().size();
+        tfCount = shadow.pendingTransformsTyped().size();
+        ltMask = shadow.pendingLightSlotMask() & kAllLights;
+        ltCount = static_cast<std::size_t>(std::popcount(ltMask));
+        leMask = shadow.pendingLightEnableValidMask() & kAllLights;
+        leCount = static_cast<std::size_t>(std::popcount(leMask));
+      }
       const std::size_t upIdxBytes = isIndexedUp ? upPayloads.upIndex.size() : 0u;
       const std::size_t upVtxBytes = isUp ? upPayloads.upVertex.size() : 0u;
 
@@ -227,13 +456,6 @@
                                static_cast<std::uint32_t>(dsCount) |
                                static_cast<std::uint32_t>(ibCount) |
                                (hasDeclHandle ? 1u : 0u)) != 0u;
-      const bool anyCold = (rtMask | static_cast<std::uint32_t>(dsCount) |
-                            static_cast<std::uint32_t>(vpCount) |
-                            static_cast<std::uint32_t>(scCount) |
-                            static_cast<std::uint32_t>(matCount) | cpMask |
-                            static_cast<std::uint32_t>(tssCount) |
-                            static_cast<std::uint32_t>(smpCount) |
-                            static_cast<std::uint32_t>(tfCount) | ltMask | leMask) != 0u;
 
       if (hasHandles) {
         const auto usable = [](const PeWireObjectRef& ref, std::uint32_t kind) noexcept {
@@ -300,16 +522,7 @@
         return false;
       }
 
-      struct ConstRangeDesc {
-        std::uint16_t sectionKind;
-        std::uint16_t elemSize;
-        ConstShadow* shadow;
-        std::uint32_t startRegister;
-        std::uint32_t registerCount;
-        std::size_t regBytes;
-        bool active;
-      };
-      ConstRangeDesc constDescs[D9C_DRAW_PACKET_CONST_DELTA_COUNT] = {
+      DirectDrawConstRangeDesc constDescs[D9C_DRAW_PACKET_CONST_DELTA_COUNT] = {
           {D9C_COMMAND_CHUNK_SECTION_VS_CONST_F, 16u, &constants.vsConstF, 0u, 0u, 0u, false},
           {D9C_COMMAND_CHUNK_SECTION_VS_CONST_I, 16u, &constants.vsConstI, 0u, 0u, 0u, false},
           {D9C_COMMAND_CHUNK_SECTION_VS_CONST_B, 4u, &constants.vsConstB, 0u, 0u, 0u, false},
@@ -330,11 +543,22 @@
         const std::uint32_t constLimits[D9C_DRAW_PACKET_CONST_DELTA_COUNT] = {
             vsFloatConstLimit, 16u, 16u, psFloatConstLimit, 16u, 16u,
         };
-        for (std::uint32_t k = 0u; k < D9C_DRAW_PACKET_CONST_DELTA_COUNT; ++k) {
+        std::uint8_t activeMask =
+            precomputedConsts != nullptr ? precomputedConsts->activeMask : 0x3fu;
+        while (activeMask != 0u) {
+          const std::uint32_t k = static_cast<std::uint32_t>(std::countr_zero(activeMask));
+          activeMask &= static_cast<std::uint8_t>(activeMask - 1u);
           auto& desc = constDescs[k];
           std::uint32_t start = 0u;
           std::uint32_t end = 0u;
-          if (!desc.shadow->dirtyRangeBelow(constLimits[k], start, end)) continue;
+          if (precomputedConsts != nullptr) {
+            const auto& r = precomputedConsts->ranges[k];
+            if (!r.active) continue;
+            start = r.start;
+            end = r.end;
+          } else {
+            if (!desc.shadow->dirtyRangeBelow(constLimits[k], start, end)) continue;
+          }
           const std::uint32_t count = end - start;
           if (!d9c_draw_packet_const_delta_section_range_valid(k, start, count)) {
             lastAdmissionFailure_ = AdmissionFailure::Malformed;
@@ -601,11 +825,7 @@
                                          desc.startRegister + desc.registerCount);
           }
         }
-        for (const auto& ub : umaConstBanks) {
-          auto& sh = (ub.stage == 0u) ? constants.vsConstF : constants.psConstF;
-          const std::uint32_t start = dxmt9::d3d9::umaBankStartReg(ub.stage, ub.bank);
-          sh.clearDirtyRange(start, start + ub.regCount);
-        }
+        clearUmaConstDirtyBatch(constants, umaConstBanks);
         outReceipt.emittedStreamMask = 0u;
         outReceipt.hasIndexedReceipt = false;
         outReceipt.indexedReceiptWire = 0u;
@@ -613,133 +833,142 @@
         return true;
       }
 
+      const DirectDrawSlowParams slowParams{
+          .producer = producer,
+          .recordType = recordType,
+          .drawHeader = &drawHeader,
+          .shadow = &shadow,
+          .constants = &constants,
+          .bindings = &bindings,
+          .upPayloads = &upPayloads,
+          .umaConstBanks = umaConstBanks,
+          .constDescs = constDescs,
+          .sourceOrdinal = sourceOrdinal,
+          .recordOrdinal = recordOrdinal,
+          .ibWire = ibWire,
+          .aligned = aligned,
+          .sectionTableOffset = sectionTableOffset,
+          .sectionPayloadOffset = sectionPayloadOffset,
+          .recordPayloadBytes = recordPayloadBytes,
+          .nextPayload = nextPayload,
+          .constSemanticBytes = constSemanticBytes,
+          .upSemanticBytes = upSemanticBytes,
+          .upIdxBytes = upIdxBytes,
+          .upVtxBytes = upVtxBytes,
+          .upPadBetween = upPadBetween,
+          .umaPadBefore = umaPadBefore,
+          .umaBankBytes = umaBankBytes,
+          .rsCount = rsCount,
+          .texCount = texCount,
+          .streamCount = streamCount,
+          .shaderCount = shaderCount,
+          .viCount = viCount,
+          .ibCount = ibCount,
+          .rtCount = rtCount,
+          .dsCount = dsCount,
+          .vpCount = vpCount,
+          .scCount = scCount,
+          .matCount = matCount,
+          .cpCount = cpCount,
+          .tssCount = tssCount,
+          .smpCount = smpCount,
+          .tfCount = tfCount,
+          .ltCount = ltCount,
+          .leCount = leCount,
+          .sectionCount = sectionCount,
+          .texMask = texMask,
+          .streamMask = streamMask,
+          .shaderMask = shaderMask,
+          .vertexInputKind = vertexInputKind,
+          .rtMask = rtMask,
+          .cpMask = cpMask,
+          .ltMask = ltMask,
+          .leMask = leMask,
+          .vertexInput = vertexInput,
+          .emitIndex = emitIndex,
+          .ibBound = ibBound,
+          .hasHandles = hasHandles,
+          .anyCold = anyCold,
+      };
+      return tryAppendDirectSparseDrawRecordSlow(slowParams, outReceipt);
+  }
+
+  // Outlined slow path for handle-bearing or cold-state draws so the hot
+  // no-handle path avoids allocating the 1,840 B `localHandles`/`StateCheckpoint`
+  // stack frame on every draw.
+  [[gnu::noinline]] bool tryAppendDirectSparseDrawRecordSlow(
+      const DirectDrawSlowParams& p, PeDirectSparseDrawReceipt& outReceipt) noexcept {
+      PeHotStateShadow& shadow = *p.shadow;
+      PeConstShadowBlock& constants = *p.constants;
+      const PeBindingView& bindings = *p.bindings;
+      const PeDrawPayloads& upPayloads = *p.upPayloads;
+      const auto renderStates = shadow.pendingRenderStatesTyped();
+      const auto tss = shadow.pendingTssTyped();
+      const auto samplers = shadow.pendingSamplerStatesTyped();
+      const auto transforms = shadow.pendingTransformsTyped();
+      const auto producer = p.producer;
+      const auto recordType = p.recordType;
+      const auto& drawHeader = *p.drawHeader;
+      const auto umaConstBanks = p.umaConstBanks;
+      const auto* const constDescs = p.constDescs;
+      const auto sourceOrdinal = p.sourceOrdinal;
+      const auto recordOrdinal = p.recordOrdinal;
+      const auto ibWire = p.ibWire;
+      const auto aligned = p.aligned;
+      const auto sectionTableOffset = p.sectionTableOffset;
+      const auto sectionPayloadOffset = p.sectionPayloadOffset;
+      const auto recordPayloadBytes = p.recordPayloadBytes;
+      const auto nextPayload = p.nextPayload;
+      const auto constSemanticBytes = p.constSemanticBytes;
+      const auto upSemanticBytes = p.upSemanticBytes;
+      const auto upIdxBytes = p.upIdxBytes;
+      const auto upVtxBytes = p.upVtxBytes;
+      const auto upPadBetween = p.upPadBetween;
+      const auto umaPadBefore = p.umaPadBefore;
+      const auto umaBankBytes = p.umaBankBytes;
+      const auto rsCount = p.rsCount;
+      const auto texCount = p.texCount;
+      const auto streamCount = p.streamCount;
+      const auto shaderCount = p.shaderCount;
+      const auto viCount = p.viCount;
+      const auto ibCount = p.ibCount;
+      const auto rtCount = p.rtCount;
+      const auto dsCount = p.dsCount;
+      const auto vpCount = p.vpCount;
+      const auto scCount = p.scCount;
+      const auto matCount = p.matCount;
+      const auto cpCount = p.cpCount;
+      const auto tssCount = p.tssCount;
+      const auto smpCount = p.smpCount;
+      const auto tfCount = p.tfCount;
+      const auto ltCount = p.ltCount;
+      const auto leCount = p.leCount;
+      const auto sectionCount = p.sectionCount;
+      const auto texMask = p.texMask;
+      const auto streamMask = p.streamMask;
+      const auto shaderMask = p.shaderMask;
+      const auto vertexInputKind = p.vertexInputKind;
+      const auto rtMask = p.rtMask;
+      const auto cpMask = p.cpMask;
+      const auto ltMask = p.ltMask;
+      const auto leMask = p.leMask;
+      const auto vertexInput = p.vertexInput;
+      const auto emitIndex = p.emitIndex;
+      const auto ibBound = p.ibBound;
+      const auto anyCold = p.anyCold;
+
       const auto checkpoint = checkpointState();
       retainedCheckpoint_ = checkpoint.retained;
-      std::array<D9CCommandChunkWireHandleEntry, kPeSemanticMaxBindingOccurrences> localHandles;
-      std::array<const void*, kPeSemanticMaxBindingOccurrences> localObjects;
-      std::array<std::uint32_t*, kPeSemanticMaxBindingOccurrences> assignedPinWireIndices;
-      std::uint32_t localHandleCount = 0u;
-      std::uint32_t assignedPinWireCount = 0u;
-      bool capacityRejected = false;
+      DirectWireHandleScratch handleScratch;
       const bool dedupChunkHandles = (directSlotBase_ != nullptr);
-
-      const auto acquireWireHandle =
-          [&]<typename Object, typename Identity, typename PinArray, typename Retain>(
-              const PeWireObjectRef& ref, PinArray& pins, std::size_t& pinCount, Retain retain,
-              std::uint32_t& outWireIndex) noexcept -> bool {
-        if (ref.object == nullptr) {
-          outWireIndex = D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX;
-          return true;
-        }
-        if (dedupChunkHandles) {
-          auto& indexTable = pinIndex<Object, Identity>();
-          bool found = false;
-          std::size_t existingPin = 0u;
-          if (!checkedPinHit(indexTable, pins, pinCount, ref.identity, ref.object, found,
-                             existingPin)) {
-            return false;
-          }
-          if (found) {
-            if (pins[existingPin].chunkWireIndex != kPeSemanticNoSlot) {
-              outWireIndex = pins[existingPin].chunkWireIndex;
-              return true;
-            }
-          } else {
-            if (pinCount >= MaxPins ||
-                (!retainer_.hasHeadroom(1u, warmRetainerCapacity) &&
-                 !retainer_.containsWireObject(ref.identity.kind, ref.object))) {
-              capacityRejected = true;
-              return false;
-            }
-            const Identity identity{.value = ref.identity};
-            if (!retain(static_cast<Object*>(ref.object), retainedCheckpoint_)) {
-              capacityRejected = !retainer_.hasHeadroom(1u, warmRetainerCapacity);
-              return false;
-            }
-            existingPin = pinCount;
-            pins[pinCount] = {.object = static_cast<Object*>(ref.object),
-                              .identity = identity,
-                              .chunkWireIndex = kPeSemanticNoSlot};
-            if (!insertPinIndex(indexTable, ref.identity, static_cast<std::uint32_t>(existingPin),
-                                pinIndexGeneration_)) {
-              return false;
-            }
-            ++pinCount;
-          }
-          if (localHandleCount >= kPeSemanticMaxBindingOccurrences ||
-              localHandleCount >= Storage::maxWireHandles - emissionHandleCount_) {
-            capacityRejected = true;
-            return false;
-          }
-          localHandles[localHandleCount] = {
-              .kind = ref.identity.kind,
-              .generation = ref.identity.generation,
-              .objectId = ref.identity.objectId,
-          };
-          localObjects[localHandleCount] = ref.object;
-          outWireIndex = static_cast<std::uint32_t>(emissionHandleCount_ + localHandleCount);
-          pins[existingPin].chunkWireIndex = outWireIndex;
-          assignedPinWireIndices[assignedPinWireCount++] = &pins[existingPin].chunkWireIndex;
-          ++localHandleCount;
-          return true;
-        }
-        for (std::uint32_t k = 0u; k < localHandleCount; ++k) {
-          const auto& h = localHandles[k];
-          if (h.kind == ref.identity.kind && h.generation == ref.identity.generation &&
-              h.objectId == ref.identity.objectId) {
-            if (localObjects[k] != ref.object) {
-              return false;
-            }
-            outWireIndex = static_cast<std::uint32_t>(emissionHandleCount_ + k);
-            return true;
-          }
-        }
-        auto& indexTable = pinIndex<Object, Identity>();
-        bool found = false;
-        std::size_t existingPin = 0u;
-        if (!checkedPinHit(indexTable, pins, pinCount, ref.identity, ref.object, found,
-                           existingPin)) {
-          return false;
-        }
-        if (!found) {
-          if (pinCount >= MaxPins ||
-              (!retainer_.hasHeadroom(1u, warmRetainerCapacity) &&
-               !retainer_.containsWireObject(ref.identity.kind, ref.object))) {
-            capacityRejected = true;
-            return false;
-          }
-          const Identity identity{.value = ref.identity};
-          if (!retain(static_cast<Object*>(ref.object), retainedCheckpoint_)) {
-            capacityRejected = !retainer_.hasHeadroom(1u, warmRetainerCapacity);
-            return false;
-          }
-          const auto newPin = static_cast<std::uint32_t>(pinCount);
-          pins[pinCount] = {.object = static_cast<Object*>(ref.object), .identity = identity};
-          if (!insertPinIndex(indexTable, ref.identity, newPin, pinIndexGeneration_)) {
-            return false;
-          }
-          ++pinCount;
-        }
-        if (localHandleCount >= kPeSemanticMaxBindingOccurrences ||
-            localHandleCount >= Storage::maxWireHandles - emissionHandleCount_) {
-          capacityRejected = true;
-          return false;
-        }
-        localHandles[localHandleCount] = {
-            .kind = ref.identity.kind,
-            .generation = ref.identity.generation,
-            .objectId = ref.identity.objectId,
-        };
-        localObjects[localHandleCount] = ref.object;
-        outWireIndex = static_cast<std::uint32_t>(emissionHandleCount_ + localHandleCount);
-        ++localHandleCount;
-        return true;
-      };
+      const auto& localHandles = handleScratch.localHandles;
+      const auto& localHandleCount = handleScratch.localHandleCount;
 
       const auto abortMaterialization = [&](AdmissionFailure failure) noexcept {
-        lastAdmissionFailure_ = capacityRejected ? AdmissionFailure::Capacity : failure;
-        for (std::uint32_t k = 0u; k < assignedPinWireCount; ++k) {
-          *assignedPinWireIndices[k] = kPeSemanticNoSlot;
+        lastAdmissionFailure_ =
+            handleScratch.capacityRejected ? AdmissionFailure::Capacity : failure;
+        for (std::uint32_t k = 0u; k < handleScratch.assignedPinWireCount; ++k) {
+          *handleScratch.assignedPinWireIndices[k] = kPeSemanticNoSlot;
         }
         std::fill_n(payloadArenaPtr() + emissionPayloadBytes_,
                     (aligned - emissionPayloadBytes_) + recordPayloadBytes, std::byte{0});
@@ -800,9 +1029,8 @@
           D9CCommandChunkWireTextureBinding row{};
           row.slot = slot;
           row.valid = 1u;
-          if (!acquireWireHandle.template operator()<D9CTexture, PeSemanticTextureIdentity>(
-                  bindings.textures[slot], storage_->textures, textureCount_, retainTextureFn(),
-                  row.handleIndex)) {
+          if (!acquireWireHandleUnified(bindings.textures[slot], handleScratch, dedupChunkHandles,
+                                        row.handleIndex)) {
             return abortMaterialization(AdmissionFailure::SparseTextures);
           }
           std::memcpy(recBase + outCursor, &row, sizeof(row));
@@ -829,9 +1057,8 @@
           row.offset = bindings.streams[slot].offset;
           row.stride = bindings.streams[slot].stride;
           row.frequency = bindings.streamFrequencies[slot];
-          if (!acquireWireHandle.template operator()<D9CBuffer, PeSemanticBufferIdentity>(
-                  bindings.streams[slot].buffer, storage_->buffers, bufferCount_, retainBufferFn(),
-                  row.handleIndex)) {
+          if (!acquireWireHandleUnified(bindings.streams[slot].buffer, handleScratch,
+                                        dedupChunkHandles, row.handleIndex)) {
             return abortMaterialization(AdmissionFailure::SparseStreams);
           }
           std::memcpy(recBase + outCursor, &row, sizeof(row));
@@ -856,8 +1083,7 @@
           row.stage = stage;
           row.valid = 1u;
           const auto& ref = stage == 0u ? bindings.vs : bindings.ps;
-          if (!acquireWireHandle.template operator()<D9CShader, PeSemanticShaderIdentity>(
-                  ref, storage_->shaders, shaderCount_, retainShaderFn(), row.handleIndex)) {
+          if (!acquireWireHandleUnified(ref, handleScratch, dedupChunkHandles, row.handleIndex)) {
             return abortMaterialization(AdmissionFailure::SparseShaders);
           }
           std::memcpy(recBase + outCursor, &row, sizeof(row));
@@ -880,9 +1106,8 @@
         row.kind = vertexInputKind;
         row.value = bindings.fvf;
         if (vertexInputKind == D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION) {
-          if (!acquireWireHandle.template operator()<D9CVertexDecl, PeSemanticDeclarationIdentity>(
-                  bindings.vdecl, storage_->declarations, declarationCount_, retainDeclarationFn(),
-                  row.handleIndex)) {
+          if (!acquireWireHandleUnified(bindings.vdecl, handleScratch, dedupChunkHandles,
+                                        row.handleIndex)) {
             return abortMaterialization(AdmissionFailure::SparseVertexInputs);
           }
         } else {
@@ -903,9 +1128,8 @@
         };
         D9CCommandChunkWireIndexBinding row{};
         row.valid = 1u;
-        if (!acquireWireHandle.template operator()<D9CBuffer, PeSemanticBufferIdentity>(
-                bindings.indexBuffer, storage_->buffers, bufferCount_, retainBufferFn(),
-                row.handleIndex)) {
+        if (!acquireWireHandleUnified(bindings.indexBuffer, handleScratch, dedupChunkHandles,
+                                      row.handleIndex)) {
           return abortMaterialization(AdmissionFailure::SparseIndexBuffers);
         }
         std::memcpy(recBase + dataCursor, &row, sizeof(row));
@@ -929,9 +1153,8 @@
             D9CCommandChunkWireRenderTargetBinding row{};
             row.slot = slot;
             row.valid = 1u;
-            if (!acquireWireHandle.template operator()<D9CSurface, PeSemanticSurfaceIdentity>(
-                    bindings.renderTargets[slot], storage_->surfaces, surfaceCount_,
-                    retainSurfaceFn(), row.handleIndex)) {
+            if (!acquireWireHandleUnified(bindings.renderTargets[slot], handleScratch,
+                                          dedupChunkHandles, row.handleIndex)) {
               return abortMaterialization(AdmissionFailure::SparseRenderTargets);
             }
             std::memcpy(recBase + outCursor, &row, sizeof(row));
@@ -952,9 +1175,8 @@
           };
           D9CCommandChunkWireDepthStencilBinding row{};
           row.valid = 1u;
-          if (!acquireWireHandle.template operator()<D9CSurface, PeSemanticSurfaceIdentity>(
-                  bindings.depthStencil, storage_->surfaces, surfaceCount_, retainSurfaceFn(),
-                  row.handleIndex)) {
+          if (!acquireWireHandleUnified(bindings.depthStencil, handleScratch, dedupChunkHandles,
+                                        row.handleIndex)) {
             return abortMaterialization(AdmissionFailure::SparseDepthStencils);
           }
           std::memcpy(recBase + dataCursor, &row, sizeof(row));
@@ -1118,7 +1340,8 @@
           dataCursor += byteSize;
         }
       }
-      for (const auto& desc : constDescs) {
+      for (std::uint32_t k = 0u; k < D9C_DRAW_PACKET_CONST_DELTA_COUNT; ++k) {
+        const auto& desc = constDescs[k];
         if (!desc.active) continue;
         const std::uint32_t byteSize =
             static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireConstantRange) + desc.regBytes);
@@ -1185,25 +1408,25 @@
       const std::size_t nextHandles = emissionHandleCount_ + localHandleCount;
       if (nextHandles > std::numeric_limits<std::uint32_t>::max() ||
           !fitsStagedWire(nextHandles, nextPayload)) {
-        capacityRejected = true;
+        handleScratch.capacityRejected = true;
         return abortMaterialization(AdmissionFailure::Capacity);
       }
       const auto layout = planExactCommandChunkLayout(static_cast<std::uint32_t>(recordCount_ + 1u),
                                                       static_cast<std::uint32_t>(nextHandles),
                                                       static_cast<std::uint32_t>(nextPayload));
       if (!layout.valid() || layout.totalBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES) {
-        capacityRejected = true;
+        handleScratch.capacityRejected = true;
         return abortMaterialization(AdmissionFailure::Capacity);
       }
       if (directSlotBase_ != nullptr && payloadFirstTotalBytes(recordCount_ + 1u, nextHandles,
                                                                nextPayload) > directSlotCapacity_) {
         if (recordCount_ > 0u || nextPayload > Storage::maxWirePayloadBytes) {
-          capacityRejected = true;
+          handleScratch.capacityRejected = true;
           return abortMaterialization(AdmissionFailure::Capacity);
         }
         std::byte* const fallbackPayload = storage_->ensureCanonicalPayload();
         if (!fallbackPayload) {
-          capacityRejected = true;
+          handleScratch.capacityRejected = true;
           return abortMaterialization(AdmissionFailure::Capacity);
         }
         std::memcpy(fallbackPayload, directSlotBase_ + kPayloadFirstArenaOffset, nextPayload);
@@ -1284,17 +1507,14 @@
         if (ltMask != 0u) consumer.acceptLightMask(ltMask);
         if (leMask != 0u) consumer.acceptLightEnableMask(leMask);
       }
-      for (auto& desc : constDescs) {
+      for (std::uint32_t k = 0u; k < D9C_DRAW_PACKET_CONST_DELTA_COUNT; ++k) {
+        const auto& desc = constDescs[k];
         if (desc.active) {
           desc.shadow->clearDirtyRange(desc.startRegister,
                                        desc.startRegister + desc.registerCount);
         }
       }
-      for (const auto& ub : umaConstBanks) {
-        auto& sh = (ub.stage == 0u) ? constants.vsConstF : constants.psConstF;
-        const std::uint32_t start = dxmt9::d3d9::umaBankStartReg(ub.stage, ub.bank);
-        sh.clearDirtyRange(start, start + ub.regCount);
-      }
+      clearUmaConstDirtyBatch(constants, umaConstBanks);
       outReceipt.emittedStreamMask = streamMask;
       outReceipt.hasIndexedReceipt = emitIndex;
       outReceipt.indexedReceiptWire = ibWire;

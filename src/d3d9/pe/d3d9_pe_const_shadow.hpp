@@ -19,19 +19,48 @@
 #endif
 
 struct InlineConstByteStorage {
-  static constexpr std::size_t kInlineBytes = 256u * 16u;
-  std::array<std::uint8_t, kInlineBytes> inlineBuf_{};
+  std::uint8_t* inlinePtr_ = nullptr;
+  std::size_t inlineCap_ = 0u;
   std::vector<std::uint8_t> overflow_{};
   std::size_t size_ = 0u;
   bool usingOverflow_ = false;
 
-  std::uint8_t* data() noexcept { return usingOverflow_ ? overflow_.data() : inlineBuf_.data(); }
+  InlineConstByteStorage() noexcept = default;
+  InlineConstByteStorage(const InlineConstByteStorage& rhs) { copyFrom(rhs); }
+  InlineConstByteStorage& operator=(const InlineConstByteStorage& rhs) {
+    if (this != &rhs) copyFrom(rhs);
+    return *this;
+  }
+  InlineConstByteStorage(InlineConstByteStorage&& rhs) noexcept { moveFrom(std::move(rhs)); }
+  InlineConstByteStorage& operator=(InlineConstByteStorage&& rhs) noexcept {
+    if (this != &rhs) moveFrom(std::move(rhs));
+    return *this;
+  }
+
+  void bindInlineBuffer(std::uint8_t* ptr, std::size_t cap) noexcept {
+    if (size_ > 0u && ptr != nullptr && size_ <= cap) {
+      if (data() != ptr) {
+        std::memcpy(ptr, data(), size_);
+      }
+      overflow_.clear();
+      usingOverflow_ = false;
+    } else if (size_ > 0u && !usingOverflow_ && inlinePtr_ != nullptr) {
+      overflow_.assign(inlinePtr_, inlinePtr_ + size_);
+      usingOverflow_ = true;
+    }
+    inlinePtr_ = ptr;
+    inlineCap_ = cap;
+  }
+
+  std::uint8_t* data() noexcept {
+    return (!usingOverflow_ && inlinePtr_ != nullptr) ? inlinePtr_ : overflow_.data();
+  }
   const std::uint8_t* data() const noexcept {
-    return usingOverflow_ ? overflow_.data() : inlineBuf_.data();
+    return (!usingOverflow_ && inlinePtr_ != nullptr) ? inlinePtr_ : overflow_.data();
   }
   std::size_t size() const noexcept { return size_; }
   std::size_t capacity() const noexcept {
-    return usingOverflow_ ? overflow_.capacity() : kInlineBytes;
+    return (!usingOverflow_ && inlinePtr_ != nullptr) ? inlineCap_ : overflow_.capacity();
   }
   bool empty() const noexcept { return size_ == 0u; }
   std::uint8_t* begin() noexcept { return data(); }
@@ -46,22 +75,22 @@ struct InlineConstByteStorage {
     }
   }
   void reserve(std::size_t cap) {
-    if (cap > kInlineBytes) {
+    if (inlinePtr_ == nullptr || cap > inlineCap_) {
       overflow_.reserve(cap);
     }
   }
   void resize(std::size_t newSize, std::uint8_t fillValue = 0u) {
-    if (!usingOverflow_ && newSize <= kInlineBytes) {
+    if (!usingOverflow_ && inlinePtr_ != nullptr && newSize <= inlineCap_) {
       if (newSize > size_) {
-        std::memset(inlineBuf_.data() + size_, fillValue, newSize - size_);
+        std::memset(inlinePtr_ + size_, fillValue, newSize - size_);
       }
       size_ = newSize;
       return;
     }
     if (!usingOverflow_) {
       overflow_.resize(newSize, fillValue);
-      if (size_ > 0u) {
-        std::memcpy(overflow_.data(), inlineBuf_.data(), std::min(size_, newSize));
+      if (size_ > 0u && inlinePtr_ != nullptr) {
+        std::memcpy(overflow_.data(), inlinePtr_, std::min(size_, newSize));
       }
       usingOverflow_ = true;
       size_ = newSize;
@@ -70,10 +99,18 @@ struct InlineConstByteStorage {
     overflow_.resize(newSize, fillValue);
     size_ = newSize;
   }
+  [[gnu::noinline]] bool resizeNoexcept(std::size_t newSize, std::uint8_t fillValue = 0u) noexcept {
+    try {
+      resize(newSize, fillValue);
+      return true;
+    } catch (...) {
+      return false;
+    }
+  }
   void assign(std::size_t count, std::uint8_t value) {
-    if (!usingOverflow_ && count <= kInlineBytes) {
+    if (!usingOverflow_ && inlinePtr_ != nullptr && count <= inlineCap_) {
       if (count > 0u) {
-        std::memset(inlineBuf_.data(), value, count);
+        std::memset(inlinePtr_, value, count);
       }
       size_ = count;
       return;
@@ -90,35 +127,100 @@ struct InlineConstByteStorage {
   }
   std::uint8_t& operator[](std::size_t idx) noexcept { return data()[idx]; }
   const std::uint8_t& operator[](std::size_t idx) const noexcept { return data()[idx]; }
+
+private:
+  void copyFrom(const InlineConstByteStorage& rhs) {
+    if (inlinePtr_ != nullptr && rhs.size_ <= inlineCap_) {
+      if (rhs.size_ > 0u) {
+        std::memcpy(inlinePtr_, rhs.data(), rhs.size_);
+      }
+      overflow_.clear();
+      usingOverflow_ = false;
+      size_ = rhs.size_;
+      return;
+    }
+    if (rhs.size_ > 0u) {
+      overflow_.assign(rhs.data(), rhs.data() + rhs.size_);
+    } else {
+      overflow_.clear();
+    }
+    usingOverflow_ = true;
+    size_ = rhs.size_;
+  }
+  void moveFrom(InlineConstByteStorage&& rhs) noexcept {
+    if (inlinePtr_ != nullptr && rhs.size_ <= inlineCap_) {
+      if (rhs.size_ > 0u) {
+        std::memcpy(inlinePtr_, rhs.data(), rhs.size_);
+      }
+      overflow_.clear();
+      usingOverflow_ = false;
+      size_ = rhs.size_;
+      rhs.clear();
+      return;
+    }
+    if (rhs.usingOverflow_) {
+      overflow_ = std::move(rhs.overflow_);
+      usingOverflow_ = true;
+      size_ = rhs.size_;
+      rhs.size_ = 0u;
+      rhs.usingOverflow_ = false;
+      return;
+    }
+    if (rhs.size_ > 0u) {
+      try {
+        overflow_.assign(rhs.data(), rhs.data() + rhs.size_);
+        usingOverflow_ = true;
+        size_ = rhs.size_;
+      } catch (...) {
+        size_ = 0u;
+      }
+    } else {
+      overflow_.clear();
+      usingOverflow_ = false;
+      size_ = 0u;
+    }
+    rhs.clear();
+  }
 };
 
 struct ConstShadow {
   static constexpr std::size_t kMaxRegisters = 256u;
+  using DirtyWord = std::uintptr_t;
+  static constexpr std::uint32_t kDirtyWordBits = static_cast<std::uint32_t>(sizeof(DirtyWord) * 8u);
+  static constexpr std::uint32_t kDirtyWordShift = (kDirtyWordBits == 64u) ? 6u : 5u;
+  static constexpr std::uint32_t kDirtyWordMask = kDirtyWordBits - 1u;
+  static constexpr std::size_t kDirtyWordCount = kMaxRegisters / kDirtyWordBits;
+
   InlineConstByteStorage values{};
-  std::array<std::uint64_t, 4> dirtyWords{};
+  std::array<DirtyWord, kDirtyWordCount> dirtyWords{};
   std::uint32_t dirtyStart = 0;
   std::uint32_t dirtyEnd = 0;
 
   bool isDirty(std::uint32_t reg) const noexcept {
-    return reg < kMaxRegisters && ((dirtyWords[reg >> 6] >> (reg & 63u)) & 1ull) != 0ull;
+    return reg < kMaxRegisters &&
+           ((dirtyWords[reg >> kDirtyWordShift] >> (reg & kDirtyWordMask)) & DirtyWord{1}) != 0u;
+  }
+  void markDirtyUnchecked(std::uint32_t reg) noexcept {
+    dirtyWords[reg >> kDirtyWordShift] |= (DirtyWord{1} << (reg & kDirtyWordMask));
   }
   void markDirty(std::uint32_t reg) noexcept {
     if (reg < kMaxRegisters) {
-      dirtyWords[reg >> 6] |= (std::uint64_t{1} << (reg & 63u));
+      markDirtyUnchecked(reg);
     }
   }
   void markDirtyRange(std::uint32_t start, std::uint32_t end) noexcept {
     const std::uint32_t clampedEnd =
         std::min<std::uint32_t>(end, static_cast<std::uint32_t>(kMaxRegisters));
     if (start >= clampedEnd) return;
-    const std::uint32_t firstWord = start >> 6;
-    const std::uint32_t lastWord = (clampedEnd - 1u) >> 6;
+    const std::uint32_t firstWord = start >> kDirtyWordShift;
+    const std::uint32_t lastWord = (clampedEnd - 1u) >> kDirtyWordShift;
     for (std::uint32_t w = firstWord; w <= lastWord; ++w) {
-      const std::uint32_t lo = (w == firstWord) ? (start & 63u) : 0u;
-      const std::uint32_t hi = (w == lastWord) ? (((clampedEnd - 1u) & 63u) + 1u) : 64u;
-      const std::uint64_t mask =
-          (hi == 64u) ? (~std::uint64_t{0} << lo)
-                      : (((std::uint64_t{1} << hi) - 1u) & (~std::uint64_t{0} << lo));
+      const std::uint32_t lo = (w == firstWord) ? (start & kDirtyWordMask) : 0u;
+      const std::uint32_t hi =
+          (w == lastWord) ? (((clampedEnd - 1u) & kDirtyWordMask) + 1u) : kDirtyWordBits;
+      const DirtyWord mask =
+          (hi == kDirtyWordBits) ? (~DirtyWord{0} << lo)
+                                 : (((DirtyWord{1} << hi) - 1u) & (~DirtyWord{0} << lo));
       dirtyWords[w] |= mask;
     }
   }
@@ -127,14 +229,15 @@ struct ConstShadow {
         std::min<std::uint32_t>(end, static_cast<std::uint32_t>(kMaxRegisters));
     if (start >= clampedEnd) return 0u;
     std::uint32_t count = 0u;
-    const std::uint32_t firstWord = start >> 6;
-    const std::uint32_t lastWord = (clampedEnd - 1u) >> 6;
+    const std::uint32_t firstWord = start >> kDirtyWordShift;
+    const std::uint32_t lastWord = (clampedEnd - 1u) >> kDirtyWordShift;
     for (std::uint32_t w = firstWord; w <= lastWord; ++w) {
-      const std::uint32_t lo = (w == firstWord) ? (start & 63u) : 0u;
-      const std::uint32_t hi = (w == lastWord) ? (((clampedEnd - 1u) & 63u) + 1u) : 64u;
-      const std::uint64_t mask =
-          (hi == 64u) ? (~std::uint64_t{0} << lo)
-                      : (((std::uint64_t{1} << hi) - 1u) & (~std::uint64_t{0} << lo));
+      const std::uint32_t lo = (w == firstWord) ? (start & kDirtyWordMask) : 0u;
+      const std::uint32_t hi =
+          (w == lastWord) ? (((clampedEnd - 1u) & kDirtyWordMask) + 1u) : kDirtyWordBits;
+      const DirtyWord mask =
+          (hi == kDirtyWordBits) ? (~DirtyWord{0} << lo)
+                                 : (((DirtyWord{1} << hi) - 1u) & (~DirtyWord{0} << lo));
       count += static_cast<std::uint32_t>(std::popcount(dirtyWords[w] & mask));
     }
     return count;
@@ -155,20 +258,21 @@ struct ConstShadow {
     }
     std::uint32_t first = capped;
     std::uint32_t last = 0u;
-    const std::uint32_t lastWord = (capped - 1u) >> 6u;
+    const std::uint32_t lastWord = (capped - 1u) >> kDirtyWordShift;
     for (std::uint32_t w = 0u; w <= lastWord; ++w) {
-      std::uint64_t bits = dirtyWords[w];
+      DirtyWord bits = dirtyWords[w];
       if (w == lastWord) {
-        const std::uint32_t rem = ((capped - 1u) & 63u) + 1u;
-        if (rem < 64u) {
-          bits &= (std::uint64_t{1} << rem) - 1u;
+        const std::uint32_t rem = ((capped - 1u) & kDirtyWordMask) + 1u;
+        if (rem < kDirtyWordBits) {
+          bits &= (DirtyWord{1} << rem) - 1u;
         }
       }
       if (bits == 0u) continue;
       if (first == capped) {
-        first = (w << 6u) + static_cast<std::uint32_t>(std::countr_zero(bits));
+        first = (w << kDirtyWordShift) + static_cast<std::uint32_t>(std::countr_zero(bits));
       }
-      last = (w << 6u) + (64u - static_cast<std::uint32_t>(std::countl_zero(bits)));
+      last = (w << kDirtyWordShift) +
+             (kDirtyWordBits - static_cast<std::uint32_t>(std::countl_zero(bits)));
     }
     if (first >= last) return false;
     outStart = first;
@@ -176,40 +280,50 @@ struct ConstShadow {
     return true;
   }
 
+  // Clear dirty bits in [start, end) without recomputing bounds; callers
+  // clearing multiple banks must follow with one `recomputeDirtyBounds()`.
+  bool clearDirtyBitsNoRecompute(std::uint32_t start, std::uint32_t end) noexcept {
+    if (dirtyEnd <= dirtyStart) return false;
+    const std::uint32_t clampedEnd =
+        std::min<std::uint32_t>(end, static_cast<std::uint32_t>(kMaxRegisters));
+    if (start >= clampedEnd) return false;
+    if (start <= dirtyStart && clampedEnd >= dirtyEnd) {
+      clear();
+      return false;
+    }
+    const std::uint32_t firstWord = start >> kDirtyWordShift;
+    const std::uint32_t lastWord = (clampedEnd - 1u) >> kDirtyWordShift;
+    for (std::uint32_t w = firstWord; w <= lastWord; ++w) {
+      const std::uint32_t lo = (w == firstWord) ? (start & kDirtyWordMask) : 0u;
+      const std::uint32_t hi =
+          (w == lastWord) ? (((clampedEnd - 1u) & kDirtyWordMask) + 1u) : kDirtyWordBits;
+      const DirtyWord mask =
+          (hi == kDirtyWordBits) ? (~DirtyWord{0} << lo)
+                                 : (((DirtyWord{1} << hi) - 1u) & (~DirtyWord{0} << lo));
+      dirtyWords[w] &= ~mask;
+    }
+    return true;
+  }
+
   // Clear dirty bits in [start, end) while preserving all dirty bits outside
   // [start, end), and tighten [dirtyStart, dirtyEnd) to match remaining bits.
   void clearDirtyRange(std::uint32_t start, std::uint32_t end) noexcept {
-    if (dirtyEnd <= dirtyStart) return;
-    const std::uint32_t clampedEnd =
-        std::min<std::uint32_t>(end, static_cast<std::uint32_t>(kMaxRegisters));
-    if (start >= clampedEnd) return;
-    if (start <= dirtyStart && clampedEnd >= dirtyEnd) {
-      clear();
-      return;
+    if (clearDirtyBitsNoRecompute(start, end)) {
+      recomputeDirtyBounds();
     }
-    const std::uint32_t firstWord = start >> 6u;
-    const std::uint32_t lastWord = (clampedEnd - 1u) >> 6u;
-    for (std::uint32_t w = firstWord; w <= lastWord; ++w) {
-      const std::uint32_t lo = (w == firstWord) ? (start & 63u) : 0u;
-      const std::uint32_t hi = (w == lastWord) ? (((clampedEnd - 1u) & 63u) + 1u) : 64u;
-      const std::uint64_t mask =
-          (hi == 64u) ? (~std::uint64_t{0} << lo)
-                      : (((std::uint64_t{1} << hi) - 1u) & (~std::uint64_t{0} << lo));
-      dirtyWords[w] &= ~mask;
-    }
-    recomputeDirtyBounds();
   }
 
   void recomputeDirtyBounds() noexcept {
     std::uint32_t first = static_cast<std::uint32_t>(kMaxRegisters);
     std::uint32_t last = 0u;
-    for (std::uint32_t w = 0u; w < 4u; ++w) {
-      const std::uint64_t bits = dirtyWords[w];
+    for (std::uint32_t w = 0u; w < kDirtyWordCount; ++w) {
+      const DirtyWord bits = dirtyWords[w];
       if (bits == 0u) continue;
       if (first == kMaxRegisters) {
-        first = (w << 6u) + static_cast<std::uint32_t>(std::countr_zero(bits));
+        first = (w << kDirtyWordShift) + static_cast<std::uint32_t>(std::countr_zero(bits));
       }
-      last = (w << 6u) + (64u - static_cast<std::uint32_t>(std::countl_zero(bits)));
+      last = (w << kDirtyWordShift) +
+             (kDirtyWordBits - static_cast<std::uint32_t>(std::countl_zero(bits)));
     }
     if (first < last) {
       dirtyStart = first;
@@ -236,7 +350,33 @@ struct ConstShadow {
   void reserveCapacity(std::size_t byteCap, std::size_t = 0u) { values.reserve(byteCap); }
 };
 
+// Single-scan dirty constant summary computed once per draw in
+// `appendDrawRecordFast` and threaded directly into UMA staging, wide-run
+// splitting, byte estimation, and `tryAppendDirectSparseDrawRecord`.
+struct PeConstDirtySummary {
+  struct Range {
+    std::uint32_t start = 0u;
+    std::uint32_t end = 0u;
+    bool active = false;
+  };
+  std::array<Range, D9C_DRAW_PACKET_CONST_DELTA_COUNT> ranges{};
+  std::uint8_t activeMask = 0u;
+
+  bool anyActive() const noexcept { return activeMask != 0u; }
+  void clearBank(std::uint32_t idx) noexcept {
+    ranges[idx] = {};
+    activeMask &= static_cast<std::uint8_t>(~(1u << idx));
+  }
+};
+
 struct PeConstShadowBlock {
+  static constexpr std::size_t kVsConstFInlineBytes = 256u * 16u;
+  static constexpr std::size_t kVsConstIInlineBytes = 16u * 16u;
+  static constexpr std::size_t kVsConstBInlineBytes = 16u * 4u;
+  static constexpr std::size_t kPsConstFInlineBytes = 224u * 16u;
+  static constexpr std::size_t kPsConstIInlineBytes = 16u * 16u;
+  static constexpr std::size_t kPsConstBInlineBytes = 16u * 4u;
+
   ConstShadow vsConstF{};
   ConstShadow vsConstI{};
   ConstShadow vsConstB{};
@@ -244,20 +384,40 @@ struct PeConstShadowBlock {
   ConstShadow psConstI{};
   ConstShadow psConstB{};
 
-  // D3D9 register-file caps used to bound the Set*Constant* entry points
-  // in d3d9_pe_device.cpp (kVsConstFMax=256, kVsConstIMax=16,
-  // kVsConstBMax=16, kPsConstFMax=224, kPsConstIMax=16, kPsConstBMax=16)
-  // and mirrored by D9C_DRAW_PACKET_MAX_CONST_{VS,PS}_{F,I,B} in
-  // include/dxmt9/device_c.h, which d9c_draw_packet_const_delta_section_
-  // range_valid checks against. Both sources agree, so touchConstShadow
-  // can never be asked to grow a shadow past what is reserved here.
-  PeConstShadowBlock() {
-    vsConstF.reserveCapacity(256u * sizeof(float) * 4u, 256u);
-    vsConstI.reserveCapacity(16u * sizeof(std::int32_t) * 4u, 16u);
-    vsConstB.reserveCapacity(16u * sizeof(std::uint32_t), 16u);
-    psConstF.reserveCapacity(224u * sizeof(float) * 4u, 224u);
-    psConstI.reserveCapacity(16u * sizeof(std::int32_t) * 4u, 16u);
-    psConstB.reserveCapacity(16u * sizeof(std::uint32_t), 16u);
+  // Exact D3D9 register-file inline storage (8,320 B total vs former 24,576 B)
+  // keeping alignof(D3D9DeviceImpl) == 8 across x64 and 32-bit x86.
+  std::array<std::uint8_t, kVsConstFInlineBytes> vsConstFStorage_{};
+  std::array<std::uint8_t, kPsConstFInlineBytes> psConstFStorage_{};
+  std::array<std::uint8_t, kVsConstIInlineBytes> vsConstIStorage_{};
+  std::array<std::uint8_t, kPsConstIInlineBytes> psConstIStorage_{};
+  std::array<std::uint8_t, kVsConstBInlineBytes> vsConstBStorage_{};
+  std::array<std::uint8_t, kPsConstBInlineBytes> psConstBStorage_{};
+
+  void bindAllInlineStorage() noexcept {
+    vsConstF.values.bindInlineBuffer(vsConstFStorage_.data(), vsConstFStorage_.size());
+    vsConstI.values.bindInlineBuffer(vsConstIStorage_.data(), vsConstIStorage_.size());
+    vsConstB.values.bindInlineBuffer(vsConstBStorage_.data(), vsConstBStorage_.size());
+    psConstF.values.bindInlineBuffer(psConstFStorage_.data(), psConstFStorage_.size());
+    psConstI.values.bindInlineBuffer(psConstIStorage_.data(), psConstIStorage_.size());
+    psConstB.values.bindInlineBuffer(psConstBStorage_.data(), psConstBStorage_.size());
+  }
+
+  PeConstShadowBlock() noexcept { bindAllInlineStorage(); }
+  PeConstShadowBlock(const PeConstShadowBlock& rhs) {
+    bindAllInlineStorage();
+    copyShadowsFrom(rhs);
+  }
+  PeConstShadowBlock& operator=(const PeConstShadowBlock& rhs) {
+    if (this != &rhs) copyShadowsFrom(rhs);
+    return *this;
+  }
+  PeConstShadowBlock(PeConstShadowBlock&& rhs) noexcept {
+    bindAllInlineStorage();
+    moveShadowsFrom(std::move(rhs));
+  }
+  PeConstShadowBlock& operator=(PeConstShadowBlock&& rhs) noexcept {
+    if (this != &rhs) moveShadowsFrom(std::move(rhs));
+    return *this;
   }
 
   void reset() {
@@ -279,6 +439,44 @@ struct PeConstShadowBlock {
     std::uint32_t e = 0u;
     return vsConstF.dirtyRangeBelow(vsFloatLimit, s, e) || vsConstI.dirty() || vsConstB.dirty() ||
            psConstF.dirtyRangeBelow(psFloatLimit, s, e) || psConstI.dirty() || psConstB.dirty();
+  }
+
+  PeConstDirtySummary computeDirtySummary(std::uint32_t vsFloatLimit,
+                                          std::uint32_t psFloatLimit) const noexcept {
+    PeConstDirtySummary summary{};
+    const auto scan = [&](std::uint32_t idx, const ConstShadow& s, std::uint32_t limit) noexcept {
+      std::uint32_t st = 0u;
+      std::uint32_t en = 0u;
+      if (s.dirtyRangeBelow(limit, st, en)) {
+        summary.ranges[idx] = {st, en, true};
+        summary.activeMask |= static_cast<std::uint8_t>(1u << idx);
+      }
+    };
+    scan(0u, vsConstF, vsFloatLimit);
+    if (__builtin_expect(vsConstI.dirty(), 0)) scan(1u, vsConstI, 16u);
+    if (__builtin_expect(vsConstB.dirty(), 0)) scan(2u, vsConstB, 16u);
+    scan(3u, psConstF, psFloatLimit);
+    if (__builtin_expect(psConstI.dirty(), 0)) scan(4u, psConstI, 16u);
+    if (__builtin_expect(psConstB.dirty(), 0)) scan(5u, psConstB, 16u);
+    return summary;
+  }
+
+private:
+  void copyShadowsFrom(const PeConstShadowBlock& rhs) {
+    vsConstF = rhs.vsConstF;
+    vsConstI = rhs.vsConstI;
+    vsConstB = rhs.vsConstB;
+    psConstF = rhs.psConstF;
+    psConstI = rhs.psConstI;
+    psConstB = rhs.psConstB;
+  }
+  void moveShadowsFrom(PeConstShadowBlock&& rhs) noexcept {
+    vsConstF = std::move(rhs.vsConstF);
+    vsConstI = std::move(rhs.vsConstI);
+    vsConstB = std::move(rhs.vsConstB);
+    psConstF = std::move(rhs.psConstF);
+    psConstI = std::move(rhs.psConstI);
+    psConstB = std::move(rhs.psConstB);
   }
 };
 
@@ -577,20 +775,24 @@ public:
     static_assert(MaxRegisters <= 0xffffffffull / ElemSize);
     if (count == 0u) return std::forward<Empty>(empty)();
     if (!data) return std::forward<Invalid>(invalid)();
-    const std::uint64_t end = static_cast<std::uint64_t>(start) + count;
-    if (end > MaxRegisters) return std::forward<Invalid>(invalid)();
-    const ValidatedConstWrite write(start, static_cast<std::uint32_t>(end), data);
+    if (start > MaxRegisters || count > MaxRegisters - start) {
+      return std::forward<Invalid>(invalid)();
+    }
+    const ValidatedConstWrite write(start, start + count, data);
     return std::forward<Visit>(visit)(write);
   }
 
-  void applyLive(ConstShadow& shadow) const { applyNonEmpty(shadow, start_, end_, data_); }
+  __attribute__((always_inline)) void applyLive(ConstShadow& shadow) const noexcept {
+    applyNonEmpty(shadow, start_, end_, data_);
+  }
 
 private:
   ValidatedConstWrite(std::uint32_t start, std::uint32_t end, const void* data) noexcept
       : start_(start), end_(end), data_(data) {}
 
-  static void applyNonEmpty(ConstShadow& shadow, std::uint32_t start, std::uint32_t end,
-                            const void* data);
+  static __attribute__((always_inline)) void applyNonEmpty(ConstShadow& shadow, std::uint32_t start,
+                                                           std::uint32_t end,
+                                                           const void* data) noexcept;
 
   const std::uint32_t start_;
   const std::uint32_t end_;
@@ -598,17 +800,17 @@ private:
 };
 
 template <std::size_t ElemSize>
-inline void ValidatedConstWrite<ElemSize>::applyNonEmpty(ConstShadow& shadow, std::uint32_t start,
-                                                         std::uint32_t end, const void* data) {
+inline __attribute__((always_inline)) void ValidatedConstWrite<ElemSize>::applyNonEmpty(
+    ConstShadow& shadow, std::uint32_t start, std::uint32_t end, const void* data) noexcept {
   const std::uint32_t count = end - start;
   const std::size_t needed = static_cast<std::size_t>(end) * ElemSize;
   if (__builtin_expect(shadow.values.size() < needed, 0)) {
-    if (!shadow.values.usingOverflow_ && needed <= InlineConstByteStorage::kInlineBytes) {
-      std::memset(shadow.values.inlineBuf_.data() + shadow.values.size_, 0,
-                  needed - shadow.values.size_);
+    if (!shadow.values.usingOverflow_ && shadow.values.inlinePtr_ != nullptr &&
+        needed <= shadow.values.inlineCap_) {
+      std::memset(shadow.values.inlinePtr_ + shadow.values.size_, 0, needed - shadow.values.size_);
       shadow.values.size_ = needed;
-    } else {
-      shadow.values.resize(needed);
+    } else if (!shadow.values.resizeNoexcept(needed)) {
+      return;
     }
   }
 
@@ -618,6 +820,7 @@ inline void ValidatedConstWrite<ElemSize>::applyNonEmpty(ConstShadow& shadow, st
   const auto* src = static_cast<const std::uint8_t*>(data);
   std::uint32_t firstChanged = count;
   std::uint32_t lastChanged = 0u;
+  const bool inBitmapRange = end <= ConstShadow::kMaxRegisters;
   if constexpr (kConstShadowLiveWritesChangedValue) {
     for (std::uint32_t i = 0u; i < count; ++i, dst += ElemSize, src += ElemSize) {
       if constexpr (ElemSize == 16u) {
@@ -640,7 +843,11 @@ inline void ValidatedConstWrite<ElemSize>::applyNonEmpty(ConstShadow& shadow, st
         if (constShadowFixedLoadWord(dst) == sv) continue;
         constShadowFixedStoreWord(dst, sv);
       }
-      shadow.markDirty(start + i);
+      if (__builtin_expect(inBitmapRange, 1)) {
+        shadow.markDirtyUnchecked(start + i);
+      } else {
+        shadow.markDirty(start + i);
+      }
       if (firstChanged == count) firstChanged = i;
       lastChanged = i + 1u;
     }

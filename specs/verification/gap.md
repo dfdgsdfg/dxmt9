@@ -7,8 +7,8 @@ tags: [specs, verification, gap]
 
 # Verification Gaps
 
-The active suite is exactly [86 safety + 4 progress + 222 negative-control
-configurations = 312 total](spec.md), with generated PE helper imports checked
+The active suite is exactly [87 safety + 4 progress + 225 negative-control
+configurations = 316 total](spec.md), with generated PE helper imports checked
 separately.
 
 | Area | Status | Evidence | Missing evidence | Requirements |
