@@ -271,7 +271,7 @@ void DirectEncodeState::applyDefaults(const DirectEncodeDefaults& defaults) noex
 }
 
 void DirectEncodeState::reset() noexcept {
-  DXMT_ASSERT_OWNED_BY(ownership_);
+  DXMT9_ASSERT_OWNED_BY(ownership_);
   ++vsConstVersion;
   ++psConstVersion;
   ++vsBufferConstVersion;
@@ -367,7 +367,7 @@ void DirectEncodeState::reset() noexcept {
 void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                            const ActivePassWriteTextures& writes, bool dsHasStencil,
                                            bool preserveMetal4Tables, bool dsHasDepth) noexcept {
-  DXMT_ASSERT_OWNED_BY(ownership_);
+  DXMT9_ASSERT_OWNED_BY(ownership_);
   ++renderPassGeneration;
   passOpen = true;
   openDsHasDepth = static_cast<bool>(ds) && dsHasDepth;
@@ -389,7 +389,7 @@ void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rt
   }
 }
 void DirectEncodeState::onRenderPassClosed() noexcept {
-  DXMT_ASSERT_OWNED_BY(ownership_);
+  DXMT9_ASSERT_OWNED_BY(ownership_);
   passOpen = false;
   openDsHasDepth = false;
   openDsHasStencil = false;
@@ -398,7 +398,7 @@ void DirectEncodeState::onRenderPassClosed() noexcept {
   activeWriteTextures = {};
 }
 bool DirectEncodeState::checkActivePassRawHazard(std::uint64_t sampledOwningTex) const noexcept {
-  DXMT_ASSERT_OWNED_BY(ownership_);
+  DXMT9_ASSERT_OWNED_BY(ownership_);
   return passOpen && hasActivePassRawHazard(activeWriteTextures, sampledOwningTex);
 }
 
@@ -496,7 +496,7 @@ bool DirectEncodeState::constants(unsigned bank, std::span<const std::byte> byte
 }
 bool DirectEncodeState::applyConstantRecord(std::uint32_t type,
                                             std::span<const std::byte> payload) {
-  DXMT_ASSERT_OWNED_BY(ownership_);
+  DXMT9_ASSERT_OWNED_BY(ownership_);
   if (type < D9C_COMMAND_RECORD_SET_VS_CONST_F || type > D9C_COMMAND_RECORD_SET_PS_CONST_B)
     return false;
   return constants(type - D9C_COMMAND_RECORD_SET_VS_CONST_F, payload, true);
@@ -505,7 +505,7 @@ bool DirectEncodeState::applyConstantRecord(std::uint32_t type,
 bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
                                             std::span<const core::Handle> handles,
                                             bool fullSnapshot) {
-  DXMT_ASSERT_OWNED_BY(ownership_);
+  DXMT9_ASSERT_OWNED_BY(ownership_);
   // Snapshot flags do not reset absent domains or take a legacy replay path.
   (void)fullSnapshot;
   return sparse(payload, handles, false) && sparse(payload, handles, true);
@@ -514,7 +514,7 @@ bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
 bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
                                             std::span<const DirectWireHandleRef> handles,
                                             bool fullSnapshot) {
-  DXMT_ASSERT_OWNED_BY(ownership_);
+  DXMT9_ASSERT_OWNED_BY(ownership_);
   (void)fullSnapshot;
   return sparse(payload, handles, false) && sparse(payload, handles, true);
 }
@@ -522,7 +522,7 @@ bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
 bool DirectEncodeState::applyValidatedSparseSections(std::span<const std::byte> payload,
                                                      std::span<const DirectWireHandleRef> handles,
                                                      bool fullSnapshot) {
-  DXMT_ASSERT_OWNED_BY(ownership_);
+  DXMT9_ASSERT_OWNED_BY(ownership_);
   (void)fullSnapshot;
   return sparse<DirectWireHandleRef, true>(payload, handles, true);
 }

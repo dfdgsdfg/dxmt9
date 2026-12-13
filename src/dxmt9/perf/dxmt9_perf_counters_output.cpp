@@ -2,6 +2,7 @@
 #include "dxmt9_perf_counters.hpp"
 #include "perf_snapshot.hpp"
 
+#include "config/config.hpp"
 #include "dxmt9_perf_counters_internal.hpp"
 
 #include <chrono>
@@ -16,12 +17,7 @@ using detail::counters;
 using detail::load;
 
 bool frameSamplingEnabled() {
-  static const bool value = []() {
-    if (const char* v = std::getenv("DXMT9_PERF_FRAME_SAMPLING")) {
-      return v[0] != '\0' && v[0] != '0';
-    }
-    return false;
-  }();
+  static const bool value = util::getenvFlag("DXMT9_PERF_FRAME_SAMPLING");
   return value;
 }
 

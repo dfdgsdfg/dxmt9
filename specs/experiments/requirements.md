@@ -58,7 +58,7 @@ on the same machine.
 **R-WILD-2.1** An experiment passes if all of the following hold:
 - The application launches without crashing (exit code 0 or normal shutdown)
 - At least one frame is rendered (pixel variance above a minimum threshold)
-- No Metal validation errors or `DXMT_ASSERT` failures are triggered
+- No Metal validation errors or `DXMT9_ASSERT` failures are triggered
 - The rendered output is visually plausible (fuzzy screenshot comparison or
   human sign-off)
 
@@ -66,7 +66,7 @@ on the same machine.
 - Crash or GPU device lost during the run
 - Black screen (all pixels below luminance threshold) for more than 2 seconds
 - Metal API validation layer reports an error
-- `DXMT_ASSERT` fires
+- `DXMT9_ASSERT` fires
 
 **R-WILD-2.3** Pixel-exact comparison is not required. Fuzzy comparison uses
 structural similarity (SSIM ≥ 0.90 against a stored reference screenshot) or

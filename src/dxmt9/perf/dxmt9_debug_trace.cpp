@@ -8,13 +8,7 @@ namespace dxmt9::debug {
 namespace {
 
 u64 traceTextureHandle() {
-  static const u64 handle = [] {
-    const char* env = std::getenv("DXMT9_TRACE_TEXTURE_HANDLE");
-    if (!env || env[0] == '\0') {
-      return 0ull;
-    }
-    return static_cast<u64>(std::strtoull(env, nullptr, 0));
-  }();
+  static const u64 handle = util::getenvU64Auto("DXMT9_TRACE_TEXTURE_HANDLE").value_or(0ull);
   return handle;
 }
 

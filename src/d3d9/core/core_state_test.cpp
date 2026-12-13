@@ -376,7 +376,7 @@ HResult Device::issueQuery(const std::shared_ptr<Query>& query, bool begin) {
     }
   }
   ++submittedSequenceId_;
-  DXMT_ASSERT(submittedSequenceId_ >= completedSequenceId_);
+  DXMT9_ASSERT(submittedSequenceId_ >= completedSequenceId_);
   if (begin) {
     query->begin(submittedSequenceId_);
     if (query->type() == QueryType::Occlusion && !gpuOcclusion) {
@@ -809,7 +809,7 @@ HResult Device::submitClearInternal(const ClearDesc& desc) {
   }
   upperDevice_->submitClear(desc);
   ++submittedSequenceId_;
-  DXMT_ASSERT(submittedSequenceId_ >= completedSequenceId_);
+  DXMT9_ASSERT(submittedSequenceId_ >= completedSequenceId_);
   return D3D_OK;
 }
 

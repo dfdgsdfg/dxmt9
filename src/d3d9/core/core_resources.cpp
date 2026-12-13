@@ -262,7 +262,7 @@ HRESULT Query::getData(void* output, size_t size, u32 flags, u64 completedSequen
   // TLA+: QuerySeqId / QueryResolutionSafety
   // A resolved query is only reported once the GPU has completed the chunk
   // that issued it.
-  DXMT_ASSERT(completedSequenceId >= issuedSequenceId_);
+  DXMT9_ASSERT(completedSequenceId >= issuedSequenceId_);
   return formatQueryPollResult(type_, resolvedValue_, output, size);
 }
 
@@ -840,7 +840,7 @@ HResult Device::getQueryData(const std::shared_ptr<Query>& query, void* output, 
       completeUpTo(submittedSequenceId_);
     }
     // Legacy fallback retains its synchronous completion contract.
-    DXMT_ASSERT(completedSequenceId_ <= submittedSequenceId_);
+    DXMT9_ASSERT(completedSequenceId_ <= submittedSequenceId_);
     return query->getData(output, size, flags, completedSequenceId_);
   };
   if (!querydiag::enabled()) return poll();
@@ -858,9 +858,9 @@ void Device::completeUpTo(u64 sequenceId) {
   // TLA+: QuerySeqId / SeqIdMonotone
   // GPUComplete advances completedSeqId monotonically and keeps it bounded by
   // the submitted sequence cursor.
-  DXMT_ASSERT(sequenceId >= completedSequenceId_);
+  DXMT9_ASSERT(sequenceId >= completedSequenceId_);
   completedSequenceId_ = std::max(completedSequenceId_, sequenceId);
-  DXMT_ASSERT(completedSequenceId_ <= submittedSequenceId_);
+  DXMT9_ASSERT(completedSequenceId_ <= submittedSequenceId_);
 }
 
 void Device::invalidateDefaultPoolResources() {

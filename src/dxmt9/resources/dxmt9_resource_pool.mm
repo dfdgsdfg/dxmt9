@@ -36,6 +36,19 @@
 
 namespace dxmt9::resources {
 
+namespace {
+
+bool shouldLabelMetalResource() noexcept {
+  static const bool kEnabled = []() noexcept {
+    return util::getenvFlag("DXMT9_METAL_CAPTURE_DESTINATION") ||
+           util::getenvFlag("MTL_DEBUG_LAYER") || util::getenvFlag("DXMT9_TRACE_RENDER") ||
+           util::shouldLog(util::LogLevel::Debug);
+  }();
+  return kEnabled;
+}
+
+}  // namespace
+
 bool dynamicBufferRenameEnabled() noexcept {
   return true;
 }
@@ -258,7 +271,7 @@ void reclaimArenaPending(Arena& arena, u64 completedSeqId, HeapManager* heapMana
       completedSeqId,
       [heapManager, residencySet, completedSeqId](const auto& record) {
         (void)completedSeqId;
-        DXMT_ASSERT(record.lastUsedSeqId <= completedSeqId);
+        DXMT9_ASSERT(record.lastUsedSeqId <= completedSeqId);
         untrackRecordResidency(residencySet, record);
         releaseHeapIfBacked(heapManager, record);
       },
@@ -569,15 +582,7 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
     return handle;
   }
   if (auto* stored = bufferArena_.find(handle.value); stored && stored->buffer) {
-    static const bool kResourceLabels = []() noexcept {
-      const char* cap = std::getenv("DXMT9_METAL_CAPTURE_DESTINATION");
-      const char* dbg = std::getenv("MTL_DEBUG_LAYER");
-      const char* tr = std::getenv("DXMT9_TRACE_RENDER");
-      return (cap && cap[0] != '\0') || (dbg && dbg[0] != '\0' && std::strcmp(dbg, "0") != 0) ||
-             (tr && tr[0] != '\0' && std::strcmp(tr, "0") != 0) ||
-             util::shouldLog(util::LogLevel::Debug);
-    }();
-    if (kResourceLabels) {
+    if (shouldLabelMetalResource()) {
       @autoreleasepool {
         [metal_direct::mtlBuffer(WMT::Buffer{stored->buffer.handle})
             setLabel:[NSString stringWithFormat:@"pool_buf_h0x%llx_len%llu",
@@ -750,15 +755,7 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
     return handle;
   }
   auto* stored = textureArena_.find(handle.value);
-  static const bool kTexLabels = []() noexcept {
-    const char* cap = std::getenv("DXMT9_METAL_CAPTURE_DESTINATION");
-    const char* dbg = std::getenv("MTL_DEBUG_LAYER");
-    const char* tr = std::getenv("DXMT9_TRACE_RENDER");
-    return (cap && cap[0] != '\0') || (dbg && dbg[0] != '\0' && std::strcmp(dbg, "0") != 0) ||
-           (tr && tr[0] != '\0' && std::strcmp(tr, "0") != 0) ||
-           util::shouldLog(util::LogLevel::Debug);
-  }();
-  if (kTexLabels) {
+  if (shouldLabelMetalResource()) {
     @autoreleasepool {
       if (stored && stored->texture) {
         [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
@@ -936,15 +933,7 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
   const auto handle = surfaceArena_.insert(std::move(record));
   auto* stored = surfaceArena_.find(handle.value);
   if (stored) {
-    static const bool kSurfLabels = []() noexcept {
-      const char* cap = std::getenv("DXMT9_METAL_CAPTURE_DESTINATION");
-      const char* dbg = std::getenv("MTL_DEBUG_LAYER");
-      const char* tr = std::getenv("DXMT9_TRACE_RENDER");
-      return (cap && cap[0] != '\0') || (dbg && dbg[0] != '\0' && std::strcmp(dbg, "0") != 0) ||
-             (tr && tr[0] != '\0' && std::strcmp(tr, "0") != 0) ||
-             util::shouldLog(util::LogLevel::Debug);
-    }();
-    if (kSurfLabels) {
+    if (shouldLabelMetalResource()) {
       @autoreleasepool {
         if (stored->texture) {
           [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
@@ -1386,7 +1375,7 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
   // The initializer upload is outside the chunk seqId timeline, so its
   // retained destination is the production owner represented by
   // initializerState = "Pending" in the model.
-  DXMT_ASSERT(lifetime::pendingInitializerReferenceSafe(true, out.destTexture.handle != 0));
+  DXMT9_ASSERT(lifetime::pendingInitializerReferenceSafe(true, out.destTexture.handle != 0));
   out.mipLevel = mipLevel;
   out.slice = slice;
   out.width = mipWidth;
@@ -1425,7 +1414,7 @@ void applyBufferUseStamp(BufferRecord& rec, const BufferUseStamp& stamp, u64 seq
       auto& active = rec.renameRing[rec.renameActiveIndex];
       [[maybe_unused]] const u64 activeAfter = active.lastUsedSeqId.stampUpper(seqId);
       // TLA+: BufferBackingVersioning.LogicalWatermarkCoversEveryBacking.
-      DXMT_ASSERT(activeAfter <= logicalAfter || activeAfter <= rec.lastUsedSeqId.load());
+      DXMT9_ASSERT(activeAfter <= logicalAfter || activeAfter <= rec.lastUsedSeqId.load());
     }
     return;
   }
@@ -1435,7 +1424,7 @@ void applyBufferUseStamp(BufferRecord& rec, const BufferUseStamp& stamp, u64 seq
         entry.subOffset == stamp.subOffset) {
       [[maybe_unused]] const u64 entryAfter = entry.lastUsedSeqId.stampUpper(seqId);
       // TLA+: BufferBackingVersioning.LogicalWatermarkCoversEveryBacking.
-      DXMT_ASSERT(entryAfter <= logicalAfter || entryAfter <= rec.lastUsedSeqId.load());
+      DXMT9_ASSERT(entryAfter <= logicalAfter || entryAfter <= rec.lastUsedSeqId.load());
       return;
     }
   }
@@ -1872,7 +1861,7 @@ void Pool::markBufferUsesBatch(std::span<const core::Handle> handles, u64 seqId)
     if (rec.hasVersionedBacking() && rec.renameActiveIndex < rec.renameRing.size()) {
       auto& active = rec.renameRing[rec.renameActiveIndex];
       [[maybe_unused]] const u64 activeAfter = active.lastUsedSeqId.stampUpper(seqId);
-      DXMT_ASSERT(activeAfter <= logicalAfter || activeAfter <= rec.lastUsedSeqId.load());
+      DXMT9_ASSERT(activeAfter <= logicalAfter || activeAfter <= rec.lastUsedSeqId.load());
     }
   });
 }
@@ -1940,8 +1929,8 @@ namespace {
 BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& record,
                                            u64 completedSeqId, u64 replayCompletedWaterline,
                                            ResidencySetTracker* residencySet) {
-  DXMT_ASSERT(record.hasVersionedBacking());
-  DXMT_ASSERT(record.renameActiveIndex < record.renameRing.size());
+  DXMT9_ASSERT(record.hasVersionedBacking());
+  DXMT9_ASSERT(record.renameActiveIndex < record.renameRing.size());
   constexpr std::size_t kStackSlots = 32u;
   std::array<RenameSlotMeta, kStackSlots> stackMeta{};
   std::vector<RenameSlotMeta> heapMeta;
@@ -1967,7 +1956,7 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
     return BufferBackingSelection::ActiveIdle;
   }
   if (choice.selection == BufferBackingSelection::ReusedIdle) {
-    DXMT_ASSERT(record.renameRing[choice.slotIndex].lastUsedSeqId <= completedSeqId);
+    DXMT9_ASSERT(record.renameRing[choice.slotIndex].lastUsedSeqId <= completedSeqId);
     record.renameActiveIndex = choice.slotIndex;
     auto& entry = record.renameRing[choice.slotIndex];
     record.buffer = entry.buffer;
@@ -2077,8 +2066,8 @@ bool Pool::acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 
       }
     }
     // TLA+: ZeroCopyManagedUmaAndLockSplit.NoInFlightManagedOverwrite.
-    DXMT_ASSERT(record.renameActiveIndex < record.renameRing.size());
-    DXMT_ASSERT(record.renameRing[record.renameActiveIndex].lastUsedSeqId <= completedSeqId);
+    DXMT9_ASSERT(record.renameActiveIndex < record.renameRing.size());
+    DXMT9_ASSERT(record.renameRing[record.renameActiveIndex].lastUsedSeqId <= completedSeqId);
     auto& active = record.renameRing[record.renameActiveIndex];
     if (!active.contents || !active.buffer) {
       return;
@@ -2167,8 +2156,8 @@ bool Pool::uploadBufferData(WMT::Device device, u64 handleValue, const std::uint
         }
       }
       // TLA+: BufferBackingVersioning.NoUploadOverwriteInFlight.
-      DXMT_ASSERT(record.renameActiveIndex < record.renameRing.size());
-      DXMT_ASSERT(record.renameRing[record.renameActiveIndex].lastUsedSeqId <= completedSeqId);
+      DXMT9_ASSERT(record.renameActiveIndex < record.renameRing.size());
+      DXMT9_ASSERT(record.renameRing[record.renameActiveIndex].lastUsedSeqId <= completedSeqId);
       perf::countManagedBufferUpload(static_cast<u64>(byteCount));
       switch (selection) {
         case BufferBackingSelection::ActiveIdle:

@@ -2097,7 +2097,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EndStateBlock(IDirect3DStateBlock9** p
   recorderState_.stateBlockTransaction.enterEndPublication();
   *ppSB = CreatePeStateBlock(this, stateBlockContext(), StateBlockCaptureDisposition::Explicit);
   if (!*ppSB) {
-    DXMT_ASSERT(peStateBlockEndTransition(PeStateBlockEndPhase::Wrapper, false) ==
+    DXMT9_ASSERT(peStateBlockEndTransition(PeStateBlockEndPhase::Wrapper, false) ==
                 PeStateBlockEndAction::Poison);
     // Wrapper publication failure is fail-stop rather than a retryable End.
     recorderState_.stateBlockTransaction.finishEndPublication(false, d3d9PeReleaseStateBlockRef);
@@ -3190,7 +3190,7 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
   bool commitPublicationValid = true;
   const auto validateForCommit = [&commitPublicationValid](auto&& validate) noexcept {
     const HRESULT hr = validate();
-    DXMT_ASSERT(SUCCEEDED(hr));
+    DXMT9_ASSERT(SUCCEEDED(hr));
     if (FAILED(hr)) commitPublicationValid = false;
     return SUCCEEDED(hr);
   };
@@ -3299,7 +3299,7 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
           vdecl_ = nullptr;
         } else {
           const auto it = fvfDeclCache_.find(value);
-          DXMT_ASSERT(it != fvfDeclCache_.end());
+          DXMT9_ASSERT(it != fvfDeclCache_.end());
           if (it == fvfDeclCache_.end()) {
             commitPublicationValid = false;
           }
@@ -3465,7 +3465,7 @@ void D3D9DeviceImpl::CommitStateBlockApplyForChild(
                sizeof(std::int32_t) * 4u);
   publishConst(recorderState_.peConsts.psConstB, snapshot.constants().psConstB,
                sizeof(std::uint32_t));
-  DXMT_ASSERT(!recorderState_.stateBlockTransaction.hasPreparedApply());
+  DXMT9_ASSERT(!recorderState_.stateBlockTransaction.hasPreparedApply());
   recorderState_.stateBlockTransaction.finishPreparedApply();
 }
 

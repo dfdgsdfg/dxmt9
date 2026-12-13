@@ -3,6 +3,7 @@
 #include "dxmt9_draw_shader.hpp"
 #include "dxmt9_shader_sources.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
+#include "config/config.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -1052,18 +1053,9 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     }
     return ", bias(samplerLodBias.bias[" + std::to_string(stage) + "])";
   };
-  const bool debugFfpUv = [] {
-    const char* env = std::getenv("DXMT9_DEBUG_FFP_UV");
-    return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-  }();
-  const bool debugFfpTexture = [] {
-    const char* env = std::getenv("DXMT9_DEBUG_FFP_TEXTURE");
-    return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-  }();
-  const bool debugFfpAlpha = [] {
-    const char* env = std::getenv("DXMT9_DEBUG_FFP_ALPHA");
-    return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
-  }();
+  const bool debugFfpUv = util::getenvFlag("DXMT9_DEBUG_FFP_UV");
+  const bool debugFfpTexture = util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE");
+  const bool debugFfpAlpha = util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA");
   const bool fcEnabled = context.useFunctionConstants;
   const bool fcFogEligible =
       fcEnabled && key.fogMode != FogMode::None && shaders::vsoutEmitFogFactor(context.vsOutLayout);

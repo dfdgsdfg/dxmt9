@@ -10,7 +10,7 @@
 namespace dxmt9::direct_wire {
 namespace {
 void requireOwnership(bool valid) noexcept {
-  DXMT_ASSERT(valid);
+  DXMT9_ASSERT(valid);
   if (!valid) std::terminate();
 }
 }  // namespace

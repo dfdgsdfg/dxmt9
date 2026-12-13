@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/config.hpp"
 #include "log/log.hpp"
 
 #include <array>
@@ -610,10 +611,7 @@ private:
 };
 
 inline bool enabled() noexcept {
-  static const bool value = [] {
-    const char* setting = std::getenv("DXMT9_QUERY_OBSERVER");
-    return setting && setting[0] && setting[0] != '0';
-  }();
+  static const bool value = dxmt9::util::getenvFlag("DXMT9_QUERY_OBSERVER");
   return value;
 }
 
@@ -624,24 +622,15 @@ inline std::uint64_t nowNs() noexcept {
 }
 
 inline std::uint64_t skipEndCount() noexcept {
-  static const std::uint64_t value = [] {
-    const char* setting = std::getenv("DXMT9_QUERY_OBSERVER_SKIP_ENDS");
-    if (!setting || !setting[0] || setting[0] == '0') return std::uint64_t{0};
-    char* end = nullptr;
-    const auto parsed = std::strtoull(setting, &end, 10);
-    return end == setting || *end != '\0' ? std::uint64_t{0} : static_cast<std::uint64_t>(parsed);
-  }();
+  static const std::uint64_t value =
+      dxmt9::util::getenvU64("DXMT9_QUERY_OBSERVER_SKIP_ENDS").value_or(0ull);
   return value;
 }
 
 inline Ledger& ledger() {
   static const std::uint64_t stride = [] {
-    const char* setting = std::getenv("DXMT9_QUERY_OBSERVER_END_STRIDE");
-    if (!setting || !setting[0] || setting[0] == '-') return std::uint64_t{1};
-    char* end = nullptr;
-    const auto parsed = std::strtoull(setting, &end, 10);
-    return end == setting || *end || !parsed ? std::uint64_t{1}
-                                             : static_cast<std::uint64_t>(parsed);
+    const auto parsed = dxmt9::util::getenvU64("DXMT9_QUERY_OBSERVER_END_STRIDE");
+    return !parsed || *parsed == 0u ? std::uint64_t{1} : *parsed;
   }();
   static Ledger value(true, skipEndCount(), stride);
   return value;

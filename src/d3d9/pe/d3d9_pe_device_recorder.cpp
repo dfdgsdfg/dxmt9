@@ -309,10 +309,10 @@ HRESULT D3D9DeviceImpl::appendSemanticRecordPrepared(
         for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
           const auto& buf = recorderState_.peBindingView.streams[slot].buffer;
           const bool isNonNull = buf.object != nullptr;
-          DXMT_ASSERT(((semanticRecorderState_->nonNullStreamMask >> slot) & 1u) ==
+          DXMT9_ASSERT(((semanticRecorderState_->nonNullStreamMask >> slot) & 1u) ==
                       (isNonNull ? 1u : 0u));
           if ((semanticRecorderState_->chunkRetainedStreamMask & (1u << slot)) != 0u) {
-            DXMT_ASSERT(isNonNull && semanticOwner->referencesBuffer(buf));
+            DXMT9_ASSERT(isNonNull && semanticOwner->referencesBuffer(buf));
           }
         }
 #endif
@@ -664,7 +664,7 @@ bool D3D9DeviceImpl::clearPendingCommandChunk(dxmt9::d3d9::pe::RecorderCommitEve
   const bool discardAdmitted =
       discardPlan.valid() && discardPlan.resetBuilder() &&
       discardPlan.action() == dxmt9::d3d9::pe::RecorderCommitAction::DiscardAll;
-  DXMT_ASSERT(discardAdmitted);
+  DXMT9_ASSERT(discardAdmitted);
   if (!discardAdmitted) {
     return false;
   }
@@ -837,7 +837,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                              : dxmt9::d3d9::pe::RecorderCommitEvent::BridgeEffectUnknown,
   });
   if (!composedBridgePlan.valid() || !bridgePlan.valid()) {
-    DXMT_ASSERT(false && "invalid bridge settlement");
+    DXMT9_ASSERT(false && "invalid bridge settlement");
     if (!commitTransaction.poison()) {
       poisonStateBlockTransaction();
       return D3DERR_DEVICELOST;
@@ -850,7 +850,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     // failed before or after unix-side publication/replay. Keep
     // sealed ownership for Reset/teardown cleanup, but poison the
     // PE recorder so ordinary app traffic cannot retry it.
-    DXMT_ASSERT(composedBridgePlan.poison() && bridgePlan.poisons());
+    DXMT9_ASSERT(composedBridgePlan.poison() && bridgePlan.poisons());
     poisonStateBlockTransaction();
     const bool bridgeSettled = commitTransaction.recordBridgeResult(false);
     if (!bridgeSettled || !commitTransaction.poisoned()) {
@@ -872,7 +872,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
       .event = dxmt9::d3d9::pe::RecorderCommitEvent::CaptureSkipped,
   });
   if (!capturePlan.valid()) {
-    DXMT_ASSERT(false && "invalid capture settlement");
+    DXMT9_ASSERT(false && "invalid capture settlement");
     if (!commitTransaction.poison()) {
       poisonStateBlockTransaction();
       return D3DERR_DEVICELOST;
@@ -895,7 +895,7 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
     settlementPhase = capturePlan.next();
     const bool captureCannotRetract =
         !dxmt9::d3d9::pe::recorderCaptureMayRetract(bridgePlan.commandAccepted());
-    DXMT_ASSERT(captureCannotRetract);
+    DXMT9_ASSERT(captureCannotRetract);
     if (!captureCannotRetract) {
       (void)commitTransaction.poison();
       poisonStateBlockTransaction();
@@ -1822,7 +1822,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
         warmPlan.action() == dxmt9::d3d9::pe::RecorderCommitAction::AdvanceWarmEpoch &&
         dxmt9::d3d9::pe::recorderWarmAdvanceAllowed(resetAdmitted, finishDrainAdmitted);
     const bool cleanupSettled = finishDrainAdmitted && resetAdmitted && warmAdmitted;
-    DXMT_ASSERT(cleanupSettled);
+    DXMT9_ASSERT(cleanupSettled);
     if (!cleanupSettled) {
       (void)recorderState_.chunkTransaction.poison();
       poisonStateBlockTransaction();
@@ -2438,8 +2438,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
         !anyConstDirty) {
 #ifndef NDEBUG
       if (isIndexed) {
-        DXMT_ASSERT(submittedIndexBufferKnown_);
-        DXMT_ASSERT(semanticOwner->referencesBuffer(recorderState_.peBindingView.indexBuffer));
+        DXMT9_ASSERT(submittedIndexBufferKnown_);
+        DXMT9_ASSERT(semanticOwner->referencesBuffer(recorderState_.peBindingView.indexBuffer));
       }
 #endif
       const HRESULT fastHr = commitDirectDraw(

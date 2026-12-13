@@ -4,6 +4,7 @@
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
 #include "dxmt9_tbdr_subpass_fusion.hpp"
+#include "config/config.hpp"
 
 #include <array>
 #include <cstddef>
@@ -57,8 +58,10 @@ inline PassLoweringMode resolvePassLoweringMode(const char* env) noexcept {
 }
 
 inline PassLoweringMode resolvePassLoweringModeFromEnv() noexcept {
-  static const PassLoweringMode mode =
-      resolvePassLoweringMode(std::getenv("DXMT9_PASS_LOWERING"));
+  static const PassLoweringMode mode = [] {
+    const auto env = util::getenvOptionalString("DXMT9_PASS_LOWERING");
+    return resolvePassLoweringMode(env ? env->c_str() : nullptr);
+  }();
   return mode;
 }
 

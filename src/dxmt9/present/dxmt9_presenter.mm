@@ -13,6 +13,7 @@
 #include "perf/dxmt9_queue.hpp"
 #include "tracing/dxmt9_trace_bindings.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
+#include "config/config.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -55,10 +56,7 @@ bool envFlagSet(const char* env) {
 }
 
 bool layerDisplaySyncEnabled() {
-  static const bool value = [] {
-    const char* env = std::getenv("DXMT9_LAYER_DISPLAY_SYNC");
-    return env && env[0] != '\0' && env[0] != '0';
-  }();
+  static const bool value = util::getenvFlag("DXMT9_LAYER_DISPLAY_SYNC");
   return value;
 }
 
@@ -70,7 +68,7 @@ bool layerDisplaySyncEnabled() {
 // triage, or user-controlled "vsync off" without modifying the D3D9 app.
 // Default off. Set to "1" / "yes" / non-empty non-"0" to enable.
 bool disableVsyncEnv() {
-  static const bool value = ::dxmt9::resolveDisableVsync(std::getenv("DXMT9_DISABLE_VSYNC"));
+  static const bool value = util::getenvFlag("DXMT9_DISABLE_VSYNC");
   return value;
 }
 
@@ -86,13 +84,13 @@ double queryMainDisplayRefreshHz() noexcept {
 
 double presentRefreshHz() {
   static const double value = [] {
-    const char* env = std::getenv("DXMT9_PRESENT_REFRESH_HZ");
-    if (!env || env[0] == '\0') {
+    const std::string env = util::getenvString("DXMT9_PRESENT_REFRESH_HZ");
+    if (env.empty()) {
       return queryMainDisplayRefreshHz();
     }
     char* end = nullptr;
-    const double parsed = std::strtod(env, &end);
-    return end != env && parsed > 0.0 ? parsed : queryMainDisplayRefreshHz();
+    const double parsed = std::strtod(env.c_str(), &end);
+    return end != env.c_str() && parsed > 0.0 ? parsed : queryMainDisplayRefreshHz();
   }();
   return value;
 }
@@ -136,9 +134,14 @@ AcquirePolicy resolveAcquirePolicy(const char* asyncEnv, const char* onSubmitEnv
 }
 
 AcquirePolicy resolveAcquirePolicyFromEnv() {
-  static const AcquirePolicy value = resolveAcquirePolicy(
-      std::getenv("DXMT9_PRESENT_ASYNC_ACQUIRE"), std::getenv("DXMT9_PRESENT_ACQUIRE_ON_SUBMIT"),
-      std::getenv("DXMT9_PRESENT_PREACQUIRE"));
+  static const AcquirePolicy value = [] {
+    const auto asyncAcquire = util::getenvOptionalString("DXMT9_PRESENT_ASYNC_ACQUIRE");
+    const auto acquireOnSubmit = util::getenvOptionalString("DXMT9_PRESENT_ACQUIRE_ON_SUBMIT");
+    const auto preacquire = util::getenvOptionalString("DXMT9_PRESENT_PREACQUIRE");
+    return resolveAcquirePolicy(asyncAcquire ? asyncAcquire->c_str() : nullptr,
+                                acquireOnSubmit ? acquireOnSubmit->c_str() : nullptr,
+                                preacquire ? preacquire->c_str() : nullptr);
+  }();
   return value;
 }
 
@@ -163,10 +166,7 @@ bool layerFramebufferOnlyEnabled() noexcept {
   // enabling Apple's direct-display / tile-only fast path and avoiding
   // WindowServer GPU compositing. Set `DXMT9_LAYER_FRAMEBUFFER_ONLY=0` to opt
   // out.
-  static const bool enabled = [] {
-    const char* env = std::getenv("DXMT9_LAYER_FRAMEBUFFER_ONLY");
-    return !env || env[0] == '\0' || std::strcmp(env, "0") != 0;
-  }();
+  static const bool enabled = util::getenvFlagDefault("DXMT9_LAYER_FRAMEBUFFER_ONLY", true);
   return enabled;
 }
 }  // namespace
@@ -202,11 +202,19 @@ BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv, const char* deferre
 }
 
 BoundaryPolicy resolveBoundaryPolicyFromEnv() {
-  static const BoundaryPolicy value = resolveBoundaryPolicy(
-      std::getenv("DXMT9_DISABLE_PRESENT_BOUNDARY"), std::getenv("DXMT9_PRESENT_BOUNDARY_DEFERRED"),
-      std::getenv("DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION"),
-      std::getenv("DXMT9_PRESENT_BOUNDARY_COMPLETION"),
-      std::getenv("DXMT9_PRESENT_BOUNDARY_AFTER_ACQUIRE"));
+  static const BoundaryPolicy value = [] {
+    const auto disableEnv = util::getenvOptionalString("DXMT9_DISABLE_PRESENT_BOUNDARY");
+    const auto deferredEnv = util::getenvOptionalString("DXMT9_PRESENT_BOUNDARY_DEFERRED");
+    const auto presentCompletionEnv =
+        util::getenvOptionalString("DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION");
+    const auto completionEnv = util::getenvOptionalString("DXMT9_PRESENT_BOUNDARY_COMPLETION");
+    const auto afterAcquireEnv = util::getenvOptionalString("DXMT9_PRESENT_BOUNDARY_AFTER_ACQUIRE");
+    return resolveBoundaryPolicy(disableEnv ? disableEnv->c_str() : nullptr,
+                                 deferredEnv ? deferredEnv->c_str() : nullptr,
+                                 presentCompletionEnv ? presentCompletionEnv->c_str() : nullptr,
+                                 completionEnv ? completionEnv->c_str() : nullptr,
+                                 afterAcquireEnv ? afterAcquireEnv->c_str() : nullptr);
+  }();
   return value;
 }
 
@@ -219,7 +227,7 @@ void PresentDrawableToken::complete(WMT::Reference<WMT::MetalDrawable> drawable)
     std::lock_guard lock(mutex_);
     // TLA+: DrawableToken!NoDoubleComplete / FulfilledMonotonic.
     const bool mayFulfill = detail::drawableTokenMayFulfill(ready_);
-    DXMT_ASSERT(mayFulfill);
+    DXMT9_ASSERT(mayFulfill);
     if (!mayFulfill) {
       return;
     }
@@ -234,7 +242,7 @@ void PresentDrawableToken::fail() {
     std::lock_guard lock(mutex_);
     // TLA+: DrawableToken!NoDoubleComplete / FulfilledMonotonic.
     const bool mayFulfill = detail::drawableTokenMayFulfill(ready_);
-    DXMT_ASSERT(mayFulfill);
+    DXMT9_ASSERT(mayFulfill);
     if (!mayFulfill) {
       return;
     }
@@ -869,18 +877,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
 namespace {
 
 std::uint64_t forcedPresentTextureHandle() {
-  static const std::uint64_t value = [] {
-    const char* env = std::getenv("DXMT9_FORCE_PRESENT_TEXTURE_HANDLE");
-    if (!env || env[0] == '\0') {
-      return 0ull;
-    }
-    char* end = nullptr;
-    const auto parsed = std::strtoull(env, &end, 0);
-    if (end == env) {
-      return 0ull;
-    }
-    return parsed;
-  }();
+  static const std::uint64_t value =
+      util::getenvU64Auto("DXMT9_FORCE_PRESENT_TEXTURE_HANDLE").value_or(0ull);
   return value;
 }
 

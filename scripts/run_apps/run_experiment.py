@@ -582,7 +582,7 @@ def write_diff_image(actual_path: Path, reference_path: Path, output_path: Path)
 
 def scan_log_for_failures(log_path: Path) -> list[str]:
     markers = [
-        "DXMT_ASSERT",
+        "DXMT9_ASSERT",
         "Assertion failed",
         "Metal API Validation",
         "validation error",

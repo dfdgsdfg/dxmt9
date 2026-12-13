@@ -85,7 +85,7 @@ test('dxmt9-direct-wire-predicates-spec', direct_wire_predicates_spec)
 
 query_covered_pending_spec = executable(
   'dxmt9-query-covered-pending-spec', 'query_covered_pending_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_util_internal_inc],
 )
 test('dxmt9-query-covered-pending-spec', query_covered_pending_spec,
      env: dxmt9_native_test_env)
@@ -603,7 +603,7 @@ test('dxmt9-cross-chunk-render-graph-prop-spec', cross_chunk_render_graph_prop_s
 async_pso_prefetch_prop_spec = executable(
   'dxmt9-async-pso-prefetch-prop-spec',
   'async_pso_prefetch_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_util_internal_inc],
   dependencies: dependency('threads'),
 )
 test('dxmt9-async-pso-prefetch-prop-spec', async_pso_prefetch_prop_spec,

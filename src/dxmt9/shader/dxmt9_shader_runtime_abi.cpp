@@ -6,6 +6,7 @@
 #include "dxmt9_shader_decoder.hpp"
 #include "dxmt9_vertex_descriptor.hpp"
 #include "dxmt9_vs_const_banks.hpp"
+#include "config/config.hpp"
 #include "util_overloaded.hpp"
 
 #include <algorithm>
@@ -33,24 +34,22 @@ void markTexcoord(shaders::VSOutLayout& layout, u32 index) noexcept {
 }
 
 u8 parseFragmentDebugMode() noexcept {
-  const char* mode = std::getenv("DXMT9_DEBUG_FRAGMENT_MODE");
-  if (!mode || mode[0] == '\0') {
+  const std::string mode = util::getenvString("DXMT9_DEBUG_FRAGMENT_MODE");
+  if (mode.empty()) {
     return 0u;
   }
-  const std::string_view sv(mode);
-  if (sv == "sanitize_nonfinite") return 0u;
-  if (sv == "uv") return 1u;
-  if (sv == "uv_saturate") return 2u;
-  if (sv == "tex0_center") return 3u;
-  if (sv == "tex0_uv") return 4u;
-  if (sv == "tex0_uv_clamp") return 5u;
-  if (sv == "tex0_uv_flip") return 6u;
+  if (mode == "sanitize_nonfinite") return 0u;
+  if (mode == "uv") return 1u;
+  if (mode == "uv_saturate") return 2u;
+  if (mode == "tex0_center") return 3u;
+  if (mode == "tex0_uv") return 4u;
+  if (mode == "tex0_uv_clamp") return 5u;
+  if (mode == "tex0_uv_flip") return 6u;
   return 7u;
 }
 
 bool isSanitizeNonFiniteDebugMode() noexcept {
-  const char* mode = std::getenv("DXMT9_DEBUG_FRAGMENT_MODE");
-  return mode && std::strcmp(mode, "sanitize_nonfinite") == 0;
+  return util::getenvEquals("DXMT9_DEBUG_FRAGMENT_MODE", "sanitize_nonfinite");
 }
 
 VsOutLayoutContract toContractLayout(const shaders::VSOutLayout& layout) noexcept {

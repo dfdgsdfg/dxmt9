@@ -6,6 +6,7 @@
 #include "metal_base/dxmt9_metal_handle.hpp"
 #include "perf/dxmt9_queue.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
+#include "config/config.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -52,10 +53,7 @@ T resolveMacdrvSymbol(const char* name) {
 constexpr uintptr_t kObjcHandleAlignmentMask = 0x7;
 
 bool bridgeVerbose() noexcept {
-  static const bool enabled = []() noexcept {
-    const char* v = std::getenv("DXMT9_BRIDGE_VERBOSE");
-    return v && v[0] != '\0' && std::strcmp(v, "0") != 0;
-  }();
+  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_BRIDGE_VERBOSE");
   return enabled;
 }
 

@@ -8,7 +8,7 @@ else
      '../src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp',
      '../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
      '../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp'],
-    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc, dxmt9_runtime_root_inc, include_directories('../tests/native/backend')],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc, dxmt9_runtime_root_inc, dxmt9_util_internal_inc, include_directories('../tests/native/backend')],
     cpp_args: ['-O3', '-DNDEBUG', '-DDXMT9_BENCH_SOURCE_ROOT="' + meson.project_source_root() + '"'],
     override_options: ['buildtype=release', 'optimization=3', 'debug=false',
                       'b_ndebug=true', 'b_sanitize=none', 'b_coverage=false', 'b_lto=false'],

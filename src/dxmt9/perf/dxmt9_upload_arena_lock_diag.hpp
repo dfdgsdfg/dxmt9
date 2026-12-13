@@ -5,6 +5,8 @@
 // queue-mutex report takes a sink mutex while a queue lock may still be held.
 // Upload timings are published only after the observed lock has been released.
 
+#include "config/config.hpp"
+
 #include <atomic>
 #include <array>
 #include <chrono>
@@ -37,10 +39,7 @@ enum class UploadLockMode : std::uint8_t {
 // One cached environment read.  Callers must branch on this before creating a
 // probe so the disabled upload path does not read a clock or write probe state.
 inline bool uploadArenaLockSplitEnabled() noexcept {
-  static const bool enabled = [] {
-    const char* value = std::getenv("DXMT9_PERF_UPLOAD_ARENA_LOCK_SPLIT");
-    return value && value[0] != '\0' && value[0] != '0';
-  }();
+  static const bool enabled = util::getenvFlag("DXMT9_PERF_UPLOAD_ARENA_LOCK_SPLIT");
   return enabled;
 }
 

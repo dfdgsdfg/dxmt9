@@ -44,10 +44,10 @@ PERF_SUMMARIZER = REPO_ROOT / "scripts" / "tools" / "summarize_3dmark05_perf.py"
 _REPORTED_VARS = (
     "EXP_PROFILE_NAME",
     "EXP_PROFILE_SOURCE",
-    "EXP_DEFAULT_DXMT_VALIDATE",
-    "EXP_DEFAULT_DXMT_LOG_LEVEL",
-    "EXP_DEFAULT_DXMT_PERF_COUNTERS",
-    "EXP_DEFAULT_DXMT_PERF_COUNTERS_PERIODIC_PRESENTS",
+    "EXP_DEFAULT_DXMT9_VALIDATE",
+    "EXP_DEFAULT_DXMT9_LOG_LEVEL",
+    "EXP_DEFAULT_DXMT9_PERF_COUNTERS",
+    "EXP_DEFAULT_DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS",
     "EXP_DEFAULT_WINEDEBUG",
     "EXP_DEFAULT_DXMT9_OFFLOAD_COMMIT_REPLAY",
     "EXP_DEFAULT_DXMT9_OPTIMIZE_OPAQUE_DEPTH_INDEX_CACHE",
@@ -98,12 +98,12 @@ class ProfileResolutionTests(unittest.TestCase):
 
     def test_default_profile_applies_perf_measurement_defaults(self):
         values = resolved_vars({})
-        self.assertEqual(values["EXP_DEFAULT_DXMT_VALIDATE"], "0")
-        self.assertEqual(values["EXP_DEFAULT_DXMT_LOG_LEVEL"], "warn")
+        self.assertEqual(values["EXP_DEFAULT_DXMT9_VALIDATE"], "0")
+        self.assertEqual(values["EXP_DEFAULT_DXMT9_LOG_LEVEL"], "warn")
         self.assertEqual(values["EXP_DEFAULT_WINEDEBUG"], "-all")
-        self.assertEqual(values["EXP_DEFAULT_DXMT_PERF_COUNTERS"], "1")
+        self.assertEqual(values["EXP_DEFAULT_DXMT9_PERF_COUNTERS"], "1")
         self.assertEqual(
-            values["EXP_DEFAULT_DXMT_PERF_COUNTERS_PERIODIC_PRESENTS"], "60"
+            values["EXP_DEFAULT_DXMT9_PERF_COUNTERS_PERIODIC_PRESENTS"], "60"
         )
         self.assertEqual(values["EXP_DEFAULT_DXMT9_OFFLOAD_COMMIT_REPLAY"], "1")
         self.assertEqual(
@@ -114,16 +114,16 @@ class ProfileResolutionTests(unittest.TestCase):
         values = resolved_vars({"DXMT9_EXPERIMENT_PROFILE": "debug"})
         self.assertEqual(values["EXP_PROFILE_NAME"], "debug")
         self.assertEqual(values["EXP_PROFILE_SOURCE"], "DXMT9_EXPERIMENT_PROFILE")
-        self.assertEqual(values["EXP_DEFAULT_DXMT_VALIDATE"], "1")
-        self.assertEqual(values["EXP_DEFAULT_DXMT_LOG_LEVEL"], "debug")
+        self.assertEqual(values["EXP_DEFAULT_DXMT9_VALIDATE"], "1")
+        self.assertEqual(values["EXP_DEFAULT_DXMT9_LOG_LEVEL"], "debug")
         self.assertEqual(values["EXP_DEFAULT_WINEDEBUG"], "")
-        self.assertEqual(values["EXP_DEFAULT_DXMT_PERF_COUNTERS"], "")
+        self.assertEqual(values["EXP_DEFAULT_DXMT9_PERF_COUNTERS"], "")
 
     def test_secondary_dxmt_profile_variable_still_works(self):
         values = resolved_vars({"DXMT9_PROFILE": "debug"})
         self.assertEqual(values["EXP_PROFILE_NAME"], "debug")
         self.assertEqual(values["EXP_PROFILE_SOURCE"], "DXMT9_PROFILE")
-        self.assertEqual(values["EXP_DEFAULT_DXMT_VALIDATE"], "1")
+        self.assertEqual(values["EXP_DEFAULT_DXMT9_VALIDATE"], "1")
 
     def test_experiment_profile_takes_precedence_over_dxmt_profile(self):
         values = resolved_vars(
@@ -142,7 +142,7 @@ class ProfileResolutionTests(unittest.TestCase):
     def test_uppercase_profile_value_is_normalised(self):
         values = resolved_vars({"DXMT9_EXPERIMENT_PROFILE": "DEBUG"})
         self.assertEqual(values["EXP_PROFILE_NAME"], "debug")
-        self.assertEqual(values["EXP_DEFAULT_DXMT_VALIDATE"], "1")
+        self.assertEqual(values["EXP_DEFAULT_DXMT9_VALIDATE"], "1")
 
     def test_invalid_profile_exits_2_with_the_existing_message(self):
         completed = resolve_profile({"DXMT9_EXPERIMENT_PROFILE": "fast"})

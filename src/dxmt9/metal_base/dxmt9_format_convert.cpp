@@ -296,11 +296,7 @@ bool suppressRenderTargetPixelFormatViewEnabled() {
   // Default-on for float RTs (R32F/R16F/G16R16F/G32R32F, which have no sRGB
   // view) so Apple Silicon retains lossless framebuffer compression (FBC).
   // Opt out via DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW=0.
-  static const bool enabled = []() noexcept {
-    const char* env = std::getenv("DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW");
-    if (!env || env[0] == '\0') return true;
-    return env[0] != '0' || env[1] != '\0';
-  }();
+  static const bool enabled = !util::getenvEquals("DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW", "0");
   return enabled;
 }
 

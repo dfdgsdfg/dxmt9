@@ -780,7 +780,7 @@ NoReclaimInsideMarkWindow ==
 
 (*
  * ReclaimRespectsWatermark
- * `gcArena`'s DXMT_ASSERT stated as an invariant over the whole reachable
+ * `gcArena`'s DXMT9_ASSERT stated as an invariant over the whole reachable
  * state space: a freed record's watermark never runs ahead of the GPU.
  *)
 ReclaimRespectsWatermark ==

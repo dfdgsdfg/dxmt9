@@ -49,12 +49,12 @@ const DeviceCaps* Factory::tryCaps(size_t index) const noexcept {
 }
 
 const AdapterInfo& Factory::adapter(size_t index) const noexcept {
-  DXMT_ASSERT(index < adapters_.size());
+  DXMT9_ASSERT(index < adapters_.size());
   return adapters_[index < adapters_.size() ? index : 0u];
 }
 
 const DeviceCaps& Factory::caps(size_t index) const noexcept {
-  DXMT_ASSERT(index < adapterCaps_.size());
+  DXMT9_ASSERT(index < adapterCaps_.size());
   return adapterCaps_[index < adapterCaps_.size() ? index : 0u];
 }
 

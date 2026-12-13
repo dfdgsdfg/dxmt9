@@ -12,6 +12,7 @@
 #include "diagnostic_record.hpp"
 #include "dxmt9_trace_bindings.hpp"
 #include "dxmt9_trace_gpu.hpp"
+#include "config/config.hpp"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <mach/mach_time.h>
@@ -1525,8 +1526,8 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
   report_start_rejection("Perfetto SDK is disabled in this build");
   return false;
 #else
-  const char* env = std::getenv("DXMT9_TRACE_CONFIG");
-  const std::string request_path = config.request_path ? config.request_path : (env ? env : "");
+  const std::string envPath = util::getenvString("DXMT9_TRACE_CONFIG");
+  const std::string request_path = config.request_path ? config.request_path : envPath;
   if (request_path.empty()) {
     report_start_rejection("DXMT9_TRACE_CONFIG is unset");
     return false;
@@ -1816,8 +1817,7 @@ bool prepare_and_start(const TraceConfig& config) noexcept {
 }
 
 bool initialize_from_environment() noexcept {
-  const char* env = std::getenv("DXMT9_TRACE_CONFIG");
-  if (!env || !*env) return false;
+  if (util::getenvString("DXMT9_TRACE_CONFIG").empty()) return false;
   Session& s = session();
   const TraceState state = s.state.load(std::memory_order_acquire);
   if (state == TraceState::Armed || state == TraceState::Collecting) return true;

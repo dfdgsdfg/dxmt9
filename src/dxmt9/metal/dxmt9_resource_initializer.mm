@@ -466,7 +466,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
 
       for (const auto& u : *pinnedUploads) {
         if (!encodeOk) break;
-        DXMT_ASSERT(lifetime::pendingInitializerReferenceSafe(true, u.destTexture.handle != 0));
+        DXMT9_ASSERT(lifetime::pendingInitializerReferenceSafe(true, u.destTexture.handle != 0));
         if (u.isZeroInitClear) {
           closeComputeIfOpen();
           id<MTLTexture> destMtlTex = metal_direct::mtlTexture(u.destTexture);

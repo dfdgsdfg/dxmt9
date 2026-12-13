@@ -728,7 +728,7 @@ def check_probe(
     probe_ok = modules.contains_in_module_matching("d3d9", probe[1])
     # Cross-check against the PE side's own self-reported verdict when it
     # logged one -- disagreement means either this tool's re-derivation or the
-    # PE-side DXMT_ASSERT-guarded check disagree with the module ranges, which
+    # PE-side DXMT9_ASSERT-guarded check disagree with the module ranges, which
     # is itself worth surfacing.
     if self_reported is not None and self_reported != probe_ok:
         print(

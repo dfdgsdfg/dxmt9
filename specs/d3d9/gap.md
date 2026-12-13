@@ -86,7 +86,7 @@ user decision, not a claim that those remaining evidence gaps are closed.
 | COM: `IDirect3DSwapChain9` | ✅ | Present, backBuffer, depthStencilSurface |
 | PE implicit backbuffer/container lifetime (`R-CORE-4.9.1`) | ✅ bounded fix / ⚠️ breadth | Private allocation credits, atomic public transitions, saved parent holds, detach-before-evict and guarded borrowed aliases pass local native/ASan composition and PE32/PE64 lifecycle runs. Open: exhaustive concurrent parent-effect refinement and full failed-Reset/COM-family matrix. |
 | COM: `Direct3DCreate9(sdkVersion)` | ✅ | Returns `nullptr` for wrong SDK version |
-| TLA+ `SeqIdSafety` / `BoundedInflight` / `QueryResolutionSafety` assertions | ✅ | `DXMT_ASSERT` with `// TLA+:` comments |
+| TLA+ `SeqIdSafety` / `BoundedInflight` / `QueryResolutionSafety` assertions | ✅ | `DXMT9_ASSERT` with `// TLA+:` comments |
 | `IDirect3D9Ex` — `Direct3DCreate9Ex`, `GetAdapterModeCountEx`, `EnumAdapterModesEx`, `GetAdapterDisplayModeEx`, `GetAdapterLUID`, `CreateDeviceEx` | ⚠️ | Method surface exists; PE factory/device Ex QI is now gated by creation mode, while display-mode validation, `CreateDeviceEx` mode validation, exact HRESULT propagation, and Wine `d3d9ex.c` coverage remain pending |
 | `IDirect3DDevice9Ex` — `CheckDeviceState`, `ResetEx`, `PresentEx`, `SetMaximumFrameLatency`, `GetMaximumFrameLatency`, `WaitForVBlank`, `CheckResourceResidency`, `GetGPUThreadPriority`, `SetGPUThreadPriority`, `SetConvolutionMonoKernel`, `ComposeRects`, `CreateRenderTargetEx`, `CreateOffscreenPlainSurfaceEx`, `CreateDepthStencilSurfaceEx`, `GetDisplayModeEx` | ⚠️ | Method surface exists; device and swap-chain Ex QI are gated by extended-device creation. **T2 (2026-05-08)**: `ResetEx` mirrors viewport/scissor reset and clears `deviceNotReset_` on success; `PresentEx` gates on `D3DERR_DEVICELOST`. **T4 (2026-05-08)**: shared-handle SYSTEMMEM 1-mip texture and offscreen surface paths land. Still needed: real DEFAULT-pool cross-process shared backing, full `CreateOffscreenPlainSurfaceEx` shared-handle coverage, convolution/`ComposeRects`, real present statistics, and broader Wine `d3d9ex.c` lane coverage. |
 | Runtime compatibility overrides (`R-CORE-1.16`–`1.18`, `R-CORE-2.9`, `R-CAPS-10`) | ⚠️ | `DXMT9_ADAPTER_*` env vars exist in `src/d3d9/core/core_factory.cpp` and a fixed 2 GiB monotonic `GetAvailableTextureMem()` ceiling exists in `src/d3d9/pe/d3d9_pe_device_com_cold.cpp`. Open: `Dxmt9RuntimeConfig` unification, `d3d9.hide*Gpu` presets, `d3d9.forceAspectRatio`, configurable `d3d9.maxAvailableMemory`, `d3d9.shaderModel`, `d3d9.dpiAware`, and unit tests. |
@@ -620,7 +620,7 @@ Staging an upload never bumps the destination's `lastUsedSeqId`, so when the
 texture is released, `gcArena`'s gate
 
 ```cpp
-DXMT_ASSERT(record.lastUsedSeqId <= completedSeqId);   // dxmt9_resource_pool.cpp:172
+DXMT9_ASSERT(record.lastUsedSeqId <= completedSeqId);   // dxmt9_resource_pool.cpp:172
 ```
 
 is trivially satisfied and the Metal texture is freed **while

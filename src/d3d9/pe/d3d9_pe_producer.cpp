@@ -757,9 +757,9 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
   // with the experiment harness still reporting status=pass because it does not
   // gate on the rendered image. In debug builds this turns that into an
   // immediate, located abort.
-  // DXMT_ASSERT compiles to ((void)0) in release, so both the parameter and
+  // DXMT9_ASSERT compiles to ((void)0) in release, so both the parameter and
   // the loop variable would otherwise read as unused there.
-  // Release-safe, not just DXMT_ASSERT: every lane that runs under Wine is a
+  // Release-safe, not just DXMT9_ASSERT: every lane that runs under Wine is a
   // release build (b_ndebug=if-release), so an assert-only guard would compile
   // out of precisely the configuration where this bug class manifests --
   // Public binding setters live in the TU no native test can compile. Logged once
@@ -781,7 +781,7 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
     for (const auto& entry : sections) {
       if (entry.object.object != nullptr && !entry.object.valid(kind)) {
         reportUnusableRef(section);
-        DXMT_ASSERT(false);
+        DXMT9_ASSERT(false);
       }
     }
   };
@@ -795,7 +795,7 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
     if (entry.wire.kind == D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION &&
         entry.object.object != nullptr && !entry.object.valid(D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) {
       reportUnusableRef("vertex declaration");
-      DXMT_ASSERT(false);
+      DXMT9_ASSERT(false);
     }
   }
 
@@ -1040,9 +1040,9 @@ namespace {
 // Refusing the record (the caller turns this into D3DERR_INVALIDCALL) beats
 // rendering garbage.
 //
-// Release-safe rather than DXMT_ASSERT-only: every lane that runs under Wine is
+// Release-safe rather than DXMT9_ASSERT-only: every lane that runs under Wine is
 // a release build (b_ndebug=if-release), which is exactly the configuration
-// where this manifested. And deliberately no DXMT_ASSERT alongside it: the
+// where this manifested. And deliberately no DXMT9_ASSERT alongside it: the
 // native build is debugoptimized, so an assert here is LIVE and would abort the
 // very test that pins this guard.
 bool validRecordType(const PeDrawParams& params, const char* where) noexcept {

@@ -2,6 +2,7 @@
 
 #include "dxmt9/core.hpp"
 #include "perf/dxmt9_query_timeline_observer.hpp"
+#include "config/config.hpp"
 #include "log/log.hpp"
 
 #include <array>
@@ -13,10 +14,7 @@
 namespace dxmt9::core::querydiag {
 
 inline bool enabled() noexcept {
-  static const bool value = [] {
-    const char* setting = std::getenv("DXMT9_QUERY_OBSERVER");
-    return setting && setting[0] && setting[0] != '0';
-  }();
+  static const bool value = dxmt9::util::getenvFlag("DXMT9_QUERY_OBSERVER");
   return value;
 }
 

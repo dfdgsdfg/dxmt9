@@ -42,11 +42,11 @@
 //       producer's map-wait force-publish reaching the writing slot under
 //       `CommandQueue::mutex_`; the D3D9 recorder under `recorderMutex_` when
 //       the app passed `D3DCREATE_MULTITHREADED`). Use
-//       `DXMT_ASSERT_OWNED_BY_OR_LOCKED(token, witness)` where `witness` is a
+//       `DXMT9_ASSERT_OWNED_BY_OR_LOCKED(token, witness)` where `witness` is a
 //       real expression proving the lock is held — never a hardcoded `true`.
 //
 // Cost: under `NDEBUG` the class has no members and every method is an empty
-// inline, and the macros expand through `DXMT_ASSERT` to `((void)0)` so
+// inline, and the macros expand through `DXMT9_ASSERT` to `((void)0)` so
 // neither the token nor the witness expression is evaluated. Prefer
 // `[[no_unique_address]]` at member declaration sites so the empty release
 // object cannot add padding to a hot struct.
@@ -146,15 +146,15 @@ private:
 }  // namespace dxmt9::core
 
 // R-BACK-43.5 — `producer-owned` / `worker-owned` confinement check.
-#define DXMT_ASSERT_OWNED_BY(token) DXMT_ASSERT((token).ownedByCurrentThread())
+#define DXMT9_ASSERT_OWNED_BY(token) DXMT9_ASSERT((token).ownedByCurrentThread())
 
 // Shape (d): the first checking thread becomes the owner; later checks
 // assert it. See ThreadOwnershipToken::bindOrOwnedByCurrentThread.
-#define DXMT_ASSERT_OWNED_OR_BIND(token) DXMT_ASSERT((token).bindOrOwnedByCurrentThread())
+#define DXMT9_ASSERT_OWNED_OR_BIND(token) DXMT9_ASSERT((token).bindOrOwnedByCurrentThread())
 
 // R-BACK-43.5 shape (c) — owner OR a documented lock holder. `lockedWitness`
 // must be an expression that actually observes the lock (e.g.
 // `lock.owns_lock()`, a `recorderLockRequired_` policy flag), so the assert
 // still fires when a future edit reaches the state with neither.
-#define DXMT_ASSERT_OWNED_BY_OR_LOCKED(token, lockedWitness) \
-  DXMT_ASSERT((lockedWitness) || (token).ownedByCurrentThread())
+#define DXMT9_ASSERT_OWNED_BY_OR_LOCKED(token, lockedWitness) \
+  DXMT9_ASSERT((lockedWitness) || (token).ownedByCurrentThread())
