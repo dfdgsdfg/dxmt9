@@ -98,7 +98,9 @@ At `CreateDevice()` or `CreateAdditionalSwapChain()`:
 
 Failure to acquire or adopt the layer fails a windowed presenting swap chain
 with `D3DERR_NOTAVAILABLE`. It must not return a device that silently presents
-to no window.
+to no window. When `d3d9.deferSurfaceCreation = True` (`R-CORE-WSI-1.3`,
+configured via [Configuration spec](../../configuration/spec.md)), steps 2–4 are
+deferred until the first `Present` or `Reset`.
 
 The desktop HWND follows the same capability rule. If Wine resolves a real
 client view/layer, creation and Present use the ordinary windowed path. If the
@@ -165,7 +167,9 @@ lock or readback behavior.
 
 Fullscreen is outside the initial target and may fail cleanly with
 `D3DERR_NOTAVAILABLE`. A future exclusive-fullscreen path requires an explicit
-display-mode and surface-rebind contract.
+display-mode and surface-rebind contract; when `d3d9.handleAltTab = True`
+(`R-CORE-WSI-5.1`), focus loss suspends fullscreen presentation and drawable
+acquisition until focus returns.
 
 ## 4. PE / Unix Ownership
 

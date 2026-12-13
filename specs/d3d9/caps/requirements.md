@@ -59,3 +59,9 @@ dithering.
 without a presenter-owned cursor-render path or WindowServer cursor integration.
 `D3DCURSORCAPS_COLOR` and `D3DCURSORCAPS_LOWRES` may be advertised only after the
 corresponding cursor behavior is observable.
+
+**R-CAPS-10** *(Configurable shader model cap.)* When configured via
+`d3d9.shaderModel` (integer `0..3`, default `3`, resolved per `R-CFG-1.2`),
+`D3DCAPS9::VertexShaderVersion` and `PixelShaderVersion` must be capped to the
+selected shader model (`0` disables shaders, `1` caps to `1_1`/`1_4`, `2` caps
+to `2_0`, `3` preserves `3_0`) while keeping `R-CAPS-1` consistency intact.

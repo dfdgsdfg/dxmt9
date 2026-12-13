@@ -148,6 +148,30 @@ device queries return `E_NOINTERFACE` with a cleared output pointer, null output
 arguments return `E_INVALIDARG`, and unwrap/return methods fail without
 touching Metal backend state.
 
+**R-CORE-1.16** *(Aspect-ratio display mode filtering.)* When configured via
+`d3d9.forceAspectRatio` (`""` or `"W:H"`, e.g. `"16:9"`, `"4:3"`, resolved per
+`R-CFG-1.2`), `GetAdapterModeCount*` and `EnumAdapterModes*`
+(`src/d3d9/pe/d3d9_pe_factory.cpp`) must filter reported display modes to those
+matching the requested ratio within standard display tolerance (covering
+`1366x768` as `16:9`). If filtering would yield zero modes, at least the
+desktop native mode must be retained; invalid syntax must log one `Warn` and
+retain all modes.
+
+**R-CORE-1.17** *(Adapter identity spoofing and vendor presets.)*
+`d3d9.customVendorId`, `d3d9.customDeviceId`, `d3d9.customDeviceDesc`, and
+`d3d9.customDriver`, together with boolean vendor-hide presets
+(`d3d9.hideNvidiaGpu`, `d3d9.hideAmdGpu`, `d3d9.hideIntelGpu`), must unify with
+the `DXMT_ADAPTER_VENDOR_ID`, `DXMT_ADAPTER_DEVICE_ID`, `DXMT_ADAPTER_NAME`,
+and `DXMT_ADAPTER_DRIVER` overrides in `src/d3d9/core/core_factory.cpp`,
+preserving existing environment-variable precedence (`R-CFG-1.2`) and the
+default NVIDIA `0x10de` adapter profile.
+
+**R-CORE-1.18** *(Process DPI awareness.)* When `d3d9.dpiAware = True` (default
+`True`, resolved per `R-CFG-1.2`), `Direct3DCreate9*` on PE must opt the host
+process into DPI awareness via dynamic `user32.dll` lookup
+(`SetProcessDpiAwarenessContext` / `SetProcessDPIAware` when exported) so
+Retina Wine displays do not upscale D3D9 windows through blurry GDI scaling.
+
 ---
 
 ## 2. Device Lifecycle
@@ -208,6 +232,14 @@ base-device reset may place the device into `D3DERR_DEVICENOTRESET` /
 lost-device state; Ex reset failures must preserve Ex cooperative-level
 semantics and report status through
 `CheckDeviceState()`.
+
+**R-CORE-2.9** *(Configurable reported texture memory ceiling.)*
+`d3d9.maxAvailableMemory` (integer MiB, default `2048`, clamped `64..4095`,
+resolved per `R-CFG-1.2`) must parameterize the PE `GetAvailableTextureMem()`
+budget ceiling (`src/d3d9/pe/d3d9_pe_device_com_cold.cpp`), replacing the fixed
+`2 GiB` constant while preserving the strictly-decreasing
+`base_vidmem_accounting_policy` invariant as allocations grow and preventing
+32-bit `UINT` overflow.
 
 ---
 

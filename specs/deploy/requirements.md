@@ -308,6 +308,53 @@ dxmt9 install may remove or restore an old dxmt9-owned unqualified artifact only
 after proving its provenance; it must never delete or replace an upstream DXMT
 artifact by basename alone.
 
+**R-DEPLOY-5.7** *(Release archive user bundle.)*
+`scripts/tools/package_app_local.py` and `.github/workflows/release.yml` must
+include in every `dxmt9-app-local-<version>.tar.gz` archive:
+- `pe/x64/` and `pe/x86/` PE DLLs (`d3d9.dll`, `winemetal_dxmt9.dll`, and
+  required runtime DLLs);
+- `unix/x86_64-unix/winemetal_dxmt9.so`;
+- an annotated `dxmt9.conf` template with all keys commented out and defaults
+  documented;
+- a standalone POSIX `install.sh` helper;
+- `manifest.json` (SHA-256 digests and `DXMT9_WINEMETAL_CALL_ABI_HASH`);
+- a concise `README.txt` quick-start note.
+
+**R-DEPLOY-5.8** *(User install, uninstall, and offline shader-cache-clear
+helper.)* The bundled `install.sh` must support
+`./install.sh <game-dir> [--arch auto|x64|x86] [--backup] [--uninstall]` and
+`./install.sh --clear-cache [--cache-dir <dir>]`:
+- When `--arch auto` is used, inspect PE headers (`PE32` `0x10b` vs `PE32+`
+  `0x20b`) of `.exe` files in `<game-dir>`; if ambiguous, fail with a clear
+  message asking for `--arch x64` or `--arch x86`.
+- Refuse to overwrite existing non-dxmt9 files (such as an existing `d3d9.dll`)
+  unless `--backup` is passed (preserving `.dxmt9-bak` backups).
+- On `--uninstall`, remove only dxmt9-owned artifacts (`d3d9.dll`,
+  `winemetal_dxmt9.dll`, `winemetal_dxmt9.so`, `libc++.dll`, `libunwind.dll`,
+  restoring backups if present), and never touch upstream unqualified
+  `winemetal.dll` or `winemetal.so` (`R-DEPLOY-5.6`).
+- On `--clear-cache`, delete only dxmt9-owned shader archive files matching
+  `dxmt9-shaders-v*.metallib-archive*` under the resolved cache root
+  (`$DXMT9_CACHE_DIR` → `$XDG_CACHE_HOME/dxmt9` → `$HOME/Library/Caches/dxmt9`
+  or `--cache-dir`), print the deleted count and reclaimed bytes, and never
+  delete unrelated files in a shared cache directory.
+
+**R-DEPLOY-5.9** *(Embedded version metadata.)* A build-derived `DXMT9_VERSION`
+string (from `meson.build` project version plus git tag / short commit SHA) must
+be embedded into both PE DLLs and `winemetal_dxmt9.so`, logged once at `Info`
+on device creation, recorded in `manifest.json`, and displayed in the Metal HUD
+label (`R-BACK-6.16`).
+
+**R-DEPLOY-5.10** *(User-facing configuration and troubleshooting
+documentation.)* A user-facing `docs/configuration.md` guide (linked from
+`README.md`) must document only supported user-facing runtime knobs,
+`dxmt9.conf` syntax, `MTL_HUD_ENABLED=1`, `DXMT9_CACHE_DIR`, shader cache
+clearing (`install.sh --clear-cache` / `DXMT9_CLEAR_SHADER_CACHE=1`, noting not
+to leave `dxmt9.clearShaderCache = True` enabled permanently in `dxmt9.conf`),
+`DXMT_LOG_LEVEL` / `DXMT_LOG_PATH`, and common Wine troubleshooting — kept
+separate from internal developer / diagnostic flags in
+`agents/rules/environment_variables*.rules.md`.
+
 ---
 
 ## 6. Verification

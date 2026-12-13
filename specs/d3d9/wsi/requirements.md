@@ -54,6 +54,14 @@ the same lifecycle lock. A terminal PE finalizer may make only a bounded
 number of bridge retries; if unix quiescence cannot be proved it leaks the
 retained Wine release capability instead of hanging or releasing it early.
 
+**R-CORE-WSI-1.3** *(Deferred surface creation.)* When
+`d3d9.deferSurfaceCreation = True` (default `False`, resolved per `R-CFG-1.2`),
+swap-chain initialization must defer WSI / `CAMetalLayer` attachment from
+`CreateDevice` / `CreateAdditionalSwapChain` until the first `Present` or
+`Reset` on that swap chain, allowing applications that recreate their window or
+probe another graphics API before presenting to initialize cleanly while
+preserving `R-CORE-WSI-1.1` failure reporting on presentation.
+
 ---
 
 ## 2. Presentation Parameters, `HRESULT`, and Resize
@@ -138,6 +146,14 @@ with `D3DERR_NOTAVAILABLE` after parameter validation.
 Adapter and monitor reporting must remain stable for the process lifetime.
 Where multiple monitors are exposed, each adapter identifier must include a
 stable display identity such as the host `CGDirectDisplayID`.
+
+**R-CORE-WSI-5.1** *(Exclusive fullscreen Alt/Cmd+Tab handling.)* When
+`d3d9.handleAltTab = True` (default `False`, resolved per `R-CFG-1.2`), focus
+loss or window deactivation on an exclusive-fullscreen D3D9 swap chain under
+Wine macdrv must cleanly pause/release fullscreen presentation and gate drawable
+acquisition until focus returns, preventing `CAMetalLayer` acquire deadlocks
+and restoring presentation cleanly on focus regain (`R-CORE-WSI-1.2`,
+`R-BACK-6.13`).
 
 ---
 
