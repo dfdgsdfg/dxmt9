@@ -1,6 +1,6 @@
-#include "../../../src/dxmt9/tracing/dxmt9_trace.hpp"
-#include "../../../src/dxmt9/tracing/artifact.hpp"
-#include "../../../src/dxmt9/tracing/config.hpp"
+#include "tracing/dxmt9_trace.hpp"
+#include "tracing/artifact.hpp"
+#include "tracing/config.hpp"
 
 #include <CommonCrypto/CommonDigest.h>
 

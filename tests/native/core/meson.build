@@ -2,7 +2,7 @@
 
 query_poll_snapshot_spec = executable(
   'dxmt9-query-poll-snapshot-spec', 'query_poll_snapshot_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -17,7 +17,6 @@ pe_const_flush_spec = executable(
   dependencies: dxmt9_util_dep,
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src'),
     dxmt9_d3d9_internal_inc,
   ],
   link_args: dxmt9_test_link_args,
@@ -28,7 +27,7 @@ test('dxmt9-pe-const-flush-spec', pe_const_flush_spec,
 core_device_lifecycle_spec = executable(
   'dxmt9-core-device-lifecycle-spec',
   'core_device_lifecycle_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -39,7 +38,7 @@ test('dxmt9-core-device-lifecycle-spec', core_device_lifecycle_spec,
 core_device_com_spec = executable(
   'dxmt9-core-device-com-spec',
   'core_device_com_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -55,7 +54,7 @@ test('dxmt9-core-device-com-spec', core_device_com_spec,
 discard_range_upload_spec = executable(
   'dxmt9-discard-range-upload-spec',
   'discard_range_upload_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -92,7 +91,7 @@ test('dxmt9-core-private-data-spec', core_private_data_spec,
 core_device_coverage_spec = executable(
   'dxmt9-core-device-coverage-spec',
   'core_device_coverage_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -112,7 +111,7 @@ test('dxmt9-core-device-coverage-spec', core_device_coverage_spec,
 core_factory_validation_spec = executable(
   'dxmt9-core-factory-validation-spec',
   'core_factory_validation_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -123,7 +122,7 @@ test('dxmt9-core-factory-validation-spec', core_factory_validation_spec,
 core_ffp_state_key_spec = executable(
   'dxmt9-core-ffp-state-key-spec',
   'core_ffp_state_key_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -134,7 +133,7 @@ test('dxmt9-core-ffp-state-key-spec', core_ffp_state_key_spec,
 core_format_caps_spec = executable(
   'dxmt9-core-format-caps-spec',
   'core_format_caps_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -145,7 +144,7 @@ test('dxmt9-core-format-caps-spec', core_format_caps_spec,
 core_shader_translator_spec = executable(
   'dxmt9-core-shader-translator-spec',
   'core_shader_translator_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -166,7 +165,7 @@ test('dxmt9-core-shader-translator-spec-vertex-yflip-contract', core_shader_tran
 shader_source_determinism_spec = executable(
   'dxmt9-shader-source-determinism-spec',
   'shader_source_determinism_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -181,7 +180,7 @@ test('dxmt9-shader-source-determinism-spec', shader_source_determinism_spec,
 shader_bytecode_validation_spec = executable(
   'dxmt9-shader-bytecode-validation-spec',
   'shader_bytecode_validation_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -192,7 +191,7 @@ test('dxmt9-shader-bytecode-validation-spec', shader_bytecode_validation_spec,
 state_draw_transform_spec = executable(
   'dxmt9-state-draw-transform-spec',
   'state_draw_transform_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -203,7 +202,7 @@ test('dxmt9-state-draw-transform-spec', state_draw_transform_spec,
 draw_uniforms_layout_spec = executable(
   'dxmt9-draw-uniforms-layout-spec',
   'draw_uniforms_layout_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -214,7 +213,7 @@ test('dxmt9-draw-uniforms-layout-spec', draw_uniforms_layout_spec,
 dod_state_format_spec = executable(
   'dxmt9-dod-state-format-spec',
   'dod_state_format_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -225,7 +224,7 @@ test('dxmt9-dod-state-format-spec', dod_state_format_spec,
 resource_format_boundary_spec = executable(
   'dxmt9-resource-format-boundary-spec',
   'resource_format_boundary_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -242,7 +241,7 @@ test('dxmt9-resource-format-boundary-spec', resource_format_boundary_spec,
 core_d3d9_generate_mipmaps_spec = executable(
   'dxmt9-core-d3d9-generate-mipmaps-spec',
   'core_d3d9_generate_mipmaps_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_pe_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -257,7 +256,7 @@ test('dxmt9-core-d3d9-generate-mipmaps-spec', core_d3d9_generate_mipmaps_spec,
 core_d3d9_miptree_layout_spec = executable(
   'dxmt9-core-d3d9-miptree-layout-spec',
   'core_d3d9_miptree_layout_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -270,7 +269,7 @@ core_d3d9_miptree_layout_spec = executable(
 core_d3d9_gamma_ramp_spec = executable(
   'dxmt9-core-d3d9-gamma-ramp-spec',
   'core_d3d9_gamma_ramp_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -290,7 +289,7 @@ test('dxmt9-core-d3d9-gamma-ramp-spec', core_d3d9_gamma_ramp_spec,
 core_d3d9_multiply_transform_spec = executable(
   'dxmt9-core-d3d9-multiply-transform-spec',
   'core_d3d9_multiply_transform_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -315,7 +314,7 @@ test('dxmt9-core-d3d9-multiply-transform-spec', core_d3d9_multiply_transform_spe
 core_d3d9_process_vertices_spec = executable(
   'dxmt9-core-d3d9-process-vertices-spec',
   'core_d3d9_process_vertices_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -336,7 +335,7 @@ test('dxmt9-core-d3d9-process-vertices-spec', core_d3d9_process_vertices_spec,
 core_d3d9_device_validation_spec = executable(
   'dxmt9-core-d3d9-device-validation-spec',
   'core_d3d9_device_validation_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -352,7 +351,7 @@ test('dxmt9-core-d3d9-device-validation-spec', core_d3d9_device_validation_spec,
 core_d3d9_recorder_lock_spec = executable(
   'dxmt9-core-d3d9-recorder-lock-spec',
   'core_d3d9_recorder_lock_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -383,7 +382,6 @@ low4gb_texture_backing_prop_spec = executable(
   'low4gb_texture_backing_prop_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src'),
     dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
@@ -406,7 +404,7 @@ test('dxmt9-low4gb-texture-backing-prop-spec', low4gb_texture_backing_prop_spec,
 core_d3d9_shared_handle_spec = executable(
   'dxmt9-core-d3d9-shared-handle-spec',
   'core_d3d9_shared_handle_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )

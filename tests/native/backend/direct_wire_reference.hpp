@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../../../src/dxmt9/metal/dxmt9_direct_metal_encoder.hpp"
+#include "metal/dxmt9_direct_metal_encoder.hpp"
 
 #include <algorithm>
 #include <cstring>

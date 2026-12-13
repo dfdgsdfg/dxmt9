@@ -1,7 +1,7 @@
-#include "../../../src/dxmt9/tracing/batch_transport.hpp"
-#include "../../../src/dxmt9/tracing/diagnostic_record.hpp"
-#include "../../../src/dxmt9/tracing/session_state.hpp"
-#include "../../../src/dxmt9/observations/reservation.hpp"
+#include "tracing/batch_transport.hpp"
+#include "tracing/diagnostic_record.hpp"
+#include "tracing/session_state.hpp"
+#include "observations/reservation.hpp"
 
 #include <array>
 #include <cstdio>

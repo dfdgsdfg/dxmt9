@@ -22,7 +22,7 @@
 
 #include "core_spec_fixtures.hpp"
 
-#include "../../../src/dxmt9/perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;

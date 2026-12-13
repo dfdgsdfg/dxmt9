@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/perf/dxmt9_pso_cache_diagnostics.hpp"
+#include "perf/dxmt9_pso_cache_diagnostics.hpp"
 
 #include <cstdint>
 #include <exception>

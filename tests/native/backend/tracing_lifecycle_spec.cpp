@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/tracing/session_state.hpp"
+#include "tracing/session_state.hpp"
 
 #include <cstdio>
 #include <cstdlib>

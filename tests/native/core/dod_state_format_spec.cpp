@@ -1,7 +1,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/d3d9_format_pairs.hpp"
 #include "device_c_common.hpp"
-#include "../../../src/dxmt9/metal_base/dxmt9_format_convert.hpp"
+#include "metal_base/dxmt9_format_convert.hpp"
 
 #include <array>
 #include <cstdint>

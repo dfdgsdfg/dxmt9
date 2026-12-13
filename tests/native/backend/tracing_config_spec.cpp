@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/tracing/config.hpp"
+#include "tracing/config.hpp"
 
 #include <cassert>
 #include <filesystem>

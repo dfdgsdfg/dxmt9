@@ -29,9 +29,12 @@ APPLE_IMPORT_RE = re.compile(
 )
 UNIX_MEMPTR_RE = re.compile(r"\bWMT(?:Const)?MemoryPointer\b|\.get(?:_accessible_or_null)?\s*\(")
 C_INC_HPP_RE = re.compile(r'^\s*#include\s+"[^"]+\.hpp"', re.M)
+TESTS_RELATIVE_ROOT_INCLUDE_RE = re.compile(
+    r'^\s*#include\s+"(?:\.\./)+(?:src|include|dxmt9|d3d9)/', re.M
+)
 QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
 INCLUDE_DIRS_CALL_RE = re.compile(r"\binclude_directories\s*\((.*?)\)", re.S)
-PARENT_INC_ARG_RE = re.compile(r"""['"]\.\.(?:/\.\.)?['"]""")
+PARENT_INC_ARG_RE = re.compile(r"""['"]\.\.(?:/\.\.)*(?:/src)?['"]""")
 DXMT9_DOMAIN_RE = r"(?:metal_base|metal|resources|shader|pipeline|present|perf|tracing|observations)"
 PE_FORBIDDEN_INCLUDE_RE = re.compile(
     rf"^(?:.*/)?(?:provider|core|bridge)/"
@@ -113,6 +116,11 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
     if path.suffix in CPP_EXTS:
         if USING_NS_STD_RE.search(text):
             errors.append(f"{rel}: uses 'using namespace std;'")
+
+    if rel.startswith("tests/") and TESTS_RELATIVE_ROOT_INCLUDE_RE.search(text):
+        errors.append(
+            f"{rel}: uses relative traversal include into src/ or include/ (use Meson include_directories)"
+        )
 
     if not check_boundaries:
         return errors
@@ -200,7 +208,10 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
 
 def audit_src_meson_files() -> tuple[list[str], int]:
     errors: list[str] = []
-    meson_files = sorted((REPO_ROOT / "src").rglob("meson.build"))
+    meson_files = sorted(
+        list((REPO_ROOT / "src").rglob("meson.build"))
+        + list((REPO_ROOT / "tests").rglob("meson.build"))
+    )
     for meson_path in meson_files:
         rel = meson_path.relative_to(REPO_ROOT).as_posix()
         lines = meson_path.read_text(encoding="utf-8", errors="replace").splitlines()

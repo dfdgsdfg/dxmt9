@@ -1,5 +1,5 @@
 #include "device_c_query_receipt_observer.hpp"
-#include "../../../src/dxmt9/perf/perf_snapshot.hpp"
+#include "perf/perf_snapshot.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <string_view>

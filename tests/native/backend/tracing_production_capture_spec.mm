@@ -4,8 +4,8 @@
 #include "device_c_common.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "device_c_direct_queue.hpp"
-#include "../../../src/dxmt9/tracing/dxmt9_trace.hpp"
-#include "../../../src/dxmt9/tracing/config.hpp"
+#include "tracing/dxmt9_trace.hpp"
+#include "tracing/config.hpp"
 
 #include <array>
 #include <algorithm>

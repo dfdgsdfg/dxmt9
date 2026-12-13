@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "direct_binding_shadow_abi.h"
-#include "../../src/dxmt9/metal/dxmt9_direct_binding_shadow.hpp"
+#include "metal/dxmt9_direct_binding_shadow.hpp"
 
 #include <array>
 #include <cstdint>

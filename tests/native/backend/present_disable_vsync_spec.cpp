@@ -2,7 +2,7 @@
 // Locks in the "0" / empty-string / unset treatment of the
 // DXMT9_DISABLE_VSYNC env string.
 
-#include "../../../src/dxmt9/present/dxmt9_presenter.hpp"
+#include "present/dxmt9_presenter.hpp"
 
 #include <exception>
 #include <iostream>

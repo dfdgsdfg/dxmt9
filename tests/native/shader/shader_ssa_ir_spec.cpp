@@ -1,9 +1,9 @@
 #include "dxmt9/core.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_draw_shader.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_shader_decoder.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_shader_ssa_ir.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_shader_translator.hpp"
+#include "shader/dxmt9_d3d9_bytecode.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/dxmt9_shader_translator.hpp"
 
 #include <algorithm>
 #include <array>

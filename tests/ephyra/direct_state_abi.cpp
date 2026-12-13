@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "direct_state_abi.h"
-#include "../../src/dxmt9/metal/dxmt9_direct_encode_state.hpp"
+#include "metal/dxmt9_direct_encode_state.hpp"
 
 #include <algorithm>
 #include <bit>

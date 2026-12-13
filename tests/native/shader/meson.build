@@ -3,7 +3,7 @@
 shader_transform_spec = executable(
   'dxmt9-shader-transform-spec',
   'shader_transform_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -13,7 +13,7 @@ test('dxmt9-shader-transform-spec', shader_transform_spec)
 shader_opcode_audit_spec = executable(
   'dxmt9-shader-opcode-audit-spec',
   'opcode_audit_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -24,7 +24,7 @@ test('dxmt9-opcode-audit-spec', shader_opcode_audit_spec)
 shader_ir_opt_prop_spec = executable(
   'dxmt9-shader-ir-opt-prop-spec',
   'shader_ir_opt_prop_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -34,7 +34,7 @@ test('dxmt9-shader-ir-opt-prop-spec', shader_ir_opt_prop_spec)
 shader_ssa_ir_spec = executable(
   'dxmt9-shader-ssa-ir-spec',
   'shader_ssa_ir_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -57,7 +57,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
     'dxmt9-shader-air-smoke-spec',
     'shader_air_smoke_spec.mm',
     objcpp_args: ['-fobjc-arc'],
-    include_directories: dxmt9_inc,
+    include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
     dependencies: [
       dxmt9_dep,
       dxmt9_frontend_dep,
@@ -77,7 +77,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
   agx_case_emitter = executable(
     'dxmt9-agx-case-emitter',
     'agx_case_emitter.cpp',
-    include_directories: dxmt9_inc,
+    include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
     dependencies: [dxmt9_dep, dxmt9_frontend_dep],
     link_args: dxmt9_test_link_args,
     install: false,
@@ -111,7 +111,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
     'dxmt9-shader-air-diff-spec',
     'shader_air_diff_spec.mm',
     objcpp_args: ['-fobjc-arc'],
-    include_directories: dxmt9_inc,
+    include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
     dependencies: [
       dxmt9_dep,
       dxmt9_frontend_dep,
@@ -137,7 +137,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
     'dxmt9-shader-air-runtime-abi-spec',
     'shader_air_runtime_abi_spec.mm',
     objcpp_args: ['-fobjc-arc'],
-    include_directories: dxmt9_inc,
+    include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
     dependencies: [
       dxmt9_dep,
       dxmt9_frontend_dep,
@@ -155,7 +155,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
     'dxmt9-shader-air-adversarial-spec',
     'shader_air_adversarial_spec.mm',
     objcpp_args: ['-fobjc-arc'],
-    include_directories: dxmt9_inc,
+    include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
     dependencies: [
       dxmt9_dep,
       dxmt9_frontend_dep,
@@ -181,7 +181,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
     'dxmt9-shader-air-batch-gate',
     'shader_air_batch_gate.mm',
     objcpp_args: ['-fobjc-arc'],
-    include_directories: dxmt9_inc,
+    include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
     dependencies: [
       dxmt9_dep,
       dxmt9_frontend_dep,
@@ -194,7 +194,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
   shader_air_batch_gate_selftest = executable(
     'dxmt9-shader-air-batch-gate-selftest',
     'shader_air_batch_gate_selftest.cpp',
-    include_directories: dxmt9_inc,
+    include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
     dependencies: [dxmt9_dep, dxmt9_frontend_dep],
     link_args: dxmt9_test_link_args,
     install: false,

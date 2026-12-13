@@ -49,10 +49,10 @@
 #include <vector>
 
 #include "dxmt9/core.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_draw_shader.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_ffp_shaders.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_shader_sources.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_shader_translator.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_ffp_shaders.hpp"
+#include "shader/dxmt9_shader_sources.hpp"
+#include "shader/dxmt9_shader_translator.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;

@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/perf/dxmt9_debug_trace.hpp"
+#include "perf/dxmt9_debug_trace.hpp"
 
 #include <cstdint>
 #include <exception>

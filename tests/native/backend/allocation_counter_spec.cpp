@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "../../../src/dxmt9/perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
 
 namespace {
 
