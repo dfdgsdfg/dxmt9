@@ -224,8 +224,8 @@ bool Collector::canRetire() const noexcept {
     }
   }
   return retirement::mayRetireStorage(open_.load(std::memory_order_acquire),
-                                      activeReservers_.load(std::memory_order_acquire), 0u,
-                                      allFree, 0u);
+                                      activeReservers_.load(std::memory_order_acquire), 0u, allFree,
+                                      0u);
 }
 
 Counters Collector::counters() const noexcept {

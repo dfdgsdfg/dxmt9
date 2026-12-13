@@ -213,14 +213,14 @@ u64 hashVertexDeclElements(const VertexDeclSnapshot& decl) {
 u64 hashShaderRefSummary(const ShaderRef& shader) {
   u64 hash = hashCombine(kFnvOffset, static_cast<u64>(shader.kind()));
   hash = hashCombine(hash, shader.hash);
-  const u64 bcHash = std::visit(
-      util::Overloaded{
-          [](const ShaderRef::BytecodePayload& p) -> u64 { return p.bytecode.hash; },
-          [](const ShaderRef::Empty&) -> u64 { return 0ull; },
-          [](const ShaderRef::FfpVertexPayload&) -> u64 { return 0ull; },
-          [](const ShaderRef::FfpPixelPayload&) -> u64 { return 0ull; },
-      },
-      shader.payload);
+  const u64 bcHash =
+      std::visit(util::Overloaded{
+                     [](const ShaderRef::BytecodePayload& p) -> u64 { return p.bytecode.hash; },
+                     [](const ShaderRef::Empty&) -> u64 { return 0ull; },
+                     [](const ShaderRef::FfpVertexPayload&) -> u64 { return 0ull; },
+                     [](const ShaderRef::FfpPixelPayload&) -> u64 { return 0ull; },
+                 },
+                 shader.payload);
   hash = hashCombine(hash, bcHash);
   return hash;
 }

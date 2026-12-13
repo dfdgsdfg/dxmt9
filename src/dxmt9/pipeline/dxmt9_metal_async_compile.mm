@@ -492,8 +492,9 @@ struct AsyncLibContext {
 bool useDirectAsyncMetalCompile() noexcept {
   static const bool enabled =
       !util::getenvFlag("DXMT9_SYNC_PSO_COMPILE") && !util::getenvFlag("MTL_CAPTURE_ENABLED") &&
-      !util::getenvFlag("METAL_CAPTURE_ENABLED") && !util::getenvFlag("DXMT9_TRACE_PIPELINE_BUILD") &&
-      !util::getenvFlag("DXMT9_TRACE_QUEUE") && !util::getenvFlag("DXMT9_DUMP_SHADER_DIR");
+      !util::getenvFlag("METAL_CAPTURE_ENABLED") &&
+      !util::getenvFlag("DXMT9_TRACE_PIPELINE_BUILD") && !util::getenvFlag("DXMT9_TRACE_QUEUE") &&
+      !util::getenvFlag("DXMT9_DUMP_SHADER_DIR");
   return enabled;
 }
 
@@ -554,9 +555,9 @@ void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
       libDesc.source = nsSrc;
       libDesc.options = options;
       bundle->serializerGate.acquireRead();
-      auto* ctx = new AsyncLibContext{
-          std::move(device), nsSrc, options, (void*)libDesc, nullptr, &bundle->serializerGate,
-          std::move(onDone)};
+      auto* ctx = new AsyncLibContext{std::move(device), nsSrc,   options,
+                                      (void*)libDesc,    nullptr, &bundle->serializerGate,
+                                      std::move(onDone)};
       id<MTL4CompilerTask> task = [bundle->compiler
           newLibraryWithDescriptor:libDesc
                  completionHandler:^(id<MTLLibrary> library, NSError* error) {
@@ -639,7 +640,8 @@ void releaseMetal4ArchiveDeltas(WMT::Archive base) noexcept {
     {
       std::lock_guard lock(deltaArchiveMutex());
       auto& map = deltaArchiveMap();
-      if (auto it = map.find(metal_direct::objcConstRawPtr(metal_direct::objcCast<id>(base.handle)));
+      if (auto it =
+              map.find(metal_direct::objcConstRawPtr(metal_direct::objcCast<id>(base.handle)));
           it != map.end()) {
         toRelease = std::move(it->second);
         map.erase(it);
@@ -689,8 +691,7 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
       }
       if (!compiledPso && compileError) {
         NSString* errDesc = [compileError localizedDescription];
-        util::logf(util::LogLevel::Error, "dxmt9-metal4-compiler",
-                   "render PSO compile failed: %s",
+        util::logf(util::LogLevel::Error, "dxmt9-metal4-compiler", "render PSO compile failed: %s",
                    errDesc ? errDesc.UTF8String : "unknown");
       }
       if (taskOpts) [taskOpts release];
@@ -726,9 +727,9 @@ std::expected<void, std::string> serializeMetal4Archive(WMT::Device device, cons
         ok = [bundle->serializer serializeAsArchiveAndFlushToURL:nsUrl error:&err];
       }
       if (!ok) {
-        return std::unexpected(
-            err && err.localizedDescription ? std::string(err.localizedDescription.UTF8String)
-                                            : std::string("unknown error"));
+        return std::unexpected(err && err.localizedDescription
+                                   ? std::string(err.localizedDescription.UTF8String)
+                                   : std::string("unknown error"));
       }
       if (!writeDelta) {
         // Fresh base archive supersedes any older delta files.

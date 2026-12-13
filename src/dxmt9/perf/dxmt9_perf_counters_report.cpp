@@ -40,8 +40,7 @@ struct CounterEntry {
     PercentileRing Counters::* ring;
     double percentile;
   };
-  using Source =
-      std::variant<UnsignedCount, Milliseconds, Hex64, WidthByHeight, PercentileMs>;
+  using Source = std::variant<UnsignedCount, Milliseconds, Hex64, WidthByHeight, PercentileMs>;
 
   const char* key;
   Source source;
@@ -442,7 +441,8 @@ void report() {
         util::Overloaded{
             [&](CounterEntry::UnsignedCount src) {
               const auto v = load(c.*src.field);
-              valueBatch.value(observations::Source::PerfReport, e.key, v, "integer:source-defined");
+              valueBatch.value(observations::Source::PerfReport, e.key, v,
+                               "integer:source-defined");
               std::snprintf(field, sizeof(field), " %s=%llu", e.key,
                             static_cast<unsigned long long>(v));
             },
@@ -466,8 +466,7 @@ void report() {
               std::snprintf(hKey, sizeof(hKey), "%s.height", e.key);
               valueBatch.value(observations::Source::PerfReport, hKey, h, "pixels:latest");
               std::snprintf(field, sizeof(field), " %s=%llux%llu", e.key,
-                            static_cast<unsigned long long>(w),
-                            static_cast<unsigned long long>(h));
+                            static_cast<unsigned long long>(w), static_cast<unsigned long long>(h));
             },
             [&](CounterEntry::PercentileMs src) {
               const auto obs = (c.*src.ring).observePercentile(src.percentile);
@@ -487,15 +486,14 @@ void report() {
   constexpr std::size_t kValueBatchRows = [&] {
     std::size_t count = 0;
     for (const auto& entry : kCounterTable) {
-      count += std::visit(
-          util::Overloaded{
-              [](CounterEntry::UnsignedCount) -> std::size_t { return 1u; },
-              [](CounterEntry::Milliseconds) -> std::size_t { return 1u; },
-              [](CounterEntry::Hex64) -> std::size_t { return 1u; },
-              [](CounterEntry::WidthByHeight) -> std::size_t { return 2u; },
-              [](CounterEntry::PercentileMs) -> std::size_t { return 2u; },
-          },
-          entry.source);
+      count += std::visit(util::Overloaded{
+                              [](CounterEntry::UnsignedCount) -> std::size_t { return 1u; },
+                              [](CounterEntry::Milliseconds) -> std::size_t { return 1u; },
+                              [](CounterEntry::Hex64) -> std::size_t { return 1u; },
+                              [](CounterEntry::WidthByHeight) -> std::size_t { return 2u; },
+                              [](CounterEntry::PercentileMs) -> std::size_t { return 2u; },
+                          },
+                          entry.source);
     }
     return count;
   }();

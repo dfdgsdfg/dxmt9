@@ -8,9 +8,9 @@ typedef HRESULT(WINAPI* shader_validator_cb)(const char* file, int line, DWORD_P
                                              DWORD_PTR message_id, const char* message,
                                              void* context);
 
-typedef struct IDirect3DShaderValidator9 IDirect3DShaderValidator9;
+struct IDirect3DShaderValidator9;
 
-typedef struct IDirect3DShaderValidator9Vtbl {
+struct IDirect3DShaderValidator9Vtbl {
   HRESULT(WINAPI* QueryInterface)(IDirect3DShaderValidator9* iface, REFIID iid, void** out);
   ULONG(WINAPI* AddRef)(IDirect3DShaderValidator9* iface);
   ULONG(WINAPI* Release)(IDirect3DShaderValidator9* iface);
@@ -19,7 +19,7 @@ typedef struct IDirect3DShaderValidator9Vtbl {
   HRESULT(WINAPI* Instruction)(IDirect3DShaderValidator9* iface, const char* file, int line,
                                const DWORD* code, DWORD code_len);
   HRESULT(WINAPI* End)(IDirect3DShaderValidator9* iface);
-} IDirect3DShaderValidator9Vtbl;
+};
 
 struct IDirect3DShaderValidator9 {
   const IDirect3DShaderValidator9Vtbl* lpVtbl;

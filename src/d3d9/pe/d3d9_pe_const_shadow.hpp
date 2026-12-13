@@ -186,7 +186,8 @@ private:
 struct ConstShadow {
   static constexpr std::size_t kMaxRegisters = 256u;
   using DirtyWord = std::uintptr_t;
-  static constexpr std::uint32_t kDirtyWordBits = static_cast<std::uint32_t>(sizeof(DirtyWord) * 8u);
+  static constexpr std::uint32_t kDirtyWordBits =
+      static_cast<std::uint32_t>(sizeof(DirtyWord) * 8u);
   static constexpr std::uint32_t kDirtyWordShift = (kDirtyWordBits == 64u) ? 6u : 5u;
   static constexpr std::uint32_t kDirtyWordMask = kDirtyWordBits - 1u;
   static constexpr std::size_t kDirtyWordCount = kMaxRegisters / kDirtyWordBits;
@@ -218,8 +219,8 @@ struct ConstShadow {
       const std::uint32_t lo = (w == firstWord) ? (start & kDirtyWordMask) : 0u;
       const std::uint32_t hi =
           (w == lastWord) ? (((clampedEnd - 1u) & kDirtyWordMask) + 1u) : kDirtyWordBits;
-      const DirtyWord mask =
-          (hi == kDirtyWordBits) ? (~DirtyWord{0} << lo)
+      const DirtyWord mask = (hi == kDirtyWordBits)
+                                 ? (~DirtyWord{0} << lo)
                                  : (((DirtyWord{1} << hi) - 1u) & (~DirtyWord{0} << lo));
       dirtyWords[w] |= mask;
     }
@@ -235,8 +236,8 @@ struct ConstShadow {
       const std::uint32_t lo = (w == firstWord) ? (start & kDirtyWordMask) : 0u;
       const std::uint32_t hi =
           (w == lastWord) ? (((clampedEnd - 1u) & kDirtyWordMask) + 1u) : kDirtyWordBits;
-      const DirtyWord mask =
-          (hi == kDirtyWordBits) ? (~DirtyWord{0} << lo)
+      const DirtyWord mask = (hi == kDirtyWordBits)
+                                 ? (~DirtyWord{0} << lo)
                                  : (((DirtyWord{1} << hi) - 1u) & (~DirtyWord{0} << lo));
       count += static_cast<std::uint32_t>(std::popcount(dirtyWords[w] & mask));
     }
@@ -297,8 +298,8 @@ struct ConstShadow {
       const std::uint32_t lo = (w == firstWord) ? (start & kDirtyWordMask) : 0u;
       const std::uint32_t hi =
           (w == lastWord) ? (((clampedEnd - 1u) & kDirtyWordMask) + 1u) : kDirtyWordBits;
-      const DirtyWord mask =
-          (hi == kDirtyWordBits) ? (~DirtyWord{0} << lo)
+      const DirtyWord mask = (hi == kDirtyWordBits)
+                                 ? (~DirtyWord{0} << lo)
                                  : (((DirtyWord{1} << hi) - 1u) & (~DirtyWord{0} << lo));
       dirtyWords[w] &= ~mask;
     }
@@ -662,15 +663,15 @@ inline bool constShadowTransitionElemEquals(const ConstShadow& shadow, std::size
 // permissions. A table change that makes this effect depend on old extent or
 // pending membership must fail compilation rather than silently drift.
 inline constexpr bool kConstShadowLiveWritesChangedValue = []() consteval {
-  constexpr bool changed =
-      dxmt9::d3d9::pe::planRecorderStateWrite(dxmt9::d3d9::pe::StateWriteFacts{
-                                                  .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
-                                                  .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
-                                                  .liveContains = true,
-                                                  .liveEquals = false,
-                                                  .pendingContains = false,
-                                              })
-          .writePending();
+  constexpr bool changed = dxmt9::d3d9::pe::planRecorderStateWrite(
+                               dxmt9::d3d9::pe::StateWriteFacts{
+                                   .phase = dxmt9::d3d9::pe::RecorderPhase::Live,
+                                   .origin = dxmt9::d3d9::pe::WriteOrigin::ExplicitSet,
+                                   .liveContains = true,
+                                   .liveEquals = false,
+                                   .pendingContains = false,
+                               })
+                               .writePending();
   for (const bool contains : {false, true}) {
     for (const bool equals : {false, true}) {
       for (const bool pending : {false, true}) {

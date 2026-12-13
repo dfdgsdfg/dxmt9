@@ -683,7 +683,6 @@ void countGpuCommandBufferTime(std::uint64_t nanoseconds) {
   recordRing(counters().gpuCommandBufferTimeRing, nanoseconds);
 }
 
-
 void countD3D9BufferLock(std::uint64_t nanoseconds, std::uint64_t bytes,
                          std::uint64_t shadowAllocNanoseconds, std::uint64_t shadowCopyNanoseconds,
                          std::uint32_t d3dFlags, std::uint32_t usage, std::uint32_t pool,

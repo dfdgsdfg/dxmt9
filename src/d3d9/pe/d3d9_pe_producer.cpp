@@ -271,11 +271,13 @@ std::size_t sparseStateInputConstantPayloadBytes(const SparseStateInput& state) 
          state.psIntConstants.registerBytes.size() + state.psBoolConstants.registerBytes.size();
 }
 
-static bool acceptSparseStatePlanWithSources(
-    PeHotStateShadow& shadow, PeConstShadowBlock& constants, const PeBindingView& bindings,
-    const SparseStatePlan::SourceFacts& source,
-    const SparseStatePlan::DestinationFacts& destination, const AppendPlan& plan,
-    PendingDeltaTicket transactionTicket) noexcept {
+static bool acceptSparseStatePlanWithSources(PeHotStateShadow& shadow,
+                                             PeConstShadowBlock& constants,
+                                             const PeBindingView& bindings,
+                                             const SparseStatePlan::SourceFacts& source,
+                                             const SparseStatePlan::DestinationFacts& destination,
+                                             const AppendPlan& plan,
+                                             PendingDeltaTicket transactionTicket) noexcept {
   const PendingDeltaTicket settlementTicket =
       transactionTicket.valid() ? transactionTicket : source.pendingTicket;
   if (!plan.valid() || !plan.consumeRepresentedPending() || !plan.recordDurable() ||
@@ -366,18 +368,17 @@ static bool acceptSparseStatePlanWithSources(
       std::uint32_t live = 0u;
       scalarValid = scalarValid && shadow.renderStateShadowTyped().get(key, live) && live == value;
     });
-    shadow.pendingTssTyped().forEach(
-        [&](TextureStageIndex stage, TextureStageStateType type, std::uint32_t value) {
-          std::uint32_t live = 0u;
-          scalarValid =
-              scalarValid && shadow.tssShadowTyped().get(stage, type, live) && live == value;
-        });
-    shadow.pendingSamplerStatesTyped().forEach(
-        [&](SamplerIndex sampler, SamplerStateType type, std::uint32_t value) {
-          std::uint32_t live = 0u;
-          scalarValid = scalarValid &&
-                        shadow.samplerStateShadowTyped().get(sampler, type, live) && live == value;
-        });
+    shadow.pendingTssTyped().forEach([&](TextureStageIndex stage, TextureStageStateType type,
+                                         std::uint32_t value) {
+      std::uint32_t live = 0u;
+      scalarValid = scalarValid && shadow.tssShadowTyped().get(stage, type, live) && live == value;
+    });
+    shadow.pendingSamplerStatesTyped().forEach([&](SamplerIndex sampler, SamplerStateType type,
+                                                   std::uint32_t value) {
+      std::uint32_t live = 0u;
+      scalarValid =
+          scalarValid && shadow.samplerStateShadowTyped().get(sampler, type, live) && live == value;
+    });
     if (!scalarValid) {
       return false;
     }
@@ -424,17 +425,16 @@ static bool acceptSparseStatePlanWithSources(
 
 bool acceptSparseStatePlan(const RecorderLockCapability& access, PeHotStateShadow& shadow,
                            PeConstShadowBlock& constants, const SparseStatePlan& state,
-                           const AppendPlan& plan,
-                           PendingDeltaTicket transactionTicket) noexcept {
+                           const AppendPlan& plan, PendingDeltaTicket transactionTicket) noexcept {
   bool accepted = false;
   const bool qualified = state.withQualifiedSources(
       access, [&](const SparseStatePlan::QualifiedSources& sources) noexcept {
         if (&sources.shadow != &shadow || &sources.constants != &constants) {
           return;
         }
-        accepted = acceptSparseStatePlanWithSources(shadow, constants, sources.bindings,
-                                                    sources.source, sources.destination, plan,
-                                                    transactionTicket);
+        accepted =
+            acceptSparseStatePlanWithSources(shadow, constants, sources.bindings, sources.source,
+                                             sources.destination, plan, transactionTicket);
       });
   return qualified && accepted;
 }

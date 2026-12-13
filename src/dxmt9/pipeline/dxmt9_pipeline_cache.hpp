@@ -389,9 +389,8 @@ public:
   // archive + archivePath are borrowed pointers for cache persistence; pass
   // nullptr to skip archive serialization.
   std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildFillPipeline(
-      WMT::Reference<WMT::Device> device, u32 pixelFormat,
-      WMT::Reference<WMT::Archive>* archive, const std::string* archivePath,
-      u32 sampleCount = 1u);
+      WMT::Reference<WMT::Device> device, u32 pixelFormat, WMT::Reference<WMT::Archive>* archive,
+      const std::string* archivePath, u32 sampleCount = 1u);
 
   // Build a depth/stencil-capable fullscreen clear pipeline.  The caller
   // selects depth/stencil load actions, binds the matching depth-stencil
@@ -444,8 +443,8 @@ public:
 // borrowed pointers to DeviceImpl-owned state (nullptr allowed = no archive
 // persistence).
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipeline(
-    WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-    WMT::Reference<WMT::Archive>* archive, const std::string* archivePath);
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive,
+    const std::string* archivePath);
 
 // Build the gamma-apply present pipeline variant. Same vertex shader as
 // the textured blit pipeline above; the fragment shader runs a 256-entry
@@ -453,8 +452,8 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipelin
 // when SwapDesc::gammaRampIsIdentity is false — the existing
 // buildPresentPipeline variant is the identity fast-path.
 std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPresentPipeline(
-    WMT::Reference<WMT::Device> device, bool opaqueAlpha,
-    WMT::Reference<WMT::Archive>* archive, const std::string* archivePath);
+    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive,
+    const std::string* archivePath);
 
 // Compose a ShaderVariantKey from a flat draw state view + pre-resolved attachment
 // state. The layoutHash incorporates the FFP layout hash or, if not FFP,

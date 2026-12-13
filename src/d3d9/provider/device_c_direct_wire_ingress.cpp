@@ -109,8 +109,7 @@ bool validateInternalChunksEnabled() noexcept {
 bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& view,
                                     std::span<const std::uint32_t> uploadRecordIndices,
                                     std::span<void* const> resolvedObjects,
-                                    ValidatedWireChunk& owned,
-                                    std::uint64_t replayToken) noexcept {
+                                    ValidatedWireChunk& owned, std::uint64_t replayToken) noexcept {
   owned.inStreamUploads.clear();
   if (uploadRecordIndices.empty()) return true;
   if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
@@ -834,8 +833,8 @@ resources::ReplayTokenGuard directBeginReplayToken(void* context) noexcept {
   return upper ? upper->beginReplayToken() : resources::ReplayTokenGuard{};
 }
 DirectWireIngressHooks directHooks(D9CDevice* device) noexcept {
-  return {retainWrapper, directRelease, directProject, directCapture, device,
-          directBeginReplayToken};
+  return {retainWrapper, directRelease, directProject,
+          directCapture, device,        directBeginReplayToken};
 }
 std::int32_t directResult(DirectWireIngressStatus status) noexcept {
   if (status == DirectWireIngressStatus::Accepted) return core::D3D_OK;
@@ -863,9 +862,9 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
   if (tracing::enabled()) {
     traceWork = tracing::next_observation_id();
     replay = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Replay),
-                                static_cast<std::uint16_t>(tracing::EventId::ReplayBegin),
-                                static_cast<std::uint16_t>(tracing::EventId::ReplayEnd),
-                                0u, traceWork, tracing::owner_id(&queue));
+                                 static_cast<std::uint16_t>(tracing::EventId::ReplayBegin),
+                                 static_cast<std::uint16_t>(tracing::EventId::ReplayEnd), 0u,
+                                 traceWork, tracing::owner_id(&queue));
   }
   direct_wire::ValidatedWireChunk owned;
   queue.recycleRetiredChunkVectors(owned);
@@ -909,9 +908,9 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
     tracing::TraceScope wait;
     if (tracing::enabled()) {
       wait = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
-                                static_cast<std::uint16_t>(tracing::EventId::RingWaitBegin),
-                                static_cast<std::uint16_t>(tracing::EventId::RingWaitEnd),
-                                0u, traceWork, tracing::owner_id(&queue));
+                                 static_cast<std::uint16_t>(tracing::EventId::RingWaitBegin),
+                                 static_cast<std::uint16_t>(tracing::EventId::RingWaitEnd), 0u,
+                                 traceWork, tracing::owner_id(&queue));
     }
     pool->waitForFreeSlot(std::chrono::milliseconds(1));
   }
@@ -931,8 +930,8 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
     if (status == DirectWireIngressStatus::Accepted) {
       if (tracing::enabled() && traceWork != 0u) {
         const auto owner = tracing::owner_id(&queue);
-        tracing::observe(tracing::Category::Replay, tracing::EventId::ReplayPublish,
-                         owner, traceWork, admittedSeq, tracing::Phase::Instant, owner);
+        tracing::observe(tracing::Category::Replay, tracing::EventId::ReplayPublish, owner,
+                         traceWork, admittedSeq, tracing::Phase::Instant, owner);
       }
       queryBatchScope.admittedSeq = admittedSeq;
       queryBatchScope.accepted = true;
@@ -1008,8 +1007,8 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
                                    direct_wire::DirectWireSlabPool& pool,
                                    direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
                                    std::uint64_t* outPresentOrdinal) noexcept {
-  if (!device || chunk.version != D9C_COMMAND_CHUNK_VERSION ||
-      !chunk.recordBytes || chunk.recordBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES)
+  if (!device || chunk.version != D9C_COMMAND_CHUNK_VERSION || !chunk.recordBytes ||
+      chunk.recordBytes > D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES)
     return core::D3DERR_INVALIDCALL;
   const CommandChunkEnvelope envelope{chunk.version, chunk.recordCount, chunk.handleCount,
                                       chunk.producerIdentity};
@@ -1017,9 +1016,9 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
   tracing::TraceScope ingress;
   if (tracing::enabled()) {
     ingress = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Import),
-                                 static_cast<std::uint16_t>(tracing::EventId::ImportBegin),
-                                 static_cast<std::uint16_t>(tracing::EventId::ImportEnd),
-                                 0u, tracing::next_observation_id(), tracing::owner_id(&queue));
+                                  static_cast<std::uint16_t>(tracing::EventId::ImportBegin),
+                                  static_cast<std::uint16_t>(tracing::EventId::ImportEnd), 0u,
+                                  tracing::next_observation_id(), tracing::owner_id(&queue));
   }
   ImportedChunkView view;
   if (!validateCommandChunk(blob, envelope, &view).valid()) return core::D3DERR_INVALIDCALL;
@@ -1102,9 +1101,9 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     tracing::TraceScope ingress;
     if (tracing::enabled()) {
       ingress = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Import),
-                                   static_cast<std::uint16_t>(tracing::EventId::ImportBegin),
-                                   static_cast<std::uint16_t>(tracing::EventId::ImportEnd),
-                                   0u, cons + 1u, tracing::owner_id(&queue));
+                                    static_cast<std::uint16_t>(tracing::EventId::ImportBegin),
+                                    static_cast<std::uint16_t>(tracing::EventId::ImportEnd), 0u,
+                                    cons + 1u, tracing::owner_id(&queue));
     }
     const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, slotMeta.recordCount,
                                         slotMeta.handleCount, slotMeta.producerIdentity};
@@ -1248,9 +1247,9 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChun
   const auto upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) return dxmt9::core::D3DERR_DEVICELOST;
   std::uint64_t presentOrdinal = 0;
-  const auto hr = dxmt9::d3d9::commitDirectWireChunk(
-      d, *chunk, upper->queue().directWireSlabPool(), *upper->directEncodeQueue(), true,
-      &presentOrdinal);
+  const auto hr =
+      dxmt9::d3d9::commitDirectWireChunk(d, *chunk, upper->queue().directWireSlabPool(),
+                                         *upper->directEncodeQueue(), true, &presentOrdinal);
   if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
     const auto& pp = d->dev().presentParameters();
     upper->waitPresentOrdinalBoundary(

@@ -660,9 +660,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
         << "[i] = float4(0.0f); }\n";
   }
 
-  auto effScalar = [&](u32 instIdx) -> ScalarType {
-    return mod.instructions[instIdx].type.scalar;
-  };
+  auto effScalar = [&](u32 instIdx) -> ScalarType { return mod.instructions[instIdx].type.scalar; };
   auto effTypeName = [&](u32 instIdx) {
     return scalarTypeMslName(effScalar(instIdx), mod.instructions[instIdx].type.lanes);
   };
@@ -1173,9 +1171,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                 coordArg = "(" + coordExpr + ").xy";
               }
               std::string sampleCall;
-              const bool isShadowCompare =
-                  !isVs && stage < 16u && ((abi.shadowCompareUsedMask & (1u << stage)) != 0u) &&
-                  is2D;
+              const bool isShadowCompare = !isVs && stage < 16u &&
+                                           ((abi.shadowCompareUsedMask & (1u << stage)) != 0u) &&
+                                           is2D;
               if (x.kind == SampleKind::Fetch4) {
                 sampleCall = tex + ".gather(" + samp + ", " + coordArg + " + dxmt9_fetch4_ofs_" +
                              std::to_string(stage) + ", int2(0), component::x).zxyw";
@@ -1217,8 +1215,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                   sampleCall = dstTypeStr + "(" + sampleCall + ")";
                 }
               }
-              const bool alreadyHalf = !isVs && stage < 16u &&
-                                       x.kind != SampleKind::Fetch4 &&
+              const bool alreadyHalf = !isVs && stage < 16u && x.kind != SampleKind::Fetch4 &&
                                        ((abi.sampledDepthUsedMask & (1u << stage)) == 0u) &&
                                        ((abi.fetch4SamplerMask & (1u << stage)) == 0u) &&
                                        ((abi.halfSampleSafeMask & (1u << stage)) != 0u);

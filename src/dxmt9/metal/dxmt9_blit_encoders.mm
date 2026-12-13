@@ -32,8 +32,9 @@ bool submitMetal4AndWait(CommandQueue& queue, metal4::Metal4ActiveRecording& rec
     static_cast<std::atomic<bool>*>(ud)->store(ok, std::memory_order_release);
   };
   const auto started = std::chrono::steady_clock::now();
-  const std::uint64_t seq = m4->commitCommandBuffer(
-      rec, NULL_OBJECT_HANDLE, 0.0, metal4::Metal4Context::CommitCompletionCallback{onDone, &okFlag});
+  const std::uint64_t seq =
+      m4->commitCommandBuffer(rec, NULL_OBJECT_HANDLE, 0.0,
+                              metal4::Metal4Context::CommitCompletionCallback{onDone, &okFlag});
   if (seq == 0u) return false;
   m4->waitForSeq(seq);
   perf::countSyncWait(

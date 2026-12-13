@@ -59,7 +59,7 @@ enum WMTResourceOptions : uint64_t {
 struct WMTBufferInfo {
   uint64_t length;                  // in
   enum WMTResourceOptions options;  // in
-  void* memory;   // inout
+  void* memory;                     // inout
   uint64_t gpu_address;             // out
 };
 
@@ -577,4 +577,3 @@ enum WMTResourceStorageMode : uint32_t {
   WMTStorageModePrivate = 2,
   WMTStorageModeMemoryless = 3,
 };
-

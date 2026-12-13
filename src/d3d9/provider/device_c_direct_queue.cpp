@@ -88,8 +88,7 @@ bool drainDirectQueueForTextureLock(D9CTexture* texture, std::uint32_t) {
   if (directQueueTerminal(texture->device)) return false;
   if (!texture->obj) return true;
   const auto& desc = texture->obj->desc();
-  const bool isRtOrDs =
-      (desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u;
+  const bool isRtOrDs = (desc.usage & (core::UsageRenderTarget | core::UsageDepthStencil)) != 0u;
   if (!isRtOrDs && !texture->everAdmittedToDirectWire.load(std::memory_order_acquire)) {
     return true;
   }

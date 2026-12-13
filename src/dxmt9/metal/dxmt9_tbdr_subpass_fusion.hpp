@@ -596,8 +596,7 @@ inline bool isPositionTQuadPixelAligned1To1(const std::byte* vertexBytes, std::s
                                             std::uint32_t posOffset, std::uint32_t uvOffset,
                                             std::uint32_t rtWidth, std::uint32_t rtHeight,
                                             float psScaleU = 1.0f, float psBiasU = 0.0f,
-                                            float psScaleV = 1.0f,
-                                            float psBiasV = 0.0f) noexcept {
+                                            float psScaleV = 1.0f, float psBiasV = 0.0f) noexcept {
   if (!vertexBytes || vertexCount < 3u || vertexCount > 6u || rtWidth == 0u || rtHeight == 0u) {
     return false;
   }
@@ -643,11 +642,13 @@ inline bool isPositionTQuadPixelAligned1To1(const std::byte* vertexBytes, std::s
   return true;
 }
 
-inline bool isNdcPassThroughQuadPixelAligned1To1(
-    const std::byte* vertexBytes, std::size_t byteSize, std::uint32_t stride,
-    std::uint32_t vertexCount, std::uint32_t posOffset, bool posHasW, std::uint32_t uvOffset,
-    std::uint32_t rtWidth, std::uint32_t rtHeight, float psScaleU = 1.0f, float psBiasU = 0.0f,
-    float psScaleV = 1.0f, float psBiasV = 0.0f) noexcept {
+inline bool isNdcPassThroughQuadPixelAligned1To1(const std::byte* vertexBytes, std::size_t byteSize,
+                                                 std::uint32_t stride, std::uint32_t vertexCount,
+                                                 std::uint32_t posOffset, bool posHasW,
+                                                 std::uint32_t uvOffset, std::uint32_t rtWidth,
+                                                 std::uint32_t rtHeight, float psScaleU = 1.0f,
+                                                 float psBiasU = 0.0f, float psScaleV = 1.0f,
+                                                 float psBiasV = 0.0f) noexcept {
   if (!vertexBytes || vertexCount < 3u || vertexCount > 6u || rtWidth == 0u || rtHeight == 0u) {
     return false;
   }
@@ -696,10 +697,9 @@ inline bool isNdcPassThroughQuadPixelAligned1To1(
 inline bool isIndexedPositionTQuadPixelAligned1To1(
     const std::byte* vertexBytes, std::size_t vertexByteSize, std::uint32_t stride,
     std::int32_t baseVertex, const std::byte* indexBytes, std::size_t indexByteSize,
-    bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount,
-    std::uint32_t posOffset, std::uint32_t uvOffset, std::uint32_t rtWidth,
-    std::uint32_t rtHeight, float psScaleU = 1.0f, float psBiasU = 0.0f, float psScaleV = 1.0f,
-    float psBiasV = 0.0f) noexcept {
+    bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount, std::uint32_t posOffset,
+    std::uint32_t uvOffset, std::uint32_t rtWidth, std::uint32_t rtHeight, float psScaleU = 1.0f,
+    float psBiasU = 0.0f, float psScaleV = 1.0f, float psBiasV = 0.0f) noexcept {
   if (!vertexBytes || !indexBytes || indexCount < 3u || indexCount > 6u || rtWidth == 0u ||
       rtHeight == 0u) {
     return false;
@@ -723,8 +723,7 @@ inline bool isIndexedPositionTQuadPixelAligned1To1(
   const float tolV = 0.01f * invH;
   float firstRhw = 0.0f;
   for (std::uint32_t k = 0u; k < indexCount; ++k) {
-    const std::byte* idxPtr =
-        indexBytes + (static_cast<std::size_t>(startIndex) + k) * idxElemSize;
+    const std::byte* idxPtr = indexBytes + (static_cast<std::size_t>(startIndex) + k) * idxElemSize;
     std::uint32_t rawIdx = 0u;
     if (indexIs32Bit) {
       std::memcpy(&rawIdx, idxPtr, 4u);
@@ -766,9 +765,9 @@ inline bool isIndexedPositionTQuadPixelAligned1To1(
 inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
     const std::byte* vertexBytes, std::size_t vertexByteSize, std::uint32_t stride,
     std::int32_t baseVertex, const std::byte* indexBytes, std::size_t indexByteSize,
-    bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount,
-    std::uint32_t posOffset, bool posHasW, std::uint32_t uvOffset, std::uint32_t rtWidth,
-    std::uint32_t rtHeight, float psScaleU = 1.0f, float psBiasU = 0.0f, float psScaleV = 1.0f,
+    bool indexIs32Bit, std::uint32_t startIndex, std::uint32_t indexCount, std::uint32_t posOffset,
+    bool posHasW, std::uint32_t uvOffset, std::uint32_t rtWidth, std::uint32_t rtHeight,
+    float psScaleU = 1.0f, float psBiasU = 0.0f, float psScaleV = 1.0f,
     float psBiasV = 0.0f) noexcept {
   if (!vertexBytes || !indexBytes || indexCount < 3u || indexCount > 6u || rtWidth == 0u ||
       rtHeight == 0u) {
@@ -793,8 +792,7 @@ inline bool isIndexedNdcPassThroughQuadPixelAligned1To1(
   const float tolU = 0.01f * invW;
   const float tolV = 0.01f * invH;
   for (std::uint32_t k = 0u; k < indexCount; ++k) {
-    const std::byte* idxPtr =
-        indexBytes + (static_cast<std::size_t>(startIndex) + k) * idxElemSize;
+    const std::byte* idxPtr = indexBytes + (static_cast<std::size_t>(startIndex) + k) * idxElemSize;
     std::uint32_t rawIdx = 0u;
     if (indexIs32Bit) {
       std::memcpy(&rawIdx, idxPtr, 4u);

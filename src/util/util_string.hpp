@@ -15,8 +15,9 @@ std::string trim(std::string_view value);
 
 inline void strlcpy(char* dst, const char* src, size_t count) {
   if (count > 0) {
-    std::strncpy(dst, src, count - 1);
-    dst[count - 1] = '\0';
+    const size_t len = std::min(std::strlen(src), count - 1);
+    std::memcpy(dst, src, len);
+    dst[len] = '\0';
   }
 }
 

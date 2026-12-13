@@ -373,7 +373,6 @@ static_assert(!ExactCommandChunkLayoutPlan{
 static_assert(
     !planExactCommandChunkLayout(std::numeric_limits<std::uint32_t>::max(), 0u, 0u).valid());
 
-
 struct PePresentBatch {
   D9CCommandChunkWirePresent command{};
   SurfaceRef source{};

@@ -674,8 +674,7 @@ IrOptStats optimizeSsaIr(IrModule& mod, const IrOptOptions& opts = {});
 // When `preserveShadowCompareZ` is true (default, used by IR DCE before draw-time
 // sampler bindings are known), 2D pixel-shader `SampleTex` preserves lane `.z`
 // so hardware shadow-compare reference depths are never eliminated.
-std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod,
-                                           bool preserveShadowCompareZ = true);
+std::vector<u8> computeIrDemandedLaneMasks(const IrModule& mod, bool preserveShadowCompareZ = true);
 
 // Emits deterministic standalone MSL source from a verified `IrModule`.
 std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts = {});

@@ -121,14 +121,14 @@ query::Poll CommandQueue::pollQueryFence(const query::EndReceipt& receipt, bool 
   tracing::TraceScope trace;
   if (flush && tracing::enabled()) {
     trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
-                               static_cast<std::uint16_t>(tracing::EventId::QueryPollBegin),
-                               static_cast<std::uint16_t>(tracing::EventId::QueryPollEnd),
-                               0u, receipt.snapshot().sequence, tracing::owner_id(this));
+                                static_cast<std::uint16_t>(tracing::EventId::QueryPollBegin),
+                                static_cast<std::uint16_t>(tracing::EventId::QueryPollEnd), 0u,
+                                receipt.snapshot().sequence, tracing::owner_id(this));
   } else if (!flush && tracing::enabled_detail()) {
     trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Detail),
-                               static_cast<std::uint16_t>(tracing::EventId::QueryPollBegin),
-                               static_cast<std::uint16_t>(tracing::EventId::QueryPollEnd),
-                               0u, receipt.snapshot().sequence, tracing::owner_id(this));
+                                static_cast<std::uint16_t>(tracing::EventId::QueryPollBegin),
+                                static_cast<std::uint16_t>(tracing::EventId::QueryPollEnd), 0u,
+                                receipt.snapshot().sequence, tracing::owner_id(this));
   }
   if (flush && receipt.valid() && receipt.prefix.queue == queryQueueIdentity_) {
     const auto targetSeq = receipt.snapshot().sequence;
@@ -159,9 +159,9 @@ void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32
   tracing::TraceScope trace;
   if (tracing::enabled()) {
     trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
-                               static_cast<std::uint16_t>(tracing::EventId::PresentWaitBegin),
-                               static_cast<std::uint16_t>(tracing::EventId::PresentWaitEnd),
-                               0u, target, tracing::owner_id(this));
+                                static_cast<std::uint16_t>(tracing::EventId::PresentWaitBegin),
+                                static_cast<std::uint16_t>(tracing::EventId::PresentWaitEnd), 0u,
+                                target, tracing::owner_id(this));
   }
   presentCompletedCv_.wait(lock, [&] {
     return completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
@@ -338,9 +338,9 @@ bool CommandQueue::drainDirectEncodeQueue() {
     tracing::TraceScope trace;
     if (tracing::enabled()) {
       trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
-                                 static_cast<std::uint16_t>(tracing::EventId::ResourceWaitBegin),
-                                 static_cast<std::uint16_t>(tracing::EventId::ResourceWaitEnd),
-                                 0u, target, tracing::owner_id(this));
+                                  static_cast<std::uint16_t>(tracing::EventId::ResourceWaitBegin),
+                                  static_cast<std::uint16_t>(tracing::EventId::ResourceWaitEnd), 0u,
+                                  target, tracing::owner_id(this));
     }
     presentCompletedCv_.wait(lock, [&] {
       return (completedSeqIdAcquire() >= target &&
@@ -385,9 +385,9 @@ bool CommandQueue::waitDirectEncodeSeq(std::uint64_t waitSeq) {
     tracing::TraceScope trace;
     if (tracing::enabled()) {
       trace = tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
-                                 static_cast<std::uint16_t>(tracing::EventId::ResourceWaitBegin),
-                                 static_cast<std::uint16_t>(tracing::EventId::ResourceWaitEnd),
-                                 0u, waitSeq, tracing::owner_id(this));
+                                  static_cast<std::uint16_t>(tracing::EventId::ResourceWaitBegin),
+                                  static_cast<std::uint16_t>(tracing::EventId::ResourceWaitEnd), 0u,
+                                  waitSeq, tracing::owner_id(this));
     }
     presentCompletedCv_.wait(
         lock, [&] { return completedSeqIdAcquire() >= waitSeq || queryPendingTerminal_.load(); });
@@ -422,9 +422,9 @@ void CommandQueue::completeDirectWireChunk(std::uint64_t seq, bool present, std:
   {
     std::lock_guard lock(completionMutex_);
     std::uint64_t cur = completedSeqId_.load(std::memory_order_acquire);
-    while (seq > cur &&
-           !completedSeqId_.compare_exchange_weak(cur, seq, std::memory_order_acq_rel,
-                                                  std::memory_order_acquire)) {}
+    while (seq > cur && !completedSeqId_.compare_exchange_weak(cur, seq, std::memory_order_acq_rel,
+                                                               std::memory_order_acquire)) {
+    }
     if (present) {
       perf::countCompletedPresentOrdinal();
       presentCompletedSeqId_ = std::max(presentCompletedSeqId_, seq);
@@ -582,8 +582,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       }
       if (valid) {
         upload->replayToken.release();
-        if (upload->ringHeader &&
-            upload->advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
+        if (upload->ringHeader && upload->advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
           if (upload->consumerTracker) {
             upload->consumerTracker->completeNonDeferredUpload(upload->advanceConsumerCursor,
                                                                upload->ringHeader);
@@ -627,10 +626,9 @@ void CommandQueue::runDirectWireEncodeLoop() {
         succeeded = texUpload->applyFn && texUpload->applyFn(texUpload->applyCtx);
       }
     } else if (auto* bufPatch = std::get_if<direct_wire::DirectBufferPatchTask>(&item.payload)) {
-      succeeded = ops.encodeInlineBufferPatch(bufPatch->buffer, bufPatch->dstMetalHandle,
-                                              bufPatch->dstSubOffset, bufPatch->dstOffset,
-                                              bufPatch->bytes,
-                                              std::move(bufPatch->completionToken));
+      succeeded = ops.encodeInlineBufferPatch(
+          bufPatch->buffer, bufPatch->dstMetalHandle, bufPatch->dstSubOffset, bufPatch->dstOffset,
+          bufPatch->bytes, std::move(bufPatch->completionToken));
       if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
         encoder.noteExternalRenderPassClosed();
       }
@@ -648,11 +646,11 @@ void CommandQueue::runDirectWireEncodeLoop() {
       auto& chunk = std::get<direct_wire::ValidatedWireChunk>(item.payload);
       tracing::TraceScope encodeTrace;
       if (tracing::enabled()) {
-        encodeTrace = tracing::TraceScope(
-            static_cast<std::uint8_t>(tracing::Category::Encode),
-            static_cast<std::uint16_t>(tracing::EventId::EncodeBegin),
-            static_cast<std::uint16_t>(tracing::EventId::EncodeEnd), 0u,
-            chunk.chunkSeqId, tracing::owner_id(&directEncodeQueue_));
+        encodeTrace =
+            tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Encode),
+                                static_cast<std::uint16_t>(tracing::EventId::EncodeBegin),
+                                static_cast<std::uint16_t>(tracing::EventId::EncodeEnd), 0u,
+                                chunk.chunkSeqId, tracing::owner_id(&directEncodeQueue_));
       }
       // Stamp before encoding can commit a tail CB and race its completion.
       // Captured backings, not the producer's possibly rotated active backing,

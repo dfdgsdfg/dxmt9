@@ -186,26 +186,25 @@ shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& 
   }
 
   shaders::VSOutLayout layout = shaders::fullVSOutLayout();
-  std::visit(
-      util::Overloaded{
-          [&](const ShaderRef::BytecodePayload&) {
-            layout =
-                translator::collectTranslatedFragmentVaryingLiveness(context.pixelShader, context);
-          },
-          [&](const ShaderRef::FfpPixelPayload& p) {
-            std::uint32_t textureMask = 0u;
-            for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
-              if (context.textures[stage]) {
-                textureMask |= 1u << stage;
-              }
-            }
-            layout = ffpPixelVaryingLivenessImpl(p.key, textureMask, context.fogActive,
-                                                 context.stripFogForDebug);
-          },
-          [](const ShaderRef::Empty&) {},
-          [](const ShaderRef::FfpVertexPayload&) {},
-      },
-      context.pixelShader.payload);
+  std::visit(util::Overloaded{
+                 [&](const ShaderRef::BytecodePayload&) {
+                   layout = translator::collectTranslatedFragmentVaryingLiveness(
+                       context.pixelShader, context);
+                 },
+                 [&](const ShaderRef::FfpPixelPayload& p) {
+                   std::uint32_t textureMask = 0u;
+                   for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
+                     if (context.textures[stage]) {
+                       textureMask |= 1u << stage;
+                     }
+                   }
+                   layout = ffpPixelVaryingLivenessImpl(p.key, textureMask, context.fogActive,
+                                                        context.stripFogForDebug);
+                 },
+                 [](const ShaderRef::Empty&) {},
+                 [](const ShaderRef::FfpVertexPayload&) {},
+             },
+             context.pixelShader.payload);
   // point_size is consumed by rasterization only for D3DPT_POINTLIST draws.
   layout.pointSize = context.isPointPrimitive;
   return layout;

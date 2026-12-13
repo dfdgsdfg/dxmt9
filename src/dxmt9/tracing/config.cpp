@@ -458,8 +458,7 @@ std::expected<ParsedConfig, std::string> parse_request(const std::string& reques
         !uint_field(*limits, "finalize_timeout_ms", 30'000, output.finalize_timeout_ms) ||
         !string_field(*paths, "pftrace", output.pftrace_path) ||
         !string_field(*paths, "receipt", output.receipt_path)) {
-      return std::unexpected(
-          std::string("window, limits or output fields are missing or invalid"));
+      return std::unexpected(std::string("window, limits or output fields are missing or invalid"));
     }
     std::vector<std::string> required_collectors;
     if (const Json* transport_value = field(*object, "transport")) {
@@ -483,15 +482,13 @@ std::expected<ParsedConfig, std::string> parse_request(const std::string& reques
     if (!output.duration_ms || !output.max_events || !output.max_bytes ||
         !output.finalize_timeout_ms || output.duration_ms + output.delay_ms > 1'800'000 ||
         output.max_events > output.max_bytes / 64) {
-      return std::unexpected(
-          std::string("window and resource limits exceed supported bounds"));
+      return std::unexpected(std::string("window and resource limits exceed supported bounds"));
     }
     if (const Json* policy_value = field(*object, "qualification_policy")) {
       const auto* policy = std::get_if<Json::Object>(&policy_value->value);
       if (!policy ||
           !uint_field(*policy, "max_clock_error_ns", 1'000'000'000, output.max_clock_error_ns)) {
-        return std::unexpected(
-            std::string("qualification_policy.max_clock_error_ns is invalid"));
+        return std::unexpected(std::string("qualification_policy.max_clock_error_ns is invalid"));
       }
     }
     if (!absolute_path(output.pftrace_path) || !absolute_path(output.receipt_path)) {
@@ -505,8 +502,7 @@ std::expected<ParsedConfig, std::string> parse_request(const std::string& reques
     output.raw_path = output.pftrace_path + ".raw.jsonl";
     if (output.pftrace_path == output.receipt_path || output.raw_path == output.receipt_path ||
         output.pftrace_path == request_path || output.receipt_path == request_path) {
-      return std::unexpected(
-          std::string("request, receipt, raw trace and pftrace paths collide"));
+      return std::unexpected(std::string("request, receipt, raw trace and pftrace paths collide"));
     }
     if (std::filesystem::exists(output.pftrace_path) ||
         std::filesystem::exists(output.receipt_path) || std::filesystem::exists(output.raw_path) ||

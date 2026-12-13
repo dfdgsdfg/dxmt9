@@ -184,9 +184,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTextureStageState(DWORD stage,
   }
   DXMT9_ASSERT(!plan.directOrderedCall());
   if (plan.writeRecorded()) {
-    recorderState_.stateBlockTransaction.withRecordingWriter([&](auto& writer) noexcept {
-      writer.textureStageStates().set(stageKey, typeKey, value);
-    });
+    recorderState_.stateBlockTransaction.withRecordingWriter(
+        [&](auto& writer) noexcept { writer.textureStageStates().set(stageKey, typeKey, value); });
   }
   if (plan.writeLive() && plan.writePending()) {
     recorderState_.peState.transition().setTextureStageState(stageKey, typeKey, value);
@@ -575,9 +574,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetStreamSourceFreq(UINT stream, UINT 
   if (recorderState_.peBindingView.streamFrequencies[stream] == freq) {
     return S_OK;
   }
-  recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
-    recorderState_.peBindingView.streamFrequencies[stream] = freq;
-  });
+  recorderState_.peState.transition().bindStream(
+      stream, [&]() noexcept { recorderState_.peBindingView.streamFrequencies[stream] = freq; });
   return S_OK;
 }
 
@@ -799,10 +797,12 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
   };
   const std::span<const D9CRect> rects(reinterpret_cast<const D9CRect*>(pRects),
                                        pRects ? static_cast<std::size_t>(count) : 0u);
-  armSemanticRecord(dxmt9::d3d9::pe::PeSemanticProducerKind::Clear, D9C_COMMAND_RECORD_CLEAR,
-                    dxmt9::d3d9::pe::PeSemanticRecordInput{.clear = clearWire, .clearRects = rects});
+  armSemanticRecord(
+      dxmt9::d3d9::pe::PeSemanticProducerKind::Clear, D9C_COMMAND_RECORD_CLEAR,
+      dxmt9::d3d9::pe::PeSemanticRecordInput{.clear = clearWire, .clearRects = rects});
   const HRESULT hr = appendRecord(D9C_COMMAND_RECORD_CLEAR, kStableClearCadenceBytes + rectBytes);
-  if (SUCCEEDED(hr) && (flags & D3DCLEAR_TARGET) != 0u) markBoundRenderTargetsAutogenDirtyIfNeeded();
+  if (SUCCEEDED(hr) && (flags & D3DCLEAR_TARGET) != 0u)
+    markBoundRenderTargetsAutogenDirtyIfNeeded();
   return hr;
 }
 
@@ -863,8 +863,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
   }
   bool appendedDraw = false;
   if (hr == S_OK) {
-    dxmt9DeviceDebugLog("device_draw_primitive_up swvp_fallback device=%p fvf=0x%x stride=%u bytes=%zu",
-                        this, (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size());
+    dxmt9DeviceDebugLog(
+        "device_draw_primitive_up swvp_fallback device=%p fvf=0x%x stride=%u bytes=%zu", this,
+        (unsigned)swvpDraw.fvf, swvpDraw.stride, swvpDraw.vertices.size());
     const UINT swvpPrimitiveCount = swvpDraw.primitiveCount ? swvpDraw.primitiveCount : count;
     if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty()) {
       hr = appendDrawPrimitiveUPRecordWithFvf(swvpDraw.primitiveType, swvpPrimitiveCount,
@@ -934,8 +935,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
   D3DFORMAT swvpIndexFormat = idxFmt;
   bool useSwvpIndices = false;
   HRESULT hr = prepareSoftwareDrawCandidate([&] {
-    HRESULT candidateHr = trySoftwareFfpDrawIndexedPrimitiveUP(
-        type, minVertex, numVertices, count, pVtxData, stride, swvpDraw);
+    HRESULT candidateHr = trySoftwareFfpDrawIndexedPrimitiveUP(type, minVertex, numVertices, count,
+                                                               pVtxData, stride, swvpDraw);
     if (candidateHr == S_FALSE) {
       candidateHr = trySoftwareProgrammableDrawIndexedPrimitiveUP(
           type, minVertex, numVertices, count, pVtxData, stride, swvpDraw);
@@ -977,10 +978,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
     const void* indexData = useSwvpIndices ? swvpIndices.data() : pIdxData;
     const D3DFORMAT indexFormat = useSwvpIndices ? swvpIndexFormat : idxFmt;
     const UINT swvpMinVertex = useSwvpIndices ? 0u : minVertex;
-    const UINT swvpNumVertices =
-        useSwvpIndices && swvpDraw.stride != 0u
-            ? static_cast<UINT>(swvpDraw.vertices.size() / swvpDraw.stride)
-            : numVertices;
+    const UINT swvpNumVertices = useSwvpIndices && swvpDraw.stride != 0u
+                                     ? static_cast<UINT>(swvpDraw.vertices.size() / swvpDraw.stride)
+                                     : numVertices;
     if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty() && indexData) {
       hr = appendDrawIndexedPrimitiveUPRecordWithFvf(
           swvpDraw.primitiveType, swvpMinVertex, swvpNumVertices, swvpPrimitiveCount, indexData,
@@ -1294,9 +1294,8 @@ dxmt9::d3d9::pe::PeChunkContext D3D9DeviceImpl::currentChunkContext() const {
   }
   chunk.indexBufferKnown = submittedIndexBufferKnown_;
   chunk.submittedIndexBufferWire = submittedIndexBufferWireValue_;
-  chunk.indexBufferRetained =
-      semanticBatchOwner() &&
-      semanticBatchOwner()->referencesBuffer(recorderState_.peBindingView.indexBuffer);
+  chunk.indexBufferRetained = semanticBatchOwner() && semanticBatchOwner()->referencesBuffer(
+                                                          recorderState_.peBindingView.indexBuffer);
   return chunk;
 }
 

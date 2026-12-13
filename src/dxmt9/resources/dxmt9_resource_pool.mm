@@ -304,8 +304,7 @@ std::uint32_t Pool::trimIdleRenameRings(u64 completedSeqId, u64 ttlSeqs) {
   for (const u64 handleValue : candidates) {
     bool keepTracking = false;
     bufferArena_.update(handleValue, [&](BufferRecord& record) {
-      if (record.directRingSlabCount != 0u ||
-          record.renameRing.size() <= kRenameRingKeepMinSlots) {
+      if (record.directRingSlabCount != 0u || record.renameRing.size() <= kRenameRingKeepMinSlots) {
         return;
       }
       std::array<RenameSlotMeta, 32> stackMeta{};
@@ -325,9 +324,9 @@ std::uint32_t Pool::trimIdleRenameRings(u64 completedSeqId, u64 ttlSeqs) {
             .replayResident = record.renameRing[i].replayResident(replayCompleted),
         };
       }
-      const std::uint32_t trimCount = computeRenameRingTrimCount(
-          metaSpan, record.renameActiveIndex, record.directRingSlabCount, completedSeqId,
-          kRenameRingKeepMinSlots, ttlSeqs);
+      const std::uint32_t trimCount =
+          computeRenameRingTrimCount(metaSpan, record.renameActiveIndex, record.directRingSlabCount,
+                                     completedSeqId, kRenameRingKeepMinSlots, ttlSeqs);
       for (std::uint32_t t = 0u; t < trimCount; ++t) {
         auto& tail = record.renameRing.back();
         if (residencySet_ && tail.buffer && !record.isHeapBacked) {
@@ -355,7 +354,8 @@ std::uint32_t Pool::trimIdleRenameRings(u64 completedSeqId, u64 ttlSeqs) {
   {
     std::lock_guard lock(trimmableRenameMutex_);
     std::erase_if(trimmableRenameHandles_, [&](u64 h) {
-      const bool wasCandidate = std::find(candidates.begin(), candidates.end(), h) != candidates.end();
+      const bool wasCandidate =
+          std::find(candidates.begin(), candidates.end(), h) != candidates.end();
       if (!wasCandidate) return false;
       return std::find(stillOverMin.begin(), stillOverMin.end(), h) == stillOverMin.end();
     });
@@ -381,13 +381,15 @@ void Pool::reclaimCompleted(u64 completedSeqId) {
   if (hasRetiredBuffers_.load(std::memory_order_acquire)) {
     std::lock_guard lock(retiredBuffersMutex_);
     if (!retiredBuffers_.empty()) {
-      std::erase_if(retiredBuffers_, [this, completedSeqId, replayCompleted](const RetiredBuffer& rb) {
-        if (rb.lastUsedSeqId > completedSeqId || rb.lastReplaySeq > replayCompleted) return false;
-        if (rb.removeResidency && residencySet_ && rb.buffer) {
-          residencySet_->removeAllocation(rb.buffer.handle);
-        }
-        return true;
-      });
+      std::erase_if(retiredBuffers_,
+                    [this, completedSeqId, replayCompleted](const RetiredBuffer& rb) {
+                      if (rb.lastUsedSeqId > completedSeqId || rb.lastReplaySeq > replayCompleted)
+                        return false;
+                      if (rb.removeResidency && residencySet_ && rb.buffer) {
+                        residencySet_->removeAllocation(rb.buffer.handle);
+                      }
+                      return true;
+                    });
     }
     if (retiredBuffers_.empty()) {
       hasRetiredBuffers_.store(false, std::memory_order_release);
@@ -1110,9 +1112,8 @@ bool Pool::promoteMemorylessSurfaceToPrivate(WMT::Device device, const core::Bac
     }
     if (record.texture) {
       std::lock_guard lock(retiredTexturesMutex_);
-      retiredTextures_.push_back(
-          RetiredTexture{std::move(record.texture),
-                         std::max<u64>(retireSeqId, record.lastUsedSeqId.load())});
+      retiredTextures_.push_back(RetiredTexture{
+          std::move(record.texture), std::max<u64>(retireSeqId, record.lastUsedSeqId.load())});
       hasRetiredTextures_.store(true, std::memory_order_release);
     }
     record.texture = std::move(privTex);
@@ -1654,7 +1655,8 @@ ValidatedBufferRead validateLockedBufferRead(const BufferReadProofRequest& reque
       return reject(Status::InvalidSnapshot);
     for (const auto& entry : record.renameRing) {
       if (!entry.buffer || entry.buffer.handle != snapshot.metalHandle ||
-          entry.subOffset != snapshot.baseOffset) continue;
+          entry.subOffset != snapshot.baseOffset)
+        continue;
       if (!entry.contents ||
           snapshot.contentsAddress !=
               static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(entry.contents)))
@@ -1820,8 +1822,8 @@ BufferReadProofBatchResult Pool::proveBufferReadFootprints(
 
 void Pool::markTextureUse(core::Handle handle, u64 seqId) {
   if (!handle) return;
-  textureArena_.updateMetadataShared(handle.value,
-                                     [seqId](TextureRecord& rec) { rec.lastUsedSeqId.stampUpper(seqId); });
+  textureArena_.updateMetadataShared(
+      handle.value, [seqId](TextureRecord& rec) { rec.lastUsedSeqId.stampUpper(seqId); });
 }
 
 void Pool::markSurfaceUse(core::Handle handle, u64 seqId) {
@@ -1945,9 +1947,8 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
   for (std::size_t i = 0; i < ringSize; ++i) {
     metaSpan[i] = RenameSlotMeta{
         .lastUsedSeqId = record.renameRing[i].lastUsedSeqId,
-        .replayResident =
-            record.renameRing[i].replayResident(replayCompletedWaterline) ||
-            (i < record.directRingSlabCount),
+        .replayResident = record.renameRing[i].replayResident(replayCompletedWaterline) ||
+                          (i < record.directRingSlabCount),
     };
   }
   const auto choice = selectDiscardRenameSlot(
@@ -1976,8 +1977,8 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
           : record.desc.size;
   BufferRenameRingEntry entry;
   entry.buffer = metal_direct::newBufferDirect(
-      device, allocLen,
-      MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &entry.contents);
+      device, allocLen, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+      &entry.contents);
   entry.allocatedBytes = allocLen;
   entry.subOffset = 0u;
   entry.lastUsedSeqId = 0;
@@ -2030,8 +2031,8 @@ bool Pool::acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 
   }
   bufferArena_.update(handleValue, [&](BufferRecord& record) {
     if (!record.isManagedVersioned || record.isHeapBacked || record.renameRing.empty() ||
-        record.renameActiveIndex >= record.renameRing.size() || !record.contents || !record.buffer ||
-        offset > record.desc.size || size > record.desc.size - offset) {
+        record.renameActiveIndex >= record.renameRing.size() || !record.contents ||
+        !record.buffer || offset > record.desc.size || size > record.desc.size - offset) {
       return;
     }
     if (record.pendingGpuPatchCounter &&
@@ -2144,9 +2145,8 @@ bool Pool::uploadBufferData(WMT::Device device, u64 handleValue, const std::uint
   // unique lock, while commit-time capture uses its shared lock.
   return bufferArena_.update(handleValue, [&](BufferRecord& record) {
     if (record.isManagedVersioned && !record.renameRing.empty()) {
-      const auto selection = rotateBufferBacking(device, record, completedSeqId,
-                                                 replayWaterline_.completedWaterline(),
-                                                 residencySet_);
+      const auto selection = rotateBufferBacking(
+          device, record, completedSeqId, replayWaterline_.completedWaterline(), residencySet_);
       if (selection == BufferBackingSelection::Fresh) {
         freshAllocBytesSinceReclaim_.fetch_add(record.renameRing.back().allocatedBytes,
                                                std::memory_order_relaxed);
@@ -2289,10 +2289,9 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
     if ((reinterpret_cast<std::uintptr_t>(record.renameRing[0].contents) & (pageSize - 1u)) != 0u) {
       return;
     }
-    const MTLResourceOptions opts =
-        static_cast<MTLResourceOptions>(
-            convert::toResourceOptions(record.desc.pool, record.desc.usage, true)) |
-        MTLResourceHazardTrackingModeUntracked;
+    const MTLResourceOptions opts = static_cast<MTLResourceOptions>(convert::toResourceOptions(
+                                        record.desc.pool, record.desc.usage, true)) |
+                                    MTLResourceHazardTrackingModeUntracked;
     const auto packedLayout = computePackedDirectRingLayout(record.desc.size, requestedSlabs);
     if (packedLayout.packed) {
       void* baseContents = nullptr;
@@ -2336,8 +2335,7 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
       record.renameRing.clear();
       record.renameRing.reserve(requestedSlabs);
       for (u32 i = 0u; i < requestedSlabs; ++i) {
-        const u64 subOff =
-            static_cast<u64>(i) * static_cast<u64>(packedLayout.subStride);
+        const u64 subOff = static_cast<u64>(i) * static_cast<u64>(packedLayout.subStride);
         BufferRenameRingEntry entry{};
         entry.buffer = sharedBuf;
         entry.contents = static_cast<std::byte*>(baseContents) + subOff;
@@ -2511,8 +2509,8 @@ bool Pool::uploadBufferDataRangesImpl(
             continue;
           }
           if ((r.flags & 1u) != 0u) {
-            const auto sel =
-                rotateBufferBacking(device, *record, completedSeqId, replayCompleted, residencySet_);
+            const auto sel = rotateBufferBacking(device, *record, completedSeqId, replayCompleted,
+                                                 residencySet_);
             if (sel == BufferBackingSelection::Fresh) {
               freshAllocBytesSinceReclaim_.fetch_add(record->renameRing.back().allocatedBytes,
                                                      std::memory_order_relaxed);
@@ -2608,9 +2606,8 @@ void* Pool::finalizeBufferMap(WMT::Device device, core::BufferHandle handle, u32
     // freshly active allocation, not the old (possibly still-in-flight) one.
     if ((flags & core::UsageDiscard) != 0 && record.isDynamicRename &&
         dynamicBufferRenameEnabled() && !record.renameRing.empty()) {
-      const auto selection = rotateBufferBacking(device, record, completedSeqId,
-                                                 replayWaterline_.completedWaterline(),
-                                                 residencySet_);
+      const auto selection = rotateBufferBacking(
+          device, record, completedSeqId, replayWaterline_.completedWaterline(), residencySet_);
       if (selection == BufferBackingSelection::Fresh) {
         freshAllocBytesSinceReclaim_.fetch_add(record.renameRing.back().allocatedBytes,
                                                std::memory_order_relaxed);

@@ -49,8 +49,8 @@ enum class SchedulerKeyState : std::uint8_t {
 };
 
 inline std::size_t resolveCompileWorkerCount() noexcept {
-  std::size_t workers = static_cast<std::size_t>(
-      dxmt9::util::getenvU64("DXMT9_PSO_COMPILE_THREADS").value_or(0ull));
+  std::size_t workers =
+      static_cast<std::size_t>(dxmt9::util::getenvU64("DXMT9_PSO_COMPILE_THREADS").value_or(0ull));
   if (workers == 0u) {
     const auto hw = std::thread::hardware_concurrency();
     workers = hw == 0u ? 2u : std::min<std::size_t>(4u, std::max<std::size_t>(2u, hw / 2u));

@@ -556,8 +556,7 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
       return nullptr;
     }
   }
-  auto tex =
-      sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
+  auto tex = sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
   if (!tex) {
     dxmt9DebugLog("device_create_texture failed device=%p", static_cast<void*>(d));
     return nullptr;
@@ -613,8 +612,7 @@ extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* d, ui
       return nullptr;
     }
   }
-  auto tex =
-      sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
+  auto tex = sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
   if (!tex) {
     return nullptr;
   }
@@ -669,8 +667,7 @@ extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(D9CDevice* d, 
       return nullptr;
     }
   }
-  auto tex =
-      sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
+  auto tex = sharedSource ? d->dev().openSharedTexture(sharedSource) : d->dev().createTexture(desc);
   if (!tex) {
     return nullptr;
   }
@@ -2109,8 +2106,8 @@ bool prepareSharedUploadRingChunkBatchForIngress(
       allPoolOverrides.clear();
       std::uint64_t totalOffloadBytes = 0u;
       if (!upper->prepareOffloadedBufferDataRanges(batchedCopySpecs, ring->data, ring->capacity,
-                                                   allCopies, totalOffloadBytes,
-                                                   &allPoolOverrides, replayToken)) {
+                                                   allCopies, totalOffloadBytes, &allPoolOverrides,
+                                                   replayToken)) {
         allCopies.clear();
         allPoolOverrides.clear();
         outUploads.resize(baseOutIdx);
@@ -2361,11 +2358,10 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
   }
   // 16 KiB satisfies both Apple Silicon native 16 KiB and x86_64/Rosetta 4 KiB VM pages.
   constexpr std::size_t pageSize = 16384u;
-  const std::uint32_t wantSlabs = (desc.size <= 256u * 1024u)   ? 16u
+  const std::uint32_t wantSlabs = (desc.size <= 256u * 1024u)    ? 16u
                                   : (desc.size <= 1024u * 1024u) ? 8u
                                                                  : 4u;
-  const auto packedLayout =
-      dxmt9::resources::computePackedDirectRingLayout(desc.size, wantSlabs);
+  const auto packedLayout = dxmt9::resources::computePackedDirectRingLayout(desc.size, wantSlabs);
   const std::size_t alignedSlabBytes =
       (static_cast<std::size_t>(desc.size) + pageSize - 1u) & ~(pageSize - 1u);
   const std::size_t totalVaBytes = packedLayout.packed
@@ -2397,9 +2393,8 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
     budget.fetch_sub(totalVaBytes, std::memory_order_relaxed);
     return dxmt9::core::D3DERR_NOTAVAILABLE;
   }
-  const bool allow64BitDirectAddr =
-      b->device->sharedUploadRing != nullptr &&
-      !pointerFits32Bit(b->device->sharedUploadRing->header);
+  const bool allow64BitDirectAddr = b->device->sharedUploadRing != nullptr &&
+                                    !pointerFits32Bit(b->device->sharedUploadRing->header);
   std::array<Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS> remaps{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> addrs{};
   bool remapOk = true;
@@ -2422,8 +2417,8 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
     }
     if (remapOk) {
       for (std::uint32_t i = 0u; i < slabCount; ++i) {
-        addrs[i] = mappedBase +
-                   static_cast<std::uint64_t>(i) * static_cast<std::uint64_t>(packedLayout.subStride);
+        addrs[i] = mappedBase + static_cast<std::uint64_t>(i) *
+                                    static_cast<std::uint64_t>(packedLayout.subStride);
       }
     }
   } else {

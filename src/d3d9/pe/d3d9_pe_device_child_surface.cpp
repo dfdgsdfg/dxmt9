@@ -56,8 +56,8 @@ void publishTextureVtable(std::atomic<const void*>& slot, IDirect3DBaseTexture9*
 // `ex_user_memory_getdc_dib_identity`. Layout matches Wine's
 // `include/ddk/d3dkmthk.h`.
 extern "C" {
-typedef enum _D3DDDIFORMAT { D3DDDIFMT_A8R8G8B8 = 21 } D3DDDIFORMAT;
-typedef struct _D3DKMT_CREATEDCFROMMEMORY {
+enum D3DDDIFORMAT { D3DDDIFMT_A8R8G8B8 = 21 };
+struct D3DKMT_CREATEDCFROMMEMORY {
   void* pMemory;
   D3DDDIFORMAT Format;
   UINT Width;
@@ -67,11 +67,11 @@ typedef struct _D3DKMT_CREATEDCFROMMEMORY {
   PALETTEENTRY* pColorTable;
   HDC hDc;
   HANDLE hBitmap;
-} D3DKMT_CREATEDCFROMMEMORY;
-typedef struct _D3DKMT_DESTROYDCFROMMEMORY {
+};
+struct D3DKMT_DESTROYDCFROMMEMORY {
   HDC hDc;
   HANDLE hBitmap;
-} D3DKMT_DESTROYDCFROMMEMORY;
+};
 }
 
 static inline HRESULT hr32(int32_t r) {
@@ -89,11 +89,11 @@ static inline bool dxmt9DeviceDebugLogEnabled() noexcept {
   return dxmt9::d3d9::pe::dxmt9PeHotDebugLogEnabledDirect();
 }
 
-#define dxmt9DeviceDebugLog(...)               \
-  do {                                         \
-    if (dxmt9DeviceDebugLogEnabled()) {        \
-      dxmt9DeviceDebugLogImpl(__VA_ARGS__);    \
-    }                                          \
+#define dxmt9DeviceDebugLog(...)            \
+  do {                                      \
+    if (dxmt9DeviceDebugLogEnabled()) {     \
+      dxmt9DeviceDebugLogImpl(__VA_ARGS__); \
+    }                                       \
   } while (0)
 
 [[nodiscard]] static HRESULT setPrivateData(dxmt9::util::ComPrivateData& storage, REFGUID guid,
@@ -1446,9 +1446,9 @@ public:
       }
       if (const auto* hit = levelSurfaces_.find(level)) {
         const PeBorrowedSurfaceHandle borrowed{&hit->wire, &hit->desc, hit->descValid};
-        *ppS = peNewNoexcept<D3D9SurfaceImpl>(
-            hit->handle, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true,
-            nullptr, 0, &wireObject_, level, &borrowed);
+        *ppS = peNewNoexcept<D3D9SurfaceImpl>(hit->handle, device_,
+                                              static_cast<IDirect3DBaseTexture9*>(this), context_,
+                                              true, nullptr, 0, &wireObject_, level, &borrowed);
         if (!*ppS) return E_OUTOFMEMORY;
         return S_OK;
       }
@@ -1467,14 +1467,14 @@ public:
         }
       }
       bool levelMissing = false;
-      const auto* entry = resolveCachedLevelSurface(t_, levelSurfaces_, level, levelMissing,
-                                                    level0DescValid_ ? &level0Desc_ : nullptr,
-                                                    levelCount_, level);
+      const auto* entry =
+          resolveCachedLevelSurface(t_, levelSurfaces_, level, levelMissing,
+                                    level0DescValid_ ? &level0Desc_ : nullptr, levelCount_, level);
       if (entry) {
         const PeBorrowedSurfaceHandle borrowed{&entry->wire, &entry->desc, entry->descValid};
-        *ppS = peNewNoexcept<D3D9SurfaceImpl>(
-            entry->handle, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true,
-            nullptr, 0, &wireObject_, level, &borrowed);
+        *ppS = peNewNoexcept<D3D9SurfaceImpl>(entry->handle, device_,
+                                              static_cast<IDirect3DBaseTexture9*>(this), context_,
+                                              true, nullptr, 0, &wireObject_, level, &borrowed);
         if (!*ppS) return E_OUTOFMEMORY;
         dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u -> surface=%p (cached)",
                             this, level, *ppS);
@@ -1865,9 +1865,9 @@ public:
     if (peLevelSurfaceCacheEnabled()) {
       if (const auto* hit = levelSurfaces_.find(idx)) {
         const PeBorrowedSurfaceHandle borrowed{&hit->wire, &hit->desc, hit->descValid};
-        *ppS = peNewNoexcept<D3D9SurfaceImpl>(
-            hit->handle, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true,
-            nullptr, 0, &wireObject_, idx, &borrowed);
+        *ppS = peNewNoexcept<D3D9SurfaceImpl>(hit->handle, device_,
+                                              static_cast<IDirect3DBaseTexture9*>(this), context_,
+                                              true, nullptr, 0, &wireObject_, idx, &borrowed);
         if (!*ppS) return E_OUTOFMEMORY;
         return S_OK;
       }
@@ -1876,8 +1876,8 @@ public:
         if (deriveTextureLevelDesc(true, level0Desc_, levelCount_, level, &derived)) {
           derived.resourceType = D3DRTYPE_SURFACE;
           derived.depth = 1u;
-          const PeLazyLevelSurfaceSource lazySource{
-              t_, &levelSurfaces_, &level0Desc_, idx, levelCount_, level, derived};
+          const PeLazyLevelSurfaceSource lazySource{t_,          &levelSurfaces_, &level0Desc_, idx,
+                                                    levelCount_, level,           derived};
           *ppS = peNewNoexcept<D3D9SurfaceImpl>(
               nullptr, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true, nullptr,
               0, &wireObject_, idx, nullptr, nullptr, &lazySource);
@@ -1886,17 +1886,18 @@ public:
         }
       }
       bool levelMissing = false;
-      const auto* entry = resolveCachedLevelSurface(t_, levelSurfaces_, idx, levelMissing,
-                                                    level0DescValid_ ? &level0Desc_ : nullptr,
-                                                    levelCount_, level);
+      const auto* entry =
+          resolveCachedLevelSurface(t_, levelSurfaces_, idx, levelMissing,
+                                    level0DescValid_ ? &level0Desc_ : nullptr, levelCount_, level);
       if (entry) {
         const PeBorrowedSurfaceHandle borrowed{&entry->wire, &entry->desc, entry->descValid};
-        *ppS = peNewNoexcept<D3D9SurfaceImpl>(
-            entry->handle, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true,
-            nullptr, 0, &wireObject_, idx, &borrowed);
+        *ppS = peNewNoexcept<D3D9SurfaceImpl>(entry->handle, device_,
+                                              static_cast<IDirect3DBaseTexture9*>(this), context_,
+                                              true, nullptr, 0, &wireObject_, idx, &borrowed);
         if (!*ppS) return E_OUTOFMEMORY;
-        dxmt9DeviceDebugLog("cube_get_surface_level this=%p face=%u level=%u -> surface=%p (cached)",
-                            this, static_cast<unsigned>(face), level, *ppS);
+        dxmt9DeviceDebugLog(
+            "cube_get_surface_level this=%p face=%u level=%u -> surface=%p (cached)", this,
+            static_cast<unsigned>(face), level, *ppS);
         return S_OK;
       }
       if (levelMissing) {
@@ -2284,8 +2285,8 @@ public:
     if (!ppVolume) return D3DERR_INVALIDCALL;
     *ppVolume = nullptr;
     if (level >= levelCount_) return D3DERR_INVALIDCALL;
-    *ppVolume = peNewNoexcept<D3D9VolumeImpl>(t_, device_, static_cast<IDirect3DBaseTexture9*>(this),
-                                              context_, level, wireObject_);
+    *ppVolume = peNewNoexcept<D3D9VolumeImpl>(
+        t_, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, level, wireObject_);
     if (!*ppVolume) return E_OUTOFMEMORY;
     return S_OK;
   }

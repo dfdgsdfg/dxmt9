@@ -299,7 +299,7 @@ GPU acquisition was subsequently implemented and verified below.
 ### Shared acquisition
 
 R-HARN-TRACE-13.1–13.5 are implemented by
-`src/dxmt9/observations/{bounded_records.hpp,once_sample.hpp,gpu_source.mm,trace_sink.hpp}`,
+`src/dxmt9/observations/` (plus `gpu_source` observation wiring),
 `StageSampleBuffer::reserve/resolve`, the render-pass attachment selection,
 queue diagnostics, native counter exporter, normalizer and pinned consumer.
 The [shared acquisition spec](collection/spec.md#shared-observation-acquisition) owns the lifetime and

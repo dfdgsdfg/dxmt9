@@ -269,9 +269,8 @@ struct AtomicSeqWatermark {
   u64 load() const noexcept { return value.load(std::memory_order_acquire); }
   u64 stampUpper(u64 seqId) const noexcept {
     u64 cur = value.load(std::memory_order_relaxed);
-    while (seqId > cur &&
-           !value.compare_exchange_weak(cur, seqId, std::memory_order_acq_rel,
-                                        std::memory_order_relaxed)) {
+    while (seqId > cur && !value.compare_exchange_weak(cur, seqId, std::memory_order_acq_rel,
+                                                       std::memory_order_relaxed)) {
     }
     return cur > seqId ? cur : seqId;
   }
@@ -304,9 +303,8 @@ struct AtomicAspectMask {
     u8 cur = value.load(std::memory_order_relaxed);
     for (;;) {
       const u8 next = static_cast<u8>(((cur & ~clearBits) | setBits) & 0xFu);
-      if (next == cur ||
-          value.compare_exchange_weak(cur, next, std::memory_order_acq_rel,
-                                      std::memory_order_relaxed)) {
+      if (next == cur || value.compare_exchange_weak(cur, next, std::memory_order_acq_rel,
+                                                     std::memory_order_relaxed)) {
         return;
       }
     }
@@ -1513,8 +1511,7 @@ public:
   // is nested. All request/range/byte sums are bounded before comparisons.
   // Reclaim any trailing idle renameRing slots past `kRenameRingKeepMinSlots`
   // whose `lastUsedSeqId + ttlSeqs <= completedSeqId`.
-  std::uint32_t trimIdleRenameRings(u64 completedSeqId,
-                                    u64 ttlSeqs = kRenameRingTrimTtlSeqs);
+  std::uint32_t trimIdleRenameRings(u64 completedSeqId, u64 ttlSeqs = kRenameRingTrimTtlSeqs);
 
   // Lightweight 32-bit allocation throttling signal (DXVK 10 MiB threshold):
   // true when fresh rename-ring growth since the last GPU reclaim exceeded

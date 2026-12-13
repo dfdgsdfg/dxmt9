@@ -145,8 +145,7 @@ std::string resolveArchivePath(WMT::Device device, Mode mode);
 // or a lock_busy timeout all return an empty reference (caller treats
 // that as "archive unavailable this session", exactly like today's
 // disabled/lazy behavior).
-WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archivePath,
-                                       Mode mode);
+WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archivePath, Mode mode);
 
 // Convert mode to a human-readable token for diagnostic logs. Stable
 // strings: "full", "lazy", "disabled".

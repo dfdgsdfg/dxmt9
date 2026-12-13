@@ -42,8 +42,7 @@ std::size_t low4GBTextureBackingBudgetBytes() noexcept {
     constexpr std::size_t kDefaultMb = 96u;
     constexpr std::size_t kMaxMb = 512u;
     std::size_t mb = kDefaultMb;
-    if (const auto parsed =
-            dxmt9::util::getenvU32("DXMT9_WOW64_LOW4GB_TEXTURE_BACKING_MAX_MB")) {
+    if (const auto parsed = dxmt9::util::getenvU32("DXMT9_WOW64_LOW4GB_TEXTURE_BACKING_MAX_MB")) {
       mb = std::min<std::size_t>(*parsed, kMaxMb);
     }
     return mb * (1024u * 1024u);

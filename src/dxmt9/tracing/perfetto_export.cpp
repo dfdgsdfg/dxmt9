@@ -475,13 +475,12 @@ void write_event(const TraceEvent& event, uint64_t pid, uint64_t counter_track,
       unit->set_string_value(command_buffer ? "ns" : "ticks");
       auto* api = track_event->add_debug_annotations();
       api->set_name(annotation_name(event.phase, "source_api"));
-      api->set_string_value(command_buffer
-                                ? (event.phase == static_cast<uint8_t>(Phase::Begin)
-                                       ? "MTL4CommitFeedback::GPUStartTime"
-                                       : "MTL4CommitFeedback::GPUEndTime")
-                                : (event.phase == static_cast<uint8_t>(Phase::Begin)
-                                       ? "MTL4CounterHeap::timestamp startOfVertex"
-                                       : "MTL4CounterHeap::timestamp endOfFragment"));
+      api->set_string_value(command_buffer ? (event.phase == static_cast<uint8_t>(Phase::Begin)
+                                                  ? "MTL4CommitFeedback::GPUStartTime"
+                                                  : "MTL4CommitFeedback::GPUEndTime")
+                                           : (event.phase == static_cast<uint8_t>(Phase::Begin)
+                                                  ? "MTL4CounterHeap::timestamp startOfVertex"
+                                                  : "MTL4CounterHeap::timestamp endOfFragment"));
     }
     if (event.category == static_cast<uint8_t>(Category::Pe) ||
         (event.guest_process_id && event.clock_frequency && event.source_timestamp)) {

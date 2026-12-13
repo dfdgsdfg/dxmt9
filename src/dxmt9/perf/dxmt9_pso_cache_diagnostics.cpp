@@ -31,14 +31,11 @@ std::size_t mix(std::uint64_t value) noexcept {
 std::array<std::uint64_t, PsoCacheKeyCardinality::kAxisCount> axisValues(
     const PsoCacheKeyAxes& axes) noexcept {
   return {
-      axes.sourceTupleHash,       axes.backendIdentityHash,
-      axes.vertexSourceHash,      axes.fragmentSourceHash,
-      axes.vsoutShapeHash,        axes.textureMask,
-      axes.textureTypesHash,      axes.sampledDepthShapeHash,
-      axes.fetch4ShapeHash,       axes.x8ShapeHash,
-      axes.sampleCount,           axes.colorFormatShapeHash,
-      axes.blendShapeHash,        axes.depthStencilShapeHash,
-      axes.modeBits,
+      axes.sourceTupleHash,    axes.backendIdentityHash,   axes.vertexSourceHash,
+      axes.fragmentSourceHash, axes.vsoutShapeHash,        axes.textureMask,
+      axes.textureTypesHash,   axes.sampledDepthShapeHash, axes.fetch4ShapeHash,
+      axes.x8ShapeHash,        axes.sampleCount,           axes.colorFormatShapeHash,
+      axes.blendShapeHash,     axes.depthStencilShapeHash, axes.modeBits,
   };
 }
 

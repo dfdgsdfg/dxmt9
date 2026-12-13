@@ -758,9 +758,8 @@ void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
   abi.fcFogEligible = false;
   abi.vsOutLayout = toContractLayout(ctx.vsOutLayout);
   abi.halfColorOutputMask = ctx.halfColorOutputMask;
-  abi.halfSampleSafeMask =
-      static_cast<u16>(ctx.halfSampleSafeMask & ~ctx.sampledDepthTextureMask &
-                       ~ctx.shadowCompareMask & ~ctx.fetch4SamplerMask);
+  abi.halfSampleSafeMask = static_cast<u16>(ctx.halfSampleSafeMask & ~ctx.sampledDepthTextureMask &
+                                            ~ctx.shadowCompareMask & ~ctx.fetch4SamplerMask);
   abi.clipPlaneMask = static_cast<u8>(ctx.clipPlaneMask & 0x3fu);
   abi.isPointPrimitive = ctx.isPointPrimitive;
   abi.fragmentlessDepthOnly = ctx.fragmentlessDepthOnly;

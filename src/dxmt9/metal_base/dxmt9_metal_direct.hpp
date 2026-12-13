@@ -25,7 +25,7 @@ inline ObjCType objcCast(void* ptr) noexcept {
 
 template <typename ObjCType>
 inline ObjCType objcCast(obj_handle_t handle) noexcept {
-  return (__bridge ObjCType)reinterpret_cast<void*>(static_cast<std::uintptr_t>(handle));
+  return (__bridge ObjCType) reinterpret_cast<void*>(static_cast<std::uintptr_t>(handle));
 }
 
 template <typename ObjCType, typename Tag>

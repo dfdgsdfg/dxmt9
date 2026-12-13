@@ -725,8 +725,8 @@ std::expected<std::vector<LabelRange>, DecoderRejectReason> discoverLabelRanges(
 
 std::expected<void, DecoderRejectReason> appendExpandedInstructionRange(
     std::vector<D3DDecodedInstruction>& out, const std::vector<D3DDecodedInstruction>& instructions,
-    const std::vector<LabelRange>& labels, size_t begin, size_t end,
-    std::vector<u32>& activeLabels, u32& nextCallFrame) {
+    const std::vector<LabelRange>& labels, size_t begin, size_t end, std::vector<u32>& activeLabels,
+    u32& nextCallFrame) {
   for (size_t i = begin; i < end; ++i) {
     const auto& instruction = instructions[i];
     if (instruction.opcode == kD3DSIO_LABEL) {
@@ -774,8 +774,8 @@ std::expected<void, DecoderRejectReason> appendExpandedInstructionRange(
       activeLabels.push_back(label);
       const auto& range = labels[*labelIndex];
       if (auto res = appendExpandedInstructionRange(out, instructions, labels, range.bodyBegin,
-                                                   range.retInstruction + 1u, activeLabels,
-                                                   nextCallFrame);
+                                                    range.retInstruction + 1u, activeLabels,
+                                                    nextCallFrame);
           !res) {
         return res;
       }
@@ -810,7 +810,7 @@ std::expected<void, DecoderRejectReason> inlineShaderSubroutines(SpirvModule& mo
       continue;
     }
     if (auto res = appendExpandedInstructionRange(expanded, module.instructions, *labels, i, i + 1,
-                                                 activeLabels, nextCallFrame);
+                                                  activeLabels, nextCallFrame);
         !res) {
       return res;
     }
@@ -1138,10 +1138,9 @@ std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
     const ShaderRef& shader, bool vertex, const ShaderSourceContext& context) {
   SpirvModule module;
   const auto* shaderBytecode = shader.bytecode();
-  const auto bytes = shaderBytecode
-                         ? std::span<const u8>(shaderBytecode->bytes.data(),
-                                               shaderBytecode->bytes.size())
-                         : std::span<const u8>{};
+  const auto bytes = shaderBytecode ? std::span<const u8>(shaderBytecode->bytes.data(),
+                                                          shaderBytecode->bytes.size())
+                                    : std::span<const u8>{};
   if (bytes.empty() || bytes.size() < sizeof(u32)) {
     return std::unexpected(DecoderRejectReason::Truncated);
   }

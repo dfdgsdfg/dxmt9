@@ -142,8 +142,9 @@ inline constexpr std::uint64_t kRenameRingTrimTtlSeqs = 300u;
 inline constexpr std::uint64_t kManagedPartialPatchMinBufferBytes = 64u * 1024u;
 inline constexpr std::uint32_t kManagedPartialPatchMaxFractionDenom = 8u;
 
-[[nodiscard]] inline constexpr bool shouldUseManagedPartialGpuPatch(
-    std::uint64_t bufferSize, std::uint64_t lockSize, bool activeBusy) noexcept {
+[[nodiscard]] inline constexpr bool shouldUseManagedPartialGpuPatch(std::uint64_t bufferSize,
+                                                                    std::uint64_t lockSize,
+                                                                    bool activeBusy) noexcept {
   return activeBusy && bufferSize >= kManagedPartialPatchMinBufferBytes && lockSize > 0u &&
          lockSize <= (bufferSize / kManagedPartialPatchMaxFractionDenom);
 }

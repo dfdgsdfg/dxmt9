@@ -275,9 +275,9 @@ void Initializer::initializeTextureZero(core::TextureHandle handle) {
   emitZeroInitTrace(handle, desc, sliceCount * mipLevels);
 
   id<MTLTexture> mtlTex = metal_direct::mtlTexture(record->texture);
-  const bool gpuClearEligible =
-      mtlTex != nil && (([mtlTex usage] & MTLTextureUsageRenderTarget) != 0) &&
-      ([mtlTex storageMode] != MTLStorageModeMemoryless);
+  const bool gpuClearEligible = mtlTex != nil &&
+                                (([mtlTex usage] & MTLTextureUsageRenderTarget) != 0) &&
+                                ([mtlTex storageMode] != MTLStorageModeMemoryless);
   if (!gpuClearEligible) {
     std::lock_guard lock(queue_->mutex_);
     failTextureUploadUnlocked();
@@ -292,8 +292,8 @@ void Initializer::initializeTextureZero(core::TextureHandle handle) {
   op.destTexture = record->texture;
   op.destIsHeapBacked = record->isHeapBacked;
   op.destHeap = record->heap;
-  op.mipLevel = mipLevels;   // mip level count to clear [0..mipLevels)
-  op.slice = sliceCount;     // array/cube slice count to clear [0..sliceCount)
+  op.mipLevel = mipLevels;  // mip level count to clear [0..mipLevels)
+  op.slice = sliceCount;    // array/cube slice count to clear [0..sliceCount)
   op.width = std::max(1u, desc.width);
   op.height = std::max(1u, desc.height);
 

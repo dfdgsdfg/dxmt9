@@ -19,11 +19,11 @@
 
 namespace {
 
-typedef struct macdrv_opaque_metal_device* macdrv_metal_device;
-typedef struct macdrv_opaque_metal_view* macdrv_metal_view;
-typedef struct macdrv_opaque_metal_layer* macdrv_metal_layer;
-typedef struct macdrv_opaque_view* macdrv_view;
-typedef struct opaque_HWND* HWND;
+using macdrv_metal_device = struct macdrv_opaque_metal_device*;
+using macdrv_metal_view = struct macdrv_opaque_metal_view*;
+using macdrv_metal_layer = struct macdrv_opaque_metal_layer*;
+using macdrv_view = struct macdrv_opaque_view*;
+using HWND = struct opaque_HWND*;
 
 struct macdrv_win_data {
   HWND hwnd;
@@ -158,9 +158,9 @@ extern "C" obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t devi
   macdrv_metal_view metal_view = pfn_create_metal_view(
       win_data->client_cocoa_view, reinterpret_cast<macdrv_metal_device>(device));
   obj_handle_t view_handle = reinterpret_cast<obj_handle_t>(metal_view);
-  obj_handle_t layer_handle =
-      metal_view ? reinterpret_cast<obj_handle_t>(pfn_get_metal_layer(metal_view))
-                 : NULL_OBJECT_HANDLE;
+  obj_handle_t layer_handle = metal_view
+                                  ? reinterpret_cast<obj_handle_t>(pfn_get_metal_layer(metal_view))
+                                  : NULL_OBJECT_HANDLE;
   pfn_release_win_data(win_data);
 
   if (layer) {

@@ -335,9 +335,9 @@ Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
 }
 
 Presenter::~Presenter() {
-    if (reusablePresentPassDesc4_) {
-      reusablePresentPassDesc4_.reset();
-    }
+  if (reusablePresentPassDesc4_) {
+    reusablePresentPassDesc4_.reset();
+  }
   {
     std::lock_guard lock(mirrorMutex_);
     if (mirror_ && mirror_->ticket) {
@@ -434,8 +434,8 @@ WMT::Reference<WMT::MetalDrawable> Presenter::takeOrWaitForPrefetchedDrawable() 
       waitScope = tracing::TraceScope(
           static_cast<std::uint8_t>(tracing::Category::Wait),
           static_cast<std::uint16_t>(tracing::EventId::PresentPreAcquireWaitBegin),
-          static_cast<std::uint16_t>(tracing::EventId::PresentPreAcquireWaitEnd), 0u, preAcquireSeqId_,
-          tracing::owner_id(this));
+          static_cast<std::uint16_t>(tracing::EventId::PresentPreAcquireWaitEnd), 0u,
+          preAcquireSeqId_, tracing::owner_id(this));
     }
     preAcquireCv_.wait(
         lock, [this] { return preAcquireStop_ || prefetchedDrawable_ || !preAcquireInFlight_; });
@@ -494,11 +494,11 @@ void Presenter::runPreAcquireLoop() {
     @autoreleasepool {
       tracing::TraceScope waitScope{};
       if (tracing::enabled()) {
-        waitScope = tracing::TraceScope(
-            static_cast<std::uint8_t>(tracing::Category::Wait),
-            static_cast<std::uint16_t>(tracing::EventId::DrawableWaitBegin),
-            static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd), 0u, seqId,
-            tracing::owner_id(this));
+        waitScope =
+            tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                                static_cast<std::uint16_t>(tracing::EventId::DrawableWaitBegin),
+                                static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd), 0u,
+                                seqId, tracing::owner_id(this));
       }
       drawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
           [metal_direct::mtlLayer(layer_) nextDrawable]);
@@ -524,10 +524,12 @@ void Presenter::runPreAcquireLoop() {
   }
 }
 
-Presenter::EncodeResult Presenter::encodeCommandsMetal4(
-    metal4::Metal4ActiveRecording& rec, metal4::Metal4LayerResidencyTarget& m4ctx,
-    const EncodeParams& params, const Metal4PresentSync& sync, const UploadBytesFn& uploadBytes,
-    Metal4PresentOutput& outPresent) {
+Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveRecording& rec,
+                                                        metal4::Metal4LayerResidencyTarget& m4ctx,
+                                                        const EncodeParams& params,
+                                                        const Metal4PresentSync& sync,
+                                                        const UploadBytesFn& uploadBytes,
+                                                        Metal4PresentOutput& outPresent) {
   outPresent = {};
   EncodeResult result{};
   if ((!layer_ && !output_) || !rec.valid()) {
@@ -597,11 +599,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
       const auto tokenWaitStarted = std::chrono::steady_clock::now();
       tracing::TraceScope waitScope{};
       if (tracing::enabled()) {
-        waitScope = tracing::TraceScope(
-            static_cast<std::uint8_t>(tracing::Category::Wait),
-            static_cast<std::uint16_t>(tracing::EventId::PresentTokenWaitBegin),
-            static_cast<std::uint16_t>(tracing::EventId::PresentTokenWaitEnd), 0u, params.seqId,
-            tracing::owner_id(this));
+        waitScope =
+            tracing::TraceScope(static_cast<std::uint8_t>(tracing::Category::Wait),
+                                static_cast<std::uint16_t>(tracing::EventId::PresentTokenWaitBegin),
+                                static_cast<std::uint16_t>(tracing::EventId::PresentTokenWaitEnd),
+                                0u, params.seqId, tracing::owner_id(this));
       }
       drawable = params.drawableToken->waitDrawable();
       const auto tokenWaitElapsed = std::chrono::steady_clock::now() - tokenWaitStarted;
@@ -671,8 +673,8 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(
 
     @autoreleasepool {
       id<MTL4CommandBuffer> cb = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
-      id<MTL4ArgumentTable> fsTable =
-          metal_direct::objcCast<id<MTL4ArgumentTable>>(rec.auxFsTable ? rec.auxFsTable : rec.fsTable);
+      id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
+          rec.auxFsTable ? rec.auxFsTable : rec.fsTable);
       id<CAMetalDrawable> mtlDrawableObj = drawable ? metal_direct::mtlDrawable(drawable) : nil;
       id<MTLTexture> drawableMtlTex =
           output_ ? metal_direct::mtlTexture(outputTarget.texture) : [mtlDrawableObj texture];
@@ -885,8 +887,8 @@ std::uint64_t forcedPresentTextureHandle() {
 }  // namespace
 
 bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
-                         metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool, Presenter* presenter,
-                         std::shared_ptr<PresentDrawableToken> drawableToken,
+                         metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool,
+                         Presenter* presenter, std::shared_ptr<PresentDrawableToken> drawableToken,
                          const core::SwapDesc& present, core::Handle sourceHandle,
                          std::uint64_t seqId, const Presenter::Metal4PresentSync& sync,
                          const Presenter::UploadBytesFn& uploadBytes,

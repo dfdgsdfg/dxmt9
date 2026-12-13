@@ -325,8 +325,8 @@ bool MetalDirectBackendOps::emitPresentTail(std::span<const std::byte> payload,
     source = handleAt(handles, wire.sourceHandleIndex, D9C_CHUNK_HANDLE_KIND_SURFACE);
     if (!source || !validSurface(findCachedSurface(source.value))) return logDirectWireFailure(seq);
   }
-  const auto adapter = cachedPresentAdapter_.buildSwapDesc ? cachedPresentAdapter_
-                                                           : queue_.directPresentAdapter();
+  const auto adapter =
+      cachedPresentAdapter_.buildSwapDesc ? cachedPresentAdapter_ : queue_.directPresentAdapter();
   core::SwapDesc desc{};
   if (!adapter.buildSwapDesc ||
       !adapter.buildSwapDesc(adapter.userdata, wire, source, seq, ordinal, desc) ||
@@ -764,8 +764,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           ca.storeAction = static_cast<MTLStoreAction>(
               encoders::clearColorStoreAction(bool(dst->resolveTexture)));
           if (dst->resolveTexture) {
-            ca.resolveTexture =
-                metal_direct::mtlTexture(WMT::Texture{dst->resolveTexture.handle});
+            ca.resolveTexture = metal_direct::mtlTexture(WMT::Texture{dst->resolveTexture.handle});
           }
           id<MTL4CommandBuffer> cb4 =
               metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
@@ -1184,10 +1183,10 @@ bool MetalDirectBackendOps::encodeInlineBufferPatch(core::Handle buffer,
           metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
       if (comp && srcMtl && dstMtl) {
         [comp copyFromBuffer:srcMtl
-                sourceOffset:static_cast<NSUInteger>(srcOffset)
-                    toBuffer:dstMtl
-           destinationOffset:static_cast<NSUInteger>(dstOffset)
-                        size:static_cast<NSUInteger>(bytes.size())];
+                 sourceOffset:static_cast<NSUInteger>(srcOffset)
+                     toBuffer:dstMtl
+            destinationOffset:static_cast<NSUInteger>(dstOffset)
+                         size:static_cast<NSUInteger>(bytes.size())];
         cbHazardTracker_.recordActiveComputeBufferPatch();
         blitOk = true;
       }

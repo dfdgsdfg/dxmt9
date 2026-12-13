@@ -172,11 +172,12 @@ extern "C" int32_t dxmt9c_device_trace_batch(D9CDevice*, const D9CTraceBatch* ba
         outReceipt->status = D9C_TRACE_RECEIPT_REJECTED;
         return 2;
     }
-    event.phase = static_cast<uint8_t>(source.eventKind == D9C_TRACE_EVENT_SCOPE_BEGIN
-                                           || source.eventKind == D9C_TRACE_EVENT_RING_WAIT_BEGIN
-                                           || source.eventKind == D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN
-                                           ? dxmt9::tracing::Phase::Begin
-                                           : dxmt9::tracing::Phase::End);
+    event.phase =
+        static_cast<uint8_t>(source.eventKind == D9C_TRACE_EVENT_SCOPE_BEGIN ||
+                                     source.eventKind == D9C_TRACE_EVENT_RING_WAIT_BEGIN ||
+                                     source.eventKind == D9C_TRACE_EVENT_UPLOAD_WAIT_BEGIN
+                                 ? dxmt9::tracing::Phase::Begin
+                                 : dxmt9::tracing::Phase::End);
   }
   const bool emitted = dxmt9::tracing::emit_batch_captured(
       std::span<const dxmt9::tracing::TraceEvent>(events.data(), batch->eventCount),

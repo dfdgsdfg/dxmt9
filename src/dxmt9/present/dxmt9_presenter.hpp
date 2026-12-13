@@ -409,8 +409,8 @@ private:
 // the same id). The legacy shared_ptr / Presenter* fields no longer
 // live on the PE-visible core::SwapDesc.
 bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
-                         metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool, Presenter* presenter,
-                         std::shared_ptr<PresentDrawableToken> drawableToken,
+                         metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool,
+                         Presenter* presenter, std::shared_ptr<PresentDrawableToken> drawableToken,
                          const core::SwapDesc& present, core::Handle sourceHandle,
                          std::uint64_t seqId, const Presenter::Metal4PresentSync& sync,
                          const Presenter::UploadBytesFn& uploadBytes,

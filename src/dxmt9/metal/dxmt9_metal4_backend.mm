@@ -350,8 +350,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
     @autoreleasepool {
       id<MTL4CommandQueue> q = metal_direct::objcGet<id<MTL4CommandQueue>>(queue_);
       id<MTL4CommandBuffer> cb = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
-      id<MTLSharedEvent> compEvent =
-          metal_direct::objcGet<id<MTLSharedEvent>>(completionEvent_);
+      id<MTLSharedEvent> compEvent = metal_direct::objcGet<id<MTLSharedEvent>>(completionEvent_);
       const std::size_t slot = rec.allocatorSlot;
 
       [cb endCommandBuffer];
@@ -389,8 +388,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
                            "commit seq=%llu feedback error: domain=%s code=%ld desc=%s",
                            static_cast<unsigned long long>(fixedSlot->seq),
                            fbErr.domain ? fbErr.domain.UTF8String : "nil",
-                           static_cast<long>(fbErr.code),
-                           descStr ? descStr.UTF8String : "unknown");
+                           static_cast<long>(fbErr.code), descStr ? descStr.UTF8String : "unknown");
               }
               const double gpuStart = feedback.GPUStartTime;
               const double gpuEnd = feedback.GPUEndTime;
@@ -414,8 +412,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
                          "commit seq=%llu feedback error: domain=%s code=%ld desc=%s",
                          static_cast<unsigned long long>(state->seq),
                          fbErr.domain ? fbErr.domain.UTF8String : "nil",
-                         static_cast<long>(fbErr.code),
-                         descStr ? descStr.UTF8String : "unknown");
+                         static_cast<long>(fbErr.code), descStr ? descStr.UTF8String : "unknown");
             }
             const double gpuStart = feedback.GPUStartTime;
             const double gpuEnd = feedback.GPUEndTime;

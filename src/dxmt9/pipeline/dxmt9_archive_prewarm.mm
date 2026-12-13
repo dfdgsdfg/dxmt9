@@ -356,8 +356,7 @@ FailureClass classifyArchiveError(int64_t errCode) {
 
 }  // namespace
 
-WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archivePath,
-                                       Mode mode) {
+WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archivePath, Mode mode) {
   if (mode == Mode::Disabled || archivePath.empty()) {
     return {};
   }
@@ -529,8 +528,7 @@ std::optional<std::uint64_t> parseMaxPrewarmMb(const char* env) noexcept {
 
 std::uint64_t resolveMaxPrewarmBytes() {
   const auto env = util::getenvOptionalString("DXMT9_ARCHIVE_MAX_PREWARM_MB");
-  const auto mb =
-      parseMaxPrewarmMb(env ? env->c_str() : nullptr).value_or(kDefaultMaxPrewarmMb);
+  const auto mb = parseMaxPrewarmMb(env ? env->c_str() : nullptr).value_or(kDefaultMaxPrewarmMb);
   return mb * (1ull << 20);
 }
 
