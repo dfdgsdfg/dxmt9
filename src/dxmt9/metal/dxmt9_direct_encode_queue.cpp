@@ -140,10 +140,6 @@ bool DirectEncodeQueue::enqueueManagedMutation(DirectManagedMutationTask&& task,
 }
 
 bool DirectEncodeQueue::enqueueBufferUpload(DirectBufferUploadTask&& task, bool waitIfFull) {
-  if (task.advanceConsumerOffset != 0xffffffffu &&
-      task.advanceConsumerOffset >= task.ringCapacity) {
-    return false;
-  }
   for (const auto& c : task.copies) {
     if (c.srcOffset > task.ringCapacity || c.size > task.ringCapacity - c.srcOffset ||
         (c.size != 0u && (!c.dst || !task.ringData))) {
@@ -166,6 +162,16 @@ bool DirectEncodeQueue::enqueueTextureUpload(DirectTextureUploadTask&& task, boo
   }
   DirectQueueItem item;
   item.chargedBytes = std::clamp<std::size_t>(task.uploadBytes, 64u, maxBytes_);
+  item.payload = std::move(task);
+  return enqueue(std::move(item), waitIfFull);
+}
+
+bool DirectEncodeQueue::enqueueBufferPatch(DirectBufferPatchTask&& task, bool waitIfFull) {
+  if (!task.buffer || task.dstMetalHandle == 0u || task.bytes.empty()) {
+    return false;
+  }
+  DirectQueueItem item;
+  item.chargedBytes = std::clamp<std::size_t>(task.bytes.size(), 64u, maxBytes_);
   item.payload = std::move(task);
   return enqueue(std::move(item), waitIfFull);
 }

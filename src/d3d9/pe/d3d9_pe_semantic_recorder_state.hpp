@@ -2,6 +2,7 @@
 
 #include "d3d9_pe_semantic_owner.hpp"
 #include "../wire/d3d9_uma_const_ring.hpp"
+#include "../wire/d3d9_shared_upload_ring.hpp"
 #include "dxmt9/device_c.h"
 
 #include <cstddef>
@@ -172,8 +173,7 @@ struct PeProductionSemanticRecorderState {
   std::uint32_t peStagedActiveLocks = 0u;
   D9CSharedUploadRingHeader* sharedUploadRingHeader = nullptr;
   std::byte* sharedUploadRingData = nullptr;
-  std::uint32_t sharedUploadRingCapacity = 0u;
-  std::uint32_t sharedUploadRingWritePos = 0u;
+  dxmt9::d3d9::SharedUploadRingAllocator sharedUploadRingAlloc{};
   bool sharedUploadRingChecked = false;
   bool sharedUploadRingActive = false;
   bool sharedUploadRingNeedsConsumerAdvance = false;

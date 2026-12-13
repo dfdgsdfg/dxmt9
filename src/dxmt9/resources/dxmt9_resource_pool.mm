@@ -199,10 +199,25 @@ void untrackRecordResidency(ResidencySetTracker* residencySet,
     }
     return;
   }
+  // Deduplicate MTLBuffer handles so single-page packed direct rings only
+  // untrack their shared backing buffer once.
+  std::array<u64, 32> seenHandles{};
+  std::size_t seenCount = 0u;
   for (const auto& entry : record.renameRing) {
-    if (entry.buffer) {
-      residencySet->removeAllocation(entry.buffer.handle);
+    if (!entry.buffer) continue;
+    const u64 h = entry.buffer.handle;
+    bool duplicate = false;
+    for (std::size_t i = 0u; i < seenCount; ++i) {
+      if (seenHandles[i] == h) {
+        duplicate = true;
+        break;
+      }
     }
+    if (duplicate) continue;
+    if (seenCount < seenHandles.size()) {
+      seenHandles[seenCount++] = h;
+    }
+    residencySet->removeAllocation(h);
   }
 }
 
@@ -248,7 +263,92 @@ void reclaimArenaPending(Arena& arena, u64 completedSeqId, HeapManager* heapMana
 }
 }  // namespace
 
+void Pool::noteTrimmableRenameBuffer(u64 handleValue) {
+  std::lock_guard lock(trimmableRenameMutex_);
+  if (std::find(trimmableRenameHandles_.begin(), trimmableRenameHandles_.end(), handleValue) ==
+      trimmableRenameHandles_.end()) {
+    trimmableRenameHandles_.push_back(handleValue);
+    hasTrimmableRenameBuffers_.store(true, std::memory_order_release);
+  }
+}
+
+std::uint32_t Pool::trimIdleRenameRings(u64 completedSeqId, u64 ttlSeqs) {
+  std::vector<u64> candidates;
+  {
+    std::lock_guard lock(trimmableRenameMutex_);
+    if (trimmableRenameHandles_.empty()) {
+      hasTrimmableRenameBuffers_.store(false, std::memory_order_release);
+      return 0u;
+    }
+    candidates = trimmableRenameHandles_;
+  }
+  std::uint32_t totalTrimmed = 0u;
+  std::vector<u64> stillOverMin;
+  stillOverMin.reserve(candidates.size());
+  for (const u64 handleValue : candidates) {
+    bool keepTracking = false;
+    bufferArena_.update(handleValue, [&](BufferRecord& record) {
+      if (record.directRingSlabCount != 0u ||
+          record.renameRing.size() <= kRenameRingKeepMinSlots) {
+        return;
+      }
+      std::array<RenameSlotMeta, 32> stackMeta{};
+      std::vector<RenameSlotMeta> heapMeta;
+      const std::size_t ringSize = record.renameRing.size();
+      std::span<RenameSlotMeta> metaSpan;
+      if (ringSize <= stackMeta.size()) {
+        metaSpan = std::span<RenameSlotMeta>(stackMeta.data(), ringSize);
+      } else {
+        heapMeta.resize(ringSize);
+        metaSpan = heapMeta;
+      }
+      for (std::size_t i = 0u; i < ringSize; ++i) {
+        metaSpan[i] = RenameSlotMeta{
+            .lastUsedSeqId = record.renameRing[i].lastUsedSeqId,
+            .replayResident = record.renameRing[i].replayResident(),
+        };
+      }
+      const std::uint32_t trimCount = computeRenameRingTrimCount(
+          metaSpan, record.renameActiveIndex, record.directRingSlabCount, completedSeqId,
+          kRenameRingKeepMinSlots, ttlSeqs);
+      for (std::uint32_t t = 0u; t < trimCount; ++t) {
+        auto& tail = record.renameRing.back();
+        if (residencySet_ && tail.buffer && !record.isHeapBacked) {
+          const u64 tailHandle = tail.buffer.handle;
+          bool stillUsedByEarlier = false;
+          for (std::size_t i = 0u; i + 1u < record.renameRing.size(); ++i) {
+            if (record.renameRing[i].buffer && record.renameRing[i].buffer.handle == tailHandle) {
+              stillUsedByEarlier = true;
+              break;
+            }
+          }
+          if (!stillUsedByEarlier) {
+            residencySet_->removeAllocation(tailHandle);
+          }
+        }
+        record.renameRing.pop_back();
+        ++totalTrimmed;
+      }
+      keepTracking = record.renameRing.size() > kRenameRingKeepMinSlots;
+    });
+    if (keepTracking) {
+      stillOverMin.push_back(handleValue);
+    }
+  }
+  {
+    std::lock_guard lock(trimmableRenameMutex_);
+    std::erase_if(trimmableRenameHandles_, [&](u64 h) {
+      const bool wasCandidate = std::find(candidates.begin(), candidates.end(), h) != candidates.end();
+      if (!wasCandidate) return false;
+      return std::find(stillOverMin.begin(), stillOverMin.end(), h) == stillOverMin.end();
+    });
+    hasTrimmableRenameBuffers_.store(!trimmableRenameHandles_.empty(), std::memory_order_release);
+  }
+  return totalTrimmed;
+}
+
 void Pool::reclaimCompleted(u64 completedSeqId) {
+  freshAllocBytesSinceReclaim_.store(0u, std::memory_order_relaxed);
   if (hasRetiredTextures_.load(std::memory_order_acquire)) {
     std::lock_guard lock(retiredTexturesMutex_);
     if (!retiredTextures_.empty()) {
@@ -258,6 +358,28 @@ void Pool::reclaimCompleted(u64 completedSeqId) {
     }
     if (retiredTextures_.empty()) {
       hasRetiredTextures_.store(false, std::memory_order_release);
+    }
+  }
+  if (hasRetiredBuffers_.load(std::memory_order_acquire)) {
+    std::lock_guard lock(retiredBuffersMutex_);
+    if (!retiredBuffers_.empty()) {
+      std::erase_if(retiredBuffers_, [this, completedSeqId](const RetiredBuffer& rb) {
+        if (rb.lastUsedSeqId > completedSeqId) return false;
+        if (rb.removeResidency && residencySet_ && rb.buffer) {
+          residencySet_->removeAllocation(rb.buffer.handle);
+        }
+        return true;
+      });
+    }
+    if (retiredBuffers_.empty()) {
+      hasRetiredBuffers_.store(false, std::memory_order_release);
+    }
+  }
+  if (hasTrimmableRenameBuffers_.load(std::memory_order_acquire)) {
+    const u64 nextSeq = nextRenameTrimSeq_.load(std::memory_order_relaxed);
+    if (completedSeqId >= nextSeq) {
+      nextRenameTrimSeq_.store(completedSeqId + 64u, std::memory_order_relaxed);
+      (void)trimIdleRenameRings(completedSeqId);
     }
   }
   if (bufferArena_.hasPendingDestroy() || textureArena_.hasPendingDestroy() ||
@@ -278,6 +400,22 @@ void Pool::purgeAll() noexcept {
     retiredTextures_.clear();
     hasRetiredTextures_.store(false, std::memory_order_release);
   }
+  {
+    std::lock_guard lock(retiredBuffersMutex_);
+    for (const auto& rb : retiredBuffers_) {
+      if (rb.removeResidency && residencySet_ && rb.buffer) {
+        residencySet_->removeAllocation(rb.buffer.handle);
+      }
+    }
+    retiredBuffers_.clear();
+    hasRetiredBuffers_.store(false, std::memory_order_release);
+  }
+  {
+    std::lock_guard lock(trimmableRenameMutex_);
+    trimmableRenameHandles_.clear();
+    hasTrimmableRenameBuffers_.store(false, std::memory_order_release);
+  }
+  freshAllocBytesSinceReclaim_.store(0u, std::memory_order_relaxed);
   bufferArena_.clear(
       [&](const BufferRecord& record) { untrackRecordResidency(residencySet_, record); });
   textureArena_.clear(
@@ -1284,7 +1422,8 @@ void applyBufferUseStamp(BufferRecord& rec, const BufferUseStamp& stamp, u64 seq
   }
 
   for (auto& entry : rec.renameRing) {
-    if (entry.buffer && entry.buffer.handle == stamp.backing) {
+    if (entry.buffer && entry.buffer.handle == stamp.backing &&
+        entry.subOffset == stamp.subOffset) {
       [[maybe_unused]] const u64 entryAfter = entry.lastUsedSeqId.stampUpper(seqId);
       // TLA+: BufferBackingVersioning.LogicalWatermarkCoversEveryBacking.
       DXMT_ASSERT(entryAfter <= logicalAfter || entryAfter <= rec.lastUsedSeqId.load());
@@ -1314,6 +1453,7 @@ void Pool::markBufferSnapshotUse(core::Handle handle,
   const BufferUseStamp stamp{
       .handle = handle,
       .backing = snapshot.metalHandle,
+      .subOffset = snapshot.baseOffset,
   };
   bufferArena_.updateMetadataShared(
       handle.value, [seqId, stamp](BufferRecord& rec) { applyBufferUseStamp(rec, stamp, seqId); });
@@ -1343,6 +1483,7 @@ core::ChunkBufferBindingSnapshot Pool::captureChunkBufferBinding(
     capture.snapshot.contentsAddress =
         static_cast<u64>(reinterpret_cast<std::uintptr_t>(rec.contents));
     capture.snapshot.gpuAddress = rec.gpuAddress;
+    capture.snapshot.baseOffset = rec.bufferSubOffset;
     capture.snapshot.byteSize = rec.desc.size;
     capture.snapshot.contentRevision = rec.contentRevision;
     if (rec.renameActiveIndex < rec.renameRing.size()) {
@@ -1373,6 +1514,7 @@ core::ChunkBufferBindingCaptureResult Pool::captureChunkBufferBindings(
             capture.snapshot.contentsAddress =
                 static_cast<u64>(reinterpret_cast<std::uintptr_t>(rec->contents));
             capture.snapshot.gpuAddress = rec->gpuAddress;
+            capture.snapshot.baseOffset = rec->bufferSubOffset;
             capture.snapshot.byteSize = rec->desc.size;
             capture.snapshot.contentRevision = rec->contentRevision;
             if (rec->renameActiveIndex < rec->renameRing.size()) {
@@ -1404,7 +1546,8 @@ CapturedBufferSnapshotStatus Pool::validateCapturedBufferSnapshot(
       return;
     }
     for (const auto& entry : rec.renameRing) {
-      if (entry.buffer && entry.buffer.handle == snapshot.metalHandle) {
+      if (entry.buffer && entry.buffer.handle == snapshot.metalHandle &&
+          entry.subOffset == snapshot.baseOffset) {
         status = CapturedBufferSnapshotStatus::Valid;
         return;
       }
@@ -1506,7 +1649,8 @@ ValidatedBufferRead validateLockedBufferRead(const BufferReadProofRequest& reque
     if (!snapshot.valid() || snapshot.byteSize != record.desc.size || !snapshot.contentsAddress)
       return reject(Status::InvalidSnapshot);
     for (const auto& entry : record.renameRing) {
-      if (!entry.buffer || entry.buffer.handle != snapshot.metalHandle) continue;
+      if (!entry.buffer || entry.buffer.handle != snapshot.metalHandle ||
+          entry.subOffset != snapshot.baseOffset) continue;
       if (!entry.contents ||
           snapshot.contentsAddress !=
               static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(entry.contents)))
@@ -1811,6 +1955,7 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
     record.buffer = entry.buffer;
     record.contents = entry.contents;
     record.gpuAddress = entry.gpuAddress;
+    record.bufferSubOffset = entry.subOffset;
     return BufferBackingSelection::ReusedIdle;
   }
   // No idle entry anywhere — fresh-allocate per R-BACK-5.8. Do NOT
@@ -1827,6 +1972,7 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
       device, allocLen,
       MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &entry.contents);
   entry.allocatedBytes = allocLen;
+  entry.subOffset = 0u;
   entry.lastUsedSeqId = 0;
   if (entry.buffer) {
     entry.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{entry.buffer.handle});
@@ -1841,6 +1987,7 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
   record.buffer = active.buffer;
   record.contents = active.contents;
   record.gpuAddress = active.gpuAddress;
+  record.bufferSubOffset = 0u;
   return BufferBackingSelection::Fresh;
 }
 }  // namespace
@@ -1859,6 +2006,11 @@ bool Pool::acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 
           !record.buffer || offset > record.desc.size || size > record.desc.size - offset) {
         return;
       }
+      if (record.pendingGpuPatchCounter &&
+          record.pendingGpuPatchCounter->load(std::memory_order_acquire) != 0u) {
+        out.needsPendingPatchDrain = true;
+        return;
+      }
       const auto& active = record.renameRing[record.renameActiveIndex];
       out.ok = true;
       out.contents = active.contents;
@@ -1875,9 +2027,35 @@ bool Pool::acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 
         offset > record.desc.size || size > record.desc.size - offset) {
       return;
     }
+    if (record.pendingGpuPatchCounter &&
+        record.pendingGpuPatchCounter->load(std::memory_order_acquire) != 0u) {
+      out.needsPendingPatchDrain = true;
+      return;
+    }
     const u32 prevIdx = record.renameActiveIndex;
-    void* prevPtr = record.renameRing[prevIdx].contents;
+    const auto& curActive = record.renameRing[prevIdx];
+    const bool activeBusy =
+        (curActive.lastUsedSeqId > completedSeqId) || curActive.replayResident();
+    if (shouldUseManagedPartialGpuPatch(record.desc.size, size, activeBusy) &&
+        curActive.contents != nullptr && curActive.buffer) {
+      out.ok = true;
+      out.partialPatch = true;
+      out.contents = curActive.contents;
+      out.metalHandle = curActive.buffer.handle;
+      out.allocatedBytes = curActive.allocatedBytes ? curActive.allocatedBytes : record.desc.size;
+      out.contentRevision = record.contentRevision;
+      out.rotated = false;
+      return;
+    }
+    void* prevPtr = curActive.contents;
     const auto selection = rotateBufferBacking(device, record, completedSeqId, residencySet_);
+    if (selection == BufferBackingSelection::Fresh) {
+      freshAllocBytesSinceReclaim_.fetch_add(record.renameRing.back().allocatedBytes,
+                                             std::memory_order_relaxed);
+      if (record.directRingSlabCount == 0u && record.renameRing.size() > kRenameRingKeepMinSlots) {
+        noteTrimmableRenameBuffer(handleValue);
+      }
+    }
     // TLA+: ZeroCopyManagedUmaAndLockSplit.NoInFlightManagedOverwrite.
     DXMT_ASSERT(record.renameActiveIndex < record.renameRing.size());
     DXMT_ASSERT(record.renameRing[record.renameActiveIndex].lastUsedSeqId <= completedSeqId);
@@ -1918,6 +2096,37 @@ bool Pool::acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 
   return out.ok;
 }
 
+bool Pool::prepareManagedGpuPatch(u64 handleValue, u64 offset, u64 size,
+                                  WMT::Reference<WMT::Buffer>& outBuffer, u64& outSubOffset,
+                                  std::shared_ptr<std::atomic<u32>>& outPendingCounter) {
+  outBuffer = {};
+  outSubOffset = 0u;
+  outPendingCounter.reset();
+  bool ok = false;
+  bufferArena_.update(handleValue, [&](BufferRecord& record) {
+    if (!record.isManagedVersioned || record.isHeapBacked || record.renameRing.empty() ||
+        record.renameActiveIndex >= record.renameRing.size() || offset > record.desc.size ||
+        size == 0u || size > record.desc.size - offset) {
+      return;
+    }
+    auto& active = record.renameRing[record.renameActiveIndex];
+    if (!active.buffer) {
+      return;
+    }
+    if (!record.pendingGpuPatchCounter) {
+      record.pendingGpuPatchCounter = std::make_shared<std::atomic<u32>>(0u);
+    }
+    record.pendingGpuPatchCounter->fetch_add(1u, std::memory_order_acq_rel);
+    ++record.contentRevision;
+    perf::countManagedBufferUpload(size);
+    outBuffer = active.buffer;
+    outSubOffset = active.subOffset;
+    outPendingCounter = record.pendingGpuPatchCounter;
+    ok = true;
+  });
+  return ok;
+}
+
 bool Pool::uploadBufferData(WMT::Device device, u64 handleValue, const std::uint8_t* bytes,
                             std::size_t byteCount, u64 completedSeqId) {
   // R-BACK-43.4/43.5 — arena-protected rename ring + capture read-set. This
@@ -1927,6 +2136,14 @@ bool Pool::uploadBufferData(WMT::Device device, u64 handleValue, const std::uint
   return bufferArena_.update(handleValue, [&](BufferRecord& record) {
     if (record.isManagedVersioned && !record.renameRing.empty()) {
       const auto selection = rotateBufferBacking(device, record, completedSeqId, residencySet_);
+      if (selection == BufferBackingSelection::Fresh) {
+        freshAllocBytesSinceReclaim_.fetch_add(record.renameRing.back().allocatedBytes,
+                                               std::memory_order_relaxed);
+        if (record.directRingSlabCount == 0u &&
+            record.renameRing.size() > kRenameRingKeepMinSlots) {
+          noteTrimmableRenameBuffer(handleValue);
+        }
+      }
       // TLA+: BufferBackingVersioning.NoUploadOverwriteInFlight.
       DXMT_ASSERT(record.renameActiveIndex < record.renameRing.size());
       DXMT_ASSERT(record.renameRing[record.renameActiveIndex].lastUsedSeqId <= completedSeqId);
@@ -1984,6 +2201,13 @@ ManagedBufferMutationLease Pool::rotateManagedBufferForMutation(WMT::Device devi
     const u32 prevIdx = record.renameActiveIndex;
     void* prevPtr = record.renameRing[prevIdx].contents;
     const auto selection = rotateBufferBacking(device, record, completedSeqId, residencySet_);
+    if (selection == BufferBackingSelection::Fresh) {
+      freshAllocBytesSinceReclaim_.fetch_add(record.renameRing.back().allocatedBytes,
+                                             std::memory_order_relaxed);
+      if (record.directRingSlabCount == 0u && record.renameRing.size() > kRenameRingKeepMinSlots) {
+        noteTrimmableRenameBuffer(handleValue);
+      }
+    }
     // TLA+: BufferBackingVersioning.NoUploadOverwriteInFlight — unchanged by
     // deferring the copy, because the selection logic itself is unchanged and
     // the task's residency lease keeps the chosen entry out of the next
@@ -2172,12 +2396,79 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
     if ((reinterpret_cast<std::uintptr_t>(record.renameRing[0].contents) & (pageSize - 1u)) != 0u) {
       return;
     }
-    const std::size_t alignedLen =
-        (static_cast<std::size_t>(record.desc.size) + pageSize - 1u) & ~(pageSize - 1u);
     const MTLResourceOptions opts =
         static_cast<MTLResourceOptions>(
             convert::toResourceOptions(record.desc.pool, record.desc.usage, true)) |
         MTLResourceHazardTrackingModeUntracked;
+    const auto packedLayout = computePackedDirectRingLayout(record.desc.size, requestedSlabs);
+    if (packedLayout.packed) {
+      void* baseContents = nullptr;
+      auto sharedBuf = metal_direct::newBufferDirect(
+          device, static_cast<std::size_t>(packedLayout.totalBackingBytes), opts, &baseContents);
+      if (!sharedBuf || !baseContents ||
+          (reinterpret_cast<std::uintptr_t>(baseContents) & (pageSize - 1u)) != 0u) {
+        return;
+      }
+      const u64 baseGpuAddr = metal_direct::bufferGpuAddress(WMT::Buffer{sharedBuf.handle});
+      perf::countMetalBuffer(static_cast<std::size_t>(packedLayout.totalBackingBytes));
+      if (record.renameRing[0].contents != nullptr && record.desc.size > 0u) {
+        std::memcpy(baseContents, record.renameRing[0].contents,
+                    static_cast<std::size_t>(record.desc.size));
+      }
+      // Safely retire the create-time slot-0 buffer so any already-encoded draw
+      // referencing it completes before release.
+      auto oldEntry = std::move(record.renameRing[0]);
+      if (oldEntry.buffer) {
+        const u64 oldLastUsed = oldEntry.lastUsedSeqId.load();
+        if (oldLastUsed == 0u && !oldEntry.replayResident()) {
+          if (residencySet_ && !record.isHeapBacked) {
+            residencySet_->removeAllocation(oldEntry.buffer.handle);
+          }
+        } else {
+          std::lock_guard lock(retiredBuffersMutex_);
+          retiredBuffers_.push_back(RetiredBuffer{
+              .buffer = std::move(oldEntry.buffer),
+              .lastUsedSeqId = oldLastUsed,
+              .removeResidency = !record.isHeapBacked,
+          });
+          hasRetiredBuffers_.store(true, std::memory_order_release);
+        }
+      }
+      if (residencySet_) {
+        residencySet_->addAllocation(sharedBuf.handle);
+      }
+      record.renameRing.clear();
+      record.renameRing.reserve(requestedSlabs);
+      for (u32 i = 0u; i < requestedSlabs; ++i) {
+        const u64 subOff =
+            static_cast<u64>(i) * static_cast<u64>(packedLayout.subStride);
+        BufferRenameRingEntry entry{};
+        entry.buffer = sharedBuf;
+        entry.contents = static_cast<std::byte*>(baseContents) + subOff;
+        entry.gpuAddress = baseGpuAddr;
+        entry.subOffset = subOff;
+        entry.allocatedBytes = packedLayout.subStride;
+        entry.lastUsedSeqId = 0u;
+        record.renameRing.push_back(std::move(entry));
+      }
+      record.renameActiveIndex = 0u;
+      record.buffer = record.renameRing[0].buffer;
+      record.contents = record.renameRing[0].contents;
+      record.gpuAddress = record.renameRing[0].gpuAddress;
+      record.bufferSubOffset = 0u;
+      record.directRingPackedPage = true;
+      record.directRingSlabCount = requestedSlabs;
+      for (u32 i = 0u; i < requestedSlabs; ++i) {
+        outContents[i] = record.renameRing[i].contents;
+      }
+      outSlabCount = requestedSlabs;
+      outSlabSize = static_cast<u32>(record.desc.size);
+      outActiveSlab = 0u;
+      ok = true;
+      return;
+    }
+    const std::size_t alignedLen =
+        (static_cast<std::size_t>(record.desc.size) + pageSize - 1u) & ~(pageSize - 1u);
     std::array<BufferRenameRingEntry, kDirectDynamicRingMaxSlabs> freshEntries{};
     for (u32 i = 1u; i < requestedSlabs; ++i) {
       void* contents = nullptr;
@@ -2190,6 +2481,7 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
       freshEntries[i].contents = contents;
       freshEntries[i].gpuAddress =
           metal_direct::bufferGpuAddress(WMT::Buffer{freshEntries[i].buffer.handle});
+      freshEntries[i].subOffset = 0u;
       freshEntries[i].allocatedBytes = alignedLen;
       freshEntries[i].lastUsedSeqId = 0u;
       perf::countMetalBuffer(alignedLen);
@@ -2298,6 +2590,7 @@ bool Pool::uploadBufferDataRangesImpl(
             record->buffer = active.buffer;
             record->contents = active.contents;
             record->gpuAddress = active.gpuAddress;
+            record->bufferSubOffset = active.subOffset;
             ++record->contentRevision;
             if (outOverrides && record->buffer) {
               outOverrides->push_back(direct_wire::DirectBufferUploadOverride{
@@ -2306,7 +2599,7 @@ bool Pool::uploadBufferDataRangesImpl(
                   .gpuAddress = record->gpuAddress,
                   .contentsAddress = static_cast<std::uint64_t>(
                       reinterpret_cast<std::uintptr_t>(record->contents)),
-                  .offset = 0u,
+                  .offset = active.subOffset,
                   .size = record->desc.size,
                   .sharedResidency = active.replayResidency,
                   .zeroCopyRing = true,
@@ -2316,7 +2609,15 @@ bool Pool::uploadBufferDataRangesImpl(
             continue;
           }
           if ((r.flags & 1u) != 0u) {
-            rotateBufferBacking(device, *record, completedSeqId, residencySet_);
+            const auto sel = rotateBufferBacking(device, *record, completedSeqId, residencySet_);
+            if (sel == BufferBackingSelection::Fresh) {
+              freshAllocBytesSinceReclaim_.fetch_add(record->renameRing.back().allocatedBytes,
+                                                     std::memory_order_relaxed);
+              if (record->directRingSlabCount == 0u &&
+                  record->renameRing.size() > kRenameRingKeepMinSlots) {
+                noteTrimmableRenameBuffer(r.handleValue);
+              }
+            }
             if (outOverrides && record->buffer) {
               std::shared_ptr<void> res;
               if (record->renameActiveIndex < record->renameRing.size()) {
@@ -2412,7 +2713,15 @@ void* Pool::finalizeBufferMap(WMT::Device device, core::BufferHandle handle, u32
     // freshly active allocation, not the old (possibly still-in-flight) one.
     if ((flags & core::UsageDiscard) != 0 && record.isDynamicRename &&
         dynamicBufferRenameEnabled() && !record.renameRing.empty()) {
-      rotateBufferBacking(device, record, completedSeqId, residencySet_);
+      const auto selection = rotateBufferBacking(device, record, completedSeqId, residencySet_);
+      if (selection == BufferBackingSelection::Fresh) {
+        freshAllocBytesSinceReclaim_.fetch_add(record.renameRing.back().allocatedBytes,
+                                               std::memory_order_relaxed);
+        if (record.directRingSlabCount == 0u &&
+            record.renameRing.size() > kRenameRingKeepMinSlots) {
+          noteTrimmableRenameBuffer(handle.value);
+        }
+      }
     }
     // MANAGED DISCARD still operates on the CPU-authoritative core shadow.
     // Touching the live Metal contents here would corrupt an in-flight draw;

@@ -667,6 +667,7 @@ struct DrawBufferBindingSnapshot {
   u64 metalHandle = 0;
   u64 contentsAddress = 0;
   u64 gpuAddress = 0;
+  u64 baseOffset = 0;
   u64 byteSize = 0;
   u64 contentRevision = 0;
 

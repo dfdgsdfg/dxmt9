@@ -230,9 +230,17 @@ bool DirectWireCompletionRecord::retire(std::uint64_t completedSeqId) noexcept {
   snapshots_.clear();
   overrideResidencies_.clear();
   for (auto& adv : deferredRingAdvances_) {
-    if (adv.ringHeader && adv.advanceConsumerOffset != 0xffffffffu) {
-      __atomic_store_n(&adv.ringHeader->consumerOffset, adv.advanceConsumerOffset,
-                       __ATOMIC_RELEASE);
+    if (adv.ringHeader && adv.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
+      if (adv.consumerTracker) {
+        adv.consumerTracker->completeDeferredUpload(adv.advanceConsumerCursor, adv.ringHeader);
+      } else {
+        std::uint64_t prev = __atomic_load_n(&adv.ringHeader->consumerCursor, __ATOMIC_RELAXED);
+        while (adv.advanceConsumerCursor > prev &&
+               !__atomic_compare_exchange_n(&adv.ringHeader->consumerCursor, &prev,
+                                            adv.advanceConsumerCursor, /*weak=*/true,
+                                            __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+        }
+      }
     }
     adv.ringOwner.reset();
   }
@@ -268,11 +276,15 @@ bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destinat
       }
     }
     if (up.deferConsumerAdvanceToGpu && up.ringHeader &&
-        up.advanceConsumerOffset < up.ringCapacity) {
+        up.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
+      if (up.consumerTracker) {
+        up.consumerTracker->noteDeferredUpload(up.advanceConsumerCursor);
+      }
       destination.deferredRingAdvances_.push_back(DeferredRingConsumerAdvance{
           .ringOwner = std::move(up.ringOwner),
           .ringHeader = up.ringHeader,
-          .advanceConsumerOffset = up.advanceConsumerOffset,
+          .consumerTracker = up.consumerTracker,
+          .advanceConsumerCursor = up.advanceConsumerCursor,
       });
     }
   }

@@ -59,10 +59,10 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
   require(readBack == sentinel,
           "CPU write into sharedUploadRing->data must alias GPU MTLBuffer zero-copy");
 
-  // Verify DirectWireCompletionRecord defers consumerOffset advance until GPU
+  // Verify DirectWireCompletionRecord defers consumerCursor advance until GPU
   // completion waterline passes chunkSeqId.
   auto* hdr = dev->sharedUploadRing->header;
-  __atomic_store_n(&hdr->consumerOffset, 0u, __ATOMIC_RELEASE);
+  __atomic_store_n(&hdr->consumerCursor, 0u, __ATOMIC_RELEASE);
   dxmt9::direct_wire::ValidatedWireChunk chunk;
   dxmt9::direct_wire::DirectWireSlabPool slabPool(2u);
   require(slabPool.tryAcquire(64u, chunk.slab) == dxmt9::direct_wire::SlabAcquireStatus::Acquired,
@@ -72,22 +72,23 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
   up.recordIndex = 0u;
   up.ringOwner = dev->sharedUploadRing;
   up.ringHeader = hdr;
+  up.consumerTracker = &dev->sharedUploadRing->consumerTracker;
   up.ringData = dev->sharedUploadRing->data;
   up.ringCapacity = dev->sharedUploadRing->capacity;
-  up.advanceConsumerOffset = 4096u;
+  up.advanceConsumerCursor = 4096u;
   up.deferConsumerAdvanceToGpu = true;
   chunk.inStreamUploads.push_back(std::move(up));
 
   dxmt9::direct_wire::DirectWireCompletionRecord rec;
   require(chunk.splitForCompletion(rec), "splitForCompletion succeeded");
-  require(__atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE) == 0u,
-          "consumerOffset must NOT advance before GPU completion");
+  require(__atomic_load_n(&hdr->consumerCursor, __ATOMIC_ACQUIRE) == 0u,
+          "consumerCursor must NOT advance before GPU completion");
   require(!rec.retire(6u), "retire must refuse before waterline reaches chunkSeqId");
-  require(__atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE) == 0u,
-          "consumerOffset stays 0 when retire rejected");
+  require(__atomic_load_n(&hdr->consumerCursor, __ATOMIC_ACQUIRE) == 0u,
+          "consumerCursor stays 0 when retire rejected");
   require(rec.retire(7u), "retire succeeds once completedSeqId >= chunkSeqId");
-  require(__atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE) == 4096u,
-          "consumerOffset advances atomically on GPU retirement");
+  require(__atomic_load_n(&hdr->consumerCursor, __ATOMIC_ACQUIRE) == 4096u,
+          "consumerCursor advances atomically on GPU retirement");
 
   dxmt9c_device_release(dev);
   dxmt9c_factory_release(fac);
@@ -152,7 +153,8 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   std::array<std::uint32_t, 16> sentinel{};
   sentinel.fill(0x5A3C1E7Fu);
   std::memcpy(dev->sharedUploadRing->data, sentinel.data(), sizeof(sentinel));
-  __atomic_store_n(&dev->sharedUploadRing->header->consumerOffset, 0u, __ATOMIC_RELEASE);
+  dev->sharedUploadRing->consumerTracker.reset();
+  __atomic_store_n(&dev->sharedUploadRing->header->consumerCursor, 0u, __ATOMIC_RELEASE);
 
   struct UploadPayload {
     D9CCommandRecordCommitSharedUploadRanges hdr{};
@@ -160,7 +162,8 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   };
   alignas(8) UploadPayload payload{};
   payload.hdr.rangeCount = 1u;
-  payload.hdr.newProducerOffset = 64u;
+  payload.hdr.reserved0 = 0u;
+  payload.hdr.newProducerCursor = 64u;
   payload.range.objectId = buf->wireIdentity.objectId;
   payload.range.generation = buf->wireIdentity.generation;
   payload.range.dstOffset = 0u;
@@ -218,8 +221,8 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   require(
       upper && upper->directEncodeQueue() && !upper->directEncodeQueue()->isStoppedOrFailStopped(),
       "encode worker must not fail-stop on deferred segmented UploadCommit record");
-  require(__atomic_load_n(&dev->sharedUploadRing->header->consumerOffset, __ATOMIC_ACQUIRE) == 64u,
-          "shared upload ring consumerOffset advanced after deferred segmented upload commit");
+  require(__atomic_load_n(&dev->sharedUploadRing->header->consumerCursor, __ATOMIC_ACQUIRE) == 64u,
+          "shared upload ring consumerCursor advanced after deferred segmented upload commit");
 
   const auto* bufRecord = upper->pool()->findBuffer(buf->obj->handle().value);
   require(bufRecord != nullptr && bufRecord->contents != nullptr,

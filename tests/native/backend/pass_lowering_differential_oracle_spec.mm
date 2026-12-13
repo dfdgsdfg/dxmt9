@@ -1349,16 +1349,18 @@ SceneOutput runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode mod
   postData.fill(0x55667788u);
   std::memcpy(f.device->sharedUploadRing->data + 0u, preData.data(), sizeof(preData));
   std::memcpy(f.device->sharedUploadRing->data + 64u, postData.data(), sizeof(postData));
-  __atomic_store_n(&f.device->sharedUploadRing->header->consumerOffset, 0u, __ATOMIC_RELEASE);
+  f.device->sharedUploadRing->consumerTracker.reset();
+  __atomic_store_n(&f.device->sharedUploadRing->header->consumerCursor, 0u, __ATOMIC_RELEASE);
 
-  auto emitBufUploadCommit = [&](Wire& w, std::uint32_t ringSrcOff, std::uint32_t newProdOff) {
+  auto emitBufUploadCommit = [&](Wire& w, std::uint32_t ringSrcOff, std::uint64_t newProdCursor) {
     struct UploadPayload {
       D9CCommandRecordCommitSharedUploadRanges hdr{};
       D9CBufferRangeUpload range{};
     };
     UploadPayload p{};
     p.hdr.rangeCount = 1u;
-    p.hdr.newProducerOffset = newProdOff;
+    p.hdr.reserved0 = 0u;
+    p.hdr.newProducerCursor = newProdCursor;
     p.range.objectId = dynVb->wireIdentity.objectId;
     p.range.generation = dynVb->wireIdentity.generation;
     p.range.dstOffset = 0u;
@@ -1403,9 +1405,9 @@ SceneOutput runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode mod
   check(bufRec != nullptr && bufRec->contents != nullptr, "dynVb contents valid after Scene 17");
   check(std::memcmp(bufRec->contents, postData.data(), sizeof(postData)) == 0,
         "trailing UploadCommit executed in exact API order after fused pass island");
-  check(__atomic_load_n(&f.device->sharedUploadRing->header->consumerOffset, __ATOMIC_ACQUIRE) ==
+  check(__atomic_load_n(&f.device->sharedUploadRing->header->consumerCursor, __ATOMIC_ACQUIRE) ==
             128u,
-        "sharedUploadRing consumerOffset advanced past both leading and trailing UploadCommits");
+        "sharedUploadRing consumerCursor advanced past both leading and trailing UploadCommits");
 
   dxmt9c_buffer_release(dynVb);
   return {pixels, stats};

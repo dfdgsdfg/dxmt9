@@ -2,6 +2,7 @@
 #include "device_c_direct_queue.hpp"
 #include "device_c_direct_wire_ingress.hpp"
 #include "dxmt9/core_low4gb_backing.hpp"
+#include "resources/dxmt9_buffer_rename_ring.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "config/config.hpp"
@@ -1589,6 +1590,12 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
       unmapLow4GBRemap(b->managedUmaRemap);
       b->managedUmaRemap = {};
     }
+    if (b->managedPartialPatchLow4) {
+      releaseLow4GB(b->managedPartialPatchLow4);
+      b->managedPartialPatchLow4 = {};
+    }
+    b->managedPartialPatchHeap.clear();
+    b->managedPartialPatchActive = false;
     b->directUmaManagedLock = false;
     for (std::uint32_t i = 0u; i < b->directRingSlabCount && i < D9C_BUFFER_DIRECT_RING_MAX_SLABS;
          ++i) {
@@ -1656,6 +1663,50 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
       if (upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize, isReadOnly,
                                              umaRes) &&
           umaRes.ok && umaRes.contents != nullptr) {
+        if (umaRes.partialPatch) {
+          void* patchPtr = nullptr;
+          if (requiresWow64PointerShadow()) {
+            if (!b->managedPartialPatchLow4 || b->managedPartialPatchLow4.size < actualSize) {
+              if (b->managedPartialPatchLow4) {
+                releaseLow4GB(b->managedPartialPatchLow4);
+                b->managedPartialPatchLow4 = {};
+              }
+              b->managedPartialPatchLow4 = acquireLow4GB(actualSize);
+            }
+            patchPtr = b->managedPartialPatchLow4.ptr;
+          } else {
+            if (b->managedPartialPatchHeap.size() < actualSize) {
+              b->managedPartialPatchHeap.resize(actualSize);
+            }
+            patchPtr = b->managedPartialPatchHeap.data();
+          }
+          if (patchPtr != nullptr) {
+            // Preserve D3D9 Read-Modify-Write semantics for the locked subrange only.
+            std::memcpy(patchPtr, static_cast<const std::uint8_t*>(umaRes.contents) + offset,
+                        actualSize);
+            b->directUmaManagedLock = true;
+            b->managedPartialPatchActive = true;
+            *data = patchPtr;
+            if (perfEnabled) {
+              const auto elapsedNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now() - start)
+                                         .count();
+              dxmt9::perf::countD3D9BufferLock(static_cast<std::uint64_t>(elapsedNs), actualSize,
+                                               0u, 0u, flags, b->desc.usage,
+                                               static_cast<std::uint32_t>(b->desc.pool),
+                                               offset == 0u && actualSize == desc.size, false);
+            }
+            b->lastLockReadOnly = false;
+            b->lastLockOffset = offset;
+            b->lastLockSize = actualSize;
+            b->lastLockFlags = flags;
+            b->lastLockSucceeded = true;
+            return dxmt9::core::D3D_OK;
+          }
+        }
+        if (!umaRes.partialPatch && umaRes.rotated && upper->shouldThrottleAllocations()) {
+          upper->kickThrottleFlush();
+        }
         void* mappedPtr = nullptr;
         const std::uint64_t rawAddr =
             static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(umaRes.contents));
@@ -1800,6 +1851,22 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
   const bool shadowActive = b->wow64Lock.active;
   const bool wasReadOnly = b->lastLockReadOnly;
   if (b->directUmaManagedLock) {
+    bool patchOk = true;
+    if (b->managedPartialPatchActive) {
+      b->managedPartialPatchActive = false;
+      const std::uint8_t* patchSrc =
+          requiresWow64PointerShadow()
+              ? static_cast<const std::uint8_t*>(b->managedPartialPatchLow4.ptr)
+              : b->managedPartialPatchHeap.data();
+      if (const auto upper = b->obj->backend();
+          upper && patchSrc != nullptr && b->lastLockSize != 0u) {
+        patchOk = upper->patchManagedBufferRangeGpu(
+            b->obj->handle(), b->lastLockOffset,
+            std::span<const std::uint8_t>(patchSrc, b->lastLockSize));
+      } else {
+        patchOk = false;
+      }
+    }
     if (b->managedUmaRemap) {
       unmapLow4GBRemap(b->managedUmaRemap);
       b->managedUmaRemap = {};
@@ -1818,7 +1885,7 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
                                .count();
     dxmt9::perf::countD3D9BufferUnlock(static_cast<std::uint64_t>(elapsedNs), 0u, 0u, 0u,
                                        !wasReadOnly, false);
-    return dxmt9::core::D3D_OK;
+    return patchOk ? dxmt9::core::D3D_OK : dxmt9::core::D3DERR_DEVICELOST;
   }
   std::uint64_t writebackNs = 0;
   std::uint64_t writebackBytes = 0;
@@ -2012,9 +2079,6 @@ bool prepareSharedUploadRingChunkBatchForIngress(
     std::size_t totalRanges = 0u;
     for (const auto& rec : records) {
       if (!rec.ranges || rec.rangeCount == 0u) return false;
-      if (rec.newProducerOffset != 0xffffffffu && rec.newProducerOffset >= ring->capacity) {
-        return false;
-      }
       totalRanges += rec.rangeCount;
     }
 
@@ -2069,9 +2133,10 @@ bool prepareSharedUploadRingChunkBatchForIngress(
       up.recordIndex = rec.recordIndex;
       up.ringOwner = ring;
       up.ringHeader = ring->header;
+      up.consumerTracker = &ring->consumerTracker;
       up.ringData = ring->data;
       up.ringCapacity = ring->capacity;
-      up.advanceConsumerOffset = rec.newProducerOffset;
+      up.advanceConsumerCursor = rec.newProducerCursor;
       const bool canZc = ringHwReady && !rec.zeroCopyEligible.empty() &&
                          rec.zeroCopyEligible.size() == rec.rangeCount;
       for (std::uint32_t i = 0u; i < rec.rangeCount; ++i) {
@@ -2232,7 +2297,7 @@ extern "C" int32_t dxmt9c_device_upload_buffer_ranges(D9CDevice* device,
 extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
                                                            const D9CBufferRangeUpload* ranges,
                                                            uint32_t rangeCount,
-                                                           uint32_t newProducerOffset) {
+                                                           uint64_t newProducerCursor) {
   DXMT9_TERMINAL_OR_RETURN(device);
   if (!device || !device->sharedUploadRing || !device->sharedUploadRing->header ||
       !device->sharedUploadRing->data) {
@@ -2243,28 +2308,26 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
     if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   const auto& ring = device->sharedUploadRing;
-  if (newProducerOffset != 0xffffffffu && newProducerOffset >= ring->capacity) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
   const auto upper = device->dev().upperDevice();
   if (!upper) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   auto* encodeQueue = upper->directEncodeQueue();
   if (rangeCount == 0u) {
-    if (newProducerOffset < ring->capacity) {
+    if (newProducerCursor != dxmt9::d3d9::kSharedUploadNoAdvance) {
       if (encodeQueue && !encodeQueue->isStoppedOrFailStoppedFast()) {
         dxmt9::direct_wire::DirectBufferUploadTask task;
         task.ringOwner = ring;
         task.ringHeader = ring->header;
+        task.consumerTracker = &ring->consumerTracker;
         task.ringData = ring->data;
         task.ringCapacity = ring->capacity;
-        task.advanceConsumerOffset = newProducerOffset;
+        task.advanceConsumerCursor = newProducerCursor;
         if (!encodeQueue->enqueueBufferUpload(std::move(task), true)) {
-          __atomic_store_n(&ring->header->consumerOffset, newProducerOffset, __ATOMIC_RELEASE);
+          ring->consumerTracker.completeNonDeferredUpload(newProducerCursor, ring->header);
         }
       } else {
-        __atomic_store_n(&ring->header->consumerOffset, newProducerOffset, __ATOMIC_RELEASE);
+        ring->consumerTracker.completeNonDeferredUpload(newProducerCursor, ring->header);
       }
     }
     return dxmt9::core::D3D_OK;
@@ -2307,9 +2370,10 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
     dxmt9::direct_wire::DirectBufferUploadTask task;
     task.ringOwner = ring;
     task.ringHeader = ring->header;
+    task.consumerTracker = &ring->consumerTracker;
     task.ringData = ring->data;
     task.ringCapacity = ring->capacity;
-    task.advanceConsumerOffset = newProducerOffset;
+    task.advanceConsumerCursor = newProducerCursor;
     task.copies = std::move(copies);
     task.totalBytes = offloadBytes;
     offloaded = encodeQueue->enqueueBufferUpload(std::move(task), true);
@@ -2320,8 +2384,8 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
         std::memcpy(c.dst, ring->data + c.srcOffset, c.size);
       }
     }
-    if (newProducerOffset < ring->capacity) {
-      __atomic_store_n(&ring->header->consumerOffset, newProducerOffset, __ATOMIC_RELEASE);
+    if (newProducerCursor != dxmt9::d3d9::kSharedUploadNoAdvance) {
+      ring->consumerTracker.completeNonDeferredUpload(newProducerCursor, ring->header);
     }
   }
   if (perfEnabled) {
@@ -2370,12 +2434,16 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
   }
   // 16 KiB satisfies both Apple Silicon native 16 KiB and x86_64/Rosetta 4 KiB VM pages.
   constexpr std::size_t pageSize = 16384u;
-  const std::size_t alignedSlabBytes =
-      (static_cast<std::size_t>(desc.size) + pageSize - 1u) & ~(pageSize - 1u);
   const std::uint32_t wantSlabs = (desc.size <= 256u * 1024u)   ? 16u
                                   : (desc.size <= 1024u * 1024u) ? 8u
                                                                  : 4u;
-  const std::size_t totalVaBytes = alignedSlabBytes * wantSlabs;
+  const auto packedLayout =
+      dxmt9::resources::computePackedDirectRingLayout(desc.size, wantSlabs);
+  const std::size_t alignedSlabBytes =
+      (static_cast<std::size_t>(desc.size) + pageSize - 1u) & ~(pageSize - 1u);
+  const std::size_t totalVaBytes = packedLayout.packed
+                                       ? static_cast<std::size_t>(packedLayout.totalBackingBytes)
+                                       : (alignedSlabBytes * wantSlabs);
   auto& budget = directDynamicRingVaBudgetUsed();
   std::size_t prevUsed = budget.load(std::memory_order_relaxed);
   while (prevUsed + totalVaBytes <= kDirectDynamicRingVaBudgetMax) {
@@ -2385,7 +2453,12 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
     }
   }
   if (prevUsed + totalVaBytes > kDirectDynamicRingVaBudgetMax) {
+    upper->kickThrottleFlush();
     return dxmt9::core::D3DERR_NOTAVAILABLE;
+  }
+  if (prevUsed + totalVaBytes >= (kDirectDynamicRingVaBudgetMax * 3u) / 4u ||
+      upper->shouldThrottleAllocations()) {
+    upper->kickThrottleFlush();
   }
   std::array<void*, D9C_BUFFER_DIRECT_RING_MAX_SLABS> rawContents{};
   std::uint32_t slabCount = 0u;
@@ -2403,21 +2476,46 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
   std::array<Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS> remaps{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> addrs{};
   bool remapOk = true;
-  for (std::uint32_t i = 0u; i < slabCount; ++i) {
-    const std::uint64_t rawAddr =
-        static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawContents[i]));
-    if (rawAddr != 0u && rawAddr < 0x100000000ull &&
-        rawAddr + static_cast<std::uint64_t>(alignedSlabBytes) <= 0x100000000ull) {
-      addrs[i] = static_cast<std::uint64_t>(rawAddr);
+  if (packedLayout.packed) {
+    const std::uint64_t baseRaw =
+        static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawContents[0]));
+    std::uint64_t mappedBase = 0u;
+    if (baseRaw != 0u && baseRaw < 0x100000000ull &&
+        baseRaw + static_cast<std::uint64_t>(totalVaBytes) <= 0x100000000ull) {
+      mappedBase = baseRaw;
     } else {
-      remaps[i] = remapMemoryToLow4GB(rawContents[i], alignedSlabBytes);
-      if (remaps[i]) {
-        addrs[i] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remaps[i].ptr));
-      } else if (allow64BitDirectAddr && rawAddr != 0u) {
-        addrs[i] = rawAddr;
+      remaps[0] = remapMemoryToLow4GB(rawContents[0], totalVaBytes);
+      if (remaps[0]) {
+        mappedBase = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remaps[0].ptr));
+      } else if (allow64BitDirectAddr && baseRaw != 0u) {
+        mappedBase = baseRaw;
       } else {
         remapOk = false;
-        break;
+      }
+    }
+    if (remapOk) {
+      for (std::uint32_t i = 0u; i < slabCount; ++i) {
+        addrs[i] = mappedBase +
+                   static_cast<std::uint64_t>(i) * static_cast<std::uint64_t>(packedLayout.subStride);
+      }
+    }
+  } else {
+    for (std::uint32_t i = 0u; i < slabCount; ++i) {
+      const std::uint64_t rawAddr =
+          static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawContents[i]));
+      if (rawAddr != 0u && rawAddr < 0x100000000ull &&
+          rawAddr + static_cast<std::uint64_t>(alignedSlabBytes) <= 0x100000000ull) {
+        addrs[i] = static_cast<std::uint64_t>(rawAddr);
+      } else {
+        remaps[i] = remapMemoryToLow4GB(rawContents[i], alignedSlabBytes);
+        if (remaps[i]) {
+          addrs[i] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(remaps[i].ptr));
+        } else if (allow64BitDirectAddr && rawAddr != 0u) {
+          addrs[i] = rawAddr;
+        } else {
+          remapOk = false;
+          break;
+        }
       }
     }
   }

@@ -1,0 +1,686 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+#include "dxmt9/device_c.h"
+#include "d3d9_shared_upload_ring.hpp"
+#include "device_c_chunk_validate.hpp"
+#include "device_c_common.hpp"
+#include "device_c_direct_queue.hpp"
+#include "device_c_direct_wire_ingress.hpp"
+#include "metal/dxmt9_command_queue.hpp"
+#include "metal/dxmt9_device.hpp"
+#include "resources/dxmt9_buffer_rename_ring.hpp"
+#include "resources/dxmt9_resource_pool.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+namespace {
+
+using namespace dxmt9::d3d9;
+using namespace dxmt9::resources;
+
+void require(bool cond, const char* msg) {
+  if (!cond) {
+    std::fprintf(stderr, "FAIL: packed_ring_trim_upload_cursor_prop_spec: %s\n", msg);
+    std::abort();
+  }
+}
+
+constexpr std::uint32_t kOpMov = 1u;
+constexpr std::uint32_t kOpDcl = 31u;
+constexpr std::uint32_t kOpEnd = 0x0000FFFFu;
+constexpr std::uint32_t kRegInput = 1u;
+constexpr std::uint32_t kRegColorOut = 8u;
+constexpr std::uint32_t kRegOut = 6u;
+
+std::uint32_t inst(std::uint32_t op, std::uint32_t len) {
+  return (op & 0xFFFFu) | ((len & 0xFu) << 24u);
+}
+
+std::uint32_t regDst(std::uint32_t regType, std::uint32_t regNum, std::uint32_t mask = 0xFu) {
+  return (1u << 31u) | (regNum & 0x7FFu) | ((mask & 0xFu) << 16u) | ((regType & 0x7u) << 28u) |
+         (((regType >> 3u) & 0x3u) << 11u);
+}
+
+std::uint32_t regSrc(std::uint32_t regType, std::uint32_t regNum, std::uint32_t swiz = 0xE4u) {
+  return (1u << 31u) | (regNum & 0x7FFu) | ((swiz & 0xFFu) << 16u) | ((regType & 0x7u) << 28u) |
+         (((regType >> 3u) & 0x3u) << 11u);
+}
+
+struct WireBuilder {
+  std::vector<D9CCommandChunkWireRecordHeader> records;
+  std::vector<D9CCommandChunkWireHandleEntry> handles;
+  std::vector<std::byte> payload;
+
+  unsigned addHandle(const D9CWireObjectIdentity& id) {
+    handles.push_back({id.kind, id.generation, id.objectId});
+    return static_cast<unsigned>(handles.size() - 1u);
+  }
+
+  void addRecord(unsigned type, const std::vector<std::byte>& bytes) {
+    payload.resize((payload.size() + 3u) & ~std::size_t{3u});
+    const unsigned first =
+        records.empty() ? 0u : records.back().firstHandle + records.back().handleCount;
+    records.push_back({type, 0u, static_cast<unsigned>(payload.size()),
+                       static_cast<unsigned>(bytes.size()), first,
+                       static_cast<unsigned>(handles.size()) - first, 0u, 0u});
+    payload.insert(payload.end(), bytes.begin(), bytes.end());
+  }
+
+  std::vector<std::byte> finalize() const {
+    const D9CCommandChunkWireHeader h{
+        D9C_COMMAND_CHUNK_VERSION,
+        static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireHeader)),
+        static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireRecordHeader)),
+        static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireHandleEntry)),
+        static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireHeader)),
+        static_cast<std::uint32_t>(records.size()),
+        static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireHeader) +
+                                   records.size() * sizeof(D9CCommandChunkWireRecordHeader)),
+        static_cast<std::uint32_t>(handles.size()),
+        static_cast<std::uint32_t>(sizeof(D9CCommandChunkWireHeader) +
+                                   records.size() * sizeof(D9CCommandChunkWireRecordHeader) +
+                                   handles.size() * sizeof(D9CCommandChunkWireHandleEntry)),
+        static_cast<std::uint32_t>(payload.size()),
+        0u,
+        0u,
+    };
+    std::vector<std::byte> out;
+    auto pushRaw = [&](const void* p, std::size_t n) {
+      const auto old = out.size();
+      out.resize(old + n);
+      std::memcpy(out.data() + old, p, n);
+    };
+    pushRaw(&h, sizeof(h));
+    if (!records.empty()) {
+      pushRaw(records.data(), records.size() * sizeof(D9CCommandChunkWireRecordHeader));
+    }
+    if (!handles.empty()) {
+      pushRaw(handles.data(), handles.size() * sizeof(D9CCommandChunkWireHandleEntry));
+    }
+    if (!payload.empty()) {
+      pushRaw(payload.data(), payload.size());
+    }
+    return out;
+  }
+};
+
+struct SectionSpec {
+  std::uint16_t kind;
+  std::uint16_t elemSize;
+  std::uint32_t count;
+  std::vector<std::byte> bytes;
+};
+
+template <typename T>
+SectionSpec makeSec(std::uint16_t kind, const T& val) {
+  SectionSpec s{kind, static_cast<std::uint16_t>(sizeof(T)), 1u, std::vector<std::byte>(sizeof(T))};
+  std::memcpy(s.bytes.data(), &val, sizeof(T));
+  return s;
+}
+
+template <typename T>
+SectionSpec makeArraySec(std::uint16_t kind, std::span<const T> vals) {
+  SectionSpec s{kind, static_cast<std::uint16_t>(sizeof(T)),
+                static_cast<std::uint32_t>(vals.size()),
+                std::vector<std::byte>(vals.size() * sizeof(T))};
+  std::memcpy(s.bytes.data(), vals.data(), vals.size() * sizeof(T));
+  return s;
+}
+
+std::vector<std::byte> packDrawRecord(D9CCommandChunkWireDrawHeader hdr,
+                                      std::vector<SectionSpec> sections) {
+  std::sort(sections.begin(), sections.end(),
+            [](const SectionSpec& a, const SectionSpec& b) { return a.kind < b.kind; });
+  hdr.sectionCount = static_cast<std::uint32_t>(sections.size());
+  hdr.sectionTableOffset = sizeof(hdr);
+  hdr.sectionPayloadOffset =
+      sizeof(hdr) + hdr.sectionCount * sizeof(D9CCommandChunkWireSectionDesc);
+  std::vector<std::byte> out(hdr.sectionPayloadOffset);
+  std::memcpy(out.data(), &hdr, sizeof(hdr));
+  for (std::size_t i = 0u; i < sections.size(); ++i) {
+    const auto& s = sections[i];
+    out.resize((out.size() + 3u) & ~std::size_t{3u});
+    const D9CCommandChunkWireSectionDesc desc{s.kind, s.elemSize, s.count,
+                                              static_cast<std::uint32_t>(out.size()),
+                                              static_cast<std::uint32_t>(s.bytes.size())};
+    std::memcpy(out.data() + sizeof(hdr) + i * sizeof(desc), &desc, sizeof(desc));
+    out.insert(out.end(), s.bytes.begin(), s.bytes.end());
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Pure Property Tests for Priorities 1A, 1B, 2, 3A
+// ---------------------------------------------------------------------------
+void testPureProperties() {
+  // Priority 1A: computePackedDirectRingLayout
+  {
+    const auto p512 = computePackedDirectRingLayout(512u, 16u);
+    require(p512.packed, "512 B x 16 must pack into single page");
+    require(p512.subStride == 512u, "512 B subStride must be 512");
+    require(p512.totalBackingBytes == 16384u, "512 B x 16 = 8 KiB -> 16 KiB single page");
+
+    const auto p300 = computePackedDirectRingLayout(300u, 16u);
+    require(p300.packed && p300.subStride == 512u && p300.totalBackingBytes == 16384u,
+            "300 B aligns subStride to 256 B -> 512 B");
+
+    const auto p4096 = computePackedDirectRingLayout(4096u, 16u);
+    require(p4096.packed && p4096.subStride == 4096u && p4096.totalBackingBytes == 65536u,
+            "4096 B x 16 packs into single 64 KiB backing");
+
+    const auto p4097 = computePackedDirectRingLayout(4097u, 16u);
+    require(!p4097.packed, "> 4 KiB must not pack");
+
+    const auto pZero = computePackedDirectRingLayout(0u, 16u);
+    require(!pZero.packed, "0 B must not pack");
+  }
+
+  // Priority 1B: computeRenameRingTrimCount
+  {
+    std::array<RenameSlotMeta, 8> slots{};
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+      slots[i] = RenameSlotMeta{.lastUsedSeqId = 10u + i, .replayResident = false};
+    }
+    require(computeRenameRingTrimCount(slots, 0u, /*directRingSlabCount=*/16u, 1000u) == 0u,
+            "direct-ring buffers must never be TTL trimmed");
+    require(computeRenameRingTrimCount(slots, 0u, 0u, 200u) == 0u,
+            "unexpired trailing slots must not trim");
+    require(computeRenameRingTrimCount(slots, 0u, 0u, 500u) == 4u,
+            "all 4 trailing expired slots past minKeep=4 must trim");
+    require(computeRenameRingTrimCount(slots, /*activeIndex=*/6u, 0u, 500u) == 1u,
+            "trim must stop at activeIndex=6 (only slot 7 trimmed)");
+    slots[5].replayResident = true;
+    require(computeRenameRingTrimCount(slots, 0u, 0u, 500u) == 2u,
+            "trim must stop at replayResident slot 5 (only slots 6,7 trimmed)");
+  }
+
+  // Priority 3A: shouldUseManagedPartialGpuPatch
+  {
+    require(!shouldUseManagedPartialGpuPatch(65536u, 1024u, false), "idle active must not patch");
+    require(shouldUseManagedPartialGpuPatch(65536u, 8192u, true), "64 KiB / 8 == 8 KiB eligible");
+    require(!shouldUseManagedPartialGpuPatch(65536u, 8193u, true), "> 1/8 ineligible");
+    require(!shouldUseManagedPartialGpuPatch(65535u, 64u, true), "< 64 KiB ineligible");
+    require(!shouldUseManagedPartialGpuPatch(131072u, 0u, true), "0-byte lock ineligible");
+  }
+
+  // Priority 2: SharedUploadRingAllocator (cached consumer + monotonic 64-bit wrap)
+  {
+    SharedUploadRingAllocator alloc{};
+    alloc.capacity = 65536u;
+    std::uint64_t remoteCons = 0u;
+    int remoteReads = 0;
+    auto readCons = [&]() -> std::uint64_t {
+      ++remoteReads;
+      return remoteCons;
+    };
+
+    // Allocate 16 x 4096 B -> fills capacity cleanly with ZERO remote reads after init!
+    for (int i = 0; i < 16; ++i) {
+      const auto r = alloc.tryAllocateCached(4096u, readCons);
+      require(r.ok, "initial fill allocation must succeed");
+      require(r.physOffset == static_cast<std::uint32_t>(i * 4096), "sequential physOffset");
+      require(r.nextCursor == static_cast<std::uint64_t>((i + 1) * 4096),
+              "monotonic producerCursor");
+    }
+    require(remoteReads == 0, "cached consumer must avoid remote loads while space remains");
+
+    // Ring full: triggers remote read, still full -> fails.
+    auto fullRes = alloc.tryAllocateCached(4096u, readCons);
+    require(!fullRes.ok && remoteReads == 1, "full ring refreshes remote consumer once and fails");
+
+    // Advance consumer by 8192 B, allocate 4096 B -> wraps to physOffset 0 with monotonic cursor!
+    remoteCons = 8192u;
+    auto wrapRes = alloc.tryAllocateCached(4096u, readCons);
+    require(wrapRes.ok && wrapRes.physOffset == 0u && wrapRes.nextCursor == 65536u + 4096u,
+            "wrap allocation must keep 64-bit cursor strictly monotonic");
+
+    // Tail wrap-skip: advance cursor to capacity + 64000 (1536 B left at tail), request 4096 B.
+    remoteCons = 65536u + 8192u;
+    alloc.writeCursor = 65536u + 64000u;
+    auto skipRes = alloc.tryAllocateCached(4096u, readCons);
+    require(skipRes.ok && skipRes.physOffset == 0u &&
+                skipRes.nextCursor == 131072u + 4096u,
+            "tail wrap-skip must jump to next epoch offset 0 cleanly");
+  }
+
+  // Priority 2: SharedUploadRingConsumerTracker (strict monotonic release)
+  {
+    D9CSharedUploadRingHeader hdr{};
+    hdr.capacity = 65536u;
+    hdr.consumerCursor = 0u;
+    SharedUploadRingConsumerTracker tracker;
+
+    // 1. Non-deferred alone advances immediately.
+    tracker.completeNonDeferredUpload(1024u, &hdr);
+    require(hdr.consumerCursor == 1024u, "non-deferred alone must advance consumerCursor");
+
+    // 2. Deferred zero-copy [1024..2048) starts, followed by non-deferred [2048..4096).
+    tracker.noteDeferredUpload(2048u);
+    tracker.completeNonDeferredUpload(4096u, &hdr);
+    require(hdr.consumerCursor == 1024u,
+            "non-deferred MUST NOT overtake in-flight deferred zero-copy upload!");
+
+    // 3. Second deferred [4096..6144) starts; first deferred completes -> advances to 2048!
+    tracker.noteDeferredUpload(6144u);
+    tracker.completeDeferredUpload(2048u, &hdr);
+    require(hdr.consumerCursor == 2048u,
+            "completing first deferred upload advances to its cursor while second is still in flight");
+
+    // 4. Another non-deferred [6144..8192) completes while [4096..6144) is still in flight.
+    tracker.completeNonDeferredUpload(8192u, &hdr);
+    require(hdr.consumerCursor == 2048u, "non-deferred still parked behind 6144");
+
+    // 5. Second deferred completes -> releases parked non-deferred all the way to 8192!
+    tracker.completeDeferredUpload(6144u, &hdr);
+    require(hdr.consumerCursor == 8192u,
+            "draining last deferred upload must flush parked non-deferred cursor");
+  }
+  std::printf("  [PASS] pure properties (packed layout, TTL trim, monotonic cursor, tracker, partial patch)\n");
+}
+
+// ---------------------------------------------------------------------------
+// 2. Live Apple Silicon Metal 4 GPU Oracle: Priority 1A, 1B, 3A
+// ---------------------------------------------------------------------------
+void testLiveMetal4Oracles() {
+  D9CFactory* fac = dxmt9c_factory_create();
+  require(fac != nullptr, "factory created");
+  D9CPresentParams pp{};
+  pp.backBufferWidth = 16u;
+  pp.backBufferHeight = 16u;
+  pp.backBufferFormat = 21u;  // A8R8G8B8
+  pp.backBufferCount = 1u;
+  pp.swapEffect = 1u;
+  pp.windowed = 1u;
+  D9CDevice* dev = nullptr;
+  require(dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &dev) == 0 && dev != nullptr,
+          "device created");
+  dev->commandChunkNegotiated = true;
+  dev->commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
+  require(dev->coreDev && dev->coreDev->upperDevice(), "upperDevice available");
+  auto* queue = &dev->coreDev->upperDevice()->queue();
+  require(queue != nullptr, "Metal CommandQueue available");
+
+  D9CSurface* rt = dxmt9c_device_create_render_target(dev, 16u, 16u, 21u, 0u, 0u, 1u, nullptr);
+  require(rt != nullptr, "RT created");
+
+  struct PosColorVertex {
+    float x, y, z, w;
+    float r, g, b, a;
+  };
+  auto makeTri = [](float r, float g, float b, float a) {
+    return std::array<PosColorVertex, 3>{{
+        {-1.0f, -1.0f, 0.0f, 1.0f, r, g, b, a},
+        {-1.0f, 3.0f, 0.0f, 1.0f, r, g, b, a},
+        {3.0f, -1.0f, 0.0f, 1.0f, r, g, b, a},
+    }};
+  };
+
+  const D9CVertexElement elems[3] = {
+      {0u, 0u, 3u /*FLOAT4*/, 0u, 0u /*POSITION*/, 0u},
+      {0u, 16u, 3u /*FLOAT4*/, 0u, 10u /*COLOR*/, 0u},
+      {0xFFu, 0u, 17u /*UNUSED*/, 0u, 0u, 0u},
+  };
+  D9CVertexDecl* vdecl = dxmt9c_device_create_vertex_declaration(dev, elems);
+  require(vdecl != nullptr, "vdecl created");
+
+  // vs_3_0: dcl_position v0; dcl_color v1; dcl_position o0; dcl_color o1; mov o0, v0; mov o1, v1; end
+  const std::uint32_t vsWords[] = {
+      0xFFFE0300u,
+      inst(kOpDcl, 2u), 0x80000000u /*POSITION*/, regDst(kRegInput, 0u),
+      inst(kOpDcl, 2u), 0x8000000Au /*COLOR*/, regDst(kRegInput, 1u),
+      inst(kOpDcl, 2u), 0x80000000u /*POSITION*/, regDst(kRegOut, 0u),
+      inst(kOpDcl, 2u), 0x8000000Au /*COLOR*/, regDst(kRegOut, 1u),
+      inst(kOpMov, 2u), regDst(kRegOut, 0u), regSrc(kRegInput, 0u),
+      inst(kOpMov, 2u), regDst(kRegOut, 1u), regSrc(kRegInput, 1u),
+      kOpEnd,
+  };
+  D9CShader* vs = dxmt9c_device_create_vertex_shader(dev, vsWords);
+  require(vs != nullptr, "VS created");
+
+  // ps_3_0: dcl_color v0; mov oC0, v0; end
+  const std::uint32_t psWords[] = {
+      0xFFFF0300u,
+      inst(kOpDcl, 2u), 0x8000000Au /*COLOR*/, regDst(kRegInput, 0u),
+      inst(kOpMov, 2u), regDst(kRegColorOut, 0u), regSrc(kRegInput, 0u),
+      kOpEnd,
+  };
+  D9CShader* ps = dxmt9c_device_create_pixel_shader(dev, psWords);
+  require(ps != nullptr, "PS created");
+
+  D9CWireObjectIdentity rtId{}, vdId{}, vsId{}, psId{};
+  require(dxmt9c_surface_get_wire_identity(rt, &rtId) == 0, "rt id");
+  require(dxmt9c_vdecl_get_wire_identity(vdecl, &vdId) == 0, "vd id");
+  require(dxmt9c_shader_get_wire_identity(vs, &vsId) == 0, "vs id");
+  require(dxmt9c_shader_get_wire_identity(ps, &psId) == 0, "ps id");
+
+  auto submitChunk = [&](const WireBuilder& wb, bool drain) {
+    const auto blob = wb.finalize();
+    const auto valid = validateCommandChunk(
+        blob, {D9C_COMMAND_CHUNK_VERSION, static_cast<std::uint32_t>(wb.records.size()),
+               static_cast<std::uint32_t>(wb.handles.size()), {}});
+    require(valid.valid(), "wire chunk must pass validateCommandChunk");
+    const auto addr = reinterpret_cast<std::uintptr_t>(blob.data());
+    D9CCommandChunk chunk{};
+    chunk.version = D9C_COMMAND_CHUNK_VERSION;
+    chunk.recordCount = static_cast<std::uint32_t>(wb.records.size());
+    chunk.recordBytes = static_cast<std::uint32_t>(blob.size());
+    chunk.records = {static_cast<std::uint32_t>(addr), static_cast<std::uint32_t>(addr >> 32u)};
+    chunk.handleCount = static_cast<std::uint32_t>(wb.handles.size());
+    require(dxmt9c_device_commit_chunk(dev, &chunk) == 0, "commit_chunk must succeed");
+    if (drain) {
+      require(drainDirectQueue(dev, "packed-ring-oracle"), "drainDirectQueue must succeed");
+      dev->coreDev->upperDevice()->flush();
+    }
+  };
+
+  auto readPixel00 = [&]() -> std::array<std::uint8_t, 4> {
+    dxmt9::core::ReadbackPixels px{};
+    require(dev->coreDev->upperDevice()->readbackSurface({.source = rt->obj->handle()}, px),
+            "readbackSurface must succeed");
+    require(px.bytes.size() >= 4u, "readback bytes valid");
+    std::array<std::uint8_t, 4> bgra{};
+    std::memcpy(bgra.data(), px.bytes.data(), 4u);
+    return bgra;
+  };
+
+  auto buildDrawForVb = [&](WireBuilder& wb, D9CWireObjectIdentity vbId) {
+    const unsigned hRt = wb.addHandle(rtId);
+    const unsigned hVb = wb.addHandle(vbId);
+    const unsigned hVd = wb.addHandle(vdId);
+    const unsigned hVs = wb.addHandle(vsId);
+    const unsigned hPs = wb.addHandle(psId);
+    const std::array<D9CCommandChunkWireRenderState, 2> rs = {{
+        {7u /*ZENABLE*/, 0u},
+        {22u /*CULLMODE*/, 1u /*NONE*/},
+    }};
+    const std::array<D9CCommandChunkWireShaderBinding, 2> sh = {{
+        {0u, 1u, hVs, 0u},
+        {1u, 1u, hPs, 0u},
+    }};
+    D9CCommandChunkWireDrawHeader dh{};
+    dh.primitiveType = 4u;  // TRIANGLELIST
+    dh.primitiveCount = 1u;
+    std::vector<SectionSpec> secs;
+    secs.push_back(makeArraySec<D9CCommandChunkWireRenderState>(
+        D9C_COMMAND_CHUNK_SECTION_RENDER_STATE, rs));
+    secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_STREAM,
+                           D9CCommandChunkWireStreamBinding{0u, 1u, hVb, 0u,
+                                                            sizeof(PosColorVertex), 1u, 0u}));
+    secs.push_back(makeArraySec<D9CCommandChunkWireShaderBinding>(
+        D9C_COMMAND_CHUNK_SECTION_SHADER, sh));
+    secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_VERTEX_INPUT,
+                           D9CCommandChunkWireVertexInput{1u, 1u, 0u, hVd}));
+    secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_RENDER_TARGET,
+                           D9CCommandChunkWireRenderTargetBinding{0u, 1u, hRt, 0u}));
+    secs.push_back(makeSec(D9C_COMMAND_CHUNK_SECTION_VIEWPORT,
+                           D9CViewport{0u, 0u, 16u, 16u, 0.0f, 1.0f}));
+    wb.addRecord(D9C_COMMAND_RECORD_DRAW_PRIMITIVE, packDrawRecord(dh, std::move(secs)));
+  };
+
+  // --- Oracle A: Priority 1A — Single-Page Packed Direct Dynamic VB (512 B x 16) ---
+  D9CBuffer* packedVb =
+      dxmt9c_device_create_vertex_buffer_shared(dev, 512u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u,
+                                                0u /*DEFAULT*/, nullptr);
+  require(packedVb != nullptr, "packed dynamic VB created");
+  D9CBufferDirectRingDesc ringDesc{};
+  require(dxmt9c_buffer_try_enable_direct_ring(packedVb, &ringDesc) == 0,
+          "enable direct ring on 512 B VB must succeed");
+  require(ringDesc.slabCount == 16u && ringDesc.slabSize == 512u, "16 slabs of 512 B");
+  for (std::uint32_t i = 0u; i < 16u; ++i) {
+    require(ringDesc.slabAddrs[i] == ringDesc.slabAddrs[0] + static_cast<std::uint64_t>(i) * 512u,
+            "all 16 packed slab addresses must lie contiguously inside ONE 16 KiB page");
+  }
+  {
+    const auto* rec = queue->pool().findBuffer(packedVb->obj->handle().value);
+    require(rec != nullptr && rec->directRingPackedPage && rec->renameRing.size() == 16u,
+            "Pool BufferRecord must mark directRingPackedPage=true with 16 entries");
+    const auto sharedHandle = rec->renameRing[0].buffer.handle;
+    for (std::uint32_t i = 0u; i < 16u; ++i) {
+      require(rec->renameRing[i].buffer.handle == sharedHandle,
+              "all 16 packed entries must share ONE MTLBuffer handle");
+      require(rec->renameRing[i].subOffset == static_cast<std::uint64_t>(i) * 512u,
+              "each packed entry must carry distinct subOffset");
+    }
+  }
+  D9CWireObjectIdentity packedVbId{};
+  require(dxmt9c_buffer_get_wire_identity(packedVb, &packedVbId) == 0, "packed vb id");
+  const auto redTri = makeTri(1.0f, 0.0f, 0.0f, 1.0f);
+  const auto greenTri = makeTri(0.0f, 1.0f, 0.0f, 1.0f);
+  std::memcpy(reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[0])),
+              redTri.data(), sizeof(redTri));
+  std::memcpy(reinterpret_cast<void*>(static_cast<std::uintptr_t>(ringDesc.slabAddrs[5])),
+              greenTri.data(), sizeof(greenTri));
+  {
+    // Draw from slab 0 (RED) via DIRECT_SLAB_SWITCH.
+    D9CBufferRangeUpload range0{};
+    range0.objectId = packedVbId.objectId;
+    range0.generation = packedVbId.generation;
+    range0.dstOffset = 0u;
+    range0.srcOffset = 0u;  // slab index 0
+    range0.size = 0u;
+    range0.flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH;
+    auto* ringHdr = dev->sharedUploadRing->header;
+    const std::uint64_t curProd = __atomic_load_n(&ringHdr->producerCursor, __ATOMIC_RELAXED);
+    D9CCommandRecordCommitSharedUploadRanges rec{
+        .rangeCount = 1u, .reserved0 = 0u, .newProducerCursor = curProd};
+    std::vector<std::byte> payload(sizeof(rec) + sizeof(range0));
+    std::memcpy(payload.data(), &rec, sizeof(rec));
+    std::memcpy(payload.data() + sizeof(rec), &range0, sizeof(range0));
+
+    WireBuilder wb;
+    wb.addRecord(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, payload);
+    buildDrawForVb(wb, packedVbId);
+    submitChunk(wb, true);
+    const auto bgra = readPixel00();
+    require(bgra[0] == 0 && bgra[1] == 0 && bgra[2] == 255 && bgra[3] == 255,
+            "Oracle A (slab 0): expected RED pixel from packed subOffset=0");
+  }
+  {
+    // Draw from slab 5 (GREEN) via DIRECT_SLAB_SWITCH.
+    D9CBufferRangeUpload range5{};
+    range5.objectId = packedVbId.objectId;
+    range5.generation = packedVbId.generation;
+    range5.dstOffset = 0u;
+    range5.srcOffset = 5u;  // slab index 5 -> subOffset 2560
+    range5.size = 0u;
+    range5.flags = D9C_BUFFER_RANGE_UPLOAD_FLAG_DIRECT_SLAB_SWITCH;
+    auto* ringHdr = dev->sharedUploadRing->header;
+    const std::uint64_t curProd = __atomic_load_n(&ringHdr->producerCursor, __ATOMIC_RELAXED);
+    D9CCommandRecordCommitSharedUploadRanges rec{
+        .rangeCount = 1u, .reserved0 = 0u, .newProducerCursor = curProd};
+    std::vector<std::byte> payload(sizeof(rec) + sizeof(range5));
+    std::memcpy(payload.data(), &rec, sizeof(rec));
+    std::memcpy(payload.data() + sizeof(rec), &range5, sizeof(range5));
+
+    WireBuilder wb;
+    wb.addRecord(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, payload);
+    buildDrawForVb(wb, packedVbId);
+    submitChunk(wb, true);
+    const auto bgra = readPixel00();
+    require(bgra[0] == 0 && bgra[1] == 255 && bgra[2] == 0 && bgra[3] == 255,
+            "Oracle A (slab 5): expected GREEN pixel from packed subOffset=2560");
+  }
+  std::printf("  [PASS] Oracle A: single-page packed direct dynamic VB (16 slabs in 1 MTLBuffer)\n");
+
+  // --- Oracle B: Priority 1B — renameRing TTL Trim & Direct-Ring Exemption ---
+  {
+    D9CBuffer* growVb =
+        dxmt9c_device_create_vertex_buffer_shared(dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u,
+                                                  0u /*DEFAULT*/, nullptr);
+    require(growVb != nullptr, "growable dynamic VB created");
+    const auto h = growVb->obj->handle();
+    // Force 8 distinct renameRing slots by stamping active slot with seqId > completedSeqId.
+    const std::uint64_t baseCompleted = queue->completedSeqIdAcquire();
+    for (int i = 0; i < 7; ++i) {
+      const auto* recBefore = queue->pool().findBuffer(h.value);
+      require(recBefore != nullptr, "growVb record exists");
+      const auto activeHandle = recBefore->renameRing[recBefore->renameActiveIndex].buffer.handle;
+      queue->pool().markBufferSnapshotUse(
+          h, dxmt9::core::DrawBufferBindingSnapshot{.metalHandle = activeHandle, .baseOffset = 0u},
+          baseCompleted + 10u + static_cast<std::uint64_t>(i));
+      void* p = queue->pool().finalizeBufferMap(queue->device(), h, dxmt9::core::UsageDiscard,
+                                                baseCompleted);
+      require(p != nullptr, "finalizeBufferMap DISCARD must allocate fresh slot");
+    }
+    // Stamp slot 7 as busy (baseCompleted + 17) while slots 0..6 are idle (<= baseCompleted + 16)
+    // so DISCARD rotates activeIndex back to slot 0!
+    {
+      const auto* recBefore = queue->pool().findBuffer(h.value);
+      require(recBefore != nullptr && recBefore->renameRing.size() == 8u, "growVb grew to 8 slots");
+      const auto activeHandle = recBefore->renameRing[recBefore->renameActiveIndex].buffer.handle;
+      queue->pool().markBufferSnapshotUse(
+          h, dxmt9::core::DrawBufferBindingSnapshot{.metalHandle = activeHandle, .baseOffset = 0u},
+          baseCompleted + 17u);
+    }
+    void* p0 = queue->pool().finalizeBufferMap(queue->device(), h, dxmt9::core::UsageDiscard,
+                                               baseCompleted + 16u);
+    require(p0 != nullptr, "DISCARD rotates back to idle slot 0");
+    {
+      const auto* rec = queue->pool().findBuffer(h.value);
+      require(rec != nullptr && rec->renameRing.size() == 8u && rec->renameActiveIndex == 0u,
+              "growVb must have 8 slots with activeIndex=0 before trim");
+    }
+    // Too early (TTL not elapsed): 0 trimmed.
+    const std::uint32_t trimmedEarly = queue->pool().trimIdleRenameRings(baseCompleted + 100u);
+    require(trimmedEarly == 0u, "unexpired slots must not trim");
+    // After TTL (300 seqs): trailing 4 slots [4..7] trimmed down to kRenameRingKeepMinSlots (4).
+    const std::uint32_t trimmed = queue->pool().trimIdleRenameRings(baseCompleted + 500u);
+    require(trimmed == 4u, "4 trailing expired slots must be trimmed");
+    {
+      const auto* rec = queue->pool().findBuffer(h.value);
+      require(rec != nullptr && rec->renameRing.size() == kRenameRingKeepMinSlots,
+              "growVb must shrink back to 4 slots");
+      const auto* packedRec = queue->pool().findBuffer(packedVb->obj->handle().value);
+      require(packedRec != nullptr && packedRec->renameRing.size() == 16u,
+              "packed direct-ring VB must remain completely exempt from TTL trim");
+    }
+    dxmt9c_buffer_release(growVb);
+  }
+  std::printf("  [PASS] Oracle B: renameRing TTL trim (8 -> 4 slots, direct-ring exempt)\n");
+
+  // --- Oracle C: Priority 3A — Large 128 KiB MANAGED Small Partial Lock GPU Patch + RMW ---
+  {
+    constexpr std::uint32_t kManagedSize = 128u * 1024u;
+    D9CBuffer* managedVb =
+        dxmt9c_device_create_vertex_buffer_shared(dev, kManagedSize, 0u, 0u, 1u /*MANAGED*/,
+                                                  nullptr);
+    require(managedVb != nullptr, "128 KiB MANAGED VB created");
+    D9CWireObjectIdentity managedVbId{};
+    require(dxmt9c_buffer_get_wire_identity(managedVb, &managedVbId) == 0, "managed vb id");
+
+    // Initial full populate: BLUE triangle at offset 0, sentinel 0x5A everywhere else.
+    void* initPtr = nullptr;
+    require(dxmt9c_buffer_lock(managedVb, 0u, kManagedSize, &initPtr, 0u) == 0 && initPtr != nullptr,
+            "initial managed lock");
+    std::memset(initPtr, 0x5A, kManagedSize);
+    const auto blueTri = makeTri(0.0f, 0.0f, 1.0f, 1.0f);
+    std::memcpy(initPtr, blueTri.data(), sizeof(blueTri));
+    require(dxmt9c_buffer_unlock(managedVb) == 0, "initial managed unlock");
+
+    // Draw 1 (BLUE) WITHOUT draining — keeps active backing replay-resident / GPU-busy!
+    {
+      WireBuilder wb;
+      buildDrawForVb(wb, managedVbId);
+      submitChunk(wb, /*drain=*/false);
+    }
+
+    // Small partial writable Lock (96 B <= 128 KiB / 8) while Draw 1 is in-flight!
+    void* patchPtr1 = nullptr;
+    require(dxmt9c_buffer_lock(managedVb, 0u, sizeof(PosColorVertex) * 3u, &patchPtr1, 0u) == 0 &&
+                patchPtr1 != nullptr,
+            "partial managed lock 1");
+    require(managedVb->managedPartialPatchActive,
+            "Oracle C: small lock on busy 128 KiB MANAGED buffer MUST take partial GPU patch path");
+    {
+      const auto* rec = queue->pool().findBuffer(managedVb->obj->handle().value);
+      require(rec != nullptr && rec->renameRing.size() == 1u,
+              "Oracle C: partial GPU patch MUST NOT rotate/allocate a second 128 KiB backing");
+    }
+    // Verify D3D9 Read-Modify-Write: patchPtr1 must contain BLUE (0, 0, 1, 1) from active backing!
+    auto* verts1 = static_cast<PosColorVertex*>(patchPtr1);
+    require(verts1[0].r == 0.0f && verts1[0].g == 0.0f && verts1[0].b == 1.0f &&
+                verts1[0].a == 1.0f,
+            "Oracle C: partial lock 1 RMW pre-copy must observe BLUE");
+    // Modify ONLY R channel -> MAGENTA (1, 0, 1, 1)
+    for (int i = 0; i < 3; ++i) {
+      verts1[i].r = 1.0f;
+    }
+    require(dxmt9c_buffer_unlock(managedVb) == 0, "partial managed unlock 1");
+
+    // Draw 2 (MAGENTA) in-flight right after Patch 1!
+    {
+      WireBuilder wb;
+      buildDrawForVb(wb, managedVbId);
+      submitChunk(wb, /*drain=*/false);
+    }
+
+    // Immediately do a back-to-back partial Lock BEFORE draining:
+    // pendingGpuPatchCounter MUST drain Patch 1 so CPU observes MAGENTA (1, 0, 1, 1)!
+    void* patchPtr2 = nullptr;
+    require(dxmt9c_buffer_lock(managedVb, 0u, sizeof(PosColorVertex) * 3u, &patchPtr2, 0u) == 0 &&
+                patchPtr2 != nullptr,
+            "partial managed lock 2");
+    auto* verts2 = static_cast<PosColorVertex*>(patchPtr2);
+    require(verts2[0].r == 1.0f && verts2[0].g == 0.0f && verts2[0].b == 1.0f &&
+                verts2[0].a == 1.0f,
+            "Oracle C: lock 2 after pending GPU patch MUST observe MAGENTA (not stale BLUE!)");
+    // Modify ONLY G channel -> (1.0, 0.5, 1.0, 1.0)
+    for (int i = 0; i < 3; ++i) {
+      verts2[i].g = 0.5f;
+    }
+    require(dxmt9c_buffer_unlock(managedVb) == 0, "partial managed unlock 2");
+
+    // Draw 3 + drain + GPU readback!
+    {
+      WireBuilder wb;
+      buildDrawForVb(wb, managedVbId);
+      submitChunk(wb, /*drain=*/true);
+    }
+    const auto bgra = readPixel00();
+    require(bgra[0] == 255 && std::abs(int(bgra[1]) - 128) <= 1 && bgra[2] == 255 &&
+                bgra[3] == 255,
+            "Oracle C: GPU readback after chained partial GPU patches must be (R=255, G=128, B=255, A=255)");
+
+    // Read-only lock at offset 65536 to confirm untouched prefix/suffix bytes stayed 0x5A!
+    void* roPtr = nullptr;
+    require(dxmt9c_buffer_lock(managedVb, 65536u, 64u, &roPtr, 0x10u /*READONLY*/) == 0 &&
+                roPtr != nullptr,
+            "read-only sentinel check lock");
+    const auto* roBytes = static_cast<const std::uint8_t*>(roPtr);
+    for (int i = 0; i < 64; ++i) {
+      require(roBytes[i] == 0x5Au, "untouched MANAGED bytes must remain intact (0x5A)");
+    }
+    require(dxmt9c_buffer_unlock(managedVb) == 0, "read-only sentinel unlock");
+
+    dxmt9c_buffer_release(managedVb);
+  }
+  std::printf("  [PASS] Oracle C: 128 KiB MANAGED small partial-lock GPU patch + RMW coherence\n");
+
+  dxmt9c_buffer_release(packedVb);
+  dxmt9c_shader_release(ps);
+  dxmt9c_shader_release(vs);
+  dxmt9c_vdecl_release(vdecl);
+  dxmt9c_surface_release(rt);
+  dxmt9c_device_release(dev);
+  dxmt9c_factory_release(fac);
+}
+
+}  // namespace
+
+int main() {
+  @autoreleasepool {
+    testPureProperties();
+    testLiveMetal4Oracles();
+  }
+  std::printf("ALL packed_ring_trim_upload_cursor_prop_spec PASSED\n");
+  return 0;
+}

@@ -119,6 +119,7 @@ public:
 
   WMT::Device device() const noexcept { return device_; }
   resources::Pool& pool() noexcept { return pool_; }
+  const resources::Pool& pool() const noexcept { return pool_; }
   pipeline::Cache& pipelineCache() noexcept { return pipelineCache_; }
   shaders::Archive& shaderArchive() noexcept { return shaderArchive_; }
   ResidencySetTracker& residencySet() noexcept { return residencySet_; }
@@ -144,6 +145,9 @@ public:
                                    std::span<std::uint8_t> dst);
   void initializeTextureZero(core::TextureHandle handle);
   core::HResult generateTextureMipSublevels(core::TextureHandle handle);
+  bool patchManagedBufferRangeGpu(core::BufferHandle handle, std::uint64_t offset,
+                                  std::span<const std::uint8_t> patchBytes);
+  void kickThrottleFlush() noexcept { directEncodeQueue_.requestFlush(); }
   void* mapBuffer(core::BufferHandle handle, std::uint32_t flags);
   bool readbackSurface(const core::ReadbackDesc&, core::ReadbackPixels&);
   void submitFlush();

@@ -282,7 +282,8 @@ CommandChunkValidationResult validateFixedRecord(
     }
     case D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES: {
       D9CCommandRecordCommitSharedUploadRanges fixed{};
-      if (!load(payload, 0u, fixed) || fixed.rangeCount == 0u || record.handleCount != 0u) {
+      if (!load(payload, 0u, fixed) || fixed.rangeCount == 0u || fixed.reserved0 != 0u ||
+          record.handleCount != 0u) {
         return failure(CommandChunkValidationStatus::InvalidPayloadSize, recordIndex);
       }
       std::uint64_t rangeBytes = 0u;

@@ -50,39 +50,6 @@ bool reasonCanSkipCommandRingDoorbell(PeRecorderFlushReason reason) noexcept {
   }
 }
 
-bool tryAllocSharedUploadRingAt(std::uint32_t writePos, std::uint32_t consumerPos,
-                                std::uint32_t capacity, std::uint32_t allocSize, std::uint32_t gap,
-                                std::uint32_t& outOffset, std::uint32_t& outNextWrite) noexcept {
-  if (capacity == 0u || allocSize + gap >= capacity) {
-    return false;
-  }
-  if (writePos >= consumerPos) {
-    if ((consumerPos == 0u && writePos + allocSize + gap <= capacity) ||
-        (consumerPos > 0u && writePos + allocSize < capacity)) {
-      outOffset = writePos;
-      outNextWrite = writePos + allocSize;
-      return true;
-    }
-    if (consumerPos > 0u && writePos + allocSize == capacity) {
-      outOffset = writePos;
-      outNextWrite = 0u;
-      return true;
-    }
-    if (allocSize + gap <= consumerPos) {
-      outOffset = 0u;
-      outNextWrite = allocSize;
-      return true;
-    }
-    return false;
-  }
-  if (writePos + allocSize + gap <= consumerPos) {
-    outOffset = writePos;
-    outNextWrite = writePos + allocSize;
-    return true;
-  }
-  return false;
-}
-
 }  // namespace
 
 PeProductionSemanticBatchOwner* D3D9DeviceImpl::semanticBatchOwner() noexcept {
@@ -984,8 +951,9 @@ void D3D9DeviceImpl::ensureSharedUploadRingInitializedLocked() noexcept {
         static_cast<std::uintptr_t>(sp->sharedUploadRingAddr));
     state.sharedUploadRingHeader = hdr;
     state.sharedUploadRingData = reinterpret_cast<std::byte*>(hdr + 1);
-    state.sharedUploadRingCapacity = static_cast<std::uint32_t>(sp->sharedUploadRingCapacity);
-    state.sharedUploadRingWritePos = 0u;
+    state.sharedUploadRingAlloc.capacity = static_cast<std::uint32_t>(sp->sharedUploadRingCapacity);
+    state.sharedUploadRingAlloc.writeCursor = 0u;
+    state.sharedUploadRingAlloc.cachedConsumer = 0u;
     state.sharedUploadRingActive = true;
     try {
       state.peStagedUploadRanges.reserve(256u);
@@ -1092,8 +1060,9 @@ HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
       return D3DERR_DEVICELOST;
     }
     const std::uint32_t activeLocks = state.peStagedActiveLocks;
-    const std::uint32_t producerArg =
-        (activeLocks == 0u) ? state.sharedUploadRingWritePos : 0xffffffffu;
+    const std::uint64_t producerArg =
+        (activeLocks == 0u) ? state.sharedUploadRingAlloc.writeCursor
+                            : dxmt9::d3d9::kSharedUploadNoAdvance;
     const auto sourceOrdinal = semanticOwner->nextSourceOrdinal();
     const auto recordOrdinal = semanticOwner->nextRecordOrdinal();
     if (semanticOwner->tryAppendCommitSharedUploadRanges(
@@ -1161,7 +1130,7 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
     if (stagedRanges.empty()) {
       if (activeLocks == 0u && state.sharedUploadRingNeedsConsumerAdvance) {
         const HRESULT hr = static_cast<HRESULT>(dxmt9c_device_upload_shared_ring_ranges(
-            dev_, nullptr, 0u, state.sharedUploadRingWritePos));
+            dev_, nullptr, 0u, state.sharedUploadRingAlloc.writeCursor));
         if (SUCCEEDED(hr)) {
           state.sharedUploadRingNeedsConsumerAdvance = false;
         }
@@ -1169,8 +1138,9 @@ HRESULT D3D9DeviceImpl::flushPeStagedBufferUploadsLocked() noexcept {
       }
       return S_OK;
     }
-    const std::uint32_t producerArg =
-        (activeLocks == 0u) ? state.sharedUploadRingWritePos : 0xffffffffu;
+    const std::uint64_t producerArg =
+        (activeLocks == 0u) ? state.sharedUploadRingAlloc.writeCursor
+                            : dxmt9::d3d9::kSharedUploadNoAdvance;
     const HRESULT hr = static_cast<HRESULT>(dxmt9c_device_upload_shared_ring_ranges(
         dev_, stagedRanges.data(), static_cast<std::uint32_t>(stagedRanges.size()), producerArg));
     stagedRanges.clear();
@@ -1213,9 +1183,8 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
   auto& activeLocks = state.peStagedActiveLocks;
   ensureSharedUploadRingInitializedLocked();
   if (state.sharedUploadRingActive) {
-    constexpr std::uint32_t kGap = 64u;
     const std::uint32_t allocSize = (size + 15u) & ~15u;
-    if (allocSize < size || allocSize + kGap >= state.sharedUploadRingCapacity / 2u) {
+    if (allocSize < size || allocSize >= state.sharedUploadRingAlloc.capacity / 2u) {
       return false;
     }
     auto* hdr = state.sharedUploadRingHeader;
@@ -1227,11 +1196,11 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
     if (isFailStopped()) {
       return false;
     }
-    std::uint32_t off = 0u;
-    std::uint32_t nextW = 0u;
-    std::uint32_t r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
-    if (!tryAllocSharedUploadRingAt(state.sharedUploadRingWritePos, r,
-                                    state.sharedUploadRingCapacity, allocSize, kGap, off, nextW)) {
+    auto loadConsumer = [&]() noexcept {
+      return __atomic_load_n(&hdr->consumerCursor, __ATOMIC_ACQUIRE);
+    };
+    auto allocRes = state.sharedUploadRingAlloc.tryAllocateCached(allocSize, loadConsumer);
+    if (!allocRes.ok) {
       if (activeLocks != 0u) {
         return false;
       }
@@ -1243,16 +1212,12 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
         }
       }
       (void)RequestSharedRingFlushForChild();
-      bool gotSpace = false;
       for (std::uint32_t iter = 0u; iter < 4096u; ++iter) {
         if (isFailStopped()) {
           return false;
         }
-        r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
-        if (tryAllocSharedUploadRingAt(state.sharedUploadRingWritePos, r,
-                                       state.sharedUploadRingCapacity, allocSize, kGap, off,
-                                       nextW)) {
-          gotSpace = true;
+        allocRes = state.sharedUploadRingAlloc.tryAllocateCached(allocSize, loadConsumer);
+        if (allocRes.ok) {
           break;
         }
         peCpuRelax();
@@ -1260,14 +1225,13 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
           std::this_thread::yield();
         }
       }
-      if (!gotSpace) {
+      if (!allocRes.ok) {
         return false;
       }
     }
-    state.sharedUploadRingWritePos = nextW;
     ++activeLocks;
-    outSrcOffset = off;
-    *outPtr = state.sharedUploadRingData + off;
+    outSrcOffset = allocRes.physOffset;
+    *outPtr = state.sharedUploadRingData + allocRes.physOffset;
     return true;
   }
   auto& stagedBuf = state.peStagedUploadBuf;
@@ -1310,9 +1274,10 @@ void D3D9DeviceImpl::CommitStagedDynamicForChild(const dxmt9::d3d9::pe::BufferRe
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto& state = *semanticRecorderState_;
-  const std::size_t boundCapacity = state.sharedUploadRingActive
-                                        ? static_cast<std::size_t>(state.sharedUploadRingCapacity)
-                                        : state.peStagedUploadSize;
+  const std::size_t boundCapacity =
+      state.sharedUploadRingActive
+          ? static_cast<std::size_t>(state.sharedUploadRingAlloc.capacity)
+          : state.peStagedUploadSize;
   auto& stagedRanges = state.peStagedUploadRanges;
   auto& activeLocks = state.peStagedActiveLocks;
   if (activeLocks > 0u) {
@@ -1422,9 +1387,8 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
       !state.sharedUploadRingData) {
     return false;
   }
-  constexpr std::uint32_t kGap = 64u;
   const std::uint32_t allocSize = (byteSize + 15u) & ~15u;
-  if (allocSize < byteSize || allocSize + kGap >= state.sharedUploadRingCapacity / 2u) {
+  if (allocSize < byteSize || allocSize >= state.sharedUploadRingAlloc.capacity / 2u) {
     return false;
   }
   auto* hdr = state.sharedUploadRingHeader;
@@ -1436,11 +1400,11 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
   if (isFailStopped()) {
     return false;
   }
-  std::uint32_t off = 0u;
-  std::uint32_t nextW = 0u;
-  std::uint32_t r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
-  if (!tryAllocSharedUploadRingAt(state.sharedUploadRingWritePos, r, state.sharedUploadRingCapacity,
-                                  allocSize, kGap, off, nextW)) {
+  auto loadConsumer = [&]() noexcept {
+    return __atomic_load_n(&hdr->consumerCursor, __ATOMIC_ACQUIRE);
+  };
+  auto allocRes = state.sharedUploadRingAlloc.tryAllocateCached(allocSize, loadConsumer);
+  if (!allocRes.ok) {
     if (state.peStagedActiveLocks != 0u) {
       return false;
     }
@@ -1452,15 +1416,12 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
       }
     }
     (void)RequestSharedRingFlushForChild();
-    bool gotSpace = false;
     for (std::uint32_t iter = 0u; iter < 4096u; ++iter) {
       if (isFailStopped()) {
         return false;
       }
-      r = __atomic_load_n(&hdr->consumerOffset, __ATOMIC_ACQUIRE);
-      if (tryAllocSharedUploadRingAt(state.sharedUploadRingWritePos, r,
-                                     state.sharedUploadRingCapacity, allocSize, kGap, off, nextW)) {
-        gotSpace = true;
+      allocRes = state.sharedUploadRingAlloc.tryAllocateCached(allocSize, loadConsumer);
+      if (allocRes.ok) {
         break;
       }
       peCpuRelax();
@@ -1468,14 +1429,13 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
         std::this_thread::yield();
       }
     }
-    if (!gotSpace) {
+    if (!allocRes.ok) {
       return false;
     }
   }
-  state.sharedUploadRingWritePos = nextW;
   ++state.peStagedActiveLocks;
-  outRingOffset = off;
-  *outPtr = state.sharedUploadRingData + off;
+  outRingOffset = allocRes.physOffset;
+  *outPtr = state.sharedUploadRingData + allocRes.physOffset;
   return true;
 }
 
@@ -1532,8 +1492,9 @@ HRESULT D3D9DeviceImpl::CommitPeTextureUmaUploadForChild(const dxmt9::d3d9::pe::
       return D3DERR_DEVICELOST;
     }
     const std::uint32_t activeLocks = state.peStagedActiveLocks;
-    const std::uint32_t producerArg =
-        (activeLocks == 0u) ? state.sharedUploadRingWritePos : 0xffffffffu;
+    const std::uint64_t producerArg =
+        (activeLocks == 0u) ? state.sharedUploadRingAlloc.writeCursor
+                            : dxmt9::d3d9::kSharedUploadNoAdvance;
     const auto sourceOrdinal = semanticOwner->nextSourceOrdinal();
     const auto recordOrdinal = semanticOwner->nextRecordOrdinal();
     if (semanticOwner->tryAppendUploadTextureSubresource(texture, subresource, ringOffset, byteSize,

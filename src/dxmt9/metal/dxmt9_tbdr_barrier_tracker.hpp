@@ -75,6 +75,8 @@ public:
     fenceSlotStages_.fill(cb_stage::None);
     clearActiveEncoderFenceMask();
     lastRenderReadEpoch_ = 0u;
+    lastRenderPassEpoch_ = 0u;
+    bufferPatchWriteEpoch_ = 0u;
     activePassReadStages_ = cb_stage::None;
     activeComputeHasWork_ = false;
     globalReadStages_ = cb_stage::None;
@@ -217,6 +219,12 @@ public:
       }
     }
 
+    // 3. Ordered GPU partial-patch buffer blit -> subsequent Vertex fetch RAW.
+    if (bufferPatchWriteEpoch_ > 0u) {
+      addUnwaited(plan, cb_stage::Vertex, cb_stage::Blit, bufferPatchWriteEpoch_,
+                  /*needsVis=*/true);
+    }
+
     advanceWaitedStages(plan);
     return plan;
   }
@@ -277,6 +285,34 @@ public:
     return plan;
   }
 
+  // Compute barrier before an inline GPU buffer partial-patch copy:
+  // - WAR against any prior render pass's Vertex stage reads of VBs/IBs.
+  // - WAW against any prior buffer partial-patch Blit write in this CB.
+  CbBarrierPlan planBufferPatchBlit() noexcept {
+    CbBarrierPlan plan{};
+    if (!anyFenceUpdated_ || currentEpoch_ == 0u) {
+      return plan;
+    }
+    if (lastRenderPassEpoch_ > 0u) {
+      addUnwaited(plan, cb_stage::Blit, cb_stage::Vertex, lastRenderPassEpoch_,
+                  /*needsVis=*/false);
+    }
+    if (bufferPatchWriteEpoch_ > 0u) {
+      addUnwaited(plan, cb_stage::Blit, cb_stage::Blit, bufferPatchWriteEpoch_,
+                  /*needsVis=*/true);
+    }
+    advanceWaitedStages(plan);
+    return plan;
+  }
+
+  void recordActiveComputeBufferPatch() noexcept {
+    const std::uint64_t targetEpoch = currentEpoch_ + 1u;
+    activeComputeHasWork_ = true;
+    anyFenceUpdated_ = true;
+    bufferPatchWriteEpoch_ = std::max(bufferPatchWriteEpoch_, targetEpoch);
+    latestWriteEpoch_[0] = std::max(latestWriteEpoch_[0], targetEpoch);
+  }
+
   // Record the completion of a render pass (immediately before endEncoding on
   // Metal 4 so the returned CbFenceUpdate can be encoded via updateFence:).
   // Advances currentEpoch_ so future dependent passes observe the writes/reads.
@@ -285,6 +321,7 @@ public:
                                  bool hasVertexSampledTex, bool emitFence = true) noexcept {
     ++currentEpoch_;
     anyFenceUpdated_ = true;
+    lastRenderPassEpoch_ = currentEpoch_;
     latestWriteEpoch_[2] = currentEpoch_;
     const bool hadVertexRead =
         hasVertexSampledTex || (activePassReadStages_ & cb_stage::Vertex) != 0u;
@@ -797,6 +834,8 @@ private:
   std::array<std::uint8_t, kFencePoolSize> fenceSlotStages_{};
   std::array<std::array<std::uint64_t, 2>, kNumStages> activeEncoderFenceMask_{};
   std::uint64_t lastRenderReadEpoch_ = 0u;
+  std::uint64_t lastRenderPassEpoch_ = 0u;
+  std::uint64_t bufferPatchWriteEpoch_ = 0u;
   std::uint8_t activePassReadStages_ = cb_stage::None;
   std::uint8_t globalReadStages_ = cb_stage::None;
   static constexpr std::size_t kMaxCommittedCbHistory = 32u;

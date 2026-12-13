@@ -213,10 +213,25 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
         if (!flushClear()) return false;
         if (!ops.encodeUmaTextureUploads(upload)) return false;
       }
-      if (!upload.deferConsumerAdvanceToGpu && upload.advanceConsumerOffset < upload.ringCapacity &&
-          upload.ringHeader) {
-        __atomic_store_n(&upload.ringHeader->consumerOffset, upload.advanceConsumerOffset,
-                         __ATOMIC_RELEASE);
+      if (upload.deferConsumerAdvanceToGpu &&
+          upload.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance &&
+          upload.consumerTracker) {
+        upload.consumerTracker->noteDeferredUpload(upload.advanceConsumerCursor);
+      } else if (!upload.deferConsumerAdvanceToGpu &&
+                 upload.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance &&
+                 upload.ringHeader) {
+        if (upload.consumerTracker) {
+          upload.consumerTracker->completeNonDeferredUpload(upload.advanceConsumerCursor,
+                                                            upload.ringHeader);
+        } else {
+          std::uint64_t prev =
+              __atomic_load_n(&upload.ringHeader->consumerCursor, __ATOMIC_RELAXED);
+          while (upload.advanceConsumerCursor > prev &&
+                 !__atomic_compare_exchange_n(&upload.ringHeader->consumerCursor, &prev,
+                                              upload.advanceConsumerCursor, /*weak=*/true,
+                                              __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+          }
+        }
       }
     } else if (kind == DirectWireOpcodeClass::ApplyState || kind == DirectWireOpcodeClass::Draw) {
       const auto draw = load<D9CCommandChunkWireDrawHeader>(payload.data());

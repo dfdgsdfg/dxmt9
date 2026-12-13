@@ -13,6 +13,7 @@
 #include "device_c_chunk_registry.hpp"
 #include "device_c_dense_table.hpp"
 #include "device_c_warm_pin_cache.hpp"
+#include "d3d9_shared_upload_ring.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
 #include "tracing/dxmt9_trace.hpp"
 
@@ -206,6 +207,7 @@ struct D9CSharedUploadRingStorage {
   std::uint64_t metalBufferHandle = 0u;
   std::uint64_t metalGpuAddress = 0u;
   std::shared_ptr<void> metalBufferOwner;
+  dxmt9::d3d9::SharedUploadRingConsumerTracker consumerTracker;
 };
 
 struct D9CSharedConstRingStorage {
@@ -529,7 +531,10 @@ struct D9CBuffer {
   // Admission is decided once before the unlock mutates backing storage.
   bool mutationOffloadPlanned = false;
   bool directUmaManagedLock = false;
+  bool managedPartialPatchActive = false;
   dxmt9::d3d9::devicec::Low4GBRemap managedUmaRemap{};
+  dxmt9::d3d9::devicec::Low4GBAllocation managedPartialPatchLow4{};
+  std::vector<std::uint8_t> managedPartialPatchHeap{};
   std::array<dxmt9::d3d9::devicec::Low4GBRemap, D9C_BUFFER_DIRECT_RING_MAX_SLABS>
       directRingRemaps{};
   std::array<std::uint64_t, D9C_BUFFER_DIRECT_RING_MAX_SLABS> directRingSlabAddrs{};
@@ -717,7 +722,7 @@ bool drainDirectQueue(D9CDevice* device);
 struct SharedUploadChunkRecordInput {
   const D9CBufferRangeUpload* ranges = nullptr;
   std::uint32_t rangeCount = 0u;
-  std::uint32_t newProducerOffset = 0xffffffffu;
+  std::uint64_t newProducerCursor = dxmt9::d3d9::kSharedUploadNoAdvance;
   std::uint32_t recordIndex = 0u;
   std::span<const std::uint8_t> zeroCopyEligible{};
 };

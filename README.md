@@ -26,7 +26,7 @@ unix side replays them into Metal command buffers and presents through
 D3D9 → Vulkan → Metal.
 - **Formally verified concurrency.** The concurrency-sensitive
 subsystems — command queue, resource lifetime, encoder lifecycle,
-present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 84 TLA+ safety models (303 TLC configs)
+present pacing, bridge wire protocol, Metal 4 allocator sync, TBDR subpass fusion — are modeled in 85 TLA+ safety models (308 TLC configs)
 checked with TLC on every test run. Debug builds assert the same
 invariants at runtime.
 - **Data-oriented hot paths.** Draw/state/bridge paths use flat records
@@ -155,15 +155,15 @@ build from source, see [docs/build.md](docs/build.md).
 
 ## Formal verification
 
-The concurrency-sensitive parts of the backend are specified in 84 TLA+
-safety modules (303 TLC model configs: 84 safety, 4 progress, 215 negative-control
+The concurrency-sensitive parts of the backend are specified in 85 TLA+
+safety modules (308 TLC model configs: 85 safety, 4 progress, 219 negative-control
 counterexamples) under [`specs/verification/tla/`](specs/verification/tla/):
 
 
 | Area                           | Key Specs                                                                                                                                                                                                                                            |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Command queue &amp; encoding   | `CommandQueue`, `EncoderLifecycle`, `DirectWireEncodeLifecycle`, `DirectWireStateRefinement`, `ChunkPassDagRefinement`, `CrossChunkRenderGraph`, `RenderPassLoadAndMemoryless`, `MultiSubpassTbdrFusion`, `LiveSubpassTileRewriteAndHoistExecution` |
-| Shared rings &amp; transport   | `SharedCommandRing`, `SharedCommandRingDoorbell`, `SharedUploadRing`, `UmaConstRingDirectBind`, `SharedQueryTable`, `DirectRingPayloadAndUploadCommit`, `SurfaceUploadRing`, `DirectDynamicSlabRingAndConstBuckets`                                  |
+| Shared rings &amp; transport   | `SharedCommandRing`, `SharedCommandRingDoorbell`, `SharedUploadRing`, `UmaConstRingDirectBind`, `PackedSuballocTrimAndUploadCursor`, `SharedQueryTable`, `DirectRingPayloadAndUploadCommit`, `SurfaceUploadRing`, `DirectDynamicSlabRingAndConstBuckets` |
 | Resource &amp; buffer lifetime | `ResourceLifetime`, `BufferBackingVersioning`, `HeapUntrackedAndMirrorDedup`, `LockFreeHandleCache`, `ZeroCopyManagedUmaAndLockSplit`, `InlineTextureStaging`, `EncodeInitResidencyAndCompletionPool`                                                |
 | Present &amp; Metal 4 sync     | `PresentFrameLatency`, `DrawableToken`, `PresentIdAba`, `PresentCbSplit`, `Metal4CommandAllocatorAndSync`, `Metal4PassFenceAndVisibility`, `SpscQueuePagedArenaAndCommitOptsPool`                                                                    |
 | Shader &amp; PSO pipeline      | `UnifiedShaderIrPipeline`, `ShaderDualBackendCache`, `DirectAirDefaultPromotionAndTileInput`, `AsyncPsoPrefetch`, `VsConstantBankSplit`, `FunctionConstantSpecialization`                                                                            |

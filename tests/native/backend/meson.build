@@ -824,3 +824,26 @@ test('dxmt9-pe-const-cut-and-uma-ring-prop-spec',
      env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
      is_parallel: false,
      timeout: 60)
+
+packed_ring_trim_upload_cursor_prop_spec = executable(
+  'dxmt9-packed-ring-trim-upload-cursor-prop-spec',
+  'packed_ring_trim_upload_cursor_prop_spec.mm',
+  objcpp_args: ['-fobjc-arc'],
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_d3d9_internal_inc,
+    dxmt9_runtime_internal_inc,
+  ],
+  dependencies: [
+    dxmt9_dep,
+    dxmt9_frontend_dep,
+    dxmt9_winemetal_dep,
+    dependency('appleframeworks', modules: ['Foundation', 'Metal']),
+  ],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-packed-ring-trim-upload-cursor-prop-spec',
+     packed_ring_trim_upload_cursor_prop_spec,
+     env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
+     is_parallel: false,
+     timeout: 60)

@@ -1343,7 +1343,7 @@
   }
 
   bool tryAppendCommitSharedUploadRanges(std::span<const D9CBufferRangeUpload> ranges,
-                                         std::uint32_t newProducerOffset,
+                                         std::uint64_t newProducerCursor,
                                          std::uint64_t sourceOrdinal,
                                          std::uint64_t recordOrdinal) noexcept {
     lastAdmissionFailure_ = AdmissionFailure::None;
@@ -1408,7 +1408,8 @@
     }
     const D9CCommandRecordCommitSharedUploadRanges wireHeader{
         .rangeCount = static_cast<std::uint32_t>(ranges.size()),
-        .newProducerOffset = newProducerOffset,
+        .reserved0 = 0u,
+        .newProducerCursor = newProducerCursor,
     };
     std::memcpy(base + aligned, &wireHeader, sizeof(wireHeader));
     std::memcpy(base + aligned + sizeof(wireHeader), ranges.data(),
@@ -1440,7 +1441,7 @@
   bool tryAppendUploadTextureSubresource(const TextureRef& tex, std::uint32_t subresource,
                                          std::uint32_t ringOffset, std::uint32_t byteSize,
                                          std::uint32_t rowPitch, std::uint32_t width,
-                                         std::uint32_t height, std::uint32_t newProducerOffset,
+                                         std::uint32_t height, std::uint64_t newProducerCursor,
                                          std::uint64_t sourceOrdinal,
                                          std::uint64_t recordOrdinal) noexcept {
     lastAdmissionFailure_ = AdmissionFailure::None;
@@ -1518,7 +1519,8 @@
         .rowPitch = rowPitch,
         .width = width,
         .height = height,
-        .newProducerOffset = newProducerOffset,
+        .reserved0 = 0u,
+        .newProducerCursor = newProducerCursor,
     };
     std::memcpy(base + aligned, &wireRec, sizeof(wireRec));
     storage_->wireRecords[recordCount_] = {

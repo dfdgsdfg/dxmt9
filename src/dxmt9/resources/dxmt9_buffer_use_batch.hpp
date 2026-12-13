@@ -18,6 +18,7 @@ namespace dxmt9::resources {
 struct BufferUseStamp {
   core::Handle handle{};
   std::uint64_t backing = 0;
+  std::uint64_t subOffset = 0;
 
   friend constexpr bool operator==(const BufferUseStamp&, const BufferUseStamp&) = default;
 };
@@ -58,8 +59,8 @@ public:
     return true;
   }
 
-  bool append(core::Handle handle, std::uint64_t backing) noexcept {
-    return append(BufferUseStamp{.handle = handle, .backing = backing});
+  bool append(core::Handle handle, std::uint64_t backing, std::uint64_t subOffset = 0u) noexcept {
+    return append(BufferUseStamp{.handle = handle, .backing = backing, .subOffset = subOffset});
   }
 
   void clear() noexcept { count_ = 0; }

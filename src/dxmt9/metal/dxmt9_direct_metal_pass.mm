@@ -25,6 +25,7 @@ MetalDirectBackendOps::~MetalDirectBackendOps() {
   reusableAuxPassDesc4_.reset();
   auto& residency = queue_.residencySet();
   unpinInlineStagingResidency(residency, cbInlineStagingCopies_);
+  cbCompletionTokens_.clear();
   auto untrackBuf = [&](obj_handle_t h) {
     if (h) residency.removeAllocation(h);
   };
