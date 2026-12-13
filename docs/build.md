@@ -6,7 +6,8 @@ see the installation section of the top-level [README](../README.md).
 
 ## Prerequisites
 
-**macOS with Xcode Command Line Tools:**
+**Apple Silicon Mac with macOS 26 (Tahoe) or newer and Xcode Command Line Tools**
+(Metal 4 SDK headers required):
 
 ```sh
 xcode-select --install
@@ -25,7 +26,7 @@ This installs system and bootstrap tools:
 | `meson` + `ninja` | Build system |
 | `ripgrep` | Fast repository/script helper searches |
 | `mise` | Optional manager for the pinned uv version and project tasks/environment |
-| `llvm` | C++20 / ObjC++ compiler and `clang-tidy` |
+| `llvm` | C++23 / ObjC++ compiler and `clang-tidy` |
 | `clang-format` | Source formatter |
 | `temurin`, `tla+-toolbox` (casks) | Java runtime and TLC model checker for formal verification |
 | `msitools`, `winetricks` | Optional Wine experiment helpers |
@@ -281,7 +282,10 @@ Known unsupported host:
 
 ### Install Lane 1: Wine Runtime Builtin
 
-For Heroic's bundled Wine, use the installer helper:
+For a compatible `WINE_ROOT` (such as Sikarugir `sikarugir-cx-24.0.7` or
+self-built Wine with the macdrv symbol-export patch — note that Heroic / Gcenx
+Wine builds strip `winemac.so` and are unsupported per
+[README.md](../README.md#requirements)), use the installer helper:
 
 ```sh
 bash scripts/install/install_heroic_wine.sh \
@@ -319,13 +323,7 @@ WINEDLLOVERRIDES="d3d9=b" \
 "$WINE_ROOT/bin/wine" game.exe
 ```
 
-For 32-bit D3D9 games under Heroic, the game's config must also enable WoW64:
-
-```json
-{
-  "enableWoW64": true
-}
-```
+Running 32-bit D3D9 games requires a WoW64-enabled Wine runtime and prefix.
 
 ### Install Lane 2: Native App-Local
 
@@ -372,9 +370,10 @@ Do not use `WINEDLLOVERRIDES="d3d9=b"` for app-local mode; it bypasses the
 
 ## Verify TLA+ Specs
 
-The concurrency-sensitive subsystems are formally verified with TLC —
-20 modules under `specs/verification/tla/` (see the README's formal
-verification section for the full list):
+The concurrency-sensitive subsystems are formally verified with TLC under
+`specs/verification/tla/` (see
+[specs/verification/spec.md](../specs/verification/spec.md) for the active
+inventory):
 
 ```sh
 TLA2TOOLS_JAR="/Applications/TLA+ Toolbox.app/Contents/Eclipse/tla2tools.jar" \
@@ -402,12 +401,13 @@ tests/           Regression and conformance suites
   integration/   Wine/WSI end-to-end smoke tests
   fixtures/      Static test fixtures
 specs/           Specifications and formal verification
-  core/          D3D9 COM requirements and design
-  backend/       Metal translation requirements and design
+  architecture/  Project-wide architecture, DOD, and provenance contracts
+  backend/       Metal 4 translation, DirectWireEncode, pass lowering, and lifetime
+  configuration/ Runtime configuration file, precedence, and log/cache specs
+  d3d9/          D3D9 COM, caps, formats, shader IR/AIR, and WSI contracts
   deploy/        Wine runtime and native app-local deployment specs
-  verification/  TLA+ specs (20 modules: command queue, resource
-                 lifetime, present pacing, wire protocol, ...) + .cfg
-                 model files
+  verification/  TLA+ specs (command queue, resource lifetime, present pacing,
+                 wire protocol, Metal 4 sync, ...) + .cfg model files
   gap.md         Spec–implementation gap tracker
 scripts/         Purpose-organized helper scripts; see scripts/README.md
                  (codegen, check, build_apps, run_apps, run_suites, install,

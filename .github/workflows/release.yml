@@ -2,11 +2,13 @@ name: Release
 
 # Builds the native app-local package (DXVK-style: PE x64 + x86 DLLs and
 # the x86_64 Wine unixlib provider) and publishes it as a GitHub Release
-# on version tags. See docs/build.md for the underlying build lanes.
+# on version tags (plus manual workflow_dispatch dry-runs).
+# See docs/build.md for the underlying build lanes.
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 env:
   LLVM_MINGW_VERSION: '20260324'
@@ -18,10 +20,25 @@ permissions:
 jobs:
   app-local-package:
     name: Build + publish app-local package
-    runs-on: macos-15
+    # Metal 4 SDK headers (MTLGPUFamilyMetal4, MTL4*) require macOS 26+.
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            ver="${tag#v}"
+          else
+            short_sha="${GITHUB_SHA::7}"
+            tag="dev-${short_sha}"
+            ver="${tag}"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
 
       - uses: jdx/mise-action@v3
         with:
@@ -52,7 +69,7 @@ jobs:
       - name: Add llvm-mingw to PATH
         run: echo "$HOME/llvm-mingw/bin" >> "$GITHUB_PATH"
 
-      # --- Wine runtime (link libraries for winemetal.so) ---
+      # --- Wine runtime (link libraries for winemetal_dxmt9.so) ---
       - name: Cache Wine runtime
         id: cache-wine
         uses: actions/cache@v4
@@ -67,11 +84,13 @@ jobs:
             --engine "$SIKARUGIR_ENGINE" \
             --target-id "$SIKARUGIR_ENGINE"
 
-      # --- Build the three app-local artifacts ---
+      # --- Build the three app-local artifacts (release mode) ---
       - name: Build x64 PE DLLs (app-local)
         run: |
           meson setup build-win32-x64 \
             --cross-file cross/x86_64-windows.ini \
+            --buildtype=release \
+            -Ddxmt9_bridge_perf_counters=false \
             -Dwine_builtin_dll=false
           meson compile -C build-win32-x64
 
@@ -79,6 +98,8 @@ jobs:
         run: |
           meson setup build-win32-x86 \
             --cross-file cross/i686-windows.ini \
+            --buildtype=release \
+            -Ddxmt9_bridge_perf_counters=false \
             -Dwine_builtin_dll=false
           meson compile -C build-win32-x86
 
@@ -86,6 +107,8 @@ jobs:
         run: |
           meson setup build-x86_64-builtin \
             --native-file cross/x86_64-macos.ini \
+            --buildtype=release \
+            -Ddxmt9_bridge_perf_counters=false \
             -Dwine_install_path="$GITHUB_WORKSPACE/experiments/wine/$SIKARUGIR_ENGINE"
           meson compile -C build-x86_64-builtin
 
@@ -93,18 +116,29 @@ jobs:
       - name: Package app-local
         run: |
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
+            --version "${{ steps.version.outputs.version }}" \
             --output-dir dist/dxmt9-app-local
 
       - name: Create tarball
         id: tarball
         run: |
-          name="dxmt9-app-local-${GITHUB_REF_NAME}"
+          name="dxmt9-app-local-${{ steps.version.outputs.tag }}"
           mv dist/dxmt9-app-local "dist/${name}"
           tar -czf "dist/${name}.tar.gz" -C dist "${name}"
           (cd dist && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256")
           echo "name=${name}" >> "$GITHUB_OUTPUT"
 
+      - name: Upload workflow artifact (dry-run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.tarball.outputs.name }}
+          path: |
+            dist/${{ steps.tarball.outputs.name }}.tar.gz
+            dist/${{ steps.tarball.outputs.name }}.tar.gz.sha256
+
       - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

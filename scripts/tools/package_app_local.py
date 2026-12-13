@@ -129,6 +129,7 @@ def build_manifest(
     lanes: list[PeLane],
     unix_build_dir: Path,
     unix_arch: str,
+    version: str = "0.1.0",
 ) -> dict[str, Any]:
     abi_hash = bridge_abi_hash([
         lane.build_dir.parent / "dxmt9_bridge_ops.generated.h" for lane in lanes
@@ -156,7 +157,7 @@ def build_manifest(
     return {
         "schema": 1,
         "mode": "app-local",
-        "version": "0.1.0",
+        "version": version,
         "bridge_abi_hash": abi_hash,
         "provider_schema": "dxmt9-winemetal-v1",
         "has_wow64_unix_call_table": binary_contains(unix_provider_path, b"__wine_unix_call_wow64_funcs"),
@@ -181,6 +182,11 @@ def parse_args() -> argparse.Namespace:
         choices=("x64", "x86", "both"),
         default="both",
         help="PE architecture variants to package.",
+    )
+    parser.add_argument(
+        "--version",
+        default="0.1.0",
+        help="Version string recorded in dxmt9-deploy.json.",
     )
     parser.add_argument("--clean", action="store_true", help="Remove output directory first.")
     return parser.parse_args()
@@ -216,6 +222,7 @@ def main() -> int:
         lanes=lanes,
         unix_build_dir=args.unix_build_dir.resolve(),
         unix_arch=args.unix_arch,
+        version=args.version,
     )
     manifest_path = output_dir / "dxmt9-deploy.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
