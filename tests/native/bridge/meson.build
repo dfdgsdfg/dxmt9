@@ -169,7 +169,6 @@ pe_recorder_fault_matrix_spec = executable(
   'pe_recorder_fault_matrix_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src'),
     dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
@@ -199,7 +198,6 @@ bridge_ops_spec = executable(
   include_directories: [
     dxmt9_inc,
     bridge_gen_inc,
-    include_directories('../../../src'),
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
@@ -237,7 +235,6 @@ bridge_marshalling_value_spec = executable(
   include_directories: [
     dxmt9_inc,
     bridge_gen_inc,
-    include_directories('../../../src'),
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
@@ -254,7 +251,6 @@ texture_lock_shadow_spec = executable(
   'texture_lock_shadow_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    include_directories('../../../src'),
     dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
@@ -430,7 +426,7 @@ test('dxmt9-draw-parent-completion-spec', draw_parent_completion_spec)
 
 tracing_batch_spec = executable(
   'dxmt9-tracing-batch-spec', 'tracing_batch_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
 )
 test('dxmt9-tracing-batch-spec', tracing_batch_spec)
 

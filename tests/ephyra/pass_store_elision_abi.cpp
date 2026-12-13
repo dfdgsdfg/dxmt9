@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "pass_store_elision_abi.h"
-#include "../../src/dxmt9/metal/dxmt9_pass_store_elision.hpp"
+#include "metal/dxmt9_pass_store_elision.hpp"
 
 #include <array>
 #include <cstddef>

@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/tracing/artifact.hpp"
+#include "tracing/artifact.hpp"
 
 #include <cassert>
 #include <filesystem>

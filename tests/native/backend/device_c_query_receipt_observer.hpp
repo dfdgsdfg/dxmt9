@@ -1,7 +1,7 @@
 #pragma once
 
 #include "log/log.hpp"
-#include "../dxmt9/observations/snapshot_sink.hpp"
+#include "observations/snapshot_sink.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>

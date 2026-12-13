@@ -24,7 +24,7 @@ test('dxmt9-ephyra-v2-validator-smoke', v2_smoke)
 direct_state = shared_library(
   'dxmt9_ephyra_direct_state',
   ['direct_state_abi.cpp', '../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp'],
-  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -42,7 +42,7 @@ direct_encoder = shared_library(
   'dxmt9_ephyra_direct_encoder',
   ['direct_encoder_abi.cpp', '../../src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp',
    '../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp', '../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp'],
-  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   dependencies: dxmt9_util_dep,
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
@@ -63,7 +63,7 @@ test('dxmt9-ephyra-direct-encoder-smoke', encoder_smoke)
 direct_binding_shadow = shared_library(
   'dxmt9_ephyra_direct_binding_shadow',
   ['direct_binding_shadow_abi.cpp'],
-  include_directories: [dxmt9_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -86,7 +86,7 @@ test('dxmt9-ephyra-direct-binding-shadow-smoke', shadow_smoke)
 buffer_rename_ring = shared_library(
   'dxmt9_ephyra_buffer_rename_ring',
   ['buffer_rename_ring_abi.cpp'],
-  include_directories: [dxmt9_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -110,7 +110,7 @@ pass_store_elision = shared_library(
   'dxmt9_ephyra_pass_store_elision',
   ['pass_store_elision_abi.cpp', '../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
    '../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp'],
-  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,
@@ -135,7 +135,6 @@ pe_recorder_stateblock = shared_library(
   ['pe_recorder_stateblock_abi.cpp'],
   include_directories: [
     dxmt9_inc,
-    include_directories('../../src'),
     dxmt9_d3d9_internal_inc,
   ],
   dependencies: [dxmt9_util_dep],
@@ -161,7 +160,7 @@ test('dxmt9-ephyra-pe-recorder-stateblock-smoke', pe_sb_smoke)
 query_lifecycle = shared_library(
   'dxmt9_ephyra_query_lifecycle',
   ['query_lifecycle_abi.cpp'],
-  include_directories: [dxmt9_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],
   install: false,

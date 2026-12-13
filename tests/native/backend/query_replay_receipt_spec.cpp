@@ -1,4 +1,4 @@
-#include "../../../include/dxmt9/query_replay_receipt.hpp"
+#include "dxmt9/query_replay_receipt.hpp"
 
 #include <cstdint>
 #include <iostream>

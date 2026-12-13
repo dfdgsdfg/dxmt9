@@ -1,5 +1,5 @@
-#include "../../../src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_d3d9_bytecode.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
 
 #include <array>
 #include <cstdlib>

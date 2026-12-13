@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "buffer_rename_ring_abi.h"
-#include "../../src/dxmt9/resources/dxmt9_buffer_rename_ring.hpp"
+#include "resources/dxmt9_buffer_rename_ring.hpp"
 
 #include <array>
 #include <cstddef>

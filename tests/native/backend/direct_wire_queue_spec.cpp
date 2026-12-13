@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/metal/dxmt9_direct_encode_queue.hpp"
+#include "metal/dxmt9_direct_encode_queue.hpp"
 
 #include <atomic>
 #include <cstdio>

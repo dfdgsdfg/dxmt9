@@ -1,17 +1,17 @@
-#include "../../../src/dxmt9/tracing/dxmt9_trace.hpp"
-#include "../../../src/dxmt9/tracing/config.hpp"
+#include "tracing/dxmt9_trace.hpp"
+#include "tracing/config.hpp"
 
 #include "device_c_query_receipt_observer.hpp"
-#include "../../../src/dxmt9/perf/perf_snapshot.hpp"
+#include "perf/perf_snapshot.hpp"
 
-#include "../../../src/dxmt9/observations/diagnostic_sink.hpp"
-#include "../../../src/dxmt9/observations/endpoint.hpp"
-#include "../../../src/dxmt9/perf/dxmt9_perf_counters_internal.hpp"
+#include "observations/diagnostic_sink.hpp"
+#include "observations/endpoint.hpp"
+#include "perf/dxmt9_perf_counters_internal.hpp"
 #include "dxmt9/device_c.h"
-#include "../../../src/dxmt9/perf/dxmt9_queue.hpp"
-#include "../../../src/dxmt9/perf/dxmt9_query_timeline_observer.hpp"
+#include "perf/dxmt9_queue.hpp"
+#include "perf/dxmt9_query_timeline_observer.hpp"
 #include "device_c_query_drain_observer.hpp"
-#include "../../../src/util/diagnostic_file.hpp"
+#include "diagnostic_file.hpp"
 #include <CommonCrypto/CommonDigest.h>
 #include <mach/mach_time.h>
 

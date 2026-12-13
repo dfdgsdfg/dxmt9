@@ -1,6 +1,6 @@
 #include "core_spec_fixtures.hpp"
-#include "../../../src/dxmt9/pipeline/dxmt9_pipeline_cache.hpp"
-#include "../../../src/dxmt9/shader/dxmt9_ffp_shaders.hpp"
+#include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "shader/dxmt9_ffp_shaders.hpp"
 
 #include <memory>
 

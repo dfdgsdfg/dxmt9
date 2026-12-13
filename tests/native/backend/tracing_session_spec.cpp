@@ -1,7 +1,7 @@
-#include "../../../src/dxmt9/tracing/dxmt9_trace.hpp"
-#include "../../../src/dxmt9/tracing/dxmt9_trace_bindings.hpp"
-#include "../../../src/dxmt9/tracing/config.hpp"
-#include "../../../src/dxmt9/observations/snapshot_sink.hpp"
+#include "tracing/dxmt9_trace.hpp"
+#include "tracing/dxmt9_trace_bindings.hpp"
+#include "tracing/config.hpp"
+#include "observations/snapshot_sink.hpp"
 
 #include <CommonCrypto/CommonDigest.h>
 

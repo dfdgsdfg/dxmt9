@@ -1,5 +1,5 @@
 #include "dxmt9/query_fence.hpp"
-#include "../../../src/dxmt9/metal/dxmt9_query_policy.hpp"
+#include "metal/dxmt9_query_policy.hpp"
 #include <cassert>
 #include <cstdlib>
 #include <initializer_list>

@@ -1,4 +1,4 @@
-#include "../../../src/d3d9/pe/d3d9_pe_const_shadow.hpp"
+#include "pe/d3d9_pe_const_shadow.hpp"
 
 #include <algorithm>
 #include <array>

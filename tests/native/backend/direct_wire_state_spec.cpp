@@ -1,6 +1,6 @@
-#include "../../../src/dxmt9/metal/dxmt9_direct_encode_state.hpp"
-#include "../../../src/dxmt9/metal/dxmt9_direct_binding_shadow.hpp"
-#include "../../../src/d3d9/wire/device_c_chunk_schema.hpp"
+#include "metal/dxmt9_direct_encode_state.hpp"
+#include "metal/dxmt9_direct_binding_shadow.hpp"
+#include "wire/device_c_chunk_schema.hpp"
 
 #include <array>
 #include <bit>

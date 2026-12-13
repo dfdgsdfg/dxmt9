@@ -1,4 +1,4 @@
-#include "../../../src/dxmt9/shader/dxmt9_d3d9_bytecode.hpp"
+#include "shader/dxmt9_d3d9_bytecode.hpp"
 
 #include <bit>
 #include <cstdio>

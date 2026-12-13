@@ -1,5 +1,5 @@
-#include "../../../src/dxmt9/perf/dxmt9_upload_arena_lock_diag.hpp"
-#include "../../../src/dxmt9/resources/dxmt9_resource_pool.hpp"
+#include "perf/dxmt9_upload_arena_lock_diag.hpp"
+#include "resources/dxmt9_resource_pool.hpp"
 
 #include <cassert>
 #include <stdexcept>

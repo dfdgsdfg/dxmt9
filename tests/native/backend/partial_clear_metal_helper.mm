@@ -5,7 +5,7 @@
 
 #import <Metal/Metal.h>
 
-#include "../../../src/dxmt9/metal_base/dxmt9_metal_types.h"
+#include "metal_base/dxmt9_metal_types.h"
 
 #include <cstdint>
 #include <cstring>

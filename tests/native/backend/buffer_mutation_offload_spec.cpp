@@ -68,7 +68,7 @@
 // (`specs/backend/buffer-mutation-offload/gap.md`) — nor that Metal, byte
 // layout, or the staged-byte budget behave as assumed.
 
-#include "../../../src/dxmt9/resources/dxmt9_mutation_offload_predicates.hpp"
+#include "resources/dxmt9_mutation_offload_predicates.hpp"
 
 #include <array>
 #include <cstddef>

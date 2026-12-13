@@ -102,7 +102,7 @@ subdir('native/bridge')
 shader_runner = executable(
   'shader_runner_dxmt9',
   'shader_runner/shader_runner_dxmt9.cpp',
-  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )

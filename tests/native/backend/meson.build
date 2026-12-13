@@ -22,7 +22,7 @@ test('dxmt9-pass-lowering-differential-oracle-spec', pass_lowering_differential_
 
 direct_wire_metal_lifecycle_spec = executable(
   'dxmt9-direct-wire-metal-lifecycle-spec', 'direct_wire_metal_lifecycle_spec.mm',
-  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_winemetal_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
   link_args: dxmt9_test_link_args,
@@ -36,7 +36,7 @@ direct_wire_encode_spec = executable(
   '../../../src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
-  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   dependencies: dxmt9_util_dep,
 )
 test('dxmt9-direct-wire-encode-spec', direct_wire_encode_spec)
@@ -45,7 +45,7 @@ direct_wire_queue_spec = executable(
   'dxmt9-direct-wire-queue-spec', 'direct_wire_queue_spec.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_encode_queue.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dependency('threads'), dxmt9_trace_dep],
 )
 test('dxmt9-direct-wire-queue-spec', direct_wire_queue_spec)
@@ -53,26 +53,26 @@ test('dxmt9-direct-wire-queue-spec', direct_wire_queue_spec)
 direct_wire_storage_spec = executable(
   'dxmt9-direct-wire-storage-spec', 'direct_wire_storage_spec.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
 )
 test('dxmt9-direct-wire-storage-spec', direct_wire_storage_spec)
 
 direct_wire_state_spec = executable(
   'dxmt9-direct-wire-state-spec', 'direct_wire_state_spec.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
-  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_internal_inc, dxmt9_runtime_root_inc],
 )
 test('dxmt9-direct-wire-state-spec', direct_wire_state_spec)
 
 direct_wire_predicates_spec = executable(
   'dxmt9-direct-wire-predicates-spec', 'direct_wire_predicates_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
 )
 test('dxmt9-direct-wire-predicates-spec', direct_wire_predicates_spec)
 
 query_covered_pending_spec = executable(
   'dxmt9-query-covered-pending-spec', 'query_covered_pending_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
 )
 test('dxmt9-query-covered-pending-spec', query_covered_pending_spec,
      env: dxmt9_native_test_env)
@@ -82,7 +82,7 @@ test('dxmt9-query-covered-pending-sync-disabled-spec', query_covered_pending_spe
 
 query_receipt_observer_spec = executable(
   'dxmt9-query-receipt-observer-spec', 'query_receipt_observer_spec.cpp',
-  include_directories: dxmt9_inc, dependencies: [dxmt9_util_dep, dxmt9_trace_dep, dxmt9_winemetal_dep],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc], dependencies: [dxmt9_util_dep, dxmt9_trace_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-query-receipt-observer-spec', query_receipt_observer_spec,
@@ -112,7 +112,7 @@ test('dxmt9-query-bridge-poll-observer-spec', query_bridge_poll_observer_spec,
 
 query_timeline_observer_spec = executable(
   'dxmt9-query-timeline-observer-spec', 'query_timeline_observer_spec.cpp',
-  include_directories: dxmt9_inc, dependencies: dxmt9_util_dep,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc], dependencies: dxmt9_util_dep,
 )
 test('dxmt9-query-timeline-observer-spec', query_timeline_observer_spec,
      env: dxmt9_native_test_env)
@@ -135,7 +135,7 @@ metal_shader_compile_profile_spec = executable(
   'dxmt9-metal-shader-compile-profile-spec',
   'metal_shader_compile_profile_spec.mm',
   objcpp_args: ['-fobjc-arc'],
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_winemetal_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
   link_args: dxmt9_test_link_args,
@@ -149,7 +149,7 @@ partial_clear_spec = executable(
   'dxmt9-partial-clear-spec',
   ['partial_clear_spec.cpp', 'partial_clear_metal_helper.mm'],
   objcpp_args: ['-fobjc-arc'],
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [
     dxmt9_dep,
     dxmt9_frontend_dep,
@@ -176,7 +176,7 @@ test('dxmt9-ffp-key-determinism-spec', ffp_key_determinism_spec,
 ffp_triadic_msl_spec = executable(
   'dxmt9-ffp-triadic-msl-spec',
   'ffp_triadic_msl_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -186,7 +186,7 @@ test('dxmt9-ffp-triadic-msl-spec', ffp_triadic_msl_spec,
 present_acquire_policy_spec = executable(
   'dxmt9-present-acquire-policy-spec',
   'present_acquire_policy_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -196,7 +196,7 @@ test('dxmt9-present-acquire-policy-spec', present_acquire_policy_spec,
 drawable_token_spec = executable(
   'dxmt9-drawable-token-spec',
   'drawable_token_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -206,7 +206,7 @@ test('dxmt9-drawable-token-spec', drawable_token_spec,
 present_boundary_policy_spec = executable(
   'dxmt9-present-boundary-policy-spec',
   'present_boundary_policy_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -216,7 +216,7 @@ test('dxmt9-present-boundary-policy-spec', present_boundary_policy_spec,
 present_disable_vsync_spec = executable(
   'dxmt9-present-disable-vsync-spec',
   'present_disable_vsync_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -226,7 +226,7 @@ test('dxmt9-present-disable-vsync-spec', present_disable_vsync_spec,
 archive_prewarm_spec = executable(
   'dxmt9-archive-prewarm-spec',
   'archive_prewarm_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -236,7 +236,7 @@ test('dxmt9-archive-prewarm-spec', archive_prewarm_spec,
 pso_cache_diagnostics_spec = executable(
   'dxmt9-pso-cache-diagnostics-spec',
   'pso_cache_diagnostics_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -246,7 +246,7 @@ test('dxmt9-pso-cache-diagnostics-spec', pso_cache_diagnostics_spec,
 blend_op_family_spec = executable(
   'dxmt9-blend-op-family-spec',
   'blend_op_family_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -255,7 +255,7 @@ test('dxmt9-blend-op-family-spec', blend_op_family_spec)
 resource_lifetime_spec = executable(
   'dxmt9-resource-lifetime-spec',
   'resource_lifetime_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -292,7 +292,7 @@ test('dxmt9-sampler-implicit-lod-metal-spec',
 wmt_generate_mipmaps_metal_spec = executable(
   'dxmt9-wmt-generate-mipmaps-metal-spec',
   'wmt_generate_mipmaps_metal_spec.mm',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [
     dxmt9_dep,
     dxmt9_winemetal_dep,
@@ -324,7 +324,7 @@ draw_seq_filter_spec = executable(
     'draw_seq_filter_spec.cpp',
     '../../../src/dxmt9/perf/dxmt9_debug_trace.cpp',
   ],
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: dxmt9_util_dep,
   link_args: dxmt9_test_link_args,
 )
@@ -334,7 +334,7 @@ upload_arena_lock_diag_spec = executable(
   'dxmt9-upload-arena-lock-diag-spec',
   ['upload_arena_lock_diag_spec.cpp',
    '../../../src/dxmt9/perf/dxmt9_upload_arena_lock_diag.cpp'],
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_util_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
   cpp_args: ['-UNDEBUG'],
@@ -347,7 +347,7 @@ test('dxmt9-upload-arena-lock-diag-off-spec', upload_arena_lock_diag_spec,
 resource_hazard_spec = executable(
   'dxmt9-resource-hazard-spec',
   'resource_hazard_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -356,7 +356,7 @@ test('dxmt9-resource-hazard-spec', resource_hazard_spec)
 buffer_use_batch_spec = executable(
   'dxmt9-buffer-use-batch-spec',
   'buffer_use_batch_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -366,7 +366,7 @@ test('dxmt9-buffer-use-batch-spec', buffer_use_batch_spec,
 range_upload_lock_scope_spec = executable(
   'dxmt9-range-upload-lock-scope-spec',
   'range_upload_lock_scope_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -379,7 +379,7 @@ test('dxmt9-range-upload-retired-selector-spec', range_upload_lock_scope_spec,
 resz_depth_resolve_spec = executable(
   'dxmt9-resz-depth-resolve-spec',
   'resz_depth_resolve_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -388,7 +388,7 @@ test('dxmt9-resz-depth-resolve-spec', resz_depth_resolve_spec)
 heap_pooling_spec = executable(
   'dxmt9-heap-pooling-spec',
   'heap_pooling_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -397,7 +397,7 @@ test('dxmt9-heap-pooling-spec', heap_pooling_spec)
 present_ordinal_boundary_spec = executable(
   'dxmt9-present-ordinal-boundary-spec',
   'present_ordinal_boundary_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -407,7 +407,7 @@ test('dxmt9-present-ordinal-boundary-spec', present_ordinal_boundary_spec,
 producer_mark_reclaim_spec = executable(
   'dxmt9-producer-mark-reclaim-spec',
   'producer_mark_reclaim_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -417,7 +417,7 @@ test('dxmt9-producer-mark-reclaim-spec', producer_mark_reclaim_spec,
 buffer_mutation_offload_spec = executable(
   'dxmt9-buffer-mutation-offload-spec',
   'buffer_mutation_offload_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -510,7 +510,7 @@ test('dxmt9-tracing-relations-spec', tracing_relations_spec)
 
 shared_snapshot_spec = executable(
   'dxmt9-shared-snapshot-spec', 'shared_snapshot_spec.cpp',
-  include_directories: dxmt9_inc, dependencies: dxmt9_util_dep,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc], dependencies: dxmt9_util_dep,
 )
 test('dxmt9-shared-snapshot-spec', shared_snapshot_spec, env: dxmt9_native_test_env)
 
@@ -555,7 +555,7 @@ chunk_pass_dag_prop_spec = executable(
   '../../../src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_internal_inc],
   dependencies: dxmt9_util_dep,
 )
 test('dxmt9-chunk-pass-dag-prop-spec', chunk_pass_dag_prop_spec,
@@ -567,7 +567,7 @@ shared_command_ring_prop_spec = executable(
   '../../../src/dxmt9/metal/dxmt9_direct_encode_queue.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dependency('threads'), dxmt9_util_dep, dxmt9_trace_dep],
 )
 test('dxmt9-shared-command-ring-prop-spec', shared_command_ring_prop_spec,
@@ -602,7 +602,7 @@ cross_chunk_render_graph_prop_spec = executable(
   '../../../src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_encode_state.cpp',
   '../../../src/dxmt9/metal/dxmt9_direct_wire_storage.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_internal_inc],
   dependencies: dxmt9_util_dep,
 )
 test('dxmt9-cross-chunk-render-graph-prop-spec', cross_chunk_render_graph_prop_spec,

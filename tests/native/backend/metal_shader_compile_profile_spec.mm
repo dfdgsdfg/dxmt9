@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
-#include "../../../src/dxmt9/pipeline/dxmt9_shader_compile_profile.hpp"
+#include "pipeline/dxmt9_shader_compile_profile.hpp"
 
 #include <array>
 #include <cstdio>

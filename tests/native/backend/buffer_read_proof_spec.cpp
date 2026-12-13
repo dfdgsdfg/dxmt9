@@ -5,8 +5,8 @@
 // authority. Each fixture owns its Pool and captured residency throughout
 // the call, and all backing writes use arena-locked production upload APIs.
 
-#include "../../../src/dxmt9/resources/dxmt9_resource_pool.hpp"
-#include "../../../src/dxmt9/metal_base/dxmt9_metal_handle.hpp"
+#include "resources/dxmt9_resource_pool.hpp"
+#include "metal_base/dxmt9_metal_handle.hpp"
 
 #include <algorithm>
 #include <array>

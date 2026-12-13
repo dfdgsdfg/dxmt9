@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 #define DXMT9_STATEBLOCK_TEST_SEAM 1
 #include "pe_recorder_stateblock_abi.h"
-#include "../../src/d3d9/pe/d3d9_pe_commit_transition.hpp"
-#include "../../src/d3d9/pe/d3d9_pe_const_shadow.hpp"
-#include "../../src/d3d9/pe/d3d9_pe_stateblock_transaction.hpp"
+#include "pe/d3d9_pe_commit_transition.hpp"
+#include "pe/d3d9_pe_const_shadow.hpp"
+#include "pe/d3d9_pe_stateblock_transaction.hpp"
 
 #include <array>
 #include <cstddef>
