@@ -868,7 +868,7 @@ lane = "builtin"
 arch = "x64"
 status = "passing"
 source = "tests/conformance/d3d9/evidence/sikarugir-cx-24.0.7-builtin-x64.json:1"
-summary = "Sikarugir-CX 24.0.7 builtin lane x64 2026-05-24 — passing in chunked runner snapshot after validateVertexElements returns E_FAIL for misaligned offsets (src/d3d9/d3d9_pe_device.cpp:325)."
+summary = "Sikarugir-CX 24.0.7 builtin lane x64 2026-05-24 — passing in chunked runner snapshot after validateVertexElements returns E_FAIL for misaligned offsets (src/d3d9/pe/d3d9_pe_device.cpp:325)."
 
 [[case]]
 executable = "dxmt9-d3d9-conformance.exe"
@@ -3524,7 +3524,7 @@ summary = "Sikarugir-CX 24.0.7 builtin lane x64 2026-05-24 — pass via extended
 executable = "d3d9_stateblock_x64.exe"
 source_file = "d3d9_stateblock_matrix.cpp"
 function = "stateblock_state_management_fault_matrix"
-source = "src/d3d9/d3d9_pe_stateblock_fault.hpp"
+source = "src/d3d9/pe/d3d9_pe_stateblock_fault.hpp"
 source_kind = "dxmt9-policy"
 license = "MIT"
 license_scope = "dxmt9"

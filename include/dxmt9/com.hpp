@@ -6,7 +6,7 @@
 #include <memory>
 
 namespace dxmt9 {
-// Upper-runtime Device — defined in src/dxmt9/dxmt9_device.hpp (runtime
+// Upper-runtime Device — defined in src/dxmt9/metal/dxmt9_device.hpp (runtime
 // internal header, intentionally not in the public include tree). Only
 // callers that construct a unique_ptr<Device> need the full type and
 // include the header themselves.

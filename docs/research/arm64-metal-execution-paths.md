@@ -106,7 +106,7 @@ No mainstream Wine D3D translator (`D3DMetal`, `CrossOver`, `DXMT`, or `MoltenVK
 
 ### Engineering Constraints Specific to dxmt9 Path B
 
-1. **WSI / Present Boundary (`src/dxmt9/dxmt9_presenter_macdrv.cpp`, `src/dxmt9/dxmt9_presenter.mm`):**
+1. **WSI / Present Boundary (`src/dxmt9/present/dxmt9_presenter_macdrv.mm`, `src/dxmt9/present/dxmt9_presenter.mm`):**
    - `Presenter` (`Presenter::acquireDrawable`, `Presenter::encodeCommands`, `Presenter::encodeCommandsMetal4`) currently acquires and presents `CAMetalDrawable` instances directly from `winemac.so`'s `CAMetalLayer` (`borrowLayerForHwnd` / `acquireLegacyLayerForHwnd`).
    - `CAMetalLayer` and `CAMetalDrawable` cannot cross process boundaries. A sidecar design must render final frames into `IOSurface`-backed `MTLTexture`s, synchronize GPU completion via `MTLSharedEvent` (exported over Mach port), and present into the Wine window via either `CALayerHost` / `CAContext` or a lightweight Wine-side `CAMetalLayer` proxy blit—re-qualifying Direct-to-Display, VSync, and frame-pacing behavior.
 2. **Out-of-Band Synchronous Calls & WoW64 4 GiB VA Budget:**
@@ -131,13 +131,13 @@ No mainstream Wine D3D translator (`D3DMetal`, `CrossOver`, `DXMT`, or `MoltenVK
 
 **Concrete gaps before an ARM64EC build/run:**
 - **Cross-file missing:** `cross/aarch64-windows.ini` targets `aarch64-w64-mingw32-clang`, not `arm64ec-w64-mingw32-*`; an ARM64EC cross-file (and Meson `src/d3d9/` / `src/win32/` `arm64ec` flag verification) is not yet present.
-- **`arm64ec` pause-intrinsic bug hazard (`src/d3d9/d3d9_pe_device_recorder.cpp`):** Inside `D3D9DeviceImpl::TryAcquireStagedDynamicForChild`, the spin-wait loop around `tryAllocSharedUploadRingAt` uses `#if defined(__x86_64__) || defined(__i386__)` to emit `__builtin_ia32_pause()`. Under an `arm64ec` compiler (which defines `__x86_64__` alongside `__arm64ec__`), that guard would compile x86 pause instructions on an ARM64EC target unless updated to `(defined(__x86_64__) && !defined(__arm64ec__)) || defined(__i386__)` with an ARM64 `__asm__ __volatile__("yield")` branch.
+- **`arm64ec` pause-intrinsic bug hazard (`src/d3d9/pe/d3d9_pe_device_recorder.cpp`):** Inside `D3D9DeviceImpl::TryAcquireStagedDynamicForChild`, the spin-wait loop around `tryAllocSharedUploadRingAt` uses `#if defined(__x86_64__) || defined(__i386__)` to emit `__builtin_ia32_pause()`. Under an `arm64ec` compiler (which defines `__x86_64__` alongside `__arm64ec__`), that guard would compile x86 pause instructions on an ARM64EC target unless updated to `(defined(__x86_64__) && !defined(__arm64ec__)) || defined(__i386__)` with an ARM64 `__asm__ __volatile__("yield")` branch.
 - **Runtime qualification gap:** [test_wild.rules.md](../../agents/rules/test_wild.rules.md) has no qualified ARM64EC+FEX Wine runtime entry yet.
 
 ### Path B (ARM64 Sidecar) Readiness & Mandatory ROI Gate
 
 **Already wired in `dxmt9`:**
-- Pointer-free shared-memory ring headers and progress page (`D9CSharedQueueProgress`, `D9CSharedQuerySlot`, `D9CSharedUploadRingHeader`, `D9CSharedCommandRingHeader` in `include/dxmt9/device_c.h`) and async encode queue separation (`DirectEncodeQueue` in `src/dxmt9/dxmt9_direct_encode_queue.hpp`).
+- Pointer-free shared-memory ring headers and progress page (`D9CSharedQueueProgress`, `D9CSharedQuerySlot`, `D9CSharedUploadRingHeader`, `D9CSharedCommandRingHeader` in `include/dxmt9/device_c.h`) and async encode queue separation (`DirectEncodeQueue` in `src/dxmt9/metal/dxmt9_direct_encode_queue.hpp`).
 
 **Mandatory measurement gate before prototyping Path B:**
 - Capture `xctrace` Time Profiler traces per [trace_xctrace.rules.md](../../agents/rules/trace_xctrace.rules.md) and [trace_instruments.rules.md](../../agents/rules/trace_instruments.rules.md) on representative wild workloads (3DMark05 GT1, S.T.A.L.K.E.R.: Call of Pripyat, Street Fighter IV).

@@ -1,7 +1,7 @@
 ---- MODULE DynamicBufferStagedRingRefinement ----
 (*
  * Refinement model for PE staged NOOVERWRITE / DISCARD uploads paired with
- * Unix BufferRenameRing rotation (src/dxmt9/dxmt9_buffer_rename_ring.hpp).
+ * Unix BufferRenameRing rotation (src/dxmt9/resources/dxmt9_buffer_rename_ring.hpp).
  *
  * Models:
  *   - PE staged upload queue (DISCARD & disjoint NOOVERWRITE),

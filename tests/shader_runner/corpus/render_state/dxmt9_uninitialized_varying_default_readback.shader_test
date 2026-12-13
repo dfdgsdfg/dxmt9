@@ -35,7 +35,7 @@ clear rgba(1.0, 0.0, 0.0, 1.0)
 dxmt9-draw-vs-color-triangle
 ; Right half: triangle drawn → FS samples unwritten v1 → expect rgb=0.
 ; dxmt9 emits `out.secondaryColor = float4(0.0f)` in
-; src/dxmt9/dxmt9_shader_runtime_msl.cpp, so alpha is also 0 on this backend.
+; src/dxmt9/shader/dxmt9_shader_runtime_msl.cpp, so alpha is also 0 on this backend.
 probe (48, 32) rgba(0.0, 0.0, 0.0, 0.0) 1
 ; Left half: outside the triangle, clear color (red) is preserved.
 probe (16, 32) rgba(1.0, 0.0, 0.0, 1.0) 1

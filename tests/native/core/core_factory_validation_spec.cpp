@@ -2,7 +2,7 @@
 //
 // Locks the shared dxmt9::com / dxmt9::core::Factory validation contract
 // that backs the PE-side IDirect3D9 / IDirect3D9Ex wrapper
-// (src/d3d9/d3d9_pe_factory.cpp). The Wine behavioral oracle for these
+// (src/d3d9/pe/d3d9_pe_factory.cpp). The Wine behavioral oracle for these
 // outcomes is encoded by the PE conformance functions in
 // tests/conformance/d3d9 (read, not modified by this spec):
 //   - test_factory_validation_return_codes      (CheckDeviceType / MS-type)

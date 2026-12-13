@@ -3,7 +3,7 @@
  * Bounded PE recorder transition algebra.  The pure operators
  * PlanRecorderStateWrite and SettleRecorderAppend are the exact model twins
  * of planRecorderStateWrite and settleRecorderAppend in
- * src/d3d9/d3d9_pe_transition_algebra.hpp.  QualifiedKeys models category +
+ * src/d3d9/pe/d3d9_pe_transition_algebra.hpp.  QualifiedKeys models category +
  * key identity, while pending/durable witnesses are qualified
  * <key,value,ordinal> tokens; preparation is non-reentrant by construction.
  ***************************************************************************)

@@ -4,13 +4,13 @@ EXTENDS Naturals, TLC
 \* Formal safety model for Stage 1A zero-copy UMA buffer slice overrides and
 \* shared upload ring flush / waterline reclamation:
 \*  1) `DISCARD` vs `NOOVERWRITE` (`src/d3d9/d3d9_pe_buffer.cpp`,
-\*     `src/dxmt9/dxmt9_direct_metal_draw.mm`): `DISCARD` advances the buffer
+\*     `src/dxmt9/metal/dxmt9_direct_metal_draw.mm`): `DISCARD` advances the buffer
 \*     epoch and clears any stale `NOOVERWRITE` range override; `NOOVERWRITE`
 \*     never corrupts an earlier `DISCARD` epoch's in-flight GPU slice.
-\*  2) Shared upload ring batching (`src/d3d9/device_c_direct_wire_ingress.cpp`):
+\*  2) Shared upload ring batching (`src/d3d9/provider/device_c_direct_wire_ingress.cpp`):
 \*     filling the upload ring forces a PE chunk flush before writing new bytes
 \*     so unconsumed upload bytes are never overwritten on ring wrap.
-\*  3) GPU completion waterline (`src/dxmt9/dxmt9_command_queue.mm`): zero-copy
+\*  3) GPU completion waterline (`src/dxmt9/metal/dxmt9_command_queue.mm`): zero-copy
 \*     UMA buffer & texture upload slices are reclaimed only after
 \*     `completedSeq >= sliceLastSeq`.
 

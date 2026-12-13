@@ -3,13 +3,13 @@ EXTENDS Naturals, TLC
 
 \* Formal safety model for Tier 1 structural fixes:
 \*  1) Multi-reader WAR fence tracking (`readerFences[0..7]` in
-\*     `src/dxmt9/dxmt9_tbdr_barrier_tracker.hpp`): concurrent readers on the same
+\*     `src/dxmt9/metal/dxmt9_tbdr_barrier_tracker.hpp`): concurrent readers on the same
 \*     texture register independent fence slots; a subsequent writer must wait on
 \*     every active reader fence before overwriting the texture.
-\*  2) `Presenter::Metal4PresentSync` (`src/dxmt9/dxmt9_presenter.mm`,
+\*  2) `Presenter::Metal4PresentSync` (`src/dxmt9/present/dxmt9_presenter.mm`,
 \*     `dxmt9_direct_metal_encoder.mm`): Present must wait on the writer fence of
 \*     the presented surface instead of skipping synchronization.
-\*  3) `hasPresent_` / `hasReadback_` split (`src/d3d9/d3d9_pe_semantic_owner.hpp`,
+\*  3) `hasPresent_` / `hasReadback_` split (`src/d3d9/pe/d3d9_pe_semantic_owner.hpp`,
 \*     `d3d9_pe_device_recorder.cpp`): lock-free Present pacing applies only when
 \*     `~hasReadback`; any readback chunk must take the synchronous path.
 

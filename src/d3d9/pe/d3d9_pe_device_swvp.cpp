@@ -1,4 +1,4 @@
-/* src/d3d9/d3d9_pe_device_swvp.cpp — D3D9DeviceImpl software vertex processing.
+/* src/d3d9/pe/d3d9_pe_device_swvp.cpp — D3D9DeviceImpl software vertex processing.
  *
  * The software-vertex-processing and software-FFP draw fallback: the branch
  * D3D9DeviceImpl takes when the app asked for D3DCREATE_SOFTWARE_VERTEXPROCESSING

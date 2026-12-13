@@ -1,7 +1,7 @@
 ---- MODULE PeRecorderSemanticProjectionTable ----
 (***************************************************************************
  * Generated from DXMT9_PE_SEMANTIC_PRODUCER_TABLE in
- * src/d3d9/d3d9_pe_semantic_tokens.hpp. Do not hand-edit.
+ * src/d3d9/pe/d3d9_pe_semantic_tokens.hpp. Do not hand-edit.
  ***************************************************************************)
 EXTENDS Naturals, Sequences
 SemanticProducerTable == <<

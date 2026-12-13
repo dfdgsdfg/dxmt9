@@ -1,7 +1,7 @@
 ---- MODULE PassStoreElisionRefinement ----
 (*
  * Refinement model for dxmt9::direct_wire::predictEagerDsDiscardAspects
- * (src/dxmt9/dxmt9_pass_store_elision.hpp).
+ * (src/dxmt9/metal/dxmt9_pass_store_elision.hpp).
  *
  * Models a TBDR tile depth buffer across multiple render passes and chunk
  * boundaries against an unelided StoreActionStore reference. Setting

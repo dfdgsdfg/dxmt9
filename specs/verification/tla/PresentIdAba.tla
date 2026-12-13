@@ -8,7 +8,7 @@
  * fallen out of circulation.
  *
  * Concrete instantiation in the codebase TODAY:
- *   src/dxmt9/dxmt9_resource_pool.hpp:113  detail::HandleArena<R, K>
+ *   src/dxmt9/resources/dxmt9_resource_pool.hpp:113  detail::HandleArena<R, K>
  *     - slots_      : vector<Slot{record, generation}>
  *     - freeList_   : LIFO stack of recycled slot indices
  *     - generation  : per-slot 24-bit counter, bumped in releaseSlot()

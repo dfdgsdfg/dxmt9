@@ -76,7 +76,7 @@ refuses 3DMark05 command lines by default; use
 `--allow-3dmark05` or `DXMT9_ALLOW_3DMARK05_CAPTURE_LAYER=1` only for a
 deliberate diagnostic that is expected to be invalid as a perf sample.
 
-Find request/start/stop sites in `src/dxmt9/dxmt9_command_queue.cpp` and
+Find request/start/stop sites in `src/dxmt9/metal/dxmt9_command_queue.mm` and
 `src/dxmt9/dxmt9_queue.cpp`; source line numbers drift between builds.
 
 ## Reading the capture (labels + debug groups)

@@ -2,7 +2,7 @@
 //
 //   1. PE-side shadow round-trip (G2-B Option B) — the byte-equal Set/Get
 //      contract Wine d3d9 conformance asserts. The PE-side D3D9DeviceImpl
-//      header in src/d3d9/d3d9_pe_device.cpp is Windows-only so we mirror
+//      header in src/d3d9/pe/d3d9_pe_device.cpp is Windows-only so we mirror
 //      the WORD[256]*3 layout here at value level instead of instantiating
 //      the impl. The Wine behavioral oracle is dlls/d3d9/tests/device.c
 //      ::test_gamma — both Set and Get operate on a D3DGAMMARAMP-shaped
@@ -14,7 +14,7 @@
 //        a. core::GammaRamp POD layout in include/dxmt9/core_constants.hpp
 //           (1.5 KB, layout-compatible with D3DGAMMARAMP).
 //        b. core::Device::setGammaRamp + gammaRampIsIdentity recomputation
-//           in src/d3d9/core.cpp — the unix-side shadow that gets pulled
+//           in src/d3d9/core/core.cpp — the unix-side shadow that gets pulled
 //           into every snapshotSwapDesc.
 //        c. SwapDesc::gammaRamp + SwapDesc::gammaRampIsIdentity carriage
 //           — the present-time wire from snapshotSwapDesc to the unix
@@ -108,7 +108,7 @@ bool rampsEqual(const GammaRampMirror& a, const GammaRampMirror& b) {
 
 // Pure-value mirror of core::Device::setGammaRamp identity recomputation —
 // avoids constructing a real core::Device (which would need WMT plumbing).
-// The production code in src/d3d9/core.cpp does the same comparison.
+// The production code in src/d3d9/core/core.cpp does the same comparison.
 bool computeIdentity(const dxmt9::core::GammaRamp& r) {
   for (uint32_t i = 0; i < 256u; ++i) {
     const uint16_t expected = static_cast<uint16_t>(i << 8);

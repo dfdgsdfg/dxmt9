@@ -1,4 +1,4 @@
-/* src/d3d9/d3d9_pe_device_recorder.cpp — cold recorder settlement/flush.
+/* src/d3d9/pe/d3d9_pe_device_recorder.cpp — cold recorder settlement/flush.
  *
  * Commit, cleanup, and constant-drain paths are intentionally out of the
  * device class header. The hot owner calls these semantic cold boundaries

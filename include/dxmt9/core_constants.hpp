@@ -15,8 +15,8 @@
 #include <vector>
 
 namespace dxmt9 {
-class Device;     // forward decl — defined in src/dxmt9/dxmt9_device.hpp
-class Presenter;  // forward decl — defined in src/dxmt9/dxmt9_presenter.hpp
+class Device;     // forward decl — defined in src/dxmt9/metal/dxmt9_device.hpp
+class Presenter;  // forward decl — defined in src/dxmt9/present/dxmt9_presenter.hpp
 }  // namespace dxmt9
 
 namespace dxmt9::core {
@@ -668,7 +668,7 @@ inline constexpr u32 QUERY_GETDATA_FLUSH = 1u << 0;
 // `SetTransform`/`GetTransform` without truncation. Wine caps the HW indexed
 // vertex-blend matrix index at `MAX_VERTEX_BLEND_MATRIX_INDEX = 255`; the
 // FFP path is separately capped at `MAX_VERTEX_BLEND_MATRICES = 4`, so the
-// FFP shader-source generator in `src/dxmt9/dxmt9_ffp_shaders.cpp` only
+// FFP shader-source generator in `src/dxmt9/shader/dxmt9_ffp_shaders.cpp` only
 // reads the first four entries even though storage spans the full block.
 // Memory cost: 256 * sizeof(Matrix4x4) = 16 KB in the transform-storage
 // array per DeviceState — acceptable for a single per-device record.
@@ -1432,7 +1432,7 @@ std::size_t formatByteSize(Format format, u32 width, u32 height);
 std::string formatName(Format format);
 // makeBackendDevice and makeSimBackendDevice have been retired. The upper
 // runtime creation path is dxmt9::CreateDXMT9Device() (see
-// src/dxmt9/dxmt9_device.hpp). Downstream consumers receive the
+// src/dxmt9/metal/dxmt9_device.hpp). Downstream consumers receive the
 // std::shared_ptr<BackendDevice> via dxmt9::Device::backend().
 
 }  // namespace dxmt9::core

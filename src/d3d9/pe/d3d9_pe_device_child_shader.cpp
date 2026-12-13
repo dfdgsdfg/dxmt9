@@ -1,4 +1,4 @@
-/* src/d3d9/d3d9_pe_device_child_shader.cpp — PE-side child COM wrappers
+/* src/d3d9/pe/d3d9_pe_device_child_shader.cpp — PE-side child COM wrappers
  * for IDirect3DVertexShader9 and IDirect3DPixelShader9. */
 
 #include "d3d9_pe_child_factories.hpp"

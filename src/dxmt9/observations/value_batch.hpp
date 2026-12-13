@@ -73,7 +73,9 @@ public:
       auto& event = slot_->events[i];
       event = diagnostic_event(record.source, context_);
       std::memcpy(event.diagnostic_schema, record.key, std::strlen(record.key));
-      std::strcpy(event.diagnostic_payload, semanticsText(record.semantics));
+      const char* semantics = semanticsText(record.semantics);
+      const std::size_t semanticsLen = std::strlen(semantics);
+      std::memcpy(event.diagnostic_payload, semantics, semanticsLen + 1);
       event.metric_value = record.value;
       event.observation_mode = 2;
       if (record.value <= INT64_MAX && record.semantics != Semantics::LatestId) {

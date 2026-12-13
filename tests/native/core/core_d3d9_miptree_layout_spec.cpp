@@ -19,7 +19,7 @@ using namespace dxmt9::core::spec;
 namespace {
 
 // Mirrors dxmt9::d3d9::devicec::fullMipLevelCount (anonymous namespace
-// in src/d3d9/device_c_resources.cpp). Inlined so the spec can call it
+// in src/d3d9/provider/device_c_resources.cpp). Inlined so the spec can call it
 // without invoking the C device entry point.
 u32 fullMipLevelCount(u32 width, u32 height, u32 depth) {
   u32 dimension = std::max({width, height, depth});

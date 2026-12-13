@@ -1,5 +1,5 @@
 // Host coverage for the pure part of the PE texture level-surface memo
-// (`src/d3d9/d3d9_pe_level_surface_cache.hpp`). The COM wrappers that use it
+// (`src/d3d9/pe/d3d9_pe_level_surface_cache.hpp`). The COM wrappers that use it
 // live in `d3d9_pe_device_child_surface.cpp`, which is PE-only (HDC/HBITMAP,
 // IDirect3D*9), so only this policy core is host-testable; the wrapper wiring
 // is compile-checked by the two PE cross lanes.

@@ -8,6 +8,7 @@
 #endif
 
 #include <cstdlib>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 
@@ -60,13 +61,13 @@ u64 compile(const WinemetalShaderCompileRequest& request) {
     void* frames[16];
     const int frameCount = backtrace(frames, 16);
     if (frameCount > 0) {
-      char** symbols = backtrace_symbols(frames, frameCount);
+      std::unique_ptr<char*, decltype(&std::free)> symbols(
+          backtrace_symbols(frames, frameCount), &std::free);
       if (symbols) {
         for (int i = 0; i < frameCount; ++i) {
           dxmt9::util::logf(dxmt9::util::LogLevel::Error, "dxmt9-shader-service", "bt[%d]=%s", i,
-                            symbols[i]);
+                            symbols.get()[i]);
         }
-        std::free(symbols);
       }
     }
 #endif

@@ -1,5 +1,5 @@
 // Pure value-level spec for the PE-side IDirect3DDevice9(Ex) validation
-// helpers that live in src/d3d9/d3d9_pe_device.cpp:
+// helpers that live in src/d3d9/pe/d3d9_pe_device.cpp:
 //   * pePresentParamsHResult       — Reset / ResetEx / CreateAdditionalSwapChain
 //                                     present-parameter validation
 //   * peResetExModeHResult         — ResetEx windowed / fullscreen mode rules
@@ -84,7 +84,7 @@ constexpr uint32_t kQueryTimestampDisjoint = 11u;
 constexpr uint32_t kQueryTimestampFreq = 12u;
 
 // ---------------------------------------------------------------------------
-// Mirrors of the PE-side pure validators (src/d3d9/d3d9_pe_device.cpp).
+// Mirrors of the PE-side pure validators (src/d3d9/pe/d3d9_pe_device.cpp).
 // Kept byte-for-byte equivalent in logic; the implementation file is the
 // source of truth.  Any drift here or there is a regression.
 // ---------------------------------------------------------------------------

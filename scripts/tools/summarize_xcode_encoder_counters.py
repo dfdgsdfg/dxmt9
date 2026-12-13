@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 KEY_VALUE_RE = re.compile(r"\b([A-Za-z0-9_]+)=([^\s]+)")
-DXMT_ENCODER_PREFIX = "[dxmt9-perf-encoder "
+DXMT9_ENCODER_PREFIX = "[dxmt9-perf-encoder "
 RENDER_PASS_LABEL_RE = re.compile(
     r"RenderPass\[seq=(\d+),enc=(\d+),rt=(0x[0-9a-fA-F]+),depth=(0x[0-9a-fA-F]+)\]"
 )
@@ -511,7 +511,7 @@ def load_dxmt_from_log(path: Path) -> dict[tuple[int, int], dict[str, Any]]:
     if not path.exists():
         raise SystemExit(f"missing dxmt log: {path}")
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line.startswith(DXMT_ENCODER_PREFIX):
+        if not line.startswith(DXMT9_ENCODER_PREFIX):
             continue
         parsed = parse_dxmt_kv_line(line)
         seq = parsed.get("seq")

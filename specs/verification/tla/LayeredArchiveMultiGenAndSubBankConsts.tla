@@ -2,16 +2,16 @@
 EXTENDS Naturals, TLC
 
 \* Formal safety model for Stages 1B & 2A stateful mechanisms:
-\*  1) Detached prewarm archive handoff (`src/dxmt9/dxmt9_archive_prewarm.mm`,
-\*     `src/dxmt9/dxmt9_pipeline_cache.mm`): compile/prefetch workers await
+\*  1) Detached prewarm archive handoff (`src/dxmt9/pipeline/dxmt9_archive_prewarm.mm`,
+\*     `src/dxmt9/pipeline/dxmt9_pipeline_cache.mm`): compile/prefetch workers await
 \*     in-flight archive load outside `cache.mutex` and resolve a non-null
 \*     device-matched archive snapshot instead of racing against prewarm.
 \*  2) Multi-generation rolling `.delta.0..3` archives
-\*     (`src/dxmt9/dxmt9_metal_async_compile.mm`): consecutive warm runs write
+\*     (`src/dxmt9/pipeline/dxmt9_metal_async_compile.mm`): consecutive warm runs write
 \*     new pipelines into distinct rolling delta slots without clobbering
 \*     earlier warm sessions' compiled pipelines.
 \*  3) 11-bank VS Bank 0 sub-bank split + cross-CB const shadow retention
-\*     (`src/dxmt9/dxmt9_direct_metal_draw.mm`): cached sub-bank GPU addresses
+\*     (`src/dxmt9/metal/dxmt9_direct_metal_draw.mm`): cached sub-bank GPU addresses
 \*     are reused across non-wrap CBs only when `wrapEpoch` matches and
 \*     `extendSpanForCb(activeCbEpoch)` extends slice lifetime; a ring wrap
 \*     invalidates cached sub-bank addresses.

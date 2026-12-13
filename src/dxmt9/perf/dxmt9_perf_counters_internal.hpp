@@ -460,7 +460,7 @@ struct Counters {
   // owner mapping): PE-side handle-dedup loop, the upperDevice mark/capture
   // call, and the buffer-snapshot sort, plus per-call handle/buffer counts.
   // R-BACK-43.6 frozen-ticket re-stamp protocol
-  // (`restampIfTicketAdvancedLocked`, src/dxmt9/dxmt9_command_queue.cpp). The
+  // (`restampIfTicketAdvancedLocked`, src/dxmt9/metal/dxmt9_command_queue.mm). The
   // window it closes is model-checked but was unmeasured in the wild: `checks`
   // counts every frozen-ticket re-read, `fires` the subset where the ticket
   // had actually moved and the stamp loop was replayed. `fires/checks` is how

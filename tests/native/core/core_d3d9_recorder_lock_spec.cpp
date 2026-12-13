@@ -1,5 +1,5 @@
 // Pure value-level spec for the PE-side recorder-lock resolution predicate
-// that lives in src/d3d9/d3d9_pe_device.cpp:
+// that lives in src/d3d9/pe/d3d9_pe_device.cpp:
 //   * dxmt9PeRecorderLockRequired(behaviorFlags, forceLockEnv)
 //
 // Why a value-level spec?  d3d9_pe_device.cpp is built only on the PE

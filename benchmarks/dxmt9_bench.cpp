@@ -74,7 +74,8 @@ std::string quote(const std::string& text) {
 class BenchNullBackendOps final : public DirectMetalBackendOps {
 public:
   bool openRenderPass(const std::array<core::Handle, 4>& rts, core::Handle ds,
-                      const PendingClearState*, ActivePassWriteTextures& writes) override {
+                      const PendingClearState*, ActivePassWriteTextures& writes,
+                      std::uint8_t = 0u, bool = false) override {
     writes = {};
     for (auto rt : rts)
       if (rt) writes.owningTextures[writes.count++] = rt.value / 2;

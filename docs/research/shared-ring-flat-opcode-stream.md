@@ -20,7 +20,7 @@ This is an architectural and upstream-design study of cross-boundary shared-ring
 
 ## dxmt9 Current Baseline vs. Target Shared-Ring Architecture
 
-dxmt9 already separates PE semantic recording from unix-side Metal encoding using pointer-free, little-endian, generation-checked records (`include/dxmt9/device_c.h`, `src/d3d9/device_c_chunk_schema.hpp`). However, the current `SegmentedTransportV1` lane still incurs two boundary costs per chunk: a `wine_unix_call` transition on every chunk commit and a validation copy into `DirectWireSlabPool` inside `device_c_direct_wire_ingress.cpp`.
+dxmt9 already separates PE semantic recording from unix-side Metal encoding using pointer-free, little-endian, generation-checked records (`include/dxmt9/device_c.h`, `src/d3d9/wire/device_c_chunk_schema.hpp`). However, the current `SegmentedTransportV1` lane still incurs two boundary costs per chunk: a `wine_unix_call` transition on every chunk commit and a validation copy into `DirectWireSlabPool` inside `device_c_direct_wire_ingress.cpp`.
 
 ```mermaid
 flowchart LR
@@ -42,11 +42,11 @@ flowchart LR
 
 Several primitives already in the tree map directly onto the shared-ring target:
 
-- **Wire schema and handle table (`include/dxmt9/device_c.h`, `src/d3d9/device_c_chunk_schema.hpp`):** `D9CCommandChunkWireRecordHeader`, `D9CCommandChunkWireHandleEntry` (`{kind, generation, objectId}`), and `kRecordRules` already define a closed, pointer-free opcode vocabulary and fixed/variable payload rules.
+- **Wire schema and handle table (`include/dxmt9/device_c.h`, `src/d3d9/wire/device_c_chunk_schema.hpp`):** `D9CCommandChunkWireRecordHeader`, `D9CCommandChunkWireHandleEntry` (`{kind, generation, objectId}`), and `kRecordRules` already define a closed, pointer-free opcode vocabulary and fixed/variable payload rules.
 - **Transport negotiation (`include/dxmt9/device_c.h`):** `D9CCommandChunkNegotiation` separates `peSupportedVersions` from `peSupportedTransports` so a new ring transport bit can coexist alongside `D9CCommandChunkSegmentedTransportV1` for differential verification.
 - **PE producer boundary (`src/d3d9/d3d9_pe_chunk_builder.hpp`):** `CommandChunkBuilder` enforces `isWireSafePayloadValue` and `DXMT9_PE_WIRE_SECTION_SCHEMA` so only trivially copyable POD payloads cross the boundary.
-- **Unix validation and queue ownership (`src/d3d9/device_c_direct_wire_ingress.hpp`, `src/dxmt9/dxmt9_direct_wire_storage.hpp`, `src/dxmt9/dxmt9_direct_encode_queue.hpp`):** `prepareDirectWireChunk`, `DirectWireSlabPool`, `ValidatedWireChunk`, `DirectWireCompletionRecord`, `DirectEncodeQueue`, and `DirectEncodeQueue::setSharedProgress` (`D9CSharedQueueProgress`) establish bounded queuing, fail-stop via `DirectEncodeQueue::enterFailStop`, and waterline-based retirement.
-- **WoW64 sub-4GB memory management (`src/d3d9/device_c_low4gb_pool.hpp`, `include/dxmt9/core_low4gb_backing.hpp`):** `Low4GBBlockPool` and `Low4GBBackingBudget` address the 32-bit PE virtual-address ceiling that any shared ring and bulk-transfer pool must also respect under WoW64.
+- **Unix validation and queue ownership (`src/d3d9/provider/device_c_direct_wire_ingress.hpp`, `src/dxmt9/metal/dxmt9_direct_wire_storage.hpp`, `src/dxmt9/metal/dxmt9_direct_encode_queue.hpp`):** `prepareDirectWireChunk`, `DirectWireSlabPool`, `ValidatedWireChunk`, `DirectWireCompletionRecord`, `DirectEncodeQueue`, and `DirectEncodeQueue::setSharedProgress` (`D9CSharedQueueProgress`) establish bounded queuing, fail-stop via `DirectEncodeQueue::enterFailStop`, and waterline-based retirement.
+- **WoW64 sub-4GB memory management (`src/d3d9/provider/device_c_low4gb_pool.hpp`, `include/dxmt9/core_low4gb_backing.hpp`):** `Low4GBBlockPool` and `Low4GBBackingBudget` address the 32-bit PE virtual-address ceiling that any shared ring and bulk-transfer pool must also respect under WoW64.
 
 ---
 

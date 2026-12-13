@@ -86,13 +86,14 @@ inline bool report(Source source, std::string_view schema, std::string_view data
 inline bool value(Source source, std::string_view key, std::uint64_t value, const char* semantics,
                   const DiagnosticContext& c = {}) noexcept {
   if (!c.generation) return false;
-  if (key.size() >= 128 || std::strlen(semantics) >= 192) {
+  const std::size_t semanticsLen = std::strlen(semantics);
+  if (key.size() >= 128 || semanticsLen >= 192) {
     diagnostic_loss(c.generation);
     return false;
   }
   auto e = diagnostic_event(source, c);
   std::memcpy(e.diagnostic_schema, key.data(), key.size());
-  std::strcpy(e.diagnostic_payload, semantics);
+  std::memcpy(e.diagnostic_payload, semantics, semanticsLen + 1);
   e.metric_value = value;
   e.observation_mode = 2;
   if (value <= INT64_MAX && std::strncmp(semantics, "id:", 3) != 0) {

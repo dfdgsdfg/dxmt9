@@ -1,6 +1,6 @@
 # Shader Codegen — Generated MSL Is a Hot Path
 
-Rules for the D3D9→MSL translator (`src/dxmt9/dxmt9_shader_ssa_ir.cpp`,
+Rules for the D3D9→MSL translator (`src/dxmt9/shader/dxmt9_shader_ssa_ir.cpp`,
 `dxmt9_shader_runtime_abi.cpp`, `dxmt9_shader_runtime_msl.cpp`,
 `dxmt9_ffp_shaders.cpp`, `dxmt9_shader_sources.cpp`). The repository's DOD
 conventions cover C++ hot paths; this file extends the same discipline to the
@@ -48,7 +48,7 @@ in vertex shaders dropped `VS Buffer Device Memory Bytes Written` from
 - Any translator change that introduces a local array sized by a *shader
   property* (max register index, declared temps, output slots) must justify
   the worst-case size against spill risk. The SSA IR pipeline in
-  `src/dxmt9/dxmt9_shader_ssa_ir.cpp` and `src/dxmt9/dxmt9_shader_runtime_msl.cpp`
+  `src/dxmt9/shader/dxmt9_shader_ssa_ir.cpp` and `src/dxmt9/shader/dxmt9_shader_runtime_msl.cpp`
   scalarizes non-indexed temps and texcoord outputs via SSA values and
   allocates `scratch[]` arrays only when relative indexing requires them; do
   not regress non-indexed paths back to conservative arrays.

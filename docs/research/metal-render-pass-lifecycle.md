@@ -218,7 +218,7 @@ Relevant implementation points are:
   for carried encode state and
   [`dxmt9_render_pass_lifecycle.mm`](../../src/dxmt9/dxmt9_render_pass_lifecycle.mm)
   for session finalization; and
-- [`dxmt9_queue.hpp`](../../src/dxmt9/dxmt9_queue.hpp) for bounded, consecutive
+- [`dxmt9_queue.hpp`](../../src/dxmt9/perf/dxmt9_queue.hpp) for bounded, consecutive
   completion-source aggregation.
 
 The normative owner, boundary vocabulary, session states, and execution lanes
