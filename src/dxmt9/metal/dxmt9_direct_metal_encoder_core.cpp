@@ -312,6 +312,19 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             (state_.pendingClear.renderTargets != state_.renderTargets ||
              state_.pendingClear.depthStencil != state_.depthStencil || pendingClearSampleHazard()))
           if (!flushClear()) return false;
+        std::span<const std::byte> vertex, index;
+        if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
+            record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
+          for (unsigned section = 0; section < draw.sectionCount; ++section) {
+            const auto desc = load<D9CCommandChunkWireSectionDesc>(
+                payload.data() + draw.sectionTableOffset +
+                section * sizeof(D9CCommandChunkWireSectionDesc));
+            if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA)
+              vertex = payload.subspan(desc.payloadOffset, desc.byteSize);
+            else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA)
+              index = payload.subspan(desc.payloadOffset, desc.byteSize);
+          }
+        }
         if (!state_.passOpen) {
           ActivePassWriteTextures writes;
           auto* pending = state_.pendingClear.aspects ? &state_.pendingClear : nullptr;
@@ -370,6 +383,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             effHints.passUsesDepth = true;
             effHints.passUsesStencil = true;
           }
+          if (tbdr) {
+            effHints.colorLoadDontCareMask = ops.computeFullscreenOpaqueOverwriteMask(
+                state_, record.type, draw, chunk.bufferSnapshots, vertex, index, pending);
+          }
           bool stencilAttached = static_cast<bool>(passDs);
           bool depthAttached = static_cast<bool>(passDs);
           if (!ops.openRenderPassWithHints(state_.renderTargets, passDs, pending, writes, effHints,
@@ -381,6 +398,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             if (state_.renderTargets[rtIdx] && (effHints.colorDiscardMask & (1u << rtIdx)) != 0u) {
               ++result.discardedColorStores;
             }
+            if (state_.renderTargets[rtIdx] &&
+                (effHints.colorLoadDontCareMask & (1u << rtIdx)) != 0u) {
+              ++result.fullscreenOverwriteDontCareLoads;
+            }
           }
           if ((effHints.dsDiscardMask & 2u) != 0u) ++result.discardedDepthStores;
           if ((effHints.dsDiscardMask & 4u) != 0u) ++result.discardedStencilStores;
@@ -389,19 +410,6 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           state_.onRenderPassOpened(state_.renderTargets, passDs, writes, stencilAttached,
                                     ops.preservesMetal4TablesOnPassOpen(), depthAttached);
           ++result.openedPasses;
-        }
-        std::span<const std::byte> vertex, index;
-        if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
-            record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
-          for (unsigned section = 0; section < draw.sectionCount; ++section) {
-            const auto desc = load<D9CCommandChunkWireSectionDesc>(
-                payload.data() + draw.sectionTableOffset +
-                section * sizeof(D9CCommandChunkWireSectionDesc));
-            if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA)
-              vertex = payload.subspan(desc.payloadOffset, desc.byteSize);
-            else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA)
-              index = payload.subspan(desc.payloadOffset, desc.byteSize);
-          }
         }
         if (!ops.flushDirtyBindingsAndDraw(state_, record.type, draw, chunk.handles,
                                            chunk.bufferSnapshots, vertex, index))

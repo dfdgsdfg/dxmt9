@@ -67,6 +67,8 @@ public:
     out.coalescedSplitPasses = passLoweringCoalescedSplits_.load(std::memory_order_relaxed);
     out.fusedSubpasses = passLoweringFusedSubpasses_.load(std::memory_order_relaxed);
     out.elidedSubpassStores = passLoweringElidedSubpassStores_.load(std::memory_order_relaxed);
+    out.fullscreenOverwriteDontCareLoads =
+        passLoweringFullscreenOverwriteLoads_.load(std::memory_order_relaxed);
     out.memorylessSurfacesCreated = pool_.memorylessSurfacesCreated();
     out.conservativeChunks = passLoweringConservativeChunks_.load(std::memory_order_relaxed);
     out.tbdrChunks = passLoweringTbdrChunks_.load(std::memory_order_relaxed);
@@ -81,6 +83,7 @@ public:
     passLoweringCoalescedSplits_.store(0u, std::memory_order_relaxed);
     passLoweringFusedSubpasses_.store(0u, std::memory_order_relaxed);
     passLoweringElidedSubpassStores_.store(0u, std::memory_order_relaxed);
+    passLoweringFullscreenOverwriteLoads_.store(0u, std::memory_order_relaxed);
     pool_.resetMemorylessSurfacesCreatedForTest();
     passLoweringConservativeChunks_.store(0u, std::memory_order_relaxed);
     passLoweringTbdrChunks_.store(0u, std::memory_order_relaxed);
@@ -234,6 +237,7 @@ private:
   std::atomic<std::uint64_t> passLoweringCoalescedSplits_{0u};
   std::atomic<std::uint64_t> passLoweringFusedSubpasses_{0u};
   std::atomic<std::uint64_t> passLoweringElidedSubpassStores_{0u};
+  std::atomic<std::uint64_t> passLoweringFullscreenOverwriteLoads_{0u};
   std::atomic<std::uint64_t> passLoweringConservativeChunks_{0u};
   std::atomic<std::uint64_t> passLoweringTbdrChunks_{0u};
   // Dedicated completion mutex protecting GPU completion waterlines,

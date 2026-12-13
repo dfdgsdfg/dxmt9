@@ -96,8 +96,8 @@ normal_models=(
 
 expected_normal_count=82
 expected_progress_count=4
-expected_counterexample_count=210
-expected_cfg_count=296
+expected_counterexample_count=211
+expected_cfg_count=297
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -260,6 +260,7 @@ counterexample_models=(
   "DirectWireWarmPinCache|.skip-reset-drain.counterexample|Invariant NoPinLeakAfterResetDrain is violated"
   "RenderPassLoadAndMemoryless|.load-memoryless-without-promote.counterexample|Invariant NoInvalidMemorylessLoadOrStore is violated"
   "RenderPassLoadAndMemoryless|.dontcare-after-store.counterexample|Invariant ObservedMatchesReference is violated"
+  "RenderPassLoadAndMemoryless|.partial-overwrite-dontcare.counterexample|Invariant ObservedMatchesReference is violated"
   "HeapUntrackedAndMirrorDedup|.unpinned-prev-slot-copy-forward.counterexample|Invariant NoCopyForwardFromRecycledPrevSlot is violated"
   "HeapUntrackedAndMirrorDedup|.missing-cross-cb-event.counterexample|Invariant UntrackedHazardSynchronized is violated"
   "Metal4CommandAllocatorAndSync|.reset-in-flight-allocator.counterexample|Invariant NoAllocatorResetWhileInFlight is violated"

@@ -17,6 +17,7 @@ namespace dxmt9::direct_wire {
 struct PassDagHints {
   std::uint8_t colorDiscardMask = 0u;     // bits 0..3 -> RT0..RT3 MTLStoreActionDontCare
   std::uint8_t deferColorStoreMask = 0u;  // bits 0..3 -> RT0..RT3 MTLStoreActionUnknown
+  std::uint8_t colorLoadDontCareMask = 0u;  // bits 0..3 -> RT0..RT3 MTLLoadActionDontCare (proven fullscreen opaque overwrite)
   std::uint8_t dsDiscardMask = 0u;        // bit 1 (2u) = Depth, bit 2 (4u) = Stencil
   bool deferDsStore = false;
   bool passUsesDepth = true;

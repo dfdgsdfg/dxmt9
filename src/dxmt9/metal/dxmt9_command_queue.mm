@@ -735,6 +735,8 @@ void CommandQueue::runDirectWireEncodeLoop() {
       passLoweringFusedSubpasses_.fetch_add(result.fusedSubpasses, std::memory_order_relaxed);
       passLoweringElidedSubpassStores_.fetch_add(result.elidedSubpassStores,
                                                  std::memory_order_relaxed);
+      passLoweringFullscreenOverwriteLoads_.fetch_add(result.fullscreenOverwriteDontCareLoads,
+                                                      std::memory_order_relaxed);
       if (options.passLoweringMode == direct_wire::PassLoweringMode::Conservative) {
         passLoweringConservativeChunks_.fetch_add(1u, std::memory_order_relaxed);
       } else {

@@ -19,7 +19,7 @@ independent protocol models.
 ## Exact active TLC inventory
 
 The runner `scripts/check/verify_tla.sh` declares **82 safety models + 4 progress
-configurations + 210 expected counterexamples = 296 configurations**. Every
+configurations + 211 expected counterexamples = 297 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.

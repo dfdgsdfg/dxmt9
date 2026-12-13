@@ -315,6 +315,8 @@ constexpr CounterEntry kCounterTable[] = {
     {"render_pass_store_action_depth_dontcare", CounterEntry::UnsignedCount{&Counters::renderPassStoreActionDepthDontCare}},
     {"render_pass_store_action_stencil_store", CounterEntry::UnsignedCount{&Counters::renderPassStoreActionStencilStore}},
     {"render_pass_store_action_stencil_dontcare", CounterEntry::UnsignedCount{&Counters::renderPassStoreActionStencilDontCare}},
+    {"render_pass_load_action_dontcare", CounterEntry::UnsignedCount{&Counters::renderPassLoadActionDontCare}},
+    {"render_pass_fullscreen_overwrite_dontcare", CounterEntry::UnsignedCount{&Counters::renderPassFullscreenOverwriteDontCare}},
     {"subpass_fusion_fused_subpasses", CounterEntry::UnsignedCount{&Counters::subpassFusionFusedSubpasses}},
     {"subpass_fusion_elided_stores", CounterEntry::UnsignedCount{&Counters::subpassFusionElidedStores}},
     {"subpass_fusion_adjacent_pairs", CounterEntry::UnsignedCount{&Counters::subpassFusionAdjacentPairs}},

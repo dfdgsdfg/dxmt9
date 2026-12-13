@@ -350,18 +350,28 @@ using DepthMap = std::unordered_map<DepthStencilKey, WMT::Reference<WMT::DepthSt
 using SamplerMap =
     std::unordered_map<SamplerKey, WMT::Reference<WMT::SamplerState>, SamplerKeyHash>;
 
+struct StageShaderCacheStats {
+  u64 irHits = 0;
+  u64 irMisses = 0;
+  u64 airHits = 0;
+  u64 airMisses = 0;
+};
+
+struct StageShaderCacheImpl;
+
 // Container for the draw-side pipeline caches + the depth/stencil state
 // cache. Members are public (same shape as the earlier in-file struct) so
 // existing callers in backend_metal.mm can reach .draw / .fill / .stretch /
 // .depth / .mutex unchanged.
 class Cache {
 public:
-  Cache() = default;
-  ~Cache() { shutdown(); }
+  Cache();
+  ~Cache();
   Cache(const Cache&) = delete;
   Cache& operator=(const Cache&) = delete;
 
   void shutdown() noexcept;
+  StageShaderCacheStats stageCacheStatsForTest() const noexcept;
 
   // Look up or construct the depth/stencil state for a given D3D9 key.
   // Thread-safe; builds the WMT state object under `mutex`.
@@ -426,6 +436,7 @@ public:
   std::condition_variable prefetchWaitCv_{};
   std::size_t activePrefetches_ = 0u;
   std::size_t activeAsyncBuilds_ = 0u;
+  std::shared_ptr<StageShaderCacheImpl> stageCache_{};
 };
 
 // Build the textured blit (present) pipeline on a background task. Used by

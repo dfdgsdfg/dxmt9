@@ -71,6 +71,7 @@ struct PassLoweringStats {
   std::uint64_t coalescedSplitPasses = 0;
   std::uint64_t fusedSubpasses = 0;
   std::uint64_t elidedSubpassStores = 0;
+  std::uint64_t fullscreenOverwriteDontCareLoads = 0;
   std::uint64_t memorylessSurfacesCreated = 0;
   std::uint64_t conservativeChunks = 0;
   std::uint64_t tbdrChunks = 0;
@@ -108,6 +109,7 @@ struct DirectEncodeChunkResult {
   std::uint32_t coalescedSplitPasses = 0;
   std::uint32_t fusedSubpasses = 0;
   std::uint32_t elidedSubpassStores = 0;
+  std::uint32_t fullscreenOverwriteDontCareLoads = 0;
 };
 
 enum class SubpassFusionDiagReason : std::uint8_t {
@@ -292,6 +294,24 @@ public:
     (void)rtWidth;
     (void)rtHeight;
     return {};
+  }
+  // Returns bitmask (bits 0..3 -> RT0..RT3) of bound color render targets that are
+  // mathematically proven to be 100% overwritten without prior-content reads by this
+  // pass-opening draw (enabling MTLLoadActionDontCare and CrossFrameTransientLedger).
+  virtual std::uint8_t computeFullscreenOpaqueOverwriteMask(
+      const DirectEncodeState& state, std::uint32_t recordType,
+      const D9CCommandChunkWireDrawHeader& drawHeader,
+      std::span<const DirectWireBufferSnapshot> bufferSnapshots,
+      std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
+      const PendingClearState* pendingClear) {
+    (void)state;
+    (void)recordType;
+    (void)drawHeader;
+    (void)bufferSnapshots;
+    (void)upVertexBytes;
+    (void)upIndexBytes;
+    (void)pendingClear;
+    return 0u;
   }
   virtual bool openFusedSubpassRenderPass(
       const MultiSubpassFusionPlan& plan,
