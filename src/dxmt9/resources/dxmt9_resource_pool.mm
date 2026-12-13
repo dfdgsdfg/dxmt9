@@ -570,9 +570,9 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
   }
   if (auto* stored = bufferArena_.find(handle.value); stored && stored->buffer) {
     static const bool kResourceLabels = []() noexcept {
-      const char* cap = std::getenv("DXMT_METAL_CAPTURE_DESTINATION");
+      const char* cap = std::getenv("DXMT9_METAL_CAPTURE_DESTINATION");
       const char* dbg = std::getenv("MTL_DEBUG_LAYER");
-      const char* tr = std::getenv("DXMT_TRACE_RENDER");
+      const char* tr = std::getenv("DXMT9_TRACE_RENDER");
       return (cap && cap[0] != '\0') || (dbg && dbg[0] != '\0' && std::strcmp(dbg, "0") != 0) ||
              (tr && tr[0] != '\0' && std::strcmp(tr, "0") != 0) ||
              util::shouldLog(util::LogLevel::Debug);
@@ -751,9 +751,9 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
   }
   auto* stored = textureArena_.find(handle.value);
   static const bool kTexLabels = []() noexcept {
-    const char* cap = std::getenv("DXMT_METAL_CAPTURE_DESTINATION");
+    const char* cap = std::getenv("DXMT9_METAL_CAPTURE_DESTINATION");
     const char* dbg = std::getenv("MTL_DEBUG_LAYER");
-    const char* tr = std::getenv("DXMT_TRACE_RENDER");
+    const char* tr = std::getenv("DXMT9_TRACE_RENDER");
     return (cap && cap[0] != '\0') || (dbg && dbg[0] != '\0' && std::strcmp(dbg, "0") != 0) ||
            (tr && tr[0] != '\0' && std::strcmp(tr, "0") != 0) ||
            util::shouldLog(util::LogLevel::Debug);
@@ -937,9 +937,9 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
   auto* stored = surfaceArena_.find(handle.value);
   if (stored) {
     static const bool kSurfLabels = []() noexcept {
-      const char* cap = std::getenv("DXMT_METAL_CAPTURE_DESTINATION");
+      const char* cap = std::getenv("DXMT9_METAL_CAPTURE_DESTINATION");
       const char* dbg = std::getenv("MTL_DEBUG_LAYER");
-      const char* tr = std::getenv("DXMT_TRACE_RENDER");
+      const char* tr = std::getenv("DXMT9_TRACE_RENDER");
       return (cap && cap[0] != '\0') || (dbg && dbg[0] != '\0' && std::strcmp(dbg, "0") != 0) ||
              (tr && tr[0] != '\0' && std::strcmp(tr, "0") != 0) ||
              util::shouldLog(util::LogLevel::Debug);

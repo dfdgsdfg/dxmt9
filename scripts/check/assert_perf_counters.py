@@ -19,7 +19,7 @@ def main() -> int:
         return fail("usage: assert_perf_counters.py <executable>")
 
     env = os.environ.copy()
-    env["DXMT_PERF_COUNTERS"] = "1"
+    env["DXMT9_PERF_COUNTERS"] = "1"
     result = subprocess.run(
         sys.argv[1:],
         env=env,

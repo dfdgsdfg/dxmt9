@@ -175,7 +175,7 @@ DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset, u32 
 
 FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc, u32 alphaTestRefRaw,
                           u32 sampleMask, u32 psBoolMask) {
-  // H228 — mirrors fillFfpPsConsts exactly: DXMT_DISABLE_ALPHA_TEST forces
+  // H228 — mirrors fillFfpPsConsts exactly: DXMT9_DISABLE_ALPHA_TEST forces
   // the runtime state off (the debug strip also removes the generated tail),
   // alphaRef is the raw D3DRS_ALPHAREF byte scaled by 1/255, and the func
   // rides through unchanged (the generated switch treats NEVER and unknown

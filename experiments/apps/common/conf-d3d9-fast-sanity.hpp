@@ -78,7 +78,7 @@ inline void log_hresult(const char* label, HRESULT hr) {
 
 inline CaptureConfig loadCaptureConfig() {
   CaptureConfig capture;
-  const char* path = std::getenv("DXMT_EXPERIMENT_CAPTURE_PATH");
+  const char* path = std::getenv("DXMT9_EXPERIMENT_CAPTURE_PATH");
   if (path && path[0] != '\0') {
     capture.enabled = true;
     std::snprintf(capture.path, sizeof(capture.path), "%s", path);

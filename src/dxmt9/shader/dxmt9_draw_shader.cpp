@@ -21,7 +21,7 @@ using namespace ::dxmt9::core;
 namespace {
 
 const char* shaderDumpDir() {
-  static const char* dir = std::getenv("DXMT_DUMP_SHADER_DIR");
+  static const char* dir = std::getenv("DXMT9_DUMP_SHADER_DIR");
   return dir;
 }
 
@@ -146,9 +146,9 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(const core::FfpPixelKey& key,
     layout.fogFactor = true;
   }
 
-  const bool debugFfpUv = envFlag("DXMT_DEBUG_FFP_UV");
-  const bool debugFfpTexture = envFlag("DXMT_DEBUG_FFP_TEXTURE");
-  const bool debugFfpAlpha = envFlag("DXMT_DEBUG_FFP_ALPHA");
+  const bool debugFfpUv = envFlag("DXMT9_DEBUG_FFP_UV");
+  const bool debugFfpTexture = envFlag("DXMT9_DEBUG_FFP_TEXTURE");
+  const bool debugFfpAlpha = envFlag("DXMT9_DEBUG_FFP_ALPHA");
   if (debugFfpUv) {
     keepTexcoord(layout, 0u);
   }

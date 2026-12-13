@@ -2,7 +2,7 @@
 
 ### Per-command-buffer GPU wall time (M4)
 
-When `DXMT_PERF_COUNTERS=1`, dxmt9 samples
+When `DXMT9_PERF_COUNTERS=1`, dxmt9 samples
 `MTLCommandBuffer.GPUStartTime` / `GPUEndTime` after each command
 buffer reaches Completed (`dxmt9_queue.cpp:~1450`). Driver-returned
 0 / non-monotonic values are filtered. Surfaced as:

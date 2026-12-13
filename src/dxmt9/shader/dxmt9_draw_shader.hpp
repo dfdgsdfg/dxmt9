@@ -81,16 +81,16 @@ struct ShaderSourceContext {
   // this when D3DRS_MULTISAMPLEMASK covers all active samples so AGX keeps
   // Early-Z / HSR active on ordinary MSAA draws.
   bool multisampleMaskActive = true;
-  // Diagnostic alpha-test source stripper. When DXMT_DISABLE_ALPHA_TEST is set,
+  // Diagnostic alpha-test source stripper. When DXMT9_DISABLE_ALPHA_TEST is set,
   // generated fragment shaders omit the alpha-test discard path instead of only
   // guarding it with a runtime uniform. This isolates Metal backend shape
   // changes caused by possible discard.
   bool stripAlphaTestForDebug = false;
-  // Diagnostic fog source stripper. When DXMT_DISABLE_FOG is set, generated
+  // Diagnostic fog source stripper. When DXMT9_DISABLE_FOG is set, generated
   // fragment shaders omit the D3D9 fog blend path. This isolates backend shape
   // changes caused by fog-source reads and fog blending.
   bool stripFogForDebug = false;
-  // Diagnostic texture source classifier. When DXMT_FORCE_TEXTURE_WHITE is set,
+  // Diagnostic texture source classifier. When DXMT9_FORCE_TEXTURE_WHITE is set,
   // generated fragment shaders keep their normal body shape but replace texture
   // sample results with float4(1), isolating sample/texture source effects.
   bool forceTextureWhiteForDebug = false;
@@ -165,7 +165,7 @@ bool vsoutTrimAllowlistMatches(std::uint64_t vsHash, std::uint64_t psHash);
 
 // Returns a complete MSL translation unit for either the vertex or pixel
 // shader corresponding to `context`. Also writes the source to
-// $DXMT_DUMP_SHADER_DIR/<label>-shader-<shaderHash>-source-<sourceHash>.metal
+// $DXMT9_DUMP_SHADER_DIR/<label>-shader-<shaderHash>-source-<sourceHash>.metal
 // if the env var is set.
 std::expected<std::string, std::string> makeDrawShaderSource(const ShaderSourceContext& context,
                                                              bool vertex);

@@ -43,7 +43,7 @@ pe_recorder_chunk_log=${DXMT9_PE_RECORDER_CHUNK_LOG:-0}
 pe_draw_full_snapshot=${DXMT9_PE_DRAW_FULL_SNAPSHOT:-0}
 pe_chunk_max_records=${DXMT9_PE_CHUNK_MAX_RECORDS:-}
 pe_chunk_max_bytes=${DXMT9_PE_CHUNK_MAX_BYTES:-}
-dxmt_log_level=${DXMT_LOG_LEVEL:-}
+dxmt_log_level=${DXMT9_LOG_LEVEL:-}
 present_boundary_deferred=${DXMT9_PRESENT_BOUNDARY_DEFERRED:-0}
 draw_chunk_command_limit=${DXMT9_DRAW_CHUNK_COMMAND_LIMIT:-}
 recommended_gputrace_min_free_mb=2048
@@ -348,7 +348,7 @@ max_top_triangle_delta_ratio=${DXMT_3DMARK05_MAX_TOP_TRIANGLE_DELTA_RATIO:-}
 top_n=${DXMT_3DMARK05_TOP_N:-3}
 hot_gpu_share=${DXMT_3DMARK05_HOT_GPU_SHARE:-95.0}
 min_free_mb=${DXMT_3DMARK05_MIN_TRACE_FREE_MB:-}
-metal_capture_destination=${DXMT_3DMARK05_METAL_CAPTURE_DESTINATION:-${DXMT_METAL_CAPTURE_DESTINATION:-}}
+metal_capture_destination=${DXMT_3DMARK05_METAL_CAPTURE_DESTINATION:-${DXMT9_METAL_CAPTURE_DESTINATION:-}}
 metal_capture_destination_explicit=0
 require_xcode_attach_preflight=${DXMT_3DMARK05_REQUIRE_XCODE_ATTACH_PREFLIGHT:-0}
 xcode_attach_preflight_only=0
@@ -602,13 +602,13 @@ Options:
                       for frame-window visual probes; the catalogue default is
                       70s for 3DMark05 and may miss rifle close-up frames.
   --capture-frames LIST
-                      Set DXMT_CAPTURE_FRAMES for deterministic internal
+                      Set DXMT9_CAPTURE_FRAMES for deterministic internal
                       backbuffer captures, e.g. 820,840,860. Writes BMP files
                       under --capture-dir or traces/<run-id>/analysis/captures.
   --capture-range START:END[:STEP]
-                      Set DXMT_CAPTURE_RANGE for deterministic internal
+                      Set DXMT9_CAPTURE_RANGE for deterministic internal
                       backbuffer captures, e.g. 820:900:20.
-  --capture-dir DIR   Set DXMT_EXPERIMENT_CAPTURE_DIR for --capture-frames or
+  --capture-dir DIR   Set DXMT9_EXPERIMENT_CAPTURE_DIR for --capture-frames or
                       --capture-range. Relative paths resolve under repo root.
   --result-file NAME  3DMark05 result filename argument (default: dxmt9_gt1.3dr)
   --no-gputrace       Do not set DXMT_METAL_CAPTURE_FRAME/PATH
@@ -622,7 +622,7 @@ Options:
                       set DXMT_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1 only for
                       a deliberate late-failure diagnostic.
   --metal-capture-destination DEST
-                      Set DXMT_METAL_CAPTURE_DESTINATION for gputrace runs.
+                      Set DXMT9_METAL_CAPTURE_DESTINATION for gputrace runs.
                       Accepted values: gpuTraceDocument, gputrace, file,
                       developerTools, xcode. developerTools/xcode expects
                       Xcode to be attached to the real Wine child and does not
@@ -680,7 +680,7 @@ Options:
                       float constant record ranges by current VS/PS shader hash.
   --pe-recorder-stats
                       Set DXMT9_PE_RECORDER_STATS=1 and default
-                      DXMT_LOG_LEVEL=info so recorder timing lines reach logs.
+                      DXMT9_LOG_LEVEL=info so recorder timing lines reach logs.
   --pe-recorder-chunk-log
                       Set DXMT9_PE_RECORDER_CHUNK_LOG=1.
   --pe-draw-full-snapshot
@@ -691,7 +691,7 @@ Options:
   --pe-chunk-max-bytes N
                       Set DXMT9_PE_CHUNK_MAX_BYTES=N.
   --dxmt-log-level LEVEL
-                      Set DXMT_LOG_LEVEL for the wrapped run.
+                      Set DXMT9_LOG_LEVEL for the wrapped run.
   --dump-shaders      Dump translated MSL and D3D shader bytecode under
                       traces/<run-id>/analysis/shaders
   --trim-unused-varyings
@@ -706,7 +706,7 @@ Options:
                       comma/semicolon/space-separated allowlist of D3D pixel
                       shader hashes. Requires --trim-unused-varyings.
   --force-fragment-color
-                      Set DXMT_DEBUG_FORCE_FRAGMENT_COLOR=1 to keep the
+                      Set DXMT9_DEBUG_FORCE_FRAGMENT_COLOR=1 to keep the
                       current VSOut layout while forcing translated/FFP
                       fragment shaders to a constant color
   --suppress-rt-pixel-format-view
@@ -1059,12 +1059,12 @@ Options:
   --disable-cull      Set DXMT_DISABLE_CULL=1 for render-state shape A/B
   --disable-scissor   Set DXMT_DISABLE_SCISSOR=1 for render-state shape A/B
   --disable-alpha-test
-                      Set DXMT_DISABLE_ALPHA_TEST=1 to strip shader alpha-test
+                      Set DXMT9_DISABLE_ALPHA_TEST=1 to strip shader alpha-test
                       discard and isolate it from force-fragment-color
-  --disable-fog       Set DXMT_DISABLE_FOG=1 to strip shader fog blend and
+  --disable-fog       Set DXMT9_DISABLE_FOG=1 to strip shader fog blend and
                       isolate fog source shape from force-fragment-color
   --force-texture-white
-                      Set DXMT_FORCE_TEXTURE_WHITE=1 to replace fragment
+                      Set DXMT9_FORCE_TEXTURE_WHITE=1 to replace fragment
                       texture samples with float4(1) while keeping shader body
   --probe-force-texture-white
                       Set DXMT9_PROBE_FORCE_TEXTURE_WHITE=1 to replace
@@ -1188,7 +1188,7 @@ Options:
                       Keeps the ordinary VSOut layout while omitting the
                       fragment function, isolating VSOut-shape effects from
                       fragmentless depth-only routing.
-  --force-visible     Set DXMT_DEBUG_FORCE_VISIBLE=1 for visibility/state A/B
+  --force-visible     Set DXMT9_DEBUG_FORCE_VISIBLE=1 for visibility/state A/B
   --effect-draw-trace
                       Set DXMT9_EFFECT_DRAW_TRACE=1 and log alpha-blended
                       textured draw state to dxmt9.log
@@ -4056,7 +4056,7 @@ if [[ -n "$pe_chunk_max_bytes" ]]; then
 fi
 
 if [[ -n "$dxmt_log_level" ]]; then
-  env_args+=("DXMT_LOG_LEVEL=$dxmt_log_level")
+  env_args+=("DXMT9_LOG_LEVEL=$dxmt_log_level")
 fi
 
 if (( capture_gputrace )); then
@@ -4068,7 +4068,7 @@ if (( capture_gputrace )); then
     "DXMT_METAL_CAPTURE_PATH=$capture_path"
   )
   if [[ -n "$metal_capture_destination" ]]; then
-    env_args+=("DXMT_METAL_CAPTURE_DESTINATION=$metal_capture_destination")
+    env_args+=("DXMT9_METAL_CAPTURE_DESTINATION=$metal_capture_destination")
   fi
 fi
 
@@ -4090,7 +4090,7 @@ elif [[ -n "$trim_unused_varyings_vs_hashes$trim_unused_varyings_ps_hashes" ]]; 
 fi
 
 if (( force_fragment_color )); then
-  env_args+=("DXMT_DEBUG_FORCE_FRAGMENT_COLOR=1")
+  env_args+=("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR=1")
 fi
 
 if (( suppress_rt_pixel_format_view )); then
@@ -4482,15 +4482,15 @@ if (( disable_scissor )); then
 fi
 
 if (( disable_alpha_test )); then
-  env_args+=("DXMT_DISABLE_ALPHA_TEST=1")
+  env_args+=("DXMT9_DISABLE_ALPHA_TEST=1")
 fi
 
 if (( disable_fog )); then
-  env_args+=("DXMT_DISABLE_FOG=1")
+  env_args+=("DXMT9_DISABLE_FOG=1")
 fi
 
 if (( force_texture_white )); then
-  env_args+=("DXMT_FORCE_TEXTURE_WHITE=1")
+  env_args+=("DXMT9_FORCE_TEXTURE_WHITE=1")
 fi
 
 if (( probe_force_texture_white )); then
@@ -4693,7 +4693,7 @@ if (( probe_fragmentless_depth_only_keep_vsout )); then
 fi
 
 if (( force_visible )); then
-  env_args+=("DXMT_DEBUG_FORCE_VISIBLE=1")
+  env_args+=("DXMT9_DEBUG_FORCE_VISIBLE=1")
 fi
 
 if (( effect_draw_trace )); then
@@ -4787,21 +4787,21 @@ if [[ -n "$visibility_scout_rows" ]]; then
 fi
 
 if [[ -n "$capture_frames" ]]; then
-  env_args+=("DXMT_CAPTURE_FRAMES=$capture_frames")
+  env_args+=("DXMT9_CAPTURE_FRAMES=$capture_frames")
 fi
 
 if [[ -n "$capture_range" ]]; then
-  env_args+=("DXMT_CAPTURE_RANGE=$capture_range")
+  env_args+=("DXMT9_CAPTURE_RANGE=$capture_range")
 fi
 
 if [[ -n "$capture_dir" ]]; then
-  env_args+=("DXMT_EXPERIMENT_CAPTURE_DIR=$capture_dir")
+  env_args+=("DXMT9_EXPERIMENT_CAPTURE_DIR=$capture_dir")
 fi
 
 if (( dump_shaders )); then
   env_args+=(
-    "DXMT_DUMP_SHADER_DIR=$shader_msl_dump_dir"
-    "DXMT_DUMP_SHADER_BYTECODE_DIR=$shader_bytecode_dump_dir"
+    "DXMT9_DUMP_SHADER_DIR=$shader_msl_dump_dir"
+    "DXMT9_DUMP_SHADER_BYTECODE_DIR=$shader_bytecode_dump_dir"
   )
 fi
 

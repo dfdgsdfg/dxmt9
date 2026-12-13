@@ -653,8 +653,8 @@ D3D9 pixel centres are at integer screen coordinates; Metal centres are at
 half-integers. The translator owns the fixup for programmable VS, FFP VS,
 and `D3DFVF_XYZRHW` pre-transformed inputs. It also owns the
 texture-V-axis policy (the translator must not introduce a global
-`v = 1.0 - v` rewrite) and the `DXMT_DEBUG_FLIP_VERTEX_Y` /
-`DXMT_DEBUG_FORCE_PIXEL_V_FLIP` debug-only bisect flags.
+`v = 1.0 - v` rewrite) and the `DXMT9_DEBUG_FLIP_VERTEX_Y` /
+`DXMT9_DEBUG_FORCE_PIXEL_V_FLIP` debug-only bisect flags.
 
 Full contract and the constant-slot used to deliver `(1 / vp.Width,
 1 / vp.Height)` live in `shader/spec.md` §3.2 (half-pixel offset, NDC

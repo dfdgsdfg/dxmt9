@@ -339,7 +339,7 @@ void pixel(const std::vector<unsigned char>& bytes, unsigned x, unsigned y, unsi
 }
 }  // namespace
 int main() {
-  setenv("DXMT_PERF_COUNTERS", "1", 1);
+  setenv("DXMT9_PERF_COUNTERS", "1", 1);
   try {
     @autoreleasepool {
       id<MTLDevice> metal = MTLCreateSystemDefaultDevice();
@@ -347,7 +347,7 @@ int main() {
       std::printf("Metal GPU: %s\n", metal.name.UTF8String);
       [metal release];
       for (const char* name : {"DXMT9_CPU_READY_TAPE", "DXMT9_RENDER_TAPE_CAPTURE",
-                               "DXMT_TRACE_RENDER", "DXMT9_RENDER_PARTITION_MODE"})
+                               "DXMT9_TRACE_RENDER", "DXMT9_RENDER_PARTITION_MODE"})
         unsetenv(name);
       setenv("DXMT9_OFFLOAD_COMMIT_REPLAY", "0", 1);
       setenv("DXMT9_METAL_OCCLUSION", "1", 1);

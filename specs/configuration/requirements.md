@@ -74,7 +74,7 @@ colliding.
 ## 2. Diagnostic Log & Cache Environment Contracts
 
 **R-CFG-2.1 (Diagnostic log and cache discoverability)**
-`DXMT_LOG_LEVEL`, `DXMT_LOG_PATH`, and `DXMT9_CACHE_DIR` must remain stable
-user-facing diagnostic interfaces. When `DXMT_LOG_PATH` points to an existing
+`DXMT9_LOG_LEVEL`, `DXMT9_LOG_PATH`, and `DXMT9_CACHE_DIR` must remain stable
+user-facing diagnostic interfaces. When `DXMT9_LOG_PATH` points to an existing
 directory, `dxmt9` must create `<exe_basename>_dxmt9.log` inside that directory
 so multi-process launchers do not overwrite each other's logs.

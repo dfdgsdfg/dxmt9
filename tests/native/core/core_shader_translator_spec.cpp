@@ -195,7 +195,7 @@ void testPixelShaderSamplerRegisterTranslation() {
   checkContains(x8Source, "tex2.sample(samp2", "X8 alpha-fill still samples declared sampler");
   checkContains(x8Source, "1.0f", "X8 alpha-fill forces alpha lane to 1.0f");
   check(x8Source != source, "X8 alpha-fill differs from raw sampler emission");
-  if (getenvFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP")) {
+  if (getenvFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP")) {
     checkContains(source, "1.0f -", "pixel shader forced V flip source contract");
   } else {
     checkNotContains(source, "1.0f -", "pixel shader keeps D3D texture V coordinates by default");
@@ -221,7 +221,7 @@ void testPixelShaderInputSemanticTranslation() {
       shader, dxmt9::drawshader::makeShaderSourceContext(desc)).value();
   checkContains(source, "in.texcoord0", "ps_3_0 dcl_texcoord input maps to texcoord");
   checkContains(source, "tex2.sample(samp2", "ps_3_0 input semantic sample keeps sampler register");
-  if (getenvFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP")) {
+  if (getenvFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP")) {
     checkContains(source, "1.0f -", "ps_3_0 forced V flip source contract");
   } else {
     checkNotContains(source, "1.0f -", "ps_3_0 keeps D3D texture V coordinates by default");
@@ -288,7 +288,7 @@ void testVertexShaderOutputSemanticTranslation() {
   check(lineAt(tc1Pos).substr(strlen("out.texcoord1 =")) !=
             lineAt(tc0Pos).substr(strlen("out.texcoord0 =")),
         "vs_3_0 output mapping ignores raw o-register index for texcoord semantic");
-  if (getenvFlag("DXMT_DEBUG_FLIP_VERTEX_Y")) {
+  if (getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y")) {
     checkContains(source, "-(v", "vertex shader forced Y flip source contract");
   } else {
     checkNotContains(source, "-(v", "vertex shader keeps D3D clip Y by default");

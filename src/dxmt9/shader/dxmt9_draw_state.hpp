@@ -224,7 +224,7 @@ DrawVolatile buildDrawVolatile(i32 vertexBaseIndex, u32 vertexStreamOffset, u32 
 // per-draw fragment immediate. Both the flat-state path (canonical/base
 // draws) and the per-draw DrawBindingOverride path (run/batch draws) funnel
 // through makeFsVolatile so the 0-255 -> float alphaRef conversion and the
-// DXMT_DISABLE_ALPHA_TEST composition can never drift from the FfpPsConsts
+// DXMT9_DISABLE_ALPHA_TEST composition can never drift from the FfpPsConsts
 // upload semantics in fillFfpPsConsts.
 FsVolatile makeFsVolatile(u32 alphaTestEnable, u32 alphaTestFunc, u32 alphaTestRefRaw,
                           u32 sampleMask = 0xffffffffu, u32 psBoolMask = 0);

@@ -234,7 +234,7 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   the selector from the wrapped probe's `3dmark05-direct.log`. Native
   `unix_commit_chunk_entry native_tid=0x...` rows are preferred when present;
   PE `pe_present_* thread_id=0x...` rows are the fallback. This option also forces
-  `DXMT9_PE_RECORDER_STATS=1 DXMT_LOG_LEVEL=info` into the wrapped probe when
+  `DXMT9_PE_RECORDER_STATS=1 DXMT9_LOG_LEVEL=info` into the wrapped probe when
   no explicit producer regex is set.
   If log extraction is requested but no native or PE thread id is present, the
   verdict is `producer-thread-selector-missing` instead of falling back to the
@@ -478,7 +478,7 @@ build. `shader_corpus_tool.py` is also imported by the Meson tests under
   scalar ROI thresholds look promising.
 - `summarize_capture_rois.py` — summarize ordinary screenshot/capture images
   into the same ROI warm/white/bright style table. Use it on deterministic
-  `DXMT_CAPTURE_FRAMES` / `DXMT_CAPTURE_RANGE` PNGs before launching a
+  `DXMT9_CAPTURE_FRAMES` / `DXMT9_CAPTURE_RANGE` PNGs before launching a
   draw-owner or Xcode/gputrace probe, so the target internal frame is first
   proven to contain the expected visual shape. For muzzle work, sort by
   `--sort signal` and compare weapon-attached ROIs against glare/control ROIs;

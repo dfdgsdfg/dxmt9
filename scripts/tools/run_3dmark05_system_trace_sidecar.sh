@@ -273,7 +273,7 @@ fi
 probe_env_args=()
 if [[ "$cpu_producer_from_pe_log" != "0" && -z "$cpu_producer_thread_regex" ]]; then
   probe_env_args+=("DXMT9_PE_RECORDER_STATS=1")
-  probe_env_args+=("DXMT_LOG_LEVEL=info")
+  probe_env_args+=("DXMT9_LOG_LEVEL=info")
 fi
 system_trace_encoder_breakdown=all_frames
 if (( probe_uses_range_encoder_breakdown )); then

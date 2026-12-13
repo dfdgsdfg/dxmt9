@@ -141,7 +141,7 @@ bool synchronousPsoCompileEnabled() noexcept {
 }
 
 bool pipelineBuildTraceEnabled() noexcept {
-  static const bool enabled = envFlag("DXMT9_TRACE_PIPELINE_BUILD") || envFlag("DXMT_TRACE_QUEUE");
+  static const bool enabled = envFlag("DXMT9_TRACE_PIPELINE_BUILD") || envFlag("DXMT9_TRACE_QUEUE");
   return enabled;
 }
 
@@ -407,21 +407,21 @@ u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride
     u64 keyForceWhiteTrue;
   };
   static const CachedKeys kCached = []() noexcept {
-    const char* fragmentMode = std::getenv("DXMT_DEBUG_FRAGMENT_MODE");
+    const char* fragmentMode = std::getenv("DXMT9_DEBUG_FRAGMENT_MODE");
     const std::string_view fragmentModeView =
         fragmentMode ? std::string_view(fragmentMode) : std::string_view{};
     const bool trimUnusedVaryings = shaders::vsoutTrimEnabled();
-    const bool forceFullscreenVertex = envFlag("DXMT_DEBUG_FORCE_FULLSCREEN_VERTEX");
-    const bool flipVertexY = envFlag("DXMT_DEBUG_FLIP_VERTEX_Y");
-    const bool forceFragmentColor = envFlag("DXMT_DEBUG_FORCE_FRAGMENT_COLOR");
-    const bool disableAlphaTest = envFlag("DXMT_DISABLE_ALPHA_TEST");
-    const bool disableFog = envFlag("DXMT_DISABLE_FOG");
-    const bool forceTextureWhiteEnv = envFlag("DXMT_FORCE_TEXTURE_WHITE");
-    const bool forceSampledDepthWhite = envFlag("DXMT_FORCE_SAMPLED_DEPTH_WHITE");
-    const bool forcePixelVFlip = envFlag("DXMT_DEBUG_FORCE_PIXEL_V_FLIP");
-    const bool debugFfpUv = envFlag("DXMT_DEBUG_FFP_UV");
-    const bool debugFfpTexture = envFlag("DXMT_DEBUG_FFP_TEXTURE");
-    const bool debugFfpAlpha = envFlag("DXMT_DEBUG_FFP_ALPHA");
+    const bool forceFullscreenVertex = envFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX");
+    const bool flipVertexY = envFlag("DXMT9_DEBUG_FLIP_VERTEX_Y");
+    const bool forceFragmentColor = envFlag("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR");
+    const bool disableAlphaTest = envFlag("DXMT9_DISABLE_ALPHA_TEST");
+    const bool disableFog = envFlag("DXMT9_DISABLE_FOG");
+    const bool forceTextureWhiteEnv = envFlag("DXMT9_FORCE_TEXTURE_WHITE");
+    const bool forceSampledDepthWhite = envFlag("DXMT9_FORCE_SAMPLED_DEPTH_WHITE");
+    const bool forcePixelVFlip = envFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP");
+    const bool debugFfpUv = envFlag("DXMT9_DEBUG_FFP_UV");
+    const bool debugFfpTexture = envFlag("DXMT9_DEBUG_FFP_TEXTURE");
+    const bool debugFfpAlpha = envFlag("DXMT9_DEBUG_FFP_ALPHA");
     const bool airShaderBackend = shaders::useAirShaderBackend();
     auto compute = [&](bool forceTextureWhite) noexcept {
       return makeShaderSourceDebugEnvKey(
@@ -1585,7 +1585,7 @@ std::shared_future<WMT::Reference<WMT::RenderPipelineState>> Cache::getOrBuildDr
 
   auto buildMslArtifact = [&]() -> std::optional<CompiledDrawShaderArtifact> {
     // MSL backend (primary or fallback reusing cached optimized SSA IR).
-    const bool dumpDirSet = std::getenv("DXMT_DUMP_SHADER_DIR") != nullptr;
+    const bool dumpDirSet = std::getenv("DXMT9_DUMP_SHADER_DIR") != nullptr;
     if (!dumpDirSet && shaderSource.vertexShader.isBytecode() &&
         (shaderSource.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
       if (!cachedVsIrEntry) {

@@ -153,7 +153,7 @@ BridgePerfCounters& bridgePerfCounters() {
 
 bool bridgePerfEnabledFlag() {
   static const bool value = [] {
-    const char* env = std::getenv("DXMT_PERF_COUNTERS");
+    const char* env = std::getenv("DXMT9_PERF_COUNTERS");
     return env && env[0] != '\0' && env[0] != '0';
   }();
   return value;

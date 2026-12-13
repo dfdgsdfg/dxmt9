@@ -266,8 +266,8 @@ void configure_mode(AppState& app, ProbeMode mode) {
 }
 
 void init_capture(AppState& app) {
-    const char* capture_path = std::getenv("DXMT_EXPERIMENT_CAPTURE_PATH");
-    const char* capture_frame = std::getenv("DXMT_CAPTURE_FRAME");
+    const char* capture_path = std::getenv("DXMT9_EXPERIMENT_CAPTURE_PATH");
+    const char* capture_frame = std::getenv("DXMT9_CAPTURE_FRAME");
     if (!capture_path || !*capture_path) {
         return;
     }

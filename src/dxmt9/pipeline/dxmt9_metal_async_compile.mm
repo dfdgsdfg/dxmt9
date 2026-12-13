@@ -497,7 +497,7 @@ bool useDirectAsyncMetalCompile() noexcept {
   static const bool enabled =
       !envFlag("DXMT9_SYNC_PSO_COMPILE") && !envFlag("MTL_CAPTURE_ENABLED") &&
       !envFlag("METAL_CAPTURE_ENABLED") && !envFlag("DXMT9_TRACE_PIPELINE_BUILD") &&
-      !envFlag("DXMT_TRACE_QUEUE") && !envFlag("DXMT_DUMP_SHADER_DIR");
+      !envFlag("DXMT9_TRACE_QUEUE") && !envFlag("DXMT9_DUMP_SHADER_DIR");
   return enabled;
 }
 

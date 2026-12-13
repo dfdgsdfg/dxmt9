@@ -216,8 +216,8 @@ intentionally keep these contracts separable:
 
 | Flag | Scope | Default contract |
 |---|---|---|
-| `DXMT_DEBUG_FLIP_VERTEX_Y` | translated VS clip-space output | off; may emit `out.position.y = -out.position.y` for raster-debug only |
-| `DXMT_DEBUG_FORCE_PIXEL_V_FLIP` | translated PS texture sampling | off; may emit `1.0 - v` only to prove a regression is caused by an accidental sampler V inversion |
+| `DXMT9_DEBUG_FLIP_VERTEX_Y` | translated VS clip-space output | off; may emit `out.position.y = -out.position.y` for raster-debug only |
+| `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP` | translated PS texture sampling | off; may emit `1.0 - v` only to prove a regression is caused by an accidental sampler V inversion |
 
 ### 3.4 Alpha Test
 
@@ -472,7 +472,7 @@ separate `MTL4Archive` slot):
 | Shader model major (SM 1.x clamp present / absent) | clamp call site exists or not |
 | Half-precision opt-in | every cast site and every typed identifier may change |
 | Half-pixel emit mode (programmable VS / FFP VS) | injection site differs by stage |
-| Debug toggles that change emitted code (`DXMT_DEBUG_FLIP_VERTEX_Y`, `DXMT_DEBUG_FORCE_PIXEL_V_FLIP`, `DXMT_DEBUG_FORCE_FRAGMENT_COLOR`, `DXMT_DEBUG_FORCE_FULLSCREEN_VERTEX`) | each adds or replaces an emit block |
+| Debug toggles that change emitted code (`DXMT9_DEBUG_FLIP_VERTEX_Y`, `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP`, `DXMT9_DEBUG_FORCE_FRAGMENT_COLOR`, `DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX`) | each adds or replaces an emit block |
 | Per-pass plan output that changes MSL bytes (precision plan, VSOut layout when liveness is enabled) | the whole point of the pass is to change emit |
 
 The decision rule is mechanical: *does this axis change emitted MSL

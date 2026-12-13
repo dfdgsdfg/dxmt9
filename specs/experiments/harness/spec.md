@@ -132,7 +132,7 @@ does not apply to this boundary's fields.
 ### `run-capture → dump-extract`
 
 What crosses: the running process's log stream (stderr,
-`DXMT_LOG_PATH`), the `.gputrace` bundle when
+`DXMT9_LOG_PATH`), the `.gputrace` bundle when
 `DXMT_METAL_CAPTURE_FRAME`/`PATH` fired, and any `DXMT9_DUMP_*`
 sidecar files (geometry payloads, depth attachment dumps). The
 consumer must not read GPU-side content out of a capture layer that
@@ -358,7 +358,7 @@ all), instead of relying on a human noticing a stale citation.
 contract-relevant when its value changes what a measurement means or
 how a downstream artifact must be interpreted — as opposed to merely
 changing how verbosely the harness describes what it is already
-doing. A logging-verbosity knob such as `DXMT_LOG_LEVEL` is not
+doing. A logging-verbosity knob such as `DXMT9_LOG_LEVEL` is not
 contract-relevant: turning it up or down does not change what a
 counter, image, or geometry payload means, only how much the harness
 narrates producing it. `DXMT9_ARGBUF_DIRECT_CBUF` is contract-relevant:

@@ -9,12 +9,12 @@ for global notes.
 
 | Var | Purpose | Default |
 |---|---|---|
-| `DXMT_LOG_LEVEL` | `Error` / `Warn` / `Info` / `Debug` / `Trace` | `Warn` |
-| `DXMT_LOG_PATH` | Redirect log to file | stderr |
-| `DXMT_TRACE_FILE` | Trace output file | unset |
-| `DXMT_TRACE_RENDER` | Trace render encoder | unset |
-| `DXMT_TRACE_QUEUE` / `DXMT_TRACE_QUEUE_FROM` | Trace queue events | unset |
-| `DXMT_TRACE_TEXTURE_HANDLE` | Trace per-handle texture events | unset |
+| `DXMT9_LOG_LEVEL` | `Error` / `Warn` / `Info` / `Debug` / `Trace` | `Warn` |
+| `DXMT9_LOG_PATH` | Redirect log to file | stderr |
+| `DXMT9_TRACE_FILE` | Trace output file | unset |
+| `DXMT9_TRACE_RENDER` | Trace render encoder | unset |
+| `DXMT9_TRACE_QUEUE` / `DXMT9_TRACE_QUEUE_FROM` | Trace queue events | unset |
+| `DXMT9_TRACE_TEXTURE_HANDLE` | Trace per-handle texture events | unset |
 | `DXMT9_TRACE_BUFFER_HANDLE` | Trace per-handle buffer events | unset |
 | `DXMT9_TRACE_PIPELINE_BUILD` | Log draw pipeline build stages and disable speculative prefetch suppression when debugging PSO compilation | `0` |
 | `DXMT9_BRIDGE_VERBOSE` | Log rejected or suspicious winemetal bridge handles | `0` |
@@ -34,7 +34,7 @@ identity until calibration qualifies alignment. See
 [`specs/tracing/spec.md`](../../specs/tracing/spec.md).
 
 The default overview emits bounded queue-depth counters without enabling
-`DXMT_TRACE_QUEUE` text output. Explicit queue/progress logs remain available
+`DXMT9_TRACE_QUEUE` text output. Explicit queue/progress logs remain available
 for hang diagnostics. Traced experiment attempts index legacy CPU/wait files
 and structured workload-log fields in `observations.sqlite`; see the
 [capture and SQL workflow](../skills/cputrace/references/perfetto.md).

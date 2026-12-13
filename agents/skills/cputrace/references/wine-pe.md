@@ -11,7 +11,7 @@ probe-verified `DXMT9_PE_MODULE_MAP=1` module map, 92.7% of game-thread
 samples were `unknown_64bit` and zero fell below 4 GiB). The dyld-loaded unix
 side (`winemetal_dxmt9.so`) still symbolizes normally. Use the in-process PE
 sampler instead: run with `DXMT9_PE_MODULE_MAP=1 DXMT9_PE_THREAD_SAMPLER=1
-DXMT_LOG_LEVEL=info` (rate knob `DXMT9_PE_THREAD_SAMPLER_HZ`, default `250`;
+DXMT9_LOG_LEVEL=info` (rate knob `DXMT9_PE_THREAD_SAMPLER_HZ`, default `250`;
 see `agents/rules/environment_variables_bridge.rules.md`), which reads
 the game thread's true Win32 `Eip`/`Rip` via SuspendThread/GetThreadContext and
 classifies against the same module map. Join its cumulative

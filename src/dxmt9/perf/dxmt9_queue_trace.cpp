@@ -4,17 +4,17 @@
 #include "config/config.hpp"
 namespace dxmt9::core::metalqueue {
 bool queueTraceEnabled() {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT_TRACE_QUEUE");
+  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_TRACE_QUEUE");
   return enabled;
 }
 
 const char* queueTraceFilePath() {
-  static const std::string path = dxmt9::util::getenvString("DXMT_TRACE_FILE");
+  static const std::string path = dxmt9::util::getenvString("DXMT9_TRACE_FILE");
   return path.empty() ? nullptr : path.c_str();
 }
 
 u64 queueTraceFromSeq() {
-  static const u64 value = dxmt9::util::getenvU64("DXMT_TRACE_QUEUE_FROM").value_or(0);
+  static const u64 value = dxmt9::util::getenvU64("DXMT9_TRACE_QUEUE_FROM").value_or(0);
   return value;
 }
 

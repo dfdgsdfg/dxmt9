@@ -137,7 +137,7 @@ struct Counters {
   // Opt-in PSO-cache diagnostics. These counters are deliberately separate
   // from the long-standing pipeline counters: the producer records lookup
   // disposition, source generation, and publication work only when both
-  // `DXMT_PERF_COUNTERS` and `DXMT9_PERF_PSO_CACHE_DIAGNOSTICS` are set.
+  // `DXMT9_PERF_COUNTERS` and `DXMT9_PERF_PSO_CACHE_DIAGNOSTICS` are set.
   std::atomic<std::uint64_t> psoCacheProbeLookups{0};
   std::atomic<std::uint64_t> psoCacheProbeHits{0};
   std::atomic<std::uint64_t> psoCacheProbeMisses{0};

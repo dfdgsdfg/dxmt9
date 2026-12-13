@@ -161,8 +161,8 @@ retain all modes.
 `d3d9.customVendorId`, `d3d9.customDeviceId`, `d3d9.customDeviceDesc`, and
 `d3d9.customDriver`, together with boolean vendor-hide presets
 (`d3d9.hideNvidiaGpu`, `d3d9.hideAmdGpu`, `d3d9.hideIntelGpu`), must unify with
-the `DXMT_ADAPTER_VENDOR_ID`, `DXMT_ADAPTER_DEVICE_ID`, `DXMT_ADAPTER_NAME`,
-and `DXMT_ADAPTER_DRIVER` overrides in `src/d3d9/core/core_factory.cpp`,
+the `DXMT9_ADAPTER_VENDOR_ID`, `DXMT9_ADAPTER_DEVICE_ID`, `DXMT9_ADAPTER_NAME`,
+and `DXMT9_ADAPTER_DRIVER` overrides in `src/d3d9/core/core_factory.cpp`,
 preserving existing environment-variable precedence (`R-CFG-1.2`) and the
 default NVIDIA `0x10de` adapter profile.
 
@@ -488,7 +488,7 @@ differences between D3D and Metal must be handled by resource upload/readback,
 surface addressing, and vertex/raster coordinate mapping rather than by a
 default pixel-shader V flip.
 
-**R-CORE-6.6** `DXMT_DEBUG_FORCE_PIXEL_V_FLIP` is a diagnostic source-contract
+**R-CORE-6.6** `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP` is a diagnostic source-contract
 override only. When set, translated programmable pixel shaders may emit an
 explicit `1.0f - v` coordinate transform to bisect texture-orientation bugs.
 This flag must be off by default, must not be required for correct rendering,
@@ -530,9 +530,9 @@ behaviour observed by Wine.
 
 **R-CORE-7.5** Vertex clip-space Y correction is a vertex/raster contract, not a
 pixel texture-coordinate contract. The default programmable vertex-shader
-translation must not inject a global debug Y inversion. `DXMT_DEBUG_FLIP_VERTEX_Y`
+translation must not inject a global debug Y inversion. `DXMT9_DEBUG_FLIP_VERTEX_Y`
 may force `out.position.y = -out.position.y` only as a diagnostic bisect path;
-it must be controlled separately from `DXMT_DEBUG_FORCE_PIXEL_V_FLIP`.
+it must be controlled separately from `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP`.
 
 ---
 

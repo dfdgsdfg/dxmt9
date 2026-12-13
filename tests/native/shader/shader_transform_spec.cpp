@@ -282,7 +282,7 @@ std::string translatePixelWithAlphaTestStrip(std::span<const u32> words) {
   desc.pixelShader = shader;
   // Enable alpha test in the draw state so the debug strip is proven to win
   // over an alpha-test-active draw (H224 variant gating composes with the
-  // DXMT_DISABLE_ALPHA_TEST strip; strip wins).
+  // DXMT9_DISABLE_ALPHA_TEST strip; strip wins).
   desc.rs.values[RS_ALPHA_TEST_ENABLE] = 1u;
   desc.rs.values[RS_ALPHA_FUNC] = static_cast<u32>(CompareFunc::GreaterEqual);
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
@@ -4002,11 +4002,11 @@ void testShaderFloatLiteralFormattingIsBitClassifiedAndDeterministic() {
 
 int main() {
   try {
-    const ScopedUnsetEnv noFragmentColor("DXMT_DEBUG_FORCE_FRAGMENT_COLOR");
-    const ScopedUnsetEnv noFragmentMode("DXMT_DEBUG_FRAGMENT_MODE");
-    const ScopedUnsetEnv noFullscreenVertex("DXMT_DEBUG_FORCE_FULLSCREEN_VERTEX");
-    const ScopedUnsetEnv noPixelVFlip("DXMT_DEBUG_FORCE_PIXEL_V_FLIP");
-    const ScopedUnsetEnv noVertexYFlip("DXMT_DEBUG_FLIP_VERTEX_Y");
+    const ScopedUnsetEnv noFragmentColor("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR");
+    const ScopedUnsetEnv noFragmentMode("DXMT9_DEBUG_FRAGMENT_MODE");
+    const ScopedUnsetEnv noFullscreenVertex("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX");
+    const ScopedUnsetEnv noPixelVFlip("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP");
+    const ScopedUnsetEnv noVertexYFlip("DXMT9_DEBUG_FLIP_VERTEX_Y");
     const ScopedUnsetEnv noVsOutTrim("DXMT9_TRIM_UNUSED_VARYINGS");
     const ScopedUnsetEnv noVsOutTrimVsHashes("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES");
     const ScopedUnsetEnv noVsOutTrimPsHashes("DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES");

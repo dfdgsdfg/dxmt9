@@ -34,7 +34,7 @@ flowchart LR
 
 | Stage / Artifact | Owner | Purpose | Wine Required |
 |---|---|---|---|
-| D3DBC Capture (`*.bin`) | `src/d3d9/provider/device_c_shader_dump.cpp` (`DXMT_DUMP_SHADER_BYTECODE_DIR`) | One-time capture of raw `uint32_t` D3DBC token streams (`<label>-<hash>.bin`) | Yes (once per game/build) |
+| D3DBC Capture (`*.bin`) | `src/d3d9/provider/device_c_shader_dump.cpp` (`DXMT9_DUMP_SHADER_BYTECODE_DIR`) | One-time capture of raw `uint32_t` D3DBC token streams (`<label>-<hash>.bin`) | Yes (once per game/build) |
 | Batch Runner (`dxmt9-shader-air-batch-gate`) | `tests/native/shader/` (pure MIT host binary) | Recursive `.bin` scan, SSA IR/AIR emit, live Metal load, synthetic GPU pixel diff, AGX batch audit | No (~1-15s native) |
 | Self-Test (`dxmt9-shader-air-batch-gate-selftest`) | `tests/native/shader/` | Clean-room Meson CI target generating temporary synthetic `.bin` dumps (pass + injected failure cases) | No |
 
@@ -42,7 +42,7 @@ flowchart LR
 
 ## 2. Ownership, Cache Convention & Provenance Boundary
 
-1. **Producer (`DXMT_DUMP_SHADER_BYTECODE_DIR`)**:
+1. **Producer (`DXMT9_DUMP_SHADER_BYTECODE_DIR`)**:
    `maybeDumpShaderBytecode()` in `src/d3d9/provider/device_c_shader_dump.cpp` writes raw
    binary D3DBC DWORD streams as `<label>-<hash>.bin` alongside human-readable
    hex dumps (`<label>-<hash>.txt`). Existing probe tooling
@@ -368,4 +368,4 @@ The report JSON must emit deterministic key ordering containing:
 | `R-CORE-SHADER-12.6` | `dxmt9-shader-air-batch-gate-selftest` | Intentional bit-flip / discard / constant-bug mutation test proves Stage 3 fails with exact `mismatches[]` record |
 | `R-CORE-SHADER-12.7` | `dxmt9-shader-air-batch-gate-selftest` | Validated `dxmt9.d3dbc_batch_gate_report.v1` JSON schema emission |
 | `R-CORE-SHADER-12.8` | `dxmt9-shader-air-batch-gate` (`--agx-audit`) | Optional `applegpu` AGX batch audit (`stack_ops`, `todo_ops`, `sample_mask`, `zs_emit`, `insn_ratio`) |
-| `R-CORE-SHADER-12.9` | `dxmt9-shader-air-batch-gate` (local benchmark caches) | Batch pass over local `DXMT_DUMP_SHADER_BYTECODE_DIR` caches (3DMark05/06, SFIV) before wild A/B |
+| `R-CORE-SHADER-12.9` | `dxmt9-shader-air-batch-gate` (local benchmark caches) | Batch pass over local `DXMT9_DUMP_SHADER_BYTECODE_DIR` caches (3DMark05/06, SFIV) before wild A/B |

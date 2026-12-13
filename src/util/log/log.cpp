@@ -45,7 +45,7 @@ std::string executableBaseName() {
 
 std::string logFilePath() {
   static const std::string value = [] {
-    const auto path = getenvString("DXMT_LOG_PATH");
+    const auto path = getenvString("DXMT9_LOG_PATH");
     if (path.empty() || path == "none") {
       return std::string();
     }
@@ -106,7 +106,7 @@ const char* levelPrefix(LogLevel level) {
 
 LogLevel configuredLogLevel() {
   static const LogLevel level = [] {
-    const auto value = str::toLowerAscii(getenvString("DXMT_LOG_LEVEL"));
+    const auto value = str::toLowerAscii(getenvString("DXMT9_LOG_LEVEL"));
     if (value == "trace") return LogLevel::Trace;
     if (value == "debug") return LogLevel::Debug;
     if (value == "info" || value.empty()) return LogLevel::Info;

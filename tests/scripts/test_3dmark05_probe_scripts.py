@@ -543,9 +543,9 @@ esac
             "traces/app-d3d9-3dmark05-capture-range/analysis/captures",
             result.stdout,
         )
-        self.assertIn("DXMT_CAPTURE_RANGE=820:900:20", result.stdout)
+        self.assertIn("DXMT9_CAPTURE_RANGE=820:900:20", result.stdout)
         self.assertIn(
-            f"DXMT_EXPERIMENT_CAPTURE_DIR={REPO_ROOT}/"
+            f"DXMT9_EXPERIMENT_CAPTURE_DIR={REPO_ROOT}/"
             "traces/app-d3d9-3dmark05-capture-range/analysis/captures",
             result.stdout,
         )
@@ -566,11 +566,11 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("capture_frames: 820,840,860", result.stdout)
         self.assertIn(
-            "DXMT_CAPTURE_FRAMES=820\\,840\\,860",
+            "DXMT9_CAPTURE_FRAMES=820\\,840\\,860",
             result.stdout,
         )
         self.assertIn(
-            f"DXMT_EXPERIMENT_CAPTURE_DIR={REPO_ROOT}/traces/custom-captures",
+            f"DXMT9_EXPERIMENT_CAPTURE_DIR={REPO_ROOT}/traces/custom-captures",
             result.stdout,
         )
 
@@ -1884,7 +1884,7 @@ OUT
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("DXMT_DEBUG_FORCE_FRAGMENT_COLOR=1", result.stdout)
+        self.assertIn("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR=1", result.stdout)
 
     def test_wrapper_gputrace_dry_run_auto_scopes_encoder_breakdown_to_frame(self) -> None:
         result = self.run_script(
@@ -3090,7 +3090,7 @@ OUT
         self.assertIn("DXMT9_PROBE_DISABLE_DEPTH_WRITE=1", result.stdout)
         self.assertIn("DXMT9_PROBE_DEPTH_FUNC_ALWAYS=1", result.stdout)
         self.assertIn("DXMT_DEBUG_FORCE_CULL_MODE=back", result.stdout)
-        self.assertIn("DXMT_DEBUG_FORCE_VISIBLE=1", result.stdout)
+        self.assertIn("DXMT9_DEBUG_FORCE_VISIBLE=1", result.stdout)
 
     def test_wrapper_dry_run_includes_scoped_depth_func_texture_env(self) -> None:
         result = self.run_script(
@@ -3629,7 +3629,7 @@ OUT
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("DXMT_METAL_CAPTURE_DESTINATION=developerTools", result.stdout)
+        self.assertIn("DXMT9_METAL_CAPTURE_DESTINATION=developerTools", result.stdout)
         self.assertIn("metal_capture_destination: developerTools", result.stdout)
         self.assertIn("gputrace: developerTools", result.stdout)
         self.assertIn("xcode_developer_tools_capture_preflight:", result.stdout)
@@ -3643,7 +3643,7 @@ OUT
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("DXMT_METAL_CAPTURE_DESTINATION=developerTools", result.stdout)
+        self.assertIn("DXMT9_METAL_CAPTURE_DESTINATION=developerTools", result.stdout)
         self.assertIn("metal_capture_destination: developerTools", result.stdout)
         self.assertIn("no direct file expected", result.stdout)
         self.assertIn("attach Xcode to the real Wine child", result.stdout)
@@ -4201,7 +4201,7 @@ OUT
             self.assertIn("system_trace_cpu_p4_positive_required: yes", result.stdout)
             self.assertIn("system_trace_probe_env:", result.stdout)
             self.assertIn("DXMT9_PE_RECORDER_STATS=1", result.stdout)
-            self.assertIn("DXMT_LOG_LEVEL=info", result.stdout)
+            self.assertIn("DXMT9_LOG_LEVEL=info", result.stdout)
             self.assertIn("system_trace_cpu_producer_pe_log:", result.stdout)
             self.assertIn(str(root / "out" / "3dmark05-direct.log"), result.stdout)
             self.assertIn("system_trace_cpu_summary_cmd:", result.stdout)

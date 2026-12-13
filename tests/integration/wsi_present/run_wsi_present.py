@@ -26,12 +26,12 @@ from scripts.check import check_debug_result_schema as debug_result_schema  # no
 DEFAULT_WINDOW_TITLE = "dxmt9 WSI test"
 ENV_KEYS = [
     "WINEDLLOVERRIDES",
-    "DXMT_CAPTURE_FRAME",
-    "DXMT_CAPTURE_FRAMES",
-    "DXMT_CAPTURE_RANGE",
-    "DXMT_EXPERIMENT_CAPTURE_DIR",
-    "DXMT_EXPERIMENT_CAPTURE_PATH",
-    "DXMT_LOG_LEVEL",
+    "DXMT9_CAPTURE_FRAME",
+    "DXMT9_CAPTURE_FRAMES",
+    "DXMT9_CAPTURE_RANGE",
+    "DXMT9_EXPERIMENT_CAPTURE_DIR",
+    "DXMT9_EXPERIMENT_CAPTURE_PATH",
+    "DXMT9_LOG_LEVEL",
 ]
 HWND_RE = re.compile(r"hwnd=(?P<hwnd>0x[0-9a-fA-F]+)")
 FRAMES_RE = re.compile(r"OK: (?P<frames>\d+) frames presented without error")

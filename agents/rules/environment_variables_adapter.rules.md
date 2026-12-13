@@ -9,7 +9,7 @@ unless documented otherwise. See the index for global notes.
 
 | Var | Purpose | Default |
 |---|---|---|
-| `DXMT_ADAPTER_NAME` | Override `Description` | system |
-| `DXMT_ADAPTER_VENDOR_ID` | Override vendor-id (numeric) | system |
-| `DXMT_ADAPTER_DEVICE_ID` | Override device-id (numeric) | system |
-| `DXMT_ADAPTER_DRIVER` | Override driver string | system |
+| `DXMT9_ADAPTER_NAME` | Override `Description` | system |
+| `DXMT9_ADAPTER_VENDOR_ID` | Override vendor-id (numeric) | system |
+| `DXMT9_ADAPTER_DEVICE_ID` | Override device-id (numeric) | system |
+| `DXMT9_ADAPTER_DRIVER` | Override driver string | system |

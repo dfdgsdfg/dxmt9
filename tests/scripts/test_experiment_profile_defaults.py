@@ -190,10 +190,10 @@ class ProfileRecordEmissionTests(unittest.TestCase):
         self.assertEqual(parsed["perf_counters"], "unset")
 
     def test_individual_env_override_is_recorded_not_the_profile_default(self):
-        # `exp_run_wine_binary` honours a caller-set DXMT_LOG_LEVEL over the
+        # `exp_run_wine_binary` honours a caller-set DXMT9_LOG_LEVEL over the
         # profile default, so the record must report the effective value.
         parsed = run_experiment.parse_experiment_profile_line(
-            self._profile_line({"DXMT_LOG_LEVEL": "trace"})
+            self._profile_line({"DXMT9_LOG_LEVEL": "trace"})
         )
         self.assertEqual(parsed["name"], "perf")
         self.assertEqual(parsed["log_level"], "trace")

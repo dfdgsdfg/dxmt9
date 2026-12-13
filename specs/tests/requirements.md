@@ -215,7 +215,7 @@ and verify the final framebuffer result through readback.
 on the same pass criterion: the backend renders into a deterministic target,
 performs real GPU readback, and compares expected pixels. Tests that only inspect
 generated shader source are allowed only for debug source-contract flags such as
-`DXMT_DEBUG_FORCE_PIXEL_V_FLIP` and `DXMT_DEBUG_FLIP_VERTEX_Y`, or in the
+`DXMT9_DEBUG_FORCE_PIXEL_V_FLIP` and `DXMT9_DEBUG_FLIP_VERTEX_Y`, or in the
 stateless transform unit suites required by R-TEST-0.
 
 ---
@@ -275,10 +275,10 @@ test must fail if translated pixel shaders globally flip the V coordinate by
 default.
 
 **R-TEST-4.4** There must be native source-contract tests for the coordinate
-debug flags. With `DXMT_DEBUG_FORCE_PIXEL_V_FLIP` unset, translated
+debug flags. With `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP` unset, translated
 programmable pixel shader source must not contain the forced `1.0f - v` sample
 coordinate transform; with the flag set, the transform must be visible in the
-generated source. Separately, `DXMT_DEBUG_FLIP_VERTEX_Y` must only affect
+generated source. Separately, `DXMT9_DEBUG_FLIP_VERTEX_Y` must only affect
 translated vertex shader source and must not be coupled to pixel shader
 sampling.
 

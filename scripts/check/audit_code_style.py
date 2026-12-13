@@ -35,6 +35,7 @@ TESTS_RELATIVE_ROOT_INCLUDE_RE = re.compile(
 RUNTIME_ASSERT_MACRO_RE = re.compile(r"\bassert\s*\(")
 SRC_RELATIVE_PARENT_INCLUDE_RE = re.compile(r'^\s*#include\s+"\.\./', re.M)
 D3D9_WMT_TOKEN_RE = re.compile(r"\b(?:WMT::|WMT[A-Z])")
+LEGACY_DXMT_ENV_LITERAL_RE = re.compile(r'"DXMT_(?!9)[A-Z0-9_]+"')
 QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
 INCLUDE_DIRS_CALL_RE = re.compile(r"\binclude_directories\s*\((.*?)\)", re.S)
 PARENT_INC_ARG_RE = re.compile(r"""['"]\.\.(?:/\.\.)*(?:/src)?['"]""")
@@ -139,6 +140,14 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
         errors.append(
             f"{rel}: uses relative '../' include (use Meson include_directories domain path)"
         )
+
+    if rel.startswith(("src/", "include/")):
+        non_comment = "\n".join(line.split("//", 1)[0] for line in lines)
+        match = LEGACY_DXMT_ENV_LITERAL_RE.search(non_comment)
+        if match:
+            errors.append(
+                f"{rel}: uses legacy env prefix {match.group(0)} (use DXMT9_*)"
+            )
 
     if rel.startswith("src/d3d9/"):
         non_comment = "\n".join(line.split("//", 1)[0] for line in lines)

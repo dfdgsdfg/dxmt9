@@ -100,7 +100,7 @@ bool parseFrameRange(const std::string& text, u32& start, u32& end, u32& interva
 }
 
 bool renderTraceEnabled() {
-  static const bool enabled = [] { return dxmt9::util::getenvFlag("DXMT_TRACE_RENDER"); }();
+  static const bool enabled = [] { return dxmt9::util::getenvFlag("DXMT9_TRACE_RENDER"); }();
   return enabled;
 }
 
@@ -143,11 +143,11 @@ Device::Device(AdapterInfo adapter, BackendLimits limits, PresentParameters para
   if (upperDevice_) {
     upperDevice_->setMaxFrameLatency(maximumFrameLatency_);
   }
-  experimentCapture_.path = getenvString("DXMT_EXPERIMENT_CAPTURE_PATH");
-  experimentCapture_.dir = getenvString("DXMT_EXPERIMENT_CAPTURE_DIR");
-  experimentCapture_.frame = parseEnvU32("DXMT_CAPTURE_FRAME").value_or(0);
-  parseFrameList(getenvString("DXMT_CAPTURE_FRAMES"), experimentCapture_.frames);
-  const auto range = getenvString("DXMT_CAPTURE_RANGE");
+  experimentCapture_.path = getenvString("DXMT9_EXPERIMENT_CAPTURE_PATH");
+  experimentCapture_.dir = getenvString("DXMT9_EXPERIMENT_CAPTURE_DIR");
+  experimentCapture_.frame = parseEnvU32("DXMT9_CAPTURE_FRAME").value_or(0);
+  parseFrameList(getenvString("DXMT9_CAPTURE_FRAMES"), experimentCapture_.frames);
+  const auto range = getenvString("DXMT9_CAPTURE_RANGE");
   if (!range.empty()) {
     if (!parseFrameRange(range, experimentCapture_.rangeStart, experimentCapture_.rangeEnd,
                          experimentCapture_.rangeInterval)) {

@@ -1,7 +1,7 @@
 # Real-World D3DBC Shader Dumps (`experiments/shader-dumps/`)
 
 Local-only storage for captured D3DBC bytecode bundles (`*.bin` / `*.txt`
-from `DXMT_DUMP_SHADER_BYTECODE_DIR`) used by `dxmt9-shader-air-batch-gate`.
+from `DXMT9_DUMP_SHADER_BYTECODE_DIR`) used by `dxmt9-shader-air-batch-gate`.
 
 - Everything under `experiments/shader-dumps/<bundle-id>/` is gitignored via
   `experiments/shader-dumps/*` (keeping only this `README.md` tracked).

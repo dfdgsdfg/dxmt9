@@ -151,8 +151,8 @@ reconciled count throughout this document:
 
 | Constant | Literal prefix | Emitting site (`src/`) | Gating variable | Set by |
 |---|---|---|---|---|
-| `PERF_PREFIX` | `[dxmt9-perf] ` | cumulative counter dump at process exit | `DXMT_PERF_COUNTERS` | `runner` (`experiments/launchers/common.sh:146-147,163-164`) |
-| `BRIDGE_PREFIX` | `[dxmt9-bridge-perf] ` | `winemetal_bridge.cpp:521-542` `reportBridgePerfCounters()` | `DXMT_PERF_COUNTERS` (same variable; `winemetal_bridge.cpp:169-173` `bridgePerfEnabledFlag()` reads it directly) | `runner` |
+| `PERF_PREFIX` | `[dxmt9-perf] ` | cumulative counter dump at process exit | `DXMT9_PERF_COUNTERS` | `runner` (`experiments/launchers/common.sh:146-147,163-164`) |
+| `BRIDGE_PREFIX` | `[dxmt9-bridge-perf] ` | `winemetal_bridge.cpp:521-542` `reportBridgePerfCounters()` | `DXMT9_PERF_COUNTERS` (same variable; `winemetal_bridge.cpp:169-173` `bridgePerfEnabledFlag()` reads it directly) | `runner` |
 | `ENCODER_PREFIX` | `[dxmt9-perf-encoder ` | `dxmt9_perf_counters.cpp:9390-9396` `emitEncoderBreakdown()` | `DXMT9_PERF_ENCODER_BREAKDOWN` (`dxmt9_perf_counters.cpp:9325` `encoderBreakdownEnabled()`) | `probe` (`run_3dmark05_perf_probe.sh:4215`) |
 | `STREAM_PREFIX` | `[dxmt9-perf-encoder-stream ` | same function, per used stream (`dxmt9_perf_counters.cpp:10025`) | same, `DXMT9_PERF_ENCODER_BREAKDOWN` | `probe` |
 | `PROBE_DRAW_PREFIX` | `[dxmt9-perf-indexed-probe-draw ` | `dxmt9_draw_encoder.mm:3070` | `DXMT9_MEASURE_INDEX_REUSE` combined with encoder-breakdown being active (`dxmt9_draw_encoder.mm:13690`: `debug::measureIndexReuse() && encoderBreakdownActive`) | `probe` (`--measure-index-reuse` → `DXMT9_MEASURE_INDEX_REUSE`, probe's own mode table) |
@@ -404,7 +404,7 @@ verified
 returns no match across all three files on 2026-07-27. Every gating
 variable this domain's output
 depends on (§3) is set, if at all, by the `runner` domain
-(`DXMT_PERF_COUNTERS`) or the `probe` domain (the
+(`DXMT9_PERF_COUNTERS`) or the `probe` domain (the
 `DXMT9_PERF_ENCODER_BREAKDOWN`/`DXMT9_MEASURE_INDEX_REUSE`/
 `DXMT9_PERF_RENDER_PASS_REENTRY_TOP`/`DXMT9_PERF_FRAME_SAMPLING`/
 `DXMT9_PERF_VS_CONST_SETTER_RANGE`/`DXMT9_RENDERER_DUMP_DAG*` family),

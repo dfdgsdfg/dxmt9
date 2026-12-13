@@ -33,7 +33,7 @@ void markTexcoord(shaders::VSOutLayout& layout, u32 index) noexcept {
 }
 
 u8 parseFragmentDebugMode() noexcept {
-  const char* mode = std::getenv("DXMT_DEBUG_FRAGMENT_MODE");
+  const char* mode = std::getenv("DXMT9_DEBUG_FRAGMENT_MODE");
   if (!mode || mode[0] == '\0') {
     return 0u;
   }
@@ -49,7 +49,7 @@ u8 parseFragmentDebugMode() noexcept {
 }
 
 bool isSanitizeNonFiniteDebugMode() noexcept {
-  const char* mode = std::getenv("DXMT_DEBUG_FRAGMENT_MODE");
+  const char* mode = std::getenv("DXMT9_DEBUG_FRAGMENT_MODE");
   return mode && std::strcmp(mode, "sanitize_nonfinite") == 0;
 }
 

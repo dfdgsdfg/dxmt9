@@ -620,7 +620,7 @@ for dep in libc++.dll libunwind.dll; do
   fi
 done
 
-WINEPREFIX="$TEMP_PREFIX" DXMT_LOG_LEVEL=debug "$WINE_ROOT/bin/wine" "$tmp/d3d9-smoke.exe"
+WINEPREFIX="$TEMP_PREFIX" DXMT9_LOG_LEVEL=debug "$WINE_ROOT/bin/wine" "$tmp/d3d9-smoke.exe"
 ```
 
 The dependency copy loop represents the selected manifest variant's
@@ -644,7 +644,7 @@ Negative app-local test:
 ```sh
 rm "$tmp/winemetal_dxmt9.so"
 WINEPREFIX="$TEMP_PREFIX" \
-DXMT_LOG_LEVEL=debug \
+DXMT9_LOG_LEVEL=debug \
 DXMT9_ALLOW_RUNTIME_PROVIDER_FALLBACK=0 \
 "$WINE_ROOT/bin/wine" "$tmp/d3d9-smoke.exe"
 ```

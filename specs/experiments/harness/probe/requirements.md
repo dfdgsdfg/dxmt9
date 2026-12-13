@@ -196,7 +196,7 @@ consumer wrongly relied on).
 ## 6. Environment Variables Forwarded to the Runtime Appear in `env_snapshot`
 
 **R-HARN-PROBE-6.1** This domain is the sole setter, for a run it
-launches, of `DXMT_EXPERIMENT_PROFILE` and `DXMT_EXPERIMENT_CAPTURE_DIR`
+launches, of `DXMT_EXPERIMENT_PROFILE` and `DXMT9_EXPERIMENT_CAPTURE_DIR`
 among the `DXMT_EXPERIMENT_*`-prefixed variables — both carry that
 prefix but are excluded from the `runner` domain's own single-setter
 list per that domain's R-HARN-RUN-5.3. No `runner`, `replay`,
@@ -258,7 +258,7 @@ R-HARN-6.1 and R-HARN-2.2.
 **R-HARN-PROBE-7.3** This domain's own diagnostic flags are a distinct
 code path from any `replay`-domain flag of the same spelling. In
 particular, this domain's `--force-fragment-color` sets
-`DXMT_DEBUG_FORCE_FRAGMENT_COLOR` for the live supervised Wine/3DMark05
+`DXMT9_DEBUG_FORCE_FRAGMENT_COLOR` for the live supervised Wine/3DMark05
 run; it is not the same flag as `run_3dmark05_mini_replay.py`'s
 own `--force-fragment-color`, whose compile failure is the `replay`
 domain's own R-HARN-6.3 defect (parent requirements.md rationale for

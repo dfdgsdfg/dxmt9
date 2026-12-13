@@ -109,7 +109,7 @@ is recorded in `result.json:profile`. Never compare a `debug` run with a
 
 For observer-free FPS, prefer a benchmark-owned `.3dr` result when the product
 and edition can produce one. For renderer-side diagnostics, set
-`DXMT9_PERF_FRAME_SAMPLING=1` (and keep `DXMT_PERF_COUNTERS=1`) and calculate
+`DXMT9_PERF_FRAME_SAMPLING=1` (and keep `DXMT9_PERF_COUNTERS=1`) and calculate
 the elapsed average from positive `wall_ms` samples:
 
 ```sh
