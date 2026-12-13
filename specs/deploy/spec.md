@@ -542,6 +542,30 @@ table contract validated for the packaged `d3d9.dll`, including factory entries,
 `DebugSetMute`, and loader-safe auxiliary stubs such as
 `Direct3DCreate9On12`.
 
+### 8.1 User Release Bundle, `install.sh`, and Embedded Version
+
+- **Archive contents (`R-DEPLOY-5.7`):** `scripts/tools/package_app_local.py`
+  and `.github/workflows/release.yml` bundle `pe/x64/`, `pe/x86/`,
+  `unix/x86_64-unix/winemetal_dxmt9.so`, an annotated `dxmt9.conf` template
+  (linking the key schema in [Configuration spec](../configuration/spec.md)),
+  `install.sh`, `README.txt`, and `manifest.json`.
+- **Standalone `install.sh` (`R-DEPLOY-5.8`):**
+  - Inspects `.exe` PE COFF optional header magic (`0x10b` = x86 `pe/x86`,
+    `0x20b` = x64 `pe/x64`) when `--arch auto` is selected, aborting with an
+    explicit error if mixed or absent.
+  - Refuses to overwrite existing non-dxmt9 files without `--backup`
+    (`.dxmt9-bak`); `--uninstall` deletes only dxmt9-owned filenames and
+    restores backups without ever touching upstream `winemetal.dll`/`winemetal.so`.
+  - `--clear-cache [--cache-dir <dir>]` scans only the resolved or explicit
+    cache root and unlinks files matching `dxmt9-shaders-v*.metallib-archive*`,
+    never issuing `rm -rf` on an arbitrary `DXMT9_CACHE_DIR`.
+- **`DXMT9_VERSION` & documentation boundary (`R-DEPLOY-5.9`–`5.10`):**
+  `meson.build` derives `DXMT9_VERSION` from `meson.project_version()` plus git
+  tag/short SHA into a generated header consumed by PE, unix, HUD, and
+  `manifest.json`. User-facing knobs live in `docs/configuration.md` (linked
+  from `README.md`), keeping internal debug flags isolated in
+  `agents/rules/environment_variables*.rules.md`.
+
 ---
 
 ## 9. Failure Behavior

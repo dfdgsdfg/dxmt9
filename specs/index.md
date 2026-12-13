@@ -25,6 +25,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - [d3d9/gap](d3d9/gap.md) - frontend COM/API, state, resources, queries, and WSI-facing gaps.
 - [d3d9/recorder/gap](d3d9/recorder/gap.md) - PE recorder state, transaction, identity, and observer gaps.
 - [backend/gap](backend/gap.md) - Metal 4 backend, DirectWireEncode, command queue, resources, and encoder lifecycle (plus subtopic gaps in [direct-wire-encode](backend/direct-wire-encode/gap.md), [pass-lowering](backend/pass-lowering/gap.md), [metal4](backend/metal4/gap.md), [memory-lifetime](backend/memory-lifetime/gap.md)).
+- [configuration/gap](configuration/gap.md) - runtime configuration parser, precedence, per-app profiles, and diagnostic log/cache contracts.
 - [deploy/gap](deploy/gap.md) - Wine PE / winemetal deployment.
 - [tracing/gap](tracing/gap.md) - engine-integrated Perfetto, correlated performance traces, REA probes, and observer qualification.
 - [verification/gap](verification/gap.md) - TLA+ and deterministic native verification shortfalls.
@@ -40,6 +41,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - [architecture/log](architecture/log.md) - architecture spec maintenance history.
 - [backend/log](backend/log.md) - backend spec maintenance history.
 - [benchmarks/log](benchmarks/log.md) - benchmark spec maintenance history.
+- [configuration/log](configuration/log.md) - configuration spec maintenance history.
 - [d3d7/log](d3d7/log.md) - D3D7 / DirectDraw spec maintenance history.
 - [d3d8/log](d3d8/log.md) - D3D8 spec maintenance history.
 - [d3d9/log](d3d9/log.md) - D3D9 frontend spec maintenance history.
@@ -61,6 +63,7 @@ status, and [log](log.md) for spec-tree maintenance history.
 - backend/surface-ops: [requirements](backend/surface-ops/requirements.md), [spec](backend/surface-ops/spec.md) - backend surface copy, fill, scale, and readback semantics (`R-BACK-9.*`).
 - backend/lock-scope: [requirements](backend/lock-scope/requirements.md), [spec](backend/lock-scope/spec.md) - bounded synchronization refinement for range upload, captured stamps, and immutable preparation (`R-BACK-SYNC-1`–`5`).
 - benchmarks: [requirements](benchmarks/requirements.md), [spec](benchmarks/spec.md) - benchmark and regression policy, property workload provenance, and boundary-isolated counter schema.
+- configuration: [requirements](configuration/requirements.md), [spec](configuration/spec.md), [gap](configuration/gap.md) - runtime configuration file (`dxmt9.conf`), `DXMT9_CONFIG`, precedence, per-app profiles, POD cold bridge, and log/cache interfaces (`R-CFG-*`).
 - d3d7: [requirements](d3d7/requirements.md), [spec](d3d7/spec.md) - D3D7 / DirectDraw shim contracts.
 - d3d8: [requirements](d3d8/requirements.md), [spec](d3d8/spec.md) - D3D8 shim contracts.
 - d3d9: [requirements](d3d9/requirements.md), [spec](d3d9/spec.md) - D3D9 frontend contracts.

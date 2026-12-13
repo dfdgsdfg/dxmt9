@@ -60,10 +60,65 @@ any failure after prefix sub-CB submission drains that same-queue prefix before
 releasing leases, poisons admission, and wakes all waiters. `Reset`/shutdown
 drain the ring/FIFO and GPU before mutating worker-owned state.
 
+## Runtime overrides, MetalFX, and Metal HUD
+
+User-facing backend overrides resolved by the cold
+[Configuration spec](../configuration/spec.md) enter unix/Metal 4 code through
+an immutable POD `Dxmt9RuntimeConfig` snapshot (`R-CFG-1.3`) with zero hot-path
+`getenv()`, file I/O, or bridge round-trips:
+
+- **Sampler & shader archive overrides (`R-BACK-3.23`–`3.25`):**
+  - `makeSamplerInfo()` (`src/dxmt9/pipeline/dxmt9_pipeline_cache.mm`) applies
+    `d3d9.samplerAnisotropy` as a pure value transform while guarding pure
+    `POINT`, depth-compare (`PCF`/`HWDST`), and `Fetch4` samplers.
+  - `src/dxmt9/metal/dxmt9_direct_metal_draw.mm` applies `d3d9.samplerLodBias`
+    and `d3d9.clampNegativeLodBias`, skipping `kFourCcGet4`/`kFourCcGet1`
+    sentinels and preserving the zero-bias fast path.
+  - `src/dxmt9/pipeline/dxmt9_archive_prewarm.mm` executes
+    `DXMT9_CLEAR_SHADER_CACHE` / `dxmt9.clearShaderCache` strictly at cold init
+    before `MTL4Archive` load/prewarm under non-blocking `flock` (falling back
+    to compile-only on contention), never while `SerializerGate` or
+    `MTL4Compiler` holds active references.
+- **Presenter pacing, MetalFX & Metal HUD (`R-BACK-6.13`–`6.16`):**
+  `src/dxmt9/present/dxmt9_presenter.mm` and `dxmt9_present_policy.hpp` own
+  frame-rate limiting (`auto` / `metal` / `cpu`), unified `d3d9.presentInterval`
+  / `d3d9.maxFrameLatency` overrides, Metal 4 MetalFX Spatial swapchain
+  upscaling (isolated to `Presenter` with `ResidencySetTracker` membership and
+  sequence-ID reclamation), and optional `_CADeveloperHUDProperties` labels
+  (dynamic SPI lookup, 250–500 ms rate limit, `CounterSnapshot` +
+  `MTL4CommitFeedback` metrics in `full` mode without requiring a Perfetto SDK
+  build).
+
+```mermaid
+sequenceDiagram
+  participant Q as "CommandQueue"
+  participant P as "Presenter (src/dxmt9/present)"
+  participant L as "CAMetalLayer / macOS"
+
+  Q->>P: Encode present (resolved presentInterval, maxFrameRate)
+  alt d3d9.maxFrameRate > 0 (cpu mode or non-divisor)
+    P->>P: Sleep/yield to monotonic frame deadline (1/N s)
+  end
+  P->>P: Acquire CAMetalLayer drawable (DrawableToken)
+  opt dxmt9.metalFxSpatial == True
+    P->>P: Encode MTLFX spatial upscale -> drawable texture
+  end
+  alt metal pacing (divisor of refresh Hz)
+    P->>L: presentDrawable:afterMinimumDuration:
+  else normal / VSync off
+    P->>L: presentDrawable:
+  end
+  opt MTL_HUD_ENABLED && interval elapsed >= 250ms
+    P->>L: Update _CADeveloperHUDProperties (CounterSnapshot + CommitFeedback)
+  end
+```
+
 ## Shared contracts and verification
 
 - [Backend requirements](requirements.md): translation, command encoding, PSO
   caches, resources, presentation, multisampling, and Wine boundary contracts.
+- [Configuration spec](../configuration/spec.md): cross-cutting `dxmt9.conf`,
+  `DXMT9_CONFIG`, precedence, and PE↔unix POD snapshot delivery (`R-CFG-*`).
 - [DirectWireEncode spec](direct-wire-encode/spec.md): three-ring lock-free
   shared memory layout (`SharedCommandRing`, `SharedUploadRing`,
   `SharedQueryTable`), SPSC ordering, conditional doorbell, and opcode routing

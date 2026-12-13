@@ -70,6 +70,11 @@ without this conversion.
 | `MaxVertexShaderConst` | 256 | c0-c255 |
 | `PixelShader1xMaxValue` | 1024.0f | Value reported by `makeDefaultCaps()` |
 
+When `d3d9.shaderModel` (`R-CAPS-10`, resolved via
+[Configuration spec](../../configuration/spec.md)) is set below `3`, both
+`VertexShaderVersion` and `PixelShaderVersion` are clamped accordingly (`2` →
+`2_0`, `1` → `vs_1_1`/`ps_1_4`, `0` → `0`).
+
 ### D3DPSHADERCAPS2_0 (PS 2.0 extended caps)
 
 | Sub-field | Value | Notes |

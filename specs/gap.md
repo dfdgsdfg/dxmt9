@@ -16,6 +16,7 @@ This root document is only the project-level overview. Detailed implementation a
 | Architecture | partial | [architecture/gap](architecture/gap.md) | [architecture/log](architecture/log.md) | DirectWireEncode over Shared-Ring Flat Opcode Stream, WoW64 low-4GB pool, conditional doorbell, and stream-ordered lifecycle. |
 | D3D9 | partial | [d3d9/gap](d3d9/gap.md) | [d3d9/log](d3d9/log.md) | Frontend COM/API, state, resources, queries, WSI-facing behaviour. |
 | Backend | partial | [backend/gap](backend/gap.md) | [backend/log](backend/log.md) | Metal 4 DirectWireEncode over Shared-Ring, command queue, resources, and encoder lifecycle. |
+| Configuration | partial | [configuration/gap](configuration/gap.md) | [configuration/log](configuration/log.md) | Runtime config file (`dxmt9.conf`), `DXMT9_CONFIG`, precedence, per-app profiles, cold POD snapshot, and log/cache paths (`R-CFG-*`). |
 | Deployment | partial | [deploy/gap](deploy/gap.md) | [deploy/log](deploy/log.md) | Wine PE / winemetal builtin and app-local deployment. |
 | Verification | partial | [verification/gap](verification/gap.md) | [verification/log](verification/log.md) | Active 287-config TLA+ suite (80 safety + 4 progress + 203 counterexample configs) including Metal 4 pass fences, const-ring retention, TBDR cross-chunk liveness, UMA ring & zero-copy managed buffers, encode/init/residency/completion-pool/lock-split safety, and unified shader IR models. |
 | Tests | partial | [tests/gap](tests/gap.md) | [tests/log](tests/log.md) | Test corpus, Wine conformance, and unit-first DoD gaps. |

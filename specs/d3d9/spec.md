@@ -761,3 +761,22 @@ flowchart TD
 `IDirect3DSwapChain9Ex::GetLastPresentCount()` and `GetPresentStatistics()` may
 remain Windows D3D9-compatible stubs that return `D3D_OK` and zero their output
 when the pointer is non-null.
+
+---
+
+## 10. Runtime Compatibility Overrides
+
+Frontend compatibility overrides resolved once at cold init through the
+[Configuration spec](../configuration/spec.md) (`R-CFG-1.3`) preserve strict
+PE/unix ownership:
+
+- **PE factory & device (`d3d9.dll`):** `d3d9.dpiAware` (`R-CORE-1.18`),
+  `d3d9.forceAspectRatio` mode filtering (`R-CORE-1.16`), and
+  `d3d9.maxAvailableMemory` budget ceiling (`R-CORE-2.9`) run locally on PE
+  using the immutable cold snapshot.
+- **PE WSI (`d3d9.dll` + unix presenter):** `d3d9.deferSurfaceCreation`
+  (`R-CORE-WSI-1.3`) and `d3d9.handleAltTab` (`R-CORE-WSI-5.1`) follow the
+  [WSI spec](wsi/spec.md) lifecycle gates.
+- **Core adapter & caps (`winemetal_dxmt9.so`):** `d3d9.custom*` /
+  `d3d9.hide*Gpu` (`R-CORE-1.17`) and `d3d9.shaderModel` (`R-CAPS-10`) apply at
+  cold factory/caps initialization without per-draw bridge traffic.

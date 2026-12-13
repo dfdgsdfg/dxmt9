@@ -360,6 +360,40 @@ time. Logical D3D9 operations, bridge calls by class, chunk commits, and fallbac
 counts must show that preparation/reuse adds no per-draw or per-state bridge
 calls. Optional observers must have a separate observer-off performance run.
 
+**R-BACK-3.23** *(Forced anisotropic filtering.)* When configured via
+`d3d9.samplerAnisotropy` (`-1..16`; `-1` = application default, `0` = force `1`,
+`1..16` = override `maxAnisotropy`), `makeSamplerInfo()`
+(`src/dxmt9/pipeline/dxmt9_pipeline_cache.mm`) must apply the override as a
+pure stateless value transform on eligible samplers. It must preserve pure
+`POINT`-filtered samplers (`minFilter == POINT && magFilter == POINT`),
+depth-compare (`PCF` / `HWDST`) shadow samplers, and ATI `Fetch4` samplers so
+2D UI, font atlases, LUTs, and shadow maps are not corrupted.
+
+**R-BACK-3.24** *(Global mipmap LOD bias.)* When configured via
+`d3d9.samplerLodBias` (float, default `0.0`) or `d3d9.clampNegativeLodBias`
+(boolean, default `False`), unix draw-state upload
+(`src/dxmt9/metal/dxmt9_direct_metal_draw.mm`) must apply the additive bias and
+optional negative-bias clamp to per-stage `SAMP_MIPMAP_LOD_BIAS` values. It must
+never modify any stage whose raw `SAMP_MIPMAP_LOD_BIAS` DWORD equals the ATI
+Fetch4 sentinel (`kFourCcGet4` / `kFourCcGet1`), and must preserve the
+zero-bias fast path when `d3d9.samplerLodBias == 0.0` and
+`d3d9.clampNegativeLodBias == False`.
+
+**R-BACK-3.25** *(Startup shader archive cache clearing.)* When
+`DXMT9_CLEAR_SHADER_CACHE=1` or `dxmt9.clearShaderCache = True` (default
+`False`) is set, `src/dxmt9/pipeline/dxmt9_archive_prewarm.mm` must perform
+selective cache cleanup once during cold archive initialization strictly before
+archive prewarm opens or loads any archive:
+- Coordinate via the archive file lock (non-blocking `flock`); if another
+  process holds the lock, log one `Warn`, skip deletion, and fall back to
+  compile-only for that session.
+- Unlink only dxmt9-owned shader archive files for the resolved cache root and
+  target (`dxmt9-shaders-v*.metallib-archive`, legacy `.delta`, rolling
+  `.delta.0`–`.delta.3`, and stale `.tmp`/`.lock` sidecars), log one `Info`
+  summary, and allow the session to build a clean archive.
+- Never delete archive files mid-session while `MTL4Compiler` or
+  `SerializerGate` holds open references (`R-BACK-47.6`).
+
 ---
 
 ## 4. Shader Translation
@@ -623,6 +657,68 @@ legacy selectors must use the documented deterministic precedence. No boundary
 policy may move drawable ownership out of Presenter, signal completion before
 the owning Metal command buffer completes, or weaken explicit resource/query
 drains.
+
+**R-BACK-6.13** *(Frame-rate limiter.)* `Presenter` must support a frame-rate
+limit configured via `d3d9.maxFrameRate` or `dxmt9.preferredMaxFrameRate`
+(integer FPS; `0` = disabled; `d3d9.maxFrameRate` takes precedence if both are
+set). When `N > 0`, the presenter must enforce a minimum inter-present interval
+of `1.0 / N` seconds using `dxmt9.frameLimiterMode = auto | metal | cpu` (default
+`auto`):
+- `metal` (and `auto` when `N` cleanly divides the active display refresh rate):
+  use CoreAnimation/Metal pacing (`presentDrawable:afterMinimumDuration:`).
+- `cpu` (and `auto` when `N` does not cleanly divide the display refresh rate):
+  use monotonic high-precision CPU-side deadline pacing so arbitrary targets
+  (such as `30`, `59`, `60`, or `72` on a 60 Hz or 120 Hz/ProMotion display)
+  remain accurate for physics-locked D3D9 titles.
+Frame limiting must preserve `DrawableToken`, `PresentIdAba`, and
+`PresentFrameLatency` safety invariants and must never stall `Device::Reset` or
+device teardown.
+
+**R-BACK-6.14** *(Unified presentation interval and latency overrides.)*
+`d3d9.presentInterval` (integer; `-1` = application default, `0` = force VSync
+OFF, `1..4` = force synchronized interval `N`) must override presentation
+interval policy uniformly (`DXMT9_DISABLE_VSYNC=1` remains a backward-compatible
+alias equivalent to `d3d9.presentInterval = 0`). `d3d9.maxFrameLatency` (integer
+`0..16`; `0` = default) must bind to the same presenter latency boundary as
+`DXMT9_MAX_FRAME_LATENCY`, preserving `R-BACK-6.7` and `R-BACK-6.10` semantics.
+
+**R-BACK-6.15** *(MetalFX Spatial swapchain upscaling.)* `dxmt9.metalFxSpatial`
+(boolean, default `False`; env alias `DXMT9_METALFX_SPATIAL=1`) and
+`dxmt9.metalFxSpatialFactor` (float, clamped `1.0..4.0`, default `2.0`) must
+enable MetalFX Spatial upscaling on output presentation when supported by
+Metal 4 hardware:
+- Upscaling operates strictly on the presented backbuffer inside
+  `src/dxmt9/present/`, updating `CAMetalLayer.drawableSize` (clamped to
+  display backing-scale limits) and selecting perceptual vs linear color
+  processing according to backbuffer sRGB state.
+- Game-visible backbuffer dimensions, `GetBackBuffer`, `GetFrontBufferData`,
+  and viewport coordinates must remain unchanged.
+- Any intermediate textures/scalers must obey `ResidencySetTracker` and
+  sequence-ID `ResourceLifetime` rules.
+- If MetalFX Spatial is unsupported on the device/format or scaler creation
+  fails, `dxmt9` must log one `Warn` and fall back cleanly to unscaled
+  presentation.
+
+**R-BACK-6.16** *(Metal HUD integration and runtime identity.)* Enabling
+macOS's built-in Metal Performance HUD (`MTL_HUD_ENABLED=1`) must continue to
+attach and render on dxmt9's `CAMetalLayer`. When `MTL_HUD_ENABLED` is enabled
+and `dxmt9.hud = True` (default `True`), `Presenter` must publish concise custom
+HUD labels via `_CADeveloperHUDProperties`:
+- `dxmt9.hudDetail = minimal` (default): `dxmt9 <DXMT9_VERSION>`, active
+  backend/shader mode (`Metal4/AIR` or `Metal4/MSL`), and active upscaler
+  (`MetalFX` when active).
+- `dxmt9.hudDetail = full`: adds lightweight runtime metrics sourced from
+  already built-in `CounterSnapshot` and `MTL4CommitFeedback` counters (draw
+  calls, render passes / fused passes, command buffers, GPU ms, present wait ms,
+  and PSO cache misses) without requiring a Perfetto SDK build
+  (`-Ddxmt9_perfetto=true`).
+`_CADeveloperHUDProperties` and its selectors (`instance`, `addLabel:after:`,
+`updateLabel:value:`, `remove:`) must be resolved dynamically via
+`objc_lookUpClass` and `respondsToSelector:` so absent private SPI on any macOS
+release silently no-ops without Objective-C exceptions or device-init failure.
+HUD updates must be rate-limited (at most once per 250–500 ms on the
+present/finish boundary), skipped completely when disabled, and removed cleanly
+on presenter or device teardown.
 
 ---
 
