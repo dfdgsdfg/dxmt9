@@ -2,8 +2,8 @@
 #include "queue_mipmap_tracing_abi.h"
 
 #include "d3d9_pe_autogen_mipmap.hpp"
-#include "dxmt9_direct_encode_queue.hpp"
-#include "dxmt9_direct_wire_predicates.hpp"
+#include "metal/dxmt9_direct_encode_queue.hpp"
+#include "metal/dxmt9_direct_wire_predicates.hpp"
 #include "tracing/gpu_retirement_state.hpp"
 
 #include <algorithm>

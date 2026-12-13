@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "present_wsi_tokens_abi.h"
 
-#include "dxmt9_drawable_token_state.hpp"
-#include "dxmt9_present_policy.hpp"
+#include "present/dxmt9_drawable_token_state.hpp"
+#include "present/dxmt9_present_policy.hpp"
 
 #include <algorithm>
 #include <array>

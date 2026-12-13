@@ -1,5 +1,5 @@
-#include "dxmt9_vs_const_banks.hpp"
-#include "dxmt9_shader_sources.hpp"
+#include "shader/dxmt9_vs_const_banks.hpp"
+#include "shader/dxmt9_shader_sources.hpp"
 
 #include <algorithm>
 #include <array>

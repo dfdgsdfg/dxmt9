@@ -2,11 +2,11 @@
 #include "d3dbc_msl_lowering_abi.h"
 
 #include "dxmt9/core.hpp"
-#include "dxmt9_d3d9_bytecode.hpp"
-#include "dxmt9_draw_shader.hpp"
-#include "dxmt9_pipeline_cache.hpp"
-#include "dxmt9_segmented_slot_table.hpp"
-#include "dxmt9_shader_translator.hpp"
+#include "shader/dxmt9_d3d9_bytecode.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+#include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "resources/dxmt9_segmented_slot_table.hpp"
+#include "shader/dxmt9_shader_translator.hpp"
 
 #include <array>
 #include <cstdint>

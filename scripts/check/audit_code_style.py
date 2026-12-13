@@ -254,6 +254,10 @@ def audit_src_meson_files() -> tuple[list[str], int]:
                 errors.append(
                     f"{rel}: include_directories() exposes parent root {bad.group(0)} (creates -Isrc namespace collision)"
                 )
+        if re.search(r"\bdxmt9_runtime_internal_inc\b", stripped):
+            errors.append(
+                f"{rel}: references retired flat include bag dxmt9_runtime_internal_inc (use dxmt9_runtime_root_inc)"
+            )
     return errors, len(meson_files)
 
 

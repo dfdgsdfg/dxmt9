@@ -1,11 +1,11 @@
-#include "dxmt9_d3d9_bytecode.hpp"
-#include "dxmt9_pipeline_cache.hpp"
-#include "dxmt9_shader_air_emitter.hpp"
-#include "dxmt9_shader_decoder.hpp"
-#include "dxmt9_shader_runtime_abi.hpp"
-#include "dxmt9_shader_runtime_msl.hpp"
-#include "dxmt9_shader_ssa_ir.hpp"
-#include "dxmt9_shader_translator.hpp"
+#include "shader/dxmt9_d3d9_bytecode.hpp"
+#include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "shader/dxmt9_shader_air_emitter.hpp"
+#include "shader/dxmt9_shader_decoder.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_runtime_msl.hpp"
+#include "shader/dxmt9_shader_ssa_ir.hpp"
+#include "shader/dxmt9_shader_translator.hpp"
 
 #include <array>
 #include <cstdint>

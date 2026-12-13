@@ -1,6 +1,6 @@
 #include "device_c_chunk_registry.hpp"
 #include "device_c_dense_table.hpp"
-#include "dxmt9_direct_encode_queue.hpp"
+#include "metal/dxmt9_direct_encode_queue.hpp"
 
 #include <atomic>
 #include <cstdlib>

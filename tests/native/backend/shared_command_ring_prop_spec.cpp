@@ -1,6 +1,6 @@
-#include "dxmt9_direct_encode_queue.hpp"
-#include "dxmt9_direct_encode_state.hpp"
-#include "dxmt9_direct_wire_storage.hpp"
+#include "metal/dxmt9_direct_encode_queue.hpp"
+#include "metal/dxmt9_direct_encode_state.hpp"
+#include "metal/dxmt9_direct_wire_storage.hpp"
 #include "wire/device_c_chunk_schema.hpp"
 #include "dxmt9/device_c.h"
 

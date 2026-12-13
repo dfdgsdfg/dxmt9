@@ -44,7 +44,7 @@ test('dxmt9-shader-ssa-ir-spec', shader_ssa_ir_spec)
 shader_dual_backend_prop_spec = executable(
   'dxmt9-shader-dual-backend-prop-spec',
   'shader_dual_backend_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
   install: false,

@@ -544,7 +544,7 @@ test('dxmt9-tracing-batch-transport-spec', tracing_batch_transport_spec)
 shared_upload_ring_prop_spec = executable(
   'dxmt9-shared-upload-ring-prop-spec',
   'shared_upload_ring_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dependency('threads'), dxmt9_trace_dep, dxmt9_direct_wire_cpu_test_dep],
 )
 test('dxmt9-shared-upload-ring-prop-spec', shared_upload_ring_prop_spec,
@@ -553,7 +553,7 @@ test('dxmt9-shared-upload-ring-prop-spec', shared_upload_ring_prop_spec,
 chunk_pass_dag_prop_spec = executable(
   'dxmt9-chunk-pass-dag-prop-spec',
   'chunk_pass_dag_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_util_dep, dxmt9_direct_wire_cpu_test_dep],
 )
 test('dxmt9-chunk-pass-dag-prop-spec', chunk_pass_dag_prop_spec,
@@ -562,7 +562,7 @@ test('dxmt9-chunk-pass-dag-prop-spec', chunk_pass_dag_prop_spec,
 shared_command_ring_prop_spec = executable(
   'dxmt9-shared-command-ring-prop-spec',
   'shared_command_ring_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dependency('threads'), dxmt9_util_dep, dxmt9_trace_dep, dxmt9_direct_wire_cpu_test_dep],
 )
 test('dxmt9-shared-command-ring-prop-spec', shared_command_ring_prop_spec,
@@ -571,7 +571,7 @@ test('dxmt9-shared-command-ring-prop-spec', shared_command_ring_prop_spec,
 vs_const_bank_split_prop_spec = executable(
   'dxmt9-vs-const-bank-split-prop-spec',
   'vs_const_bank_split_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
 )
 test('dxmt9-vs-const-bank-split-prop-spec', vs_const_bank_split_prop_spec,
      env: dxmt9_native_test_env)
@@ -582,7 +582,7 @@ surface_upload_ring_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
                  dependency('threads')],
@@ -594,7 +594,7 @@ test('dxmt9-surface-upload-ring-prop-spec', surface_upload_ring_prop_spec,
 cross_chunk_render_graph_prop_spec = executable(
   'dxmt9-cross-chunk-render-graph-prop-spec',
   'cross_chunk_render_graph_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_internal_inc],
   dependencies: [dxmt9_util_dep, dxmt9_direct_wire_cpu_test_dep],
 )
 test('dxmt9-cross-chunk-render-graph-prop-spec', cross_chunk_render_graph_prop_spec,
@@ -603,7 +603,7 @@ test('dxmt9-cross-chunk-render-graph-prop-spec', cross_chunk_render_graph_prop_s
 async_pso_prefetch_prop_spec = executable(
   'dxmt9-async-pso-prefetch-prop-spec',
   'async_pso_prefetch_prop_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: dependency('threads'),
 )
 test('dxmt9-async-pso-prefetch-prop-spec', async_pso_prefetch_prop_spec,
@@ -615,7 +615,7 @@ inline_texture_staging_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
                  dependency('threads')],
@@ -638,7 +638,7 @@ lock_free_handle_cache_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
                  dependency('threads')],
@@ -653,7 +653,7 @@ wave5_metal_hw_opt_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
@@ -669,7 +669,7 @@ wave6_metal4_backend_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
@@ -684,7 +684,7 @@ tbdr_barrier_tracker_prop_spec = executable(
   'tbdr_barrier_tracker_prop_spec.cpp',
   include_directories: [
     dxmt9_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
 )
 test('dxmt9-tbdr-barrier-tracker-prop-spec', tbdr_barrier_tracker_prop_spec)
@@ -695,7 +695,7 @@ zero_copy_uma_ring_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
@@ -711,7 +711,7 @@ dense_resource_id_spsc_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
@@ -724,7 +724,7 @@ tier1234_structural_opt_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [
     dxmt9_dep,
@@ -746,7 +746,7 @@ stage123_deep_opt_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [
     dxmt9_dep,
@@ -768,7 +768,7 @@ phase123_fundamental_opt_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [
     dxmt9_dep,
@@ -790,7 +790,7 @@ stage123_v2_fundamental_opt_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [
     dxmt9_dep,
@@ -813,7 +813,7 @@ pe_const_cut_and_uma_ring_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [
     dxmt9_dep,
@@ -836,7 +836,7 @@ packed_ring_trim_upload_cursor_prop_spec = executable(
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_internal_inc,
-    dxmt9_runtime_internal_inc,
+    dxmt9_runtime_root_inc,
   ],
   dependencies: [
     dxmt9_dep,

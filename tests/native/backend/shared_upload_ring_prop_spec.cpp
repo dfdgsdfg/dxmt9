@@ -1,5 +1,5 @@
 #include "dxmt9/device_c.h"
-#include "dxmt9_direct_encode_queue.hpp"
+#include "metal/dxmt9_direct_encode_queue.hpp"
 
 #include <atomic>
 #include <cstdlib>

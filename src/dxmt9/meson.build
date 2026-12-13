@@ -1,16 +1,4 @@
 dxmt9_runtime_root_inc = include_directories('.')
-dxmt9_runtime_internal_inc = include_directories(
-  '.',
-  'metal_base',
-  'metal',
-  'resources',
-  'shader',
-  'pipeline',
-  'present',
-  'perf',
-  'tracing',
-  'observations',
-)
 
 # The SDK is compiled and linked privately. No SDK include directory or type
 # propagates through dxmt9_runtime_dep or the generated PE bridge.
@@ -30,7 +18,7 @@ if get_option('dxmt9_perfetto')
   dxmt9_perfetto_private_dep = dxmt9_perfetto_project.get_variable('perfetto_private_dep')
   dxmt9_perfetto_export = static_library(
     'dxmt9_perfetto_export', 'tracing/perfetto_export.cpp',
-    include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+    include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
     dependencies: dxmt9_perfetto_private_dep,
     gnu_symbol_visibility: 'hidden',
     install: false,
@@ -40,7 +28,7 @@ if get_option('dxmt9_perfetto')
 endif
 dxmt9_trace_lib = static_library(
   'dxmt9_trace', dxmt9_trace_srcs,
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc] + dxmt9_trace_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc] + dxmt9_trace_inc,
   cpp_args: dxmt9_trace_args,
   objcpp_args: dxmt9_trace_args,
   link_with: dxmt9_trace_links,
@@ -49,7 +37,7 @@ dxmt9_trace_lib = static_library(
 )
 dxmt9_trace_dep = declare_dependency(
   link_with: dxmt9_trace_lib,
-  include_directories: [dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_runtime_root_inc],
   dependencies: dependency('appleframeworks', modules: ['Foundation', 'Metal']),
 )
 
@@ -114,7 +102,7 @@ dxmt9_perf_counters_test_lib = static_library(
   'dxmt9_perf_counters_test',
   'perf/dxmt9_perf_counters_test.cpp',
   'shader/dxmt9_shader_test_helpers.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_util_dep],
   install: false,
 )
@@ -138,7 +126,7 @@ dxmt9_shader_service_core_dep = declare_dependency(
 dxmt9_runtime_lib = static_library(
   'dxmt9_runtime',
   dxmt9_runtime_srcs,
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_wire_inc],
   cpp_args: dxmt9_runtime_cpp_args,
   objcpp_args: dxmt9_runtime_cpp_args,
   dependencies: [dxmt9_util_dep, dxmt9_trace_dep],
@@ -147,6 +135,6 @@ dxmt9_runtime_lib = static_library(
 
 dxmt9_runtime_dep = declare_dependency(
   link_with: dxmt9_runtime_lib,
-  include_directories: [dxmt9_inc, dxmt9_runtime_internal_inc, dxmt9_d3d9_wire_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_d3d9_wire_inc],
   dependencies: [dxmt9_util_dep, dxmt9_trace_dep],
 )
