@@ -24,7 +24,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <mutex>
 
 namespace dxmt9::direct_wire {
 // Native oracle seam: keep the production diagnostics interfaces unchanged.

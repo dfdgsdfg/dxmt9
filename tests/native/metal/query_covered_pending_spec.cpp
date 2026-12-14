@@ -1,12 +1,10 @@
 #include "dxmt9/query_fence.hpp"
-#include "metal/dxmt9_query_policy.hpp"
 #include <cassert>
 #include <cstdlib>
 #include <initializer_list>
 
-int main(int argc, char**) {
+int main() {
   using namespace dxmt9::query;
-  if (argc > 1 && coveredPendingEnabled()) std::abort();
   // Exhaustive bounded native binding: independent conservative observations,
   // stale/wrong identities, terminal and marker all use the production reducer.
   for (unsigned identity = 0; identity != 3; ++identity)

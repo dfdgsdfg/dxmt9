@@ -32,7 +32,7 @@ CounterSnapshot snapshot() {
   s.drawPrimitiveCount = load(c.drawPrimitiveCount);
   s.drawTriangleEstimate = load(c.drawTriangleEstimate);
   s.drawVertexCount = load(c.drawVertexCount);
-  s.bindPipeline = load(c.bindPipeline);
+  s.bindPipeline = 0u;
   s.presentEncoded = load(c.presentEncoded);
   s.presentAcquireWaitNs = load(c.presentAcquireWaitNs);
   s.gpuCommandBufferTimeNs = load(c.gpuCommandBufferTimeNs);

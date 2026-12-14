@@ -117,7 +117,7 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
       !device->sharedUploadRing->data) {
     return false;
   }
-  auto ring = device->sharedUploadRing;
+  const auto& ring = device->sharedUploadRing;
   struct ParsedUploadRec {
     std::uint32_t recordIndex = 0u;
     bool isTextureUpload = false;
@@ -823,13 +823,13 @@ core::ChunkBufferBindingCaptureResult directCapture(
     void* context, std::span<const core::ChunkHandleEntry> resources,
     std::vector<core::ChunkBufferBindingSnapshot>& snapshots, std::uint64_t replayToken) {
   auto* device = static_cast<D9CDevice*>(context);
-  const auto upper = device->dev().upperDevice();
+  const auto& upper = device->dev().upperDevice();
   return upper ? upper->captureChunkBufferBindings(resources, snapshots, replayToken)
                : core::ChunkBufferBindingCaptureResult::MissingRequired;
 }
 resources::ReplayTokenGuard directBeginReplayToken(void* context) noexcept {
   auto* device = static_cast<D9CDevice*>(context);
-  const auto upper = device->dev().upperDevice();
+  const auto& upper = device->dev().upperDevice();
   return upper ? upper->beginReplayToken() : resources::ReplayTokenGuard{};
 }
 DirectWireIngressHooks directHooks(D9CDevice* device) noexcept {
@@ -1038,7 +1038,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
                                              std::size_t* outIngestedCount) noexcept {
   if (outIngestedCount) *outIngestedCount = 0u;
   if (!device || !device->sharedCommandRing) return core::D3D_OK;
-  auto ring = device->sharedCommandRing;
+  const auto& ring = device->sharedCommandRing;
   if (!ring->header || !ring->data || ring->slotCount == 0u || ring->slotCapacity == 0u) {
     return core::D3D_OK;
   }
@@ -1050,7 +1050,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
     return core::D3D_OK;
   }
-  const auto upper = device->dev().upperDevice();
+  const auto& upper = device->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) {
     return core::D3DERR_DEVICELOST;
   }
@@ -1265,34 +1265,29 @@ bool ingestSharedCommandRingFromWorker(void* ctx) noexcept {
   return ingested > 0u;
 }
 
-std::int32_t commitDirectWireSharedCommandSlot(
-    D9CDevice* device, std::uint32_t slotIndex, std::uint32_t wireBytes,
-    const D9CCommandChunkProducerIdentity& producerIdentity, direct_wire::DirectEncodeQueue& queue,
-    bool waitIfFull, bool deferredSectionValidation, std::uint64_t* outPresentOrdinal) noexcept {
+std::int32_t ringDirectWireSharedCommandDoorbell(D9CDevice* device, std::uint32_t mode,
+                                                 direct_wire::DirectEncodeQueue& queue,
+                                                 std::uint64_t* outPresentOrdinal) noexcept {
   if (!device || !device->sharedCommandRing) return core::D3DERR_INVALIDCALL;
-  auto ring = device->sharedCommandRing;
+  const auto& ring = device->sharedCommandRing;
   if (!ring->header || !ring->data) {
     return core::D3DERR_INVALIDCALL;
   }
-  if (slotIndex == D9C_SHARED_COMMAND_RING_DOORBELL) {
-    __atomic_fetch_add(&ring->header->doorbellRings, 1ull, __ATOMIC_RELAXED);
-    if (wireBytes == 0u) {
-      queue.notifyConsumer();
-      return core::D3D_OK;
+  __atomic_fetch_add(&ring->header->doorbellRings, 1ull, __ATOMIC_RELAXED);
+  if (mode == D9C_SHARED_COMMAND_RING_DOORBELL_WAKE) {
+    queue.notifyConsumer();
+    return core::D3D_OK;
+  }
+  if (mode == D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT) {
+    queue.notifyConsumer();
+    if (outPresentOrdinal) {
+      *outPresentOrdinal = __atomic_load_n(&ring->header->producerPresentOrdinal, __ATOMIC_ACQUIRE);
     }
-    if (wireBytes == D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT) {
-      queue.notifyConsumer();
-      if (outPresentOrdinal) {
-        *outPresentOrdinal =
-            __atomic_load_n(&ring->header->producerPresentOrdinal, __ATOMIC_ACQUIRE);
-      }
-      return core::D3D_OK;
-    }
-    (void)waitIfFull;
+    return core::D3D_OK;
+  }
+  if (mode == D9C_SHARED_COMMAND_RING_DOORBELL_SYNC) {
     return waitForSharedCommandRingIngested(device, outPresentOrdinal);
   }
-  (void)producerIdentity;
-  (void)deferredSectionValidation;
   return core::D3DERR_INVALIDCALL;
 }
 }  // namespace dxmt9::d3d9
@@ -1334,16 +1329,13 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChun
   return hr;
 }
 
-extern "C" int32_t dxmt9c_device_commit_shared_command_slot(
-    D9CDevice* d, uint32_t slotIndex, uint32_t wireBytes,
-    const D9CCommandChunkProducerIdentity* producerIdentity) {
-  if (!d || !producerIdentity) return dxmt9::core::D3DERR_INVALIDCALL;
-  const auto upper = d->dev().upperDevice();
+extern "C" int32_t dxmt9c_device_ring_doorbell(D9CDevice* d, uint32_t mode) {
+  if (!d) return dxmt9::core::D3DERR_INVALIDCALL;
+  const auto& upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) return dxmt9::core::D3DERR_DEVICELOST;
   std::uint64_t presentOrdinal = 0;
-  const auto hr = dxmt9::d3d9::commitDirectWireSharedCommandSlot(
-      d, slotIndex, wireBytes, *producerIdentity, *upper->directEncodeQueue(), true, true,
-      &presentOrdinal);
+  const auto hr = dxmt9::d3d9::ringDirectWireSharedCommandDoorbell(
+      d, mode, *upper->directEncodeQueue(), &presentOrdinal);
   if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
     const auto& pp = d->dev().presentParameters();
     upper->waitPresentOrdinalBoundary(

@@ -1,11 +1,7 @@
 #pragma once
 
-// D3D9 shader bytecode token + opcode tables, plus the intermediate SPIR-V
-// representation used by dxmt9's translator. Header-only — lifted out of
-// backend_metal.mm's anonymous namespace so the translator body and future
-// external consumers can share the definitions. The translator IMPL still
-// lives in backend_metal.mm for now; this extraction just gives the types
-// + constants a stable home.
+// D3D9 shader bytecode token + opcode tables and decoded instruction IR used
+// by dxmt9's SSA lowering, Direct AIR emitter, and MSL fallback translator.
 
 #include "dxmt9/core.hpp"
 

@@ -64,8 +64,8 @@ void testCommandChunkBridgeOpsAreGenerated() {
         "query wait hint opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges),
         "shared upload ring opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_commit_shared_command_slot),
-        "shared command slot commit opcode is generated");
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_ring_doorbell),
+        "shared command ring doorbell opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_texture_get_wire_identity),
         "texture identity opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_surface_get_wire_identity),

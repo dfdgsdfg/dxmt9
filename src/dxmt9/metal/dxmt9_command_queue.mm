@@ -517,7 +517,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     return (val && *val >= 1u) ? *val : 3u;
   }();
   static const std::uint32_t kDeferredCbOpenPassTimeoutMs = []() -> std::uint32_t {
-    const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_TIMEOUT_MS");
+    const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_OPEN_PASS_TIMEOUT_MS");
     return (val && *val >= 1u) ? *val : 8u;
   }();
   const auto retireFailed = [&](std::uint64_t first) {
@@ -819,8 +819,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
       options.lookaheadChunks =
           std::span<const direct_wire::ChunkLookaheadView>(lookahead.data(), lookaheadCount);
       ops.setDeferTailCommit(canDefer);
-      ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.signpostsEnabled,
-                     options.passLoweringMode);
+      ops.beginChunk(chunk.chunkSeqId, options.countersEnabled, options.passLoweringMode);
       if (encoder.state().passOpen && !ops.hasOpenRenderPass())
         encoder.noteExternalRenderPassClosed();
       const auto result = encoder.encodeWireChunk(chunk, ops, options);

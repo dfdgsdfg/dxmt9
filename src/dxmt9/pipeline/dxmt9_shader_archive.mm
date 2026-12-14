@@ -193,6 +193,14 @@ void Archive::notePresent() {
     // Disabled mode, or no device/cache path. Nothing to persist.
     return;
   }
+  if (ref_ &&
+      metal_async::isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle})) {
+    // Metal 4's `serializeAsArchiveAndFlushToURL:` drains its internal buffer
+    // and overwrites the target file without merging. Defer flushing until
+    // shutdown compaction so the promoted base archive retains the full
+    // session pipeline set.
+    return;
+  }
   milestone_.presentCount++;
   milestone_.savePoisoned = savePoisoned_;
   const auto totalEntries = archive_prewarm::archiveEntriesCompiledTotal();
@@ -223,6 +231,11 @@ void Archive::triggerSave(const char* reason) {
     saveThread_.join();
   }
   const bool writeDelta = baseExistedOnLoad_;
+  if (!writeDelta) {
+    // Subsequent flushes in the same cold session must emit rolling deltas so
+    // shutdown never overwrites the milestone-flushed base with only the tail.
+    baseExistedOnLoad_ = true;
+  }
   saveThread_ = std::thread([this, writeDelta, reasonTag = std::string(reason)]() {
     persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, writeDelta);
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",

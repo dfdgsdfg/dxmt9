@@ -1,11 +1,9 @@
 // Pure-data spec for the present-drawable acquire policy resolver
-// declared in dxmt9_presenter.hpp. Locks in the priority ordering
-// (Async > SyncOnSubmit > PreAcquire > Sync) and the "0" / empty-string
-// treatment of the three DXMT9_PRESENT_* env strings.
+// declared in dxmt9_presenter.hpp (`DXMT9_PRESENT_PREACQUIRE` -> PreAcquire,
+// otherwise Sync default).
 
 #include "present/dxmt9_presenter.hpp"
 
-#include <cstdint>
 #include <exception>
 #include <iostream>
 #include <stdexcept>
@@ -30,79 +28,27 @@ void check(bool condition, std::string_view message) {
   }
 }
 
-AcquirePolicy resolve(const char* asyncEnv, const char* onSubmitEnv, const char* preAcquireEnv) {
-  return dxmt9::resolveAcquirePolicy(asyncEnv, onSubmitEnv, preAcquireEnv);
+void testUnsetEmptyAndZeroResolveToSync() {
+  check(dxmt9::resolveAcquirePolicy(nullptr) == AcquirePolicy::Sync,
+        "unset DXMT9_PRESENT_PREACQUIRE resolves to Sync");
+  check(dxmt9::resolveAcquirePolicy("") == AcquirePolicy::Sync,
+        "empty DXMT9_PRESENT_PREACQUIRE resolves to Sync");
+  check(dxmt9::resolveAcquirePolicy("0") == AcquirePolicy::Sync, "literal \"0\" resolves to Sync");
 }
 
-void testAllUnsetDefaultsToSync() {
-  check(resolve(nullptr, nullptr, nullptr) == AcquirePolicy::Sync,
-        "all-unset env resolves to Sync");
-}
-
-void testEmptyAndZeroStringsResolveToSync() {
-  check(resolve("", "", "") == AcquirePolicy::Sync, "empty-string env values resolve to Sync");
-  check(resolve("0", "0", "0") == AcquirePolicy::Sync, "literal \"0\" env values resolve to Sync");
-}
-
-void testAsyncEnvSelectsAsync() {
-  check(resolve("1", nullptr, nullptr) == AcquirePolicy::Async,
-        "DXMT9_PRESENT_ASYNC_ACQUIRE=1 selects Async");
-}
-
-void testOnSubmitEnvSelectsSyncOnSubmit() {
-  check(resolve(nullptr, "1", nullptr) == AcquirePolicy::SyncOnSubmit,
-        "DXMT9_PRESENT_ACQUIRE_ON_SUBMIT=1 selects SyncOnSubmit");
-}
-
-void testPreAcquireEnvSelectsPreAcquire() {
-  check(resolve(nullptr, nullptr, "1") == AcquirePolicy::PreAcquire,
-        "DXMT9_PRESENT_PREACQUIRE=1 selects PreAcquire");
-}
-
-void testAsyncWinsOverSyncOnSubmit() {
-  check(resolve("1", "1", nullptr) == AcquirePolicy::Async,
-        "Async outranks SyncOnSubmit when both set");
-}
-
-void testAsyncWinsOverPreAcquire() {
-  check(resolve("1", nullptr, "1") == AcquirePolicy::Async,
-        "Async outranks PreAcquire when both set");
-}
-
-void testSyncOnSubmitWinsOverPreAcquire() {
-  check(resolve(nullptr, "1", "1") == AcquirePolicy::SyncOnSubmit,
-        "SyncOnSubmit outranks PreAcquire when both set");
-}
-
-void testAllThreeSetPicksAsync() {
-  check(resolve("1", "1", "1") == AcquirePolicy::Async, "all-three set still resolves to Async");
-}
-
-void testNonZeroStringsCountAsSet() {
-  // "yes" / "true" / "on" should also activate the flag (anything
-  // non-empty and not exactly "0").
-  check(resolve("yes", nullptr, nullptr) == AcquirePolicy::Async,
-        "non-zero string activates Async");
-  check(resolve(nullptr, "true", nullptr) == AcquirePolicy::SyncOnSubmit,
-        "non-zero string activates SyncOnSubmit");
-  check(resolve(nullptr, nullptr, "on") == AcquirePolicy::PreAcquire,
-        "non-zero string activates PreAcquire");
+void testNonZeroStringsResolveToPreAcquire() {
+  for (const char* value : {"1", "yes", "true", "on"}) {
+    check(dxmt9::resolveAcquirePolicy(value) == AcquirePolicy::PreAcquire,
+          "non-zero DXMT9_PRESENT_PREACQUIRE resolves to PreAcquire");
+  }
 }
 
 }  // namespace
 
 int main() {
   try {
-    testAllUnsetDefaultsToSync();
-    testEmptyAndZeroStringsResolveToSync();
-    testAsyncEnvSelectsAsync();
-    testOnSubmitEnvSelectsSyncOnSubmit();
-    testPreAcquireEnvSelectsPreAcquire();
-    testAsyncWinsOverSyncOnSubmit();
-    testAsyncWinsOverPreAcquire();
-    testSyncOnSubmitWinsOverPreAcquire();
-    testAllThreeSetPicksAsync();
-    testNonZeroStringsCountAsSet();
+    testUnsetEmptyAndZeroResolveToSync();
+    testNonZeroStringsResolveToPreAcquire();
   } catch (const TestFailure& failure) {
     std::cerr << "present_acquire_policy_spec failed: " << failure.what() << '\n';
     return 1;

@@ -72,7 +72,6 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
   u32 sourceLevel = desc.sourceLevel;
   u32 sourceSlice = 0u;
   {
-    std::lock_guard lock(queue.mutex_);
     auto* surface = pool.findSurface(desc.source.value);
     if (!surface || !surface->texture) {
       return false;

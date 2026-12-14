@@ -361,15 +361,6 @@ bool Initializer::hasPendingUploadsUnlocked() const noexcept {
   return !pendingUploads_.empty();
 }
 
-std::optional<std::uint64_t> Initializer::publishQueryPrefixUnlocked() {
-  const bool pending = !pendingUploads_.empty();
-  const auto result = flushToWaitUnlocked();
-  // The older flush helper clears failed allocations; that is not a receipt.
-  if (queryUploads_.failed() || (pending && !result.didFlush) || (result.value && !event_))
-    return std::nullopt;
-  return result.value;
-}
-
 Initializer::QueryProgress Initializer::queryProgressUnlocked() noexcept {
   const auto signaled =
       event_ ? static_cast<std::uint64_t>([metal_direct::mtlSharedEvent(event_) signaledValue])

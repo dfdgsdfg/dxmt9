@@ -70,7 +70,6 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiComma
   std::array<uint64_t, kMaxStaleHistory> staleIds{};
   size_t staleCount = 0u;
 
-  dxmt9::PresentOrdinalGate gate{};
   uint64_t nextPresentOrdinal = 0u;
   uint64_t nextPresenterTag = 10u;
 
@@ -106,13 +105,12 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiComma
 
     switch (cmd.op) {
       case 0u: {
-        // PresentFrameLatency & BoundaryPolicy checks
+        // PresentFrameLatency checks
         const uint32_t maxLat =
             std::clamp<uint32_t>(cmd.latency % 8u, 1u, dxmt9::core::kMaxFrameLatency);
         const uint32_t backBuf = std::max<uint32_t>(1u, cmd.backbuffers % 5u);
         const bool vsync = (cmd.flags & 1u) != 0u;
         const bool capEn = (cmd.flags & 2u) != 0u;
-        const bool pacedByOrdinal = (cmd.flags & 4u) != 0u;
 
         const uint32_t eff = dxmt9::effectivePresentFrameLatency(maxLat, vsync);
         if (!vsync && maxLat == dxmt9::core::kDefaultFrameLatency && eff != 1u) {
@@ -123,60 +121,16 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiComma
         if (capEn && resolved > dxmt9::backBufferLatencyCap(backBuf)) {
           return fail(2u, i);
         }
-
-        const auto policy = static_cast<dxmt9::BoundaryPolicy>(cmd.slot % 6u);
-        const auto action = dxmt9::resolvePresentBoundaryAction(pacedByOrdinal, policy);
-        if (pacedByOrdinal && action != dxmt9::PresentBoundaryAction::SkipPacedByOffloadOrdinal) {
-          return fail(2u, i);
-        }
-        if (!pacedByOrdinal && policy == dxmt9::BoundaryPolicy::DeferredPresentCompletion &&
-            action != dxmt9::PresentBoundaryAction::Defer) {
-          return fail(2u, i);
-        }
-        if (!pacedByOrdinal && policy == dxmt9::BoundaryPolicy::Disabled &&
-            action != dxmt9::PresentBoundaryAction::SkipDisabled) {
-          return fail(2u, i);
-        }
         res.policy_checks += 1u;
         break;
       }
       case 1u: {
-        // PresentOrdinalBoundary planning & PresentOrdinalGate progression
-        const auto policy = static_cast<dxmt9::BoundaryPolicy>(cmd.slot % 6u);
+        // PresentOrdinalBoundary target math
         const uint32_t lat = std::max<uint32_t>(1u, cmd.latency % 6u);
         ++nextPresentOrdinal;
-
-        const auto plan =
-            dxmt9::planPresentOrdinalWait(policy, nextPresentOrdinal, lat, gate.deferredTarget);
-        if (policy == dxmt9::BoundaryPolicy::Disabled) {
-          if (plan.waitTargetOrdinal != 0u || plan.storedDeferredTarget != gate.deferredTarget) {
-            return fail(3u, i);
-          }
-        } else if (policy == dxmt9::BoundaryPolicy::DeferredPresentCompletion) {
-          if (plan.waitTargetOrdinal != gate.deferredTarget ||
-              plan.storedDeferredTarget < gate.deferredTarget) {
-            return fail(3u, i);
-          }
-          gate.deferredTarget = plan.storedDeferredTarget;
-        }
-        // Check MAX overflow boundary invariant
-        const auto maxPlan = dxmt9::planPresentOrdinalWait(
-            dxmt9::BoundaryPolicy::DeferredPresentCompletion, std::numeric_limits<uint64_t>::max(),
-            lat, gate.deferredTarget);
-        if (maxPlan.storedDeferredTarget < gate.deferredTarget) return fail(3u, i);
-
-        // Advance completedOrdinal & verify gate.needsWait / gate.waitDone
-        const uint64_t target = plan.waitTargetOrdinal;
-        const bool aborted = (cmd.flags & 1u) != 0u;
-        gate.aborted = aborted;
-        if (aborted && (gate.needsWait(target) || !gate.waitDone(target, false))) {
-          return fail(3u, i);
-        }
-        gate.aborted = false;
-        if (gate.completedOrdinal < nextPresentOrdinal) {
-          gate.completedOrdinal = nextPresentOrdinal;
-        }
-        if (!gate.waitDone(gate.completedOrdinal, false)) return fail(3u, i);
+        const uint64_t target = dxmt9::presentOrdinalBoundaryTarget(nextPresentOrdinal, lat);
+        const uint64_t expected = nextPresentOrdinal <= lat ? 0u : nextPresentOrdinal - lat;
+        if (target != expected) return fail(3u, i);
         res.policy_checks += 1u;
         break;
       }

@@ -27,13 +27,6 @@ using namespace dxmt9;
 using namespace dxmt9::direct_wire;
 
 int main() {
-  for (const char* value :
-       std::array<const char*, 7>{nullptr, "", "serial", "0", "off", "false", "foo"}) {
-    (void)value;
-    require(resolveExecutionLane(value, false) == ExecutionLane::DirectWireEncode);
-  }
-  require(resolveExecutionLane("direct-wire", false) == ExecutionLane::DirectWireEncode);
-  require(resolveExecutionLane("direct-wire", true) == ExecutionLane::DirectWireEncode);
   unsetenv("DXMT9_EXECUTION_LANE");
   unsetenv("DXMT9_CPU_READY_TAPE");
   unsetenv("DXMT9_RENDER_TAPE_CAPTURE");
@@ -55,7 +48,6 @@ int main() {
                                                                                       : nullptr;
   }());
   require(legacy && legacy->directWireEnabled);
-  require(legacy->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(legacy);
   dxmt9c_factory_release(factory);
 
@@ -69,7 +61,7 @@ int main() {
   }());
   require(device && device->directWireEnabled);
   auto upper = device->dev().upperDevice();
-  require(upper->executionLane() == ExecutionLane::DirectWireEncode);
+  require(upper != nullptr);
   D9CWireObjectIdentity rtSeededId{};
   auto* rt = dxmt9c_device_get_render_target(device, 0, &rtSeededId);
   D9CWireObjectIdentity querySeededId{};
@@ -520,7 +512,6 @@ int main() {
                                                                                       : nullptr;
   }());
   require(conflict && conflict->directWireEnabled);
-  require(conflict->dev().upperDevice()->executionLane() == ExecutionLane::DirectWireEncode);
   dxmt9c_device_release(conflict);
   dxmt9c_factory_release(factory);
   unsetenv("DXMT9_RENDER_TAPE_CAPTURE");

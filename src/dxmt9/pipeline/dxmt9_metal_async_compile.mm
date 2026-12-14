@@ -13,7 +13,6 @@
 #include <condition_variable>
 #include <cstdio>
 #include <fcntl.h>
-#include <sys/clonefile.h>
 #include <cstdlib>
 #include <cstring>
 #include <dispatch/dispatch.h>
@@ -126,7 +125,7 @@ struct API_AVAILABLE(macos(26.0)) Metal4CompilerBundle {
   metal_direct::ScopedObjC<id<MTLLibrary>> noopFsLibrary;
   SerializerGate serializerGate;
   std::atomic<std::uint64_t> capturedPipelines{0u};
-  std::unordered_map<std::string, std::uint64_t> flushedPathsCaptured{};
+  std::uint64_t lastFlushedCaptured{0u};
 };
 
 API_AVAILABLE(macos(26.0))
@@ -223,7 +222,12 @@ std::uint64_t regularFileSize(const std::string& path) noexcept {
 
 struct SessionDeltaChoiceState {
   std::mutex mutex;
-  std::unordered_map<std::string, std::string> chosenPaths;
+  // Bitmask of delta slots already written during this process session for a
+  // given `basePath`. Because Metal 4's `serializeAsArchiveAndFlushToURL:`
+  // drains its internal buffer AND overwrites the target file (never merging),
+  // each non-compacting flush in the same session picks a distinct delta slot
+  // so milestone and shutdown flushes never overwrite each other.
+  std::unordered_map<std::string, std::uint32_t> writtenSlotMasks;
 };
 
 SessionDeltaChoiceState& sessionDeltaChoiceState() {
@@ -234,38 +238,50 @@ SessionDeltaChoiceState& sessionDeltaChoiceState() {
 void clearSessionDeltaChoice(const std::string& basePath) {
   auto& state = sessionDeltaChoiceState();
   std::lock_guard lock(state.mutex);
-  state.chosenPaths.erase(basePath);
+  state.writtenSlotMasks.erase(basePath);
 }
 
-// Picks one delta slot per (process, basePath) so milestone saves and shutdown
-// save within the same session update the same slot without overwriting deltas
-// produced by earlier warm sessions.
-std::string sessionDeltaPathFor(const std::string& basePath) {
+void markSessionDeltaSlotWritten(const std::string& basePath, std::uint32_t slot) {
   auto& state = sessionDeltaChoiceState();
   std::lock_guard lock(state.mutex);
-  if (auto it = state.chosenPaths.find(basePath); it != state.chosenPaths.end()) {
-    return it->second;
-  }
+  state.writtenSlotMasks[basePath] |= (std::uint32_t{1u} << slot);
+}
+
+// Picks a rolling delta slot for one flush of `basePath`, preferring:
+//  1) an empty slot not yet written in this session,
+//  2) the oldest on-disk slot not yet written in this session,
+//  3) otherwise the oldest on-disk slot overall.
+std::pair<std::uint32_t, std::string> pickFreshSessionDeltaSlot(const std::string& basePath) {
+  auto& state = sessionDeltaChoiceState();
+  std::lock_guard lock(state.mutex);
+  const std::uint32_t writtenMask =
+      state.writtenSlotMasks.contains(basePath) ? state.writtenSlotMasks[basePath] : 0u;
+  auto pickPass = [&](bool skipWrittenInSession, std::uint32_t& outSlot) -> bool {
+    bool foundCandidate = false;
+    std::time_t oldestMtime = std::numeric_limits<std::time_t>::max();
+    for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
+      if (skipWrittenInSession && ((writtenMask & (std::uint32_t{1u} << slot)) != 0u)) {
+        continue;
+      }
+      const std::string candidate = deltaSlotPath(basePath, slot);
+      struct stat st{};
+      if (::stat(candidate.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        outSlot = slot;
+        return true;
+      }
+      if (!foundCandidate || st.st_mtime < oldestMtime) {
+        oldestMtime = st.st_mtime;
+        outSlot = slot;
+        foundCandidate = true;
+      }
+    }
+    return foundCandidate;
+  };
   std::uint32_t chosenSlot = 0u;
-  bool foundEmpty = false;
-  std::time_t oldestMtime = std::numeric_limits<std::time_t>::max();
-  for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
-    const std::string candidate = deltaSlotPath(basePath, slot);
-    struct stat st{};
-    if (::stat(candidate.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
-      chosenSlot = slot;
-      foundEmpty = true;
-      break;
-    }
-    if (st.st_mtime < oldestMtime) {
-      oldestMtime = st.st_mtime;
-      chosenSlot = slot;
-    }
+  if (!pickPass(/*skipWrittenInSession=*/true, chosenSlot)) {
+    (void)pickPass(/*skipWrittenInSession=*/false, chosenSlot);
   }
-  (void)foundEmpty;
-  std::string result = deltaSlotPath(basePath, chosenSlot);
-  state.chosenPaths.emplace(basePath, result);
-  return result;
+  return {chosenSlot, deltaSlotPath(basePath, chosenSlot)};
 }
 
 API_AVAILABLE(macos(26.0))
@@ -784,52 +800,45 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
         return std::unexpected(std::string("no MTL4PipelineDataSetSerializer"));
       }
       static std::atomic<std::uint64_t> sTempSeq{0u};
-      const std::string targetPath = writeDelta ? sessionDeltaPathFor(path) : path;
-      const std::string tempPath =
-          targetPath + ".tmp." + std::to_string(::getpid()) + "." +
-          std::to_string(sTempSeq.fetch_add(1u, std::memory_order_relaxed));
-      NSString* nsPath = [NSString stringWithUTF8String:tempPath.c_str()];
-      NSURL* nsUrl = nsPath ? [NSURL fileURLWithPath:nsPath] : nil;
-      if (!nsUrl) {
-        return std::unexpected(std::string("invalid archive URL"));
-      }
-      NSError* err = nil;
-      BOOL ok = NO;
-      bool alreadyFlushedThisSession = false;
       std::expected<void, std::string> result{};
       {
         SerializerWriteGuard writeGuard(bundle->serializerGate);
         const std::uint64_t capturedNow = bundle->capturedPipelines.load(std::memory_order_acquire);
-        auto flushedIt = bundle->flushedPathsCaptured.find(targetPath);
-        alreadyFlushedThisSession =
-            (flushedIt != bundle->flushedPathsCaptured.end()) && regularFileExists(targetPath);
-        if (alreadyFlushedThisSession && flushedIt->second == capturedNow) {
-          // Serializer was already flushed to `targetPath` in this session with
-          // no new pipelines compiled since then; target is already up-to-date.
+        if (bundle->lastFlushedCaptured > 0u && capturedNow == bundle->lastFlushedCaptured) {
+          // Serializer was already flushed in this session with zero new
+          // pipelines compiled since then; leave prior base/delta files intact.
           return {};
         }
-        (void)::unlink(tempPath.c_str());
-        if (alreadyFlushedThisSession) {
-          // Preserve earlier flushed entries from this session (e.g. milestone
-          // save -> shutdown save) because MTL4PipelineDataSetSerializer drains
-          // its internal buffer on each flush and merges into an existing file.
-          if (::clonefile(targetPath.c_str(), tempPath.c_str(), 0) != 0) {
-            NSError* copyErr = nil;
-            (void)[[NSFileManager defaultManager]
-                copyItemAtPath:[NSString stringWithUTF8String:targetPath.c_str()]
-                        toPath:nsPath
-                         error:&copyErr];
-          }
+
+        std::uint32_t chosenDeltaSlot = 0u;
+        std::string targetPath;
+        if (writeDelta) {
+          auto [slot, deltaPath] = pickFreshSessionDeltaSlot(path);
+          chosenDeltaSlot = slot;
+          targetPath = std::move(deltaPath);
+        } else {
+          targetPath = path;
         }
-        ok = [bundle->serializer.get() serializeAsArchiveAndFlushToURL:nsUrl error:&err];
+        const std::string tempPath =
+            targetPath + ".tmp." + std::to_string(::getpid()) + "." +
+            std::to_string(sTempSeq.fetch_add(1u, std::memory_order_relaxed));
+        NSString* nsPath = [NSString stringWithUTF8String:tempPath.c_str()];
+        NSURL* nsUrl = nsPath ? [NSURL fileURLWithPath:nsPath] : nil;
+        if (!nsUrl) {
+          return std::unexpected(std::string("invalid archive URL"));
+        }
+
+        NSError* err = nil;
+        (void)::unlink(tempPath.c_str());
+        const BOOL ok = [bundle->serializer.get() serializeAsArchiveAndFlushToURL:nsUrl error:&err];
         if (!ok) {
           const std::string errStr = err && err.localizedDescription
                                          ? std::string(err.localizedDescription.UTF8String)
                                          : std::string("unknown error");
           (void)::unlink(tempPath.c_str());
-          if (alreadyFlushedThisSession &&
+          if (bundle->lastFlushedCaptured > 0u &&
               errStr.find("Nothing to serialize") != std::string::npos) {
-            bundle->flushedPathsCaptured[targetPath] = capturedNow;
+            bundle->lastFlushedCaptured = capturedNow;
             return {};
           }
           return std::unexpected(errStr);
@@ -840,13 +849,14 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
           return std::unexpected(std::string("atomic archive rename failed: ") +
                                  std::strerror(savedErrno));
         }
-        bundle->flushedPathsCaptured[targetPath] = capturedNow;
-        if (!writeDelta) {
-          // Fresh base archive supersedes any older delta files.
+        bundle->lastFlushedCaptured = capturedNow;
+        if (writeDelta) {
+          markSessionDeltaSlotWritten(path, chosenDeltaSlot);
+        } else {
+          // Fresh or compacted base archive supersedes any older delta files.
           for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
             const std::string dp = deltaSlotPath(path, slot);
             (void)::unlink(dp.c_str());
-            bundle->flushedPathsCaptured.erase(dp);
           }
           clearSessionDeltaChoice(path);
         }

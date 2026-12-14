@@ -107,46 +107,21 @@ bool sameLayerProps(const metal_base::LayerProps& a, const metal_base::LayerProp
 
 }  // namespace
 
-AcquirePolicy resolveAcquirePolicy(const char* asyncEnv, const char* onSubmitEnv,
-                                   const char* preAcquireEnv) {
-  // Priority order: Async > SyncOnSubmit > PreAcquire > Sync (default).
+AcquirePolicy resolveAcquirePolicy(const char* preAcquireEnv) {
   // Keep Sync as default because background PreAcquire can deadlock Wine's
   // CAMetalLayer drawable acquisition during window/loading-screen setup.
-  if (envFlagSet(asyncEnv)) {
-    return AcquirePolicy::Async;
-  }
-  if (envFlagSet(onSubmitEnv)) {
-    return AcquirePolicy::SyncOnSubmit;
-  }
-  if (envFlagSet(preAcquireEnv)) {
-    return AcquirePolicy::PreAcquire;
-  }
-  return AcquirePolicy::Sync;
+  return envFlagSet(preAcquireEnv) ? AcquirePolicy::PreAcquire : AcquirePolicy::Sync;
 }
 
 AcquirePolicy resolveAcquirePolicyFromEnv() {
   static const AcquirePolicy value = [] {
     const auto preacquire = util::getenvOptionalString("DXMT9_PRESENT_PREACQUIRE");
-    return resolveAcquirePolicy(nullptr, nullptr, preacquire ? preacquire->c_str() : nullptr);
+    return resolveAcquirePolicy(preacquire ? preacquire->c_str() : nullptr);
   }();
   return value;
 }
 
 namespace {
-// DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION historically defaulted to
-// true: when the env var was unset the boundary waited on
-// presentCompletedSeqId_. Treat a null / empty string as "set" while
-// keeping a literal "0" as the explicit opt-out.
-bool presentCompletionEnvDefaultOn(const char* env) {
-  if (env == nullptr) {
-    return true;
-  }
-  if (env[0] == '\0') {
-    return true;
-  }
-  return std::strcmp(env, "0") != 0;
-}
-
 bool layerFramebufferOnlyEnabled() noexcept {
   // Affects only the CAMetalLayer drawable; the D3D9 backbuffer remains a
   // separate texture so D3D9 Lock()/GetRenderTargetData() stay unaffected while
@@ -157,36 +132,6 @@ bool layerFramebufferOnlyEnabled() noexcept {
   return enabled;
 }
 }  // namespace
-
-BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv, const char* deferredEnv,
-                                     const char* presentCompletionEnv, const char* completionEnv,
-                                     const char* afterAcquireEnv) {
-  // Priority order — see BoundaryPolicy doc-comment. Disabled
-  // short-circuits the whole boundary, so it is consulted first. The
-  // deferred branch keeps the same present-completion target but moves
-  // the wait to the next Present, so it must outrank the historical
-  // default-on PresentCompletion branch.
-  if (envFlagSet(disableEnv)) {
-    return BoundaryPolicy::Disabled;
-  }
-  if (envFlagSet(deferredEnv)) {
-    return BoundaryPolicy::DeferredPresentCompletion;
-  }
-  // The default-on PresentCompletion branch matches the historical
-  // `if (!env) return true;` behavior of the legacy lambda; an
-  // explicit "0" demotes us to the Completion / AfterAcquire /
-  // Default chain.
-  if (presentCompletionEnvDefaultOn(presentCompletionEnv)) {
-    return BoundaryPolicy::PresentCompletion;
-  }
-  if (envFlagSet(completionEnv)) {
-    return BoundaryPolicy::Completion;
-  }
-  if (envFlagSet(afterAcquireEnv)) {
-    return BoundaryPolicy::AfterAcquire;
-  }
-  return BoundaryPolicy::Default;
-}
 
 bool resolveDisableVsync(const char* env) {
   return env != nullptr && env[0] != '\0' && env[0] != '0';

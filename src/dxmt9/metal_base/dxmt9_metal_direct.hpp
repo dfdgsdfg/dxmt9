@@ -305,7 +305,6 @@ inline metal_base::MtlSamplerHandle newSamplerStateDirect(
   desc.maxAnisotropy = static_cast<NSUInteger>(info.max_anisotroy);
   desc.normalizedCoordinates = info.normalized_coords;
   // Metal 4 argument tables require sampler states with supportArgumentBuffers = YES.
-  constexpr bool supportArgbuf = true;
   desc.lodAverage = info.lod_average;
   desc.supportArgumentBuffers = YES;
   id<MTLSamplerState> s = [mtlDevice(device) newSamplerStateWithDescriptor:desc];
@@ -315,7 +314,7 @@ inline metal_base::MtlSamplerHandle newSamplerStateDirect(
     return {};
   }
   if (outGpuId) {
-    *outGpuId = supportArgbuf ? static_cast<std::uint64_t>([s gpuResourceID]._impl) : 0u;
+    *outGpuId = static_cast<std::uint64_t>([s gpuResourceID]._impl);
   }
   return adoptNewRetained<metal_base::MtlSamplerHandle>(s);
 }

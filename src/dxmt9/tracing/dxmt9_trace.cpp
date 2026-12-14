@@ -1041,32 +1041,6 @@ void record_gpu_stage_boundary_sample(uint64_t generation, uint64_t queue_owner,
   }
 }
 
-void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
-                                      double gpu_start_sec, double gpu_end_sec, bool ok) noexcept {
-  const uint64_t generation = begin_gpu_command_buffer(queue_owner, work_id, cb_id);
-  if (generation)
-    end_gpu_command_buffer(generation, queue_owner, work_id, cb_id, gpu_start_sec, gpu_end_sec, ok);
-}
-
-void record_gpu_stage_boundary_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
-                                      uint32_t stage_kind, uint64_t start_ticks, uint64_t end_ticks,
-                                      bool ok) noexcept {
-  (void)queue_owner;
-  (void)work_id;
-  (void)cb_id;
-  (void)stage_kind;
-  (void)start_ticks;
-  (void)end_ticks;
-  if (!ok || !gpu_enabled()) return;
-  Session& s = session();
-  const uint64_t generation = captureAdmissionGeneration(s.admission_gate);
-  if (!generation) return;
-  if (tryAcquireWriter(s.admission_gate, s.state.load(std::memory_order_acquire), generation)) {
-    WriterLease writer{s.admission_gate};
-    s.gpu_stage_invalid.fetch_add(1u, std::memory_order_relaxed);
-  }
-}
-
 void counter(Category category, Metric metric, uint64_t value, uint64_t owner,
              uint64_t work) noexcept {
   if (value > static_cast<uint64_t>(INT64_MAX)) {

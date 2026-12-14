@@ -201,39 +201,6 @@ struct Counters {
   std::atomic<std::uint64_t> drawVertexCount{0};
   std::atomic<std::uint64_t> drawUpVertexBytes{0};
   std::atomic<std::uint64_t> drawUpIndexBytes{0};
-  std::atomic<std::uint64_t> bindTexture{0};
-  std::atomic<std::uint64_t> bindSampler{0};
-  std::atomic<std::uint64_t> bindTextureSkipped{0};
-  std::atomic<std::uint64_t> bindSamplerSkipped{0};
-  std::atomic<std::uint64_t> bindVertexBuffer{0};
-  std::atomic<std::uint64_t> bindVertexBufferSkipped{0};
-  std::atomic<std::uint64_t> bindIndexBuffer{0};
-  std::atomic<std::uint64_t> bindIndexBufferSkipped{0};
-  std::atomic<std::uint64_t> bindUniformBuffer{0};
-  std::atomic<std::uint64_t> bindPipeline{0};
-  std::atomic<std::uint64_t> bindPipelineSkipped{0};
-  std::atomic<std::uint64_t> bindDepthState{0};
-  std::atomic<std::uint64_t> bindDepthStateSkipped{0};
-  std::atomic<std::uint64_t> bindViewport{0};
-  std::atomic<std::uint64_t> bindViewportSkipped{0};
-  std::atomic<std::uint64_t> bindScissor{0};
-  std::atomic<std::uint64_t> bindScissorSkipped{0};
-  std::atomic<std::uint64_t> bindRasterizer{0};
-  std::atomic<std::uint64_t> bindRasterizerSkipped{0};
-  std::atomic<std::uint64_t> drawGeometrySamples{0};
-  std::atomic<std::uint64_t> drawGeometryFfp{0};
-  std::atomic<std::uint64_t> drawGeometryVs{0};
-  std::atomic<std::uint64_t> drawGeometryIndexed{0};
-  std::atomic<std::uint64_t> drawGeometryIndex16{0};
-  std::atomic<std::uint64_t> drawGeometryIndex32{0};
-  std::atomic<std::uint64_t> drawGeometryDirect{0};
-  std::atomic<std::uint64_t> drawGeometryUp{0};
-  std::atomic<std::uint64_t> drawGeometryExpanded{0};
-  std::atomic<std::uint64_t> drawGeometryNonZeroBaseVertex{0};
-  std::atomic<std::uint64_t> drawGeometryNonZeroStartIndex{0};
-  std::atomic<std::uint64_t> drawGeometryNonZeroStream0Offset{0};
-  std::atomic<std::uint64_t> drawGeometryLastStream0Stride{0};
-  std::atomic<std::uint64_t> drawGeometryLastVertexDeclHash{0};
   // Per-command-buffer GPU time sampled via MTL4CommitFeedback GPUStartTime /
   // GPUEndTime when the buffer completes. Skipped when the driver returns 0 /
   // non-monotonic timestamps.

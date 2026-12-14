@@ -266,7 +266,6 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   if (::dxmt9::debug::forceFragmentShaderColor() || util::getenvFlag("DXMT9_DEBUG_FFP_UV") ||
       util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE") || util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA") ||
       context.forceTextureWhiteForDebug || context.forceSampledDepthWhiteForDebug ||
-      util::getenvFlag("DXMT9_DEBUG_SANITIZE_NONFINITE") ||
       util::getenvOptionalString("DXMT9_DEBUG_FRAGMENT_MODE").has_value()) {
     return std::nullopt;
   }

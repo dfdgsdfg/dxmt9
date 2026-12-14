@@ -110,81 +110,19 @@ private:
 
 inline constexpr uint32_t kDefaultMetalDrawableCount = 3;
 
-// Present-drawable acquire policy. The four values collapse the
-// previous if/else chain that walked
-// DXMT9_PRESENT_ASYNC_ACQUIRE / DXMT9_PRESENT_ACQUIRE_ON_SUBMIT /
-// DXMT9_PRESENT_PREACQUIRE in separate static-lambda env parsers
-// spread across Presenter and CommandQueue. Resolution is done once
-// per process via resolveAcquirePolicyFromEnv() and cached in
-// Presenter::policy_.
-//
-// Priority when multiple env-vars are set simultaneously (highest
-// first): Async > SyncOnSubmit > PreAcquire > Sync. This matches the
-// pre-existing if/else order in CommandQueue::submitPresent (the
-// async branch was checked before the sync-on-submit branch). For the
-// common case where at most one env-var is set, behavior is
-// unchanged.
-//
-// This is intentionally still a policy surface, not a hard-coded winner:
-// drawable acquisition is workload/compositor sensitive. Keep alternate
-// modes behind env selection and compare present_acquire_wait_*,
-// present_token_wait_*, present_boundary_wait_*, and frame pacing counters
-// before changing the default.
+// Present-drawable acquire policy (`Sync` default vs opt-in `PreAcquire` via
+// `DXMT9_PRESENT_PREACQUIRE`). Resolved once per process and cached in
+// `Presenter::policy_`.
 enum class AcquirePolicy : uint32_t {
-  Sync = 0,      // default — acquire inline in encodeCommands.
-  SyncOnSubmit,  // DXMT9_PRESENT_ACQUIRE_ON_SUBMIT — sync acquire at submit.
-  PreAcquire,    // DXMT9_PRESENT_PREACQUIRE — prefetch via background thread.
-  Async,         // DXMT9_PRESENT_ASYNC_ACQUIRE — async acquire at submit.
+  Sync = 0,    // default — acquire inline on the Present CB.
+  PreAcquire,  // DXMT9_PRESENT_PREACQUIRE — prefetch via background thread.
 };
 
-// Pure resolver — takes explicit env strings (nullptr / "" / "0"
-// count as "not set"). Used by Presenter and the spec test.
-AcquirePolicy resolveAcquirePolicy(const char* asyncEnv, const char* onSubmitEnv,
-                                   const char* preAcquireEnv);
+// Pure resolver — takes explicit env string (nullptr / "" / "0" -> Sync).
+AcquirePolicy resolveAcquirePolicy(const char* preAcquireEnv);
 
-// Process-once env reader; reads DXMT9_PRESENT_{ASYNC_ACQUIRE,
-// ACQUIRE_ON_SUBMIT, PREACQUIRE} via std::getenv on first call and
-// caches the result.
+// Process-once env reader for DXMT9_PRESENT_PREACQUIRE.
 AcquirePolicy resolveAcquirePolicyFromEnv();
-
-// Present-boundary policy. The five values collapse the previous
-// trio of static-lambda env parsers that walked
-// DXMT9_DISABLE_PRESENT_BOUNDARY /
-// DXMT9_PRESENT_BOUNDARY_PRESENT_COMPLETION /
-// DXMT9_PRESENT_BOUNDARY_COMPLETION in CommandQueue, plus the
-// DXMT9_PRESENT_BOUNDARY_AFTER_ACQUIRE bit consumed in the present
-// encode path. Resolution is done once per process via
-// resolveBoundaryPolicyFromEnv() and cached behind a process-wide
-// reader; branch sites read this directly instead of going through
-// scattered env-parsing lambdas.
-//
-// Priority when multiple env-vars are set simultaneously (highest
-// first): Disabled > DeferredPresentCompletion > PresentCompletion >
-// Completion > AfterAcquire > Default. This matches the pre-existing
-// if/else order in CommandQueue::presentBoundary:
-// DXMT9_DISABLE_PRESENT_BOUNDARY=1
-// short-circuits the whole boundary; otherwise the default-true
-// PresentCompletion branch wins over Completion, which in turn wins
-// over the legacy Dequeued (presentDequeued CV) path. The
-// AfterAcquire bit is observationally a no-op when the wait branch
-// is PresentCompletion or Completion (those branches do not consult
-// presentDequeuedSeqId_), so collapsing it into the lower-priority
-// enum slot preserves behavior exactly.
-//
-// Like AcquirePolicy, this remains an A/B policy surface until a workload
-// class has enough latency/stutter/drawable-wait data to justify a new
-// default. Env overrides are the app-class escape hatch.
-// Upper-runtime BoundaryPolicy enum is defined in dxmt9_present_policy.hpp.
-
-// Pure resolver — takes explicit env strings (nullptr / "" / "0"
-// count as "not set"). Used by CommandQueue and the spec test. Note
-// the unset-presentCompletionEnv default: when the caller passes
-// nullptr/empty for presentCompletionEnv it counts as set (matches
-// the pre-normalization default-true behavior of the historical
-// lambda).
-BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv, const char* deferredEnv,
-                                     const char* presentCompletionEnv, const char* completionEnv,
-                                     const char* afterAcquireEnv);
 
 // DXMT9_DISABLE_VSYNC — runtime "vsync off" override. When set to a
 // non-empty non-"0" value, the presenter forces both

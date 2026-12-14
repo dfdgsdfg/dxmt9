@@ -11,29 +11,38 @@ EXTENDS Naturals, FiniteSets
 \*     compacting session from truncating a populated base archive or unlinking
 \*     `.delta.0..3` before sufficient pipelines are captured.
 \*  3) Once a qualified compaction commits, `.delta.0..3` are reclaimed and the
-\*     new base retains the full compacted pipeline set.
+\*     new base retains the full compacted pipeline set — because Metal 4's
+\*     `serializeAsArchiveAndFlushToURL:` drains and overwrites, mid-session
+\*     milestone saves MUST be deferred while compaction is active
+\*     (`SkipMilestoneDuringCompaction = TRUE`).
 
 CONSTANTS
   UseAtomicTempRename,
-  EnforceCoverageGuard
+  EnforceCoverageGuard,
+  SkipMilestoneDuringCompaction
 
 ASSUME UseAtomicTempRename \in BOOLEAN
 ASSUME EnforceCoverageGuard \in BOOLEAN
+ASSUME SkipMilestoneDuringCompaction \in BOOLEAN
 
 MaxDeltaSlots == 4
 MinCapturedForCommit == 2
 FullPipelineSet == {1, 2, 3}
 
 VARIABLES
-  baseState,        \* "valid_full" | "writing_inplace" | "truncated"
-  deltaCount,       \* 0..MaxDeltaSlots
-  compactionActive, \* BOOLEAN
-  capturedCount,    \* 0..3
-  sessionEnded,     \* BOOLEAN
-  readerSawCorrupt, \* BOOLEAN
-  baseTruncated     \* BOOLEAN
+  baseState,             \* "valid_full" | "writing_inplace" | "truncated"
+  deltaCount,            \* 0..MaxDeltaSlots
+  compactionActive,      \* BOOLEAN
+  capturedCount,         \* 0..3 (total session captures)
+  serializerBuffered,    \* 0..3 (not yet drained by milestone save)
+  milestoneFlushed,      \* 0..3 (drained into session delta slot)
+  baseCommittedCount,    \* 0..3 (pipelines present in promoted compacted base)
+  sessionEnded,          \* BOOLEAN
+  readerSawCorrupt,      \* BOOLEAN
+  baseTruncated          \* BOOLEAN
 
 vars == <<baseState, deltaCount, compactionActive, capturedCount,
+          serializerBuffered, milestoneFlushed, baseCommittedCount,
           sessionEnded, readerSawCorrupt, baseTruncated>>
 
 Init ==
@@ -41,6 +50,9 @@ Init ==
   /\ deltaCount = MaxDeltaSlots
   /\ compactionActive = TRUE
   /\ capturedCount = 0
+  /\ serializerBuffered = 0
+  /\ milestoneFlushed = 0
+  /\ baseCommittedCount = 3
   /\ sessionEnded = FALSE
   /\ readerSawCorrupt = FALSE
   /\ baseTruncated = FALSE
@@ -50,6 +62,9 @@ TypeOK ==
   /\ deltaCount \in 0..MaxDeltaSlots
   /\ compactionActive \in BOOLEAN
   /\ capturedCount \in 0..3
+  /\ serializerBuffered \in 0..3
+  /\ milestoneFlushed \in 0..3
+  /\ baseCommittedCount \in 0..3
   /\ sessionEnded \in BOOLEAN
   /\ readerSawCorrupt \in BOOLEAN
   /\ baseTruncated \in BOOLEAN
@@ -59,13 +74,29 @@ CapturePipeline ==
   /\ compactionActive
   /\ capturedCount < 3
   /\ capturedCount' = capturedCount + 1
-  /\ UNCHANGED <<baseState, deltaCount, compactionActive, sessionEnded,
-                 readerSawCorrupt, baseTruncated>>
+  /\ serializerBuffered' = serializerBuffered + 1
+  /\ UNCHANGED <<baseState, deltaCount, compactionActive, milestoneFlushed,
+                 baseCommittedCount, sessionEnded, readerSawCorrupt, baseTruncated>>
+
+\* Mid-session milestone save drains the Metal 4 serializer buffer into a
+\* delta slot. Under `SkipMilestoneDuringCompaction = TRUE`, `Archive::notePresent`
+\* defers milestone saves while compaction is active so all session pipelines
+\* remain buffered for the single atomic compacted-base promotion at shutdown.
+MilestoneSave ==
+  /\ ~sessionEnded
+  /\ compactionActive
+  /\ ~SkipMilestoneDuringCompaction
+  /\ serializerBuffered > 0
+  /\ milestoneFlushed' = milestoneFlushed + serializerBuffered
+  /\ serializerBuffered' = 0
+  /\ UNCHANGED <<baseState, deltaCount, compactionActive, capturedCount,
+                 baseCommittedCount, sessionEnded, readerSawCorrupt, baseTruncated>>
 
 \* Concurrent reader opens base archive at any time.
 ConcurrentReaderLoad ==
   /\ readerSawCorrupt' = (readerSawCorrupt \/ baseState = "writing_inplace")
   /\ UNCHANGED <<baseState, deltaCount, compactionActive, capturedCount,
+                 serializerBuffered, milestoneFlushed, baseCommittedCount,
                  sessionEnded, baseTruncated>>
 
 \* Non-atomic writer starts overwriting base in-place (broken path).
@@ -76,6 +107,7 @@ BeginInPlaceBaseWrite ==
   /\ capturedCount >= MinCapturedForCommit
   /\ baseState' = "writing_inplace"
   /\ UNCHANGED <<deltaCount, compactionActive, capturedCount,
+                 serializerBuffered, milestoneFlushed, baseCommittedCount,
                  sessionEnded, readerSawCorrupt, baseTruncated>>
 
 FinishInPlaceBaseWrite ==
@@ -83,6 +115,9 @@ FinishInPlaceBaseWrite ==
   /\ baseState' = "valid_full"
   /\ deltaCount' = 0
   /\ compactionActive' = FALSE
+  /\ baseCommittedCount' = serializerBuffered
+  /\ serializerBuffered' = 0
+  /\ milestoneFlushed' = 0
   /\ sessionEnded' = TRUE
   /\ UNCHANGED <<capturedCount, readerSawCorrupt, baseTruncated>>
 
@@ -92,11 +127,16 @@ ShutdownCommit ==
   /\ baseState = "valid_full"
   /\ IF compactionActive /\ (~EnforceCoverageGuard \/ capturedCount >= MinCapturedForCommit)
      THEN IF UseAtomicTempRename
-          THEN /\ IF capturedCount < MinCapturedForCommit
+          THEN LET promoted == serializerBuffered
+               IN
+               /\ IF capturedCount < MinCapturedForCommit \/ promoted < capturedCount
                   THEN /\ baseState' = "truncated"
                        /\ baseTruncated' = TRUE
                   ELSE /\ baseState' = "valid_full"
                        /\ baseTruncated' = baseTruncated
+               /\ baseCommittedCount' = promoted
+               /\ serializerBuffered' = 0
+               /\ milestoneFlushed' = 0
                /\ deltaCount' = 0
                /\ compactionActive' = FALSE
                /\ sessionEnded' = TRUE
@@ -106,6 +146,7 @@ ShutdownCommit ==
           /\ sessionEnded' = TRUE
           /\ compactionActive' = FALSE
           /\ UNCHANGED <<baseState, deltaCount, capturedCount,
+                         serializerBuffered, milestoneFlushed, baseCommittedCount,
                          readerSawCorrupt, baseTruncated>>
 
 Done ==
@@ -114,6 +155,7 @@ Done ==
 
 Next ==
   \/ CapturePipeline
+  \/ MilestoneSave
   \/ ConcurrentReaderLoad
   \/ BeginInPlaceBaseWrite
   \/ FinishInPlaceBaseWrite
@@ -124,6 +166,8 @@ Spec == Init /\ [][Next]_vars
 
 NoCorruptReaderObservation == ~readerSawCorrupt
 NoShortSessionBaseTruncation == ~baseTruncated /\ baseState # "truncated"
+CompactedBaseRetainsAllSessionPipelines ==
+  (deltaCount = 0) => (baseCommittedCount = capturedCount)
 DeltaReclaimedOnlyOnValidCompaction ==
   (deltaCount = 0) => (baseState = "valid_full" /\ capturedCount >= MinCapturedForCommit)
 

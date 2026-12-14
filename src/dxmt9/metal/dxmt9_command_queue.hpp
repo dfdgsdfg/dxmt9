@@ -47,9 +47,6 @@ public:
   CommandQueue& operator=(const CommandQueue&) = delete;
 
   bool started() const noexcept { return static_cast<bool>(metal4_); }
-  direct_wire::ExecutionLane executionLane() const noexcept {
-    return direct_wire::ExecutionLane::DirectWireEncode;
-  }
   direct_wire::PassLoweringMode passLoweringMode() const noexcept {
     return passLoweringMode_.load(std::memory_order_acquire);
   }

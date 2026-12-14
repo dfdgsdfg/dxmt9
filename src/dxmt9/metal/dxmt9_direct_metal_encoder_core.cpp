@@ -37,9 +37,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     ValidatedWireChunk& chunk, DirectMetalBackendOps& ops,
     const DirectEncodeChunkOptions& options) {
   const bool countersEnabled = options.countersEnabled;
-  const bool signpostsEnabled = options.signpostsEnabled;
   (void)countersEnabled;
-  (void)signpostsEnabled;
   DirectEncodeChunkResult result;
   // Both ownership-checked paths assert affinity even for empty chunks;
   // the read-only hazard check preserves an already-open pass.

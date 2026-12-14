@@ -17,18 +17,6 @@ void check(bool value, const char* invariant) {
 }
 
 void laneAndOpcodes() {
-  static_assert(sizeof(dw::ExecutionLane) == 1);
-  static_assert(dw::parseExecutionLane("").lane == dw::ExecutionLane::DirectWireEncode);
-  for (auto value :
-       {"", "serial", "direct-wire", "DIRECT-WIRE", " direct-wire", "serial ", "0", "unknown"}) {
-    const auto parsed = dw::parseExecutionLane(value);
-    const std::string_view text(value);
-    check(parsed.lane == (text == "direct-wire" ? dw::ExecutionLane::DirectWireEncode
-                                                : dw::ExecutionLane::DirectWireEncode),
-          "device-scoped fail-closed lane");
-    check(parsed.unknown == !(text.empty() || text == "serial" || text == "direct-wire"),
-          "unknown lane reported");
-  }
   using C = dw::DirectWireOpcodeClass;
   struct Opcode {
     std::uint32_t value;

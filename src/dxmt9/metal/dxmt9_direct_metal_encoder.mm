@@ -69,7 +69,7 @@ std::unique_ptr<DirectMetalBackendOps> createMetalDirectBackendOps(CommandQueue&
   return std::make_unique<MetalDirectBackendOps>(queue);
 }
 
-void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool signposts,
+void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters,
                                        PassLoweringMode passLoweringMode) {
   passLoweringMode_ = passLoweringMode;
   const std::uint64_t adaptersEpoch = queue_.directAdaptersEpoch();
@@ -119,7 +119,6 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
   cachedPsBoolValid_ = false;
   activeSeqId_ = seq;
   countersEnabled_ = counters;
-  signpostsEnabled_ = signposts;
   committedSubCbs_ = 0;
   activeChunkHasPresent_ = false;
   stagedPresentPending_ = false;
