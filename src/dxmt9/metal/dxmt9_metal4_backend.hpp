@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <type_traits>
 #include <vector>
 
@@ -177,7 +178,12 @@ public:
                             bool supportAttributeStrides = false) const noexcept;
 
   Metal4ActiveRecording beginCommandBuffer() noexcept;
+  /// Ends encoding on `rec` so it can be staged in a multi-CB commit batch
+  /// before calling `commitCommandBuffers`. Idempotent if already ended.
+  void endCommandBuffer(Metal4ActiveRecording& rec) noexcept;
   void abortCommandBuffer(Metal4ActiveRecording& rec) noexcept;
+
+  static constexpr std::size_t kMaxCommitBatch = 8u;
 
   /// Zero-allocation POD completion callback invoked from Metal 4 commit feedback.
   struct CommitCompletionCallback {
@@ -195,6 +201,21 @@ public:
   };
   static_assert(std::is_trivially_copyable_v<CommitCompletionCallback>,
                 "CommitCompletionCallback must remain trivially copyable POD");
+
+  struct BatchCommitEntry {
+    Metal4ActiveRecording* recording = nullptr;
+    CommitCompletionCallback onComplete{};
+  };
+
+  /// Commits a batch of `N` command buffers (`[q commit:cbs count:N options:]`)
+  /// onto the single `MTL4CommandQueue`, sharing one pooled `MTL4CommitOptions`
+  /// and feedback handler for the batch. Returns the last assigned sequence ID.
+  std::uint64_t commitCommandBuffers(std::span<const BatchCommitEntry> entries,
+                                     obj_handle_t drawable = kNullObjHandle,
+                                     double minPresentDuration = 0.0,
+                                     obj_handle_t extraSignalEvent = kNullObjHandle,
+                                     std::uint64_t extraSignalValue = 0u,
+                                     bool serializeWithPrevious = true) noexcept;
 
   /// Commits `rec` onto the single `MTL4CommandQueue`. Thread-safe (serialized
   /// via `commitMutex_`): when `serializeWithPrevious` is false (DirectWire
@@ -257,28 +278,33 @@ private:
 
   struct CommitFeedbackSlot {
     Metal4Context* ctx = nullptr;
-    std::uint64_t seq = 0;
-    CommitCompletionCallback onComplete{};
+    std::uint64_t firstSeq = 0;
+    std::uint32_t count = 0;
     std::int32_t poolIndex = -1;  // >= 0: pooled slot; -1: heap-allocated fallback
+    std::array<CommitCompletionCallback, kMaxCommitBatch> onCompletes{};
   };
   static_assert(std::is_trivially_copyable_v<CommitFeedbackSlot>,
                 "CommitFeedbackSlot must remain trivially copyable POD");
   static constexpr std::size_t kFeedbackPoolSize = 64u;
   std::array<CommitFeedbackSlot, kFeedbackPoolSize> feedbackPool_{};
-  // Per-slot cached heap-copied MTL4CommitFeedbackHandler block pointing at
-  // &feedbackPool_[idx] (retained +1, released in ~Metal4Context()). Avoids
-  // per-CB ObjC block heap copies while passing a fresh MTL4CommitOptions to
-  // macOS 26 Metal 4 commit:count:options: (which consumes options per commit).
+  // Per-slot cached heap-copied MTL4CommitFeedbackHandler block and
+  // MTL4CommitOptions pointing at &feedbackPool_[idx] (retained +1, released in
+  // ~Metal4Context()). Eliminates both per-CB block copies and per-CB
+  // MTL4CommitOptions ObjC allocations on macOS 26 Metal 4.
   std::array<metal_base::RetainedObjC<metal_base::ObjcBlockTag>, kFeedbackPoolSize>
       feedbackHandlerBlocks_{};
+  std::array<metal_base::RetainedObjC<metal_base::Mtl4CommitOptionsTag>, kFeedbackPoolSize>
+      feedbackCommitOptions_{};
   std::atomic<std::uint64_t> feedbackFreeMask_{~0ull};
 
-  CommitFeedbackSlot* acquireFeedbackSlot(std::uint64_t seq,
-                                          CommitCompletionCallback onComplete) noexcept;
+  CommitFeedbackSlot* acquireFeedbackSlot(
+      std::uint64_t firstSeq, std::uint32_t count,
+      std::span<const CommitCompletionCallback> onCompletes) noexcept;
   void releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept;
 
-  void finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
-                            CommitCompletionCallback onComplete) noexcept;
+  void finishBatchCommitFeedback(
+      std::uint64_t firstSeq, std::uint32_t count, bool ok, double gpuStart, double gpuEnd,
+      const std::array<CommitCompletionCallback, kMaxCommitBatch>& onCompletes) noexcept;
 };
 
 }  // namespace dxmt9::metal4

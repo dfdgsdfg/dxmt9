@@ -14,6 +14,8 @@ struct DirectQueueFailure {
 };
 
 bool drainDirectQueue(D9CDevice* device);
+bool flushDirtyManagedBufferPatches(D9CDevice* device) noexcept;
+bool flushManagedBufferDirtyPatches(D9CBuffer* buffer) noexcept;
 bool directQueueTerminal(D9CDevice* device) noexcept;
 
 inline D9CDevice* directQueueOwner(D9CDevice* d) {

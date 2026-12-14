@@ -36,6 +36,9 @@ struct CbBarrierPlan {
   bool needsDeviceVisibility = false;
   std::uint8_t producerStages = cb_stage::None;
   std::uint8_t consumerStages = cb_stage::None;
+  // Subset of `producerStages` requiring MTL4VisibilityOptionDevice (RAW/WAW);
+  // producer stages absent from this mask are execution-only WAR (`None`).
+  std::uint8_t deviceVisProducerStages = cb_stage::None;
   std::uint8_t fenceWaitCount = 0u;
   std::array<CbFenceWait, 8> fenceWaits{};
 
@@ -285,10 +288,14 @@ public:
     return plan;
   }
 
+  static constexpr std::uint64_t kBufferHazardIdTag = 1ull << 63;
+
   // Compute barrier before an inline GPU buffer partial-patch copy:
-  // - WAR against any prior render pass's Vertex stage reads of VBs/IBs.
-  // - WAW against any prior buffer partial-patch Blit write in this CB.
-  CbBarrierPlan planBufferPatchBlit() noexcept {
+  // - WAR against any prior render pass's Vertex stage reads of VBs/IBs
+  //   (`MTL4VisibilityOptionNone`, execution-only).
+  // - Per-buffer WAW against a prior partial-patch Blit write to the same
+  //   buffer (`MTL4VisibilityOptionDevice`), skipping unrelated disjoint buffers.
+  CbBarrierPlan planBufferPatchBlit(std::uint64_t bufferId = 0u) noexcept {
     CbBarrierPlan plan{};
     if (!anyFenceUpdated_ || currentEpoch_ == 0u) {
       return plan;
@@ -297,7 +304,12 @@ public:
       addUnwaited(plan, cb_stage::Blit, cb_stage::Vertex, lastRenderPassEpoch_,
                   /*needsVis=*/false);
     }
-    if (bufferPatchWriteEpoch_ > 0u) {
+    if (bufferId != 0u) {
+      addUnwaitedWatermarks(plan, cb_stage::Blit, untrackedWriteEpoch_, /*needsVis=*/true);
+      if (Entry* e = findMutable(bufferId | kBufferHazardIdTag); e) {
+        addTrackedWriteHazard(plan, cb_stage::Blit, *e);
+      }
+    } else if (bufferPatchWriteEpoch_ > 0u) {
       addUnwaited(plan, cb_stage::Blit, cb_stage::Blit, bufferPatchWriteEpoch_,
                   /*needsVis=*/true);
     }
@@ -305,12 +317,20 @@ public:
     return plan;
   }
 
-  void recordActiveComputeBufferPatch() noexcept {
+  void recordActiveComputeBufferPatch(std::uint64_t bufferId = 0u) noexcept {
     const std::uint64_t targetEpoch = currentEpoch_ + 1u;
     activeComputeHasWork_ = true;
     anyFenceUpdated_ = true;
     bufferPatchWriteEpoch_ = std::max(bufferPatchWriteEpoch_, targetEpoch);
     latestWriteEpoch_[0] = std::max(latestWriteEpoch_[0], targetEpoch);
+    if (bufferId != 0u) {
+      if (Entry* e = findOrInsert(bufferId | kBufferHazardIdTag)) {
+        e->lastWriteEpoch = targetEpoch;
+        e->lastWriteStages = cb_stage::Blit;
+      } else {
+        untrackedWriteEpoch_[0] = std::max(untrackedWriteEpoch_[0], targetEpoch);
+      }
+    }
   }
 
   // Record the completion of a render pass (immediately before endEncoding on
@@ -720,7 +740,10 @@ private:
       if ((prodMask & pBit) == 0u) continue;
       if (eventEpoch > waited_[c][p]) {
         plan.waitNeeded = true;
-        plan.needsDeviceVisibility = plan.needsDeviceVisibility || needsVis;
+        if (needsVis) {
+          plan.needsDeviceVisibility = true;
+          plan.deviceVisProducerStages |= pBit;
+        }
         plan.producerStages |= pBit;
         plan.consumerStages |= consStage;
       }

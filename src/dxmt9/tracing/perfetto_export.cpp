@@ -475,12 +475,33 @@ void write_event(const TraceEvent& event, uint64_t pid, uint64_t counter_track,
       unit->set_string_value(command_buffer ? "ns" : "ticks");
       auto* api = track_event->add_debug_annotations();
       api->set_name(annotation_name(event.phase, "source_api"));
-      api->set_string_value(command_buffer ? (event.phase == static_cast<uint8_t>(Phase::Begin)
-                                                  ? "MTL4CommitFeedback::GPUStartTime"
-                                                  : "MTL4CommitFeedback::GPUEndTime")
-                                           : (event.phase == static_cast<uint8_t>(Phase::Begin)
-                                                  ? "MTL4CounterHeap::timestamp startOfVertex"
-                                                  : "MTL4CounterHeap::timestamp endOfFragment"));
+      if (command_buffer) {
+        api->set_string_value(event.phase == static_cast<uint8_t>(Phase::Begin)
+                                  ? "MTL4CommitFeedback::GPUStartTime"
+                                  : "MTL4CommitFeedback::GPUEndTime");
+      } else {
+        const bool isBegin = (event.phase == static_cast<uint8_t>(Phase::Begin));
+        const char* sourceApi = isBegin ? "MTL4CounterHeap::timestamp startOfVertex"
+                                        : "MTL4CounterHeap::timestamp endOfFragment";
+        switch (static_cast<GpuStageKind>(event.arg1)) {
+          case GpuStageKind::BlitCompute:
+            sourceApi = isBegin ? "MTL4CounterHeap::timestamp computeBlitBegin"
+                                : "MTL4CounterHeap::timestamp computeBlitEnd";
+            break;
+          case GpuStageKind::AuxRenderPass:
+            sourceApi = isBegin ? "MTL4CounterHeap::timestamp auxStartOfVertex"
+                                : "MTL4CounterHeap::timestamp auxEndOfFragment";
+            break;
+          case GpuStageKind::FusedSubpass:
+            sourceApi = isBegin ? "MTL4CounterHeap::timestamp subpassStartOfVertex"
+                                : "MTL4CounterHeap::timestamp subpassEndOfFragment";
+            break;
+          case GpuStageKind::RenderPass:
+          default:
+            break;
+        }
+        api->set_string_value(sourceApi);
+      }
     }
     if (event.category == static_cast<uint8_t>(Category::Pe) ||
         (event.guest_process_id && event.clock_frequency && event.source_timestamp)) {

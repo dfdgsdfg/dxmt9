@@ -2,6 +2,7 @@
 
 #include "dxmt9_direct_wire_predicates.hpp"
 #include "dxmt9_direct_wire_storage.hpp"
+#include "resources/dxmt9_managed_mutation_lease.hpp"
 #include "dxmt9/device_c.h"
 
 #include <array>
@@ -61,6 +62,7 @@ struct DirectBufferPatchTask {
   std::uint64_t dstMetalHandle = 0u;
   std::uint64_t dstSubOffset = 0u;
   std::uint64_t dstOffset = 0u;
+  std::vector<resources::ManagedPatchSlice> slices;
   std::vector<std::uint8_t> bytes;
   std::shared_ptr<void> completionToken;
 };

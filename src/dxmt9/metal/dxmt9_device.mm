@@ -388,6 +388,11 @@ public:
                                   std::span<const std::uint8_t> patchBytes) override {
     return queue_.patchManagedBufferRangeGpu(handle, offset, patchBytes);
   }
+  bool patchManagedBufferRangesGpu(core::BufferHandle handle,
+                                   std::span<const resources::ManagedPatchSlice> slices,
+                                   std::span<const std::uint8_t> patchBytes) override {
+    return queue_.patchManagedBufferRangesGpu(handle, slices, patchBytes);
+  }
   bool shouldThrottleAllocations() const noexcept override {
     return queue_.pool().shouldThrottleAllocations();
   }

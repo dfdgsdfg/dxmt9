@@ -15,6 +15,7 @@ struct Metal4ActiveRecording {
   void* vsTable = nullptr;     // id<MTL4ArgumentTable>
   void* fsTable = nullptr;     // id<MTL4ArgumentTable>
   void* auxFsTable = nullptr;  // dedicated id<MTL4ArgumentTable> for clear/blit/present
+  bool ended = false;
 
   bool valid() const noexcept { return commandBuffer != nullptr; }
 };

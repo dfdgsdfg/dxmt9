@@ -15,6 +15,7 @@
 #include "device_c_warm_pin_cache.hpp"
 #include "wire/d3d9_shared_upload_ring.hpp"
 #include "metal/dxmt9_direct_wire_storage.hpp"
+#include "resources/dxmt9_managed_mutation_lease.hpp"
 #include "tracing/dxmt9_trace.hpp"
 
 #include "dxmt9/device_c.h"
@@ -255,6 +256,11 @@ struct D9CDevice {
   std::atomic<std::uint32_t> sharedCommandIngestWaiters{0u};
   std::mutex sharedCommandIngestWaitMutex;
   std::condition_variable sharedCommandIngestWaitCv;
+  // Coalesced partial Lock/Unlock dirty-range patches for GPU-busy MANAGED buffers.
+  // Fast-path guarded by atomic `hasDirtyManagedPatches` (zero cost when empty).
+  std::atomic<bool> hasDirtyManagedPatches{false};
+  std::mutex dirtyManagedPatchesMutex;
+  std::vector<D9CBuffer*> dirtyManagedPatchBuffers;
 
   std::uint32_t allocSharedQuerySlot() noexcept {
     if (!sharedQueryTable || !sharedQueryTable->slots) {
@@ -527,6 +533,9 @@ struct D9CBuffer {
   bool written = false;
   bool directUmaManagedLock = false;
   bool managedPartialPatchActive = false;
+  bool inDeviceDirtyManagedList = false;
+  const std::uint8_t* managedPartialPatchBackingPtr = nullptr;
+  dxmt9::resources::ManagedDirtyRangeMerger managedDirtyRanges{};
   dxmt9::d3d9::devicec::Low4GBRemap managedUmaRemap{};
   dxmt9::d3d9::devicec::Low4GBAllocation managedPartialPatchLow4{};
   std::vector<std::uint8_t> managedPartialPatchHeap{};

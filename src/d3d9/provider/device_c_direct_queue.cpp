@@ -29,6 +29,11 @@ bool textureEligibleForInlineUnlockStaging(const D9CTexture* tex, std::uint32_t 
 
 bool drainDirectQueue(D9CDevice* device) {
   if (!device || !device->coreDev) return true;
+  if (device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
+    if (!flushDirtyManagedBufferPatches(device)) {
+      return false;
+    }
+  }
   if (waitForSharedCommandRingIngested(device) != core::D3D_OK) {
     return false;
   }

@@ -215,7 +215,16 @@ bool gpu_enabled() noexcept;
 bool gpu_stage_enabled() noexcept;
 uint64_t next_gpu_observation_id() noexcept;
 
-// Metal 4 MTL4CounterHeap stage-boundary GPU timeline sample (RenderPass/Blit).
+// Metal 4 MTL4CounterHeap stage-boundary GPU timeline sample kinds.
+enum class GpuStageKind : uint32_t {
+  RenderPass = 1,
+  BlitCompute = 2,
+  AuxRenderPass = 3,
+  FusedSubpass = 4,
+};
+
+// Metal 4 MTL4CounterHeap stage-boundary GPU timeline sample
+// (RenderPass / BlitCompute / AuxRenderPass / FusedSubpass).
 // Lock-free fast-path no-op when GPU tracing is inactive; emits paired
 // GpuStageBegin/End events on kMetalGpuCounterClockId when active.
 void record_gpu_stage_boundary_sample(uint64_t generation, uint64_t queue_owner, uint64_t work_id,

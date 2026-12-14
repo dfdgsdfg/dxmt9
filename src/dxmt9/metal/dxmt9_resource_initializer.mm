@@ -158,7 +158,7 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
         m4->abortCommandBuffer(rec);
         return;
       }
-      [comp barrierAfterQueueStages:MTLStageAll
+      [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
                        beforeStages:MTLStageBlit
                   visibilityOptions:MTL4VisibilityOptionDevice];
       [comp copyFromTexture:srcMtlTex
@@ -459,30 +459,33 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
       bool encodeOk = (cb4 != nil);
       id<MTL4ComputeCommandEncoder> comp = nil;
       bool needInitialQueueBarrier = true;
-      bool needFragmentToBlitBarrier = false;
-      bool needBlitToFragmentBarrier = false;
       const MTLOrigin origin = MTLOriginMake(0, 0, 0);
       // MTL4ComputeCommandEncoder executes blit copies concurrently by default.
-      // Emit an intra-encoder Blit->Blit barrier whenever a destination texture
-      // is written more than once (e.g. upload followed by upload/generateMipmaps),
-      // and emit Fragment<->Blit queue barriers across GPU MTLLoadActionClear
-      // zero-init render passes so exact submission order is preserved.
+      // Track per-destination handles across compute blits and zero-init clear
+      // passes so inter-stage Fragment<->Blit and intra-encoder Blit->Blit
+      // device-visibility barriers fire only on genuine same-resource hazards.
       std::vector<obj_handle_t> writtenDestTextures;
+      std::vector<obj_handle_t> priorBlitWrittenTextures;
+      std::vector<obj_handle_t> clearedTextures;
       writtenDestTextures.reserve(pinnedUploads->size());
+      priorBlitWrittenTextures.reserve(pinnedUploads->size());
+      clearedTextures.reserve(pinnedUploads->size());
       metal_direct::ScopedObjC<MTL4RenderPassDescriptor*> clearDesc;
 
       auto closeComputeIfOpen = [&]() {
         if (comp) {
           [comp endEncoding];
           comp = nil;
+          priorBlitWrittenTextures.insert(priorBlitWrittenTextures.end(),
+                                          writtenDestTextures.begin(), writtenDestTextures.end());
           writtenDestTextures.clear();
-          needBlitToFragmentBarrier = true;
         }
       };
 
       for (const auto& u : *pinnedUploads) {
         if (!encodeOk) break;
         DXMT9_ASSERT(lifetime::pendingInitializerReferenceSafe(true, u.destTexture.handle != 0));
+        const obj_handle_t destH = u.destTexture.handle;
         if (u.isZeroInitClear) {
           closeComputeIfOpen();
           id<MTLTexture> destMtlTex = metal_direct::mtlTexture(u.destTexture);
@@ -497,6 +500,9 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
               break;
             }
           }
+          bool needBlitToFragForDest =
+              std::find(priorBlitWrittenTextures.begin(), priorBlitWrittenTextures.end(), destH) !=
+              priorBlitWrittenTextures.end();
           const u32 mipCount = std::max(1u, u.mipLevel);
           const u32 sliceCount = std::max(1u, u.slice);
           for (u32 sl = 0u; sl < sliceCount && encodeOk; ++sl) {
@@ -517,24 +523,28 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
                 break;
               }
               if (needInitialQueueBarrier) {
-                [renc barrierAfterQueueStages:MTLStageAll
+                [renc barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
                                  beforeStages:MTLStageFragment
                             visibilityOptions:MTL4VisibilityOptionDevice];
                 needInitialQueueBarrier = false;
-                needBlitToFragmentBarrier = false;
-              } else if (needBlitToFragmentBarrier) {
+                needBlitToFragForDest = false;
+                priorBlitWrittenTextures.clear();
+              } else if (needBlitToFragForDest) {
                 [renc barrierAfterQueueStages:MTLStageBlit
                                  beforeStages:MTLStageFragment
                             visibilityOptions:MTL4VisibilityOptionDevice];
-                needBlitToFragmentBarrier = false;
+                needBlitToFragForDest = false;
+                priorBlitWrittenTextures.clear();
               }
               [renc endEncoding];
             }
           }
-          needFragmentToBlitBarrier = true;
+          clearedTextures.push_back(destH);
           continue;
         }
 
+        const bool clearedEarlier = std::find(clearedTextures.begin(), clearedTextures.end(),
+                                              destH) != clearedTextures.end();
         if (!comp) {
           comp = [cb4 computeCommandEncoder];
           if (!comp) {
@@ -542,22 +552,26 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
             break;
           }
           if (needInitialQueueBarrier) {
-            [comp barrierAfterQueueStages:MTLStageAll
+            [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
                              beforeStages:MTLStageBlit
                         visibilityOptions:MTL4VisibilityOptionDevice];
             needInitialQueueBarrier = false;
-            needFragmentToBlitBarrier = false;
-          } else if (needFragmentToBlitBarrier) {
+            clearedTextures.clear();
+          } else if (clearedEarlier) {
             [comp barrierAfterQueueStages:MTLStageFragment
                              beforeStages:MTLStageBlit
                         visibilityOptions:MTL4VisibilityOptionDevice];
-            needFragmentToBlitBarrier = false;
+            clearedTextures.clear();
           }
+        } else if (clearedEarlier) {
+          [comp barrierAfterQueueStages:MTLStageFragment
+                           beforeStages:MTLStageBlit
+                      visibilityOptions:MTL4VisibilityOptionDevice];
+          clearedTextures.clear();
         }
-        const obj_handle_t destH = u.destTexture.handle;
         const bool priorWrite = std::find(writtenDestTextures.begin(), writtenDestTextures.end(),
                                           destH) != writtenDestTextures.end();
-        if (u.isGenerateMipmaps || priorWrite) {
+        if (priorWrite) {
           [comp barrierAfterEncoderStages:MTLStageBlit
                       beforeEncoderStages:MTLStageBlit
                         visibilityOptions:MTL4VisibilityOptionDevice];

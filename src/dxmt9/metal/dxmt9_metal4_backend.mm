@@ -28,7 +28,10 @@ bool metal4SupportedOnDevice(metal_base::MtlDeviceRef device) noexcept {
 }
 
 Metal4Context::CommitFeedbackSlot* Metal4Context::acquireFeedbackSlot(
-    std::uint64_t seq, CommitCompletionCallback onComplete) noexcept {
+    std::uint64_t firstSeq, std::uint32_t count,
+    std::span<const CommitCompletionCallback> onCompletes) noexcept {
+  const std::uint32_t clampedCount =
+      static_cast<std::uint32_t>(std::min<std::size_t>(count, kMaxCommitBatch));
   std::uint64_t mask = feedbackFreeMask_.load(std::memory_order_acquire);
   while (mask != 0u) {
     const unsigned idx = static_cast<unsigned>(__builtin_ctzll(mask));
@@ -37,22 +40,36 @@ Metal4Context::CommitFeedbackSlot* Metal4Context::acquireFeedbackSlot(
                                                 std::memory_order_acquire)) {
       CommitFeedbackSlot& s = feedbackPool_[idx];
       s.ctx = this;
-      s.seq = seq;
-      s.onComplete = onComplete;
+      s.firstSeq = firstSeq;
+      s.count = clampedCount;
       s.poolIndex = static_cast<std::int32_t>(idx);
+      for (std::uint32_t i = 0u; i < clampedCount; ++i) {
+        s.onCompletes[i] = i < onCompletes.size() ? onCompletes[i] : CommitCompletionCallback{};
+      }
+      for (std::uint32_t i = clampedCount; i < kMaxCommitBatch; ++i) {
+        s.onCompletes[i] = {};
+      }
       return &s;
     }
   }
-  return std::make_unique<CommitFeedbackSlot>(CommitFeedbackSlot{this, seq, onComplete, -1})
-      .release();
+  auto fallback = std::make_unique<CommitFeedbackSlot>();
+  fallback->ctx = this;
+  fallback->firstSeq = firstSeq;
+  fallback->count = clampedCount;
+  fallback->poolIndex = -1;
+  for (std::uint32_t i = 0u; i < clampedCount; ++i) {
+    fallback->onCompletes[i] = i < onCompletes.size() ? onCompletes[i] : CommitCompletionCallback{};
+  }
+  return fallback.release();
 }
 
 void Metal4Context::releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept {
   if (!slot) return;
   const std::int32_t idx = slot->poolIndex;
   if (idx >= 0 && static_cast<std::size_t>(idx) < kFeedbackPoolSize) {
-    slot->onComplete = {};
-    slot->seq = 0;
+    slot->onCompletes.fill({});
+    slot->firstSeq = 0;
+    slot->count = 0;
     slot->ctx = nullptr;
     feedbackFreeMask_.fetch_or(1ull << static_cast<unsigned>(idx), std::memory_order_release);
   } else {
@@ -172,6 +189,9 @@ Metal4Context::~Metal4Context() {
         attachedLayers_.clear();
       }
       allocators_.clear();
+      for (auto& opt : feedbackCommitOptions_) {
+        opt.reset();
+      }
       for (auto& blk : feedbackHandlerBlocks_) {
         blk.reset();
       }
@@ -314,14 +334,29 @@ Metal4ActiveRecording Metal4Context::beginCommandBuffer() noexcept {
   return {};
 }
 
-void Metal4Context::abortCommandBuffer(Metal4ActiveRecording& rec) noexcept {
-  if (!rec.valid()) {
+void Metal4Context::endCommandBuffer(Metal4ActiveRecording& rec) noexcept {
+  if (!rec.valid() || rec.ended) {
     return;
   }
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       id<MTL4CommandBuffer> cb = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
       [cb endCommandBuffer];
+    }
+  }
+  rec.ended = true;
+}
+
+void Metal4Context::abortCommandBuffer(Metal4ActiveRecording& rec) noexcept {
+  if (!rec.valid()) {
+    return;
+  }
+  if (!rec.ended) {
+    if (@available(macOS 26.0, *)) {
+      @autoreleasepool {
+        id<MTL4CommandBuffer> cb = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
+        [cb endCommandBuffer];
+      }
     }
   }
   {
@@ -334,31 +369,65 @@ void Metal4Context::abortCommandBuffer(Metal4ActiveRecording& rec) noexcept {
   rec = {};
 }
 
-std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
-                                                 double minPresentDuration,
-                                                 CommitCompletionCallback onComplete,
-                                                 obj_handle_t extraSignalEvent,
-                                                 std::uint64_t extraSignalValue,
-                                                 bool serializeWithPrevious) noexcept {
-  if (!rec.valid() || !queue_) {
+std::uint64_t Metal4Context::commitCommandBuffers(std::span<const BatchCommitEntry> entries,
+                                                  obj_handle_t drawable, double minPresentDuration,
+                                                  obj_handle_t extraSignalEvent,
+                                                  std::uint64_t extraSignalValue,
+                                                  bool serializeWithPrevious) noexcept {
+  if (entries.empty() || !queue_) {
     return 0;
+  }
+  if (entries.size() > kMaxCommitBatch) {
+    std::uint64_t lastSeq = 0u;
+    std::size_t offset = 0u;
+    while (offset < entries.size()) {
+      const std::size_t chunk = std::min<std::size_t>(kMaxCommitBatch, entries.size() - offset);
+      const bool isLastChunk = (offset + chunk == entries.size());
+      lastSeq = commitCommandBuffers(
+          entries.subspan(offset, chunk), isLastChunk ? drawable : kNullObjHandle,
+          isLastChunk ? minPresentDuration : 0.0, isLastChunk ? extraSignalEvent : kNullObjHandle,
+          isLastChunk ? extraSignalValue : 0u, serializeWithPrevious);
+      offset += chunk;
+    }
+    return lastSeq;
   }
   if (@available(macOS 26.0, *)) {
     std::lock_guard commitLock(commitMutex_);
     @autoreleasepool {
       id<MTL4CommandQueue> q = metal_direct::objcGet<id<MTL4CommandQueue>>(queue_);
-      id<MTL4CommandBuffer> cb = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
       id<MTLSharedEvent> compEvent = metal_direct::objcGet<id<MTLSharedEvent>>(completionEvent_);
-      const std::size_t slot = rec.allocatorSlot;
 
-      [cb endCommandBuffer];
-
-      const std::uint64_t seq = submittedSeq_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
-      if (residencySet_) {
-        residencySet_->noteSubmittedSeq(seq);
+      std::array<id<MTL4CommandBuffer>, kMaxCommitBatch> rawCbs{};
+      std::array<std::size_t, kMaxCommitBatch> slots{};
+      std::array<Metal4ActiveRecording*, kMaxCommitBatch> validRecs{};
+      std::array<CommitCompletionCallback, kMaxCommitBatch> callbacks{};
+      std::uint32_t count = 0u;
+      for (const auto& entry : entries) {
+        if (!entry.recording || !entry.recording->valid()) continue;
+        id<MTL4CommandBuffer> cb =
+            metal_direct::objcCast<id<MTL4CommandBuffer>>(entry.recording->commandBuffer);
+        if (!cb) continue;
+        if (!entry.recording->ended) {
+          [cb endCommandBuffer];
+          entry.recording->ended = true;
+        }
+        rawCbs[count] = cb;
+        slots[count] = entry.recording->allocatorSlot;
+        validRecs[count] = entry.recording;
+        callbacks[count] = entry.onComplete;
+        ++count;
       }
-      if (serializeWithPrevious && seq > 1u && compEvent) {
-        [q waitForEvent:compEvent value:seq - 1u];
+      if (count == 0u) {
+        return 0;
+      }
+
+      const std::uint64_t firstSeq = submittedSeq_.fetch_add(count, std::memory_order_acq_rel) + 1u;
+      const std::uint64_t lastSeq = firstSeq + count - 1u;
+      if (residencySet_) {
+        residencySet_->noteSubmittedSeq(lastSeq);
+      }
+      if (serializeWithPrevious && firstSeq > 1u && compEvent) {
+        [q waitForEvent:compEvent value:firstSeq - 1u];
       }
 
       id<CAMetalDrawable> mtlDrawable =
@@ -367,64 +436,81 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
         [q waitForDrawable:mtlDrawable];
       }
 
-      auto* state = acquireFeedbackSlot(seq, onComplete);
+      auto* state = acquireFeedbackSlot(
+          firstSeq, count, std::span<const CommitCompletionCallback>(callbacks.data(), count));
 
-      auto opts = metal_direct::adoptObjC([[MTL4CommitOptions alloc] init]);
-      if (opts) {
-        if (state->poolIndex >= 0 &&
-            static_cast<std::size_t>(state->poolIndex) < kFeedbackPoolSize) {
-          auto& cachedBlock = feedbackHandlerBlocks_[static_cast<std::size_t>(state->poolIndex)];
-          if (!cachedBlock) {
-            CommitFeedbackSlot* fixedSlot =
-                &feedbackPool_[static_cast<std::size_t>(state->poolIndex)];
-            MTL4CommitFeedbackHandler handler = [^(id<MTL4CommitFeedback> feedback) {
-              NSError* fbErr = feedback.error;
-              const bool ok = (fbErr == nil);
-              if (!ok) {
-                NSString* descStr = [fbErr description];
-                util::logf(util::LogLevel::Error, "dxmt9-metal4",
-                           "commit seq=%llu feedback error: domain=%s code=%ld desc=%s",
-                           static_cast<unsigned long long>(fixedSlot->seq),
-                           fbErr.domain ? fbErr.domain.UTF8String : "nil",
-                           static_cast<long>(fbErr.code), descStr ? descStr.UTF8String : "unknown");
-              }
-              const double gpuStart = feedback.GPUStartTime;
-              const double gpuEnd = feedback.GPUEndTime;
-              Metal4Context* ctx = fixedSlot->ctx;
-              const std::uint64_t fbSeq = fixedSlot->seq;
-              const CommitCompletionCallback cbFn = fixedSlot->onComplete;
-              ctx->releaseFeedbackSlot(fixedSlot);
-              ctx->finishCommitFeedback(fbSeq, ok, gpuStart, gpuEnd, cbFn);
-            } copy];
-            // Retained (+1), released in ~Metal4Context().
-            cachedBlock = metal_direct::adoptRetainedObjC<metal_base::ObjcBlockTag>(handler);
-          }
-          [opts.get()
-              addFeedbackHandler:metal_direct::objcGet<MTL4CommitFeedbackHandler>(cachedBlock)];
-        } else {
-          [opts.get() addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
+      MTL4CommitOptions* rawOpts = nil;
+      metal_direct::ScopedObjC<MTL4CommitOptions*> fallbackOpts;
+      if (state->poolIndex >= 0 && static_cast<std::size_t>(state->poolIndex) < kFeedbackPoolSize) {
+        const std::size_t poolIdx = static_cast<std::size_t>(state->poolIndex);
+        auto& cachedBlock = feedbackHandlerBlocks_[poolIdx];
+        if (!cachedBlock) {
+          CommitFeedbackSlot* fixedSlot = &feedbackPool_[poolIdx];
+          MTL4CommitFeedbackHandler handler = [^(id<MTL4CommitFeedback> feedback) {
             NSError* fbErr = feedback.error;
             const bool ok = (fbErr == nil);
             if (!ok) {
               NSString* descStr = [fbErr description];
               util::logf(util::LogLevel::Error, "dxmt9-metal4",
-                         "commit seq=%llu feedback error: domain=%s code=%ld desc=%s",
-                         static_cast<unsigned long long>(state->seq),
+                         "commit seq=%llu(+%u) feedback error: domain=%s code=%ld desc=%s",
+                         static_cast<unsigned long long>(fixedSlot->firstSeq),
+                         static_cast<unsigned>(fixedSlot->count),
+                         fbErr.domain ? fbErr.domain.UTF8String : "nil",
+                         static_cast<long>(fbErr.code), descStr ? descStr.UTF8String : "unknown");
+            }
+            const double gpuStart = feedback.GPUStartTime;
+            const double gpuEnd = feedback.GPUEndTime;
+            Metal4Context* ctx = fixedSlot->ctx;
+            const std::uint64_t fbFirstSeq = fixedSlot->firstSeq;
+            const std::uint32_t fbCount = fixedSlot->count;
+            const auto cbFns = fixedSlot->onCompletes;
+            ctx->releaseFeedbackSlot(fixedSlot);
+            ctx->finishBatchCommitFeedback(fbFirstSeq, fbCount, ok, gpuStart, gpuEnd, cbFns);
+          } copy];
+          cachedBlock = metal_direct::adoptRetainedObjC<metal_base::ObjcBlockTag>(handler);
+        }
+        auto& cachedOpts = feedbackCommitOptions_[poolIdx];
+        if (!cachedOpts) {
+          MTL4CommitOptions* createdOpts = [[MTL4CommitOptions alloc] init];
+          if (createdOpts) {
+            cachedOpts =
+                metal_direct::adoptRetainedObjC<metal_base::Mtl4CommitOptionsTag>(createdOpts);
+          }
+        }
+        rawOpts = metal_direct::objcGet<MTL4CommitOptions*>(cachedOpts);
+        if (rawOpts) {
+          [rawOpts
+              addFeedbackHandler:metal_direct::objcGet<MTL4CommitFeedbackHandler>(cachedBlock)];
+        }
+      } else {
+        fallbackOpts = metal_direct::adoptObjC([[MTL4CommitOptions alloc] init]);
+        if (fallbackOpts) {
+          [fallbackOpts.get() addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
+            NSError* fbErr = feedback.error;
+            const bool ok = (fbErr == nil);
+            if (!ok) {
+              NSString* descStr = [fbErr description];
+              util::logf(util::LogLevel::Error, "dxmt9-metal4",
+                         "commit seq=%llu(+%u) feedback error: domain=%s code=%ld desc=%s",
+                         static_cast<unsigned long long>(state->firstSeq),
+                         static_cast<unsigned>(state->count),
                          fbErr.domain ? fbErr.domain.UTF8String : "nil",
                          static_cast<long>(fbErr.code), descStr ? descStr.UTF8String : "unknown");
             }
             const double gpuStart = feedback.GPUStartTime;
             const double gpuEnd = feedback.GPUEndTime;
             Metal4Context* ctx = state->ctx;
-            const std::uint64_t fbSeq = state->seq;
-            const CommitCompletionCallback cbFn = state->onComplete;
+            const std::uint64_t fbFirstSeq = state->firstSeq;
+            const std::uint32_t fbCount = state->count;
+            const auto cbFns = state->onCompletes;
             ctx->releaseFeedbackSlot(state);
-            ctx->finishCommitFeedback(fbSeq, ok, gpuStart, gpuEnd, cbFn);
+            ctx->finishBatchCommitFeedback(fbFirstSeq, fbCount, ok, gpuStart, gpuEnd, cbFns);
           }];
+          rawOpts = fallbackOpts.get();
         }
       }
 
-      [q commit:&cb count:1 options:opts.get()];
+      [q commit:rawCbs.data() count:count options:rawOpts];
 
       if (mtlDrawable) {
         [q signalDrawable:mtlDrawable];
@@ -437,48 +523,84 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
       if (extraSignalEvent && extraSignalValue) {
         [q signalEvent:metal_direct::mtlEvent(extraSignalEvent) value:extraSignalValue];
       }
-      id<MTLSharedEvent> slotDoneEv = nil;
+      std::array<id<MTLSharedEvent>, kMaxCommitBatch> slotDoneEvents{};
       {
         std::lock_guard lock(allocMutex_);
-        if (slot < allocators_.size()) {
-          if (allocators_[slot].doneEvent) {
-            slotDoneEv = metal_direct::objcGet<id<MTLSharedEvent>>(allocators_[slot].doneEvent);
+        for (std::uint32_t i = 0u; i < count; ++i) {
+          const std::size_t slot = slots[i];
+          const std::uint64_t seq = firstSeq + i;
+          if (slot < allocators_.size()) {
+            if (allocators_[slot].doneEvent) {
+              slotDoneEvents[i] =
+                  metal_direct::objcGet<id<MTLSharedEvent>>(allocators_[slot].doneEvent);
+            }
+            allocators_[slot].lastSubmittedSeq = seq;
           }
-          allocators_[slot].lastSubmittedSeq = seq;
+          ringPolicy_.markSubmitted(slot, seq);
         }
-        ringPolicy_.markSubmitted(slot, seq);
       }
-      if (slotDoneEv) {
-        [q signalEvent:slotDoneEv value:seq];
+      for (std::uint32_t i = 0u; i < count; ++i) {
+        if (slotDoneEvents[i]) {
+          [q signalEvent:slotDoneEvents[i] value:firstSeq + i];
+        }
       }
-      [q signalEvent:compEvent value:seq];
+      [q signalEvent:compEvent value:lastSeq];
       if (residencySet_) {
-        residencySet_->noteRecordingEnded();
+        for (std::uint32_t i = 0u; i < count; ++i) {
+          residencySet_->noteRecordingEnded();
+        }
       }
-      rec = {};
-      return seq;
+      for (std::uint32_t i = 0u; i < count; ++i) {
+        *validRecs[i] = {};
+      }
+      return lastSeq;
     }
   }
-  rec = {};
+  for (const auto& entry : entries) {
+    if (entry.recording) *entry.recording = {};
+  }
   return 0;
 }
 
-void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
-                                         CommitCompletionCallback onComplete) noexcept {
+std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
+                                                 double minPresentDuration,
+                                                 CommitCompletionCallback onComplete,
+                                                 obj_handle_t extraSignalEvent,
+                                                 std::uint64_t extraSignalValue,
+                                                 bool serializeWithPrevious) noexcept {
+  if (!rec.valid()) {
+    return 0;
+  }
+  const BatchCommitEntry entry{&rec, onComplete};
+  return commitCommandBuffers(std::span<const BatchCommitEntry>(&entry, 1u), drawable,
+                              minPresentDuration, extraSignalEvent, extraSignalValue,
+                              serializeWithPrevious);
+}
+
+void Metal4Context::finishBatchCommitFeedback(
+    std::uint64_t firstSeq, std::uint32_t count, bool ok, double gpuStart, double gpuEnd,
+    const std::array<CommitCompletionCallback, kMaxCommitBatch>& onCompletes) noexcept {
   // Advance the lock-free contiguous GPU-completion watermark BEFORE invoking
-  // onComplete so allocator reclamation (beginCommandBuffer -> waitForGpuSeq)
-  // never blocks on external locks acquired inside onComplete, while strictly
+  // onCompletes so allocator reclamation (beginCommandBuffer -> waitForGpuSeq)
+  // never blocks on external locks acquired inside callbacks, while strictly
   // preventing out-of-order allocator reuse.
-  gpuCompletedWaterline_.endToken(seq);
+  const std::uint32_t n = static_cast<std::uint32_t>(std::min<std::size_t>(count, kMaxCommitBatch));
+  for (std::uint32_t i = 0u; i < n; ++i) {
+    gpuCompletedWaterline_.endToken(firstSeq + i);
+  }
   const std::uint64_t newGpuCompleted = gpuCompletedWaterline_.completedWaterline();
   gpuCompletedSeq_.store(newGpuCompleted, std::memory_order_seq_cst);
   if (residencySet_) {
     residencySet_->noteCompletedSeq(newGpuCompleted);
   }
-  if (onComplete) {
-    onComplete.invoke(ok, gpuStart, gpuEnd);
+  for (std::uint32_t i = 0u; i < n; ++i) {
+    if (onCompletes[i]) {
+      onCompletes[i].invoke(ok, gpuStart, gpuEnd);
+    }
   }
-  completedWaterline_.endToken(seq);
+  for (std::uint32_t i = 0u; i < n; ++i) {
+    completedWaterline_.endToken(firstSeq + i);
+  }
   completedSeq_.store(completedWaterline_.completedWaterline(), std::memory_order_seq_cst);
   if (completionWaitersAtomic_.load(std::memory_order_seq_cst) != 0u) {
     std::lock_guard lock(completionMutex_);

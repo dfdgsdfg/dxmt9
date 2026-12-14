@@ -194,6 +194,18 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
   }
   const uint32_t refs = b->refs.fetch_sub(1) - 1;
   if (refs == 0) {
+    if (b->device) {
+      std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+      if (b->inDeviceDirtyManagedList) {
+        auto& list = b->device->dirtyManagedPatchBuffers;
+        list.erase(std::remove(list.begin(), list.end(), b), list.end());
+        b->inDeviceDirtyManagedList = false;
+        if (list.empty()) {
+          b->device->hasDirtyManagedPatches.store(false, std::memory_order_release);
+        }
+      }
+      b->managedDirtyRanges.clear();
+    }
     releaseShadowLock(b->wow64Lock);
     if (b->managedUmaRemap) {
       unmapLow4GBRemap(b->managedUmaRemap);
@@ -267,11 +279,53 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
   if (desc.pool == dxmt9::core::Pool::Managed && !b->sharedOpened && !b->obj->hasCpuStorage() &&
       actualSize > 0u) {
     if (const auto upper = b->obj->backend()) {
-      dxmt9::resources::DirectManagedUmaLockResult umaRes{};
       const bool isReadOnly = (flags & kD3DLockReadOnly) != 0u;
-      if (upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize, isReadOnly,
-                                             umaRes) &&
-          umaRes.ok && umaRes.contents != nullptr) {
+      if (b->device) {
+        bool needFlushStaged = false;
+        {
+          std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+          if (!b->managedDirtyRanges.empty()) {
+            const bool tooLargeForCoalesce =
+                isReadOnly || (b->managedDirtyRanges.totalBytes() + actualSize > desc.size / 4u);
+            needFlushStaged = tooLargeForCoalesce;
+          }
+        }
+        if (needFlushStaged) {
+          if (!dxmt9::d3d9::flushManagedBufferDirtyPatches(b)) {
+            return dxmt9::core::D3DERR_DEVICELOST;
+          }
+        }
+      }
+      dxmt9::resources::DirectManagedUmaLockResult umaRes{};
+      bool umaOk = upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize,
+                                                      isReadOnly, umaRes);
+      if (!umaOk && umaRes.needsPendingPatchDrain && b->device) {
+        if (!dxmt9::d3d9::drainDirectQueue(b->device)) {
+          return dxmt9::core::D3DERR_DEVICELOST;
+        }
+        umaRes = {};
+        umaOk = upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize, isReadOnly,
+                                                   umaRes);
+      }
+      if (umaOk && umaRes.ok && umaRes.contents != nullptr) {
+        if (!umaRes.partialPatch && b->device) {
+          bool hasStaged = false;
+          {
+            std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+            hasStaged = !b->managedDirtyRanges.empty();
+          }
+          if (hasStaged) {
+            if (!dxmt9::d3d9::flushManagedBufferDirtyPatches(b) ||
+                !dxmt9::d3d9::drainDirectQueue(b->device)) {
+              return dxmt9::core::D3DERR_DEVICELOST;
+            }
+            umaRes = {};
+            umaOk = upper->acquireDirectManagedUmaLock(b->obj->handle(), offset, actualSize,
+                                                       isReadOnly, umaRes);
+          }
+        }
+      }
+      if (umaOk && umaRes.ok && umaRes.contents != nullptr) {
         if (umaRes.partialPatch) {
           void* patchPtr = nullptr;
           if (requiresWow64PointerShadow()) {
@@ -290,9 +344,18 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
             patchPtr = b->managedPartialPatchHeap.data();
           }
           if (patchPtr != nullptr) {
-            // Preserve D3D9 Read-Modify-Write semantics for the locked subrange only.
-            std::memcpy(patchPtr, static_cast<const std::uint8_t*>(umaRes.contents) + offset,
-                        actualSize);
+            // Preserve D3D9 Read-Modify-Write semantics for the locked subrange,
+            // overlaying any previously staged uncommitted dirty ranges on this buffer.
+            const auto* backingBytes = static_cast<const std::uint8_t*>(umaRes.contents);
+            if (b->device) {
+              std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+              b->managedDirtyRanges.seedFromStaged(offset, actualSize,
+                                                   static_cast<std::uint8_t*>(patchPtr),
+                                                   backingBytes, desc.size);
+            } else {
+              std::memcpy(patchPtr, backingBytes + offset, actualSize);
+            }
+            b->managedPartialPatchBackingPtr = backingBytes;
             b->directUmaManagedLock = true;
             b->managedPartialPatchActive = true;
             *data = patchPtr;
@@ -483,11 +546,29 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
           requiresWow64PointerShadow()
               ? static_cast<const std::uint8_t*>(b->managedPartialPatchLow4.ptr)
               : b->managedPartialPatchHeap.data();
-      if (const auto upper = b->obj->backend();
-          upper && patchSrc != nullptr && b->lastLockSize != 0u) {
-        patchOk = upper->patchManagedBufferRangeGpu(
-            b->obj->handle(), b->lastLockOffset,
-            std::span<const std::uint8_t>(patchSrc, b->lastLockSize));
+      const std::uint8_t* backingPtr = b->managedPartialPatchBackingPtr;
+      b->managedPartialPatchBackingPtr = nullptr;
+      if (patchSrc != nullptr && b->lastLockSize != 0u) {
+        if (b->device) {
+          // Stage and coalesce into this buffer's dirty-range list; the merged
+          // spans upload as one batched GPU patch right before the next draw.
+          std::lock_guard dirtyLock(b->device->dirtyManagedPatchesMutex);
+          b->managedDirtyRanges.addRange(b->lastLockOffset,
+                                         std::span<const std::uint8_t>(patchSrc, b->lastLockSize),
+                                         backingPtr, b->obj->desc().size);
+          if (!b->inDeviceDirtyManagedList) {
+            b->device->dirtyManagedPatchBuffers.push_back(b);
+            b->inDeviceDirtyManagedList = true;
+          }
+          b->device->hasDirtyManagedPatches.store(true, std::memory_order_release);
+          patchOk = true;
+        } else if (const auto upper = b->obj->backend()) {
+          patchOk = upper->patchManagedBufferRangeGpu(
+              b->obj->handle(), b->lastLockOffset,
+              std::span<const std::uint8_t>(patchSrc, b->lastLockSize));
+        } else {
+          patchOk = false;
+        }
       } else {
         patchOk = false;
       }
@@ -1043,3 +1124,79 @@ extern "C" int32_t dxmt9c_buffer_try_enable_direct_ring(D9CBuffer* b,
   out->activeSlab = activeSlab;
   return dxmt9::core::D3D_OK;
 }
+
+namespace dxmt9::d3d9 {
+
+bool flushManagedBufferDirtyPatches(D9CBuffer* buffer) noexcept {
+  if (!buffer || !buffer->device) {
+    return true;
+  }
+  D9CDevice* device = buffer->device;
+  std::shared_ptr<core::Buffer> obj;
+  std::vector<resources::ManagedPatchSlice> slices;
+  std::vector<std::uint8_t> bytes;
+  {
+    std::lock_guard lock(device->dirtyManagedPatchesMutex);
+    if (buffer->inDeviceDirtyManagedList) {
+      auto& list = device->dirtyManagedPatchBuffers;
+      list.erase(std::remove(list.begin(), list.end(), buffer), list.end());
+      buffer->inDeviceDirtyManagedList = false;
+      if (list.empty()) {
+        device->hasDirtyManagedPatches.store(false, std::memory_order_release);
+      }
+    }
+    if (buffer->managedDirtyRanges.empty()) {
+      return true;
+    }
+    obj = buffer->obj;
+    buffer->managedDirtyRanges.takeCoalesced(slices, bytes);
+  }
+  if (!obj || slices.empty() || bytes.empty()) {
+    return true;
+  }
+  const auto upper = obj->backend();
+  if (!upper) {
+    return false;
+  }
+  return upper->patchManagedBufferRangesGpu(obj->handle(), slices, bytes);
+}
+
+bool flushDirtyManagedBufferPatches(D9CDevice* device) noexcept {
+  if (!device || !device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
+    return true;
+  }
+  struct PendingFlush {
+    std::shared_ptr<core::Buffer> obj;
+    std::vector<resources::ManagedPatchSlice> slices;
+    std::vector<std::uint8_t> bytes;
+  };
+  std::vector<PendingFlush> batches;
+  {
+    std::lock_guard lock(device->dirtyManagedPatchesMutex);
+    auto& list = device->dirtyManagedPatchBuffers;
+    batches.reserve(list.size());
+    for (D9CBuffer* b : list) {
+      if (!b) continue;
+      b->inDeviceDirtyManagedList = false;
+      if (b->managedDirtyRanges.empty() || !b->obj) continue;
+      PendingFlush pf;
+      pf.obj = b->obj;
+      b->managedDirtyRanges.takeCoalesced(pf.slices, pf.bytes);
+      if (!pf.slices.empty() && !pf.bytes.empty()) {
+        batches.push_back(std::move(pf));
+      }
+    }
+    list.clear();
+    device->hasDirtyManagedPatches.store(false, std::memory_order_release);
+  }
+  bool allOk = true;
+  for (const auto& pf : batches) {
+    const auto upper = pf.obj->backend();
+    if (!upper || !upper->patchManagedBufferRangesGpu(pf.obj->handle(), pf.slices, pf.bytes)) {
+      allOk = false;
+    }
+  }
+  return allOk;
+}
+
+}  // namespace dxmt9::d3d9

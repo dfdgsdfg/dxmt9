@@ -509,6 +509,70 @@ void MetalDirectBackendOps::endStageBoundaryTimestamp(void* renderEncoder4,
   activePassStageId_ = 0u;
 }
 
+void MetalDirectBackendOps::beginComputeStageBoundaryTimestamp(void* computeEncoder4) noexcept {
+  activeComputeStageHeap_ = nullptr;
+  activeComputeStageStartSlot_ = 0u;
+  activeComputeStageId_ = 0u;
+  if (!tracing::enabled() || !computeEncoder4 || activeCbTraceId_ == 0u ||
+      !tracing::gpu_stage_enabled()) {
+    return;
+  }
+  if (stageBoundarySamples_.size() >= kMaxStageBoundarySamples) {
+    tracing::record_loss(0u);
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    if (ensureCbTimestampHeap() && activeCbTimestampNextSlot_ + 1u < kTimestampSlotsPerHeap) {
+      const std::size_t startSlot = activeCbTimestampNextSlot_++;
+      const std::uint64_t stageId = tracing::next_gpu_observation_id();
+      if (stageId == 0u) return;
+      id<MTL4CounterHeap> heap =
+          metal_direct::objcCast<id<MTL4CounterHeap>>(activeCbTimestampHeap_);
+      [metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(computeEncoder4)
+          writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
+                               intoHeap:heap
+                                atIndex:startSlot];
+      activeComputeStageHeap_ = activeCbTimestampHeap_;
+      activeComputeStageStartSlot_ = startSlot;
+      activeComputeStageId_ = stageId;
+    } else {
+      tracing::record_loss(0u);
+    }
+  } else {
+    tracing::record_loss(0u);
+  }
+}
+
+void MetalDirectBackendOps::endComputeStageBoundaryTimestamp(void* computeEncoder4) noexcept {
+  if (!activeComputeStageHeap_ || !computeEncoder4) {
+    activeComputeStageHeap_ = nullptr;
+    activeComputeStageId_ = 0u;
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    if (activeComputeStageHeap_ == activeCbTimestampHeap_ &&
+        activeCbTimestampNextSlot_ < kTimestampSlotsPerHeap) {
+      const std::size_t endSlot = activeCbTimestampNextSlot_++;
+      id<MTL4CounterHeap> heap =
+          metal_direct::objcCast<id<MTL4CounterHeap>>(activeComputeStageHeap_);
+      [metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(computeEncoder4)
+          writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
+                               intoHeap:heap
+                                atIndex:endSlot];
+      stageBoundarySamples_.push_back(
+          {activeComputeStageHeap_, activeComputeStageStartSlot_, endSlot, activeComputeStageId_,
+           static_cast<std::uint32_t>(tracing::GpuStageKind::BlitCompute)});
+    } else {
+      tracing::record_loss(0u);
+    }
+  } else {
+    tracing::record_loss(0u);
+  }
+  activeComputeStageHeap_ = nullptr;
+  activeComputeStageStartSlot_ = 0u;
+  activeComputeStageId_ = 0u;
+}
+
 void MetalDirectBackendOps::resolveTimestampContributions(
     const std::shared_ptr<TimestampHeapPool>& pool,
     std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>>&& heaps,
@@ -871,7 +935,86 @@ void MetalDirectBackendOps::onCbCompleted(void* userData, bool ok, double gpuSta
   }
 }
 
+bool MetalDirectBackendOps::flushPendingCommitBatch() noexcept {
+  if (pendingCommitBatchCount_ == 0u) {
+    return true;
+  }
+  auto* m4 = queue_.metal4();
+  if (!m4) {
+    abortPendingCommitBatch();
+    return false;
+  }
+  const std::size_t count = pendingCommitBatchCount_;
+  std::array<metal4::Metal4Context::BatchCommitEntry, kMaxBatchedSubCbs> entries{};
+  std::uint64_t traceCbId = 0u;
+  for (std::size_t i = 0u; i < count; ++i) {
+    auto& item = pendingCommitBatch_[i];
+    if (i + 1u < count && item.payload) {
+      // Single Metal 4 commit feedback covers the whole batch; count GPU time
+      // once on the batch tail so perf counters do not double-count.
+      item.payload->recordPerf = false;
+    }
+    if (item.payload && item.payload->cbTraceId != 0u) {
+      traceCbId = item.payload->cbTraceId;
+    }
+    entries[i] = metal4::Metal4Context::BatchCommitEntry{
+        &item.recording, metal4::Metal4Context::CommitCompletionCallback{
+                             &MetalDirectBackendOps::onCbCompleted, item.payload}};
+  }
+  queue_.commitResidencySetIfDirty();
+  auto submitScope = submitTraceScope(traceCbId, &queue_);
+  lastCommittedMetal4Seq_ = m4->commitCommandBuffers(
+      std::span<const metal4::Metal4Context::BatchCommitEntry>(entries.data(), count),
+      kNullObjHandle, 0.0, kNullObjHandle, 0u, /*serializeWithPrevious=*/false);
+  if (lastCommittedMetal4Seq_ == 0u) {
+    for (std::size_t i = 0u; i < count; ++i) {
+      abandonGpuTrace(pendingCommitBatch_[i].payload);
+      releaseCbCompletionPayload(pendingCommitBatch_[i].payload);
+    }
+  }
+  for (std::size_t i = 0u; i < count; ++i) {
+    pendingCommitBatch_[i] = {};
+  }
+  pendingCommitBatchCount_ = 0u;
+  onCommandBufferCommitted();
+  return lastCommittedMetal4Seq_ != 0u;
+}
+
+void MetalDirectBackendOps::abortPendingCommitBatch() noexcept {
+  if (pendingCommitBatchCount_ == 0u) {
+    return;
+  }
+  auto* m4 = queue_.metal4();
+  for (std::size_t i = 0u; i < pendingCommitBatchCount_; ++i) {
+    auto& item = pendingCommitBatch_[i];
+    if (m4 && item.recording.valid()) {
+      m4->abortCommandBuffer(item.recording);
+    }
+    if (item.payload) {
+      for (const auto& c : item.payload->contributions) {
+        c.scope->fail();
+        for (std::size_t j = 0u; j < c.scope->count; ++j) {
+          c.scope->results[j]->pending.fetch_sub(1, std::memory_order_release);
+        }
+      }
+      if (!item.payload->visBuffers.empty() && item.payload->visPool) {
+        returnVisibilityBuffersToPool(item.payload->visPool, std::move(item.payload->visBuffers));
+      }
+      if (!item.payload->inlineCopies.empty()) {
+        unpinInlineStagingResidency(queue_.residencySet(), item.payload->inlineCopies);
+      }
+      abandonGpuTrace(item.payload);
+      releaseCbCompletionPayload(item.payload);
+    }
+    item = {};
+  }
+  pendingCommitBatchCount_ = 0u;
+}
+
 bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
+  if (pendingCommitBatchCount_ > 0u) {
+    (void)flushPendingCommitBatch();
+  }
   if (!activeMetal4_.valid()) {
     return true;
   }
@@ -980,22 +1123,26 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       prepareGpuTrace(payload, seq);
       retireUmaConstRingAtCbCommit(payload);
       retireCbRingSpans(seq, false, false);
-      queue_.commitResidencySetIfDirty();
-      auto submitScope = submitTraceScope(payload->cbTraceId, &queue_);
-      lastCommittedMetal4Seq_ =
-          m4->commitCommandBuffer(activeMetal4_, kNullObjHandle, 0.0,
-                                  metal4::Metal4Context::CommitCompletionCallback{
-                                      &MetalDirectBackendOps::onCbCompleted, payload},
-                                  kNullObjHandle, 0u, /*serializeWithPrevious=*/false);
-      if (lastCommittedMetal4Seq_ == 0u) {
-        abandonGpuTrace(payload);
-        releaseCbCompletionPayload(payload);
+      m4->endCommandBuffer(activeMetal4_);
+      if (pendingCommitBatchCount_ >= kMaxBatchedSubCbs) {
+        if (!flushPendingCommitBatch()) {
+          m4->abortCommandBuffer(activeMetal4_);
+          abandonGpuTrace(payload);
+          releaseCbCompletionPayload(payload);
+          return logDirectWireFailure(seq);
+        }
       }
+      pendingCommitBatch_[pendingCommitBatchCount_++] = PendingBatchCb{activeMetal4_, payload};
+      activeMetal4_ = {};
       activeCbTraceId_ = 0u;
       activeCbLastMemberSeq_ = 0u;
       ++committedSubCbs_;
       activeCbHasEncodedWork_ = false;
-      onCommandBufferCommitted();
+      if (tracing::gpu_enabled() || pendingCommitBatchCount_ >= kMaxBatchedSubCbs) {
+        if (!flushPendingCommitBatch()) {
+          return logDirectWireFailure(seq);
+        }
+      }
     }
     return true;
   }
@@ -1003,9 +1150,14 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   // `[q signalDrawable:]` never wraps multi-pass scene/upload work on Apple
   // Silicon Metal 4 (coalescing Scene+Present triggers MTL4CommandQueueErrorTimeout
   // code=1 on CoP).
-  if (stagedPresentPending_ && activeMetal4_.valid() && activeCbHasEncodedWork_) {
-    if (!commitSubCommandBuffer(false, seq, false, 0)) {
-      return false;
+  if (stagedPresentPending_) {
+    if (activeMetal4_.valid() && activeCbHasEncodedWork_) {
+      if (!commitSubCommandBuffer(false, seq, false, 0)) {
+        return false;
+      }
+    }
+    if (pendingCommitBatchCount_ > 0u && !flushPendingCommitBatch()) {
+      return logDirectWireFailure(seq);
     }
   }
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(seq);
@@ -1054,7 +1206,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       }
     } else {
       presentSync.needsBarrier = cbHazardTracker_.anyFenceUpdated();
-      presentSync.needsDeviceVisibility = true;
+      presentSync.needsDeviceVisibility = presentSync.needsBarrier;
     }
     encodePresentMetal4(activeMetal4_, m4, queue_.pool(), queue_.lookupPresenter(desc.presentId),
                         desc, desc.sourceSurface, seq, presentSync, uploadBytes, presentOut);
@@ -1118,6 +1270,31 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
   prepareGpuTrace(payload, seq);
   retireUmaConstRingAtCbCommit(payload);
   retireCbRingSpans(seq, true, false);
+  if (presentOut.drawable.handle == kNullObjHandle && !tracing::gpu_enabled()) {
+    m4->endCommandBuffer(activeMetal4_);
+    if (pendingCommitBatchCount_ >= kMaxBatchedSubCbs) {
+      if (!flushPendingCommitBatch()) {
+        m4->abortCommandBuffer(activeMetal4_);
+        abandonGpuTrace(payload);
+        releaseCbCompletionPayload(payload);
+        return logDirectWireFailure(seq);
+      }
+    }
+    pendingCommitBatch_[pendingCommitBatchCount_++] = PendingBatchCb{activeMetal4_, payload};
+    activeMetal4_ = {};
+    activeCbTraceId_ = 0u;
+    activeCbLastMemberSeq_ = 0u;
+    activeCbHasEncodedWork_ = false;
+    deferredTailSeq_ = 0;
+    ++committedSubCbs_;
+    return flushPendingCommitBatch();
+  }
+  if (pendingCommitBatchCount_ > 0u && !flushPendingCommitBatch()) {
+    m4->abortCommandBuffer(activeMetal4_);
+    abandonGpuTrace(payload);
+    releaseCbCompletionPayload(payload);
+    return logDirectWireFailure(seq);
+  }
   queue_.commitResidencySetIfDirty();
   auto submitScope = submitTraceScope(payload->cbTraceId, &queue_);
   lastCommittedMetal4Seq_ = m4->commitCommandBuffer(
@@ -1141,6 +1318,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
 bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   if (renderPassOpen_) closeRenderPass();
   closeComputeEncoder();
+  abortPendingCommitBatch();
   bindingShadow_.resetPass();
   deferredTailSeq_ = 0;
   deferTailCommit_ = false;
@@ -1153,6 +1331,10 @@ bool MetalDirectBackendOps::drainCommittedPrefixFence() {
   stageBoundarySamples_.clear();
   activePassStageHeap_ = nullptr;
   activePassStageStartSlot_ = 0u;
+  activePassStageId_ = 0u;
+  activeComputeStageHeap_ = nullptr;
+  activeComputeStageStartSlot_ = 0u;
+  activeComputeStageId_ = 0u;
   unpinInlineStagingResidency(queue_.residencySet(), cbInlineStagingCopies_);
   cbCompletionTokens_.clear();
   cbVisibilityBuffers_.clear();

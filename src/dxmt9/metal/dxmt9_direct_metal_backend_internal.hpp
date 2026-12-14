@@ -125,6 +125,7 @@ public:
                                  std::span<const std::uint8_t> bytes);
   bool encodeInlineBufferPatch(core::Handle buffer, std::uint64_t dstMetalHandle,
                                std::uint64_t dstSubOffset, std::uint64_t dstOffset,
+                               std::span<const resources::ManagedPatchSlice> slices,
                                std::span<const std::uint8_t> bytes,
                                std::shared_ptr<void> completionToken);
 
@@ -550,7 +551,7 @@ private:
     std::size_t startSlot = 0u;
     std::size_t endSlot = 0u;
     std::uint64_t stageId = 0u;
-    std::uint32_t stageKind = 1u;  // 1 = RenderPass, 2 = Blit/Compute
+    std::uint32_t stageKind = 1u;  // 1=RenderPass, 2=BlitCompute, 3=AuxRenderPass, 4=FusedSubpass
   };
   std::shared_ptr<TimestampHeapPool> timestampHeapPool_ = std::make_shared<TimestampHeapPool>();
   void* activeCbTimestampHeap_ = nullptr;  // non-owning pointer into cbTimestampHeaps_
@@ -561,6 +562,9 @@ private:
   void* activePassStageHeap_ = nullptr;
   std::size_t activePassStageStartSlot_ = 0u;
   std::uint64_t activePassStageId_ = 0u;
+  void* activeComputeStageHeap_ = nullptr;
+  std::size_t activeComputeStageStartSlot_ = 0u;
+  std::uint64_t activeComputeStageId_ = 0u;
   std::uint64_t activeCbTraceId_ = 0u;
   std::uint64_t activeCbLastMemberSeq_ = 0u;
   bool ensureCbTimestampHeap();
@@ -568,6 +572,8 @@ private:
                             std::uint64_t fallbackSeq) noexcept;
   void beginStageBoundaryTimestamp(void* renderEncoder4, std::uint32_t stageKind) noexcept;
   void endStageBoundaryTimestamp(void* renderEncoder4, std::uint32_t stageKind) noexcept;
+  void beginComputeStageBoundaryTimestamp(void* computeEncoder4) noexcept;
+  void endComputeStageBoundaryTimestamp(void* computeEncoder4) noexcept;
   static void resolveTimestampContributions(
       const std::shared_ptr<TimestampHeapPool>& pool,
       std::vector<metal_base::RetainedObjC<metal_base::Mtl4CounterHeapTag>>&& heaps,
@@ -720,6 +726,20 @@ private:
   void prepareGpuTrace(CbCompletionPayload* payload, std::uint64_t seq) noexcept;
   void abandonGpuTrace(CbCompletionPayload* payload) noexcept;
   static void onCbCompleted(void* userData, bool ok, double gpuStart, double gpuEnd) noexcept;
+
+  // Bounded multi-CB commit batch: stages consecutive non-present sub-CBs and
+  // submits them in a single Metal 4 `[q commit:cbs count:N options:opts]`
+  // call (strictly below the 16-slot allocator ring cap, and always flushed
+  // before any Present CB so drawable sync never wraps scene work).
+  static constexpr std::size_t kMaxBatchedSubCbs = 4u;
+  struct PendingBatchCb {
+    metal4::Metal4ActiveRecording recording{};
+    CbCompletionPayload* payload = nullptr;
+  };
+  std::array<PendingBatchCb, kMaxBatchedSubCbs> pendingCommitBatch_{};
+  std::size_t pendingCommitBatchCount_ = 0u;
+  bool flushPendingCommitBatch() noexcept;
+  void abortPendingCommitBatch() noexcept;
 };
 
 }  // namespace dxmt9::direct_wire

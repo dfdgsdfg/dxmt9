@@ -678,14 +678,29 @@ bool write_raw(Session& s, std::chrono::steady_clock::time_point deadline) {
           e.event_id == static_cast<uint16_t>(EventId::GpuCommandBufferBegin) ||
           e.event_id == static_cast<uint16_t>(EventId::GpuCommandBufferEnd);
       out << ",\"source_timestamp_unit\":\"" << (commandBuffer ? "ns" : "ticks") << '"';
-      if (commandBuffer)
+      if (commandBuffer) {
         out << ",\"source_api\":\"MTL4CommitFeedback::"
             << (e.phase == static_cast<uint8_t>(Phase::Begin) ? "GPUStartTime" : "GPUEndTime")
             << "\"";
-      else
-        out << ",\"source_api\":\"MTL4CounterHeap::timestamp "
-            << (e.phase == static_cast<uint8_t>(Phase::Begin) ? "startOfVertex" : "endOfFragment")
-            << "\"";
+      } else {
+        const bool isBegin = (e.phase == static_cast<uint8_t>(Phase::Begin));
+        const char* stageEndpoint = isBegin ? "startOfVertex" : "endOfFragment";
+        switch (static_cast<GpuStageKind>(e.arg1)) {
+          case GpuStageKind::BlitCompute:
+            stageEndpoint = isBegin ? "computeBlitBegin" : "computeBlitEnd";
+            break;
+          case GpuStageKind::AuxRenderPass:
+            stageEndpoint = isBegin ? "auxStartOfVertex" : "auxEndOfFragment";
+            break;
+          case GpuStageKind::FusedSubpass:
+            stageEndpoint = isBegin ? "subpassStartOfVertex" : "subpassEndOfFragment";
+            break;
+          case GpuStageKind::RenderPass:
+          default:
+            break;
+        }
+        out << ",\"source_api\":\"MTL4CounterHeap::timestamp " << stageEndpoint << "\"";
+      }
     }
     if (e.category == static_cast<uint8_t>(Category::Pe) ||
         (e.guest_process_id && e.clock_frequency && e.source_timestamp)) {
