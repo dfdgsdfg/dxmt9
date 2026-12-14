@@ -327,7 +327,7 @@ annotations; it is not qualified evidence. Both defects have regression tests.
 ### Shared query and counter snapshots
 
 R-HARN-TRACE-14.1–14.5 are implemented by
-`observations/{metadata.hpp,snapshot_sink.hpp,perf_fields.inc,perf_snapshot.hpp}`,
+`observations/{metadata.hpp,snapshot_sink.hpp,perf_fields.inc}`, `perf/dxmt9_perf_snapshot.hpp`,
 query backend/receipt ledger projections, `append_diag::snapshot`, frame reports,
 and the native exporter/consumer. The [snapshot contract](collection/spec.md#shared-query-and-counter-snapshots)
 defines source populations, report cadence and aggregation semantics.
