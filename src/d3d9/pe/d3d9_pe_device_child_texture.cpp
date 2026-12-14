@@ -181,7 +181,7 @@ public:
                      ? dxmt9::d3d9::pe::PeHotChildHeader::kFlagAutogenMip
                      : 0u;
     publishTextureVtable(texture2dVtable, static_cast<IDirect3DBaseTexture9*>(this));
-    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPeTexture2DVtable,
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peTexture2DVtable,
                                            static_cast<IDirect3DBaseTexture9*>(this));
     if (device_) {
       device_->AddRef();

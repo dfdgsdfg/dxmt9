@@ -597,7 +597,7 @@ public:
   bool rejectScope = false;
   dxmt9::query::OcclusionScopeRef scope;
   std::shared_ptr<dxmt9::query::EndMarker> deferredMarker;
-  dxmt9::metal_base::MtlDeviceRef wmtDevice() override {
+  dxmt9::metal_base::MtlDeviceRef metalDevice() override {
     return dxmt9::metal_base::MtlDeviceRef{kNullObjHandle};
   }
   dxmt9::CommandQueue& queue() override { return unused; }

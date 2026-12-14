@@ -117,12 +117,12 @@ std::uint32_t effectiveMaxFrameLatency(std::uint32_t latency) {
 class DeviceImpl final : public Device {
 public:
   explicit DeviceImpl(const DEVICE_DESC& desc)
-      : wmt_device_(desc.device),
-        limits_(finalizeLimits(desc.limits, wmt_device_)),
-        capabilities_(probeCapabilities(wmt_device_)),
+      : metalDevice_(desc.device),
+        limits_(finalizeLimits(desc.limits, metalDevice_)),
+        capabilities_(probeCapabilities(metalDevice_)),
         metalOcclusionEnabled_(query::metalOcclusionEnabled()),
-        queue_(wmt_device_, limits_) {
-    (void)tracing::attach_metal_device(static_cast<uintptr_t>(wmt_device_.handle));
+        queue_(metalDevice_, limits_) {
+    (void)tracing::attach_metal_device(static_cast<uintptr_t>(metalDevice_.handle));
   }
 
   // queue_ destructs first (last-declared) — joins worker threads,
@@ -130,7 +130,7 @@ public:
   // order (archive persists to disk last).
   ~DeviceImpl() override = default;
 
-  metal_base::MtlDeviceRef wmtDevice() override { return wmt_device_; }
+  metal_base::MtlDeviceRef metalDevice() override { return metalDevice_; }
   CommandQueue& queue() override { return queue_; }
   direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
     return &queue_.directEncodeQueue();
@@ -158,17 +158,17 @@ public:
   std::uint32_t maxFrameLatency() const override { return maxFrameLatency_; }
 
   core::BufferHandle createBuffer(const core::BufferDesc& desc) override {
-    return queue_.pool().createBuffer(wmt_device_, desc);
+    return queue_.pool().createBuffer(metalDevice_, desc);
   }
   core::TextureHandle createTexture(const core::TextureDesc& desc) override {
-    const core::TextureHandle handle = queue_.pool().createTexture(wmt_device_, limits_, desc);
+    const core::TextureHandle handle = queue_.pool().createTexture(metalDevice_, limits_, desc);
     if (handle && shouldInitializeTextureWithZero(desc)) {
       queue_.initializeTextureZero(handle);
     }
     return handle;
   }
   core::SurfaceHandle createSurface(const core::SurfaceDesc& desc) override {
-    return queue_.pool().createSurface(wmt_device_, limits_, desc);
+    return queue_.pool().createSurface(metalDevice_, limits_, desc);
   }
   core::SurfaceHandle createSurfaceForTexture(core::TextureHandle handle, std::uint32_t level,
                                               const core::SurfaceDesc& desc) override {
@@ -207,7 +207,7 @@ public:
   void uploadBufferData(core::BufferHandle handle, std::span<const std::uint8_t> bytes) override {
     // Buffer mutation is serialized by the buffer HandleArena's unique lock;
     // the GPU completion watermark is published atomically on CommandQueue.
-    queue_.pool().uploadBufferData(wmt_device_, handle.value, bytes.data(), bytes.size(),
+    queue_.pool().uploadBufferData(metalDevice_, handle.value, bytes.data(), bytes.size(),
                                    queue_.completedSeqIdAcquire());
   }
   void uploadBufferDataRange(core::BufferHandle handle, std::span<const std::uint8_t> fullBytes,
@@ -220,13 +220,13 @@ public:
     // Pool does not read the device or completion watermark for this path.
     // Keep the call synchronous so the caller's source span remains valid.
     const auto* rangeBytes = byteCount == 0u ? nullptr : fullBytes.data() + offset;
-    queue_.pool().uploadBufferDataRange(wmt_device_, handle.value, offset, rangeBytes,
+    queue_.pool().uploadBufferDataRange(metalDevice_, handle.value, offset, rangeBytes,
                                         static_cast<std::size_t>(byteCount),
                                         /*completedSeqId=*/0u);
   }
   void uploadBufferDataSlice(core::BufferHandle handle, std::uint64_t offset,
                              std::span<const std::uint8_t> rangeBytes) override {
-    queue_.pool().uploadBufferDataRange(wmt_device_, handle.value, offset,
+    queue_.pool().uploadBufferDataRange(metalDevice_, handle.value, offset,
                                         rangeBytes.empty() ? nullptr : rangeBytes.data(),
                                         rangeBytes.size(),
                                         /*completedSeqId=*/0u);
@@ -242,15 +242,15 @@ public:
     }
     const uint64_t completedSeqId = hasDiscard ? queue_.completedSeqIdAcquire() : 0u;
     return queue_.pool().uploadBufferDataRanges(
-        wmt_device_, ranges, data.empty() ? nullptr : data.data(), data.size(), completedSeqId);
+        metalDevice_, ranges, data.empty() ? nullptr : data.data(), data.size(), completedSeqId);
   }
   bool wrapSharedMemoryAsMetalBuffer(void* pageAlignedPtr, std::size_t byteLength,
                                      WrappedSharedRingBuffer& out) override {
     out = {};
-    if (!wmt_device_ || !pageAlignedPtr || byteLength == 0u) {
+    if (!metalDevice_ || !pageAlignedPtr || byteLength == 0u) {
       return false;
     }
-    id<MTLDevice> mtlDev = metal_direct::mtlDevice(wmt_device_);
+    id<MTLDevice> mtlDev = metal_direct::mtlDevice(metalDevice_);
     if (!mtlDev) {
       return false;
     }
@@ -282,10 +282,10 @@ public:
   bool allocateSharedMetalRingBuffer(std::size_t byteLength,
                                      WrappedSharedRingBuffer& out) override {
     out = {};
-    if (!wmt_device_ || byteLength == 0u) {
+    if (!metalDevice_ || byteLength == 0u) {
       return false;
     }
-    id<MTLDevice> mtlDev = metal_direct::mtlDevice(wmt_device_);
+    id<MTLDevice> mtlDev = metal_direct::mtlDevice(metalDevice_);
     if (!mtlDev) {
       return false;
     }
@@ -346,7 +346,7 @@ public:
     }
     const uint64_t completedSeqId = hasDiscard ? queue_.completedSeqIdAcquire() : 0u;
     return queue_.pool().prepareOffloadedBufferDataRanges(
-        wmt_device_, ranges, ringData, ringCapacity, completedSeqId, outOffloadCopies,
+        metalDevice_, ranges, ringData, ringCapacity, completedSeqId, outOffloadCopies,
         outOffloadBytes, outOverrides, replayToken);
   }
   resources::ReplayTokenGuard beginReplayToken() noexcept override {
@@ -357,7 +357,7 @@ public:
       std::array<void*, resources::Pool::kDirectDynamicRingMaxSlabs>& outContents,
       std::uint32_t& outSlabCount, std::uint32_t& outSlabSize,
       std::uint32_t& outActiveSlab) override {
-    return queue_.pool().enableDirectDynamicBufferRing(wmt_device_, handle.value, requestedSlabs,
+    return queue_.pool().enableDirectDynamicBufferRing(metalDevice_, handle.value, requestedSlabs,
                                                        outContents, outSlabCount, outSlabSize,
                                                        outActiveSlab);
   }
@@ -367,8 +367,8 @@ public:
   bool acquireDirectManagedUmaLock(core::BufferHandle handle, std::uint64_t offset,
                                    std::uint64_t size, bool readOnly,
                                    resources::DirectManagedUmaLockResult& out) override {
-    if (queue_.pool().acquireDirectManagedUmaLock(wmt_device_, handle.value, offset, size, readOnly,
-                                                  queue_.completedSeqIdAcquire(), out)) {
+    if (queue_.pool().acquireDirectManagedUmaLock(metalDevice_, handle.value, offset, size,
+                                                  readOnly, queue_.completedSeqIdAcquire(), out)) {
       return true;
     }
     if (out.needsPendingPatchDrain) {
@@ -377,7 +377,7 @@ public:
         return false;
       }
       return queue_.pool().acquireDirectManagedUmaLock(
-          wmt_device_, handle.value, offset, size, readOnly, queue_.completedSeqIdAcquire(), out);
+          metalDevice_, handle.value, offset, size, readOnly, queue_.completedSeqIdAcquire(), out);
     }
     return false;
   }
@@ -485,7 +485,7 @@ private:
   // Pool / pipeline cache / shader archive / allocators all live INSIDE
   // CommandQueue (matches upstream dxmt). DeviceImpl forwards the
   // virtual accessors above to queue_'s queue-owned members.
-  metal_base::MtlDeviceHandle wmt_device_;
+  metal_base::MtlDeviceHandle metalDevice_;
   core::BackendLimits limits_{};
   DeviceCapabilities capabilities_{};
   std::uint32_t maxFrameLatency_ = core::kDefaultFrameLatency;
@@ -521,12 +521,12 @@ std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc) {
 }
 
 std::unique_ptr<Device> CreateDefaultDXMT9Device(core::BackendLimits limits) {
-  auto wmtDevice = metal_base::copyDefaultMetalDevice();
-  if (!wmtDevice) {
+  auto metalDevice = metal_base::copyDefaultMetalDevice();
+  if (!metalDevice) {
     return nullptr;
   }
   DEVICE_DESC desc{};
-  desc.device = metal_base::MtlDeviceRef{wmtDevice};
+  desc.device = metal_base::MtlDeviceRef{metalDevice};
   desc.limits = limits;
   return CreateDXMT9Device(desc);
 }

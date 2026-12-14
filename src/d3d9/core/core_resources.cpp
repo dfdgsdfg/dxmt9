@@ -474,8 +474,8 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(u32 protocol, u
   if (!upper) {
     return {};
   }
-  auto wmtDevice = upper->wmtDevice();
-  if (!wmtDevice) {
+  auto metalDevice = upper->metalDevice();
+  if (!metalDevice) {
     return {};
   }
   if (!hwnd) {
@@ -487,7 +487,7 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(u32 protocol, u
   }
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::ExtEscapeV1) {
     try {
-      return std::make_unique<dxmt9::Presenter>(wmtDevice, hwnd, protocol, layerToken,
+      return std::make_unique<dxmt9::Presenter>(metalDevice, hwnd, protocol, layerToken,
                                                 upper->shaderArchive());
     } catch (const std::bad_alloc&) {
       failure = E_OUTOFMEMORY;
@@ -498,7 +498,7 @@ std::unique_ptr<dxmt9::Presenter> SwapChain::makeWindowPresenter(u32 protocol, u
   }
   if (surfaceProtocol == dxmt9::wsi::SurfaceProtocol::LegacyMacdrvSymbols) {
     try {
-      return std::make_unique<dxmt9::Presenter>(wmtDevice, hwnd, protocol, 0ull,
+      return std::make_unique<dxmt9::Presenter>(metalDevice, hwnd, protocol, 0ull,
                                                 upper->shaderArchive());
     } catch (const std::bad_alloc&) {
       failure = E_OUTOFMEMORY;
@@ -516,7 +516,7 @@ bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> outpu
     return false;
   }
   const auto upper = lockUpperDevice();
-  if (!upper || !upper->wmtDevice()) {
+  if (!upper || !upper->metalDevice()) {
     return false;
   }
   const auto quiescence = upper->beginWsiQuiescence();
@@ -526,7 +526,7 @@ bool SwapChain::installPresentOutput(std::shared_ptr<dxmt9::PresentOutput> outpu
   WsiQuiescenceScope quiescenceScope(*upper);
   std::unique_ptr<dxmt9::Presenter> candidate;
   try {
-    candidate = std::make_unique<dxmt9::Presenter>(upper->wmtDevice(), std::move(output),
+    candidate = std::make_unique<dxmt9::Presenter>(upper->metalDevice(), std::move(output),
                                                    upper->shaderArchive());
   } catch (...) {
     return false;

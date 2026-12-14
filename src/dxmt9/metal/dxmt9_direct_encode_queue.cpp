@@ -53,9 +53,9 @@ inline std::uint64_t microsecondsToMachTicks(std::int64_t us) noexcept {
 // SharedCommandRing while DirectEncodeQueue is empty, the first admitted wire
 // chunk moves directly into the worker's output slot instead of pushing to
 // ring_[] and immediately re-locking to pop it.
-thread_local DirectEncodeQueue* gWorkerDirectQueue = nullptr;
-thread_local DirectQueueItem* gWorkerDirectOut = nullptr;
-thread_local bool gWorkerTookDirect = false;
+thread_local DirectEncodeQueue* workerDirectQueue = nullptr;
+thread_local DirectQueueItem* workerDirectOut = nullptr;
+thread_local bool workerTookDirect = false;
 
 tracing::TraceScope queueWaitScope(tracing::EventId begin, tracing::EventId end,
                                    const DirectEncodeQueue* queue,
@@ -345,17 +345,17 @@ bool DirectEncodeQueue::pollSharedCommandIngest(DirectQueueItem* directOut,
     bool prevTook;
     bool* outTook;
     ~ActiveGuard() noexcept {
-      if (outTook) *outTook = gWorkerTookDirect;
-      gWorkerDirectQueue = prevQueue;
-      gWorkerDirectOut = prevOut;
-      gWorkerTookDirect = prevTook;
+      if (outTook) *outTook = workerTookDirect;
+      workerDirectQueue = prevQueue;
+      workerDirectOut = prevOut;
+      workerTookDirect = prevTook;
       count.fetch_sub(1u, std::memory_order_release);
     }
-  } guard{ingestActiveCount_, gWorkerDirectQueue, gWorkerDirectOut, gWorkerTookDirect, tookDirect};
+  } guard{ingestActiveCount_, workerDirectQueue, workerDirectOut, workerTookDirect, tookDirect};
   if (directOut && tookDirect) {
-    gWorkerDirectQueue = this;
-    gWorkerDirectOut = directOut;
-    gWorkerTookDirect = false;
+    workerDirectQueue = this;
+    workerDirectOut = directOut;
+    workerTookDirect = false;
   }
   if (!ingestEnabled_.load(std::memory_order_acquire) ||
       !sharedRingHeaderAtomic_.load(std::memory_order_acquire) || !ingestFn_ || !ingestCtx_) {
@@ -433,7 +433,7 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
   // Direct worker handoff: bypass spscRing_[] push+pop when the encode worker
   // is polling SharedCommandRing into an empty idle queue.
   const std::uint64_t tail = spscTail_.load(std::memory_order_relaxed);
-  if (wire && gWorkerDirectQueue == this && gWorkerDirectOut != nullptr && !gWorkerTookDirect &&
+  if (wire && workerDirectQueue == this && workerDirectOut != nullptr && !workerTookDirect &&
       tail == spscHead_.load(std::memory_order_acquire) &&
       executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u &&
       canExecuteDirectWireFifoItem(nextExecuteOrdinalAtomic_.load(std::memory_order_relaxed),
@@ -441,8 +441,8 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
     flushRequestedAtomic_.store(false, std::memory_order_release);
     executingOrdinalAtomic_.store(item.fifoOrdinal, std::memory_order_release);
     recordQueuePublish(this, wire->chunkSeqId);
-    *gWorkerDirectOut = std::move(item);
-    gWorkerTookDirect = true;
+    *workerDirectOut = std::move(item);
+    workerTookDirect = true;
     return true;
   }
   queuedBytesAtomic_.fetch_add(item.chargedBytes, std::memory_order_acq_rel);

@@ -804,7 +804,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
   }
   if (tracingConfigured) {
     if (auto upper = (*outDevice)->dev().upperDevice())
-      (void)dxmt9::tracing::attach_metal_device(upper->wmtDevice().handle);
+      (void)dxmt9::tracing::attach_metal_device(upper->metalDevice().handle);
     dxmt9::tracing::register_owner(*outDevice);
   }
   return dxmt9::core::D3D_OK;
