@@ -107,6 +107,15 @@ bool isManagedMirrorReleaseFormat(Format format) noexcept {
     case Format::A2B10G10R10:
     case Format::G16R16:
     case Format::A16B16G16R16:
+    case Format::R5G6B5:
+    case Format::A1R5G5B5:
+    case Format::A4R4G4B4:
+    case Format::L8:
+    case Format::A8L8:
+    case Format::L16:
+    case Format::V8U8:
+    case Format::Q8W8V8U8:
+    case Format::V16U16:
       return true;
     default:
       return false;
@@ -649,7 +658,13 @@ HResult Device::updateTexture(const std::shared_ptr<Texture>& src,
       upperDevice_->submitSurfaceCopy(backendDesc);
     }
   }
-  dst->copyFrom(*src);
+  // Only copy CPU-side LevelStorage mirrors when there is no GPU mirror-release
+  // backend (e.g. CPU/mock core tests) or the destination is CPU-owned
+  // (SystemMem/Scratch). Real GPU DEFAULT/MANAGED textures sync via GPU blit.
+  if (!upperDevice_ || !upperDevice_->supportsManagedTextureMirrorRelease() ||
+      dst->desc().pool == Pool::SystemMem || dst->desc().pool == Pool::Scratch) {
+    dst->copyFrom(*src);
+  }
   if ((dst->desc().usage & UsageAutoGenMipmap) != 0) {
     return dst->generateMipSubLevels();
   }

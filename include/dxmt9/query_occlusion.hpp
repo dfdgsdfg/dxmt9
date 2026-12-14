@@ -134,6 +134,13 @@ struct TimestampResult {
   std::atomic<bool> failed{false};
   OcclusionSharedSlotBinding sharedSlot{};
 
+  void reset() noexcept {
+    timestampNs.store(0u, std::memory_order_relaxed);
+    ready.store(false, std::memory_order_relaxed);
+    failed.store(false, std::memory_order_relaxed);
+    sharedSlot = {};
+  }
+
   void bindSharedSlot(D9CSharedQuerySlot* slot, std::atomic_flag* spinLock,
                       std::shared_ptr<void> tableOwner, std::uint64_t token, std::uint64_t endGen,
                       std::uint64_t endSeqId, std::uint32_t epoch) noexcept {

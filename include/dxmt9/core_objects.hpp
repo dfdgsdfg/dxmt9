@@ -147,17 +147,6 @@ public:
     (void)offset;
     (void)rangeBytes;
   }
-  virtual bool uploadBufferDataRanges(std::span<const BufferRangeUploadSpec> ranges,
-                                      std::span<const u8> data) {
-    for (const auto& range : ranges) {
-      if (range.srcOffset > data.size() || range.size > data.size() - range.srcOffset) {
-        return false;
-      }
-      uploadBufferDataSlice(BufferHandle{range.handleValue}, range.dstOffset,
-                            data.subspan(range.srcOffset, range.size));
-    }
-    return true;
-  }
   virtual void uploadTextureLevel(TextureHandle handle, u32 level, u32 width, u32 height, u32 depth,
                                   u32 pitch, u32 slicePitch, std::span<const u8> bytes) {
     (void)handle;

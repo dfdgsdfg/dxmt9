@@ -143,16 +143,3 @@ test('dxmt9-zero-copy-uma-ring-prop-spec', zero_copy_uma_ring_prop_spec,
   env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
   is_parallel: false, timeout: 60,
   suite: ['resources', 'gpu'],)
-
-buffer_read_proof_spec = executable(
-  'dxmt9-buffer-read-proof-spec',
-  'buffer_read_proof_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep, dependency('threads')],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-buffer-read-proof-spec', buffer_read_proof_spec,
-  env: dxmt9_native_test_env,
-  is_parallel: false,
-  timeout: 30,
-  suite: ['resources', 'gpu'],)

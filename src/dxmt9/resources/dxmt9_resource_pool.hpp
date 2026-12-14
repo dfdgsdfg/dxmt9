@@ -137,19 +137,8 @@
 //    replay is the immutable snapshot. `HandleArena::find` protects handle
 //    resolution only; its returned pointer-stable live view is not covered by
 //    this lock claim and retains separate ordering/lifetime obligations.
-//    Cold `proveBufferReadFootprint` retains that same shared arena lock across
-//    backing qualification and byte comparison. Its caller independently pins
-//    the actual source; unsynchronized mapped/GPU writes are not serialized by
-//    this arena lock. The per-buffer observation grants no queue authority.
-//    `proveBufferReadFootprints` holds ONE shared lock across qualification
-//    and comparison of every batch member, giving a coherent instantaneous
-//    index/vertex observation, not preservation after that lock is released.
-//    Cold `observeBufferVersion` copies current logical-version and allocation
-//    identity facts from one shared arena inspection, including nonversioned
-//    buffers. It returns no pointer/address or pin and grants no future proof.
 
 #include "dxmt9/core.hpp"
-#include "dxmt9_buffer_read_proof.hpp"
 #include "dxmt9_buffer_rename_ring.hpp"
 #include "dxmt9_buffer_use_batch.hpp"
 #include "dxmt9_buffer_upload_types.hpp"
@@ -327,6 +316,30 @@ struct BufferRenameRingEntry {
   }
 };
 
+// Monotonic atomic revision counter movable like a plain u64 so `BufferRecord`
+// remains movable while allowing lock-minimal `NOOVERWRITE` updates under
+// `HandleArena`'s shared lock without exclusive lock contention.
+struct AtomicRevision {
+  std::atomic<u64> value{1u};
+
+  AtomicRevision() noexcept = default;
+  explicit AtomicRevision(u64 v) noexcept : value(v) {}
+  AtomicRevision(const AtomicRevision& o) noexcept
+      : value(o.value.load(std::memory_order_relaxed)) {}
+  AtomicRevision& operator=(const AtomicRevision& o) noexcept {
+    value.store(o.value.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return *this;
+  }
+  AtomicRevision(AtomicRevision&& o) noexcept : value(o.value.load(std::memory_order_relaxed)) {}
+  AtomicRevision& operator=(AtomicRevision&& o) noexcept {
+    value.store(o.value.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return *this;
+  }
+  u64 load() const noexcept { return value.load(std::memory_order_acquire); }
+  operator u64() const noexcept { return load(); }
+  u64 operator++() noexcept { return value.fetch_add(1u, std::memory_order_acq_rel) + 1u; }
+};
+
 struct BufferRecord {
   // R-BACK-43.4 — the fields `Pool::captureChunkBufferBinding` reads
   // (`desc.size`, `buffer`, `contents`, `contentRevision`,
@@ -348,7 +361,7 @@ struct BufferRecord {
   AtomicSeqWatermark lastReplaySeq{0};
   // Content revision invalidates derived immutable buffers, such as
   // cached reordered index buffers, without freeing in-flight entries.
-  u64 contentRevision = 1;
+  AtomicRevision contentRevision{1u};
   // R-BACK-14.* — heap-backed allocation tracking. When `isHeapBacked`
   // is true, `heap` is a non-owning view of the MTLHeap that owns this
   // buffer; the MtlBufferHandle above still owns the suballocation. On
@@ -779,6 +792,13 @@ public:
   }
 
   template <typename Fn>
+  bool runSharedBatch(UploadLockOperation op, Fn&& fn) {
+    return withSharedLock(op, [&]() {
+      return fn([this](u64 handleValue) -> Record* { return findUnlocked(handleValue); });
+    });
+  }
+
+  template <typename Fn>
   bool inspect(u64 handleValue, Fn&& fn) const {
     return withSharedLock(UploadLockOperation::Inspect, [&]() {
       const auto* record = findUnlocked(handleValue);
@@ -902,6 +922,9 @@ public:
     });
   }
 
+  // Full-arena scan helper retained for unit tests that toggle `destroyPending`
+  // directly via `update()`; production `Pool::reclaimCompleted` uses O(pending)
+  // `reclaimTrackedPending()`.
   template <typename BeforeErase>
   void reclaimCompleted(u64 completedSeqId, BeforeErase&& beforeErase) {
     withExclusiveLockNoEpoch(UploadLockOperation::Reclaim, [&]() {
@@ -913,8 +936,6 @@ public:
           continue;
         }
         auto& record = *slot.record;
-        // TLA+: ProducerMarkReclaim!Reclaim(r) /
-        // ResourceLifetime!FreeResource.
         if (canReclaimRecord(record.destroyPending, record.lastUsedSeqId, completedSeqId)) {
           if (!epochGuard) {
             epochGuard.emplace(structureEpoch_);
@@ -1227,10 +1248,6 @@ struct Pool {
   // mutation; the caller need not hold the queue mutex.
   bool uploadBufferDataRange(metal_base::MtlDeviceRef device, u64 handleValue, u64 offset,
                              const std::uint8_t* bytes, std::size_t byteCount, u64 completedSeqId);
-  bool uploadBufferDataRanges(metal_base::MtlDeviceRef device,
-                              std::span<const core::BufferRangeUploadSpec> ranges,
-                              const std::uint8_t* data, std::size_t dataBytes,
-                              u64 completedSeqId = 0u);
   bool prepareOffloadedBufferDataRanges(
       metal_base::MtlDeviceRef device, std::span<const core::BufferRangeUploadSpec> ranges,
       const std::uint8_t* ringData, std::size_t ringCapacity, u64 completedSeqId,
@@ -1354,6 +1371,11 @@ public:
   // behind a single SharedEvent signal before the next render chunk.
   struct StagingCopy {
     metal_base::MtlTextureHandle stagingTexture;
+    // Preferred UMA buffer staging path (zero CPU texture-layout swizzle via
+    // `[MTL4ComputeCommandEncoder copyFromBuffer:toTexture:]`).
+    metal_base::MtlBufferHandle stagingBuffer;
+    u32 stagingBytesPerRow = 0;
+    u32 stagingBytesPerImage = 0;
     // RETAINED, and it must stay that way. A pending upload outlives the
     // caller's reference: staging does not bump the destination's
     // lastUsedSeqId, so gcArena's gate
@@ -1430,10 +1452,6 @@ public:
       metal_base::MtlDeviceRef device, core::TextureHandle handle, u32 level, u32 width, u32 height,
       u32 depth, u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount,
       bool forceStagingBlit = false);
-  std::optional<StagingCopy> stageTextureUpload(metal_base::MtlDeviceRef device,
-                                                core::TextureHandle handle, u32 level, u32 width,
-                                                u32 height, u32 depth, u32 pitch, u32 slicePitch,
-                                                const std::uint8_t* bytes, std::size_t byteCount);
   bool readbackSharedTextureLevel(core::TextureHandle handle, u32 level, u32 width, u32 height,
                                   u32 depth, u32 pitch, u32 slicePitch, std::span<u8> dst) const;
   u64 textureArenaEpoch() const noexcept { return textureArena_.structureEpoch(); }
@@ -1475,26 +1493,6 @@ public:
       std::span<const core::ChunkHandleEntry> entries,
       std::vector<core::ChunkBufferBindingSnapshot>& snapshots, u64 replayToken = 0u) const;
 
-  CapturedBufferSnapshotStatus validateCapturedBufferSnapshot(
-      core::Handle handle, const core::DrawBufferBindingSnapshot& snapshot) const noexcept;
-  core::DrawBufferBindingSnapshot snapshotBufferBinding(core::Handle handle) const noexcept;
-
-  // Cold producer value pull. All current logical/backing facts come from one
-  // arena shared lock, not separate live-record/capture probes. The caller owns
-  // successful mutation -> observation -> source/context attachment ordering.
-  // No pin, CPU epoch authentication, or future backing validity is granted.
-  BufferVersionObservation observeBufferVersion(core::Handle handle) const noexcept;
-
-  // Cold physical-byte observation only. Like commit-time capture, it may run
-  // outside the queue mutex while its caller retains the actual source. The
-  // arena shared lock covers all validation and memcmp against arena-locked
-  // uploads/rotation/reclaim; no live record or contents pointer escapes.
-  BufferReadProofResult proveBufferReadFootprint(
-      const BufferReadProofRequest& request) const noexcept;
-
-  // Cold coherent batch observation. The same shared arena lock covers every
-  // record/backing qualification and every memcmp; no per-member inspect lock
-  // is nested. All request/range/byte sums are bounded before comparisons.
   // Reclaim any trailing idle renameRing slots past `kRenameRingKeepMinSlots`
   // whose `lastUsedSeqId + ttlSeqs <= completedSeqId`.
   std::uint32_t trimIdleRenameRings(u64 completedSeqId, u64 ttlSeqs = kRenameRingTrimTtlSeqs);
@@ -1507,10 +1505,6 @@ public:
     return freshAllocBytesSinceReclaim_.load(std::memory_order_relaxed) >=
            kFreshAllocThrottleThresholdBytes;
   }
-
-  BufferReadProofBatchResult proveBufferReadFootprints(
-      std::span<const BufferReadProofRequest> requests,
-      BufferReadProofBatchLimits limits = {}) const noexcept;
 
 private:
   struct RetiredTexture {

@@ -84,11 +84,6 @@ public:
                              std::span<const std::uint8_t> rangeBytes) override {
     if (backend_) backend_->uploadBufferDataSlice(handle, offset, rangeBytes);
   }
-  bool uploadBufferDataRanges(std::span<const BufferRangeUploadSpec> ranges,
-                              std::span<const std::uint8_t> data) override {
-    if (backend_) return backend_->uploadBufferDataRanges(ranges, data);
-    return true;
-  }
   void uploadTextureLevel(TextureHandle handle, std::uint32_t level, std::uint32_t w,
                           std::uint32_t h, std::uint32_t depth, std::uint32_t pitch,
                           std::uint32_t slicePitch, std::span<const std::uint8_t> bytes) override {

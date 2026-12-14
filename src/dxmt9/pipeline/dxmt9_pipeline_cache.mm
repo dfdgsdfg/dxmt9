@@ -301,10 +301,28 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineWithArchiveLookup(
 
 std::shared_future<metal_base::MtlLibraryHandle> getOrSubmitSourceLibraryLocked(
     Cache& cache, metal_base::MtlDeviceHandle device, u64 sourceHash, const std::string& source) {
+  const u64 stamp = ++cache.sourceLibraryClock_;
   if (auto it = cache.sourceLibraries.find(sourceHash); it != cache.sourceLibraries.end()) {
+    it->second.lastUsedTick = stamp;
     perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true,
                                             /*insertion=*/false);
     return it->second.future;
+  }
+
+  // Bound MSL fallback sourceLibraries map via LRU eviction so long sessions
+  // never grow MTLLibrary retention unboundedly.
+  if (cache.sourceLibraries.size() >= Cache::kMaxSourceLibraries) {
+    auto victim = cache.sourceLibraries.end();
+    u64 oldestTick = std::numeric_limits<u64>::max();
+    for (auto it = cache.sourceLibraries.begin(); it != cache.sourceLibraries.end(); ++it) {
+      if (it->second.lastUsedTick < oldestTick) {
+        oldestTick = it->second.lastUsedTick;
+        victim = it;
+      }
+    }
+    if (victim != cache.sourceLibraries.end()) {
+      cache.sourceLibraries.erase(victim);
+    }
   }
 
   std::shared_future<metal_base::MtlLibraryHandle> future;
@@ -320,7 +338,7 @@ std::shared_future<metal_base::MtlLibraryHandle> getOrSubmitSourceLibraryLocked(
     promise.set_value(shaders::makeLibrary(device, source));
     future = promise.get_future().share();
   }
-  cache.sourceLibraries.emplace(sourceHash, SourceLibraryEntry{future});
+  cache.sourceLibraries.emplace(sourceHash, SourceLibraryEntry{future, stamp});
   perf::recordPsoCacheSourceLibraryLookup(/*hit=*/false,
                                           /*insertion=*/true);
   perf::recordSourceLibraryEntryCount(cache.sourceLibraries.size());
@@ -962,12 +980,18 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
   };
 
   ShaderVariantKey sourceKey = key;
+  const bool dumpShaderDirSet = util::getenvOptionalString("DXMT9_DUMP_SHADER_DIR").has_value();
   const ShaderBackendKind preferredBackend =
       shaders::useAirShaderBackend() ? ShaderBackendKind::DirectAir : ShaderBackendKind::Msl;
 
   std::optional<CompiledDrawShaderArtifact> artifact;
   if (preferredBackend == ShaderBackendKind::DirectAir) {
     artifact = buildAirArtifact();
+    // Honor DXMT9_DUMP_SHADER_DIR even when Direct AIR is active by emitting
+    // the diagnostic MSL dump side-effect without switching away from AIR.
+    if (artifact && dumpShaderDirSet) {
+      (void)detail::makeContainedDrawShaderSources(shaderSource, key.hash);
+    }
   }
   if (!artifact) {
     artifact = buildMslArtifact();

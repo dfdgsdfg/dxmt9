@@ -19,7 +19,7 @@ struct HudFrameMetrics {
   std::uint64_t presentWaitNs = 0;
 };
 
-std::string formatHudHeader(std::string_view version, bool airBackend, bool metalFxActive);
+std::string formatHudHeader(std::string_view version, bool airBackend);
 std::string formatHudMetricsLine(const HudFrameMetrics& metrics);
 bool shouldRefreshHud(std::uint64_t nowNs, std::uint64_t lastRefreshNs,
                       std::uint64_t minIntervalNs = 300'000'000ull) noexcept;
@@ -33,7 +33,7 @@ public:
   HudOverlay& operator=(const HudOverlay&) = delete;
 
   void initialize(bool hudEnabled, util::HudDetailMode detail, std::string_view version,
-                  bool airBackend, bool metalFxActive) noexcept;
+                  bool airBackend) noexcept;
   void tickPresent() noexcept;
   void shutdown() noexcept;
 

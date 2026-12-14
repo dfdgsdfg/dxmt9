@@ -375,29 +375,10 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
   const auto loadStart = std::chrono::steady_clock::now();
   const auto sizeBytes = fileSize(archivePath);
 
-  // Primary classification: probe the real MTLBinaryArchive load and
-  // inspect the returned NSError under MTLBinaryArchiveDomain. The
-  // bridge falls back to creating an empty archive when the URL load
-  // fails, so we can't rely on a null `archiveProbe` to mean "failed";
-  // instead we look at `probeError.code()` directly.
-  //
-  //   MTLBinaryArchiveErrorInvalidFile        → corrupt
-  //   MTLBinaryArchiveErrorUnexpectedElement  → schema mismatch
-  //   any other / no error                    → treat as success here;
-  //                                             fall through to the
-  //                                             cheap fallbacks below.
-  //
-  // R-BACK-3.9: `archiveProbe` IS the real, functional load — it is no
-  // longer discarded. The caller (dxmt9::shaders::Archive, directly for
-  // Lazy/Disabled or via beginAsyncFullLoad() for Full) uses this same
-  // object as the session's live archive, so the (previously doubled)
-  // `newBinaryArchive(path)` deserialize now happens exactly once. On a
-  // classified corrupt/schema failure, `archiveProbe` is already the
-  // bridge's empty-archive fallback (see MTLDevice_newBinaryArchive in
-  // winemetal_private_api.mm), which is exactly the "start empty" result
-  // the failure table calls for — no separate reset needed. We keep the
-  // probe inside the same shared-lock scope for cross-process
-  // consistency.
+  // Primary classification: load the MTL4Archive once via `loadMetal4Archive`
+  // and inspect any Metal NSError code (invalid file → corrupt, unexpected
+  // element → schema mismatch). Reuses the loaded handle directly so archive
+  // deserialization happens exactly once inside the shared-lock scope.
   metal_base::MtlArchiveHandle archiveProbe;
   int64_t probeErrorCode = 0;
   if (auto loaded = metal_async::loadMetal4Archive(device, archivePath)) {
@@ -421,9 +402,7 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
   }
 
   // Fallback probes — only consulted when the NSError-route did not
-  // classify. These catch failure classes that nil out before the
-  // MTLBinaryArchiveDomain code is set (older Metal versions, truncated
-  // files that the framework refuses early without a domain code, or
+  // classify (truncated files refused early without an archive error code, or
   // dxmt9 ABI bumps the framework cannot detect on its own):
   //
   //   * `corrupt` (magic-size): a real archive contains at least a
@@ -724,8 +703,8 @@ int acquireArchiveWriteLock(const std::string& path) {
     return -1;
   }
   // O_RDONLY is enough — flock() doesn't require the fd to be opened for
-  // writing, and we write through MTLBinaryArchive_serialize's own
-  // NSURL-based I/O, not through this fd.
+  // writing, and we write through MTL4PipelineDataSetSerializer's atomic
+  // `.tmp.<pid>` + `rename()` I/O, not through this fd.
   int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_CREAT, 0600);
   if (fd < 0) {
     return -1;

@@ -111,6 +111,22 @@ private:
   // Metal 4 commit feedback without capturing Initializer/Query lifetime.
   bool queryTrackingEnabled_ = false;
   query::UploadTracker<std::shared_ptr<std::atomic<std::uint8_t>>, 64> queryUploads_;
+
+  // Reusable MTL4RenderPassDescriptor + 16-slot lock-free completion pool so
+  // standalone initializer flushes avoid per-flush ObjC and heap allocations.
+  metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusableClearDesc4_{};
+  struct FlushCompletionSlot {
+    Initializer* owner = nullptr;
+    CommandQueue* queue = nullptr;
+    std::int32_t poolIndex = -1;
+    std::vector<Pool::StagingCopy> uploads;
+    std::shared_ptr<std::atomic<std::uint8_t>> status;
+  };
+  static constexpr std::size_t kFlushPoolSize = 16u;
+  std::array<FlushCompletionSlot, kFlushPoolSize> flushPool_{};
+  std::atomic<std::uint32_t> flushFreeMask_{(1u << kFlushPoolSize) - 1u};
+  FlushCompletionSlot* acquireFlushSlot() noexcept;
+  void releaseFlushSlot(FlushCompletionSlot* slot) noexcept;
 };
 
 }  // namespace resources
