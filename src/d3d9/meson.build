@@ -25,6 +25,8 @@ dxmt9_frontend_provider_srcs = files(
   'provider/device_c_format_utils.cpp',
   'provider/device_c_marshal.cpp',
   'provider/device_c_resources.cpp',
+  'provider/device_c_resources_buffer.cpp',
+  'provider/device_c_resources_texture.cpp',
   'provider/device_c_shader_dump.cpp',
   'provider/device_c_shader_vdecl.cpp',
   'provider/device_c_state.cpp',
