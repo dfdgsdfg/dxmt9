@@ -111,7 +111,7 @@ Current `dxmt9` references:
 
 - D3D9 C entry for texture-stage state is
   `src/d3d9/device_c_device_state_draw.cpp:219`.
-- Core virtual entry is `include/dxmt9/com.hpp:120`.
+- Core virtual entry is `tests/native/support/com.hpp:120`.
 - Existing sample-style FFP coverage exists only incidentally in apps such as
   `experiments/apps/sample-d3d9-irrlicht-lights/sample_d3d9_irrlicht_lights.cpp:334`.
 - API-level TSS clamp coverage is
@@ -164,7 +164,7 @@ DXVK behavior to mirror:
 Current `dxmt9` references:
 
 - Public C entry is `src/d3d9/provider/device_c_factory.cpp:139`.
-- Core virtual entry is `include/dxmt9/com.hpp:61`.
+- Core virtual entry is `tests/native/support/com.hpp:61`.
 - Current implementation hook is `src/d3d9/com.cpp:425`.
 
 Required test shape:

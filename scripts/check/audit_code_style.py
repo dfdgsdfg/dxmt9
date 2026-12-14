@@ -34,6 +34,9 @@ MANUAL_MRC_RETAIN_RELEASE_RE = re.compile(
     r"\[\s*[A-Za-z0-9_().>-]+\s+(?:retain|release|autorelease)\s*\]"
 )
 RAW_GETENV_RE = re.compile(r"\b(?:std::)?getenv\s*\(")
+PP_IF_OPEN_RE = re.compile(r"^#\s*if(?:n?def)?\b")
+PP_ENDIF_RE = re.compile(r"^#\s*endif\b")
+INCLUDE_DIRECTIVE_RE = re.compile(r'^#\s*include\s+([<"][^>"]+[>"])')
 QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
 INCLUDE_DIRS_CALL_RE = re.compile(r"\binclude_directories\s*\((.*?)\)", re.S)
 PARENT_INC_ARG_RE = re.compile(r"""['"]\.\.(?:/\.\.)*(?:/src)?['"]""")
@@ -170,6 +173,29 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
     if path.suffix == ".c":
         if C_INC_HPP_RE.search(text):
             errors.append(f"{rel}: C source includes a '.hpp' header")
+
+    if rel.startswith(("src/", "include/")):
+        if_depth = 0
+        seen_includes: set[str] = set()
+        for lineno, line in enumerate(lines, start=1):
+            code = line.split("//", 1)[0].strip()
+            if PP_IF_OPEN_RE.match(code):
+                if_depth += 1
+                continue
+            if PP_ENDIF_RE.match(code):
+                if_depth = max(0, if_depth - 1)
+                continue
+            if if_depth > 0:
+                continue
+            inc_m = INCLUDE_DIRECTIVE_RE.match(code)
+            if not inc_m:
+                continue
+            inc_target = inc_m.group(1)
+            if inc_target[1:-1].endswith((".inc", ".inc.hpp", ".generated.h")):
+                continue
+            if inc_target in seen_includes:
+                errors.append(f"{rel}:{lineno}: duplicate top-level #include {inc_target}")
+            seen_includes.add(inc_target)
 
     if path.suffix in CPP_EXTS:
         if USING_NS_STD_RE.search(text):

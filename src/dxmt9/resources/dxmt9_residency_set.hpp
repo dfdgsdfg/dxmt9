@@ -1,7 +1,6 @@
 #pragma once
 
 #include "metal_base/dxmt9_objc_handle.hpp"
-#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <array>
 #include <atomic>

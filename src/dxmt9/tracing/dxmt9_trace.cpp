@@ -1,4 +1,5 @@
 #include "dxmt9_trace_internal.hpp"
+#include "log/log.hpp"
 
 namespace dxmt9::tracing {
 
@@ -29,8 +30,8 @@ std::atomic<uint64_t> traceOwnerRegistrationGeneration{0};
 namespace {
 
 void report_start_rejection(const char* reason, const char* detail = nullptr) noexcept {
-  std::fprintf(stderr, "dxmt9 tracing: session start rejected: %s%s%s\n",
-               reason ? reason : "unknown reason", detail ? ": " : "", detail ? detail : "");
+  dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-tracing", "session start rejected: %s%s%s",
+                    reason ? reason : "unknown reason", detail ? ": " : "", detail ? detail : "");
 }
 
 struct ThreadCache {

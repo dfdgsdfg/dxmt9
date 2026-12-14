@@ -20,7 +20,6 @@
 #include "dxmt9/device_c.h"
 #include "dxmt9/core_snapshots.hpp"
 #include "dxmt9/core.hpp"
-#include "dxmt9/core_snapshots.hpp"
 
 #include <algorithm>
 #include <array>

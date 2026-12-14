@@ -2,7 +2,6 @@
 
 #include "metal_base/dxmt9_objc_handle.hpp"
 #include "metal_base/dxmt9_metal4_recording.hpp"
-#include "metal_base/dxmt9_objc_handle.hpp"
 #include "resources/dxmt9_residency_set.hpp"
 
 #include <algorithm>

@@ -27,7 +27,6 @@
 
 #if DXMT9_BRIDGE_PERF_COUNTERS
 #include <array>
-#include <atomic>
 #include <chrono>
 #endif
 
