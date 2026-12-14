@@ -714,6 +714,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
       auto* owner = static_cast<const D9CDevice*>(ctx);
       return owner->directMetadataEpoch.load(std::memory_order_acquire);
     };
+    d->cachedDirectEncodeQueue = upper->directEncodeQueue();
     direct_wire::DirectQueryIssueAdapter query;
     query.userdata = d;
     query.isOcclusionQuery = [](void* ctx, std::uint64_t identity) noexcept -> bool {
@@ -741,10 +742,9 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
           auto& table = *owner->sharedQueryTable;
           auto* slot = &table.slots[q->sharedSlotIndex];
           auto* spin = &table.locks[q->sharedSlotIndex];
-          const auto runtimeUpper = owner->dev().upperDevice();
           const std::uint32_t devEpoch =
-              (runtimeUpper && runtimeUpper->directEncodeQueue())
-                  ? runtimeUpper->directEncodeQueue()->sharedProgressEpochFast()
+              owner->cachedDirectEncodeQueue
+                  ? owner->cachedDirectEncodeQueue->sharedProgressEpochFast()
                   : static_cast<std::uint32_t>(q->pollState->snapshot.issueDeviceEpoch);
           if (q->obj->type() == core::QueryType::Occlusion) {
             if (isBegin) {
@@ -785,7 +785,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             }
           } else if (q->obj->type() == core::QueryType::Timestamp && !isBegin) {
             const std::uint64_t endGen = ++q->unixEndGen;
-            auto tsRes = std::make_shared<query::TimestampResult>();
+            auto tsRes = q->acquireTimestampResult();
             q->obj->setTimestampResult(tsRes);
             while (spin->test_and_set(std::memory_order_acquire)) {
             }
@@ -812,7 +812,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             spin->clear(std::memory_order_release);
           }
         } else if (q->obj->type() == core::QueryType::Timestamp && !isBegin && out.ok) {
-          auto tsRes = std::make_shared<query::TimestampResult>();
+          auto tsRes = q->acquireTimestampResult();
           q->obj->setTimestampResult(tsRes);
           out.timestampResult = std::move(tsRes);
         }

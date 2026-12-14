@@ -403,6 +403,43 @@ void Initializer::enqueuePendingUploadUnlocked(Pool::StagingCopy staging) {
   }
 }
 
+Initializer::FlushCompletionSlot* Initializer::acquireFlushSlot() noexcept {
+  std::uint32_t mask = flushFreeMask_.load(std::memory_order_acquire);
+  while (mask != 0u) {
+    const unsigned idx = static_cast<unsigned>(__builtin_ctz(mask));
+    const std::uint32_t bit = 1u << idx;
+    if (flushFreeMask_.compare_exchange_weak(mask, mask & ~bit, std::memory_order_acq_rel,
+                                             std::memory_order_acquire)) {
+      auto& s = flushPool_[idx];
+      s.owner = this;
+      s.queue = queue_;
+      s.poolIndex = static_cast<std::int32_t>(idx);
+      s.uploads.clear();
+      s.status.reset();
+      return &s;
+    }
+  }
+  auto* heapSlot = std::make_unique<FlushCompletionSlot>().release();
+  heapSlot->owner = this;
+  heapSlot->queue = queue_;
+  heapSlot->poolIndex = -1;
+  return heapSlot;
+}
+
+void Initializer::releaseFlushSlot(FlushCompletionSlot* slot) noexcept {
+  if (!slot) return;
+  const std::int32_t idx = slot->poolIndex;
+  slot->uploads.clear();
+  slot->status.reset();
+  slot->owner = nullptr;
+  slot->queue = nullptr;
+  if (idx >= 0 && static_cast<std::size_t>(idx) < kFlushPoolSize) {
+    flushFreeMask_.fetch_or(1u << static_cast<unsigned>(idx), std::memory_order_release);
+  } else {
+    std::unique_ptr<FlushCompletionSlot>{slot};
+  }
+}
+
 Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   FlushResult result{};
   if (event_) {
@@ -438,12 +475,16 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   }
   const std::uint64_t value = nextEventValue_++;
   auto& residency = queue_->residencySet();
-  auto pinnedUploads = std::make_shared<std::vector<Pool::StagingCopy>>(std::move(pendingUploads_));
+  auto* compState = acquireFlushSlot();
+  compState->uploads.swap(pendingUploads_);
   pendingUploads_.clear();
   hasPendingUploads_.store(false, std::memory_order_release);
-  for (const auto& u : *pinnedUploads) {
+  for (const auto& u : compState->uploads) {
     if (u.stagingTexture.handle) {
       residency.addTransientAllocation(u.stagingTexture.handle);
+    }
+    if (u.stagingBuffer.handle) {
+      residency.addTransientAllocation(u.stagingBuffer.handle);
     }
     if (u.destIsHeapBacked && u.destHeap.handle) {
       residency.addAllocation(u.destHeap.handle);
@@ -451,7 +492,11 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
       residency.addAllocation(u.destTexture.handle);
     }
   }
-  auto statusAtom = std::make_shared<std::atomic<std::uint8_t>>(0u);
+  std::shared_ptr<std::atomic<std::uint8_t>> statusAtom;
+  if (queryTrackingEnabled_) {
+    statusAtom = std::make_shared<std::atomic<std::uint8_t>>(0u);
+    compState->status = statusAtom;
+  }
   bool ok = false;
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
@@ -467,10 +512,10 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
       std::vector<obj_handle_t> writtenDestTextures;
       std::vector<obj_handle_t> priorBlitWrittenTextures;
       std::vector<obj_handle_t> clearedTextures;
-      writtenDestTextures.reserve(pinnedUploads->size());
-      priorBlitWrittenTextures.reserve(pinnedUploads->size());
-      clearedTextures.reserve(pinnedUploads->size());
-      metal_direct::ScopedObjC<MTL4RenderPassDescriptor*> clearDesc;
+      writtenDestTextures.reserve(compState->uploads.size());
+      priorBlitWrittenTextures.reserve(compState->uploads.size());
+      clearedTextures.reserve(compState->uploads.size());
+      MTL4RenderPassDescriptor* clearDesc = nil;
 
       auto closeComputeIfOpen = [&]() {
         if (comp) {
@@ -482,7 +527,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
         }
       };
 
-      for (const auto& u : *pinnedUploads) {
+      for (const auto& u : compState->uploads) {
         if (!encodeOk) break;
         DXMT9_ASSERT(lifetime::pendingInitializerReferenceSafe(true, u.destTexture.handle != 0));
         const obj_handle_t destH = u.destTexture.handle;
@@ -494,7 +539,12 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
             break;
           }
           if (!clearDesc) {
-            clearDesc.reset([[MTL4RenderPassDescriptor alloc] init]);
+            if (!reusableClearDesc4_) {
+              reusableClearDesc4_ =
+                  metal_direct::adoptRetainedObjC<metal_base::Mtl4RenderPassDescTag>(
+                      [[MTL4RenderPassDescriptor alloc] init]);
+            }
+            clearDesc = metal_direct::objcGet<MTL4RenderPassDescriptor*>(reusableClearDesc4_);
             if (!clearDesc) {
               encodeOk = false;
               break;
@@ -507,17 +557,17 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
           const u32 sliceCount = std::max(1u, u.slice);
           for (u32 sl = 0u; sl < sliceCount && encodeOk; ++sl) {
             for (u32 mip = 0u; mip < mipCount && encodeOk; ++mip) {
-              MTLRenderPassColorAttachmentDescriptor* ca = clearDesc.get().colorAttachments[0];
+              MTLRenderPassColorAttachmentDescriptor* ca = clearDesc.colorAttachments[0];
               ca.texture = destMtlTex;
               ca.slice = sl;
               ca.level = mip;
               ca.loadAction = MTLLoadActionClear;
               ca.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
               ca.storeAction = MTLStoreActionStore;
-              clearDesc.get().renderTargetWidth = std::max(1u, u.width >> mip);
-              clearDesc.get().renderTargetHeight = std::max(1u, u.height >> mip);
+              clearDesc.renderTargetWidth = std::max(1u, u.width >> mip);
+              clearDesc.renderTargetHeight = std::max(1u, u.height >> mip);
               id<MTL4RenderCommandEncoder> renc =
-                  [cb4 renderCommandEncoderWithDescriptor:clearDesc.get()];
+                  [cb4 renderCommandEncoderWithDescriptor:clearDesc];
               if (!renc) {
                 encodeOk = false;
                 break;
@@ -579,6 +629,18 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
         }
         if (u.isGenerateMipmaps) {
           [comp generateMipmapsForTexture:metal_direct::mtlTexture(u.destTexture)];
+        } else if (u.stagingBuffer) {
+          const MTLSize size = MTLSizeMake(u.width, u.height, std::max(1u, u.depth));
+          [comp copyFromBuffer:metal_direct::mtlBuffer(
+                                   metal_base::MtlBufferRef{u.stagingBuffer.handle})
+                     sourceOffset:0
+                sourceBytesPerRow:u.stagingBytesPerRow
+              sourceBytesPerImage:u.stagingBytesPerImage
+                       sourceSize:size
+                        toTexture:metal_direct::mtlTexture(u.destTexture)
+                 destinationSlice:u.slice
+                 destinationLevel:u.mipLevel
+                destinationOrigin:origin];
         } else {
           const MTLSize size = MTLSizeMake(u.width, u.height, u.depth);
           [comp copyFromTexture:metal_direct::mtlTexture(
@@ -596,24 +658,22 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
       }
 
       closeComputeIfOpen();
-      clearDesc.reset();
+      if (clearDesc) {
+        clearDesc.colorAttachments[0].texture = nil;
+      }
 
       if (encodeOk) {
         queue_->commitResidencySetIfDirty();
-        struct InitializerFlushCompletion {
-          std::shared_ptr<std::vector<Pool::StagingCopy>> uploads;
-          std::shared_ptr<std::atomic<std::uint8_t>> status;
-          CommandQueue* queue = nullptr;
-        };
-        auto compState = std::make_unique<InitializerFlushCompletion>(
-            InitializerFlushCompletion{pinnedUploads, statusAtom, queue_});
         const auto onFlushDone = [](void* ud, bool cbOk, double, double) noexcept {
-          std::unique_ptr<InitializerFlushCompletion> st(
-              static_cast<InitializerFlushCompletion*>(ud));
+          auto* st = static_cast<FlushCompletionSlot*>(ud);
+          if (!st) return;
           auto& res = st->queue->residencySet();
-          for (const auto& u : *st->uploads) {
+          for (const auto& u : st->uploads) {
             if (u.stagingTexture.handle) {
               res.removeTransientAllocation(u.stagingTexture.handle);
+            }
+            if (u.stagingBuffer.handle) {
+              res.removeTransientAllocation(u.stagingBuffer.handle);
             }
             if (u.destIsHeapBacked && u.destHeap.handle) {
               res.removeAllocation(u.destHeap.handle);
@@ -621,30 +681,31 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
               res.removeAllocation(u.destTexture.handle);
             }
           }
-          st->uploads->clear();
-          st->status->store(cbOk ? 1u : 2u, std::memory_order_release);
+          if (st->status) {
+            st->status->store(cbOk ? 1u : 2u, std::memory_order_release);
+          }
+          st->owner->releaseFlushSlot(st);
         };
         const std::uint64_t submitted = m4->commitCommandBuffer(
             rec, kNullObjHandle, 0.0,
-            metal4::Metal4Context::CommitCompletionCallback{onFlushDone, compState.get()},
+            metal4::Metal4Context::CommitCompletionCallback{onFlushDone, compState},
             event_ ? event_.handle : kNullObjHandle, event_ ? value : 0u);
         ok = (submitted != 0u);
-        if (ok) {
-          (void)compState.release();
-        }
       } else {
         m4->abortCommandBuffer(rec);
       }
     }
   }
   if (!ok) {
-    for (const auto& u : *pinnedUploads) {
+    for (const auto& u : compState->uploads) {
       if (u.stagingTexture.handle) residency.removeTransientAllocation(u.stagingTexture.handle);
+      if (u.stagingBuffer.handle) residency.removeTransientAllocation(u.stagingBuffer.handle);
       if (u.destIsHeapBacked && u.destHeap.handle)
         residency.removeAllocation(u.destHeap.handle);
       else if (u.destTexture.handle)
         residency.removeAllocation(u.destTexture.handle);
     }
+    releaseFlushSlot(compState);
     if (queryTrackingEnabled_) {
       queryUploads_.fail();
       queue_->requestSchedulingStopLocked();

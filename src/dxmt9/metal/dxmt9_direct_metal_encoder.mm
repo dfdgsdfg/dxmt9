@@ -249,6 +249,32 @@ bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
           }
           [comp generateMipmapsForTexture:destMtlTex];
           cbHazardTracker_.recordActiveComputeBlit(destId, destId);
+        } else if (op.stagingBuffer) {
+          id<MTLBuffer> stagingMtl =
+              metal_direct::mtlBuffer(metal_base::MtlBufferRef{op.stagingBuffer.handle});
+          if (!stagingMtl) {
+            encodeOk = false;
+            break;
+          }
+          const auto blitPlan = cbHazardTracker_.planBlit(0u, destId,
+                                                          /*writeEverReadByGpu=*/true);
+          void* rawComp = ensureActiveComputeEncoder(blitPlan, 0u, destId);
+          id<MTL4ComputeCommandEncoder> comp =
+              metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
+          if (!comp) {
+            encodeOk = false;
+            break;
+          }
+          [comp copyFromBuffer:stagingMtl
+                     sourceOffset:0
+                sourceBytesPerRow:op.stagingBytesPerRow
+              sourceBytesPerImage:op.stagingBytesPerImage
+                       sourceSize:MTLSizeMake(op.width, op.height, std::max(1u, op.depth))
+                        toTexture:destMtlTex
+                 destinationSlice:op.slice
+                 destinationLevel:op.mipLevel
+                destinationOrigin:MTLOriginMake(0, 0, 0)];
+          cbHazardTracker_.recordActiveComputeBlit(0u, destId);
         } else if (op.stagingTexture) {
           id<MTLTexture> stagingMtl =
               metal_direct::mtlTexture(metal_base::MtlTextureRef{op.stagingTexture.handle});
@@ -664,6 +690,9 @@ void MetalDirectBackendOps::pinInlineStagingResidency(
   if (sc.stagingTexture.handle) {
     residency.addTransientAllocation(sc.stagingTexture.handle);
   }
+  if (sc.stagingBuffer.handle) {
+    residency.addTransientAllocation(sc.stagingBuffer.handle);
+  }
   if (sc.destIsHeapBacked && sc.destHeap.handle) {
     residency.addAllocation(sc.destHeap.handle);
   } else if (sc.destTexture.handle) {
@@ -676,6 +705,9 @@ void MetalDirectBackendOps::unpinInlineStagingResidency(
   for (const auto& sc : copies) {
     if (sc.stagingTexture.handle) {
       residency.removeTransientAllocation(sc.stagingTexture.handle);
+    }
+    if (sc.stagingBuffer.handle) {
+      residency.removeTransientAllocation(sc.stagingBuffer.handle);
     }
     if (sc.destIsHeapBacked && sc.destHeap.handle) {
       residency.removeAllocation(sc.destHeap.handle);

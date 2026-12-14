@@ -794,6 +794,61 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
   }
 
   id<MTLTexture> destMtlTex = metal_direct::mtlTexture(texture);
+  StagingCopy out;
+  out.destTexture = textureRef;
+  out.destHandle = handle;
+  // TLA+: ResourceLifetime!StageInitializerUpload / NoUseAfterFree.
+  // The initializer upload is outside the chunk seqId timeline, so its
+  // retained destination is the production owner represented by
+  // initializerState = "Pending" in the model.
+  DXMT9_ASSERT(lifetime::pendingInitializerReferenceSafe(true, out.destTexture.handle != 0));
+  out.mipLevel = mipLevel;
+  out.slice = slice;
+  out.width = mipWidth;
+  out.height = mipHeight;
+  out.depth = mipDepth;
+  out.destIsHeapBacked = isHeapBacked;
+  out.destHeap = heap;
+
+  // Prefer zero-swizzle UMA StorageModeShared MTLBuffer staging + GPU
+  // copyFromBuffer:toTexture: for all non-depth-stencil formats (eliminating
+  // transient MTLTexture allocation and CPU replaceRegion layout swizzling).
+  const auto dstFmt = static_cast<metal_base::PixelFormat>([destMtlTex pixelFormat]);
+  const bool isDepthOrStencil = dstFmt == metal_base::PixelFormat::Depth16Unorm ||
+                                dstFmt == metal_base::PixelFormat::Depth32Float ||
+                                dstFmt == metal_base::PixelFormat::Stencil8 ||
+                                dstFmt == metal_base::PixelFormat::Depth24Unorm_Stencil8 ||
+                                dstFmt == metal_base::PixelFormat::Depth32Float_Stencil8 ||
+                                dstFmt == metal_base::PixelFormat::X24_Stencil8 ||
+                                dstFmt == metal_base::PixelFormat::X32_Stencil8;
+  const bool canUseUmaBufferStaging = !isDepthOrStencil && pitch != 0u;
+  if (canUseUmaBufferStaging) {
+    const std::size_t rowCount = core::formatRowCount(desc.format, mipHeight);
+    const std::size_t requiredBytes = (desc.type == core::TextureType::Volume)
+                                          ? static_cast<std::size_t>(imagePitch) * mipDepth
+                                          : static_cast<std::size_t>(pitch) * rowCount;
+    const std::size_t allocBytes = std::max(requiredBytes, normalized.size());
+    void* bufPtr = nullptr;
+    auto stagingBuf = metal_direct::newBufferDirect(
+        device, allocBytes, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+        &bufPtr);
+    if (stagingBuf && bufPtr) {
+      perf::countMetalBuffer(allocBytes);
+      const std::size_t copyBytes = std::min(normalized.size(), allocBytes);
+      if (copyBytes != 0u) {
+        std::memcpy(bufPtr, normalized.data(), copyBytes);
+      }
+      if (copyBytes < allocBytes) {
+        std::memset(static_cast<std::uint8_t*>(bufPtr) + copyBytes, 0, allocBytes - copyBytes);
+      }
+      out.stagingBuffer = std::move(stagingBuf);
+      out.stagingBytesPerRow = pitch;
+      out.stagingBytesPerImage = uploadImagePitch;
+      result.staging = std::move(out);
+      return result;
+    }
+  }
+
   metal_base::TextureDesc stagingInfo{};
   stagingInfo.type = desc.type == core::TextureType::Volume ? metal_base::TextureType::Type3D
                                                             : metal_base::TextureType::Type2D;
@@ -830,32 +885,9 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
                      bytesPerRow:pitch
                    bytesPerImage:uploadImagePitch];
   }
-  StagingCopy out;
   out.stagingTexture = std::move(stagingTexture);
-  out.destTexture = textureRef;
-  out.destHandle = handle;
-  // TLA+: ResourceLifetime!StageInitializerUpload / NoUseAfterFree.
-  // The initializer upload is outside the chunk seqId timeline, so its
-  // retained destination is the production owner represented by
-  // initializerState = "Pending" in the model.
-  DXMT9_ASSERT(lifetime::pendingInitializerReferenceSafe(true, out.destTexture.handle != 0));
-  out.mipLevel = mipLevel;
-  out.slice = slice;
-  out.width = mipWidth;
-  out.height = mipHeight;
-  out.depth = mipDepth;
-  out.destIsHeapBacked = isHeapBacked;
-  out.destHeap = heap;
   result.staging = std::move(out);
   return result;
-}
-
-std::optional<Pool::StagingCopy> Pool::stageTextureUpload(
-    metal_base::MtlDeviceRef device, core::TextureHandle handle, u32 level, u32 width, u32 height,
-    u32 depth, u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount) {
-  return stageTextureUploadWithOutcome(device, handle, level, width, height, depth, pitch,
-                                       slicePitch, bytes, byteCount)
-      .staging;
 }
 
 void Pool::markTextureUse(core::Handle handle, u64 seqId) {

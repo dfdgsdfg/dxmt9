@@ -328,290 +328,6 @@ core::ChunkBufferBindingCaptureResult Pool::captureChunkBufferBindings(
                          : core::ChunkBufferBindingCaptureResult::Complete;
 }
 
-CapturedBufferSnapshotStatus Pool::validateCapturedBufferSnapshot(
-    core::Handle handle, const core::DrawBufferBindingSnapshot& snapshot) const noexcept {
-  if (!handle) {
-    return CapturedBufferSnapshotStatus::NotRequired;
-  }
-  auto status = CapturedBufferSnapshotStatus::Invalid;
-  bufferArena_.inspect(handle.value, [&](const BufferRecord& rec) {
-    if (!rec.hasVersionedBacking()) {
-      status = CapturedBufferSnapshotStatus::NotRequired;
-      return;
-    }
-    if (!snapshot.valid()) {
-      return;
-    }
-    for (const auto& entry : rec.renameRing) {
-      if (entry.buffer && entry.buffer.handle == snapshot.metalHandle &&
-          entry.subOffset == snapshot.baseOffset) {
-        status = CapturedBufferSnapshotStatus::Valid;
-        return;
-      }
-    }
-  });
-  return status;
-}
-
-core::DrawBufferBindingSnapshot Pool::snapshotBufferBinding(core::Handle handle) const noexcept {
-  return captureChunkBufferBinding(handle).snapshot;
-}
-
-BufferVersionObservation Pool::observeBufferVersion(core::Handle handle) const noexcept {
-  using Status = BufferVersionObservationStatus;
-  BufferVersionObservation observation;
-  if (!handle) return observation;
-  try {
-    observation.status = Status::MissingBuffer;
-    bufferArena_.inspect(handle.value, [&](const BufferRecord& record) {
-      if (!record.desc.size || record.desc.size > std::numeric_limits<std::size_t>::max() ||
-          !record.contentRevision) {
-        observation.status = Status::InvalidBacking;
-        return;
-      }
-      if (!record.buffer || !record.contents) {
-        observation.status = Status::BackingUnavailable;
-        return;
-      }
-      const bool versioned = record.hasVersionedBacking();
-      if (versioned) {
-        if (record.renameActiveIndex >= record.renameRing.size()) {
-          observation.status = Status::InvalidBacking;
-          return;
-        }
-        const auto& active = record.renameRing[record.renameActiveIndex];
-        if (!active.buffer || active.buffer.handle != record.buffer.handle || !active.contents ||
-            active.contents != record.contents) {
-          observation.status = Status::InvalidBacking;
-          return;
-        }
-      }
-      // Assign facts only after complete qualification; rejection exposes no
-      // partial logical identity/revision that could be mistaken for evidence.
-      observation = {
-          .status = Status::Valid,
-          .buffer = handle,
-          .byteSize = record.desc.size,
-          .contentRevision = record.contentRevision,
-          .hasVersionedBacking = versioned,
-          .currentBacking = {.metalHandle = record.buffer.handle, .byteSize = record.desc.size}};
-    });
-  } catch (...) {
-    observation = {.status = Status::InspectionFailed};
-  }
-  return observation;
-}
-
-namespace {
-
-BufferReadProofResult bufferReadRequestShape(const BufferReadProofRequest& request) noexcept {
-  if (!request.buffer || !request.sourceSequence ||
-      request.completedSequence >= request.sourceSequence || !request.limits.maxRanges ||
-      request.limits.maxRanges > std::numeric_limits<std::uint32_t>::max() ||
-      !request.limits.maxReadBytes ||
-      request.limits.maxReadBytes > std::numeric_limits<std::size_t>::max() ||
-      request.ranges.empty())
-    return {};
-  if (request.ranges.size() > request.limits.maxRanges)
-    return {.status = BufferReadProofStatus::CapacityExceeded};
-  return {.status = BufferReadProofStatus::Valid};
-}
-
-// These descriptors are synchronous lock-local borrows only. Neither a record
-// nor a contents pointer appears in any public proof result.
-struct ValidatedBufferRead {
-  BufferReadProofStatus status = BufferReadProofStatus::InvalidRequest;
-  std::uint32_t failedRange = std::numeric_limits<std::uint32_t>::max();
-  const std::uint8_t* actual = nullptr;
-  std::uint64_t bytes = 0u;
-};
-
-ValidatedBufferRead validateLockedBufferRead(const BufferReadProofRequest& request,
-                                             const BufferRecord& record) noexcept {
-  using Status = BufferReadProofStatus;
-  const auto reject = [](Status status,
-                         std::uint32_t range =
-                             std::numeric_limits<std::uint32_t>::max()) -> ValidatedBufferRead {
-    return {.status = status, .failedRange = range};
-  };
-  if (record.hasVersionedBacking() != request.snapshot.has_value())
-    return reject(Status::BackingRouteMismatch);
-  if (!record.desc.size || record.desc.size > std::numeric_limits<std::size_t>::max() ||
-      request.expectedBytes.size() != record.desc.size)
-    return reject(Status::InvalidExpectedExtent);
-  if (record.lastUsedSeqId < request.sourceSequence) return reject(Status::UnretainedBacking);
-  const std::uint8_t* actual = nullptr;
-  if (request.snapshot) {
-    const auto& snapshot = *request.snapshot;
-    if (!snapshot.valid() || snapshot.byteSize != record.desc.size || !snapshot.contentsAddress)
-      return reject(Status::InvalidSnapshot);
-    for (const auto& entry : record.renameRing) {
-      if (!entry.buffer || entry.buffer.handle != snapshot.metalHandle ||
-          entry.subOffset != snapshot.baseOffset)
-        continue;
-      if (!entry.contents ||
-          snapshot.contentsAddress !=
-              static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(entry.contents)))
-        return reject(Status::InvalidSnapshot);
-      if (entry.lastUsedSeqId < request.sourceSequence) return reject(Status::UnretainedBacking);
-      actual = static_cast<const std::uint8_t*>(entry.contents);
-      break;
-    }
-    if (!actual) return reject(Status::InvalidSnapshot);
-    // NOOVERWRITE can change this backing outside the old footprint.
-    // A current logical revision is not an old ring-entry content epoch.
-  } else {
-    if (!record.buffer || !record.contents) return reject(Status::BackingUnavailable);
-    actual = static_cast<const std::uint8_t*>(record.contents);
-  }
-  const auto actualAddress = reinterpret_cast<std::uintptr_t>(actual);
-  const auto expectedAddress = reinterpret_cast<std::uintptr_t>(request.expectedBytes.data());
-  if (!expectedAddress) return reject(Status::InvalidRequest);
-  if (record.desc.size - 1u > std::numeric_limits<std::uintptr_t>::max() - actualAddress ||
-      record.desc.size - 1u > std::numeric_limits<std::uintptr_t>::max() - expectedAddress)
-    return reject(Status::ArithmeticOverflow);
-  std::uint64_t total = 0u;
-  for (std::size_t index = 0u; index < request.ranges.size(); ++index) {
-    const auto range = request.ranges[index];
-    const auto failedRange = static_cast<std::uint32_t>(index);
-    if (!range.byteSize) return reject(Status::InvalidRequest, failedRange);
-    if (range.byteOffset > std::numeric_limits<std::uint64_t>::max() - range.byteSize ||
-        total > std::numeric_limits<std::uint64_t>::max() - range.byteSize)
-      return reject(Status::ArithmeticOverflow, failedRange);
-    if (range.byteOffset > record.desc.size || range.byteSize > record.desc.size - range.byteOffset)
-      return reject(Status::InvalidRange, failedRange);
-    total += range.byteSize;
-    if (total > request.limits.maxReadBytes) return reject(Status::CapacityExceeded, failedRange);
-  }
-  return {.status = Status::Valid, .actual = actual, .bytes = total};
-}
-
-BufferReadProofResult compareLockedBufferRead(const BufferReadProofRequest& request,
-                                              const ValidatedBufferRead& validated) noexcept {
-  if (validated.status != BufferReadProofStatus::Valid)
-    return {.status = validated.status, .failedRange = validated.failedRange};
-  for (std::size_t index = 0u; index < request.ranges.size(); ++index) {
-    const auto range = request.ranges[index];
-    const auto offset = static_cast<std::size_t>(range.byteOffset);
-    const auto bytes = static_cast<std::size_t>(range.byteSize);
-    if (std::memcmp(validated.actual + offset, request.expectedBytes.data() + offset, bytes) != 0)
-      return {.status = BufferReadProofStatus::ByteMismatch,
-              .failedRange = static_cast<std::uint32_t>(index)};
-  }
-  return {.status = BufferReadProofStatus::Valid,
-          .provedRanges = static_cast<std::uint32_t>(request.ranges.size()),
-          .provedBytes = validated.bytes};
-}
-
-}  // namespace
-
-BufferReadProofResult Pool::proveBufferReadFootprint(
-    const BufferReadProofRequest& request) const noexcept {
-  auto result = bufferReadRequestShape(request);
-  if (!result.proved()) return result;
-  try {
-    result = {.status = BufferReadProofStatus::MissingBuffer};
-    bufferArena_.inspect(request.buffer.value, [&](const BufferRecord& record) {
-      const auto validated = validateLockedBufferRead(request, record);
-      result = compareLockedBufferRead(request, validated);
-    });
-  } catch (...) {
-    result = {.status = BufferReadProofStatus::InspectionFailed};
-  }
-  return result;
-}
-
-BufferReadProofBatchResult Pool::proveBufferReadFootprints(
-    std::span<const BufferReadProofRequest> requests,
-    BufferReadProofBatchLimits limits) const noexcept {
-  using Status = BufferReadProofStatus;
-  const auto reject =
-      [](Status status, std::uint32_t request = std::numeric_limits<std::uint32_t>::max(),
-         std::uint32_t range =
-             std::numeric_limits<std::uint32_t>::max()) -> BufferReadProofBatchResult {
-    return {.status = status, .failedRequest = request, .failedRange = range};
-  };
-  if (requests.empty() || !limits.maxRequests ||
-      limits.maxRequests > kBufferReadProofBatchMaxRequests || !limits.maxRanges ||
-      limits.maxRanges > kBufferReadProofBatchMaxRanges || !limits.maxReadBytes ||
-      limits.maxReadBytes > std::numeric_limits<std::size_t>::max())
-    return {};
-  if (requests.size() > limits.maxRequests)
-    return reject(Status::CapacityExceeded, static_cast<std::uint32_t>(limits.maxRequests));
-
-  std::size_t totalRanges = 0u;
-  std::uint64_t totalBytes = 0u;
-  // Bound every aggregate dimension and arithmetic BEFORE any backing read or
-  // comparison. Physical extents/routes are then qualified as one transaction.
-  for (std::size_t index = 0u; index < requests.size(); ++index) {
-    const auto& request = requests[index];
-    const auto failedRequest = static_cast<std::uint32_t>(index);
-    const auto shape = bufferReadRequestShape(request);
-    if (!shape.proved()) return reject(shape.status, failedRequest, shape.failedRange);
-    if (request.sourceSequence != requests[0].sourceSequence ||
-        request.completedSequence != requests[0].completedSequence)
-      return reject(Status::InvalidRequest, failedRequest);
-    if (totalRanges > std::numeric_limits<std::size_t>::max() - request.ranges.size())
-      return reject(Status::ArithmeticOverflow, failedRequest);
-    const auto previousRanges = totalRanges;
-    totalRanges += request.ranges.size();
-    if (totalRanges > limits.maxRanges)
-      return reject(Status::CapacityExceeded, failedRequest,
-                    static_cast<std::uint32_t>(limits.maxRanges - previousRanges));
-    for (std::size_t rangeIndex = 0u; rangeIndex < request.ranges.size(); ++rangeIndex) {
-      const auto range = request.ranges[rangeIndex];
-      const auto failedRange = static_cast<std::uint32_t>(rangeIndex);
-      if (!range.byteSize) return reject(Status::InvalidRequest, failedRequest, failedRange);
-      if (range.byteOffset > std::numeric_limits<std::uint64_t>::max() - range.byteSize ||
-          totalBytes > std::numeric_limits<std::uint64_t>::max() - range.byteSize)
-        return reject(Status::ArithmeticOverflow, failedRequest, failedRange);
-      totalBytes += range.byteSize;
-      if (totalBytes > limits.maxReadBytes)
-        return reject(Status::CapacityExceeded, failedRequest, failedRange);
-    }
-  }
-
-  BufferReadProofBatchResult result;
-  try {
-    std::array<ValidatedBufferRead, kBufferReadProofBatchMaxRequests> validated{};
-    bufferArena_.inspectMany(
-        requests, [](const BufferReadProofRequest& request) { return request.buffer.value; },
-        [&](const BufferRecord* record, const BufferReadProofRequest& request, std::size_t index) {
-          const auto failedRequest = static_cast<std::uint32_t>(index);
-          if (!record) {
-            result = reject(Status::MissingBuffer, failedRequest);
-            return false;
-          }
-          validated[index] = validateLockedBufferRead(request, *record);
-          if (validated[index].status != Status::Valid) {
-            result = reject(validated[index].status, failedRequest, validated[index].failedRange);
-            return false;
-          }
-          return true;
-        },
-        [&]() {
-          // Every complete record/snapshot/range has passed before this phase.
-          // The SAME arena lock still excludes upload, rotation and reclaim.
-          for (std::size_t index = 0u; index < requests.size(); ++index) {
-            const auto compared = compareLockedBufferRead(requests[index], validated[index]);
-            if (!compared.proved()) {
-              result =
-                  reject(compared.status, static_cast<std::uint32_t>(index), compared.failedRange);
-              return false;
-            }
-          }
-          result = {.status = Status::Valid,
-                    .provedRequests = static_cast<std::uint32_t>(requests.size()),
-                    .provedRanges = static_cast<std::uint32_t>(totalRanges),
-                    .provedBytes = totalBytes};
-          return true;
-        });
-  } catch (...) {
-    result = reject(Status::InspectionFailed);
-  }
-  return result;
-}
-
 void Pool::markBufferUsesBatch(std::span<const core::Handle> handles, u64 seqId) {
   bufferArena_.updateManyMetadataShared(handles, [seqId](BufferRecord& rec) {
     [[maybe_unused]] const u64 logicalAfter = rec.lastUsedSeqId.stampUpper(seqId);
@@ -954,22 +670,37 @@ bool Pool::uploadBufferDataRange(metal_base::MtlDeviceRef device, u64 handleValu
                                  u64 completedSeqId) {
   (void)device;
   (void)completedSeqId;
-  // R-BACK-43.4/43.5 — in-place NOOVERWRITE / range upload writes `contents`
-  // without rotating `record.buffer` / `record.gpuAddress`, so we use
-  // `updateMetadata` (no `structureEpoch_` bump) to avoid flushing the encode
-  // thread's `HandleEncodeCache` on every dynamic range write.
+  // R-BACK-43.4/43.5 — in-place NOOVERWRITE / range upload into a UMA Shared
+  // `contents` buffer neither rotates `record.buffer` nor resizes `shadow`, so
+  // try a shared lock first (zero exclusive contention, zero epoch bump) and
+  // fall back to exclusive `updateMetadata` only for shadow-backed buffers.
   bool accepted = false;
+  bool needsShadowExclusive = false;
+  const bool foundShared =
+      bufferArena_.updateMetadataShared(handleValue, [&](BufferRecord& record) {
+        if (record.desc.pool != core::Pool::Default ||
+            (record.desc.usage & core::UsageDynamic) == 0u ||
+            record.desc.size > std::numeric_limits<std::size_t>::max() ||
+            offset > record.desc.size ||
+            byteCount > static_cast<std::size_t>(record.desc.size - offset) ||
+            (byteCount != 0u && bytes == nullptr)) {
+          return;
+        }
+        if (!record.contents) {
+          needsShadowExclusive = true;
+          return;
+        }
+        accepted = true;
+        ++record.contentRevision;
+        if (byteCount != 0u) {
+          auto* contents = static_cast<std::uint8_t*>(record.contents);
+          std::memcpy(contents + static_cast<std::size_t>(offset), bytes, byteCount);
+        }
+      });
+  if (!needsShadowExclusive) {
+    return foundShared && accepted;
+  }
   const bool found = bufferArena_.updateMetadata(handleValue, [&](BufferRecord& record) {
-    // This entry point is intentionally narrow. A range upload is valid for
-    // the D3D9 DEFAULT+DYNAMIC ring under two admitted contracts: the
-    // NOOVERWRITE contract, whose disjoint-range promise keeps the
-    // application-provided range disjoint from in-flight reads, and a DISCARD
-    // lock whose backing was already rotated at lock time (finalizeBufferMap,
-    // R-BACK-5.8), so a range write on the fresh backing is a strict subset of
-    // what the full-shadow path would write. This predicate does not itself
-    // inspect lock flags; the caller (Buffer::unlock) is what decides whether
-    // the range call is admitted. MANAGED and plain locks retain the
-    // full-shadow path above.
     if (record.desc.pool != core::Pool::Default || (record.desc.usage & core::UsageDynamic) == 0u ||
         record.desc.size > std::numeric_limits<std::size_t>::max() || offset > record.desc.size ||
         byteCount > static_cast<std::size_t>(record.desc.size - offset) ||
@@ -995,14 +726,6 @@ bool Pool::uploadBufferDataRange(metal_base::MtlDeviceRef device, u64 handleValu
     }
   });
   return found && accepted;
-}
-
-bool Pool::uploadBufferDataRanges(metal_base::MtlDeviceRef device,
-                                  std::span<const core::BufferRangeUploadSpec> ranges,
-                                  const std::uint8_t* data, std::size_t dataBytes,
-                                  u64 completedSeqId) {
-  return uploadBufferDataRangesImpl(device, ranges, data, dataBytes, completedSeqId, nullptr,
-                                    nullptr, nullptr);
 }
 
 bool Pool::enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 handleValue,
@@ -1197,138 +920,204 @@ bool Pool::uploadBufferDataRangesImpl(
     outOffloadCopies->reserve(ranges.size());
   }
   std::uint64_t offloadBytesAccum = 0u;
-  const bool ok =
-      bufferArena_.runExclusiveBatch(UploadLockOperation::Update, [&](auto&& findByHandle) -> bool {
-        for (const auto& r : ranges) {
-          const bool isDirectSlabSwitch = (r.flags & 4u) != 0u;
-          if (isDirectSlabSwitch) {
-            if (r.flags != 4u || r.size != 0u) {
-              return false;
-            }
-          } else if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset ||
-                     (r.size != 0u && data == nullptr) || (r.flags & ~1u) != 0u) {
-            return false;
-          }
-          auto* record = findByHandle(r.handleValue);
-          if (!record || record->desc.pool != core::Pool::Default ||
-              (record->desc.usage & core::UsageDynamic) == 0u ||
-              record->desc.size > std::numeric_limits<std::size_t>::max() ||
-              (!isDirectSlabSwitch &&
-               (r.dstOffset > record->desc.size ||
-                r.size > static_cast<std::size_t>(record->desc.size - r.dstOffset)))) {
-            return false;
-          }
-          if (isDirectSlabSwitch) {
-            if (r.srcOffset >= record->directRingSlabCount ||
-                r.srcOffset >= record->renameRing.size()) {
-              return false;
-            }
-          } else if ((r.flags & 1u) != 0u &&
-                     (!record->isDynamicRename || record->renameRing.empty())) {
-            return false;
-          }
+  bool allPureNoOverwrite = true;
+  for (const auto& r : ranges) {
+    if ((r.flags & (1u | 4u)) != 0u) {
+      allPureNoOverwrite = false;
+      break;
+    }
+  }
+  bool handledShared = false;
+  bool ok = false;
+  if (allPureNoOverwrite) {
+    bool needsExclusiveFallback = false;
+    ok = bufferArena_.runSharedBatch(UploadLockOperation::Update, [&](auto&& findByHandle) -> bool {
+      for (const auto& r : ranges) {
+        if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset ||
+            (r.size != 0u && data == nullptr) || (r.flags & ~1u) != 0u) {
+          return false;
         }
-        const u64 replayCompleted = replayWaterline_.completedWaterline();
-        for (const auto& r : ranges) {
-          auto* record = findByHandle(r.handleValue);
-          if (replayToken != 0u) {
-            record->lastReplaySeq.stampUpper(replayToken);
-          }
-          if ((r.flags & 4u) != 0u) {
-            record->renameActiveIndex = r.srcOffset;
-            auto& active = record->renameRing[record->renameActiveIndex];
-            if (replayToken != 0u) {
-              active.lastReplaySeq.stampUpper(replayToken);
-            }
-            record->buffer = active.buffer;
-            record->contents = active.contents;
-            record->gpuAddress = active.gpuAddress;
-            record->bufferSubOffset = active.subOffset;
-            ++record->contentRevision;
-            if (outOverrides && record->buffer) {
-              outOverrides->push_back(direct_wire::DirectBufferUploadOverride{
-                  .buffer = core::Handle{r.handleValue},
-                  .backingIdentity = record->buffer.handle,
-                  .gpuAddress = record->gpuAddress,
-                  .contentsAddress = static_cast<std::uint64_t>(
-                      reinterpret_cast<std::uintptr_t>(record->contents)),
-                  .offset = active.subOffset,
-                  .size = record->desc.size,
-                  .zeroCopyRing = true,
-                  .isDiscard = true,
-              });
-            }
-            continue;
-          }
-          if ((r.flags & 1u) != 0u) {
-            const auto sel = rotateBufferBacking(device, *record, completedSeqId, replayCompleted,
-                                                 residencySet_, &heapManager_);
-            if (sel == BufferBackingSelection::Fresh) {
-              freshAllocBytesSinceReclaim_.fetch_add(record->renameRing.back().allocatedBytes,
-                                                     std::memory_order_relaxed);
-              if (record->directRingSlabCount == 0u &&
-                  record->renameRing.size() > kRenameRingKeepMinSlots) {
-                noteTrimmableRenameBuffer(r.handleValue);
-              }
-            }
-            if (replayToken != 0u && record->renameActiveIndex < record->renameRing.size()) {
-              record->renameRing[record->renameActiveIndex].lastReplaySeq.stampUpper(replayToken);
-            }
-            if (outOverrides && record->buffer) {
-              outOverrides->push_back(direct_wire::DirectBufferUploadOverride{
-                  .buffer = core::Handle{r.handleValue},
-                  .backingIdentity = record->buffer.handle,
-                  .gpuAddress = record->gpuAddress,
-                  .contentsAddress = static_cast<std::uint64_t>(
-                      reinterpret_cast<std::uintptr_t>(record->contents)),
-                  .offset = 0u,
-                  .size = record->desc.size,
-                  .zeroCopyRing = false,
-              });
-            }
-          } else if (replayToken != 0u && record->renameActiveIndex < record->renameRing.size()) {
+        auto* record = findByHandle(r.handleValue);
+        if (!record || record->desc.pool != core::Pool::Default ||
+            (record->desc.usage & core::UsageDynamic) == 0u ||
+            record->desc.size > std::numeric_limits<std::size_t>::max() ||
+            r.dstOffset > record->desc.size ||
+            r.size > static_cast<std::size_t>(record->desc.size - r.dstOffset)) {
+          return false;
+        }
+        if (!record->contents || !record->buffer) {
+          needsExclusiveFallback = true;
+          return false;
+        }
+      }
+      for (const auto& r : ranges) {
+        auto* record = findByHandle(r.handleValue);
+        if (replayToken != 0u) {
+          record->lastReplaySeq.stampUpper(replayToken);
+          if (record->renameActiveIndex < record->renameRing.size()) {
             record->renameRing[record->renameActiveIndex].lastReplaySeq.stampUpper(replayToken);
           }
-          ++record->contentRevision;
-          const bool skipShadowMirror = record->contents != nullptr;
-          if (!skipShadowMirror &&
-              record->shadow.size() != static_cast<std::size_t>(record->desc.size)) {
-            record->shadow.resize(static_cast<std::size_t>(record->desc.size));
-          }
-          if (r.size == 0u) {
-            continue;
-          }
-          const auto dstOffset = static_cast<std::size_t>(r.dstOffset);
-          const auto* srcBytes = data + r.srcOffset;
-          if (skipShadowMirror && record->buffer) {
-            auto* contents = static_cast<std::uint8_t*>(record->contents);
-            if (outOffloadCopies) {
-              outOffloadCopies->push_back(direct_wire::DirectBufferUploadCopy{
-                  .dst = contents + dstOffset,
-                  .srcOffset = r.srcOffset,
-                  .size = r.size,
-              });
-              offloadBytesAccum += r.size;
-            } else {
-              unlockedCopies.push_back(UnlockedCopyTask{
-                  .backing = record->buffer,
-                  .dst = contents + dstOffset,
-                  .src = srcBytes,
-                  .size = r.size,
-              });
-            }
-            continue;
-          }
-          if (!skipShadowMirror) {
-            std::memcpy(record->shadow.data() + dstOffset, srcBytes, r.size);
-          }
-          if (record->contents) {
-            auto* contents = static_cast<std::uint8_t*>(record->contents);
-            std::memcpy(contents + dstOffset, srcBytes, r.size);
-          }
         }
-        return true;
-      });
+        ++record->contentRevision;
+        if (r.size == 0u) {
+          continue;
+        }
+        const auto dstOffset = static_cast<std::size_t>(r.dstOffset);
+        auto* contents = static_cast<std::uint8_t*>(record->contents);
+        if (outOffloadCopies) {
+          outOffloadCopies->push_back(direct_wire::DirectBufferUploadCopy{
+              .dst = contents + dstOffset,
+              .srcOffset = r.srcOffset,
+              .size = r.size,
+          });
+          offloadBytesAccum += r.size;
+        } else {
+          unlockedCopies.push_back(UnlockedCopyTask{
+              .backing = record->buffer,
+              .dst = contents + dstOffset,
+              .src = data + r.srcOffset,
+              .size = r.size,
+          });
+        }
+      }
+      return true;
+    });
+    handledShared = !needsExclusiveFallback;
+  }
+  if (!handledShared) {
+    ok = bufferArena_.runExclusiveBatch(
+        UploadLockOperation::Update, [&](auto&& findByHandle) -> bool {
+          for (const auto& r : ranges) {
+            const bool isDirectSlabSwitch = (r.flags & 4u) != 0u;
+            if (isDirectSlabSwitch) {
+              if (r.flags != 4u || r.size != 0u) {
+                return false;
+              }
+            } else if (r.srcOffset > dataBytes || r.size > dataBytes - r.srcOffset ||
+                       (r.size != 0u && data == nullptr) || (r.flags & ~1u) != 0u) {
+              return false;
+            }
+            auto* record = findByHandle(r.handleValue);
+            if (!record || record->desc.pool != core::Pool::Default ||
+                (record->desc.usage & core::UsageDynamic) == 0u ||
+                record->desc.size > std::numeric_limits<std::size_t>::max() ||
+                (!isDirectSlabSwitch &&
+                 (r.dstOffset > record->desc.size ||
+                  r.size > static_cast<std::size_t>(record->desc.size - r.dstOffset)))) {
+              return false;
+            }
+            if (isDirectSlabSwitch) {
+              if (r.srcOffset >= record->directRingSlabCount ||
+                  r.srcOffset >= record->renameRing.size()) {
+                return false;
+              }
+            } else if ((r.flags & 1u) != 0u &&
+                       (!record->isDynamicRename || record->renameRing.empty())) {
+              return false;
+            }
+          }
+          const u64 replayCompleted = replayWaterline_.completedWaterline();
+          for (const auto& r : ranges) {
+            auto* record = findByHandle(r.handleValue);
+            if (replayToken != 0u) {
+              record->lastReplaySeq.stampUpper(replayToken);
+            }
+            if ((r.flags & 4u) != 0u) {
+              record->renameActiveIndex = r.srcOffset;
+              auto& active = record->renameRing[record->renameActiveIndex];
+              if (replayToken != 0u) {
+                active.lastReplaySeq.stampUpper(replayToken);
+              }
+              record->buffer = active.buffer;
+              record->contents = active.contents;
+              record->gpuAddress = active.gpuAddress;
+              record->bufferSubOffset = active.subOffset;
+              ++record->contentRevision;
+              if (outOverrides && record->buffer) {
+                outOverrides->push_back(direct_wire::DirectBufferUploadOverride{
+                    .buffer = core::Handle{r.handleValue},
+                    .backingIdentity = record->buffer.handle,
+                    .gpuAddress = record->gpuAddress,
+                    .contentsAddress = static_cast<std::uint64_t>(
+                        reinterpret_cast<std::uintptr_t>(record->contents)),
+                    .offset = active.subOffset,
+                    .size = record->desc.size,
+                    .zeroCopyRing = true,
+                    .isDiscard = true,
+                });
+              }
+              continue;
+            }
+            if ((r.flags & 1u) != 0u) {
+              const auto sel = rotateBufferBacking(device, *record, completedSeqId, replayCompleted,
+                                                   residencySet_, &heapManager_);
+              if (sel == BufferBackingSelection::Fresh) {
+                freshAllocBytesSinceReclaim_.fetch_add(record->renameRing.back().allocatedBytes,
+                                                       std::memory_order_relaxed);
+                if (record->directRingSlabCount == 0u &&
+                    record->renameRing.size() > kRenameRingKeepMinSlots) {
+                  noteTrimmableRenameBuffer(r.handleValue);
+                }
+              }
+              if (replayToken != 0u && record->renameActiveIndex < record->renameRing.size()) {
+                record->renameRing[record->renameActiveIndex].lastReplaySeq.stampUpper(replayToken);
+              }
+              if (outOverrides && record->buffer) {
+                outOverrides->push_back(direct_wire::DirectBufferUploadOverride{
+                    .buffer = core::Handle{r.handleValue},
+                    .backingIdentity = record->buffer.handle,
+                    .gpuAddress = record->gpuAddress,
+                    .contentsAddress = static_cast<std::uint64_t>(
+                        reinterpret_cast<std::uintptr_t>(record->contents)),
+                    .offset = 0u,
+                    .size = record->desc.size,
+                    .zeroCopyRing = false,
+                });
+              }
+            } else if (replayToken != 0u && record->renameActiveIndex < record->renameRing.size()) {
+              record->renameRing[record->renameActiveIndex].lastReplaySeq.stampUpper(replayToken);
+            }
+            ++record->contentRevision;
+            const bool skipShadowMirror = record->contents != nullptr;
+            if (!skipShadowMirror &&
+                record->shadow.size() != static_cast<std::size_t>(record->desc.size)) {
+              record->shadow.resize(static_cast<std::size_t>(record->desc.size));
+            }
+            if (r.size == 0u) {
+              continue;
+            }
+            const auto dstOffset = static_cast<std::size_t>(r.dstOffset);
+            const auto* srcBytes = data + r.srcOffset;
+            if (skipShadowMirror && record->buffer) {
+              auto* contents = static_cast<std::uint8_t*>(record->contents);
+              if (outOffloadCopies) {
+                outOffloadCopies->push_back(direct_wire::DirectBufferUploadCopy{
+                    .dst = contents + dstOffset,
+                    .srcOffset = r.srcOffset,
+                    .size = r.size,
+                });
+                offloadBytesAccum += r.size;
+              } else {
+                unlockedCopies.push_back(UnlockedCopyTask{
+                    .backing = record->buffer,
+                    .dst = contents + dstOffset,
+                    .src = srcBytes,
+                    .size = r.size,
+                });
+              }
+              continue;
+            }
+            if (!skipShadowMirror) {
+              std::memcpy(record->shadow.data() + dstOffset, srcBytes, r.size);
+            }
+            if (record->contents) {
+              auto* contents = static_cast<std::uint8_t*>(record->contents);
+              std::memcpy(contents + dstOffset, srcBytes, r.size);
+            }
+          }
+          return true;
+        });
+  }
   if (!ok) {
     if (outOffloadCopies) {
       outOffloadCopies->clear();

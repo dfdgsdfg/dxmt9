@@ -156,7 +156,7 @@ struct ShaderVariantKey {
   // binds the slot-4 uniform. When clear, none of that is emitted or bound —
   // the MSL is byte-identical to the pre-MIPMAPLODBIAS plain-sample form, and
   // the common no-bias draw skips the per-draw slot-4 upload + bind. bias-on
-  // and bias-off draws therefore hash to distinct PSOs (mirrors tileFfpMode).
+  // and bias-off draws therefore hash to distinct PSOs.
   bool samplerLodBias = false;
   // Clean-room Direct AIR metallib backend (default ON; opt-out via
   // `DXMT9_SHADER_AIR_BACKEND=0`). Always partitions PSO & archive keys from MSL.
@@ -338,6 +338,7 @@ struct Entry {
 
 struct SourceLibraryEntry {
   std::shared_future<metal_base::MtlLibraryHandle> future;
+  u64 lastUsedTick = 0u;
 };
 
 using PipelineMap = std::unordered_map<ShaderVariantKey, Entry, ShaderVariantKeyHash>;
@@ -424,7 +425,9 @@ public:
   std::mutex mutex{};
   PipelineMap draw{};
   DrawProbeMap drawProbe{};
+  static constexpr std::size_t kMaxSourceLibraries = 2048u;
   SourceLibraryMap sourceLibraries{};
+  std::uint64_t sourceLibraryClock_ = 0u;
   PipelineMap fill{};
   PipelineMap stretch{};
   DepthMap depth{};

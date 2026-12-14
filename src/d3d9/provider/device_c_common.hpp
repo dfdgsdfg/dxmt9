@@ -229,11 +229,16 @@ struct D9CSharedCommandRingStorage {
   std::shared_ptr<void> memoryOwner;
 };
 
+namespace dxmt9::direct_wire {
+class DirectEncodeQueue;
+}
+
 struct D9CDevice {
   std::shared_ptr<dxmt9::core::Device> coreDev;
   std::atomic<uint32_t> refs{1};
   // Mock upper devices may omit the physical DirectWire queue.
   bool directWireEnabled = false;
+  dxmt9::direct_wire::DirectEncodeQueue* cachedDirectEncodeQueue = nullptr;
   std::atomic<std::uint64_t> directMetadataEpoch{1u};
   dxmt9::d3d9::DenseHandleMetadataTable<dxmt9::core::IndexType> directIndexTypes;
   dxmt9::d3d9::DenseHandleMetadataTable<std::uint32_t> directTextureLods;
@@ -684,6 +689,27 @@ struct D9CQuery {
   std::uint32_t sharedSlotIndex = D9C_SHARED_QUERY_INVALID_SLOT;
   std::uint64_t unixEndGen = 0u;
   bool sharedBeginBound = false;
+  static constexpr std::size_t kTimestampResultRingSize = 4u;
+  std::array<dxmt9::query::TimestampResultRef, kTimestampResultRingSize> timestampResultRing_{};
+  std::size_t timestampResultRingCursor_ = 0u;
+
+  dxmt9::query::TimestampResultRef acquireTimestampResult() {
+    for (std::size_t i = 0u; i < kTimestampResultRingSize; ++i) {
+      const std::size_t idx = (timestampResultRingCursor_ + i) % kTimestampResultRingSize;
+      auto& slot = timestampResultRing_[idx];
+      if (!slot) {
+        slot = std::make_shared<dxmt9::query::TimestampResult>();
+        timestampResultRingCursor_ = (idx + 1u) % kTimestampResultRingSize;
+        return slot;
+      }
+      if (slot.use_count() == 1 && slot->ready.load(std::memory_order_acquire)) {
+        slot->reset();
+        timestampResultRingCursor_ = (idx + 1u) % kTimestampResultRingSize;
+        return slot;
+      }
+    }
+    return std::make_shared<dxmt9::query::TimestampResult>();
+  }
 
   D9CQuery() = default;
 

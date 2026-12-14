@@ -65,10 +65,10 @@ void testFrameDeadline() {
 }
 
 void testHudFormattingAndThrottle() {
-  check(dxmt9::formatHudHeader("v0.2.0", true, false) == "dxmt9 v0.2.0 (Metal4/AIR)",
+  check(dxmt9::formatHudHeader("v0.2.0", true) == "dxmt9 v0.2.0 (Metal4/AIR)",
         "header must render AIR backend");
-  check(dxmt9::formatHudHeader("v0.2.0", false, true) == "dxmt9 v0.2.0 (Metal4/MSL+MetalFX)",
-        "header must render MSL+MetalFX");
+  check(dxmt9::formatHudHeader("v0.2.0", false) == "dxmt9 v0.2.0 (Metal4/MSL)",
+        "header must render MSL backend");
 
   dxmt9::HudFrameMetrics m{};
   m.frames = 10;

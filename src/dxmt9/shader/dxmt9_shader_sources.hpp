@@ -100,11 +100,6 @@ bool vsoutEmitFogFactor(const VSOutLayout& layout);
 bool vsoutEmitPointSize(const VSOutLayout& layout);
 
 // Direct constant-buffer slots shared by Metal 4 argument-table binding and emitted MSL.
-inline constexpr std::uint32_t kDirectVsConstsBindSlot = 0u;
-inline constexpr std::uint32_t kDirectPsConstsBindSlot = 0u;
-inline constexpr std::uint32_t kDirectFfpVsConstsBindSlot = 3u;
-inline constexpr std::uint32_t kDirectFfpPsConstsBindSlot = 3u;
-inline constexpr std::uint32_t kDirectVertexStreamBindSlot = 1u;
-inline constexpr std::uint32_t kDirectDrawVolatileBindSlot = 5u;
+// Direct buffer binding slots used by DXMT9 Metal 4 argument tables.
 
 }  // namespace dxmt9::shaders

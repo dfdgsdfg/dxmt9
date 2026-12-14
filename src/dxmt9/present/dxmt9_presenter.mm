@@ -203,7 +203,7 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t pr
   if (acquisition_.valid()) {
     const auto& cfg = util::runtimeConfig();
     hud_.initialize(cfg.hud, static_cast<util::HudDetailMode>(cfg.hudDetail), DXMT9_VERSION_STR,
-                    util::getenvFlagDefault("DXMT9_SHADER_AIR_BACKEND", true), false);
+                    util::getenvFlagDefault("DXMT9_SHADER_AIR_BACKEND", true));
   }
 }
 

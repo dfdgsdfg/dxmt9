@@ -1399,7 +1399,7 @@ public:
     D9CRect cs{}, cd{};
     if (src) cs = toR(*src);
     if (dst) cd = toR(*dst);
-    if (dirty != nullptr || !dev_) {
+    if (!dev_) {
       const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Present);
       if (FAILED(flushHr)) return flushHr;
       return hr32(dxmt9c_device_present(dev_, src ? &cs : nullptr, dst ? &cd : nullptr,

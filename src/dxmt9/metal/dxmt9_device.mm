@@ -234,19 +234,6 @@ public:
                                         rangeBytes.size(),
                                         /*completedSeqId=*/0u);
   }
-  bool uploadBufferDataRanges(std::span<const core::BufferRangeUploadSpec> ranges,
-                              std::span<const std::uint8_t> data) override {
-    bool hasDiscard = false;
-    for (const auto& r : ranges) {
-      if ((r.flags & 1u) != 0u) {
-        hasDiscard = true;
-        break;
-      }
-    }
-    const uint64_t completedSeqId = hasDiscard ? queue_.completedSeqIdAcquire() : 0u;
-    return queue_.pool().uploadBufferDataRanges(
-        metalDevice_, ranges, data.empty() ? nullptr : data.data(), data.size(), completedSeqId);
-  }
   bool wrapSharedMemoryAsMetalBuffer(void* pageAlignedPtr, std::size_t byteLength,
                                      WrappedSharedRingBuffer& out) override {
     out = {};

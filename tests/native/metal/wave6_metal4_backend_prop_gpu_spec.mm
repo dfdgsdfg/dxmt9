@@ -2096,6 +2096,176 @@ void testSuite13ManagedCoalesceBatchCommitBarriersAndTimestamps() {
   std::printf("PASS: wave6-suite13-managed-coalesce-commitopts-batch-barriers-and-counterheap\n");
 }
 
+// ============================================================================
+// Suite 14: Lock-Minimal NOOVERWRITE, UMA Buffer Texture Staging, Pooled
+//           Initializer Flush, and TimestampResult Ring Recycling
+// ============================================================================
+void testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing() {
+  id<MTLDevice> mtlDev = MTLCreateSystemDefaultDevice();
+  if (mtlDev) {
+    dxmt9::metal_base::MtlDeviceRef wmtDev =
+        dxmt9::metal_base::MtlDeviceRef::fromPtr((__bridge void*)mtlDev);
+    if (metal4::metal4SupportedOnDevice(wmtDev)) {
+      Fixture fx(/*enableMetal4=*/true);
+      auto& q = fx.upper()->queue();
+      check(q.metal4() != nullptr, "Suite 14 Metal 4 CommandQueue");
+
+      // 14a: Pure NOOVERWRITE prepareOffloadedBufferDataRanges & uploadBufferDataRange
+      // must NOT bump bufferArenaEpoch() while updating contentRevision and bytes.
+      {
+        core::BufferDesc bd{};
+        bd.size = 4096u;
+        bd.pool = core::Pool::Default;
+        bd.usage = core::UsageDynamic | core::UsageWriteOnly;
+        const auto bh = q.pool().createBuffer(wmtDev, bd);
+        check(bool(bh), "Suite 14a dynamic buffer creation");
+
+        const auto epochBefore = q.pool().bufferArenaEpoch();
+        const auto* brec = q.pool().findBuffer(bh.value);
+        check(brec != nullptr && brec->contents != nullptr, "Suite 14a UMA buffer");
+        const auto rev0 = brec->contentRevision.load();
+
+        std::array<std::uint8_t, 64> payload{};
+        payload.fill(0x5Cu);
+        check(q.pool().uploadBufferDataRange(wmtDev, bh.value, 128u, payload.data(), payload.size(),
+                                             0u),
+              "Suite 14a uploadBufferDataRange");
+        check(q.pool().bufferArenaEpoch() == epochBefore,
+              "Suite 14a uploadBufferDataRange must not bump bufferArenaEpoch");
+        check(brec->contentRevision.load() == rev0 + 1u,
+              "Suite 14a uploadBufferDataRange must bump contentRevision");
+
+        core::BufferRangeUploadSpec spec{};
+        spec.handleValue = bh.value;
+        spec.dstOffset = 256u;
+        spec.srcOffset = 0u;
+        spec.size = static_cast<std::uint32_t>(payload.size());
+        spec.flags = 0u;  // pure NOOVERWRITE
+        std::vector<direct_wire::DirectBufferUploadCopy> copies;
+        std::uint64_t offloadBytes = 0u;
+        check(q.pool().prepareOffloadedBufferDataRanges(
+                  wmtDev, std::span<const core::BufferRangeUploadSpec>(&spec, 1u), payload.data(),
+                  payload.size(), 0u, copies, offloadBytes, nullptr, 0u),
+              "Suite 14a pure NOOVERWRITE prepareOffloadedBufferDataRanges");
+        check(q.pool().bufferArenaEpoch() == epochBefore,
+              "Suite 14a pure NOOVERWRITE batch must not bump bufferArenaEpoch");
+        check(copies.size() == 1u && offloadBytes == payload.size(),
+              "Suite 14a offload copy queued");
+        check(brec->contentRevision.load() == rev0 + 2u,
+              "Suite 14a pure NOOVERWRITE batch must bump contentRevision");
+
+        // Now verify DISCARD DOES rotate & bump bufferArenaEpoch().
+        spec.flags = 1u;  // DISCARD
+        check(q.pool().prepareOffloadedBufferDataRanges(
+                  wmtDev, std::span<const core::BufferRangeUploadSpec>(&spec, 1u), payload.data(),
+                  payload.size(), 0u, copies, offloadBytes, nullptr, 0u),
+              "Suite 14a DISCARD prepareOffloadedBufferDataRanges");
+        check(q.pool().bufferArenaEpoch() > epochBefore,
+              "Suite 14a DISCARD rotation must bump bufferArenaEpoch");
+      }
+
+      // 14b: Non-depth-stencil forced staging uses UMA MTLBuffer (zero staging MTLTexture)
+      // and uploads bit-exact texels through Initializer::flushToWait() (20x pool stress).
+      {
+        core::TextureDesc td{};
+        td.type = core::TextureType::TwoD;
+        td.width = 8u;
+        td.height = 8u;
+        td.depth = 1u;
+        td.levels = 1u;
+        td.format = core::Format::A8R8G8B8;
+        td.pool = core::Pool::Default;
+        td.usage = core::UsageRenderTarget;
+        const auto th = q.pool().createTexture(wmtDev, q.limits(), td);
+        check(bool(th), "Suite 14b private RT texture creation");
+
+        std::array<std::uint8_t, 8u * 8u * 4u> srcPixels{};
+        for (std::size_t i = 0u; i < srcPixels.size(); ++i) {
+          srcPixels[i] = static_cast<std::uint8_t>((i * 19u + 7u) & 0xFFu);
+        }
+        const auto staged = q.pool().stageTextureUploadWithOutcome(
+            wmtDev, th, 0u, 8u, 8u, 1u, 32u, 256u, srcPixels.data(), srcPixels.size(),
+            /*forceStagingBlit=*/true);
+        check(staged.staging.has_value(), "Suite 14b staged result");
+        check(bool(staged.staging->stagingBuffer) && !staged.staging->stagingTexture,
+              "Suite 14b color staging must use UMA MTLBuffer (not transient MTLTexture)");
+
+        // Stress 20 consecutive Initializer flushes (> 16 pool slots) to verify
+        // lock-free FlushCompletionSlot recycling + cached reusableClearDesc4_.
+        for (std::uint32_t iter = 0u; iter < 20u; ++iter) {
+          q.initializeTextureZero(th);
+          srcPixels[0] = static_cast<std::uint8_t>(0x40u + iter);
+          q.uploadTextureLevel(th, 0u, 8u, 8u, 1u, 32u, 256u, srcPixels);
+          (void)q.flushInitializerUploads();
+        }
+        q.waitGpuIdleForTeardown();
+
+        // GPU readback to verify last uploaded pixels landed bit-exact via copyFromBuffer:.
+        const auto* trec = q.pool().findTexture(th.value);
+        check(trec != nullptr && bool(trec->texture), "Suite 14b findTexture");
+        void* rbPtr = nullptr;
+        auto rbBuf = metal_direct::newBufferDirect(
+            wmtDev, srcPixels.size(),
+            MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &rbPtr);
+        check(bool(rbBuf) && rbPtr != nullptr, "Suite 14b readback buffer");
+        ScopedResidencyPin pin(&q.residencySet());
+        pin.pin(rbBuf.handle);
+        q.commitResidencySetIfDirty();
+        auto cbRec = q.metal4()->beginCommandBuffer();
+        check(cbRec.valid(), "Suite 14b readback beginCommandBuffer");
+        if (@available(macOS 26.0, *)) {
+          id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)cbRec.commandBuffer;
+          id<MTL4ComputeCommandEncoder> comp = [cb4 computeCommandEncoder];
+          [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
+                           beforeStages:MTLStageBlit
+                      visibilityOptions:MTL4VisibilityOptionDevice];
+          [comp copyFromTexture:metal_direct::mtlTexture(trec->texture)
+                           sourceSlice:0
+                           sourceLevel:0
+                          sourceOrigin:MTLOriginMake(0, 0, 0)
+                            sourceSize:MTLSizeMake(8, 8, 1)
+                              toBuffer:metal_direct::mtlBuffer(
+                                           dxmt9::metal_base::MtlBufferRef{rbBuf.handle})
+                     destinationOffset:0
+                destinationBytesPerRow:32
+              destinationBytesPerImage:0];
+          [comp endEncoding];
+        }
+        const auto rbSeq = q.metal4()->commitCommandBuffer(cbRec, kNullObjHandle, 0.0, {});
+        check(rbSeq != 0u && q.metal4()->waitForSeq(rbSeq), "Suite 14b readback wait");
+        check(std::memcmp(rbPtr, srcPixels.data(), srcPixels.size()) == 0,
+              "Suite 14b GPU readback must match UMA buffer-staged pixels bit-for-bit");
+      }
+
+      q.waitGpuIdleForTeardown();
+    }
+  }
+
+  // 14c: D9CQuery 4-slot TimestampResult ring reuses published slots without heap churn.
+  {
+    D9CQuery qObj{};
+    std::array<query::TimestampResult*, 4> firstRound{};
+    for (std::size_t i = 0u; i < 4u; ++i) {
+      auto ref = qObj.acquireTimestampResult();
+      check(ref != nullptr && !ref->ready.load(), "Suite 14c initial slot fresh");
+      firstRound[i] = ref.get();
+      ref->publish(1000u + i, true);
+    }
+    // After all 4 refs go out of scope with ready==true, next 4 acquires MUST
+    // recycle the exact same 4 objects with reset state (0 heap allocations).
+    for (std::size_t i = 0u; i < 4u; ++i) {
+      auto ref = qObj.acquireTimestampResult();
+      check(ref != nullptr && ref.get() == firstRound[i],
+            "Suite 14c TimestampResult ring must recycle existing slot with zero heap alloc");
+      check(!ref->ready.load() && ref->timestampNs.load() == 0u && !ref->failed.load(),
+            "Suite 14c recycled TimestampResult must be cleanly reset");
+      ref->publish(2000u + i, true);
+    }
+  }
+
+  std::printf("PASS: wave6-suite14-nooverwrite-shared-lock-uma-tex-staging-and-query-ring\n");
+}
+
 }  // namespace
 
 int main() {
@@ -2113,7 +2283,8 @@ int main() {
     testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue();
     testSuite12TrackCMemoryAndPassClosure();
     testSuite13ManagedCoalesceBatchCommitBarriersAndTimestamps();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 13 SUITES PASSED\n");
+    testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 14 SUITES PASSED\n");
   }
   return 0;
 }

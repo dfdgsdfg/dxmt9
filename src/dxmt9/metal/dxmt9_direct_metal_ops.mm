@@ -1008,24 +1008,41 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   const auto fbPlan = cbHazardTracker_.planBlit(0u, handle.value,
                                                 /*writeEverReadByGpu=*/target.lastUsedSeqId != 0u);
   bool blitOk = false;
+  id<MTLBuffer> stagingBufMtl =
+      sc.stagingBuffer ? metal_direct::mtlBuffer(metal_base::MtlBufferRef{sc.stagingBuffer.handle})
+                       : nil;
   id<MTLTexture> stagingMtl =
-      metal_direct::mtlTexture(metal_base::MtlTextureRef{sc.stagingTexture.handle});
+      sc.stagingTexture
+          ? metal_direct::mtlTexture(metal_base::MtlTextureRef{sc.stagingTexture.handle})
+          : nil;
   id<MTLTexture> destMtl = metal_direct::mtlTexture(sc.destTexture);
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       void* rawComp = ensureActiveComputeEncoder(fbPlan, 0u, handle.value);
       id<MTL4ComputeCommandEncoder> comp =
           metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
-      if (comp) {
-        [comp copyFromTexture:stagingMtl
-                  sourceSlice:0
-                  sourceLevel:0
-                 sourceOrigin:MTLOriginMake(0, 0, 0)
-                   sourceSize:MTLSizeMake(sc.width, sc.height, sc.depth)
-                    toTexture:destMtl
-             destinationSlice:sc.slice
-             destinationLevel:sc.mipLevel
-            destinationOrigin:MTLOriginMake(0, 0, 0)];
+      if (comp && destMtl && (stagingBufMtl || stagingMtl)) {
+        if (stagingBufMtl) {
+          [comp copyFromBuffer:stagingBufMtl
+                     sourceOffset:0
+                sourceBytesPerRow:sc.stagingBytesPerRow
+              sourceBytesPerImage:sc.stagingBytesPerImage
+                       sourceSize:MTLSizeMake(sc.width, sc.height, std::max(1u, sc.depth))
+                        toTexture:destMtl
+                 destinationSlice:sc.slice
+                 destinationLevel:sc.mipLevel
+                destinationOrigin:MTLOriginMake(0, 0, 0)];
+        } else {
+          [comp copyFromTexture:stagingMtl
+                    sourceSlice:0
+                    sourceLevel:0
+                   sourceOrigin:MTLOriginMake(0, 0, 0)
+                     sourceSize:MTLSizeMake(sc.width, sc.height, sc.depth)
+                      toTexture:destMtl
+               destinationSlice:sc.slice
+               destinationLevel:sc.mipLevel
+              destinationOrigin:MTLOriginMake(0, 0, 0)];
+        }
         cbHazardTracker_.recordActiveComputeBlit(0u, handle.value);
         blitOk = true;
       }

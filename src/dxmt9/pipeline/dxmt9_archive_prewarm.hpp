@@ -23,38 +23,13 @@
 //   * Calls into the pre-existing perf::countPrewarm* counter slots.
 //
 // R-BACK-3.9 contract: device init must never block on archive I/O for a
-// successful `Full` prewarm. The blocking `MTLDevice.newBinaryArchive(url:)`
-// deserialize call — the actual cost the 125 MB 3DMark05 incident measured
-// (docs/perfomance/present-pacing/present-pacing-inline-const-delta.201.md)
-// — runs on a background thread started by beginAsyncFullLoad(). Until that
-// thread calls its completion callback, the archive handle passed to
-// pipeline-cache builders stays empty/falsy, which is already the existing
-// "compile fresh, no archive attach" fallback (dxmt9_pipeline_cache.cpp's
-// `if (archive && *archive)` guards) — no new code needed for the fallback
-// itself. `dxmt9::shaders::Archive` attaches the loaded archive from the
-// background thread once it completes; jobs whose archive-add step raced
-// the still-empty handle are queued via queueArchiveBackfill() and replayed
-// (their PSO recompiled, discarding the result — only the archive-add side
-// effect matters) once the archive attaches.
-//
-// Thread-safety note: MTLBinaryArchive is not documented thread-safe.
-// dxmt9::shaders::Archive serializes its own `ref_` writes behind a mutex;
-// `MTLBinaryArchive_serialize` / `addRenderPipelineFunctionsWithDescriptor:`
-// / `addComputePipelineFunctionsWithDescriptor:` are additionally serialized
-// in-process by a mutex in src/winemetal/unix/winemetal_private_api.mm since
-// multiple PSO-compile worker threads (dxmt9_pipeline_cache.cpp's
-// CompileQueue, 1-8 workers) can otherwise race those ObjC calls on the same
-// archive object. The ~50 pre-existing call sites that read
-// `*archive`/`archive->reference()` (a plain `metal_base::MtlArchiveHandle`
-// handle field) are NOT retrofitted with locking: `obj_handle_t` is a single
-// pointer-sized, naturally-aligned field, the empty→loaded transition happens
-// at most once per process, and the source object is independently retained
-// by the background thread before the attach assignment runs, so a reader
-// that observes the pre-attach (empty) state for one extra instant simply
-// takes the already-supported "no archive" branch — never a torn handle or a
-// use-after-free. This is a deliberate, documented micro-race accepted to
-// avoid refactoring every PSO-builder call site; see the R-BACK-3.9..3.11
-// commit message for the full trade-off discussion.
+// successful `Full` prewarm. Deserializing the Metal 4 `.metallib-archive`
+// runs on a background thread started by beginAsyncFullLoad(). Until that
+// thread calls its completion callback, the archive handle stays empty/falsy,
+// falling back cleanly to fresh MTL4Compiler compilation. Once loaded,
+// `dxmt9::shaders::Archive` attaches the MTL4Archive and rolling `.delta.0..3`
+// compaction persists new PSOs under `SerializerGate` (shared/exclusive R/W
+// lock) and cross-process POSIX `flock`.
 
 #include "metal_base/dxmt9_objc_handle.hpp"
 
@@ -136,10 +111,9 @@ std::string resolveArchivePath(metal_base::MtlDeviceRef device, Mode mode);
 // On a successful Full load it calls countPrewarmEntriesLoaded(),
 // countPrewarmLoadCpuTime(), and countArchiveBytes(). It never throws.
 //
-// Returns the loaded (or, on a classified corrupt/schema failure, the
-// empty-fallback) `MTL4Archive` reference produced by the
+// Returns the loaded `MTL4Archive` reference produced by the
 // classification probe itself — the probe already performs the real
-// `newBinaryArchive(path)` deserialize, so R-BACK-3.9's async caller
+// `loadMetal4Archive(device, path)` deserialize, so R-BACK-3.9's async caller
 // (beginAsyncFullLoad) reuses this single load instead of paying for a
 // second one. Mode::Disabled, Mode::Lazy, an empty path, a missing file,
 // or a lock_busy timeout all return an empty reference (caller treats
@@ -214,7 +188,7 @@ bool shouldCommitCompactedBase(const CompactionCommitInput& input) noexcept;
 std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept;
 
 // ---------------------------------------------------------------------
-// R-BACK-3.9 — async load orchestration + backfill queue.
+// R-BACK-3.9 — async load orchestration.
 // ---------------------------------------------------------------------
 
 // Begins the async Full-mode prewarm. Synchronously stat()s `archivePath`
@@ -222,30 +196,22 @@ std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept;
 // countPrewarmDemotedBySize(), logs one warning, and invokes `onAttach`
 // with an empty reference without spawning a thread (the demoted case
 // never attempts the expensive deserialize). Otherwise spawns and RETURNS
-// a joinable std::thread that calls run(device, archivePath, Mode::Full),
-// invokes `onAttach` with the result, then drains the backfill queue
-// (queueArchiveBackfill jobs are just re-run; their return value is
-// discarded, only the archive-add side effect matters). The caller
+// a joinable std::thread that calls run(device, archivePath, Mode::Full)
+// and invokes `onAttach` with the result. The caller
 // (dxmt9::shaders::Archive) owns the returned thread and MUST join() it
 // before the object that `onAttach` captures is destroyed — join()ing at
 // shutdown may block briefly on in-flight I/O, which is an accepted
 // trade-off (shutdown, not device-init, per R-BACK-3.9's scope).
 //
 // Sets archiveLoadInFlight() to true for the duration (from this call
-// until `onAttach` and the backfill drain complete), including the
-// synchronous demoted-by-size path so a compile that races a
-// same-instant demotion still queues for backfill rather than assuming
-// the (never coming) archive attach already happened.
+// until `onAttach` completes), including the synchronous demoted-by-size path.
 std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string archivePath,
                                std::function<void(metal_base::MtlArchiveHandle)> onAttach);
 
-// True while a beginAsyncFullLoad() call has not yet finished attaching
-// (including backfill drain). Process-scoped: dxmt9 hosts exactly one
-// shader archive per process, so this and queueArchiveBackfill() live
-// here rather than as per-Archive-instance state, letting the
-// pipeline-cache compile chokepoint (dxmt9_pipeline_cache.cpp
-// submitPipelineBuild) query it without needing a reference back to the
-// owning `shaders::Archive` object.
+// True while a beginAsyncFullLoad() call has not yet finished attaching.
+// Process-scoped: dxmt9 hosts one shader archive per device, letting
+// pipeline-cache workers query load state without needing a reference back to
+// the owning `shaders::Archive` object.
 bool archiveLoadInFlight() noexcept;
 // Bounded wait for an in-flight async archive load before triggering cold PSO
 // compilation on early startup draws. Returns immediately if no load is active.
