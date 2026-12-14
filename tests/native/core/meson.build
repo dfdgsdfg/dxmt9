@@ -15,7 +15,7 @@ test('dxmt9-query-poll-snapshot-spec', query_poll_snapshot_spec,
 core_device_lifecycle_spec = executable(
   'dxmt9-core-device-lifecycle-spec',
   'core_device_lifecycle_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -176,7 +176,7 @@ test('dxmt9-state-draw-transform-spec', state_draw_transform_spec,
 dod_state_format_spec = executable(
   'dxmt9-dod-state-format-spec',
   'dod_state_format_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
@@ -322,7 +322,7 @@ test('dxmt9-core-d3d9-device-validation-spec', core_d3d9_device_validation_spec,
 core_d3d9_recorder_lock_spec = executable(
   'dxmt9-core-d3d9-recorder-lock-spec',
   'core_d3d9_recorder_lock_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )

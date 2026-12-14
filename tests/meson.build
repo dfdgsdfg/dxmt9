@@ -47,11 +47,8 @@ if host_machine.system() == 'darwin'
 endif
 
 bash = find_program('bash', required: true)
-assert_perf_counters = find_program(
-  join_paths(meson.project_source_root(), 'scripts', 'check', 'assert_perf_counters.py'),
-  required: true,
-)
 
+dxmt9_native_test_support_inc = include_directories('native/support')
 dxmt9_native_test_support_lib = static_library(
   'dxmt9_native_test_support',
   files(
@@ -65,6 +62,7 @@ dxmt9_native_test_support_lib = static_library(
   ),
   include_directories: [
     dxmt9_inc,
+    dxmt9_native_test_support_inc,
     dxmt9_d3d9_root_inc,
     dxmt9_d3d9_wire_inc,
     dxmt9_runtime_root_inc,
@@ -74,6 +72,7 @@ dxmt9_native_test_support_lib = static_library(
 )
 dxmt9_dep = declare_dependency(
   link_with: dxmt9_native_test_support_lib,
+  include_directories: [dxmt9_native_test_support_inc],
   dependencies: [dxmt9_dep],
 )
 

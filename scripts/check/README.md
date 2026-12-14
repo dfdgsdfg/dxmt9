@@ -42,8 +42,6 @@ table `.inc` definitions (separate from build-time Meson bridge codegen in
   generation atomically replaces each distinct module, and
   `--verify-generation` exercises that separate-output path in a temporary
   directory. `verify_tla.sh` rejects either generated module when stale.
-- `assert_perf_counters.py` — fails when expected perf counter keys are
-  missing from a run JSON; intended to extend draw-uniforms coverage.
 - `audit_perf_counter_table.py` — text-based audit detecting fields added to
   the `Counters` struct that are never referenced from `kCounterTable`,
   preventing silent-miss regressions in `[dxmt9-perf]` output (test

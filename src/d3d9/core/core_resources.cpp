@@ -6,7 +6,7 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_device.hpp"
-#include "dxmt9/progress_predicates.hpp"
+#include "progress_predicates.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"

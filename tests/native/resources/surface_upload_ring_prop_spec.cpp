@@ -1,6 +1,6 @@
 #include "provider/device_c_common.hpp"
 #include "metal/dxmt9_direct_encode_queue.hpp"
-#include "dxmt9/com.hpp"
+#include "com.hpp"
 #include "dxmt9/core.hpp"
 
 #include <array>

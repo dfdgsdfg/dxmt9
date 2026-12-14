@@ -1,4 +1,4 @@
-#include "../common/conf-d3d9-fast-sanity.hpp"
+#include "conf-d3d9-fast-sanity.hpp"
 
 namespace {
 

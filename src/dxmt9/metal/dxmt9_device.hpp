@@ -9,7 +9,7 @@
 
 #include "metal_base/dxmt9_objc_handle.hpp"
 #include "dxmt9/core.hpp"
-#include "dxmt9/attachment_contents.hpp"
+#include "attachment_contents.hpp"
 #include "dxmt9_command_queue.hpp"
 #include "dxmt9_direct_wire_draw_adapter.hpp"
 #include "dxmt9_direct_wire_query_adapter.hpp"

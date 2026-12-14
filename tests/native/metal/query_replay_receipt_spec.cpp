@@ -1,4 +1,4 @@
-#include "dxmt9/query_replay_receipt.hpp"
+#include "metal/query_replay_receipt.hpp"
 
 #include <cstdint>
 #include <iostream>

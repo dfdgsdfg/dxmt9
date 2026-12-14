@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-#include "dxmt9/com.hpp"
+#include "com.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/winemetal.h"
 #include "provider/device_c_common.hpp"

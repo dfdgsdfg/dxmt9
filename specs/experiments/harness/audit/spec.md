@@ -231,7 +231,7 @@ All ten scripts named in §1 are wired into Meson somewhere in the
 | `audit_perf_counter_callsites.py` | `dxmt9-perf-counter-callsite-audit` | `tests/meson.build:147-149` | `is_parallel: false`. |
 | `audit_perf_docs_sources.py` | `dxmt9-perf-docs-source-audit` | `tests/meson.build:150-152` | `is_parallel: false`; no arguments passed, so CI always runs it in its default git-new-only scope (§2). |
 | `audit_winemetal_install_names.py` | `dxmt9-winemetal-install-name-audit` | `tests/meson.build:158-161` | `is_parallel: false`; `depends: dxmt9_winemetal_unix_install_name_fixup`. |
-| `assert_perf_counters.py` | `dxmt9-allocation-counter-spec` *(historical; `dxmt9-allocation-counter-spec` and `tests/native/backend/` were later retired)* | `tests/meson.build:50-52` (`find_program`), formerly `tests/native/backend/meson.build` (`test(...)`) | Wired via `find_program()` in `tests/meson.build` rather than `test(name, python3/bash, args: [script_path])`. |
+| `assert_perf_counters.py` *(retired)* | `dxmt9-allocation-counter-spec` *(historical; `dxmt9-allocation-counter-spec`, `tests/native/backend/`, and `assert_perf_counters.py` were retired)* | formerly `tests/meson.build` (`find_program`) and `tests/native/backend/meson.build` (`test(...)`) | Retired helper script originally wired via `find_program()` rather than `test(name, python3/bash, args: [script_path])`. |
 
 `scripts/check/README.md` describes validation and audit scripts under
 `scripts/check/` (mostly wired into `tests/scripts/meson.build`); historically
