@@ -92,7 +92,7 @@ public:
   HeapManager(const HeapManager&) = delete;
   HeapManager& operator=(const HeapManager&) = delete;
 
-  // Bind to the queue's WMT device + cached unified-memory probe and shared
+  // Bind to the queue's Metal device + cached unified-memory probe and shared
   // Metal 4 queue-wide MTLResidencySet.
   void init(metal_base::MtlDeviceRef device, bool hasUnifiedMemory,
             ResidencySetTracker* sharedResidency = nullptr) noexcept;

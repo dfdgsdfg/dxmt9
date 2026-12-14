@@ -4,8 +4,8 @@
 //
 // The COM factory, D3D9 device, and swap chains are **consumers** of this
 // object: Factory(std::unique_ptr<Device>) takes ownership; child D3D9 objects
-// hold a shared_ptr to it. The Device owns the WMT Metal device, the command
-// queue, and the backend implementation (built around WMT wrappers).
+// hold a shared_ptr to it. The Device owns the retained Metal device, the
+// command queue, and the Metal 4 backend implementation.
 
 #include "metal_base/dxmt9_objc_handle.hpp"
 #include "dxmt9/core.hpp"
@@ -54,7 +54,7 @@ class Device {
 public:
   virtual ~Device() = default;
 
-  // The retained WMT Metal device.
+  // The retained Metal device.
   virtual metal_base::MtlDeviceRef wmtDevice() { return metal_base::MtlDeviceRef{kNullObjHandle}; }
 
   // The upper-runtime CommandQueue (owns the MTL4CommandQueue handle).

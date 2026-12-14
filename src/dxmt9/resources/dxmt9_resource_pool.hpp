@@ -1323,14 +1323,14 @@ public:
                               metal_base::MtlBufferHandle& outBuffer, u64& outSubOffset,
                               std::shared_ptr<std::atomic<u32>>& outPendingCounter);
 
-  // Allocate a new buffer record (shared-mode WMT buffer + shadow).
-  // Pool::Scratch / Pool::SystemMem skip the WMT allocation.
+  // Allocate a new buffer record (shared-mode Metal buffer + shadow).
+  // Pool::Scratch / Pool::SystemMem skip the Metal buffer allocation.
   core::BufferHandle createBuffer(metal_base::MtlDeviceRef device, const core::BufferDesc& desc);
   bool exportSharedBuffer(core::BufferHandle handle, SharedBufferBacking& out) const;
   core::BufferHandle importSharedBuffer(const core::BufferDesc& desc,
                                         const SharedBufferBacking& backing);
 
-  // Allocate a new texture record. WMT texture is created for non-system
+  // Allocate a new texture record. A Metal texture is created for non-system
   // pools; pixel format + storage mode derived from the device limits.
   core::TextureHandle createTexture(metal_base::MtlDeviceRef device,
                                     const core::BackendLimits& limits,
@@ -1351,7 +1351,7 @@ public:
 
   // Create a surface record that aliases an existing texture's mip level.
   // If the surface covers the full level-0 of the parent, it references the
-  // texture directly; otherwise a WMT texture view is created.
+  // texture directly; otherwise a Metal texture view is created.
   core::SurfaceHandle createSurfaceForTexture(core::TextureHandle textureHandle, u32 level,
                                               const core::SurfaceDesc& desc);
   bool promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,

@@ -103,7 +103,7 @@ std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core:
       return std::nullopt;
     case core::Pool::SystemMem:
     case core::Pool::Scratch:
-      // SystemMem / Scratch never allocate WMT textures (Pool::createTexture
+      // SystemMem / Scratch never allocate Metal textures (Pool::createTexture
       // skips the device.newTexture call), so heap-eligibility doesn't
       // apply.
       return std::nullopt;

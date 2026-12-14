@@ -371,7 +371,7 @@ public:
   StageShaderCacheStats stageCacheStatsForTest() const noexcept;
 
   // Look up or construct the depth/stencil state for a given D3D9 key.
-  // Thread-safe; builds the WMT state object under `mutex`.
+  // Thread-safe; builds the Metal state object under `mutex`.
   metal_base::MtlDepthStencilHandle depthStencilStateFor(metal_base::MtlDeviceRef& device,
                                                          const DepthStencilKey& key);
 

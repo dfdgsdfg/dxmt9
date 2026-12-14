@@ -34,9 +34,10 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
 - Do not rely on C++26-only library features that are unavailable across both
   toolchains (such as `std::execution`, `<inplace_vector>`, or
   `__cpp_lib_hardened_preconditions`).
-- The current baseline uses `warning_level=2`, effectively `-Wall -Wextra` on the
-  native build. Warnings should be treated as real review issues even though
-  `werror` is not enabled by default.
+- The baseline uses `warning_level=2` (`-Wall -Wextra`) and
+  `-Ddxmt9_werror=true` by default on dxmt9 targets (kept separate from Meson's
+  built-in `werror` so third-party subprojects are unaffected). Warnings should
+  be treated as compilation errors.
 - `.editorconfig`, `.clang-format` (diff-only via `git clang-format --diff` or
   `mise run lint:format-diff`), `.clang-format-ignore`, `.git-blame-ignore-revs`,
   `.clang-tidy` (`mise run lint:tidy`), and `scripts/check/audit_code_style.py`
@@ -89,12 +90,12 @@ conventions, not feature requirements; durable behavior belongs in `specs/`.
 | **Types, `enum class`, concepts, template params** | `PascalCase` | `CommandQueue`, `PresentInterval`, `ReadableBuffer`, `typename Value` |
 | **`enum class` enumerators** | `PascalCase` | `PresentInterval::Immediate` |
 | **Functions, methods, local variables** | `camelCase` | `validateRecordHeader`, `completedSeqId` |
-| **Public `struct` fields (POD / value)** | bare `camelCase` | `offset`, `stride` (preserve existing `snake_case` in `src/winemetal/winemetal.h` structs) |
+| **Public `struct` fields (POD / value)** | bare `camelCase` | `offset`, `stride` (wire structs in `include/dxmt9/device_c.h` and `src/winemetal/winemetal_unix_schema.h` follow their C ABI layout) |
 | **Non-public `class` data members** | `trailing_` | `residencySet_`, `device_` (do not introduce new `m_` prefixes) |
 | **`constexpr` constants** | `kPascalCase` | `kDefaultFrameLatency` |
 | **File-local statics / globals** | `camelCase` | Prefer function-local `static const` over mutable globals; avoid new `g*` prefixes |
-| **C ABI / bridge symbols** | `snake_case` + prefix | Functions `dxmt9c_*` (public C ABI) / `dxmt9p_*` (provider); types/macros `D9C*` / `D9C_*` (`include/dxmt9/device_c.h`) or `WMT*` (`src/winemetal/winemetal.h`) |
-| **Preprocessor macros** | `ALL_CAPS` + prefix | `DXMT9_*` (or `D9C_*` / `WMT_*` in C ABI headers) to avoid global collisions |
+| **C ABI / bridge symbols** | `snake_case` + prefix | Functions `dxmt9c_*` (public C ABI) / `dxmt9p_*` (provider); types/macros `D9C*` / `D9C_*` (`include/dxmt9/device_c.h`) |
+| **Preprocessor macros** | `ALL_CAPS` + prefix | `DXMT9_*` (or `D9C_*` in C ABI headers) to avoid global collisions |
 
 - **ABI and platform exceptions:** COM interface overrides (`IDirect3DDevice9Ex::DrawPrimitive`, `SetRenderState`, etc.) and Win32/D3D9 wire constants (`D3DRS_*`, `D3DFMT_*`) keep their Win32 spelling. Metal/Foundation selectors and Wine/C bridge entry points keep Apple/Wine spellings.
 - **Tracing & observation domains:** `src/dxmt9/tracing/` and `src/dxmt9/observations/` intentionally use `snake_case` for functions, locals, and event/metric fields so C++ symbols align 1:1 with Perfetto / trace-schema field names; keep new code in those two domains internally consistent in `snake_case`.
@@ -154,8 +155,8 @@ ABI constraints of each layer:
 
 | Tier | Scope | Allowed & Preferred Idioms |
 |---|---|---|
-| **Tier 1 — ABI / Wire / Hot DOD** | `include/dxmt9/*.h`, `src/d3d9/d3d9_pe_device*`, `src/dxmt9/metal/dxmt9_direct_metal_draw.mm`, queues/rings | POD / flat arrays, `std::array`, `std::span`, explicit tag enums, no exceptions, no per-draw heap allocation, simple indexed/span loops (avoid `std::ranges` view pipelines and wide `std::variant` dispatch in hot draw/encode loops). |
-| **Tier 2 — Domain / Shader IR / Core / Validation** | `src/dxmt9/dxmt9_shader_*`, `src/d3d9/core_*`, validators, state transitions, diagnostics | Rust-inspired zero-cost Safe C++23: `const` by default, non-owning `std::span` / `std::string_view`, owned `std::unique_ptr` + `std::move`, `std::optional`, `std::expected<T, E>` (preferred over exceptions once `cpp_std=c++23` is enabled), `std::variant` + `std::visit` (`Overloaded`) for closed sum types outside wire/hot loops, `concept` / `requires` for template contracts, and shallow `std::ranges` / `std::views` pipelines in cold/IR/test paths. |
+| **Tier 1 — ABI / Wire / Hot DOD** | `include/dxmt9/*.h`, `src/d3d9/pe/d3d9_pe_device*`, `src/dxmt9/metal/dxmt9_direct_metal_draw.mm`, queues/rings | POD / flat arrays, `std::array`, `std::span`, explicit tag enums, no exceptions, no per-draw heap allocation, simple indexed/span loops (avoid `std::ranges` view pipelines and wide `std::variant` dispatch in hot draw/encode loops). |
+| **Tier 2 — Domain / Shader IR / Core / Validation** | `src/dxmt9/shader/dxmt9_shader_*`, `src/d3d9/core/core_*`, validators, state transitions, diagnostics | Rust-inspired zero-cost Safe C++23: `const` by default, non-owning `std::span` / `std::string_view`, owned `std::unique_ptr` + `std::move`, `std::optional`, `std::expected<T, E>` (preferred over exceptions once `cpp_std=c++23` is enabled), `std::variant` + `std::visit` (`Overloaded`) for closed sum types outside wire/hot loops, `concept` / `requires` for template contracts, and shallow `std::ranges` / `std::views` pipelines in cold/IR/test paths. |
 | **Tier 3 — Concurrency & TLA+-Verified Pipelines** | `specs/verification/tla/` models and their bound rings, queues, waterlines, and presenter | Preserve direct 1:1 correspondence between TLA+ models and lock-free rings, sequence-ID waterlines, and presenter boundaries; do not replace them with generic async frameworks or `std::execution`. |
 
 ### Algebraic Data Types (ADTs)
