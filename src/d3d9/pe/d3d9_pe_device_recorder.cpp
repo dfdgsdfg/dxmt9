@@ -998,7 +998,7 @@ void D3D9DeviceImpl::ensureDirectRingSlotAttachedLocked() noexcept {
       semanticOwner->hasDirectRingSlot()) {
     return;
   }
-  if (!recorderState_.commandChunkNegotiated || dxmt9PeRecorderFaultsEnabled()) {
+  if (!dev_ || dxmt9PeRecorderFaultsEnabled()) {
     return;
   }
   ensureSharedCommandRingInitializedLocked();
@@ -1026,7 +1026,7 @@ HRESULT D3D9DeviceImpl::maybeEmitInStreamSharedUploadRangesLocked(
   auto& stagedRanges = state.peStagedUploadRanges;
   if (stagedRanges.empty()) return S_OK;
   auto* const semanticOwner = semanticBatchOwner();
-  if (!semanticOwner || !state.sharedUploadRingActive || !recorderState_.commandChunkNegotiated ||
+  if (!semanticOwner || !state.sharedUploadRingActive || !dev_ ||
       recorderState_.stateBlockTransaction.isPoisoned() ||
       recorderState_.chunkTransaction.poisoned() || recorderState_.chunkTransaction.retryable() ||
       dxmt9PeRecorderFaultsEnabled() || state.sourceOrdinalHint != 0u) {
@@ -1161,7 +1161,7 @@ bool D3D9DeviceImpl::TryAcquireStagedDynamicForChild(const dxmt9::d3d9::pe::Buff
   }
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  if (!recorderState_.commandChunkNegotiated) {
+  if (!dev_) {
     return false;
   }
   auto& state = *semanticRecorderState_;
@@ -1279,9 +1279,6 @@ bool D3D9DeviceImpl::QueryDirectRingCommandSeqsForChild(
     return false;
   }
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
-  if (!recorderState_.commandChunkNegotiated) {
-    return false;
-  }
   auto& state = *semanticRecorderState_;
   ensureSharedCommandRingInitializedLocked();
   ensureSharedUploadRingInitializedLocked();
@@ -1328,8 +1325,7 @@ bool D3D9DeviceImpl::TryAcquirePeTextureUmaUploadForChild(std::uint32_t byteSize
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   auto* const semanticOwner = semanticBatchOwner();
-  if (!semanticOwner || !recorderState_.commandChunkNegotiated ||
-      recorderState_.stateBlockTransaction.isPoisoned() ||
+  if (!semanticOwner || !dev_ || recorderState_.stateBlockTransaction.isPoisoned() ||
       recorderState_.chunkTransaction.poisoned() || recorderState_.chunkTransaction.retryable() ||
       dxmt9PeRecorderFaultsEnabled() || semanticRecorderState_->sourceOrdinalHint != 0u) {
     return false;
@@ -1604,7 +1600,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
       return D3DERR_DEVICELOST;
     }
   }
-  if (!recorderState_.commandChunkNegotiated) {
+  if (!dev_) {
     return D3DERR_NOTAVAILABLE;
   }
   const bool settlingCapacityPost = reason == PeRecorderFlushReason::CapacityPost;
@@ -1668,13 +1664,33 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
         auto* hdr = sr->sharedCommandRingHeader;
         const std::uint32_t idx = static_cast<std::uint32_t>(sr->sharedCommandRingSeqToken %
                                                              sr->sharedCommandRingSlotCount);
-        if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) != 0u &&
-            sr->sharedCommandRingSeqToken > __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE)) {
-          const D9CCommandChunkProducerIdentity dummyId{};
-          (void)dxmt9c_device_commit_shared_command_slot(dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 1u,
-                                                         &dummyId);
+        // Wait for the encode worker to release this slot (state 2 -> 0) rather
+        // than silently spilling into a ~20 MiB local WoW64 buffer + slab copy.
+        if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) != 0u) {
+          if (sr->sharedCommandRingSeqToken >
+                  __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) ||
+              __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) != 0u) {
+            const D9CCommandChunkProducerIdentity dummyId{};
+            (void)dxmt9c_device_commit_shared_command_slot(dev_, D9C_SHARED_COMMAND_RING_DOORBELL,
+                                                           1u, &dummyId);
+          }
+          for (std::uint32_t spin = 0u;
+               __atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) != 0u &&
+               __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u;
+               ++spin) {
+            if (spin < 64u) {
+#if defined(__i386__) || defined(__x86_64__)
+              __builtin_ia32_pause();
+#endif
+            } else if (spin < 2048u) {
+              SwitchToThread();
+            } else {
+              Sleep(1u);
+            }
+          }
         }
-        if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) == 0u) {
+        if (__atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) == 0u &&
+            __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u) {
           std::byte* slotPtr = reinterpret_cast<std::byte*>(sr->sharedCommandRingData +
                                                             static_cast<std::size_t>(idx) *
                                                                 sr->sharedCommandRingSlotCapacity);
@@ -2063,8 +2079,8 @@ HRESULT D3D9DeviceImpl::appendDrawRecordFast(dxmt9::d3d9::pe::PeSemanticProducer
     if (FAILED(uploadHr)) return uploadHr;
   }
 
-  if (!recorderState_.stateBlockTransaction.isPoisoned() && recorderState_.commandChunkNegotiated &&
-      !faultsEnabled && semanticRecorderState_ != nullptr && semanticOwner != nullptr &&
+  if (!recorderState_.stateBlockTransaction.isPoisoned() && dev_ != nullptr && !faultsEnabled &&
+      semanticRecorderState_ != nullptr && semanticOwner != nullptr &&
       !recorderState_.chunkTransaction.retryable()) {
     const std::uint32_t vsFloatLimit = semanticRecorderState_->boundVsMaxConstF;
     const std::uint32_t psFloatLimit = semanticRecorderState_->boundPsMaxConstF;

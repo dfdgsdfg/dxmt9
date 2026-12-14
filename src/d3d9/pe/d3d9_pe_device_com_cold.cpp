@@ -147,34 +147,6 @@ D3D9DeviceImpl::D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapt
   presentationContext_.device = this;
   shaderDeclarationContext_.device = this;
   if (dev_) {
-    D9CCommandChunkNegotiation negotiation{};
-    negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
-    negotiation.pePreferredVersion = D9C_COMMAND_CHUNK_VERSION;
-    negotiation.peSupportedTransports = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
-    negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
-    const HRESULT negotiationHr = hr32(dxmt9c_device_negotiate_command_chunk(dev_, &negotiation));
-    recorderState_.commandChunkNegotiated =
-        SUCCEEDED(negotiationHr) && negotiation.selectedVersion == D9C_COMMAND_CHUNK_VERSION &&
-        negotiation.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
-    if (recorderState_.commandChunkNegotiated) {
-      recorderState_.commandChunkTransport =
-          static_cast<std::uint8_t>(negotiation.selectedTransport);
-    }
-    if (recorderState_.commandChunkNegotiated) {
-      dxmt9DeviceInfoLog(
-          "command chunk negotiation selected canonical transport=0x%x pe_caps=0x%x unix_caps=0x%x "
-          "pe_transport=0x%x unix_transport=0x%x",
-          negotiation.selectedTransport, negotiation.peSupportedVersions,
-          negotiation.unixSupportedVersions, negotiation.peSupportedTransports,
-          negotiation.unixSupportedTransports);
-    } else {
-      dxmt9DeviceInfoLog(
-          "command chunk negotiation failed hr=0x%08x preferred=canonical selected=v%u "
-          "selected_transport=0x%x unix_caps=0x%x unix_transport=0x%x",
-          static_cast<unsigned>(negotiationHr), negotiation.selectedVersion,
-          negotiation.selectedTransport, negotiation.unixSupportedVersions,
-          negotiation.unixSupportedTransports);
-    }
     std::uint64_t sharedProgressAddr = 0u;
     if (semanticRecorderState_ &&
         SUCCEEDED(hr32(dxmt9c_device_get_shared_progress(dev_, &sharedProgressAddr))) &&

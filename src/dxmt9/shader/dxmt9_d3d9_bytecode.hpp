@@ -65,7 +65,6 @@ struct D3DDecodedInstruction {
 };
 
 struct SpirvModule {
-  std::vector<u32> words;
   u64 hash = 0;
   bool usesTexture = false;
   D3DShaderStage stage = D3DShaderStage::Vertex;

@@ -109,7 +109,7 @@ status = "active"
 abi_entry = "dxmt9_ephyra_present_wsi_tokens"
 oracle_kind = "invariant-tla-mirror"
 requirements = ["R-BACK-2.51", "R-VERIF-8.6", "R-VERIF-8.7"]
-tla_models = ["PresentFrameLatency", "PresentIdAba", "DrawableToken", "WsiPresenterReplacement"]
+tla_models = ["PresentFrameLatency", "PresentIdAba", "WsiPresenterReplacement"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels", "libc-malloc", "nan-float-equality", "upstream-generator-evolution", "benchmark-timing"]
 
 [[target]]

@@ -44,7 +44,7 @@ void testBridgeOpcodeCountMatchesEnumSpan() {
 
   checkEq(first, static_cast<unsigned int>(DXMT9_WINEMETAL_BRIDGE_OP_BASE),
           "device_c bridge starts after shader unix-call slots");
-  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 98u, "generated bridge opcode count");
+  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 96u, "generated bridge opcode count");
   check(last >= first, "bridge opcode enum is monotonic");
   checkEq(last - first + 1u, dxmt9::bridge::kBridgeOpcodeCount,
           "bridge opcode count matches enum span");
@@ -58,14 +58,10 @@ void testCommandChunkBridgeOpsAreGenerated() {
     return encoded >= first && encoded < first + count;
   };
 
-  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_negotiate_command_chunk),
-        "canonical negotiation opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_get_shared_progress),
         "shared progress opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_query_get_data_wait_hint),
         "query wait hint opcode is generated");
-  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_upload_buffer_ranges),
-        "batched buffer range upload opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_upload_shared_ring_ranges),
         "shared upload ring opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_device_commit_shared_command_slot),

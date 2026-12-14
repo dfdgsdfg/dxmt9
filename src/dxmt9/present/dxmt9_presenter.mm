@@ -201,42 +201,6 @@ bool resolveDisableVsync(const char* env) {
   return env != nullptr && env[0] != '\0' && env[0] != '0';
 }
 
-void PresentDrawableToken::complete(WMT::Reference<WMT::MetalDrawable> drawable) {
-  {
-    std::lock_guard lock(mutex_);
-    // TLA+: DrawableToken!NoDoubleComplete / FulfilledMonotonic.
-    const bool mayFulfill = detail::drawableTokenMayFulfill(ready_);
-    DXMT9_ASSERT(mayFulfill);
-    if (!mayFulfill) {
-      return;
-    }
-    drawable_ = std::move(drawable);
-    ready_ = true;
-  }
-  cv_.notify_all();
-}
-
-void PresentDrawableToken::fail() {
-  {
-    std::lock_guard lock(mutex_);
-    // TLA+: DrawableToken!NoDoubleComplete / FulfilledMonotonic.
-    const bool mayFulfill = detail::drawableTokenMayFulfill(ready_);
-    DXMT9_ASSERT(mayFulfill);
-    if (!mayFulfill) {
-      return;
-    }
-    drawable_ = nullptr;
-    ready_ = true;
-  }
-  cv_.notify_all();
-}
-
-WMT::MetalDrawable PresentDrawableToken::waitDrawable() {
-  std::unique_lock lock(mutex_);
-  cv_.wait(lock, [this] { return ready_; });
-  return WMT::MetalDrawable{drawable_.handle};
-}
-
 PresentOutputTarget OffscreenPresentOutput::acquire(std::uint64_t) noexcept {
   return target_;
 }

@@ -9,6 +9,10 @@ tags: [specs, log, verification]
 
 Domain-level maintenance history for `verification/` specs. Keep current implementation and evidence status in [gap](gap.md), and use this log for structural edits, migrations, and older detail that should not stay in the current overview.
 
+## 2026-12-14
+
+- Retired dead `DrawableToken.tla` / `DrawableToken.cfg` alongside `PresentDrawableToken`, `dxmt9_drawable_token_state.hpp`, and `drawable_token_spec.cpp` (syncing `tests/ephyra/present_wsi_tokens_abi.{h,cpp}`, `MANIFEST.toml`, and `R-VERIF-3.6`); synced exact inventory counts across `specs/` and `README.md` to **86 safety + 4 progress + 225 counterexamples = 315 configurations**.
+
 ## 2026-12-13
 
 - Added [`PeHotPathDietAndInlineBind.tla`](tla/PeHotPathDietAndInlineBind.tla) (+ 3 negative-control counterexamples: `stale-category-mask`, `uma-drops-high-dirty`, `skip-vtable-or-ref-zero`) modeling the 1-word `PeHotStateShadow::pendingCategoryMask_` cold-category summary, single-scan `PeConstDirtySummary` + batch UMA dirty-bit clear preserving high registers `>= boundMaxConstF`, and vtable-guarded `PeHotChildHeader` inline bind / non-virtual COM refcount transitions; synced exact inventory counts across `specs/` and `README.md` to **87 safety + 4 progress + 225 counterexamples = 316 configurations**.

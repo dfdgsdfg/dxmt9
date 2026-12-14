@@ -165,13 +165,6 @@ struct Fixture {
     check(device && device->directWireEnabled, "device lane selected explicitly");
     check(upper()->executionLane() == direct_wire::ExecutionLane::DirectWireEncode,
           "DirectWire sole architecture");
-    D9CCommandChunkNegotiation negotiation{};
-    negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
-    negotiation.pePreferredVersion = 2;
-    negotiation.peSupportedTransports = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
-    negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
-    check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0,
-          "negotiate contiguous transport");
     target = dxmt9c_device_get_render_target(device, 0);
     depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
     vb = dxmt9c_device_create_vertex_buffer_shared(device, 4 * sizeof(Vertex), 0, 0x44, 0, nullptr);
@@ -1555,7 +1548,7 @@ int main() {
         std::printf("PASS: in-pass-occlusion-coalescing q1=%u q2=%u\n", s1, s2);
       }
       {
-        // Batched buffer range upload (#1): dxmt9c_device_upload_buffer_ranges
+        // Batched shared-ring buffer range upload: dxmt9c_device_upload_shared_ring_ranges
         // uploads two disjoint dynamic slices in one call and draws both.
         Fixture batchFixture;
         constexpr unsigned kUsageDynamicWriteOnly =
@@ -1568,19 +1561,21 @@ int main() {
               "query wire identity for batched vb");
         const auto vertsGreen = Fixture::vertices(0xff00ff00u);
         const auto vertsRed = Fixture::vertices(0xffff0000u);
-        std::vector<std::byte> stagedData(sizeof(vertsGreen) + sizeof(vertsRed));
-        std::memcpy(stagedData.data(), vertsGreen.data(), sizeof(vertsGreen));
-        std::memcpy(stagedData.data() + sizeof(vertsGreen), vertsRed.data(), sizeof(vertsRed));
+        auto& ring = *batchFixture.device->sharedUploadRing;
+        std::memcpy(ring.data, vertsGreen.data(), sizeof(vertsGreen));
+        std::memcpy(ring.data + sizeof(vertsGreen), vertsRed.data(), sizeof(vertsRed));
+        const uint64_t newCursor = sizeof(vertsGreen) + sizeof(vertsRed);
+        __atomic_store_n(&ring.header->producerCursor, newCursor, __ATOMIC_RELEASE);
         const std::array<D9CBufferRangeUpload, 2> ranges{{
             {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsGreen),
              D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
             {wireId.objectId, wireId.generation, 4u * sizeof(Vertex), sizeof(vertsGreen),
              sizeof(vertsRed), D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
         }};
-        check(dxmt9c_device_upload_buffer_ranges(
-                  batchFixture.device, ranges.data(), static_cast<uint32_t>(ranges.size()),
-                  stagedData.data(), static_cast<uint32_t>(stagedData.size())) == 0,
-              "dxmt9c_device_upload_buffer_ranges succeeds");
+        check(dxmt9c_device_upload_shared_ring_ranges(batchFixture.device, ranges.data(),
+                                                      static_cast<uint32_t>(ranges.size()),
+                                                      newCursor) == 0,
+              "dxmt9c_device_upload_shared_ring_ranges succeeds");
 
         auto* savedVb = batchFixture.vb;
         batchFixture.vb = batchVb;
@@ -1621,19 +1616,21 @@ int main() {
 
         const auto vertsGreen = Fixture::vertices(0xff00ff00u);
         const auto vertsRed = Fixture::vertices(0xffff0000u);
-        std::vector<std::byte> batch1(sizeof(vertsGreen) + sizeof(vertsRed));
-        std::memcpy(batch1.data(), vertsGreen.data(), sizeof(vertsGreen));
-        std::memcpy(batch1.data() + sizeof(vertsGreen), vertsRed.data(), sizeof(vertsRed));
+        auto& ring = *discardFixture.device->sharedUploadRing;
+        std::memcpy(ring.data, vertsGreen.data(), sizeof(vertsGreen));
+        std::memcpy(ring.data + sizeof(vertsGreen), vertsRed.data(), sizeof(vertsRed));
+        const uint64_t cursor1 = sizeof(vertsGreen) + sizeof(vertsRed);
+        __atomic_store_n(&ring.header->producerCursor, cursor1, __ATOMIC_RELEASE);
         const std::array<D9CBufferRangeUpload, 2> ranges1{{
             {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsGreen),
              D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD, 0u},
             {wireId.objectId, wireId.generation, 4u * sizeof(Vertex), sizeof(vertsGreen),
              sizeof(vertsRed), D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, 0u},
         }};
-        check(dxmt9c_device_upload_buffer_ranges(
-                  discardFixture.device, ranges1.data(), static_cast<uint32_t>(ranges1.size()),
-                  batch1.data(), static_cast<uint32_t>(batch1.size())) == 0,
-              "dxmt9c_device_upload_buffer_ranges DISCARD+NOOVERWRITE succeeds");
+        check(dxmt9c_device_upload_shared_ring_ranges(discardFixture.device, ranges1.data(),
+                                                      static_cast<uint32_t>(ranges1.size()),
+                                                      cursor1) == 0,
+              "dxmt9c_device_upload_shared_ring_ranges DISCARD+NOOVERWRITE succeeds");
 
         auto* savedVb = discardFixture.vb;
         discardFixture.vb = discardVb;
@@ -1660,14 +1657,17 @@ int main() {
 
         // Rotate again via DISCARD flag with blue vertices and verify fresh draw.
         const auto vertsBlue = Fixture::vertices(0xff0000ffu);
+        const uint32_t off2 = static_cast<uint32_t>(cursor1);
+        std::memcpy(ring.data + off2, vertsBlue.data(), sizeof(vertsBlue));
+        const uint64_t cursor2 = cursor1 + sizeof(vertsBlue);
+        __atomic_store_n(&ring.header->producerCursor, cursor2, __ATOMIC_RELEASE);
         const std::array<D9CBufferRangeUpload, 1> ranges2{{
-            {wireId.objectId, wireId.generation, 0u, 0u, sizeof(vertsBlue),
+            {wireId.objectId, wireId.generation, 0u, off2, sizeof(vertsBlue),
              D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD, 0u},
         }};
-        check(dxmt9c_device_upload_buffer_ranges(discardFixture.device, ranges2.data(), 1u,
-                                                 vertsBlue.data(),
-                                                 static_cast<uint32_t>(sizeof(vertsBlue))) == 0,
-              "dxmt9c_device_upload_buffer_ranges second DISCARD succeeds");
+        check(dxmt9c_device_upload_shared_ring_ranges(discardFixture.device, ranges2.data(), 1u,
+                                                      cursor2) == 0,
+              "dxmt9c_device_upload_shared_ring_ranges second DISCARD succeeds");
 
         Wire w2;
         bind(w2, discardFixture);

@@ -1467,7 +1467,7 @@ MetalDirectBackendOps::CachedShaderUsage MetalDirectBackendOps::resolveShaderUsa
   auto& bounds = result.constants;
   result.samplerMask = vertex ? kAllVertexMask : kAllFragmentMask;
   const auto module = translator::detail_::translateD3DBytecodeToSpirv(ref, vertex, {});
-  if (const auto* bc = ref.bytecode(); bc && !bc->bytes.empty() && !module.words.empty()) {
+  if (const auto* bc = ref.bytecode(); bc && !bc->bytes.empty() && !module.instructions.empty()) {
     const auto usage = translator::detail_::collectConstantUsage(module);
     bounds.floatCount = static_cast<std::uint16_t>(std::min(usage.floatCount, 65535u));
     bounds.intCount = static_cast<std::uint16_t>(std::min(usage.intCount, 65535u));

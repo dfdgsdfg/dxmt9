@@ -169,12 +169,12 @@ void dxmt9c_read(D9CDevice *device, D9CTestRecord *output);
         )
         canonical = GENERATOR.canonicalize_schema(protos, records)
 
-        self.assertEqual(len(protos), 98)
+        self.assertEqual(len(protos), 96)
         self.assertEqual(protos[0].name, "dxmt9c_factory_create")
         self.assertEqual(protos[-1].name, "dxmt9c_vdecl_get_declaration")
         self.assertIn("op|ordinal=0|dxmt9c_factory_create|", canonical)
         self.assertIn(
-            "op|ordinal=97|dxmt9c_vdecl_get_declaration|", canonical
+            "op|ordinal=95|dxmt9c_vdecl_get_declaration|", canonical
         )
         record_names = {record.name for record in records}
         self.assertIn("D9CCommandChunk", record_names)
@@ -190,13 +190,13 @@ void dxmt9c_read(D9CDevice *device, D9CTestRecord *output);
         self.assertFalse(any("render_tape" in name for name in names))
         self.assertIn("dxmt9c_device_get_shared_progress", names)
         self.assertIn("dxmt9c_query_get_data_wait_hint", names)
-        self.assertIn("dxmt9c_device_upload_buffer_ranges", names)
+        self.assertIn("dxmt9c_device_upload_shared_ring_ranges", names)
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "completion-dispatch.cpp"
             GENERATOR.write_server_cpp(output, "ops.h", protos)
             generated = output.read_text()
         self.assertIn("thunk_wow64_dxmt9c_device_get_shared_progress", generated)
-        self.assertIn("thunk_wow64_dxmt9c_device_upload_buffer_ranges", generated)
+        self.assertIn("thunk_wow64_dxmt9c_device_upload_shared_ring_ranges", generated)
 
     def test_bridge_classification_covers_chunk_and_shared_slot_commit(self) -> None:
         source = (REPO_ROOT / "src" / "winemetal" / "winemetal_bridge.cpp").read_text()

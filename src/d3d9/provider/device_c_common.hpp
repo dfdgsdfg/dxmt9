@@ -242,13 +242,6 @@ struct D9CDevice {
   dxmt9::d3d9::DenseDeviceSlotTable<D9CQuery> directQueries;
   dxmt9::d3d9::WireObjectRegistry wireObjects;
   dxmt9::d3d9::DirectWireWarmPinCache warmPinCache;
-  // Latched by the one-time PE/unix negotiation.
-  bool commandChunkNegotiated = false;
-  std::uint32_t commandChunkPeSupportedVersions = 0u;
-  std::uint32_t commandChunkPePreferredVersion = 0u;
-  std::uint32_t commandChunkPeSupportedTransports = 0u;
-  std::uint32_t commandChunkPePreferredTransport = 0u;
-  std::uint32_t commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
   D9CSharedQueueProgress* sharedQueueProgress = nullptr;
   std::shared_ptr<void> sharedQueueProgressOwner;
   std::shared_ptr<D9CSharedQueryTableStorage> sharedQueryTable;

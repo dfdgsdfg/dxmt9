@@ -3555,7 +3555,7 @@ VerifyResult verifyIr(const IrModule& mod) {
 
 IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
   SsaBuilder b(decoded);
-  if (decoded.words.empty() || decoded.instructions.empty()) {
+  if (decoded.instructions.empty()) {
     b.mod.hasUnsupportedLowering = true;
     b.mod.diagnostic = "empty decoded shader module";
     return std::move(b.mod);

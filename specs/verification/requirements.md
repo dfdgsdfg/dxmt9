@@ -182,13 +182,9 @@ must reject stale generations and wrong kinds before any retain or record
 dispatch, and must retire a slot at `UINT32_MAX` instead of wrapping. Coverage
 is provided by `tla/WireObjectRegistry.tla`.
 
-**R-VERIF-3.6** The formal spec must prove that the
-`PresentDrawableToken` stash → wait → take → complete/fail handoff
-between the PE thread, the async-acquire worker, and the encoder
-thread is race-free: `complete()` and `fail()` are mutually
-exclusive and single-use, `take` from the queue's slot is single-use,
-and `waitDrawable()` eventually returns under fair fulfilment.
-Coverage is provided by `tla/DrawableToken.tla`.
+**R-VERIF-3.6** *(Retired.)* `PresentDrawableToken` and `DrawableToken.tla` were
+retired once async-acquire token stashing (`stashDrawableToken` / `takeDrawableToken`)
+was removed; drawable acquisition runs directly on the Metal 4 Present CB.
 
 **R-VERIF-3.7** The formal spec must prove the backing-version lifetime
 contract for a logical MANAGED buffer: a draw stamps the exact concrete

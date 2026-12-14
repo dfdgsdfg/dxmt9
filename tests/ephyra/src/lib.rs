@@ -406,9 +406,6 @@ pub struct PresentWsiCommand {
 pub struct PresentWsiResult {
     pub steps: u64,
     pub policy_checks: u64,
-    pub token_stashes: u64,
-    pub token_takes: u64,
-    pub token_fulfills: u64,
     pub presenter_ops: u64,
     pub aba_null_hits: u64,
     pub warm_heap_allocs: u64,

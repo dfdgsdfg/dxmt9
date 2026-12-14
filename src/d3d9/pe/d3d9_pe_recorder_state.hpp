@@ -57,9 +57,6 @@ struct PeRecorderState {
   // One persistent identity bridges append intent, seal/bridge, capture, and
   // owner reset. Payload/retainer/capture storage remains in their owners.
   PeRecorderChunkTransaction chunkTransaction{};
-  bool commandChunkNegotiated = false;
-  // Transport is negotiated independently from the canonical V2 grammar.
-  std::uint8_t commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
 
   // These are recorder protocol state rather than diagnostics: a failed
   // append must leave them available for retry, and a successful commit must
@@ -124,14 +121,14 @@ struct PeRecorderState {
 // phase/checkpoint state replaces the former split local observers.
 // (Includes inline alignas(16) ConstShadow storage for zero-heap SSE2 writes.)
 #if defined(_WIN64)
-static_assert(sizeof(PeRecorderState) == 17328u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 17504u);
+static_assert(sizeof(PeRecorderState) == 17320u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 17496u);
 #elif defined(_WIN32)
-static_assert(sizeof(PeRecorderState) == 16664u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 16784u);
+static_assert(sizeof(PeRecorderState) == 16656u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 16776u);
 #else
-static_assert(sizeof(PeRecorderState) == 17352u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 17528u);
+static_assert(sizeof(PeRecorderState) == 17344u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 17520u);
 #endif
 
 }  // namespace dxmt9::d3d9::pe
