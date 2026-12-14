@@ -631,7 +631,7 @@ ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& i
   key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
   bool lodBiasNonzero = false;
   if (input.samplerStates) {
-    for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
+    for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
       if ((input.psUsedSamplerMask & (1u << stage)) == 0u) {
         continue;
       }

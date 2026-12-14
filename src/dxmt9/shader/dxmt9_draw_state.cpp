@@ -136,7 +136,7 @@ bool anySamplerLodBiasNonzero(core::FlatDrawStateView state) {
   // bind decision can never disagree. The common no-bias draw returns false,
   // dropping the slot-4 SamplerLodBias param + bind + per-sample bias() to the
   // pre-feature plain-sample form.
-  for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
+  for (u32 stage = 0; stage < core::kMaxFragmentSamplers; ++stage) {
     const u32 rawBias = core::flatStateOr(state.hot->samplerStates[stage],
                                           core::SAMP_MIPMAP_LOD_BIAS, std::bit_cast<u32>(0.0f));
     if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {

@@ -1357,7 +1357,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         key.shadowCompareMask = shadowMask;
         if (key.shadowCompareMask) {
           key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
-          for (u32 tc = 0u; tc < core::kMaxTextureStages; ++tc) {
+          for (u32 tc = 0u; tc < shaders::kMaxVsOutTexcoords; ++tc) {
             if ((resolvedVsOut.texcoordMask & (1u << tc)) != 0u &&
                 resolvedVsOut.texcoordWidth[tc] < 3u) {
               resolvedVsOut.texcoordWidth[tc] = 3u;

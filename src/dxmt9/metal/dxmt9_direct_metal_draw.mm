@@ -1173,7 +1173,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     key.shadowCompareMask = shadowMask;
     if (key.shadowCompareMask) {
       key.hash = mix(mix(key.hash, 0x736861646f77636dull), key.shadowCompareMask);
-      for (u32 tc = 0u; tc < core::kMaxTextureStages; ++tc) {
+      for (u32 tc = 0u; tc < shaders::kMaxVsOutTexcoords; ++tc) {
         if ((resolvedVsOut.texcoordMask & (1u << tc)) != 0u &&
             resolvedVsOut.texcoordWidth[tc] < 3u) {
           resolvedVsOut.texcoordWidth[tc] = 3u;
@@ -2124,7 +2124,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   if (lastBoundSamplerLodBias_ &&
       (has(dirty, DirectDirtyMask::Samplers) || !hasBoundLodBias_ || lodBiasBecameActive)) {
     state::SamplerLodBias bias;
-    for (unsigned i = 0; i < kMaxTextureStages; ++i) {
+    for (unsigned i = 0; i < kMaxFragmentSamplers; ++i) {
       const auto raw = s.samplerStates[i][SAMP_MIPMAP_LOD_BIAS];
       bias.bias[i] = raw == kFourCcGet4 || raw == kFourCcGet1 ? 0.0f : std::bit_cast<float>(raw);
     }

@@ -524,7 +524,8 @@ struct VertexInputAbiBinding {
 
 struct VsOutLayoutContract {
   u32 texcoordMask = 0xffu;
-  std::array<u8, 8> texcoordWidth{4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u};
+  std::array<u8, 16> texcoordWidth{4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u,
+                                   4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u};
   bool color = true;
   bool secondaryColor = true;
   bool fogFactor = true;

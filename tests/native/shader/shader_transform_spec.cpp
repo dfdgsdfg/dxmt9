@@ -1,6 +1,7 @@
 #include "dxmt9/core.hpp"
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_ffp_shaders.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_translator.hpp"
@@ -2758,14 +2759,14 @@ void testVsOutTrimHashAllowlistScopesPairLiveness() {
   {
     const ScopedSetEnv disableTrim("DXMT9_TRIM_UNUSED_VARYINGS", "0");
     const auto layout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(context);
-    checkEqual(dxmt9::shaders::vsoutLayoutKey(layout), 0xfffu,
+    checkEqual(dxmt9::shaders::vsoutLayoutKey(layout), u64{0xfffu},
                "explicit DXMT9_TRIM_UNUSED_VARYINGS=0 opt-out keeps full VSOut");
   }
 
   {
     const ScopedSetEnv nonMatchingVs("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES", "0x1234");
     const auto layout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(context);
-    checkEqual(dxmt9::shaders::vsoutLayoutKey(layout), 0xfffu,
+    checkEqual(dxmt9::shaders::vsoutLayoutKey(layout), u64{0xfffu},
                "non-matching VS trim allowlist keeps full VSOut");
   }
 
@@ -2774,7 +2775,7 @@ void testVsOutTrimHashAllowlistScopesPairLiveness() {
     const ScopedSetEnv matchingVs("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES", matching.c_str());
     const ScopedSetEnv nonMatchingPs("DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES", "0x5678");
     const auto layout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(context);
-    checkEqual(dxmt9::shaders::vsoutLayoutKey(layout), 0xfffu,
+    checkEqual(dxmt9::shaders::vsoutLayoutKey(layout), u64{0xfffu},
                "non-matching PS trim allowlist keeps full VSOut");
   }
 
@@ -2784,7 +2785,7 @@ void testVsOutTrimHashAllowlistScopesPairLiveness() {
     const ScopedSetEnv matchingVs("DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES", matchingVsHash.c_str());
     const ScopedSetEnv matchingPs("DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES", matchingPsHash.c_str());
     const auto layout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(context);
-    check(dxmt9::shaders::vsoutLayoutKey(layout) != 0xfffu,
+    check(dxmt9::shaders::vsoutLayoutKey(layout) != u64{0xfffu},
           "default-enabled VSOut trim with matching allowlist narrows pair layout");
     check(layout.color, "color-input PS keeps color varying");
     check(!layout.secondaryColor, "color-input PS drops unread secondary color");
@@ -2794,7 +2795,7 @@ void testVsOutTrimHashAllowlistScopesPairLiveness() {
 
 void testPositionOnlyVSOutLayoutHelper() {
   const auto layout = dxmt9::shaders::positionOnlyVSOutLayout();
-  checkEqual(dxmt9::shaders::vsoutLayoutKey(layout), 0u,
+  checkEqual(dxmt9::shaders::vsoutLayoutKey(layout), u64{0u},
              "position-only VSOut helper clears every optional layout bit");
 
   dxmt9::shaders::ShaderPreludeOptions options{};
@@ -2804,6 +2805,112 @@ void testPositionOnlyVSOutLayoutHelper() {
                 "position-only VSOut helper retains the required position field");
   checkNotContains(prelude, "[[point_size]]", "position-only VSOut helper omits point size");
   checkNotContains(prelude, "float4 texcoord0", "position-only VSOut helper omits user varyings");
+}
+
+void testSm30Texcoord8VaryingAndHighSamplerLodBias() {
+  using namespace dxmt9::d3d9bc;
+  // Street Fighter IV `VsBgShader #43` / `PsBgShader #55` shape:
+  // VS declares `dcl_texcoord8 o7.x` and PS declares `dcl_texcoord8_centroid v6.x`.
+  const std::vector<u32> vsWords{
+      makeVersionToken(true, 3u, 0u),
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_DCL, 2u),
+      makeDclSemanticToken(0u, 0u),
+      makeDstToken(kD3DSPR_INPUT, 0u),
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_DCL, 2u),
+      makeDclSemanticToken(0u, 0u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 0u),
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_DCL, 2u),
+      makeDclSemanticToken(5u, 8u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 7u, 0x1u),
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_DEF, 5u),
+      makeDstToken(kD3DSPR_CONST, 0u),
+      0x3f400000u,  // 0.75f
+      0x3e800000u,
+      0x00000000u,
+      0x3f800000u,
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_MOV, 2u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrcToken(kD3DSPR_INPUT, 0u),
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_MOV, 2u),
+      makeDstToken(kD3DSPR_TEXCRDOUT, 7u, 0x1u),
+      makeSrcToken(kD3DSPR_CONST, 0u, makeSwizzle(0u, 0u, 0u, 0u)),
+      dxmt9::d3d9bc::kD3DSIO_END,
+  };
+  const std::vector<u32> psWords{
+      makeVersionToken(false, 3u, 0u),
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_DCL, 2u),
+      makeDclSemanticToken(5u, 8u),
+      makeDstToken(kD3DSPR_INPUT, 6u, 0x1u, 0x4u),  // centroid
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_MOV, 2u),
+      makeDstToken(kD3DSPR_COLOROUT, 0u),
+      makeSrcToken(kD3DSPR_INPUT, 6u, makeSwizzle(0u, 0u, 0u, 0u)),
+      dxmt9::d3d9bc::kD3DSIO_END,
+  };
+
+  const auto vsShader = makeShader(vsWords);
+  const auto psShader = makeShader(psWords);
+  DrawDesc desc{};
+  desc.vertexShader = vsShader;
+  desc.pixelShader = psShader;
+  auto ctx = dxmt9::drawshader::makeShaderSourceContext(desc);
+  const auto liveness = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(psShader, ctx);
+  check((liveness.texcoordMask & (1u << 8u)) != 0u,
+        "TEXCOORD8 must be marked live in fragment varying liveness");
+  checkEqual(liveness.texcoordWidth[8], u8{1u}, "TEXCOORD8 narrow x usage records width 1");
+
+  auto noTc8 = liveness;
+  noTc8.texcoordMask &= ~(1u << 8u);
+  check(dxmt9::shaders::vsoutLayoutKey(liveness) != dxmt9::shaders::vsoutLayoutKey(noTc8),
+        "vsoutLayoutKey must distinguish TEXCOORD8 presence");
+  checkEqual(dxmt9::shaders::vsoutLayoutKey(dxmt9::shaders::fullVSOutLayout()), u64{0xfffu},
+             "fullVSOutLayout key must preserve canonical 0xfffu");
+
+  {
+    const ScopedSetEnv disableTrim("DXMT9_TRIM_UNUSED_VARYINGS", "0");
+    const auto fallbackLayout = dxmt9::drawshader::resolveVSOutLayoutForShaderPair(ctx);
+    check((fallbackLayout.texcoordMask & (1u << 8u)) != 0u,
+          "TEXCOORD8 must stay enabled even when DXMT9_TRIM_UNUSED_VARYINGS=0");
+  }
+
+  ctx.vsOutLayout = liveness;
+  const auto vsSrc =
+      unwrapTranslated(dxmt9::translator::makeTranslatedVertexSource(vsShader, ctx));
+  const auto psSrc =
+      unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(psShader, ctx));
+  checkContains(vsSrc, "float texcoord8;", "VSOut emits scalar texcoord8 for TEXCOORD8.x");
+  checkContains(vsSrc, "out.texcoord8 =", "VS stores TEXCOORD8 output into out.texcoord8");
+  checkContains(psSrc, "float texcoord8 [[centroid_perspective]];",
+                "FS VSOut preserves centroid interpolation on texcoord8");
+  const auto fsBody = psSrc.substr(psSrc.find("fragment FSOut dxmt9_fs"));
+  checkContains(fsBody, "in.texcoord8", "FS reads in.texcoord8 instead of dropping TEXCOORD8");
+
+  // High fragment sampler (s11) with D3DSAMP_MIPMAPLODBIAS.
+  const std::vector<u32> psS11Words{
+      makeVersionToken(false, 3u, 0u),
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_DCL, 2u),
+      makeDclSemanticToken(5u, 0u),
+      makeDstToken(kD3DSPR_INPUT, 0u, 0x3u),
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_DCL, 2u),
+      makeDclSamplerTypeToken(2u),
+      makeDstToken(kD3DSPR_SAMPLER, 11u),
+      makeInstructionToken(dxmt9::d3d9bc::kD3DSIO_TEX, 3u),
+      makeDstToken(kD3DSPR_COLOROUT, 0u),
+      makeSrcToken(kD3DSPR_INPUT, 0u),
+      makeSrcToken(kD3DSPR_SAMPLER, 11u),
+      dxmt9::d3d9bc::kD3DSIO_END,
+  };
+  const auto s11BiasSrc = translatePixel(psS11Words, /*samplerLodBias=*/true);
+  checkContains(s11BiasSrc, "float bias[16];",
+                "SamplerLodBias uniform covers all 16 fragment samplers");
+  checkContains(s11BiasSrc, "samplerLodBias.bias[11]",
+                "s11 sample reads samplerLodBias.bias[11]");
+
+  FlatDrawStateRecord hot{};
+  DrawShaderLayoutContext layout{};
+  hot.samplerStates[11].entries[0] = {SAMP_MIPMAP_LOD_BIAS, 0x3f800000u};
+  hot.samplerStates[11].count = 1u;
+  check(dxmt9::state::anySamplerLodBiasNonzero(FlatDrawStateView{&hot, &layout}),
+        "anySamplerLodBiasNonzero detects non-zero bias on s11");
 }
 
 void testVertexDepthOutThrowsDeterministically() {
@@ -4112,6 +4219,7 @@ int main() {
     testVsOutputScratchAnalysisPreservesConservativeDefault();
     testVsOutTrimHashAllowlistScopesPairLiveness();
     testPositionOnlyVSOutLayoutHelper();
+    testSm30Texcoord8VaryingAndHighSamplerLodBias();
     testVertexDepthOutThrowsDeterministically();
     testVs30HighOutputRegisterSemanticMapping();
     testVs30VertexDeclarationTypeLoads();

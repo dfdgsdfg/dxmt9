@@ -3,6 +3,7 @@
 
 #include "dxmt9_air_bitcode_writer.hpp"
 #include "dxmt9_ffp_shaders.hpp"
+#include "dxmt9_shader_sources.hpp"
 #include "dxmt9_vs_const_banks.hpp"
 #include "util_overloaded.hpp"
 
@@ -388,8 +389,8 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                                 : PsInputResolution{PsInputBindingKind::ConstOne, 0u};
       case InputSemantic::Texcoord: {
         const u32 tcIdx = mod.major >= 3u ? in.usageIndex : in.registerIndex;
-        if (tcIdx < core::kMaxTextureStages && (layout.texcoordMask & (1u << tcIdx)) != 0u) {
-          return {PsInputBindingKind::LocnFloat4, 2u + tcIdx};
+        if (tcIdx < shaders::kMaxVsOutTexcoords && (layout.texcoordMask & (1u << tcIdx)) != 0u) {
+          return {PsInputBindingKind::LocnFloat4, shaders::texcoordLocationIndex(tcIdx)};
         }
         return {PsInputBindingKind::ConstTexDefault, 0u};
       }
@@ -420,9 +421,10 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
         return {PsInputBindingKind::ConstZero, 0u};
       }
       case InputSemantic::Other: {
-        if (in.registerIndex < core::kMaxTextureStages &&
+        if (in.registerIndex < shaders::kMaxVsOutTexcoords &&
             (layout.texcoordMask & (1u << in.registerIndex)) != 0u) {
-          return {PsInputBindingKind::LocnFloat4, 2u + in.registerIndex};
+          return {PsInputBindingKind::LocnFloat4,
+                  shaders::texcoordLocationIndex(in.registerIndex)};
         }
         return {PsInputBindingKind::ConstTexDefault, 0u};
       }
@@ -1490,7 +1492,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
       addBufferInMd(ffpPsPtrParamIndex, ffpPsSlot, 384u, "FfpPsConsts", "ffpPs");
     }
     if (usesSamplerLodBias) {
-      addBufferInMd(lodBiasPtrParamIndex, 4u, 32u, "SamplerLodBias", "samplerLodBias");
+      addBufferInMd(lodBiasPtrParamIndex, 4u, 64u, "SamplerLodBias", "samplerLodBias");
     }
     if (usesDrawVolatile) {
       addBufferInMd(drawVolatilePtrParamIndex, 5u, 80u, "DrawVolatile", "drawVolatile");

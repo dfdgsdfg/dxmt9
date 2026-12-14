@@ -57,6 +57,15 @@ std::string makeGammaApplyFragmentSource(u64 variantHash, bool forceOpaqueAlpha 
 // When withClipDistances is true, VSOut gets one clipDistance0
 // [[clip_distance]] scalar. Enabled D3D9 clip planes are min-folded into that
 // single Apple-supported slot.
+inline constexpr std::size_t kMaxVsOutTexcoords = 16u;
+
+// Maps D3D9 TEXCOORD index (0..15) to the VS->FS AIR user(locn*) slot.
+// locn 0=color, 1=secondaryColor, 2..9=texcoord0..7, 10=fog, 11=pointSize,
+// 12..19=texcoord8..15.
+constexpr std::uint32_t texcoordLocationIndex(std::uint32_t tcIdx) noexcept {
+  return tcIdx < 8u ? (2u + tcIdx) : (12u + (tcIdx - 8u));
+}
+
 struct ShaderPreludeOptions {
   bool withClipDistances = false;
   bool centroidColor = false;
@@ -65,7 +74,8 @@ struct ShaderPreludeOptions {
   bool centroidFogFactor = false;
   struct VSOutLayout {
     std::uint32_t texcoordMask = 0xffu;
-    std::array<std::uint8_t, 8> texcoordWidth{4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u};
+    std::array<std::uint8_t, kMaxVsOutTexcoords> texcoordWidth{
+        4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u};
     bool color = true;
     bool secondaryColor = true;
     bool fogFactor = true;
@@ -88,7 +98,7 @@ constexpr VSOutLayout fullVSOutLayout() {
 }
 VSOutLayout minimalVSOutLayout();
 VSOutLayout positionOnlyVSOutLayout();
-std::uint32_t vsoutLayoutKey(const VSOutLayout& layout);
+std::uint64_t vsoutLayoutKey(const VSOutLayout& layout);
 bool vsoutEmitTexcoord(const VSOutLayout& layout, std::size_t index);
 std::uint8_t vsoutTexcoordWidth(const VSOutLayout& layout, std::size_t index);
 const char* vsoutTexcoordMslType(std::uint8_t width);
