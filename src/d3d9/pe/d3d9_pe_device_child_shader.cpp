@@ -48,7 +48,7 @@ public:
     if (device) device->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_);
     hot_.wire = wireObject_;
-    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPeVertexShaderVtable,
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peVertexShaderVtable,
                                            static_cast<IDirect3DVertexShader9*>(this));
   }
   ~D3D9VertexShaderImpl() {
@@ -120,7 +120,7 @@ public:
     if (device) device->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_);
     hot_.wire = wireObject_;
-    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPePixelShaderVtable,
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::pePixelShaderVtable,
                                            static_cast<IDirect3DPixelShader9*>(this));
   }
   ~D3D9PixelShaderImpl() {
@@ -188,7 +188,7 @@ dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetVertexShaderConstMeta(
     IDirect3DVertexShader9* object) noexcept {
   if (!object) return dxmt9::d3d9::pe::PeShaderConstMeta::unused();
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::gPeVertexShaderVtable.load(std::memory_order_acquire);
+  const void* expectedVptr = dxmt9::d3d9::pe::peVertexShaderVtable.load(std::memory_order_acquire);
   const auto* impl = (vptr && vptr == expectedVptr)
                          ? static_cast<const D3D9VertexShaderImpl*>(object)
                          : dynamic_cast<const D3D9VertexShaderImpl*>(object);
@@ -199,7 +199,7 @@ dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetPixelShaderConstMeta(
     IDirect3DPixelShader9* object) noexcept {
   if (!object) return dxmt9::d3d9::pe::PeShaderConstMeta::unused();
   const void* vptr = *reinterpret_cast<const void* const*>(object);
-  const void* expectedVptr = dxmt9::d3d9::pe::gPePixelShaderVtable.load(std::memory_order_acquire);
+  const void* expectedVptr = dxmt9::d3d9::pe::pePixelShaderVtable.load(std::memory_order_acquire);
   const auto* impl = (vptr && vptr == expectedVptr)
                          ? static_cast<const D3D9PixelShaderImpl*>(object)
                          : dynamic_cast<const D3D9PixelShaderImpl*>(object);
@@ -241,12 +241,12 @@ HRESULT D3D9PeValidateVertexShader(IDirect3DVertexShader9* object, const void* e
                                    D3D9PeValidatedVertexShader* out) noexcept {
   return validateShader<D3D9VertexShaderImpl>(object, expectedOwnerDevice,
                                               dxmt9::d3d9::pe::PeConcreteObjectKind::VertexShader,
-                                              dxmt9::d3d9::pe::gPeVertexShaderVtable, out);
+                                              dxmt9::d3d9::pe::peVertexShaderVtable, out);
 }
 
 HRESULT D3D9PeValidatePixelShader(IDirect3DPixelShader9* object, const void* expectedOwnerDevice,
                                   D3D9PeValidatedPixelShader* out) noexcept {
   return validateShader<D3D9PixelShaderImpl>(object, expectedOwnerDevice,
                                              dxmt9::d3d9::pe::PeConcreteObjectKind::PixelShader,
-                                             dxmt9::d3d9::pe::gPePixelShaderVtable, out);
+                                             dxmt9::d3d9::pe::pePixelShaderVtable, out);
 }

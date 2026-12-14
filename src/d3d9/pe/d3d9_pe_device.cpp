@@ -348,11 +348,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetTexture(DWORD stage,
       return S_OK;
     }
     if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
-            pTex, dxmt9::d3d9::pe::gPeTexture2DVtable, static_cast<IDirect3DDevice9*>(this),
+            pTex, dxmt9::d3d9::pe::peTexture2DVtable, static_cast<IDirect3DDevice9*>(this),
             D9C_CHUNK_HANDLE_KIND_TEXTURE)) {
       recorderState_.peState.transition().bindTexture(textureSlot, [&]() noexcept {
         dxmt9::d3d9::pe::swapHotChildRef(textures_[textureSlot], pTex, hdr,
-                                         dxmt9::d3d9::pe::gPeTexture2DVtable);
+                                         dxmt9::d3d9::pe::peTexture2DVtable);
         recorderState_.peBindingView.textures[textureSlot] =
             hdr->wireAs<D9C_CHUNK_HANDLE_KIND_TEXTURE>();
         boundAutogenTextureSlots_.publish(textureSlot, hdr->autogenMip());
@@ -435,7 +435,7 @@ D3D9DeviceImpl::SetVertexDeclaration(IDirect3DVertexDeclaration9* pVD) noexcept 
       return S_OK;
     }
     if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
-            pVD, dxmt9::d3d9::pe::gPeVertexDeclVtable, static_cast<IDirect3DDevice9*>(this),
+            pVD, dxmt9::d3d9::pe::peVertexDeclVtable, static_cast<IDirect3DDevice9*>(this),
             D9C_CHUNK_HANDLE_KIND_VERTEX_DECL)) {
       if (vdecl_ == pVD) return S_OK;
       recorderState_.peState.transition().bindVertexInput([&]() noexcept {
@@ -483,10 +483,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetVertexShader(IDirect3DVertexShader9
       return S_OK;
     }
     if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
-            pVS, dxmt9::d3d9::pe::gPeVertexShaderVtable, static_cast<IDirect3DDevice9*>(this),
+            pVS, dxmt9::d3d9::pe::peVertexShaderVtable, static_cast<IDirect3DDevice9*>(this),
             D9C_CHUNK_HANDLE_KIND_SHADER)) {
       recorderState_.peState.transition().bindVertexShader([&]() noexcept {
-        dxmt9::d3d9::pe::swapHotChildRef(vs_, pVS, hdr, dxmt9::d3d9::pe::gPeVertexShaderVtable);
+        dxmt9::d3d9::pe::swapHotChildRef(vs_, pVS, hdr, dxmt9::d3d9::pe::peVertexShaderVtable);
         recorderState_.peBindingView.vs = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
         if (semanticRecorderState_) {
           semanticRecorderState_->boundVsMaxConstF = hdr->maxConstF;
@@ -592,11 +592,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetIndices(IDirect3DIndexBuffer9* pIBu
       return S_OK;
     }
     if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
-            pIBuf, dxmt9::d3d9::pe::gPeIndexBufferVtable, static_cast<IDirect3DDevice9*>(this),
+            pIBuf, dxmt9::d3d9::pe::peIndexBufferVtable, static_cast<IDirect3DDevice9*>(this),
             D9C_CHUNK_HANDLE_KIND_BUFFER)) {
       recorderState_.peState.transition().bindIndexBuffer([&]() noexcept {
         dxmt9::d3d9::pe::swapHotChildRef(indexBuf_, pIBuf, hdr,
-                                         dxmt9::d3d9::pe::gPeIndexBufferVtable);
+                                         dxmt9::d3d9::pe::peIndexBufferVtable);
         recorderState_.peBindingView.indexBuffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
         if (semanticRecorderState_) {
           semanticRecorderState_->chunkRetainedIndexBuffer = false;
@@ -641,10 +641,10 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetPixelShader(IDirect3DPixelShader9* 
       return S_OK;
     }
     if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
-            pPS, dxmt9::d3d9::pe::gPePixelShaderVtable, static_cast<IDirect3DDevice9*>(this),
+            pPS, dxmt9::d3d9::pe::pePixelShaderVtable, static_cast<IDirect3DDevice9*>(this),
             D9C_CHUNK_HANDLE_KIND_SHADER)) {
       recorderState_.peState.transition().bindPixelShader([&]() noexcept {
-        dxmt9::d3d9::pe::swapHotChildRef(ps_, pPS, hdr, dxmt9::d3d9::pe::gPePixelShaderVtable);
+        dxmt9::d3d9::pe::swapHotChildRef(ps_, pPS, hdr, dxmt9::d3d9::pe::pePixelShaderVtable);
         recorderState_.peBindingView.ps = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_SHADER>();
         if (semanticRecorderState_) {
           semanticRecorderState_->boundPsMaxConstF = hdr->maxConstF;

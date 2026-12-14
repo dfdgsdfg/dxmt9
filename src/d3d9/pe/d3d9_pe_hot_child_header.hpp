@@ -56,12 +56,12 @@ inline constexpr std::ptrdiff_t kPeHotChildHeaderOffset = static_cast<std::ptrdi
     (sizeof(void*) < alignof(PeHotChildHeader)) ? alignof(PeHotChildHeader) : sizeof(void*));
 
 // Process-wide published COM vtable pointers for hot inline validation.
-inline std::atomic<const void*> gPeTexture2DVtable{nullptr};
-inline std::atomic<const void*> gPeVertexBufferVtable{nullptr};
-inline std::atomic<const void*> gPeIndexBufferVtable{nullptr};
-inline std::atomic<const void*> gPeVertexShaderVtable{nullptr};
-inline std::atomic<const void*> gPePixelShaderVtable{nullptr};
-inline std::atomic<const void*> gPeVertexDeclVtable{nullptr};
+inline std::atomic<const void*> peTexture2DVtable{nullptr};
+inline std::atomic<const void*> peVertexBufferVtable{nullptr};
+inline std::atomic<const void*> peIndexBufferVtable{nullptr};
+inline std::atomic<const void*> peVertexShaderVtable{nullptr};
+inline std::atomic<const void*> pePixelShaderVtable{nullptr};
+inline std::atomic<const void*> peVertexDeclVtable{nullptr};
 
 inline void publishHotChildVtable(std::atomic<const void*>& slot, const void* comObj) noexcept {
   if (!comObj) return;

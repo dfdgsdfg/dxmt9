@@ -539,7 +539,7 @@ public:
     hot_.ownerDevice = device;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
     publishBufferVtable(vertexBufferVtable, static_cast<IDirect3DVertexBuffer9*>(this));
-    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPeVertexBufferVtable,
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peVertexBufferVtable,
                                            static_cast<IDirect3DVertexBuffer9*>(this));
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
@@ -661,7 +661,7 @@ public:
     hot_.ownerDevice = device;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_BUFFER);
     publishBufferVtable(indexBufferVtable, static_cast<IDirect3DIndexBuffer9*>(this));
-    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPeIndexBufferVtable,
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peIndexBufferVtable,
                                            static_cast<IDirect3DIndexBuffer9*>(this));
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);

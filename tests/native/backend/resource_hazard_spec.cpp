@@ -71,7 +71,7 @@ struct RecordingDxmt9Device final : dxmt9::Device {
   RecordingDxmt9Device()
       : limits_{}, queue_(dxmt9::metal_base::MtlDeviceRef{kNullObjHandle}, limits_) {}
 
-  dxmt9::metal_base::MtlDeviceRef wmtDevice() override {
+  dxmt9::metal_base::MtlDeviceRef metalDevice() override {
     return dxmt9::metal_base::MtlDeviceRef{kNullObjHandle};
   }
   dxmt9::CommandQueue& queue() override { return queue_; }

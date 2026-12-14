@@ -131,7 +131,7 @@ inline void dxmt9DeviceInfoLog(const char* fmt, ...) noexcept {
 }
 
 inline bool dxmt9PeRecorderChunkLogEnabled() noexcept {
-  return dxmt9::d3d9::pe::gPeHotKnobs.recorderChunkLog;
+  return dxmt9::d3d9::pe::peHotKnobs.recorderChunkLog;
 }
 
 // DXMT9_PE_MODULE_MAP (diagnostic, Tier 1 of PE 32-bit symbolication): dump
@@ -1728,11 +1728,11 @@ public:
           return S_OK;
         }
       } else if (auto* const hdr = dxmt9::d3d9::pe::tryFastValidateHotChild(
-                     pBuf, dxmt9::d3d9::pe::gPeVertexBufferVtable,
+                     pBuf, dxmt9::d3d9::pe::peVertexBufferVtable,
                      static_cast<IDirect3DDevice9*>(this), D9C_CHUNK_HANDLE_KIND_BUFFER)) {
         recorderState_.peState.transition().bindStream(stream, [&]() noexcept {
           dxmt9::d3d9::pe::swapHotChildRef(streamSrc_[stream], pBuf, hdr,
-                                           dxmt9::d3d9::pe::gPeVertexBufferVtable);
+                                           dxmt9::d3d9::pe::peVertexBufferVtable);
           binding.buffer = hdr->wireAs<D9C_CHUNK_HANDLE_KIND_BUFFER>();
           binding.offset = offset;
           binding.stride = stride;

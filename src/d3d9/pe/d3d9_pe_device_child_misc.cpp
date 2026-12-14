@@ -100,7 +100,7 @@ public:
     if (device_) device_->AddRef();
     dxmt9::d3d9::pe::cacheWireObjectRef(d_, dxmt9c_vdecl_get_wire_identity, wireObject_);
     hot_.wire = wireObject_;
-    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::gPeVertexDeclVtable,
+    dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peVertexDeclVtable,
                                            static_cast<IDirect3DVertexDeclaration9*>(this));
   }
   ~D3D9VertexDeclImpl() {
