@@ -28,51 +28,6 @@ class CommandQueue;
 
 namespace dxmt9::core {
 
-namespace fixture {
-
-// Fixture/offline draw shape kept out of production draw submission. Runtime
-// code should use CanonicalDrawState + DrawParam spans instead.
-struct DrawDesc {
-  PrimitiveType primitiveType = PrimitiveType::TriangleList;
-  u32 primitiveCount = 0;
-  u32 startVertex = 0;
-  i32 baseVertexIndex = 0;
-  u32 startIndex = 0;
-  Handle indexBuffer{};
-  IndexType indexType = IndexType::UInt16;
-  VertexDeclSnapshot vertexDecl{};
-  std::array<u32, kMaxStreams> streamFrequencies = [] {
-    std::array<u32, kMaxStreams> frequencies{};
-    frequencies.fill(1);
-    return frequencies;
-  }();
-  ShaderRef vertexShader{};
-  ShaderRef pixelShader{};
-  VertexShaderConstants vsConst{};
-  PixelShaderConstants psConst{};
-  std::array<TextureBinding, kMaxTextures> textures{};
-  std::array<SamplerSnapshot, kMaxSamplers> samplers{};
-  RenderStateSnapshot rs{};
-  RenderTargetSnapshot rts{};
-  ViewportScissor viewport{};
-  Matrix4x4 worldViewProj{};
-  Matrix4x4 ffpView{};
-  Matrix4x4 ffpWorldView{};
-  Matrix4x4 ffpNormalMatrix{};
-  Material material{};
-  std::array<Light, kMaxLights> lights{};
-  std::array<Matrix4x4, 4> ffpBlendWorldViewProj{};
-  std::array<Matrix4x4, 4> ffpBlendWorldView{};
-  std::array<Matrix4x4, 4> ffpBlendNormalMatrix{};
-  std::array<Matrix4x4, kMaxTextureStages> textureTransforms{};
-  u32 clipPlaneMask = 0;
-  std::array<ClipPlane, kMaxClipPlanes> clipPlanes{};
-  std::vector<u8> userVertexData;
-  std::vector<u8> userIndexData;
-};
-
-}  // namespace fixture
-
 class Device;
 class Buffer;
 class Texture;
