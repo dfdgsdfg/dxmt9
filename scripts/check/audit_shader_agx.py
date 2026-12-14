@@ -22,7 +22,47 @@ sys.path.insert(0, str(APPLEGPU_DIR))
 import disassemble  # type: ignore  # noqa: E402
 
 
-GPR_RE = re.compile(r"(?<![A-Za-z0-9])r(\d+)(?:[lh])?(?![A-Za-z0-9])")
+GPR_RE = re.compile(r"(?<![A-Za-z0-9])r(\d+)([lh])?(?![A-Za-z0-9])")
+UREG_RE = re.compile(r"(?<![A-Za-z0-9])u(\d+)([lh])?(?![A-Za-z0-9])")
+
+# AGX3B / G17P architectural thresholds (see docs/research/aurora-silicon-agx-and-gpubench.md):
+# - Fragment constant preamble (cprog) needs headroom below 512 uniform halves (~500 safe cap).
+# - AGX3B occupancy drops sharply when peak half-register count sits just above discrete tiers.
+AGX3_CPROG_SAFE_UNIFORM_HALVES = 500
+AGX3B_OCCUPANCY_CLIFF_THRESHOLDS = (104, 112, 128, 136, 144, 160, 184)
+
+
+def classify_agx3b_occupancy_cliff(peak_half_regs: int) -> int:
+    """Return the crossed AGX3B occupancy cliff threshold if inside a cliff band, else 0."""
+    for threshold in reversed(AGX3B_OCCUPANCY_CLIFF_THRESHOLDS):
+        band_width = 8 if threshold <= 144 else 16
+        if threshold < peak_half_regs <= threshold + band_width:
+            return threshold
+    return 0
+
+
+def _uniform_store_end_half(operands: str) -> int:
+    """Parse `uniform_store <unk>, <fmt>, <mask>, <b>, <R>, <offset>[, ...]` end half-index."""
+    parts = [p.strip() for p in operands.split(",")]
+    if len(parts) < 6:
+        return 0
+    fmt = parts[1]
+    mask = parts[2]
+    offset_tok = parts[5].split()[0] if parts[5] else ""
+    try:
+        base_half = int(offset_tok, 0)
+    except ValueError:
+        return 0
+    lanes = sum(1 for ch in mask if ch in "xyzw")
+    if lanes <= 0:
+        lanes = 1
+    if fmt == "i32":
+        halves = lanes * 2
+    elif fmt in {"i16", "f16", "u16norm", "s16norm"}:
+        halves = lanes
+    else:
+        halves = max(1, (lanes + 1) // 2)
+    return base_half + halves
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -85,6 +125,9 @@ def extract_and_disassemble(extractor: Path, archive_path: Path) -> dict[str, st
 def analyze_disassembly(text: str) -> dict[str, int]:
     insns = 0
     max_gpr = -1
+    max_half_gpr = -1
+    max_uniform_half_read = -1
+    max_uniform_halves_written = 0
     todo_ops = 0
     stack_ops = 0
     stack_store_ops = 0
@@ -121,6 +164,9 @@ def analyze_disassembly(text: str) -> dict[str, int]:
             stack_load_ops += 1
         if base_mnem == "uniform_store":
             uniform_store_ops += 1
+            max_uniform_halves_written = max(
+                max_uniform_halves_written, _uniform_store_end_half(operands)
+            )
         if "16" in base_mnem:
             fp16_ops += 1
         if ".sat" in mnem:
@@ -138,14 +184,33 @@ def analyze_disassembly(text: str) -> dict[str, int]:
         if base_mnem in {"fcmpsel", "icmpsel"}:
             cmpsel_ops += 1
 
-        # Split `_` so multi-register tokens like r0_r1_r2_r3 or r0l_r0h match cleanly.
+        # Split `_` so multi-register tokens like r0_r1_r2_r3, r0l_r0h, or u4_u5 match cleanly.
         for token in operands.replace("_", " ").split():
             for match in GPR_RE.finditer(token):
-                max_gpr = max(max_gpr, int(match.group(1)))
+                reg_idx = int(match.group(1))
+                suffix = match.group(2)
+                max_gpr = max(max_gpr, reg_idx)
+                half_idx = reg_idx * 2 if suffix == "l" else reg_idx * 2 + 1
+                max_half_gpr = max(max_half_gpr, half_idx)
+            for match in UREG_RE.finditer(token):
+                ureg_idx = int(match.group(1))
+                suffix = match.group(2)
+                half_idx = ureg_idx * 2 if suffix == "l" else ureg_idx * 2 + 1
+                max_uniform_half_read = max(max_uniform_half_read, half_idx)
+
+    peak_half_regs = (max_half_gpr + 1) if max_half_gpr >= 0 else 0
+    uniform_halves_read = (max_uniform_half_read + 1) if max_uniform_half_read >= 0 else 0
+    peak_uniform_halves = max(uniform_halves_read, max_uniform_halves_written)
 
     return {
         "insns": insns,
         "max_gpr": max_gpr,
+        "peak_half_regs": peak_half_regs,
+        "agx3b_cliff_threshold": classify_agx3b_occupancy_cliff(peak_half_regs),
+        "uniform_halves_read": uniform_halves_read,
+        "uniform_halves_written": max_uniform_halves_written,
+        "peak_uniform_halves": peak_uniform_halves,
+        "cprog_over_cap": 1 if peak_uniform_halves > AGX3_CPROG_SAFE_UNIFORM_HALVES else 0,
         "todo_ops": todo_ops,
         "stack_ops": stack_ops,
         "stack_store_ops": stack_store_ops,
@@ -166,6 +231,12 @@ def empty_metrics() -> dict[str, int]:
     return {
         "insns": 0,
         "max_gpr": -1,
+        "peak_half_regs": 0,
+        "agx3b_cliff_threshold": 0,
+        "uniform_halves_read": 0,
+        "uniform_halves_written": 0,
+        "peak_uniform_halves": 0,
+        "cprog_over_cap": 0,
         "todo_ops": 0,
         "stack_ops": 0,
         "stack_store_ops": 0,
@@ -236,6 +307,16 @@ def evaluate_case_expectations(
         failures.append(
             f"fs_prolog.uniform_store_ops={fs_pro['uniform_store_ops']} < {row['expect_min_fs_prolog_ustores']}"
         )
+    vs_u_halves = max(vs["peak_uniform_halves"], vs_pro["peak_uniform_halves"])
+    fs_u_halves = max(fs["peak_uniform_halves"], fs_pro["peak_uniform_halves"])
+    if "expect_max_vs_uniform_halves" in row and vs_u_halves > row["expect_max_vs_uniform_halves"]:
+        failures.append(f"vs.uniform_halves={vs_u_halves} > {row['expect_max_vs_uniform_halves']}")
+    if "expect_max_fs_uniform_halves" in row and fs_u_halves > row["expect_max_fs_uniform_halves"]:
+        failures.append(f"fs.uniform_halves={fs_u_halves} > {row['expect_max_fs_uniform_halves']}")
+    if "expect_max_vs_half_regs" in row and vs["peak_half_regs"] > row["expect_max_vs_half_regs"]:
+        failures.append(f"vs.peak_half_regs={vs['peak_half_regs']} > {row['expect_max_vs_half_regs']}")
+    if "expect_max_fs_half_regs" in row and fs["peak_half_regs"] > row["expect_max_fs_half_regs"]:
+        failures.append(f"fs.peak_half_regs={fs['peak_half_regs']} > {row['expect_max_fs_half_regs']}")
     return failures
 
 
@@ -371,11 +452,17 @@ def run_manifest_mode(args: argparse.Namespace) -> int:
 
             vs_m = metrics.get("vertex_main", empty_metrics())
             fs_m = metrics.get("fragment_main", empty_metrics())
+            vs_p = metrics.get("vertex_prolog", empty_metrics())
+            fs_p = metrics.get("fragment_prolog", empty_metrics())
+            vs_uh = max(vs_m["peak_uniform_halves"], vs_p["peak_uniform_halves"])
+            fs_uh = max(fs_m["peak_uniform_halves"], fs_p["peak_uniform_halves"])
             status_tag = "PASS" if case_meta["passed"] else "FAIL"
             print(
                 f"[{status_tag}] {cid}: vs(insns={vs_m['insns']}, max_r={vs_m['max_gpr']}, "
-                f"stack={vs_m['stack_ops']}, sin={vs_m['sin_ops']}, sat={vs_m['sat_ops']}) "
-                f"fs(insns={fs_m['insns']}, max_r={fs_m['max_gpr']}, stack={fs_m['stack_ops']}, "
+                f"hregs={vs_m['peak_half_regs']}, u_halves={vs_uh}, stack={vs_m['stack_ops']}, "
+                f"sin={vs_m['sin_ops']}, sat={vs_m['sat_ops']}) "
+                f"fs(insns={fs_m['insns']}, max_r={fs_m['max_gpr']}, hregs={fs_m['peak_half_regs']}, "
+                f"u_halves={fs_uh}, stack={fs_m['stack_ops']}, "
                 f"fp16={fs_m['fp16_ops']}, sample_mask={fs_m['sample_mask_ops']}, "
                 f"zs_emit={fs_m['zs_emit_ops']})"
             )
@@ -424,6 +511,8 @@ def run_adhoc_mode(args: argparse.Namespace) -> int:
             ]
             if args.msl is not None:
                 cmd.extend(["--msl", str(args.msl)])
+            elif args.vs_metallib is not None:
+                cmd.extend(["--vs-metallib", str(args.vs_metallib), "--fs-metallib", str(args.fs_metallib)])
             else:
                 cmd.extend(["--vs", str(args.vs), "--fs", str(args.fs)])
             subprocess.check_output(cmd, text=True)
@@ -435,8 +524,11 @@ def run_adhoc_mode(args: argparse.Namespace) -> int:
             print(json.dumps({"archive": str(archive_path), "metrics": metrics}, indent=2))
         else:
             for sec, m in metrics.items():
+                cliff_str = f" cliff={m['agx3b_cliff_threshold']}" if m["agx3b_cliff_threshold"] else ""
+                cap_str = " CPROG_OVER_CAP" if m["cprog_over_cap"] else ""
                 print(
-                    f"{sec}: insns={m['insns']} max_r={m['max_gpr']} todo={m['todo_ops']} "
+                    f"{sec}: insns={m['insns']} max_r={m['max_gpr']} hregs={m['peak_half_regs']}"
+                    f"{cliff_str} u_halves={m['peak_uniform_halves']}{cap_str} todo={m['todo_ops']} "
                     f"stack={m['stack_ops']} ustore={m['uniform_store_ops']} fp16={m['fp16_ops']} "
                     f"sat={m['sat_ops']} sin={m['sin_ops']} sample_mask={m['sample_mask_ops']} "
                     f"zs_emit={m['zs_emit_ops']}"
@@ -459,6 +551,8 @@ def main() -> int:
     parser.add_argument("--msl", type=Path, default=None)
     parser.add_argument("--vs", type=Path, default=None)
     parser.add_argument("--fs", type=Path, default=None)
+    parser.add_argument("--vs-metallib", type=Path, default=None)
+    parser.add_argument("--fs-metallib", type=Path, default=None)
     parser.add_argument("--archive", type=Path, default=None)
     parser.add_argument("--pixel-format", choices=("rgba8unorm", "rgba16float"), default="rgba8unorm")
     parser.add_argument("--dump-asm", action="store_true")
@@ -472,9 +566,13 @@ def main() -> int:
 
     has_combined = args.msl is not None
     has_split = args.vs is not None and args.fs is not None
+    has_metallib = args.vs_metallib is not None and args.fs_metallib is not None
     has_archive = args.archive is not None
-    if sum([has_combined, has_split, has_archive]) != 1:
-        parser.error("Provide --manifest or exactly one of --msl, (--vs and --fs), or --archive")
+    if sum([has_combined, has_split, has_metallib, has_archive]) != 1:
+        parser.error(
+            "Provide --manifest or exactly one of --msl, (--vs and --fs), "
+            "(--vs-metallib and --fs-metallib), or --archive"
+        )
     return run_adhoc_mode(args)
 
 

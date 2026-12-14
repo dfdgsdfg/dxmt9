@@ -126,6 +126,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   i32x3Ty = b.getVectorTy(b.i32Ty, 3u);
   i32x4Ty = b.getVectorTy(b.i32Ty, 4u);
   boolx4Ty = b.getVectorTy(b.i1Ty, 4u);
+  f32ConstPtrTy = b.getPointerTy(b.f32Ty, kAddrSpaceConstant);
   f32x4ConstPtrTy = b.getPointerTy(f32x4Ty, kAddrSpaceConstant);
   sampleResultTy = b.getStructTy(std::array<u32, 2>{f32x4Ty, b.i8Ty}, false);
   halfSampleResultTy = b.getStructTy(std::array<u32, 2>{f16x4Ty, b.i8Ty}, false);
@@ -649,6 +650,11 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     return intrinsicFnIndices[name] = fnIdx;
   };
 
+  // Compute per-instruction demanded-lane narrowing plan before declaring
+  // intrinsics or interning constants so every narrowed op/intrinsic/constant
+  // gets its exact LLVM type and value ID before emitBody().
+  computeNarrowPlans();
+
   // All shader ALU executes in exact FP32 (spec.md §4 — matching desktop D3D9
   // GPUs and DXVK/D9VK). Lossless format-proven FP16 applies strictly at I/O
   // boundaries (`halfSampleSafeMask` texture fetches widened immediately to
@@ -658,7 +664,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   for (u32 instIdx = 0; instIdx < mod.instructions.size(); ++instIdx) {
     const auto& inst = mod.instructions[instIdx];
     if (inst.dead) continue;
-    const u32 irTy = llvmTypeForIr(inst.type);
+    const u32 irTy = emittedLlvmTypeForInst(instIdx);
     const std::string suffix = floatSuffixForInst(instIdx);
     std::visit(
         Overloaded{
@@ -737,8 +743,14 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                     if (const auto* cf = std::get_if<ConstFloat>(&rhsInst->payload)) {
                       rhsIsHalf = (cf->value == 0.5f);
                     } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
-                      rhsIsHalf = (cf4->value[0] == 0.5f && cf4->value[1] == 0.5f &&
-                                   cf4->value[2] == 0.5f && cf4->value[3] == 0.5f);
+                      const u8 mask = emittedMaskForInst(instIdx);
+                      rhsIsHalf = (mask != 0u);
+                      for (u8 k = 0; k < 4u; ++k) {
+                        if ((mask & (1u << k)) != 0u && cf4->value[k] != 0.5f) {
+                          rhsIsHalf = false;
+                          break;
+                        }
+                      }
                     }
                   }
                   if (rhsIsHalf) {
@@ -878,20 +890,40 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   (void)cFsTri2F32x4;
   cFetch4OfsF32x2 = b.getOrAddConstFloatVec(std::array<float, 2>{0.498046875f, 0.498046875f});
   cLog2EF32 = b.getOrAddConstFloat(1.4426950408889634f);
+  cLog2EF32x2 =
+      b.getOrAddConstFloatVec(std::array<float, 2>{1.4426950408889634f, 1.4426950408889634f});
+  cLog2EF32x3 = b.getOrAddConstFloatVec(
+      std::array<float, 3>{1.4426950408889634f, 1.4426950408889634f, 1.4426950408889634f});
   cLog2EF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{
       1.4426950408889634f, 1.4426950408889634f, 1.4426950408889634f, 1.4426950408889634f});
   cNegZeroF32 = b.getOrAddConstFloat(-0.0f);
+  cNegZeroF32x2 = b.getOrAddConstFloatVec(std::array<float, 2>{-0.0f, -0.0f});
+  cNegZeroF32x3 = b.getOrAddConstFloatVec(std::array<float, 3>{-0.0f, -0.0f, -0.0f});
+  cZeroF32x2 = b.getOrAddConstFloatVec(std::array<float, 2>{0.0f, 0.0f});
+  cZeroF32x3 = b.getOrAddConstFloatVec(std::array<float, 3>{0.0f, 0.0f, 0.0f});
   cZeroF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+  cOneF32x2 = b.getOrAddConstFloatVec(std::array<float, 2>{1.0f, 1.0f});
+  cOneF32x3 = b.getOrAddConstFloatVec(std::array<float, 3>{1.0f, 1.0f, 1.0f});
   cOneF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f});
+  cFltMaxF32x2 = b.getOrAddConstFloatVec(std::array<float, 2>{3.402823466e+38f, 3.402823466e+38f});
+  cFltMaxF32x3 = b.getOrAddConstFloatVec(
+      std::array<float, 3>{3.402823466e+38f, 3.402823466e+38f, 3.402823466e+38f});
   cFltMaxF32x4 = b.getOrAddConstFloatVec(
       std::array<float, 4>{3.402823466e+38f, 3.402823466e+38f, 3.402823466e+38f, 3.402823466e+38f});
+  cNegFltMaxF32x2 =
+      b.getOrAddConstFloatVec(std::array<float, 2>{-3.402823466e+38f, -3.402823466e+38f});
+  cNegFltMaxF32x3 = b.getOrAddConstFloatVec(
+      std::array<float, 3>{-3.402823466e+38f, -3.402823466e+38f, -3.402823466e+38f});
   cNegFltMaxF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{
       -3.402823466e+38f, -3.402823466e+38f, -3.402823466e+38f, -3.402823466e+38f});
   cNegOneF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{-1.0f, -1.0f, -1.0f, -1.0f});
+  cHalfF32x2 = b.getOrAddConstFloatVec(std::array<float, 2>{0.5f, 0.5f});
+  cHalfF32x3 = b.getOrAddConstFloatVec(std::array<float, 3>{0.5f, 0.5f, 0.5f});
   cHalfF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.5f, 0.5f, 0.5f, 0.5f});
   cNegZeroF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{-0.0f, -0.0f, -0.0f, -0.0f});
   cPosInitF32x4 = b.getOrAddConstFloatVec(std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f});
   cUndefF32x2 = b.getOrAddConstUndef(f32x2Ty);
+  cUndefF32x3 = b.getOrAddConstUndef(f32x3Ty);
   cUndefF32x4 = b.getOrAddConstUndef(f32x4Ty);
   cUndefOutStruct = b.getOrAddConstUndef(outStructTy);
   cZeroI32 = b.getOrAddConstInt(b.i32Ty, 0);
@@ -974,14 +1006,31 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   loadConstIdxConstIdx.assign(mod.instructions.size(), kInvalidId);
   writeMaskShuffleConstIdx.assign(mod.instructions.size(), kInvalidId);
   crsShuffleCache.clear();
+  narrowShuffleCache.clear();
+
+  auto internFloat4ForMask = [&](const std::array<float, 4>& v, u8 mask) -> u32 {
+    const u8 cnt = laneCountForMask(mask);
+    if (cnt == 1u) {
+      return b.getOrAddConstFloat(v[static_cast<size_t>(std::countr_zero(mask))]);
+    }
+    std::vector<float> packed;
+    packed.reserve(cnt);
+    for (u8 c = 0u; c < 4u; ++c) {
+      if ((mask & (1u << c)) != 0u) {
+        packed.push_back(v[c]);
+      }
+    }
+    return b.getOrAddConstFloatVec(packed);
+  };
 
   for (u32 i = 0; i < mod.instructions.size(); ++i) {
     const auto& inst = mod.instructions[i];
     if (inst.dead) continue;
+    const u8 eff = emittedMaskForInst(i);
     std::visit(
         Overloaded{
             [&](const ConstFloat& x) { irConstToConstIdx[i] = b.getOrAddConstFloat(x.value); },
-            [&](const ConstFloat4& x) { irConstToConstIdx[i] = b.getOrAddConstFloatVec(x.value); },
+            [&](const ConstFloat4& x) { irConstToConstIdx[i] = internFloat4ForMask(x.value, eff); },
             [&](const ConstInt& x) { irConstToConstIdx[i] = b.getOrAddConstInt(b.i32Ty, x.value); },
             [&](const ConstUInt& x) {
               irConstToConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(x.value));
@@ -990,7 +1039,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
             [&](const LoadConstFloat& x) {
               if (!x.relAddr.has_value() && !mod.hasRuntimeConstWrites) {
                 if (auto it = mod.defFloats.find(x.index); it != mod.defFloats.end()) {
-                  irConstToConstIdx[i] = b.getOrAddConstFloatVec(it->second);
+                  irConstToConstIdx[i] = internFloat4ForMask(it->second, eff);
                   return;
                 }
               }
@@ -999,6 +1048,12 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                       ? (isVs ? uniform::vsDirectBankLocalOffset(std::min(x.index, maxConstIdx))
                               : (std::min(x.index, maxConstIdx) & 31u))
                       : x.index;
+              if (isScalarConstBankLoad(i)) {
+                const u32 lane = static_cast<u32>(std::countr_zero(eff));
+                loadConstIdxConstIdx[i] =
+                    b.getOrAddConstInt(b.i32Ty, static_cast<i64>(effectiveIdx * 4u + lane));
+                return;
+              }
               loadConstIdxConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(effectiveIdx));
             },
             [&](const LoadConstInt& x) {
@@ -1080,33 +1135,82 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
               loadConstIdxConstIdx[i] = b.getOrAddConstInt(b.i32Ty, static_cast<i64>(f4Idx));
             },
             [&](const Swizzle& x) {
-              std::vector<i32> lanes;
-              for (u8 c = 0; c < x.outLanes; ++c)
-                lanes.push_back(static_cast<i32>(x.lanes[c]));
-              swizzleMaskConstIdx[i] = b.getOrAddConstIntVec(lanes);
+              const u8 srcMask = emittedMaskForInst(x.src.id);
+              const u8 outCnt = laneCountForMask(eff);
+              if (emittedLanesForInst(x.src.id) > 1u && outCnt > 1u) {
+                std::vector<i32> lanes;
+                lanes.reserve(outCnt);
+                for (u8 c = 0u; c < x.outLanes; ++c) {
+                  if ((eff & (1u << c)) != 0u) {
+                    lanes.push_back(static_cast<i32>(compactLaneIndex(srcMask, x.lanes[c])));
+                  }
+                }
+                swizzleMaskConstIdx[i] = b.getOrAddConstIntVec(lanes);
+              }
             },
             [&](const WriteMaskMerge& x) {
-              std::array<i32, 4> mask{};
-              for (u8 c = 0; c < 4u; ++c) {
-                mask[c] =
-                    ((x.mask & (1u << c)) != 0u) ? static_cast<i32>(4u + c) : static_cast<i32>(c);
+              const u8 baseWant = static_cast<u8>(eff & static_cast<u8>(~x.mask));
+              const u8 valWant = static_cast<u8>(eff & x.mask);
+              if (baseWant == 0u) {
+                (void)registerNarrowShuffle(emittedMaskForInst(x.value.id), eff);
+              } else if (valWant == 0u) {
+                (void)registerNarrowShuffle(emittedMaskForInst(x.base.id), eff);
+              } else {
+                const u8 bLanes = emittedLanesForInst(x.base.id);
+                const u8 vLanes = emittedLanesForInst(x.value.id);
+                if (bLanes == vLanes && bLanes > 1u) {
+                  const u8 bMask = emittedMaskForInst(x.base.id);
+                  const u8 vMask = emittedMaskForInst(x.value.id);
+                  std::vector<i32> mask;
+                  mask.reserve(laneCountForMask(eff));
+                  for (u8 c = 0u; c < 4u; ++c) {
+                    if ((eff & (1u << c)) == 0u) continue;
+                    if ((x.mask & (1u << c)) != 0u) {
+                      mask.push_back(static_cast<i32>(bLanes + compactLaneIndex(vMask, c)));
+                    } else {
+                      mask.push_back(static_cast<i32>(compactLaneIndex(bMask, c)));
+                    }
+                  }
+                  writeMaskShuffleConstIdx[i] = b.getOrAddConstIntVec(mask);
+                }
               }
-              writeMaskShuffleConstIdx[i] = b.getOrAddConstIntVec(mask);
+            },
+            [&](const UnaryOp& u) {
+              if (mod.instructions[u.src.id].type.isFloat() && isNarrowableInst(i)) {
+                (void)registerNarrowShuffle(emittedMaskForInst(u.src.id), eff);
+              }
             },
             [&](const BinaryOp& bin) {
               if (bin.op == BinaryKind::Crs) {
                 // Pre-create shuffle masks for cross product: (1,2,0) and (2,0,1).
                 crsShuffleCache[0] = b.getOrAddConstIntVec(std::array<i32, 3>{1, 2, 0});
                 crsShuffleCache[1] = b.getOrAddConstIntVec(std::array<i32, 3>{2, 0, 1});
+                (void)registerNarrowShuffle(emittedMaskForInst(bin.lhs.id), 0x7u);
+                (void)registerNarrowShuffle(emittedMaskForInst(bin.rhs.id), 0x7u);
               } else if (bin.op == BinaryKind::Dp2) {
                 crsShuffleCache[2] = b.getOrAddConstIntVec(std::array<i32, 2>{0, 1});
+                (void)registerNarrowShuffle(emittedMaskForInst(bin.lhs.id), 0x3u);
+                (void)registerNarrowShuffle(emittedMaskForInst(bin.rhs.id), 0x3u);
               } else if (bin.op == BinaryKind::Dp3) {
                 crsShuffleCache[3] = b.getOrAddConstIntVec(std::array<i32, 3>{0, 1, 2});
+                (void)registerNarrowShuffle(emittedMaskForInst(bin.lhs.id), 0x7u);
+                (void)registerNarrowShuffle(emittedMaskForInst(bin.rhs.id), 0x7u);
+              } else if (isNarrowableInst(i)) {
+                (void)registerNarrowShuffle(emittedMaskForInst(bin.lhs.id), eff);
+                (void)registerNarrowShuffle(emittedMaskForInst(bin.rhs.id), eff);
               }
             },
             [&](const TernaryOp& t) {
               if (t.op == TernaryKind::Dp2Add) {
                 crsShuffleCache[2] = b.getOrAddConstIntVec(std::array<i32, 2>{0, 1});
+                (void)registerNarrowShuffle(emittedMaskForInst(t.a.id), 0x3u);
+                (void)registerNarrowShuffle(emittedMaskForInst(t.b.id), 0x3u);
+              } else if (isNarrowableInst(i)) {
+                if (t.op != TernaryKind::Select && mod.instructions[t.a.id].type.isFloat()) {
+                  (void)registerNarrowShuffle(emittedMaskForInst(t.a.id), eff);
+                }
+                (void)registerNarrowShuffle(emittedMaskForInst(t.b.id), eff);
+                (void)registerNarrowShuffle(emittedMaskForInst(t.c.id), eff);
               }
             },
             [&](const StoreScratch& ss) {
@@ -1129,10 +1233,26 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                 return;
               }
               const auto tt = sd.textureType;
-              if (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) {
+              const u8 needMask =
+                  (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) ? 0x3u : 0x7u;
+              if (needMask == 0x3u) {
                 crsShuffleCache[2] = b.getOrAddConstIntVec(std::array<i32, 2>{0, 1});
               } else {
                 crsShuffleCache[3] = b.getOrAddConstIntVec(std::array<i32, 3>{0, 1, 2});
+              }
+              if (isShadowCompareSampler(sd) && (st.projected || st.kind == SampleKind::Project)) {
+                (void)registerNarrowShuffle(emittedMaskForInst(st.coord.id), 0x7u);
+                crsShuffleCache[2] = b.getOrAddConstIntVec(std::array<i32, 2>{0, 1});
+              } else {
+                (void)registerNarrowShuffle(emittedMaskForInst(st.coord.id), needMask);
+              }
+              if (st.kind == SampleKind::Grad) {
+                if (st.ddx.has_value()) {
+                  (void)registerNarrowShuffle(emittedMaskForInst(st.ddx->id), needMask);
+                }
+                if (st.ddy.has_value()) {
+                  (void)registerNarrowShuffle(emittedMaskForInst(st.ddy->id), needMask);
+                }
               }
             },
             [&](const auto&) {},
@@ -1146,10 +1266,9 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     const auto& inst = mod.instructions[i];
     if (inst.dead) continue;
     if (const auto* swz = std::get_if<Swizzle>(&inst.payload)) {
-      instUndefConstIdx[i] =
-          b.getOrAddConstUndef(llvmTypeForIr(mod.instructions[swz->src.id].type));
+      instUndefConstIdx[i] = b.getOrAddConstUndef(emittedLlvmTypeForInst(swz->src.id));
     } else if (std::holds_alternative<ConstructVec>(inst.payload)) {
-      instUndefConstIdx[i] = b.getOrAddConstUndef(llvmTypeForIr(inst.type));
+      instUndefConstIdx[i] = b.getOrAddConstUndef(emittedLlvmTypeForInst(i));
     }
   }
   (void)cZeroHalfF32;

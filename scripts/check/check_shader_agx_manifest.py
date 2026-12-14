@@ -32,6 +32,10 @@ EXPECT_KEYS = {
     "expect_min_fs_sat_ops",
     "expect_min_vs_prolog_ustores",
     "expect_min_fs_prolog_ustores",
+    "expect_max_vs_uniform_halves",
+    "expect_max_fs_uniform_halves",
+    "expect_max_vs_half_regs",
+    "expect_max_fs_half_regs",
 }
 
 

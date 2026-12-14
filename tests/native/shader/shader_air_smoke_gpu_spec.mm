@@ -11,6 +11,7 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
@@ -307,6 +308,222 @@ void testAluConstBranchDiscard(id<MTLDevice> device) {
   buildPipelineWithAir(device, vsIr, fsIr, "alu_const_branch_discard", true);
 }
 
+void testDemandedLaneNarrowingGpuParity(id<MTLDevice> device) {
+  // Exercises 1-lane (.x, .w), 2-lane (.xy), and 3-lane (.xyz) demanded-lanes
+  // narrowing across scalar constant-bank loads, DEF literals, Unary/Binary/
+  // Ternary ALU (MAD, LRP, RCP, RSQ, SAT, SLT, CMP), Swizzle, WriteMaskMerge,
+  // and Phi -> narrowed consumer, then compares rendered RGBA32Float pixels
+  // between Direct AIR and MSL on the actual Metal GPU.
+  std::vector<u32> vsWords = {
+      makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_TEXCRDOUT, 1u), makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+      makeSrc(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_END, 0u),
+  };
+
+  // FS:
+  //  - c0.w (1-lane scalar bank load!) -> r0.x = rcp(c0.w + 1.0)
+  //  - c1.xy (2-lane) + v0.xy -> r1.xy = mad_sat(v0, c1, c2)
+  //  - c3.xyz (3-lane) -> r2.xyz = lrp(r0.x, c3, v0)
+  //  - if (v0.x > 0.25) r3 = c4 else r3 = v0 (Phi -> narrowed .y consumer!)
+  //  - r4.x = r1.x, r4.y = r3.y, r4.z = r2.z, r4.w = r0.x (WriteMaskMerge)
+  //  - oC0 = r4
+  std::vector<u32> fsWords = {
+      makeVersionToken(false, 3u, 0u),
+      makeInst(kD3DSIO_DCL, 2u),
+      makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),
+  };
+  emitDef(fsWords, 2u, 0.25f, 0.1f, 0.2f, 1.0f);
+  // r0.x = add(c0.wwww, c2.wwww) -> 1-lane LoadConstFloat (c0.w) + defFloat
+  fsWords.push_back(makeInst(kD3DSIO_ADD, 3u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x1u));
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 0u, 0xffu));  // .wwww
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 2u, 0xffu));  // .wwww
+  // r0.x = rcp(r0.x)
+  fsWords.push_back(makeInst(kD3DSIO_RCP, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 0u, 0x1u));
+  fsWords.push_back(makeSrc(kD3DSPR_TEMP, 0u, 0x00u));
+  // r1.xy = mad_sat(v0, c1, c2) -> 2-lane demanded
+  fsWords.push_back(makeInst(kD3DSIO_MAD, 4u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 1u, 0x3u, 1u));  // .xy _sat
+  fsWords.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 1u));
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 2u));
+  // r2.xyz = lrp(r0.xxxx, c3, v0) -> 3-lane demanded (only .z used later!)
+  fsWords.push_back(makeInst(kD3DSIO_LRP, 4u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 2u, 0x7u));
+  fsWords.push_back(makeSrc(kD3DSPR_TEMP, 0u, 0x00u));
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 3u));
+  fsWords.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  // if (v0.x > c2.x) r3 = c4 else r3 = v0  (Phi feeding narrowed .y consumer)
+  fsWords.push_back(makeInst(kD3DSIO_IFC, 2u, 1u));
+  fsWords.push_back(makeSrc(kD3DSPR_INPUT, 0u, 0x00u));
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 2u, 0x00u));
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 3u));
+  fsWords.push_back(makeSrc(kD3DSPR_CONST, 4u));
+  fsWords.push_back(makeInst(kD3DSIO_ELSE, 0u));
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 3u));
+  fsWords.push_back(makeSrc(kD3DSPR_INPUT, 0u));
+  fsWords.push_back(makeInst(kD3DSIO_ENDIF, 0u));
+  // Assemble r4 from disjoint lanes via WriteMaskMerge
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 4u, 0x3u));
+  fsWords.push_back(makeSrc(kD3DSPR_TEMP, 1u));
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 4u, 0x2u));  // overwrite .y from Phi r3.y
+  fsWords.push_back(makeSrc(kD3DSPR_TEMP, 3u));
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 4u, 0x4u));  // .z from r2.z
+  fsWords.push_back(makeSrc(kD3DSPR_TEMP, 2u));
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_TEMP, 4u, 0x8u));  // .w from r0.x
+  fsWords.push_back(makeSrc(kD3DSPR_TEMP, 0u, 0x00u));
+  fsWords.push_back(makeInst(kD3DSIO_MOV, 2u));
+  fsWords.push_back(makeDst(kD3DSPR_COLOROUT, 0u));
+  fsWords.push_back(makeSrc(kD3DSPR_TEMP, 4u));
+  fsWords.push_back(makeInst(kD3DSIO_END, 0u));
+
+  auto vsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x1011ull, vsWords),
+                                                                 true, DrawDesc{});
+  auto fsDec = dxmt9::translator::test::decodeD3DBytecodeForTest(makeShaderRef(0x1012ull, fsWords),
+                                                                 false, DrawDesc{});
+  IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
+  IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
+  optimizeSsaIr(vsIr);
+  optimizeSsaIr(fsIr);
+
+  const auto vsAir = emitSsaIrToMetallib(vsIr);
+  const auto fsAir = emitSsaIrToMetallib(fsIr);
+  check(vsAir.has_value(), "narrowing VS AIR emit failed: " + (vsAir ? "" : vsAir.error()));
+  check(fsAir.has_value(), "narrowing FS AIR emit failed: " + (fsAir ? "" : fsAir.error()));
+  check(fsAir->narrowedInstructionCount >= 4u, "expected >= 4 narrowed FS AIR instructions, got " +
+                                                   std::to_string(fsAir->narrowedInstructionCount));
+  check(fsAir->scalarConstLoadCount >= 1u,
+        "expected >= 1 scalar constant-bank load in narrowed FS AIR, got " +
+            std::to_string(fsAir->scalarConstLoadCount));
+
+  id<MTLLibrary> vsAirLib = loadMetallib(device, vsAir->metallibBytes, "narrowing VS");
+  id<MTLLibrary> fsAirLib = loadMetallib(device, fsAir->metallibBytes, "narrowing FS");
+  id<MTLFunction> vsAirFn = [vsAirLib newFunctionWithName:@"vertexMain"];
+  id<MTLFunction> fsAirFn = [fsAirLib newFunctionWithName:@"fragmentMain"];
+  check(vsAirFn && fsAirFn, "narrowing AIR entry functions missing");
+
+  const std::string vsMsl = emitSsaIrToMsl(vsIr);
+  const std::string fsMsl = emitSsaIrToMsl(fsIr);
+  NSError* err = nil;
+  id<MTLLibrary> vsMslLib =
+      [device newLibraryWithSource:[NSString stringWithUTF8String:vsMsl.c_str()]
+                           options:nil
+                             error:&err];
+  id<MTLLibrary> fsMslLib =
+      [device newLibraryWithSource:[NSString stringWithUTF8String:fsMsl.c_str()]
+                           options:nil
+                             error:&err];
+  check(vsMslLib && fsMslLib, "narrowing MSL compile failed");
+  id<MTLFunction> vsMslFn = [vsMslLib newFunctionWithName:@"vertexMain"];
+  id<MTLFunction> fsMslFn = [fsMslLib newFunctionWithName:@"fragmentMain"];
+
+  auto renderQuad = [&](id<MTLFunction> vf, id<MTLFunction> ff) -> std::array<float, 4> {
+    MTLRenderPipelineDescriptor* psoDesc = [MTLRenderPipelineDescriptor new];
+    psoDesc.vertexFunction = vf;
+    psoDesc.fragmentFunction = ff;
+    psoDesc.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+    MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+    vd.attributes[0].format = MTLVertexFormatFloat4;
+    vd.attributes[0].offset = 0u;
+    vd.attributes[0].bufferIndex = 1u;
+    vd.attributes[1].format = MTLVertexFormatFloat4;
+    vd.attributes[1].offset = 16u;
+    vd.attributes[1].bufferIndex = 1u;
+    vd.layouts[1].stride = 32u;
+    vd.layouts[1].stepFunction = MTLVertexStepFunctionPerVertex;
+    psoDesc.vertexDescriptor = vd;
+    NSError* pErr = nil;
+    id<MTLRenderPipelineState> pso = [device newRenderPipelineStateWithDescriptor:psoDesc
+                                                                            error:&pErr];
+    check(pso != nil, "narrowing PSO failed: " +
+                          std::string(pErr ? [[pErr localizedDescription] UTF8String] : ""));
+
+    MTLTextureDescriptor* rtDesc =
+        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float
+                                                           width:4
+                                                          height:4
+                                                       mipmapped:NO];
+    rtDesc.usage = MTLTextureUsageRenderTarget;
+    rtDesc.storageMode = MTLStorageModeShared;
+    id<MTLTexture> rt = [device newTextureWithDescriptor:rtDesc];
+
+    struct Vtx {
+      float pos[4];
+      float col[4];
+    };
+    const Vtx verts[3] = {
+        {{-1.0f, -1.0f, 0.0f, 1.0f}, {0.6f, 0.3f, 0.4f, 0.9f}},
+        {{3.0f, -1.0f, 0.0f, 1.0f}, {0.6f, 0.3f, 0.4f, 0.9f}},
+        {{-1.0f, 3.0f, 0.0f, 1.0f}, {0.6f, 0.3f, 0.4f, 0.9f}},
+    };
+    id<MTLBuffer> vbuf = [device newBufferWithBytes:verts
+                                             length:sizeof(verts)
+                                            options:MTLResourceStorageModeShared];
+    float psConsts[8][4] = {
+        {9.0f, 9.0f, 9.0f, 3.0f},   // c0 (only .w = 3.0 demanded -> scalar load!)
+        {0.5f, 0.25f, 9.0f, 9.0f},  // c1 (only .x used)
+        {0.0f, 0.0f, 0.0f, 0.0f},   // c2 (overridden by DEF)
+        {0.1f, 0.2f, 0.8f, 9.0f},   // c3 (only .z = 0.8 demanded -> scalar load!)
+        {0.7f, 0.85f, 0.9f, 1.0f},  // c4 (Phi incoming)
+    };
+    id<MTLBuffer> cbuf = [device newBufferWithBytes:psConsts
+                                             length:sizeof(psConsts)
+                                            options:MTLResourceStorageModeShared];
+
+    id<MTLCommandQueue> q = [device newCommandQueue];
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor renderPassDescriptor];
+    rpd.colorAttachments[0].texture = rt;
+    rpd.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vbuf offset:0 atIndex:1];
+    [enc setFragmentBuffer:cbuf offset:0 atIndex:3];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    check(cb.status == MTLCommandBufferStatusCompleted, "narrowing draw CB failed");
+
+    std::array<float, 4> px{};
+    [rt getBytes:px.data()
+        bytesPerRow:4 * sizeof(float) * 4
+         fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+        mipmapLevel:0];
+    return px;
+  };
+
+  const auto pxAir = renderQuad(vsAirFn, fsAirFn);
+  const auto pxMsl = renderQuad(vsMslFn, fsMslFn);
+  // Expected:
+  //  r0.x = rcp(3.0 + 1.0) = 0.25
+  //  r1.x = sat(0.6 * 0.5 + 0.25) = 0.55
+  //  r3.y = 0.85 (since v0.x = 0.6 > 0.25)
+  //  r2.z = lrp(0.25, 0.8, 0.4) = 0.4 + 0.25 * (0.8 - 0.4) = 0.5
+  const std::array<float, 4> expected{0.55f, 0.85f, 0.5f, 0.25f};
+  for (size_t c = 0; c < 4u; ++c) {
+    check(std::fabs(pxAir[c] - pxMsl[c]) <= 1e-5f,
+          "narrowing AIR vs MSL mismatch at lane " + std::to_string(c) +
+              ": air=" + std::to_string(pxAir[c]) + " msl=" + std::to_string(pxMsl[c]));
+    check(std::fabs(pxAir[c] - expected[c]) <= 1e-5f,
+          "narrowing AIR vs expected mismatch at lane " + std::to_string(c) +
+              ": air=" + std::to_string(pxAir[c]) + " exp=" + std::to_string(expected[c]));
+  }
+}
+
 void testFailClosedOnUnsupported() {
   IrModule invalid;
   const auto res = emitSsaIrToMetallib(invalid);
@@ -329,6 +546,7 @@ int main() {
       }
       testMinimalPassthroughAndSolid(device);
       testAluConstBranchDiscard(device);
+      testDemandedLaneNarrowingGpuParity(device);
       std::cout << "dxmt9-shader-air-smoke-spec: PASS\n";
       return 0;
     } catch (const std::exception& e) {
