@@ -84,7 +84,7 @@ jobs:
             --engine "$SIKARUGIR_ENGINE" \
             --target-id "$SIKARUGIR_ENGINE"
 
-      # --- Build the three app-local artifacts (release mode) ---
+      # --- Build the app-local artifacts (release mode) ---
       - name: Build x64 PE DLLs (app-local)
         run: |
           meson setup build-win32-x64 \
@@ -103,19 +103,63 @@ jobs:
             -Dwine_builtin_dll=false
           meson compile -C build-win32-x86
 
+      - name: Build ARM64EC PE DLLs (app-local)
+        run: |
+          meson setup build-win32-arm64ec \
+            --cross-file cross/arm64ec-windows.ini \
+            --buildtype=release \
+            -Ddxmt9_bridge_perf_counters=false \
+            -Dwine_builtin_dll=false
+          meson compile -C build-win32-arm64ec
+
+      - name: Build ARM64 PE DLLs (app-local)
+        run: |
+          meson setup build-win32-arm64 \
+            --cross-file cross/aarch64-windows.ini \
+            --buildtype=release \
+            -Ddxmt9_bridge_perf_counters=false \
+            -Dwine_builtin_dll=false
+          meson compile -C build-win32-arm64
+
+      - name: Link ARM64X hybrid PE DLLs (app-local)
+        run: |
+          scripts/run_python.sh scripts/tools/link_arm64x.py \
+            --arm64ec-build-dir build-win32-arm64ec \
+            --arm64-build-dir build-win32-arm64 \
+            --output-dir build-win32-arm64x \
+            --mingw-root "$HOME/llvm-mingw"
+
       - name: Build x86_64 unix provider
         run: |
+          export PATH="${PATH//$HOME\/llvm-mingw\/bin:/}"
           meson setup build-x86_64-builtin \
             --native-file cross/x86_64-macos.ini \
             --buildtype=release \
+            -Dbuild_tests=false \
             -Ddxmt9_bridge_perf_counters=false \
             -Dwine_install_path="$GITHUB_WORKSPACE/experiments/wine/$SIKARUGIR_ENGINE"
           meson compile -C build-x86_64-builtin
+
+      - name: Build arm64 unix provider
+        run: |
+          export PATH="${PATH//$HOME\/llvm-mingw\/bin:/}"
+          meson setup build-arm64-builtin \
+            --native-file cross/arm64-macos.ini \
+            --buildtype=release \
+            -Dbuild_tests=false \
+            -Ddxmt9_bridge_perf_counters=false \
+            -Dwine_unix_link_stubs=true
+          meson compile -C build-arm64-builtin
 
       # --- Package ---
       - name: Package app-local
         run: |
           scripts/run_python.sh scripts/tools/package_app_local.py --clean \
+            --arch all \
+            --arm64-unix-build-dir build-arm64-builtin/src \
+            --arm64ec-pe-build-dir build-win32-arm64ec/src \
+            --arm64x-pe-build-dir build-win32-arm64x/src \
+            --universal-unix \
             --version "${{ steps.version.outputs.version }}" \
             --output-dir dist/dxmt9-app-local
 

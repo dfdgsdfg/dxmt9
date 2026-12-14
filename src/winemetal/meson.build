@@ -95,9 +95,8 @@ if host_machine.system() == 'windows'
       output: 'libwinecrt0_no_tls.a',
       command: [
         'sh', '-c',
-        'cp "$1" "$2" && "$3" d "$2" "$4"',
+        'cp "$1" "$2" && tls_members=$("$3" t "$2" | grep -F "tls.o" || true) && if [ -n "$tls_members" ]; then printf "%s\\n" "$tls_members" | xargs "$3" d "$2"; fi',
         'sh', '@INPUT@', '@OUTPUT@', llvm_ar,
-        'libs/winecrt0' / winemetal_runtime_subdir / 'tls.o',
       ],
     )
     # Wine's winecrt0 and llvm-mingw's C++ runtime both provide PE TLS

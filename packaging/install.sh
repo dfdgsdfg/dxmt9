@@ -6,11 +6,14 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 usage() {
   cat <<'EOF'
 Usage:
-  ./install.sh <game-dir> [--arch auto|x64|x86] [--backup] [--uninstall]
+  ./install.sh <game-dir> [--arch auto|x64|x86|arm64ec|arm64x] [--wine-arch auto|x86_64|arm64] [--backup] [--uninstall]
   ./install.sh --clear-cache [--cache-dir <dir>]
 
 Options:
-  --arch auto|x64|x86   Target PE architecture (default: auto, inspects .exe PE headers)
+  --arch auto|x64|x86|arm64ec|arm64x
+                        Target PE architecture (default: auto, inspects .exe PE headers)
+  --wine-arch auto|x86_64|arm64
+                        Target Wine host architecture (default: auto)
   --backup              Back up existing files as <name>.dxmt9-bak before overwriting
   --uninstall           Remove dxmt9-owned files from <game-dir> and restore backups
   --clear-cache         Delete only dxmt9-shaders-v*.metallib-archive* cache files
@@ -38,7 +41,16 @@ pe_arch_of_file() {
   pe_sig=$(dd if="$exe" bs=1 skip="$pe_off" count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')
   [ "$pe_sig" = "50450000" ] || return 1
 
-  # OptionalHeader.Magic is 24 bytes after PE signature (4 sig + 20 COFF header)
+  # COFF Machine field is immediately after the 4-byte PE signature (pe_off + 4)
+  mach_off=$((pe_off + 4))
+  mach_hex=$(dd if="$exe" bs=1 skip="$mach_off" count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
+  case "$mach_hex" in
+    4c01) printf 'x86\n'; return 0 ;;
+    6486) printf 'x64\n'; return 0 ;;
+    64aa|41a6|4ea6) printf 'arm64_native\n'; return 0 ;;
+  esac
+
+  # Synthetic PEs (Machine == 0000) fall back to OptionalHeader.Magic (pe_off + 24)
   magic_off=$((pe_off + 24))
   magic_hex=$(dd if="$exe" bs=1 skip="$magic_off" count=2 2>/dev/null | od -An -tx1 | tr -d ' \n')
   case "$magic_hex" in
@@ -48,23 +60,51 @@ pe_arch_of_file() {
   esac
 }
 
+preferred_arm64_pe_lane() {
+  if [ -d "$SCRIPT_DIR/pe/arm64x" ]; then
+    printf 'arm64x\n'
+  elif [ -d "$SCRIPT_DIR/pe/arm64ec" ]; then
+    printf 'arm64ec\n'
+  else
+    return 1
+  fi
+}
+
 detect_game_arch() {
   dir="$1"
+  wine_arch="$2"
   found_x86=0
   found_x64=0
+  found_arm64=0
   for f in "$dir"/*.exe "$dir"/*.EXE; do
     [ -f "$f" ] || continue
     arch=$(pe_arch_of_file "$f" 2>/dev/null || true)
     case "$arch" in
       x86) found_x86=1 ;;
       x64) found_x64=1 ;;
+      arm64_native) found_arm64=1 ;;
     esac
   done
-  if [ "$found_x86" -eq 1 ] && [ "$found_x64" -eq 1 ]; then
-    printf 'error: both 32-bit and 64-bit executables found in %s; pass --arch x64 or --arch x86\n' "$dir" >&2
+  kinds=$((found_x86 + found_x64 + found_arm64))
+  if [ "$kinds" -gt 1 ]; then
+    printf 'error: multiple PE architectures found in %s; pass --arch explicitly\n' "$dir" >&2
     return 1
   fi
+  if [ "$found_arm64" -eq 1 ]; then
+    if ! preferred_arm64_pe_lane; then
+      printf 'error: ARM64 PE executable detected in %s, but bundle lacks pe/arm64x or pe/arm64ec\n' "$dir" >&2
+      return 1
+    fi
+    return 0
+  fi
   if [ "$found_x64" -eq 1 ]; then
+    if [ "$wine_arch" = "arm64" ]; then
+      if ! preferred_arm64_pe_lane; then
+        printf 'error: --wine-arch arm64 requested for 64-bit executable in %s, but bundle lacks pe/arm64x or pe/arm64ec\n' "$dir" >&2
+        return 1
+      fi
+      return 0
+    fi
     printf 'x64\n'
     return 0
   fi
@@ -72,8 +112,57 @@ detect_game_arch() {
     printf 'x86\n'
     return 0
   fi
-  printf 'error: no PE executable found in %s to auto-detect architecture; pass --arch x64 or --arch x86\n' "$dir" >&2
+  printf 'error: no PE executable found in %s to auto-detect architecture; pass --arch x64, x86, arm64ec, or arm64x\n' "$dir" >&2
   return 1
+}
+
+select_unix_so() {
+  arch="$1"
+  wine_arch="$2"
+  if [ "$wine_arch" = "auto" ] && { [ "$arch" = "arm64ec" ] || [ "$arch" = "arm64x" ]; }; then
+    wine_arch="arm64"
+  fi
+  case "$wine_arch" in
+    arm64)
+      for cand in \
+        "$SCRIPT_DIR/unix/universal/winemetal_dxmt9.so" \
+        "$SCRIPT_DIR/unix/aarch64-unix/winemetal_dxmt9.so"
+      do
+        if [ -f "$cand" ]; then
+          printf '%s\n' "$cand"
+          return 0
+        fi
+      done
+      ;;
+    x86_64)
+      for cand in \
+        "$SCRIPT_DIR/unix/x86_64-unix/winemetal_dxmt9.so" \
+        "$SCRIPT_DIR/unix/universal/winemetal_dxmt9.so"
+      do
+        if [ -f "$cand" ]; then
+          printf '%s\n' "$cand"
+          return 0
+        fi
+      done
+      ;;
+    auto)
+      for cand in \
+        "$SCRIPT_DIR/unix/universal/winemetal_dxmt9.so" \
+        "$SCRIPT_DIR/unix/x86_64-unix/winemetal_dxmt9.so" \
+        "$SCRIPT_DIR/unix/aarch64-unix/winemetal_dxmt9.so"
+      do
+        if [ -f "$cand" ]; then
+          printf '%s\n' "$cand"
+          return 0
+        fi
+      done
+      ;;
+    *)
+      printf 'error: invalid --wine-arch %s (expected auto, x86_64, or arm64)\n' "$wine_arch" >&2
+      return 2
+      ;;
+  esac
+  printf '%s/unix/x86_64-unix/winemetal_dxmt9.so\n' "$SCRIPT_DIR"
 }
 
 resolve_cache_dir() {
@@ -113,6 +202,7 @@ clear_cache() {
 
 GAME_DIR=""
 ARCH="auto"
+WINE_ARCH="auto"
 BACKUP=0
 UNINSTALL=0
 CLEAR_CACHE=0
@@ -123,6 +213,11 @@ while [ $# -gt 0 ]; do
     --arch)
       [ $# -ge 2 ] || { printf 'error: --arch requires an argument\n' >&2; exit 2; }
       ARCH="$2"
+      shift 2
+      ;;
+    --wine-arch)
+      [ $# -ge 2 ] || { printf 'error: --wine-arch requires an argument\n' >&2; exit 2; }
+      WINE_ARCH="$2"
       shift 2
       ;;
     --backup)
@@ -194,20 +289,29 @@ if [ "$UNINSTALL" -eq 1 ]; then
   exit 0
 fi
 
-case "$ARCH" in
-  auto)
-    ARCH=$(detect_game_arch "$GAME_DIR")
-    ;;
-  x64|x86)
+case "$WINE_ARCH" in
+  auto|x86_64|arm64)
     ;;
   *)
-    printf 'error: invalid --arch %s (expected auto, x64, or x86)\n' "$ARCH" >&2
+    printf 'error: invalid --wine-arch %s (expected auto, x86_64, or arm64)\n' "$WINE_ARCH" >&2
+    exit 2
+    ;;
+esac
+
+case "$ARCH" in
+  auto)
+    ARCH=$(detect_game_arch "$GAME_DIR" "$WINE_ARCH")
+    ;;
+  x64|x86|arm64ec|arm64x)
+    ;;
+  *)
+    printf 'error: invalid --arch %s (expected auto, x64, x86, arm64ec, or arm64x)\n' "$ARCH" >&2
     exit 2
     ;;
 esac
 
 PE_DIR="$SCRIPT_DIR/pe/$ARCH"
-UNIX_SO="$SCRIPT_DIR/unix/x86_64-unix/winemetal_dxmt9.so"
+UNIX_SO=$(select_unix_so "$ARCH" "$WINE_ARCH")
 
 [ -f "$PE_DIR/d3d9.dll" ] || { printf 'error: missing %s/d3d9.dll\n' "$PE_DIR" >&2; exit 1; }
 [ -f "$PE_DIR/winemetal_dxmt9.dll" ] || { printf 'error: missing %s/winemetal_dxmt9.dll\n' "$PE_DIR" >&2; exit 1; }

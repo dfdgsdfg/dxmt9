@@ -1089,6 +1089,14 @@ inline bool matrixEquals(const D9CMatrix& a, const D9CMatrix& b) noexcept {
   diff = _mm_or_si128(diff, _mm_xor_si128(_mm_loadu_si128(pa + 2), _mm_loadu_si128(pb + 2)));
   diff = _mm_or_si128(diff, _mm_xor_si128(_mm_loadu_si128(pa + 3), _mm_loadu_si128(pb + 3)));
   return _mm_movemask_epi8(_mm_cmpeq_epi32(diff, _mm_setzero_si128())) == 0xffff;
+#elif defined(__ARM_NEON)
+  const auto* pa = reinterpret_cast<const std::uint32_t*>(a.m);
+  const auto* pb = reinterpret_cast<const std::uint32_t*>(b.m);
+  uint32x4_t diff = veorq_u32(vld1q_u32(pa + 0), vld1q_u32(pb + 0));
+  diff = vorrq_u32(diff, veorq_u32(vld1q_u32(pa + 4), vld1q_u32(pb + 4)));
+  diff = vorrq_u32(diff, veorq_u32(vld1q_u32(pa + 8), vld1q_u32(pb + 8)));
+  diff = vorrq_u32(diff, veorq_u32(vld1q_u32(pa + 12), vld1q_u32(pb + 12)));
+  return vmaxvq_u32(diff) == 0u;
 #else
   return std::memcmp(&a, &b, sizeof(D9CMatrix)) == 0;
 #endif

@@ -65,19 +65,31 @@ def audit_one(so_path: pathlib.Path) -> list[str]:
     """Return a list of human-readable failures for this .so (empty == OK)."""
     failures: list[str] = []
     try:
-        install_id = subprocess.check_output(
-            ["otool", "-D", str(so_path)],
+        install_id_lines = subprocess.check_output(
+            ["otool", "-arch", "all", "-D", str(so_path)],
             text=True,
             stderr=subprocess.STDOUT,
         ).splitlines()
-        if len(install_id) < 2 or install_id[1].strip() != "@rpath/winemetal_dxmt9.so":
-            actual = install_id[1].strip() if len(install_id) >= 2 else "<missing>"
+        install_ids: list[str] = []
+        expect_id = False
+        for raw in install_id_lines:
+            stripped = raw.strip()
+            if not stripped:
+                continue
+            if stripped.endswith(":"):
+                expect_id = True
+                continue
+            if expect_id:
+                install_ids.append(stripped)
+                expect_id = False
+        if not install_ids or any(val != "@rpath/winemetal_dxmt9.so" for val in install_ids):
+            actual = ", ".join(install_ids) if install_ids else "<missing>"
             failures.append(
                 f"{so_path}: install id '{actual}' is not "
                 "'@rpath/winemetal_dxmt9.so'"
             )
         out = subprocess.check_output(
-            ["otool", "-L", str(so_path)],
+            ["otool", "-arch", "all", "-L", str(so_path)],
             text=True,
             stderr=subprocess.STDOUT,
         )
@@ -86,10 +98,10 @@ def audit_one(so_path: pathlib.Path) -> list[str]:
     except subprocess.CalledProcessError as err:
         return [f"{so_path}: otool failed: {err.output.strip()}"]
 
-    for raw in out.splitlines()[1:]:  # skip header line
-        line = raw.strip()
-        if not line:
+    for raw in out.splitlines():
+        if not raw.strip() or not raw[:1].isspace():  # skip slice header lines
             continue
+        line = raw.strip()
         # otool format: "<path> (compatibility version ..., current version ...)"
         dep_path = line.split(" (")[0].strip()
         leaf = os.path.basename(dep_path)

@@ -11,6 +11,13 @@ Requirements:
 Quick Install (app-local):
   ./install.sh "/path/to/game" --arch auto --backup
 
+  For native ARM64 Wine hosts (such as Wine 11.23+ ARM64 / ARM64EC builds):
+    - 32-bit games (x86): `./install.sh "/path/to/game" --arch auto --backup`
+      installs `pe/x86` plus the universal Mach-O `winemetal_dxmt9.so`.
+    - 64-bit games: pass `--wine-arch arm64` (or `--arch arm64x` / `arm64ec`)
+      to install the native-speed ARM64X hybrid (or ARM64EC) PE DLLs:
+      ./install.sh "/path/to/game" --wine-arch arm64 --backup
+
 Quick Uninstall:
   ./install.sh "/path/to/game" --uninstall
 

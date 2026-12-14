@@ -1030,7 +1030,9 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
                __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u;
                ++spin) {
             if (spin < 64u) {
-#if defined(__i386__) || defined(__x86_64__)
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__arm64ec__) || defined(_M_ARM64EC)
+              asm volatile("yield" ::: "memory");
+#elif defined(__i386__) || defined(__x86_64__)
               __builtin_ia32_pause();
 #endif
             } else if (spin < 2048u) {

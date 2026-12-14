@@ -12,10 +12,12 @@ Usage:
 Options:
   --prefix <path>         Target Wine prefix. Required.
   --wine-root <path>      Heroic Wine runtime root. Auto-detected when omitted.
+  --arch auto|x86_64|arm64
+                          Target Wine host architecture (default: auto-detected from lib/wine).
   --pe-build-dir <path>   Directory containing d3d9.dll for
                           <prefix>/system32 and
-                          <wine-root>/lib/wine/x86_64-windows.
-                          Default: <repo>/build-win32-x64-builtin/src/win32
+                          <wine-root>/lib/wine/{x86_64,aarch64}-windows.
+                          Default: <repo>/build-win32-x64-builtin/src/win32 (or arm64x/arm64ec for arm64)
   --runtime-pe-build-dir <path>
                           Directory containing builtin winemetal_dxmt9.dll for
                           <prefix>/system32 and
@@ -230,8 +232,8 @@ audit_winemetal_unix_install_names() {
   fi
 
   bad_deps=$(
-    otool -L "$artifact" |
-      awk 'NR > 1 { print $1 }' |
+    otool -arch all -L "$artifact" |
+      awk '!/^[[:space:]]/ { next } { print $1 }' |
       grep -E '^(winemac|ntdll)\.so$' || true
   )
   if [[ -n "$bad_deps" ]]; then
@@ -245,12 +247,13 @@ audit_winemetal_unix_install_names() {
 
 prefix=""
 wine_root=""
-pe_build_dir="$repo_root/build-win32-x64-builtin/src/win32"
-runtime_pe_build_dir="$repo_root/build-win32-x64-builtin/src/winemetal"
+arch="auto"
+pe_build_dir=""
+runtime_pe_build_dir=""
 wow64_pe_build_dir=""
 wow64_runtime_pe_build_dir=""
-unix_build_dir="$repo_root/build-x86_64-builtin/src"
-mingw_bin_dir="$HOME/llvm-mingw/x86_64-w64-mingw32/bin"
+unix_build_dir=""
+mingw_bin_dir=""
 wow64_mingw_bin_dir="$HOME/llvm-mingw/i686-w64-mingw32/bin"
 
 while [[ $# -gt 0 ]]; do
@@ -261,6 +264,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --wine-root)
       wine_root=${2:-}
+      shift 2
+      ;;
+    --arch)
+      arch=${2:-}
       shift 2
       ;;
     --pe-build-dir)
@@ -316,11 +323,53 @@ if [[ -z "$wine_root" ]]; then
   fi
 fi
 
+case "$arch" in
+  auto)
+    if [[ -d "$wine_root/lib/wine/aarch64-unix" && ! -d "$wine_root/lib/wine/x86_64-unix" ]]; then
+      arch="arm64"
+    else
+      arch="x86_64"
+    fi
+    ;;
+  x86_64|arm64)
+    ;;
+  *)
+    printf 'error: invalid --arch %s (expected auto, x86_64, or arm64)\n' "$arch" >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$arch" == "arm64" ]]; then
+  if [[ -z "$pe_build_dir" ]]; then
+    if [[ -f "$repo_root/build-win32-arm64x-builtin/src/win32/d3d9.dll" ]]; then
+      pe_build_dir="$repo_root/build-win32-arm64x-builtin/src/win32"
+    else
+      pe_build_dir="$repo_root/build-win32-arm64ec-builtin/src/win32"
+    fi
+  fi
+  if [[ -z "$runtime_pe_build_dir" ]]; then
+    if [[ -f "$repo_root/build-win32-arm64x-builtin/src/winemetal/winemetal_dxmt9.dll" ]]; then
+      runtime_pe_build_dir="$repo_root/build-win32-arm64x-builtin/src/winemetal"
+    else
+      runtime_pe_build_dir="$repo_root/build-win32-arm64ec-builtin/src/winemetal"
+    fi
+  fi
+  [[ -n "$unix_build_dir" ]] || unix_build_dir="$repo_root/build-arm64-builtin/src"
+  [[ -n "$mingw_bin_dir" ]] || mingw_bin_dir="$HOME/llvm-mingw/arm64ec-w64-mingw32/bin"
+  windows_runtime_dir="$wine_root/lib/wine/aarch64-windows"
+  unix_runtime_dir="$wine_root/lib/wine/aarch64-unix"
+else
+  [[ -n "$pe_build_dir" ]] || pe_build_dir="$repo_root/build-win32-x64-builtin/src/win32"
+  [[ -n "$runtime_pe_build_dir" ]] || runtime_pe_build_dir="$repo_root/build-win32-x64-builtin/src/winemetal"
+  [[ -n "$unix_build_dir" ]] || unix_build_dir="$repo_root/build-x86_64-builtin/src"
+  [[ -n "$mingw_bin_dir" ]] || mingw_bin_dir="$HOME/llvm-mingw/x86_64-w64-mingw32/bin"
+  windows_runtime_dir="$wine_root/lib/wine/x86_64-windows"
+  unix_runtime_dir="$wine_root/lib/wine/x86_64-unix"
+fi
+
 system32_dir="$prefix/drive_c/windows/system32"
 syswow64_dir="$prefix/drive_c/windows/syswow64"
-windows_runtime_dir="$wine_root/lib/wine/x86_64-windows"
 i386_windows_runtime_dir="$wine_root/lib/wine/i386-windows"
-unix_runtime_dir="$wine_root/lib/wine/x86_64-unix"
 
 if [[ ! -d "$windows_runtime_dir" ]]; then
   printf 'error: missing Heroic Windows runtime dir: %s\n' "$windows_runtime_dir" >&2
@@ -382,8 +431,13 @@ install_file "$pe_build_dir/d3d9.dll" "$windows_runtime_dir/d3d9.dll"
 install_file "$runtime_pe_build_dir/winemetal_dxmt9.dll" "$system32_dir/winemetal_dxmt9.dll"
 install_file "$runtime_pe_build_dir/winemetal_dxmt9.dll" "$windows_runtime_dir/winemetal_dxmt9.dll"
 install_file "$winemetal_unix_so" "$unix_runtime_dir/winemetal_dxmt9.so"
-install_file "$mingw_bin_dir/libc++.dll" "$system32_dir/libc++.dll"
-install_file "$mingw_bin_dir/libunwind.dll" "$system32_dir/libunwind.dll"
+if [[ -f "$mingw_bin_dir/libc++.dll" && -f "$mingw_bin_dir/libunwind.dll" ]]; then
+  install_file "$mingw_bin_dir/libc++.dll" "$system32_dir/libc++.dll"
+  install_file "$mingw_bin_dir/libunwind.dll" "$system32_dir/libunwind.dll"
+elif [[ "$arch" != "arm64" ]]; then
+  install_file "$mingw_bin_dir/libc++.dll" "$system32_dir/libc++.dll"
+  install_file "$mingw_bin_dir/libunwind.dll" "$system32_dir/libunwind.dll"
+fi
 
 if [[ -n "$wow64_pe_build_dir" ]]; then
   install_file "$wow64_pe_build_dir/d3d9.dll" "$syswow64_dir/d3d9.dll"

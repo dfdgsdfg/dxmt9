@@ -29,8 +29,10 @@ directory name. Use these names, not ad-hoc ones:
 |---|---|
 | `build` | Host unit build (native arch, tests) |
 | `build-x86_64-builtin` | x86_64 unix provider linked against `$WINE_ROOT` (`--native-file cross/x86_64-macos.ini -Dwine_install_path=...`) |
+| `build-arm64-builtin` | arm64 unix provider (`--native-file cross/arm64-macos.ini -Dwine_unix_link_stubs=true` or `-Dwine_install_path=...`) |
 | `build-win32-x64-builtin` / `build-win32-x86-builtin` | Builtin-lane PE DLLs (`-Dwine_builtin_dll=true`) |
 | `build-win32-x64` / `build-win32-x86` | App-local PE DLLs (`-Dwine_builtin_dll=false`) |
+| `build-win32-arm64ec` / `build-win32-arm64` / `build-win32-arm64x` | ARM64EC, native ARM64, and linked ARM64X hybrid PE DLLs |
 
 When a staged Wine prefix misbehaves after a code change, rebuild every
 staged directory — a stale `build-win32-x86-builtin` mismatched against
