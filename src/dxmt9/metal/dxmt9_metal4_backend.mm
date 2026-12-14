@@ -465,59 +465,25 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
 
 void Metal4Context::finishCommitFeedback(std::uint64_t seq, bool ok, double gpuStart, double gpuEnd,
                                          CommitCompletionCallback onComplete) noexcept {
-  // Advance the contiguous GPU-completion watermark BEFORE invoking onComplete
-  // so allocator reclamation (beginCommandBuffer -> waitForGpuSeq) never blocks
-  // on external locks acquired inside onComplete (avoiding AB-BA deadlock),
-  // while still strictly preventing out-of-order allocator reuse.
-  std::uint64_t newGpuCompleted = 0u;
-  {
-    std::lock_guard lock(completionMutex_);
-    if (seq == gpuContiguousCompletedSeq_ + 1u) {
-      ++gpuContiguousCompletedSeq_;
-      for (;;) {
-        auto it = std::find(gpuOutOfOrderCompleted_.begin(), gpuOutOfOrderCompleted_.end(),
-                            gpuContiguousCompletedSeq_ + 1u);
-        if (it == gpuOutOfOrderCompleted_.end()) {
-          break;
-        }
-        *it = gpuOutOfOrderCompleted_.back();
-        gpuOutOfOrderCompleted_.pop_back();
-        ++gpuContiguousCompletedSeq_;
-      }
-    } else if (seq > gpuContiguousCompletedSeq_ + 1u) {
-      gpuOutOfOrderCompleted_.push_back(seq);
-    }
-    newGpuCompleted = gpuContiguousCompletedSeq_;
-    gpuCompletedSeq_.store(newGpuCompleted, std::memory_order_release);
-  }
+  // Advance the lock-free contiguous GPU-completion watermark BEFORE invoking
+  // onComplete so allocator reclamation (beginCommandBuffer -> waitForGpuSeq)
+  // never blocks on external locks acquired inside onComplete, while strictly
+  // preventing out-of-order allocator reuse.
+  gpuCompletedWaterline_.endToken(seq);
+  const std::uint64_t newGpuCompleted = gpuCompletedWaterline_.completedWaterline();
+  gpuCompletedSeq_.store(newGpuCompleted, std::memory_order_seq_cst);
   if (residencySet_) {
     residencySet_->noteCompletedSeq(newGpuCompleted);
   }
-  completionCv_.notify_all();
-
   if (onComplete) {
     onComplete.invoke(ok, gpuStart, gpuEnd);
   }
-  {
+  completedWaterline_.endToken(seq);
+  completedSeq_.store(completedWaterline_.completedWaterline(), std::memory_order_seq_cst);
+  if (completionWaitersAtomic_.load(std::memory_order_seq_cst) != 0u) {
     std::lock_guard lock(completionMutex_);
-    if (seq == contiguousCompletedSeq_ + 1u) {
-      ++contiguousCompletedSeq_;
-      for (;;) {
-        auto it = std::find(outOfOrderCompleted_.begin(), outOfOrderCompleted_.end(),
-                            contiguousCompletedSeq_ + 1u);
-        if (it == outOfOrderCompleted_.end()) {
-          break;
-        }
-        *it = outOfOrderCompleted_.back();
-        outOfOrderCompleted_.pop_back();
-        ++contiguousCompletedSeq_;
-      }
-    } else if (seq > contiguousCompletedSeq_ + 1u) {
-      outOfOrderCompleted_.push_back(seq);
-    }
-    completedSeq_.store(contiguousCompletedSeq_, std::memory_order_release);
+    completionCv_.notify_all();
   }
-  completionCv_.notify_all();
 }
 
 std::uint64_t Metal4Context::queryCompletedSeq() const noexcept {
@@ -583,9 +549,11 @@ bool Metal4Context::waitForSeq(std::uint64_t targetSeq) noexcept {
     return true;
   }
   std::unique_lock lock(completionMutex_);
+  completionWaitersAtomic_.fetch_add(1u, std::memory_order_seq_cst);
   completionCv_.wait(lock, [this, targetSeq] {
-    return completedSeq_.load(std::memory_order_acquire) >= targetSeq;
+    return completedSeq_.load(std::memory_order_seq_cst) >= targetSeq;
   });
+  completionWaitersAtomic_.fetch_sub(1u, std::memory_order_release);
   return true;
 }
 

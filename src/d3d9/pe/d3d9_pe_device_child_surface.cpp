@@ -103,7 +103,8 @@ public:
                   std::uint32_t parentSubresourceIndex = 0u,
                   const PeBorrowedSurfaceHandle* borrowed = nullptr,
                   const D9CSurfaceDesc* seededDesc = nullptr,
-                  const PeLazyLevelSurfaceSource* lazySource = nullptr)
+                  const PeLazyLevelSurfaceSource* lazySource = nullptr,
+                  const D9CWireObjectIdentity* seededIdentity = nullptr)
       : s_(s),
         device_(device),
         container_(container),
@@ -137,7 +138,8 @@ public:
       descValid_ = borrowed->descValid;
       if (borrowed->desc) desc_ = *borrowed->desc;
     } else {
-      dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_surface_get_wire_identity, wireObject_);
+      dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_surface_get_wire_identity, wireObject_,
+                                          seededIdentity);
       if (seededDesc && s_) {
         desc_ = *seededDesc;
         descValid_ = true;
@@ -183,7 +185,11 @@ public:
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     if (dc_) DeleteDC(dc_);
     if (ownsHandle_) {
-      dxmt9c_surface_release(s_);
+      if (context_) {
+        context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_SURFACE, s_);
+      } else {
+        dxmt9c_surface_release(s_);
+      }
     }
   }
 
@@ -630,10 +636,11 @@ IDirect3DSurface9* createPeChildLevelSurface(
     D3D9PeSurfaceTextureContext* context, bool trackDefaultPool, void* userMemory,
     int32_t userMemoryPitch, const dxmt9::d3d9::pe::TextureRef* parentTexture,
     std::uint32_t parentSubresourceIndex, const PeBorrowedSurfaceHandle* borrowed,
-    const D9CSurfaceDesc* seededDesc, const PeLazyLevelSurfaceSource* lazySource) noexcept {
+    const D9CSurfaceDesc* seededDesc, const PeLazyLevelSurfaceSource* lazySource,
+    const D9CWireObjectIdentity* seededIdentity) noexcept {
   return peNewNoexcept<D3D9SurfaceImpl>(s, device, container, context, trackDefaultPool, userMemory,
                                         userMemoryPitch, parentTexture, parentSubresourceIndex,
-                                        borrowed, seededDesc, lazySource);
+                                        borrowed, seededDesc, lazySource, seededIdentity);
 }
 
 IDirect3DBaseTexture9* getPeSurfaceTextureContainer(IDirect3DSurface9* surface) noexcept {
@@ -646,10 +653,11 @@ IDirect3DBaseTexture9* getPeSurfaceTextureContainer(IDirect3DSurface9* surface) 
 IDirect3DSurface9* CreatePeSurface(D9CSurface* surface, IDirect3DDevice9* device,
                                    IUnknown* container, D3D9PeSurfaceTextureContext* recorder,
                                    bool trackDefaultPool, void* userMemory, int32_t userMemoryPitch,
-                                   const D9CSurfaceDesc* seededDesc) noexcept {
+                                   const D9CSurfaceDesc* seededDesc,
+                                   const D9CWireObjectIdentity* seededIdentity) noexcept {
   return peNewNoexcept<D3D9SurfaceImpl>(surface, device, container, recorder, trackDefaultPool,
                                         userMemory, userMemoryPitch, nullptr, 0u, nullptr,
-                                        seededDesc);
+                                        seededDesc, nullptr, seededIdentity);
 }
 
 void D3D9PeBackBufferCacheCredit::acquire(IDirect3DSurface9* object) noexcept {

@@ -12,7 +12,7 @@ using namespace dxmt9::d3d9::devicec;
 // Queue work must settle while adapters and core device are still alive.
 D9CDevice::~D9CDevice() {
   if (directWireEnabled) {
-    (void)dxmt9::d3d9::ingestPendingSharedCommandSlots(this, true);
+    (void)dxmt9::d3d9::waitForSharedCommandRingIngested(this);
     if (auto upper = dev().upperDevice()) {
       if (auto* q = upper->directEncodeQueue()) {
         q->clearSharedCommandIngestCallback();

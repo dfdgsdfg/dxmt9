@@ -5,9 +5,12 @@
 #include "wire/d3d9_shared_upload_ring.hpp"
 #include "dxmt9/device_c.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <span>
 #include <unordered_map>
@@ -137,6 +140,38 @@ inline void stagePeSemanticConstantInput(dxmt9::d3d9::pe::PeSemanticRecordInput&
 using PeProductionSemanticBatchOwner =
     dxmt9::d3d9::pe::PeSemanticBatchOwner<4096u, 4096u, 5242880u, 4096u, 16384u>;
 
+struct PeDeferredUnixReleaseEntry {
+  std::uint32_t kind = 0u;
+  void* ptr = nullptr;
+  std::uint64_t requiredConsumerSeq = 0u;
+};
+
+inline void peReleaseUnixHandleNow(std::uint32_t kind, void* ptr) noexcept {
+  if (!ptr) return;
+  switch (kind) {
+    case D9C_CHUNK_HANDLE_KIND_TEXTURE:
+      dxmt9c_texture_release(static_cast<D9CTexture*>(ptr));
+      break;
+    case D9C_CHUNK_HANDLE_KIND_SURFACE:
+      dxmt9c_surface_release(static_cast<D9CSurface*>(ptr));
+      break;
+    case D9C_CHUNK_HANDLE_KIND_BUFFER:
+      dxmt9c_buffer_release(static_cast<D9CBuffer*>(ptr));
+      break;
+    case D9C_CHUNK_HANDLE_KIND_SHADER:
+      dxmt9c_shader_release(static_cast<D9CShader*>(ptr));
+      break;
+    case D9C_CHUNK_HANDLE_KIND_VERTEX_DECL:
+      dxmt9c_vdecl_release(static_cast<D9CVertexDecl*>(ptr));
+      break;
+    case D9C_CHUNK_HANDLE_KIND_QUERY:
+      dxmt9c_query_release(static_cast<D9CQuery*>(ptr));
+      break;
+    default:
+      break;
+  }
+}
+
 struct PeProductionSemanticRecorderState {
   PeProductionSemanticRecorderState() {
     if (!owner.constructionSucceeded()) {
@@ -201,4 +236,104 @@ struct PeProductionSemanticRecorderState {
   bool boundVsIndexedFloat = false;
   bool boundPsIndexedFloat = false;
   std::unordered_map<std::uint32_t, D9CMatrix> coldTransforms{};
+  // Seq-gated deferred Unix handle release queue (replaces per-chunk Unix
+  // addref/release + 64-Present sync doorbell when SharedCommandRing is active).
+  // `publishedOrOpenProducerSeq` is >= `sharedCommandRingSeqToken` (bumped to
+  // `sharedCommandRingSeqToken + 1` while an uncommitted chunk holds records).
+  std::atomic<std::uint64_t> publishedOrOpenProducerSeq{0u};
+  std::atomic<std::uint32_t> deferredUnixReleaseCount{0u};
+  std::mutex deferredReleaseMutex{};
+  std::deque<PeDeferredUnixReleaseEntry> deferredUnixReleases{};
+
+  void noteOpenChunkActivity() noexcept {
+    const std::uint64_t next = sharedCommandRingSeqToken + 1u;
+    if (publishedOrOpenProducerSeq.load(std::memory_order_relaxed) < next) {
+      publishedOrOpenProducerSeq.store(next, std::memory_order_release);
+    }
+  }
+
+  void syncPublishedProducerSeq() noexcept {
+    publishedOrOpenProducerSeq.store(sharedCommandRingSeqToken, std::memory_order_release);
+  }
+
+  void releaseUnixHandleDeferred(std::uint32_t kind, void* ptr) noexcept {
+    if (!ptr) return;
+    auto* hdr = sharedCommandRingHeader;
+    if (!sharedCommandRingActive || !hdr || !owner.externalDeferredReleaseEnabled()) {
+      peReleaseUnixHandleNow(kind, ptr);
+      return;
+    }
+    const std::uint64_t reqSeq = publishedOrOpenProducerSeq.load(std::memory_order_acquire);
+    const std::uint64_t consSeq = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
+    if (reqSeq == 0u || consSeq >= reqSeq ||
+        __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u) {
+      peReleaseUnixHandleNow(kind, ptr);
+      return;
+    }
+    std::vector<PeDeferredUnixReleaseEntry> readyToRelease;
+    {
+      std::lock_guard lock(deferredReleaseMutex);
+      deferredUnixReleases.push_back(PeDeferredUnixReleaseEntry{kind, ptr, reqSeq});
+      const std::uint64_t cons2 = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
+      while (!deferredUnixReleases.empty() &&
+             deferredUnixReleases.front().requiredConsumerSeq <= cons2) {
+        readyToRelease.push_back(deferredUnixReleases.front());
+        deferredUnixReleases.pop_front();
+      }
+      deferredUnixReleaseCount.store(static_cast<std::uint32_t>(deferredUnixReleases.size()),
+                                     std::memory_order_release);
+    }
+    for (const auto& entry : readyToRelease) {
+      peReleaseUnixHandleNow(entry.kind, entry.ptr);
+    }
+  }
+
+  void drainReadyDeferredUnixReleases() noexcept {
+    if (deferredUnixReleaseCount.load(std::memory_order_acquire) == 0u) {
+      return;
+    }
+    auto* hdr = sharedCommandRingHeader;
+    const std::uint64_t consSeq =
+        hdr ? __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) : ~std::uint64_t{0u};
+    const bool failed = hdr && __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u;
+    std::vector<PeDeferredUnixReleaseEntry> readyToRelease;
+    {
+      std::lock_guard lock(deferredReleaseMutex);
+      while (!deferredUnixReleases.empty() &&
+             (failed || deferredUnixReleases.front().requiredConsumerSeq <= consSeq)) {
+        readyToRelease.push_back(deferredUnixReleases.front());
+        deferredUnixReleases.pop_front();
+      }
+      deferredUnixReleaseCount.store(static_cast<std::uint32_t>(deferredUnixReleases.size()),
+                                     std::memory_order_release);
+    }
+    for (const auto& entry : readyToRelease) {
+      peReleaseUnixHandleNow(entry.kind, entry.ptr);
+    }
+  }
+
+  void drainAllDeferredUnixReleases(D9CDevice* dev) noexcept {
+    if (deferredUnixReleaseCount.load(std::memory_order_acquire) == 0u) {
+      return;
+    }
+    auto* hdr = sharedCommandRingHeader;
+    if (dev && sharedCommandRingActive && hdr &&
+        __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u) {
+      const std::uint64_t prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
+      if (__atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) < prod) {
+        const D9CCommandChunkProducerIdentity dummyId{};
+        (void)dxmt9c_device_commit_shared_command_slot(dev, D9C_SHARED_COMMAND_RING_DOORBELL, 1u,
+                                                       &dummyId);
+      }
+    }
+    std::deque<PeDeferredUnixReleaseEntry> all;
+    {
+      std::lock_guard lock(deferredReleaseMutex);
+      all.swap(deferredUnixReleases);
+      deferredUnixReleaseCount.store(0u, std::memory_order_release);
+    }
+    for (const auto& entry : all) {
+      peReleaseUnixHandleNow(entry.kind, entry.ptr);
+    }
+  }
 };

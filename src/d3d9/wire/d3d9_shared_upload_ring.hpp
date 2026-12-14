@@ -3,9 +3,8 @@
 #include "dxmt9/device_c.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
-#include <deque>
-#include <mutex>
 
 namespace dxmt9::d3d9 {
 
@@ -69,80 +68,103 @@ struct SharedUploadRingAllocator {
   }
 };
 
-// Strict monotonic consumer-cursor release tracker bridging encode-thread
-// non-deferred copy uploads and GPU-completion deferred zero-copy uploads.
+// Lock-free strict monotonic consumer-cursor release tracker bridging
+// encode-thread non-deferred copy uploads and GPU-completion deferred
+// zero-copy uploads (zero mutexes, zero heap allocations).
 //
 // Invariant: a non-deferred upload completing on the encode thread MUST NEVER
 // advance `hdr->consumerCursor` past any earlier GPU-deferred zero-copy upload
 // that is still in flight. Once the final in-flight deferred upload retires on
 // GPU completion, `consumerCursor` catches up to `max(deferred, pendingNonDeferred)`.
+//
+// Ordering invariant (verified in SharedUploadRingConsumerTracker.tla):
+//   - Encode thread publishes `maxNotedDeferred_` BEFORE `pendingNonDeferred_`
+//     (`seq_cst`).
+//   - GPU completion thread loads `pendingNonDeferred_` FIRST and
+//     `maxNotedDeferred_` SECOND (`seq_cst`). Thus if GPU observes a newer
+//     `pendingNonDeferred_` P > D, it is guaranteed to observe `maxNotedDeferred_
+//     >= D`, preventing GPU from advancing `publishedCursor_` past in-flight D.
 class SharedUploadRingConsumerTracker {
 public:
   void noteDeferredUpload(std::uint64_t cursor) noexcept {
     if (cursor == kSharedUploadNoAdvance) return;
-    std::lock_guard lock(mutex_);
-    if (cursor <= publishedCursor_) return;
-    if (inFlightDeferred_.empty() || cursor > inFlightDeferred_.back()) {
-      inFlightDeferred_.push_back(cursor);
-    }
+    if (cursor <= publishedCursor_.load(std::memory_order_acquire)) return;
+    fetchMaxSeqCst(maxNotedDeferred_, cursor);
   }
 
   std::uint64_t completeNonDeferredUpload(std::uint64_t cursor,
                                           D9CSharedUploadRingHeader* hdr) noexcept {
-    if (cursor == kSharedUploadNoAdvance) return publishedCursor_;
-    std::lock_guard lock(mutex_);
-    if (!inFlightDeferred_.empty()) {
-      if (cursor > pendingNonDeferredCursor_) {
-        pendingNonDeferredCursor_ = cursor;
-      }
-      return publishedCursor_;
+    if (cursor == kSharedUploadNoAdvance) {
+      return publishedCursor_.load(std::memory_order_acquire);
     }
-    if (cursor > publishedCursor_) {
-      publishedCursor_ = cursor;
-      if (hdr) {
-        __atomic_store_n(&hdr->consumerCursor, publishedCursor_, __ATOMIC_RELEASE);
-      }
+    fetchMaxSeqCst(pendingNonDeferred_, cursor);
+    const std::uint64_t noted = maxNotedDeferred_.load(std::memory_order_seq_cst);
+    const std::uint64_t done = maxCompletedDeferred_.load(std::memory_order_seq_cst);
+    if (done < noted) {
+      return publishedCursor_.load(std::memory_order_acquire);
     }
-    return publishedCursor_;
+    return publishMax(cursor, hdr);
   }
 
   std::uint64_t completeDeferredUpload(std::uint64_t cursor,
                                        D9CSharedUploadRingHeader* hdr) noexcept {
-    if (cursor == kSharedUploadNoAdvance) return publishedCursor_;
-    std::lock_guard lock(mutex_);
-    while (!inFlightDeferred_.empty() && inFlightDeferred_.front() <= cursor) {
-      inFlightDeferred_.pop_front();
+    if (cursor == kSharedUploadNoAdvance) {
+      return publishedCursor_.load(std::memory_order_acquire);
     }
+    fetchMaxSeqCst(maxCompletedDeferred_, cursor);
+    // CRITICAL ORDERING: load `pendingNonDeferred_` BEFORE `maxNotedDeferred_`
+    // under `seq_cst` so observing any post-D non-deferred cursor implies
+    // observing `maxNotedDeferred_ >= D`.
+    const std::uint64_t pending = pendingNonDeferred_.load(std::memory_order_seq_cst);
+    const std::uint64_t noted = maxNotedDeferred_.load(std::memory_order_seq_cst);
+    const std::uint64_t done = maxCompletedDeferred_.load(std::memory_order_seq_cst);
     std::uint64_t target = cursor;
-    if (inFlightDeferred_.empty() && pendingNonDeferredCursor_ > target) {
-      target = pendingNonDeferredCursor_;
+    if (done >= noted && pending > target) {
+      target = pending;
     }
-    if (target > publishedCursor_) {
-      publishedCursor_ = target;
-      if (hdr) {
-        __atomic_store_n(&hdr->consumerCursor, publishedCursor_, __ATOMIC_RELEASE);
-      }
-    }
-    return publishedCursor_;
+    return publishMax(target, hdr);
   }
 
   void reset() noexcept {
-    std::lock_guard lock(mutex_);
-    inFlightDeferred_.clear();
-    pendingNonDeferredCursor_ = 0u;
-    publishedCursor_ = 0u;
+    maxNotedDeferred_.store(0u, std::memory_order_seq_cst);
+    pendingNonDeferred_.store(0u, std::memory_order_seq_cst);
+    maxCompletedDeferred_.store(0u, std::memory_order_seq_cst);
+    publishedCursor_.store(0u, std::memory_order_seq_cst);
   }
 
   std::uint64_t publishedCursor() const noexcept {
-    std::lock_guard lock(mutex_);
-    return publishedCursor_;
+    return publishedCursor_.load(std::memory_order_acquire);
   }
 
 private:
-  mutable std::mutex mutex_;
-  std::deque<std::uint64_t> inFlightDeferred_;
-  std::uint64_t pendingNonDeferredCursor_ = 0u;
-  std::uint64_t publishedCursor_ = 0u;
+  static void fetchMaxSeqCst(std::atomic<std::uint64_t>& dst, std::uint64_t val) noexcept {
+    std::uint64_t prev = dst.load(std::memory_order_seq_cst);
+    while (val > prev && !dst.compare_exchange_weak(prev, val, std::memory_order_seq_cst,
+                                                    std::memory_order_seq_cst)) {
+    }
+  }
+
+  std::uint64_t publishMax(std::uint64_t target, D9CSharedUploadRingHeader* hdr) noexcept {
+    std::uint64_t prev = publishedCursor_.load(std::memory_order_acquire);
+    while (target > prev &&
+           !publishedCursor_.compare_exchange_weak(prev, target, std::memory_order_acq_rel,
+                                                   std::memory_order_acquire)) {
+    }
+    const std::uint64_t cur = std::max(prev, target);
+    if (hdr) {
+      std::uint64_t hdrPrev = __atomic_load_n(&hdr->consumerCursor, __ATOMIC_RELAXED);
+      while (cur > hdrPrev &&
+             !__atomic_compare_exchange_n(&hdr->consumerCursor, &hdrPrev, cur, true,
+                                          __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+      }
+    }
+    return cur;
+  }
+
+  alignas(64) std::atomic<std::uint64_t> maxNotedDeferred_{0u};
+  std::atomic<std::uint64_t> pendingNonDeferred_{0u};
+  alignas(64) std::atomic<std::uint64_t> maxCompletedDeferred_{0u};
+  std::atomic<std::uint64_t> publishedCursor_{0u};
 };
 
 }  // namespace dxmt9::d3d9

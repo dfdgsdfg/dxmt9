@@ -191,15 +191,16 @@ struct Fixture {
                                                                                         : nullptr;
     }());
     check(device && device->directWireEnabled, "device with DirectWire");
-    target = dxmt9c_device_get_render_target(device, 0);
-    copyDst =
-        dxmt9c_device_create_render_target(device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);
-    depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
+    target = dxmt9c_device_get_render_target(device, 0, nullptr);
+    copyDst = dxmt9c_device_create_render_target(device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0,
+                                                 nullptr, nullptr);
+    depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr, nullptr);
     // D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1 = 0x04 | 0x40 | 0x100 = 0x144
     vb = dxmt9c_device_create_vertex_buffer_shared(device, 8 * sizeof(TexturedVertex), 0, 0x144, 0,
-                                                   nullptr);
-    ib16 = dxmt9c_device_create_index_buffer_shared(device, 24, 0, 101, 0, nullptr);
-    tex = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, kD3DFmtA8R8G8B8, 1, nullptr);
+                                                   nullptr, nullptr);
+    ib16 = dxmt9c_device_create_index_buffer_shared(device, 24, 0, 101, 0, nullptr, nullptr);
+    tex = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, kD3DFmtA8R8G8B8, 1, nullptr,
+                                              nullptr);
     check(target && copyDst && depth && vb && ib16 && tex, "fixture objects");
   }
 

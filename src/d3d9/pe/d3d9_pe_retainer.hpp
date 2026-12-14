@@ -123,6 +123,11 @@ public:
 
   bool constructionSucceeded() const noexcept { return ready_; }
 
+  void setExternalDeferredRelease(bool enabled) noexcept { externalDeferredRelease_ = enabled; }
+  bool externalDeferredReleaseEnabled() const noexcept {
+    return externalDeferredRelease_ && !dxmt9PeRecorderFaultsEnabled();
+  }
+
   std::size_t size() const noexcept { return entries_.size(); }
 
   EpochSnapshot epochSnapshot() const noexcept {
@@ -141,6 +146,9 @@ public:
   // arena occupancy. It deliberately performs no index lookup, touch, or
   // reference-count operation.
   bool hasHeadroom(std::size_t add, std::size_t capacity) const noexcept {
+    if (externalDeferredReleaseEnabled()) {
+      return ready_;
+    }
     return ready_ && capacity <= entries_.capacity() && entries_.size() <= capacity &&
            add <= capacity - entries_.size();
   }
@@ -295,6 +303,9 @@ public:
   // called with a record in flight — the caller rolls back first, so no
   // outstanding Acquired checkpoint can survive the compaction below.
   void endEpoch() noexcept {
+    if (externalDeferredReleaseEnabled() && entries_.empty()) {
+      return;
+    }
     // These counters partition entries whose last touch is in the
     // current or immediately preceding epoch. With kWarmEpochs == 1,
     // equality proves there is no expiry and leaves all index positions
@@ -526,7 +537,7 @@ private:
     if (!ready_) {
       return false;
     }
-    if (!ptr) {
+    if (!ptr || externalDeferredReleaseEnabled()) {
       return true;
     }
     if (const std::size_t* found = index_.find(kind, ptr)) {
@@ -614,6 +625,7 @@ private:
   std::size_t currentTouchedCount_ = 0u;
   std::size_t previousTouchedCount_ = 0u;
   bool ready_ = false;
+  bool externalDeferredRelease_ = false;
 };
 
 enum class RetainerEpochDisposition : std::uint8_t {

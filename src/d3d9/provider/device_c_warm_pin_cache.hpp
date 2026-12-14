@@ -19,9 +19,10 @@ namespace dxmt9::d3d9 {
 // Invariants (verified in specs/verification/tla/DirectWireWarmPinCache.tla):
 // 1. An entry with `activeCaptures > 0` or `lastUsedSeqId > completedSeqId`
 //    is NEVER evicted or swept.
-// 2. Callers serialize access externally (`sharedCommandIngestMutex` on the
-//    hot shared-ring ingress path, and quiescent queue drain for `drainAll()`),
-//    eliminating per-chunk internal mutex acquisitions.
+// 2. Access is strictly confined to the sole encode-worker consumer thread
+//    (`ingestSharedCommandRingFromWorker`); `drainAll()` runs only at Reset /
+//    teardown after `waitForSharedCommandRingIngested()` and
+//    `drainDirectEncodeQueue()` prove the ring and queue are quiescent.
 // 3. `drainAll()` runs only after the GPU queue has drained idle (Reset / ~D9CDevice).
 class DirectWireWarmPinCache {
 public:

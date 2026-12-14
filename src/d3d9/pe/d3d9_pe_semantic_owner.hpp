@@ -980,7 +980,17 @@ public:
   bool hasPresentOrReadback() const noexcept { return hasPresent_ || hasReadback_; }
   bool hasQueryIssue() const noexcept { return hasQueryIssue_; }
 
+  void setExternalDeferredRelease(bool enabled) noexcept {
+    retainer_.setExternalDeferredRelease(enabled);
+  }
+  bool externalDeferredReleaseEnabled() const noexcept {
+    return retainer_.externalDeferredReleaseEnabled();
+  }
+
   bool willAdvanceRetainerEpoch(bool advanceRetainerEpoch) const noexcept {
+    if (retainer_.externalDeferredReleaseEnabled() && retainer_.size() == 0u) {
+      return false;
+    }
     constexpr std::size_t kMidFrameReserveHeadroom =
         MaxPins * 6u < warmRetainerCapacity ? MaxPins * 6u : MaxPins;
     return advanceRetainerEpoch ||
@@ -988,14 +998,16 @@ public:
   }
 
   bool settle(bool advanceRetainerEpoch = true) noexcept {
-    constexpr std::size_t kMidFrameReserveHeadroom =
-        MaxPins * 6u < warmRetainerCapacity ? MaxPins * 6u : MaxPins;
-    const bool doAdvanceEpoch =
-        advanceRetainerEpoch ||
-        !retainer_.hasHeadroom(kMidFrameReserveHeadroom, warmRetainerCapacity);
     if (!ready_ || recordCount_ == 0u) return false;
-    if (doAdvanceEpoch) {
-      retainer_.endEpoch();
+    if (!retainer_.externalDeferredReleaseEnabled() || retainer_.size() != 0u) {
+      constexpr std::size_t kMidFrameReserveHeadroom =
+          MaxPins * 6u < warmRetainerCapacity ? MaxPins * 6u : MaxPins;
+      const bool doAdvanceEpoch =
+          advanceRetainerEpoch ||
+          !retainer_.hasHeadroom(kMidFrameReserveHeadroom, warmRetainerCapacity);
+      if (doAdvanceEpoch) {
+        retainer_.endEpoch();
+      }
     }
     clearChunkState();
     ++settledChunks_;

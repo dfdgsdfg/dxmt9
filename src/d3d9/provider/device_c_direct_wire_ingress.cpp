@@ -13,6 +13,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -1055,16 +1056,17 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     return core::D3DERR_DEVICELOST;
   }
   auto& queue = *upper->directEncodeQueue();
-  std::unique_lock<std::mutex> lock(device->sharedCommandIngestMutex, std::defer_lock);
-  if (waitIfFull) {
-    lock.lock();
-  } else if (!lock.try_lock()) {
-    return core::D3D_OK;
-  }
+  auto notifyIngestWaiters = [&]() noexcept {
+    if (device->sharedCommandIngestWaiters.load(std::memory_order_seq_cst) != 0u) {
+      std::lock_guard waitLock(device->sharedCommandIngestWaitMutex);
+      device->sharedCommandIngestWaitCv.notify_all();
+    }
+  };
   const bool fullValidate = validateInternalChunksEnabled();
   for (;;) {
     if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
         queue.isStoppedOrFailStoppedFast()) {
+      notifyIngestWaiters();
       return core::D3DERR_DEVICELOST;
     }
     const std::uint64_t cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
@@ -1076,21 +1078,22 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
         slotMeta.seqToken != cons + 1u) {
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
+      notifyIngestWaiters();
       return core::D3DERR_INVALIDCALL;
     }
     const std::uint32_t wireBytes = slotMeta.byteSize;
     if (wireBytes == 0u || wireBytes > ring->slotCapacity) {
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
+      notifyIngestWaiters();
       return core::D3DERR_INVALIDCALL;
     }
     if (!queue.hasAdmissionRoom(wireBytes)) {
       if (!waitIfFull) break;
-      lock.unlock();
       const bool okWait = queue.waitAdmission(wireBytes);
-      lock.lock();
       if (!okWait) {
         __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+        notifyIngestWaiters();
         return core::D3DERR_DEVICELOST;
       }
       continue;
@@ -1128,6 +1131,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     if (!validIngress) {
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
+      notifyIngestWaiters();
       return core::D3DERR_INVALIDCALL;
     }
     DirectWireSlab adopted =
@@ -1136,6 +1140,7 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     if (adopted.empty()) {
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
+      notifyIngestWaiters();
       return core::D3DERR_INVALIDCALL;
     }
     std::uint64_t slotPresentOrdinal = 0u;
@@ -1165,9 +1170,11 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       if (retryRoom) break;
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();
+      notifyIngestWaiters();
       return hr;
     }
-    __atomic_store_n(&hdr->consumerSeq, cons + 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&hdr->consumerSeq, cons + 1u, __ATOMIC_SEQ_CST);
+    notifyIngestWaiters();
     if (observedPresentOrd != 0u && (observedPresentOrd & 15u) == 0u) {
       device->warmPinCache.sweepIdle(queue.completedSeqIdFast(), 2u);
     }
@@ -1177,6 +1184,78 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     if (outIngestedCount) {
       ++(*outIngestedCount);
     }
+  }
+  return core::D3D_OK;
+}
+
+std::int32_t waitForSharedCommandRingIngested(D9CDevice* device,
+                                              std::uint64_t* outPresentOrdinal) noexcept {
+  if (!device || !device->sharedCommandRing) return core::D3D_OK;
+  auto ring = device->sharedCommandRing;
+  auto* hdr = ring->header;
+  if (!hdr || !ring->data) return core::D3D_OK;
+  const std::uint64_t target = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
+  if (__atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) >= target) {
+    if (outPresentOrdinal) {
+      *outPresentOrdinal = __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE);
+    }
+    return __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ? core::D3DERR_DEVICELOST
+                                                                   : core::D3D_OK;
+  }
+  const auto upper = device->coreDev ? device->dev().upperDevice() : nullptr;
+  if (!upper || !upper->directEncodeQueue()) {
+    return core::D3DERR_DEVICELOST;
+  }
+  auto& queue = *upper->directEncodeQueue();
+  if (!queue.hasActiveIngestWorker()) {
+    // Only synthetic tests without a running worker thread hit this fallback.
+    if (queue.isStoppedOrFailStoppedFast()) {
+      return core::D3DERR_DEVICELOST;
+    }
+    return ingestPendingSharedCommandSlots(device, true, outPresentOrdinal, nullptr);
+  }
+  queue.notifyConsumer();
+  for (std::uint32_t spin = 0u; spin < 64u; ++spin) {
+    if (__atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) >= target) {
+      if (outPresentOrdinal) {
+        *outPresentOrdinal = __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE);
+      }
+      return __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ? core::D3DERR_DEVICELOST
+                                                                     : core::D3D_OK;
+    }
+    if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
+        queue.isStoppedOrFailStoppedFast()) {
+      return core::D3DERR_DEVICELOST;
+    }
+#if defined(__aarch64__) || defined(_M_ARM64)
+    asm volatile("yield" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#endif
+  }
+  std::unique_lock waitLock(device->sharedCommandIngestWaitMutex);
+  device->sharedCommandIngestWaiters.fetch_add(1u, std::memory_order_seq_cst);
+  queue.notifyConsumer();
+  while (__atomic_load_n(&hdr->consumerSeq, __ATOMIC_SEQ_CST) < target &&
+         __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u &&
+         !queue.isStoppedOrFailStoppedFast()) {
+    device->sharedCommandIngestWaitCv.wait_for(waitLock, std::chrono::milliseconds(1), [&] {
+      return __atomic_load_n(&hdr->consumerSeq, __ATOMIC_SEQ_CST) >= target ||
+             __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
+             queue.isStoppedOrFailStoppedFast();
+    });
+    if (__atomic_load_n(&hdr->consumerSeq, __ATOMIC_SEQ_CST) < target &&
+        __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) != 0u) {
+      queue.notifyConsumer();
+    }
+  }
+  device->sharedCommandIngestWaiters.fetch_sub(1u, std::memory_order_release);
+  if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
+      queue.isStoppedOrFailStoppedFast()) {
+    return core::D3DERR_DEVICELOST;
+  }
+  if (outPresentOrdinal) {
+    *outPresentOrdinal = __atomic_load_n(&hdr->producerPresentOrdinal, __ATOMIC_ACQUIRE);
   }
   return core::D3D_OK;
 }
@@ -1211,10 +1290,8 @@ std::int32_t commitDirectWireSharedCommandSlot(
       }
       return core::D3D_OK;
     }
-    const std::int32_t hr =
-        ingestPendingSharedCommandSlots(device, waitIfFull, outPresentOrdinal, nullptr);
-    queue.notifyConsumer();
-    return hr;
+    (void)waitIfFull;
+    return waitForSharedCommandRingIngested(device, outPresentOrdinal);
   }
   (void)producerIdentity;
   (void)deferredSectionValidation;
@@ -1242,7 +1319,7 @@ void logCommitChunkEntry(D9CDevice* device, std::uint32_t recordCount, std::uint
 extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChunk* chunk) {
   if (!d || !chunk) return dxmt9::core::D3DERR_INVALIDCALL;
   logCommitChunkEntry(d, chunk->recordCount, chunk->handleCount);
-  const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(d, true);
+  const auto ingestHr = dxmt9::d3d9::waitForSharedCommandRingIngested(d);
   if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   const auto upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) return dxmt9::core::D3DERR_DEVICELOST;

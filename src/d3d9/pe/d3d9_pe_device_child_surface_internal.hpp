@@ -375,12 +375,14 @@ inline const PeLevelSurfaceEntry* resolveCachedLevelSurface(
     return nullptr;
   }
   PeLevelSurfaceEntry entry{};
-  entry.handle = dxmt9c_texture_get_surface_level(texture, index);
+  D9CWireObjectIdentity wireId{};
+  entry.handle = dxmt9c_texture_get_surface_level(texture, index, &wireId);
   if (!entry.handle) {
     levelMissing = true;
     return nullptr;
   }
-  dxmt9::d3d9::pe::cacheWireObjectRef(entry.handle, dxmt9c_surface_get_wire_identity, entry.wire);
+  dxmt9::d3d9::pe::cacheWireObjectRef(entry.handle, dxmt9c_surface_get_wire_identity, entry.wire,
+                                      &wireId);
   if (level0Desc && deriveTextureLevelDesc(true, *level0Desc, levelCount, mipLevel, &entry.desc)) {
     entry.desc.resourceType = D3DRTYPE_SURFACE;
     entry.desc.depth = 1u;
@@ -400,9 +402,15 @@ inline const PeLevelSurfaceEntry* resolveCachedLevelSurface(
 
 // Releases every handle a container's level cache owns. Called once, from the
 // container's destructor, before the container drops its own texture reference.
-inline void releaseCachedLevelSurfaces(PeLevelSurfaceCache& cache) noexcept {
-  cache.releaseAll(
-      [](PeLevelSurfaceEntry& entry) noexcept { dxmt9c_surface_release(entry.handle); });
+inline void releaseCachedLevelSurfaces(PeLevelSurfaceCache& cache,
+                                       D3D9PeSurfaceTextureContext* context = nullptr) noexcept {
+  cache.releaseAll([context](PeLevelSurfaceEntry& entry) noexcept {
+    if (context) {
+      context->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_SURFACE, entry.handle);
+    } else {
+      dxmt9c_surface_release(entry.handle);
+    }
+  });
 }
 
 /* ── Surface ────────────────────────────────────────────────────────────────
@@ -523,7 +531,8 @@ IDirect3DSurface9* createPeChildLevelSurface(
     const dxmt9::d3d9::pe::TextureRef* parentTexture = nullptr,
     std::uint32_t parentSubresourceIndex = 0u, const PeBorrowedSurfaceHandle* borrowed = nullptr,
     const D9CSurfaceDesc* seededDesc = nullptr,
-    const PeLazyLevelSurfaceSource* lazySource = nullptr) noexcept;
+    const PeLazyLevelSurfaceSource* lazySource = nullptr,
+    const D9CWireObjectIdentity* seededIdentity = nullptr) noexcept;
 
 IDirect3DBaseTexture9* getPeSurfaceTextureContainer(IDirect3DSurface9* surface) noexcept;
 

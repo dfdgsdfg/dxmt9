@@ -83,10 +83,34 @@ void recordQueuePublish(const DirectEncodeQueue* queue, std::uint64_t chunkSeqId
   ev.phase = static_cast<std::uint8_t>(tracing::Phase::Instant);
   (void)tracing::emit(ev);
 }
+void fetchMaxAtomic(std::atomic<std::uint64_t>& dst, std::uint64_t val,
+                    std::memory_order order = std::memory_order_acq_rel) noexcept {
+  std::uint64_t prev = dst.load(std::memory_order_acquire);
+  while (val > prev && !dst.compare_exchange_weak(prev, val, order, std::memory_order_acquire)) {
+  }
+}
+
+void fetchMaxRaw(std::uint64_t* dst, std::uint64_t val) noexcept {
+  if (!dst) return;
+  std::uint64_t prev = __atomic_load_n(dst, __ATOMIC_RELAXED);
+  while (val > prev &&
+         !__atomic_compare_exchange_n(dst, &prev, val, true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+  }
+}
 }  // namespace
 
 DirectEncodeQueue::DirectEncodeQueue(std::size_t maxItems, std::size_t maxBytes)
-    : effectiveMaxItems_(std::min(maxItems, kDefaultMaxItems)), maxBytes_(maxBytes) {}
+    : effectiveMaxItems_(std::min(maxItems, kDefaultMaxItems)), maxBytes_(maxBytes) {
+  for (std::size_t i = 0u; i < kSpscRingCapacity; ++i) {
+    spscRing_[i].seq.store(i, std::memory_order_relaxed);
+  }
+  for (std::size_t i = 0u; i < kPendingRingCapacity; ++i) {
+    pendingRing_[i].state.store(0u, std::memory_order_relaxed);
+  }
+  for (std::size_t i = 0u; i < kRetiredPoolCapacity; ++i) {
+    retiredPool_[i].seq.store(i, std::memory_order_relaxed);
+  }
+}
 
 bool DirectEncodeQueue::enqueueWireChunk(ValidatedWireChunk&& chunk, bool waitIfFull,
                                          std::uint64_t* outPresentOrdinal,
@@ -214,39 +238,28 @@ void DirectEncodeQueue::setSharedCommandIngestCallback(SharedCommandIngestFn fn,
   if (fn && ctx && hdr) {
     ingestEnabled_.store(true, std::memory_order_release);
   }
-  {
-    std::lock_guard lock(mutex_);
-    acknowledgedSharedFlushSeq_ = 0u;
-    acknowledgedSharedFlushSeqAtomic_.store(0u, std::memory_order_release);
-  }
+  acknowledgedSharedFlushSeqAtomic_.store(0u, std::memory_order_release);
   notifyConsumer();
 }
 
 void DirectEncodeQueue::publishCompletedPresentOrdinal(
     std::uint64_t completedPresentOrdinal) noexcept {
   if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
-    std::uint64_t prev = __atomic_load_n(&hdr->completedPresentOrdinal, __ATOMIC_RELAXED);
-    while (completedPresentOrdinal > prev &&
-           !__atomic_compare_exchange_n(&hdr->completedPresentOrdinal, &prev,
-                                        completedPresentOrdinal, true, __ATOMIC_RELEASE,
-                                        __ATOMIC_RELAXED)) {
-    }
+    fetchMaxRaw(&hdr->completedPresentOrdinal, completedPresentOrdinal);
   }
 }
 
-void DirectEncodeQueue::syncSharedFlushRequestLocked(D9CSharedCommandRingHeader* hdr) noexcept {
+void DirectEncodeQueue::syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept {
   if (!hdr) return;
   const auto reqFlush = __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE);
-  if (reqFlush <= acknowledgedSharedFlushSeq_) return;
+  if (reqFlush <= acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire)) return;
   const auto cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
   if (cons < reqFlush) return;
-  acknowledgedSharedFlushSeq_ = reqFlush;
-  acknowledgedSharedFlushSeqAtomic_.store(reqFlush, std::memory_order_release);
+  fetchMaxAtomic(acknowledgedSharedFlushSeqAtomic_, reqFlush, std::memory_order_acq_rel);
   const std::uint64_t admittedSeq = lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
-  if (admittedSeq > committedSeqId_ && admittedSeq > progress_.completedSeqId &&
-      admittedSeq > flushThroughSeqId_) {
-    flushThroughSeqId_ = admittedSeq;
-    flushThroughSeqAtomic_.store(flushThroughSeqId_, std::memory_order_release);
+  if (admittedSeq > committedSeqAtomic_.load(std::memory_order_acquire) &&
+      admittedSeq > completedSeqAtomic_.load(std::memory_order_acquire)) {
+    fetchMaxAtomic(flushThroughSeqAtomic_, admittedSeq, std::memory_order_acq_rel);
   }
 }
 
@@ -378,18 +391,119 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
   if (item.chargedBytes == 0 || item.chargedBytes > maxBytes_ || effectiveMaxItems_ == 0u) {
     return false;
   }
-  // Serialize cold/hot producers against each other without ever touching the
-  // consumer/completion mutex in steady state.
-  std::lock_guard producerLock(producerMutex_);
-  auto isFull = [&]() noexcept {
+  const auto maxVal = std::numeric_limits<std::uint64_t>::max();
+  auto* wire = std::get_if<ValidatedWireChunk>(&item.payload);
+
+  // Direct worker handoff: bypass ring push+pop when the encode worker is
+  // polling SharedCommandRing into an empty idle queue. Atomically advances
+  // spscTail_/spscHead_ so concurrent MPSC producers get strictly ordered
+  // subsequent fifoOrdinals without taking any mutex.
+  if (wire && workerDirectQueue == this && workerDirectOut != nullptr && !workerTookDirect &&
+      !isStoppedOrFailStoppedFast()) {
+    std::uint64_t pos = spscHead_.load(std::memory_order_relaxed);
+    if (spscTail_.load(std::memory_order_acquire) == pos &&
+        executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u &&
+        canExecuteDirectWireFifoItem(nextExecuteOrdinalAtomic_.load(std::memory_order_relaxed),
+                                     pos + 1u, false)) {
+      if (spscTail_.compare_exchange_strong(pos, pos + 1u, std::memory_order_acq_rel,
+                                            std::memory_order_relaxed)) {
+        auto& skippedSlot = spscRing_[static_cast<std::size_t>(pos & kSpscRingMask)];
+        skippedSlot.seq.store(pos + kSpscRingCapacity, std::memory_order_release);
+        spscHead_.store(pos + 1u, std::memory_order_seq_cst);
+        item.fifoOrdinal = pos + 1u;
+        fetchMaxAtomic(lastAdmittedOrdinalAtomic_, item.fifoOrdinal, std::memory_order_release);
+        if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
+          fetchMaxRaw(&sp->lastAdmittedOrdinal, item.fifoOrdinal);
+        }
+        wire->chunkSeqId = lastAdmittedSeqAtomic_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+        if (wire->hasPresent) {
+          wire->presentOrdinal =
+              lastPresentOrdinalAtomic_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+        }
+        if (outPresentOrdinal) *outPresentOrdinal = wire->presentOrdinal;
+        if (outFifoOrdinal) *outFifoOrdinal = item.fifoOrdinal;
+        if (outChunkSeqId) *outChunkSeqId = wire->chunkSeqId;
+        flushRequestedAtomic_.store(false, std::memory_order_release);
+        executingOrdinalAtomic_.store(item.fifoOrdinal, std::memory_order_release);
+        recordQueuePublish(this, wire->chunkSeqId);
+        *workerDirectOut = std::move(item);
+        workerTookDirect = true;
+        return true;
+      }
+    }
+  }
+
+  auto tryReserveBytes = [&](std::size_t need) noexcept -> bool {
+    std::size_t cur = queuedBytesAtomic_.load(std::memory_order_acquire);
+    for (;;) {
+      if (cur > maxBytes_ || need > maxBytes_ - cur) {
+        return false;
+      }
+      if (queuedBytesAtomic_.compare_exchange_weak(cur, cur + need, std::memory_order_acq_rel,
+                                                   std::memory_order_acquire)) {
+        return true;
+      }
+    }
+  };
+
+  auto hasSpaceHint = [&]() noexcept -> bool {
     const std::uint64_t h = spscHead_.load(std::memory_order_seq_cst);
-    const std::uint64_t t = spscTail_.load(std::memory_order_relaxed);
+    const std::uint64_t t = spscTail_.load(std::memory_order_seq_cst);
     const std::size_t qItems = t >= h ? static_cast<std::size_t>(t - h) : 0u;
     const std::size_t qBytes = queuedBytesAtomic_.load(std::memory_order_seq_cst);
-    return qItems >= effectiveMaxItems_ || qBytes > maxBytes_ ||
-           item.chargedBytes > maxBytes_ - qBytes;
+    return qItems < effectiveMaxItems_ && qBytes <= maxBytes_ &&
+           item.chargedBytes <= maxBytes_ - qBytes;
   };
-  if (waitIfFull && !isStoppedOrFailStoppedFast() && isFull()) {
+
+  std::uint64_t pos = 0u;
+  for (;;) {
+    if (isStoppedOrFailStoppedFast()) {
+      return false;
+    }
+    bool reserved = false;
+    if (tryReserveBytes(item.chargedBytes)) {
+      pos = spscTail_.load(std::memory_order_relaxed);
+      for (;;) {
+        if (isStoppedOrFailStoppedFast()) {
+          break;
+        }
+        const std::uint64_t head = spscHead_.load(std::memory_order_acquire);
+        if (pos >= head && static_cast<std::size_t>(pos - head) >= effectiveMaxItems_) {
+          break;
+        }
+        if (pos == maxVal) {
+          break;
+        }
+        auto& slot = spscRing_[static_cast<std::size_t>(pos & kSpscRingMask)];
+        const std::uint64_t slotSeq = slot.seq.load(std::memory_order_acquire);
+        const std::int64_t diff =
+            static_cast<std::int64_t>(slotSeq) - static_cast<std::int64_t>(pos);
+        if (diff == 0) {
+          if (spscTail_.compare_exchange_weak(pos, pos + 1u, std::memory_order_acq_rel,
+                                              std::memory_order_relaxed)) {
+            reserved = true;
+            break;
+          }
+        } else if (diff < 0) {
+          break;
+        } else {
+          pos = spscTail_.load(std::memory_order_relaxed);
+        }
+      }
+      if (!reserved) {
+        queuedBytesAtomic_.fetch_sub(item.chargedBytes, std::memory_order_acq_rel);
+        if (admissionWaitersAtomic_.load(std::memory_order_seq_cst) != 0u) {
+          std::lock_guard lock(mutex_);
+          admissionCv_.notify_all();
+        }
+      }
+    }
+    if (reserved) {
+      break;
+    }
+    if (!waitIfFull || isStoppedOrFailStoppedFast()) {
+      return false;
+    }
     std::unique_lock lock(mutex_);
     admissionWaitersAtomic_.fetch_add(1u, std::memory_order_seq_cst);
     const auto waitKind =
@@ -397,59 +511,31 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
     const auto waitEnd =
         isUploadTask(item) ? tracing::EventId::UploadWaitEnd : tracing::EventId::RingWaitEnd;
     auto waitScope = queueWaitScope(waitKind, waitEnd, this);
-    admissionCv_.wait(lock, [&] { return isStoppedOrFailStoppedFast() || !isFull(); });
+    admissionCv_.wait(lock, [&] { return isStoppedOrFailStoppedFast() || hasSpaceHint(); });
     admissionWaitersAtomic_.fetch_sub(1u, std::memory_order_release);
   }
-  const bool terminal = isStoppedOrFailStoppedFast();
-  if (!canAdmitDirectWireIngress(true, true, true, terminal, isFull())) {
-    return false;
-  }
-  // Check overflow before publishing ANY of the three independent identities.
-  const auto maxVal = std::numeric_limits<std::uint64_t>::max();
-  auto* wire = std::get_if<ValidatedWireChunk>(&item.payload);
-  const std::uint64_t curOrd = lastAdmittedOrdinalAtomic_.load(std::memory_order_relaxed);
-  const std::uint64_t curSeq = lastAdmittedSeqAtomic_.load(std::memory_order_relaxed);
-  const std::uint64_t curPres = lastPresentOrdinalAtomic_.load(std::memory_order_relaxed);
-  if (curOrd == maxVal || (wire && (curSeq == maxVal || (wire->hasPresent && curPres == maxVal)))) {
-    return false;
-  }
-  item.fifoOrdinal = curOrd + 1u;
-  lastAdmittedOrdinalAtomic_.store(item.fifoOrdinal, std::memory_order_release);
+
+  item.fifoOrdinal = pos + 1u;
+  fetchMaxAtomic(lastAdmittedOrdinalAtomic_, item.fifoOrdinal, std::memory_order_release);
   if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-    __atomic_store_n(&sp->lastAdmittedOrdinal, item.fifoOrdinal, __ATOMIC_RELEASE);
+    fetchMaxRaw(&sp->lastAdmittedOrdinal, item.fifoOrdinal);
   }
   if (wire) {
-    wire->chunkSeqId = curSeq + 1u;
-    lastAdmittedSeqAtomic_.store(wire->chunkSeqId, std::memory_order_release);
+    wire->chunkSeqId = lastAdmittedSeqAtomic_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
     if (wire->hasPresent) {
-      wire->presentOrdinal = curPres + 1u;
-      lastPresentOrdinalAtomic_.store(wire->presentOrdinal, std::memory_order_release);
+      wire->presentOrdinal =
+          lastPresentOrdinalAtomic_.fetch_add(1u, std::memory_order_acq_rel) + 1u;
     }
   }
   if (outPresentOrdinal) *outPresentOrdinal = wire ? wire->presentOrdinal : 0;
   if (outFifoOrdinal) *outFifoOrdinal = item.fifoOrdinal;
   if (outChunkSeqId) *outChunkSeqId = wire ? wire->chunkSeqId : 0;
   const std::uint64_t publishChunkSeqId = wire ? wire->chunkSeqId : 0u;
-  // Direct worker handoff: bypass spscRing_[] push+pop when the encode worker
-  // is polling SharedCommandRing into an empty idle queue.
-  const std::uint64_t tail = spscTail_.load(std::memory_order_relaxed);
-  if (wire && workerDirectQueue == this && workerDirectOut != nullptr && !workerTookDirect &&
-      tail == spscHead_.load(std::memory_order_acquire) &&
-      executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u &&
-      canExecuteDirectWireFifoItem(nextExecuteOrdinalAtomic_.load(std::memory_order_relaxed),
-                                   item.fifoOrdinal, isStoppedOrFailStoppedFast())) {
-    flushRequestedAtomic_.store(false, std::memory_order_release);
-    executingOrdinalAtomic_.store(item.fifoOrdinal, std::memory_order_release);
-    recordQueuePublish(this, wire->chunkSeqId);
-    *workerDirectOut = std::move(item);
-    workerTookDirect = true;
-    return true;
-  }
-  queuedBytesAtomic_.fetch_add(item.chargedBytes, std::memory_order_acq_rel);
-  spscRing_[static_cast<std::size_t>(tail & kSpscRingMask)].emplace(std::move(item));
+  auto& slot = spscRing_[static_cast<std::size_t>(pos & kSpscRingMask)];
+  slot.item.emplace(std::move(item));
   if (publishChunkSeqId != 0u) recordQueuePublish(this, publishChunkSeqId);
   // Release-store with seq_cst Dekker check against consumerWaitingAtomic_.
-  spscTail_.store(tail + 1u, std::memory_order_seq_cst);
+  slot.seq.store(pos + 1u, std::memory_order_seq_cst);
   if (consumerWaitingAtomic_.load(std::memory_order_seq_cst)) {
     std::lock_guard lock(mutex_);
     consumerCv_.notify_one();
@@ -458,18 +544,24 @@ bool DirectEncodeQueue::enqueue(DirectQueueItem&& item, bool waitIfFull,
 }
 
 bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
+  const auto hasReady = [&]() noexcept {
+    const std::uint64_t h = spscHead_.load(std::memory_order_relaxed);
+    return spscRing_[static_cast<std::size_t>(h & kSpscRingMask)].seq.load(
+               std::memory_order_seq_cst) == h + 1u &&
+           executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u;
+  };
   for (;;) {
-    // Lock-free SPSC consumer fast path.
+    // Lock-free MPSC consumer fast path.
     if (isStoppedOrFailStoppedFast()) {
       flushRequestedAtomic_.store(false, std::memory_order_release);
       return false;
     }
     const std::uint64_t head = spscHead_.load(std::memory_order_relaxed);
-    const std::uint64_t tail = spscTail_.load(std::memory_order_acquire);
-    if (head != tail && executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u) {
+    auto& slot = spscRing_[static_cast<std::size_t>(head & kSpscRingMask)];
+    if (slot.seq.load(std::memory_order_acquire) == head + 1u &&
+        executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u) {
       flushRequestedAtomic_.store(false, std::memory_order_release);
-      auto& slot = spscRing_[static_cast<std::size_t>(head & kSpscRingMask)];
-      auto& item = *slot;
+      auto& item = *slot.item;
       if (!canExecuteDirectWireFifoItem(nextExecuteOrdinalAtomic_.load(std::memory_order_relaxed),
                                         item.fifoOrdinal, isStoppedOrFailStoppedFast())) {
         return false;
@@ -477,8 +569,9 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
       executingOrdinalAtomic_.store(item.fifoOrdinal, std::memory_order_release);
       const std::size_t bytes = item.chargedBytes;
       out = std::move(item);
-      slot.reset();
+      slot.item.reset();
       queuedBytesAtomic_.fetch_sub(bytes, std::memory_order_acq_rel);
+      slot.seq.store(head + kSpscRingCapacity, std::memory_order_seq_cst);
       spscHead_.store(head + 1u, std::memory_order_seq_cst);
       if (admissionWaitersAtomic_.load(std::memory_order_seq_cst) != 0u) {
         std::lock_guard lock(mutex_);
@@ -501,21 +594,15 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
     }
     std::unique_lock lock(mutex_);
     if (isStoppedOrFailStoppedFast()) {
-      flushRequested_ = false;
       flushRequestedAtomic_.store(false, std::memory_order_release);
       return false;
     }
-    const auto hasReady = [&]() noexcept {
-      return spscHead_.load(std::memory_order_relaxed) !=
-                 spscTail_.load(std::memory_order_seq_cst) &&
-             executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u;
-    };
     if (hasReady()) {
       continue;
     }
     auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
     if (hdr != nullptr && executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u) {
-      syncSharedFlushRequestLocked(hdr);
+      syncSharedFlushRequestFast(hdr);
       const auto prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
       const auto cons = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE);
       if (prod > cons) {
@@ -565,10 +652,11 @@ bool DirectEncodeQueue::dequeueNext(DirectQueueItem& out, bool waitIfEmpty) {
 }
 
 void DirectEncodeQueue::requestFlush() {
-  std::lock_guard lock(mutex_);
-  flushRequested_ = true;
-  flushRequestedAtomic_.store(true, std::memory_order_release);
-  consumerCv_.notify_one();
+  flushRequestedAtomic_.store(true, std::memory_order_seq_cst);
+  if (consumerWaitingAtomic_.load(std::memory_order_seq_cst)) {
+    std::lock_guard lock(mutex_);
+    consumerCv_.notify_one();
+  }
 }
 
 bool DirectEncodeQueue::isFlushRequested() const {
@@ -581,29 +669,24 @@ void DirectEncodeQueue::requestFlushThroughSeq(std::uint64_t targetSeqId) {
       targetSeqId <= flushThroughSeqAtomic_.load(std::memory_order_acquire)) {
     return;
   }
-  std::lock_guard lock(mutex_);
-  if (targetSeqId <= committedSeqId_ || targetSeqId <= progress_.completedSeqId ||
-      targetSeqId <= flushThroughSeqId_) {
-    return;
+  fetchMaxAtomic(flushThroughSeqAtomic_, targetSeqId, std::memory_order_seq_cst);
+  if (consumerWaitingAtomic_.load(std::memory_order_seq_cst)) {
+    std::lock_guard lock(mutex_);
+    consumerCv_.notify_one();
   }
-  flushThroughSeqId_ = targetSeqId;
-  flushThroughSeqAtomic_.store(targetSeqId, std::memory_order_release);
-  consumerCv_.notify_one();
 }
 
 void DirectEncodeQueue::markSeqCommitted(std::uint64_t committedSeqId) {
   if (committedSeqId <= committedSeqAtomic_.load(std::memory_order_acquire)) {
     return;
   }
-  std::lock_guard lock(mutex_);
-  if (committedSeqId > committedSeqId_) {
-    committedSeqId_ = committedSeqId;
-    committedSeqAtomic_.store(committedSeqId_, std::memory_order_release);
-  }
+  fetchMaxAtomic(committedSeqAtomic_, committedSeqId, std::memory_order_release);
 }
 
 bool DirectEncodeQueue::isFlushRequestedForSeq(std::uint64_t seqId) const {
-  if (flushRequestedAtomic_.load(std::memory_order_acquire)) return true;
+  if (flushRequestedAtomic_.load(std::memory_order_acquire) && !hasNextWireChunkReady()) {
+    return true;
+  }
   const std::uint64_t fts = flushThroughSeqAtomic_.load(std::memory_order_acquire);
   return fts > committedSeqAtomic_.load(std::memory_order_acquire) &&
          fts > completedSeqAtomic_.load(std::memory_order_acquire) && seqId >= fts;
@@ -619,19 +702,16 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
            fts > completedSeqAtomic_.load(std::memory_order_acquire);
   };
   const auto hasReady = [&]() noexcept {
-    return spscHead_.load(std::memory_order_relaxed) != spscTail_.load(std::memory_order_seq_cst) &&
+    const std::uint64_t h = spscHead_.load(std::memory_order_relaxed);
+    return spscRing_[static_cast<std::size_t>(h & kSpscRingMask)].seq.load(
+               std::memory_order_seq_cst) == h + 1u &&
            executingOrdinalAtomic_.load(std::memory_order_relaxed) == 0u;
   };
   for (;;) {
-    // Lock-free SPSC consumer fast path for deferred chunk chaining.
+    // Lock-free MPSC consumer fast path for deferred chunk chaining.
     if (isStoppedOrFailStoppedFast()) return DequeueStatus::Stopped;
     if (auto* hdrFast = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
-      const std::uint64_t reqSeq =
-          __atomic_load_n(&hdrFast->requestedFlushProducerSeq, __ATOMIC_ACQUIRE);
-      if (reqSeq > acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire)) {
-        std::lock_guard lock(mutex_);
-        syncSharedFlushRequestLocked(hdrFast);
-      }
+      syncSharedFlushRequestFast(hdrFast);
     }
     if (lastDeferredSeq != 0 && seqFlushPendingFast() &&
         lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_acquire)) {
@@ -640,7 +720,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
     if (hasReady()) {
       const std::uint64_t head = spscHead_.load(std::memory_order_relaxed);
       auto& slot = spscRing_[static_cast<std::size_t>(head & kSpscRingMask)];
-      auto& item = *slot;
+      auto& item = *slot.item;
       const auto* texTask = std::get_if<DirectTextureUploadTask>(&item.payload);
       if (texTask && !texTask->inlineApplyFn) {
         flushRequestedAtomic_.store(false, std::memory_order_release);
@@ -654,8 +734,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       executingOrdinalAtomic_.store(item.fifoOrdinal, std::memory_order_release);
       const std::size_t bytes = item.chargedBytes;
       out = std::move(item);
-      slot.reset();
+      slot.item.reset();
       queuedBytesAtomic_.fetch_sub(bytes, std::memory_order_acq_rel);
+      slot.seq.store(head + kSpscRingCapacity, std::memory_order_seq_cst);
       spscHead_.store(head + 1u, std::memory_order_seq_cst);
       if (admissionWaitersAtomic_.load(std::memory_order_seq_cst) != 0u) {
         std::lock_guard lock(mutex_);
@@ -686,7 +767,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
     std::unique_lock lock(mutex_);
     if (isStoppedOrFailStoppedFast()) return DequeueStatus::Stopped;
     auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire);
-    syncSharedFlushRequestLocked(hdr);
+    syncSharedFlushRequestFast(hdr);
     if (lastDeferredSeq != 0 && seqFlushPendingFast() &&
         lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_acquire)) {
       return DequeueStatus::FlushRequested;
@@ -696,7 +777,6 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
     }
     if (flushRequestedAtomic_.load(std::memory_order_acquire) ||
         (seqFlushPendingFast() && !hasReady())) {
-      flushRequested_ = false;
       flushRequestedAtomic_.store(false, std::memory_order_release);
       return DequeueStatus::FlushRequested;
     }
@@ -718,7 +798,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
                    !hasReady())) ||
                  hasReady() ||
                  __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE) >
-                     acknowledgedSharedFlushSeq_ ||
+                     acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire) ||
                  sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
         });
         consumerWaitingAtomic_.store(false, std::memory_order_release);
@@ -730,7 +810,8 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
       const auto prod2 = __atomic_load_n(&hdr->producerSeq, __ATOMIC_SEQ_CST);
       const auto cons2 = __atomic_load_n(&hdr->consumerSeq, __ATOMIC_SEQ_CST);
       const auto reqFlush2 = __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_SEQ_CST);
-      if (prod2 > cons2 || reqFlush2 > acknowledgedSharedFlushSeq_ ||
+      if (prod2 > cons2 ||
+          reqFlush2 > acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire) ||
           isStoppedOrFailStoppedFast() || flushRequestedAtomic_.load(std::memory_order_acquire) ||
           (seqFlushPendingFast() &&
            (lastDeferredSeq >= flushThroughSeqAtomic_.load(std::memory_order_acquire) ||
@@ -752,7 +833,7 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
                __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE) >
                    __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) ||
                __atomic_load_n(&hdr->requestedFlushProducerSeq, __ATOMIC_ACQUIRE) >
-                   acknowledgedSharedFlushSeq_ ||
+                   acknowledgedSharedFlushSeqAtomic_.load(std::memory_order_acquire) ||
                sharedRingHeaderAtomic_.load(std::memory_order_acquire) != hdr;
       });
       consumerWaitingAtomic_.store(false, std::memory_order_release);
@@ -779,7 +860,6 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
     if (hasReady()) continue;
     if (flushRequestedAtomic_.load(std::memory_order_acquire) ||
         (seqFlushPendingFast() && !hasReady())) {
-      flushRequested_ = false;
       flushRequestedAtomic_.store(false, std::memory_order_release);
       return DequeueStatus::FlushRequested;
     }
@@ -797,10 +877,9 @@ DequeueStatus DirectEncodeQueue::dequeueNextWireChunkForDeferred(DirectQueueItem
 bool DirectEncodeQueue::hasNextWireChunkReady() const {
   if (isStoppedOrFailStoppedFast()) return false;
   const std::uint64_t head = spscHead_.load(std::memory_order_relaxed);
-  const std::uint64_t tail = spscTail_.load(std::memory_order_acquire);
-  if (head == tail) return false;
   const auto& slot = spscRing_[static_cast<std::size_t>(head & kSpscRingMask)];
-  return slot.has_value() && std::holds_alternative<ValidatedWireChunk>(slot->payload);
+  if (slot.seq.load(std::memory_order_acquire) != head + 1u) return false;
+  return slot.item.has_value() && std::holds_alternative<ValidatedWireChunk>(slot.item->payload);
 }
 
 std::size_t DirectEncodeQueue::peekQueuedWireChunkLookahead(
@@ -814,10 +893,13 @@ std::size_t DirectEncodeQueue::peekQueuedWireChunkLookahead(
   std::size_t count = 0u;
   for (std::size_t idx = 0u; idx < limit; ++idx) {
     const auto& slot = spscRing_[static_cast<std::size_t>((head + idx) & kSpscRingMask)];
-    if (!slot || !std::holds_alternative<ValidatedWireChunk>(slot->payload)) {
+    if (slot.seq.load(std::memory_order_acquire) != head + idx + 1u) {
       break;
     }
-    const auto& wire = std::get<ValidatedWireChunk>(slot->payload);
+    if (!slot.item || !std::holds_alternative<ValidatedWireChunk>(slot.item->payload)) {
+      break;
+    }
+    const auto& wire = std::get<ValidatedWireChunk>(slot.item->payload);
     out[count++] = ChunkLookaheadView{
         std::span<const std::byte>(wire.slab.data(), wire.slab.size()),
         std::span<const DirectWireHandleRef>(wire.handles),
@@ -856,21 +938,156 @@ bool DirectEncodeQueue::markItemEncoded(std::uint64_t fifoOrdinal) {
   return true;
 }
 
+bool DirectEncodeQueue::tryPushRetiredPool(DirectWireCompletionRecord&& rec) noexcept {
+  if (!rec.empty()) return false;
+  std::uint64_t pos = retiredTail_.load(std::memory_order_relaxed);
+  for (;;) {
+    auto& slot = retiredPool_[static_cast<std::size_t>(pos & kRetiredPoolMask)];
+    const std::uint64_t slotSeq = slot.seq.load(std::memory_order_acquire);
+    const std::int64_t diff = static_cast<std::int64_t>(slotSeq) - static_cast<std::int64_t>(pos);
+    if (diff == 0) {
+      if (retiredTail_.compare_exchange_weak(pos, pos + 1u, std::memory_order_acq_rel,
+                                             std::memory_order_relaxed)) {
+        slot.rec.emplace(std::move(rec));
+        slot.seq.store(pos + 1u, std::memory_order_release);
+        return true;
+      }
+    } else if (diff < 0) {
+      return false;  // pool full; drop excess best-effort
+    } else {
+      pos = retiredTail_.load(std::memory_order_relaxed);
+    }
+  }
+}
+
+bool DirectEncodeQueue::tryPopRetiredPool(DirectWireCompletionRecord& out) noexcept {
+  std::uint64_t pos = retiredHead_.load(std::memory_order_relaxed);
+  for (;;) {
+    auto& slot = retiredPool_[static_cast<std::size_t>(pos & kRetiredPoolMask)];
+    const std::uint64_t slotSeq = slot.seq.load(std::memory_order_acquire);
+    const std::int64_t diff =
+        static_cast<std::int64_t>(slotSeq) - static_cast<std::int64_t>(pos + 1u);
+    if (diff == 0) {
+      if (retiredHead_.compare_exchange_weak(pos, pos + 1u, std::memory_order_acq_rel,
+                                             std::memory_order_relaxed)) {
+        out = std::move(*slot.rec);
+        slot.rec.reset();
+        slot.seq.store(pos + kRetiredPoolCapacity, std::memory_order_release);
+        return true;
+      }
+    } else if (diff < 0) {
+      return false;
+    } else {
+      pos = retiredHead_.load(std::memory_order_relaxed);
+    }
+  }
+}
+
+void DirectEncodeQueue::advancePendingRingHead() noexcept {
+  for (;;) {
+    const std::uint64_t h = pendingHead_.load(std::memory_order_seq_cst);
+    const std::uint64_t t = pendingTail_.load(std::memory_order_seq_cst);
+    if (h >= t) break;
+    auto& slot = pendingRing_[static_cast<std::size_t>(h & kPendingRingMask)];
+    std::uint8_t st = slot.state.load(std::memory_order_seq_cst);
+    if (st != 3u) break;
+    if (!slot.state.compare_exchange_strong(st, 4u, std::memory_order_acq_rel,
+                                            std::memory_order_relaxed)) {
+      continue;
+    }
+    slot.chunkSeqId = 0u;
+    slot.state.store(0u, std::memory_order_release);
+    pendingHead_.store(h + 1u, std::memory_order_seq_cst);
+  }
+}
+
 void DirectEncodeQueue::recycleRetiredChunkVectors(ValidatedWireChunk& chunk) noexcept {
-  std::lock_guard lock(mutex_);
-  if (retiredCompletions_.empty()) return;
-  auto rec = std::move(retiredCompletions_.back());
-  retiredCompletions_.pop_back();
-  rec.swapVectorsInto(chunk);
+  DirectWireCompletionRecord rec;
+  if (tryPopRetiredPool(rec)) {
+    rec.swapVectorsInto(chunk);
+  }
 }
 
 bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& completion) {
-  std::unique_lock lock(mutex_);
   const auto seq = completion.chunkSeqId;
   if (completion.empty() || seq == 0 ||
-      seq > lastAdmittedSeqAtomic_.load(std::memory_order_acquire))
+      seq > lastAdmittedSeqAtomic_.load(std::memory_order_acquire)) {
     return false;
-  // Monotonic fast path: O(1) append when strictly greater than current tail.
+  }
+
+  // Fast lock-free path for strictly monotonic non-terminal completions.
+  if (!completion.terminalFailure && failedSeqIdAtomic_.load(std::memory_order_acquire) == 0u &&
+      coldPendingActiveAtomic_.load(std::memory_order_acquire) == 0u) {
+    const std::uint64_t completed = completedSeqAtomic_.load(std::memory_order_seq_cst);
+    if (seq <= completed) {
+      retiringCompletionsAtomic_.fetch_add(1u, std::memory_order_seq_cst);
+      const std::uint64_t prodSeq = completion.producerSeq;
+      const bool ok = completion.retire(completed);
+      if (prodSeq != 0u) {
+        if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+          fetchMaxRaw(&hdr->completedProducerSeq, prodSeq);
+        }
+      }
+      retiringCompletionsAtomic_.fetch_sub(1u, std::memory_order_release);
+      if (ok && completion.empty()) {
+        (void)tryPushRetiredPool(std::move(completion));
+      }
+      return ok;
+    }
+
+    const std::uint64_t lastFast = lastFastPendingSeqAtomic_.load(std::memory_order_relaxed);
+    const std::uint64_t tail = pendingTail_.load(std::memory_order_relaxed);
+    const std::uint64_t head = pendingHead_.load(std::memory_order_acquire);
+    if (seq > lastFast && (tail - head) < kPendingRingCapacity) {
+      auto& slot = pendingRing_[static_cast<std::size_t>(tail & kPendingRingMask)];
+      if (slot.state.load(std::memory_order_acquire) == 0u) {
+        lastFastPendingSeqAtomic_.store(seq, std::memory_order_release);
+        slot.chunkSeqId = seq;
+        slot.rec.emplace(std::move(completion));
+        fastPendingCountAtomic_.fetch_add(1u, std::memory_order_seq_cst);
+        slot.state.store(1u, std::memory_order_seq_cst);
+        pendingTail_.store(tail + 1u, std::memory_order_seq_cst);
+        // Dekker check: if GPU already advanced completedSeqAtomic_ past seq
+        // before observing slot.state == 1, claim and retire immediately.
+        const std::uint64_t completed2 = completedSeqAtomic_.load(std::memory_order_seq_cst);
+        if (seq <= completed2) {
+          std::uint8_t expected = 1u;
+          if (slot.state.compare_exchange_strong(expected, 2u, std::memory_order_acq_rel,
+                                                 std::memory_order_relaxed)) {
+            DirectWireCompletionRecord rec = std::move(*slot.rec);
+            slot.rec.reset();
+            const std::uint64_t prodSeq = rec.producerSeq;
+            (void)rec.retire(completed2);
+            if (prodSeq != 0u) {
+              if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
+                fetchMaxRaw(&hdr->completedProducerSeq, prodSeq);
+              }
+            }
+            fastPendingCountAtomic_.fetch_sub(1u, std::memory_order_release);
+            slot.state.store(3u, std::memory_order_seq_cst);
+            advancePendingRingHead();
+            if (rec.empty()) {
+              (void)tryPushRetiredPool(std::move(rec));
+            }
+          }
+        }
+        return true;
+      }
+    }
+  }
+
+  // Cold path: out-of-order, duplicate, terminal failure, or ring full.
+  std::unique_lock lock(mutex_);
+  // Reject duplicates already living in pendingRing_.
+  const std::uint64_t fastHead = pendingHead_.load(std::memory_order_acquire);
+  const std::uint64_t fastTail = pendingTail_.load(std::memory_order_acquire);
+  for (std::uint64_t idx = fastHead; idx < fastTail; ++idx) {
+    const auto& slot = pendingRing_[static_cast<std::size_t>(idx & kPendingRingMask)];
+    const std::uint8_t st = slot.state.load(std::memory_order_acquire);
+    if ((st == 1u || st == 2u) && slot.chunkSeqId == seq) {
+      return false;
+    }
+  }
   const bool appendBack = pending_.empty() || seq > pending_.back().chunkSeqId;
   auto insertPos = pending_.end();
   if (!appendBack) {
@@ -882,15 +1099,13 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
       return false;
     }
   }
-  // Tail callbacks may publish before Encode transfers its ownership record.
-  if (seq <= progress_.completedSeqId) {
+  const std::uint64_t completed = completedSeqAtomic_.load(std::memory_order_seq_cst);
+  if (seq <= completed) {
     if (completion.terminalFailure) return false;
-    const auto completed = progress_.completedSeqId;
-    ++retiringCompletions_;
+    retiringCompletionsAtomic_.fetch_add(1u, std::memory_order_seq_cst);
     lock.unlock();
     const bool ok = completion.retire(completed);
-    lock.lock();
-    --retiringCompletions_;
+    retiringCompletionsAtomic_.fetch_sub(1u, std::memory_order_release);
     return ok;
   }
   const bool isTerminal = completion.terminalFailure;
@@ -899,9 +1114,15 @@ bool DirectEncodeQueue::recordPendingCompletion(DirectWireCompletionRecord&& com
   } else {
     pending_.insert(insertPos, std::move(completion));
   }
+  coldPendingActiveAtomic_.store(pending_.size(), std::memory_order_seq_cst);
   if (isTerminal) {
-    failedSeqId_ = failedSeqId_ == 0 ? seq : std::min(failedSeqId_, seq);
-    progress_.failStop = true;
+    std::uint64_t prevFail = failedSeqIdAtomic_.load(std::memory_order_acquire);
+    while (prevFail == 0u || seq < prevFail) {
+      if (failedSeqIdAtomic_.compare_exchange_weak(prevFail, seq, std::memory_order_acq_rel,
+                                                   std::memory_order_acquire)) {
+        break;
+      }
+    }
     failStopAtomic_.store(true, std::memory_order_release);
     if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
       __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
@@ -924,12 +1145,44 @@ bool DirectEncodeQueue::markFailedPrefixDrained(std::uint64_t chunkSeqId) {
 
 void DirectEncodeQueue::markFailedPrefixDrainedFrom(std::uint64_t firstSeqId) {
   std::lock_guard lock(mutex_);
-  failedSeqId_ = failedSeqId_ == 0 ? firstSeqId : std::min(failedSeqId_, firstSeqId);
-  progress_.failStop = true;
+  std::uint64_t prevFail = failedSeqIdAtomic_.load(std::memory_order_acquire);
+  while (prevFail == 0u || firstSeqId < prevFail) {
+    if (failedSeqIdAtomic_.compare_exchange_weak(prevFail, firstSeqId, std::memory_order_acq_rel,
+                                                 std::memory_order_acquire)) {
+      break;
+    }
+  }
   failStopAtomic_.store(true, std::memory_order_release);
   if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
     __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
   }
+  // Migrate any matching fast-ring records into cold pending_ so terminal
+  // failure drainage retires them cleanly under mutex_.
+  const std::uint64_t fastHead = pendingHead_.load(std::memory_order_acquire);
+  const std::uint64_t fastTail = pendingTail_.load(std::memory_order_acquire);
+  for (std::uint64_t idx = fastHead; idx < fastTail; ++idx) {
+    auto& slot = pendingRing_[static_cast<std::size_t>(idx & kPendingRingMask)];
+    std::uint8_t st = slot.state.load(std::memory_order_acquire);
+    if (st == 1u && slot.chunkSeqId >= firstSeqId) {
+      if (slot.state.compare_exchange_strong(st, 2u, std::memory_order_acq_rel,
+                                             std::memory_order_relaxed)) {
+        DirectWireCompletionRecord rec = std::move(*slot.rec);
+        slot.rec.reset();
+        fastPendingCountAtomic_.fetch_sub(1u, std::memory_order_release);
+        slot.state.store(3u, std::memory_order_seq_cst);
+        rec.terminalFailure = true;
+        rec.prefixDrained = true;
+        auto pos = std::lower_bound(pending_.begin(), pending_.end(), rec.chunkSeqId,
+                                    [](const DirectWireCompletionRecord& r, std::uint64_t target) {
+                                      return r.chunkSeqId < target;
+                                    });
+        if (pos == pending_.end() || pos->chunkSeqId != rec.chunkSeqId) {
+          pending_.insert(pos, std::move(rec));
+        }
+      }
+    }
+  }
+  advancePendingRingHead();
   auto it = std::lower_bound(pending_.begin(), pending_.end(), firstSeqId,
                              [](const DirectWireCompletionRecord& rec, std::uint64_t target) {
                                return rec.chunkSeqId < target;
@@ -938,98 +1191,202 @@ void DirectEncodeQueue::markFailedPrefixDrainedFrom(std::uint64_t firstSeqId) {
     it->terminalFailure = true;
     it->prefixDrained = true;
   }
+  coldPendingActiveAtomic_.store(pending_.size(), std::memory_order_seq_cst);
   broadcast();
 }
 
 bool DirectEncodeQueue::advanceWaterlineAndRetire(std::uint64_t completedSeqId,
                                                   std::uint64_t presentCompletedSeqId) {
-  std::array<std::optional<DirectWireCompletionRecord>, 8> inlineRetire{};
-  std::size_t inlineCount = 0u;
-  std::vector<DirectWireCompletionRecord> extraRetire;
+  if (!directWireWaterlinesValid(presentCompletedSeqId, completedSeqId,
+                                 lastAdmittedSeqAtomic_.load(std::memory_order_acquire))) {
+    return false;
+  }
+  const std::uint64_t failedSeq = failedSeqIdAtomic_.load(std::memory_order_seq_cst);
+  if (failedSeq != 0u && completedSeqId >= failedSeq) {
+    return false;
+  }
+  if (completedSeqId < completedSeqAtomic_.load(std::memory_order_acquire) ||
+      presentCompletedSeqId < presentCompletedSeqAtomic_.load(std::memory_order_acquire)) {
+    return false;
+  }
+  // Atomically advance waterlines without regression.
+  {
+    std::uint64_t curComp = completedSeqAtomic_.load(std::memory_order_seq_cst);
+    while (completedSeqId > curComp) {
+      const std::uint64_t curFail = failedSeqIdAtomic_.load(std::memory_order_seq_cst);
+      if (curFail != 0u && completedSeqId >= curFail) {
+        return false;
+      }
+      if (completedSeqAtomic_.compare_exchange_weak(
+              curComp, completedSeqId, std::memory_order_seq_cst, std::memory_order_seq_cst)) {
+        break;
+      }
+    }
+    if (completedSeqId < curComp) {
+      return false;
+    }
+  }
+  if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
+    fetchMaxRaw(&sp->completedSeqId, completedSeqId);
+  }
+  {
+    std::uint64_t curPres = presentCompletedSeqAtomic_.load(std::memory_order_seq_cst);
+    while (presentCompletedSeqId > curPres &&
+           !presentCompletedSeqAtomic_.compare_exchange_weak(curPres, presentCompletedSeqId,
+                                                             std::memory_order_seq_cst,
+                                                             std::memory_order_seq_cst)) {
+    }
+    if (presentCompletedSeqId < curPres) {
+      return false;
+    }
+  }
+
+  struct ClaimedFastSlot {
+    PendingRingSlot* slot = nullptr;
+    DirectWireCompletionRecord rec;
+  };
+  std::array<std::optional<ClaimedFastSlot>, 8> inlineFast{};
+  std::size_t inlineFastCount = 0u;
+  std::vector<ClaimedFastSlot> extraFast;
   std::uint64_t maxRetiredProducerSeq = 0u;
-  auto pushRetire = [&](DirectWireCompletionRecord&& rec) {
+
+  auto pushFast = [&](PendingRingSlot* slot, DirectWireCompletionRecord&& rec) {
     if (rec.producerSeq > maxRetiredProducerSeq) {
       maxRetiredProducerSeq = rec.producerSeq;
     }
-    if (inlineCount < inlineRetire.size()) {
-      inlineRetire[inlineCount++].emplace(std::move(rec));
+    if (inlineFastCount < inlineFast.size()) {
+      inlineFast[inlineFastCount++].emplace(ClaimedFastSlot{slot, std::move(rec)});
     } else {
-      extraRetire.push_back(std::move(rec));
+      extraFast.push_back(ClaimedFastSlot{slot, std::move(rec)});
     }
   };
-  std::unique_lock lock(mutex_);
-  if (!directWireWaterlinesValid(presentCompletedSeqId, completedSeqId,
-                                 lastAdmittedSeqAtomic_.load(std::memory_order_acquire)) ||
-      completedSeqId < progress_.completedSeqId ||
-      presentCompletedSeqId < progress_.presentCompletedSeqId ||
-      (failedSeqId_ != 0 && completedSeqId >= failedSeqId_))
-    return false;
-  progress_.completedSeqId = completedSeqId;
-  completedSeqAtomic_.store(completedSeqId, std::memory_order_release);
-  if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
-    __atomic_store_n(&sp->completedSeqId, completedSeqId, __ATOMIC_RELEASE);
-  }
-  progress_.presentCompletedSeqId = presentCompletedSeqId;
-  presentCompletedSeqAtomic_.store(presentCompletedSeqId, std::memory_order_release);
-  // O(1) front-pop fast path for monotonically completed chunks.
-  while (!pending_.empty() && canRetireChunkCompletion(completedSeqId, pending_.front().chunkSeqId,
-                                                       pending_.front().terminalFailure,
-                                                       pending_.front().prefixDrained)) {
-    pushRetire(std::move(pending_.front()));
-    pending_.pop_front();
-  }
-  // Rare failure path: retire any drained terminal-failure records beyond front.
-  if (failedSeqId_ != 0u && !pending_.empty()) {
-    std::size_t writeIdx = 0u;
-    for (std::size_t readIdx = 0u; readIdx < pending_.size(); ++readIdx) {
-      auto& rec = pending_[readIdx];
-      if (canRetireChunkCompletion(completedSeqId, rec.chunkSeqId, rec.terminalFailure,
-                                   rec.prefixDrained)) {
-        pushRetire(std::move(rec));
-      } else {
-        if (writeIdx != readIdx) {
-          pending_[writeIdx] = std::move(rec);
-        }
-        ++writeIdx;
+
+  // Lock-free scan of monotonic pendingRing_.
+  bool sawConcurrentRetirer = false;
+  const std::uint64_t scanHead = pendingHead_.load(std::memory_order_seq_cst);
+  const std::uint64_t scanTail = pendingTail_.load(std::memory_order_seq_cst);
+  for (std::uint64_t idx = scanHead; idx < scanTail; ++idx) {
+    auto& slot = pendingRing_[static_cast<std::size_t>(idx & kPendingRingMask)];
+    std::uint8_t st = slot.state.load(std::memory_order_seq_cst);
+    if (st == 1u) {
+      if (slot.chunkSeqId > completedSeqId) {
+        break;  // pendingRing_ is strictly monotonic
       }
+      if (slot.state.compare_exchange_strong(st, 2u, std::memory_order_acq_rel,
+                                             std::memory_order_relaxed)) {
+        DirectWireCompletionRecord rec = std::move(*slot.rec);
+        slot.rec.reset();
+        pushFast(&slot, std::move(rec));
+      } else if (st == 2u) {
+        sawConcurrentRetirer = true;
+      }
+    } else if (st == 2u) {
+      sawConcurrentRetirer = true;
     }
-    pending_.resize(writeIdx);
   }
-  const std::size_t totalRetired = inlineCount + extraRetire.size();
-  retiringCompletions_ += totalRetired;
-  lock.unlock();
-  // Retire outside queue locks: ~D9CTexture/~D9CBuffer destroy hooks re-enter
-  // CommandQueue::mutex_ via DeviceImpl::destroy*().
-  for (std::size_t i = 0u; i < inlineCount; ++i) {
-    (void)inlineRetire[i]->retire(completedSeqId);
+
+  // Retire fast-ring records outside all queue locks.
+  for (std::size_t i = 0u; i < inlineFastCount; ++i) {
+    auto& claimed = *inlineFast[i];
+    (void)claimed.rec.retire(completedSeqId);
+    fastPendingCountAtomic_.fetch_sub(1u, std::memory_order_release);
+    claimed.slot->state.store(3u, std::memory_order_seq_cst);
   }
-  for (auto& record : extraRetire) {
-    (void)record.retire(completedSeqId);
+  for (auto& claimed : extraFast) {
+    (void)claimed.rec.retire(completedSeqId);
+    fastPendingCountAtomic_.fetch_sub(1u, std::memory_order_release);
+    claimed.slot->state.store(3u, std::memory_order_seq_cst);
   }
+  if (inlineFastCount != 0u || !extraFast.empty()) {
+    advancePendingRingHead();
+  }
+
+  // Cold path: drain out-of-order/terminal pending_ deque only if active.
+  std::vector<DirectWireCompletionRecord> coldRetire;
+  if (coldPendingActiveAtomic_.load(std::memory_order_seq_cst) != 0u) {
+    std::unique_lock lock(mutex_);
+    while (!pending_.empty() &&
+           canRetireChunkCompletion(completedSeqId, pending_.front().chunkSeqId,
+                                    pending_.front().terminalFailure,
+                                    pending_.front().prefixDrained)) {
+      if (pending_.front().producerSeq > maxRetiredProducerSeq) {
+        maxRetiredProducerSeq = pending_.front().producerSeq;
+      }
+      coldRetire.push_back(std::move(pending_.front()));
+      pending_.pop_front();
+    }
+    if (failedSeqIdAtomic_.load(std::memory_order_acquire) != 0u && !pending_.empty()) {
+      std::size_t writeIdx = 0u;
+      for (std::size_t readIdx = 0u; readIdx < pending_.size(); ++readIdx) {
+        auto& rec = pending_[readIdx];
+        if (canRetireChunkCompletion(completedSeqId, rec.chunkSeqId, rec.terminalFailure,
+                                     rec.prefixDrained)) {
+          if (rec.producerSeq > maxRetiredProducerSeq) {
+            maxRetiredProducerSeq = rec.producerSeq;
+          }
+          coldRetire.push_back(std::move(rec));
+        } else {
+          if (writeIdx != readIdx) {
+            pending_[writeIdx] = std::move(rec);
+          }
+          ++writeIdx;
+        }
+      }
+      pending_.resize(writeIdx);
+    }
+    coldPendingActiveAtomic_.store(pending_.size(), std::memory_order_seq_cst);
+    if (!coldRetire.empty()) {
+      retiringCompletionsAtomic_.fetch_add(coldRetire.size(), std::memory_order_seq_cst);
+    }
+  }
+  if (!coldRetire.empty()) {
+    for (auto& rec : coldRetire) {
+      (void)rec.retire(completedSeqId);
+    }
+    retiringCompletionsAtomic_.fetch_sub(coldRetire.size(), std::memory_order_release);
+  }
+
+  // Drain guarantee: if another thread was mid-retire on an earlier slot <=
+  // completedSeqId, wait until those slots finish retiring before returning so
+  // teardown/drain callers never observe in-flight retire() callbacks.
+  if (sawConcurrentRetirer) {
+    for (;;) {
+      bool stillRetiring = false;
+      const std::uint64_t h = pendingHead_.load(std::memory_order_seq_cst);
+      const std::uint64_t t = std::min(scanTail, pendingTail_.load(std::memory_order_seq_cst));
+      for (std::uint64_t idx = h; idx < t; ++idx) {
+        const auto& slot = pendingRing_[static_cast<std::size_t>(idx & kPendingRingMask)];
+        const std::uint8_t st = slot.state.load(std::memory_order_seq_cst);
+        if (st == 2u && slot.chunkSeqId <= completedSeqId) {
+          stillRetiring = true;
+          break;
+        }
+      }
+      if (!stillRetiring) break;
+      std::this_thread::yield();
+    }
+    advancePendingRingHead();
+  }
+
   if (maxRetiredProducerSeq != 0u) {
     if (auto* hdr = sharedRingHeaderAtomic_.load(std::memory_order_acquire)) {
-      std::uint64_t prev = __atomic_load_n(&hdr->completedProducerSeq, __ATOMIC_RELAXED);
-      while (maxRetiredProducerSeq > prev &&
-             !__atomic_compare_exchange_n(&hdr->completedProducerSeq, &prev, maxRetiredProducerSeq,
-                                          true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
-      }
+      fetchMaxRaw(&hdr->completedProducerSeq, maxRetiredProducerSeq);
     }
   }
-  if (totalRetired != 0u) {
-    lock.lock();
-    retiringCompletions_ -= totalRetired;
-    constexpr std::size_t kMaxRecycledCompletions = 16u;
-    for (std::size_t i = 0u;
-         i < inlineCount && retiredCompletions_.size() < kMaxRecycledCompletions; ++i) {
-      if (inlineRetire[i] && inlineRetire[i]->empty()) {
-        retiredCompletions_.push_back(std::move(*inlineRetire[i]));
-      }
+
+  for (std::size_t i = 0u; i < inlineFastCount; ++i) {
+    if (inlineFast[i]->rec.empty()) {
+      (void)tryPushRetiredPool(std::move(inlineFast[i]->rec));
     }
-    for (auto& rec : extraRetire) {
-      if (retiredCompletions_.size() >= kMaxRecycledCompletions) break;
-      if (rec.empty()) {
-        retiredCompletions_.push_back(std::move(rec));
-      }
+  }
+  for (auto& claimed : extraFast) {
+    if (claimed.rec.empty()) {
+      (void)tryPushRetiredPool(std::move(claimed.rec));
+    }
+  }
+  for (auto& rec : coldRetire) {
+    if (rec.empty()) {
+      (void)tryPushRetiredPool(std::move(rec));
     }
   }
   return true;
@@ -1068,7 +1425,6 @@ void DirectEncodeQueue::broadcast() {
 }
 void DirectEncodeQueue::enterFailStop() {
   std::lock_guard lock(mutex_);
-  progress_.failStop = true;
   failStopAtomic_.store(true, std::memory_order_seq_cst);
   if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
     __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
@@ -1077,7 +1433,6 @@ void DirectEncodeQueue::enterFailStop() {
 }
 void DirectEncodeQueue::requestShutdown() {
   std::lock_guard lock(mutex_);
-  progress_.stopped = true;
   stoppedAtomic_.store(true, std::memory_order_seq_cst);
   if (auto* sp = sharedProgressAtomic_.load(std::memory_order_acquire)) {
     __atomic_store_n(&sp->failStopOrLost, 1u, __ATOMIC_RELEASE);
@@ -1086,7 +1441,7 @@ void DirectEncodeQueue::requestShutdown() {
 }
 DirectQueueProgress DirectEncodeQueue::progress() const {
   std::lock_guard lock(mutex_);
-  DirectQueueProgress result = progress_;
+  DirectQueueProgress result{};
   result.lastAdmittedOrdinal = lastAdmittedOrdinalAtomic_.load(std::memory_order_acquire);
   result.encodedOrdinal = encodedOrdinalAtomic_.load(std::memory_order_acquire);
   result.lastAdmittedSeqId = lastAdmittedSeqAtomic_.load(std::memory_order_acquire);
@@ -1095,7 +1450,9 @@ DirectQueueProgress DirectEncodeQueue::progress() const {
   result.presentCompletedSeqId = presentCompletedSeqAtomic_.load(std::memory_order_acquire);
   result.queuedItems = queuedItemsFast();
   result.queuedBytes = queuedBytesAtomic_.load(std::memory_order_acquire);
-  result.pendingCompletions = pending_.size() + retiringCompletions_;
+  result.pendingCompletions = pending_.size() +
+                              fastPendingCountAtomic_.load(std::memory_order_acquire) +
+                              retiringCompletionsAtomic_.load(std::memory_order_acquire);
   result.stopped = stoppedAtomic_.load(std::memory_order_acquire);
   result.failStop = failStopAtomic_.load(std::memory_order_acquire);
   return result;

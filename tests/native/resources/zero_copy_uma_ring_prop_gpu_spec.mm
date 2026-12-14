@@ -150,7 +150,8 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
 
   // D3DPOOL_DEFAULT (0), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY (0x208)
-  D9CBuffer* buf = dxmt9c_device_create_vertex_buffer_shared(dev, 64u, 0x208u, 0u, 0u, nullptr);
+  D9CBuffer* buf =
+      dxmt9c_device_create_vertex_buffer_shared(dev, 64u, 0x208u, 0u, 0u, nullptr, nullptr);
   require(buf != nullptr, "vertex buffer created");
   require(buf->wireIdentity.objectId != 0u && buf->wireIdentity.generation != 0u,
           "buffer wireIdentity populated");
@@ -259,7 +260,7 @@ void testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly() {
 
   // 1) <= 256 KiB D3DUSAGE_DYNAMIC WITHOUT D3DUSAGE_WRITEONLY (0x200) -> 16 slabs!
   D9CBuffer* smallBuf =
-      dxmt9c_device_create_vertex_buffer_shared(dev, 64u * 1024u, 0x200u, 0u, 0u, nullptr);
+      dxmt9c_device_create_vertex_buffer_shared(dev, 64u * 1024u, 0x200u, 0u, 0u, nullptr, nullptr);
   require(smallBuf != nullptr, "64 KiB dynamic (non-WriteOnly) VB created");
   D9CBufferDirectRingDesc smallRing{};
   require(dxmt9c_buffer_try_enable_direct_ring(smallBuf, &smallRing) == 0,
@@ -282,8 +283,8 @@ void testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly() {
   }
 
   // 2) <= 1 MiB dynamic VB -> 8 slabs!
-  D9CBuffer* medBuf =
-      dxmt9c_device_create_vertex_buffer_shared(dev, 512u * 1024u, 0x208u, 0u, 0u, nullptr);
+  D9CBuffer* medBuf = dxmt9c_device_create_vertex_buffer_shared(dev, 512u * 1024u, 0x208u, 0u, 0u,
+                                                                nullptr, nullptr);
   require(medBuf != nullptr, "512 KiB dynamic VB created");
   D9CBufferDirectRingDesc medRing{};
   require(dxmt9c_buffer_try_enable_direct_ring(medBuf, &medRing) == 0,
@@ -291,8 +292,8 @@ void testSizeScaledDirectDynamicRing16SlabsAndNonWriteOnly() {
   require(medRing.slabCount == 8u, "512 KiB dynamic VB must allocate 8 direct slabs");
 
   // 3) <= 4 MiB dynamic VB -> 4 slabs!
-  D9CBuffer* largeBuf =
-      dxmt9c_device_create_vertex_buffer_shared(dev, 2u * 1024u * 1024u, 0x208u, 0u, 0u, nullptr);
+  D9CBuffer* largeBuf = dxmt9c_device_create_vertex_buffer_shared(dev, 2u * 1024u * 1024u, 0x208u,
+                                                                  0u, 0u, nullptr, nullptr);
   require(largeBuf != nullptr, "2 MiB dynamic VB created");
   D9CBufferDirectRingDesc largeRing{};
   require(dxmt9c_buffer_try_enable_direct_ring(largeBuf, &largeRing) == 0,
@@ -323,7 +324,8 @@ void testUnadmittedTextureLockSkipsIngressDrain() {
   require(dev != nullptr, "device creation succeeded");
 
   // Create a plain MANAGED texture (not RT/DS, never admitted to DirectWire).
-  D9CTexture* tex = dxmt9c_device_create_texture_shared(dev, 32u, 32u, 1u, 0u, 21u, 1u, nullptr);
+  D9CTexture* tex =
+      dxmt9c_device_create_texture_shared(dev, 32u, 32u, 1u, 0u, 21u, 1u, nullptr, nullptr);
   require(tex != nullptr, "MANAGED texture created");
   require(!tex->everAdmittedToDirectWire.load(std::memory_order_acquire),
           "fresh MANAGED texture must start unadmitted to DirectWire");

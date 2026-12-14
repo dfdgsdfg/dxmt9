@@ -152,7 +152,7 @@ void runDirectWire(const CorpusTest& test) {
   }());
   parityCheck(device && device->directWireEnabled,
               "direct-wire lane was not selected (or replay worker exists)");
-  auto rt = dxmt9c_device_get_render_target(device, 0);
+  auto rt = dxmt9c_device_get_render_target(device, 0, nullptr);
   auto upper = device->dev().upperDevice();
   ParityWire wire{device, {}, {}, {}, {}, 0};
   wire.section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, wire.handle(rt, 1), 0});
@@ -184,8 +184,8 @@ void runDirectWire(const CorpusTest& test) {
     std::vector<u32> words(section->bytecode.size() / 4);
     std::memcpy(words.data(), section->bytecode.data(), section->bytecode.size());
     auto object = section->kind == ShaderSection::Kind::Vertex
-                      ? dxmt9c_device_create_vertex_shader(device, words.data())
-                      : dxmt9c_device_create_pixel_shader(device, words.data());
+                      ? dxmt9c_device_create_vertex_shader(device, words.data(), nullptr)
+                      : dxmt9c_device_create_pixel_shader(device, words.data(), nullptr);
     parityCheck(object != nullptr, "parity shader creation failed");
     shaders.push_back(object);
     return object;
@@ -215,8 +215,8 @@ void runDirectWire(const CorpusTest& test) {
     parityCheck(setup.type == TextureType::TwoD && setup.format == Format::A8R8G8B8,
                 "direct parity texture format not implemented");
     const auto& level = setup.levels.front();
-    auto texture = dxmt9c_device_create_texture_shared(device, level.width, level.height,
-                                                       setup.levels.size(), 0, 21, 1, nullptr);
+    auto texture = dxmt9c_device_create_texture_shared(
+        device, level.width, level.height, setup.levels.size(), 0, 21, 1, nullptr, nullptr);
     parityCheck(texture != nullptr, "parity texture creation failed");
     textures.push_back(texture);
     textureIds[setup.id] = texture;
@@ -271,7 +271,7 @@ void runDirectWire(const CorpusTest& test) {
                                        {0, 16, kDeclTypeD3DColor, 0, kDeclUsageColor, 0},
                                        {0, 20, 1, 0, 5, 0},
                                        {0xff, 0, 17, 0, 0, 0}};
-  auto declaration = dxmt9c_device_create_vertex_declaration(device, elements);
+  auto declaration = dxmt9c_device_create_vertex_declaration(device, elements, nullptr);
   parityCheck(declaration != nullptr, "parity declaration creation failed");
   std::vector<D9CBuffer*> buffers;
   auto draw = [&](std::string_view mode, float l, float t, float r, float b, u32 fvf = 0) {
@@ -288,7 +288,7 @@ void runDirectWire(const CorpusTest& test) {
     u16 opcode = 3;
     if (mode == "bound") {
       auto buffer = dxmt9c_device_create_vertex_buffer_shared(
-          device, vertices.size() * sizeof(ParityVertex), 0, 0, 0, nullptr);
+          device, vertices.size() * sizeof(ParityVertex), 0, 0, 0, nullptr, nullptr);
       parityCheck(buffer != nullptr, "parity vertex buffer creation failed");
       buffers.push_back(buffer);
       void* mapped = nullptr;

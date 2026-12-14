@@ -127,6 +127,7 @@ D3D9DeviceImpl::~D3D9DeviceImpl() {
   recorderState_.stateBlockTransaction.discardAll(d3d9PeReleaseStateBlockRef);
   dxmt9PeFinalizeDeviceAndReleaseWsiBinding(dev_, implicitWsiBinding_);
   releaseAllBound();
+  drainAllDeferredUnixReleasesLocked();
   dxmt9c_device_release(dev_);
   if (factory_) factory_->Release();
 }
@@ -570,13 +571,14 @@ HRESULT D3D9DeviceImpl::resolveImplicitDeclForFvf(DWORD fvf,
       tmp[i].usage = elements[i].Usage;
       tmp[i].usageIndex = elements[i].UsageIndex;
     }
+    D9CWireObjectIdentity wireId{};
     const auto result = dxmt9::d3d9::pe::createImplicitFvfDeclTransaction<
         D9CVertexDecl*, IDirect3DVertexDeclaration9*>(
-        [&]() { return dxmt9c_device_create_vertex_declaration(dev_, tmp); },
+        [&]() { return dxmt9c_device_create_vertex_declaration(dev_, tmp, &wireId); },
         [](D9CVertexDecl* decl) noexcept { dxmt9c_vdecl_release(decl); },
         [&](D9CVertexDecl* decl) {
           IDirect3DVertexDeclaration9* wrapper =
-              CreatePeVertexDecl(decl, this, shaderDeclarationContext());
+              CreatePeVertexDecl(decl, this, shaderDeclarationContext(), &wireId);
           if (wrapper) {
             // Create must precede any failure cleanup because
             // the wrapper destructor emits ObjectDestroy.

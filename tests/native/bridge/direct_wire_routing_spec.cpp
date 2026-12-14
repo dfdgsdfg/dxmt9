@@ -70,9 +70,22 @@ int main() {
   require(device && device->directWireEnabled);
   auto upper = device->dev().upperDevice();
   require(upper->executionLane() == ExecutionLane::DirectWireEncode);
-  auto* rt = dxmt9c_device_get_render_target(device, 0);
-  auto* query = dxmt9c_device_create_query(device, 8);
+  D9CWireObjectIdentity rtSeededId{};
+  auto* rt = dxmt9c_device_get_render_target(device, 0, &rtSeededId);
+  D9CWireObjectIdentity querySeededId{};
+  uint32_t querySeededSlot = D9C_SHARED_QUERY_INVALID_SLOT;
+  auto* query = dxmt9c_device_create_query(device, 8, &querySeededId, &querySeededSlot);
   require(rt && query);
+  D9CWireObjectIdentity rtFetchedId{};
+  D9CWireObjectIdentity queryFetchedId{};
+  require(dxmt9c_surface_get_wire_identity(rt, &rtFetchedId) == core::D3D_OK);
+  require(dxmt9c_query_get_wire_identity(query, &queryFetchedId) == core::D3D_OK);
+  require(rtSeededId.kind == rtFetchedId.kind && rtSeededId.generation == rtFetchedId.generation &&
+          rtSeededId.objectId == rtFetchedId.objectId);
+  require(querySeededId.kind == queryFetchedId.kind &&
+          querySeededId.generation == queryFetchedId.generation &&
+          querySeededId.objectId == queryFetchedId.objectId);
+  require(querySeededSlot == dxmt9c_query_get_shared_slot(query));
 
   D9CCommandChunkWireDrawHeader state{};
   state.sectionCount = 2;
@@ -187,7 +200,7 @@ int main() {
   require(d3d9::drainDirectQueue(device, "routing-after-reset"));
   require(upper->directEncodeQueue()->progress().completedSeqId == 2);
   require(query->obj->backendFence().sequence == 2);
-  auto* managed = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 1, nullptr);
+  auto* managed = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 1, nullptr, nullptr);
   require(managed);
   void* mapped = nullptr;
   require(dxmt9c_buffer_lock(managed, 0, 16, &mapped, 0) == core::D3D_OK);
@@ -316,8 +329,9 @@ int main() {
     require(aborted.wait_for(std::chrono::seconds(2)) == std::future_status::ready);
     aborted.get();
   }
-  auto* plain = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 0, nullptr);
-  auto* dynamic = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0x200, 0, 0, nullptr);
+  auto* plain = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 0, nullptr, nullptr);
+  auto* dynamic =
+      dxmt9c_device_create_vertex_buffer_shared(device, 16, 0x200, 0, 0, nullptr, nullptr);
   require(plain && dynamic);
   require(d3d9::drainDirectQueueForBufferLock(nullptr, 0));
   require(d3d9::drainDirectQueueForBufferUnlock(nullptr));
@@ -351,7 +365,7 @@ int main() {
   require(d3d9::drainDirectQueue(device));
   checkDrain(
       [&] {
-        auto* t = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr);
+        auto* t = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr, nullptr);
         if (!t) return false;
         dxmt9c_texture_release(t);
         return true;
@@ -359,7 +373,7 @@ int main() {
       true);
   checkDrain(
       [&] {
-        auto* s = dxmt9c_device_create_offscreen_surface(device, 4, 4, 21, 2, nullptr);
+        auto* s = dxmt9c_device_create_offscreen_surface(device, 4, 4, 21, 2, nullptr, nullptr);
         if (!s) return false;
         dxmt9c_surface_release(s);
         return true;
@@ -367,15 +381,17 @@ int main() {
       true);
   checkDrain(
       [&] {
-        auto* b = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 0, nullptr);
+        auto* b = dxmt9c_device_create_vertex_buffer_shared(device, 16, 0, 0, 0, nullptr, nullptr);
         if (!b) return false;
         dxmt9c_buffer_release(b);
         return true;
       },
       true);
-  auto* managedTex = dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr);
-  auto* managedSurf = managedTex ? dxmt9c_texture_get_surface_level(managedTex, 0) : nullptr;
-  auto* sysmemSurf = dxmt9c_device_create_offscreen_surface(device, 4, 4, 21, 2, nullptr);
+  auto* managedTex =
+      dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr, nullptr);
+  auto* managedSurf =
+      managedTex ? dxmt9c_texture_get_surface_level(managedTex, 0, nullptr) : nullptr;
+  auto* sysmemSurf = dxmt9c_device_create_offscreen_surface(device, 4, 4, 21, 2, nullptr, nullptr);
   require(managedTex && managedSurf && sysmemSurf);
   D9CLockedRect texLr{};
   checkDrain(
@@ -477,7 +493,8 @@ int main() {
     require(mapped == nullptr);
     require(dxmt9c_buffer_unlock(dynamic) == core::D3DERR_DEVICELOST);
   }
-  require(dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr) == nullptr);
+  require(dxmt9c_device_create_texture_shared(device, 4, 4, 1, 0, 21, 1, nullptr, nullptr) ==
+          nullptr);
   texLr.bits = managedTex;
   require(dxmt9c_texture_lock_rect(managedTex, 0, &texLr, nullptr, 0) == core::D3DERR_DEVICELOST);
   require(texLr.bits == nullptr && texLr.pitch == 0);

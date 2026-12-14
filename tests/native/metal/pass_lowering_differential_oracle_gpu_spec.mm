@@ -325,7 +325,7 @@ struct ModeFixture {
     check(device && device->directWireEnabled, "direct wire device create");
     upper()->queue().setPassLoweringModeForTest(mode);
     upper()->queue().resetPassLoweringStatsForTest();
-    backbuffer = dxmt9c_device_get_render_target(device, 0);
+    backbuffer = dxmt9c_device_get_render_target(device, 0, nullptr);
     check(backbuffer != nullptr, "backbuffer");
   }
 
@@ -333,7 +333,7 @@ struct ModeFixture {
 
   D9CSurface* createRt(unsigned width = kSize, unsigned height = kSize, unsigned msaa = 0u) {
     D9CSurface* s =
-        dxmt9c_device_create_render_target(device, width, height, 21, msaa, 0, 0, nullptr);
+        dxmt9c_device_create_render_target(device, width, height, 21, msaa, 0, 0, nullptr, nullptr);
     check(s != nullptr, "create render target");
     ownedSurfaces.push_back(s);
     return s;
@@ -342,7 +342,7 @@ struct ModeFixture {
   D9CSurface* createDs(unsigned width = kSize, unsigned height = kSize, unsigned msaa = 0u,
                        unsigned discard = 0u) {
     D9CSurface* s = dxmt9c_device_create_depth_stencil(device, width, height, 75 /* D24S8 */, msaa,
-                                                       0, discard, nullptr);
+                                                       0, discard, nullptr, nullptr);
     check(s != nullptr, "create depth stencil");
     ownedSurfaces.push_back(s);
     return s;
@@ -356,9 +356,9 @@ struct ModeFixture {
   RtTexturePair createRtTexture(unsigned width = kSize, unsigned height = kSize) {
     D9CTexture* tex = dxmt9c_device_create_texture_shared(
         device, width, height, 1u, 1u /* D3DUSAGE_RENDERTARGET */, 21u /* A8R8G8B8 */,
-        0u /* DEFAULT */, nullptr);
+        0u /* DEFAULT */, nullptr, nullptr);
     check(tex != nullptr, "create RT texture");
-    D9CSurface* surf = dxmt9c_texture_get_surface_level(tex, 0u);
+    D9CSurface* surf = dxmt9c_texture_get_surface_level(tex, 0u, nullptr);
     check(surf != nullptr, "get RT texture surface level 0");
     ownedTextures.push_back(tex);
     ownedSurfaces.push_back(surf);
@@ -366,7 +366,7 @@ struct ModeFixture {
   }
 
   D9CShader* createPixelShader(const std::vector<std::uint32_t>& words) {
-    D9CShader* sh = dxmt9c_device_create_pixel_shader(device, words.data());
+    D9CShader* sh = dxmt9c_device_create_pixel_shader(device, words.data(), nullptr);
     check(sh != nullptr, "create pixel shader");
     ownedShaders.push_back(sh);
     return sh;
@@ -1309,7 +1309,7 @@ SceneOutput runScene17SubpassFusionWithInStreamUploadCommit(PassLoweringMode mod
   ModeFixture f(mode);
   check(f.device->sharedUploadRing != nullptr, "sharedUploadRing allocated for Scene 17");
   D9CBuffer* dynVb =
-      dxmt9c_device_create_vertex_buffer_shared(f.device, 256u, 0x208u, 0u, 0u, nullptr);
+      dxmt9c_device_create_vertex_buffer_shared(f.device, 256u, 0x208u, 0u, 0u, nullptr, nullptr);
   check(dynVb != nullptr, "dynamic VB created for Scene 17");
 
   const auto inter = f.createRtTexture();

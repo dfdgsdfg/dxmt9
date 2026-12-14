@@ -1126,8 +1126,10 @@ DXMT9_NODISCARD int32_t dxmt9c_device_present(D9CDevice*, const D9CRect* src, co
  * channel for callers to observe). */
 void dxmt9c_device_set_gamma_ramp(D9CDevice*, const uint16_t* ramp);
 
-DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_render_target(D9CDevice*, uint32_t index);
-DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice*);
+DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_render_target(D9CDevice*, uint32_t index,
+                                                            D9CWireObjectIdentity* outIdentity);
+DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice*,
+                                                            D9CWireObjectIdentity* outIdentity);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_commit_chunk(D9CDevice*, const D9CCommandChunk*);
 DXMT9_NODISCARD int32_t
@@ -1167,44 +1169,43 @@ DXMT9_NODISCARD int32_t dxmt9c_swapchain_teardown_wsi_surface(D9CSwapChain*);
 DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice*, uint32_t w, uint32_t h,
                                                                 uint32_t levels, uint32_t usage,
                                                                 uint32_t fmt, uint32_t pool,
-                                                                uint64_t* sharedHandle);
-DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice*, uint32_t size,
-                                                                     uint32_t levels,
-                                                                     uint32_t usage, uint32_t fmt,
-                                                                     uint32_t pool,
-                                                                     uint64_t* sharedHandle);
+                                                                uint64_t* sharedHandle,
+                                                                D9CWireObjectIdentity* outIdentity);
+DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_cube_texture_shared(
+    D9CDevice*, uint32_t size, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool,
+    uint64_t* sharedHandle, D9CWireObjectIdentity* outIdentity);
 DXMT9_NODISCARD D9CTexture* dxmt9c_device_create_volume_texture_shared(
     D9CDevice*, uint32_t w, uint32_t h, uint32_t d, uint32_t levels, uint32_t usage, uint32_t fmt,
-    uint32_t pool, uint64_t* sharedHandle);
-DXMT9_NODISCARD D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(D9CDevice*, uint32_t length,
-                                                                     uint32_t usage, uint32_t fvf,
-                                                                     uint32_t pool,
-                                                                     uint64_t* sharedHandle);
-DXMT9_NODISCARD D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice*, uint32_t length,
-                                                                    uint32_t usage, uint32_t fmt,
-                                                                    uint32_t pool,
-                                                                    uint64_t* sharedHandle);
-DXMT9_NODISCARD D9CSurface* dxmt9c_device_create_render_target(D9CDevice*, uint32_t w, uint32_t h,
-                                                               uint32_t fmt, uint32_t msType,
-                                                               uint32_t msQuality,
-                                                               uint32_t lockable,
-                                                               uint64_t* sharedHandle);
+    uint32_t pool, uint64_t* sharedHandle, D9CWireObjectIdentity* outIdentity);
+DXMT9_NODISCARD D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(
+    D9CDevice*, uint32_t length, uint32_t usage, uint32_t fvf, uint32_t pool,
+    uint64_t* sharedHandle, D9CWireObjectIdentity* outIdentity);
+DXMT9_NODISCARD D9CBuffer* dxmt9c_device_create_index_buffer_shared(
+    D9CDevice*, uint32_t length, uint32_t usage, uint32_t fmt, uint32_t pool,
+    uint64_t* sharedHandle, D9CWireObjectIdentity* outIdentity);
+DXMT9_NODISCARD D9CSurface* dxmt9c_device_create_render_target(
+    D9CDevice*, uint32_t w, uint32_t h, uint32_t fmt, uint32_t msType, uint32_t msQuality,
+    uint32_t lockable, uint64_t* sharedHandle, D9CWireObjectIdentity* outIdentity);
 DXMT9_NODISCARD D9CSurface* dxmt9c_device_create_depth_stencil(D9CDevice*, uint32_t w, uint32_t h,
                                                                uint32_t fmt, uint32_t msType,
                                                                uint32_t msQuality, uint32_t discard,
-                                                               uint64_t* sharedHandle);
-DXMT9_NODISCARD D9CSurface* dxmt9c_device_create_offscreen_surface(D9CDevice*, uint32_t w,
-                                                                   uint32_t h, uint32_t fmt,
-                                                                   uint32_t pool,
-                                                                   uint64_t* sharedHandle);
+                                                               uint64_t* sharedHandle,
+                                                               D9CWireObjectIdentity* outIdentity);
+DXMT9_NODISCARD D9CSurface* dxmt9c_device_create_offscreen_surface(
+    D9CDevice*, uint32_t w, uint32_t h, uint32_t fmt, uint32_t pool, uint64_t* sharedHandle,
+    D9CWireObjectIdentity* outIdentity);
 
-DXMT9_NODISCARD D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice*, const uint32_t* bytecode);
-DXMT9_NODISCARD D9CShader* dxmt9c_device_create_pixel_shader(D9CDevice*, const uint32_t* bytecode);
+DXMT9_NODISCARD D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice*, const uint32_t* bytecode,
+                                                              D9CWireObjectIdentity* outIdentity);
+DXMT9_NODISCARD D9CShader* dxmt9c_device_create_pixel_shader(D9CDevice*, const uint32_t* bytecode,
+                                                             D9CWireObjectIdentity* outIdentity);
 
-DXMT9_NODISCARD D9CVertexDecl* dxmt9c_device_create_vertex_declaration(D9CDevice*,
-                                                                       const D9CVertexElement*);
+DXMT9_NODISCARD D9CVertexDecl* dxmt9c_device_create_vertex_declaration(
+    D9CDevice*, const D9CVertexElement*, D9CWireObjectIdentity* outIdentity);
 
-DXMT9_NODISCARD D9CQuery* dxmt9c_device_create_query(D9CDevice*, uint32_t type);
+DXMT9_NODISCARD D9CQuery* dxmt9c_device_create_query(D9CDevice*, uint32_t type,
+                                                     D9CWireObjectIdentity* outIdentity,
+                                                     uint32_t* outSharedSlot);
 
 /* ── swap chain ──────────────────────────────────────────────────────────── */
 
@@ -1213,7 +1214,8 @@ DXMT9_NODISCARD int32_t dxmt9c_swapchain_present(D9CSwapChain*, const D9CRect* s
                                                  const D9CRect* dst, uint64_t destWindow,
                                                  const void* dirtyRegion, uint32_t flags);
 DXMT9_NODISCARD D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain*, uint32_t index,
-                                                             uint32_t type);
+                                                             uint32_t type,
+                                                             D9CWireObjectIdentity* outIdentity);
 DXMT9_NODISCARD int32_t dxmt9c_swapchain_get_present_params(D9CSwapChain*, D9CPresentParams*);
 
 /* ── texture ─────────────────────────────────────────────────────────────── */
@@ -1224,7 +1226,8 @@ DXMT9_NODISCARD int32_t dxmt9c_texture_get_wire_identity(D9CTexture*, D9CWireObj
 DXMT9_NODISCARD int32_t dxmt9c_texture_lock_rect(D9CTexture*, uint32_t level, D9CLockedRect* out,
                                                  const D9CRect*, uint32_t flags);
 DXMT9_NODISCARD int32_t dxmt9c_texture_unlock_rect(D9CTexture*, uint32_t level);
-DXMT9_NODISCARD D9CSurface* dxmt9c_texture_get_surface_level(D9CTexture*, uint32_t level);
+DXMT9_NODISCARD D9CSurface* dxmt9c_texture_get_surface_level(D9CTexture*, uint32_t level,
+                                                             D9CWireObjectIdentity* outIdentity);
 uint32_t dxmt9c_texture_get_level_count(D9CTexture*);
 DXMT9_NODISCARD int32_t dxmt9c_texture_get_level_desc(D9CTexture*, uint32_t level, D9CSurfaceDesc*);
 DXMT9_NODISCARD int32_t dxmt9c_texture_generate_mip_sublevels(D9CTexture*);

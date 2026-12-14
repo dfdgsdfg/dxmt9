@@ -753,7 +753,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
       return D3DERR_INVALIDCALL;
     }
     if (!semanticRecorderState_ || !semanticRecorderState_->implicitDepthStencilSurface) {
-      D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_);
+      D9CWireObjectIdentity wireId{};
+      D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_, &wireId);
       if (!s) {
         if (semanticRecorderState_) {
           semanticRecorderState_->implicitDepthStencilAbsent = true;
@@ -761,8 +762,8 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Clear(DWORD count, const D3DRECT* pRec
         return D3DERR_INVALIDCALL;
       }
       if (semanticRecorderState_) {
-        if (IDirect3DSurface9* cached =
-                CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false)) {
+        if (IDirect3DSurface9* cached = CreatePeSurface(s, this, nullptr, surfaceTextureContext(),
+                                                        false, nullptr, 0, nullptr, &wireId)) {
           D3D9PeBackBufferCacheCredit::acquire(cached);
           semanticRecorderState_->implicitDepthStencilSurface = cached;
           cached->Release();

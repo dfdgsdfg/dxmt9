@@ -166,13 +166,14 @@ struct Fixture {
     check(device && device->directWireEnabled, "device lane selected explicitly");
     check(upper()->executionLane() == direct_wire::ExecutionLane::DirectWireEncode,
           "DirectWire sole architecture");
-    target = dxmt9c_device_get_render_target(device, 0);
-    depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr);
-    vb = dxmt9c_device_create_vertex_buffer_shared(device, 4 * sizeof(Vertex), 0, 0x44, 0, nullptr);
-    ib16 = dxmt9c_device_create_index_buffer_shared(device, 12, 0, 101, 0, nullptr);
-    ib32 = dxmt9c_device_create_index_buffer_shared(device, 24, 0, 102, 0, nullptr);
-    event = dxmt9c_device_create_query(device, 8);
-    occlusion = dxmt9c_device_create_query(device, 9);
+    target = dxmt9c_device_get_render_target(device, 0, nullptr);
+    depth = dxmt9c_device_create_depth_stencil(device, kSize, kSize, 75, 0, 0, 0, nullptr, nullptr);
+    vb = dxmt9c_device_create_vertex_buffer_shared(device, 4 * sizeof(Vertex), 0, 0x44, 0, nullptr,
+                                                   nullptr);
+    ib16 = dxmt9c_device_create_index_buffer_shared(device, 12, 0, 101, 0, nullptr, nullptr);
+    ib32 = dxmt9c_device_create_index_buffer_shared(device, 24, 0, 102, 0, nullptr, nullptr);
+    event = dxmt9c_device_create_query(device, 8, nullptr, nullptr);
+    occlusion = dxmt9c_device_create_query(device, 9, nullptr, nullptr);
     check(target && depth && vb && ib16 && ib32 && event && occlusion, "fixture resources");
     const std::array<unsigned short, 6> small{0, 1, 2, 2, 1, 3};
     const std::array<unsigned, 6> large{0, 1, 2, 2, 1, 3};
@@ -373,7 +374,7 @@ int main() {
         render(0xff336699, 1);
         for (unsigned i = 0; i < 2; ++i) {
           auto* next = dxmt9c_device_create_render_target(implicit.device, kSize, kSize, 21, 0, 0,
-                                                          0, nullptr);
+                                                          0, nullptr, nullptr);
           check(next, "replacement implicit target");
           direct_wire::DirectEncodeDefaults defaults;
           defaults.renderTarget0 = next->obj->handle();
@@ -405,7 +406,7 @@ int main() {
           check((ex ? dxmt9c_device_reset_ex(implicit.device, &params, nullptr)
                     : dxmt9c_device_reset(implicit.device, &params)) == 0,
                 "implicit reset");
-          implicit.target = dxmt9c_device_get_render_target(implicit.device, 0);
+          implicit.target = dxmt9c_device_get_render_target(implicit.device, 0, nullptr);
           check(implicit.target, "reset backbuffer");
           render(ex ? 0xff996699 : 0xff663399, 3);
           const auto defaults = directEncodeDefaultsFromDevice(implicit.device->dev());
@@ -420,7 +421,7 @@ int main() {
         // GT1 bloom: the full-size depth surface remains bound across smaller
         // color targets. D3D9 requires coverage, not equal dimensions.
         auto* largeDepth = dxmt9c_device_create_depth_stencil(direct.device, kSize * 2, kSize * 2,
-                                                              75, 0, 0, 0, nullptr);
+                                                              75, 0, 0, 0, nullptr, nullptr);
         check(largeDepth, "larger GT1 depth surface");
         Wire w;
         bind(w, direct);
@@ -454,11 +455,14 @@ int main() {
                                                  0xd00f0000, 0xa0e42000, 0xb0000000, 0xffff};
         const std::array<unsigned, 8> psCode{0xffff0200, 0x0200001f, 0x8000000a, 0x900f0000,
                                              0x02000001, 0x800f0800, 0x90e40000, 0xffff};
-        auto* small = dxmt9c_device_create_vertex_shader(constantsFixture.device, vsSmall.data());
-        auto* large = dxmt9c_device_create_vertex_shader(constantsFixture.device, vsLarge.data());
+        auto* small =
+            dxmt9c_device_create_vertex_shader(constantsFixture.device, vsSmall.data(), nullptr);
+        auto* large =
+            dxmt9c_device_create_vertex_shader(constantsFixture.device, vsLarge.data(), nullptr);
         auto* indexed =
-            dxmt9c_device_create_vertex_shader(constantsFixture.device, vsIndexed.data());
-        auto* ps = dxmt9c_device_create_pixel_shader(constantsFixture.device, psCode.data());
+            dxmt9c_device_create_vertex_shader(constantsFixture.device, vsIndexed.data(), nullptr);
+        auto* ps =
+            dxmt9c_device_create_pixel_shader(constantsFixture.device, psCode.data(), nullptr);
         check(small && large && indexed && ps, "constant-prefix shader variants");
         Wire w;
         bind(w, constantsFixture);
@@ -513,8 +517,8 @@ int main() {
             0xffff0200, 0x0200001f, 0x8000000a, 0x900f0000, 0x05000051, 0xa00f001f, 0x3e800000,
             0x3e800000, 0x3e800000, 0x3e800000, 0x03000002, 0x800f0000, 0x90e40000, 0xa0e40000,
             0x03000002, 0x800f0800, 0x80e40000, 0xa0e4001f, 0xffff};
-        auto* vs = dxmt9c_device_create_vertex_shader(literals.device, vsCode.data());
-        auto* ps = dxmt9c_device_create_pixel_shader(literals.device, psCode.data());
+        auto* vs = dxmt9c_device_create_vertex_shader(literals.device, vsCode.data(), nullptr);
+        auto* ps = dxmt9c_device_create_pixel_shader(literals.device, psCode.data(), nullptr);
         check(vs && ps, "high DEF shader variants");
         Wire w;
         bind(w, literals);
@@ -575,18 +579,18 @@ int main() {
         const std::vector<unsigned> vsCodeB{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
                                             0x03000002, 0xc00f0000, 0x90e40000, 0xa0e40000,
                                             0x02000001, 0xe00f0000, 0xa0e40001, 0xffff};
-        auto* vsA = dxmt9c_device_create_vertex_shader(direct.device, vsCode.data());
-        auto* vsB = dxmt9c_device_create_vertex_shader(direct.device, vsCodeB.data());
-        auto* psA = dxmt9c_device_create_pixel_shader(direct.device, psCode.data());
+        auto* vsA = dxmt9c_device_create_vertex_shader(direct.device, vsCode.data(), nullptr);
+        auto* vsB = dxmt9c_device_create_vertex_shader(direct.device, vsCodeB.data(), nullptr);
+        auto* psA = dxmt9c_device_create_pixel_shader(direct.device, psCode.data(), nullptr);
         auto psCodeB = std::vector<unsigned>(psCode.begin(), psCode.end() - 1);
         psCodeB.insert(psCodeB.end(), {0x02000001, 0x800f0800, 0x80e40000, 0xffff});
-        auto* psB = dxmt9c_device_create_pixel_shader(direct.device, psCodeB.data());
+        auto* psB = dxmt9c_device_create_pixel_shader(direct.device, psCodeB.data(), nullptr);
         check(vsA && vsB && psA && psB, "resource-preserving program variants");
         std::array<D9CTexture*, 2> textures{};
         const std::array<unsigned, 2> colors{0xffff0000, 0xff00ff00};
         for (unsigned i = 0; i < textures.size(); ++i) {
-          textures[i] =
-              dxmt9c_device_create_texture_shared(direct.device, 1, 1, 1, 0, 21, 1, nullptr);
+          textures[i] = dxmt9c_device_create_texture_shared(direct.device, 1, 1, 1, 0, 21, 1,
+                                                            nullptr, nullptr);
           check(textures[i], "same-shape textures");
           D9CLockedRect lock{};
           check(dxmt9c_texture_lock_rect(textures[i], 0, &lock, nullptr, 0) == 0, "texture lock");
@@ -654,9 +658,9 @@ int main() {
         // Color -> depth -> color changes the sampled texture ABI while
         // keeping the shader bytecode and all constant banks unchanged.
         auto* depthTexture = dxmt9c_device_create_texture_shared(direct.device, kSize, kSize, 1, 2,
-                                                                 0x5a544e49, 0, nullptr);
+                                                                 0x5a544e49, 0, nullptr, nullptr);
         check(depthTexture, "INTZ shape-transition texture");
-        auto* depthSurface = dxmt9c_texture_get_surface_level(depthTexture, 0);
+        auto* depthSurface = dxmt9c_texture_get_surface_level(depthTexture, 0, nullptr);
         check(depthSurface, "INTZ surface");
         Wire initDepth;
         const auto depthHandle = initDepth.handle(depthSurface->wireIdentity);
@@ -721,7 +725,7 @@ int main() {
         // one pass against re-projecting the complete binding state each draw.
         // Each stripe preserves an intermediate observation, not just the tail.
         const std::array<unsigned, 5> code{0xffff0200, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff};
-        auto* ps = dxmt9c_device_create_pixel_shader(direct.device, code.data());
+        auto* ps = dxmt9c_device_create_pixel_shader(direct.device, code.data(), nullptr);
         check(ps, "partial-dirty pixel shader");
         std::vector<unsigned char> reference;
         for (bool full : {true, false}) {
@@ -840,7 +844,7 @@ int main() {
         // deliberately restore A after B across COLOR_FILL pass barriers.
         const std::array<unsigned, 5> code{0xffff0000u | (model << 8), 0x02000001, 0x800f0800,
                                            0xa0e40000, 0xffff};
-        auto* psB = dxmt9c_device_create_pixel_shader(direct.device, code.data());
+        auto* psB = dxmt9c_device_create_pixel_shader(direct.device, code.data(), nullptr);
         check(psB, "SM2/3 pixel shader");
         Wire b;
         const auto scene = [&](Wire& w, Fixture& f, D9CShader* ps) {
@@ -878,8 +882,8 @@ int main() {
         pixel(bytes, 8, 8, 0xffabcdef);
       }
       {
-        auto* dt =
-            dxmt9c_device_create_render_target(direct.device, kSize, kSize, 21, 0, 0, 0, nullptr);
+        auto* dt = dxmt9c_device_create_render_target(direct.device, kSize, kSize, 21, 0, 0, 0,
+                                                      nullptr, nullptr);
         check(dt, "blit intermediate targets");
         Wire b;
         const auto scene = [&](Wire& w, Fixture& f, D9CSurface* temp) {
@@ -900,9 +904,9 @@ int main() {
       }
       {
         auto* dt = dxmt9c_device_create_texture_shared(direct.device, kSize, kSize, 0, 0x401, 21, 0,
-                                                       nullptr);
+                                                       nullptr, nullptr);
         check(dt, "alias textures");
-        auto* ds = dxmt9c_texture_get_surface_level(dt, 0);
+        auto* ds = dxmt9c_texture_get_surface_level(dt, 0, nullptr);
         check(ds, "mip-zero surface aliases");
         struct TexturedVertex {
           float x, y, z, rhw;
@@ -953,8 +957,10 @@ int main() {
       {
         const auto resources = [](Fixture& f) {
           std::array<D9CTexture*, 2> textures{
-              dxmt9c_device_create_texture_shared(f.device, kSize, kSize, 1, 0, 21, 2, nullptr),
-              dxmt9c_device_create_texture_shared(f.device, kSize, kSize, 1, 0, 21, 0, nullptr)};
+              dxmt9c_device_create_texture_shared(f.device, kSize, kSize, 1, 0, 21, 2, nullptr,
+                                                  nullptr),
+              dxmt9c_device_create_texture_shared(f.device, kSize, kSize, 1, 0, 21, 0, nullptr,
+                                                  nullptr)};
           check(textures[0] && textures[1], "update textures");
           D9CLockedRect lock{};
           check(dxmt9c_texture_lock_rect(textures[0], 0, &lock, nullptr, 0) == 0,
@@ -968,8 +974,8 @@ int main() {
           return textures;
         };
         const auto d = resources(direct);
-        auto* ds = dxmt9c_texture_get_surface_level(d[0], 0);
-        auto* dd = dxmt9c_texture_get_surface_level(d[1], 0);
+        auto* ds = dxmt9c_texture_get_surface_level(d[0], 0, nullptr);
+        auto* dd = dxmt9c_texture_get_surface_level(d[1], 0, nullptr);
         check(ds && dd, "update surface levels");
         for (unsigned type : {24u, 25u}) {
           Wire b;
@@ -1151,11 +1157,11 @@ int main() {
         // while sampling that aliased slot MUST split cleanly.
         Fixture aliasFixture;
         auto* rtTex = dxmt9c_device_create_texture_shared(aliasFixture.device, kSize, kSize, 1,
-                                                          0x401, 21, 0, nullptr);
-        auto* texOther =
-            dxmt9c_device_create_texture_shared(aliasFixture.device, 1, 1, 1, 0, 21, 1, nullptr);
+                                                          0x401, 21, 0, nullptr, nullptr);
+        auto* texOther = dxmt9c_device_create_texture_shared(aliasFixture.device, 1, 1, 1, 0, 21, 1,
+                                                             nullptr, nullptr);
         check(rtTex && texOther, "sampled-mask hazard test textures");
-        auto* rtSurf = dxmt9c_texture_get_surface_level(rtTex, 0);
+        auto* rtSurf = dxmt9c_texture_get_surface_level(rtTex, 0, nullptr);
         check(rtSurf, "sampled-mask hazard RT surface");
         D9CLockedRect lock{};
         check(dxmt9c_texture_lock_rect(texOther, 0, &lock, nullptr, 0) == 0, "other tex lock");
@@ -1180,10 +1186,14 @@ int main() {
             0xfffe0300, 0x0200001f, 0x80000000, 0x900f0000, 0x0200001f, 0x80000005, 0x900f0001,
             0x0200001f, 0x90000000, 0xa00f0800, 0x0200001f, 0x80000000, 0xe00f0000, 0x0300005f,
             0x800f0000, 0x90e40001, 0xa0e40800, 0x02000001, 0xe00f0000, 0x90e40000, 0x0000ffff};
-        auto* psS0 = dxmt9c_device_create_pixel_shader(aliasFixture.device, psS0Code.data());
-        auto* psS3 = dxmt9c_device_create_pixel_shader(aliasFixture.device, psS3Code.data());
-        auto* vsNoTex = dxmt9c_device_create_vertex_shader(aliasFixture.device, vsNoTexCode.data());
-        auto* vsTexS0 = dxmt9c_device_create_vertex_shader(aliasFixture.device, vsTexS0Code.data());
+        auto* psS0 =
+            dxmt9c_device_create_pixel_shader(aliasFixture.device, psS0Code.data(), nullptr);
+        auto* psS3 =
+            dxmt9c_device_create_pixel_shader(aliasFixture.device, psS3Code.data(), nullptr);
+        auto* vsNoTex =
+            dxmt9c_device_create_vertex_shader(aliasFixture.device, vsNoTexCode.data(), nullptr);
+        auto* vsTexS0 =
+            dxmt9c_device_create_vertex_shader(aliasFixture.device, vsTexS0Code.data(), nullptr);
         check(psS0 && psS3 && vsNoTex && vsTexS0, "sampled-mask test shaders");
 
         struct TexVertex {
@@ -1304,12 +1314,12 @@ int main() {
         // immediately by LockRect/UnlockRect overwrite must wait for `tex`'s GPU
         // completion before publishing the new bytes.
         Fixture warFixture;
-        auto* tex =
-            dxmt9c_device_create_texture_shared(warFixture.device, 1, 1, 1, 0, 21, 1, nullptr);
+        auto* tex = dxmt9c_device_create_texture_shared(warFixture.device, 1, 1, 1, 0, 21, 1,
+                                                        nullptr, nullptr);
         auto* rtA = dxmt9c_device_create_render_target(warFixture.device, kSize, kSize, 21, 0, 0, 0,
-                                                       nullptr);
+                                                       nullptr, nullptr);
         auto* rtB = dxmt9c_device_create_render_target(warFixture.device, kSize, kSize, 21, 0, 0, 0,
-                                                       nullptr);
+                                                       nullptr, nullptr);
         check(tex && rtA && rtB, "WAR hazard test resources");
         const std::array<unsigned, 15> psTex0{0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
                                               0x0200001f, 0x90000000, 0xa00f0800, 0x03000042,
@@ -1318,8 +1328,8 @@ int main() {
         const std::array<unsigned, 11> vsPass{0xfffe0300, 0x0200001f, 0x80000000, 0x900f0000,
                                               0x0200001f, 0x80000000, 0xe00f0000, 0x02000001,
                                               0xe00f0000, 0x90e40000, 0x0000ffff};
-        auto* ps = dxmt9c_device_create_pixel_shader(warFixture.device, psTex0.data());
-        auto* vs = dxmt9c_device_create_vertex_shader(warFixture.device, vsPass.data());
+        auto* ps = dxmt9c_device_create_pixel_shader(warFixture.device, psTex0.data(), nullptr);
+        auto* vs = dxmt9c_device_create_vertex_shader(warFixture.device, vsPass.data(), nullptr);
         check(ps && vs, "WAR hazard shaders");
 
         auto writeTex = [&](unsigned color) {
@@ -1400,8 +1410,10 @@ int main() {
                                                   0x01000028, 0xe0e40800, 0x02000001, 0x800f0800,
                                                   0x90e40000, 0x0000002a, 0x02000001, 0x800f0800,
                                                   0xa0e40000, 0x0000002b, 0x0000ffff};
-        auto* vsBool = dxmt9c_device_create_vertex_shader(boolFixture.device, vsBoolCode.data());
-        auto* psBool = dxmt9c_device_create_pixel_shader(boolFixture.device, psBoolCode.data());
+        auto* vsBool =
+            dxmt9c_device_create_vertex_shader(boolFixture.device, vsBoolCode.data(), nullptr);
+        auto* psBool =
+            dxmt9c_device_create_pixel_shader(boolFixture.device, psBoolCode.data(), nullptr);
         check(vsBool && psBool, "bool-mask test shaders");
 
         // All 3 draws share one chunk/render-pass so only the volatile bool
@@ -1478,8 +1490,8 @@ int main() {
         // flight forces ~D9CTexture -> DeviceImpl::destroyTexture on Metal's
         // completion callback thread; must not deadlock on CommandQueue::mutex_.
         Fixture dropFixture;
-        auto* tempTex =
-            dxmt9c_device_create_texture_shared(dropFixture.device, 1, 1, 1, 0, 21, 1, nullptr);
+        auto* tempTex = dxmt9c_device_create_texture_shared(dropFixture.device, 1, 1, 1, 0, 21, 1,
+                                                            nullptr, nullptr);
         check(tempTex, "temp texture for completion release");
         Wire w;
         bind(w, dropFixture);
@@ -1508,7 +1520,7 @@ int main() {
         // active on a device, sequential BEGIN/END queries inside a pass switch
         // visibility slots without closing the render pass.
         Fixture occFixture;
-        auto* q2 = dxmt9c_device_create_query(occFixture.device, 9);
+        auto* q2 = dxmt9c_device_create_query(occFixture.device, 9, nullptr, nullptr);
         check(q2, "second occlusion query");
         auto submitCoalescedQueries = [&](unsigned color1, unsigned color2) {
           Wire w;
@@ -1555,7 +1567,8 @@ int main() {
         constexpr unsigned kUsageDynamicWriteOnly =
             0x208u;  // D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY
         auto* batchVb = dxmt9c_device_create_vertex_buffer_shared(
-            batchFixture.device, 8 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x44, 0, nullptr);
+            batchFixture.device, 8 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x44, 0, nullptr,
+            nullptr);
         check(batchVb, "create batched dynamic write-only vb");
         D9CWireObjectIdentity wireId{};
         check(dxmt9c_buffer_get_wire_identity(batchVb, &wireId) == 0,
@@ -1609,7 +1622,8 @@ int main() {
         Fixture discardFixture;
         constexpr unsigned kUsageDynamicWriteOnly = 0x208u;
         auto* discardVb = dxmt9c_device_create_vertex_buffer_shared(
-            discardFixture.device, 8 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x45, 0, nullptr);
+            discardFixture.device, 8 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x45, 0, nullptr,
+            nullptr);
         check(discardVb, "create dynamic write-only vb for staged discard");
         D9CWireObjectIdentity wireId{};
         check(dxmt9c_buffer_get_wire_identity(discardVb, &wireId) == 0,
@@ -1691,9 +1705,9 @@ int main() {
         Fixture wave1;
         // 1) Stream VB offset advance + A -> B -> UP -> A within ONE render pass.
         auto* vbTwo = dxmt9c_device_create_vertex_buffer_shared(wave1.device, 8 * sizeof(Vertex), 0,
-                                                                0x44, 0, nullptr);
+                                                                0x44, 0, nullptr, nullptr);
         auto* vbRed = dxmt9c_device_create_vertex_buffer_shared(wave1.device, 4 * sizeof(Vertex), 0,
-                                                                0x44, 0, nullptr);
+                                                                0x44, 0, nullptr, nullptr);
         check(vbTwo && vbRed, "wave1 vertex buffers");
         std::array<Vertex, 8> twoQuads{};
         const auto qGreen = Fixture::vertices(0xff00ff00u);
@@ -1719,10 +1733,10 @@ int main() {
         // PS B: dcl v0; mov oC0, v0; end
         const std::array<unsigned, 8> psDiffuseV0{0xffff0200, 0x0200001f, 0x80000000, 0x900f0000,
                                                   0x02000001, 0x800f0800, 0x90e40000, 0x0000ffff};
-        auto* vsA = dxmt9c_device_create_vertex_shader(wave1.device, vsConstOut.data());
-        auto* vsB = dxmt9c_device_create_vertex_shader(wave1.device, vsConstC1.data());
-        auto* psA = dxmt9c_device_create_pixel_shader(wave1.device, psConstC0.data());
-        auto* psB = dxmt9c_device_create_pixel_shader(wave1.device, psDiffuseV0.data());
+        auto* vsA = dxmt9c_device_create_vertex_shader(wave1.device, vsConstOut.data(), nullptr);
+        auto* vsB = dxmt9c_device_create_vertex_shader(wave1.device, vsConstC1.data(), nullptr);
+        auto* psA = dxmt9c_device_create_pixel_shader(wave1.device, psConstC0.data(), nullptr);
+        auto* psB = dxmt9c_device_create_pixel_shader(wave1.device, psDiffuseV0.data(), nullptr);
         check(vsA && vsB && psA && psB, "wave1 shaders");
 
         // Test 1: Same-pass Stream VB offset advance + VB A -> B -> UP -> A + FFP.
@@ -1876,7 +1890,8 @@ int main() {
           const std::array<unsigned, 11> vsConstC100{0xfffe0200, 0x0200001f, 0x80000000, 0x900f0000,
                                                      0x02000001, 0xc00f0000, 0x90e40000, 0x02000001,
                                                      0xd00f0000, 0xa0e40064, 0x0000ffff};
-          auto* vsC100 = dxmt9c_device_create_vertex_shader(wave1.device, vsConstC100.data());
+          auto* vsC100 =
+              dxmt9c_device_create_vertex_shader(wave1.device, vsConstC100.data(), nullptr);
           check(vsC100, "wave3 vsConstC100 shader");
           Wire w;
           bind(w, wave1);
@@ -1933,7 +1948,8 @@ int main() {
         // Test 3: Lock-free Sampler cache & per-pass sampler dedup (WRAP -> CLAMP -> WRAP).
         {
           // Create 2x1 texture: texel 0 = Red (0xffff0000), texel 1 = Green (0xff00ff00).
-          auto* tex = dxmt9c_device_create_texture_shared(wave1.device, 2, 1, 1, 0, 21, 1, nullptr);
+          auto* tex = dxmt9c_device_create_texture_shared(wave1.device, 2, 1, 1, 0, 21, 1, nullptr,
+                                                          nullptr);
           check(tex, "wave1 2x1 sampler test texture");
           D9CLockedRect lock{};
           check(dxmt9c_texture_lock_rect(tex, 0, &lock, nullptr, 0) == 0, "lock 2x1");
@@ -1948,8 +1964,9 @@ int main() {
               0xffff0200, 0x0200001f, 0x80000000, 0xb0030000, 0x0200001f,
               0x90000000, 0xa00f0800, 0x03000042, 0x800f0000, 0xb0e40000,
               0xa0e40800, 0x02000001, 0x800f0800, 0x80e40000, 0x0000ffff};
-          auto* vsT = dxmt9c_device_create_vertex_shader(wave1.device, vsTex125.data());
-          auto* psT = dxmt9c_device_create_pixel_shader(wave1.device, psSample0Valid.data());
+          auto* vsT = dxmt9c_device_create_vertex_shader(wave1.device, vsTex125.data(), nullptr);
+          auto* psT =
+              dxmt9c_device_create_pixel_shader(wave1.device, psSample0Valid.data(), nullptr);
           check(vsT && psT, "wave1 sampler shaders");
           Wire w;
           bind(w, wave1);
@@ -2140,17 +2157,17 @@ int main() {
             0xffff0200, 0x0200001f, 0x80000000, 0xb0030000, 0x0200001f, 0x90000000, 0xa00f0800,
             0x03000042, 0x800f0000, 0xb0e40000, 0xa0e40800, 0x03000002, 0x800f0000, 0x80e40000,
             0xa0e40000, 0x02000001, 0x800f0800, 0x80e40000, 0xffff};
-        auto* vs = dxmt9c_device_create_vertex_shader(direct.device, vsCode.data());
-        auto* ps = dxmt9c_device_create_pixel_shader(direct.device, psCode.data());
+        auto* vs = dxmt9c_device_create_vertex_shader(direct.device, vsCode.data(), nullptr);
+        auto* ps = dxmt9c_device_create_pixel_shader(direct.device, psCode.data(), nullptr);
         check(vs && ps, "multi-pass RT chain argbuf shaders");
         constexpr unsigned kRtSize = kSize;
         auto* rtA = dxmt9c_device_create_texture_shared(direct.device, kRtSize, kRtSize, 1, 1, 21,
-                                                        0, nullptr);
+                                                        0, nullptr, nullptr);
         auto* rtB = dxmt9c_device_create_texture_shared(direct.device, kRtSize, kRtSize, 1, 1, 21,
-                                                        0, nullptr);
+                                                        0, nullptr, nullptr);
         check(rtA && rtB, "multi-pass RT chain textures");
-        auto* rtASurf = dxmt9c_texture_get_surface_level(rtA, 0);
-        auto* rtBSurf = dxmt9c_texture_get_surface_level(rtB, 0);
+        auto* rtASurf = dxmt9c_texture_get_surface_level(rtA, 0, nullptr);
+        auto* rtBSurf = dxmt9c_texture_get_surface_level(rtB, 0, nullptr);
         check(rtASurf && rtBSurf, "multi-pass RT chain surfaces");
 
         struct TexVertex {
@@ -2265,11 +2282,11 @@ int main() {
         // onto the Metal command buffer so RT0 reads RED and RT1 reads GREEN.
         Fixture dynFixture;
         auto* dynTex = dxmt9c_device_create_texture_shared(
-            dynFixture.device, 1, 1, 1, dxmt9::core::UsageDynamic, 21, 0, nullptr);
+            dynFixture.device, 1, 1, 1, dxmt9::core::UsageDynamic, 21, 0, nullptr, nullptr);
         auto* rt0 = dxmt9c_device_create_render_target(dynFixture.device, kSize, kSize, 21, 0, 0, 0,
-                                                       nullptr);
+                                                       nullptr, nullptr);
         auto* rt1 = dxmt9c_device_create_render_target(dynFixture.device, kSize, kSize, 21, 0, 0, 0,
-                                                       nullptr);
+                                                       nullptr, nullptr);
         check(dynTex && rt0 && rt1, "Wave1 dynamic inline staging resources");
         const std::array<unsigned, 15> psTex0{0xffff0200, 0x0200001f, 0x80000000, 0xb0030000,
                                               0x0200001f, 0x90000000, 0xa00f0800, 0x03000042,
@@ -2278,8 +2295,8 @@ int main() {
         const std::array<unsigned, 11> vsPass{0xfffe0300, 0x0200001f, 0x80000000, 0x900f0000,
                                               0x0200001f, 0x80000000, 0xe00f0000, 0x02000001,
                                               0xe00f0000, 0x90e40000, 0x0000ffff};
-        auto* ps = dxmt9c_device_create_pixel_shader(dynFixture.device, psTex0.data());
-        auto* vs = dxmt9c_device_create_vertex_shader(dynFixture.device, vsPass.data());
+        auto* ps = dxmt9c_device_create_pixel_shader(dynFixture.device, psTex0.data(), nullptr);
+        auto* vs = dxmt9c_device_create_vertex_shader(dynFixture.device, vsPass.data(), nullptr);
         check(ps && vs, "Wave1 dynamic inline staging shaders");
 
         auto writeDyn = [&](unsigned color, unsigned flags) {

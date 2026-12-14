@@ -157,7 +157,7 @@ struct Fixture {
     check(device->directWireEnabled && device->sharedCommandRing &&
               device->sharedCommandRing->header && device->sharedCommandRing->data,
           "production DirectWire shared command ring is available");
-    target = dxmt9c_device_get_render_target(device, 0u);
+    target = dxmt9c_device_get_render_target(device, 0u, nullptr);
     check(target != nullptr, "get default render target");
   }
 

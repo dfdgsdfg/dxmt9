@@ -76,10 +76,9 @@ void bufferTraceLog(const char* fmt, ...) {
 
 }  // namespace
 
-extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(D9CDevice* d, uint32_t len,
-                                                                uint32_t usage, uint32_t fvf,
-                                                                uint32_t pool,
-                                                                uint64_t* sharedHandle) {
+extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(
+    D9CDevice* d, uint32_t len, uint32_t usage, uint32_t fvf, uint32_t pool, uint64_t* sharedHandle,
+    D9CWireObjectIdentity* outIdentity) {
   if (sharedHandle && *sharedHandle != 0u) {
     DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_vertex_buffer_shared");
   } else {
@@ -119,13 +118,15 @@ extern "C" D9CBuffer* dxmt9c_device_create_vertex_buffer_shared(D9CDevice* d, ui
     sharedBuffers().emplace(handle, SharedBufferEntry{sharedSignature, buf});
     *sharedHandle = handle;
   }
+  if (outIdentity) *outIdentity = out->wireIdentity;
   return out;
 }
 
 extern "C" D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice* d, uint32_t len,
                                                                uint32_t usage, uint32_t fmt,
                                                                uint32_t pool,
-                                                               uint64_t* sharedHandle) {
+                                                               uint64_t* sharedHandle,
+                                                               D9CWireObjectIdentity* outIdentity) {
   if (sharedHandle && *sharedHandle != 0u) {
     DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_index_buffer_shared");
   } else {
@@ -169,6 +170,7 @@ extern "C" D9CBuffer* dxmt9c_device_create_index_buffer_shared(D9CDevice* d, uin
     sharedBuffers().emplace(handle, SharedBufferEntry{sharedSignature, buf});
     *sharedHandle = handle;
   }
+  if (outIdentity) *outIdentity = out->wireIdentity;
   return out;
 }
 
@@ -779,7 +781,7 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   {
-    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(device, true);
+    const auto ingestHr = dxmt9::d3d9::waitForSharedCommandRingIngested(device);
     if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   const auto& ring = device->sharedUploadRing;
