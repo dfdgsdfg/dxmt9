@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dxmt9/d3d9_format_pairs.hpp"
+#include "wire/d3d9_format_pairs.hpp"
 
 #ifndef DXMT9_FORMAT_UTILS_INLINE_HELPERS_ONLY
 

@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include "d3d9_pe.hpp"
 #include "d3d9_pe_wsi.hpp"
-#include "dxmt9/d3d9_format_pairs.hpp"
+#include "wire/d3d9_format_pairs.hpp"
 #include "log/log.hpp"
 
 /* ── helpers ─────────────────────────────────────────────────────────────── */

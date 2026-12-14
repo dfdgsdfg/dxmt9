@@ -14,7 +14,7 @@
 #include <vector>
 
 #include "provider/device_c_common.hpp"
-#include "dxmt9/com.hpp"
+#include "com.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/device_c.h"
 #include "metal/dxmt9_device.hpp"

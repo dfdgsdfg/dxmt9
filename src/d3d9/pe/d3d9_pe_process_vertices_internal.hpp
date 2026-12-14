@@ -6,7 +6,7 @@
 
 #include "d3d9_pe_child_validation.hpp"
 #include "d3d9_pe_process_vertices.hpp"
-#include "dxmt9/d3d9_default_state.hpp"
+#include "d3d9_default_state.hpp"
 #include "log/log.hpp"
 
 #include <array>

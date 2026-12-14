@@ -87,7 +87,7 @@ test('dxmt9-producer-mark-reclaim-spec', producer_mark_reclaim_spec,
 texture_upload_outcome_spec = executable(
   'dxmt9-texture-upload-outcome-spec',
   'texture_upload_outcome_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
   link_args: dxmt9_test_link_args,
 )

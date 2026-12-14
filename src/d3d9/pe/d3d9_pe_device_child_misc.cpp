@@ -14,7 +14,7 @@
 #include "d3d9_pe_stateblock_value.hpp"
 #include "d3d9_pe_wsi.hpp"
 
-#include "dxmt9/d3d9_raster_status.hpp"
+#include "wire/d3d9_raster_status.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
 

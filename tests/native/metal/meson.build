@@ -97,7 +97,7 @@ test('dxmt9-query-covered-pending-sync-disabled-spec', query_covered_pending_spe
 
 query_replay_receipt_spec = executable(
   'dxmt9-query-replay-receipt-spec', 'query_replay_receipt_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
 )
 test('dxmt9-query-replay-receipt-spec', query_replay_receipt_spec,
      env: dxmt9_native_test_env,
@@ -113,7 +113,7 @@ test('dxmt9-query-end-marker-spec', query_end_marker_spec,
 
 query_upload_tracker_spec = executable(
   'dxmt9-query-upload-tracker-spec', 'query_upload_tracker_spec.cpp',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
 )
 test('dxmt9-query-upload-tracker-spec', query_upload_tracker_spec,
      env: dxmt9_native_test_env,

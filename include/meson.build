@@ -1,6 +1,5 @@
 install_headers(
   'dxmt9/assert.hpp',
-  'dxmt9/com.hpp',
   'dxmt9/core.hpp',
   'dxmt9/device_c.h',
   'dxmt9/dxmt9.h',

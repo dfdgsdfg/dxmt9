@@ -1,6 +1,6 @@
 #include "core_spec_fixtures.hpp"
 
-#include "dxmt9/d3d9_raster_status.hpp"
+#include "wire/d3d9_raster_status.hpp"
 #include "metal/dxmt9_device.hpp"
 
 #include <cstdlib>

@@ -23,7 +23,7 @@
 #include "d3d9_pe_state_shadow.hpp"
 #include "wire/device_c_chunk_schema.hpp"
 #include "dxmt9/device_c.h"
-#include "dxmt9/pe_recorder_lock.hpp"
+#include "pe_recorder_lock.hpp"
 
 #include <array>
 #include <bit>

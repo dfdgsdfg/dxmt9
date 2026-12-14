@@ -1,4 +1,4 @@
-#include "dxmt9/com.hpp"
+#include "com.hpp"
 
 #include "core/core_private.hpp"
 #include "metal/dxmt9_device.hpp"
