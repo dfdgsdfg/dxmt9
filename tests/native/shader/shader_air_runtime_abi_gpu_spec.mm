@@ -1043,7 +1043,7 @@ std::vector<u8> drawRuntimeMslAndReadback(id<MTLDevice> dev, id<MTLCommandQueue>
   [enc setVertexBytes:&dv length:sizeof(dv) atIndex:5];
   [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
   if (ctx.samplerLodBias) {
-    float biases[8]{lodBias, 0, 0, 0, 0, 0, 0, 0};
+    float biases[16]{lodBias};
     [enc setFragmentBytes:biases length:sizeof(biases) atIndex:4];
   }
 
@@ -3504,6 +3504,236 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
                "TexGen, BumpEnv, PointSprite): PASS\n";
 }
 
+void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+
+  // 1. SM3.0 TEXCOORD8 centroid varying parity (SFIV VsBgShader #43 -> PsBgShader #55 pattern).
+  {
+    const std::vector<u32> vsWords{
+        makeVersionToken(true, 3u, 0u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 8u), makeDst(kD3DSPR_TEXCRDOUT, 7u, 0x1u),
+        makeInst(kD3DSIO_DEF, 5u), makeDst(kD3DSPR_CONST, 0u),
+        0x3f400000u, 0u, 0u, 0x3f800000u,  // 0.75, 0, 0, 1
+        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 7u, 0x1u),
+        makeSrc(kD3DSPR_CONST, 0u, 0x00u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const std::vector<u32> psWords{
+        makeVersionToken(false, 3u, 0u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 8u),
+        makeDst(kD3DSPR_INPUT, 6u, 0x1u) | (0x4u << 20),  // TEXCOORD8 centroid -> v6.x
+        makeInst(kD3DSIO_DEF, 5u), makeDst(kD3DSPR_CONST, 0u),
+        0u, 0x3e800000u, 0x3f000000u, 0x3f800000u,  // 0, 0.25, 0.5, 1.0
+        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEMP, 0u, 0x1u), makeSrc(kD3DSPR_INPUT, 6u, 0x00u),
+        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = makeShaderRef(0x5f100001u, vsWords);
+    ctx.pixelShader = makeShaderRef(0x5f100002u, psWords);
+    ctx.useStageInVertexFetch = true;
+    ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}};
+    ctx.vertexDecl.streams[0].stride = sizeof(Vertex);
+    ctx.vertexDescriptor.attributes[0] = dxmt9::shaders::VertexAttributeDesc{
+        0u, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, 0u};
+    ctx.vertexDescriptor.attributeCount = 1u;
+    ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+        1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+    ctx.vertexDescriptor.layoutCount = 1u;
+    ctx.vsOutLayout = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(ctx.pixelShader, ctx);
+
+    const Vertex tri[3] = {
+        {{-1.0f, -1.0f, 0.5f, 1.0f}, {}, {}},
+        {{3.0f, -1.0f, 0.5f, 1.0f}, {}, {}},
+        {{-1.0f, 3.0f, 0.5f, 1.0f}, {}, {}},
+    };
+    id<MTLBuffer> vb = [dev newBufferWithBytes:tri length:sizeof(tri) options:MTLResourceStorageModeShared];
+    HostProgVsFixup ffpVs{};
+    HostFfpPsConsts ffpPs{};
+    HostDrawVolatile dv{};
+    HostFsVolatile fsv{};
+
+    dxmt9::pipeline::Cache cache{};
+    dxmt9::pipeline::ShaderVariantKey keyMsl{};
+    keyMsl.hash = 0x5f100101u;
+    keyMsl.useStageInVertexFetch = true;
+    keyMsl.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
+    keyMsl.vsOutLayoutKey = dxmt9::shaders::vsoutLayoutKey(ctx.vsOutLayout);
+    keyMsl.airBackend = false;
+
+    dxmt9::pipeline::ShaderVariantKey keyAir = keyMsl;
+    keyAir.hash = 0x5f100102u;
+    keyAir.airBackend = true;
+
+    auto mslH = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
+    auto airH = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
+    check(bool(mslH) && bool(airH), "TEXCOORD8 PSO build failed");
+
+    auto runDraw = [&](dxmt9::metal_base::MtlRenderPipelineHandle psoH) {
+      id<MTLRenderPipelineState> pso =
+          (__bridge id<MTLRenderPipelineState>)reinterpret_cast<void*>(psoH.handle);
+      id<MTLTexture> rt = makeColorTarget(dev, MTLPixelFormatRGBA8Unorm);
+      MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.colorAttachments[0].texture = rt;
+      rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+      [enc setRenderPipelineState:pso];
+      [enc setVertexBuffer:vb offset:0 atIndex:1];
+      [enc setVertexBytes:&ffpVs length:sizeof(ffpVs) atIndex:3];
+      [enc setVertexBytes:&dv length:sizeof(dv) atIndex:5];
+      [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:3];
+      [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      std::array<u8, 4> px{};
+      [rt getBytes:px.data() bytesPerRow:kRtSize * 4 fromRegion:MTLRegionMake2D(8, 8, 1, 1) mipmapLevel:0];
+      return px;
+    };
+
+    const auto mslPx = runDraw(mslH);
+    const auto airPx = runDraw(airH);
+    check(std::abs(static_cast<int>(mslPx[0]) - 191) <= 2 &&
+              std::abs(static_cast<int>(mslPx[1]) - 64) <= 2 &&
+              std::abs(static_cast<int>(mslPx[2]) - 128) <= 2,
+          "MSL TEXCOORD8 rendered unexpected color: R=" + std::to_string(mslPx[0]));
+    check(mslPx == airPx, "MSL vs AIR TEXCOORD8 GPU parity mismatch");
+  }
+
+  // 2. Fragment sampler s11 with D3DSAMP_MIPMAPLODBIAS parity (MSL vs Direct AIR).
+  {
+    const std::vector<u32> vsWords{
+        makeVersionToken(true, 3u, 0u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u), makeSrc(kD3DSPR_INPUT, 1u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+    const std::vector<u32> psWords{
+        makeVersionToken(false, 3u, 0u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u, 0x3u),
+        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u), makeDst(kD3DSPR_SAMPLER, 11u),
+        makeInst(kD3DSIO_TEX, 3u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
+        makeSrc(kD3DSPR_SAMPLER, 11u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = makeShaderRef(0x5f100011u, vsWords);
+    ctx.pixelShader = makeShaderRef(0x5f100012u, psWords);
+    ctx.useStageInVertexFetch = true;
+    ctx.samplerLodBias = true;
+    ctx.textures[11] = true;
+    ctx.vertexDecl.elements = {
+        {0u, offsetof(Vertex, pos), 3u, 0u, 0u, 0u},
+        {0u, offsetof(Vertex, uv), 3u, 0u, 5u, 0u},
+    };
+    ctx.vertexDecl.streams[0].stride = sizeof(Vertex);
+    ctx.vertexDescriptor.attributes[0] = dxmt9::shaders::VertexAttributeDesc{
+        0u, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, offsetof(Vertex, pos)};
+    ctx.vertexDescriptor.attributes[1] = dxmt9::shaders::VertexAttributeDesc{
+        1u, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, offsetof(Vertex, uv)};
+    ctx.vertexDescriptor.attributeCount = 2u;
+    ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+        1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+    ctx.vertexDescriptor.layoutCount = 1u;
+
+    const Vertex tri[3] = {
+        {{-1.0f, 1.0f, 0.5f, 1.0f}, {}, {0.0f, 0.0f, 0.0f, 1.0f}},
+        {{3.0f, 1.0f, 0.5f, 1.0f}, {}, {4.0f, 0.0f, 0.0f, 1.0f}},
+        {{-1.0f, -3.0f, 0.5f, 1.0f}, {}, {0.0f, 4.0f, 0.0f, 1.0f}},
+    };
+    id<MTLBuffer> vb = [dev newBufferWithBytes:tri length:sizeof(tri) options:MTLResourceStorageModeShared];
+    id<MTLTexture> mipTex = makeMipTest2DTexture(dev);
+    MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
+    sd.minFilter = MTLSamplerMinMagFilterNearest;
+    sd.magFilter = MTLSamplerMinMagFilterNearest;
+    sd.mipFilter = MTLSamplerMipFilterNearest;
+    sd.supportArgumentBuffers = YES;
+    id<MTLSamplerState> samp = [dev newSamplerStateWithDescriptor:sd];
+
+    HostProgVsFixup ffpVs{};
+    HostFfpPsConsts ffpPs{};
+    HostDrawVolatile dv{};
+    HostFsVolatile fsv{};
+    dxmt9::state::SamplerLodBias bias{};
+
+    dxmt9::pipeline::Cache cache{};
+    dxmt9::pipeline::ShaderVariantKey keyMsl{};
+    keyMsl.hash = 0x5f100201u;
+    keyMsl.useStageInVertexFetch = true;
+    keyMsl.textured = true;
+    keyMsl.textureMask = 1u << 11u;
+    keyMsl.samplerLodBias = true;
+    keyMsl.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
+    keyMsl.vsOutLayoutKey = dxmt9::shaders::vsoutLayoutKey(ctx.vsOutLayout);
+    keyMsl.airBackend = false;
+
+    dxmt9::pipeline::ShaderVariantKey keyAir = keyMsl;
+    keyAir.hash = 0x5f100202u;
+    keyAir.airBackend = true;
+
+    auto mslH = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
+    auto airH = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
+    check(bool(mslH) && bool(airH), "Sampler s11 SamplerLodBias PSO build failed");
+
+    auto runDraw = [&](dxmt9::metal_base::MtlRenderPipelineHandle psoH) {
+      id<MTLRenderPipelineState> pso =
+          (__bridge id<MTLRenderPipelineState>)reinterpret_cast<void*>(psoH.handle);
+      id<MTLTexture> rt = makeColorTarget(dev, MTLPixelFormatRGBA8Unorm);
+      MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.colorAttachments[0].texture = rt;
+      rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+      [enc setRenderPipelineState:pso];
+      [enc setVertexBuffer:vb offset:0 atIndex:1];
+      [enc setVertexBytes:&ffpVs length:sizeof(ffpVs) atIndex:3];
+      [enc setVertexBytes:&dv length:sizeof(dv) atIndex:5];
+      [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:3];
+      [enc setFragmentBytes:&bias length:sizeof(bias) atIndex:4];
+      [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
+      [enc setFragmentTexture:mipTex atIndex:11];
+      [enc setFragmentSamplerState:samp atIndex:11];
+      [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      std::array<u8, 4> px{};
+      [rt getBytes:px.data() bytesPerRow:kRtSize * 4 fromRegion:MTLRegionMake2D(2, 2, 1, 1) mipmapLevel:0];
+      return px;
+    };
+
+    const auto mslZero = runDraw(mslH);
+    const auto airZero = runDraw(airH);
+    check(mslZero[0] == 240u && mslZero == airZero,
+          "s11 with bias=0 must sample mip0 quadrant");
+
+    bias.bias[11] = 2.0f;
+    const auto mslPx = runDraw(mslH);
+    const auto airPx = runDraw(airH);
+    // makeMipTest2DTexture: lvl 2 (mipColors[1] = 0xff2020e0u) -> (224, 32, 32, 255).
+    check(mslPx[0] == 224u && mslPx[1] == 32u && mslPx[2] == 32u,
+          "s11 bias=+2.0 must select mip2 red (got R=" + std::to_string(mslPx[0]) +
+              " G=" + std::to_string(mslPx[1]) + " B=" + std::to_string(mslPx[2]) + ")");
+    check(mslPx == airPx, "MSL vs AIR s11 SamplerLodBias GPU parity mismatch");
+  }
+
+  std::cout << "  SM3.0 TEXCOORD8 & Sampler s11 LOD Bias Direct AIR vs MSL GPU Oracle: PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -3526,6 +3756,7 @@ int main() {
       testDirectAirFunctionConstantSpecializationAndLruEviction(dev, q);
       testMetal4DeltaArchiveCompactionAndAtomicSwap(dev);
       testFfpDirectAirVsMslGpuParity(dev, q);
+      testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(dev, q);
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";

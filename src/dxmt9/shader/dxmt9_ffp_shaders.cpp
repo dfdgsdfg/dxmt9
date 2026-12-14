@@ -1103,7 +1103,7 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   // gated: only emitted when some active sampler carries a non-zero LOD bias.
   if (emitLodBias) {
     out << "struct SamplerLodBias {\n";
-    out << "  float bias[" << kMaxTextureStages << "];\n";
+    out << "  float bias[" << kMaxFragmentSamplers << "];\n";
     out << "};\n";
   }
   if (fcEnabled) {

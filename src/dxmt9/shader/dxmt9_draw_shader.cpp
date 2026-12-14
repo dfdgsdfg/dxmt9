@@ -182,7 +182,15 @@ shaders::VSOutLayout resolveFfpPixelVaryingLiveness(const core::FfpPixelKey& key
 shaders::VSOutLayout resolveVSOutLayoutForShaderPair(const ShaderSourceContext& context) {
   if (!shaders::vsoutTrimEnabled() ||
       !trimAllowlistMatches(context.vertexShader.hash, context.pixelShader.hash)) {
-    return shaders::fullVSOutLayout();
+    auto layout = shaders::fullVSOutLayout();
+    if (std::holds_alternative<ShaderRef::BytecodePayload>(context.pixelShader.payload)) {
+      const auto live =
+          translator::collectTranslatedFragmentVaryingLiveness(context.pixelShader, context);
+      // Keep fullVSOutLayout()'s canonical 0xfffu key for SM2/SM3 TEXCOORD0..7,
+      // while still passing through any high SM3 TEXCOORD8..15 varyings.
+      layout.texcoordMask |= live.texcoordMask & 0xff00u;
+    }
+    return layout;
   }
 
   shaders::VSOutLayout layout = shaders::fullVSOutLayout();

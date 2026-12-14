@@ -38,26 +38,34 @@ VSOutLayout positionOnlyVSOutLayout() {
   return layout;
 }
 
-std::uint32_t vsoutLayoutKey(const VSOutLayout& layout) {
-  std::uint32_t key = layout.texcoordMask & 0xffu;
-  if (layout.color) key |= 1u << 8;
-  if (layout.secondaryColor) key |= 1u << 9;
-  if (layout.fogFactor) key |= 1u << 10;
-  if (layout.pointSize) key |= 1u << 11;
+std::uint64_t vsoutLayoutKey(const VSOutLayout& layout) {
+  std::uint64_t key = static_cast<std::uint64_t>(layout.texcoordMask & 0xffu);
+  if (layout.color) key |= 1ull << 8;
+  if (layout.secondaryColor) key |= 1ull << 9;
+  if (layout.fogFactor) key |= 1ull << 10;
+  if (layout.pointSize) key |= 1ull << 11;
   // Encode per-texcoord trimmed component widths (1..3; 0 means full 4-component
   // default so fullVSOutLayout() keeps its canonical 0xfffu key).
   for (std::size_t i = 0u; i < 8u; ++i) {
     if ((layout.texcoordMask & (1u << i)) == 0u) continue;
     const std::uint8_t w = vsoutTexcoordWidth(layout, i);
     if (w < 4u) {
-      key |= (static_cast<std::uint32_t>(w) & 0x3u) << (12u + 2u * i);
+      key |= static_cast<std::uint64_t>(w & 0x3u) << (12u + 2u * i);
+    }
+  }
+  key |= static_cast<std::uint64_t>((layout.texcoordMask >> 8u) & 0xffu) << 28u;
+  for (std::size_t i = 8u; i < kMaxVsOutTexcoords; ++i) {
+    if ((layout.texcoordMask & (1u << i)) == 0u) continue;
+    const std::uint8_t w = vsoutTexcoordWidth(layout, i);
+    if (w < 4u) {
+      key |= static_cast<std::uint64_t>(w & 0x3u) << (36u + 2u * (i - 8u));
     }
   }
   return key;
 }
 
 bool vsoutEmitTexcoord(const VSOutLayout& layout, std::size_t index) {
-  return index < core::kMaxTextureStages && ((layout.texcoordMask & (1u << index)) != 0u);
+  return index < kMaxVsOutTexcoords && ((layout.texcoordMask & (1u << index)) != 0u);
 }
 
 std::uint8_t vsoutTexcoordWidth(const VSOutLayout& layout, std::size_t index) {
@@ -400,7 +408,7 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   if (vsoutEmitSecondaryColor(options.vsOutLayout)) {
     out << "  float4 secondaryColor" << centroidAttribute(options.centroidSecondaryColor) << ";\n";
   }
-  for (size_t i = 0; i < core::kMaxTextureStages; ++i) {
+  for (size_t i = 0; i < kMaxVsOutTexcoords; ++i) {
     if (!vsoutEmitTexcoord(options.vsOutLayout, i)) {
       continue;
     }
@@ -541,7 +549,7 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "inline float4 dxmt9_select_texcoord(VSOut in, uint index) {\n";
   out << "  switch (index) {\n";
   bool hasTexcoord0 = false;
-  for (size_t i = 0; i < core::kMaxTextureStages; ++i) {
+  for (size_t i = 0; i < kMaxVsOutTexcoords; ++i) {
     if (!vsoutEmitTexcoord(options.vsOutLayout, i)) {
       continue;
     }

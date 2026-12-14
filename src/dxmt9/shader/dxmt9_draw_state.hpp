@@ -159,15 +159,16 @@ constexpr u32 packBoolConstantMask(const std::array<T, core::kMaxBoolConstants>&
 // Per-sampler mip LOD bias (D3DSAMP_MIPMAPLODBIAS, gap_d3d9 B.3). Metal's
 // MTLSamplerDescriptor has no LOD-bias field — the bias is applied at sample
 // time in the shader via `texture.sample(sampler, coord, bias(b))`. This is a
-// dedicated fragment uniform bound at buffer slot 4. 8 slots mirror the 8
-// FFP/translated texture stages; the emitters declare a byte-identical `struct SamplerLodBias` inline (the shader
-// prelude is intentionally untouched). Default 0.0 makes every `bias(0.0)` a
-// runtime no-op, so the common no-bias draw renders unchanged.
+// dedicated fragment uniform bound at buffer slot 4. 16 slots mirror the 16
+// fragment samplers (SM3.0 s0..s15); the emitters declare a byte-identical
+// `struct SamplerLodBias` inline (the shader prelude is intentionally
+// untouched). Default 0.0 makes every `bias(0.0)` a runtime no-op, so the
+// common no-bias draw renders unchanged.
 struct SamplerLodBias {
-  std::array<f32, core::kMaxTextureStages> bias{};
+  std::array<f32, core::kMaxFragmentSamplers> bias{};
 };
-static_assert(sizeof(SamplerLodBias) == core::kMaxTextureStages * sizeof(f32),
-              "SamplerLodBias must be a tight float[8] for the MSL slot-4 binding");
+static_assert(sizeof(SamplerLodBias) == core::kMaxFragmentSamplers * sizeof(f32),
+              "SamplerLodBias must be a tight float[16] for the MSL slot-4 binding");
 
 // PSO-variant gate predicate for D3DSAMP_MIPMAPLODBIAS (gap_d3d9 B.3). True iff
 // any active sampler stage carries a non-zero mip LOD bias. Single source of

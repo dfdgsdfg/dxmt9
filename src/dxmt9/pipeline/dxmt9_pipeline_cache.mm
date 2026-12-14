@@ -142,13 +142,13 @@ void traceDrawPipelineBuild(const char* stage, const ShaderVariantKey& key, u64 
       "draw-pso %s variant=0x%llx source=0x%llx "
       "fetch4=0x%x "
       "sampled_depth=0x%x fragmentless=%u sample=%u "
-      "color0=%u depth=%u stencil=%u vsout=0x%x alpha_to_coverage=%u",
+      "color0=%u depth=%u stencil=%u vsout=0x%llx alpha_to_coverage=%u",
       stage ? stage : "unknown", static_cast<unsigned long long>(key.hash),
       static_cast<unsigned long long>(sourceHash), static_cast<unsigned>(key.fetch4SamplerMask),
       static_cast<unsigned>(key.sampledDepthTextureMask), key.fragmentlessDepthOnly ? 1u : 0u,
       static_cast<unsigned>(std::max(1u, key.sampleCount)),
       static_cast<unsigned>(key.colorFormats[0]), static_cast<unsigned>(key.depthFormat),
-      static_cast<unsigned>(key.stencilFormat), static_cast<unsigned>(key.vsOutLayoutKey),
+      static_cast<unsigned>(key.stencilFormat), static_cast<unsigned long long>(key.vsOutLayoutKey),
       key.alphaToCoverage ? 1u : 0u);
 }
 
@@ -1142,9 +1142,9 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
         @autoreleasepool {
           metal_direct::setPipelineLabelDirect(
               pso,
-              [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03x_msaa%u_color0fmt%u",
+              [NSString stringWithFormat:@"pso_draw_h0x%llx_vso0x%03llx_msaa%u_color0fmt%u",
                                          static_cast<unsigned long long>(sourceKey.hash),
-                                         static_cast<unsigned>(sourceKey.vsOutLayoutKey),
+                                         static_cast<unsigned long long>(sourceKey.vsOutLayoutKey),
                                          static_cast<unsigned>(std::max(1u, sourceKey.sampleCount)),
                                          static_cast<unsigned>(sourceKey.colorFormats[0])]);
         }

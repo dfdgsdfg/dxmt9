@@ -28,7 +28,7 @@ using d3d9bc::ShaderIR;
 using ::dxmt9::util::Overloaded;
 
 void markTexcoord(shaders::VSOutLayout& layout, u32 index) noexcept {
-  if (index < core::kMaxTextureStages) {
+  if (index < shaders::kMaxVsOutTexcoords) {
     layout.texcoordMask |= (1u << index);
   }
 }
@@ -53,6 +53,8 @@ bool isSanitizeNonFiniteDebugMode() noexcept {
 }
 
 VsOutLayoutContract toContractLayout(const shaders::VSOutLayout& layout) noexcept {
+  static_assert(std::tuple_size_v<decltype(layout.texcoordWidth)> ==
+                std::tuple_size_v<decltype(VsOutLayoutContract::texcoordWidth)>);
   VsOutLayoutContract c;
   c.texcoordMask = layout.texcoordMask;
   c.texcoordWidth = layout.texcoordWidth;
@@ -174,9 +176,9 @@ void buildPostAbiOutputs(IrModule& mod, const IrAbiContract& abi) {
       addOutputDecl(mod, OutputSemantic::SecondaryColor, 1u, 1u,
                     translator::detail_::kD3DDeclUsageColor, 1u, ValueType::f32Ty(4u));
     }
-    for (u32 i = 0u; i < core::kMaxTextureStages; ++i) {
+    for (u32 i = 0u; i < shaders::kMaxVsOutTexcoords; ++i) {
       if ((abi.vsOutLayout.texcoordMask & (1u << i)) != 0u) {
-        addOutputDecl(mod, OutputSemantic::Texcoord, i, 2u + i,
+        addOutputDecl(mod, OutputSemantic::Texcoord, i, shaders::texcoordLocationIndex(i),
                       translator::detail_::kD3DDeclUsageTexcoord, i, ValueType::f32Ty(4u));
       }
     }
@@ -262,7 +264,7 @@ ValueId emitSampleTransform(AbiBuilder& b, SampleTex st, PrecisionHint origPreci
     st.ddx.reset();
     st.ddy.reset();
   } else if (!isFusedTileInput && !isShadowCompare) {
-    if (abi.samplerLodBias && stage < core::kMaxTextureStages &&
+    if (abi.samplerLodBias && stage < core::kMaxFragmentSamplers &&
         (st.kind == SampleKind::Plain || st.kind == SampleKind::Project ||
          st.kind == SampleKind::Bias)) {
       ValueId biasU = b.uniform(ValueType::f32Ty(1u), RuntimeUniformSource::SamplerLodBias,
@@ -353,7 +355,7 @@ void emitVertexReturnEpilogue(AbiBuilder& b, const IrAbiContract& abi,
         findOld(OutputSemantic::SecondaryColor, 0u).value_or(b.constF32x4(0.0f, 0.0f, 0.0f, 0.0f));
     b.emitVoid(StoreOutput{*findOutputSlot(b.mod, OutputSemantic::SecondaryColor, 0u), c1});
   }
-  for (u32 i = 0u; i < core::kMaxTextureStages; ++i) {
+  for (u32 i = 0u; i < shaders::kMaxVsOutTexcoords; ++i) {
     if ((abi.vsOutLayout.texcoordMask & (1u << i)) == 0u) continue;
     ValueId tc =
         findOld(OutputSemantic::Texcoord, i).value_or(b.constF32x4(0.0f, 0.0f, 0.0f, 1.0f));
@@ -664,9 +666,9 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
     if (mask & 0x1u) return 1u;
     return 0u;
   };
-  std::array<std::uint8_t, 8> tcWidths{};
+  std::array<std::uint8_t, shaders::kMaxVsOutTexcoords> tcWidths{};
   auto noteTexcoord = [&](u32 index, u8 mask) {
-    if (index >= core::kMaxTextureStages) return;
+    if (index >= shaders::kMaxVsOutTexcoords) return;
     const std::uint8_t w = widthFromMask(mask);
     if (w == 0u) return;
     markTexcoord(layout, index);
@@ -721,7 +723,7 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
     }
   }
 
-  for (u32 s = 0u; s < core::kMaxTextureStages; ++s) {
+  for (u32 s = 0u; s < shaders::kMaxVsOutTexcoords; ++s) {
     if ((layout.texcoordMask & (1u << s)) != 0u && tcWidths[s] >= 1u && tcWidths[s] <= 4u) {
       layout.texcoordWidth[s] = tcWidths[s];
     }
@@ -970,11 +972,11 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
         abi.centroidFogFactor = true;
       } else if (in.semantic == InputSemantic::Texcoord) {
         const u32 tcIdx = mod.major >= 3u ? in.usageIndex : in.registerIndex;
-        if (tcIdx < core::kMaxTextureStages) {
+        if (tcIdx < shaders::kMaxVsOutTexcoords) {
           abi.centroidTexcoordMask |= (1u << tcIdx);
         }
       } else if (in.semantic == InputSemantic::Other &&
-                 in.registerIndex < core::kMaxTextureStages) {
+                 in.registerIndex < shaders::kMaxVsOutTexcoords) {
         abi.centroidTexcoordMask |= (1u << in.registerIndex);
       }
     }

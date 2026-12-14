@@ -61,8 +61,8 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 20u;
-inline constexpr u32 kShaderSourceLayoutVersion = 5u;
+inline constexpr u32 kShaderEmitterVersion = 21u;
+inline constexpr u32 kShaderSourceLayoutVersion = 6u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
 struct BlendAttachmentKey {
@@ -177,7 +177,7 @@ struct ShaderVariantKey {
   // Pair-local VSOut layout selected from fragment liveness when
   // DXMT9_TRIM_UNUSED_VARYINGS is enabled. Participates in the probe key so
   // two shader pairs with different stage-in structs never share a stale PSO.
-  u32 vsOutLayoutKey = 0;
+  u64 vsOutLayoutKey = 0;
   // Fragment sampler mask for the X8 alpha-fill shader variant. This is
   // separate from textureTypes because it is format/contract state, not Metal
   // dimensionality state.

@@ -151,7 +151,8 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
       return abi.vsOutLayout.pointSize ? "float4(in.pointSize)" : "float4(1.0f)";
     case InputSemantic::Texcoord: {
       const u32 tcIdx = mod.major >= 3u ? inDecl.usageIndex : inDecl.registerIndex;
-      if (tcIdx < core::kMaxTextureStages && (abi.vsOutLayout.texcoordMask & (1u << tcIdx)) != 0u) {
+      if (tcIdx < shaders::kMaxVsOutTexcoords &&
+          (abi.vsOutLayout.texcoordMask & (1u << tcIdx)) != 0u) {
         const u8 w = abi.vsOutLayout.texcoordWidth[tcIdx];
         return shaders::vsoutWidenTexcoordExpr("in.texcoord" + std::to_string(tcIdx), w);
       }
@@ -179,7 +180,7 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
       return "float4(0.0f)";
     }
     case InputSemantic::Other: {
-      if (inDecl.registerIndex < core::kMaxTextureStages &&
+      if (inDecl.registerIndex < shaders::kMaxVsOutTexcoords &&
           (abi.vsOutLayout.texcoordMask & (1u << inDecl.registerIndex)) != 0u) {
         const u8 w = abi.vsOutLayout.texcoordWidth[inDecl.registerIndex];
         return shaders::vsoutWidenTexcoordExpr("in.texcoord" + std::to_string(inDecl.registerIndex),
@@ -435,7 +436,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
       out << "  out.position = float4(dxmt9_positions[vid % 3], 0.0f, 1.0f);\n";
       if (abi.vsOutLayout.color) out << "  out.color = float4(1.0f);\n";
       if (abi.vsOutLayout.secondaryColor) out << "  out.secondaryColor = float4(0.0f);\n";
-      for (u32 i = 0u; i < core::kMaxTextureStages; ++i) {
+      for (u32 i = 0u; i < shaders::kMaxVsOutTexcoords; ++i) {
         if ((abi.vsOutLayout.texcoordMask & (1u << i)) != 0u) {
           const u8 w = abi.vsOutLayout.texcoordWidth[i];
           out << "  out.texcoord" << i << " = float4(0.0f, 0.0f, 0.0f, 1.0f)"
@@ -486,7 +487,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
 
     if (abi.usesSamplerLodBias) {
       out << "struct SamplerLodBias {\n";
-      out << "  float bias[" << core::kMaxTextureStages << "];\n";
+      out << "  float bias[" << core::kMaxFragmentSamplers << "];\n";
       out << "};\n";
     }
     if (abi.useFunctionConstants) {
@@ -1270,7 +1271,7 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                     out << indent << "out.secondaryColor = " << val << ";\n";
                     break;
                   case OutputSemantic::Texcoord: {
-                    const u8 w = o.usageIndex < core::kMaxTextureStages
+                    const u8 w = o.usageIndex < shaders::kMaxVsOutTexcoords
                                      ? abi.vsOutLayout.texcoordWidth[o.usageIndex]
                                      : 4u;
                     const char* sw = shaders::vsoutTexcoordSwizzle(w);
