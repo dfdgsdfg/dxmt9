@@ -16,7 +16,7 @@ set -euo pipefail
 #                         engine clamps to what its HW probe accepts)
 #   DXMT9_STKCOP_VID_MODE  WxH (default 1280x720), windowed
 #   DXMT9_STKCOP_EXTRA_ARGS extra engine args appended verbatim
-#                         (default empty = unrestricted engine threads)
+#                         (default "-max-threads 2"; set empty to opt out)
 #   DXMT9_STKCOP_SND_TARGETS 4..32 voice cap (default empty = preserve preset
 #                         32 voices; pairs with OpenAL Soft wasapi + EAX off)
 #
@@ -37,7 +37,7 @@ preset=${DXMT9_STKCOP_PRESET:-high}
 renderer=${DXMT9_STKCOP_RENDERER:-renderer_r2.5}
 vid_mode=${DXMT9_STKCOP_VID_MODE:-1280x720}
 snd_targets=${DXMT9_STKCOP_SND_TARGETS:-}
-extra_args_str=${DXMT9_STKCOP_EXTRA_ARGS:-}
+extra_args_str=${DXMT9_STKCOP_EXTRA_ARGS--max-threads 2}
 if [[ -n "$snd_targets" ]] && ! [[ "$snd_targets" =~ ^([4-9]|[12][0-9]|3[0-2])$ ]]; then
   echo "[stkcop] DXMT9_STKCOP_SND_TARGETS must be an integer 4..32, or empty" >&2
   exit 2
@@ -89,7 +89,7 @@ generate_stkcop_config() {
     cat "$app_root/BenchCfg/base.cfg"
     echo
     cat "$rspec"
-    printf 'renderer %s\nrs_fullscreen off\nvid_mode %s\n' "$renderer" "$vid_mode"
+    printf 'renderer %s\nrs_fullscreen off\nvid_mode %s\nsnd_efx off\n' "$renderer" "$vid_mode"
     if [[ -n "$snd_targets" ]]; then printf 'snd_targets %s\n' "$snd_targets"; fi
   } > "$appdata/test.ltx"
   # The engine reads $app_data_root$/user.ltx earlier than the -ltx config;
@@ -100,7 +100,7 @@ generate_stkcop_config() {
     cp "$appdata/test.ltx" "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-requested.ltx"
     printf 'snd_targets_override=%s\nextra_args=%s\nqualification=%s\n' \
       "${snd_targets:-unset}" "${extra_args_str}" \
-      'unrestricted threads + unmodified preset snd_targets (OpenAL Soft wasapi + EAX off)' \
+      'thread-limited (-max-threads 2) + OpenAL Soft wasapi + EAX off' \
       > "$DXMT9_EXPERIMENT_OUTPUT_DIR/stkcop-controls.txt"
   fi
   echo "[stkcop] config: lane=$lane preset=$preset renderer=$renderer vid_mode=$vid_mode"
