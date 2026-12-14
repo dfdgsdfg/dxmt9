@@ -36,14 +36,12 @@ directories.
 |---|---|
 | `scripts/perf/summarize_3dmark05_perf.py` | The domain's core. Parses `result.json` and, when present, eight distinct `[dxmt9-perf*]`/`[dxmt9-bridge-perf]` stderr line families from `dxmt9.log`, and emits one Markdown summary plus seven per-family CSVs (§6). |
 | `scripts/perf/summarize_index_cache_runtime.py` | Second-order reducer: aggregates the reordered-index-cache lookup/hit/creation/rejection counters already present in `3dmark05-perf-encoders.csv` and `3dmark05-perf-indexed-probe-draws.csv` (both produced by the script above) into a per-run Markdown report plus one CSV (§6), and assigns a `verdict` string. |
-| `scripts/tools/summarize_framegraph_dag.py` | Reads `DXMT9_RENDERER_DUMP_DAG` JSON dumps (one file per chunk, `dag-frame<N>-chunk<S>-{pre-opt,post-opt}.json`) and emits a per-file summary CSV, a same-attachment-pair candidate CSV, and a Markdown report (§6). |
+| `scripts/tools/summarize_framegraph_dag.py` *(retired)* | Historical FrameGraph-era script (removed with legacy FrameGraph stack); read `DXMT9_RENDERER_DUMP_DAG` JSON dumps and emitted a summary CSV, candidate CSV, and Markdown report (§6). |
 
-Per R-HARN-REDUCE-1.1, this table covers exactly the three scripts the
-parent domain map names as examples of its own "the
-`scripts/tools/summarize_*` that read dxmt9's own logs" rule. Other
-`scripts/tools/summarize_*` scripts exist and are **not** covered by
-this document —
-see §2.3.
+Per R-HARN-REDUCE-1.1, this table covers the scripts named as examples of the
+"`scripts/perf/summarize_*` that read dxmt9's own logs" rule (historically under
+`scripts/tools/`). Other `scripts/perf/summarize_*` scripts exist and are
+**not** covered by this document — see §2.3.
 
 ---
 
@@ -373,7 +371,7 @@ counts matched exactly. `362 + 23 + 135 + 37 + 109 + 10 + 15 = 691`
 distinct column names across the seven CSVs this one script owns.
 
 Downstream `join`/`gate` consumers that read these exact CSV paths by
-name (verified: `grep -rl` over `scripts/tools/*.py`/`*.sh` for each
+name (verified across `scripts/{perf,tracing}/*.{py,sh}` for each
 CSV's basename): `compare_3dmark05_perf_counters.py` (`gate`),
 `summarize_xcode_encoder_counters.py`/`finalize_3dmark05_perf_probe.sh`
 (`join`), plus `run_3dmark05_perf_probe.sh` and this same `reduce`

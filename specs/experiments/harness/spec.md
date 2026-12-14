@@ -51,10 +51,15 @@ participates in:
 |---|---|---|
 | `runner` | `scripts/run_apps/run_experiment.py`, the catalogue launchers under `experiments/launchers/`, `scripts/run_apps/*.sh`, `scripts/run_suites/*` | `build-stage`, `run-capture` |
 | `probe` | `scripts/perf/run_3dmark05_perf_probe.sh`, `scripts/run_apps/run_with_wine_metal_capture_layer.sh`, `scripts/perf/run_3dmark05_system_trace_sidecar.sh` | `run-capture`, `dump-extract` |
-| `reduce` | the `scripts/tools/summarize_*` that read dxmt9's own logs, including `summarize_3dmark05_perf.py`, `summarize_index_cache_runtime.py` | `log-reduce` |
+| `reduce` | `scripts/perf/summarize_*` that read dxmt9's own logs, including `summarize_3dmark05_perf.py`, `summarize_index_cache_runtime.py` | `log-reduce` |
 | `join` | `scripts/perf/finalize_3dmark05_perf_probe.sh`, `scripts/perf/summarize_xcode_encoder_counters.py`, `scripts/perf/summarize_xctrace_metal_intervals.py`, `scripts/perf/summarize_xctrace_cpu_threads.py` | `external-join` |
-| `gate` | `scripts/tools/compare_*`, `scripts/perf/analyze_xcode_replay_variance.py` | `compare-gate` |
+| `gate` | `scripts/perf/compare_*`, `scripts/perf/analyze_xcode_replay_variance.py` | `compare-gate` |
 | `audit` | `scripts/check/*` | `record` |
+
+*(Physical directory note: harness `scripts/` subdirectories group by runtime
+role — `run_apps/`, `run_suites/`, `perf/`, `tracing/`, `check/`, and `tools/`
+— so multiple logical pipeline domains above co-locate under `scripts/perf/`,
+`scripts/tracing/`, and `scripts/run_apps/` without changing stage ownership.)*
 
 **`reduce` versus `join`.** A summariser belongs to `reduce` when its
 input is a dxmt9-produced log — a `[dxmt9-perf*]` stderr line or a

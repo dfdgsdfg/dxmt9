@@ -466,3 +466,36 @@ deterministic repository audits (`scripts/check/audit_code_style.py` and
 follow-on include-graph audits), not solely by manual code review. Incremental
 directory migrations must move one cohesive domain at a time while preserving
 existing PE ABI/codegen, TLA+, and conformance audits.
+
+**R-ARCH-9.7** *(Non-`src/` top-level directory ownership and dependency
+boundaries.)* The five non-`src/` top-level code/automation trees (`tests/`,
+`benchmarks/`, `tools/`, `experiments/`, `scripts/`) must preserve acyclic
+ownership and clear boundary separation enforced by Meson and
+`scripts/check/audit_code_style.py`:
+
+- `tests/` owns isolated unit/contract/PBT/GPU specs (`tests/native/` mirroring
+  `src/` domains 1:1), the shader-runner corpus (`tests/shader_runner/`), PE
+  conformance (`tests/conformance/`), Wine integration (`tests/integration/`),
+  and Python harness tests (`tests/scripts/`). Production `src/` and
+  `benchmarks/` must never depend on or `#include` from `tests/`; every native
+  `*_spec` and `tests/scripts/test_*.py` must stay registered in
+  `tests/**/meson.build`.
+- `benchmarks/` owns release/O3 microbenchmarks (`dxmt9-bench`), frozen V2
+  stress seeds, and the shared wire-oracle header (`direct_wire_reference.hpp`)
+  exported downward via `dxmt9_benchmarks_inc`; it may depend downward on
+  `include/` and `src/` internal headers via Meson, never via reverse
+  `../tests/` includes.
+- `tools/` owns standalone developer utilities and probes built across Darwin and
+  Windows toolchains (`dxmt9_thread_cpu.cpp`, `dump_winemetal_shader.cpp`,
+  `caps_dump.c`); it must never contain test suites or per-game compatibility
+  shims.
+- `experiments/` owns the wild-run app catalogue (`CATALOGUE.toml`), fixtures
+  (`apps/`, including experiment-local Win32 automation helpers `tool-*`),
+  launchers (`launchers/`), per-game compatibility shims (`shims/`), and offline
+  analysis queries (`analysis/`); `src/` and `tests/` must not hardcode relative
+  `../../../experiments/` includes.
+- `scripts/` owns domain-partitioned automation (`codegen/`, `check/`,
+  `build_apps/`, `run_apps/`, `run_suites/`, `perf/`, `tracing/`, `wine/`,
+  `install/`, `tools/`, plus root wrappers `run_python.sh` and
+  `bench_compare.sh`); Python unit tests (`test_*.py`) belong in
+  `tests/scripts/`, never under `scripts/`.

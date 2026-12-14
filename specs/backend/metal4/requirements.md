@@ -124,4 +124,4 @@ and deterministic bounded formal verification (`R-VERIF-1.5`–`1.8`).
   `Metal4ArchiveAndCrossFrameElision.tla`,
   `LayeredArchiveMultiGenAndSubBankConsts.tla`) and `MTL_DEBUG_LAYER=1` native
   property and compiler/serializer concurrency stress suites
-  (`tests/native/backend/wave6_metal4_backend_prop_spec.mm`).
+  (`tests/native/metal/wave6_metal4_backend_prop_spec.mm`).

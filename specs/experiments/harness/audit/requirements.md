@@ -126,8 +126,8 @@ wrong, and nothing in the script's own `--help`-equivalent surface
 **R-HARN-AUDIT-3.1** `spec.md` records, per script in this domain's
 inventory, whether it is registered as a Meson test, under which exact
 test name, and in which `meson.build` file — `tests/meson.build`
-directly, or a `subdir()`-included file such as
-`tests/native/backend/meson.build`. A script not registered anywhere
+directly, or a `subdir()`-included file such as `tests/scripts/meson.build`
+or `tests/native/<domain>/meson.build` (formerly `tests/native/backend/meson.build`). A script not registered anywhere
 is stated as such; a reader must not have to run `grep` themselves to
 learn whether a script in this domain runs in CI at all. No parent
 `R-HARN-*` clause addresses CI/Meson registration at all — this is a
@@ -154,9 +154,10 @@ rather than as a script path passed as an argument to a `python3`/
 `bash` test executable, is still "part of CI" in the sense R-HARN-AUDIT-3.1
 requires — `spec.md` §3 must not omit it merely because its wiring
 shape differs from the majority pattern in this domain.
-`assert_perf_counters.py` is the verified instance: it is declared via
-`find_program()` in `tests/meson.build` and used as the test binary
-for `dxmt9-allocation-counter-spec` in `tests/native/backend/meson.build`,
+`assert_perf_counters.py` is the verified historical instance: it was
+declared via `find_program()` in `tests/meson.build` and used as the test binary
+for the since-retired `dxmt9-allocation-counter-spec` in the former
+`tests/native/backend/meson.build`,
 not invoked as `test(name, python3, args: [script])` the way every
 other script in this domain is.
 
