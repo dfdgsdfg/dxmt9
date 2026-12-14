@@ -47,8 +47,8 @@ struct Capabilities {
 };
 
 // Maps raw source ticks to host nanoseconds. Command-buffer API timestamps are
-// nanoseconds after WMT conversion and use the documented mach absolute host
-// clock. Counter samples keep their device timestamp ticks and use paired
+// nanoseconds and use the documented mach absolute host clock. Counter samples
+// keep their device timestamp ticks and use paired sampleTimestamps anchors;
 // sampleTimestamps anchors; absent calibration prevents cross-clock placement.
 struct Calibration {
   std::uint64_t mappingId = 0;

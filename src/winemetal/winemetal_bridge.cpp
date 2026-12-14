@@ -1,8 +1,8 @@
 /* src/winemetal/winemetal_bridge.cpp — PE bridge bootstrap for the single
  * winemetal_dxmt9.so unixlib path.
  *
- * winemetal_dxmt9.so is the single unixlib root. It hosts the WMT wrapper surface,
- * shader-service handlers, and generated device_c provider/runtime thunks.
+ * winemetal_dxmt9.so is the single unixlib root. It hosts the Metal runtime
+ * provider, shader-service handlers, and generated device_c runtime thunks.
  * This PE bridge resolves Wine's unix-call dispatcher and forwards all
  * winemetal_dxmt9.dll exports into the paired builtin unixlib table.
  */
