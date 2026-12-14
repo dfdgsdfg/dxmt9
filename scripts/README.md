@@ -12,7 +12,12 @@ produced from `codegen/` and consumed by Meson `custom_target`s.
 | `run_apps/`   | Per-app experiment runners                                 | no          |
 | `run_suites/` | Multi-app benchmark and regression suites                  | no          |
 | `install/`    | Wine and Heroic prefix setup                               | no          |
+| `wine/`       | Wine toolchain and prefix resolution (`__init__.py`, `resolve.py`, `bootstrap_prefix.py`, `install_wine.py`) | no |
 | `tools/`      | General-purpose dev tooling (corpus, packaging, cleanup)   | partial     |
+
+Root helpers:
+- `run_python.sh` — uv-locked Python interpreter wrapper used by Meson and CLI scripts.
+- `bench_compare.sh` — `dxmt9-bench` JSON/JSONL regression comparison wrapper.
 
 `tools/` is marked partial because `shader_corpus_tool.py` is invoked by the
 `dxmt9-shader-corpus-gaps` Meson test even though most other entries in

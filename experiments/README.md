@@ -17,6 +17,7 @@ current `dxmt9` runtime.
 | `output/analysis/<analysis-id>/` | no | Derived analysis manifests, DuckDB databases, Parquet tables and query results. |
 | `shader-dumps/` | partial (`README.md` only) | Local D3DBC bytecode dumps (`DXMT9_DUMP_SHADER_BYTECODE_DIR`) + per-bundle `MANIFEST.toml` provenance; bundles ignored. |
 | `references/` | yes | Reference screenshots. |
+| `shims/` | yes | App-specific compatibility shims/stubs (for example `anno1701_bink_stub/`). |
 | `CATALOGUE.toml` | yes | Manifest of every experiment. |
 
 Spec: `specs/experiments/runtime/{requirements,spec}.md`.
