@@ -1,0 +1,953 @@
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+#include "dxmt9_resource_pool.hpp"
+#include "dxmt9_resource_pool_internal.hpp"
+
+#include "dxmt9/assert.hpp"
+#include "dxmt9_buffer_rename_ring.hpp"
+#include "perf/dxmt9_debug_trace.hpp"
+#include "metal_base/dxmt9_format_convert.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
+#include "metal_base/dxmt9_metal_labels.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_queue.hpp"
+#include "dxmt9_texture_upload_outcome.hpp"
+#include "config/config.hpp"
+#include "dynamic_symbol.hpp"
+#include "log/log.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+#include <span>
+#include <sstream>
+#include <vector>
+
+#if defined(__APPLE__)
+#include <mach/kern_return.h>
+#include <mach/mach_init.h>
+#include <mach/mach_vm.h>
+#include <mach/vm_statistics.h>
+#endif
+
+namespace dxmt9::resources {
+
+using detail::shouldLabelMetalResource;
+
+namespace {
+struct TextureSubresource {
+  u32 mipLevel = 0;
+  u32 slice = 0;
+  bool valid = true;
+};
+
+TextureSubresource decodeTextureSubresource(const core::TextureDesc& desc, u32 subresource) {
+  const u32 mipLevels = std::max(1u, desc.levels);
+  if (desc.type == core::TextureType::Cube) {
+    const u32 slice = subresource / mipLevels;
+    if (slice >= 6u) {
+      return {.mipLevel = 0, .slice = 0, .valid = false};
+    }
+    return {.mipLevel = subresource % mipLevels, .slice = slice, .valid = true};
+  }
+  if (subresource >= mipLevels) {
+    return {.mipLevel = 0, .slice = 0, .valid = false};
+  }
+  return {.mipLevel = subresource, .slice = 0, .valid = true};
+}
+
+bool shouldTraceResourceHandle(core::Handle handle) {
+  return core::metalqueue::queueTraceEnabled() || dxmt9::debug::shouldTraceTexture(handle);
+}
+
+void traceTextureCreate(core::TextureHandle handle, const core::TextureDesc& desc,
+                        bool hasMetalTexture, bool needsStagingBlit, bool isManagedDiscrete) {
+  if (!shouldTraceResourceHandle(handle)) {
+    return;
+  }
+  std::ostringstream out;
+  out << "[dxmt9-resource] texture create handle=0x" << std::hex << handle.value << std::dec
+      << " size=" << desc.width << "x" << desc.height << "x" << desc.depth
+      << " levels=" << desc.levels << " usage=0x" << std::hex << static_cast<u32>(desc.usage)
+      << std::dec << " fmt=" << static_cast<u32>(desc.format)
+      << " pool=" << static_cast<u32>(desc.pool) << " type=" << static_cast<u32>(desc.type)
+      << " metal=" << (hasMetalTexture ? 1 : 0) << " staging_blit=" << (needsStagingBlit ? 1 : 0)
+      << " managed_discrete=" << (isManagedDiscrete ? 1 : 0);
+  core::metalqueue::emitTextureTraceLine(out.str());
+}
+
+void traceSurfaceCreate(core::SurfaceHandle handle, const core::SurfaceDesc& desc,
+                        bool hasMetalTexture) {
+  if (!core::metalqueue::queueTraceEnabled()) {
+    return;
+  }
+  std::ostringstream out;
+  out << "[dxmt9-resource] surface create handle=0x" << std::hex << handle.value << std::dec
+      << " size=" << desc.width << "x" << desc.height << " usage=0x" << std::hex
+      << static_cast<u32>(desc.usage) << std::dec << " fmt=" << static_cast<u32>(desc.format)
+      << " pool=" << static_cast<u32>(desc.pool)
+      << " msaa=" << static_cast<u32>(desc.multiSampleType)
+      << " metal=" << (hasMetalTexture ? 1 : 0);
+  core::metalqueue::emitTextureTraceLine(out.str());
+}
+
+void traceSurfaceAlias(core::SurfaceHandle handle, core::TextureHandle texture, u32 subresource,
+                       TextureSubresource decoded, const core::SurfaceDesc& desc,
+                       bool usedParentTexture, bool hasMetalTexture) {
+  if (!shouldTraceResourceHandle(texture)) {
+    return;
+  }
+  std::ostringstream out;
+  out << "[dxmt9-resource] surface alias handle=0x" << std::hex << handle.value << " texture=0x"
+      << texture.value << std::dec << " subresource=" << subresource << " mip=" << decoded.mipLevel
+      << " slice=" << decoded.slice << " size=" << desc.width << "x" << desc.height << " usage=0x"
+      << std::hex << static_cast<u32>(desc.usage) << std::dec
+      << " fmt=" << static_cast<u32>(desc.format) << " parent=" << (usedParentTexture ? 1 : 0)
+      << " metal=" << (hasMetalTexture ? 1 : 0);
+  core::metalqueue::emitTextureTraceLine(out.str());
+}
+
+}  // namespace
+
+core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
+                                        const core::BackendLimits& limits,
+                                        const core::TextureDesc& desc) {
+  TextureRecord record;
+  record.desc = desc;
+  record.physicalMipLevels = physicalTextureMipLevelCount(desc);
+  // R-BACK-5.7 / R-BACK-5.10: every pool — including SYSTEMMEM and
+  // SCRATCH — gets a Shared-mode Metal texture backing. SYSTEMMEM in
+  // particular is the standard D3D9 staging path: app does
+  // `CreateTexture(SYSTEMMEM)` → `LockRect/Unlock` → `UpdateTexture(sysmem,
+  // default)`. UpdateTexture funnels into `submitSurfaceCopy`, which
+  // does a GPU blit between two Metal textures and early-returns if
+  // either side is null. Skipping the SYSTEMMEM Metal allocation here
+  // (the previous behavior) silently dropped every UpdateTexture upload,
+  // leaving the destination DEFAULT texture uninitialized — visible as
+  // black/garbage triangles in conf-d3d9-triangle and equivalent SDK
+  // samples. `toResourceOptions` already returns Shared for SYSTEMMEM,
+  // so the storage mode is correct on both unified and discrete devices.
+  {
+    const auto formatPolicy = convert::toFormatMetalPolicy(desc, limits);
+    metal_base::TextureDesc info{};
+    info.type = convert::toTextureType(desc.type, false);
+    info.pixel_format = formatPolicy.pixelFormat;
+    info.width = std::max(1u, desc.width);
+    info.height = std::max(1u, desc.height);
+    info.depth = std::max(1u, desc.depth);
+    info.mipmap_level_count = record.physicalMipLevels;
+    info.sample_count = 1;
+    info.array_length = 1;
+    // R-BACK-5.7: select storage mode from the cached unified-memory
+    // probe. On Apple Silicon, MANAGED collapses to Shared (no staging);
+    // on discrete, MANAGED becomes Managed (staging blit is wired up
+    // below). Selection is one-shot at create time.
+    const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
+    info.options =
+        desc.shared ? baseStorage
+                    : static_cast<metal_base::ResourceOptions>(
+                          baseStorage | metal_base::ResourceOptions::HazardTrackingModeUntracked);
+    info.usage = formatPolicy.usage;
+    // R-BACK-14.* — heap-eligibility probe. The footprint estimate uses
+    // bytesPerPixel + width*height*depth (compressed-format rows are
+    // tiny in absolute terms — well under the 64 KB threshold either
+    // way), giving a portable upper bound for the per-mip-0 footprint
+    // without consulting Metal. classifyTexture rejects RT/DS, Dynamic,
+    // and footprints above kHeapEligibilityFootprintBytes; on a
+    // discrete-memory device the MANAGED branch is also rejected
+    // (Shared heap profile would mismatch).
+    const auto bpp = core::bytesPerPixel(desc.format);
+    const auto footprint =
+        static_cast<std::uint64_t>(bpp) * static_cast<std::uint64_t>(info.width) *
+        static_cast<std::uint64_t>(info.height) * static_cast<std::uint64_t>(info.depth);
+    if (convert::formatNeedsShaderReadSwizzle(desc.format) && !formatPolicy.needsShaderReadView &&
+        ((desc.usage & core::UsageRenderTarget) != 0 ||
+         (desc.usage & core::UsageDepthStencil) != 0)) {
+      perf::countTexturePixelFormatViewSuppressedRt(footprint);
+    }
+    if (const auto family = heapManager_.classifyTexture(footprint, desc.pool, desc.usage)) {
+      metal_base::MtlHeapRef heap{};
+      auto heapTex = heapManager_.allocTexture(*family, info, heap);
+      if (heapTex) {
+        record.texture = std::move(heapTex);
+        record.isHeapBacked = true;
+        record.heap = heap;
+      } else {
+        perf::countHeapDirectFallback();
+      }
+    }
+    if (!record.texture) {
+      record.texture = metal_direct::newTextureDirect(device, info);
+    }
+    const bool canShaderSample = (desc.pool != core::Pool::Scratch);
+    const bool canSrgbSample =
+        (desc.pool != core::Pool::Scratch && desc.pool != core::Pool::SystemMem);
+    if (record.texture && canShaderSample && formatPolicy.needsShaderReadView) {
+      record.shaderReadTexture = metal_direct::newTextureViewDirect(
+          metal_base::MtlTextureRef{record.texture.handle}, info.pixel_format, info.type, 0,
+          info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
+          formatPolicy.shaderReadSwizzle);
+    }
+    if (record.texture && canSrgbSample && formatPolicy.supportsSrgbView) {
+      record.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
+          metal_base::MtlTextureRef{record.texture.handle}, formatPolicy.srgbPixelFormat, info.type,
+          0, info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
+          formatPolicy.needsShaderReadView
+              ? formatPolicy.shaderReadSwizzle
+              : metal_base::TextureSwizzleChannels{
+                    metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                    metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
+    }
+    // Both Private and Managed (discrete) reach the texture through a
+    // staging-blit upload path — for Private because the CPU cannot
+    // directly write to it, for Managed-discrete because we must pump
+    // bytes across the device-local-memory boundary once and have an
+    // observable counter (`countManagedTextureUploadBlit`) for the
+    // R-BACK-5.7 regression check (Apple Silicon must keep that counter
+    // at 0). Shared storage uses `replaceRegion` directly — no blit.
+    record.needsStagingBlit = (baseStorage == metal_base::ResourceOptions::StorageModePrivate) ||
+                              (baseStorage == metal_base::ResourceOptions::StorageModeManaged);
+    record.isManagedDiscrete = (baseStorage == metal_base::ResourceOptions::StorageModeManaged);
+    record.gpuResourceId =
+        metal_direct::textureGpuResourceId(metal_base::MtlTextureRef{record.texture.handle});
+    record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+        metal_base::MtlTextureRef{record.shaderReadTexture.handle});
+    record.srgbShaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+        metal_base::MtlTextureRef{record.srgbShaderReadTexture.handle});
+  }
+  const bool allocatedOnHeap = record.isHeapBacked;
+  const obj_handle_t allocatedHeapHandle = record.heap.handle;
+  const auto handle = textureArena_.insert(std::move(record));
+  if (!handle) {
+    if (allocatedOnHeap && allocatedHeapHandle != 0u) {
+      heapManager_.releaseHeapMember(allocatedHeapHandle, 0);
+    }
+    return handle;
+  }
+  auto* stored = textureArena_.find(handle.value);
+  if (shouldLabelMetalResource()) {
+    @autoreleasepool {
+      if (stored && stored->texture) {
+        [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->texture.handle})
+            setLabel:[NSString stringWithFormat:@"pool_tex_h0x%llx_fmt%u_%ux%ux%u_l%u",
+                                                static_cast<unsigned long long>(handle.value),
+                                                static_cast<unsigned>(desc.format),
+                                                std::max(1u, desc.width), std::max(1u, desc.height),
+                                                std::max(1u, desc.depth),
+                                                stored->physicalMipLevels]];
+      }
+      if (stored && stored->shaderReadTexture) {
+        [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->shaderReadTexture.handle})
+            setLabel:[NSString stringWithFormat:@"pool_tex_shader_view_h0x%llx_fmt%u",
+                                                static_cast<unsigned long long>(handle.value),
+                                                static_cast<unsigned>(desc.format)]];
+      }
+      if (stored && stored->srgbShaderReadTexture) {
+        [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->srgbShaderReadTexture.handle})
+            setLabel:[NSString stringWithFormat:@"pool_tex_srgb_shader_view_h0x%llx_fmt%u",
+                                                static_cast<unsigned long long>(handle.value),
+                                                static_cast<unsigned>(desc.format)]];
+      }
+    }
+  }
+  // HeapManager::allocTexture already incremented liveMembers atomically under
+  // HeapManager::mutex_; non-heap textures register directly in residencySet_.
+  if (stored && !stored->isHeapBacked && stored->texture && residencySet_) {
+    residencySet_->addAllocation(stored->texture.handle);
+  }
+  if (stored && residencySet_) {
+    if (stored->shaderReadTexture) {
+      residencySet_->addAllocation(stored->shaderReadTexture.handle);
+    }
+    if (stored->srgbShaderReadTexture) {
+      residencySet_->addAllocation(stored->srgbShaderReadTexture.handle);
+    }
+  }
+  traceTextureCreate(handle, desc, stored && stored->texture,
+                     stored ? stored->needsStagingBlit : false,
+                     stored ? stored->isManagedDiscrete : false);
+  return handle;
+}
+
+bool Pool::exportSharedTexture(core::TextureHandle handle, SharedTextureBacking& out) const {
+  return textureArena_.inspect(handle.value, [&](const TextureRecord& record) {
+    out.texture = record.texture;
+    out.shaderReadTexture = record.shaderReadTexture;
+    out.srgbShaderReadTexture = record.srgbShaderReadTexture;
+    out.needsStagingBlit = record.needsStagingBlit;
+    out.isManagedDiscrete = record.isManagedDiscrete;
+  });
+}
+
+core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
+                                              const SharedTextureBacking& backing) {
+  if (!backing.texture) {
+    return {};
+  }
+  TextureRecord record;
+  record.desc = desc;
+  record.physicalMipLevels = physicalTextureMipLevelCount(desc);
+  record.texture = backing.texture;
+  record.shaderReadTexture = backing.shaderReadTexture;
+  record.srgbShaderReadTexture = backing.srgbShaderReadTexture;
+  record.needsStagingBlit = backing.needsStagingBlit;
+  record.isManagedDiscrete = backing.isManagedDiscrete;
+  record.gpuResourceId =
+      metal_direct::textureGpuResourceId(metal_base::MtlTextureRef{record.texture.handle});
+  record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+      metal_base::MtlTextureRef{record.shaderReadTexture.handle});
+  record.srgbShaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+      metal_base::MtlTextureRef{record.srgbShaderReadTexture.handle});
+  const auto handle = textureArena_.insert(std::move(record));
+  if (auto* stored = textureArena_.find(handle.value); stored && stored->texture) {
+    @autoreleasepool {
+      [metal_direct::mtlTexture(stored->texture)
+          setLabel:[NSString stringWithFormat:@"pool_shared_tex_h0x%llx_fmt%u",
+                                              static_cast<unsigned long long>(handle.value),
+                                              static_cast<unsigned>(desc.format)]];
+    }
+    if (residencySet_) {
+      residencySet_->addAllocation(stored->texture.handle);
+      if (stored->shaderReadTexture) {
+        residencySet_->addAllocation(stored->shaderReadTexture.handle);
+      }
+      if (stored->srgbShaderReadTexture) {
+        residencySet_->addAllocation(stored->srgbShaderReadTexture.handle);
+      }
+    }
+  }
+  return handle;
+}
+
+core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
+                                        const core::BackendLimits& limits,
+                                        const core::SurfaceDesc& desc) {
+  SurfaceRecord record;
+  record.desc = desc;
+  // R-FORMAT-12: a D3DFMT_NULL render target is colorless — it has no
+  // color storage. Allocate no Metal texture; the record exists only as a
+  // zero-cost marker so SetRenderTarget can bind it and the render-pass
+  // builder (dxmt9_render_pass_encoder.mm::beginRenderPass) omits its color
+  // attachment, leaving the bound depth/stencil as the effective target.
+  if (desc.format == core::Format::NullRt) {
+    const auto handle = surfaceArena_.insert(std::move(record));
+    traceSurfaceCreate(handle, desc, /*hasTexture=*/false);
+    return handle;
+  }
+  // Surfaces match the texture storage policy (R-BACK-5.7): every pool
+  // gets a Metal texture so `submitSurfaceCopy` can blit between any
+  // pair, including SYSTEMMEM-side staging surfaces. Storage mode comes
+  // from `toResourceOptions` — Shared for SYSTEMMEM/SCRATCH on every
+  // device, so a CPU-driven `replaceRegion` works on Lock/Unlock.
+  {
+    const auto formatPolicy = convert::toFormatMetalPolicy(desc, limits);
+    const uint32_t sc = std::max(1u, core::sampleCount(desc.multiSampleType));
+    metal_base::TextureDesc info{};
+    info.type = convert::toTextureType(core::TextureType::TwoD,
+                                       desc.multiSampleType != core::MultiSampleType::None);
+    info.pixel_format = formatPolicy.pixelFormat;
+    info.width = std::max(1u, desc.width);
+    info.height = std::max(1u, desc.height);
+    info.depth = 1;
+    info.mipmap_level_count = 1;
+    info.sample_count = sc;
+    info.array_length = 1;
+    // Surfaces are RT/DS attachments; the storage mode is independent of
+    // pool/usage and effectively always Private on every device. The
+    // hasUnifiedMemory_ branch only matters for the MANAGED case which
+    // surfaces never carry, but we pass the flag for symmetry with the
+    // texture path so a future surface category change picks the right
+    // mode automatically.
+    const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
+    info.options =
+        desc.shared ? baseStorage
+                    : static_cast<metal_base::ResourceOptions>(
+                          baseStorage | metal_base::ResourceOptions::HazardTrackingModeUntracked);
+    info.usage = formatPolicy.usage;
+    const bool tbdrOpts = allowTbdrSurfaceOpts();
+    const bool eligibleMemoryless = tbdrOpts && hasUnifiedMemory_ && supportsApple3_ &&
+                                    desc.discardable && !desc.lockable && !desc.shared &&
+                                    (desc.depthStencil || sc > 1u) &&
+                                    baseStorage == metal_base::ResourceOptions::StorageModePrivate;
+    if (eligibleMemoryless) {
+      metal_base::TextureDesc mlInfo = info;
+      mlInfo.options = metal_base::ResourceOptions::StorageModeMemoryless |
+                       metal_base::ResourceOptions::HazardTrackingModeUntracked;
+      mlInfo.usage = metal_base::TextureUsage::RenderTarget;
+      record.texture = metal_direct::newTextureDirect(device, mlInfo);
+      if (record.texture) {
+        record.isMemoryless = true;
+        memorylessSurfacesCreated_.fetch_add(1u, std::memory_order_relaxed);
+      }
+    }
+    if (!record.texture) {
+      record.texture = metal_direct::newTextureDirect(device, info);
+      if (record.texture && formatPolicy.supportsSrgbView) {
+        metal_base::TextureSwizzleChannels swizzle{
+            metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+            metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
+        record.srgbTexture = metal_direct::newTextureViewDirect(
+            metal_base::MtlTextureRef{record.texture.handle}, formatPolicy.srgbPixelFormat,
+            static_cast<metal_base::TextureType>([metal_direct::mtlTexture(
+                metal_base::MtlTextureRef{record.texture.handle}) textureType]),
+            0, 1, 0, 1, swizzle);
+      }
+    }
+    if (sc > 1u && !desc.depthStencil) {
+      metal_base::TextureDesc resolveInfo = info;
+      resolveInfo.sample_count = 1;
+      resolveInfo.type = metal_base::TextureType::Type2D;
+      resolveInfo.usage = static_cast<metal_base::TextureUsage>(
+          metal_base::TextureUsage::ShaderRead | metal_base::TextureUsage::RenderTarget);
+      record.resolveTexture = metal_direct::newTextureDirect(device, resolveInfo);
+    }
+    record.undefinedAspectMask = (tbdrOpts && !desc.shared) ? 0x7u : 0u;
+  }
+  const auto handle = surfaceArena_.insert(std::move(record));
+  auto* stored = surfaceArena_.find(handle.value);
+  if (stored) {
+    if (shouldLabelMetalResource()) {
+      @autoreleasepool {
+        if (stored->texture) {
+          [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->texture.handle})
+              setLabel:[NSString
+                           stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u%s",
+                                            static_cast<unsigned long long>(handle.value),
+                                            static_cast<unsigned>(desc.format),
+                                            std::max(1u, desc.width), std::max(1u, desc.height),
+                                            std::max(1u, core::sampleCount(desc.multiSampleType)),
+                                            stored->isMemoryless ? "_ml" : ""]];
+        }
+        if (stored->resolveTexture) {
+          [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->resolveTexture.handle})
+              setLabel:[NSString stringWithFormat:@"pool_rt_resolve_h0x%llx_fmt%u_%ux%u",
+                                                  static_cast<unsigned long long>(handle.value),
+                                                  static_cast<unsigned>(desc.format),
+                                                  std::max(1u, desc.width),
+                                                  std::max(1u, desc.height)]];
+        }
+      }
+    }
+    if (residencySet_) {
+      if (stored->texture && !stored->isMemoryless) {
+        residencySet_->addAllocation(stored->texture.handle);
+      }
+      if (stored->resolveTexture) {
+        residencySet_->addAllocation(stored->resolveTexture.handle);
+      }
+    }
+  }
+  traceSurfaceCreate(handle, desc, stored && stored->texture);
+  return handle;
+}
+
+bool Pool::exportSharedSurface(core::SurfaceHandle handle, SharedSurfaceBacking& out) const {
+  return surfaceArena_.inspect(handle.value, [&](const SurfaceRecord& record) {
+    out.texture = record.texture;
+    out.srgbTexture = record.srgbTexture;
+    out.resolveTexture = record.resolveTexture;
+  });
+}
+
+core::SurfaceHandle Pool::importSharedSurface(const core::SurfaceDesc& desc,
+                                              const SharedSurfaceBacking& backing) {
+  if (!backing.texture && desc.format != core::Format::NullRt) {
+    return {};
+  }
+  SurfaceRecord record;
+  record.desc = desc;
+  record.texture = backing.texture;
+  record.srgbTexture = backing.srgbTexture;
+  record.resolveTexture = backing.resolveTexture;
+  const auto handle = surfaceArena_.insert(std::move(record));
+  if (residencySet_) {
+    if (auto* stored = surfaceArena_.find(handle.value)) {
+      if (stored->texture) {
+        residencySet_->addAllocation(stored->texture.handle);
+      }
+      if (stored->resolveTexture) {
+        residencySet_->addAllocation(stored->resolveTexture.handle);
+      }
+    }
+  }
+  traceSurfaceCreate(handle, desc, static_cast<bool>(backing.texture));
+  return handle;
+}
+
+core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHandle, u32 level,
+                                                  const core::SurfaceDesc& desc) {
+  auto* textureRecord = findTexture(textureHandle.value);
+  if (!textureRecord || !textureRecord->texture) {
+    return {};
+  }
+  SurfaceRecord record;
+  record.desc = desc;
+  record.aliasTexture = textureHandle;
+  const auto subresource = decodeTextureSubresource(textureRecord->desc, level);
+  if (!subresource.valid) {
+    return {};
+  }
+  record.level = 0;
+  record.slice = 0;
+  bool usedParentTexture = false;
+  metal_base::MtlTextureRef parentTexture{textureRecord->texture.handle};
+  if (textureRecord->desc.type != core::TextureType::Cube && subresource.mipLevel == 0 &&
+      desc.width == textureRecord->desc.width && desc.height == textureRecord->desc.height) {
+    record.texture = metal_base::MtlTextureHandle(parentTexture);
+    usedParentTexture = true;
+  } else {
+    metal_base::TextureSwizzleChannels swizzle{
+        metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+        metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
+    id<MTLTexture> parentMtl = metal_direct::mtlTexture(parentTexture);
+    const auto parentType = static_cast<metal_base::TextureType>([parentMtl textureType]);
+    const auto parentFormat = static_cast<metal_base::PixelFormat>([parentMtl pixelFormat]);
+    const auto viewType = textureRecord->desc.type == core::TextureType::Cube
+                              ? metal_base::TextureType::Type2D
+                              : parentType;
+    auto view =
+        metal_direct::newTextureViewDirect(parentTexture, parentFormat, viewType,
+                                           subresource.mipLevel, 1, subresource.slice, 1, swizzle);
+    if (!view && textureRecord->desc.type == core::TextureType::Cube) {
+      return {};
+    }
+    record.texture = view ? std::move(view) : metal_base::MtlTextureHandle(parentTexture);
+    usedParentTexture = !view;
+  }
+  if (record.texture && desc.renderTarget) {
+    id<MTLTexture> parentMtl = metal_direct::mtlTexture(parentTexture);
+    const auto parentFormat = static_cast<metal_base::PixelFormat>([parentMtl pixelFormat]);
+    const auto srgbFormat = convert::toSrgbPixelFormat(parentFormat);
+    if (srgbFormat != parentFormat) {
+      metal_base::TextureSwizzleChannels swizzle{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
+      const auto parentType = static_cast<metal_base::TextureType>([parentMtl textureType]);
+      const auto viewType = textureRecord->desc.type == core::TextureType::Cube
+                                ? metal_base::TextureType::Type2D
+                                : parentType;
+      record.srgbTexture = metal_direct::newTextureViewDirect(parentTexture, srgbFormat, viewType,
+                                                              subresource.mipLevel, 1,
+                                                              subresource.slice, 1, swizzle);
+    }
+  }
+  const auto handle = surfaceArena_.insert(std::move(record));
+  const auto* stored = surfaceArena_.find(handle.value);
+  traceSurfaceAlias(handle, textureHandle, level, subresource, desc, usedParentTexture,
+                    stored && stored->texture);
+  return handle;
+}
+
+bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
+                                             const core::BackendLimits& limits, core::Handle handle,
+                                             u64 retireSeqId) {
+  bool promoted = false;
+  surfaceArena_.update(handle.value, [&](SurfaceRecord& record) {
+    if (!record.isMemoryless) {
+      promoted = static_cast<bool>(record.texture);
+      return;
+    }
+    const auto formatPolicy = convert::toFormatMetalPolicy(record.desc, limits);
+    const uint32_t sc = std::max(1u, core::sampleCount(record.desc.multiSampleType));
+    metal_base::TextureDesc info{};
+    info.type = convert::toTextureType(core::TextureType::TwoD,
+                                       record.desc.multiSampleType != core::MultiSampleType::None);
+    info.pixel_format = formatPolicy.pixelFormat;
+    info.width = std::max(1u, record.desc.width);
+    info.height = std::max(1u, record.desc.height);
+    info.depth = 1;
+    info.mipmap_level_count = 1;
+    info.sample_count = sc;
+    info.array_length = 1;
+    info.options = record.desc.shared
+                       ? metal_base::ResourceOptions::StorageModePrivate
+                       : static_cast<metal_base::ResourceOptions>(
+                             metal_base::ResourceOptions::StorageModePrivate |
+                             metal_base::ResourceOptions::HazardTrackingModeUntracked);
+    info.usage = formatPolicy.usage;
+    auto privTex = metal_direct::newTextureDirect(device, info);
+    if (!privTex) {
+      return;
+    }
+    metal_base::MtlTextureHandle privSrgb{};
+    if (formatPolicy.supportsSrgbView) {
+      metal_base::TextureSwizzleChannels swizzle{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
+      privSrgb = metal_direct::newTextureViewDirect(
+          metal_base::MtlTextureRef{privTex.handle}, formatPolicy.srgbPixelFormat,
+          static_cast<metal_base::TextureType>(
+              [metal_direct::mtlTexture(metal_base::MtlTextureRef{privTex.handle}) textureType]),
+          0, 1, 0, 1, swizzle);
+    }
+    @autoreleasepool {
+      [metal_direct::mtlTexture(metal_base::MtlTextureRef{privTex.handle})
+          setLabel:[NSString stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u_prom",
+                                              static_cast<unsigned long long>(handle.value),
+                                              static_cast<unsigned>(record.desc.format),
+                                              std::max(1u, record.desc.width),
+                                              std::max(1u, record.desc.height), sc]];
+    }
+    if (record.texture) {
+      std::lock_guard lock(retiredTexturesMutex_);
+      retiredTextures_.push_back(RetiredTexture{
+          std::move(record.texture), std::max<u64>(retireSeqId, record.lastUsedSeqId.load())});
+      hasRetiredTextures_.store(true, std::memory_order_release);
+    }
+    record.texture = std::move(privTex);
+    record.srgbTexture = std::move(privSrgb);
+    record.isMemoryless = false;
+    record.undefinedAspectMask.store(0x7u);
+    if (residencySet_) {
+      residencySet_->addAllocation(record.texture.handle);
+    }
+    promoted = true;
+  });
+  return promoted;
+}
+
+void Pool::setSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t mask) noexcept {
+  surfaceArena_.updateMetadataShared(handle.value, [mask](SurfaceRecord& record) {
+    if (!record.aliasTexture && !record.desc.shared) {
+      record.undefinedAspectMask.store(static_cast<std::uint8_t>(mask & 0xFu));
+    }
+  });
+}
+
+void Pool::updateSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t clearBits,
+                                            std::uint8_t setBits) noexcept {
+  const std::uint8_t effClear =
+      static_cast<std::uint8_t>(clearBits | ((clearBits & 1u) != 0u ? 8u : 0u));
+  surfaceArena_.updateMetadataShared(handle.value, [effClear, setBits](SurfaceRecord& record) {
+    if (!record.aliasTexture && !record.desc.shared) {
+      record.undefinedAspectMask.update(effClear, setBits);
+    }
+  });
+}
+
+bool Pool::readbackSharedTextureLevel(core::TextureHandle handle, u32 level, u32 width, u32 height,
+                                      u32 depth, u32 pitch, u32 slicePitch,
+                                      std::span<u8> dst) const {
+  if (!handle || dst.empty() || pitch == 0) {
+    return false;
+  }
+  core::TextureDesc desc{};
+  metal_base::MtlTextureHandle textureRef{};
+  bool needsStagingBlit = true;
+  textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
+    desc = rec.desc;
+    textureRef = rec.texture;
+    needsStagingBlit = rec.needsStagingBlit;
+  });
+  if (!textureRef || needsStagingBlit ||
+      !textureUploadSubresourceValid(desc.type, desc.levels, level)) {
+    return false;
+  }
+  const auto subresource = decodeTextureSubresource(desc, level);
+  if (!subresource.valid) {
+    return false;
+  }
+  const u32 mipWidth = std::max(1u, width);
+  const u32 mipHeight = std::max(1u, height);
+  const u32 mipDepth = std::max(1u, depth);
+  const u32 rowCount = core::formatRowCount(desc.format, mipHeight);
+  const u32 imagePitch = slicePitch != 0 ? slicePitch : pitch * rowCount;
+  const std::size_t expectedBytes =
+      static_cast<std::size_t>(imagePitch) * static_cast<std::size_t>(mipDepth);
+  if (expectedBytes == 0 || dst.size() < expectedBytes) {
+    return false;
+  }
+  const u32 readImagePitch = desc.type == core::TextureType::Volume ? imagePitch : 0u;
+  [metal_direct::mtlTexture(metal_base::MtlTextureRef{textureRef.handle})
+           getBytes:dst.data()
+        bytesPerRow:pitch
+      bytesPerImage:readImagePitch
+         fromRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+        mipmapLevel:subresource.mipLevel
+              slice:subresource.slice];
+  return true;
+}
+
+std::span<const std::uint8_t> Pool::normalizeTextureUploadBytes(
+    core::Format format, u32 width, u32 height, u32 depth, u32 pitch, u32 slicePitch,
+    std::span<const std::uint8_t> bytes, std::vector<std::uint8_t>& scratch) {
+  if (bytes.empty()) {
+    return bytes;
+  }
+  switch (format) {
+    case core::Format::X8R8G8B8:
+    case core::Format::X8B8G8R8: {
+      const std::size_t rowBytes = static_cast<std::size_t>(pitch);
+      const std::size_t imageBytes = static_cast<std::size_t>(slicePitch);
+      const std::size_t expected = imageBytes * static_cast<std::size_t>(depth);
+      if (expected == 0 || bytes.size() < expected) {
+        return bytes;
+      }
+      scratch.assign(bytes.begin(), bytes.begin() + expected);
+      for (u32 z = 0; z < depth; ++z) {
+        auto* slice = scratch.data() + static_cast<std::size_t>(z) * imageBytes;
+        for (u32 y = 0; y < height; ++y) {
+          std::uint8_t* row = slice + static_cast<std::size_t>(y) * rowBytes;
+          for (u32 x = 0; x < width; ++x) {
+            row[static_cast<std::size_t>(x) * 4 + 3] = 0xffu;
+          }
+        }
+      }
+      return scratch;
+    }
+    case core::Format::X1R5G5B5: {
+      const std::size_t rowBytes = static_cast<std::size_t>(pitch);
+      const std::size_t imageBytes = static_cast<std::size_t>(slicePitch);
+      const std::size_t expected = imageBytes * static_cast<std::size_t>(depth);
+      if (expected == 0 || bytes.size() < expected) {
+        return bytes;
+      }
+      scratch.assign(bytes.begin(), bytes.begin() + expected);
+      for (u32 z = 0; z < depth; ++z) {
+        auto* slice = scratch.data() + static_cast<std::size_t>(z) * imageBytes;
+        for (u32 y = 0; y < height; ++y) {
+          auto* row =
+              reinterpret_cast<std::uint16_t*>(slice + static_cast<std::size_t>(y) * rowBytes);
+          for (u32 x = 0; x < width; ++x) {
+            row[x] |= 0x8000u;
+          }
+        }
+      }
+      return scratch;
+    }
+    default:
+      return bytes;
+  }
+}
+
+Pool::InlineTextureUploadTarget Pool::inspectTextureForInlineUpload(core::TextureHandle handle,
+                                                                    u32 level) const {
+  InlineTextureUploadTarget out{};
+  textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
+    out.destinationPresent = true;
+    out.physicalBackingPresent = static_cast<bool>(rec.texture);
+    out.desc = rec.desc;
+    out.texture = rec.texture;
+    out.lastUsedSeqId = rec.lastUsedSeqId;
+    out.needsStagingBlit = rec.needsStagingBlit;
+    out.isManagedDiscrete = rec.isManagedDiscrete;
+    out.isHeapBacked = rec.isHeapBacked;
+    out.heap = rec.heap;
+  });
+  if (!out.destinationPresent || !out.physicalBackingPresent) {
+    return out;
+  }
+  out.subresourceValid = textureUploadSubresourceValid(out.desc.type, out.desc.levels, level);
+  if (!out.subresourceValid) {
+    return out;
+  }
+  const auto subresource = decodeTextureSubresource(out.desc, level);
+  if (!subresource.valid) {
+    out.subresourceValid = false;
+    return out;
+  }
+  out.mipLevel = subresource.mipLevel;
+  out.slice = subresource.slice;
+  return out;
+}
+
+Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
+    metal_base::MtlDeviceRef device, core::TextureHandle handle, u32 level, u32 width, u32 height,
+    u32 depth, u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount,
+    bool forceStagingBlit) {
+  TextureUploadStageResult result{};
+  core::TextureDesc desc{};
+  metal_base::MtlTextureHandle textureRef{};
+  bool needsStagingBlit = false;
+  bool isManagedDiscrete = false;
+  bool isHeapBacked = false;
+  metal_base::MtlHeapRef heap{};
+  textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
+    result.destinationPresent = true;
+    result.physicalBackingPresent = static_cast<bool>(rec.texture);
+    desc = rec.desc;
+    textureRef = rec.texture;
+    needsStagingBlit = rec.needsStagingBlit;
+    isManagedDiscrete = rec.isManagedDiscrete;
+    isHeapBacked = rec.isHeapBacked;
+    heap = rec.heap;
+  });
+  result.stagingRequired = needsStagingBlit || forceStagingBlit;
+  result.subresourceValid =
+      result.destinationPresent && textureUploadSubresourceValid(desc.type, desc.levels, level);
+  if (!result.destinationPresent || !result.physicalBackingPresent || !result.subresourceValid ||
+      byteCount == 0) {
+    return result;
+  }
+
+  thread_local std::vector<u8> tlsScratch;
+  const auto normalized = normalizeTextureUploadBytes(desc.format, width, height, depth, pitch,
+                                                      slicePitch, {bytes, byteCount}, tlsScratch);
+
+  const auto subresource = decodeTextureSubresource(desc, level);
+  if (!subresource.valid) {
+    result.subresourceValid = false;
+    return result;
+  }
+  metal_base::MtlTextureRef texture{textureRef.handle};
+  const u32 mipLevel = subresource.mipLevel;
+  const u32 slice = subresource.slice;
+  const u32 mipWidth = std::max(1u, width);
+  const u32 mipHeight = std::max(1u, height);
+  const u32 mipDepth = std::max(1u, depth);
+  const u32 imagePitch =
+      slicePitch != 0 ? slicePitch : pitch * core::formatRowCount(desc.format, height);
+  const u32 uploadImagePitch = desc.type == core::TextureType::Volume ? imagePitch : 0u;
+
+  if (!needsStagingBlit && !forceStagingBlit) {
+    [metal_direct::mtlTexture(texture)
+        replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+          mipmapLevel:mipLevel
+                slice:slice
+            withBytes:normalized.data()
+          bytesPerRow:pitch
+        bytesPerImage:uploadImagePitch];
+    return result;
+  }
+
+  if (isManagedDiscrete) {
+    perf::countManagedTextureUploadBlit(byteCount);
+  }
+  id<MTLTexture> destMtlTex = metal_direct::mtlTexture(texture);
+  metal_base::TextureDesc stagingInfo{};
+  stagingInfo.type = desc.type == core::TextureType::Volume ? metal_base::TextureType::Type3D
+                                                            : metal_base::TextureType::Type2D;
+  stagingInfo.pixel_format = static_cast<metal_base::PixelFormat>([destMtlTex pixelFormat]);
+  stagingInfo.width = mipWidth;
+  stagingInfo.height = mipHeight;
+  stagingInfo.depth = mipDepth;
+  stagingInfo.mipmap_level_count = 1;
+  stagingInfo.sample_count = 1;
+  stagingInfo.array_length = 1;
+  stagingInfo.options = static_cast<metal_base::ResourceOptions>(
+      metal_base::ResourceOptions::StorageModeShared |
+      metal_base::ResourceOptions::HazardTrackingModeUntracked);
+  stagingInfo.usage = metal_base::TextureUsage::ShaderRead;
+  auto stagingTexture = metal_direct::newTextureDirect(device, stagingInfo);
+  if (!stagingTexture) {
+    return result;
+  }
+  id<MTLTexture> stagingMtlTex =
+      metal_direct::mtlTexture(metal_base::MtlTextureRef{stagingTexture.handle});
+  if (dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug)) {
+    @autoreleasepool {
+      [stagingMtlTex
+          setLabel:[NSString stringWithFormat:@"pool_staging_h0x%llx_l%u_%ux%u",
+                                              static_cast<unsigned long long>(textureRef.handle),
+                                              mipLevel, mipWidth, mipHeight]];
+    }
+  }
+  {
+    [stagingMtlTex replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
+                     mipmapLevel:0
+                           slice:0
+                       withBytes:normalized.data()
+                     bytesPerRow:pitch
+                   bytesPerImage:uploadImagePitch];
+  }
+  StagingCopy out;
+  out.stagingTexture = std::move(stagingTexture);
+  out.destTexture = textureRef;
+  // TLA+: ResourceLifetime!StageInitializerUpload / NoUseAfterFree.
+  // The initializer upload is outside the chunk seqId timeline, so its
+  // retained destination is the production owner represented by
+  // initializerState = "Pending" in the model.
+  DXMT9_ASSERT(lifetime::pendingInitializerReferenceSafe(true, out.destTexture.handle != 0));
+  out.mipLevel = mipLevel;
+  out.slice = slice;
+  out.width = mipWidth;
+  out.height = mipHeight;
+  out.depth = mipDepth;
+  out.destIsHeapBacked = isHeapBacked;
+  out.destHeap = heap;
+  result.staging = std::move(out);
+  return result;
+}
+
+std::optional<Pool::StagingCopy> Pool::stageTextureUpload(
+    metal_base::MtlDeviceRef device, core::TextureHandle handle, u32 level, u32 width, u32 height,
+    u32 depth, u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount) {
+  return stageTextureUploadWithOutcome(device, handle, level, width, height, depth, pitch,
+                                       slicePitch, bytes, byteCount)
+      .staging;
+}
+
+void Pool::markTextureUse(core::Handle handle, u64 seqId) {
+  if (!handle) return;
+  textureArena_.updateMetadataShared(
+      handle.value, [seqId](TextureRecord& rec) { rec.lastUsedSeqId.stampUpper(seqId); });
+}
+
+void Pool::markSurfaceUse(core::Handle handle, u64 seqId) {
+  if (!handle) return;
+  core::Handle aliasTex{};
+  surfaceArena_.updateMetadataShared(handle.value, [seqId, &aliasTex](SurfaceRecord& rec) {
+    rec.lastUsedSeqId.stampUpper(seqId);
+    aliasTex = rec.aliasTexture;
+  });
+  if (aliasTex) {
+    markTextureUse(aliasTex, seqId);
+  }
+}
+
+u64 Pool::textureLastUsedSeqId(core::Handle handle) const noexcept {
+  if (!handle) return 0;
+  u64 seq = 0;
+  textureArena_.inspect(handle.value,
+                        [&seq](const TextureRecord& rec) { seq = rec.lastUsedSeqId; });
+  return seq;
+}
+
+u64 Pool::surfaceLastUsedSeqId(core::Handle handle) const noexcept {
+  if (!handle) return 0;
+  u64 seq = 0;
+  core::Handle aliasTex{};
+  surfaceArena_.inspect(handle.value, [&seq, &aliasTex](const SurfaceRecord& rec) {
+    seq = rec.lastUsedSeqId;
+    aliasTex = rec.aliasTexture;
+  });
+  return aliasTex ? std::max(seq, textureLastUsedSeqId(aliasTex)) : seq;
+}
+
+void Pool::markTextureUsesBatch(std::span<const core::Handle> handles, u64 seqId) {
+  textureArena_.updateManyMetadataShared(
+      handles, [seqId](TextureRecord& rec) { rec.lastUsedSeqId.stampUpper(seqId); });
+}
+
+void Pool::markSurfaceUsesBatch(std::span<const core::Handle> handles, u64 seqId) {
+  if (handles.empty()) {
+    return;
+  }
+  std::array<core::Handle, 64> stackAliases{};
+  std::size_t stackCount = 0u;
+  std::vector<core::Handle> overflowAliases;
+  surfaceArena_.updateManyMetadataShared(
+      handles, [seqId, &stackAliases, &stackCount, &overflowAliases](SurfaceRecord& rec) {
+        rec.lastUsedSeqId.stampUpper(seqId);
+        if (rec.aliasTexture) {
+          if (stackCount < stackAliases.size()) {
+            stackAliases[stackCount++] = rec.aliasTexture;
+          } else {
+            overflowAliases.push_back(rec.aliasTexture);
+          }
+        }
+      });
+  if (stackCount != 0u) {
+    markTextureUsesBatch({stackAliases.data(), stackCount}, seqId);
+  }
+  if (!overflowAliases.empty()) {
+    markTextureUsesBatch(overflowAliases, seqId);
+  }
+}
+
+}  // namespace dxmt9::resources
