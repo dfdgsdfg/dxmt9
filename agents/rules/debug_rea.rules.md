@@ -146,7 +146,9 @@ version rather than assuming that upstream main matches the package.
   Preserve the [license/reference policy](codebase_conventions.rules.md):
   target pseudocode is evidence, not MIT-compatible implementation source.
 
-For runtime follow-up, use [cputrace](../skills/cputrace/SKILL.md) or
+For fast Tier 1 PE/vtable probing before starting a full decompiler session,
+use [binprobe](../skills/binprobe/SKILL.md). For runtime follow-up, use
+[cputrace](../skills/cputrace/SKILL.md) or
 [gputrace](../skills/gputrace/SKILL.md). Follow
 [Perfetto rules](trace_perfetto.rules.md) for event joins and
 [Instruments rules](trace_instruments.rules.md) for native/guest attribution limits.
