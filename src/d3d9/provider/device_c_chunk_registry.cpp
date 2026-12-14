@@ -307,60 +307,6 @@ int32_t copyWireIdentity(Object* object, std::uint32_t expectedKind, D9CWireObje
 
 }  // namespace
 
-extern "C" int32_t dxmt9c_device_negotiate_command_chunk(D9CDevice* device,
-                                                         D9CCommandChunkNegotiation* negotiation) {
-  DXMT9_DRAIN_OR_RETURN(device, "dxmt9c_device_negotiate_command_chunk");
-  if (!device || !negotiation) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-
-  const auto peSupportedVersions = negotiation->peSupportedVersions;
-  const auto pePreferredVersion = negotiation->pePreferredVersion;
-  const auto peSupportedTransports = negotiation->peSupportedTransports;
-  const auto pePreferredTransport = negotiation->pePreferredTransport;
-  negotiation->unixSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
-  negotiation->selectedVersion = 0u;
-  negotiation->unixSupportedTransports = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
-  negotiation->selectedTransport = 0u;
-
-  if (device->commandChunkNegotiated &&
-      (device->commandChunkPeSupportedVersions != peSupportedVersions ||
-       device->commandChunkPePreferredVersion != pePreferredVersion ||
-       device->commandChunkPeSupportedTransports != peSupportedTransports ||
-       device->commandChunkPePreferredTransport != pePreferredTransport)) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-
-  const auto common = peSupportedVersions & negotiation->unixSupportedVersions;
-  if (pePreferredVersion != D9C_COMMAND_CHUNK_VERSION ||
-      (common & D9C_COMMAND_CHUNK_CAP_CURRENT) == 0u) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-
-  negotiation->selectedVersion = D9C_COMMAND_CHUNK_VERSION;
-  const auto transportCommon = peSupportedTransports & negotiation->unixSupportedTransports;
-  const auto preferred = pePreferredTransport;
-  if (preferred != 0u && (preferred & transportCommon) == 0u) {
-    negotiation->selectedTransport = 0u;
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  const auto selected = preferred != 0u ? preferred : D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
-  if (selected != D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS) {
-    negotiation->selectedTransport = 0u;
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  negotiation->selectedTransport = selected;
-  if (!device->commandChunkNegotiated) {
-    device->commandChunkNegotiated = true;
-    device->commandChunkPeSupportedVersions = peSupportedVersions;
-    device->commandChunkPePreferredVersion = pePreferredVersion;
-    device->commandChunkPeSupportedTransports = peSupportedTransports;
-    device->commandChunkPePreferredTransport = pePreferredTransport;
-  }
-  device->commandChunkTransport = selected;
-  return dxmt9::core::D3D_OK;
-}
-
 extern "C" int32_t dxmt9c_texture_get_wire_identity(D9CTexture* texture,
                                                     D9CWireObjectIdentity* out) {
   DXMT9_TERMINAL_OR_RETURN(texture);

@@ -148,7 +148,6 @@ void testSegmentedDeferredChunkPreparesInStreamUpload() {
   }());
   require(dev != nullptr, "device creation succeeded");
   require(dev->sharedUploadRing != nullptr, "sharedUploadRing allocated");
-  dev->commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
 
   // D3DPOOL_DEFAULT (0), D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY (0x208)
   D9CBuffer* buf = dxmt9c_device_create_vertex_buffer_shared(dev, 64u, 0x208u, 0u, 0u, nullptr);

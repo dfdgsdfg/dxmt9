@@ -191,12 +191,6 @@ struct Fixture {
                                                                                         : nullptr;
     }());
     check(device && device->directWireEnabled, "device with DirectWire");
-    D9CCommandChunkNegotiation negotiation{};
-    negotiation.peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT;
-    negotiation.pePreferredVersion = 2;
-    negotiation.peSupportedTransports = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
-    negotiation.pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
-    check(dxmt9c_device_negotiate_command_chunk(device, &negotiation) == 0, "negotiate chunk");
     target = dxmt9c_device_get_render_target(device, 0);
     copyDst =
         dxmt9c_device_create_render_target(device, kSize, kSize, kD3DFmtA8R8G8B8, 0, 0, 0, nullptr);

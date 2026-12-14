@@ -123,11 +123,14 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
     return true;
   };
   auto split = [&](bool more, bool passBoundary) {
+    if (__builtin_expect(options.midChunkPolicy == MidChunkCommitPolicy::Off, 1) || !more) {
+      return true;
+    }
     const bool perPass = options.midChunkPolicy == MidChunkCommitPolicy::PerRenderPass &&
                          passBoundary && result.committedSubCbs < options.midChunkCap;
     const bool perN = options.midChunkPolicy == MidChunkCommitPolicy::PerNRecords &&
                       options.midChunkCap && recordsInWindow >= options.midChunkCap;
-    if (!more || (!perPass && !perN)) return true;
+    if (!perPass && !perN) return true;
     close();
     if (!flushClear()) return false;
     if (!ops.commitSubCommandBuffer(false, chunk.chunkSeqId, false, 0)) return false;

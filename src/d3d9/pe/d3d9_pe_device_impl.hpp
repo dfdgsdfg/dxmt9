@@ -1001,9 +1001,9 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
       clearSemanticRecordInput();
       return D3DERR_DEVICELOST;
     }
-    if (!recorderState_.commandChunkNegotiated || bytes == 0u || bytes > 0xffffffffull) {
+    if (!dev_ || bytes == 0u || bytes > 0xffffffffull) {
       clearSemanticRecordInput();
-      return recorderState_.commandChunkNegotiated ? D3DERR_INVALIDCALL : D3DERR_NOTAVAILABLE;
+      return dev_ ? D3DERR_INVALIDCALL : D3DERR_NOTAVAILABLE;
     }
     auto* const semanticOwner = semanticBatchOwner();
     // The all-family owner is the sole production transaction. A missing
@@ -1357,7 +1357,7 @@ public:
     D9CRect cs{}, cd{};
     if (src) cs = toR(*src);
     if (dst) cd = toR(*dst);
-    if (dirty != nullptr || !recorderState_.commandChunkNegotiated) {
+    if (dirty != nullptr || !dev_) {
       const HRESULT flushHr = flushPeRecorder(PeRecorderFlushReason::Present);
       if (FAILED(flushHr)) return flushHr;
       return hr32(dxmt9c_device_present(dev_, src ? &cs : nullptr, dst ? &cd : nullptr,

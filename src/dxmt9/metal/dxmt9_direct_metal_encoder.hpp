@@ -81,8 +81,8 @@ struct PassLoweringStats {
 };
 
 struct DirectEncodeChunkOptions {
-  MidChunkCommitPolicy midChunkPolicy = MidChunkCommitPolicy::PerRenderPass;
-  std::uint32_t midChunkCap = 4;
+  MidChunkCommitPolicy midChunkPolicy = MidChunkCommitPolicy::Off;
+  std::uint32_t midChunkCap = 0;
   // R-BACK-45.13: caller caches observer gates once at chunk entry. No runtime
   // polling, diagnostic payload construction, or signpost entry per draw when off.
   bool countersEnabled = false;

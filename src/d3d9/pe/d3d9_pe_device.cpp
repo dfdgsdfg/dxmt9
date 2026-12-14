@@ -11,17 +11,17 @@
 
 #if defined(_WIN64)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              19696 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              19688 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // Canonical artifact pins consumed by audit_d3d9_pe_abi_codegen.py. Keep the
 // expanded values beside the ownership-relative expression above so a change
 // to the transaction owner requires both PE ABI surfaces to be reviewed.
-static_assert(sizeof(D3D9DeviceImpl) == 19872);
+static_assert(sizeof(D3D9DeviceImpl) == 19864);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #elif defined(_WIN32)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              18696 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              18688 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // No serialized or COM-vtable layout is affected.
-static_assert(sizeof(D3D9DeviceImpl) == 18816);
+static_assert(sizeof(D3D9DeviceImpl) == 18808);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #endif
 
@@ -1789,7 +1789,7 @@ HRESULT D3D9DeviceImpl::AppendQueryIssueForChild(std::uint32_t flags,
 }
 
 bool D3D9DeviceImpl::commandChunkReady() const noexcept {
-  return recorderState_.commandChunkNegotiated && semanticRecorderState_ && semanticBatchOwner() &&
+  return dev_ != nullptr && semanticRecorderState_ && semanticBatchOwner() &&
          semanticBatchOwner()->constructionSucceeded();
 }
 

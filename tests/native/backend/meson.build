@@ -201,16 +201,6 @@ present_acquire_policy_spec = executable(
 test('dxmt9-present-acquire-policy-spec', present_acquire_policy_spec,
      env: dxmt9_native_test_env)
 
-drawable_token_spec = executable(
-  'dxmt9-drawable-token-spec',
-  'drawable_token_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-drawable-token-spec', drawable_token_spec,
-     env: dxmt9_native_test_env)
-
 present_boundary_policy_spec = executable(
   'dxmt9-present-boundary-policy-spec',
   'present_boundary_policy_spec.cpp',

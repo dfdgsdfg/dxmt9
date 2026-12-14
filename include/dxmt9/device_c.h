@@ -382,9 +382,7 @@ enum {
 #define D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX 0xffffffffu
 #define D9C_COMMAND_CHUNK_RECORD_FLAG_NONE 0u
 #define D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT 0x00000001u
-#define D9C_COMMAND_CHUNK_CAP_CURRENT 0x00000002u
 #define D9C_COMMAND_CHUNK_DEFAULT_WIRE_VERSION 2u
-#define D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS 0x00000001u
 #define D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES (32u * 1024u * 1024u)
 
 #define D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE 0u
@@ -567,36 +565,6 @@ typedef struct D9CSharedCommandRingHeader {
   uint64_t padCompletion[14];
   D9CSharedCommandSlotMeta slots[D9C_SHARED_COMMAND_RING_SLOTS];
 } D9CSharedCommandRingHeader;
-
-/* One-time per-device PE/unix command-chunk negotiation. Each side fills its
- * supported/preferred pair for the canonical wire version and independently
- * for transport. A forced preference must be selected exactly or device
- * initialization fails; no device changes grammar after this exchange. */
-typedef struct D9CCommandChunkNegotiation {
-  uint32_t peSupportedVersions;
-  uint32_t pePreferredVersion;
-  uint32_t unixSupportedVersions;
-  uint32_t selectedVersion;
-  /* Transport negotiation is independent from canonical wire-version
-   * negotiation. These slots keep the 32-byte D9C V2 negotiation struct layout
-   * stable across ABI revisions. */
-  union {
-    uint32_t peSupportedTransports;
-    uint32_t reserved0;
-  };
-  union {
-    uint32_t pePreferredTransport;
-    uint32_t reserved1;
-  };
-  union {
-    uint32_t unixSupportedTransports;
-    uint32_t reserved2;
-  };
-  union {
-    uint32_t selectedTransport;
-    uint32_t reserved3;
-  };
-} D9CCommandChunkNegotiation;
 
 typedef struct D9CCommandChunkWireSectionDesc {
   uint16_t kind;
@@ -1111,8 +1079,6 @@ DXMT9_NODISCARD int32_t dxmt9c_factory_create_device2(D9CFactory*, uint32_t adap
 
 uint32_t dxmt9c_device_release(D9CDevice*);
 
-DXMT9_NODISCARD int32_t dxmt9c_device_negotiate_command_chunk(D9CDevice*,
-                                                              D9CCommandChunkNegotiation*);
 DXMT9_NODISCARD int32_t dxmt9c_device_get_shared_progress(D9CDevice*, uint64_t* outAddress);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_get_caps(D9CDevice*, D9CCaps* out);
@@ -1139,10 +1105,6 @@ DXMT9_NODISCARD int32_t dxmt9c_device_commit_chunk(D9CDevice*, const D9CCommandC
 DXMT9_NODISCARD int32_t
 dxmt9c_device_commit_shared_command_slot(D9CDevice*, uint32_t slotIndex, uint32_t wireBytes,
                                          const D9CCommandChunkProducerIdentity* producerIdentity);
-DXMT9_NODISCARD int32_t dxmt9c_device_upload_buffer_ranges(D9CDevice*,
-                                                           const D9CBufferRangeUpload* ranges,
-                                                           uint32_t rangeCount, const void* data,
-                                                           uint32_t dataBytes);
 DXMT9_NODISCARD int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice*,
                                                                 const D9CBufferRangeUpload* ranges,
                                                                 uint32_t rangeCount,

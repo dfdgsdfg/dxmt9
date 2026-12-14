@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "present_wsi_tokens_abi.h"
 
-#include "present/dxmt9_drawable_token_state.hpp"
 #include "present/dxmt9_present_policy.hpp"
 
 #include <algorithm>
@@ -67,16 +66,6 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiComma
                                                       size_t count) {
   Dxmt9PresentWsiResult res{};
 
-  // Pre-allocate token pool outside the measured zero-alloc region.
-  constexpr size_t kTokenPoolSize = 32u;
-  std::array<std::shared_ptr<uint64_t>, kTokenPoolSize> tokenPool{};
-  for (size_t t = 0; t < kTokenPoolSize; ++t) {
-    tokenPool[t] = std::make_shared<uint64_t>(0u);
-  }
-  size_t nextTokenIdx = 0u;
-
-  std::array<dxmt9::detail::SingleUseTokenSlot<uint64_t>, kNumSlots> tokenSlots{};
-  std::array<bool, kNumSlots> tokenReady{};
   std::array<PresenterSlot, kNumSlots> presenters{};
   std::array<uint64_t, kMaxStaleHistory> staleIds{};
   size_t staleCount = 0u;
@@ -191,44 +180,9 @@ Dxmt9PresentWsiResult dxmt9_ephyra_present_wsi_tokens(const Dxmt9PresentWsiComma
         res.policy_checks += 1u;
         break;
       }
-      case 2u: {
-        // Stash token in SingleUseTokenSlot (no overwrite!)
-        if (cmd.slot >= kNumSlots) return fail(1u, i);
-        auto& slot = tokenSlots[cmd.slot];
-        auto tok = tokenPool[nextTokenIdx % kTokenPoolSize];
-        const bool wasOccupied = slot.occupied();
-        const bool stashed = slot.stash(tok);
-        if (stashed == wasOccupied) return fail(4u, i);
-        if (stashed) {
-          *tok = static_cast<uint64_t>(i + 1u);
-          tokenReady[cmd.slot] = false;
-          ++nextTokenIdx;
-          res.token_stashes += 1u;
-        }
-        // Null stash must always fail
-        if (slot.stash(std::shared_ptr<uint64_t>{})) return fail(4u, i);
-        break;
-      }
+      case 2u:
       case 3u: {
-        // Take token & exercise single-use drawableTokenMayFulfill
-        if (cmd.slot >= kNumSlots) return fail(1u, i);
-        auto& slot = tokenSlots[cmd.slot];
-        const bool hadTok = slot.occupied();
-        auto taken = slot.take();
-        if (static_cast<bool>(taken) != hadTok || slot.occupied()) {
-          return fail(4u, i);
-        }
-        if (taken) {
-          // Second take returns empty
-          if (slot.take()) return fail(4u, i);
-          const bool canFulfill0 = dxmt9::detail::drawableTokenMayFulfill(tokenReady[cmd.slot]);
-          if (!canFulfill0) return fail(4u, i);
-          tokenReady[cmd.slot] = true;
-          const bool canFulfill1 = dxmt9::detail::drawableTokenMayFulfill(tokenReady[cmd.slot]);
-          if (canFulfill1) return fail(4u, i);
-          res.token_takes += 1u;
-          res.token_fulfills += 1u;
-        }
+        // Legacy DrawableToken opcodes retired; treat as no-op for seed stability.
         break;
       }
       case 4u: {

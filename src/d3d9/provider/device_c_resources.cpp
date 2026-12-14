@@ -2154,68 +2154,6 @@ bool prepareSharedUploadRingChunkBatchForIngress(
 
 }  // namespace dxmt9::d3d9
 
-extern "C" int32_t dxmt9c_device_upload_buffer_ranges(D9CDevice* device,
-                                                      const D9CBufferRangeUpload* ranges,
-                                                      uint32_t rangeCount, const void* data,
-                                                      uint32_t dataBytes) {
-  DXMT9_TERMINAL_OR_RETURN(device);
-  if (!device) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  {
-    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(device, true);
-    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
-  }
-  if (rangeCount == 0u) {
-    return dxmt9::core::D3D_OK;
-  }
-  if (!ranges || (dataBytes != 0u && !data)) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  const auto upper = device->dev().upperDevice();
-  if (!upper) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  const bool perfEnabled = dxmt9::perf::enabled();
-  const auto start =
-      perfEnabled ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-  constexpr std::size_t kStackCap = 64u;
-  std::array<void*, kStackCap> stackObjects{};
-  std::array<dxmt9::core::BufferRangeUploadSpec, kStackCap> stackSpecs{};
-  std::vector<void*> heapObjects;
-  std::vector<dxmt9::core::BufferRangeUploadSpec> heapSpecs;
-  std::span<void*> objectsSpan;
-  std::span<dxmt9::core::BufferRangeUploadSpec> specsSpan;
-  if (rangeCount <= kStackCap) {
-    objectsSpan = std::span<void*>(stackObjects.data(), rangeCount);
-    specsSpan = std::span<dxmt9::core::BufferRangeUploadSpec>(stackSpecs.data(), rangeCount);
-  } else {
-    heapObjects.resize(rangeCount);
-    heapSpecs.resize(rangeCount);
-    objectsSpan = heapObjects;
-    specsSpan = heapSpecs;
-  }
-  std::uint64_t totalBytes = 0u;
-  if (!resolveBufferRangeUploadSpecs(device, ranges, rangeCount, dataBytes, data != nullptr,
-                                     objectsSpan, specsSpan, totalBytes)) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  const auto* byteData = static_cast<const std::uint8_t*>(data);
-  const std::span<const std::uint8_t> dataSpan(byteData,
-                                               byteData ? static_cast<std::size_t>(dataBytes) : 0u);
-  if (!upper->uploadBufferDataRanges(specsSpan, dataSpan)) {
-    return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  if (perfEnabled) {
-    const auto elapsedNs =
-        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                       std::chrono::steady_clock::now() - start)
-                                       .count());
-    dxmt9::perf::countD3D9BufferUploadRange(elapsedNs, totalBytes, false);
-  }
-  return dxmt9::core::D3D_OK;
-}
-
 extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
                                                            const D9CBufferRangeUpload* ranges,
                                                            uint32_t rangeCount,

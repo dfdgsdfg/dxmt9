@@ -359,8 +359,6 @@ void testLiveMetal4Oracles() {
   D9CDevice* dev = nullptr;
   require(dxmt9c_factory_create_device2(fac, 0u, &pp, 0x40u, nullptr, &dev) == 0 && dev != nullptr,
           "device created");
-  dev->commandChunkNegotiated = true;
-  dev->commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
   require(dev->coreDev && dev->coreDev->upperDevice(), "upperDevice available");
   auto* queue = &dev->coreDev->upperDevice()->queue();
   require(queue != nullptr, "Metal CommandQueue available");

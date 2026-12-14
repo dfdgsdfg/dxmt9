@@ -1158,7 +1158,6 @@ std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
           : (0x5350465348454453ull ^
              ((context.sampleCount > 1u && context.multisampleMaskActive) ? (1ull << 32) : 0ull));
   module.hash = bytecodeHash ^ stageSalt;
-  module.words.reserve(bytes.size() / sizeof(u32));
   module.stage = vertex ? D3DShaderStage::Vertex : D3DShaderStage::Pixel;
 
   // Validate declaration methods eagerly. All D3DDECLUSAGE values 0..13 are
@@ -1180,7 +1179,6 @@ std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
   };
 
   const u32 versionToken = readWord(0);
-  module.words.push_back(versionToken);
   const u32 shaderType = versionToken >> 16;
   if (shaderType == 0xfffeu) {
     module.stage = D3DShaderStage::Vertex;
@@ -1201,7 +1199,6 @@ std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
   size_t offset = sizeof(u32);
   while (offset < bytes.size()) {
     const u32 token = readWord(offset);
-    module.words.push_back(token);
     offset += sizeof(u32);
 
     const u32 opcode = token & 0xffffu;
@@ -1280,7 +1277,6 @@ std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
       }
       const u32 operandToken = readWord(offset);
       offset += sizeof(u32);
-      module.words.push_back(operandToken);
       instruction.operands.push_back(operandToken);
       if (operandIsRegister(opcode, i)) {
         // Validate register kind eagerly via std::expected so TEMPFLOAT16 /
@@ -1295,7 +1291,6 @@ std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
           }
           const u32 relAddrToken = readWord(offset);
           offset += sizeof(u32);
-          module.words.push_back(relAddrToken);
           instruction.relAddrTokens[i] = relAddrToken;
         }
       }

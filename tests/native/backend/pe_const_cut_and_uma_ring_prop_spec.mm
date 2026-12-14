@@ -465,8 +465,6 @@ void testLiveMetal4UmaConstRingGpuOracle() {
       "sharedConstRing must expose GPU-visible MTLBuffer handle and gpuAddress");
   require((dev->sharedQueueProgress->sharedFlags & D9C_SHARED_PROGRESS_FLAG_CONST_RING) != 0u,
           "D9C_SHARED_PROGRESS_FLAG_CONST_RING must be advertised");
-  dev->commandChunkNegotiated = true;
-  dev->commandChunkTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS;
 
   // Verify CPU write into sharedConstRing->data aliases GPU MTLBuffer zero-copy.
   {

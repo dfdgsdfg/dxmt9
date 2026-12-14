@@ -13,8 +13,6 @@
 #include <type_traits>
 #include <thread>
 
-extern "C" int32_t dxmt9c_device_negotiate_command_chunk(D9CDevice*, D9CCommandChunkNegotiation*);
-
 namespace census_allocation_probe {
 thread_local bool enabled = false;
 thread_local std::size_t failAfter = 0;
@@ -275,71 +273,6 @@ void testBoundedCensus() {
         "invalid census inputs reject");
 }
 
-void testPerDeviceVersionNegotiation() {
-  D9CDevice legacyDevice(nullptr);
-  D9CCommandChunkNegotiation legacy{
-      .peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT,
-      .pePreferredVersion = D9C_COMMAND_CHUNK_VERSION,
-  };
-  check(dxmt9c_device_negotiate_command_chunk(&legacyDevice, &legacy) == 0 &&
-            legacy.selectedVersion == D9C_COMMAND_CHUNK_VERSION &&
-            legacy.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS &&
-            legacyDevice.commandChunkTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS,
-        "zeroed legacy transport slots negotiate contiguous compatibility");
-
-  D9CDevice deviceStorage(nullptr);
-  auto* device = &deviceStorage;
-  static_assert(D9C_COMMAND_CHUNK_DEFAULT_WIRE_VERSION == D9C_COMMAND_CHUNK_VERSION);
-  D9CCommandChunkNegotiation automatic{
-      .peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT,
-      .pePreferredVersion = D9C_COMMAND_CHUNK_DEFAULT_WIRE_VERSION,
-      .peSupportedTransports = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS,
-      .pePreferredTransport = D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS,
-  };
-  check(dxmt9c_device_negotiate_command_chunk(device, &automatic) == 0 &&
-            automatic.unixSupportedVersions == D9C_COMMAND_CHUNK_CAP_CURRENT &&
-            automatic.selectedVersion == D9C_COMMAND_CHUNK_VERSION &&
-            automatic.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS &&
-            device->commandChunkNegotiated,
-        "canonical peers negotiate wire version 2 and contiguous transport");
-
-  auto repeated = automatic;
-  repeated.unixSupportedVersions = 0u;
-  repeated.selectedVersion = 0u;
-  repeated.unixSupportedTransports = 0u;
-  repeated.selectedTransport = 0u;
-  check(dxmt9c_device_negotiate_command_chunk(device, &repeated) == 0 &&
-            repeated.selectedVersion == D9C_COMMAND_CHUNK_VERSION &&
-            repeated.selectedTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS,
-        "identical negotiation is idempotent");
-
-  D9CCommandChunkNegotiation versionOne{
-      .peSupportedVersions = 0x00000001u,
-      .pePreferredVersion = 1u,
-  };
-  check(dxmt9c_device_negotiate_command_chunk(device, &versionOne) < 0 &&
-            versionOne.unixSupportedVersions == D9C_COMMAND_CHUNK_CAP_CURRENT &&
-            versionOne.selectedVersion == 0u,
-        "numeric wire version 1 is rejected");
-
-  auto changedTransport = automatic;
-  changedTransport.pePreferredTransport = 0x00000002u;
-  changedTransport.selectedVersion = 0u;
-  changedTransport.selectedTransport = 0u;
-  check(dxmt9c_device_negotiate_command_chunk(device, &changedTransport) < 0 &&
-            changedTransport.selectedVersion == 0u && changedTransport.selectedTransport == 0u &&
-            device->commandChunkTransport == D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS,
-        "a second negotiation cannot mutate the latched transport");
-
-  D9CCommandChunkNegotiation unsupported{
-      .peSupportedVersions = 0x00000004u,
-      .pePreferredVersion = 3u,
-  };
-  check(dxmt9c_device_negotiate_command_chunk(device, &unsupported) < 0 &&
-            unsupported.selectedVersion == 0u,
-        "unsupported numeric wire version rejects without fallback");
-}
-
 }  // namespace
 
 int main() {
@@ -351,7 +284,6 @@ int main() {
     testCrossDeviceIdentityAndConcurrentErase();
     testGenerationWrapRetiresSlot();
     testBoundedCensus();
-    testPerDeviceVersionNegotiation();
   } catch (const TestFailure& error) {
     std::cerr << "chunk_record_registry_spec failed: " << error.what() << '\n';
     return EXIT_FAILURE;

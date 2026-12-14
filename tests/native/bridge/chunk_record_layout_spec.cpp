@@ -18,10 +18,8 @@ static_assert(isWirePod<D9CCommandChunkWireSectionDesc>);
 static_assert(isWirePod<D9CCommandChunkWireDrawHeader>);
 static_assert(isWirePod<D9CCommandChunk>);
 static_assert(isWirePod<D9CWireObjectIdentity>);
-static_assert(isWirePod<D9CCommandChunkNegotiation>);
 static_assert(D9C_COMMAND_CHUNK_VERSION == 2u);
 static_assert(D9C_COMMAND_CHUNK_WIRE_VERSION == 2u);
-static_assert(D9C_COMMAND_CHUNK_CAP_CURRENT == 0x00000002u);
 
 static_assert(sizeof(D9CCommandChunkWireHeader) == D9C_COMMAND_CHUNK_WIRE_HEADER_SIZE);
 static_assert(sizeof(D9CCommandChunkWireRecordHeader) == D9C_COMMAND_CHUNK_WIRE_RECORD_HEADER_SIZE);
@@ -30,8 +28,6 @@ static_assert(sizeof(D9CCommandChunkWireSectionDesc) == D9C_COMMAND_CHUNK_WIRE_S
 static_assert(sizeof(D9CCommandChunkWireDrawHeader) == D9C_COMMAND_CHUNK_WIRE_DRAW_HEADER_SIZE);
 static_assert(sizeof(D9CWireObjectIdentity) == 16u);
 static_assert(alignof(D9CWireObjectIdentity) == 8u);
-static_assert(sizeof(D9CCommandChunkNegotiation) == 32u);
-static_assert(alignof(D9CCommandChunkNegotiation) == 4u);
 static_assert(sizeof(D9CCommandChunk) == 56u);
 static_assert(alignof(D9CCommandChunk) == 8u);
 static_assert(offsetof(D9CCommandChunk, records) == 12u);

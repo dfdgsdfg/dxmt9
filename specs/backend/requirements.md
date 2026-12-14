@@ -670,7 +670,7 @@ of `1.0 / N` seconds using `dxmt9.frameLimiterMode = auto | metal | cpu` (defaul
   use monotonic high-precision CPU-side deadline pacing so arbitrary targets
   (such as `30`, `59`, `60`, or `72` on a 60 Hz or 120 Hz/ProMotion display)
   remain accurate for physics-locked D3D9 titles.
-Frame limiting must preserve `DrawableToken`, `PresentIdAba`, and
+Frame limiting must preserve `PresentIdAba` and
 `PresentFrameLatency` safety invariants and must never stall `Device::Reset` or
 device teardown.
 

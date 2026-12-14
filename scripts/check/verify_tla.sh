@@ -22,7 +22,6 @@ normal_models=(
   DirectWireEncodeLifecycle
   DirectWireStateRefinement
   DrawPsoIdentity
-  DrawableToken
   DynamicBufferStagedRingRefinement
   EncoderLifecycle
   LockScopeRefinement
@@ -99,10 +98,10 @@ normal_models=(
   PeHotPathDietAndInlineBind
 )
 
-expected_normal_count=87
+expected_normal_count=86
 expected_progress_count=4
 expected_counterexample_count=225
-expected_cfg_count=316
+expected_cfg_count=315
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress

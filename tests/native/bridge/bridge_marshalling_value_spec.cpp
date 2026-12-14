@@ -502,36 +502,13 @@ void testDecodeOpaqueRejectsMissingArgumentBlock() {
 }
 
 void testCommandChunkGeneratedArgumentLayouts() {
-  checkEq(sizeof(D9CCommandChunkNegotiation), std::size_t{32},
-          "transport negotiation remains 32 bytes");
-  checkEq(offsetof(D9CCommandChunkNegotiation, peSupportedTransports), std::size_t{16},
-          "PE transport capability offset");
-  checkEq(offsetof(D9CCommandChunkNegotiation, pePreferredTransport), std::size_t{20},
-          "PE transport preference offset");
-  checkEq(offsetof(D9CCommandChunkNegotiation, unixSupportedTransports), std::size_t{24},
-          "unix transport capability offset");
-  checkEq(offsetof(D9CCommandChunkNegotiation, selectedTransport), std::size_t{28},
-          "selected transport offset");
   checkEq(D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES, 32u * 1024u * 1024u,
           "shared aggregate wire bound");
-  checkEq(D9C_COMMAND_CHUNK_TRANSPORT_CONTIGUOUS, 1u, "contiguous transport capability bit");
 
-  checkPodArgShape<dxmt9::bridge::Args_dxmt9c_device_negotiate_command_chunk>(
-      "native canonical negotiation args", 24u, 8u);
-  checkPodArgShape<dxmt9::bridge::Args32_dxmt9c_device_negotiate_command_chunk>(
-      "wow64 canonical negotiation args", 12u, 4u);
   checkPodArgShape<dxmt9::bridge::Args_dxmt9c_texture_get_wire_identity>(
       "native canonical texture identity args", 24u, 8u);
   checkPodArgShape<dxmt9::bridge::Args32_dxmt9c_texture_get_wire_identity>(
       "wow64 canonical texture identity args", 12u, 4u);
-  D9CCommandChunkNegotiation negotiation{
-      .peSupportedVersions = D9C_COMMAND_CHUNK_CAP_CURRENT,
-      .pePreferredVersion = D9C_COMMAND_CHUNK_VERSION,
-  };
-  dxmt9::bridge::Args_dxmt9c_device_negotiate_command_chunk args{};
-  args.arg0 = reinterpret_cast<D9CDevice*>(std::uintptr_t{0x12340000u});
-  args.arg1 = &negotiation;
-  checkSamePtr(args.arg1, &negotiation, "native canonical negotiation preserves POD pointer");
 
   dxmt9::bridge::Args32_dxmt9c_texture_get_wire_identity wow64{};
   wow64.arg0 = 0x01020304u;

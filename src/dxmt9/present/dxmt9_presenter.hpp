@@ -10,7 +10,6 @@
 
 #include "dxmt9_present_policy.hpp"
 #include "dxmt9_presenter_macdrv.hpp"
-#include "dxmt9_drawable_token_state.hpp"
 #include "metal_base/dxmt9_metal4_recording.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
 #include "dxmt9/core.hpp"
@@ -198,23 +197,6 @@ BoundaryPolicy resolveBoundaryPolicy(const char* disableEnv, const char* deferre
 // `env` is the env-string to evaluate (caller-supplied for testability).
 // Returns true iff the string activates the disable.
 bool resolveDisableVsync(const char* env);
-
-class PresentDrawableToken {
-public:
-  PresentDrawableToken() = default;
-  explicit PresentDrawableToken(WMT::Reference<WMT::MetalDrawable> drawable)
-      : drawable_(std::move(drawable)), ready_(true) {}
-
-  void complete(WMT::Reference<WMT::MetalDrawable> drawable);
-  void fail();
-  WMT::MetalDrawable waitDrawable();
-
-private:
-  mutable std::mutex mutex_{};
-  std::condition_variable cv_{};
-  WMT::Reference<WMT::MetalDrawable> drawable_{};
-  bool ready_ = false;
-};
 
 class Presenter {
 public:

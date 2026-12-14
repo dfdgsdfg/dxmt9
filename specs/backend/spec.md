@@ -99,7 +99,7 @@ sequenceDiagram
   alt d3d9.maxFrameRate > 0 (cpu mode or non-divisor)
     P->>P: Sleep/yield to monotonic frame deadline (1/N s)
   end
-  P->>P: Acquire CAMetalLayer drawable (DrawableToken)
+  P->>P: Acquire CAMetalLayer drawable
   opt dxmt9.metalFxSpatial == True
     P->>P: Encode MTLFX spatial upscale -> drawable texture
   end
