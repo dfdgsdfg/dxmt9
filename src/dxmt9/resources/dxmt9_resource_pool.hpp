@@ -160,7 +160,7 @@
 #include "dxmt9_residency_set.hpp"
 #include "dxmt9_resource_lifetime.hpp"
 #include "perf/dxmt9_upload_arena_lock_diag.hpp"
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <array>
 #include <atomic>
@@ -183,22 +183,22 @@ namespace dxmt9 {
 // pool handle. Cross-process handle transport is intentionally kept out of
 // this layer; the PE/provider bridge owns the public opaque-handle policy.
 struct SharedBufferBacking {
-  WMT::Reference<WMT::Buffer> buffer;
+  metal_base::MtlBufferHandle buffer;
   void* contents = nullptr;
 };
 
 struct SharedTextureBacking {
-  WMT::Reference<WMT::Texture> texture;
-  WMT::Reference<WMT::Texture> shaderReadTexture;
-  WMT::Reference<WMT::Texture> srgbShaderReadTexture;
+  metal_base::MtlTextureHandle texture;
+  metal_base::MtlTextureHandle shaderReadTexture;
+  metal_base::MtlTextureHandle srgbShaderReadTexture;
   bool needsStagingBlit = false;
   bool isManagedDiscrete = false;
 };
 
 struct SharedSurfaceBacking {
-  WMT::Reference<WMT::Texture> texture;
-  WMT::Reference<WMT::Texture> srgbTexture;
-  WMT::Reference<WMT::Texture> resolveTexture;
+  metal_base::MtlTextureHandle texture;
+  metal_base::MtlTextureHandle srgbTexture;
+  metal_base::MtlTextureHandle resolveTexture;
 };
 
 }  // namespace dxmt9
@@ -310,7 +310,7 @@ struct AtomicAspectMask {
 };
 
 struct BufferRenameRingEntry {
-  WMT::Reference<WMT::Buffer> buffer;
+  metal_base::MtlBufferHandle buffer;
   void* contents = nullptr;  // shared-mode CPU pointer (already includes subOffset)
   u64 gpuAddress = 0;        // base MTLBuffer GPU address
   u64 subOffset = 0;         // byte offset inside `buffer` (non-zero for packed single-page slabs)
@@ -336,7 +336,7 @@ struct BufferRecord {
   // and diagnostic raw views returned by `findBuffer` are outside this lock
   // claim. Sequence watermarks are stamped through the arena update path.
   core::BufferDesc desc{};
-  WMT::Reference<WMT::Buffer> buffer;
+  metal_base::MtlBufferHandle buffer;
   void* contents = nullptr;  // CPU-mapped pointer (shared mode only)
   u64 gpuAddress = 0;
   u64 bufferSubOffset = 0;
@@ -349,12 +349,12 @@ struct BufferRecord {
   u64 contentRevision = 1;
   // R-BACK-14.* — heap-backed allocation tracking. When `isHeapBacked`
   // is true, `heap` is a non-owning view of the MTLHeap that owns this
-  // buffer; the WMT::Reference above still owns the suballocation. On
+  // buffer; the MtlBufferHandle above still owns the suballocation. On
   // record reclaim, Pool calls heapManager.releaseHeapMember(heap,
   // lastUsedSeqId) before dropping the reference so retire bookkeeping
   // sees the final use.
   bool isHeapBacked = false;
-  WMT::Heap heap{};
+  metal_base::MtlHeapRef heap{};
   // R-BACK-5.8 / 5.11 — Shared-buffer backing-version state.
   // `isDynamicRename` selects DEFAULT+DYNAMIC DISCARD rotation;
   // `isManagedVersioned` selects MANAGED writable-unlock rotation.
@@ -392,14 +392,14 @@ struct TextureRecord {
   // Keep that physical allocation fact out of TextureDesc: desc.levels is the
   // public subresource topology and is intentionally 1 for AUTOGEN.
   u32 physicalMipLevels = 1;
-  WMT::Reference<WMT::Texture> texture;
+  metal_base::MtlTextureHandle texture;
   // Some D3D9 formats store compact Metal R/RG data but sample with expanded
   // channels (luminance replication, float missing channels as one, XRGB alpha
   // as one). `shaderReadTexture` is an optional swizzled view used only for
   // shader binding; uploads, copies, and surface aliases keep using the storage
   // texture above.
-  WMT::Reference<WMT::Texture> shaderReadTexture;
-  WMT::Reference<WMT::Texture> srgbShaderReadTexture;
+  metal_base::MtlTextureHandle shaderReadTexture;
+  metal_base::MtlTextureHandle srgbShaderReadTexture;
   // R-BACK-5.7: storage-mode classification recorded at create time and
   // never updated. `needsStagingBlit` is true when CPU-side
   // `replaceRegion` is not the upload path (Private; or Managed on a
@@ -416,18 +416,19 @@ struct TextureRecord {
   // path (collapses N useResource calls into a single useHeap per
   // owning MTLHeap).
   bool isHeapBacked = false;
-  WMT::Heap heap{};
+  metal_base::MtlHeapRef heap{};
   u64 gpuResourceId = 0u;
   u64 shaderReadGpuResourceId = 0u;
   u64 srgbShaderReadGpuResourceId = 0u;
 };
 
-inline WMT::Texture textureForShaderRead(const TextureRecord& record, bool srgb = false) noexcept {
+inline metal_base::MtlTextureRef textureForShaderRead(const TextureRecord& record,
+                                                      bool srgb = false) noexcept {
   if (srgb && record.srgbShaderReadTexture) {
-    return WMT::Texture{record.srgbShaderReadTexture.handle};
+    return metal_base::MtlTextureRef{record.srgbShaderReadTexture.handle};
   }
-  return record.shaderReadTexture ? WMT::Texture{record.shaderReadTexture.handle}
-                                  : WMT::Texture{record.texture.handle};
+  return record.shaderReadTexture ? metal_base::MtlTextureRef{record.shaderReadTexture.handle}
+                                  : metal_base::MtlTextureRef{record.texture.handle};
 }
 
 inline u64 textureGpuResourceIdForShaderRead(const TextureRecord& record,
@@ -440,9 +441,9 @@ inline u64 textureGpuResourceIdForShaderRead(const TextureRecord& record,
 
 struct SurfaceRecord {
   core::SurfaceDesc desc{};
-  WMT::Reference<WMT::Texture> texture;
-  WMT::Reference<WMT::Texture> srgbTexture;
-  WMT::Reference<WMT::Texture> resolveTexture;
+  metal_base::MtlTextureHandle texture;
+  metal_base::MtlTextureHandle srgbTexture;
+  metal_base::MtlTextureHandle resolveTexture;
   core::TextureHandle aliasTexture{};
   u32 level = 0;
   u32 slice = 0;
@@ -1184,7 +1185,7 @@ struct Pool {
   // R-BACK-14.* — small-resource heap pooling. Owned by the pool so the
   // create/destroy paths can route eligible allocations through the heap
   // before falling back to direct allocation. Initialized once from
-  // CommandQueue::CommandQueue (init() snapshot of the same WMT::Device
+  // CommandQueue::CommandQueue (init() snapshot of the same metal_base::MtlDeviceRef
   // and hasUnifiedMemory_ probe used by the storage-mode selectors).
   HeapManager heapManager_{};
   HeapManager& heapManager() noexcept { return heapManager_; }
@@ -1231,7 +1232,7 @@ struct Pool {
   // other pools mirror into the active `contents` directly. Returns true if
   // the handle resolved. The buffer arena's unique lock serializes the
   // record mutation; the caller need not hold the queue mutex.
-  bool uploadBufferData(WMT::Device device, u64 handleValue, const std::uint8_t* bytes,
+  bool uploadBufferData(metal_base::MtlDeviceRef device, u64 handleValue, const std::uint8_t* bytes,
                         std::size_t byteCount, u64 completedSeqId);
 
   // Publish only the byte range written by a DEFAULT+DYNAMIC
@@ -1239,21 +1240,22 @@ struct Pool {
   // buffer extent before either the CPU shadow or the active Shared backing
   // is touched. The buffer arena's unique lock serializes the record
   // mutation; the caller need not hold the queue mutex.
-  bool uploadBufferDataRange(WMT::Device device, u64 handleValue, u64 offset,
+  bool uploadBufferDataRange(metal_base::MtlDeviceRef device, u64 handleValue, u64 offset,
                              const std::uint8_t* bytes, std::size_t byteCount, u64 completedSeqId);
-  bool uploadBufferDataRanges(WMT::Device device,
+  bool uploadBufferDataRanges(metal_base::MtlDeviceRef device,
                               std::span<const core::BufferRangeUploadSpec> ranges,
                               const std::uint8_t* data, std::size_t dataBytes,
                               u64 completedSeqId = 0u);
   bool prepareOffloadedBufferDataRanges(
-      WMT::Device device, std::span<const core::BufferRangeUploadSpec> ranges,
+      metal_base::MtlDeviceRef device, std::span<const core::BufferRangeUploadSpec> ranges,
       const std::uint8_t* ringData, std::size_t ringCapacity, u64 completedSeqId,
       std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
       std::uint64_t& outOffloadBytes,
       std::vector<direct_wire::DirectBufferUploadOverride>* outOverrides = nullptr,
       u64 replayToken = 0u);
   static constexpr u32 kDirectDynamicRingMaxSlabs = 16u;
-  bool enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u32 requestedSlabs,
+  bool enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 handleValue,
+                                     u32 requestedSlabs,
                                      std::array<void*, kDirectDynamicRingMaxSlabs>& outContents,
                                      u32& outSlabCount, u32& outSlabSize, u32& outActiveSlab);
 
@@ -1269,7 +1271,7 @@ struct Pool {
 
 private:
   bool uploadBufferDataRangesImpl(
-      WMT::Device device, std::span<const core::BufferRangeUploadSpec> ranges,
+      metal_base::MtlDeviceRef device, std::span<const core::BufferRangeUploadSpec> ranges,
       const std::uint8_t* data, std::size_t dataBytes, u64 completedSeqId,
       std::vector<direct_wire::DirectBufferUploadCopy>* outOffloadCopies,
       std::uint64_t* outOffloadBytes,
@@ -1302,7 +1304,7 @@ public:
   // the CPU pointer. MANAGED rotation is deliberately deferred to writable
   // unlock/upload (R-BACK-5.11), so mapping never mutates an in-flight
   // MANAGED backing.
-  void* finalizeBufferMap(WMT::Device device, core::BufferHandle handle, u32 flags,
+  void* finalizeBufferMap(metal_base::MtlDeviceRef device, core::BufferHandle handle, u32 flags,
                           u64 completedSeqId);
 
   // Zero-copy UMA D3DPOOL_MANAGED lock acquisition: returns the active
@@ -1310,27 +1312,28 @@ public:
   // and preserving untouched prefix/suffix bytes if the active backing is
   // currently in-flight or replay-resident, or selecting the partial GPU patch
   // path for small partial locks of large GPU-busy MANAGED buffers).
-  bool acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 offset, u64 size,
-                                   bool readOnly, u64 completedSeqId,
+  bool acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 handleValue, u64 offset,
+                                   u64 size, bool readOnly, u64 completedSeqId,
                                    DirectManagedUmaLockResult& out);
 
   // Prepares an ordered GPU partial-patch blit into the active backing of a
   // D3DPOOL_MANAGED buffer, retaining the active Metal buffer and incrementing
   // `pendingGpuPatchCounter` until the GPU CB completes.
   bool prepareManagedGpuPatch(u64 handleValue, u64 offset, u64 size,
-                              WMT::Reference<WMT::Buffer>& outBuffer, u64& outSubOffset,
+                              metal_base::MtlBufferHandle& outBuffer, u64& outSubOffset,
                               std::shared_ptr<std::atomic<u32>>& outPendingCounter);
 
   // Allocate a new buffer record (shared-mode WMT buffer + shadow).
   // Pool::Scratch / Pool::SystemMem skip the WMT allocation.
-  core::BufferHandle createBuffer(WMT::Device device, const core::BufferDesc& desc);
+  core::BufferHandle createBuffer(metal_base::MtlDeviceRef device, const core::BufferDesc& desc);
   bool exportSharedBuffer(core::BufferHandle handle, SharedBufferBacking& out) const;
   core::BufferHandle importSharedBuffer(const core::BufferDesc& desc,
                                         const SharedBufferBacking& backing);
 
   // Allocate a new texture record. WMT texture is created for non-system
   // pools; pixel format + storage mode derived from the device limits.
-  core::TextureHandle createTexture(WMT::Device device, const core::BackendLimits& limits,
+  core::TextureHandle createTexture(metal_base::MtlDeviceRef device,
+                                    const core::BackendLimits& limits,
                                     const core::TextureDesc& desc);
   bool exportSharedTexture(core::TextureHandle handle, SharedTextureBacking& out) const;
   core::TextureHandle importSharedTexture(const core::TextureDesc& desc,
@@ -1339,7 +1342,8 @@ public:
   // Allocate a new surface record (render target / depth-stencil attachment).
   // For MSAA surfaces (sampleCount > 1), also allocates a matching resolve
   // texture.
-  core::SurfaceHandle createSurface(WMT::Device device, const core::BackendLimits& limits,
+  core::SurfaceHandle createSurface(metal_base::MtlDeviceRef device,
+                                    const core::BackendLimits& limits,
                                     const core::SurfaceDesc& desc);
   bool exportSharedSurface(core::SurfaceHandle handle, SharedSurfaceBacking& out) const;
   core::SurfaceHandle importSharedSurface(const core::SurfaceDesc& desc,
@@ -1350,8 +1354,9 @@ public:
   // texture directly; otherwise a WMT texture view is created.
   core::SurfaceHandle createSurfaceForTexture(core::TextureHandle textureHandle, u32 level,
                                               const core::SurfaceDesc& desc);
-  bool promoteMemorylessSurfaceToPrivate(WMT::Device device, const core::BackendLimits& limits,
-                                         core::Handle handle, u64 retireSeqId);
+  bool promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
+                                         const core::BackendLimits& limits, core::Handle handle,
+                                         u64 retireSeqId);
   void setSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t mask) noexcept;
   void updateSurfaceUndefinedAspectMask(core::Handle handle, std::uint8_t clearBits,
                                         std::uint8_t setBits) noexcept;
@@ -1363,7 +1368,7 @@ public:
   // ResourceInitializer batches these across frames and commits them
   // behind a single SharedEvent signal before the next render chunk.
   struct StagingCopy {
-    WMT::Reference<WMT::Texture> stagingTexture;
+    metal_base::MtlTextureHandle stagingTexture;
     // RETAINED, and it must stay that way. A pending upload outlives the
     // caller's reference: staging does not bump the destination's
     // lastUsedSeqId, so gcArena's gate
@@ -1377,7 +1382,7 @@ public:
     // ENCODERS -- pending initializer uploads are not encoders, which is the
     // hole. Holding a reference here closes it without touching the seq-id
     // invariant. See specs/d3d9/gap.md 2026-08-02.
-    WMT::Reference<WMT::Texture> destTexture;
+    metal_base::MtlTextureHandle destTexture;
     u32 mipLevel = 0;
     u32 slice = 0;
     u32 width = 0;
@@ -1406,11 +1411,11 @@ public:
     bool destIsHeapBacked = false;
     bool isGenerateMipmaps = false;
     bool isZeroInitClear = false;
-    WMT::Reference<WMT::Heap> destHeap;
+    metal_base::MtlHeapHandle destHeap;
   };
   struct InlineTextureUploadTarget {
     core::TextureDesc desc{};
-    WMT::Reference<WMT::Texture> texture{};
+    metal_base::MtlTextureHandle texture{};
     u32 mipLevel = 0;
     u32 slice = 0;
     u64 lastUsedSeqId = 0;
@@ -1420,7 +1425,7 @@ public:
     bool needsStagingBlit = false;
     bool isManagedDiscrete = false;
     bool isHeapBacked = false;
-    WMT::Reference<WMT::Heap> heap{};
+    metal_base::MtlHeapHandle heap{};
   };
   InlineTextureUploadTarget inspectTextureForInlineUpload(core::TextureHandle handle,
                                                           u32 level) const;
@@ -1437,12 +1442,12 @@ public:
     bool handleInvalid = false;
   };
   TextureUploadStageResult stageTextureUploadWithOutcome(
-      WMT::Device device, core::TextureHandle handle, u32 level, u32 width, u32 height, u32 depth,
-      u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount,
+      metal_base::MtlDeviceRef device, core::TextureHandle handle, u32 level, u32 width, u32 height,
+      u32 depth, u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount,
       bool forceStagingBlit = false);
-  std::optional<StagingCopy> stageTextureUpload(WMT::Device device, core::TextureHandle handle,
-                                                u32 level, u32 width, u32 height, u32 depth,
-                                                u32 pitch, u32 slicePitch,
+  std::optional<StagingCopy> stageTextureUpload(metal_base::MtlDeviceRef device,
+                                                core::TextureHandle handle, u32 level, u32 width,
+                                                u32 height, u32 depth, u32 pitch, u32 slicePitch,
                                                 const std::uint8_t* bytes, std::size_t byteCount);
   bool readbackSharedTextureLevel(core::TextureHandle handle, u32 level, u32 width, u32 height,
                                   u32 depth, u32 pitch, u32 slicePitch, std::span<u8> dst) const;
@@ -1525,11 +1530,11 @@ public:
 
 private:
   struct RetiredTexture {
-    WMT::Reference<WMT::Texture> texture;
+    metal_base::MtlTextureHandle texture;
     u64 lastUsedSeqId = 0;
   };
   struct RetiredBuffer {
-    WMT::Reference<WMT::Buffer> buffer;
+    metal_base::MtlBufferHandle buffer;
     u64 lastUsedSeqId = 0;
     u64 lastReplaySeq = 0;
     bool removeResidency = false;

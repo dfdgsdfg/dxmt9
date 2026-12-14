@@ -468,7 +468,7 @@ void testSuite1VertexDescriptorAndStageIn() {
 // ---------------------------------------------------------------------------
 void testSuite2MemorylessAndLoadStoreActions() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
   core::BackendLimits limits{};
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -558,7 +558,7 @@ void testSuite2MemorylessAndLoadStoreActions() {
 // ---------------------------------------------------------------------------
 void testSuite3HeapAndUntrackedSync() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
   CommandQueue q(wmtDev, {});
   auto& pool = q.pool();
 
@@ -644,7 +644,7 @@ void testSuite3HeapAndUntrackedSync() {
 // ---------------------------------------------------------------------------
 void testSuite4UploadRingAndMirrorDedup() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
   CommandQueue q(wmtDev, {});
   auto& pool = q.pool();
 

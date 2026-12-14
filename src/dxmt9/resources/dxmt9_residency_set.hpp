@@ -1,6 +1,6 @@
 #pragma once
 
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <array>
@@ -27,7 +27,7 @@ public:
   ResidencySetTracker(const ResidencySetTracker&) = delete;
   ResidencySetTracker& operator=(const ResidencySetTracker&) = delete;
 
-  void init(WMT::Device device) noexcept;
+  void init(metal_base::MtlDeviceRef device) noexcept;
   void attachToMetal4Queue(void* mtl4Queue) noexcept;
   void detachFromMetal4Queue(void* mtl4Queue) noexcept;
   void shutdown() noexcept;

@@ -12,7 +12,7 @@ namespace dxmt9::resources {
 
 // A generation-qualified logical buffer handle plus an optional concrete
 // rename-ring backing.  backing == 0 means "the logical/current backing";
-// otherwise it is the captured WMT::Buffer handle from a valid snapshot.
+// otherwise it is the captured metal_base::MtlBufferRef handle from a valid snapshot.
 // The complete core::Handle value (including its generation) is part of the
 // identity.  Never reduce it to a slot/index when retaining a stamp.
 struct BufferUseStamp {

@@ -7,7 +7,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 #import <objc/message.h>
 
-#include "dxmt9_metal_handle.hpp"
+#include "dxmt9_objc_handle.hpp"
 #include "dxmt9_objc_handle.hpp"
 
 #include <algorithm>
@@ -53,82 +53,80 @@ inline const void* objcConstRawPtr(ObjCType obj) noexcept {
   return (__bridge const void*)obj;
 }
 
-inline id<MTLDevice> mtlDevice(WMT::Device d) noexcept {
-  return (__bridge id<MTLDevice>)(void*)d.handle;
+inline id<MTLDevice> mtlDevice(metal_base::MtlDeviceRef d) noexcept {
+  return (__bridge id<MTLDevice>)d.ptr();
 }
 
-inline id<MTLBuffer> mtlBuffer(WMT::Buffer b) noexcept {
-  return (__bridge id<MTLBuffer>)(void*)b.handle;
+inline id<MTLBuffer> mtlBuffer(metal_base::MtlBufferRef b) noexcept {
+  return (__bridge id<MTLBuffer>)b.ptr();
 }
 
-inline id<MTLTexture> mtlTexture(WMT::Texture t) noexcept {
-  return (__bridge id<MTLTexture>)(void*)t.handle;
+inline id<MTLTexture> mtlTexture(metal_base::MtlTextureRef t) noexcept {
+  return (__bridge id<MTLTexture>)t.ptr();
 }
 
-inline id<MTLSamplerState> mtlSampler(WMT::SamplerState s) noexcept {
-  return (__bridge id<MTLSamplerState>)(void*)s.handle;
+inline id<MTLSamplerState> mtlSampler(metal_base::MtlSamplerRef s) noexcept {
+  return (__bridge id<MTLSamplerState>)s.ptr();
 }
 
-inline id<MTLHeap> mtlHeap(WMT::Heap h) noexcept {
-  return (__bridge id<MTLHeap>)(void*)h.handle;
+inline id<MTLHeap> mtlHeap(metal_base::MtlHeapRef h) noexcept {
+  return (__bridge id<MTLHeap>)h.ptr();
 }
 
 inline id<MTLEvent> mtlEvent(obj_handle_t h) noexcept {
   return (__bridge id<MTLEvent>)(void*)h;
 }
 
-inline id<MTLRenderPipelineState> mtlRenderPipeline(WMT::RenderPipelineState pso) noexcept {
-  return (__bridge id<MTLRenderPipelineState>)(void*)pso.handle;
+inline id<MTLRenderPipelineState> mtlRenderPipeline(metal_base::MtlRenderPipelineRef pso) noexcept {
+  return (__bridge id<MTLRenderPipelineState>)pso.ptr();
 }
 
-inline id<MTLDepthStencilState> mtlDepthStencil(WMT::DepthStencilState dss) noexcept {
-  return (__bridge id<MTLDepthStencilState>)(void*)dss.handle;
+inline id<MTLDepthStencilState> mtlDepthStencil(metal_base::MtlDepthStencilRef dss) noexcept {
+  return (__bridge id<MTLDepthStencilState>)dss.ptr();
 }
 
-inline id<MTLLibrary> mtlLibrary(WMT::Library lib) noexcept {
-  return (__bridge id<MTLLibrary>)(void*)lib.handle;
+inline id<MTLLibrary> mtlLibrary(metal_base::MtlLibraryRef lib) noexcept {
+  return (__bridge id<MTLLibrary>)lib.ptr();
 }
 
-inline id<MTLSharedEvent> mtlSharedEvent(WMT::SharedEvent ev) noexcept {
-  return (__bridge id<MTLSharedEvent>)(void*)ev.handle;
+inline id<MTLSharedEvent> mtlSharedEvent(metal_base::MtlSharedEventRef ev) noexcept {
+  return (__bridge id<MTLSharedEvent>)ev.ptr();
 }
 
-inline CAMetalLayer* mtlLayer(WMT::MetalLayer layer) noexcept {
-  return (__bridge CAMetalLayer*)(void*)layer.handle;
+inline CAMetalLayer* mtlLayer(metal_base::MtlLayerRef layer) noexcept {
+  return (__bridge CAMetalLayer*)layer.ptr();
 }
 
-inline id<CAMetalDrawable> mtlDrawable(WMT::MetalDrawable drawable) noexcept {
-  return (__bridge id<CAMetalDrawable>)(void*)drawable.handle;
+inline id<CAMetalDrawable> mtlDrawable(metal_base::MtlDrawableRef drawable) noexcept {
+  return (__bridge id<CAMetalDrawable>)drawable.ptr();
 }
 
-inline std::uint64_t bufferGpuAddress(WMT::Buffer b) noexcept {
+inline std::uint64_t bufferGpuAddress(metal_base::MtlBufferRef b) noexcept {
   return b.handle ? static_cast<std::uint64_t>([mtlBuffer(b) gpuAddress]) : 0u;
 }
 
-inline std::uint64_t textureGpuResourceId(WMT::Texture t) noexcept {
+inline std::uint64_t textureGpuResourceId(metal_base::MtlTextureRef t) noexcept {
   return t.handle ? static_cast<std::uint64_t>([mtlTexture(t) gpuResourceID]._impl) : 0u;
 }
 
-inline std::uint64_t samplerGpuResourceId(WMT::SamplerState s) noexcept {
+inline std::uint64_t samplerGpuResourceId(metal_base::MtlSamplerRef s) noexcept {
   return s.handle ? static_cast<std::uint64_t>([mtlSampler(s) gpuResourceID]._impl) : 0u;
 }
 
-template <typename WmtType, typename ObjCType>
-inline WMT::Reference<WmtType> adoptAutoreleasedRetained(ObjCType obj) noexcept {
+template <typename HandleType, typename ObjCType>
+inline HandleType adoptAutoreleasedRetained(ObjCType obj) noexcept {
   if (!obj) {
-    return WMT::Reference<WmtType>{};
+    return HandleType{};
   }
-  return WMT::Reference<WmtType>(
-      static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)[obj retain])));
+  return HandleType::adoptPtr((__bridge void*)[obj retain]);
 }
 
-template <typename WmtType, typename ObjCType>
-inline WMT::Reference<WmtType> adoptNewRetained(ObjCType obj) noexcept {
+template <typename HandleType, typename ObjCType>
+inline HandleType adoptNewRetained(ObjCType obj) noexcept {
   if (!obj) {
-    return WMT::Reference<WmtType>{};
+    return HandleType{};
   }
-  return WMT::Reference<WmtType>(
-      static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)obj)));
+  return HandleType::adoptPtr((__bridge void*)obj);
 }
 
 inline MTLPixelFormat toMtlPixelFormat(enum WMTPixelFormat format) noexcept {
@@ -153,8 +151,8 @@ inline MTLTextureDescriptor* newMtlTextureDescriptor(const WMTTextureInfo& info)
   return desc;
 }
 
-inline WMT::Reference<WMT::Buffer> newBufferDirect(WMT::Device device, std::size_t length,
-                                                   MTLResourceOptions options,
+inline metal_base::MtlBufferHandle newBufferDirect(metal_base::MtlDeviceRef device,
+                                                   std::size_t length, MTLResourceOptions options,
                                                    void** outContents = nullptr) noexcept {
   if (!device) {
     if (outContents) *outContents = nullptr;
@@ -169,11 +167,11 @@ inline WMT::Reference<WMT::Buffer> newBufferDirect(WMT::Device device, std::size
   if (outContents) {
     *outContents = ([buf storageMode] == MTLStorageModePrivate) ? nullptr : [buf contents];
   }
-  return adoptNewRetained<WMT::Buffer>(buf);
+  return adoptNewRetained<metal_base::MtlBufferHandle>(buf);
 }
 
-inline WMT::Reference<WMT::Buffer> newBufferWithBytesDirect(WMT::Device device, const void* bytes,
-                                                            std::size_t length,
+inline metal_base::MtlBufferHandle newBufferWithBytesDirect(metal_base::MtlDeviceRef device,
+                                                            const void* bytes, std::size_t length,
                                                             MTLResourceOptions options) noexcept {
   if (!device || !bytes) {
     return {};
@@ -181,10 +179,10 @@ inline WMT::Reference<WMT::Buffer> newBufferWithBytesDirect(WMT::Device device, 
   id<MTLBuffer> buf = [mtlDevice(device) newBufferWithBytes:bytes
                                                      length:static_cast<NSUInteger>(length)
                                                     options:options];
-  return adoptNewRetained<WMT::Buffer>(buf);
+  return adoptNewRetained<metal_base::MtlBufferHandle>(buf);
 }
 
-inline WMT::Reference<WMT::Texture> newTextureDirect(WMT::Device device,
+inline metal_base::MtlTextureHandle newTextureDirect(metal_base::MtlDeviceRef device,
                                                      const WMTTextureInfo& info) noexcept {
   if (!device) {
     return {};
@@ -195,11 +193,11 @@ inline WMT::Reference<WMT::Texture> newTextureDirect(WMT::Device device,
   }
   id<MTLTexture> tex = [mtlDevice(device) newTextureWithDescriptor:desc];
   [desc release];
-  return adoptNewRetained<WMT::Texture>(tex);
+  return adoptNewRetained<metal_base::MtlTextureHandle>(tex);
 }
 
-inline WMT::Reference<WMT::Texture> newTextureViewDirect(
-    WMT::Texture parent, enum WMTPixelFormat format, enum WMTTextureType textureType,
+inline metal_base::MtlTextureHandle newTextureViewDirect(
+    metal_base::MtlTextureRef parent, enum WMTPixelFormat format, enum WMTTextureType textureType,
     uint16_t levelStart, uint16_t levelCount, uint16_t sliceStart, uint16_t sliceCount,
     struct WMTTextureSwizzleChannels swizzle) noexcept {
   if (!parent) {
@@ -229,11 +227,12 @@ inline WMT::Reference<WMT::Texture> newTextureViewDirect(
                                                  levels:NSMakeRange(levelStart, levelCount)
                                                  slices:NSMakeRange(sliceStart, sliceCount)
                                                 swizzle:mtlSwizzle];
-  return adoptNewRetained<WMT::Texture>(view);
+  return adoptNewRetained<metal_base::MtlTextureHandle>(view);
 }
 
-inline WMT::Reference<WMT::SamplerState> newSamplerStateDirect(
-    WMT::Device device, const WMTSamplerInfo& info, std::uint64_t* outGpuId = nullptr) noexcept {
+inline metal_base::MtlSamplerHandle newSamplerStateDirect(
+    metal_base::MtlDeviceRef device, const WMTSamplerInfo& info,
+    std::uint64_t* outGpuId = nullptr) noexcept {
   if (!device) {
     if (outGpuId) *outGpuId = 0u;
     return {};
@@ -268,11 +267,11 @@ inline WMT::Reference<WMT::SamplerState> newSamplerStateDirect(
   if (outGpuId) {
     *outGpuId = supportArgbuf ? static_cast<std::uint64_t>([s gpuResourceID]._impl) : 0u;
   }
-  return adoptNewRetained<WMT::SamplerState>(s);
+  return adoptNewRetained<metal_base::MtlSamplerHandle>(s);
 }
 
-inline WMT::Reference<WMT::DepthStencilState> newDepthStencilStateDirect(
-    WMT::Device device, const WMTDepthStencilInfo& info) noexcept {
+inline metal_base::MtlDepthStencilHandle newDepthStencilStateDirect(
+    metal_base::MtlDeviceRef device, const WMTDepthStencilInfo& info) noexcept {
   if (!device) {
     return {};
   }
@@ -308,12 +307,12 @@ inline WMT::Reference<WMT::DepthStencilState> newDepthStencilStateDirect(
   }
   id<MTLDepthStencilState> ds = [mtlDevice(device) newDepthStencilStateWithDescriptor:desc];
   [desc release];
-  return adoptNewRetained<WMT::DepthStencilState>(ds);
+  return adoptNewRetained<metal_base::MtlDepthStencilHandle>(ds);
 }
 
-inline void setPipelineLabelDirect(WMT::RenderPipelineState pso, NSString* label) noexcept {
+inline void setPipelineLabelDirect(metal_base::MtlRenderPipelineRef pso, NSString* label) noexcept {
   if (!pso.handle || !label) return;
-  id obj = (__bridge id)(void*)pso.handle;
+  id obj = (__bridge id)pso.ptr();
   if ([obj respondsToSelector:@selector(setLabel:)]) {
     [obj setLabel:label];
   }

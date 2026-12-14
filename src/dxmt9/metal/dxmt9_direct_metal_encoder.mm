@@ -870,7 +870,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
                                             std::size_t bytes) noexcept -> std::uint64_t {
       auto* self = static_cast<MetalDirectBackendOps*>(ud);
       if (!self || !data || bytes == 0u) return 0u;
-      WMT::Buffer buf{};
+      metal_base::MtlBufferRef buf{};
       std::uint64_t off = 0u;
       std::byte* ptr = nullptr;
       if (!self->reserveConstBump(bytes, 16u, bytes, buf, off, ptr) || !ptr) {

@@ -3,7 +3,7 @@
 
 #include "dxmt9_presenter_macdrv.hpp"
 
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 #include "perf/dxmt9_queue.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "config/config.hpp"
@@ -273,29 +273,30 @@ LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
   // qualified as legacy-macdrv-symbols:<runtime-id>. The unix helpers resolve
   // the aggregate macdrv_functions table only; direct per-symbol dlsym is not
   // supported.
-  auto macdrvDevice = WMT::CreateMacdrvMetalDevice();
-  if (macdrvDevice) {
+  const obj_handle_t macdrvDevice = ::MacdrvMetalDevice_create();
+  if (macdrvDevice != NULL_OBJECT_HANDLE) {
     traceEvent("metal-device.ok", seqId, hwnd);
 
-    WMT::MetalLayer layer;
-    auto metalView = WMT::CreateMetalViewFromHWND(static_cast<intptr_t>(hwnd), macdrvDevice, layer);
-    if (metalView && layer) {
+    obj_handle_t layerHandle = NULL_OBJECT_HANDLE;
+    const obj_handle_t metalView =
+        ::CreateMetalViewFromHWND(static_cast<intptr_t>(hwnd), macdrvDevice, &layerHandle);
+    if (metalView != NULL_OBJECT_HANDLE && layerHandle != NULL_OBJECT_HANDLE) {
       traceEvent("metal-view.ok", seqId, hwnd);
       // Retain the layer for ourselves; winemetal returns +1 on the view but
       // the layer is -[macdrv_view metalLayer] which is +0.
-      NSObject_retain(layer.handle);
-      if (!legacyHostViewClaims().retain(metalView.handle)) {
-        NSObject_release(layer.handle);
-        macdrvDevice.release();
+      NSObject_retain(layerHandle);
+      if (!legacyHostViewClaims().retain(metalView)) {
+        NSObject_release(layerHandle);
+        ::MacdrvMetalDevice_release(macdrvDevice);
         traceEvent("metal-view.claim-failed", seqId, hwnd);
         return {};
       }
       LayerAcquisition result{};
-      result.state = OwnedLegacyLayer{layer.handle, metalView.handle, macdrvDevice.handle};
+      result.state = OwnedLegacyLayer{layerHandle, metalView, macdrvDevice};
       return result;
     }
     traceEvent("metal-view.nil", seqId, hwnd);
-    macdrvDevice.release();
+    ::MacdrvMetalDevice_release(macdrvDevice);
   } else {
     traceEvent("metal-device.nil", seqId, hwnd);
   }
@@ -311,13 +312,13 @@ void releaseLayerAcquisition(LayerAcquisition& acquisition) {
           [](const BorrowedLayer&) {},
           [](const OwnedLegacyLayer& layer) {
             if (layer.metalViewHandle && legacyHostViewClaims().release(layer.metalViewHandle)) {
-              WMT::MacdrvMetalView{layer.metalViewHandle}.release();
+              ::ReleaseMetalView(layer.metalViewHandle);
             }
             if (layer.layerHandle) {
               NSObject_release(layer.layerHandle);
             }
             if (layer.macdrvDeviceHandle) {
-              WMT::MacdrvMetalDevice{layer.macdrvDeviceHandle}.release();
+              ::MacdrvMetalDevice_release(layer.macdrvDeviceHandle);
             }
           },
       },

@@ -15,7 +15,7 @@
 #include <thread>
 #include <vector>
 
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 namespace {
 
@@ -68,13 +68,14 @@ struct MutexHolder {
 };
 
 void testProductionRangeUpload() {
-  auto ownedDevice = WMT::CopyDefaultDevice();
+  auto ownedDevice = dxmt9::metal_base::copyDefaultMetalDevice();
   if (!ownedDevice) {
     std::cerr << "SKIP: no Metal device\n";
     std::exit(77);
   }
 
-  auto upper = dxmt9::CreateDXMT9Device(dxmt9::DEVICE_DESC{.device = WMT::Device{ownedDevice}});
+  auto upper = dxmt9::CreateDXMT9Device(
+      dxmt9::DEVICE_DESC{.device = dxmt9::metal_base::MtlDeviceRef{ownedDevice}});
   if (!upper) {
     std::cerr << "SKIP: production dxmt9 device is unavailable\n";
     std::exit(77);

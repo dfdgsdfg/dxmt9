@@ -1,6 +1,6 @@
 #pragma once
 
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 #include "metal_base/dxmt9_metal4_recording.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
 #include "resources/dxmt9_residency_set.hpp"
@@ -22,7 +22,7 @@ namespace dxmt9::metal4 {
 
 /// Returns true when the OS is macOS 26.0+ and `device` supports
 /// `MTLGPUFamilyMetal4`.
-bool metal4SupportedOnDevice(WMT::Device device) noexcept;
+bool metal4SupportedOnDevice(metal_base::MtlDeviceRef device) noexcept;
 
 /// Enables or disables dynamic logical-to-physical color attachment remapping
 /// (`supportColorAttachmentMapping`) on an `MTL4RenderPassDescriptor*`.
@@ -160,7 +160,7 @@ private:
 /// buffers/argument tables, and completion feedback watermark. Pure C++ header.
 class Metal4Context final : public Metal4LayerResidencyTarget {
 public:
-  static std::unique_ptr<Metal4Context> create(WMT::Device device,
+  static std::unique_ptr<Metal4Context> create(metal_base::MtlDeviceRef device,
                                                ResidencySetTracker* residencySet) noexcept;
 
   ~Metal4Context() override;

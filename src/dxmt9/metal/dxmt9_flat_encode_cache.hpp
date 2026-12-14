@@ -23,7 +23,7 @@ inline std::uint64_t mixCacheHash64(std::uint64_t x) noexcept {
 }
 
 // Flat open-addressed hash cache with a direct-mapped L0 tag/index filter.
-// Supports move-only values (`WMT::Reference<...>`) with zero per-entry heap nodes.
+// Supports move-only values (`metal_base::SharedObjC<...>`) with zero per-entry heap nodes.
 template <typename Key, typename Value, typename HashFn, std::size_t L0Slots = 16u>
 class FlatOpenHashCache {
   static_assert((L0Slots & (L0Slots - 1u)) == 0u && L0Slots > 0u, "L0Slots must be a power of 2");

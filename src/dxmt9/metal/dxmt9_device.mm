@@ -2,7 +2,7 @@
 
 #include "dxmt9_device.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 #include "pipeline/dxmt9_archive_prewarm.hpp"
 #include "dxmt9_blit_encoders.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
@@ -45,7 +45,7 @@ direct_wire::DirectEncodeDefaults directEncodeDefaultsFromDevice(const core::Dev
 
 namespace {
 
-core::BackendLimits finalizeLimits(core::BackendLimits base, WMT::Device device) {
+core::BackendLimits finalizeLimits(core::BackendLimits base, metal_base::MtlDeviceRef device) {
   id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
   if (mtlDev) {
 #pragma clang diagnostic push
@@ -64,7 +64,7 @@ bool shouldInitializeTextureWithZero(const core::TextureDesc& desc) {
 // M6 — sampled once at device init and logged so triage on a bug report
 // can immediately see which Metal counter / family features the running
 // device exposes. Cheap: ~10 selector dispatches at process start.
-DeviceCapabilities probeCapabilities(WMT::Device device) {
+DeviceCapabilities probeCapabilities(metal_base::MtlDeviceRef device) {
   DeviceCapabilities caps{};
   id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
   if (!mtlDev) {
@@ -130,7 +130,7 @@ public:
   // order (archive persists to disk last).
   ~DeviceImpl() override = default;
 
-  WMT::Device wmtDevice() override { return wmt_device_; }
+  metal_base::MtlDeviceRef wmtDevice() override { return wmt_device_; }
   CommandQueue& queue() override { return queue_; }
   direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
     return &queue_.directEncodeQueue();
@@ -147,7 +147,7 @@ public:
   }
   const core::BackendLimits& limits() const override { return limits_; }
   const DeviceCapabilities& capabilities() const override { return capabilities_; }
-  WMT::Reference<WMT::Archive>* shaderArchive() override {
+  metal_base::MtlArchiveHandle* shaderArchive() override {
     return &queue_.shaderArchive().reference();
   }
   const std::string* shaderArchivePath() override { return &queue_.shaderArchive().path(); }
@@ -263,8 +263,8 @@ public:
       return false;
     }
     const std::uint64_t gpuAddr = static_cast<std::uint64_t>([buf gpuAddress]);
-    auto refPtr = std::make_shared<WMT::Reference<WMT::Buffer>>(
-        metal_direct::adoptNewRetained<WMT::Buffer>(buf));
+    auto refPtr = std::make_shared<metal_base::MtlBufferHandle>(
+        metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(buf));
     const obj_handle_t rawHandle = refPtr->handle;
     ResidencySetTracker* resSet = &queue_.residencySet();
     resSet->addAllocation(rawHandle);
@@ -302,8 +302,8 @@ public:
     }
     [buf setLabel:@"dxmt9_shared_upload_ring_uma"];
     const std::uint64_t gpuAddr = static_cast<std::uint64_t>([buf gpuAddress]);
-    auto refPtr = std::make_shared<WMT::Reference<WMT::Buffer>>(
-        metal_direct::adoptNewRetained<WMT::Buffer>(buf));
+    auto refPtr = std::make_shared<metal_base::MtlBufferHandle>(
+        metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(buf));
     const obj_handle_t rawHandle = refPtr->handle;
     ResidencySetTracker* resSet = &queue_.residencySet();
     resSet->addAllocation(rawHandle);
@@ -485,7 +485,7 @@ private:
   // Pool / pipeline cache / shader archive / allocators all live INSIDE
   // CommandQueue (matches upstream dxmt). DeviceImpl forwards the
   // virtual accessors above to queue_'s queue-owned members.
-  WMT::Reference<WMT::Device> wmt_device_;
+  metal_base::MtlDeviceHandle wmt_device_;
   core::BackendLimits limits_{};
   DeviceCapabilities capabilities_{};
   std::uint32_t maxFrameLatency_ = core::kDefaultFrameLatency;
@@ -521,12 +521,12 @@ std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc) {
 }
 
 std::unique_ptr<Device> CreateDefaultDXMT9Device(core::BackendLimits limits) {
-  auto wmtDevice = WMT::CopyDefaultDevice();
+  auto wmtDevice = metal_base::copyDefaultMetalDevice();
   if (!wmtDevice) {
     return nullptr;
   }
   DEVICE_DESC desc{};
-  desc.device = WMT::Device{wmtDevice};
+  desc.device = metal_base::MtlDeviceRef{wmtDevice};
   desc.limits = limits;
   return CreateDXMT9Device(desc);
 }

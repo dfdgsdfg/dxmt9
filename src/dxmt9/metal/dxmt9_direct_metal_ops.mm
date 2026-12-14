@@ -136,9 +136,9 @@ bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle
       (resolve && core::sampleCount(src.desc.multiSampleType) > 1 && !src.resolveTexture))
     return false;
   bool ok = false;
-  id<MTLTexture> srcTex = metal_direct::mtlTexture(
-      WMT::Texture{resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle});
-  id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst.texture.handle});
+  id<MTLTexture> srcTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{
+      resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle});
+  id<MTLTexture> dstTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{dst.texture.handle});
   const std::uint64_t srcOwnerId = resolveOwningTextureId(srcH);
   const std::uint64_t dstOwnerId = resolveOwningTextureId(dstH);
   crossFrameLedger_.noteReadOrLoad(srcOwnerId, 0x7u);
@@ -380,7 +380,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
               metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
           if (comp) {
             [comp generateMipmapsForTexture:metal_direct::mtlTexture(
-                                                WMT::Texture{record->texture.handle})];
+                                                metal_base::MtlTextureRef{record->texture.handle})];
             cbHazardTracker_.recordActiveComputeBlit(h.value, h.value);
             ok = true;
           }
@@ -403,8 +403,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
         !ready())
       return logDirectWireFailure(activeSeqId_);
     bool blitOk = false;
-    id<MTLTexture> from = metal_direct::mtlTexture(WMT::Texture{src->texture.handle});
-    id<MTLTexture> to = metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
+    id<MTLTexture> from = metal_direct::mtlTexture(metal_base::MtlTextureRef{src->texture.handle});
+    id<MTLTexture> to = metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->texture.handle});
     const auto levels = std::min(
         {src->desc.levels, dst->desc.levels, src->physicalMipLevels, dst->physicalMipLevels});
     const auto slices = src->desc.type == core::TextureType::Cube ? 6u : 1u;
@@ -516,11 +516,11 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             metal_direct::objcCast<MTL4RenderPassDescriptor*>(acquireFreshAuxPassDesc4());
         if (desc4) {
           desc4.depthAttachment.texture =
-              metal_direct::mtlTexture(WMT::Texture{src->texture.handle});
+              metal_direct::mtlTexture(metal_base::MtlTextureRef{src->texture.handle});
           desc4.depthAttachment.loadAction = MTLLoadActionLoad;
           desc4.depthAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
           desc4.depthAttachment.resolveTexture =
-              metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
+              metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->texture.handle});
           desc4.depthAttachment.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
           id<MTL4CommandBuffer> cb4 =
               metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
@@ -565,12 +565,13 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     core::ColorRGBA color{float((w.colorARGB >> 16) & 255) * k, float((w.colorARGB >> 8) & 255) * k,
                           float(w.colorARGB & 255) * k, float(w.colorARGB >> 24) * k};
     auto& archive = queue_.shaderArchive();
-    id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
-    WMT::RenderPipelineState pipeline{};
+    id<MTLTexture> dstTex =
+        metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->texture.handle});
+    metal_base::MtlRenderPipelineRef pipeline{};
     if (!fullRectFill) {
       pipeline = queue_.pipelineCache()
                      .getOrBuildFillPipeline(
-                         WMT::Reference<WMT::Device>(queue_.device()),
+                         metal_base::MtlDeviceHandle(queue_.device()),
                          static_cast<WMTPixelFormat>([dstTex pixelFormat]), &archive.reference(),
                          std::max(1u, core::sampleCount(dst->desc.multiSampleType)))
                      .get();
@@ -586,7 +587,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       @autoreleasepool {
         std::uint64_t rgbaAddr = 0u;
         if (!fullRectFill) {
-          WMT::Buffer rgbaBuf{};
+          metal_base::MtlBufferRef rgbaBuf{};
           std::uint64_t rgbaOff = 0u;
           std::byte* rgbaPtr = nullptr;
           const float rgba[4] = {color.r, color.g, color.b, color.a};
@@ -606,7 +607,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           ca.storeAction = static_cast<MTLStoreAction>(
               encoders::clearColorStoreAction(bool(dst->resolveTexture)));
           if (dst->resolveTexture) {
-            ca.resolveTexture = metal_direct::mtlTexture(WMT::Texture{dst->resolveTexture.handle});
+            ca.resolveTexture =
+                metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->resolveTexture.handle});
           }
           ca.clearColor = MTLClearColorMake(color.r, color.g, color.b, color.a);
           id<MTL4CommandBuffer> cb4 =
@@ -712,9 +714,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     stretch.destinationSampleCount = std::max(1u, core::sampleCount(dst->desc.multiSampleType));
     if (stretch.sourceSampleCount > 1 && !src->resolveTexture)
       return logDirectWireFailure(activeSeqId_);
-    auto device = WMT::Reference<WMT::Device>(queue_.device());
+    auto device = metal_base::MtlDeviceHandle(queue_.device());
     auto& archive = queue_.shaderArchive();
-    id<MTLTexture> dstTex = metal_direct::mtlTexture(WMT::Texture{dst->texture.handle});
+    id<MTLTexture> dstTex =
+        metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->texture.handle});
     auto pipeline = queue_.pipelineCache()
                         .getOrBuildStretchPipeline(
                             device, stretch, static_cast<WMTPixelFormat>([dstTex pixelFormat]),
@@ -741,15 +744,16 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           id<MTLSamplerState> samp =
               [metal_direct::mtlDevice(queue_.device()) newSamplerStateWithDescriptor:sDesc];
           [sDesc release];
-          cachedSampler = metal_direct::adoptNewRetained<WMT::SamplerState>(samp);
+          cachedSampler = metal_direct::adoptNewRetained<metal_base::MtlSamplerHandle>(samp);
         }
       }
       if (!cachedSampler) return logDirectWireFailure(activeSeqId_);
     }
     bool ok = false;
-    id<MTLTexture> srcTex = metal_direct::mtlTexture(
-        WMT::Texture{src->resolveTexture ? src->resolveTexture.handle : src->texture.handle});
-    id<MTLSamplerState> sampObj = metal_direct::mtlSampler(WMT::SamplerState{cachedSampler.handle});
+    id<MTLTexture> srcTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{
+        src->resolveTexture ? src->resolveTexture.handle : src->texture.handle});
+    id<MTLSamplerState> sampObj =
+        metal_direct::mtlSampler(metal_base::MtlSamplerRef{cachedSampler.handle});
     const double scaleX = double(to.right - to.left) / (from.right - from.left);
     const double scaleY = double(to.bottom - to.top) / (from.bottom - from.top);
     if (@available(macOS 26.0, *)) {
@@ -763,7 +767,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           ca.storeAction = static_cast<MTLStoreAction>(
               encoders::clearColorStoreAction(bool(dst->resolveTexture)));
           if (dst->resolveTexture) {
-            ca.resolveTexture = metal_direct::mtlTexture(WMT::Texture{dst->resolveTexture.handle});
+            ca.resolveTexture =
+                metal_direct::mtlTexture(metal_base::MtlTextureRef{dst->resolveTexture.handle});
           }
           id<MTL4CommandBuffer> cb4 =
               metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
@@ -854,7 +859,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   // untouched by any open CB can be written directly via replaceRegion.
   if (!preferGpuRingDma && !target.needsStagingBlit && !activeCbHasEncodedWork_ &&
       !hasActiveCommandBuffer() && target.lastUsedSeqId <= queue_.completedSeqIdAcquire()) {
-    [metal_direct::mtlTexture(WMT::Texture{target.texture.handle})
+    [metal_direct::mtlTexture(metal_base::MtlTextureRef{target.texture.handle})
         replaceRegion:MTLRegionMake3D(0, 0, 0, mipWidth, mipHeight, mipDepth)
           mipmapLevel:target.mipLevel
                 slice:target.slice
@@ -894,7 +899,7 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
       if (!ensureActiveCommandBuffer()) {
         return false;
       }
-      WMT::Buffer ringBuf{};
+      metal_base::MtlBufferRef ringBuf{};
       std::uint64_t ringOffset = 0;
       std::byte* ringPtr = nullptr;
       if (reserveRingBump(texUploadRing_, totalBytes, 256u, totalBytes, ringBuf, ringOffset,
@@ -930,7 +935,8 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
         const auto inlinePlan = cbHazardTracker_.planBlit(
             0u, handle.value, /*writeEverReadByGpu=*/target.lastUsedSeqId != 0u);
         bool blitOk = false;
-        id<MTLTexture> destMtl = metal_direct::mtlTexture(WMT::Texture{target.texture.handle});
+        id<MTLTexture> destMtl =
+            metal_direct::mtlTexture(metal_base::MtlTextureRef{target.texture.handle});
         if (@available(macOS 26.0, *)) {
           @autoreleasepool {
             void* rawComp = ensureActiveComputeEncoder(inlinePlan, 0u, handle.value);
@@ -995,7 +1001,8 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
   const auto fbPlan = cbHazardTracker_.planBlit(0u, handle.value,
                                                 /*writeEverReadByGpu=*/target.lastUsedSeqId != 0u);
   bool blitOk = false;
-  id<MTLTexture> stagingMtl = metal_direct::mtlTexture(WMT::Texture{sc.stagingTexture.handle});
+  id<MTLTexture> stagingMtl =
+      metal_direct::mtlTexture(metal_base::MtlTextureRef{sc.stagingTexture.handle});
   id<MTLTexture> destMtl = metal_direct::mtlTexture(sc.destTexture);
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
@@ -1066,9 +1073,10 @@ bool MetalDirectBackendOps::encodeUmaTextureUploads(const DirectInStreamUpload& 
       const auto blitPlan = cbHazardTracker_.planBlit(
           0u, op.texture.value, /*writeEverReadByGpu=*/target.lastUsedSeqId != 0u);
       bool blitOk = false;
-      id<MTLBuffer> srcMtlBuf =
-          metal_direct::mtlBuffer(WMT::Buffer{static_cast<obj_handle_t>(op.ringMetalBufferHandle)});
-      id<MTLTexture> destMtl = metal_direct::mtlTexture(WMT::Texture{target.texture.handle});
+      id<MTLBuffer> srcMtlBuf = metal_direct::mtlBuffer(
+          metal_base::MtlBufferRef{static_cast<obj_handle_t>(op.ringMetalBufferHandle)});
+      id<MTLTexture> destMtl =
+          metal_direct::mtlTexture(metal_base::MtlTextureRef{target.texture.handle});
       if (@available(macOS 26.0, *)) {
         @autoreleasepool {
           void* rawComp = ensureActiveComputeEncoder(blitPlan, 0u, op.texture.value);
@@ -1137,11 +1145,11 @@ bool MetalDirectBackendOps::encodeInlineBufferPatch(core::Handle buffer,
   if (!ensureActiveCommandBuffer()) {
     return false;
   }
-  WMT::Buffer srcBuf{};
+  metal_base::MtlBufferRef srcBuf{};
   std::uint64_t srcOffset = 0u;
   std::byte* ringPtr = nullptr;
   struct OwnedStagingBuf {
-    WMT::Reference<WMT::Buffer> buf;
+    metal_base::MtlBufferHandle buf;
     ResidencySetTracker* residency = nullptr;
     ~OwnedStagingBuf() {
       if (buf && residency) {
@@ -1163,7 +1171,7 @@ bool MetalDirectBackendOps::encodeInlineBufferPatch(core::Handle buffer,
     }
     std::memcpy(stagingPtr, bytes.data(), bytes.size());
     queue_.residencySet().addAllocation(stagingRef.handle);
-    srcBuf = WMT::Buffer{stagingRef.handle};
+    srcBuf = metal_base::MtlBufferRef{stagingRef.handle};
     srcOffset = 0u;
     auto holder = std::make_shared<OwnedStagingBuf>();
     holder->buf = std::move(stagingRef);
@@ -1174,7 +1182,7 @@ bool MetalDirectBackendOps::encodeInlineBufferPatch(core::Handle buffer,
   const auto patchPlan = cbHazardTracker_.planBufferPatchBlit();
   bool blitOk = false;
   id<MTLBuffer> srcMtl = metal_direct::mtlBuffer(srcBuf);
-  id<MTLBuffer> dstMtl = metal_direct::mtlBuffer(WMT::Buffer{dstMetalHandle});
+  id<MTLBuffer> dstMtl = metal_direct::mtlBuffer(metal_base::MtlBufferRef{dstMetalHandle});
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       void* rawComp = ensureActiveComputeEncoder(patchPlan, 0u, buffer.value);

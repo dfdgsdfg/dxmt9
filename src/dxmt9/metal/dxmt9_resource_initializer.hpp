@@ -1,13 +1,13 @@
 #pragma once
 
-// Resource upload service. Owns a WMT::SharedEvent to coordinate
+// Resource upload service. Owns a metal_base::MtlSharedEventRef to coordinate
 // deferred staging uploads with the render queue: callers enqueue
 // texture-level uploads (shared-mode bypasses the event; private-mode
 // queues a staging→private blit) and the encode thread flushes the
 // batch before each chunk via flushToWait(), which returns the
 // (event, value) pair for the render command buffer to wait on.
 
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/query_upload_tracker.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
@@ -29,7 +29,7 @@ namespace resources {
 
 class Initializer {
 public:
-  Initializer(CommandQueue& queue, Pool& pool, WMT::Reference<WMT::Device> device);
+  Initializer(CommandQueue& queue, Pool& pool, metal_base::MtlDeviceHandle device);
   Initializer(const Initializer&) = delete;
   Initializer& operator=(const Initializer&) = delete;
 
@@ -63,7 +63,7 @@ public:
   //             work; synchronous callers may still wait on value to
   //             join a previously flushed initializer command buffer.
   struct FlushResult {
-    WMT::Event event{};
+    metal_base::MtlEventRef event{};
     std::uint64_t value = 0;
     bool didFlush = false;
   };
@@ -93,10 +93,10 @@ private:
 
   CommandQueue* queue_;
   Pool* pool_;
-  WMT::Reference<WMT::Device> device_;
+  metal_base::MtlDeviceHandle device_;
 
   // Created with a real device; absent only on the null-device test path.
-  WMT::Reference<WMT::SharedEvent> event_;
+  metal_base::MtlSharedEventHandle event_;
   std::uint64_t nextEventValue_ = 1;
   std::uint64_t lastSignaledValue_ = 0;
   std::atomic<std::uint64_t> lastSignaledValueAtomic_{0};

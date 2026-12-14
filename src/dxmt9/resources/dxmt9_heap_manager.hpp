@@ -34,9 +34,9 @@
 // Lifetime (R-BACK-14.4): heap-backed resources observe the same
 // destroyPending + lastUsedSeqId gate as direct allocations. The owning
 // Pool record carries `isHeapBacked` and a borrowed (non-owning)
-// `WMT::Heap` view referring to one of the heap instances kept alive by
+// `metal_base::MtlHeapRef` view referring to one of the heap instances kept alive by
 // HeapManager. When the Pool record is reclaimed, the
-// WMT::Reference<Buffer/Texture> drops its retain and notifies
+// SharedObjC<Buffer/Texture> drops its retain and notifies
 // HeapManager via `releaseHeapMember(heap)` so the heap's live-member
 // count tracks accurately. `retireFreedHeaps(completedSeqId)` walks the
 // families and retires heaps whose live count is zero and whose
@@ -54,7 +54,7 @@
 #include "dxmt9/core.hpp"
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9_residency_set.hpp"
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <array>
 #include <atomic>
@@ -94,7 +94,7 @@ public:
 
   // Bind to the queue's WMT device + cached unified-memory probe and shared
   // Metal 4 queue-wide MTLResidencySet.
-  void init(WMT::Device device, bool hasUnifiedMemory,
+  void init(metal_base::MtlDeviceRef device, bool hasUnifiedMemory,
             ResidencySetTracker* sharedResidency = nullptr) noexcept;
 
   bool usesResidencySet() const noexcept { return sharedResidency_ && sharedResidency_->active(); }
@@ -115,10 +115,11 @@ public:
   // `outHeap` is set to a non-owning view of the heap that satisfied the
   // alloc, suitable for storing on the resource record for later
   // useHeap()/retire bookkeeping.
-  WMT::Reference<WMT::Buffer> allocBuffer(HeapFamily family, u64 length, WMTResourceOptions options,
-                                          WMT::Heap& outHeap, void** outContents = nullptr);
-  WMT::Reference<WMT::Texture> allocTexture(HeapFamily family, WMTTextureInfo& info,
-                                            WMT::Heap& outHeap);
+  metal_base::MtlBufferHandle allocBuffer(HeapFamily family, u64 length, WMTResourceOptions options,
+                                          metal_base::MtlHeapRef& outHeap,
+                                          void** outContents = nullptr);
+  metal_base::MtlTextureHandle allocTexture(HeapFamily family, WMTTextureInfo& info,
+                                            metal_base::MtlHeapRef& outHeap);
 
   // R-BACK-14.4: bump the live-member count for a heap. Pool calls this
   // when it stores a heap-backed record. Symmetric `releaseHeapMember`
@@ -146,7 +147,7 @@ private:
   // tracks how many resource records still reference it; lastUsedSeqId
   // is the max of all members' lastUsedSeqId.
   struct Instance {
-    WMT::Reference<WMT::Heap> heap;
+    metal_base::MtlHeapHandle heap;
     u32 liveMembers = 0;
     u64 lastUsedSeqId = 0;
   };
@@ -178,7 +179,7 @@ private:
 
   mutable std::mutex mutex_{};
   std::array<Family, static_cast<std::size_t>(HeapFamily::Count)> families_{};
-  WMT::Device device_{};
+  metal_base::MtlDeviceRef device_{};
   ResidencySetTracker* sharedResidency_ = nullptr;
   std::atomic<bool> hasUnifiedMemory_{false};
   std::atomic<bool> initialized_{false};

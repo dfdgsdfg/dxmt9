@@ -1,6 +1,6 @@
 #pragma once
 
-// Upper-runtime Presenter — per-window wrapper around a WMT::MetalLayer.
+// Upper-runtime Presenter — per-window wrapper around a metal_base::MtlLayerRef.
 //
 // Mirrors dxmt's class Presenter (dxmt/src/dxmt/dxmt_presenter.hpp). Each
 // Presenter owns the per-hwnd macdrv resources (CAMetalLayer, MetalView,
@@ -13,7 +13,7 @@
 #include "metal_base/dxmt9_metal4_recording.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
 #include "dxmt9/core.hpp"
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <cstdint>
@@ -54,7 +54,7 @@ constexpr WMTLoadAction resolvePresentLoadAction(bool hasOffscreenOutput,
 }
 
 struct PresentOutputTarget {
-  WMT::Texture texture{};
+  metal_base::MtlTextureRef texture{};
   std::uint64_t width = 0u;
   std::uint64_t height = 0u;
   PresentOutputLoadPolicy loadPolicy = PresentOutputLoadPolicy::DeterministicClear;
@@ -90,7 +90,8 @@ public:
 
 class OffscreenPresentOutput final : public PresentOutput {
 public:
-  OffscreenPresentOutput(WMT::Texture texture, std::uint64_t width, std::uint64_t height) noexcept
+  OffscreenPresentOutput(metal_base::MtlTextureRef texture, std::uint64_t width,
+                         std::uint64_t height) noexcept
       : target_{.texture = texture,
                 .width = width,
                 .height = height,
@@ -210,7 +211,7 @@ public:
   };
 
   struct EncodeParams {
-    WMT::Texture source;                  // backbuffer texture (resolve target for MSAA)
+    metal_base::MtlTextureRef source;     // backbuffer texture (resolve target for MSAA)
     uint32_t width = 0;                   // drawable width
     uint32_t height = 0;                  // drawable height
     bool displaySyncEnabled = true;       // vsync
@@ -244,7 +245,7 @@ public:
   };
 
   struct Metal4PresentOutput {
-    WMT::Reference<WMT::MetalDrawable> drawable{};
+    metal_base::MtlDrawableHandle drawable{};
     double minPresentDuration = 0.0;
     bool usedBlit = false;
     bool fenceUpdated = false;
@@ -274,10 +275,10 @@ public:
   // token; the exact legacy path owns its macdrv handles locally.
   // `archive` is a borrowed pointer (owned by DeviceImpl) used for pipeline
   // archive lookup — pass nullptr to skip.
-  Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint64_t layerToken,
-            WMT::Reference<WMT::Archive>* archive);
-  Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
-            WMT::Reference<WMT::Archive>* archive);
+  Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t protocol, uint64_t layerToken,
+            metal_base::MtlArchiveHandle* archive);
+  Presenter(metal_base::MtlDeviceRef device, std::shared_ptr<PresentOutput> output,
+            metal_base::MtlArchiveHandle* archive);
   ~Presenter();
 
   Presenter(const Presenter&) = delete;
@@ -285,7 +286,7 @@ public:
 
   bool valid() const noexcept { return output_ || acquisition_.valid(); }
   uint64_t hwnd() const noexcept { return hwnd_; }
-  WMT::MetalLayer layer() const noexcept { return layer_; }
+  metal_base::MtlLayerRef layer() const noexcept { return layer_; }
   AcquirePolicy acquirePolicy() const noexcept { return policy_; }
 
   EncodeResult encodeCommandsMetal4(metal4::Metal4ActiveRecording& rec,
@@ -304,19 +305,19 @@ private:
   // gamma-apply PSO variant; the identity / non-applied fast-path remains
   // the standard textured-blit PSO so apps that never call SetGammaRamp
   // pay no extra cost.
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>>& pipelineFor(bool opaqueAlpha,
-                                                                            bool applyGamma);
+  std::shared_future<metal_base::MtlRenderPipelineHandle>& pipelineFor(bool opaqueAlpha,
+                                                                       bool applyGamma);
   void configureLayer(const AcquireParams& params);
-  WMT::Reference<WMT::MetalDrawable> takeOrWaitForPrefetchedDrawable();
+  metal_base::MtlDrawableHandle takeOrWaitForPrefetchedDrawable();
   void discardPrefetchedDrawable();
   void runPreAcquireLoop();
   bool takePresentMirror(PresentOutputTarget& target,
                          std::shared_ptr<PresentMirrorTicket>& ticket) noexcept;
 
-  WMT::Device device_{};
+  metal_base::MtlDeviceRef device_{};
   uint64_t hwnd_ = 0;
   presentimpl::LayerAcquisition acquisition_{};
-  WMT::MetalLayer layer_{};
+  metal_base::MtlLayerRef layer_{};
   std::shared_ptr<PresentOutput> output_{};
   // Acquire policy is resolved once at construction from env (process-
   // wide cache). Branch sites read this directly instead of going
@@ -331,13 +332,13 @@ private:
   // SetGammaRamp is exactly one pipeline build per opaqueAlpha flavor.
   // Cached resolved PSOs (indexed by (applyGamma ? 2 : 0) | (opaqueAlpha ? 1 : 0))
   // so steady-state Present avoids copying/dereferencing std::shared_future per frame.
-  WMT::RenderPipelineState resolvePipeline(bool opaqueAlpha, bool applyGamma);
-  std::array<WMT::Reference<WMT::RenderPipelineState>, 4> resolvedPipelines_{};
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> pipelineAlpha_{};
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> pipelineOpaque_{};
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> pipelineGammaAlpha_{};
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> pipelineGammaOpaque_{};
-  WMT::Reference<WMT::SamplerState> sampler_{};
+  metal_base::MtlRenderPipelineRef resolvePipeline(bool opaqueAlpha, bool applyGamma);
+  std::array<metal_base::MtlRenderPipelineHandle, 4> resolvedPipelines_{};
+  std::shared_future<metal_base::MtlRenderPipelineHandle> pipelineAlpha_{};
+  std::shared_future<metal_base::MtlRenderPipelineHandle> pipelineOpaque_{};
+  std::shared_future<metal_base::MtlRenderPipelineHandle> pipelineGammaAlpha_{};
+  std::shared_future<metal_base::MtlRenderPipelineHandle> pipelineGammaOpaque_{};
+  metal_base::MtlSamplerHandle sampler_{};
   struct ReservedPresentMirror {
     PresentOutputTarget target{};
     std::shared_ptr<PresentMirrorTicket> ticket{};
@@ -352,7 +353,7 @@ private:
   std::mutex preAcquireMutex_{};
   std::condition_variable preAcquireCv_{};
   std::thread preAcquireThread_{};
-  WMT::Reference<WMT::MetalDrawable> prefetchedDrawable_{};
+  metal_base::MtlDrawableHandle prefetchedDrawable_{};
   uint64_t preAcquireSeqId_ = 0;
   uint64_t preAcquireGeneration_ = 0;
   bool preAcquireStop_ = false;
@@ -360,7 +361,7 @@ private:
   bool preAcquireInFlight_ = false;
 
   // Borrowed from DeviceImpl; used by the async pipeline builder.
-  WMT::Reference<WMT::Archive>* archive_ = nullptr;
+  metal_base::MtlArchiveHandle* archive_ = nullptr;
   metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusablePresentPassDesc4_{};
 };
 

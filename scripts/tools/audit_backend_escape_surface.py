@@ -74,7 +74,7 @@ def audit(root: Path, tile_coverage_csv: Path | None) -> list[dict[str, str]]:
         read_text(root / "src" / "winemetal" / "Metal.hpp"),
         read_text(root / "src" / "winemetal" / "unix" / "winemetal_private_api.mm"),
         read_text(root / "src" / "dxmt9" / "metal_base" / "dxmt9_metal_types.h"),
-        read_text(root / "src" / "dxmt9" / "metal_base" / "dxmt9_metal_handle.hpp"),
+        read_text(root / "src" / "dxmt9" / "metal_base" / "dxmt9_objc_handle.hpp"),
     ])
     dxmt9_text = read_tree(root / "src" / "dxmt9")
     tile_rows = load_csv(tile_coverage_csv)

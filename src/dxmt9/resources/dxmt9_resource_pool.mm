@@ -171,7 +171,7 @@ void traceSurfaceAlias(core::SurfaceHandle handle, core::TextureHandle texture, 
 }
 
 // R-BACK-14.4 — heap-backed records propagate their last-used seqId
-// back to HeapManager before the WMT::Reference releases the
+// back to HeapManager before the SharedObjC releases the
 // suballocation. Surfaces never live on a heap (RT/DS attachments
 // always allocate direct per R-BACK-14.2), so the surface overload
 // is a no-op.
@@ -503,7 +503,8 @@ bool Pool::markSurfaceDestroyAndGc(u64 handleValue, u64 completedSeqId) {
   return true;
 }
 
-core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc& desc) {
+core::BufferHandle Pool::createBuffer(metal_base::MtlDeviceRef device,
+                                      const core::BufferDesc& desc) {
   BufferRecord record;
   record.desc = desc;
   // R-BACK-5.8 — DEFAULT + UsageDynamic can use the per-handle rename
@@ -531,7 +532,7 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
                                                    WMTResourceHazardTrackingModeUntracked);
     {
       if (const auto family = heapManager_.classifyBuffer(info.length, desc.pool, desc.usage)) {
-        WMT::Heap heap{};
+        metal_base::MtlHeapRef heap{};
         void* heapContents = nullptr;
         auto heapBuf =
             heapManager_.allocBuffer(*family, info.length, info.options, heap, &heapContents);
@@ -554,7 +555,8 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
       }
     }
     if (record.buffer) {
-      record.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{record.buffer.handle});
+      record.gpuAddress =
+          metal_direct::bufferGpuAddress(metal_base::MtlBufferRef{record.buffer.handle});
     }
     if (record.hasVersionedBacking()) {
       BufferRenameRingEntry entry;
@@ -582,7 +584,7 @@ core::BufferHandle Pool::createBuffer(WMT::Device device, const core::BufferDesc
   if (auto* stored = bufferArena_.find(handle.value); stored && stored->buffer) {
     if (shouldLabelMetalResource()) {
       @autoreleasepool {
-        [metal_direct::mtlBuffer(WMT::Buffer{stored->buffer.handle})
+        [metal_direct::mtlBuffer(metal_base::MtlBufferRef{stored->buffer.handle})
             setLabel:[NSString stringWithFormat:@"pool_buf_h0x%llx_len%llu",
                                                 static_cast<unsigned long long>(handle.value),
                                                 static_cast<unsigned long long>(desc.size)]];
@@ -613,7 +615,8 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
   record.desc = desc;
   record.buffer = backing.buffer;
   record.contents = backing.contents;
-  record.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{record.buffer.handle});
+  record.gpuAddress =
+      metal_direct::bufferGpuAddress(metal_base::MtlBufferRef{record.buffer.handle});
   if (record.contents == nullptr) {
     record.shadow.resize(static_cast<std::size_t>(desc.size));
   }
@@ -644,7 +647,8 @@ core::BufferHandle Pool::importSharedBuffer(const core::BufferDesc& desc,
   return handle;
 }
 
-core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendLimits& limits,
+core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
+                                        const core::BackendLimits& limits,
                                         const core::TextureDesc& desc) {
   TextureRecord record;
   record.desc = desc;
@@ -700,7 +704,7 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
       perf::countTexturePixelFormatViewSuppressedRt(footprint);
     }
     if (const auto family = heapManager_.classifyTexture(footprint, desc.pool, desc.usage)) {
-      WMT::Heap heap{};
+      metal_base::MtlHeapRef heap{};
       auto heapTex = heapManager_.allocTexture(*family, info, heap);
       if (heapTex) {
         record.texture = std::move(heapTex);
@@ -718,14 +722,14 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
         (desc.pool != core::Pool::Scratch && desc.pool != core::Pool::SystemMem);
     if (record.texture && canShaderSample && formatPolicy.needsShaderReadView) {
       record.shaderReadTexture = metal_direct::newTextureViewDirect(
-          WMT::Texture{record.texture.handle}, info.pixel_format, info.type, 0,
+          metal_base::MtlTextureRef{record.texture.handle}, info.pixel_format, info.type, 0,
           info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
           formatPolicy.shaderReadSwizzle);
     }
     if (record.texture && canSrgbSample && formatPolicy.supportsSrgbView) {
       record.srgbShaderReadTexture = metal_direct::newTextureViewDirect(
-          WMT::Texture{record.texture.handle}, formatPolicy.srgbPixelFormat, info.type, 0,
-          info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
+          metal_base::MtlTextureRef{record.texture.handle}, formatPolicy.srgbPixelFormat, info.type,
+          0, info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
           formatPolicy.needsShaderReadView
               ? formatPolicy.shaderReadSwizzle
               : WMTTextureSwizzleChannels{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
@@ -741,11 +745,12 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
     record.needsStagingBlit = (baseStorage == WMTResourceStorageModePrivate) ||
                               (baseStorage == WMTResourceStorageModeManaged);
     record.isManagedDiscrete = (baseStorage == WMTResourceStorageModeManaged);
-    record.gpuResourceId = metal_direct::textureGpuResourceId(WMT::Texture{record.texture.handle});
-    record.shaderReadGpuResourceId =
-        metal_direct::textureGpuResourceId(WMT::Texture{record.shaderReadTexture.handle});
-    record.srgbShaderReadGpuResourceId =
-        metal_direct::textureGpuResourceId(WMT::Texture{record.srgbShaderReadTexture.handle});
+    record.gpuResourceId =
+        metal_direct::textureGpuResourceId(metal_base::MtlTextureRef{record.texture.handle});
+    record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+        metal_base::MtlTextureRef{record.shaderReadTexture.handle});
+    record.srgbShaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+        metal_base::MtlTextureRef{record.srgbShaderReadTexture.handle});
   }
   const bool allocatedOnHeap = record.isHeapBacked;
   const obj_handle_t allocatedHeapHandle = record.heap.handle;
@@ -760,7 +765,7 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
   if (shouldLabelMetalResource()) {
     @autoreleasepool {
       if (stored && stored->texture) {
-        [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
+        [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->texture.handle})
             setLabel:[NSString stringWithFormat:@"pool_tex_h0x%llx_fmt%u_%ux%ux%u_l%u",
                                                 static_cast<unsigned long long>(handle.value),
                                                 static_cast<unsigned>(desc.format),
@@ -769,13 +774,13 @@ core::TextureHandle Pool::createTexture(WMT::Device device, const core::BackendL
                                                 stored->physicalMipLevels]];
       }
       if (stored && stored->shaderReadTexture) {
-        [metal_direct::mtlTexture(WMT::Texture{stored->shaderReadTexture.handle})
+        [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->shaderReadTexture.handle})
             setLabel:[NSString stringWithFormat:@"pool_tex_shader_view_h0x%llx_fmt%u",
                                                 static_cast<unsigned long long>(handle.value),
                                                 static_cast<unsigned>(desc.format)]];
       }
       if (stored && stored->srgbShaderReadTexture) {
-        [metal_direct::mtlTexture(WMT::Texture{stored->srgbShaderReadTexture.handle})
+        [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->srgbShaderReadTexture.handle})
             setLabel:[NSString stringWithFormat:@"pool_tex_srgb_shader_view_h0x%llx_fmt%u",
                                                 static_cast<unsigned long long>(handle.value),
                                                 static_cast<unsigned>(desc.format)]];
@@ -824,11 +829,12 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
   record.srgbShaderReadTexture = backing.srgbShaderReadTexture;
   record.needsStagingBlit = backing.needsStagingBlit;
   record.isManagedDiscrete = backing.isManagedDiscrete;
-  record.gpuResourceId = metal_direct::textureGpuResourceId(WMT::Texture{record.texture.handle});
-  record.shaderReadGpuResourceId =
-      metal_direct::textureGpuResourceId(WMT::Texture{record.shaderReadTexture.handle});
-  record.srgbShaderReadGpuResourceId =
-      metal_direct::textureGpuResourceId(WMT::Texture{record.srgbShaderReadTexture.handle});
+  record.gpuResourceId =
+      metal_direct::textureGpuResourceId(metal_base::MtlTextureRef{record.texture.handle});
+  record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+      metal_base::MtlTextureRef{record.shaderReadTexture.handle});
+  record.srgbShaderReadGpuResourceId = metal_direct::textureGpuResourceId(
+      metal_base::MtlTextureRef{record.srgbShaderReadTexture.handle});
   const auto handle = textureArena_.insert(std::move(record));
   if (auto* stored = textureArena_.find(handle.value); stored && stored->texture) {
     @autoreleasepool {
@@ -850,7 +856,8 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
   return handle;
 }
 
-core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendLimits& limits,
+core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
+                                        const core::BackendLimits& limits,
                                         const core::SurfaceDesc& desc) {
   SurfaceRecord record;
   record.desc = desc;
@@ -916,9 +923,9 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
         WMTTextureSwizzleChannels swizzle{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
                                           WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
         record.srgbTexture = metal_direct::newTextureViewDirect(
-            WMT::Texture{record.texture.handle}, formatPolicy.srgbPixelFormat,
-            static_cast<WMTTextureType>(
-                [metal_direct::mtlTexture(WMT::Texture{record.texture.handle}) textureType]),
+            metal_base::MtlTextureRef{record.texture.handle}, formatPolicy.srgbPixelFormat,
+            static_cast<WMTTextureType>([metal_direct::mtlTexture(
+                metal_base::MtlTextureRef{record.texture.handle}) textureType]),
             0, 1, 0, 1, swizzle);
       }
     }
@@ -938,7 +945,7 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
     if (shouldLabelMetalResource()) {
       @autoreleasepool {
         if (stored->texture) {
-          [metal_direct::mtlTexture(WMT::Texture{stored->texture.handle})
+          [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->texture.handle})
               setLabel:[NSString
                            stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u%s",
                                             static_cast<unsigned long long>(handle.value),
@@ -948,7 +955,7 @@ core::SurfaceHandle Pool::createSurface(WMT::Device device, const core::BackendL
                                             stored->isMemoryless ? "_ml" : ""]];
         }
         if (stored->resolveTexture) {
-          [metal_direct::mtlTexture(WMT::Texture{stored->resolveTexture.handle})
+          [metal_direct::mtlTexture(metal_base::MtlTextureRef{stored->resolveTexture.handle})
               setLabel:[NSString stringWithFormat:@"pool_rt_resolve_h0x%llx_fmt%u_%ux%u",
                                                   static_cast<unsigned long long>(handle.value),
                                                   static_cast<unsigned>(desc.format),
@@ -1019,10 +1026,10 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
   record.level = 0;
   record.slice = 0;
   bool usedParentTexture = false;
-  WMT::Texture parentTexture{textureRecord->texture.handle};
+  metal_base::MtlTextureRef parentTexture{textureRecord->texture.handle};
   if (textureRecord->desc.type != core::TextureType::Cube && subresource.mipLevel == 0 &&
       desc.width == textureRecord->desc.width && desc.height == textureRecord->desc.height) {
-    record.texture = WMT::Reference<WMT::Texture>(parentTexture);
+    record.texture = metal_base::MtlTextureHandle(parentTexture);
     usedParentTexture = true;
   } else {
     WMTTextureSwizzleChannels swizzle{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
@@ -1038,7 +1045,7 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
     if (!view && textureRecord->desc.type == core::TextureType::Cube) {
       return {};
     }
-    record.texture = view ? std::move(view) : WMT::Reference<WMT::Texture>(parentTexture);
+    record.texture = view ? std::move(view) : metal_base::MtlTextureHandle(parentTexture);
     usedParentTexture = !view;
   }
   if (record.texture && desc.renderTarget) {
@@ -1063,8 +1070,9 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
   return handle;
 }
 
-bool Pool::promoteMemorylessSurfaceToPrivate(WMT::Device device, const core::BackendLimits& limits,
-                                             core::Handle handle, u64 retireSeqId) {
+bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
+                                             const core::BackendLimits& limits, core::Handle handle,
+                                             u64 retireSeqId) {
   bool promoted = false;
   surfaceArena_.update(handle.value, [&](SurfaceRecord& record) {
     if (!record.isMemoryless) {
@@ -1092,18 +1100,18 @@ bool Pool::promoteMemorylessSurfaceToPrivate(WMT::Device device, const core::Bac
     if (!privTex) {
       return;
     }
-    WMT::Reference<WMT::Texture> privSrgb{};
+    metal_base::MtlTextureHandle privSrgb{};
     if (formatPolicy.supportsSrgbView) {
       WMTTextureSwizzleChannels swizzle{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
                                         WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
       privSrgb = metal_direct::newTextureViewDirect(
-          WMT::Texture{privTex.handle}, formatPolicy.srgbPixelFormat,
+          metal_base::MtlTextureRef{privTex.handle}, formatPolicy.srgbPixelFormat,
           static_cast<WMTTextureType>(
-              [metal_direct::mtlTexture(WMT::Texture{privTex.handle}) textureType]),
+              [metal_direct::mtlTexture(metal_base::MtlTextureRef{privTex.handle}) textureType]),
           0, 1, 0, 1, swizzle);
     }
     @autoreleasepool {
-      [metal_direct::mtlTexture(WMT::Texture{privTex.handle})
+      [metal_direct::mtlTexture(metal_base::MtlTextureRef{privTex.handle})
           setLabel:[NSString stringWithFormat:@"pool_rt_h0x%llx_fmt%u_%ux%u_msaa%u_prom",
                                               static_cast<unsigned long long>(handle.value),
                                               static_cast<unsigned>(record.desc.format),
@@ -1154,7 +1162,7 @@ bool Pool::readbackSharedTextureLevel(core::TextureHandle handle, u32 level, u32
     return false;
   }
   core::TextureDesc desc{};
-  WMT::Reference<WMT::Texture> textureRef{};
+  metal_base::MtlTextureHandle textureRef{};
   bool needsStagingBlit = true;
   textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
     desc = rec.desc;
@@ -1180,7 +1188,7 @@ bool Pool::readbackSharedTextureLevel(core::TextureHandle handle, u32 level, u32
     return false;
   }
   const u32 readImagePitch = desc.type == core::TextureType::Volume ? imagePitch : 0u;
-  [metal_direct::mtlTexture(WMT::Texture{textureRef.handle})
+  [metal_direct::mtlTexture(metal_base::MtlTextureRef{textureRef.handle})
            getBytes:dst.data()
         bytesPerRow:pitch
       bytesPerImage:readImagePitch
@@ -1274,16 +1282,16 @@ Pool::InlineTextureUploadTarget Pool::inspectTextureForInlineUpload(core::Textur
 }
 
 Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
-    WMT::Device device, core::TextureHandle handle, u32 level, u32 width, u32 height, u32 depth,
-    u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount,
+    metal_base::MtlDeviceRef device, core::TextureHandle handle, u32 level, u32 width, u32 height,
+    u32 depth, u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount,
     bool forceStagingBlit) {
   TextureUploadStageResult result{};
   core::TextureDesc desc{};
-  WMT::Reference<WMT::Texture> textureRef{};
+  metal_base::MtlTextureHandle textureRef{};
   bool needsStagingBlit = false;
   bool isManagedDiscrete = false;
   bool isHeapBacked = false;
-  WMT::Heap heap{};
+  metal_base::MtlHeapRef heap{};
   textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
     result.destinationPresent = true;
     result.physicalBackingPresent = static_cast<bool>(rec.texture);
@@ -1311,7 +1319,7 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
     result.subresourceValid = false;
     return result;
   }
-  WMT::Texture texture{textureRef.handle};
+  metal_base::MtlTextureRef texture{textureRef.handle};
   const u32 mipLevel = subresource.mipLevel;
   const u32 slice = subresource.slice;
   const u32 mipWidth = std::max(1u, width);
@@ -1352,7 +1360,8 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
   if (!stagingTexture) {
     return result;
   }
-  id<MTLTexture> stagingMtlTex = metal_direct::mtlTexture(WMT::Texture{stagingTexture.handle});
+  id<MTLTexture> stagingMtlTex =
+      metal_direct::mtlTexture(metal_base::MtlTextureRef{stagingTexture.handle});
   if (dxmt9::util::shouldLog(dxmt9::util::LogLevel::Debug)) {
     @autoreleasepool {
       [stagingMtlTex
@@ -1389,8 +1398,8 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
 }
 
 std::optional<Pool::StagingCopy> Pool::stageTextureUpload(
-    WMT::Device device, core::TextureHandle handle, u32 level, u32 width, u32 height, u32 depth,
-    u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount) {
+    metal_base::MtlDeviceRef device, core::TextureHandle handle, u32 level, u32 width, u32 height,
+    u32 depth, u32 pitch, u32 slicePitch, const std::uint8_t* bytes, std::size_t byteCount) {
   return stageTextureUploadWithOutcome(device, handle, level, width, height, depth, pitch,
                                        slicePitch, bytes, byteCount)
       .staging;
@@ -1928,7 +1937,7 @@ u64 Pool::mapWaitSeqId(core::BufferHandle handle, u32 flags) const noexcept {
 // record's lastUsedSeqId is an aggregate destruction watermark and must remain
 // monotonic; each ring entry owns the concrete backing reuse watermark.
 namespace {
-BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& record,
+BufferBackingSelection rotateBufferBacking(metal_base::MtlDeviceRef device, BufferRecord& record,
                                            u64 completedSeqId, u64 replayCompletedWaterline,
                                            ResidencySetTracker* residencySet) {
   DXMT9_ASSERT(record.hasVersionedBacking());
@@ -1983,7 +1992,8 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
   entry.subOffset = 0u;
   entry.lastUsedSeqId = 0;
   if (entry.buffer) {
-    entry.gpuAddress = metal_direct::bufferGpuAddress(WMT::Buffer{entry.buffer.handle});
+    entry.gpuAddress =
+        metal_direct::bufferGpuAddress(metal_base::MtlBufferRef{entry.buffer.handle});
     perf::countMetalBuffer(static_cast<std::size_t>(allocLen));
     if (residencySet) {
       residencySet->addAllocation(entry.buffer.handle);
@@ -2000,8 +2010,8 @@ BufferBackingSelection rotateBufferBacking(WMT::Device device, BufferRecord& rec
 }
 }  // namespace
 
-bool Pool::acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 offset, u64 size,
-                                       bool readOnly, u64 completedSeqId,
+bool Pool::acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 handleValue, u64 offset,
+                                       u64 size, bool readOnly, u64 completedSeqId,
                                        DirectManagedUmaLockResult& out) {
   out = {};
   if (!hasUnifiedMemory_) {
@@ -2107,7 +2117,7 @@ bool Pool::acquireDirectManagedUmaLock(WMT::Device device, u64 handleValue, u64 
 }
 
 bool Pool::prepareManagedGpuPatch(u64 handleValue, u64 offset, u64 size,
-                                  WMT::Reference<WMT::Buffer>& outBuffer, u64& outSubOffset,
+                                  metal_base::MtlBufferHandle& outBuffer, u64& outSubOffset,
                                   std::shared_ptr<std::atomic<u32>>& outPendingCounter) {
   outBuffer = {};
   outSubOffset = 0u;
@@ -2137,8 +2147,8 @@ bool Pool::prepareManagedGpuPatch(u64 handleValue, u64 offset, u64 size,
   return ok;
 }
 
-bool Pool::uploadBufferData(WMT::Device device, u64 handleValue, const std::uint8_t* bytes,
-                            std::size_t byteCount, u64 completedSeqId) {
+bool Pool::uploadBufferData(metal_base::MtlDeviceRef device, u64 handleValue,
+                            const std::uint8_t* bytes, std::size_t byteCount, u64 completedSeqId) {
   // R-BACK-43.4/43.5 — arena-protected rename ring + capture read-set. This
   // is the D3D9 writable-Unlock upload path; it rotates the ring shape via
   // rotateBufferBacking and bumps contentRevision under the buffer arena's
@@ -2198,7 +2208,7 @@ bool Pool::bufferHasVersionedBacking(u64 handleValue) const noexcept {
   return versioned;
 }
 
-bool Pool::uploadBufferDataRange(WMT::Device device, u64 handleValue, u64 offset,
+bool Pool::uploadBufferDataRange(metal_base::MtlDeviceRef device, u64 handleValue, u64 offset,
                                  const std::uint8_t* bytes, std::size_t byteCount,
                                  u64 completedSeqId) {
   (void)device;
@@ -2246,7 +2256,7 @@ bool Pool::uploadBufferDataRange(WMT::Device device, u64 handleValue, u64 offset
   return found && accepted;
 }
 
-bool Pool::uploadBufferDataRanges(WMT::Device device,
+bool Pool::uploadBufferDataRanges(metal_base::MtlDeviceRef device,
                                   std::span<const core::BufferRangeUploadSpec> ranges,
                                   const std::uint8_t* data, std::size_t dataBytes,
                                   u64 completedSeqId) {
@@ -2254,7 +2264,8 @@ bool Pool::uploadBufferDataRanges(WMT::Device device,
                                     nullptr, nullptr);
 }
 
-bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u32 requestedSlabs,
+bool Pool::enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 handleValue,
+                                         u32 requestedSlabs,
                                          std::array<void*, kDirectDynamicRingMaxSlabs>& outContents,
                                          u32& outSlabCount, u32& outSlabSize, u32& outActiveSlab) {
   outContents = {};
@@ -2301,7 +2312,8 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
           (reinterpret_cast<std::uintptr_t>(baseContents) & (pageSize - 1u)) != 0u) {
         return;
       }
-      const u64 baseGpuAddr = metal_direct::bufferGpuAddress(WMT::Buffer{sharedBuf.handle});
+      const u64 baseGpuAddr =
+          metal_direct::bufferGpuAddress(metal_base::MtlBufferRef{sharedBuf.handle});
       perf::countMetalBuffer(static_cast<std::size_t>(packedLayout.totalBackingBytes));
       if (record.renameRing[0].contents != nullptr && record.desc.size > 0u) {
         std::memcpy(baseContents, record.renameRing[0].contents,
@@ -2374,7 +2386,7 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
       freshEntries[i].buffer = std::move(buf);
       freshEntries[i].contents = contents;
       freshEntries[i].gpuAddress =
-          metal_direct::bufferGpuAddress(WMT::Buffer{freshEntries[i].buffer.handle});
+          metal_direct::bufferGpuAddress(metal_base::MtlBufferRef{freshEntries[i].buffer.handle});
       freshEntries[i].subOffset = 0u;
       freshEntries[i].allocatedBytes = alignedLen;
       freshEntries[i].lastUsedSeqId = 0u;
@@ -2399,7 +2411,7 @@ bool Pool::enableDirectDynamicBufferRing(WMT::Device device, u64 handleValue, u3
 }
 
 bool Pool::prepareOffloadedBufferDataRanges(
-    WMT::Device device, std::span<const core::BufferRangeUploadSpec> ranges,
+    metal_base::MtlDeviceRef device, std::span<const core::BufferRangeUploadSpec> ranges,
     const std::uint8_t* ringData, std::size_t ringCapacity, u64 completedSeqId,
     std::vector<direct_wire::DirectBufferUploadCopy>& outOffloadCopies,
     std::uint64_t& outOffloadBytes,
@@ -2412,7 +2424,7 @@ bool Pool::prepareOffloadedBufferDataRanges(
 }
 
 bool Pool::uploadBufferDataRangesImpl(
-    WMT::Device device, std::span<const core::BufferRangeUploadSpec> ranges,
+    metal_base::MtlDeviceRef device, std::span<const core::BufferRangeUploadSpec> ranges,
     const std::uint8_t* data, std::size_t dataBytes, u64 completedSeqId,
     std::vector<direct_wire::DirectBufferUploadCopy>* outOffloadCopies,
     std::uint64_t* outOffloadBytes,
@@ -2421,7 +2433,7 @@ bool Pool::uploadBufferDataRangesImpl(
     return true;
   }
   struct UnlockedCopyTask {
-    WMT::Reference<WMT::Buffer> backing{};
+    metal_base::MtlBufferHandle backing{};
     std::uint8_t* dst = nullptr;
     const std::uint8_t* src = nullptr;
     std::size_t size = 0;
@@ -2593,7 +2605,7 @@ bool Pool::uploadBufferDataRangesImpl(
   return true;
 }
 
-void* Pool::finalizeBufferMap(WMT::Device device, core::BufferHandle handle, u32 flags,
+void* Pool::finalizeBufferMap(metal_base::MtlDeviceRef device, core::BufferHandle handle, u32 flags,
                               u64 completedSeqId) {
   // R-BACK-43.4/43.5 — arena-protected rename ring + capture read-set. This
   // is the D3D9 Lock path (`dxmt9c_buffer_lock` → CommandQueue::mapBuffer);

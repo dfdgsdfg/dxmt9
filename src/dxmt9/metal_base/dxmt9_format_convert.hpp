@@ -6,7 +6,7 @@
 // ResourcePool, Renderer) without pulling the backend TU in.
 
 #include "dxmt9/core.hpp"
-#include "dxmt9_metal_handle.hpp"
+#include "dxmt9_objc_handle.hpp"
 
 #include <cstdint>
 

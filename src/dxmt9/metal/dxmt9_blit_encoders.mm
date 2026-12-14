@@ -60,14 +60,14 @@ std::optional<WMTScissorRect> clipClearRect(const core::Rect& rect, u32 width,
                         static_cast<std::uint64_t>(bottom - top)};
 }
 
-bool readbackSurface(CommandQueue& queue, resources::Pool& pool, WMT::Reference<WMT::Device> device,
+bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::MtlDeviceHandle device,
                      const core::BackendLimits& /*limits*/, const core::ReadbackDesc& desc,
                      core::ReadbackPixels& pixels) {
   using i32 = std::int32_t;
   auto* m4 = queue.metal4();
   if (!m4) return false;
 
-  WMT::Reference<WMT::Texture> sourceTexture;
+  metal_base::MtlTextureHandle sourceTexture;
   core::Format format = core::Format::Unknown;
   core::Rect sourceRect{};
   u32 sourceLevel = desc.sourceLevel;

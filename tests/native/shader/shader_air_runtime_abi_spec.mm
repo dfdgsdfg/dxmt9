@@ -738,7 +738,7 @@ void testMrtODepthVFaceAndScratch(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 }
 
 void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
-  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
   dxmt9::pipeline::Cache cache{};
 
   const auto vsWords = makeStandardVs();
@@ -2053,7 +2053,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
 
   // Target 3: Verify per-stage IR + AIR library cache reuse across distinct blend / RT-format PSOs.
   unsetenv("DXMT9_SHADER_AIR_BACKEND");
-  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
   dxmt9::pipeline::Cache cache{};
   dxmt9::pipeline::ShaderVariantKey k1{};
   k1.hash = 0x77110001u;

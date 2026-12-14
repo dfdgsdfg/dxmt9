@@ -232,7 +232,7 @@ inline std::optional<shaders::VertexDescriptorSpec> buildFfpVertexDescriptorSpec
 
 // Generate Metal Shading Language source for the FFP vertex / pixel
 // shaders keyed by (key, ShaderSourceContext). Outputs a complete standalone MSL
-// translation unit that can be passed to WMT::Device::newLibraryFromSource.
+// translation unit that can be passed to metal_base::MtlDeviceRef::newLibraryFromSource.
 std::string makeFfpVertexSource(const core::FfpVertexKey& key,
                                 const drawshader::ShaderSourceContext& context);
 std::string makeFfpPixelSource(const core::FfpPixelKey& key,

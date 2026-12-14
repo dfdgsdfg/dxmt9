@@ -108,7 +108,7 @@ void emitZeroInitTrace(TextureHandle handle, const TextureDesc& desc, u32 subres
 }
 
 void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
-                                 WMT::Reference<WMT::Device> device, Handle handle,
+                                 metal_base::MtlDeviceHandle device, Handle handle,
                                  const TextureDesc& desc, obj_handle_t sourceTextureHandle) {
   if (!sourceTextureHandle || !shouldDumpGpuTexture(handle) ||
       pool.dumpedGpuTextures.contains(handle.value)) {
@@ -127,7 +127,7 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
     return;
   }
 
-  WMT::Texture srcTex{sourceTextureHandle};
+  metal_base::MtlTextureRef srcTex{sourceTextureHandle};
   id<MTLTexture> srcMtlTex = metal_direct::mtlTexture(srcTex);
   auto* m4 = queue.metal4();
   if (!m4) return;
@@ -165,7 +165,7 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
                        sourceLevel:0
                       sourceOrigin:MTLOriginMake(0, 0, 0)
                         sourceSize:MTLSizeMake(w, h, 1)
-                          toBuffer:metal_direct::mtlBuffer(WMT::Buffer{readBuf.handle})
+                          toBuffer:metal_direct::mtlBuffer(metal_base::MtlBufferRef{readBuf.handle})
                  destinationOffset:0
             destinationBytesPerRow:pitch
           destinationBytesPerImage:0];
@@ -194,14 +194,14 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
 
 }  // namespace
 
-Initializer::Initializer(CommandQueue& queue, Pool& pool, WMT::Reference<WMT::Device> device)
+Initializer::Initializer(CommandQueue& queue, Pool& pool, metal_base::MtlDeviceHandle device)
     : queue_(&queue), pool_(&pool), device_(std::move(device)) {
   queryTrackingEnabled_ = query::asynchronousFencesEnabled();
   // Allocate the SharedEvent eagerly when we have a real device. On the
   // null-device test path event_ stays empty and flushToWait becomes a
   // no-op.
   if (device_) {
-    event_ = metal_direct::adoptNewRetained<WMT::SharedEvent>(
+    event_ = metal_direct::adoptNewRetained<metal_base::MtlSharedEventHandle>(
         [metal_direct::mtlDevice(device_) newSharedEvent]);
   }
 }
@@ -245,7 +245,7 @@ void Initializer::uploadTextureLevel(core::TextureHandle handle, std::uint32_t l
       auto flushResult = flushToWaitUnlocked();
       if (flushResult.event && flushResult.value > 0) {
         // Wait synchronously (CPU-side) so the gpu-dump blit sees final data.
-        [metal_direct::mtlSharedEvent(WMT::SharedEvent{event_.handle})
+        [metal_direct::mtlSharedEvent(metal_base::MtlSharedEventRef{event_.handle})
             waitUntilSignaledValue:flushResult.value
                          timeoutMS:1000];
       }
@@ -323,7 +323,7 @@ Initializer::FlushResult Initializer::flushToWait() {
   if (!hasPendingUploads_.load(std::memory_order_acquire)) {
     FlushResult result{};
     if (event_) {
-      result.event = WMT::Event{event_.handle};
+      result.event = metal_base::MtlEventRef{event_.handle};
     }
     result.value = lastSignaledValueAtomic_.load(std::memory_order_acquire);
     return result;
@@ -390,7 +390,7 @@ void Initializer::enqueuePendingUploadUnlocked(Pool::StagingCopy staging) {
 Initializer::FlushResult Initializer::flushToWaitUnlocked() {
   FlushResult result{};
   if (event_) {
-    result.event = WMT::Event{event_.handle};
+    result.event = metal_base::MtlEventRef{event_.handle};
   }
   if (pendingUploads_.empty()) {
     result.value = lastSignaledValue_;
@@ -551,7 +551,8 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
           [comp generateMipmapsForTexture:metal_direct::mtlTexture(u.destTexture)];
         } else {
           const MTLSize size = MTLSizeMake(u.width, u.height, u.depth);
-          [comp copyFromTexture:metal_direct::mtlTexture(WMT::Texture{u.stagingTexture.handle})
+          [comp copyFromTexture:metal_direct::mtlTexture(
+                                    metal_base::MtlTextureRef{u.stagingTexture.handle})
                     sourceSlice:0
                     sourceLevel:0
                    sourceOrigin:origin

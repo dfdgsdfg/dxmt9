@@ -6,7 +6,7 @@
 #include "dxmt9/core.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <optional>
 
@@ -32,7 +32,7 @@ constexpr WMTStoreAction clearColorStoreAction(bool hasResolve) noexcept {
 // Synchronous GetRenderTargetData-style readback over Metal 4. Copies the
 // source surface directly into a shared readback buffer on the single
 // MTL4CommandQueue and awaits GPU completion.
-bool readbackSurface(CommandQueue& queue, resources::Pool& pool, WMT::Reference<WMT::Device> device,
+bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::MtlDeviceHandle device,
                      const core::BackendLimits& limits, const core::ReadbackDesc& desc,
                      core::ReadbackPixels& pixels);
 

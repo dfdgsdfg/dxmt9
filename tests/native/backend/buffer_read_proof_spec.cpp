@@ -6,7 +6,7 @@
 // the call, and all backing writes use arena-locked production upload APIs.
 
 #include "resources/dxmt9_resource_pool.hpp"
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <algorithm>
 #include <array>
@@ -92,7 +92,8 @@ struct DynamicFixture {
   static constexpr std::size_t kBytes = 32u;
   static constexpr std::uint64_t kSource = 7u;
 
-  explicit DynamicFixture(WMT::Device device, bool stamp = true) : device(device) {
+  explicit DynamicFixture(dxmt9::metal_base::MtlDeviceRef device, bool stamp = true)
+      : device(device) {
     dxmt9::core::BufferDesc desc{};
     desc.size = kBytes;
     desc.pool = dxmt9::core::Pool::Default;
@@ -128,7 +129,7 @@ struct DynamicFixture {
           "arena-locked range upload is admitted");
   }
 
-  WMT::Device device;
+  dxmt9::metal_base::MtlDeviceRef device;
   ResourcePool pool;
   dxmt9::core::Handle handle{};
   std::array<std::uint8_t, kBytes> expected{};
@@ -139,7 +140,8 @@ struct BatchFixture {
   static constexpr std::size_t kBytes = 32u;
   static constexpr std::uint64_t kSource = 7u;
 
-  explicit BatchFixture(WMT::Device device, bool versioned = true) : device(device) {
+  explicit BatchFixture(dxmt9::metal_base::MtlDeviceRef device, bool versioned = true)
+      : device(device) {
     dxmt9::core::BufferDesc desc{};
     desc.size = kBytes;
     desc.pool = dxmt9::core::Pool::Default;
@@ -179,14 +181,14 @@ struct BatchFixture {
           "batch distinguishing mutation uses the exclusive production upload lock");
   }
 
-  WMT::Device device;
+  dxmt9::metal_base::MtlDeviceRef device;
   ResourcePool pool;
   std::array<dxmt9::core::Handle, 2> handles{};
   std::array<std::array<std::uint8_t, kBytes>, 2> expected{};
   std::array<dxmt9::core::ChunkBufferBindingSnapshot, 2> captured{};
 };
 
-void testCurrentVersionObservation(WMT::Device device) {
+void testCurrentVersionObservation(dxmt9::metal_base::MtlDeviceRef device) {
   ResourcePool pool;
   dxmt9::core::BufferDesc desc{};
   desc.size = 32u;
@@ -252,7 +254,7 @@ void testCurrentVersionObservation(WMT::Device device) {
                 "null handle cannot produce version facts");
 }
 
-void testNonversionedVersionObservation(WMT::Device device) {
+void testNonversionedVersionObservation(dxmt9::metal_base::MtlDeviceRef device) {
   ResourcePool pool;
   dxmt9::core::BufferDesc desc{};
   desc.size = 32u;
@@ -283,7 +285,7 @@ void testNonversionedVersionObservation(WMT::Device device) {
         "nonversioned revisions continue to update without a capture-ring API");
 }
 
-void testFreshFootprintComparison(WMT::Device device) {
+void testFreshFootprintComparison(dxmt9::metal_base::MtlDeviceRef device) {
   DynamicFixture fixture(device);
   const std::array<Range, 2> footprint = {{{4u, 4u}, {16u, 4u}}};
   const std::array<Range, 1> whole = {{{0u, DynamicFixture::kBytes}}};
@@ -320,7 +322,7 @@ void testFreshFootprintComparison(WMT::Device device) {
                "an overlapping upload passes when every fetched byte is preserved");
 }
 
-void testRangeValidationAndBudgets(WMT::Device device) {
+void testRangeValidationAndBudgets(dxmt9::metal_base::MtlDeviceRef device) {
   DynamicFixture fixture(device);
   const std::array<Range, 2> footprint = {{{4u, 4u}, {16u, 4u}}};
   auto request = fixture.request(footprint);
@@ -378,7 +380,7 @@ void testRangeValidationAndBudgets(WMT::Device device) {
         "later invalid range takes precedence over early byte mismatch");
 }
 
-void testRequestAndSnapshotValidation(WMT::Device device) {
+void testRequestAndSnapshotValidation(dxmt9::metal_base::MtlDeviceRef device) {
   DynamicFixture fixture(device);
   const std::array<Range, 1> footprint = {{{4u, 4u}}};
   const auto valid = fixture.request(footprint);
@@ -443,7 +445,7 @@ void testRequestAndSnapshotValidation(WMT::Device device) {
                "an unstamped record cannot satisfy the source watermark");
 }
 
-void testOldDiscardBacking(WMT::Device device) {
+void testOldDiscardBacking(dxmt9::metal_base::MtlDeviceRef device) {
   DynamicFixture fixture(device);
   const std::array<Range, 1> whole = {{{0u, DynamicFixture::kBytes}}};
   check(fixture.pool.finalizeBufferMap(device, fixture.handle, dxmt9::core::UsageDiscard, 0u) !=
@@ -474,7 +476,7 @@ void testOldDiscardBacking(WMT::Device device) {
                "aggregate logical stamp cannot replace the matched old-entry stamp");
 }
 
-void testLiveRouteAndStaleHandle(WMT::Device device) {
+void testLiveRouteAndStaleHandle(dxmt9::metal_base::MtlDeviceRef device) {
   ResourcePool pool;
   dxmt9::core::BufferDesc desc{};
   desc.size = 32u;
@@ -522,7 +524,7 @@ void testLiveRouteAndStaleHandle(WMT::Device device) {
                 "shadow-only version route returns status without physical facts");
 }
 
-void testCoherentBatchEqualityAndMismatch(WMT::Device device) {
+void testCoherentBatchEqualityAndMismatch(dxmt9::metal_base::MtlDeviceRef device) {
   BatchFixture fixture(device);
   const std::array<Range, 1> index = {{{4u, 4u}}};
   const std::array<Range, 2> vertices = {{{8u, 4u}, {16u, 4u}}};
@@ -559,7 +561,7 @@ void testCoherentBatchEqualityAndMismatch(WMT::Device device) {
                     "captured index and unversioned live vertices share one batch lock");
 }
 
-void testBatchValidationBeforeComparisons(WMT::Device device) {
+void testBatchValidationBeforeComparisons(dxmt9::metal_base::MtlDeviceRef device) {
   BatchFixture fixture(device);
   const std::array<Range, 1> index = {{{4u, 4u}}};
   const std::array<Range, 2> vertices = {{{8u, 4u}, {16u, 4u}}};
@@ -607,7 +609,7 @@ void testBatchValidationBeforeComparisons(WMT::Device device) {
         "missing buffer has an exact request but no range authority");
 }
 
-void testBatchWindowsAndAggregateBounds(WMT::Device device) {
+void testBatchWindowsAndAggregateBounds(dxmt9::metal_base::MtlDeviceRef device) {
   BatchFixture fixture(device);
   const std::array<Range, 1> index = {{{4u, 4u}}};
   const std::array<Range, 2> vertices = {{{8u, 4u}, {16u, 4u}}};
@@ -690,7 +692,7 @@ void testBatchWindowsAndAggregateBounds(WMT::Device device) {
   }
 }
 
-void testBatchDuplicatesAndOldBacking(WMT::Device device) {
+void testBatchDuplicatesAndOldBacking(dxmt9::metal_base::MtlDeviceRef device) {
   BatchFixture fixture(device);
   const std::array<Range, 1> footprint = {{{4u, 4u}}};
   auto requests = fixture.requests(footprint, footprint);
@@ -828,12 +830,12 @@ void testArenaBatchKeepsOneSharedLock() {
 int main() {
   try {
     // Keep the owning device array alive for every WMT allocation and Pool.
-    auto ownedDevice = WMT::CopyDefaultDevice();
+    auto ownedDevice = dxmt9::metal_base::copyDefaultMetalDevice();
     if (!ownedDevice) {
       std::cerr << "SKIP: no Metal device\n";
       return 77;
     }
-    const WMT::Device device = ownedDevice;
+    const dxmt9::metal_base::MtlDeviceRef device = ownedDevice;
     testCurrentVersionObservation(device);
     testNonversionedVersionObservation(device);
     testFreshFootprintComparison(device);

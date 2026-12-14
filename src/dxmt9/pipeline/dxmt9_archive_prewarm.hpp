@@ -45,7 +45,7 @@
 // multiple PSO-compile worker threads (dxmt9_pipeline_cache.cpp's
 // CompileQueue, 1-8 workers) can otherwise race those ObjC calls on the same
 // archive object. The ~50 pre-existing call sites that read
-// `*archive`/`archive->reference()` (a plain `WMT::Reference<WMT::Archive>`
+// `*archive`/`archive->reference()` (a plain `metal_base::MtlArchiveHandle`
 // handle field) are NOT retrofitted with locking: `obj_handle_t` is a single
 // pointer-sized, naturally-aligned field, the empty→loaded transition happens
 // at most once per process, and the source object is independently retained
@@ -56,7 +56,7 @@
 // avoid refactoring every PSO-builder call site; see the R-BACK-3.9..3.11
 // commit message for the full trade-off discussion.
 
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -115,13 +115,13 @@ std::string composeArchivePath(const std::string& cacheRoot, const std::string& 
 // Read MTLDevice.name() and sanitize it: lowercase, replace whitespace
 // with '_', drop non-[a-z0-9_-.] characters. Empty input yields
 // "unknown_gpu". Used as the gpu_family token in the archive filename.
-std::string sanitizeGpuFamilyToken(WMT::Device device);
+std::string sanitizeGpuFamilyToken(metal_base::MtlDeviceRef device);
 
 // Resolve the archive path for a given device using all of the above.
 // Returns an empty string when prewarm is Disabled or when no cache root
 // could be resolved (e.g. unwritable HOME). The returned path is also
 // suitable for the existing shaders::Archive ctor.
-std::string resolveArchivePath(WMT::Device device, Mode mode);
+std::string resolveArchivePath(metal_base::MtlDeviceRef device, Mode mode);
 
 // Prewarm the archive at the given path against the given device. This
 // runs the design §6.1 failure-mode table:
@@ -145,7 +145,8 @@ std::string resolveArchivePath(WMT::Device device, Mode mode);
 // or a lock_busy timeout all return an empty reference (caller treats
 // that as "archive unavailable this session", exactly like today's
 // disabled/lazy behavior).
-WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archivePath, Mode mode);
+metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::string& archivePath,
+                                 Mode mode);
 
 // Convert mode to a human-readable token for diagnostic logs. Stable
 // strings: "full", "lazy", "disabled".
@@ -200,8 +201,8 @@ bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmByt
 // synchronous demoted-by-size path so a compile that races a
 // same-instant demotion still queues for backfill rather than assuming
 // the (never coming) archive attach already happened.
-std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
-                               std::function<void(WMT::Reference<WMT::Archive>)> onAttach);
+std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string archivePath,
+                               std::function<void(metal_base::MtlArchiveHandle)> onAttach);
 
 // True while a beginAsyncFullLoad() call has not yet finished attaching
 // (including backfill drain). Process-scoped: dxmt9 hosts exactly one
@@ -217,8 +218,8 @@ void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept;
 // Returns a retained handle to the archive most recently loaded via
 // beginAsyncFullLoad() for `device`, or empty if none is loaded for `device`.
 // Thread-safe and lifetime-safe for detached compile/prefetch workers.
-WMT::Reference<WMT::Archive> loadedArchiveForDevice(WMT::Device device) noexcept;
-void clearLoadedArchiveForDevice(WMT::Device device) noexcept;
+metal_base::MtlArchiveHandle loadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept;
+void clearLoadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept;
 
 // R-BACK-3.10 quiescence-window activity signal. Called once per
 // pipeline-cache compile-miss submission (regardless of pending/attached

@@ -35,9 +35,9 @@ std::uint32_t vsyncOffDefaultFrameLatency() noexcept {
 }
 }  // namespace
 CommandQueue::CommandQueue(core::BackendLimits limits)
-    : CommandQueue(WMT::Device{NULL_OBJECT_HANDLE}, limits) {}
+    : CommandQueue(metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits) {}
 
-CommandQueue::CommandQueue(WMT::Device device, core::BackendLimits limits)
+CommandQueue::CommandQueue(metal_base::MtlDeviceRef device, core::BackendLimits limits)
     : queryQueueIdentity_(nextQueueIdentity.fetch_add(1)),
       device_(device),
       limits_(limits),
@@ -257,7 +257,7 @@ bool CommandQueue::patchManagedBufferRangeGpu(core::BufferHandle handle, std::ui
   if (!handle || !metal4_ || patchBytes.empty()) {
     return false;
   }
-  WMT::Reference<WMT::Buffer> dstBuffer;
+  metal_base::MtlBufferHandle dstBuffer;
   std::uint64_t dstSubOffset = 0u;
   std::shared_ptr<std::atomic<std::uint32_t>> pendingCounter;
   if (!pool_.prepareManagedGpuPatch(handle.value, offset, patchBytes.size(), dstBuffer,
@@ -266,7 +266,7 @@ bool CommandQueue::patchManagedBufferRangeGpu(core::BufferHandle handle, std::ui
     return false;
   }
   struct ManagedPatchKeepAlive {
-    WMT::Reference<WMT::Buffer> dstBuffer;
+    metal_base::MtlBufferHandle dstBuffer;
     ResidencySetTracker* residency = nullptr;
     std::shared_ptr<std::atomic<std::uint32_t>> pendingCounter;
     ~ManagedPatchKeepAlive() {
