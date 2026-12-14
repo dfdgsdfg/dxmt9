@@ -51,7 +51,25 @@ void D3D9DeviceImpl::ensureSharedCommandRingInitializedLocked() noexcept {
     sr->sharedCommandRingData = reinterpret_cast<std::uint8_t*>(hdr + 1);
     sr->sharedCommandRingSlotCount = sp->sharedCommandRingSlotCount;
     sr->sharedCommandRingSlotCapacity = sp->sharedCommandRingSlotCapacity;
+    if (!dxmt9PeRecorderFaultsEnabled()) {
+      sr->owner.setExternalDeferredRelease(true);
+    }
     sr->sharedCommandRingActive = true;
+  }
+}
+
+void D3D9DeviceImpl::ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept {
+  if (!ptr) return;
+  if (semanticRecorderState_) {
+    semanticRecorderState_->releaseUnixHandleDeferred(kind, ptr);
+    return;
+  }
+  peReleaseUnixHandleNow(kind, ptr);
+}
+
+void D3D9DeviceImpl::drainAllDeferredUnixReleasesLocked() noexcept {
+  if (semanticRecorderState_) {
+    semanticRecorderState_->drainAllDeferredUnixReleases(dev_);
   }
 }
 
@@ -128,6 +146,7 @@ void D3D9DeviceImpl::ensureDirectRingSlotAttachedLocked() noexcept {
       __atomic_load_n(&sr->sharedCommandRingHeader->failStop, __ATOMIC_ACQUIRE) != 0u) {
     return;
   }
+  sr->noteOpenChunkActivity();
   const std::uint32_t idx =
       static_cast<std::uint32_t>(sr->sharedCommandRingSeqToken % sr->sharedCommandRingSlotCount);
   if (__atomic_load_n(&sr->sharedCommandRingHeader->slots[idx].state, __ATOMIC_ACQUIRE) != 0u) {

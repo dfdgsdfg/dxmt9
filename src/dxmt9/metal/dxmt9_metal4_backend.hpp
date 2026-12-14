@@ -2,6 +2,7 @@
 
 #include "metal_base/dxmt9_objc_handle.hpp"
 #include "metal_base/dxmt9_metal4_recording.hpp"
+#include "resources/dxmt9_replay_waterline.hpp"
 #include "resources/dxmt9_residency_set.hpp"
 
 #include <algorithm>
@@ -248,10 +249,9 @@ private:
   std::atomic<std::uint64_t> submittedSeq_{0};
   std::atomic<std::uint64_t> gpuCompletedSeq_{0};
   std::atomic<std::uint64_t> completedSeq_{0};
-  std::uint64_t gpuContiguousCompletedSeq_{0};
-  std::vector<std::uint64_t> gpuOutOfOrderCompleted_;
-  std::uint64_t contiguousCompletedSeq_{0};
-  std::vector<std::uint64_t> outOfOrderCompleted_;
+  resources::ReplayWaterlineTracker gpuCompletedWaterline_{};
+  resources::ReplayWaterlineTracker completedWaterline_{};
+  std::atomic<std::uint32_t> completionWaitersAtomic_{0u};
   std::mutex completionMutex_;
   std::condition_variable completionCv_;
 

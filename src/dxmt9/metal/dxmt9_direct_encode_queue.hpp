@@ -129,6 +129,10 @@ public:
   bool pollSharedCommandIngest(DirectQueueItem* directOut = nullptr,
                                bool* tookDirect = nullptr) noexcept;
   void notifyConsumer() noexcept;
+  bool hasActiveIngestWorker() const noexcept {
+    return ingestEnabled_.load(std::memory_order_acquire) &&
+           sharedRingHeaderAtomic_.load(std::memory_order_acquire) != nullptr;
+  }
   bool hasAdmissionRoom(std::size_t bytes) const noexcept;
   DequeueStatus dequeueNextWireChunkForDeferred(DirectQueueItem& out,
                                                 std::chrono::milliseconds timeout,
@@ -179,9 +183,12 @@ private:
   bool enqueue(DirectQueueItem&& item, bool waitIfFull, std::uint64_t* outPresentOrdinal = nullptr,
                std::uint64_t* outFifoOrdinal = nullptr, std::uint64_t* outChunkSeqId = nullptr);
   bool waitOrdinalLocked(std::unique_lock<std::mutex>& lock, std::uint64_t target);
-  void syncSharedFlushRequestLocked(D9CSharedCommandRingHeader* hdr) noexcept;
+  void syncSharedFlushRequestFast(D9CSharedCommandRingHeader* hdr) noexcept;
   bool spinWaitSharedCommandRing(D9CSharedCommandRingHeader* hdr,
                                  bool checkFlushRequests) const noexcept;
+  void advancePendingRingHead() noexcept;
+  bool tryPushRetiredPool(DirectWireCompletionRecord&& rec) noexcept;
+  bool tryPopRetiredPool(DirectWireCompletionRecord& out) noexcept;
   std::size_t queuedItemsFast() const noexcept {
     const std::uint64_t h = spscHead_.load(std::memory_order_acquire);
     const std::uint64_t t = spscTail_.load(std::memory_order_acquire);
@@ -192,31 +199,56 @@ private:
   static constexpr std::size_t kSpscRingCapacity = 32u;
   static constexpr std::size_t kSpscRingMask = kSpscRingCapacity - 1u;
   static_assert((kSpscRingCapacity & kSpscRingMask) == 0u && kSpscRingCapacity > kDefaultMaxItems,
-                "SPSC ring capacity must be a power of 2 > kDefaultMaxItems");
+                "MPSC ring capacity must be a power of 2 > kDefaultMaxItems");
+
+  static constexpr std::size_t kPendingRingCapacity = 128u;
+  static constexpr std::size_t kPendingRingMask = kPendingRingCapacity - 1u;
+  static constexpr std::size_t kRetiredPoolCapacity = 16u;
+  static constexpr std::size_t kRetiredPoolMask = kRetiredPoolCapacity - 1u;
+
+  struct MpscRingSlot {
+    std::atomic<std::uint64_t> seq{0u};
+    std::optional<DirectQueueItem> item;
+  };
+
+  struct PendingRingSlot {
+    // 0 = Free, 1 = Ready, 2 = Claimed (retiring), 3 = Retired (ready for head advance)
+    std::atomic<std::uint8_t> state{0u};
+    std::uint64_t chunkSeqId = 0u;
+    std::optional<DirectWireCompletionRecord> rec;
+  };
+
+  struct RetiredPoolSlot {
+    std::atomic<std::uint64_t> seq{0u};
+    std::optional<DirectWireCompletionRecord> rec;
+  };
 
   const std::size_t effectiveMaxItems_;
   const std::size_t maxBytes_;
-  // Serializes cold multi-producer uploads against hot worker ring polls
-  // without ever blocking lock-free consumer dequeue/markItemEncoded/lookahead
-  // or GPU completion retirement.
-  mutable std::mutex producerMutex_;
-  // Cold sleep/wake, flush-request, and GPU completion-retirement mutex.
+  // Cold sleep/wake, fail-stop, shutdown, and out-of-order completion fallback mutex.
+  // Never acquired on steady-state enqueue, dequeue, commit, retire, or recycle.
   mutable std::mutex mutex_;
   std::condition_variable admissionCv_, consumerCv_, drainCv_;
-  std::array<std::optional<DirectQueueItem>, kSpscRingCapacity> spscRing_{};
+  std::array<MpscRingSlot, kSpscRingCapacity> spscRing_{};
   alignas(128) std::atomic<std::uint64_t> spscTail_{0u};
   alignas(128) std::atomic<std::uint64_t> spscHead_{0u};
   std::atomic<std::uint64_t> nextExecuteOrdinalAtomic_{1u};
   std::atomic<std::uint64_t> executingOrdinalAtomic_{0u};
-  bool flushRequested_ = false;
-  std::uint64_t flushThroughSeqId_ = 0;
-  std::uint64_t committedSeqId_ = 0;
-  std::uint64_t acknowledgedSharedFlushSeq_ = 0;
-  std::uint64_t failedSeqId_ = 0;  // Never advance success across a failed tail.
-  std::size_t retiringCompletions_ = 0;
+  std::atomic<std::uint64_t> failedSeqIdAtomic_{0u};  // Never advance success across a failed tail.
+  std::atomic<std::size_t> retiringCompletionsAtomic_{0u};
+  std::atomic<std::size_t> fastPendingCountAtomic_{0u};
+  std::atomic<std::size_t> coldPendingActiveAtomic_{0u};
   std::atomic<std::uint32_t> admissionWaitersAtomic_{0u};
   std::atomic<std::uint32_t> drainWaitersAtomic_{0u};
-  std::vector<DirectWireCompletionRecord> retiredCompletions_;
+  // Lock-free monotonic completion ring (fast path).
+  std::array<PendingRingSlot, kPendingRingCapacity> pendingRing_{};
+  alignas(64) std::atomic<std::uint64_t> pendingTail_{0u};
+  alignas(64) std::atomic<std::uint64_t> pendingHead_{0u};
+  std::atomic<std::uint64_t> lastFastPendingSeqAtomic_{0u};
+  // Lock-free bounded MPMC recycling pool for retired completion vectors.
+  std::array<RetiredPoolSlot, kRetiredPoolCapacity> retiredPool_{};
+  alignas(64) std::atomic<std::uint64_t> retiredTail_{0u};
+  alignas(64) std::atomic<std::uint64_t> retiredHead_{0u};
   std::atomic<std::uint64_t> lastAdmittedSeqAtomic_{0};
   std::atomic<std::uint64_t> lastAdmittedOrdinalAtomic_{0};
   std::atomic<std::uint64_t> lastPresentOrdinalAtomic_{0};
@@ -239,7 +271,7 @@ private:
   std::atomic<D9CSharedCommandRingHeader*> sharedRingHeaderAtomic_{nullptr};
   std::shared_ptr<void> sharedProgressOwner_;
   std::atomic<D9CSharedQueueProgress*> sharedProgressAtomic_{nullptr};
-  DirectQueueProgress progress_;
+  // Cold fallback for out-of-order/terminal completion records (protected by mutex_).
   std::deque<DirectWireCompletionRecord> pending_;
 };
 

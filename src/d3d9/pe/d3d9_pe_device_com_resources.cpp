@@ -397,6 +397,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
     return D3DERR_DEVICELOST;
   }
   releaseRecordedStateBlockRefs();
+  drainAllDeferredUnixReleasesLocked();
   const HRESULT hr = hr32(dxmt9c_device_reset(dev_, &cpp));
   if (SUCCEEDED(hr)) {
     dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
@@ -569,14 +570,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT lev
       this, w, h, levels, (unsigned)usage, (unsigned)fmt, (unsigned)pool, userPtr);
   uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
   uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CWireObjectIdentity wireId{};
   D9CTexture* t = dxmt9c_device_create_texture_shared(dev_, w, h, levels, usage, (uint32_t)fmt,
-                                                      (uint32_t)pool, providerShared);
+                                                      (uint32_t)pool, providerShared, &wireId);
   if (!t) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_TEXTURE, w, h, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, 1u);
   *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), userPtr, userPitch, &seededDesc,
-                           seededLevels);
+                           seededLevels, &wireId);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
     return E_OUTOFMEMORY;
@@ -620,13 +622,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UI
       this, w, h, d, levels, (unsigned)usage, (unsigned)fmt, (unsigned)pool);
   uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
   uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CWireObjectIdentity wireId{};
   D9CTexture* t = dxmt9c_device_create_volume_texture_shared(
-      dev_, w, h, d, levels, usage, (uint32_t)fmt, (uint32_t)pool, providerShared);
+      dev_, w, h, d, levels, usage, (uint32_t)fmt, (uint32_t)pool, providerShared, &wireId);
   if (!t) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_VOLUMETEXTURE, w, h, d, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, d);
-  *ppTex = CreatePeVolumeTexture(t, this, surfaceTextureContext(), &seededDesc, seededLevels);
+  *ppTex =
+      CreatePeVolumeTexture(t, this, surfaceTextureContext(), &seededDesc, seededLevels, &wireId);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
     return E_OUTOFMEMORY;
@@ -661,13 +665,15 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT leve
       size, levels, (unsigned)usage, (unsigned)fmt, (unsigned)pool);
   uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
   uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CWireObjectIdentity wireId{};
   D9CTexture* t = dxmt9c_device_create_cube_texture_shared(dev_, size, levels, usage, (uint32_t)fmt,
-                                                           (uint32_t)pool, providerShared);
+                                                           (uint32_t)pool, providerShared, &wireId);
   if (!t) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
       makeSeededTextureDesc(D3DRTYPE_CUBETEXTURE, size, size, 1u, usage, fmt, pool);
   const DWORD seededLevels = seedTextureLevelCount(levels, usage, size, size, 1u);
-  *ppTex = CreatePeCubeTexture(t, this, surfaceTextureContext(), &seededDesc, seededLevels);
+  *ppTex =
+      CreatePeCubeTexture(t, this, surfaceTextureContext(), &seededDesc, seededLevels, &wireId);
   if (!*ppTex) {
     dxmt9c_texture_release(t);
     return E_OUTOFMEMORY;
@@ -697,12 +703,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usa
                       this, len, (unsigned)usage, (unsigned)fvf, (unsigned)pool);
   uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
   uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CWireObjectIdentity wireId{};
   D9CBuffer* b = dxmt9c_device_create_vertex_buffer_shared(dev_, len, usage, fvf, (uint32_t)pool,
-                                                           providerShared);
+                                                           providerShared, &wireId);
   if (!b) return D3DERR_INVALIDCALL;
   const D9CBufferDesc seededDesc{len, static_cast<uint32_t>(usage), static_cast<uint32_t>(pool),
                                  static_cast<uint32_t>(fvf), 0u};
-  *ppBuf = CreatePeVertexBuffer(b, this, bufferContext(), &seededDesc);
+  *ppBuf = CreatePeVertexBuffer(b, this, bufferContext(), &seededDesc, &wireId);
   if (!*ppBuf) {
     dxmt9c_buffer_release(b);
     return E_OUTOFMEMORY;
@@ -732,12 +739,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateIndexBuffer(UINT len, DWORD usag
                       len, (unsigned)usage, (unsigned)fmt, (unsigned)pool);
   uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
   uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CWireObjectIdentity wireId{};
   D9CBuffer* b = dxmt9c_device_create_index_buffer_shared(dev_, len, usage, (uint32_t)fmt,
-                                                          (uint32_t)pool, providerShared);
+                                                          (uint32_t)pool, providerShared, &wireId);
   if (!b) return D3DERR_INVALIDCALL;
   const D9CBufferDesc seededDesc{len, static_cast<uint32_t>(usage), static_cast<uint32_t>(pool), 0u,
                                  static_cast<uint32_t>(fmt)};
-  *ppBuf = CreatePeIndexBuffer(b, this, bufferContext(), &seededDesc);
+  *ppBuf = CreatePeIndexBuffer(b, this, bufferContext(), &seededDesc, &wireId);
   if (!*ppBuf) {
     dxmt9c_buffer_release(b);
     return E_OUTOFMEMORY;
@@ -793,12 +801,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3D
   }
   uint64_t sh = psh ? (uint64_t)(uintptr_t)*psh : 0;
   uint64_t* providerShared = extended_ && psh ? &sh : nullptr;
-  D9CSurface* s = dxmt9c_device_create_render_target(dev_, w, h, (uint32_t)fmt, (uint32_t)ms,
-                                                     msQual, lockable ? 1u : 0u, providerShared);
+  D9CWireObjectIdentity wireId{};
+  D9CSurface* s = dxmt9c_device_create_render_target(
+      dev_, w, h, (uint32_t)fmt, (uint32_t)ms, msQual, lockable ? 1u : 0u, providerShared, &wireId);
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
       makeSeededSurfaceDesc(w, h, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, ms);
-  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc);
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc,
+                         &wireId);
   if (!*ppS) {
     dxmt9c_surface_release(s);
     return E_OUTOFMEMORY;
@@ -830,12 +840,14 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT
       this, w, h, (unsigned)fmt, (unsigned)ms, (unsigned)msQual, (unsigned)discard);
   uint64_t sh = psh ? (uint64_t)(uintptr_t)*psh : 0;
   uint64_t* providerShared = extended_ && psh ? &sh : nullptr;
-  D9CSurface* s = dxmt9c_device_create_depth_stencil(dev_, w, h, (uint32_t)fmt, (uint32_t)ms,
-                                                     msQual, discard ? 1u : 0u, providerShared);
+  D9CWireObjectIdentity wireId{};
+  D9CSurface* s = dxmt9c_device_create_depth_stencil(
+      dev_, w, h, (uint32_t)fmt, (uint32_t)ms, msQual, discard ? 1u : 0u, providerShared, &wireId);
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc =
       makeSeededSurfaceDesc(w, h, D3DUSAGE_DEPTHSTENCIL, fmt, D3DPOOL_DEFAULT, ms);
-  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc);
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc,
+                         &wireId);
   if (!*ppS) {
     dxmt9c_surface_release(s);
     return E_OUTOFMEMORY;
@@ -1242,12 +1254,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UI
                       this, w, h, (unsigned)fmt, (unsigned)pool, userPtr);
   uint64_t sh = psh ? (uint64_t)(uintptr_t)*psh : 0;
   uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sh : nullptr;
+  D9CWireObjectIdentity wireId{};
   D9CSurface* s = dxmt9c_device_create_offscreen_surface(dev_, w, h, (uint32_t)fmt, (uint32_t)pool,
-                                                         providerShared);
+                                                         providerShared, &wireId);
   if (!s) return D3DERR_INVALIDCALL;
   const D9CSurfaceDesc seededDesc = makeSeededSurfaceDesc(w, h, 0u, fmt, pool, D3DMULTISAMPLE_NONE);
   *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, userPtr, userPitch,
-                         &seededDesc);
+                         &seededDesc, &wireId);
   if (!*ppS) {
     dxmt9c_surface_release(s);
     return E_OUTOFMEMORY;
@@ -1357,6 +1370,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
     return D3DERR_DEVICELOST;
   }
   releaseRecordedStateBlockRefs();
+  drainAllDeferredUnixReleasesLocked();
   const HRESULT hr = hr32(dxmt9c_device_reset_ex(dev_, &cpp, pFsMode ? &cdme : nullptr));
   if (SUCCEEDED(hr)) {
     dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);

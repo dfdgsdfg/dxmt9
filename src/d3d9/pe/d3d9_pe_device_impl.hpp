@@ -1251,6 +1251,8 @@ public:
   void InvalidateStateBlockShadowForChild() noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
+  void ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept;
+  void drainAllDeferredUnixReleasesLocked() noexcept;
   bool IsChunkRecorderEnabledForChild() const noexcept;
   bool PendingChunkReferencesQueryForChild(const dxmt9::d3d9::pe::QueryRef& query) noexcept;
   const D9CSharedQueueProgress* SharedQueueProgressForChild() const noexcept;

@@ -482,7 +482,8 @@ void testLiveMetal4UmaConstRingGpuOracle() {
   }
 
   // Create offscreen RT (16x16 A8R8G8B8), fullscreen triangle VB, SM3 VS & PS.
-  D9CSurface* rt = dxmt9c_device_create_render_target(dev, 16u, 16u, 21u, 0u, 0u, 1u, nullptr);
+  D9CSurface* rt =
+      dxmt9c_device_create_render_target(dev, 16u, 16u, 21u, 0u, 0u, 1u, nullptr, nullptr);
   require(rt != nullptr, "RT created");
 
   struct Vertex {
@@ -493,7 +494,8 @@ void testLiveMetal4UmaConstRingGpuOracle() {
       {-1.0f, 3.0f, 0.0f, 1.0f},
       {3.0f, -1.0f, 0.0f, 1.0f},
   };
-  D9CBuffer* vb = dxmt9c_device_create_vertex_buffer_shared(dev, sizeof(tri), 0u, 0u, 0u, nullptr);
+  D9CBuffer* vb =
+      dxmt9c_device_create_vertex_buffer_shared(dev, sizeof(tri), 0u, 0u, 0u, nullptr, nullptr);
   require(vb != nullptr, "VB created");
   void* vbPtr = nullptr;
   require(dxmt9c_buffer_lock(vb, 0u, sizeof(tri), &vbPtr, 0u) == 0 && vbPtr != nullptr,
@@ -505,7 +507,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
       {0u, 0u, 3u /*FLOAT4*/, 0u, 0u /*POSITION*/, 0u},
       {0xFFu, 0u, 17u /*UNUSED*/, 0u, 0u, 0u},
   };
-  D9CVertexDecl* vdecl = dxmt9c_device_create_vertex_declaration(dev, elems);
+  D9CVertexDecl* vdecl = dxmt9c_device_create_vertex_declaration(dev, elems, nullptr);
   require(vdecl != nullptr, "vdecl created");
 
   // vs_3_0: dcl_position v0; dcl_position o0; add o0, v0, c0; end
@@ -514,7 +516,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
       inst(kOpDcl, 2u),    0x80000000u,           regDst(kRegOut, 0u),   inst(kOpAdd, 3u),
       regDst(kRegOut, 0u), regSrc(kRegInput, 0u), regSrc(kRegConst, 0u), kOpEnd,
   };
-  D9CShader* vs = dxmt9c_device_create_vertex_shader(dev, vsWords);
+  D9CShader* vs = dxmt9c_device_create_vertex_shader(dev, vsWords, nullptr);
   require(vs != nullptr, "VS created");
 
   // ps_3_0: add r0, c0, c1; add oC0, r0, c32; end
@@ -531,7 +533,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
       regSrc(kRegConst, 32u),
       kOpEnd,
   };
-  D9CShader* ps = dxmt9c_device_create_pixel_shader(dev, psWords);
+  D9CShader* ps = dxmt9c_device_create_pixel_shader(dev, psWords, nullptr);
   require(ps != nullptr, "PS created");
 
   D9CWireObjectIdentity rtId{}, vbId{}, vdId{}, vsId{}, psId{};
@@ -756,7 +758,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
         regSrc(kRegAddr, 0u, false, 0x00u),
         kOpEnd,
     };
-    D9CShader* vsIdx = dxmt9c_device_create_vertex_shader(dev, vsIdxWords);
+    D9CShader* vsIdx = dxmt9c_device_create_vertex_shader(dev, vsIdxWords, nullptr);
     require(vsIdx != nullptr, "vsIdx created");
 
     // vs_3_0: dcl_position v0; dcl_position o0; dcl_color0 o1;
@@ -769,7 +771,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
         regSrc(kRegInput, 0u), inst(kOpAdd, 3u),       regDst(kRegOut, 1u),
         regSrc(kRegConst, 0u), regSrc(kRegConst, 40u), kOpEnd,
     };
-    D9CShader* vsDir = dxmt9c_device_create_vertex_shader(dev, vsDirWords);
+    D9CShader* vsDir = dxmt9c_device_create_vertex_shader(dev, vsDirWords, nullptr);
     require(vsDir != nullptr, "vsDir created");
 
     // ps_3_0: dcl_color0 v0; mov oC0, v0; end
@@ -777,7 +779,7 @@ void testLiveMetal4UmaConstRingGpuOracle() {
         0xFFFF0300u,      inst(kOpDcl, 2u),         0x8000000Au,           regDst(kRegInput, 0u),
         inst(kOpMov, 2u), regDst(kRegColorOut, 0u), regSrc(kRegInput, 0u), kOpEnd,
     };
-    D9CShader* psCol = dxmt9c_device_create_pixel_shader(dev, psColWords);
+    D9CShader* psCol = dxmt9c_device_create_pixel_shader(dev, psColWords, nullptr);
     require(psCol != nullptr, "psCol created");
 
     D9CWireObjectIdentity vsIdxId{}, vsDirId{}, psColId{};

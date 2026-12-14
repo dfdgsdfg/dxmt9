@@ -45,7 +45,8 @@ extern "C" int32_t dxmt9c_device_present(D9CDevice* d, const D9CRect* src, const
   return hr;
 }
 
-extern "C" D9CSurface* dxmt9c_device_get_render_target(D9CDevice* d, uint32_t idx) {
+extern "C" D9CSurface* dxmt9c_device_get_render_target(D9CDevice* d, uint32_t idx,
+                                                       D9CWireObjectIdentity* outIdentity) {
   DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_get_render_target");
   if (idx != 0u) {
     return nullptr;
@@ -58,10 +59,13 @@ extern "C" D9CSurface* dxmt9c_device_get_render_target(D9CDevice* d, uint32_t id
   if (!surface) {
     return nullptr;
   }
-  return new D9CSurface{surface, nullptr, 0u, d};
+  auto* out = new D9CSurface{surface, nullptr, 0u, d};
+  if (outIdentity) *outIdentity = out->wireIdentity;
+  return out;
 }
 
-extern "C" D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice* d) {
+extern "C" D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice* d,
+                                                       D9CWireObjectIdentity* outIdentity) {
   DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_get_depth_stencil");
   auto swapChain = d->dev().swapChain(0);
   if (!swapChain) {
@@ -71,7 +75,9 @@ extern "C" D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice* d) {
   if (!surface) {
     return nullptr;
   }
-  return new D9CSurface{surface, nullptr, 0u, d};
+  auto* out = new D9CSurface{surface, nullptr, 0u, d};
+  if (outIdentity) *outIdentity = out->wireIdentity;
+  return out;
 }
 
 extern "C" int32_t dxmt9c_device_update_surface(D9CDevice* d, D9CSurface* src,

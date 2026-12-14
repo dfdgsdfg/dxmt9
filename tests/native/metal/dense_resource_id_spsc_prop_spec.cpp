@@ -1,6 +1,8 @@
 #include "provider/device_c_chunk_registry.hpp"
 #include "provider/device_c_dense_table.hpp"
 #include "metal/dxmt9_direct_encode_queue.hpp"
+#include "resources/dxmt9_replay_waterline.hpp"
+#include "wire/d3d9_shared_upload_ring.hpp"
 
 #include <atomic>
 #include <cstdlib>
@@ -311,6 +313,179 @@ void testDirectEncodeQueueSpscWakeupStress() {
   require(consumed.load() == kTotalChunks);
 }
 
+void testReplayWaterlineLockFreeConcurrentStress() {
+  dxmt9::resources::ReplayWaterlineTracker tracker;
+  // Exercise >256 overflow window deterministically first.
+  std::vector<std::uint64_t> held;
+  held.reserve(320u);
+  for (int i = 0; i < 320; ++i) {
+    held.push_back(tracker.beginToken());
+  }
+  for (int i = 319; i >= 1; --i) {
+    tracker.endToken(held[static_cast<std::size_t>(i)]);
+    require(tracker.completedWaterline() == 0u);
+    require(tracker.isResident(held[0]));
+  }
+  tracker.endToken(held[0]);
+  require(tracker.completedWaterline() == 320u);
+
+  // 4-thread concurrent out-of-order acquire/retire stress.
+  constexpr int kThreads = 4;
+  constexpr int kPerThread = 512;
+  std::vector<std::thread> workers;
+  workers.reserve(kThreads);
+  for (int t = 0; t < kThreads; ++t) {
+    workers.emplace_back([&, t]() {
+      std::mt19937 rng(static_cast<std::uint32_t>(0xA510u + t));
+      std::vector<std::uint64_t> batch;
+      batch.reserve(16u);
+      for (int i = 0; i < kPerThread; ++i) {
+        const std::uint64_t tok = tracker.beginToken();
+        require(tracker.isResident(tok));
+        batch.push_back(tok);
+        if (batch.size() == 8u || i + 1 == kPerThread) {
+          std::shuffle(batch.begin(), batch.end(), rng);
+          for (std::uint64_t r : batch) {
+            require(tracker.isResident(r));
+            tracker.endToken(r);
+          }
+          batch.clear();
+        }
+      }
+    });
+  }
+  for (auto& w : workers)
+    w.join();
+  require(tracker.completedWaterline() == 320u + static_cast<std::uint64_t>(kThreads * kPerThread));
+}
+
+void testSharedUploadRingConsumerTrackerLockFreeStress() {
+  SharedUploadRingConsumerTracker tracker;
+  D9CSharedUploadRingHeader hdr{};
+  constexpr std::uint64_t kTotalOps = 4000u;
+  constexpr std::size_t kQueueCap = 64u;
+  std::array<std::atomic<std::uint64_t>, kQueueCap> deferredPipe{};
+  for (auto& s : deferredPipe)
+    s.store(0u, std::memory_order_relaxed);
+  std::atomic<std::uint64_t> pipeHead{0u};
+  std::atomic<std::uint64_t> pipeTail{0u};
+  std::atomic<bool> encodeDone{false};
+
+  std::thread gpuThread([&]() {
+    std::uint64_t h = 0u;
+    while (!encodeDone.load(std::memory_order_acquire) ||
+           h < pipeTail.load(std::memory_order_acquire)) {
+      if (h < pipeTail.load(std::memory_order_acquire)) {
+        const std::uint64_t c = deferredPipe[h & (kQueueCap - 1u)].load(std::memory_order_acquire);
+        if (c != 0u) {
+          deferredPipe[h & (kQueueCap - 1u)].store(0u, std::memory_order_release);
+          pipeHead.store(++h, std::memory_order_release);
+          tracker.completeDeferredUpload(c, &hdr);
+          continue;
+        }
+      }
+      std::this_thread::yield();
+    }
+  });
+
+  std::uint64_t t = 0u;
+  std::uint64_t lastPublished = 0u;
+  for (std::uint64_t c = 1u; c <= kTotalOps; ++c) {
+    if ((c % 3u) == 1u) {
+      while (t - pipeHead.load(std::memory_order_acquire) >= kQueueCap) {
+        std::this_thread::yield();
+      }
+      tracker.noteDeferredUpload(c);
+      deferredPipe[t & (kQueueCap - 1u)].store(c, std::memory_order_release);
+      pipeTail.store(++t, std::memory_order_release);
+    } else {
+      const std::uint64_t pub = tracker.completeNonDeferredUpload(c, &hdr);
+      require(pub >= lastPublished);
+      lastPublished = pub;
+    }
+    // Check monotonicity & that publishedCursor never overtakes the oldest
+    // still-queued deferred cursor (which GPU has not popped yet).
+    const std::uint64_t hNow = pipeHead.load(std::memory_order_acquire);
+    if (hNow < t) {
+      const std::uint64_t oldestDeferred =
+          deferredPipe[hNow & (kQueueCap - 1u)].load(std::memory_order_acquire);
+      if (oldestDeferred != 0u && pipeHead.load(std::memory_order_acquire) == hNow) {
+        require(tracker.publishedCursor() <= oldestDeferred);
+      }
+    }
+  }
+  encodeDone.store(true, std::memory_order_release);
+  gpuThread.join();
+  require(tracker.publishedCursor() == kTotalOps);
+  require(__atomic_load_n(&hdr.consumerCursor, __ATOMIC_ACQUIRE) == kTotalOps);
+}
+
+void testDirectEncodeQueueMpscAndPendingRingStress() {
+  DirectWireSlabPool pool(32u);
+  DirectEncodeQueue queue(16u, 1024u * 1024u);
+  constexpr int kChunks = 600;
+  constexpr int kUploads = 600;
+  std::atomic<int> retiredCount{0};
+  auto releaseCount = [](void* p) noexcept {
+    static_cast<std::atomic<int>*>(p)->fetch_add(1, std::memory_order_acq_rel);
+  };
+  std::atomic<std::uint64_t> encodedChunks{0u};
+  std::atomic<bool> consumerDone{false};
+
+  std::thread gpuRetire([&]() {
+    std::uint64_t lastComp = 0u;
+    while (!consumerDone.load(std::memory_order_acquire) ||
+           lastComp < encodedChunks.load(std::memory_order_acquire)) {
+      const std::uint64_t target = encodedChunks.load(std::memory_order_acquire);
+      if (target > lastComp) {
+        require(queue.advanceWaterlineAndRetire(target, target));
+        lastComp = target;
+      } else {
+        std::this_thread::yield();
+      }
+    }
+  });
+
+  std::thread consumer([&]() {
+    DirectQueueItem item;
+    std::uint64_t expectedOrd = 1u;
+    while (queue.dequeueNext(item, true)) {
+      require(item.fifoOrdinal == expectedOrd++);
+      if (auto* wire = std::get_if<ValidatedWireChunk>(&item.payload)) {
+        const std::uint64_t seq = wire->chunkSeqId;
+        wire->fallbackOwners.emplace_back(&retiredCount, releaseCount);
+        auto recOpt = wire->splitForCompletion();
+        require(recOpt.has_value());
+        require(queue.recordPendingCompletion(std::move(*recOpt)));
+        queue.markSeqCommitted(seq);
+        encodedChunks.store(seq, std::memory_order_release);
+      }
+      require(queue.markItemEncoded(item.fifoOrdinal));
+    }
+    consumerDone.store(true, std::memory_order_release);
+  });
+
+  std::thread uploadProducer([&]() {
+    for (int i = 0; i < kUploads; ++i) {
+      DirectBufferUploadTask task{};
+      require(queue.enqueueBufferUpload(std::move(task), true));
+    }
+  });
+
+  for (int i = 0; i < kChunks; ++i) {
+    std::uint64_t seq = 0u;
+    require(queue.enqueueWireChunk(makeDummyChunk(pool, 64u), true, nullptr, nullptr, &seq));
+    require(seq == static_cast<std::uint64_t>(i + 1));
+  }
+  uploadProducer.join();
+  require(queue.waitDrained());
+  queue.requestShutdown();
+  consumer.join();
+  gpuRetire.join();
+  require(retiredCount.load(std::memory_order_acquire) == kChunks);
+  require(queue.progress().pendingCompletions == 0u);
+}
+
 }  // namespace
 
 int main() {
@@ -320,6 +495,9 @@ int main() {
   testWireObjectRegistryLockFreeResolve();
   testDirectEncodeQueueDequeAndFastPaths();
   testDirectEncodeQueueSpscWakeupStress();
+  testReplayWaterlineLockFreeConcurrentStress();
+  testSharedUploadRingConsumerTrackerLockFreeStress();
+  testDirectEncodeQueueMpscAndPendingRingStress();
   std::printf("dense_resource_id_spsc_prop_spec: ALL PASS\n");
   return 0;
 }

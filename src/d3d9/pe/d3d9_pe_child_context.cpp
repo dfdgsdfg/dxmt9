@@ -85,6 +85,14 @@ void D3D9PeBufferContext::AddDefaultPoolResourceRefForChild() noexcept {
 void D3D9PeBufferContext::ReleaseDefaultPoolResourceRefForChild() noexcept {
   if (device) device->ReleaseDefaultPoolResourceRefForChild();
 }
+void D3D9PeBufferContext::ReleaseUnixHandleDeferredForChild(std::uint32_t kind,
+                                                            void* ptr) noexcept {
+  if (device) {
+    device->ReleaseUnixHandleDeferredForChild(kind, ptr);
+  } else {
+    peReleaseUnixHandleNow(kind, ptr);
+  }
+}
 
 HRESULT D3D9PeSurfaceTextureContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
@@ -127,6 +135,14 @@ void D3D9PeSurfaceTextureContext::AddDefaultPoolResourceRefForChild() noexcept {
 void D3D9PeSurfaceTextureContext::ReleaseDefaultPoolResourceRefForChild() noexcept {
   if (device) device->ReleaseDefaultPoolResourceRefForChild();
 }
+void D3D9PeSurfaceTextureContext::ReleaseUnixHandleDeferredForChild(std::uint32_t kind,
+                                                                    void* ptr) noexcept {
+  if (device) {
+    device->ReleaseUnixHandleDeferredForChild(kind, ptr);
+  } else {
+    peReleaseUnixHandleNow(kind, ptr);
+  }
+}
 
 HRESULT D3D9PeQueryContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
@@ -153,6 +169,13 @@ HRESULT D3D9PeQueryContext::AppendQueryIssueForChild(
     std::uint32_t flags, const dxmt9::d3d9::pe::QueryRef& query) noexcept {
   return device ? device->AppendQueryIssueForChild(flags, query) : E_FAIL;
 }
+void D3D9PeQueryContext::ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept {
+  if (device) {
+    device->ReleaseUnixHandleDeferredForChild(kind, ptr);
+  } else {
+    peReleaseUnixHandleNow(kind, ptr);
+  }
+}
 
 HRESULT D3D9PePresentationContext::FlushPeRecorderForChild() noexcept {
   return device ? device->FlushPeRecorderForChild() : S_OK;
@@ -170,4 +193,13 @@ HRESULT D3D9PePresentationContext::PresentPrimarySwapChainForChild(const RECT* s
                                                                    HWND wnd, const RGNDATA* dirty,
                                                                    DWORD flags) noexcept {
   return device ? device->presentRecordedChunk(src, dst, wnd, dirty, flags) : E_FAIL;
+}
+
+void D3D9PeShaderDeclarationContext::ReleaseUnixHandleDeferredForChild(std::uint32_t kind,
+                                                                       void* ptr) noexcept {
+  if (device) {
+    device->ReleaseUnixHandleDeferredForChild(kind, ptr);
+  } else {
+    peReleaseUnixHandleNow(kind, ptr);
+  }
 }

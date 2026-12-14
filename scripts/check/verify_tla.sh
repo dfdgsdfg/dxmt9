@@ -96,12 +96,14 @@ normal_models=(
   PackedSuballocTrimAndUploadCursor
   ReplayWaterlineAndNoSharedPtr
   PeHotPathDietAndInlineBind
+  PeDeferredUnixRelease
+  SharedUploadRingConsumerTracker
 )
 
-expected_normal_count=86
+expected_normal_count=88
 expected_progress_count=4
-expected_counterexample_count=225
-expected_cfg_count=315
+expected_counterexample_count=228
+expected_cfg_count=320
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -369,6 +371,9 @@ counterexample_models=(
   "PeHotPathDietAndInlineBind|.stale-category-mask.counterexample|Invariant CategoryMaskSound is violated"
   "PeHotPathDietAndInlineBind|.uma-drops-high-dirty.counterexample|Invariant HighDirtyPreserved is violated"
   "PeHotPathDietAndInlineBind|.skip-vtable-or-ref-zero.counterexample|Invariant InlineBindAndRefcountSafe is violated"
+  "PeDeferredUnixRelease|.release-before-consumer-seq.counterexample|Invariant NoUnixUseAfterFree is violated"
+  "PeDeferredUnixRelease|.reset-before-deferred-drain.counterexample|Invariant NoResetWithLiveDefaultResource is violated"
+  "SharedUploadRingConsumerTracker|.read-noted-before-pending.counterexample|Invariant NeverOvertakeInFlightDeferred is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

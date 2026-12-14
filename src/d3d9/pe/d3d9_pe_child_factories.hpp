@@ -6,40 +6,46 @@
 
 IDirect3DSurface9* CreatePeSurface(D9CSurface*, IDirect3DDevice9*, IUnknown*,
                                    D3D9PeSurfaceTextureContext* = nullptr, bool = true,
-                                   void* = nullptr, int32_t = 0,
-                                   const D9CSurfaceDesc* = nullptr) noexcept;
+                                   void* = nullptr, int32_t = 0, const D9CSurfaceDesc* = nullptr,
+                                   const D9CWireObjectIdentity* = nullptr) noexcept;
 IDirect3DTexture9* CreatePeTexture(D9CTexture*, IDirect3DDevice9*,
                                    D3D9PeSurfaceTextureContext* = nullptr, void* = nullptr,
-                                   int32_t = 0, const D9CSurfaceDesc* = nullptr,
-                                   DWORD = 0u) noexcept;
+                                   int32_t = 0, const D9CSurfaceDesc* = nullptr, DWORD = 0u,
+                                   const D9CWireObjectIdentity* = nullptr) noexcept;
 IDirect3DVolumeTexture9* CreatePeVolumeTexture(D9CTexture*, IDirect3DDevice9*,
                                                D3D9PeSurfaceTextureContext* = nullptr,
-                                               const D9CSurfaceDesc* = nullptr,
-                                               DWORD = 0u) noexcept;
+                                               const D9CSurfaceDesc* = nullptr, DWORD = 0u,
+                                               const D9CWireObjectIdentity* = nullptr) noexcept;
 IDirect3DCubeTexture9* CreatePeCubeTexture(D9CTexture*, IDirect3DDevice9*,
                                            D3D9PeSurfaceTextureContext* = nullptr,
-                                           const D9CSurfaceDesc* = nullptr, DWORD = 0u) noexcept;
+                                           const D9CSurfaceDesc* = nullptr, DWORD = 0u,
+                                           const D9CWireObjectIdentity* = nullptr) noexcept;
 IDirect3DVertexBuffer9* CreatePeVertexBuffer(D9CBuffer*, IDirect3DDevice9*,
                                              D3D9PeBufferContext* = nullptr,
-                                             const D9CBufferDesc* = nullptr) noexcept;
+                                             const D9CBufferDesc* = nullptr,
+                                             const D9CWireObjectIdentity* = nullptr) noexcept;
 IDirect3DIndexBuffer9* CreatePeIndexBuffer(D9CBuffer*, IDirect3DDevice9*,
                                            D3D9PeBufferContext* = nullptr,
-                                           const D9CBufferDesc* = nullptr) noexcept;
+                                           const D9CBufferDesc* = nullptr,
+                                           const D9CWireObjectIdentity* = nullptr) noexcept;
 IDirect3DVertexShader9* CreatePeVertexShader(
     D9CShader*, IDirect3DDevice9*, std::uint64_t, D3D9PeShaderDeclarationContext* = nullptr,
-    dxmt9::d3d9::pe::PeShaderConstMeta =
-        dxmt9::d3d9::pe::PeShaderConstMeta::conservative(true)) noexcept;
+    dxmt9::d3d9::pe::PeShaderConstMeta = dxmt9::d3d9::pe::PeShaderConstMeta::conservative(true),
+    const D9CWireObjectIdentity* = nullptr) noexcept;
 IDirect3DPixelShader9* CreatePePixelShader(
     D9CShader*, IDirect3DDevice9*, std::uint64_t, D3D9PeShaderDeclarationContext* = nullptr,
-    dxmt9::d3d9::pe::PeShaderConstMeta =
-        dxmt9::d3d9::pe::PeShaderConstMeta::conservative(false)) noexcept;
+    dxmt9::d3d9::pe::PeShaderConstMeta = dxmt9::d3d9::pe::PeShaderConstMeta::conservative(false),
+    const D9CWireObjectIdentity* = nullptr) noexcept;
 dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetVertexShaderConstMeta(IDirect3DVertexShader9*) noexcept;
 dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetPixelShaderConstMeta(IDirect3DPixelShader9*) noexcept;
 IDirect3DVertexDeclaration9* CreatePeVertexDecl(D9CVertexDecl*, IDirect3DDevice9*,
-                                                D3D9PeShaderDeclarationContext* = nullptr) noexcept;
-IDirect3DQuery9* CreatePeQuery(D9CQuery*, IDirect3DDevice9*, D3D9PeQueryContext* = nullptr,
-                               D3DQUERYTYPE knownType = static_cast<D3DQUERYTYPE>(0),
-                               std::uint32_t knownDataSize = 0u) noexcept;
+                                                D3D9PeShaderDeclarationContext* = nullptr,
+                                                const D9CWireObjectIdentity* = nullptr) noexcept;
+IDirect3DQuery9* CreatePeQuery(
+    D9CQuery*, IDirect3DDevice9*, D3D9PeQueryContext* = nullptr,
+    D3DQUERYTYPE knownType = static_cast<D3DQUERYTYPE>(0), std::uint32_t knownDataSize = 0u,
+    const D9CWireObjectIdentity* = nullptr,
+    std::uint32_t seededSharedSlot = D9C_SHARED_QUERY_INVALID_SLOT) noexcept;
 IDirect3DStateBlock9* CreatePeStateBlock(
     IDirect3DDevice9*, D3D9PeStateBlockContext* = nullptr,
     StateBlockCaptureDisposition = StateBlockCaptureDisposition::All) noexcept;

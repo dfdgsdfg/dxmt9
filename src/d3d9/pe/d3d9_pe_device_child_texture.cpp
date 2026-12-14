@@ -162,7 +162,8 @@ public:
   D3D9TextureImpl(D9CTexture* t, IDirect3DDevice9* device,
                   D3D9PeSurfaceTextureContext* recorder = nullptr, void* userMemory = nullptr,
                   int32_t userMemoryPitch = 0, const D9CSurfaceDesc* seededDesc = nullptr,
-                  DWORD seededLevelCount = 0u)
+                  DWORD seededLevelCount = 0u,
+                  const D9CWireObjectIdentity* seededIdentity = nullptr)
       : t_(t),
         device_(device),
         context_(recorder),
@@ -187,7 +188,8 @@ public:
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
     }
-    dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_);
+    dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_,
+                                        seededIdentity);
     hot_.wire = wireObject_;
     trackDefaultPoolResource(context_, defaultPoolTracked_,
                              level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
@@ -204,8 +206,12 @@ public:
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     // Every borrower AddRef'd this container, so no surface wrapper can still
     // be alive here; the level handles may be released before the texture.
-    releaseCachedLevelSurfaces(levelSurfaces_);
-    dxmt9c_texture_release(t_);
+    releaseCachedLevelSurfaces(levelSurfaces_, context_);
+    if (context_) {
+      context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_TEXTURE, t_);
+    } else {
+      dxmt9c_texture_release(t_);
+    }
     if (device_) device_->Release();
   }
 
@@ -366,14 +372,15 @@ public:
         return D3DERR_INVALIDCALL;
       }
     }
-    D9CSurface* s = dxmt9c_texture_get_surface_level(t_, level);
+    D9CWireObjectIdentity wireId{};
+    D9CSurface* s = dxmt9c_texture_get_surface_level(t_, level, &wireId);
     if (!s) {
       dxmt9DeviceDebugLog("texture_get_surface_level this=%p level=%u -> invalid", this, level);
       return D3DERR_INVALIDCALL;
     }
     *ppS = dxmt9::d3d9::pe::surface_child_detail::createPeChildLevelSurface(
         s, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true, nullptr, 0,
-        &wireObject_, level);
+        &wireObject_, level, nullptr, nullptr, nullptr, &wireId);
     if (!*ppS) {
       dxmt9c_surface_release(s);
       return E_OUTOFMEMORY;
@@ -590,7 +597,8 @@ class D3D9CubeTextureImpl final : public IDirect3DCubeTexture9 {
 public:
   D3D9CubeTextureImpl(D9CTexture* t, IDirect3DDevice9* device,
                       D3D9PeSurfaceTextureContext* recorder = nullptr,
-                      const D9CSurfaceDesc* seededDesc = nullptr, DWORD seededLevelCount = 0u)
+                      const D9CSurfaceDesc* seededDesc = nullptr, DWORD seededLevelCount = 0u,
+                      const D9CWireObjectIdentity* seededIdentity = nullptr)
       : t_(t),
         device_(device),
         context_(recorder),
@@ -605,7 +613,8 @@ public:
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
     }
-    dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_);
+    dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_,
+                                        seededIdentity);
     trackDefaultPoolResource(context_, defaultPoolTracked_,
                              level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
   }
@@ -613,8 +622,12 @@ public:
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
     // Every borrower AddRef'd this container, so no surface wrapper can still
     // be alive here; the level handles may be released before the texture.
-    releaseCachedLevelSurfaces(levelSurfaces_);
-    dxmt9c_texture_release(t_);
+    releaseCachedLevelSurfaces(levelSurfaces_, context_);
+    if (context_) {
+      context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_TEXTURE, t_);
+    } else {
+      dxmt9c_texture_release(t_);
+    }
     if (device_) device_->Release();
   }
 
@@ -788,7 +801,8 @@ public:
         return D3DERR_INVALIDCALL;
       }
     }
-    D9CSurface* s = dxmt9c_texture_get_surface_level(t_, idx);
+    D9CWireObjectIdentity wireId{};
+    D9CSurface* s = dxmt9c_texture_get_surface_level(t_, idx, &wireId);
     if (!s) {
       dxmt9DeviceDebugLog("cube_get_surface_level this=%p face=%u level=%u -> invalid", this,
                           static_cast<unsigned>(face), level);
@@ -796,7 +810,7 @@ public:
     }
     *ppS = dxmt9::d3d9::pe::surface_child_detail::createPeChildLevelSurface(
         s, device_, static_cast<IDirect3DBaseTexture9*>(this), context_, true, nullptr, 0,
-        &wireObject_, idx);
+        &wireObject_, idx, nullptr, nullptr, nullptr, &wireId);
     if (!*ppS) {
       dxmt9c_surface_release(s);
       return E_OUTOFMEMORY;
@@ -1037,7 +1051,8 @@ class D3D9VolumeTextureImpl final : public IDirect3DVolumeTexture9 {
 public:
   D3D9VolumeTextureImpl(D9CTexture* t, IDirect3DDevice9* device,
                         D3D9PeSurfaceTextureContext* recorder = nullptr,
-                        const D9CSurfaceDesc* seededDesc = nullptr, DWORD seededLevelCount = 0u)
+                        const D9CSurfaceDesc* seededDesc = nullptr, DWORD seededLevelCount = 0u,
+                        const D9CWireObjectIdentity* seededIdentity = nullptr)
       : t_(t),
         device_(device),
         context_(recorder),
@@ -1052,13 +1067,18 @@ public:
       device_->AddRef();
       isExtendedDevice_ = deviceIsExtended(device_);
     }
-    dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_);
+    dxmt9::d3d9::pe::cacheWireObjectRef(t_, dxmt9c_texture_get_wire_identity, wireObject_,
+                                        seededIdentity);
     trackDefaultPoolResource(context_, defaultPoolTracked_,
                              level0DescValid_ && level0Desc_.pool == D3DPOOL_DEFAULT);
   }
   ~D3D9VolumeTextureImpl() {
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
-    dxmt9c_texture_release(t_);
+    if (context_) {
+      context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_TEXTURE, t_);
+    } else {
+      dxmt9c_texture_release(t_);
+    }
     if (device_) device_->Release();
   }
 
@@ -1300,25 +1320,26 @@ bool D3D9PeSurfaceHasAutogenTexture(IDirect3DSurface9* surface) noexcept {
 IDirect3DTexture9* CreatePeTexture(D9CTexture* texture, IDirect3DDevice9* device,
                                    D3D9PeSurfaceTextureContext* recorder, void* userMemory,
                                    int32_t userMemoryPitch, const D9CSurfaceDesc* seededDesc,
-                                   DWORD seededLevelCount) noexcept {
+                                   DWORD seededLevelCount,
+                                   const D9CWireObjectIdentity* seededIdentity) noexcept {
   return peNewNoexcept<D3D9TextureImpl>(texture, device, recorder, userMemory, userMemoryPitch,
-                                        seededDesc, seededLevelCount);
+                                        seededDesc, seededLevelCount, seededIdentity);
 }
 
-IDirect3DVolumeTexture9* CreatePeVolumeTexture(D9CTexture* texture, IDirect3DDevice9* device,
-                                               D3D9PeSurfaceTextureContext* recorder,
-                                               const D9CSurfaceDesc* seededDesc,
-                                               DWORD seededLevelCount) noexcept {
+IDirect3DVolumeTexture9* CreatePeVolumeTexture(
+    D9CTexture* texture, IDirect3DDevice9* device, D3D9PeSurfaceTextureContext* recorder,
+    const D9CSurfaceDesc* seededDesc, DWORD seededLevelCount,
+    const D9CWireObjectIdentity* seededIdentity) noexcept {
   return peNewNoexcept<D3D9VolumeTextureImpl>(texture, device, recorder, seededDesc,
-                                              seededLevelCount);
+                                              seededLevelCount, seededIdentity);
 }
 
 IDirect3DCubeTexture9* CreatePeCubeTexture(D9CTexture* texture, IDirect3DDevice9* device,
                                            D3D9PeSurfaceTextureContext* recorder,
-                                           const D9CSurfaceDesc* seededDesc,
-                                           DWORD seededLevelCount) noexcept {
-  return peNewNoexcept<D3D9CubeTextureImpl>(texture, device, recorder, seededDesc,
-                                            seededLevelCount);
+                                           const D9CSurfaceDesc* seededDesc, DWORD seededLevelCount,
+                                           const D9CWireObjectIdentity* seededIdentity) noexcept {
+  return peNewNoexcept<D3D9CubeTextureImpl>(texture, device, recorder, seededDesc, seededLevelCount,
+                                            seededIdentity);
 }
 
 namespace {

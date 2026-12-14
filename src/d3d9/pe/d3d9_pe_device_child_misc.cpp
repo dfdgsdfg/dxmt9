@@ -92,19 +92,25 @@ class D3D9VertexDeclImpl final : public IDirect3DVertexDeclaration9 {
 
 public:
   D3D9VertexDeclImpl(D9CVertexDecl* d, IDirect3DDevice9* device,
-                     D3D9PeShaderDeclarationContext* recorder)
+                     D3D9PeShaderDeclarationContext* recorder,
+                     const D9CWireObjectIdentity* seededIdentity = nullptr)
       : d_(d), device_(device), context_(recorder) {
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DVertexDeclaration9*>(this), &hot_);
     hot_.ownerDevice = device;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_VERTEX_DECL);
     if (device_) device_->AddRef();
-    dxmt9::d3d9::pe::cacheWireObjectRef(d_, dxmt9c_vdecl_get_wire_identity, wireObject_);
+    dxmt9::d3d9::pe::cacheWireObjectRef(d_, dxmt9c_vdecl_get_wire_identity, wireObject_,
+                                        seededIdentity);
     hot_.wire = wireObject_;
     dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peVertexDeclVtable,
                                            static_cast<IDirect3DVertexDeclaration9*>(this));
   }
   ~D3D9VertexDeclImpl() {
-    dxmt9c_vdecl_release(d_);
+    if (context_) {
+      context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_VERTEX_DECL, d_);
+    } else {
+      dxmt9c_vdecl_release(d_);
+    }
     if (device_) device_->Release();
   }
 
@@ -196,7 +202,9 @@ class D3D9QueryImpl final : public IDirect3DQuery9 {
 public:
   D3D9QueryImpl(D9CQuery* q, IDirect3DDevice9* device, D3D9PeQueryContext* recorder = nullptr,
                 D3DQUERYTYPE knownType = static_cast<D3DQUERYTYPE>(0),
-                std::uint32_t knownDataSize = 0u)
+                std::uint32_t knownDataSize = 0u,
+                const D9CWireObjectIdentity* seededIdentity = nullptr,
+                std::uint32_t seededSharedSlot = D9C_SHARED_QUERY_INVALID_SLOT)
       : q_(q),
         device_(device),
         context_(recorder),
@@ -211,7 +219,8 @@ public:
         dataSize_ = dxmt9c_query_get_data_size(q_);
       }
     }
-    dxmt9::d3d9::pe::cacheWireObjectRef(q_, dxmt9c_query_get_wire_identity, wireObject_);
+    dxmt9::d3d9::pe::cacheWireObjectRef(q_, dxmt9c_query_get_wire_identity, wireObject_,
+                                        seededIdentity);
     if (q_ && sharedProgress_ &&
         (type_ == D3DQUERYTYPE_OCCLUSION || type_ == D3DQUERYTYPE_EVENT ||
          type_ == D3DQUERYTYPE_TIMESTAMP) &&
@@ -219,7 +228,9 @@ public:
          D9C_SHARED_PROGRESS_FLAG_QUERY_TABLE) != 0u &&
         sharedProgress_->sharedQueryTableAddr != 0u &&
         (sizeof(void*) == 8u || sharedProgress_->sharedQueryTableAddr <= 0xffffffffull)) {
-      const std::uint32_t slotIdx = dxmt9c_query_get_shared_slot(q_);
+      const std::uint32_t slotIdx = (seededSharedSlot != D9C_SHARED_QUERY_INVALID_SLOT)
+                                        ? seededSharedSlot
+                                        : dxmt9c_query_get_shared_slot(q_);
       if (slotIdx < sharedProgress_->sharedQueryTableCount) {
         sharedSlot_ = reinterpret_cast<const D9CSharedQuerySlot*>(
                           static_cast<std::uintptr_t>(sharedProgress_->sharedQueryTableAddr)) +
@@ -228,7 +239,11 @@ public:
     }
   }
   ~D3D9QueryImpl() {
-    dxmt9c_query_release(q_);
+    if (context_) {
+      context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_QUERY, q_);
+    } else {
+      dxmt9c_query_release(q_);
+    }
     if (device_) device_->Release();
   }
 
@@ -812,10 +827,12 @@ public:
       it->second->AddRef();
       return it->second;
     }
-    D9CSurface* s = dxmt9c_swapchain_get_back_buffer(sc_, idx, 0);
+    D9CWireObjectIdentity wireId{};
+    D9CSurface* s = dxmt9c_swapchain_get_back_buffer(sc_, idx, 0, &wireId);
     if (!s) return nullptr;
     auto* surface = CreatePeSurface(s, device_, static_cast<IDirect3DSwapChain9*>(this),
-                                    context_->surfaceTextureContextForChild(), false);
+                                    context_->surfaceTextureContextForChild(), false, nullptr, 0,
+                                    nullptr, &wireId);
     if (!surface) {
       dxmt9c_surface_release(s);
       return nullptr;
@@ -849,10 +866,12 @@ public:
       *ppS = it->second;
       return S_OK;
     }
-    D9CSurface* s = dxmt9c_swapchain_get_back_buffer(sc_, idx, 0);
+    D9CWireObjectIdentity wireId{};
+    D9CSurface* s = dxmt9c_swapchain_get_back_buffer(sc_, idx, 0, &wireId);
     if (!s) return D3DERR_INVALIDCALL;
     auto* surface = CreatePeSurface(s, device_, static_cast<IDirect3DSwapChain9*>(this),
-                                    context_->surfaceTextureContextForChild(), false);
+                                    context_->surfaceTextureContextForChild(), false, nullptr, 0,
+                                    nullptr, &wireId);
     if (!surface) {
       dxmt9c_surface_release(s);
       return E_OUTOFMEMORY;
@@ -978,9 +997,10 @@ std::atomic<const void*> vertexDeclVtable{nullptr};
 std::atomic<const void*> queryVtable{nullptr};
 }  // namespace
 
-IDirect3DVertexDeclaration9* CreatePeVertexDecl(D9CVertexDecl* decl, IDirect3DDevice9* device,
-                                                D3D9PeShaderDeclarationContext* recorder) noexcept {
-  auto* impl = peNewNoexcept<D3D9VertexDeclImpl>(decl, device, recorder);
+IDirect3DVertexDeclaration9* CreatePeVertexDecl(
+    D9CVertexDecl* decl, IDirect3DDevice9* device, D3D9PeShaderDeclarationContext* recorder,
+    const D9CWireObjectIdentity* seededIdentity) noexcept {
+  auto* impl = peNewNoexcept<D3D9VertexDeclImpl>(decl, device, recorder, seededIdentity);
   if (impl && !vertexDeclVtable.load(std::memory_order_relaxed)) {
     vertexDeclVtable.store(
         *reinterpret_cast<const void* const*>(static_cast<IDirect3DVertexDeclaration9*>(impl)),
@@ -991,8 +1011,11 @@ IDirect3DVertexDeclaration9* CreatePeVertexDecl(D9CVertexDecl* decl, IDirect3DDe
 
 IDirect3DQuery9* CreatePeQuery(D9CQuery* query, IDirect3DDevice9* device,
                                D3D9PeQueryContext* recorder, D3DQUERYTYPE knownType,
-                               std::uint32_t knownDataSize) noexcept {
-  auto* impl = peNewNoexcept<D3D9QueryImpl>(query, device, recorder, knownType, knownDataSize);
+                               std::uint32_t knownDataSize,
+                               const D9CWireObjectIdentity* seededIdentity,
+                               std::uint32_t seededSharedSlot) noexcept {
+  auto* impl = peNewNoexcept<D3D9QueryImpl>(query, device, recorder, knownType, knownDataSize,
+                                            seededIdentity, seededSharedSlot);
   if (impl && !queryVtable.load(std::memory_order_relaxed)) {
     queryVtable.store(*reinterpret_cast<const void* const*>(static_cast<IDirect3DQuery9*>(impl)),
                       std::memory_order_release);

@@ -47,6 +47,7 @@ struct D3D9PeBufferContext {
   HRESULT FlushStagedBufferUploadsIfPendingForChild() noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
+  void ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept;
 };
 
 struct D3D9PeSurfaceTextureContext {
@@ -67,6 +68,7 @@ struct D3D9PeSurfaceTextureContext {
   std::uint64_t CompletedSharedCommandSeqForChild() const noexcept;
   void AddDefaultPoolResourceRefForChild() noexcept;
   void ReleaseDefaultPoolResourceRefForChild() noexcept;
+  void ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept;
 };
 
 struct D3D9PeQueryContext {
@@ -77,6 +79,7 @@ struct D3D9PeQueryContext {
   const D9CSharedQueueProgress* SharedQueueProgressForChild() const noexcept;
   bool RequestSharedRingFlushForChild() noexcept;
   HRESULT AppendQueryIssueForChild(std::uint32_t, const dxmt9::d3d9::pe::QueryRef&) noexcept;
+  void ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept;
 };
 
 struct D3D9PePresentationContext {
@@ -91,6 +94,7 @@ struct D3D9PePresentationContext {
 
 struct D3D9PeShaderDeclarationContext {
   D3D9DeviceImpl* device = nullptr;
+  void ReleaseUnixHandleDeferredForChild(std::uint32_t kind, void* ptr) noexcept;
 };
 
 static_assert(std::is_standard_layout_v<D3D9PeStateBlockContext> &&

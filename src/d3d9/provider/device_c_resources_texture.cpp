@@ -231,7 +231,8 @@ void copyShadowToNative(const ShadowLock& shadow) {
 extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_t w, uint32_t h,
                                                            uint32_t levels, uint32_t usage,
                                                            uint32_t fmt, uint32_t pool,
-                                                           uint64_t* sharedHandle) {
+                                                           uint64_t* sharedHandle,
+                                                           D9CWireObjectIdentity* outIdentity) {
   if (sharedHandle && *sharedHandle != 0u) {
     DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_texture_shared");
   } else {
@@ -287,13 +288,13 @@ extern "C" D9CTexture* dxmt9c_device_create_texture_shared(D9CDevice* d, uint32_
     sharedTextures().emplace(handle, SharedTextureEntry{sharedSignature, tex});
     *sharedHandle = handle;
   }
+  if (outIdentity) *outIdentity = out->wireIdentity;
   return out;
 }
 
-extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* d, uint32_t size,
-                                                                uint32_t levels, uint32_t usage,
-                                                                uint32_t fmt, uint32_t pool,
-                                                                uint64_t* sharedHandle) {
+extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(
+    D9CDevice* d, uint32_t size, uint32_t levels, uint32_t usage, uint32_t fmt, uint32_t pool,
+    uint64_t* sharedHandle, D9CWireObjectIdentity* outIdentity) {
   if (sharedHandle && *sharedHandle != 0u) {
     DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_cube_texture_shared");
   } else {
@@ -340,14 +341,13 @@ extern "C" D9CTexture* dxmt9c_device_create_cube_texture_shared(D9CDevice* d, ui
     sharedTextures().emplace(handle, SharedTextureEntry{sharedSignature, tex});
     *sharedHandle = handle;
   }
+  if (outIdentity) *outIdentity = out->wireIdentity;
   return out;
 }
 
-extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(D9CDevice* d, uint32_t w,
-                                                                  uint32_t h, uint32_t depth,
-                                                                  uint32_t levels, uint32_t usage,
-                                                                  uint32_t fmt, uint32_t pool,
-                                                                  uint64_t* sharedHandle) {
+extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(
+    D9CDevice* d, uint32_t w, uint32_t h, uint32_t depth, uint32_t levels, uint32_t usage,
+    uint32_t fmt, uint32_t pool, uint64_t* sharedHandle, D9CWireObjectIdentity* outIdentity) {
   if (sharedHandle && *sharedHandle != 0u) {
     DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_volume_texture_shared");
   } else {
@@ -395,13 +395,15 @@ extern "C" D9CTexture* dxmt9c_device_create_volume_texture_shared(D9CDevice* d, 
     sharedTextures().emplace(handle, SharedTextureEntry{sharedSignature, tex});
     *sharedHandle = handle;
   }
+  if (outIdentity) *outIdentity = out->wireIdentity;
   return out;
 }
 
 extern "C" D9CSurface* dxmt9c_device_create_render_target(D9CDevice* d, uint32_t w, uint32_t h,
                                                           uint32_t fmt, uint32_t msType,
                                                           uint32_t msQuality, uint32_t lockable,
-                                                          uint64_t* sharedHandle) {
+                                                          uint64_t* sharedHandle,
+                                                          D9CWireObjectIdentity* outIdentity) {
   if (sharedHandle && *sharedHandle != 0u) {
     DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_render_target");
   } else {
@@ -444,13 +446,15 @@ extern "C" D9CSurface* dxmt9c_device_create_render_target(D9CDevice* d, uint32_t
     sharedSurfaces().emplace(handle, SharedSurfaceEntry{sharedSignature, surf});
     *sharedHandle = handle;
   }
+  if (outIdentity) *outIdentity = out->wireIdentity;
   return out;
 }
 
 extern "C" D9CSurface* dxmt9c_device_create_depth_stencil(D9CDevice* d, uint32_t w, uint32_t h,
                                                           uint32_t fmt, uint32_t msType,
                                                           uint32_t msQuality, uint32_t discard,
-                                                          uint64_t* sharedHandle) {
+                                                          uint64_t* sharedHandle,
+                                                          D9CWireObjectIdentity* outIdentity) {
   if (sharedHandle && *sharedHandle != 0u) {
     DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_depth_stencil");
   } else {
@@ -492,12 +496,14 @@ extern "C" D9CSurface* dxmt9c_device_create_depth_stencil(D9CDevice* d, uint32_t
     sharedSurfaces().emplace(handle, SharedSurfaceEntry{sharedSignature, surf});
     *sharedHandle = handle;
   }
+  if (outIdentity) *outIdentity = out->wireIdentity;
   return out;
 }
 
 extern "C" D9CSurface* dxmt9c_device_create_offscreen_surface(D9CDevice* d, uint32_t w, uint32_t h,
                                                               uint32_t fmt, uint32_t pool,
-                                                              uint64_t* sharedHandle) {
+                                                              uint64_t* sharedHandle,
+                                                              D9CWireObjectIdentity* outIdentity) {
   if (sharedHandle && *sharedHandle != 0u) {
     DXMT9_DRAIN_OR_RETURN(d, "dxmt9c_device_create_offscreen_surface");
   } else {
@@ -536,6 +542,7 @@ extern "C" D9CSurface* dxmt9c_device_create_offscreen_surface(D9CDevice* d, uint
     sharedSurfaces().emplace(handle, SharedSurfaceEntry{sharedSignature, surf});
     *sharedHandle = handle;
   }
+  if (outIdentity) *outIdentity = out->wireIdentity;
   return out;
 }
 
@@ -1052,7 +1059,8 @@ extern "C" int32_t dxmt9c_texture_unlock_rect(D9CTexture* t, uint32_t level) {
   return dxmt9::core::D3D_OK;
 }
 
-extern "C" D9CSurface* dxmt9c_texture_get_surface_level(D9CTexture* t, uint32_t level) {
+extern "C" D9CSurface* dxmt9c_texture_get_surface_level(D9CTexture* t, uint32_t level,
+                                                        D9CWireObjectIdentity* outIdentity) {
   DXMT9_TERMINAL_OR_RETURN(t);
   auto surf = t->obj->surfaceLevel(level);
   if (!surf) {
@@ -1060,6 +1068,7 @@ extern "C" D9CSurface* dxmt9c_texture_get_surface_level(D9CTexture* t, uint32_t 
   }
   auto* wrap = new D9CSurface{surf, t, level};
   t->refs.fetch_add(1);
+  if (outIdentity) *outIdentity = wrap->wireIdentity;
   return wrap;
 }
 
@@ -1209,7 +1218,7 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   if (s && s->device) {
-    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(s->device, true);
+    const auto ingestHr = dxmt9::d3d9::waitForSharedCommandRingIngested(s->device);
     if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   // A texture-level surface is an alternate interface to the same D3D9
@@ -1428,7 +1437,7 @@ extern "C" int32_t dxmt9c_surface_unlock_rect(D9CSurface* s) {
     return dxmt9::core::D3DERR_DEVICELOST;
   }
   if (s && s->device) {
-    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(s->device, true);
+    const auto ingestHr = dxmt9::d3d9::waitForSharedCommandRingIngested(s->device);
     if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   // The matching texture unlock clears lockedLevels and refreshes the derived
@@ -1510,7 +1519,7 @@ extern "C" int32_t dxmt9c_surface_get_desc(D9CSurface* s, D9CSurfaceDesc* out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
   if (s && s->device) {
-    const auto ingestHr = dxmt9::d3d9::ingestPendingSharedCommandSlots(s->device, true);
+    const auto ingestHr = dxmt9::d3d9::waitForSharedCommandRingIngested(s->device);
     if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   auto& desc = s->obj->desc();

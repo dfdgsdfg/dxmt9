@@ -533,7 +533,8 @@ class D3D9VertexBufferImpl final : public IDirect3DVertexBuffer9 {
 public:
   D3D9VertexBufferImpl(D9CBuffer* b, IDirect3DDevice9* device,
                        D3D9PeBufferContext* recorder = nullptr,
-                       const D9CBufferDesc* seededDesc = nullptr)
+                       const D9CBufferDesc* seededDesc = nullptr,
+                       const D9CWireObjectIdentity* seededIdentity = nullptr)
       : b_(b), device_(device), context_(recorder) {
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DVertexBuffer9*>(this), &hot_);
     hot_.ownerDevice = device;
@@ -542,7 +543,8 @@ public:
     dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peVertexBufferVtable,
                                            static_cast<IDirect3DVertexBuffer9*>(this));
     if (device_) device_->AddRef();
-    dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
+    dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_,
+                                        seededIdentity);
     hot_.wire = wireObject_;
     if (seededDesc && b_) {
       desc_ = *seededDesc;
@@ -557,7 +559,11 @@ public:
       (void)context_->FlushStagedBufferUploadsIfPendingForChild();
     }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
-    dxmt9c_buffer_release(b_);
+    if (context_) {
+      context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_BUFFER, b_);
+    } else {
+      dxmt9c_buffer_release(b_);
+    }
     if (device_) device_->Release();
   }
 
@@ -655,7 +661,8 @@ class D3D9IndexBufferImpl final : public IDirect3DIndexBuffer9 {
 public:
   D3D9IndexBufferImpl(D9CBuffer* b, IDirect3DDevice9* device,
                       D3D9PeBufferContext* recorder = nullptr,
-                      const D9CBufferDesc* seededDesc = nullptr)
+                      const D9CBufferDesc* seededDesc = nullptr,
+                      const D9CWireObjectIdentity* seededIdentity = nullptr)
       : b_(b), device_(device), context_(recorder) {
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DIndexBuffer9*>(this), &hot_);
     hot_.ownerDevice = device;
@@ -664,7 +671,8 @@ public:
     dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peIndexBufferVtable,
                                            static_cast<IDirect3DIndexBuffer9*>(this));
     if (device_) device_->AddRef();
-    dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_);
+    dxmt9::d3d9::pe::cacheWireObjectRef(b_, dxmt9c_buffer_get_wire_identity, wireObject_,
+                                        seededIdentity);
     hot_.wire = wireObject_;
     if (seededDesc && b_) {
       desc_ = *seededDesc;
@@ -679,7 +687,11 @@ public:
       (void)context_->FlushStagedBufferUploadsIfPendingForChild();
     }
     untrackDefaultPoolResource(context_, defaultPoolTracked_);
-    dxmt9c_buffer_release(b_);
+    if (context_) {
+      context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_BUFFER, b_);
+    } else {
+      dxmt9c_buffer_release(b_);
+    }
     if (device_) device_->Release();
   }
 
@@ -764,14 +776,16 @@ public:
 
 IDirect3DVertexBuffer9* CreatePeVertexBuffer(D9CBuffer* buffer, IDirect3DDevice9* device,
                                              D3D9PeBufferContext* recorder,
-                                             const D9CBufferDesc* seededDesc) noexcept {
-  return peNewNoexcept<D3D9VertexBufferImpl>(buffer, device, recorder, seededDesc);
+                                             const D9CBufferDesc* seededDesc,
+                                             const D9CWireObjectIdentity* seededIdentity) noexcept {
+  return peNewNoexcept<D3D9VertexBufferImpl>(buffer, device, recorder, seededDesc, seededIdentity);
 }
 
 IDirect3DIndexBuffer9* CreatePeIndexBuffer(D9CBuffer* buffer, IDirect3DDevice9* device,
                                            D3D9PeBufferContext* recorder,
-                                           const D9CBufferDesc* seededDesc) noexcept {
-  return peNewNoexcept<D3D9IndexBufferImpl>(buffer, device, recorder, seededDesc);
+                                           const D9CBufferDesc* seededDesc,
+                                           const D9CWireObjectIdentity* seededIdentity) noexcept {
+  return peNewNoexcept<D3D9IndexBufferImpl>(buffer, device, recorder, seededDesc, seededIdentity);
 }
 
 namespace {

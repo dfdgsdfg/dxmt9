@@ -249,7 +249,12 @@ struct D9CDevice {
   std::shared_ptr<D9CSharedUploadRingStorage> sharedUploadRing;
   std::shared_ptr<D9CSharedConstRingStorage> sharedConstRing;
   std::shared_ptr<D9CSharedCommandRingStorage> sharedCommandRing;
-  std::mutex sharedCommandIngestMutex;
+  // Cold waiter synchronization for PE-thread barriers waiting on the sole
+  // encode-worker consumer to advance `sharedCommandRing->header->consumerSeq`.
+  // Never touched on steady-state worker ingestion unless `sharedCommandIngestWaiters != 0`.
+  std::atomic<std::uint32_t> sharedCommandIngestWaiters{0u};
+  std::mutex sharedCommandIngestWaitMutex;
+  std::condition_variable sharedCommandIngestWaitCv;
 
   std::uint32_t allocSharedQuerySlot() noexcept {
     if (!sharedQueryTable || !sharedQueryTable->slots) {

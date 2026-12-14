@@ -765,11 +765,11 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                                                                    __ATOMIC_ACQUIRE) >= targetOrd);
     }
     // Worker-sole ring consumption for ordinary Present pacing: only take the
-    // synchronous PE-thread ingest path on true barriers (readback, retainer epoch
+    // barrier wait path on true barriers (readback, legacy non-deferred epoch
     // advance, explicit barrier flushes, ring fail-stop, or injected faults).
     // For Present chunks beyond frame latency, ring PACE_PRESENT (wireBytes=2) so
     // the unix bridge wakes the worker and paces via waitPresentOrdinalBoundary
-    // without taking sharedCommandIngestMutex or letting PE race ahead to ring-full.
+    // without stalling PE to ring-full.
     const bool needSyncDoorbell = dxmt9PeRecorderFaultsEnabled() || willAdvanceEpoch ||
                                   ringFailStop || hasReadback ||
                                   (!hasPresent && !reasonCanSkipCommandRingDoorbell(commitReason));
@@ -1028,7 +1028,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
               __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) != 0u) {
             const D9CCommandChunkProducerIdentity dummyId{};
             (void)dxmt9c_device_commit_shared_command_slot(dev_, D9C_SHARED_COMMAND_RING_DOORBELL,
-                                                           1u, &dummyId);
+                                                           0u, &dummyId);
           }
           for (std::uint32_t spin = 0u;
                __atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) != 0u &&
@@ -1222,6 +1222,8 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
       semanticRecorderState_->chunkHasPresent = false;
       semanticRecorderState_->chunkUsedPayloadFirst = false;
       semanticRecorderState_->cadenceBytes = 0u;
+      semanticRecorderState_->syncPublishedProducerSeq();
+      semanticRecorderState_->drainReadyDeferredUnixReleases();
     }
     recorderState_.chunkTransaction.discard();
   }

@@ -363,7 +363,8 @@ void testLiveMetal4Oracles() {
   auto* queue = &dev->coreDev->upperDevice()->queue();
   require(queue != nullptr, "Metal CommandQueue available");
 
-  D9CSurface* rt = dxmt9c_device_create_render_target(dev, 16u, 16u, 21u, 0u, 0u, 1u, nullptr);
+  D9CSurface* rt =
+      dxmt9c_device_create_render_target(dev, 16u, 16u, 21u, 0u, 0u, 1u, nullptr, nullptr);
   require(rt != nullptr, "RT created");
 
   struct PosColorVertex {
@@ -383,7 +384,7 @@ void testLiveMetal4Oracles() {
       {0u, 16u, 3u /*FLOAT4*/, 0u, 10u /*COLOR*/, 0u},
       {0xFFu, 0u, 17u /*UNUSED*/, 0u, 0u, 0u},
   };
-  D9CVertexDecl* vdecl = dxmt9c_device_create_vertex_declaration(dev, elems);
+  D9CVertexDecl* vdecl = dxmt9c_device_create_vertex_declaration(dev, elems, nullptr);
   require(vdecl != nullptr, "vdecl created");
 
   // vs_3_0: dcl_position v0; dcl_color v1; dcl_position o0; dcl_color o1; mov o0, v0; mov o1, v1; end
@@ -396,7 +397,7 @@ void testLiveMetal4Oracles() {
       regSrc(kRegInput, 0u), inst(kOpMov, 2u), regDst(kRegOut, 1u),
       regSrc(kRegInput, 1u), kOpEnd,
   };
-  D9CShader* vs = dxmt9c_device_create_vertex_shader(dev, vsWords);
+  D9CShader* vs = dxmt9c_device_create_vertex_shader(dev, vsWords, nullptr);
   require(vs != nullptr, "VS created");
 
   // ps_3_0: dcl_color v0; mov oC0, v0; end
@@ -404,7 +405,7 @@ void testLiveMetal4Oracles() {
       0xFFFF0300u,      inst(kOpDcl, 2u),         0x8000000Au /*COLOR*/, regDst(kRegInput, 0u),
       inst(kOpMov, 2u), regDst(kRegColorOut, 0u), regSrc(kRegInput, 0u), kOpEnd,
   };
-  D9CShader* ps = dxmt9c_device_create_pixel_shader(dev, psWords);
+  D9CShader* ps = dxmt9c_device_create_pixel_shader(dev, psWords, nullptr);
   require(ps != nullptr, "PS created");
 
   D9CWireObjectIdentity rtId{}, vdId{}, vsId{}, psId{};
@@ -480,7 +481,7 @@ void testLiveMetal4Oracles() {
 
   // --- Oracle A: Priority 1A — Single-Page Packed Direct Dynamic VB (512 B x 16) ---
   D9CBuffer* packedVb = dxmt9c_device_create_vertex_buffer_shared(
-      dev, 512u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr);
+      dev, 512u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr, nullptr);
   require(packedVb != nullptr, "packed dynamic VB created");
   D9CBufferDirectRingDesc ringDesc{};
   require(dxmt9c_buffer_try_enable_direct_ring(packedVb, &ringDesc) == 0,
@@ -566,7 +567,7 @@ void testLiveMetal4Oracles() {
   // --- Oracle B: Priority 1B — renameRing TTL Trim & Direct-Ring Exemption ---
   {
     D9CBuffer* growVb = dxmt9c_device_create_vertex_buffer_shared(
-        dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr);
+        dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr, nullptr);
     require(growVb != nullptr, "growable dynamic VB created");
     const auto h = growVb->obj->handle();
     // Force 8 distinct renameRing slots by stamping active slot with seqId > completedSeqId.
@@ -621,8 +622,8 @@ void testLiveMetal4Oracles() {
   // --- Oracle C: Priority 3A — Large 128 KiB MANAGED Small Partial Lock GPU Patch + RMW ---
   {
     constexpr std::uint32_t kManagedSize = 128u * 1024u;
-    D9CBuffer* managedVb = dxmt9c_device_create_vertex_buffer_shared(dev, kManagedSize, 0u, 0u,
-                                                                     1u /*MANAGED*/, nullptr);
+    D9CBuffer* managedVb = dxmt9c_device_create_vertex_buffer_shared(
+        dev, kManagedSize, 0u, 0u, 1u /*MANAGED*/, nullptr, nullptr);
     require(managedVb != nullptr, "128 KiB MANAGED VB created");
     D9CWireObjectIdentity managedVbId{};
     require(dxmt9c_buffer_get_wire_identity(managedVb, &managedVbId) == 0, "managed vb id");
@@ -719,7 +720,7 @@ void testLiveMetal4Oracles() {
   // --- Oracle D: Monotonic ReplayWaterline protects live-replay backing & destroy reclaim ---
   {
     D9CBuffer* tempVb = dxmt9c_device_create_vertex_buffer_shared(
-        dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr);
+        dev, 8192u, 0x208u /*DYNAMIC|WRITEONLY*/, 0u, 0u /*DEFAULT*/, nullptr, nullptr);
     require(tempVb != nullptr, "temp dynamic VB created");
     const auto h = tempVb->obj->handle();
 

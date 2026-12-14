@@ -41,8 +41,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderTarget(DWORD idx,
                         (unsigned)idx, static_cast<void*>(*ppS));
     return S_OK;
   }
-  D9CSurface* s = dxmt9c_device_get_render_target(dev_, idx);
-  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false) : nullptr;
+  D9CWireObjectIdentity wireId{};
+  D9CSurface* s = dxmt9c_device_get_render_target(dev_, idx, &wireId);
+  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false, nullptr, 0, nullptr,
+                             &wireId)
+           : nullptr;
   if (s && !*ppS) {
     dxmt9c_surface_release(s);
     return E_OUTOFMEMORY;
@@ -79,8 +82,11 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDepthStencilSurface(IDirect3DSurfac
       return D3DERR_NOTFOUND;
     }
   }
-  D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_);
-  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false) : nullptr;
+  D9CWireObjectIdentity wireId{};
+  D9CSurface* s = dxmt9c_device_get_depth_stencil(dev_, &wireId);
+  *ppS = s ? CreatePeSurface(s, this, nullptr, surfaceTextureContext(), false, nullptr, 0, nullptr,
+                             &wireId)
+           : nullptr;
   if (s && !*ppS) {
     dxmt9c_surface_release(s);
     return E_OUTOFMEMORY;
@@ -539,12 +545,13 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexDeclaration(
     tmp[i].usage = pElems[i].Usage;
     tmp[i].usageIndex = pElems[i].UsageIndex;
   }
-  D9CVertexDecl* d = dxmt9c_device_create_vertex_declaration(dev_, tmp);
+  D9CWireObjectIdentity wireId{};
+  D9CVertexDecl* d = dxmt9c_device_create_vertex_declaration(dev_, tmp, &wireId);
   if (!d) {
     *ppVD = nullptr;
     return D3DERR_INVALIDCALL;
   }
-  *ppVD = CreatePeVertexDecl(d, this, shaderDeclarationContext());
+  *ppVD = CreatePeVertexDecl(d, this, shaderDeclarationContext(), &wireId);
   if (!*ppVD) {
     dxmt9c_vdecl_release(d);
     return E_OUTOFMEMORY;
@@ -579,7 +586,9 @@ D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn, IDirect3DVertexShader9** pp
     return validationHr;
   }
   dxmt9DeviceDebugLog("device_create_vertex_shader device=%p code=%p", this, pFn);
-  D9CShader* s = dxmt9c_device_create_vertex_shader(dev_, reinterpret_cast<const uint32_t*>(pFn));
+  D9CWireObjectIdentity wireId{};
+  D9CShader* s =
+      dxmt9c_device_create_vertex_shader(dev_, reinterpret_cast<const uint32_t*>(pFn), &wireId);
   if (!s) {
     *ppVS = nullptr;
     return D3DERR_INVALIDCALL;
@@ -587,7 +596,7 @@ D3D9DeviceImpl::CreateVertexShader(const DWORD* pFn, IDirect3DVertexShader9** pp
   const auto vsConstMeta = dxmt9::d3d9::pe::analyzeD3dbcConstMeta(
       reinterpret_cast<const uint32_t*>(pFn), /*isVertex=*/true);
   *ppVS = CreatePeVertexShader(s, this, hashValidatedShaderBytecode(pFn),
-                               shaderDeclarationContext(), vsConstMeta);
+                               shaderDeclarationContext(), vsConstMeta, &wireId);
   if (!*ppVS) {
     dxmt9c_shader_release(s);
     return E_OUTOFMEMORY;
@@ -674,7 +683,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreatePixelShader(const DWORD* pFn,
     return validationHr;
   }
   dxmt9DeviceDebugLog("device_create_pixel_shader device=%p code=%p", this, pFn);
-  D9CShader* s = dxmt9c_device_create_pixel_shader(dev_, reinterpret_cast<const uint32_t*>(pFn));
+  D9CWireObjectIdentity wireId{};
+  D9CShader* s =
+      dxmt9c_device_create_pixel_shader(dev_, reinterpret_cast<const uint32_t*>(pFn), &wireId);
   if (!s) {
     *ppPS = nullptr;
     return D3DERR_INVALIDCALL;
@@ -682,7 +693,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreatePixelShader(const DWORD* pFn,
   const auto psConstMeta = dxmt9::d3d9::pe::analyzeD3dbcConstMeta(
       reinterpret_cast<const uint32_t*>(pFn), /*isVertex=*/false);
   *ppPS = CreatePePixelShader(s, this, hashValidatedShaderBytecode(pFn), shaderDeclarationContext(),
-                              psConstMeta);
+                              psConstMeta, &wireId);
   if (!*ppPS) {
     dxmt9c_shader_release(s);
     return E_OUTOFMEMORY;
@@ -754,7 +765,9 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateQuery(D3DQUERYTYPE type,
   // Oracle: test_query_get_data_size_policy, query_support_probe.
   const std::uint32_t queryDataSize = peQueryDataSizeForType(type);
   if (queryDataSize == 0u) return D3DERR_NOTAVAILABLE;
-  D9CQuery* q = dxmt9c_device_create_query(dev_, (uint32_t)type);
+  D9CWireObjectIdentity wireId{};
+  std::uint32_t sharedSlot = D9C_SHARED_QUERY_INVALID_SLOT;
+  D9CQuery* q = dxmt9c_device_create_query(dev_, (uint32_t)type, &wireId, &sharedSlot);
   if (!q) return D3DERR_NOTAVAILABLE;
   if (!ppQ) {
     // Support-probe form: the type is supported, report S_OK but
@@ -762,7 +775,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateQuery(D3DQUERYTYPE type,
     dxmt9c_query_release(q);
     return S_OK;
   }
-  *ppQ = CreatePeQuery(q, this, queryContext(), type, queryDataSize);
+  *ppQ = CreatePeQuery(q, this, queryContext(), type, queryDataSize, &wireId, sharedSlot);
   if (!*ppQ) {
     dxmt9c_query_release(q);
     return E_OUTOFMEMORY;

@@ -55,9 +55,17 @@ std::int32_t commitDirectWireSharedCommandSlot(
     bool waitIfFull, bool deferredSectionValidation,
     std::uint64_t* outPresentOrdinal = nullptr) noexcept;
 
+// Encode-worker-only consumer for SharedCommandRing. Never call from PE
+// threads; PE barriers must call `waitForSharedCommandRingIngested()`.
 std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
                                              std::uint64_t* outPresentOrdinal = nullptr,
                                              std::size_t* outIngestedCount = nullptr) noexcept;
+
+// Blocks until the encode worker has ingested all SharedCommandRing slots up
+// to the current `producerSeq` (or fail-stop/shutdown). Zero-lock fast path
+// when `consumerSeq >= producerSeq`.
+std::int32_t waitForSharedCommandRingIngested(D9CDevice* device,
+                                              std::uint64_t* outPresentOrdinal = nullptr) noexcept;
 
 bool ingestSharedCommandRingFromWorker(void* ctx) noexcept;
 

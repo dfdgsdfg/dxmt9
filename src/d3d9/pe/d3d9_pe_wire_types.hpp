@@ -241,11 +241,18 @@ bool cacheWireObjectRef(Object* object, std::uint32_t expectedKind, Getter&& get
 // texture identity into a buffer-local slot. The four-field wire contract is
 // unchanged; the qualification exists only on the PE side.
 template <typename Object, typename Getter, typename Ref>
-bool cacheWireObjectRef(Object* object, Getter&& getter, Ref& out) {
+bool cacheWireObjectRef(Object* object, Getter&& getter, Ref& out,
+                        const D9CWireObjectIdentity* seededIdentity = nullptr) {
   static_assert(std::is_base_of_v<PeWireObjectRef, Ref>);
   out = {};
   if (!object) {
     return false;
+  }
+  if (seededIdentity && seededIdentity->kind == Ref::kind && seededIdentity->generation != 0u &&
+      seededIdentity->objectId != 0u) {
+    out.identity = *seededIdentity;
+    out.object = object;
+    return true;
   }
   noteWireIdentityGetterCall();
   D9CWireObjectIdentity identity{};

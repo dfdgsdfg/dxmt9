@@ -109,7 +109,9 @@ extern "C" int32_t dxmt9c_swapchain_teardown_wsi_surface(D9CSwapChain* s) {
   }
 }
 
-extern "C" D9CQuery* dxmt9c_device_create_query(D9CDevice* d, uint32_t type) {
+extern "C" D9CQuery* dxmt9c_device_create_query(D9CDevice* d, uint32_t type,
+                                                D9CWireObjectIdentity* outIdentity,
+                                                uint32_t* outSharedSlot) {
   DXMT9_TERMINAL_OR_RETURN(d);
   const auto queryType = queryTypeFromD3D(type);
   if (!queryType) {
@@ -120,7 +122,10 @@ extern "C" D9CQuery* dxmt9c_device_create_query(D9CDevice* d, uint32_t type) {
     return nullptr;
   }
   try {
-    return new D9CQuery{query, d};
+    auto* out = new D9CQuery{query, d};
+    if (outIdentity) *outIdentity = out->wireIdentity;
+    if (outSharedSlot) *outSharedSlot = out->sharedSlotIndex;
+    return out;
   } catch (...) {
     return nullptr;
   }
@@ -151,13 +156,16 @@ extern "C" int32_t dxmt9c_swapchain_present(D9CSwapChain* s, const D9CRect*, con
   return s->obj->present(s->owner->dev().backend(), desc);
 }
 
-extern "C" D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain* s, uint32_t, uint32_t) {
+extern "C" D9CSurface* dxmt9c_swapchain_get_back_buffer(D9CSwapChain* s, uint32_t, uint32_t,
+                                                        D9CWireObjectIdentity* outIdentity) {
   DXMT9_TERMINAL_OR_RETURN(s);
   auto surface = s->obj->backBuffer();
   if (!surface) {
     return nullptr;
   }
-  return new D9CSurface{surface, nullptr, 0u, s->owner};
+  auto* out = new D9CSurface{surface, nullptr, 0u, s->owner};
+  if (outIdentity) *outIdentity = out->wireIdentity;
+  return out;
 }
 
 extern "C" int32_t dxmt9c_swapchain_get_present_params(D9CSwapChain* s, D9CPresentParams* out) {

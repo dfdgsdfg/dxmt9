@@ -2,7 +2,8 @@
 
 using namespace dxmt9::d3d9::devicec;
 
-extern "C" D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice* d, const uint32_t* bytecode) {
+extern "C" D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice* d, const uint32_t* bytecode,
+                                                         D9CWireObjectIdentity* outIdentity) {
   DXMT9_TERMINAL_OR_RETURN(d);
   dxmt9DebugLog("device_create_vertex_shader begin device=%p bytecode=%p", static_cast<void*>(d),
                 bytecode);
@@ -36,16 +37,18 @@ extern "C" D9CShader* dxmt9c_device_create_vertex_shader(D9CDevice* d, const uin
   auto* shader = new D9CShader{d};
   shader->ref = std::move(ref);
   shader->bytecodeWords.assign(bytecode, bytecode + wordCount);
+  if (outIdentity) *outIdentity = shader->wireIdentity;
   return shader;
 }
 
-extern "C" D9CShader* dxmt9c_device_create_pixel_shader(D9CDevice* d, const uint32_t* bytecode) {
+extern "C" D9CShader* dxmt9c_device_create_pixel_shader(D9CDevice* d, const uint32_t* bytecode,
+                                                        D9CWireObjectIdentity* outIdentity) {
   dxmt9DebugLog("device_create_pixel_shader bytecode=%p", bytecode);
-  return dxmt9c_device_create_vertex_shader(d, bytecode);
+  return dxmt9c_device_create_vertex_shader(d, bytecode, outIdentity);
 }
 
-extern "C" D9CVertexDecl* dxmt9c_device_create_vertex_declaration(D9CDevice* d,
-                                                                  const D9CVertexElement* elems) {
+extern "C" D9CVertexDecl* dxmt9c_device_create_vertex_declaration(
+    D9CDevice* d, const D9CVertexElement* elems, D9CWireObjectIdentity* outIdentity) {
   DXMT9_TERMINAL_OR_RETURN(d);
   auto* decl = new D9CVertexDecl{d};
   for (const D9CVertexElement* element = elems; !(element->stream == 0xff && element->type == 17);
@@ -61,6 +64,7 @@ extern "C" D9CVertexDecl* dxmt9c_device_create_vertex_declaration(D9CDevice* d,
     decl->raw.push_back(*element);
   }
   decl->raw.push_back({0xff, 0, 17, 0, 0, 0});
+  if (outIdentity) *outIdentity = decl->wireIdentity;
   return decl;
 }
 

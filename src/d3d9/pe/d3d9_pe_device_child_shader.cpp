@@ -37,7 +37,8 @@ class D3D9VertexShaderImpl final : public IDirect3DVertexShader9 {
 public:
   D3D9VertexShaderImpl(D9CShader* s, IDirect3DDevice9* device, std::uint64_t hash,
                        D3D9PeShaderDeclarationContext* recorder,
-                       dxmt9::d3d9::pe::PeShaderConstMeta constMeta)
+                       dxmt9::d3d9::pe::PeShaderConstMeta constMeta,
+                       const D9CWireObjectIdentity* seededIdentity = nullptr)
       : s_(s), context_(recorder), hash_(hash), constMeta_(constMeta) {
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DVertexShader9*>(this), &hot_);
     hot_.ownerDevice = device;
@@ -46,13 +47,18 @@ public:
         constMeta_.indexedFloat ? dxmt9::d3d9::pe::PeHotChildHeader::kFlagIndexedFloat : 0u;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_SHADER);
     if (device) device->AddRef();
-    dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_);
+    dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_,
+                                        seededIdentity);
     hot_.wire = wireObject_;
     dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::peVertexShaderVtable,
                                            static_cast<IDirect3DVertexShader9*>(this));
   }
   ~D3D9VertexShaderImpl() {
-    dxmt9c_shader_release(s_);
+    if (context_) {
+      context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_SHADER, s_);
+    } else {
+      dxmt9c_shader_release(s_);
+    }
     if (hot_.ownerDevice) hot_.ownerDevice->Release();
   }
 
@@ -109,7 +115,8 @@ class D3D9PixelShaderImpl final : public IDirect3DPixelShader9 {
 public:
   D3D9PixelShaderImpl(D9CShader* s, IDirect3DDevice9* device, std::uint64_t hash,
                       D3D9PeShaderDeclarationContext* recorder,
-                      dxmt9::d3d9::pe::PeShaderConstMeta constMeta)
+                      dxmt9::d3d9::pe::PeShaderConstMeta constMeta,
+                      const D9CWireObjectIdentity* seededIdentity = nullptr)
       : s_(s), context_(recorder), hash_(hash), constMeta_(constMeta) {
     dxmt9::d3d9::pe::verifyHotChildLayout(static_cast<IDirect3DPixelShader9*>(this), &hot_);
     hot_.ownerDevice = device;
@@ -118,13 +125,18 @@ public:
         constMeta_.indexedFloat ? dxmt9::d3d9::pe::PeHotChildHeader::kFlagIndexedFloat : 0u;
     hot_.kind = static_cast<std::uint8_t>(D9C_CHUNK_HANDLE_KIND_SHADER);
     if (device) device->AddRef();
-    dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_);
+    dxmt9::d3d9::pe::cacheWireObjectRef(s_, dxmt9c_shader_get_wire_identity, wireObject_,
+                                        seededIdentity);
     hot_.wire = wireObject_;
     dxmt9::d3d9::pe::publishHotChildVtable(dxmt9::d3d9::pe::pePixelShaderVtable,
                                            static_cast<IDirect3DPixelShader9*>(this));
   }
   ~D3D9PixelShaderImpl() {
-    dxmt9c_shader_release(s_);
+    if (context_) {
+      context_->ReleaseUnixHandleDeferredForChild(D9C_CHUNK_HANDLE_KIND_SHADER, s_);
+    } else {
+      dxmt9c_shader_release(s_);
+    }
     if (hot_.ownerDevice) hot_.ownerDevice->Release();
   }
 
@@ -170,18 +182,22 @@ public:
  * Public factory + trusted reference helpers for shader family.
  * ========================================================================= */
 
-IDirect3DVertexShader9* CreatePeVertexShader(
-    D9CShader* shader, IDirect3DDevice9* device, std::uint64_t hash,
-    D3D9PeShaderDeclarationContext* recorder,
-    dxmt9::d3d9::pe::PeShaderConstMeta constMeta) noexcept {
-  return peNewNoexcept<D3D9VertexShaderImpl>(shader, device, hash, recorder, constMeta);
+IDirect3DVertexShader9* CreatePeVertexShader(D9CShader* shader, IDirect3DDevice9* device,
+                                             std::uint64_t hash,
+                                             D3D9PeShaderDeclarationContext* recorder,
+                                             dxmt9::d3d9::pe::PeShaderConstMeta constMeta,
+                                             const D9CWireObjectIdentity* seededIdentity) noexcept {
+  return peNewNoexcept<D3D9VertexShaderImpl>(shader, device, hash, recorder, constMeta,
+                                             seededIdentity);
 }
 
 IDirect3DPixelShader9* CreatePePixelShader(D9CShader* shader, IDirect3DDevice9* device,
                                            std::uint64_t hash,
                                            D3D9PeShaderDeclarationContext* recorder,
-                                           dxmt9::d3d9::pe::PeShaderConstMeta constMeta) noexcept {
-  return peNewNoexcept<D3D9PixelShaderImpl>(shader, device, hash, recorder, constMeta);
+                                           dxmt9::d3d9::pe::PeShaderConstMeta constMeta,
+                                           const D9CWireObjectIdentity* seededIdentity) noexcept {
+  return peNewNoexcept<D3D9PixelShaderImpl>(shader, device, hash, recorder, constMeta,
+                                            seededIdentity);
 }
 
 dxmt9::d3d9::pe::PeShaderConstMeta D3D9PeGetVertexShaderConstMeta(
