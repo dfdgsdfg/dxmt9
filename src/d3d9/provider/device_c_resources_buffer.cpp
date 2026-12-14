@@ -198,6 +198,8 @@ extern "C" uint32_t dxmt9c_buffer_release(D9CBuffer* b) {
       b->managedPartialPatchLow4 = {};
     }
     b->managedPartialPatchHeap.clear();
+    b->managedPartialPatchSrc = nullptr;
+    b->managedPartialPatchBackingPtr = nullptr;
     b->managedPartialPatchActive = false;
     b->directUmaManagedLock = false;
     for (std::uint32_t i = 0u; i < b->directRingSlabCount && i < D9C_BUFFER_DIRECT_RING_MAX_SLABS;
@@ -329,6 +331,7 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
             } else {
               std::memcpy(patchPtr, backingBytes + offset, actualSize);
             }
+            b->managedPartialPatchSrc = static_cast<const std::uint8_t*>(patchPtr);
             b->managedPartialPatchBackingPtr = backingBytes;
             b->directUmaManagedLock = true;
             b->managedPartialPatchActive = true;
@@ -509,10 +512,8 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
     bool patchOk = true;
     if (b->managedPartialPatchActive) {
       b->managedPartialPatchActive = false;
-      const std::uint8_t* patchSrc =
-          requiresWow64PointerShadow()
-              ? static_cast<const std::uint8_t*>(b->managedPartialPatchLow4.ptr)
-              : b->managedPartialPatchHeap.data();
+      const std::uint8_t* patchSrc = b->managedPartialPatchSrc;
+      b->managedPartialPatchSrc = nullptr;
       const std::uint8_t* backingPtr = b->managedPartialPatchBackingPtr;
       b->managedPartialPatchBackingPtr = nullptr;
       if (patchSrc != nullptr && b->lastLockSize != 0u) {
