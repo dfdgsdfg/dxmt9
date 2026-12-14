@@ -21,6 +21,7 @@
 #include <cstring>
 #include <iomanip>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <utility>
@@ -577,9 +578,11 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
           std::shared_ptr<std::atomic<std::uint8_t>> status;
           CommandQueue* queue = nullptr;
         };
-        auto* compState = new InitializerFlushCompletion{pinnedUploads, statusAtom, queue_};
+        auto compState = std::make_unique<InitializerFlushCompletion>(
+            InitializerFlushCompletion{pinnedUploads, statusAtom, queue_});
         const auto onFlushDone = [](void* ud, bool cbOk, double, double) noexcept {
-          auto* st = static_cast<InitializerFlushCompletion*>(ud);
+          std::unique_ptr<InitializerFlushCompletion> st(
+              static_cast<InitializerFlushCompletion*>(ud));
           auto& res = st->queue->residencySet();
           for (const auto& u : *st->uploads) {
             if (u.stagingTexture.handle) {
@@ -593,15 +596,14 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
           }
           st->uploads->clear();
           st->status->store(cbOk ? 1u : 2u, std::memory_order_release);
-          delete st;
         };
         const std::uint64_t submitted = m4->commitCommandBuffer(
             rec, kNullObjHandle, 0.0,
-            metal4::Metal4Context::CommitCompletionCallback{onFlushDone, compState},
+            metal4::Metal4Context::CommitCompletionCallback{onFlushDone, compState.get()},
             event_ ? event_.handle : kNullObjHandle, event_ ? value : 0u);
         ok = (submitted != 0u);
-        if (!ok) {
-          delete compState;
+        if (ok) {
+          (void)compState.release();
         }
       } else {
         m4->abortCommandBuffer(rec);

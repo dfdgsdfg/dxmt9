@@ -12,6 +12,7 @@
 #include <cstring>
 #include <dispatch/dispatch.h>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -118,6 +119,12 @@ struct API_AVAILABLE(macos(26.0)) Metal4CompilerBundle {
   id<MTL4PipelineDataSetSerializer> serializer = nil;
   id<MTLLibrary> noopFsLibrary = nil;
   SerializerGate serializerGate;
+
+  ~Metal4CompilerBundle() {
+    if (noopFsLibrary) [noopFsLibrary release];
+    if (compiler) [compiler release];
+    if (serializer) [serializer release];
+  }
 };
 
 API_AVAILABLE(macos(26.0))
@@ -167,20 +174,16 @@ Metal4CompilerBundle* getOrCreateMetal4CompilerBundle(id<MTLDevice> mtlDevice) {
     [opts release];
   }
 
-  auto* bundle = new Metal4CompilerBundle{};
+  auto bundle = std::make_unique<Metal4CompilerBundle>();
   bundle->compiler = compiler;
   bundle->serializer = serializer;
   bundle->noopFsLibrary = noopLib;
   std::lock_guard lock(bundleMutex);
-  auto [it, inserted] = bundles.emplace(key, bundle);
+  auto [it, inserted] = bundles.emplace(key, bundle.get());
   if (!inserted) {
-    if (bundle->noopFsLibrary) [bundle->noopFsLibrary release];
-    if (bundle->compiler) [bundle->compiler release];
-    if (bundle->serializer) [bundle->serializer release];
-    delete bundle;
     return it->second;
   }
-  return bundle;
+  return bundle.release();
 }
 
 // Multi-generation companion delta archive registry: maps a base
@@ -559,13 +562,15 @@ void compileLibraryAsync(metal_base::MtlDeviceHandle device, std::string source,
       libDesc.source = nsSrc;
       libDesc.options = options;
       bundle->serializerGate.acquireRead();
-      auto* ctx = new AsyncLibContext{std::move(device), nsSrc,   options,
-                                      (void*)libDesc,    nullptr, &bundle->serializerGate,
-                                      std::move(onDone)};
+      auto ownedCtx =
+          std::make_unique<AsyncLibContext>(std::move(device), nsSrc, options, (void*)libDesc,
+                                            nullptr, &bundle->serializerGate, std::move(onDone));
+      AsyncLibContext* rawCtx = ownedCtx.release();
       id<MTL4CompilerTask> task = [bundle->compiler
           newLibraryWithDescriptor:libDesc
                  completionHandler:^(id<MTLLibrary> library, NSError* error) {
                    (void)error;
+                   std::unique_ptr<AsyncLibContext> ctx(rawCtx);
                    metal_base::MtlLibraryHandle ref =
                        metal_direct::adoptAutoreleasedRetained<metal_base::MtlLibraryHandle>(
                            library);
@@ -573,7 +578,6 @@ void compileLibraryAsync(metal_base::MtlDeviceHandle device, std::string source,
                    if (ctx->onDone) {
                      ctx->onDone(std::move(ref));
                    }
-                   delete ctx;
                  }];
       if (task) {
         [task release];

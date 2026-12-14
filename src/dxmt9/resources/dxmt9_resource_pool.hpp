@@ -167,6 +167,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
@@ -505,8 +506,7 @@ public:
   HandleArena& operator=(const HandleArena&) = delete;
   ~HandleArena() {
     for (auto& pageAtom : pages_) {
-      Page* p = pageAtom.exchange(nullptr, std::memory_order_acq_rel);
-      delete p;
+      std::unique_ptr<Page> page(pageAtom.exchange(nullptr, std::memory_order_acq_rel));
     }
   }
 
@@ -524,7 +524,7 @@ public:
       }
       const u32 pageIdx = curAllocated >> kPageShift;
       if (pages_[pageIdx].load(std::memory_order_relaxed) == nullptr) {
-        pages_[pageIdx].store(new Page{}, std::memory_order_release);
+        pages_[pageIdx].store(std::make_unique<Page>().release(), std::memory_order_release);
       }
       index = curAllocated;
       allocatedSlots_.store(curAllocated + 1u, std::memory_order_release);
@@ -947,8 +947,7 @@ public:
     }
     allocatedSlots_.store(0u, std::memory_order_release);
     for (auto& pageAtom : pages_) {
-      Page* p = pageAtom.exchange(nullptr, std::memory_order_acq_rel);
-      delete p;
+      std::unique_ptr<Page> page(pageAtom.exchange(nullptr, std::memory_order_acq_rel));
     }
     freeList_.clear();
     pendingDestroySlots_.clear();
