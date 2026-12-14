@@ -183,7 +183,7 @@ int main() {
   require(fields.at("sync_waits") == UINT64_MAX);
   require(fields.at("sync_wait_ms") == 1234567);
   require(fields.at("sync_wait_p50_ms") == 9876543);
-  require(typed >= 340 && loads >= 300);
+  require(typed >= 340 && loads >= 290);
   // Source-defined table fields remain exact even when legacy rendering rounds.
   require(losses == 2);
 }

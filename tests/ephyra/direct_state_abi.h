@@ -11,7 +11,7 @@ extern "C" {
  * slot and selector; value supplies raw scalar/float bits. Constant uses bank,
  * start and count. Clear uses aspect bits, partial/scissor mode and value.
  * Ops: 0 reset, 1 sparse, 2 constant, 3 clear, 4 flush, 5 open,
- * 6 close, 7 draw. Flags bit 0 selects fullSnapshot on sparse.
+ * 6 close, 7 draw.
  * Open records canonical owners for RTs/DS; draw slot is a surface/view ID
  * whose canonical owner is slot/4 (four views per texture, including owner 0).
  * Flush slot is PendingClearFlushReason; attachments are always preserved. */

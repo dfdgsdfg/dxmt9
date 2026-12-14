@@ -181,8 +181,7 @@ bool compactCapacityPre() {
   const auto before = acquisitions;
   bool settled = false;
   const bool rejected = guard.withCapability(thread, epoch, [&](const auto& access) noexcept {
-    if (!buildSparseStatePlan(access, shadow, constants, bindings, {}, params, false, false,
-                              plan) ||
+    if (!buildSparseStatePlan(access, shadow, constants, bindings, {}, params, false, plan) ||
         !finalizeSparseStatePlanChunkContext(access, {}, plan))
       return false;
     PeSemanticCompactPreparedRecord prepared{};

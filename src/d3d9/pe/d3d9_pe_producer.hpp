@@ -48,9 +48,8 @@ namespace dxmt9::d3d9::pe {
 // exact ranges only after the builder accepts their record.
 bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
                       const PeBindingView& bindings, const PeDrawPayloads& payloads,
-                      const PeDrawParams& params, bool forceFullSnapshot, bool inlineConstDelta,
-                      PeSparseScratch& scratch, D9CCommandChunkWireDrawHeader& header,
-                      SparseStateInput& out) noexcept;
+                      const PeDrawParams& params, bool inlineConstDelta, PeSparseScratch& scratch,
+                      D9CCommandChunkWireDrawHeader& header, SparseStateInput& out) noexcept;
 
 // Pass 1 for ordinary APPLY_STATE and draw production. Selects canonical
 // rows/ranges without constructing wire rows, retaining handles, consuming
@@ -58,8 +57,7 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
 bool buildSparseStatePlan(const RecorderLockCapability& access, const PeHotStateShadow& shadow,
                           PeConstShadowBlock& constants, const PeBindingView& bindings,
                           const PeDrawPayloads& payloads, const PeDrawParams& params,
-                          bool forceFullSnapshot, bool inlineConstDelta,
-                          SparseStatePlan& plan) noexcept;
+                          bool inlineConstDelta, SparseStatePlan& plan) noexcept;
 
 // Finalizes only the destination-chunk-dependent stream/index selection. This
 // belongs inside the append emitter because CapacityPre may flush first.
@@ -122,10 +120,8 @@ bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
         if (sources.source.draw.recordType == 0u) return;
         const auto& source = sources.source;
         const auto& bindings = sources.bindings;
-        plan.destination_.streamMask =
-            source.fullSnapshot ? source.selectedStreamMask
-                                : resolveSparseStreamMask(source.selectedStreamMask, bindings,
-                                                          retained, candidateStreamMask);
+        plan.destination_.streamMask = resolveSparseStreamMask(source.selectedStreamMask, bindings,
+                                                               retained, candidateStreamMask);
         if (source.draw.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
           const std::uint64_t wire = d9cWireHandleValue(toWireHandle(bindings.indexBuffer.object));
           plan.destination_.indexBuffer = resolveSparseIndexBuffer(
@@ -179,13 +175,6 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& con
 // resealed the chunk -- the retention answers are about the DESTINATION chunk.
 // `bindings.streams` must be authoritative for every slot, not just pending
 // ones; setters and scoped SWVP overrides maintain that single live authority.
-// The paired buildSparseState call records the effective disposition in
-// `out.fullSnapshot`. Under snapshot that call emits all 16 stream sections,
-// including null unbinds, and this function must then leave them alone: legacy's
-// populateDrawPacketStreamDependencies only ever ADDED mask bits, so an all-ones
-// snapshot mask survived the dependency checkpoint untouched. Rebuilding the span
-// here would drop every bound-but-retained-and-clean slot and every null unbind,
-// breaking the self-contained-record contract full-snapshot callers require.
 bool addChunkContextSections(const PeChunkContext& chunk, const PeHotStateShadow& shadow,
                              const PeBindingView& bindings, const PeDrawParams& params,
                              PeSparseScratch& scratch, SparseStateInput& out) noexcept;

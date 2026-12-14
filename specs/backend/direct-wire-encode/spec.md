@@ -61,7 +61,7 @@ flowchart LR
 // 8-byte aligned little-endian POD packet prefix in the Hot Opcode Ring.
 struct RingPacketHeader {
   uint16_t opcode;    // D9C_COMMAND_RECORD_* or ring control opcode
-  uint16_t flags;     // packet flags (e.g. FULL_SNAPSHOT, inline sections)
+  uint16_t flags;     // packet flags (reserved 0)
   uint32_t byteSize;  // total 8-byte-aligned packet size including header
 };
 ```
@@ -199,11 +199,10 @@ Metal call for a domain, its bit is cleared from both masks.
 | `VsConstF/I/B`, `PsConstF/I/B` | `SET_*_CONST_*` or inline sparse consts | Upload only when the active programmable shader consumes that bank; upload `[0, maxActiveReg)` or dirty slice into transient ring and issue `setVertexBufferOffset` / `setFragmentBufferOffset` (or `set*Bytes` when `<= 4096 B`). |
 | `FfpVs`, `FfpPs`, `DrawVolatile` | Transform/light/material/TSS/fog/alpha-ref/half-pixel deltas | Build directly into transient slice (or `set*Bytes` for `<= 64 B` volatile) **only when FFP or volatile state is active and dirty**. |
 
-### 4.2 Full-Snapshot Wire Flag Compatibility
+### 4.2 Section Encoding Guarantees
 
-If a debug/stress run sets `D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT`, the
-decoder applies every present section identically through the same delta
-applier, setting the matching dirty bits without a separate code path.
+Every present section is applied through the single delta applier, setting the
+matching dirty bits cleanly.
 
 ---
 

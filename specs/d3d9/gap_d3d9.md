@@ -61,7 +61,7 @@ All 14 codes (`0..13`) are accepted for programmable VS declaration matching (in
 
 | Method | Code | Status | Notes |
 |---|---|---|---|
-| `PARTIALU`..`LOOKUPPRESAMPLED` | `1..6` | 🔵 | Safe-rejected in `isSupportedDeclMethod` / `translateD3DBytecodeToSpirv` (no Metal N-patch/displacement lowering). |
+| `PARTIALU`..`LOOKUPPRESAMPLED` | `1..6` | 🔵 | Safe-rejected in `isSupportedDeclMethod` / `translateD3DBytecodeToShaderIR` (no Metal N-patch/displacement lowering). |
 
 ### A.6 Token modifiers
 

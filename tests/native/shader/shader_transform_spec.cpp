@@ -355,7 +355,7 @@ dxmt9::ffp::VertexShaderInputLayout decodeVertexInputLayout(
   }
   const auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   const auto module =
-      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(shader, true, context);
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(shader, true, context);
   const auto layout = dxmt9::translator::detail_::decodeVertexShaderInputLayout(module, context);
   if (!layout) {
     fail("vs_3_0 input layout did not decode");
@@ -3564,8 +3564,8 @@ void testVs30VertexTextureFetchLowersDeterministically() {
   // historical pre-ABI behavior) or a quiet no-op.
   //
   // Safe-rejection contract context: commit e867a2a wraps
-  // `translateD3DBytecodeToSpirv` in a try/catch that converts any
-  // `DecoderReject` / `std::exception` into an empty SpirvModule and
+  // `translateD3DBytecodeToShaderIR` in a try/catch that converts any
+  // `DecoderReject` / `std::exception` into an empty ShaderIR and
   // bumps a `shader_decoder_reject_*` perf counter. That contract
   // applies to malformed bytecode (see
   // `tests/native/core/shader_bytecode_validation_spec.cpp`); the

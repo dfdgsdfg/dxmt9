@@ -1160,8 +1160,8 @@ void testSubpassGeometryProofsMultiTileMslAndFlatLedger() {
       std::memcpy(&u, &f, 4u);
       return u;
     };
-    auto makePs3Base = [&]() -> SpirvModule {
-      SpirvModule m{};
+    auto makePs3Base = [&]() -> ShaderIR {
+      ShaderIR m{};
       m.stage = D3DShaderStage::Pixel;
       m.major = 3u;
       m.minor = 0u;

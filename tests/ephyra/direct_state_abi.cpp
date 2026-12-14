@@ -368,8 +368,8 @@ struct Session {
           static_cast<uint16_t>(c.kind >= 18 ? (bank % 3 == 2 ? 4 : 16) : size),
           c.kind >= 18 ? count : 1, 72, size};
       std::memcpy(wire.data() + 56, &d, sizeof(d));
-      ok = sut.applySparseSections({wire.data(), 72 + size}, handles, c.flags & 1);
-      other = parity.applySparseSections({wire.data(), 72 + size}, handles, !(c.flags & 1));
+      ok = sut.applySparseSections({wire.data(), 72 + size}, handles);
+      other = parity.applySparseSections({wire.data(), 72 + size}, handles);
     }
     measuring = false;
     result.warm_heap_allocs += allocations;

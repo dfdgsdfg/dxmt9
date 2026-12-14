@@ -80,7 +80,7 @@ void apply(DirectEncodeState& state, unsigned kind, const T& value, DirectDirtyM
   Payload payload(kind, value);
   clean(state);
   countAllocations = true;
-  bool ok = state.applySparseSections(payload.bytes, handles, false);
+  bool ok = state.applySparseSections(payload.bytes, handles);
   countAllocations = false;
   CHECK(ok && allocations == 0 && dirty(state, bits));
 }
@@ -172,7 +172,7 @@ void sections() {
   const std::array<std::byte, 4> up{};
   for (unsigned kind : {24u, 25u}) {
     Payload payload(kind, std::span<const std::byte>(up), 4);
-    CHECK(s.applySparseSections(payload.bytes, handles, false));
+    CHECK(s.applySparseSections(payload.bytes, handles));
   }
   apply(s, 2, D9CCommandChunkWireTextureBinding{19, 1, 0xffffffff, 0}, D::Textures);
   CHECK(!s.textures[19]);
@@ -180,10 +180,10 @@ void sections() {
   Payload absentTexture(2, D9CCommandChunkWireTextureBinding{0, 0, 0xffffffff, 0});
   s.textures[0] = handles[0];
   clean(s);
-  CHECK(s.applySparseSections(absentTexture.bytes, handles, true));
+  CHECK(s.applySparseSections(absentTexture.bytes, handles));
   CHECK(s.textures[0] == handles[0] && s.stateDirty == D::None);
   Payload absentStream(3, D9CCommandChunkWireStreamBinding{15, 0, 0xffffffff, 0, 0, 0, 0});
-  CHECK(s.applySparseSections(absentStream.bytes, handles, true));
+  CHECK(s.applySparseSections(absentStream.bytes, handles));
   CHECK(s.streams[15].handle == handles[0] && s.streams[15].frequency == 3);
 }
 void constants() {
@@ -195,7 +195,7 @@ void constants() {
     put(data, 0, D9CCommandChunkWireConstantRange{caps[bank] - 2, 2});
     Payload payload(18 + bank, std::span<const std::byte>(data), 2);
     clean(s);
-    CHECK(s.applySparseSections(payload.bytes, handles, false));
+    CHECK(s.applySparseSections(payload.bytes, handles));
     CHECK(s.constDirtyRanges[bank].minDirtyReg == caps[bank] - 2);
     CHECK(s.constDirtyRanges[bank].maxDirtyReg == caps[bank]);
     CHECK((static_cast<unsigned>(s.stateDirty) & (1u << (12 + bank))) != 0);
@@ -225,10 +225,10 @@ void transitions() {
   }
   Payload snapshot(1, D9CCommandChunkWireRenderState{57, 11});
   clean(s);
-  CHECK(s.applySparseSections(snapshot.bytes, handles, true) && !dirty(s, D::StencilRef));
+  CHECK(s.applySparseSections(snapshot.bytes, handles) && !dirty(s, D::StencilRef));
   CHECK(s.samplerStates[0][1] == 1);  // absent state is not reset
   Payload changedSnapshot(1, D9CCommandChunkWireRenderState{57, 33});
-  CHECK(s.applySparseSections(changedSnapshot.bytes, handles, true) && dirty(s, D::StencilRef) &&
+  CHECK(s.applySparseSections(changedSnapshot.bytes, handles) && dirty(s, D::StencilRef) &&
         s.renderStates[57] == 33);
   CHECK(s.samplerStates[0][1] == 1);  // absent state is not reset
   apply(s, 1, D9CCommandChunkWireRenderState{57, 11}, D::StencilRef);
@@ -287,27 +287,27 @@ void transitions() {
 }
 void malformed() {
   DirectEncodeState s;
-  CHECK(!s.applySparseSections({}, handles, false));
+  CHECK(!s.applySparseSections({}, handles));
   Payload badHandle(2, D9CCommandChunkWireTextureBinding{0, 1, 2, 0});
-  CHECK(!s.applySparseSections(badHandle.bytes, handles, false));
+  CHECK(!s.applySparseSections(badHandle.bytes, handles));
   Payload badSlot(3, D9CCommandChunkWireStreamBinding{16, 1, 0, 0, 0, 1, 0});
-  CHECK(!s.applySparseSections(badSlot.bytes, handles, false));
+  CHECK(!s.applySparseSections(badSlot.bytes, handles));
   Payload badSampler(14, D9CDrawPacketSamplerState{20, 1, 1});
-  CHECK(!s.applySparseSections(badSampler.bytes, handles, false));
+  CHECK(!s.applySparseSections(badSampler.bytes, handles));
   Payload badTransform(15, D9CDrawPacketTransform{512, 0, {}});
-  CHECK(!s.applySparseSections(badTransform.bytes, handles, false));
+  CHECK(!s.applySparseSections(badTransform.bytes, handles));
   Payload payload(1, D9CCommandChunkWireRenderState{57, 123});
   for (std::size_t length = 0; length < payload.bytes.size(); ++length)
-    CHECK(!s.applySparseSections(std::span(payload.bytes).first(length), handles, false));
+    CHECK(!s.applySparseSections(std::span(payload.bytes).first(length), handles));
   auto original = payload.bytes;
   for (auto offset : {0xffffffffu, 0u, 1u}) {
     payload.bytes = original;
     put(payload.bytes, sizeof(D9CCommandChunkWireDrawHeader) + 8, offset);
-    CHECK(!s.applySparseSections(payload.bytes, handles, false));
+    CHECK(!s.applySparseSections(payload.bytes, handles));
   }
   payload.bytes = original;
   put(payload.bytes, sizeof(D9CCommandChunkWireDrawHeader), std::uint16_t{26});
-  CHECK(!s.applySparseSections(payload.bytes, handles, false));
+  CHECK(!s.applySparseSections(payload.bytes, handles));
   // Valid first section followed by an invalid second one: no partial mutation.
   auto multi = original;
   multi.resize(112);
@@ -321,7 +321,7 @@ void malformed() {
   put(multi, 88, D9CCommandChunkWireRenderState{57, 999});
   put(multi, 96, D9CCommandChunkWireTextureBinding{0, 1, 99, 0});
   clean(s);
-  CHECK(!s.applySparseSections(multi, handles, false));
+  CHECK(!s.applySparseSections(multi, handles));
   CHECK(s.renderStates[57] == 0 && s.stateDirty == DirectDirtyMask::None);
 }
 }  // namespace

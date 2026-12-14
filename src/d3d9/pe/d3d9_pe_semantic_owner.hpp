@@ -379,7 +379,7 @@ public:
     PeSemanticAdmissionOutcome outcome = PeSemanticAdmissionOutcome::Malformed;
     const bool qualified = input.sparsePlan->withQualifiedSources(
         *input.access, [&](const SparseStatePlan::QualifiedSources& sources) noexcept {
-          if (sources.destination.chunkContextFinalized == false || sources.source.fullSnapshot ||
+          if (sources.destination.chunkContextFinalized == false ||
               sources.source.draw.recordType != input.recordType)
             return;
           outcome = prepareAdmissionQualified(input, witness, sources);
@@ -511,21 +511,12 @@ private:
     // ranges so admission and emission share one bounded count authority.
     const auto& quota = witness.sparseLayout.quotaDeltas;
     bool sourcesValid = false;
-    const auto& shadow = sources.shadow;
     const auto& bindings = sources.bindings;
     const bool borrowed = [&]() noexcept {
-      const auto renderStateCount =
-          sourceFacts.fullSnapshot ? shadow.renderStateShadowTyped().size()
-                                   : sourceFacts.pendingDelta.pendingRenderStatesTyped().size();
-      const auto tssCount = sourceFacts.fullSnapshot
-                                ? shadow.tssShadowTyped().size()
-                                : sourceFacts.pendingDelta.pendingTssTyped().size();
-      const auto samplerStateCount =
-          sourceFacts.fullSnapshot ? shadow.samplerStateShadowTyped().size()
-                                   : sourceFacts.pendingDelta.pendingSamplerStatesTyped().size();
-      const auto transformCount = sourceFacts.fullSnapshot
-                                      ? shadow.transformShadowTyped().size()
-                                      : sourceFacts.pendingDelta.pendingTransformsTyped().size();
+      const auto renderStateCount = sourceFacts.pendingDelta.pendingRenderStatesTyped().size();
+      const auto tssCount = sourceFacts.pendingDelta.pendingTssTyped().size();
+      const auto samplerStateCount = sourceFacts.pendingDelta.pendingSamplerStatesTyped().size();
+      const auto transformCount = sourceFacts.pendingDelta.pendingTransformsTyped().size();
       if (renderStateCount != sourceFacts.renderStateCount ||
           tssCount != sourceFacts.textureStageStateCount ||
           samplerStateCount != sourceFacts.samplerStateCount ||

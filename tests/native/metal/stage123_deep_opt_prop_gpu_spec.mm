@@ -111,8 +111,8 @@ void testStage1BAnd2AContracts() {
     dxmt9::drawshader::ShaderSourceContext ctxAlways{};
     ctxAlways.pixelShader = makeShaderRef(0x1b0001u, psWords);
     ctxAlways.alphaTestActive = false;  // ALPHAFUNC=ALWAYS elides alpha test
-    const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctxAlways.pixelShader,
-                                                                             false, ctxAlways);
+    const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(
+        ctxAlways.pixelShader, false, ctxAlways);
     auto ir = dxmt9::ir::lowerD3dbcToSsaIr(dec);
     dxmt9::ir::lowerRuntimeAbi(ir, &dec, ctxAlways);
     const std::string msl = dxmt9::ir::tryEmitRuntimeMsl(ir).value();
@@ -123,8 +123,8 @@ void testStage1BAnd2AContracts() {
     dxmt9::drawshader::ShaderSourceContext ctxNever{};
     ctxNever.pixelShader = makeShaderRef(0x1b0002u, psWords);
     ctxNever.alphaTestActive = true;
-    const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctxNever.pixelShader,
-                                                                             false, ctxNever);
+    const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(
+        ctxNever.pixelShader, false, ctxNever);
     auto ir = dxmt9::ir::lowerD3dbcToSsaIr(dec);
     dxmt9::ir::lowerRuntimeAbi(ir, &dec, ctxNever);
     const std::string msl = dxmt9::ir::tryEmitRuntimeMsl(ir).value();
@@ -199,8 +199,8 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
     };
     dxmt9::drawshader::ShaderSourceContext sfuCtx{};
     sfuCtx.pixelShader = makeShaderRef(0x3a00f0u, sfuPsWords);
-    const auto dec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(sfuCtx.pixelShader, false, sfuCtx);
+    const auto dec = dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(sfuCtx.pixelShader,
+                                                                                false, sfuCtx);
     IrModule mod = lowerD3dbcToSsaIr(dec);
     optimizeSsaIr(mod);
     require(verifyIr(mod).has_value(), "Stage 3A scalar SFU SSA IR must verify");
@@ -331,7 +331,7 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
       ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}, {0u, 16u, 3u, 0u, 5u, 0u}};
       ctx.useStageInVertexFetch = true;
       const auto vsDec =
-          dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+          dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
       IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
       optimizeSsaIr(vsIr);
       lowerRuntimeAbi(vsIr, &vsDec, ctx);
@@ -357,7 +357,7 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
       ctx.fetch4SamplerMask = tc.fetch4Mask;
       ctx.sampledDepthTextureMask = tc.depthMask;
       const auto fsDec =
-          dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+          dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
       IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
       optimizeSsaIr(fsIr);
       lowerRuntimeAbi(fsIr, &fsDec, ctx);

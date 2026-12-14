@@ -665,9 +665,9 @@ struct MslEmitOptions {
 // lane bounds, Phi predecessor matching, and mandatory-Float outputs.
 VerifyResult verifyIr(const IrModule& mod);
 
-// Lowers decoded D3D9 bytecode (`SpirvModule`) into SSA/CFG `IrModule` with
+// Lowers decoded D3D9 bytecode (`ShaderIR`) into SSA/CFG `IrModule` with
 // non-indexed register mem2reg promotion.
-IrModule lowerD3dbcToSsaIr(const d3d9bc::SpirvModule& decoded);
+IrModule lowerD3dbcToSsaIr(const d3d9bc::ShaderIR& decoded);
 
 // Runs deterministic pure SSA optimization passes over `mod` and preserves
 // `bool(verifyIr(mod))`.

@@ -509,8 +509,7 @@ void testFfpAndUpSinglePassDifferential() {
     SparseStatePlan plan;
     const bool ok = guard.withCapability(ownerThread, 1u, [&](const auto& access) noexcept {
       PeChunkContext chunk{};
-      if (!buildSparseStatePlan(access, shadow, constants, bindings, payloads, p, false, true,
-                                plan) ||
+      if (!buildSparseStatePlan(access, shadow, constants, bindings, payloads, p, true, plan) ||
           (!plan.destination().chunkContextFinalized &&
            !finalizeSparseStatePlanChunkContext(access, chunk, plan))) {
         return false;

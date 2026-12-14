@@ -31,7 +31,7 @@ using ::dxmt9::d3d9bc::D3DDecodedInstruction;
 using ::dxmt9::d3d9bc::D3DRegisterKind;
 using ::dxmt9::d3d9bc::D3DRegisterRef;
 using ::dxmt9::d3d9bc::D3DShaderStage;
-using ::dxmt9::d3d9bc::SpirvModule;
+using ::dxmt9::d3d9bc::ShaderIR;
 using ShaderRef = ::dxmt9::core::ShaderRef;
 using ShaderSourceContext = ::dxmt9::drawshader::ShaderSourceContext;
 using VertexShaderInputLayout = ::dxmt9::ffp::VertexShaderInputLayout;
@@ -146,19 +146,19 @@ constexpr u32 kD3DDeclUsageSample = 13u;
 // --- Module-level analysis passes ------------------------------------------
 
 std::optional<VertexShaderInputLayout> decodeVertexShaderInputLayout(
-    const SpirvModule& module, const ShaderSourceContext& context);
+    const ShaderIR& module, const ShaderSourceContext& context);
 std::array<bool, ::dxmt9::core::kMaxSamplers> collectPixelSamplerUsage(
-    const SpirvModule& module, const ShaderSourceContext& context);
+    const ShaderIR& module, const ShaderSourceContext& context);
 void noteConstantUsage(ConstantUsage& usage, D3DRegisterKind kind, u32 index);
-ConstantUsage collectConstantUsage(const SpirvModule& module);
+ConstantUsage collectConstantUsage(const ShaderIR& module);
 
 // --- Top-level decoder entry point -----------------------------------------
 
-// Parses a D3D9 vertex or pixel shader bytecode blob into the SpirvModule
+// Parses a D3D9 vertex or pixel shader bytecode blob into the ShaderIR
 // intermediate consumed by the Metal IR layer. `vertex==true` selects the
 // vertex stage; `context` supplies clip-plane mask, sample count, and the
 // vertex declaration used to compute the bytecode hash and stride.
-SpirvModule translateD3DBytecodeToSpirv(const ShaderRef& shader, bool vertex,
+ShaderIR translateD3DBytecodeToShaderIR(const ShaderRef& shader, bool vertex,
                                         const ShaderSourceContext& context);
 
 }  // namespace dxmt9::translator::detail_

@@ -156,11 +156,8 @@ category-aligned ordinal ledger and an ephemeral
 `(category,key,index,value,sourceOrdinal,recordOrdinal)` tuple, but that ledger
 must not reside in `PeRecorderState`, allocate per setter, or add virtual
 dispatch. Its bounded proof applies only while the observer is enabled; the
-default path does not retain or claim a source ordinal.
-An effective `FULL_SNAPSHOT` disposition is carried with the prepared state
-through emission and settlement: snapshot rows projected from clean
-`LiveShadow` do not require a pending token, while every represented
-`PendingDelta` row is still value-validated and consumed exactly once, and an
+default path does not retain or claim a source ordinal. Every represented
+`PendingDelta` row is value-validated and consumed exactly once, and an
 observer-backed row is additionally source/record-ordinal validated. Pending
 rows not represented by a bounded projection remain
 pending for retry. If an accepted append cannot settle its prepared state, the

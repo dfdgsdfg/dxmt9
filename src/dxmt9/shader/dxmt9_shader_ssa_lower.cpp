@@ -145,7 +145,7 @@ struct SsaBuilder {
   };
   std::vector<CallScope> callStack;
 
-  explicit SsaBuilder(const SpirvModule& decoded) {
+  explicit SsaBuilder(const ShaderIR& decoded) {
     mod.stage = decoded.stage;
     mod.major = decoded.major;
     mod.minor = decoded.minor;
@@ -823,8 +823,7 @@ struct RegionResult {
   std::vector<StructuredNode> nodes;
 };
 
-RegionResult lowerRange(SsaBuilder& b, const SpirvModule& decoded, LowerCursor& cur,
-                        RegionStop stop);
+RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur, RegionStop stop);
 
 BinaryKind compareOpFromControls(u32 controls) noexcept {
   switch (controls & 0xfu) {
@@ -873,7 +872,7 @@ bool ssaOpcodeWritesFirstOperand(u32 op) noexcept {
   }
 }
 
-void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
+void lowerSingleInstruction(SsaBuilder& b, const ShaderIR& decoded,
                             const D3DDecodedInstruction& inst) {
   const u32 op = inst.opcode;
   const bool hasDst = ssaOpcodeWritesFirstOperand(op) && !inst.operands.empty();
@@ -1778,7 +1777,7 @@ void lowerSingleInstruction(SsaBuilder& b, const SpirvModule& decoded,
   }
 }
 
-void emitReturnOutputs(SsaBuilder& b, const SpirvModule& decoded) {
+void emitReturnOutputs(SsaBuilder& b, const ShaderIR& decoded) {
   if (b.mod.stage == D3DShaderStage::Pixel && decoded.major == 1u) {
     b.ensureOutput(D3DRegisterKind::ColorOut, 0u, OutputSemantic::Color, kD3DDeclUsageColor, 0u);
   }
@@ -1837,7 +1836,7 @@ void emitReturnOutputs(SsaBuilder& b, const SpirvModule& decoded) {
   b.activeTerminated = true;
 }
 
-std::set<RegKey> prescanLoopDirtyRegs(SsaBuilder& b, const SpirvModule& decoded, size_t bodyStart,
+std::set<RegKey> prescanLoopDirtyRegs(SsaBuilder& b, const ShaderIR& decoded, size_t bodyStart,
                                       size_t& outLoopEnd) {
   std::set<RegKey> dirty;
   u32 depth = 1u;
@@ -1880,7 +1879,7 @@ std::set<RegKey> prescanLoopDirtyRegs(SsaBuilder& b, const SpirvModule& decoded,
   return dirty;
 }
 
-void skipDeadStructuredTail(const SpirvModule& decoded, LowerCursor& cur, RegionStop stop) {
+void skipDeadStructuredTail(const ShaderIR& decoded, LowerCursor& cur, RegionStop stop) {
   u32 ifDepth = 0u;
   u32 loopDepth = 0u;
   u32 callDepth = 0u;
@@ -1917,8 +1916,7 @@ void skipDeadStructuredTail(const SpirvModule& decoded, LowerCursor& cur, Region
   }
 }
 
-RegionResult lowerRange(SsaBuilder& b, const SpirvModule& decoded, LowerCursor& cur,
-                        RegionStop stop) {
+RegionResult lowerRange(SsaBuilder& b, const ShaderIR& decoded, LowerCursor& cur, RegionStop stop) {
   RegionResult res;
   res.nodes.push_back(BlockNode{b.activeBlock});
 
@@ -2375,7 +2373,7 @@ RegionResult lowerRange(SsaBuilder& b, const SpirvModule& decoded, LowerCursor& 
 
 }  // namespace
 
-IrModule lowerD3dbcToSsaIr(const SpirvModule& decoded) {
+IrModule lowerD3dbcToSsaIr(const ShaderIR& decoded) {
   SsaBuilder b(decoded);
   if (decoded.instructions.empty()) {
     b.mod.hasUnsupportedLowering = true;

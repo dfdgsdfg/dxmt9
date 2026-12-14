@@ -768,13 +768,6 @@ void countUniformPsConsts(std::size_t bytes) {
   add(counters().uniformPsConstsCalls);
   add(counters().uniformPsConstsBytes, static_cast<std::uint64_t>(bytes));
 }
-// R-BACK-5.7. Increment only on the discrete path (no hasUnifiedMemory).
-// Apple Silicon must never call this. Bytes argument is the staging-copy
-// size so a regression's volume is observable, not just its frequency.
-void countManagedTextureUploadBlit(std::uint64_t bytes) {
-  add(counters().managedTextureUploadBlitCount);
-  add(counters().managedTextureUploadBlitBytes, bytes);
-}
 
 void noteUmaRingActive(bool active) {
   if (!enabled()) return;
@@ -870,9 +863,9 @@ void countPrewarmSaveSkippedDebugEnv() {
 
 // D3DBC bytecode safe-rejection — see dxmt9_perf_counters.hpp for the
 // reject-bucket taxonomy. These bumps fire from the shader decoder's
-// catch site (translateD3DBytecodeToSpirv in dxmt9_shader_decoder.cpp)
+// catch site (translateD3DBytecodeToShaderIR in dxmt9_shader_decoder.cpp)
 // after a malformed-input check converts a parser failure into an
-// empty SpirvModule. None of these counters allocate; logging is at
+// empty ShaderIR. None of these counters allocate; logging is at
 // trace level and gated by dxmt9::util::shouldLog.
 void countShaderDecoderRejectTruncated() {
   add(counters().shaderDecoderRejectTruncated);

@@ -238,9 +238,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
       const auto oldVs = state_.vertexShader, oldPs = state_.pixelShader;
       const auto oldDecl = state_.vertexDeclaration;
       const auto oldFvf = state_.fvf;
-      if (!state_.applyValidatedSparseSections(
-              payload, std::span<const DirectWireHandleRef>(chunk.handles),
-              (draw.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0))
+      if (!state_.applyValidatedSparseSections(payload,
+                                               std::span<const DirectWireHandleRef>(chunk.handles)))
         return false;
       // Metal preserves resource bindings across pipeline switches. Only a
       // layout change can expose streams that were not previously consumed.
@@ -815,10 +814,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             }
           } else if (rKind == DirectWireOpcodeClass::ApplyState ||
                      rKind == DirectWireOpcodeClass::Draw) {
-            const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
             if (!scratch.applyValidatedSparseSections(
-                    pay, std::span<const DirectWireHandleRef>(chunk.handles),
-                    (dr.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0)) {
+                    pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
               dryRunOk = false;
               break;
             }
@@ -1069,8 +1066,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                              rKind == DirectWireOpcodeClass::Draw) {
                     const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
                     if (!inspectState.applyValidatedSparseSections(
-                            pay, std::span<const DirectWireHandleRef>(chunk.handles),
-                            (dr.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0)) {
+                            pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
                       allDrawsEligible = false;
                       drawRejectReason = SubpassFusionDiagReason::RejectSurfaceIneligible;
                       break;
@@ -1246,8 +1242,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                       rKind == DirectWireOpcodeClass::Draw) {
                     const auto dr = load<D9CCommandChunkWireDrawHeader>(pay.data());
                     if (!inspectState.applyValidatedSparseSections(
-                            pay, std::span<const DirectWireHandleRef>(chunk.handles),
-                            (dr.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0))
+                            pay, std::span<const DirectWireHandleRef>(chunk.handles)))
                       break;
                     if (rKind == DirectWireOpcodeClass::Draw) {
                       std::span<const std::byte> upV, upI;
@@ -1348,8 +1343,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                       const auto oldDecl = state_.vertexDeclaration;
                       const auto oldFvf = state_.fvf;
                       if (!state_.applyValidatedSparseSections(
-                              pay, std::span<const DirectWireHandleRef>(chunk.handles),
-                              (dr.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0)) {
+                              pay, std::span<const DirectWireHandleRef>(chunk.handles))) {
                         return fail();
                       }
                       if (oldDecl != state_.vertexDeclaration || oldFvf != state_.fvf) {

@@ -362,7 +362,7 @@ struct StageIrCacheKeyHash {
 };
 
 struct CachedStageIrEntry {
-  d3d9bc::SpirvModule decoded{};
+  d3d9bc::ShaderIR decoded{};
   ir::IrModule optimizedIr{};
 };
 
@@ -799,7 +799,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     if (stageCache_) {
       stageCache_->irMisses.fetch_add(1u, std::memory_order_relaxed);
     }
-    auto dec = translator::detail_::translateD3DBytecodeToSpirv(shader, isVertex, shaderSource);
+    auto dec = translator::detail_::translateD3DBytecodeToShaderIR(shader, isVertex, shaderSource);
     auto irMod = ir::lowerD3dbcToSsaIr(dec);
     if (!ir::verifyIr(irMod)) {
       return {};

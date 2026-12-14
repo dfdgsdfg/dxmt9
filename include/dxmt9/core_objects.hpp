@@ -600,7 +600,6 @@ public:
   const AdapterInfo& adapter() const noexcept { return adapter_; }
   const BackendLimits& limits() const noexcept { return limits_; }
   const DeviceCaps& caps() const noexcept { return caps_; }
-  const DeviceState& state() const;
   const PresentParameters& presentParameters() const noexcept { return presentParameters_; }
   const std::shared_ptr<dxmt9::Device>& backend() const noexcept { return upperDevice_; }
 
@@ -633,34 +632,6 @@ public:
   void setDeviceLost(bool lost) noexcept { deviceLost_ = lost; }
   void setPresentOccluded(bool occluded) noexcept { presentOccluded_ = occluded; }
 
-  HResult setRenderState(u32 key, u32 value);
-  u32 getRenderState(u32 key) const;
-  HResult setTextureStageState(u32 stage, u32 key, u32 value);
-  u32 getTextureStageState(u32 stage, u32 key) const;
-  HResult setSamplerState(u32 sampler, u32 key, u32 value);
-  u32 getSamplerState(u32 sampler, u32 key) const;
-  HResult setTransform(u32 key, const Matrix4x4& matrix);
-  HResult setLight(u32 index, const Light& light);
-  HResult lightEnable(u32 index, bool enable);
-  HResult setMaterial(const Material& material);
-  HResult setTexture(u32 stage, std::shared_ptr<Texture> texture);
-  HResult setStreamSource(u32 stream, std::shared_ptr<Buffer> buffer, u32 offset, u32 stride);
-  HResult setStreamSourceFreq(u32 stream, u32 frequency);
-  HResult setIndices(std::shared_ptr<Buffer> buffer, IndexType indexType = IndexType::UInt16);
-  HResult setFVF(u32 fvf);
-  HResult setVertexDeclaration(std::vector<VertexElement> elements);
-  HResult setVertexShader(const ShaderRef& shader);
-  HResult setPixelShader(const ShaderRef& shader);
-  HResult setClipPlane(u32 index, const ClipPlane& plane);
-  HResult setViewport(const Viewport& viewport);
-  Viewport viewport() const;
-  HResult setScissorRect(const Rect& rect);
-  Rect scissorRect() const;
-  HResult setRenderTarget(u32 index, std::shared_ptr<Surface> surface);
-  HResult setDepthStencilSurface(std::shared_ptr<Surface> surface);
-
-  HResult beginScene();
-  HResult endScene();
   HResult clear(const ClearDesc& desc);
   HResult present();
   HResult reset(const PresentParameters& params);
@@ -756,11 +727,9 @@ public:
   const std::shared_ptr<dxmt9::Device>& upperDevice() const noexcept { return upperDevice_; }
 
 private:
-  DeviceState& ensureTestState() const;
   PresentParameters presentParameters_{};
   [[maybe_unused]] u32 behaviorFlags_ = 0;
   bool extendedDevice_ = false;
-  mutable std::unique_ptr<DeviceState> state_;
   std::vector<std::weak_ptr<Buffer>> buffers_;
   std::vector<std::weak_ptr<Texture>> textures_;
   std::vector<std::weak_ptr<Surface>> surfaces_;

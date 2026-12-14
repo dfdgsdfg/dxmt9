@@ -527,8 +527,7 @@ CommandChunkValidationResult validateSparseRecord(
     std::span<const D9CCommandChunkWireHandleEntry> handles,
     CommandChunkValidationScratch& scratch) {
   D9CCommandChunkWireDrawHeader draw{};
-  if (!load(payload, 0u, draw) || draw.reserved0 != 0u ||
-      (draw.flags & ~D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0u) {
+  if (!load(payload, 0u, draw) || draw.reserved0 != 0u || draw.flags != 0u) {
     return failure(CommandChunkValidationStatus::InvalidDrawHeader, recordIndex);
   }
 
@@ -583,9 +582,6 @@ CommandChunkValidationResult validateSparseRecord(
     if (payload.size() != sizeof(draw)) {
       return failure(CommandChunkValidationStatus::NonCanonicalPayloadLayout, recordIndex);
     }
-    if ((draw.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0u) {
-      return failure(CommandChunkValidationStatus::InvalidFullSnapshot, recordIndex);
-    }
     if (record.type == D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP ||
         record.type == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP) {
       return failure(CommandChunkValidationStatus::InvalidUpData, recordIndex);
@@ -620,8 +616,6 @@ CommandChunkValidationResult validateSparseRecord(
                                   draw.sectionCount};
   std::uint64_t expectedSectionOffset = draw.sectionPayloadOffset;
   std::uint16_t previousKind = 0u;
-  bool sawTexture = false;
-  bool sawStream = false;
   bool sawUpIndex = false;
   bool sawUpVertex = false;
   std::uint32_t upIndexBytes = 0u;
@@ -681,35 +675,7 @@ CommandChunkValidationResult validateSparseRecord(
       }
     }
 
-    if (desc.kind == D9C_COMMAND_CHUNK_SECTION_TEXTURE) {
-      sawTexture = true;
-      if ((draw.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0u) {
-        if (desc.count != D9C_DRAW_PACKET_MAX_TEXTURES) {
-          return failure(CommandChunkValidationStatus::InvalidFullSnapshot, recordIndex, i);
-        }
-        for (std::uint32_t slot = 0u; slot < desc.count; ++slot) {
-          D9CCommandChunkWireTextureBinding value{};
-          load(bytes, static_cast<std::uint64_t>(slot) * desc.elementSize, value);
-          if (value.slot != slot || value.valid != 1u) {
-            return failure(CommandChunkValidationStatus::InvalidFullSnapshot, recordIndex, i);
-          }
-        }
-      }
-    } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_STREAM) {
-      sawStream = true;
-      if ((draw.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0u) {
-        if (desc.count != D9C_DRAW_PACKET_MAX_STREAMS) {
-          return failure(CommandChunkValidationStatus::InvalidFullSnapshot, recordIndex, i);
-        }
-        for (std::uint32_t slot = 0u; slot < desc.count; ++slot) {
-          D9CCommandChunkWireStreamBinding value{};
-          load(bytes, static_cast<std::uint64_t>(slot) * desc.elementSize, value);
-          if (value.slot != slot || value.valid != 1u) {
-            return failure(CommandChunkValidationStatus::InvalidFullSnapshot, recordIndex, i);
-          }
-        }
-      }
-    } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) {
+    if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_INDEX_DATA) {
       sawUpIndex = true;
       upIndexBytes = desc.byteSize;
     } else if (desc.kind == D9C_COMMAND_CHUNK_SECTION_UP_VERTEX_DATA) {
@@ -721,10 +687,6 @@ CommandChunkValidationResult validateSparseRecord(
 
   if (expectedSectionOffset != payload.size()) {
     return failure(CommandChunkValidationStatus::NonCanonicalPayloadLayout, recordIndex);
-  }
-  if ((draw.flags & D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT) != 0u &&
-      (!sawTexture || !sawStream)) {
-    return failure(CommandChunkValidationStatus::InvalidFullSnapshot, recordIndex);
   }
 
   std::uint64_t primitiveElements = 0u;

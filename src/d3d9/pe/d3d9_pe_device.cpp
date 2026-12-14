@@ -11,11 +11,11 @@
 
 #if defined(_WIN64)
 static_assert(sizeof(D3D9DeviceImpl) ==
-              19688 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
+              19680 + sizeof(dxmt9::d3d9::pe::PeRecorderChunkTransaction));
 // Canonical artifact pins consumed by audit_d3d9_pe_abi_codegen.py. Keep the
 // expanded values beside the ownership-relative expression above so a change
 // to the transaction owner requires both PE ABI surfaces to be reviewed.
-static_assert(sizeof(D3D9DeviceImpl) == 19864);
+static_assert(sizeof(D3D9DeviceImpl) == 19856);
 static_assert(alignof(D3D9DeviceImpl) == 8);
 #elif defined(_WIN32)
 static_assert(sizeof(D3D9DeviceImpl) ==
@@ -871,7 +871,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawPrimitiveUP(D3DPRIMITIVETYPE type,
     if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty()) {
       hr = appendDrawPrimitiveUPRecordWithFvf(swvpDraw.primitiveType, swvpPrimitiveCount,
                                               swvpDraw.vertices.data(), swvpDraw.stride, true,
-                                              swvpDraw.fvf, swvpDraw.bypassVertexShader, true);
+                                              swvpDraw.fvf, swvpDraw.bypassVertexShader);
       appendedDraw = SUCCEEDED(hr);
     }
   } else if (hr == S_FALSE) {
@@ -986,7 +986,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::DrawIndexedPrimitiveUP(
       hr = appendDrawIndexedPrimitiveUPRecordWithFvf(
           swvpDraw.primitiveType, swvpMinVertex, swvpNumVertices, swvpPrimitiveCount, indexData,
           indexFormat, swvpDraw.vertices.data(), swvpDraw.stride, true, swvpDraw.fvf,
-          swvpDraw.bypassVertexShader, true);
+          swvpDraw.bypassVertexShader);
       appendedDraw = SUCCEEDED(hr);
     }
   } else if (hr == S_FALSE) {
@@ -1301,14 +1301,14 @@ dxmt9::d3d9::pe::PeChunkContext D3D9DeviceImpl::currentChunkContext() const {
 }
 
 bool D3D9DeviceImpl::buildSparseStateForRecord(const dxmt9::d3d9::pe::PeDrawParams& params,
-                                               bool forceFullSnapshot, bool inlineConstDelta) {
+                                               bool inlineConstDelta) {
   if (params.recordType == 0u) {
     return false;
   }
   return dxmt9::d3d9::pe::buildSparseState(
       recorderState_.peState, recorderState_.peConsts, recorderState_.peBindingView,
-      recorderState_.peSparsePayloads, params, forceFullSnapshot, inlineConstDelta,
-      recorderState_.sparseScratch(), recorderState_.peSparseHeader, recorderState_.peSparseState);
+      recorderState_.peSparsePayloads, params, inlineConstDelta, recorderState_.sparseScratch(),
+      recorderState_.peSparseHeader, recorderState_.peSparseState);
 }
 
 bool D3D9DeviceImpl::buildSparseStatePlanForRecord(
@@ -1324,7 +1324,7 @@ bool D3D9DeviceImpl::buildSparseStatePlanForRecord(
   }
   return dxmt9::d3d9::pe::buildSparseStatePlan(
       access, recorderState_.peState, recorderState_.peConsts, recorderState_.peBindingView,
-      recorderState_.peSparsePayloads, params, false, inlineConstDelta, plan);
+      recorderState_.peSparsePayloads, params, inlineConstDelta, plan);
 }
 
 UINT D3D9DeviceImpl::primitiveVertexCount(D3DPRIMITIVETYPE type, UINT primitiveCount) {
@@ -1394,8 +1394,7 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecord(D3DPRIMITIVETYPE type, UINT 
 HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecordWithFvf(D3DPRIMITIVETYPE type, UINT count,
                                                            const void* data, UINT stride,
                                                            bool overrideFvf, DWORD packetFvf,
-                                                           bool overrideVertexShaderNull,
-                                                           bool forceFullSnapshot) {
+                                                           bool overrideVertexShaderNull) {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT constHr = flushPendingConsts();
@@ -1454,7 +1453,7 @@ HRESULT D3D9DeviceImpl::appendDrawPrimitiveUPRecordWithFvf(D3DPRIMITIVETYPE type
   // The SWVP override window is restored before append, so the mandatory
   // semantic owner must capture its payload and qualified bindings by value.
   recorderState_.peSparsePayloads = payloads;
-  const bool built = buildSparseStateForRecord(params, forceFullSnapshot);
+  const bool built = buildSparseStateForRecord(params);
   if (overrideFvf) {
     fvf_ = savedFvf;
     vdecl_ = savedVdecl;
@@ -1530,7 +1529,7 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecord(D3DPRIMITIVETYPE type
 HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecordWithFvf(
     D3DPRIMITIVETYPE type, UINT minVertex, UINT numVertices, UINT count, const void* indexData,
     D3DFORMAT indexFormat, const void* vertexData, UINT stride, bool overrideFvf, DWORD packetFvf,
-    bool overrideVertexShaderNull, bool forceFullSnapshot) {
+    bool overrideVertexShaderNull) {
   assertRecorderThreadConfined();
   PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
   const HRESULT constHr = flushPendingConsts();
@@ -1593,7 +1592,7 @@ HRESULT D3D9DeviceImpl::appendDrawIndexedPrimitiveUPRecordWithFvf(
           std::span<const std::byte>(static_cast<const std::byte*>(vertexData), vertexBytes),
   };
   recorderState_.peSparsePayloads = payloads;
-  const bool built = buildSparseStateForRecord(params, forceFullSnapshot);
+  const bool built = buildSparseStateForRecord(params);
   if (overrideFvf) {
     fvf_ = savedFvf;
     vdecl_ = savedVdecl;

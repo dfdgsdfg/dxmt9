@@ -143,14 +143,13 @@ struct DirectEncodeState {
   void onRenderPassClosed() noexcept;
   bool checkActivePassRawHazard(std::uint64_t sampledOwningTex) const noexcept;
   // payload is the entire record payload beginning with WireDrawHeader.
-  // Both APIs validate before mutating; fullSnapshot uses the same delta path.
+  // Both APIs validate before mutating.
   bool applySparseSections(std::span<const std::byte> payload,
-                           std::span<const core::Handle> resolvedHandles, bool fullSnapshot);
+                           std::span<const core::Handle> resolvedHandles);
   bool applySparseSections(std::span<const std::byte> payload,
-                           std::span<const DirectWireHandleRef> resolvedHandles, bool fullSnapshot);
+                           std::span<const DirectWireHandleRef> resolvedHandles);
   bool applyValidatedSparseSections(std::span<const std::byte> payload,
-                                    std::span<const DirectWireHandleRef> resolvedHandles,
-                                    bool fullSnapshot);
+                                    std::span<const DirectWireHandleRef> resolvedHandles);
   bool applyConstantRecord(std::uint32_t recordType, std::span<const std::byte> payload);
 
 private:

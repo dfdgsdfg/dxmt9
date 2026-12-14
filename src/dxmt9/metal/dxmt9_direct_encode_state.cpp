@@ -503,27 +503,20 @@ bool DirectEncodeState::applyConstantRecord(std::uint32_t type,
 }
 
 bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
-                                            std::span<const core::Handle> handles,
-                                            bool fullSnapshot) {
+                                            std::span<const core::Handle> handles) {
   DXMT9_ASSERT_OWNED_BY(ownership_);
-  // Snapshot flags do not reset absent domains or take a legacy replay path.
-  (void)fullSnapshot;
   return sparse(payload, handles, false) && sparse(payload, handles, true);
 }
 
 bool DirectEncodeState::applySparseSections(std::span<const std::byte> payload,
-                                            std::span<const DirectWireHandleRef> handles,
-                                            bool fullSnapshot) {
+                                            std::span<const DirectWireHandleRef> handles) {
   DXMT9_ASSERT_OWNED_BY(ownership_);
-  (void)fullSnapshot;
   return sparse(payload, handles, false) && sparse(payload, handles, true);
 }
 
 bool DirectEncodeState::applyValidatedSparseSections(std::span<const std::byte> payload,
-                                                     std::span<const DirectWireHandleRef> handles,
-                                                     bool fullSnapshot) {
+                                                     std::span<const DirectWireHandleRef> handles) {
   DXMT9_ASSERT_OWNED_BY(ownership_);
-  (void)fullSnapshot;
   return sparse<DirectWireHandleRef, true>(payload, handles, true);
 }
 

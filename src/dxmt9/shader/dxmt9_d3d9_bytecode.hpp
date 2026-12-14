@@ -60,7 +60,7 @@ struct D3DDecodedInstruction {
   std::vector<u32> relAddrTokens;
 };
 
-struct SpirvModule {
+struct ShaderIR {
   u64 hash = 0;
   bool usesTexture = false;
   D3DShaderStage stage = D3DShaderStage::Vertex;
@@ -69,8 +69,6 @@ struct SpirvModule {
   std::array<::dxmt9::core::TextureType, ::dxmt9::core::kMaxSamplers> samplerTextureTypes{};
   std::vector<D3DDecodedInstruction> instructions;
 };
-
-using ShaderIR = SpirvModule;
 
 // SM2/SM3 shader opcodes (D3DSIO_*). Only the opcode space reachable from
 // D3D9 vertex/pixel shaders is listed.

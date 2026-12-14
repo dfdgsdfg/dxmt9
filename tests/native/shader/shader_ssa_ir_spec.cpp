@@ -157,7 +157,7 @@ std::array<float, 4> evalLegacySrc(const D3DDecodedInstruction& inst, size_t opI
   return out;
 }
 
-LegacyVmState runLegacyVm(const SpirvModule& module, LegacyVmState st) {
+LegacyVmState runLegacyVm(const ShaderIR& module, LegacyVmState st) {
   const auto& ins = module.instructions;
   std::vector<size_t> ifMatch(ins.size(), ins.size());
   std::vector<size_t> elseMatch(ins.size(), ins.size());
@@ -894,7 +894,7 @@ void testPs30FogAndTexcoordLocationNoCollision() {
       makeDst(kD3DSPR_COLOROUT, 0u),   makeSrc(kD3DSPR_TEMP, 0u),  makeSrc(kD3DSPR_INPUT, 5u),
       makeInst(kD3DSIO_END, 0u),
   };
-  const SpirvModule decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+  const ShaderIR decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
       makeShaderRef(0x9100u, words), false, DrawDesc{});
   IrModule ir = lowerD3dbcToSsaIr(decoded);
   optimizeSsaIr(ir);
@@ -950,7 +950,7 @@ void testCseAndDeadBranchKeepIfNodeCondValid() {
       makeSrc(kD3DSPR_TEMP, 0u),
       makeInst(kD3DSIO_END, 0u),
   };
-  const SpirvModule decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+  const ShaderIR decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
       makeShaderRef(0x9200u, words), false, DrawDesc{});
   IrModule ir = lowerD3dbcToSsaIr(decoded);
   optimizeSsaIr(ir);
@@ -986,7 +986,7 @@ void testFmaFusionMulAdd() {
       makeSrc(kD3DSPR_CONST, 2u),
       makeInst(kD3DSIO_END, 0u),
   };
-  const SpirvModule decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+  const ShaderIR decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
       makeShaderRef(0x9201u, words), false, DrawDesc{});
   IrModule ir = lowerD3dbcToSsaIr(decoded);
   optimizeSsaIr(ir);
@@ -1049,7 +1049,7 @@ void testShadowCompareCoordZPreservedThroughOptimizeIr() {
         makeSrc(kD3DSPR_SAMPLER, 0u),
         makeInst(kD3DSIO_END, 0u),
     };
-    const SpirvModule decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
+    const ShaderIR decoded = dxmt9::translator::test::decodeD3DBytecodeForTest(
         makeShaderRef(hash, words), false, DrawDesc{});
     IrModule ir = lowerD3dbcToSsaIr(decoded);
     optimizeSsaIr(ir);

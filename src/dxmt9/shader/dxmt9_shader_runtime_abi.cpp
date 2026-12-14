@@ -24,7 +24,7 @@ namespace dxmt9::ir {
 namespace {
 
 using d3d9bc::D3DShaderStage;
-using d3d9bc::SpirvModule;
+using d3d9bc::ShaderIR;
 using ::dxmt9::util::Overloaded;
 
 void markTexcoord(shaders::VSOutLayout& layout, u32 index) noexcept {
@@ -738,7 +738,7 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
   return layout;
 }
 
-void lowerRuntimeAbi(IrModule& mod, const SpirvModule* decodedForLayout,
+void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
                      const drawshader::ShaderSourceContext& ctx) {
   if (mod.hasUnsupportedLowering || mod.blocks.empty()) {
     return;

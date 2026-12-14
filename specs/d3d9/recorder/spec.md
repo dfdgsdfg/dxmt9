@@ -131,13 +131,9 @@ Thus an accepted record followed by ordered unix replay reconstructs the same
 effective state as `LiveShadow` at that record's ordinal. Failure returns the
 pre-attempt state, including dirty constant ranges and oversized-table rows.
 Acceptance validates every bounded wire key first, so one malformed row cannot
-partially erase an otherwise valid batch.
-
-The effective `FULL_SNAPSHOT` disposition is part of the prepared producer
-state and remains attached through emission and settlement. A snapshot
-projects clean `LiveShadow` scalar rows without requiring fabricated
-`PendingDelta` tokens. Every represented pending row undergoes canonical-order
-and exact category/key/index/value validation and is consumed exactly once.
+partially erase an otherwise valid batch. Every represented pending row undergoes
+canonical-order and exact category/key/index/value validation and is consumed
+exactly once.
 When the default-off cold scalar observer is enabled, that same transition also
 checks its setter-source and builder-record ordinals; this conditional witness
 does not prove that the default path retains a source ordinal. Rows not

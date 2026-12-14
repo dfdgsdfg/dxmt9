@@ -583,7 +583,7 @@ void runFunctionConstantDedupTests() {
       ctx.alphaTestActive = alphaTestActive;
       ctx.fogActive = fogActive;
       const auto dec =
-          dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+          dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
       IrModule ir = lowerD3dbcToSsaIr(dec);
       optimizeSsaIr(ir);
       lowerRuntimeAbi(ir, &dec, ctx);
@@ -636,7 +636,7 @@ void runEndToEndTranslationOptTests() {
   dxmt9::drawshader::ShaderSourceContext ctx{};
   ctx.pixelShader = makeShaderRef(0xFEED0001ull, words);
   const auto dec =
-      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
   IrModule unopt = lowerD3dbcToSsaIr(dec);
   IrModule opt = unopt;
   const auto stats = optimizeSsaIr(opt);
@@ -691,7 +691,7 @@ void runWave2MovaAndVsOutDceTests() {
   ctx.vsOutLayout.pointSize = false;
 
   const auto dec =
-      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
   IrModule ir = lowerD3dbcToSsaIr(dec);
   optimizeSsaIr(ir);
   lowerRuntimeAbi(ir, &dec, ctx);
@@ -729,7 +729,7 @@ void runPhase3ScalarIrAndDceTests() {
   dxmt9::drawshader::ShaderSourceContext ctx{};
   ctx.pixelShader = makeShaderRef(0xBEEF0002ull, words);
   const auto dec =
-      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
   IrModule ir = lowerD3dbcToSsaIr(dec);
   optimizeSsaIr(ir);
   check(verifyIr(ir).has_value(), "scalar RCP/RSQ verifyIr failed");

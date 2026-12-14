@@ -64,7 +64,7 @@ std::vector<std::byte> draw(std::vector<Section> sections, Dxmt9EncoderCommand c
   h.numVertices = 3;
   h.stride = 12;
   h.indexFormat = 101;
-  h.flags = c.flags & 2 ? D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT : 0;
+  h.flags = 0;
   h.sectionCount = sections.size();
   h.sectionTableOffset = sizeof(h);
   h.sectionPayloadOffset = sizeof(h) + sections.size() * sizeof(D9CCommandChunkWireSectionDesc);

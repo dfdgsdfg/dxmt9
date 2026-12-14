@@ -256,7 +256,7 @@ inline bool isPsControlFlowOpcode(std::uint32_t op) noexcept {
 }  // namespace detail
 
 inline std::array<PsSamplerTileCoordProof, 16> analyzePixelShaderTileCoords(
-    const dxmt9::d3d9bc::SpirvModule& module) noexcept {
+    const dxmt9::d3d9bc::ShaderIR& module) noexcept {
   using namespace dxmt9::d3d9bc;
   using namespace dxmt9::translator::detail_;
   using detail::PsAffineLane;

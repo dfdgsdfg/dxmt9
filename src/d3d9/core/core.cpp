@@ -272,7 +272,6 @@ HResult Device::resetValidated(const PresentParameters& params) {
   // invalidating default-pool resources.
   DXMT9_ASSERT(completedSequenceId_ == submittedSequenceId_);
   invalidateDefaultPoolResources();
-  state_.reset();
   for (auto& chain : swapChains_) {
     if (chain) {
       chain->resize(presentParameters_);

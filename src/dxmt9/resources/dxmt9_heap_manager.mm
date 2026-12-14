@@ -18,7 +18,7 @@ namespace {
 
 // R-BACK-14.1: a family's storage profile drives both newHeapWithDescriptor
 // and the metal_base::ResourceOptions used when suballocating from the heap. The
-// classify() entry points map (pool, usage, hasUnifiedMemory) onto exactly
+// classify() entry points map (pool, usage) onto exactly
 // one of these — never cross-allocated.
 metal_base::ResourceOptions familyStorageOptions(HeapFamily family) noexcept {
   switch (family) {
@@ -40,8 +40,6 @@ metal_base::StorageMode storageModeOf(metal_base::ResourceOptions opts) noexcept
       return metal_base::StorageMode::Private;
     case metal_base::ResourceOptions::StorageModeShared:
       return metal_base::StorageMode::Shared;
-    case metal_base::ResourceOptions::StorageModeManaged:
-      return metal_base::StorageMode::Managed;
     case metal_base::ResourceOptions::StorageModeMemoryless:
       return metal_base::StorageMode::Memoryless;
     default:
@@ -63,12 +61,11 @@ HeapManager::~HeapManager() {
   sharedResidency_ = nullptr;
 }
 
-void HeapManager::init(metal_base::MtlDeviceRef device, bool hasUnifiedMemory,
+void HeapManager::init(metal_base::MtlDeviceRef device,
                        ResidencySetTracker* sharedResidency) noexcept {
   std::lock_guard lock(mutex_);
   device_ = device;
   sharedResidency_ = sharedResidency;
-  hasUnifiedMemory_.store(hasUnifiedMemory, std::memory_order_release);
   initialized_.store(true, std::memory_order_release);
   for (std::size_t i = 0; i < families_.size(); ++i) {
     families_[i].nextHeapBytes = kHeapInitialBytes;
@@ -91,17 +88,12 @@ std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core:
   switch (pool) {
     case core::Pool::Default:
       // R-BACK-14.1 PrivateTexture family: D3DPOOL_DEFAULT non-RT non-DS
-      // small textures. Storage is Private regardless of unified-memory
-      // probe — DEFAULT textures never live on Shared (R-BACK-5.7).
+      // small textures stay Private (R-BACK-5.7).
       return HeapFamily::PrivateTexture;
     case core::Pool::Managed:
-      // R-BACK-14.1 SharedTextureUm: MANAGED textures only land in a
-      // shared heap on a unified-memory device. On discrete the storage
-      // mode is Managed and the heap profile (Shared) does not match.
-      if (hasUnifiedMemory_.load(std::memory_order_acquire)) {
-        return HeapFamily::SharedTextureUm;
-      }
-      return std::nullopt;
+      // R-BACK-14.1 SharedTextureUm: MANAGED textures land in a shared heap
+      // on Metal 4 Apple Silicon UMA.
+      return HeapFamily::SharedTextureUm;
     case core::Pool::SystemMem:
     case core::Pool::Scratch:
       // SystemMem / Scratch never allocate Metal textures (Pool::createTexture
@@ -126,8 +118,7 @@ std::optional<HeapFamily> HeapManager::classifyBuffer(u64 footprintBytes, core::
   if (pool == core::Pool::Default) {
     return HeapFamily::SharedBuffer;
   }
-  if (pool == core::Pool::Managed && hasUnifiedMemory_.load(std::memory_order_acquire) &&
-      footprintBytes <= kManagedHeapBufferMaxBytes) {
+  if (pool == core::Pool::Managed && footprintBytes <= kManagedHeapBufferMaxBytes) {
     return HeapFamily::SharedBuffer;
   }
   return std::nullopt;
