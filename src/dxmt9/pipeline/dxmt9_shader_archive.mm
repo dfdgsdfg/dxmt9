@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <dispatch/dispatch.h>
 #include <string_view>
+#include <sys/stat.h>
 #include <utility>
 
 namespace dxmt9::shaders {
@@ -85,6 +86,14 @@ void initShaderArchive(metal_base::MtlDeviceRef& device, const std::string& path
 
 namespace {
 
+bool archiveFileExistsOnDisk(const std::string& path) noexcept {
+  if (path.empty()) {
+    return false;
+  }
+  struct stat st{};
+  return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+}
+
 void persistArchiveSerialized(metal_base::MtlDeviceRef device, const std::string& path,
                               bool writeDelta) {
   if (!device || path.empty()) {
@@ -139,11 +148,11 @@ Archive::~Archive() {
     return;
   }
   const auto devRef = metal_base::MtlDeviceRef{device_.handle};
-  const std::uint64_t capturedCount = metal_async::metal4SerializerCapturedCount(devRef);
+  const std::uint64_t pendingCount = metal_async::metal4SerializerPendingCount(devRef);
   const bool commitCompactedBase =
       archive_prewarm::shouldCommitCompactedBase(archive_prewarm::CompactionCommitInput{
           .compactionSessionActive = compactionActive,
-          .capturedPipelines = capturedCount,
+          .capturedPipelines = pendingCount,
       });
   if (archive_prewarm::archiveEntriesCompiledTotal() == 0u && !commitCompactedBase) {
     return;
@@ -159,7 +168,8 @@ Archive::~Archive() {
                       path_.c_str());
     return;
   }
-  const bool writeDelta = commitCompactedBase ? false : baseExistedOnLoad_;
+  const bool writeDelta =
+      commitCompactedBase ? false : (baseExistedOnLoad_ || archiveFileExistsOnDisk(path_));
   persistArchiveSerialized(devRef, path_, writeDelta);
 }
 
@@ -193,14 +203,8 @@ void Archive::notePresent() {
     // Disabled mode, or no device/cache path. Nothing to persist.
     return;
   }
-  if (ref_ &&
-      metal_async::isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle})) {
-    // Metal 4's `serializeAsArchiveAndFlushToURL:` drains its internal buffer
-    // and overwrites the target file without merging. Defer flushing until
-    // shutdown compaction so the promoted base archive retains the full
-    // session pipeline set.
-    return;
-  }
+  const bool compactionActive =
+      ref_ && metal_async::isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
   milestone_.presentCount++;
   milestone_.savePoisoned = savePoisoned_;
   const auto totalEntries = archive_prewarm::archiveEntriesCompiledTotal();
@@ -211,10 +215,30 @@ void Archive::notePresent() {
   if (!archive_prewarm::shouldMilestoneSave(milestone_)) {
     return;
   }
+  if (compactionActive) {
+    // Games that exit without calling IDirect3DDevice9::Release() (e.g. Wine
+    // TerminateProcess paths) never run ~Archive(). Promote the compacted base
+    // at milestone quiescence once the coverage guard is met, then clear
+    // compaction so subsequent lookups resume direct MTL4Archive fast hits.
+    const auto devRef = metal_base::MtlDeviceRef{device_.handle};
+    const std::uint64_t pendingCount = metal_async::metal4SerializerPendingCount(devRef);
+    if (!archive_prewarm::shouldCommitCompactedBase(archive_prewarm::CompactionCommitInput{
+            .compactionSessionActive = true,
+            .capturedPipelines = pendingCount,
+        })) {
+      return;
+    }
+    metal_async::clearMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
+    milestone_.entriesAddedAtLastSave = milestone_.entriesAddedThisSession;
+    milestone_.savesPerformed++;
+    perf::countPrewarmMilestoneSave();
+    triggerSave("milestone-compact", /*forceCompactedBase=*/true);
+    return;
+  }
   milestone_.entriesAddedAtLastSave = milestone_.entriesAddedThisSession;
   milestone_.savesPerformed++;
   perf::countPrewarmMilestoneSave();
-  triggerSave("milestone");
+  triggerSave("milestone", /*forceCompactedBase=*/false);
 }
 
 void Archive::poisonSave() {
@@ -222,7 +246,7 @@ void Archive::poisonSave() {
   savePoisoned_ = true;
 }
 
-void Archive::triggerSave(const char* reason) {
+void Archive::triggerSave(const char* reason, bool forceCompactedBase) {
   // At most two milestone saves per process (shouldMilestoneSave's
   // savesPerformed >= 2 gate), so this reassignment happens at most
   // once; join defensively rather than assume the prior save finished —
@@ -230,10 +254,11 @@ void Archive::triggerSave(const char* reason) {
   if (saveThread_.joinable()) {
     saveThread_.join();
   }
-  const bool writeDelta = baseExistedOnLoad_;
+  const bool writeDelta =
+      forceCompactedBase ? false : (baseExistedOnLoad_ || archiveFileExistsOnDisk(path_));
   if (!writeDelta) {
-    // Subsequent flushes in the same cold session must emit rolling deltas so
-    // shutdown never overwrites the milestone-flushed base with only the tail.
+    // Subsequent flushes in the same session must emit rolling deltas so
+    // shutdown never overwrites the freshly promoted base with only the tail.
     baseExistedOnLoad_ = true;
   }
   saveThread_ = std::thread([this, writeDelta, reasonTag = std::string(reason)]() {

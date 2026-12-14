@@ -5,6 +5,11 @@ dxmt9_native_test_env = environment()
 # silently re-baseline pe_producer_differential_spec's certification.
 dxmt9_native_test_env.set('DXMT9_UPDATE_PE_PRODUCER_GOLDEN', '0')
 dxmt9_native_test_env_vars = ['DXMT9_UPDATE_PE_PRODUCER_GOLDEN=0']
+# Isolate native test binaries from the user's shared shader archive cache
+# (`~/Library/Caches/dxmt9/`) so `meson test` never overwrites or compacts
+# production game shader archives with small test pipelines.
+dxmt9_native_test_env.set('DXMT9_PREWARM', 'disabled')
+dxmt9_native_test_env_vars += 'DXMT9_PREWARM=disabled'
 # TSan halt-on-error: without this, a race caught under -Db_sanitize=thread
 # prints a report to stderr but the test binary still exits 0, so `meson test`
 # reports OK. TSAN_OPTIONS is inert on a non-TSan build, so this is safe to set
