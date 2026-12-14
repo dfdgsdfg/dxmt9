@@ -1027,13 +1027,12 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
   sampledStages.reserve(kMaxTextureStages);
   bool hasEnabledStages = false;
   for (size_t stage = 0; stage < kMaxTextureStages; ++stage) {
-    const bool stageEnabled = key.stages[stage].colorOp != static_cast<u32>(TextureOp::Disable) ||
-                              key.stages[stage].alphaOp != static_cast<u32>(TextureOp::Disable);
-    if (stageEnabled) {
-      hasEnabledStages = true;
-      if (context.textures[stage]) {
-        sampledStages.push_back(stage);
-      }
+    if (key.stages[stage].colorOp == static_cast<u32>(TextureOp::Disable)) {
+      break;
+    }
+    hasEnabledStages = true;
+    if (context.textures[stage]) {
+      sampledStages.push_back(stage);
     }
   }
   const bool hasTextureParams = !sampledStages.empty();
@@ -1267,10 +1266,8 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     }
     for (size_t stage = 0; stage < kMaxTextureStages; ++stage) {
       const auto& stageKey = key.stages[stage];
-      const bool stageEnabled = stageKey.colorOp != static_cast<u32>(TextureOp::Disable) ||
-                                stageKey.alphaOp != static_cast<u32>(TextureOp::Disable);
-      if (!stageEnabled) {
-        continue;
+      if (stageKey.colorOp == static_cast<u32>(TextureOp::Disable)) {
+        break;
       }
       const bool hasTexture = context.textures[stage];
       // FFP texcoord routing: the FFP vertex shader has already resolved

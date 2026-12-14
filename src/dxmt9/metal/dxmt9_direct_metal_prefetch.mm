@@ -386,9 +386,10 @@ std::uint32_t MetalDirectBackendOps::resolveSampledTextureMask(const DirectEncod
   std::uint32_t ffpStageMask = 0;
   if (!s.pixelShader) {
     for (unsigned stage = 0; stage < kMaxTextureStages; ++stage) {
-      if (s.textureStageStates[stage][TSS_COLOR_OP] != static_cast<u32>(TextureOp::Disable) ||
-          s.textureStageStates[stage][TSS_ALPHA_OP] != static_cast<u32>(TextureOp::Disable))
-        ffpStageMask |= (1u << stage);
+      if (s.textureStageStates[stage][TSS_COLOR_OP] == static_cast<u32>(TextureOp::Disable)) {
+        break;
+      }
+      ffpStageMask |= (1u << stage);
     }
   }
   return resolveSampledTextureMaskForShaders(s.vertexShader, s.pixelShader, ffpStageMask);
