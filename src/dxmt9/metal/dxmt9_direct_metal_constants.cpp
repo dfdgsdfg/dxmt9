@@ -185,8 +185,8 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
   state::FfpVsConsts out;
   const u32 clipMask = s.renderStates[RS_CLIPPING] ? s.renderStates[RS_CLIP_PLANE_ENABLE] : 0u;
   if (!s.vertexShader) {
-    const auto view = matrix(s.transforms[XFORM_VIEW]);
-    const auto projection = matrix(s.transforms[XFORM_PROJECTION]);
+    const auto view = matrix(s.transforms[DirectEncodeState::kTransformView]);
+    const auto projection = matrix(s.transforms[DirectEncodeState::kTransformProjection]);
     const u32 vertexBlend = s.renderStates[RS_VERTEX_BLEND];
     const u32 blendCount = vertexBlend == 0u ? 1u : std::min<u32>(4u, (vertexBlend & 0xffu) + 1u);
     const bool lighting = s.renderStates[RS_LIGHTING] != 0u;
@@ -201,12 +201,13 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
       }
     }
     for (unsigned i = 0; i < blendCount; ++i) {
-      const auto wv = product(matrix(s.transforms[XFORM_WORLD_BASE + i]), view);
-      out.ffpBlendWorldView[i] = rows(wv);
-      out.ffpBlendWorldViewProj[i] = rows(product(wv, projection));
+      const auto wv = matrix(s.transforms[DirectEncodeState::kTransformWorldBase + i]);
+      const auto worldView = product(wv, view);
+      out.ffpBlendWorldView[i] = rows(worldView);
+      out.ffpBlendWorldViewProj[i] = rows(product(worldView, projection));
       if (needsNormalMatrix) {
         Matrix4x4 inv;
-        if (inverse(wv, inv))
+        if (inverse(worldView, inv))
           out.ffpBlendNormalMatrix[i] = rows(inv, true);
         else {
           out.ffpBlendNormalMatrix[i] = {};
@@ -258,7 +259,8 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
     }
     for (unsigned i = 0; i < kMaxTextureStages; ++i) {
       if (s.textureStageStates[i][TSS_TEXTURE_TRANSFORM_FLAGS] != 0u) {
-        out.ffpTextureTransforms[i] = rows(matrix(s.transforms[XFORM_TEXTURE_BASE + i]));
+        out.ffpTextureTransforms[i] =
+            rows(matrix(s.transforms[DirectEncodeState::kTransformTextureBase + i]));
       }
     }
   }
@@ -267,7 +269,8 @@ state::FfpVsConsts ffpVertexConstants(const DirectEncodeState& s) {
     Matrix4x4 inv;
     const bool transformPlanes =
         !s.vertexShader &&
-        inverse(product(matrix(s.transforms[XFORM_VIEW]), matrix(s.transforms[XFORM_PROJECTION])),
+        inverse(product(matrix(s.transforms[DirectEncodeState::kTransformView]),
+                        matrix(s.transforms[DirectEncodeState::kTransformProjection])),
                 inv);
     for (unsigned i = 0; i < kMaxClipPlanes; ++i) {
       if (!(clipMask & (1u << i))) continue;
