@@ -351,12 +351,21 @@ type contracts, so the question of cost never reaches the call site.
   - `*_internal.hpp` headers may only be included from their matching test domain
     (`observability/` may include `tracing/`, `observations/`, and `perf/` internal
     headers; `support/` only `core/` and `perf/`; `bridge/` only `provider/`).
-  - Do not use relative `../` includes in Meson-built tests (define downward
-    `include_directories()` in `tests/meson.build`; the standalone
-    `tests/integration/tracing/wine_triangle.cpp` Wine fixture is the only
-    exception).
+  - Do not use relative `../` includes anywhere in `tests/` or `benchmarks/`
+    (define downward `include_directories()` in Meson or `-I` for standalone
+    Wine fixtures).
   - Keep a single `README.md` per domain directory (no duplicate `AGENTS.md`
     copies).
+
+### Non-`src/` Top-Level Directory Boundaries
+
+| Directory | Owns | Dependency & Hygiene Contract |
+|---|---|---|
+| `tests/` | Unit/contract/PBT/GPU specs (`native/`), shader corpus (`shader_runner/`), PE conformance (`conformance/`), Wine smoke (`integration/`), Python harness specs (`scripts/`). | Never included by `src/` or `benchmarks/`. Every `tests/native/*/*_spec.{cpp,mm}` and `tests/scripts/test_*.py` must be registered in `tests/**/meson.build`. |
+| `benchmarks/` | Release/O3 microbenchmarks (`dxmt9-bench`), frozen V2 stress seeds, and shared wire oracle header (`direct_wire_reference.hpp`). | May depend downward on `include/`, `src/` internal headers via Meson, and export `dxmt9_benchmarks_inc` to `tests/`; must never `../tests/`-include into `tests/`. |
+| `tools/` | Standalone developer utilities and probes (`dxmt9_thread_cpu.cpp`, `caps_dump.c`, `dump_winemetal_shader.cpp`). | No test harnesses and no game-specific shims/DLL stubs. |
+| `experiments/` | Wild-run app catalogue (`CATALOGUE.toml`), fixtures (`apps/`), launchers (`launchers/`), app shims (`shims/`), and analysis queries (`analysis/`). | Invokes `scripts/` tooling; `tests/` and `src/` must never hardcode `../../../experiments/` relative includes. |
+| `scripts/` | Build/audit/runner/analysis automation grouped by domain (`codegen/`, `check/`, `build_apps/`, `run_apps/`, `run_suites/`, `perf/`, `tracing/`, `wine/`, `install/`, `tools/`). | Unit tests belong in `tests/scripts/test_*.py`, never inside `scripts/`. |
 - **Test file naming:**
   - CPU unit/contract specs: `<topic>_spec.cpp`
   - CPU property (PBT) specs: `<topic>_prop_spec.cpp`

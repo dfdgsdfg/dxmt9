@@ -1,3 +1,5 @@
+dxmt9_benchmarks_inc = include_directories('.')
+
 # Compile production validation directly, never reuse an instrumented test library.
 bench_flags = ' '.join(get_option('cpp_args') + get_option('cpp_link_args'))
 if get_option('b_sanitize') != 'none' or get_option('b_coverage') or get_option('b_pgo') != 'off' or bench_flags.contains('sanitize') or bench_flags.contains('coverage') or bench_flags.contains('profile')
@@ -10,7 +12,7 @@ else
     dxmt9_direct_encode_state_src +
     dxmt9_direct_wire_storage_src +
     dxmt9_util_log_srcs,
-    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc, dxmt9_util_internal_inc, include_directories('../tests/native/metal')],
+    include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc, dxmt9_util_internal_inc],
     cpp_args: ['-O3', '-DNDEBUG', '-DDXMT9_BENCH_SOURCE_ROOT="' + meson.project_source_root() + '"'],
     override_options: ['buildtype=release', 'optimization=3', 'debug=false',
                       'b_ndebug=true', 'b_sanitize=none', 'b_coverage=false', 'b_lto=false'],

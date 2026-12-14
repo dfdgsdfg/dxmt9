@@ -51,7 +51,7 @@ dxmt9_direct_wire_cpu_test_dep = declare_dependency(
 
 direct_wire_encode_spec = executable(
   'dxmt9-direct-wire-encode-spec', 'direct_wire_encode_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
+  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc, dxmt9_benchmarks_inc],
   dependencies: [dxmt9_util_dep, dxmt9_direct_wire_cpu_test_dep],
 )
 test('dxmt9-direct-wire-encode-spec', direct_wire_encode_spec, suite: ['metal', 'cpu'])

@@ -97,8 +97,8 @@ def is_apple_framework_forbidden(rel: str) -> bool:
 
 def audit_test_boundaries(path: Path, rel: str, text: str) -> list[str]:
     errors: list[str] = []
-    if rel != "tests/integration/tracing/wine_triangle.cpp" and SRC_RELATIVE_PARENT_INCLUDE_RE.search(text):
-        errors.append(f"{rel}: uses relative '../' include (use Meson include_directories)")
+    if SRC_RELATIVE_PARENT_INCLUDE_RE.search(text):
+        errors.append(f"{rel}: uses relative '../' include (use Meson include_directories or -I)")
     if not rel.startswith("tests/native/"):
         return errors
 
@@ -174,7 +174,7 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
         errors.append(
             f"{rel}: uses relative traversal include into src/ or include/ (use Meson include_directories)"
         )
-    if rel.startswith("tests/"):
+    if rel.startswith(("tests/", "benchmarks/")):
         errors.extend(audit_test_boundaries(path, rel, text))
 
     if rel.startswith(("src/", "tests/")):
@@ -318,6 +318,12 @@ def audit_src_meson_files() -> tuple[list[str], int]:
             if bad:
                 errors.append(
                     f"{rel}: include_directories() exposes parent root {bad.group(0)} (creates -Isrc namespace collision)"
+                )
+            if rel.startswith(("tests/", "benchmarks/")) and (
+                parent_rel := re.search(r"""['"]\.\./[^'"]+['"]""", args_text)
+            ):
+                errors.append(
+                    f"{rel}: include_directories() uses reverse parent path {parent_rel.group(0)}"
                 )
         if re.search(r"\bdxmt9_runtime_internal_inc\b", stripped):
             errors.append(

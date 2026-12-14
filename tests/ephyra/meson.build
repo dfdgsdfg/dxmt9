@@ -46,7 +46,7 @@ direct_encoder = shared_library(
     dxmt9_inc,
     dxmt9_d3d9_wire_inc,
     dxmt9_runtime_root_inc,
-    dxmt9_tests_native_metal_inc,
+    dxmt9_benchmarks_inc,
   ],
   dependencies: dxmt9_util_dep,
   cpp_args: coverage_args,

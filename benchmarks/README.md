@@ -15,6 +15,9 @@ meson test -C build dxmt9-test-bench-compare
 
 The on-demand release/O3/NDEBUG target independently compiles production V2
 validation, `DirectEncodeState`, `DirectMetalEncoder` core and slab storage.
+The shared fake-backend and serial reference oracle header
+`direct_wire_reference.hpp` lives in `benchmarks/` and is exported downward to
+`tests/` via `dxmt9_benchmarks_inc` (never via reverse `../tests/` includes).
 It links no Wine, Metal runtime or instrumented test library. Sanitizer,
 coverage, PGO and explicit instrumentation configurations omit this target.
 Do not inject instrumentation through wrappers or external flags.

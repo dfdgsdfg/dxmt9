@@ -27,7 +27,7 @@ tla_models = ["DirectWireStateRefinement", "PendingClearRefinement"]
 exclusions = ["cpp-memory-order", "multithread-races", "metal-driver", "gpu-pixels"]
 
 # Production core/reference baseline: 1b4fbccfef8f36bd10255e02616f0b76d11d74dc.
-# Oracle: tests/native/metal/direct_wire_reference.hpp SerialReferenceOracle,
+# Oracle: benchmarks/direct_wire_reference.hpp SerialReferenceOracle,
 # FakeMetalBackendOps symbolic attachment/draw observations; independent RAW list.
 # Invariants: DrawBindingMatchesReference, ObservedAttachmentsMatchReference,
 # NoActivePassRawRead, PostEffectDrainSafety; warm allocation budget = 0.
