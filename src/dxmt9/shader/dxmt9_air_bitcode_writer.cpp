@@ -368,6 +368,21 @@ std::vector<u8> buildMetallibContainer(std::span<const u8> bitcode,
         appendU8(fnPub, attr.typeCode);
       }
     }
+    if (!fn.functionConstants.empty()) {
+      appendFourCC(fnPub, "CNST");
+      const size_t cnstSizeOffset = fnPub.size();
+      appendU16Le(fnPub, 0u);  // placeholder
+      appendU16Le(fnPub, static_cast<u16>(fn.functionConstants.size()));
+      for (const auto& fc : fn.functionConstants) {
+        appendCString(fnPub, fc.name);
+        appendU8(fnPub, fc.dataType);
+        appendU16Le(fnPub, fc.index);
+        appendU8(fnPub, fc.active);
+      }
+      const u16 cnstPayloadBytes = static_cast<u16>(fnPub.size() - cnstSizeOffset - 2u);
+      fnPub[cnstSizeOffset + 0] = static_cast<u8>(cnstPayloadBytes & 0xffu);
+      fnPub[cnstSizeOffset + 1] = static_cast<u8>((cnstPayloadBytes >> 8) & 0xffu);
+    }
     appendFourCC(fnPub, "ENDT");
     // Size prefix in MTLB public/private metadata sections includes the 4-byte size field itself.
     appendU32Le(publicMeta, static_cast<u32>(fnPub.size() + 4u));

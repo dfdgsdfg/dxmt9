@@ -352,6 +352,10 @@ struct StageShaderCacheStats {
   u64 irMisses = 0;
   u64 airHits = 0;
   u64 airMisses = 0;
+  u64 irEvictions = 0;
+  u64 airEvictions = 0;
+  std::size_t irSize = 0;
+  std::size_t airSize = 0;
 };
 
 struct StageShaderCacheImpl;
@@ -369,6 +373,7 @@ public:
 
   void shutdown() noexcept;
   StageShaderCacheStats stageCacheStatsForTest() const noexcept;
+  void setStageCacheCapacityForTest(std::size_t maxIrEntries, std::size_t maxAirEntries) noexcept;
 
   // Look up or construct the depth/stencil state for a given D3D9 key.
   // Thread-safe; builds the Metal state object under `mutex`.

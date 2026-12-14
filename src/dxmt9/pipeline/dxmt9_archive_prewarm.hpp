@@ -178,6 +178,41 @@ std::uint64_t resolveMaxPrewarmBytes();
 // oversized file) instead of paying for the deserialize.
 bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmBytes) noexcept;
 
+// Rolling companion delta archive slot count (`basePath + ".delta.0..3"`).
+inline constexpr std::uint32_t kMaxDeltaArchiveSlots = 4u;
+
+// Default minimum number of pipelines captured by MTL4PipelineDataSetSerializer
+// in a compacting session before atomic base promotion is permitted (prevents a
+// short-lived session from truncating a populated base archive).
+inline constexpr std::uint64_t kDefaultCompactionMinCaptured = 8u;
+
+struct CompactionTriggerInput {
+  std::uint32_t populatedDeltaSlots = 0u;
+  std::uint64_t totalDeltaBytes = 0u;
+  std::uint64_t baseBytes = 0u;
+  bool explicitRequest = false;
+};
+
+struct CompactionCommitInput {
+  bool compactionSessionActive = false;
+  std::uint64_t capturedPipelines = 0u;
+  std::uint64_t minCapturedForCommit = kDefaultCompactionMinCaptured;
+};
+
+// Pure decision: true when a session loading `base + .delta.0..3` should route
+// PSO lookups through MTL4Compiler+lookupArchives so the serializer captures a
+// compacted replacement base archive for shutdown promotion.
+bool shouldEnableSessionCompaction(const CompactionTriggerInput& input) noexcept;
+
+// Pure decision: true when a compacting session captured enough pipelines to
+// atomically replace `base` and reclaim `.delta.0..3` without truncating a warm
+// archive on a short-lived run.
+bool shouldCommitCompactedBase(const CompactionCommitInput& input) noexcept;
+
+// Sums the on-disk byte size of `basePath` plus any populated `.delta.0..3`
+// companion files. Missing/unreadable files contribute 0.
+std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept;
+
 // ---------------------------------------------------------------------
 // R-BACK-3.9 — async load orchestration + backfill queue.
 // ---------------------------------------------------------------------

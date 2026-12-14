@@ -30,7 +30,7 @@ static_assert(dxmt9::state::kConstantBufferOffsetAlignment == 16u,
 
 static_assert(sizeof(VsConsts) == 4416, "VsConsts size pinned for MSL prelude parity");
 static_assert(sizeof(PsConsts) == 3904, "PsConsts size pinned for MSL prelude parity");
-static_assert(sizeof(FfpVsConsts) == 2632, "FfpVsConsts size pinned for MSL prelude parity");
+static_assert(sizeof(FfpVsConsts) == 2640, "FfpVsConsts size pinned for MSL prelude parity");
 static_assert(sizeof(FfpPsConsts) == 384, "FfpPsConsts size pinned for MSL prelude parity");
 static_assert(sizeof(DrawVolatile) == 80, "DrawVolatile size pinned for MSL prelude parity");
 static_assert(sizeof(FsVolatile) == 16, "FsVolatile size pinned for MSL prelude parity");

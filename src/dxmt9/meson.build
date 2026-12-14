@@ -53,6 +53,7 @@ dxmt9_shader_service_core_srcs = files('shader/dxmt9_shader_service.cpp')
 dxmt9_shader_pipeline_srcs = files(
   'shader/dxmt9_air_bitcode_writer.cpp',
   'shader/dxmt9_draw_shader.cpp',
+  'shader/dxmt9_ffp_ir_lower.cpp',
   'shader/dxmt9_ffp_shaders.cpp',
   'shader/dxmt9_shader_air_builder.cpp',
   'shader/dxmt9_shader_air_emitter.cpp',

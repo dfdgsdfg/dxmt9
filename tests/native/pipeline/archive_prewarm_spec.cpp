@@ -19,13 +19,20 @@
 
 namespace {
 
+using dxmt9::archive_prewarm::CompactionCommitInput;
+using dxmt9::archive_prewarm::CompactionTriggerInput;
+using dxmt9::archive_prewarm::kDefaultCompactionMinCaptured;
 using dxmt9::archive_prewarm::kDefaultMilestonePresents;
 using dxmt9::archive_prewarm::kDefaultQuiescencePresents;
 using dxmt9::archive_prewarm::kDefaultReArmBatchEntries;
+using dxmt9::archive_prewarm::kMaxDeltaArchiveSlots;
 using dxmt9::archive_prewarm::MilestoneState;
 using dxmt9::archive_prewarm::parseMaxPrewarmMb;
+using dxmt9::archive_prewarm::shouldCommitCompactedBase;
 using dxmt9::archive_prewarm::shouldDemoteForSize;
+using dxmt9::archive_prewarm::shouldEnableSessionCompaction;
 using dxmt9::archive_prewarm::shouldMilestoneSave;
+using dxmt9::archive_prewarm::totalArchiveSetBytes;
 
 struct TestFailure : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -197,6 +204,58 @@ void testCustomThresholdsHonored() {
         "custom presentMilestone above presentCount blocks the save");
 }
 
+void testCompactionTriggerAndCommitPolicy() {
+  check(!shouldEnableSessionCompaction(CompactionTriggerInput{
+            .populatedDeltaSlots = 3u,
+            .totalDeltaBytes = 1024u,
+            .baseBytes = 4096u,
+            .explicitRequest = false,
+        }),
+        "3 small deltas under base size must not trigger compaction");
+  check(shouldEnableSessionCompaction(CompactionTriggerInput{
+            .populatedDeltaSlots = kMaxDeltaArchiveSlots,
+            .totalDeltaBytes = 512u,
+            .baseBytes = 4096u,
+            .explicitRequest = false,
+        }),
+        "4 populated rolling delta slots must trigger session compaction");
+  check(shouldEnableSessionCompaction(CompactionTriggerInput{
+            .populatedDeltaSlots = 1u,
+            .totalDeltaBytes = 4096u,
+            .baseBytes = 4096u,
+            .explicitRequest = false,
+        }),
+        "delta bytes >= base bytes must trigger session compaction");
+  check(shouldEnableSessionCompaction(CompactionTriggerInput{
+            .populatedDeltaSlots = 0u,
+            .totalDeltaBytes = 0u,
+            .baseBytes = 0u,
+            .explicitRequest = true,
+        }),
+        "explicit compaction request must trigger session compaction");
+
+  // Short-session non-truncation guard.
+  check(!shouldCommitCompactedBase(CompactionCommitInput{
+            .compactionSessionActive = true,
+            .capturedPipelines = kDefaultCompactionMinCaptured - 1u,
+            .minCapturedForCommit = kDefaultCompactionMinCaptured,
+        }),
+        "short compacting session below coverage threshold must not replace base");
+  check(!shouldCommitCompactedBase(CompactionCommitInput{
+            .compactionSessionActive = false,
+            .capturedPipelines = 100u,
+            .minCapturedForCommit = kDefaultCompactionMinCaptured,
+        }),
+        "non-compacting session must not replace base");
+  check(shouldCommitCompactedBase(CompactionCommitInput{
+            .compactionSessionActive = true,
+            .capturedPipelines = kDefaultCompactionMinCaptured,
+            .minCapturedForCommit = kDefaultCompactionMinCaptured,
+        }),
+        "compacting session meeting coverage threshold commits compacted base");
+  check(totalArchiveSetBytes("") == 0u, "empty path has zero total archive bytes");
+}
+
 }  // namespace
 
 int main() {
@@ -222,6 +281,7 @@ int main() {
     testSecondSaveArmedByLargeBatch();
     testThirdSaveNeverFires();
     testCustomThresholdsHonored();
+    testCompactionTriggerAndCommitPolicy();
   } catch (const TestFailure& e) {
     std::cerr << "FAIL: " << e.what() << "\n";
     return 1;

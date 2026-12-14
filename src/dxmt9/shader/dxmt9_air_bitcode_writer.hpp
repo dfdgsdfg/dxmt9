@@ -82,6 +82,13 @@ struct MetallibVertexAttribute {
   std::string name;
 };
 
+struct MetallibFunctionConstant {
+  std::string name;
+  u8 dataType = 0x21u;  // 0x21 = MTLDataTypeUInt (33)
+  u16 index = 0u;
+  u8 active = 1u;
+};
+
 struct MetallibFunctionDesc {
   std::string name;
   MetallibStage stage = MetallibStage::Vertex;
@@ -90,6 +97,7 @@ struct MetallibFunctionDesc {
   u16 metalMajor = 3;
   u16 metalMinor = 1;
   std::vector<MetallibVertexAttribute> vertexAttributes;
+  std::vector<MetallibFunctionConstant> functionConstants;
 };
 
 // Wraps an emitted LLVM bitcode payload and function descriptors into a

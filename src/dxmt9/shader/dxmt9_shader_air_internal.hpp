@@ -40,6 +40,8 @@ inline constexpr u32 kIdentEpoch = 2u;
 inline constexpr u32 kModuleVersion = 1u;
 inline constexpr u32 kModuleTriple = 2u;
 inline constexpr u32 kModuleDataLayout = 3u;
+inline constexpr u32 kModuleSectionName = 5u;
+inline constexpr u32 kModuleGlobalVar = 7u;
 inline constexpr u32 kModuleFunction = 8u;
 
 inline constexpr u32 kTypeNumEntry = 1u;
@@ -158,6 +160,17 @@ struct LlvmConstantDesc {
       payload{};
 };
 
+struct LlvmGlobalVar {
+  std::string name;
+  u32 valueTypeId = 0;
+  u64 addrSpace = kAddrSpaceConstant;
+  u32 initConstIdx = 0;  // index into constants[] (e.g. undef i32)
+  u32 alignEnc = 3u;     // log2(4) + 1 = 3
+  u32 sectionIdx = 1u;   // 1-based index into MODULE_CODE_SECTIONNAME
+  bool isConstant = true;
+  bool externallyInitialized = true;
+};
+
 struct LlvmFunctionDecl {
   std::string name;
   u32 fnTypeId = 0;
@@ -196,6 +209,8 @@ class AirLlvmBuilder {
 public:
   std::vector<LlvmTypeDesc> types;
   std::unordered_map<u32, std::string> namedStructTypeNames;
+  std::vector<std::string> sections;
+  std::vector<LlvmGlobalVar> globals;
   std::vector<LlvmConstantDesc> constants;
   std::vector<LlvmFunctionDecl> functions;
   std::vector<LlvmMetadataEntry> metadata;
@@ -219,6 +234,8 @@ public:
   u32 getOpaqueStructTy(const std::string& name);
   u32 getStructTy(std::span<const u32> fields, bool packed = false);
   u32 getFunctionTy(u32 retTy, std::span<const u32> params);
+  u32 addSection(std::string name);
+  u32 addGlobalVar(LlvmGlobalVar gv);
   u32 addFunction(std::string name, u32 fnTypeId, bool isProto, u32 paramAttrIdx);
 
   u32 getOrAddConstNull(u32 typeId);
@@ -229,12 +246,16 @@ public:
   u32 getOrAddConstIntVec(std::span<const i32> elems);
 
   u32 mdString(std::string s);
+  u32 mdBool(bool v);
   u32 mdInt32(u32 v);
+  u32 mdGlobal(u32 gvIndex);
   u32 mdFunction(u32 fnIndex);
   u32 mdTuple(std::vector<u32> elementMdIds);
 
+  u32 globalValueId(u32 gvIdx) const noexcept { return gvIdx; }
+  u32 functionValueId(u32 fnIdx) const noexcept { return static_cast<u32>(globals.size()) + fnIdx; }
   u32 constValueId(u32 constIdx) const noexcept {
-    return static_cast<u32>(functions.size()) + constIdx;
+    return static_cast<u32>(globals.size() + functions.size()) + constIdx;
   }
 
   std::vector<u8> emitBitcode(std::span<const std::vector<LlvmInstrRecord>> functionBodies,
@@ -249,6 +270,7 @@ enum class PsInputBindingKind : u8 {
   StageInDirect,
   VPos,
   VFace,
+  PointCoord,
   LocnFloat4,
   LocnScalarF32,
   ConstZero,
@@ -323,6 +345,7 @@ struct AirEmitState {
   u32 activeBankMask = 0u;
   bool hasDynamicBankLoad = false;
   bool usesProgVsFixup = false;
+  bool usesFfpVsConsts = false;
   bool usesFfpPsConsts = false;
   bool usesSamplerLodBias = false;
   bool usesDrawVolatile = false;
@@ -344,6 +367,7 @@ struct AirEmitState {
   u32 constPtrParamIndex = kInvalidId;
   std::array<u32, uniform::kVsDirectBankCount> bankParamIndices{};
   u32 progVsFixupPtrParamIndex = kInvalidId;
+  u32 ffpVsPtrParamIndex = kInvalidId;
   u32 ffpPsPtrParamIndex = kInvalidId;
   u32 lodBiasPtrParamIndex = kInvalidId;
   u32 drawVolatilePtrParamIndex = kInvalidId;
@@ -423,6 +447,11 @@ struct AirEmitState {
   u32 numConstants = 0u;
   u32 paramBaseValId = 0u;
   u32 nextInstValId = 0u;
+  bool usesFcAlphaTest = false;
+  bool usesFcFog = false;
+  u32 fcAlphaTestGvIdx = kInvalidId;
+  u32 fcFogGvIdx = kInvalidId;
+  std::vector<MetallibFunctionConstant> mtlbFuncConsts;
   std::vector<u32> irValToLlvmVal;
   std::vector<u32> rpoOrder;
   std::vector<u32> bbToEmitIdx;

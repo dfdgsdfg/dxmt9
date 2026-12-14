@@ -88,6 +88,20 @@ u32 AirLlvmBuilder::getFunctionTy(u32 retTy, std::span<const u32> params) {
   return internType({kTypeFunction, std::move(ops)});
 }
 
+u32 AirLlvmBuilder::addSection(std::string name) {
+  for (size_t i = 0; i < sections.size(); ++i) {
+    if (sections[i] == name) return static_cast<u32>(i + 1u);
+  }
+  sections.push_back(std::move(name));
+  return static_cast<u32>(sections.size());
+}
+
+u32 AirLlvmBuilder::addGlobalVar(LlvmGlobalVar gv) {
+  const u32 idx = static_cast<u32>(globals.size());
+  globals.push_back(std::move(gv));
+  return idx;
+}
+
 u32 AirLlvmBuilder::addFunction(std::string name, u32 fnTypeId, bool isProto, u32 paramAttrIdx) {
   const u32 idx = static_cast<u32>(functions.size());
   functions.push_back(LlvmFunctionDecl{std::move(name), fnTypeId, isProto, paramAttrIdx, idx});
@@ -164,10 +178,24 @@ u32 AirLlvmBuilder::mdString(std::string s) {
   return mdStrCache_[std::move(s)] = id;
 }
 
+u32 AirLlvmBuilder::mdBool(bool v) {
+  const u32 cid = getOrAddConstInt(i1Ty, v ? 1 : 0);
+  const u32 id = static_cast<u32>(metadata.size());
+  metadata.push_back({LlvmMdValue{i1Ty, cid}});
+  return id;
+}
+
 u32 AirLlvmBuilder::mdInt32(u32 v) {
   const u32 cid = getOrAddConstInt(i32Ty, static_cast<i64>(v));
   const u32 id = static_cast<u32>(metadata.size());
   metadata.push_back({LlvmMdValue{i32Ty, cid}});
+  return id;
+}
+
+u32 AirLlvmBuilder::mdGlobal(u32 gvIndex) {
+  const u32 gvPtrTy = getPointerTy(globals[gvIndex].valueTypeId, globals[gvIndex].addrSpace);
+  const u32 id = static_cast<u32>(metadata.size());
+  metadata.push_back({LlvmMdValue{gvPtrTy, 0x40000000u | gvIndex}});
   return id;
 }
 
@@ -202,8 +230,15 @@ std::vector<u8> AirLlvmBuilder::emitBitcode(
   }
   w.exitBlock();
 
-  // Build string table for v2 module function names.
+  // Build string table for v2 module global & function names.
   std::string strtab;
+  std::vector<std::pair<u64, u64>> gvStrSlices(globals.size());
+  for (size_t i = 0; i < globals.size(); ++i) {
+    const u64 off = strtab.size();
+    const u64 len = globals[i].name.size();
+    strtab += globals[i].name;
+    gvStrSlices[i] = {off, len};
+  }
   std::vector<std::pair<u64, u64>> fnStrSlices(functions.size());
   for (size_t i = 0; i < functions.size(); ++i) {
     const u64 off = strtab.size();
@@ -238,6 +273,38 @@ std::vector<u8> AirLlvmBuilder::emitBitcode(
     }
   }
   w.exitBlock();
+
+  // Section names (`MODULE_CODE_SECTIONNAME`).
+  for (const auto& sec : sections) {
+    w.emitUnabbrevStringRecord(kModuleSectionName, sec);
+  }
+
+  // Global variables (`MODULE_CODE_GLOBALVAR`), preceding functions in value table.
+  for (size_t i = 0; i < globals.size(); ++i) {
+    const auto& gv = globals[i];
+    const u64 flags =
+        (gv.addrSpace << 2u) | 2ull /* explicitType */ | (gv.isConstant ? 1ull : 0ull);
+    const u64 initValId = static_cast<u64>(constValueId(gv.initConstIdx)) + 1ull;
+    const u64 ops[] = {
+        gvStrSlices[i].first,
+        gvStrSlices[i].second,
+        gv.valueTypeId,
+        flags,
+        initValId,
+        3u,  // InternalLinkage
+        gv.alignEnc,
+        gv.sectionIdx,
+        0u,  // visibility = Default
+        0u,  // thread_local = NotThreadLocal
+        1u,  // unnamed_addr = Global
+        gv.externallyInitialized ? 1u : 0u,
+        0u,  // dllstorageclass
+        0u,  // comdat
+        0u,  // attributes
+        1u,  // preemption_specifier = dso_local
+    };
+    w.emitUnabbrevRecord(kModuleGlobalVar, ops);
+  }
 
   // Function declarations & definitions (`MODULE_CODE_FUNCTION`).
   for (size_t i = 0; i < functions.size(); ++i) {
@@ -306,7 +373,8 @@ std::vector<u8> AirLlvmBuilder::emitBitcode(
     const u64 declOps[] = {functionBodies.size()};
     w.emitUnabbrevRecord(kFuncDeclareBlocks, declOps);
   }
-  u32 nextValId = static_cast<u32>(functions.size() + constants.size()) + entryNumParams;
+  u32 nextValId =
+      static_cast<u32>(globals.size() + functions.size() + constants.size()) + entryNumParams;
   for (const auto& bbInsts : functionBodies) {
     for (const auto& inst : bbInsts) {
       if (inst.isPhi) {
@@ -345,8 +413,14 @@ std::vector<u8> AirLlvmBuilder::emitBitcode(
         Overloaded{
             [&](const LlvmMdString& ms) { w.emitUnabbrevStringRecord(kMdStringOld, ms.str); },
             [&](const LlvmMdValue& mv) {
-              const u32 absVal = (mv.valId & 0x80000000u) != 0u ? (mv.valId & 0x7fffffffu)
-                                                                : constValueId(mv.valId);
+              u32 absVal = 0u;
+              if ((mv.valId & 0x80000000u) != 0u) {
+                absVal = functionValueId(mv.valId & 0x3fffffffu);
+              } else if ((mv.valId & 0x40000000u) != 0u) {
+                absVal = globalValueId(mv.valId & 0x3fffffffu);
+              } else {
+                absVal = constValueId(mv.valId);
+              }
               const u64 vOps[] = {mv.typeId, absVal};
               w.emitUnabbrevRecord(kMdValue, vOps);
             },

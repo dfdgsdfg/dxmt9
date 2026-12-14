@@ -54,13 +54,24 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
 // Releases companion delta archives retained for `base` before `base` is dropped.
 void releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef base) noexcept;
 
+// True when `base` was loaded with compaction active (e.g. all 4 rolling delta
+// slots populated or delta bytes >= base bytes), routing PSOs through
+// MTL4Compiler+lookupArchives so the serializer builds a compacted base archive.
+bool isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef base) noexcept;
+
+// Returns the number of render PSOs captured by the device's
+// MTL4PipelineDataSetSerializer in the current process.
+std::uint64_t metal4SerializerCapturedCount(metal_base::MtlDeviceRef device) noexcept;
+
 metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
     metal_base::MtlDeviceRef device, const Metal4RenderStageFunctions& stages,
     const metal_base::RenderPipelineDesc& info, metal_base::MtlArchiveRef archive,
     bool& outArchiveHit, const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr);
 
-// Serializes the per-device MTL4PipelineDataSetSerializer binaries to `path`
-// (or `path + ".delta"` when `writeDelta` is true so existing base entries are preserved).
+// Serializes the per-device MTL4PipelineDataSetSerializer binaries atomically
+// via a sibling `.tmp.<pid>` file + rename to `path` (or a rolling
+// `path + ".delta.N"` slot when `writeDelta` is true so existing base entries
+// are preserved). When `writeDelta` is false, unlinks superseded `.delta.0..3`.
 std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef device,
                                                         const std::string& path, bool writeDelta);
 

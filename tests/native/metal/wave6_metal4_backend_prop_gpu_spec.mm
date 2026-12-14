@@ -876,6 +876,10 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
 
   // Final deterministic flush after all compiles settle.
   const auto finalRes = metal_async::serializeMetal4Archive(wmtDev, archivePath, false);
+  if (!finalRes) {
+    std::fprintf(stderr, "Suite 8 final serializeMetal4Archive err: %s (flushesOk=%u)\n",
+                 finalRes.error().c_str(), flushesOk.load(std::memory_order_relaxed));
+  }
   check(static_cast<bool>(finalRes), "Suite 8 final serializeMetal4Archive failed");
   check(compiledCount.load(std::memory_order_acquire) == 24u,
         "Suite 8 all 24 concurrent PSO compiles must succeed");

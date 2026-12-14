@@ -325,6 +325,8 @@ std::string makeShaderPrelude(const ShaderPreludeOptions& options) {
   out << "  float pointScaleA;\n";
   out << "  float pointScaleB;\n";
   out << "  float pointScaleC;\n";
+  out << "  float _pad0;\n";
+  out << "  float _pad1;\n";
   out << "};\n";
   out << "struct ProgVsFixupConsts {\n";
   out << "  float4 clipPlanes[" << kMaxClipPlanes << "];\n";

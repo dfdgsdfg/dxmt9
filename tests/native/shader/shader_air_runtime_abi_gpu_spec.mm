@@ -4,7 +4,12 @@
 #include "dxmt9/core.hpp"
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
+#include "pipeline/dxmt9_archive_prewarm.hpp"
+#include "pipeline/dxmt9_metal_async_compile.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_ffp_ir_lower.hpp"
+#include "shader/dxmt9_ffp_shaders.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
@@ -829,15 +834,27 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
     check(bool(psoFogAir), "PipelineCache DirectSlots AIR fogActive PSO build failed");
   }
 
-  // Unsupported AIR feature (useFunctionConstants = true) under DXMT9_SHADER_AIR_BACKEND=1 must fail closed to valid MSL PSO.
-  dxmt9::pipeline::ShaderVariantKey keyFallback = keyAir;
-  keyFallback.alphaTestActive = true;
-  keyFallback.alphaTestFunc = 5u;
-  auto ctxFallback = ctx;
-  ctxFallback.useFunctionConstants = true;
-  ctxFallback.alphaTestActive = true;
-  auto psoFallback = cache.getOrBuildDrawPipeline(wmtDev, keyFallback, ctxFallback, nullptr).get();
-  check(bool(psoFallback), "PipelineCache fail-closed fallback to MSL PSO failed");
+  // Function-constant specialization (useFunctionConstants = true) compiles natively through Direct AIR.
+  {
+    dxmt9::pipeline::ShaderVariantKey keyFc = keyAir;
+    keyFc.alphaTestActive = true;
+    keyFc.alphaTestFunc = 5u;
+    auto ctxFc = ctx;
+    ctxFc.useFunctionConstants = true;
+    ctxFc.alphaTestActive = true;
+    auto psoFc = cache.getOrBuildDrawPipeline(wmtDev, keyFc, ctxFc, nullptr).get();
+    check(bool(psoFc), "PipelineCache Direct AIR function-constant PSO build failed");
+  }
+
+  // Genuinely MSL-only debug override (DXMT9_DEBUG_FORCE_FRAGMENT_COLOR=1) must fail closed to MSL PSO.
+  {
+    setenv("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR", "1", 1);
+    dxmt9::pipeline::ShaderVariantKey keyFallback = keyAir;
+    keyFallback.debugEnvKey = 0xdeadbeefu;
+    auto psoFallback = cache.getOrBuildDrawPipeline(wmtDev, keyFallback, ctx, nullptr).get();
+    unsetenv("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR");
+    check(bool(psoFallback), "PipelineCache fail-closed fallback to MSL PSO failed");
+  }
   unsetenv("DXMT9_SHADER_AIR_BACKEND");
   std::cout << "  PipelineCache dual-backend routing & fail-closed fallback: PASS\n";
 }
@@ -2532,6 +2549,813 @@ void testRcpZeroDynamicRepLoopParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   std::cout << "  Rcp(0.0) + _pp Dynamic Rep Loop (CoP Sky) Direct AIR vs MSL GPU Parity: PASS\n";
 }
 
+void testDirectAirFunctionConstantSpecializationAndLruEviction(id<MTLDevice> dev,
+                                                               id<MTLCommandQueue> q) {
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::pipeline::Cache cache{};
+
+  // Simple VS + PS that passes vertex color (RGBA) straight to oC0 so alpha test and fog
+  // directly control pixel discard and fog blend output.
+  const auto vsWords = makeStandardVs();
+  const std::vector<u32> psWords = {
+      makeVersionToken(false, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(10u, 0u),
+      makeDst(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u),
+      makeSrc(kD3DSPR_INPUT, 0u),      makeInst(kD3DSIO_END, 0u),
+  };
+
+  dxmt9::drawshader::ShaderSourceContext baseCtx{};
+  baseCtx.vertexShader = makeShaderRef(0xfc000001u, vsWords);
+  baseCtx.pixelShader = makeShaderRef(0xfc000002u, psWords);
+  baseCtx.useStageInVertexFetch = true;
+  baseCtx.useFunctionConstants = true;
+  baseCtx.vsOutLayout.color = true;
+  baseCtx.vertexDecl.elements = {
+      {0u, 0u, 3u, 0u, 0u, 0u},
+      {0u, 16u, 3u, 0u, 10u, 0u},
+      {0u, 32u, 3u, 0u, 5u, 0u},
+  };
+  baseCtx.vertexDescriptor.attributeCount = 3u;
+  for (u8 i = 0u; i < 3u; ++i) {
+    baseCtx.vertexDescriptor.attributes[i] = dxmt9::shaders::VertexAttributeDesc{
+        i, 1u, dxmt9::shaders::VertexAttrMetalFormat::Float4, 3u, static_cast<u16>(i * 16u)};
+  }
+  baseCtx.vertexDescriptor.layoutCount = 1u;
+  baseCtx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
+      1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
+
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                         width:8
+                                                        height:8
+                                                     mipmapped:NO];
+  rtDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  rtDesc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> rt = [dev newTextureWithDescriptor:rtDesc];
+
+  auto renderWithPso = [&](id<MTLRenderPipelineState> pso, float alpha, float posZ, u32 alphaFunc,
+                           u32 fogMode) -> std::array<u8, 4> {
+    const Vertex verts[3] = {
+        {{-1.f, -1.f, posZ, 1.f}, {0.8f, 0.2f, 0.1f, alpha}, {0.f, 0.f, 0.f, 1.f}},
+        {{3.f, -1.f, posZ, 1.f}, {0.8f, 0.2f, 0.1f, alpha}, {0.f, 0.f, 0.f, 1.f}},
+        {{-1.f, 3.f, posZ, 1.f}, {0.8f, 0.2f, 0.1f, alpha}, {0.f, 0.f, 0.f, 1.f}},
+    };
+    id<MTLBuffer> vb = [dev newBufferWithBytes:verts
+                                        length:sizeof(verts)
+                                       options:MTLResourceStorageModeShared];
+    HostVsConsts vsC{};
+    HostPsConsts psC{};
+    id<MTLBuffer> vsBuf = [dev newBufferWithBytes:&vsC
+                                           length:sizeof(vsC)
+                                          options:MTLResourceStorageModeShared];
+    id<MTLBuffer> psBuf = [dev newBufferWithBytes:&psC
+                                           length:sizeof(psC)
+                                          options:MTLResourceStorageModeShared];
+    HostProgVsFixup ffpVs{};
+    HostFfpPsConsts ffpPs{};
+    ffpPs.alphaRef = 0.5f;
+    ffpPs.alphaTestEnable = (alphaFunc != 0u) ? 1u : 0u;
+    ffpPs.alphaTestFunc = alphaFunc;
+    ffpPs.fogStart = 0.2f;
+    ffpPs.fogEnd = 0.8f;
+    ffpPs.fogDensity = 1.5f;
+    ffpPs.fogMode = fogMode;
+    ffpPs.fogSource = (fogMode != 0u) ? 1u : 0u;
+    ffpPs.fogColor[0] = 0.1f;
+    ffpPs.fogColor[1] = 0.6f;
+    ffpPs.fogColor[2] = 0.9f;
+    ffpPs.fogColor[3] = 1.0f;
+    HostDrawVolatile dv{};
+    HostFsVolatile fsv{};
+    fsv.alphaRef = 0.5f;
+    fsv.alphaTest = alphaFunc;
+
+    id<MTLCommandBuffer> cb = [q commandBuffer];
+    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = rt;
+    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    // Clear to distinctive teal (0.0, 0.5, 0.25, 1.0) so discarded fragments are unmistakable.
+    rp.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.5, 0.25, 1.0);
+    id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBuffer:vb offset:0 atIndex:1];
+    [enc setVertexBuffer:vsBuf offset:0 atIndex:0];
+    [enc setVertexBytes:&dv length:sizeof(dv) atIndex:2];
+    [enc setVertexBytes:&ffpVs length:sizeof(ffpVs) atIndex:3];
+    [enc setFragmentBuffer:psBuf offset:0 atIndex:0];
+    [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:3];
+    [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [enc endEncoding];
+    [cb commit];
+    [cb waitUntilCompleted];
+    std::array<u8, 4> px{};
+    [rt getBytes:px.data() bytesPerRow:8 * 4 fromRegion:MTLRegionMake2D(4, 4, 1, 1) mipmapLevel:0];
+    return px;
+  };
+
+  struct FcCase {
+    const char* name;
+    u8 alphaTestFunc;
+    u8 fogConfig;
+    float alpha;
+    float posZ;
+    bool expectDiscard;
+  };
+  const FcCase cases[] = {
+      {"fc_off", 0u, 0u, 0.25f, 0.5f, false},
+      {"fc_alpha_greater_pass", 5u, 0u, 0.75f, 0.5f, false},
+      {"fc_alpha_greater_discard", 5u, 0u, 0.25f, 0.5f, true},
+      {"fc_alpha_less_pass", 2u, 0u, 0.25f, 0.5f, false},
+      {"fc_alpha_less_discard", 2u, 0u, 0.75f, 0.5f, true},
+      {"fc_fog_linear", 0u, 1u, 1.0f, 0.5f, false},
+      {"fc_fog_exp", 0u, 2u, 1.0f, 0.5f, false},
+      {"fc_fog_exp2_plus_alpha", 5u, 3u, 0.75f, 0.5f, false},
+  };
+
+  u64 variantHash = 0xfc100000u;
+  for (const auto& tc : cases) {
+    dxmt9::drawshader::ShaderSourceContext ctx = baseCtx;
+    ctx.alphaTestActive = (tc.alphaTestFunc != 0u);
+    ctx.fogActive = (tc.fogConfig != 0u);
+
+    dxmt9::pipeline::ShaderVariantKey keyMsl{};
+    keyMsl.hash = ++variantHash;
+    keyMsl.useStageInVertexFetch = true;
+    keyMsl.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
+    keyMsl.alphaTestActive = ctx.alphaTestActive;
+    keyMsl.alphaTestFunc = tc.alphaTestFunc;
+    keyMsl.fogActive = ctx.fogActive;
+    keyMsl.fogConfig = tc.fogConfig;
+    keyMsl.airBackend = false;
+
+    dxmt9::pipeline::ShaderVariantKey keyAir = keyMsl;
+    keyAir.hash = ++variantHash;
+    keyAir.airBackend = true;
+
+    auto mslH = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
+    auto airH = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
+    check(bool(mslH) && bool(airH), std::string("FC PSO build failed for ") + tc.name);
+
+    id<MTLRenderPipelineState> mslPso =
+        (__bridge id<MTLRenderPipelineState>)reinterpret_cast<void*>(mslH.handle);
+    id<MTLRenderPipelineState> airPso =
+        (__bridge id<MTLRenderPipelineState>)reinterpret_cast<void*>(airH.handle);
+
+    const auto mslPx = renderWithPso(mslPso, tc.alpha, tc.posZ, tc.alphaTestFunc, tc.fogConfig);
+    const auto airPx = renderWithPso(airPso, tc.alpha, tc.posZ, tc.alphaTestFunc, tc.fogConfig);
+    for (int c = 0; c < 4; ++c) {
+      check(std::abs(static_cast<int>(airPx[c]) - static_cast<int>(mslPx[c])) <= 1,
+            std::string("Direct AIR FC mismatch on ") + tc.name + " ch=" + std::to_string(c) +
+                " air=" + std::to_string(airPx[c]) + " msl=" + std::to_string(mslPx[c]));
+    }
+    if (tc.expectDiscard) {
+      // Clear color teal: R=0, G~128, B~64.
+      check(airPx[0] == 0u && std::abs(static_cast<int>(airPx[1]) - 128) <= 2,
+            std::string("Direct AIR FC failed to discard on ") + tc.name);
+    } else {
+      // Drawn fragment has non-zero R.
+      check(airPx[0] > 20u, std::string("Direct AIR FC unexpectedly discarded on ") + tc.name);
+    }
+  }
+
+  // Because alphaTestActive/fogActive are omitted from the FC AIR stage key, all 8 PSO variants
+  // must have compiled ONLY 2 AIR libraries total (1 VS + 1 FS) and hit the stage AIR cache for
+  // every subsequent variant!
+  const auto fcStats = cache.stageCacheStatsForTest();
+  check(fcStats.airMisses == 2u && fcStats.airHits >= 14u,
+        "Direct AIR FC must share 1 VS + 1 FS MTLLibrary across all specialized variants "
+        "(airMisses=" +
+            std::to_string(fcStats.airMisses) + " airHits=" + std::to_string(fcStats.airHits) +
+            ")");
+
+  // StageShaderCacheImpl LRU eviction verification: cap both IR and AIR caches at 2 entries,
+  // build 4 distinct fragment shaders while touching shader 0 repeatedly, and verify bounded
+  // size + eviction counters + hot shader survival.
+  dxmt9::pipeline::Cache lruCache{};
+  lruCache.setStageCacheCapacityForTest(/*maxIrEntries=*/2u, /*maxAirEntries=*/2u);
+
+  auto makeColorPs = [](u32 tag) {
+    // Distinct constant color via def c0 so every shader has distinct bytecode & hash.
+    const float r = 0.1f + 0.2f * static_cast<float>(tag);
+    u32 rBits = 0u;
+    std::memcpy(&rBits, &r, sizeof(rBits));
+    const u32 oneBits = 0x3f800000u;
+    return std::vector<u32>{
+        makeVersionToken(false, 3u, 0u),
+        makeInst(kD3DSIO_DEF, 5u),
+        makeDst(kD3DSPR_CONST, 0u),
+        rBits,
+        0u,
+        0u,
+        oneBits,
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_END, 0u),
+    };
+  };
+
+  auto buildPsTag = [&](u32 tag, u64 keyHash) {
+    dxmt9::drawshader::ShaderSourceContext ctx = baseCtx;
+    ctx.useFunctionConstants = false;
+    ctx.pixelShader = makeShaderRef(0xee000000u + tag, makeColorPs(tag));
+    dxmt9::pipeline::ShaderVariantKey k{};
+    k.hash = keyHash;
+    k.useStageInVertexFetch = true;
+    k.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
+    k.airBackend = true;
+    auto h = lruCache.getOrBuildDrawPipeline(wmtDev, k, ctx, nullptr).get();
+    check(bool(h), "LRU stage cache PSO build failed for tag " + std::to_string(tag));
+  };
+
+  buildPsTag(0u, 0xaa001u);  // inserts VS + PS0 (size=2)
+  buildPsTag(1u, 0xaa002u);  // touches VS, inserts PS1 -> evicts PS0 (size=2, evictions>=1)
+  buildPsTag(2u, 0xaa003u);  // touches VS, inserts PS2 -> evicts PS1 (size=2, evictions>=2)
+  const auto lruStats = lruCache.stageCacheStatsForTest();
+  check(lruStats.irSize <= 2u && lruStats.airSize <= 2u,
+        "StageShaderCache LRU exceeded configured capacity (irSize=" +
+            std::to_string(lruStats.irSize) + " airSize=" + std::to_string(lruStats.airSize) + ")");
+  check(lruStats.irEvictions >= 2u && lruStats.airEvictions >= 2u,
+        "StageShaderCache LRU failed to record evictions (irEvictions=" +
+            std::to_string(lruStats.irEvictions) +
+            " airEvictions=" + std::to_string(lruStats.airEvictions) + ")");
+  // VS stayed hot across all 3 draws -> must have hit the AIR cache on draws 2 & 3!
+  check(lruStats.airHits >= 2u, "StageShaderCache LRU failed to retain hot VS entry (airHits=" +
+                                    std::to_string(lruStats.airHits) + ")");
+
+  std::cout << "  Direct AIR Function-Constant Specialization & StageCache LRU Eviction: PASS\n";
+}
+
+void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+
+  char dirTemplate[] = "/tmp/dxmt9_compact_XXXXXX";
+  char* tmpDir = ::mkdtemp(dirTemplate);
+  check(tmpDir != nullptr, "mkdtemp failed for archive compaction test");
+  const std::string basePath = std::string(tmpDir) + "/test.metallib-archive";
+
+  auto makeStageFn = [&](u32 rTag) -> dxmt9::metal_async::Metal4RenderStageFunctions {
+    const std::string vsSrc =
+        "#include <metal_stdlib>\nusing namespace metal;\n"
+        "vertex float4 dxmt9_vs(uint vid [[vertex_id]]) { return float4(0,0,0,1); }\n";
+    const std::string fsSrc = "#include <metal_stdlib>\nusing namespace metal;\n"
+                              "fragment float4 dxmt9_fs() { return float4(" +
+                              std::to_string(0.1f * static_cast<float>(rTag + 1u)) +
+                              ", 0.2, 0.3, 1.0); }\n";
+    dxmt9::metal_async::Metal4RenderStageFunctions stages{};
+    stages.vertexLibrary = dxmt9::metal_async::compileLibrarySync(wmtDev, vsSrc);
+    stages.fragmentLibrary = dxmt9::metal_async::compileLibrarySync(wmtDev, fsSrc);
+    check(bool(stages.vertexLibrary) && bool(stages.fragmentLibrary),
+          "archive compaction test library compile failed");
+    return stages;
+  };
+
+  dxmt9::metal_base::RenderPipelineDesc info{};
+  info.colors[0].pixel_format = dxmt9::metal_base::PixelFormat::RGBA8Unorm;
+  info.raster_sample_count = 1u;
+
+  const auto stages0 = makeStageFn(0u);
+  const auto stages1 = makeStageFn(1u);
+  bool hit = false;
+  auto pso0 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages0, info, {}, hit);
+  auto pso1 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages1, info, {}, hit);
+  check(bool(pso0) && bool(pso1), "initial PSO compile for archive compaction failed");
+
+  // Serialize initial base archive atomically.
+  auto serBase = dxmt9::metal_async::serializeMetal4Archive(wmtDev, basePath, /*writeDelta=*/false);
+  check(serBase.has_value(), "serialize base archive failed: " + (serBase ? "" : serBase.error()));
+
+  // Populate all 4 rolling delta slots so compaction triggers on next load.
+  for (u32 slot = 0u; slot < dxmt9::archive_prewarm::kMaxDeltaArchiveSlots; ++slot) {
+    const std::string dst = basePath + ".delta." + std::to_string(slot);
+    NSError* cpErr = nil;
+    BOOL copied = [[NSFileManager defaultManager]
+        copyItemAtPath:[NSString stringWithUTF8String:basePath.c_str()]
+                toPath:[NSString stringWithUTF8String:dst.c_str()]
+                 error:&cpErr];
+    check(copied == YES, "failed to populate delta slot " + std::to_string(slot));
+  }
+  const u64 baseBytesOnly = dxmt9::archive_prewarm::totalArchiveSetBytes(basePath);
+  check(baseBytesOnly > 0u, "totalArchiveSetBytes must include base + .delta.0..3");
+
+  // Load base + .delta.0..3 -> compaction must activate!
+  auto loaded = dxmt9::metal_async::loadMetal4Archive(wmtDev, basePath);
+  check(loaded.has_value() && bool(*loaded), "loadMetal4Archive with 4 deltas failed");
+  const dxmt9::metal_base::MtlArchiveRef baseRef{loaded->handle};
+  check(dxmt9::metal_async::isMetal4ArchiveCompactionActive(baseRef),
+        "loading 4 populated delta slots must activate session compaction");
+
+  // During compaction, lookups route through MTL4Compiler + lookupArchives and increment capturedCount.
+  const u64 capturedBefore = dxmt9::metal_async::metal4SerializerCapturedCount(wmtDev);
+  auto pso0Compact =
+      dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages0, info, baseRef, hit);
+  auto pso1Compact =
+      dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages1, info, baseRef, hit);
+  check(bool(pso0Compact) && bool(pso1Compact), "compacting PSO lookup failed");
+  const u64 capturedAfter = dxmt9::metal_async::metal4SerializerCapturedCount(wmtDev);
+  check(capturedAfter >= capturedBefore + 2u, "compacting lookup must record captured pipelines");
+
+  dxmt9::metal_async::releaseMetal4ArchiveDeltas(baseRef);
+  loaded->reset();
+
+  // Promote compacted base atomically; all .delta.0..3 must be unlinked.
+  auto serCompact =
+      dxmt9::metal_async::serializeMetal4Archive(wmtDev, basePath, /*writeDelta=*/false);
+  check(serCompact.has_value(),
+        "compacted base serialize failed: " + (serCompact ? "" : serCompact.error()));
+  for (u32 slot = 0u; slot < dxmt9::archive_prewarm::kMaxDeltaArchiveSlots; ++slot) {
+    const std::string deltaPath = basePath + ".delta." + std::to_string(slot);
+    check(::access(deltaPath.c_str(), F_OK) != 0,
+          "compacted base promotion must unlink " + deltaPath);
+  }
+
+  // Reload compacted base alone -> compaction is OFF and both PSOs hit the base archive directly!
+  auto reloaded = dxmt9::metal_async::loadMetal4Archive(wmtDev, basePath);
+  check(reloaded.has_value() && bool(*reloaded), "reload compacted base archive failed");
+  const dxmt9::metal_base::MtlArchiveRef reloadedRef{reloaded->handle};
+  check(!dxmt9::metal_async::isMetal4ArchiveCompactionActive(reloadedRef),
+        "compacted base with 0 deltas must not activate compaction");
+  bool hit0 = false;
+  bool hit1 = false;
+  auto pso0Hit =
+      dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages0, info, reloadedRef, hit0);
+  auto pso1Hit =
+      dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages1, info, reloadedRef, hit1);
+  check(bool(pso0Hit) && bool(pso1Hit), "post-compaction PSO compile failed");
+  check(hit0 && hit1, "post-compaction base archive must hit both PSOs directly");
+
+  // Also verify with a brand-new MTL4Compiler + MTL4PipelineDataSetSerializer (simulating a
+  // fresh process!) whether lookupArchives hits are captured by the serializer.
+  if (@available(macOS 26.0, *)) {
+    const std::string freshPath = std::string(tmpDir) + "/fresh_compact.metallib-archive";
+    MTL4PipelineDataSetSerializerDescriptor* serDesc =
+        [[MTL4PipelineDataSetSerializerDescriptor alloc] init];
+    serDesc.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+    id<MTL4PipelineDataSetSerializer> freshSer =
+        [dev newPipelineDataSetSerializerWithDescriptor:serDesc];
+    MTL4CompilerDescriptor* compDesc = [[MTL4CompilerDescriptor alloc] init];
+    compDesc.pipelineDataSetSerializer = freshSer;
+    NSError* cerr = nil;
+    id<MTL4Compiler> freshComp = [dev newCompilerWithDescriptor:compDesc error:&cerr];
+    check(freshComp != nil, "fresh MTL4Compiler creation failed");
+    id<MTL4Archive> baseArc = [dev
+        newArchiveWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:basePath.c_str()]]
+                    error:&cerr];
+    check(baseArc != nil, "fresh baseArc open failed");
+
+    MTL4RenderPipelineDescriptor* rpd = [[MTL4RenderPipelineDescriptor alloc] init];
+    MTL4LibraryFunctionDescriptor* vf = [[MTL4LibraryFunctionDescriptor alloc] init];
+    vf.library = (__bridge id<MTLLibrary>)reinterpret_cast<void*>(stages0.vertexLibrary.handle);
+    vf.name = @"dxmt9_vs";
+    MTL4LibraryFunctionDescriptor* ff = [[MTL4LibraryFunctionDescriptor alloc] init];
+    ff.library = (__bridge id<MTLLibrary>)reinterpret_cast<void*>(stages0.fragmentLibrary.handle);
+    ff.name = @"dxmt9_fs";
+    rpd.vertexFunctionDescriptor = vf;
+    rpd.fragmentFunctionDescriptor = ff;
+    rpd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+    rpd.rasterSampleCount = 1u;
+
+    MTL4CompilerTaskOptions* opts = [[MTL4CompilerTaskOptions alloc] init];
+    opts.lookupArchives = @[ baseArc ];
+    id<MTLRenderPipelineState> freshPso = [freshComp newRenderPipelineStateWithDescriptor:rpd
+                                                                      compilerTaskOptions:opts
+                                                                                    error:&cerr];
+    check(freshPso != nil, "freshComp lookupArchives compile failed");
+    BOOL serOk = [freshSer
+        serializeAsArchiveAndFlushToURL:[NSURL
+                                            fileURLWithPath:[NSString
+                                                                stringWithUTF8String:freshPath
+                                                                                         .c_str()]]
+                                  error:&cerr];
+    check(serOk == YES, "freshSer serialize failed");
+    id<MTL4Archive> freshArc = [dev
+        newArchiveWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:freshPath.c_str()]]
+                    error:&cerr];
+    id<MTLRenderPipelineState> probeHit =
+        freshArc ? [freshArc newRenderPipelineStateWithDescriptor:rpd error:&cerr] : nil;
+    check(probeHit != nil,
+          "fresh MTL4Compiler+lookupArchives must capture archive hits into fresh serializer");
+    (void)::unlink(freshPath.c_str());
+  }
+
+  dxmt9::metal_async::releaseMetal4ArchiveDeltas(reloadedRef);
+  reloaded->reset();
+  (void)::unlink(basePath.c_str());
+  (void)::rmdir(tmpDir);
+  std::cout << "  Metal 4 Rolling Delta Archive Compaction & Atomic Base Swap: PASS\n";
+}
+
+void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+
+  MTLTextureDescriptor* rtDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                         width:16
+                                                        height:16
+                                                     mipmapped:NO];
+  rtDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  rtDesc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> rt = [dev newTextureWithDescriptor:rtDesc];
+
+  // Deterministic 4x4 RGBA8 texture with gradient RGB + distinct alpha.
+  MTLTextureDescriptor* texDesc =
+      [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                         width:4
+                                                        height:4
+                                                     mipmapped:NO];
+  texDesc.usage = MTLTextureUsageShaderRead;
+  texDesc.storageMode = MTLStorageModeShared;
+  id<MTLTexture> tex0 = [dev newTextureWithDescriptor:texDesc];
+  id<MTLTexture> tex1 = [dev newTextureWithDescriptor:texDesc];
+  std::array<u8, 4 * 4 * 4> t0Data{};
+  std::array<u8, 4 * 4 * 4> t1Data{};
+  for (u32 y = 0u; y < 4u; ++y) {
+    for (u32 x = 0u; x < 4u; ++x) {
+      const size_t idx = (y * 4u + x) * 4u;
+      t0Data[idx + 0u] = static_cast<u8>(60u + x * 45u);
+      t0Data[idx + 1u] = static_cast<u8>(50u + y * 50u);
+      t0Data[idx + 2u] = static_cast<u8>(180u - x * 20u);
+      t0Data[idx + 3u] = 200u;
+      t1Data[idx + 0u] = static_cast<u8>(220u - x * 30u);
+      t1Data[idx + 1u] = static_cast<u8>(80u + y * 40u);
+      t1Data[idx + 2u] = static_cast<u8>(90u + x * 30u);
+      t1Data[idx + 3u] = 255u;
+    }
+  }
+  [tex0 replaceRegion:MTLRegionMake2D(0, 0, 4, 4)
+          mipmapLevel:0
+            withBytes:t0Data.data()
+          bytesPerRow:16];
+  [tex1 replaceRegion:MTLRegionMake2D(0, 0, 4, 4)
+          mipmapLevel:0
+            withBytes:t1Data.data()
+          bytesPerRow:16];
+  MTLSamplerDescriptor* smpDesc = [[MTLSamplerDescriptor alloc] init];
+  smpDesc.minFilter = MTLSamplerMinMagFilterLinear;
+  smpDesc.magFilter = MTLSamplerMinMagFilterLinear;
+  smpDesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
+  smpDesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
+  id<MTLSamplerState> smp = [dev newSamplerStateWithDescriptor:smpDesc];
+
+  // Helper: compare FFP MSL vs FFP Direct AIR pixel-for-pixel via PipelineCache.
+  dxmt9::pipeline::Cache cache{};
+  u64 nextHash = 0xff000000u;
+
+  auto runFfpPair = [&](const char* label, const dxmt9::drawshader::ShaderSourceContext& ctx,
+                        const void* vbData, size_t vbBytes, u32 vertCount,
+                        const dxmt9::state::FfpVsConsts& ffpVs,
+                        const dxmt9::state::FfpPsConsts& ffpPs, const HostFsVolatile& fsv,
+                        u8 alphaTestFunc = 0u, u8 fogConfig = 0u,
+                        MTLPrimitiveType primType = MTLPrimitiveTypeTriangle) {
+    dxmt9::pipeline::ShaderVariantKey keyMsl{};
+    keyMsl.hash = ++nextHash;
+    keyMsl.useStageInVertexFetch = ctx.useStageInVertexFetch;
+    keyMsl.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
+    keyMsl.alphaTestActive = ctx.alphaTestActive;
+    keyMsl.alphaTestFunc = alphaTestFunc;
+    keyMsl.fogActive = ctx.fogActive;
+    keyMsl.fogConfig = fogConfig;
+    keyMsl.clipPlanes = (ctx.clipPlaneMask != 0u);
+    keyMsl.airBackend = false;
+    dxmt9::pipeline::ShaderVariantKey keyAir = keyMsl;
+    keyAir.hash = ++nextHash;
+    keyAir.airBackend = true;
+
+    const auto statsBefore = cache.stageCacheStatsForTest();
+    auto mslH = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
+    auto airH = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
+    const auto statsAfter = cache.stageCacheStatsForTest();
+    check(bool(mslH) && bool(airH), std::string("FFP PSO build failed for ") + label);
+    check(statsAfter.airMisses + statsAfter.airHits > statsBefore.airMisses + statsBefore.airHits,
+          std::string("FFP pair must take Direct AIR path for ") + label);
+
+    id<MTLBuffer> vb = [dev newBufferWithBytes:vbData
+                                        length:vbBytes
+                                       options:MTLResourceStorageModeShared];
+    HostVsConsts vsC{};
+    HostPsConsts psC{};
+    id<MTLBuffer> vsBuf = [dev newBufferWithBytes:&vsC
+                                           length:sizeof(vsC)
+                                          options:MTLResourceStorageModeShared];
+    id<MTLBuffer> psBuf = [dev newBufferWithBytes:&psC
+                                           length:sizeof(psC)
+                                          options:MTLResourceStorageModeShared];
+    HostDrawVolatile dv{};
+    dv.vertexStreamStride = ctx.vertexDecl.streams[0].stride;
+
+    auto drawOne = [&](id<MTLRenderPipelineState> pso) -> std::array<u8, 16 * 16 * 4> {
+      id<MTLCommandBuffer> cb = [q commandBuffer];
+      MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+      rp.colorAttachments[0].texture = rt;
+      rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+      rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+      rp.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 1.0);
+      id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+      [enc setRenderPipelineState:pso];
+      [enc setVertexBuffer:vsBuf offset:0 atIndex:0];
+      [enc setVertexBuffer:vb offset:0 atIndex:1];
+      [enc setVertexBytes:&ffpVs length:sizeof(ffpVs) atIndex:3];
+      [enc setVertexBytes:&dv length:sizeof(dv) atIndex:5];
+      [enc setFragmentBuffer:psBuf offset:0 atIndex:0];
+      [enc setFragmentBytes:&ffpPs length:sizeof(ffpPs) atIndex:3];
+      [enc setFragmentBytes:&fsv length:sizeof(fsv) atIndex:5];
+      [enc setFragmentTexture:tex0 atIndex:0];
+      [enc setFragmentSamplerState:smp atIndex:0];
+      [enc setFragmentTexture:tex1 atIndex:1];
+      [enc setFragmentSamplerState:smp atIndex:1];
+      [enc drawPrimitives:primType vertexStart:0 vertexCount:vertCount];
+      [enc endEncoding];
+      [cb commit];
+      [cb waitUntilCompleted];
+      std::array<u8, 16 * 16 * 4> pixels{};
+      [rt getBytes:pixels.data()
+          bytesPerRow:16 * 4
+           fromRegion:MTLRegionMake2D(0, 0, 16, 16)
+          mipmapLevel:0];
+      return pixels;
+    };
+
+    const auto mslPx =
+        drawOne((__bridge id<MTLRenderPipelineState>)reinterpret_cast<void*>(mslH.handle));
+    const auto airPx =
+        drawOne((__bridge id<MTLRenderPipelineState>)reinterpret_cast<void*>(airH.handle));
+    for (size_t i = 0u; i < mslPx.size(); ++i) {
+      check(std::abs(static_cast<int>(airPx[i]) - static_cast<int>(mslPx[i])) <= 2,
+            std::string("FFP Direct AIR vs MSL pixel mismatch on ") + label +
+                " byte=" + std::to_string(i) + " air=" + std::to_string(airPx[i]) +
+                " msl=" + std::to_string(mslPx[i]));
+    }
+  };
+
+  // Case 1: PreTransformed POSITIONT + 3-stage TSS (Modulate2X, MultiplyAdd->TEMP, Lerp) + FC Fog/Alpha.
+  {
+    struct PreV {
+      float pos[4];
+      u32 diff;
+      u32 spec;
+      float uv[2];
+    };
+    const PreV verts[3] = {
+        {{0.f, 0.f, 0.5f, 1.f}, 0xc0a06040u, 0xff204080u, {0.1f, 0.1f}},
+        {{16.f, 0.f, 0.5f, 1.f}, 0xc040a060u, 0xff802040u, {0.9f, 0.1f}},
+        {{0.f, 16.f, 0.5f, 1.f}, 0xc06040a0u, 0xff408020u, {0.1f, 0.9f}},
+    };
+    dxmt9::core::FfpVertexKey vk{};
+    vk.hash = 0x1001u;
+    dxmt9::core::FfpPixelKey pk{};
+    pk.hash = 0x2001u;
+    pk.fogMode = dxmt9::core::FogMode::Linear;
+    pk.stages[0].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Modulate2x);
+    pk.stages[0].colorArg1 = 2u;  // TEXTURE
+    pk.stages[0].colorArg2 = 0u;  // DIFFUSE
+    pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].alphaArg1 = 2u;
+    pk.stages[1].colorOp = 25u;   // MULTIPLYADD
+    pk.stages[1].colorArg1 = 1u;  // CURRENT
+    pk.stages[1].colorArg2 = 3u;  // TFACTOR
+    pk.stages[1].colorArg0 = 4u;  // SPECULAR
+    pk.stages[1].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[1].alphaArg1 = 1u;
+    pk.stages[1].resultArg = 5u;  // TEMP
+    pk.stages[2].colorOp = 26u;   // LERP
+    pk.stages[2].colorArg1 = 5u;  // TEMP
+    pk.stages[2].colorArg2 = 6u;  // CONSTANT
+    pk.stages[2].colorArg0 = 0u;  // DIFFUSE
+    pk.stages[2].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[2].alphaArg1 = 1u;
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = dxmt9::core::ShaderRef::makeFfpVertex(vk.hash, vk);
+    ctx.pixelShader = dxmt9::core::ShaderRef::makeFfpPixel(pk.hash, pk);
+    ctx.useStageInVertexFetch = true;
+    ctx.useFunctionConstants = true;
+    ctx.textures[0] = true;
+    ctx.alphaTestActive = true;
+    ctx.fogActive = true;
+    ctx.vertexDecl.fvf = dxmt9::ffp::kFvfXyzrhw | dxmt9::ffp::kFvfDiffuse |
+                         dxmt9::ffp::kFvfSpecular | (1u << dxmt9::ffp::kFvfTexCountShift);
+    ctx.vertexDecl.streams[0].stride = sizeof(PreV);
+    const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(ctx.vertexDecl);
+    ctx.vertexDescriptor =
+        dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, sizeof(PreV), true, true).value();
+
+    dxmt9::state::FfpVsConsts ffpVs{};
+    ffpVs.viewportSize = {16.f, 16.f};
+    dxmt9::state::FfpPsConsts ffpPs{};
+    ffpPs.textureFactor = {0.7f, 0.5f, 0.9f, 1.0f};
+    ffpPs.stageConstants[2] = {0.2f, 0.8f, 0.4f, 1.0f};
+    ffpPs.fogColor = {0.1f, 0.3f, 0.7f, 1.0f};
+    ffpPs.fogStart = 0.2f;
+    ffpPs.fogEnd = 0.9f;
+    ffpPs.fogMode = 1u;
+    HostFsVolatile fsv{};
+    fsv.alphaTest = 5u;
+    fsv.alphaRef = 0.2f;
+    runFfpPair("ffp_pretransformed_tss_fc", ctx, verts, sizeof(verts), 3u, ffpVs, ffpPs, fsv, 5u,
+               1u);
+  }
+
+  // Case 2: Transformed XYZ + Normal + Texcoord + Directional/Point/Spot lighting + Specular +
+  // LocalViewer + NormalizeNormals + TexGen SphereMap + TextureTransform + ClipPlane (StageIn & RawBufferPull).
+  for (bool stageIn : {true, false}) {
+    struct LitV {
+      float pos[3];
+      float norm[3];
+      float uv[2];
+    };
+    const LitV verts[3] = {
+        {{-1.f, -1.f, 0.2f}, {0.f, 0.f, -2.f}, {0.f, 0.f}},
+        {{3.f, -1.f, 0.2f}, {1.f, 0.f, -1.f}, {1.f, 0.f}},
+        {{-1.f, 3.f, 0.2f}, {0.f, 1.f, -1.f}, {0.f, 1.f}},
+    };
+    dxmt9::core::FfpVertexKey vk{};
+    vk.hash = stageIn ? 0x1002u : 0x1003u;
+    vk.lightingEnabled = true;
+    vk.specularEnabled = true;
+    vk.localViewer = true;
+    vk.normalizeNormals = true;
+    vk.lightEnabled[0] = true;
+    vk.lightType[0] = static_cast<u32>(dxmt9::core::LightType::Directional);
+    vk.lightEnabled[1] = true;
+    vk.lightType[1] = static_cast<u32>(dxmt9::core::LightType::Point);
+    vk.lightEnabled[2] = true;
+    vk.lightType[2] = static_cast<u32>(dxmt9::core::LightType::Spot);
+    vk.texCoordGen[0] = 0x00040000u;   // SphereMap
+    vk.texTransformFlags[0] = 0x103u;  // 3-comp projected texture transform
+    vk.clipPlaneMask = 1u;
+
+    dxmt9::core::FfpPixelKey pk{};
+    pk.hash = 0x2002u;
+    pk.stages[0].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Add);
+    pk.stages[0].colorArg1 = 2u;  // TEXTURE
+    pk.stages[0].colorArg2 = 0u;  // DIFFUSE
+    pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].alphaArg1 = 0u;
+    pk.stages[1].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Add);
+    pk.stages[1].colorArg1 = 1u;  // CURRENT
+    pk.stages[1].colorArg2 = 4u;  // SPECULAR
+    pk.stages[1].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[1].alphaArg1 = 1u;
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = dxmt9::core::ShaderRef::makeFfpVertex(vk.hash, vk);
+    ctx.pixelShader = dxmt9::core::ShaderRef::makeFfpPixel(pk.hash, pk);
+    ctx.useStageInVertexFetch = stageIn;
+    ctx.textures[0] = true;
+    ctx.clipPlaneMask = 1u;
+    ctx.vertexDecl.fvf =
+        dxmt9::ffp::kFvfXyz | dxmt9::ffp::kFvfNormal | (1u << dxmt9::ffp::kFvfTexCountShift);
+    ctx.vertexDecl.streams[0].stride = sizeof(LitV);
+    if (stageIn) {
+      const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(ctx.vertexDecl);
+      ctx.vertexDescriptor =
+          dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, sizeof(LitV), true, true).value();
+    }
+
+    dxmt9::state::FfpVsConsts ffpVs{};
+    ffpVs.ffpWorldViewProj = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    ffpVs.ffpWorldView = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 1}}};
+    ffpVs.ffpNormalMatrix = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    ffpVs.materialDiffuse = {0.7f, 0.5f, 0.3f, 1.0f};
+    ffpVs.materialSpecular = {0.8f, 0.8f, 0.8f, 1.0f};
+    ffpVs.materialAmbient = {0.2f, 0.2f, 0.2f, 1.0f};
+    ffpVs.globalAmbient = {0.3f, 0.3f, 0.3f, 1.0f};
+    ffpVs.materialPower = {8.0f, 0.0f, 0.0f, 0.0f};
+    ffpVs.lightDirection[0] = {0.2f, -0.3f, 0.9f, 0.0f};
+    ffpVs.lightDiffuse[0] = {0.6f, 0.5f, 0.4f, 1.0f};
+    ffpVs.lightSpecular[0] = {0.5f, 0.5f, 0.5f, 1.0f};
+    ffpVs.lightPosition[1] = {0.5f, 0.5f, 1.0f, 10.0f};
+    ffpVs.lightAttenuation[1] = {1.0f, 0.2f, 0.05f, 1.0f};
+    ffpVs.lightDiffuse[1] = {0.3f, 0.7f, 0.2f, 1.0f};
+    ffpVs.lightPosition[2] = {-0.5f, 0.0f, 0.5f, 10.0f};
+    ffpVs.lightDirection[2] = {0.2f, 0.0f, 1.0f, 0.0f};
+    ffpVs.lightAttenuation[2] = {1.0f, 0.1f, 0.02f, 2.0f};
+    ffpVs.lightSpotCone[2] = {0.9f, 0.5f, 1.0f, 0.0f};
+    ffpVs.lightDiffuse[2] = {0.2f, 0.3f, 0.9f, 1.0f};
+    ffpVs.ffpTextureTransforms[0] = {
+        {{0.8f, 0, 0, 0.1f}, {0, 0.8f, 0, 0.1f}, {0, 0, 0, 1.2f}, {0, 0, 0, 1}}};
+    ffpVs.clipPlanes[0] = {1.0f, 0.0f, 0.0f, 0.5f};  // clips x < -0.5
+    ffpVs.clipPlaneMask = 1u;
+
+    dxmt9::state::FfpPsConsts ffpPs{};
+    HostFsVolatile fsv{};
+    runFfpPair(stageIn ? "ffp_lit_texgen_clip_stagein" : "ffp_lit_texgen_clip_rawpull", ctx, verts,
+               sizeof(verts), 3u, ffpVs, ffpPs, fsv);
+  }
+
+  // Case 3: Indexed 4-matrix Vertex Skinning (UBYTE4 blend indices) + BumpEnvMapLuminance 2-stage FFP PS.
+  {
+    struct SkinV {
+      float pos[3];
+      float bw[2];
+      u8 bi[4];
+      float uv[2];
+    };
+    const SkinV verts[3] = {
+        {{-1.f, -1.f, 0.3f}, {0.6f, 0.4f}, {2, 1, 0, 0}, {0.1f, 0.1f}},
+        {{3.f, -1.f, 0.3f}, {0.6f, 0.4f}, {2, 1, 0, 0}, {0.9f, 0.1f}},
+        {{-1.f, 3.f, 0.3f}, {0.6f, 0.4f}, {2, 1, 0, 0}, {0.1f, 0.9f}},
+    };
+    dxmt9::core::FfpVertexKey vk{};
+    vk.hash = 0x1004u;
+    vk.vertexBlend = 1u;
+    vk.indexedVertexBlend = true;
+
+    dxmt9::core::FfpPixelKey pk{};
+    pk.hash = 0x2004u;
+    pk.stages[0].colorOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].colorArg1 = 2u;
+    pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].alphaArg1 = 2u;
+    pk.stages[1].colorOp = 23u;  // BUMPENVMAPLUMINANCE
+    pk.stages[1].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[1].alphaArg1 = 2u;
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = dxmt9::core::ShaderRef::makeFfpVertex(vk.hash, vk);
+    ctx.pixelShader = dxmt9::core::ShaderRef::makeFfpPixel(pk.hash, pk);
+    ctx.useStageInVertexFetch = true;
+    ctx.textures[0] = true;
+    ctx.textures[1] = true;
+    ctx.vertexDecl.elements = {
+        {0u, offsetof(SkinV, pos), dxmt9::ffp::kD3DDeclTypeFloat3, 0u,
+         dxmt9::ffp::kD3DDeclUsagePosition, 0u},
+        {0u, offsetof(SkinV, bw), dxmt9::ffp::kD3DDeclTypeFloat2, 0u,
+         dxmt9::ffp::kD3DDeclUsageBlendWeight, 0u},
+        {0u, offsetof(SkinV, bi), dxmt9::ffp::kD3DDeclTypeUByte4, 0u,
+         dxmt9::ffp::kD3DDeclUsageBlendIndices, 0u},
+        {0u, offsetof(SkinV, uv), dxmt9::ffp::kD3DDeclTypeFloat2, 0u,
+         dxmt9::ffp::kD3DDeclUsageTexcoord, 0u},
+    };
+    ctx.vertexDecl.streams[0].stride = sizeof(SkinV);
+    const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(ctx.vertexDecl);
+    ctx.vertexDescriptor =
+        dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, sizeof(SkinV), true, true).value();
+
+    dxmt9::state::FfpVsConsts ffpVs{};
+    for (u32 m = 0u; m < 4u; ++m) {
+      ffpVs.ffpBlendWorldViewProj[m] = {
+          {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0.05f * m, 0, 0, 1}}};
+      ffpVs.ffpBlendWorldView[m] = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 1, 1}}};
+      ffpVs.ffpBlendNormalMatrix[m] = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    }
+    dxmt9::state::FfpPsConsts ffpPs{};
+    ffpPs.bumpEnvMat[1] = {0.25f, 0.0f, 0.0f, 0.25f};
+    ffpPs.bumpEnvLum[1] = {0.8f, 0.2f};
+    HostFsVolatile fsv{};
+    runFfpPair("ffp_indexed_skinning_bumpenvlum", ctx, verts, sizeof(verts), 3u, ffpVs, ffpPs, fsv);
+  }
+
+  // Case 4: Point Sprite (`pointSpriteEnable` [[point_coord]]) + `pointScaleEnable` + Hybrid Bytecode VS + FFP PS.
+  {
+    struct PtV {
+      float pos[3];
+      u32 diff;
+    };
+    const PtV pt = {{0.0f, 0.0f, 0.5f}, 0xffffffffu};
+    dxmt9::core::FfpVertexKey vk{};
+    vk.hash = 0x1005u;
+    vk.pointScaleEnable = true;
+    dxmt9::core::FfpPixelKey pk{};
+    pk.hash = 0x2005u;
+    pk.pointSpriteEnable = true;
+    pk.stages[0].colorOp = static_cast<u32>(dxmt9::core::TextureOp::Modulate);
+    pk.stages[0].colorArg1 = 2u;
+    pk.stages[0].colorArg2 = 0u;
+    pk.stages[0].alphaOp = static_cast<u32>(dxmt9::core::TextureOp::SelectArg1);
+    pk.stages[0].alphaArg1 = 2u;
+
+    dxmt9::drawshader::ShaderSourceContext ctx{};
+    ctx.vertexShader = dxmt9::core::ShaderRef::makeFfpVertex(vk.hash, vk);
+    ctx.pixelShader = dxmt9::core::ShaderRef::makeFfpPixel(pk.hash, pk);
+    ctx.useStageInVertexFetch = true;
+    ctx.textures[0] = true;
+    ctx.vertexDecl.fvf = dxmt9::ffp::kFvfXyz | dxmt9::ffp::kFvfDiffuse;
+    ctx.vertexDecl.streams[0].stride = sizeof(PtV);
+    const auto layout = dxmt9::ffp::decodeFixedFunctionVertexLayout(ctx.vertexDecl);
+    ctx.vertexDescriptor =
+        dxmt9::ffp::buildFfpVertexDescriptorSpec(*layout, sizeof(PtV), true, true).value();
+
+    dxmt9::state::FfpVsConsts ffpVs{};
+    ffpVs.ffpWorldViewProj = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
+    ffpVs.ffpWorldView = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 1}}};
+    ffpVs.pointSize = 12.0f;
+    ffpVs.pointSizeMin = 2.0f;
+    ffpVs.pointSizeMax = 16.0f;
+    ffpVs.pointScaleA = 1.0f;
+    ffpVs.pointScaleB = 0.25f;
+    ffpVs.pointScaleC = 0.1f;
+    dxmt9::state::FfpPsConsts ffpPs{};
+    HostFsVolatile fsv{};
+    runFfpPair("ffp_point_sprite_scale", ctx, &pt, sizeof(pt), 1u, ffpVs, ffpPs, fsv, 0u, 0u,
+               MTLPrimitiveTypePoint);
+  }
+
+  std::cout << "  FFP Direct AIR vs FFP MSL Differential GPU Oracle (TSS, Lighting, Skinning, "
+               "TexGen, BumpEnv, PointSprite): PASS\n";
+}
+
 }  // namespace
 
 int main() {
@@ -2551,6 +3375,9 @@ int main() {
       testDirectAirFp16AndStageCacheReuse(dev, q);
       testHardwareShadowCompareDirectAirAndMslParity(dev, q);
       testRcpZeroDynamicRepLoopParity(dev, q);
+      testDirectAirFunctionConstantSpecializationAndLruEviction(dev, q);
+      testMetal4DeltaArchiveCompactionAndAtomicSwap(dev);
+      testFfpDirectAirVsMslGpuParity(dev, q);
       testShadowRuntimeMslParity(dev, q);
     } catch (const std::exception& ex) {
       std::cerr << "dxmt9-shader-air-runtime-abi-spec FAIL: " << ex.what() << "\n";

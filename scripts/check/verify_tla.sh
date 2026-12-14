@@ -98,12 +98,13 @@ normal_models=(
   PeHotPathDietAndInlineBind
   PeDeferredUnixRelease
   SharedUploadRingConsumerTracker
+  ArchiveCompactionSafety
 )
 
-expected_normal_count=88
+expected_normal_count=89
 expected_progress_count=4
-expected_counterexample_count=228
-expected_cfg_count=320
+expected_counterexample_count=230
+expected_cfg_count=323
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -374,6 +375,8 @@ counterexample_models=(
   "PeDeferredUnixRelease|.release-before-consumer-seq.counterexample|Invariant NoUnixUseAfterFree is violated"
   "PeDeferredUnixRelease|.reset-before-deferred-drain.counterexample|Invariant NoResetWithLiveDefaultResource is violated"
   "SharedUploadRingConsumerTracker|.read-noted-before-pending.counterexample|Invariant NeverOvertakeInFlightDeferred is violated"
+  "ArchiveCompactionSafety|.non-atomic-write.counterexample|Invariant NoCorruptReaderObservation is violated"
+  "ArchiveCompactionSafety|.short-session-truncation.counterexample|Invariant NoShortSessionBaseTruncation is violated"
 )
 
 # Validate the complete on-disk inventory before starting TLC.  This is kept

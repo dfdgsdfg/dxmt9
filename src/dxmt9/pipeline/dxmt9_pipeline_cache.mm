@@ -3,6 +3,7 @@
 #include "dxmt9/assert.hpp"
 #include "dxmt9_archive_prewarm.hpp"
 #include "dxmt9_async_pso_prefetch.hpp"
+#include "dxmt9_lru_cache.hpp"
 #include "dxmt9_shader_archive.hpp"
 #include "dxmt9_shader_backend_adt.hpp"
 #include "perf/dxmt9_debug_trace.hpp"
@@ -16,6 +17,7 @@
 #include "perf/dxmt9_perf_counters.hpp"
 #include "perf/dxmt9_pso_cache_diagnostics.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
+#include "shader/dxmt9_ffp_ir_lower.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
@@ -204,38 +206,9 @@ void fillDrawRenderPipelineInfo(metal_base::RenderPipelineDesc& info,
   }
 }
 
-metal_base::MtlLibraryHandle getOrLoadAirLibrary(Cache& cache, metal_base::MtlDeviceHandle& device,
-                                                 u64 airHash,
-                                                 const std::vector<std::uint8_t>& metallibBytes) {
-  constexpr u64 kAirLibraryCacheTag = 0x4149524241434b31ull;
-  const u64 cacheKey = airHash ^ kAirLibraryCacheTag;
-  {
-    std::lock_guard lock(cache.mutex);
-    if (auto it = cache.sourceLibraries.find(cacheKey); it != cache.sourceLibraries.end()) {
-      perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true, /*insertion=*/false);
-      return it->second.future.get();
-    }
-  }
-  // Perform Metal library deserialization outside cache.mutex so concurrent
-  // PSO lookups and prefetches never stall on library loading.
-  auto lib = shaders::makeLibraryFromData(device, metallibBytes);
-  if (!lib) {
-    // Fail-closed: never cache a failed/null AIR library so caller falls back to MSL cleanly.
-    return {};
-  }
-  std::lock_guard lock(cache.mutex);
-  if (auto it = cache.sourceLibraries.find(cacheKey); it != cache.sourceLibraries.end()) {
-    perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true, /*insertion=*/false);
-    return it->second.future.get();
-  }
-  std::promise<metal_base::MtlLibraryHandle> promise;
-  promise.set_value(lib);
-  std::shared_future<metal_base::MtlLibraryHandle> future = promise.get_future().share();
-  cache.sourceLibraries.emplace(cacheKey, SourceLibraryEntry{future});
-  perf::recordPsoCacheSourceLibraryLookup(/*hit=*/false, /*insertion=*/true);
-  perf::recordSourceLibraryEntryCount(cache.sourceLibraries.size());
-  return lib;
-}
+metal_base::MtlLibraryHandle getOrLoadAirLibrary(StageShaderCacheImpl* stageCache,
+                                                 metal_base::MtlDeviceHandle& device, u64 airHash,
+                                                 const std::vector<std::uint8_t>& metallibBytes);
 
 std::shared_future<metal_base::MtlLibraryHandle> makeReadyLibraryFuture(
     metal_base::MtlLibraryHandle lib) {
@@ -427,11 +400,16 @@ struct CachedStageAirEntry {
 struct StageShaderCacheImpl {
   static constexpr std::size_t kMaxIrEntries = 1024u;
   static constexpr std::size_t kMaxAirEntries = 2048u;
+  static constexpr std::size_t kMaxAirBytes = 64u * 1024u * 1024u;
   std::mutex mutex{};
-  std::unordered_map<StageIrCacheKey, std::shared_ptr<const CachedStageIrEntry>,
-                     StageIrCacheKeyHash>
-      irCache{};
-  std::unordered_map<StageAirCacheKey, CachedStageAirEntry, StageAirCacheKeyHash> airCache{};
+  LruMap<StageIrCacheKey, std::shared_ptr<const CachedStageIrEntry>, StageIrCacheKeyHash> irCache{
+      kMaxIrEntries};
+  LruMap<StageAirCacheKey, CachedStageAirEntry, StageAirCacheKeyHash> airCache{kMaxAirEntries,
+                                                                               kMaxAirBytes};
+  // Content-hash deduplication for loaded AIR MTLLibraries, bounded by the same
+  // LRU budget so AIR handles are never double-retained in unbounded
+  // Cache::sourceLibraries.
+  LruMap<u64, metal_base::MtlLibraryHandle> airLibrariesByHash{kMaxAirEntries, kMaxAirBytes};
   std::atomic<u64> irHits{0};
   std::atomic<u64> irMisses{0};
   std::atomic<u64> airHits{0};
@@ -440,16 +418,90 @@ struct StageShaderCacheImpl {
 
 namespace {
 
-u64 hashShaderBytecodeIdentity(const core::ShaderRef& ref) noexcept {
-  const auto* bc = ref.bytecode();
-  if (!bc) return 0u;
-  if (bc->hash != 0u) return bc->hash;
-  u64 h = 14695981039346656037ull;
-  for (std::uint8_t b : bc->bytes) {
-    h ^= static_cast<u64>(b);
-    h *= 1099511628211ull;
+metal_base::MtlLibraryHandle getOrLoadAirLibrary(StageShaderCacheImpl* stageCache,
+                                                 metal_base::MtlDeviceHandle& device, u64 airHash,
+                                                 const std::vector<std::uint8_t>& metallibBytes) {
+  if (stageCache) {
+    std::lock_guard lock(stageCache->mutex);
+    if (auto* hit = stageCache->airLibrariesByHash.find(airHash); hit != nullptr && *hit) {
+      perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true, /*insertion=*/false);
+      return *hit;
+    }
   }
-  return h ? h : 1u;
+  // Deserialize MTLLibrary outside any cache mutex so concurrent PSO lookups
+  // and prefetches never stall on library loading.
+  auto lib = shaders::makeLibraryFromData(device, metallibBytes);
+  if (!lib) {
+    return {};
+  }
+  std::vector<metal_base::MtlLibraryHandle> evicted;
+  if (stageCache) {
+    std::lock_guard lock(stageCache->mutex);
+    if (auto* hit = stageCache->airLibrariesByHash.find(airHash); hit != nullptr && *hit) {
+      perf::recordPsoCacheSourceLibraryLookup(/*hit=*/true, /*insertion=*/false);
+      return *hit;
+    }
+    stageCache->airLibrariesByHash.insertOrAssign(airHash, lib, metallibBytes.size(), &evicted);
+    perf::recordPsoCacheSourceLibraryLookup(/*hit=*/false, /*insertion=*/true);
+    perf::recordSourceLibraryEntryCount(stageCache->airLibrariesByHash.size());
+  }
+  // `evicted` drops outside stageCache->mutex.
+  return lib;
+}
+
+u64 hashShaderBytecodeIdentity(const core::ShaderRef& ref) noexcept {
+  u64 h = 14695981039346656037ull;
+  auto m = [&](u64 v) {
+    h ^= v;
+    h *= 1099511628211ull;
+  };
+  m(static_cast<u64>(ref.kind()) + 1ull);
+  if (const auto* bc = ref.bytecode()) {
+    if (bc->hash != 0u) {
+      m(bc->hash);
+      return h ? h : 1u;
+    }
+    for (std::uint8_t b : bc->bytes) {
+      m(static_cast<u64>(b));
+    }
+    return h ? h : 1u;
+  }
+  if (const auto* vk = ref.vertexKey()) {
+    m(vk->hash != 0u ? vk->hash : ref.hash);
+    m(static_cast<u64>(vk->lightingEnabled) | (static_cast<u64>(vk->specularEnabled) << 1u) |
+      (static_cast<u64>(vk->localViewer) << 2u) | (static_cast<u64>(vk->normalizeNormals) << 3u) |
+      (static_cast<u64>(vk->indexedVertexBlend) << 4u) |
+      (static_cast<u64>(vk->pointScaleEnable) << 5u) | (static_cast<u64>(vk->vertexBlend) << 8u) |
+      (static_cast<u64>(vk->clipPlaneMask) << 16u));
+    for (u32 i = 0u; i < core::kMaxLights; ++i) {
+      m(static_cast<u64>(vk->lightEnabled[i]) | (static_cast<u64>(vk->lightType[i]) << 8u));
+    }
+    for (u32 cm : vk->colorMaterialMode)
+      m(cm);
+    for (u32 tf : vk->texTransformFlags)
+      m(tf);
+    for (u32 tg : vk->texCoordGen)
+      m(tg);
+    return h ? h : 1u;
+  }
+  if (const auto* pk = ref.pixelKey()) {
+    m(pk->hash != 0u ? pk->hash : ref.hash);
+    m(static_cast<u64>(pk->fogMode) | (static_cast<u64>(pk->pointSpriteEnable) << 8u));
+    for (const auto& st : pk->stages) {
+      m(st.colorOp);
+      m(st.colorArg1);
+      m(st.colorArg2);
+      m(st.colorArg0);
+      m(st.alphaOp);
+      m(st.alphaArg1);
+      m(st.alphaArg2);
+      m(st.alphaArg0);
+      m(st.resultArg);
+      m(st.texCoordIndex);
+    }
+    return h ? h : 1u;
+  }
+  return 0u;
 }
 
 u64 hashVertexDeclForStageCache(const core::VertexDeclSnapshot& decl) noexcept {
@@ -458,6 +510,8 @@ u64 hashVertexDeclForStageCache(const core::VertexDeclSnapshot& decl) noexcept {
     h ^= v;
     h *= 1099511628211ull;
   };
+  m(decl.fvf);
+  m(decl.streams[0].stride);
   m(decl.elements.size());
   for (const auto& el : decl.elements) {
     m((static_cast<u64>(el.stream) << 48u) | (static_cast<u64>(el.offset) << 32u) |
@@ -533,12 +587,14 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
     m(ctx.x8AlphaOneTextureMask);
     m(ctx.sampledDepthTextureMask);
     m(ctx.shadowCompareMask);
-    m((ctx.alphaTestActive ? 1ull : 0ull) | (ctx.fogActive ? 2ull : 0ull) |
-      (ctx.stripAlphaTestForDebug ? 4ull : 0ull) | (ctx.stripFogForDebug ? 8ull : 0ull) |
-      (ctx.samplerLodBias ? 16ull : 0ull) | (ctx.psDirectBankedFloat ? 32ull : 0ull) |
-      ((ctx.sampleCount > 1u && ctx.multisampleMaskActive) ? 64ull : 0ull) |
-      (ctx.forceTextureWhiteForDebug ? 128ull : 0ull) |
-      (ctx.forceSampledDepthWhiteForDebug ? 256ull : 0ull));
+    const bool specializeFc = ctx.useFunctionConstants;
+    m(((specializeFc ? 0ull : (ctx.alphaTestActive ? 1ull : 0ull)) |
+       (specializeFc ? 0ull : (ctx.fogActive ? 2ull : 0ull)) |
+       (ctx.stripAlphaTestForDebug ? 4ull : 0ull) | (ctx.stripFogForDebug ? 8ull : 0ull) |
+       (ctx.samplerLodBias ? 16ull : 0ull) | (ctx.psDirectBankedFloat ? 32ull : 0ull) |
+       ((ctx.sampleCount > 1u && ctx.multisampleMaskActive) ? 64ull : 0ull) |
+       (ctx.forceTextureWhiteForDebug ? 128ull : 0ull) |
+       (ctx.forceSampledDepthWhiteForDebug ? 256ull : 0ull) | (specializeFc ? 512ull : 0ull)));
     for (std::size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
       m((static_cast<u64>(ctx.fusedTileInputSamplers[i]) << 8u) |
         static_cast<u64>(ctx.fusedTileLogicalSlots[i]));
@@ -562,8 +618,29 @@ StageShaderCacheStats Cache::stageCacheStatsForTest() const noexcept {
     s.irMisses = stageCache_->irMisses.load(std::memory_order_relaxed);
     s.airHits = stageCache_->airHits.load(std::memory_order_relaxed);
     s.airMisses = stageCache_->airMisses.load(std::memory_order_relaxed);
+    std::lock_guard stageLock(stageCache_->mutex);
+    s.irEvictions = stageCache_->irCache.evictions();
+    s.airEvictions = stageCache_->airCache.evictions();
+    s.irSize = stageCache_->irCache.size();
+    s.airSize = stageCache_->airCache.size();
   }
   return s;
+}
+
+void Cache::setStageCacheCapacityForTest(std::size_t maxIrEntries,
+                                         std::size_t maxAirEntries) noexcept {
+  if (!stageCache_) return;
+  std::vector<std::shared_ptr<const CachedStageIrEntry>> evictedIr;
+  std::vector<CachedStageAirEntry> evictedAir;
+  std::vector<metal_base::MtlLibraryHandle> evictedLibs;
+  {
+    std::lock_guard stageLock(stageCache_->mutex);
+    stageCache_->irCache.setCapacity(maxIrEntries, 0u, &evictedIr);
+    stageCache_->airCache.setCapacity(maxAirEntries, StageShaderCacheImpl::kMaxAirBytes,
+                                      &evictedAir);
+    stageCache_->airLibrariesByHash.setCapacity(maxAirEntries, StageShaderCacheImpl::kMaxAirBytes,
+                                                &evictedLibs);
+  }
 }
 
 void Cache::shutdown() noexcept {
@@ -575,9 +652,15 @@ void Cache::shutdown() noexcept {
   prefetchWaitCv_.wait(lock,
                        [this] { return activePrefetches_ == 0u && activeAsyncBuilds_ == 0u; });
   if (stageCache_) {
-    std::lock_guard stageLock(stageCache_->mutex);
-    stageCache_->airCache.clear();
-    stageCache_->irCache.clear();
+    std::vector<std::shared_ptr<const CachedStageIrEntry>> evictedIr;
+    std::vector<CachedStageAirEntry> evictedAir;
+    std::vector<metal_base::MtlLibraryHandle> evictedLibs;
+    {
+      std::lock_guard stageLock(stageCache_->mutex);
+      stageCache_->airCache.clear(&evictedAir);
+      stageCache_->airLibrariesByHash.clear(&evictedLibs);
+      stageCache_->irCache.clear(&evictedIr);
+    }
   }
 }
 
@@ -708,9 +791,9 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     const StageIrCacheKey irKey = makeStageIrCacheKey(isVertex, shader, shaderSource);
     if (stageCache_) {
       std::lock_guard stageLock(stageCache_->mutex);
-      if (auto it = stageCache_->irCache.find(irKey); it != stageCache_->irCache.end()) {
+      if (auto* hit = stageCache_->irCache.find(irKey); hit != nullptr) {
         stageCache_->irHits.fetch_add(1u, std::memory_order_relaxed);
-        return it->second;
+        return *hit;
       }
     }
     if (stageCache_) {
@@ -726,11 +809,11 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     entry->decoded = std::move(dec);
     entry->optimizedIr = std::move(irMod);
     if (stageCache_) {
-      std::lock_guard stageLock(stageCache_->mutex);
-      if (stageCache_->irCache.size() >= StageShaderCacheImpl::kMaxIrEntries) {
-        stageCache_->irCache.clear();
+      std::vector<std::shared_ptr<const CachedStageIrEntry>> evictedIr;
+      {
+        std::lock_guard stageLock(stageCache_->mutex);
+        stageCache_->irCache.insertOrAssign(irKey, entry, 0u, &evictedIr);
       }
-      stageCache_->irCache.emplace(irKey, entry);
     }
     return entry;
   };
@@ -741,27 +824,41 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
   auto getOrBuildStageAir = [&](bool isVertex, const core::ShaderRef& shader,
                                 std::shared_ptr<const CachedStageIrEntry>& outIrEntry)
       -> std::optional<CachedStageAirEntry> {
-    if (!shader.isBytecode()) return std::nullopt;
+    const bool isBytecode = shader.isBytecode();
+    const bool isFfp = isVertex ? shader.isFfpVertex() : shader.isFfpPixel();
+    if (!isBytecode && !isFfp) return std::nullopt;
     const StageAirCacheKey airKey = makeStageAirCacheKey(isVertex, shader, key, shaderSource);
     if (stageCache_) {
       std::lock_guard stageLock(stageCache_->mutex);
-      if (auto it = stageCache_->airCache.find(airKey); it != stageCache_->airCache.end()) {
+      if (auto* hit = stageCache_->airCache.find(airKey); hit != nullptr) {
         stageCache_->airHits.fetch_add(1u, std::memory_order_relaxed);
-        return it->second;
+        return *hit;
       }
     }
     if (stageCache_) {
       stageCache_->airMisses.fetch_add(1u, std::memory_order_relaxed);
     }
-    outIrEntry = getOrBuildStageIr(isVertex, shader);
-    if (!outIrEntry) return std::nullopt;
-    auto irCopy = outIrEntry->optimizedIr;
-    auto airShaderSource = shaderSource;
-    airShaderSource.useFunctionConstants = false;
-    ir::lowerRuntimeAbi(irCopy, &outIrEntry->decoded, airShaderSource);
-    auto stageAir = air::emitSsaIrToMetallib(irCopy, {.abiMode = air::AirAbiMode::RuntimeDirect});
+    ir::IrModule irMod{};
+    if (isBytecode) {
+      outIrEntry = getOrBuildStageIr(isVertex, shader);
+      if (!outIrEntry) return std::nullopt;
+      irMod = outIrEntry->optimizedIr;
+      ir::lowerRuntimeAbi(irMod, &outIrEntry->decoded, shaderSource);
+    } else if (isVertex) {
+      auto lowered = ir::lowerFfpVertexToSsaIr(*shader.vertexKey(), shaderSource);
+      if (!lowered || !ir::verifyIr(*lowered)) return std::nullopt;
+      ir::optimizeSsaIr(*lowered);
+      irMod = std::move(*lowered);
+    } else {
+      auto lowered = ir::lowerFfpPixelToSsaIr(*shader.pixelKey(), shaderSource);
+      if (!lowered || !ir::verifyIr(*lowered)) return std::nullopt;
+      ir::optimizeSsaIr(*lowered);
+      irMod = std::move(*lowered);
+    }
+    auto stageAir = air::emitSsaIrToMetallib(irMod, {.abiMode = air::AirAbiMode::RuntimeDirect});
     if (!stageAir) return std::nullopt;
-    auto lib = getOrLoadAirLibrary(*this, device, stageAir->hash, stageAir->metallibBytes);
+    auto lib =
+        getOrLoadAirLibrary(stageCache_.get(), device, stageAir->hash, stageAir->metallibBytes);
     if (!lib) return std::nullopt;
     CachedStageAirEntry result{
         .airHash = stageAir->hash,
@@ -769,11 +866,11 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
         .library = std::move(lib),
     };
     if (stageCache_) {
-      std::lock_guard stageLock(stageCache_->mutex);
-      if (stageCache_->airCache.size() >= StageShaderCacheImpl::kMaxAirEntries) {
-        stageCache_->airCache.clear();
+      std::vector<CachedStageAirEntry> evictedAir;
+      {
+        std::lock_guard stageLock(stageCache_->mutex);
+        stageCache_->airCache.insertOrAssign(airKey, result, result.metallibBytes, &evictedAir);
       }
-      stageCache_->airCache.emplace(airKey, result);
     }
     return result;
   };
@@ -833,58 +930,82 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     }};
   };
 
+  auto buildAirArtifact = [&]() -> std::optional<CompiledDrawShaderArtifact> {
+    const bool vsSupported =
+        shaderSource.vertexShader.isBytecode() || shaderSource.vertexShader.isFfpVertex();
+    const bool fsSupported = key.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode() ||
+                             shaderSource.pixelShader.isFfpPixel();
+    if (!vsSupported || !fsSupported) {
+      return std::nullopt;
+    }
+    auto vsAir = getOrBuildStageAir(true, shaderSource.vertexShader, cachedVsIrEntry);
+    if (!vsAir) return std::nullopt;
+    AirShaderPair pair{};
+    pair.vertex = AirStageArtifact{
+        .metallibBytes = {},
+        .preloadedLibrary = std::move(vsAir->library),
+        .hash = vsAir->airHash,
+        .byteSize = vsAir->metallibBytes,
+    };
+    pair.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
+    if (!key.fragmentlessDepthOnly) {
+      auto fsAir = getOrBuildStageAir(false, shaderSource.pixelShader, cachedFsIrEntry);
+      if (!fsAir) return std::nullopt;
+      pair.fragment = AirStageArtifact{
+          .metallibBytes = {},
+          .preloadedLibrary = std::move(fsAir->library),
+          .hash = fsAir->airHash,
+          .byteSize = fsAir->metallibBytes,
+      };
+    }
+    return CompiledDrawShaderArtifact{std::move(pair)};
+  };
+
   ShaderVariantKey sourceKey = key;
-  sourceKey.airBackend = false;
   const ShaderBackendKind preferredBackend =
       shaders::useAirShaderBackend() ? ShaderBackendKind::DirectAir : ShaderBackendKind::Msl;
 
   std::optional<CompiledDrawShaderArtifact> artifact;
-  metal_base::MtlLibraryHandle preloadedAirVsLib{};
-  metal_base::MtlLibraryHandle preloadedAirFsLib{};
-  if (preferredBackend == ShaderBackendKind::DirectAir && shaderSource.vertexShader.isBytecode() &&
-      (key.fragmentlessDepthOnly || shaderSource.pixelShader.isBytecode())) {
-    auto vsAir = getOrBuildStageAir(true, shaderSource.vertexShader, cachedVsIrEntry);
-    if (vsAir) {
-      if (key.fragmentlessDepthOnly) {
-        preloadedAirVsLib = std::move(vsAir->library);
-        sourceKey.airBackend = true;
-        sourceKey.vertexSourceHash = vsAir->airHash;
-        sourceKey.fragmentSourceHash = 0u;
-        if (diagnose) {
-          perf::recordPsoCacheSourceGeneration(/*success=*/true, vsAir->metallibBytes);
-        }
-      } else {
-        auto fsAir = getOrBuildStageAir(false, shaderSource.pixelShader, cachedFsIrEntry);
-        if (fsAir) {
-          preloadedAirVsLib = std::move(vsAir->library);
-          preloadedAirFsLib = std::move(fsAir->library);
-          sourceKey.airBackend = true;
-          sourceKey.vertexSourceHash = vsAir->airHash;
-          sourceKey.fragmentSourceHash = fsAir->airHash;
-          if (diagnose) {
-            perf::recordPsoCacheSourceGeneration(/*success=*/true,
-                                                 vsAir->metallibBytes + fsAir->metallibBytes);
-          }
-        }
-      }
-    }
+  if (preferredBackend == ShaderBackendKind::DirectAir) {
+    artifact = buildAirArtifact();
   }
-  if (!sourceKey.airBackend) {
+  if (!artifact) {
     artifact = buildMslArtifact();
   }
-
-  if (!sourceKey.airBackend) {
-    const auto* mslPair = artifact ? std::get_if<MslShaderPair>(&*artifact) : nullptr;
-    if (diagnose) {
-      perf::recordPsoCacheSourceGeneration(/*success=*/mslPair != nullptr,
-                                           mslPair ? mslPair->totalBytes() : 0u);
+  if (diagnose) {
+    const std::size_t artifactBytes =
+        artifact
+            ? std::visit([](const auto& pair) noexcept { return pair.totalBytes(); }, *artifact)
+            : 0u;
+    perf::recordPsoCacheSourceGeneration(/*success=*/artifact.has_value(), artifactBytes);
+  }
+  if (!artifact) {
+    perf::countPipelineBuildFailDraw();
+    return makeReadyPipelineFuture();
+  }
+  sourceKey.airBackend = (artifactBackendKind(*artifact) == ShaderBackendKind::DirectAir);
+  std::visit(util::Overloaded{
+                 [&](const MslShaderPair& mslPair) noexcept {
+                   sourceKey.vertexSourceHash = mslPair.vertexHash;
+                   sourceKey.fragmentSourceHash = mslPair.fragmentHash;
+                 },
+                 [&](const AirShaderPair& airPair) noexcept {
+                   sourceKey.vertexSourceHash = airPair.vertex.hash;
+                   sourceKey.fragmentSourceHash = airPair.fragment.hash;
+                 },
+             },
+             *artifact);
+  // Pre-materialize any raw-byte AIR stage strictly outside `cache.mutex`.
+  if (auto* airPair = std::get_if<AirShaderPair>(&*artifact)) {
+    if (!airPair->vertex.preloadedLibrary && !airPair->vertex.metallibBytes.empty()) {
+      airPair->vertex.preloadedLibrary = getOrLoadAirLibrary(
+          stageCache_.get(), device, airPair->vertex.hash, airPair->vertex.metallibBytes);
     }
-    if (!mslPair) {
-      perf::countPipelineBuildFailDraw();
-      return makeReadyPipelineFuture();
+    if (!airPair->fragmentlessDepthOnly && !airPair->fragment.preloadedLibrary &&
+        !airPair->fragment.metallibBytes.empty()) {
+      airPair->fragment.preloadedLibrary = getOrLoadAirLibrary(
+          stageCache_.get(), device, airPair->fragment.hash, airPair->fragment.metallibBytes);
     }
-    sourceKey.vertexSourceHash = mslPair->vertexHash;
-    sourceKey.fragmentSourceHash = mslPair->fragmentHash;
   }
   {
     std::lock_guard lock(mutex);
@@ -903,20 +1024,25 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
     }
     std::shared_future<metal_base::MtlLibraryHandle> vertexLibrary;
     std::shared_future<metal_base::MtlLibraryHandle> fragmentLibrary;
-    if (sourceKey.airBackend) {
-      vertexLibrary = makeReadyLibraryFuture(std::move(preloadedAirVsLib));
-      if (!sourceKey.fragmentlessDepthOnly) {
-        fragmentLibrary = makeReadyLibraryFuture(std::move(preloadedAirFsLib));
-      }
-    } else {
-      const auto& mslPair = std::get<MslShaderPair>(*artifact);
-      vertexLibrary =
-          getOrSubmitSourceLibraryLocked(*this, device, mslPair.vertexHash, mslPair.vertexSource);
-      if (!sourceKey.fragmentlessDepthOnly) {
-        fragmentLibrary = getOrSubmitSourceLibraryLocked(*this, device, mslPair.fragmentHash,
-                                                         mslPair.fragmentSource);
-      }
-    }
+    std::visit(util::Overloaded{
+                   [&](AirShaderPair& airPair) {
+                     vertexLibrary =
+                         makeReadyLibraryFuture(std::move(airPair.vertex.preloadedLibrary));
+                     if (!sourceKey.fragmentlessDepthOnly) {
+                       fragmentLibrary =
+                           makeReadyLibraryFuture(std::move(airPair.fragment.preloadedLibrary));
+                     }
+                   },
+                   [&](const MslShaderPair& mslPair) {
+                     vertexLibrary = getOrSubmitSourceLibraryLocked(
+                         *this, device, mslPair.vertexHash, mslPair.vertexSource);
+                     if (!sourceKey.fragmentlessDepthOnly) {
+                       fragmentLibrary = getOrSubmitSourceLibraryLocked(
+                           *this, device, mslPair.fragmentHash, mslPair.fragmentSource);
+                     }
+                   },
+               },
+               *artifact);
     perf::countPipelineCacheMiss(perf::PipelineKind::Draw);
     const bool useAsyncDirect =
         !synchronousPsoCompileEnabled() && metal_async::useDirectAsyncMetalCompile();
@@ -935,15 +1061,13 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       stages.colorAttachmentMappingInherited = sk.usesColorAttachmentMapping;
       if (!sk.fragmentlessDepthOnly) {
         stages.fragmentLibrary = std::move(fsLib);
-        if (!sk.airBackend) {
-          stages.fragmentConstants.active = true;
-          stages.fragmentConstants.alphaTestFunc =
-              sk.alphaTestFunc != 0u ? static_cast<std::uint32_t>(sk.alphaTestFunc)
-                                     : (sk.alphaTestActive ? 8u : 0u);
-          stages.fragmentConstants.fogConfig = sk.fogConfig != 0u
-                                                   ? static_cast<std::uint32_t>(sk.fogConfig)
-                                                   : (sk.fogActive ? 5u : 0u);
-        }
+        stages.fragmentConstants.active = true;
+        stages.fragmentConstants.alphaTestFunc = sk.alphaTestFunc != 0u
+                                                     ? static_cast<std::uint32_t>(sk.alphaTestFunc)
+                                                     : (sk.alphaTestActive ? 8u : 0u);
+        stages.fragmentConstants.fogConfig = sk.fogConfig != 0u
+                                                 ? static_cast<std::uint32_t>(sk.fogConfig)
+                                                 : (sk.fogActive ? 5u : 0u);
       }
       return stages;
     };

@@ -249,6 +249,12 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                     else
                       out[c] = 1.0f / std::sqrt(std::fabs(x));
                     break;
+                  case UnaryKind::Sqrt:
+                    if (x < 0.0f)
+                      ok = false;
+                    else
+                      out[c] = std::sqrt(x);
+                    break;
                   case UnaryKind::Exp2:
                     out[c] = std::exp2(x);
                     break;
