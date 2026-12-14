@@ -38,9 +38,9 @@ evidence = ["tests/native/shader/shader_transform_spec.cpp"]
 next = ["Pair static skinning-source coverage with a runtime pose fixture."]
 
 [[harness]]
-id = "native-backend"
-name = "Native backend / encoder observer specs"
-path = "tests/native/backend"
+id = "native-metal"
+name = "Native Metal 4 / DirectWire encoder specs"
+path = "tests/native/metal"
 kind = "native-unit"
 status = "implemented"
 cost_class = "compile-time-test-only"
@@ -48,16 +48,60 @@ release_default = "not-linked"
 requirements = ["R-TEST-0.8", "R-TEST-0.10", "R-TEST-0.11", "R-TEST-14.20"]
 meson_targets = [
   "dxmt9-direct-wire-metal-oracle-spec",
-  "dxmt9-direct-wire-metal-oracle-metal4-spec",
+  "dxmt9-pass-lowering-differential-oracle-spec",
   "dxmt9-wave5-metal-hw-opt-prop-spec",
   "dxmt9-wave6-metal4-backend-prop-spec",
 ]
 evidence = [
-  "tests/native/backend/direct_wire_metal_oracle_spec.mm",
-  "tests/native/backend/wave5_metal_hw_opt_prop_spec.mm",
-  "tests/native/backend/wave6_metal4_backend_prop_spec.mm",
+  "tests/native/metal/direct_wire_metal_oracle_spec.mm",
+  "tests/native/metal/wave5_metal_hw_opt_prop_spec.mm",
+  "tests/native/metal/wave6_metal4_backend_prop_spec.mm",
 ]
 next = ["Maintain Metal 4 and Conservative/TBDR pass-lowering parity coverage as new backend features land."]
+
+[[harness]]
+id = "native-resources"
+name = "Native resource pool, MTLHeap, and UMA upload specs"
+path = "tests/native/resources"
+kind = "native-unit"
+status = "implemented"
+cost_class = "compile-time-test-only"
+release_default = "not-linked"
+requirements = ["R-TEST-0.10", "R-BACK-48.1"]
+meson_targets = [
+  "dxmt9-resource-lifetime-spec",
+  "dxmt9-zero-copy-uma-ring-prop-spec",
+  "dxmt9-buffer-read-proof-spec",
+]
+evidence = [
+  "tests/native/resources/resource_lifetime_spec.cpp",
+  "tests/native/resources/zero_copy_uma_ring_prop_spec.mm",
+  "tests/native/resources/buffer_read_proof_spec.cpp",
+]
+next = ["Keep resource lifetime, UMA managed lock rotation, and heap pooling stress in sync with TLA+ models."]
+
+[[harness]]
+id = "native-observability"
+name = "Native Perfetto tracing and observation specs"
+path = "tests/native/observability"
+kind = "native-unit"
+status = "implemented"
+cost_class = "compile-time-test-only"
+release_default = "not-linked"
+requirements = ["R-HARN-TRACE-9.4", "R-HARN-TRACE-10.3"]
+meson_targets = [
+  "dxmt9-tracing-lifecycle-spec",
+  "dxmt9-tracing-concurrency-spec",
+  "dxmt9-tracing-gpu-retirement-spec",
+  "dxmt9-tracing-production-capture",
+]
+evidence = [
+  "tests/native/observability/tracing_lifecycle_spec.cpp",
+  "tests/native/observability/tracing_concurrency_spec.cpp",
+  "tests/native/observability/tracing_gpu_retirement_spec.cpp",
+  "tests/native/observability/tracing_production_capture_spec.mm",
+]
+next = ["Keep TLA+ session/GPU-retirement bindings locked to native transition truth-table specs."]
 
 [[harness]]
 id = "native-bridge"
@@ -76,16 +120,37 @@ requirements = [
 meson_targets = [
   "dxmt9-bridge-marshalling-value-spec",
   "dxmt9-chunk-record-validation-spec",
-  "dxmt9-pe-chunk-record-value-spec",
+  "dxmt9-direct-wire-ingress-spec",
   "dxmt9-wave4-pe-ring-warm-pin-prop-spec",
 ]
 evidence = [
   "tests/native/bridge/bridge_marshalling_value_spec.cpp",
   "tests/native/bridge/chunk_record_validation_spec.cpp",
-  "tests/native/bridge/pe_chunk_record_value_spec.cpp",
+  "tests/native/bridge/direct_wire_ingress_spec.cpp",
   "tests/native/bridge/wave4_pe_ring_warm_pin_prop_spec.cpp",
 ]
 next = ["Keep typed canonical assertions before and after every bridge boundary."]
+
+[[harness]]
+id = "native-pe"
+name = "Native PE recorder and StateBlock specs"
+path = "tests/native/pe"
+kind = "native-unit"
+status = "implemented"
+cost_class = "compile-time-test-only"
+release_default = "not-linked"
+requirements = ["R-TEST-0.6", "R-TEST-0.10", "R-VERIF-6.6"]
+meson_targets = [
+  "dxmt9-pe-commit-transition-spec",
+  "dxmt9-pe-recorder-fault-matrix-spec",
+  "dxmt9-pe-stateblock-category-spec",
+]
+evidence = [
+  "tests/native/pe/pe_commit_transition_spec.cpp",
+  "tests/native/pe/pe_recorder_fault_matrix_spec.cpp",
+  "tests/native/pe/pe_stateblock_category_spec.cpp",
+]
+next = ["Keep PE transition algebra and fault-matrix rollback specs aligned with TLA+ models."]
 
 [[harness]]
 id = "shader-runner"
