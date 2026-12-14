@@ -5,6 +5,7 @@
 #include "shader/dxmt9_draw_state.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "metal/dxmt9_metal4_backend.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_runtime_abi.hpp"
 #include "shader/dxmt9_shader_runtime_msl.hpp"
@@ -275,18 +276,16 @@ void testStage3AScalarSfuAndDirectAirGpuLoad() {
           dispatch_data_create(air->metallibBytes.data(), air->metallibBytes.size(),
                                dispatch_get_main_queue(), DISPATCH_DATA_DESTRUCTOR_DEFAULT);
       NSError* err = nil;
-      id<MTLLibrary> lib = [dev newLibraryWithData:data error:&err];
+      auto lib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:data error:&err]);
       dispatch_release(data);
       if (!lib || err) {
         std::fprintf(stderr, "Metal AIR load failed (%s): %s\n", label,
                      err ? err.localizedDescription.UTF8String : "nil library");
         std::exit(1);
       }
-      id<MTLFunction> fn =
-          [lib newFunctionWithName:[NSString stringWithUTF8String:air->entryName.c_str()]];
-      require(fn != nil, label);
-      [fn release];
-      [lib release];
+      auto fn = dxmt9::metal_direct::adoptObjC(
+          [lib.get() newFunctionWithName:[NSString stringWithUTF8String:air->entryName.c_str()]]);
+      require(static_cast<bool>(fn), label);
     };
 
     const std::vector<u32> vsWords = {
@@ -563,21 +562,22 @@ fragment float4 fs_consumer_tile(float4 srcTile [[color(1)]]) {
 )";
 
       NSError* err = nil;
-      id<MTLLibrary> lib = [dev newLibraryWithSource:mslSrc options:nil error:&err];
-      require(lib != nil && err == nil, "Metal 4 subpass oracle shader compile failed");
+      auto lib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithSource:mslSrc
+                                                                  options:nil
+                                                                    error:&err]);
+      require(lib && err == nil, "Metal 4 subpass oracle shader compile failed");
 
-      id<MTL4Compiler> compiler =
-          [dev newCompilerWithDescriptor:[[MTL4CompilerDescriptor new] autorelease] error:&err];
-      require(compiler != nil && err == nil, "MTL4Compiler creation failed");
+      auto compiler = dxmt9::metal_direct::adoptObjC(
+          [dev newCompilerWithDescriptor:[[MTL4CompilerDescriptor new] autorelease] error:&err]);
+      require(compiler && err == nil, "MTL4Compiler creation failed");
 
-      auto makePso4 = [&](NSString* fsName, bool inheritedMap,
-                          bool twoAttachments) -> id<MTLRenderPipelineState> {
+      auto makePso4 = [&](NSString* fsName, bool inheritedMap, bool twoAttachments) {
         MTL4RenderPipelineDescriptor* pso4 = [[MTL4RenderPipelineDescriptor new] autorelease];
         MTL4LibraryFunctionDescriptor* vsFd = [[MTL4LibraryFunctionDescriptor new] autorelease];
-        vsFd.library = lib;
+        vsFd.library = lib.get();
         vsFd.name = @"vs_fullscreen";
         MTL4LibraryFunctionDescriptor* fsFd = [[MTL4LibraryFunctionDescriptor new] autorelease];
-        fsFd.library = lib;
+        fsFd.library = lib.get();
         fsFd.name = fsName;
         pso4.vertexFunctionDescriptor = vsFd;
         pso4.fragmentFunctionDescriptor = fsFd;
@@ -589,9 +589,10 @@ fragment float4 fs_consumer_tile(float4 srcTile [[color(1)]]) {
                                                                           inheritedMap),
                 "setPipelineColorAttachmentMappingInherited failed");
         NSError* pErr = nil;
-        id<MTLRenderPipelineState> pso = [compiler newRenderPipelineStateWithDescriptor:pso4
-                                                                    compilerTaskOptions:nil
-                                                                                  error:&pErr];
+        auto pso = dxmt9::metal_direct::adoptObjC([compiler.get()
+            newRenderPipelineStateWithDescriptor:pso4
+                             compilerTaskOptions:nil
+                                           error:&pErr]);
         if (!pso || pErr) {
           std::fprintf(stderr, "MTL4 PSO creation failed (%s): %s\n", fsName.UTF8String,
                        pErr ? pErr.localizedDescription.UTF8String : "nil");
@@ -600,10 +601,10 @@ fragment float4 fs_consumer_tile(float4 srcTile [[color(1)]]) {
         return pso;
       };
 
-      id<MTLRenderPipelineState> psoProdRef = makePso4(@"fs_producer", false, false);
-      id<MTLRenderPipelineState> psoConsRef = makePso4(@"fs_consumer_dram", false, false);
-      id<MTLRenderPipelineState> psoProdFused = makePso4(@"fs_producer", true, true);
-      id<MTLRenderPipelineState> psoConsFused = makePso4(@"fs_consumer_tile", true, true);
+      auto psoProdRef = makePso4(@"fs_producer", false, false);
+      auto psoConsRef = makePso4(@"fs_consumer_dram", false, false);
+      auto psoProdFused = makePso4(@"fs_producer", true, true);
+      auto psoConsFused = makePso4(@"fs_consumer_tile", true, true);
 
       constexpr NSUInteger kW = 64;
       constexpr NSUInteger kH = 64;
@@ -615,58 +616,60 @@ fragment float4 fs_consumer_tile(float4 srcTile [[color(1)]]) {
       td.storageMode = MTLStorageModeShared;
       td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
 
-      id<MTLTexture> texInterRef = [dev newTextureWithDescriptor:td];
-      id<MTLTexture> texOutRef = [dev newTextureWithDescriptor:td];
-      id<MTLTexture> texInterFused = [dev newTextureWithDescriptor:td];
-      id<MTLTexture> texOutFused = [dev newTextureWithDescriptor:td];
+      auto texInterRef = dxmt9::metal_direct::adoptObjC([dev newTextureWithDescriptor:td]);
+      auto texOutRef = dxmt9::metal_direct::adoptObjC([dev newTextureWithDescriptor:td]);
+      auto texInterFused = dxmt9::metal_direct::adoptObjC([dev newTextureWithDescriptor:td]);
+      auto texOutFused = dxmt9::metal_direct::adoptObjC([dev newTextureWithDescriptor:td]);
 
-      id<MTL4CommandQueue> q4 = [dev newMTL4CommandQueue];
-      id<MTL4CommandAllocator> alloc = [dev newCommandAllocator];
-      id<MTL4CommandBuffer> cb4 = [dev newCommandBuffer];
+      auto q4 = dxmt9::metal_direct::adoptObjC([dev newMTL4CommandQueue]);
+      auto alloc = dxmt9::metal_direct::adoptObjC([dev newCommandAllocator]);
+      auto cb4 = dxmt9::metal_direct::adoptObjC([dev newCommandBuffer]);
       MTL4ArgumentTableDescriptor* atd = [[MTL4ArgumentTableDescriptor new] autorelease];
       atd.maxTextureBindCount = 1;
-      id<MTL4ArgumentTable> fsTable = [dev newArgumentTableWithDescriptor:atd error:&err];
+      auto fsTable = dxmt9::metal_direct::adoptObjC([dev newArgumentTableWithDescriptor:atd
+                                                                                  error:&err]);
       require(q4 && alloc && cb4 && fsTable && !err, "Metal 4 queue/table init failed");
 
       MTLResidencySetDescriptor* rsd = [[MTLResidencySetDescriptor new] autorelease];
       rsd.initialCapacity = 8;
-      id<MTLResidencySet> resSet = [dev newResidencySetWithDescriptor:rsd error:&err];
-      require(resSet != nil && !err, "ResidencySet creation failed");
-      [resSet addAllocation:texInterRef];
-      [resSet addAllocation:texOutRef];
-      [resSet addAllocation:texInterFused];
-      [resSet addAllocation:texOutFused];
-      [resSet commit];
-      [q4 addResidencySet:resSet];
+      auto resSet = dxmt9::metal_direct::adoptObjC([dev newResidencySetWithDescriptor:rsd
+                                                                                error:&err]);
+      require(resSet && !err, "ResidencySet creation failed");
+      [resSet.get() addAllocation:texInterRef.get()];
+      [resSet.get() addAllocation:texOutRef.get()];
+      [resSet.get() addAllocation:texInterFused.get()];
+      [resSet.get() addAllocation:texOutFused.get()];
+      [resSet.get() commit];
+      [q4.get() addResidencySet:resSet.get()];
 
-      id<MTLSharedEvent> doneEv = [dev newSharedEvent];
-      require(doneEv != nil, "MTLSharedEvent creation failed");
+      auto doneEv = dxmt9::metal_direct::adoptObjC([dev newSharedEvent]);
+      require(static_cast<bool>(doneEv), "MTLSharedEvent creation failed");
 
-      [cb4 beginCommandBufferWithAllocator:alloc];
-      [cb4 useResidencySet:resSet];
+      [cb4.get() beginCommandBufferWithAllocator:alloc.get()];
+      [cb4.get() useResidencySet:resSet.get()];
 
       // --- Reference: 2 separate DRAM render passes ---
       {
         MTL4RenderPassDescriptor* rp0 = [[MTL4RenderPassDescriptor new] autorelease];
-        rp0.colorAttachments[0].texture = texInterRef;
+        rp0.colorAttachments[0].texture = texInterRef.get();
         rp0.colorAttachments[0].loadAction = MTLLoadActionClear;
         rp0.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTL4RenderCommandEncoder> enc0 = [cb4 renderCommandEncoderWithDescriptor:rp0];
-        [enc0 setRenderPipelineState:psoProdRef];
+        id<MTL4RenderCommandEncoder> enc0 = [cb4.get() renderCommandEncoderWithDescriptor:rp0];
+        [enc0 setRenderPipelineState:psoProdRef.get()];
         [enc0 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [enc0 endEncoding];
 
         MTL4RenderPassDescriptor* rp1 = [[MTL4RenderPassDescriptor new] autorelease];
-        rp1.colorAttachments[0].texture = texOutRef;
+        rp1.colorAttachments[0].texture = texOutRef.get();
         rp1.colorAttachments[0].loadAction = MTLLoadActionClear;
         rp1.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTL4RenderCommandEncoder> enc1 = [cb4 renderCommandEncoderWithDescriptor:rp1];
+        id<MTL4RenderCommandEncoder> enc1 = [cb4.get() renderCommandEncoderWithDescriptor:rp1];
         [enc1 barrierAfterQueueStages:MTLStageFragment
                          beforeStages:MTLStageFragment
                     visibilityOptions:MTL4VisibilityOptionDevice];
-        [fsTable setTexture:texInterRef.gpuResourceID atIndex:0];
-        [enc1 setArgumentTable:fsTable atStages:MTLRenderStageFragment];
-        [enc1 setRenderPipelineState:psoConsRef];
+        [fsTable.get() setTexture:texInterRef.get().gpuResourceID atIndex:0];
+        [enc1 setArgumentTable:fsTable.get() atStages:MTLRenderStageFragment];
+        [enc1 setRenderPipelineState:psoConsRef.get()];
         [enc1 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [enc1 endEncoding];
       }
@@ -678,48 +681,49 @@ fragment float4 fs_consumer_tile(float4 srcTile [[color(1)]]) {
                                                                           true),
                 "setRenderPassSupportColorAttachmentMapping failed");
         // Physical slot 0: intermediate RT, NEVER stored to DRAM (MTLStoreActionDontCare)!
-        rpFused.colorAttachments[0].texture = texInterFused;
+        rpFused.colorAttachments[0].texture = texInterFused.get();
         rpFused.colorAttachments[0].loadAction = MTLLoadActionClear;
         rpFused.colorAttachments[0].storeAction = MTLStoreActionDontCare;
         // Physical slot 1: final output RT.
-        rpFused.colorAttachments[1].texture = texOutFused;
+        rpFused.colorAttachments[1].texture = texOutFused.get();
         rpFused.colorAttachments[1].loadAction = MTLLoadActionClear;
         rpFused.colorAttachments[1].storeAction = MTLStoreActionStore;
 
-        id<MTL4RenderCommandEncoder> encFused = [cb4 renderCommandEncoderWithDescriptor:rpFused];
+        id<MTL4RenderCommandEncoder> encFused =
+            [cb4.get() renderCommandEncoderWithDescriptor:rpFused];
         // Subpass 0 (producer): logical 0 -> physical 0 (from goodPlan)
         require(dxmt9::metal4::applyColorAttachmentMap((__bridge void*)encFused,
                                                        goodPlan.logicalToPhysical[0], 8u),
                 "applyColorAttachmentMap (subpass 0) failed");
-        [encFused setRenderPipelineState:psoProdFused];
+        [encFused setRenderPipelineState:psoProdFused.get()];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
         // Subpass 1 (consumer): logical 0 (out) -> physical 1, logical 1 ([[color(1)]] tile read) -> physical 0
         require(dxmt9::metal4::applyColorAttachmentMap((__bridge void*)encFused,
                                                        goodPlan.logicalToPhysical[1], 8u),
                 "applyColorAttachmentMap (subpass 1) failed");
-        [encFused setRenderPipelineState:psoConsFused];
+        [encFused setRenderPipelineState:psoConsFused.get()];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [encFused endEncoding];
       }
 
-      [cb4 endCommandBuffer];
-      id<MTL4CommandBuffer> cbs[1] = {cb4};
-      [q4 commit:cbs count:1];
-      [q4 signalEvent:doneEv value:1];
-      require([doneEv waitUntilSignaledValue:1 timeoutMS:5000],
+      [cb4.get() endCommandBuffer];
+      id<MTL4CommandBuffer> cbs[1] = {cb4.get()};
+      [q4.get() commit:cbs count:1];
+      [q4.get() signalEvent:doneEv.get() value:1];
+      require([doneEv.get() waitUntilSignaledValue:1 timeoutMS:5000],
               "Metal 4 TBDR subpass fusion GPU oracle timed out");
 
       std::vector<std::uint32_t> refPixels(kW * kH, 0u);
       std::vector<std::uint32_t> fusedPixels(kW * kH, 0u);
-      [texOutRef getBytes:refPixels.data()
-              bytesPerRow:kW * 4u
-               fromRegion:MTLRegionMake2D(0, 0, kW, kH)
-              mipmapLevel:0];
-      [texOutFused getBytes:fusedPixels.data()
-                bytesPerRow:kW * 4u
-                 fromRegion:MTLRegionMake2D(0, 0, kW, kH)
-                mipmapLevel:0];
+      [texOutRef.get() getBytes:refPixels.data()
+                    bytesPerRow:kW * 4u
+                     fromRegion:MTLRegionMake2D(0, 0, kW, kH)
+                    mipmapLevel:0];
+      [texOutFused.get() getBytes:fusedPixels.data()
+                      bytesPerRow:kW * 4u
+                       fromRegion:MTLRegionMake2D(0, 0, kW, kH)
+                      mipmapLevel:0];
 
       std::size_t nonZeroCount = 0u;
       for (std::size_t idx = 0u; idx < kW * kH; ++idx) {
@@ -733,23 +737,7 @@ fragment float4 fs_consumer_tile(float4 srcTile [[color(1)]]) {
       }
       require(nonZeroCount == kW * kH, "oracle output must be non-trivial");
 
-      [q4 removeResidencySet:resSet];
-      [doneEv release];
-      [resSet release];
-      [fsTable release];
-      [cb4 release];
-      [alloc release];
-      [q4 release];
-      [texOutFused release];
-      [texInterFused release];
-      [texOutRef release];
-      [texInterRef release];
-      [psoConsFused release];
-      [psoProdFused release];
-      [psoConsRef release];
-      [psoProdRef release];
-      [compiler release];
-      [lib release];
+      [q4.get() removeResidencySet:resSet.get()];
     }
   }
 }

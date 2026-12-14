@@ -647,14 +647,13 @@ void testSuite5PersistentArgTableShadow() {
 }
 
 void testSuite6AllocatorWaitNoAbBaDeadlock() {
-  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
   if (!dev) {
     return;
   }
   dxmt9::metal_base::MtlDeviceRef wmtDev{
-      static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)dev))};
+      static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)dev.get()))};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
-    [dev release];
     return;
   }
   ResidencySetTracker residency;
@@ -696,19 +695,17 @@ void testSuite6AllocatorWaitNoAbBaDeadlock() {
         "waitUntilIdle must drain all Suite 6 onComplete callbacks");
   m4.reset();
   residency.shutdown();
-  [dev release];
   std::printf("PASS: wave6-suite6-allocator-wait-no-abba-deadlock (%u CBs)\n", kBurst);
 }
 
 void testSuite7ResidencySetDeferredRetirement() {
-  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
   if (!dev) {
     std::printf("SKIP: wave6-suite7 (no Metal device)\n");
     return;
   }
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev.get())};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
-    [dev release];
     std::printf("SKIP: wave6-suite7 (Metal 4 unsupported)\n");
     return;
   }
@@ -719,11 +716,11 @@ void testSuite7ResidencySetDeferredRetirement() {
     check(m4 != nullptr, "Metal4Context::create failed in Suite 7");
 
     constexpr std::size_t kBytes = 4096u;
-    id<MTLBuffer> dstBuf = [dev
+    auto dstBuf = dxmt9::metal_direct::adoptObjC([dev.get()
         newBufferWithLength:kBytes
-                    options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
-    check(dstBuf != nil, "dstBuf allocation failed in Suite 7");
-    const obj_handle_t dstH = reinterpret_cast<obj_handle_t>((__bridge void*)dstBuf);
+                    options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked]);
+    check(static_cast<bool>(dstBuf), "dstBuf allocation failed in Suite 7");
+    const obj_handle_t dstH = reinterpret_cast<obj_handle_t>((__bridge void*)dstBuf.get());
     residency.addAllocation(dstH);
     residency.commitIfDirty();
 
@@ -733,13 +730,14 @@ void testSuite7ResidencySetDeferredRetirement() {
     // Metal 4 GPU faults with kIOGPUCommandBufferCallbackErrorPageFault.
     constexpr std::uint32_t kIters = 32u;
     for (std::uint32_t iter = 0u; iter < kIters; ++iter) {
-      id<MTLBuffer> srcBuf = [dev newBufferWithLength:kBytes
-                                              options:MTLResourceStorageModeShared |
-                                                      MTLResourceHazardTrackingModeUntracked];
-      check(srcBuf != nil, "srcBuf allocation failed in Suite 7");
+      auto srcBuf = dxmt9::metal_direct::adoptObjC([dev.get()
+          newBufferWithLength:kBytes
+                      options:MTLResourceStorageModeShared |
+                              MTLResourceHazardTrackingModeUntracked]);
+      check(static_cast<bool>(srcBuf), "srcBuf allocation failed in Suite 7");
       const std::uint8_t pattern = static_cast<std::uint8_t>(0x30u + (iter & 0x3fu));
-      std::memset([srcBuf contents], pattern, kBytes);
-      const obj_handle_t srcH = reinterpret_cast<obj_handle_t>((__bridge void*)srcBuf);
+      std::memset([srcBuf.get() contents], pattern, kBytes);
+      const obj_handle_t srcH = reinterpret_cast<obj_handle_t>((__bridge void*)srcBuf.get());
       residency.addAllocation(srcH);
 
       auto rec = m4->beginCommandBuffer();
@@ -747,7 +745,11 @@ void testSuite7ResidencySetDeferredRetirement() {
       id<MTL4CommandBuffer> cb = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
       id<MTL4ComputeCommandEncoder> comp = [cb computeCommandEncoder];
       check(comp != nil, "computeCommandEncoder failed in Suite 7");
-      [comp copyFromBuffer:srcBuf sourceOffset:0 toBuffer:dstBuf destinationOffset:0 size:kBytes];
+      [comp copyFromBuffer:srcBuf.get()
+               sourceOffset:0
+                   toBuffer:dstBuf.get()
+          destinationOffset:0
+                       size:kBytes];
       [comp endEncoding];
 
       // Remove and drop our own ref BEFORE commitIfDirty() and commitCommandBuffer().
@@ -761,7 +763,7 @@ void testSuite7ResidencySetDeferredRetirement() {
         residency.addAllocation(srcH);
         residency.removeAllocation(srcH);
       }
-      [srcBuf release];
+      srcBuf.reset();
       residency.commitIfDirty();
 
       std::atomic<bool> cbOk{false};
@@ -775,7 +777,7 @@ void testSuite7ResidencySetDeferredRetirement() {
       m4->waitForSeq(seq);
       check(cbOk.load(std::memory_order_acquire),
             "Suite 7 GPU copy faulted after in-flight residency removal");
-      const auto* dstBytes = static_cast<const std::uint8_t*>([dstBuf contents]);
+      const auto* dstBytes = static_cast<const std::uint8_t*>([dstBuf.get() contents]);
       check(dstBytes[0] == pattern && dstBytes[kBytes - 1u] == pattern,
             "Suite 7 GPU copy output mismatch");
     }
@@ -786,7 +788,7 @@ void testSuite7ResidencySetDeferredRetirement() {
           "all deferred residency removals must drain once GPU is idle");
 
     residency.removeAllocation(dstH);
-    [dstBuf release];
+    dstBuf.reset();
     m4->waitUntilIdle();
     residency.commitIfDirty();
     check(residency.deferredRemovalCountForTest() == 0u,
@@ -795,19 +797,18 @@ void testSuite7ResidencySetDeferredRetirement() {
     m4.reset();
     residency.shutdown();
   }
-  [dev release];
   std::printf("PASS: wave6-suite7-residency-deferred-retirement (32 iters)\n");
 }
 
 void testSuite8SerializerFlushConcurrentCompileSafety() {
-  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
   if (!dev) {
     std::printf("SKIP: wave6-suite8 (no Metal device)\n");
     return;
   }
-  const dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  const dxmt9::metal_base::MtlDeviceRef wmtDev{
+      reinterpret_cast<obj_handle_t>((__bridge void*)dev.get())};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
-    [dev release];
     std::printf("SKIP: wave6-suite8 (Metal 4 unsupported)\n");
     return;
   }
@@ -879,20 +880,18 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
         "Suite 8 all 24 concurrent PSO compiles must succeed");
 
   (void)::unlink(archivePath.c_str());
-  [dev release];
   std::printf("PASS: wave6-suite8-serializer-flush-concurrent-compile (24 PSOs, %u flushes)\n",
               flushesOk.load(std::memory_order_relaxed));
 }
 
 void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
-  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
   if (!dev) {
     std::printf("SKIP: wave6-suite9 (no Metal device)\n");
     return;
   }
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev.get())};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
-    [dev release];
     std::printf("SKIP: wave6-suite9 (Metal 4 unsupported)\n");
     return;
   }
@@ -983,15 +982,17 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
   {
     ResidencySetTracker residency;
     residency.init(wmtDev);
-    std::vector<id<MTLBuffer>> staticBufs;
-    std::vector<id<MTLBuffer>> transBufs;
+    std::vector<dxmt9::metal_direct::ScopedObjC<id<MTLBuffer>>> staticBufs;
+    std::vector<dxmt9::metal_direct::ScopedObjC<id<MTLBuffer>>> transBufs;
     for (int i = 0; i < 12; ++i) {
-      staticBufs.push_back([dev newBufferWithLength:256
-                                            options:MTLResourceStorageModeShared |
-                                                    MTLResourceHazardTrackingModeUntracked]);
-      transBufs.push_back([dev newBufferWithLength:256
-                                           options:MTLResourceStorageModeShared |
-                                                   MTLResourceHazardTrackingModeUntracked]);
+      staticBufs.push_back(dxmt9::metal_direct::adoptObjC([dev.get()
+          newBufferWithLength:256
+                      options:MTLResourceStorageModeShared |
+                              MTLResourceHazardTrackingModeUntracked]));
+      transBufs.push_back(dxmt9::metal_direct::adoptObjC([dev.get()
+          newBufferWithLength:256
+                      options:MTLResourceStorageModeShared |
+                              MTLResourceHazardTrackingModeUntracked]));
     }
     std::atomic<bool> start{false};
     std::thread tStatic([&]() {
@@ -999,7 +1000,8 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
       }
       for (int iter = 0; iter < 300; ++iter) {
         for (int i = 0; i < 6; ++i) {
-          const obj_handle_t h = reinterpret_cast<obj_handle_t>((__bridge void*)staticBufs[i]);
+          const obj_handle_t h =
+              reinterpret_cast<obj_handle_t>((__bridge void*)staticBufs[i].get());
           residency.addAllocation(h);
           residency.removeAllocation(h);
         }
@@ -1012,7 +1014,7 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
       for (int iter = 0; iter < 300; ++iter) {
         ScopedResidencyPin pin(&residency);
         for (int i = 0; i < 12; ++i) {  // > 8 inline capacity exercises overflow vector too!
-          pin.pin(reinterpret_cast<obj_handle_t>((__bridge void*)transBufs[i]));
+          pin.pin(reinterpret_cast<obj_handle_t>((__bridge void*)transBufs[i].get()));
         }
         residency.commitIfDirty();
       }
@@ -1025,10 +1027,6 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
     check(residency.deferredRemovalCountForTest() == 0u,
           "Suite 9 all split-lock deferred removals must retire cleanly");
     residency.shutdown();
-    for (id<MTLBuffer> b : staticBufs)
-      [b release];
-    for (id<MTLBuffer> b : transBufs)
-      [b release];
   }
 
   // 3) 72-CB burst (>64 pooled feedback slots) POD CommitCompletionCallback stress!
@@ -1058,7 +1056,6 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
     residency.shutdown();
   }
 
-  [dev release];
   std::printf(
       "PASS: wave6-suite9-gpu-zero-init-clear-residency-split-and-pod-completion-pool (72 CBs)\n");
 }
@@ -1071,22 +1068,21 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
 //  4) FlatEntryTable ResidencySetTracker tombstone/rehash stress +
 //     multi-threaded HeapManager concurrent alloc/release/retire safety.
 void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
-  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  check(dev != nil, "MTLCreateSystemDefaultDevice returned nil");
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
+  check(static_cast<bool>(dev), "MTLCreateSystemDefaultDevice returned nil");
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev.get())};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
-    [dev release];
     return;
   }
 
   // 1) Zero-Copy UMA D3DPOOL_MANAGED lock/rotate/preserve + non-epoch NOOVERWRITE.
   {
     resources::Pool pool;
-    pool.setHasUnifiedMemory([dev hasUnifiedMemory] != NO);
+    pool.setHasUnifiedMemory([dev.get() hasUnifiedMemory] != NO);
     ResidencySetTracker residency;
     residency.init(wmtDev);
     pool.setResidencySet(&residency);
-    pool.heapManager().init(wmtDev, [dev hasUnifiedMemory] != NO, &residency);
+    pool.heapManager().init(wmtDev, [dev.get() hasUnifiedMemory] != NO, &residency);
 
     core::BufferDesc managedDesc{};
     managedDesc.size = 8192u;
@@ -1223,7 +1219,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     ResidencySetTracker residency;
     residency.init(wmtDev);
     resources::HeapManager hm;
-    hm.init(wmtDev, [dev hasUnifiedMemory] != NO, &residency);
+    hm.init(wmtDev, [dev.get() hasUnifiedMemory] != NO, &residency);
 
     std::atomic<bool> stopRetire{false};
     std::atomic<std::uint64_t> retiredSeq{0u};
@@ -1254,7 +1250,6 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     residency.shutdown();
   }
 
-  [dev release];
   std::printf(
       "PASS: wave6-suite10-zero-copy-managed-uma-direct-handoff-flat-residency-and-heap-mt\n");
 }
@@ -1268,11 +1263,10 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
 //  4) Multi-threaded SPSC DirectEncodeQueue burst (256 wire chunks) + lookahead + waitDrained.
 //  5) MTL4CounterHeap stage-boundary trace emission smoke check.
 void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
-  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  check(dev != nil, "MTLCreateSystemDefaultDevice returned nil");
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
+  check(static_cast<bool>(dev), "MTLCreateSystemDefaultDevice returned nil");
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev.get())};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
-    [dev release];
     return;
   }
 
@@ -1306,11 +1300,11 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
   // 2) < 4 KiB (128 B) D3DPOOL_MANAGED buffer Zero-Copy UMA + busy partial rotate.
   {
     resources::Pool pool;
-    pool.setHasUnifiedMemory([dev hasUnifiedMemory] != NO);
+    pool.setHasUnifiedMemory([dev.get() hasUnifiedMemory] != NO);
     ResidencySetTracker residency;
     residency.init(wmtDev);
     pool.setResidencySet(&residency);
-    pool.heapManager().init(wmtDev, [dev hasUnifiedMemory] != NO, &residency);
+    pool.heapManager().init(wmtDev, [dev.get() hasUnifiedMemory] != NO, &residency);
 
     core::BufferDesc tinyDesc{};
     tinyDesc.size = 128u;
@@ -1452,7 +1446,6 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
     tracing::record_gpu_stage_boundary_sample(1u, 42u, 7u, 1u, 1000u, 2000u, false);
   }
 
-  [dev release];
   std::printf("PASS: wave6-suite11-phase1-commit-opts-pool-tiny-uma-paged-arena-and-spsc-queue\n");
 }
 

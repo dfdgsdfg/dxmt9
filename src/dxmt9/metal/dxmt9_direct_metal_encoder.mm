@@ -488,7 +488,7 @@ MetalDirectBackendOps::PrefixFailLatch* MetalDirectBackendOps::acquirePrefixFail
     }
   }
   if (!latch) {
-    latch = new PrefixFailLatch{};
+    latch = std::make_unique<PrefixFailLatch>().release();
     latch->poolIndex = -1;
   }
   latch->failed.store(false, std::memory_order_relaxed);
@@ -512,7 +512,7 @@ void MetalDirectBackendOps::releasePrefixFailLatch(PrefixFailLatch* latch) noexc
     prefixFailLatchFreeMask_.fetch_or(1ull << static_cast<unsigned>(idx),
                                       std::memory_order_release);
   } else {
-    delete latch;
+    std::unique_ptr<PrefixFailLatch>{latch};
   }
 }
 
@@ -531,7 +531,7 @@ MetalDirectBackendOps::CbCompletionPayload* MetalDirectBackendOps::acquireCbComp
     }
   }
   if (!p) {
-    p = new CbCompletionPayload{};
+    p = std::make_unique<CbCompletionPayload>().release();
     p->poolIndex = -1;
   }
   p->owner = this;
@@ -607,7 +607,7 @@ void MetalDirectBackendOps::releaseCbCompletionPayload(CbCompletionPayload* p) n
   if (idx >= 0 && static_cast<std::size_t>(idx) < kCbCompletionPoolSize) {
     cbCompletionFreeMask_.fetch_or(1ull << static_cast<unsigned>(idx), std::memory_order_release);
   } else {
-    delete p;
+    std::unique_ptr<CbCompletionPayload>{p};
   }
 }
 

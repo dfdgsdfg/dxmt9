@@ -231,7 +231,7 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
             )
 
     if (
-        rel.startswith("src/dxmt9/")
+        (rel.startswith("src/dxmt9/") or rel.startswith("tests/"))
         and not rel.startswith("src/dxmt9/metal_base/")
         and path.suffix in {".mm", ".m", ".hpp", ".h"}
     ):

@@ -8,6 +8,7 @@
 #include "provider/device_c_direct_wire_ingress.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "metal/dxmt9_command_queue.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 
 #include <algorithm>
 #include <array>
@@ -339,10 +340,10 @@ int main() {
   setenv("DXMT9_PERF_COUNTERS", "1", 1);
   try {
     @autoreleasepool {
-      id<MTLDevice> metal = MTLCreateSystemDefaultDevice();
+      auto metal = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
       if (!metal) return 77;
-      std::printf("Metal GPU: %s\n", metal.name.UTF8String);
-      [metal release];
+      std::printf("Metal GPU: %s\n", metal.get().name.UTF8String);
+      metal.reset();
       for (const char* name : {"DXMT9_CPU_READY_TAPE", "DXMT9_RENDER_TAPE_CAPTURE",
                                "DXMT9_TRACE_RENDER", "DXMT9_RENDER_PARTITION_MODE"})
         unsetenv(name);

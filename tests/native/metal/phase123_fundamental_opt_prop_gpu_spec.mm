@@ -11,6 +11,7 @@
 #include "metal/dxmt9_direct_wire_storage.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "metal/dxmt9_metal4_backend.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"
@@ -415,11 +416,9 @@ void testPhase2ShaderAndAirContracts() {
         dispatch_data_create(vsAir->metallibBytes.data(), vsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     NSError* err = nil;
-    id<MTLLibrary> vsLib = [dev newLibraryWithData:vsData error:&err];
+    auto vsLib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:vsData error:&err]);
     dispatch_release(vsData);
-    require(vsLib != nil && !err,
-            "Apple Silicon Metal must accept AIR 11-bank pointer-select metallib");
-    [vsLib release];
+    require(vsLib && !err, "Apple Silicon Metal must accept AIR 11-bank pointer-select metallib");
 
     // PS with 4 Fetch4 taps on sampler 0 (entry-block LICM).
     IrModule fsMod{};
@@ -482,10 +481,9 @@ void testPhase2ShaderAndAirContracts() {
         dispatch_data_create(fsAir->metallibBytes.data(), fsAir->metallibBytes.size(), nullptr,
                              DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     err = nil;
-    id<MTLLibrary> fsLib = [dev newLibraryWithData:fsData error:&err];
+    auto fsLib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:fsData error:&err]);
     dispatch_release(fsData);
-    require(fsLib != nil && !err, "Apple Silicon Metal must accept AIR Fetch4 LICM metallib");
-    [fsLib release];
+    require(fsLib && !err, "Apple Silicon Metal must accept AIR Fetch4 LICM metallib");
   }
 }
 
@@ -882,10 +880,10 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
 
       MTL4CompilerDescriptor* cd = [[MTL4CompilerDescriptor new] autorelease];
       NSError* err = nil;
-      id<MTL4Compiler> compiler = [dev newCompilerWithDescriptor:cd error:&err];
-      require(compiler != nil && !err, "MTL4Compiler init failed");
+      auto compiler = dxmt9::metal_direct::adoptObjC([dev newCompilerWithDescriptor:cd error:&err]);
+      require(compiler && !err, "MTL4Compiler init failed");
 
-      auto compileLib = [&](const std::string& src) -> id<MTLLibrary> {
+      auto compileLib = [&](const std::string& src) {
         MTLCompileOptions* opts = [[MTLCompileOptions new] autorelease];
         opts.languageVersion = MTLLanguageVersion3_2;
         MTL4LibraryDescriptor* ld = [[MTL4LibraryDescriptor new] autorelease];
@@ -894,7 +892,8 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
                                             encoding:NSUTF8StringEncoding] autorelease];
         ld.options = opts;
         NSError* lErr = nil;
-        id<MTLLibrary> lib = [compiler newLibraryWithDescriptor:ld error:&lErr];
+        auto lib = dxmt9::metal_direct::adoptObjC([compiler.get() newLibraryWithDescriptor:ld
+                                                                                     error:&lErr]);
         if (!lib || lErr) {
           std::fprintf(stderr, "Translated MSL compile error: %s\n%s\n",
                        lErr ? lErr.localizedDescription.UTF8String : "nil", src.c_str());
@@ -903,15 +902,14 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
         return lib;
       };
 
-      id<MTLLibrary> prodLib = compileLib(prodSrc);
-      id<MTLLibrary> dramFsLib = compileLib(dramFsMsl);
-      id<MTLLibrary> fusedFsLib = compileLib(fusedFsMsl);
+      auto prodLib = compileLib(prodSrc);
+      auto dramFsLib = compileLib(dramFsMsl);
+      auto fusedFsLib = compileLib(fusedFsMsl);
 
-      auto makePso = [&](id<MTLLibrary> fsLib, NSString* fsName, bool twoAttach,
-                         bool inherited) -> id<MTLRenderPipelineState> {
+      auto makePso = [&](id<MTLLibrary> fsLib, NSString* fsName, bool twoAttach, bool inherited) {
         MTL4RenderPipelineDescriptor* pso4 = [[MTL4RenderPipelineDescriptor new] autorelease];
         MTL4LibraryFunctionDescriptor* vfd = [[MTL4LibraryFunctionDescriptor new] autorelease];
-        vfd.library = prodLib;
+        vfd.library = prodLib.get();
         vfd.name = @"dxmt9_fsq_vs";
         MTL4LibraryFunctionDescriptor* ffd = [[MTL4LibraryFunctionDescriptor new] autorelease];
         ffd.library = fsLib;
@@ -925,9 +923,10 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
         require(metal4::setPipelineColorAttachmentMappingInherited((__bridge void*)pso4, inherited),
                 "setPipelineColorAttachmentMappingInherited failed");
         NSError* pErr = nil;
-        id<MTLRenderPipelineState> pso = [compiler newRenderPipelineStateWithDescriptor:pso4
-                                                                    compilerTaskOptions:nil
-                                                                                  error:&pErr];
+        auto pso = dxmt9::metal_direct::adoptObjC([compiler.get()
+            newRenderPipelineStateWithDescriptor:pso4
+                             compilerTaskOptions:nil
+                                           error:&pErr]);
         if (!pso || pErr) {
           std::fprintf(stderr, "MTL4 PSO error (%s): %s\n", fsName.UTF8String,
                        pErr ? pErr.localizedDescription.UTF8String : "nil");
@@ -936,10 +935,10 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
         return pso;
       };
 
-      id<MTLRenderPipelineState> psoProdRef = makePso(prodLib, @"dxmt9_prod_fs", false, false);
-      id<MTLRenderPipelineState> psoConsDram = makePso(dramFsLib, @"dxmt9_fs", false, false);
-      id<MTLRenderPipelineState> psoProdFused = makePso(prodLib, @"dxmt9_prod_fs", true, true);
-      id<MTLRenderPipelineState> psoConsFused = makePso(fusedFsLib, @"dxmt9_fs", true, true);
+      auto psoProdRef = makePso(prodLib.get(), @"dxmt9_prod_fs", false, false);
+      auto psoConsDram = makePso(dramFsLib.get(), @"dxmt9_fs", false, false);
+      auto psoProdFused = makePso(prodLib.get(), @"dxmt9_prod_fs", true, true);
+      auto psoConsFused = makePso(fusedFsLib.get(), @"dxmt9_fs", true, true);
 
       constexpr NSUInteger kW = 64;
       constexpr NSUInteger kH = 64;
@@ -951,25 +950,28 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
       td.storageMode = MTLStorageModeShared;
       td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
 
-      id<MTLTexture> texInterRef = [dev newTextureWithDescriptor:td];
-      id<MTLTexture> texOutRef = [dev newTextureWithDescriptor:td];
-      id<MTLTexture> texInterFused = [dev newTextureWithDescriptor:td];
-      id<MTLTexture> texOutFused = [dev newTextureWithDescriptor:td];
+      auto texInterRef = dxmt9::metal_direct::adoptObjC([dev newTextureWithDescriptor:td]);
+      auto texOutRef = dxmt9::metal_direct::adoptObjC([dev newTextureWithDescriptor:td]);
+      auto texInterFused = dxmt9::metal_direct::adoptObjC([dev newTextureWithDescriptor:td]);
+      auto texOutFused = dxmt9::metal_direct::adoptObjC([dev newTextureWithDescriptor:td]);
 
       // PsConsts buffer (slot 0): c0 = (0.25, 0.125, 0.375, 0.0)
       const NSUInteger psConstsBytes = 4096u;
-      id<MTLBuffer> psConstsBuf = [dev newBufferWithLength:psConstsBytes
-                                                   options:MTLResourceStorageModeShared];
-      std::memset(psConstsBuf.contents, 0, psConstsBytes);
-      float* c0 = static_cast<float*>(psConstsBuf.contents);
+      auto psConstsBuf =
+          dxmt9::metal_direct::adoptObjC([dev newBufferWithLength:psConstsBytes
+                                                          options:MTLResourceStorageModeShared]);
+      std::memset(psConstsBuf.get().contents, 0, psConstsBytes);
+      float* c0 = static_cast<float*>(psConstsBuf.get().contents);
       c0[0] = 0.25f;
       c0[1] = 0.125f;
       c0[2] = 0.375f;
       c0[3] = 0.0f;
 
       // FsVolatile buffer (slot 5): zeroed
-      id<MTLBuffer> fsVolBuf = [dev newBufferWithLength:64u options:MTLResourceStorageModeShared];
-      std::memset(fsVolBuf.contents, 0, 64u);
+      auto fsVolBuf =
+          dxmt9::metal_direct::adoptObjC([dev newBufferWithLength:64u
+                                                          options:MTLResourceStorageModeShared]);
+      std::memset(fsVolBuf.get().contents, 0, 64u);
 
       MTLSamplerDescriptor* sd = [[MTLSamplerDescriptor new] autorelease];
       sd.minFilter = MTLSamplerMinMagFilterNearest;
@@ -977,62 +979,65 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
       sd.sAddressMode = MTLSamplerAddressModeClampToEdge;
       sd.tAddressMode = MTLSamplerAddressModeClampToEdge;
       sd.supportArgumentBuffers = YES;
-      id<MTLSamplerState> samp0 = [dev newSamplerStateWithDescriptor:sd];
+      auto samp0 = dxmt9::metal_direct::adoptObjC([dev newSamplerStateWithDescriptor:sd]);
 
-      id<MTL4CommandQueue> q4 = [dev newMTL4CommandQueue];
-      id<MTL4CommandAllocator> alloc = [dev newCommandAllocator];
-      id<MTL4CommandBuffer> cb4 = [dev newCommandBuffer];
+      auto q4 = dxmt9::metal_direct::adoptObjC([dev newMTL4CommandQueue]);
+      auto alloc = dxmt9::metal_direct::adoptObjC([dev newCommandAllocator]);
+      auto cb4 = dxmt9::metal_direct::adoptObjC([dev newCommandBuffer]);
       MTL4ArgumentTableDescriptor* atd = [[MTL4ArgumentTableDescriptor new] autorelease];
       atd.maxBufferBindCount = 8;
       atd.maxTextureBindCount = 4;
       atd.maxSamplerStateBindCount = 4;
-      id<MTL4ArgumentTable> fsTableDram = [dev newArgumentTableWithDescriptor:atd error:&err];
-      id<MTL4ArgumentTable> fsTableFused = [dev newArgumentTableWithDescriptor:atd error:&err];
+      auto fsTableDram = dxmt9::metal_direct::adoptObjC([dev newArgumentTableWithDescriptor:atd
+                                                                                      error:&err]);
+      auto fsTableFused = dxmt9::metal_direct::adoptObjC([dev newArgumentTableWithDescriptor:atd
+                                                                                       error:&err]);
       require(q4 && alloc && cb4 && fsTableDram && fsTableFused && !err,
               "Metal 4 queue/tables init failed");
 
       MTLResidencySetDescriptor* rsd = [[MTLResidencySetDescriptor new] autorelease];
       rsd.initialCapacity = 16;
-      id<MTLResidencySet> resSet = [dev newResidencySetWithDescriptor:rsd error:&err];
-      require(resSet != nil && !err, "ResidencySet init failed");
-      [resSet addAllocation:texInterRef];
-      [resSet addAllocation:texOutRef];
-      [resSet addAllocation:texInterFused];
-      [resSet addAllocation:texOutFused];
-      [resSet addAllocation:psConstsBuf];
-      [resSet addAllocation:fsVolBuf];
-      [resSet commit];
-      [q4 addResidencySet:resSet];
+      auto resSet = dxmt9::metal_direct::adoptObjC([dev newResidencySetWithDescriptor:rsd
+                                                                                error:&err]);
+      require(resSet && !err, "ResidencySet init failed");
+      [resSet.get() addAllocation:texInterRef.get()];
+      [resSet.get() addAllocation:texOutRef.get()];
+      [resSet.get() addAllocation:texInterFused.get()];
+      [resSet.get() addAllocation:texOutFused.get()];
+      [resSet.get() addAllocation:psConstsBuf.get()];
+      [resSet.get() addAllocation:fsVolBuf.get()];
+      [resSet.get() commit];
+      [q4.get() addResidencySet:resSet.get()];
 
-      id<MTLSharedEvent> doneEv = [dev newSharedEvent];
-      [cb4 beginCommandBufferWithAllocator:alloc];
-      [cb4 useResidencySet:resSet];
+      auto doneEv = dxmt9::metal_direct::adoptObjC([dev newSharedEvent]);
+      [cb4.get() beginCommandBufferWithAllocator:alloc.get()];
+      [cb4.get() useResidencySet:resSet.get()];
 
       // --- Reference: 2 DRAM render passes using translated DRAM PS ---
       {
         MTL4RenderPassDescriptor* rp0 = [[MTL4RenderPassDescriptor new] autorelease];
-        rp0.colorAttachments[0].texture = texInterRef;
+        rp0.colorAttachments[0].texture = texInterRef.get();
         rp0.colorAttachments[0].loadAction = MTLLoadActionClear;
         rp0.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTL4RenderCommandEncoder> enc0 = [cb4 renderCommandEncoderWithDescriptor:rp0];
-        [enc0 setRenderPipelineState:psoProdRef];
+        id<MTL4RenderCommandEncoder> enc0 = [cb4.get() renderCommandEncoderWithDescriptor:rp0];
+        [enc0 setRenderPipelineState:psoProdRef.get()];
         [enc0 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [enc0 endEncoding];
 
         MTL4RenderPassDescriptor* rp1 = [[MTL4RenderPassDescriptor new] autorelease];
-        rp1.colorAttachments[0].texture = texOutRef;
+        rp1.colorAttachments[0].texture = texOutRef.get();
         rp1.colorAttachments[0].loadAction = MTLLoadActionClear;
         rp1.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTL4RenderCommandEncoder> enc1 = [cb4 renderCommandEncoderWithDescriptor:rp1];
+        id<MTL4RenderCommandEncoder> enc1 = [cb4.get() renderCommandEncoderWithDescriptor:rp1];
         [enc1 barrierAfterQueueStages:MTLStageFragment
                          beforeStages:MTLStageFragment
                     visibilityOptions:MTL4VisibilityOptionDevice];
-        [fsTableDram setAddress:psConstsBuf.gpuAddress atIndex:0];
-        [fsTableDram setAddress:fsVolBuf.gpuAddress atIndex:5];
-        [fsTableDram setTexture:texInterRef.gpuResourceID atIndex:0];
-        [fsTableDram setSamplerState:samp0.gpuResourceID atIndex:0];
-        [enc1 setArgumentTable:fsTableDram atStages:MTLRenderStageFragment];
-        [enc1 setRenderPipelineState:psoConsDram];
+        [fsTableDram.get() setAddress:psConstsBuf.get().gpuAddress atIndex:0];
+        [fsTableDram.get() setAddress:fsVolBuf.get().gpuAddress atIndex:5];
+        [fsTableDram.get() setTexture:texInterRef.get().gpuResourceID atIndex:0];
+        [fsTableDram.get() setSamplerState:samp0.get().gpuResourceID atIndex:0];
+        [enc1 setArgumentTable:fsTableDram.get() atStages:MTLRenderStageFragment];
+        [enc1 setRenderPipelineState:psoConsDram.get()];
         [enc1 drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [enc1 endEncoding];
       }
@@ -1042,50 +1047,51 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
         MTL4RenderPassDescriptor* rpFused = [[MTL4RenderPassDescriptor new] autorelease];
         require(metal4::setRenderPassSupportColorAttachmentMapping((__bridge void*)rpFused, true),
                 "setRenderPassSupportColorAttachmentMapping failed");
-        rpFused.colorAttachments[0].texture = texInterFused;
+        rpFused.colorAttachments[0].texture = texInterFused.get();
         rpFused.colorAttachments[0].loadAction = MTLLoadActionClear;
         rpFused.colorAttachments[0].storeAction = MTLStoreActionDontCare;
-        rpFused.colorAttachments[1].texture = texOutFused;
+        rpFused.colorAttachments[1].texture = texOutFused.get();
         rpFused.colorAttachments[1].loadAction = MTLLoadActionClear;
         rpFused.colorAttachments[1].storeAction = MTLStoreActionStore;
 
-        id<MTL4RenderCommandEncoder> encFused = [cb4 renderCommandEncoderWithDescriptor:rpFused];
+        id<MTL4RenderCommandEncoder> encFused =
+            [cb4.get() renderCommandEncoderWithDescriptor:rpFused];
         // Subpass 0 (producer): logical 0 -> physical 0
         require(metal4::applyColorAttachmentMap((__bridge void*)encFused, plan.logicalToPhysical[0],
                                                 8u),
                 "applyColorAttachmentMap (producer) failed");
-        [encFused setRenderPipelineState:psoProdFused];
+        [encFused setRenderPipelineState:psoProdFused.get()];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 
         // Subpass 1 (consumer): logical 0 -> physical 1, logical 1 ([[color(1)]]) -> physical 0
         require(metal4::applyColorAttachmentMap((__bridge void*)encFused, plan.logicalToPhysical[1],
                                                 8u),
                 "applyColorAttachmentMap (consumer) failed");
-        [fsTableFused setAddress:psConstsBuf.gpuAddress atIndex:0];
-        [fsTableFused setAddress:fsVolBuf.gpuAddress atIndex:5];
-        [encFused setArgumentTable:fsTableFused atStages:MTLRenderStageFragment];
-        [encFused setRenderPipelineState:psoConsFused];
+        [fsTableFused.get() setAddress:psConstsBuf.get().gpuAddress atIndex:0];
+        [fsTableFused.get() setAddress:fsVolBuf.get().gpuAddress atIndex:5];
+        [encFused setArgumentTable:fsTableFused.get() atStages:MTLRenderStageFragment];
+        [encFused setRenderPipelineState:psoConsFused.get()];
         [encFused drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
         [encFused endEncoding];
       }
 
-      [cb4 endCommandBuffer];
-      id<MTL4CommandBuffer> cbs[1] = {cb4};
-      [q4 commit:cbs count:1];
-      [q4 signalEvent:doneEv value:1];
-      require([doneEv waitUntilSignaledValue:1 timeoutMS:5000],
+      [cb4.get() endCommandBuffer];
+      id<MTL4CommandBuffer> cbs[1] = {cb4.get()};
+      [q4.get() commit:cbs count:1];
+      [q4.get() signalEvent:doneEv.get() value:1];
+      require([doneEv.get() waitUntilSignaledValue:1 timeoutMS:5000],
               "Translated D3D9 subpass fusion GPU oracle timed out");
 
       std::vector<u32> refPixels(kW * kH, 0u);
       std::vector<u32> fusedPixels(kW * kH, 0u);
-      [texOutRef getBytes:refPixels.data()
-              bytesPerRow:kW * 4u
-               fromRegion:MTLRegionMake2D(0, 0, kW, kH)
-              mipmapLevel:0];
-      [texOutFused getBytes:fusedPixels.data()
-                bytesPerRow:kW * 4u
-                 fromRegion:MTLRegionMake2D(0, 0, kW, kH)
-                mipmapLevel:0];
+      [texOutRef.get() getBytes:refPixels.data()
+                    bytesPerRow:kW * 4u
+                     fromRegion:MTLRegionMake2D(0, 0, kW, kH)
+                    mipmapLevel:0];
+      [texOutFused.get() getBytes:fusedPixels.data()
+                      bytesPerRow:kW * 4u
+                       fromRegion:MTLRegionMake2D(0, 0, kW, kH)
+                      mipmapLevel:0];
 
       std::size_t nonZero = 0u;
       for (std::size_t p = 0u; p < kW * kH; ++p) {
@@ -1100,29 +1106,7 @@ fragment float4 dxmt9_prod_fs(VSOut in [[stage_in]]) {
       }
       require(nonZero == kW * kH, "translated D3D9 subpass fusion oracle must be non-trivial");
 
-      [q4 removeResidencySet:resSet];
-      [doneEv release];
-      [resSet release];
-      [fsTableFused release];
-      [fsTableDram release];
-      [cb4 release];
-      [alloc release];
-      [q4 release];
-      [samp0 release];
-      [fsVolBuf release];
-      [psConstsBuf release];
-      [texOutFused release];
-      [texInterFused release];
-      [texOutRef release];
-      [texInterRef release];
-      [psoConsFused release];
-      [psoProdFused release];
-      [psoConsDram release];
-      [psoProdRef release];
-      [fusedFsLib release];
-      [dramFsLib release];
-      [prodLib release];
-      [compiler release];
+      [q4.get() removeResidencySet:resSet.get()];
     }
   }
 }
