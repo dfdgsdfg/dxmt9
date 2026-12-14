@@ -2,7 +2,7 @@
 
 direct_wire_metal_oracle_spec = executable(
   'dxmt9-direct-wire-metal-oracle-spec', 'direct_wire_metal_oracle_gpu_spec.mm',
-  include_directories: dxmt9_inc,
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
   link_args: dxmt9_test_link_args,

@@ -5,6 +5,7 @@
 #include "dxmt9/device_c.h"
 #include "perf/dxmt9_perf_counters.hpp"
 #include "metal/dxmt9_direct_metal_backend_internal.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 
 #include <array>
 #include <atomic>
@@ -34,9 +35,9 @@ void require(bool value, std::source_location where = std::source_location::curr
 int main() {
   @autoreleasepool {
     setenv("DXMT9_PERF_COUNTERS", "1", 1);
-    id<MTLDevice> native = MTLCreateSystemDefaultDevice();
-    require(native != nil);
-    dxmt9::metal_base::MtlDeviceRef device{reinterpret_cast<obj_handle_t>(native)};
+    auto native = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
+    require(static_cast<bool>(native));
+    dxmt9::metal_base::MtlDeviceRef device{reinterpret_cast<obj_handle_t>(native.get())};
     CommandQueue queue(device, {});
     require(queue.started());
     require(queue.executionLane() == ExecutionLane::DirectWireEncode);
@@ -454,6 +455,5 @@ int main() {
     require(queue.directWireSlabPool().inUseCount() == 0);
     std::puts(
         "PASS: direct Metal pixels, coalesced tails, failure drain, slab recycling and retirement");
-    [native release];
   }
 }

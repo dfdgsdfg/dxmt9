@@ -43,7 +43,8 @@ Metal4Context::CommitFeedbackSlot* Metal4Context::acquireFeedbackSlot(
       return &s;
     }
   }
-  return new CommitFeedbackSlot{this, seq, onComplete, -1};
+  return std::make_unique<CommitFeedbackSlot>(CommitFeedbackSlot{this, seq, onComplete, -1})
+      .release();
 }
 
 void Metal4Context::releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept {
@@ -55,7 +56,7 @@ void Metal4Context::releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept {
     slot->ctx = nullptr;
     feedbackFreeMask_.fetch_or(1ull << static_cast<unsigned>(idx), std::memory_order_release);
   } else {
-    delete slot;
+    std::unique_ptr<CommitFeedbackSlot>{slot};
   }
 }
 
@@ -70,7 +71,7 @@ std::unique_ptr<Metal4Context> Metal4Context::create(metal_base::MtlDeviceRef de
       if (!mtlDev) {
         return nullptr;
       }
-      auto ctx = std::unique_ptr<Metal4Context>(new Metal4Context());
+      auto ctx = std::make_unique<Metal4Context>(Passkey{});
       ctx->device_ = metal_direct::retainObjC<metal_base::MtlDeviceTag>(mtlDev);
       ctx->residencySet_ = residencySet;
 

@@ -8,6 +8,7 @@
 #include "shader/dxmt9_shader_runtime_msl.hpp"
 #include "shader/dxmt9_shader_ssa_ir.hpp"
 #include "metal/dxmt9_tbdr_barrier_tracker.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 
 #include <array>
 #include <cstdio>
@@ -322,13 +323,11 @@ void testDirectAirStageInFormatsOnGpu() {
           dispatch_data_create(airRes->metallibBytes.data(), airRes->metallibBytes.size(), nullptr,
                                DISPATCH_DATA_DESTRUCTOR_DEFAULT);
       NSError* err = nil;
-      id<MTLLibrary> lib = [dev newLibraryWithData:data error:&err];
+      auto lib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:data error:&err]);
       dispatch_release(data);
-      check(lib != nil && err == nil, "Metal must accept Direct AIR StageIn half/int metallib");
-      id<MTLFunction> fn = [lib newFunctionWithName:@"dxmt9_vs"];
-      check(fn != nil, "Direct AIR StageIn metallib must expose dxmt9_vs entry point");
-      [fn release];
-      [lib release];
+      check(lib && err == nil, "Metal must accept Direct AIR StageIn half/int metallib");
+      auto fn = dxmt9::metal_direct::adoptObjC([lib.get() newFunctionWithName:@"dxmt9_vs"]);
+      check(static_cast<bool>(fn), "Direct AIR StageIn metallib must expose dxmt9_vs entry point");
     }
   }
 }
@@ -336,48 +335,44 @@ void testDirectAirStageInFormatsOnGpu() {
 void testMetal4CounterHeapGpuTimestamps() {
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+      auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
       if (!dev) return;
 
-      MTL4CounterHeapDescriptor* heapDesc = [[MTL4CounterHeapDescriptor alloc] init];
-      heapDesc.type = MTL4CounterHeapTypeTimestamp;
-      heapDesc.count = 16u;
+      auto heapDesc = dxmt9::metal_direct::adoptObjC([[MTL4CounterHeapDescriptor alloc] init]);
+      heapDesc.get().type = MTL4CounterHeapTypeTimestamp;
+      heapDesc.get().count = 16u;
       NSError* err = nil;
-      id<MTL4CounterHeap> heap = [dev newCounterHeapWithDescriptor:heapDesc error:&err];
-      [heapDesc release];
-      check(heap != nil && err == nil, "MTL4CounterHeap(Timestamp) creation must succeed");
+      auto heap =
+          dxmt9::metal_direct::adoptObjC([dev.get() newCounterHeapWithDescriptor:heapDesc.get()
+                                                                           error:&err]);
+      heapDesc.reset();
+      check(heap && err == nil, "MTL4CounterHeap(Timestamp) creation must succeed");
 
-      id<MTL4CommandQueue> q4 = [dev newMTL4CommandQueue];
-      id<MTL4CommandAllocator> alloc4 = [dev newCommandAllocator];
-      id<MTL4CommandBuffer> cb4 = [dev newCommandBuffer];
-      id<MTLSharedEvent> ev = [dev newSharedEvent];
-      check(q4 != nil && alloc4 != nil && cb4 != nil && ev != nil,
-            "Metal 4 queue/allocator/CB/event must initialize");
+      auto q4 = dxmt9::metal_direct::adoptObjC([dev.get() newMTL4CommandQueue]);
+      auto alloc4 = dxmt9::metal_direct::adoptObjC([dev.get() newCommandAllocator]);
+      auto cb4 = dxmt9::metal_direct::adoptObjC([dev.get() newCommandBuffer]);
+      auto ev = dxmt9::metal_direct::adoptObjC([dev.get() newSharedEvent]);
+      check(q4 && alloc4 && cb4 && ev, "Metal 4 queue/allocator/CB/event must initialize");
 
-      [cb4 beginCommandBufferWithAllocator:alloc4];
-      [cb4 writeTimestampIntoHeap:heap atIndex:0u];
-      [cb4 writeTimestampIntoHeap:heap atIndex:1u];
-      [cb4 endCommandBuffer];
+      [cb4.get() beginCommandBufferWithAllocator:alloc4.get()];
+      [cb4.get() writeTimestampIntoHeap:heap.get() atIndex:0u];
+      [cb4.get() writeTimestampIntoHeap:heap.get() atIndex:1u];
+      [cb4.get() endCommandBuffer];
 
-      id<MTL4CommandBuffer> cbs[1] = {cb4};
-      [q4 commit:cbs count:1];
-      [q4 signalEvent:ev value:1u];
-      const BOOL done = [ev waitUntilSignaledValue:1u timeoutMS:5000u];
+      id<MTL4CommandBuffer> cbs[1] = {cb4.get()};
+      [q4.get() commit:cbs count:1];
+      [q4.get() signalEvent:ev.get() value:1u];
+      const BOOL done = [ev.get() waitUntilSignaledValue:1u timeoutMS:5000u];
       check(done == YES, "Metal 4 timestamp CB must complete within timeout");
 
-      NSData* resolved = [heap resolveCounterRange:NSMakeRange(0u, 2u)];
+      NSData* resolved = [heap.get() resolveCounterRange:NSMakeRange(0u, 2u)];
       check(resolved != nil && resolved.length >= 2u * sizeof(MTL4TimestampHeapEntry),
             "resolveCounterRange must return 2 MTL4TimestampHeapEntry values");
       const auto* entries = static_cast<const MTL4TimestampHeapEntry*>(resolved.bytes);
       check(entries[0].timestamp > 0u && entries[1].timestamp >= entries[0].timestamp,
             "MTL4CounterHeap GPU timestamps must be non-zero and monotonic");
 
-      [heap invalidateCounterRange:NSMakeRange(0u, 2u)];
-      [ev release];
-      [cb4 release];
-      [alloc4 release];
-      [q4 release];
-      [heap release];
+      [heap.get() invalidateCounterRange:NSMakeRange(0u, 2u)];
     }
   }
 }

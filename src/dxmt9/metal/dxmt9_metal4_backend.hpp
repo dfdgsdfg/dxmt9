@@ -158,7 +158,10 @@ private:
 /// Owns the macOS 26+ `MTL4CommandQueue`, allocator ring, reusable command
 /// buffers/argument tables, and completion feedback watermark. Pure C++ header.
 class Metal4Context final : public Metal4LayerResidencyTarget {
+  struct Passkey {};
+
 public:
+  explicit Metal4Context(Passkey) noexcept {}
   static std::unique_ptr<Metal4Context> create(metal_base::MtlDeviceRef device,
                                                ResidencySetTracker* residencySet) noexcept;
 
@@ -217,8 +220,6 @@ public:
   void waitUntilIdle() noexcept;
 
 private:
-  Metal4Context() = default;
-
   struct AllocatorObj {
     metal_base::RetainedObjC<metal_base::Mtl4CommandAllocatorTag> allocator;
     metal_base::RetainedObjC<metal_base::Mtl4CommandBufferTag> commandBuffer;
