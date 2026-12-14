@@ -843,45 +843,48 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
                                             std::uint32_t cullMode = 1u) noexcept {
   if (rtWidth == 0u || rtHeight == 0u) return false;
   if (cullMode != 1u && cullMode != 2u && cullMode != 3u) return false;
-  auto cross2 = [](const std::array<float, 2>& a, const std::array<float, 2>& b,
-                   const std::array<float, 2>& p) noexcept -> float {
+  using Pt2d = std::array<double, 2>;
+  auto toDouble = [](const std::array<float, 2>& p) noexcept -> Pt2d {
+    return {static_cast<double>(p[0]), static_cast<double>(p[1])};
+  };
+  auto cross2 = [](const Pt2d& a, const Pt2d& b, const Pt2d& p) noexcept -> double {
     return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
   };
-  auto windingVisible = [&](float signedArea) noexcept -> bool {
-    if (!std::isfinite(signedArea) || std::fabs(signedArea) < 1.0e-3f) return false;
+  auto windingVisible = [&](double signedArea) noexcept -> bool {
+    if (!std::isfinite(signedArea) || std::fabs(signedArea) < 1.0e-3) return false;
     // In screen space (+X right, +Y down), CW winding has signedArea > 0.
     // D3DCULL_CCW (3) culls CCW (keeps CW > 0); D3DCULL_CW (2) culls CW (keeps CCW < 0).
-    if (cullMode == 3u) return signedArea > 0.0f;
-    if (cullMode == 2u) return signedArea < 0.0f;
+    if (cullMode == 3u) return signedArea > 0.0;
+    if (cullMode == 2u) return signedArea < 0.0;
     return true;
   };
-  auto pointInTri = [&](const std::array<float, 2>& a, const std::array<float, 2>& b,
-                        const std::array<float, 2>& c,
-                        const std::array<float, 2>& p) noexcept -> bool {
-    const float area = cross2(a, b, c);
-    if (!std::isfinite(area) || std::fabs(area) < 1.0e-3f) return false;
-    const float eps = 1.0e-3f * std::fabs(area);
-    const float e0 = cross2(a, b, p);
-    const float e1 = cross2(b, c, p);
-    const float e2 = cross2(c, a, p);
-    if (area > 0.0f) {
-      return e0 >= -eps && e1 >= -eps && e2 >= -eps;
+  // Use double-precision edge functions with ZERO outward slack (`>= 0.0` / `<= 0.0`)
+  // so slightly undersized quads can never be misclassified as covering the viewport.
+  auto pointInTri = [&](const Pt2d& a, const Pt2d& b, const Pt2d& c,
+                        const Pt2d& p) noexcept -> bool {
+    const double area = cross2(a, b, c);
+    if (!std::isfinite(area) || std::fabs(area) < 1.0e-3) return false;
+    const double e0 = cross2(a, b, p);
+    const double e1 = cross2(b, c, p);
+    const double e2 = cross2(c, a, p);
+    if (area > 0.0) {
+      return e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0;
     }
-    return e0 <= eps && e1 <= eps && e2 <= eps;
+    return e0 <= 0.0 && e1 <= 0.0 && e2 <= 0.0;
   };
-  auto samePt = [](const std::array<float, 2>& a, const std::array<float, 2>& b) noexcept -> bool {
-    return std::fabs(a[0] - b[0]) <= 1.0e-3f && std::fabs(a[1] - b[1]) <= 1.0e-3f;
+  auto samePt = [](const Pt2d& a, const Pt2d& b) noexcept -> bool {
+    return std::fabs(a[0] - b[0]) <= 1.0e-5 && std::fabs(a[1] - b[1]) <= 1.0e-5;
   };
 
   // Check all 4 outer pixel centers under Metal's top-left rasterization rule:
   // top/left pixel centers (0.5, 0.5) are covered even right on a top/left edge,
   // whereas right/bottom edges exclude pixel centers on the boundary, so require
   // strict overshoot (+0.05 px) past (W - 0.5, H - 0.5) on the right/bottom.
-  const float x0 = 0.5f;
-  const float y0 = 0.5f;
-  const float x1 = static_cast<float>(rtWidth) - 0.45f;
-  const float y1 = static_cast<float>(rtHeight) - 0.45f;
-  const std::array<std::array<float, 2>, 4> corners = {{
+  const double x0 = 0.5;
+  const double y0 = 0.5;
+  const double x1 = static_cast<double>(rtWidth) - 0.45;
+  const double y1 = static_cast<double>(rtHeight) - 0.45;
+  const std::array<Pt2d, 4> corners = {{
       {x0, y0},
       {x1, y0},
       {x1, y1},
@@ -890,23 +893,26 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
 
   // 1-triangle fullscreen draw (e.g. oversized [-1,-1], [3,-1], [-1,3]).
   if (pts.size() == 3u) {
-    if (!windingVisible(cross2(pts[0], pts[1], pts[2]))) return false;
+    const Pt2d p0 = toDouble(pts[0]);
+    const Pt2d p1 = toDouble(pts[1]);
+    const Pt2d p2 = toDouble(pts[2]);
+    if (!windingVisible(cross2(p0, p1, p2))) return false;
     for (const auto& c : corners) {
-      if (!pointInTri(pts[0], pts[1], pts[2], c)) return false;
+      if (!pointInTri(p0, p1, p2, c)) return false;
     }
     return true;
   }
 
   // 2-triangle fullscreen quad: TriangleStrip(4 verts) or TriangleList(6 verts).
-  std::array<std::array<float, 2>, 3> t0{};
-  std::array<std::array<float, 2>, 3> t1{};
+  std::array<Pt2d, 3> t0{};
+  std::array<Pt2d, 3> t1{};
   if (isTriangleStrip && pts.size() == 4u) {
-    t0 = {pts[0], pts[1], pts[2]};
+    t0 = {toDouble(pts[0]), toDouble(pts[1]), toDouble(pts[2])};
     // Odd triangle in a triangle strip has reversed vertex order {v1, v3, v2}.
-    t1 = {pts[1], pts[3], pts[2]};
+    t1 = {toDouble(pts[1]), toDouble(pts[3]), toDouble(pts[2])};
   } else if (!isTriangleStrip && pts.size() == 6u) {
-    t0 = {pts[0], pts[1], pts[2]};
-    t1 = {pts[3], pts[4], pts[5]};
+    t0 = {toDouble(pts[0]), toDouble(pts[1]), toDouble(pts[2])};
+    t1 = {toDouble(pts[3]), toDouble(pts[4]), toDouble(pts[5])};
   } else {
     return false;
   }
@@ -940,9 +946,9 @@ inline bool isFullscreenRectCoveredByPixels(std::span<const std::array<float, 2>
   const auto& d1 = t0[sharedInT0[1]];
   const auto& opp0 = t0[opp0Idx];
   const auto& opp1 = t1[opp1Idx];
-  const float side0 = cross2(d0, d1, opp0);
-  const float side1 = cross2(d0, d1, opp1);
-  if (!std::isfinite(side0) || !std::isfinite(side1) || side0 * side1 >= -1.0e-3f) {
+  const double side0 = cross2(d0, d1, opp0);
+  const double side1 = cross2(d0, d1, opp1);
+  if (!std::isfinite(side0) || !std::isfinite(side1) || side0 * side1 >= -1.0e-3) {
     return false;
   }
 

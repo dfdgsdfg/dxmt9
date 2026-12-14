@@ -19,6 +19,8 @@ struct PassDagHints {
   std::uint8_t deferColorStoreMask = 0u;  // bits 0..3 -> RT0..RT3 MTLStoreActionUnknown
   std::uint8_t colorLoadDontCareMask =
       0u;  // bits 0..3 -> RT0..RT3 MTLLoadActionDontCare (proven fullscreen opaque overwrite)
+  bool depthLoadDontCare =
+      false;  // Depth MTLLoadActionDontCare (proven fullscreen depth overwrite)
   std::uint8_t dsDiscardMask = 0u;  // bit 1 (2u) = Depth, bit 2 (4u) = Stencil
   bool deferDsStore = false;
   bool passUsesDepth = true;

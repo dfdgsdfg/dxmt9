@@ -737,6 +737,32 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                 ++stats.simplifiedAlgebra;
                 continue;
               }
+              if (un->op == UnaryKind::Abs && inner->op == UnaryKind::Neg &&
+                  mod.instructions[inner->src.id].type == inst.type) {
+                // abs(-x) -> abs(x) (bit-exact IEEE-754 identity, exposes CSE with abs(x)).
+                inst.payload = UnaryOp{UnaryKind::Abs, inner->src};
+                ++stats.simplifiedAlgebra;
+              }
+            } else if (un->op == UnaryKind::Neg && inst.type.isFloat()) {
+              if (const auto* innerBin =
+                      std::get_if<BinaryOp>(&mod.instructions[un->src.id].payload);
+                  innerBin &&
+                  (innerBin->op == BinaryKind::Min || innerBin->op == BinaryKind::Max) &&
+                  mod.instructions[un->src.id].type == inst.type) {
+                const auto* negL =
+                    std::get_if<UnaryOp>(&mod.instructions[innerBin->lhs.id].payload);
+                const auto* negR =
+                    std::get_if<UnaryOp>(&mod.instructions[innerBin->rhs.id].payload);
+                if (negL && negL->op == UnaryKind::Neg && negR && negR->op == UnaryKind::Neg &&
+                    mod.instructions[negL->src.id].type == inst.type &&
+                    mod.instructions[negR->src.id].type == inst.type) {
+                  // -max(-a, -b) -> min(a, b) and -min(-a, -b) -> max(a, b).
+                  const BinaryKind flipped =
+                      (innerBin->op == BinaryKind::Max) ? BinaryKind::Min : BinaryKind::Max;
+                  inst.payload = BinaryOp{flipped, negL->src, negR->src};
+                  ++stats.simplifiedAlgebra;
+                }
+              }
             }
           } else if (const auto* bin = std::get_if<BinaryOp>(&inst.payload)) {
             if (inst.type.isFloat()) {
@@ -758,6 +784,11 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                   continue;
                 }
               } else if (bin->op == BinaryKind::Min) {
+                if (bin->lhs == bin->rhs) {
+                  replacement[instIdx] = bin->lhs;
+                  ++stats.simplifiedAlgebra;
+                  continue;
+                }
                 // Min(Max(x, 0), 1) -> Saturate(x) (free .sat modifier on Apple AGX).
                 auto tryMinMaxSat = [&](ValueId maybeMax, ValueId maybeOne) -> bool {
                   if (!isAllVal(maybeOne, 1.0f)) return false;
@@ -782,6 +813,11 @@ IrOptStats optimizeSsaIrOnce(IrModule& mod, const IrOptOptions& opts) {
                   (void)tryMinMaxSat(bin->rhs, bin->lhs);
                 }
               } else if (bin->op == BinaryKind::Max) {
+                if (bin->lhs == bin->rhs) {
+                  replacement[instIdx] = bin->lhs;
+                  ++stats.simplifiedAlgebra;
+                  continue;
+                }
                 // Max(Min(x, 1), 0) -> Saturate(x).
                 auto tryMaxMinSat = [&](ValueId maybeMin, ValueId maybeZero) -> bool {
                   if (!isAllVal(maybeZero, 0.0f)) return false;

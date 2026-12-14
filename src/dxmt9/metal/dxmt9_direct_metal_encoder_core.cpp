@@ -400,8 +400,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             effHints.passUsesStencil = true;
           }
           if (tbdr) {
-            effHints.colorLoadDontCareMask = ops.computeFullscreenOpaqueOverwriteMask(
+            const std::uint8_t overwriteMask = ops.computeFullscreenOpaqueOverwriteMask(
                 state_, record.type, draw, chunk.bufferSnapshots, vertex, index, pending);
+            effHints.colorLoadDontCareMask = static_cast<std::uint8_t>(overwriteMask & 0x0fu);
+            effHints.depthLoadDontCare = (overwriteMask & 0x10u) != 0u;
           }
           effHints.srgbWriteEnable = drawSrgbWrite;
           bool stencilAttached = static_cast<bool>(passDs);
@@ -419,6 +421,9 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                 (effHints.colorLoadDontCareMask & (1u << rtIdx)) != 0u) {
               ++result.fullscreenOverwriteDontCareLoads;
             }
+          }
+          if (passDs && depthAttached && effHints.depthLoadDontCare) {
+            ++result.fullscreenOverwriteDontCareLoads;
           }
           if ((effHints.dsDiscardMask & 2u) != 0u) ++result.discardedDepthStores;
           if ((effHints.dsDiscardMask & 4u) != 0u) ++result.discardedStencilStores;
@@ -1284,6 +1289,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
                 }
               }
               mergedHints.colorLoadDontCareMask = physOverwriteMask;
+              mergedHints.depthLoadDontCare =
+                  (stageOverwriteMasks[0] & 0x10u) != 0u &&
+                  !(bestClears[0].has_value() && (bestClears[0]->aspects & 2u) != 0u &&
+                    bestClears[0]->depthStencil == sharedDs);
 
               ActivePassWriteTextures writes{};
               bool stencilAttached = false;

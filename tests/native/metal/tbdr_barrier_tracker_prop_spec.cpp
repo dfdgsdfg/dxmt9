@@ -636,6 +636,54 @@ void testCoalescedComputeAndExternalPresentNoFence() {
           "never-read fresh upload target must skip untracked-read watermark barrier");
 }
 
+void testDisjointSubresourceMipSliceBarrierElision() {
+  CbHazardTracker t;
+  t.setFencePoolEnabled(true);
+  const std::array<std::uint64_t, 1> cubeTex{9001u};
+
+  // Cubemap 6-face sequential rendering: disjoint slices 0..5 must emit ZERO WAW barriers.
+  for (std::uint32_t face = 0u; face < 6u; ++face) {
+    const std::array<std::uint64_t, 1> mask{CbHazardTracker::subresourceMask(0u, face)};
+    const auto plan = t.planRenderPass(cubeTex, {}, false, false, mask);
+    require(!plan.hasAnySync(), "disjoint cubemap face write must not emit false WAW barrier");
+    (void)t.recordRenderPass(cubeTex, {}, false, false, true, mask);
+  }
+
+  // Sampling the whole cubemap in a subsequent pass must synchronize against ALL 6 faces
+  // via a queue-stage barrier (writeMultiDisjoint disables unsafe single-fence wait).
+  const std::array<std::uint64_t, 1> dstRt{9002u};
+  const auto samplePlan = t.planRenderPass(dstRt, cubeTex, false, false);
+  require(samplePlan.waitNeeded && samplePlan.needsDeviceVisibility &&
+              (samplePlan.producerStages & cb_stage::Fragment) != 0u &&
+              samplePlan.fenceWaitCount == 0u,
+          "whole-texture sample after parallel disjoint face writes must emit queue barrier");
+  (void)t.recordRenderPass(dstRt, cubeTex, false, false);
+
+  // Overlapping write to the SAME subresource (mip 0, face 0) must emit a WAW barrier.
+  const std::array<std::uint64_t, 1> face0Mask{CbHazardTracker::subresourceMask(0u, 0u)};
+  (void)t.planRenderPass(cubeTex, {}, false, false, face0Mask);
+  (void)t.recordRenderPass(cubeTex, {}, false, false, true, face0Mask);
+  const auto overlapPlan = t.planRenderPass(cubeTex, {}, false, false, face0Mask);
+  require(overlapPlan.hasAnySync(), "overlapping subresource WAW must synchronize");
+
+  // Multi-mip blit uploads to the same texture (mip 0, 1, 2, 3) must NOT emit WAW barriers.
+  CbHazardTracker tb;
+  tb.setFencePoolEnabled(true);
+  for (std::uint32_t mip = 0u; mip < 4u; ++mip) {
+    const std::uint64_t mipMask = CbHazardTracker::subresourceMask(mip, 0u);
+    const auto bPlan = tb.planBlit(0u, 9100u, /*writeEverReadByGpu=*/false,
+                                   CbHazardTracker::kAllSubresourcesMask, mipMask);
+    require(!bPlan.hasAnySync(), "disjoint mip blit upload must skip WAW barrier");
+    tb.recordActiveComputeBlit(0u, 9100u, CbHazardTracker::kAllSubresourcesMask, mipMask);
+  }
+  const auto upd = tb.finishComputeEncoder();
+  require(upd.updateNeeded, "coalesced multi-mip upload must emit single compute fence update");
+  const std::array<std::uint64_t, 1> sampledUpload{9100u};
+  const auto usePlan = tb.planRenderPass(dstRt, sampledUpload, false, false);
+  require(usePlan.waitNeeded && (usePlan.producerStages & cb_stage::Blit) != 0u,
+          "render pass sampling multi-mip uploaded texture must wait Blit->Fragment");
+}
+
 }  // namespace
 
 int main() {
@@ -652,6 +700,7 @@ int main() {
   testEvictionIntoWatermarksSoundAndSelfHealing();
   testFencePoolVisibilityAndDistinctConsumers();
   testCoalescedComputeAndExternalPresentNoFence();
+  testDisjointSubresourceMipSliceBarrierElision();
   std::printf("tbdr_barrier_tracker_prop_spec: ALL PASS\n");
   return 0;
 }

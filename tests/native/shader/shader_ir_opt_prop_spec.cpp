@@ -859,6 +859,79 @@ void runPhase3ScalarIrAndDceTests() {
   }
 }
 
+void runSignMinMaxAbsNormalizationTests() {
+  IrModule mod;
+  mod.stage = dxmt9::d3d9bc::D3DShaderStage::Pixel;
+  mod.major = 3u;
+  mod.minor = 0u;
+  InputDecl in0{};
+  in0.id = InputId{0u};
+  in0.registerIndex = 0u;
+  in0.locationIndex = 0u;
+  in0.semantic = InputSemantic::Texcoord;
+  in0.usage = 5u;
+  in0.usageIndex = 0u;
+  in0.type = ValueType::f32Ty(4u);
+  InputDecl in1 = in0;
+  in1.id = InputId{1u};
+  in1.registerIndex = 1u;
+  in1.locationIndex = 1u;
+  in1.usageIndex = 1u;
+  mod.inputs = {in0, in1};
+  OutputDecl out0{};
+  out0.id = OutputId{0u};
+  out0.semantic = OutputSemantic::Color;
+  out0.type = ValueType::f32Ty(4u);
+  mod.outputs.push_back(out0);
+
+  BasicBlock bb;
+  bb.id = BlockId{0u};
+  bb.label = "entry";
+  auto addInst = [&](ValueType ty, InstPayload payload) -> ValueId {
+    const u32 id = static_cast<u32>(mod.instructions.size());
+    IrInstruction ins{};
+    ins.result = ValueId{id};
+    ins.type = ty;
+    ins.payload = std::move(payload);
+    mod.instructions.push_back(std::move(ins));
+    bb.instIndices.push_back(id);
+    return ValueId{id};
+  };
+  const ValueId a = addInst(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+  const ValueId b = addInst(ValueType::f32Ty(4u), LoadInput{InputId{1u}});
+  const ValueId negA = addInst(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, a});
+  const ValueId negB = addInst(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, b});
+  // -max(-a, -b) -> min(a, b)
+  const ValueId maxNeg = addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Max, negA, negB});
+  const ValueId negMaxNeg = addInst(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, maxNeg});
+  // -min(-a, -b) -> max(a, b)
+  const ValueId minNeg = addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Min, negA, negB});
+  const ValueId negMinNeg = addInst(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Neg, minNeg});
+  // abs(-a) -> abs(a), min(absA, absA) -> absA
+  const ValueId absNegA = addInst(ValueType::f32Ty(4u), UnaryOp{UnaryKind::Abs, negA});
+  const ValueId minSelf =
+      addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Min, absNegA, absNegA});
+  const ValueId sum1 =
+      addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, negMaxNeg, negMinNeg});
+  const ValueId sum2 = addInst(ValueType::f32Ty(4u), BinaryOp{BinaryKind::Add, sum1, minSelf});
+  (void)addInst(ValueType::voidTy(), StoreOutput{OutputId{0u}, sum2});
+  bb.terminator = Return{};
+  mod.blocks.push_back(std::move(bb));
+  mod.structuredBody.push_back(BlockNode{BlockId{0u}});
+
+  const IrOptStats st = optimizeSsaIr(mod);
+  if (st.simplifiedAlgebra < 4u) {
+    throw std::runtime_error("expected >= 4 sign/minmax/abs simplifications");
+  }
+  for (const auto& ins : mod.instructions) {
+    if (ins.dead) continue;
+    if (const auto* u = std::get_if<UnaryOp>(&ins.payload); u && u->op == UnaryKind::Neg) {
+      throw std::runtime_error(
+          "all Neg instructions should have been eliminated by sign normalization");
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -868,6 +941,7 @@ int main() {
     runEndToEndTranslationOptTests();
     runWave2MovaAndVsOutDceTests();
     runPhase3ScalarIrAndDceTests();
+    runSignMinMaxAbsNormalizationTests();
     std::cout << "shader_ir_opt_prop_spec: ALL PASSED\n";
     return 0;
   } catch (const std::exception& ex) {

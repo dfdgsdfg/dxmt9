@@ -42,8 +42,22 @@ bool validSurface(const resources::SurfaceRecord* s) {
 
 void* MetalDirectBackendOps::ensureActiveComputeEncoder(const CbBarrierPlan& plan,
                                                         std::uint64_t readTexId,
-                                                        std::uint64_t destTexId) noexcept {
+                                                        std::uint64_t destTexId,
+                                                        std::uint64_t readSubMask,
+                                                        std::uint64_t destSubMask) noexcept {
   if (@available(macOS 26.0, *)) {
+    const std::uint64_t effReadMask =
+        (readSubMask != 0u) ? readSubMask : CbHazardTracker::kAllSubresourcesMask;
+    const std::uint64_t effDestMask =
+        (destSubMask != 0u) ? destSubMask : CbHazardTracker::kAllSubresourcesMask;
+    auto overlaps = [](const std::vector<ComputeSubresourceAccess>& list, std::uint64_t id,
+                       std::uint64_t mask) noexcept -> bool {
+      if (id == 0u) return false;
+      for (const auto& entry : list) {
+        if (entry.id == id && (entry.subMask & mask) != 0u) return true;
+      }
+      return false;
+    };
     id<MTL4ComputeCommandEncoder> comp =
         activeMetal4ComputeEncoder_
             ? metal_direct::objcGet<id<MTL4ComputeCommandEncoder>>(activeMetal4ComputeEncoder_)
@@ -74,17 +88,11 @@ void* MetalDirectBackendOps::ensureActiveComputeEncoder(const CbBarrierPlan& pla
         waitMetal4ComputeBarrierPlan(activeMetal4ComputeEncoder_.get(), extPlan);
       }
       // Intra-encoder RAW/WAW/WAR barrier inside this coalesced compute encoder.
-      const bool rawOrWaw =
-          (readTexId != 0u &&
-           std::find(activeComputeWrittenTextures_.begin(), activeComputeWrittenTextures_.end(),
-                     readTexId) != activeComputeWrittenTextures_.end()) ||
-          (destTexId != 0u &&
-           std::find(activeComputeWrittenTextures_.begin(), activeComputeWrittenTextures_.end(),
-                     destTexId) != activeComputeWrittenTextures_.end());
-      const bool war =
-          !rawOrWaw && destTexId != 0u &&
-          std::find(activeComputeReadTextures_.begin(), activeComputeReadTextures_.end(),
-                    destTexId) != activeComputeReadTextures_.end();
+      // Disjoint `(mip, slice)` uploads to the same texture share one encoder
+      // without intra-encoder barriers; overlapping subresources synchronize.
+      const bool rawOrWaw = overlaps(activeComputeWrittenTextures_, readTexId, effReadMask) ||
+                            overlaps(activeComputeWrittenTextures_, destTexId, effDestMask);
+      const bool war = !rawOrWaw && overlaps(activeComputeReadTextures_, destTexId, effDestMask);
       if (rawOrWaw) {
         [comp barrierAfterEncoderStages:MTLStageBlit
                     beforeEncoderStages:MTLStageBlit
@@ -99,10 +107,10 @@ void* MetalDirectBackendOps::ensureActiveComputeEncoder(const CbBarrierPlan& pla
       }
     }
     if (readTexId != 0u) {
-      activeComputeReadTextures_.push_back(readTexId);
+      activeComputeReadTextures_.push_back({readTexId, effReadMask});
     }
     if (destTexId != 0u) {
-      activeComputeWrittenTextures_.push_back(destTexId);
+      activeComputeWrittenTextures_.push_back({destTexId, effDestMask});
     }
     return activeMetal4ComputeEncoder_.get();
   }
@@ -150,6 +158,8 @@ bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle
   if (!formatCompatible) return false;
   const std::uint64_t srcOwnerId = resolveOwningTextureId(srcH);
   const std::uint64_t dstOwnerId = resolveOwningTextureId(dstH);
+  const std::uint64_t srcSubMask = CbHazardTracker::subresourceMask(src.level, src.slice);
+  const std::uint64_t dstSubMask = CbHazardTracker::subresourceMask(dst.level, dst.slice);
   const std::uint8_t dstAspectMask =
       dst.desc.depthStencil
           ? static_cast<std::uint8_t>((convert::formatHasDepthAspect(dst.desc.format) ? 2u : 0u) |
@@ -164,10 +174,12 @@ bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle
   } else {
     crossFrameLedger_.noteReadOrLoad(dstOwnerId, dstAspectMask);
   }
-  const auto blitPlan = cbHazardTracker_.planBlit(srcOwnerId, dstOwnerId);
+  const auto blitPlan =
+      cbHazardTracker_.planBlit(srcOwnerId, dstOwnerId, true, srcSubMask, dstSubMask);
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      void* rawComp = ensureActiveComputeEncoder(blitPlan, srcOwnerId, dstOwnerId);
+      void* rawComp =
+          ensureActiveComputeEncoder(blitPlan, srcOwnerId, dstOwnerId, srcSubMask, dstSubMask);
       id<MTL4ComputeCommandEncoder> comp =
           metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
       if (comp) {
@@ -181,7 +193,7 @@ bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle
              destinationSlice:dst.slice
              destinationLevel:dst.level
             destinationOrigin:MTLOriginMake(std::uint64_t(to.left), std::uint64_t(to.top), 0)];
-        cbHazardTracker_.recordActiveComputeBlit(srcOwnerId, dstOwnerId);
+        cbHazardTracker_.recordActiveComputeBlit(srcOwnerId, dstOwnerId, srcSubMask, dstSubMask);
         ok = true;
       }
     }
@@ -254,29 +266,48 @@ InPassQueryResult MetalDirectBackendOps::tryEmitInPassQueryIssue(
     deviceUsesOcclusionQueries_ = true;
     auto scope = outcome.activeOcclusionScope;
     queue_.setActiveOcclusionScope(scope);
-    if (scope && scope->count) {
-      const std::size_t slot = activeCbVisibilityNextSlot_++;
-      activeCbVisibility_.ptr[slot] = 0;
-      if (@available(macOS 26.0, *)) {
-        [metal_direct::objcGet<id<MTL4RenderCommandEncoder>>(activeMetal4RenderEncoder_)
-            setVisibilityResultMode:MTLVisibilityResultModeCounting
-                             offset:slot * sizeof(std::uint64_t)];
-      }
-      for (std::size_t i = 0; i < scope->count; ++i)
-        scope->results[i]->pending.fetch_add(1, std::memory_order_relaxed);
-      occlusionContributions_.push_back({std::move(scope), &activeCbVisibility_.ptr[slot]});
-    } else {
+    if (activePassVisibilityCounting_) {
       if (@available(macOS 26.0, *)) {
         [metal_direct::objcGet<id<MTL4RenderCommandEncoder>>(activeMetal4RenderEncoder_)
             setVisibilityResultMode:MTLVisibilityResultModeDisabled
                              offset:0];
       }
+      activePassVisibilityCounting_ = false;
     }
+    deferredOcclusionScope_ = (scope && scope->count) ? std::move(scope) : nullptr;
   }
   if (outcome.timestampResult) {
     recordTimestampQuery(std::move(outcome.timestampResult), /*inPass=*/true, seq);
   }
   return InPassQueryResult::Handled;
+}
+
+bool MetalDirectBackendOps::armDeferredOcclusionScopeForDraw() noexcept {
+  if (!deferredOcclusionScope_ || !deferredOcclusionScope_->count) {
+    return true;
+  }
+  if (!activePassHasVisibilityBuffer_ || !activeMetal4RenderEncoder_ ||
+      activePassVisibilityBufferHandle_ != activeCbVisibility_.buffer.handle ||
+      !activeCbVisibility_.ptr || activeCbVisibilityNextSlot_ >= kVisibilitySlotsPerBuffer) {
+    deferredOcclusionScope_->fail();
+    deferredOcclusionScope_.reset();
+    return false;
+  }
+  const std::size_t slot = activeCbVisibilityNextSlot_++;
+  activeCbVisibility_.ptr[slot] = 0;
+  if (@available(macOS 26.0, *)) {
+    [metal_direct::objcGet<id<MTL4RenderCommandEncoder>>(activeMetal4RenderEncoder_)
+        setVisibilityResultMode:MTLVisibilityResultModeCounting
+                         offset:slot * sizeof(std::uint64_t)];
+  }
+  for (std::size_t i = 0; i < deferredOcclusionScope_->count; ++i) {
+    deferredOcclusionScope_->results[i]->pending.fetch_add(1, std::memory_order_relaxed);
+  }
+  occlusionContributions_.push_back(
+      {std::move(deferredOcclusionScope_), &activeCbVisibility_.ptr[slot]});
+  deferredOcclusionScope_.reset();
+  activePassVisibilityCounting_ = true;
+  return true;
 }
 
 bool MetalDirectBackendOps::emitReadback(std::span<const std::byte> payload,
@@ -632,8 +663,10 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
           if (encoder) {
             const std::uint64_t fillWriteId = resolveOwningTextureId(dstH);
+            const std::uint64_t fillWriteSubMask = resolveSubresourceMask(dstH);
             const auto fillPlan = cbHazardTracker_.planRenderPass(
-                std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false);
+                std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false,
+                std::span<const std::uint64_t>(&fillWriteSubMask, 1u));
             waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), fillPlan);
             beginStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             if (!fullRectFill) {
@@ -651,7 +684,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
               [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             }
             const auto fillUpd = cbHazardTracker_.recordRenderPass(
-                std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false);
+                std::span<const std::uint64_t>(&fillWriteId, 1u), {}, false, false, true,
+                std::span<const std::uint64_t>(&fillWriteSubMask, 1u));
             updateMetal4RenderFence(metal_direct::objcRawPtr(encoder), fillUpd);
             endStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             [encoder endEncoding];
@@ -803,6 +837,7 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
           id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
           if (encoder) {
             const std::uint64_t stretchWriteId = resolveOwningTextureId(dstH);
+            const std::uint64_t stretchWriteSubMask = resolveSubresourceMask(dstH);
             const std::uint64_t stretchReadId = resolveOwningTextureId(srcH);
             crossFrameLedger_.noteReadOrLoad(stretchReadId, 0x7u);
             if (fullDst) {
@@ -812,7 +847,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             }
             const auto stretchPlan = cbHazardTracker_.planRenderPass(
                 std::span<const std::uint64_t>(&stretchWriteId, 1u),
-                std::span<const std::uint64_t>(&stretchReadId, 1u), false, false);
+                std::span<const std::uint64_t>(&stretchReadId, 1u), false, false,
+                std::span<const std::uint64_t>(&stretchWriteSubMask, 1u));
             waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), stretchPlan);
             beginStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
@@ -831,7 +867,8 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             const auto stretchUpd = cbHazardTracker_.recordRenderPass(
                 std::span<const std::uint64_t>(&stretchWriteId, 1u),
-                std::span<const std::uint64_t>(&stretchReadId, 1u), false, false);
+                std::span<const std::uint64_t>(&stretchReadId, 1u), false, false, true,
+                std::span<const std::uint64_t>(&stretchWriteSubMask, 1u));
             updateMetal4RenderFence(metal_direct::objcRawPtr(encoder), stretchUpd);
             endStageBoundaryTimestamp(metal_direct::objcRawPtr(encoder), /*AuxRenderPass=*/3u);
             [encoder endEncoding];
@@ -959,14 +996,18 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
         };
         copyPayload();
 
+        const std::uint64_t uploadSubMask =
+            CbHazardTracker::subresourceMask(target.mipLevel, target.slice);
         const auto inlinePlan = cbHazardTracker_.planBlit(
-            0u, handle.value, /*writeEverReadByGpu=*/target.lastUsedSeqId != 0u);
+            0u, handle.value, /*writeEverReadByGpu=*/target.lastUsedSeqId != 0u,
+            CbHazardTracker::kAllSubresourcesMask, uploadSubMask);
         bool blitOk = false;
         id<MTLTexture> destMtl =
             metal_direct::mtlTexture(metal_base::MtlTextureRef{target.texture.handle});
         if (@available(macOS 26.0, *)) {
           @autoreleasepool {
-            void* rawComp = ensureActiveComputeEncoder(inlinePlan, 0u, handle.value);
+            void* rawComp = ensureActiveComputeEncoder(
+                inlinePlan, 0u, handle.value, CbHazardTracker::kAllSubresourcesMask, uploadSubMask);
             id<MTL4ComputeCommandEncoder> comp =
                 metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
             if (comp) {
@@ -979,7 +1020,8 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
                      destinationSlice:target.slice
                      destinationLevel:target.mipLevel
                     destinationOrigin:MTLOriginMake(0, 0, 0)];
-              cbHazardTracker_.recordActiveComputeBlit(0u, handle.value);
+              cbHazardTracker_.recordActiveComputeBlit(
+                  0u, handle.value, CbHazardTracker::kAllSubresourcesMask, uploadSubMask);
               blitOk = true;
             }
           }

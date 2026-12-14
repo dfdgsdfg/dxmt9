@@ -1400,6 +1400,9 @@ enum class Scene18Variant : std::uint8_t {
   TexkillFullscreen = 4,
   CullCcwFrontFacing = 5,
   CullCcwBackFacing = 6,
+  SubpixelShortQuad = 7,
+  DepthOverwriteAlphaBlended = 8,
+  DepthZFuncLessFailClosed = 9,
 };
 
 std::vector<std::uint32_t> makePs3SolidColor(float r, float g, float b, float a) {
@@ -1438,6 +1441,9 @@ std::vector<std::uint32_t> makePs3TexkillColor() {
 SceneOutput runScene18FullscreenOpaqueOverwrite(PassLoweringMode mode, Scene18Variant variant) {
   ModeFixture f(mode);
   const auto rt = f.createRtTexture();
+  const bool usesDepthVariant = (variant == Scene18Variant::DepthOverwriteAlphaBlended ||
+                                 variant == Scene18Variant::DepthZFuncLessFailClosed);
+  D9CSurface* ds = usesDepthVariant ? f.createDs(kSize, kSize, 0u, /*discard=*/0u) : nullptr;
   D9CShader* psSolid = f.createPixelShader(makePs3SolidColor(0.2f, 0.8f, 0.4f, 0.5f));
   D9CShader* psKill = f.createPixelShader(makePs3TexkillColor());
   const std::vector<D9CCommandChunkWireRenderState> baseRs = {
@@ -1456,9 +1462,8 @@ SceneOutput runScene18FullscreenOpaqueOverwrite(PassLoweringMode mode, Scene18Va
 
   // Pass 0 (Chunk 1): Seed `rt` with red + a blue corner square and store to DRAM.
   Wire w1;
-  emitBindFusedPassState(w1, {rt.surf, nullptr, nullptr, nullptr}, nullptr, {}, nullptr, 0x44u,
-                         baseRs);
-  emitClear(w1, 1u, 0xffcc2211u);
+  emitBindFusedPassState(w1, {rt.surf, nullptr, nullptr, nullptr}, ds, {}, nullptr, 0x44u, baseRs);
+  emitClear(w1, usesDepthVariant ? (1u | 2u | 4u) : 1u, 0xffcc2211u);
   emitDrawQuad(w1, 0, 0, 12, 12, 0.5f, 0xff1144eeu);
   f.submit(w1);
 
@@ -1467,7 +1472,8 @@ SceneOutput runScene18FullscreenOpaqueOverwrite(PassLoweringMode mode, Scene18Va
   std::vector<D9CCommandChunkWireRenderState> rs2 = baseRs;
   D9CShader* ps2 = psSolid;
   D9CRect scissor{0, 0, static_cast<std::int32_t>(kSize), static_cast<std::int32_t>(kSize)};
-  if (variant == Scene18Variant::AlphaBlendedFullscreen) {
+  if (variant == Scene18Variant::AlphaBlendedFullscreen ||
+      variant == Scene18Variant::DepthOverwriteAlphaBlended) {
     rs2.push_back({core::RS_ALPHABLEND_ENABLE, 1u});
     rs2.push_back({core::RS_SRC_BLEND, 5u});   // SRCALPHA
     rs2.push_back({core::RS_DEST_BLEND, 6u});  // INVSRCALPHA
@@ -1480,14 +1486,27 @@ SceneOutput runScene18FullscreenOpaqueOverwrite(PassLoweringMode mode, Scene18Va
              variant == Scene18Variant::CullCcwBackFacing) {
     rs2.push_back({core::RS_CULL_MODE, 3u /* D3DCULL_CCW */});
   }
+  if (variant == Scene18Variant::DepthOverwriteAlphaBlended) {
+    rs2.push_back({core::RS_Z_ENABLE, 1u});
+    rs2.push_back({core::RS_Z_WRITE_ENABLE, 1u});
+    rs2.push_back({core::RS_Z_FUNC, 8u /* D3DCMP_ALWAYS */});
+  } else if (variant == Scene18Variant::DepthZFuncLessFailClosed) {
+    rs2.push_back({core::RS_Z_ENABLE, 1u});
+    rs2.push_back({core::RS_Z_WRITE_ENABLE, 1u});
+    rs2.push_back({core::RS_Z_FUNC, 2u /* D3DCMP_LESS */});
+  }
 
   const std::uint32_t fvf = (variant == Scene18Variant::TexkillFullscreen) ? 0x144u : 0x44u;
-  emitBindFusedPassState(w2, {rt.surf, nullptr, nullptr, nullptr}, nullptr, {}, ps2, fvf, rs2);
+  emitBindFusedPassState(w2, {rt.surf, nullptr, nullptr, nullptr}, ds, {}, ps2, fvf, rs2);
   w2.record(D9C_COMMAND_RECORD_APPLY_STATE,
             makeStatePayload({}, {section(D9C_COMMAND_CHUNK_SECTION_SCISSOR, scissor)}));
 
   if (variant == Scene18Variant::PartialQuad) {
     emitDrawQuad(w2, 0.0f, 0.0f, 16.0f, 16.0f, 0.5f, 0xffffffffu);
+  } else if (variant == Scene18Variant::SubpixelShortQuad) {
+    // 0.1px short of the rightmost pixel center (kSize - 0.5) -> must fail closed!
+    emitDrawQuad(w2, -0.5f, -0.5f, static_cast<float>(kSize) - 1.1f,
+                 static_cast<float>(kSize) - 0.5f, 0.5f, 0xffffffffu);
   } else if (variant == Scene18Variant::TexkillFullscreen) {
     emitDrawQuadUv(w2, 0.5f, 0xffffffffu);
   } else if (variant == Scene18Variant::CullCcwBackFacing) {
@@ -1496,9 +1515,23 @@ SceneOutput runScene18FullscreenOpaqueOverwrite(PassLoweringMode mode, Scene18Va
                  static_cast<float>(kSize) - 0.5f, 0.5f, 0xffffffffu);
   } else {
     emitDrawQuad(w2, -0.5f, -0.5f, static_cast<float>(kSize) - 0.5f,
-                 static_cast<float>(kSize) - 0.5f, 0.5f, 0xffffffffu);
+                 static_cast<float>(kSize) - 0.5f, 0.25f, 0xffffffffu);
   }
   f.submit(w2);
+
+  // For depth variants, issue a follow-up depth-tested draw (ZFUNC=LESS at z=0.4 vs written z=0.25
+  // and z=0.1 vs written z=0.25) so GPU readback observes exact written depth values!
+  if (usesDepthVariant) {
+    Wire w3;
+    std::vector<D9CCommandChunkWireRenderState> rs3 = baseRs;
+    rs3.push_back({core::RS_Z_ENABLE, 1u});
+    rs3.push_back({core::RS_Z_WRITE_ENABLE, 0u});
+    rs3.push_back({core::RS_Z_FUNC, 2u /* D3DCMP_LESS */});
+    emitBindFusedPassState(w3, {rt.surf, nullptr, nullptr, nullptr}, ds, {}, nullptr, 0x44u, rs3);
+    emitDrawQuad(w3, 0.0f, 0.0f, 16.0f, 32.0f, 0.4f, 0xffff00ffu);   // fails against 0.25
+    emitDrawQuad(w3, 16.0f, 0.0f, 32.0f, 32.0f, 0.1f, 0xff00ffffu);  // passes against 0.25
+    f.submit(w3);
+  }
   return {f.readback(rt.surf), f.stats()};
 }
 
@@ -1704,12 +1737,24 @@ int main() {
     check(tbdrCullPos.stats.fullscreenOverwriteDontCareLoads >= 1u,
           "TBDR elided color load on front-facing CW quad under D3DCULL_CCW");
 
-    const std::array<std::pair<Scene18Variant, const char*>, 5> failClosedCases = {{
+    const auto consDepthPos = runScene18FullscreenOpaqueOverwrite(
+        PassLoweringMode::Conservative, Scene18Variant::DepthOverwriteAlphaBlended);
+    const auto tbdrDepthPos = runScene18FullscreenOpaqueOverwrite(
+        PassLoweringMode::Tbdr, Scene18Variant::DepthOverwriteAlphaBlended);
+    checkExactParity("scene18h-fullscreen-depth-overwrite-dontcare", consDepthPos, tbdrDepthPos);
+    check(tbdrDepthPos.stats.fullscreenOverwriteDontCareLoads >= 1u,
+          "TBDR elided depth load via MTLLoadActionDontCare on fullscreen ZFUNC=ALWAYS overwrite");
+    check(consDepthPos.stats.fullscreenOverwriteDontCareLoads == 0u,
+          "Conservative kept MTLLoadActionLoad on fullscreen depth overwrite");
+
+    const std::array<std::pair<Scene18Variant, const char*>, 7> failClosedCases = {{
         {Scene18Variant::AlphaBlendedFullscreen, "scene18b-fail-closed-alpha-blend"},
         {Scene18Variant::PartialQuad, "scene18c-fail-closed-partial-quad"},
         {Scene18Variant::ScissoredFullscreen, "scene18d-fail-closed-scissor"},
         {Scene18Variant::TexkillFullscreen, "scene18e-fail-closed-texkill"},
         {Scene18Variant::CullCcwBackFacing, "scene18g-fail-closed-cull-ccw-backfacing"},
+        {Scene18Variant::SubpixelShortQuad, "scene18i-fail-closed-subpixel-short-quad"},
+        {Scene18Variant::DepthZFuncLessFailClosed, "scene18j-fail-closed-depth-zfunc-less"},
     }};
     for (const auto& [v, name] : failClosedCases) {
       const auto c = runScene18FullscreenOpaqueOverwrite(PassLoweringMode::Conservative, v);

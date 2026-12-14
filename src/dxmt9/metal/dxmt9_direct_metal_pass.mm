@@ -250,6 +250,16 @@ std::uint64_t MetalDirectBackendOps::resolveOwningTextureId(core::Handle h) cons
   return h.value;
 }
 
+std::uint64_t MetalDirectBackendOps::resolveSubresourceMask(core::Handle h) const {
+  if (!h) return CbHazardTracker::kAllSubresourcesMask;
+  if (const auto* s = findCachedSurface(h.value)) {
+    if (s->aliasTexture) {
+      return CbHazardTracker::subresourceMask(s->level, s->slice);
+    }
+  }
+  return CbHazardTracker::kAllSubresourcesMask;
+}
+
 bool MetalDirectBackendOps::resolveSurfaceIsMsaa(core::Handle surface) const {
   if (!surface) return false;
   const auto* s = findCachedSurface(surface.value);
@@ -519,10 +529,10 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
       dsClearDepth = candidateClearDepth;
       depthEagerDiscard = tbdr && ((hints.dsDiscardMask & 2u) != 0u);
       depthStorePending = deferStore && !depthEagerDiscard;
-      depthLoad = dsClearDepth
-                      ? MTLLoadActionClear
-                      : ((tbdr && (s->undefinedAspectMask & 2u) != 0u) ? MTLLoadActionDontCare
-                                                                       : MTLLoadActionLoad);
+      const bool allowDepthDontCare =
+          tbdr && (((s->undefinedAspectMask & 2u) != 0u) || hints.depthLoadDontCare);
+      depthLoad = dsClearDepth ? MTLLoadActionClear
+                               : (allowDepthDontCare ? MTLLoadActionDontCare : MTLLoadActionLoad);
       depthStore = depthStorePending
                        ? MTLStoreActionUnknown
                        : (depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore);
@@ -608,26 +618,16 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   const bool attachVisibility =
       (scope && scope->count) ||
       (inPassOcclusionEnabled() && deviceUsesOcclusionQueries_ && passMayUseQuery);
-  std::size_t visSlot = 0;
-  bool reserveVisSlot = false;
   id<MTLBuffer> visMtlBuf = nil;
   if (attachVisibility) {
     if (scope && scope->count) {
       deviceUsesOcclusionQueries_ = true;
-      reserveVisSlot = true;
     }
     if (!ensureCbVisibilityBuffer()) {
       if (scope) scope->fail();
       return logDirectWireFailure(activeSeqId_);
     }
-    if (reserveVisSlot) {
-      visSlot = activeCbVisibilityNextSlot_++;
-      activeCbVisibility_.ptr[visSlot] = 0;
-    }
     visMtlBuf = metal_direct::mtlBuffer(activeCbVisibility_.buffer);
-    if (reserveVisSlot) {
-      occlusionContributions_.reserve(occlusionContributions_.size() + 1);
-    }
   }
   std::uint8_t colorStorePendingMask = 0u;
   if (@available(macOS 26.0, *)) {
@@ -734,11 +734,15 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           return logDirectWireFailure(activeSeqId_);
         }
         ActivePassWriteTextures hazardWrites{};
+        std::array<std::uint64_t, 5> hazardWriteSubMasks{};
+        hazardWriteSubMasks.fill(CbHazardTracker::kAllSubresourcesMask);
         for (std::size_t s = 0u; s < 4u; ++s) {
           if (colorAttach[s].tex && hazardWrites.count < hazardWrites.owningTextures.size()) {
             const std::uint64_t ownId = resolveOwningTextureId(rts[s]);
             if (ownId != 0u) {
-              hazardWrites.owningTextures[hazardWrites.count++] = ownId;
+              const std::uint8_t idx = hazardWrites.count++;
+              hazardWrites.owningTextures[idx] = ownId;
+              hazardWriteSubMasks[idx] = resolveSubresourceMask(rts[s]);
             }
           }
         }
@@ -749,7 +753,9 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         if (ds) {
           const std::uint64_t dsOwnId = resolveOwningTextureId(ds);
           if (dsWrittenInPass && hazardWrites.count < hazardWrites.owningTextures.size()) {
-            hazardWrites.owningTextures[hazardWrites.count++] = dsOwnId;
+            const std::uint8_t idx = hazardWrites.count++;
+            hazardWrites.owningTextures[idx] = dsOwnId;
+            hazardWriteSubMasks[idx] = resolveSubresourceMask(ds);
           } else if (!dsWrittenInPass && (dsHasDepth || dsHasStencil)) {
             hazardDsReadId = dsOwnId;
           }
@@ -765,9 +771,11 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         const auto barrierPlan = cbHazardTracker_.planRenderPass(
             std::span<const std::uint64_t>(hazardWrites.owningTextures.data(), hazardWrites.count),
             std::span<const std::uint64_t>(passReads.data(), passReadCount),
-            !hints.valid || hints.readsAllTextures, hints.hasVertexSampledTex);
+            !hints.valid || hints.readsAllTextures, hints.hasVertexSampledTex,
+            std::span<const std::uint64_t>(hazardWriteSubMasks.data(), hazardWrites.count));
         waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(rawEnc4), barrierPlan);
         activeHazardWrites_ = hazardWrites;
+        activeHazardWriteSubMasks_ = hazardWriteSubMasks;
         activeHazardDsReadId_ = hazardDsReadId;
         [rawEnc4
             setArgumentTable:metal_direct::objcCast<id<MTL4ArgumentTable>>(activeMetal4_.vsTable)
@@ -791,13 +799,11 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           tableBufInvalidated_ = true;
           lastTableBufEpoch_ = bufEpoch;
         }
-        if (reserveVisSlot) {
-          [rawEnc4 setVisibilityResultMode:MTLVisibilityResultModeCounting
-                                    offset:visSlot * sizeof(std::uint64_t)];
-          for (std::size_t i = 0; i < scope->count; ++i)
-            scope->results[i]->pending.fetch_add(1, std::memory_order_relaxed);
-          occlusionContributions_.push_back({std::move(scope), &activeCbVisibility_.ptr[visSlot]});
-        }
+        // Defer visibility slot allocation & setVisibilityResultMode:Counting until
+        // the first actual draw in this pass so pure-clear / empty-query passes
+        // consume zero visibility slots and issue zero mode toggles.
+        deferredOcclusionScope_ = (scope && scope->count) ? std::move(scope) : nullptr;
+        activePassVisibilityCounting_ = false;
         activeMetal4RenderEncoder_ =
             metal_direct::retainObjC<metal_base::Mtl4RenderEncoderTag>(rawEnc4);
       }
@@ -952,10 +958,16 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
                                                  activeFusedHazardWriteCount_)
                 : std::span<const std::uint64_t>(activeHazardWrites_.owningTextures.data(),
                                                  activeHazardWrites_.count);
+        const std::span<const std::uint64_t> closeWriteSubMasks =
+            (activeFusedHazardWriteCount_ > 0u)
+                ? std::span<const std::uint64_t>(activeFusedHazardWriteSubMasks_.data(),
+                                                 activeFusedHazardWriteCount_)
+                : std::span<const std::uint64_t>(activeHazardWriteSubMasks_.data(),
+                                                 activeHazardWrites_.count);
         const auto fenceUpd = cbHazardTracker_.recordRenderPass(
             closeWrites, std::span<const std::uint64_t>(closeReads.data(), closeReadCount),
             !activePassHints_.valid || activePassHints_.readsAllTextures,
-            activePassHints_.hasVertexSampledTex);
+            activePassHints_.hasVertexSampledTex, true, closeWriteSubMasks);
         updateMetal4RenderFence(activeMetal4RenderEncoder_.get(), fenceUpd);
         endStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), activeFusedSubpassActive_
                                                                         ? /*FusedSubpass=*/4u
@@ -970,7 +982,9 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   activePassHints_ = {};
   activeWriteTextures_ = {};
   activeHazardWrites_ = {};
+  activeHazardWriteSubMasks_.fill(CbHazardTracker::kAllSubresourcesMask);
   activeFusedHazardWrites_ = {};
+  activeFusedHazardWriteSubMasks_.fill(CbHazardTracker::kAllSubresourcesMask);
   activeFusedHazardWriteCount_ = 0u;
   activeHazardDsReadId_ = 0u;
   passDeferredTexHazardMask_ = 0u;
@@ -987,7 +1001,9 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   activeRts_ = {};
   activeDs_ = {};
   activePassHasVisibilityBuffer_ = false;
+  activePassVisibilityCounting_ = false;
   activePassVisibilityBufferHandle_ = kNullObjHandle;
+  deferredOcclusionScope_.reset();
   activeColorStorePendingMask_ = 0u;
   activeColorDiscardMask_ = 0u;
   activeColorResolveMask_ = 0u;
@@ -1125,8 +1141,10 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
             id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
             if (encoder) {
               const std::uint64_t clearWriteId = resolveOwningTextureId(h);
+              const std::uint64_t clearWriteSubMask = resolveSubresourceMask(h);
               const auto clearPlan = cbHazardTracker_.planRenderPass(
-                  std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
+                  std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false,
+                  std::span<const std::uint64_t>(&clearWriteSubMask, 1u));
               waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), clearPlan);
               id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
                   activeMetal4_.auxFsTable ? activeMetal4_.auxFsTable : activeMetal4_.fsTable);
@@ -1136,7 +1154,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
               if (!activeMetal4_.auxFsTable) bindingShadow_.invalidateAuxFsSlot0(false);
               drawRects(encoder, *s);
               const auto clearUpd = cbHazardTracker_.recordRenderPass(
-                  std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false);
+                  std::span<const std::uint64_t>(&clearWriteId, 1u), {}, false, false, true,
+                  std::span<const std::uint64_t>(&clearWriteSubMask, 1u));
               updateMetal4RenderFence(metal_direct::objcRawPtr(encoder), clearUpd);
               [encoder endEncoding];
               pool.updateSurfaceUndefinedAspectMask(h, 1u, 0u);
@@ -1233,8 +1252,10 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
         id<MTL4RenderCommandEncoder> encoder = [cb4 renderCommandEncoderWithDescriptor:desc4];
         if (encoder) {
           const std::uint64_t dsWriteId = resolveOwningTextureId(ds);
+          const std::uint64_t dsWriteSubMask = resolveSubresourceMask(ds);
           const auto dsPlan = cbHazardTracker_.planRenderPass(
-              std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false);
+              std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false,
+              std::span<const std::uint64_t>(&dsWriteSubMask, 1u));
           waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(encoder), dsPlan);
           id<MTL4ArgumentTable> fsTable = metal_direct::objcCast<id<MTL4ArgumentTable>>(
               activeMetal4_.auxFsTable ? activeMetal4_.auxFsTable : activeMetal4_.fsTable);
@@ -1249,7 +1270,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           }
           drawRects(encoder, *s);
           const auto dsUpd = cbHazardTracker_.recordRenderPass(
-              std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false);
+              std::span<const std::uint64_t>(&dsWriteId, 1u), {}, false, false, true,
+              std::span<const std::uint64_t>(&dsWriteSubMask, 1u));
           updateMetal4RenderFence(metal_direct::objcRawPtr(encoder), dsUpd);
           [encoder endEncoding];
           pool.updateSurfaceUndefinedAspectMask(
@@ -1495,9 +1517,10 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
     } else {
       if (dsHasDepth) {
         depthEagerDiscard = (mergedHints.dsDiscardMask & 2u) != 0u;
+        const bool allowDepthDontCare =
+            ((s->undefinedAspectMask & 2u) != 0u) || mergedHints.depthLoadDontCare;
         depthLoad = dsClearDepth ? MTLLoadActionClear
-                                 : (((s->undefinedAspectMask & 2u) != 0u) ? MTLLoadActionDontCare
-                                                                          : MTLLoadActionLoad);
+                                 : (allowDepthDontCare ? MTLLoadActionDontCare : MTLLoadActionLoad);
         depthStore = depthEagerDiscard ? MTLStoreActionDontCare : MTLStoreActionStore;
       }
       if (dsHasStencil) {
@@ -1547,10 +1570,14 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
 
   std::array<std::uint64_t, kMaxPhysicalColorAttachments + 1u> fusedHazardWrites{};
+  std::array<std::uint64_t, kMaxPhysicalColorAttachments + 1u> fusedHazardWriteSubMasks{};
+  fusedHazardWriteSubMasks.fill(CbHazardTracker::kAllSubresourcesMask);
   std::uint8_t fusedHazardWriteCount = 0u;
   for (std::uint8_t p = 0u; p < plan.physicalColorCount; ++p) {
     if (physAttach[p].owningId != 0u && fusedHazardWriteCount < fusedHazardWrites.size()) {
-      fusedHazardWrites[fusedHazardWriteCount++] = physAttach[p].owningId;
+      const std::uint8_t idx = fusedHazardWriteCount++;
+      fusedHazardWrites[idx] = physAttach[p].owningId;
+      fusedHazardWriteSubMasks[idx] = resolveSubresourceMask(physAttach[p].rtHandle);
     }
   }
   const bool dsWrittenInPass = sharedDs && (dsHasDepth || dsHasStencil) &&
@@ -1560,7 +1587,9 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
   if (sharedDs) {
     const std::uint64_t dsOwnId = resolveOwningTextureId(sharedDs);
     if (dsWrittenInPass && fusedHazardWriteCount < fusedHazardWrites.size()) {
-      fusedHazardWrites[fusedHazardWriteCount++] = dsOwnId;
+      const std::uint8_t idx = fusedHazardWriteCount++;
+      fusedHazardWrites[idx] = dsOwnId;
+      fusedHazardWriteSubMasks[idx] = resolveSubresourceMask(sharedDs);
     } else if (!dsWrittenInPass && (dsHasDepth || dsHasStencil)) {
       hazardDsReadId = dsOwnId;
     }
@@ -1675,7 +1704,8 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
         const auto barrierPlan = cbHazardTracker_.planRenderPass(
             std::span<const std::uint64_t>(fusedHazardWrites.data(), fusedHazardWriteCount),
             std::span<const std::uint64_t>(passReads.data(), passReadCount),
-            !mergedHints.valid || mergedHints.readsAllTextures, mergedHints.hasVertexSampledTex);
+            !mergedHints.valid || mergedHints.readsAllTextures, mergedHints.hasVertexSampledTex,
+            std::span<const std::uint64_t>(fusedHazardWriteSubMasks.data(), fusedHazardWriteCount));
         waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(rawEnc4), barrierPlan);
         [rawEnc4
             setArgumentTable:metal_direct::objcCast<id<MTL4ArgumentTable>>(activeMetal4_.vsTable)
@@ -1734,11 +1764,15 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
   }
 
   activeFusedHazardWrites_ = fusedHazardWrites;
+  activeFusedHazardWriteSubMasks_ = fusedHazardWriteSubMasks;
   activeFusedHazardWriteCount_ = fusedHazardWriteCount;
   activeHazardWrites_ = sub0Writes;
+  activeHazardWriteSubMasks_.fill(CbHazardTracker::kAllSubresourcesMask);
   activeHazardDsReadId_ = hazardDsReadId;
   activePassHasVisibilityBuffer_ = false;
+  activePassVisibilityCounting_ = false;
   activePassVisibilityBufferHandle_ = kNullObjHandle;
+  deferredOcclusionScope_.reset();
   activeDepthFormat_ = depthFormat;
   activeStencilFormat_ = stencilFormat;
   activeWidth_ = width;
