@@ -5,8 +5,8 @@ title: "DXMT9 Performance Documentation Log"
 type: root-log
 status: current
 updated: 2026-12-12
-source: docs/perfomance/index.md; docs/perfomance/overview.md
-related: docs/perfomance/overview.md
+source: docs/performance/index.md; docs/performance/overview.md
+related: docs/performance/overview.md
 ---
 
 # DXMT9 Performance Documentation Log

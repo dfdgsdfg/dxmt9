@@ -1392,7 +1392,7 @@ HRESULT D3D9DeviceImpl::trySoftwareFfpDrawIndexedPrimitive(D3DPRIMITIVETYPE type
   // programmable families (`vs_ != nullptr` vs `!vs_`), so hoisting
   // either one here would silently disable the other family on a genuine
   // SWVP device. See
-  // docs/perfomance/state-churn-encode/state-churn-encode-append-decomposition.09.md.
+  // docs/performance/state-churn-encode/state-churn-encode-append-decomposition.09.md.
   if (!softwareVertexProcessing_) return S_FALSE;
   const UINT indexCount = primitiveVertexCount(type, primitiveCount);
   if (indexCount == 0u || numVertices == 0u) return S_FALSE;
@@ -1475,7 +1475,7 @@ HRESULT D3D9DeviceImpl::trySoftwareProgrammableDrawIndexedPrimitive(
   // programmable families (`vs_ != nullptr` vs `!vs_`), so hoisting
   // either one here would silently disable the other family on a genuine
   // SWVP device. See
-  // docs/perfomance/state-churn-encode/state-churn-encode-append-decomposition.09.md.
+  // docs/performance/state-churn-encode/state-churn-encode-append-decomposition.09.md.
   if (!softwareVertexProcessing_) return S_FALSE;
   const UINT indexCount = primitiveVertexCount(type, primitiveCount);
   if (indexCount == 0u || numVertices == 0u) return S_FALSE;

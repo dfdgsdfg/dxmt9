@@ -66,7 +66,7 @@ is the rule above: one path.
 
 **Those two figures are different metrics, so `4x` is the wrong size** (noted
 2026-07-31 while re-checking the same trap in
-`docs/perfomance/shader-codegen/shader-codegen-defselect.03.md`). `11.3` is a
+`docs/performance/shader-codegen/shader-codegen-defselect.03.md`). `11.3` is a
 median of the steady frame body; `43.02` is `sampled_avg_fps`, an average that
 includes the hitch tail. Matched against the same SFIV `perf`-profile run, debug
 costs **`3.2x` on the average** (`13.5` vs `43.0`) and **`5.3x` on the median**

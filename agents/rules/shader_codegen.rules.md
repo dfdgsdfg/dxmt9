@@ -91,7 +91,7 @@ in vertex shaders dropped `VS Buffer Device Memory Bytes Written` from
 - `docs/research/apple-gpu-g13-isa.md` — Apple G13 ISA, register/uniform/stack
   model, and offline Metal→AGX disassembly workflow.
 - `specs/d3d9/shader/spec.md` — D3D9→MSL translator spec and verification gates.
-- `docs/perfomance/shader-codegen/shader-codegen-defselect.01.md` — stack-spill
+- `docs/performance/shader-codegen/shader-codegen-defselect.01.md` — stack-spill
   attribution chains.
 - `agents/rules/debug_xcode_metal.rules.md` — counter export discipline.
 - `agents/rules/environment_variables_encoder.rules.md` — the trim knobs.

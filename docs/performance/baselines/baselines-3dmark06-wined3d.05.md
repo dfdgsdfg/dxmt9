@@ -8,7 +8,7 @@ date: 2026-08-26
 type: experiment-run
 status: accepted-baseline
 source: experiments/output/app-d3d9-3dmark06-wined3d-sikarugir-graphics-r9-20260826; experiments/output/app-d3d9-3dmark06-wined3d-sikarugir-identity-r5-20260826; experiments/output/app-d3d9-3dmark06-wined3d-heroic-11.16-graphics-r7-20260826; experiments/output/app-d3d9-3dmark06-wined3d-heroic-11.16-identity-r2-20260826; experiments/output/app-d3d9-3dmark06-wined3d-heroic-11.16-renderer-r3-20260826
-related: README.md; docs/perfomance/baselines/baselines-wild-fps-refresh.04.md; specs/experiments/gap.md
+related: README.md; docs/performance/baselines/baselines-wild-fps-refresh.04.md; specs/experiments/gap.md
 ---
 
 # 3DMark06 Sikarugir and Heroic WineD3D Graphics Baselines

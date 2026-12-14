@@ -14,7 +14,7 @@ named in `specs/experiments/harness/spec.md` §1. The audit domain owns
 exactly one stage, `record` (parent spec.md §0), and is the sole
 consumer of the terminal `compare-gate → record` boundary (parent
 spec.md §2) — the point where a `gate`-domain verdict becomes an
-evidence citation a human writes into a `docs/perfomance/` leaf
+evidence citation a human writes into a `docs/performance/` leaf
 document's `source:` field. Requirement IDs in this file use the
 prefix `R-HARN-AUDIT-`.
 
@@ -84,7 +84,7 @@ apply to their own inventories.
 **R-HARN-AUDIT-2.1** Every script in this domain's own `spec.md` entry
 states, as a complete enumeration and not a paraphrase, every
 condition the script actually evaluates before it can exit non-zero.
-A description such as "audits docs/perfomance provenance" is not
+A description such as "audits docs/performance provenance" is not
 sufficient; the entry must name the exact predicates checked (§4 gives
 the worked case). No parent `R-HARN-*` clause states this requirement
 literally — parent §2 (`R-HARN-2.1`–`2.2`, no-silent-degradation) and
@@ -112,9 +112,9 @@ name ("audit ... docs sources") most plausibly reads to a caller as
 files, paths, or records it evaluates when given no explicit selector
 — is stated in `spec.md` whenever that default is narrower than "every
 file the script's name suggests it covers." `audit_perf_docs_sources.py`'s
-default of git-new-only `docs/perfomance` leaves (§4) is the case that
+default of git-new-only `docs/performance` leaves (§4) is the case that
 motivates this requirement: a reader who assumes the registered Meson
-test audits the whole `docs/perfomance` corpus on every CI run is
+test audits the whole `docs/performance` corpus on every CI run is
 wrong, and nothing in the script's own `--help`-equivalent surface
 (it has no `--help`; `argparse`'s auto-generated one only documents
 `--path`) corrects that assumption without reading source.
@@ -199,7 +199,7 @@ because it checked and passed a broken case. Parent
 `specs/experiments/harness/requirements.md` and `spec.md` cite this
 same incident (56 distinct `.log` paths mentioned across `docs/`,
 `agents/`, and `README.md`, 34 missing — 55/33 when restricted to
-`docs/perfomance/` alone; parent spec.md §2/§3) as the motivating
+`docs/performance/` alone; parent spec.md §2/§3) as the motivating
 background; this document's own contribution, verified independently
 in `spec.md` §4, is a second, live-reproduced instance of the same gap
 against the current working tree rather than a restatement of the

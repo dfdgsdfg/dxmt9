@@ -8,7 +8,7 @@ date: 2026-08-29
 type: experiment-run
 status: accepted-baseline
 source: experiments/output/app-d3d9-sfiv-benchmark-wined3d-sikarugir-warm-20260829; experiments/output/app-d3d9-sfiv-benchmark-wined3d-sikarugir-final-r1-20260829; experiments/output/app-d3d9-sfiv-benchmark-wined3d-heroic-11.16-final-r4-20260829
-related: README.md; docs/perfomance/baselines/baselines-d9vk-moltenvk.06.md; docs/perfomance/baselines/baselines-wild-fps-refresh.04.md
+related: README.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-wild-fps-refresh.04.md
 ---
 
 # Street Fighter IV WineD3D Baselines

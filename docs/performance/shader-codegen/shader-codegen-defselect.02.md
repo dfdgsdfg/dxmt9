@@ -8,7 +8,7 @@ date: 2026-07-29
 type: experiment-run
 status: accepted-fps-win
 source: traces/app-d3d9-3dmark05-defsel-gt2-base-tr/analysis/frame279-counters-xcode.csv; traces/app-d3d9-3dmark05-defsel-gt2-cand-tr/analysis/frame279-counters-xcode.csv; experiments/output/app-d3d9-3dmark05-defsel-gt2-base/3dmark05-direct.log; experiments/output/app-d3d9-3dmark05-defsel-gt2-cand/3dmark05-direct.log
-related: docs/perfomance/shader-codegen/shader-codegen-defselect.01.md; docs/perfomance/hidden-backend-storage/overview.md; docs/perfomance/overview-3dmark05-gt2.md
+related: docs/performance/shader-codegen/shader-codegen-defselect.01.md; docs/performance/hidden-backend-storage/overview.md; docs/performance/overview-3dmark05-gt2.md
 ---
 
 # The Same Copy Removal Doubles GT2 Frame Rate

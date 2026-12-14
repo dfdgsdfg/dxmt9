@@ -5,7 +5,7 @@ The script consumes `result.json` and, when present, `[dxmt9-perf-encoder]`
 lines from `dxmt9.log`. If a diagnostic run is interrupted before result.json
 is written, it can synthesize a partial result from the final `[dxmt9-perf]`
 line. It is intentionally narrow: the output is a compact triage report for
-the GT1 bottleneck work tracked in docs/perfomance/.
+the GT1 bottleneck work tracked in docs/performance/.
 """
 
 from __future__ import annotations

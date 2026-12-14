@@ -19,7 +19,7 @@ runtime tests (their unit tests live in `tests/scripts/`).
 - `summarize_3dmark05_perf_gates.py` — aggregate VS-buffer scaling, semantic
   replay, PSO/visibility/backend-escape inputs into optimization gate verdicts.
 - `summarize_3dmark05_cleanup_candidates.py` — non-destructive storage audit
-  marking run IDs referenced by `docs/perfomance/**/*.md`.
+  marking run IDs referenced by `docs/performance/**/*.md`.
 - `summarize_index_cache_runtime.py` — summarize encoder-only reordered index
   cache telemetry.
 - `summarize_visibility_scout.py` — summarize `frame<N>-visibility-scout.csv`.

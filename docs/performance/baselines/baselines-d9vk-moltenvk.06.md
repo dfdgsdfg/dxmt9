@@ -8,7 +8,7 @@ date: 2026-08-29
 type: experiment-run
 status: accepted-baseline
 source: experiments/output/conf-d3d9-triangle-d9vk-mvk1210-smoke32-20260829; experiments/output/app-d3d9-3dmark05-d9vk-mvk-{gt1,gt2,gt3}-r1-20260829; experiments/output/app-d3d9-3dmark06-d9vk-mvk-gt1-r5-20260829; experiments/output/app-d3d9-3dmark06-d9vk-mvk-{gt2,hdr1,hdr2}-r1-20260829; experiments/output/app-d3d9-sfiv-benchmark-d9vk-mvk-final-r1-20260829; experiments/output/app-d3d9-sfiv-benchmark-wined3d-sikarugir-final-r1-20260829
-related: README.md; docs/perfomance/baselines/baselines-3dmark06-wined3d.05.md; docs/perfomance/baselines/baselines-sfiv-wined3d.07.md; specs/benchmarks/requirements.md
+related: README.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md; specs/benchmarks/requirements.md
 ---
 
 # Sikarugir D9VK and MoltenVK D3D9 Baseline

@@ -280,7 +280,7 @@ This is the terminal boundary. What crosses is not a new measurement
 artifact but an **evidence citation**: the `gate`-domain script's
 pass/fail verdict, plus the specific upstream artifact paths and
 content digests (§3's `inputs` field, carried forward from whichever
-artifacts the gate consumed) that a `docs/perfomance/` leaf
+artifacts the gate consumed) that a `docs/performance/` leaf
 document's `source:` field will go on to name. The `audit`-domain
 consumer — `scripts/check/audit_perf_docs_sources.py` — is what makes
 this boundary checkable: it reads a `source:` citation and confirms
@@ -328,7 +328,7 @@ spec; only the provenance wrapper around it is standardized.
 payload is consumed today by three independent readers:
 `run_experiment.py`'s `expected_counters` L3 gate,
 `compare_3dmark05_perf_counters.py`, and `source:` citations in
-`docs/perfomance/`. This spec does not touch that payload or those
+`docs/performance/`. This spec does not touch that payload or those
 readers. Adopting the envelope means adding the seven fields above
 alongside the existing counter payload — `result.json` gains
 `schema`/`producer`/`stage`/`domain`/`inputs`/`env_snapshot`/`validity`
@@ -341,7 +341,7 @@ counter fields and the three readers above are unchanged.
 `source:` field, so it also catches `.log` paths named in ordinary
 prose or example commands — found 56 distinct paths, of which 34 are
 already missing from disk (22 present). Restricted to
-`docs/perfomance/` alone, the count is 55 distinct paths, 33 missing
+`docs/performance/` alone, the count is 55 distinct paths, 33 missing
 (22 present); of those 55, 54 occur inside a leaf's `source:` field
 and 1 occurs elsewhere in body text, so calling the whole finding
 "paths cited as `source:`" would overstate what the scan actually
@@ -416,7 +416,7 @@ shapes with no shared schema:
   (`scripts/run_apps/run_experiment.py`), mixes the counter payload
   three independent readers depend on — `run_experiment.py`'s own
   `expected_counters` L3 gate, `compare_3dmark05_perf_counters.py`,
-  and `docs/perfomance/` `source:` citations — with provenance
+  and `docs/performance/` `source:` citations — with provenance
   fields such as `wine_root` that were added over time without a
   declared schema (`agents/rules/test_wild.rules.md`'s diagnostic
   checklist already depends on `result.json:wine_root` informally).
@@ -450,7 +450,7 @@ steps:
 
 **The counter payload is not provenance and is not migrated.**
 `result.json`'s counter fields — the values `expected_counters`,
-`compare_3dmark05_perf_counters.py`, and `docs/perfomance/`
+`compare_3dmark05_perf_counters.py`, and `docs/performance/`
 `source:` citations actually read as measurements, as opposed to the
 `wine_root`-style provenance fields above — are untouched at every
 step of this migration. Step 3 removes only the ad-hoc provenance

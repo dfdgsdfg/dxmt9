@@ -13,7 +13,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TRACE_ROOT = REPO_ROOT / "traces"
 DEFAULT_OUTPUT_ROOT = REPO_ROOT / "experiments" / "output"
-DEFAULT_REFERENCE_ROOT = REPO_ROOT / "docs" / "perfomance"
+DEFAULT_REFERENCE_ROOT = REPO_ROOT / "docs" / "performance"
 RUN_PREFIX = "app-d3d9-3dmark05-"
 
 
@@ -210,7 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         type=Path,
         default=[],
-        help="Reference text to scan for run ids. Defaults to docs/perfomance/**/*.md.",
+        help="Reference text to scan for run ids. Defaults to docs/performance/**/*.md.",
     )
     parser.add_argument("--top", type=int, default=40, help="Rows to emit; 0 means all.")
     parser.add_argument(

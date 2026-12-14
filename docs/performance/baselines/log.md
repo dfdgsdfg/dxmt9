@@ -5,8 +5,8 @@ title: "Baselines — the reference captures every other experiment compares aga
 type: domain-log
 status: historical
 updated: 2026-12-12
-source: docs/perfomance/baselines/index.md; docs/perfomance/overview.md
-related: docs/perfomance/baselines/index.md; docs/perfomance/baselines/overview.md
+source: docs/performance/baselines/index.md; docs/performance/overview.md
+related: docs/performance/baselines/index.md; docs/performance/baselines/overview.md
 ---
 
 # Baselines — the reference captures every other experiment compares against - Historical Log

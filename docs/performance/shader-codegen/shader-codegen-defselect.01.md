@@ -8,7 +8,7 @@ date: 2026-07-29
 type: experiment-run
 status: accepted-gpu-win
 source: traces/app-d3d9-3dmark05-defsel-base-gt1/analysis/frame60-counters-xcode.csv; traces/app-d3d9-3dmark05-defsel-cand-gt1/analysis/frame60-counters-xcode.csv; experiments/output/app-d3d9-3dmark05-defsel-fps-base/3dmark05-direct.log; experiments/output/app-d3d9-3dmark05-defsel-fps-cand/3dmark05-direct.log
-related: docs/perfomance/hidden-backend-storage/overview.md; docs/perfomance/mini-replay-bisection/mini-replay-bisection-vertexremap.01.md; docs/perfomance/shader-codegen/index.md
+related: docs/performance/hidden-backend-storage/overview.md; docs/performance/mini-replay-bisection/mini-replay-bisection-vertexremap.01.md; docs/performance/shader-codegen/index.md
 ---
 
 # Removing The DEF-Overlay Register-File Copy Cuts GT1 Frame GPU Time 87%

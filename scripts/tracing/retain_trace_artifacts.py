@@ -272,7 +272,7 @@ def lifecycle_check(repo, review, action, at):
         for record in use_records:
             try:
                 raw = Path(record['path'])
-                if raw.is_absolute() or '..' in raw.parts or raw.parts[:2] != ('docs', 'perfomance'):
+                if raw.is_absolute() or '..' in raw.parts or raw.parts[:2] != ('docs', 'performance'):
                     raise ValueError('analysis-use record must name a performance document')
                 document = _safe_path(repo / raw)
                 if document.stat().st_size > MAX_REFERENCE_BYTES or sha256(document) != record['sha256']:

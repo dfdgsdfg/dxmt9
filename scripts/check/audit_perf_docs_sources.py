@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit provenance for current or changed ``docs/perfomance`` leaves.
+"""Audit provenance for current or changed ``docs/performance`` leaves.
 
 The performance tree contains historical leaves whose source artifacts were
 intentionally retired. Auditing every historical leaf would turn that legacy
@@ -32,10 +32,10 @@ FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)", re.DOTALL)
 
 
 def is_leaf(path: Path, repo_root: Path = REPO_ROOT) -> bool:
-    """Return whether *path* is a Markdown leaf below ``docs/perfomance``."""
+    """Return whether *path* is a Markdown leaf below ``docs/performance``."""
 
     try:
-        rel = path.resolve().relative_to((repo_root / "docs" / "perfomance").resolve())
+        rel = path.resolve().relative_to((repo_root / "docs" / "performance").resolve())
     except ValueError:
         return False
     return path.suffix == ".md" and len(rel.parts) > 1
@@ -49,7 +49,7 @@ def _status_paths(repo_root: Path) -> list[Path]:
             "--porcelain=v1",
             "--untracked-files=all",
             "--",
-            "docs/perfomance",
+            "docs/performance",
         ],
         cwd=repo_root,
         text=True,
@@ -91,7 +91,7 @@ def current_accepted_verdict_perf_docs(repo_root: Path = REPO_ROOT) -> list[Path
     clean checkout still audits the current verdict surface.
     """
 
-    root = repo_root / "docs" / "perfomance"
+    root = repo_root / "docs" / "performance"
     paths: list[Path] = []
     for path in sorted(root.rglob("*.md")):
         if not is_leaf(path, repo_root):
@@ -284,7 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=[],
         help=(
-            "Explicit docs/perfomance leaf to audit. Defaults to changed leaves "
+            "Explicit docs/performance leaf to audit. Defaults to changed leaves "
             "plus clean-tree accepted-verdict leaves."
         ),
     )

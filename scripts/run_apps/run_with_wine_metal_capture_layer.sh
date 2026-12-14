@@ -165,7 +165,7 @@ printf 'run_with_wine_metal_capture_layer: backup %s\n' "$backup_dir" >&2
 # capture taken through this wrapper would otherwise produce a .gputrace with no
 # per-draw narrative. Enable them explicitly -- this script only ever runs when
 # a capture is intended, and the labels cost 2.7ms/present
-# (docs/perfomance/state-churn-encode/state-churn-encode-append-decomposition.16.md).
+# (docs/performance/state-churn-encode/state-churn-encode-append-decomposition.16.md).
 export DXMT9_PER_DRAW_DEBUG_GROUPS="${DXMT9_PER_DRAW_DEBUG_GROUPS:-1}"
 printf 'run_with_wine_metal_capture_layer: DXMT9_PER_DRAW_DEBUG_GROUPS=%s\n' \
   "$DXMT9_PER_DRAW_DEBUG_GROUPS" >&2
