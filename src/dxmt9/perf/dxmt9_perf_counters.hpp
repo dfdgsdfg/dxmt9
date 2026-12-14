@@ -442,5 +442,7 @@ bool frameSamplingEnabled();
 CounterSnapshot snapshot();
 void emitFrameDelta(std::uint64_t frameId, const CounterSnapshot& prev,
                     const CounterSnapshot& curr);
+std::array<std::uint64_t, 2> readUniformUploadBytes() noexcept;
+std::array<std::uint64_t, 3> readRenderPassAndGpuStats() noexcept;
 
 }  // namespace dxmt9::perf

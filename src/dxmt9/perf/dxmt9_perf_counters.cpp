@@ -1258,4 +1258,17 @@ void countPresentSetPropsWait(std::uint64_t nanoseconds) {
   recordRing(counters().presentSetPropsWaitRing, nanoseconds);
 }
 
+std::array<std::uint64_t, 2> readUniformUploadBytes() noexcept {
+  const auto& c = counters();
+  return {c.uniformVsConstsBytes.load(std::memory_order_relaxed),
+          c.uniformPsConstsBytes.load(std::memory_order_relaxed)};
+}
+
+std::array<std::uint64_t, 3> readRenderPassAndGpuStats() noexcept {
+  const auto& c = counters();
+  return {c.renderPassBegin.load(std::memory_order_relaxed),
+          c.gpuCommandBufferTimeSamples.load(std::memory_order_relaxed),
+          c.gpuCommandBufferErrors.load(std::memory_order_relaxed)};
+}
+
 }  // namespace dxmt9::perf

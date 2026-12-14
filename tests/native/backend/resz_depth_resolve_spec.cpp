@@ -21,7 +21,7 @@
 // extended with the desc-construction coverage that the sentinel test does
 // not reach.
 
-#include "../core/core_spec_fixtures.hpp"
+#include "core_spec_fixtures.hpp"
 
 #include <bit>
 #include <memory>
