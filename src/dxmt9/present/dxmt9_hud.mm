@@ -19,10 +19,9 @@ constexpr const char* kLabelStatus = "com.dxmt9.status";
 constexpr const char* kLabelMetrics = "com.dxmt9.metrics";
 
 std::uint64_t steadyNowNs() noexcept {
-  return static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(
-          std::chrono::steady_clock::now().time_since_epoch())
-          .count());
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                        std::chrono::steady_clock::now().time_since_epoch())
+                                        .count());
 }
 
 NSString* nsStringUtf8(const char* text) {
@@ -68,7 +67,7 @@ id hudPropertiesInstance() noexcept {
   if (!spi.valid) {
     return nil;
   }
-  return ((id(*)(Class, SEL))objc_msgSend)(spi.cls, spi.selInstance);
+  return ((id (*)(Class, SEL))objc_msgSend)(spi.cls, spi.selInstance);
 }
 
 void hudAddLabel(id props, const char* label, const char* after) noexcept {
@@ -77,8 +76,7 @@ void hudAddLabel(id props, const char* label, const char* after) noexcept {
     return;
   }
   ((void (*)(id, SEL, NSString*, NSString*))objc_msgSend)(props, spi.selAddLabel,
-                                                          nsStringUtf8(label),
-                                                          nsStringUtf8(after));
+                                                          nsStringUtf8(label), nsStringUtf8(after));
 }
 
 void hudUpdateLabel(id props, const char* label, const char* value) noexcept {
@@ -87,8 +85,7 @@ void hudUpdateLabel(id props, const char* label, const char* value) noexcept {
     return;
   }
   ((void (*)(id, SEL, NSString*, NSString*))objc_msgSend)(props, spi.selUpdateLabel,
-                                                          nsStringUtf8(label),
-                                                          nsStringUtf8(value));
+                                                          nsStringUtf8(label), nsStringUtf8(value));
 }
 
 void hudRemoveLabel(id props, const char* label) noexcept {
@@ -129,11 +126,10 @@ std::string formatHudMetricsLine(const HudFrameMetrics& metrics) {
   const double avgWaitMs =
       (static_cast<double>(metrics.presentWaitNs) / static_cast<double>(divisor)) / 1.0e6;
   char buf[192]{};
-  std::snprintf(buf, sizeof(buf),
-                "Draws: %llu | Passes: %llu | CB: %llu | GPU: %.1fms | Wait: %.1fms",
-                static_cast<unsigned long long>(avgDraws),
-                static_cast<unsigned long long>(avgPasses),
-                static_cast<unsigned long long>(avgCbs), avgGpuMs, avgWaitMs);
+  std::snprintf(
+      buf, sizeof(buf), "Draws: %llu | Passes: %llu | CB: %llu | GPU: %.1fms | Wait: %.1fms",
+      static_cast<unsigned long long>(avgDraws), static_cast<unsigned long long>(avgPasses),
+      static_cast<unsigned long long>(avgCbs), avgGpuMs, avgWaitMs);
   return std::string(buf);
 }
 
@@ -169,7 +165,8 @@ void HudOverlay::initialize(bool hudEnabled, util::HudDetailMode detail, std::st
       perf::setHudMetricsEnabled(true);
       lastSnapshot_ = perf::snapshot();
       hudAddLabel(props, kLabelMetrics, kLabelStatus);
-      hudUpdateLabel(props, kLabelMetrics, "Draws: 0 | Passes: 0 | CB: 0 | GPU: 0.0ms | Wait: 0.0ms");
+      hudUpdateLabel(props, kLabelMetrics,
+                     "Draws: 0 | Passes: 0 | CB: 0 | GPU: 0.0ms | Wait: 0.0ms");
     }
     lastRefreshNs_ = steadyNowNs();
     active_ = true;
@@ -195,9 +192,10 @@ void HudOverlay::tickPresent() noexcept {
     metrics.drawCalls = saturatingDelta(curr.drawCalls, lastSnapshot_.drawCalls);
     metrics.renderPasses = saturatingDelta(curr.renderPassBegin, lastSnapshot_.renderPassBegin);
     metrics.commandBuffers = saturatingDelta(curr.commandBuffers, lastSnapshot_.commandBuffers);
-    metrics.gpuTimeNs = saturatingDelta(curr.gpuCommandBufferTimeNs, lastSnapshot_.gpuCommandBufferTimeNs);
-    metrics.gpuSamples =
-        saturatingDelta(curr.gpuCommandBufferTimeSamples, lastSnapshot_.gpuCommandBufferTimeSamples);
+    metrics.gpuTimeNs =
+        saturatingDelta(curr.gpuCommandBufferTimeNs, lastSnapshot_.gpuCommandBufferTimeNs);
+    metrics.gpuSamples = saturatingDelta(curr.gpuCommandBufferTimeSamples,
+                                         lastSnapshot_.gpuCommandBufferTimeSamples);
     metrics.presentWaitNs =
         saturatingDelta(curr.presentAcquireWaitNs, lastSnapshot_.presentAcquireWaitNs);
     const std::string line = formatHudMetricsLine(metrics);

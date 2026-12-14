@@ -69,8 +69,7 @@ std::string logFilePath() {
     const std::filesystem::path fsPath(path);
     const bool isDir = std::filesystem::is_directory(fsPath, ec);
     const bool isFile = !isDir && std::filesystem::is_regular_file(fsPath, ec);
-    const std::string resolved =
-        resolveLogFileTarget(path, executableBaseName(), isDir, isFile);
+    const std::string resolved = resolveLogFileTarget(path, executableBaseName(), isDir, isFile);
     if (resolved.empty()) {
       return std::string();
     }

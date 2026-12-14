@@ -518,10 +518,10 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         std::this_thread::sleep_until(
             std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadlineNs)));
       }
-      lastPresentSteadyNs_ = static_cast<std::uint64_t>(
-          std::chrono::duration_cast<std::chrono::nanoseconds>(
-              std::chrono::steady_clock::now().time_since_epoch())
-              .count());
+      lastPresentSteadyNs_ =
+          static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                         std::chrono::steady_clock::now().time_since_epoch())
+                                         .count());
     }
 
     presentimpl::traceEvent("nextDrawable.begin", params.seqId, hwnd_);

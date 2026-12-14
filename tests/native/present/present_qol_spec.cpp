@@ -23,35 +23,35 @@ void testPresentPacingAndIntervals() {
   using dxmt9::util::FrameLimiterMode;
 
   // Forced VSync OFF via DXMT9_DISABLE_VSYNC overrides app interval & config interval.
-  const auto vsyncOff = dxmt9::resolvePresentPacing(
-      PresentInterval::Default, 2, true, true, 0u, FrameLimiterMode::Auto, 60.0);
+  const auto vsyncOff = dxmt9::resolvePresentPacing(PresentInterval::Default, 2, true, true, 0u,
+                                                    FrameLimiterMode::Auto, 60.0);
   check(!vsyncOff.displaySyncEnabled && vsyncOff.minimumPresentDurationSec == 0.0 &&
             vsyncOff.cpuFramePeriodNs == 0u,
         "DXMT9_DISABLE_VSYNC must force VSync off");
 
   // Forced config presentInterval=2 with 60 Hz display.
-  const auto interval2 = dxmt9::resolvePresentPacing(
-      PresentInterval::Immediate, 2, false, false, 0u, FrameLimiterMode::Auto, 60.0);
+  const auto interval2 = dxmt9::resolvePresentPacing(PresentInterval::Immediate, 2, false, false,
+                                                     0u, FrameLimiterMode::Auto, 60.0);
   check(std::abs(interval2.minimumPresentDurationSec - (2.0 / 60.0)) < 1e-6,
         "config presentInterval=2 must set 2/60 minimum duration");
 
   // Auto mode uses Metal pacing for clean divisor (30 FPS on 120 Hz).
-  const auto metalDivisor = dxmt9::resolvePresentPacing(
-      PresentInterval::Immediate, -1, false, false, 30u, FrameLimiterMode::Auto, 120.0);
+  const auto metalDivisor = dxmt9::resolvePresentPacing(PresentInterval::Immediate, -1, false,
+                                                        false, 30u, FrameLimiterMode::Auto, 120.0);
   check(metalDivisor.cpuFramePeriodNs == 0u &&
             std::abs(metalDivisor.minimumPresentDurationSec - (1.0 / 30.0)) < 1e-6,
         "Auto mode must select Metal pacing for divisor 30 on 120 Hz");
 
   // Auto mode uses CPU pacing for non-divisor (45 FPS on 60 Hz).
-  const auto cpuNonDivisor = dxmt9::resolvePresentPacing(
-      PresentInterval::Immediate, -1, false, false, 45u, FrameLimiterMode::Auto, 60.0);
+  const auto cpuNonDivisor = dxmt9::resolvePresentPacing(PresentInterval::Immediate, -1, false,
+                                                         false, 45u, FrameLimiterMode::Auto, 60.0);
   check(cpuNonDivisor.cpuFramePeriodNs == static_cast<std::uint64_t>(1'000'000'000.0 / 45.0) &&
             cpuNonDivisor.minimumPresentDurationSec == 0.0,
         "Auto mode must fall back to CPU pacing for non-divisor 45 on 60 Hz");
 
   // Explicit CPU mode uses CPU pacing even for clean divisor.
-  const auto forcedCpu = dxmt9::resolvePresentPacing(
-      PresentInterval::Default, -1, false, false, 60u, FrameLimiterMode::Cpu, 120.0);
+  const auto forcedCpu = dxmt9::resolvePresentPacing(PresentInterval::Default, -1, false, false,
+                                                     60u, FrameLimiterMode::Cpu, 120.0);
   check(forcedCpu.cpuFramePeriodNs > 0u, "explicit Cpu mode must populate cpuFramePeriodNs");
 }
 

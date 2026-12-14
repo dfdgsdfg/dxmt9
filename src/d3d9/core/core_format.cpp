@@ -522,8 +522,8 @@ std::vector<DisplayMode> makeAdapterModes(Format format, const BackendLimits& li
   }
 
   constexpr std::array<std::pair<u32, u32>, 6> kCommonModes = {
-      std::pair{640u, 480u},  std::pair{800u, 600u},   std::pair{1024u, 768u},
-      std::pair{1280u, 720u}, std::pair{1366u, 768u},  std::pair{1920u, 1080u},
+      std::pair{640u, 480u},  std::pair{800u, 600u},  std::pair{1024u, 768u},
+      std::pair{1280u, 720u}, std::pair{1366u, 768u}, std::pair{1920u, 1080u},
   };
 
   std::vector<DisplayMode> modes;
@@ -545,8 +545,8 @@ std::vector<DisplayMode> filterModesByAspectRatio(const std::vector<DisplayMode>
   const auto ratio = util::parseAspectRatio(ratioSpec);
   if (!ratio || !ratio->valid()) {
     util::logf(util::LogLevel::Warn, "dxmt9-factory",
-               "ignoring invalid d3d9.forceAspectRatio '%.*s'",
-               static_cast<int>(ratioSpec.size()), ratioSpec.data());
+               "ignoring invalid d3d9.forceAspectRatio '%.*s'", static_cast<int>(ratioSpec.size()),
+               ratioSpec.data());
     return modes;
   }
   const double target = static_cast<double>(ratio->width) / static_cast<double>(ratio->height);

@@ -11,6 +11,8 @@ for global notes.
 |---|---|---|
 | `DXMT9_LOG_LEVEL` | `Error` / `Warn` / `Info` / `Debug` / `Trace` | `Warn` |
 | `DXMT9_LOG_PATH` | Redirect log to file | stderr |
+| `DXMT9_CONFIG_FILE` | Explicit path to `dxmt9.conf` (overrides `<exe-dir>/dxmt9.conf`) | `<exe-dir>/dxmt9.conf` |
+| `DXMT9_CONFIG` | Inline semicolon-separated `key=value` runtime configuration overrides parsed at Tier 2 precedence (see `docs/configuration.md`) | unset |
 | `DXMT9_TRACE_FILE` | Trace output file | unset |
 | `DXMT9_TRACE_RENDER` | Trace render encoder | unset |
 | `DXMT9_TRACE_QUEUE` / `DXMT9_TRACE_QUEUE_FROM` | Trace queue events | unset |

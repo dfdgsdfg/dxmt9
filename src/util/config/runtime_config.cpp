@@ -343,8 +343,7 @@ struct IniEntry {
 };
 
 void parseIniDocument(std::string_view iniText, std::string_view exeLower,
-                      std::vector<IniEntry>& globalEntries,
-                      std::vector<IniEntry>& sectionEntries,
+                      std::vector<IniEntry>& globalEntries, std::vector<IniEntry>& sectionEntries,
                       std::vector<std::string>* warnings) {
   std::string currentSection;
   std::size_t lineNo = 0;
@@ -364,7 +363,8 @@ void parseIniDocument(std::string_view iniText, std::string_view exeLower,
       if (unclosedQuote) {
         pushWarning(warnings, "malformed quoted string at config line " + std::to_string(lineNo));
       } else if (stripped.front() == '[' && stripped.back() == ']') {
-        currentSection = str::toLowerAscii(trimAscii(std::string_view(stripped).substr(1, stripped.size() - 2)));
+        currentSection =
+            str::toLowerAscii(trimAscii(std::string_view(stripped).substr(1, stripped.size() - 2)));
       } else {
         const auto eq = stripped.find('=');
         if (eq == std::string::npos || eq == 0) {
