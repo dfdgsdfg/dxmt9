@@ -23,7 +23,7 @@ touching that surface — they encode hard-won constraints, not suggestions:
 | `agents/rules/experiment_sfiv.rules.md` | Running and qualifying the Street Fighter IV benchmark lane. |
 | `agents/rules/rendering_correctness.rules.md` | Stateful rendering optimizations: formal/refinement-first evidence, model-code binding, GPU oracle, and promotion order. |
 | `agents/rules/test_wild.rules.md` | Running against real D3D9 binaries under Wine (runtime selection — must use Sikarugir/symbol-exposing `winemac.so`). |
-| `agents/rules/debug_rea.rules.md` | Inspecting target app binaries with REA to understand D3D9 usage, control flow, and compatibility assumptions; provider setup and evidence workflow. |
+| `agents/rules/debug_rea.rules.md` | Inspecting target app binaries to understand D3D9 usage, control flow, and compatibility assumptions; provider setup and evidence workflow. Workflow: `agents/skills/binprobe/SKILL.md`. |
 | `agents/rules/trace_perfetto.rules.md` | Capturing or interpreting Perfetto performance traces; evidence qualification and platform limits. Workflows: `agents/skills/cputrace/SKILL.md` and `agents/skills/gputrace/SKILL.md`. |
 | `agents/rules/trace_xctrace.rules.md` | Instruments CLI collection: target identity, bounded recording, TOC/schema export and artifact preservation. |
 | `agents/rules/trace_instruments.rules.md` | Measurement interpretation: Time Profiler, Processor Trace support, thread states, symbols and CPU/GPU attribution. |

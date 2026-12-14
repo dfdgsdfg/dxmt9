@@ -445,3 +445,6 @@ test('dxmt9-stkcop-fps-windows', python3,
 test('dxmt9-stkcop-audio-controls', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_stkcop_audio_controls.py')],
      suite: ['scripts', 'cpu'])
+test('dxmt9-binprobe-pe-d3d9-spec', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_binprobe_pe_d3d9.py')],
+     suite: ['scripts', 'cpu'])
