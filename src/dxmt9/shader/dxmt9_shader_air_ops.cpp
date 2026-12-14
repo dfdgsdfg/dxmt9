@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <map>
 #include <optional>
+#include <queue>
 #include <set>
 #include <sstream>
 #include <string>
@@ -92,8 +93,510 @@ std::optional<u8> AirEmitState::stageInD3dTypeForInput(const InputDecl& in) cons
 std::string AirEmitState::floatSuffixForInst(u32 id) const {
   const auto& inst = mod.instructions[id];
   const char* sc = (inst.type.scalar == ScalarType::Float16) ? "f16" : "f32";
-  return (inst.type.lanes > 1u) ? (".v" + std::to_string(inst.type.lanes) + sc)
-                                : (std::string(".") + sc);
+  const u8 lanes = emittedLanesForInst(id);
+  return (lanes > 1u) ? (".v" + std::to_string(lanes) + sc) : (std::string(".") + sc);
+}
+
+u8 AirEmitState::laneCountForMask(u8 mask) noexcept {
+  return static_cast<u8>(std::popcount(static_cast<unsigned>(mask & 0xfu)));
+}
+
+u8 AirEmitState::compactLaneIndex(u8 mask, u8 origLane) noexcept {
+  const u8 below = static_cast<u8>((mask & 0xfu) & ((1u << (origLane & 3u)) - 1u));
+  return static_cast<u8>(std::popcount(static_cast<unsigned>(below)));
+}
+
+u32 AirEmitState::narrowShuffleKey(u8 wantLanes, u8 i0, u8 i1, u8 i2, u8 i3) noexcept {
+  return static_cast<u32>(wantLanes) | (static_cast<u32>(i0) << 4u) | (static_cast<u32>(i1) << 8u) |
+         (static_cast<u32>(i2) << 12u) | (static_cast<u32>(i3) << 16u);
+}
+
+u8 AirEmitState::fullMaskForInst(u32 id) const noexcept {
+  if (id >= mod.instructions.size()) return 0u;
+  const u8 lanes = mod.instructions[id].type.lanes;
+  if (lanes == 0u) return 0u;
+  return lanes >= 4u ? 0xfu : static_cast<u8>((1u << lanes) - 1u);
+}
+
+u8 AirEmitState::emittedMaskForInst(u32 id) const noexcept {
+  if (id < effectiveLaneMask.size() && effectiveLaneMask[id] != 0u) {
+    return effectiveLaneMask[id];
+  }
+  return fullMaskForInst(id);
+}
+
+u8 AirEmitState::emittedLanesForInst(u32 id) const noexcept {
+  if (id >= mod.instructions.size()) return 0u;
+  if (mod.instructions[id].type == ValueType::f32Ty(4u) && id < effectiveLaneMask.size() &&
+      effectiveLaneMask[id] != 0u) {
+    return laneCountForMask(effectiveLaneMask[id]);
+  }
+  return mod.instructions[id].type.lanes;
+}
+
+u32 AirEmitState::emittedLlvmTypeForInst(u32 id) {
+  const auto& t = mod.instructions[id].type;
+  return llvmTypeForIr(ValueType{t.scalar, emittedLanesForInst(id)});
+}
+
+bool AirEmitState::isNarrowableInst(u32 id) const noexcept {
+  if (id >= mod.instructions.size()) return false;
+  const auto& inst = mod.instructions[id];
+  if (inst.dead || inst.type != ValueType::f32Ty(4u)) return false;
+  return std::visit(Overloaded{
+                        [](const ConstFloat4&) { return true; },
+                        [&](const LoadConstFloat& x) {
+                          return !x.relAddr.has_value() && !mod.hasRuntimeConstWrites;
+                        },
+                        [](const UnaryOp& u) {
+                          switch (u.op) {
+                            case UnaryKind::Neg:
+                            case UnaryKind::Abs:
+                            case UnaryKind::Rcp:
+                            case UnaryKind::Rsq:
+                            case UnaryKind::Sqrt:
+                            case UnaryKind::Exp2:
+                            case UnaryKind::Exp:
+                            case UnaryKind::Log2:
+                            case UnaryKind::Frc:
+                            case UnaryKind::Sin:
+                            case UnaryKind::Cos:
+                            case UnaryKind::Floor:
+                            case UnaryKind::Round:
+                            case UnaryKind::Saturate:
+                            case UnaryKind::Sgn:
+                            case UnaryKind::Ddx:
+                            case UnaryKind::Ddy:
+                              return true;
+                            default:
+                              return false;
+                          }
+                        },
+                        [](const BinaryOp& bin) {
+                          switch (bin.op) {
+                            case BinaryKind::Add:
+                            case BinaryKind::Sub:
+                            case BinaryKind::Mul:
+                            case BinaryKind::Div:
+                            case BinaryKind::Min:
+                            case BinaryKind::Max:
+                            case BinaryKind::Pow:
+                            case BinaryKind::Slt:
+                            case BinaryKind::Sge:
+                              return true;
+                            default:
+                              return false;
+                          }
+                        },
+                        [&](const TernaryOp& t) {
+                          switch (t.op) {
+                            case TernaryKind::Mad:
+                            case TernaryKind::Lrp:
+                            case TernaryKind::Cmp:
+                            case TernaryKind::Cnd:
+                              return true;
+                            case TernaryKind::Select:
+                              return t.a.valid() && t.a.id < mod.instructions.size() &&
+                                     mod.instructions[t.a.id].type.lanes == 1u;
+                            default:
+                              return false;
+                          }
+                        },
+                        [&](const Swizzle& swz) {
+                          return swz.src.valid() && swz.src.id < mod.instructions.size() &&
+                                 mod.instructions[swz.src.id].type.scalar == ScalarType::Float32;
+                        },
+                        [](const ConstructVec&) { return true; },
+                        [](const WriteMaskMerge&) { return true; },
+                        [](const auto&) { return false; },
+                    },
+                    inst.payload);
+}
+
+bool AirEmitState::isScalarConstBankLoad(u32 id) const noexcept {
+  if (id >= mod.instructions.size()) return false;
+  const auto& inst = mod.instructions[id];
+  if (inst.dead || inst.type != ValueType::f32Ty(4u)) return false;
+  const auto* lcf = std::get_if<LoadConstFloat>(&inst.payload);
+  if (!lcf || lcf->relAddr.has_value() || mod.hasRuntimeConstWrites) return false;
+  if (mod.defFloats.contains(lcf->index)) return false;
+  return laneCountForMask(emittedMaskForInst(id)) == 1u;
+}
+
+void AirEmitState::computeNarrowPlans() {
+  const size_t n = mod.instructions.size();
+  effectiveLaneMask.assign(n, 0u);
+  output.narrowedInstructionCount = 0u;
+  output.scalarConstLoadCount = 0u;
+  if (n == 0u) return;
+
+  const std::vector<u8> demanded =
+      ir::computeIrDemandedLaneMasks(mod, /*preserveShadowCompareZ=*/true);
+
+  auto normalizeMask = [&](u32 id, u8 rawMask) -> u8 {
+    const auto& inst = mod.instructions[id];
+    if (inst.dead) return 0u;
+    const u8 full = fullMaskForInst(id);
+    if (!isNarrowableInst(id)) return full;
+    const u8 m = static_cast<u8>(rawMask & full);
+    if (m == 0u || m == full) return full;
+    if (const auto* lcf = std::get_if<LoadConstFloat>(&inst.payload)) {
+      // Static `def` floats narrow for any 1..3 lanes; constant-buffer loads
+      // narrow to a scalar `load float` when exactly 1 lane is demanded, while
+      // 2/3-lane loads keep a single 16-byte `<4 x float>` load.
+      if (!mod.defFloats.contains(lcf->index) && laneCountForMask(m) != 1u) {
+        return full;
+      }
+    }
+    return m;
+  };
+
+  for (u32 i = 0u; i < n; ++i) {
+    if (mod.instructions[i].dead) continue;
+    effectiveLaneMask[i] = normalizeMask(i, demanded[i]);
+  }
+
+  // Monotone fixpoint closure: ensure every operand's `effectiveLaneMask` is a
+  // bitwise superset of every lane mask that `emitBody()` will request from it.
+  // Any non-narrowable consumer (including `Phi`, `CastF32ToF16`, `FloatToInt`,
+  // vector-bool comparisons/selects, `StoreOutput`, `StoreScratch`) demands the
+  // full IR mask of its operands so `Phi` edges and non-narrowed ops stay exact.
+  std::queue<u32> wl;
+  std::vector<bool> inQueue(n, false);
+  for (u32 i = 0u; i < n; ++i) {
+    if (!mod.instructions[i].dead) {
+      wl.push(i);
+      inQueue[i] = true;
+    }
+  }
+
+  auto requireOpMask = [&](ValueId v, u8 wantMask) {
+    if (!v.valid() || v.id >= n || mod.instructions[v.id].dead || wantMask == 0u) return;
+    const u8 full = fullMaskForInst(v.id);
+    const u8 clamped =
+        (mod.instructions[v.id].type.lanes == 1u) ? 0x1u : static_cast<u8>(wantMask & full);
+    if (clamped == 0u) return;
+    const u8 cur = effectiveLaneMask[v.id];
+    if ((cur & clamped) == clamped) return;
+    const u8 next = normalizeMask(v.id, static_cast<u8>(cur | clamped));
+    if (next != cur) {
+      effectiveLaneMask[v.id] = next;
+      if (!inQueue[v.id]) {
+        inQueue[v.id] = true;
+        wl.push(v.id);
+      }
+    }
+  };
+
+  while (!wl.empty()) {
+    const u32 idx = wl.front();
+    wl.pop();
+    inQueue[idx] = false;
+    const auto& inst = mod.instructions[idx];
+    if (inst.dead) continue;
+    const u8 eff = effectiveLaneMask[idx];
+    std::visit(
+        Overloaded{
+            [&](const ExtractLane& ex) {
+              if (ex.src.valid() && ex.src.id < n && mod.instructions[ex.src.id].type.isFloat()) {
+                requireOpMask(ex.src, static_cast<u8>(1u << (ex.lane & 3u)));
+              } else {
+                requireOpMask(ex.src, fullMaskForInst(ex.src.id));
+              }
+            },
+            [&](const Swizzle& swz) {
+              u8 srcMask = 0u;
+              for (u8 k = 0u; k < swz.outLanes && k < 4u; ++k) {
+                if ((eff & (1u << k)) != 0u) {
+                  srcMask |= static_cast<u8>(1u << (swz.lanes[k] & 3u));
+                }
+              }
+              requireOpMask(swz.src, srcMask);
+            },
+            [&](const ConstructVec& cv) {
+              for (u8 k = 0u; k < cv.count && k < 4u; ++k) {
+                if ((eff & (1u << k)) != 0u) {
+                  requireOpMask(cv.elems[k], 0x1u);
+                }
+              }
+            },
+            [&](const WriteMaskMerge& wm) {
+              requireOpMask(wm.base, static_cast<u8>(eff & static_cast<u8>(~wm.mask)));
+              requireOpMask(wm.value, static_cast<u8>(eff & wm.mask));
+            },
+            [&](const UnaryOp& u) {
+              if (isNarrowableInst(idx)) {
+                requireOpMask(u.src, eff);
+              } else {
+                requireOpMask(u.src, fullMaskForInst(u.src.id));
+              }
+            },
+            [&](const BinaryOp& bin) {
+              if (bin.op == BinaryKind::Dp2) {
+                requireOpMask(bin.lhs, 0x3u);
+                requireOpMask(bin.rhs, 0x3u);
+              } else if (bin.op == BinaryKind::Dp3 || bin.op == BinaryKind::Crs) {
+                requireOpMask(bin.lhs, 0x7u);
+                requireOpMask(bin.rhs, 0x7u);
+              } else if (bin.op == BinaryKind::Dp4) {
+                requireOpMask(bin.lhs, 0xfu);
+                requireOpMask(bin.rhs, 0xfu);
+              } else if (isNarrowableInst(idx)) {
+                requireOpMask(bin.lhs, eff);
+                requireOpMask(bin.rhs, eff);
+              } else {
+                requireOpMask(bin.lhs, fullMaskForInst(bin.lhs.id));
+                requireOpMask(bin.rhs, fullMaskForInst(bin.rhs.id));
+              }
+            },
+            [&](const TernaryOp& t) {
+              if (t.op == TernaryKind::Dp2Add) {
+                requireOpMask(t.a, 0x3u);
+                requireOpMask(t.b, 0x3u);
+                requireOpMask(t.c, 0x1u);
+              } else if (isNarrowableInst(idx)) {
+                requireOpMask(t.a, (t.op == TernaryKind::Select) ? 0x1u : eff);
+                requireOpMask(t.b, eff);
+                requireOpMask(t.c, eff);
+              } else {
+                requireOpMask(t.a, fullMaskForInst(t.a.id));
+                requireOpMask(t.b, fullMaskForInst(t.b.id));
+                requireOpMask(t.c, fullMaskForInst(t.c.id));
+              }
+            },
+            [&](const SampleTex& st) {
+              if (st.sampler.id < mod.samplers.size()) {
+                const auto& sd = mod.samplers[st.sampler.id];
+                if (!fusedTileSlotForSampler(sd.index).has_value()) {
+                  const auto tt = sd.textureType;
+                  const u8 needMask =
+                      (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) ? 0x3u
+                                                                                          : 0x7u;
+                  u8 coordWant = isShadowCompareSampler(sd) ? 0x7u : needMask;
+                  if ((st.projected || st.kind == SampleKind::Project) &&
+                      (isShadowCompareSampler(sd) || tt != core::TextureType::Cube)) {
+                    coordWant = static_cast<u8>(coordWant | 0x8u);
+                  }
+                  requireOpMask(st.coord, coordWant);
+                  if (st.biasOrLod.has_value()) {
+                    requireOpMask(*st.biasOrLod, 0x1u);
+                  }
+                  if (st.kind == SampleKind::Grad) {
+                    if (st.ddx.has_value()) requireOpMask(*st.ddx, needMask);
+                    if (st.ddy.has_value()) requireOpMask(*st.ddy, needMask);
+                  }
+                }
+              }
+            },
+            [&](const Phi& p) {
+              for (const auto& [_, val] : p.incoming) {
+                requireOpMask(val, fullMaskForInst(val.id));
+              }
+            },
+            [&](const StoreOutput& so) { requireOpMask(so.value, fullMaskForInst(so.value.id)); },
+            [&](const StoreScratch& ss) {
+              requireOpMask(ss.index, fullMaskForInst(ss.index.id));
+              requireOpMask(ss.value, fullMaskForInst(ss.value.id));
+            },
+            [&](const LoadScratch& ls) { requireOpMask(ls.index, fullMaskForInst(ls.index.id)); },
+            [&](const LoadConstFloat& lcf) {
+              if (lcf.relAddr.has_value()) requireOpMask(*lcf.relAddr, 0x1u);
+            },
+            [&](const Discard& d) {
+              if (d.condition.has_value()) requireOpMask(*d.condition, 0x1u);
+            },
+            [](const auto&) {},
+        },
+        inst.payload);
+  }
+
+  for (u32 i = 0u; i < n; ++i) {
+    const auto& inst = mod.instructions[i];
+    if (inst.dead || inst.type != ValueType::f32Ty(4u)) continue;
+    if (laneCountForMask(effectiveLaneMask[i]) < 4u) {
+      ++output.narrowedInstructionCount;
+      if (isScalarConstBankLoad(i)) {
+        ++output.scalarConstLoadCount;
+      }
+    }
+  }
+}
+
+u32 AirEmitState::registerNarrowShuffle(u8 srcMask, u8 wantMask) {
+  const u8 srcLanes = laneCountForMask(srcMask);
+  const u8 wantLanes = laneCountForMask(wantMask);
+  if (srcMask == wantMask || srcLanes <= 1u || wantLanes <= 1u) {
+    return kInvalidId;
+  }
+  std::array<u8, 4> idx{};
+  std::vector<i32> vec;
+  vec.reserve(wantLanes);
+  u8 outPos = 0u;
+  for (u8 c = 0u; c < 4u; ++c) {
+    if ((wantMask & (1u << c)) != 0u) {
+      const u8 ci = compactLaneIndex(srcMask, c);
+      idx[outPos++] = ci;
+      vec.push_back(static_cast<i32>(ci));
+    }
+  }
+  if (wantLanes == srcLanes) {
+    bool isIdentity = true;
+    for (u8 c = 0u; c < wantLanes; ++c) {
+      if (idx[c] != c) {
+        isIdentity = false;
+        break;
+      }
+    }
+    if (isIdentity) return kInvalidId;
+  }
+  const u32 key = narrowShuffleKey(wantLanes, idx[0], idx[1], idx[2], idx[3]);
+  auto [it, inserted] = narrowShuffleCache.emplace(key, kInvalidId);
+  if (inserted) {
+    it->second = b.getOrAddConstIntVec(vec);
+  }
+  return it->second;
+}
+
+u32 AirEmitState::zeroF32ForLanes(u8 lanes) const noexcept {
+  switch (lanes) {
+    case 1u:
+      return cZeroF32;
+    case 2u:
+      return cZeroF32x2;
+    case 3u:
+      return cZeroF32x3;
+    default:
+      return cZeroF32x4;
+  }
+}
+
+u32 AirEmitState::oneF32ForLanes(u8 lanes) const noexcept {
+  switch (lanes) {
+    case 1u:
+      return cOneF32;
+    case 2u:
+      return cOneF32x2;
+    case 3u:
+      return cOneF32x3;
+    default:
+      return cOneF32x4;
+  }
+}
+
+u32 AirEmitState::halfF32ForLanes(u8 lanes) const noexcept {
+  switch (lanes) {
+    case 1u:
+      return cZeroHalfF32;
+    case 2u:
+      return cHalfF32x2;
+    case 3u:
+      return cHalfF32x3;
+    default:
+      return cHalfF32x4;
+  }
+}
+
+u32 AirEmitState::negZeroF32ForLanes(u8 lanes) const noexcept {
+  switch (lanes) {
+    case 1u:
+      return cNegZeroF32;
+    case 2u:
+      return cNegZeroF32x2;
+    case 3u:
+      return cNegZeroF32x3;
+    default:
+      return cNegZeroF32x4;
+  }
+}
+
+u32 AirEmitState::log2eF32ForLanes(u8 lanes) const noexcept {
+  switch (lanes) {
+    case 1u:
+      return cLog2EF32;
+    case 2u:
+      return cLog2EF32x2;
+    case 3u:
+      return cLog2EF32x3;
+    default:
+      return cLog2EF32x4;
+  }
+}
+
+u32 AirEmitState::fltMaxF32ForLanes(u8 lanes) const noexcept {
+  switch (lanes) {
+    case 1u:
+      return cFltMaxF32;
+    case 2u:
+      return cFltMaxF32x2;
+    case 3u:
+      return cFltMaxF32x3;
+    default:
+      return cFltMaxF32x4;
+  }
+}
+
+u32 AirEmitState::negFltMaxF32ForLanes(u8 lanes) const noexcept {
+  switch (lanes) {
+    case 1u:
+      return cNegFltMaxF32;
+    case 2u:
+      return cNegFltMaxF32x2;
+    case 3u:
+      return cNegFltMaxF32x3;
+    default:
+      return cNegFltMaxF32x4;
+  }
+}
+
+u32 AirEmitState::undefF32ForLanes(u8 lanes) const noexcept {
+  switch (lanes) {
+    case 2u:
+      return cUndefF32x2;
+    case 3u:
+      return cUndefF32x3;
+    default:
+      return cUndefF32x4;
+  }
+}
+
+u32 AirEmitState::getValForMask(u32 bbIdx, u32 id, u8 wantMask) {
+  const u32 val = mod.instructions[id].type.isFloat() ? getValAsF32(bbIdx, id) : irValToLlvmVal[id];
+  const u8 srcMask = emittedMaskForInst(id);
+  const u8 srcLanes = emittedLanesForInst(id);
+  const u8 wantLanes = laneCountForMask(wantMask);
+  if (srcMask == wantMask || wantLanes == 0u) {
+    return val;
+  }
+  if (srcLanes == 1u) {
+    return (wantLanes == 1u) ? val : emitSplatFloat(bbIdx, val, wantLanes);
+  }
+  if (wantLanes == 1u) {
+    const u8 origLane = static_cast<u8>(std::countr_zero(wantMask));
+    const u8 cIdx = compactLaneIndex(srcMask, origLane);
+    return emitInstr(bbIdx, kFuncInstExtractElt, true, {val, b.constValueId(laneConstI32(cIdx))},
+                     {true, true});
+  }
+  std::array<u8, 4> idx{};
+  u8 outPos = 0u;
+  for (u8 c = 0u; c < 4u; ++c) {
+    if ((wantMask & (1u << c)) != 0u) {
+      idx[outPos++] = compactLaneIndex(srcMask, c);
+    }
+  }
+  if (wantLanes == srcLanes) {
+    bool isIdentity = true;
+    for (u8 c = 0u; c < wantLanes; ++c) {
+      if (idx[c] != c) {
+        isIdentity = false;
+        break;
+      }
+    }
+    if (isIdentity) return val;
+  }
+  const u32 key = narrowShuffleKey(wantLanes, idx[0], idx[1], idx[2], idx[3]);
+  const u32 maskConst = narrowShuffleCache.at(key);
+  return emitInstr(bbIdx, kFuncInstShuffleVec, true, {val, val, b.constValueId(maskConst)},
+                   {true, true, true});
 }
 
 u32 AirEmitState::laneConstI32(u32 idx) {
@@ -144,7 +647,7 @@ u32 AirEmitState::emitBinop(u32 bbIdx, u32 binopCode, u32 lhsAbs, u32 rhsAbs, bo
 }
 
 u32 AirEmitState::emitFneg(u32 bbIdx, u32 srcAbs, u8 lanes) {
-  const u32 zeroAbs = b.constValueId(lanes == 1u ? cNegZeroF32 : cNegZeroF32x4);
+  const u32 zeroAbs = b.constValueId(negZeroF32ForLanes(lanes));
   return emitBinop(bbIdx, kBinopSub, zeroAbs, srcAbs, true);
 }
 
@@ -162,7 +665,7 @@ u32 AirEmitState::emitIcmp(u32 bbIdx, u32 pred, u32 lhsAbs, u32 rhsAbs) {
 
 u32 AirEmitState::emitSplatFloat(u32 bbIdx, u32 scalarAbs, u8 lanes) {
   if (lanes == 1u) return scalarAbs;
-  u32 vec = b.constValueId(cUndefF32x4);
+  u32 vec = b.constValueId(undefF32ForLanes(lanes));
   for (u8 c = 0; c < lanes; ++c) {
     vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
                     {vec, scalarAbs, b.constValueId(laneConstI32(c))}, {true, true, true});
@@ -173,7 +676,7 @@ u32 AirEmitState::emitSplatFloat(u32 bbIdx, u32 scalarAbs, u8 lanes) {
 u32 AirEmitState::getValAsF32(u32 bbIdx, u32 id) {
   const u32 v = irValToLlvmVal[id];
   if (mod.instructions[id].type.scalar != ScalarType::Float16) return v;
-  const u32 dstTy = b.getVectorTy(b.f32Ty, mod.instructions[id].type.lanes);
+  const u32 dstTy = b.getVectorTy(b.f32Ty, emittedLanesForInst(id));
   return emitInstr(bbIdx, kFuncInstCast, true, {v, dstTy, kCastFpExt}, {true, false, false});
 }
 
@@ -183,7 +686,7 @@ u32 AirEmitState::getValAsF16(u32 bbIdx, u32 id) {
       mod.instructions[id].type.scalar == ScalarType::Float16) {
     return v;
   }
-  const u32 dstTy = b.getVectorTy(b.f16Ty, mod.instructions[id].type.lanes);
+  const u32 dstTy = b.getVectorTy(b.f16Ty, emittedLanesForInst(id));
   return emitInstr(bbIdx, kFuncInstCast, true, {v, dstTy, kCastFpTrunc}, {true, false, false});
 }
 
@@ -304,7 +807,9 @@ void AirEmitState::emitBody() {
     for (u32 instIdx : bb.instIndices) {
       const auto& inst = mod.instructions[instIdx];
       if (inst.dead) continue;
-      const u32 irTy = llvmTypeForIr(inst.type);
+      const u32 irTy = emittedLlvmTypeForInst(instIdx);
+      const u8 eff = emittedMaskForInst(instIdx);
+      const u8 effLanes = emittedLanesForInst(instIdx);
       const std::string suffix = floatSuffixForInst(instIdx);
 
       std::visit(
@@ -656,6 +1161,18 @@ void AirEmitState::emitBody() {
                     const u32 bi = isVs ? uniform::vsDirectBankForReg(c) : (c >> 5u);
                     const u32 ptrParam = paramBaseValId + bankParamIndices[bi];
                     const u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
+                    if (isScalarConstBankLoad(instIdx)) {
+                      const u32 f32Ptr =
+                          emitInstr(bbIdx, kFuncInstCast, true,
+                                    {ptrParam, f32ConstPtrTy, kCastBitcast}, {true, false, false});
+                      const u32 gepVal =
+                          emitInstr(bbIdx, kFuncInstGep, true, {1u, b.f32Ty, f32Ptr, idxAbs},
+                                    {false, false, true, true});
+                      irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstLoad, true,
+                                                          {gepVal, b.f32Ty, 3u /* align 4 */, 0u},
+                                                          {true, false, false, false});
+                      return;
+                    }
                     const u32 gepVal =
                         emitInstr(bbIdx, kFuncInstGep, true, {1u, f32x4Ty, ptrParam, idxAbs},
                                   {false, false, true, true});
@@ -708,6 +1225,18 @@ void AirEmitState::emitBody() {
                 }
                 const u32 ptrParam = paramBaseValId + constPtrParamIndex;
                 u32 idxAbs = b.constValueId(loadConstIdxConstIdx[instIdx]);
+                if (isScalarConstBankLoad(instIdx)) {
+                  const u32 f32Ptr =
+                      emitInstr(bbIdx, kFuncInstCast, true, {ptrParam, f32ConstPtrTy, kCastBitcast},
+                                {true, false, false});
+                  const u32 gepVal =
+                      emitInstr(bbIdx, kFuncInstGep, true, {1u, b.f32Ty, f32Ptr, idxAbs},
+                                {false, false, true, true});
+                  irValToLlvmVal[instIdx] =
+                      emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, b.f32Ty, 3u /* align 4 */, 0u},
+                                {true, false, false, false});
+                  return;
+                }
                 if (x.relAddr.has_value()) {
                   idxAbs = emitBinop(bbIdx, kBinopAdd, idxAbs, irValToLlvmVal[x.relAddr->id]);
                   idxAbs = clampIntRange(bbIdx, idxAbs, b.constValueId(cZeroI32),
@@ -913,14 +1442,17 @@ void AirEmitState::emitBody() {
                                 {true, true, false, false});
               },
               [&](const UnaryOp& u) {
-                const u32 s =
-                    (u.op == UnaryKind::CastF16ToF32)
-                        ? getValAsF16(bbIdx, u.src.id)
-                        : (mod.instructions[u.src.id].type.isFloat() ? getValAsF32(bbIdx, u.src.id)
-                                                                     : irValToLlvmVal[u.src.id]);
+                const bool narrow = isNarrowableInst(instIdx);
+                const u32 s = (u.op == UnaryKind::CastF16ToF32)
+                                  ? getValAsF16(bbIdx, u.src.id)
+                                  : (narrow && mod.instructions[u.src.id].type.isFloat()
+                                         ? getValForMask(bbIdx, u.src.id, eff)
+                                         : (mod.instructions[u.src.id].type.isFloat()
+                                                ? getValAsF32(bbIdx, u.src.id)
+                                                : irValToLlvmVal[u.src.id]));
                 switch (u.op) {
                   case UnaryKind::Neg:
-                    irValToLlvmVal[instIdx] = emitFneg(bbIdx, s, inst.type.lanes);
+                    irValToLlvmVal[instIdx] = emitFneg(bbIdx, s, effLanes);
                     break;
                   case UnaryKind::Abs:
                     irValToLlvmVal[instIdx] =
@@ -930,12 +1462,10 @@ void AirEmitState::emitBody() {
                     // D3D9 SM2/3 RCP(±0.0) = +FLT_MAX and overflow clamps to ±FLT_MAX
                     // (strict IEEE fdiv without ninf/nnan) so downstream `frc(±inf) -> NaN`
                     // never breaks dynamic loop bounds (e.g. X-Ray accum_volumetric_sun sky).
-                    const bool isScalar = inst.type.lanes == 1u;
-                    const u32 one = b.constValueId(isScalar ? cOneF32 : cOneF32x4);
-                    const u32 zero = b.constValueId(isScalar ? cZeroF32 : cZeroF32x4);
-                    const u32 fltMax = b.constValueId(isScalar ? cFltMaxF32 : cFltMaxF32x4);
-                    const u32 negFltMax =
-                        b.constValueId(isScalar ? cNegFltMaxF32 : cNegFltMaxF32x4);
+                    const u32 one = b.constValueId(oneF32ForLanes(effLanes));
+                    const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
+                    const u32 fltMax = b.constValueId(fltMaxF32ForLanes(effLanes));
+                    const u32 negFltMax = b.constValueId(negFltMaxF32ForLanes(effLanes));
                     const u32 rawDiv = emitBinop(bbIdx, kBinopFDiv, one, s, /*fpFastMath=*/false);
                     const u32 tooHigh = emitFcmp(bbIdx, kFcmpOgt, rawDiv, fltMax);
                     const u32 clampedHi = emitSelect(bbIdx, tooHigh, fltMax, rawDiv);
@@ -958,7 +1488,7 @@ void AirEmitState::emitBody() {
                         emitCall(bbIdx, intrinsicFnIndices["air.fast_exp2" + suffix], true, {s});
                     break;
                   case UnaryKind::Exp: {
-                    const u32 l2e = b.constValueId(inst.type.lanes == 1u ? cLog2EF32 : cLog2EF32x4);
+                    const u32 l2e = b.constValueId(log2eF32ForLanes(effLanes));
                     const u32 scaled = emitBinop(bbIdx, kBinopMul, s, l2e, true);
                     irValToLlvmVal[instIdx] = emitCall(
                         bbIdx, intrinsicFnIndices["air.fast_exp2" + suffix], true, {scaled});
@@ -1001,9 +1531,9 @@ void AirEmitState::emitBody() {
                         emitCall(bbIdx, intrinsicFnIndices["air.dfdy" + suffix], true, {s});
                     break;
                   case UnaryKind::Sgn: {
-                    const u32 zero = b.constValueId(inst.type.lanes == 1u ? cZeroF32 : cZeroF32x4);
-                    const u32 one = b.constValueId(inst.type.lanes == 1u ? cOneF32 : cOneF32x4);
-                    const u32 negOne = emitFneg(bbIdx, one, inst.type.lanes);
+                    const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
+                    const u32 one = b.constValueId(oneF32ForLanes(effLanes));
+                    const u32 negOne = emitFneg(bbIdx, one, effLanes);
                     const u32 gt0 = emitFcmp(bbIdx, kFcmpOgt, s, zero);
                     const u32 lt0 = emitFcmp(bbIdx, kFcmpOlt, s, zero);
                     const u32 negPart = emitSelect(bbIdx, lt0, negOne, zero);
@@ -1045,12 +1575,57 @@ void AirEmitState::emitBody() {
                 }
               },
               [&](const BinaryOp& bin) {
-                const u32 a = mod.instructions[bin.lhs.id].type.isFloat()
-                                  ? getValAsF32(bbIdx, bin.lhs.id)
-                                  : irValToLlvmVal[bin.lhs.id];
-                const u32 rhs = mod.instructions[bin.rhs.id].type.isFloat()
-                                    ? getValAsF32(bbIdx, bin.rhs.id)
-                                    : irValToLlvmVal[bin.rhs.id];
+                if (bin.op == BinaryKind::Dp2 || bin.op == BinaryKind::Dp3 ||
+                    bin.op == BinaryKind::Dp4) {
+                  const u8 wantMask = (bin.op == BinaryKind::Dp2)
+                                          ? 0x3u
+                                          : (bin.op == BinaryKind::Dp3 ? 0x7u : 0xfu);
+                  const u32 wantLanes =
+                      (bin.op == BinaryKind::Dp2) ? 2u : (bin.op == BinaryKind::Dp3 ? 3u : 4u);
+                  const u32 lhsVec = getValForMask(bbIdx, bin.lhs.id, wantMask);
+                  const u32 rhsVec = getValForMask(bbIdx, bin.rhs.id, wantMask);
+                  const std::string dSuf = ".v" + std::to_string(wantLanes) + "f32";
+                  irValToLlvmVal[instIdx] =
+                      emitCall(bbIdx, intrinsicFnIndices["air.dot" + dSuf], true, {lhsVec, rhsVec});
+                  return;
+                }
+                if (bin.op == BinaryKind::Crs) {
+                  // cross(a.xyz, b.xyz) = a.yzx * b.zxy - a.zxy * b.yzx, padded with 0.0f.
+                  const u32 a3 = getValForMask(bbIdx, bin.lhs.id, 0x7u);
+                  const u32 b3 = getValForMask(bbIdx, bin.rhs.id, 0x7u);
+                  const u32 mYzx = b.constValueId(crsShuffleCache[0]);
+                  const u32 mZxy = b.constValueId(crsShuffleCache[1]);
+                  const u32 aYzx = emitInstr(bbIdx, kFuncInstShuffleVec, true, {a3, a3, mYzx},
+                                             {true, true, true});
+                  const u32 aZxy = emitInstr(bbIdx, kFuncInstShuffleVec, true, {a3, a3, mZxy},
+                                             {true, true, true});
+                  const u32 bYzx = emitInstr(bbIdx, kFuncInstShuffleVec, true, {b3, b3, mYzx},
+                                             {true, true, true});
+                  const u32 bZxy = emitInstr(bbIdx, kFuncInstShuffleVec, true, {b3, b3, mZxy},
+                                             {true, true, true});
+                  const u32 p1 = emitBinop(bbIdx, kBinopMul, aYzx, bZxy, true);
+                  const u32 p2 = emitBinop(bbIdx, kBinopMul, aZxy, bYzx, true);
+                  const u32 sub3 = emitBinop(bbIdx, kBinopSub, p1, p2, true);
+                  u32 res = b.constValueId(cUndefF32x4);
+                  for (u32 c = 0; c < 3u; ++c) {
+                    const u32 el = emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                             {sub3, b.constValueId(laneConstI32(c))}, {true, true});
+                    res = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                    {res, el, b.constValueId(laneConstI32(c))}, {true, true, true});
+                  }
+                  res = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                  {res, b.constValueId(cZeroF32), b.constValueId(laneConstI32(3u))},
+                                  {true, true, true});
+                  irValToLlvmVal[instIdx] = res;
+                  return;
+                }
+                const bool narrow = isNarrowableInst(instIdx);
+                auto fetchBinOp = [&](u32 id) -> u32 {
+                  if (!mod.instructions[id].type.isFloat()) return irValToLlvmVal[id];
+                  return narrow ? getValForMask(bbIdx, id, eff) : getValAsF32(bbIdx, id);
+                };
+                const u32 a = fetchBinOp(bin.lhs.id);
+                const u32 rhs = fetchBinOp(bin.rhs.id);
                 switch (bin.op) {
                   case BinaryKind::Add:
                     irValToLlvmVal[instIdx] =
@@ -1082,8 +1657,13 @@ void AirEmitState::emitBody() {
                       if (const auto* cf = std::get_if<ConstFloat>(&rhsInst->payload)) {
                         rhsIsHalf = (cf->value == 0.5f);
                       } else if (const auto* cf4 = std::get_if<ConstFloat4>(&rhsInst->payload)) {
-                        rhsIsHalf = (cf4->value[0] == 0.5f && cf4->value[1] == 0.5f &&
-                                     cf4->value[2] == 0.5f && cf4->value[3] == 0.5f);
+                        rhsIsHalf = (eff != 0u);
+                        for (u8 k = 0u; k < 4u; ++k) {
+                          if ((eff & (1u << k)) != 0u && cf4->value[k] != 0.5f) {
+                            rhsIsHalf = false;
+                            break;
+                          }
+                        }
                       }
                     }
                     if (rhsIsHalf) {
@@ -1102,15 +1682,15 @@ void AirEmitState::emitBody() {
                   }
                   case BinaryKind::Slt: {
                     const u32 cmp = emitFcmp(bbIdx, kFcmpOlt, a, rhs);
-                    const u32 one = b.constValueId(cOneF32x4);
-                    const u32 zero = b.constValueId(cZeroF32x4);
+                    const u32 one = b.constValueId(oneF32ForLanes(effLanes));
+                    const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
                     irValToLlvmVal[instIdx] = emitSelect(bbIdx, cmp, one, zero);
                     break;
                   }
                   case BinaryKind::Sge: {
                     const u32 cmp = emitFcmp(bbIdx, kFcmpOge, a, rhs);
-                    const u32 one = b.constValueId(cOneF32x4);
-                    const u32 zero = b.constValueId(cZeroF32x4);
+                    const u32 one = b.constValueId(oneF32ForLanes(effLanes));
+                    const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
                     irValToLlvmVal[instIdx] = emitSelect(bbIdx, cmp, one, zero);
                     break;
                   }
@@ -1188,65 +1768,30 @@ void AirEmitState::emitBody() {
                     break;
                   case BinaryKind::Dp2:
                   case BinaryKind::Dp3:
-                  case BinaryKind::Dp4: {
-                    const u32 wantLanes =
-                        (bin.op == BinaryKind::Dp2) ? 2u : (bin.op == BinaryKind::Dp3 ? 3u : 4u);
-                    const u32 argLanes = mod.instructions[bin.lhs.id].type.lanes;
-                    u32 lhsVec = a;
-                    u32 rhsVec = rhs;
-                    if (argLanes != wantLanes && wantLanes < 4u) {
-                      const u32 maskVal = b.constValueId(crsShuffleCache[wantLanes]);
-                      lhsVec = emitInstr(bbIdx, kFuncInstShuffleVec, true, {a, a, maskVal},
-                                         {true, true, true});
-                      rhsVec = emitInstr(bbIdx, kFuncInstShuffleVec, true, {rhs, rhs, maskVal},
-                                         {true, true, true});
-                    }
-                    const std::string dSuf = ".v" + std::to_string(wantLanes) + "f32";
-                    irValToLlvmVal[instIdx] = emitCall(bbIdx, intrinsicFnIndices["air.dot" + dSuf],
-                                                       true, {lhsVec, rhsVec});
+                  case BinaryKind::Dp4:
+                  case BinaryKind::Crs:
                     break;
-                  }
-                  case BinaryKind::Crs: {
-                    // cross(a.xyz, b.xyz) = a.yzx * b.zxy - a.zxy * b.yzx, padded with 0.0f.
-                    const u32 mYzx = b.constValueId(crsShuffleCache[0]);
-                    const u32 mZxy = b.constValueId(crsShuffleCache[1]);
-                    const u32 aYzx = emitInstr(bbIdx, kFuncInstShuffleVec, true, {a, a, mYzx},
-                                               {true, true, true});
-                    const u32 aZxy = emitInstr(bbIdx, kFuncInstShuffleVec, true, {a, a, mZxy},
-                                               {true, true, true});
-                    const u32 bYzx = emitInstr(bbIdx, kFuncInstShuffleVec, true, {rhs, rhs, mYzx},
-                                               {true, true, true});
-                    const u32 bZxy = emitInstr(bbIdx, kFuncInstShuffleVec, true, {rhs, rhs, mZxy},
-                                               {true, true, true});
-                    const u32 p1 = emitBinop(bbIdx, kBinopMul, aYzx, bZxy, true);
-                    const u32 p2 = emitBinop(bbIdx, kBinopMul, aZxy, bYzx, true);
-                    const u32 sub3 = emitBinop(bbIdx, kBinopSub, p1, p2, true);
-                    u32 res = b.constValueId(cUndefF32x4);
-                    for (u32 c = 0; c < 3u; ++c) {
-                      const u32 el =
-                          emitInstr(bbIdx, kFuncInstExtractElt, true,
-                                    {sub3, b.constValueId(laneConstI32(c))}, {true, true});
-                      res =
-                          emitInstr(bbIdx, kFuncInstInsertElt, true,
-                                    {res, el, b.constValueId(laneConstI32(c))}, {true, true, true});
-                    }
-                    res =
-                        emitInstr(bbIdx, kFuncInstInsertElt, true,
-                                  {res, b.constValueId(cZeroF32), b.constValueId(laneConstI32(3u))},
-                                  {true, true, true});
-                    irValToLlvmVal[instIdx] = res;
-                    break;
-                  }
                 }
               },
               [&](const TernaryOp& t) {
-                auto fetchOp = [&](u32 id) -> u32 {
-                  return mod.instructions[id].type.isFloat() ? getValAsF32(bbIdx, id)
-                                                             : irValToLlvmVal[id];
+                if (t.op == TernaryKind::Dp2Add) {
+                  const u32 a2 = getValForMask(bbIdx, t.a.id, 0x3u);
+                  const u32 b2 = getValForMask(bbIdx, t.b.id, 0x3u);
+                  const u32 dp =
+                      emitCall(bbIdx, intrinsicFnIndices["air.dot.v2f32"], true, {a2, b2});
+                  const u32 c0 = getValForMask(bbIdx, t.c.id, 0x1u);
+                  irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopAdd, dp, c0, true);
+                  return;
+                }
+                const bool narrow = isNarrowableInst(instIdx);
+                auto fetchOp = [&](u32 id, bool isCond) -> u32 {
+                  if (!mod.instructions[id].type.isFloat()) return irValToLlvmVal[id];
+                  return (narrow && !isCond) ? getValForMask(bbIdx, id, eff)
+                                             : getValAsF32(bbIdx, id);
                 };
-                const u32 av = fetchOp(t.a.id);
-                const u32 bv = fetchOp(t.b.id);
-                const u32 cv = fetchOp(t.c.id);
+                const u32 av = fetchOp(t.a.id, t.op == TernaryKind::Select);
+                const u32 bv = fetchOp(t.b.id, false);
+                const u32 cv = fetchOp(t.c.id, false);
                 switch (t.op) {
                   case TernaryKind::Mad:
                     irValToLlvmVal[instIdx] =
@@ -1259,30 +1804,19 @@ void AirEmitState::emitBody() {
                     break;
                   }
                   case TernaryKind::Cmp: {
-                    const u32 zero = b.constValueId(cZeroF32x4);
+                    const u32 zero = b.constValueId(zeroF32ForLanes(effLanes));
                     const u32 cmp = emitFcmp(bbIdx, kFcmpOge, av, zero);
                     irValToLlvmVal[instIdx] = emitSelect(bbIdx, cmp, bv, cv);
                     break;
                   }
                   case TernaryKind::Cnd: {
-                    const u32 half = b.constValueId(cHalfF32x4);
+                    const u32 half = b.constValueId(halfF32ForLanes(effLanes));
                     const u32 cmp = emitFcmp(bbIdx, kFcmpOgt, av, half);
                     irValToLlvmVal[instIdx] = emitSelect(bbIdx, cmp, bv, cv);
                     break;
                   }
-                  case TernaryKind::Dp2Add: {
-                    const u32 m2 = b.constValueId(crsShuffleCache[2]);
-                    const u32 a2 = emitInstr(bbIdx, kFuncInstShuffleVec, true, {av, av, m2},
-                                             {true, true, true});
-                    const u32 b2 = emitInstr(bbIdx, kFuncInstShuffleVec, true, {bv, bv, m2},
-                                             {true, true, true});
-                    const u32 dp =
-                        emitCall(bbIdx, intrinsicFnIndices["air.dot.v2f32"], true, {a2, b2});
-                    const u32 c0 = emitInstr(bbIdx, kFuncInstExtractElt, true,
-                                             {cv, b.constValueId(cZeroI32)}, {true, true});
-                    irValToLlvmVal[instIdx] = emitBinop(bbIdx, kBinopAdd, dp, c0, true);
+                  case TernaryKind::Dp2Add:
                     break;
-                  }
                   case TernaryKind::Select:
                     irValToLlvmVal[instIdx] = emitSelect(bbIdx, av, bv, cv);
                     break;
@@ -1292,49 +1826,108 @@ void AirEmitState::emitBody() {
                 const u32 s = mod.instructions[swz.src.id].type.isFloat()
                                   ? getValAsF32(bbIdx, swz.src.id)
                                   : irValToLlvmVal[swz.src.id];
-                const u32 srcLanes = mod.instructions[swz.src.id].type.lanes;
+                const u8 srcMask = emittedMaskForInst(swz.src.id);
+                const u8 srcLanes = emittedLanesForInst(swz.src.id);
                 if (srcLanes == 1u) {
-                  irValToLlvmVal[instIdx] = emitSplatFloat(bbIdx, s, swz.outLanes);
-                } else if (swz.outLanes == 1u) {
+                  irValToLlvmVal[instIdx] =
+                      (effLanes == 1u) ? s : emitSplatFloat(bbIdx, s, effLanes);
+                } else if (effLanes == 1u) {
+                  const u8 outBit = static_cast<u8>(std::countr_zero(eff));
+                  const u8 cIdx = compactLaneIndex(srcMask, swz.lanes[outBit]);
                   irValToLlvmVal[instIdx] =
                       emitInstr(bbIdx, kFuncInstExtractElt, true,
-                                {s, b.constValueId(laneConstI32(swz.lanes[0]))}, {true, true});
+                                {s, b.constValueId(laneConstI32(cIdx))}, {true, true});
                 } else {
-                  const u32 undefSrc = b.constValueId(instUndefConstIdx[instIdx]);
-                  const u32 maskVal = b.constValueId(swizzleMaskConstIdx[instIdx]);
-                  irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstShuffleVec, true,
-                                                      {s, undefSrc, maskVal}, {true, true, true});
+                  bool isIdentity = (effLanes == srcLanes);
+                  if (isIdentity) {
+                    u8 pos = 0u;
+                    for (u8 c = 0u; c < swz.outLanes; ++c) {
+                      if ((eff & (1u << c)) == 0u) continue;
+                      if (compactLaneIndex(srcMask, swz.lanes[c]) != pos++) {
+                        isIdentity = false;
+                        break;
+                      }
+                    }
+                  }
+                  if (isIdentity) {
+                    irValToLlvmVal[instIdx] = s;
+                  } else {
+                    const u32 undefSrc = b.constValueId(instUndefConstIdx[instIdx]);
+                    const u32 maskVal = b.constValueId(swizzleMaskConstIdx[instIdx]);
+                    irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstShuffleVec, true,
+                                                        {s, undefSrc, maskVal}, {true, true, true});
+                  }
                 }
               },
               [&](const ExtractLane& ex) {
-                const u32 s = mod.instructions[ex.src.id].type.isFloat()
-                                  ? getValAsF32(bbIdx, ex.src.id)
-                                  : irValToLlvmVal[ex.src.id];
-                irValToLlvmVal[instIdx] =
-                    emitInstr(bbIdx, kFuncInstExtractElt, true,
-                              {s, b.constValueId(laneConstI32(ex.lane))}, {true, true});
+                if (mod.instructions[ex.src.id].type.isFloat()) {
+                  irValToLlvmVal[instIdx] =
+                      getValForMask(bbIdx, ex.src.id, static_cast<u8>(1u << (ex.lane & 3u)));
+                } else {
+                  irValToLlvmVal[instIdx] =
+                      emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                {irValToLlvmVal[ex.src.id], b.constValueId(laneConstI32(ex.lane))},
+                                {true, true});
+                }
               },
               [&](const ConstructVec& cv) {
+                if (effLanes == 1u) {
+                  const u8 k0 = static_cast<u8>(std::countr_zero(eff));
+                  irValToLlvmVal[instIdx] = mod.instructions[cv.elems[k0].id].type.isFloat()
+                                                ? getValAsF32(bbIdx, cv.elems[k0].id)
+                                                : irValToLlvmVal[cv.elems[k0].id];
+                  return;
+                }
                 u32 vec = b.constValueId(instUndefConstIdx[instIdx]);
+                u8 dstPos = 0u;
                 for (u8 c = 0; c < cv.count; ++c) {
+                  if ((eff & (1u << c)) == 0u) continue;
                   const u32 el = mod.instructions[cv.elems[c].id].type.isFloat()
                                      ? getValAsF32(bbIdx, cv.elems[c].id)
                                      : irValToLlvmVal[cv.elems[c].id];
                   vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
-                                  {vec, el, b.constValueId(laneConstI32(c))}, {true, true, true});
+                                  {vec, el, b.constValueId(laneConstI32(dstPos++))},
+                                  {true, true, true});
                 }
                 irValToLlvmVal[instIdx] = vec;
               },
               [&](const WriteMaskMerge& wm) {
-                const u32 bv = mod.instructions[wm.base.id].type.isFloat()
-                                   ? getValAsF32(bbIdx, wm.base.id)
-                                   : irValToLlvmVal[wm.base.id];
-                const u32 vv = mod.instructions[wm.value.id].type.isFloat()
-                                   ? getValAsF32(bbIdx, wm.value.id)
-                                   : irValToLlvmVal[wm.value.id];
-                const u32 maskVal = b.constValueId(writeMaskShuffleConstIdx[instIdx]);
-                irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstShuffleVec, true,
-                                                    {bv, vv, maskVal}, {true, true, true});
+                const u8 baseWant = static_cast<u8>(eff & static_cast<u8>(~wm.mask));
+                const u8 valWant = static_cast<u8>(eff & wm.mask);
+                if (baseWant == 0u) {
+                  irValToLlvmVal[instIdx] = getValForMask(bbIdx, wm.value.id, eff);
+                  return;
+                }
+                if (valWant == 0u) {
+                  irValToLlvmVal[instIdx] = getValForMask(bbIdx, wm.base.id, eff);
+                  return;
+                }
+                const u8 bLanes = emittedLanesForInst(wm.base.id);
+                const u8 vLanes = emittedLanesForInst(wm.value.id);
+                if (bLanes == vLanes && bLanes > 1u &&
+                    writeMaskShuffleConstIdx[instIdx] != kInvalidId) {
+                  const u32 bv = mod.instructions[wm.base.id].type.isFloat()
+                                     ? getValAsF32(bbIdx, wm.base.id)
+                                     : irValToLlvmVal[wm.base.id];
+                  const u32 vv = mod.instructions[wm.value.id].type.isFloat()
+                                     ? getValAsF32(bbIdx, wm.value.id)
+                                     : irValToLlvmVal[wm.value.id];
+                  const u32 maskVal = b.constValueId(writeMaskShuffleConstIdx[instIdx]);
+                  irValToLlvmVal[instIdx] = emitInstr(bbIdx, kFuncInstShuffleVec, true,
+                                                      {bv, vv, maskVal}, {true, true, true});
+                  return;
+                }
+                u32 vec = b.constValueId(undefF32ForLanes(effLanes));
+                u8 dstPos = 0u;
+                for (u8 c = 0u; c < 4u; ++c) {
+                  if ((eff & (1u << c)) == 0u) continue;
+                  const u32 srcId = ((wm.mask & (1u << c)) != 0u) ? wm.value.id : wm.base.id;
+                  const u32 el = getValForMask(bbIdx, srcId, static_cast<u8>(1u << c));
+                  vec = emitInstr(bbIdx, kFuncInstInsertElt, true,
+                                  {vec, el, b.constValueId(laneConstI32(dstPos++))},
+                                  {true, true, true});
+                }
+                irValToLlvmVal[instIdx] = vec;
               },
               [&](const SampleTex& st) {
                 const auto& sd = mod.samplers[st.sampler.id];
@@ -1354,25 +1947,37 @@ void AirEmitState::emitBody() {
                 const bool isHalf = isHalfSampler(sd);
                 const u32 texArg = paramBaseValId + texParamIndices[st.sampler.id];
                 const u32 smpArg = paramBaseValId + smpParamIndices[st.sampler.id];
-                u32 coord = getValAsF32(bbIdx, st.coord.id);
-                if ((st.projected || st.kind == SampleKind::Project) &&
-                    tt != core::TextureType::Cube) {
-                  const u32 w = emitInstr(bbIdx, kFuncInstExtractElt, true,
-                                          {coord, b.constValueId(cThreeI32)}, {true, true});
-                  const u32 wVec =
-                      emitSplatFloat(bbIdx, w, mod.instructions[st.coord.id].type.lanes);
-                  coord = emitBinop(bbIdx, kBinopFDiv, coord, wVec, true);
-                }
                 const u32 needLanes =
                     (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D) ? 2u : 3u;
-                const u32 coordLanes = mod.instructions[st.coord.id].type.lanes;
-                const u32 sliceMask = b.constValueId(crsShuffleCache[needLanes]);
-                auto sliceVec = [&](u32 v, u32 vLanes) -> u32 {
-                  if (vLanes == needLanes) return v;
-                  return emitInstr(bbIdx, kFuncInstShuffleVec, true, {v, v, sliceMask},
-                                   {true, true, true});
-                };
-                u32 coordVec = sliceVec(coord, coordLanes);
+                const u8 needMask = (needLanes == 2u) ? 0x3u : 0x7u;
+                const u32 origCoordLanes = mod.instructions[st.coord.id].type.lanes;
+                const bool isProjected = (st.projected || st.kind == SampleKind::Project);
+                u32 coordVec = kInvalidId;
+                u32 shadowRawRef = b.constValueId(cZeroF32);
+                if (isShadowCompareSampler(sd)) {
+                  if (isProjected) {
+                    const u32 c3 = getValForMask(bbIdx, st.coord.id, 0x7u);
+                    const u32 w = getValForMask(bbIdx, st.coord.id, 0x8u);
+                    const u32 wVec3 = emitSplatFloat(bbIdx, w, 3u);
+                    const u32 div3 = emitBinop(bbIdx, kBinopFDiv, c3, wVec3, true);
+                    coordVec = emitInstr(bbIdx, kFuncInstShuffleVec, true,
+                                         {div3, div3, b.constValueId(crsShuffleCache[2])},
+                                         {true, true, true});
+                    shadowRawRef = emitInstr(bbIdx, kFuncInstExtractElt, true,
+                                             {div3, b.constValueId(cTwoI32)}, {true, true});
+                  } else {
+                    coordVec = getValForMask(bbIdx, st.coord.id, 0x3u);
+                    shadowRawRef = (origCoordLanes >= 3u) ? getValForMask(bbIdx, st.coord.id, 0x4u)
+                                                          : b.constValueId(cZeroF32);
+                  }
+                } else {
+                  coordVec = getValForMask(bbIdx, st.coord.id, needMask);
+                  if (isProjected && tt != core::TextureType::Cube) {
+                    const u32 w = getValForMask(bbIdx, st.coord.id, 0x8u);
+                    const u32 wVec = emitSplatFloat(bbIdx, w, static_cast<u8>(needLanes));
+                    coordVec = emitBinop(bbIdx, kBinopFDiv, coordVec, wVec, true);
+                  }
+                }
                 if (st.flip2D &&
                     (tt == core::TextureType::TwoD || tt == core::TextureType::Array2D)) {
                   const u32 oldY = emitInstr(bbIdx, kFuncInstExtractElt, true,
@@ -1408,19 +2013,11 @@ void AirEmitState::emitBody() {
                   return;
                 }
                 if (isShadowCompareSampler(sd)) {
-                  const u32 rawRef = (coordLanes >= 3u)
-                                         ? emitInstr(bbIdx, kFuncInstExtractElt, true,
-                                                     {coord, b.constValueId(cTwoI32)}, {true, true})
-                                         : b.constValueId(cZeroF32);
                   const u32 ref =
-                      emitCall(bbIdx, intrinsicFnIndices["air.saturate.f32"], true, {rawRef});
+                      emitCall(bbIdx, intrinsicFnIndices["air.saturate.f32"], true, {shadowRawRef});
                   u32 args1 = b.constValueId(cZeroF32);
                   if (st.kind == SampleKind::Lod && st.biasOrLod.has_value()) {
-                    const u32 rawArg = getValAsF32(bbIdx, st.biasOrLod->id);
-                    args1 = (mod.instructions[st.biasOrLod->id].type.lanes > 1u)
-                                ? emitInstr(bbIdx, kFuncInstExtractElt, true,
-                                            {rawArg, b.constValueId(cZeroI32)}, {true, true})
-                                : rawArg;
+                    args1 = getValForMask(bbIdx, st.biasOrLod->id, 0x1u);
                   }
                   const u32 isLod =
                       b.constValueId((st.kind == SampleKind::Lod) ? cTrueI1 : cFalseI1);
@@ -1439,10 +2036,8 @@ void AirEmitState::emitBody() {
                 const std::string retSuffix = isDepth ? ".f32" : (isHalf ? ".v4f16" : ".v4f32");
                 u32 callAgg = kInvalidId;
                 if (st.kind == SampleKind::Grad) {
-                  const u32 ddx = sliceVec(getValAsF32(bbIdx, st.ddx->id),
-                                           mod.instructions[st.ddx->id].type.lanes);
-                  const u32 ddy = sliceVec(getValAsF32(bbIdx, st.ddy->id),
-                                           mod.instructions[st.ddy->id].type.lanes);
+                  const u32 ddx = getValForMask(bbIdx, st.ddx->id, needMask);
+                  const u32 ddy = getValForMask(bbIdx, st.ddy->id, needMask);
                   const u32 fnIdx = intrinsicFnIndices[fnBase + "_grad" + retSuffix];
                   if (tt == core::TextureType::Cube) {
                     callAgg = emitCall(bbIdx, fnIdx, true,
@@ -1464,11 +2059,7 @@ void AirEmitState::emitBody() {
                 } else {
                   u32 args1 = b.constValueId(cZeroF32);
                   if (st.biasOrLod.has_value()) {
-                    const u32 rawArg = getValAsF32(bbIdx, st.biasOrLod->id);
-                    args1 = (mod.instructions[st.biasOrLod->id].type.lanes > 1u)
-                                ? emitInstr(bbIdx, kFuncInstExtractElt, true,
-                                            {rawArg, b.constValueId(cZeroI32)}, {true, true})
-                                : rawArg;
+                    args1 = getValForMask(bbIdx, st.biasOrLod->id, 0x1u);
                   }
                   const u32 isLod =
                       b.constValueId((st.kind == SampleKind::Lod) ? cTrueI1 : cFalseI1);

@@ -27,6 +27,8 @@ struct AirEmitOutput {
   std::vector<std::uint8_t> metallibBytes;
   std::string entryName;
   std::uint64_t hash = 0;
+  std::uint32_t narrowedInstructionCount = 0;
+  std::uint32_t scalarConstLoadCount = 0;
 };
 using AirEmitResult = std::expected<AirEmitOutput, std::string>;
 
