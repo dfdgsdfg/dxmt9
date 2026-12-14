@@ -44,6 +44,8 @@ dxmt9_pe_core_srcs = files(
   'pe/d3d9_pe_device.cpp',
   'pe/d3d9_pe_device_swvp.cpp',
   'pe/d3d9_pe_device_com_cold.cpp',
+  'pe/d3d9_pe_device_com_queries.cpp',
+  'pe/d3d9_pe_device_com_resources.cpp',
   'pe/d3d9_pe_device_recorder.cpp',
   'pe/d3d9_pe_process_vertices.cpp',
   'pe/d3d9_pe_producer.cpp',

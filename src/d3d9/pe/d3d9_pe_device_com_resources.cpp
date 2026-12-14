@@ -1,0 +1,1411 @@
+/* src/d3d9/pe/d3d9_pe_device_com_resources.cpp — D3D9DeviceImpl resource/swapchain cold COM methods. */
+
+#include "d3d9_pe_device_impl.hpp"
+#include "d3d9_pe_shader_bytecode_scan.hpp"
+#include "d3d9_pe_stateblock_fault.hpp"
+
+#include <cstdlib>
+#include <new>
+
+namespace {
+
+#include "d3d9_pe_device_com_cold_helpers.inc.hpp"
+
+#include "d3d9_pe_device_com_shader_validators.inc.hpp"
+
+}  // namespace
+
+namespace {
+inline uint32_t userMemoryBytesPerPixel(D3DFORMAT fmt) {
+  switch (fmt) {
+    case D3DFMT_A8R8G8B8:
+    case D3DFMT_X8R8G8B8:
+    case D3DFMT_A8B8G8R8:
+    case D3DFMT_X8B8G8R8:
+    case D3DFMT_A2R10G10B10:
+    case D3DFMT_A2B10G10R10:
+    case D3DFMT_G16R16:
+    case D3DFMT_D32:
+    case D3DFMT_D24S8:
+    case D3DFMT_D24X8:
+      return 4;
+    case D3DFMT_R8G8B8:
+      return 3;
+    case D3DFMT_R5G6B5:
+    case D3DFMT_X1R5G5B5:
+    case D3DFMT_A1R5G5B5:
+    case D3DFMT_A4R4G4B4:
+    case D3DFMT_X4R4G4B4:
+    case D3DFMT_A8L8:
+    case D3DFMT_A8P8:
+    case D3DFMT_L16:
+    case D3DFMT_D16:
+    case D3DFMT_D15S1:
+      return 2;
+    case D3DFMT_A8:
+    case D3DFMT_L8:
+    case D3DFMT_R3G3B2:
+    case D3DFMT_A4L4:
+    case D3DFMT_P8:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+DWORD seedTextureLevelCount(UINT levels, DWORD usage, UINT w, UINT h, UINT d) noexcept {
+  if (levels != 0u) return levels;
+  if ((usage & D3DUSAGE_AUTOGENMIPMAP) != 0u) return 1u;
+  UINT dim = std::max({w, h, d});
+  DWORD count = 1u;
+  while (dim > 1u) {
+    dim >>= 1u;
+    ++count;
+  }
+  return count;
+}
+
+uint32_t maskSurfaceUsage(DWORD usage) noexcept {
+  constexpr uint32_t kMask = D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL | D3DUSAGE_WRITEONLY |
+                             D3DUSAGE_DYNAMIC | D3DUSAGE_AUTOGENMIPMAP;
+  return static_cast<uint32_t>(usage) & kMask;
+}
+
+D9CSurfaceDesc makeSeededTextureDesc(uint32_t rtype, UINT w, UINT h, UINT d, DWORD usage,
+                                     D3DFORMAT fmt, D3DPOOL pool) noexcept {
+  D9CSurfaceDesc desc{};
+  desc.format = static_cast<uint32_t>(fmt);
+  desc.resourceType = rtype;
+  desc.usage = maskSurfaceUsage(usage);
+  desc.pool = static_cast<uint32_t>(pool);
+  desc.width = w;
+  desc.height = h;
+  desc.depth = d;
+  return desc;
+}
+
+D9CSurfaceDesc makeSeededSurfaceDesc(UINT w, UINT h, DWORD usage, D3DFORMAT fmt, D3DPOOL pool,
+                                     D3DMULTISAMPLE_TYPE ms) noexcept {
+  D9CSurfaceDesc desc{};
+  desc.format = static_cast<uint32_t>(fmt);
+  desc.resourceType = D3DRTYPE_SURFACE;
+  desc.usage = maskSurfaceUsage(usage);
+  desc.pool = static_cast<uint32_t>(pool);
+  desc.multiSampleType = static_cast<uint32_t>(ms);
+  desc.multiSampleQuality = (ms == D3DMULTISAMPLE_NONE) ? 0u : 1u;
+  desc.width = w;
+  desc.height = h;
+  desc.depth = 1u;
+  return desc;
+}
+}  // namespace
+
+UINT STDMETHODCALLTYPE D3D9DeviceImpl::GetAvailableTextureMem() noexcept {
+  dxmt9DeviceDebugLog("device_get_available_texture_mem device=%p", this);
+  // Wine base_vidmem_accounting_policy: report a pseudo-budget that
+  // decreases with each large allocation. The actual GPU has its own
+  // budget machinery; this PE-side accounting only needs to expose
+  // the strictly-decreasing property the conformance test asserts.
+  constexpr uint64_t kBudget = 0x80000000ull;  // 2 GiB sentinel
+  const uint64_t used = vidmemBytesUsedShadow_;
+  const uint64_t remaining = used >= kBudget ? 0ull : (kBudget - used);
+  const UINT value = static_cast<UINT>(remaining);
+  dxmt9DeviceDebugLog("device_get_available_texture_mem -> %u (0x%x) used=%llu", value,
+                      (unsigned)value, (unsigned long long)used);
+  return value;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::EvictManagedResources() noexcept {
+  // stub: Wine returns S_OK; Apple GPUs have unified memory, manual eviction is not exposed.
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDirect3D(IDirect3D9** ppD3D) noexcept {
+  if (!ppD3D) return D3DERR_INVALIDCALL;
+  factory_->AddRef();
+  *ppD3D = static_cast<IDirect3D9*>(factory_);
+  dxmt9DeviceDebugLog("device_get_direct3d this=%p -> factory=%p", this,
+                      static_cast<void*>(*ppD3D));
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDeviceCaps(D3DCAPS9* pCaps) noexcept {
+  if (!pCaps) return D3DERR_INVALIDCALL;
+  if (factory_) {
+    return factory_->GetDeviceCaps(adapter_, deviceType_, pCaps);
+  }
+  D9CCaps cc{};
+  HRESULT hr = hr32(dxmt9c_device_get_caps(dev_, &cc));
+  if (SUCCEEDED(hr)) {
+    FillD3DCaps9(cc, pCaps);
+    pCaps->DeviceType = deviceType_;
+    dxmt9DeviceDebugLog(
+        "device_get_caps -> vs=0x%08x ps=0x%08x maxTex=%ux%u maxRT=%u maxLights=%u maxStreams=%u "
+        "maxAniso=%u intervals=0x%x devCaps=0x%x rasterCaps=0x%x texCaps=0x%x textureOpCaps=0x%x",
+        (unsigned)pCaps->VertexShaderVersion, (unsigned)pCaps->PixelShaderVersion,
+        (unsigned)pCaps->MaxTextureWidth, (unsigned)pCaps->MaxTextureHeight,
+        (unsigned)pCaps->NumSimultaneousRTs, (unsigned)pCaps->MaxActiveLights,
+        (unsigned)pCaps->MaxStreams, (unsigned)pCaps->MaxAnisotropy,
+        (unsigned)pCaps->PresentationIntervals, (unsigned)pCaps->DevCaps,
+        (unsigned)pCaps->RasterCaps, (unsigned)pCaps->TextureCaps, (unsigned)pCaps->TextureOpCaps);
+  } else {
+    dxmt9DeviceDebugLog("device_get_caps -> hr=0x%08x", (unsigned)hr);
+  }
+  return hr;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDisplayMode(UINT sc, D3DDISPLAYMODE* pMode) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!pMode) return D3DERR_INVALIDCALL;
+  dxmt9DeviceDebugLog("device_get_display_mode device=%p sc=%u", this, sc);
+  D9CSwapChain* chain = borrowSwapChainHandle(sc);
+  if (!chain) {
+    return D3DERR_INVALIDCALL;
+  }
+  D9CPresentParams cpp{};
+  const HRESULT hr = hr32(dxmt9c_swapchain_get_present_params(chain, &cpp));
+  if (FAILED(hr)) {
+    dxmt9DeviceDebugLog("device_get_display_mode -> hr=0x%08x", (unsigned)hr);
+    return hr;
+  }
+  pMode->Width = cpp.backBufferWidth;
+  pMode->Height = cpp.backBufferHeight;
+  pMode->RefreshRate = cpp.fullScreenRefreshRateHz;
+  pMode->Format = exposeAdapterDisplayFormat(static_cast<D3DFORMAT>(cpp.backBufferFormat));
+  dxmt9DeviceDebugLog("device_get_display_mode -> %ux%u fmt=%u hz=%u", pMode->Width, pMode->Height,
+                      (unsigned)pMode->Format, pMode->RefreshRate);
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE
+D3D9DeviceImpl::GetCreationParameters(D3DDEVICE_CREATION_PARAMETERS* pParams) noexcept {
+  if (!pParams) return D3DERR_INVALIDCALL;
+  pParams->AdapterOrdinal = adapter_;
+  pParams->DeviceType = deviceType_;
+  pParams->hFocusWindow = creationWindow_;
+  pParams->BehaviorFlags = behaviorFlags_;
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetCursorProperties(UINT x, UINT y,
+                                                              IDirect3DSurface9* surface) noexcept {
+  dxmt9DeviceDebugLog("device_set_cursor_properties device=%p x=%u y=%u surface=%p", this, x, y,
+                      surface);
+  if (!surface) {
+    return D3DERR_INVALIDCALL;
+  }
+  D3DSURFACE_DESC desc{};
+  const HRESULT hr = surface->GetDesc(&desc);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  const auto isPowerOfTwo = [](UINT value) noexcept -> bool {
+    return value != 0 && (value & (value - 1u)) == 0;
+  };
+  if (desc.Format != D3DFMT_A8R8G8B8 || !isPowerOfTwo(desc.Width) || !isPowerOfTwo(desc.Height)) {
+    return D3DERR_INVALIDCALL;
+  }
+  cursorSurfaceSet_ = true;
+  return S_OK;
+}
+
+void STDMETHODCALLTYPE D3D9DeviceImpl::SetCursorPosition(int x, int y, DWORD flags) noexcept {
+  // stub: Wine returns S_OK; cursor positioning belongs to the WindowServer / window manager,
+  // the app's hint is informational.
+  dxmt9DeviceDebugLog("device_set_cursor_position device=%p x=%d y=%d flags=0x%x", this, x, y,
+                      (unsigned)flags);
+}
+
+BOOL STDMETHODCALLTYPE D3D9DeviceImpl::ShowCursor(BOOL show) noexcept {
+  dxmt9DeviceDebugLog("device_show_cursor device=%p show=%u", this, (unsigned)show);
+  if (!cursorSurfaceSet_) {
+    return FALSE;
+  }
+  const BOOL previous = cursorVisible_ ? TRUE : FALSE;
+  cursorVisible_ = show ? true : false;
+  return previous;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateAdditionalSwapChain(
+    D3DPRESENT_PARAMETERS* pPP, IDirect3DSwapChain9** ppSC) noexcept {
+  if (!pPP || !ppSC) return D3DERR_INVALIDCALL;
+  *ppSC = nullptr;
+  // Present-parameter validation (same rule as CreateDevice / Reset):
+  // invalid swap effect, BackBufferCount over the cap, COPY with > 1
+  // back buffer, and undocumented presentation intervals are rejected
+  // with D3DERR_INVALIDCALL before any swap chain is created.
+  if (const HRESULT vhr =
+          pePresentParamsHResult(pPP->SwapEffect, pPP->BackBufferCount, pPP->PresentationInterval,
+                                 pPP->MultiSampleType, pPP->MultiSampleQuality, extended_);
+      FAILED(vhr)) {
+    return vhr;
+  }
+  D9CPresentParams cpp{};
+  // minimal fill
+  cpp.backBufferWidth = pPP->BackBufferWidth;
+  cpp.backBufferHeight = pPP->BackBufferHeight;
+  cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
+  cpp.backBufferCount = pPP->BackBufferCount;
+  cpp.swapEffect = (uint32_t)pPP->SwapEffect;
+  // Wine d3d9: when the caller leaves hDeviceWindow NULL the
+  // swap-chain inherits the device's focus window (the one that
+  // owns the device). IDirect3DSwapChain9::GetPresentParameters
+  // then reports the resolved window — see
+  // test_additional_swapchain_backbuffer_bounds line 475.
+  HWND effectiveDeviceWindow = pPP->hDeviceWindow ? pPP->hDeviceWindow : creationWindow_;
+  cpp.deviceWindow = (uint64_t)(uintptr_t)effectiveDeviceWindow;
+  cpp.windowed = pPP->Windowed ? 1u : 0u;
+  cpp.presentationInterval = pPP->PresentationInterval;
+  D3D9PeWsiBinding wsiBinding = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
+  if (!dxmt9::wsi::validAdoptionCandidate(wsiBinding)) {
+    return D3DERR_NOTAVAILABLE;
+  }
+  D9CSwapChain* sc = dxmt9c_device_create_additional_swap_chain(dev_, &cpp);
+  if (!sc) {
+    dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+    return D3DERR_INVALIDCALL;
+  }
+  if (FAILED(dxmt9PeAdoptWsiBinding(sc, wsiBinding))) {
+    dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+    dxmt9c_swapchain_release(sc);
+    return D3DERR_NOTAVAILABLE;
+  }
+  *ppSC = CreatePeSwapChain(sc, this, presentationContext(), extended_, pPP->Flags,
+                            std::move(wsiBinding));
+  if (!*ppSC) {
+    dxmt9c_swapchain_release(sc);
+    return E_OUTOFMEMORY;
+  }
+  // Wine d3d9 post-create mutation of pPP (additional swapchain only):
+  //   * BackBufferCount=0 normalises to 1 (clamped to a documented
+  //     minimum) and is written back to the caller's struct.
+  //   * hDeviceWindow is cleared on the additional swapchain's view
+  //     of the present parameters — the swapchain's internal record
+  //     still stores the device's focus window (which
+  //     IDirect3DSwapChain9::GetPresentParameters reports), but the
+  //     mutated pPP struct visible to the caller has hDeviceWindow
+  //     zeroed.
+  // Tests: test_additional_swapchain_backbuffer_bounds at
+  // tests/conformance/d3d9/d3d9_conformance_swapchain.c:443-444.
+  pPP->BackBufferCount = peNormalizeBackBufferCount(pPP->BackBufferCount);
+  pPP->hDeviceWindow = nullptr;
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetSwapChain(UINT index,
+                                                       IDirect3DSwapChain9** ppSC) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!ppSC) return D3DERR_INVALIDCALL;
+  *ppSC = nullptr;
+  if (auto it = swapchainWrappers_.find(index); it != swapchainWrappers_.end()) {
+    it->second->AddRef();
+    *ppSC = it->second;
+    return S_OK;
+  }
+  D9CSwapChain* sc = dxmt9c_device_get_swap_chain(dev_, index);
+  if (!sc) return D3DERR_INVALIDCALL;
+  // index 0 = implicit swap chain; additional swap chains are
+  // created with their own flags through CreateAdditionalSwapChain
+  // and that path already sets the shadow. For lazy-created index-0
+  // wrappers fall back to the device's captured implicit flags.
+  const DWORD wrapperFlags = (index == 0) ? implicitSwapchainFlagsShadow_ : 0;
+  auto* wrapper =
+      CreatePeSwapChain(sc, this, presentationContext(), extended_, wrapperFlags, {}, index == 0);
+  if (!wrapper) {
+    dxmt9c_swapchain_release(sc);
+    return E_OUTOFMEMORY;
+  }
+  IDirect3DSwapChain9* canonical = nullptr;
+  const auto insertStatus = D3D9PeCanonicalizeComCacheInsertion<D3D9PeSwapChainCacheCredit>(
+      swapchainWrappers_, index, static_cast<IDirect3DSwapChain9*>(wrapper), &canonical);
+  if (insertStatus == D3D9PeComCacheInsertStatus::OutOfMemory) {
+    return E_OUTOFMEMORY;
+  }
+  if (insertStatus == D3D9PeComCacheInsertStatus::Failed) {
+    return D3DERR_INVALIDCALL;
+  }
+  *ppSC = canonical;
+  return S_OK;
+}
+
+UINT STDMETHODCALLTYPE D3D9DeviceImpl::GetNumberOfSwapChains() noexcept {
+  return dxmt9c_device_get_swap_chain_count(dev_);
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!pPP) return D3DERR_INVALIDCALL;
+  // Present-parameter validation (same rule as CreateDevice): invalid
+  // swap effect, BackBufferCount over the cap, COPY with > 1 back
+  // buffer, and undocumented presentation intervals are rejected with
+  // D3DERR_INVALIDCALL before any device state is torn down.
+  if (const HRESULT vhr =
+          pePresentParamsHResult(pPP->SwapEffect, pPP->BackBufferCount, pPP->PresentationInterval,
+                                 pPP->MultiSampleType, pPP->MultiSampleQuality, extended_);
+      FAILED(vhr)) {
+    return vhr;
+  }
+  // Reset is the recovery edge for effect-unknown recorder failures. Keep
+  // this injectable point before any flush, release, WSI adoption, or core
+  // reset work so a failed probe cannot partially tear down the device.
+  std::int32_t injectedFaultHr = 0;
+  if (dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint::Reset, injectedFaultHr)) {
+    return static_cast<HRESULT>(injectedFaultHr);
+  }
+  D9CPresentParams cpp{};
+  cpp.backBufferWidth = pPP->BackBufferWidth;
+  cpp.backBufferHeight = pPP->BackBufferHeight;
+  cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
+  cpp.backBufferCount = pPP->BackBufferCount;
+  cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
+  cpp.multiSampleQuality = pPP->MultiSampleQuality;
+  cpp.swapEffect = (uint32_t)pPP->SwapEffect;
+  HWND effectiveDeviceWindow = pPP->hDeviceWindow ? pPP->hDeviceWindow : creationWindow_;
+  cpp.deviceWindow = (uint64_t)(uintptr_t)effectiveDeviceWindow;
+  cpp.windowed = pPP->Windowed ? 1u : 0u;
+  cpp.enableAutoDepthStencil = pPP->EnableAutoDepthStencil ? 1u : 0u;
+  cpp.autoDepthStencilFormat = (uint32_t)pPP->AutoDepthStencilFormat;
+  cpp.flags = pPP->Flags;
+  cpp.fullScreenRefreshRateHz = pPP->FullScreen_RefreshRateInHz;
+  cpp.presentationInterval = pPP->PresentationInterval;
+  const HRESULT flushHr = flushPeRecorder(
+      PeRecorderFlushReason::Reset,
+      peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned()));
+  if (FAILED(flushHr)) return flushHr;
+  releaseAllBound();
+  if (defaultPoolResourceRefs_ != 0) {
+    if (!clearPeStateTracking()) {
+      deviceNotReset_ = true;
+      return D3DERR_DEVICELOST;
+    }
+    releaseRecordedStateBlockRefs();
+    recorderState_.stateBlockTransaction.resetFailed();
+    deviceNotReset_ = true;
+    return D3DERR_INVALIDCALL;
+  }
+  D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
+  if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
+      FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {
+    dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
+    recorderState_.stateBlockTransaction.resetFailed();
+    deviceNotReset_ = true;
+    return D3DERR_NOTAVAILABLE;
+  }
+  D3D9PeWsiBinding oldBinding = std::move(implicitWsiBinding_);
+  if (!clearPeStateTracking()) {
+    deviceNotReset_ = true;
+    return D3DERR_DEVICELOST;
+  }
+  releaseRecordedStateBlockRefs();
+  const HRESULT hr = hr32(dxmt9c_device_reset(dev_, &cpp));
+  if (SUCCEEDED(hr)) {
+    dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
+    implicitWsiBinding_ = std::move(candidate);
+    recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
+    deviceNotReset_ = false;
+    inScene_ = false;
+    // reset_lockable_backbuffer_policy: capture the new
+    // PresentParameters.Flags so future GetSwapChain wrapper
+    // creations see the updated value.
+    implicitSwapchainFlagsShadow_ = pPP->Flags;
+    if (semanticRecorderState_) {
+      semanticRecorderState_->enableAutoDepthStencil = cpp.enableAutoDepthStencil != 0u;
+    }
+    // T2: per Wine d3d9_device_Reset, viewport and scissor must
+    // be set to {0, 0, BackBufferWidth, BackBufferHeight, 0, 1}
+    // after a successful Reset. The core::Device already sets
+    // its server-side viewport in resetValidated() — mirror it
+    // into the PE shadow so the next draw packet carries fresh
+    // viewport/scissor instead of stale pre-reset values.
+    const uint32_t w = std::max<uint32_t>(1u, cpp.backBufferWidth);
+    const uint32_t h = std::max<uint32_t>(1u, cpp.backBufferHeight);
+    recorderState_.peState.maintenance().viewportShadow() = D9CViewport{0, 0, w, h, 0.0f, 1.0f};
+    recorderState_.peState.maintenance().scissorShadow() = D9CRect{0, 0, (int32_t)w, (int32_t)h};
+    recorderState_.peState.maintenance().pendingViewport() = false;
+    recorderState_.peState.maintenance().pendingScissor() = false;
+  } else {
+    if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
+      dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
+      implicitWsiBinding_ = std::move(oldBinding);
+    } else {
+      dxmt9PeFinalizeDeviceAndReleaseWsiBinding(dev_, candidate);
+      dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
+      implicitWsiBinding_ = {};
+    }
+    recorderState_.stateBlockTransaction.resetFailed();
+  }
+
+  return hr;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetBackBuffer(UINT sc, UINT idx, D3DBACKBUFFER_TYPE type,
+                                                        IDirect3DSurface9** ppS) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!ppS) return D3DERR_INVALIDCALL;
+  *ppS = nullptr;
+  dxmt9DeviceDebugLog("device_get_back_buffer device=%p sc=%u idx=%u", this, sc, idx);
+  D9CSwapChain* chain = borrowSwapChainHandle(sc);
+  if (!chain) return D3DERR_INVALIDCALL;
+  // Wine d3d9 contract: device-level GetBackBuffer must return
+  // the same COM wrapper as the matching swap-chain GetBackBuffer
+  // for any (sc, idx), and idx >= BackBufferCount returns
+  // D3DERR_INVALIDCALL with *ppS left NULL (already zeroed above).
+  // Route directly through the cached swap-chain wrapper (which
+  // validates idx against BackBufferCount) without a duplicate
+  // dxmt9c_swapchain_get_present_params bridge crossing.
+  IDirect3DSwapChain9* swapchain = nullptr;
+  const HRESULT swapHr = GetSwapChain(sc, &swapchain);
+  if (FAILED(swapHr) || !swapchain) return swapHr;
+  const HRESULT bbHr = swapchain->GetBackBuffer(idx, type, ppS);
+  swapchain->Release();
+  if (sc == 0 && idx == 0 && SUCCEEDED(bbHr) && *ppS) {
+    // Preserve the pre-existing cachedBackBuffer0_ alias used by
+    // the rest of the device implementation (e.g. resetState
+    // explicit-clear paths) without holding an extra reference
+    // beyond the swap-chain cache.
+    cachedBackBuffer0_ = *ppS;
+  }
+  return bbHr;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRasterStatus(UINT swapChain,
+                                                          D3DRASTER_STATUS* p) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!p || swapChain != 0) {
+    return D3DERR_INVALIDCALL;
+  }
+  // Synthesize a monotonically-advancing ScanLine so apps that VBlank-poll do
+  // not spin forever. dxmt9 has no real per-line vblank signal from Metal;
+  // the helper takes a per-call counter and the current backbuffer height.
+  static std::atomic<uint64_t> rasterTick{0};
+  uint32_t displayHeight = 0;
+  D9CSwapChain* chain = borrowSwapChainHandle(swapChain);
+  if (chain) {
+    D9CPresentParams cpp{};
+    if (SUCCEEDED(hr32(dxmt9c_swapchain_get_present_params(chain, &cpp)))) {
+      displayHeight = cpp.backBufferHeight;
+    }
+  }
+  const auto tick = rasterTick.fetch_add(1, std::memory_order_relaxed) + 1;
+  const auto est = ::dxmt9::d3d9::computeRasterStatusEstimate(tick, displayHeight);
+  memset(p, 0, sizeof(*p));
+  p->ScanLine = est.scanLine;
+  p->InVBlank = est.inVBlank ? TRUE : FALSE;
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::SetDialogBoxMode(BOOL enableDialogs) noexcept {
+  dxmt9DeviceDebugLog("device_set_dialog_box_mode device=%p enable=%u", this,
+                      (unsigned)enableDialogs);
+  // stub: Wine `wined3d_device_set_dialog_box_mode` returns WINED3D_OK
+  // unconditionally — dialog-box mode requires Win32 user32/dwm primitives
+  // that don't exist on macOS, but matching the Wine S_OK contract keeps
+  // the conformance manifest aligned. Toggling has no observable effect.
+  return S_OK;
+}
+
+void STDMETHODCALLTYPE D3D9DeviceImpl::SetGammaRamp(UINT swapChain, DWORD flags,
+                                                    const D3DGAMMARAMP* ramp) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  dxmt9DeviceDebugLog("device_set_gamma_ramp device=%p swapChain=%u flags=0x%x ramp=%p", this,
+                      swapChain, (unsigned)flags, static_cast<const void*>(ramp));
+  if (!ramp) return;
+  // Byte-copy: D3DGAMMARAMP is a POD (3 * 256 * WORD). sizeof
+  // is the safe shape regardless of any future struct growth.
+  std::memcpy(&gammaRamp_, ramp, sizeof(D3DGAMMARAMP));
+  if (dev_) {
+    dxmt9c_device_set_gamma_ramp(dev_, reinterpret_cast<const uint16_t*>(ramp));
+  }
+}
+
+void STDMETHODCALLTYPE D3D9DeviceImpl::GetGammaRamp(UINT swapChain, D3DGAMMARAMP* p) noexcept {
+  dxmt9DeviceDebugLog("device_get_gamma_ramp device=%p swapChain=%u out=%p", this, swapChain,
+                      static_cast<void*>(p));
+  if (!p) return;
+  std::memcpy(p, &gammaRamp_, sizeof(D3DGAMMARAMP));
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateTexture(UINT w, UINT h, UINT levels, DWORD usage,
+                                                        D3DFORMAT fmt, D3DPOOL pool,
+                                                        IDirect3DTexture9** ppTex,
+                                                        HANDLE* psh) noexcept {
+  if (!ppTex) return D3DERR_INVALIDCALL;
+  *ppTex = nullptr;
+  if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  const HRESULT autogenHr = peAutogenTextureCreationHResult(usage, pool, levels, false);
+  if (FAILED(autogenHr)) return autogenHr;
+  const HRESULT levelHr = peTextureLevelCountHResult(std::min(w, h), std::max(w, h), levels);
+  if (FAILED(levelHr)) return levelHr;
+  // Wine D3D9Ex contract from dlls/d3d9/tests/d3d9ex.c
+  // test_resource_access: D3DPOOL_MANAGED is rejected outright on
+  // Ex devices (every MANAGED row in the matrix is marked
+  // valid=FALSE, regardless of usage / format). Scaffold:
+  // tests/conformance/d3d9/d3d9_conformance_device.c
+  // test_resource_access_ex_pool_policy.
+  if (extended_ && pool == D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
+  const HRESULT sharedHr = validateSharedHandleForTexture(extended_, psh, pool, levels, true);
+  if (FAILED(sharedHr)) return sharedHr;
+  // T4 (D3D9Ex shared-handle, SYSTEMMEM partial): SYSTEMMEM 1-mip
+  // 2D texture with pSharedHandle aliases caller-supplied memory.
+  // Wine d3d9ex test_user_memory line 769-778 accepts arbitrary
+  // widths/heights for this path; the only constraint is single
+  // mip level (validateSharedHandleForTexture already enforced).
+  // bytesPerPixel == 0 means "format we cannot alias" — reject.
+  const bool useUserMemory = extended_ && psh && pool == D3DPOOL_SYSTEMMEM && levels == 1;
+  void* userPtr = nullptr;
+  int32_t userPitch = 0;
+  if (useUserMemory) {
+    const uint32_t bpp = userMemoryBytesPerPixel(fmt);
+    if (bpp == 0) return D3DERR_INVALIDCALL;
+    userPtr = *psh;
+    userPitch = static_cast<int32_t>(bpp * w);
+  }
+  dxmt9DeviceDebugLog(
+      "device_create_texture device=%p size=%ux%u levels=%u usage=0x%x fmt=%u pool=%u user=%p",
+      this, w, h, levels, (unsigned)usage, (unsigned)fmt, (unsigned)pool, userPtr);
+  uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
+  uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CTexture* t = dxmt9c_device_create_texture_shared(dev_, w, h, levels, usage, (uint32_t)fmt,
+                                                      (uint32_t)pool, providerShared);
+  if (!t) return D3DERR_INVALIDCALL;
+  const D9CSurfaceDesc seededDesc =
+      makeSeededTextureDesc(D3DRTYPE_TEXTURE, w, h, 1u, usage, fmt, pool);
+  const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, 1u);
+  *ppTex = CreatePeTexture(t, this, surfaceTextureContext(), userPtr, userPitch, &seededDesc,
+                           seededLevels);
+  if (!*ppTex) {
+    dxmt9c_texture_release(t);
+    return E_OUTOFMEMORY;
+  }
+  if (providerShared) *psh = (HANDLE)(uintptr_t)sharedValue;
+  D3D9PeValidatedTexture validatedTexture{};
+  if (SUCCEEDED(
+          D3D9PeValidateTexture(*ppTex, static_cast<IDirect3DDevice9*>(this), &validatedTexture))) {
+  }
+  // Wine base_vidmem_accounting_policy expects a strictly-decreasing
+  // budget on non-Ex devices; ex_vidmem_accounting_policy expects
+  // the value to stay roughly constant for D3D9Ex devices (the spec
+  // reports an "unlimited" budget for Ex). Only charge non-Ex.
+  if (!extended_) {
+    vidmemBytesUsedShadow_ += static_cast<uint64_t>(w) * h * std::max<uint32_t>(1u, levels) * 4u;
+  }
+  dxmt9DeviceDebugLog("device_create_texture -> texture=%p", *ppTex);
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVolumeTexture(UINT w, UINT h, UINT d, UINT levels,
+                                                              DWORD usage, D3DFORMAT fmt,
+                                                              D3DPOOL pool,
+                                                              IDirect3DVolumeTexture9** ppTex,
+                                                              HANDLE* psh) noexcept {
+  if (!ppTex) return D3DERR_INVALIDCALL;
+  *ppTex = nullptr;
+  if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  const HRESULT autogenHr = peAutogenTextureCreationHResult(usage, pool, levels, true);
+  if (FAILED(autogenHr)) return autogenHr;
+  const HRESULT levelHr =
+      peTextureLevelCountHResult(std::min({w, h, d}), std::max({w, h, d}), levels);
+  if (FAILED(levelHr)) return levelHr;
+  // Wine D3D9Ex contract: see CreateTexture above — MANAGED pool
+  // is rejected outright on Ex devices.
+  if (extended_ && pool == D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
+  const HRESULT sharedHr = validateSharedHandleForTexture(extended_, psh, pool, levels, false);
+  if (FAILED(sharedHr)) return sharedHr;
+  dxmt9DeviceDebugLog(
+      "device_create_volume_texture device=%p size=%ux%ux%u levels=%u usage=0x%x fmt=%u pool=%u",
+      this, w, h, d, levels, (unsigned)usage, (unsigned)fmt, (unsigned)pool);
+  uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
+  uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CTexture* t = dxmt9c_device_create_volume_texture_shared(
+      dev_, w, h, d, levels, usage, (uint32_t)fmt, (uint32_t)pool, providerShared);
+  if (!t) return D3DERR_INVALIDCALL;
+  const D9CSurfaceDesc seededDesc =
+      makeSeededTextureDesc(D3DRTYPE_VOLUMETEXTURE, w, h, d, usage, fmt, pool);
+  const DWORD seededLevels = seedTextureLevelCount(levels, usage, w, h, d);
+  *ppTex = CreatePeVolumeTexture(t, this, surfaceTextureContext(), &seededDesc, seededLevels);
+  if (!*ppTex) {
+    dxmt9c_texture_release(t);
+    return E_OUTOFMEMORY;
+  }
+  if (providerShared) *psh = (HANDLE)(uintptr_t)sharedValue;
+  D3D9PeValidatedTexture validatedTexture{};
+  if (SUCCEEDED(
+          D3D9PeValidateTexture(*ppTex, static_cast<IDirect3DDevice9*>(this), &validatedTexture))) {
+  }
+  dxmt9DeviceDebugLog("device_create_volume_texture -> texture=%p", *ppTex);
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateCubeTexture(UINT size, UINT levels, DWORD usage,
+                                                            D3DFORMAT fmt, D3DPOOL pool,
+                                                            IDirect3DCubeTexture9** ppTex,
+                                                            HANDLE* psh) noexcept {
+  if (!ppTex) return D3DERR_INVALIDCALL;
+  *ppTex = nullptr;
+  if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  const HRESULT autogenHr = peAutogenTextureCreationHResult(usage, pool, levels, false);
+  if (FAILED(autogenHr)) return autogenHr;
+  const HRESULT levelHr = peTextureLevelCountHResult(size, size, levels);
+  if (FAILED(levelHr)) return levelHr;
+  // Wine D3D9Ex contract: see CreateTexture above — MANAGED pool
+  // is rejected outright on Ex devices.
+  if (extended_ && pool == D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
+  const HRESULT sharedHr = validateSharedHandleForTexture(extended_, psh, pool, levels, false);
+  if (FAILED(sharedHr)) return sharedHr;
+  dxmt9DeviceDebugLog(
+      "device_create_cube_texture device=%p size=%u levels=%u usage=0x%x fmt=%u pool=%u", this,
+      size, levels, (unsigned)usage, (unsigned)fmt, (unsigned)pool);
+  uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
+  uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CTexture* t = dxmt9c_device_create_cube_texture_shared(dev_, size, levels, usage, (uint32_t)fmt,
+                                                           (uint32_t)pool, providerShared);
+  if (!t) return D3DERR_INVALIDCALL;
+  const D9CSurfaceDesc seededDesc =
+      makeSeededTextureDesc(D3DRTYPE_CUBETEXTURE, size, size, 1u, usage, fmt, pool);
+  const DWORD seededLevels = seedTextureLevelCount(levels, usage, size, size, 1u);
+  *ppTex = CreatePeCubeTexture(t, this, surfaceTextureContext(), &seededDesc, seededLevels);
+  if (!*ppTex) {
+    dxmt9c_texture_release(t);
+    return E_OUTOFMEMORY;
+  }
+  if (providerShared) *psh = (HANDLE)(uintptr_t)sharedValue;
+  D3D9PeValidatedTexture validatedTexture{};
+  if (SUCCEEDED(
+          D3D9PeValidateTexture(*ppTex, static_cast<IDirect3DDevice9*>(this), &validatedTexture))) {
+  }
+  dxmt9DeviceDebugLog("device_create_cube_texture -> texture=%p", *ppTex);
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateVertexBuffer(UINT len, DWORD usage, DWORD fvf,
+                                                             D3DPOOL pool,
+                                                             IDirect3DVertexBuffer9** ppBuf,
+                                                             HANDLE* psh) noexcept {
+  if (!ppBuf) return D3DERR_INVALIDCALL;
+  *ppBuf = nullptr;
+  // Wine D3D9 (test_vertex_buffer_desc_binding_policy line 2887):
+  // SCRATCH pool is invalid for vertex buffers; Wine returns
+  // D3DERR_INVALIDCALL.
+  if (pool == D3DPOOL_SCRATCH) return D3DERR_INVALIDCALL;
+  const HRESULT sharedHr = validateSharedHandleForBuffer(extended_, psh, pool);
+  if (FAILED(sharedHr)) return sharedHr;
+  dxmt9DeviceDebugLog("device_create_vertex_buffer device=%p len=%u usage=0x%x fvf=0x%x pool=%u",
+                      this, len, (unsigned)usage, (unsigned)fvf, (unsigned)pool);
+  uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
+  uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CBuffer* b = dxmt9c_device_create_vertex_buffer_shared(dev_, len, usage, fvf, (uint32_t)pool,
+                                                           providerShared);
+  if (!b) return D3DERR_INVALIDCALL;
+  const D9CBufferDesc seededDesc{len, static_cast<uint32_t>(usage), static_cast<uint32_t>(pool),
+                                 static_cast<uint32_t>(fvf), 0u};
+  *ppBuf = CreatePeVertexBuffer(b, this, bufferContext(), &seededDesc);
+  if (!*ppBuf) {
+    dxmt9c_buffer_release(b);
+    return E_OUTOFMEMORY;
+  }
+  if (providerShared) *psh = (HANDLE)(uintptr_t)sharedValue;
+  D3D9PeValidatedVertexBuffer validatedBuffer{};
+  if (SUCCEEDED(D3D9PeValidateVertexBuffer(*ppBuf, static_cast<IDirect3DDevice9*>(this),
+                                           &validatedBuffer))) {
+  }
+  dxmt9DeviceDebugLog("device_create_vertex_buffer -> buffer=%p", *ppBuf);
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateIndexBuffer(UINT len, DWORD usage, D3DFORMAT fmt,
+                                                            D3DPOOL pool,
+                                                            IDirect3DIndexBuffer9** ppBuf,
+                                                            HANDLE* psh) noexcept {
+  if (!ppBuf) return D3DERR_INVALIDCALL;
+  *ppBuf = nullptr;
+  // Wine D3D9 (test_index_buffer_desc_binding_policy line 2768):
+  // SCRATCH pool is invalid for index buffers; Wine returns
+  // D3DERR_INVALIDCALL.
+  if (pool == D3DPOOL_SCRATCH) return D3DERR_INVALIDCALL;
+  const HRESULT sharedHr = validateSharedHandleForBuffer(extended_, psh, pool);
+  if (FAILED(sharedHr)) return sharedHr;
+  dxmt9DeviceDebugLog("device_create_index_buffer device=%p len=%u usage=0x%x fmt=%u pool=%u", this,
+                      len, (unsigned)usage, (unsigned)fmt, (unsigned)pool);
+  uint64_t sharedValue = psh ? (uint64_t)(uintptr_t)*psh : 0;
+  uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sharedValue : nullptr;
+  D9CBuffer* b = dxmt9c_device_create_index_buffer_shared(dev_, len, usage, (uint32_t)fmt,
+                                                          (uint32_t)pool, providerShared);
+  if (!b) return D3DERR_INVALIDCALL;
+  const D9CBufferDesc seededDesc{len, static_cast<uint32_t>(usage), static_cast<uint32_t>(pool), 0u,
+                                 static_cast<uint32_t>(fmt)};
+  *ppBuf = CreatePeIndexBuffer(b, this, bufferContext(), &seededDesc);
+  if (!*ppBuf) {
+    dxmt9c_buffer_release(b);
+    return E_OUTOFMEMORY;
+  }
+  if (providerShared) *psh = (HANDLE)(uintptr_t)sharedValue;
+  D3D9PeValidatedIndexBuffer validatedBuffer{};
+  if (SUCCEEDED(D3D9PeValidateIndexBuffer(*ppBuf, static_cast<IDirect3DDevice9*>(this),
+                                          &validatedBuffer))) {
+  }
+  dxmt9DeviceDebugLog("device_create_index_buffer -> buffer=%p", *ppBuf);
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTarget(UINT w, UINT h, D3DFORMAT fmt,
+                                                             D3DMULTISAMPLE_TYPE ms, DWORD msQual,
+                                                             BOOL lockable, IDirect3DSurface9** ppS,
+                                                             HANDLE* psh) noexcept {
+  if (!ppS) return D3DERR_INVALIDCALL;
+  *ppS = nullptr;
+  if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  // create_rt_ds_failure_policy: depth-stencil formats cannot be RTs.
+  if (fmt == D3DFMT_D16 || fmt == D3DFMT_D24X8 || fmt == D3DFMT_D24S8 || fmt == D3DFMT_D32 ||
+      fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 || fmt == D3DFMT_D24FS8 ||
+      fmt == D3DFMT_D32F_LOCKABLE || fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE) {
+    return D3DERR_INVALIDCALL;
+  }
+  const HRESULT sharedHr = validateSharedHandleForDefaultSurface(extended_, psh);
+  if (FAILED(sharedHr)) return sharedHr;
+  dxmt9DeviceDebugLog(
+      "device_create_render_target device=%p size=%ux%u fmt=%u ms=%u msQual=%u lockable=%u", this,
+      w, h, (unsigned)fmt, (unsigned)ms, (unsigned)msQual, (unsigned)lockable);
+  // Wine d3d9 test_invalid_multisample: CreateRenderTarget probes
+  // CheckDeviceMultiSampleType to validate the (sampleCount,
+  // quality) pair before dispatching the allocation. Mapping:
+  //   - D3DMULTISAMPLE_NONE + quality>=1 → INVALIDCALL
+  //   - CheckDeviceMultiSampleType returns NOTAVAILABLE → INVALIDCALL
+  //   - quality >= reportedLevels → INVALIDCALL
+  // The backend allocator silently dropped quality, so the
+  // quality-vs-reported check has to live at the PE boundary.
+  if (ms == D3DMULTISAMPLE_NONE && msQual != 0) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (ms != D3DMULTISAMPLE_NONE && factory_) {
+    DWORD reportedQuality = 0;
+    const HRESULT msHr = factory_->CheckDeviceMultiSampleType(
+        adapter_, deviceType_, fmt, /*windowed=*/FALSE, ms, &reportedQuality);
+    if (FAILED(msHr)) {
+      return D3DERR_INVALIDCALL;
+    }
+    if (msQual >= reportedQuality) {
+      return D3DERR_INVALIDCALL;
+    }
+  }
+  uint64_t sh = psh ? (uint64_t)(uintptr_t)*psh : 0;
+  uint64_t* providerShared = extended_ && psh ? &sh : nullptr;
+  D9CSurface* s = dxmt9c_device_create_render_target(dev_, w, h, (uint32_t)fmt, (uint32_t)ms,
+                                                     msQual, lockable ? 1u : 0u, providerShared);
+  if (!s) return D3DERR_INVALIDCALL;
+  const D9CSurfaceDesc seededDesc =
+      makeSeededSurfaceDesc(w, h, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, ms);
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc);
+  if (!*ppS) {
+    dxmt9c_surface_release(s);
+    return E_OUTOFMEMORY;
+  }
+  if (providerShared) *psh = (HANDLE)(uintptr_t)sh;
+  dxmt9DeviceDebugLog("device_create_render_target -> surface=%p", *ppS);
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurface(UINT w, UINT h, D3DFORMAT fmt,
+                                                                    D3DMULTISAMPLE_TYPE ms,
+                                                                    DWORD msQual, BOOL discard,
+                                                                    IDirect3DSurface9** ppS,
+                                                                    HANDLE* psh) noexcept {
+  if (!ppS) return D3DERR_INVALIDCALL;
+  *ppS = nullptr;
+  if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  // create_rt_ds_failure_policy: only depth-stencil formats are valid
+  // as a DS surface. Colour formats must reject with INVALIDCALL.
+  const bool isDepthFormat = fmt == D3DFMT_D16 || fmt == D3DFMT_D24X8 || fmt == D3DFMT_D24S8 ||
+                             fmt == D3DFMT_D32 || fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 ||
+                             fmt == D3DFMT_D24FS8 || fmt == D3DFMT_D32F_LOCKABLE ||
+                             fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE;
+  if (!isDepthFormat) return D3DERR_INVALIDCALL;
+  const HRESULT sharedHr = validateSharedHandleForDefaultSurface(extended_, psh);
+  if (FAILED(sharedHr)) return sharedHr;
+  dxmt9DeviceDebugLog(
+      "device_create_depth_stencil_surface device=%p size=%ux%u fmt=%u ms=%u msQual=%u discard=%u",
+      this, w, h, (unsigned)fmt, (unsigned)ms, (unsigned)msQual, (unsigned)discard);
+  uint64_t sh = psh ? (uint64_t)(uintptr_t)*psh : 0;
+  uint64_t* providerShared = extended_ && psh ? &sh : nullptr;
+  D9CSurface* s = dxmt9c_device_create_depth_stencil(dev_, w, h, (uint32_t)fmt, (uint32_t)ms,
+                                                     msQual, discard ? 1u : 0u, providerShared);
+  if (!s) return D3DERR_INVALIDCALL;
+  const D9CSurfaceDesc seededDesc =
+      makeSeededSurfaceDesc(w, h, D3DUSAGE_DEPTHSTENCIL, fmt, D3DPOOL_DEFAULT, ms);
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, nullptr, 0, &seededDesc);
+  if (!*ppS) {
+    dxmt9c_surface_release(s);
+    return E_OUTOFMEMORY;
+  }
+  if (providerShared) *psh = (HANDLE)(uintptr_t)sh;
+  dxmt9DeviceDebugLog("device_create_depth_stencil_surface -> surface=%p", *ppS);
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateSurface(IDirect3DSurface9* src, const RECT* srcRect,
+                                                        IDirect3DSurface9* dst,
+                                                        const POINT* dstPt) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  dxmt9DeviceDebugLog("device_update_surface device=%p src=%p dst=%p srcRect=%s dstPt=%s", this,
+                      src, dst, srcRect ? "<custom>" : "<full>", dstPt ? "<custom>" : "<origin>");
+  // Wine d3d9 conformance (test_mipmap_surface_update_lock_policy):
+  // UpdateSurface requires the source to be SYSTEMMEM, the
+  // destination to be DEFAULT, matching formats, and the source
+  // not be currently locked. wined3d's
+  // device_update_surface validates all four invariants before
+  // initiating the copy; mirroring them here keeps a malformed
+  // call from generating an upload record.
+  if (!src || !dst) {
+    return D3DERR_INVALIDCALL;
+  }
+  D3D9PeValidatedSurface source{};
+  D3D9PeValidatedSurface destination{};
+  if (FAILED(D3D9PeValidateSurface(src, static_cast<IDirect3DDevice9*>(this), &source)) ||
+      FAILED(D3D9PeValidateSurface(dst, static_cast<IDirect3DDevice9*>(this), &destination))) {
+    return D3DERR_INVALIDCALL;
+  }
+  D3DSURFACE_DESC srcDesc{};
+  D3DSURFACE_DESC dstDesc{};
+  if (FAILED(src->GetDesc(&srcDesc)) || FAILED(dst->GetDesc(&dstDesc))) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (srcDesc.Pool != D3DPOOL_SYSTEMMEM || dstDesc.Pool != D3DPOOL_DEFAULT) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (srcDesc.Format != dstDesc.Format) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (source.localMetadata() != 0u || destination.localMetadata() != 0u) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (srcRect) {
+    if (srcRect->left < 0 || srcRect->top < 0 || srcRect->right <= srcRect->left ||
+        srcRect->bottom <= srcRect->top || static_cast<UINT>(srcRect->right) > srcDesc.Width ||
+        static_cast<UINT>(srcRect->bottom) > srcDesc.Height) {
+      return D3DERR_INVALIDCALL;
+    }
+  }
+  {
+    const UINT copyW = srcRect ? static_cast<UINT>(srcRect->right - srcRect->left) : srcDesc.Width;
+    const UINT copyH = srcRect ? static_cast<UINT>(srcRect->bottom - srcRect->top) : srcDesc.Height;
+    if (dstPt) {
+      if (dstPt->x < 0 || dstPt->y < 0 || static_cast<UINT>(dstPt->x) + copyW > dstDesc.Width ||
+          static_cast<UINT>(dstPt->y) + copyH > dstDesc.Height) {
+        return D3DERR_INVALIDCALL;
+      }
+    } else if (copyW > dstDesc.Width || copyH > dstDesc.Height) {
+      return D3DERR_INVALIDCALL;
+    }
+  }
+  D9CRect cs{}, cd{};
+  if (srcRect) cs = toR(*srcRect);
+  if (dstPt) {
+    cd.left = dstPt->x;
+    cd.top = dstPt->y;
+    cd.right = dstPt->x;
+    cd.bottom = dstPt->y;
+  }
+  // Fire-and-forget copy records stay queued until the normal chunk
+  // boundary. The raw D9C wrappers are AddRef'd by the pending chunk
+  // so callers may release their D3D9 wrappers immediately.
+  const HRESULT barrierHr = chunkBarrierFlush();
+  if (FAILED(barrierHr)) return barrierHr;
+  // Handle indices are assigned by appendUpdateSurface as it appends
+  // the refs, so they stay zero here.
+  const D9CCommandChunkWireUpdateSurface wire{
+      .srcHandleIndex = 0u,
+      .dstHandleIndex = 0u,
+      .hasSrcRect = srcRect ? 1u : 0u,
+      .hasDstPoint = dstPt ? 1u : 0u,
+      .srcRect = cs,
+      .dstPoint = cd,
+  };
+  armSemanticRecord(
+      dxmt9::d3d9::pe::PeSemanticProducerKind::UpdateSurface, D9C_COMMAND_RECORD_UPDATE_SURFACE,
+      dxmt9::d3d9::pe::PeSemanticRecordInput{
+          .updateSurface = wire, .surface0 = source.wire(), .surface1 = destination.wire()});
+  const HRESULT appendHr =
+      appendRecord(D9C_COMMAND_RECORD_UPDATE_SURFACE, kStableUpdateSurfaceCadenceBytes);
+  if (SUCCEEDED(appendHr)) {
+    D3D9PeMarkSurfaceAutogenDirty(dst);
+  }
+  return appendHr;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::UpdateTexture(IDirect3DBaseTexture9* src,
+                                                        IDirect3DBaseTexture9* dst) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  // Wine d3d9 IDirect3DDevice9::UpdateTexture: both args non-NULL;
+  // src must be SYSTEMMEM; dst must NOT be SYSTEMMEM/SCRATCH. See
+  // test_update_texture_pool_copy_2d in d3d9_conformance_resource.c.
+  if (!src || !dst) return D3DERR_INVALIDCALL;
+  D3D9PeValidatedTexture source{};
+  D3D9PeValidatedTexture destination{};
+  if (FAILED(D3D9PeValidateTexture(src, static_cast<IDirect3DDevice9*>(this), &source)) ||
+      FAILED(D3D9PeValidateTexture(dst, static_cast<IDirect3DDevice9*>(this), &destination))) {
+    return D3DERR_INVALIDCALL;
+  }
+  bool palettizedUpdate = false;
+  if (src->GetType() == D3DRTYPE_TEXTURE && dst->GetType() == D3DRTYPE_TEXTURE) {
+    D3DSURFACE_DESC sd{}, dd{};
+    ((IDirect3DTexture9*)src)->GetLevelDesc(0, &sd);
+    ((IDirect3DTexture9*)dst)->GetLevelDesc(0, &dd);
+    if (sd.Pool != D3DPOOL_SYSTEMMEM) return D3DERR_INVALIDCALL;
+    if (dd.Pool == D3DPOOL_SYSTEMMEM || dd.Pool == D3DPOOL_SCRATCH) return D3DERR_INVALIDCALL;
+    palettizedUpdate =
+        (sd.Format == D3DFMT_P8 || sd.Format == D3DFMT_A8P8) && sd.Format == dd.Format;
+  }
+  const HRESULT barrierHr = chunkBarrierFlush();
+  if (FAILED(barrierHr)) return barrierHr;
+  const auto sourceWire = source.wire();
+  const auto destinationWire = destination.wire();
+  armSemanticRecord(dxmt9::d3d9::pe::PeSemanticProducerKind::UpdateTexture,
+                    D9C_COMMAND_RECORD_UPDATE_TEXTURE,
+                    dxmt9::d3d9::pe::PeSemanticRecordInput{
+                        .updateFlags = 0u,
+                        .texture0 = sourceWire,
+                        .texture1 = destinationWire,
+                    });
+  // Wine d3d9 UpdateTexture: both args non-NULL; src in SYSTEMMEM;
+  // dst not SYSTEMMEM/SCRATCH. test_update_texture_pool_copy_2d.
+  const HRESULT appendHr =
+      appendRecord(D9C_COMMAND_RECORD_UPDATE_TEXTURE, kStableUpdateTextureCadenceBytes);
+  // The registry shadow is committed only after appendRecord accepts the
+  // record. If the append's capacity flush or emitter fails, the
+  // destination remains unchanged; the normal command bytes are also
+  // left on their existing failure path.
+  if (SUCCEEDED(appendHr)) {
+  }
+  if (FAILED(appendHr) || !palettizedUpdate) {
+    return appendHr;
+  }
+  // P8/A8P8 resources keep CPU-visible index/alpha shadow state while
+  // sampling through an expanded A8R8G8B8 backing. Make the shadow copy
+  // visible immediately so CPU ProcessVertices vertex-texture TEXLDL can
+  // observe a preceding UpdateTexture without waiting for a later draw.
+  const HRESULT flushHr = flushPendingCommandChunk(PeRecorderFlushReason::Readback);
+  if (FAILED(flushHr)) return flushHr;
+  // The immediate commit may run before a later SetTexture applies the
+  // device-current palette to this destination. Re-expand now as well,
+  // so fixed-function/programmable draws and CPU samplers see the same
+  // palette if they sample the destination right after UpdateTexture.
+  applyCurrentPaletteToTexture(dst);
+  return appendHr;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetRenderTargetData(IDirect3DSurface9* rt,
+                                                              IDirect3DSurface9* dst) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  dxmt9DeviceDebugLog("device_get_render_target_data device=%p rt=%p dst=%p", this, rt, dst);
+  // get_render_target_data_policy: both args must be non-NULL. Wine
+  // rejects NULL with INVALIDCALL before any backend work.
+  if (!rt || !dst) return D3DERR_INVALIDCALL;
+  D3D9PeValidatedSurface source{};
+  D3D9PeValidatedSurface destination{};
+  if (FAILED(D3D9PeValidateSurface(rt, static_cast<IDirect3DDevice9*>(this), &source)) ||
+      FAILED(D3D9PeValidateSurface(dst, static_cast<IDirect3DDevice9*>(this), &destination))) {
+    return D3DERR_INVALIDCALL;
+  }
+  // Wine d3d9 multisample_get_rtdata_test (visual.c:17106) contract:
+  // GetRenderTargetData cannot copy from a multisampled render target
+  // into a SYSTEMMEM offscreen surface — there is no way to express
+  // per-sample data in a single sysmem surface. The legal readback
+  // path is StretchRect (MSAA -> non-MSAA resolve) followed by
+  // GetRenderTargetData on the resolved RT.
+  // get_render_target_data_msaa_policy.
+  {
+    D3DSURFACE_DESC sdSrc{};
+    if (SUCCEEDED(rt->GetDesc(&sdSrc))) {
+      if (sdSrc.MultiSampleType != D3DMULTISAMPLE_NONE) {
+        return D3DERR_INVALIDCALL;
+      }
+    }
+  }
+  // Phase 24: chunk-recorder path. The PE caller is synchronous —
+  // the call doesn't return until the data is in dst — but
+  // routing through the chunk record stream keeps ordering atomic
+  // with surrounding draws/clears in the SAME chunk. We append a
+  // READBACK record then commit the chunk synchronously (Present
+  // pattern); commit_chunk's per-record short-circuit propagates
+  // the actual readback HRESULT back to PE.
+  const HRESULT barrierHr = chunkBarrierFlush();
+  if (FAILED(barrierHr)) return barrierHr;
+  const dxmt9::d3d9::pe::PeReadbackBatch readbackBatch{.source = source.wire(),
+                                                       .destination = destination.wire()};
+  armSemanticRecord(dxmt9::d3d9::pe::PeSemanticProducerKind::Readback, D9C_COMMAND_RECORD_READBACK,
+                    dxmt9::d3d9::pe::PeSemanticRecordInput{.surface0 = readbackBatch.source,
+                                                           .surface1 = readbackBatch.destination});
+  const HRESULT appendHr = appendRecord(D9C_COMMAND_RECORD_READBACK, kStableReadbackCadenceBytes);
+  if (FAILED(appendHr)) return appendHr;
+  // Sync semantics: commit the chunk now and wait for completion.
+  // flushPendingCommandChunk routes through commit_chunk -> server's
+  // record dispatcher -> readback record handler.
+  return flushPendingCommandChunk(PeRecorderFlushReason::Readback);
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetFrontBufferData(UINT sc,
+                                                             IDirect3DSurface9* surface) noexcept {
+  dxmt9DeviceDebugLog("device_get_front_buffer_data device=%p sc=%u surface=%p", this, sc, surface);
+  if (!surface) return D3DERR_INVALIDCALL;
+  IDirect3DSwapChain9* swapchain = nullptr;
+  const HRESULT swapHr = GetSwapChain(sc, &swapchain);
+  if (FAILED(swapHr) || !swapchain) return swapHr;
+  const HRESULT hr = swapchain->GetFrontBufferData(surface);
+  swapchain->Release();
+  return hr;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, const RECT* srcRect,
+                                                      IDirect3DSurface9* dst, const RECT* dstRect,
+                                                      D3DTEXTUREFILTERTYPE filter) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  dxmt9DeviceDebugLog("device_stretch_rect device=%p src=%p dst=%p filter=%u srcRect=%s dstRect=%s",
+                      this, src, dst, (unsigned)filter, srcRect ? "<custom>" : "<full>",
+                      dstRect ? "<custom>" : "<full>");
+  // Wine d3d9 test_stretch_rect contract: NULL src or NULL dst, and
+  // degenerate / negative-extent src or dst rects, are rejected with
+  // D3DERR_INVALIDCALL before any wire-record dispatch
+  // (stretch_rect_null_and_degenerate_policy).
+  if (!src || !dst) return D3DERR_INVALIDCALL;
+  D3D9PeValidatedSurface source{};
+  D3D9PeValidatedSurface destination{};
+  if (FAILED(D3D9PeValidateSurface(src, static_cast<IDirect3DDevice9*>(this), &source)) ||
+      FAILED(D3D9PeValidateSurface(dst, static_cast<IDirect3DDevice9*>(this), &destination))) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (srcRect && (srcRect->right <= srcRect->left || srcRect->bottom <= srcRect->top)) {
+    return D3DERR_INVALIDCALL;
+  }
+  if (dstRect && (dstRect->right <= dstRect->left || dstRect->bottom <= dstRect->top)) {
+    return D3DERR_INVALIDCALL;
+  }
+  // Wine d3d9 depth_blit_test (visual.c:14713) contract: when either
+  // surface is a depth-stencil format, the other must be the same
+  // depth-stencil format. Cross-format depth blits (e.g. D24S8 -> D16)
+  // and depth -> color blits are rejected with INVALIDCALL.
+  // stretch_rect_depth_stencil_policy.
+  {
+    D3DSURFACE_DESC sdSrc{};
+    D3DSURFACE_DESC sdDst{};
+    const bool gotSrc = SUCCEEDED(src->GetDesc(&sdSrc));
+    const bool gotDst = SUCCEEDED(dst->GetDesc(&sdDst));
+    auto isDepth = [](D3DFORMAT f) {
+      return f == D3DFMT_D16 || f == D3DFMT_D24X8 || f == D3DFMT_D24S8 || f == D3DFMT_D32 ||
+             f == D3DFMT_D15S1 || f == D3DFMT_D24X4S4 || f == D3DFMT_D24FS8 ||
+             f == D3DFMT_D32F_LOCKABLE || f == D3DFMT_D16_LOCKABLE || f == D3DFMT_D32_LOCKABLE;
+    };
+    if (gotSrc && gotDst) {
+      const bool srcIsDepth = isDepth(sdSrc.Format);
+      const bool dstIsDepth = isDepth(sdDst.Format);
+      if ((srcIsDepth || dstIsDepth) && sdSrc.Format != sdDst.Format) {
+        return D3DERR_INVALIDCALL;
+      }
+    }
+    // Wine d3d9 test_format_conversion (visual.c:27960) contract:
+    // StretchRect does not perform block-compressed <-> linear
+    // conversion. If either surface is a DXT* compressed format,
+    // the other surface must have the same compressed format.
+    // (DXT1 -> A8R8G8B8 must fail with D3DERR_INVALIDCALL.)
+    // stretch_rect_format_conversion_policy.
+    if (gotSrc && gotDst) {
+      auto isCompressed = [](D3DFORMAT f) {
+        return f == D3DFMT_DXT1 || f == D3DFMT_DXT2 || f == D3DFMT_DXT3 || f == D3DFMT_DXT4 ||
+               f == D3DFMT_DXT5;
+      };
+      const bool srcIsCompressed = isCompressed(sdSrc.Format);
+      const bool dstIsCompressed = isCompressed(sdDst.Format);
+      if ((srcIsCompressed || dstIsCompressed) && sdSrc.Format != sdDst.Format) {
+        return D3DERR_INVALIDCALL;
+      }
+    }
+    // Wine d3d9 test_multisample_stretch_rect (visual.c:4494)
+    // contract: the destination of a StretchRect must not be
+    // multisampled. MSAA -> non-MSAA is the D3D9 resolve idiom
+    // and is allowed; non-MSAA -> MSAA and MSAA -> MSAA blits
+    // are rejected with D3DERR_INVALIDCALL.
+    // stretch_rect_multisample_resolve_policy.
+    if (gotSrc && gotDst) {
+      if (sdDst.MultiSampleType != D3DMULTISAMPLE_NONE) {
+        return D3DERR_INVALIDCALL;
+      }
+    }
+  }
+  D9CRect cs{}, cd{};
+  if (srcRect) cs = toR(*srcRect);
+  if (dstRect) cd = toR(*dstRect);
+  const HRESULT barrierHr = chunkBarrierFlush();
+  if (FAILED(barrierHr)) return barrierHr;
+  const D9CCommandChunkWireStretchRect wire{
+      .srcHandleIndex = 0u,
+      .dstHandleIndex = 0u,
+      .hasSrcRect = srcRect ? 1u : 0u,
+      .hasDstRect = dstRect ? 1u : 0u,
+      .filter = (uint32_t)filter,
+      .reserved0 = 0u,
+      .srcRect = srcRect ? cs : D9CRect{},
+      .dstRect = dstRect ? cd : D9CRect{},
+  };
+  armSemanticRecord(
+      dxmt9::d3d9::pe::PeSemanticProducerKind::StretchRect, D9C_COMMAND_RECORD_STRETCH_RECT,
+      dxmt9::d3d9::pe::PeSemanticRecordInput{
+          .stretchRect = wire, .surface0 = source.wire(), .surface1 = destination.wire()});
+  const HRESULT appendHr =
+      appendRecord(D9C_COMMAND_RECORD_STRETCH_RECT, kStableStretchRectCadenceBytes);
+  if (SUCCEEDED(appendHr)) {
+    D3D9PeMarkSurfaceAutogenDirty(dst);
+  }
+  return appendHr;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ColorFill(IDirect3DSurface9* pSurf, const RECT* pRect,
+                                                    D3DCOLOR color) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  // Wine d3d9 ColorFill: DXT-compressed and SYSTEMMEM surfaces are
+  // rejected. visual_colorfill_format_policy.
+  if (!pSurf) return D3DERR_INVALIDCALL;
+  D3D9PeValidatedSurface surface{};
+  if (FAILED(D3D9PeValidateSurface(pSurf, static_cast<IDirect3DDevice9*>(this), &surface))) {
+    return D3DERR_INVALIDCALL;
+  }
+  {
+    D3DSURFACE_DESC sd{};
+    if (SUCCEEDED(pSurf->GetDesc(&sd))) {
+      if (sd.Pool == D3DPOOL_SYSTEMMEM) return D3DERR_INVALIDCALL;
+      const D3DFORMAT f = sd.Format;
+      if (f == D3DFMT_DXT1 || f == D3DFMT_DXT2 || f == D3DFMT_DXT3 || f == D3DFMT_DXT4 ||
+          f == D3DFMT_DXT5)
+        return D3DERR_INVALIDCALL;
+    }
+  }
+  dxmt9DeviceDebugLog("device_color_fill device=%p surf=%p rect=%s color=0x%08x", this, pSurf,
+                      pRect ? "<custom>" : "<full>", (unsigned)color);
+  D9CRect cr{};
+  if (pRect) cr = toR(*pRect);
+  const HRESULT barrierHr = chunkBarrierFlush();
+  if (FAILED(barrierHr)) return barrierHr;
+  const D9CCommandChunkWireColorFill wire{
+      .surfaceHandleIndex = 0u,
+      .colorARGB = (uint32_t)color,
+      .hasRect = pRect ? 1u : 0u,
+      .reserved0 = 0u,
+      .rect = pRect ? cr : D9CRect{},
+  };
+  armSemanticRecord(
+      dxmt9::d3d9::pe::PeSemanticProducerKind::ColorFill, D9C_COMMAND_RECORD_COLOR_FILL,
+      dxmt9::d3d9::pe::PeSemanticRecordInput{.colorFill = wire, .surface0 = surface.wire()});
+  const HRESULT appendHr =
+      appendRecord(D9C_COMMAND_RECORD_COLOR_FILL, kStableColorFillCadenceBytes);
+  if (SUCCEEDED(appendHr)) {
+    D3D9PeMarkSurfaceAutogenDirty(pSurf);
+  }
+  return appendHr;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurface(UINT w, UINT h, D3DFORMAT fmt,
+                                                                      D3DPOOL pool,
+                                                                      IDirect3DSurface9** ppS,
+                                                                      HANDLE* psh) noexcept {
+  if (!ppS) return D3DERR_INVALIDCALL;
+  *ppS = nullptr;
+  // Wine D3D9 contract from test_surface_dimensions: width or
+  // height of zero is rejected with D3DERR_INVALIDCALL.
+  if (w == 0 || h == 0) return D3DERR_INVALIDCALL;
+  if (isUnknownFormat(fmt)) return D3DERR_INVALIDCALL;
+  // visual_offscreen_surface_creation_policy: only DEFAULT, SYSTEMMEM
+  // and SCRATCH are valid pools for offscreen-plain surfaces. MANAGED
+  // is rejected with INVALIDCALL.
+  if (pool == D3DPOOL_MANAGED) return D3DERR_INVALIDCALL;
+  const HRESULT sharedHr = validateSharedHandleForSurface(extended_, psh, pool, true);
+  if (FAILED(sharedHr)) return sharedHr;
+  // T4 (D3D9Ex shared-handle, SYSTEMMEM partial): SYSTEMMEM
+  // offscreen surfaces accept arbitrary W/H per Wine's
+  // test_user_memory (~line 800). The user pointer becomes the
+  // entire surface storage; pitch == bpp * width.
+  const bool useUserMemory = extended_ && psh && pool == D3DPOOL_SYSTEMMEM;
+  void* userPtr = nullptr;
+  int32_t userPitch = 0;
+  if (useUserMemory) {
+    const uint32_t bpp = userMemoryBytesPerPixel(fmt);
+    if (bpp == 0) return D3DERR_INVALIDCALL;
+    userPtr = *psh;
+    userPitch = static_cast<int32_t>(bpp * w);
+  }
+  dxmt9DeviceDebugLog("device_create_offscreen_surface device=%p size=%ux%u fmt=%u pool=%u user=%p",
+                      this, w, h, (unsigned)fmt, (unsigned)pool, userPtr);
+  uint64_t sh = psh ? (uint64_t)(uintptr_t)*psh : 0;
+  uint64_t* providerShared = extended_ && psh && pool == D3DPOOL_DEFAULT ? &sh : nullptr;
+  D9CSurface* s = dxmt9c_device_create_offscreen_surface(dev_, w, h, (uint32_t)fmt, (uint32_t)pool,
+                                                         providerShared);
+  if (!s) return D3DERR_INVALIDCALL;
+  const D9CSurfaceDesc seededDesc = makeSeededSurfaceDesc(w, h, 0u, fmt, pool, D3DMULTISAMPLE_NONE);
+  *ppS = CreatePeSurface(s, this, nullptr, surfaceTextureContext(), true, userPtr, userPitch,
+                         &seededDesc);
+  if (!*ppS) {
+    dxmt9c_surface_release(s);
+    return E_OUTOFMEMORY;
+  }
+  if (providerShared) *psh = (HANDLE)(uintptr_t)sh;
+  dxmt9DeviceDebugLog("device_create_offscreen_surface -> surface=%p", *ppS);
+  return S_OK;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateRenderTargetEx(UINT w, UINT h, D3DFORMAT fmt,
+                                                               D3DMULTISAMPLE_TYPE ms, DWORD msQual,
+                                                               BOOL lockable,
+                                                               IDirect3DSurface9** ppS, HANDLE* psh,
+                                                               DWORD usage) noexcept {
+  if (!ppS) return D3DERR_INVALIDCALL;
+  *ppS = nullptr;
+  if (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) return D3DERR_INVALIDCALL;
+  return CreateRenderTarget(w, h, fmt, ms, msQual, lockable, ppS, psh);
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateOffscreenPlainSurfaceEx(UINT w, UINT h,
+                                                                        D3DFORMAT fmt, D3DPOOL pool,
+                                                                        IDirect3DSurface9** ppS,
+                                                                        HANDLE* psh,
+                                                                        DWORD usage) noexcept {
+  if (!ppS) return D3DERR_INVALIDCALL;
+  *ppS = nullptr;
+  if (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) return D3DERR_INVALIDCALL;
+  return CreateOffscreenPlainSurface(w, h, fmt, pool, ppS, psh);
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::CreateDepthStencilSurfaceEx(
+    UINT w, UINT h, D3DFORMAT fmt, D3DMULTISAMPLE_TYPE ms, DWORD msQual, BOOL discard,
+    IDirect3DSurface9** ppS, HANDLE* psh, DWORD usage) noexcept {
+  if (!ppS) return D3DERR_INVALIDCALL;
+  *ppS = nullptr;
+  if (usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) return D3DERR_INVALIDCALL;
+  return CreateDepthStencilSurface(w, h, fmt, ms, msQual, discard, ppS, psh);
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
+                                                  D3DDISPLAYMODEEX* pFsMode) noexcept {
+  assertRecorderThreadConfined();
+  PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
+  if (!pPP) return D3DERR_INVALIDCALL;
+  // ResetEx windowed/fullscreen mode rules: wrong mode Size, a mode
+  // supplied for a windowed reset (or missing for a fullscreen reset),
+  // and a fullscreen mode whose dimensions do not match the requested
+  // back-buffer size are all rejected with D3DERR_INVALIDCALL.
+  if (const HRESULT mhr = peResetExModeHResult(
+          pPP->Windowed != FALSE, pFsMode != nullptr, pFsMode ? pFsMode->Size : 0u,
+          pFsMode ? pFsMode->Width : 0u, pFsMode ? pFsMode->Height : 0u, pPP->BackBufferWidth,
+          pPP->BackBufferHeight);
+      FAILED(mhr)) {
+    return mhr;
+  }
+  // Present-parameter validation (same rule as Reset / CreateDevice),
+  // evaluated on the extended lane (FLIPEX allowed, cap 30).
+  if (const HRESULT vhr =
+          pePresentParamsHResult(pPP->SwapEffect, pPP->BackBufferCount, pPP->PresentationInterval,
+                                 pPP->MultiSampleType, pPP->MultiSampleQuality, extended_);
+      FAILED(vhr)) {
+    return vhr;
+  }
+  std::int32_t injectedFaultHr = 0;
+  if (dxmt9PeConsumeRecorderFault(PeRecorderFaultPoint::Reset, injectedFaultHr)) {
+    return static_cast<HRESULT>(injectedFaultHr);
+  }
+  D9CPresentParams cpp{};
+  cpp.backBufferWidth = pPP->BackBufferWidth;
+  cpp.backBufferHeight = pPP->BackBufferHeight;
+  cpp.backBufferFormat = (uint32_t)pPP->BackBufferFormat;
+  cpp.backBufferCount = pPP->BackBufferCount;
+  cpp.multiSampleType = (uint32_t)pPP->MultiSampleType;
+  cpp.multiSampleQuality = pPP->MultiSampleQuality;
+  cpp.swapEffect = (uint32_t)pPP->SwapEffect;
+  HWND effectiveDeviceWindow = pPP->hDeviceWindow ? pPP->hDeviceWindow : creationWindow_;
+  cpp.deviceWindow = (uint64_t)(uintptr_t)effectiveDeviceWindow;
+  cpp.windowed = pPP->Windowed ? 1u : 0u;
+  cpp.enableAutoDepthStencil = pPP->EnableAutoDepthStencil ? 1u : 0u;
+  cpp.autoDepthStencilFormat = (uint32_t)pPP->AutoDepthStencilFormat;
+  cpp.flags = pPP->Flags;
+  cpp.fullScreenRefreshRateHz = pPP->FullScreen_RefreshRateInHz;
+  cpp.presentationInterval = pPP->PresentationInterval;
+  D9CDisplayModeEx cdme{};
+  if (pFsMode) {
+    cdme.width = pFsMode->Width;
+    cdme.height = pFsMode->Height;
+    cdme.refreshRate = pFsMode->RefreshRate;
+    cdme.format = (uint32_t)pFsMode->Format;
+    cdme.scanLineOrdering = (uint32_t)pFsMode->ScanLineOrdering;
+  }
+  const HRESULT flushHr = flushPeRecorder(
+      PeRecorderFlushReason::Reset,
+      peRecorderResetDisposition(recorderState_.stateBlockTransaction.isPoisoned()));
+  if (FAILED(flushHr)) return flushHr;
+  releaseAllBound();
+  D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(effectiveDeviceWindow);
+  if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
+      FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {
+    dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
+    recorderState_.stateBlockTransaction.resetFailed();
+    return D3DERR_NOTAVAILABLE;
+  }
+  D3D9PeWsiBinding oldBinding = std::move(implicitWsiBinding_);
+  if (!clearPeStateTracking()) {
+    return D3DERR_DEVICELOST;
+  }
+  releaseRecordedStateBlockRefs();
+  const HRESULT hr = hr32(dxmt9c_device_reset_ex(dev_, &cpp, pFsMode ? &cdme : nullptr));
+  if (SUCCEEDED(hr)) {
+    dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
+    implicitWsiBinding_ = std::move(candidate);
+    recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
+    deviceNotReset_ = false;
+    inScene_ = false;
+    // Same flags-capture as Reset().
+    implicitSwapchainFlagsShadow_ = pPP->Flags;
+    if (semanticRecorderState_) {
+      semanticRecorderState_->enableAutoDepthStencil = cpp.enableAutoDepthStencil != 0u;
+    }
+    // T2: same viewport/scissor reset semantics as Reset().
+    const uint32_t w = std::max<uint32_t>(1u, cpp.backBufferWidth);
+    const uint32_t h = std::max<uint32_t>(1u, cpp.backBufferHeight);
+    recorderState_.peState.maintenance().viewportShadow() = D9CViewport{0, 0, w, h, 0.0f, 1.0f};
+    recorderState_.peState.maintenance().scissorShadow() = D9CRect{0, 0, (int32_t)w, (int32_t)h};
+    recorderState_.peState.maintenance().pendingViewport() = false;
+    recorderState_.peState.maintenance().pendingScissor() = false;
+  } else {
+    if (SUCCEEDED(dxmt9PeAdoptDeviceWsiBinding(dev_, oldBinding))) {
+      dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
+      implicitWsiBinding_ = std::move(oldBinding);
+    } else {
+      dxmt9PeFinalizeDeviceAndReleaseWsiBinding(dev_, candidate);
+      dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
+      implicitWsiBinding_ = {};
+    }
+    recorderState_.stateBlockTransaction.resetFailed();
+  }
+
+  return hr;
+}
+
+HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::GetDisplayModeEx(UINT sc, D3DDISPLAYMODEEX* pMode,
+                                                           D3DDISPLAYROTATION* pRot) noexcept {
+  if (!pMode) return D3DERR_INVALIDCALL;
+  if (pMode->Size != sizeof(D3DDISPLAYMODEEX)) return D3DERR_INVALIDCALL;
+  D3DDISPLAYMODE mode{};
+  const HRESULT hr = GetDisplayMode(sc, &mode);
+  if (FAILED(hr)) return hr;
+  pMode->Size = sizeof(D3DDISPLAYMODEEX);
+  pMode->Width = mode.Width;
+  pMode->Height = mode.Height;
+  pMode->RefreshRate = mode.RefreshRate;
+  pMode->Format = mode.Format;
+  pMode->ScanLineOrdering = D3DSCANLINEORDERING_PROGRESSIVE;
+  if (pRot) *pRot = D3DDISPLAYROTATION_IDENTITY;
+  return S_OK;
+}
