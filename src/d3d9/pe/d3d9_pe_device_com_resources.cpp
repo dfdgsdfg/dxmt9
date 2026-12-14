@@ -1108,15 +1108,26 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::StretchRect(IDirect3DSurface9* src, co
     D3DSURFACE_DESC sdDst{};
     const bool gotSrc = SUCCEEDED(src->GetDesc(&sdSrc));
     const bool gotDst = SUCCEEDED(dst->GetDesc(&sdDst));
+    constexpr D3DFORMAT kFmtIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
+    constexpr D3DFORMAT kFmtDf24 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '2', '4'));
+    constexpr D3DFORMAT kFmtDf16 = static_cast<D3DFORMAT>(MAKEFOURCC('D', 'F', '1', '6'));
     auto isDepth = [](D3DFORMAT f) {
       return f == D3DFMT_D16 || f == D3DFMT_D24X8 || f == D3DFMT_D24S8 || f == D3DFMT_D32 ||
              f == D3DFMT_D15S1 || f == D3DFMT_D24X4S4 || f == D3DFMT_D24FS8 ||
-             f == D3DFMT_D32F_LOCKABLE || f == D3DFMT_D16_LOCKABLE || f == D3DFMT_D32_LOCKABLE;
+             f == D3DFMT_D32F_LOCKABLE || f == D3DFMT_D16_LOCKABLE || f == D3DFMT_D32_LOCKABLE ||
+             f == kFmtIntz || f == kFmtDf24 || f == kFmtDf16;
+    };
+    auto isDepth32Compatible = [](D3DFORMAT f) {
+      return f == D3DFMT_D24X8 || f == D3DFMT_D32 || f == kFmtIntz || f == kFmtDf24;
     };
     if (gotSrc && gotDst) {
       const bool srcIsDepth = isDepth(sdSrc.Format);
       const bool dstIsDepth = isDepth(sdDst.Format);
-      if ((srcIsDepth || dstIsDepth) && sdSrc.Format != sdDst.Format) {
+      const bool compatibleDepthPair =
+          srcIsDepth && dstIsDepth &&
+          (sdSrc.Format == sdDst.Format ||
+           (isDepth32Compatible(sdSrc.Format) && isDepth32Compatible(sdDst.Format)));
+      if ((srcIsDepth || dstIsDepth) && !compatibleDepthPair) {
         return D3DERR_INVALIDCALL;
       }
     }

@@ -133,7 +133,7 @@ bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle
                                                  const resources::SurfaceRecord& dst,
                                                  const core::Rect& from, const core::Rect& to,
                                                  bool resolve) {
-  if (!validRect(from, src) || !validRect(to, dst) || src.desc.format != dst.desc.format ||
+  if (!validRect(from, src) || !validRect(to, dst) ||
       from.right - from.left != to.right - to.left ||
       from.bottom - from.top != to.bottom - to.top ||
       core::sampleCount(dst.desc.multiSampleType) > 1 ||
@@ -144,16 +144,25 @@ bool MetalDirectBackendOps::copySurfaceWithFence(core::Handle srcH, core::Handle
   id<MTLTexture> srcTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{
       resolve && src.resolveTexture ? src.resolveTexture.handle : src.texture.handle});
   id<MTLTexture> dstTex = metal_direct::mtlTexture(metal_base::MtlTextureRef{dst.texture.handle});
+  const bool formatCompatible =
+      src.desc.format == dst.desc.format || (src.desc.depthStencil && dst.desc.depthStencil &&
+                                             [srcTex pixelFormat] == [dstTex pixelFormat]);
+  if (!formatCompatible) return false;
   const std::uint64_t srcOwnerId = resolveOwningTextureId(srcH);
   const std::uint64_t dstOwnerId = resolveOwningTextureId(dstH);
+  const std::uint8_t dstAspectMask =
+      dst.desc.depthStencil
+          ? static_cast<std::uint8_t>((convert::formatHasDepthAspect(dst.desc.format) ? 2u : 0u) |
+                                      (convert::formatHasStencilAspect(dst.desc.format) ? 4u : 0u))
+          : 1u;
   crossFrameLedger_.noteReadOrLoad(srcOwnerId, 0x7u);
   const bool fullDstCopy =
       (to.left == 0 && to.top == 0 && to.right == std::int32_t(dst.desc.width) &&
        to.bottom == std::int32_t(dst.desc.height));
   if (fullDstCopy) {
-    crossFrameLedger_.noteFullClear(dstOwnerId, 1u);
+    crossFrameLedger_.noteFullClear(dstOwnerId, dstAspectMask);
   } else {
-    crossFrameLedger_.noteReadOrLoad(dstOwnerId, 1u);
+    crossFrameLedger_.noteReadOrLoad(dstOwnerId, dstAspectMask);
   }
   const auto blitPlan = cbHazardTracker_.planBlit(srcOwnerId, dstOwnerId);
   if (@available(macOS 26.0, *)) {
@@ -667,7 +676,12 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     const auto to = w.hasDstRect ? rect(w.dstRect) : fullRect(*dst);
     if (!validRect(from, *src) || !validRect(to, *dst) || !ready())
       return logDirectWireFailure(activeSeqId_);
-    if (src->desc.format == dst->desc.format && from.right - from.left == to.right - to.left &&
+    const bool bothDepthStencil = src->desc.depthStencil && dst->desc.depthStencil;
+    const bool formatBlitCompatible =
+        src->desc.format == dst->desc.format ||
+        (bothDepthStencil && [metal_direct::mtlTexture(src->texture) pixelFormat] ==
+                                 [metal_direct::mtlTexture(dst->texture) pixelFormat]);
+    if (formatBlitCompatible && from.right - from.left == to.right - to.left &&
         from.bottom - from.top == to.bottom - to.top && !src->resolveTexture &&
         !dst->resolveTexture && core::sampleCount(src->desc.multiSampleType) <= 1 &&
         core::sampleCount(dst->desc.multiSampleType) <= 1) {
@@ -685,7 +699,13 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
       }
       if (!copySurfaceWithFence(srcH, dstH, *src, *dst, from, to)) return false;
       perf::countStretchBlitCopy();
-      pool.updateSurfaceUndefinedAspectMask(dstH, 1u, 0u);
+      const std::uint8_t dstClearMask =
+          dst->desc.depthStencil
+              ? static_cast<std::uint8_t>(
+                    (convert::formatHasDepthAspect(dst->desc.format) ? 2u : 0u) |
+                    (convert::formatHasStencilAspect(dst->desc.format) ? 4u : 0u))
+              : 1u;
+      pool.updateSurfaceUndefinedAspectMask(dstH, dstClearMask, 0u);
       activeCbHasEncodedWork_ = true;
       return true;
     }

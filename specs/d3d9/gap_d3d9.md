@@ -92,7 +92,7 @@ All active raster, depth/stencil, blend, alpha-test, FFP lighting/fog, point-siz
 | `POSITIONDEGREE` / `NORMALDEGREE` | `172`, `173` | 🚫 | Shadowed only; N-patch deferred. |
 | `ANTIALIASEDLINEENABLE` | 176 | ❌ | Shadowed only; Metal has no D3D9 AA-line mode. |
 | `MINTESSELLATIONLEVEL`..`ENABLEADAPTIVETESSELLATION` | `178..184` | 🚫 | N-patch/adaptive tessellation unimplemented (`ADAPTIVETESS_Y` only carries vendor `ATOC` token). |
-| Narrow unit-test breadth | various | ⚠️ | `CULLMODE`, `FOG*` (`COLOR`/`END`/`DENSITY`), `STENCILFAIL`/`ZFAIL`/`PASS`/`FUNC`, `CCW_STENCIL*`, `AMBIENT`, `POINTSPRITEENABLE`, `POINTSCALE*`, `SCISSORTESTENABLE`, `COLORWRITEENABLE`, `BLENDFACTOR`, `SRGBWRITEENABLE` are wired in backend/encoders without isolated per-state specs. |
+| Narrow unit-test breadth | various | ⚠️ | `CULLMODE`, `FOG*` (`COLOR`/`END`/`DENSITY`), `STENCILFAIL`/`ZFAIL`/`PASS`/`FUNC`, `CCW_STENCIL*`, `AMBIENT`, `POINTSPRITEENABLE`, `POINTSCALE*`, `SCISSORTESTENABLE`, `COLORWRITEENABLE`, `BLENDFACTOR` are wired in backend/encoders without isolated per-state specs. |
 
 ### B.2 D3DTEXTURESTAGESTATETYPE
 

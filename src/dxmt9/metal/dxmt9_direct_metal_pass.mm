@@ -9,6 +9,7 @@
 #include "log/log.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace dxmt9::direct_wire {
 
@@ -224,6 +225,15 @@ core::ColorRGBA clearColor(std::uint32_t argb) {
           float(argb & 255) * scale, float(argb >> 24) * scale};
 }
 
+// D3D9 IDirect3DDevice9::Clear writes raw D3DCOLOR bytes without gamma encoding.
+// When a Clear is coalesced into a Metal sRGB render pass (D3DRS_SRGBWRITEENABLE),
+// convert RGB via the inverse IEC 61966-2-1 transfer so Metal's hardware linear->sRGB
+// clear writes the exact raw D3DCOLOR byte values (alpha remains linear).
+double srgbChannelToLinear(float c) noexcept {
+  const double v = static_cast<double>(std::clamp(c, 0.0f, 1.0f));
+  return v <= 0.04045 ? (v / 12.92) : std::pow((v + 0.055) / 1.055, 2.4);
+}
+
 bool viewportCovers(const D9CViewport& vp, const resources::SurfaceRecord& s) {
   return vp.x == 0 && vp.y == 0 && vp.width >= s.desc.width && vp.height >= s.desc.height;
 }
@@ -389,6 +399,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     MTLStoreAction storeAction = MTLStoreActionStore;
     bool clearing = false;
     bool deferStore = false;
+    bool isSrgb = false;
   };
   std::array<PendingColorAttach, 4> colorAttach{};
   std::uint8_t colorResolveMask = 0u;
@@ -428,9 +439,12 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     } else {
       colorStore = discardColor ? MTLStoreActionDontCare : MTLStoreActionStore;
     }
+    const bool needPrivateForSrgb =
+        hints.srgbWriteEnable && !s->srgbTexture &&
+        convert::toFormatMetalPolicy(s->desc, queue_.limits()).supportsSrgbView;
     const bool needPrivate = colorLoad == MTLLoadActionLoad || colorStore == MTLStoreActionStore ||
                              colorStore == MTLStoreActionStoreAndMultisampleResolve ||
-                             colorStore == MTLStoreActionUnknown;
+                             colorStore == MTLStoreActionUnknown || needPrivateForSrgb;
     if (s->isMemoryless && needPrivate) {
       if (!pool.promoteMemorylessSurfaceToPrivate(queue_.device(), queue_.limits(), rts[i],
                                                   activeSeqId_)) {
@@ -439,17 +453,20 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
       s = findCachedSurface(rts[i].value);
       if (!s || !s->texture) return logDirectWireFailure(activeSeqId_);
     }
-    id<MTLTexture> mtlTex = metal_direct::mtlTexture(s->texture);
+    const bool useSrgbView = hints.srgbWriteEnable && static_cast<bool>(s->srgbTexture) &&
+                             (!hasResolve || static_cast<bool>(s->srgbResolveTexture));
+    id<MTLTexture> mtlTex = metal_direct::mtlTexture(useSrgbView ? s->srgbTexture : s->texture);
     formats[i] = static_cast<metal_base::PixelFormat>([mtlTex pixelFormat]);
     colorAttach[i].tex = mtlTex;
     colorAttach[i].resolveTex =
-        s->resolveTexture
-            ? metal_direct::mtlTexture(metal_base::MtlTextureRef{s->resolveTexture.handle})
-            : nil;
+        hasResolve ? metal_direct::mtlTexture(metal_base::MtlTextureRef{
+                         useSrgbView ? s->srgbResolveTexture.handle : s->resolveTexture.handle})
+                   : nil;
     colorAttach[i].loadAction = colorLoad;
     colorAttach[i].storeAction = colorStore;
     colorAttach[i].clearing = clearing;
     colorAttach[i].deferStore = deferColor;
+    colorAttach[i].isSrgb = useSrgbView;
     if (hasResolve) colorResolveMask |= static_cast<std::uint8_t>(1u << i);
     if (discardColor) colorDiscardMask |= static_cast<std::uint8_t>(1u << i);
     const std::uint64_t rtOwnerId = resolveOwningTextureId(rts[i]);
@@ -626,6 +643,9 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
         (void)metal4::setRenderPassSupportColorAttachmentMapping(metal_direct::objcRawPtr(desc4),
                                                                  false);
         const MTLClearColor mtlClearColor = MTLClearColorMake(color.r, color.g, color.b, color.a);
+        const MTLClearColor mtlClearColorSrgb =
+            MTLClearColorMake(srgbChannelToLinear(color.r), srgbChannelToLinear(color.g),
+                              srgbChannelToLinear(color.b), color.a);
         for (std::size_t i = 0; i < colorAttach.size(); ++i) {
           MTLRenderPassColorAttachmentDescriptor* ca = desc4.colorAttachments[i];
           if (!colorAttach[i].tex) {
@@ -640,7 +660,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
           ca.storeAction = colorAttach[i].storeAction;
           ca.resolveTexture = colorAttach[i].resolveTex;
           if (colorAttach[i].clearing) {
-            ca.clearColor = mtlClearColor;
+            ca.clearColor = colorAttach[i].isSrgb ? mtlClearColorSrgb : mtlClearColor;
           }
           if (colorAttach[i].deferStore) {
             colorStorePendingMask |= static_cast<std::uint8_t>(1u << i);

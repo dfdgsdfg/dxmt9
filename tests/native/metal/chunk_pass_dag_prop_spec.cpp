@@ -129,6 +129,11 @@ struct ChunkBuilder {
     add(28u, drawPacket({{1u, sizeof(D9CCommandChunkWireRenderState), 2u, bytes(pair)}}));
   }
 
+  void setSrgbWriteEnable(bool en) {
+    add(28u, drawPacket({section(
+                 1u, D9CCommandChunkWireRenderState{core::RS_SRGB_WRITE_ENABLE, en ? 1u : 0u})}));
+  }
+
   void bindTex0(std::uint32_t texIdx) {
     add(28u, drawPacket({section(2u, D9CCommandChunkWireTextureBinding{0u, 1u, texIdx, 0u})}));
   }
@@ -788,6 +793,35 @@ void testRandomizedProperty() {
       static_cast<unsigned long long>(totalStencilOmissions));
 }
 
+void testSrgbWriteEnablePassSplit() {
+  DirectEncodeChunkOptions opts;
+  opts.midChunkPolicy = MidChunkCommitPolicy::Off;
+
+  DirectMetalEncoder enc;
+  enc.state().bindToCurrentThread();
+  TbdrOracleOps ops;
+  ChunkBuilder b;
+  b.bindTargets(0u, D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX);
+  b.setSrgbWriteEnable(false);
+  b.draw();  // Pass 0 (linear)
+  b.setSrgbWriteEnable(true);
+  b.draw();  // Pass 1 (sRGB) -> must split pass and preserve Pass 0 color store!
+  b.setSrgbWriteEnable(false);
+  b.draw();  // Pass 2 (linear) -> must split pass again!
+  b.seal();
+
+  const auto r = enc.encodeWireChunk(b.chunk, ops, opts);
+  require(r.succeeded, "sRGB write pass split chunk failed");
+  require(r.openedPasses == 3u && ops.openedHints.size() == 3u,
+          "SRGBWRITEENABLE 0->1->0 must split into 3 render passes");
+  require(!ops.openedHints[0].srgbWriteEnable && ops.openedHints[1].srgbWriteEnable &&
+              !ops.openedHints[2].srgbWriteEnable,
+          "PassDagHints::srgbWriteEnable must match each split pass");
+  require(ops.openedHints[0].colorDiscardMask == 0u && ops.openedHints[1].colorDiscardMask == 0u,
+          "intermediate passes before sRGB-split continuation must not discard color store");
+  ops.verifyAllSurfacesMatchReference("post sRGB split mismatch");
+}
+
 }  // namespace
 
 int main() {
@@ -795,6 +829,7 @@ int main() {
   testInterveningSampleBlocksColorElisionOnly();
   testUnusedStencilPruningAndInPassMerge();
   testSafetyGuards();
+  testSrgbWriteEnablePassSplit();
   testRandomizedProperty();
   return 0;
 }

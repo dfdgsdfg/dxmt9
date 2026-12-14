@@ -277,8 +277,10 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             state_.openDs
                 ? (state_.openDs != state_.depthStencil || depthIncompatible || stencilIncompatible)
                 : (needDs && static_cast<bool>(state_.depthStencil));
+        const bool drawSrgbWrite = (state_.renderStates[core::RS_SRGB_WRITE_ENABLE] != 0u);
         const bool changed =
-            state_.passOpen && (state_.openRts != state_.renderTargets || dsIncompatible);
+            state_.passOpen && (state_.openRts != state_.renderTargets || dsIncompatible ||
+                                state_.openPassSrgbWrite != drawSrgbWrite);
         if (hazard || changed) {
           std::uint8_t deferredDsDiscard = 0u;
           std::uint8_t deferredColorDiscard = 0u;
@@ -401,6 +403,7 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
             effHints.colorLoadDontCareMask = ops.computeFullscreenOpaqueOverwriteMask(
                 state_, record.type, draw, chunk.bufferSnapshots, vertex, index, pending);
           }
+          effHints.srgbWriteEnable = drawSrgbWrite;
           bool stencilAttached = static_cast<bool>(passDs);
           bool depthAttached = static_cast<bool>(passDs);
           if (!ops.openRenderPassWithHints(state_.renderTargets, passDs, pending, writes, effHints,
@@ -422,7 +425,8 @@ DirectEncodeChunkResult DirectMetalEncoder::encodeWireChunk(
           if (pending) ++result.pendingClearsFlushed;
           state_.pendingClear.reset();
           state_.onRenderPassOpened(state_.renderTargets, passDs, writes, stencilAttached,
-                                    ops.preservesMetal4TablesOnPassOpen(), depthAttached);
+                                    ops.preservesMetal4TablesOnPassOpen(), depthAttached,
+                                    drawSrgbWrite);
           ++result.openedPasses;
         }
         if (!ops.flushDirtyBindingsAndDraw(state_, record.type, draw, chunk.handles,

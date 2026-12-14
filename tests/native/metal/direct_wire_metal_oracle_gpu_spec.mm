@@ -2707,6 +2707,240 @@ int main() {
         pixel(pixels, kSize / 2, kSize / 2, 0xff00ff00u);
         std::printf("PASS: direct-wire-ffp-stage-disable-cascade\n");
       }
+      {
+        // GPU oracle for D3DRS_SRGBWRITEENABLE:
+        // 1) Mid-pass toggle (0 -> 1 -> 0) within a single chunk splits passes cleanly
+        //    and encodes exact IEC 61966-2-1 linear->sRGB on RGB while keeping alpha linear.
+        // 2) Coalesced Clear on an sRGB-write pass preserves raw D3DCOLOR bytes (no double-gamma).
+        // 3) MSAA 4x render target + sRGB resolve view resolves sRGB-encoded pixels cleanly.
+        Fixture srgbFx;
+        const std::array<unsigned, 5> psConstCode{0xffff0200u, 0x02000001u, 0x800f0800u,
+                                                  0xa0e40000u, 0xffffu};
+        auto* psConst =
+            dxmt9c_device_create_pixel_shader(srgbFx.device, psConstCode.data(), nullptr);
+        check(psConst, "sRGB oracle pixel shader");
+
+        auto checkChannelNear = [](unsigned actual, unsigned expected, unsigned tol,
+                                   const char* label) {
+          const unsigned diff = actual > expected ? (actual - expected) : (expected - actual);
+          if (diff > tol) {
+            std::fprintf(stderr, "%s: actual=%u expected=%u tol=%u\n", label, actual, expected,
+                         tol);
+            check(false, label);
+          }
+        };
+        auto checkBgraNear = [&](const std::vector<unsigned char>& bytes, unsigned x, unsigned y,
+                                 unsigned expR, unsigned expG, unsigned expB, unsigned expA,
+                                 unsigned tol, const char* label) {
+          const unsigned off = (y * kSize + x) * 4u;
+          checkChannelNear(bytes[off + 2u], expR, tol, label);
+          checkChannelNear(bytes[off + 1u], expG, tol, label);
+          checkChannelNear(bytes[off + 0u], expB, tol, label);
+          checkChannelNear(bytes[off + 3u], expA, tol, label);
+        };
+
+        // Test 1: Mid-pass RS_SRGB_WRITE_ENABLE toggle 0 -> 1 -> 0 with c0 = (0.25, 0.5, 0.75, 0.5)
+        {
+          Wire w;
+          bind(w, srgbFx);
+          const auto psH = w.handle(psConst->wireIdentity);
+          w.record(28, state({}, {section(4, D9CCommandChunkWireShaderBinding{1, 1, psH, 0})}));
+          std::vector<std::byte> c0;
+          append(c0, D9CCommandChunkWireSetConst{0, 1});
+          append(c0, std::array<float, 4>{0.25f, 0.50f, 0.75f, 0.50f});
+          w.record(17, c0);
+          clear(w, 1, 0xff000000u);
+
+          // Left half (x=0..7): SRGBWRITEENABLE = 0 -> linear (64, 128, 191, 128)
+          w.record(28, state({}, {arraySection(1,
+                                               std::array<D9CCommandChunkWireRenderState, 2>{
+                                                   {{174u, 1u}, {194u, 0u}}}),
+                                  section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+          draw(w, srgbFx, 3, 0xffffffffu);
+
+          // Right half (x=8..15): SRGBWRITEENABLE = 1 -> sRGB (137, 188, 225, 128)
+          w.record(28,
+                   state({}, {arraySection(1,
+                                           std::array<D9CCommandChunkWireRenderState, 2>{
+                                               {{174u, 1u}, {194u, 1u}}}),
+                              section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+          draw(w, srgbFx, 3, 0xffffffffu);
+
+          // Bottom-right quarter (x=8..15, y=8..15): toggle back to SRGBWRITEENABLE = 0 -> linear
+          w.record(
+              28,
+              state(
+                  {},
+                  {arraySection(
+                       1, std::array<D9CCommandChunkWireRenderState, 2>{{{174u, 1u}, {194u, 0u}}}),
+                   section(10, D9CRect{int(kSize / 2), int(kSize / 2), int(kSize), int(kSize)})}));
+          draw(w, srgbFx, 3, 0xffffffffu);
+
+          srgbFx.submit(w);
+          const auto px = srgbFx.pixels();
+          checkBgraNear(px, 2, 2, 64, 128, 191, 128, 2, "sRGB OFF left half must stay linear");
+          checkBgraNear(px, 12, 2, 137, 188, 225, 128, 2,
+                        "sRGB ON top-right must encode linear->sRGB with linear alpha");
+          checkBgraNear(px, 12, 12, 64, 128, 191, 128, 2,
+                        "sRGB OFF toggle-back bottom-right must restore linear output");
+          std::printf("PASS: direct-wire-srgb-write-enable-midpass-toggle\n");
+        }
+
+        // Test 2: Clear coalesced into an SRGBWRITEENABLE=1 pass preserves raw D3DCOLOR bytes.
+        {
+          Wire w;
+          bind(w, srgbFx);
+          const auto psH = w.handle(psConst->wireIdentity);
+          w.record(28, state({}, {section(4, D9CCommandChunkWireShaderBinding{1, 1, psH, 0}),
+                                  arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{
+                                                      {{174u, 0u}, {194u, 1u}}})}));
+          std::vector<std::byte> c0;
+          append(c0, D9CCommandChunkWireSetConst{0, 1});
+          append(c0, std::array<float, 4>{0.25f, 0.50f, 0.75f, 0.50f});
+          w.record(17, c0);
+          clear(w, 1, 0x804080c0u);
+          w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174u, 1u}),
+                                  section(10, D9CRect{int(kSize / 2), int(kSize / 2), int(kSize),
+                                                      int(kSize)})}));
+          draw(w, srgbFx, 3, 0xffffffffu);
+          srgbFx.submit(w);
+          const auto px = srgbFx.pixels();
+          checkBgraNear(px, 2, 2, 0x40, 0x80, 0xc0, 0x80, 1,
+                        "Clear on sRGB pass must write raw D3DCOLOR without double-gamma");
+          checkBgraNear(px, 12, 12, 137, 188, 225, 128, 2,
+                        "Draw in sRGB pass after Clear must still encode linear->sRGB");
+          std::printf("PASS: direct-wire-srgb-write-enable-clear-raw-d3dcolor\n");
+        }
+
+        // Test 3: MSAA 4x RT with SRGBWRITEENABLE=1 + StretchRect resolve.
+        {
+          auto* msaaRt = dxmt9c_device_create_render_target(srgbFx.device, kSize, kSize, 21, 4, 0,
+                                                            0, nullptr, nullptr);
+          check(msaaRt, "create MSAA 4x RT for sRGB oracle");
+          Wire w;
+          bind(w, srgbFx);
+          const auto msaaH = w.handle(msaaRt->wireIdentity);
+          const auto psH = w.handle(psConst->wireIdentity);
+          w.record(28,
+                   state({}, {section(7, D9CCommandChunkWireRenderTargetBinding{0, 1, msaaH, 0}),
+                              section(4, D9CCommandChunkWireShaderBinding{1, 1, psH, 0}),
+                              arraySection(1, std::array<D9CCommandChunkWireRenderState, 2>{
+                                                  {{174u, 0u}, {194u, 1u}}})}));
+          std::vector<std::byte> c0;
+          append(c0, D9CCommandChunkWireSetConst{0, 1});
+          append(c0, std::array<float, 4>{0.25f, 0.50f, 0.75f, 0.50f});
+          w.record(17, c0);
+          clear(w, 1, 0xff102030u);
+          draw(w, srgbFx, 3, 0xffffffffu);
+          const auto srcH = w.handle(msaaRt->wireIdentity);
+          const auto dstH = w.handle(srgbFx.target->wireIdentity);
+          w.record(22, D9CCommandChunkWireStretchRect{srcH, dstH, 0, 0, 1, 0, {}, {}});
+          srgbFx.submit(w);
+          const auto px = srgbFx.pixels();
+          checkBgraNear(px, kSize / 2, kSize / 2, 137, 188, 225, 128, 2,
+                        "MSAA 4x sRGB RT resolve must output linear->sRGB encoded pixels");
+          dxmt9c_surface_release(msaaRt);
+          std::printf("PASS: direct-wire-srgb-write-enable-msaa-4x-resolve\n");
+        }
+
+        dxmt9c_shader_release(psConst);
+      }
+      {
+        // GPU oracle for Depth-Stencil StretchRect:
+        // 1) D24S8 -> D24S8 hardware blit copy preserves depth values AND clears
+        //    undefinedAspectMask depth/stencil bits so the next pass loads the copied depth.
+        // 2) D24X8 -> INTZ cross-D3D9-format blit copy (same Metal Depth32Float format).
+        auto runDepthStretchOracle = [&](unsigned srcFmt, bool dstIsIntz, const char* label) {
+          Fixture depthFx;
+          auto* dsSrc = dxmt9c_device_create_depth_stencil(depthFx.device, kSize, kSize, srcFmt, 0,
+                                                           0, 0, nullptr, nullptr);
+          check(dsSrc, "create source depth surface");
+          D9CTexture* intzTex = nullptr;
+          D9CSurface* dsDst = nullptr;
+          if (dstIsIntz) {
+            constexpr unsigned kFmtIntz = 0x5a544e49u;  // 'INTZ'
+            intzTex = dxmt9c_device_create_texture_shared(depthFx.device, kSize, kSize, 1, 2u,
+                                                          kFmtIntz, 0, nullptr, nullptr);
+            check(intzTex, "create INTZ destination texture");
+            dsDst = dxmt9c_texture_get_surface_level(intzTex, 0, nullptr);
+          } else {
+            dsDst = dxmt9c_device_create_depth_stencil(depthFx.device, kSize, kSize, srcFmt, 0, 0,
+                                                       0, nullptr, nullptr);
+          }
+          check(dsDst, "create destination depth surface");
+
+          auto drawUpAtZ = [&](Wire& w, float zVal, unsigned argb) {
+            D9CCommandChunkWireDrawHeader h{};
+            h.primitiveType = 4;
+            h.primitiveCount = 2;
+            h.stride = sizeof(Vertex);
+            const std::array<Vertex, 6> quad{{
+                {-1.0f, -1.0f, zVal, 1.0f, argb},
+                {33.0f, -1.0f, zVal, 1.0f, argb},
+                {-1.0f, 33.0f, zVal, 1.0f, argb},
+                {-1.0f, 33.0f, zVal, 1.0f, argb},
+                {33.0f, -1.0f, zVal, 1.0f, argb},
+                {33.0f, 33.0f, zVal, 1.0f, argb},
+            }};
+            auto verts = arraySection(25, quad);
+            verts.elementSize = 1;
+            verts.count = verts.bytes.size();
+            w.record(3, state(h, {verts}));
+          };
+
+          Wire w;
+          bind(w, depthFx);
+          const auto srcBind = w.handle(dsSrc->wireIdentity);
+          w.record(28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, srcBind}),
+                                  arraySection(1, std::array<D9CCommandChunkWireRenderState, 4>{
+                                                      {{7u, 1u},   // RS_Z_ENABLE = TRUE
+                                                       {14u, 1u},  // RS_Z_WRITE_ENABLE = TRUE
+                                                       {23u, 8u},  // RS_Z_FUNC = ALWAYS
+                                                       {174u, 0u}}})}));
+          clear(w, 3u, 0xff000000u, 1.0f, 0u);
+          drawUpAtZ(w, 0.25f, 0xff112233u);
+
+          // Copy dsSrc -> dsDst via StretchRect (full surface, non-MSAA).
+          const auto srSrc = w.handle(dsSrc->wireIdentity);
+          const auto srDst = w.handle(dsDst->wireIdentity);
+          w.record(22, D9CCommandChunkWireStretchRect{srSrc, srDst, 0, 0, 1, 0, {}, {}});
+
+          // Bind dsDst WITHOUT clearing depth; clear color only, then depth-test against 0.25.
+          const auto dstBind = w.handle(dsDst->wireIdentity);
+          w.record(28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, dstBind}),
+                                  arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{
+                                                      {{7u, 1u},   // RS_Z_ENABLE = TRUE
+                                                       {14u, 0u},  // RS_Z_WRITE_ENABLE = FALSE
+                                                       {23u, 2u}}})}));  // RS_Z_FUNC = LESS
+          clear(w, 1u, 0xff000000u);
+
+          // Left half: z = 0.50 -> must FAIL depth test (0.50 < 0.25 is false) -> stays black.
+          w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174u, 1u}),
+                                  section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+          drawUpAtZ(w, 0.50f, 0xffff0000u);
+
+          // Right half: z = 0.10 -> must PASS depth test (0.10 < 0.25 is true) -> turns green.
+          w.record(28,
+                   state({}, {section(1, D9CCommandChunkWireRenderState{174u, 1u}),
+                              section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+          drawUpAtZ(w, 0.10f, 0xff00ff00u);
+
+          depthFx.submit(w);
+          const auto px = depthFx.pixels();
+          pixel(px, 2, kSize / 2, 0xff000000u);
+          pixel(px, kSize - 2, kSize / 2, 0xff00ff00u);
+
+          dxmt9c_surface_release(dsDst);
+          if (intzTex) dxmt9c_texture_release(intzTex);
+          dxmt9c_surface_release(dsSrc);
+          std::printf("PASS: %s\n", label);
+        };
+
+        runDepthStretchOracle(75u /* D3DFMT_D24S8 */, false,
+                              "direct-wire-depth-stretch-rect-d24s8-to-d24s8");
+        runDepthStretchOracle(77u /* D3DFMT_D24X8 */, true,
+                              "direct-wire-depth-stretch-rect-d24x8-to-intz");
+      }
     }
     return 0;
   } catch (const std::exception& e) {

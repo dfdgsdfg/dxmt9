@@ -355,6 +355,16 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
                                     !desc.lockable && !desc.shared &&
                                     (desc.depthStencil || sc > 1u) &&
                                     baseStorage == metal_base::ResourceOptions::StorageModePrivate;
+    auto makeSurfaceSrgbView = [&](const metal_base::MtlTextureHandle& baseTex) {
+      metal_base::TextureSwizzleChannels swizzle{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
+      return metal_direct::newTextureViewDirect(
+          metal_base::MtlTextureRef{baseTex.handle}, formatPolicy.srgbPixelFormat,
+          static_cast<metal_base::TextureType>(
+              [metal_direct::mtlTexture(metal_base::MtlTextureRef{baseTex.handle}) textureType]),
+          0, 1, 0, 1, swizzle);
+    };
     if (eligibleMemoryless) {
       metal_base::TextureDesc mlInfo = info;
       mlInfo.options = metal_base::ResourceOptions::StorageModeMemoryless |
@@ -364,19 +374,20 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
       if (record.texture) {
         record.isMemoryless = true;
         memorylessSurfacesCreated_.fetch_add(1u, std::memory_order_relaxed);
+        // Metal forbids creating texture views from StorageModeMemoryless textures.
+        // Allocate a sibling zero-DRAM memoryless texture with the sRGB pixel format
+        // so MSAA sRGB passes stay Memoryless until a load/store forces promotion.
+        if (formatPolicy.supportsSrgbView && !desc.depthStencil) {
+          metal_base::TextureDesc mlSrgbInfo = mlInfo;
+          mlSrgbInfo.pixel_format = formatPolicy.srgbPixelFormat;
+          record.srgbTexture = metal_direct::newTextureDirect(device, mlSrgbInfo);
+        }
       }
     }
     if (!record.texture) {
       record.texture = metal_direct::newTextureDirect(device, info);
       if (record.texture && formatPolicy.supportsSrgbView) {
-        metal_base::TextureSwizzleChannels swizzle{
-            metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
-            metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
-        record.srgbTexture = metal_direct::newTextureViewDirect(
-            metal_base::MtlTextureRef{record.texture.handle}, formatPolicy.srgbPixelFormat,
-            static_cast<metal_base::TextureType>([metal_direct::mtlTexture(
-                metal_base::MtlTextureRef{record.texture.handle}) textureType]),
-            0, 1, 0, 1, swizzle);
+        record.srgbTexture = makeSurfaceSrgbView(record.texture);
       }
     }
     if (sc > 1u && !desc.depthStencil) {
@@ -384,8 +395,13 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
       resolveInfo.sample_count = 1;
       resolveInfo.type = metal_base::TextureType::Type2D;
       resolveInfo.usage = static_cast<metal_base::TextureUsage>(
-          metal_base::TextureUsage::ShaderRead | metal_base::TextureUsage::RenderTarget);
+          metal_base::TextureUsage::ShaderRead | metal_base::TextureUsage::RenderTarget |
+          (formatPolicy.supportsSrgbView ? metal_base::TextureUsage::PixelFormatView
+                                         : metal_base::TextureUsage::Unknown));
       record.resolveTexture = metal_direct::newTextureDirect(device, resolveInfo);
+      if (record.resolveTexture && formatPolicy.supportsSrgbView) {
+        record.srgbResolveTexture = makeSurfaceSrgbView(record.resolveTexture);
+      }
     }
     record.undefinedAspectMask = (tbdrOpts && !desc.shared) ? 0x7u : 0u;
   }
@@ -418,8 +434,14 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
       if (stored->texture && !stored->isMemoryless) {
         residencySet_->addAllocation(stored->texture.handle);
       }
+      if (stored->srgbTexture && !stored->isMemoryless) {
+        residencySet_->addAllocation(stored->srgbTexture.handle);
+      }
       if (stored->resolveTexture) {
         residencySet_->addAllocation(stored->resolveTexture.handle);
+      }
+      if (stored->srgbResolveTexture) {
+        residencySet_->addAllocation(stored->srgbResolveTexture.handle);
       }
     }
   }
@@ -432,6 +454,7 @@ bool Pool::exportSharedSurface(core::SurfaceHandle handle, SharedSurfaceBacking&
     out.texture = record.texture;
     out.srgbTexture = record.srgbTexture;
     out.resolveTexture = record.resolveTexture;
+    out.srgbResolveTexture = record.srgbResolveTexture;
   });
 }
 
@@ -445,14 +468,21 @@ core::SurfaceHandle Pool::importSharedSurface(const core::SurfaceDesc& desc,
   record.texture = backing.texture;
   record.srgbTexture = backing.srgbTexture;
   record.resolveTexture = backing.resolveTexture;
+  record.srgbResolveTexture = backing.srgbResolveTexture;
   const auto handle = surfaceArena_.insert(std::move(record));
   if (residencySet_) {
     if (auto* stored = surfaceArena_.find(handle.value)) {
       if (stored->texture) {
         residencySet_->addAllocation(stored->texture.handle);
       }
+      if (stored->srgbTexture) {
+        residencySet_->addAllocation(stored->srgbTexture.handle);
+      }
       if (stored->resolveTexture) {
         residencySet_->addAllocation(stored->resolveTexture.handle);
+      }
+      if (stored->srgbResolveTexture) {
+        residencySet_->addAllocation(stored->srgbResolveTexture.handle);
       }
     }
   }
@@ -504,7 +534,7 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
     id<MTLTexture> parentMtl = metal_direct::mtlTexture(parentTexture);
     const auto parentFormat = static_cast<metal_base::PixelFormat>([parentMtl pixelFormat]);
     const auto srgbFormat = convert::toSrgbPixelFormat(parentFormat);
-    if (srgbFormat != parentFormat) {
+    if (srgbFormat != parentFormat && ([parentMtl usage] & MTLTextureUsagePixelFormatView) != 0) {
       metal_base::TextureSwizzleChannels swizzle{
           metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
           metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
@@ -519,6 +549,9 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
   }
   const auto handle = surfaceArena_.insert(std::move(record));
   const auto* stored = surfaceArena_.find(handle.value);
+  if (residencySet_ && stored && stored->srgbTexture) {
+    residencySet_->addAllocation(stored->srgbTexture.handle);
+  }
   traceSurfaceAlias(handle, textureHandle, level, subresource, desc, usedParentTexture,
                     stored && stored->texture);
   return handle;
@@ -574,10 +607,15 @@ bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
                                               std::max(1u, record.desc.width),
                                               std::max(1u, record.desc.height), sc]];
     }
-    if (record.texture) {
+    if (record.texture || record.srgbTexture) {
+      const u64 retireSeq = std::max<u64>(retireSeqId, record.lastUsedSeqId.load());
       std::lock_guard lock(retiredTexturesMutex_);
-      retiredTextures_.push_back(RetiredTexture{
-          std::move(record.texture), std::max<u64>(retireSeqId, record.lastUsedSeqId.load())});
+      if (record.texture) {
+        retiredTextures_.push_back(RetiredTexture{std::move(record.texture), retireSeq});
+      }
+      if (record.srgbTexture) {
+        retiredTextures_.push_back(RetiredTexture{std::move(record.srgbTexture), retireSeq});
+      }
       hasRetiredTextures_.store(true, std::memory_order_release);
     }
     record.texture = std::move(privTex);
@@ -586,6 +624,9 @@ bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
     record.undefinedAspectMask.store(0x7u);
     if (residencySet_) {
       residencySet_->addAllocation(record.texture.handle);
+      if (record.srgbTexture) {
+        residencySet_->addAllocation(record.srgbTexture.handle);
+      }
     }
     promoted = true;
   });

@@ -193,11 +193,17 @@ void untrackRecordResidency(ResidencySetTracker* residencySet,
   if (!residencySet) {
     return;
   }
-  if (record.texture && !record.isMemoryless) {
+  if (record.texture && !record.isMemoryless && !record.aliasTexture) {
     residencySet->removeAllocation(record.texture.handle);
+  }
+  if (record.srgbTexture && !record.isMemoryless) {
+    residencySet->removeAllocation(record.srgbTexture.handle);
   }
   if (record.resolveTexture) {
     residencySet->removeAllocation(record.resolveTexture.handle);
+  }
+  if (record.srgbResolveTexture) {
+    residencySet->removeAllocation(record.srgbResolveTexture.handle);
   }
 }
 
