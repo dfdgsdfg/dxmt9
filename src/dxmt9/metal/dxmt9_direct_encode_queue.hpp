@@ -20,7 +20,6 @@ struct DirectBufferUploadTask {
   DirectBufferUploadTask& operator=(const DirectBufferUploadTask&) = delete;
   DirectBufferUploadTask(DirectBufferUploadTask&&) noexcept = default;
   DirectBufferUploadTask& operator=(DirectBufferUploadTask&&) noexcept = default;
-  std::shared_ptr<void> ringOwner;
   D9CSharedUploadRingHeader* ringHeader = nullptr;
   d3d9::SharedUploadRingConsumerTracker* consumerTracker = nullptr;
   const std::uint8_t* ringData = nullptr;

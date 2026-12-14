@@ -73,7 +73,6 @@ void testSharedUploadRingGpuVisibleAndWaterlineRetire() {
   chunk.chunkSeqId = 7u;
   dxmt9::direct_wire::DirectInStreamUpload up{};
   up.recordIndex = 0u;
-  up.ringOwner = dev->sharedUploadRing;
   up.ringHeader = hdr;
   up.consumerTracker = &dev->sharedUploadRing->consumerTracker;
   up.ringData = dev->sharedUploadRing->data;

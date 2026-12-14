@@ -316,6 +316,8 @@ struct BufferRenameRingEntry {
   u64 gpuAddress = 0;        // base MTLBuffer GPU address
   u64 subOffset = 0;         // byte offset inside `buffer` (non-zero for packed single-page slabs)
   u64 allocatedBytes = 0;    // byte span owned by this slot (>= desc.size)
+  bool isHeapBacked = false;
+  metal_base::MtlHeapRef heap{};
   AtomicSeqWatermark lastUsedSeqId{0};
   // Highest monotonic ReplayWaterlineTracker admission token that captured or
   // targeted this concrete backing. Resident iff `lastReplaySeq > completedWaterline`.
@@ -1382,6 +1384,7 @@ public:
     // hole. Holding a reference here closes it without touching the seq-id
     // invariant. See specs/d3d9/gap.md 2026-08-02.
     metal_base::MtlTextureHandle destTexture;
+    core::TextureHandle destHandle{};
     u32 mipLevel = 0;
     u32 slice = 0;
     u32 width = 0;

@@ -135,6 +135,10 @@ public:
     return &queue_.directEncodeQueue();
   }
   bool drainDirectEncodeQueue() override { return queue_.drainDirectEncodeQueue(); }
+  void retainDeviceLivedOwner(std::shared_ptr<void> owner) override {
+    queue_.retainDeviceLivedOwner(std::move(owner));
+  }
+  void waitGpuIdleForTeardown() noexcept override { queue_.waitGpuIdleForTeardown(); }
   void registerDirectAdapters(direct_wire::DirectDrawResourceAdapter draw,
                               direct_wire::DirectQueryIssueAdapter query,
                               direct_wire::DirectPresentDescAdapter present) override {
@@ -502,8 +506,7 @@ std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc) {
   // M6: log version and already-probed capability snapshot once at init so
   // bug reports include version + device family + counter-sampling support
   // without requiring the reporter to enable trace logging.
-  dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9", "dxmt9 version=%s",
-                    DXMT9_VERSION_STR);
+  dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9", "dxmt9 version=%s", DXMT9_VERSION_STR);
   logCapabilities(device->capabilities());
 
   // R-BACK-3.8 — surface the resolved archive path and prewarm mode in

@@ -59,6 +59,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -78,6 +79,9 @@ enum class HeapFamily : u8 {
 
 // R-BACK-14.2 — eligibility threshold default (configurable in code).
 inline constexpr u64 kHeapEligibilityFootprintBytes = 64u * 1024u;
+// Track C.2 — small static MANAGED buffers (<= 16 KiB on unified memory) share
+// the SharedBuffer MTLHeap instead of rounding each tiny buffer to a 16 KiB page.
+inline constexpr u64 kManagedHeapBufferMaxBytes = 16u * 1024u;
 
 // R-BACK-5.10 — geometric growth bounds. Per-family starting heap size
 // and per-family per-heap ceiling. New heaps double until they hit the
@@ -142,6 +146,9 @@ public:
   // ─── Test-visible introspection. ─────────────────────────────────────
   u32 instanceCount(HeapFamily family) const noexcept;
   u32 totalInstanceCount() const noexcept;
+  u64 earliestEmptyHeapSeqForTest() const noexcept {
+    return earliestEmptyHeapSeq_.load(std::memory_order_acquire);
+  }
 
 private:
   // Per-heap bookkeeping. The Reference owns the MTLHeap; liveMembers
@@ -177,6 +184,7 @@ private:
   // newHeapWithDescriptor failure (caller bumps heap_alloc_failure
   // counter).
   Instance* growFamily(Family& family);
+  void recomputeRetireGateLocked() noexcept;
 
   mutable std::mutex mutex_{};
   std::array<Family, static_cast<std::size_t>(HeapFamily::Count)> families_{};
@@ -184,6 +192,10 @@ private:
   ResidencySetTracker* sharedResidency_ = nullptr;
   std::atomic<bool> hasUnifiedMemory_{false};
   std::atomic<bool> initialized_{false};
+  // Track C.3 — lock-free fast-path gate for retireFreedHeaps(): holds the
+  // minimum `lastUsedSeqId` across all heap instances with `liveMembers == 0`,
+  // or UINT64_MAX when no empty heap exists.
+  std::atomic<u64> earliestEmptyHeapSeq_{std::numeric_limits<u64>::max()};
 };
 
 }  // namespace dxmt9::resources

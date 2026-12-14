@@ -74,6 +74,7 @@ void HeapManager::init(metal_base::MtlDeviceRef device, bool hasUnifiedMemory,
     families_[i].nextHeapBytes = kHeapInitialBytes;
     families_[i].storageOptions = familyStorageOptions(static_cast<HeapFamily>(i));
   }
+  earliestEmptyHeapSeq_.store(std::numeric_limits<u64>::max(), std::memory_order_release);
 }
 
 std::optional<HeapFamily> HeapManager::classifyTexture(u64 footprintBytes, core::Pool pool,
@@ -125,7 +126,23 @@ std::optional<HeapFamily> HeapManager::classifyBuffer(u64 footprintBytes, core::
   if (pool == core::Pool::Default) {
     return HeapFamily::SharedBuffer;
   }
+  if (pool == core::Pool::Managed && hasUnifiedMemory_.load(std::memory_order_acquire) &&
+      footprintBytes <= kManagedHeapBufferMaxBytes) {
+    return HeapFamily::SharedBuffer;
+  }
   return std::nullopt;
+}
+
+void HeapManager::recomputeRetireGateLocked() noexcept {
+  u64 earliest = std::numeric_limits<u64>::max();
+  for (const auto& family : families_) {
+    for (const auto& instance : family.heaps) {
+      if (instance.liveMembers == 0u) {
+        earliest = std::min(earliest, instance.lastUsedSeqId);
+      }
+    }
+  }
+  earliestEmptyHeapSeq_.store(earliest, std::memory_order_release);
 }
 
 HeapManager::Instance* HeapManager::growFamily(Family& family) {
@@ -200,7 +217,11 @@ metal_base::MtlBufferHandle HeapManager::allocBuffer(HeapFamily f, u64 length,
     id<MTLBuffer> buf = [mtlHeap newBufferWithLength:static_cast<NSUInteger>(length)
                                              options:mtlOpts];
     if (buf) {
+      const bool wasEmpty = (instance.liveMembers == 0u);
       ++instance.liveMembers;
+      if (wasEmpty) {
+        recomputeRetireGateLocked();
+      }
       outHeap = metal_base::MtlHeapRef{instance.heap.handle};
       if (outContents) {
         *outContents = ([buf storageMode] == MTLStorageModePrivate) ? nullptr : [buf contents];
@@ -227,6 +248,7 @@ metal_base::MtlBufferHandle HeapManager::allocBuffer(HeapFamily f, u64 length,
     // (the caller will direct-allocate); leave the empty heap in place
     // — retireFreedHeaps will clean it up once liveMembers stays at 0.
     perf::countHeapAllocFailure();
+    recomputeRetireGateLocked();
     return {};
   }
   ++fresh->liveMembers;
@@ -257,7 +279,11 @@ metal_base::MtlTextureHandle HeapManager::allocTexture(HeapFamily f, metal_base:
     id<MTLHeap> mtlHeap = metal_direct::mtlHeap(metal_base::MtlHeapRef{instance.heap.handle});
     id<MTLTexture> tex = [mtlHeap newTextureWithDescriptor:texDesc.get()];
     if (tex) {
+      const bool wasEmpty = (instance.liveMembers == 0u);
       ++instance.liveMembers;
+      if (wasEmpty) {
+        recomputeRetireGateLocked();
+      }
       outHeap = metal_base::MtlHeapRef{instance.heap.handle};
       perf::countHeapAlloc(info.width * info.height * std::max<u64>(1u, info.depth));
       return metal_direct::adoptNewRetained<metal_base::MtlTextureHandle>(tex);
@@ -276,6 +302,7 @@ metal_base::MtlTextureHandle HeapManager::allocTexture(HeapFamily f, metal_base:
   id<MTLTexture> tex = [freshHeap newTextureWithDescriptor:texDesc.get()];
   if (!tex) {
     perf::countHeapAllocFailure();
+    recomputeRetireGateLocked();
     return {};
   }
   ++fresh->liveMembers;
@@ -304,8 +331,12 @@ void HeapManager::retainHeapMember(obj_handle_t heapHandle, u64 seqId) noexcept 
   if (!instance) {
     return;
   }
+  const bool wasEmpty = (instance->liveMembers == 0u);
   ++instance->liveMembers;
   instance->lastUsedSeqId = std::max(instance->lastUsedSeqId, seqId);
+  if (wasEmpty) {
+    recomputeRetireGateLocked();
+  }
 }
 
 void HeapManager::releaseHeapMember(obj_handle_t heapHandle, u64 seqId) noexcept {
@@ -318,9 +349,16 @@ void HeapManager::releaseHeapMember(obj_handle_t heapHandle, u64 seqId) noexcept
     --instance->liveMembers;
   }
   instance->lastUsedSeqId = std::max(instance->lastUsedSeqId, seqId);
+  if (instance->liveMembers == 0u) {
+    recomputeRetireGateLocked();
+  }
 }
 
 u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
+  const u64 earliest = earliestEmptyHeapSeq_.load(std::memory_order_acquire);
+  if (earliest == std::numeric_limits<u64>::max() || completedSeqId < earliest) {
+    return 0u;
+  }
   std::lock_guard lock(mutex_);
   u32 retired = 0;
   for (auto& family : families_) {
@@ -347,6 +385,7 @@ u32 HeapManager::retireFreedHeaps(u64 completedSeqId) {
       ++it;
     }
   }
+  recomputeRetireGateLocked();
   return retired;
 }
 
@@ -365,6 +404,7 @@ void HeapManager::purgeAll() noexcept {
     family.heaps.clear();
     family.nextHeapBytes = kHeapInitialBytes;
   }
+  earliestEmptyHeapSeq_.store(std::numeric_limits<u64>::max(), std::memory_order_release);
 }
 
 u32 HeapManager::instanceCount(HeapFamily family) const noexcept {

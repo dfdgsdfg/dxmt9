@@ -613,6 +613,7 @@ private:
   void* ensureActiveComputeEncoder(const CbBarrierPlan& plan, std::uint64_t readTexId,
                                    std::uint64_t destTexId) noexcept;
   void closeComputeEncoder() noexcept;
+  bool drainPendingInitializerOpsInline();
   void onCommandBufferCommitted() noexcept {
     const std::uint64_t completedSeq =
         queue_.metal4() ? queue_.metal4()->completedSeqLockFree() : 0u;

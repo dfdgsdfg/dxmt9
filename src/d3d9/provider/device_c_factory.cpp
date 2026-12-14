@@ -528,6 +528,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
               }
             }
             dxmt9::perf::noteUmaRingActive(ringStorage->metalBufferHandle != 0u);
+            upper->retainDeviceLivedOwner(ringStorage);
             d->sharedUploadRing = std::move(ringStorage);
             d->sharedQueueProgress->sharedUploadRingAddr =
                 static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawHdr));
@@ -652,6 +653,7 @@ extern "C" int32_t dxmt9c_factory_create_device2(D9CFactory* f, uint32_t adapter
             cmdStorage->slotCount = D9C_SHARED_COMMAND_RING_SLOTS;
             cmdStorage->slotCapacity = D9C_SHARED_COMMAND_RING_SLOT_SIZE;
             cmdStorage->memoryOwner = std::move(cmdMemOwner);
+            upper->retainDeviceLivedOwner(cmdStorage);
             d->sharedCommandRing = std::move(cmdStorage);
             d->sharedQueueProgress->sharedCommandRingAddr =
                 static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(rawCmdHdr));

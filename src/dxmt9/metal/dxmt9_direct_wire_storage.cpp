@@ -17,8 +17,8 @@ void requireOwnership(bool valid) noexcept {
 
 DirectWireSlab DirectWireSlab::adoptExternal(std::byte* data, std::size_t size,
                                              std::size_t capacity, std::size_t slotId,
-                                             ExternalReleaseFn releaseFn, void* releaseCtx,
-                                             std::shared_ptr<void> lifetimeOwner) noexcept {
+                                             ExternalReleaseFn releaseFn,
+                                             void* releaseCtx) noexcept {
   DirectWireSlab slab;
   if (!data || size == 0u || size > capacity || !releaseFn) {
     return slab;
@@ -29,7 +29,6 @@ DirectWireSlab DirectWireSlab::adoptExternal(std::byte* data, std::size_t size,
   slab.id_ = slotId;
   slab.externalReleaseFn_ = releaseFn;
   slab.externalReleaseCtx_ = releaseCtx;
-  slab.externalOwner_ = std::move(lifetimeOwner);
   return slab;
 }
 
@@ -49,7 +48,6 @@ DirectWireSlab& DirectWireSlab::operator=(DirectWireSlab&& other) noexcept {
   id_ = std::exchange(other.id_, 0);
   externalReleaseFn_ = std::exchange(other.externalReleaseFn_, nullptr);
   externalReleaseCtx_ = std::exchange(other.externalReleaseCtx_, nullptr);
-  externalOwner_ = std::move(other.externalOwner_);
   activeReader_ = std::exchange(other.activeReader_, false);
   decodeFinished_ = std::exchange(other.decodeFinished_, false);
   return *this;
@@ -66,7 +64,6 @@ void DirectWireSlab::reset() noexcept {
   const auto releaseFn = std::exchange(externalReleaseFn_, nullptr);
   void* releaseCtx = std::exchange(externalReleaseCtx_, nullptr);
   const auto slotId = id_;
-  auto owner = std::move(externalOwner_);
   data_ = nullptr;
   size_ = capacity_ = id_ = 0u;
   activeReader_ = decodeFinished_ = false;
@@ -239,7 +236,6 @@ bool DirectWireCompletionRecord::retire(std::uint64_t completedSeqId) noexcept {
         }
       }
     }
-    adv.ringOwner.reset();
   }
   deferredRingAdvances_.clear();
   pending_ = false;
@@ -266,14 +262,12 @@ bool ValidatedWireChunk::splitForCompletion(DirectWireCompletionRecord& destinat
   destination.snapshots_.swap(bufferSnapshots);
   destination.deferredRingAdvances_.clear();
   for (auto& up : inStreamUploads) {
-    if (up.deferConsumerAdvanceToGpu &&
-        (up.ringOwner ||
-         (up.ringHeader && up.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance))) {
-      if (up.consumerTracker && up.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
+    if (up.deferConsumerAdvanceToGpu && up.ringHeader &&
+        up.advanceConsumerCursor != d3d9::kSharedUploadNoAdvance) {
+      if (up.consumerTracker) {
         up.consumerTracker->noteDeferredUpload(up.advanceConsumerCursor);
       }
       destination.deferredRingAdvances_.push_back(DeferredRingConsumerAdvance{
-          .ringOwner = std::move(up.ringOwner),
           .ringHeader = up.ringHeader,
           .consumerTracker = up.consumerTracker,
           .advanceConsumerCursor = up.advanceConsumerCursor,

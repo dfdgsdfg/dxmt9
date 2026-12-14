@@ -110,7 +110,20 @@ void releaseHeapIfBacked(HeapManager* /*heapManager*/, const Record& /*record*/)
 }
 
 void releaseHeapIfBacked(HeapManager* heapManager, const BufferRecord& record) {
-  if (heapManager && record.isHeapBacked && record.heap.handle != 0) {
+  if (!heapManager) {
+    return;
+  }
+  if (!record.renameRing.empty()) {
+    const u64 recordSeq = record.lastUsedSeqId.load();
+    for (const auto& entry : record.renameRing) {
+      if (entry.isHeapBacked && entry.heap.handle != 0) {
+        heapManager->releaseHeapMember(entry.heap.handle,
+                                       std::max(entry.lastUsedSeqId.load(), recordSeq));
+      }
+    }
+    return;
+  }
+  if (record.isHeapBacked && record.heap.handle != 0) {
     heapManager->releaseHeapMember(record.heap.handle, record.lastUsedSeqId);
   }
 }
@@ -127,21 +140,22 @@ void untrackRecordResidency(ResidencySetTracker* /*residencySet*/,
 
 void untrackRecordResidency(ResidencySetTracker* residencySet,
                             const BufferRecord& record) noexcept {
-  if (!residencySet || record.isHeapBacked) {
+  if (!residencySet) {
     return;
   }
   if (record.renameRing.empty()) {
-    if (record.buffer) {
+    if (!record.isHeapBacked && record.buffer) {
       residencySet->removeAllocation(record.buffer.handle);
     }
     return;
   }
   // Deduplicate MTLBuffer handles so single-page packed direct rings only
-  // untrack their shared backing buffer once.
+  // untrack their shared backing buffer once, skipping heap-backed slots
+  // whose owning MTLHeap is tracked separately by HeapManager.
   std::array<u64, 32> seenHandles{};
   std::size_t seenCount = 0u;
   for (const auto& entry : record.renameRing) {
-    if (!entry.buffer) continue;
+    if (entry.isHeapBacked || !entry.buffer) continue;
     const u64 h = entry.buffer.handle;
     bool duplicate = false;
     for (std::size_t i = 0u; i < seenCount; ++i) {
@@ -253,11 +267,14 @@ std::uint32_t Pool::trimIdleRenameRings(u64 completedSeqId, u64 ttlSeqs) {
                                      completedSeqId, kRenameRingKeepMinSlots, ttlSeqs);
       for (std::uint32_t t = 0u; t < trimCount; ++t) {
         auto& tail = record.renameRing.back();
-        if (residencySet_ && tail.buffer && !record.isHeapBacked) {
+        if (tail.isHeapBacked && tail.heap.handle != 0u) {
+          heapManager_.releaseHeapMember(tail.heap.handle, tail.lastUsedSeqId.load());
+        } else if (residencySet_ && tail.buffer) {
           const u64 tailHandle = tail.buffer.handle;
           bool stillUsedByEarlier = false;
           for (std::size_t i = 0u; i + 1u < record.renameRing.size(); ++i) {
-            if (record.renameRing[i].buffer && record.renameRing[i].buffer.handle == tailHandle) {
+            if (!record.renameRing[i].isHeapBacked && record.renameRing[i].buffer &&
+                record.renameRing[i].buffer.handle == tailHandle) {
               stillUsedByEarlier = true;
               break;
             }
@@ -378,6 +395,12 @@ bool Pool::markBufferDestroyAndGc(u64 handleValue, u64 completedSeqId) {
       [&](const BufferRecord& record) {
         if (record.isHeapBacked && record.heap.handle != 0) {
           heapRetired = true;
+        }
+        for (const auto& entry : record.renameRing) {
+          if (entry.isHeapBacked && entry.heap.handle != 0) {
+            heapRetired = true;
+            break;
+          }
         }
         untrackRecordResidency(residencySet_, record);
         releaseHeapIfBacked(&heapManager_, record);

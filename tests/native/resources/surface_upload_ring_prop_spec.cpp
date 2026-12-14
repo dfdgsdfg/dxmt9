@@ -150,11 +150,11 @@ void testConcurrentFifoAndPerSubresourceBarrier() {
       require(queue.enqueueTextureUpload(std::move(task), /*waitIfFull=*/true));
     } else {
       // Draw referencing sub at current cpuEpoch[sub]
-      auto drawHolder = std::make_shared<DrawPayload>(DrawPayload{kDrawMagic, sub, cpuEpoch[sub]});
+      auto* drawHolder = new DrawPayload{kDrawMagic, sub, cpuEpoch[sub]};
       ValidatedWireChunk chunk{};
       chunk.slab = DirectWireSlab::adoptExternal(
-          reinterpret_cast<std::byte*>(drawHolder.get()), sizeof(DrawPayload), sizeof(DrawPayload),
-          0u, [](void*, std::size_t) noexcept {}, nullptr, drawHolder);
+          reinterpret_cast<std::byte*>(drawHolder), sizeof(DrawPayload), sizeof(DrawPayload), 0u,
+          [](void* p, std::size_t) noexcept { delete static_cast<DrawPayload*>(p); }, drawHolder);
       require(queue.enqueueWireChunk(std::move(chunk), /*waitIfFull=*/true));
     }
   }

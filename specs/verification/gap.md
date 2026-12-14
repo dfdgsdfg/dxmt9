@@ -7,13 +7,13 @@ tags: [specs, verification, gap]
 
 # Verification Gaps
 
-The active suite is exactly [86 safety + 4 progress + 225 negative-control
-configurations = 315 total](spec.md), with generated PE helper imports checked
+The active suite is exactly [90 safety + 4 progress + 234 negative-control
+configurations = 328 total](spec.md), with generated PE helper imports checked
 separately.
 
 | Area | Status | Evidence | Missing evidence | Requirements |
 |---|---|---|---|---|
-| Shared-Ring & UMA transport protocols | implemented (bounded) | `SharedCommandRing`, `SharedCommandRingDoorbell`, `SharedUploadRing`, `UmaConstRingDirectBind`, `PackedSuballocTrimAndUploadCursor`, `DirectRingPayloadAndUploadCommit`, `ZeroCopyUmaRingAndRename`, `UmaTextureUploadAndDynamicStream`, `UmaSliceOverrideAndRingFlush`, `DenseResourceIdAndSpscQueue`, `SharedRingPresentPacingAndLazyArena` + negative controls pass in `verify_tla.sh` | Unbounded interleavings and concrete C++ memory-order proofs remain outside TLC; maintained via native property tests | `R-VERIF-2.26`, `R-BACK-45.5`–`45.7`, `R-BACK-45.15`–`45.18`, `R-ARCH-6.24`–`6.25` |
+| Shared-Ring & UMA transport protocols | implemented (bounded) | `SharedCommandRing`, `SharedCommandRingDoorbell`, `SharedUploadRing`, `SharedUploadRingConsumerTracker`, `UmaConstRingDirectBind`, `PackedSuballocTrimAndUploadCursor`, `DirectRingPayloadAndUploadCommit`, `ZeroCopyUmaRingAndRename`, `UmaTextureUploadAndDynamicStream`, `UmaSliceOverrideAndRingFlush`, `DenseResourceIdAndSpscQueue`, `SharedRingPresentPacingAndLazyArena`, `PeDeferredUnixRelease`, `TrackCMemoryAndPassClosure`, `ArchiveCompactionSafety` + negative controls pass in `verify_tla.sh` | Unbounded interleavings and concrete C++ memory-order proofs remain outside TLC; maintained via native property tests | `R-VERIF-2.26`, `R-BACK-45.5`–`45.7`, `R-BACK-45.15`–`45.18`, `R-ARCH-6.24`–`6.25` |
 | DirectWireEncode lifecycle, pass DAG & Metal 4 fences | implemented (bounded) | `DirectWireEncodeLifecycle`, `DirectWireStateRefinement`, `DirectBindingShadowRefinement`, `ChunkPassDagRefinement`, `CrossChunkRenderGraph`, `TbdrBarrierLiveness`, `Metal4PassFenceAndVisibility`, `MultiReaderFenceAndPresentSync` + negative controls pass | Maintain model/code binding on any state/pass-fusion changes | `R-BACK-45.5`–`45.12`, `R-VERIF-1.5`–`1.6` |
 | PE/WSI/query/resource/lock/tracing protocols | implemented (bounded) | Exact active [inventory](spec.md); cfg constants retain each finite domain | Native model/code binding and platform-specific limitations remain explicit | `R-VERIF-2.1`–`2.10`, `R-VERIF-3.1`–`6.7` |
 | GPU/Wine qualification | partial | [DirectWireEncode tracker](../backend/direct-wire-encode/gap.md) separates formal/native, Metal 4 GPU oracle, and Wine wild evidence | Broaden multi-title Wine wild correctness and matched observer-off benchmarks | `R-VERIF-1.7`–`1.8`, `R-BACK-45.14` |

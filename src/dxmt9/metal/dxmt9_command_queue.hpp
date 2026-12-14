@@ -136,6 +136,9 @@ public:
   };
   InitializerFlush flushInitializerUploads();
   bool hasPendingInitializerUploads() const noexcept;
+  bool takePendingInitializerOps(std::vector<resources::Pool::StagingCopy>& out);
+  void retainDeviceLivedOwner(std::shared_ptr<void> owner);
+  void waitGpuIdleForTeardown() noexcept;
   void uploadTextureLevel(core::TextureHandle handle, std::uint32_t level, std::uint32_t width,
                           std::uint32_t height, std::uint32_t depth, std::uint32_t pitch,
                           std::uint32_t slicePitch, std::span<const std::uint8_t> bytes);
@@ -279,6 +282,12 @@ private:
   ResidencySetTracker residencySet_{};
   std::unique_ptr<metal4::Metal4Context> metal4_;
   resources::Pool pool_;
+  // Track C.4 — device-lived shared ring memory owners retained once here and
+  // declared BEFORE `directWireSlabPool_`, `directEncodeQueue_`, and
+  // `directEncodeThread_` so every queued chunk/upload/CB completion callback
+  // outlives the rings until GPU idle teardown completes.
+  std::mutex deviceLivedOwnersMutex_;
+  std::vector<std::shared_ptr<void>> deviceLivedOwners_;
   // Declared after `pool_` so `DirectQueueItem::replayToken` guards always
   // release against a live `Pool::replayWaterline_` on teardown.
   direct_wire::DirectWireSlabPool directWireSlabPool_;

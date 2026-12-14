@@ -308,7 +308,6 @@ bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& 
       }
       DirectInStreamUpload upload{};
       upload.recordIndex = ur.recordIndex;
-      upload.ringOwner = ring;
       upload.ringHeader = ring->header;
       upload.consumerTracker = &ring->consumerTracker;
       upload.ringData = ring->data;
@@ -1134,9 +1133,8 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       notifyIngestWaiters();
       return core::D3DERR_INVALIDCALL;
     }
-    DirectWireSlab adopted =
-        DirectWireSlab::adoptExternal(slotPtr, wireBytes, ring->slotCapacity, slotIndex,
-                                      &releaseSharedCommandSlot, ring.get(), ring);
+    DirectWireSlab adopted = DirectWireSlab::adoptExternal(
+        slotPtr, wireBytes, ring->slotCapacity, slotIndex, &releaseSharedCommandSlot, ring.get());
     if (adopted.empty()) {
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();

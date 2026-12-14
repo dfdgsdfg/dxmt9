@@ -291,6 +291,7 @@ void Initializer::initializeTextureZero(core::TextureHandle handle) {
   Pool::StagingCopy op{};
   op.isZeroInitClear = true;
   op.destTexture = record->texture;
+  op.destHandle = handle;
   op.destIsHeapBacked = record->isHeapBacked;
   op.destHeap = record->heap;
   op.mipLevel = mipLevels;  // mip level count to clear [0..mipLevels)
@@ -314,6 +315,7 @@ core::HResult Initializer::enqueueGenerateMipmaps(core::TextureHandle handle) {
   Pool::StagingCopy op{};
   op.isGenerateMipmaps = true;
   op.destTexture = record->texture;
+  op.destHandle = handle;
   op.destIsHeapBacked = record->isHeapBacked;
   op.destHeap = record->heap;
   enqueuePendingUploadUnlocked(std::move(op));
@@ -331,6 +333,28 @@ Initializer::FlushResult Initializer::flushToWait() {
   }
   std::lock_guard lock(queue_->mutex_);
   return flushToWaitUnlocked();
+}
+
+bool Initializer::takePendingOps(std::vector<Pool::StagingCopy>& out) {
+  if (!hasPendingUploads_.load(std::memory_order_acquire)) {
+    return false;
+  }
+  std::lock_guard lock(queue_->mutex_);
+  if (pendingUploads_.empty()) {
+    hasPendingUploads_.store(false, std::memory_order_release);
+    return false;
+  }
+  if (out.empty()) {
+    out.swap(pendingUploads_);
+  } else {
+    out.reserve(out.size() + pendingUploads_.size());
+    for (auto& op : pendingUploads_) {
+      out.push_back(std::move(op));
+    }
+    pendingUploads_.clear();
+  }
+  hasPendingUploads_.store(false, std::memory_order_release);
+  return true;
 }
 
 bool Initializer::hasPendingUploadsUnlocked() const noexcept {
