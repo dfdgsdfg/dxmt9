@@ -39,7 +39,7 @@ def main() -> int:
     model = (TLA / "TracingGpuRetirement.tla").read_text()
     predicates = (ROOT / "src/dxmt9/tracing/gpu_retirement_state.hpp").read_text()
     collector = (ROOT / "src/dxmt9/tracing/dxmt9_trace_gpu.cpp").read_text()
-    native = (ROOT / "tests/native/backend/tracing_gpu_retirement_spec.cpp").read_text()
+    native = (ROOT / "tests/native/observability/tracing_gpu_retirement_spec.cpp").read_text()
     enum = re.search(r"enum class SlotState\s*:\s*std::uint8_t\s*\{([^}]+)\}", predicates)
     states = re.search(r"SlotStates\s*==\s*\{([^}]+)\}", model)
     require(enum is not None and states is not None, "GPU state inventory is missing")

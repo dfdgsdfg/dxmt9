@@ -212,3 +212,55 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
        is_parallel: false,
        timeout: 120)
 endif
+
+# Consolidated CPU shader contract and FFP MSL specs.
+
+# Byte-equal determinism + sensitivity regression guard for the MSL
+# source generators (translator + FFP + dispatch wrapper). Pairs with
+# the FFP variant-key determinism spec
+# (tests/native/backend/ffp_key_determinism_spec.cpp), which covers
+# state -> key, by covering key -> source. Pure source-level value
+# comparison; no Metal device, no env-var dependencies.
+shader_source_determinism_spec = executable(
+  'dxmt9-shader-source-determinism-spec',
+  'shader_source_determinism_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+
+test('dxmt9-shader-source-determinism-spec', shader_source_determinism_spec,
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
+  suite: ['shader', 'cpu'],)
+
+draw_uniforms_layout_spec = executable(
+  'dxmt9-draw-uniforms-layout-spec',
+  'draw_uniforms_layout_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+
+test('dxmt9-draw-uniforms-layout-spec', draw_uniforms_layout_spec,
+     env: dxmt9_native_test_env_vars,
+  suite: ['shader', 'cpu'],)
+
+ffp_triadic_msl_spec = executable(
+  'dxmt9-ffp-triadic-msl-spec',
+  'ffp_triadic_msl_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-ffp-triadic-msl-spec', ffp_triadic_msl_spec,
+     env: dxmt9_native_test_env,
+  suite: ['shader', 'cpu'],)
+
+vs_const_bank_split_prop_spec = executable(
+  'dxmt9-vs-const-bank-split-prop-spec',
+  'vs_const_bank_split_prop_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+)
+test('dxmt9-vs-const-bank-split-prop-spec', vs_const_bank_split_prop_spec,
+     env: dxmt9_native_test_env,
+  suite: ['shader', 'cpu'],)
