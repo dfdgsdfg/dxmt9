@@ -60,5 +60,6 @@ IDirect3D9Ex* CreateFactoryExImpl(D9CFactory* f) noexcept;
 IDirect3DDevice9Ex* CreateDeviceImpl(D9CDevice* dev, IDirect3D9Ex* pFactory, UINT adapter,
                                      D3DDEVTYPE deviceType, DWORD behaviorFlags, HWND window,
                                      bool extended, DWORD implicitSwapchainFlags,
-                                     D3D9PeWsiBinding wsiBinding, HRESULT* failureReason) noexcept;
+                                     D3D9PeWsiBinding wsiBinding, HRESULT* failureReason,
+                                     bool deferWsi = false, bool windowed = true) noexcept;
 void FillD3DCaps9(const D9CCaps& src, D3DCAPS9* out);

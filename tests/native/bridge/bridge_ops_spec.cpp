@@ -40,11 +40,11 @@ unsigned int opcode(dxmt9::bridge::BridgeOpcode value) {
 
 void testBridgeOpcodeCountMatchesEnumSpan() {
   const auto first = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_factory_create);
-  const auto last = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_vdecl_get_declaration);
+  const auto last = opcode(dxmt9::bridge::BridgeOpcode::dxmt9c_set_runtime_config);
 
   checkEq(first, static_cast<unsigned int>(DXMT9_WINEMETAL_BRIDGE_OP_BASE),
           "device_c bridge starts after shader unix-call slots");
-  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 96u, "generated bridge opcode count");
+  checkEq(dxmt9::bridge::kBridgeOpcodeCount, 97u, "generated bridge opcode count");
   check(last >= first, "bridge opcode enum is monotonic");
   checkEq(last - first + 1u, dxmt9::bridge::kBridgeOpcodeCount,
           "bridge opcode count matches enum span");
@@ -82,6 +82,8 @@ void testCommandChunkBridgeOpsAreGenerated() {
         "cold WSI adoption opcode is generated");
   check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_swapchain_teardown_wsi_surface),
         "cold WSI teardown opcode is generated");
+  check(inRange(dxmt9::bridge::BridgeOpcode::dxmt9c_set_runtime_config),
+        "cold runtime config opcode is generated");
 }
 
 void testDodChunkBridgeOpsStaySingleCallShape() {

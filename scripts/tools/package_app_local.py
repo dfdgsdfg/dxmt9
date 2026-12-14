@@ -224,6 +224,11 @@ def main() -> int:
         unix_arch=args.unix_arch,
         version=args.version,
     )
+    packaging_dir = REPO_ROOT / "packaging"
+    for bundle_name in ("dxmt9.conf", "README.txt", "install.sh"):
+        src = packaging_dir / bundle_name
+        if src.is_file():
+            shutil.copy2(src, output_dir / bundle_name)
     manifest_path = output_dir / "dxmt9-deploy.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {manifest_path}")

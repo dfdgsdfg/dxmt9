@@ -3,6 +3,7 @@
 #include "dxmt9/core.hpp"
 #include "metal/dxmt9_device.hpp"
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -13,26 +14,54 @@
 
 namespace dxmt9::core {
 
-namespace {
+ResolvedAdapterIdentity resolveAdapterIdentity(const util::RuntimeConfig& cfg) {
+  ResolvedAdapterIdentity out{};
+  out.vendorId = 0x10deu;
+  out.deviceId = 0x0041u;
+  out.description = "NVIDIA GeForce 6800";
+  out.driver = "nvd3dum.dll";
 
-std::optional<u32> parseEnvU32Auto(const char* name) {
-  return dxmt9::util::getenvU32Auto(name);
+  if (cfg.hideNvidiaGpu) {
+    out.vendorId = 0x1002u;
+    out.deviceId = 0x67dfu;
+    out.description = "AMD Radeon RX 480";
+    out.driver = "aticfx32.dll";
+  }
+
+  if (cfg.hasCustomVendorId) {
+    out.vendorId = cfg.customVendorId;
+  }
+  if (cfg.hasCustomDeviceId) {
+    out.deviceId = cfg.customDeviceId;
+  }
+  if (cfg.customDeviceDesc[0] != '\0') {
+    out.description = cfg.customDeviceDesc;
+  }
+  if (cfg.customDriver[0] != '\0') {
+    out.driver = cfg.customDriver;
+  }
+
+  if (cfg.hideAmdGpu && !cfg.hasCustomVendorId && out.vendorId == 0x1002u) {
+    out.vendorId = 0x10deu;
+    out.deviceId = cfg.hasCustomDeviceId ? cfg.customDeviceId : 0x0041u;
+    if (cfg.customDeviceDesc[0] == '\0') out.description = "NVIDIA GeForce 6800";
+    if (cfg.customDriver[0] == '\0') out.driver = "nvd3dum.dll";
+  }
+  if (cfg.hideIntelGpu && !cfg.hasCustomVendorId && out.vendorId == 0x8086u) {
+    out.vendorId = 0x1002u;
+    out.deviceId = cfg.hasCustomDeviceId ? cfg.customDeviceId : 0x67dfu;
+    if (cfg.customDeviceDesc[0] == '\0') out.description = "AMD Radeon RX 480";
+    if (cfg.customDriver[0] == '\0') out.driver = "aticfx32.dll";
+  }
+  return out;
 }
-
-std::string getenvString(const char* name) {
-  return dxmt9::util::getenvString(name);
-}
-
-}  // namespace
 
 Factory::Factory(std::shared_ptr<dxmt9::Device> device)
     : device_(std::move(device)), limits_(device_ ? device_->limits() : BackendLimits{}) {
+  const auto identity = resolveAdapterIdentity(util::runtimeConfig());
   AdapterInfo adapter;
   adapter.ordinal = 0;
-  adapter.name = getenvString("DXMT9_ADAPTER_NAME");
-  if (adapter.name.empty()) {
-    adapter.name = "NVIDIA GeForce 6800";
-  }
+  adapter.name = identity.description;
   adapter.registryId = 1;
   adapter.displayId = 1;
   adapter.displayMode = {1920, 1080, 60, Format::A8R8G8B8};
@@ -115,16 +144,14 @@ AdapterIdentifier Factory::getAdapterIdentifier(size_t index) const {
   if (!info) {
     return {};
   }
+  const auto identity = resolveAdapterIdentity(util::runtimeConfig());
   AdapterIdentifier identifier;
-  identifier.description = info->name;
+  identifier.description = identity.description;
   identifier.deviceName = "\\\\.\\DISPLAY1";
-  identifier.driver = getenvString("DXMT9_ADAPTER_DRIVER");
-  if (identifier.driver.empty()) {
-    identifier.driver = "nvd3dum.dll";
-  }
+  identifier.driver = identity.driver;
   identifier.driverVersion = info->registryId;
-  identifier.vendorId = parseEnvU32Auto("DXMT9_ADAPTER_VENDOR_ID").value_or(0x10deu);
-  identifier.deviceId = parseEnvU32Auto("DXMT9_ADAPTER_DEVICE_ID").value_or(0x0041u);
+  identifier.vendorId = identity.vendorId;
+  identifier.deviceId = identity.deviceId;
   identifier.subSysId = 0;
   identifier.revision = 0;
   identifier.monitor = info->displayId;
@@ -142,7 +169,10 @@ std::vector<DisplayMode> Factory::enumAdapterModes(size_t index, Format format) 
   if (index >= adapters_.size()) {
     return {};
   }
-  return makeAdapterModes(format, limits_);
+  auto modes = makeAdapterModes(format, limits_);
+  DisplayMode desktopFallback = adapters_[index].displayMode;
+  desktopFallback.format = format;
+  return filterModesByAspectRatio(modes, util::runtimeConfig().forceAspectRatio, desktopFallback);
 }
 
 DisplayMode Factory::getAdapterDisplayMode(size_t index) const {
@@ -194,7 +224,7 @@ HRESULT Factory::checkDeviceFormat(size_t adapterIndex, Format format, u32 usage
   // DF16/DF24 pseudo-formats. Non-NVIDIA adapters (e.g. AMD via
   // DXMT9_ADAPTER_VENDOR_ID=0x1002) continue to expose DF16/DF24.
   if ((format == Format::DF16 || format == Format::DF24) &&
-      parseEnvU32Auto("DXMT9_ADAPTER_VENDOR_ID").value_or(0x10deu) == 0x10deu) {
+      resolveAdapterIdentity(util::runtimeConfig()).vendorId == 0x10deu) {
     return D3DERR_NOTAVAILABLE;
   }
   return formatSupportsUsage(format, usage, limits_) ? D3D_OK : D3DERR_NOTAVAILABLE;

@@ -43,6 +43,11 @@ bool enabledFlag() {
   return value;
 }
 
+std::atomic<bool>& hudMetricsFlag() noexcept {
+  static std::atomic<bool> value{false};
+  return value;
+}
+
 bool psoCacheDiagnosticsFlag() {
   static const bool value = util::getenvFlag("DXMT9_PERF_PSO_CACHE_DIAGNOSTICS");
   return value;
@@ -153,7 +158,7 @@ void ensureRegistered() {
 }
 
 void add(std::atomic<std::uint64_t>& counter, std::uint64_t value = 1) {
-  if (!enabled()) {
+  if (!enabled() && !hudMetricsFlag().load(std::memory_order_relaxed)) {
     return;
   }
   counter.fetch_add(value, std::memory_order_relaxed);
@@ -302,6 +307,10 @@ void recordRing(PercentileRing& ring, std::uint64_t nanoseconds) {
 bool enabled() {
   ensureRegistered();
   return enabledFlag();
+}
+
+void setHudMetricsEnabled(bool active) noexcept {
+  hudMetricsFlag().store(active, std::memory_order_relaxed);
 }
 
 void countStretchBlitCopy() {

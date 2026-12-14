@@ -249,6 +249,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
     case BridgeOpcode::dxmt9c_factory_get_caps:
     case BridgeOpcode::dxmt9c_factory_get_adapter_luid:
     case BridgeOpcode::dxmt9c_factory_create_device2:
+    case BridgeOpcode::dxmt9c_set_runtime_config:
       return BridgeClass::Factory;
 
     case BridgeOpcode::dxmt9c_device_release:

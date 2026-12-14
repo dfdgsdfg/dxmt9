@@ -9,6 +9,7 @@
 // "fatter" Presenter shape.
 
 #include "dxmt9_present_policy.hpp"
+#include "dxmt9_hud.hpp"
 #include "dxmt9_presenter_macdrv.hpp"
 #include "metal_base/dxmt9_metal4_recording.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
@@ -217,6 +218,7 @@ public:
     bool displaySyncEnabled = true;       // vsync
     double contentsScale = 1.0;           // CAMetalLayer.contentsScale
     double minimumPresentDuration = 0.0;  // presentDrawableAfterMinimumDuration
+    std::uint64_t cpuFramePeriodNs = 0;   // CPU deadline fallback for non-divisor frame limits
     uint32_t maxDrawableCount = kDefaultMetalDrawableCount;  // CAMetalLayer.maximumDrawableCount
     bool opaqueAlpha = false;                                // X8R8G8B8/X8B8G8R8 → force alpha=1
     uint64_t seqId = 0;                                      // for trace events
@@ -363,6 +365,8 @@ private:
   // Borrowed from DeviceImpl; used by the async pipeline builder.
   metal_base::MtlArchiveHandle* archive_ = nullptr;
   metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusablePresentPassDesc4_{};
+  HudOverlay hud_{};
+  std::uint64_t lastPresentSteadyNs_ = 0;
 };
 
 // Orchestrates a present: resolves the source surface via `pool`, applies

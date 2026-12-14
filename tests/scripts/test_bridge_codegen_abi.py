@@ -169,17 +169,18 @@ void dxmt9c_read(D9CDevice *device, D9CTestRecord *output);
         )
         canonical = GENERATOR.canonicalize_schema(protos, records)
 
-        self.assertEqual(len(protos), 96)
+        self.assertEqual(len(protos), 97)
         self.assertEqual(protos[0].name, "dxmt9c_factory_create")
-        self.assertEqual(protos[-1].name, "dxmt9c_vdecl_get_declaration")
+        self.assertEqual(protos[-1].name, "dxmt9c_set_runtime_config")
         self.assertIn("op|ordinal=0|dxmt9c_factory_create|", canonical)
         self.assertIn(
-            "op|ordinal=95|dxmt9c_vdecl_get_declaration|", canonical
+            "op|ordinal=96|dxmt9c_set_runtime_config|", canonical
         )
         record_names = {record.name for record in records}
         self.assertIn("D9CCommandChunk", record_names)
         self.assertIn("D9CSharedQueueProgress", record_names)
         self.assertIn("D9CWsiSurfaceBinding", record_names)
+        self.assertIn("D9CRuntimeConfig", record_names)
         self.assertIn("Dxmt9WinemetalAbiHashParams", record_names)
         self.assertIn("layout-context|", canonical)
         self.assertNotEqual(GENERATOR.compute_bridge_abi_hash(protos, records), 0)

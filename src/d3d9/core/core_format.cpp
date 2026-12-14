@@ -1,8 +1,11 @@
 #include "core_private.hpp"
 #include "dxmt9/core.hpp"
+#include "config/runtime_config.hpp"
+#include "log/log.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -518,9 +521,9 @@ std::vector<DisplayMode> makeAdapterModes(Format format, const BackendLimits& li
     return {};
   }
 
-  constexpr std::array<std::pair<u32, u32>, 5> kCommonModes = {
+  constexpr std::array<std::pair<u32, u32>, 6> kCommonModes = {
       std::pair{640u, 480u},  std::pair{800u, 600u},   std::pair{1024u, 768u},
-      std::pair{1280u, 720u}, std::pair{1920u, 1080u},
+      std::pair{1280u, 720u}, std::pair{1366u, 768u},  std::pair{1920u, 1080u},
   };
 
   std::vector<DisplayMode> modes;
@@ -531,6 +534,60 @@ std::vector<DisplayMode> makeAdapterModes(Format format, const BackendLimits& li
     modes.push_back({width, height, 60, format});
   }
   return modes;
+}
+
+std::vector<DisplayMode> filterModesByAspectRatio(const std::vector<DisplayMode>& modes,
+                                                  std::string_view ratioSpec,
+                                                  const DisplayMode& desktopFallback) {
+  if (ratioSpec.empty() || modes.empty()) {
+    return modes;
+  }
+  const auto ratio = util::parseAspectRatio(ratioSpec);
+  if (!ratio || !ratio->valid()) {
+    util::logf(util::LogLevel::Warn, "dxmt9-factory",
+               "ignoring invalid d3d9.forceAspectRatio '%.*s'",
+               static_cast<int>(ratioSpec.size()), ratioSpec.data());
+    return modes;
+  }
+  const double target = static_cast<double>(ratio->width) / static_cast<double>(ratio->height);
+  std::vector<DisplayMode> filtered;
+  filtered.reserve(modes.size());
+  for (const auto& mode : modes) {
+    if (mode.height == 0u) {
+      continue;
+    }
+    const double actual = static_cast<double>(mode.width) / static_cast<double>(mode.height);
+    if (std::abs(actual - target) <= 0.025) {
+      filtered.push_back(mode);
+    }
+  }
+  if (filtered.empty()) {
+    return {desktopFallback};
+  }
+  return filtered;
+}
+
+void applyShaderModelCap(DeviceCaps& caps, std::uint8_t shaderModel) noexcept {
+  switch (shaderModel) {
+    case 0u:
+      caps.vertexShaderVersion = 0u;
+      caps.pixelShaderVersion = 0u;
+      caps.vs20Caps = 0u;
+      caps.ps20Caps = 0u;
+      break;
+    case 1u:
+      caps.vertexShaderVersion = 0xfffe0101u;
+      caps.pixelShaderVersion = 0xffff0104u;
+      caps.vs20Caps = 0u;
+      caps.ps20Caps = 0u;
+      break;
+    case 2u:
+      caps.vertexShaderVersion = 0xfffe0200u;
+      caps.pixelShaderVersion = 0xffff0200u;
+      break;
+    default:
+      break;
+  }
 }
 
 // hashBytes / hashString moved to src/util/util_hash.cpp so the ELF
@@ -625,6 +682,7 @@ DeviceCaps makeDefaultCaps(const BackendLimits& limits) {
   caps.maxPShaderInstructionsExecuted = 65535;
   caps.maxVertexShader30InstructionSlots = 512;
   caps.maxPixelShader30InstructionSlots = 512;
+  applyShaderModelCap(caps, util::runtimeConfig().shaderModel);
   return caps;
 }
 

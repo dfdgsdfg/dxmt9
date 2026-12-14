@@ -6,6 +6,7 @@
 
 #include "dxmt9_presenter.hpp"
 #include "dxmt9/assert.hpp"
+#include "dxmt9_version.generated.h"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
@@ -14,6 +15,7 @@
 #include "tracing/dxmt9_trace_bindings.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +23,7 @@
 #include <cstring>
 #include <memory>
 #include <sstream>
+#include <thread>
 
 namespace dxmt9 {
 
@@ -93,18 +96,6 @@ double presentRefreshHz() {
     return end != env.c_str() && parsed > 0.0 ? parsed : queryMainDisplayRefreshHz();
   }();
   return value;
-}
-
-double minimumPresentDuration(core::PresentInterval interval) {
-  switch (interval) {
-    case core::PresentInterval::Two:
-      return 2.0 / presentRefreshHz();
-    case core::PresentInterval::Default:
-      return 1.0 / presentRefreshHz();
-    case core::PresentInterval::Immediate:
-      return 0.0;
-  }
-  return 0.0;
 }
 
 bool sameLayerProps(const metal_base::LayerProps& a, const metal_base::LayerProps& b) {
@@ -264,6 +255,11 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t pr
       policy_(resolveAcquirePolicyFromEnv()),
       archive_(archive) {
   if (tracing::session_configured()) tracing::register_owner(this);
+  if (acquisition_.valid()) {
+    const auto& cfg = util::runtimeConfig();
+    hud_.initialize(cfg.hud, static_cast<util::HudDetailMode>(cfg.hudDetail), DXMT9_VERSION_STR,
+                    util::getenvFlagDefault("DXMT9_SHADER_AIR_BACKEND", true), false);
+  }
 }
 
 Presenter::Presenter(metal_base::MtlDeviceRef device, std::shared_ptr<PresentOutput> output,
@@ -273,6 +269,7 @@ Presenter::Presenter(metal_base::MtlDeviceRef device, std::shared_ptr<PresentOut
 }
 
 Presenter::~Presenter() {
+  hud_.shutdown();
   if (reusablePresentPassDesc4_) {
     reusablePresentPassDesc4_.reset();
   }
@@ -338,10 +335,8 @@ void Presenter::configureLayer(const AcquireParams& params) {
   props.drawable_height = std::max(1u, params.height);
   // Match upstream dxmt: keep CAMetalLayer out of present pacing by
   // default, and let the D3D9/queue layer own latency boundaries.
-  // DXMT9_DISABLE_VSYNC=1 forces the layer path off independently of the
-  // env-var that controls the layer-side opt-in.
-  props.display_sync_enabled =
-      !disableVsyncEnv() && layerDisplaySyncEnabled() && params.displaySyncEnabled;
+  // Effective displaySyncEnabled is already resolved by resolvePresentPacing().
+  props.display_sync_enabled = params.displaySyncEnabled;
   props.contents_scale = params.contentsScale;
   const auto maxDrawableCount = std::clamp<uint32_t>(params.maxDrawableCount, 1u, 3u);
   if (!cachedLayerPropsValid_ || !sameLayerProps(cachedLayerProps_, props) ||
@@ -511,6 +506,22 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       info.normalized_coords = true;
       info.support_argument_buffers = true;
       sampler_ = metal_direct::newSamplerStateDirect(device_, info);
+    }
+
+    if (!output_ && params.cpuFramePeriodNs > 0u) {
+      const auto nowTp = std::chrono::steady_clock::now();
+      const auto nowNs = static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(nowTp.time_since_epoch()).count());
+      const std::uint64_t deadlineNs =
+          nextFrameDeadlineNs(lastPresentSteadyNs_, nowNs, params.cpuFramePeriodNs);
+      if (deadlineNs > nowNs) {
+        std::this_thread::sleep_until(
+            std::chrono::steady_clock::time_point(std::chrono::nanoseconds(deadlineNs)));
+      }
+      lastPresentSteadyNs_ = static_cast<std::uint64_t>(
+          std::chrono::duration_cast<std::chrono::nanoseconds>(
+              std::chrono::steady_clock::now().time_since_epoch())
+              .count());
     }
 
     presentimpl::traceEvent("nextDrawable.begin", params.seqId, hwnd_);
@@ -777,6 +788,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     }
 
     result.encoded = true;
+    hud_.tickPresent();
     if (!output_ && policy_ == AcquirePolicy::PreAcquire) {
       preAcquireNextDrawable(params.seqId + 1u);
     }
@@ -838,16 +850,19 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
   }
   const bool opaqueAlpha = source->desc.format == core::Format::X8R8G8B8 ||
                            source->desc.format == core::Format::X8B8G8R8;
+  const auto& cfg = util::runtimeConfig();
+  const auto pacing = resolvePresentPacing(
+      present.interval, cfg.presentInterval, disableVsyncEnv(), layerDisplaySyncEnabled(),
+      cfg.maxFrameRate, static_cast<util::FrameLimiterMode>(cfg.frameLimiterMode),
+      presentRefreshHz());
   Presenter::EncodeParams params{};
   params.source = metal_base::MtlTextureRef{sourceTextureHandle};
   params.width = present.width;
   params.height = present.height;
-  params.displaySyncEnabled = present.displaySyncEnabled;
+  params.displaySyncEnabled = pacing.displaySyncEnabled;
   params.contentsScale = 1.0;
-  params.minimumPresentDuration =
-      !disableVsyncEnv() && !layerDisplaySyncEnabled() && present.displaySyncEnabled
-          ? minimumPresentDuration(present.interval)
-          : 0.0;
+  params.minimumPresentDuration = pacing.minimumPresentDurationSec;
+  params.cpuFramePeriodNs = pacing.cpuFramePeriodNs;
   params.maxDrawableCount = kDefaultMetalDrawableCount;
   params.opaqueAlpha = opaqueAlpha;
   params.seqId = seqId;

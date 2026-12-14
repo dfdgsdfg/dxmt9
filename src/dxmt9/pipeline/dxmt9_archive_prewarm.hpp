@@ -301,4 +301,17 @@ bool shouldMilestoneSave(const MilestoneState& state,
 int acquireArchiveWriteLock(const std::string& path);
 void releaseArchiveWriteLock(int fd);
 
+// R-BACK-3.25 — cold startup shader cache clearing before prewarm/load.
+// Unlinks only dxmt9-owned shader archive artifacts (`dxmt9-shaders-v*
+// .metallib-archive*`) under `archivePath`'s parent directory unless another
+// process holds the archive flock.
+struct ClearCacheResult {
+  bool attempted = false;
+  bool contended = false;
+  std::uint32_t filesRemoved = 0;
+  std::uint64_t bytesFreed = 0;
+};
+
+ClearCacheResult clearShaderArchiveCache(const std::string& archivePath);
+
 }  // namespace dxmt9::archive_prewarm

@@ -99,6 +99,7 @@ dxmt9_runtime_srcs = files(
   'pipeline/dxmt9_pipeline_key.cpp',
   'pipeline/dxmt9_pipeline_state_cache.mm',
   'pipeline/dxmt9_shader_archive.mm',
+  'present/dxmt9_hud.mm',
   'present/dxmt9_presenter.mm',
   'present/dxmt9_presenter_macdrv.mm',
   'perf/dxmt9_capture.cpp',

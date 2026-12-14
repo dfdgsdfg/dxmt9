@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -723,6 +724,76 @@ void releaseArchiveWriteLock(int fd) {
   }
   ::flock(fd, LOCK_UN);
   ::close(fd);
+}
+
+ClearCacheResult clearShaderArchiveCache(const std::string& archivePath) {
+  ClearCacheResult result{};
+  if (archivePath.empty()) {
+    return result;
+  }
+  result.attempted = true;
+
+  std::error_code ec;
+  const std::filesystem::path target(archivePath);
+  const std::filesystem::path dir = target.parent_path();
+  if (dir.empty() || !std::filesystem::is_directory(dir, ec) || ec) {
+    return result;
+  }
+
+  // Acquire a non-blocking exclusive lock on the base archive file when it
+  // exists so we never delete an archive another live process is reading/writing.
+  int lockFd = -1;
+  if (std::filesystem::exists(target, ec) && !ec) {
+    lockFd = ::open(archivePath.c_str(), O_RDONLY | O_CLOEXEC);
+    if (lockFd >= 0) {
+      if (::flock(lockFd, LOCK_EX | LOCK_NB) != 0) {
+        const int err = errno;
+        ::close(lockFd);
+        if (err == EWOULDBLOCK) {
+          result.contended = true;
+          util::logf(util::LogLevel::Warn, "dxmt9-archive",
+                     "shader cache clear skipped: archive lock busy for \"%s\"; "
+                     "falling back to compile-only",
+                     archivePath.c_str());
+          return result;
+        }
+        lockFd = -1;
+      }
+    }
+  }
+
+  for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (ec) {
+      break;
+    }
+    if (!entry.is_regular_file(ec) || ec) {
+      continue;
+    }
+    const std::string name = entry.path().filename().string();
+    if (!name.starts_with("dxmt9-shaders-v") ||
+        name.find(".metallib-archive") == std::string::npos) {
+      continue;
+    }
+    std::uint64_t bytes = entry.file_size(ec);
+    if (ec) {
+      bytes = 0;
+      ec.clear();
+    }
+    if (::unlink(entry.path().c_str()) == 0) {
+      ++result.filesRemoved;
+      result.bytesFreed += bytes;
+    }
+  }
+
+  if (lockFd >= 0) {
+    ::flock(lockFd, LOCK_UN);
+    ::close(lockFd);
+  }
+  util::logf(util::LogLevel::Info, "dxmt9-archive",
+             "shader cache cleared in \"%s\": removed=%u freed_bytes=%llu",
+             dir.string().c_str(), static_cast<unsigned>(result.filesRemoved),
+             static_cast<unsigned long long>(result.bytesFreed));
+  return result;
 }
 
 }  // namespace dxmt9::archive_prewarm

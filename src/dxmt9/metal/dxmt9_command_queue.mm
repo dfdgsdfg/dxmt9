@@ -15,6 +15,7 @@
 #include "metal_base/dxmt9_metal_labels.hpp"
 #include "dxmt9/assert.hpp"
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 #include <algorithm>
 #include <chrono>
@@ -33,6 +34,17 @@ std::uint32_t vsyncOffDefaultFrameLatency() noexcept {
   }();
   return value;
 }
+std::string resolveInitialArchivePath(metal_base::MtlDeviceRef device,
+                                    archive_prewarm::Mode mode) {
+  std::string path = archive_prewarm::resolveArchivePath(device, mode);
+  if (!path.empty() && util::runtimeConfig().clearShaderCache) {
+    const auto res = archive_prewarm::clearShaderArchiveCache(path);
+    if (res.contended) {
+      return {};
+    }
+  }
+  return path;
+}
 }  // namespace
 CommandQueue::CommandQueue(core::BackendLimits limits)
     : CommandQueue(metal_base::MtlDeviceRef{kNullObjHandle}, limits) {}
@@ -43,14 +55,18 @@ CommandQueue::CommandQueue(metal_base::MtlDeviceRef device, core::BackendLimits 
       limits_(limits),
       shaderArchive_(archive_prewarm::resolveMode() == archive_prewarm::Mode::Full
                          ? shaders::Archive()
-                         : shaders::Archive(device, archive_prewarm::resolveArchivePath(
+                         : shaders::Archive(device, resolveInitialArchivePath(
                                                         device, archive_prewarm::resolveMode()))) {
   if (!device_) return;
   const auto mode = archive_prewarm::resolveMode();
-  if (mode == archive_prewarm::Mode::Full)
-    shaderArchive_.beginAsyncFullLoad(device, archive_prewarm::resolveArchivePath(device, mode));
-  else
+  if (mode == archive_prewarm::Mode::Full) {
+    std::string fullPath = resolveInitialArchivePath(device, mode);
+    if (!fullPath.empty()) {
+      shaderArchive_.beginAsyncFullLoad(device, std::move(fullPath));
+    }
+  } else {
     archive_prewarm::run(device, shaderArchive_.path(), mode);
+  }
   if (!pipeline::shaderSourceDebugEnvIsDefault()) shaderArchive_.poisonSave();
   id<MTLDevice> mtlDev = metal_direct::mtlDevice(device_);
   residencySet_.init(device_);

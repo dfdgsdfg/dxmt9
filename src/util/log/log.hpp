@@ -3,6 +3,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace dxmt9::util {
 
@@ -15,6 +16,9 @@ enum class LogLevel : std::uint32_t {
   None = 5,
 };
 
+void setLogExecutableBaseName(std::string_view name) noexcept;
+std::string resolveLogFileTarget(std::string_view configuredPath, std::string_view exeStem,
+                                 bool pathIsExistingDir, bool pathIsExistingFile);
 LogLevel configuredLogLevel();
 bool shouldLog(LogLevel level);
 void logLine(LogLevel level, const char* tag, const std::string& line);

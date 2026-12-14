@@ -5,6 +5,7 @@
 
 #include "metal/dxmt9_device.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 #include "util_string.hpp"
 
@@ -87,6 +88,41 @@ bool supportedPalettizedTextureQuery(uint32_t d3dFmt, uint32_t usage, uint32_t r
 }
 
 }  // namespace
+
+extern "C" int32_t dxmt9c_set_runtime_config(const D9CRuntimeConfig* config) {
+  if (!config || config->structSize != sizeof(D9CRuntimeConfig)) {
+    return -1;
+  }
+  dxmt9::util::RuntimeConfig resolved{};
+  resolved.structSize = sizeof(dxmt9::util::RuntimeConfig);
+  resolved.presentInterval = config->presentInterval;
+  resolved.maxFrameRate = config->maxFrameRate;
+  resolved.frameLimiterMode = config->frameLimiterMode;
+  resolved.maxFrameLatency = config->maxFrameLatency;
+  resolved.handleAltTab = config->handleAltTab != 0u;
+  resolved.hud = config->hud != 0u;
+  resolved.hudDetail = config->hudDetail;
+  resolved.customVendorId = config->customVendorId;
+  resolved.customDeviceId = config->customDeviceId;
+  resolved.hasCustomVendorId = config->hasCustomVendorId != 0u;
+  resolved.hasCustomDeviceId = config->hasCustomDeviceId != 0u;
+  resolved.hideNvidiaGpu = config->hideNvidiaGpu != 0u;
+  resolved.hideAmdGpu = config->hideAmdGpu != 0u;
+  resolved.hideIntelGpu = config->hideIntelGpu != 0u;
+  resolved.maxAvailableMemoryMiB = config->maxAvailableMemoryMiB;
+  resolved.shaderModel = config->shaderModel;
+  resolved.dpiAware = config->dpiAware != 0u;
+  resolved.deferSurfaceCreation = config->deferSurfaceCreation != 0u;
+  resolved.clearShaderCache = config->clearShaderCache != 0u;
+  std::memcpy(resolved.customDeviceDesc, config->customDeviceDesc,
+              sizeof(resolved.customDeviceDesc) - 1u);
+  std::memcpy(resolved.customDriver, config->customDriver, sizeof(resolved.customDriver) - 1u);
+  std::memcpy(resolved.forceAspectRatio, config->forceAspectRatio,
+              sizeof(resolved.forceAspectRatio) - 1u);
+  std::memcpy(resolved.exeBasename, config->exeBasename, sizeof(resolved.exeBasename) - 1u);
+  dxmt9::util::setProcessRuntimeConfig(resolved);
+  return 0;
+}
 
 extern "C" D9CFactory* dxmt9c_factory_create(void) {
   dxmt9DebugLog("factory_create begin");
