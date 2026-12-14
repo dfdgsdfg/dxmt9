@@ -602,6 +602,9 @@ VmResult evalSsaIrVm(const IrModule& mod, const std::map<u32, std::array<float, 
                     case UnaryKind::Rsq:
                       out.f[c] = 1.0f / std::sqrt(x);
                       break;
+                    case UnaryKind::Sqrt:
+                      out.f[c] = std::sqrt(x);
+                      break;
                     case UnaryKind::Exp2:
                       out.f[c] = std::exp2(x);
                       break;

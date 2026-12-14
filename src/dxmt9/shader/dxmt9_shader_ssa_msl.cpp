@@ -316,6 +316,9 @@ std::string emitSsaIrToMsl(const IrModule& mod, const MslEmitOptions& opts) {
                 case UnaryKind::Rsq:
                   expr = "rsqrt(" + s + ")";
                   break;
+                case UnaryKind::Sqrt:
+                  expr = "sqrt(" + s + ")";
+                  break;
                 case UnaryKind::Exp2:
                   expr = "exp2(" + s + ")";
                   break;

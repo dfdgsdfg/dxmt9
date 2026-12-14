@@ -143,6 +143,8 @@ std::string emitPixelInputExpr(const IrModule& mod, const IrAbiContract& abi,
       return "float4(in.position.xy - float2(0.5f), in.position.zw)";
     case InputSemantic::VFace:
       return "float4(frontFacing ? 1.0f : -1.0f)";
+    case InputSemantic::PointCoord:
+      return "dxmt9_pointCoord";
     case InputSemantic::Fog:
       return abi.vsOutLayout.fogFactor ? "float4(in.fogFactor)" : "float4(1.0f)";
     case InputSemantic::PointSize:
@@ -206,6 +208,10 @@ std::string emitRuntimeUniformExpr(const IrAbiContract& abi, const LoadRuntimeUn
       return vsConstsPrefix + "pointSizeMin";
     case RuntimeUniformField::ProgVsPointSizeMax:
       return vsConstsPrefix + "pointSizeMax";
+    case RuntimeUniformField::FfpPsTextureFactor:
+      return psConstsPrefix + "textureFactor";
+    case RuntimeUniformField::FfpPsStageConstant:
+      return psConstsPrefix + "stageConstants[" + std::to_string(u.index) + "]";
     case RuntimeUniformField::FfpPsBumpEnvMat:
       return psConstsPrefix + "bumpEnvMat[" + std::to_string(u.index) + "]";
     case RuntimeUniformField::FfpPsBumpEnvLum:
@@ -896,6 +902,9 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                   break;
                 case UnaryKind::Rsq:
                   expr = "rsqrt(" + s + ")";
+                  break;
+                case UnaryKind::Sqrt:
+                  expr = "sqrt(" + s + ")";
                   break;
                 case UnaryKind::Exp2:
                   expr = "exp2(" + s + ")";

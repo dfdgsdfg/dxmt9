@@ -1,5 +1,7 @@
 #pragma once
 
+#include "metal_base/dxmt9_objc_handle.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -26,16 +28,19 @@ struct MslShaderPair {
   std::size_t totalBytes() const noexcept { return vertexSource.size() + fragmentSource.size(); }
 };
 
+struct AirStageArtifact {
+  std::vector<std::uint8_t> metallibBytes{};
+  metal_base::MtlLibraryHandle preloadedLibrary{};
+  std::uint64_t hash = 0;
+  std::size_t byteSize = 0;
+};
+
 struct AirShaderPair {
-  std::vector<std::uint8_t> vertexMetallib;
-  std::vector<std::uint8_t> fragmentMetallib;
-  std::uint64_t vertexHash = 0;
-  std::uint64_t fragmentHash = 0;
+  AirStageArtifact vertex{};
+  AirStageArtifact fragment{};
   bool fragmentlessDepthOnly = false;
 
-  std::size_t totalBytes() const noexcept {
-    return vertexMetallib.size() + fragmentMetallib.size();
-  }
+  std::size_t totalBytes() const noexcept { return vertex.byteSize + fragment.byteSize; }
 };
 
 using CompiledDrawShaderArtifact = std::variant<MslShaderPair, AirShaderPair>;

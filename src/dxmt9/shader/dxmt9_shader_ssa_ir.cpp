@@ -1014,6 +1014,8 @@ VerifyResult verifyIr(const IrModule& mod) {
                 ValueType expected = ValueType::f32Ty(4u);
                 switch (p.field) {
                   case RuntimeUniformField::RawFloat4:
+                  case RuntimeUniformField::FfpPsTextureFactor:
+                  case RuntimeUniformField::FfpPsStageConstant:
                   case RuntimeUniformField::FfpPsBumpEnvMat:
                   case RuntimeUniformField::FfpPsBumpEnvLum:
                   case RuntimeUniformField::ProgVsClipPlanes:
@@ -1036,6 +1038,7 @@ VerifyResult verifyIr(const IrModule& mod) {
                   case RuntimeUniformField::DrawVolatileVertexBaseIndex:
                     expected = ValueType::i32Ty(1u);
                     break;
+                  case RuntimeUniformField::FfpVsScalarU32:
                   case RuntimeUniformField::ProgVsClipPlaneMask:
                   case RuntimeUniformField::FfpPsFogMode:
                   case RuntimeUniformField::FfpPsFogSource:

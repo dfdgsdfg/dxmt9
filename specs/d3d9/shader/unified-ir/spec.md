@@ -72,32 +72,24 @@ Every `IrModule` carries an optional (populated after `lowerRuntimeAbi`)
 
 - **`BindingMode`**:
   - `DirectSlots`: direct stage buffer/texture/sampler bindings on Metal 4
-    `MTL4ArgumentTable`, including direct 8×32 VS float constant banks at
-    `[[buffer(21..28)]]` (omitting unused `buffer(0)` when no runtime integer
+    `MTL4ArgumentTable`, including direct 11-bank VS float constant banks
+    (Bank 0 split into four 8-vec4 sub-banks + Banks 1–7) and direct PS float
+    constant banks (omitting unused `buffer(0)` when no runtime integer
     constants are read).
-  - `ArgbufHybrid`: opt-in legacy `ArgbufLayout` bound at `buffer(30)` using `[[id(0..3)]]`
-    scalar/constant entries and `vsBank0..7` at `kArgbufVsBankBaseId`, with
-    explicit per-bank `c[idx]` slice resolution (`uint32_t` bank + index).
-  - `ArgbufResourceArray`: extends `ArgbufHybrid` with indexed `textures` and
-    `samplers` arrays inside `ArgbufLayout` for draw-time texture/sampler access.
 - **`VertexFetchMode`**:
   - `StageIn`: typed `[[stage_in]]` attribute inputs ordered by `vertexDescriptor`.
   - `RawBufferPull`: direct pull from vertex buffers + `DrawVolatile` at
-    `buffer(1)` using vertex/instance IDs and stream stride/offset descriptors.
+    `buffer(5)` using vertex/instance IDs and stream stride/offset descriptors.
 - **`FunctionConstantId`** (`[[function_constant(N)]]`, `useFunctionConstants`):
-  - `kFcX8Mask = 0` (`uint dxmt9_fc_x8_mask`: runtime X8/X8L8 alpha-one bitmask)
-  - `kFcAlphaTest = 1` (`uint dxmt9_fc_alpha_test`: `0=off`, `2..7=D3DCMPFUNC`, `8=dynamic`)
-  - `kFcFog = 2` (`uint dxmt9_fc_fog`: `0=off`, `1..3=table linear/exp/exp2`, `4=vertex`, `5=dynamic`)
+  - `AlphaTestEnable = 1` (`uint dxmt9_fc_alpha_test`: `0=off`, `2..7=D3DCMPFUNC`, `8=dynamic`)
+  - `FogEnable = 2` (`uint dxmt9_fc_fog`: `0=off`, `1..3=table linear/exp/exp2`, `4=vertex`, `5=dynamic`)
+  - Emitted natively in both `emitRuntimeMsl` and `emitSsaIrToMetallib` (`.metallib` `CNST` tag + `!air.function_constants` + `air.fc_initializer` globals) so all alphaTest/fog PSO variants share one cached AIR `MTLLibrary`.
 - **Canonical Metal Buffer Slots**:
   - `buffer(0..3)`: primary constant/fixup buffers (`VsConsts`, `PsConsts`,
-    `FfpVsConsts`, `ProgVsFixupConsts`, `ArgbufLayout` scalars as configured)
-  - `buffer(1)`: `DrawVolatile` (VS raw vertex pull / instance metadata)
+    `FfpVsConsts` 2640 B 16-byte padded, `ProgVsFixupConsts`, `FfpPsConsts`)
   - `buffer(4)`: `SamplerLodBias` (per-sampler `float` LOD bias table when non-zero)
-  - `buffer(5)`: `FsVolatile` (fragment runtime alpha-ref, fog color/params,
-    `x8AlphaOneTextureMask`, multisample mask fallback when function constants
-    are disabled or dynamic)
-  - `buffer(21..28)`: Direct 8×32 VS float constant banks (`vsBank0..vsBank7`) under `DirectSlots`
-  - `buffer(30)`: `ArgbufLayout` root argument buffer (opt-in legacy mode)
+  - `buffer(5)`: `DrawVolatile` (VS raw vertex pull / instance metadata) / `FsVolatile` (fragment runtime alpha-ref, alpha-test fallback, sample mask, bool mask)
+  - `buffer(21..28)` / `buffer(6..12)`: Direct VS/PS float constant banks under `DirectSlots`
 - **Pipeline / Output Modifiers captured in `IrAbiContract`**:
   - `clipPlaneMask` (bitmask of active user clip planes `0..5`)
   - `vsOutLayout` (trimmed VS output varying bitmask / register map)
@@ -267,15 +259,21 @@ pure IR->IR pass invoked **after** `verifyIr()` + `optimizeSsaIr()` and
 
 ### 4.2 `emitSsaIrToMetallib(const IrModule&)`
 
-- Consumes the exact same post-ABI verified `IrModule`.
-- Must encode every `IrAbiContract` feature identically (or return an explicit,
-  structured `FallbackReason` diagnostic before emitting bitcode—silent semantic
-  divergence is forbidden).
-- Function constants `[[function_constant(0..2)]]`, `buffer(30)` `ArgbufLayout`
-  address spaces/alignment, `fetch4` (`gather`), `[[clip_distance]]`,
-  `[[sample_mask]]`, two-pass `Phi` loop backedges, and `half4` vs `float4`
-  outputs must pass `MTLDevice` library load + specialization constant tests
-  as well as Metal validation.
+- Consumes the exact same post-ABI verified `IrModule`, covering both D3D9 bytecode
+  (`lowerD3dbcToSsaIr` + `lowerRuntimeAbi`) and Fixed-Function Pipeline stages
+  (`lowerFfpVertexToSsaIr` / `lowerFfpPixelToSsaIr` in `dxmt9_ffp_ir_lower.cpp`,
+  including hybrid bytecode↔FFP pairs).
+- Pipeline cache dispatches through the closed `CompiledDrawShaderArtifact =
+  std::variant<MslShaderPair, AirShaderPair>` ADT (`dxmt9_shader_backend_adt.hpp`),
+  backed by bounded O(1) LRU stage caches (`LruMap` in `dxmt9_lru_cache.hpp`) for
+  optimized IR, AIR stage entries, and loaded `MTLLibrary` handles.
+- Rolling `.delta.0..3` Metal 4 archives compact automatically via
+  `MTL4Compiler + lookupArchives` into an atomic `.tmp.<pid>` + `rename()` base
+  promotion guarded by `shouldCommitCompactedBase` (`ArchiveCompactionSafety.tla`).
+- Function constants `[[function_constant(1..2)]]`, `fetch4` (`gather`),
+  `[[clip_distance]]`, `[[sample_mask]]`, `[[point_coord]]`, two-pass `Phi` loop
+  backedges, and `half4` vs `float4` outputs must pass `MTLDevice` library load +
+  specialization constant tests as well as Metal validation.
 
 ### 4.3 Cache Isolation & Fail-Closed Diagnostics
 

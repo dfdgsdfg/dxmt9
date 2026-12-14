@@ -525,6 +525,35 @@ bool shouldDemoteForSize(std::uint64_t archiveBytes, std::uint64_t maxPrewarmByt
   return archiveBytes > maxPrewarmBytes;
 }
 
+bool shouldEnableSessionCompaction(const CompactionTriggerInput& input) noexcept {
+  if (input.explicitRequest) {
+    return true;
+  }
+  if (input.populatedDeltaSlots >= kMaxDeltaArchiveSlots && input.totalDeltaBytes > 0u) {
+    return true;
+  }
+  if (input.baseBytes > 0u && input.totalDeltaBytes >= input.baseBytes) {
+    return true;
+  }
+  return false;
+}
+
+bool shouldCommitCompactedBase(const CompactionCommitInput& input) noexcept {
+  return input.compactionSessionActive && input.capturedPipelines > 0u &&
+         input.capturedPipelines >= input.minCapturedForCommit;
+}
+
+std::uint64_t totalArchiveSetBytes(const std::string& basePath) noexcept {
+  if (basePath.empty()) {
+    return 0u;
+  }
+  std::uint64_t total = fileSize(basePath);
+  for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
+    total += fileSize(basePath + ".delta." + std::to_string(slot));
+  }
+  return total;
+}
+
 // ---------------------------------------------------------------------
 // R-BACK-3.9 — async load orchestration + backfill queue. Process-scoped
 // (see the header comment on archiveLoadInFlight()).
@@ -613,7 +642,7 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
   }
 
   const auto maxPrewarmBytes = resolveMaxPrewarmBytes();
-  const auto sizeBytes = fileSize(archivePath);
+  const auto sizeBytes = totalArchiveSetBytes(archivePath);
   if (shouldDemoteForSize(sizeBytes, maxPrewarmBytes)) {
     // Demotion is cheap (a stat() the caller already paid for) — no
     // thread needed. Skip the deserialize entirely; the same path stays
@@ -790,8 +819,8 @@ ClearCacheResult clearShaderArchiveCache(const std::string& archivePath) {
     ::close(lockFd);
   }
   util::logf(util::LogLevel::Info, "dxmt9-archive",
-             "shader cache cleared in \"%s\": removed=%u freed_bytes=%llu",
-             dir.string().c_str(), static_cast<unsigned>(result.filesRemoved),
+             "shader cache cleared in \"%s\": removed=%u freed_bytes=%llu", dir.string().c_str(),
+             static_cast<unsigned>(result.filesRemoved),
              static_cast<unsigned long long>(result.bytesFreed));
   return result;
 }

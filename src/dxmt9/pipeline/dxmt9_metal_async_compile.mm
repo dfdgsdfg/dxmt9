@@ -2,12 +2,18 @@
 #import <Metal/Metal.h>
 
 #include "dxmt9_metal_async_compile.hpp"
+#include "dxmt9_archive_prewarm.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "dxmt9_shader_compile_profile.hpp"
 #include "config/config.hpp"
 #include "log/log.hpp"
 
+#include <atomic>
+#include <cerrno>
 #include <condition_variable>
+#include <cstdio>
+#include <fcntl.h>
+#include <sys/clonefile.h>
 #include <cstdlib>
 #include <cstring>
 #include <dispatch/dispatch.h>
@@ -119,6 +125,8 @@ struct API_AVAILABLE(macos(26.0)) Metal4CompilerBundle {
   metal_direct::ScopedObjC<id<MTL4PipelineDataSetSerializer>> serializer;
   metal_direct::ScopedObjC<id<MTLLibrary>> noopFsLibrary;
   SerializerGate serializerGate;
+  std::atomic<std::uint64_t> capturedPipelines{0u};
+  std::unordered_map<std::string, std::uint64_t> flushedPathsCaptured{};
 };
 
 API_AVAILABLE(macos(26.0))
@@ -181,7 +189,12 @@ Metal4CompilerBundle* getOrCreateMetal4CompilerBundle(id<MTLDevice> mtlDevice) {
 // `path + ".delta.0"` .. `".delta.3"`.
 // Multi-gen deltas prevent a warm run with 1-2 late misses from clobbering
 // prior warm sessions' delta archives.
-constexpr std::uint32_t kMaxDeltaArchiveSlots = 4u;
+constexpr std::uint32_t kMaxDeltaArchiveSlots = archive_prewarm::kMaxDeltaArchiveSlots;
+
+struct API_AVAILABLE(macos(26.0)) ArchiveDeltaState {
+  std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> deltas;
+  bool compactionActive = false;
+};
 
 API_AVAILABLE(macos(26.0))
 std::mutex& deltaArchiveMutex() {
@@ -190,10 +203,8 @@ std::mutex& deltaArchiveMutex() {
 }
 
 API_AVAILABLE(macos(26.0))
-std::unordered_map<const void*, std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>>>&
-deltaArchiveMap() {
-  static std::unordered_map<const void*, std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>>>
-      map;
+std::unordered_map<const void*, ArchiveDeltaState>& deltaArchiveMap() {
+  static std::unordered_map<const void*, ArchiveDeltaState> map;
   return map;
 }
 
@@ -201,14 +212,38 @@ std::string deltaSlotPath(const std::string& basePath, std::uint32_t slot) {
   return basePath + ".delta." + std::to_string(slot);
 }
 
+std::uint64_t regularFileSize(const std::string& path) noexcept {
+  if (path.empty()) return 0u;
+  struct stat st{};
+  if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+    return 0u;
+  }
+  return static_cast<std::uint64_t>(st.st_size);
+}
+
+struct SessionDeltaChoiceState {
+  std::mutex mutex;
+  std::unordered_map<std::string, std::string> chosenPaths;
+};
+
+SessionDeltaChoiceState& sessionDeltaChoiceState() {
+  static SessionDeltaChoiceState state;
+  return state;
+}
+
+void clearSessionDeltaChoice(const std::string& basePath) {
+  auto& state = sessionDeltaChoiceState();
+  std::lock_guard lock(state.mutex);
+  state.chosenPaths.erase(basePath);
+}
+
 // Picks one delta slot per (process, basePath) so milestone saves and shutdown
 // save within the same session update the same slot without overwriting deltas
 // produced by earlier warm sessions.
 std::string sessionDeltaPathFor(const std::string& basePath) {
-  static std::mutex sessionMutex;
-  static std::unordered_map<std::string, std::string> chosenPaths;
-  std::lock_guard lock(sessionMutex);
-  if (auto it = chosenPaths.find(basePath); it != chosenPaths.end()) {
+  auto& state = sessionDeltaChoiceState();
+  std::lock_guard lock(state.mutex);
+  if (auto it = state.chosenPaths.find(basePath); it != state.chosenPaths.end()) {
     return it->second;
   }
   std::uint32_t chosenSlot = 0u;
@@ -229,7 +264,7 @@ std::string sessionDeltaPathFor(const std::string& basePath) {
   }
   (void)foundEmpty;
   std::string result = deltaSlotPath(basePath, chosenSlot);
-  chosenPaths.emplace(basePath, result);
+  state.chosenPaths.emplace(basePath, result);
   return result;
 }
 
@@ -240,13 +275,24 @@ std::vector<id<MTL4Archive>> lookupDeltaArchives(id<MTL4Archive> base) {
   if (auto it = deltaArchiveMap().find(metal_direct::objcConstRawPtr(base));
       it != deltaArchiveMap().end()) {
     std::vector<id<MTL4Archive>> out;
-    out.reserve(it->second.size());
-    for (const auto& entry : it->second) {
+    out.reserve(it->second.deltas.size());
+    for (const auto& entry : it->second.deltas) {
       out.push_back(entry.get());
     }
     return out;
   }
   return {};
+}
+
+API_AVAILABLE(macos(26.0))
+bool isCompactionActiveForBase(id<MTL4Archive> base) {
+  if (!base) return false;
+  std::lock_guard lock(deltaArchiveMutex());
+  if (auto it = deltaArchiveMap().find(metal_direct::objcConstRawPtr(base));
+      it != deltaArchiveMap().end()) {
+    return it->second.compactionActive;
+  }
+  return false;
 }
 
 MTLVertexFormat toMetalVertexFormat(shaders::VertexAttrMetalFormat fmt) noexcept {
@@ -590,8 +636,12 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
         return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::MetalError, code});
       }
       std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> loadedDeltas;
+      std::uint32_t populatedDeltaSlots = 0u;
+      std::uint64_t totalDeltaBytes = 0u;
+      const std::uint64_t baseBytes = regularFileSize(path);
       auto tryLoadDelta = [&](const std::string& deltaPath) {
-        if (!regularFileExists(deltaPath)) return;
+        const std::uint64_t deltaSize = regularFileSize(deltaPath);
+        if (deltaSize == 0u) return;
         NSString* nsDelta = [NSString stringWithUTF8String:deltaPath.c_str()];
         NSURL* deltaUrl = nsDelta ? [NSURL fileURLWithPath:nsDelta] : nil;
         if (!deltaUrl) return;
@@ -600,15 +650,27 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
                                                                     error:&deltaErr]);
         if (delta) {
           loadedDeltas.push_back(std::move(delta));
+          ++populatedDeltaSlots;
+          totalDeltaBytes += deltaSize;
         }
       };
       // Load all multi-generation rolling delta slots.
       for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
         tryLoadDelta(deltaSlotPath(path, slot));
       }
-      if (!loadedDeltas.empty()) {
+      const bool compactionActive =
+          archive_prewarm::shouldEnableSessionCompaction(archive_prewarm::CompactionTriggerInput{
+              .populatedDeltaSlots = populatedDeltaSlots,
+              .totalDeltaBytes = totalDeltaBytes,
+              .baseBytes = baseBytes,
+              .explicitRequest = false,
+          });
+      if (!loadedDeltas.empty() || compactionActive) {
         std::lock_guard lock(deltaArchiveMutex());
-        deltaArchiveMap()[metal_direct::objcConstRawPtr(base)] = std::move(loadedDeltas);
+        ArchiveDeltaState state{};
+        state.deltas = std::move(loadedDeltas);
+        state.compactionActive = compactionActive;
+        deltaArchiveMap()[metal_direct::objcConstRawPtr(base)] = std::move(state);
       }
       return metal_direct::adoptNewRetained<metal_base::MtlArchiveHandle>(base);
     }
@@ -628,11 +690,34 @@ void releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef base) noexcept {
       if (auto it =
               map.find(metal_direct::objcConstRawPtr(metal_direct::objcCast<id>(base.handle)));
           it != map.end()) {
-        toRelease = std::move(it->second);
+        toRelease = std::move(it->second.deltas);
         map.erase(it);
       }
     }
   }
+}
+
+bool isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef base) noexcept {
+  if (!base) {
+    return false;
+  }
+  if (@available(macOS 26.0, *)) {
+    id<MTL4Archive> mtlBase = metal_direct::objcCast<id<MTL4Archive>>(base.handle);
+    return isCompactionActiveForBase(mtlBase);
+  }
+  return false;
+}
+
+std::uint64_t metal4SerializerCapturedCount(metal_base::MtlDeviceRef device) noexcept {
+  if (!device) {
+    return 0u;
+  }
+  if (@available(macOS 26.0, *)) {
+    id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
+    auto* bundle = getOrCreateMetal4CompilerBundle(mtlDevice);
+    return bundle ? bundle->capturedPipelines.load(std::memory_order_acquire) : 0u;
+  }
+  return 0u;
 }
 
 metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
@@ -652,7 +737,11 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
         return {};
       }
 
-      if (archive) {
+      const bool compacting =
+          archive
+              ? isCompactionActiveForBase(metal_direct::objcCast<id<MTL4Archive>>(archive.handle))
+              : false;
+      if (archive && !compacting) {
         if (id<MTLRenderPipelineState> hitPso = tryLookupMetal4Archive(archive, desc.get())) {
           outArchiveHit = true;
           return metal_direct::adoptNewRetained<metal_base::MtlRenderPipelineHandle>(hitPso);
@@ -669,7 +758,9 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
                                                                compilerTaskOptions:taskOpts.get()
                                                                              error:&compileError];
       }
-      if (!compiledPso && compileError) {
+      if (compiledPso) {
+        bundle->capturedPipelines.fetch_add(1u, std::memory_order_release);
+      } else if (compileError) {
         NSString* errDesc = [compileError localizedDescription];
         util::logf(util::LogLevel::Error, "dxmt9-metal4-compiler", "render PSO compile failed: %s",
                    errDesc ? errDesc.UTF8String : "unknown");
@@ -692,30 +783,75 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
       if (!bundle || !bundle->serializer) {
         return std::unexpected(std::string("no MTL4PipelineDataSetSerializer"));
       }
+      static std::atomic<std::uint64_t> sTempSeq{0u};
       const std::string targetPath = writeDelta ? sessionDeltaPathFor(path) : path;
-      NSString* nsPath = [NSString stringWithUTF8String:targetPath.c_str()];
+      const std::string tempPath =
+          targetPath + ".tmp." + std::to_string(::getpid()) + "." +
+          std::to_string(sTempSeq.fetch_add(1u, std::memory_order_relaxed));
+      NSString* nsPath = [NSString stringWithUTF8String:tempPath.c_str()];
       NSURL* nsUrl = nsPath ? [NSURL fileURLWithPath:nsPath] : nil;
       if (!nsUrl) {
         return std::unexpected(std::string("invalid archive URL"));
       }
       NSError* err = nil;
       BOOL ok = NO;
+      bool alreadyFlushedThisSession = false;
+      std::expected<void, std::string> result{};
       {
         SerializerWriteGuard writeGuard(bundle->serializerGate);
+        const std::uint64_t capturedNow = bundle->capturedPipelines.load(std::memory_order_acquire);
+        auto flushedIt = bundle->flushedPathsCaptured.find(targetPath);
+        alreadyFlushedThisSession =
+            (flushedIt != bundle->flushedPathsCaptured.end()) && regularFileExists(targetPath);
+        if (alreadyFlushedThisSession && flushedIt->second == capturedNow) {
+          // Serializer was already flushed to `targetPath` in this session with
+          // no new pipelines compiled since then; target is already up-to-date.
+          return {};
+        }
+        (void)::unlink(tempPath.c_str());
+        if (alreadyFlushedThisSession) {
+          // Preserve earlier flushed entries from this session (e.g. milestone
+          // save -> shutdown save) because MTL4PipelineDataSetSerializer drains
+          // its internal buffer on each flush and merges into an existing file.
+          if (::clonefile(targetPath.c_str(), tempPath.c_str(), 0) != 0) {
+            NSError* copyErr = nil;
+            (void)[[NSFileManager defaultManager]
+                copyItemAtPath:[NSString stringWithUTF8String:targetPath.c_str()]
+                        toPath:nsPath
+                         error:&copyErr];
+          }
+        }
         ok = [bundle->serializer.get() serializeAsArchiveAndFlushToURL:nsUrl error:&err];
-      }
-      if (!ok) {
-        return std::unexpected(err && err.localizedDescription
-                                   ? std::string(err.localizedDescription.UTF8String)
-                                   : std::string("unknown error"));
-      }
-      if (!writeDelta) {
-        // Fresh base archive supersedes any older delta files.
-        for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
-          (void)::unlink(deltaSlotPath(path, slot).c_str());
+        if (!ok) {
+          const std::string errStr = err && err.localizedDescription
+                                         ? std::string(err.localizedDescription.UTF8String)
+                                         : std::string("unknown error");
+          (void)::unlink(tempPath.c_str());
+          if (alreadyFlushedThisSession &&
+              errStr.find("Nothing to serialize") != std::string::npos) {
+            bundle->flushedPathsCaptured[targetPath] = capturedNow;
+            return {};
+          }
+          return std::unexpected(errStr);
+        }
+        if (::rename(tempPath.c_str(), targetPath.c_str()) != 0) {
+          const int savedErrno = errno;
+          (void)::unlink(tempPath.c_str());
+          return std::unexpected(std::string("atomic archive rename failed: ") +
+                                 std::strerror(savedErrno));
+        }
+        bundle->flushedPathsCaptured[targetPath] = capturedNow;
+        if (!writeDelta) {
+          // Fresh base archive supersedes any older delta files.
+          for (std::uint32_t slot = 0u; slot < kMaxDeltaArchiveSlots; ++slot) {
+            const std::string dp = deltaSlotPath(path, slot);
+            (void)::unlink(dp.c_str());
+            bundle->flushedPathsCaptured.erase(dp);
+          }
+          clearSessionDeltaChoice(path);
         }
       }
-      return {};
+      return result;
     }
   }
   return std::unexpected(std::string("Metal 4 unavailable"));

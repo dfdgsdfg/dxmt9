@@ -1,0 +1,1151 @@
+#include "dxmt9_ffp_ir_lower.hpp"
+
+#include "config/config.hpp"
+#include "dxmt9_draw_state.hpp"
+#include "dxmt9_ffp_shaders.hpp"
+#include "dxmt9_shader_sources.hpp"
+#include "perf/dxmt9_debug_trace.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <vector>
+
+namespace dxmt9::ir {
+
+namespace {
+
+using core::FogMode;
+using core::kMaxLights;
+using core::kMaxTextureStages;
+using core::LightType;
+using core::TextureOp;
+using state::FfpVsConsts;
+
+// Compile-time offset checks for FfpVsConsts (16-byte aligned float4 slots).
+static_assert(sizeof(FfpVsConsts) == 2640u && (sizeof(FfpVsConsts) % 16u) == 0u,
+              "FfpVsConsts must be 16-byte padded for Direct AIR float4 GEP");
+static_assert(offsetof(FfpVsConsts, ffpWorldViewProj) % 16u == 0u);
+static_assert(offsetof(FfpVsConsts, ffpWorldView) % 16u == 0u);
+static_assert(offsetof(FfpVsConsts, ffpNormalMatrix) % 16u == 0u);
+static_assert(offsetof(FfpVsConsts, materialEmissive) % 16u == 0u);
+static_assert(offsetof(FfpVsConsts, lightDiffuse) % 16u == 0u);
+static_assert(offsetof(FfpVsConsts, ffpBlendWorldViewProj) % 16u == 0u);
+static_assert(offsetof(FfpVsConsts, ffpTextureTransforms) % 16u == 0u);
+static_assert(offsetof(FfpVsConsts, clipPlanes) % 16u == 0u);
+
+struct FfpIrBuilder {
+  IrModule mod{};
+  u32 curBlock = 0u;
+
+  explicit FfpIrBuilder(d3d9bc::D3DShaderStage stage) {
+    mod.stage = stage;
+    mod.major = 3u;
+    mod.minor = 0u;
+    BasicBlock entry{};
+    entry.id = BlockId{0u};
+    entry.label = "entry";
+    entry.terminator = Return{};
+    mod.blocks.push_back(std::move(entry));
+  }
+
+  ValueId emit(ValueType ty, InstPayload payload) {
+    const u32 id = static_cast<u32>(mod.instructions.size());
+    IrInstruction inst{};
+    inst.result = ValueId{id};
+    inst.type = ty;
+    inst.precision = PrecisionHint::Full;
+    inst.payload = std::move(payload);
+    mod.instructions.push_back(std::move(inst));
+    mod.blocks[curBlock].instIndices.push_back(id);
+    return ValueId{id};
+  }
+
+  void emitVoid(InstPayload payload) { (void)emit(ValueType::voidTy(), std::move(payload)); }
+
+  InputId addInput(u32 regIdx, u32 locIdx, InputSemantic sem, u32 usage, u32 usageIdx,
+                   ValueType ty = ValueType::f32Ty(4u)) {
+    const u32 id = static_cast<u32>(mod.inputs.size());
+    InputDecl d{};
+    d.id = InputId{id};
+    d.registerIndex = regIdx;
+    d.locationIndex = locIdx;
+    d.semantic = sem;
+    d.usage = usage;
+    d.usageIndex = usageIdx;
+    d.type = ty;
+    mod.inputs.push_back(d);
+    return d.id;
+  }
+
+  OutputId addOutput(u32 regIdx, u32 locIdx, OutputSemantic sem, u32 usage, u32 usageIdx,
+                     ValueType ty = ValueType::f32Ty(4u)) {
+    const u32 id = static_cast<u32>(mod.outputs.size());
+    OutputDecl d{};
+    d.id = OutputId{id};
+    d.registerIndex = regIdx;
+    d.locationIndex = locIdx;
+    d.semantic = sem;
+    d.usage = usage;
+    d.usageIndex = usageIdx;
+    d.type = ty;
+    mod.outputs.push_back(d);
+    return d.id;
+  }
+
+  SamplerId addSampler(u32 stage, core::TextureType texType) {
+    const u32 id = static_cast<u32>(mod.samplers.size());
+    SamplerDecl s{};
+    s.id = SamplerId{id};
+    s.index = stage;
+    s.textureType = texType;
+    mod.samplers.push_back(s);
+    return s.id;
+  }
+
+  ValueId cF(float v) { return emit(ValueType::f32Ty(1u), ConstFloat{v}); }
+  ValueId cF4(float x, float y, float z, float w) {
+    return emit(ValueType::f32Ty(4u), ConstFloat4{{x, y, z, w}});
+  }
+  ValueId cF4Splat(float v) { return cF4(v, v, v, v); }
+  ValueId cU(u32 v) { return emit(ValueType::u32Ty(1u), ConstUInt{v}); }
+  ValueId cB(bool v) { return emit(ValueType::boolTy(1u), ConstBool{v}); }
+
+  ValueId un(UnaryKind op, ValueType ty, ValueId s) { return emit(ty, UnaryOp{op, s}); }
+  ValueId bin(BinaryKind op, ValueType ty, ValueId a, ValueId b) {
+    return emit(ty, BinaryOp{op, a, b});
+  }
+  ValueId ter(TernaryKind op, ValueType ty, ValueId a, ValueId b, ValueId c) {
+    return emit(ty, TernaryOp{op, a, b, c});
+  }
+  ValueId lane(ValueId vec, u8 c) {
+    const auto sc = mod.instructions[vec.id].type.scalar;
+    return emit(ValueType{sc, 1u}, ExtractLane{vec, c});
+  }
+  ValueId splat4(ValueId s) {
+    const auto sc = mod.instructions[s.id].type.scalar;
+    return emit(ValueType{sc, 4u}, Swizzle{s, {0u, 0u, 0u, 0u}, 4u});
+  }
+  ValueId mk4(ValueId x, ValueId y, ValueId z, ValueId w) {
+    return emit(ValueType::f32Ty(4u), ConstructVec{{x, y, z, w}, 4u});
+  }
+  ValueId merge4(ValueId base, ValueId val, u8 mask) {
+    return emit(ValueType::f32Ty(4u), WriteMaskMerge{base, val, mask});
+  }
+  ValueId loadU(RuntimeUniformSource src, RuntimeUniformField field, ValueType ty, u16 idx = 0u) {
+    return emit(ty, LoadRuntimeUniform{src, field, idx});
+  }
+  ValueId loadFfpVsF4(size_t byteOffset) {
+    return loadU(RuntimeUniformSource::FfpVsConsts, RuntimeUniformField::RawFloat4,
+                 ValueType::f32Ty(4u), static_cast<u16>(byteOffset / 16u));
+  }
+  ValueId loadFfpVsScalarF32(size_t byteOffset) {
+    const ValueId v4 = loadFfpVsF4(byteOffset & ~size_t{15u});
+    return lane(v4, static_cast<u8>((byteOffset / 4u) & 3u));
+  }
+  ValueId loadFfpVsScalarU32(size_t byteOffset) {
+    return loadU(RuntimeUniformSource::FfpVsConsts, RuntimeUniformField::FfpVsScalarU32,
+                 ValueType::u32Ty(1u), static_cast<u16>(byteOffset / 4u));
+  }
+
+  // Scalar helpers
+  ValueId add1(ValueId a, ValueId b) { return bin(BinaryKind::Add, ValueType::f32Ty(1u), a, b); }
+  ValueId sub1(ValueId a, ValueId b) { return bin(BinaryKind::Sub, ValueType::f32Ty(1u), a, b); }
+  ValueId mul1(ValueId a, ValueId b) { return bin(BinaryKind::Mul, ValueType::f32Ty(1u), a, b); }
+  ValueId div1(ValueId a, ValueId b) { return bin(BinaryKind::Div, ValueType::f32Ty(1u), a, b); }
+  ValueId min1(ValueId a, ValueId b) { return bin(BinaryKind::Min, ValueType::f32Ty(1u), a, b); }
+  ValueId max1(ValueId a, ValueId b) { return bin(BinaryKind::Max, ValueType::f32Ty(1u), a, b); }
+  ValueId pow1(ValueId a, ValueId b) { return bin(BinaryKind::Pow, ValueType::f32Ty(1u), a, b); }
+  ValueId sat1(ValueId a) { return un(UnaryKind::Saturate, ValueType::f32Ty(1u), a); }
+  ValueId abs1(ValueId a) { return un(UnaryKind::Abs, ValueType::f32Ty(1u), a); }
+  ValueId neg1(ValueId a) { return un(UnaryKind::Neg, ValueType::f32Ty(1u), a); }
+  ValueId sqrt1(ValueId a) { return un(UnaryKind::Sqrt, ValueType::f32Ty(1u), a); }
+  ValueId rsq1(ValueId a) { return un(UnaryKind::Rsq, ValueType::f32Ty(1u), a); }
+  ValueId exp1(ValueId a) { return un(UnaryKind::Exp, ValueType::f32Ty(1u), a); }
+  ValueId sel1(ValueId cond, ValueId t, ValueId f) {
+    return ter(TernaryKind::Select, mod.instructions[t.id].type, cond, t, f);
+  }
+  ValueId cmp1(BinaryKind op, ValueId a, ValueId b) { return bin(op, ValueType::boolTy(1u), a, b); }
+
+  // Float4 helpers
+  ValueId add4(ValueId a, ValueId b) { return bin(BinaryKind::Add, ValueType::f32Ty(4u), a, b); }
+  ValueId sub4(ValueId a, ValueId b) { return bin(BinaryKind::Sub, ValueType::f32Ty(4u), a, b); }
+  ValueId mul4(ValueId a, ValueId b) { return bin(BinaryKind::Mul, ValueType::f32Ty(4u), a, b); }
+  ValueId min4(ValueId a, ValueId b) { return bin(BinaryKind::Min, ValueType::f32Ty(4u), a, b); }
+  ValueId max4(ValueId a, ValueId b) { return bin(BinaryKind::Max, ValueType::f32Ty(4u), a, b); }
+  ValueId sat4(ValueId a) { return un(UnaryKind::Saturate, ValueType::f32Ty(4u), a); }
+  ValueId neg4(ValueId a) { return un(UnaryKind::Neg, ValueType::f32Ty(4u), a); }
+  ValueId abs4(ValueId a) { return un(UnaryKind::Abs, ValueType::f32Ty(4u), a); }
+  ValueId mad4(ValueId a, ValueId b, ValueId c) {
+    return ter(TernaryKind::Mad, ValueType::f32Ty(4u), a, b, c);
+  }
+  ValueId dp2(ValueId a, ValueId b) { return bin(BinaryKind::Dp2, ValueType::f32Ty(1u), a, b); }
+  ValueId dp3(ValueId a, ValueId b) { return bin(BinaryKind::Dp3, ValueType::f32Ty(1u), a, b); }
+  ValueId dp4(ValueId a, ValueId b) { return bin(BinaryKind::Dp4, ValueType::f32Ty(1u), a, b); }
+  ValueId mix4(ValueId a, ValueId b, ValueId t4) {
+    // mix(a, b, t) = a + (b - a) * t
+    return mad4(sub4(b, a), t4, a);
+  }
+  ValueId length3(ValueId v4) { return sqrt1(max1(dp3(v4, v4), cF(0.0f))); }
+  ValueId safeNormalize3(ValueId v4, ValueId fallback4) {
+    const ValueId len = length3(v4);
+    const ValueId valid = cmp1(BinaryKind::Gt, len, cF(1.0e-8f));
+    const ValueId safeLen = max1(len, cF(1.0e-8f));
+    const ValueId invLen = div1(cF(1.0f), safeLen);
+    const ValueId norm = mul4(v4, splat4(invLen));
+    return sel1(valid, norm, fallback4);
+  }
+
+  // Matrix multiply: rows[0..3] are columns of a row-major D3D matrix stored as 4 float4s,
+  // matching `dot(float4(M[0].x, M[1].x, M[2].x, M[3].x), v)` in `makeFfpVertexSource`:
+  // result = M[0] * v.x + M[1] * v.y + M[2] * v.z + M[3] * v.w.
+  ValueId mulMat4Vec4(const std::array<ValueId, 4>& m, ValueId v) {
+    ValueId acc = mul4(m[0], splat4(lane(v, 0u)));
+    acc = mad4(m[1], splat4(lane(v, 1u)), acc);
+    acc = mad4(m[2], splat4(lane(v, 2u)), acc);
+    acc = mad4(m[3], splat4(lane(v, 3u)), acc);
+    return acc;
+  }
+
+  // 3x3 normal matrix multiply matching `dot(float3(N[0].c, N[1].c, N[2].c), inNormal)`:
+  // result.xyz = N[0].xyz * n.x + N[1].xyz * n.y + N[2].xyz * n.z.
+  ValueId mulMat3Vec3(const std::array<ValueId, 3>& m, ValueId n) {
+    ValueId acc = mul4(m[0], splat4(lane(n, 0u)));
+    acc = mad4(m[1], splat4(lane(n, 1u)), acc);
+    acc = mad4(m[2], splat4(lane(n, 2u)), acc);
+    return merge4(acc, cF4(0.0f, 0.0f, 0.0f, 0.0f), 0x8u);
+  }
+
+  // Compute fog factor matching `dxmt9_compute_fog_factor(fogMode, fogDepth, start, end, density)`.
+  ValueId computeFogFactor(ValueId fogModeU32, ValueId fogDepth, ValueId fogStart, ValueId fogEnd,
+                           ValueId fogDensity) {
+    // Linear (1): saturate((fogEnd - fogDepth) / max(fogEnd - fogStart, 1e-6))
+    const ValueId denom = max1(sub1(fogEnd, fogStart), cF(1.0e-6f));
+    const ValueId fLinear = sat1(div1(sub1(fogEnd, fogDepth), denom));
+    // Exp (2): saturate(exp(-fogDensity * fogDepth))
+    const ValueId d = mul1(fogDensity, fogDepth);
+    const ValueId fExp = sat1(exp1(neg1(d)));
+    // Exp2 (3): saturate(exp(-(d * d)))
+    const ValueId fExp2 = sat1(exp1(neg1(mul1(d, d))));
+
+    ValueId f = cF(1.0f);
+    f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(1u)), fLinear, f);
+    f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(2u)), fExp, f);
+    f = sel1(cmp1(BinaryKind::Eq, fogModeU32, cU(3u)), fExp2, f);
+    return f;
+  }
+
+  // Compute alpha-test pass predicate matching D3DCMPFUNC 1..8 (0 = off -> pass).
+  ValueId computeAlphaTestPass(ValueId alphaFuncU32, ValueId alphaVal, ValueId alphaRef) {
+    ValueId pass = cB(true);
+    pass = sel1(cmp1(BinaryKind::Eq, alphaFuncU32, cU(1u)), cB(false), pass);
+    pass = sel1(cmp1(BinaryKind::Eq, alphaFuncU32, cU(2u)),
+                cmp1(BinaryKind::Lt, alphaVal, alphaRef), pass);
+    pass = sel1(cmp1(BinaryKind::Eq, alphaFuncU32, cU(3u)),
+                cmp1(BinaryKind::Eq, alphaVal, alphaRef), pass);
+    pass = sel1(cmp1(BinaryKind::Eq, alphaFuncU32, cU(4u)),
+                cmp1(BinaryKind::Le, alphaVal, alphaRef), pass);
+    pass = sel1(cmp1(BinaryKind::Eq, alphaFuncU32, cU(5u)),
+                cmp1(BinaryKind::Gt, alphaVal, alphaRef), pass);
+    pass = sel1(cmp1(BinaryKind::Eq, alphaFuncU32, cU(6u)),
+                cmp1(BinaryKind::Ne, alphaVal, alphaRef), pass);
+    pass = sel1(cmp1(BinaryKind::Eq, alphaFuncU32, cU(7u)),
+                cmp1(BinaryKind::Ge, alphaVal, alphaRef), pass);
+    return pass;
+  }
+};
+
+}  // namespace
+
+// ============================================================================
+// Fixed-Function Pixel Pipeline -> SSA IR
+// ============================================================================
+std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
+                                             const drawshader::ShaderSourceContext& context) {
+  // Fail closed to MSL when any diagnostic override is active.
+  if (::dxmt9::debug::forceFragmentShaderColor() || util::getenvFlag("DXMT9_DEBUG_FFP_UV") ||
+      util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE") || util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA") ||
+      context.forceTextureWhiteForDebug || context.forceSampledDepthWhiteForDebug ||
+      util::getenvFlag("DXMT9_DEBUG_SANITIZE_NONFINITE") ||
+      util::getenvOptionalString("DXMT9_DEBUG_FRAGMENT_MODE").has_value()) {
+    return std::nullopt;
+  }
+
+  FfpIrBuilder b(d3d9bc::D3DShaderStage::Pixel);
+
+  std::array<bool, kMaxTextureStages> stageEnabled{};
+  bool hasEnabledStages = false;
+  bool hasTextureParams = false;
+  for (size_t st = 0u; st < kMaxTextureStages; ++st) {
+    stageEnabled[st] = key.stages[st].colorOp != static_cast<u32>(TextureOp::Disable) ||
+                       key.stages[st].alphaOp != static_cast<u32>(TextureOp::Disable);
+    if (stageEnabled[st]) {
+      hasEnabledStages = true;
+      if (context.textures[st]) {
+        hasTextureParams = true;
+      }
+    }
+  }
+
+  const bool emitLodBias = context.samplerLodBias && hasTextureParams;
+  const bool fcEnabled = context.useFunctionConstants;
+  const bool fcFogEligible =
+      fcEnabled && key.fogMode != FogMode::None && shaders::vsoutEmitFogFactor(context.vsOutLayout);
+  const bool emitFog = !context.stripFogForDebug && key.fogMode != FogMode::None &&
+                       (fcFogEligible || context.fogActive);
+  const bool emitAlphaTest =
+      (fcEnabled || context.alphaTestActive) && !context.stripAlphaTestForDebug;
+  const bool emitSampleMask = context.sampleCount > 1u && context.multisampleMaskActive;
+  const bool halfColor0 = (context.halfColorOutputMask & 1u) != 0u;
+
+  IrAbiContract abi{};
+  abi.bindingMode = BindingMode::DirectSlots;
+  abi.vsOutLayout = VsOutLayoutContract{
+      .texcoordMask = context.vsOutLayout.texcoordMask,
+      .texcoordWidth = context.vsOutLayout.texcoordWidth,
+      .color = context.vsOutLayout.color,
+      .secondaryColor = context.vsOutLayout.secondaryColor,
+      .fogFactor = context.vsOutLayout.fogFactor,
+      .pointSize = context.vsOutLayout.pointSize,
+  };
+  abi.sampledDepthUsedMask = static_cast<u16>(context.sampledDepthTextureMask);
+  abi.shadowCompareUsedMask = context.shadowCompareMask;
+  abi.fetch4SamplerMask = static_cast<u16>(context.fetch4SamplerMask);
+  abi.x8AlphaOneTextureMask = static_cast<u16>(context.x8AlphaOneTextureMask);
+  abi.halfColorOutputMask = context.halfColorOutputMask;
+  abi.samplerLodBias = emitLodBias;
+  abi.useFunctionConstants = fcEnabled;
+  abi.alphaTestActive = emitAlphaTest;
+  abi.fogActive = emitFog;
+  abi.multisampleMaskActive = emitSampleMask;
+  abi.colorOutputCount = 1u;
+  b.mod.abiContract = abi;
+
+  // Stage inputs matching VSOut layout.
+  const InputId inDiffuseId = b.addInput(0u, 0u, InputSemantic::Color, 10u, 0u);
+  const InputId inSpecularId = b.addInput(1u, 1u, InputSemantic::Color, 10u, 1u);
+  std::array<InputId, kMaxTextureStages> inTexcoordIds{};
+  for (u32 st = 0u; st < kMaxTextureStages; ++st) {
+    inTexcoordIds[st] = b.addInput(st, 2u + st, InputSemantic::Texcoord, 5u, st);
+  }
+  InputId inFogId{};
+  if (emitFog) {
+    inFogId = b.addInput(0u, 10u, InputSemantic::Fog, 11u, 0u, ValueType::f32Ty(1u));
+  }
+  InputId inPointCoordId{};
+  if (key.pointSpriteEnable && hasTextureParams) {
+    inPointCoordId = b.addInput(0u, 0u, InputSemantic::PointCoord, 0u, 0u, ValueType::f32Ty(2u));
+  }
+
+  // Samplers for active textured stages.
+  std::array<SamplerId, kMaxTextureStages> samplerIds{};
+  for (u32 st = 0u; st < kMaxTextureStages; ++st) {
+    if (stageEnabled[st] && context.textures[st]) {
+      samplerIds[st] = b.addSampler(st, core::TextureType::TwoD);
+    }
+  }
+
+  // Outputs.
+  const OutputId outColor0 = b.addOutput(0u, 0u, OutputSemantic::Color, 0u, 0u,
+                                         halfColor0 ? ValueType::f16Ty(4u) : ValueType::f32Ty(4u));
+  OutputId outSampleMask{};
+  if (emitSampleMask) {
+    outSampleMask = b.addOutput(0u, 0u, OutputSemantic::SampleMask, 0u, 0u, ValueType::u32Ty(1u));
+  }
+
+  // Load initial registers.
+  const ValueId diffuse = b.emit(ValueType::f32Ty(4u), LoadInput{inDiffuseId});
+  ValueId color = diffuse;
+  ValueId current = diffuse;
+  ValueId specular{};
+  ValueId tfactor{};
+  ValueId temp = b.cF4Splat(0.0f);
+  ValueId pointCoord4{};
+  if (inPointCoordId.valid()) {
+    const ValueId pc2 = b.emit(ValueType::f32Ty(2u), LoadInput{inPointCoordId});
+    pointCoord4 = b.mk4(b.lane(pc2, 0u), b.lane(pc2, 1u), b.cF(0.0f), b.cF(1.0f));
+  }
+
+  auto getSpecular = [&]() -> ValueId {
+    if (!specular.valid()) {
+      specular = b.emit(ValueType::f32Ty(4u), LoadInput{inSpecularId});
+    }
+    return specular;
+  };
+  auto getTfactor = [&]() -> ValueId {
+    if (!tfactor.valid()) {
+      tfactor = b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsTextureFactor,
+                        ValueType::f32Ty(4u));
+    }
+    return tfactor;
+  };
+
+  auto selectArg = [&](u32 arg, ValueId cur, ValueId tex, u32 stage) -> ValueId {
+    ValueId val = cur;
+    switch (arg & 0x0fu) {
+      case 0u:
+        val = diffuse;
+        break;
+      case 1u:
+        val = cur;
+        break;
+      case 2u:
+        val = tex;
+        break;
+      case 3u:
+        val = getTfactor();
+        break;
+      case 4u:
+        val = getSpecular();
+        break;
+      case 5u:
+        val = temp;
+        break;
+      case 6u:
+        val = b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsStageConstant,
+                      ValueType::f32Ty(4u), static_cast<u16>(stage));
+        break;
+      default:
+        val = cur;
+        break;
+    }
+    if ((arg & 0x20u) != 0u) {
+      val = b.splat4(b.lane(val, 3u));
+    }
+    if ((arg & 0x10u) != 0u) {
+      val = b.sub4(b.cF4Splat(1.0f), val);
+    }
+    return val;
+  };
+
+  auto applyTextureOp = [&](u32 op, ValueId arg1, ValueId arg2, ValueId arg0, ValueId cur,
+                            ValueId tex) -> ValueId {
+    switch (op) {
+      case 1u:  // Disable
+        return cur;
+      case 2u:  // SelectArg1
+        return arg1;
+      case 3u:  // SelectArg2
+        return arg2;
+      case 4u:  // Modulate
+        return b.mul4(arg1, arg2);
+      case 5u:  // Modulate2X
+        return b.sat4(b.mul4(b.mul4(arg1, arg2), b.cF4Splat(2.0f)));
+      case 6u:  // Modulate4X
+        return b.sat4(b.mul4(b.mul4(arg1, arg2), b.cF4Splat(4.0f)));
+      case 7u:  // Add
+        return b.sat4(b.add4(arg1, arg2));
+      case 8u:  // AddSigned
+        return b.sat4(b.sub4(b.add4(arg1, arg2), b.cF4Splat(0.5f)));
+      case 9u:  // AddSigned2X
+        return b.sat4(b.mul4(b.sub4(b.add4(arg1, arg2), b.cF4Splat(0.5f)), b.cF4Splat(2.0f)));
+      case 10u:  // Subtract
+        return b.sat4(b.sub4(arg1, arg2));
+      case 11u:  // AddSmooth
+        return b.sat4(b.sub4(b.add4(arg1, arg2), b.mul4(arg1, arg2)));
+      case 12u:  // BlendDiffuseAlpha
+        return b.mix4(arg2, arg1, b.splat4(b.lane(diffuse, 3u)));
+      case 13u:  // BlendTextureAlpha
+        return b.mix4(arg2, arg1, b.splat4(b.lane(tex, 3u)));
+      case 14u:  // BlendFactorAlpha
+        return b.mix4(arg2, arg1, b.splat4(b.lane(getTfactor(), 3u)));
+      case 22u:  // BumpEnvMap
+      case 23u:  // BumpEnvMapLuminance
+        return tex;
+      case 24u: {  // DotProduct3
+        const ValueId a1 = b.sub4(b.mul4(arg1, b.cF4Splat(2.0f)), b.cF4Splat(1.0f));
+        const ValueId a2 = b.sub4(b.mul4(arg2, b.cF4Splat(2.0f)), b.cF4Splat(1.0f));
+        const ValueId dp = b.sat1(b.dp3(a1, a2));
+        return b.splat4(dp);
+      }
+      case 25u:  // MultiplyAdd
+        return b.sat4(b.mad4(arg1, arg2, arg0));
+      case 26u:  // Lerp
+        return b.mix4(arg2, arg1, arg0);
+      default:
+        return arg1;
+    }
+  };
+
+  auto emitStageSample = [&](u32 stage, ValueId coord4) -> ValueId {
+    const bool isFetch4 = (context.fetch4SamplerMask & (1u << stage)) != 0u;
+    SampleTex st{};
+    st.sampler = samplerIds[stage];
+    st.coord = coord4;
+    if (isFetch4) {
+      st.kind = SampleKind::Fetch4;
+    } else if (emitLodBias) {
+      st.kind = SampleKind::Bias;
+      st.biasOrLod =
+          b.loadU(RuntimeUniformSource::SamplerLodBias, RuntimeUniformField::SamplerLodBiasValue,
+                  ValueType::f32Ty(1u), static_cast<u16>(stage));
+    } else {
+      st.kind = SampleKind::Plain;
+    }
+    ValueId sampled = b.emit(ValueType::f32Ty(4u), st);
+    if ((context.x8AlphaOneTextureMask & (1u << stage)) != 0u) {
+      sampled = b.merge4(sampled, b.cF4Splat(1.0f), 0x8u);
+    }
+    return sampled;
+  };
+
+  if (hasEnabledStages) {
+    std::array<ValueId, kMaxTextureStages> texColors{};
+    for (u32 st = 0u; st < kMaxTextureStages; ++st) {
+      if (!stageEnabled[st]) {
+        continue;
+      }
+      const auto& sk = key.stages[st];
+      const bool hasTexture = context.textures[st];
+      const bool isBumpEnv = sk.colorOp == 22u;
+      const bool isBumpEnvLum = sk.colorOp == 23u;
+
+      ValueId texColor{};
+      if (hasTexture) {
+        if ((isBumpEnv || isBumpEnvLum) && st > 0u && texColors[st - 1u].valid()) {
+          const ValueId prevTex = texColors[st - 1u];
+          const ValueId baseUv = b.emit(ValueType::f32Ty(4u), LoadInput{inTexcoordIds[st]});
+          const ValueId mat =
+              b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsBumpEnvMat,
+                      ValueType::f32Ty(4u), static_cast<u16>(st));
+          const ValueId dr = b.sub1(b.lane(prevTex, 0u), b.cF(0.5f));
+          const ValueId dg = b.sub1(b.lane(prevTex, 1u), b.cF(0.5f));
+          const ValueId du = b.add1(b.mul1(b.lane(mat, 0u), dr), b.mul1(b.lane(mat, 2u), dg));
+          const ValueId dv = b.add1(b.mul1(b.lane(mat, 1u), dr), b.mul1(b.lane(mat, 3u), dg));
+          const ValueId perturbed = b.mk4(b.add1(b.lane(baseUv, 0u), du),
+                                          b.add1(b.lane(baseUv, 1u), dv), b.cF(0.0f), b.cF(1.0f));
+          texColor = emitStageSample(st, perturbed);
+          if (isBumpEnvLum) {
+            const ValueId lumParam =
+                b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsBumpEnvLum,
+                        ValueType::f32Ty(4u), static_cast<u16>(st));
+            const ValueId lum = b.sat1(
+                b.add1(b.mul1(b.lane(prevTex, 2u), b.lane(lumParam, 0u)), b.lane(lumParam, 1u)));
+            texColor = b.merge4(texColor, b.mul4(texColor, b.splat4(lum)), 0x7u);
+          }
+        } else {
+          const ValueId coord = key.pointSpriteEnable
+                                    ? pointCoord4
+                                    : b.emit(ValueType::f32Ty(4u), LoadInput{inTexcoordIds[st]});
+          texColor = emitStageSample(st, coord);
+        }
+      } else {
+        texColor = b.cF4Splat(1.0f);
+      }
+      texColors[st] = texColor;
+
+      const ValueId cArg1 = selectArg(sk.colorArg1, current, texColor, st);
+      const ValueId cArg2 = selectArg(sk.colorArg2, current, texColor, st);
+      const ValueId cArg0 = selectArg(sk.colorArg0, current, texColor, st);
+      ValueId stageRes = applyTextureOp(sk.colorOp, cArg1, cArg2, cArg0, current, texColor);
+
+      const ValueId aArg1 = selectArg(sk.alphaArg1, current, texColor, st);
+      const ValueId aArg2 = selectArg(sk.alphaArg2, current, texColor, st);
+      const ValueId aArg0 = selectArg(sk.alphaArg0, current, texColor, st);
+      const ValueId alphaRes = applyTextureOp(sk.alphaOp, aArg1, aArg2, aArg0, current, texColor);
+      stageRes = b.merge4(stageRes, alphaRes, 0x8u);
+
+      current = stageRes;
+      if (sk.resultArg == 5u) {
+        temp = stageRes;
+      }
+    }
+    color = current;
+  }
+
+  // Alpha test tail.
+  if (emitAlphaTest) {
+    const ValueId runtimeFunc =
+        b.loadU(RuntimeUniformSource::FsVolatile, RuntimeUniformField::FsVolatileAlphaTest,
+                ValueType::u32Ty(1u));
+    const ValueId alphaRef = b.loadU(RuntimeUniformSource::FsVolatile,
+                                     RuntimeUniformField::FsVolatileAlphaRef, ValueType::f32Ty(1u));
+    ValueId activeFunc = runtimeFunc;
+    if (fcEnabled) {
+      const ValueId fcAlpha =
+          b.emit(ValueType::u32Ty(1u), LoadFunctionConstant{FunctionConstantId::AlphaTestEnable});
+      const ValueId isDyn = b.cmp1(BinaryKind::Eq, fcAlpha, b.cU(8u));
+      activeFunc = b.sel1(isDyn, runtimeFunc, fcAlpha);
+    }
+    const ValueId pass = b.computeAlphaTestPass(activeFunc, b.lane(color, 3u), alphaRef);
+    const ValueId shouldDiscard = b.un(UnaryKind::Not, ValueType::boolTy(1u), pass);
+    b.emitVoid(Discard{shouldDiscard});
+  }
+
+  // Fog tail (matches `makeFfpPixelSource`: fogDepth = color.a).
+  if (emitFog) {
+    const ValueId fogColor = b.loadU(RuntimeUniformSource::FfpPsConsts,
+                                     RuntimeUniformField::FfpPsFogColor, ValueType::f32Ty(4u));
+    const ValueId fogStart = b.loadU(RuntimeUniformSource::FfpPsConsts,
+                                     RuntimeUniformField::FfpPsFogStart, ValueType::f32Ty(1u));
+    const ValueId fogEnd = b.loadU(RuntimeUniformSource::FfpPsConsts,
+                                   RuntimeUniformField::FfpPsFogEnd, ValueType::f32Ty(1u));
+    const ValueId fogDensity = b.loadU(RuntimeUniformSource::FfpPsConsts,
+                                       RuntimeUniformField::FfpPsFogDensity, ValueType::f32Ty(1u));
+    const ValueId vFog = b.sat1(b.emit(ValueType::f32Ty(1u), LoadInput{inFogId}));
+    const ValueId fogDepth = b.lane(color, 3u);
+
+    ValueId fogFactor{};
+    if (fcEnabled) {
+      const ValueId fcFog =
+          b.emit(ValueType::u32Ty(1u), LoadFunctionConstant{FunctionConstantId::FogEnable});
+      const ValueId runtimeFogMode =
+          b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsFogMode,
+                  ValueType::u32Ty(1u));
+      const ValueId runtimeFogSrc =
+          b.loadU(RuntimeUniformSource::FfpPsConsts, RuntimeUniformField::FfpPsFogSource,
+                  ValueType::u32Ty(1u));
+      const ValueId rtTable =
+          b.computeFogFactor(runtimeFogMode, fogDepth, fogStart, fogEnd, fogDensity);
+      const ValueId rtFactor =
+          b.sel1(b.cmp1(BinaryKind::Ne, runtimeFogSrc, b.cU(0u)), vFog, rtTable);
+
+      const ValueId fcTable = b.computeFogFactor(fcFog, fogDepth, fogStart, fogEnd, fogDensity);
+      const ValueId isOff = b.cmp1(BinaryKind::Eq, fcFog, b.cU(0u));
+      const ValueId isVertex = b.cmp1(BinaryKind::Eq, fcFog, b.cU(4u));
+      const ValueId isTable =
+          b.bin(BinaryKind::And, ValueType::boolTy(1u), b.cmp1(BinaryKind::Ge, fcFog, b.cU(1u)),
+                b.cmp1(BinaryKind::Le, fcFog, b.cU(3u)));
+      fogFactor = b.sel1(isTable, fcTable, rtFactor);
+      fogFactor = b.sel1(isVertex, vFog, fogFactor);
+      fogFactor = b.sel1(isOff, b.cF(1.0f), fogFactor);
+    } else {
+      const ValueId fogMode = b.loadU(RuntimeUniformSource::FfpPsConsts,
+                                      RuntimeUniformField::FfpPsFogMode, ValueType::u32Ty(1u));
+      const ValueId fogSrc = b.loadU(RuntimeUniformSource::FfpPsConsts,
+                                     RuntimeUniformField::FfpPsFogSource, ValueType::u32Ty(1u));
+      const ValueId tableF = b.computeFogFactor(fogMode, fogDepth, fogStart, fogEnd, fogDensity);
+      fogFactor = b.sel1(b.cmp1(BinaryKind::Ne, fogSrc, b.cU(0u)), vFog, tableF);
+    }
+    const ValueId fogged = b.mix4(fogColor, color, b.splat4(fogFactor));
+    color = b.merge4(color, fogged, 0x7u);
+  }
+
+  const ValueId finalColor =
+      halfColor0 ? b.un(UnaryKind::CastF32ToF16, ValueType::f16Ty(4u), color) : color;
+  b.emitVoid(StoreOutput{outColor0, finalColor});
+  if (emitSampleMask) {
+    const ValueId sm = b.loadU(RuntimeUniformSource::FsVolatile,
+                               RuntimeUniformField::FsVolatileSampleMask, ValueType::u32Ty(1u));
+    b.emitVoid(StoreOutput{outSampleMask, sm});
+  }
+
+  return std::move(b.mod);
+}
+
+// ============================================================================
+// Fixed-Function Vertex Pipeline -> SSA IR
+// ============================================================================
+std::optional<IrModule> lowerFfpVertexToSsaIr(const core::FfpVertexKey& key,
+                                              const drawshader::ShaderSourceContext& context) {
+  if (util::getenvFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX") ||
+      util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y")) {
+    return std::nullopt;
+  }
+  const auto layout = ffp::decodeFixedFunctionVertexLayout(context.vertexDecl);
+  if (!layout || !layout->valid) {
+    // Rare no-layout fullscreen triangle fallback stays on MSL.
+    return std::nullopt;
+  }
+
+  std::optional<shaders::VertexDescriptorSpec> ffpStageInSpec;
+  if (context.useStageInVertexFetch) {
+    ffpStageInSpec = ffp::buildFfpVertexDescriptorSpec(*layout, layout->stride, true, true);
+  }
+  const bool useStageIn = ffpStageInSpec.has_value();
+
+  FfpIrBuilder b(d3d9bc::D3DShaderStage::Vertex);
+
+  IrAbiContract abi{};
+  abi.bindingMode = BindingMode::DirectSlots;
+  abi.vertexFetchMode = useStageIn ? VertexFetchMode::StageIn : VertexFetchMode::RawBufferPull;
+  abi.vsOutLayout = VsOutLayoutContract{
+      .texcoordMask = context.vsOutLayout.texcoordMask,
+      .texcoordWidth = context.vsOutLayout.texcoordWidth,
+      .color = context.vsOutLayout.color,
+      .secondaryColor = context.vsOutLayout.secondaryColor,
+      .fogFactor = context.vsOutLayout.fogFactor,
+      .pointSize = context.vsOutLayout.pointSize,
+  };
+  abi.vertexStreamMask = useStageIn ? 0u : 1u;
+  abi.vertexStreamStrides[0] = layout->stride;
+  abi.vertexDefaultStride = layout->stride;
+  abi.clipPlaneMask = static_cast<u8>(key.clipPlaneMask | context.clipPlaneMask);
+
+  // Register vertex inputs matching buildFfpVertexDescriptorSpec attribute indices 0..14.
+  std::array<InputId, 16> attrInputIds{};
+  auto registerAttr = [&](u32 attrIdx, u16 offset, u8 d3dType) -> ValueId {
+    abi.vertexInputs[attrIdx] = VertexInputAbiBinding{
+        .valid = true,
+        .read = true,
+        .stream = 0u,
+        .offset = offset,
+        .d3dType = d3dType,
+    };
+    const InputId inId = b.addInput(attrIdx, attrIdx, InputSemantic::Other, 0u, attrIdx);
+    attrInputIds[attrIdx] = inId;
+    if (useStageIn) {
+      return b.emit(ValueType::f32Ty(4u), LoadInput{inId});
+    }
+    return b.emit(ValueType::f32Ty(4u),
+                  LoadVertexStream{0u, offset, d3dType, layout->stride, inId});
+  };
+
+  // Outputs matching VSOut user(locnN) layout.
+  const OutputId outPos = b.addOutput(0u, 0u, OutputSemantic::Position, 0u, 0u);
+  OutputId outColor{};
+  if (shaders::vsoutEmitColor(context.vsOutLayout)) {
+    outColor = b.addOutput(0u, 0u, OutputSemantic::Color, 10u, 0u);
+  }
+  OutputId outSecondaryColor{};
+  if (shaders::vsoutEmitSecondaryColor(context.vsOutLayout)) {
+    outSecondaryColor = b.addOutput(1u, 1u, OutputSemantic::SecondaryColor, 10u, 1u);
+  }
+  std::array<OutputId, kMaxTextureStages> outTexcoords{};
+  for (u32 st = 0u; st < kMaxTextureStages; ++st) {
+    if (shaders::vsoutEmitTexcoord(context.vsOutLayout, st)) {
+      outTexcoords[st] = b.addOutput(st, 2u + st, OutputSemantic::Texcoord, 5u, st);
+    }
+  }
+  OutputId outFog{};
+  if (shaders::vsoutEmitFogFactor(context.vsOutLayout)) {
+    outFog = b.addOutput(0u, 10u, OutputSemantic::Fog, 11u, 0u, ValueType::f32Ty(1u));
+  }
+  OutputId outPointSize{};
+  if (shaders::vsoutEmitPointSize(context.vsOutLayout)) {
+    outPointSize = b.addOutput(0u, 0u, OutputSemantic::PointSize, 4u, 0u, ValueType::f32Ty(1u));
+  }
+  OutputId outClipDist{};
+  const bool emitClip = (key.clipPlaneMask != 0u || context.clipPlaneMask != 0u);
+  if (emitClip) {
+    outClipDist = b.addOutput(0u, 0u, OutputSemantic::ClipDistance, 0u, 0u, ValueType::f32Ty(1u));
+  }
+
+  // Helper to load a 4x4 matrix from FfpVsConsts at `baseOffset`.
+  auto loadMat4 = [&](size_t baseOffset) -> std::array<ValueId, 4> {
+    return {
+        b.loadFfpVsF4(baseOffset + 0u),
+        b.loadFfpVsF4(baseOffset + 16u),
+        b.loadFfpVsF4(baseOffset + 32u),
+        b.loadFfpVsF4(baseOffset + 48u),
+    };
+  };
+  auto loadMat3 = [&](size_t baseOffset) -> std::array<ValueId, 3> {
+    return {
+        b.loadFfpVsF4(baseOffset + 0u),
+        b.loadFfpVsF4(baseOffset + 16u),
+        b.loadFfpVsF4(baseOffset + 32u),
+    };
+  };
+
+  // Load diffuse / specular / pointSize / texcoords on demand, caching each attribute once.
+  const u8 posType = static_cast<u8>(layout->positionComponents == 4u ? ffp::kD3DDeclTypeFloat4
+                                                                      : ffp::kD3DDeclTypeFloat3);
+  ValueId rawPos = registerAttr(0u, static_cast<u16>(layout->positionOffset), posType);
+
+  ValueId diffuseVal = layout->hasDiffuse
+                           ? registerAttr(2u, static_cast<u16>(layout->diffuseOffset),
+                                          static_cast<u8>(ffp::kD3DDeclTypeD3DColor))
+                           : b.cF4Splat(1.0f);
+  ValueId specularVal = layout->hasSpecular
+                            ? registerAttr(3u, static_cast<u16>(layout->specularOffset),
+                                           static_cast<u8>(ffp::kD3DDeclTypeD3DColor))
+                            : b.cF4Splat(0.0f);
+
+  std::array<ValueId, kMaxTextureStages> loadedTexAttrs{};
+  auto loadVertexTexcoord = [&](u32 tcIdx) -> ValueId {
+    if (tcIdx >= kMaxTextureStages || !layout->hasTexcoord[tcIdx]) {
+      return b.cF4(0.0f, 0.0f, 1.0f, 1.0f);
+    }
+    if (!loadedTexAttrs[tcIdx].valid()) {
+      const u32 comps = layout->texcoordComponents[tcIdx];
+      const u8 tcType = static_cast<u8>(ffp::kD3DDeclTypeFloat1 + (comps - 1u));
+      const ValueId raw =
+          registerAttr(7u + tcIdx, static_cast<u16>(layout->texcoordOffset[tcIdx]), tcType);
+      // Match `makeFfpVertexSource` exact component fill (z=1.0, w=1.0 for 1/2-comp texcoords!).
+      if (comps == 1u) {
+        loadedTexAttrs[tcIdx] = b.mk4(b.lane(raw, 0u), b.cF(0.0f), b.cF(1.0f), b.cF(1.0f));
+      } else if (comps == 2u) {
+        loadedTexAttrs[tcIdx] = b.mk4(b.lane(raw, 0u), b.lane(raw, 1u), b.cF(1.0f), b.cF(1.0f));
+      } else if (comps == 3u) {
+        loadedTexAttrs[tcIdx] =
+            b.mk4(b.lane(raw, 0u), b.lane(raw, 1u), b.lane(raw, 2u), b.cF(1.0f));
+      } else {
+        loadedTexAttrs[tcIdx] = raw;
+      }
+    }
+    return loadedTexAttrs[tcIdx];
+  };
+
+  ValueId outPosVal{};
+  ValueId cameraPos = b.cF4(0.0f, 0.0f, 0.0f, 1.0f);
+  ValueId lightingNormal = b.cF4Splat(0.0f);
+
+  if (layout->preTransformed) {
+    const ValueId inW = b.lane(rawPos, 3u);
+    const ValueId clipW = b.sel1(b.cmp1(BinaryKind::Gt, b.abs1(inW), b.cF(1.0e-8f)),
+                                 b.div1(b.cF(1.0f), inW), b.cF(1.0f));
+    const ValueId vpOriginX = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, viewportOrigin) + 0u);
+    const ValueId vpOriginY = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, viewportOrigin) + 4u);
+    const ValueId vpSizeX =
+        b.max1(b.loadFfpVsScalarF32(offsetof(FfpVsConsts, viewportSize) + 0u), b.cF(1.0f));
+    const ValueId vpSizeY =
+        b.max1(b.loadFfpVsScalarF32(offsetof(FfpVsConsts, viewportSize) + 4u), b.cF(1.0f));
+    const ValueId sx = b.add1(b.lane(rawPos, 0u), b.cF(0.5f));
+    const ValueId sy = b.add1(b.lane(rawPos, 1u), b.cF(0.5f));
+    const ValueId ndcX =
+        b.sub1(b.mul1(b.div1(b.sub1(sx, vpOriginX), vpSizeX), b.cF(2.0f)), b.cF(1.0f));
+    const ValueId ndcY =
+        b.sub1(b.cF(1.0f), b.mul1(b.div1(b.sub1(sy, vpOriginY), vpSizeY), b.cF(2.0f)));
+    outPosVal =
+        b.mk4(b.mul1(ndcX, clipW), b.mul1(ndcY, clipW), b.mul1(b.lane(rawPos, 2u), clipW), clipW);
+  } else {
+    // Transformed path: force homogeneous W = 1.0f (Wine `test_ffp_w`).
+    const ValueId inPosition = b.merge4(rawPos, b.cF4Splat(1.0f), 0x8u);
+    const ValueId inNormal = layout->hasNormal
+                                 ? b.merge4(registerAttr(1u, static_cast<u16>(layout->normalOffset),
+                                                         static_cast<u8>(ffp::kD3DDeclTypeFloat3)),
+                                            b.cF4Splat(0.0f), 0x8u)
+                                 : b.cF4Splat(0.0f);
+
+    const bool emitVertexBlend =
+        key.vertexBlend > 0u && key.vertexBlend <= 3u && layout->hasBlendWeight;
+
+    ValueId clipPos{};
+    ValueId cameraNormal{};
+    if (emitVertexBlend) {
+      const u32 bwComps = std::clamp<u32>(layout->blendWeightComponents, 1u, 4u);
+      const u8 bwType = static_cast<u8>(ffp::kD3DDeclTypeFloat1 + (bwComps - 1u));
+      const ValueId rawBw = registerAttr(5u, static_cast<u16>(layout->blendWeightOffset), bwType);
+      const ValueId bwClamped = b.sat4(rawBw);
+
+      std::array<ValueId, 4> w{};
+      w.fill(b.cF(0.0f));
+      ValueId wSum = b.cF(0.0f);
+      for (u32 i = 0u; i < key.vertexBlend && i < 3u; ++i) {
+        w[i] = (i < bwComps) ? b.lane(bwClamped, static_cast<u8>(i)) : b.cF(0.0f);
+        wSum = b.add1(wSum, w[i]);
+      }
+      w[std::min<u32>(key.vertexBlend, 3u)] = b.max1(b.cF(0.0f), b.sub1(b.cF(1.0f), wSum));
+
+      const bool indexed = key.indexedVertexBlend && layout->hasBlendIndices;
+      ValueId rawIndices{};
+      if (indexed) {
+        rawIndices = registerAttr(6u, static_cast<u16>(layout->blendIndicesOffset),
+                                  static_cast<u8>(ffp::kD3DDeclTypeUByte4));
+      }
+
+      // Pre-evaluate all 4 blend matrices once when indexed, or directly when non-indexed.
+      auto evalBlendMatrix = [&](u32 mIdx, ValueId& outClip, ValueId& outCamPos,
+                                 ValueId& outCamNorm) {
+        constexpr size_t kMat4Bytes = 64u;
+        outClip = b.mulMat4Vec4(
+            loadMat4(offsetof(FfpVsConsts, ffpBlendWorldViewProj) + mIdx * kMat4Bytes), inPosition);
+        outCamPos = b.mulMat4Vec4(
+            loadMat4(offsetof(FfpVsConsts, ffpBlendWorldView) + mIdx * kMat4Bytes), inPosition);
+        outCamNorm = b.mulMat3Vec3(
+            loadMat3(offsetof(FfpVsConsts, ffpBlendNormalMatrix) + mIdx * kMat4Bytes), inNormal);
+      };
+
+      std::array<ValueId, 4> preClip{};
+      std::array<ValueId, 4> preCamPos{};
+      std::array<ValueId, 4> preCamNorm{};
+      if (indexed) {
+        for (u32 m = 0u; m < 4u; ++m) {
+          evalBlendMatrix(m, preClip[m], preCamPos[m], preCamNorm[m]);
+        }
+      }
+
+      clipPos = b.cF4Splat(0.0f);
+      cameraPos = b.cF4Splat(0.0f);
+      cameraNormal = b.cF4Splat(0.0f);
+      for (u32 m = 0u; m <= std::min<u32>(key.vertexBlend, 3u); ++m) {
+        ValueId bClip{};
+        ValueId bCamPos{};
+        ValueId bCamNorm{};
+        if (indexed) {
+          const ValueId idxF = b.lane(rawIndices, static_cast<u8>(m));
+          const ValueId is1 = b.cmp1(BinaryKind::Eq, idxF, b.cF(1.0f));
+          const ValueId is2 = b.cmp1(BinaryKind::Eq, idxF, b.cF(2.0f));
+          const ValueId is3 = b.cmp1(BinaryKind::Ge, idxF, b.cF(3.0f));
+          bClip =
+              b.sel1(is3, preClip[3], b.sel1(is2, preClip[2], b.sel1(is1, preClip[1], preClip[0])));
+          bCamPos = b.sel1(is3, preCamPos[3],
+                           b.sel1(is2, preCamPos[2], b.sel1(is1, preCamPos[1], preCamPos[0])));
+          bCamNorm = b.sel1(is3, preCamNorm[3],
+                            b.sel1(is2, preCamNorm[2], b.sel1(is1, preCamNorm[1], preCamNorm[0])));
+        } else {
+          evalBlendMatrix(m, bClip, bCamPos, bCamNorm);
+        }
+        const ValueId w4 = b.splat4(w[m]);
+        clipPos = b.mad4(bClip, w4, clipPos);
+        cameraPos = b.mad4(bCamPos, w4, cameraPos);
+        cameraNormal = b.mad4(bCamNorm, w4, cameraNormal);
+      }
+    } else {
+      clipPos = b.mulMat4Vec4(loadMat4(offsetof(FfpVsConsts, ffpWorldViewProj)), inPosition);
+      cameraPos = b.mulMat4Vec4(loadMat4(offsetof(FfpVsConsts, ffpWorldView)), inPosition);
+      cameraNormal = b.mulMat3Vec3(loadMat3(offsetof(FfpVsConsts, ffpNormalMatrix)), inNormal);
+    }
+
+    lightingNormal =
+        key.normalizeNormals ? b.safeNormalize3(cameraNormal, b.cF4Splat(0.0f)) : cameraNormal;
+    const ValueId hpfX = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, halfPixelFixup) + 0u);
+    const ValueId hpfY = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, halfPixelFixup) + 4u);
+    const ValueId cw = b.lane(clipPos, 3u);
+    outPosVal = b.mk4(b.add1(b.lane(clipPos, 0u), b.mul1(hpfX, cw)),
+                      b.add1(b.lane(clipPos, 1u), b.mul1(hpfY, cw)), b.lane(clipPos, 2u), cw);
+  }
+
+  // Stage texcoords + TexGen + Texture Transform matrices.
+  constexpr u32 kTciIndexMask = 0x0000ffffu;
+  constexpr u32 kTciGenMask = 0xffff0000u;
+  constexpr u32 kTciCameraSpaceNormal = 0x00010000u;
+  constexpr u32 kTciCameraSpacePosition = 0x00020000u;
+  constexpr u32 kTciCameraSpaceReflection = 0x00030000u;
+  constexpr u32 kTciSphereMap = 0x00040000u;
+
+  for (u32 st = 0u; st < kMaxTextureStages; ++st) {
+    if (!outTexcoords[st].valid()) {
+      continue;
+    }
+    const u32 tcIndex = key.texCoordGen[st] & kTciIndexMask;
+    const u32 tcGen = key.texCoordGen[st] & kTciGenMask;
+    ValueId tc = loadVertexTexcoord(tcIndex);
+    if (!layout->preTransformed) {
+      if (tcGen == kTciCameraSpacePosition) {
+        tc = b.merge4(cameraPos, b.cF4Splat(1.0f), 0x8u);
+      } else if (tcGen == kTciCameraSpaceNormal) {
+        tc = b.merge4(lightingNormal, b.cF4Splat(1.0f), 0x8u);
+      } else if (tcGen == kTciCameraSpaceReflection || tcGen == kTciSphereMap) {
+        const bool useLocalEye = (tcGen == kTciSphereMap) || key.localViewer;
+        ValueId eye = b.cF4(0.0f, 0.0f, 1.0f, 0.0f);
+        if (useLocalEye) {
+          eye = b.safeNormalize3(b.neg4(cameraPos), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+        }
+        // reflect(-eye, N) = (-eye) - 2 * dot(N, -eye) * N = 2 * dot(N, eye) * N - eye
+        const ValueId ndote = b.dp3(lightingNormal, eye);
+        const ValueId refl =
+            b.sub4(b.mul4(lightingNormal, b.splat4(b.mul1(b.cF(2.0f), ndote))), eye);
+        if (tcGen == kTciCameraSpaceReflection) {
+          tc = b.merge4(refl, b.cF4Splat(1.0f), 0x8u);
+        } else {
+          // SphereMap
+          const ValueId rx = b.lane(refl, 0u);
+          const ValueId ry = b.lane(refl, 1u);
+          const ValueId rz = b.lane(refl, 2u);
+          const ValueId rz1 = b.add1(rz, b.cF(1.0f));
+          const ValueId rxy2 = b.dp2(refl, refl);
+          const ValueId m =
+              b.mul1(b.cF(2.0f), b.sqrt1(b.max1(b.add1(rxy2, b.mul1(rz1, rz1)), b.cF(0.0f))));
+          const ValueId mValid = b.cmp1(BinaryKind::Gt, m, b.cF(1.0e-8f));
+          const ValueId safeM = b.max1(m, b.cF(1.0e-8f));
+          const ValueId u = b.sel1(mValid, b.add1(b.div1(rx, safeM), b.cF(0.5f)), b.cF(0.5f));
+          const ValueId v =
+              b.sel1(mValid, b.add1(b.div1(b.neg1(ry), safeM), b.cF(0.5f)), b.cF(0.5f));
+          tc = b.mk4(u, v, rz, b.cF(1.0f));
+        }
+      }
+    }
+
+    // Apply per-stage texture transform matrix matching `dxmt9_apply_texture_transform`.
+    const u32 flags = key.texTransformFlags[st];
+    const u32 count = flags & 0xffu;
+    if (count > 0u) {
+      const size_t baseOff = offsetof(FfpVsConsts, ffpTextureTransforms) + st * 64u;
+      const ValueId r0 = b.loadFfpVsF4(baseOff + 0u);
+      const ValueId r1 = b.loadFfpVsF4(baseOff + 16u);
+      const ValueId r2 = b.loadFfpVsF4(baseOff + 32u);
+      const ValueId r3 = b.loadFfpVsF4(baseOff + 48u);
+      ValueId tx = b.dp4(r0, tc);
+      ValueId ty = b.dp4(r1, tc);
+      const ValueId tz = b.dp4(r2, tc);
+      const ValueId tw = b.dp4(r3, tc);
+      if ((flags & 0x100u) != 0u && count >= 2u) {
+        const u32 divIdx = std::min<u32>(count - 1u, 3u);
+        const ValueId q = (divIdx == 1u) ? ty : ((divIdx == 2u) ? tz : tw);
+        const ValueId qValid = b.cmp1(BinaryKind::Gt, b.abs1(q), b.cF(1.0e-8f));
+        const ValueId safeQ = b.sel1(qValid, q, b.cF(1.0f));
+        tx = b.sel1(qValid, b.div1(tx, safeQ), b.cF(0.0f));
+        ty = b.sel1(qValid, b.div1(ty, safeQ), b.cF(0.0f));
+      }
+      if (count == 1u) {
+        ty = b.cF(0.0f);
+      }
+      tc = b.mk4(tx, ty, b.lane(tc, 2u), b.lane(tc, 3u));
+    }
+    b.emitVoid(StoreOutput{outTexcoords[st], tc});
+  }
+
+  // Vertex lighting (Directional / Point / Spot, 8 lights, specular, localViewer).
+  ValueId finalDiffuse = diffuseVal;
+  ValueId finalSpecular = specularVal;
+  if (key.lightingEnabled) {
+    bool hasSupportedLight = false;
+    for (u32 i = 0u; i < kMaxLights; ++i) {
+      if (!key.lightEnabled[i]) continue;
+      const u32 lt = key.lightType[i];
+      if (lt == static_cast<u32>(LightType::Directional) ||
+          lt == static_cast<u32>(LightType::Point) || lt == static_cast<u32>(LightType::Spot)) {
+        hasSupportedLight = true;
+        break;
+      }
+    }
+    if (hasSupportedLight) {
+      auto matSource = [&](u32 mode, size_t fieldOffset) -> ValueId {
+        if (mode == 1u) return diffuseVal;
+        if (mode == 2u) return specularVal;
+        return b.loadFfpVsF4(fieldOffset);
+      };
+      const ValueId matEmissive =
+          matSource(key.colorMaterialMode[0], offsetof(FfpVsConsts, materialEmissive));
+      const ValueId matAmbient =
+          matSource(key.colorMaterialMode[1], offsetof(FfpVsConsts, materialAmbient));
+      const ValueId matDiffuse =
+          matSource(key.colorMaterialMode[2], offsetof(FfpVsConsts, materialDiffuse));
+      const ValueId matSpecular =
+          matSource(key.colorMaterialMode[3], offsetof(FfpVsConsts, materialSpecular));
+      const ValueId globalAmbient = b.loadFfpVsF4(offsetof(FfpVsConsts, globalAmbient));
+      const ValueId matPower =
+          b.max1(b.lane(b.loadFfpVsF4(offsetof(FfpVsConsts, materialPower)), 0u), b.cF(1.0f));
+
+      ValueId diffAccum = b.mad4(matAmbient, globalAmbient, matEmissive);
+      ValueId specAccum = b.cF4Splat(0.0f);
+      ValueId eyeVec = b.cF4(0.0f, 0.0f, -1.0f, 0.0f);
+      if (key.specularEnabled && key.localViewer) {
+        eyeVec = b.safeNormalize3(b.neg4(cameraPos), b.cF4(0.0f, 0.0f, -1.0f, 0.0f));
+      }
+
+      for (u32 i = 0u; i < kMaxLights; ++i) {
+        if (!key.lightEnabled[i]) continue;
+        const u32 lt = key.lightType[i];
+        const bool isDir = lt == static_cast<u32>(LightType::Directional);
+        const bool isPoint = lt == static_cast<u32>(LightType::Point);
+        const bool isSpot = lt == static_cast<u32>(LightType::Spot);
+        if (!isDir && !isPoint && !isSpot) continue;
+
+        const ValueId lAmbient = b.loadFfpVsF4(offsetof(FfpVsConsts, lightAmbient) + i * 16u);
+        const ValueId lDiffuse = b.loadFfpVsF4(offsetof(FfpVsConsts, lightDiffuse) + i * 16u);
+        const ValueId lSpecular = b.loadFfpVsF4(offsetof(FfpVsConsts, lightSpecular) + i * 16u);
+        const ValueId lDirRaw = b.loadFfpVsF4(offsetof(FfpVsConsts, lightDirection) + i * 16u);
+
+        ValueId lightVec{};
+        ValueId atten = b.cF(1.0f);
+        if (isDir) {
+          lightVec = b.safeNormalize3(b.neg4(lDirRaw), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+        } else {
+          const ValueId lPos = b.loadFfpVsF4(offsetof(FfpVsConsts, lightPosition) + i * 16u);
+          const ValueId lAtten = b.loadFfpVsF4(offsetof(FfpVsConsts, lightAttenuation) + i * 16u);
+          const ValueId delta = b.sub4(lPos, cameraPos);
+          const ValueId dist = b.length3(delta);
+          const ValueId range = b.lane(lPos, 3u);
+          lightVec = b.safeNormalize3(delta, b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+          const ValueId attenDenom =
+              b.add1(b.add1(b.lane(lAtten, 0u), b.mul1(b.lane(lAtten, 1u), dist)),
+                     b.mul1(b.lane(lAtten, 2u), b.mul1(dist, dist)));
+          const ValueId rawAtten = b.sat1(b.div1(b.cF(1.0f), b.max1(attenDenom, b.cF(1.0e-8f))));
+          atten = b.sel1(b.cmp1(BinaryKind::Gt, dist, range), b.cF(0.0f), rawAtten);
+          if (isSpot) {
+            const ValueId spotDir =
+                b.safeNormalize3(b.neg4(lDirRaw), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+            const ValueId rho = b.dp3(spotDir, lightVec);
+            const ValueId cone = b.loadFfpVsF4(offsetof(FfpVsConsts, lightSpotCone) + i * 16u);
+            const ValueId cosIn = b.lane(cone, 0u);
+            const ValueId cosOut = b.lane(cone, 1u);
+            const ValueId falloff = b.max1(b.lane(lAtten, 3u), b.cF(0.0f));
+            const ValueId spotDenom = b.max1(b.sub1(cosIn, cosOut), b.cF(1.0e-6f));
+            const ValueId t = b.sat1(b.div1(b.sub1(rho, cosOut), spotDenom));
+            const ValueId between = b.pow1(t, falloff);
+            ValueId spotF = b.sel1(b.cmp1(BinaryKind::Ge, rho, cosIn), b.cF(1.0f), between);
+            spotF = b.sel1(b.cmp1(BinaryKind::Le, rho, cosOut), b.cF(0.0f), spotF);
+            atten = b.mul1(atten, spotF);
+          }
+        }
+
+        const ValueId atten4 = b.splat4(atten);
+        diffAccum = b.mad4(b.mul4(matAmbient, lAmbient), atten4, diffAccum);
+        const ValueId ndotl = b.max1(b.dp3(lightingNormal, lightVec), b.cF(0.0f));
+        diffAccum = b.mad4(b.mul4(matDiffuse, lDiffuse), b.splat4(b.mul1(ndotl, atten)), diffAccum);
+        if (key.specularEnabled) {
+          const ValueId halfVec =
+              b.safeNormalize3(b.add4(lightVec, eyeVec), b.cF4(0.0f, 0.0f, 1.0f, 0.0f));
+          const ValueId ndoth = b.max1(b.dp3(lightingNormal, halfVec), b.cF(0.0f));
+          const ValueId specF = b.sel1(b.cmp1(BinaryKind::Gt, ndotl, b.cF(0.0f)),
+                                       b.pow1(ndoth, matPower), b.cF(0.0f));
+          specAccum =
+              b.mad4(b.mul4(matSpecular, lSpecular), b.splat4(b.mul1(specF, atten)), specAccum);
+        }
+      }
+
+      finalDiffuse = b.sat4(b.merge4(diffAccum, matDiffuse, 0x8u));
+      if (key.specularEnabled) {
+        finalSpecular = b.merge4(specAccum, b.cF4Splat(0.0f), 0x8u);
+      }
+    }
+  }
+
+  // Vertex fog factor.
+  if (outFog.valid()) {
+    ValueId fogF = b.cF(1.0f);
+    if (!layout->preTransformed) {
+      const ValueId rangeFog = b.loadFfpVsScalarU32(offsetof(FfpVsConsts, rangeFog));
+      const ValueId fogDepth = b.sel1(b.cmp1(BinaryKind::Ne, rangeFog, b.cU(0u)),
+                                      b.length3(cameraPos), b.abs1(b.lane(cameraPos, 2u)));
+      const ValueId fogMode = b.loadFfpVsScalarU32(offsetof(FfpVsConsts, fogMode));
+      const ValueId fogStart = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, fogStart));
+      const ValueId fogEnd = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, fogEnd));
+      const ValueId fogDensity = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, fogDensity));
+      fogF = b.computeFogFactor(fogMode, fogDepth, fogStart, fogEnd, fogDensity);
+    }
+    b.emitVoid(StoreOutput{outFog, fogF});
+  }
+
+  // Point size + distance attenuation + clamp.
+  if (outPointSize.valid()) {
+    ValueId psize = layout->hasPointSize
+                        ? b.lane(registerAttr(4u, static_cast<u16>(layout->pointSizeOffset),
+                                              static_cast<u8>(ffp::kD3DDeclTypeFloat1)),
+                                 0u)
+                        : b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSize));
+    if (!layout->preTransformed && key.pointScaleEnable) {
+      const ValueId pDist = b.length3(cameraPos);
+      const ValueId scaleA = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleA));
+      const ValueId scaleB = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleB));
+      const ValueId scaleC = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointScaleC));
+      const ValueId atten =
+          b.add1(b.add1(scaleA, b.mul1(scaleB, pDist)), b.mul1(scaleC, b.mul1(pDist, pDist)));
+      psize = b.mul1(psize, b.rsq1(b.max1(atten, b.cF(1.0e-6f))));
+    }
+    const ValueId pMin = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSizeMin));
+    const ValueId pMax = b.loadFfpVsScalarF32(offsetof(FfpVsConsts, pointSizeMax));
+    psize = b.min1(b.max1(psize, pMin), pMax);
+    b.emitVoid(StoreOutput{outPointSize, psize});
+  }
+
+  // User clip planes (up to 6 collapsed to single Apple Metal [[clip_distance]]).
+  if (outClipDist.valid()) {
+    const ValueId cpMask = b.loadFfpVsScalarU32(offsetof(FfpVsConsts, clipPlaneMask));
+    ValueId minClip = b.cF(1.0f);
+    for (u32 i = 0u; i < core::kMaxClipPlanes; ++i) {
+      const ValueId plane = b.loadFfpVsF4(offsetof(FfpVsConsts, clipPlanes) + i * 16u);
+      const ValueId d = b.dp4(plane, outPosVal);
+      const ValueId bit = b.bin(BinaryKind::BitAnd, ValueType::u32Ty(1u), cpMask, b.cU(1u << i));
+      const ValueId active = b.cmp1(BinaryKind::Ne, bit, b.cU(0u));
+      minClip = b.sel1(active, b.min1(minClip, d), minClip);
+    }
+    b.emitVoid(StoreOutput{outClipDist, minClip});
+  }
+
+  b.emitVoid(StoreOutput{outPos, outPosVal});
+  if (outColor.valid()) {
+    b.emitVoid(StoreOutput{outColor, finalDiffuse});
+  }
+  if (outSecondaryColor.valid()) {
+    b.emitVoid(StoreOutput{outSecondaryColor, finalSpecular});
+  }
+
+  b.mod.abiContract = abi;
+  return std::move(b.mod);
+}
+
+}  // namespace dxmt9::ir

@@ -197,9 +197,6 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
 
   if (mod.abiContract.has_value()) {
     const auto& abi = *mod.abiContract;
-    if (abi.useFunctionConstants) {
-      return std::string("function_constant not enabled in AIR emitter");
-    }
     if (abi.forceFullscreenVertex || abi.forceFragmentColor || abi.fragmentDebugMode != 0u ||
         abi.sanitizeNonFinite) {
       return std::string("shader debug override uses MSL emitter");
@@ -225,11 +222,17 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   activeBankMask = 0u;
   hasDynamicBankLoad = false;
   usesProgVsFixup = false;
+  usesFfpVsConsts = false;
   usesFfpPsConsts = false;
   usesSamplerLodBias = false;
   usesDrawVolatile = isRawBufferPull;
   usesFsVolatile = false;
   hasRawClampLoad = false;
+  usesFcAlphaTest = false;
+  usesFcFog = false;
+  fcAlphaTestGvIdx = kInvalidId;
+  fcFogGvIdx = kInvalidId;
+  mtlbFuncConsts.clear();
   for (const auto& inst : mod.instructions) {
     if (inst.dead) continue;
     if (const auto* cf = std::get_if<LoadConstFloat>(&inst.payload)) {
@@ -261,6 +264,9 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
         case RuntimeUniformSource::ProgVsFixupConsts:
           usesProgVsFixup = true;
           break;
+        case RuntimeUniformSource::FfpVsConsts:
+          usesFfpVsConsts = true;
+          break;
         case RuntimeUniformSource::FfpPsConsts:
           usesFfpPsConsts = true;
           break;
@@ -276,8 +282,14 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
         default:
           return std::string("unsupported RuntimeUniformSource in AIR emitter");
       }
-    } else if (std::holds_alternative<LoadFunctionConstant>(inst.payload)) {
-      return std::string("LoadFunctionConstant not enabled in AIR emitter");
+    } else if (const auto* lfc = std::get_if<LoadFunctionConstant>(&inst.payload)) {
+      if (lfc->id == FunctionConstantId::AlphaTestEnable) {
+        usesFcAlphaTest = true;
+      } else if (lfc->id == FunctionConstantId::FogEnable) {
+        usesFcFog = true;
+      } else {
+        return std::string("unsupported FunctionConstantId in AIR emitter");
+      }
     } else if (const auto* lvs = std::get_if<LoadVertexStream>(&inst.payload)) {
       if (!isRawBufferPull || lvs->stream >= 16u) {
         return std::string("invalid LoadVertexStream in AIR emitter");
@@ -359,6 +371,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     if (isVs) return {PsInputBindingKind::StageInDirect, in.locationIndex};
     if (in.semantic == InputSemantic::VPos) return {PsInputBindingKind::VPos, 0u};
     if (in.semantic == InputSemantic::VFace) return {PsInputBindingKind::VFace, 0u};
+    if (in.semantic == InputSemantic::PointCoord) return {PsInputBindingKind::PointCoord, 0u};
     if (!mod.abiContract.has_value()) {
       if (useRuntimeSlots && in.semantic == InputSemantic::Fog) {
         return {PsInputBindingKind::LocnScalarF32, in.locationIndex};
@@ -457,6 +470,10 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
         inputParamIndices[i] = static_cast<u32>(paramTypes.size());
         paramTypes.push_back(b.i1Ty);
         inputOwnsParam[i] = true;
+      } else if (res.kind == PsInputBindingKind::PointCoord) {
+        inputParamIndices[i] = static_cast<u32>(paramTypes.size());
+        paramTypes.push_back(f32x2Ty);
+        inputOwnsParam[i] = true;
       } else if (res.kind == PsInputBindingKind::LocnScalarF32 ||
                  res.kind == PsInputBindingKind::LocnFloat4) {
         if (auto it = psLocnToParamIdx.find(res.locn); it != psLocnToParamIdx.end()) {
@@ -553,6 +570,11 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     progVsFixupPtrParamIndex = static_cast<u32>(paramTypes.size());
     paramTypes.push_back(f32x4ConstPtrTy);
   }
+  ffpVsPtrParamIndex = kInvalidId;
+  if (usesFfpVsConsts) {
+    ffpVsPtrParamIndex = static_cast<u32>(paramTypes.size());
+    paramTypes.push_back(f32x4ConstPtrTy);
+  }
   ffpPsPtrParamIndex = kInvalidId;
   if (usesFfpPsConsts) {
     ffpPsPtrParamIndex = static_cast<u32>(paramTypes.size());
@@ -645,6 +667,9 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                   break;
                 case UnaryKind::Rsq:
                   getOrDeclareIntrinsic("air.fast_rsqrt" + suffix, irTy, {irTy});
+                  break;
+                case UnaryKind::Sqrt:
+                  getOrDeclareIntrinsic("air.fast_sqrt" + suffix, irTy, {irTy});
                   break;
                 case UnaryKind::Exp2:
                   getOrDeclareIntrinsic("air.fast_exp2" + suffix, irTy, {irTy});
@@ -1007,6 +1032,15 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                 case RuntimeUniformField::FfpPsFogSource:
                   f4Idx = 10u;
                   break;
+                case RuntimeUniformField::FfpPsTextureFactor:
+                  f4Idx = 0u;
+                  break;
+                case RuntimeUniformField::FfpPsStageConstant:
+                  f4Idx = 1u + static_cast<u32>(x.index);
+                  break;
+                case RuntimeUniformField::FfpVsScalarU32:
+                  f4Idx = static_cast<u32>(x.index) / 4u;
+                  break;
                 case RuntimeUniformField::FfpPsBumpEnvMat:
                   f4Idx = 11u + static_cast<u32>(x.index);
                   break;
@@ -1035,6 +1069,8 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                   f4Idx = 0u;
                   break;
                 case RuntimeUniformField::RawFloat4:
+                  f4Idx = static_cast<u32>(x.index);
+                  break;
                 default:
                   f4Idx = 0u;
                   break;
@@ -1134,6 +1170,64 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
                                                                : "air.compile.fast_math_disable")});
     const u32 optMd = b.mdTuple({b.mdString("air.compile.denorms_disable")});
     b.namedMetadata.push_back({"air.compile_options", {fastMathMd, optMd}});
+
+    // Declare Metal AIR function_constant globals + !air.function_constants + MTLB CNST.
+    if (usesFcAlphaTest || usesFcFog) {
+      const u32 fcSecIdx = b.addSection("air.fc_initializer");
+      const u32 undefI32 = b.getOrAddConstUndef(b.i32Ty);
+      std::vector<u32> fcMds;
+      if (usesFcAlphaTest) {
+        fcAlphaTestGvIdx = b.addGlobalVar(LlvmGlobalVar{
+            .name = "dxmt9_fc_alpha_test.MTL_FC_INIT_1_j",
+            .valueTypeId = b.i32Ty,
+            .addrSpace = kAddrSpaceConstant,
+            .initConstIdx = undefI32,
+            .alignEnc = 3u,
+            .sectionIdx = fcSecIdx,
+            .isConstant = true,
+            .externallyInitialized = true,
+        });
+        fcMds.push_back(b.mdTuple({
+            b.mdGlobal(fcAlphaTestGvIdx),
+            b.mdString("uint"),
+            b.mdString("dxmt9_fc_alpha_test"),
+            b.mdInt32(static_cast<u32>(FunctionConstantId::AlphaTestEnable)),
+            b.mdBool(true),
+        }));
+        mtlbFuncConsts.push_back(MetallibFunctionConstant{
+            .name = "dxmt9_fc_alpha_test",
+            .dataType = 0x21u,  // MTLDataTypeUInt
+            .index = static_cast<u16>(FunctionConstantId::AlphaTestEnable),
+            .active = 1u,
+        });
+      }
+      if (usesFcFog) {
+        fcFogGvIdx = b.addGlobalVar(LlvmGlobalVar{
+            .name = "dxmt9_fc_fog.MTL_FC_INIT_2_j",
+            .valueTypeId = b.i32Ty,
+            .addrSpace = kAddrSpaceConstant,
+            .initConstIdx = undefI32,
+            .alignEnc = 3u,
+            .sectionIdx = fcSecIdx,
+            .isConstant = true,
+            .externallyInitialized = true,
+        });
+        fcMds.push_back(b.mdTuple({
+            b.mdGlobal(fcFogGvIdx),
+            b.mdString("uint"),
+            b.mdString("dxmt9_fc_fog"),
+            b.mdInt32(static_cast<u32>(FunctionConstantId::FogEnable)),
+            b.mdBool(true),
+        }));
+        mtlbFuncConsts.push_back(MetallibFunctionConstant{
+            .name = "dxmt9_fc_fog",
+            .dataType = 0x21u,  // MTLDataTypeUInt
+            .index = static_cast<u16>(FunctionConstantId::FogEnable),
+            .active = 1u,
+        });
+      }
+      b.namedMetadata.push_back({"air.function_constants", std::move(fcMds)});
+    }
 
     // Build stage outputs metadata.
     std::vector<u32> outMds;
@@ -1268,6 +1362,15 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
             b.mdString("air.arg_name"),
             b.mdString("frontFacing"),
         }));
+      } else if (inputResolutions[i].kind == PsInputBindingKind::PointCoord) {
+        inMds.push_back(b.mdTuple({
+            b.mdInt32(pIdx),
+            b.mdString("air.point_coord"),
+            b.mdString("air.arg_type_name"),
+            b.mdString("float2"),
+            b.mdString("air.arg_name"),
+            b.mdString("dxmt9_pointCoord"),
+        }));
       } else {
         const bool isScalar =
             (inputResolutions[i].kind == PsInputBindingKind::LocnScalarF32) ||
@@ -1379,6 +1482,9 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
     if (usesProgVsFixup) {
       addBufferInMd(progVsFixupPtrParamIndex, 3u, 128u, "ProgVsFixupConsts", "ffpVs");
     }
+    if (usesFfpVsConsts) {
+      addBufferInMd(ffpVsPtrParamIndex, 3u, 2640u, "FfpVsConsts", "ffpVs");
+    }
     if (usesFfpPsConsts) {
       const u32 ffpPsSlot = (usesConsts && !useRuntimeSlots && !isVs) ? 6u : 3u;
       addBufferInMd(ffpPsPtrParamIndex, ffpPsSlot, 384u, "FfpPsConsts", "ffpPs");
@@ -1431,9 +1537,10 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
   }
 
   // Lower SSA IR blocks into LLVM Bitcode instruction records.
+  const u32 numGlobals = static_cast<u32>(b.globals.size());
   const u32 numFunctions = static_cast<u32>(b.functions.size());
   numConstants = static_cast<u32>(b.constants.size());
-  paramBaseValId = numFunctions + numConstants;
+  paramBaseValId = numGlobals + numFunctions + numConstants;
   nextInstValId = paramBaseValId + static_cast<u32>(paramTypes.size());
 
   // Map from IrModule ValueId -> absolute LLVM value ID.
@@ -1541,6 +1648,7 @@ AirEmitResult emitSsaIrToMetallib(const IrModule& inputMod, const AirEmitOptions
   fnDesc.metalMajor = 3u;
   fnDesc.metalMinor = 1u;
   fnDesc.vertexAttributes = std::move(st.mtlbAttrs);
+  fnDesc.functionConstants = std::move(st.mtlbFuncConsts);
 
   std::vector<MetallibFunctionDesc> descs{fnDesc};
   st.output.metallibBytes = buildMetallibContainer(bitcode, descs);

@@ -126,7 +126,7 @@ u32 AirEmitState::emitCall(u32 bbIdx, u32 fnIdx, bool producesVal,
   rel.push_back(false);
   ops.push_back(b.functions[fnIdx].fnTypeId);
   rel.push_back(false);
-  ops.push_back(fnIdx);
+  ops.push_back(b.functionValueId(fnIdx));
   rel.push_back(true);
   for (u32 a : argAbsVals) {
     ops.push_back(a);
@@ -720,11 +720,22 @@ void AirEmitState::emitBody() {
                     emitInstr(bbIdx, kFuncInstLoad, true, {gepVal, f32x4Ty, 5u /* align 16 */, 0u},
                               {true, false, false, false});
               },
+              [&](const LoadFunctionConstant& lfc) {
+                const u32 gvIdx =
+                    (lfc.id == FunctionConstantId::AlphaTestEnable) ? fcAlphaTestGvIdx : fcFogGvIdx;
+                irValToLlvmVal[instIdx] =
+                    emitInstr(bbIdx, kFuncInstLoad, true,
+                              {b.globalValueId(gvIdx), b.i32Ty, 3u /* align 4 */, 0u},
+                              {true, false, false, false});
+              },
               [&](const LoadRuntimeUniform& lru) {
                 u32 ptrParamIdx = ffpPsPtrParamIndex;
                 switch (lru.source) {
                   case RuntimeUniformSource::ProgVsFixupConsts:
                     ptrParamIdx = progVsFixupPtrParamIndex;
+                    break;
+                  case RuntimeUniformSource::FfpVsConsts:
+                    ptrParamIdx = ffpVsPtrParamIndex;
                     break;
                   case RuntimeUniformSource::FfpPsConsts:
                     ptrParamIdx = ffpPsPtrParamIndex;
@@ -759,10 +770,15 @@ void AirEmitState::emitBody() {
                 };
                 switch (lru.field) {
                   case RuntimeUniformField::RawFloat4:
+                  case RuntimeUniformField::FfpPsTextureFactor:
+                  case RuntimeUniformField::FfpPsStageConstant:
                   case RuntimeUniformField::FfpPsBumpEnvMat:
                   case RuntimeUniformField::ProgVsClipPlanes:
                   case RuntimeUniformField::FfpPsFogColor:
                     irValToLlvmVal[instIdx] = loaded;
+                    break;
+                  case RuntimeUniformField::FfpVsScalarU32:
+                    irValToLlvmVal[instIdx] = extractU32(lru.index & 3u);
                     break;
                   case RuntimeUniformField::FfpPsBumpEnvLum: {
                     const u32 baseLane = (lru.index & 1u) * 2u;
@@ -932,6 +948,10 @@ void AirEmitState::emitBody() {
                   case UnaryKind::Rsq:
                     irValToLlvmVal[instIdx] =
                         emitCall(bbIdx, intrinsicFnIndices["air.fast_rsqrt" + suffix], true, {s});
+                    break;
+                  case UnaryKind::Sqrt:
+                    irValToLlvmVal[instIdx] =
+                        emitCall(bbIdx, intrinsicFnIndices["air.fast_sqrt" + suffix], true, {s});
                     break;
                   case UnaryKind::Exp2:
                     irValToLlvmVal[instIdx] =

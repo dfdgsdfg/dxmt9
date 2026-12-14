@@ -713,6 +713,7 @@ shaders::VSOutLayout collectIrFragmentVaryingLiveness(const IrModule& mod, bool 
         break;
       case InputSemantic::VPos:
       case InputSemantic::VFace:
+      case InputSemantic::PointCoord:
       case InputSemantic::Position:
       case InputSemantic::Normal:
         break;

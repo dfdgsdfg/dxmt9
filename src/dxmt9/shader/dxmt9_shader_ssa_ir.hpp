@@ -110,6 +110,7 @@ enum class UnaryKind : u8 {
   Abs,
   Rcp,
   Rsq,
+  Sqrt,
   Exp2,
   Log2,
   Frc,
@@ -182,6 +183,7 @@ enum class InputSemantic : u8 {
   PointSize,
   VPos,
   VFace,
+  PointCoord,
   Other,
 };
 
@@ -244,6 +246,9 @@ enum class RuntimeUniformSource : u8 {
 
 enum class RuntimeUniformField : u16 {
   RawFloat4 = 0,
+  FfpVsScalarU32,
+  FfpPsTextureFactor,
+  FfpPsStageConstant,
   FfpPsBumpEnvMat,
   FfpPsBumpEnvLum,
   ProgVsHalfPixelFixup,

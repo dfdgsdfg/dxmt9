@@ -127,6 +127,8 @@ Archive::~Archive() {
   if (saveThread_.joinable()) {
     saveThread_.join();
   }
+  const bool compactionActive =
+      ref_ && metal_async::isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef{ref_.handle});
   if (device_) {
     archive_prewarm::clearLoadedArchiveForDevice(metal_base::MtlDeviceRef{device_.handle});
   }
@@ -136,7 +138,14 @@ Archive::~Archive() {
   if (!device_ || path_.empty()) {
     return;
   }
-  if (archive_prewarm::archiveEntriesCompiledTotal() == 0u) {
+  const auto devRef = metal_base::MtlDeviceRef{device_.handle};
+  const std::uint64_t capturedCount = metal_async::metal4SerializerCapturedCount(devRef);
+  const bool commitCompactedBase =
+      archive_prewarm::shouldCommitCompactedBase(archive_prewarm::CompactionCommitInput{
+          .compactionSessionActive = compactionActive,
+          .capturedPipelines = capturedCount,
+      });
+  if (archive_prewarm::archiveEntriesCompiledTotal() == 0u && !commitCompactedBase) {
     return;
   }
   if (savePoisoned_) {
@@ -150,7 +159,8 @@ Archive::~Archive() {
                       path_.c_str());
     return;
   }
-  persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, baseExistedOnLoad_);
+  const bool writeDelta = commitCompactedBase ? false : baseExistedOnLoad_;
+  persistArchiveSerialized(devRef, path_, writeDelta);
 }
 
 void Archive::beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string path) {

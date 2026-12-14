@@ -433,11 +433,9 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
 
     const auto vsAir = emitSsaIrToMetallib(vsIr, {.abiMode = AirAbiMode::RuntimeDirect});
     const auto fsAir = emitSsaIrToMetallib(fsIr, {.abiMode = AirAbiMode::RuntimeDirect});
-    const bool expectVsAir = !ctx.useFunctionConstants;
-    const bool expectFsAir = !ctx.useFunctionConstants;
-    check(vsAir.has_value() == expectVsAir && (!vsAir || !vsAir->metallibBytes.empty()),
+    check(vsAir.has_value() && !vsAir->metallibBytes.empty(),
           "VS AIR eligibility/fail-closed mismatch");
-    check(fsAir.has_value() == expectFsAir && (!fsAir || !fsAir->metallibBytes.empty()),
+    check(fsAir.has_value() && !fsAir->metallibBytes.empty(),
           "FS AIR eligibility/fail-closed mismatch");
   }
 }
