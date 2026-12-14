@@ -148,6 +148,9 @@ public:
   core::HResult generateTextureMipSublevels(core::TextureHandle handle);
   bool patchManagedBufferRangeGpu(core::BufferHandle handle, std::uint64_t offset,
                                   std::span<const std::uint8_t> patchBytes);
+  bool patchManagedBufferRangesGpu(core::BufferHandle handle,
+                                   std::span<const resources::ManagedPatchSlice> slices,
+                                   std::span<const std::uint8_t> patchBytes);
   void kickThrottleFlush() noexcept { directEncodeQueue_.requestFlush(); }
   void* mapBuffer(core::BufferHandle handle, std::uint32_t flags);
   bool readbackSurface(const core::ReadbackDesc&, core::ReadbackPixels&);

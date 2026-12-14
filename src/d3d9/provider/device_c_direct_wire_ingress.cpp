@@ -1142,6 +1142,14 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       return core::D3DERR_INVALIDCALL;
     }
     std::uint64_t slotPresentOrdinal = 0u;
+    if (device->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
+      if (!flushDirtyManagedBufferPatches(device)) {
+        __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
+        queue.enterFailStop();
+        notifyIngestWaiters();
+        return core::D3DERR_DEVICELOST;
+      }
+    }
     std::uint64_t observedPresentOrd = 0u;
     bool retryRoom = false;
     __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
@@ -1314,6 +1322,9 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChun
   logCommitChunkEntry(d, chunk->recordCount, chunk->handleCount);
   const auto ingestHr = dxmt9::d3d9::waitForSharedCommandRingIngested(d);
   if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
+  if (d->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
+    dxmt9::d3d9::flushDirtyManagedBufferPatches(d);
+  }
   const auto upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) return dxmt9::core::D3DERR_DEVICELOST;
   std::uint64_t presentOrdinal = 0;
@@ -1331,6 +1342,11 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChun
 
 extern "C" int32_t dxmt9c_device_ring_doorbell(D9CDevice* d, uint32_t mode) {
   if (!d) return dxmt9::core::D3DERR_INVALIDCALL;
+  if (d->hasDirtyManagedPatches.load(std::memory_order_acquire)) {
+    if (!dxmt9::d3d9::flushDirtyManagedBufferPatches(d)) {
+      return dxmt9::core::D3DERR_DEVICELOST;
+    }
+  }
   const auto& upper = d->dev().upperDevice();
   if (!upper || !upper->directEncodeQueue()) return dxmt9::core::D3DERR_DEVICELOST;
   std::uint64_t presentOrdinal = 0;

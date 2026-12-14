@@ -16,6 +16,7 @@ struct MtlDeviceTag {};
 struct Mtl4CommandQueueTag {};
 struct Mtl4CommandAllocatorTag {};
 struct Mtl4CommandBufferTag {};
+struct Mtl4CommitOptionsTag {};
 struct Mtl4ArgumentTableTag {};
 struct MtlEventTag {};
 struct MtlSharedEventTag {};

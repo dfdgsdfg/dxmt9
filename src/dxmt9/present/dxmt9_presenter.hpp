@@ -177,7 +177,7 @@ public:
 
   struct Metal4PresentSync {
     bool needsBarrier = false;
-    bool needsDeviceVisibility = true;
+    bool needsDeviceVisibility = false;
     std::uint8_t fenceCount = 0u;
     std::array<void*, 8> waitFences{};
     void* updateFence = nullptr;

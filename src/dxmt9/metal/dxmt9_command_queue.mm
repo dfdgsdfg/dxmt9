@@ -268,14 +268,40 @@ core::HResult CommandQueue::generateTextureMipSublevels(core::TextureHandle hand
 
 bool CommandQueue::patchManagedBufferRangeGpu(core::BufferHandle handle, std::uint64_t offset,
                                               std::span<const std::uint8_t> patchBytes) {
-  if (!handle || !metal4_ || patchBytes.empty()) {
+  if (patchBytes.empty() || patchBytes.size() > std::numeric_limits<std::uint32_t>::max()) {
     return false;
+  }
+  const resources::ManagedPatchSlice single{
+      .dstOffset = offset,
+      .srcOffset = 0u,
+      .size = static_cast<std::uint32_t>(patchBytes.size()),
+  };
+  return patchManagedBufferRangesGpu(
+      handle, std::span<const resources::ManagedPatchSlice>(&single, 1u), patchBytes);
+}
+
+bool CommandQueue::patchManagedBufferRangesGpu(core::BufferHandle handle,
+                                               std::span<const resources::ManagedPatchSlice> slices,
+                                               std::span<const std::uint8_t> patchBytes) {
+  if (!handle || !metal4_ || slices.empty() || patchBytes.empty()) {
+    return false;
+  }
+  std::uint64_t maxEnd = 0u;
+  for (const auto& sl : slices) {
+    if (sl.size == 0u || sl.srcOffset > patchBytes.size() ||
+        sl.size > patchBytes.size() - sl.srcOffset) {
+      return false;
+    }
+    if (sl.dstOffset > std::numeric_limits<std::uint64_t>::max() - sl.size) {
+      return false;
+    }
+    maxEnd = std::max(maxEnd, sl.dstOffset + sl.size);
   }
   metal_base::MtlBufferHandle dstBuffer;
   std::uint64_t dstSubOffset = 0u;
   std::shared_ptr<std::atomic<std::uint32_t>> pendingCounter;
-  if (!pool_.prepareManagedGpuPatch(handle.value, offset, patchBytes.size(), dstBuffer,
-                                    dstSubOffset, pendingCounter) ||
+  if (!pool_.prepareManagedGpuPatch(handle.value, 0u, maxEnd, dstBuffer, dstSubOffset,
+                                    pendingCounter) ||
       !dstBuffer || !pendingCounter) {
     return false;
   }
@@ -303,7 +329,8 @@ bool CommandQueue::patchManagedBufferRangeGpu(core::BufferHandle handle, std::ui
   task.buffer = handle;
   task.dstMetalHandle = dstMetalHandle;
   task.dstSubOffset = dstSubOffset;
-  task.dstOffset = dstSubOffset + offset;
+  task.dstOffset = dstSubOffset + slices.front().dstOffset;
+  task.slices.assign(slices.begin(), slices.end());
   task.bytes.assign(patchBytes.begin(), patchBytes.end());
   task.completionToken = std::move(keepAlive);
   return directEncodeQueue_.enqueueBufferPatch(std::move(task), /*waitIfFull=*/true);
@@ -658,7 +685,7 @@ void CommandQueue::runDirectWireEncodeLoop() {
     } else if (auto* bufPatch = std::get_if<direct_wire::DirectBufferPatchTask>(&item.payload)) {
       succeeded = ops.encodeInlineBufferPatch(
           bufPatch->buffer, bufPatch->dstMetalHandle, bufPatch->dstSubOffset, bufPatch->dstOffset,
-          bufPatch->bytes, std::move(bufPatch->completionToken));
+          bufPatch->slices, bufPatch->bytes, std::move(bufPatch->completionToken));
       if (encoder.state().passOpen && !ops.hasOpenRenderPass()) {
         encoder.noteExternalRenderPassClosed();
       }

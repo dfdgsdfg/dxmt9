@@ -13,6 +13,7 @@
 namespace dxmt9::direct_wire {
 
 MetalDirectBackendOps::~MetalDirectBackendOps() {
+  abortPendingCommitBatch();
   if (auto* m4 = queue_.metal4()) {
     m4->waitUntilIdle();
   }
@@ -936,7 +937,9 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
             !activePassHints_.valid || activePassHints_.readsAllTextures,
             activePassHints_.hasVertexSampledTex);
         updateMetal4RenderFence(activeMetal4RenderEncoder_.get(), fenceUpd);
-        endStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*RenderPass=*/1u);
+        endStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), activeFusedSubpassActive_
+                                                                        ? /*FusedSubpass=*/4u
+                                                                        : /*RenderPass=*/1u);
         [enc4 endEncoding];
       }
       activeMetal4RenderEncoder_.reset();
@@ -1749,7 +1752,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
   outStencilAttached = dsHasStencil;
   if (outDepthAttached) *outDepthAttached = dsHasDepth;
   if (countersEnabled_) perf::countRenderPassBegin();
-  beginStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*RenderPass=*/1u);
+  beginStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*FusedSubpass=*/4u);
   return true;
 }
 
@@ -1761,11 +1764,13 @@ bool MetalDirectBackendOps::advanceFusedSubpass(
       subpassIndex >= plan.stageCount) {
     return false;
   }
+  endStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*FusedSubpass=*/4u);
   if (!metal4::applyColorAttachmentMap(activeMetal4RenderEncoder_.get(),
                                        plan.logicalToPhysical[subpassIndex],
                                        kMaxPhysicalColorAttachments)) {
     return logDirectWireFailure(activeSeqId_);
   }
+  beginStageBoundaryTimestamp(activeMetal4RenderEncoder_.get(), /*FusedSubpass=*/4u);
   activeRts_ = logicalRts;
   activeColorFormats_ = {};
   for (std::uint8_t l = 0u; l < 4u; ++l) {

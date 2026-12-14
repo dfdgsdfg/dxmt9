@@ -125,7 +125,7 @@ bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::Mtl
       id<MTL4CommandBuffer> cb4 = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
       id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
       if (comp) {
-        [comp barrierAfterQueueStages:MTLStageAll
+        [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
                          beforeStages:MTLStageBlit
                     visibilityOptions:MTL4VisibilityOptionDevice];
         [comp copyFromTexture:metal_direct::mtlTexture(sourceTexture)

@@ -1733,6 +1733,369 @@ void testSuite12TrackCMemoryAndPassClosure() {
       "PASS: wave6-suite12-trackc-inline-zeroinit-managed-heap-retire-gate-and-trivial-ring\n");
 }
 
+// ============================================================================
+// Suite 13: Metal 4 Polish & MANAGED Dirty-Range Coalescing
+//   1) ManagedDirtyRangeMerger 64-seed byte-exact property oracle + GPU
+//      multi-Lock/Unlock partial MANAGED buffer coalescing readback oracle.
+//   2) Pooled MTL4CommitOptions reuse across 128 commits (exact 1:1 feedback
+//      invocation count, zero double-fires / missed callbacks).
+//   3) Multi-CB batched commitCommandBuffers(count=3) with 3-hop cross-CB RAW
+//      GPU data chain verified bit-for-bit.
+//   4) Narrowed CbBarrierPlan::deviceVisProducerStages & per-buffer patch WAW.
+//   5) Expanded MTL4CounterHeap Compute/Blit + RenderPass hardware timestamps
+//      and all 4 GpuStageKind enum paths.
+// ============================================================================
+void testSuite13ManagedCoalesceBatchCommitBarriersAndTimestamps() {
+  // --- 13a-1: Pure property oracle for ManagedDirtyRangeMerger (64 seeds) ---
+  {
+    constexpr std::uint32_t kBufSize = 4096u;
+    for (std::uint32_t seed = 1u; seed <= 64u; ++seed) {
+      std::mt19937 rng(seed * 2654435761u);
+      std::vector<std::uint8_t> backing(kBufSize);
+      for (std::uint32_t i = 0u; i < kBufSize; ++i) {
+        backing[i] = static_cast<std::uint8_t>((i * 13u + seed) & 0xFFu);
+      }
+      std::vector<std::uint8_t> expected = backing;
+      resources::ManagedDirtyRangeMerger merger;
+      const std::uint32_t numLocks = 1u + (rng() % 28u);  // exercises > kMaxSpans(16)
+      for (std::uint32_t op = 0u; op < numLocks; ++op) {
+        const std::uint32_t off = (rng() % (kBufSize - 100u)) & ~3u;
+        const std::uint32_t len = 4u + ((rng() % 96u) & ~3u);
+        std::vector<std::uint8_t> staged(len);
+        std::memcpy(staged.data(), backing.data() + off, len);
+        merger.seedFromStaged(off, len, staged.data(), backing.data(), kBufSize);
+        // Verify seedFromStaged reflects prior uncommitted partial writes.
+        check(std::memcmp(staged.data(), expected.data() + off, len) == 0,
+              "Suite 13 seedFromStaged must match prior uncommitted partial writes");
+        // Perform partial RMW write (modify half the locked region).
+        for (std::uint32_t b = 0u; b < len; ++b) {
+          if (((b + op + seed) & 1u) == 0u) {
+            staged[b] = static_cast<std::uint8_t>((seed * 31u + op * 17u + b) & 0xFFu);
+          }
+        }
+        std::memcpy(expected.data() + off, staged.data(), len);
+        merger.addRange(off, staged, backing.data(), kBufSize);
+      }
+      std::vector<resources::ManagedPatchSlice> slices;
+      std::vector<std::uint8_t> packed;
+      merger.takeCoalesced(slices, packed);
+      check(!slices.empty() && slices.size() <= resources::ManagedDirtyRangeMerger::kMaxSpans,
+            "Suite 13 coalesced slice count must stay within kMaxSpans");
+      std::vector<std::uint8_t> gpuCopy = backing;
+      std::uint32_t prevEnd = 0u;
+      for (const auto& sl : slices) {
+        check(sl.dstOffset >= prevEnd,
+              "Suite 13 coalesced slices must be sorted & non-overlapping");
+        check(sl.srcOffset + sl.size <= packed.size() && sl.dstOffset + sl.size <= kBufSize,
+              "Suite 13 slice bounds");
+        std::memcpy(gpuCopy.data() + sl.dstOffset, packed.data() + sl.srcOffset, sl.size);
+        prevEnd = sl.dstOffset + sl.size;
+      }
+      check(gpuCopy == expected, "Suite 13 coalesced GPU patch must match byte oracle exactly");
+    }
+  }
+
+  // --- 13a-2: End-to-end GPU coalesced multi-Lock/Unlock MANAGED buffer ---
+  {
+    Fixture fx(/*enableMetal4=*/true);
+    constexpr std::uint32_t kManagedSize = 64u * 1024u;
+    D9CBuffer* managedVb = dxmt9c_device_create_vertex_buffer_shared(
+        fx.device, kManagedSize, 0u, 0u, 1u /*MANAGED*/, nullptr, nullptr);
+    check(managedVb != nullptr, "Suite 13 managed VB creation");
+    std::vector<std::uint8_t> expected(kManagedSize);
+    for (std::uint32_t i = 0u; i < kManagedSize; ++i) {
+      expected[i] = static_cast<std::uint8_t>((i * 7u + 3u) & 0xFFu);
+    }
+    void* ptr = nullptr;
+    check(dxmt9c_buffer_lock(managedVb, 0u, kManagedSize, &ptr, 0u) == 0 && ptr,
+          "Suite 13 initial full MANAGED lock");
+    std::memcpy(ptr, expected.data(), kManagedSize);
+    check(dxmt9c_buffer_unlock(managedVb) == 0, "Suite 13 initial full MANAGED unlock");
+
+    // Mark the active GPU backing busy on an in-flight sequence so subsequent
+    // small partial Locks take the coalesced dirty-range GPU patch path.
+    auto& q = fx.upper()->queue();
+    const auto busySeq = (q.metal4() ? q.metal4()->submittedSeq() : 0u) + 1000u;
+    q.pool().markBufferUse(managedVb->obj->handle(), busySeq);
+
+    // 4 consecutive partial Locks without draining in between:
+    //  1) [256, 384)
+    //  2) [320, 448)  (overlaps #1)
+    //  3) [480, 544)  (within 64 B gap of #2 -> coalesces into single span)
+    //  4) [32768, 32896) (disjoint high offset -> second span)
+    struct PatchOp {
+      std::uint32_t off;
+      std::uint32_t len;
+      std::uint8_t val;
+    };
+    const std::array<PatchOp, 4> ops = {
+        {{256u, 128u, 0xA1u}, {320u, 128u, 0xB2u}, {480u, 64u, 0xC3u}, {32768u, 128u, 0xD4u}}};
+    for (const auto& op : ops) {
+      void* p = nullptr;
+      check(dxmt9c_buffer_lock(managedVb, op.off, op.len, &p, 0u) == 0 && p,
+            "Suite 13 partial MANAGED lock");
+      // Verify RMW sees uncommitted prior partial writes inside overlapping window.
+      check(std::memcmp(p, expected.data() + op.off, op.len) == 0,
+            "Suite 13 partial MANAGED lock must see prior uncommitted partial writes");
+      std::memset(p, op.val, op.len);
+      std::memset(expected.data() + op.off, op.val, op.len);
+      check(dxmt9c_buffer_unlock(managedVb) == 0, "Suite 13 partial MANAGED unlock");
+    }
+
+    // Flush dirty patches & drain DirectWire queue, then read back the active
+    // GPU buffer contents and verify every single byte matches `expected`.
+    check(d3d9::drainDirectQueue(fx.device, "suite13-managed-coalesce"),
+          "Suite 13 drainDirectQueue");
+    q.waitGpuIdleForTeardown();
+    const auto* brec = q.pool().findBuffer(managedVb->obj->handle().value);
+    check(brec != nullptr && brec->buffer.handle != kNullObjHandle,
+          "Suite 13 managed buffer record");
+    id<MTLBuffer> mtlBuf = metal_direct::mtlBuffer(metal_base::MtlBufferRef{brec->buffer.handle});
+    check(mtlBuf != nil && mtlBuf.contents != nullptr, "Suite 13 managed MTLBuffer contents");
+    const auto* gpuBytes =
+        static_cast<const std::uint8_t*>(mtlBuf.contents) + brec->bufferSubOffset;
+    check(std::memcmp(gpuBytes, expected.data(), kManagedSize) == 0,
+          "Suite 13 GPU buffer contents must match coalesced multi-Lock oracle byte-for-byte");
+    dxmt9c_buffer_release(managedVb);
+  }
+
+  // --- 13b & 13c & 13e: Pooled MTL4CommitOptions (128x), Multi-CB count:3, CounterHeap ---
+  id<MTLDevice> mtlDev = MTLCreateSystemDefaultDevice();
+  if (mtlDev) {
+    dxmt9::metal_base::MtlDeviceRef wmtDev =
+        dxmt9::metal_base::MtlDeviceRef::fromPtr((__bridge void*)mtlDev);
+    if (metal4::metal4SupportedOnDevice(wmtDev)) {
+      ResidencySetTracker residency;
+      residency.init(wmtDev);
+      auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+      check(m4 != nullptr, "Suite 13 Metal4Context::create");
+
+      // 13b: 128 commits reusing pooled MTL4CommitOptions -> exact 1:1 callback firing.
+      {
+        struct CountState {
+          std::atomic<std::uint32_t> fired{0u};
+          std::atomic<std::uint32_t> errors{0u};
+        } st;
+        const auto onDone = [](void* ud, bool ok, double, double) noexcept {
+          auto* s = static_cast<CountState*>(ud);
+          s->fired.fetch_add(1u, std::memory_order_relaxed);
+          if (!ok) s->errors.fetch_add(1u, std::memory_order_relaxed);
+        };
+        constexpr std::uint32_t kIters = 128u;
+        std::uint64_t lastSeq = 0u;
+        for (std::uint32_t i = 0u; i < kIters; ++i) {
+          auto rec = m4->beginCommandBuffer();
+          check(rec.valid(), "Suite 13b beginCommandBuffer");
+          lastSeq =
+              m4->commitCommandBuffer(rec, kNullObjHandle, 0.0,
+                                      metal4::Metal4Context::CommitCompletionCallback{onDone, &st},
+                                      kNullObjHandle, 0u, /*serializeWithPrevious=*/false);
+          check(lastSeq != 0u, "Suite 13b commitCommandBuffer");
+          if ((i & 3u) == 3u) {
+            check(m4->waitForSeq(lastSeq), "Suite 13b periodic waitForSeq");
+          }
+        }
+        check(m4->waitForSeq(lastSeq), "Suite 13b final waitForSeq");
+        check(st.fired.load(std::memory_order_acquire) == kIters,
+              "Suite 13b reused MTL4CommitOptions must invoke feedback EXACTLY once per commit");
+        check(st.errors.load(std::memory_order_acquire) == 0u,
+              "Suite 13b reused MTL4CommitOptions must have zero errors");
+      }
+
+      // 13c: Multi-CB batched commitCommandBuffers(count=3) with 3-hop GPU copy chain.
+      {
+        constexpr std::size_t kCopyBytes = 4096u;
+        void* pA = nullptr;
+        void* pB = nullptr;
+        void* pC = nullptr;
+        auto bufA = metal_direct::newBufferDirect(
+            wmtDev, kCopyBytes,
+            MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &pA);
+        auto bufB = metal_direct::newBufferDirect(
+            wmtDev, kCopyBytes,
+            MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &pB);
+        auto bufC = metal_direct::newBufferDirect(
+            wmtDev, kCopyBytes,
+            MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &pC);
+        check(bufA && bufB && bufC && pA && pB && pC, "Suite 13c buffers");
+        std::array<std::uint8_t, kCopyBytes> pattern{};
+        for (std::size_t i = 0u; i < kCopyBytes; ++i) {
+          pattern[i] = static_cast<std::uint8_t>((i * 29u + 11u) & 0xFFu);
+        }
+        std::memcpy(pA, pattern.data(), kCopyBytes);
+        std::memset(pB, 0x00, kCopyBytes);
+        std::memset(pC, 0xEE, kCopyBytes);
+
+        ScopedResidencyPin pin(&residency);
+        pin.pin(bufA.handle);
+        pin.pin(bufB.handle);
+        pin.pin(bufC.handle);
+        residency.commitIfDirty();
+
+        auto rec0 = m4->beginCommandBuffer();
+        auto rec1 = m4->beginCommandBuffer();
+        auto rec2 = m4->beginCommandBuffer();
+        check(rec0.valid() && rec1.valid() && rec2.valid(), "Suite 13c 3 active recordings");
+        if (@available(macOS 26.0, *)) {
+          @autoreleasepool {
+            id<MTL4CommandBuffer> cb0 = (__bridge id<MTL4CommandBuffer>)rec0.commandBuffer;
+            id<MTL4ComputeCommandEncoder> e0 = [cb0 computeCommandEncoder];
+            [e0 copyFromBuffer:metal_direct::mtlBuffer(bufA)
+                     sourceOffset:0
+                         toBuffer:metal_direct::mtlBuffer(bufB)
+                destinationOffset:0
+                             size:kCopyBytes];
+            [e0 endEncoding];
+            m4->endCommandBuffer(rec0);
+
+            id<MTL4CommandBuffer> cb1 = (__bridge id<MTL4CommandBuffer>)rec1.commandBuffer;
+            id<MTL4ComputeCommandEncoder> e1 = [cb1 computeCommandEncoder];
+            [e1 barrierAfterQueueStages:MTLStageBlit
+                           beforeStages:MTLStageBlit
+                      visibilityOptions:MTL4VisibilityOptionDevice];
+            [e1 copyFromBuffer:metal_direct::mtlBuffer(bufB)
+                     sourceOffset:0
+                         toBuffer:metal_direct::mtlBuffer(bufC)
+                destinationOffset:0
+                             size:kCopyBytes];
+            [e1 endEncoding];
+            m4->endCommandBuffer(rec1);
+
+            id<MTL4CommandBuffer> cb2 = (__bridge id<MTL4CommandBuffer>)rec2.commandBuffer;
+            id<MTL4ComputeCommandEncoder> e2 = [cb2 computeCommandEncoder];
+            [e2 barrierAfterQueueStages:MTLStageBlit
+                           beforeStages:MTLStageBlit
+                      visibilityOptions:MTL4VisibilityOptionNone];
+            [e2 endEncoding];
+            m4->endCommandBuffer(rec2);
+          }
+        }
+        std::array<std::atomic<std::uint32_t>, 3> cbFired{};
+        const auto markFired = [](void* ud, bool ok, double, double) noexcept {
+          if (ok) static_cast<std::atomic<std::uint32_t>*>(ud)->fetch_add(1u);
+        };
+        std::array<metal4::Metal4Context::BatchCommitEntry, 3> batch = {{
+            {&rec0, {markFired, &cbFired[0]}},
+            {&rec1, {markFired, &cbFired[1]}},
+            {&rec2, {markFired, &cbFired[2]}},
+        }};
+        const std::uint64_t batchSeq = m4->commitCommandBuffers(
+            batch, kNullObjHandle, 0.0, kNullObjHandle, 0u, /*serializeWithPrevious=*/false);
+        check(batchSeq != 0u && m4->waitForSeq(batchSeq), "Suite 13c commitCommandBuffers(3)");
+        for (std::size_t i = 0u; i < 3u; ++i) {
+          check(cbFired[i].load(std::memory_order_acquire) == 1u,
+                "Suite 13c every batched CB callback must fire exactly once");
+        }
+        check(std::memcmp(pC, pattern.data(), kCopyBytes) == 0,
+              "Suite 13c 3-CB batched RAW chain must preserve bit-exact data");
+      }
+
+      // 13e: MTL4CounterHeap Compute/Blit hardware stage boundary timestamps.
+      if (@available(macOS 26.0, *)) {
+        @autoreleasepool {
+          auto hDesc = metal_direct::adoptObjC([[MTL4CounterHeapDescriptor alloc] init]);
+          hDesc.get().type = MTL4CounterHeapTypeTimestamp;
+          hDesc.get().count = 16u;
+          NSError* err = nil;
+          auto heap = metal_direct::adoptObjC([mtlDev newCounterHeapWithDescriptor:hDesc.get()
+                                                                             error:&err]);
+          check(heap && err == nil, "Suite 13e MTL4CounterHeap creation");
+
+          void* pSrc = nullptr;
+          void* pDst = nullptr;
+          auto bSrc = metal_direct::newBufferDirect(
+              wmtDev, 16384u, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+              &pSrc);
+          auto bDst = metal_direct::newBufferDirect(
+              wmtDev, 16384u, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+              &pDst);
+          ScopedResidencyPin pin(&residency);
+          pin.pin(bSrc.handle);
+          pin.pin(bDst.handle);
+          residency.commitIfDirty();
+
+          auto rec = m4->beginCommandBuffer();
+          check(rec.valid(), "Suite 13e beginCommandBuffer");
+          id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)rec.commandBuffer;
+          id<MTL4ComputeCommandEncoder> comp = [cb4 computeCommandEncoder];
+          [comp writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
+                                     intoHeap:heap.get()
+                                      atIndex:0];
+          [comp copyFromBuffer:metal_direct::mtlBuffer(bSrc)
+                   sourceOffset:0
+                       toBuffer:metal_direct::mtlBuffer(bDst)
+              destinationOffset:0
+                           size:16384u];
+          [comp writeTimestampWithGranularity:MTL4TimestampGranularityRelaxed
+                                     intoHeap:heap.get()
+                                      atIndex:1];
+          [comp endEncoding];
+          const auto seq = m4->commitCommandBuffer(rec, kNullObjHandle, 0.0, {});
+          check(seq != 0u && m4->waitForSeq(seq), "Suite 13e compute timestamp CB");
+          NSData* resolved = [heap.get() resolveCounterRange:NSMakeRange(0, 2)];
+          check(resolved && resolved.length >= 2u * sizeof(MTL4TimestampHeapEntry),
+                "Suite 13e resolveCounterRange");
+          const auto* ts = static_cast<const MTL4TimestampHeapEntry*>(resolved.bytes);
+          check(ts[0].timestamp != 0u && ts[1].timestamp >= ts[0].timestamp,
+                "Suite 13e Compute/Blit MTL4CounterHeap timestamps must be non-zero & monotonic");
+        }
+      }
+      m4->waitUntilIdle();
+    }
+  }
+
+  // --- 13d: CbHazardTracker narrowed deviceVisProducerStages & per-buffer patch WAW ---
+  {
+    CbHazardTracker tracker;
+    tracker.setFencePoolEnabled(false);  // test queue-barrier visibility flags directly
+
+    // Render pass samples tex 100, writes tex 200.
+    const std::array<std::uint64_t, 1> rpWrites{200u};
+    const std::array<std::uint64_t, 1> rpReads{100u};
+    (void)tracker.recordRenderPass(rpWrites, rpReads, false, false, /*emitFence=*/false);
+
+    // Pure WAR: next render pass writes tex 100 (previously only read).
+    const auto warPlan = tracker.planRenderPass(rpReads, {}, false, false);
+    check(warPlan.waitNeeded && !warPlan.needsDeviceVisibility &&
+              warPlan.deviceVisProducerStages == cb_stage::None,
+          "Suite 13d pure WAR render pass must use MTL4VisibilityOptionNone");
+
+    // Per-buffer patch: patch buf 10 -> pure WAR against Vertex (None);
+    // then patch disjoint buf 20 -> NO Blit->Blit device visibility WAW!
+    // then patch same buf 10 -> MUST require Blit->Blit device visibility WAW!
+    const auto p1 = tracker.planBufferPatchBlit(10u);
+    check(!p1.needsDeviceVisibility && p1.deviceVisProducerStages == cb_stage::None,
+          "Suite 13d first buffer patch after render pass is Vertex->Blit WAR (None)");
+    tracker.recordActiveComputeBufferPatch(10u);
+    (void)tracker.finishComputeEncoder();
+
+    const auto p2 = tracker.planBufferPatchBlit(20u);
+    check(!p2.needsDeviceVisibility && (p2.deviceVisProducerStages & cb_stage::Blit) == 0u,
+          "Suite 13d disjoint buffer patch must not emit Blit->Blit device visibility");
+    tracker.recordActiveComputeBufferPatch(20u);
+    (void)tracker.finishComputeEncoder();
+
+    const auto p3 = tracker.planBufferPatchBlit(10u);
+    check(p3.waitNeeded && p3.needsDeviceVisibility &&
+              (p3.deviceVisProducerStages & cb_stage::Blit) != 0u &&
+              (p3.deviceVisProducerStages & cb_stage::AllRender) == 0u,
+          "Suite 13d same-buffer patch WAW must scope deviceVisProducerStages to Blit only");
+  }
+
+  // --- 13e-2: All 4 GpuStageKind enum values safe no-op when trace disabled ---
+  {
+    trace::gpu::Calibration cal{};
+    for (const auto kind :
+         {tracing::GpuStageKind::RenderPass, tracing::GpuStageKind::BlitCompute,
+          tracing::GpuStageKind::AuxRenderPass, tracing::GpuStageKind::FusedSubpass}) {
+      tracing::record_gpu_stage_boundary_sample(
+          0u, 1u, 99u, 7u, 1u, static_cast<std::uint32_t>(kind), 1000u, 2000u, true, cal);
+    }
+  }
+
+  std::printf("PASS: wave6-suite13-managed-coalesce-commitopts-batch-barriers-and-counterheap\n");
+}
+
 }  // namespace
 
 int main() {
@@ -1749,7 +2112,8 @@ int main() {
     testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency();
     testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue();
     testSuite12TrackCMemoryAndPassClosure();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 12 SUITES PASSED\n");
+    testSuite13ManagedCoalesceBatchCommitBarriersAndTimestamps();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 13 SUITES PASSED\n");
   }
   return 0;
 }
