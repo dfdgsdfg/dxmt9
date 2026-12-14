@@ -1,5 +1,5 @@
 // Canonical PE recorder transition rows.  This file is consumed by the C++
-// algebra header and by scripts/check/gen_pe_transition_table.py; keep the
+// algebra header and by scripts/codegen/gen_pe_transition_table.py; keep the
 // spelling deliberately language-neutral so the model and production table
 // cannot drift while retaining a small, bounded decision matrix.
 DXMT9_PE_STATE_WRITE_ROW(Live, Any, False, Any, QueueDelta, True, True, False, False, True)

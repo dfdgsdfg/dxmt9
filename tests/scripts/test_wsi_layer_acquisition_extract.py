@@ -213,7 +213,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         self.assertIn("std::lock_guard wsiLock(wsiMutex_)", install)
 
         snapshots = (
-            REPO_ROOT / "include" / "dxmt9" / "core_snapshots.hpp"
+            REPO_ROOT / "include" / "dxmt9" / "core_objects.hpp"
         ).read_text(encoding="utf-8")
         self.assertNotIn("Presenter* presenter()", snapshots)
         self.assertIn("PresentId snapshotPresentId()", snapshots)

@@ -116,12 +116,12 @@ progress_configs=(
 # Generated TLA vocabulary modules are checked against their production enum
 # sources.  A stale module is a vocabulary drift, not a harmless documentation
 # diff; predicate semantics remain explicitly owned by each model/native case.
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_transition_table.py" --check
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_commit_transition_table.py" --check
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_stateblock_transition_table.py" --check
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_semantic_producer_table.py" --check
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_composed_tables.py" --check
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/check/gen_pe_composed_tables.py" --verify-generation
+"$repo_root/scripts/run_python.sh" "$repo_root/scripts/codegen/gen_pe_transition_table.py" --check
+"$repo_root/scripts/run_python.sh" "$repo_root/scripts/codegen/gen_pe_commit_transition_table.py" --check
+"$repo_root/scripts/run_python.sh" "$repo_root/scripts/codegen/gen_pe_stateblock_transition_table.py" --check
+"$repo_root/scripts/run_python.sh" "$repo_root/scripts/codegen/gen_pe_semantic_producer_table.py" --check
+"$repo_root/scripts/run_python.sh" "$repo_root/scripts/codegen/gen_pe_composed_tables.py" --check
+"$repo_root/scripts/run_python.sh" "$repo_root/scripts/codegen/gen_pe_composed_tables.py" --verify-generation
 
 jar_dir=""
 inventory_dir=""

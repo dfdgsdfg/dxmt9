@@ -19,3 +19,16 @@ cross-target canonical layout contract; generated native `Args_*` and WoW64
 trivially-copyable static assertions. Do not fold compiler-specific
 `sizeof`/`offsetof` values into the shared hash, since PE32 and unix64 must
 agree on it; never edit generated build outputs.
+
+## TLA+ Transition-Table Generators (`verify_tla.sh --check`)
+
+- `gen_pe_transition_table.py` — generates or checks the TLA translation of the
+  production PE recorder transition table (`src/d3d9/pe/d3d9_pe_transition_table.inc`).
+- `gen_pe_commit_transition_table.py` — generates or checks the PE commit
+  transition matrix consumed by `PeHotPathDietAndInlineBind.tla`.
+- `gen_pe_stateblock_transition_table.py` — generates or checks the TLA
+  translation of `src/d3d9/pe/d3d9_pe_stateblock_transition_table.inc`.
+- `gen_pe_semantic_producer_table.py` — generates or checks the PE semantic
+  producer transition table for TLC model alignment.
+- `gen_pe_composed_tables.py` — generates or checks the TLA translations of the
+  production recorder-settlement and StateBlock repeated-value tables.

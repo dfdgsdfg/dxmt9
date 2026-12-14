@@ -10,7 +10,15 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOTS = ("include", "src")
-BASELINE_STYLE_ROOTS = ("include", "src", "tests", "tools", "benchmarks")
+BASELINE_STYLE_ROOTS = (
+    "include",
+    "src",
+    "tests",
+    "tools",
+    "benchmarks",
+    "experiments/apps",
+    "experiments/shims",
+)
 SOURCE_EXTS = {".c", ".h", ".cpp", ".hpp", ".mm", ".m"}
 HEADER_EXTS = {".h", ".hpp"}
 CPP_EXTS = {".cpp", ".hpp", ".mm"}

@@ -21,21 +21,17 @@ struct TestStats {
     }
   }
 
-  bool ok() const {
-    return failed == 0;
-  }
+  bool ok() const { return failed == 0; }
 };
 
 void runTextureStageClampTests(IDirect3DDevice9Ex* device, TestStats& stats) {
   stats.expectOk("TSS clamps large stage",
                  device->SetTextureStageState(64u, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
   stats.expectOk("TSS clamps large type",
-                 device->SetTextureStageState(0u,
-                                              static_cast<D3DTEXTURESTAGESTATETYPE>(0xffffffffu),
-                                              D3DTOP_SELECTARG1));
+                 device->SetTextureStageState(
+                     0u, static_cast<D3DTEXTURESTAGESTATETYPE>(0xffffffffu), D3DTOP_SELECTARG1));
   stats.expectOk("TSS clamps large stage and type",
-                 device->SetTextureStageState(999u,
-                                              static_cast<D3DTEXTURESTAGESTATETYPE>(999u),
+                 device->SetTextureStageState(999u, static_cast<D3DTEXTURESTAGESTATETYPE>(999u),
                                               D3DTOP_DISABLE));
   stats.expectOk("TSS accepts normal state after clamp",
                  device->SetTextureStageState(0u, D3DTSS_COLOROP, D3DTOP_DISABLE));
@@ -45,7 +41,8 @@ bool runFixedFunctionQuirksApp(HINSTANCE instance) {
   using namespace dxmt9::fastsanity;
 
   const CaptureConfig capture = loadCaptureConfig();
-  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth), static_cast<int>(kHeight));
+  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth),
+                           static_cast<int>(kHeight));
   if (!hwnd) {
     logf("FAIL: CreateWindowExA");
     return false;

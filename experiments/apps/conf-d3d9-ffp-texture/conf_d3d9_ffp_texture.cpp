@@ -36,8 +36,8 @@ struct Vertex {
 
 bool runFfpTextureApp(HINSTANCE instance) {
   const CaptureConfig capture = loadCaptureConfig();
-  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle,
-                           static_cast<int>(kWidth), static_cast<int>(kHeight));
+  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth),
+                           static_cast<int>(kHeight));
   if (!hwnd) {
     logf("FAIL: CreateWindowExA");
     return false;
@@ -54,8 +54,8 @@ bool runFfpTextureApp(HINSTANCE instance) {
   // 4x4 solid-red A8R8G8B8 texture. D3D9Ex rejects D3DPOOL_MANAGED, so use a
   // DYNAMIC DEFAULT-pool texture (lockable + sampleable on Ex devices).
   ComPtr<IDirect3DTexture9> tex;
-  HRESULT hr = device->CreateTexture(4, 4, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8,
-                                     D3DPOOL_DEFAULT, tex.put(), nullptr);
+  HRESULT hr = device->CreateTexture(4, 4, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                     tex.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateTexture", hr);
     destroyWindow(instance, kWindowClass, hwnd);
@@ -69,8 +69,8 @@ bool runFfpTextureApp(HINSTANCE instance) {
     return false;
   }
   for (UINT y = 0; y < 4; ++y) {
-    auto* row = reinterpret_cast<D3DCOLOR*>(
-        static_cast<unsigned char*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch);
+    auto* row = reinterpret_cast<D3DCOLOR*>(static_cast<unsigned char*>(lr.pBits) +
+                                            static_cast<size_t>(y) * lr.Pitch);
     for (UINT x = 0; x < 4; ++x) {
       row[x] = D3DCOLOR_ARGB(255, 255, 0, 0);
     }
@@ -86,9 +86,8 @@ bool runFfpTextureApp(HINSTANCE instance) {
       {static_cast<float>(kWidth), static_cast<float>(kHeight), 0.0f, 1.0f, 1.0f, 1.0f},
   };
   ComPtr<IDirect3DVertexBuffer9> vb;
-  hr = device->CreateVertexBuffer(static_cast<UINT>(sizeof(verts)), 0,
-                                  D3DFVF_XYZRHW | D3DFVF_TEX1, D3DPOOL_DEFAULT,
-                                  vb.put(), nullptr);
+  hr = device->CreateVertexBuffer(static_cast<UINT>(sizeof(verts)), 0, D3DFVF_XYZRHW | D3DFVF_TEX1,
+                                  D3DPOOL_DEFAULT, vb.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateVertexBuffer", hr);
     destroyWindow(instance, kWindowClass, hwnd);
@@ -143,18 +142,16 @@ bool runFfpTextureApp(HINSTANCE instance) {
   }
 
   if (!colorNear(pixel, 255, 0, 0, 16)) {
-    logf("FAIL: ffp-texture pixel rgb=(%u,%u,%u) expected red(255,0,0) — FFP "
-         "did not sample the bound texture",
-         static_cast<unsigned>(channelR(pixel)),
-         static_cast<unsigned>(channelG(pixel)),
-         static_cast<unsigned>(channelB(pixel)));
+    logf(
+        "FAIL: ffp-texture pixel rgb=(%u,%u,%u) expected red(255,0,0) — FFP "
+        "did not sample the bound texture",
+        static_cast<unsigned>(channelR(pixel)), static_cast<unsigned>(channelG(pixel)),
+        static_cast<unsigned>(channelB(pixel)));
     return false;
   }
 
-  logf("PASS: ffp-texture pixel rgb=(%u,%u,%u)",
-       static_cast<unsigned>(channelR(pixel)),
-       static_cast<unsigned>(channelG(pixel)),
-       static_cast<unsigned>(channelB(pixel)));
+  logf("PASS: ffp-texture pixel rgb=(%u,%u,%u)", static_cast<unsigned>(channelR(pixel)),
+       static_cast<unsigned>(channelG(pixel)), static_cast<unsigned>(channelB(pixel)));
 
   device->SetTexture(0, nullptr);
   device->SetRenderState(D3DRS_TEXTUREFACTOR, D3DCOLOR_ARGB(128, 64, 32, 16));
@@ -187,18 +184,16 @@ bool runFfpTextureApp(HINSTANCE instance) {
   }
 
   if (!colorNear(pixel, 64, 32, 16, 16)) {
-    logf("FAIL: ffp-unbound-tfactor pixel rgb=(%u,%u,%u) expected "
-         "tfactor(64,32,16) — FFP skipped an enabled unbound stage",
-         static_cast<unsigned>(channelR(pixel)),
-         static_cast<unsigned>(channelG(pixel)),
-         static_cast<unsigned>(channelB(pixel)));
+    logf(
+        "FAIL: ffp-unbound-tfactor pixel rgb=(%u,%u,%u) expected "
+        "tfactor(64,32,16) — FFP skipped an enabled unbound stage",
+        static_cast<unsigned>(channelR(pixel)), static_cast<unsigned>(channelG(pixel)),
+        static_cast<unsigned>(channelB(pixel)));
     return false;
   }
 
-  logf("PASS: ffp-unbound-tfactor pixel rgb=(%u,%u,%u)",
-       static_cast<unsigned>(channelR(pixel)),
-       static_cast<unsigned>(channelG(pixel)),
-       static_cast<unsigned>(channelB(pixel)));
+  logf("PASS: ffp-unbound-tfactor pixel rgb=(%u,%u,%u)", static_cast<unsigned>(channelR(pixel)),
+       static_cast<unsigned>(channelG(pixel)), static_cast<unsigned>(channelB(pixel)));
   return true;
 }
 

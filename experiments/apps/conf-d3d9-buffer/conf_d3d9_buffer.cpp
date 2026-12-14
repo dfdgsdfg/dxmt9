@@ -25,14 +25,17 @@ constexpr std::array<DWORD, 4> kMapFlagPermutations = {
     D3DLOCK_NOOVERWRITE,
 };
 
-bool testBufferPermutation(IDirect3DDevice9Ex* device, DWORD usage, DWORD flags, const unsigned char* expected) {
+bool testBufferPermutation(IDirect3DDevice9Ex* device, DWORD usage, DWORD flags,
+                           const unsigned char* expected) {
   using namespace dxmt9::fastsanity;
 
   ComPtr<IDirect3DVertexBuffer9> buffer;
-  HRESULT hr = device->CreateVertexBuffer(kBufferSize, usage, 0, D3DPOOL_DEFAULT, buffer.put(), nullptr);
+  HRESULT hr =
+      device->CreateVertexBuffer(kBufferSize, usage, 0, D3DPOOL_DEFAULT, buffer.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateVertexBuffer", hr);
-    logf("FAIL: usage=0x%x flags=0x%x create", static_cast<unsigned>(usage), static_cast<unsigned>(flags));
+    logf("FAIL: usage=0x%x flags=0x%x create", static_cast<unsigned>(usage),
+         static_cast<unsigned>(flags));
     return false;
   }
 
@@ -40,7 +43,8 @@ bool testBufferPermutation(IDirect3DDevice9Ex* device, DWORD usage, DWORD flags,
   hr = buffer->Lock(0, 0, &mapped, flags);
   if (FAILED(hr) || mapped == nullptr) {
     log_hresult("VertexBuffer::Lock(write)", hr);
-    logf("FAIL: usage=0x%x flags=0x%x lock-write", static_cast<unsigned>(usage), static_cast<unsigned>(flags));
+    logf("FAIL: usage=0x%x flags=0x%x lock-write", static_cast<unsigned>(usage),
+         static_cast<unsigned>(flags));
     return false;
   }
   std::memcpy(mapped, expected, kBufferSize);
@@ -54,7 +58,8 @@ bool testBufferPermutation(IDirect3DDevice9Ex* device, DWORD usage, DWORD flags,
   hr = buffer->Lock(0, 0, &mapped, 0);
   if (FAILED(hr) || mapped == nullptr) {
     log_hresult("VertexBuffer::Lock(readback)", hr);
-    logf("FAIL: usage=0x%x flags=0x%x lock-readback", static_cast<unsigned>(usage), static_cast<unsigned>(flags));
+    logf("FAIL: usage=0x%x flags=0x%x lock-readback", static_cast<unsigned>(usage),
+         static_cast<unsigned>(flags));
     return false;
   }
   const bool match = std::memcmp(mapped, expected, kBufferSize) == 0;
@@ -64,7 +69,8 @@ bool testBufferPermutation(IDirect3DDevice9Ex* device, DWORD usage, DWORD flags,
     return false;
   }
   if (!match) {
-    logf("FAIL: usage=0x%x flags=0x%x data mismatch", static_cast<unsigned>(usage), static_cast<unsigned>(flags));
+    logf("FAIL: usage=0x%x flags=0x%x data mismatch", static_cast<unsigned>(usage),
+         static_cast<unsigned>(flags));
     return false;
   }
   logf("PASS: usage=0x%x flags=0x%x", static_cast<unsigned>(usage), static_cast<unsigned>(flags));
@@ -75,7 +81,8 @@ bool runBufferApp(HINSTANCE instance) {
   using namespace dxmt9::fastsanity;
 
   const CaptureConfig capture = loadCaptureConfig();
-  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth), static_cast<int>(kHeight));
+  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth),
+                           static_cast<int>(kHeight));
   if (!hwnd) {
     logf("FAIL: CreateWindowExA");
     return false;

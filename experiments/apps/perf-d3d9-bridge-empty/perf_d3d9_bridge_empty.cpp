@@ -58,16 +58,14 @@ double ticks_to_ms(const AppState& app, std::int64_t ticks) {
   if (app.qpcFrequency.QuadPart <= 0) {
     return 0.0;
   }
-  return static_cast<double>(ticks) * 1000.0 /
-         static_cast<double>(app.qpcFrequency.QuadPart);
+  return static_cast<double>(ticks) * 1000.0 / static_cast<double>(app.qpcFrequency.QuadPart);
 }
 
 double ticks_to_ns(const AppState& app, std::int64_t ticks) {
   if (app.qpcFrequency.QuadPart <= 0) {
     return 0.0;
   }
-  return static_cast<double>(ticks) * 1.0e9 /
-         static_cast<double>(app.qpcFrequency.QuadPart);
+  return static_cast<double>(ticks) * 1.0e9 / static_cast<double>(app.qpcFrequency.QuadPart);
 }
 
 template <typename T>
@@ -97,16 +95,14 @@ void trace_log(const char* fmt, ...) {
 }
 
 void print_hresult(const char* label, HRESULT hr) {
-  std::fprintf(stderr, "FAIL: %s hr=0x%08lx\n", label,
-               static_cast<unsigned long>(hr));
+  std::fprintf(stderr, "FAIL: %s hr=0x%08lx\n", label, static_cast<unsigned long>(hr));
 }
 
 bool exe_directory(char* buffer, size_t buffer_size) {
   if (buffer_size == 0) {
     return false;
   }
-  DWORD written = GetModuleFileNameA(nullptr, buffer,
-                                     static_cast<DWORD>(buffer_size));
+  DWORD written = GetModuleFileNameA(nullptr, buffer, static_cast<DWORD>(buffer_size));
   if (written == 0 || written >= buffer_size) {
     return false;
   }
@@ -173,11 +169,10 @@ bool create_window(AppState& app) {
 
   RECT rect{0, 0, kWidth, kHeight};
   AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
-  app.hwnd = CreateWindowExA(
-      0, kWindowClass, "DXMT9 BridgeEmpty", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-      CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
-      rect.bottom - rect.top, nullptr, nullptr, GetModuleHandleA(nullptr),
-      nullptr);
+  app.hwnd =
+      CreateWindowExA(0, kWindowClass, "DXMT9 BridgeEmpty", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                      CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
+                      nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
   if (!app.hwnd) {
     std::fprintf(stderr, "FAIL: CreateWindowExA err=%lu\n", GetLastError());
     return false;
@@ -203,13 +198,11 @@ bool create_device(AppState& app) {
   app.pp.hDeviceWindow = app.hwnd;
   app.pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
 
-  HRESULT hr = app.d3d->CreateDevice(
-      0, D3DDEVTYPE_HAL, app.hwnd, D3DCREATE_HARDWARE_VERTEXPROCESSING,
-      &app.pp, &app.device);
+  HRESULT hr = app.d3d->CreateDevice(0, D3DDEVTYPE_HAL, app.hwnd,
+                                     D3DCREATE_HARDWARE_VERTEXPROCESSING, &app.pp, &app.device);
   if (FAILED(hr)) {
-    hr = app.d3d->CreateDevice(
-        0, D3DDEVTYPE_HAL, app.hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-        &app.pp, &app.device);
+    hr = app.d3d->CreateDevice(0, D3DDEVTYPE_HAL, app.hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+                               &app.pp, &app.device);
   }
   if (FAILED(hr)) {
     print_hresult("CreateDevice", hr);
@@ -265,8 +258,7 @@ int main(int argc, char** argv) {
     g_trace = std::fopen(trace_path, "wb");
   }
 
-  trace_log("OK: BridgeEmptyProbe startup iterations=%lld",
-            static_cast<long long>(app.iterations));
+  trace_log("OK: BridgeEmptyProbe startup iterations=%lld", static_cast<long long>(app.iterations));
 
   if (!create_window(app)) {
     cleanup(app);
@@ -318,24 +310,19 @@ int main(int argc, char** argv) {
   }
 
   const double total_ms = ticks_to_ms(app, loop_ticks);
-  const double per_iter_ns = completed > 0
-                                 ? ticks_to_ns(app, loop_ticks) /
-                                       static_cast<double>(completed)
-                                 : 0.0;
+  const double per_iter_ns =
+      completed > 0 ? ticks_to_ns(app, loop_ticks) / static_cast<double>(completed) : 0.0;
 
   trace_log("OK: BridgeEmptyProbe finished iterations=%lld completed=%lld",
-            static_cast<long long>(app.iterations),
-            static_cast<long long>(completed));
+            static_cast<long long>(app.iterations), static_cast<long long>(completed));
   // Wall-clock latency line consumed by run_dx9_present_policy_ab.py and the
   // boundary-audit suite. Format mirrors PerformanceProbe's [perf-probe] tag
   // so a single regex captures both.
-  trace_log("[perf-probe] probe=bridge-empty iterations=%lld completed=%lld "
-            "loop_ms=%.3f loop_ns=%.0f per_iter_ns=%.3f",
-            static_cast<long long>(app.iterations),
-            static_cast<long long>(completed),
-            total_ms,
-            ticks_to_ns(app, loop_ticks),
-            per_iter_ns);
+  trace_log(
+      "[perf-probe] probe=bridge-empty iterations=%lld completed=%lld "
+      "loop_ms=%.3f loop_ns=%.0f per_iter_ns=%.3f",
+      static_cast<long long>(app.iterations), static_cast<long long>(completed), total_ms,
+      ticks_to_ns(app, loop_ticks), per_iter_ns);
 
   cleanup(app);
   if (g_trace) {

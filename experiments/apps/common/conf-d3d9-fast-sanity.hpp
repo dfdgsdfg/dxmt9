@@ -20,9 +20,7 @@ public:
   ComPtr(const ComPtr&) = delete;
   ComPtr& operator=(const ComPtr&) = delete;
 
-  ComPtr(ComPtr&& other) noexcept : ptr_(other.ptr_) {
-    other.ptr_ = nullptr;
-  }
+  ComPtr(ComPtr&& other) noexcept : ptr_(other.ptr_) { other.ptr_ = nullptr; }
 
   ComPtr& operator=(ComPtr&& other) noexcept {
     if (this != &other) {
@@ -33,9 +31,7 @@ public:
     return *this;
   }
 
-  ~ComPtr() {
-    reset();
-  }
+  ~ComPtr() { reset(); }
 
   T* ptr() const { return ptr_; }
   T** put() {
@@ -99,7 +95,8 @@ inline LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARA
   }
 }
 
-inline HWND createWindow(HINSTANCE instance, const char* className, const char* title, int width, int height) {
+inline HWND createWindow(HINSTANCE instance, const char* className, const char* title, int width,
+                         int height) {
   WNDCLASSEXA wc{};
   wc.cbSize = sizeof(wc);
   wc.style = CS_HREDRAW | CS_VREDRAW;
@@ -110,18 +107,8 @@ inline HWND createWindow(HINSTANCE instance, const char* className, const char* 
   wc.lpszClassName = className;
   RegisterClassExA(&wc);
 
-  HWND hwnd = CreateWindowExA(0,
-                              className,
-                              title,
-                              WS_OVERLAPPEDWINDOW,
-                              CW_USEDEFAULT,
-                              CW_USEDEFAULT,
-                              width,
-                              height,
-                              nullptr,
-                              nullptr,
-                              instance,
-                              nullptr);
+  HWND hwnd = CreateWindowExA(0, className, title, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT,
+                              CW_USEDEFAULT, width, height, nullptr, nullptr, instance, nullptr);
   if (hwnd) {
     ShowWindow(hwnd, SW_SHOW);
     UpdateWindow(hwnd);
@@ -154,12 +141,8 @@ inline void fillPresentParams(HWND hwnd, UINT width, UINT height, D3DPRESENT_PAR
   params.Windowed = TRUE;
 }
 
-inline bool createDeviceEx(HWND hwnd,
-                           UINT width,
-                           UINT height,
-                           ComPtr<IDirect3D9Ex>& d3d,
-                           ComPtr<IDirect3DDevice9Ex>& device,
-                           D3DPRESENT_PARAMETERS& params) {
+inline bool createDeviceEx(HWND hwnd, UINT width, UINT height, ComPtr<IDirect3D9Ex>& d3d,
+                           ComPtr<IDirect3DDevice9Ex>& device, D3DPRESENT_PARAMETERS& params) {
   HRESULT hr = Direct3DCreate9Ex(D3D_SDK_VERSION, d3d.put());
   if (FAILED(hr)) {
     log_hresult("Direct3DCreate9Ex", hr);
@@ -167,13 +150,8 @@ inline bool createDeviceEx(HWND hwnd,
   }
 
   fillPresentParams(hwnd, width, height, params);
-  hr = d3d->CreateDeviceEx(D3DADAPTER_DEFAULT,
-                           D3DDEVTYPE_HAL,
-                           hwnd,
-                           D3DCREATE_HARDWARE_VERTEXPROCESSING,
-                           &params,
-                           nullptr,
-                           device.put());
+  hr = d3d->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd,
+                           D3DCREATE_HARDWARE_VERTEXPROCESSING, &params, nullptr, device.put());
   if (FAILED(hr)) {
     log_hresult("CreateDeviceEx", hr);
     return false;
@@ -194,20 +172,15 @@ inline bool saveSurfaceToBmp(IDirect3DSurface9* surface, const CaptureConfig& ca
   return true;
 }
 
-inline bool copyRenderTargetToSysmem(IDirect3DDevice9* device,
-                                     IDirect3DSurface9* source,
+inline bool copyRenderTargetToSysmem(IDirect3DDevice9* device, IDirect3DSurface9* source,
                                      ComPtr<IDirect3DSurface9>& staging) {
   if (!device || !source) {
     return false;
   }
   D3DSURFACE_DESC desc{};
   source->GetDesc(&desc);
-  HRESULT hr = device->CreateOffscreenPlainSurface(desc.Width,
-                                                   desc.Height,
-                                                   desc.Format,
-                                                   D3DPOOL_SYSTEMMEM,
-                                                   staging.put(),
-                                                   nullptr);
+  HRESULT hr = device->CreateOffscreenPlainSurface(desc.Width, desc.Height, desc.Format,
+                                                   D3DPOOL_SYSTEMMEM, staging.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateOffscreenPlainSurface", hr);
     return false;
@@ -292,13 +265,9 @@ inline bool channelNear(unsigned char actual, unsigned char expected, unsigned c
   return delta >= -static_cast<int>(tolerance) && delta <= static_cast<int>(tolerance);
 }
 
-inline bool colorNear(D3DCOLOR color,
-                      unsigned char r,
-                      unsigned char g,
-                      unsigned char b,
+inline bool colorNear(D3DCOLOR color, unsigned char r, unsigned char g, unsigned char b,
                       unsigned char tolerance) {
-  return channelNear(channelR(color), r, tolerance) &&
-         channelNear(channelG(color), g, tolerance) &&
+  return channelNear(channelR(color), r, tolerance) && channelNear(channelG(color), g, tolerance) &&
          channelNear(channelB(color), b, tolerance);
 }
 
