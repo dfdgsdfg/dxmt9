@@ -1,15 +1,15 @@
 # Offline artifact retention
 
 Policy: [trace and analysis artifact retention](../../specs/experiments/harness/tracing/artifact-retention.md).
-Implementation: `scripts/tools/retain_trace_artifacts.py` and
-`scripts/tools/retention_archive.py`. These tools run outside measurement windows.
+Implementation: `scripts/tracing/retain_trace_artifacts.py` and
+`scripts/tracing/retention_archive.py`. These tools run outside measurement windows.
 They do not enable automatic expiry or change engine capture behavior.
 
 ## Inventory and explicit selection
 
 ```sh
-scripts/run_python.sh scripts/tools/retain_trace_artifacts.py inventory
-scripts/run_python.sh scripts/tools/retain_trace_artifacts.py plan \
+scripts/run_python.sh scripts/tracing/retain_trace_artifacts.py inventory
+scripts/run_python.sh scripts/tracing/retain_trace_artifacts.py plan \
   --candidate traces/example/run/supply.csv --action archive
 ```
 
@@ -84,11 +84,11 @@ digest pins include bundle members. Invalid pin records fail closed.
 ## Apply and recover
 
 ```sh
-scripts/run_python.sh scripts/tools/retain_trace_artifacts.py plan \
+scripts/run_python.sh scripts/tracing/retain_trace_artifacts.py plan \
   --candidate traces/example/run/supply.csv --action archive --review review.json
-scripts/run_python.sh scripts/tools/retain_trace_artifacts.py apply \
+scripts/run_python.sh scripts/tracing/retain_trace_artifacts.py apply \
   --plan experiments/output/_retention/operations/OPERATION/plan.json
-scripts/run_python.sh scripts/tools/retain_trace_artifacts.py restore \
+scripts/run_python.sh scripts/tracing/retain_trace_artifacts.py restore \
   --receipt experiments/output/_retention/operations/OPERATION/receipt.json \
   --destination traces/restored-example/supply.csv
 ```

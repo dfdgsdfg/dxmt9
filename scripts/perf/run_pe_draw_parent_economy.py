@@ -211,7 +211,7 @@ def main() -> int:
         explicit["DXMT9_PE_RECORDER_CHUNK_LOG"] = "1"
     env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "TZ") if key in os.environ}
     env.update(explicit)
-    command = ["bash", "scripts/run_python.sh", "scripts/tools/run_d3d9_conformance.py",
+    command = ["bash", "scripts/run_python.sh", "scripts/run_suites/run_d3d9_conformance.py",
                "--start", "0", "--end", "0", "--no-retry-timeouts", "--no-archive", "--verbose",
                "--aux-timeout", "600", "--pe-arch", args.arch, "--pe-dll-dir", str(build),
                "--exe", str(fixture), "--exe-dir", str(exe_dir), "--aux-exe", fixture.name,
@@ -233,7 +233,7 @@ def main() -> int:
               "wine_runtime_before": wine_before,
               "llvm_nm": {"path": shutil.which("llvm-nm"), "identity": identity(Path(shutil.which("llvm-nm")))},
               "source_before": source_before, "builds_before": builds_before,
-              "runner": identity(ROOT / "scripts/tools/run_d3d9_conformance.py"),
+              "runner": identity(ROOT / "scripts/run_suites/run_d3d9_conformance.py"),
               "driver": identity(Path(__file__)), "parser": identity(Path(__file__).with_name("summarize_pe_draw_parent_economy.py")),
               "manifest": identity(ROOT / "experiments/wine/manifest.toml"), "wine": {"id": args.wine_id, "binary": identity(wine)},
               "effective_environment_sha256": hashlib.sha256(json.dumps(env, sort_keys=True).encode()).hexdigest(),
@@ -292,7 +292,7 @@ def main() -> int:
             raise ValueError("fixture completion policy changed during run")
         if identity(Path(__file__)) != recipe["driver"] or \
                 identity(Path(__file__).with_name("summarize_pe_draw_parent_economy.py")) != recipe["parser"] or \
-                identity(ROOT / "scripts/tools/run_d3d9_conformance.py") != recipe["runner"] or \
+                identity(ROOT / "scripts/run_suites/run_d3d9_conformance.py") != recipe["runner"] or \
                 identity(WINE_MANIFEST) != recipe["manifest"] or identity(wine) != recipe["wine"]["binary"]:
             raise ValueError("driver, parser, runner, manifest, or Wine identity changed")
         qualification.update(qualified=True, verdicts=verdicts, parsed=parsed,

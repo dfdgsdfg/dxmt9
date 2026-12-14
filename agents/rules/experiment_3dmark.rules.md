@@ -2,7 +2,7 @@
 description: Reproducible 3DMark05 and 3DMark06 wild-experiment lanes and evidence rules
 paths:
   - "experiments/launchers/app-d3d9-3dmark*.sh"
-  - "scripts/tools/run_3dmark05_perf_probe.sh"
+  - "scripts/perf/run_3dmark05_perf_probe.sh"
   - "experiments/output/app-d3d9-3dmark*/**"
 alwaysApply: false
 ---
@@ -113,7 +113,7 @@ and edition can produce one. For renderer-side diagnostics, set
 the elapsed average from positive `wall_ms` samples:
 
 ```sh
-scripts/run_python.sh scripts/tools/summarize_3dmark05_perf.py \
+scripts/run_python.sh scripts/perf/summarize_3dmark05_perf.py \
   experiments/output/app-d3d9-3dmark05-<suffix>
 rg 'sampled_avg_fps' \
   experiments/output/app-d3d9-3dmark05-<suffix>/3dmark05-perf-summary.md
@@ -169,7 +169,7 @@ For a supervised 3DMark05 GPU investigation, use the specialized wrapper,
 which adds timeout/watchdog, free-space, capture preflight, and postprocessing:
 
 ```sh
-scripts/tools/run_3dmark05_perf_probe.sh --no-gputrace --frame-sampling \
+scripts/perf/run_3dmark05_perf_probe.sh --no-gputrace --frame-sampling \
   --lane gt1 --suffix gt1-scout-20260826
 ```
 

@@ -94,7 +94,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
 
   test('dxmt9-shader-agx-audit', python3,
        args: [
-         join_paths(meson.project_source_root(), 'scripts/tools/audit_shader_agx.py'),
+         join_paths(meson.project_source_root(), 'scripts/check/audit_shader_agx.py'),
          '--manifest', join_paths(meson.project_source_root(), 'tests/native/shader/agx/MANIFEST.toml'),
          '--extractor', applegpu_extractor.full_path(),
          '--compiler', agx_archive_compile.full_path(),

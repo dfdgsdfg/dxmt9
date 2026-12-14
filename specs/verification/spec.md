@@ -91,7 +91,7 @@ Traceability: `R-VERIF-9.1`–`9.6`, `R-CORE-SHADER-8.12`.
   `scripts/check/check_shader_agx_manifest.py` (`dxmt9-shader-agx-manifest-check`
   plus negative tests in `dxmt9-test-check-shader-agx-manifest`) enforces
   SHA-256 disk parity and emitter case-ID parity without Metal/GPU dependencies.
-- **Live audit and provenance receipt:** `scripts/tools/audit_shader_agx.py`
+- **Live audit and provenance receipt:** `scripts/check/audit_shader_agx.py`
   (`dxmt9-shader-agx-audit`) chains `dxmt9-agx-case-emitter` (production
   `makeDrawShaderSource` + `resolveVSOutLayoutForShaderPair`),
   `dxmt9-agx-archive-compile` (`MTLBinaryArchive` compilation),

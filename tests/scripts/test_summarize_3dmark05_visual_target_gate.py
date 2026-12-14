@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "summarize_3dmark05_visual_target_gate.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "summarize_3dmark05_visual_target_gate.py"
 
 
 class Summarize3DMark05VisualTargetGateTests(unittest.TestCase):

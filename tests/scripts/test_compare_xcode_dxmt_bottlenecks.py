@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "compare_xcode_dxmt_bottlenecks.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "compare_xcode_dxmt_bottlenecks.py"
 
 
 def write_joined(path: Path, gpu_ms: float, buffer_write_mib: float,

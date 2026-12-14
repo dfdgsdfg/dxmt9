@@ -25,9 +25,9 @@ sidecar artifacts that downstream `replay`, `reduce`, `join`, and
 
 **R-HARN-PROBE-1.1** The probe domain comprises exactly the scripts
 the parent domain map (`specs/experiments/harness/spec.md` §1)
-assigns to it: `scripts/tools/run_3dmark05_perf_probe.sh`,
-`scripts/tools/run_with_wine_metal_capture_layer.sh`, and
-`scripts/tools/run_3dmark05_system_trace_sidecar.sh`. This domain's
+assigns to it: `scripts/perf/run_3dmark05_perf_probe.sh`,
+`scripts/run_apps/run_with_wine_metal_capture_layer.sh`, and
+`scripts/perf/run_3dmark05_system_trace_sidecar.sh`. This domain's
 own `spec.md` names only the `run-capture` and `dump-extract`
 pipeline stages (parent spec.md §0) as stages it participates in; it
 must not describe `offline-replay`, `log-reduce`, `external-join`, or
@@ -36,7 +36,7 @@ core script invokes `summarize_3dmark05_perf.py`-family output inline
 and prints a suggested `finalize_3dmark05_perf_probe.sh` command line
 for the `join` domain to run afterward. Instantiates R-HARN-1.1.
 
-**R-HARN-PROBE-1.2** `scripts/tools/run_3dmark05_perf_probe.sh`
+**R-HARN-PROBE-1.2** `scripts/perf/run_3dmark05_perf_probe.sh`
 invokes `scripts/run_python.sh scripts/run_apps/run_experiment.py run
 app-d3d9-3dmark05 --output-suffix "$suffix" --timeout "$timeout"` as a
 subprocess of its own `run-capture` work; this domain therefore sits
@@ -129,7 +129,7 @@ default. Instantiates R-HARN-2.2.
 ## 4. A Mutated External Runtime Is Always Restored
 
 **R-HARN-PROBE-4.1** `--with-wine-capture-layer` (via
-`scripts/tools/run_with_wine_metal_capture_layer.sh`) temporarily
+`scripts/run_apps/run_with_wine_metal_capture_layer.sh`) temporarily
 replaces a Wine root's `bin/wine.real` and `bin/wine-preloader` with
 capture-enabled copies. This domain restores both files to their
 original bytes when the wrapped command exits — normally, non-zero, or

@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "summarize_xctrace_cpu_threads.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "summarize_xctrace_cpu_threads.py"
 COMMIT_CHUNK_SOURCE = REPO_ROOT / "src" / "d3d9" / "provider" / "device_c_direct_wire_ingress.cpp"
 
 # Sample arguments used to render the runtime's printf format into a concrete

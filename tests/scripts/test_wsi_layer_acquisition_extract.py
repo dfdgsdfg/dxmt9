@@ -125,7 +125,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
         # visible as only 11 failures, because most cases skip a missing
         # device and still report PASS.
         source = (
-            REPO_ROOT / "scripts" / "tools" / "run_d3d9_conformance.py"
+            REPO_ROOT / "scripts" / "run_suites" / "run_d3d9_conformance.py"
         ).read_text(encoding="utf-8")
         env_body = source[source.index("def build_env(") : source.index(
             "def run_chunk(")]
@@ -139,7 +139,7 @@ class WsiLayerAcquisitionExtractTests(unittest.TestCase):
     def test_conformance_runner_resolves_the_default_wine_root(self):
         import importlib.util
 
-        path = REPO_ROOT / "scripts" / "tools" / "run_d3d9_conformance.py"
+        path = REPO_ROOT / "scripts" / "run_suites" / "run_d3d9_conformance.py"
         spec = importlib.util.spec_from_file_location(
             "run_d3d9_conformance_under_test", path)
         module = importlib.util.module_from_spec(spec)

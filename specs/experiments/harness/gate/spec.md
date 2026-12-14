@@ -44,7 +44,7 @@ instead of CSV columns.
 scripts, matching the sum `wc -l` itself reports for the six paths in
 one invocation. Per R-HARN-GATE-1.1, this is exactly the six scripts
 the parent domain map's `gate` row names (`scripts/tools/compare_*`
-plus `scripts/tools/analyze_xcode_replay_variance.py`); `ls
+plus `scripts/perf/analyze_xcode_replay_variance.py`); `ls
 scripts/tools/compare_*.py` returns exactly these five `compare_*`
 paths and no others.
 
@@ -82,7 +82,7 @@ two required positional arguments (`before`, `after`).
 ### 3.1 `compare_xcode_dxmt_bottlenecks.py`
 
 18 `--require-*` flags (verified:
-`scripts/run_python.sh scripts/tools/compare_xcode_dxmt_bottlenecks.py --help | grep -cE '^  --require-'`
+`scripts/run_python.sh scripts/perf/compare_xcode_dxmt_bottlenecks.py --help | grep -cE '^  --require-'`
 → `18`) plus 12 `--max-*` regression-tolerance flags (same method,
 `--max-` → `12`), for 30 gate-shaping flags out of 35 total (the
 remaining 5 are `--before-label`/`--after-label`/`--top`/`--output`/
@@ -195,7 +195,7 @@ against freshly generated fixtures, not inferred from source alone.
 Two bit-identical 8x8 all-black (RGB `(0,0,0)`) PNGs:
 
 ```sh
-$ scripts/run_python.sh scripts/tools/compare_experiment_images.py \
+$ scripts/run_python.sh scripts/perf/compare_experiment_images.py \
     --before black1.png --after black2.png \
     --policy exact --output report.md
 $ echo "exit=$?"
@@ -234,7 +234,7 @@ sidecars (`format`/`metalPixelFormat`/`width`/`height`/`rowBytes`/
 `byteCount` all equal):
 
 ```sh
-$ scripts/run_python.sh scripts/tools/compare_attachment_dumps.py \
+$ scripts/run_python.sh scripts/perf/compare_attachment_dumps.py \
     --before zero1.bin --after zero2.bin --require-exact \
     --output report.md --summary-output summary.csv
 $ echo "exit=$?"
@@ -273,10 +273,10 @@ exists in the script at all).
 ### 4.4 The envelope's `validity` field is not consulted anywhere in this domain
 
 `grep -n "os.environ\|getenv" scripts/tools/compare_*.py
-scripts/tools/analyze_xcode_replay_variance.py` returns no match (§7),
+scripts/perf/analyze_xcode_replay_variance.py` returns no match (§7),
 and a separate check for the envelope field itself —
 `grep -n "\"validity\"\|'validity'\|envelope" scripts/tools/compare_*.py
-scripts/tools/analyze_xcode_replay_variance.py` — also returns no
+scripts/perf/analyze_xcode_replay_variance.py` — also returns no
 match on 2026-07-27. This is consistent with, not contradictory to,
 parent spec.md §5's own statement that "No migration step has been
 performed": R-HARN-GATE-3.2's envelope-consultation mechanism cannot
@@ -416,12 +416,12 @@ this document.
 ## 7. Environment Variables
 
 Per R-HARN-GATE-6.1, verified `grep -n "os.environ\|getenv"
-scripts/tools/compare_3dmark05_p4_pair.py
-scripts/tools/compare_3dmark05_perf_counters.py
-scripts/tools/compare_attachment_dumps.py
-scripts/tools/compare_experiment_images.py
-scripts/tools/compare_xcode_dxmt_bottlenecks.py
-scripts/tools/analyze_xcode_replay_variance.py` returns no match
+scripts/perf/compare_3dmark05_p4_pair.py
+scripts/perf/compare_3dmark05_perf_counters.py
+scripts/perf/compare_attachment_dumps.py
+scripts/perf/compare_experiment_images.py
+scripts/perf/compare_xcode_dxmt_bottlenecks.py
+scripts/perf/analyze_xcode_replay_variance.py` returns no match
 across all six files on 2026-07-27 — this domain reads and sets no
 `DXMT9_*` environment variable. A `DXMT9_3DMARK05_MAX_CONST_UPLOAD_BREAK_COUNT_RATIO`-
 shaped variable documented in

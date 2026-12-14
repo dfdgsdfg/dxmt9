@@ -13,8 +13,8 @@ Implements `specs/experiments/harness/probe/requirements.md`
 dump-extract` and `dump-extract → offline-replay` boundaries in that
 spec's §2. Stage names, boundary names, and envelope fields are cited
 from the parent spec rather than redefined here. Facts below were
-verified against `scripts/tools/run_3dmark05_perf_probe.sh` (6,279
-lines) and `scripts/tools/run_with_wine_metal_capture_layer.sh` (180
+verified against `scripts/perf/run_3dmark05_perf_probe.sh` (6,279
+lines) and `scripts/run_apps/run_with_wine_metal_capture_layer.sh` (180
 lines) at their line numbers on 2026-07-27, and against
 `traces/app-d3d9-3dmark05-vertexremap-enc1-r1/analysis/` (229 geometry
 `.meta` files) and
@@ -27,11 +27,11 @@ lines) at their line numbers on 2026-07-27, and against
 
 | Script | Role |
 |---|---|
-| `scripts/tools/run_3dmark05_perf_probe.sh` | The domain's core. Runs preflights, wraps a supervised `run_experiment.py run app-d3d9-3dmark05` invocation in an outer watchdog, sets `DXMT9_*` capture and diagnostic env for the subprocess, and invokes `reduce`-domain summarizers inline after the run. |
-| `scripts/tools/run_with_wine_metal_capture_layer.sh` | Temporarily replaces a Wine root's `bin/wine.real` / `bin/wine-preloader` with `MetalCaptureEnabled` copies for a file `.gputrace` diagnostic, then restores the originals even on signal. Invoked by the core script when `--with-wine-capture-layer` is passed. |
-| `scripts/tools/run_3dmark05_system_trace_sidecar.sh` | Wraps the core script's dry-run preflight, then records an `xctrace` Metal System Trace alongside a no-gputrace probe run and joins it against dxmt encoder attribution. Refuses a locked session before recording. |
+| `scripts/perf/run_3dmark05_perf_probe.sh` | The domain's core. Runs preflights, wraps a supervised `run_experiment.py run app-d3d9-3dmark05` invocation in an outer watchdog, sets `DXMT9_*` capture and diagnostic env for the subprocess, and invokes `reduce`-domain summarizers inline after the run. |
+| `scripts/run_apps/run_with_wine_metal_capture_layer.sh` | Temporarily replaces a Wine root's `bin/wine.real` / `bin/wine-preloader` with `MetalCaptureEnabled` copies for a file `.gputrace` diagnostic, then restores the originals even on signal. Invoked by the core script when `--with-wine-capture-layer` is passed. |
+| `scripts/perf/run_3dmark05_system_trace_sidecar.sh` | Wraps the core script's dry-run preflight, then records an `xctrace` Metal System Trace alongside a no-gputrace probe run and joins it against dxmt encoder attribution. Refuses a locked session before recording. |
 
-`scripts/tools/finalize_3dmark05_perf_probe.sh` is **not** part of this
+`scripts/perf/finalize_3dmark05_perf_probe.sh` is **not** part of this
 domain — the parent domain map assigns it to `join`
 (`external-join` stage) — even though it updates the same
 `3dmark05-trace-artifacts.json` sidecar this domain first writes (§2).
@@ -136,7 +136,7 @@ exit.
 `caffeinate -dimsu scripts/run_python.sh scripts/run_apps/run_experiment.py run
 app-d3d9-3dmark05 --output-suffix "$suffix" --timeout "$timeout"`,
 optionally wrapped in
-`bash scripts/tools/run_with_wine_metal_capture_layer.sh --wine-root ... --allow-3dmark05 --`
+`bash scripts/run_apps/run_with_wine_metal_capture_layer.sh --wine-root ... --allow-3dmark05 --`
 (`run_3dmark05_perf_probe.sh:5084-5102`) — is opened in a
 subshell at `:6010` (the `(` line; `:6009` is the unrelated preceding
 `start_3dmark05_frontmost_loop` call) and launched under
@@ -279,7 +279,7 @@ above.
 `DXMT9_3DMARK05_WINE_ROOT` and `DXMT9_3DMARK05_WINESERVER` are not
 documented in any `agents/rules/environment_variables_*.rules.md`
 file today (verified: `rg` over `agents/rules/` finds neither name).
-They exist only in `scripts/tools/run_3dmark05_perf_probe.sh` and are
+They exist only in `scripts/perf/run_3dmark05_perf_probe.sh` and are
 read with inline bash defaults
 (`${DXMT9_3DMARK05_WINE_ROOT:-...}`,
 `${DXMT9_3DMARK05_WINESERVER:-"$wine_root/bin/wineserver"}`) in
@@ -304,7 +304,7 @@ variables itself.
 
 `run_3dmark05_perf_probe.sh --help` enumerates 350 `--`-prefixed
 option lines as of 2026-07-27 (`grep -cE '^  --' <<< "$(bash
-scripts/tools/run_3dmark05_perf_probe.sh --help)"`). Per
+scripts/perf/run_3dmark05_perf_probe.sh --help)"`). Per
 R-HARN-PROBE-7.1, every one of them alters this domain's output —
 either the captured/dumped artifacts, the forwarded runtime
 environment, a locally-invoked summarizer/comparator's own arguments
@@ -370,7 +370,7 @@ tabled in §7.1), `--target-row-key`,
 dumps. **Exact count, reproduced:**
 
 ```
-$ bash scripts/tools/run_3dmark05_perf_probe.sh --help > /tmp/probe_help.txt
+$ bash scripts/perf/run_3dmark05_perf_probe.sh --help > /tmp/probe_help.txt
 $ grep -cE "^  --require-" /tmp/probe_help.txt
 84
 $ grep -cE "^  --max-" /tmp/probe_help.txt
@@ -440,7 +440,7 @@ whether any `env_args+=(...)` line in the script forwards the
 variable into the launched subprocess's environment:
 
 ```
-$ grep -n "env_args" scripts/tools/run_3dmark05_perf_probe.sh | \
+$ grep -n "env_args" scripts/perf/run_3dmark05_perf_probe.sh | \
     grep -iE "semantic_image|top_n|hot_gpu_share|visibility_scout_draw_indices|visibility_scout_summary"
 $ echo "exit=$?"
 exit=1
@@ -449,7 +449,7 @@ exit=1
 No output, exit status 1 (grep found no matching line). As a sanity
 check that this pipeline is actually exercising real content rather
 than failing on a broken first-stage pattern, `grep -c "env_args"
-scripts/tools/run_3dmark05_perf_probe.sh` returns `219` — the first
+scripts/perf/run_3dmark05_perf_probe.sh` returns `219` — the first
 stage does match plenty of lines; none of them, filtered by the
 second stage, ever forward one of these 13 flags' variables.
 
@@ -464,7 +464,7 @@ second stage, ever forward one of these 13 flags' variables.
 | `--semantic-image-min-active-pct` | `semantic_image_min_active_pct` | Printed into `finalize_cmd` (`:5316`). |
 | `--top` | `top_n` | Printed into `xctrace_summary_cmd`/`finalize_cmd`'s `--top` arguments (`:5302,5685`); never executed by this domain itself (only `printf`'d, `:5824`). |
 | `--hot-gpu-share` | `hot_gpu_share` | Printed into `finalize_cmd`'s `--hot-gpu-share` argument (`:5303`). |
-| `--visibility-scout-draw-indices` | `visibility_scout_draw_indices` | Passed as `--draw-indices` to the locally-invoked `scripts/tools/summarize_visibility_scout.py` (`:6051-6052`). |
+| `--visibility-scout-draw-indices` | `visibility_scout_draw_indices` | Passed as `--draw-indices` to the locally-invoked `scripts/perf/summarize_visibility_scout.py` (`:6051-6052`). |
 | `--visibility-scout-summary-output` | `visibility_scout_summary_output` | Passed as `--output` to the same locally-invoked summarizer (`:6043`). |
 | `--visibility-scout-summary-csv-output` | `visibility_scout_summary_csv_output` | Passed as `--csv-output` to the same summarizer (`:6044`). |
 | `--visibility-scout-summary-limit` | `visibility_scout_summary_limit` | Passed as `--limit`/`--no-sample-limit` to the same summarizer (`:6045-6046`). |

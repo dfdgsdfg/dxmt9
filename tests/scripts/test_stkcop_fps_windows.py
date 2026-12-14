@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-module_path = Path(__file__).resolve().parents[2] / "scripts/tools/summarize_stkcop_fps.py"
+module_path = Path(__file__).resolve().parents[2] / "scripts/perf/summarize_stkcop_fps.py"
 spec = importlib.util.spec_from_file_location("stkcop_fps", module_path)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)

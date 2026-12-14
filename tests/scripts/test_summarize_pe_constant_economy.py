@@ -3,7 +3,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts/tools/summarize_pe_constant_economy.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/perf/summarize_pe_constant_economy.py"
 spec = importlib.util.spec_from_file_location("pe_constant_economy", SCRIPT)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)

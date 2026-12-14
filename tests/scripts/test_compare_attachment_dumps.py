@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "compare_attachment_dumps.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "compare_attachment_dumps.py"
 
 
 def write_dump(path: Path, data: bytes, *, handle: str = "0x1") -> None:

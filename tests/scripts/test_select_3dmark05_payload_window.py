@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "select_3dmark05_payload_window.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "select_3dmark05_payload_window.py"
 
 
 def write_csv(path: Path, rows: list[dict[str, object]]) -> None:

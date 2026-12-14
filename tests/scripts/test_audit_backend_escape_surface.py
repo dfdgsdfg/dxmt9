@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "audit_backend_escape_surface.py"
+SCRIPT = REPO_ROOT / "scripts" / "check" / "audit_backend_escape_surface.py"
 
 
 def write(path: Path, text: str) -> None:

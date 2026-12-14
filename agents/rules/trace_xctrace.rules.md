@@ -1,11 +1,12 @@
 ---
 description: xctrace collection, target identity, bounded lifecycle and export constraints
 paths:
-  - "scripts/tools/*xctrace*"
-  - "scripts/tools/*system_trace*"
+  - "scripts/perf/*xctrace*"
+  - "scripts/perf/*system_trace*"
+  - "scripts/tracing/*xctrace*"
   - "agents/skills/cputrace/**/*"
   - "agents/skills/gputrace/**/*"
-globs: "scripts/tools/*xctrace*"
+globs: "scripts/perf/*xctrace*"
 alwaysApply: false
 ---
 

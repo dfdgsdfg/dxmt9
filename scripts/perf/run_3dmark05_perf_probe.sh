@@ -558,7 +558,7 @@ stop_3dmark05_frontmost_loop() {
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/tools/run_3dmark05_perf_probe.sh [options]
+Usage: scripts/perf/run_3dmark05_perf_probe.sh [options]
 
 Run the standard 3DMark05 GT1 perf probe with dxmt9 perf counters, optional
 encoder breakdown, optional Metal frame capture, and post-run summary CSV
@@ -4847,7 +4847,7 @@ if [[ -n "$capture_delay_sec" ]]; then
 fi
 if (( with_wine_capture_layer )); then
   cmd=(
-    bash scripts/tools/run_with_wine_metal_capture_layer.sh
+    bash scripts/run_apps/run_with_wine_metal_capture_layer.sh
     --wine-root "$probe_wine_root"
     --allow-3dmark05
     --
@@ -4858,7 +4858,7 @@ fi
 counter_compare_cmd=()
 if [[ -n "$compare_baseline_output" ]]; then
   counter_compare_cmd=(
-    "$repo_root/scripts/run_python.sh" scripts/tools/compare_3dmark05_perf_counters.py
+    "$repo_root/scripts/run_python.sh" scripts/perf/compare_3dmark05_perf_counters.py
     "$compare_baseline_output"
     "$output_dir"
     --before-label baseline
@@ -5050,7 +5050,7 @@ fi
 finalize_cmd=()
 if (( capture_gputrace )); then
   finalize_cmd=(
-    scripts/tools/finalize_3dmark05_perf_probe.sh
+    scripts/perf/finalize_3dmark05_perf_probe.sh
     --suffix "$suffix"
     --frame "$frame"
     --top "$top_n"
@@ -5428,7 +5428,7 @@ xctrace_export_cmd=(
   --xpath '/trace-toc/run[@number="1"]/data/table[@schema="metal-gpu-intervals"]'
 )
 xctrace_summary_cmd=(
-  "$repo_root/scripts/run_python.sh" scripts/tools/summarize_xctrace_metal_intervals.py
+  "$repo_root/scripts/run_python.sh" scripts/perf/summarize_xctrace_metal_intervals.py
   --gpu-intervals "$metal_gpu_intervals_xml"
   --dxmt-encoders "$encoders_csv"
   --indexed-probe-draws "$probe_draws_csv"
@@ -5751,7 +5751,7 @@ trap - EXIT
 cleanup_3dmark05_probe_wineserver
 
 summary_cmd=(
-  "$repo_root/scripts/run_python.sh" "$repo_root/scripts/tools/summarize_3dmark05_perf.py"
+  "$repo_root/scripts/run_python.sh" "$repo_root/scripts/perf/summarize_3dmark05_perf.py"
   "$output_dir"
   --output "$summary_path"
 )
@@ -5759,7 +5759,7 @@ if (( require_current_uniform_compact_saved_bytes_present )); then
   summary_cmd+=(--require-uniform-compact-saved-bytes-present)
 fi
 "${summary_cmd[@]}"
-"$repo_root/scripts/run_python.sh" "$repo_root/scripts/tools/summarize_index_cache_runtime.py" \
+"$repo_root/scripts/run_python.sh" "$repo_root/scripts/perf/summarize_index_cache_runtime.py" \
   --run "$suffix=$encoders_csv,$probe_draws_csv" \
   --output "$index_cache_runtime_report" \
   --csv-output "$index_cache_runtime_csv"
@@ -5767,7 +5767,7 @@ fi
 if (( visibility_scout )); then
   if [[ -f "$visibility_scout_path" ]]; then
     visibility_summary_cmd=(
-      "$repo_root/scripts/run_python.sh" "$repo_root/scripts/tools/summarize_visibility_scout.py"
+      "$repo_root/scripts/run_python.sh" "$repo_root/scripts/perf/summarize_visibility_scout.py"
       "$visibility_scout_path"
       --probe-draws "$probe_draws_csv"
       --output "$visibility_scout_summary_output"

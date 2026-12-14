@@ -15,12 +15,12 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-RUN_WRAPPER = REPO_ROOT / "scripts" / "tools" / "run_3dmark05_perf_probe.sh"
-FINALIZER = REPO_ROOT / "scripts" / "tools" / "finalize_3dmark05_perf_probe.sh"
-CAPTURE_LAYER_WRAPPER = REPO_ROOT / "scripts" / "tools" / "run_with_wine_metal_capture_layer.sh"
-SYSTEM_TRACE_SIDECAR = REPO_ROOT / "scripts" / "tools" / "run_3dmark05_system_trace_sidecar.sh"
-SUMMARIZER = REPO_ROOT / "scripts" / "tools" / "summarize_3dmark05_perf.py"
-XCODE_SUMMARIZER = REPO_ROOT / "scripts" / "tools" / "summarize_xcode_encoder_counters.py"
+RUN_WRAPPER = REPO_ROOT / "scripts" / "perf" / "run_3dmark05_perf_probe.sh"
+FINALIZER = REPO_ROOT / "scripts" / "perf" / "finalize_3dmark05_perf_probe.sh"
+CAPTURE_LAYER_WRAPPER = REPO_ROOT / "scripts" / "run_apps" / "run_with_wine_metal_capture_layer.sh"
+SYSTEM_TRACE_SIDECAR = REPO_ROOT / "scripts" / "perf" / "run_3dmark05_system_trace_sidecar.sh"
+SUMMARIZER = REPO_ROOT / "scripts" / "perf" / "summarize_3dmark05_perf.py"
+XCODE_SUMMARIZER = REPO_ROOT / "scripts" / "perf" / "summarize_xcode_encoder_counters.py"
 RUN_EXPERIMENT = REPO_ROOT / "scripts" / "run_apps" / "run_experiment.py"
 DIRECT_WRAPPER = REPO_ROOT / "scripts" / "run_apps" / "run_app-d3d9-3dmark05-verify_direct.sh"
 LAUNCHER = REPO_ROOT / "experiments" / "launchers" / "app-d3d9-3dmark05.sh"
@@ -4833,7 +4833,7 @@ OUT
             line for line in result.stdout.splitlines()
             if line.startswith("semantic_image_compare_cmd:")
         )
-        self.assertIn("scripts/tools/compare_experiment_images.py", compare_line)
+        self.assertIn("scripts/perf/compare_experiment_images.py", compare_line)
         self.assertIn("--policy exact", compare_line)
         self.assertIn("--min-before-active-pct 1", compare_line)
         self.assertIn("--min-after-active-pct 1", compare_line)

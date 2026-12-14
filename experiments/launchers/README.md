@@ -118,14 +118,14 @@ Commercial / 3rd-party titles (require external prefix):
     `--probe-apply-index-cache-opt-candidate-unsafe-nonopaque` only with tight
     row/class filters and same-input semantic replay validation; it bypasses
     the opaque-depth-write safety gate and can change final color writers. Use
-    `scripts/run_python.sh scripts/tools/compare_experiment_images.py --before
+    `scripts/run_python.sh scripts/perf/compare_experiment_images.py --before
     <baseline>/actual.png --after <candidate>/actual.png --crop-bottom 96
     --output <trace-run>/analysis/<name>-image-compare.md` as a screenshot
     sanity check when a visual regression is suspected. Treat cross-run image
     comparison as a frame/time-drift detector unless the two captures are known
     to represent the same presented frame; exact correctness proof still needs
     a same-run replay or draw-local comparison. After the run,
-    `scripts/run_python.sh scripts/tools/summarize_3dmark05_perf.py experiments/output/<run>`
+    `scripts/run_python.sh scripts/perf/summarize_3dmark05_perf.py experiments/output/<run>`
     writes `3dmark05-perf-encoders.csv` and
     `3dmark05-perf-encoder-streams.csv` for UI-free per-encoder analysis, with
     top-encoder tables for cbuf bytes, transient vertex bytes, transient source
@@ -200,7 +200,7 @@ Commercial / 3rd-party titles (require external prefix):
     prefix wineserver on exit by default
     (`DXMT9_3DMARK05_KILL_SERVER_ON_EXIT=1`), preventing detached final-frame
     Wine processes after timeout.
-  - `scripts/tools/run_3dmark05_perf_probe.sh` wraps the current GT1 perf probe
+  - `scripts/perf/run_3dmark05_perf_probe.sh` wraps the current GT1 perf probe
     recipe: perf profile, direct 3DMark05 launcher, no auto indexed expansion,
     encoder breakdown, optional `DXMT9_METAL_CAPTURE_FRAME/PATH`, trace output
     under `traces/app-d3d9-3dmark05-<suffix>/`, and automatic
@@ -344,7 +344,7 @@ Commercial / 3rd-party titles (require external prefix):
     encoder breakdown.
     After Xcode exports
     `analysis/frame<N>-counters-xcode.csv`, run
-    `scripts/tools/finalize_3dmark05_perf_probe.sh --suffix <suffix> --frame <N>`.
+    `scripts/perf/finalize_3dmark05_perf_probe.sh --suffix <suffix> --frame <N>`.
     It regenerates the dxmt summary, joins the Xcode-only summary with dxmt
     encoder attribution, writes the Markdown bottleneck report, and optionally
     runs baseline comparisons. The report includes VS/FS buffer-write split,
@@ -421,7 +421,7 @@ Commercial / 3rd-party titles (require external prefix):
     frame shape instead of the candidate mechanism.
     Compare run-level mechanisms such as store-action policy, same-key
     preservation bytes, draw-run formation, and queue waits with
-    `scripts/tools/finalize_3dmark05_perf_probe.sh --baseline-output
+    `scripts/perf/finalize_3dmark05_perf_probe.sh --baseline-output
     <baseline-output-dir>`. For DontCare-store experiments, add
     `--require-color-dontcare-increase`,
     `--require-depth-dontcare-increase`, or
@@ -575,7 +575,7 @@ Commercial / 3rd-party titles (require external prefix):
     `3dmark05-perf-indexed-probe-draws.csv` then includes per-draw original
     and effective index locality, cache-miss estimates, triangle index span,
     and stream0 byte-span proxies. Use
-    `scripts/tools/analyze_indexed_probe_classes.py --row SEQ/ENC --group
+    `scripts/perf/analyze_indexed_probe_classes.py --row SEQ/ENC --group
     row-state-class` on that CSV before selecting a narrow AND class filter.
     The report exposes blend/scissor/depth/cull/fill buckets such as
     `depth-read,no-alpha-blend,no-scissor,textured`, plus semantic risk,
@@ -681,7 +681,7 @@ Commercial / 3rd-party titles (require external prefix):
     tightly filtered no-mutate scout when those bytes are needed. Do not reuse
     a draw-index window from an older run unless the same run's probe CSV proves
     it still selects the target group. Use
-    `scripts/run_python.sh scripts/tools/select_3dmark05_payload_window.py --probe-draws
+    `scripts/run_python.sh scripts/perf/select_3dmark05_payload_window.py --probe-draws
     <3dmark05-perf-indexed-probe-draws.csv> --row SEQ/ENC --max-draws N
     --output <trace-run>/analysis/frameN-payload-window-selection.json` to rank
     same-run shader/state groups and emit the exact

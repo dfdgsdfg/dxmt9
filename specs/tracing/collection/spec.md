@@ -191,7 +191,7 @@ live Wine/Metal runs establish workload interference. A faster producer with
 worse frame tails or relevant loss does not pass the workload budget. Do not
 subtract estimated overhead from measured durations to manufacture a baseline.
 
-`scripts/tools/qualify_trace_observer.py` checks supplied repeated-control run
+`scripts/tracing/qualify_trace_observer.py` checks supplied repeated-control run
 records against a separate numeric budget file. The budget's timezone-qualified
 `frozen_at` must precede every run; it has no built-in pass thresholds. Provide
 at least three matched repetitions for each of `observer-off`, `deferred` and

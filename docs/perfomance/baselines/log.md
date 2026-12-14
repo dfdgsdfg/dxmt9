@@ -62,7 +62,7 @@ baselines-frame60.01, or the refreshed baselines-frame60.02.
 
 ## Verification methods
 
-- **`scripts/tools/run_3dmark05_perf_probe.sh`** — the standard wrapper for
+- **`scripts/perf/run_3dmark05_perf_probe.sh`** — the standard wrapper for
   every capture; `--frame N` scopes encoder breakdown / capture to a frame,
   `--encoder-breakdown-seq N` bounds the breakdown log, `--top N` limits rows.
 - **`--no-gputrace`** — scout mode: emits `result.json` + perf counters without
@@ -75,7 +75,7 @@ baselines-frame60.01, or the refreshed baselines-frame60.02.
   slack, otherwise it can kill the runner before `result.json` is written. A
   timeout-finalized run with expected artifacts is a valid counter sample;
   `process_elapsed_sec` is NOT an FPS metric.
-- **`scripts/tools/finalize_3dmark05_perf_probe.sh`** — after Xcode exports
+- **`scripts/perf/finalize_3dmark05_perf_probe.sh`** — after Xcode exports
   encoder counters, joins them with dxmt per-encoder attribution into
   `frame<N>-xcode-dxmt-joined-summary.csv` + bottleneck report; gates
   `--require-xcode-counter-coverage`, `--require-dxmt-join-coverage`,
@@ -221,12 +221,12 @@ authoritative Xcode/dxmt joined baseline:
 
 ```sh
 # Cheap scout: result.json + perf counters, no Xcode export
-bash scripts/tools/run_3dmark05_perf_probe.sh --suffix baseline --frame 50 \
+bash scripts/perf/run_3dmark05_perf_probe.sh --suffix baseline --frame 50 \
   --no-gputrace --timeout 120
 
 # Authoritative baseline: capture .gputrace, then after Xcode export
-bash scripts/tools/run_3dmark05_perf_probe.sh --suffix baseline --frame 50 --timeout 420
-bash scripts/tools/finalize_3dmark05_perf_probe.sh --suffix baseline --frame 50 \
+bash scripts/perf/run_3dmark05_perf_probe.sh --suffix baseline --frame 50 --timeout 420
+bash scripts/perf/finalize_3dmark05_perf_probe.sh --suffix baseline --frame 50 \
   --require-xcode-counter-coverage --require-dxmt-join-coverage --require-top-pso-attribution
 ```
 
@@ -299,7 +299,7 @@ no `frame60.gputrace` was produced. Treat this as a cleaner negative capture
 sample: embedded plist copies can be visually/runtime-safe, but they still do
 not prove that the Wine temp child process has an inserted Metal capture layer.
 The follow-up original-name replacement wrapper
-(`scripts/tools/run_with_wine_metal_capture_layer.sh`) did prove that the temp
+(`scripts/run_apps/run_with_wine_metal_capture_layer.sh`) did prove that the temp
 Wine launcher can receive `MetalCaptureEnabled`: the same mechanism wrote a
 valid synthetic `perf-d3d9-present-loop` `.gputrace`, and the 3DMark05 temp
 `/var/folders/.../winetemp.../wine.real` showed `Info.plist entries=13` with

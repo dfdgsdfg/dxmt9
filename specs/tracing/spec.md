@@ -31,7 +31,7 @@ baseline experiments remain observer-off. The overview carries the engine
 timeline and collector coverage; Command-buffer GPU timing is optional in overview; guest and expensive
 detail sources are selected explicitly and missing domains are never presented as measured zero.
 
-`scripts/tools/tracing_store.py` owns the cold-path companion analysis database.
+`scripts/tracing/tracing_store.py` owns the cold-path companion analysis database.
 It consumes validated normalized bundles and immutable supplemental inputs,
 preserving raw records and provenance. Its Perfetto-style `track`, `slice`,
 `counter`, `args` and `flow` surfaces are a local SQLite contract, not a replacement

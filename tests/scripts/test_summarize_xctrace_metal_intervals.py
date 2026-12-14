@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "summarize_xctrace_metal_intervals.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "summarize_xctrace_metal_intervals.py"
 
 
 def write_encoder_rows(path: Path) -> None:

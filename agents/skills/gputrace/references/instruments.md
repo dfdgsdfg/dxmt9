@@ -50,7 +50,7 @@ can inspect rows; it does not prove source coverage or attribution.
 For a same-run 3DMark encoder CSV, use:
 
 ```sh
-scripts/run_python.sh scripts/tools/summarize_xctrace_metal_intervals.py \
+scripts/run_python.sh scripts/perf/summarize_xctrace_metal_intervals.py \
   --gpu-intervals "$gpu_trace_dir/analysis/metal-gpu-intervals.xml" \
   --dxmt-encoders '<same-run-3dmark05-perf-encoders.csv>' \
   --output-csv "$gpu_trace_dir/analysis/metal-joined.csv" \

@@ -43,7 +43,7 @@ Required Xcode GUI sequence:
    `analysis/frame<N>-counters-xcode.csv`.
 7. After export, parse the CSV from the terminal and join it with dxmt encoder
    attribution:
-   `scripts/tools/finalize_3dmark05_perf_probe.sh --suffix <tag> --frame <N>`.
+   `scripts/perf/finalize_3dmark05_perf_probe.sh --suffix <tag> --frame <N>`.
    This writes `analysis/frame<N>-counters-summary.csv` and
    `analysis/frame<N>-xcode-dxmt-joined-summary.csv`, plus a Markdown
    bottleneck report ranking the top encoders.
@@ -81,7 +81,7 @@ PSO samples near draw frequency even for DrawRun iterations that skip
 base-state binding.
 For candidate validation, pass `--baseline-output <baseline-output-dir>` and
 `--baseline-joined <baseline-joined.csv>` to
-`scripts/tools/finalize_3dmark05_perf_probe.sh`; cite the generated Markdown
+`scripts/perf/finalize_3dmark05_perf_probe.sh`; cite the generated Markdown
 reports instead of manual spreadsheet comparisons. For run-level draw batching
 or CPU encode candidates, use gates such as
 `--require-draw-run-records-increase`,

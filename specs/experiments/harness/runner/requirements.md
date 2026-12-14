@@ -140,7 +140,7 @@ R-HARN-1.3.
 **R-HARN-RUN-5.3** Not every `DXMT9_EXPERIMENT_*`-prefixed variable is
 owned by this domain: `DXMT9_EXPERIMENT_PROFILE` and
 `DXMT9_EXPERIMENT_CAPTURE_DIR` carry the prefix but are set only by the
-`probe` domain (`scripts/tools/run_3dmark05_perf_probe.sh`, which
+`probe` domain (`scripts/perf/run_3dmark05_perf_probe.sh`, which
 assigns both directly before invoking `run_experiment.py`) and never
 by `run_experiment.py` itself, whose subprocess environment starts
 from `os.environ.copy()` and therefore forwards whatever value the

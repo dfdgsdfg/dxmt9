@@ -6,10 +6,15 @@ contexts during Unix work/waits. Never multiply these shares by thread CPU.
 """
 import argparse
 import json
-import re
 from pathlib import Path
+import re
+import sys
 
-from symbolicate_xctrace_pe import parse_sampler_log, validate_sampler_coverage
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.tracing.symbolicate_xctrace_pe import parse_sampler_log, validate_sampler_coverage
 
 
 class TextSource:

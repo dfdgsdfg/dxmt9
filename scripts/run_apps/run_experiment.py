@@ -1585,8 +1585,8 @@ def run_experiment(app: ExperimentApp, args: argparse.Namespace) -> int:
                 normalized_path = trace_paths["root"] / "normalized-bundle.json"
                 consumer_path = trace_paths["root"] / "trace-processor-receipt.json"
                 try:
-                    from scripts.tools.tracing_normalize import adapt, validate_bundle
-                    from scripts.tools.tracing_consumer import derive_expected, qualify_trace
+                    from scripts.tracing.tracing_normalize import adapt, validate_bundle
+                    from scripts.tracing.tracing_consumer import derive_expected, qualify_trace
 
                     receipt = trace_result["receipt"]
                     process_incarnation = str(

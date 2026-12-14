@@ -3,7 +3,8 @@ description: Instruments measurement semantics, Processor Trace support, symboli
 paths:
   - "agents/skills/cputrace/**/*"
   - "agents/skills/gputrace/**/*"
-  - "scripts/tools/*xctrace*"
+  - "scripts/perf/*xctrace*"
+  - "scripts/tracing/*xctrace*"
   - "docs/perfomance/**/*.md"
 globs: "agents/skills/cputrace/**/*"
 alwaysApply: false

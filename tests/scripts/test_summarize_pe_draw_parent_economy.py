@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts/tools/summarize_pe_draw_parent_economy.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/perf/summarize_pe_draw_parent_economy.py"
 spec = importlib.util.spec_from_file_location("pe_draw_parent_economy", SCRIPT)
 module = importlib.util.module_from_spec(spec)
 assert spec.loader
@@ -119,7 +119,7 @@ def detail_log(warm_groups: int = 1, trace: bool = False,
 class DrawParentEconomyParserTests(unittest.TestCase):
     def test_default_conformance_excludes_economy_unless_explicitly_selected(self) -> None:
         sys.path.insert(0, str(SCRIPT.parents[2]))
-        from scripts.tools.run_d3d9_conformance import load_manifest_cases
+        from scripts.run_suites.run_d3d9_conformance import load_manifest_cases
         with tempfile.TemporaryDirectory() as folder:
             manifest = Path(folder) / "cases.toml"
             manifest.write_text('[[case]]\nexecutable="ordinary.exe"\nfunction="ordinary"\n'

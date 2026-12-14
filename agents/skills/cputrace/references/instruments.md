@@ -57,7 +57,7 @@ running the CPU summarizer on another table.
 xcrun xctrace export --input "$cpu_trace_dir/cpu.trace" \
   --xpath '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]' \
   --output "$cpu_trace_dir/analysis/time-profile.xml"
-scripts/run_python.sh scripts/tools/summarize_xctrace_cpu_threads.py \
+scripts/run_python.sh scripts/perf/summarize_xctrace_cpu_threads.py \
   --time-profile "$cpu_trace_dir/analysis/time-profile.xml" \
   --process-regex '<verified-process-regex>' \
   --trace "$cpu_trace_dir/cpu.trace" --run-label '<app-runid>' \

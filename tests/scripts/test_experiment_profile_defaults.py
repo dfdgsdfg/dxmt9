@@ -37,7 +37,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from scripts.run_apps import run_experiment  # noqa: E402
 
 COMMON_SH = REPO_ROOT / "experiments" / "launchers" / "common.sh"
-PERF_SUMMARIZER = REPO_ROOT / "scripts" / "tools" / "summarize_3dmark05_perf.py"
+PERF_SUMMARIZER = REPO_ROOT / "scripts" / "perf" / "summarize_3dmark05_perf.py"
 
 # Variables the resolver writes, dumped as `key=value` lines so a subshell run
 # can be inspected from Python without sourcing bash state into the test.

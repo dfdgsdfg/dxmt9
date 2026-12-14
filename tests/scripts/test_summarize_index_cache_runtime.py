@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "summarize_index_cache_runtime.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "summarize_index_cache_runtime.py"
 
 
 ENCODER_FIELDS = [

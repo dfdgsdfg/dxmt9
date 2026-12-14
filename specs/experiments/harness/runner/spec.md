@@ -71,7 +71,7 @@ domain, plus per-app extras this domain does **not** write:
 `3dmark05-trace-artifacts.json`.
 
 Those extras are written by the `probe`-domain
-`scripts/tools/run_3dmark05_perf_probe.sh`, which computes
+`scripts/perf/run_3dmark05_perf_probe.sh`, which computes
 `output_dir="$repo_root/experiments/output/$run_id"` with
 `run_id="app-d3d9-3dmark05-${suffix}"` independently — matching this
 domain's own `<app-runid>` naming convention rather than being told
@@ -158,7 +158,7 @@ this domain assigns *into* the run it launches.
 
 `DXMT9_EXPERIMENT_PROFILE` and `DXMT9_EXPERIMENT_CAPTURE_DIR` also carry
 the `DXMT9_EXPERIMENT_*` prefix but are **not** set by this domain
-(R-HARN-RUN-5.3): `scripts/tools/run_3dmark05_perf_probe.sh` (the
+(R-HARN-RUN-5.3): `scripts/perf/run_3dmark05_perf_probe.sh` (the
 `probe` domain) assigns both directly — `DXMT9_EXPERIMENT_PROFILE=perf`
 at line 4198 and `DXMT9_EXPERIMENT_CAPTURE_DIR=$capture_dir` at line
 5074 — before invoking `run_experiment.py`. Because
@@ -183,7 +183,7 @@ single owning domain today, and the deviation is precise enough to
 name per variable rather than paper over:
 
 - `DXMT9_3DMARK05_PREFIX`, `_WINE_ROOT`, `_WINESERVER`, and `_LOG` are set only
-  by the `probe`-domain `scripts/tools/run_3dmark05_perf_probe.sh`;
+  by the `probe`-domain `scripts/perf/run_3dmark05_perf_probe.sh`;
   `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh` (this
   domain's own direct wrapper) does not set any of these four.
   Ownership belongs to `probe`, not to this domain.
@@ -223,7 +223,7 @@ and `_LAUNCHER_TIMEOUT` are in
 `DXMT9_3DMARK05_WINE_ROOT` and `DXMT9_3DMARK05_WINESERVER` are not
 documented in any `agents/rules/environment_variables_*.rules.md`
 file today — they exist only in
-`scripts/tools/run_3dmark05_perf_probe.sh` and
+`scripts/perf/run_3dmark05_perf_probe.sh` and
 `experiments/launchers/app-d3d9-3dmark05.sh` source.
 
 The two 3DMark launchers share one cold selection table in

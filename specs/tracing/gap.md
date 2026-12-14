@@ -108,11 +108,11 @@ this is not a required runtime collector or a gap in per-run SQLite publication.
 ## Artifact retention
 
 R-HARN-TRACE-18.1–18.7 is specified in [artifact retention](artifact-retention/spec.md).
-Status: **partial**. `scripts/tools/retain_trace_artifacts.py` implements
+Status: **partial**. `scripts/tracing/retain_trace_artifacts.py` implements
 inventory, frozen explicit plans, manual digest-bound lifecycle reviews,
 path/digest pins, conservative reverse-reference checks, a mutation lease,
 quarantine/unlink journals, compact evidence preservation and availability
-receipts. `scripts/tools/retention_archive.py` supplies zstd archive publication,
+receipts. `scripts/tracing/retention_archive.py` supplies zstd archive publication,
 bounded isolated extraction, exact file/tree verification and restore-to-new-path.
 Archive/restore and evidence writes enforce the operation's free-space floor,
 including simultaneous staging and allocation overhead. Focused tests are
@@ -158,9 +158,9 @@ External Instruments/Processor Trace/Xcode capture retain separate acquisition
 and join only through qualified identity, clock and artifact provenance.
 
 - `src/d3d9/d3d9_pe_thread_sampler.hpp`,
-  `scripts/tools/symbolicate_xctrace_pe.py`, and
-  `scripts/tools/summarize_guest_pc_window.py` (`summarize`).
-- `scripts/tools/summarize_xctrace_metal_intervals.py` and
+  `scripts/tracing/symbolicate_xctrace_pe.py`, and
+  `scripts/perf/summarize_guest_pc_window.py` (`summarize`).
+- `scripts/perf/summarize_xctrace_metal_intervals.py` and
   `tests/scripts/test_summarize_xctrace_metal_intervals.py`.
 
 ---
@@ -182,20 +182,20 @@ formal models live under `specs/verification/tla`.
 | R-HARN-TRACE-2.1 | Incarnations and source records | `src/dxmt9/tracing/dxmt9_trace.cpp; dxmt9_trace_bindings.cpp; tracing_normalize.py` | `tracing_concurrency_spec.cpp; test_tracing_normalize.py` | Generation/admission fixtures pass; native CPU round-trip qualifies exact original timestamps and thread tracks. |
 | R-HARN-TRACE-2.2 | Typed producer-consumer bindings | `device_c_direct_wire_ingress.cpp; dxmt9_command_queue.mm; tracing/perfetto_export.cpp` | `test_tracing_consumer.py` | Exact typed annotations and `submitted_in` endpoints pass on qualified native and Wine x64 command-buffer captures. |
 | R-HARN-TRACE-2.3 | Raw/queue/CB identity separation | `dxmt9_trace.cpp; dxmt9_direct_metal_encoder.mm; dxmt9_device.mm` | `tracing_gpu_spec.cpp; test_tracing_normalize.py` | Metal 4 `MTL4CommitFeedback` GPU command-buffer tracing (`record_gpu_command_buffer_sample`) and `MTL4CounterHeap` encoder stage-boundary tracing (`record_gpu_stage_sample`) are both active via `attach_metal_device`. |
-| R-HARN-TRACE-3.1 | Clock declarations and rational mapping | `scripts/tools/tracing_normalize.py; dxmt9_trace_gpu.cpp; dxmt9_trace.cpp` | `test_tracing_normalize.py; tracing_gpu_spec.cpp` | Metal 4 `MTL4CommitFeedback` uses 1:1 `mach_absolute_time` host clock; Wine x86/x64 PE point brackets qualify at the unchanged 1000 ns policy; see [PE clock repair](clocks/spec.md#qualification). |
-| R-HARN-TRACE-3.2 | Measurement-kind separation | `scripts/tools/tracing_normalize.py` | `test_tracing_normalize.py` | Legacy wall/CPU/sample meanings preserved; no exclusive-cost inference. |
+| R-HARN-TRACE-3.1 | Clock declarations and rational mapping | `scripts/tracing/tracing_normalize.py; dxmt9_trace_gpu.cpp; dxmt9_trace.cpp` | `test_tracing_normalize.py; tracing_gpu_spec.cpp` | Metal 4 `MTL4CommitFeedback` uses 1:1 `mach_absolute_time` host clock; Wine x86/x64 PE point brackets qualify at the unchanged 1000 ns policy; see [PE clock repair](clocks/spec.md#qualification). |
+| R-HARN-TRACE-3.2 | Measurement-kind separation | `scripts/tracing/tracing_normalize.py` | `test_tracing_normalize.py` | Legacy wall/CPU/sample meanings preserved; no exclusive-cost inference. |
 | R-HARN-TRACE-3.3 | GPU vs CPU completion semantics | `dxmt9_direct_metal_encoder.mm; dxmt9_trace.cpp` | `tracing_gpu_spec.cpp; tracing_runtime_spec.cpp` | Metal 4 commit-feedback GPU timestamps (`GPUStartTime`/`GPUEndTime`) emitted separately from CPU dequeue/completion. |
-| R-HARN-TRACE-3.4 | Sample population and unknown coverage | `scripts/tools/tracing_external.py; tracing_normalize.py` | `test_tracing_external.py; test_tracing_normalize.py` | Population/unknown retained; no scheduler or exclusive guest CPU claim. |
+| R-HARN-TRACE-3.4 | Sample population and unknown coverage | `scripts/tracing/tracing_external.py; tracing_normalize.py` | `test_tracing_external.py; test_tracing_normalize.py` | Population/unknown retained; no scheduler or exclusive guest CPU claim. |
 | R-HARN-TRACE-4.1 | Disabled hot-path gate | `dxmt9_trace.hpp; d3d9_pe_trace.hpp; production observation sites` | `tracing_runtime_spec.cpp` | Runtime-off fixtures pass; ARM64 false path has cached atomic load/branch without clock/payload call. |
 | R-HARN-TRACE-4.2 | Bounded POD emission | `dxmt9_trace.cpp; tracing/session_state.hpp` | `tracing_concurrency_spec.cpp; TracingSessionLifecycle.tla` | Packed admission and bounded buffers pass; native emitter OFF/ON controls record 54 ns/event CPU delta in one bounded fixture, not a general overhead claim. |
 | R-HARN-TRACE-4.3 | Bounded PE transport | `include/dxmt9/trace_batch.h; d3d9_pe_trace.cpp; device_c_trace.cpp` | `tracing_batch_spec.cpp` | ABI v2 and all four canonical builds pass. Three Wine captures per architecture each retain six independently calibrated PE endpoints, zero loss, and exact pinned TP agreement; bounded probe overhead is not a throughput qualification. |
 | R-HARN-TRACE-5.1 | Raw/derived artifact graph | `tracing_harness.py; tracing_normalize.py; run_experiment.py` | `test_tracing_harness.py` | Input/artifact hashes, versioned envelopes, and live sealed manifests pass on the x64 Wine wrapper attempt. |
 | R-HARN-TRACE-5.2 | Native protobuf and compatibility adapter | `tracing/perfetto_export.cpp; tracing_normalize.py; tracing_consumer.py` | `test_tracing_consumer.py` | Pinned native TP CPU round-trip and x64 Wine wrapper, command-buffer GPU, and stage GPU captures pass exact timeline/identity checks. |
 | R-HARN-TRACE-5.3 | Fail-closed validity | `tracing_harness.py; tracing_normalize.py; tracing_consumer.py` | `test_tracing_harness.py; test_tracing_normalize.py` | Loss, pairing, identity, closure and clock negative fixtures pass. Historical uncovered/high-error PE captures stay rejected; new point-bracket captures qualify without changing the 1000 ns policy. |
-| R-HARN-TRACE-6.1 | REA provenance validation | `scripts/tools/tracing_external.py: validate_manifest` | `test_tracing_external.py` | Module digest/architecture/provider/address proof required; static hypotheses retained. |
-| R-HARN-TRACE-6.2 | Loaded-site validation | `scripts/tools/tracing_external.py: resolve_site, capability_preflight` | `test_tracing_external.py` | Hash/RVA/instruction validation; live code patching unsupported. |
-| R-HARN-TRACE-6.3 | ABI and invocation exclusions | `scripts/tools/tracing_external.py` | `test_tracing_external.py` | Unsupported ABI/state preservation claims rejected; no general injector admitted. |
-| R-HARN-TRACE-6.4 | Actual activation/hit distinction | `scripts/tools/tracing_external.py` | `test_tracing_external.py` | Static validation never establishes runtime hits; live target probes unavailable. |
+| R-HARN-TRACE-6.1 | REA provenance validation | `scripts/tracing/tracing_external.py: validate_manifest` | `test_tracing_external.py` | Module digest/architecture/provider/address proof required; static hypotheses retained. |
+| R-HARN-TRACE-6.2 | Loaded-site validation | `scripts/tracing/tracing_external.py: resolve_site, capability_preflight` | `test_tracing_external.py` | Hash/RVA/instruction validation; live code patching unsupported. |
+| R-HARN-TRACE-6.3 | ABI and invocation exclusions | `scripts/tracing/tracing_external.py` | `test_tracing_external.py` | Unsupported ABI/state preservation claims rejected; no general injector admitted. |
+| R-HARN-TRACE-6.4 | Actual activation/hit distinction | `scripts/tracing/tracing_external.py` | `test_tracing_external.py` | Static validation never establishes runtime hits; live target probes unavailable. |
 | R-HARN-TRACE-7.3 | Separate emulated lane | `tracing_harness.py: TRACE_PROFILES; tracing_external.py` | `test_tracing_external.py` | QEMU optional, not launched or claimed equivalent to Wine/Metal. |
 | R-HARN-TRACE-8.1 | Matched observer controls | `tools/tracing_gpu_smoke.mm; tracing_runtime_spec.cpp` | `tracing_gpu_smoke.mm` | Three matched 256-event native controls and three actual Metal OFF/ON pairs pass their declared fixture budgets and output hashes. |
 | R-HARN-TRACE-8.2 | Performance claim limits | [Perfetto rules](../../agents/rules/trace_perfetto.rules.md); `tracing_harness.py` | `Acceptance artifacts below` | Three matched baseline/timeline pairs per x64 and x86 wrapper (12 runs) pass with identical `actual.bmp` hash; screenshot/catalogue-launch timing is not throughput and establishes no speedup or negligible-overhead claim. |
@@ -216,14 +216,14 @@ formal models live under `specs/verification/tla`.
 | R-HARN-TRACE-10.5 | Source-specific GPU evidence | `dxmt9_trace.cpp; dxmt9_trace_gpu.cpp; tracing_normalize.py` | `tracing_gpu_spec.cpp; test_tracing_normalize.py` | Metal 4 command-buffer (`MTL4CommitFeedback`) and encoder-stage (`MTL4CounterHeap`) source timestamps plus 1:1 `mach_absolute_time` calibration metadata emitted and qualified on Apple M1. |
 | R-HARN-TRACE-10.6 | GPU tracks and CB relations | `tracing/perfetto_export.cpp; tracing_consumer.py; dxmt9_direct_metal_encoder.mm` | `test_tracing_consumer.py` | `assign_gpu_tracks` and `perfetto_export.cpp` map `MTL4CommandBuffer` pairs onto GPU tracks with work/queue correlation. |
 | R-HARN-TRACE-10.7 | Device and matched controls | `tools/tracing_gpu_smoke.mm` | `GPU TLA/native fixtures; native Metal smoke` | Apple M1: three matched 64x64 triangle/clear pairs, identical full-surface hash 0746f2c4157f2383, actual stage/CB timestamps, zero loss. |
-| R-HARN-TRACE-11.1 | Platform-qualified external lanes | `scripts/tools/tracing_external.py` | `test_tracing_external.py` | Explicit capabilities; Linux/macOS live adapters unqualified/unavailable. |
-| R-HARN-TRACE-11.2 | Address/register/ABI manifest | `scripts/tools/tracing_external.py` | `test_tracing_external.py` | Loaded-generation/address/register masks remain distinct from named arguments. |
-| R-HARN-TRACE-11.3 | Thread and installation coverage | `scripts/tools/tracing_external.py` | `test_tracing_external.py` | Policies and coverage validated; no live all-thread completeness claim. |
-| R-HARN-TRACE-11.4 | Perf ring transport | `scripts/tools/tracing_external.py: perf record parsing` | `test_tracing_external.py` | Portable wrap/size/loss/throttle fixtures; Linux execution not available. |
-| R-HARN-TRACE-11.5 | Observation kinds and source identity | `scripts/tools/tracing_external.py; tracing_normalize.py` | `test_tracing_external.py` | Samples/hits/stops/scopes kept distinct; addresses never imply object identity. |
-| R-HARN-TRACE-11.6 | External observer limits | `scripts/tools/tracing_external.py` | `test_tracing_external.py` | No exact duration from unmatched hit pairs; live observer controls unqualified. |
-| R-HARN-TRACE-11.7 | Owned bounded lifecycle | `scripts/tools/tracing_external.py: ProbeSession` | `test_tracing_external.py` | Portable owned detach/failure protocol fixtures; no target mutation adapter admitted. |
-| R-HARN-TRACE-11.8 | Platform adapter admission | `scripts/tools/tracing_external.py: capability_preflight` | `test_tracing_external.py` | Fail-closed unavailable status; no perftrace dependency or unlicensed copied code. |
+| R-HARN-TRACE-11.1 | Platform-qualified external lanes | `scripts/tracing/tracing_external.py` | `test_tracing_external.py` | Explicit capabilities; Linux/macOS live adapters unqualified/unavailable. |
+| R-HARN-TRACE-11.2 | Address/register/ABI manifest | `scripts/tracing/tracing_external.py` | `test_tracing_external.py` | Loaded-generation/address/register masks remain distinct from named arguments. |
+| R-HARN-TRACE-11.3 | Thread and installation coverage | `scripts/tracing/tracing_external.py` | `test_tracing_external.py` | Policies and coverage validated; no live all-thread completeness claim. |
+| R-HARN-TRACE-11.4 | Perf ring transport | `scripts/tracing/tracing_external.py: perf record parsing` | `test_tracing_external.py` | Portable wrap/size/loss/throttle fixtures; Linux execution not available. |
+| R-HARN-TRACE-11.5 | Observation kinds and source identity | `scripts/tracing/tracing_external.py; tracing_normalize.py` | `test_tracing_external.py` | Samples/hits/stops/scopes kept distinct; addresses never imply object identity. |
+| R-HARN-TRACE-11.6 | External observer limits | `scripts/tracing/tracing_external.py` | `test_tracing_external.py` | No exact duration from unmatched hit pairs; live observer controls unqualified. |
+| R-HARN-TRACE-11.7 | Owned bounded lifecycle | `scripts/tracing/tracing_external.py: ProbeSession` | `test_tracing_external.py` | Portable owned detach/failure protocol fixtures; no target mutation adapter admitted. |
+| R-HARN-TRACE-11.8 | Platform adapter admission | `scripts/tracing/tracing_external.py: capability_preflight` | `test_tracing_external.py` | Fail-closed unavailable status; no perftrace dependency or unlicensed copied code. |
 
 ### Acceptance artifacts
 

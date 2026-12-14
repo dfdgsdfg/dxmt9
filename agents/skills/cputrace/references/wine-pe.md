@@ -18,7 +18,7 @@ classifies against the same module map. Join its cumulative
 `[dxmt9-pe-sampler]` groups with
 
 ```sh
-scripts/run_python.sh scripts/tools/symbolicate_xctrace_pe.py \
+scripts/run_python.sh scripts/tracing/symbolicate_xctrace_pe.py \
   --sampler-log traces/<run>/3dmark05-direct.log \
   --output-csv traces/<run>/analysis/pe-sampler.csv \
   --output-md  traces/<run>/analysis/pe-sampler.md

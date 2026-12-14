@@ -101,7 +101,7 @@ class ModuleIdentityTests(unittest.TestCase):
 
     def test_active_installers_never_stage_upstream_owned_basenames(self):
         installer = (REPO_ROOT / "scripts/install/install_heroic_wine.sh").read_text()
-        conformance = (REPO_ROOT / "scripts/tools/run_d3d9_conformance.py").read_text()
+        conformance = (REPO_ROOT / "scripts/run_suites/run_d3d9_conformance.py").read_text()
         experiment = (REPO_ROOT / "scripts/run_apps/run_experiment.py").read_text()
         launcher = (REPO_ROOT / "experiments/launchers/common.sh").read_text()
         app_launcher = (

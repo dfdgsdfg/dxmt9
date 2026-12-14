@@ -28,11 +28,11 @@ Wine and fails early when both `wine.real` and `wine-preloader` lack
 `DXMT9_3DMARK05_ALLOW_NO_FILE_CAPTURE_LAYER=1` only when intentionally
 collecting the late `Capture layer is not inserted` failure.
 For 3DMark05 file-capture diagnostics, prefer
-`scripts/tools/run_3dmark05_perf_probe.sh --with-wine-capture-layer ...`; it
+`scripts/perf/run_3dmark05_perf_probe.sh --with-wine-capture-layer ...`; it
 wraps the standard supervised probe in the Wine capture-layer patcher. For
 general Wine/D3D9 capture-layer diagnostics, or when manually wrapping a
 lower-level command, use
-`scripts/tools/run_with_wine_metal_capture_layer.sh --wine-root <root> -- ...`.
+`scripts/run_apps/run_with_wine_metal_capture_layer.sh --wine-root <root> -- ...`.
 It temporarily replaces `<root>/bin/wine.real` and `wine-preloader` with
 capture-enabled copies, lets Wine copy those names into its
 `/var/folders/.../winetemp...` launcher, then restores the originals. This has

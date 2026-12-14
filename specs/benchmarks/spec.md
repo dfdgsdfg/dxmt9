@@ -182,7 +182,7 @@ R-BENCH-7.1–7.4 add a standalone on-demand PE fixture,
 `tests/conformance/d3d9/d3d9_draw_parent_economy.cpp`. The public COM device
 owns a hardware-only 32×32 FFP offscreen target, managed VB/IB, event query
 and readback surface. It calls no Darwin or Metal API. The host driver
-`scripts/tools/run_pe_draw_parent_economy.py` owns canonical Wine staging,
+`scripts/perf/run_pe_draw_parent_economy.py` owns canonical Wine staging,
 environment isolation and provenance; `summarize_pe_draw_parent_economy.py`
 owns fail-closed transcript qualification.
 The conformance manifest marks this auxiliary `on_demand = true`: ordinary
@@ -378,7 +378,7 @@ Each property-driven workload entry in `benchmarks/baselines/*.json` and
 
 Reporting contract for the boundary-isolation benchmarks. Each
 pipeline boundary owns a fixed list of perf counters; A/B reports
-emitted by `scripts/tools/run_dx9_present_policy_ab.py --boundary
+emitted by `scripts/perf/run_dx9_present_policy_ab.py --boundary
 <Bn>` surface only that boundary's keys.
 
 A regression on the wild oracle (SFIV / 3DMark05) is then attributable:
@@ -389,7 +389,7 @@ See:
 
 - `docs/research/boundary-benchmarks.md` — audit + probe inventory.
 - `specs/backend/requirements.md` — boundary ownership (R-BACK-2.x).
-- `scripts/tools/run_dx9_present_policy_ab.py` — `BOUNDARY_COUNTER_FIELDS`
+- `scripts/perf/run_dx9_present_policy_ab.py` — `BOUNDARY_COUNTER_FIELDS`
   is the source of truth for the per-boundary key lists; this doc
   mirrors that table.
 - `scripts/run_suites/run_boundary_audit_suite.sh` — runs the matching
@@ -446,7 +446,7 @@ When a perf counter is added or renamed:
 
 1. Pick a single boundary owner.
 2. Add the key to the matching list in
-   `BOUNDARY_COUNTER_FIELDS` (`scripts/tools/run_dx9_present_policy_ab.py`).
+   `BOUNDARY_COUNTER_FIELDS` (`scripts/perf/run_dx9_present_policy_ab.py`).
 3. Update the table above to mirror.
 4. If the counter is gauge-style (sentinel / regression-only),
    consider an `expected_counters` entry in

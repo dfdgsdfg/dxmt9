@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).parent))
 from test_tracing_normalize import complete_bundle
-from scripts.tools.tracing_store import publish_store, digest, artifact_identity
+from scripts.tracing.tracing_store import publish_store, digest, artifact_identity
 
 
 class StoreTests(unittest.TestCase):

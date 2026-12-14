@@ -10,9 +10,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.tools.tracing_normalize import adapt
-from scripts.tools.tracing_consumer import derive_expected, qualify_trace
-from scripts.tools.tracing_store import publish_store
+from scripts.tracing.tracing_normalize import adapt
+from scripts.tracing.tracing_consumer import derive_expected, qualify_trace
+from scripts.tracing.tracing_store import publish_store
 from scripts.run_apps.tracing_harness import verify_engine_receipt
 
 
@@ -68,7 +68,7 @@ def verify(parent, mode='deferred', collectors='dual'):
     engine_receipt = json.loads((capture / 'receipt.json').read_text())
     assert engine_receipt['transport']['mode'] == mode
     if mode == 'async':
-        from scripts.tools.tracing_store import digest
+        from scripts.tracing.tracing_store import digest
         spool = engine_receipt['raw_spool_artifact']
         assert digest(Path(spool['path'])) == spool['sha256']
         assert Path(spool['path']).stat().st_size == int(spool['bytes'])

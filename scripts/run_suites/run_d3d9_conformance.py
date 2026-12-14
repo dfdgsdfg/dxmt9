@@ -72,7 +72,7 @@ from scripts.wine.resolve import (  # noqa: E402
 
 def publish_test_observations(archive: Path) -> dict:
     """Use the same immutable SQL/provenance contract as performance captures."""
-    from scripts.tools.tracing_store import publish_store
+    from scripts.tracing.tracing_store import publish_store
     from scripts.run_apps.tracing_harness import atomic_write_json, source_identity
     run = json.loads((archive / "run.json").read_text())
     results = json.loads((archive / "results.json").read_text())

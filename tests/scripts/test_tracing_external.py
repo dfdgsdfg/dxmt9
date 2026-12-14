@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULE_PATH = ROOT / "scripts" / "tools" / "tracing_external.py"
+MODULE_PATH = ROOT / "scripts" / "tracing" / "tracing_external.py"
 SPEC = importlib.util.spec_from_file_location("tracing_external", MODULE_PATH)
 external = importlib.util.module_from_spec(SPEC)
 assert SPEC and SPEC.loader

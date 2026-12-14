@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "analyze_shader_dumps.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "analyze_shader_dumps.py"
 
 
 class AnalyzeShaderDumpsTests(unittest.TestCase):

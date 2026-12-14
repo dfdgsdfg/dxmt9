@@ -25,7 +25,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from scripts.tools.tracing_normalize import adapt, validate_bundle  # noqa: E402
+from scripts.tracing.tracing_normalize import adapt, validate_bundle  # noqa: E402
 
 SCHEMA = "dxmt9.observation.sqlite.v1"
 MAX_INPUT_BYTES = 256 * 1024 * 1024
@@ -456,7 +456,7 @@ def publish_store(output: Path, *, run_id: str, attempt_id: str,
         db.executescript(DDL)
         for k, v in {"schema": SCHEMA, "run_id": run_id, "attempt_id": attempt_id,
                      "producer_sha256": digest(Path(__file__)),
-                     "normalizer_sha256": digest(ROOT / "scripts/tools/tracing_normalize.py")}.items():
+                     "normalizer_sha256": digest(ROOT / "scripts/tracing/tracing_normalize.py")}.items():
             _insert(db, "metadata", key=k, value=v)
         for k, v in provenance.items():
             _insert(db, "provenance", key=k, value_json=encoded(v))

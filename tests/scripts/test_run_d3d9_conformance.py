@@ -13,7 +13,7 @@ from unittest.mock import patch
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from scripts.tools import run_d3d9_conformance as runner
+from scripts.run_suites import run_d3d9_conformance as runner
 
 
 class ChunkProcessFailureTests(unittest.TestCase):

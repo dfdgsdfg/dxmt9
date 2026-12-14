@@ -663,7 +663,7 @@ The shader layer must:
    (`docs/research/shader-translation-asahi-agx.md` §"ISA-Level
    Observations" and §"Open Questions") raise this risk explicitly:
    `half` is a *request*, not a *guarantee*. While offline AGX disassembly
-   (`meson test -C build dxmt9-shader-agx-audit` / `scripts/tools/audit_shader_agx.py`
+   (`meson test -C build dxmt9-shader-agx-audit` / `scripts/check/audit_shader_agx.py`
    backed by pinned `subprojects/applegpu/`, see `docs/research/apple-gpu-g13-isa.md`)
    *can* directly verify whether Metal emits 16-bit registers (`r*l`/`r*h`,
    `fmadd16`/`fadd16`/`fmul16`) or widens them to 32-bit, disassembly checks
@@ -835,7 +835,7 @@ refactoring; pinning it as a property forecloses that drift.
 | R-CORE-SHADER-4.1..4.11 | per-pass purity + determinism tests under `dxmt9-shader-transform-spec`; emitter precondition assert covered by emit-side cases in the same target |
 | R-CORE-SHADER-5.1..5.6 | `dxmt9-shader-source-determinism-spec` (emitter determinism); MSL snapshot tests (§9.4); archive build at conformance run; variant-classification audit (R-CORE-SHADER-5.6) proving every spec axis is in exactly one of the function-constant / library-variant buckets defined in §6.6 |
 | R-CORE-SHADER-6.1..6.4 | shader-archive load/save test; env-var-flip cache-miss test |
-| R-CORE-SHADER-7.1..7.4 | env-var documentation audit; dump-shader path exercised by `scripts/tools/finalize_3dmark05_perf_probe.sh` shader-dump matching |
+| R-CORE-SHADER-7.1..7.4 | env-var documentation audit; dump-shader path exercised by `scripts/perf/finalize_3dmark05_perf_probe.sh` shader-dump matching |
 | R-CORE-SHADER-8.1..8.11 | meson `dxmt9-shader-*` targets above; `dxmt9-shader-dual-backend-prop-spec` (`8.5`–`8.10`), `dxmt9-shader-air-adversarial-spec` (`8.3`), and `dxmt9-shader-corpus-air-diff`; `specs/d3d9/gap.md` rows for any unimplemented item |
 | R-CORE-SHADER-8.12 | `dxmt9-applegpu-pin`, `dxmt9-shader-agx-manifest-check`, `dxmt9-test-check-shader-agx-manifest`, and `dxmt9-shader-agx-audit` (`tests/native/shader/agx/MANIFEST.toml`, `subprojects/applegpu/`), emitting `agx_audit_receipt.json` (`dxmt9.agx_audit_receipt.v1`) |
 | R-CORE-SHADER-9.1..11.5 | Specified in [ir-air/spec.md](ir-air/spec.md); verified by `dxmt9-shader-ssa-ir-spec`, `dxmt9-shader-air-smoke-spec`, `dxmt9-shader-air-diff-spec`, `dxmt9-shader-air-runtime-abi-spec`, `dxmt9-shader-air-adversarial-spec`, `dxmt9-shader-dual-backend-prop-spec`, `dxmt9-shader-corpus-air-diff`, and `ShaderDualBackendCache.tla` |
@@ -891,7 +891,7 @@ The Asahi and Apple G13 research notes (`docs/research/shader-translation-asahi-
 (`r*l`/`r*h`) and packed 16-bit varying slots, while noting that Apple's Metal
 compiler may widen `half` back to 32-bit. The IR-level precision pass (§4)
 expresses *intent* for VSOut precision, and offline G13 disassembly
-(`scripts/tools/audit_shader_agx.py` via pinned `subprojects/applegpu/`)
+(`scripts/check/audit_shader_agx.py` via pinned `subprojects/applegpu/`)
 provides a zero-capture check of whether a candidate MSL layout actually emits
 16-bit instructions and registers.
 

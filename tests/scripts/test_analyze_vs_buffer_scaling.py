@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "analyze_vs_buffer_scaling.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "analyze_vs_buffer_scaling.py"
 
 
 def load_module():

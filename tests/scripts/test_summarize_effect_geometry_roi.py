@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "summarize_effect_geometry_roi.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "summarize_effect_geometry_roi.py"
 
 
 def load_module():

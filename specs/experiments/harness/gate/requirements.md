@@ -40,7 +40,7 @@ same shape of false pass today, verified directly rather than assumed.
 
 **R-HARN-GATE-1.1** This document covers exactly the six scripts the
 parent domain map's `gate` row names via its `scripts/tools/compare_*`
-glob plus `scripts/tools/analyze_xcode_replay_variance.py`:
+glob plus `scripts/perf/analyze_xcode_replay_variance.py`:
 `compare_3dmark05_p4_pair.py`, `compare_3dmark05_perf_counters.py`,
 `compare_attachment_dumps.py`, `compare_experiment_images.py`,
 `compare_xcode_dxmt_bottlenecks.py`, and

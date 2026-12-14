@@ -21,7 +21,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_RUNNER = REPO_ROOT / "scripts/tools/run_d3d9_conformance.py"
+DEFAULT_RUNNER = REPO_ROOT / "scripts/run_suites/run_d3d9_conformance.py"
 
 RECORDER_FAULT_POINTS = (
     "capacity_pre_reserve",

@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "summarize_visibility_scout.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "summarize_visibility_scout.py"
 
 
 VIS_FIELDS = [
