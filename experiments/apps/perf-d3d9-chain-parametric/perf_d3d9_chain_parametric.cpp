@@ -127,8 +127,7 @@ double ticks_to_ms(const AppState& app, std::int64_t ticks) {
   if (app.qpcFrequency.QuadPart <= 0) {
     return 0.0;
   }
-  return static_cast<double>(ticks) * 1000.0 /
-         static_cast<double>(app.qpcFrequency.QuadPart);
+  return static_cast<double>(ticks) * 1000.0 / static_cast<double>(app.qpcFrequency.QuadPart);
 }
 
 double per_iter_ms(const AppState& app, std::int64_t ticks) {
@@ -165,16 +164,14 @@ void trace_log(const char* fmt, ...) {
 }
 
 void print_hresult(const char* label, HRESULT hr) {
-  std::fprintf(stderr, "FAIL: %s hr=0x%08lx\n",
-               label, static_cast<unsigned long>(hr));
+  std::fprintf(stderr, "FAIL: %s hr=0x%08lx\n", label, static_cast<unsigned long>(hr));
 }
 
 bool exe_directory(char* buffer, size_t buffer_size) {
   if (buffer_size == 0) {
     return false;
   }
-  DWORD written = GetModuleFileNameA(nullptr, buffer,
-                                     static_cast<DWORD>(buffer_size));
+  DWORD written = GetModuleFileNameA(nullptr, buffer, static_cast<DWORD>(buffer_size));
   if (written == 0 || written >= buffer_size) {
     return false;
   }
@@ -245,10 +242,9 @@ bool create_window(AppState& app) {
     std::fprintf(stderr, "FAIL: RegisterClassExA err=%lu\n", GetLastError());
     return false;
   }
-  app.hwnd = CreateWindowExA(
-      0, kWindowClass, "DXMT9 ChainParametric", WS_OVERLAPPEDWINDOW,
-      CW_USEDEFAULT, CW_USEDEFAULT, kWindowSize, kWindowSize,
-      nullptr, nullptr, GetModuleHandleA(nullptr), nullptr);
+  app.hwnd = CreateWindowExA(0, kWindowClass, "DXMT9 ChainParametric", WS_OVERLAPPEDWINDOW,
+                             CW_USEDEFAULT, CW_USEDEFAULT, kWindowSize, kWindowSize, nullptr,
+                             nullptr, GetModuleHandleA(nullptr), nullptr);
   if (!app.hwnd) {
     std::fprintf(stderr, "FAIL: CreateWindowExA err=%lu\n", GetLastError());
     return false;
@@ -273,15 +269,11 @@ bool create_device(AppState& app) {
   app.pp.hDeviceWindow = app.hwnd;
   app.pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
 
-  HRESULT hr = app.d3d->CreateDevice(
-      0, D3DDEVTYPE_HAL, app.hwnd,
-      D3DCREATE_HARDWARE_VERTEXPROCESSING,
-      &app.pp, &app.device);
+  HRESULT hr = app.d3d->CreateDevice(0, D3DDEVTYPE_HAL, app.hwnd,
+                                     D3DCREATE_HARDWARE_VERTEXPROCESSING, &app.pp, &app.device);
   if (FAILED(hr)) {
-    hr = app.d3d->CreateDevice(
-        0, D3DDEVTYPE_HAL, app.hwnd,
-        D3DCREATE_SOFTWARE_VERTEXPROCESSING,
-        &app.pp, &app.device);
+    hr = app.d3d->CreateDevice(0, D3DDEVTYPE_HAL, app.hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING,
+                               &app.pp, &app.device);
   }
   if (FAILED(hr)) {
     print_hresult("CreateDevice", hr);
@@ -302,10 +294,9 @@ bool create_chain(AppState& app) {
   // what we want the encode thread to count as a non-Final flushRender().
   app.chain.assign(static_cast<size_t>(app.chainLength), ChainTarget{});
   for (int i = 0; i < app.chainLength; ++i) {
-    HRESULT hr = app.device->CreateTexture(
-        kRtSize, kRtSize, 1, D3DUSAGE_RENDERTARGET,
-        D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
-        &app.chain[static_cast<size_t>(i)].texture, nullptr);
+    HRESULT hr = app.device->CreateTexture(kRtSize, kRtSize, 1, D3DUSAGE_RENDERTARGET,
+                                           D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                           &app.chain[static_cast<size_t>(i)].texture, nullptr);
     if (FAILED(hr)) {
       print_hresult("CreateTexture(chain RT)", hr);
       return false;
@@ -322,13 +313,11 @@ bool create_chain(AppState& app) {
   // and reusing one DS keeps the RT switch from being collapsed because of
   // a DS mismatch.
   HRESULT hr = app.device->CreateDepthStencilSurface(
-      kRtSize, kRtSize, D3DFMT_D32, D3DMULTISAMPLE_NONE, 0, TRUE,
-      &app.depthStencil, nullptr);
+      kRtSize, kRtSize, D3DFMT_D32, D3DMULTISAMPLE_NONE, 0, TRUE, &app.depthStencil, nullptr);
   if (FAILED(hr)) {
     // D3DFMT_D32 may be unavailable on some HALs; fall back to D24X8.
-    hr = app.device->CreateDepthStencilSurface(
-        kRtSize, kRtSize, D3DFMT_D24X8, D3DMULTISAMPLE_NONE, 0, TRUE,
-        &app.depthStencil, nullptr);
+    hr = app.device->CreateDepthStencilSurface(kRtSize, kRtSize, D3DFMT_D24X8, D3DMULTISAMPLE_NONE,
+                                               0, TRUE, &app.depthStencil, nullptr);
   }
   if (FAILED(hr)) {
     print_hresult("CreateDepthStencilSurface", hr);
@@ -355,15 +344,14 @@ bool create_geometry(AppState& app) {
   // draw call uses the exact same VB+IB contents, the same FVF, and the
   // same parameters every iteration of every render pass.
   static const Vertex kVerts[3] = {
-      {16.0f, 16.0f,  0.5f, 1.0f, 0xff80c0ffu},
-      {64.0f, 16.0f,  0.5f, 1.0f, 0xff80ff80u},
-      {16.0f, 64.0f,  0.5f, 1.0f, 0xffff8080u},
+      {16.0f, 16.0f, 0.5f, 1.0f, 0xff80c0ffu},
+      {64.0f, 16.0f, 0.5f, 1.0f, 0xff80ff80u},
+      {16.0f, 64.0f, 0.5f, 1.0f, 0xffff8080u},
   };
   static const std::uint16_t kIndices[3] = {0u, 1u, 2u};
 
-  HRESULT hr = app.device->CreateVertexBuffer(
-      sizeof(kVerts), 0, kVertexFvf, D3DPOOL_MANAGED,
-      &app.vertexBuffer, nullptr);
+  HRESULT hr = app.device->CreateVertexBuffer(sizeof(kVerts), 0, kVertexFvf, D3DPOOL_MANAGED,
+                                              &app.vertexBuffer, nullptr);
   if (FAILED(hr)) {
     print_hresult("CreateVertexBuffer", hr);
     return false;
@@ -377,9 +365,8 @@ bool create_geometry(AppState& app) {
   std::memcpy(mapped, kVerts, sizeof(kVerts));
   app.vertexBuffer->Unlock();
 
-  hr = app.device->CreateIndexBuffer(
-      sizeof(kIndices), 0, D3DFMT_INDEX16, D3DPOOL_MANAGED,
-      &app.indexBuffer, nullptr);
+  hr = app.device->CreateIndexBuffer(sizeof(kIndices), 0, D3DFMT_INDEX16, D3DPOOL_MANAGED,
+                                     &app.indexBuffer, nullptr);
   if (FAILED(hr)) {
     print_hresult("CreateIndexBuffer", hr);
     return false;
@@ -422,8 +409,7 @@ void run_iteration(AppState& app) {
   ScopedTicks iter_timer(app.timings.iterationTicks);
 
   for (int p = 0; p < app.chainLength; ++p) {
-    HRESULT hr = app.device->SetRenderTarget(
-        0, app.chain[static_cast<size_t>(p)].surface);
+    HRESULT hr = app.device->SetRenderTarget(0, app.chain[static_cast<size_t>(p)].surface);
     if (FAILED(hr)) {
       print_hresult("SetRenderTarget(chain pass)", hr);
       app.quit = true;
@@ -432,8 +418,7 @@ void run_iteration(AppState& app) {
 
     {
       ScopedTicks clear_timer(app.timings.clearTicks);
-      hr = app.device->Clear(0, nullptr, D3DCLEAR_TARGET,
-                             D3DCOLOR_XRGB(8, 16, 24), 1.0f, 0);
+      hr = app.device->Clear(0, nullptr, D3DCLEAR_TARGET, D3DCOLOR_XRGB(8, 16, 24), 1.0f, 0);
       if (FAILED(hr)) {
         print_hresult("Clear", hr);
         app.quit = true;
@@ -450,8 +435,7 @@ void run_iteration(AppState& app) {
       ScopedTicks draw_timer(app.timings.drawLoopTicks);
       for (int i = 0; i < app.drawsPerPass; ++i) {
         // 3 vertices, 1 triangle — same parameters every call.
-        hr = app.device->DrawIndexedPrimitive(
-            D3DPT_TRIANGLELIST, 0, 0, 3, 0, 1);
+        hr = app.device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, 3, 0, 1);
         if (FAILED(hr)) {
           print_hresult("DrawIndexedPrimitive", hr);
           app.quit = true;
@@ -474,8 +458,7 @@ void run_iteration(AppState& app) {
   // encode-thread work shows up but large enough that B6 isn't the
   // dominant signal in the per-iteration counter view.
   ++app.iter;
-  if (app.presentInterval > 0 &&
-      (app.iter % app.presentInterval) == 0) {
+  if (app.presentInterval > 0 && (app.iter % app.presentInterval) == 0) {
     HRESULT hr = app.device->Present(nullptr, nullptr, nullptr, nullptr);
     if (FAILED(hr)) {
       print_hresult("Present", hr);
@@ -528,25 +511,22 @@ int main(int argc, char** argv) {
     cleanup(app);
   };
 
-  app.chainLength = env_int_clamped(
-      "CHAIN_LENGTH", 4, kChainLengthMin, kChainLengthMax);
-  app.drawsPerPass = env_int_clamped(
-      "CHAIN_DRAWS_PER_PASS", 50, kDrawsPerPassMin, kDrawsPerPassMax);
-  app.iterations = env_int_clamped(
-      "CHAIN_ITERATIONS", 1000, kIterationsMin, kIterationsMax);
-  app.presentInterval = env_int_clamped(
-      "CHAIN_PRESENT_INTERVAL", 0, 0, 100000);
+  app.chainLength = env_int_clamped("CHAIN_LENGTH", 4, kChainLengthMin, kChainLengthMax);
+  app.drawsPerPass =
+      env_int_clamped("CHAIN_DRAWS_PER_PASS", 50, kDrawsPerPassMin, kDrawsPerPassMax);
+  app.iterations = env_int_clamped("CHAIN_ITERATIONS", 1000, kIterationsMin, kIterationsMax);
+  app.presentInterval = env_int_clamped("CHAIN_PRESENT_INTERVAL", 0, 0, 100000);
 
   char trace_path[MAX_PATH]{};
-  if (asset_path("ChainParametricProbe.trace.txt",
-                 trace_path, sizeof(trace_path))) {
+  if (asset_path("ChainParametricProbe.trace.txt", trace_path, sizeof(trace_path))) {
     DeleteFileA(trace_path);
     g_trace = std::fopen(trace_path, "wb");
   }
 
-  trace_log("OK: ChainParametricProbe startup chain_length=%d "
-            "draws_per_pass=%d iterations=%d",
-            app.chainLength, app.drawsPerPass, app.iterations);
+  trace_log(
+      "OK: ChainParametricProbe startup chain_length=%d "
+      "draws_per_pass=%d iterations=%d",
+      app.chainLength, app.drawsPerPass, app.iterations);
   {
     ScopedTicks timer(app.timings.windowTicks);
     if (!create_window(app)) {
@@ -595,16 +575,11 @@ int main(int argc, char** argv) {
       "total_ms=%.3f window_ms=%.3f device_ms=%.3f resources_ms=%.3f "
       "iteration_ms=%.3f iteration_avg_ms=%.3f clear_ms=%.3f "
       "draw_loop_ms=%.3f draw_loop_avg_ms=%.3f cleanup_ms=%.3f",
-      app.iter, app.chainLength, app.drawsPerPass,
-      ticks_to_ms(app, app.timings.totalTicks),
-      ticks_to_ms(app, app.timings.windowTicks),
-      ticks_to_ms(app, app.timings.deviceTicks),
-      ticks_to_ms(app, app.timings.resourceTicks),
-      ticks_to_ms(app, app.timings.iterationTicks),
-      per_iter_ms(app, app.timings.iterationTicks),
-      ticks_to_ms(app, app.timings.clearTicks),
-      ticks_to_ms(app, app.timings.drawLoopTicks),
-      per_iter_ms(app, app.timings.drawLoopTicks),
+      app.iter, app.chainLength, app.drawsPerPass, ticks_to_ms(app, app.timings.totalTicks),
+      ticks_to_ms(app, app.timings.windowTicks), ticks_to_ms(app, app.timings.deviceTicks),
+      ticks_to_ms(app, app.timings.resourceTicks), ticks_to_ms(app, app.timings.iterationTicks),
+      per_iter_ms(app, app.timings.iterationTicks), ticks_to_ms(app, app.timings.clearTicks),
+      ticks_to_ms(app, app.timings.drawLoopTicks), per_iter_ms(app, app.timings.drawLoopTicks),
       ticks_to_ms(app, app.timings.cleanupTicks));
   if (g_trace) {
     std::fclose(g_trace);

@@ -48,16 +48,9 @@ bool compileVertexShader(IDirect3DDevice9Ex* device, IDirect3DVertexShader9** ou
   using namespace dxmt9::fastsanity;
   ComPtr<ID3DXBuffer> bytecode;
   ComPtr<ID3DXBuffer> errors;
-  HRESULT hr = D3DXCompileShader(kVertexShaderCode,
-                                 static_cast<UINT>(std::strlen(kVertexShaderCode)),
-                                 nullptr,
-                                 nullptr,
-                                 "main",
-                                 "vs_2_0",
-                                 0,
-                                 bytecode.put(),
-                                 errors.put(),
-                                 nullptr);
+  HRESULT hr = D3DXCompileShader(
+      kVertexShaderCode, static_cast<UINT>(std::strlen(kVertexShaderCode)), nullptr, nullptr,
+      "main", "vs_2_0", 0, bytecode.put(), errors.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("D3DXCompileShader(vs)", hr);
     if (errors) {
@@ -65,7 +58,8 @@ bool compileVertexShader(IDirect3DDevice9Ex* device, IDirect3DVertexShader9** ou
     }
     return false;
   }
-  hr = device->CreateVertexShader(static_cast<const DWORD*>(bytecode->GetBufferPointer()), outShader);
+  hr = device->CreateVertexShader(static_cast<const DWORD*>(bytecode->GetBufferPointer()),
+                                  outShader);
   if (FAILED(hr)) {
     log_hresult("CreateVertexShader", hr);
     return false;
@@ -77,16 +71,9 @@ bool compilePixelShader(IDirect3DDevice9Ex* device, IDirect3DPixelShader9** outS
   using namespace dxmt9::fastsanity;
   ComPtr<ID3DXBuffer> bytecode;
   ComPtr<ID3DXBuffer> errors;
-  HRESULT hr = D3DXCompileShader(kPixelShaderCode,
-                                 static_cast<UINT>(std::strlen(kPixelShaderCode)),
-                                 nullptr,
-                                 nullptr,
-                                 "main",
-                                 "ps_2_0",
-                                 0,
-                                 bytecode.put(),
-                                 errors.put(),
-                                 nullptr);
+  HRESULT hr =
+      D3DXCompileShader(kPixelShaderCode, static_cast<UINT>(std::strlen(kPixelShaderCode)), nullptr,
+                        nullptr, "main", "ps_2_0", 0, bytecode.put(), errors.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("D3DXCompileShader(ps)", hr);
     if (errors) {
@@ -94,7 +81,8 @@ bool compilePixelShader(IDirect3DDevice9Ex* device, IDirect3DPixelShader9** outS
     }
     return false;
   }
-  hr = device->CreatePixelShader(static_cast<const DWORD*>(bytecode->GetBufferPointer()), outShader);
+  hr =
+      device->CreatePixelShader(static_cast<const DWORD*>(bytecode->GetBufferPointer()), outShader);
   if (FAILED(hr)) {
     log_hresult("CreatePixelShader", hr);
     return false;
@@ -107,17 +95,20 @@ bool createTextureResources(IDirect3DDevice9Ex* device,
                             dxmt9::fastsanity::ComPtr<IDirect3DTexture9>& sysmemTexture,
                             dxmt9::fastsanity::ComPtr<IDirect3DSurface9>& offscreenSurface) {
   using namespace dxmt9::fastsanity;
-  HRESULT hr = device->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, defaultTexture.put(), nullptr);
+  HRESULT hr = device->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                     defaultTexture.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateTexture(default)", hr);
     return false;
   }
-  hr = device->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, sysmemTexture.put(), nullptr);
+  hr = device->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, sysmemTexture.put(),
+                             nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateTexture(systemmem)", hr);
     return false;
   }
-  hr = device->CreateOffscreenPlainSurface(64, 64, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, offscreenSurface.put(), nullptr);
+  hr = device->CreateOffscreenPlainSurface(64, 64, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT,
+                                           offscreenSurface.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateOffscreenPlainSurface", hr);
     return false;
@@ -130,8 +121,8 @@ bool createTextureResources(IDirect3DDevice9Ex* device,
     return false;
   }
   for (UINT y = 0; y < 64; ++y) {
-    auto* row = reinterpret_cast<D3DCOLOR*>(
-        static_cast<unsigned char*>(offscreenLock.pBits) + static_cast<size_t>(y) * offscreenLock.Pitch);
+    auto* row = reinterpret_cast<D3DCOLOR*>(static_cast<unsigned char*>(offscreenLock.pBits) +
+                                            static_cast<size_t>(y) * offscreenLock.Pitch);
     for (UINT x = 0; x < 64; ++x) {
       row[x] = D3DCOLOR_ARGB(255, 40, 210, 40);
     }
@@ -145,8 +136,8 @@ bool createTextureResources(IDirect3DDevice9Ex* device,
     return false;
   }
   for (UINT y = 0; y < 64; ++y) {
-    auto* row = reinterpret_cast<D3DCOLOR*>(
-        static_cast<unsigned char*>(textureLock.pBits) + static_cast<size_t>(y) * textureLock.Pitch);
+    auto* row = reinterpret_cast<D3DCOLOR*>(static_cast<unsigned char*>(textureLock.pBits) +
+                                            static_cast<size_t>(y) * textureLock.Pitch);
     for (UINT x = 0; x < 64; ++x) {
       row[x] = D3DCOLOR_ARGB(255, 40, 210, 40);
     }
@@ -165,7 +156,8 @@ bool runTriangleApp(HINSTANCE instance) {
   using namespace dxmt9::fastsanity;
 
   const CaptureConfig capture = loadCaptureConfig();
-  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth), static_cast<int>(kHeight));
+  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth),
+                           static_cast<int>(kHeight));
   if (!hwnd) {
     logf("FAIL: CreateWindowExA");
     return false;
@@ -201,13 +193,15 @@ bool runTriangleApp(HINSTANCE instance) {
 
   ComPtr<IDirect3DSurface9> rt;
   ComPtr<IDirect3DSurface9> rt2;
-  HRESULT hr = device->CreateRenderTarget(kWidth, kHeight, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, rt.put(), nullptr);
+  HRESULT hr = device->CreateRenderTarget(kWidth, kHeight, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0,
+                                          FALSE, rt.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateRenderTarget(rt)", hr);
     destroyWindow(instance, kWindowClass, hwnd);
     return false;
   }
-  hr = device->CreateRenderTarget(kWidth, kHeight, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, rt2.put(), nullptr);
+  hr = device->CreateRenderTarget(kWidth, kHeight, D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE,
+                                  rt2.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateRenderTarget(rt2)", hr);
     destroyWindow(instance, kWindowClass, hwnd);
@@ -215,7 +209,8 @@ bool runTriangleApp(HINSTANCE instance) {
   }
 
   ComPtr<IDirect3DSurface9> ds;
-  hr = device->CreateDepthStencilSurface(kWidth, kHeight, D3DFMT_D24X8, D3DMULTISAMPLE_NONE, 0, FALSE, ds.put(), nullptr);
+  hr = device->CreateDepthStencilSurface(kWidth, kHeight, D3DFMT_D24X8, D3DMULTISAMPLE_NONE, 0,
+                                         FALSE, ds.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateDepthStencilSurface", hr);
     destroyWindow(instance, kWindowClass, hwnd);
@@ -242,7 +237,8 @@ bool runTriangleApp(HINSTANCE instance) {
   }
 
   ComPtr<IDirect3DVertexBuffer9> vb;
-  hr = device->CreateVertexBuffer(static_cast<UINT>(sizeof(vertices)), 0, 0, D3DPOOL_DEFAULT, vb.put(), nullptr);
+  hr = device->CreateVertexBuffer(static_cast<UINT>(sizeof(vertices)), 0, 0, D3DPOOL_DEFAULT,
+                                  vb.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateVertexBuffer", hr);
     destroyWindow(instance, kWindowClass, hwnd);
@@ -276,7 +272,8 @@ bool runTriangleApp(HINSTANCE instance) {
     destroyWindow(instance, kWindowClass, hwnd);
     return false;
   }
-  hr = device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DCOLOR_XRGB(30, 40, 160), 1.0f, 0);
+  hr = device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, D3DCOLOR_XRGB(30, 40, 160),
+                     1.0f, 0);
   if (FAILED(hr)) {
     log_hresult("Clear", hr);
     destroyWindow(instance, kWindowClass, hwnd);
@@ -328,17 +325,13 @@ bool runTriangleApp(HINSTANCE instance) {
   destroyWindow(instance, kWindowClass, hwnd);
 
   if (!colorNear(pixel, 40, 210, 40, 32)) {
-    logf("FAIL: unexpected triangle pixel rgb=(%u,%u,%u)",
-         static_cast<unsigned>(channelR(pixel)),
-         static_cast<unsigned>(channelG(pixel)),
-         static_cast<unsigned>(channelB(pixel)));
+    logf("FAIL: unexpected triangle pixel rgb=(%u,%u,%u)", static_cast<unsigned>(channelR(pixel)),
+         static_cast<unsigned>(channelG(pixel)), static_cast<unsigned>(channelB(pixel)));
     return false;
   }
 
-  logf("PASS: triangle pixel rgb=(%u,%u,%u)",
-       static_cast<unsigned>(channelR(pixel)),
-       static_cast<unsigned>(channelG(pixel)),
-       static_cast<unsigned>(channelB(pixel)));
+  logf("PASS: triangle pixel rgb=(%u,%u,%u)", static_cast<unsigned>(channelR(pixel)),
+       static_cast<unsigned>(channelG(pixel)), static_cast<unsigned>(channelB(pixel)));
   return true;
 }
 

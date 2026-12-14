@@ -37,7 +37,7 @@
 
 namespace {
 
-std::string narrow(const std::wstring &w) {
+std::string narrow(const std::wstring& w) {
   if (w.empty()) {
     return {};
   }
@@ -49,7 +49,7 @@ std::string narrow(const std::wstring &w) {
   return out;
 }
 
-std::wstring widen(const char *s) {
+std::wstring widen(const char* s) {
   if (!s || !*s) {
     return {};
   }
@@ -62,13 +62,13 @@ std::wstring widen(const char *s) {
 }
 
 std::wstring lowered(std::wstring value) {
-  for (auto &ch : value) {
+  for (auto& ch : value) {
     ch = static_cast<wchar_t>(towlower(ch));
   }
   return value;
 }
 
-std::wstring strippedMnemonics(const std::wstring &value) {
+std::wstring strippedMnemonics(const std::wstring& value) {
   std::wstring out;
   out.reserve(value.size());
   for (wchar_t ch : value) {
@@ -79,7 +79,7 @@ std::wstring strippedMnemonics(const std::wstring &value) {
   return out;
 }
 
-bool containsInsensitive(const std::wstring &haystack, const std::wstring &needle) {
+bool containsInsensitive(const std::wstring& haystack, const std::wstring& needle) {
   if (needle.empty()) {
     return true;
   }
@@ -100,8 +100,8 @@ std::wstring windowText(HWND hwnd) {
     return {};
   }
   DWORD_PTR copied = 0;
-  if (!SendMessageTimeoutW(hwnd, WM_GETTEXT, 1023, reinterpret_cast<LPARAM>(buffer), SMTO_ABORTIFHUNG,
-                           1000, &copied)) {
+  if (!SendMessageTimeoutW(hwnd, WM_GETTEXT, 1023, reinterpret_cast<LPARAM>(buffer),
+                           SMTO_ABORTIFHUNG, 1000, &copied)) {
     return {};
   }
   return std::wstring(buffer);
@@ -119,7 +119,7 @@ struct TopWindowQuery {
 };
 
 BOOL CALLBACK collectTopWindows(HWND hwnd, LPARAM lparam) {
-  auto *query = reinterpret_cast<TopWindowQuery *>(lparam);
+  auto* query = reinterpret_cast<TopWindowQuery*>(lparam);
   std::wstring title = windowText(hwnd);
   if (title.empty() && !query->needle.empty()) {
     return TRUE;
@@ -130,7 +130,7 @@ BOOL CALLBACK collectTopWindows(HWND hwnd, LPARAM lparam) {
   return TRUE;
 }
 
-std::vector<HWND> findTopWindows(const std::wstring &needle) {
+std::vector<HWND> findTopWindows(const std::wstring& needle) {
   TopWindowQuery query{needle, {}};
   EnumWindows(collectTopWindows, reinterpret_cast<LPARAM>(&query));
   return query.matches;
@@ -143,11 +143,13 @@ void printWindowLine(HWND hwnd, int depth) {
   GetWindowThreadProcessId(hwnd, &pid);
   int controlId = GetDlgCtrlID(hwnd);
   std::string indent(static_cast<size_t>(depth) * 2, ' ');
-  std::printf("%shwnd=0x%08llx class=\"%s\" id=%d pid=%lu visible=%d enabled=%d rect=%ld,%ld,%ld,%ld text=\"%s\"\n",
-              indent.c_str(), static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)),
-              narrow(windowClass(hwnd)).c_str(), controlId, static_cast<unsigned long>(pid),
-              IsWindowVisible(hwnd) ? 1 : 0, IsWindowEnabled(hwnd) ? 1 : 0, rect.left, rect.top,
-              rect.right, rect.bottom, narrow(windowText(hwnd)).c_str());
+  std::printf(
+      "%shwnd=0x%08llx class=\"%s\" id=%d pid=%lu visible=%d enabled=%d rect=%ld,%ld,%ld,%ld "
+      "text=\"%s\"\n",
+      indent.c_str(), static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(hwnd)),
+      narrow(windowClass(hwnd)).c_str(), controlId, static_cast<unsigned long>(pid),
+      IsWindowVisible(hwnd) ? 1 : 0, IsWindowEnabled(hwnd) ? 1 : 0, rect.left, rect.top, rect.right,
+      rect.bottom, narrow(windowText(hwnd)).c_str());
 }
 
 struct ChildDumpState {
@@ -162,7 +164,7 @@ void dumpChildrenRecursive(HWND parent, int depth) {
 }
 
 BOOL CALLBACK dumpChild(HWND hwnd, LPARAM lparam) {
-  auto *state = reinterpret_cast<ChildDumpState *>(lparam);
+  auto* state = reinterpret_cast<ChildDumpState*>(lparam);
   // EnumChildWindows already recurses into grandchildren; print flat with the
   // caller's depth so the listing stays complete without double recursion.
   printWindowLine(hwnd, state->depth);
@@ -177,7 +179,7 @@ struct ChildSearch {
 };
 
 BOOL CALLBACK matchChild(HWND hwnd, LPARAM lparam) {
-  auto *search = reinterpret_cast<ChildSearch *>(lparam);
+  auto* search = reinterpret_cast<ChildSearch*>(lparam);
   if (search->byId) {
     if (GetDlgCtrlID(hwnd) == search->controlId) {
       search->found = hwnd;
@@ -193,7 +195,7 @@ BOOL CALLBACK matchChild(HWND hwnd, LPARAM lparam) {
   return TRUE;
 }
 
-const char *argValue(int argc, char **argv, const char *name) {
+const char* argValue(int argc, char** argv, const char* name) {
   for (int i = 2; i + 1 < argc; ++i) {
     if (std::strcmp(argv[i], name) == 0) {
       return argv[i + 1];
@@ -202,7 +204,7 @@ const char *argValue(int argc, char **argv, const char *name) {
   return nullptr;
 }
 
-bool hasArg(int argc, char **argv, const char *name) {
+bool hasArg(int argc, char** argv, const char* name) {
   for (int i = 2; i < argc; ++i) {
     if (std::strcmp(argv[i], name) == 0) {
       return true;
@@ -213,7 +215,8 @@ bool hasArg(int argc, char **argv, const char *name) {
 
 int usage() {
   std::fprintf(stderr,
-               "usage: tool-winctl <dump|wait|click|clickxy|click-controlxy|settext|command|close> [options]\n"
+               "usage: tool-winctl <dump|wait|click|clickxy|click-controlxy|settext|command|close> "
+               "[options]\n"
                "  dump    [--window SUBSTR]\n"
                "  wait    --window SUBSTR [--timeout-ms N]\n"
                "  click   --window SUBSTR (--button TEXT | --control-id N)\n"
@@ -225,7 +228,7 @@ int usage() {
   return 2;
 }
 
-HWND requireWindow(const std::wstring &needle) {
+HWND requireWindow(const std::wstring& needle) {
   std::vector<HWND> matches = findTopWindows(needle);
   if (matches.empty()) {
     std::fprintf(stderr, "error: no top-level window matching \"%s\"\n", narrow(needle).c_str());
@@ -240,12 +243,12 @@ HWND requireWindow(const std::wstring &needle) {
 
 }  // namespace
 
-int main(int argc, char **argv) {
+int main(int argc, char** argv) {
   if (argc < 2) {
     return usage();
   }
   const std::string cmd = argv[1];
-  const char *windowArg = argValue(argc, argv, "--window");
+  const char* windowArg = argValue(argc, argv, "--window");
   const std::wstring needle = widen(windowArg);
 
   if (cmd == "dump") {
@@ -268,8 +271,9 @@ int main(int argc, char **argv) {
     if (!windowArg) {
       return usage();
     }
-    const char *timeoutArg = argValue(argc, argv, "--timeout-ms");
-    DWORD timeoutMs = timeoutArg ? static_cast<DWORD>(std::strtoul(timeoutArg, nullptr, 10)) : 30000;
+    const char* timeoutArg = argValue(argc, argv, "--timeout-ms");
+    DWORD timeoutMs =
+        timeoutArg ? static_cast<DWORD>(std::strtoul(timeoutArg, nullptr, 10)) : 30000;
     DWORD waited = 0;
     while (waited <= timeoutMs) {
       std::vector<HWND> matches = findTopWindows(needle);
@@ -294,10 +298,10 @@ int main(int argc, char **argv) {
 
   if (cmd == "click") {
     ChildSearch search;
-    if (const char *idArg = argValue(argc, argv, "--control-id")) {
+    if (const char* idArg = argValue(argc, argv, "--control-id")) {
       search.byId = true;
       search.controlId = std::atoi(idArg);
-    } else if (const char *buttonArg = argValue(argc, argv, "--button")) {
+    } else if (const char* buttonArg = argValue(argc, argv, "--button")) {
       search.buttonText = widen(buttonArg);
     } else {
       return usage();
@@ -319,8 +323,8 @@ int main(int argc, char **argv) {
   }
 
   if (cmd == "clickxy") {
-    const char *xArg = argValue(argc, argv, "--x");
-    const char *yArg = argValue(argc, argv, "--y");
+    const char* xArg = argValue(argc, argv, "--x");
+    const char* yArg = argValue(argc, argv, "--y");
     if (!xArg || !yArg) {
       return usage();
     }
@@ -334,9 +338,9 @@ int main(int argc, char **argv) {
   }
 
   if (cmd == "click-controlxy") {
-    const char *idArg = argValue(argc, argv, "--control-id");
-    const char *xArg = argValue(argc, argv, "--x");
-    const char *yArg = argValue(argc, argv, "--y");
+    const char* idArg = argValue(argc, argv, "--control-id");
+    const char* xArg = argValue(argc, argv, "--x");
+    const char* yArg = argValue(argc, argv, "--y");
     if (!idArg || !xArg || !yArg) {
       return usage();
     }
@@ -355,8 +359,8 @@ int main(int argc, char **argv) {
   }
 
   if (cmd == "settext") {
-    const char *idArg = argValue(argc, argv, "--control-id");
-    const char *textArg = argValue(argc, argv, "--text");
+    const char* idArg = argValue(argc, argv, "--control-id");
+    const char* textArg = argValue(argc, argv, "--text");
     if (!idArg || !textArg) {
       return usage();
     }
@@ -379,7 +383,7 @@ int main(int argc, char **argv) {
   }
 
   if (cmd == "command") {
-    const char *idArg = argValue(argc, argv, "--id");
+    const char* idArg = argValue(argc, argv, "--id");
     if (!idArg) {
       return usage();
     }

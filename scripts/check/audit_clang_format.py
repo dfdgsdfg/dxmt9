@@ -12,7 +12,15 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-BASELINE_STYLE_ROOTS = ("include", "src", "tests", "tools", "benchmarks")
+BASELINE_STYLE_ROOTS = (
+    "include",
+    "src",
+    "tests",
+    "tools",
+    "benchmarks",
+    "experiments/apps",
+    "experiments/shims",
+)
 SOURCE_EXTS = {".c", ".h", ".cpp", ".hpp", ".mm", ".m"}
 BATCH_SIZE = 200
 DRIFT_RE = re.compile(r"^([^\s:]+):\d+:\d+: error: code should be clang-formatted", re.M)

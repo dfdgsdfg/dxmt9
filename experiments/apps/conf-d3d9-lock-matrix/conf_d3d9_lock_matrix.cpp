@@ -28,9 +28,7 @@ struct TestStats {
     ++failed;
   }
 
-  bool ok() const {
-    return failed == 0;
-  }
+  bool ok() const { return failed == 0; }
 };
 
 struct BufferCase {
@@ -56,7 +54,8 @@ constexpr std::array<BufferCase, 12> kBufferCases = {{
     {"vb default donotwait", D3DPOOL_DEFAULT, 0, D3DLOCK_DONOTWAIT},
     {"vb dynamic discard", D3DPOOL_DEFAULT, D3DUSAGE_DYNAMIC, D3DLOCK_DISCARD},
     {"vb dynamic donotwait", D3DPOOL_DEFAULT, D3DUSAGE_DYNAMIC, D3DLOCK_DONOTWAIT},
-    {"vb dynamic discard nooverwrite", D3DPOOL_DEFAULT, D3DUSAGE_DYNAMIC, D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE},
+    {"vb dynamic discard nooverwrite", D3DPOOL_DEFAULT, D3DUSAGE_DYNAMIC,
+     D3DLOCK_DISCARD | D3DLOCK_NOOVERWRITE},
     {"vb systemmem plain", D3DPOOL_SYSTEMMEM, 0, 0},
     {"vb systemmem discard ignored", D3DPOOL_SYSTEMMEM, 0, D3DLOCK_DISCARD},
     {"vb systemmem nooverwrite ignored", D3DPOOL_SYSTEMMEM, 0, D3DLOCK_NOOVERWRITE},
@@ -69,7 +68,8 @@ constexpr std::array<TextureCase, 8> kTextureCases = {{
     {"texture systemmem rect", D3DPOOL_SYSTEMMEM, 0, 0, true, false},
     {"texture systemmem readonly", D3DPOOL_SYSTEMMEM, 0, D3DLOCK_READONLY, false, true},
     {"texture systemmem discard ignored", D3DPOOL_SYSTEMMEM, 0, D3DLOCK_DISCARD, false, false},
-    {"texture dynamic default discard", D3DPOOL_DEFAULT, D3DUSAGE_DYNAMIC, D3DLOCK_DISCARD, false, false},
+    {"texture dynamic default discard", D3DPOOL_DEFAULT, D3DUSAGE_DYNAMIC, D3DLOCK_DISCARD, false,
+     false},
     {"surface systemmem full", D3DPOOL_SYSTEMMEM, 0, 0, false, false},
     {"surface systemmem rect", D3DPOOL_SYSTEMMEM, 0, 0, true, false},
     {"surface systemmem readonly", D3DPOOL_SYSTEMMEM, 0, D3DLOCK_READONLY, false, true},
@@ -115,7 +115,8 @@ bool verifyBuffer(IDirect3DVertexBuffer9* buffer, const unsigned char* pattern, 
   return match;
 }
 
-bool testVertexBuffer(IDirect3DDevice9Ex* device, const BufferCase& tc, const unsigned char* pattern) {
+bool testVertexBuffer(IDirect3DDevice9Ex* device, const BufferCase& tc,
+                      const unsigned char* pattern) {
   using namespace dxmt9::fastsanity;
   ComPtr<IDirect3DVertexBuffer9> buffer;
   HRESULT hr = device->CreateVertexBuffer(kBufferSize, tc.usage, 0, tc.pool, buffer.put(), nullptr);
@@ -148,10 +149,12 @@ bool testVertexBuffer(IDirect3DDevice9Ex* device, const BufferCase& tc, const un
   return verifyBuffer(buffer.ptr(), pattern, "VertexBuffer::Lock(verify)");
 }
 
-bool testIndexBuffer(IDirect3DDevice9Ex* device, const BufferCase& tc, const unsigned char* pattern) {
+bool testIndexBuffer(IDirect3DDevice9Ex* device, const BufferCase& tc,
+                     const unsigned char* pattern) {
   using namespace dxmt9::fastsanity;
   ComPtr<IDirect3DIndexBuffer9> buffer;
-  HRESULT hr = device->CreateIndexBuffer(kBufferSize, tc.usage, D3DFMT_INDEX16, tc.pool, buffer.put(), nullptr);
+  HRESULT hr = device->CreateIndexBuffer(kBufferSize, tc.usage, D3DFMT_INDEX16, tc.pool,
+                                         buffer.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateIndexBuffer", hr);
     return false;
@@ -202,16 +205,15 @@ bool testIndexBuffer(IDirect3DDevice9Ex* device, const BufferCase& tc, const uns
 
 D3DCOLOR patternColor(UINT x, UINT y, unsigned int seed) {
   const unsigned int value = seed + x * 23u + y * 41u;
-  return D3DCOLOR_ARGB(255,
-                       static_cast<unsigned char>(value & 0xffu),
+  return D3DCOLOR_ARGB(255, static_cast<unsigned char>(value & 0xffu),
                        static_cast<unsigned char>((value >> 3) & 0xffu),
                        static_cast<unsigned char>((value >> 5) & 0xffu));
 }
 
 void writePattern(D3DLOCKED_RECT& lock, UINT width, UINT height, unsigned int seed) {
   for (UINT y = 0; y < height; ++y) {
-    auto* row = reinterpret_cast<D3DCOLOR*>(
-        static_cast<unsigned char*>(lock.pBits) + static_cast<size_t>(y) * lock.Pitch);
+    auto* row = reinterpret_cast<D3DCOLOR*>(static_cast<unsigned char*>(lock.pBits) +
+                                            static_cast<size_t>(y) * lock.Pitch);
     for (UINT x = 0; x < width; ++x) {
       row[x] = patternColor(x, y, seed);
     }
@@ -273,10 +275,8 @@ bool verifyTextureRect(IDirect3DTexture9* texture, const RECT& rect, unsigned in
     log_hresult("Texture::LockRect(verify rect)", hr);
     return false;
   }
-  const bool match = verifyPattern(lock,
-                                   static_cast<UINT>(rect.right - rect.left),
-                                   static_cast<UINT>(rect.bottom - rect.top),
-                                   seed);
+  const bool match = verifyPattern(lock, static_cast<UINT>(rect.right - rect.left),
+                                   static_cast<UINT>(rect.bottom - rect.top), seed);
   hr = texture->UnlockRect(0);
   if (FAILED(hr)) {
     log_hresult("Texture::UnlockRect(verify rect)", hr);
@@ -288,14 +288,8 @@ bool verifyTextureRect(IDirect3DTexture9* texture, const RECT& rect, unsigned in
 bool testTexture(IDirect3DDevice9Ex* device, const TextureCase& tc, unsigned int seed) {
   using namespace dxmt9::fastsanity;
   ComPtr<IDirect3DTexture9> texture;
-  HRESULT hr = device->CreateTexture(kTextureWidth,
-                                     kTextureHeight,
-                                     1,
-                                     tc.usage,
-                                     D3DFMT_A8R8G8B8,
-                                     tc.pool,
-                                     texture.put(),
-                                     nullptr);
+  HRESULT hr = device->CreateTexture(kTextureWidth, kTextureHeight, 1, tc.usage, D3DFMT_A8R8G8B8,
+                                     tc.pool, texture.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateTexture", hr);
     return false;
@@ -376,10 +370,8 @@ bool verifySurfaceRect(IDirect3DSurface9* surface, const RECT& rect, unsigned in
     log_hresult("Surface::LockRect(verify rect)", hr);
     return false;
   }
-  const bool match = verifyPattern(lock,
-                                   static_cast<UINT>(rect.right - rect.left),
-                                   static_cast<UINT>(rect.bottom - rect.top),
-                                   seed);
+  const bool match = verifyPattern(lock, static_cast<UINT>(rect.right - rect.left),
+                                   static_cast<UINT>(rect.bottom - rect.top), seed);
   hr = surface->UnlockRect();
   if (FAILED(hr)) {
     log_hresult("Surface::UnlockRect(verify rect)", hr);
@@ -391,12 +383,8 @@ bool verifySurfaceRect(IDirect3DSurface9* surface, const RECT& rect, unsigned in
 bool testSurface(IDirect3DDevice9Ex* device, const TextureCase& tc, unsigned int seed) {
   using namespace dxmt9::fastsanity;
   ComPtr<IDirect3DSurface9> surface;
-  HRESULT hr = device->CreateOffscreenPlainSurface(kTextureWidth,
-                                                   kTextureHeight,
-                                                   D3DFMT_A8R8G8B8,
-                                                   tc.pool,
-                                                   surface.put(),
-                                                   nullptr);
+  HRESULT hr = device->CreateOffscreenPlainSurface(kTextureWidth, kTextureHeight, D3DFMT_A8R8G8B8,
+                                                   tc.pool, surface.put(), nullptr);
   if (FAILED(hr)) {
     log_hresult("CreateOffscreenPlainSurface", hr);
     return false;
@@ -470,7 +458,8 @@ bool runLockMatrixApp(HINSTANCE instance) {
   using namespace dxmt9::fastsanity;
 
   const CaptureConfig capture = loadCaptureConfig();
-  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth), static_cast<int>(kHeight));
+  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth),
+                           static_cast<int>(kHeight));
   if (!hwnd) {
     logf("FAIL: CreateWindowExA");
     return false;

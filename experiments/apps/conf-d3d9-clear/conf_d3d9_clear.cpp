@@ -11,7 +11,8 @@ bool runClearApp(HINSTANCE instance) {
   using namespace dxmt9::fastsanity;
 
   const CaptureConfig capture = loadCaptureConfig();
-  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth), static_cast<int>(kHeight));
+  HWND hwnd = createWindow(instance, kWindowClass, kWindowTitle, static_cast<int>(kWidth),
+                           static_cast<int>(kHeight));
   if (!hwnd) {
     logf("FAIL: CreateWindowExA");
     return false;
@@ -75,17 +76,13 @@ bool runClearApp(HINSTANCE instance) {
   destroyWindow(instance, kWindowClass, hwnd);
 
   if (!colorNear(pixel, 255, 0, 0, 8)) {
-    logf("FAIL: unexpected clear pixel rgb=(%u,%u,%u)",
-         static_cast<unsigned>(channelR(pixel)),
-         static_cast<unsigned>(channelG(pixel)),
-         static_cast<unsigned>(channelB(pixel)));
+    logf("FAIL: unexpected clear pixel rgb=(%u,%u,%u)", static_cast<unsigned>(channelR(pixel)),
+         static_cast<unsigned>(channelG(pixel)), static_cast<unsigned>(channelB(pixel)));
     return false;
   }
 
-  logf("PASS: clear pixel rgb=(%u,%u,%u)",
-       static_cast<unsigned>(channelR(pixel)),
-       static_cast<unsigned>(channelG(pixel)),
-       static_cast<unsigned>(channelB(pixel)));
+  logf("PASS: clear pixel rgb=(%u,%u,%u)", static_cast<unsigned>(channelR(pixel)),
+       static_cast<unsigned>(channelG(pixel)), static_cast<unsigned>(channelB(pixel)));
   return true;
 }
 
