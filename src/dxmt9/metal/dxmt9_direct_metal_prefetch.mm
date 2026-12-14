@@ -801,11 +801,12 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     std::span<const std::byte> upVertexBytes, std::span<const std::byte> upIndexBytes,
     const PendingClearState* pendingClear) {
   if (passLoweringMode_ != PassLoweringMode::Tbdr) return 0u;
-  // Fast O(1) render-state rejection: require opaque, unblended, un-tested, solid,
-  // unculled, unclipped draw with no depth/stencil rejection.
+  // Fast O(1) render-state rejection: require un-tested, solid, unclipped draw
+  // with no alpha-test, stencil rejection, or depth-compare rejection.
+  // Alpha blend blocks Color overwrite (bits 0..3) but NOT Depth overwrite (bit 4).
   const std::uint32_t cullMode = s.renderStates[RS_CULL_MODE];
-  if (s.renderStates[RS_ALPHABLEND_ENABLE] != 0u || s.renderStates[RS_ALPHA_TEST_ENABLE] != 0u ||
-      s.renderStates[RS_STENCIL_ENABLE] != 0u || s.renderStates[RS_CLIP_PLANE_ENABLE] != 0u ||
+  if (s.renderStates[RS_ALPHA_TEST_ENABLE] != 0u || s.renderStates[RS_STENCIL_ENABLE] != 0u ||
+      s.renderStates[RS_CLIP_PLANE_ENABLE] != 0u ||
       s.renderStates[RS_FILL_MODE] != 3u /* D3DFILL_SOLID */ ||
       (cullMode != 1u /* NONE */ && cullMode != 2u /* CW */ && cullMode != 3u /* CCW */)) {
     return 0u;
@@ -833,8 +834,8 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     return 0u;
   }
 
-  // Determine common RT dimensions & candidate RT mask (skipping already-cleared or
-  // masked-write RTs).
+  // Determine common RT dimensions & candidate RT/Depth mask (bits 0..3 = RT0..3, bit 4 = Depth).
+  const bool alphaBlendOff = (s.renderStates[RS_ALPHABLEND_ENABLE] == 0u);
   std::uint32_t rtW = 0u, rtH = 0u;
   std::uint8_t candidateMask = 0u;
   constexpr std::array<std::uint32_t, 4> kColorWriteRs = {
@@ -851,11 +852,34 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
     } else if (surf->desc.width != rtW || surf->desc.height != rtH) {
       return 0u;
     }
+    if (!alphaBlendOff) continue;
     const bool alreadyCleared = pendingClear && (pendingClear->aspects & 1u) != 0u &&
                                 pendingClear->renderTargets[i] == rtHdl;
     if (alreadyCleared) continue;
     if ((s.renderStates[kColorWriteRs[i]] & 0xfu) != 0xfu) continue;
     candidateMask |= static_cast<std::uint8_t>(1u << i);
+  }
+  const bool writesDepthAlways = s.renderStates[RS_Z_ENABLE] != 0u &&
+                                 s.renderStates[RS_Z_WRITE_ENABLE] != 0u &&
+                                 s.renderStates[RS_Z_FUNC] == 8u /* D3DCMP_ALWAYS */;
+  if (writesDepthAlways && s.depthStencil) {
+    const auto* dsSurf = findCachedSurface(s.depthStencil.value);
+    if (dsSurf && dsSurf->texture && dsSurf->desc.depthStencil &&
+        convert::formatHasDepthAspect(dsSurf->desc.format)) {
+      const bool dsAlreadyCleared = pendingClear && (pendingClear->aspects & 2u) != 0u &&
+                                    pendingClear->depthStencil == s.depthStencil;
+      if (!dsAlreadyCleared) {
+        if (rtW == 0u) {
+          rtW = dsSurf->desc.width;
+          rtH = dsSurf->desc.height;
+          candidateMask |= 0x10u;
+        } else if (dsSurf->desc.width == rtW && dsSurf->desc.height == rtH) {
+          // Only mark depthLoadDontCare when DS matches the render area exactly
+          // (never for an oversized depth buffer attached to a smaller RT).
+          candidateMask |= 0x10u;
+        }
+      }
+    }
   }
   if (candidateMask == 0u || rtW == 0u || rtH == 0u) return 0u;
 
@@ -881,16 +905,19 @@ std::uint8_t MetalDirectBackendOps::computeFullscreenOpaqueOverwriteMask(
   }
 
   // Pixel shader proof: must not discard (`texkill`), and only RTs unconditionally
-  // written with full `xyzw` mask qualify.
+  // written with full `xyzw` mask qualify. Depth overwrite (bit 4) is preserved
+  // whenever `!psUsesDiscard` since fixed-function or oDepth unconditionally writes
+  // depth for every rasterized pixel when ZWRITEENABLE=TRUE and ZFUNC=ALWAYS.
   if (s.pixelShader) {
     if (!adapter.resolvePixelShader) return 0u;
     ShaderRef psRef{};
     if (!adapter.resolvePixelShader(adapter.userdata, s.pixelShader, psRef)) return 0u;
     const CachedShaderUsage psUsage = resolveShaderUsage(psRef, false);
     if (psUsage.psUsesDiscard) return 0u;
-    candidateMask &= psUsage.psWrittenColorMask;
+    candidateMask = static_cast<std::uint8_t>((candidateMask & psUsage.psWrittenColorMask) |
+                                              (candidateMask & 0x10u));
   } else {
-    candidateMask &= 1u;  // FFP writes RT0 only.
+    candidateMask = static_cast<std::uint8_t>((candidateMask & 0x01u) | (candidateMask & 0x10u));
   }
   if (candidateMask == 0u) return 0u;
 

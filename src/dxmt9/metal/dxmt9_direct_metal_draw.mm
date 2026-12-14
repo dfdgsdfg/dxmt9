@@ -2603,6 +2603,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const std::int32_t hwBaseVertex = useStageIn ? (shiftedBaseVertexToStreams ? 0 : base) : 0;
   const u32 hwVertexStart =
       useStageIn ? (shiftedStartVertexToStreams ? 0u : static_cast<u32>(draw.startVertex)) : 0u;
+  if (deferredOcclusionScope_ && !armDeferredOcclusionScopeForDraw()) {
+    return logDirectWireFailure(activeSeqId_);
+  }
   if (draw.primitiveType == 6) {
     if (!indexed && draw.primitiveCount <= kStaticFanMaxU16Prims &&
         ensureStaticFanIndexBuffer(draw.primitiveCount)) {

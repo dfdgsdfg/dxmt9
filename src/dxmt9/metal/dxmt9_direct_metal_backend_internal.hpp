@@ -145,6 +145,7 @@ public:
                           const D9CViewport& viewport, const D9CRect& scissor,
                           bool scissorEnabled) override;
   std::uint64_t resolveOwningTextureId(core::Handle surfaceOrTex) const override;
+  std::uint64_t resolveSubresourceMask(core::Handle surfaceOrTex) const;
   bool resolveSurfaceIsMsaa(core::Handle surface) const override;
   bool resolveSurfaceIsDiscardable(core::Handle surface) const override;
   std::uint8_t resolveSurfaceCrossFrameDiscardMask(core::Handle surface) const override;
@@ -526,9 +527,12 @@ private:
   VisibilityBufferSlice activeCbVisibility_{};
   std::size_t activeCbVisibilityNextSlot_ = 0;
   bool activePassHasVisibilityBuffer_ = false;
+  bool activePassVisibilityCounting_ = false;
   obj_handle_t activePassVisibilityBufferHandle_ = kNullObjHandle;
+  query::OcclusionScopeRef deferredOcclusionScope_{};
   std::vector<VisibilityBufferSlice> cbVisibilityBuffers_;
   std::vector<OcclusionContribution> occlusionContributions_;
+  bool armDeferredOcclusionScopeForDraw() noexcept;
   static void resolveOcclusionContributions(const std::vector<OcclusionContribution>& contributions,
                                             bool completedOk) noexcept;
   static void returnVisibilityBuffersToPool(const std::shared_ptr<VisibilityBufferPool>& pool,
@@ -591,7 +595,9 @@ private:
       ResidencySetTracker& residency, std::vector<resources::Pool::StagingCopy>& copies) noexcept;
   ActivePassWriteTextures activeWriteTextures_{};
   ActivePassWriteTextures activeHazardWrites_{};
+  std::array<std::uint64_t, 5> activeHazardWriteSubMasks_{};
   std::array<std::uint64_t, kMaxPhysicalColorAttachments + 1u> activeFusedHazardWrites_{};
+  std::array<std::uint64_t, kMaxPhysicalColorAttachments + 1u> activeFusedHazardWriteSubMasks_{};
   std::uint8_t activeFusedHazardWriteCount_ = 0u;
   std::uint64_t activeHazardDsReadId_ = 0u;
   std::array<metal_base::MtlDepthStencilHandle, 4> clearDepthStencilStates_{};
@@ -617,8 +623,10 @@ private:
   void waitMetal4ComputeBarrierPlan(void* comp4, const CbBarrierPlan& plan) noexcept;
   void updateMetal4RenderFence(void* enc4, const CbFenceUpdate& upd) noexcept;
   void updateMetal4ComputeFence(void* comp4, const CbFenceUpdate& upd) noexcept;
-  void* ensureActiveComputeEncoder(const CbBarrierPlan& plan, std::uint64_t readTexId,
-                                   std::uint64_t destTexId) noexcept;
+  void* ensureActiveComputeEncoder(
+      const CbBarrierPlan& plan, std::uint64_t readTexId, std::uint64_t destTexId,
+      std::uint64_t readSubMask = CbHazardTracker::kAllSubresourcesMask,
+      std::uint64_t destSubMask = CbHazardTracker::kAllSubresourcesMask) noexcept;
   void closeComputeEncoder() noexcept;
   bool drainPendingInitializerOpsInline();
   void onCommandBufferCommitted() noexcept {
@@ -636,9 +644,13 @@ private:
                             const resources::SurfaceRecord& dst, const core::Rect& from,
                             const core::Rect& to, bool resolve = false);
 
+  struct ComputeSubresourceAccess {
+    std::uint64_t id = 0u;
+    std::uint64_t subMask = CbHazardTracker::kAllSubresourcesMask;
+  };
   metal_base::RetainedObjC<metal_base::Mtl4ComputeEncoderTag> activeMetal4ComputeEncoder_{};
-  std::vector<std::uint64_t> activeComputeWrittenTextures_;
-  std::vector<std::uint64_t> activeComputeReadTextures_;
+  std::vector<ComputeSubresourceAccess> activeComputeWrittenTextures_;
+  std::vector<ComputeSubresourceAccess> activeComputeReadTextures_;
   std::array<metal_base::RetainedObjC<metal_base::MtlFenceTag>, CbHazardTracker::kFencePoolSize>
       fencePool_{};
   metal_base::RetainedObjC<metal_base::Mtl4RenderPassDescTag> reusablePassDesc4_{};

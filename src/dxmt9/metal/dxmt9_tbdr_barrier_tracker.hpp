@@ -58,6 +58,22 @@ public:
   static constexpr std::size_t kFencePoolSize = 128u;
   static constexpr std::size_t kHashTableSize = 256u;
   static constexpr std::uint8_t kEmptyHashSlot = 0xffu;
+  static constexpr std::uint64_t kAllSubresourcesMask = ~0ull;
+
+  // Encodes `(mipLevel, slice)` into a disjoint 64-bit subresource mask:
+  // - Cubemaps/arrays (`slice < 6`, `mipLevel < 10`): unique bits 0..59.
+  // - 2D textures (`slice == 0`, `mipLevel` 10..13): unique bits 60..63.
+  // - Anything beyond fails closed to `kAllSubresourcesMask`.
+  static constexpr std::uint64_t subresourceMask(std::uint32_t mipLevel,
+                                                 std::uint32_t slice) noexcept {
+    if (slice < 6u && mipLevel < 10u) {
+      return 1ull << (slice * 10u + mipLevel);
+    }
+    if (slice == 0u && mipLevel >= 10u && mipLevel < 14u) {
+      return 1ull << (50u + mipLevel);
+    }
+    return kAllSubresourcesMask;
+  }
 
   CbHazardTracker() noexcept { hashIndex_.fill(kEmptyHashSlot); }
 
@@ -174,7 +190,8 @@ public:
   // poisoning subsequent passes.
   CbBarrierPlan planRenderPass(std::span<const std::uint64_t> writeIds,
                                std::span<const std::uint64_t> sampledIds, bool sampledUnknown,
-                               bool hasVertexSampledTex) noexcept {
+                               bool hasVertexSampledTex,
+                               std::span<const std::uint64_t> writeSubMasks = {}) noexcept {
     CbBarrierPlan plan{};
     if (!anyFenceUpdated_ || currentEpoch_ == 0u) {
       return plan;
@@ -182,18 +199,29 @@ public:
 
     // 1. Attachment WAW / Load-after-Write / WAR hazards occur in Fragment
     //    (attachment load/store/raster stage on Apple Silicon TBDR).
+    //    Disjoint subresources (e.g. cubemap faces 0..5 or independent mips)
+    //    skip false WAW/WAR barriers while whole-texture sampling still joins
+    //    against every dirty subresource via `kAllSubresourcesMask`.
     if (!writeIds.empty()) {
       addUnwaitedWatermarks(plan, cb_stage::Fragment, untrackedWriteEpoch_,
                             /*needsVis=*/true);
       addUnwaitedWatermarks(plan, cb_stage::Fragment, untrackedReadEpoch_,
                             /*needsVis=*/false);
     }
-    for (std::uint64_t id : writeIds) {
+    for (std::size_t i = 0u; i < writeIds.size(); ++i) {
+      const std::uint64_t id = writeIds[i];
       if (id == 0u) continue;
       Entry* e = findMutable(id);
       if (!e) continue;
-      addTrackedWriteHazard(plan, cb_stage::Fragment, *e);
-      addTrackedReadHazard(plan, cb_stage::Fragment, *e);
+      const std::uint64_t wMask = (i < writeSubMasks.size() && writeSubMasks[i] != 0u)
+                                      ? writeSubMasks[i]
+                                      : kAllSubresourcesMask;
+      if ((e->writtenSubresourceMask & wMask) != 0u) {
+        addTrackedWriteHazard(plan, cb_stage::Fragment, *e);
+      }
+      if ((e->readSubresourceMask & wMask) != 0u) {
+        addTrackedReadHazard(plan, cb_stage::Fragment, *e);
+      }
     }
 
     // 2. Sampled-texture RAW hazards.
@@ -255,15 +283,21 @@ public:
   // false (freshly created texture never sampled/rendered by GPU), skip
   // conservative WAR fallback waits against prior render reads.
   CbBarrierPlan planBlit(std::uint64_t readId, std::uint64_t writeId,
-                         bool writeEverReadByGpu = true) noexcept {
+                         bool writeEverReadByGpu = true,
+                         std::uint64_t readSubMask = kAllSubresourcesMask,
+                         std::uint64_t writeSubMask = kAllSubresourcesMask) noexcept {
     CbBarrierPlan plan{};
     if (!anyFenceUpdated_ || currentEpoch_ == 0u) {
       return plan;
     }
+    const std::uint64_t effReadMask = (readSubMask != 0u) ? readSubMask : kAllSubresourcesMask;
+    const std::uint64_t effWriteMask = (writeSubMask != 0u) ? writeSubMask : kAllSubresourcesMask;
     if (readId != 0u) {
       addUnwaitedWatermarks(plan, cb_stage::Blit, untrackedWriteEpoch_, /*needsVis=*/true);
       if (Entry* e = findMutable(readId); e) {
-        addTrackedWriteHazard(plan, cb_stage::Blit, *e);
+        if ((e->writtenSubresourceMask & effReadMask) != 0u) {
+          addTrackedWriteHazard(plan, cb_stage::Blit, *e);
+        }
       }
     }
     if (writeId != 0u) {
@@ -272,8 +306,12 @@ public:
         addUnwaitedWatermarks(plan, cb_stage::Blit, untrackedReadEpoch_, /*needsVis=*/false);
       }
       if (Entry* e = findMutable(writeId); e) {
-        addTrackedWriteHazard(plan, cb_stage::Blit, *e);
-        addTrackedReadHazard(plan, cb_stage::Blit, *e);
+        if ((e->writtenSubresourceMask & effWriteMask) != 0u) {
+          addTrackedWriteHazard(plan, cb_stage::Blit, *e);
+        }
+        if ((e->readSubresourceMask & effWriteMask) != 0u) {
+          addTrackedReadHazard(plan, cb_stage::Blit, *e);
+        }
       } else if (writeEverReadByGpu &&
                  (globalReadStages_ & cb_stage::AllRender) != cb_stage::None) {
         // Non-RT/DS asset texture reads are not inserted into entries_ to avoid
@@ -338,7 +376,8 @@ public:
   // Advances currentEpoch_ so future dependent passes observe the writes/reads.
   CbFenceUpdate recordRenderPass(std::span<const std::uint64_t> writeIds,
                                  std::span<const std::uint64_t> sampledIds, bool sampledUnknown,
-                                 bool hasVertexSampledTex, bool emitFence = true) noexcept {
+                                 bool hasVertexSampledTex, bool emitFence = true,
+                                 std::span<const std::uint64_t> writeSubMasks = {}) noexcept {
     ++currentEpoch_;
     anyFenceUpdated_ = true;
     lastRenderPassEpoch_ = currentEpoch_;
@@ -356,11 +395,14 @@ public:
       lastRenderReadEpoch_ = currentEpoch_;
       activePassReadStages_ = cb_stage::None;
     }
-    for (std::uint64_t id : writeIds) {
+    for (std::size_t i = 0u; i < writeIds.size(); ++i) {
+      const std::uint64_t id = writeIds[i];
       if (id == 0u) continue;
+      const std::uint64_t wMask = (i < writeSubMasks.size() && writeSubMasks[i] != 0u)
+                                      ? writeSubMasks[i]
+                                      : kAllSubresourcesMask;
       if (Entry* e = findOrInsert(id)) {
-        e->lastWriteEpoch = currentEpoch_;
-        e->lastWriteStages = cb_stage::Fragment;
+        recordEntryWrite(*e, cb_stage::Fragment, currentEpoch_, wMask);
       } else {
         untrackedWriteEpoch_[2] = std::max(untrackedWriteEpoch_[2], currentEpoch_);
       }
@@ -372,7 +414,7 @@ public:
         globalReadStages_ |= rstage;
         lastRenderReadEpoch_ = currentEpoch_;
         if (Entry* e = findOrInsert(id)) {
-          recordEntryRead(*e, rstage, currentEpoch_, emitFence);
+          recordEntryRead(*e, rstage, currentEpoch_, emitFence, kAllSubresourcesMask);
         } else {
           bumpStageWatermarks(untrackedReadEpoch_, rstage, currentEpoch_);
         }
@@ -413,14 +455,18 @@ public:
   // Record a blit/copy inside an open coalesced compute encoder. Call
   // `finishComputeEncoder()` once immediately before `[comp endEncoding]` to
   // advance `currentEpoch_` and update a single MTLFence for the whole batch.
-  void recordActiveComputeBlit(std::uint64_t readId, std::uint64_t writeId) noexcept {
+  void recordActiveComputeBlit(std::uint64_t readId, std::uint64_t writeId,
+                               std::uint64_t readSubMask = kAllSubresourcesMask,
+                               std::uint64_t writeSubMask = kAllSubresourcesMask) noexcept {
     const std::uint64_t targetEpoch = currentEpoch_ + 1u;
     activeComputeHasWork_ = true;
     anyFenceUpdated_ = true;
+    const std::uint64_t effReadMask = (readSubMask != 0u) ? readSubMask : kAllSubresourcesMask;
+    const std::uint64_t effWriteMask = (writeSubMask != 0u) ? writeSubMask : kAllSubresourcesMask;
     if (readId != 0u) {
       globalReadStages_ |= cb_stage::Blit;
       if (Entry* e = findOrInsert(readId)) {
-        recordEntryRead(*e, cb_stage::Blit, targetEpoch);
+        recordEntryRead(*e, cb_stage::Blit, targetEpoch, true, effReadMask);
       } else {
         untrackedReadEpoch_[0] = std::max(untrackedReadEpoch_[0], targetEpoch);
       }
@@ -428,8 +474,7 @@ public:
     if (writeId != 0u) {
       latestWriteEpoch_[0] = std::max(latestWriteEpoch_[0], targetEpoch);
       if (Entry* e = findOrInsert(writeId)) {
-        e->lastWriteEpoch = targetEpoch;
-        e->lastWriteStages = cb_stage::Blit;
+        recordEntryWrite(*e, cb_stage::Blit, targetEpoch, effWriteMask);
       } else {
         untrackedWriteEpoch_[0] = std::max(untrackedWriteEpoch_[0], targetEpoch);
       }
@@ -454,15 +499,18 @@ public:
   }
 
   // Record completion of a standalone blit/compute copy.
-  CbFenceUpdate recordBlit(std::uint64_t readId, std::uint64_t writeId,
-                           bool emitFence = true) noexcept {
+  CbFenceUpdate recordBlit(std::uint64_t readId, std::uint64_t writeId, bool emitFence = true,
+                           std::uint64_t readSubMask = kAllSubresourcesMask,
+                           std::uint64_t writeSubMask = kAllSubresourcesMask) noexcept {
     ++currentEpoch_;
     anyFenceUpdated_ = true;
     clearActiveEncoderFenceMask();
+    const std::uint64_t effReadMask = (readSubMask != 0u) ? readSubMask : kAllSubresourcesMask;
+    const std::uint64_t effWriteMask = (writeSubMask != 0u) ? writeSubMask : kAllSubresourcesMask;
     if (readId != 0u) {
       globalReadStages_ |= cb_stage::Blit;
       if (Entry* e = findOrInsert(readId)) {
-        recordEntryRead(*e, cb_stage::Blit, currentEpoch_, emitFence);
+        recordEntryRead(*e, cb_stage::Blit, currentEpoch_, emitFence, effReadMask);
       } else {
         untrackedReadEpoch_[0] = std::max(untrackedReadEpoch_[0], currentEpoch_);
       }
@@ -470,8 +518,7 @@ public:
     if (writeId != 0u) {
       latestWriteEpoch_[0] = currentEpoch_;
       if (Entry* e = findOrInsert(writeId)) {
-        e->lastWriteEpoch = currentEpoch_;
-        e->lastWriteStages = cb_stage::Blit;
+        recordEntryWrite(*e, cb_stage::Blit, currentEpoch_, effWriteMask);
       } else {
         untrackedWriteEpoch_[0] = std::max(untrackedWriteEpoch_[0], currentEpoch_);
       }
@@ -492,10 +539,13 @@ private:
     std::uint64_t id = 0u;
     std::uint64_t lastWriteEpoch = 0u;
     std::uint64_t lastReadEpoch = 0u;
+    std::uint64_t writtenSubresourceMask = kAllSubresourcesMask;
+    std::uint64_t readSubresourceMask = kAllSubresourcesMask;
     std::uint8_t lastWriteStages = cb_stage::None;
     std::uint8_t lastReadStages = cb_stage::None;
     std::uint8_t readEpochCount = 0u;
     bool readFallbackNeeded = false;
+    bool writeMultiDisjoint = false;
     std::array<std::uint64_t, kMaxTrackedReadEpochs> readEpochs{};
     std::array<std::uint8_t, kMaxTrackedReadEpochs> readEpochStages{};
   };
@@ -549,12 +599,33 @@ private:
     return allConsumersWaitedStageMask(e.lastReadStages, e.lastReadEpoch);
   }
 
-  void recordEntryRead(Entry& e, std::uint8_t rstage, std::uint64_t epoch,
-                       bool hasFence = true) noexcept {
+  void recordEntryWrite(Entry& e, std::uint8_t wstage, std::uint64_t epoch,
+                        std::uint64_t subMask = kAllSubresourcesMask) noexcept {
+    const std::uint64_t effMask = (subMask != 0u) ? subMask : kAllSubresourcesMask;
+    if (e.lastWriteEpoch == 0u || allConsumersWaitedWrite(e)) {
+      e.lastWriteEpoch = epoch;
+      e.lastWriteStages = wstage;
+      e.writtenSubresourceMask = effMask;
+      e.writeMultiDisjoint = false;
+    } else {
+      const bool disjoint = (e.writtenSubresourceMask & effMask) == 0u;
+      e.lastWriteEpoch = std::max(e.lastWriteEpoch, epoch);
+      e.lastWriteStages |= wstage;
+      e.writtenSubresourceMask |= effMask;
+      if (disjoint || e.writtenSubresourceMask != effMask) {
+        e.writeMultiDisjoint = true;
+      }
+    }
+  }
+
+  void recordEntryRead(Entry& e, std::uint8_t rstage, std::uint64_t epoch, bool hasFence = true,
+                       std::uint64_t subMask = kAllSubresourcesMask) noexcept {
+    const std::uint64_t effMask = (subMask != 0u) ? subMask : kAllSubresourcesMask;
     if (e.lastReadEpoch == 0u || allConsumersWaitedRead(e)) {
       e.readEpochCount = 0u;
       e.readFallbackNeeded = !hasFence;
       e.lastReadStages = rstage;
+      e.readSubresourceMask = effMask;
       if (hasFence) {
         e.readEpochs[0] = epoch;
         e.readEpochStages[0] = rstage;
@@ -562,6 +633,7 @@ private:
       }
     } else {
       e.lastReadStages |= rstage;
+      e.readSubresourceMask |= effMask;
       if (!hasFence) {
         e.readFallbackNeeded = true;
       } else if (!e.readFallbackNeeded) {
@@ -664,7 +736,12 @@ private:
     if (consumerWaitedProducers(consStage, e.lastWriteStages, e.lastWriteEpoch)) {
       return;
     }
-    if (tryAddFenceWait(plan, consStage, e.lastWriteEpoch, e.lastWriteStages)) {
+    // When multiple disjoint subresource writes executed concurrently without
+    // a barrier between them, a single-fence wait on the latest epoch cannot
+    // guarantee completion of earlier parallel writers; use a queue-stage
+    // barrier covering all producer stages in `e.lastWriteStages`.
+    if (!e.writeMultiDisjoint &&
+        tryAddFenceWait(plan, consStage, e.lastWriteEpoch, e.lastWriteStages)) {
       return;
     }
     addUnwaited(plan, consStage, e.lastWriteStages, e.lastWriteEpoch, /*needsVis=*/true);
