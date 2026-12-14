@@ -60,6 +60,9 @@ dxmt9_shader_pipeline_srcs = files(
   'shader/dxmt9_shader_runtime_msl.cpp',
   'shader/dxmt9_shader_sources.cpp',
   'shader/dxmt9_shader_ssa_ir.cpp',
+  'shader/dxmt9_shader_ssa_lower.cpp',
+  'shader/dxmt9_shader_ssa_msl.cpp',
+  'shader/dxmt9_shader_ssa_opt.cpp',
   'shader/dxmt9_shader_translator.cpp',
 )
 
@@ -118,6 +121,9 @@ dxmt9_ephyra_shader_msl_srcs = files(
   'shader/dxmt9_shader_runtime_msl.cpp',
   'shader/dxmt9_shader_sources.cpp',
   'shader/dxmt9_shader_ssa_ir.cpp',
+  'shader/dxmt9_shader_ssa_lower.cpp',
+  'shader/dxmt9_shader_ssa_msl.cpp',
+  'shader/dxmt9_shader_ssa_opt.cpp',
   'shader/dxmt9_shader_translator.cpp',
 )
 
