@@ -14,8 +14,9 @@ continuous across queue-source boundaries without weakening D3D9 ordering,
 resource lifetime, or completion semantics?
 
 This document is comparative research, not a dxmt9 requirement. The normative
-contract is [Encode Scheduling](../../specs/backend/encode-scheduling/spec.md)
-and its [requirements](../../specs/backend/encode-scheduling/requirements.md).
+contract is [Direct-Wire Encode](../../specs/backend/direct-wire-encode/spec.md)
+and its [requirements](../../specs/backend/direct-wire-encode/requirements.md),
+with Metal 4 lifecycle details in [Metal 4](../../specs/backend/metal4/spec.md).
 
 ## Scope and Research Question
 
@@ -206,23 +207,20 @@ candidates in the dxmt9 specification.
 
 ## Comparison with dxmt9 `EncodeSession`
 
-At the repository state reviewed for this note, dxmt9 has a Tape-gated
-`EncodeSession`. The session retains ordered source identities and carries
-native encoder state across `encodeChunk()` calls. The older standalone
-open-command-buffer experiment is retired.
-Relevant implementation points are:
+At the time this comparative note was originally drafted, dxmt9 used a
+Tape-gated `EncodeSession`; that architecture has since been superseded by the
+DirectWire Metal 4 encoder and queue pipeline. Current implementation entry points
+are:
 
-- [`session_source_policy.hpp`](../../src/dxmt9/render/session_source_policy.hpp)
-  for source classification and initializer-wait policy;
-- [`dxmt9_encode_session_storage_internal.hpp`](../../src/dxmt9/dxmt9_encode_session_storage_internal.hpp)
-  for carried encode state and
-  [`dxmt9_render_pass_lifecycle.mm`](../../src/dxmt9/dxmt9_render_pass_lifecycle.mm)
-  for session finalization; and
-- [`dxmt9_queue.hpp`](../../src/dxmt9/perf/dxmt9_queue.hpp) for bounded, consecutive
-  completion-source aggregation.
+- [`dxmt9_direct_metal_encoder_core.cpp`](../../src/dxmt9/metal/dxmt9_direct_metal_encoder_core.cpp)
+  for render-pass lifecycle, subpass fusion, and pass-closing boundary decisions;
+- [`dxmt9_direct_metal_pass.mm`](../../src/dxmt9/metal/dxmt9_direct_metal_pass.mm)
+  for Metal 4 render-pass / parallel encoder dispatch; and
+- [`dxmt9_direct_encode_queue.hpp`](../../src/dxmt9/metal/dxmt9_direct_encode_queue.hpp)
+  for queue pacing, sequence waterlines, and completion accounting.
 
 The normative owner, boundary vocabulary, session states, and execution lanes
-are in [Encode Scheduling](../../specs/backend/encode-scheduling/spec.md).
+are in [Direct-Wire Encode](../../specs/backend/direct-wire-encode/spec.md).
 
 | Concern | ANGLE `ContextMtl` | Parallel encoder | Metal 4 suspend/resume | dxmt9 `EncodeSession` |
 |---|---|---|---|---|

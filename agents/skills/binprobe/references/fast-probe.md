@@ -83,4 +83,4 @@ received and compiled:
    `pipeline_build_fail_*`, or `gpu_command_buffer_errors`.
 4. **Escalation**: if you need full decompiled control flow across large
    capability-probe or scene-setup functions, switch to Tier 2 (`rea` + Ghidra)
-   per [REA rules](../../rules/debug_rea.rules.md).
+   per [REA rules](../../../rules/debug_rea.rules.md).

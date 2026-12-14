@@ -338,23 +338,24 @@ flowchart TD
 | `experiments/` | `CATALOGUE.toml`, `apps/` (incl. `tool-*` Win32 helpers), `launchers/`, `shims/`, `analysis/`, `references/` | Invokes `scripts/`; never included via relative `../../../experiments/` paths from `tests/` or `src/` |
 | `scripts/` | `codegen/`, `check/`, `build_apps/`, `run_apps/`, `run_suites/`, `perf/`, `tracing/`, `wine/`, `install/`, `tools/`, plus root `run_python.sh` & `bench_compare.sh` | No `test_*.py` files inside `scripts/` (all script tests live in `tests/scripts/`) |
 
-### Incremental Migration Order
+### Completed Source-Tree Migration
 
-Directory reorganization proceeds one cohesive domain at a time so Meson
+Directory reorganization proceeded one cohesive domain at a time so Meson
 targets, PE ABI/codegen audits (`scripts/check/audit_d3d9_pe_abi_codegen.py`),
-style audits (`scripts/check/audit_code_style.py`), and TLA+ checks stay green
+style audits (`scripts/check/audit_code_style.py`), and TLA+ checks stayed green
 at every step (`R-ARCH-9.6`):
 
-1. Remove upward includes from `src/util/` (`util_unixcall_marshal.hpp` to the
+1. Removed upward includes from `src/util/` (`util_unixcall_marshal.hpp` to the
    winemetal bridge; `util_bmp.hpp` and `util_hash.cpp` decoupled from
    `include/dxmt9/core.hpp`).
-2. Extract pure-C++ shader compilation into `src/dxmt9/shader/` and isolate it
-   from `.mm` / Metal headers.
+2. Extracted pure-C++ shader compilation into `src/dxmt9/shader/` and isolated
+   it from `.mm` / Metal headers.
 3. Split flat `src/d3d9/` into `pe/`, `wire/`, `provider/`, and `core/` with
    narrow Meson `include_directories`.
-4. Partition remaining `src/dxmt9/` domains (`encode/`, `resource/`,
-   `pipeline/`, `wsi/`, `runtime/`, `perf/`) and eliminate the `src/`
-   include-path collision with `include/dxmt9/`.
+4. Partitioned remaining `src/dxmt9/` domains (`metal_base/`, `metal/`,
+   `resources/`, `shader/`, `pipeline/`, `present/`, `perf/`, `tracing/`,
+   `observations/`) and eliminated the `src/` include-path collision with
+   `include/dxmt9/`.
 
 ---
 

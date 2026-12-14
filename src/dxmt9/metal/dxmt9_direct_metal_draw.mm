@@ -554,10 +554,9 @@ bool bufferView(resources::Pool& pool, resources::BufferHandleCache& bufCache, H
     if (ov.isSliceOverride) {
       const bool fitsSlice =
           hintByteOffset >= ov.dstOffset &&
-          (hintByteSize == 0u
-               ? (hintByteOffset - ov.dstOffset < ov.size)
-               : (hintByteOffset - ov.dstOffset <= ov.size &&
-                  hintByteSize <= ov.size - (hintByteOffset - ov.dstOffset)));
+          (hintByteSize == 0u ? (hintByteOffset - ov.dstOffset < ov.size)
+                              : (hintByteOffset - ov.dstOffset <= ov.size &&
+                                 hintByteSize <= ov.size - (hintByteOffset - ov.dstOffset)));
       if (fitsSlice) {
         if (!ov.backingIdentity || ov.offset > std::numeric_limits<u64>::max() - ov.size)
           return false;
