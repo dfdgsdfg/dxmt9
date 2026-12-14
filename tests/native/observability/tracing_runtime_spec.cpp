@@ -2,7 +2,7 @@
 #include "tracing/config.hpp"
 
 #include "device_c_query_receipt_observer.hpp"
-#include "perf/perf_snapshot.hpp"
+#include "perf/dxmt9_perf_snapshot.hpp"
 
 #include "observations/diagnostic_sink.hpp"
 #include "observations/endpoint.hpp"

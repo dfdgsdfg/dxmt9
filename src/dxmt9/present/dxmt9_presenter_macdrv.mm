@@ -7,6 +7,7 @@
 #include "perf/dxmt9_queue.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "config/config.hpp"
+#include "log/log.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -60,8 +61,9 @@ bool bridgeVerbose() noexcept {
 bool isPlausibleObjectHandle(obj_handle_t obj) noexcept {
   if ((obj & kObjcHandleAlignmentMask) != 0) {
     if (bridgeVerbose()) {
-      std::fprintf(stderr, "dxmt9: rejecting misaligned handle 0x%llx (likely stale)\n",
-                   static_cast<unsigned long long>(obj));
+      dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-present",
+                        "rejecting misaligned handle 0x%llx (likely stale)",
+                        static_cast<unsigned long long>(obj));
     }
     return false;
   }

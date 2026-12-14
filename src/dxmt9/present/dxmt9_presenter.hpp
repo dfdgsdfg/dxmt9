@@ -15,7 +15,6 @@
 #include "resources/dxmt9_resource_pool.hpp"
 #include "dxmt9/core.hpp"
 #include "metal_base/dxmt9_objc_handle.hpp"
-#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <cstdint>
 #include <atomic>

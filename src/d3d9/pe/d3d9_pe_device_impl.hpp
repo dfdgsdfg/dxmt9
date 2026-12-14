@@ -43,7 +43,6 @@
 #else
 #include <unistd.h>
 #endif
-#include "d3d9_pe.hpp"
 #include "d3d9_pe_hot_child_header.hpp"
 #include "d3d9_pe_hot_knobs.hpp"
 #if defined(_WIN32)
@@ -77,7 +76,7 @@
 #include "d3d9_pe_swvp_stream_override.hpp"
 #include "d3d9_pe_wire_handle.hpp"
 #include "dxmt9/assert.hpp"
-#include "pe_recorder_lock.hpp"
+#include "d3d9_pe_recorder_lock.hpp"
 #include "dxmt9/thread_ownership.hpp"
 #include "wire/d3d9_raster_status.hpp"
 #include "config/config.hpp"
@@ -1285,7 +1284,8 @@ public:
   void takeImplicitWsiBinding(D3D9PeWsiBinding& binding) noexcept;
   void setDeferredWsiState(HWND targetHwnd, bool deferred, bool windowed) noexcept {
     if (targetHwnd && implicitWsiBinding_.hwnd == 0u) {
-      implicitWsiBinding_.hwnd = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(targetHwnd));
+      implicitWsiBinding_.hwnd =
+          static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(targetHwnd));
     }
     deferredWsiPending_ = deferred;
     windowedShadow_ = windowed;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "config/runtime_config.hpp"
-#include "perf/perf_snapshot.hpp"
+#include "perf/dxmt9_perf_snapshot.hpp"
 
 #include <cstdint>
 #include <string>

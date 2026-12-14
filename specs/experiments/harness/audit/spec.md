@@ -29,7 +29,7 @@ path under `traces/`, since that tree is gitignored.
 
 | Script | Lines (`wc -l`) | Role |
 |---|---:|---|
-| `assert_perf_counters.py` | 417 | Runs a given native test executable with `DXMT9_PERF_COUNTERS=1` set, greps its stderr for the single `[dxmt9-perf] ` line, and asserts an exact fixed set of counter key/value pairs plus the presence (not the value) of ~190 `encodeDraw()` sub-phase timer keys. Not a citation auditor — a native-test output assertion wrapper. |
+| `assert_perf_counters.py` *(retired)* | 417 *(historical)* | Formerly ran a given native test executable with `DXMT9_PERF_COUNTERS=1` set, grepped its stderr for `[dxmt9-perf] `, and asserted fixed counter keys/pairs. Not a citation auditor — retired native-test output assertion wrapper. |
 | `audit_perf_counter_callsites.py` | 158 | Text-based audit: every `count*()` declared in `dxmt9_perf_counters.hpp` must have >=1 call site under `src/` outside the perf-counters translation unit itself. |
 | `audit_perf_counter_table.py` | 98 | Text-based audit: every field declared in the `Counters` struct (`dxmt9_perf_counters.cpp`) must be referenced by at least one `kCounterTable` row (`&Counters::NAME`). |
 | `audit_perf_docs_sources.py` | 107 | Audits newly added `docs/perfomance` leaf files for a frontmatter `source:` field that does not cite the retired `specs/perfomance.plan.md`. §2 gives the full checks-versus-does-not-check table. |
@@ -246,7 +246,7 @@ against the file rather than estimated: it has exactly 8 bullets for
 - **No bullet at all** (2 scripts): `audit_perf_counter_callsites.py`
   and `audit_winemetal_install_names.py` are absent from the README
   entirely — not merely missing a named test, but missing as an entry.
-- **Bullet present, no test named** (2 scripts): `assert_perf_counters.py`
+- **Bullet present, no test named** (2 scripts): `assert_perf_counters.py` *(retired)*
   and `audit_perf_docs_sources.py` — the latter being the script this
   document's §2/§3/§4 are largely about — each have a bullet but no
   `(test ...)` parenthetical, unlike the other 6 bulleted scripts.
@@ -281,7 +281,7 @@ local-jar override, out of scope for R-HARN-AUDIT-6.1's `DXMT9_*`/
 | `check_d3d9_conformance_status.py` | `--format {text,markdown,mermaid}` | Selects the rendered report shape; does not change pass/fail. | No — default `text`. |
 | `check_d3d9_conformance_status.py` | `--fail-if-full-support-missing` | Exits `1` if any case's `status != "passing"` (verified live in §3.3: exits `1` on the current manifest when passed, `0` when omitted). | No — `dxmt9-d3d9-conformance-status-report` passes no arguments (§5), so this domain's CI membership for this script proves only "the manifest parses and renders," never "every case is passing." |
 | `check_drift.sh` | `"$@"` (forwarded verbatim) | Passes through to `shader_corpus_tool.py drift`; that script's own flags are out of scope for this document (it lives under `scripts/tools/`, not `scripts/check/`). | N/A — `dxmt9-drift-report` invokes with no extra arguments. |
-| `assert_perf_counters.py` | `argv[1:]` (positional) | The executable (and its own arguments) to run under `DXMT9_PERF_COUNTERS=1` before asserting its `[dxmt9-perf]` line; not a flag in the usual sense, but the one input this script's behavior is parameterized by. | Yes — `dxmt9-allocation-counter-spec` passes `[allocation_counter_spec]` (§5). |
+| `assert_perf_counters.py` *(retired)* | `argv[1:]` (positional) | Historical: the executable (and its own arguments) to run under `DXMT9_PERF_COUNTERS=1` before asserting its `[dxmt9-perf]` line; not a flag in the usual sense, but the one input this script's behavior was parameterized by. | Historically `dxmt9-allocation-counter-spec` passed `[allocation_counter_spec]` (§5). |
 
 ---
 
@@ -289,8 +289,8 @@ local-jar override, out of scope for R-HARN-AUDIT-6.1's `DXMT9_*`/
 
 Per R-HARN-AUDIT-6.1, verified `grep -n "DXMT\|os.environ\|getenv"
 scripts/check/*.py scripts/check/*.sh` on 2026-07-27 across all ten
-scripts named in §1: the only match anywhere in this domain is
-`scripts/check/assert_perf_counters.py:21-22`:
+scripts named in §1: the only match anywhere in the historical inventory is in the retired
+`scripts/check/assert_perf_counters.py`:
 
 ```python
 env = os.environ.copy()

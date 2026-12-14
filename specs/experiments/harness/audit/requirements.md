@@ -46,8 +46,8 @@ appears, this document says so rather than inventing one.
 
 **R-HARN-AUDIT-1.1** This domain comprises exactly the scripts under
 `scripts/check/`, per the parent domain map's `audit` row (parent
-spec.md §1). `spec.md` §1 records the verified inventory: 10 files
-(`assert_perf_counters.py`, `audit_perf_counter_callsites.py`,
+spec.md §1). `spec.md` §1 records the historical inventory: 10 files
+(`assert_perf_counters.py` *[retired]*, `audit_perf_counter_callsites.py`,
 `audit_perf_counter_table.py`, `audit_perf_docs_sources.py`,
 `audit_winemetal_install_names.py`,
 `check_d3d9_conformance_manifest.sh`,
@@ -262,11 +262,11 @@ checking behavior — `spec.md` §7 records the verified grep across all
 R-HARN-GATE-6.1 and `specs/experiments/harness/reduce/requirements.md`'s
 equivalent, applied to this domain's own inventory.
 
-**R-HARN-AUDIT-6.2** `assert_perf_counters.py` is a narrow, stated
-exception to R-HARN-AUDIT-6.1's spirit, not a violation of it: it sets
+**R-HARN-AUDIT-6.2** `assert_perf_counters.py` *(retired)* was a narrow, stated
+exception to R-HARN-AUDIT-6.1's spirit, not a violation of it: it set
 `DXMT9_PERF_COUNTERS=1` (`spec.md` §7) into the environment of the one
-subprocess it directly launches and immediately asserts against — a
-Meson-built native test executable it invokes as `argv[1:]` — not into
+subprocess it directly launched and immediately asserted against — a
+Meson-built native test executable it invoked as `argv[1:]` — not into
 a shared experiment run another domain coordinates. Parent spec.md
 §4's Rule 1 ("exactly one domain may set each contract-relevant
 variable for a given run") is not violated here because the two
