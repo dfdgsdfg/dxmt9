@@ -4,6 +4,7 @@ dxmt9_runtime_root_inc = include_directories('.')
 # propagates through dxmt9_runtime_dep or the generated PE bridge.
 dxmt9_trace_srcs = files(
   'tracing/dxmt9_trace.cpp',
+  'tracing/dxmt9_trace_writer.cpp',
   'tracing/config.cpp',
   'tracing/artifact.cpp',
   'tracing/relations.cpp',
