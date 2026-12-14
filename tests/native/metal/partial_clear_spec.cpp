@@ -1,4 +1,4 @@
-// Production partial-clear oracle.  This intentionally drives the WMT
+// Production partial-clear oracle.  This intentionally drives the Metal
 // command path through encoders::encodeClearPass, then reads the attachment
 // back through the queue-owned synchronous readback helper.  The expected
 // image is computed from the clear rectangles, never from the implementation.

@@ -1,4 +1,4 @@
-#include "dxmt9/core.hpp"
+#include "core_state_fixture.hpp"
 #include "util_overloaded.hpp"
 
 #include <algorithm>

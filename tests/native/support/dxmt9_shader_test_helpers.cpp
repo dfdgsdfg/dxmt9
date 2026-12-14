@@ -1,3 +1,4 @@
+#include "core_state_fixture.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_shader_decoder.hpp"

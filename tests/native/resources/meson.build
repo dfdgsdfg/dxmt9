@@ -11,8 +11,8 @@ test('dxmt9-resource-lifetime-spec', resource_lifetime_spec,
      env: dxmt9_native_test_env,
   suite: ['resources', 'cpu'],)
 
-wmt_generate_mipmaps_metal_spec = executable(
-  'dxmt9-wmt-generate-mipmaps-metal-spec',
+generate_mipmaps_gpu_spec = executable(
+  'dxmt9-generate-mipmaps-gpu-spec',
   'generate_mipmaps_gpu_spec.mm',
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [
@@ -22,8 +22,8 @@ wmt_generate_mipmaps_metal_spec = executable(
   ],
   link_args: dxmt9_test_link_args,
 )
-test('dxmt9-wmt-generate-mipmaps-metal-spec',
-     wmt_generate_mipmaps_metal_spec,
+test('dxmt9-generate-mipmaps-gpu-spec',
+     generate_mipmaps_gpu_spec,
      env: dxmt9_native_test_env_vars + ['MTL_DEBUG_LAYER=1'],
      is_parallel: false,
      timeout: 30,

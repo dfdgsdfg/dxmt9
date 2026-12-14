@@ -469,13 +469,13 @@ void testSuite1VertexDescriptorAndStageIn() {
 // ---------------------------------------------------------------------------
 void testSuite2MemorylessAndLoadStoreActions() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>(dev)};
   core::BackendLimits limits{};
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
   limits.supportsDepth24Stencil8 = [dev isDepth24Stencil8PixelFormatSupported] != NO;
 #pragma clang diagnostic pop
-  CommandQueue q(wmtDev, limits);
+  CommandQueue q(mtlDev, limits);
   auto& pool = q.pool();
 
   core::SurfaceDesc dsDesc{};
@@ -489,7 +489,7 @@ void testSuite2MemorylessAndLoadStoreActions() {
   dsDesc.shared = false;
   dsDesc.multiSampleType = core::MultiSampleType::Four;
 
-  auto dsHandle = pool.createSurface(wmtDev, limits, dsDesc);
+  auto dsHandle = pool.createSurface(mtlDev, limits, dsDesc);
   const auto* dsRec = pool.findSurface(dsHandle.value);
   check(dsRec && dsRec->texture, "DS created");
   check(!dsRec->resolveTexture, "MSAA DS must not allocate dead resolveTexture");
@@ -497,7 +497,7 @@ void testSuite2MemorylessAndLoadStoreActions() {
     check(dsRec->isMemoryless, "discardable non-lockable DS uses Memoryless on Apple Silicon");
     check([metal_direct::mtlTexture(dsRec->texture) storageMode] == MTLStorageModeMemoryless,
           "DS backing storageMode == Memoryless");
-    check(pool.promoteMemorylessSurfaceToPrivate(wmtDev, limits, dsHandle, 1u),
+    check(pool.promoteMemorylessSurfaceToPrivate(mtlDev, limits, dsHandle, 1u),
           "lazy promoteMemorylessSurfaceToPrivate succeeds");
     const auto* prom = pool.findSurface(dsHandle.value);
     check(prom && !prom->isMemoryless && prom->texture, "promoted DS is no longer memoryless");
@@ -559,15 +559,15 @@ void testSuite2MemorylessAndLoadStoreActions() {
 // ---------------------------------------------------------------------------
 void testSuite3HeapAndUntrackedSync() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
-  CommandQueue q(wmtDev, {});
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>(dev)};
+  CommandQueue q(mtlDev, {});
   auto& pool = q.pool();
 
   core::BufferDesc defSmall{};
   defSmall.size = 1024;
   defSmall.pool = core::Pool::Default;
   defSmall.usage = 0;
-  auto defH = pool.createBuffer(wmtDev, defSmall);
+  auto defH = pool.createBuffer(mtlDev, defSmall);
   const auto* defRec = pool.findBuffer(defH.value);
   check(defRec && defRec->buffer && defRec->isHeapBacked && defRec->contents != nullptr,
         "small static DEFAULT buffer is heap-backed with non-null contents");
@@ -579,7 +579,7 @@ void testSuite3HeapAndUntrackedSync() {
   core::BufferDesc mngBuf{};
   mngBuf.size = 1024;
   mngBuf.pool = core::Pool::Managed;
-  auto mngH = pool.createBuffer(wmtDev, mngBuf);
+  auto mngH = pool.createBuffer(mtlDev, mngBuf);
   const auto* mngRec = pool.findBuffer(mngH.value);
   check(mngRec && mngRec->isHeapBacked && mngRec->contents != nullptr && mngRec->shadow.empty(),
         "small static MANAGED buffer (<= 16 KiB) suballocates Untracked Shared heap without "
@@ -591,7 +591,7 @@ void testSuite3HeapAndUntrackedSync() {
   core::BufferDesc largeMngBuf{};
   largeMngBuf.size = 32768;
   largeMngBuf.pool = core::Pool::Managed;
-  auto largeMngH = pool.createBuffer(wmtDev, largeMngBuf);
+  auto largeMngH = pool.createBuffer(mtlDev, largeMngBuf);
   const auto* largeMngRec = pool.findBuffer(largeMngH.value);
   check(largeMngRec && !largeMngRec->isHeapBacked && largeMngRec->contents != nullptr &&
             largeMngRec->shadow.empty(),
@@ -606,7 +606,7 @@ void testSuite3HeapAndUntrackedSync() {
   texDesc.height = 32;
   texDesc.format = core::Format::A8R8G8B8;
   texDesc.pool = core::Pool::Default;
-  auto texH = pool.createTexture(wmtDev, {}, texDesc);
+  auto texH = pool.createTexture(mtlDev, {}, texDesc);
   const auto* texRec = pool.findTexture(texH.value);
   check(texRec && texRec->texture &&
             [metal_direct::mtlTexture(texRec->texture) hazardTrackingMode] ==
@@ -659,24 +659,24 @@ void testSuite3HeapAndUntrackedSync() {
 // ---------------------------------------------------------------------------
 void testSuite4UploadRingAndMirrorDedup() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
-  CommandQueue q(wmtDev, {});
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>(dev)};
+  CommandQueue q(mtlDev, {});
   auto& pool = q.pool();
 
   // 4A. Managed buffer mirror deduplication: in-place reuse + rotation copy-forward
   core::BufferDesc mbDesc{};
   mbDesc.size = 64;
   mbDesc.pool = core::Pool::Managed;
-  auto mbH = pool.createBuffer(wmtDev, mbDesc);
+  auto mbH = pool.createBuffer(mtlDev, mbDesc);
   std::array<std::uint8_t, 64> initBytes{};
   for (std::uint8_t i = 0; i < 64; ++i)
     initBytes[i] = static_cast<std::uint8_t>(i + 1u);
-  check(pool.uploadBufferData(wmtDev, mbH.value, initBytes.data(), initBytes.size(), 0u),
+  check(pool.uploadBufferData(mtlDev, mbH.value, initBytes.data(), initBytes.size(), 0u),
         "initial full upload to Managed buffer");
 
   // Idle buffer -> in-place UMA reuse: rotated == false
   resources::DirectManagedUmaLockResult uma1{};
-  check(pool.acquireDirectManagedUmaLock(wmtDev, mbH.value, 16u, 8u, false, 0u, uma1) && uma1.ok &&
+  check(pool.acquireDirectManagedUmaLock(mtlDev, mbH.value, 16u, 8u, false, 0u, uma1) && uma1.ok &&
             !uma1.rotated && uma1.contents != nullptr,
         "idle Managed buffer reuses active slot in-place");
   const std::array<std::uint8_t, 8> patch1{{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x11, 0x22}};
@@ -685,7 +685,7 @@ void testSuite4UploadRingAndMirrorDedup() {
   // Busy buffer (marked at future seqId = 999) -> rotates slot and preserves untouched prefix/tail
   pool.markBufferUse(core::Handle{mbH.value}, 999u);
   resources::DirectManagedUmaLockResult uma2{};
-  check(pool.acquireDirectManagedUmaLock(wmtDev, mbH.value, 32u, 4u, false, 0u, uma2) && uma2.ok &&
+  check(pool.acquireDirectManagedUmaLock(mtlDev, mbH.value, 32u, 4u, false, 0u, uma2) && uma2.ok &&
             uma2.rotated && uma2.contents != nullptr && uma2.metalHandle != uma1.metalHandle,
         "in-flight Managed buffer rotates to new slot preserving previous bytes");
   const std::array<std::uint8_t, 4> patch2{{0x77, 0x66, 0x55, 0x44}};
@@ -708,7 +708,7 @@ void testSuite4UploadRingAndMirrorDedup() {
     td.levels = 2;
     td.format = fmt;
     td.pool = core::Pool::Default;
-    auto th = pool.createTexture(wmtDev, {}, td);
+    auto th = pool.createTexture(mtlDev, {}, td);
     check(ops.encodeInlineTextureUpload(th, lvl, std::max(1u, w >> lvl), std::max(1u, h >> lvl), 1u,
                                         pitch, 0u, bytes),
           "encodeInlineTextureUpload via persistent texUploadRing_");

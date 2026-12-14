@@ -67,9 +67,6 @@ state_block_commit = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
 fvf_resolver = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
 constant_validation = "src/d3d9/pe/d3d9_pe_device_com_cold.cpp"
 swvp = "src/d3d9/pe/d3d9_pe_device_swvp.cpp"
-tape = "src/d3d9/d3d9_pe_device_tape.cpp"
-tape_registry = "src/d3d9/d3d9_pe_device_tape_registry.cpp"
-tape_child = "src/d3d9/d3d9_pe_device_tape_child.cpp"
 
 [hot]
 symbols = [

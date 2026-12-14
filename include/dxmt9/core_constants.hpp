@@ -842,7 +842,7 @@ struct ShaderConstantUsageBounds {
 //
 // Lifecycle:
 //   - Sole canonical builder: `dxmt9::core::makeFfpVertexKey(const
-//     DeviceState&)` (declared in `core_snapshots.hpp`, implemented in
+//     DeviceState&)` (declared in `core_state_fixture.hpp`, implemented in
 //     `tests/native/support/core_ffp_keys.cpp`). The builder reads each render state with
 //     D3D9 defaults when absent so missing entries do not perturb the key.
 //   - Hashed by `hashFfpVertexKey()` in `tests/native/support/core_ffp_keys.cpp`; the
@@ -904,7 +904,7 @@ struct FfpPixelStage {
 //
 // Lifecycle:
 //   - Sole canonical builder: `dxmt9::core::makeFfpPixelKey(const
-//     DeviceState&)` (declared in `core_snapshots.hpp`, implemented in
+//     DeviceState&)` (declared in `core_state_fixture.hpp`, implemented in
 //     `tests/native/support/core_ffp_keys.cpp`).
 //   - Hashed by `hashFfpPixelKey()` in `tests/native/support/core_ffp_keys.cpp`.
 //   - One-bit perturbations in any `FfpPixelStage` field (e.g. flipping

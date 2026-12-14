@@ -1,7 +1,7 @@
 #pragma once
 
 // Pure C++20 per-pass Metal encoder binding shadow and deduplication predicates.
-// Must remain free of Metal / Objective-C / WMT linkage so both runtime
+// Must remain free of Metal / Objective-C linkage so both runtime
 // encoding (`MetalDirectBackendOps`) and verification harnesses (native tests,
 // Ephyra PBT, TLA+ bindings) execute identical decision logic.
 

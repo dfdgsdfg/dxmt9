@@ -1,4 +1,5 @@
 #include "core_spec_fixtures.hpp"
+#include "core_state_fixture.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "shader/dxmt9_ffp_shaders.hpp"
 

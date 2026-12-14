@@ -6,8 +6,8 @@
 // must hold across `makeFfpVertexKey()` / `makeFfpPixelKey()` and across
 // direct brace-init fixtures.
 //
-// See: `include/dxmt9/core_constants.hpp` (key definitions + lifecycle
-// comment), `include/dxmt9/core_snapshots.hpp` (builder declarations),
+// `include/dxmt9/core_constants.hpp` (key definitions + lifecycle comment),
+// `tests/native/support/core_state_fixture.hpp` (builder declarations),
 // `tests/native/support/core_ffp_keys.cpp` (builder implementations).
 
 #include <array>
@@ -19,6 +19,7 @@
 #include <string_view>
 #include <utility>
 
+#include "core_state_fixture.hpp"
 #include "dxmt9/core.hpp"
 
 using namespace dxmt9::core;

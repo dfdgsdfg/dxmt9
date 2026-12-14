@@ -20,7 +20,7 @@ bytecode (`.bin`) dumps, implementing `R-CORE-SHADER-12.1` through
 
 ```mermaid
 flowchart LR
-    APP["One-Time App Run (Wine)\nDXMT_DUMP_SHADER_BYTECODE_DIR"] -->|"writes *.bin + *.txt"| CACHE["Local Gitignored Bundle\n(experiments/shader-dumps/<id>/\n+ MANIFEST.toml)"]
+    APP["One-Time App Run (Wine)\nDXMT9_DUMP_SHADER_BYTECODE_DIR"] -->|"writes *.bin + *.txt"| CACHE["Local Gitignored Bundle\n(experiments/shader-dumps/<id>/\n+ MANIFEST.toml)"]
     CACHE --> S1["Stage 1: Ingest & Deduplicate\nDecode -> SSA Lower -> verifyIr\n-> Dual-ABI AIR Emit"]
     S1 -->|"emit.ok == false"| HIST["Fallback Histogram\n(normalized reason + hashes)"]
     S1 -->|"emit.ok == true"| S2["Stage 2: MTLDevice Load\nnewLibraryWithData: +\nEntry Function Lookup"]

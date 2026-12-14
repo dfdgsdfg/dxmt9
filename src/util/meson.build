@@ -8,8 +8,8 @@ dxmt9_util_log_srcs = files('log/log.cpp', 'util_string.cpp')
 
 dxmt9_util_common_srcs = files(
   'config/runtime_config.cpp',
-  'dynamic_symbol.cpp',
-  'unixcall_marshal.cpp',
+  'util_dynamic_symbol.cpp',
+  'util_unixcall_marshal.cpp',
   'util_bmp.cpp',
   'util_buffer.cpp',
   'util_hash.cpp',

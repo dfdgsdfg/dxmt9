@@ -1,4 +1,4 @@
-#include "dynamic_symbol.hpp"
+#include "util_dynamic_symbol.hpp"
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN

@@ -10,7 +10,7 @@
 #include <map>
 #include <thread>
 #include "observations/reservation.hpp"
-#include "diagnostic_file.hpp"
+#include "util_diagnostic_file.hpp"
 
 namespace {
 [[maybe_unused]] inline void requireCheck(bool cond, const char* expr, int line) noexcept {

@@ -744,7 +744,7 @@ void testMrtODepthVFaceAndScratch(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 }
 
 void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
   dxmt9::pipeline::Cache cache{};
 
   const auto vsWords = makeStandardVs();
@@ -781,7 +781,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
   setenv("DXMT9_SHADER_AIR_BACKEND", "0", 1);
   dxmt9::pipeline::ShaderVariantKey keyMsl = keyBase;
   keyMsl.airBackend = false;
-  auto psoMsl = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
+  auto psoMsl = cache.getOrBuildDrawPipeline(mtlDev, keyMsl, ctx, nullptr).get();
   check(bool(psoMsl), "PipelineCache MSL PSO build failed");
 
   unsetenv("DXMT9_SHADER_AIR_BACKEND");
@@ -821,7 +821,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
     check(fsLib != nil, "fsLib load failed: " +
                             std::string(libErr ? [[libErr localizedDescription] UTF8String] : ""));
   }
-  auto psoAir = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
+  auto psoAir = cache.getOrBuildDrawPipeline(mtlDev, keyAir, ctx, nullptr).get();
   check(bool(psoAir), "PipelineCache AIR PSO build failed");
   check(psoMsl.handle != psoAir.handle, "PipelineCache must keep MSL and AIR PSOs distinct");
 
@@ -831,7 +831,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
     keyFog.fogActive = true;
     auto ctxFog = ctx;
     ctxFog.fogActive = true;
-    auto psoFogAir = cache.getOrBuildDrawPipeline(wmtDev, keyFog, ctxFog, nullptr).get();
+    auto psoFogAir = cache.getOrBuildDrawPipeline(mtlDev, keyFog, ctxFog, nullptr).get();
     check(bool(psoFogAir), "PipelineCache DirectSlots AIR fogActive PSO build failed");
   }
 
@@ -843,7 +843,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
     auto ctxFc = ctx;
     ctxFc.useFunctionConstants = true;
     ctxFc.alphaTestActive = true;
-    auto psoFc = cache.getOrBuildDrawPipeline(wmtDev, keyFc, ctxFc, nullptr).get();
+    auto psoFc = cache.getOrBuildDrawPipeline(mtlDev, keyFc, ctxFc, nullptr).get();
     check(bool(psoFc), "PipelineCache Direct AIR function-constant PSO build failed");
   }
 
@@ -852,7 +852,7 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
     setenv("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR", "1", 1);
     dxmt9::pipeline::ShaderVariantKey keyFallback = keyAir;
     keyFallback.debugEnvKey = 0xdeadbeefu;
-    auto psoFallback = cache.getOrBuildDrawPipeline(wmtDev, keyFallback, ctx, nullptr).get();
+    auto psoFallback = cache.getOrBuildDrawPipeline(mtlDev, keyFallback, ctx, nullptr).get();
     unsetenv("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR");
     check(bool(psoFallback), "PipelineCache fail-closed fallback to MSL PSO failed");
   }
@@ -2073,7 +2073,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
 
   // Target 3: Verify per-stage IR + AIR library cache reuse across distinct blend / RT-format PSOs.
   unsetenv("DXMT9_SHADER_AIR_BACKEND");
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
   dxmt9::pipeline::Cache cache{};
   dxmt9::pipeline::ShaderVariantKey k1{};
   k1.hash = 0x77110001u;
@@ -2084,7 +2084,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   k1.halfSampleSafeMask = 1u;
   k1.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
 
-  auto pso1 = cache.getOrBuildDrawPipeline(wmtDev, k1, ctx, nullptr).get();
+  auto pso1 = cache.getOrBuildDrawPipeline(mtlDev, k1, ctx, nullptr).get();
   check(bool(pso1), "StageCache PSO 1 build failed");
   const auto st1 = cache.stageCacheStatsForTest();
   check(st1.airMisses == 2u && st1.irMisses == 2u,
@@ -2095,7 +2095,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   k2.blend[0].blendingEnabled = true;
   k2.blend[0].sourceRGBBlendFactor = 4u;
   k2.blend[0].destinationRGBBlendFactor = 5u;
-  auto pso2 = cache.getOrBuildDrawPipeline(wmtDev, k2, ctx, nullptr).get();
+  auto pso2 = cache.getOrBuildDrawPipeline(mtlDev, k2, ctx, nullptr).get();
   check(bool(pso2), "StageCache PSO 2 (blend permutation) build failed");
   const auto st2 = cache.stageCacheStatsForTest();
   check(st2.airHits == 2u && st2.airMisses == 2u && st2.irMisses == 2u,
@@ -2105,7 +2105,7 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   // stageAirCache_ while PS misses stageAirCache_ but HITS stageIrCache_ (0 decode/optimizeSsaIr)!
   dxmt9::pipeline::ShaderVariantKey k3 = k1;
   k3.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA32Float);
-  auto pso3 = cache.getOrBuildDrawPipeline(wmtDev, k3, ctx, nullptr).get();
+  auto pso3 = cache.getOrBuildDrawPipeline(mtlDev, k3, ctx, nullptr).get();
   check(bool(pso3), "StageCache PSO 3 (float32 RT) build failed");
   const auto st3 = cache.stageCacheStatsForTest();
   check(st3.airHits == 3u && st3.airMisses == 3u && st3.irHits == 1u && st3.irMisses == 2u,
@@ -2558,7 +2558,7 @@ void testRcpZeroDynamicRepLoopParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
 
 void testDirectAirFunctionConstantSpecializationAndLruEviction(id<MTLDevice> dev,
                                                                id<MTLCommandQueue> q) {
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
   dxmt9::pipeline::Cache cache{};
 
   // Simple VS + PS that passes vertex color (RGBA) straight to oC0 so alpha test and fog
@@ -2700,8 +2700,8 @@ void testDirectAirFunctionConstantSpecializationAndLruEviction(id<MTLDevice> dev
     keyAir.hash = ++variantHash;
     keyAir.airBackend = true;
 
-    auto mslH = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
-    auto airH = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
+    auto mslH = cache.getOrBuildDrawPipeline(mtlDev, keyMsl, ctx, nullptr).get();
+    auto airH = cache.getOrBuildDrawPipeline(mtlDev, keyAir, ctx, nullptr).get();
     check(bool(mslH) && bool(airH), std::string("FC PSO build failed for ") + tc.name);
 
     id<MTLRenderPipelineState> mslPso =
@@ -2772,7 +2772,7 @@ void testDirectAirFunctionConstantSpecializationAndLruEviction(id<MTLDevice> dev
     k.useStageInVertexFetch = true;
     k.colorFormats[0] = static_cast<u32>(MTLPixelFormatRGBA8Unorm);
     k.airBackend = true;
-    auto h = lruCache.getOrBuildDrawPipeline(wmtDev, k, ctx, nullptr).get();
+    auto h = lruCache.getOrBuildDrawPipeline(mtlDev, k, ctx, nullptr).get();
     check(bool(h), "LRU stage cache PSO build failed for tag " + std::to_string(tag));
   };
 
@@ -2795,7 +2795,7 @@ void testDirectAirFunctionConstantSpecializationAndLruEviction(id<MTLDevice> dev
 }
 
 void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
 
   char dirTemplate[] = "/tmp/dxmt9_compact_XXXXXX";
   char* tmpDir = ::mkdtemp(dirTemplate);
@@ -2811,8 +2811,8 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
                               std::to_string(0.1f * static_cast<float>(rTag + 1u)) +
                               ", 0.2, 0.3, 1.0); }\n";
     dxmt9::metal_async::Metal4RenderStageFunctions stages{};
-    stages.vertexLibrary = dxmt9::metal_async::compileLibrarySync(wmtDev, vsSrc);
-    stages.fragmentLibrary = dxmt9::metal_async::compileLibrarySync(wmtDev, fsSrc);
+    stages.vertexLibrary = dxmt9::metal_async::compileLibrarySync(mtlDev, vsSrc);
+    stages.fragmentLibrary = dxmt9::metal_async::compileLibrarySync(mtlDev, fsSrc);
     check(bool(stages.vertexLibrary) && bool(stages.fragmentLibrary),
           "archive compaction test library compile failed");
     return stages;
@@ -2825,12 +2825,12 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
   const auto stages0 = makeStageFn(0u);
   const auto stages1 = makeStageFn(1u);
   bool hit = false;
-  auto pso0 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages0, info, {}, hit);
-  auto pso1 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages1, info, {}, hit);
+  auto pso0 = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages0, info, {}, hit);
+  auto pso1 = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages1, info, {}, hit);
   check(bool(pso0) && bool(pso1), "initial PSO compile for archive compaction failed");
 
   // Serialize initial base archive atomically.
-  auto serBase = dxmt9::metal_async::serializeMetal4Archive(wmtDev, basePath, /*writeDelta=*/false);
+  auto serBase = dxmt9::metal_async::serializeMetal4Archive(mtlDev, basePath, /*writeDelta=*/false);
   check(serBase.has_value(), "serialize base archive failed: " + (serBase ? "" : serBase.error()));
 
   // Populate all 4 rolling delta slots so compaction triggers on next load.
@@ -2847,20 +2847,20 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
   check(baseBytesOnly > 0u, "totalArchiveSetBytes must include base + .delta.0..3");
 
   // Load base + .delta.0..3 -> compaction must activate!
-  auto loaded = dxmt9::metal_async::loadMetal4Archive(wmtDev, basePath);
+  auto loaded = dxmt9::metal_async::loadMetal4Archive(mtlDev, basePath);
   check(loaded.has_value() && bool(*loaded), "loadMetal4Archive with 4 deltas failed");
   const dxmt9::metal_base::MtlArchiveRef baseRef{loaded->handle};
   check(dxmt9::metal_async::isMetal4ArchiveCompactionActive(baseRef),
         "loading 4 populated delta slots must activate session compaction");
 
   // During compaction, lookups route through MTL4Compiler + lookupArchives and increment capturedCount.
-  const u64 capturedBefore = dxmt9::metal_async::metal4SerializerCapturedCount(wmtDev);
+  const u64 capturedBefore = dxmt9::metal_async::metal4SerializerCapturedCount(mtlDev);
   auto pso0Compact =
-      dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages0, info, baseRef, hit);
+      dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages0, info, baseRef, hit);
   auto pso1Compact =
-      dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages1, info, baseRef, hit);
+      dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages1, info, baseRef, hit);
   check(bool(pso0Compact) && bool(pso1Compact), "compacting PSO lookup failed");
-  const u64 capturedAfter = dxmt9::metal_async::metal4SerializerCapturedCount(wmtDev);
+  const u64 capturedAfter = dxmt9::metal_async::metal4SerializerCapturedCount(mtlDev);
   check(capturedAfter >= capturedBefore + 2u, "compacting lookup must record captured pipelines");
 
   dxmt9::metal_async::releaseMetal4ArchiveDeltas(baseRef);
@@ -2868,7 +2868,7 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
 
   // Promote compacted base atomically; all .delta.0..3 must be unlinked.
   auto serCompact =
-      dxmt9::metal_async::serializeMetal4Archive(wmtDev, basePath, /*writeDelta=*/false);
+      dxmt9::metal_async::serializeMetal4Archive(mtlDev, basePath, /*writeDelta=*/false);
   check(serCompact.has_value(),
         "compacted base serialize failed: " + (serCompact ? "" : serCompact.error()));
   for (u32 slot = 0u; slot < dxmt9::archive_prewarm::kMaxDeltaArchiveSlots; ++slot) {
@@ -2878,7 +2878,7 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
   }
 
   // Reload compacted base alone -> compaction is OFF and both PSOs hit the base archive directly!
-  auto reloaded = dxmt9::metal_async::loadMetal4Archive(wmtDev, basePath);
+  auto reloaded = dxmt9::metal_async::loadMetal4Archive(mtlDev, basePath);
   check(reloaded.has_value() && bool(*reloaded), "reload compacted base archive failed");
   const dxmt9::metal_base::MtlArchiveRef reloadedRef{reloaded->handle};
   check(!dxmt9::metal_async::isMetal4ArchiveCompactionActive(reloadedRef),
@@ -2886,9 +2886,9 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
   bool hit0 = false;
   bool hit1 = false;
   auto pso0Hit =
-      dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages0, info, reloadedRef, hit0);
+      dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages0, info, reloadedRef, hit0);
   auto pso1Hit =
-      dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages1, info, reloadedRef, hit1);
+      dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages1, info, reloadedRef, hit1);
   check(bool(pso0Hit) && bool(pso1Hit), "post-compaction PSO compile failed");
   check(hit0 && hit1, "post-compaction base archive must hit both PSOs directly");
   dxmt9::metal_async::releaseMetal4ArchiveDeltas(reloadedRef);
@@ -2915,25 +2915,25 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
     bool hTmp = false;
     const auto stages2b = makeStageFn(20u);
     const auto stages2c = makeStageFn(21u);
-    auto pso2 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages2, info, {}, hTmp);
-    auto pso2b = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages2b, info, {}, hTmp);
-    auto pso2c = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages2c, info, {}, hTmp);
+    auto pso2 = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages2, info, {}, hTmp);
+    auto pso2b = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages2b, info, {}, hTmp);
+    auto pso2c = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages2c, info, {}, hTmp);
     check(bool(pso2) && bool(pso2b) && bool(pso2c), "multi-flush base PSO compile failed");
-    auto ser0 = dxmt9::metal_async::serializeMetal4Archive(wmtDev, mPath, /*writeDelta=*/false);
+    auto ser0 = dxmt9::metal_async::serializeMetal4Archive(mtlDev, mPath, /*writeDelta=*/false);
     check(ser0.has_value(), "multi-flush base serialize failed");
 
-    auto pso3 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages3, info, {}, hTmp);
+    auto pso3 = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages3, info, {}, hTmp);
     check(bool(pso3), "multi-flush milestone PSO compile failed");
-    auto ser1 = dxmt9::metal_async::serializeMetal4Archive(wmtDev, mPath, /*writeDelta=*/true);
+    auto ser1 = dxmt9::metal_async::serializeMetal4Archive(mtlDev, mPath, /*writeDelta=*/true);
     check(ser1.has_value(), "multi-flush first delta serialize failed");
 
-    auto pso4 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages4, info, {}, hTmp);
+    auto pso4 = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages4, info, {}, hTmp);
     check(bool(pso4), "multi-flush shutdown PSO compile failed");
-    auto ser2 = dxmt9::metal_async::serializeMetal4Archive(wmtDev, mPath, /*writeDelta=*/true);
+    auto ser2 = dxmt9::metal_async::serializeMetal4Archive(mtlDev, mPath, /*writeDelta=*/true);
     check(ser2.has_value(), "multi-flush second delta serialize failed");
 
     // Zero new PSOs compiled -> repeated flush must succeed as no-op!
-    auto serNoop = dxmt9::metal_async::serializeMetal4Archive(wmtDev, mPath, /*writeDelta=*/true);
+    auto serNoop = dxmt9::metal_async::serializeMetal4Archive(mtlDev, mPath, /*writeDelta=*/true);
     check(serNoop.has_value(),
           "zero-new-PSO repeated flush failed: " + (serNoop ? "" : serNoop.error()));
 
@@ -2943,16 +2943,16 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
     const std::string delta1Path = mPath + ".delta.1";
     check(::access(delta0Path.c_str(), F_OK) == 0 && ::access(delta1Path.c_str(), F_OK) == 0,
           "multi-flush session must write distinct rolling delta slots (.delta.0 and .delta.1)");
-    auto d0Arc = dxmt9::metal_async::loadMetal4Archive(wmtDev, delta0Path);
-    auto d1Arc = dxmt9::metal_async::loadMetal4Archive(wmtDev, delta1Path);
+    auto d0Arc = dxmt9::metal_async::loadMetal4Archive(mtlDev, delta0Path);
+    auto d1Arc = dxmt9::metal_async::loadMetal4Archive(mtlDev, delta1Path);
     check(d0Arc.has_value() && bool(*d0Arc) && d1Arc.has_value() && bool(*d1Arc),
           "load individual multi-flush delta archives failed");
     bool hit3InD0 = false;
     bool hit4InD1 = false;
     auto pso3D0 = dxmt9::metal_async::compileRenderPipelineSync(
-        wmtDev, stages3, info, dxmt9::metal_base::MtlArchiveRef{d0Arc->handle}, hit3InD0);
+        mtlDev, stages3, info, dxmt9::metal_base::MtlArchiveRef{d0Arc->handle}, hit3InD0);
     auto pso4D1 = dxmt9::metal_async::compileRenderPipelineSync(
-        wmtDev, stages4, info, dxmt9::metal_base::MtlArchiveRef{d1Arc->handle}, hit4InD1);
+        mtlDev, stages4, info, dxmt9::metal_base::MtlArchiveRef{d1Arc->handle}, hit4InD1);
     check(bool(pso3D0) && bool(pso4D1) && hit3InD0 && hit4InD1,
           "distinct delta slots must retain milestone PSO3 in .delta.0 and shutdown PSO4 in "
           ".delta.1 (hit3=" +
@@ -2962,18 +2962,18 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
 
     // Load mPath + deltas -> lookup all 3 PSOs (even if compaction triggers due to
     // tiny base size vs 2 delta headers) -> promote -> reload single base -> all 3 hit!
-    auto reloadedMulti = dxmt9::metal_async::loadMetal4Archive(wmtDev, mPath);
+    auto reloadedMulti = dxmt9::metal_async::loadMetal4Archive(mtlDev, mPath);
     check(reloadedMulti.has_value() && bool(*reloadedMulti), "reload multi-flush archive failed");
     const dxmt9::metal_base::MtlArchiveRef multiRef{reloadedMulti->handle};
     bool hit2 = false;
     bool hit3 = false;
     bool hit4 = false;
     auto pso2Hit =
-        dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages2, info, multiRef, hit2);
+        dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages2, info, multiRef, hit2);
     auto pso3Hit =
-        dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages3, info, multiRef, hit3);
+        dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages3, info, multiRef, hit3);
     auto pso4Hit =
-        dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages4, info, multiRef, hit4);
+        dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages4, info, multiRef, hit4);
     check(bool(pso2Hit) && bool(pso3Hit) && bool(pso4Hit), "multi-flush reload lookup failed");
     dxmt9::metal_async::releaseMetal4ArchiveDeltas(multiRef);
     reloadedMulti->reset();
@@ -3000,32 +3000,32 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
     const auto stages5 = makeStageFn(5u);
     const auto stages6 = makeStageFn(6u);
     {
-      dxmt9::shaders::Archive arc(wmtDev, cPath);
+      dxmt9::shaders::Archive arc(mtlDev, cPath);
       const auto arcRef = arc.reference();
       check(bool(arcRef) && dxmt9::metal_async::isMetal4ArchiveCompactionActive(arcRef),
             "Archive with 4 deltas must activate compaction");
-      auto p5 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages5, info, arcRef, hTmp);
+      auto p5 = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages5, info, arcRef, hTmp);
       check(bool(p5), "compacting Archive pso5 compile failed");
       // Drive enough presents to normally trigger milestone saves; compaction
       // must defer them so pso5 stays buffered alongside pso6!
       for (u32 f = 0u; f < 300u; ++f) {
         arc.notePresent();
       }
-      auto p6 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages6, info, arcRef, hTmp);
+      auto p6 = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages6, info, arcRef, hTmp);
       check(bool(p6), "compacting Archive pso6 compile failed");
       // Explicit promote (test only compiled 2 PSOs, below production's 64-PSO
       // coverage guard, so verify serializer still holds BOTH pso5 and pso6!).
-      auto serAll = dxmt9::metal_async::serializeMetal4Archive(wmtDev, cPath, /*writeDelta=*/false);
+      auto serAll = dxmt9::metal_async::serializeMetal4Archive(mtlDev, cPath, /*writeDelta=*/false);
       check(serAll.has_value(),
             "compacting Archive base promotion failed: " + (serAll ? "" : serAll.error()));
     }
-    auto reloadedC = dxmt9::metal_async::loadMetal4Archive(wmtDev, cPath);
+    auto reloadedC = dxmt9::metal_async::loadMetal4Archive(mtlDev, cPath);
     check(reloadedC.has_value() && bool(*reloadedC), "reload compacting Archive base failed");
     const dxmt9::metal_base::MtlArchiveRef cRef{reloadedC->handle};
     bool hit5 = false;
     bool hit6 = false;
-    auto pso5Hit = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages5, info, cRef, hit5);
-    auto pso6Hit = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages6, info, cRef, hit6);
+    auto pso5Hit = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages5, info, cRef, hit5);
+    auto pso6Hit = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, stages6, info, cRef, hit6);
     check(bool(pso5Hit) && bool(pso6Hit) && hit5 && hit6,
           "compacting Archive must retain BOTH pre-present and post-present PSOs (hit5=" +
               std::to_string(hit5 ? 1 : 0) + " hit6=" + std::to_string(hit6 ? 1 : 0) + ")");
@@ -3055,7 +3055,7 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
     }
     auto probeStages = stages5;
     {
-      dxmt9::shaders::Archive arc(wmtDev, mcPath);
+      dxmt9::shaders::Archive arc(mtlDev, mcPath);
       const auto arcRef = arc.reference();
       check(bool(arcRef) && dxmt9::metal_async::isMetal4ArchiveCompactionActive(arcRef),
             "milestone-compacting Archive must activate compaction");
@@ -3065,7 +3065,7 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
         st.fragmentConstants.alphaTestFunc = k % 8u;
         st.fragmentConstants.fogConfig = (k / 8u) % 8u;
         if (k == 0u) probeStages = st;
-        auto pso = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, st, info, arcRef, hTmp);
+        auto pso = dxmt9::metal_async::compileRenderPipelineSync(mtlDev, st, info, arcRef, hTmp);
         check(bool(pso), "milestone compaction PSO compile failed");
         dxmt9::archive_prewarm::noteArchiveEntryCompiled();
       }
@@ -3086,14 +3086,14 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
       check(::access(deltaPath.c_str(), F_OK) != 0,
             "milestone compaction must unlink " + deltaPath);
     }
-    auto reloadedMc = dxmt9::metal_async::loadMetal4Archive(wmtDev, mcPath);
+    auto reloadedMc = dxmt9::metal_async::loadMetal4Archive(mtlDev, mcPath);
     check(reloadedMc.has_value() && bool(*reloadedMc), "reload milestone-compacted base failed");
     const dxmt9::metal_base::MtlArchiveRef mcRef{reloadedMc->handle};
     check(!dxmt9::metal_async::isMetal4ArchiveCompactionActive(mcRef),
           "reloaded milestone-compacted base must have compaction OFF");
     bool hitMc = false;
     auto psoMc =
-        dxmt9::metal_async::compileRenderPipelineSync(wmtDev, probeStages, info, mcRef, hitMc);
+        dxmt9::metal_async::compileRenderPipelineSync(mtlDev, probeStages, info, mcRef, hitMc);
     check(bool(psoMc) && hitMc, "reloaded milestone-compacted base must hit directly");
     dxmt9::metal_async::releaseMetal4ArchiveDeltas(mcRef);
     reloadedMc->reset();
@@ -3161,7 +3161,7 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
 }
 
 void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
 
   MTLTextureDescriptor* rtDesc =
       [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
@@ -3237,8 +3237,8 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
     keyAir.airBackend = true;
 
     const auto statsBefore = cache.stageCacheStatsForTest();
-    auto mslH = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
-    auto airH = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
+    auto mslH = cache.getOrBuildDrawPipeline(mtlDev, keyMsl, ctx, nullptr).get();
+    auto airH = cache.getOrBuildDrawPipeline(mtlDev, keyAir, ctx, nullptr).get();
     const auto statsAfter = cache.stageCacheStatsForTest();
     check(bool(mslH) && bool(airH), std::string("FFP PSO build failed for ") + label);
     check(statsAfter.airMisses + statsAfter.airHits > statsBefore.airMisses + statsBefore.airHits,
@@ -3570,32 +3570,57 @@ void testFfpDirectAirVsMslGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
                "TexGen, BumpEnv, PointSprite): PASS\n";
 }
 
-void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,
+                                                              id<MTLCommandQueue> q) {
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
 
   // 1. SM3.0 TEXCOORD8 centroid varying parity (SFIV VsBgShader #43 -> PsBgShader #55 pattern).
   {
     const std::vector<u32> vsWords{
         makeVersionToken(true, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 8u), makeDst(kD3DSPR_TEXCRDOUT, 7u, 0x1u),
-        makeInst(kD3DSIO_DEF, 5u), makeDst(kD3DSPR_CONST, 0u),
-        0x3f400000u, 0u, 0u, 0x3f800000u,  // 0.75, 0, 0, 1
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 7u, 0x1u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 8u),
+        makeDst(kD3DSPR_TEXCRDOUT, 7u, 0x1u),
+        makeInst(kD3DSIO_DEF, 5u),
+        makeDst(kD3DSPR_CONST, 0u),
+        0x3f400000u,
+        0u,
+        0u,
+        0x3f800000u,  // 0.75, 0, 0, 1
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEXCRDOUT, 7u, 0x1u),
         makeSrc(kD3DSPR_CONST, 0u, 0x00u),
         makeInst(kD3DSIO_END, 0u),
     };
     const std::vector<u32> psWords{
         makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 8u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 8u),
         makeDst(kD3DSPR_INPUT, 6u, 0x1u) | (0x4u << 20),  // TEXCOORD8 centroid -> v6.x
-        makeInst(kD3DSIO_DEF, 5u), makeDst(kD3DSPR_CONST, 0u),
-        0u, 0x3e800000u, 0x3f000000u, 0x3f800000u,  // 0, 0.25, 0.5, 1.0
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEMP, 0u), makeSrc(kD3DSPR_CONST, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEMP, 0u, 0x1u), makeSrc(kD3DSPR_INPUT, 6u, 0x00u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_TEMP, 0u),
+        makeInst(kD3DSIO_DEF, 5u),
+        makeDst(kD3DSPR_CONST, 0u),
+        0u,
+        0x3e800000u,
+        0x3f000000u,
+        0x3f800000u,  // 0, 0.25, 0.5, 1.0
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEMP, 0u),
+        makeSrc(kD3DSPR_CONST, 0u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_TEMP, 0u, 0x1u),
+        makeSrc(kD3DSPR_INPUT, 6u, 0x00u),
+        makeInst(kD3DSIO_MOV, 2u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_TEMP, 0u),
         makeInst(kD3DSIO_END, 0u),
     };
 
@@ -3611,14 +3636,17 @@ void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,
     ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
         1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
     ctx.vertexDescriptor.layoutCount = 1u;
-    ctx.vsOutLayout = dxmt9::translator::collectTranslatedFragmentVaryingLiveness(ctx.pixelShader, ctx);
+    ctx.vsOutLayout =
+        dxmt9::translator::collectTranslatedFragmentVaryingLiveness(ctx.pixelShader, ctx);
 
     const Vertex tri[3] = {
         {{-1.0f, -1.0f, 0.5f, 1.0f}, {}, {}},
         {{3.0f, -1.0f, 0.5f, 1.0f}, {}, {}},
         {{-1.0f, 3.0f, 0.5f, 1.0f}, {}, {}},
     };
-    id<MTLBuffer> vb = [dev newBufferWithBytes:tri length:sizeof(tri) options:MTLResourceStorageModeShared];
+    id<MTLBuffer> vb = [dev newBufferWithBytes:tri
+                                        length:sizeof(tri)
+                                       options:MTLResourceStorageModeShared];
     HostProgVsFixup ffpVs{};
     HostFfpPsConsts ffpPs{};
     HostDrawVolatile dv{};
@@ -3636,8 +3664,8 @@ void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,
     keyAir.hash = 0x5f100102u;
     keyAir.airBackend = true;
 
-    auto mslH = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
-    auto airH = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
+    auto mslH = cache.getOrBuildDrawPipeline(mtlDev, keyMsl, ctx, nullptr).get();
+    auto airH = cache.getOrBuildDrawPipeline(mtlDev, keyAir, ctx, nullptr).get();
     check(bool(mslH) && bool(airH), "TEXCOORD8 PSO build failed");
 
     auto runDraw = [&](dxmt9::metal_base::MtlRenderPipelineHandle psoH) {
@@ -3661,7 +3689,10 @@ void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,
       [cb commit];
       [cb waitUntilCompleted];
       std::array<u8, 4> px{};
-      [rt getBytes:px.data() bytesPerRow:kRtSize * 4 fromRegion:MTLRegionMake2D(8, 8, 1, 1) mipmapLevel:0];
+      [rt getBytes:px.data()
+          bytesPerRow:kRtSize * 4
+           fromRegion:MTLRegionMake2D(8, 8, 1, 1)
+          mipmapLevel:0];
       return px;
     };
 
@@ -3677,20 +3708,25 @@ void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,
   // 2. Fragment sampler s11 with D3DSAMP_MIPMAPLODBIAS parity (MSL vs Direct AIR).
   {
     const std::vector<u32> vsWords{
-        makeVersionToken(true, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 1u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
-        makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u), makeSrc(kD3DSPR_INPUT, 1u),
-        makeInst(kD3DSIO_END, 0u),
+        makeVersionToken(true, 3u, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 0u), makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u),
+        makeDst(kD3DSPR_TEXCRDOUT, 1u), makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),     makeInst(kD3DSIO_MOV, 2u), makeDst(kD3DSPR_TEXCRDOUT, 1u),
+        makeSrc(kD3DSPR_INPUT, 1u),     makeInst(kD3DSIO_END, 0u),
     };
     const std::vector<u32> psWords{
         makeVersionToken(false, 3u, 0u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(5u, 0u), makeDst(kD3DSPR_INPUT, 0u, 0x3u),
-        makeInst(kD3DSIO_DCL, 2u), makeDcl(0u, 0u, 2u), makeDst(kD3DSPR_SAMPLER, 11u),
-        makeInst(kD3DSIO_TEX, 3u), makeDst(kD3DSPR_COLOROUT, 0u), makeSrc(kD3DSPR_INPUT, 0u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(5u, 0u),
+        makeDst(kD3DSPR_INPUT, 0u, 0x3u),
+        makeInst(kD3DSIO_DCL, 2u),
+        makeDcl(0u, 0u, 2u),
+        makeDst(kD3DSPR_SAMPLER, 11u),
+        makeInst(kD3DSIO_TEX, 3u),
+        makeDst(kD3DSPR_COLOROUT, 0u),
+        makeSrc(kD3DSPR_INPUT, 0u),
         makeSrc(kD3DSPR_SAMPLER, 11u),
         makeInst(kD3DSIO_END, 0u),
     };
@@ -3720,7 +3756,9 @@ void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,
         {{3.0f, 1.0f, 0.5f, 1.0f}, {}, {4.0f, 0.0f, 0.0f, 1.0f}},
         {{-1.0f, -3.0f, 0.5f, 1.0f}, {}, {0.0f, 4.0f, 0.0f, 1.0f}},
     };
-    id<MTLBuffer> vb = [dev newBufferWithBytes:tri length:sizeof(tri) options:MTLResourceStorageModeShared];
+    id<MTLBuffer> vb = [dev newBufferWithBytes:tri
+                                        length:sizeof(tri)
+                                       options:MTLResourceStorageModeShared];
     id<MTLTexture> mipTex = makeMipTest2DTexture(dev);
     MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
     sd.minFilter = MTLSamplerMinMagFilterNearest;
@@ -3750,8 +3788,8 @@ void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,
     keyAir.hash = 0x5f100202u;
     keyAir.airBackend = true;
 
-    auto mslH = cache.getOrBuildDrawPipeline(wmtDev, keyMsl, ctx, nullptr).get();
-    auto airH = cache.getOrBuildDrawPipeline(wmtDev, keyAir, ctx, nullptr).get();
+    auto mslH = cache.getOrBuildDrawPipeline(mtlDev, keyMsl, ctx, nullptr).get();
+    auto airH = cache.getOrBuildDrawPipeline(mtlDev, keyAir, ctx, nullptr).get();
     check(bool(mslH) && bool(airH), "Sampler s11 SamplerLodBias PSO build failed");
 
     auto runDraw = [&](dxmt9::metal_base::MtlRenderPipelineHandle psoH) {
@@ -3778,14 +3816,16 @@ void testSm30Texcoord8AndSampler11LodBiasDualBackendGpuParity(id<MTLDevice> dev,
       [cb commit];
       [cb waitUntilCompleted];
       std::array<u8, 4> px{};
-      [rt getBytes:px.data() bytesPerRow:kRtSize * 4 fromRegion:MTLRegionMake2D(2, 2, 1, 1) mipmapLevel:0];
+      [rt getBytes:px.data()
+          bytesPerRow:kRtSize * 4
+           fromRegion:MTLRegionMake2D(2, 2, 1, 1)
+          mipmapLevel:0];
       return px;
     };
 
     const auto mslZero = runDraw(mslH);
     const auto airZero = runDraw(airH);
-    check(mslZero[0] == 240u && mslZero == airZero,
-          "s11 with bias=0 must sample mip0 quadrant");
+    check(mslZero[0] == 240u && mslZero == airZero, "s11 with bias=0 must sample mip0 quadrant");
 
     bias.bias[11] = 2.0f;
     const auto mslPx = runDraw(mslH);

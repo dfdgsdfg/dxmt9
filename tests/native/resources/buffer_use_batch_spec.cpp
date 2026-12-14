@@ -1,5 +1,5 @@
 // Native coverage for the bounded buffer-use stamp primitive.  The test uses
-// synthetic WMT handles because the pool's arena and rename-ring policy are
+// synthetic Metal handles because the pool's arena and rename-ring policy are
 // the subject under test; no Metal device is required.
 
 #include "resources/dxmt9_buffer_use_batch.hpp"

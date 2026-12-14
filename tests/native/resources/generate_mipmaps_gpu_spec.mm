@@ -1,8 +1,8 @@
-// Concrete WMT/Metal oracle for complete automatic mip generation.
+// Concrete Metal oracle for complete automatic mip generation.
 //
 // The source texture deliberately has a non-uniform RGBA16Float level 0 and
-// no authored lower levels.  Generation is issued through the project's WMT
-// blit wrapper (the same command encoding used by the backend), then every
+// no authored lower levels.  Generation is issued through the Metal
+// blit encoder (the same command encoding used by the backend), then every
 // level is read back through Metal and compared with the recursively expected
 // 2x2 box reduction.  In particular this rejects a level-2 top-left crop of
 // level 1, which was the production failure shape observed in HDR1.
@@ -187,7 +187,7 @@ void compareLevel(const std::vector<Pixel>& actual, const std::vector<Pixel>& ex
   }
   if (maxError > kTolerance) {
     std::cerr << "mip " << level << " max error " << maxError << '\n';
-    fail("WMT generateMipmaps does not produce the expected 2x2 reduction");
+    fail("Metal generateMipmaps does not produce the expected 2x2 reduction");
   }
 }
 
@@ -271,7 +271,7 @@ int main() {
         height = std::max(1u, height / 2u);
       }
     }
-    std::cout << "wmt_generate_mipmaps_metal_spec passed (RGBA16Float 1024x1024, " << kMipCount
+    std::cout << "generate_mipmaps_gpu_spec passed (RGBA16Float 1024x1024, " << kMipCount
               << " levels)\n";
   }
   return 0;

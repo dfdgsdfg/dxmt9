@@ -1,4 +1,5 @@
 #include "core_spec_fixtures.hpp"
+#include "core_state_fixture.hpp"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;
