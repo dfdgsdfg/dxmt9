@@ -88,7 +88,6 @@ smoke = executable(
 test('dxmt9-smoke', smoke, suite: ['smoke', 'cpu'])
 
 dxmt9_tests_conformance_d3d9_inc = include_directories('conformance/d3d9')
-dxmt9_tests_native_metal_inc = include_directories('native/metal')
 
 if get_option('dxmt9_ephyra')
   subdir('ephyra')

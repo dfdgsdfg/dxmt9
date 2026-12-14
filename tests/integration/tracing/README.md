@@ -16,6 +16,7 @@ mkdir -p experiments/output/tracing-acceptance
 x86_64-w64-mingw32-clang++ \
   -std=c++20 -O2 -Wall -Wextra -Wno-unused-parameter \
   -Iexperiments/apps/common \
+  -Iexperiments/apps/conf-d3d9-triangle \
   -o experiments/output/tracing-acceptance/wine-triangle-x64.exe \
   tests/integration/tracing/wine_triangle.cpp \
   -ld3d9 -ld3dx9_43 -ldxguid -lgdi32 -luser32 -lshell32 -lole32 -luuid

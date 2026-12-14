@@ -125,7 +125,7 @@ remain separate gates; a passing seeded run is discovery evidence only.
 
 `direct-encoder` links the production portable encoder core, direct state and
 wire slab storage directly. Its POD C ABI constructs bounded V2 programs before
-the measured call and reuses `tests/native/metal/direct_wire_reference.hpp`:
+the measured call and reuses `benchmarks/direct_wire_reference.hpp`:
 `FakeMetalBackendOps` records actual draws/effects, while `SerialReferenceOracle`
 interprets the identical chunk independently with immediate aspect clears.
 Observations include complete effective draw-state/payload digests, attachment

@@ -17,4 +17,4 @@ meson test -C build --suite metal
 
 - GPU-bound specs use `.mm` (or explicit Metal helper) and `suite: ['metal', 'gpu']`.
 - CPU specs use `.cpp`, never import Apple/Metal frameworks, and tag `suite: ['metal', 'cpu']`.
-- Reference oracles shared with `tests/ephyra/` and `benchmarks/` live in `direct_wire_reference.hpp`.
+- Reference oracles shared with `tests/ephyra/` live in `benchmarks/direct_wire_reference.hpp` (exposed via `dxmt9_benchmarks_inc`).
