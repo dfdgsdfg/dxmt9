@@ -123,6 +123,7 @@ elif host_machine.system() == 'windows'
   subdir('src/winemetal')
   subdir('src/d3d9')
   subdir('src/win32')
+  subdir('tools')
   if get_option('build_tests')
     subdir('tests/conformance/d3d9')
   endif

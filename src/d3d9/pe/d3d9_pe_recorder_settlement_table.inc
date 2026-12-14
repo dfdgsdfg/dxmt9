@@ -1,6 +1,6 @@
 // Canonical composed PE recorder settlement rows. Included by
 // d3d9_pe_recorder_settlement.hpp and translated to TLA+ by
-// scripts/check/gen_pe_recorder_settlement_table.py.
+// scripts/check/gen_pe_composed_tables.py.
 //
 // point, result, action, accepted record, retryable, rollback, poison
 DXMT9_PE_RECORDER_SETTLEMENT_ROW(CapacityPre, Succeeded, Continue, False, False, False, False)

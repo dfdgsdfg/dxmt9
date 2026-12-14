@@ -370,8 +370,11 @@ type contracts, so the question of cost never reaches the call site.
   - CPU unit/contract specs: `<topic>_spec.cpp`
   - CPU property (PBT) specs: `<topic>_prop_spec.cpp`
   - Metal GPU oracle/execution specs: `<topic>_gpu_spec.mm` / `<topic>_prop_gpu_spec.mm`
-  - Shared helpers/fixtures: `<domain>_fixtures.hpp` or `<topic>_helper.{hpp,cpp,mm}`
-    (never `_spec`)
+    (all `.mm` `_spec` files use the `_gpu_spec.mm` suffix, enforced by `audit_code_style.py`)
+  - Shared helpers/fixtures & standalone audit driver binaries: `<domain>_fixtures.hpp` or
+    `<topic>_helper.{hpp,cpp,mm}` (never `_spec`; dedicated helper executables under
+    `tests/native/shader/` such as `agx_case_emitter.cpp` / `agx_archive_compile.mm` /
+    `shader_air_batch_gate*.{cpp,mm}` are documented in `tests/native/shader/README.md`)
   - Python script tests: `tests/scripts/test_<subject>.py`
   - Never introduce `wmt_*` prefixes in test filenames.
 - **Meson `suite:` 2-axis tagging & target names:** Every `test()` declares
