@@ -547,6 +547,7 @@ struct D9CBuffer {
   bool directUmaManagedLock = false;
   bool managedPartialPatchActive = false;
   bool inDeviceDirtyManagedList = false;
+  const std::uint8_t* managedPartialPatchSrc = nullptr;
   const std::uint8_t* managedPartialPatchBackingPtr = nullptr;
   dxmt9::resources::ManagedDirtyRangeMerger managedDirtyRanges{};
   dxmt9::d3d9::devicec::Low4GBRemap managedUmaRemap{};
