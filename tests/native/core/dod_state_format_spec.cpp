@@ -295,6 +295,28 @@ void testD24S8FallbackPolicy() {
         "CheckDepthStencilMatch accepts R16F + D16");
   check(dxmt9FormatPair_isDepthStencilCompatible(22u, 0x4C4C554Eu, 75u),
         "CheckDepthStencilMatch accepts NULL + D24S8");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 22u, 0x34324644u),
+        "CheckDepthStencilMatch accepts X8R8G8B8 + DF24");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 21u, 0x34324644u),
+        "CheckDepthStencilMatch accepts A8R8G8B8 + DF24");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 0x4C4C554Eu, 0x34324644u),
+        "CheckDepthStencilMatch accepts NULL + DF24");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 113u, 0x34324644u),
+        "CheckDepthStencilMatch accepts A16B16G16R16F + DF24");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 114u, 0x34324644u),
+        "CheckDepthStencilMatch accepts R32F + DF24");
+  check(!dxmt9FormatPair_isDepthStencilCompatible(22u, 23u, 0x34324644u),
+        "CheckDepthStencilMatch rejects 16-bit R5G6B5 + DF24");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 23u, 0x36314644u),
+        "CheckDepthStencilMatch accepts R5G6B5 + DF16");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 0x4C4C554Eu, 0x36314644u),
+        "CheckDepthStencilMatch accepts NULL + DF16");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 113u, 0x36314644u),
+        "CheckDepthStencilMatch accepts A16B16G16R16F + DF16");
+  check(dxmt9FormatPair_isDepthStencilCompatible(22u, 111u, 0x36314644u),
+        "CheckDepthStencilMatch accepts R16F + DF16");
+  check(!dxmt9FormatPair_isDepthStencilCompatible(22u, 22u, 0x36314644u),
+        "CheckDepthStencilMatch rejects 32-bit X8R8G8B8 + DF16");
   check(!dxmt9FormatPair_isDepthStencilCompatible(22u, 114u, 21u),
         "CheckDepthStencilMatch rejects non-DS format A8R8G8B8");
 }

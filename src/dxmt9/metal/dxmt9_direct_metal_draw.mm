@@ -1147,13 +1147,16 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       const std::uint8_t shape = boundTexShapes_[stage];
       if ((shape & 1u) == 0u) continue;
       const auto type = static_cast<TextureType>((shape >> 1) & 0x7u);
-      if ((shape & 0x80u) != 0u && (type == TextureType::TwoD || type == TextureType::Array2D) &&
-          s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4 &&
-          s.samplerStates[stage][SAMP_MAG_FILTER] == 1u) {
+      const bool isFetch4 = (shape & 0x80u) != 0u &&
+                            (type == TextureType::TwoD || type == TextureType::Array2D) &&
+                            s.samplerStates[stage][SAMP_MIPMAP_LOD_BIAS] == kFourCcGet4 &&
+                            s.samplerStates[stage][SAMP_MAG_FILTER] == 1u;
+      if (isFetch4) {
         fetch4Mask |= bit;
-      } else if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
+      }
+      if ((shape & 0x40u) != 0u && type == TextureType::TwoD) {
         depthMask |= bit;
-        if ((shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
+        if (!isFetch4 && (shape & 0x10u) != 0u) shadowMask |= static_cast<u16>(bit);
       }
     }
     key.fetch4SamplerMask = fetch4Mask;

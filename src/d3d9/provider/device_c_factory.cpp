@@ -260,6 +260,12 @@ extern "C" int32_t dxmt9c_factory_check_device_format2(D9CFactory* f, uint32_t a
                                                        uint32_t d3dFmt, uint32_t usage,
                                                        uint32_t resourceType) {
   if (d3dFmt == 0x34544547u /*'GET4'*/) return dxmt9::core::D3DERR_NOTAVAILABLE;
+  // Reject D3DFMT_D32 (71) as a D3DUSAGE_DEPTHSTENCIL texture so PE and unix
+  // layers stay in lockstep with Windows D3D9 GPUs / DXVK; surface usage stays enabled.
+  if (resourceType == 3u /*D3DRTYPE_TEXTURE*/ && (usage & 0x00000002u /*D3DUSAGE_DEPTHSTENCIL*/) &&
+      d3dFmt == 71u /*D3DFMT_D32*/) {
+    return dxmt9::core::D3DERR_NOTAVAILABLE;
+  }
   if (supportedPalettizedTextureQuery(d3dFmt, usage, resourceType)) {
     return dxmt9::core::D3D_OK;
   }

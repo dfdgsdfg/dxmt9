@@ -484,6 +484,80 @@ void testPhase2ShaderAndAirContracts() {
     auto fsLib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:fsData error:&err]);
     dispatch_release(fsData);
     require(fsLib && !err, "Apple Silicon Metal must accept AIR Fetch4 LICM metallib");
+
+    // 5) Depth + Fetch4 (DF16/DF24/INTZ + GET4) compiles on Apple Silicon for BOTH AIR and MSL.
+    IrModule depthFsMod{};
+    depthFsMod.stage = d3d9bc::D3DShaderStage::Pixel;
+    depthFsMod.major = 2u;
+    depthFsMod.minor = 0u;
+    depthFsMod.inputs.push_back(InputDecl{.id = InputId{0u},
+                                          .registerIndex = 0u,
+                                          .locationIndex = 0u,
+                                          .semantic = InputSemantic::Texcoord,
+                                          .usage = 5u,
+                                          .usageIndex = 0u,
+                                          .centroid = false,
+                                          .type = ValueType::f32Ty(4u)});
+    depthFsMod.outputs.push_back(OutputDecl{.id = OutputId{0u},
+                                            .registerIndex = 0u,
+                                            .locationIndex = 0u,
+                                            .semantic = OutputSemantic::Color,
+                                            .usage = 0u,
+                                            .usageIndex = 0u,
+                                            .type = ValueType::f32Ty(4u)});
+    depthFsMod.samplers.push_back(SamplerDecl{SamplerId{0u}, 0u, core::TextureType::TwoD});
+    BasicBlock dbb{};
+    dbb.id = BlockId{0u};
+    dbb.label = "entry";
+    dbb.terminator = Return{};
+    depthFsMod.blocks.push_back(dbb);
+    auto addDf = [&](ValueType ty, InstPayload payload) -> ValueId {
+      const u32 id = static_cast<u32>(depthFsMod.instructions.size());
+      IrInstruction inst{};
+      inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
+      inst.type = ty;
+      inst.payload = std::move(payload);
+      depthFsMod.instructions.push_back(std::move(inst));
+      depthFsMod.blocks[0].instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId duv = addDf(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    const ValueId dt0 =
+        addDf(ValueType::f32Ty(4u),
+              SampleTex{.sampler = SamplerId{0u}, .kind = SampleKind::Plain, .coord = duv});
+    (void)addDf(ValueType::voidTy(), StoreOutput{OutputId{0u}, dt0});
+
+    drawshader::ShaderSourceContext depthCtx{};
+    depthCtx.textures[0] = true;
+    depthCtx.fetch4SamplerMask = 1u;
+    depthCtx.sampledDepthTextureMask = 1u;
+    lowerRuntimeAbi(depthFsMod, nullptr, depthCtx);
+
+    const auto depthMsl = tryEmitRuntimeMsl(depthFsMod);
+    require(depthMsl.has_value() && depthMsl->find("depth2d<float>") != std::string::npos,
+            "Depth+Fetch4 MSL emission must declare depth2d<float>");
+    err = nil;
+    auto depthMslSrc = dxmt9::metal_direct::adoptObjC(
+        [[NSString alloc] initWithBytes:depthMsl->data()
+                                 length:depthMsl->size()
+                               encoding:NSUTF8StringEncoding]);
+    auto depthMslLib = dxmt9::metal_direct::adoptObjC(
+        [dev newLibraryWithSource:depthMslSrc.get() options:nil error:&err]);
+    require(depthMslLib && !err,
+            "Apple Silicon Metal must compile Depth+Fetch4 depth2d::gather MSL");
+
+    const auto depthAir =
+        air::emitSsaIrToMetallib(depthFsMod, {.abiMode = air::AirAbiMode::RuntimeDirect});
+    require(depthAir.has_value() && !depthAir->metallibBytes.empty(),
+            "AIR Depth+Fetch4 PS emission must succeed");
+    dispatch_data_t depthData =
+        dispatch_data_create(depthAir->metallibBytes.data(), depthAir->metallibBytes.size(),
+                             nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    err = nil;
+    auto depthAirLib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:depthData error:&err]);
+    dispatch_release(depthData);
+    require(depthAirLib && !err,
+            "Apple Silicon Metal must accept AIR Depth+Fetch4 gather_depth_2d metallib");
   }
 }
 
