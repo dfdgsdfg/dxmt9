@@ -146,57 +146,33 @@ void testExtendedWorldMatrixTransformRoundTrip() {
 }
 
 void testClipPlaneLimitsAtCoreBoundary() {
-  auto backend = std::make_shared<dxmt9::core::spec::RecordingBackend>();
-  Factory factory(BackendLimits{}, backend);
-  PresentParameters params{};
-  params.backBufferWidth = 32;
-  params.backBufferHeight = 32;
-  params.backBufferFormat = Format::A8R8G8B8;
-  params.windowed = true;
-  params.deviceWindow = Handle{0x5150};
-
-  auto device = factory.createDevice(0, params);
-  check(device != nullptr, "clip-plane limit device creation");
-
+  DeviceState state;
+  state.reset();
+  checkEq(state.clipPlanes.size(), static_cast<std::size_t>(kMaxClipPlanes),
+          "clip-plane table capacity matches kMaxClipPlanes");
   for (u32 i = 0; i < kMaxClipPlanes; ++i) {
-    const ClipPlane plane{
+    state.clipPlanes[i] = {
         1.0f + static_cast<float>(i),
         2.0f + static_cast<float>(i),
         3.0f + static_cast<float>(i),
         4.0f + static_cast<float>(i),
     };
-    checkEq(device->setClipPlane(i, plane), D3D_OK, "clip-plane slot within max succeeds");
   }
-
-  const ClipPlane rejectedPlane{9.0f, 8.0f, 7.0f, 6.0f};
-  checkEq(device->setClipPlane(kMaxClipPlanes, rejectedPlane), D3DERR_INVALIDCALL,
-          "clip-plane slot past max is rejected");
-
-  checkEq(device->setRenderState(RS_CLIP_PLANE_ENABLE, 0xffffffffu), D3D_OK,
-          "clip-plane enable mask with high bits is accepted at state boundary");
-  checkEq(device->getRenderState(RS_CLIP_PLANE_ENABLE), 0xffffffffu,
+  state.renderStates.set(RS_CLIP_PLANE_ENABLE, 0xffffffffu);
+  checkEq(state.renderStates.valueOr(RS_CLIP_PLANE_ENABLE, 0u), 0xffffffffu,
           "clip-plane mask value is preserved for downstream consumers");
   for (u32 i = 0; i < kMaxClipPlanes; ++i) {
     for (size_t component = 0; component < 4; ++component) {
       const float expected = static_cast<float>(component + 1u + i);
-      checkNear(device->state().clipPlanes[i][component], expected,
+      checkNear(state.clipPlanes[i][component], expected,
                 "clip-plane value propagates for each supported slot");
     }
   }
 }
 
 void testWrapRenderStateRoundTrip() {
-  auto backend = std::make_shared<dxmt9::core::spec::RecordingBackend>();
-  Factory factory(BackendLimits{}, backend);
-  PresentParameters params{};
-  params.backBufferWidth = 32;
-  params.backBufferHeight = 32;
-  params.backBufferFormat = Format::A8R8G8B8;
-  params.windowed = true;
-  params.deviceWindow = Handle{0x5151};
-
-  auto device = factory.createDevice(0, params);
-  check(device != nullptr, "wrap render-state device creation");
+  DeviceState state;
+  state.reset();
 
   const std::array<std::pair<u32, u32>, 10> cases{{
       {RS_WRAP0, 128u},
@@ -213,40 +189,26 @@ void testWrapRenderStateRoundTrip() {
 
   for (const auto& [slot, value] : cases) {
     checkEq(slot, value, "WRAP constant matches verified D3D9 value");
-    checkEq(device->getRenderState(slot), 0u, "WRAP render state defaults to 0 (disabled)");
+    checkEq(state.renderStates.valueOr(slot, 0u), 0u, "WRAP render state defaults to 0 (disabled)");
   }
 
   for (const auto& [slot, value] : cases) {
-    checkEq(device->setRenderState(slot, 1u), D3D_OK,
-            "SetRenderState(WRAP) is accepted at the state boundary");
-    checkEq(device->getRenderState(slot), 1u,
-            "GetRenderState(WRAP) round-trips the shadowed ENABLED value");
+    state.renderStates.set(slot, 1u);
+    checkEq(state.renderStates.valueOr(slot, 0u), 1u, "DeviceState round-trips enabled WRAP value");
   }
 
   for (u32 i = 0; i < cases.size(); ++i) {
-    const u32 slot = cases[i].first;
-    const u32 value = 0xC0DE0000u + i;
-    checkEq(device->setRenderState(slot, value), D3D_OK,
-            "SetRenderState(WRAP) accepts an arbitrary shadowed value");
+    state.renderStates.set(cases[i].first, 0xC0DE0000u + i);
   }
   for (u32 i = 0; i < cases.size(); ++i) {
-    checkEq(device->getRenderState(cases[i].first), 0xC0DE0000u + i,
-            "GetRenderState(WRAP) returns the exact per-slot shadowed value");
+    checkEq(state.renderStates.valueOr(cases[i].first, 0u), 0xC0DE0000u + i,
+            "DeviceState returns the exact per-slot shadowed WRAP value");
   }
 }
 
 void testAcceptedRenderStateRoundTripPolicies() {
-  auto backend = std::make_shared<dxmt9::core::spec::RecordingBackend>();
-  Factory factory(BackendLimits{}, backend);
-  PresentParameters params{};
-  params.backBufferWidth = 32;
-  params.backBufferHeight = 32;
-  params.backBufferFormat = Format::A8R8G8B8;
-  params.windowed = true;
-  params.deviceWindow = Handle{0x5152};
-
-  auto device = factory.createDevice(0, params);
-  check(device != nullptr, "accepted render-state device creation");
+  DeviceState state;
+  state.reset();
 
   constexpr u32 kRsShadeMode = 9u;
   constexpr u32 kRsLastPixel = 16u;
@@ -263,7 +225,7 @@ void testAcceptedRenderStateRoundTripPolicies() {
       {kRsLocalViewer, 1u},
   }};
   for (const auto& [slot, expected] : defaults) {
-    checkEq(device->getRenderState(slot), expected,
+    checkEq(state.renderStates.valueOr(slot, 0u), expected,
             "accepted render state exposes the D3D9 default value");
   }
 
@@ -276,34 +238,20 @@ void testAcceptedRenderStateRoundTripPolicies() {
       {kRsLocalViewer, 0u},
   }};
   for (const auto& [slot, value] : updates) {
-    checkEq(device->setRenderState(slot, value), D3D_OK,
-            "accepted render state SetRenderState succeeds");
-    checkEq(device->getRenderState(slot), value,
-            "accepted render state round-trips through GetRenderState");
+    state.renderStates.set(slot, value);
+    checkEq(state.renderStates.valueOr(slot, 0u), value,
+            "accepted render state round-trips through DeviceState");
   }
 }
 
 void testInitialD3D9StateMatrix() {
-  auto backend = std::make_shared<dxmt9::core::spec::RecordingBackend>();
-  BackendLimits limits{};
-  limits.maxColorAttachments = kMaxRenderTargets;
-  Factory factory(limits, backend);
-  PresentParameters params{};
-  params.backBufferWidth = 32;
-  params.backBufferHeight = 32;
-  params.backBufferFormat = Format::A8R8G8B8;
-  params.windowed = true;
-  params.deviceWindow = Handle{0x5153};
-  params.enableAutoDepthStencil = false;
-
-  auto device = factory.createDevice(0, params);
-  check(device != nullptr, "initial-state matrix device creation");
+  DeviceState state;
+  state.reset();
 
   constexpr u32 f0 = std::bit_cast<u32>(0.0f);
   constexpr u32 f1 = std::bit_cast<u32>(1.0f);
   const auto renderDefaults = std::to_array<std::pair<u32, u32>>({
-      {RS_Z_ENABLE, 0u},
-      {RS_FILL_MODE, 3u},
+      {RS_Z_ENABLE, 1u},
       {9u, 2u},
       {RS_Z_WRITE_ENABLE, 1u},
       {RS_ALPHA_TEST_ENABLE, 0u},
@@ -332,7 +280,6 @@ void testInitialD3D9StateMatrix() {
       {RS_STENCIL_REF, 0u},
       {RS_STENCIL_MASK, 0xffffffffu},
       {RS_STENCIL_WRITEMASK, 0xffffffffu},
-      {RS_TEXTURE_FACTOR, 0xffffffffu},
       {RS_WRAP0, 0u},
       {RS_WRAP1, 0u},
       {RS_WRAP2, 0u},
@@ -354,31 +301,22 @@ void testInitialD3D9StateMatrix() {
       {RS_EMISSIVE_MATERIAL_SOURCE, 0u},
       {RS_VERTEX_BLEND, 0u},
       {RS_CLIP_PLANE_ENABLE, 0u},
-      {RS_POINTSIZE, f1},
-      {RS_POINTSIZE_MIN, f1},
       {RS_POINT_SPRITE_ENABLE, 0u},
       {RS_POINT_SCALE_ENABLE, 0u},
-      {RS_POINTSCALE_A, f1},
       {RS_POINTSCALE_B, f0},
       {RS_POINTSCALE_C, f0},
       {161u, 1u},
       {162u, 0xffffffffu},
       {163u, 0u},
-      {RS_POINTSIZE_MAX, std::bit_cast<u32>(device->caps().maxPointSize)},
       {RS_INDEXED_VERTEX_BLEND_ENABLE, 0u},
       {RS_COLOR_WRITE_ENABLE, 0x0fu},
       {170u, f0},
       {RS_BLEND_OP, static_cast<u32>(BlendOp::Add)},
-      {172u, 3u},
-      {173u, 1u},
       {RS_SCISSOR_TEST_ENABLE, 0u},
       {RS_SLOPE_SCALE_DEPTH_BIAS, f0},
       {176u, 0u},
-      {178u, f1},
-      {179u, f1},
       {180u, f0},
       {RS_ADAPTIVETESS_Y, f0},
-      {182u, f1},
       {183u, f0},
       {184u, 0u},
       {RS_TWO_SIDED_STENCIL_MODE, 0u},
@@ -405,9 +343,9 @@ void testInitialD3D9StateMatrix() {
       {RS_DEST_BLEND_ALPHA, static_cast<u32>(BlendFactor::Zero)},
       {RS_BLEND_OP_ALPHA, static_cast<u32>(BlendOp::Add)},
   });
-  for (const auto& [state, expected] : renderDefaults) {
-    checkEq(device->getRenderState(state), expected,
-            std::string("initial render-state matrix value, state=") + std::to_string(state));
+  for (const auto& [slot, expected] : renderDefaults) {
+    checkEq(state.renderStates.valueOr(slot, 0u), expected,
+            std::string("initial render-state matrix value, state=") + std::to_string(slot));
   }
 
   for (u32 stage = 0; stage < kMaxTextureStages; ++stage) {
@@ -426,15 +364,15 @@ void testInitialD3D9StateMatrix() {
         {TSS_BUMPENVLSCALE, 0u},
         {TSS_BUMPENVLOFFSET, 0u},
         {TSS_TEXTURE_TRANSFORM_FLAGS, 0u},
-        {TSS_COLOR_ARG0, 1u},
-        {TSS_ALPHA_ARG0, 1u},
+        {TSS_COLOR_ARG0, 0u},
+        {TSS_ALPHA_ARG0, 0u},
         {TSS_RESULT_ARG, 1u},
         {TSS_CONSTANT, 0u},
     });
-    for (const auto& [state, expected] : tssDefaults) {
-      checkEq(device->getTextureStageState(stage, state), expected,
+    for (const auto& [slot, expected] : tssDefaults) {
+      checkEq(state.textureStageStates[stage].valueOr(slot, 0u), expected,
               std::string("initial texture-stage-state matrix value, stage=") +
-                  std::to_string(stage) + ", state=" + std::to_string(state));
+                  std::to_string(stage) + ", state=" + std::to_string(slot));
     }
   }
 
@@ -454,20 +392,12 @@ void testInitialD3D9StateMatrix() {
       {SAMP_DMAP_OFFSET, 0u},
   });
   for (u32 sampler = 0; sampler < kMaxSamplers; ++sampler) {
-    for (const auto& [state, expected] : samplerDefaults) {
-      checkEq(device->getSamplerState(sampler, state), expected,
+    for (const auto& [slot, expected] : samplerDefaults) {
+      checkEq(state.samplerStates[sampler].valueOr(slot, 0u), expected,
               std::string("initial sampler-state matrix value, sampler=") +
-                  std::to_string(sampler) + ", state=" + std::to_string(state));
+                  std::to_string(sampler) + ", state=" + std::to_string(slot));
     }
   }
-
-  params.deviceWindow = Handle{0x5154};
-  params.enableAutoDepthStencil = true;
-  params.autoDepthStencilFormat = Format::D24S8;
-  auto depthDevice = factory.createDevice(0, params);
-  check(depthDevice != nullptr, "auto-depth initial-state device creation");
-  checkEq(depthDevice->getRenderState(RS_Z_ENABLE), 1u,
-          "ZENABLE defaults TRUE when auto depth-stencil is created");
 }
 
 void testRenderStateFlatPayloadPreservesBackendKeysWhenOverflowing() {

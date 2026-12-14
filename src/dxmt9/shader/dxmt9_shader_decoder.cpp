@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-// D3D9 bytecode → SpirvModule decoding layer. Token unpacking, opcode tables,
+// D3D9 bytecode → ShaderIR decoding layer. Token unpacking, opcode tables,
 // per-module analysis passes, and the streaming bytecode parser. The unified IR
 // pipeline (dxmt9_shader_ssa_ir.cpp / dxmt9_shader_runtime_abi.cpp /
 // dxmt9_shader_runtime_msl.cpp / dxmt9_shader_translator.cpp) consumes
@@ -50,10 +50,10 @@ constexpr u32 kD3DSTTVolume = 4u;
   }
 }
 
-// Safe-rejection plumbing for translateD3DBytecodeToSpirv. The decoder
+// Safe-rejection plumbing for translateD3DBytecodeToShaderIR. The decoder
 // treats malformed D3DBC bytecode as input, not as an internal
 // invariant violation: it bumps one of the `shader_decoder_reject_*`
-// perf counters and returns an empty SpirvModule. Upstream callers
+// perf counters and returns an empty ShaderIR. Upstream callers
 // then emit a benign fallback MSL stub instead of aborting the
 // process.
 //
@@ -791,7 +791,7 @@ std::expected<void, DecoderRejectReason> appendExpandedInstructionRange(
   return {};
 }
 
-std::expected<void, DecoderRejectReason> inlineShaderSubroutines(SpirvModule& module) {
+std::expected<void, DecoderRejectReason> inlineShaderSubroutines(ShaderIR& module) {
   const bool hasLabel = std::any_of(
       module.instructions.begin(), module.instructions.end(),
       [](const D3DDecodedInstruction& instruction) { return instruction.opcode == kD3DSIO_LABEL; });
@@ -918,7 +918,7 @@ u32 textureSamplerIndex(const D3DDecodedInstruction& instruction, D3DShaderStage
 }
 
 std::optional<VertexShaderInputLayout> decodeVertexShaderInputLayout(
-    const SpirvModule& module, const ShaderSourceContext& context) {
+    const ShaderIR& module, const ShaderSourceContext& context) {
   if (module.stage != D3DShaderStage::Vertex) {
     return std::nullopt;
   }
@@ -967,7 +967,7 @@ std::optional<VertexShaderInputLayout> decodeVertexShaderInputLayout(
   return layout;
 }
 
-std::array<bool, kMaxSamplers> collectPixelSamplerUsage(const SpirvModule& module,
+std::array<bool, kMaxSamplers> collectPixelSamplerUsage(const ShaderIR& module,
                                                         const ShaderSourceContext& context) {
   std::array<bool, kMaxSamplers> usage{};
   if (module.stage != D3DShaderStage::Pixel) {
@@ -1006,7 +1006,7 @@ void noteConstantUsage(ConstantUsage& usage, D3DRegisterKind kind, u32 index) {
   }
 }
 
-ConstantUsage collectConstantUsage(const SpirvModule& module) {
+ConstantUsage collectConstantUsage(const ShaderIR& module) {
   ConstantUsage usage;
   for (const auto& instruction : module.instructions) {
     if (instruction.operands.empty()) {
@@ -1134,9 +1134,9 @@ ConstantUsage collectConstantUsage(const SpirvModule& module) {
 
 namespace {
 
-std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
-    const ShaderRef& shader, bool vertex, const ShaderSourceContext& context) {
-  SpirvModule module;
+std::expected<ShaderIR, DecoderRejectReason> decodeD3DBytecode(const ShaderRef& shader, bool vertex,
+                                                               const ShaderSourceContext& context) {
+  ShaderIR module;
   const auto* shaderBytecode = shader.bytecode();
   const auto bytes = shaderBytecode ? std::span<const u8>(shaderBytecode->bytes.data(),
                                                           shaderBytecode->bytes.size())
@@ -1335,12 +1335,12 @@ std::expected<SpirvModule, DecoderRejectReason> decodeD3DBytecode(
 
 }  // namespace
 
-SpirvModule translateD3DBytecodeToSpirv(const ShaderRef& shader, bool vertex,
+ShaderIR translateD3DBytecodeToShaderIR(const ShaderRef& shader, bool vertex,
                                         const ShaderSourceContext& context) {
   auto decoded = decodeD3DBytecode(shader, vertex, context);
   if (!decoded) {
     bumpShaderDecoderReject(decoded.error());
-    return SpirvModule{};
+    return ShaderIR{};
   }
   return std::move(*decoded);
 }

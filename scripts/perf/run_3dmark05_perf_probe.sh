@@ -40,7 +40,6 @@ frame_sampling=${DXMT9_PERF_FRAME_SAMPLING:-0}
 vs_const_setter_range=${DXMT9_PERF_VS_CONST_SETTER_RANGE:-0}
 pe_recorder_stats=${DXMT9_PE_RECORDER_STATS:-0}
 pe_recorder_chunk_log=${DXMT9_PE_RECORDER_CHUNK_LOG:-0}
-pe_draw_full_snapshot=${DXMT9_PE_DRAW_FULL_SNAPSHOT:-0}
 pe_chunk_max_records=${DXMT9_PE_CHUNK_MAX_RECORDS:-}
 pe_chunk_max_bytes=${DXMT9_PE_CHUNK_MAX_BYTES:-}
 dxmt_log_level=${DXMT9_LOG_LEVEL:-}
@@ -683,9 +682,6 @@ Options:
                       DXMT9_LOG_LEVEL=info so recorder timing lines reach logs.
   --pe-recorder-chunk-log
                       Set DXMT9_PE_RECORDER_CHUNK_LOG=1.
-  --pe-draw-full-snapshot
-                      Set DXMT9_PE_DRAW_FULL_SNAPSHOT=1 for bridge debug
-                      probes.
   --pe-chunk-max-records N
                       Set DXMT9_PE_CHUNK_MAX_RECORDS=N.
   --pe-chunk-max-bytes N
@@ -1639,10 +1635,6 @@ while (($#)); do
       ;;
     --pe-recorder-chunk-log)
       pe_recorder_chunk_log=1
-      shift
-      ;;
-    --pe-draw-full-snapshot)
-      pe_draw_full_snapshot=1
       shift
       ;;
     --pe-chunk-max-records)
@@ -4041,10 +4033,6 @@ fi
 
 if [[ "$pe_recorder_chunk_log" != "0" && -n "$pe_recorder_chunk_log" ]]; then
   env_args+=("DXMT9_PE_RECORDER_CHUNK_LOG=$pe_recorder_chunk_log")
-fi
-
-if [[ "$pe_draw_full_snapshot" != "0" && -n "$pe_draw_full_snapshot" ]]; then
-  env_args+=("DXMT9_PE_DRAW_FULL_SNAPSHOT=$pe_draw_full_snapshot")
 fi
 
 if [[ -n "$pe_chunk_max_records" ]]; then

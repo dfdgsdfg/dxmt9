@@ -271,7 +271,7 @@ void testDirectDrawFastPathsAndSparsePlan() {
   RecorderLockGuard guard(mtx, false);
   const bool appendedPlan = guard.withCapability(thread, epoch, [&](const auto& access) noexcept {
     if (!buildSparseStatePlan(access, shadow, constants, bindings, PeDrawPayloads{}, params, false,
-                              false, plan) ||
+                              plan) ||
         !finalizeSparseStatePlanChunkContext(access, chunkCtx, plan)) {
       return false;
     }

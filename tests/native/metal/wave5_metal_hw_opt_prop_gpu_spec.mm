@@ -493,7 +493,7 @@ void testSuite2MemorylessAndLoadStoreActions() {
   const auto* dsRec = pool.findSurface(dsHandle.value);
   check(dsRec && dsRec->texture, "DS created");
   check(!dsRec->resolveTexture, "MSAA DS must not allocate dead resolveTexture");
-  if ([dev hasUnifiedMemory] && [dev supportsFamily:MTLGPUFamilyApple3]) {
+  if ([dev supportsFamily:MTLGPUFamilyApple3]) {
     check(dsRec->isMemoryless, "discardable non-lockable DS uses Memoryless on Apple Silicon");
     check([metal_direct::mtlTexture(dsRec->texture) storageMode] == MTLStorageModeMemoryless,
           "DS backing storageMode == Memoryless");
@@ -736,7 +736,7 @@ void testSuite4UploadRingAndMirrorDedup() {
 
   // Also check 4C: Managed texture mirror deduplication + re-hydration on real D9CDevice
   Fixture f;
-  if ([dev hasUnifiedMemory]) {
+  {
     // 64x64 A8R8G8B8 = 16 KiB (>= kMinManagedMirrorReleaseBytes): eligible for mirror release.
     D9CTexture* mngArgb = dxmt9c_device_create_texture_shared(
         f.device, 64, 64, 1, 0, kD3DFmtA8R8G8B8, 1 /*D3DPOOL_MANAGED*/, nullptr, nullptr);

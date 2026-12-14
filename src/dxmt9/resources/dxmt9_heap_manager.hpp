@@ -96,9 +96,9 @@ public:
   HeapManager(const HeapManager&) = delete;
   HeapManager& operator=(const HeapManager&) = delete;
 
-  // Bind to the queue's Metal device + cached unified-memory probe and shared
-  // Metal 4 queue-wide MTLResidencySet.
-  void init(metal_base::MtlDeviceRef device, bool hasUnifiedMemory,
+  // Bind to the queue's Metal device and shared Metal 4 queue-wide
+  // MTLResidencySet.
+  void init(metal_base::MtlDeviceRef device,
             ResidencySetTracker* sharedResidency = nullptr) noexcept;
 
   bool usesResidencySet() const noexcept { return sharedResidency_ && sharedResidency_->active(); }
@@ -190,7 +190,6 @@ private:
   std::array<Family, static_cast<std::size_t>(HeapFamily::Count)> families_{};
   metal_base::MtlDeviceRef device_{};
   ResidencySetTracker* sharedResidency_ = nullptr;
-  std::atomic<bool> hasUnifiedMemory_{false};
   std::atomic<bool> initialized_{false};
   // Track C.3 — lock-free fast-path gate for retireFreedHeaps(): holds the
   // minimum `lastUsedSeqId` across all heap instances with `liveMembers == 0`,

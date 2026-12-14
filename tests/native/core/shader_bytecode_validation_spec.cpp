@@ -1,9 +1,9 @@
-// Boundary-value spec for translateD3DBytecodeToSpirv input validation.
+// Boundary-value spec for translateD3DBytecodeToShaderIR input validation.
 //
 // Companion to `core_shader_translator_spec.cpp` (which only covers valid
 // bytecode round-trip). This spec exercises the safe-rejection contract
 // documented in `dxmt9_perf_counters.hpp` (countShaderDecoderReject*):
-//   - malformed bytecode → SpirvModule with `instructions.empty()` AND
+//   - malformed bytecode → ShaderIR with `instructions.empty()` AND
 //     `module.major == 0`, never an exception that escapes the translator;
 //   - one `shader_decoder_reject_<bucket>` counter increments per input;
 //   - the upstream `makeTranslatedFragmentSource` (which threads the
@@ -37,7 +37,7 @@ dxmt9::perf::test::ShaderDecoderRejectSnapshot rejectSnapshot() {
 // Build a ShaderRef from a DWORD stream so the test cases below stay
 // concise. The hash is computed inside the translator when 0; we omit
 // it deliberately so a missing-version-token case still has a stable
-// SpirvModule.hash (i.e. there is no observable difference from the
+// ShaderIR.hash (i.e. there is no observable difference from the
 // caller side between "decoder rejected" and "decoder returned an
 // empty module").
 ShaderRef makeShaderRef(std::span<const u32> words) {
@@ -50,7 +50,7 @@ ShaderRef makeShaderRef(std::span<const u32> words) {
 // Convenience wrapper around the test seam in dxmt9_shader_translator.hpp.
 // Returns the decoded module so cases can assert on
 // `module.instructions.empty()` / `module.major == 0`.
-::dxmt9::d3d9bc::SpirvModule decode(std::span<const u32> words, bool vertex) {
+::dxmt9::d3d9bc::ShaderIR decode(std::span<const u32> words, bool vertex) {
   const auto shader = makeShaderRef(words);
   DrawDesc desc{};
   if (vertex) {
@@ -61,8 +61,8 @@ ShaderRef makeShaderRef(std::span<const u32> words) {
   return dxmt9::translator::test::decodeD3DBytecodeForTest(shader, vertex, desc);
 }
 
-void expectReject(const ::dxmt9::d3d9bc::SpirvModule& module, std::string_view label) {
-  // Safe-rejection contract: an empty SpirvModule on reject. `major == 0`
+void expectReject(const ::dxmt9::d3d9bc::ShaderIR& module, std::string_view label) {
+  // Safe-rejection contract: an empty ShaderIR on reject. `major == 0`
   // proves the version branch never advanced past the initial zero-init.
   check(module.instructions.empty(),
         std::string("decoder produced no instructions on reject: ") + std::string(label));
@@ -401,7 +401,7 @@ void testInvalidOpcode() {
 
 void testFragmentSourceFallbackOnReject() {
   // End-to-end safety net: the upstream translator must not crash on a
-  // rejected module. Empty bytecode → empty SpirvModule → MSL emitter
+  // rejected module. Empty bytecode → empty ShaderIR → MSL emitter
   // produces a fallback fragment function. The string is non-empty
   // because the prelude / fragment signature is always emitted; we
   // intentionally do NOT check the body content (that is the emitter's

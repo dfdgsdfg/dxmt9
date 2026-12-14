@@ -53,19 +53,18 @@ void check(bool condition, std::string_view message) {
 // the device past that flag. The manager is non-movable (it owns
 // SharedObjC<Heap> instances internally) so we configure it
 // in-place.
-void initManager(dxmt9::resources::HeapManager& m, bool hasUnifiedMemory) {
+void initManager(dxmt9::resources::HeapManager& m) {
   // Synthetic device handle (1 == non-null in metal_base::ObjCRef's bool conv).
-  // classify* never dereferences the handle; it only consults the
-  // initialized_ flag and the cached unified-memory bit.
+  // classify* never dereferences the handle; it only consults initialized_.
   dxmt9::metal_base::MtlDeviceRef dev{1};
-  m.init(dev, hasUnifiedMemory);
+  m.init(dev);
 }
 
 void testClassifyRejectsTooLargeFootprint() {
   using namespace dxmt9::resources;
   using namespace dxmt9::core;
   HeapManager m;
-  initManager(m, /*hasUnifiedMemory=*/true);
+  initManager(m);
   // 64 KB exact is eligible; 64 KB + 1 byte is not.
   const auto eligibleAtThreshold =
       m.classifyTexture(kHeapEligibilityFootprintBytes, Pool::Default, 0u);
@@ -99,11 +98,6 @@ void testClassifyRejectsTooLargeFootprint() {
   const auto bufManagedDyn = m.classifyBuffer(2048u, Pool::Managed, UsageDynamic);
   check(!bufManagedDyn.has_value(), "classifyBuffer: dynamic MANAGED buffer must stay off heaps");
 
-  HeapManager discrete;
-  initManager(discrete, /*hasUnifiedMemory=*/false);
-  check(!discrete.classifyBuffer(2048u, Pool::Managed, 0u).has_value(),
-        "classifyBuffer: MANAGED buffer on non-UMA must stay off SharedBuffer heap");
-
   const auto bufRejected = m.classifyBuffer(kHeapEligibilityFootprintBytes + 1u, Pool::Default, 0u);
   check(!bufRejected.has_value(), "classifyBuffer: footprint over threshold must be rejected");
 }
@@ -112,7 +106,7 @@ void testClassifyRejectsRenderTargetAndDepthStencil() {
   using namespace dxmt9::resources;
   using namespace dxmt9::core;
   HeapManager m;
-  initManager(m, /*hasUnifiedMemory=*/true);
+  initManager(m);
   const auto rt = m.classifyTexture(1024u, Pool::Default, UsageRenderTarget);
   check(!rt.has_value(), "classifyTexture: UsageRenderTarget must always allocate direct");
 
@@ -124,28 +118,22 @@ void testClassifyRejectsRenderTargetAndDepthStencil() {
         "classifyBuffer: UsageDynamic (rename ring) must always allocate direct");
 }
 
-void testClassifyManagedDependsOnUnifiedMemory() {
+void testClassifyManagedTargetsSharedHeap() {
   using namespace dxmt9::resources;
   using namespace dxmt9::core;
 
   HeapManager unified;
-  initManager(unified, /*hasUnifiedMemory=*/true);
+  initManager(unified);
   const auto unifiedManaged = unified.classifyTexture(1024u, Pool::Managed, 0u);
   check(unifiedManaged.has_value() && *unifiedManaged == HeapFamily::SharedTextureUm,
-        "classifyTexture: MANAGED on unified memory targets SharedTextureUm");
-
-  HeapManager discrete;
-  initManager(discrete, /*hasUnifiedMemory=*/false);
-  const auto discreteManaged = discrete.classifyTexture(1024u, Pool::Managed, 0u);
-  check(!discreteManaged.has_value(),
-        "classifyTexture: MANAGED on discrete memory must allocate direct");
+        "classifyTexture: MANAGED on Metal 4 targets SharedTextureUm");
 }
 
 void testClassifyRejectsSystemMemAndScratchPools() {
   using namespace dxmt9::resources;
   using namespace dxmt9::core;
   HeapManager m;
-  initManager(m, /*hasUnifiedMemory=*/true);
+  initManager(m);
   check(!m.classifyTexture(512u, Pool::SystemMem, 0u).has_value(),
         "classifyTexture: SystemMem pool never allocates a Metal texture");
   check(!m.classifyTexture(512u, Pool::Scratch, 0u).has_value(),
@@ -176,7 +164,7 @@ void testUninitializedManagerNeverEligible() {
 void testInitializedManagerStartsEmpty() {
   using namespace dxmt9::resources;
   HeapManager m;
-  initManager(m, /*hasUnifiedMemory=*/true);
+  initManager(m);
   check(m.totalInstanceCount() == 0u,
         "freshly initialized HeapManager has no heaps until first alloc");
   check(m.instanceCount(HeapFamily::PrivateTexture) == 0u, "PrivateTexture family starts empty");
@@ -203,7 +191,7 @@ void testEligibilityThresholdConstants() {
 void testRetireGateStartsMaxAndSkipsLock() {
   using namespace dxmt9::resources;
   HeapManager m;
-  initManager(m, /*hasUnifiedMemory=*/true);
+  initManager(m);
   check(m.earliestEmptyHeapSeqForTest() == std::numeric_limits<u64>::max(),
         "empty HeapManager retire gate must start at UINT64_MAX");
   check(m.retireFreedHeaps(0u) == 0u, "fast-path retireFreedHeaps returns 0 when gate is MAX");
@@ -220,7 +208,7 @@ int main() {
     testInitializedManagerStartsEmpty();
     testClassifyRejectsTooLargeFootprint();
     testClassifyRejectsRenderTargetAndDepthStencil();
-    testClassifyManagedDependsOnUnifiedMemory();
+    testClassifyManagedTargetsSharedHeap();
     testClassifyRejectsSystemMemAndScratchPools();
     testRetireGateStartsMaxAndSkipsLock();
   } catch (const TestFailure& e) {

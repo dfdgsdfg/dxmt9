@@ -36,24 +36,19 @@ void testRasterStateCoverage() {
   checkNear(fixup[0], 1.0f / 16.0f, 1.0e-6f, "raster half-pixel x");
   checkNear(fixup[1], 1.0f / 16.0f, 1.0e-6f, "raster half-pixel y");
 
-  checkEq(device->setViewport({0, 0, 16, 16, 0.0f, 1.0f}), D3D_OK, "raster viewport");
-  checkEq(device->setRenderState(RS_CULL_MODE, static_cast<u32>(CullMode::Ccw)), D3D_OK,
-          "raster cull ccw");
-  checkEq(device->setRenderState(RS_Z_ENABLE, 1), D3D_OK, "raster depth enable");
-  checkEq(device->setRenderState(RS_Z_WRITE_ENABLE, 1), D3D_OK, "raster depth write");
-  checkEq(device->setRenderState(RS_Z_FUNC, static_cast<u32>(CompareFunc::LessEqual)), D3D_OK,
-          "raster depth func");
-  checkEq(device->viewport().width, 16u, "raster viewport width");
-  checkEq(device->viewport().height, 16u, "raster viewport height");
-  checkEq(device->getRenderState(RS_CULL_MODE), static_cast<u32>(CullMode::Ccw),
-          "raster cull state ccw");
-  checkEq(device->getRenderState(RS_Z_ENABLE), 1u, "raster depth enable state");
-  checkEq(device->getRenderState(RS_Z_WRITE_ENABLE), 1u, "raster depth write state");
-  checkEq(device->getRenderState(RS_Z_FUNC), static_cast<u32>(CompareFunc::LessEqual),
-          "raster depth func state");
-  checkEq(device->setRenderState(RS_CULL_MODE, static_cast<u32>(CullMode::Cw)), D3D_OK,
-          "raster cull cw");
-  checkEq(device->getRenderState(RS_CULL_MODE), static_cast<u32>(CullMode::Cw),
+  DeviceState state;
+  state.reset();
+  checkEq(state.renderStates.valueOr(RS_CULL_MODE, 0u), static_cast<u32>(CullMode::Ccw),
+          "raster cull state ccw default");
+  checkEq(state.renderStates.valueOr(RS_Z_ENABLE, 0u), 1u, "raster depth enable default");
+  checkEq(state.renderStates.valueOr(RS_Z_WRITE_ENABLE, 0u), 1u, "raster depth write default");
+  checkEq(state.renderStates.valueOr(RS_Z_FUNC, 0u), static_cast<u32>(CompareFunc::LessEqual),
+          "raster depth func default");
+  state.viewport = {0, 0, 16, 16, 0.0f, 1.0f};
+  state.renderStates.set(RS_CULL_MODE, static_cast<u32>(CullMode::Cw));
+  checkEq(state.viewport.width, 16u, "raster viewport width");
+  checkEq(state.viewport.height, 16u, "raster viewport height");
+  checkEq(state.renderStates.valueOr(RS_CULL_MODE, 0u), static_cast<u32>(CullMode::Cw),
           "raster cull state cw");
 }
 

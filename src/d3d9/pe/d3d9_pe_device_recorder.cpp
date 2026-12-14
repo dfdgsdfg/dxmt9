@@ -1393,7 +1393,7 @@ HRESULT D3D9DeviceImpl::drainOversizedPendingStateAsApplyStateRecords() {
   dxmt9::d3d9::pe::PeDrawParams tailParams{};
   tailParams.recordType = D9C_COMMAND_RECORD_APPLY_STATE;
   recorderState_.peSparsePayloads = dxmt9::d3d9::pe::PeDrawPayloads{};
-  const bool tailBuilt = buildSparseStateForRecord(tailParams, false);
+  const bool tailBuilt = buildSparseStateForRecord(tailParams);
   if (!tailBuilt) {
     // Truly should never happen -- the four cappable collections are now
     // empty. Defensive: log + return failure rather than silently leaving

@@ -168,7 +168,7 @@ void sparsePlanSourceRequiresFreshMatchingAuthority() {
   check(guard.withCapability(owner, epoch,
                              [&](const auto& access) noexcept {
                                return pe::buildSparseStatePlan(access, shadow, constants, bindings,
-                                                               {}, params, false, false, plan);
+                                                               {}, params, false, plan);
                              }),
         "source test plan prepares under its owner");
   check(guard.withCapability(owner, epoch,
@@ -209,7 +209,7 @@ void sparsePlanSourceRequiresFreshMatchingAuthority() {
   check(guard.withCapability(owner, epoch,
                              [&](const auto& access) noexcept {
                                return pe::buildSparseStatePlan(access, shadow, constants, bindings,
-                                                               {}, params, false, false, plan) &&
+                                                               {}, params, false, plan) &&
                                       plan.source(access) != nullptr;
                              }),
         "rebuilding under fresh authority restores source access");
@@ -249,7 +249,7 @@ void sparsePlanGroupedBorrowMatchesIndependentDomain() {
                                   [&](const auto& access) noexcept {
                                     return pe::buildSparseStatePlan(access, shadow, constants,
                                                                     bindings, {}, params, false,
-                                                                    false, plan);
+                                                                    plan);
                                   }),
         "grouped borrow test prepares through the production plan");
   const IndependentDomain reference{
@@ -351,7 +351,7 @@ void sparsePlanGroupedBorrowMatchesIndependentDomain() {
             owner, epoch,
             [&](const auto& access) noexcept {
               return pe::buildSparseStatePlan(access, shadow, constants, bindings, {}, params,
-                                              false, false, plan) &&
+                                              false, plan) &&
                      plan.withQualifiedSources(
                          access,
                          [&](const pe::SparseStatePlan::QualifiedSources& sources) noexcept {
@@ -367,21 +367,23 @@ void sparsePlanGroupedBorrowMatchesIndependentDomain() {
   // zero-record check. The build guard must revoke every old source view.
   int invalidTexture = 0;
   bindings.textures[0].object = &invalidTexture;
+  shadow.writer().pendingTextureMask() = 1u;
   check(ownerGuard.withCapability(
             owner, epoch,
             [&](const auto& access) noexcept {
               return !pe::buildSparseStatePlan(access, shadow, constants, bindings, {}, params,
-                                               true, false, plan) &&
+                                               false, plan) &&
                      plan.source(access) == nullptr &&
                      !plan.withQualifiedSources(access, [](const auto&) noexcept {});
             }),
         "post-bind build failure revokes the complete previous source set");
   bindings.textures[0] = {};
+  shadow.writer().pendingTextureMask() = 0u;
   check(ownerGuard.withCapability(owner, epoch,
                                   [&](const auto& access) noexcept {
                                     return pe::buildSparseStatePlan(access, shadow, constants,
                                                                     bindings, {}, params, false,
-                                                                    false, plan);
+                                                                    plan);
                                   }),
         "post-bind failure retries through fresh production qualification");
 }
@@ -645,89 +647,6 @@ void oversizedScalarProjectionConservesTokensAcrossBatches() {
   check(pending.empty(), "oversized scalar batches conserve pending state");
 }
 
-void fullSnapshotScalarSettlementRoutes() {
-  const std::array<std::uint32_t, 5> recordTypes = {
-      D9C_COMMAND_RECORD_DRAW_PRIMITIVE,    D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE,
-      D9C_COMMAND_RECORD_DRAW_PRIMITIVE_UP, D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE_UP,
-      D9C_COMMAND_RECORD_APPLY_STATE,
-  };
-  for (const std::uint32_t recordType : recordTypes) {
-    PeHotStateShadow shadow{};
-    PeConstShadowBlock constants{};
-    const auto cleanKey = renderStateSlotKey(3u);
-    const auto pendingKey = renderStateSlotKey(7u);
-    shadow.writer().renderStateShadowTyped().set(cleanKey, 30u);
-    shadow.writer().renderStateShadowTyped().set(pendingKey, 70u);
-    shadow.writer().pendingRenderStatesTyped().set(pendingKey, 70u);
-
-    pe::PeBindingView bindings{};
-    pe::PeDrawPayloads payloads{};
-    pe::PeDrawParams params{};
-    params.recordType = recordType;
-    params.primitiveType = 4u;
-    params.primitiveCount = 1u;
-    pe::PeSparseScratch scratch{};
-    pe::SparseStateInput state{};
-    D9CCommandChunkWireDrawHeader header{};
-    check(pe::buildSparseState(shadow, constants, bindings, payloads, params,
-                               /*forceFullSnapshot=*/true,
-                               /*inlineConstDelta=*/false, scratch, header, state),
-          "full snapshot route builds");
-    check(state.fullSnapshot && state.renderStates.size() == 2u,
-          "full snapshot route carries effective disposition and clean row");
-
-    const auto accepted = pe::settleRecorderAppend({
-        .phase = pe::AppendSettlement::Prepared,
-        .appendSucceeded = true,
-    });
-    check(pe::acceptPreparedSparseState(shadow, constants, state, accepted),
-          "full snapshot route settles");
-    check(shadow.pendingRenderStatesTyped().empty(),
-          "full snapshot route consumes represented pending row exactly once");
-  }
-
-  PeHotStateShadow shadow{};
-  PeConstShadowBlock constants{};
-  const auto cleanKey = renderStateSlotKey(3u);
-  const auto unrepresentedKey = renderStateSlotKey(9u);
-  shadow.writer().renderStateShadowTyped().set(cleanKey, 30u);
-  shadow.writer().renderStateShadowTyped().set(unrepresentedKey, 90u);
-  shadow.writer().pendingRenderStatesTyped().set(unrepresentedKey, 90u);
-  std::array<D9CCommandChunkWireRenderState, 1> cleanOnly = {{
-      {.state = 3u, .value = 30u},
-  }};
-  pe::SparseStateInput cleanOnlyState{};
-  cleanOnlyState.fullSnapshot = true;
-  cleanOnlyState.renderStates = cleanOnly;
-  const auto accepted = pe::settleRecorderAppend({
-      .phase = pe::AppendSettlement::Prepared,
-      .appendSucceeded = true,
-  });
-  check(pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState, accepted),
-        "clean-only snapshot projection settles");
-  check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey),
-        "unrepresented pending row is preserved");
-
-  check(!pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState,
-                                       pe::settleRecorderAppend({
-                                           .phase = pe::AppendSettlement::Prepared,
-                                           .appendSucceeded = false,
-                                       })),
-        "failed full snapshot settlement rejects");
-  check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey),
-        "failed full snapshot settlement preserves retry state");
-
-  check(!pe::acceptPreparedSparseState(shadow, constants, cleanOnlyState,
-                                       pe::settleRecorderAppend({
-                                           .phase = pe::AppendSettlement::Prepared,
-                                           .appendSucceeded = false,
-                                           .explicitDiscard = true,
-                                       })),
-        "discarded full snapshot settlement rejects");
-  check(shadow.pendingRenderStatesTyped().contains(unrepresentedKey),
-        "discarded full snapshot settlement preserves semantic state");
-}
-
 void candidateStreamMaskAndSchemaLookupMatchFullScan() {
   pe::PeBindingView bindings{};
   int d0 = 0, d2 = 0, d5 = 0;
@@ -790,7 +709,6 @@ int main() {
     acceptedScalarProjectionConsumesExactValues();
     scalarProjectionRejectsDuplicateAndOrderMismatchAtomically();
     oversizedScalarProjectionConservesTokensAcrossBatches();
-    fullSnapshotScalarSettlementRoutes();
     candidateStreamMaskAndSchemaLookupMatchFullScan();
   } catch (const TestFailure& failure) {
     std::cerr << "pe_producer_views_spec FAILED: " << failure.what() << "\n";

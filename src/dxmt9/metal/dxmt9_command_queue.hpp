@@ -139,7 +139,7 @@ public:
   void uploadTextureLevel(core::TextureHandle handle, std::uint32_t level, std::uint32_t width,
                           std::uint32_t height, std::uint32_t depth, std::uint32_t pitch,
                           std::uint32_t slicePitch, std::span<const std::uint8_t> bytes);
-  bool supportsManagedTextureMirrorRelease() const noexcept { return pool_.hasUnifiedMemory(); }
+  bool supportsManagedTextureMirrorRelease() const noexcept { return true; }
   bool readbackManagedTextureLevel(core::TextureHandle handle, std::uint32_t level,
                                    std::uint32_t width, std::uint32_t height, std::uint32_t depth,
                                    std::uint32_t pitch, std::uint32_t slicePitch,

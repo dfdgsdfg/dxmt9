@@ -209,7 +209,6 @@ struct SparseStatePlan {
   struct SourceFacts {
     PeDrawParams draw{};
     bool prepared = false;
-    bool fullSnapshot = false;
     // Producer-selected record contents, not a cache of mutable Live Dirty.
     bool hasConstantRanges = false;
     PeHotStateShadow::PendingDeltaView pendingDelta{};
@@ -243,7 +242,7 @@ struct SparseStatePlan {
   };
 
   // Presence uses existing metadata padding in native and both PE layouts.
-  static_assert(offsetof(SourceFacts, hasConstantRanges) == 42u);
+  static_assert(offsetof(SourceFacts, hasConstantRanges) == 41u);
   static_assert(offsetof(SourceFacts, pendingDelta) == 48u);
   static_assert(sizeof(SourceFacts) == (sizeof(void*) == 8u ? 304u : 240u));
 
@@ -397,7 +396,7 @@ private:
 
   friend bool buildSparseStatePlan(const RecorderLockCapability&, const PeHotStateShadow&,
                                    PeConstShadowBlock&, const PeBindingView&, const PeDrawPayloads&,
-                                   const PeDrawParams&, bool, bool, SparseStatePlan&) noexcept;
+                                   const PeDrawParams&, bool, SparseStatePlan&) noexcept;
   friend bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability&,
                                                   const PeChunkContext&, SparseStatePlan&) noexcept;
   template <typename Retention>

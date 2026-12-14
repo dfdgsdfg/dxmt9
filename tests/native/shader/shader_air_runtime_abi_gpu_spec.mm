@@ -790,9 +790,9 @@ void testRealPipelineCacheDualBackend(id<MTLDevice> dev) {
   // Debug check: why did keyAir not take AIR path in PipelineCache?
   {
     const auto vsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
     const auto fsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
     optimizeSsaIr(vsIr);
@@ -1136,9 +1136,9 @@ void testShadowRuntimeMslParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
             dxmt9::translator::makeTranslatedFragmentSource(ctx.pixelShader, ctx).value();
 
         const auto vsDec =
-            dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+            dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
         const auto fsDec =
-            dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+            dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
         IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
         IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
         optimizeSsaIr(vsIr);
@@ -1329,9 +1329,9 @@ void testUnifiedMslVsDirectAirRuntimeAbiParity(id<MTLDevice> dev, id<MTLCommandQ
     ctx.textures[0] = true;
 
     const auto vsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
     const auto fsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
     optimizeSsaIr(vsIr);
@@ -1463,9 +1463,9 @@ void testDirectAirBankedFloatAndCompactIntParity(id<MTLDevice> dev) {
   ctx.vertexDecl.elements = {{0u, 0u, 2u /* FLOAT3 */, 0u, 0u /* POSITION */, 0u}};
 
   const auto vsDec =
-      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
   const auto psDec =
-      dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule psIr = lowerD3dbcToSsaIr(psDec);
   optimizeSsaIr(vsIr);
@@ -1576,9 +1576,9 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
     ctx.fusedTileLogicalSlots[0] = 0u;
 
     auto vsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
     auto psDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule psIr = lowerD3dbcToSsaIr(psDec);
     optimizeSsaIr(vsIr);
@@ -1705,9 +1705,9 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
       };
 
       auto vsDec =
-          dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+          dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
       auto psDec =
-          dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+          dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
       IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
       IrModule psIr = lowerD3dbcToSsaIr(psDec);
       optimizeSsaIr(vsIr);
@@ -1833,9 +1833,9 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
     ctx.vsOutLayout.texcoordMask = 0u;  // VS writes NO texcoords!
     ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}};
     auto vsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
     auto psDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule psIr = lowerD3dbcToSsaIr(psDec);
     optimizeSsaIr(vsIr);
@@ -1885,9 +1885,9 @@ void testExpandedDirectAirSubpassFusionRawBufferPullAndUdec3(id<MTLDevice> dev,
     ctx.vsOutLayout.color = true;
     ctx.vertexDecl.elements = {{0u, 0u, 3u, 0u, 0u, 0u}};  // ONLY position v0!
     auto vsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
     auto psDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule psIr = lowerD3dbcToSsaIr(psDec);
     optimizeSsaIr(vsIr);
@@ -1996,8 +1996,10 @@ void testDirectAirFp16AndStageCacheReuse(id<MTLDevice> dev, id<MTLCommandQueue> 
   ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
       1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
 
-  auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-  auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  auto vsDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
+  auto psDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule psIr = lowerD3dbcToSsaIr(psDec);
   optimizeSsaIr(vsIr);
@@ -2177,8 +2179,10 @@ void testHardwareShadowCompareDirectAirAndMslParity(id<MTLDevice> dev, id<MTLCom
   ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
       1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
 
-  auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-  auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  auto vsDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
+  auto psDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule psIr = lowerD3dbcToSsaIr(psDec);
   optimizeSsaIr(vsIr);
@@ -2431,8 +2435,10 @@ void testRcpZeroDynamicRepLoopParity(id<MTLDevice> dev, id<MTLCommandQueue> q) {
   ctx.vertexDescriptor.layouts[0] = dxmt9::shaders::VertexBufferLayoutDesc{
       1u, dxmt9::shaders::kVertexStepPerVertex, sizeof(Vertex), 1u};
 
-  auto vsDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
-  auto psDec = dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+  auto vsDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
+  auto psDec =
+      dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
   IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
   IrModule psIr = lowerD3dbcToSsaIr(psDec);
   optimizeSsaIr(vsIr);

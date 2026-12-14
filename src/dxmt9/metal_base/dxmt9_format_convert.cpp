@@ -394,26 +394,17 @@ FormatMetalPolicy toFormatMetalPolicy(const TextureDesc& desc, const core::Backe
                              suppressX8RenderTargetPixelFormatViewEnabled());
 }
 
-ResourceOptions toResourceOptions(Pool pool, u32 usage, bool hasUnifiedMemory) {
-  // R-BACK-5.7: Pool/Usage → Metal storage mode.
+ResourceOptions toResourceOptions(Pool pool, u32 usage) {
+  // R-BACK-5.7: Pool/Usage → Metal storage mode on Apple Silicon UMA.
   //
-  //   D3D9 pool       Usage             Apple Silicon (UM)   Discrete
-  //   ─────────       ─────             ──────────────────   ────────────
-  //   SYSTEMMEM/SCRATCH any              Shared (host slab)   Shared (host slab)
-  //   MANAGED         any                Shared (no staging)  Managed (staging)
-  //   DEFAULT         DYNAMIC            Shared (rename ring) Shared (rename ring)
-  //   DEFAULT         RT/DS / other      Private              Private
-  //
-  // SystemMem/Scratch upload-side allocations stay Shared (the actual
-  // backing is host malloc; only a shared upload buffer reaches the GPU).
-  // The `hasUnifiedMemory` branch is intentionally only on MANAGED — the
-  // other rows are identical between unified and discrete paths.
-  if (pool == Pool::SystemMem || pool == Pool::Scratch) {
+  //   D3D9 pool         Usage          Metal 4 (Apple Silicon UMA)
+  //   ─────────         ─────          ───────────────────────────
+  //   SYSTEMMEM/SCRATCH any            Shared (host slab)
+  //   MANAGED           any            Shared (no staging)
+  //   DEFAULT           DYNAMIC        Shared (rename ring)
+  //   DEFAULT           RT/DS / other  Private
+  if (pool == Pool::SystemMem || pool == Pool::Scratch || pool == Pool::Managed) {
     return ResourceOptions::StorageModeShared;
-  }
-  if (pool == Pool::Managed) {
-    return hasUnifiedMemory ? ResourceOptions::StorageModeShared
-                            : ResourceOptions::StorageModeManaged;
   }
   return (usage & UsageDynamic) != 0 ? ResourceOptions::StorageModeShared
                                      : ResourceOptions::StorageModePrivate;

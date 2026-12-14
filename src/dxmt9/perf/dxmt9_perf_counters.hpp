@@ -188,8 +188,6 @@ void countD3D9TextureLockRect(std::uint64_t coreNanoseconds, std::uint64_t shado
 // render targets) — that is a separate storage class outside the scope of
 // this task and remains uninstrumented.
 void countTextureLockDiscardFillCpuTime(std::uint64_t nanoseconds, std::uint64_t bytes);
-// R-BACK-5.7. Bumps only on the discrete (non-unified-memory) blit path.
-void countManagedTextureUploadBlit(std::uint64_t bytes);
 // Zero-copy UMA shared upload ring observability counters.
 void noteUmaRingActive(bool active);
 void countUmaRingBufZeroCopyHit();
@@ -215,9 +213,9 @@ void countSurfaceLockShadowPoolEviction();
 // R-BACK-13.* — Tile-Shader FFP counters.
 // R-BACK-12.22~12.26 — Stage 2 Argbuf hybrid counters.
 // D3DBC bytecode safe-rejection counters. The shader decoder
-// (translateD3DBytecodeToSpirv) treats malformed bytecode as input,
+// (translateD3DBytecodeToShaderIR) treats malformed bytecode as input,
 // not as an internal invariant violation: it returns an empty
-// SpirvModule (which makes the upper translator emit a benign fallback
+// ShaderIR (which makes the upper translator emit a benign fallback
 // MSL stub) and bumps one of the buckets below so a regression in a
 // real workload surfaces in the `[dxmt9-perf]` line. Hot path stays
 // allocation-free; logging is gated at trace level.

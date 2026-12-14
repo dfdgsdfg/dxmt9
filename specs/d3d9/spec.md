@@ -426,9 +426,9 @@ lookup still validates the exact register counts and bytes before reuse.
 No D3D9 COM objects are referenced across the bridge - only opaque backend handles.
 `fixture::DrawDesc` is retained for tests/offline transforms only and is not a
 production backend input.
-SWVP fallback draw helpers may explicitly request a self-contained snapshot record
-via the internal `forceFullSnapshot` parameter; ordinary draws always emit compact
-deltas with inline or 1-hop UMA constant updates.
+SWVP fallback draw helpers override only the temporary vertex-input and shader
+bindings via `appendDraw*UPRecordWithFvf`; draws emit compact deltas with inline
+or 1-hop UMA constant updates.
 
 Ordinary `DrawIndexedPrimitive` records remain indexed through the default
 production path. The backend should issue direct indexed draws using the bound

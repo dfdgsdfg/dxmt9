@@ -18,7 +18,7 @@ namespace {
 std::expected<std::string, std::string> translateViaUnifiedPipeline(
     const ::dxmt9::core::ShaderRef& shader, bool vertex,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
-  const auto dec = detail_::translateD3DBytecodeToSpirv(shader, vertex, context);
+  const auto dec = detail_::translateD3DBytecodeToShaderIR(shader, vertex, context);
   ir::IrModule ir;
   if (dec.instructions.empty()) {
     ir.stage = vertex ? d3d9bc::D3DShaderStage::Vertex : d3d9bc::D3DShaderStage::Pixel;
@@ -41,7 +41,7 @@ std::expected<std::string, std::string> translateViaUnifiedPipeline(
 }  // namespace
 
 std::expected<std::string, std::string> emitTranslatedMslFromOptimizedIr(
-    ir::IrModule ir, const d3d9bc::SpirvModule& dec, bool vertex,
+    ir::IrModule ir, const d3d9bc::ShaderIR& dec, bool vertex,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
   (void)vertex;
   ir::lowerRuntimeAbi(ir, &dec, context);
@@ -63,13 +63,13 @@ std::expected<std::string, std::string> makeTranslatedFragmentSource(
 ::dxmt9::shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
     const ::dxmt9::core::ShaderRef& shader,
     const ::dxmt9::drawshader::ShaderSourceContext& context) {
-  const auto dec = detail_::translateD3DBytecodeToSpirv(shader, /*vertex=*/false, context);
+  const auto dec = detail_::translateD3DBytecodeToShaderIR(shader, /*vertex=*/false, context);
   return collectTranslatedFragmentVaryingLiveness(dec,
                                                   context.fogActive && !context.stripFogForDebug);
 }
 
 ::dxmt9::shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
-    const ::dxmt9::d3d9bc::SpirvModule& module, bool includeFogTail) {
+    const ::dxmt9::d3d9bc::ShaderIR& module, bool includeFogTail) {
   ir::IrModule ir = ir::lowerD3dbcToSsaIr(module);
   ir::optimizeSsaIr(ir);
   return ir::collectIrFragmentVaryingLiveness(ir, includeFogTail);

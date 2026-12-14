@@ -233,8 +233,6 @@ constexpr CounterEntry kCounterTable[] = {
     {"uniform_vs_consts_bytes", CounterEntry::UnsignedCount{&Counters::uniformVsConstsBytes}},
     {"uniform_ps_consts_calls", CounterEntry::UnsignedCount{&Counters::uniformPsConstsCalls}},
     {"uniform_ps_consts_bytes", CounterEntry::UnsignedCount{&Counters::uniformPsConstsBytes}},
-    {"managed_texture_upload_blit_count", CounterEntry::UnsignedCount{&Counters::managedTextureUploadBlitCount}},
-    {"managed_texture_upload_blit_bytes", CounterEntry::UnsignedCount{&Counters::managedTextureUploadBlitBytes}},
     {"uma_ring_active", CounterEntry::UnsignedCount{&Counters::umaRingActive}},
     {"uma_ring_buf_zero_copy_hits", CounterEntry::UnsignedCount{&Counters::umaRingBufZeroCopyHits}},
     {"uma_ring_buf_copy_fallbacks", CounterEntry::UnsignedCount{&Counters::umaRingBufCopyFallbacks}},

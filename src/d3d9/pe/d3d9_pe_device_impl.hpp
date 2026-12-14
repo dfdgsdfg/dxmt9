@@ -776,7 +776,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   // Value-owned sparse producer shared by ordinary draws, oversized batches,
   // SWVP overrides.
   bool buildSparseStateForRecord(const dxmt9::d3d9::pe::PeDrawParams& params,
-                                 bool forceFullSnapshot = false, bool inlineConstDelta = false);
+                                 bool inlineConstDelta = false);
   bool buildSparseStatePlanForRecord(const dxmt9::d3d9::pe::RecorderLockCapability& access,
                                      const dxmt9::d3d9::pe::PeDrawParams& params,
                                      bool inlineConstDelta = false);
@@ -1060,18 +1060,19 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
 
   HRESULT appendDrawPrimitiveUPRecordWithFvf(D3DPRIMITIVETYPE type, UINT count, const void* data,
                                              UINT stride, bool overrideFvf, DWORD packetFvf,
-                                             bool overrideVertexShaderNull = false,
-                                             bool forceFullSnapshot = false);
+                                             bool overrideVertexShaderNull = false);
 
   HRESULT appendDrawIndexedPrimitiveUPRecord(D3DPRIMITIVETYPE type, UINT minVertex,
                                              UINT numVertices, UINT count, const void* indexData,
                                              D3DFORMAT indexFormat, const void* vertexData,
                                              UINT stride);
 
-  HRESULT appendDrawIndexedPrimitiveUPRecordWithFvf(
-      D3DPRIMITIVETYPE type, UINT minVertex, UINT numVertices, UINT count, const void* indexData,
-      D3DFORMAT indexFormat, const void* vertexData, UINT stride, bool overrideFvf, DWORD packetFvf,
-      bool overrideVertexShaderNull = false, bool forceFullSnapshot = false);
+  HRESULT appendDrawIndexedPrimitiveUPRecordWithFvf(D3DPRIMITIVETYPE type, UINT minVertex,
+                                                    UINT numVertices, UINT count,
+                                                    const void* indexData, D3DFORMAT indexFormat,
+                                                    const void* vertexData, UINT stride,
+                                                    bool overrideFvf, DWORD packetFvf,
+                                                    bool overrideVertexShaderNull = false);
 
   HRESULT flushPeRecorder(
       PeRecorderFlushReason reason = PeRecorderFlushReason::Barrier,
@@ -1952,7 +1953,7 @@ public:
       if (swvpPrimitiveCount != 0u && !swvpDraw.vertices.empty()) {
         hr = appendDrawPrimitiveUPRecordWithFvf(swvpDraw.primitiveType, swvpPrimitiveCount,
                                                 swvpDraw.vertices.data(), swvpDraw.stride, true,
-                                                swvpDraw.fvf, swvpDraw.bypassVertexShader, true);
+                                                swvpDraw.fvf, swvpDraw.bypassVertexShader);
         appendedDraw = SUCCEEDED(hr);
       }
     } else if (hr == S_FALSE) {
@@ -2050,7 +2051,7 @@ public:
         hr = appendDrawIndexedPrimitiveUPRecordWithFvf(
             swvpDraw.primitiveType, 0, swvpNumVertices, swvpPrimitiveCount, swvpIndices.data(),
             swvpIndexFormat, swvpDraw.vertices.data(), swvpDraw.stride, true, swvpDraw.fvf,
-            swvpDraw.bypassVertexShader, true);
+            swvpDraw.bypassVertexShader);
         appendedDraw = SUCCEEDED(hr);
       }
     } else if (hr == S_FALSE) {

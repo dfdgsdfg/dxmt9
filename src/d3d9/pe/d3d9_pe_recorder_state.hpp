@@ -121,14 +121,14 @@ struct PeRecorderState {
 // phase/checkpoint state replaces the former split local observers.
 // (Includes inline alignas(16) ConstShadow storage for zero-heap SSE2 writes.)
 #if defined(_WIN64)
-static_assert(sizeof(PeRecorderState) == 17320u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 17496u);
+static_assert(sizeof(PeRecorderState) == 17312u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 17488u);
 #elif defined(_WIN32)
 static_assert(sizeof(PeRecorderState) == 16656u + sizeof(PeRecorderChunkTransaction));
 static_assert(sizeof(PeRecorderState) == 16776u);
 #else
-static_assert(sizeof(PeRecorderState) == 17344u + sizeof(PeRecorderChunkTransaction));
-static_assert(sizeof(PeRecorderState) == 17520u);
+static_assert(sizeof(PeRecorderState) == 17336u + sizeof(PeRecorderChunkTransaction));
+static_assert(sizeof(PeRecorderState) == 17512u);
 #endif
 
 }  // namespace dxmt9::d3d9::pe

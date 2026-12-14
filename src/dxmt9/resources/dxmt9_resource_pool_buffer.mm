@@ -757,9 +757,6 @@ bool Pool::acquireDirectManagedUmaLock(metal_base::MtlDeviceRef device, u64 hand
                                        u64 size, bool readOnly, u64 completedSeqId,
                                        DirectManagedUmaLockResult& out) {
   out = {};
-  if (!hasUnifiedMemory_) {
-    return false;
-  }
   if (readOnly) {
     bufferArena_.inspect(handleValue, [&](const BufferRecord& record) {
       if (!record.isManagedVersioned || record.renameRing.empty() ||
@@ -1045,7 +1042,7 @@ bool Pool::enableDirectDynamicBufferRing(metal_base::MtlDeviceRef device, u64 ha
       return;
     }
     const MTLResourceOptions opts = static_cast<MTLResourceOptions>(convert::toResourceOptions(
-                                        record.desc.pool, record.desc.usage, true)) |
+                                        record.desc.pool, record.desc.usage)) |
                                     MTLResourceHazardTrackingModeUntracked;
     const auto packedLayout = computePackedDirectRingLayout(record.desc.size, requestedSlabs);
     if (packedLayout.packed) {

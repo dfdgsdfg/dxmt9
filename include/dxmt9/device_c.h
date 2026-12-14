@@ -363,16 +363,7 @@ enum {
  * delta is empty or repeats the same base delta. A delta-empty packet
  * means the effective state is unchanged from the prior draw; a
  * repeated base delta is idempotent against the run base. The delta
- * encoding is load-bearing for this optimization.
- *
- * Full-snapshot mode (DXMT9_PE_DRAW_FULL_SNAPSHOT=1, Phase 16) is a
- * DEBUG / STRESS knob — not the canonical wire form. When set, every
- * field is forced valid + populated from the PE shadow, making each
- * packet self-contained; every texture/stream mask bit is set and unbound
- * slots carry null handles so a snapshot also performs unbinds. This costs
- * wire bandwidth + disables run-coalescing. Use for: stress testing, debugging out-of-order
- * replay, environments where importer statelessness matters more
- * than wire efficiency. */
+ * encoding is load-bearing for this optimization. */
 
 /* Per-record handle ranges. The PE recorder derives the deduplicated set of
  * direct, non-null references encoded by each command payload and appends it
@@ -409,7 +400,6 @@ enum {
 #define D9C_COMMAND_CHUNK_WIRE_DRAW_HEADER_SIZE 56u
 #define D9C_COMMAND_CHUNK_NULL_HANDLE_INDEX 0xffffffffu
 #define D9C_COMMAND_CHUNK_RECORD_FLAG_NONE 0u
-#define D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT 0x00000001u
 #define D9C_COMMAND_CHUNK_DEFAULT_WIRE_VERSION 2u
 #define D9C_COMMAND_CHUNK_MAX_TOTAL_WIRE_BYTES (32u * 1024u * 1024u)
 

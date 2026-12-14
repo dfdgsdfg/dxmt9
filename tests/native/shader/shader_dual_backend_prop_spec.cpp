@@ -399,9 +399,9 @@ void testRandomizedRuntimeAbiPropertyMatrix() {
     ctx.isPointPrimitive = (rng() & 16384u) != 0u;
 
     const auto vsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.vertexShader, true, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.vertexShader, true, ctx);
     const auto fsDec =
-        dxmt9::translator::detail_::translateD3DBytecodeToSpirv(ctx.pixelShader, false, ctx);
+        dxmt9::translator::detail_::translateD3DBytecodeToShaderIR(ctx.pixelShader, false, ctx);
     IrModule vsIr = lowerD3dbcToSsaIr(vsDec);
     IrModule fsIr = lowerD3dbcToSsaIr(fsDec);
     optimizeSsaIr(vsIr);

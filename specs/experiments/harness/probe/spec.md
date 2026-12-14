@@ -346,7 +346,7 @@ re-deriving each row's semantics, which already live in
 | `--min-free-mb` | Free-space preflight threshold (§3 steps 3/6); gputrace runs below the recommended minimum need `DXMT9_3DMARK05_ALLOW_LOW_TRACE_FREE_MB=1`. |
 | `--dry-run` | Preflight preview only; `exit 0` before any `mkdir`/launch (§3, R-HARN-PROBE-2.2). |
 | `--encoder-breakdown-seq[-range]` / `--encoder-breakdown-all-frames` / `--no-encoder-breakdown` | `DXMT9_PERF_ENCODER_BREAKDOWN[_SEQ[_MIN/MAX]]`; scopes or disables per-encoder log detail. |
-| `--pe-recorder-stats` / `--pe-recorder-chunk-log` / `--pe-draw-full-snapshot` / `--pe-chunk-max-records` / `--pe-chunk-max-bytes` | `DXMT9_PE_RECORDER_STATS`/`_CHUNK_LOG`/`_DRAW_FULL_SNAPSHOT`/`_CHUNK_MAX_RECORDS`/`_CHUNK_MAX_BYTES`. |
+| `--pe-recorder-stats` / `--pe-recorder-chunk-log` / `--pe-chunk-max-records` / `--pe-chunk-max-bytes` | `DXMT9_PE_RECORDER_STATS`/`_CHUNK_LOG`/`_CHUNK_MAX_RECORDS`/`_CHUNK_MAX_BYTES`. |
 | `--dxmt-log-level` | `DXMT9_LOG_LEVEL` for the wrapped run. |
 | `--dump-shaders` | `DXMT9_DUMP_SHADER_DIR`/`_BYTECODE_DIR`; writes `analysis/shaders/{msl,bytecode}/`. |
 | `--dump-indexed-geometry[-cbufs/-max-draws/-vs/-ps/-texture0*]` | `DXMT9_DUMP_INDEXED_GEOMETRY_*`; writes `analysis/geometry/*.{bin,meta}` (§5). |

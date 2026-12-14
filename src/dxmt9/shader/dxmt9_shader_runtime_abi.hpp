@@ -7,7 +7,7 @@
 #include "dxmt9_shader_ssa_ir.hpp"
 
 namespace dxmt9::d3d9bc {
-struct SpirvModule;
+struct ShaderIR;
 }
 
 namespace dxmt9::drawshader {
@@ -21,7 +21,7 @@ namespace dxmt9::ir {
 // fog/alpha-test tails, FETCH4, X8 alpha=1, sampledDepth, SamplerLodBias,
 // unbound texture fallback, VSOut trimming, and debug overrides) directly into
 // `mod` and populate `mod.abiContract`.
-void lowerRuntimeAbi(IrModule& mod, const d3d9bc::SpirvModule* decodedForLayout,
+void lowerRuntimeAbi(IrModule& mod, const d3d9bc::ShaderIR* decodedForLayout,
                      const drawshader::ShaderSourceContext& ctx);
 
 // Collect conservative VSOut varying liveness from a fragment IrModule

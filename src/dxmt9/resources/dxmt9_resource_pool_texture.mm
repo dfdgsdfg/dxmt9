@@ -66,7 +66,7 @@ bool shouldTraceResourceHandle(core::Handle handle) {
 }
 
 void traceTextureCreate(core::TextureHandle handle, const core::TextureDesc& desc,
-                        bool hasMetalTexture, bool needsStagingBlit, bool isManagedDiscrete) {
+                        bool hasMetalTexture, bool needsStagingBlit) {
   if (!shouldTraceResourceHandle(handle)) {
     return;
   }
@@ -76,8 +76,7 @@ void traceTextureCreate(core::TextureHandle handle, const core::TextureDesc& des
       << " levels=" << desc.levels << " usage=0x" << std::hex << static_cast<u32>(desc.usage)
       << std::dec << " fmt=" << static_cast<u32>(desc.format)
       << " pool=" << static_cast<u32>(desc.pool) << " type=" << static_cast<u32>(desc.type)
-      << " metal=" << (hasMetalTexture ? 1 : 0) << " staging_blit=" << (needsStagingBlit ? 1 : 0)
-      << " managed_discrete=" << (isManagedDiscrete ? 1 : 0);
+      << " metal=" << (hasMetalTexture ? 1 : 0) << " staging_blit=" << (needsStagingBlit ? 1 : 0);
   core::metalqueue::emitTextureTraceLine(out.str());
 }
 
@@ -143,11 +142,9 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
     info.mipmap_level_count = record.physicalMipLevels;
     info.sample_count = 1;
     info.array_length = 1;
-    // R-BACK-5.7: select storage mode from the cached unified-memory
-    // probe. On Apple Silicon, MANAGED collapses to Shared (no staging);
-    // on discrete, MANAGED becomes Managed (staging blit is wired up
-    // below). Selection is one-shot at create time.
-    const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
+    // R-BACK-5.7: On Metal 4 Apple Silicon UMA, MANAGED collapses directly to
+    // Shared with no discrete staging copy.
+    const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage);
     info.options =
         desc.shared ? baseStorage
                     : static_cast<metal_base::ResourceOptions>(
@@ -158,9 +155,7 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
     // tiny in absolute terms — well under the 64 KB threshold either
     // way), giving a portable upper bound for the per-mip-0 footprint
     // without consulting Metal. classifyTexture rejects RT/DS, Dynamic,
-    // and footprints above kHeapEligibilityFootprintBytes; on a
-    // discrete-memory device the MANAGED branch is also rejected
-    // (Shared heap profile would mismatch).
+    // and footprints above kHeapEligibilityFootprintBytes.
     const auto bpp = core::bytesPerPixel(desc.format);
     const auto footprint =
         static_cast<std::uint64_t>(bpp) * static_cast<std::uint64_t>(info.width) *
@@ -203,16 +198,9 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
                     metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
                     metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
     }
-    // Both Private and Managed (discrete) reach the texture through a
-    // staging-blit upload path — for Private because the CPU cannot
-    // directly write to it, for Managed-discrete because we must pump
-    // bytes across the device-local-memory boundary once and have an
-    // observable counter (`countManagedTextureUploadBlit`) for the
-    // R-BACK-5.7 regression check (Apple Silicon must keep that counter
-    // at 0). Shared storage uses `replaceRegion` directly — no blit.
-    record.needsStagingBlit = (baseStorage == metal_base::ResourceOptions::StorageModePrivate) ||
-                              (baseStorage == metal_base::ResourceOptions::StorageModeManaged);
-    record.isManagedDiscrete = (baseStorage == metal_base::ResourceOptions::StorageModeManaged);
+    // Private textures reach the device via staging-blit upload; Shared
+    // textures (including MANAGED on Apple Silicon UMA) use direct writes.
+    record.needsStagingBlit = (baseStorage == metal_base::ResourceOptions::StorageModePrivate);
     record.gpuResourceId =
         metal_direct::textureGpuResourceId(metal_base::MtlTextureRef{record.texture.handle});
     record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
@@ -269,8 +257,7 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
     }
   }
   traceTextureCreate(handle, desc, stored && stored->texture,
-                     stored ? stored->needsStagingBlit : false,
-                     stored ? stored->isManagedDiscrete : false);
+                     stored ? stored->needsStagingBlit : false);
   return handle;
 }
 
@@ -280,7 +267,6 @@ bool Pool::exportSharedTexture(core::TextureHandle handle, SharedTextureBacking&
     out.shaderReadTexture = record.shaderReadTexture;
     out.srgbShaderReadTexture = record.srgbShaderReadTexture;
     out.needsStagingBlit = record.needsStagingBlit;
-    out.isManagedDiscrete = record.isManagedDiscrete;
   });
 }
 
@@ -296,7 +282,6 @@ core::TextureHandle Pool::importSharedTexture(const core::TextureDesc& desc,
   record.shaderReadTexture = backing.shaderReadTexture;
   record.srgbShaderReadTexture = backing.srgbShaderReadTexture;
   record.needsStagingBlit = backing.needsStagingBlit;
-  record.isManagedDiscrete = backing.isManagedDiscrete;
   record.gpuResourceId =
       metal_direct::textureGpuResourceId(metal_base::MtlTextureRef{record.texture.handle});
   record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
@@ -357,21 +342,17 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
     info.mipmap_level_count = 1;
     info.sample_count = sc;
     info.array_length = 1;
-    // Surfaces are RT/DS attachments; the storage mode is independent of
-    // pool/usage and effectively always Private on every device. The
-    // hasUnifiedMemory_ branch only matters for the MANAGED case which
-    // surfaces never carry, but we pass the flag for symmetry with the
-    // texture path so a future surface category change picks the right
-    // mode automatically.
-    const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
+    // Surfaces are RT/DS attachments; storage mode is always Private on
+    // Metal 4 Apple Silicon UMA.
+    const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage);
     info.options =
         desc.shared ? baseStorage
                     : static_cast<metal_base::ResourceOptions>(
                           baseStorage | metal_base::ResourceOptions::HazardTrackingModeUntracked);
     info.usage = formatPolicy.usage;
     const bool tbdrOpts = allowTbdrSurfaceOpts();
-    const bool eligibleMemoryless = tbdrOpts && hasUnifiedMemory_ && supportsApple3_ &&
-                                    desc.discardable && !desc.lockable && !desc.shared &&
+    const bool eligibleMemoryless = tbdrOpts && supportsApple3_ && desc.discardable &&
+                                    !desc.lockable && !desc.shared &&
                                     (desc.depthStencil || sc > 1u) &&
                                     baseStorage == metal_base::ResourceOptions::StorageModePrivate;
     if (eligibleMemoryless) {
@@ -735,7 +716,6 @@ Pool::InlineTextureUploadTarget Pool::inspectTextureForInlineUpload(core::Textur
     out.texture = rec.texture;
     out.lastUsedSeqId = rec.lastUsedSeqId;
     out.needsStagingBlit = rec.needsStagingBlit;
-    out.isManagedDiscrete = rec.isManagedDiscrete;
     out.isHeapBacked = rec.isHeapBacked;
     out.heap = rec.heap;
   });
@@ -764,7 +744,6 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
   core::TextureDesc desc{};
   metal_base::MtlTextureHandle textureRef{};
   bool needsStagingBlit = false;
-  bool isManagedDiscrete = false;
   bool isHeapBacked = false;
   metal_base::MtlHeapRef heap{};
   textureArena_.inspect(handle.value, [&](const TextureRecord& rec) {
@@ -773,7 +752,6 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
     desc = rec.desc;
     textureRef = rec.texture;
     needsStagingBlit = rec.needsStagingBlit;
-    isManagedDiscrete = rec.isManagedDiscrete;
     isHeapBacked = rec.isHeapBacked;
     heap = rec.heap;
   });
@@ -815,9 +793,6 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
     return result;
   }
 
-  if (isManagedDiscrete) {
-    perf::countManagedTextureUploadBlit(byteCount);
-  }
   id<MTLTexture> destMtlTex = metal_direct::mtlTexture(texture);
   metal_base::TextureDesc stagingInfo{};
   stagingInfo.type = desc.type == core::TextureType::Volume ? metal_base::TextureType::Type3D

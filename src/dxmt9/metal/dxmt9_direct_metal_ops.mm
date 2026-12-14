@@ -889,9 +889,6 @@ bool MetalDirectBackendOps::encodeInlineTextureUpload(core::TextureHandle handle
 
     if (elementBytes > 0u && rowCount > 0u && totalBytes > 0u &&
         totalBytes <= kMaxRingUploadBytes && minRowBytes <= pitch) {
-      if (target.isManagedDiscrete) {
-        perf::countManagedTextureUploadBlit(bytes.size());
-      }
       if (renderPassOpen_) {
         closeRenderPass();
       }

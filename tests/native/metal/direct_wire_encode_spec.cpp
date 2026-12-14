@@ -342,7 +342,7 @@ void sparseNoOpsAndTextureMask() {
   const std::array<core::Handle, 2> handles{core::Handle{17}, core::Handle{19}};
   auto apply = [&](Section value) {
     const auto payload = draw({std::move(value)});
-    require(state.applySparseSections(payload, std::span<const core::Handle>(handles), false));
+    require(state.applySparseSections(payload, std::span<const core::Handle>(handles)));
   };
   // Exhaust the A/B/A value grammar, checking the production sparse policy
   // rather than a separate model of its no-op and non-null-mask decisions.

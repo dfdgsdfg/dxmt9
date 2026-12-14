@@ -415,11 +415,6 @@ struct SparseConstantRangeInput {
 };
 
 struct SparseStateInput {
-  // This is producer metadata, not wire data.  It carries the effective
-  // disposition from state preparation through append and settlement so a
-  // full snapshot may project clean LiveShadow rows without inventing
-  // PendingDelta tokens.
-  bool fullSnapshot = false;
   std::span<const D9CCommandChunkWireRenderState> renderStates{};
   std::span<const SparseBindingInput<D9CCommandChunkWireTextureBinding>> textures{};
   std::span<const SparseBindingInput<D9CCommandChunkWireStreamBinding>> streams{};

@@ -482,13 +482,13 @@ void testSparseSectionRejects() {
                "duplicate section kinds reject");
 
   auto fullHeader = directDrawHeader();
-  fullHeader.flags = D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT;
+  fullHeader.flags = 0x1u;
   const RecordSpec fullSpec{
       .type = D9C_COMMAND_RECORD_DRAW_PRIMITIVE,
       .payload = makeDrawPayload(fullHeader, std::span<const SectionSpec>{}),
   };
-  expectStatus(makeChunk(fullSpec), CommandChunkValidationStatus::InvalidFullSnapshot,
-               "full snapshot missing texture and stream slots rejects");
+  expectStatus(makeChunk(fullSpec), CommandChunkValidationStatus::InvalidDrawHeader,
+               "non-zero reserved draw header flag rejects");
 }
 
 void testConstantUpAndPaddingRejects() {

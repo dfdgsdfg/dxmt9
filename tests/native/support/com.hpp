@@ -102,14 +102,6 @@ public:
   virtual IDirect3DSwapChain9* CreateAdditionalSwapChain(const core::PresentParameters& params) = 0;
   virtual size_t GetSwapChainCount() const = 0;
   virtual IDirect3DSwapChain9* GetSwapChain(size_t index = 0) const = 0;
-  virtual u32 GetRenderState(u32 key) const = 0;
-  virtual u32 GetTextureStageState(u32 stage, u32 key) const = 0;
-  virtual u32 GetSamplerState(u32 sampler, u32 key) const = 0;
-  virtual core::HResult SetTransform(u32 key, const core::Matrix4x4& matrix) = 0;
-  virtual core::HResult SetLight(u32 index, const core::Light& light) = 0;
-  virtual core::HResult LightEnable(u32 index, bool enable) = 0;
-  virtual core::HResult SetRenderTarget(u32 index, std::shared_ptr<core::Surface> surface) = 0;
-  virtual core::HResult SetDepthStencilSurface(std::shared_ptr<core::Surface> surface) = 0;
   virtual std::shared_ptr<core::Buffer> CreateBuffer(const core::BufferDesc& desc) = 0;
   virtual std::shared_ptr<core::Texture> CreateTexture(const core::TextureDesc& desc) = 0;
   virtual std::shared_ptr<core::Surface> CreateSurface(const core::SurfaceDesc& desc) = 0;

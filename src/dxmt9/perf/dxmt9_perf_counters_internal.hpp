@@ -294,11 +294,6 @@ struct Counters {
   std::atomic<std::uint64_t> uniformVsConstsBytes{0};
   std::atomic<std::uint64_t> uniformPsConstsCalls{0};
   std::atomic<std::uint64_t> uniformPsConstsBytes{0};
-  // R-BACK-5.7: managed-texture upload blit counter. Apple Silicon
-  // (hasUnifiedMemory) must keep this at 0; non-zero indicates the
-  // staging-copy fallback was hit when it should not have been.
-  std::atomic<std::uint64_t> managedTextureUploadBlitCount{0};
-  std::atomic<std::uint64_t> managedTextureUploadBlitBytes{0};
   std::atomic<std::uint64_t> umaRingActive{0};
   std::atomic<std::uint64_t> umaRingBufZeroCopyHits{0};
   std::atomic<std::uint64_t> umaRingBufCopyFallbacks{0};
@@ -343,7 +338,7 @@ struct Counters {
   // dxmt9_perf_counters.hpp). Each counter MUST be a healthy 0 on a
   // passing probe — non-zero indicates a translator input regressed
   // or a workload genuinely fed malformed bytecode. The contract is
-  // that a non-zero count here pairs with an empty SpirvModule +
+  // that a non-zero count here pairs with an empty ShaderIR +
   // fallback MSL stub, never a process abort.
   std::atomic<std::uint64_t> shaderDecoderRejectTruncated{0};
   std::atomic<std::uint64_t> shaderDecoderRejectUnsupportedVersion{0};

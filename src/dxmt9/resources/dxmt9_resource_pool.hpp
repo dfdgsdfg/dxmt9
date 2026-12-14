@@ -193,7 +193,6 @@ struct SharedTextureBacking {
   metal_base::MtlTextureHandle shaderReadTexture;
   metal_base::MtlTextureHandle srgbShaderReadTexture;
   bool needsStagingBlit = false;
-  bool isManagedDiscrete = false;
 };
 
 struct SharedSurfaceBacking {
@@ -405,13 +404,8 @@ struct TextureRecord {
   metal_base::MtlTextureHandle srgbShaderReadTexture;
   // R-BACK-5.7: storage-mode classification recorded at create time and
   // never updated. `needsStagingBlit` is true when CPU-side
-  // `replaceRegion` is not the upload path (Private; or Managed on a
-  // discrete-memory device). `isManagedDiscrete` is the subset of
-  // `needsStagingBlit` that came from `D3DPOOL_MANAGED` on a non-unified
-  // device — used to drive `perf::countManagedTextureUploadBlit` on the
-  // discrete path while keeping the counter at 0 on Apple Silicon.
+  // `replaceRegion` cannot write directly (Private backing).
   bool needsStagingBlit = false;
-  bool isManagedDiscrete = false;
   bool destroyPending = false;
   AtomicSeqWatermark lastUsedSeqId{0};
   // R-BACK-14.* — heap-backed allocation tracking; same shape as
@@ -1153,15 +1147,6 @@ using SurfaceHandleCache = HandleEncodeCache<SurfaceRecord>;
 struct Pool {
   std::unordered_set<u64> dumpedGpuTextures;
 
-  // R-BACK-5.7: cached `MTLDevice.hasUnifiedMemory` snapshot. Set ONCE by
-  // CommandQueue at construction (`setHasUnifiedMemory`). Read by
-  // createBuffer/createTexture/createSurface and the texture upload path
-  // to pick the storage mode and decide whether the MANAGED-staging blit
-  // is needed. Never re-probed per-resource — the spec requires the
-  // selection to be made once at device init and at resource create time.
-  bool hasUnifiedMemory_ = false;
-  void setHasUnifiedMemory(bool value) noexcept { hasUnifiedMemory_ = value; }
-
   // Apple3 GPU family capability cache. Set once at device init via
   // `setSupportsApple3` so memoryless surface eligibility can gate on a
   // single bool without re-querying Metal.
@@ -1186,8 +1171,7 @@ struct Pool {
   // R-BACK-14.* — small-resource heap pooling. Owned by the pool so the
   // create/destroy paths can route eligible allocations through the heap
   // before falling back to direct allocation. Initialized once from
-  // CommandQueue::CommandQueue (init() snapshot of the same metal_base::MtlDeviceRef
-  // and hasUnifiedMemory_ probe used by the storage-mode selectors).
+  // CommandQueue::CommandQueue.
   HeapManager heapManager_{};
   HeapManager& heapManager() noexcept { return heapManager_; }
   const HeapManager& heapManager() const noexcept { return heapManager_; }
@@ -1425,7 +1409,6 @@ public:
     bool physicalBackingPresent = false;
     bool subresourceValid = false;
     bool needsStagingBlit = false;
-    bool isManagedDiscrete = false;
     bool isHeapBacked = false;
     metal_base::MtlHeapHandle heap{};
   };
@@ -1453,7 +1436,6 @@ public:
                                                 const std::uint8_t* bytes, std::size_t byteCount);
   bool readbackSharedTextureLevel(core::TextureHandle handle, u32 level, u32 width, u32 height,
                                   u32 depth, u32 pitch, u32 slicePitch, std::span<u8> dst) const;
-  bool hasUnifiedMemory() const noexcept { return hasUnifiedMemory_; }
   u64 textureArenaEpoch() const noexcept { return textureArena_.structureEpoch(); }
   u64 bufferArenaEpoch() const noexcept { return bufferArena_.structureEpoch(); }
 

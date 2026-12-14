@@ -168,8 +168,8 @@ void testSinglePassValidatedDecodeEquivalence() {
       {D9C_COMMAND_CHUNK_SECTION_SCISSOR, sizeof(D9CRect), 1u, toBytes(sc)},
   });
 
-  require(refState.applySparseSections(p, handles, false), "2-pass applySparseSections failed");
-  require(fastState.applyValidatedSparseSections(p, handles, false),
+  require(refState.applySparseSections(p, handles), "2-pass applySparseSections failed");
+  require(fastState.applyValidatedSparseSections(p, handles),
           "1-pass applyValidatedSparseSections failed");
   require(refState.stateDirty == fastState.stateDirty, "dirty mask mismatch");
   require(refState.renderStates == fastState.renderStates, "renderStates mismatch");

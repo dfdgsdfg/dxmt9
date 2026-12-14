@@ -1083,11 +1083,10 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
   // 1) Zero-Copy UMA D3DPOOL_MANAGED lock/rotate/preserve + non-epoch NOOVERWRITE.
   {
     resources::Pool pool;
-    pool.setHasUnifiedMemory([dev.get() hasUnifiedMemory] != NO);
     ResidencySetTracker residency;
     residency.init(wmtDev);
     pool.setResidencySet(&residency);
-    pool.heapManager().init(wmtDev, [dev.get() hasUnifiedMemory] != NO, &residency);
+    pool.heapManager().init(wmtDev, &residency);
 
     core::BufferDesc managedDesc{};
     managedDesc.size = 24576u;  // > 16 KiB: direct 16 KiB page-aligned UMA (32 KiB)
@@ -1224,7 +1223,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     ResidencySetTracker residency;
     residency.init(wmtDev);
     resources::HeapManager hm;
-    hm.init(wmtDev, [dev.get() hasUnifiedMemory] != NO, &residency);
+    hm.init(wmtDev, &residency);
 
     std::atomic<bool> stopRetire{false};
     std::atomic<std::uint64_t> retiredSeq{0u};
@@ -1305,11 +1304,10 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
   // 2) < 4 KiB (128 B) D3DPOOL_MANAGED buffer Zero-Copy UMA + busy partial rotate.
   {
     resources::Pool pool;
-    pool.setHasUnifiedMemory([dev.get() hasUnifiedMemory] != NO);
     ResidencySetTracker residency;
     residency.init(wmtDev);
     pool.setResidencySet(&residency);
-    pool.heapManager().init(wmtDev, [dev.get() hasUnifiedMemory] != NO, &residency);
+    pool.heapManager().init(wmtDev, &residency);
 
     core::BufferDesc tinyDesc{};
     tinyDesc.size = 128u;
@@ -1482,11 +1480,10 @@ void testSuite12TrackCMemoryAndPassClosure() {
   //    and updates HeapManager::earliestEmptyHeapSeq_ for lock-free retire gating.
   {
     resources::Pool pool;
-    pool.setHasUnifiedMemory([dev.get() hasUnifiedMemory] != NO);
     ResidencySetTracker residency;
     residency.init(wmtDev);
     pool.setResidencySet(&residency);
-    pool.heapManager().init(wmtDev, [dev.get() hasUnifiedMemory] != NO, &residency);
+    pool.heapManager().init(wmtDev, &residency);
 
     check(pool.heapManager().earliestEmptyHeapSeqForTest() ==
               std::numeric_limits<std::uint64_t>::max(),

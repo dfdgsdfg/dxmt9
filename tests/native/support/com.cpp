@@ -149,28 +149,6 @@ public:
     return new Direct3DSwapChain9Impl(device_, std::move(swapChain));
   }
 
-  u32 GetRenderState(u32 key) const override { return device_->getRenderState(key); }
-  u32 GetTextureStageState(u32 stage, u32 key) const override {
-    return device_->getTextureStageState(stage, key);
-  }
-  u32 GetSamplerState(u32 sampler, u32 key) const override {
-    return device_->getSamplerState(sampler, key);
-  }
-  core::HResult SetTransform(u32 key, const core::Matrix4x4& matrix) override {
-    return device_->setTransform(key, matrix);
-  }
-  core::HResult SetLight(u32 index, const core::Light& light) override {
-    return device_->setLight(index, light);
-  }
-  core::HResult LightEnable(u32 index, bool enable) override {
-    return device_->lightEnable(index, enable);
-  }
-  core::HResult SetRenderTarget(u32 index, std::shared_ptr<core::Surface> surface) override {
-    return device_->setRenderTarget(index, std::move(surface));
-  }
-  core::HResult SetDepthStencilSurface(std::shared_ptr<core::Surface> surface) override {
-    return device_->setDepthStencilSurface(std::move(surface));
-  }
   std::shared_ptr<core::Buffer> CreateBuffer(const core::BufferDesc& desc) override {
     return device_->createBuffer(desc);
   }

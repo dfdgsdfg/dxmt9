@@ -301,7 +301,7 @@ void compactTraceUsesRealPlanAdapter() {
   pe::RecorderLockGuard guard(mutex, false);
   const bool accepted = guard.withCapability(thread, epoch, [&](const auto& access) noexcept {
     if (!pe::buildSparseStatePlan(access, shadow, constants, bindings, payloads, params, false,
-                                  false, plan) ||
+                                  plan) ||
         !pe::finalizeSparseStatePlanChunkContext(access, chunk, plan))
       return false;
     pe::PeSemanticRecordInput generic;

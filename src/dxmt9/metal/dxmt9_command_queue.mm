@@ -81,11 +81,10 @@ CommandQueue::CommandQueue(metal_base::MtlDeviceRef device, core::BackendLimits 
     residencySet_.shutdown();
     return;
   }
-  pool_.setHasUnifiedMemory([mtlDev hasUnifiedMemory] != NO);
   pool_.setSupportsApple3([mtlDev supportsFamily:MTLGPUFamilyApple3] != NO);
   pool_.setAllowTbdrSurfaceOpts(passLoweringMode() == direct_wire::PassLoweringMode::Tbdr);
   pool_.setResidencySet(&residencySet_);
-  pool_.heapManager().init(device_, pool_.hasUnifiedMemory_, &residencySet_);
+  pool_.heapManager().init(device_, &residencySet_);
   initializer_ = std::make_unique<resources::Initializer>(*this, pool_, device_);
   if (tracing::session_configured()) {
     tracing::register_owner(this);
@@ -237,7 +236,7 @@ bool CommandQueue::readbackManagedTextureLevel(core::TextureHandle handle, std::
                                                std::uint32_t depth, std::uint32_t pitch,
                                                std::uint32_t slicePitch,
                                                std::span<std::uint8_t> dst) {
-  if (!handle || !metal4_ || !pool_.hasUnifiedMemory()) {
+  if (!handle || !metal4_) {
     return false;
   }
   if (!drainDirectEncodeQueue()) {

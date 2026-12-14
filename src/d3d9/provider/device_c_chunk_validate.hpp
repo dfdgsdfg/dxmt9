@@ -35,7 +35,6 @@ enum class CommandChunkValidationStatus : std::uint8_t {
   NonZeroPadding,
   InvalidHandleReference,
   HandleSliceMismatch,
-  InvalidFullSnapshot,
   InvalidConstantRange,
   InvalidUpData,
   ScratchAllocationFailed,

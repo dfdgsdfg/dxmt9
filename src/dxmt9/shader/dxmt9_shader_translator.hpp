@@ -38,7 +38,7 @@ std::expected<std::string, std::string> makeTranslatedFragmentSource(
 // Emit MSL directly from an already-decoded and SSA-optimized IrModule
 // (avoids redundant D3DBC decode + SSA lowering + optimization on AIR fallback).
 std::expected<std::string, std::string> emitTranslatedMslFromOptimizedIr(
-    ir::IrModule ir, const d3d9bc::SpirvModule& dec, bool vertex,
+    ir::IrModule ir, const d3d9bc::ShaderIR& dec, bool vertex,
     const drawshader::ShaderSourceContext& context);
 
 // Conservative liveness of VSOut fields referenced by the emitted translated
@@ -46,15 +46,15 @@ std::expected<std::string, std::string> emitTranslatedMslFromOptimizedIr(
 // before the final VS/FS sources are generated.
 shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(
     const core::ShaderRef& shader, const drawshader::ShaderSourceContext& context);
-shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(const d3d9bc::SpirvModule& module,
+shaders::VSOutLayout collectTranslatedFragmentVaryingLiveness(const d3d9bc::ShaderIR& module,
                                                               bool includeFogTail);
 
 namespace test {
 
 // Stable native-test seam for D3DBC decoding/classification without requiring
 // Metal, Wine, GPU execution, or source-string assertions.
-d3d9bc::SpirvModule decodeD3DBytecodeForTest(const core::ShaderRef& shader, bool vertex,
-                                             const core::fixture::DrawDesc& desc);
+d3d9bc::ShaderIR decodeD3DBytecodeForTest(const core::ShaderRef& shader, bool vertex,
+                                          const core::fixture::DrawDesc& desc);
 d3d9bc::D3DRegisterRef decodeRegisterRefForTest(std::uint32_t token, d3d9bc::D3DShaderStage stage);
 std::array<std::uint8_t, 4> decodeSwizzleForTest(std::uint32_t token);
 std::uint32_t decodeSourceModifierForTest(std::uint32_t token);

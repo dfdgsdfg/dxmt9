@@ -91,8 +91,7 @@ bool constantRangeStillDirty(const ConstShadow& shadow,
 bool buildSparseStatePlan(const RecorderLockCapability& access, const PeHotStateShadow& shadow,
                           PeConstShadowBlock& constants, const PeBindingView& bindings,
                           const PeDrawPayloads& payloads, const PeDrawParams& params,
-                          bool forceFullSnapshot, bool inlineConstDelta,
-                          SparseStatePlan& plan) noexcept {
+                          bool inlineConstDelta, SparseStatePlan& plan) noexcept {
   if (params.recordType == 0u) {
     plan.invalidate();
     return false;
@@ -108,21 +107,12 @@ bool buildSparseStatePlan(const RecorderLockCapability& access, const PeHotState
     return false;
   }
   plan.source_.draw = params;
-  plan.source_.fullSnapshot = forceFullSnapshot;
   plan.source_.payloads = payloads;
 
-  const auto renderStateCount = plan.source_.fullSnapshot
-                                    ? shadow.renderStateShadowTyped().size()
-                                    : plan.source_.pendingDelta.pendingRenderStatesTyped().size();
-  const auto tssCount = plan.source_.fullSnapshot
-                            ? shadow.tssShadowTyped().size()
-                            : plan.source_.pendingDelta.pendingTssTyped().size();
-  const auto samplerStateCount = plan.source_.fullSnapshot
-                                     ? shadow.samplerStateShadowTyped().size()
-                                     : plan.source_.pendingDelta.pendingSamplerStatesTyped().size();
-  const auto transformCount = plan.source_.fullSnapshot
-                                  ? shadow.transformShadowTyped().size()
-                                  : plan.source_.pendingDelta.pendingTransformsTyped().size();
+  const auto renderStateCount = plan.source_.pendingDelta.pendingRenderStatesTyped().size();
+  const auto tssCount = plan.source_.pendingDelta.pendingTssTyped().size();
+  const auto samplerStateCount = plan.source_.pendingDelta.pendingSamplerStatesTyped().size();
+  const auto transformCount = plan.source_.pendingDelta.pendingTransformsTyped().size();
   if (renderStateCount > detail::sectionMaxCount(D9C_COMMAND_CHUNK_SECTION_RENDER_STATE) ||
       tssCount > detail::sectionMaxCount(D9C_COMMAND_CHUNK_SECTION_TEXTURE_STAGE_STATE) ||
       samplerStateCount > detail::sectionMaxCount(D9C_COMMAND_CHUNK_SECTION_SAMPLER_STATE) ||
@@ -134,64 +124,38 @@ bool buildSparseStatePlan(const RecorderLockCapability& access, const PeHotState
   plan.source_.samplerStateCount = samplerStateCount;
   plan.source_.transformCount = transformCount;
 
-  plan.source_.textureMask = plan.source_.fullSnapshot
-                                 ? lowMask(D9C_DRAW_PACKET_MAX_TEXTURES)
-                                 : plan.source_.pendingDelta.pendingTextureMask();
-  plan.source_.selectedStreamMask = plan.source_.fullSnapshot
-                                        ? lowMask(D9C_DRAW_PACKET_MAX_STREAMS)
-                                        : plan.source_.pendingDelta.pendingStreamMask();
+  plan.source_.textureMask = plan.source_.pendingDelta.pendingTextureMask();
+  plan.source_.selectedStreamMask = plan.source_.pendingDelta.pendingStreamMask();
   plan.destination_.streamMask = plan.source_.selectedStreamMask;
-  if (plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingVs()) {
+  if (plan.source_.pendingDelta.pendingVs()) {
     plan.source_.shaderMask |= 1u << D9C_COMMAND_CHUNK_SHADER_STAGE_VERTEX;
   }
-  if (plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingPs()) {
+  if (plan.source_.pendingDelta.pendingPs()) {
     plan.source_.shaderMask |= 1u << D9C_COMMAND_CHUNK_SHADER_STAGE_PIXEL;
   }
-  plan.source_.vertexInput = plan.source_.fullSnapshot ||
-                             plan.source_.pendingDelta.pendingVdecl() ||
-                             plan.source_.pendingDelta.pendingFvf();
+  plan.source_.vertexInput =
+      plan.source_.pendingDelta.pendingVdecl() || plan.source_.pendingDelta.pendingFvf();
   if (plan.source_.vertexInput) {
-    plan.source_.vertexInputKind =
-        plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingVdecl()
-            ? D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION
-            : D9C_COMMAND_CHUNK_VERTEX_INPUT_FVF;
+    plan.source_.vertexInputKind = plan.source_.pendingDelta.pendingVdecl()
+                                       ? D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION
+                                       : D9C_COMMAND_CHUNK_VERTEX_INPUT_FVF;
   }
   plan.source_.selectedIndexBuffer =
       params.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE &&
       plan.source_.pendingDelta.pendingIb();
   plan.destination_.indexBuffer = plan.source_.selectedIndexBuffer;
 
-  if (plan.source_.fullSnapshot) {
-    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
-      if (bindings.rtExplicitMask[slot] || bindings.renderTargets[slot].object != nullptr) {
-        plan.source_.renderTargetMask |= 1u << slot;
-      }
-    }
-  } else {
-    plan.source_.renderTargetMask = plan.source_.pendingDelta.pendingRtMask();
-  }
-  plan.source_.depthStencil = plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingDs();
-  plan.source_.viewport = plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingViewport();
-  plan.source_.scissor = plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingScissor();
-  plan.source_.material = plan.source_.fullSnapshot || plan.source_.pendingDelta.pendingMaterial();
-  plan.source_.clipPlaneMask =
-      plan.source_.fullSnapshot ? lowMask(6u) : plan.source_.pendingDelta.pendingClipPlaneMask();
-  plan.source_.lightMask = plan.source_.fullSnapshot
-                               ? lowMask(D9C_DRAW_PACKET_MAX_LIGHTS)
-                               : plan.source_.pendingDelta.pendingLightSlotMask();
-  plan.source_.lightEnableMask = plan.source_.fullSnapshot
-                                     ? lowMask(D9C_DRAW_PACKET_MAX_LIGHTS)
-                                     : plan.source_.pendingDelta.pendingLightEnableValidMask();
+  plan.source_.renderTargetMask = plan.source_.pendingDelta.pendingRtMask();
+  plan.source_.depthStencil = plan.source_.pendingDelta.pendingDs();
+  plan.source_.viewport = plan.source_.pendingDelta.pendingViewport();
+  plan.source_.scissor = plan.source_.pendingDelta.pendingScissor();
+  plan.source_.material = plan.source_.pendingDelta.pendingMaterial();
+  plan.source_.clipPlaneMask = plan.source_.pendingDelta.pendingClipPlaneMask();
+  plan.source_.lightMask = plan.source_.pendingDelta.pendingLightSlotMask();
+  plan.source_.lightEnableMask = plan.source_.pendingDelta.pendingLightEnableValidMask();
 
   if (!prepareConstantRanges(constants, inlineConstDelta, plan.source_)) {
     return false;
-  }
-
-  constexpr auto allTextures = lowMask(D9C_DRAW_PACKET_MAX_TEXTURES);
-  constexpr auto allStreams = lowMask(D9C_DRAW_PACKET_MAX_STREAMS);
-  if (plan.source_.fullSnapshot || (plan.source_.pendingDelta.pendingTextureMask() == allTextures &&
-                                    plan.source_.pendingDelta.pendingStreamMask() == allStreams)) {
-    plan.source_.drawFlags |= D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT;
   }
 
   const auto usable = [](const PeWireObjectRef& ref, std::uint32_t kind) noexcept {
@@ -243,13 +207,11 @@ bool finalizeSparseStatePlanChunkContext(const RecorderLockCapability& access,
   if (!source) return false;
   return plan.withBindingSource(access, [&](const PeBindingView& bindings) noexcept {
     plan.destination_.streamMask = source->selectedStreamMask;
-    if (!source->fullSnapshot) {
-      for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
-        const bool bound = bindings.streams[slot].buffer.object != nullptr;
-        const bool retained = (chunk.retainedStreamMask & (1u << slot)) != 0u;
-        if (bound && !retained) {
-          plan.destination_.streamMask |= 1u << slot;
-        }
+    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
+      const bool bound = bindings.streams[slot].buffer.object != nullptr;
+      const bool retained = (chunk.retainedStreamMask & (1u << slot)) != 0u;
+      if (bound && !retained) {
+        plan.destination_.streamMask |= 1u << slot;
       }
     }
     if (source->draw.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE) {
@@ -286,48 +248,15 @@ static bool acceptSparseStatePlanWithSources(PeHotStateShadow& shadow,
     return false;
   }
 
-  const auto renderStateCount = source.fullSnapshot ? shadow.renderStateShadowTyped().size()
-                                                    : shadow.pendingRenderStatesTyped().size();
-  const auto tssCount =
-      source.fullSnapshot ? shadow.tssShadowTyped().size() : shadow.pendingTssTyped().size();
-  const auto samplerStateCount = source.fullSnapshot ? shadow.samplerStateShadowTyped().size()
-                                                     : shadow.pendingSamplerStatesTyped().size();
-  const auto transformCount = source.fullSnapshot ? shadow.transformShadowTyped().size()
-                                                  : shadow.pendingTransformsTyped().size();
+  const auto renderStateCount = shadow.pendingRenderStatesTyped().size();
+  const auto tssCount = shadow.pendingTssTyped().size();
+  const auto samplerStateCount = shadow.pendingSamplerStatesTyped().size();
+  const auto transformCount = shadow.pendingTransformsTyped().size();
   if (renderStateCount != source.renderStateCount || tssCount != source.textureStageStateCount ||
       samplerStateCount != source.samplerStateCount || transformCount != source.transformCount) {
     return false;
   }
 
-  // Normal compact records reuse producer-issued source facts. Full snapshots
-  // intentionally cover the whole current state, so retain the live-state
-  // validation for that route only.
-  if (source.fullSnapshot) {
-    const auto expectedTextureMask = lowMask(D9C_DRAW_PACKET_MAX_TEXTURES);
-    const auto expectedSelectedStreamMask = lowMask(D9C_DRAW_PACKET_MAX_STREAMS);
-    const auto expectedShaderMask = std::uint8_t{3u};
-    const auto expectedVertexInputKind = std::uint8_t{D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION};
-    const bool expectedSelectedIndex =
-        source.draw.recordType == D9C_COMMAND_RECORD_DRAW_INDEXED_PRIMITIVE && shadow.pendingIb();
-    std::uint32_t expectedRenderTargetMask = 0u;
-    for (std::uint32_t slot = 0u; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
-      if (bindings.rtExplicitMask[slot] || bindings.renderTargets[slot].object != nullptr) {
-        expectedRenderTargetMask |= 1u << slot;
-      }
-    }
-    if (source.textureMask != expectedTextureMask ||
-        source.selectedStreamMask != expectedSelectedStreamMask ||
-        source.shaderMask != expectedShaderMask || !source.vertexInput ||
-        source.vertexInputKind != expectedVertexInputKind ||
-        source.selectedIndexBuffer != expectedSelectedIndex ||
-        source.renderTargetMask != expectedRenderTargetMask || !source.depthStencil ||
-        !source.viewport || !source.scissor || !source.material ||
-        source.clipPlaneMask != lowMask(6u) ||
-        source.lightMask != lowMask(D9C_DRAW_PACKET_MAX_LIGHTS) ||
-        source.lightEnableMask != lowMask(D9C_DRAW_PACKET_MAX_LIGHTS)) {
-      return false;
-    }
-  }
   const std::uint32_t validStreamMask = lowMask(D9C_DRAW_PACKET_MAX_STREAMS);
   if ((destination.streamMask & source.selectedStreamMask) != source.selectedStreamMask ||
       (destination.streamMask & ~validStreamMask) != 0u) {
@@ -357,30 +286,6 @@ static bool acceptSparseStatePlanWithSources(PeHotStateShadow& shadow,
       if (!constantRangeStillDirty(*constantShadows[i], *acceptedConstants[i])) {
         return false;
       }
-    }
-  }
-
-  // Normal compact records reuse producer-authenticated selection facts. Full
-  // snapshots still compare live values.
-  if (source.fullSnapshot) {
-    bool scalarValid = true;
-    shadow.pendingRenderStatesTyped().forEach([&](RenderStateSlot key, std::uint32_t value) {
-      std::uint32_t live = 0u;
-      scalarValid = scalarValid && shadow.renderStateShadowTyped().get(key, live) && live == value;
-    });
-    shadow.pendingTssTyped().forEach([&](TextureStageIndex stage, TextureStageStateType type,
-                                         std::uint32_t value) {
-      std::uint32_t live = 0u;
-      scalarValid = scalarValid && shadow.tssShadowTyped().get(stage, type, live) && live == value;
-    });
-    shadow.pendingSamplerStatesTyped().forEach([&](SamplerIndex sampler, SamplerStateType type,
-                                                   std::uint32_t value) {
-      std::uint32_t live = 0u;
-      scalarValid =
-          scalarValid && shadow.samplerStateShadowTyped().get(sampler, type, live) && live == value;
-    });
-    if (!scalarValid) {
-      return false;
     }
   }
 
@@ -448,12 +353,9 @@ bool acceptSparseStatePlan(const RecorderLockCapability& access, PeHotStateShado
 // upward, which is also what appendSparseRecord's orderedSlot() requires.
 bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& constants,
                       const PeBindingView& bindings, const PeDrawPayloads& payloads,
-                      const PeDrawParams& params, bool forceFullSnapshot, bool inlineConstDelta,
-                      PeSparseScratch& scratch, D9CCommandChunkWireDrawHeader& header,
-                      SparseStateInput& out) noexcept {
-  const bool snapshot = forceFullSnapshot;
+                      const PeDrawParams& params, bool inlineConstDelta, PeSparseScratch& scratch,
+                      D9CCommandChunkWireDrawHeader& header, SparseStateInput& out) noexcept {
   out = SparseStateInput{};
-  out.fullSnapshot = snapshot;
 
   // --- render states -------------------------------------------------------
   std::size_t renderStateCount = 0;
@@ -467,17 +369,16 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
     });
     return true;
   };
-  if (!(snapshot ? emitRenderTable(shadow.renderStateShadowTyped())
-                 : emitRenderTable(shadow.pendingRenderStatesTyped()))) {
+  if (!emitRenderTable(shadow.pendingRenderStatesTyped())) {
     return false;
   }
   out.renderStates = std::span(scratch.renderStates).first(renderStateCount);
 
   // --- textures ------------------------------------------------------------
   std::size_t textureCount = 0;
-  if (snapshot || shadow.pendingTextureMask() != 0u) {
+  if (shadow.pendingTextureMask() != 0u) {
     for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_TEXTURES; ++slot) {
-      if (!snapshot && (shadow.pendingTextureMask() & (1u << slot)) == 0u) {
+      if ((shadow.pendingTextureMask() & (1u << slot)) == 0u) {
         continue;
       }
       auto& entry = scratch.textures[textureCount++];
@@ -491,9 +392,9 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
 
   // --- streams -------------------------------------------------------------
   std::size_t streamCount = 0;
-  if (snapshot || shadow.pendingStreamMask() != 0u) {
+  if (shadow.pendingStreamMask() != 0u) {
     for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
-      if (!snapshot && (shadow.pendingStreamMask() & (1u << slot)) == 0u) {
+      if ((shadow.pendingStreamMask() & (1u << slot)) == 0u) {
         continue;
       }
       auto& entry = scratch.streams[streamCount++];
@@ -520,15 +421,15 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
     entry.wire.valid = 1u;
     entry.object = ref;
   };
-  appendShader(D9C_COMMAND_CHUNK_SHADER_STAGE_VERTEX, snapshot || shadow.pendingVs(), bindings.vs);
-  appendShader(D9C_COMMAND_CHUNK_SHADER_STAGE_PIXEL, snapshot || shadow.pendingPs(), bindings.ps);
+  appendShader(D9C_COMMAND_CHUNK_SHADER_STAGE_VERTEX, shadow.pendingVs(), bindings.vs);
+  appendShader(D9C_COMMAND_CHUNK_SHADER_STAGE_PIXEL, shadow.pendingPs(), bindings.ps);
   out.shaders = std::span(scratch.shaders).first(shaderCount);
 
   // --- vertex input --------------------------------------------------------
   // One entry, never two: declaration wins when both are dirty and `value`
   // carries the FVF either way.
   std::size_t vertexInputCount = 0;
-  if (snapshot || shadow.pendingVdecl() || shadow.pendingFvf()) {
+  if (shadow.pendingVdecl() || shadow.pendingFvf()) {
     auto& entry = scratch.vertexInputs[vertexInputCount++];
     // Reset BOTH halves. PeSparseScratch is a reused device member, so the FVF
     // branch below must not inherit a vdecl ref left by an earlier
@@ -538,10 +439,7 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
     entry = SparseBindingInput<D9CCommandChunkWireVertexInput>{};
     entry.wire.valid = 1u;
     entry.wire.value = bindings.fvf;
-    // In snapshot mode the fat-packet producer set BOTH vdeclValid and
-    // fvfValid, and the shim's declaration-wins rule then selected the
-    // declaration. Keep that outcome.
-    if (snapshot || shadow.pendingVdecl()) {
+    if (shadow.pendingVdecl()) {
       entry.wire.kind = D9C_COMMAND_CHUNK_VERTEX_INPUT_DECLARATION;
       entry.object = bindings.vdecl;
     } else {
@@ -575,14 +473,9 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
 
   // --- attachments ---------------------------------------------------------
   std::size_t renderTargetCount = 0;
-  if (snapshot || shadow.pendingRtMask() != 0u) {
+  if (shadow.pendingRtMask() != 0u) {
     for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_RENDER_TARGETS; ++slot) {
-      // populateDrawPacketAttachmentSnapshot's rule: a slot is present when it
-      // is explicitly set or holds a non-null surface.
-      const bool present = snapshot ? (bindings.rtExplicitMask[slot] ||
-                                       bindings.renderTargets[slot].object != nullptr)
-                                    : (shadow.pendingRtMask() & (1u << slot)) != 0u;
-      if (!present) {
+      if ((shadow.pendingRtMask() & (1u << slot)) == 0u) {
         continue;
       }
       auto& entry = scratch.renderTargets[renderTargetCount++];
@@ -595,7 +488,7 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
   out.renderTargets = std::span(scratch.renderTargets).first(renderTargetCount);
 
   std::size_t depthStencilCount = 0;
-  if (snapshot || shadow.pendingDs()) {
+  if (shadow.pendingDs()) {
     auto& entry = scratch.depthStencils[depthStencilCount++];
     entry.wire = D9CCommandChunkWireDepthStencilBinding{};
     entry.wire.valid = 1u;
@@ -604,25 +497,24 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
   out.depthStencils = std::span(scratch.depthStencils).first(depthStencilCount);
 
   // --- scalar sections -----------------------------------------------------
-  if (snapshot || shadow.pendingViewport()) {
+  if (shadow.pendingViewport()) {
     scratch.viewports[0] = shadow.viewportShadow();
     out.viewports = scratch.viewports;
   }
-  if (snapshot || shadow.pendingScissor()) {
+  if (shadow.pendingScissor()) {
     scratch.scissors[0] = shadow.scissorShadow();
     out.scissors = scratch.scissors;
   }
-  if (snapshot || shadow.pendingMaterial()) {
+  if (shadow.pendingMaterial()) {
     scratch.materials[0] = shadow.materialShadow();
     out.materials = scratch.materials;
   }
 
   // --- clip planes ---------------------------------------------------------
   std::size_t clipPlaneCount = 0;
-  if (snapshot || shadow.pendingClipPlaneMask() != 0u) {
+  if (shadow.pendingClipPlaneMask() != 0u) {
     for (std::uint32_t slot = 0; slot < 6u; ++slot) {
-      // Snapshot emits every plane (the packet set clipPlaneMask = 0x3F).
-      if (!snapshot && (shadow.pendingClipPlaneMask() & (1u << slot)) == 0u) {
+      if ((shadow.pendingClipPlaneMask() & (1u << slot)) == 0u) {
         continue;
       }
       auto& entry = scratch.clipPlanes[clipPlaneCount++];
@@ -662,11 +554,8 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
     });
     return true;
   };
-  if (!(snapshot ? emitTss(shadow.tssShadowTyped()) : emitTss(shadow.pendingTssTyped())) ||
-      !(snapshot ? emitSamplers(shadow.samplerStateShadowTyped())
-                 : emitSamplers(shadow.pendingSamplerStatesTyped())) ||
-      !(snapshot ? emitTransforms(shadow.transformShadowTyped())
-                 : emitTransforms(shadow.pendingTransformsTyped()))) {
+  if (!emitTss(shadow.pendingTssTyped()) || !emitSamplers(shadow.pendingSamplerStatesTyped()) ||
+      !emitTransforms(shadow.pendingTransformsTyped())) {
     return false;
   }
   out.textureStageStates = std::span(scratch.textureStageStates).first(tssCount);
@@ -678,20 +567,17 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
   // can contribute a light, an enable, or both.
   std::size_t lightCount = 0;
   std::size_t lightEnableCount = 0;
-  if (snapshot || (shadow.pendingLightSlotMask() | shadow.pendingLightEnableValidMask()) != 0u) {
+  if ((shadow.pendingLightSlotMask() | shadow.pendingLightEnableValidMask()) != 0u) {
     for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_LIGHTS; ++slot) {
-      if (snapshot || (shadow.pendingLightSlotMask() & (1u << slot)) != 0u) {
+      if ((shadow.pendingLightSlotMask() & (1u << slot)) != 0u) {
         auto& entry = scratch.lights[lightCount++];
         entry.slot = slot;
         entry.light = shadow.lightShadow()[slot];
       }
-      if (snapshot || (shadow.pendingLightEnableValidMask() & (1u << slot)) != 0u) {
+      if ((shadow.pendingLightEnableValidMask() & (1u << slot)) != 0u) {
         auto& entry = scratch.lightEnables[lightEnableCount++];
         entry.slot = slot;
-        // Snapshot reads the shadow; delta reads the pending value mask.
-        const std::uint32_t source =
-            snapshot ? shadow.lightEnableShadow() : shadow.pendingLightEnableMask();
-        entry.enabled = (source & (1u << slot)) != 0u;
+        entry.enabled = (shadow.pendingLightEnableMask() & (1u << slot)) != 0u;
       }
     }
   }
@@ -848,15 +734,6 @@ bool buildSparseState(const PeHotStateShadow& shadow, PeConstShadowBlock& consta
       // appendApplyState takes only the flags.
       break;
   }
-  // The shim set FULL_SNAPSHOT from all-ones texture and stream masks, which
-  // means it also fires for a delta that happens to touch every slot. Keep the
-  // heuristic exactly, or the emitted flags differ.
-  constexpr auto allTextures = (1u << D9C_DRAW_PACKET_MAX_TEXTURES) - 1u;
-  constexpr auto allStreams = (1u << D9C_DRAW_PACKET_MAX_STREAMS) - 1u;
-  if (snapshot ||
-      (shadow.pendingTextureMask() == allTextures && shadow.pendingStreamMask() == allStreams)) {
-    header.flags |= D9C_COMMAND_CHUNK_DRAW_FLAG_FULL_SNAPSHOT;
-  }
   return true;
 }
 
@@ -931,27 +808,18 @@ bool acceptPreparedSparseState(PeHotStateShadow& shadow, PeConstShadowBlock& con
     std::uint32_t pending = 0u;
     const bool hasPending =
         shadow.pendingRenderStatesTyped().get(renderStateSlotKey(entry.state), pending);
-    if (state.fullSnapshot && !hasPending) {
-      continue;
-    }
     if (!hasPending || pending != entry.value) return false;
   }
   for (const auto& entry : state.textureStageStates) {
     std::uint32_t pending = 0u;
     const bool hasPending = shadow.pendingTssTyped().get(
         textureStageIndexKey(entry.stage), textureStageStateTypeKey(entry.type), pending);
-    if (state.fullSnapshot && !hasPending) {
-      continue;
-    }
     if (!hasPending || pending != entry.value) return false;
   }
   for (const auto& entry : state.samplerStates) {
     std::uint32_t pending = 0u;
     const bool hasPending = shadow.pendingSamplerStatesTyped().get(
         SamplerIndex::fromRaw(entry.sampler), SamplerStateType::fromRaw(entry.type), pending);
-    if (state.fullSnapshot && !hasPending) {
-      continue;
-    }
     if (!hasPending || pending != entry.value) return false;
   }
 
@@ -1068,19 +936,10 @@ bool addChunkContextSections(const PeChunkContext& chunk, const PeHotStateShadow
   if (!validRecordType(params, "addChunkContextSections")) {
     return false;
   }
-  // Snapshot mode: buildSparseState already emitted all 16 stream sections,
-  // null unbinds included, and legacy's add-only mask semantics left an all-ones
-  // mask untouched here. The rebuild below is a REPLACEMENT, so running it under
-  // snapshot silently drops every bound-but-retained-and-clean slot and every
-  // null unbind -- pinned by the differential's "draw under snapshot keeps every
-  // stream section" fixture (legacy 2396 bytes / 3 handles against a rebuilt
-  // 1916 / 2). The emitted set is already a superset of anything retention could
-  // add, so there is nothing to do.
-  const bool snapshot = out.fullSnapshot;
   // Streams: dirty, OR bound and not yet retained by this chunk. One ascending
   // pass so the section order is correct by construction.
   std::size_t streamCount = 0;
-  for (std::uint32_t slot = 0; !snapshot && slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
+  for (std::uint32_t slot = 0; slot < D9C_DRAW_PACKET_MAX_STREAMS; ++slot) {
     const bool dirty = (shadow.pendingStreamMask() & (1u << slot)) != 0u;
     const bool bound = bindings.streams[slot].buffer.object != nullptr;
     const bool retained = (chunk.retainedStreamMask & (1u << slot)) != 0u;
@@ -1096,9 +955,7 @@ bool addChunkContextSections(const PeChunkContext& chunk, const PeHotStateShadow
     entry.wire.frequency = bindings.streamFrequencies[slot];
     entry.object = bindings.streams[slot].buffer;
   }
-  if (!snapshot) {
-    out.streams = std::span(scratch.streams).first(streamCount);
-  }
+  out.streams = std::span(scratch.streams).first(streamCount);
 
   // Index buffer: INDEXED RECORDS ONLY. A non-indexed draw has no index
   // binding at all -- the legacy packet's ibValid field lives on
