@@ -432,6 +432,10 @@ void testMetalDepthBiasConversion() {
                                                      dxmt9::metal_base::PixelFormat::Depth32Float),
             kShadowBias * 16777216.0f, 0.01f,
             "DF24 keeps logical 24-bit bias units on Depth32Float backing");
+  checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::D32,
+                                                     dxmt9::metal_base::PixelFormat::Depth32Float),
+            kShadowBias * 16777216.0f, 0.01f,
+            "D32 keeps fixed-point bias units on Depth32Float backing");
   checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::D24X8,
                                                      dxmt9::metal_base::PixelFormat::Depth32Float),
             kShadowBias * 16777216.0f, 0.01f,

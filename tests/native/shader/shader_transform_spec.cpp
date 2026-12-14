@@ -2366,6 +2366,25 @@ void testSampledDepthFailsClosedOutOfResourceArrayAbi() {
                    "sampled depth never reads a color-typed argument-buffer member");
 }
 
+void testSampledDepthFetch4OmitsComponentAndWidening() {
+  const auto shader = makeShader(makePs20TexturedBytecode(/*samplerIndex=*/0u));
+  DrawDesc desc{};
+  desc.pixelShader = shader;
+  auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
+  context.fetch4SamplerMask = 1u;
+  context.sampledDepthTextureMask = 1u;
+  const auto source = unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, context));
+  checkContains(source, "depth2d<float> tex0 [[texture(0)]]",
+                "DF16/DF24/INTZ + FETCH4 stage declares typed depth2d<float>");
+  checkContains(source, "tex0.gather(samp0", "DF16/DF24/INTZ + FETCH4 emits gather()");
+  checkContains(source, ", int2(0)).zxyw",
+                "depth2d<float>::gather omits component::x overload");
+  checkNotContains(source, "component::x",
+                   "depth2d<float>::gather must not pass component::x");
+  checkNotContains(source, "float4(tex0.gather",
+                   "FETCH4 depth gather returns float4 directly without float4() scalar wrap");
+}
+
 void testSampledDepthWhiteProbePreservesColorStages() {
   const auto source = translatePixelWithSampledDepth(
       makePs20TexturedPairBytecode(/*firstSampler=*/0u, /*secondSampler=*/7u), 1u << 7u,
@@ -4031,6 +4050,7 @@ int main() {
     testFetch4FailsClosedOutOfResourceArrayAbi();
     testSampledDepthUsesTypedDirectBindingAndD3DComponents();
     testSampledDepthFailsClosedOutOfResourceArrayAbi();
+    testSampledDepthFetch4OmitsComponentAndWidening();
     testSampledDepthWhiteProbePreservesColorStages();
     testPs30Fetch4ExplicitLodIgnoresLodOperand();
     testFfpMipLodBiasEmitsShaderSideBias();

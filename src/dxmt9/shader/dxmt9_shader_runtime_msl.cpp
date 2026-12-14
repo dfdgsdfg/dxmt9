@@ -1184,8 +1184,11 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
                                            ((abi.shadowCompareUsedMask & (1u << stage)) != 0u) &&
                                            is2D;
               if (x.kind == SampleKind::Fetch4) {
+                const bool isDepthFetch4 =
+                    stage < 16u && ((abi.sampledDepthUsedMask & (1u << stage)) != 0u);
                 sampleCall = tex + ".gather(" + samp + ", " + coordArg + " + dxmt9_fetch4_ofs_" +
-                             std::to_string(stage) + ", int2(0), component::x).zxyw";
+                             std::to_string(stage) + ", int2(0)" +
+                             (isDepthFetch4 ? "" : ", component::x") + ").zxyw";
               } else if (isShadowCompare) {
                 const std::string refArg = "saturate((" + coordExpr + ").z)";
                 sampleCall = tex + ".sample_compare(" + samp + ", " + coordArg + ", " + refArg;

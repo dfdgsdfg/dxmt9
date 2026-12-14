@@ -33,6 +33,8 @@ inline constexpr std::uint32_t kD3DFMT_R32F = 114u;
 inline constexpr std::uint32_t kD3DFMT_G32R32F = 115u;
 inline constexpr std::uint32_t kD3DFMT_A32B32G32R32F = 116u;
 inline constexpr std::uint32_t kD3DFMT_INTZ = 0x5A544E49u;  // FOURCC 'INTZ'
+inline constexpr std::uint32_t kD3DFMT_DF16 = 0x36314644u;  // FOURCC 'DF16'
+inline constexpr std::uint32_t kD3DFMT_DF24 = 0x34324644u;  // FOURCC 'DF24'
 
 inline bool isFlexibleDepthMatchRt(std::uint32_t rtFmt) noexcept {
   switch (rtFmt) {
@@ -76,8 +78,10 @@ inline std::uint32_t dsBitDepth(std::uint32_t dsFmt) noexcept {
     case kD3DFMT_D32:
     case kD3DFMT_D24FS8:
     case kD3DFMT_INTZ:
+    case kD3DFMT_DF24:
       return 32u;
     case kD3DFMT_D16:
+    case kD3DFMT_DF16:
       return 16u;
     default:
       return 0u;

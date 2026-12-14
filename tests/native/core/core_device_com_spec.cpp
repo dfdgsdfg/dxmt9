@@ -466,6 +466,12 @@ void testPalettizedTextureExpansion() {
             D3DERR_NOTAVAILABLE, "P8 render-target query rejected");
     checkEq(dxmt9c_factory_check_device_format2(&cFactory, 0, 40u, 0x00000001u, 3u),
             D3DERR_NOTAVAILABLE, "A8P8 render-target query rejected");
+    // D3DFMT_D32 (71) as D3DRTYPE_TEXTURE (3) + D3DUSAGE_DEPTHSTENCIL (2) must be
+    // rejected like Windows GPUs / DXVK, while D3DRTYPE_SURFACE (1) remains valid.
+    checkEq(dxmt9c_factory_check_device_format2(&cFactory, 0, 71u, 0x00000002u, 3u),
+            D3DERR_NOTAVAILABLE, "D32 depth-stencil texture query rejected");
+    checkEq(dxmt9c_factory_check_device_format2(&cFactory, 0, 71u, 0x00000002u, 1u), D3D_OK,
+            "D32 depth-stencil surface query remains supported");
   }
 
   PresentParameters params{};

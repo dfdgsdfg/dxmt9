@@ -697,13 +697,14 @@ public:
         return D3DERR_NOTAVAILABLE;
       }
     }
-    /* Hardware shadow depth textures (D24S8/D24X8/D16/D32/D24FS8) are supported
+    /* Hardware shadow depth textures (D24S8/D24X8/D16/D24FS8) are supported
      * via Metal depth2d<float>::sample_compare (MTLCompareFunctionLessEqual).
-     * Unsupported/lockable-only depth formats still report NOTAVAILABLE for
-     * D3DRTYPE_TEXTURE + D3DUSAGE_DEPTHSTENCIL. */
+     * D32 and unsupported/lockable-only depth formats report NOTAVAILABLE for
+     * D3DRTYPE_TEXTURE + D3DUSAGE_DEPTHSTENCIL, matching Windows D3D9 GPUs / DXVK. */
     if (rtype == D3DRTYPE_TEXTURE && (usage & D3DUSAGE_DEPTHSTENCIL) &&
-        (fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 || fmt == D3DFMT_D32F_LOCKABLE ||
-         fmt == D3DFMT_D16_LOCKABLE || fmt == D3DFMT_D32_LOCKABLE)) {
+        (fmt == D3DFMT_D32 || fmt == D3DFMT_D15S1 || fmt == D3DFMT_D24X4S4 ||
+         fmt == D3DFMT_D32F_LOCKABLE || fmt == D3DFMT_D16_LOCKABLE ||
+         fmt == D3DFMT_D32_LOCKABLE)) {
       dxmt9FactoryDebugLog("CheckDeviceFormat -> depth-as-texture NOTAVAILABLE fmt=%u",
                            (unsigned)fmt);
       return D3DERR_NOTAVAILABLE;

@@ -697,10 +697,55 @@ int main() {
         const auto clipped = verify("programmable-VS-halfpixel-clip-tail", direct, clip);
         pixel(clipped, 3, 8, 0xff102030);
         pixel(clipped, 12, 8, colors[0]);
+
+        // DF24 + Fetch4 ('GET4' in SAMP_MIPMAP_LOD_BIAS + POINT mag filter):
+        // Verify DirectWire sets BOTH fetch4SamplerMask and sampledDepthTextureMask
+        // so depth2d<float>::gather executes cleanly with alpha == 0.5 depth
+        // rather than falling back to color gather or scalar-depth (alpha=1) widening.
+        auto* df24Texture = dxmt9c_device_create_texture_shared(direct.device, 4, 4, 1, 2,
+                                                                0x34324644u, 0, nullptr, nullptr);
+        check(df24Texture, "DF24 Fetch4 texture");
+        auto* df24Surface = dxmt9c_texture_get_surface_level(df24Texture, 0, nullptr);
+        check(df24Surface, "DF24 Fetch4 surface");
+        Wire initDf24;
+        const auto df24SurfH = initDf24.handle(df24Surface->wireIdentity);
+        initDf24.record(
+            28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, df24SurfH})}));
+        clear(initDf24, 2, 0, 0.5f);
+        initDf24.record(
+            28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
+        direct.submit(initDf24);
+
+        Wire fetch4Draw;
+        clear(fetch4Draw, 1, 0xff102030);
+        const auto df24TexH = fetch4Draw.handle(df24Texture->wireIdentity);
+        fetch4Draw.record(
+            28,
+            state({}, {section(1, D9CCommandChunkWireRenderState{152, 0}),  // CLIPPLANEENABLE = 0
+                       section(2, D9CCommandChunkWireTextureBinding{0, 1, df24TexH, 0}),
+                       arraySection(14,
+                                    std::array<D9CDrawPacketSamplerState, 2>{
+                                        {{0, 5, 1u},              // SAMP_MAG_FILTER = POINT
+                                         {0, 8, 0x34544547u}}}),  // SAMP_MIPMAP_LOD_BIAS = 'GET4'
+                       section(10, D9CRect{0, 0, int(kSize), int(kSize)})}));
+        emit(fetch4Draw);
+        const auto fetch4Pixels = verify("df24-fetch4-depth2d-gather", direct, fetch4Draw);
+        // Depth 0.5 -> ~0x80 across all 4 gathered channels (specifically alpha ~= 0x80, not 0xff).
+        const auto pOff = (8u * kSize + 8u) * 4u;
+        for (unsigned ch = 0; ch < 4u; ++ch) {
+          check(fetch4Pixels[pOff + ch] >= 126 && fetch4Pixels[pOff + ch] <= 129,
+                "DF24 Fetch4 must gather 0.5 depth into all 4 channels including alpha");
+        }
         Wire restore;
-        restore.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{152, 0})}));
+        restore.record(
+            28, state({}, {section(1, D9CCommandChunkWireRenderState{152, 0}),
+                           arraySection(14, std::array<D9CDrawPacketSamplerState, 2>{
+                                                {{0, 5, 1u}, {0, 8, 0u}}})}));
         bind(restore, direct);
         direct.submit(restore);
+        dxmt9c_surface_release(df24Surface);
+        dxmt9c_texture_release(df24Texture);
+
         for (auto* texture : textures)
           dxmt9c_texture_release(texture);
         for (auto* shader : {vsA, vsB, psA, psB})
