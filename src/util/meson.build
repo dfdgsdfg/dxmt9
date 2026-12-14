@@ -6,10 +6,11 @@ dxmt9_util_com_core_srcs = files(
 
 dxmt9_util_com_leaf_srcs = files()
 
+dxmt9_util_log_srcs = files('log/log.cpp', 'util_string.cpp')
+
 dxmt9_util_common_srcs = files(
   'config/config.cpp',
   'dynamic_symbol.cpp',
-  'log/log.cpp',
   'sha1/sha1.c',
   'sha1/sha1_util.cpp',
   'thread.cpp',
@@ -17,10 +18,9 @@ dxmt9_util_common_srcs = files(
   'util_bmp.cpp',
   'util_buffer.cpp',
   'util_hash.cpp',
-  'util_string.cpp',
   'wsi_monitor_headless.cpp',
   'wsi_window_headless.cpp',
-)
+) + dxmt9_util_log_srcs
 
 dxmt9_util_wsi_leaf_srcs = files()
 

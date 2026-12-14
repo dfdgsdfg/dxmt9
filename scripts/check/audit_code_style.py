@@ -277,7 +277,7 @@ def audit_src_meson_files() -> tuple[list[str], int]:
             errors.append(
                 f"{rel}: exposes flat shader subdir include_directories('shader') (use dxmt9_runtime_root_inc + shader/ prefix)"
             )
-        if rel.startswith("tests/") and re.search(r"""['"](?:\.\./)+src/""", stripped):
+        if rel.startswith(("tests/", "benchmarks/")) and re.search(r"""['"](?:\.\./)+src/""", stripped):
             errors.append(
                 f"{rel}: references relative src/ source path (export a files() variable from src/*/meson.build)"
             )
