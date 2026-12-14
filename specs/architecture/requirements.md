@@ -468,8 +468,8 @@ directory migrations must move one cohesive domain at a time while preserving
 existing PE ABI/codegen, TLA+, and conformance audits.
 
 **R-ARCH-9.7** *(Non-`src/` top-level directory ownership and dependency
-boundaries.)* The five non-`src/` top-level code/automation trees (`tests/`,
-`benchmarks/`, `tools/`, `experiments/`, `scripts/`) must preserve acyclic
+boundaries.)* The six non-`src/` top-level code/automation trees (`tests/`,
+`benchmarks/`, `tools/`, `experiments/`, `scripts/`, `packaging/`) must preserve acyclic
 ownership and clear boundary separation enforced by Meson and
 `scripts/check/audit_code_style.py`:
 
@@ -499,3 +499,7 @@ ownership and clear boundary separation enforced by Meson and
   `install/`, `tools/`, plus root wrappers `run_python.sh` and
   `bench_compare.sh`); Python unit tests (`test_*.py`) belong in
   `tests/scripts/`, never under `scripts/`.
+- `packaging/` owns release distribution and user-facing deployment assets
+  (`install.sh`, `dxmt9.conf`, `README.txt`); it must never be `#include`d by
+  `src/` or compiled into runtime binaries, and installer behavior is verified
+  by `tests/scripts/test_install_sh.py`.

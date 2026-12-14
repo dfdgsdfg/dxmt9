@@ -177,18 +177,17 @@ inline PresentPacingDecision resolvePresentPacing(core::PresentInterval appInter
 
   PresentPacingDecision out{};
   out.displaySyncEnabled = (effectiveInterval > 0) && layerDisplaySync;
-  const double vsyncDuration =
-      (effectiveInterval > 0 && !layerDisplaySync) ? (static_cast<double>(effectiveInterval) / safeHz)
-                                                   : 0.0;
+  const double vsyncDuration = (effectiveInterval > 0 && !layerDisplaySync)
+                                   ? (static_cast<double>(effectiveInterval) / safeHz)
+                                   : 0.0;
   out.minimumPresentDurationSec = vsyncDuration;
 
   if (maxFrameRate > 0u) {
     const long roundedHz = std::lround(safeHz);
     const bool cleanDivisor =
         roundedHz > 0 && (static_cast<std::uint64_t>(roundedHz) % maxFrameRate == 0u);
-    const bool useMetalPacing =
-        (limiterMode == util::FrameLimiterMode::Metal) ||
-        (limiterMode == util::FrameLimiterMode::Auto && cleanDivisor);
+    const bool useMetalPacing = (limiterMode == util::FrameLimiterMode::Metal) ||
+                                (limiterMode == util::FrameLimiterMode::Auto && cleanDivisor);
     if (useMetalPacing) {
       out.minimumPresentDurationSec =
           std::max(vsyncDuration, 1.0 / static_cast<double>(maxFrameRate));

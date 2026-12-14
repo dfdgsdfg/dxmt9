@@ -945,9 +945,9 @@ public:
       return D3DERR_NOTAVAILABLE;
     }
     HRESULT createFailure = D3DERR_NOTAVAILABLE;
-    *ppDevice = CreateDeviceImpl(dev, this, adapter, deviceType, behaviorFlags, hwnd, extended_,
-                                 pPP->Flags, std::move(wsiBinding), &createFailure, deferWsi,
-                                 pPP->Windowed != FALSE);
+    *ppDevice =
+        CreateDeviceImpl(dev, this, adapter, deviceType, behaviorFlags, hwnd, extended_, pPP->Flags,
+                         std::move(wsiBinding), &createFailure, deferWsi, pPP->Windowed != FALSE);
     if (!*ppDevice) {
       dxmt9FactoryDebugLog("CreateDevice -> command chunk negotiation failed");
       return createFailure;
@@ -1109,9 +1109,9 @@ public:
       return D3DERR_NOTAVAILABLE;
     }
     HRESULT createFailure = D3DERR_NOTAVAILABLE;
-    *ppDevice = CreateDeviceImpl(dev, this, adapter, deviceType, behaviorFlags, hwnd, extended_,
-                                 pPP->Flags, std::move(wsiBinding), &createFailure, deferWsi,
-                                 pPP->Windowed != FALSE);
+    *ppDevice =
+        CreateDeviceImpl(dev, this, adapter, deviceType, behaviorFlags, hwnd, extended_, pPP->Flags,
+                         std::move(wsiBinding), &createFailure, deferWsi, pPP->Windowed != FALSE);
     if (!*ppDevice) {
       dxmt9FactoryDebugLog("CreateDeviceEx -> command chunk negotiation failed");
       return createFailure;

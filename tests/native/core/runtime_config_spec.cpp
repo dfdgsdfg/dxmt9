@@ -39,7 +39,9 @@ d3d9.forceAspectRatio = 16:9
 
   std::map<std::string, std::string> envMap = {
       {"DXMT9_ADAPTER_VENDOR_ID", "0x1002"},
-      {"DXMT" "_CONFIG", "d3d9.maxFrameRate=10"},  // upstream DXMT key must be ignored
+      {"DXMT"
+       "_CONFIG",
+       "d3d9.maxFrameRate=10"},  // upstream DXMT key must be ignored
   };
   auto envLookup = [&](std::string_view key) -> std::optional<std::string> {
     const auto it = envMap.find(std::string(key));
@@ -65,22 +67,21 @@ d3d9.forceAspectRatio = 16:9
 
   // Individual DXMT9_DISABLE_VSYNC overrides DXMT9_CONFIG presentInterval=2.
   envMap["DXMT9_DISABLE_VSYNC"] = "1";
-  const auto cfgEnv = dxmt9::util::parseRuntimeConfig(
-      ini, "d3d9.presentInterval=2", "game.exe", envLookup, &warnings);
+  const auto cfgEnv = dxmt9::util::parseRuntimeConfig(ini, "d3d9.presentInterval=2", "game.exe",
+                                                      envLookup, &warnings);
   check(cfgEnv.presentInterval == 0, "DXMT9_DISABLE_VSYNC must override DXMT9_CONFIG");
 }
 
 void testBuiltInAppProfileAndOverride() {
   std::vector<std::string> warnings;
-  const auto profileCfg =
-      dxmt9::util::parseRuntimeConfig("", "", "GTA_SA.EXE", nullptr, &warnings);
+  const auto profileCfg = dxmt9::util::parseRuntimeConfig("", "", "GTA_SA.EXE", nullptr, &warnings);
   check(profileCfg.maxFrameRate == 60u, "built-in profile must set maxFrameRate=60");
   check(profileCfg.maxAvailableMemoryMiB == 1024u,
         "built-in profile must set maxAvailableMemoryMiB=1024");
 
-  const auto overridden = dxmt9::util::parseRuntimeConfig(
-      "d3d9.maxFrameRate = 144\nd3d9.maxAvailableMemory = 2048\n", "", "gta_sa.exe", nullptr,
-      &warnings);
+  const auto overridden =
+      dxmt9::util::parseRuntimeConfig("d3d9.maxFrameRate = 144\nd3d9.maxAvailableMemory = 2048\n",
+                                      "", "gta_sa.exe", nullptr, &warnings);
   check(overridden.maxFrameRate == 144u, "dxmt9.conf must override built-in profile");
   check(overridden.maxAvailableMemoryMiB == 2048u, "dxmt9.conf must override VRAM cap");
 }
@@ -94,7 +95,8 @@ void testMalformedIsolationAndDefaults() {
       "d3d9.forceAspectRatio = bad_ratio\n"
       "d3d9.presentInterval = 4\n";
   std::vector<std::string> warnings;
-  const auto cfg = dxmt9::util::parseRuntimeConfig(badIni, "bad_entry", "app.exe", nullptr, &warnings);
+  const auto cfg =
+      dxmt9::util::parseRuntimeConfig(badIni, "bad_entry", "app.exe", nullptr, &warnings);
   check(warnings.size() == 6u, "malformed/unknown/out-of-range lines must emit warnings");
   check(cfg.shaderModel == 3u, "out-of-range shaderModel must fall back to default 3");
   check(cfg.maxAvailableMemoryMiB == 2048u, "out-of-range VRAM must fall back to default 2048");
@@ -149,9 +151,9 @@ void testCompatibilityHelpers() {
   check(dxmt9::util::resolveLogFileTarget("/tmp/logs", "Game", true, false) ==
             "/tmp/logs/Game_dxmt9.log",
         "existing dir DXMT9_LOG_PATH must emit <exe>_dxmt9.log");
-  check(dxmt9::util::resolveLogFileTarget("/tmp/dxmt9.log", "Game", false, false) ==
-            "/tmp/dxmt9.log",
-        ".log path must remain an explicit log file");
+  check(
+      dxmt9::util::resolveLogFileTarget("/tmp/dxmt9.log", "Game", false, false) == "/tmp/dxmt9.log",
+      ".log path must remain an explicit log file");
 }
 
 }  // namespace

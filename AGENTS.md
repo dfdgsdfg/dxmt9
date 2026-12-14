@@ -150,7 +150,8 @@ runners), `perf/` (3DMark05/Xcode/xctrace perf probes & analyzers), `tracing/`
 (Wine toolchain & prefix resolution), `install/` (Wine/Heroic prefix setup), and
 `tools/` (corpus, packaging, timeout, prefix cleanup). Wild-run experiment
 harnesses live under `experiments/` (with app compatibility shims under
-`experiments/shims/`) and read `experiments/CATALOGUE.toml`.
+`experiments/shims/`) and read `experiments/CATALOGUE.toml`. Release deployment
+templates (`install.sh`, `dxmt9.conf`, `README.txt`) live under `packaging/`.
 
 ## Local reference checkouts
 

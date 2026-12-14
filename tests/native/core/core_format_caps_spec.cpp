@@ -1,10 +1,41 @@
 #include "core_spec_fixtures.hpp"
+#include "config/runtime_config.hpp"
+#include "dxmt9/device_c.h"
 
 using namespace dxmt9::core;
 using namespace dxmt9::core::fixture;
 using namespace dxmt9::core::spec;
 
 namespace {
+
+D9CRuntimeConfig toWireRuntimeConfig(const dxmt9::util::RuntimeConfig& cfg) noexcept {
+  D9CRuntimeConfig wire{};
+  wire.structSize = sizeof(D9CRuntimeConfig);
+  wire.presentInterval = cfg.presentInterval;
+  wire.maxFrameRate = cfg.maxFrameRate;
+  wire.maxFrameLatency = cfg.maxFrameLatency;
+  wire.customVendorId = cfg.customVendorId;
+  wire.customDeviceId = cfg.customDeviceId;
+  wire.maxAvailableMemoryMiB = cfg.maxAvailableMemoryMiB;
+  wire.frameLimiterMode = cfg.frameLimiterMode;
+  wire.hudDetail = cfg.hudDetail;
+  wire.shaderModel = cfg.shaderModel;
+  wire.handleAltTab = cfg.handleAltTab ? 1u : 0u;
+  wire.hud = cfg.hud ? 1u : 0u;
+  wire.hasCustomVendorId = cfg.hasCustomVendorId ? 1u : 0u;
+  wire.hasCustomDeviceId = cfg.hasCustomDeviceId ? 1u : 0u;
+  wire.hideNvidiaGpu = cfg.hideNvidiaGpu ? 1u : 0u;
+  wire.hideAmdGpu = cfg.hideAmdGpu ? 1u : 0u;
+  wire.hideIntelGpu = cfg.hideIntelGpu ? 1u : 0u;
+  wire.dpiAware = cfg.dpiAware ? 1u : 0u;
+  wire.deferSurfaceCreation = cfg.deferSurfaceCreation ? 1u : 0u;
+  wire.clearShaderCache = cfg.clearShaderCache ? 1u : 0u;
+  std::memcpy(wire.customDeviceDesc, cfg.customDeviceDesc, sizeof(wire.customDeviceDesc));
+  std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
+  std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));
+  std::memcpy(wire.exeBasename, cfg.exeBasename, sizeof(wire.exeBasename));
+  return wire;
+}
 
 void testFormatAndCaps() {
   const auto* a8r8g8b8 = findFormatInfo(Format::A8R8G8B8);
@@ -284,10 +315,15 @@ void testVendorDepthPseudoFormats() {
             "NVIDIA default adapter supports D24S8 hardware shadow map");
   }
   {
-    const char* prevVendor = std::getenv("DXMT9_ADAPTER_VENDOR_ID");
-    std::string savedVendor = prevVendor ? std::string(prevVendor) : std::string();
-    const bool hadVendor = prevVendor != nullptr;
-    setenv("DXMT9_ADAPTER_VENDOR_ID", "0x1002", 1);
+    const auto savedCfg = dxmt9::util::runtimeConfig();
+    const auto amdCfg = dxmt9::util::parseRuntimeConfig(
+        "", "", "", [](std::string_view name) -> std::optional<std::string> {
+          if (name == "DXMT9_ADAPTER_VENDOR_ID") return std::string("0x1002");
+          return std::nullopt;
+        });
+    const auto amdWire = toWireRuntimeConfig(amdCfg);
+    checkEq(dxmt9c_set_runtime_config(&amdWire), 0, "dxmt9c_set_runtime_config(AMD) succeeded");
+    dxmt9::util::setProcessRuntimeConfig(amdCfg);
     Factory amdFactory(limits);
     checkEq(amdFactory.checkDeviceFormat(0, Format::DF16, UsageDepthStencil), D3D_OK,
             "AMD adapter advertises DF16 depth-stencil texture support");
@@ -297,11 +333,10 @@ void testVendorDepthPseudoFormats() {
             "DF16 color render-target usage rejected");
     checkEq(amdFactory.checkDeviceFormat(0, Format::DF24, UsageRenderTarget), D3DERR_NOTAVAILABLE,
             "DF24 color render-target usage rejected");
-    if (hadVendor) {
-      setenv("DXMT9_ADAPTER_VENDOR_ID", savedVendor.c_str(), 1);
-    } else {
-      unsetenv("DXMT9_ADAPTER_VENDOR_ID");
-    }
+    const auto savedWire = toWireRuntimeConfig(savedCfg);
+    checkEq(dxmt9c_set_runtime_config(&savedWire), 0,
+            "dxmt9c_set_runtime_config(restore) succeeded");
+    dxmt9::util::setProcessRuntimeConfig(savedCfg);
   }
 }
 
