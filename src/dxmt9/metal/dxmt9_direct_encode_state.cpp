@@ -366,12 +366,14 @@ void DirectEncodeState::reset() noexcept {
 
 void DirectEncodeState::onRenderPassOpened(const std::array<core::Handle, 4>& rts, core::Handle ds,
                                            const ActivePassWriteTextures& writes, bool dsHasStencil,
-                                           bool preserveMetal4Tables, bool dsHasDepth) noexcept {
+                                           bool preserveMetal4Tables, bool dsHasDepth,
+                                           bool srgbWriteEnable) noexcept {
   DXMT9_ASSERT_OWNED_BY(ownership_);
   ++renderPassGeneration;
   passOpen = true;
   openDsHasDepth = static_cast<bool>(ds) && dsHasDepth;
   openDsHasStencil = static_cast<bool>(ds) && dsHasStencil;
+  openPassSrgbWrite = srgbWriteEnable;
   openRts = rts;
   openDs = ds;
   activeWriteTextures = writes;
@@ -393,6 +395,7 @@ void DirectEncodeState::onRenderPassClosed() noexcept {
   passOpen = false;
   openDsHasDepth = false;
   openDsHasStencil = false;
+  openPassSrgbWrite = false;
   openRts = {};
   openDs = {};
   activeWriteTextures = {};

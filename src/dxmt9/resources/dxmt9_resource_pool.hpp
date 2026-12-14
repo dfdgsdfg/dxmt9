@@ -188,6 +188,7 @@ struct SharedSurfaceBacking {
   metal_base::MtlTextureHandle texture;
   metal_base::MtlTextureHandle srgbTexture;
   metal_base::MtlTextureHandle resolveTexture;
+  metal_base::MtlTextureHandle srgbResolveTexture;
 };
 
 }  // namespace dxmt9
@@ -454,6 +455,7 @@ struct SurfaceRecord {
   metal_base::MtlTextureHandle texture;
   metal_base::MtlTextureHandle srgbTexture;
   metal_base::MtlTextureHandle resolveTexture;
+  metal_base::MtlTextureHandle srgbResolveTexture;
   core::TextureHandle aliasTexture{};
   u32 level = 0;
   u32 slice = 0;

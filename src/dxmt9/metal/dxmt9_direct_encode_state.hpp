@@ -127,6 +127,7 @@ struct DirectEncodeState {
   bool passOpen = false;
   bool openDsHasDepth = false;
   bool openDsHasStencil = false;
+  bool openPassSrgbWrite = false;
   std::array<core::Handle, 4> openRts{};
   core::Handle openDs{};
   ActivePassWriteTextures activeWriteTextures{};
@@ -144,7 +145,8 @@ struct DirectEncodeState {
   void applyDefaults(const DirectEncodeDefaults& defaults) noexcept;
   void onRenderPassOpened(const std::array<core::Handle, 4>& rts, core::Handle ds,
                           const ActivePassWriteTextures& writes, bool dsHasStencil = true,
-                          bool preserveMetal4Tables = false, bool dsHasDepth = true) noexcept;
+                          bool preserveMetal4Tables = false, bool dsHasDepth = true,
+                          bool srgbWriteEnable = false) noexcept;
   void onRenderPassClosed() noexcept;
   bool checkActivePassRawHazard(std::uint64_t sampledOwningTex) const noexcept;
   // payload is the entire record payload beginning with WireDrawHeader.

@@ -29,6 +29,7 @@ struct PassDagHints {
   bool hasVertexSampledTex = false;
   bool hasQuery = false;
   bool openAtChunkEnd = false;
+  bool srgbWriteEnable = false;
   std::uint8_t sampledTexCount = 0u;
   std::array<std::uint64_t, 20> sampledTexIds{};
   bool valid = false;
@@ -85,6 +86,7 @@ public:
     bool readsAllTextures = false;
     bool hasVertexSampledTex = false;
     bool openAtChunkEnd = false;
+    bool srgbWriteEnable = false;
     bool isLookahead = false;
     // Bit i is 1 iff tracked_[i] has color aspect (bit 0) live immediately AFTER this event.
     std::uint64_t postEventLiveColorBitset = ~0ull;
@@ -221,6 +223,7 @@ public:
     D9CViewport vp = initialState.viewport;
     D9CRect sc = initialState.scissorRect;
     bool scissorEnabled = initialState.renderStates[core::RS_SCISSOR_TEST_ENABLE] != 0u;
+    bool srgbWriteEnable = initialState.renderStates[core::RS_SRGB_WRITE_ENABLE] != 0u;
     bool zEnable = initialState.renderStates[core::RS_Z_ENABLE] != 0u;
     bool zWriteEnable = initialState.renderStates[core::RS_Z_WRITE_ENABLE] != 0u;
     std::uint32_t zFunc = initialState.renderStates[core::RS_Z_FUNC];
@@ -274,6 +277,7 @@ public:
     core::Handle openDs = initialState.openDs;
     bool openDsHasDepth = initialState.openDsHasDepth;
     bool openDsHasStencil = initialState.openDsHasStencil;
+    bool openSrgbWrite = initialState.openPassSrgbWrite;
     ActivePassWriteTextures openWrites = initialState.activeWriteTextures;
     std::uint32_t activePassEventIndex = kInvalidIndex;
     std::uint32_t nextSegmentStart = 0u;
@@ -330,6 +334,7 @@ public:
       openDs = {};
       openDsHasDepth = false;
       openDsHasStencil = false;
+      openSrgbWrite = false;
       openWrites = {};
       activePassEventIndex = kInvalidIndex;
     };
@@ -531,6 +536,8 @@ public:
                     ccwStencilPass = rs.value;
                   } else if (rs.state == core::RS_SCISSOR_TEST_ENABLE) {
                     scissorEnabled = (rs.value != 0u);
+                  } else if (rs.state == core::RS_SRGB_WRITE_ENABLE) {
+                    srgbWriteEnable = (rs.value != 0u);
                   }
                 }
                 break;
@@ -642,7 +649,8 @@ public:
             const bool dsIncompatible =
                 openDs ? (openDs != ds || depthIncompatible || stencilIncompatible)
                        : (needDs && static_cast<bool>(ds));
-            const bool changed = passOpen && (openRts != rts || dsIncompatible);
+            const bool changed =
+                passOpen && (openRts != rts || dsIncompatible || openSrgbWrite != srgbWriteEnable);
             if (hazard || changed) {
               closeVirtualPass(false, false);
               if (perNRecordsEnabled && perNMidChunkCap && drawsInWindow >= perNMidChunkCap) {
@@ -711,6 +719,7 @@ public:
               passEv.usesStencil = stencilEnable || ((pendingClear.aspects & 4u) != 0u);
               passEv.writesDepth = (zEnable && zWriteEnable) || ((pendingClear.aspects & 2u) != 0u);
               passEv.writesStencil = drawWritesStencil() || ((pendingClear.aspects & 4u) != 0u);
+              passEv.srgbWriteEnable = srgbWriteEnable;
               passEv.isLookahead = inLookahead;
 
               ActivePassWriteTextures writes{};
@@ -742,6 +751,7 @@ public:
               passOpen = true;
               openRts = rts;
               openDs = passDs;
+              openSrgbWrite = srgbWriteEnable;
               openWrites = writes;
               pendingClear.reset();
             } else if (activePassEventIndex != kInvalidIndex) {
@@ -1239,6 +1249,7 @@ private:
       ev.hints.hasVertexSampledTex = ev.hasVertexSampledTex;
       ev.hints.hasQuery = ev.hitQuery;
       ev.hints.openAtChunkEnd = ev.openAtChunkEnd;
+      ev.hints.srgbWriteEnable = ev.srgbWriteEnable;
       ev.hints.sampledTexCount = ev.sampledTexCount;
       ev.hints.sampledTexIds = ev.sampledTexIds;
 
