@@ -3,7 +3,7 @@
 
 #include "dxmt9_presenter_macdrv.hpp"
 
-#include "metal_base/dxmt9_objc_handle.hpp"
+#include "metal_base/dxmt9_metal_direct.hpp"
 #include "perf/dxmt9_queue.hpp"
 #include "dxmt9/wsi_surface_protocol.hpp"
 #include "config/config.hpp"
@@ -90,15 +90,13 @@ extern "C" obj_handle_t dxmt9CopyDefaultMetalDevice(void) {
     if (dev) {
       return reinterpret_cast<obj_handle_t>(dev);
     }
-    NSArray<id<MTLDevice>>* devices = MTLCopyAllDevices();
-    obj_handle_t result = kNullObjHandle;
-    if (devices && [devices count] > 0) {
-      id<MTLDevice> first = [devices objectAtIndex:0];
-      [first retain];
-      result = reinterpret_cast<obj_handle_t>(first);
+    auto devices = dxmt9::metal_direct::adoptObjC(MTLCopyAllDevices());
+    if (devices && [devices.get() count] > 0) {
+      auto first =
+          dxmt9::metal_direct::ScopedObjC<id<MTLDevice>>::retain([devices.get() objectAtIndex:0]);
+      return reinterpret_cast<obj_handle_t>(first.release());
     }
-    [devices release];
-    return result;
+    return kNullObjHandle;
   }
 }
 

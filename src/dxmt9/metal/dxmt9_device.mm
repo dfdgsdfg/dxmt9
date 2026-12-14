@@ -289,21 +289,21 @@ public:
     if (!mtlDev) {
       return false;
     }
-    id<MTLBuffer> buf = [mtlDev newBufferWithLength:static_cast<NSUInteger>(byteLength)
-                                            options:(MTLResourceStorageModeShared |
-                                                     MTLResourceHazardTrackingModeUntracked)];
+    auto buf = metal_direct::adoptObjC([mtlDev
+        newBufferWithLength:static_cast<NSUInteger>(byteLength)
+                    options:(MTLResourceStorageModeShared |
+                             MTLResourceHazardTrackingModeUntracked)]);
     if (!buf) {
       return false;
     }
-    void* contents = [buf contents];
+    void* contents = [buf.get() contents];
     if (!contents) {
-      [buf release];
       return false;
     }
-    [buf setLabel:@"dxmt9_shared_upload_ring_uma"];
-    const std::uint64_t gpuAddr = static_cast<std::uint64_t>([buf gpuAddress]);
+    [buf.get() setLabel:@"dxmt9_shared_upload_ring_uma"];
+    const std::uint64_t gpuAddr = static_cast<std::uint64_t>([buf.get() gpuAddress]);
     auto refPtr = std::make_shared<metal_base::MtlBufferHandle>(
-        metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(buf));
+        metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(buf.release()));
     const obj_handle_t rawHandle = refPtr->handle;
     ResidencySetTracker* resSet = &queue_.residencySet();
     resSet->addAllocation(rawHandle);

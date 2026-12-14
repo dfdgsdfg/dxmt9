@@ -135,15 +135,14 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
   metal_base::MtlHeapHandle heap{};
   const auto heapSize = family.nextHeapBytes;
   @autoreleasepool {
-    MTLHeapDescriptor* desc = [[MTLHeapDescriptor alloc] init];
+    auto desc = metal_direct::adoptObjC([[MTLHeapDescriptor alloc] init]);
     if (desc) {
-      desc.size = static_cast<NSUInteger>(heapSize);
-      desc.type = MTLHeapTypeAutomatic;
-      desc.storageMode = static_cast<MTLStorageMode>(storageModeOf(family.storageOptions));
-      desc.cpuCacheMode = MTLCPUCacheModeDefaultCache;
-      desc.hazardTrackingMode = MTLHazardTrackingModeUntracked;
-      id<MTLHeap> mtlHeap = [metal_direct::mtlDevice(device_) newHeapWithDescriptor:desc];
-      [desc release];
+      desc.get().size = static_cast<NSUInteger>(heapSize);
+      desc.get().type = MTLHeapTypeAutomatic;
+      desc.get().storageMode = static_cast<MTLStorageMode>(storageModeOf(family.storageOptions));
+      desc.get().cpuCacheMode = MTLCPUCacheModeDefaultCache;
+      desc.get().hazardTrackingMode = MTLHazardTrackingModeUntracked;
+      id<MTLHeap> mtlHeap = [metal_direct::mtlDevice(device_) newHeapWithDescriptor:desc.get()];
       if (mtlHeap) {
         [mtlHeap setLabel:[NSString stringWithFormat:@"dxmt9_heap_f%u_h0x%llx_sz%llu",
                                                      static_cast<unsigned>(&family - &families_[0]),
@@ -246,19 +245,18 @@ metal_base::MtlTextureHandle HeapManager::allocTexture(HeapFamily f, metal_base:
     return {};
   }
   auto& family = familyRef(f);
-  MTLTextureDescriptor* texDesc = metal_direct::newMtlTextureDescriptor(info);
+  auto texDesc = metal_direct::adoptObjC(metal_direct::newMtlTextureDescriptor(info));
   if (!texDesc) {
     return {};
   }
-  texDesc.hazardTrackingMode = MTLHazardTrackingModeUntracked;
+  texDesc.get().hazardTrackingMode = MTLHazardTrackingModeUntracked;
   for (auto& instance : family.heaps) {
     if (!instance.heap) {
       continue;
     }
     id<MTLHeap> mtlHeap = metal_direct::mtlHeap(metal_base::MtlHeapRef{instance.heap.handle});
-    id<MTLTexture> tex = [mtlHeap newTextureWithDescriptor:texDesc];
+    id<MTLTexture> tex = [mtlHeap newTextureWithDescriptor:texDesc.get()];
     if (tex) {
-      [texDesc release];
       ++instance.liveMembers;
       outHeap = metal_base::MtlHeapRef{instance.heap.handle};
       perf::countHeapAlloc(info.width * info.height * std::max<u64>(1u, info.depth));
@@ -272,12 +270,10 @@ metal_base::MtlTextureHandle HeapManager::allocTexture(HeapFamily f, metal_base:
   }
   Instance* fresh = growFamily(family);
   if (!fresh) {
-    [texDesc release];
     return {};
   }
   id<MTLHeap> freshHeap = metal_direct::mtlHeap(metal_base::MtlHeapRef{fresh->heap.handle});
-  id<MTLTexture> tex = [freshHeap newTextureWithDescriptor:texDesc];
-  [texDesc release];
+  id<MTLTexture> tex = [freshHeap newTextureWithDescriptor:texDesc.get()];
   if (!tex) {
     perf::countHeapAllocFailure();
     return {};

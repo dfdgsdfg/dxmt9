@@ -454,7 +454,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
       // zero-init render passes so exact submission order is preserved.
       std::vector<obj_handle_t> writtenDestTextures;
       writtenDestTextures.reserve(pinnedUploads->size());
-      MTL4RenderPassDescriptor* clearDesc = nil;
+      metal_direct::ScopedObjC<MTL4RenderPassDescriptor*> clearDesc;
 
       auto closeComputeIfOpen = [&]() {
         if (comp) {
@@ -476,7 +476,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
             break;
           }
           if (!clearDesc) {
-            clearDesc = [[MTL4RenderPassDescriptor alloc] init];
+            clearDesc.reset([[MTL4RenderPassDescriptor alloc] init]);
             if (!clearDesc) {
               encodeOk = false;
               break;
@@ -486,17 +486,17 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
           const u32 sliceCount = std::max(1u, u.slice);
           for (u32 sl = 0u; sl < sliceCount && encodeOk; ++sl) {
             for (u32 mip = 0u; mip < mipCount && encodeOk; ++mip) {
-              MTLRenderPassColorAttachmentDescriptor* ca = clearDesc.colorAttachments[0];
+              MTLRenderPassColorAttachmentDescriptor* ca = clearDesc.get().colorAttachments[0];
               ca.texture = destMtlTex;
               ca.slice = sl;
               ca.level = mip;
               ca.loadAction = MTLLoadActionClear;
               ca.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
               ca.storeAction = MTLStoreActionStore;
-              clearDesc.renderTargetWidth = std::max(1u, u.width >> mip);
-              clearDesc.renderTargetHeight = std::max(1u, u.height >> mip);
+              clearDesc.get().renderTargetWidth = std::max(1u, u.width >> mip);
+              clearDesc.get().renderTargetHeight = std::max(1u, u.height >> mip);
               id<MTL4RenderCommandEncoder> renc =
-                  [cb4 renderCommandEncoderWithDescriptor:clearDesc];
+                  [cb4 renderCommandEncoderWithDescriptor:clearDesc.get()];
               if (!renc) {
                 encodeOk = false;
                 break;
@@ -567,9 +567,7 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
       }
 
       closeComputeIfOpen();
-      if (clearDesc) {
-        [clearDesc release];
-      }
+      clearDesc.reset();
 
       if (encodeOk) {
         queue_->commitResidencySetIfDirty();
