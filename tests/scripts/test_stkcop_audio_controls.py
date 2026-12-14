@@ -63,7 +63,7 @@ exp_run_wine_binary() {
                     b'-ltx', b'test.ltx', b'-silent_error_mode',
                     b'-openautomate', b'dayBenchmark.test',
                 ]
-                effective_extra = '-max-threads 2' if extra_args is None else extra_args
+                effective_extra = '' if extra_args is None else extra_args
                 if effective_extra:
                     expected_args.extend(tok.encode() for tok in effective_extra.split())
                 self.assertEqual(invocation.read_bytes().split(b'\0')[:-1], expected_args, proc.stderr)
@@ -74,10 +74,15 @@ exp_run_wine_binary() {
 
     def test_cap_and_baseline(self):
         self.assertTrue(self.run_lane('16')[1].endswith('snd_targets 16\n'))
-        # Default launcher applies snd_targets=4 and -max-threads 2.
+        # Default launcher preserves unrestricted engine threads and preset snd_targets.
         code, config = self.run_lane()
         self.assertEqual(code, 0)
-        self.assertTrue(config.endswith('snd_targets 4\n'))
+        self.assertNotIn('snd_targets 4', config)
+        self.assertNotIn('snd_targets 16', config)
+        # Explicit extra_args are forwarded verbatim to xrEngine.exe.
+        code_cap, config_cap = self.run_lane(cap='4', extra_args='-max-threads 2')
+        self.assertEqual(code_cap, 0)
+        self.assertTrue(config_cap.endswith('snd_targets 4\n'))
         # Empty string explicitly opts out back to preset/unthrottled baseline.
         code_optout, config_optout = self.run_lane(cap='', extra_args='')
         self.assertEqual(code_optout, 0)

@@ -338,6 +338,65 @@ def audit_src_meson_files() -> tuple[list[str], int]:
     return errors, len(meson_files)
 
 
+def _expand_meson_foreach_paths(text: str) -> str:
+    """Append expanded Meson `foreach var : ['a', ...]` + string-concat paths."""
+    expanded: list[str] = [text]
+    for match in re.finditer(
+        r"foreach\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*\[([^\]]*)\](.*?)endforeach",
+        text,
+        re.S,
+    ):
+        var = match.group(1)
+        items = re.findall(r"['\"]([^'\"]+)['\"]", match.group(2))
+        body = match.group(3)
+        concat_re = re.compile(
+            rf"['\"]([^'\"]*)['\"]\s*\+\s*{re.escape(var)}\s*\+\s*['\"]([^'\"]*)['\"]"
+        )
+        for prefix, suffix in concat_re.findall(body):
+            for item in items:
+                expanded.append(f"{prefix}{item}{suffix}")
+    return "\n".join(expanded)
+
+
+def audit_test_registration() -> list[str]:
+    errors: list[str] = []
+    for path in sorted((REPO_ROOT / "scripts").rglob("test_*.py")):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        errors.append(f"{rel}: test_*.py belongs under tests/scripts/, not scripts/")
+
+    tests_meson_texts: list[str] = []
+    native_meson_texts: dict[Path, str] = {}
+    for meson_path in sorted((REPO_ROOT / "tests").rglob("meson.build")):
+        expanded = _expand_meson_foreach_paths(
+            meson_path.read_text(encoding="utf-8", errors="replace")
+        )
+        tests_meson_texts.append(expanded)
+        native_meson_texts[meson_path.parent] = expanded
+    combined_tests_meson = "\n".join(tests_meson_texts)
+
+    for domain_dir in sorted((REPO_ROOT / "tests" / "native").iterdir()):
+        if not domain_dir.is_dir():
+            continue
+        domain_meson_text = native_meson_texts.get(domain_dir, "")
+        for spec_path in sorted(domain_dir.iterdir()):
+            if not spec_path.is_file():
+                continue
+            if spec_path.suffix in {".cpp", ".mm"} and spec_path.stem.endswith("_spec"):
+                if spec_path.name not in domain_meson_text:
+                    rel = spec_path.relative_to(REPO_ROOT).as_posix()
+                    errors.append(
+                        f"{rel}: unregistered native spec missing from "
+                        f"{(domain_dir / 'meson.build').relative_to(REPO_ROOT).as_posix()}"
+                    )
+
+    for py_path in sorted((REPO_ROOT / "tests" / "scripts").glob("test_*.py")):
+        rel = py_path.relative_to(REPO_ROOT).as_posix()
+        if rel not in combined_tests_meson:
+            errors.append(f"{rel}: unregistered Python test missing from tests/**/meson.build")
+
+    return errors
+
+
 def main() -> int:
     boundary_roots = set(SOURCE_ROOTS)
     files: list[tuple[Path, bool]] = []
@@ -369,6 +428,7 @@ def main() -> int:
 
     meson_errors, meson_count = audit_src_meson_files()
     all_errors.extend(meson_errors)
+    all_errors.extend(audit_test_registration())
 
     if all_errors:
         for err in all_errors:

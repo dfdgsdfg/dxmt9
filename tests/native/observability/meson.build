@@ -84,6 +84,19 @@ test('dxmt9-upload-arena-lock-diag-off-spec', upload_arena_lock_diag_spec,
      env: ['DXMT9_PERF_UPLOAD_ARENA_LOCK_SPLIT=0'],
   suite: ['observability', 'cpu'],)
 
+tracing_concurrency_spec = executable(
+  'dxmt9-tracing-concurrency-spec', 'tracing_concurrency_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  dependencies: dependency('threads'),
+)
+test('dxmt9-tracing-concurrency-spec', tracing_concurrency_spec, suite: ['observability', 'cpu'])
+
+tracing_gpu_retirement_spec = executable(
+  'dxmt9-tracing-gpu-retirement-spec', 'tracing_gpu_retirement_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+)
+test('dxmt9-tracing-gpu-retirement-spec', tracing_gpu_retirement_spec, suite: ['observability', 'cpu'])
+
 tracing_lifecycle_spec = executable(
   'dxmt9-tracing-lifecycle-spec', 'tracing_lifecycle_spec.cpp',
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_util_internal_inc],
@@ -114,6 +127,10 @@ tracing_runtime_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-tracing-runtime-spec', tracing_runtime_spec, env: dxmt9_native_test_env, suite: ['observability', 'cpu'])
+test('dxmt9-shared-diagnostic-capture', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_shared_diagnostic_capture.py'),
+            tracing_runtime_spec.full_path()],
+     env: dxmt9_native_test_env, timeout: 60, suite: ['observability', 'scripts'])
 tracing_production_capture_spec = executable(
   'dxmt9-tracing-production-capture-spec', 'tracing_production_capture_spec.mm',
   include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
@@ -124,7 +141,7 @@ tracing_production_capture_spec = executable(
 )
 test('dxmt9-tracing-production-capture', python3,
      args: [join_paths(meson.project_source_root(),
-            'scripts/check/test_tracing_production_capture.py'),
+            'tests/scripts/test_tracing_production_capture.py'),
             tracing_production_capture_spec.full_path()],
      env: dxmt9_native_test_env, is_parallel: false, timeout: 240,
   suite: ['observability', 'gpu'],)

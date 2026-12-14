@@ -384,7 +384,7 @@ test('dxmt9-summarize-xctrace-metal-intervals', python3,
      suite: ['scripts', 'cpu'],
      is_parallel: false)
 test('dxmt9-symbolicate-xctrace-pe', python3,
-     args: [join_paths(meson.project_source_root(), 'scripts/check/test_symbolicate_xctrace_pe.py')],
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_symbolicate_xctrace_pe.py')],
      workdir: meson.project_source_root(),
      suite: ['scripts', 'cpu'],
      is_parallel: false)
@@ -422,3 +422,15 @@ test('dxmt9-shader-agx-manifest-check', python3,
 test('dxmt9-test-check-shader-agx-manifest', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_check_shader_agx_manifest.py')],
      suite: ['shader', 'scripts', 'cpu'])
+test('dxmt9-runtime-policy-retirement', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_runtime_policy_retirement.py')],
+     suite: ['audits', 'scripts'])
+test('dxmt9-shared-diagnostic-store', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_shared_diagnostic_store.py')],
+     suite: ['observability', 'scripts'])
+test('dxmt9-stkcop-fps-windows', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_stkcop_fps_windows.py')],
+     suite: ['scripts', 'cpu'])
+test('dxmt9-stkcop-audio-controls', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_stkcop_audio_controls.py')],
+     suite: ['scripts', 'cpu'])
