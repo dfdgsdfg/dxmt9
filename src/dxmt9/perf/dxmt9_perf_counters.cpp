@@ -975,7 +975,7 @@ void countShaderDecoderRejectDeclUsageUnsupported() {
 void countShaderDecoderRejectDeclMethodUnsupported() {
   add(counters().shaderDecoderRejectDeclMethodUnsupported);
 }
-// WMTStoreAction: DontCare=0, Store=1, MultisampleResolve=2,
+// metal_base::StoreAction: DontCare=0, Store=1, MultisampleResolve=2,
 // StoreAndMultisampleResolve=3 (winemetal.h). The combined value bumps both
 // store and resolve buckets so each attachment contributes the actions it
 // actually performs.

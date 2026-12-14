@@ -520,28 +520,28 @@ core::BufferHandle Pool::createBuffer(metal_base::MtlDeviceRef device,
   // Shared backing before copying the full shadow.
   record.isManagedVersioned = desc.pool == core::Pool::Managed;
   if (desc.pool != core::Pool::SystemMem && desc.pool != core::Pool::Scratch) {
-    WMTBufferInfo info{};
     constexpr u64 kUmaRemapPageBytes = 16384u;
     const bool wantsPageAlignedUma =
         (record.isManagedVersioned && desc.size > 0u) ||
         (record.isDynamicRename && desc.size >= 256u && desc.size <= 4u * 1024u * 1024u);
-    info.length = wantsPageAlignedUma
-                      ? ((desc.size + kUmaRemapPageBytes - 1u) & ~(kUmaRemapPageBytes - 1u))
-                      : desc.size;
-    info.options = static_cast<WMTResourceOptions>(WMTResourceStorageModeShared |
-                                                   WMTResourceHazardTrackingModeUntracked);
+    const u64 bufferLength =
+        wantsPageAlignedUma ? ((desc.size + kUmaRemapPageBytes - 1u) & ~(kUmaRemapPageBytes - 1u))
+                            : desc.size;
+    const metal_base::ResourceOptions bufferOptions =
+        metal_base::ResourceOptions::StorageModeShared |
+        metal_base::ResourceOptions::HazardTrackingModeUntracked;
     {
-      if (const auto family = heapManager_.classifyBuffer(info.length, desc.pool, desc.usage)) {
+      if (const auto family = heapManager_.classifyBuffer(bufferLength, desc.pool, desc.usage)) {
         metal_base::MtlHeapRef heap{};
         void* heapContents = nullptr;
         auto heapBuf =
-            heapManager_.allocBuffer(*family, info.length, info.options, heap, &heapContents);
+            heapManager_.allocBuffer(*family, bufferLength, bufferOptions, heap, &heapContents);
         if (heapBuf) {
           record.buffer = std::move(heapBuf);
           record.isHeapBacked = true;
           record.heap = heap;
           record.contents = heapContents;
-          perf::countMetalBuffer(static_cast<std::size_t>(info.length));
+          perf::countMetalBuffer(static_cast<std::size_t>(bufferLength));
         } else {
           perf::countHeapDirectFallback();
         }
@@ -549,9 +549,10 @@ core::BufferHandle Pool::createBuffer(metal_base::MtlDeviceRef device,
     }
     if (!record.buffer) {
       record.buffer = metal_direct::newBufferDirect(
-          device, info.length, static_cast<MTLResourceOptions>(info.options), &record.contents);
+          device, bufferLength, static_cast<MTLResourceOptions>(std::to_underlying(bufferOptions)),
+          &record.contents);
       if (record.buffer) {
-        perf::countMetalBuffer(static_cast<std::size_t>(info.length));
+        perf::countMetalBuffer(static_cast<std::size_t>(bufferLength));
       }
     }
     if (record.buffer) {
@@ -563,7 +564,7 @@ core::BufferHandle Pool::createBuffer(metal_base::MtlDeviceRef device,
       entry.buffer = record.buffer;
       entry.contents = record.contents;
       entry.gpuAddress = record.gpuAddress;
-      entry.allocatedBytes = info.length;
+      entry.allocatedBytes = bufferLength;
       entry.lastUsedSeqId = 0;
       record.renameRing.push_back(std::move(entry));
       record.renameActiveIndex = 0;
@@ -667,7 +668,7 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
   // so the storage mode is correct on both unified and discrete devices.
   {
     const auto formatPolicy = convert::toFormatMetalPolicy(desc, limits);
-    WMTTextureInfo info{};
+    metal_base::TextureDesc info{};
     info.type = convert::toTextureType(desc.type, false);
     info.pixel_format = formatPolicy.pixelFormat;
     info.width = std::max(1u, desc.width);
@@ -682,9 +683,9 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
     // below). Selection is one-shot at create time.
     const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
     info.options =
-        desc.shared
-            ? baseStorage
-            : static_cast<WMTResourceOptions>(baseStorage | WMTResourceHazardTrackingModeUntracked);
+        desc.shared ? baseStorage
+                    : static_cast<metal_base::ResourceOptions>(
+                          baseStorage | metal_base::ResourceOptions::HazardTrackingModeUntracked);
     info.usage = formatPolicy.usage;
     // R-BACK-14.* — heap-eligibility probe. The footprint estimate uses
     // bytesPerPixel + width*height*depth (compressed-format rows are
@@ -732,8 +733,9 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
           0, info.mipmap_level_count, 0, convert::toShaderReadViewSliceCount(desc.type),
           formatPolicy.needsShaderReadView
               ? formatPolicy.shaderReadSwizzle
-              : WMTTextureSwizzleChannels{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-                                          WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha});
+              : metal_base::TextureSwizzleChannels{
+                    metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+                    metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha});
     }
     // Both Private and Managed (discrete) reach the texture through a
     // staging-blit upload path — for Private because the CPU cannot
@@ -742,9 +744,9 @@ core::TextureHandle Pool::createTexture(metal_base::MtlDeviceRef device,
     // observable counter (`countManagedTextureUploadBlit`) for the
     // R-BACK-5.7 regression check (Apple Silicon must keep that counter
     // at 0). Shared storage uses `replaceRegion` directly — no blit.
-    record.needsStagingBlit = (baseStorage == WMTResourceStorageModePrivate) ||
-                              (baseStorage == WMTResourceStorageModeManaged);
-    record.isManagedDiscrete = (baseStorage == WMTResourceStorageModeManaged);
+    record.needsStagingBlit = (baseStorage == metal_base::ResourceOptions::StorageModePrivate) ||
+                              (baseStorage == metal_base::ResourceOptions::StorageModeManaged);
+    record.isManagedDiscrete = (baseStorage == metal_base::ResourceOptions::StorageModeManaged);
     record.gpuResourceId =
         metal_direct::textureGpuResourceId(metal_base::MtlTextureRef{record.texture.handle});
     record.shaderReadGpuResourceId = metal_direct::textureGpuResourceId(
@@ -879,7 +881,7 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
   {
     const auto formatPolicy = convert::toFormatMetalPolicy(desc, limits);
     const uint32_t sc = std::max(1u, core::sampleCount(desc.multiSampleType));
-    WMTTextureInfo info{};
+    metal_base::TextureDesc info{};
     info.type = convert::toTextureType(core::TextureType::TwoD,
                                        desc.multiSampleType != core::MultiSampleType::None);
     info.pixel_format = formatPolicy.pixelFormat;
@@ -897,20 +899,20 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
     // mode automatically.
     const auto baseStorage = convert::toResourceOptions(desc.pool, desc.usage, hasUnifiedMemory_);
     info.options =
-        desc.shared
-            ? baseStorage
-            : static_cast<WMTResourceOptions>(baseStorage | WMTResourceHazardTrackingModeUntracked);
+        desc.shared ? baseStorage
+                    : static_cast<metal_base::ResourceOptions>(
+                          baseStorage | metal_base::ResourceOptions::HazardTrackingModeUntracked);
     info.usage = formatPolicy.usage;
     const bool tbdrOpts = allowTbdrSurfaceOpts();
     const bool eligibleMemoryless = tbdrOpts && hasUnifiedMemory_ && supportsApple3_ &&
                                     desc.discardable && !desc.lockable && !desc.shared &&
                                     (desc.depthStencil || sc > 1u) &&
-                                    baseStorage == WMTResourceStorageModePrivate;
+                                    baseStorage == metal_base::ResourceOptions::StorageModePrivate;
     if (eligibleMemoryless) {
-      WMTTextureInfo mlInfo = info;
-      mlInfo.options = static_cast<WMTResourceOptions>(MTLResourceStorageModeMemoryless |
-                                                       MTLResourceHazardTrackingModeUntracked);
-      mlInfo.usage = WMTTextureUsageRenderTarget;
+      metal_base::TextureDesc mlInfo = info;
+      mlInfo.options = metal_base::ResourceOptions::StorageModeMemoryless |
+                       metal_base::ResourceOptions::HazardTrackingModeUntracked;
+      mlInfo.usage = metal_base::TextureUsage::RenderTarget;
       record.texture = metal_direct::newTextureDirect(device, mlInfo);
       if (record.texture) {
         record.isMemoryless = true;
@@ -920,21 +922,22 @@ core::SurfaceHandle Pool::createSurface(metal_base::MtlDeviceRef device,
     if (!record.texture) {
       record.texture = metal_direct::newTextureDirect(device, info);
       if (record.texture && formatPolicy.supportsSrgbView) {
-        WMTTextureSwizzleChannels swizzle{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-                                          WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
+        metal_base::TextureSwizzleChannels swizzle{
+            metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+            metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
         record.srgbTexture = metal_direct::newTextureViewDirect(
             metal_base::MtlTextureRef{record.texture.handle}, formatPolicy.srgbPixelFormat,
-            static_cast<WMTTextureType>([metal_direct::mtlTexture(
+            static_cast<metal_base::TextureType>([metal_direct::mtlTexture(
                 metal_base::MtlTextureRef{record.texture.handle}) textureType]),
             0, 1, 0, 1, swizzle);
       }
     }
     if (sc > 1u && !desc.depthStencil) {
-      WMTTextureInfo resolveInfo = info;
+      metal_base::TextureDesc resolveInfo = info;
       resolveInfo.sample_count = 1;
-      resolveInfo.type = WMTTextureType2D;
-      resolveInfo.usage =
-          static_cast<WMTTextureUsage>(WMTTextureUsageShaderRead | WMTTextureUsageRenderTarget);
+      resolveInfo.type = metal_base::TextureType::Type2D;
+      resolveInfo.usage = static_cast<metal_base::TextureUsage>(
+          metal_base::TextureUsage::ShaderRead | metal_base::TextureUsage::RenderTarget);
       record.resolveTexture = metal_direct::newTextureDirect(device, resolveInfo);
     }
     record.undefinedAspectMask = (tbdrOpts && !desc.shared) ? 0x7u : 0u;
@@ -1032,13 +1035,15 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
     record.texture = metal_base::MtlTextureHandle(parentTexture);
     usedParentTexture = true;
   } else {
-    WMTTextureSwizzleChannels swizzle{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-                                      WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
+    metal_base::TextureSwizzleChannels swizzle{
+        metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+        metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
     id<MTLTexture> parentMtl = metal_direct::mtlTexture(parentTexture);
-    const auto parentType = static_cast<WMTTextureType>([parentMtl textureType]);
-    const auto parentFormat = static_cast<WMTPixelFormat>([parentMtl pixelFormat]);
-    const auto viewType =
-        textureRecord->desc.type == core::TextureType::Cube ? WMTTextureType2D : parentType;
+    const auto parentType = static_cast<metal_base::TextureType>([parentMtl textureType]);
+    const auto parentFormat = static_cast<metal_base::PixelFormat>([parentMtl pixelFormat]);
+    const auto viewType = textureRecord->desc.type == core::TextureType::Cube
+                              ? metal_base::TextureType::Type2D
+                              : parentType;
     auto view =
         metal_direct::newTextureViewDirect(parentTexture, parentFormat, viewType,
                                            subresource.mipLevel, 1, subresource.slice, 1, swizzle);
@@ -1050,14 +1055,16 @@ core::SurfaceHandle Pool::createSurfaceForTexture(core::TextureHandle textureHan
   }
   if (record.texture && desc.renderTarget) {
     id<MTLTexture> parentMtl = metal_direct::mtlTexture(parentTexture);
-    const auto parentFormat = static_cast<WMTPixelFormat>([parentMtl pixelFormat]);
+    const auto parentFormat = static_cast<metal_base::PixelFormat>([parentMtl pixelFormat]);
     const auto srgbFormat = convert::toSrgbPixelFormat(parentFormat);
     if (srgbFormat != parentFormat) {
-      WMTTextureSwizzleChannels swizzle{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-                                        WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
-      const auto parentType = static_cast<WMTTextureType>([parentMtl textureType]);
-      const auto viewType =
-          textureRecord->desc.type == core::TextureType::Cube ? WMTTextureType2D : parentType;
+      metal_base::TextureSwizzleChannels swizzle{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
+      const auto parentType = static_cast<metal_base::TextureType>([parentMtl textureType]);
+      const auto viewType = textureRecord->desc.type == core::TextureType::Cube
+                                ? metal_base::TextureType::Type2D
+                                : parentType;
       record.srgbTexture = metal_direct::newTextureViewDirect(parentTexture, srgbFormat, viewType,
                                                               subresource.mipLevel, 1,
                                                               subresource.slice, 1, swizzle);
@@ -1081,7 +1088,7 @@ bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
     }
     const auto formatPolicy = convert::toFormatMetalPolicy(record.desc, limits);
     const uint32_t sc = std::max(1u, core::sampleCount(record.desc.multiSampleType));
-    WMTTextureInfo info{};
+    metal_base::TextureDesc info{};
     info.type = convert::toTextureType(core::TextureType::TwoD,
                                        record.desc.multiSampleType != core::MultiSampleType::None);
     info.pixel_format = formatPolicy.pixelFormat;
@@ -1092,9 +1099,10 @@ bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
     info.sample_count = sc;
     info.array_length = 1;
     info.options = record.desc.shared
-                       ? WMTResourceStorageModePrivate
-                       : static_cast<WMTResourceOptions>(WMTResourceStorageModePrivate |
-                                                         WMTResourceHazardTrackingModeUntracked);
+                       ? metal_base::ResourceOptions::StorageModePrivate
+                       : static_cast<metal_base::ResourceOptions>(
+                             metal_base::ResourceOptions::StorageModePrivate |
+                             metal_base::ResourceOptions::HazardTrackingModeUntracked);
     info.usage = formatPolicy.usage;
     auto privTex = metal_direct::newTextureDirect(device, info);
     if (!privTex) {
@@ -1102,11 +1110,12 @@ bool Pool::promoteMemorylessSurfaceToPrivate(metal_base::MtlDeviceRef device,
     }
     metal_base::MtlTextureHandle privSrgb{};
     if (formatPolicy.supportsSrgbView) {
-      WMTTextureSwizzleChannels swizzle{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-                                        WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
+      metal_base::TextureSwizzleChannels swizzle{
+          metal_base::TextureSwizzle::Red, metal_base::TextureSwizzle::Green,
+          metal_base::TextureSwizzle::Blue, metal_base::TextureSwizzle::Alpha};
       privSrgb = metal_direct::newTextureViewDirect(
           metal_base::MtlTextureRef{privTex.handle}, formatPolicy.srgbPixelFormat,
-          static_cast<WMTTextureType>(
+          static_cast<metal_base::TextureType>(
               [metal_direct::mtlTexture(metal_base::MtlTextureRef{privTex.handle}) textureType]),
           0, 1, 0, 1, swizzle);
     }
@@ -1344,18 +1353,20 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
     perf::countManagedTextureUploadBlit(byteCount);
   }
   id<MTLTexture> destMtlTex = metal_direct::mtlTexture(texture);
-  WMTTextureInfo stagingInfo{};
-  stagingInfo.type = desc.type == core::TextureType::Volume ? WMTTextureType3D : WMTTextureType2D;
-  stagingInfo.pixel_format = static_cast<WMTPixelFormat>([destMtlTex pixelFormat]);
+  metal_base::TextureDesc stagingInfo{};
+  stagingInfo.type = desc.type == core::TextureType::Volume ? metal_base::TextureType::Type3D
+                                                            : metal_base::TextureType::Type2D;
+  stagingInfo.pixel_format = static_cast<metal_base::PixelFormat>([destMtlTex pixelFormat]);
   stagingInfo.width = mipWidth;
   stagingInfo.height = mipHeight;
   stagingInfo.depth = mipDepth;
   stagingInfo.mipmap_level_count = 1;
   stagingInfo.sample_count = 1;
   stagingInfo.array_length = 1;
-  stagingInfo.options = static_cast<WMTResourceOptions>(WMTResourceStorageModeShared |
-                                                        WMTResourceHazardTrackingModeUntracked);
-  stagingInfo.usage = WMTTextureUsageShaderRead;
+  stagingInfo.options = static_cast<metal_base::ResourceOptions>(
+      metal_base::ResourceOptions::StorageModeShared |
+      metal_base::ResourceOptions::HazardTrackingModeUntracked);
+  stagingInfo.usage = metal_base::TextureUsage::ShaderRead;
   auto stagingTexture = metal_direct::newTextureDirect(device, stagingInfo);
   if (!stagingTexture) {
     return result;

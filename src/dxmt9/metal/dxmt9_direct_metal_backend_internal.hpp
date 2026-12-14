@@ -226,11 +226,12 @@ public:
                               std::uint64_t presentOrdinal) override;
   bool drainCommittedPrefixFence() override;
 
-  WMTPixelFormat activeColorFormat(std::size_t i) const noexcept {
-    return i < activeColorFormats_.size() ? activeColorFormats_[i] : WMTPixelFormatInvalid;
+  metal_base::PixelFormat activeColorFormat(std::size_t i) const noexcept {
+    return i < activeColorFormats_.size() ? activeColorFormats_[i]
+                                          : metal_base::PixelFormat::Invalid;
   }
-  WMTPixelFormat activeDepthFormat() const noexcept { return activeDepthFormat_; }
-  WMTPixelFormat activeStencilFormat() const noexcept { return activeStencilFormat_; }
+  metal_base::PixelFormat activeDepthFormat() const noexcept { return activeDepthFormat_; }
+  metal_base::PixelFormat activeStencilFormat() const noexcept { return activeStencilFormat_; }
   std::uint32_t activeSampleCount() const noexcept { return activeSampleCount_; }
   std::uint32_t activeWidth() const noexcept { return activeWidth_; }
   std::uint32_t activeHeight() const noexcept { return activeHeight_; }
@@ -462,7 +463,7 @@ private:
   static constexpr std::size_t kFastPsoL0Slots = 64u;
   struct FastPsoL0Entry {
     pipeline::ShaderVariantKey key{};
-    obj_handle_t psoHandle = NULL_OBJECT_HANDLE;
+    obj_handle_t psoHandle = kNullObjHandle;
   };
   std::array<FastPsoL0Entry, kFastPsoL0Slots> fastPsoL0_{};
   FlatOpenHashCache<pipeline::ShaderVariantKey, metal_base::MtlRenderPipelineHandle,
@@ -523,7 +524,7 @@ private:
   VisibilityBufferSlice activeCbVisibility_{};
   std::size_t activeCbVisibilityNextSlot_ = 0;
   bool activePassHasVisibilityBuffer_ = false;
-  obj_handle_t activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
+  obj_handle_t activePassVisibilityBufferHandle_ = kNullObjHandle;
   std::vector<VisibilityBufferSlice> cbVisibilityBuffers_;
   std::vector<OcclusionContribution> occlusionContributions_;
   static void resolveOcclusionContributions(const std::vector<OcclusionContribution>& contributions,
@@ -588,8 +589,8 @@ private:
   std::uint64_t activeHazardDsReadId_ = 0u;
   std::array<metal_base::MtlDepthStencilHandle, 4> clearDepthStencilStates_{};
   std::array<metal_base::MtlSamplerHandle, 2> stretchSamplers_{};
-  std::array<WMTPixelFormat, 4> activeColorFormats_{};
-  std::array<WMTPixelFormat, kMaxPhysicalColorAttachments> activePhysicalColorFormats_{};
+  std::array<metal_base::PixelFormat, 4> activeColorFormats_{};
+  std::array<metal_base::PixelFormat, kMaxPhysicalColorAttachments> activePhysicalColorFormats_{};
   bool activeFusedSubpassActive_ = false;
   std::array<std::uint8_t, kMaxTileReadsPerSubpass> activeSubpassFusedTileSamplers_{0xffu, 0xffu,
                                                                                     0xffu, 0xffu};
@@ -597,8 +598,8 @@ private:
       0xffu, 0xffu, 0xffu, 0xffu};
   std::array<std::uint32_t, kMaxTileReadsPerSubpass> activeSubpassFusedTileFormats_{};
   std::uint32_t activeSubpassFusedSamplerMask_ = 0u;
-  WMTPixelFormat activeDepthFormat_ = WMTPixelFormatInvalid;
-  WMTPixelFormat activeStencilFormat_ = WMTPixelFormatInvalid;
+  metal_base::PixelFormat activeDepthFormat_ = metal_base::PixelFormat::Invalid;
+  metal_base::PixelFormat activeStencilFormat_ = metal_base::PixelFormat::Invalid;
   std::uint32_t activeSampleCount_ = 1;
   std::uint32_t activeWidth_ = 0, activeHeight_ = 0;
   std::array<core::Handle, 4> activeRts_{};

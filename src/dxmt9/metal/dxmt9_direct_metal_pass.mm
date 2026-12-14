@@ -364,8 +364,9 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   if (outDepthAttached) *outDepthAttached = false;
   if (failed_ || renderPassOpen_) return logDirectWireFailure(activeSeqId_);
   closeComputeEncoder();
-  std::array<WMTPixelFormat, 4> formats{};
-  WMTPixelFormat depthFormat = WMTPixelFormatInvalid, stencilFormat = WMTPixelFormatInvalid;
+  std::array<metal_base::PixelFormat, 4> formats{};
+  metal_base::PixelFormat depthFormat = metal_base::PixelFormat::Invalid,
+                          stencilFormat = metal_base::PixelFormat::Invalid;
   std::uint32_t width = 0, height = 0, samples = 1;
   bool any = false;
   ActivePassWriteTextures writes{};
@@ -438,7 +439,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
       if (!s || !s->texture) return logDirectWireFailure(activeSeqId_);
     }
     id<MTLTexture> mtlTex = metal_direct::mtlTexture(s->texture);
-    formats[i] = static_cast<WMTPixelFormat>([mtlTex pixelFormat]);
+    formats[i] = static_cast<metal_base::PixelFormat>([mtlTex pixelFormat]);
     colorAttach[i].tex = mtlTex;
     colorAttach[i].resolveTex =
         s->resolveTexture
@@ -482,7 +483,8 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     } else if (!include(*s, ds))
       return logDirectWireFailure(activeSeqId_);
     id<MTLTexture> probedDsTex = metal_direct::mtlTexture(s->texture);
-    const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([probedDsTex pixelFormat]);
+    const metal_base::PixelFormat dsFmt =
+        static_cast<metal_base::PixelFormat>([probedDsTex pixelFormat]);
     const bool match = clear && clear->depthStencil == ds;
     const bool deferStore = tbdr && hints.deferDsStore;
     const bool hasDepthAspect = convert::formatHasDepthAspect(s->desc.format);
@@ -786,7 +788,7 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
   }
   activePassHasVisibilityBuffer_ = attachVisibility;
   activePassVisibilityBufferHandle_ =
-      attachVisibility ? activeCbVisibility_.buffer.handle : NULL_OBJECT_HANDLE;
+      attachVisibility ? activeCbVisibility_.buffer.handle : kNullObjHandle;
   activeColorFormats_ = formats;
   activeDepthFormat_ = depthFormat;
   activeStencilFormat_ = stencilFormat;
@@ -898,9 +900,10 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
           pool.updateSurfaceUndefinedAspectMask(activeDs_, discardD ? 0u : 2u, discardD ? 2u : 0u);
           if (countersEnabled_)
             perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(depthAction));
-        } else if (activeDepthFormat_ != WMTPixelFormatInvalid && countersEnabled_) {
+        } else if (activeDepthFormat_ != metal_base::PixelFormat::Invalid && countersEnabled_) {
           perf::countRenderPassStoreActionDepth(static_cast<std::uint32_t>(
-              activeDepthEagerDiscard_ ? WMTStoreActionDontCare : WMTStoreActionStore));
+              activeDepthEagerDiscard_ ? metal_base::StoreAction::DontCare
+                                       : metal_base::StoreAction::Store));
         }
         if (activeStencilStorePending_) {
           const bool discardS = (discardAspects & 4u) != 0u;
@@ -910,9 +913,10 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
           pool.updateSurfaceUndefinedAspectMask(activeDs_, discardS ? 0u : 4u, discardS ? 4u : 0u);
           if (countersEnabled_)
             perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(stencilAction));
-        } else if (activeStencilFormat_ != WMTPixelFormatInvalid && countersEnabled_) {
+        } else if (activeStencilFormat_ != metal_base::PixelFormat::Invalid && countersEnabled_) {
           perf::countRenderPassStoreActionStencil(static_cast<std::uint32_t>(
-              activeStencilEagerDiscard_ ? WMTStoreActionDontCare : WMTStoreActionStore));
+              activeStencilEagerDiscard_ ? metal_base::StoreAction::DontCare
+                                         : metal_base::StoreAction::Store));
         }
         std::array<std::uint64_t, 21> closeReads{};
         std::size_t closeReadCount = 0u;
@@ -955,13 +959,13 @@ void MetalDirectBackendOps::closeRenderPassWithDiscard(std::uint8_t discardAspec
   activeSubpassFusedTileLogicalSlots_.fill(0xffu);
   activeSubpassFusedTileFormats_ = {};
   activeSubpassFusedSamplerMask_ = 0u;
-  activeDepthFormat_ = activeStencilFormat_ = WMTPixelFormatInvalid;
+  activeDepthFormat_ = activeStencilFormat_ = metal_base::PixelFormat::Invalid;
   activeWidth_ = activeHeight_ = 0;
   activeSampleCount_ = 1;
   activeRts_ = {};
   activeDs_ = {};
   activePassHasVisibilityBuffer_ = false;
-  activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
+  activePassVisibilityBufferHandle_ = kNullObjHandle;
   activeColorStorePendingMask_ = 0u;
   activeColorDiscardMask_ = 0u;
   activeColorResolveMask_ = 0u;
@@ -1065,7 +1069,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
       id<MTLTexture> mtlTex = metal_direct::mtlTexture(s->texture);
       auto pipeline =
           cache
-              .getOrBuildFillPipeline(device, static_cast<WMTPixelFormat>([mtlTex pixelFormat]),
+              .getOrBuildFillPipeline(device, static_cast<std::uint32_t>([mtlTex pixelFormat]),
                                       &archive.reference(), samples)
               .get();
       if (!pipeline) return logDirectWireFailure(activeSeqId_);
@@ -1141,10 +1145,11 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     if (!s || !s->texture) return logDirectWireFailure(activeSeqId_);
   }
   id<MTLTexture> dsTex = metal_direct::mtlTexture(s->texture);
-  const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([dsTex pixelFormat]);
+  const metal_base::PixelFormat dsFmt = static_cast<metal_base::PixelFormat>([dsTex pixelFormat]);
   auto pipeline = cache
                       .getOrBuildDepthStencilClearPipeline(
-                          device, hasDepth ? dsFmt : 0u, hasStencil ? dsFmt : 0u,
+                          device, hasDepth ? std::to_underlying(dsFmt) : 0u,
+                          hasStencil ? std::to_underlying(dsFmt) : 0u,
                           std::max(1u, core::sampleCount(s->desc.multiSampleType)), writeDepth,
                           writeStencil, &archive.reference())
                       .get();
@@ -1346,7 +1351,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
     core::Handle rtHandle{};
     std::uint64_t owningId = 0u;
     id<MTLTexture> tex = nil;
-    WMTPixelFormat format = WMTPixelFormatInvalid;
+    metal_base::PixelFormat format = metal_base::PixelFormat::Invalid;
     MTLLoadAction loadAction = MTLLoadActionLoad;
     MTLStoreAction storeAction = MTLStoreActionStore;
     bool clearing = false;
@@ -1418,7 +1423,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
     physAttach[p].rtHandle = rtH;
     physAttach[p].owningId = resolveOwningTextureId(rtH);
     physAttach[p].tex = mtlTex;
-    physAttach[p].format = static_cast<WMTPixelFormat>([mtlTex pixelFormat]);
+    physAttach[p].format = static_cast<metal_base::PixelFormat>([mtlTex pixelFormat]);
     physAttach[p].loadAction = loadAction;
     physAttach[p].storeAction = storeAction;
     physAttach[p].clearing = clearing;
@@ -1433,7 +1438,8 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
 
   // Optional shared depth-stencil attachment (identical across fused subpasses or only used by one).
   id<MTLTexture> dsMtlTex = nil;
-  WMTPixelFormat depthFormat = WMTPixelFormatInvalid, stencilFormat = WMTPixelFormatInvalid;
+  metal_base::PixelFormat depthFormat = metal_base::PixelFormat::Invalid,
+                          stencilFormat = metal_base::PixelFormat::Invalid;
   bool dsHasDepth = false, dsHasStencil = false;
   bool dsClearDepth = false, dsClearStencil = false;
   bool depthEagerDiscard = false, stencilEagerDiscard = false;
@@ -1496,7 +1502,8 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
         if (!s || !s->texture) return logDirectWireFailure(activeSeqId_);
       }
       dsMtlTex = metal_direct::mtlTexture(s->texture);
-      const WMTPixelFormat dsFmt = static_cast<WMTPixelFormat>([dsMtlTex pixelFormat]);
+      const metal_base::PixelFormat dsFmt =
+          static_cast<metal_base::PixelFormat>([dsMtlTex pixelFormat]);
       if (dsHasDepth) depthFormat = dsFmt;
       if (dsHasStencil) stencilFormat = dsFmt;
       const std::uint64_t dsOwnerId = resolveOwningTextureId(sharedDs);
@@ -1711,7 +1718,7 @@ bool MetalDirectBackendOps::openFusedSubpassRenderPass(
   activeHazardWrites_ = sub0Writes;
   activeHazardDsReadId_ = hazardDsReadId;
   activePassHasVisibilityBuffer_ = false;
-  activePassVisibilityBufferHandle_ = NULL_OBJECT_HANDLE;
+  activePassVisibilityBufferHandle_ = kNullObjHandle;
   activeDepthFormat_ = depthFormat;
   activeStencilFormat_ = stencilFormat;
   activeWidth_ = width;
@@ -1795,7 +1802,7 @@ bool MetalDirectBackendOps::advanceFusedSubpass(
   // Force PSO re-selection for the new subpass logical attachment layout / tile inputs.
   hasLastPsoKey_ = false;
   lastPsoKey_ = {};
-  bindingShadow_.lastBoundPsoHandle = NULL_OBJECT_HANDLE;
+  bindingShadow_.lastBoundPsoHandle = kNullObjHandle;
   return true;
 }
 

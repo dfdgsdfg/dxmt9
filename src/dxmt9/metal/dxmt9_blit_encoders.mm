@@ -32,9 +32,8 @@ bool submitMetal4AndWait(CommandQueue& queue, metal4::Metal4ActiveRecording& rec
     static_cast<std::atomic<bool>*>(ud)->store(ok, std::memory_order_release);
   };
   const auto started = std::chrono::steady_clock::now();
-  const std::uint64_t seq =
-      m4->commitCommandBuffer(rec, NULL_OBJECT_HANDLE, 0.0,
-                              metal4::Metal4Context::CommitCompletionCallback{onDone, &okFlag});
+  const std::uint64_t seq = m4->commitCommandBuffer(
+      rec, kNullObjHandle, 0.0, metal4::Metal4Context::CommitCompletionCallback{onDone, &okFlag});
   if (seq == 0u) return false;
   m4->waitForSeq(seq);
   perf::countSyncWait(
@@ -46,8 +45,8 @@ bool submitMetal4AndWait(CommandQueue& queue, metal4::Metal4ActiveRecording& rec
 
 }  // namespace
 
-std::optional<WMTScissorRect> clipClearRect(const core::Rect& rect, u32 width,
-                                            u32 height) noexcept {
+std::optional<metal_base::ScissorRect> clipClearRect(const core::Rect& rect, u32 width,
+                                                     u32 height) noexcept {
   const auto left = std::max<std::int64_t>(0, rect.left);
   const auto top = std::max<std::int64_t>(0, rect.top);
   const auto right = std::min<std::int64_t>(static_cast<std::int64_t>(width), rect.right);
@@ -55,9 +54,9 @@ std::optional<WMTScissorRect> clipClearRect(const core::Rect& rect, u32 width,
   if (right <= left || bottom <= top) {
     return std::nullopt;
   }
-  return WMTScissorRect{static_cast<std::uint64_t>(left), static_cast<std::uint64_t>(top),
-                        static_cast<std::uint64_t>(right - left),
-                        static_cast<std::uint64_t>(bottom - top)};
+  return metal_base::ScissorRect{static_cast<std::uint64_t>(left), static_cast<std::uint64_t>(top),
+                                 static_cast<std::uint64_t>(right - left),
+                                 static_cast<std::uint64_t>(bottom - top)};
 }
 
 bool readbackSurface(CommandQueue& queue, resources::Pool& pool, metal_base::MtlDeviceHandle device,

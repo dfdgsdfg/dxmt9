@@ -55,9 +55,7 @@ public:
   virtual ~Device() = default;
 
   // The retained WMT Metal device.
-  virtual metal_base::MtlDeviceRef wmtDevice() {
-    return metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE};
-  }
+  virtual metal_base::MtlDeviceRef wmtDevice() { return metal_base::MtlDeviceRef{kNullObjHandle}; }
 
   // The upper-runtime CommandQueue (owns the MTL4CommandQueue handle).
   // Matches dxmt::Device::queue() in public shape. Returns a null-valued

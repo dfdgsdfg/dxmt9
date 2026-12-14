@@ -129,11 +129,12 @@ inline HandleType adoptNewRetained(ObjCType obj) noexcept {
   return HandleType::adoptPtr((__bridge void*)obj);
 }
 
-inline MTLPixelFormat toMtlPixelFormat(enum WMTPixelFormat format) noexcept {
-  return static_cast<MTLPixelFormat>(format & ~WMTPixelFormatCustomSwizzle);
+inline MTLPixelFormat toMtlPixelFormat(metal_base::PixelFormat format) noexcept {
+  return static_cast<MTLPixelFormat>(std::to_underlying(format) &
+                                     ~std::to_underlying(metal_base::PixelFormat::CustomSwizzle));
 }
 
-inline MTLTextureDescriptor* newMtlTextureDescriptor(const WMTTextureInfo& info) noexcept {
+inline MTLTextureDescriptor* newMtlTextureDescriptor(const metal_base::TextureDesc& info) noexcept {
   MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
   if (!desc) {
     return nil;
@@ -183,7 +184,7 @@ inline metal_base::MtlBufferHandle newBufferWithBytesDirect(metal_base::MtlDevic
 }
 
 inline metal_base::MtlTextureHandle newTextureDirect(metal_base::MtlDeviceRef device,
-                                                     const WMTTextureInfo& info) noexcept {
+                                                     const metal_base::TextureDesc& info) noexcept {
   if (!device) {
     return {};
   }
@@ -197,26 +198,26 @@ inline metal_base::MtlTextureHandle newTextureDirect(metal_base::MtlDeviceRef de
 }
 
 inline metal_base::MtlTextureHandle newTextureViewDirect(
-    metal_base::MtlTextureRef parent, enum WMTPixelFormat format, enum WMTTextureType textureType,
-    uint16_t levelStart, uint16_t levelCount, uint16_t sliceStart, uint16_t sliceCount,
-    struct WMTTextureSwizzleChannels swizzle) noexcept {
+    metal_base::MtlTextureRef parent, metal_base::PixelFormat format,
+    metal_base::TextureType textureType, uint16_t levelStart, uint16_t levelCount,
+    uint16_t sliceStart, uint16_t sliceCount, metal_base::TextureSwizzleChannels swizzle) noexcept {
   if (!parent) {
     return {};
   }
   MTLTextureSwizzleChannels mtlSwizzle = MTLTextureSwizzleChannelsMake(
       static_cast<MTLTextureSwizzle>(swizzle.r), static_cast<MTLTextureSwizzle>(swizzle.g),
       static_cast<MTLTextureSwizzle>(swizzle.b), static_cast<MTLTextureSwizzle>(swizzle.a));
-  if (format & WMTPixelFormatRGB1Swizzle) {
+  if (metal_base::hasFlag(format, metal_base::PixelFormat::RGB1Swizzle)) {
     mtlSwizzle.alpha = MTLTextureSwizzleOne;
-  } else if (format & WMTPixelFormatR001Swizzle) {
+  } else if (metal_base::hasFlag(format, metal_base::PixelFormat::R001Swizzle)) {
     mtlSwizzle = MTLTextureSwizzleChannelsMake(static_cast<MTLTextureSwizzle>(swizzle.r),
                                                MTLTextureSwizzleZero, MTLTextureSwizzleZero,
                                                MTLTextureSwizzleOne);
-  } else if (format & WMTPixelFormat0R01Swizzle) {
+  } else if (metal_base::hasFlag(format, metal_base::PixelFormat::Swizzle0R01)) {
     mtlSwizzle = MTLTextureSwizzleChannelsMake(MTLTextureSwizzleOne,
                                                static_cast<MTLTextureSwizzle>(swizzle.r),
                                                MTLTextureSwizzleOne, MTLTextureSwizzleOne);
-  } else if (format & WMTPixelFormatGBARSwizzle) {
+  } else if (metal_base::hasFlag(format, metal_base::PixelFormat::GBARSwizzle)) {
     mtlSwizzle = MTLTextureSwizzleChannelsMake(
         static_cast<MTLTextureSwizzle>(swizzle.g), static_cast<MTLTextureSwizzle>(swizzle.b),
         static_cast<MTLTextureSwizzle>(swizzle.a), static_cast<MTLTextureSwizzle>(swizzle.r));
@@ -231,7 +232,7 @@ inline metal_base::MtlTextureHandle newTextureViewDirect(
 }
 
 inline metal_base::MtlSamplerHandle newSamplerStateDirect(
-    metal_base::MtlDeviceRef device, const WMTSamplerInfo& info,
+    metal_base::MtlDeviceRef device, const metal_base::SamplerDesc& info,
     std::uint64_t* outGpuId = nullptr) noexcept {
   if (!device) {
     if (outGpuId) *outGpuId = 0u;
@@ -271,7 +272,7 @@ inline metal_base::MtlSamplerHandle newSamplerStateDirect(
 }
 
 inline metal_base::MtlDepthStencilHandle newDepthStencilStateDirect(
-    metal_base::MtlDeviceRef device, const WMTDepthStencilInfo& info) noexcept {
+    metal_base::MtlDeviceRef device, const metal_base::DepthStencilDesc& info) noexcept {
   if (!device) {
     return {};
   }

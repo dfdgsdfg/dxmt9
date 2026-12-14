@@ -537,18 +537,18 @@ void testSuite4OffscreenPresentMetal4() {
   check(queue.started() && queue.metal4() != nullptr, "Metal 4 CommandQueue started");
 
   // Create source texture (BGRA8Unorm) and destination offscreen output texture
-  WMTTextureInfo texInfo{};
-  texInfo.type = WMTTextureType2D;
-  texInfo.pixel_format = WMTPixelFormatBGRA8Unorm;
+  dxmt9::metal_base::TextureDesc texInfo{};
+  texInfo.type = dxmt9::metal_base::TextureType::Type2D;
+  texInfo.pixel_format = dxmt9::metal_base::PixelFormat::BGRA8Unorm;
   texInfo.width = kSize;
   texInfo.height = kSize;
   texInfo.depth = 1;
   texInfo.array_length = 1;
   texInfo.mipmap_level_count = 1;
   texInfo.sample_count = 1;
-  texInfo.usage =
-      static_cast<WMTTextureUsage>(WMTTextureUsageShaderRead | WMTTextureUsageRenderTarget);
-  texInfo.options = WMTResourceStorageModeShared;
+  texInfo.usage = static_cast<dxmt9::metal_base::TextureUsage>(
+      dxmt9::metal_base::TextureUsage::ShaderRead | dxmt9::metal_base::TextureUsage::RenderTarget);
+  texInfo.options = dxmt9::metal_base::ResourceOptions::StorageModeShared;
 
   auto srcTex = metal_direct::newTextureDirect(wmtDev, texInfo);
   auto dstTex = metal_direct::newTextureDirect(wmtDev, texInfo);
@@ -686,7 +686,7 @@ void testSuite6AllocatorWaitNoAbBaDeadlock() {
       auto rec = m4->beginCommandBuffer();
       check(rec.valid(), "beginCommandBuffer failed under external mutex burst");
       const std::uint64_t seq = m4->commitCommandBuffer(
-          rec, NULL_OBJECT_HANDLE, 0.0,
+          rec, kNullObjHandle, 0.0,
           metal4::Metal4Context::CommitCompletionCallback{onSuite6Done, &s6Ctx});
       check(seq != 0u, "commitCommandBuffer returned 0 in Suite 6");
     }
@@ -769,7 +769,7 @@ void testSuite7ResidencySetDeferredRetirement() {
         static_cast<std::atomic<bool>*>(ud)->store(ok, std::memory_order_release);
       };
       const std::uint64_t seq = m4->commitCommandBuffer(
-          rec, NULL_OBJECT_HANDLE, 0.0,
+          rec, kNullObjHandle, 0.0,
           metal4::Metal4Context::CommitCompletionCallback{onSuite7Done, &cbOk});
       check(seq != 0u, "commitCommandBuffer failed in Suite 7");
       m4->waitForSeq(seq);
@@ -852,9 +852,9 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
         stages.fragmentLibrary = lib;
         stages.fragmentName = "dxmt9_s8_fs_" + std::to_string(id);
 
-        WMTRenderPipelineInfo info{};
-        info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
-        info.colors[0].write_mask = WMTColorWriteMaskAll;
+        dxmt9::metal_base::RenderPipelineDesc info{};
+        info.colors[0].pixel_format = dxmt9::metal_base::PixelFormat::BGRA8Unorm;
+        info.colors[0].write_mask = std::to_underlying(dxmt9::metal_base::ColorWriteMask::All);
         info.rasterization_enabled = true;
         info.raster_sample_count = 1u;
 
@@ -965,7 +965,7 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
             destinationBytesPerImage:0];
         [comp endEncoding];
       }
-      const auto seq = queue.metal4()->commitCommandBuffer(cbRec, NULL_OBJECT_HANDLE, 0.0, {});
+      const auto seq = queue.metal4()->commitCommandBuffer(cbRec, kNullObjHandle, 0.0, {});
       check(seq != 0u && queue.metal4()->waitForSeq(seq), "Suite 9 readback CB failed");
       std::memcpy(out.data(), readPtr, out.size());
       return out;
@@ -1047,7 +1047,7 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
       auto rec = m4->beginCommandBuffer();
       check(rec.valid(), "Suite 9 beginCommandBuffer failed");
       const auto seq = m4->commitCommandBuffer(
-          rec, NULL_OBJECT_HANDLE, 0.0,
+          rec, kNullObjHandle, 0.0,
           metal4::Metal4Context::CommitCompletionCallback{onPodDone, &doneCount});
       check(seq != 0u, "Suite 9 commitCommandBuffer failed");
     }
@@ -1239,8 +1239,9 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     for (std::uint32_t iter = 0u; iter < 80u; ++iter) {
       dxmt9::metal_base::MtlHeapRef heap{};
       void* contents = nullptr;
-      auto buf = hm.allocBuffer(resources::HeapFamily::SharedBuffer, 1024u,
-                                WMTResourceStorageModeShared, heap, &contents);
+      auto buf =
+          hm.allocBuffer(resources::HeapFamily::SharedBuffer, 1024u,
+                         dxmt9::metal_base::ResourceOptions::StorageModeShared, heap, &contents);
       check(static_cast<bool>(buf) && heap.handle != 0u && contents != nullptr,
             "Suite 10 concurrent HeapManager::allocBuffer failed");
       residency.addTransientAllocation(buf.handle);
@@ -1291,7 +1292,7 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
       auto rec = m4->beginCommandBuffer();
       check(rec.valid(), "Suite 11 beginCommandBuffer failed");
       const auto seq = m4->commitCommandBuffer(
-          rec, NULL_OBJECT_HANDLE, 0.0,
+          rec, kNullObjHandle, 0.0,
           metal4::Metal4Context::CommitCompletionCallback{onPodDone, &doneCount});
       check(seq != 0u, "Suite 11 commitCommandBuffer failed");
     }

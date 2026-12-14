@@ -322,9 +322,9 @@ struct DirectRenderEncoder {
   }
 
   void setRasterizerStateDelta(const DirectBindingShadow::RasterizerBindDelta& delta,
-                               WMTTriangleFillMode fillMode, WMTCullMode cullMode,
-                               WMTDepthClipMode clipMode, WMTWinding winding, float depthBias,
-                               float slopeScale, float depthBiasClamp) {
+                               metal_base::TriangleFillMode fillMode, metal_base::CullMode cullMode,
+                               metal_base::DepthClipMode clipMode, metal_base::Winding winding,
+                               float depthBias, float slopeScale, float depthBiasClamp) {
     id<MTL4RenderCommandEncoder> enc4 = metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(mtl4);
     if (delta.fillChanged) {
       [enc4 setTriangleFillMode:static_cast<MTLTriangleFillMode>(fillMode)];
@@ -342,12 +342,12 @@ struct DirectRenderEncoder {
     }
   }
 
-  void setViewport(const WMTViewport& vp) {
+  void setViewport(const metal_base::Viewport& vp) {
     const MTLViewport mv{vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar};
     encImps->impSetViewport(metal_direct::objcCast<id>(mtl4), encImps->selSetViewport, mv);
   }
 
-  void setScissorRect(const WMTScissorRect& sr) {
+  void setScissorRect(const metal_base::ScissorRect& sr) {
     const MTLScissorRect msr{static_cast<NSUInteger>(sr.x), static_cast<NSUInteger>(sr.y),
                              static_cast<NSUInteger>(sr.width), static_cast<NSUInteger>(sr.height)};
     encImps->impSetScissor(metal_direct::objcCast<id>(mtl4), encImps->selSetScissor, msr);
@@ -503,8 +503,8 @@ struct DirectRenderEncoder {
     }
   }
 
-  void drawIndexedPrimitives(WMTPrimitiveType prim, WMTIndexType idxType, u64 count,
-                             metal_base::MtlBufferRef ib, u64 ibOff, u32 instances,
+  void drawIndexedPrimitives(metal_base::PrimitiveType prim, metal_base::IndexType idxType,
+                             u64 count, metal_base::MtlBufferRef ib, u64 ibOff, u32 instances,
                              std::int32_t baseVertex, u32 baseInstance, u64 cachedIbGpuAddr = 0u,
                              u64 cachedIbBytes = 0u) {
     id<MTLBuffer> mtlIb = metal_direct::mtlBuffer(ib);
@@ -522,7 +522,7 @@ struct DirectRenderEncoder {
                             static_cast<NSUInteger>(baseInstance));
   }
 
-  void drawPrimitives(WMTPrimitiveType prim, u32 vertexStart, u32 count, u32 instances) {
+  void drawPrimitives(metal_base::PrimitiveType prim, u32 vertexStart, u32 count, u32 instances) {
     encImps->impDrawPrim(metal_direct::objcCast<id>(mtl4), encImps->selDrawPrim,
                          static_cast<MTLPrimitiveType>(prim), static_cast<NSUInteger>(vertexStart),
                          static_cast<NSUInteger>(count), static_cast<NSUInteger>(instances), 0);
@@ -2691,8 +2691,9 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
         const auto clipMask = currentState.renderStates[RS_CLIPPING]
                                   ? currentState.renderStates[RS_CLIP_PLANE_ENABLE]
                                   : 0u;
-        std::array<u32, 4> formats{activeColorFormat(0), activeColorFormat(1), activeColorFormat(2),
-                                   activeColorFormat(3)};
+        std::array<u32, 4> formats{
+            std::to_underlying(activeColorFormat(0)), std::to_underlying(activeColorFormat(1)),
+            std::to_underlying(activeColorFormat(2)), std::to_underlying(activeColorFormat(3))};
         pipeline::DirectShaderVariantKeyInput keyInput{};
         keyInput.renderStates = currentState.renderStates;
         keyInput.samplerStates = &currentState.samplerStates;
@@ -2798,7 +2799,8 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
                                       !debug::forceFragmentShaderColor() &&
                                       (!psUsage.psWritesDepth && !psUsage.psUsesDiscard);
         if (allColorWritesMasked && psSideEffectFree &&
-            (activeDepthFormat() != 0u || activeStencilFormat() != 0u)) {
+            (activeDepthFormat() != metal_base::PixelFormat::Invalid ||
+             activeStencilFormat() != metal_base::PixelFormat::Invalid)) {
           key.fragmentlessDepthOnly = true;
           resolvedVsOut = shaders::positionOnlyVSOutLayout();
           resolvedVsOut.pointSize = (drawHdr.primitiveType == 1u);
@@ -3306,8 +3308,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       }
     };
 
-    std::array<u32, 4> formats{activeColorFormat(0), activeColorFormat(1), activeColorFormat(2),
-                               activeColorFormat(3)};
+    std::array<u32, 4> formats{
+        std::to_underlying(activeColorFormat(0)), std::to_underlying(activeColorFormat(1)),
+        std::to_underlying(activeColorFormat(2)), std::to_underlying(activeColorFormat(3))};
     pipeline::ShaderVariantKey key{};
     ShaderRef localVsRef{};
     ShaderRef localPsRef{};
@@ -3497,7 +3500,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         !debug::forceFragmentShaderColor() &&
         (!s.pixelShader || (!cachedPsUsage_.psWritesDepth && !cachedPsUsage_.psUsesDiscard));
     if (allColorWritesMasked && psSideEffectFree &&
-        (activeDepthFormat() != 0u || activeStencilFormat() != 0u)) {
+        (activeDepthFormat() != metal_base::PixelFormat::Invalid ||
+         activeStencilFormat() != metal_base::PixelFormat::Invalid)) {
       key.fragmentlessDepthOnly = true;
       resolvedVsOut = shaders::positionOnlyVSOutLayout();
       resolvedVsOut.pointSize = isPointPrim;
@@ -3521,7 +3525,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       metal_base::MtlRenderPipelineRef pso{};
       metal_base::MtlRenderPipelineHandle builtPso{};
       auto& l0Slot = fastPsoL0_[probeKey.hash & (kFastPsoL0Slots - 1u)];
-      if (l0Slot.psoHandle != NULL_OBJECT_HANDLE && l0Slot.key == probeKey) {
+      if (l0Slot.psoHandle != kNullObjHandle && l0Slot.key == probeKey) {
         if (perf::psoCacheDiagnosticsEnabled())
           perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
         perf::countPipelineCacheHit(perf::PipelineKind::Draw);
@@ -3604,12 +3608,12 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         depthKey.back.passOperation = r[RS_STENCIL_CCW_PASS];
       }
     }
-    if (activeDepthFormat() == WMTPixelFormatInvalid) {
+    if (activeDepthFormat() == metal_base::PixelFormat::Invalid) {
       depthKey.depthEnable = false;
       depthKey.depthWrite = false;
       depthKey.depthFunc = static_cast<u32>(CompareFunc::Always);
     }
-    if (activeStencilFormat() == WMTPixelFormatInvalid) {
+    if (activeStencilFormat() == metal_base::PixelFormat::Invalid) {
       depthKey.front.enabled = false;
       depthKey.back.enabled = false;
     }
@@ -3650,22 +3654,23 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         ds && ds->desc.depthStencil && convert::formatHasDepthAspect(ds->desc.format))
       bias = convert::toMetalDepthBiasConstant(std::bit_cast<float>(s.renderStates[RS_DEPTH_BIAS]),
                                                ds->desc.format, activeDepthFormat());
-    const auto fillMode =
-        s.renderStates[RS_FILL_MODE] == 2 ? WMTTriangleFillModeLines : WMTTriangleFillModeFill;
+    const auto fillMode = s.renderStates[RS_FILL_MODE] == 2 ? metal_base::TriangleFillMode::Lines
+                                                            : metal_base::TriangleFillMode::Fill;
     const auto cullMode = convert::toCullMode(s.renderStates[RS_CULL_MODE]);
     const float slopeBias = std::bit_cast<float>(s.renderStates[RS_SLOPE_SCALE_DEPTH_BIAS]);
     if (const auto delta = bindingShadow_.decideRasterizerBindDelta(
             static_cast<std::uint32_t>(fillMode), static_cast<std::uint32_t>(cullMode),
             std::bit_cast<u32>(bias), std::bit_cast<u32>(slopeBias));
         delta.any()) {
-      encoder.setRasterizerStateDelta(delta, fillMode, cullMode, WMTDepthClipModeClip,
-                                      WMTWindingClockwise, bias, slopeBias, 0);
+      encoder.setRasterizerStateDelta(delta, fillMode, cullMode, metal_base::DepthClipMode::Clip,
+                                      metal_base::Winding::Clockwise, bias, slopeBias, 0);
     }
     clean(s, DirectDirtyMask::CullRasterizer);
   }
   if (has(dirty, DirectDirtyMask::Viewport)) {
-    const WMTViewport vp{double(s.viewport.x),      double(s.viewport.y), double(s.viewport.width),
-                         double(s.viewport.height), s.viewport.minZ,      s.viewport.maxZ};
+    const metal_base::Viewport vp{double(s.viewport.x),     double(s.viewport.y),
+                                  double(s.viewport.width), double(s.viewport.height),
+                                  s.viewport.minZ,          s.viewport.maxZ};
     if (bindingShadow_.decideViewportBind(vp.originX, vp.originY, vp.width, vp.height, vp.znear,
                                           vp.zfar)) {
       encoder.setViewport(vp);
@@ -3681,7 +3686,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
         enabled ? std::clamp<std::int64_t>(r.right, left, activeWidth()) : activeWidth();
     const u64 bottom =
         enabled ? std::clamp<std::int64_t>(r.bottom, top, activeHeight()) : activeHeight();
-    const WMTScissorRect sr{left, top, right - left, bottom - top};
+    const metal_base::ScissorRect sr{left, top, right - left, bottom - top};
     if (bindingShadow_.decideScissorBind(sr.x, sr.y, sr.width, sr.height)) {
       encoder.setScissorRect(sr);
     }
@@ -4886,9 +4891,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
     if (!indexed && draw.primitiveCount <= kStaticFanMaxU16Prims &&
         ensureStaticFanIndexBuffer(draw.primitiveCount)) {
       encoder.drawIndexedPrimitives(
-          WMTPrimitiveTypeTriangle, WMTIndexTypeUInt16, u64(draw.primitiveCount) * 3u,
-          metal_base::MtlBufferRef{staticFanIndexBuffer_.handle}, 0, instances, hwBaseVertex, 0,
-          staticFanIndexGpuAddr_, staticFanIndexBytes_);
+          metal_base::PrimitiveType::Triangle, metal_base::IndexType::UInt16,
+          u64(draw.primitiveCount) * 3u, metal_base::MtlBufferRef{staticFanIndexBuffer_.handle}, 0,
+          instances, hwBaseVertex, 0, staticFanIndexGpuAddr_, staticFanIndexBytes_);
     } else {
       if (indexed && !indices.contents) return logDirectWireFailure(activeSeqId_);
       const u64 triangleIndices = u64(draw.primitiveCount) * 3;
@@ -4921,15 +4926,17 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
                                     static_cast<std::uint16_t>(sourceIndex(i + 2))};
           std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
         }
-        encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt16, triangleIndices,
-                                      fanBuf, fanOff, instances, hwBaseVertex, 0);
+        encoder.drawIndexedPrimitives(metal_base::PrimitiveType::Triangle,
+                                      metal_base::IndexType::UInt16, triangleIndices, fanBuf,
+                                      fanOff, instances, hwBaseVertex, 0);
       } else {
         for (u32 i = 0; i < draw.primitiveCount; ++i) {
           const u32 tri[]{sourceIndex(0), sourceIndex(i + 1), sourceIndex(i + 2)};
           std::memcpy(dst + u64(i) * sizeof(tri), tri, sizeof(tri));
         }
-        encoder.drawIndexedPrimitives(WMTPrimitiveTypeTriangle, WMTIndexTypeUInt32, triangleIndices,
-                                      fanBuf, fanOff, instances, hwBaseVertex, 0);
+        encoder.drawIndexedPrimitives(metal_base::PrimitiveType::Triangle,
+                                      metal_base::IndexType::UInt32, triangleIndices, fanBuf,
+                                      fanOff, instances, hwBaseVertex, 0);
       }
     }
   } else if (indexed) {

@@ -101,7 +101,7 @@ struct Counters {
   // worst-case per-chunk chain length observed (mid + final commits
   // combined), folded in at encodeChunk exit via updateMax.
   // M5 — gpu_command_buffer_errors. Incremented once per Metal
-  // CommandBuffer that surfaces WMTCommandBufferStatusError; intended as
+  // CommandBuffer that surfaces MTLCommandBufferStatusError; intended as
   // a regression sentinel (R-BACK GPU faults) — paired with an
   // expected_counters entry on perf probes so a fault trips L3.
   std::atomic<std::uint64_t> gpuCommandBufferErrors{0};

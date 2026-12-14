@@ -142,22 +142,26 @@ void testBlendOpWmtMapping() {
   // Out-of-range values fall back to Add (mirrors the existing
   // fall-through in `toBlendOperation`).
   checkEq(static_cast<int>(dxmt9::convert::toBlendOperation(static_cast<u32>(BlendOp::Add))),
-          static_cast<int>(WMTBlendOperationAdd), "BlendOp::Add → WMTBlendOperationAdd");
+          static_cast<int>(dxmt9::metal_base::BlendOperation::Add),
+          "BlendOp::Add → dxmt9::metal_base::BlendOperation::Add");
   checkEq(static_cast<int>(dxmt9::convert::toBlendOperation(static_cast<u32>(BlendOp::Subtract))),
-          static_cast<int>(WMTBlendOperationSubtract),
-          "BlendOp::Subtract → WMTBlendOperationSubtract");
+          static_cast<int>(dxmt9::metal_base::BlendOperation::Subtract),
+          "BlendOp::Subtract → dxmt9::metal_base::BlendOperation::Subtract");
   checkEq(
       static_cast<int>(dxmt9::convert::toBlendOperation(static_cast<u32>(BlendOp::RevSubtract))),
-      static_cast<int>(WMTBlendOperationReverseSubtract),
-      "BlendOp::RevSubtract → WMTBlendOperationReverseSubtract");
+      static_cast<int>(dxmt9::metal_base::BlendOperation::ReverseSubtract),
+      "BlendOp::RevSubtract → dxmt9::metal_base::BlendOperation::ReverseSubtract");
   checkEq(static_cast<int>(dxmt9::convert::toBlendOperation(static_cast<u32>(BlendOp::Min))),
-          static_cast<int>(WMTBlendOperationMin), "BlendOp::Min → WMTBlendOperationMin");
+          static_cast<int>(dxmt9::metal_base::BlendOperation::Min),
+          "BlendOp::Min → dxmt9::metal_base::BlendOperation::Min");
   checkEq(static_cast<int>(dxmt9::convert::toBlendOperation(static_cast<u32>(BlendOp::Max))),
-          static_cast<int>(WMTBlendOperationMax), "BlendOp::Max → WMTBlendOperationMax");
+          static_cast<int>(dxmt9::metal_base::BlendOperation::Max),
+          "BlendOp::Max → dxmt9::metal_base::BlendOperation::Max");
   checkEq(static_cast<int>(dxmt9::convert::toBlendOperation(0u)),
-          static_cast<int>(WMTBlendOperationAdd), "out-of-range BlendOp falls back to Add");
+          static_cast<int>(dxmt9::metal_base::BlendOperation::Add),
+          "out-of-range BlendOp falls back to Add");
   checkEq(static_cast<int>(dxmt9::convert::toBlendOperation(0xffffu)),
-          static_cast<int>(WMTBlendOperationAdd),
+          static_cast<int>(dxmt9::metal_base::BlendOperation::Add),
           "out-of-range BlendOp falls back to Add (high value)");
 }
 

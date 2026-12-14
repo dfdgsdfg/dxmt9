@@ -18,39 +18,48 @@ using core::TextureType;
 using core::UsageDepthStencil;
 using core::UsageDynamic;
 using core::UsageRenderTarget;
+using metal_base::BlendOperation;
+using metal_base::ColorWriteMask;
+using metal_base::CompareFunction;
+using metal_base::PixelFormat;
+using metal_base::ResourceOptions;
+using metal_base::StencilOperation;
+using metal_base::TextureSwizzle;
+using metal_base::TextureSwizzleChannels;
+using metal_base::TextureUsage;
 
 namespace {
 
-constexpr WMTTextureSwizzleChannels kIdentitySwizzle{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-                                                     WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha};
+constexpr TextureSwizzleChannels kIdentitySwizzle{TextureSwizzle::Red, TextureSwizzle::Green,
+                                                  TextureSwizzle::Blue, TextureSwizzle::Alpha};
 
 struct ShaderReadSwizzlePolicy {
   bool needsSwizzle = false;
-  WMTTextureSwizzleChannels swizzle = kIdentitySwizzle;
+  TextureSwizzleChannels swizzle = kIdentitySwizzle;
 };
 
 ShaderReadSwizzlePolicy shaderReadSwizzlePolicy(Format format) {
   switch (format) {
     case Format::X8R8G8B8:
     case Format::X8B8G8R8:
-      return {true, WMTTextureSwizzleChannels{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-                                              WMTTextureSwizzleBlue, WMTTextureSwizzleOne}};
+      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::Green,
+                                           TextureSwizzle::Blue, TextureSwizzle::One}};
     case Format::R16F:
     case Format::R32F:
-      return {true, WMTTextureSwizzleChannels{WMTTextureSwizzleRed, WMTTextureSwizzleOne,
-                                              WMTTextureSwizzleOne, WMTTextureSwizzleOne}};
+      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::One,
+                                           TextureSwizzle::One, TextureSwizzle::One}};
     case Format::G16R16F:
     case Format::G32R32F:
     case Format::G16R16:
-      return {true, WMTTextureSwizzleChannels{WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
-                                              WMTTextureSwizzleOne, WMTTextureSwizzleOne}};
+      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::Green,
+                                           TextureSwizzle::One, TextureSwizzle::One}};
     case Format::L8:
     case Format::L16:
-      return {true, WMTTextureSwizzleChannels{WMTTextureSwizzleRed, WMTTextureSwizzleRed,
-                                              WMTTextureSwizzleRed, WMTTextureSwizzleOne}};
+      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::Red,
+                                           TextureSwizzle::Red, TextureSwizzle::One}};
     case Format::A8L8:
-      return {true, WMTTextureSwizzleChannels{WMTTextureSwizzleRed, WMTTextureSwizzleRed,
-                                              WMTTextureSwizzleRed, WMTTextureSwizzleGreen}};
+      return {true, TextureSwizzleChannels{TextureSwizzle::Red, TextureSwizzle::Red,
+                                           TextureSwizzle::Red, TextureSwizzle::Green}};
     default:
       return {};
   }
@@ -75,98 +84,98 @@ bool suppressesTexturePixelFormatViews(const TextureDesc& desc,
          (suppressX8RenderTargetPixelFormatView && suppressibleX8RtFormat);
 }
 
-WMTTextureUsage textureUsageWithPixelFormatView(WMTTextureUsage usage, bool needsPixelFormatView) {
+TextureUsage textureUsageWithPixelFormatView(TextureUsage usage, bool needsPixelFormatView) {
   if (!needsPixelFormatView) {
     return usage;
   }
-  return static_cast<WMTTextureUsage>(usage | WMTTextureUsagePixelFormatView);
+  return usage | TextureUsage::PixelFormatView;
 }
 
 }  // namespace
 
-WMTPixelFormat toPixelFormat(Format format, const core::BackendLimits& limits) {
+PixelFormat toPixelFormat(Format format, const core::BackendLimits& limits) {
   switch (format) {
     case Format::A8R8G8B8:
     case Format::X8R8G8B8:
-      return WMTPixelFormatBGRA8Unorm;
+      return PixelFormat::BGRA8Unorm;
     case Format::A8B8G8R8:
     case Format::X8B8G8R8:
-      return WMTPixelFormatRGBA8Unorm;
+      return PixelFormat::RGBA8Unorm;
     case Format::R5G6B5:
-      return WMTPixelFormatB5G6R5Unorm;
+      return PixelFormat::B5G6R5Unorm;
     case Format::A1R5G5B5:
     case Format::X1R5G5B5:
-      return WMTPixelFormatBGR5A1Unorm;
+      return PixelFormat::BGR5A1Unorm;
     case Format::A4R4G4B4:
-      return WMTPixelFormatABGR4Unorm;
+      return PixelFormat::ABGR4Unorm;
     case Format::A8:
-      return WMTPixelFormatA8Unorm;
+      return PixelFormat::A8Unorm;
     case Format::A16B16G16R16F:
-      return WMTPixelFormatRGBA16Float;
+      return PixelFormat::RGBA16Float;
     case Format::A32B32G32R32F:
-      return WMTPixelFormatRGBA32Float;
+      return PixelFormat::RGBA32Float;
     case Format::G16R16F:
-      return WMTPixelFormatRG16Float;
+      return PixelFormat::RG16Float;
     case Format::R16F:
-      return WMTPixelFormatR16Float;
+      return PixelFormat::R16Float;
     case Format::G32R32F:
-      return WMTPixelFormatRG32Float;
+      return PixelFormat::RG32Float;
     case Format::R32F:
-      return WMTPixelFormatR32Float;
+      return PixelFormat::R32Float;
     case Format::A16B16G16R16:
-      return WMTPixelFormatRGBA16Unorm;
+      return PixelFormat::RGBA16Unorm;
     case Format::Q16W16V16U16:
       // Signed twin of A16B16G16R16: 4x16-bit signed normalized.
-      return WMTPixelFormatRGBA16Snorm;
+      return PixelFormat::RGBA16Snorm;
     case Format::G16R16:
-      return WMTPixelFormatRG16Unorm;
+      return PixelFormat::RG16Unorm;
     case Format::A2R10G10B10:
-      return WMTPixelFormatRGB10A2Unorm;
+      return PixelFormat::RGB10A2Unorm;
     case Format::A2B10G10R10:
-      return WMTPixelFormatBGR10A2Unorm;
+      return PixelFormat::BGR10A2Unorm;
     case Format::L8:
-      return WMTPixelFormatR8Unorm;
+      return PixelFormat::R8Unorm;
     case Format::L16:
-      return WMTPixelFormatR16Unorm;
+      return PixelFormat::R16Unorm;
     case Format::A8L8:
-      return WMTPixelFormatRG8Unorm;
+      return PixelFormat::RG8Unorm;
     case Format::V8U8:
-      return WMTPixelFormatRG8Snorm;
+      return PixelFormat::RG8Snorm;
     case Format::Q8W8V8U8:
-      return WMTPixelFormatRGBA8Snorm;
+      return PixelFormat::RGBA8Snorm;
     case Format::V16U16:
-      return WMTPixelFormatRG16Snorm;
+      return PixelFormat::RG16Snorm;
     case Format::DXT1:
-      return WMTPixelFormatBC1_RGBA;
+      return PixelFormat::BC1_RGBA;
     case Format::DXT2:
     case Format::DXT3:
-      return WMTPixelFormatBC2_RGBA;
+      return PixelFormat::BC2_RGBA;
     case Format::DXT4:
     case Format::DXT5:
-      return WMTPixelFormatBC3_RGBA;
+      return PixelFormat::BC3_RGBA;
     case Format::ATI1:
     case Format::BC4:
-      return WMTPixelFormatBC4_RUnorm;
+      return PixelFormat::BC4_RUnorm;
     case Format::ATI2:
     case Format::BC5:
-      return WMTPixelFormatBC5_RGUnorm;
+      return PixelFormat::BC5_RGUnorm;
     case Format::D24S8:
       if (limits.supportsDepth24Stencil8) {
-        return WMTPixelFormatDepth24Unorm_Stencil8;
+        return PixelFormat::Depth24Unorm_Stencil8;
       }
-      return limits.supportsDepth32FloatStencil8 ? WMTPixelFormatDepth32Float_Stencil8
-                                                 : WMTPixelFormatDepth32Float;
+      return limits.supportsDepth32FloatStencil8 ? PixelFormat::Depth32Float_Stencil8
+                                                 : PixelFormat::Depth32Float;
     case Format::D24X8:
       // D24X8 has no stencil aspect (X8 is unused padding). On Apple Silicon
       // (supportsDepth24Stencil8 == false), back it with 4-byte Depth32Float
       // rather than 8-byte Depth32Float_Stencil8 (matching D9VK) to halve
       // shadow-map VRAM and read/write bandwidth.
-      return limits.supportsDepth24Stencil8 ? WMTPixelFormatDepth24Unorm_Stencil8
-                                            : WMTPixelFormatDepth32Float;
+      return limits.supportsDepth24Stencil8 ? PixelFormat::Depth24Unorm_Stencil8
+                                            : PixelFormat::Depth32Float;
     case Format::D16:
     case Format::D16_LOCKABLE:
     case Format::DF16:
-      return WMTPixelFormatDepth16Unorm;
+      return PixelFormat::Depth16Unorm;
     case Format::D32:
     case Format::D32F_LOCKABLE:
     case Format::D32_LOCKABLE:
@@ -176,44 +185,44 @@ WMTPixelFormat toPixelFormat(Format format, const core::BackendLimits& limits) {
       // on Metal; shader samples receive the depth value in .r. Texture
       // usage must include both ShaderRead and RenderTarget — handled
       // by toTextureUsage() via the UsageDepthStencil branch.
-      return WMTPixelFormatDepth32Float;
+      return PixelFormat::Depth32Float;
     case Format::D24FS8:
-      return WMTPixelFormatDepth32Float_Stencil8;
+      return PixelFormat::Depth32Float_Stencil8;
     default:
-      return WMTPixelFormatBGRA8Unorm;
+      return PixelFormat::BGRA8Unorm;
   }
 }
 
-WMTPixelFormat toSrgbPixelFormat(WMTPixelFormat format) {
+PixelFormat toSrgbPixelFormat(PixelFormat format) {
   switch (format) {
-    case WMTPixelFormatR8Unorm:
-      return WMTPixelFormatR8Unorm_sRGB;
-    case WMTPixelFormatRG8Unorm:
-      return WMTPixelFormatRG8Unorm_sRGB;
-    case WMTPixelFormatRGBA8Unorm:
-      return WMTPixelFormatRGBA8Unorm_sRGB;
-    case WMTPixelFormatBGRA8Unorm:
-      return WMTPixelFormatBGRA8Unorm_sRGB;
-    case WMTPixelFormatBGRX8Unorm:
-      return WMTPixelFormatBGRX8Unorm_sRGB;
-    case WMTPixelFormatBC1_RGBA:
-      return WMTPixelFormatBC1_RGBA_sRGB;
-    case WMTPixelFormatBC2_RGBA:
-      return WMTPixelFormatBC2_RGBA_sRGB;
-    case WMTPixelFormatBC3_RGBA:
-      return WMTPixelFormatBC3_RGBA_sRGB;
+    case PixelFormat::R8Unorm:
+      return PixelFormat::R8Unorm_sRGB;
+    case PixelFormat::RG8Unorm:
+      return PixelFormat::RG8Unorm_sRGB;
+    case PixelFormat::RGBA8Unorm:
+      return PixelFormat::RGBA8Unorm_sRGB;
+    case PixelFormat::BGRA8Unorm:
+      return PixelFormat::BGRA8Unorm_sRGB;
+    case PixelFormat::BGRX8Unorm:
+      return PixelFormat::BGRX8Unorm_sRGB;
+    case PixelFormat::BC1_RGBA:
+      return PixelFormat::BC1_RGBA_sRGB;
+    case PixelFormat::BC2_RGBA:
+      return PixelFormat::BC2_RGBA_sRGB;
+    case PixelFormat::BC3_RGBA:
+      return PixelFormat::BC3_RGBA_sRGB;
     default:
       return format;
   }
 }
 
-WMTPixelFormat toPixelFormat(Format format, const core::BackendLimits& limits, bool srgb) {
+PixelFormat toPixelFormat(Format format, const core::BackendLimits& limits, bool srgb) {
   const auto pixelFormat = toPixelFormat(format, limits);
   return srgb ? toSrgbPixelFormat(pixelFormat) : pixelFormat;
 }
 
 float toMetalDepthBiasConstant(float normalizedBias, Format logicalDepthFormat,
-                               WMTPixelFormat metalDepthFormat) {
+                               PixelFormat metalDepthFormat) {
   // DF24/D24X8/D24S8 are fixed 24-bit D3D9 depth formats even when Apple Silicon
   // backs them with Depth32Float / Depth32Float_Stencil8. Applications choose
   // their normalized bias against the advertised 24-bit precision, so using the
@@ -226,14 +235,14 @@ float toMetalDepthBiasConstant(float normalizedBias, Format logicalDepthFormat,
 
   float scale = 0.0f;
   switch (metalDepthFormat) {
-    case WMTPixelFormatDepth16Unorm:
+    case PixelFormat::Depth16Unorm:
       scale = 65536.0f;
       break;
-    case WMTPixelFormatDepth24Unorm_Stencil8:
+    case PixelFormat::Depth24Unorm_Stencil8:
       scale = 16777216.0f;
       break;
-    case WMTPixelFormatDepth32Float:
-    case WMTPixelFormatDepth32Float_Stencil8:
+    case PixelFormat::Depth32Float:
+    case PixelFormat::Depth32Float_Stencil8:
       // Metal uses the floating-point format's least-representable-value
       // representation. 2^23 preserves D3D9's normalized constant near the
       // far plane and matches the established D32-float emulation policy.
@@ -274,18 +283,20 @@ bool formatHasDepthAspect(Format format) {
   }
 }
 
-WMTTextureType toTextureType(TextureType type, bool multisample) {
+metal_base::TextureType toTextureType(TextureType type, bool multisample) {
   switch (type) {
     case TextureType::TwoD:
-      return multisample ? WMTTextureType2DMultisample : WMTTextureType2D;
+      return multisample ? metal_base::TextureType::Type2DMultisample
+                         : metal_base::TextureType::Type2D;
     case TextureType::Cube:
-      return WMTTextureTypeCube;
+      return metal_base::TextureType::TypeCube;
     case TextureType::Volume:
-      return WMTTextureType3D;
+      return metal_base::TextureType::Type3D;
     case TextureType::Array2D:
-      return multisample ? WMTTextureType2DMultisampleArray : WMTTextureType2DArray;
+      return multisample ? metal_base::TextureType::Type2DMultisampleArray
+                         : metal_base::TextureType::Type2DArray;
   }
-  return multisample ? WMTTextureType2DMultisample : WMTTextureType2D;
+  return multisample ? metal_base::TextureType::Type2DMultisample : metal_base::TextureType::Type2D;
 }
 
 bool formatNeedsShaderReadSwizzle(Format format) {
@@ -321,7 +332,7 @@ bool textureNeedsShaderReadView(const TextureDesc& desc) {
                                     suppressX8RenderTargetPixelFormatViewEnabled());
 }
 
-WMTTextureSwizzleChannels toShaderReadSwizzle(Format format) {
+TextureSwizzleChannels toShaderReadSwizzle(Format format) {
   return shaderReadSwizzlePolicy(format).swizzle;
 }
 
@@ -341,9 +352,9 @@ FormatMetalPolicy toFormatMetalPolicy(const SurfaceDesc& desc, const core::Backe
   // ShaderRead) and are never sampled directly by shaders; omitting ShaderRead
   // preserves Apple Silicon lossless MSAA framebuffer compression.
   const bool isMsaaSurface = desc.multiSampleType != core::MultiSampleType::None;
-  WMTTextureUsage usage = isMsaaSurface ? WMTTextureUsageRenderTarget : WMTTextureUsageShaderRead;
+  TextureUsage usage = isMsaaSurface ? TextureUsage::RenderTarget : TextureUsage::ShaderRead;
   if (desc.renderTarget || desc.depthStencil) {
-    usage = static_cast<WMTTextureUsage>(usage | WMTTextureUsageRenderTarget);
+    usage = static_cast<TextureUsage>(usage | TextureUsage::RenderTarget);
   }
   policy.usage = textureUsageWithPixelFormatView(usage, policy.supportsSrgbView);
   return policy;
@@ -364,9 +375,9 @@ FormatMetalPolicy toFormatMetalPolicy(const TextureDesc& desc, const core::Backe
   policy.supportsSrgbView =
       policy.srgbPixelFormat != policy.pixelFormat && !suppressPixelFormatViews;
 
-  WMTTextureUsage usage = WMTTextureUsageShaderRead;
+  TextureUsage usage = TextureUsage::ShaderRead;
   if (isRenderTargetTexture(desc)) {
-    usage = static_cast<WMTTextureUsage>(usage | WMTTextureUsageRenderTarget);
+    usage = static_cast<TextureUsage>(usage | TextureUsage::RenderTarget);
   }
   policy.usage =
       textureUsageWithPixelFormatView(usage, policy.needsShaderReadView || policy.supportsSrgbView);
@@ -383,7 +394,7 @@ FormatMetalPolicy toFormatMetalPolicy(const TextureDesc& desc, const core::Backe
                              suppressX8RenderTargetPixelFormatViewEnabled());
 }
 
-WMTResourceOptions toResourceOptions(Pool pool, u32 usage, bool hasUnifiedMemory) {
+ResourceOptions toResourceOptions(Pool pool, u32 usage, bool hasUnifiedMemory) {
   // R-BACK-5.7: Pool/Usage → Metal storage mode.
   //
   //   D3D9 pool       Usage             Apple Silicon (UM)   Discrete
@@ -398,175 +409,179 @@ WMTResourceOptions toResourceOptions(Pool pool, u32 usage, bool hasUnifiedMemory
   // The `hasUnifiedMemory` branch is intentionally only on MANAGED — the
   // other rows are identical between unified and discrete paths.
   if (pool == Pool::SystemMem || pool == Pool::Scratch) {
-    return WMTResourceStorageModeShared;
+    return ResourceOptions::StorageModeShared;
   }
   if (pool == Pool::Managed) {
-    return hasUnifiedMemory ? WMTResourceStorageModeShared : WMTResourceStorageModeManaged;
+    return hasUnifiedMemory ? ResourceOptions::StorageModeShared
+                            : ResourceOptions::StorageModeManaged;
   }
-  return (usage & UsageDynamic) != 0 ? WMTResourceStorageModeShared : WMTResourceStorageModePrivate;
+  return (usage & UsageDynamic) != 0 ? ResourceOptions::StorageModeShared
+                                     : ResourceOptions::StorageModePrivate;
 }
 
-WMTTextureUsage toTextureUsage(const SurfaceDesc& desc) {
+TextureUsage toTextureUsage(const SurfaceDesc& desc) {
   return toFormatMetalPolicy(desc, core::BackendLimits{}).usage;
 }
 
-WMTTextureUsage toTextureUsage(const TextureDesc& desc, bool suppressRenderTargetPixelFormatView,
-                               bool suppressX8RenderTargetPixelFormatView) {
+TextureUsage toTextureUsage(const TextureDesc& desc, bool suppressRenderTargetPixelFormatView,
+                            bool suppressX8RenderTargetPixelFormatView) {
   return toFormatMetalPolicy(desc, core::BackendLimits{}, suppressRenderTargetPixelFormatView,
                              suppressX8RenderTargetPixelFormatView)
       .usage;
 }
 
-WMTTextureUsage toTextureUsage(const TextureDesc& desc, bool suppressRenderTargetPixelFormatView) {
+TextureUsage toTextureUsage(const TextureDesc& desc, bool suppressRenderTargetPixelFormatView) {
   return toTextureUsage(desc, suppressRenderTargetPixelFormatView, false);
 }
 
-WMTTextureUsage toTextureUsage(const TextureDesc& desc) {
+TextureUsage toTextureUsage(const TextureDesc& desc) {
   return toTextureUsage(desc, suppressRenderTargetPixelFormatViewEnabled(),
                         suppressX8RenderTargetPixelFormatViewEnabled());
 }
 
-WMTPrimitiveType toPrimitiveType(PrimitiveType type) {
+metal_base::PrimitiveType toPrimitiveType(PrimitiveType type) {
   switch (type) {
     case PrimitiveType::PointList:
-      return WMTPrimitiveTypePoint;
+      return metal_base::PrimitiveType::Point;
     case PrimitiveType::LineList:
-      return WMTPrimitiveTypeLine;
+      return metal_base::PrimitiveType::Line;
     case PrimitiveType::LineStrip:
-      return WMTPrimitiveTypeLineStrip;
+      return metal_base::PrimitiveType::LineStrip;
     case PrimitiveType::TriangleList:
     case PrimitiveType::TriangleFan:
-      return WMTPrimitiveTypeTriangle;
+      return metal_base::PrimitiveType::Triangle;
     case PrimitiveType::TriangleStrip:
-      return WMTPrimitiveTypeTriangleStrip;
+      return metal_base::PrimitiveType::TriangleStrip;
   }
-  return WMTPrimitiveTypeTriangle;
+  return metal_base::PrimitiveType::Triangle;
 }
 
-WMTIndexType toIndexType(IndexType type) {
-  return type == IndexType::UInt32 ? WMTIndexTypeUInt32 : WMTIndexTypeUInt16;
+metal_base::IndexType toIndexType(IndexType type) {
+  return type == IndexType::UInt32 ? metal_base::IndexType::UInt32 : metal_base::IndexType::UInt16;
 }
 
-WMTCompareFunction toCompareFunction(u32 value) {
+CompareFunction toCompareFunction(u32 value) {
   switch (static_cast<CompareFunc>(value)) {
     case CompareFunc::Never:
-      return WMTCompareFunctionNever;
+      return CompareFunction::Never;
     case CompareFunc::Less:
-      return WMTCompareFunctionLess;
+      return CompareFunction::Less;
     case CompareFunc::Equal:
-      return WMTCompareFunctionEqual;
+      return CompareFunction::Equal;
     case CompareFunc::LessEqual:
-      return WMTCompareFunctionLessEqual;
+      return CompareFunction::LessEqual;
     case CompareFunc::Greater:
-      return WMTCompareFunctionGreater;
+      return CompareFunction::Greater;
     case CompareFunc::NotEqual:
-      return WMTCompareFunctionNotEqual;
+      return CompareFunction::NotEqual;
     case CompareFunc::GreaterEqual:
-      return WMTCompareFunctionGreaterEqual;
+      return CompareFunction::GreaterEqual;
     case CompareFunc::Always:
-      return WMTCompareFunctionAlways;
+      return CompareFunction::Always;
   }
-  return WMTCompareFunctionAlways;
+  return CompareFunction::Always;
 }
 
-WMTBlendOperation toBlendOperation(u32 value) {
+BlendOperation toBlendOperation(u32 value) {
   switch (static_cast<BlendOp>(value)) {
     case BlendOp::Add:
-      return WMTBlendOperationAdd;
+      return BlendOperation::Add;
     case BlendOp::Subtract:
-      return WMTBlendOperationSubtract;
+      return BlendOperation::Subtract;
     case BlendOp::RevSubtract:
-      return WMTBlendOperationReverseSubtract;
+      return BlendOperation::ReverseSubtract;
     case BlendOp::Min:
-      return WMTBlendOperationMin;
+      return BlendOperation::Min;
     case BlendOp::Max:
-      return WMTBlendOperationMax;
+      return BlendOperation::Max;
   }
-  return WMTBlendOperationAdd;
+  return BlendOperation::Add;
 }
 
-WMTBlendFactor toBlendFactor(u32 value, bool alphaLane) {
+metal_base::BlendFactor toBlendFactor(u32 value, bool alphaLane) {
   switch (static_cast<BlendFactor>(value)) {
     case BlendFactor::Zero:
-      return WMTBlendFactorZero;
+      return metal_base::BlendFactor::Zero;
     case BlendFactor::One:
-      return WMTBlendFactorOne;
+      return metal_base::BlendFactor::One;
     case BlendFactor::SrcColor:
-      return WMTBlendFactorSourceColor;
+      return metal_base::BlendFactor::SourceColor;
     case BlendFactor::InvSrcColor:
-      return WMTBlendFactorOneMinusSourceColor;
+      return metal_base::BlendFactor::OneMinusSourceColor;
     case BlendFactor::SrcAlpha:
-      return WMTBlendFactorSourceAlpha;
+      return metal_base::BlendFactor::SourceAlpha;
     case BlendFactor::InvSrcAlpha:
-      return WMTBlendFactorOneMinusSourceAlpha;
+      return metal_base::BlendFactor::OneMinusSourceAlpha;
     case BlendFactor::DestAlpha:
-      return WMTBlendFactorDestinationAlpha;
+      return metal_base::BlendFactor::DestinationAlpha;
     case BlendFactor::InvDestAlpha:
-      return WMTBlendFactorOneMinusDestinationAlpha;
+      return metal_base::BlendFactor::OneMinusDestinationAlpha;
     case BlendFactor::DestColor:
-      return WMTBlendFactorDestinationColor;
+      return metal_base::BlendFactor::DestinationColor;
     case BlendFactor::InvDestColor:
-      return WMTBlendFactorOneMinusDestinationColor;
+      return metal_base::BlendFactor::OneMinusDestinationColor;
     case BlendFactor::SrcAlphaSat:
       // D3DBLEND_SRCALPHASAT is (f, f, f, 1), where
       // f = min(src.a, 1 - dst.a). Metal's SourceAlphaSaturated factor is
       // valid for the RGB lanes; the alpha lane must use One to preserve
       // D3D9 destination-alpha feedback for repeated additive light passes.
-      return alphaLane ? WMTBlendFactorOne : WMTBlendFactorSourceAlphaSaturated;
+      return alphaLane ? metal_base::BlendFactor::One
+                       : metal_base::BlendFactor::SourceAlphaSaturated;
     case BlendFactor::BothSrcAlpha:
-      return WMTBlendFactorSourceAlpha;
+      return metal_base::BlendFactor::SourceAlpha;
     case BlendFactor::BothInvSrcAlpha:
-      return WMTBlendFactorOneMinusSourceAlpha;
+      return metal_base::BlendFactor::OneMinusSourceAlpha;
     case BlendFactor::BlendFactor:
-      return alphaLane ? WMTBlendFactorBlendAlpha : WMTBlendFactorBlendColor;
+      return alphaLane ? metal_base::BlendFactor::BlendAlpha : metal_base::BlendFactor::BlendColor;
     case BlendFactor::InvBlendFactor:
-      return alphaLane ? WMTBlendFactorOneMinusBlendAlpha : WMTBlendFactorOneMinusBlendColor;
+      return alphaLane ? metal_base::BlendFactor::OneMinusBlendAlpha
+                       : metal_base::BlendFactor::OneMinusBlendColor;
   }
-  return WMTBlendFactorOne;
+  return metal_base::BlendFactor::One;
 }
 
-WMTCullMode toCullMode(u32 value) {
+metal_base::CullMode toCullMode(u32 value) {
   switch (static_cast<CullMode>(value)) {
     case CullMode::None:
-      return WMTCullModeNone;
+      return metal_base::CullMode::None;
     // The draw encoder sets front-facing winding to clockwise to match D3D9.
     // Therefore D3DCULL_CW culls front faces and D3DCULL_CCW culls back faces.
     case CullMode::Cw:
-      return WMTCullModeFront;
+      return metal_base::CullMode::Front;
     case CullMode::Ccw:
-      return WMTCullModeBack;
+      return metal_base::CullMode::Back;
   }
-  return WMTCullModeNone;
+  return metal_base::CullMode::None;
 }
 
-WMTStencilOperation toStencilOperation(u32 value) {
+StencilOperation toStencilOperation(u32 value) {
   switch (static_cast<StencilOp>(value)) {
     case StencilOp::Keep:
-      return WMTStencilOperationKeep;
+      return StencilOperation::Keep;
     case StencilOp::Zero:
-      return WMTStencilOperationZero;
+      return StencilOperation::Zero;
     case StencilOp::Replace:
-      return WMTStencilOperationReplace;
+      return StencilOperation::Replace;
     case StencilOp::IncrSat:
-      return WMTStencilOperationIncrementClamp;
+      return StencilOperation::IncrementClamp;
     case StencilOp::DecrSat:
-      return WMTStencilOperationDecrementClamp;
+      return StencilOperation::DecrementClamp;
     case StencilOp::Invert:
-      return WMTStencilOperationInvert;
+      return StencilOperation::Invert;
     case StencilOp::Incr:
-      return WMTStencilOperationIncrementWrap;
+      return StencilOperation::IncrementWrap;
     case StencilOp::Decr:
-      return WMTStencilOperationDecrementWrap;
+      return StencilOperation::DecrementWrap;
   }
-  return WMTStencilOperationKeep;
+  return StencilOperation::Keep;
 }
 
 std::uint8_t toColorWriteMask(u32 value) {
   std::uint8_t mask = 0;
-  if ((value & 0x1u) != 0) mask |= WMTColorWriteMaskRed;
-  if ((value & 0x2u) != 0) mask |= WMTColorWriteMaskGreen;
-  if ((value & 0x4u) != 0) mask |= WMTColorWriteMaskBlue;
-  if ((value & 0x8u) != 0) mask |= WMTColorWriteMaskAlpha;
+  if ((value & 0x1u) != 0) mask |= std::to_underlying(ColorWriteMask::Red);
+  if ((value & 0x2u) != 0) mask |= std::to_underlying(ColorWriteMask::Green);
+  if ((value & 0x4u) != 0) mask |= std::to_underlying(ColorWriteMask::Blue);
+  if ((value & 0x8u) != 0) mask |= std::to_underlying(ColorWriteMask::Alpha);
   return mask;
 }
 

@@ -45,12 +45,14 @@ BackendLimits defaultLimits() {
   return limits;
 }
 
-bool hasUsage(WMTTextureUsage usage, WMTTextureUsage flag) {
+bool hasUsage(dxmt9::metal_base::TextureUsage usage, dxmt9::metal_base::TextureUsage flag) {
   return (static_cast<u32>(usage) & static_cast<u32>(flag)) != 0;
 }
 
-void checkSwizzle(WMTTextureSwizzleChannels actual, WMTTextureSwizzle r, WMTTextureSwizzle g,
-                  WMTTextureSwizzle b, WMTTextureSwizzle a, std::string_view message) {
+void checkSwizzle(dxmt9::metal_base::TextureSwizzleChannels actual,
+                  dxmt9::metal_base::TextureSwizzle r, dxmt9::metal_base::TextureSwizzle g,
+                  dxmt9::metal_base::TextureSwizzle b, dxmt9::metal_base::TextureSwizzle a,
+                  std::string_view message) {
   checkEq(actual.r, r, message);
   checkEq(actual.g, g, message);
   checkEq(actual.b, b, message);
@@ -253,22 +255,26 @@ void testD24S8FallbackPolicy() {
   nativeDepth24.supportsDepth24Stencil8 = true;
   nativeDepth24.supportsDepth32FloatStencil8 = true;
   checkEq(dxmt9::convert::toPixelFormat(Format::D24S8, nativeDepth24),
-          WMTPixelFormatDepth24Unorm_Stencil8, "D24S8 uses native Depth24Stencil8 when available");
+          dxmt9::metal_base::PixelFormat::Depth24Unorm_Stencil8,
+          "D24S8 uses native Depth24Stencil8 when available");
   checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, nativeDepth24),
-          WMTPixelFormatDepth24Unorm_Stencil8, "D24X8 uses native Depth24Stencil8 when available");
+          dxmt9::metal_base::PixelFormat::Depth24Unorm_Stencil8,
+          "D24X8 uses native Depth24Stencil8 when available");
 
   BackendLimits fallbackStencil = nativeDepth24;
   fallbackStencil.supportsDepth24Stencil8 = false;
   fallbackStencil.supportsDepth32FloatStencil8 = true;
   checkEq(dxmt9::convert::toPixelFormat(Format::D24S8, fallbackStencil),
-          WMTPixelFormatDepth32Float_Stencil8, "D24S8 falls back to Depth32FloatStencil8");
-  checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, fallbackStencil), WMTPixelFormatDepth32Float,
+          dxmt9::metal_base::PixelFormat::Depth32Float_Stencil8,
+          "D24S8 falls back to Depth32FloatStencil8");
+  checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, fallbackStencil),
+          dxmt9::metal_base::PixelFormat::Depth32Float,
           "D24X8 falls back to depth-only Depth32Float (4 Bpp)");
 
   BackendLimits fallbackDepthOnly = fallbackStencil;
   fallbackDepthOnly.supportsDepth32FloatStencil8 = false;
   checkEq(dxmt9::convert::toPixelFormat(Format::D24S8, fallbackDepthOnly),
-          WMTPixelFormatDepth32Float,
+          dxmt9::metal_base::PixelFormat::Depth32Float,
           "D24S8 falls back to depth-only when stencil fallback is absent");
 
   auto factory = makeFactory(fallbackDepthOnly);
@@ -311,32 +317,41 @@ void testShaderReadSwizzlePolicyForExpandedShaderReadFormats() {
   check(dxmt9::convert::formatNeedsShaderReadSwizzle(Format::A8L8),
         "A8L8 needs shader-read swizzle");
 
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::A8R8G8B8), WMTTextureSwizzleRed,
-               WMTTextureSwizzleGreen, WMTTextureSwizzleBlue, WMTTextureSwizzleAlpha,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::A8R8G8B8),
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::Green,
+               dxmt9::metal_base::TextureSwizzle::Blue, dxmt9::metal_base::TextureSwizzle::Alpha,
                "ordinary RGBA shader-read swizzle is identity");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::R16F), WMTTextureSwizzleRed,
-               WMTTextureSwizzleOne, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::R16F),
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::One,
+               dxmt9::metal_base::TextureSwizzle::One, dxmt9::metal_base::TextureSwizzle::One,
                "R16F shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::R32F), WMTTextureSwizzleRed,
-               WMTTextureSwizzleOne, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::R32F),
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::One,
+               dxmt9::metal_base::TextureSwizzle::One, dxmt9::metal_base::TextureSwizzle::One,
                "R32F shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G16R16), WMTTextureSwizzleRed,
-               WMTTextureSwizzleGreen, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G16R16),
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::Green,
+               dxmt9::metal_base::TextureSwizzle::One, dxmt9::metal_base::TextureSwizzle::One,
                "G16R16 shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G16R16F), WMTTextureSwizzleRed,
-               WMTTextureSwizzleGreen, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G16R16F),
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::Green,
+               dxmt9::metal_base::TextureSwizzle::One, dxmt9::metal_base::TextureSwizzle::One,
                "G16R16F shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G32R32F), WMTTextureSwizzleRed,
-               WMTTextureSwizzleGreen, WMTTextureSwizzleOne, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::G32R32F),
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::Green,
+               dxmt9::metal_base::TextureSwizzle::One, dxmt9::metal_base::TextureSwizzle::One,
                "G32R32F shader-read swizzle fills missing channels with one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::L8), WMTTextureSwizzleRed,
-               WMTTextureSwizzleRed, WMTTextureSwizzleRed, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::L8),
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::Red,
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::One,
                "L8 shader-read swizzle expands luminance to RGB and alpha one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::L16), WMTTextureSwizzleRed,
-               WMTTextureSwizzleRed, WMTTextureSwizzleRed, WMTTextureSwizzleOne,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::L16),
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::Red,
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::One,
                "L16 shader-read swizzle expands luminance to RGB and alpha one");
-  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::A8L8), WMTTextureSwizzleRed,
-               WMTTextureSwizzleRed, WMTTextureSwizzleRed, WMTTextureSwizzleGreen,
+  checkSwizzle(dxmt9::convert::toShaderReadSwizzle(Format::A8L8),
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::Red,
+               dxmt9::metal_base::TextureSwizzle::Red, dxmt9::metal_base::TextureSwizzle::Green,
                "A8L8 shader-read swizzle expands luminance and preserves alpha");
 
   TextureDesc normalDesc{64,          64, 1, 1, Format::R5G6B5, TextureType::TwoD, Pool::Managed,
@@ -354,30 +369,38 @@ void testShaderReadSwizzlePolicyForExpandedShaderReadFormats() {
   TextureDesc x8RtDesc = normalDesc;
   x8RtDesc.format = Format::X8R8G8B8;
   x8RtDesc.usage = UsageTexture | UsageRenderTarget;
-  check(!hasUsage(dxmt9::convert::toTextureUsage(normalDesc), WMTTextureUsagePixelFormatView),
+  check(!hasUsage(dxmt9::convert::toTextureUsage(normalDesc),
+                  dxmt9::metal_base::TextureUsage::PixelFormatView),
         "formats without shader-read swizzle or sRGB views do not request pixel-format views");
   const auto srgbPolicy = dxmt9::convert::toFormatMetalPolicy(srgbDesc, BackendLimits{});
   check(srgbPolicy.supportsSrgbView,
         "sRGB-compatible texture formats advertise sRGB views through the format policy");
-  check(hasUsage(srgbPolicy.usage, WMTTextureUsagePixelFormatView),
+  check(hasUsage(srgbPolicy.usage, dxmt9::metal_base::TextureUsage::PixelFormatView),
         "sRGB-compatible texture formats request PixelFormatView usage");
-  check(hasUsage(dxmt9::convert::toTextureUsage(l8Desc), WMTTextureUsagePixelFormatView),
+  check(hasUsage(dxmt9::convert::toTextureUsage(l8Desc),
+                 dxmt9::metal_base::TextureUsage::PixelFormatView),
         "L8 textures request pixel-format views for shader-read swizzle");
-  check(hasUsage(dxmt9::convert::toTextureUsage(g16r16Desc), WMTTextureUsagePixelFormatView),
+  check(hasUsage(dxmt9::convert::toTextureUsage(g16r16Desc),
+                 dxmt9::metal_base::TextureUsage::PixelFormatView),
         "G16R16 textures request pixel-format views for shader-read swizzle");
-  check(hasUsage(dxmt9::convert::toTextureUsage(r32fDesc), WMTTextureUsagePixelFormatView),
+  check(hasUsage(dxmt9::convert::toTextureUsage(r32fDesc),
+                 dxmt9::metal_base::TextureUsage::PixelFormatView),
         "R32F textures request pixel-format views for shader-read swizzle");
   check(dxmt9::convert::textureNeedsShaderReadView(r32fRtDesc, false),
         "R32F render targets normally keep shader-read swizzle views");
-  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, false), WMTTextureUsagePixelFormatView),
+  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, false),
+                 dxmt9::metal_base::TextureUsage::PixelFormatView),
         "R32F render targets normally request pixel-format views");
   check(!dxmt9::convert::textureNeedsShaderReadView(r32fRtDesc, true),
         "opt-in RT PixelFormatView suppression drops shader-read swizzle views");
-  check(!hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true), WMTTextureUsagePixelFormatView),
+  check(!hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true),
+                  dxmt9::metal_base::TextureUsage::PixelFormatView),
         "opt-in RT PixelFormatView suppression removes PixelFormatView usage");
-  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true), WMTTextureUsageRenderTarget),
+  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true),
+                 dxmt9::metal_base::TextureUsage::RenderTarget),
         "opt-in RT PixelFormatView suppression preserves RenderTarget usage");
-  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true), WMTTextureUsageShaderRead),
+  check(hasUsage(dxmt9::convert::toTextureUsage(r32fRtDesc, true),
+                 dxmt9::metal_base::TextureUsage::ShaderRead),
         "opt-in RT PixelFormatView suppression preserves ShaderRead usage");
   check(dxmt9::convert::textureNeedsShaderReadView(x8RtDesc, false),
         "X8 render targets normally keep alpha-fill shader-read swizzle views");
@@ -390,12 +413,13 @@ void testShaderReadSwizzlePolicyForExpandedShaderReadFormats() {
   check(!x8SuppressedPolicy.supportsSrgbView,
         "opt-in X8 RT PixelFormatView suppression also drops sRGB views");
   check(!hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true),
-                  WMTTextureUsagePixelFormatView),
+                  dxmt9::metal_base::TextureUsage::PixelFormatView),
         "opt-in X8 RT PixelFormatView suppression removes PixelFormatView usage");
-  check(
-      hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true), WMTTextureUsageRenderTarget),
-      "opt-in X8 RT PixelFormatView suppression preserves RenderTarget usage");
-  check(hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true), WMTTextureUsageShaderRead),
+  check(hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true),
+                 dxmt9::metal_base::TextureUsage::RenderTarget),
+        "opt-in X8 RT PixelFormatView suppression preserves RenderTarget usage");
+  check(hasUsage(dxmt9::convert::toTextureUsage(x8RtDesc, false, true),
+                 dxmt9::metal_base::TextureUsage::ShaderRead),
         "opt-in X8 RT PixelFormatView suppression preserves ShaderRead usage");
   checkEq(dxmt9::convert::toShaderReadViewSliceCount(TextureType::TwoD), std::uint16_t{1},
           "2D shader-read view covers one slice");

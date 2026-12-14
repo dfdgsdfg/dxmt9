@@ -29,8 +29,9 @@ bool regularFileExists(const std::string& path) noexcept {
   return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
 }
 
-MTLPixelFormat toMetalPixelFormat(enum WMTPixelFormat format) noexcept {
-  return static_cast<MTLPixelFormat>(format & ~WMTPixelFormatCustomSwizzle);
+MTLPixelFormat toMetalPixelFormat(metal_base::PixelFormat format) noexcept {
+  return static_cast<MTLPixelFormat>(
+      std::to_underlying(format & ~metal_base::PixelFormat::CustomSwizzle));
 }
 
 MTLCompileOptions* newCompileOptions() {
@@ -321,7 +322,7 @@ MTL4FunctionDescriptor* makeMetal4FunctionDescriptor(id<MTLLibrary> lib, const s
 API_AVAILABLE(macos(26.0))
 MTL4RenderPipelineDescriptor* newMetal4RenderPipelineDescriptor(
     Metal4CompilerBundle* bundle, const Metal4RenderStageFunctions& stages,
-    const WMTRenderPipelineInfo& info,
+    const metal_base::RenderPipelineDesc& info,
     const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr) {
   if (!bundle || !stages.vertexLibrary) {
     return nil;
@@ -659,8 +660,8 @@ void releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef base) noexcept {
 
 metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
     metal_base::MtlDeviceRef device, const Metal4RenderStageFunctions& stages,
-    const WMTRenderPipelineInfo& info, metal_base::MtlArchiveRef archive, bool& outArchiveHit,
-    const shaders::VertexDescriptorSpec* vertexDescriptor) {
+    const metal_base::RenderPipelineDesc& info, metal_base::MtlArchiveRef archive,
+    bool& outArchiveHit, const shaders::VertexDescriptorSpec* vertexDescriptor) {
   outArchiveHit = false;
   if (!device || !stages.vertexLibrary) {
     return {};

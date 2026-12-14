@@ -91,7 +91,7 @@ extern "C" obj_handle_t dxmt9CopyDefaultMetalDevice(void) {
       return reinterpret_cast<obj_handle_t>(dev);
     }
     NSArray<id<MTLDevice>>* devices = MTLCopyAllDevices();
-    obj_handle_t result = NULL_OBJECT_HANDLE;
+    obj_handle_t result = kNullObjHandle;
     if (devices && [devices count] > 0) {
       id<MTLDevice> first = [devices objectAtIndex:0];
       [first retain];
@@ -107,7 +107,7 @@ extern "C" obj_handle_t MacdrvMetalDevice_create(void) {
   auto pfn_create_metal_device =
       macdrv_functions ? macdrv_functions->macdrv_create_metal_device : nullptr;
   if (!pfn_create_metal_device) {
-    return NULL_OBJECT_HANDLE;
+    return kNullObjHandle;
   }
   return reinterpret_cast<obj_handle_t>(pfn_create_metal_device());
 }
@@ -134,33 +134,32 @@ extern "C" obj_handle_t CreateMetalViewFromHWND(intptr_t hwnd, obj_handle_t devi
   if (!pfn_get_win_data || !pfn_release_win_data || !pfn_create_metal_view ||
       !pfn_get_metal_layer) {
     if (layer) {
-      *layer = NULL_OBJECT_HANDLE;
+      *layer = kNullObjHandle;
     }
-    return NULL_OBJECT_HANDLE;
+    return kNullObjHandle;
   }
 
   macdrv_win_data* win_data = pfn_get_win_data(reinterpret_cast<HWND>(hwnd));
   if (!win_data) {
     if (layer) {
-      *layer = NULL_OBJECT_HANDLE;
+      *layer = kNullObjHandle;
     }
-    return NULL_OBJECT_HANDLE;
+    return kNullObjHandle;
   }
 
   if (!win_data->client_cocoa_view) {
     pfn_release_win_data(win_data);
     if (layer) {
-      *layer = NULL_OBJECT_HANDLE;
+      *layer = kNullObjHandle;
     }
-    return NULL_OBJECT_HANDLE;
+    return kNullObjHandle;
   }
 
   macdrv_metal_view metal_view = pfn_create_metal_view(
       win_data->client_cocoa_view, reinterpret_cast<macdrv_metal_device>(device));
   obj_handle_t view_handle = reinterpret_cast<obj_handle_t>(metal_view);
-  obj_handle_t layer_handle = metal_view
-                                  ? reinterpret_cast<obj_handle_t>(pfn_get_metal_layer(metal_view))
-                                  : NULL_OBJECT_HANDLE;
+  obj_handle_t layer_handle =
+      metal_view ? reinterpret_cast<obj_handle_t>(pfn_get_metal_layer(metal_view)) : kNullObjHandle;
   pfn_release_win_data(win_data);
 
   if (layer) {
@@ -274,13 +273,13 @@ LayerAcquisition acquireLegacyLayerForHwnd(u64 hwnd, u64 seqId) {
   // the aggregate macdrv_functions table only; direct per-symbol dlsym is not
   // supported.
   const obj_handle_t macdrvDevice = ::MacdrvMetalDevice_create();
-  if (macdrvDevice != NULL_OBJECT_HANDLE) {
+  if (macdrvDevice != kNullObjHandle) {
     traceEvent("metal-device.ok", seqId, hwnd);
 
-    obj_handle_t layerHandle = NULL_OBJECT_HANDLE;
+    obj_handle_t layerHandle = kNullObjHandle;
     const obj_handle_t metalView =
         ::CreateMetalViewFromHWND(static_cast<intptr_t>(hwnd), macdrvDevice, &layerHandle);
-    if (metalView != NULL_OBJECT_HANDLE && layerHandle != NULL_OBJECT_HANDLE) {
+    if (metalView != kNullObjHandle && layerHandle != kNullObjHandle) {
       traceEvent("metal-view.ok", seqId, hwnd);
       // Retain the layer for ourselves; winemetal returns +1 on the view but
       // the layer is -[macdrv_view metalLayer] which is +0.

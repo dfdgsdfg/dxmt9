@@ -17,35 +17,35 @@ namespace dxmt9::resources {
 namespace {
 
 // R-BACK-14.1: a family's storage profile drives both newHeapWithDescriptor
-// and the WMTResourceOptions used when suballocating from the heap. The
+// and the metal_base::ResourceOptions used when suballocating from the heap. The
 // classify() entry points map (pool, usage, hasUnifiedMemory) onto exactly
 // one of these — never cross-allocated.
-WMTResourceOptions familyStorageOptions(HeapFamily family) noexcept {
+metal_base::ResourceOptions familyStorageOptions(HeapFamily family) noexcept {
   switch (family) {
     case HeapFamily::PrivateTexture:
-      return WMTResourceStorageModePrivate;
+      return metal_base::ResourceOptions::StorageModePrivate;
     case HeapFamily::SharedTextureUm:
     case HeapFamily::SharedBuffer:
-      return WMTResourceStorageModeShared;
+      return metal_base::ResourceOptions::StorageModeShared;
     case HeapFamily::Count:
       break;
   }
-  return WMTResourceStorageModeShared;
+  return metal_base::ResourceOptions::StorageModeShared;
 }
 
-WMTResourceStorageMode storageModeOf(WMTResourceOptions opts) noexcept {
-  // WMTResourceOptions storage bits are 0 / 16 / 32 / 48 (mask 0x30) — see winemetal.h.
-  switch (opts & WMTResourceStorageModeMemoryless) {
-    case WMTResourceStorageModePrivate:
-      return WMTStorageModePrivate;
-    case WMTResourceStorageModeShared:
-      return WMTStorageModeShared;
-    case WMTResourceStorageModeManaged:
-      return WMTStorageModeManaged;
-    case WMTResourceStorageModeMemoryless:
-      return WMTStorageModeMemoryless;
+metal_base::StorageMode storageModeOf(metal_base::ResourceOptions opts) noexcept {
+  // metal_base::ResourceOptions storage bits are 0 / 16 / 32 / 48 (mask 0x30) — see winemetal.h.
+  switch (opts & metal_base::ResourceOptions::StorageModeMemoryless) {
+    case metal_base::ResourceOptions::StorageModePrivate:
+      return metal_base::StorageMode::Private;
+    case metal_base::ResourceOptions::StorageModeShared:
+      return metal_base::StorageMode::Shared;
+    case metal_base::ResourceOptions::StorageModeManaged:
+      return metal_base::StorageMode::Managed;
+    case metal_base::ResourceOptions::StorageModeMemoryless:
+      return metal_base::StorageMode::Memoryless;
     default:
-      return WMTStorageModeShared;
+      return metal_base::StorageMode::Shared;
   }
 }
 
@@ -176,7 +176,7 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
 }
 
 metal_base::MtlBufferHandle HeapManager::allocBuffer(HeapFamily f, u64 length,
-                                                     WMTResourceOptions options,
+                                                     metal_base::ResourceOptions options,
                                                      metal_base::MtlHeapRef& outHeap,
                                                      void** outContents) {
   if (outContents) {
@@ -239,7 +239,7 @@ metal_base::MtlBufferHandle HeapManager::allocBuffer(HeapFamily f, u64 length,
   return metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(buf);
 }
 
-metal_base::MtlTextureHandle HeapManager::allocTexture(HeapFamily f, WMTTextureInfo& info,
+metal_base::MtlTextureHandle HeapManager::allocTexture(HeapFamily f, metal_base::TextureDesc& info,
                                                        metal_base::MtlHeapRef& outHeap) {
   std::lock_guard lock(mutex_);
   if (!initialized_.load(std::memory_order_acquire)) {

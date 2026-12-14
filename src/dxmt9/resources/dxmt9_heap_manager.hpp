@@ -115,10 +115,11 @@ public:
   // `outHeap` is set to a non-owning view of the heap that satisfied the
   // alloc, suitable for storing on the resource record for later
   // useHeap()/retire bookkeeping.
-  metal_base::MtlBufferHandle allocBuffer(HeapFamily family, u64 length, WMTResourceOptions options,
+  metal_base::MtlBufferHandle allocBuffer(HeapFamily family, u64 length,
+                                          metal_base::ResourceOptions options,
                                           metal_base::MtlHeapRef& outHeap,
                                           void** outContents = nullptr);
-  metal_base::MtlTextureHandle allocTexture(HeapFamily family, WMTTextureInfo& info,
+  metal_base::MtlTextureHandle allocTexture(HeapFamily family, metal_base::TextureDesc& info,
                                             metal_base::MtlHeapRef& outHeap);
 
   // R-BACK-14.4: bump the live-member count for a heap. Pool calls this
@@ -158,7 +159,7 @@ private:
     // doubles until kHeapMaxBytesPerFamily, then stays at the cap.
     u64 nextHeapBytes = kHeapInitialBytes;
     // Static profile.
-    WMTResourceOptions storageOptions = WMTResourceStorageModePrivate;
+    metal_base::ResourceOptions storageOptions = metal_base::ResourceOptions::StorageModePrivate;
   };
 
   Family& familyRef(HeapFamily f) noexcept { return families_[static_cast<std::size_t>(f)]; }

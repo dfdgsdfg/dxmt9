@@ -771,10 +771,10 @@ bool MetalDirectBackendOps::commitOrphanActiveCommandBuffer() {
   queue_.noteOrphanBlitSubmitted();
   auto submitScope = submitTraceScope(payload->cbTraceId, &queue_);
   lastCommittedMetal4Seq_ =
-      m4->commitCommandBuffer(activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
+      m4->commitCommandBuffer(activeMetal4_, kNullObjHandle, 0.0,
                               metal4::Metal4Context::CommitCompletionCallback{
                                   &MetalDirectBackendOps::onCbCompleted, payload},
-                              NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
+                              kNullObjHandle, 0u, /*serializeWithPrevious=*/false);
   if (lastCommittedMetal4Seq_ == 0u) {
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);
@@ -836,10 +836,10 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       queue_.commitResidencySetIfDirty();
       auto submitScope = submitTraceScope(payload->cbTraceId, &queue_);
       lastCommittedMetal4Seq_ =
-          m4->commitCommandBuffer(activeMetal4_, NULL_OBJECT_HANDLE, 0.0,
+          m4->commitCommandBuffer(activeMetal4_, kNullObjHandle, 0.0,
                                   metal4::Metal4Context::CommitCompletionCallback{
                                       &MetalDirectBackendOps::onCbCompleted, payload},
-                                  NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
+                                  kNullObjHandle, 0u, /*serializeWithPrevious=*/false);
       if (lastCommittedMetal4Seq_ == 0u) {
         abandonGpuTrace(payload);
         releaseCbCompletionPayload(payload);
@@ -977,7 +977,7 @@ bool MetalDirectBackendOps::commitSubCommandBuffer(bool tail, std::uint64_t seq,
       activeMetal4_, presentOut.drawable.handle, presentOut.minPresentDuration,
       metal4::Metal4Context::CommitCompletionCallback{&MetalDirectBackendOps::onCbCompleted,
                                                       payload},
-      NULL_OBJECT_HANDLE, 0u, /*serializeWithPrevious=*/false);
+      kNullObjHandle, 0u, /*serializeWithPrevious=*/false);
   if (lastCommittedMetal4Seq_ == 0u) {
     abandonGpuTrace(payload);
     releaseCbCompletionPayload(payload);

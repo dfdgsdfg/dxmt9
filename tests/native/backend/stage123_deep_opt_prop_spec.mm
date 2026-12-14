@@ -154,9 +154,10 @@ void testStage2BFbcAndStencilDag() {
     td.usage = UsageRenderTarget;
     td.pool = Pool::Default;
     const auto usage = toTextureUsage(td);
-    require((usage & WMTTextureUsagePixelFormatView) == 0u,
+    require(!dxmt9::metal_base::hasFlag(usage, dxmt9::metal_base::TextureUsage::PixelFormatView),
             "float RT must suppress PixelFormatView to preserve Apple Silicon FBC");
-    require((usage & WMTTextureUsageRenderTarget) != 0u, "float RT must retain RenderTarget usage");
+    require(dxmt9::metal_base::hasFlag(usage, dxmt9::metal_base::TextureUsage::RenderTarget),
+            "float RT must retain RenderTarget usage");
   }
 
   // Standalone MSAA surface must omit ShaderRead to preserve Apple Silicon FBC.
@@ -169,9 +170,9 @@ void testStage2BFbcAndStencilDag() {
   msaaSurf.pool = Pool::Default;
   msaaSurf.multiSampleType = static_cast<MultiSampleType>(4u);
   const auto msaaUsage = toTextureUsage(msaaSurf);
-  require((msaaUsage & WMTTextureUsageShaderRead) == 0u,
+  require(!dxmt9::metal_base::hasFlag(msaaUsage, dxmt9::metal_base::TextureUsage::ShaderRead),
           "standalone MSAA RT surface must omit ShaderRead to preserve FBC");
-  require((msaaUsage & WMTTextureUsageRenderTarget) != 0u,
+  require(dxmt9::metal_base::hasFlag(msaaUsage, dxmt9::metal_base::TextureUsage::RenderTarget),
           "standalone MSAA RT surface must retain RenderTarget usage");
 }
 
