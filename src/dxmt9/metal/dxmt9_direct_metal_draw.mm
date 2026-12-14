@@ -552,8 +552,13 @@ bool bufferView(resources::Pool& pool, resources::BufferHandleCache& bufCache, H
     const auto& ov = overrides[idx - 1u];
     if (ov.buffer != handle) continue;
     if (ov.isSliceOverride) {
-      if (hintByteOffset >= ov.dstOffset && hintByteOffset - ov.dstOffset <= ov.size &&
-          hintByteSize <= ov.size - (hintByteOffset - ov.dstOffset)) {
+      const bool fitsSlice =
+          hintByteOffset >= ov.dstOffset &&
+          (hintByteSize == 0u
+               ? (hintByteOffset - ov.dstOffset < ov.size)
+               : (hintByteOffset - ov.dstOffset <= ov.size &&
+                  hintByteSize <= ov.size - (hintByteOffset - ov.dstOffset)));
+      if (fitsSlice) {
         if (!ov.backingIdentity || ov.offset > std::numeric_limits<u64>::max() - ov.size)
           return false;
         const u64 delta = hintByteOffset - ov.dstOffset;
@@ -2398,7 +2403,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           s.dirtyStreamMask |= static_cast<std::uint16_t>(1u << i);
           dirty = dirty | DirectDirtyMask::Streams;
           const bool perVertexStepI = (cachedStreamFrequencies_[i] & 0x40000000u) == 0u;
-          if (perVertexStepI && s.streams[i].offset < ov.dstOffset) {
+          if (perVertexStepI) {
             if (indexed && base > 0) shiftedBaseVertexToStreams = true;
             if (!indexed && draw.startVertex > 0) shiftedStartVertexToStreams = true;
           }

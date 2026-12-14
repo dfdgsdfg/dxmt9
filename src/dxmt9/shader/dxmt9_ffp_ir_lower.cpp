@@ -276,13 +276,13 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
   bool hasEnabledStages = false;
   bool hasTextureParams = false;
   for (size_t st = 0u; st < kMaxTextureStages; ++st) {
-    stageEnabled[st] = key.stages[st].colorOp != static_cast<u32>(TextureOp::Disable) ||
-                       key.stages[st].alphaOp != static_cast<u32>(TextureOp::Disable);
-    if (stageEnabled[st]) {
-      hasEnabledStages = true;
-      if (context.textures[st]) {
-        hasTextureParams = true;
-      }
+    if (key.stages[st].colorOp == static_cast<u32>(TextureOp::Disable)) {
+      break;
+    }
+    stageEnabled[st] = true;
+    hasEnabledStages = true;
+    if (context.textures[st]) {
+      hasTextureParams = true;
     }
   }
 
@@ -492,7 +492,7 @@ std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
     std::array<ValueId, kMaxTextureStages> texColors{};
     for (u32 st = 0u; st < kMaxTextureStages; ++st) {
       if (!stageEnabled[st]) {
-        continue;
+        break;
       }
       const auto& sk = key.stages[st];
       const bool hasTexture = context.textures[st];

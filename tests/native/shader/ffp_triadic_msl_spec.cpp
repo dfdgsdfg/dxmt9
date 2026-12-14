@@ -28,6 +28,7 @@
 
 #include "dxmt9/core.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_ffp_ir_lower.hpp"
 #include "shader/dxmt9_ffp_shaders.hpp"
 
 using namespace dxmt9::core;
@@ -191,8 +192,10 @@ void testUnboundEnabledStageStillEmitsCombiner() {
 void testNonzeroTextureStageEmitsMatchingTextureParameter() {
   DeviceState state;
   state.reset();
-  state.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Disable);
-  state.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::Disable);
+  state.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[0][TSS_COLOR_ARG1] = 0u;  // D3DTA_DIFFUSE
+  state.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
+  state.textureStageStates[0][TSS_ALPHA_ARG1] = 0u;
   state.textureStageStates[1][TSS_COLOR_OP] = static_cast<u32>(TextureOp::SelectArg1);
   state.textureStageStates[1][TSS_COLOR_ARG1] = 2u;  // D3DTA_TEXTURE
   state.textureStageStates[1][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
@@ -212,6 +215,84 @@ void testNonzeroTextureStageEmitsMatchingTextureParameter() {
   checkNotContains(src, "tex0.sample", "nonzero-only FFP texture stage must not sample texture 0");
 }
 
+void testDisableColorOpTerminatesHigherStages() {
+  // Stage 1 D3DTSS_COLOROP = D3DTOP_DISABLE must terminate the cascade at stage 1
+  // and ignore both stage 1 ALPHAOP and stage 2+, matching D3D9 FFP semantics.
+  {
+    DeviceState state;
+    state.reset();
+    state.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Modulate);
+    state.textureStageStates[0][TSS_COLOR_ARG1] = 2u;  // D3DTA_TEXTURE
+    state.textureStageStates[0][TSS_COLOR_ARG2] = 0u;  // D3DTA_DIFFUSE
+    state.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::Modulate);
+    state.textureStageStates[0][TSS_ALPHA_ARG1] = 2u;
+    state.textureStageStates[0][TSS_ALPHA_ARG2] = 0u;
+    state.textureStageStates[1][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Disable);
+    state.textureStageStates[1][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
+    state.textureStageStates[1][TSS_ALPHA_ARG1] = 2u;
+    state.textureStageStates[2][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Add);
+    state.textureStageStates[2][TSS_COLOR_ARG1] = 2u;
+    state.textureStageStates[2][TSS_COLOR_ARG2] = 1u;
+    state.textureStageStates[2][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::Add);
+
+    const auto key = makeFfpPixelKey(state);
+    auto ctx = makeContext(key);
+    ctx.textures[0] = true;
+    ctx.textures[1] = true;
+    ctx.textures[2] = true;
+
+    const auto src = dxmt9::ffp::makeFfpPixelSource(key, ctx);
+    checkContains(src, "tex0.sample", "stage 0 samples tex0 before stage 1 Disable");
+    checkNotContains(src, "tex1.sample", "stage 1 Disable must not sample tex1 for alphaOp");
+    checkNotContains(src, "tex2.sample", "stage 1 Disable must terminate stage 2 sampling");
+    checkNotContains(src, "stageResult1", "stage 1 Disable must not emit stageResult1");
+    checkNotContains(src, "stageResult2", "stage 1 Disable must not emit stageResult2");
+
+    const auto ir = dxmt9::ir::lowerFfpPixelToSsaIr(key, ctx);
+    check(ir.has_value(), "lowerFfpPixelToSsaIr produces IR module");
+    check(ir->samplers.size() == 1u && ir->samplers[0].index == 0u,
+          "SSA IR FFP pixel lowers only stage 0 sampler before stage 1 Disable");
+
+    const std::uint32_t texMask =
+        dxmt9::drawshader::activeFragmentTextureMaskForShader(ctx.pixelShader, 0x7u);
+    check(texMask == 0x1u, "activeFragmentTextureMaskForShader masks off stage 1 and 2");
+
+    const auto vsOut =
+        dxmt9::drawshader::resolveFfpPixelVaryingLiveness(key, 0x7u, false, false);
+    check(vsOut.texcoordMask == 0x1u,
+          "resolveFfpPixelVaryingLiveness keeps only stage 0 texcoord");
+  }
+
+  // Stage 0 D3DTSS_COLOROP = D3DTOP_DISABLE disables all stages even if ALPHAOP
+  // or stage 1 COLOROP are non-disable.
+  {
+    DeviceState state;
+    state.reset();
+    state.textureStageStates[0][TSS_COLOR_OP] = static_cast<u32>(TextureOp::Disable);
+    state.textureStageStates[0][TSS_ALPHA_OP] = static_cast<u32>(TextureOp::SelectArg1);
+    state.textureStageStates[1][TSS_COLOR_OP] = static_cast<u32>(TextureOp::SelectArg1);
+    state.textureStageStates[1][TSS_COLOR_ARG1] = 2u;
+
+    const auto key = makeFfpPixelKey(state);
+    auto ctx = makeContext(key);
+    ctx.textures[0] = true;
+    ctx.textures[1] = true;
+
+    const auto src = dxmt9::ffp::makeFfpPixelSource(key, ctx);
+    checkNotContains(src, "tex0.sample", "stage 0 Disable must not sample tex0");
+    checkNotContains(src, "tex1.sample", "stage 0 Disable must terminate stage 1 sampling");
+    checkNotContains(src, "stageResult", "stage 0 Disable must not emit any stageResult");
+
+    const auto ir = dxmt9::ir::lowerFfpPixelToSsaIr(key, ctx);
+    check(ir.has_value(), "lowerFfpPixelToSsaIr produces IR module for stage 0 Disable");
+    check(ir->samplers.empty(), "stage 0 Disable declares zero samplers in SSA IR");
+
+    const std::uint32_t texMask =
+        dxmt9::drawshader::activeFragmentTextureMaskForShader(ctx.pixelShader, 0x3u);
+    check(texMask == 0u, "stage 0 Disable masks off all texture stages");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -220,6 +301,7 @@ int main() {
     testTriadicSourceEmission();
     testUnboundEnabledStageStillEmitsCombiner();
     testNonzeroTextureStageEmitsMatchingTextureParameter();
+    testDisableColorOpTerminatesHigherStages();
   } catch (const TestFailure& failure) {
     std::cerr << "ffp_triadic_msl_spec failed: " << failure.what() << '\n';
     return 1;

@@ -75,11 +75,10 @@ std::uint32_t activeFragmentTextureMaskForShader(const ShaderRef& pixelShader,
 
   std::uint32_t ffpMask = 0u;
   for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
-    const bool stageEnabled = key->stages[stage].colorOp != static_cast<u32>(TextureOp::Disable) ||
-                              key->stages[stage].alphaOp != static_cast<u32>(TextureOp::Disable);
-    if (stageEnabled) {
-      ffpMask |= 1u << stage;
+    if (key->stages[stage].colorOp == static_cast<u32>(TextureOp::Disable)) {
+      break;
     }
+    ffpMask |= 1u << stage;
   }
   return activeMask & ffpMask;
 }
@@ -152,9 +151,10 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(const core::FfpPixelKey& key,
 
   for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
     const auto& stageKey = key.stages[stage];
-    const bool stageEnabled = stageKey.colorOp != static_cast<u32>(TextureOp::Disable) ||
-                              stageKey.alphaOp != static_cast<u32>(TextureOp::Disable);
-    if (!stageEnabled || (textureMask & (1u << stage)) == 0u) {
+    if (stageKey.colorOp == static_cast<u32>(TextureOp::Disable)) {
+      break;
+    }
+    if ((textureMask & (1u << stage)) == 0u) {
       continue;
     }
     if (!key.pointSpriteEnable || debugFfpTexture || debugFfpAlpha ||

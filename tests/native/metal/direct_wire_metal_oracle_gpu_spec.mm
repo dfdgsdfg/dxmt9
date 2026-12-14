@@ -2430,6 +2430,131 @@ int main() {
                                      "triangle into clip space");
         std::printf("PASS: direct-wire-ffp-world-view-proj-transforms\n");
       }
+      {
+        // Regression test for multi-slice D3DLOCK_NOOVERWRITE UMA zero-copy with
+        // positive BaseVertexIndex when an earlier slice for the same VB starts at
+        // dstOffset == 0 (<= s.streams[0].offset).
+        Fixture multiSlice;
+        constexpr unsigned kUsageDynamicWriteOnly = 0x208u;
+        auto* dynVb = dxmt9c_device_create_vertex_buffer_shared(
+            multiSlice.device, 16 * sizeof(Vertex), kUsageDynamicWriteOnly, 0x44, 0, nullptr,
+            nullptr);
+        auto* localIb = dxmt9c_device_create_index_buffer_shared(multiSlice.device, 6, 0, 101, 0,
+                                                                 nullptr, nullptr);
+        check(dynVb && localIb, "create dynVb and localIb for multi-slice NOOVERWRITE test");
+        Fixture::upload(localIb, std::array<unsigned short, 3>{{0, 1, 2}});
+
+        D9CWireObjectIdentity vbId{};
+        check(dxmt9c_buffer_get_wire_identity(dynVb, &vbId) == 0, "query dynVb wire identity");
+
+        auto& ring = *multiSlice.device->sharedUploadRing;
+        ring.consumerTracker.reset();
+        __atomic_store_n(&ring.header->consumerCursor, 0u, __ATOMIC_RELEASE);
+
+        const auto redVerts = Fixture::vertices(0xffff0000u);
+        const auto greenVerts = Fixture::vertices(0xff00ff00u);
+        const auto blueVerts = Fixture::vertices(0xff0000ffu);
+        constexpr std::uint32_t kSliceBytes = 3u * sizeof(Vertex);
+        std::memset(ring.data, 0, 2048u + kSliceBytes);
+        std::memcpy(ring.data + 0u, redVerts.data(), kSliceBytes);
+        std::memcpy(ring.data + 1024u, greenVerts.data(), kSliceBytes);
+        std::memcpy(ring.data + 2048u, blueVerts.data(), kSliceBytes);
+        const std::uint64_t c0 = kSliceBytes;
+        const std::uint64_t c1 = 1024u + kSliceBytes;
+        const std::uint64_t c2 = 2048u + kSliceBytes;
+        __atomic_store_n(&ring.header->producerCursor, c2, __ATOMIC_RELEASE);
+
+        auto recordUpload = [&](Wire& wire, std::uint32_t dstOff, std::uint32_t srcOff,
+                                std::uint32_t flags, std::uint64_t newCursor) {
+          struct UploadRec {
+            D9CCommandRecordCommitSharedUploadRanges hdr{};
+            D9CBufferRangeUpload range{};
+          };
+          UploadRec rec{};
+          rec.hdr.rangeCount = 1u;
+          rec.hdr.newProducerCursor = newCursor;
+          rec.range.objectId = vbId.objectId;
+          rec.range.generation = vbId.generation;
+          rec.range.dstOffset = dstOff;
+          rec.range.srcOffset = srcOff;
+          rec.range.size = kSliceBytes;
+          rec.range.flags = flags;
+          wire.record(D9C_COMMAND_RECORD_COMMIT_SHARED_UPLOAD_RANGES, rec);
+        };
+
+        Wire w;
+        bind(w, multiSlice);
+        clear(w, 1, 0xff000000u);
+        recordUpload(w, 0u, 0u, D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, c0);
+        recordUpload(w, 8u * sizeof(Vertex), 1024u, D9C_BUFFER_RANGE_UPLOAD_FLAG_NONE, c1);
+
+        w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                section(10, D9CRect{0, 0, int(kSize / 2), int(kSize)})}));
+        const auto vbH0 = w.handle(dynVb->wireIdentity);
+        const auto ibH0 = w.handle(localIb->wireIdentity);
+        D9CCommandChunkWireDrawHeader h0{};
+        h0.primitiveType = 4;
+        h0.primitiveCount = 1;
+        h0.baseVertex = 0;
+        h0.numVertices = 3;
+        w.record(2, state(h0, {section(3, D9CCommandChunkWireStreamBinding{
+                                              0, 1, vbH0, 0, sizeof(Vertex), 1, 0}),
+                               section(6, D9CCommandChunkWireIndexBinding{1, ibH0})}));
+
+        w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
+                                section(10, D9CRect{int(kSize / 2), 0, int(kSize), int(kSize)})}));
+        const auto vbH1 = w.handle(dynVb->wireIdentity);
+        const auto ibH1 = w.handle(localIb->wireIdentity);
+        D9CCommandChunkWireDrawHeader h1{};
+        h1.primitiveType = 4;
+        h1.primitiveCount = 1;
+        h1.baseVertex = 8;
+        h1.numVertices = 3;
+        w.record(2, state(h1, {section(3, D9CCommandChunkWireStreamBinding{
+                                              0, 1, vbH1, 0, sizeof(Vertex), 1, 0}),
+                               section(6, D9CCommandChunkWireIndexBinding{1, ibH1})}));
+
+        // Trailing DISCARD in the same chunk causes both preceding NOOVERWRITE uploads
+        // to use zero-copy ring slice overrides (zcMode == 2).
+        recordUpload(w, 0u, 2048u, D9C_BUFFER_RANGE_UPLOAD_FLAG_DISCARD, c2);
+
+        multiSlice.submit(w);
+        const auto pixels = multiSlice.pixels();
+        pixel(pixels, 2, kSize / 2, 0xffff0000u);
+        pixel(pixels, kSize - 2, kSize / 2, 0xff00ff00u);
+
+        dxmt9c_buffer_release(localIb);
+        dxmt9c_buffer_release(dynVb);
+        std::printf("PASS: direct-wire-nooverwrite-multislice-basevertex\n");
+      }
+      {
+        // Regression test for FFP texture-stage cascade termination:
+        // Stage 1 D3DTSS_COLOROP = D3DTOP_DISABLE must stop stage 2+ even when
+        // stage 1 D3DTSS_ALPHAOP is non-disable and stage 2 selects TFACTOR.
+        Fixture ffpCascade;
+        Wire w;
+        bind(w, ffpCascade);
+        clear(w, 1, 0xff000000u);
+        const std::array<D9CCommandChunkWireRenderState, 1> rs{{
+            {60u, 0xffff0000u},  // D3DRS_TEXTUREFACTOR = RED
+        }};
+        const std::array<D9CDrawPacketTextureStageState, 8> tss{{
+            {0u, 1u, 3u},  // stage 0 COLOROP = SELECTARG2 (DIFFUSE)
+            {0u, 4u, 3u},  // stage 0 ALPHAOP = SELECTARG2 (DIFFUSE)
+            {1u, 1u, 1u},  // stage 1 COLOROP = DISABLE
+            {1u, 4u, 2u},  // stage 1 ALPHAOP = SELECTARG1 (must be ignored)
+            {2u, 1u, 2u},  // stage 2 COLOROP = SELECTARG1 (must NOT run)
+            {2u, 2u, 3u},  // stage 2 COLORARG1 = TFACTOR (RED)
+            {2u, 4u, 2u},  // stage 2 ALPHAOP = SELECTARG1
+            {2u, 5u, 3u},  // stage 2 ALPHAARG1 = TFACTOR
+        }};
+        w.record(28, state({}, {arraySection(1, rs), arraySection(13, tss)}));
+        draw(w, ffpCascade, 3, 0xff00ff00u);
+        ffpCascade.submit(w);
+        const auto pixels = ffpCascade.pixels();
+        pixel(pixels, kSize / 2, kSize / 2, 0xff00ff00u);
+        std::printf("PASS: direct-wire-ffp-stage-disable-cascade\n");
+      }
     }
     return 0;
   } catch (const std::exception& e) {

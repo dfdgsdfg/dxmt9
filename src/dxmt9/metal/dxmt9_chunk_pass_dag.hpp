@@ -252,16 +252,20 @@ public:
     std::array<core::Handle, 20> textures = initialState.textures;
     std::uint32_t nonNullTexMask = initialState.nonNullTextureMask;
     std::array<std::uint32_t, 8> tssColorOp{};
-    std::array<std::uint32_t, 8> tssAlphaOp{};
-    std::uint32_t ffpStageMask = 0u;
+    auto computeFfpStageMask = [&]() noexcept -> std::uint32_t {
+      std::uint32_t mask = 0u;
+      for (unsigned stage = 0u; stage < 8u; ++stage) {
+        if (tssColorOp[stage] == static_cast<std::uint32_t>(core::TextureOp::Disable)) {
+          break;
+        }
+        mask |= (1u << stage);
+      }
+      return mask;
+    };
     for (unsigned stage = 0u; stage < 8u; ++stage) {
       tssColorOp[stage] = initialState.textureStageStates[stage][core::TSS_COLOR_OP];
-      tssAlphaOp[stage] = initialState.textureStageStates[stage][core::TSS_ALPHA_OP];
-      if (tssColorOp[stage] != static_cast<std::uint32_t>(core::TextureOp::Disable) ||
-          tssAlphaOp[stage] != static_cast<std::uint32_t>(core::TextureOp::Disable)) {
-        ffpStageMask |= (1u << stage);
-      }
     }
+    std::uint32_t ffpStageMask = computeFfpStageMask();
 
     PendingClearState pendingClear = initialState.pendingClear;
     bool passOpen = initialState.passOpen;
@@ -605,23 +609,10 @@ public:
                 for (unsigned e = 0u; e < desc.count; ++e) {
                   D9CDrawPacketTextureStageState tss{};
                   std::memcpy(&tss, secBytes.data() + e * desc.elementSize, sizeof(tss));
-                  if (tss.stage >= 8u) continue;
-                  if (tss.type == core::TSS_COLOR_OP) {
-                    tssColorOp[tss.stage] = tss.value;
-                  } else if (tss.type == core::TSS_ALPHA_OP) {
-                    tssAlphaOp[tss.stage] = tss.value;
-                  } else {
-                    continue;
-                  }
-                  if (tssColorOp[tss.stage] !=
-                          static_cast<std::uint32_t>(core::TextureOp::Disable) ||
-                      tssAlphaOp[tss.stage] !=
-                          static_cast<std::uint32_t>(core::TextureOp::Disable)) {
-                    ffpStageMask |= (1u << tss.stage);
-                  } else {
-                    ffpStageMask &= ~(1u << tss.stage);
-                  }
+                  if (tss.stage >= 8u || tss.type != core::TSS_COLOR_OP) continue;
+                  tssColorOp[tss.stage] = tss.value;
                 }
+                ffpStageMask = computeFfpStageMask();
                 break;
               }
               default:
