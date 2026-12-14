@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include "d3d9_pe.hpp"
 #include "d3d9_pe_wsi.hpp"
+#include "config/runtime_config.hpp"
 #include "wire/d3d9_format_pairs.hpp"
 #include "log/log.hpp"
 
@@ -912,31 +913,41 @@ public:
     if (!cpp.deviceWindow) {
       cpp.deviceWindow = (uint64_t)(uintptr_t)hwnd;
     }
-    D3D9PeWsiBinding wsiBinding =
-        dxmt9PeAcquireWsiBinding(reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
-    if (!dxmt9::wsi::validAdoptionCandidate(wsiBinding)) {
-      return D3DERR_NOTAVAILABLE;
+    const bool deferWsi = dxmt9::util::runtimeConfig().deferSurfaceCreation;
+    D3D9PeWsiBinding wsiBinding{};
+    wsiBinding.hwnd = cpp.deviceWindow;
+    if (!deferWsi) {
+      wsiBinding = dxmt9PeAcquireWsiBinding(
+          reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
+      if (!dxmt9::wsi::validAdoptionCandidate(wsiBinding)) {
+        return D3DERR_NOTAVAILABLE;
+      }
     }
     D9CDevice* dev = nullptr;
     const HRESULT hr =
         hr32(dxmt9c_factory_create_device2(f_, adapter, &cpp, behaviorFlags, nullptr, &dev));
     if (FAILED(hr)) {
-      dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+      if (!deferWsi) {
+        dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+      }
       dxmt9FactoryDebugLog("CreateDevice -> failed hr=0x%08x", (unsigned)hr);
       return hr;
     }
     if (!dev) {
-      dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+      if (!deferWsi) {
+        dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+      }
       dxmt9FactoryDebugLog("CreateDevice -> succeeded without device");
       return D3DERR_INVALIDCALL;
     }
-    if (FAILED(adoptInitialWsiBinding(dev, wsiBinding))) {
+    if (!deferWsi && FAILED(adoptInitialWsiBinding(dev, wsiBinding))) {
       dxmt9c_device_release(dev);
       return D3DERR_NOTAVAILABLE;
     }
     HRESULT createFailure = D3DERR_NOTAVAILABLE;
     *ppDevice = CreateDeviceImpl(dev, this, adapter, deviceType, behaviorFlags, hwnd, extended_,
-                                 pPP->Flags, std::move(wsiBinding), &createFailure);
+                                 pPP->Flags, std::move(wsiBinding), &createFailure, deferWsi,
+                                 pPP->Windowed != FALSE);
     if (!*ppDevice) {
       dxmt9FactoryDebugLog("CreateDevice -> command chunk negotiation failed");
       return createFailure;
@@ -1064,10 +1075,15 @@ public:
     if (!cpp.deviceWindow) {
       cpp.deviceWindow = (uint64_t)(uintptr_t)hwnd;
     }
-    D3D9PeWsiBinding wsiBinding =
-        dxmt9PeAcquireWsiBinding(reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
-    if (!dxmt9::wsi::validAdoptionCandidate(wsiBinding)) {
-      return D3DERR_NOTAVAILABLE;
+    const bool deferWsi = dxmt9::util::runtimeConfig().deferSurfaceCreation;
+    D3D9PeWsiBinding wsiBinding{};
+    wsiBinding.hwnd = cpp.deviceWindow;
+    if (!deferWsi) {
+      wsiBinding = dxmt9PeAcquireWsiBinding(
+          reinterpret_cast<HWND>(static_cast<uintptr_t>(cpp.deviceWindow)));
+      if (!dxmt9::wsi::validAdoptionCandidate(wsiBinding)) {
+        return D3DERR_NOTAVAILABLE;
+      }
     }
     D9CDisplayModeEx cdme{};
     if (pFsMode) cdme = toCdme(*pFsMode);
@@ -1075,22 +1091,27 @@ public:
     const HRESULT hr = hr32(dxmt9c_factory_create_device2(f_, adapter, &cpp, behaviorFlags,
                                                           pFsMode ? &cdme : nullptr, &dev));
     if (FAILED(hr)) {
-      dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+      if (!deferWsi) {
+        dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+      }
       dxmt9FactoryDebugLog("CreateDeviceEx -> failed hr=0x%08x", (unsigned)hr);
       return hr;
     }
     if (!dev) {
-      dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+      if (!deferWsi) {
+        dxmt9PeReleaseWsiBindingAfterQuiescence(wsiBinding);
+      }
       dxmt9FactoryDebugLog("CreateDeviceEx -> succeeded without device");
       return D3DERR_INVALIDCALL;
     }
-    if (FAILED(adoptInitialWsiBinding(dev, wsiBinding))) {
+    if (!deferWsi && FAILED(adoptInitialWsiBinding(dev, wsiBinding))) {
       dxmt9c_device_release(dev);
       return D3DERR_NOTAVAILABLE;
     }
     HRESULT createFailure = D3DERR_NOTAVAILABLE;
     *ppDevice = CreateDeviceImpl(dev, this, adapter, deviceType, behaviorFlags, hwnd, extended_,
-                                 pPP->Flags, std::move(wsiBinding), &createFailure);
+                                 pPP->Flags, std::move(wsiBinding), &createFailure, deferWsi,
+                                 pPP->Windowed != FALSE);
     if (!*ppDevice) {
       dxmt9FactoryDebugLog("CreateDeviceEx -> command chunk negotiation failed");
       return createFailure;

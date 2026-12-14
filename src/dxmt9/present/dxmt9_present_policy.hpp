@@ -7,8 +7,10 @@
 #include "dxmt9/core_constants.hpp"
 #include "dxmt9/core_snapshots.hpp"
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -139,5 +141,76 @@ struct PresentOrdinalGate {
     return completedOrdinal >= waitTarget || stopped || aborted;
   }
 };
+
+struct PresentPacingDecision {
+  bool displaySyncEnabled = false;
+  double minimumPresentDurationSec = 0.0;
+  std::uint64_t cpuFramePeriodNs = 0;
+};
+
+inline PresentPacingDecision resolvePresentPacing(core::PresentInterval appInterval,
+                                                  std::int32_t configPresentInterval,
+                                                  bool disableVsyncEnv, bool layerDisplaySync,
+                                                  std::uint32_t maxFrameRate,
+                                                  util::FrameLimiterMode limiterMode,
+                                                  double refreshHz) noexcept {
+  const double safeHz = (refreshHz >= 24.0 && refreshHz <= 480.0) ? refreshHz : 60.0;
+  std::int32_t effectiveInterval = 1;
+  if (disableVsyncEnv || configPresentInterval == 0) {
+    effectiveInterval = 0;
+  } else if (configPresentInterval >= 1 && configPresentInterval <= 4) {
+    effectiveInterval = configPresentInterval;
+  } else {
+    switch (appInterval) {
+      case core::PresentInterval::Immediate:
+        effectiveInterval = 0;
+        break;
+      case core::PresentInterval::Two:
+        effectiveInterval = 2;
+        break;
+      case core::PresentInterval::Default:
+      default:
+        effectiveInterval = 1;
+        break;
+    }
+  }
+
+  PresentPacingDecision out{};
+  out.displaySyncEnabled = (effectiveInterval > 0) && layerDisplaySync;
+  const double vsyncDuration =
+      (effectiveInterval > 0 && !layerDisplaySync) ? (static_cast<double>(effectiveInterval) / safeHz)
+                                                   : 0.0;
+  out.minimumPresentDurationSec = vsyncDuration;
+
+  if (maxFrameRate > 0u) {
+    const long roundedHz = std::lround(safeHz);
+    const bool cleanDivisor =
+        roundedHz > 0 && (static_cast<std::uint64_t>(roundedHz) % maxFrameRate == 0u);
+    const bool useMetalPacing =
+        (limiterMode == util::FrameLimiterMode::Metal) ||
+        (limiterMode == util::FrameLimiterMode::Auto && cleanDivisor);
+    if (useMetalPacing) {
+      out.minimumPresentDurationSec =
+          std::max(vsyncDuration, 1.0 / static_cast<double>(maxFrameRate));
+      out.cpuFramePeriodNs = 0u;
+    } else {
+      out.cpuFramePeriodNs =
+          static_cast<std::uint64_t>(1'000'000'000.0 / static_cast<double>(maxFrameRate));
+    }
+  }
+  return out;
+}
+
+inline std::uint64_t nextFrameDeadlineNs(std::uint64_t lastPresentNs, std::uint64_t nowNs,
+                                         std::uint64_t periodNs) noexcept {
+  if (periodNs == 0u || lastPresentNs == 0u || nowNs < lastPresentNs) {
+    return 0u;
+  }
+  const std::uint64_t target = lastPresentNs + periodNs;
+  if (nowNs >= target) {
+    return 0u;
+  }
+  return target;
+}
 
 }  // namespace dxmt9

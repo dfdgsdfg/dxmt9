@@ -56,6 +56,10 @@ test('dxmt9-bridge-codegen-abi-spec', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_bridge_codegen_abi.py')],
      env: dxmt9_native_test_env,
      suite: ['bridge', 'scripts', 'cpu'])
+test('dxmt9-install-sh-script-spec', python3,
+     args: [join_paths(meson.project_source_root(), 'tests/scripts/test_install_sh.py')],
+     env: dxmt9_native_test_env,
+     suite: ['scripts', 'cpu'])
 test('dxmt9-pe-device-abi-source-spec', python3,
      args: [join_paths(meson.project_source_root(), 'scripts/check/audit_d3d9_pe_abi_codegen.py'),
             '--source-only'],

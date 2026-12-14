@@ -6,11 +6,15 @@
 #include "d3d9_pe_exports.hpp"
 
 #include "d3d9_pe.hpp"
+#include "config/runtime_config.hpp"
 #include "dxmt9/device_c.h"
+#include "dxmt9_version.generated.h"
 #include "log/log.hpp"
 
 #include <atomic>
 #include <cstdarg>
+#include <cstring>
+#include <mutex>
 
 namespace {
 
@@ -23,12 +27,76 @@ void dxmt9PeDebugLog(const char* fmt, ...) {
   va_end(args);
 }
 
+void applyDpiAwarenessIfEnabled(const dxmt9::util::RuntimeConfig& cfg) noexcept {
+  if (!cfg.dpiAware) {
+    return;
+  }
+  HMODULE user32 = GetModuleHandleW(L"user32.dll");
+  if (!user32) {
+    user32 = LoadLibraryW(L"user32.dll");
+  }
+  if (!user32) {
+    return;
+  }
+  using SetDpiAwarenessContextFn = BOOL(WINAPI*)(HANDLE);
+  using SetDpiAwareFn = BOOL(WINAPI*)(void);
+  if (auto fn = reinterpret_cast<SetDpiAwarenessContextFn>(
+          reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDpiAwarenessContext")))) {
+    // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == (HANDLE)-4
+    if (fn(reinterpret_cast<HANDLE>(static_cast<intptr_t>(-4)))) {
+      return;
+    }
+  }
+  if (auto fn = reinterpret_cast<SetDpiAwareFn>(
+          reinterpret_cast<void*>(GetProcAddress(user32, "SetProcessDPIAware")))) {
+    (void)fn();
+  }
+}
+
+void initPeRuntimeOnce() noexcept {
+  static std::once_flag once;
+  std::call_once(once, []() noexcept {
+    const auto& cfg = dxmt9::util::runtimeConfig();
+    dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-pe", "dxmt9 version=%s exe=\"%s\"",
+                      DXMT9_VERSION_STR, cfg.exeBasename);
+    applyDpiAwarenessIfEnabled(cfg);
+    D9CRuntimeConfig wire{};
+    wire.structSize = sizeof(D9CRuntimeConfig);
+    wire.presentInterval = cfg.presentInterval;
+    wire.maxFrameRate = cfg.maxFrameRate;
+    wire.maxFrameLatency = cfg.maxFrameLatency;
+    wire.customVendorId = cfg.customVendorId;
+    wire.customDeviceId = cfg.customDeviceId;
+    wire.maxAvailableMemoryMiB = cfg.maxAvailableMemoryMiB;
+    wire.frameLimiterMode = cfg.frameLimiterMode;
+    wire.hudDetail = cfg.hudDetail;
+    wire.shaderModel = cfg.shaderModel;
+    wire.handleAltTab = cfg.handleAltTab ? 1u : 0u;
+    wire.hud = cfg.hud ? 1u : 0u;
+    wire.hasCustomVendorId = cfg.hasCustomVendorId ? 1u : 0u;
+    wire.hasCustomDeviceId = cfg.hasCustomDeviceId ? 1u : 0u;
+    wire.hideNvidiaGpu = cfg.hideNvidiaGpu ? 1u : 0u;
+    wire.hideAmdGpu = cfg.hideAmdGpu ? 1u : 0u;
+    wire.hideIntelGpu = cfg.hideIntelGpu ? 1u : 0u;
+    wire.dpiAware = cfg.dpiAware ? 1u : 0u;
+    wire.deferSurfaceCreation = cfg.deferSurfaceCreation ? 1u : 0u;
+    wire.clearShaderCache = cfg.clearShaderCache ? 1u : 0u;
+    std::memcpy(wire.customDeviceDesc, cfg.customDeviceDesc, sizeof(wire.customDeviceDesc));
+    std::memcpy(wire.customDriver, cfg.customDriver, sizeof(wire.customDriver));
+    std::memcpy(wire.forceAspectRatio, cfg.forceAspectRatio, sizeof(wire.forceAspectRatio));
+    std::memcpy(wire.exeBasename, cfg.exeBasename, sizeof(wire.exeBasename));
+    (void)dxmt9c_set_runtime_config(&wire);
+  });
+}
+
 }  // namespace
 
 extern "C" IDirect3D9* WINAPI dxmt9_pe_create9(UINT sdkVersion) {
   if (sdkVersion != D3D_SDK_VERSION) {
     return nullptr;
   }
+
+  initPeRuntimeOnce();
 
   D9CFactory* factory = dxmt9c_factory_create();
   if (!factory) {
@@ -50,6 +118,8 @@ extern "C" HRESULT WINAPI dxmt9_pe_create9_ex(UINT sdkVersion, IDirect3D9Ex** pp
   if (sdkVersion != D3D_SDK_VERSION) {
     return D3DERR_INVALIDCALL;
   }
+
+  initPeRuntimeOnce();
 
   D9CFactory* factory = dxmt9c_factory_create();
   if (!factory) {

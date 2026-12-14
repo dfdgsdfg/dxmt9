@@ -82,6 +82,34 @@ typedef struct D9CWsiSurfaceBinding {
   uint64_t layerToken;
 } D9CWsiSurfaceBinding;
 
+typedef struct D9CRuntimeConfig {
+  uint32_t structSize;
+  int32_t presentInterval;
+  uint32_t maxFrameRate;
+  uint32_t maxFrameLatency;
+  uint32_t customVendorId;
+  uint32_t customDeviceId;
+  uint32_t maxAvailableMemoryMiB;
+  uint8_t frameLimiterMode;
+  uint8_t hudDetail;
+  uint8_t shaderModel;
+  uint8_t handleAltTab;
+  uint8_t hud;
+  uint8_t hasCustomVendorId;
+  uint8_t hasCustomDeviceId;
+  uint8_t hideNvidiaGpu;
+  uint8_t hideAmdGpu;
+  uint8_t hideIntelGpu;
+  uint8_t dpiAware;
+  uint8_t deferSurfaceCreation;
+  uint8_t clearShaderCache;
+  uint8_t reserved0[3];
+  char customDeviceDesc[128];
+  char customDriver[128];
+  char forceAspectRatio[32];
+  char exeBasename[128];
+} D9CRuntimeConfig;
+
 #define D9C_WSI_SURFACE_PROTOCOL_EXTESCAPE_V1 1u
 #define D9C_WSI_SURFACE_PROTOCOL_LEGACY_MACDRV_SYMBOLS 2u
 
@@ -1257,6 +1285,10 @@ uint32_t dxmt9c_query_get_type(D9CQuery*);
 
 DXMT9_NODISCARD int32_t dxmt9c_vdecl_get_declaration(D9CVertexDecl*, D9CVertexElement* out,
                                                      uint32_t* count);
+
+/* ── runtime configuration ───────────────────────────────────────────────── */
+
+DXMT9_NODISCARD int32_t dxmt9c_set_runtime_config(const D9CRuntimeConfig* config);
 
 #ifdef __cplusplus
 }

@@ -49,6 +49,12 @@ endif
 dxmt9_inc = include_directories('include')
 bridge_gen_inc = include_directories('.')
 
+dxmt9_version_h = vcs_tag(
+  input: 'include/dxmt9/version.h.in',
+  output: 'dxmt9_version.generated.h',
+  fallback: meson.project_version(),
+)
+
 # Code-gen for the PE-to-unixlib wine_unix_call bridge. Reads the device_c C ABI
 # header, the winemetal unix schema, and shader/thunk POD declarations and
 # emits the per-op bridge tables plus the ABI fingerprint.

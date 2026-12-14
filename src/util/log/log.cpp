@@ -23,7 +23,23 @@ namespace dxmt9::util {
 
 namespace {
 
+std::mutex& logNameMutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+std::string& configuredExeNameOverride() {
+  static std::string name;
+  return name;
+}
+
 std::string executableBaseName() {
+  {
+    std::lock_guard lock(logNameMutex());
+    if (!configuredExeNameOverride().empty()) {
+      return configuredExeNameOverride();
+    }
+  }
 #if defined(_WIN32)
   std::array<char, MAX_PATH> path{};
   const DWORD len = GetModuleFileNameA(nullptr, path.data(), static_cast<DWORD>(path.size()));
@@ -50,11 +66,24 @@ std::string logFilePath() {
       return std::string();
     }
     std::error_code ec;
-    std::filesystem::create_directories(path, ec);
-    if (ec) {
+    const std::filesystem::path fsPath(path);
+    const bool isDir = std::filesystem::is_directory(fsPath, ec);
+    const bool isFile = !isDir && std::filesystem::is_regular_file(fsPath, ec);
+    const std::string resolved =
+        resolveLogFileTarget(path, executableBaseName(), isDir, isFile);
+    if (resolved.empty()) {
       return std::string();
     }
-    return (std::filesystem::path(path) / (executableBaseName() + "_dxmt9.log")).string();
+    const std::filesystem::path parent = std::filesystem::path(resolved).parent_path();
+    if (!parent.empty()) {
+      std::filesystem::create_directories(parent, ec);
+      if (ec) {
+        std::fprintf(stderr, "[dxmt9] warn: failed to prepare log directory '%s'\n",
+                     parent.string().c_str());
+        return std::string();
+      }
+    }
+    return resolved;
   }();
   return value;
 }
@@ -65,7 +94,11 @@ std::ofstream& logFile() {
     if (path.empty()) {
       return std::ofstream{};
     }
-    return std::ofstream(path, std::ios::app);
+    std::ofstream out(path, std::ios::app);
+    if (!out) {
+      std::fprintf(stderr, "[dxmt9] warn: failed to open log file '%s'\n", path.c_str());
+    }
+    return out;
   }();
   return file;
 }
@@ -103,6 +136,38 @@ const char* levelPrefix(LogLevel level) {
 }
 
 }  // namespace
+
+void setLogExecutableBaseName(std::string_view name) noexcept {
+  if (name.empty()) {
+    return;
+  }
+  const std::string stem = std::filesystem::path(name).stem().string();
+  if (stem.empty()) {
+    return;
+  }
+  std::lock_guard lock(logNameMutex());
+  configuredExeNameOverride() = stem;
+}
+
+std::string resolveLogFileTarget(std::string_view configuredPath, std::string_view exeStem,
+                                 bool pathIsExistingDir, bool pathIsExistingFile) {
+  if (configuredPath.empty() || configuredPath == "none") {
+    return {};
+  }
+  const std::filesystem::path fsPath(configuredPath);
+  const std::string safeStem = exeStem.empty() ? std::string("dxmt9") : std::string(exeStem);
+  if (pathIsExistingDir) {
+    return (fsPath / (safeStem + "_dxmt9.log")).string();
+  }
+  if (pathIsExistingFile) {
+    return std::string(configuredPath);
+  }
+  const std::string ext = str::toLowerAscii(fsPath.extension().string());
+  if (ext == ".log" || ext == ".txt") {
+    return std::string(configuredPath);
+  }
+  return (fsPath / (safeStem + "_dxmt9.log")).string();
+}
 
 LogLevel configuredLogLevel() {
   static const LogLevel level = [] {

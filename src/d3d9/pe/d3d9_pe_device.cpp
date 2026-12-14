@@ -2284,7 +2284,8 @@ void D3D9DeviceImpl::takeImplicitWsiBinding(D3D9PeWsiBinding& binding) noexcept 
 IDirect3DDevice9Ex* CreateDeviceImpl(D9CDevice* dev, IDirect3D9Ex* pFactory, UINT adapter,
                                      D3DDEVTYPE deviceType, DWORD behaviorFlags, HWND window,
                                      bool extended, DWORD implicitSwapchainFlags,
-                                     D3D9PeWsiBinding wsiBinding, HRESULT* failureReason) noexcept {
+                                     D3D9PeWsiBinding wsiBinding, HRESULT* failureReason,
+                                     bool deferWsi, bool windowed) noexcept {
   if (failureReason) *failureReason = D3DERR_NOTAVAILABLE;
   D3D9DeviceImpl* device = nullptr;
   try {
@@ -2307,6 +2308,9 @@ IDirect3DDevice9Ex* CreateDeviceImpl(D9CDevice* dev, IDirect3D9Ex* pFactory, UIN
     if (failureReason) *failureReason = E_OUTOFMEMORY;
     return nullptr;
   }
+  const HWND targetHwnd =
+      wsiBinding.hwnd ? reinterpret_cast<HWND>(static_cast<uintptr_t>(wsiBinding.hwnd)) : window;
+  device->setDeferredWsiState(targetHwnd, deferWsi, windowed);
   device->takeImplicitWsiBinding(wsiBinding);
   if (!device->commandChunkReady()) {
     delete device;

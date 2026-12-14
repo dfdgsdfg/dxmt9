@@ -7,6 +7,7 @@
 namespace dxmt9::perf {
 
 bool enabled();
+void setHudMetricsEnabled(bool active) noexcept;
 
 enum class PipelineKind : std::uint8_t {
   Draw,

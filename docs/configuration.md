@@ -7,81 +7,106 @@ read once at process startup — changing them after `dxmt9` has loaded has no
 effect. For boolean flags, an empty string (`""`) or `"0"` means off, and any
 other non-empty value means on unless noted otherwise.
 
+## Configuration File (`dxmt9.conf`) & Inline Overrides
+
+All `d3d9.*` and `dxmt9.*` keys below can be placed in an INI-style
+`dxmt9.conf` file next to the game executable (or pointed to by
+`DXMT9_CONFIG_FILE=/path/to/dxmt9.conf`), or passed inline via `DXMT9_CONFIG`:
+
+```ini
+# Global options
+d3d9.maxFrameRate = 60
+dxmt9.hudDetail = full
+
+# Per-executable overrides (case-insensitive)
+[Game.exe]
+d3d9.presentInterval = 0
+d3d9.maxAvailableMemory = 1024
+```
+
+Precedence from highest to lowest:
+1. Individual `DXMT9_*` environment variable
+2. `DXMT9_CONFIG="key=value; ..."`
+3. `DXMT9_CONFIG_FILE` or app-local `dxmt9.conf` (`[Game.exe]` section, then global)
+4. Built-in per-application profile
+5. Hardcoded defaults
+
 ## Quick Start
 
 ```sh
-# Unlock VSync and show macOS Metal Performance HUD
-DXMT9_DISABLE_VSYNC=1 MTL_HUD_ENABLED=1 wine Game.exe
+# Unlock VSync, cap at 60 FPS, and show Metal Performance HUD + dxmt9 labels
+DXMT9_CONFIG="d3d9.presentInterval=0; d3d9.maxFrameRate=60" MTL_HUD_ENABLED=1 wine Game.exe
 
-# Write Info-level logs to a file for troubleshooting
-DXMT9_LOG_LEVEL=Info DXMT9_LOG_PATH=/tmp/dxmt9.log wine Game.exe
+# Write Info-level logs into a directory (creates <exe>_dxmt9.log)
+DXMT9_LOG_LEVEL=Info DXMT9_LOG_PATH=/tmp/dxmt9-logs wine Game.exe
 
-# Store compiled Metal shader archives in a custom directory
-DXMT9_CACHE_DIR="$HOME/Games/dxmt9-cache" wine Game.exe
+# Clear compiled shader archives cleanly for this launch
+DXMT9_CLEAR_SHADER_CACHE=1 wine Game.exe
 ```
 
 ## Presentation & Frame Pacing
 
-| Variable | Values / Format | Default | Purpose |
+| Key / Variable | Values / Format | Default | Purpose |
 |---|---|---|---|
-| `DXMT9_DISABLE_VSYNC` | `0` / `1` | `0` | Force VSync off (`displaySyncEnabled = NO` and minimum present duration `0`) regardless of the application's `PresentationInterval`. |
-| `DXMT9_MAX_FRAME_LATENCY` | integer (`1..16`) | unset (`4` engine default; `1` effective for Immediate presents) | Override maximum in-flight presented frames. Lower values reduce input latency; higher values can smooth frame pacing. |
-| `DXMT9_PRESENT_REFRESH_HZ` | positive number (Hz) | display mode | Override the detected display refresh rate used for present pacing. |
+| `d3d9.presentInterval` / `DXMT9_DISABLE_VSYNC` | `-1` (app), `0` (off), `1..4` (vsync) | `-1` | Overrides presentation VSync interval. `DXMT9_DISABLE_VSYNC=1` forces `0` (VSync OFF). |
+| `d3d9.maxFrameRate` / `dxmt9.preferredMaxFrameRate` | integer FPS (`0` = off) | `0` | Caps frame rate for physics-locked games or battery/thermal savings. |
+| `dxmt9.frameLimiterMode` | `auto` / `metal` / `cpu` | `auto` | `auto` uses CoreAnimation pacing when the target cleanly divides the display refresh rate, and monotonic CPU pacing otherwise. |
+| `d3d9.maxFrameLatency` / `DXMT9_MAX_FRAME_LATENCY` | integer (`0` = default, `1..16`) | `0` (`4` engine default; `1` effective for Immediate) | Limits in-flight presented frames. |
+| `DXMT9_PRESENT_REFRESH_HZ` | positive number (Hz) | display mode | Overrides detected display refresh rate for pacing calculations. |
+| `d3d9.handleAltTab` | `True` / `False` | `False` | Opt-in focus-loss pause/restore for exclusive fullscreen windows (`Cmd+Tab` / `Alt+Tab`). |
+| `d3d9.deferSurfaceCreation` | `True` / `False` | `False` | Defers `CAMetalLayer` attachment from `CreateDevice` to the first `Present`. |
 
 ## Shader & Pipeline Cache
 
-| Variable | Values / Format | Default | Purpose |
+| Key / Variable | Values / Format | Default | Purpose |
 |---|---|---|---|
 | `DXMT9_CACHE_DIR` | directory path | `$XDG_CACHE_HOME/dxmt9` or `$HOME/Library/Caches/dxmt9` | Directory used to store compiled Metal 4 shader binary archives (`dxmt9-shaders-v*.metallib-archive*`). |
-| `DXMT9_PREWARM` | `full` / `lazy` / `disabled` | `full` (release), `lazy` (debug) | Controls startup Metal binary archive loading. `full` loads asynchronously off the device-init critical path; use `lazy` or `disabled` to avoid archive prewarm when diagnosing issues. |
+| `DXMT9_PREWARM` | `full` / `lazy` / `disabled` | `full` (release), `lazy` (debug) | Controls startup Metal binary archive loading. |
 | `DXMT9_ARCHIVE_MAX_PREWARM_MB` | integer MiB | `512` | Maximum archive size loaded in `full` prewarm mode before falling back to `lazy`. |
+| `dxmt9.clearShaderCache` / `DXMT9_CLEAR_SHADER_CACHE` | `True` / `False` (`0` / `1`) | `False` | Clears dxmt9 shader archive files once at startup before prewarm. Do **not** leave `True` permanently in `dxmt9.conf`. |
 
-To clear cached shader archives safely without removing other files in a shared
-cache directory:
+To clear cached shader archives offline from a release bundle:
 
 ```sh
-rm -f "${DXMT9_CACHE_DIR:-$HOME/Library/Caches/dxmt9}"/dxmt9-shaders-v*.metallib-archive*
+./install.sh --clear-cache
 ```
 
-## Adapter Identity Overrides
+## Adapter & Legacy D3D9 Compatibility Overrides
 
-Some legacy D3D9 games refuse to launch, disable graphics options, or switch to
-broken vendor paths when they do not recognize the reported GPU. By default,
-`dxmt9` reports an NVIDIA profile (`0x10de` / `0x0041`).
+By default, `dxmt9` reports an NVIDIA profile (`0x10de` / `0x0041`) and a
+`2048` MiB texture-memory ceiling.
 
-| Variable | Values / Format | Default | Purpose |
+| Key / Variable | Values / Format | Default | Purpose |
 |---|---|---|---|
-| `DXMT9_ADAPTER_VENDOR_ID` | hex or decimal integer (e.g. `0x1002`) | `0x10de` | Override reported PCI vendor ID. Setting a non-NVIDIA vendor ID (e.g. `0x1002` for AMD) also exposes `DF16`/`DF24` depth formats. |
-| `DXMT9_ADAPTER_DEVICE_ID` | hex or decimal integer | `0x0041` | Override reported PCI device ID. |
-| `DXMT9_ADAPTER_NAME` | string | system GPU name | Override `D3DADAPTER_IDENTIFIER9::Description`. |
-| `DXMT9_ADAPTER_DRIVER` | string | system driver | Override `D3DADAPTER_IDENTIFIER9::Driver`. |
+| `d3d9.customVendorId` / `DXMT9_ADAPTER_VENDOR_ID` | hex or decimal (`0x1002`, etc.) | `0x10de` | Override reported PCI vendor ID. Non-NVIDIA vendor IDs (e.g. `0x1002`) also expose `DF16`/`DF24`. |
+| `d3d9.customDeviceId` / `DXMT9_ADAPTER_DEVICE_ID` | hex or decimal | `0x0041` | Override reported PCI device ID. |
+| `d3d9.customDeviceDesc` / `DXMT9_ADAPTER_NAME` | string | `"NVIDIA GeForce 6800"` | Override `D3DADAPTER_IDENTIFIER9::Description`. |
+| `d3d9.customDriver` / `DXMT9_ADAPTER_DRIVER` | string | `"nvd3dum.dll"` | Override `D3DADAPTER_IDENTIFIER9::Driver`. |
+| `d3d9.hideNvidiaGpu` / `hideAmdGpu` / `hideIntelGpu` | `True` / `False` | `False` | Vendor-hide compatibility presets. |
+| `d3d9.maxAvailableMemory` | integer MiB (`64..4095`) | `2048` | Caps `GetAvailableTextureMem()` to prevent 32-bit overflow in older games. |
+| `d3d9.shaderModel` | `0..3` | `3` | Caps reported D3D9 shader model in `D3DCAPS9`. |
+| `d3d9.forceAspectRatio` | `""` or `"W:H"` (`"16:9"`, `"4:3"`) | `""` | Filters enumerated display modes to the target aspect ratio. |
+| `d3d9.dpiAware` | `True` / `False` | `True` | Opts the process into Windows DPI awareness on Retina displays. |
 
 ## Logging & Metal HUD
 
-| Variable | Values / Format | Default | Purpose |
+| Key / Variable | Values / Format | Default | Purpose |
 |---|---|---|---|
-| `DXMT9_LOG_LEVEL` | `Error` / `Warn` / `Info` / `Debug` / `Trace` | `Warn` | Controls log verbosity. Use `Info` when verifying installation or filing bug reports. |
-| `DXMT9_LOG_PATH` | file path | `stderr` | Redirects `dxmt9` log output to the specified file path. |
-| `MTL_HUD_ENABLED` | `0` / `1` | `0` | Built-in macOS Metal Performance HUD showing FPS, frame time, and GPU memory usage. |
+| `DXMT9_LOG_LEVEL` | `Error` / `Warn` / `Info` / `Debug` / `Trace` | `Info` | Controls log verbosity. Use `Info` when verifying installation or filing bug reports. |
+| `DXMT9_LOG_PATH` | file or directory path | `stderr` | Redirects logs to an explicit `.log`/`.txt` file, or writes `<exe>_dxmt9.log` when given a directory. |
+| `MTL_HUD_ENABLED` | `0` / `1` | `0` | Enables macOS Metal Performance HUD. |
+| `dxmt9.hud` | `True` / `False` | `True` | Shows custom `dxmt9 <version> (Metal4/...)` status labels inside Metal HUD when `MTL_HUD_ENABLED=1`. |
+| `dxmt9.hudDetail` | `minimal` / `full` | `minimal` | `full` adds live draw-call, render-pass, command-buffer, GPU time, and present-wait metrics inside Metal HUD. |
 
-## Planned Configuration File & Upcoming QoL Knobs
+## Planned Image Quality & Upscaling Knobs
 
-The items below are specified in
-[`specs/configuration/`](../specs/configuration/requirements.md) and owning domain
-specs, and are **not yet implemented** in the current runtime:
+The image-quality items below are specified in
+[`specs/backend/requirements.md`](../specs/backend/requirements.md) and are
+**not yet implemented** in the runtime:
 
-- **Config file & inline override (`R-CFG-1.1`–`1.6`):** `dxmt9.conf` next to the
-  game `.exe` (with `[Game.exe]` sections), `DXMT9_CONFIG_FILE`, and
-  `DXMT9_CONFIG="key=value; ..."`.
-- **Frame pacing & WSI:** `d3d9.maxFrameRate` / `dxmt9.preferredMaxFrameRate`,
-  `d3d9.presentInterval`, `d3d9.handleAltTab`, `d3d9.deferSurfaceCreation`.
-- **Upscaling & image quality:** `dxmt9.metalFxSpatial` /
-  `dxmt9.metalFxSpatialFactor` (`DXMT9_METALFX_SPATIAL`), `d3d9.samplerAnisotropy`,
-  `d3d9.samplerLodBias`, `d3d9.clampNegativeLodBias`, `d3d9.forceAspectRatio`.
-- **Legacy D3D9 compatibility:** `d3d9.maxAvailableMemory`, `d3d9.shaderModel`,
-  `d3d9.dpiAware`.
-- **Cache & HUD QoL:** `DXMT9_CLEAR_SHADER_CACHE=1` / `dxmt9.clearShaderCache`,
-  `dxmt9.hud` / `dxmt9.hudDetail`, directory-mode `DXMT9_LOG_PATH`.
+- `dxmt9.metalFxSpatial` / `dxmt9.metalFxSpatialFactor` (`DXMT9_METALFX_SPATIAL`) — MetalFX Spatial swapchain upscaling
+- `d3d9.samplerAnisotropy` — forced anisotropic filtering override
+- `d3d9.samplerLodBias` / `d3d9.clampNegativeLodBias` — global mipmap LOD bias
 
 See [Troubleshooting](troubleshooting.md) for common runtime issues and
 [Building from source](build.md) for Wine installation details.

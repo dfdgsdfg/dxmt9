@@ -28,6 +28,14 @@
 #include <span>
 #include <tuple>
 #include <unordered_map>
+
+#include "config/runtime_config.hpp"
+#include "d3d9_pe.hpp"
+#include "d3d9_pe_wsi.hpp"
+
+#ifndef S_PRESENT_OCCLUDED
+#define S_PRESENT_OCCLUDED ((HRESULT)0x08760878L)
+#endif
 #include <utility>
 #include <vector>
 #if defined(_WIN32)
@@ -591,6 +599,8 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   bool dsSurfaceExplicit_ = false;
   std::uint8_t boundAutogenRtMask_ = 0u;
   bool inScene_ = false;
+  bool deferredWsiPending_ = false;
+  bool windowedShadow_ = true;
   // The production all-family transaction is mandatory. Its heap owner
   // keeps the large fixed arenas out of the COM object and makes allocation
   // failure a device-creation failure, never a legacy final-wire fallback.
@@ -1273,6 +1283,13 @@ public:
   D3D9DeviceImpl(D9CDevice* dev, IDirect3D9Ex* factory, UINT adapter, D3DDEVTYPE deviceType,
                  DWORD behaviorFlags, HWND window, bool extended, DWORD implicitSwapchainFlags);
   void takeImplicitWsiBinding(D3D9PeWsiBinding& binding) noexcept;
+  void setDeferredWsiState(HWND targetHwnd, bool deferred, bool windowed) noexcept {
+    if (targetHwnd && implicitWsiBinding_.hwnd == 0u) {
+      implicitWsiBinding_.hwnd = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(targetHwnd));
+    }
+    deferredWsiPending_ = deferred;
+    windowedShadow_ = windowed;
+  }
   bool commandChunkReady() const noexcept;
 
   D3D9PeStateBlockContext* stateBlockContext() noexcept;
@@ -1350,6 +1367,28 @@ public:
     PeRecorderGuard recorderLock(recorderState_.recorderMutex, recorderState_.recorderLockRequired);
     if (deviceNotReset_) {
       return D3DERR_DEVICELOST;
+    }
+    const HWND activeFocusHwnd =
+        implicitWsiBinding_.hwnd
+            ? reinterpret_cast<HWND>(static_cast<std::uintptr_t>(implicitWsiBinding_.hwnd))
+            : creationWindow_;
+    if (deferredWsiPending_) {
+      const HWND targetHwnd = activeFocusHwnd ? activeFocusHwnd : wnd;
+      D3D9PeWsiBinding candidate = dxmt9PeAcquireWsiBinding(targetHwnd);
+      if (!dxmt9::wsi::validAdoptionCandidate(candidate) ||
+          FAILED(dxmt9PeAdoptDeviceWsiBinding(dev_, candidate))) {
+        dxmt9PeReleaseWsiBindingAfterQuiescence(candidate);
+        return D3DERR_NOTAVAILABLE;
+      }
+      implicitWsiBinding_ = std::move(candidate);
+      deferredWsiPending_ = false;
+    }
+    if (dxmt9::util::runtimeConfig().handleAltTab && !windowedShadow_ && activeFocusHwnd) {
+      HWND fg = GetForegroundWindow();
+      if (IsIconic(activeFocusHwnd) ||
+          (fg != nullptr && fg != activeFocusHwnd && !IsChild(activeFocusHwnd, fg))) {
+        return extended_ ? S_PRESENT_OCCLUDED : S_OK;
+      }
     }
     dxmt9DeviceDebugLog("device_present device=%p wnd=%p src=%s dst=%s dirty=%p flags=0x%x", this,
                         wnd, src ? "<custom>" : "<full>", dst ? "<custom>" : "<full>", dirty,

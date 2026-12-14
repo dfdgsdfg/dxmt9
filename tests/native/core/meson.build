@@ -36,6 +36,17 @@ test('dxmt9-core-device-com-spec', core_device_com_spec,
      env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
   suite: ['core', 'cpu'],)
 
+runtime_config_spec = executable(
+  'dxmt9-runtime-config-spec',
+  'runtime_config_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc],
+  dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_util_dep],
+  link_args: dxmt9_test_link_args,
+)
+test('dxmt9-runtime-config-spec', runtime_config_spec,
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
+  suite: ['core', 'cpu'],)
+
 # Buffer::unlock exact-range upload routing for Default+Dynamic+DISCARD locks.
 discard_range_upload_spec = executable(
   'dxmt9-discard-range-upload-spec',

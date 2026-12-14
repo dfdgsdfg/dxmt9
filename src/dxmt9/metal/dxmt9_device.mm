@@ -9,7 +9,9 @@
 #include "dxmt9_query_policy.hpp"
 #include "perf/dxmt9_upload_arena_lock_diag.hpp"
 #include "tracing/dxmt9_trace.hpp"
+#include "dxmt9_version.generated.h"
 #include "config/config.hpp"
+#include "config/runtime_config.hpp"
 #include "log/log.hpp"
 
 #include <algorithm>
@@ -104,14 +106,11 @@ std::uint32_t normalizeMaxFrameLatency(std::uint32_t latency) {
 }
 
 std::uint32_t effectiveMaxFrameLatency(std::uint32_t latency) {
-  static const std::optional<std::uint32_t> override = [] {
-    const auto value = util::getenvU32("DXMT9_MAX_FRAME_LATENCY");
-    if (!value) {
-      return std::optional<std::uint32_t>{};
-    }
-    return std::optional<std::uint32_t>{normalizeMaxFrameLatency(*value)};
-  }();
-  return override.value_or(normalizeMaxFrameLatency(latency));
+  const std::uint32_t cfgLatency = util::runtimeConfig().maxFrameLatency;
+  if (cfgLatency != 0u) {
+    return normalizeMaxFrameLatency(cfgLatency);
+  }
+  return normalizeMaxFrameLatency(latency);
 }
 
 class DeviceImpl final : public Device {
@@ -500,9 +499,11 @@ std::unique_ptr<Device> CreateDXMT9Device(const DEVICE_DESC& desc) {
   if (!device->ready()) {
     return nullptr;
   }
-  // M6: log the already-probed capability snapshot once at init so bug
-  // reports include device family + counter-sampling support without
-  // requiring the reporter to enable trace logging.
+  // M6: log version and already-probed capability snapshot once at init so
+  // bug reports include version + device family + counter-sampling support
+  // without requiring the reporter to enable trace logging.
+  dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9", "dxmt9 version=%s",
+                    DXMT9_VERSION_STR);
   logCapabilities(device->capabilities());
 
   // R-BACK-3.8 — surface the resolved archive path and prewarm mode in

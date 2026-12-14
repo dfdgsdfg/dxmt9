@@ -103,15 +103,12 @@ D9CSurfaceDesc makeSeededSurfaceDesc(UINT w, UINT h, DWORD usage, D3DFORMAT fmt,
 UINT STDMETHODCALLTYPE D3D9DeviceImpl::GetAvailableTextureMem() noexcept {
   dxmt9DeviceDebugLog("device_get_available_texture_mem device=%p", this);
   // Wine base_vidmem_accounting_policy: report a pseudo-budget that
-  // decreases with each large allocation. The actual GPU has its own
-  // budget machinery; this PE-side accounting only needs to expose
-  // the strictly-decreasing property the conformance test asserts.
-  constexpr uint64_t kBudget = 0x80000000ull;  // 2 GiB sentinel
-  const uint64_t used = vidmemBytesUsedShadow_;
-  const uint64_t remaining = used >= kBudget ? 0ull : (kBudget - used);
-  const UINT value = static_cast<UINT>(remaining);
+  // decreases with each large allocation, capped by d3d9.maxAvailableMemory
+  // (R-CORE-2.9, clamped 64..4095 MiB to prevent 32-bit overflow).
+  const UINT value = static_cast<UINT>(dxmt9::util::computeAvailableTextureMem(
+      dxmt9::util::runtimeConfig().maxAvailableMemoryMiB, vidmemBytesUsedShadow_));
   dxmt9DeviceDebugLog("device_get_available_texture_mem -> %u (0x%x) used=%llu", value,
-                      (unsigned)value, (unsigned long long)used);
+                      (unsigned)value, (unsigned long long)vidmemBytesUsedShadow_);
   return value;
 }
 
@@ -404,6 +401,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::Reset(D3DPRESENT_PARAMETERS* pPP) noex
   if (SUCCEEDED(hr)) {
     dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
     implicitWsiBinding_ = std::move(candidate);
+    setDeferredWsiState(effectiveDeviceWindow, false, pPP->Windowed != FALSE);
     recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
     deviceNotReset_ = false;
     inScene_ = false;
@@ -1363,6 +1361,7 @@ HRESULT STDMETHODCALLTYPE D3D9DeviceImpl::ResetEx(D3DPRESENT_PARAMETERS* pPP,
   if (SUCCEEDED(hr)) {
     dxmt9PeReleaseWsiBindingAfterQuiescence(oldBinding);
     implicitWsiBinding_ = std::move(candidate);
+    setDeferredWsiState(effectiveDeviceWindow, false, pPP->Windowed != FALSE);
     recorderState_.stateBlockTransaction.resetSucceeded(d3d9PeReleaseStateBlockRef);
     deviceNotReset_ = false;
     inScene_ = false;
