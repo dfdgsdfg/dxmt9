@@ -2360,6 +2360,76 @@ int main() {
         dxmt9c_texture_release(dynTex);
         std::printf("PASS: wave1-inline-dynamic-texture-staging\n");
       }
+      {
+        // Regression test for DirectWire FFP transform-slot indexing:
+        // DirectEncodeState::transforms is indexed by raw D3DTRANSFORMSTATETYPE
+        // (D3DTS_VIEW=2, D3DTS_PROJECTION=3, D3DTS_TEXTURE0..7=16..23,
+        // D3DTS_WORLD..255=256..511), not core::XFORM_* compact slots.
+        // Place an FFP XYZ|DIFFUSE triangle at world (100, 200, 300) so it is
+        // completely outside clip space unless WORLD (256), VIEW (2), and
+        // PROJECTION (3) are all applied.
+        Fixture ffpTf;
+        struct LitVertex {
+          float x, y, z;
+          unsigned color;
+        };
+        auto translationMatrix = [](float tx, float ty, float tz) {
+          D9CMatrix m{};
+          m.m[0] = 1.0f;
+          m.m[5] = 1.0f;
+          m.m[10] = 1.0f;
+          m.m[15] = 1.0f;
+          m.m[12] = tx;
+          m.m[13] = ty;
+          m.m[14] = tz;
+          return m;
+        };
+        Wire w;
+        bind(w, ffpTf);
+        clear(w, 1, 0xff000000u);
+        const std::array<D9CDrawPacketTransform, 3> transforms{{
+            {256u, 0u, translationMatrix(-100.0f, 0.0f, 0.0f)},  // D3DTS_WORLD
+            {2u, 0u, translationMatrix(0.0f, -200.0f, 0.0f)},    // D3DTS_VIEW
+            {3u, 0u, translationMatrix(0.0f, 0.0f, -299.5f)},    // D3DTS_PROJECTION
+        }};
+        const std::array<D9CCommandChunkWireRenderState, 4> rs{{
+            {137u, 0u},  // D3DRS_LIGHTING = FALSE
+            {22u, 1u},   // D3DRS_CULLMODE = D3DCULL_NONE
+            {7u, 0u},    // D3DRS_ZENABLE = FALSE
+            {27u, 0u},   // D3DRS_ALPHABLENDENABLE = FALSE
+        }};
+        const std::array<D9CDrawPacketTextureStageState, 2> tss{{
+            {0u, 1u, 3u},  // D3DTSS_COLOROP = D3DTOP_SELECTARG2 (DIFFUSE)
+            {0u, 4u, 3u},  // D3DTSS_ALPHAOP = D3DTOP_SELECTARG2 (DIFFUSE)
+        }};
+        w.record(
+            28, state({}, {arraySection(1, rs), arraySection(13, tss), arraySection(15, transforms),
+                           section(5, D9CCommandChunkWireVertexInput{1, 0, 0x42u, kNull}),
+                           arraySection(4, std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                               {{0, 1, kNull, 0}, {1, 1, kNull, 0}}})}));
+        D9CCommandChunkWireDrawHeader h{};
+        h.primitiveType = 4;  // D3DPT_TRIANGLELIST
+        h.primitiveCount = 1;
+        h.stride = sizeof(LitVertex);
+        auto verts = arraySection(25, std::array<LitVertex, 3>{{
+                                          {99.0f, 199.0f, 300.0f, 0xff00ff00u},
+                                          {103.0f, 199.0f, 300.0f, 0xff00ff00u},
+                                          {99.0f, 203.0f, 300.0f, 0xff00ff00u},
+                                      }});
+        verts.elementSize = 1;
+        verts.count = verts.bytes.size();
+        w.record(3, state(h, {verts}));
+        ffpTf.submit(w);
+        core::ReadbackPixels rb;
+        check(ffpTf.upper()->readbackSurface({.source = ffpTf.target->obj->handle()}, rb),
+              "ffp transformed draw readback");
+        const auto* p = rb.bytes.data() + (kSize / 2) * rb.pitch + (kSize / 2) * 4;
+        const unsigned actual = unsigned(p[0]) | (unsigned(p[1]) << 8) | (unsigned(p[2]) << 16) |
+                                (unsigned(p[3]) << 24);
+        check(actual == 0xff00ff00u, "FFP WORLD/VIEW/PROJECTION transforms must move world-space "
+                                     "triangle into clip space");
+        std::printf("PASS: direct-wire-ffp-world-view-proj-transforms\n");
+      }
     }
     return 0;
   } catch (const std::exception& e) {

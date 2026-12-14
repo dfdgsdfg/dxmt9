@@ -754,8 +754,10 @@ bool DirectEncodeState::sparse(std::span<const std::byte> payload,
         }
         case D9C_COMMAND_CHUNK_SECTION_TRANSFORM: {
           auto v = load<D9CDrawPacketTransform>(element);
-          if (v.reserved || !(v.state == 2 || v.state == 3 || (v.state >= 16 && v.state <= 23) ||
-                              (v.state >= 256 && v.state <= 511)))
+          if (v.reserved ||
+              !(v.state == kTransformView || v.state == kTransformProjection ||
+                (v.state >= kTransformTextureBase && v.state < kTransformTextureBase + 8u) ||
+                (v.state >= kTransformWorldBase && v.state < kTransformWorldBase + 256u)))
             return false;
           if (apply) transforms[v.state] = v.matrix;
           mark(D::FfpVs);

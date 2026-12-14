@@ -83,7 +83,12 @@ struct DirectEncodeState {
   std::uint32_t nonNullTextureMask = 0;
   std::array<std::array<std::uint32_t, 14>, 20> samplerStates{};
   std::array<std::array<std::uint32_t, 33>, 8> textureStageStates{};
-  // Identity indexed by D3DTRANSFORMSTATETYPE; includes all 256 world matrices.
+  // Identity indexed directly by raw D3DTRANSFORMSTATETYPE (not core::XFORM_*);
+  // includes all 256 world matrices (D3DTS_WORLD..D3DTS_WORLDMATRIX(255)).
+  static constexpr std::uint32_t kTransformView = 2u;
+  static constexpr std::uint32_t kTransformProjection = 3u;
+  static constexpr std::uint32_t kTransformTextureBase = 16u;
+  static constexpr std::uint32_t kTransformWorldBase = 256u;
   std::array<D9CMatrix, 512> transforms{};
   D9CMaterial material{};
   std::array<DirectLightSlot, 8> lights{};
