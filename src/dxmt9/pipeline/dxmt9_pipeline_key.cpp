@@ -1,0 +1,724 @@
+#include "config/config.hpp"
+#include "dxmt9/assert.hpp"
+#include "dxmt9_pipeline_cache.hpp"
+#include "dxmt9_pipeline_cache_internal.hpp"
+#include "dxmt9_shader_archive.hpp"
+#include "dxmt9_shader_backend_adt.hpp"
+#include "log/log.hpp"
+#include "metal_base/dxmt9_format_convert.hpp"
+#include "perf/dxmt9_debug_trace.hpp"
+#include "perf/dxmt9_perf_counters.hpp"
+#include "perf/dxmt9_pso_cache_diagnostics.hpp"
+#include "shader/dxmt9_draw_shader.hpp"
+#include "shader/dxmt9_draw_state.hpp"
+#include "shader/dxmt9_ffp_shaders.hpp"
+#include "shader/dxmt9_shader_runtime_abi.hpp"
+#include "shader/dxmt9_shader_sources.hpp"
+#include "shader/dxmt9_vs_const_banks.hpp"
+#include "util_overloaded.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <condition_variable>
+#include <deque>
+#include <exception>
+#include <future>
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <thread>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace dxmt9::pipeline {
+
+using detail::kFnvOffset;
+using detail::mix;
+
+namespace {
+constexpr u64 kFillPipelineKeyTag = 0x66696c6c5f70736full;  // "fill_pso"
+}  // namespace
+
+u64 makeShaderSourceDebugEnvKey(bool trimUnusedVaryings, bool forceFullscreenVertex,
+                                bool flipTranslatedVertexY, bool forceFragmentShaderColor,
+                                bool disableAlphaTest, bool disableFog, bool forceTextureWhite,
+                                bool forceSampledDepthWhite, std::string_view fragmentMode,
+                                bool forcePixelVFlip, bool debugFfpUv, bool debugFfpTexture,
+                                bool debugFfpAlpha, bool airShaderBackend) noexcept {
+  u64 hash = kFnvOffset;
+  hash = mix(hash, kShaderDebugEnvSchemaVersion);
+  hash = mix(hash, static_cast<u64>(trimUnusedVaryings));
+  hash = mix(hash, static_cast<u64>(forceFullscreenVertex));
+  hash = mix(hash, static_cast<u64>(flipTranslatedVertexY));
+  hash = mix(hash, static_cast<u64>(forceFragmentShaderColor));
+  hash = mix(hash, static_cast<u64>(disableAlphaTest));
+  hash = mix(hash, static_cast<u64>(disableFog));
+  hash = mix(hash, static_cast<u64>(forceTextureWhite));
+  hash = mix(hash, static_cast<u64>(forceSampledDepthWhite));
+  hash = mix(hash, core::hashString(fragmentMode));
+  hash = mix(hash, static_cast<u64>(forcePixelVFlip));
+  hash = mix(hash, static_cast<u64>(debugFfpUv));
+  hash = mix(hash, static_cast<u64>(debugFfpTexture));
+  hash = mix(hash, static_cast<u64>(debugFfpAlpha));
+  if (airShaderBackend) {
+    hash = mix(hash, 0x4149524241434b31ull);
+  }
+  return hash;
+}
+
+u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride) noexcept {
+  struct CachedKeys {
+    u64 keyDefault;
+    u64 keyForceWhiteFalse;
+    u64 keyForceWhiteTrue;
+  };
+  static const CachedKeys kCached = []() noexcept {
+    const std::string fragmentMode = util::getenvString("DXMT9_DEBUG_FRAGMENT_MODE");
+    const std::string_view fragmentModeView = fragmentMode;
+    const bool trimUnusedVaryings = shaders::vsoutTrimEnabled();
+    const bool forceFullscreenVertex = util::getenvFlag("DXMT9_DEBUG_FORCE_FULLSCREEN_VERTEX");
+    const bool flipVertexY = util::getenvFlag("DXMT9_DEBUG_FLIP_VERTEX_Y");
+    const bool forceFragmentColor = util::getenvFlag("DXMT9_DEBUG_FORCE_FRAGMENT_COLOR");
+    const bool disableAlphaTest = util::getenvFlag("DXMT9_DISABLE_ALPHA_TEST");
+    const bool disableFog = util::getenvFlag("DXMT9_DISABLE_FOG");
+    const bool forceTextureWhiteEnv = util::getenvFlag("DXMT9_FORCE_TEXTURE_WHITE");
+    const bool forceSampledDepthWhite = util::getenvFlag("DXMT9_FORCE_SAMPLED_DEPTH_WHITE");
+    const bool forcePixelVFlip = util::getenvFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP");
+    const bool debugFfpUv = util::getenvFlag("DXMT9_DEBUG_FFP_UV");
+    const bool debugFfpTexture = util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE");
+    const bool debugFfpAlpha = util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA");
+    const bool airShaderBackend = shaders::useAirShaderBackend();
+    auto compute = [&](bool forceTextureWhite) noexcept {
+      return makeShaderSourceDebugEnvKey(
+          trimUnusedVaryings, forceFullscreenVertex, flipVertexY, forceFragmentColor,
+          disableAlphaTest, disableFog, forceTextureWhite, forceSampledDepthWhite, fragmentModeView,
+          forcePixelVFlip, debugFfpUv, debugFfpTexture, debugFfpAlpha, airShaderBackend);
+    };
+    const u64 keyFalse = compute(false);
+    const u64 keyTrue = compute(true);
+    return CachedKeys{
+        .keyDefault = forceTextureWhiteEnv ? keyTrue : keyFalse,
+        .keyForceWhiteFalse = keyFalse,
+        .keyForceWhiteTrue = keyTrue,
+    };
+  }();
+  if (!forceTextureWhiteOverride.has_value()) {
+    return kCached.keyDefault;
+  }
+  return *forceTextureWhiteOverride ? kCached.keyForceWhiteTrue : kCached.keyForceWhiteFalse;
+}
+
+u64 currentShaderSourceDebugEnvKey() noexcept {
+  return currentShaderSourceDebugEnvKey(std::nullopt);
+}
+
+bool shaderSourceDebugEnvIsDefault() noexcept {
+  // Both MSL and Direct AIR are production shader backends separated by
+  // ShaderVariantKey::airBackend in the MTL4Archive; enabling
+  // DXMT9_SHADER_AIR_BACKEND=1 must not poison archive persistence.
+  const bool airSelected = shaders::useAirShaderBackend();
+  const u64 defaultForBackend = makeShaderSourceDebugEnvKey(
+      /*trimUnusedVaryings=*/true,
+      /*forceFullscreenVertex=*/false, /*flipTranslatedVertexY=*/false,
+      /*forceFragmentShaderColor=*/false, /*disableAlphaTest=*/false,
+      /*disableFog=*/false, /*forceTextureWhite=*/false,
+      /*forceSampledDepthWhite=*/false,
+      /*fragmentMode=*/std::string_view{}, /*forcePixelVFlip=*/false,
+      /*debugFfpUv=*/false, /*debugFfpTexture=*/false,
+      /*debugFfpAlpha=*/false, /*airShaderBackend=*/airSelected);
+  return currentShaderSourceDebugEnvKey() == defaultForBackend;
+}
+
+ShaderVariantKey makeShaderVariantProbeKey(ShaderVariantKey key) noexcept {
+  key.vertexSourceHash = 0;
+  key.fragmentSourceHash = 0;
+  return key;
+}
+
+std::optional<detail::DrawShaderSources> detail::makeContainedDrawShaderSources(
+    const drawshader::ShaderSourceContext& shaderSource, u64 variantHash) {
+  auto shaderHash = [](const core::ShaderRef& shader) {
+    if (shader.hash != 0) return shader.hash;
+    const auto* bc = shader.bytecode();
+    return bc ? bc->hash : 0ull;
+  };
+  auto logError = [&](const std::string& message) {
+    util::logf(util::LogLevel::Error, "dxmt9-pipeline-cache",
+               "draw shader source generation failed: %s variant=0x%llx vs=0x%llx ps=0x%llx",
+               message.c_str(), static_cast<unsigned long long>(variantHash),
+               static_cast<unsigned long long>(shaderHash(shaderSource.vertexShader)),
+               static_cast<unsigned long long>(shaderHash(shaderSource.pixelShader)));
+  };
+
+  auto vertex = drawshader::makeDrawShaderSource(shaderSource, true);
+  if (!vertex) {
+    logError(vertex.error());
+    return std::nullopt;
+  }
+  const u64 vertexHash = shaders::makeHash(*vertex);
+  if (shaderSource.fragmentlessDepthOnly) {
+    return detail::DrawShaderSources{
+        .vertex = std::move(*vertex),
+        .fragment = {},
+        .vertexHash = vertexHash,
+        .fragmentHash = 0,
+    };
+  }
+  auto fragment = drawshader::makeDrawShaderSource(shaderSource, false);
+  if (!fragment) {
+    logError(fragment.error());
+    return std::nullopt;
+  }
+  const u64 fragmentHash = shaders::makeHash(*fragment);
+  return detail::DrawShaderSources{
+      .vertex = std::move(*vertex),
+      .fragment = std::move(*fragment),
+      .vertexHash = vertexHash,
+      .fragmentHash = fragmentHash,
+  };
+}
+
+namespace {
+
+u64 hashFfpPixelBackendIdentity(const core::FfpPixelKey& key) noexcept {
+  u64 hash = kFnvOffset;
+  for (const auto& stage : key.stages) {
+    hash = mix(hash, stage.colorOp);
+    hash = mix(hash, stage.colorArg1);
+    hash = mix(hash, stage.colorArg2);
+    hash = mix(hash, stage.colorArg0);
+    hash = mix(hash, stage.alphaOp);
+    hash = mix(hash, stage.alphaArg1);
+    hash = mix(hash, stage.alphaArg2);
+    hash = mix(hash, stage.alphaArg0);
+    hash = mix(hash, stage.resultArg);
+    hash = mix(hash, stage.texType);
+    hash = mix(hash, stage.texCoordIndex);
+  }
+  hash = mix(hash, static_cast<u64>(key.fogMode));
+  hash = mix(hash, 0u);
+  hash = mix(hash, 0u);
+  hash = mix(hash, static_cast<u64>(key.pointSpriteEnable));
+  return hash;
+}
+
+}  // namespace
+
+u64 detail::makeBackendShaderIdentityHash(const core::ShaderRef& shader) noexcept {
+  return std::visit(
+      util::Overloaded{
+          [&](const core::ShaderRef::FfpPixelPayload& p) -> u64 {
+            return hashFfpPixelBackendIdentity(p.key);
+          },
+          [&](const core::ShaderRef::Empty&) -> u64 { return shader.hash; },
+          [&](const core::ShaderRef::BytecodePayload&) -> u64 { return shader.hash; },
+          [&](const core::ShaderRef::FfpVertexPayload&) -> u64 { return shader.hash; },
+      },
+      shader.payload);
+}
+
+template <typename StateOr>
+std::array<BlendAttachmentKey, core::kMaxRenderTargets> makeBlendAttachmentKeysImpl(
+    StateOr&& stateOr, bool forceVisibleDraw, bool disableAlphaBlend) {
+  std::array<BlendAttachmentKey, core::kMaxRenderTargets> blendAttachments{};
+  const bool blendEnabled =
+      !forceVisibleDraw && !disableAlphaBlend && stateOr(core::RS_ALPHABLEND_ENABLE, 0u) != 0;
+  const bool separateAlphaBlend = stateOr(core::RS_SEPARATE_ALPHA_BLEND_ENABLE, 0u) != 0;
+  const u32 rgbBlendOperation = stateOr(core::RS_BLEND_OP, static_cast<u32>(core::BlendOp::Add));
+  const u32 alphaBlendOperation =
+      separateAlphaBlend ? stateOr(core::RS_BLEND_OP_ALPHA, rgbBlendOperation) : rgbBlendOperation;
+  u32 sourceRGBBlendFactor = stateOr(core::RS_SRC_BLEND, static_cast<u32>(core::BlendFactor::One));
+  u32 destinationRGBBlendFactor =
+      stateOr(core::RS_DEST_BLEND, static_cast<u32>(core::BlendFactor::Zero));
+  auto fixLegacyBothSrcAlpha = [](u32& src, u32& dst) {
+    if (src == static_cast<u32>(core::BlendFactor::BothSrcAlpha)) {
+      src = static_cast<u32>(core::BlendFactor::SrcAlpha);
+      dst = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
+    } else if (src == static_cast<u32>(core::BlendFactor::BothInvSrcAlpha)) {
+      src = static_cast<u32>(core::BlendFactor::InvSrcAlpha);
+      dst = static_cast<u32>(core::BlendFactor::SrcAlpha);
+    }
+  };
+  fixLegacyBothSrcAlpha(sourceRGBBlendFactor, destinationRGBBlendFactor);
+  u32 sourceAlphaBlendFactor = sourceRGBBlendFactor;
+  u32 destinationAlphaBlendFactor = destinationRGBBlendFactor;
+  if (separateAlphaBlend) {
+    sourceAlphaBlendFactor = stateOr(core::RS_SRC_BLEND_ALPHA, sourceAlphaBlendFactor);
+    destinationAlphaBlendFactor = stateOr(core::RS_DEST_BLEND_ALPHA, destinationAlphaBlendFactor);
+    fixLegacyBothSrcAlpha(sourceAlphaBlendFactor, destinationAlphaBlendFactor);
+  }
+  constexpr std::array<u32, core::kMaxRenderTargets> kColorWriteSlots = {
+      core::RS_COLOR_WRITE_ENABLE,
+      core::RS_COLOR_WRITE_ENABLE1,
+      core::RS_COLOR_WRITE_ENABLE2,
+      core::RS_COLOR_WRITE_ENABLE3,
+  };
+
+  for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
+    auto& blend = blendAttachments[i];
+    blend.blendingEnabled = blendEnabled;
+    blend.rgbBlendOperation = rgbBlendOperation;
+    blend.alphaBlendOperation = alphaBlendOperation;
+    blend.sourceRGBBlendFactor = sourceRGBBlendFactor;
+    blend.destinationRGBBlendFactor = destinationRGBBlendFactor;
+    blend.sourceAlphaBlendFactor = sourceAlphaBlendFactor;
+    blend.destinationAlphaBlendFactor = destinationAlphaBlendFactor;
+    blend.colorWriteMask = forceVisibleDraw ? 0xfu : stateOr(kColorWriteSlots[i], 0xfu);
+  }
+  return blendAttachments;
+}
+
+std::array<BlendAttachmentKey, core::kMaxRenderTargets> detail::makeBlendAttachmentKeys(
+    core::FlatDrawStateView state, bool forceVisibleDraw, bool disableAlphaBlend) {
+  const auto& rs = state.hot->renderStates;
+  return makeBlendAttachmentKeysImpl(
+      [&](u32 key, u32 fallback) { return core::flatStateOr(rs, key, fallback); }, forceVisibleDraw,
+      disableAlphaBlend);
+}
+
+std::array<BlendAttachmentKey, core::kMaxRenderTargets> detail::makeBlendAttachmentKeysFromRaw(
+    std::span<const u32> renderStates, bool forceVisibleDraw, bool disableAlphaBlend) {
+  return makeBlendAttachmentKeysImpl(
+      [&](u32 key, u32 fallback) {
+        return key < renderStates.size() ? renderStates[key] : fallback;
+      },
+      forceVisibleDraw, disableAlphaBlend);
+}
+
+BlendAttachmentKey detail::canonicalizeBlendAttachmentKey(BlendAttachmentKey key) noexcept {
+  if (key.pixelFormat == 0u) {
+    return BlendAttachmentKey{};
+  }
+  if (!key.blendingEnabled) {
+    key.rgbBlendOperation = static_cast<u32>(core::BlendOp::Add);
+    key.alphaBlendOperation = static_cast<u32>(core::BlendOp::Add);
+    key.sourceRGBBlendFactor = static_cast<u32>(core::BlendFactor::One);
+    key.destinationRGBBlendFactor = static_cast<u32>(core::BlendFactor::Zero);
+    key.sourceAlphaBlendFactor = static_cast<u32>(core::BlendFactor::One);
+    key.destinationAlphaBlendFactor = static_cast<u32>(core::BlendFactor::Zero);
+  }
+  return key;
+}
+
+ShaderVariantKey detail::makeFillPipelineKey(u32 pixelFormat, u32 sampleCount) noexcept {
+  ShaderVariantKey key{};
+  key.hash = kFnvOffset;
+  key.hash = mix(key.hash, kFillPipelineKeyTag);
+  key.hash = mix(key.hash, pixelFormat);
+  key.hash = mix(key.hash, std::max(1u, sampleCount));
+  key.colorFormats[0] = pixelFormat;
+  key.blend[0].pixelFormat = pixelFormat;
+  key.sampleCount = std::max(1u, sampleCount);
+  return key;
+}
+
+ShaderVariantKey detail::makeDepthStencilClearPipelineKey(u32 depthFormat, u32 stencilFormat,
+                                                          u32 sampleCount, bool writeDepth,
+                                                          bool writeStencil) noexcept {
+  constexpr u64 kDepthStencilClearPipelineKeyTag = 0x6473636c725f7073ull;
+  ShaderVariantKey key{};
+  key.hash = kFnvOffset;
+  key.hash = mix(key.hash, kDepthStencilClearPipelineKeyTag);
+  key.hash = mix(key.hash, depthFormat);
+  key.hash = mix(key.hash, stencilFormat);
+  key.hash = mix(key.hash, std::max(1u, sampleCount));
+  key.hash = mix(key.hash, static_cast<u64>(writeDepth));
+  key.hash = mix(key.hash, static_cast<u64>(writeStencil));
+  key.sampleCount = std::max(1u, sampleCount);
+  key.depthFormat = depthFormat;
+  key.stencilFormat = stencilFormat;
+  // Like the color-fill key, the write mask and attachment formats already
+  // identify the generated source. Keep this noexcept value transform
+  // allocation-free; materialize MSL only on the cache-miss path.
+  return key;
+}
+
+ShaderVariantKey detail::makeStretchPipelineKey(const core::StretchRectDesc& stretch,
+                                                u32 pixelFormat) noexcept {
+  ShaderVariantKey key{};
+  key.hash = stretch.linear ? 1u : 0u;
+  key.textured = true;
+  key.linear = stretch.linear;
+  key.sampleCount = std::max(1u, stretch.destinationSampleCount);
+  key.colorFormats[0] = pixelFormat;
+  key.blend[0].pixelFormat = pixelFormat;
+  return key;
+}
+
+std::size_t BlendAttachmentKeyHash::operator()(const BlendAttachmentKey& key) const noexcept {
+  u64 hash = kFnvOffset;
+  hash = mix(hash, static_cast<u64>(key.blendingEnabled));
+  hash = mix(hash, key.rgbBlendOperation);
+  hash = mix(hash, key.alphaBlendOperation);
+  hash = mix(hash, key.sourceRGBBlendFactor);
+  hash = mix(hash, key.destinationRGBBlendFactor);
+  hash = mix(hash, key.sourceAlphaBlendFactor);
+  hash = mix(hash, key.destinationAlphaBlendFactor);
+  hash = mix(hash, key.colorWriteMask);
+  hash = mix(hash, key.pixelFormat);
+  return static_cast<std::size_t>(hash);
+}
+
+std::size_t StencilFaceKeyHash::operator()(const StencilFaceKey& key) const noexcept {
+  u64 hash = kFnvOffset;
+  hash = mix(hash, static_cast<u64>(key.enabled));
+  hash = mix(hash, key.compareFunction);
+  hash = mix(hash, key.failureOperation);
+  hash = mix(hash, key.depthFailureOperation);
+  hash = mix(hash, key.passOperation);
+  hash = mix(hash, key.readMask);
+  hash = mix(hash, key.writeMask);
+  return static_cast<std::size_t>(hash);
+}
+
+std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const noexcept {
+  const bool measure = perf::enabled() && perf::psoCacheDiagnosticsEnabled();
+  const auto started =
+      measure ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  u64 hash = key.hash;
+  hash = mix(hash, key.vertexSourceHash);
+  hash = mix(hash, key.fragmentSourceHash);
+  hash = mix(hash, key.emitterVersion);
+  hash = mix(hash, key.sourceLayoutVersion);
+  hash = mix(hash, key.debugEnvSchemaVersion);
+  hash = mix(hash, key.debugEnvKey);
+  hash = mix(hash, static_cast<u64>(key.textured));
+  hash = mix(hash, key.textureMask);
+  hash = mix(hash, static_cast<u64>(key.linear));
+  hash = mix(hash, static_cast<u64>(key.clipPlanes));
+  // Depth-as-texture stages use depth2d<float> declarations and scalar
+  // sample widening; keep them in a distinct PSO cache lane.
+  hash = mix(hash, key.sampledDepthTextureMask);
+  hash = mix(hash, static_cast<u64>(key.shadowCompareMask));
+  // fogActive and alphaTestActive gate compile-time fragment tails (2x each):
+  // opaque draws omit discard_fragment() to keep AGX Early-Z / HSR active,
+  // while alpha-tested draws share one runtime fsVolatile.alphaTest switch
+  // across all 8 compare funcs.
+  hash = mix(hash, static_cast<u64>(key.fogActive));
+  hash = mix(hash, static_cast<u64>(key.alphaTestActive));
+  hash = mix(hash, static_cast<u64>(key.fogConfig));
+  hash = mix(hash, static_cast<u64>(key.alphaTestFunc));
+  hash = mix(hash, static_cast<u64>(key.alphaToCoverage));
+  hash = mix(hash, static_cast<u64>(key.multisampleMaskActive));
+  hash = mix(hash, static_cast<u64>(key.vsDirectBankedFloat));
+  hash = mix(hash, static_cast<u64>(key.psDirectBankedFloat));
+  // gap_d3d9 B.3: the LOD-bias gate bit participates in the key hash so the
+  // bias-on (slot-4 + bias()) and bias-off (plain sample) variants of the same
+  // shader hit distinct cache slots.
+  hash = mix(hash, static_cast<u64>(key.samplerLodBias));
+  hash = mix(hash, static_cast<u64>(key.airBackend));
+  // ATI FETCH4 changes the fragment sampling operation and must therefore be
+  // part of the PSO identity even when the underlying shader bytecode is the
+  // same. GET1/ordinary numeric LOD-bias states leave this mask clear.
+  hash = mix(hash, key.fetch4SamplerMask);
+  // Diagnostic depth-only backend-shape probe: fragmentless and ordinary
+  // draw PSOs must never alias even when their shader/input state matches.
+  hash = mix(hash, static_cast<u64>(key.fragmentlessDepthOnly));
+  for (std::size_t r = 0; r < key.fusedTileInputSamplers.size(); ++r) {
+    hash = mix(hash, static_cast<u64>(key.fusedTileInputSamplers[r]));
+    hash = mix(hash, static_cast<u64>(key.fusedTileLogicalSlots[r]));
+    hash = mix(hash, static_cast<u64>(key.fusedTilePixelFormats[r]));
+  }
+  hash = mix(hash, static_cast<u64>(key.usesColorAttachmentMapping));
+  hash = mix(hash, key.vsOutLayoutKey);
+  hash = mix(hash, key.x8AlphaOneTextureMask);
+  hash = mix(hash, static_cast<u64>(key.halfSampleSafeMask));
+  hash = mix(hash, static_cast<u64>(key.useStageInVertexFetch));
+  hash = mix(hash, key.vertexDescriptorHash);
+  hash = mix(hash, key.sampleCount);
+  for (auto type : key.textureTypes) {
+    hash = mix(hash, type);
+  }
+  for (auto fmt : key.colorFormats) {
+    hash = mix(hash, fmt);
+  }
+  for (const auto& b : key.blend) {
+    hash = mix(hash, static_cast<u64>(b.blendingEnabled));
+    hash = mix(hash, b.rgbBlendOperation);
+    hash = mix(hash, b.alphaBlendOperation);
+    hash = mix(hash, b.sourceRGBBlendFactor);
+    hash = mix(hash, b.destinationRGBBlendFactor);
+    hash = mix(hash, b.sourceAlphaBlendFactor);
+    hash = mix(hash, b.destinationAlphaBlendFactor);
+    hash = mix(hash, b.colorWriteMask);
+    hash = mix(hash, b.pixelFormat);
+  }
+  hash = mix(hash, key.depthFormat);
+  hash = mix(hash, key.stencilFormat);
+  if (measure) {
+    perf::countShaderVariantKeyHashCpuTime(
+        static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now() - started)
+                                       .count()));
+  }
+  return static_cast<std::size_t>(hash);
+}
+
+std::size_t DepthStencilKeyHash::operator()(const DepthStencilKey& key) const noexcept {
+  u64 hash = kFnvOffset;
+  hash = mix(hash, static_cast<u64>(key.depthEnable));
+  hash = mix(hash, static_cast<u64>(key.depthWrite));
+  hash = mix(hash, key.depthFunc);
+  StencilFaceKeyHash faceHash{};
+  hash = mix(hash, static_cast<u64>(faceHash(key.front)));
+  hash = mix(hash, static_cast<u64>(faceHash(key.back)));
+  return static_cast<std::size_t>(hash);
+}
+
+std::size_t SamplerKeyHash::operator()(const SamplerKey& key) const noexcept {
+  u64 hash = kFnvOffset;
+  hash = mix(hash, key.states.hash);
+  hash = mix(hash, key.states.count);
+  hash = mix(hash, static_cast<u64>(key.states.overflow));
+  const auto count = std::min<std::size_t>(key.states.count, key.states.entries.size());
+  for (std::size_t i = 0; i < count; ++i) {
+    hash = mix(hash, key.states.entries[i].state);
+    hash = mix(hash, key.states.entries[i].value);
+  }
+  hash = mix(hash, key.lodMinClampBits);
+  hash = mix(hash, static_cast<u64>(key.depthCompare));
+  return static_cast<std::size_t>(hash);
+}
+
+ShaderVariantKey makeShaderVariantKey(core::FlatDrawStateView state,
+                                      std::span<const u32> colorFormats,
+                                      std::span<const BlendAttachmentKey> blendAttachments,
+                                      u32 depthFormat, u32 stencilFormat,
+                                      std::optional<bool> forceTextureWhiteOverride) {
+  const auto& hot = *state.hot;
+  const auto& shader = state.shaderContext();
+  const auto& vertexDecl = shader.vertexDecl;
+  const auto& vertexShader = shader.vertexShader;
+  const auto& pixelShader = shader.pixelShader;
+  ShaderVariantKey key{};
+  key.emitterVersion = kShaderEmitterVersion;
+  key.sourceLayoutVersion = kShaderSourceLayoutVersion;
+  key.debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
+  key.debugEnvKey = currentShaderSourceDebugEnvKey(forceTextureWhiteOverride);
+  const auto layout = vertexShader.isFfpVertex() ? ffp::decodeFixedFunctionVertexLayout(vertexDecl)
+                                                 : std::optional<ffp::FixedFunctionVertexLayout>{};
+  const u64 layoutHash = layout ? layout->hash : ffp::hashVertexDeclaration(vertexDecl);
+  const u64 pixelBackendIdentity = detail::makeBackendShaderIdentityHash(pixelShader);
+  if (perf::psoCacheDiagnosticsEnabled()) {
+    constexpr u64 kDiagnosticFnvOffset = 1469598103934665603ull;
+    constexpr u64 kDiagnosticFnvPrime = 1099511628211ull;
+    const auto mixDiagnosticAxis = [](u64 hash, u64 value) noexcept {
+      hash ^= value;
+      return hash * kDiagnosticFnvPrime;
+    };
+    u64 vertexElementLayoutHash =
+        mixDiagnosticAxis(kDiagnosticFnvOffset, vertexDecl.elements.size());
+    for (const auto& element : vertexDecl.elements) {
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.stream);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.offset);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.type);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.method);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.usage);
+      vertexElementLayoutHash = mixDiagnosticAxis(vertexElementLayoutHash, element.usageIndex);
+    }
+    u64 extraStreamOffsetsHash = kDiagnosticFnvOffset;
+    u64 extraStreamStridesHash = kDiagnosticFnvOffset;
+    for (std::size_t stream = 1; stream < vertexDecl.streams.size(); ++stream) {
+      extraStreamOffsetsHash =
+          mixDiagnosticAxis(extraStreamOffsetsHash, vertexDecl.streams[stream].offset);
+      extraStreamStridesHash =
+          mixDiagnosticAxis(extraStreamStridesHash, vertexDecl.streams[stream].stride);
+    }
+    diagnostics::observePsoBackendIdentityAxes(diagnostics::PsoBackendIdentityAxes{
+        .vertexShaderIdentityHash = vertexShader.hash,
+        .pixelShaderIdentityHash = pixelBackendIdentity,
+        .clipPlaneMask = hot.clipPlaneMask,
+        .vertexLayoutHash = layoutHash,
+        .vertexElementLayoutHash = vertexElementLayoutHash,
+        .stream0Offset = vertexDecl.streams[0].offset,
+        .extraStreamOffsetsHash = extraStreamOffsetsHash,
+        .stream0Stride = vertexDecl.streams[0].stride,
+        .extraStreamStridesHash = extraStreamStridesHash,
+        .fvf = vertexDecl.fvf,
+        .depthFormat = depthFormat,
+        .stencilFormat = stencilFormat,
+    });
+  }
+  key.hash = vertexShader.hash ^ (pixelBackendIdentity << 1) ^ hot.clipPlaneMask ^ depthFormat ^
+             (stencilFormat << 1) ^ (layoutHash << 1) ^ vertexDecl.fvf;
+  key.textureMask = drawshader::activeFragmentTextureMaskForShader(pixelShader, hot.textureMask);
+  key.textured = key.textureMask != 0;
+  // Sampler filtering is a sampler-state property, not a draw PSO property.
+  // The stretch path has its own key and retains its linear bit; general draw
+  // PSOs must not fan out for min/mag filter changes.
+  key.linear = false;
+  key.clipPlanes = hot.clipPlaneMask != 0;
+  // Compile-time fragment fog and alpha-test tail gates. Read the same
+  // single-source predicates as makeShaderSourceContext and state uploads
+  // (dxmt9_draw_state), so emitted MSL, PSO keys, and uploaded constants
+  // stay in lockstep. Alpha-test compare-func toggles reuse the alpha-active PSO.
+  key.fogActive = state::fragmentFogCouldApply(hot.renderStates);
+  key.alphaTestFunc = state::resolveFragmentAlphaTestMode(hot.renderStates);
+  key.alphaTestActive = key.alphaTestFunc != 0u;
+  key.fogConfig = state::resolveFragmentFogConfig(hot.renderStates);
+  // R-FORMAT-13: alpha-to-coverage is driven by the cross-vendor render-state
+  // hack on D3DRS_ADAPTIVETESS_Y. Writing the ATOC FOURCC (or the ATI A2M1
+  // alias) enables it; 0, the A2M0 alias, or any other value leaves it
+  // disabled and reverts the render state to its ordinary meaning. The bit is
+  // mixed into ShaderVariantKeyHash, so enabled vs disabled draws hit distinct
+  // PSO cache slots, and the backend stamps Metal alphaToCoverageEnabled from
+  // it (the getOrBuildDrawPipeline build site sets info.alpha_to_coverage_enabled).
+  const u32 adaptiveTessY = core::flatStateOr(hot.renderStates, core::RS_ADAPTIVETESS_Y, 0u);
+  key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
+  // gap_d3d9 B.3: PSO-variant gate for D3DSAMP_MIPMAPLODBIAS. Set from the
+  // single predicate so bias-on and bias-off draws hash to distinct PSOs and
+  // the slot-4 SamplerLodBias param + bias() sampling are emitted only when a
+  // sampler actually carries a non-zero LOD bias. The same predicate gates the
+  // encoder's slot-4 bind, keeping declaration and binding in lockstep.
+  key.samplerLodBias = state::anySamplerLodBiasNonzero(state);
+  key.sampleCount = std::max(1u, hot.colorAttachments[0].sampleCount);
+  {
+    const u32 msMask = core::flatStateOr(hot.renderStates, core::RS_MULTISAMPLE_MASK, 0xffffffffu);
+    const u32 allBits = key.sampleCount >= 32u ? 0xffffffffu : ((1u << key.sampleCount) - 1u);
+    key.multisampleMaskActive = key.sampleCount > 1u && ((msMask & allBits) != allBits);
+  }
+  for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
+    key.textureTypes[i] = core::flatStateOr(hot.textureStageStates[i], core::TSS_TEXTURE_TYPE,
+                                            static_cast<u32>(core::TextureType::TwoD));
+  }
+  for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
+    key.colorFormats[i] = i < colorFormats.size() ? colorFormats[i] : 0u;
+    if (i < blendAttachments.size()) {
+      // Keep backend descriptor identity canonical at the final key boundary,
+      // so callers that assemble a key directly cannot accidentally re-open
+      // inactive blend or unattached-RT fanout.
+      key.blend[i] = detail::canonicalizeBlendAttachmentKey(blendAttachments[i]);
+    }
+  }
+  key.depthFormat = depthFormat;
+  key.stencilFormat = stencilFormat;
+  key.airBackend = shaders::useAirShaderBackend();
+  return key;
+}
+
+ShaderVariantKey makeDirectShaderVariantKey(const DirectShaderVariantKeyInput& input) {
+  const auto stateOr = [&](u32 key, u32 fallback) noexcept -> u32 {
+    return key < input.renderStates.size() ? input.renderStates[key] : fallback;
+  };
+  ShaderVariantKey key{};
+  key.emitterVersion = kShaderEmitterVersion;
+  key.sourceLayoutVersion = kShaderSourceLayoutVersion;
+  key.debugEnvSchemaVersion = kShaderDebugEnvSchemaVersion;
+  key.debugEnvKey = currentShaderSourceDebugEnvKey(input.forceTextureWhiteOverride);
+  const u64 pixelBackendIdentity = detail::makeBackendShaderIdentityHash(input.pixelShader);
+  key.hash = input.vertexShader.hash ^ (pixelBackendIdentity << 1) ^ input.clipPlaneMask ^
+             input.depthFormat ^ (input.stencilFormat << 1) ^ (input.declLayoutHash << 1) ^
+             input.fvf;
+  const u32 maskedNonNullTex = input.nonNullTextureMask & input.psUsedSamplerMask;
+  key.textureMask =
+      drawshader::activeFragmentTextureMaskForShader(input.pixelShader, maskedNonNullTex);
+  key.textured = key.textureMask != 0;
+  key.linear = false;
+  key.clipPlanes = input.clipPlaneMask != 0;
+  key.fogActive = state::fragmentFogCouldApply(input.renderStates);
+  key.alphaTestFunc = state::resolveFragmentAlphaTestMode(input.renderStates);
+  key.alphaTestActive = key.alphaTestFunc != 0u;
+  key.fogConfig = state::resolveFragmentFogConfig(input.renderStates);
+  const u32 adaptiveTessY = stateOr(core::RS_ADAPTIVETESS_Y, 0u);
+  key.alphaToCoverage = adaptiveTessY == core::kFourCcAtoc || adaptiveTessY == core::kFourCcA2M1;
+  bool lodBiasNonzero = false;
+  if (input.samplerStates) {
+    for (u32 stage = 0; stage < core::kMaxTextureStages; ++stage) {
+      if ((input.psUsedSamplerMask & (1u << stage)) == 0u) {
+        continue;
+      }
+      const u32 rawBias = (*input.samplerStates)[stage][core::SAMP_MIPMAP_LOD_BIAS];
+      if (rawBias == core::kFourCcGet4 || rawBias == core::kFourCcGet1) {
+        continue;
+      }
+      if (std::bit_cast<float>(rawBias) != 0.0f) {
+        lodBiasNonzero = true;
+        break;
+      }
+    }
+  }
+  key.samplerLodBias = lodBiasNonzero;
+  key.airBackend = shaders::useAirShaderBackend();
+  key.useStageInVertexFetch = input.useStageInVertexFetch;
+  key.vertexDescriptorHash = input.vertexDescriptorHash;
+  key.sampleCount = std::max(1u, input.sampleCount);
+  {
+    const u32 msMask = stateOr(core::RS_MULTISAMPLE_MASK, 0xffffffffu);
+    const u32 allBits = key.sampleCount >= 32u ? 0xffffffffu : ((1u << key.sampleCount) - 1u);
+    key.multisampleMaskActive = key.sampleCount > 1u && ((msMask & allBits) != allBits);
+  }
+  for (std::size_t i = 0; i < core::kMaxTextureStages; ++i) {
+    if (input.psUsesTextureTypes && input.boundTexShapes &&
+        (input.psUsedSamplerMask & (1u << i)) != 0u) {
+      const std::uint8_t shape = (*input.boundTexShapes)[i];
+      key.textureTypes[i] =
+          (shape & 1u) != 0u ? static_cast<u32>(static_cast<core::TextureType>((shape >> 1) & 0x7u))
+                             : static_cast<u32>(core::TextureType::TwoD);
+    } else {
+      key.textureTypes[i] = static_cast<u32>(core::TextureType::TwoD);
+    }
+  }
+  auto blendAttachments = detail::makeBlendAttachmentKeysFromRaw(input.renderStates);
+  for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
+    const u32 fmt = i < input.colorFormats.size() ? input.colorFormats[i] : 0u;
+    key.colorFormats[i] = fmt;
+    blendAttachments[i].pixelFormat = fmt;
+    key.blend[i] = detail::canonicalizeBlendAttachmentKey(blendAttachments[i]);
+  }
+  key.depthFormat = input.depthFormat;
+  key.stencilFormat = input.stencilFormat;
+  return key;
+}
+
+DepthStencilKey makeDepthStencilKey(core::FlatDrawStateView state) {
+  const auto& rs = state.hot->renderStates;
+  DepthStencilKey key;
+  if (debug::forceVisibleDraw()) {
+    return key;
+  }
+  key.depthEnable = core::flatStateOr(rs, core::RS_Z_ENABLE, 0u) != 0;
+  key.depthWrite = key.depthEnable && core::flatStateOr(rs, core::RS_Z_WRITE_ENABLE, 0u) != 0;
+  key.depthFunc = key.depthEnable ? core::flatStateOr(rs, core::RS_Z_FUNC,
+                                                      static_cast<u32>(core::CompareFunc::Always))
+                                  : static_cast<u32>(core::CompareFunc::Always);
+  key.front.enabled = core::flatStateOr(rs, core::RS_STENCIL_ENABLE, 0u) != 0;
+  key.front.compareFunction =
+      core::flatStateOr(rs, core::RS_STENCIL_FUNC, static_cast<u32>(core::CompareFunc::Always));
+  key.front.failureOperation =
+      core::flatStateOr(rs, core::RS_STENCIL_FAIL, static_cast<u32>(core::StencilOp::Keep));
+  key.front.depthFailureOperation =
+      core::flatStateOr(rs, core::RS_STENCIL_ZFAIL, static_cast<u32>(core::StencilOp::Keep));
+  key.front.passOperation =
+      core::flatStateOr(rs, core::RS_STENCIL_PASS, static_cast<u32>(core::StencilOp::Keep));
+  key.front.readMask = core::flatStateOr(rs, core::RS_STENCIL_MASK, 0xffu);
+  key.front.writeMask = core::flatStateOr(rs, core::RS_STENCIL_WRITEMASK, 0xffu);
+  const bool twoSided = core::flatStateOr(rs, core::RS_TWO_SIDED_STENCIL_MODE, 0u) != 0;
+  if (twoSided) {
+    key.back.compareFunction =
+        core::flatStateOr(rs, core::RS_STENCIL_CCW_FUNC, key.front.compareFunction);
+    key.back.failureOperation =
+        core::flatStateOr(rs, core::RS_STENCIL_CCW_FAIL, key.front.failureOperation);
+    key.back.depthFailureOperation =
+        core::flatStateOr(rs, core::RS_STENCIL_CCW_ZFAIL, key.front.depthFailureOperation);
+    key.back.passOperation =
+        core::flatStateOr(rs, core::RS_STENCIL_CCW_PASS, key.front.passOperation);
+  } else {
+    key.back.compareFunction = key.front.compareFunction;
+    key.back.failureOperation = key.front.failureOperation;
+    key.back.depthFailureOperation = key.front.depthFailureOperation;
+    key.back.passOperation = key.front.passOperation;
+  }
+  key.back.readMask = key.front.readMask;
+  key.back.writeMask = key.front.writeMask;
+  key.back.enabled = key.front.enabled;
+  return key;
+}
+
+}  // namespace dxmt9::pipeline
