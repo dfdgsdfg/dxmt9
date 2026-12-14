@@ -60,6 +60,19 @@ TRACING_FORBIDDEN_INCLUDE_RE = re.compile(
 )
 OBSERVATIONS_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:\.\./)*perf/")
 DXMT9_FORBIDDEN_D3D9_RE = re.compile(r"^(?:\.\./)*d3d9/(?:pe|core|provider|bridge)/")
+SHADER_TEST_FORBIDDEN_INCLUDE_RE = re.compile(r"^(?:d3d9|winemetal|pe|core|provider|bridge)/")
+TEST_INTERNAL_ALLOW_PREFIXES = {
+    "pe": ("pe/",),
+    "bridge": ("provider/",),
+    "core": ("core/",),
+    "shader": ("shader/",),
+    "resources": ("resources/",),
+    "pipeline": ("pipeline/",),
+    "present": ("present/",),
+    "metal": ("metal/",),
+    "observability": ("tracing/", "observations/", "perf/"),
+    "support": ("core/", "perf/"),
+}
 UTIL_FORBIDDEN_INCLUDE_RE = re.compile(
     rf"^(?:dxmt9|d3d9|winemetal)/|^{DXMT9_DOMAIN_RE}/|^(?:\.\./){{2,}}"
 )
@@ -80,6 +93,47 @@ def is_apple_framework_forbidden(rel: str) -> bool:
         or rel.startswith("src/util/")
         or rel.startswith("src/dxmt9/shader/")
     )
+
+
+def audit_test_boundaries(path: Path, rel: str, text: str) -> list[str]:
+    errors: list[str] = []
+    if rel != "tests/integration/tracing/wine_triangle.cpp" and SRC_RELATIVE_PARENT_INCLUDE_RE.search(text):
+        errors.append(f"{rel}: uses relative '../' include (use Meson include_directories)")
+    if not rel.startswith("tests/native/"):
+        return errors
+
+    parts = rel.split("/")
+    if len(parts) < 4:
+        return errors
+    dom = parts[2]
+    if path.name.startswith("wmt_"):
+        errors.append(f"{rel}: legacy 'wmt_' test filename prefix is retired")
+    if dom in {"pe", "bridge", "core", "support"}:
+        if path.suffix in {".mm", ".m"}:
+            errors.append(f"{rel}: {dom} test domain must not contain Objective-C++ (.mm/.m) sources")
+        if APPLE_IMPORT_RE.search(text):
+            errors.append(f"{rel}: {dom} test domain must not include Apple or Metal frameworks")
+    elif path.suffix in {".cpp", ".hpp", ".h"} and APPLE_IMPORT_RE.search(text):
+        errors.append(f"{rel}: C++ test source must not include Apple or Metal frameworks (use .mm if GPU-bound)")
+
+    allowed_internal = TEST_INTERNAL_ALLOW_PREFIXES.get(dom, ())
+    for match in QUOTED_INCLUDE_RE.finditer(text):
+        inc = match.group(1)
+        if inc.endswith("_internal.hpp") and "/" in inc and not inc.startswith(allowed_internal):
+            errors.append(
+                f"{rel}: cross-domain internal header include '{inc}' is forbidden in tests/native/{dom}/"
+            )
+        if dom == "pe" and PE_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(f"{rel}: pe test must not include non-PE header '{inc}'")
+        elif dom == "shader" and SHADER_TEST_FORBIDDEN_INCLUDE_RE.search(inc):
+            errors.append(f"{rel}: shader test must not include d3d9/winemetal header '{inc}'")
+        elif dom in {"resources", "pipeline", "present"} and re.match(r"^(?:pe/|d3d9_pe_)", inc):
+            errors.append(f"{rel}: {dom} test must not include PE header '{inc}'")
+        if dom in {"pipeline", "present"} and inc.startswith("metal/"):
+            errors.append(f"{rel}: {dom} test must not include metal/ header '{inc}'")
+        if dom == "observability" and path.suffix != ".mm" and re.match(r"^(?:pe/|d3d9_pe_|metal/)", inc):
+            errors.append(f"{rel}: observability CPU test must not include PE/metal header '{inc}'")
+    return errors
 
 
 def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]:
@@ -120,6 +174,8 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
         errors.append(
             f"{rel}: uses relative traversal include into src/ or include/ (use Meson include_directories)"
         )
+    if rel.startswith("tests/"):
+        errors.extend(audit_test_boundaries(path, rel, text))
 
     if rel.startswith(("src/", "tests/")):
         non_comment = "\n".join(line.split("//", 1)[0] for line in lines)

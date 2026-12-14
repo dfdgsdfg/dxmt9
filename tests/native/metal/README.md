@@ -1,37 +1,20 @@
-# tests/native/backend
+# tests/native/metal
 
-Metal 4 backend specs — DirectWire GPU oracles, TBDR pass fusion, descriptor/key
-transforms, render-pass actions, queue observer, and MTLHeap pooling. Most are
-CPU-only; a few hold `SharedObjC<>` defaults so NSObject release symbols
-link against winemetal.
-
-| Spec | Covers (R-* anchor) |
-|------|---------------------|
-| `direct_wire_metal_oracle_spec.mm` | Live Metal 4 DirectWire GPU readback oracle (57 scenarios) |
-| `direct_wire_metal_lifecycle_spec.mm` | Live Metal DirectWire lifecycle, reset, and completion invariants |
-| `drawable_token_spec.cpp` | Production stash/take/complete/fail predicates and deterministic wait handoff (`R-VERIF-3.6`) |
-| `resource_lifetime_spec.cpp` | Initializer/reference lifetime truth tables plus direct HandleArena ABA reuse (`R-VERIF-3.1`–`3.4`) |
-| `resource_hazard_spec.cpp` | Encoder hazard FSM via fake backend (`R-BACK-2.14-2.28`, `R-VERIF-4.4`) |
-| `heap_pooling_spec.cpp` | MTLHeap small-resource pooling classify + lifetime (`R-BACK-5.9, 5.10, 14.*`) |
-| `wmt_generate_mipmaps_metal_spec.mm` | Blit RGBA16Float 1024x1024 complete 11-level 2x2 mip-chain oracle (`R-BACK-5.*`) |
-| `wave5_metal_hw_opt_prop_spec.mm` | Untracked heap/mirror dedup, memoryless depth/load-action, and function-constant PSO specialization property & GPU oracle tests |
-| `wave6_metal4_backend_prop_spec.mm` | Metal 4 command-allocator ring property tests, live Metal 4 GPU oracle, allocator stress, and offscreen present |
+Metal 4 backend, DirectWire command encoder, pass lowering / TBDR barrier
+tracker, query fence / end-marker policies, and live Metal 4 GPU readback oracles.
 
 ## Running
 
 ```sh
-meson test -C build dxmt9-resource-hazard-spec
-meson test -C build dxmt9-wave6-metal4-backend-prop-spec
+# CPU-only DirectWire / encoder / DAG specs
+meson test -C build --suite metal --no-suite gpu
+
+# Full Metal suite including live MTL_DEBUG_LAYER=1 GPU oracles
+meson test -C build --suite metal
 ```
 
 ## Conventions
 
-- Spec files: `<area>_spec.cpp` (snake_case). Probe-only files use an
-  `_probe` suffix.
-- Test target name: `dxmt9-<name>` (kebab).
-- Specs holding `SharedObjC<>` instances need `dxmt9_winemetal_dep`
-  added to `dependencies:` so NSObject_release links — the test never
-  actually constructs a live handle (default `handle == 0`).
-- Probes that reach into bridge / commit_chunk paths from native main()
-  may surface ASan halt-on-error issues; document non-registered probes
-  with a comment in `meson.build`.
+- GPU-bound specs use `.mm` (or explicit Metal helper) and `suite: ['metal', 'gpu']`.
+- CPU specs use `.cpp`, never import Apple/Metal frameworks, and tag `suite: ['metal', 'cpu']`.
+- Reference oracles shared with `tests/ephyra/` and `benchmarks/` live in `direct_wire_reference.hpp`.

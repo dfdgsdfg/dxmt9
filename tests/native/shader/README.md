@@ -1,24 +1,20 @@
 # tests/native/shader
 
-Pure shader translator transform specs — D3DBC bytecode parsing /
-classification / source-contract over the lower decoder API.
-
-| Spec | Covers (R-* anchor) |
-|------|---------------------|
-| `shader_transform_spec.cpp` | D3DBC decode/classification fixtures (stage/version, opcodes, registers, swizzles/masks/modifiers, predicates, samplers, IF/ELSE/LOOP/REP/CALL flow, MAD/DP/CMP/SLT/SGE/POW/SINCOS/LOG/EXP/matrix/TEXLDD/TEXLDL source-contract matrix, deterministic unsupported relative-addressing errors) (`R-BACK-4.1-4.5`, `R-CORE-5.*`) |
+D3DBC bytecode decoder, SSA IR optimization, FFP/MSL/AIR translation, uniform
+layout, VS constant bank split, and AGX archive/ABI verification gates.
 
 ## Running
 
 ```sh
-meson test -C build-x86_64-builtin dxmt9-shader-transform-spec
+# Fast pure-C++ CPU shader specs
+meson test -C build --suite shader --no-suite gpu
+
+# Full shader suite including Metal AIR / AGX GPU gates
+meson test -C build --suite shader
 ```
 
 ## Conventions
 
-- Single-spec sub-directory. Reserved for additions that operate on the
-  shader-translator layer in isolation; broader IR/Metal-source asserts
-  live in `tests/native/core/core_shader_translator_spec.cpp` (which
-  needs `dxmt9_frontend_dep` and exercises higher-level translation),
-  while this dir is the decoder-only baseline.
-- Spec file: `<area>_spec.cpp` (snake_case).
-- Test target name: `dxmt9-shader-transform-spec`.
+- Pure C++ sources (`.cpp`) stay free of `d3d9/`, `winemetal/`, and Apple/Metal includes.
+- GPU-backed AIR/AGX tests use `.mm` (or `agx_archive_compile.mm`) and tag `'gpu'`.
+- Register targets in `tests/native/shader/meson.build` with `suite: ['shader', '<cpu|gpu>']`.
