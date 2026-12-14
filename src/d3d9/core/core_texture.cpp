@@ -615,6 +615,9 @@ std::shared_ptr<Texture> Device::openSharedTexture(const std::shared_ptr<Texture
 }
 
 void Device::registerTexture(const std::shared_ptr<Texture>& texture) {
+  if (textures_.size() >= 256u && textures_.size() == textures_.capacity()) {
+    std::erase_if(textures_, [](const std::weak_ptr<Texture>& w) { return w.expired(); });
+  }
   textures_.push_back(texture);
 }
 

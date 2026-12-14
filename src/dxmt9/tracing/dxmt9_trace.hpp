@@ -205,11 +205,6 @@ bool initialize_from_environment() noexcept;
 // The opaque handle is borrowed and is consumed only on the control path.
 bool attach_metal_device(uintptr_t device_handle) noexcept;
 
-// Metal 4 commit-feedback GPU timeline sample. Lock-free fast-path no-op when
-// GPU tracing is inactive; emits paired GpuCommandBufferBegin/End events on
-// the mach_absolute_time host clock when active.
-void record_gpu_command_buffer_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
-                                      double gpu_start_sec, double gpu_end_sec, bool ok) noexcept;
 // Reserve a bounded callback lease when the command buffer is submitted. The
 // matching end call releases it after all attached stage samples are recorded.
 uint64_t begin_gpu_command_buffer(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id) noexcept;
@@ -223,9 +218,6 @@ uint64_t next_gpu_observation_id() noexcept;
 // Metal 4 MTL4CounterHeap stage-boundary GPU timeline sample (RenderPass/Blit).
 // Lock-free fast-path no-op when GPU tracing is inactive; emits paired
 // GpuStageBegin/End events on kMetalGpuCounterClockId when active.
-void record_gpu_stage_boundary_sample(uint64_t queue_owner, uint64_t work_id, uint64_t cb_id,
-                                      uint32_t stage_kind, uint64_t start_ticks, uint64_t end_ticks,
-                                      bool ok) noexcept;
 void record_gpu_stage_boundary_sample(uint64_t generation, uint64_t queue_owner, uint64_t work_id,
                                       uint64_t cb_id, uint64_t stage_id, uint32_t stage_kind,
                                       uint64_t start_ticks, uint64_t end_ticks, bool ok,

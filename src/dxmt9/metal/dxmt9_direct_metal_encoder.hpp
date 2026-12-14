@@ -21,9 +21,9 @@ class CommandQueue;
 
 namespace dxmt9::direct_wire {
 
-// The legacy policy is TU-local in dxmt9_draw_encoder_chunk.mm, not exported
-// by dxmt9_draw_encoder.hpp. Keep its numeric projection without importing
-// the legacy Metal/ChunkSlot dependency graph into this pure C++ boundary.
+// Bounded mid-chunk sub-CB commit policy for DirectWireEncode. Production
+// defaults to Off; PerRenderPass and PerNRecords remain available for
+// deterministic sub-CB prefix-drain unit tests.
 enum class MidChunkCommitPolicy : std::uint8_t {
   Off = 0,
   PerRenderPass = 1,
@@ -84,9 +84,8 @@ struct DirectEncodeChunkOptions {
   MidChunkCommitPolicy midChunkPolicy = MidChunkCommitPolicy::Off;
   std::uint32_t midChunkCap = 0;
   // R-BACK-45.13: caller caches observer gates once at chunk entry. No runtime
-  // polling, diagnostic payload construction, or signpost entry per draw when off.
+  // polling or diagnostic payload construction per draw when off.
   bool countersEnabled = false;
-  bool signpostsEnabled = false;
   bool deferEndOfChunkClose = false;
   PassLoweringMode passLoweringMode = PassLoweringMode::Tbdr;
   std::span<const ChunkLookaheadView> lookaheadChunks{};

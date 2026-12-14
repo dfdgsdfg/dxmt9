@@ -201,6 +201,9 @@ std::shared_ptr<Buffer> Device::openSharedBuffer(const std::shared_ptr<Buffer>& 
 }
 
 void Device::registerBuffer(const std::shared_ptr<Buffer>& buffer) {
+  if (buffers_.size() >= 256u && buffers_.size() == buffers_.capacity()) {
+    std::erase_if(buffers_, [](const std::weak_ptr<Buffer>& w) { return w.expired(); });
+  }
   buffers_.push_back(buffer);
 }
 

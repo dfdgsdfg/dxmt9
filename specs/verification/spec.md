@@ -19,7 +19,7 @@ independent protocol models.
 ## Exact active TLC inventory
 
 The runner `scripts/check/verify_tla.sh` declares **90 safety models + 4 progress
-configurations + 234 expected counterexamples = 328 configurations**. Every
+configurations + 235 expected counterexamples = 329 configurations**. Every
 on-disk `.cfg` must be declared exactly once; missing pairs, duplicates, extras
 and count drift fail before TLC. Generated helper modules are imports, not
 standalone safety models.
@@ -45,7 +45,7 @@ standalone safety models.
 ### Expected counterexamples
 
 Every counterexample configuration declared in `scripts/check/verify_tla.sh`
-(234 total) must fail at its named runner predicate, rather than merely return
+(235 total) must fail at its named runner predicate, rather than merely return
 a nonzero process status. `ResourceLifetime` additionally requires the
 historical staged-upload/destroy/free trace. A negative control turning green
 is a verification failure. `scripts/check/verify_tla.sh` is the single

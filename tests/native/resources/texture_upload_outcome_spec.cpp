@@ -123,16 +123,22 @@ void productionFailureCannotQualifyAnEmptyNontrackingPrefix() {
         const std::array<std::uint8_t, 16u> bytes{};
         initializer.uploadTextureLevel(handle, 0u, 2u, 2u, 1u, 8u, 16u, bytes);
       }
-      std::lock_guard lock(queue.mutex_);
-      check(!initializer.hasPendingUploadsUnlocked(),
-            "failed actual producer never fabricated a pending upload receipt");
-      const auto first = initializer.queryProgressUnlocked();
-      check(first.failed && first.published == 0u && first.completed == 0u,
-            "actual upload/zero-init failure reaches nontracking progress before capture attach");
-      check(!initializer.publishQueryPrefixUnlocked(),
+      {
+        std::lock_guard lock(queue.mutex_);
+        check(!initializer.hasPendingUploadsUnlocked(),
+              "failed actual producer never fabricated a pending upload receipt");
+        const auto first = initializer.queryProgressUnlocked();
+        check(first.failed && first.published == 0u && first.completed == 0u,
+              "actual upload/zero-init failure reaches nontracking progress before capture attach");
+      }
+      const auto flushed = initializer.flushToWait();
+      check(!flushed.didFlush && flushed.value == 0u,
             "an empty pending stream cannot conceal failed actual resource staging");
-      check(initializer.queryProgressUnlocked().failed && !initializer.publishQueryPrefixUnlocked(),
-            "capture-only flag cleanup cannot erase the persistent query failure latch");
+      {
+        std::lock_guard lock(queue.mutex_);
+        check(initializer.queryProgressUnlocked().failed,
+              "flush cleanup cannot erase the persistent query failure latch");
+      }
     }
   }
 }

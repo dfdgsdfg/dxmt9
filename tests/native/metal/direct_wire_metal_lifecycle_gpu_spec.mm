@@ -40,7 +40,7 @@ int main() {
     dxmt9::metal_base::MtlDeviceRef device{reinterpret_cast<obj_handle_t>(native.get())};
     CommandQueue queue(device, {});
     require(queue.started());
-    require(queue.executionLane() == ExecutionLane::DirectWireEncode);
+    require(queue.started());
     DirectEncodeDefaults initialDefaults;
     initialDefaults.viewport = {0, 0, 4, 4, 0, 1};
     initialDefaults.scissorRect = {0, 0, 4, 4};
@@ -370,7 +370,7 @@ int main() {
           queue.uploadTextureLevel(upload, 0, 4, 4, 1, 16, 64, texels);
         }
         ops.setDeferTailCommit(true);
-        ops.beginChunk(i + 1, true, false);
+        ops.beginChunk(i + 1, true);
         if (encoder.state().passOpen && !ops.hasOpenRenderPass())
           encoder.noteExternalRenderPassClosed();
         auto next = makeDrawChunk();

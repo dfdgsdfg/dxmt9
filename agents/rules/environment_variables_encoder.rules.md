@@ -17,10 +17,9 @@ probe-class → flag → `docs/perfomance/` mapping.
 | `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP` | Flip v-coordinate in pixel shader | `0` |
 | `DXMT9_DEBUG_FLIP_VERTEX_Y` | Flip y-coordinate in vertex shader | `0` |
 | `DXMT9_DEBUG_FRAGMENT_MODE` | Override fragment shader mode. `sanitize_nonfinite` preserves finite outputs and replaces only a non-finite final fragment color with magenta, making NaN/Inf contamination visible without short-circuiting the shader body | unset |
-| `DXMT9_DEBUG_SANITIZE_NONFINITE` | Enable FFP/shader non-finite output sanitization to magenta (boolean flag paired with `DXMT9_DEBUG_FRAGMENT_MODE=sanitize_nonfinite`) | `0` |
 | `DXMT9_DEBUG_FFP_ALPHA` / `DXMT9_DEBUG_FFP_TEXTURE` / `DXMT9_DEBUG_FFP_UV` | FFP pipeline debug toggles | `0` |
 | `DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE` | Skip shader archive load/save | `0` |
-| `DXMT9_SHADER_AIR_BACKEND` | Clean-room direct AIR `.metallib` shader backend (`R-CORE-SHADER-10.5`, default ON; set `0` to force MSL). Supports direct VS/PS constant banks, Subpass Fusion `[[color(k)]]` tile inputs, `RawBufferPull` (`LoadVertexStream`), `StageIn` `UDEC3`, `depth2d`, `Fetch4`, `fragmentlessDepthOnly`, and `air.fma`/`air.invariant`, with automatic fail-closed MSL fallback for FFP, debug overrides, or unsupported IR | `1` |
+| `DXMT9_SHADER_AIR_BACKEND` | Clean-room direct AIR `.metallib` shader backend (`R-CORE-SHADER-10.5`, default ON; set `0` to force MSL). Supports programmable SM1–SM3 & FFP VS/PS, function-constant specialization, direct VS/PS constant banks, Subpass Fusion `[[color(k)]]` tile inputs, `RawBufferPull` (`LoadVertexStream`), `StageIn` `UDEC3`, `depth2d`, `Fetch4`, `fragmentlessDepthOnly`, and `air.fma`/`air.invariant`, with automatic fail-closed MSL fallback for debug overrides or unsupported IR | `1` |
 | `DXMT9_DISABLE_ALPHA_TEST` | Disable alpha-test state and strip generated alpha-test `discard_fragment()` from FFP/translated fragment source; participates in the shader debug-env key. Correctness-invalid diagnostic for paired probes | `0` |
 | `DXMT9_FORCE_WINDOWED` | Force windowed mode | `0` |
 | `DXMT9_SUPPRESS_RT_PIXEL_FORMAT_VIEW` | Omit `PixelFormatView` usage and swizzled shader-read views on float render targets (`R32F`, `R16F`, `G16R16F`, `G32R32F`) to preserve Apple Silicon lossless framebuffer compression (default ON; set `0` to opt out) | `1` |

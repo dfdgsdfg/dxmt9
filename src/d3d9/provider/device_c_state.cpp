@@ -87,10 +87,6 @@ extern "C" int32_t dxmt9c_device_reset(D9CDevice* d, const D9CPresentParams* pp)
   if (!pp) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  // The PE bridge wrapper drains deferred replay before entering this provider
-  // reset path; cancel only after that ordering point is established.
-  if (d->directWireEnabled && !dxmt9::d3d9::drainDirectQueue(d))
-    return dxmt9::core::D3DERR_DEVICELOST;
   d->warmPinCache.drainAll();
   const int32_t hr = d->dev().reset(ppFromC(*pp));
   if (hr == dxmt9::core::D3D_OK) {
@@ -108,10 +104,6 @@ extern "C" int32_t dxmt9c_device_reset_ex(D9CDevice* d, const D9CPresentParams* 
   if (!pp) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }
-  // The PE bridge wrapper drains deferred replay before entering this provider
-  // reset path; cancel only after that ordering point is established.
-  if (d->directWireEnabled && !dxmt9::d3d9::drainDirectQueue(d))
-    return dxmt9::core::D3DERR_DEVICELOST;
   d->warmPinCache.drainAll();
   auto params = ppFromC(*pp);
   if (dm) {

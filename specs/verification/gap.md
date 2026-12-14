@@ -7,7 +7,7 @@ tags: [specs, verification, gap]
 
 # Verification Gaps
 
-Active proof-binding and qualification gaps against the [328-config TLA+ suite](spec.md) (`90` safety + `4` progress + `234` negative controls).
+Active proof-binding and qualification gaps against the [329-config TLA+ suite](spec.md) (`90` safety + `4` progress + `235` negative controls).
 
 ## Active Verification Gaps
 

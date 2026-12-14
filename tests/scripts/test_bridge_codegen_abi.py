@@ -205,7 +205,7 @@ void dxmt9c_read(D9CDevice *device, D9CTestRecord *output);
             source.count("BridgeOpcode::dxmt9c_device_commit_chunk"), 2
         )
         self.assertGreaterEqual(
-            source.count("BridgeOpcode::dxmt9c_device_commit_shared_command_slot"), 2
+            source.count("BridgeOpcode::dxmt9c_device_ring_doorbell"), 2
         )
 
 

@@ -497,7 +497,8 @@ typedef struct D9CWireObjectIdentity {
 #define D9C_SHARED_QUERY_INVALID_SLOT 0xffffffffu
 #define D9C_SHARED_COMMAND_RING_SLOTS 16u
 #define D9C_SHARED_COMMAND_RING_SLOT_SIZE (2048u * 1024u)
-#define D9C_SHARED_COMMAND_RING_DOORBELL 0xffffffffu
+#define D9C_SHARED_COMMAND_RING_DOORBELL_WAKE 0u
+#define D9C_SHARED_COMMAND_RING_DOORBELL_SYNC 1u
 #define D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT 2u
 #define D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED 1u
 #define D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST 2u
@@ -1132,9 +1133,7 @@ DXMT9_NODISCARD D9CSurface* dxmt9c_device_get_depth_stencil(D9CDevice*,
                                                             D9CWireObjectIdentity* outIdentity);
 
 DXMT9_NODISCARD int32_t dxmt9c_device_commit_chunk(D9CDevice*, const D9CCommandChunk*);
-DXMT9_NODISCARD int32_t
-dxmt9c_device_commit_shared_command_slot(D9CDevice*, uint32_t slotIndex, uint32_t wireBytes,
-                                         const D9CCommandChunkProducerIdentity* producerIdentity);
+DXMT9_NODISCARD int32_t dxmt9c_device_ring_doorbell(D9CDevice*, uint32_t mode);
 DXMT9_NODISCARD int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice*,
                                                                 const D9CBufferRangeUpload* ranges,
                                                                 uint32_t rangeCount,

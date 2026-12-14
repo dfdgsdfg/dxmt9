@@ -1125,7 +1125,6 @@ extern "C" uint32_t dxmt9c_texture_set_lod(D9CTexture* t, uint32_t lod) {
   }
   t->waitAllPendingUploads();
   if (t->device && t->device->directWireEnabled) {
-    if (!dxmt9::d3d9::drainDirectQueue(t->device, "direct-set-lod")) return t->obj->lod();
     const auto previous = t->obj->setLod(lod);
     t->device->directTextureLods.set(t->obj->handle().value, t->obj->lod());
     t->device->directMetadataEpoch.fetch_add(1u, std::memory_order_release);
@@ -1216,10 +1215,6 @@ extern "C" int32_t dxmt9c_surface_lock_rect(D9CSurface* s, D9CLockedRect* out, c
   }
   if (!out) {
     return dxmt9::core::D3DERR_INVALIDCALL;
-  }
-  if (s && s->device) {
-    const auto ingestHr = dxmt9::d3d9::waitForSharedCommandRingIngested(s->device);
-    if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   // A texture-level surface is an alternate interface to the same D3D9
   // subresource. Palettized textures keep the app-visible index/alpha bytes in

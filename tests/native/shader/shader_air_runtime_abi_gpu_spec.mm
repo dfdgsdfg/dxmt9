@@ -7,6 +7,7 @@
 #include "pipeline/dxmt9_archive_prewarm.hpp"
 #include "pipeline/dxmt9_metal_async_compile.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
+#include "pipeline/dxmt9_shader_archive.hpp"
 #include "shader/dxmt9_draw_state.hpp"
 #include "shader/dxmt9_ffp_ir_lower.hpp"
 #include "shader/dxmt9_ffp_shaders.hpp"
@@ -2884,6 +2885,147 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
       dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages1, info, reloadedRef, hit1);
   check(bool(pso0Hit) && bool(pso1Hit), "post-compaction PSO compile failed");
   check(hit0 && hit1, "post-compaction base archive must hit both PSOs directly");
+  dxmt9::metal_async::releaseMetal4ArchiveDeltas(reloadedRef);
+  reloaded->reset();
+
+  // Regression test for Metal 4 drain-and-overwrite serializer semantics:
+  //  (a) Non-compacting multi-flush session (cold base -> milestone delta ->
+  //      shutdown delta) writes each delta flush to a distinct rolling slot so
+  //      base + milestone + shutdown PSOs ALL survive on reload, AND a repeated
+  //      flush with 0 new PSOs is a clean no-op without "Nothing to serialize".
+  //  (b) Compacting session (`Archive` with 4 populated deltas) defers
+  //      mid-session milestone saves in `Archive::notePresent()` so shutdown
+  //      compaction promotes ALL session PSOs atomically into `base` without
+  //      mid-session buffer truncation.
+  {
+    const std::string mPath = std::string(tmpDir) + "/multi_flush.metallib-archive";
+    const auto stages2 = makeStageFn(2u);
+    const auto stages3 = makeStageFn(3u);
+    const auto stages4 = makeStageFn(4u);
+
+    // (a) Cold base flush (3 PSOs so baseBytes > 2 single-PSO deltas and
+    //     compaction stays OFF) -> milestone delta 0 -> shutdown delta 1 ->
+    //     zero-new no-op.
+    bool hTmp = false;
+    const auto stages2b = makeStageFn(20u);
+    const auto stages2c = makeStageFn(21u);
+    auto pso2 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages2, info, {}, hTmp);
+    auto pso2b = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages2b, info, {}, hTmp);
+    auto pso2c = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages2c, info, {}, hTmp);
+    check(bool(pso2) && bool(pso2b) && bool(pso2c), "multi-flush base PSO compile failed");
+    auto ser0 = dxmt9::metal_async::serializeMetal4Archive(wmtDev, mPath, /*writeDelta=*/false);
+    check(ser0.has_value(), "multi-flush base serialize failed");
+
+    auto pso3 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages3, info, {}, hTmp);
+    check(bool(pso3), "multi-flush milestone PSO compile failed");
+    auto ser1 = dxmt9::metal_async::serializeMetal4Archive(wmtDev, mPath, /*writeDelta=*/true);
+    check(ser1.has_value(), "multi-flush first delta serialize failed");
+
+    auto pso4 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages4, info, {}, hTmp);
+    check(bool(pso4), "multi-flush shutdown PSO compile failed");
+    auto ser2 = dxmt9::metal_async::serializeMetal4Archive(wmtDev, mPath, /*writeDelta=*/true);
+    check(ser2.has_value(), "multi-flush second delta serialize failed");
+
+    // Zero new PSOs compiled -> repeated flush must succeed as no-op!
+    auto serNoop = dxmt9::metal_async::serializeMetal4Archive(wmtDev, mPath, /*writeDelta=*/true);
+    check(serNoop.has_value(),
+          "zero-new-PSO repeated flush failed: " + (serNoop ? "" : serNoop.error()));
+
+    // Verify both distinct delta slots exist and EACH retains its own PSO
+    // without overwriting the earlier milestone flush!
+    const std::string delta0Path = mPath + ".delta.0";
+    const std::string delta1Path = mPath + ".delta.1";
+    check(::access(delta0Path.c_str(), F_OK) == 0 && ::access(delta1Path.c_str(), F_OK) == 0,
+          "multi-flush session must write distinct rolling delta slots (.delta.0 and .delta.1)");
+    auto d0Arc = dxmt9::metal_async::loadMetal4Archive(wmtDev, delta0Path);
+    auto d1Arc = dxmt9::metal_async::loadMetal4Archive(wmtDev, delta1Path);
+    check(d0Arc.has_value() && bool(*d0Arc) && d1Arc.has_value() && bool(*d1Arc),
+          "load individual multi-flush delta archives failed");
+    bool hit3InD0 = false;
+    bool hit4InD1 = false;
+    auto pso3D0 = dxmt9::metal_async::compileRenderPipelineSync(
+        wmtDev, stages3, info, dxmt9::metal_base::MtlArchiveRef{d0Arc->handle}, hit3InD0);
+    auto pso4D1 = dxmt9::metal_async::compileRenderPipelineSync(
+        wmtDev, stages4, info, dxmt9::metal_base::MtlArchiveRef{d1Arc->handle}, hit4InD1);
+    check(bool(pso3D0) && bool(pso4D1) && hit3InD0 && hit4InD1,
+          "distinct delta slots must retain milestone PSO3 in .delta.0 and shutdown PSO4 in "
+          ".delta.1 (hit3=" +
+              std::to_string(hit3InD0 ? 1 : 0) + " hit4=" + std::to_string(hit4InD1 ? 1 : 0) + ")");
+    d0Arc->reset();
+    d1Arc->reset();
+
+    // Load mPath + deltas -> lookup all 3 PSOs (even if compaction triggers due to
+    // tiny base size vs 2 delta headers) -> promote -> reload single base -> all 3 hit!
+    auto reloadedMulti = dxmt9::metal_async::loadMetal4Archive(wmtDev, mPath);
+    check(reloadedMulti.has_value() && bool(*reloadedMulti), "reload multi-flush archive failed");
+    const dxmt9::metal_base::MtlArchiveRef multiRef{reloadedMulti->handle};
+    bool hit2 = false;
+    bool hit3 = false;
+    bool hit4 = false;
+    auto pso2Hit =
+        dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages2, info, multiRef, hit2);
+    auto pso3Hit =
+        dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages3, info, multiRef, hit3);
+    auto pso4Hit =
+        dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages4, info, multiRef, hit4);
+    check(bool(pso2Hit) && bool(pso3Hit) && bool(pso4Hit), "multi-flush reload lookup failed");
+    dxmt9::metal_async::releaseMetal4ArchiveDeltas(multiRef);
+    reloadedMulti->reset();
+
+    // (b) Compacting Archive session: mid-session `notePresent()` must NOT
+    //     drain the serializer buffer so shutdown compaction preserves all PSOs.
+    const std::string cPath = std::string(tmpDir) + "/archive_obj_compact.metallib-archive";
+    {
+      NSError* cpErr = nil;
+      check([[NSFileManager defaultManager]
+                copyItemAtPath:[NSString stringWithUTF8String:mPath.c_str()]
+                        toPath:[NSString stringWithUTF8String:cPath.c_str()]
+                         error:&cpErr] == YES,
+            "failed to seed compacting Archive base");
+      for (u32 slot = 0u; slot < dxmt9::archive_prewarm::kMaxDeltaArchiveSlots; ++slot) {
+        const std::string dst = cPath + ".delta." + std::to_string(slot);
+        check([[NSFileManager defaultManager]
+                  copyItemAtPath:[NSString stringWithUTF8String:mPath.c_str()]
+                          toPath:[NSString stringWithUTF8String:dst.c_str()]
+                           error:&cpErr] == YES,
+              "failed to populate compacting Archive delta slot");
+      }
+    }
+    const auto stages5 = makeStageFn(5u);
+    const auto stages6 = makeStageFn(6u);
+    {
+      dxmt9::shaders::Archive arc(wmtDev, cPath);
+      const auto arcRef = arc.reference();
+      check(bool(arcRef) && dxmt9::metal_async::isMetal4ArchiveCompactionActive(arcRef),
+            "Archive with 4 deltas must activate compaction");
+      auto p5 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages5, info, arcRef, hTmp);
+      check(bool(p5), "compacting Archive pso5 compile failed");
+      // Drive enough presents to normally trigger milestone saves; compaction
+      // must defer them so pso5 stays buffered alongside pso6!
+      for (u32 f = 0u; f < 300u; ++f) {
+        arc.notePresent();
+      }
+      auto p6 = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages6, info, arcRef, hTmp);
+      check(bool(p6), "compacting Archive pso6 compile failed");
+      // Explicit promote (test only compiled 2 PSOs, below production's 64-PSO
+      // coverage guard, so verify serializer still holds BOTH pso5 and pso6!).
+      auto serAll = dxmt9::metal_async::serializeMetal4Archive(wmtDev, cPath, /*writeDelta=*/false);
+      check(serAll.has_value(),
+            "compacting Archive base promotion failed: " + (serAll ? "" : serAll.error()));
+    }
+    auto reloadedC = dxmt9::metal_async::loadMetal4Archive(wmtDev, cPath);
+    check(reloadedC.has_value() && bool(*reloadedC), "reload compacting Archive base failed");
+    const dxmt9::metal_base::MtlArchiveRef cRef{reloadedC->handle};
+    bool hit5 = false;
+    bool hit6 = false;
+    auto pso5Hit = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages5, info, cRef, hit5);
+    auto pso6Hit = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, stages6, info, cRef, hit6);
+    check(bool(pso5Hit) && bool(pso6Hit) && hit5 && hit6,
+          "compacting Archive must retain BOTH pre-present and post-present PSOs (hit5=" +
+              std::to_string(hit5 ? 1 : 0) + " hit6=" + std::to_string(hit6 ? 1 : 0) + ")");
+    dxmt9::metal_async::releaseMetal4ArchiveDeltas(cRef);
+    reloadedC->reset();
+  }
 
   // Also verify with a brand-new MTL4Compiler + MTL4PipelineDataSetSerializer (simulating a
   // fresh process!) whether lookupArchives hits are captured by the serializer.

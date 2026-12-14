@@ -49,10 +49,8 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
                                    direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
                                    std::uint64_t* outPresentOrdinal = nullptr) noexcept;
 
-std::int32_t commitDirectWireSharedCommandSlot(
-    D9CDevice* device, std::uint32_t slotIndex, std::uint32_t wireBytes,
-    const D9CCommandChunkProducerIdentity& producerIdentity, direct_wire::DirectEncodeQueue& queue,
-    bool waitIfFull, bool deferredSectionValidation,
+std::int32_t ringDirectWireSharedCommandDoorbell(
+    D9CDevice* device, std::uint32_t mode, direct_wire::DirectEncodeQueue& queue,
     std::uint64_t* outPresentOrdinal = nullptr) noexcept;
 
 // Encode-worker-only consumer for SharedCommandRing. Never call from PE

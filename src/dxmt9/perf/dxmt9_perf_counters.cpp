@@ -164,14 +164,6 @@ void add(std::atomic<std::uint64_t>& counter, std::uint64_t value = 1) {
   counter.fetch_add(value, std::memory_order_relaxed);
 }
 
-// Call only after one outer enabled() decision. Diagnostic batch recorders use
-// this to avoid repeating the runtime gate and issuing zero-valued atomics.
-void addEnabledNonZero(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
-  if (value != 0) {
-    counter.fetch_add(value, std::memory_order_relaxed);
-  }
-}
-
 void updateMax(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
   if (!enabled()) {
     return;
@@ -610,81 +602,6 @@ void countDrawCall(std::uint32_t primitiveType, std::uint32_t primitiveCount,
   add(counters().drawUpIndexBytes, static_cast<std::uint64_t>(userIndexBytes));
 }
 
-void countBaseStateBind(std::uint32_t textureBinds, std::uint32_t samplerBinds,
-                        std::uint32_t vertexBufferBinds, std::uint32_t indexBufferBinds,
-                        std::uint32_t uniformBufferBinds, std::uint32_t pipelineBinds,
-                        std::uint32_t depthStateBinds, std::uint32_t viewportBinds,
-                        std::uint32_t scissorBinds, std::uint32_t rasterizerBinds) {
-  if (!enabled()) return;
-  auto& c = counters();
-  addEnabledNonZero(c.bindTexture, textureBinds);
-  addEnabledNonZero(c.bindSampler, samplerBinds);
-  addEnabledNonZero(c.bindVertexBuffer, vertexBufferBinds);
-  addEnabledNonZero(c.bindIndexBuffer, indexBufferBinds);
-  addEnabledNonZero(c.bindUniformBuffer, uniformBufferBinds);
-  addEnabledNonZero(c.bindPipeline, pipelineBinds);
-  addEnabledNonZero(c.bindDepthState, depthStateBinds);
-  addEnabledNonZero(c.bindViewport, viewportBinds);
-  addEnabledNonZero(c.bindScissor, scissorBinds);
-  addEnabledNonZero(c.bindRasterizer, rasterizerBinds);
-}
-
-void countBaseStateBindSkip(std::uint32_t textureBinds, std::uint32_t samplerBinds) {
-  if (!enabled()) return;
-  auto& c = counters();
-  addEnabledNonZero(c.bindTextureSkipped, textureBinds);
-  addEnabledNonZero(c.bindSamplerSkipped, samplerBinds);
-}
-
-void countBaseStateBindSkipExtended(std::uint32_t vertexBufferBinds, std::uint32_t indexBufferBinds,
-                                    std::uint32_t pipelineBinds, std::uint32_t depthStateBinds,
-                                    std::uint32_t viewportBinds, std::uint32_t scissorBinds,
-                                    std::uint32_t rasterizerBinds) {
-  if (!enabled()) return;
-  auto& c = counters();
-  addEnabledNonZero(c.bindVertexBufferSkipped, vertexBufferBinds);
-  addEnabledNonZero(c.bindIndexBufferSkipped, indexBufferBinds);
-  addEnabledNonZero(c.bindPipelineSkipped, pipelineBinds);
-  addEnabledNonZero(c.bindDepthStateSkipped, depthStateBinds);
-  addEnabledNonZero(c.bindViewportSkipped, viewportBinds);
-  addEnabledNonZero(c.bindScissorSkipped, scissorBinds);
-  addEnabledNonZero(c.bindRasterizerSkipped, rasterizerBinds);
-}
-void countDrawGeometryDiagnostics(bool fixedFunctionPath, bool indexed, bool index32, bool direct,
-                                  bool up, bool expanded, bool nonZeroBaseVertex,
-                                  bool nonZeroStartIndex, bool nonZeroStream0Offset,
-                                  std::uint32_t stream0Stride, std::uint64_t vertexDeclHash) {
-  if (!enabled()) {
-    return;
-  }
-  auto& c = counters();
-  add(c.drawGeometrySamples);
-  add(fixedFunctionPath ? c.drawGeometryFfp : c.drawGeometryVs);
-  if (indexed) {
-    add(c.drawGeometryIndexed);
-    add(index32 ? c.drawGeometryIndex32 : c.drawGeometryIndex16);
-  }
-  if (direct) {
-    add(c.drawGeometryDirect);
-  }
-  if (up) {
-    add(c.drawGeometryUp);
-  }
-  if (expanded) {
-    add(c.drawGeometryExpanded);
-  }
-  if (nonZeroBaseVertex) {
-    add(c.drawGeometryNonZeroBaseVertex);
-  }
-  if (nonZeroStartIndex) {
-    add(c.drawGeometryNonZeroStartIndex);
-  }
-  if (nonZeroStream0Offset) {
-    add(c.drawGeometryNonZeroStream0Offset);
-  }
-  store(c.drawGeometryLastStream0Stride, stream0Stride);
-  store(c.drawGeometryLastVertexDeclHash, vertexDeclHash);
-}
 void countGpuCommandBufferTime(std::uint64_t nanoseconds) {
   add(counters().gpuCommandBufferTimeNs, nanoseconds);
   add(counters().gpuCommandBufferTimeSamples);

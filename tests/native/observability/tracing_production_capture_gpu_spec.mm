@@ -193,8 +193,7 @@ struct Fixture {
                              producerSeq + 1u};
     __atomic_store_n(&meta.state, 1u, __ATOMIC_RELEASE);
     __atomic_store_n(&header->producerSeq, producerSeq + 1u, __ATOMIC_SEQ_CST);
-    check(dxmt9c_device_commit_shared_command_slot(device, D9C_SHARED_COMMAND_RING_DOORBELL, 0u,
-                                                   &meta.producerIdentity) == 0,
+    check(dxmt9c_device_ring_doorbell(device, D9C_SHARED_COMMAND_RING_DOORBELL_WAKE) == 0,
           "doorbell published production shared command slot");
     check(d3d9::drainDirectQueue(device, "perfetto-production-capture"),
           "production shared ring ingress and encode drained");

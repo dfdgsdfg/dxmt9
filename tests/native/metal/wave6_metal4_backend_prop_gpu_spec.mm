@@ -1447,9 +1447,11 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
 
   // 5) MTL4CounterHeap stage-boundary tracing API smoke check (safe no-op when disabled).
   {
-    tracing::record_gpu_stage_boundary_sample(1u, 42u, 7u, 1u, 1000u, 2000u, true);
-    tracing::record_gpu_stage_boundary_sample(1u, 42u, 7u, 1u, 2000u, 1000u, true);
-    tracing::record_gpu_stage_boundary_sample(1u, 42u, 7u, 1u, 1000u, 2000u, false);
+    const trace::gpu::Calibration cal =
+        trace::gpu::commandBufferHostTimeCalibration(1u, 100u, 10000u, 2u);
+    tracing::record_gpu_stage_boundary_sample(0u, 1u, 42u, 7u, 1u, 1u, 1000u, 2000u, true, cal);
+    tracing::record_gpu_stage_boundary_sample(0u, 1u, 42u, 7u, 2u, 1u, 2000u, 1000u, true, cal);
+    tracing::record_gpu_stage_boundary_sample(0u, 1u, 42u, 7u, 3u, 1u, 1000u, 2000u, false, cal);
   }
 
   std::printf("PASS: wave6-suite11-phase1-commit-opts-pool-tiny-uma-paged-arena-and-spsc-queue\n");

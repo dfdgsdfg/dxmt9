@@ -104,8 +104,8 @@ normal_models=(
 
 expected_normal_count=90
 expected_progress_count=4
-expected_counterexample_count=234
-expected_cfg_count=328
+expected_counterexample_count=235
+expected_cfg_count=329
 progress_configs=(
   TracingGpuRetirement.progress
   TracingSessionLifecycle.progress
@@ -378,6 +378,7 @@ counterexample_models=(
   "SharedUploadRingConsumerTracker|.read-noted-before-pending.counterexample|Invariant NeverOvertakeInFlightDeferred is violated"
   "ArchiveCompactionSafety|.non-atomic-write.counterexample|Invariant NoCorruptReaderObservation is violated"
   "ArchiveCompactionSafety|.short-session-truncation.counterexample|Invariant NoShortSessionBaseTruncation is violated"
+  "ArchiveCompactionSafety|.milestone-drops-prior-flush.counterexample|Invariant CompactedBaseRetainsAllSessionPipelines is violated"
   "TrackCMemoryAndPassClosure|.multi-mip-single-fence.counterexample|Invariant NoMultiMipConsumerRace is violated"
   "TrackCMemoryAndPassClosure|.record-only-heap-flag.counterexample|Invariant NoHeapMemberLeak is violated"
   "TrackCMemoryAndPassClosure|.stale-retire-gate.counterexample|Invariant NoMissedHeapRetire is violated"

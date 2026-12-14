@@ -64,9 +64,6 @@ public:
   // CommandQueue on test paths where no Metal device is available.
   virtual CommandQueue& queue() = 0;
 
-  virtual direct_wire::ExecutionLane executionLane() const noexcept {
-    return direct_wire::ExecutionLane::DirectWireEncode;
-  }
   virtual direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept { return nullptr; }
   virtual bool drainDirectEncodeQueue() { return true; }
   virtual void retainDeviceLivedOwner(std::shared_ptr<void>) {}

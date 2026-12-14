@@ -640,7 +640,7 @@ bool prepareSharedUploadRingChunkBatchForIngress(
     return false;
   }
   const auto& ring = device->sharedUploadRing;
-  const auto upper = device->dev().upperDevice();
+  const auto& upper = device->dev().upperDevice();
   if (!upper) return false;
   try {
     const std::size_t nRecs = records.size();
@@ -812,7 +812,7 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
     if (ingestHr != dxmt9::core::D3D_OK) return ingestHr;
   }
   const auto& ring = device->sharedUploadRing;
-  const auto upper = device->dev().upperDevice();
+  const auto& upper = device->dev().upperDevice();
   if (!upper) {
     return dxmt9::core::D3DERR_INVALIDCALL;
   }

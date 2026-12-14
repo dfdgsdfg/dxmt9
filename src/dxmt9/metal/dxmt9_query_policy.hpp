@@ -14,10 +14,4 @@ inline bool asynchronousFencesEnabled() noexcept {
   static const bool enabled = util::getenvFlagDefault("DXMT9_ASYNC_QUERY_FENCES", true);
   return enabled;
 }
-// Requires the successful-initializer tracker, not the signal-only reference.
-// Experimental until observer-OFF wild qualification; never bypass S_OK.
-inline bool coveredPendingEnabled() noexcept {
-  static const bool enabled = util::getenvFlag("DXMT9_QUERY_COVERED_PENDING");
-  return enabled && asynchronousFencesEnabled();
-}
 }  // namespace dxmt9::query

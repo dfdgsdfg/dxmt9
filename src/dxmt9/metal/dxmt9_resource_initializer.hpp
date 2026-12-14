@@ -81,9 +81,6 @@ public:
   bool hasPendingUploadsAcquire() const noexcept {
     return hasPendingUploads_.load(std::memory_order_acquire);
   }
-  // Query owns a prefix of this separate submission stream as well as the
-  // ordinary queue. Callers hold CommandQueue::mutex_; no completion wait.
-  std::optional<std::uint64_t> publishQueryPrefixUnlocked();
   struct QueryProgress {
     std::uint64_t published = 0, completed = 0;
     bool failed = false;

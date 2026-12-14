@@ -699,7 +699,7 @@ void testSuite4UploadRingAndMirrorDedup() {
 
   // 4B. Persistent texUploadRing_ inline upload: A8R8G8B8 + X8R8G8B8 + DXT1 mip chain
   MetalDirectBackendOps ops(q);
-  ops.beginChunk(1u, false, false);
+  ops.beginChunk(1u, false);
   auto uploadInline = [&](core::Format fmt, std::uint32_t w, std::uint32_t h, std::uint32_t lvl,
                           std::uint32_t pitch, std::span<const std::uint8_t> bytes) {
     core::TextureDesc td{};

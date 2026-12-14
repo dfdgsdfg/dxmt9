@@ -266,7 +266,7 @@ BridgeClass classifyBridgeClass(unsigned int code) {
       return BridgeClass::State;
 
     case BridgeOpcode::dxmt9c_device_commit_chunk:
-    case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
+    case BridgeOpcode::dxmt9c_device_ring_doorbell:
       return BridgeClass::Draw;
 
     case BridgeOpcode::dxmt9c_device_update_surface:
@@ -367,7 +367,7 @@ bool classifyBridgeDetail(unsigned int code, BridgeDetail& detail) {
   using dxmt9::bridge::BridgeOpcode;
   switch (static_cast<BridgeOpcode>(code)) {
     case BridgeOpcode::dxmt9c_device_commit_chunk:
-    case BridgeOpcode::dxmt9c_device_commit_shared_command_slot:
+    case BridgeOpcode::dxmt9c_device_ring_doorbell:
       detail = BridgeDetail::CommitChunk;
       return true;
     case BridgeOpcode::dxmt9c_device_present:

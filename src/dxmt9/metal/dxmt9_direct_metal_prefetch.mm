@@ -24,7 +24,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <mutex>
 
 namespace dxmt9::direct_wire {
 
@@ -1444,10 +1443,6 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           source.halfSampleSafeMask = key.halfSampleSafeMask;
           source.fragmentlessDepthOnly = key.fragmentlessDepthOnly;
           source.multisampleMaskActive = key.multisampleMaskActive;
-          if (activeFusedSubpassActive_) {
-            source.fusedTileInputSamplers = key.fusedTileInputSamplers;
-            source.fusedTileLogicalSlots = key.fusedTileLogicalSlots;
-          }
           auto& archive = queue_.shaderArchive();
           auto dev = metal_base::MtlDeviceHandle(queue_.device());
           if (cache.prefetchDrawPipeline(dev, key, std::move(source), &archive.reference())) {

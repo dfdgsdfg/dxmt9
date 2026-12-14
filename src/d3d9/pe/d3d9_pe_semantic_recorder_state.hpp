@@ -321,9 +321,7 @@ struct PeProductionSemanticRecorderState {
         __atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) == 0u) {
       const std::uint64_t prod = __atomic_load_n(&hdr->producerSeq, __ATOMIC_ACQUIRE);
       if (__atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) < prod) {
-        const D9CCommandChunkProducerIdentity dummyId{};
-        (void)dxmt9c_device_commit_shared_command_slot(dev, D9C_SHARED_COMMAND_RING_DOORBELL, 1u,
-                                                       &dummyId);
+        (void)dxmt9c_device_ring_doorbell(dev, D9C_SHARED_COMMAND_RING_DOORBELL_SYNC);
       }
     }
     std::deque<PeDeferredUnixReleaseEntry> all;

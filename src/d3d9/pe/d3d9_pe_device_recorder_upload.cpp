@@ -123,9 +123,7 @@ bool D3D9DeviceImpl::RequestSharedRingFlushForChild() noexcept {
     }
   }
   if (advanced && __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_SEQ_CST) != 0u) {
-    const D9CCommandChunkProducerIdentity dummyId{};
-    (void)dxmt9c_device_commit_shared_command_slot(dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 0u,
-                                                   &dummyId);
+    (void)dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_WAKE);
   }
   return true;
 }

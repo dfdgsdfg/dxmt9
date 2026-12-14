@@ -14,5 +14,5 @@ Companions: [requirements.md](requirements.md), [spec.md](spec.md), [Backend gap
 | Area | Status | Missing work / ongoing obligations | Requirements |
 |---|---|---|---|
 | Multi-title wild Metal 4 qualification | partial | Expand wild multi-title Metal 4 qualification across 3DMark05/06 and SFIV (currently verified under `MTL_DEBUG_LAYER=1` native suite & CoP). | `R-BACK-47.1`–`47.3`, `47.7`–`47.8` |
-| Lock hierarchy & zero-alloc encoder invariants | ongoing | Maintain TLA+ binding (`328/328` configs) and lock/zero-alloc invariants on future encoder changes. | `R-BACK-47.4`–`47.5` |
+| Lock hierarchy & zero-alloc encoder invariants | ongoing | Maintain TLA+ binding (`329/329` configs) and lock/zero-alloc invariants on future encoder changes. | `R-BACK-47.4`–`47.5` |
 | Archive compaction stress coverage | ongoing | Keep concurrency stress and `ArchiveCompactionSafety.tla` coverage aligned on future archive-format changes. | `R-BACK-47.6`, `47.9` |

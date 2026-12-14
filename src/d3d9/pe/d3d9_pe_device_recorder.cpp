@@ -774,15 +774,12 @@ HRESULT D3D9DeviceImpl::commitPendingCommandChunk(
                                   ringFailStop || hasReadback ||
                                   (!hasPresent && !reasonCanSkipCommandRingDoorbell(commitReason));
     if (needSyncDoorbell) {
-      bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
-          dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 1u, &chunk.producerIdentity));
+      bridgeHr = hr32(dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_SYNC));
     } else if (hasPresent && !presentWithinLatency) {
-      bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
-          dev_, D9C_SHARED_COMMAND_RING_DOORBELL, D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT,
-          &chunk.producerIdentity));
+      bridgeHr =
+          hr32(dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_PACE_PRESENT));
     } else if (workerSleeping) {
-      bridgeHr = hr32(dxmt9c_device_commit_shared_command_slot(
-          dev_, D9C_SHARED_COMMAND_RING_DOORBELL, 0u, &chunk.producerIdentity));
+      bridgeHr = hr32(dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_WAKE));
     } else {
       bridgeHr = S_OK;
     }
@@ -1026,9 +1023,7 @@ HRESULT D3D9DeviceImpl::flushPendingCommandChunk(PeRecorderFlushReason reason,
           if (sr->sharedCommandRingSeqToken >
                   __atomic_load_n(&hdr->consumerSeq, __ATOMIC_ACQUIRE) ||
               __atomic_load_n(&hdr->consumerSleeping, __ATOMIC_ACQUIRE) != 0u) {
-            const D9CCommandChunkProducerIdentity dummyId{};
-            (void)dxmt9c_device_commit_shared_command_slot(dev_, D9C_SHARED_COMMAND_RING_DOORBELL,
-                                                           0u, &dummyId);
+            (void)dxmt9c_device_ring_doorbell(dev_, D9C_SHARED_COMMAND_RING_DOORBELL_WAKE);
           }
           for (std::uint32_t spin = 0u;
                __atomic_load_n(&hdr->slots[idx].state, __ATOMIC_ACQUIRE) != 0u &&
@@ -1259,11 +1254,8 @@ HRESULT D3D9DeviceImpl::appendSetConstRecord(uint32_t recordType, UINT start, UI
       D9CCommandChunkWireSetConst{.startRegister = start, .registerCount = count},
       std::span<const std::byte>(reinterpret_cast<const std::byte*>(data), payloadBytes));
 
-  // The stable header+payload estimate keeps the prior capacity-precheck
-  // behavior, so chunk seal cadence is unchanged. Both guards above are
-  // untouched, which is why flushConstShadow's DXMT9_SPLIT_SPARSE_CONST_
-  // RECORDS diagnostic path and its telemetry need no changes: this is
-  // the single emitter behind all six VS/PS constant kinds.
+  // Single emitter behind all six VS/PS constant kinds; keeps chunk seal
+  // cadence aligned with the header+payload estimate.
   return appendRecord(recordType, kStableSetConstCadenceBytes + payloadBytes);
 }
 
