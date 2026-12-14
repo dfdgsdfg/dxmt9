@@ -1,7 +1,5 @@
 #pragma once
 
-#include "config/config.hpp"
-
 #include <algorithm>
 #include <condition_variable>
 #include <cstddef>
@@ -49,21 +47,13 @@ enum class SchedulerKeyState : std::uint8_t {
 };
 
 inline std::size_t resolveCompileWorkerCount() noexcept {
-  std::size_t workers =
-      static_cast<std::size_t>(dxmt9::util::getenvU64("DXMT9_PSO_COMPILE_THREADS").value_or(0ull));
-  if (workers == 0u) {
-    const auto hw = std::thread::hardware_concurrency();
-    workers = hw == 0u ? 2u : std::min<std::size_t>(4u, std::max<std::size_t>(2u, hw / 2u));
-  }
+  const auto hw = std::thread::hardware_concurrency();
+  const std::size_t workers =
+      hw == 0u ? 2u : std::min<std::size_t>(4u, std::max<std::size_t>(2u, hw / 2u));
   return std::clamp<std::size_t>(workers, 1u, 8u);
 }
 
-inline std::size_t resolvePrefetchCapFromEnv(std::size_t defaultCap = 16u) noexcept {
-  if (const auto parsed = dxmt9::util::getenvU64("DXMT9_PSO_PREFETCH_CAP")) {
-    return static_cast<std::size_t>(*parsed);
-  }
-  return defaultCap;
-}
+inline constexpr std::size_t kDefaultMaxPendingPrefetch = 16u;
 
 // Deterministic priority-separated single-flight state machine matching
 // specs/verification/tla/AsyncPsoPrefetch.tla.
@@ -219,7 +209,7 @@ template <typename Result>
 class PriorityCompileQueue {
 public:
   explicit PriorityCompileQueue(std::size_t workerCountOverride = 0u,
-                                std::size_t maxPendingPrefetch = resolvePrefetchCapFromEnv())
+                                std::size_t maxPendingPrefetch = kDefaultMaxPendingPrefetch)
       : maxPendingPrefetch_(maxPendingPrefetch) {
     const std::size_t workers = workerCountOverride != 0u
                                     ? std::clamp<std::size_t>(workerCountOverride, 1u, 8u)

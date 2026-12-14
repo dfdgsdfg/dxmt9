@@ -1,18 +1,7 @@
 #include "dxmt9_debug_trace.hpp"
 #include "config/config.hpp"
 
-#include <cstdlib>
-
 namespace dxmt9::debug {
-
-namespace {
-
-u64 traceTextureHandle() {
-  static const u64 handle = util::getenvU64Auto("DXMT9_TRACE_TEXTURE_HANDLE").value_or(0ull);
-  return handle;
-}
-
-}  // namespace
 
 bool forceVisibleDraw() {
   static const bool v = util::getenvFlag("DXMT9_DEBUG_FORCE_VISIBLE");
@@ -52,16 +41,6 @@ bool disableFog() {
 bool forceTextureWhite() {
   static const bool v = util::getenvFlag("DXMT9_FORCE_TEXTURE_WHITE");
   return v;
-}
-
-bool forceSampledDepthWhite() {
-  static const bool v = util::getenvFlag("DXMT9_FORCE_SAMPLED_DEPTH_WHITE");
-  return v;
-}
-
-bool shouldTraceTexture(core::Handle handle) {
-  const u64 wanted = traceTextureHandle();
-  return wanted != 0ull && handle.value == wanted;
 }
 
 }  // namespace dxmt9::debug

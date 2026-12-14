@@ -1052,9 +1052,6 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     }
     return ", bias(samplerLodBias.bias[" + std::to_string(stage) + "])";
   };
-  const bool debugFfpUv = util::getenvFlag("DXMT9_DEBUG_FFP_UV");
-  const bool debugFfpTexture = util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE");
-  const bool debugFfpAlpha = util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA");
   const bool fcEnabled = context.useFunctionConstants;
   const bool fcFogEligible =
       fcEnabled && key.fogMode != FogMode::None && shaders::vsoutEmitFogFactor(context.vsOutLayout);
@@ -1224,46 +1221,6 @@ std::string makeFfpPixelSource(const FfpPixelKey& key,
     return sample;
   };
   if (hasEnabledStages) {
-    if (debugFfpUv) {
-      if (key.pointSpriteEnable) {
-        emitFfpReturnOut("float4(dxmt9_pointCoord.x, dxmt9_pointCoord.y, 0.0, 1.0)");
-      } else {
-        emitFfpReturnOut(
-            "float4(fract(dxmt9_select_texcoord(in, 0u).x), "
-            "fract(dxmt9_select_texcoord(in, 0u).y), 0.0, 1.0)");
-      }
-      out << "}\n";
-      out << "// ffp pixel hash " << key.hash << "\n";
-      return out.str();
-    }
-    if (debugFfpTexture && hasTextureParams) {
-      const size_t stage = sampledStages.front();
-      // FFP texcoord routing: the FFP vertex shader has already resolved
-      // TSS_TEXCOORDINDEX *and* applied the per-stage texture-transform
-      // matrix into `out.texcoord<stage>` (see `makeFfpVertexSource`).
-      // The fragment shader samples stage N at `in.texcoord<stage>` --
-      // routing by `stages[stage].texCoordIndex` here would silently
-      // bypass the matrix whenever TCI != stage (Wine `test_texcoordindex`
-      // + a TEXTURE0 transform). conf-d3d9-intent-probe regression coverage:
-      // `texcoord-index-matrix`.
-      const u32 coordIndex = static_cast<u32>(stage);
-      emitFfpReturnOut(sampleExpr(stage, sampleCoord(coordIndex)));
-      out << "}\n";
-      out << "// ffp pixel hash " << key.hash << "\n";
-      return out.str();
-    }
-    if (debugFfpAlpha && hasTextureParams) {
-      const size_t stage = sampledStages.front();
-      // Same per-stage routing as the debugFfpTexture branch above:
-      // the FFP VS already wrote the transformed coord into
-      // `out.texcoord<stage>`.
-      const u32 coordIndex = static_cast<u32>(stage);
-      out << "  float alpha = " << sampleExpr(stage, sampleCoord(coordIndex)) << ".a;\n";
-      emitFfpReturnOut("float4(alpha, alpha, alpha, 1.0)");
-      out << "}\n";
-      out << "// ffp pixel hash " << key.hash << "\n";
-      return out.str();
-    }
     for (size_t stage = 0; stage < kMaxTextureStages; ++stage) {
       const auto& stageKey = key.stages[stage];
       if (stageKey.colorOp == static_cast<u32>(TextureOp::Disable)) {

@@ -1,9 +1,9 @@
 # dxmt9 Environment Variables — Encoder / state debug
 
 Part of the [`environment_variables.rules.md`](environment_variables.rules.md)
-index (force-state knobs for triaging, shader/argbuf routing, and deferred CB
-batching bounds). A flag is "set" when its value is a non-empty string that is
-not `0`, unless documented otherwise. See the index for global notes, and
+index (force-state knobs for triaging and shader/argbuf routing). A flag is
+"set" when its value is a non-empty string that is not `0`, unless documented
+otherwise. See the index for global notes, and
 [GT1 probe workflow](../skills/gputrace/references/gt1-probes.md) for the
 probe-class → flag → `docs/performance/` mapping.
 
@@ -17,7 +17,6 @@ probe-class → flag → `docs/performance/` mapping.
 | `DXMT9_DEBUG_FORCE_PIXEL_V_FLIP` | Flip v-coordinate in pixel shader | `0` |
 | `DXMT9_DEBUG_FLIP_VERTEX_Y` | Flip y-coordinate in vertex shader | `0` |
 | `DXMT9_DEBUG_FRAGMENT_MODE` | Override fragment shader mode. `sanitize_nonfinite` preserves finite outputs and replaces only a non-finite final fragment color with magenta, making NaN/Inf contamination visible without short-circuiting the shader body | unset |
-| `DXMT9_DEBUG_FFP_ALPHA` / `DXMT9_DEBUG_FFP_TEXTURE` / `DXMT9_DEBUG_FFP_UV` | FFP pipeline debug toggles | `0` |
 | `DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE` | Skip shader archive load/save | `0` |
 | `DXMT9_SHADER_AIR_BACKEND` | Clean-room direct AIR `.metallib` shader backend (`R-CORE-SHADER-10.5`, default ON; set `0` to force MSL). Supports programmable SM1–SM3 & FFP VS/PS, function-constant specialization, direct VS/PS constant banks, Subpass Fusion `[[color(k)]]` tile inputs, `RawBufferPull` (`LoadVertexStream`), `StageIn` `UDEC3`, `depth2d`, `Fetch4`, `fragmentlessDepthOnly`, and `air.fma`/`air.invariant`, with automatic fail-closed MSL fallback for debug overrides or unsupported IR | `1` |
 | `DXMT9_DISABLE_ALPHA_TEST` | Disable alpha-test state and strip generated alpha-test `discard_fragment()` from FFP/translated fragment source; participates in the shader debug-env key. Correctness-invalid diagnostic for paired probes | `0` |
@@ -28,11 +27,4 @@ probe-class → flag → `docs/performance/` mapping.
 | `DXMT9_TRIM_UNUSED_VARYINGS_VS_HASHES` / `DXMT9_TRIM_UNUSED_VARYINGS_PS_HASHES` | Optional comma-separated VS/PS shader hash allowlists scoping `DXMT9_TRIM_UNUSED_VARYINGS` for visual bisection | unset |
 | `DXMT9_DISABLE_FOG` | Global fog-disable classifier: strips generated fog blend from FFP/translated fragment source and participates in the shader debug-env key | `0` |
 | `DXMT9_FORCE_TEXTURE_WHITE` | Global texture classifier: replace fragment texture samples with white | `0` |
-| `DXMT9_FORCE_SAMPLED_DEPTH_WHITE` | Global sampled-depth classifier: replace only fragment samples from typed `DF16`/`DF24`/`INTZ` depth stages with white | `0` |
 | `DXMT9_LAYER_FRAMEBUFFER_ONLY` | Set `CAMetalLayer.framebufferOnly=true` (enabled by default). Set `0` to fall back to general drawable storage for non-D3D9 frameworks that read the presented drawable | `1` |
-| `DXMT9_VSYNC_OFF_FRAME_LATENCY` | Overrides the effective present-ordinal frame latency (`1..3`) used when `D3DPRESENT_INTERVAL_IMMEDIATE` is active and max frame latency is still at `core::kDefaultFrameLatency` | `3` |
-| `DXMT9_MAX_CHUNKS_PER_CB` | Maximum number of DirectWire command chunks coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
-| `DXMT9_MAX_PASSES_PER_CB` | Maximum number of opened Metal render passes coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `64` |
-| `DXMT9_EARLY_KICK_PASSES` | Optional mid-frame early command-buffer kick threshold in opened render passes (`0` = disabled) | `0` |
-| `DXMT9_MAX_IN_PASS_QUERIES_PER_CB` | Maximum number of in-pass occlusion queries coalesced into one deferred Metal command buffer before flushing (`>= 1`) | `256` |
-| `DXMT9_DEFERRED_CB_TIMEOUT_MS` | Idle timeout in milliseconds before flushing an open deferred Metal command buffer when the DirectWire encode queue is empty (`>= 1`). When unset, defaults to `3` ms idle and `8` ms while a render pass is open | `3` (idle) / `8` (open pass) |

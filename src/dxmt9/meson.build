@@ -104,7 +104,6 @@ dxmt9_runtime_srcs = files(
   'present/dxmt9_hud.mm',
   'present/dxmt9_presenter.mm',
   'present/dxmt9_presenter_macdrv.mm',
-  'perf/dxmt9_capture.cpp',
   'perf/dxmt9_debug_trace.cpp',
   'perf/dxmt9_perf_counters.cpp',
   'perf/dxmt9_perf_counters_output.cpp',

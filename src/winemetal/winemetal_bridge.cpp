@@ -119,8 +119,6 @@ struct BridgeState {
   bool trace_enabled = false;
 #if DXMT9_BRIDGE_PERF_COUNTERS
   bool record_perf = false;
-  bool trace_calls = false;
-  bool time_call = false;
 #endif
 };
 
@@ -504,60 +502,6 @@ void recordBridgePerf(unsigned int code, std::uint64_t nanoseconds) {
   if (code < static_cast<unsigned int>(dxmt9::bridge::BridgeOpcode::dxmt9c_bridge_op_count)) {
     addBridgePerf(counters.opcodes[code], nanoseconds);
   }
-
-  // DXMT9_BRIDGE_PERF_PERIODIC_COMMITS: emit the cumulative bridge-perf
-  // report every N commit_chunk crossings. The atexit report is lost when a
-  // benchmark is SIGKILLed at its timeout (3DMark05's post-scene hang policy),
-  // which previously made per-class crossing cost unmeasurable on GT2 — the
-  // same lesson as H231's presents-at-kill counter loss, in bridge form.
-  // Commit crossings are the trigger (not presents) because Present rides the
-  // chunk as a record in the hot path and never appears as a standalone
-  // present-class bridge call.
-  if (detail == BridgeDetail::CommitChunk) {
-    static const std::uint64_t cadence =
-        dxmt9::util::getenvU64("DXMT9_BRIDGE_PERF_PERIODIC_COMMITS").value_or(0ull);
-    if (cadence != 0) {
-      static std::atomic<std::uint64_t> commitCrossings{0};
-      const std::uint64_t seen = commitCrossings.fetch_add(1, std::memory_order_relaxed) + 1;
-      if (seen % cadence == 0) {
-        reportBridgePerfCounters();
-      }
-    }
-  }
-}
-
-std::uint64_t bridgeTraceCallLimit() {
-  static const std::uint64_t value =
-      dxmt9::util::getenvU64Auto("DXMT9_BRIDGE_TRACE_CALLS").value_or(0ull);
-  return value;
-}
-
-bool bridgeTraceCallsEnabled() {
-  return bridgeTraceCallLimit() != 0;
-}
-
-void traceBridgeCall(unsigned int code, void* args, NTSTATUS status, std::uint64_t nanoseconds) {
-  const std::uint64_t limit = bridgeTraceCallLimit();
-  if (!limit) {
-    return;
-  }
-
-  static std::atomic<std::uint64_t> sequence{0};
-  const std::uint64_t index = sequence.fetch_add(1, std::memory_order_relaxed);
-  if (index >= limit) {
-    return;
-  }
-
-  BridgeDetail detail = BridgeDetail::Count;
-  const bool hasDetail = classifyBridgeDetail(code, detail);
-  const BridgeClass klass = classifyBridgeClass(code);
-  std::fprintf(stderr,
-               "[dxmt9-bridge-call] index=%llu code=%u op=%s class=%s detail=%s "
-               "status=0x%08lx duration_ms=%.3f args=%p\n",
-               static_cast<unsigned long long>(index + 1), code,
-               dxmt9::bridge::bridgeOpcodeName(code), bridgeClassName(klass),
-               hasDetail ? bridgeDetailName(detail) : "", static_cast<unsigned long>(status),
-               static_cast<double>(nanoseconds) / 1000000.0, args);
 }
 #endif  // DXMT9_BRIDGE_PERF_COUNTERS
 
@@ -799,8 +743,6 @@ void initializeWinemetalUnixBridge() {
   state.trace_enabled = dxmt9::util::shouldLog(dxmt9::util::LogLevel::Trace);
 #if DXMT9_BRIDGE_PERF_COUNTERS
   state.record_perf = bridgePerfEnabledFlag();
-  state.trace_calls = bridgeTraceCallsEnabled();
-  state.time_call = state.record_perf || state.trace_calls;
 #endif
   initializeBridgeState(state);
 }
@@ -832,20 +774,15 @@ extern "C" NTSTATUS dxmt9_winemetal_unix_call(unsigned int code, void* args) {
                    reinterpret_cast<void*>(state.dispatcher));
   }
 #if DXMT9_BRIDGE_PERF_COUNTERS
-  const bool time_call = state.time_call;
+  const bool record_perf = state.record_perf;
   const auto start =
-      time_call ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+      record_perf ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
   const NTSTATUS call_status = state.dispatcher(state.handle, code, args);
-  if (time_call) [[unlikely]] {
+  if (record_perf) [[unlikely]] {
     const auto end = std::chrono::steady_clock::now();
     const auto nanoseconds = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
-    if (state.record_perf) {
-      recordBridgePerf(code, nanoseconds);
-    }
-    if (state.trace_calls) {
-      traceBridgeCall(code, args, call_status, nanoseconds);
-    }
+    recordBridgePerf(code, nanoseconds);
   }
 #else
   const NTSTATUS call_status = state.dispatcher(state.handle, code, args);

@@ -58,11 +58,6 @@ bool envFlagSet(const char* env) {
   return env && env[0] != '\0' && std::strcmp(env, "0") != 0;
 }
 
-bool layerDisplaySyncEnabled() {
-  static const bool value = util::getenvFlag("DXMT9_LAYER_DISPLAY_SYNC");
-  return value;
-}
-
 // DXMT9_DISABLE_VSYNC=1 forces every present to use
 // minimumPresentDuration=0 and CAMetalLayer.displaySyncEnabled=false,
 // regardless of the D3D9 PresentationInterval the app requested. This is
@@ -743,16 +738,6 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
   return result;
 }
 
-namespace {
-
-std::uint64_t forcedPresentTextureHandle() {
-  static const std::uint64_t value =
-      util::getenvU64Auto("DXMT9_FORCE_PRESENT_TEXTURE_HANDLE").value_or(0ull);
-  return value;
-}
-
-}  // namespace
-
 bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
                          metal4::Metal4LayerResidencyTarget* m4ctx, resources::Pool& pool,
                          Presenter* presenter, const core::SwapDesc& present,
@@ -773,12 +758,6 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
   if (!present.windowed) {
     perf::countPresentFullscreen();
   }
-  const std::uint64_t forcedTextureHandle = forcedPresentTextureHandle();
-  if (forcedTextureHandle != 0ull) {
-    if (auto* forced = pool.findTexture(forcedTextureHandle); forced && forced->texture) {
-      sourceTextureHandle = forced->texture.handle;
-    }
-  }
   const std::uint32_t sourceSampleCount =
       source->desc.multiSampleType == core::MultiSampleType::None
           ? 1u
@@ -797,7 +776,7 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
                            source->desc.format == core::Format::X8B8G8R8;
   const auto& cfg = util::runtimeConfig();
   const auto pacing = resolvePresentPacing(
-      present.interval, cfg.presentInterval, disableVsyncEnv(), layerDisplaySyncEnabled(),
+      present.interval, cfg.presentInterval, disableVsyncEnv(), /*forceDisplaySync=*/false,
       cfg.maxFrameRate, static_cast<util::FrameLimiterMode>(cfg.frameLimiterMode),
       presentRefreshHz());
   Presenter::EncodeParams params{};

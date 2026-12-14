@@ -26,14 +26,6 @@ namespace dxmt9 {
 namespace {
 std::atomic<std::uint64_t> nextQueueIdentity{1};
 
-std::uint32_t vsyncOffDefaultFrameLatency() noexcept {
-  static const std::uint32_t value = [] {
-    const auto parsed = util::getenvU32("DXMT9_VSYNC_OFF_FRAME_LATENCY");
-    if (!parsed || *parsed == 0u) return core::kDefaultFrameLatency;
-    return std::clamp(*parsed, 1u, 3u);
-  }();
-  return value;
-}
 std::string resolveInitialArchivePath(metal_base::MtlDeviceRef device, archive_prewarm::Mode mode) {
   std::string path = archive_prewarm::resolveArchivePath(device, mode);
   if (!path.empty() && util::runtimeConfig().clearShaderCache) {
@@ -157,11 +149,8 @@ query::Poll CommandQueue::pollQueryFence(const query::EndReceipt& receipt, bool 
   return query::classifyEnd(receipt, queryProgress());
 }
 void CommandQueue::waitPresentOrdinalBoundary(std::uint64_t ordinal, std::uint32_t latency,
-                                              std::uint32_t, bool displaySyncEnabled) {
-  const std::uint32_t effectiveLatency =
-      (!displaySyncEnabled && latency == core::kDefaultFrameLatency) ? vsyncOffDefaultFrameLatency()
-                                                                     : latency;
-  const auto target = presentOrdinalBoundaryTarget(ordinal, effectiveLatency);
+                                              std::uint32_t, bool /*displaySyncEnabled*/) {
+  const auto target = presentOrdinalBoundaryTarget(ordinal, latency);
   if (target == 0) return;
   std::unique_lock lock(completionMutex_);
   if (completedPresentOrdinal_ >= target || presentOrdinalAborted_ ||
@@ -522,30 +511,12 @@ void CommandQueue::runDirectWireEncodeLoop() {
   resources::BufferUseStampBatch markSnaps;
   std::uint64_t firstDeferredSeq = 0, lastDeferredSeq = 0;
   std::uint32_t chunksInOpenCb = 0, passesInOpenCb = 0, inPassQueriesInOpenCb = 0;
-  static const std::uint32_t kMaxChunksPerCb = []() -> std::uint32_t {
-    const auto val = dxmt9::util::getenvU32("DXMT9_MAX_CHUNKS_PER_CB");
-    return (val && *val >= 1u) ? *val : 64u;
-  }();
-  static const std::uint32_t kMaxPassesPerCb = []() -> std::uint32_t {
-    const auto val = dxmt9::util::getenvU32("DXMT9_MAX_PASSES_PER_CB");
-    return (val && *val >= 1u) ? *val : 64u;
-  }();
-  static const std::uint32_t kEarlyKickPasses = []() -> std::uint32_t {
-    const auto val = dxmt9::util::getenvU32("DXMT9_EARLY_KICK_PASSES");
-    return val ? *val : 12u;
-  }();
-  static const std::uint32_t kMaxInPassQueriesPerCb = []() -> std::uint32_t {
-    const auto val = dxmt9::util::getenvU32("DXMT9_MAX_IN_PASS_QUERIES_PER_CB");
-    return (val && *val >= 1u) ? *val : 256u;
-  }();
-  static const std::uint32_t kDeferredCbTimeoutMs = []() -> std::uint32_t {
-    const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_TIMEOUT_MS");
-    return (val && *val >= 1u) ? *val : 3u;
-  }();
-  static const std::uint32_t kDeferredCbOpenPassTimeoutMs = []() -> std::uint32_t {
-    const auto val = dxmt9::util::getenvU32("DXMT9_DEFERRED_CB_OPEN_PASS_TIMEOUT_MS");
-    return (val && *val >= 1u) ? *val : 8u;
-  }();
+  constexpr std::uint32_t kMaxChunksPerCb = 64u;
+  constexpr std::uint32_t kMaxPassesPerCb = 64u;
+  constexpr std::uint32_t kEarlyKickPasses = 12u;
+  constexpr std::uint32_t kMaxInPassQueriesPerCb = 256u;
+  constexpr std::uint32_t kDeferredCbTimeoutMs = 3u;
+  constexpr std::uint32_t kDeferredCbOpenPassTimeoutMs = 8u;
   const auto retireFailed = [&](std::uint64_t first) {
     directEncodeQueue_.markFailedPrefixDrainedFrom(first);
     const auto progress = directEncodeQueue_.progress();
