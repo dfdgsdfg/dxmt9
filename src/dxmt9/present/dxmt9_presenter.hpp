@@ -46,11 +46,11 @@ enum class PresentOutputLoadPolicy : std::uint8_t {
   DontCare = 1,
 };
 
-constexpr WMTLoadAction resolvePresentLoadAction(bool hasOffscreenOutput,
-                                                 PresentOutputLoadPolicy policy) noexcept {
+constexpr metal_base::LoadAction resolvePresentLoadAction(bool hasOffscreenOutput,
+                                                          PresentOutputLoadPolicy policy) noexcept {
   return hasOffscreenOutput && policy == PresentOutputLoadPolicy::DeterministicClear
-             ? WMTLoadActionClear
-             : WMTLoadActionDontCare;
+             ? metal_base::LoadAction::Clear
+             : metal_base::LoadAction::DontCare;
 }
 
 struct PresentOutputTarget {
@@ -346,7 +346,7 @@ private:
   std::atomic<bool> hasPendingMirror_{false};
   std::mutex mirrorMutex_{};
   std::optional<ReservedPresentMirror> mirror_{};
-  WMTLayerProps cachedLayerProps_{};
+  metal_base::LayerProps cachedLayerProps_{};
   uint32_t cachedMaxDrawableCount_ = 0;
   bool cachedLayerPropsValid_ = false;
   void* attachedMetal4Queue_ = nullptr;

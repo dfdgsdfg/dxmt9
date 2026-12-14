@@ -21,12 +21,14 @@ using u32 = std::uint32_t;
 // Pure rectangle transform shared by the clipped-clear encoder and native
 // truth-table tests. Empty/inverted/out-of-bounds rectangles return no draw;
 // non-empty rectangles are clipped to the attachment extent.
-std::optional<WMTScissorRect> clipClearRect(const core::Rect& rect, u32 width, u32 height) noexcept;
+std::optional<metal_base::ScissorRect> clipClearRect(const core::Rect& rect, u32 width,
+                                                     u32 height) noexcept;
 
 // Clear is not a lifetime-ending discard. Even after a resolve, a later
 // partial operation must be able to load the original attachment samples.
-constexpr WMTStoreAction clearColorStoreAction(bool hasResolve) noexcept {
-  return hasResolve ? WMTStoreActionStoreAndMultisampleResolve : WMTStoreActionStore;
+constexpr metal_base::StoreAction clearColorStoreAction(bool hasResolve) noexcept {
+  return hasResolve ? metal_base::StoreAction::StoreAndMultisampleResolve
+                    : metal_base::StoreAction::Store;
 }
 
 // Synchronous GetRenderTargetData-style readback over Metal 4. Copies the

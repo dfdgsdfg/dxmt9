@@ -56,8 +56,8 @@ void releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef base) noexcept;
 
 metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
     metal_base::MtlDeviceRef device, const Metal4RenderStageFunctions& stages,
-    const WMTRenderPipelineInfo& info, metal_base::MtlArchiveRef archive, bool& outArchiveHit,
-    const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr);
+    const metal_base::RenderPipelineDesc& info, metal_base::MtlArchiveRef archive,
+    bool& outArchiveHit, const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr);
 
 // Serializes the per-device MTL4PipelineDataSetSerializer binaries to `path`
 // (or `path + ".delta"` when `writeDelta` is true so existing base entries are preserved).

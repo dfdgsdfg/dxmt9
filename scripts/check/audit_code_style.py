@@ -34,7 +34,7 @@ TESTS_RELATIVE_ROOT_INCLUDE_RE = re.compile(
 )
 RUNTIME_ASSERT_MACRO_RE = re.compile(r"\bassert\s*\(")
 SRC_RELATIVE_PARENT_INCLUDE_RE = re.compile(r'^\s*#include\s+"\.\./', re.M)
-D3D9_WMT_TOKEN_RE = re.compile(r"\b(?:WMT::|WMT[A-Z])")
+LEGACY_WMT_TOKEN_RE = re.compile(r"\b(?:WMT::|WMT[A-Z])")
 LEGACY_DXMT_ENV_LITERAL_RE = re.compile(r'"DXMT_(?!9)[A-Z0-9_]+"')
 RAW_GETENV_RE = re.compile(r"\b(?:std::)?getenv\s*\(")
 QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
@@ -141,6 +141,13 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
             errors.append(
                 f"{rel}: uses legacy env prefix {match.group(0)} (use DXMT9_*)"
             )
+    if rel.startswith(("src/", "include/", "tests/")):
+        non_comment = "\n".join(line.split("//", 1)[0] for line in lines)
+        wmt_match = LEGACY_WMT_TOKEN_RE.search(non_comment)
+        if wmt_match:
+            errors.append(
+                f"{rel}: uses retired WMT symbol {wmt_match.group(0)} (use dxmt9::metal_base types in src/dxmt9/metal_base/)"
+            )
 
     if not check_boundaries:
         return errors
@@ -155,17 +162,6 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
         if SRC_RELATIVE_PARENT_INCLUDE_RE.search(text):
             errors.append(
                 f"{rel}: uses relative '../' include (use Meson include_directories domain path)"
-            )
-        if re.search(r"\bWMT::", non_comment):
-            errors.append(
-                f"{rel}: uses retired WMT:: wrapper (use dxmt9::metal_base::ObjCRef/SharedObjC)"
-            )
-
-    if rel.startswith("src/d3d9/"):
-        non_comment = "\n".join(line.split("//", 1)[0] for line in lines)
-        if D3D9_WMT_TOKEN_RE.search(non_comment):
-            errors.append(
-                f"{rel}: src/d3d9/ must not reference WMT types directly (encapsulate in src/dxmt9/)"
             )
 
     if is_apple_framework_forbidden(rel) and APPLE_IMPORT_RE.search(text):

@@ -598,7 +598,7 @@ public:
   dxmt9::query::OcclusionScopeRef scope;
   std::shared_ptr<dxmt9::query::EndMarker> deferredMarker;
   dxmt9::metal_base::MtlDeviceRef wmtDevice() override {
-    return dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE};
+    return dxmt9::metal_base::MtlDeviceRef{kNullObjHandle};
   }
   dxmt9::CommandQueue& queue() override { return unused; }
   const BackendLimits& limits() const override { return caps; }

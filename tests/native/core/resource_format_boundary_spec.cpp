@@ -51,7 +51,7 @@ constexpr u32 kD3DFmtNULL = 1280070990u;
 
 // Native unit tests can drive the public D9C creation calls into core
 // resources and the recording backend. They cannot see the final
-// WMTTextureInfo assembled inside resources::Pool because RecordingBackend
+// dxmt9::metal_base::TextureDesc assembled inside resources::Pool because RecordingBackend
 // captures only TextureDesc/SurfaceDesc before that Metal-side descriptor
 // seam. For those values, assert the exact WMT conversion policy from the
 // created descriptor; a future resource-pool observer is needed to prove the
@@ -74,12 +74,14 @@ bool hasCoreUsage(u32 usage, u32 flag) {
   return (usage & flag) != 0u;
 }
 
-bool hasWmtUsage(WMTTextureUsage usage, WMTTextureUsage flag) {
+bool hasWmtUsage(dxmt9::metal_base::TextureUsage usage, dxmt9::metal_base::TextureUsage flag) {
   return (static_cast<u32>(usage) & static_cast<u32>(flag)) != 0u;
 }
 
-void checkSwizzle(WMTTextureSwizzleChannels actual, WMTTextureSwizzle r, WMTTextureSwizzle g,
-                  WMTTextureSwizzle b, WMTTextureSwizzle a, std::string_view message) {
+void checkSwizzle(dxmt9::metal_base::TextureSwizzleChannels actual,
+                  dxmt9::metal_base::TextureSwizzle r, dxmt9::metal_base::TextureSwizzle g,
+                  dxmt9::metal_base::TextureSwizzle b, dxmt9::metal_base::TextureSwizzle a,
+                  std::string_view message) {
   checkEq(actual.r, r, message);
   checkEq(actual.g, g, message);
   checkEq(actual.b, b, message);
@@ -340,8 +342,8 @@ void testComponentOrderAlphaAndSrgbCompatibility() {
   struct Case {
     u32 d3dFormat = 0;
     Format coreFormat = Format::Unknown;
-    WMTPixelFormat linear = WMTPixelFormatInvalid;
-    WMTPixelFormat srgb = WMTPixelFormatInvalid;
+    dxmt9::metal_base::PixelFormat linear = dxmt9::metal_base::PixelFormat::Invalid;
+    dxmt9::metal_base::PixelFormat srgb = dxmt9::metal_base::PixelFormat::Invalid;
     std::array<u8, 4> expectedBytes{};
     const char* label = "";
   };
@@ -349,32 +351,32 @@ void testComponentOrderAlphaAndSrgbCompatibility() {
   const std::array<Case, 5> cases{{
       {kD3DFmtA8R8G8B8,
        Format::A8R8G8B8,
-       WMTPixelFormatBGRA8Unorm,
-       WMTPixelFormatBGRA8Unorm_sRGB,
+       dxmt9::metal_base::PixelFormat::BGRA8Unorm,
+       dxmt9::metal_base::PixelFormat::BGRA8Unorm_sRGB,
        {0x00u, 0x80u, 0xffu, 0x40u},
        "A8R8G8B8"},
       {kD3DFmtX8R8G8B8,
        Format::X8R8G8B8,
-       WMTPixelFormatBGRA8Unorm,
-       WMTPixelFormatBGRA8Unorm_sRGB,
+       dxmt9::metal_base::PixelFormat::BGRA8Unorm,
+       dxmt9::metal_base::PixelFormat::BGRA8Unorm_sRGB,
        {0x00u, 0x80u, 0xffu, 0xffu},
        "X8R8G8B8"},
       {kD3DFmtA8B8G8R8,
        Format::A8B8G8R8,
-       WMTPixelFormatRGBA8Unorm,
-       WMTPixelFormatRGBA8Unorm_sRGB,
+       dxmt9::metal_base::PixelFormat::RGBA8Unorm,
+       dxmt9::metal_base::PixelFormat::RGBA8Unorm_sRGB,
        {0xffu, 0x80u, 0x00u, 0x40u},
        "A8B8G8R8"},
       {kD3DFmtX8B8G8R8,
        Format::X8B8G8R8,
-       WMTPixelFormatRGBA8Unorm,
-       WMTPixelFormatRGBA8Unorm_sRGB,
+       dxmt9::metal_base::PixelFormat::RGBA8Unorm,
+       dxmt9::metal_base::PixelFormat::RGBA8Unorm_sRGB,
        {0xffu, 0x80u, 0x00u, 0xffu},
        "X8B8G8R8"},
       {kD3DFmtA2B10G10R10,
        Format::A2B10G10R10,
-       WMTPixelFormatBGR10A2Unorm,
-       WMTPixelFormatBGR10A2Unorm,
+       dxmt9::metal_base::PixelFormat::BGR10A2Unorm,
+       dxmt9::metal_base::PixelFormat::BGR10A2Unorm,
        {0xffu, 0x03u, 0x08u, 0x40u},
        "A2B10G10R10"},
   }};
@@ -409,15 +411,16 @@ void testComponentOrderAlphaAndSrgbCompatibility() {
   checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtA2R10G10B10), Format::A2R10G10B10,
           "A2R10G10B10 D3DFORMAT maps to core");
   checkEq(dxmt9::convert::toPixelFormat(Format::A2R10G10B10, defaultLimits()),
-          WMTPixelFormatRGB10A2Unorm, "A2R10G10B10 keeps RGB10A2 channel order for Metal");
+          dxmt9::metal_base::PixelFormat::RGB10A2Unorm,
+          "A2R10G10B10 keeps RGB10A2 channel order for Metal");
 }
 
 void testLuminanceDefaultChannelPolicy() {
   struct Case {
     u32 d3dFormat = 0;
     Format coreFormat = Format::Unknown;
-    WMTPixelFormat pixelFormat = WMTPixelFormatInvalid;
-    WMTTextureSwizzle alphaSwizzle = WMTTextureSwizzleAlpha;
+    dxmt9::metal_base::PixelFormat pixelFormat = dxmt9::metal_base::PixelFormat::Invalid;
+    dxmt9::metal_base::TextureSwizzle alphaSwizzle = dxmt9::metal_base::TextureSwizzle::Alpha;
     std::array<u8, 2> expectedBytes{};
     size_t expectedByteCount = 0;
     const char* label = "";
@@ -426,38 +429,50 @@ void testLuminanceDefaultChannelPolicy() {
   const std::array<Case, 7> cases{{
       {kD3DFmtL8,
        Format::L8,
-       WMTPixelFormatR8Unorm,
-       WMTTextureSwizzleOne,
+       dxmt9::metal_base::PixelFormat::R8Unorm,
+       dxmt9::metal_base::TextureSwizzle::One,
        {0x55u, 0x00u},
        1u,
        "L8"},
       {kD3DFmtA8L8,
        Format::A8L8,
-       WMTPixelFormatRG8Unorm,
-       WMTTextureSwizzleGreen,
+       dxmt9::metal_base::PixelFormat::RG8Unorm,
+       dxmt9::metal_base::TextureSwizzle::Green,
        {0x55u, 0x40u},
        2u,
        "A8L8"},
       {kD3DFmtG16R16,
        Format::G16R16,
-       WMTPixelFormatRG16Unorm,
-       WMTTextureSwizzleOne,
+       dxmt9::metal_base::PixelFormat::RG16Unorm,
+       dxmt9::metal_base::TextureSwizzle::One,
        {},
        0u,
        "G16R16"},
-      {kD3DFmtR16F, Format::R16F, WMTPixelFormatR16Float, WMTTextureSwizzleOne, {}, 0u, "R16F"},
+      {kD3DFmtR16F,
+       Format::R16F,
+       dxmt9::metal_base::PixelFormat::R16Float,
+       dxmt9::metal_base::TextureSwizzle::One,
+       {},
+       0u,
+       "R16F"},
       {kD3DFmtG16R16F,
        Format::G16R16F,
-       WMTPixelFormatRG16Float,
-       WMTTextureSwizzleOne,
+       dxmt9::metal_base::PixelFormat::RG16Float,
+       dxmt9::metal_base::TextureSwizzle::One,
        {},
        0u,
        "G16R16F"},
-      {kD3DFmtR32F, Format::R32F, WMTPixelFormatR32Float, WMTTextureSwizzleOne, {}, 0u, "R32F"},
+      {kD3DFmtR32F,
+       Format::R32F,
+       dxmt9::metal_base::PixelFormat::R32Float,
+       dxmt9::metal_base::TextureSwizzle::One,
+       {},
+       0u,
+       "R32F"},
       {kD3DFmtG32R32F,
        Format::G32R32F,
-       WMTPixelFormatRG32Float,
-       WMTTextureSwizzleOne,
+       dxmt9::metal_base::PixelFormat::RG32Float,
+       dxmt9::metal_base::TextureSwizzle::One,
        {},
        0u,
        "G32R32F"},
@@ -476,24 +491,26 @@ void testLuminanceDefaultChannelPolicy() {
     checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits()),
             testCase.pixelFormat, testCase.label);
     check(dxmt9::convert::formatNeedsShaderReadSwizzle(backendDesc.format), testCase.label);
-    check(hasWmtUsage(dxmt9::convert::toTextureUsage(backendDesc), WMTTextureUsagePixelFormatView),
+    check(hasWmtUsage(dxmt9::convert::toTextureUsage(backendDesc),
+                      dxmt9::metal_base::TextureUsage::PixelFormatView),
           testCase.label);
     const bool luminance = backendDesc.format == Format::L8 || backendDesc.format == Format::L16 ||
                            backendDesc.format == Format::A8L8;
     const auto expectedGreen =
         luminance
-            ? WMTTextureSwizzleRed
+            ? dxmt9::metal_base::TextureSwizzle::Red
             : ((backendDesc.format == Format::G16R16 || backendDesc.format == Format::G16R16F ||
                 backendDesc.format == Format::G32R32F)
-                   ? WMTTextureSwizzleGreen
-                   : WMTTextureSwizzleOne);
+                   ? dxmt9::metal_base::TextureSwizzle::Green
+                   : dxmt9::metal_base::TextureSwizzle::One);
     const auto expectedBlue =
         (backendDesc.format == Format::L8 || backendDesc.format == Format::L16 ||
          backendDesc.format == Format::A8L8)
-            ? WMTTextureSwizzleRed
-            : WMTTextureSwizzleOne;
-    checkSwizzle(dxmt9::convert::toShaderReadSwizzle(backendDesc.format), WMTTextureSwizzleRed,
-                 expectedGreen, expectedBlue, testCase.alphaSwizzle, testCase.label);
+            ? dxmt9::metal_base::TextureSwizzle::Red
+            : dxmt9::metal_base::TextureSwizzle::One;
+    checkSwizzle(dxmt9::convert::toShaderReadSwizzle(backendDesc.format),
+                 dxmt9::metal_base::TextureSwizzle::Red, expectedGreen, expectedBlue,
+                 testCase.alphaSwizzle, testCase.label);
 
     if (testCase.expectedByteCount != 0u) {
       texture->obj->fillColor(nullptr, ColorRGBA{1.0f, 0.0f, 0.0f, 0.25f});
@@ -524,9 +541,9 @@ void testCompressedCreationAndBlockRowRounding() {
   checkEq(dxmt9::d3d9::devicec::fmtToD3D(backendDesc.format), kD3DFmtDXT5,
           "DXT5 D3DFORMAT round-trip");
   checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits()),
-          WMTPixelFormatBC3_RGBA, "DXT5 Metal BC3 format");
+          dxmt9::metal_base::PixelFormat::BC3_RGBA, "DXT5 Metal BC3 format");
   checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits(), true),
-          WMTPixelFormatBC3_RGBA_sRGB, "DXT5 sRGB-compatible Metal format");
+          dxmt9::metal_base::PixelFormat::BC3_RGBA_sRGB, "DXT5 sRGB-compatible Metal format");
 
   const auto level0 = textureLevelDesc(texture.get(), 0, "DXT5 level0 desc");
   checkEq(level0.format, kD3DFmtDXT5, "DXT5 level0 format");
@@ -880,18 +897,22 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
   check(!rtDesc.depthStencil, "render target is not depth-stencil");
   checkEq(rtDesc.multiSampleType, MultiSampleType::Four, "render target backend multisample type");
   checkEq(renderTarget->obj->multiSampleCount(), 4u, "render target sample count");
-  check(hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc), WMTTextureUsageRenderTarget),
+  check(hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc),
+                    dxmt9::metal_base::TextureUsage::RenderTarget),
         "render target WMT usage includes render target");
-  check(!hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc), WMTTextureUsageShaderRead),
+  check(!hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc),
+                     dxmt9::metal_base::TextureUsage::ShaderRead),
         "standalone MSAA render target omits shader read to preserve Apple Silicon FBC");
   auto nonMsaaRtDesc = rtDesc;
   nonMsaaRtDesc.multiSampleType = MultiSampleType::None;
-  check(hasWmtUsage(dxmt9::convert::toTextureUsage(nonMsaaRtDesc), WMTTextureUsageShaderRead),
+  check(hasWmtUsage(dxmt9::convert::toTextureUsage(nonMsaaRtDesc),
+                    dxmt9::metal_base::TextureUsage::ShaderRead),
         "non-MSAA render target WMT usage includes shader read");
-  checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits()), WMTPixelFormatRGBA8Unorm,
-          "render target Metal pixel format");
+  checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits()),
+          dxmt9::metal_base::PixelFormat::RGBA8Unorm, "render target Metal pixel format");
   checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits(), true),
-          WMTPixelFormatRGBA8Unorm_sRGB, "render target sRGB-compatible pixel format");
+          dxmt9::metal_base::PixelFormat::RGBA8Unorm_sRGB,
+          "render target sRGB-compatible pixel format");
 
   const auto rtPublic = surfaceDesc(renderTarget.get(), "render target public desc");
   checkEq(rtPublic.format, kD3DFmtA8B8G8R8, "render target public format");
@@ -920,20 +941,23 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
 
   BackendLimits nativeDepth = defaultLimits();
   checkEq(dxmt9::convert::toPixelFormat(dsDesc.format, nativeDepth),
-          WMTPixelFormatDepth24Unorm_Stencil8, "D24S8 native Depth24Stencil8 pixel format");
+          dxmt9::metal_base::PixelFormat::Depth24Unorm_Stencil8,
+          "D24S8 native Depth24Stencil8 pixel format");
   BackendLimits noDepth24 = nativeDepth;
   noDepth24.supportsDepth24Stencil8 = false;
   checkEq(dxmt9::convert::toPixelFormat(dsDesc.format, noDepth24),
-          WMTPixelFormatDepth32Float_Stencil8, "D24S8 fallback Depth32FloatStencil8 pixel format");
+          dxmt9::metal_base::PixelFormat::Depth32Float_Stencil8,
+          "D24S8 fallback Depth32FloatStencil8 pixel format");
   BackendLimits depthOnly = noDepth24;
   depthOnly.supportsDepth32FloatStencil8 = false;
-  checkEq(dxmt9::convert::toPixelFormat(dsDesc.format, depthOnly), WMTPixelFormatDepth32Float,
-          "D24S8 fallback depth-only pixel format");
+  checkEq(dxmt9::convert::toPixelFormat(dsDesc.format, depthOnly),
+          dxmt9::metal_base::PixelFormat::Depth32Float, "D24S8 fallback depth-only pixel format");
   checkEq(dxmt9::d3d9::devicec::fmtFromD3D(kD3DFmtD24X8), Format::D24X8,
           "D24X8 D3DFORMAT maps to core");
   check(!dxmt9::convert::formatHasStencilAspect(Format::D24X8),
         "D24X8 has no stencil aspect even when storage fallback may include one");
-  checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, noDepth24), WMTPixelFormatDepth32Float,
+  checkEq(dxmt9::convert::toPixelFormat(Format::D24X8, noDepth24),
+          dxmt9::metal_base::PixelFormat::Depth32Float,
           "D24X8 falls back to depth-only Depth32Float on Apple Silicon");
 
   const auto dsPublic = surfaceDesc(depth.get(), "depth-stencil public desc");
@@ -1000,8 +1024,8 @@ void testIntzDepthSampleableFormatMapping() {
   }
 
   const auto limits = defaultLimits();
-  checkEq(dxmt9::convert::toPixelFormat(Format::INTZ, limits), WMTPixelFormatDepth32Float,
-          "INTZ Metal pixel format is Depth32Float");
+  checkEq(dxmt9::convert::toPixelFormat(Format::INTZ, limits),
+          dxmt9::metal_base::PixelFormat::Depth32Float, "INTZ Metal pixel format is Depth32Float");
   check(dxmt9::convert::formatHasDepthAspect(Format::INTZ), "INTZ exposes a depth aspect");
   check(!dxmt9::convert::formatHasStencilAspect(Format::INTZ), "INTZ has no stencil aspect");
 
@@ -1013,15 +1037,16 @@ void testIntzDepthSampleableFormatMapping() {
   check(!formatSupportsUsage(Format::INTZ, UsageTexture | UsageRenderTarget, limits),
         "INTZ does not support color render-target usage");
 
-  // The TextureDesc → WMTTextureUsage path must produce both ShaderRead
+  // The TextureDesc → dxmt9::metal_base::TextureUsage path must produce both ShaderRead
   // and RenderTarget so a single texture can be sampled and used as a
   // depth target — the whole point of INTZ.
   TextureDesc desc{};
   desc.format = Format::INTZ;
   desc.usage = UsageDepthStencil;
   const auto wmtUsage = dxmt9::convert::toTextureUsage(desc);
-  check(hasWmtUsage(wmtUsage, WMTTextureUsageShaderRead), "INTZ texture usage includes ShaderRead");
-  check(hasWmtUsage(wmtUsage, WMTTextureUsageRenderTarget),
+  check(hasWmtUsage(wmtUsage, dxmt9::metal_base::TextureUsage::ShaderRead),
+        "INTZ texture usage includes ShaderRead");
+  check(hasWmtUsage(wmtUsage, dxmt9::metal_base::TextureUsage::RenderTarget),
         "INTZ texture usage includes RenderTarget");
 }
 

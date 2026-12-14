@@ -18,7 +18,7 @@ public:
       : limits_{}, backend_(std::move(backend)), queue_(dxmt9::metal_base::MtlDeviceRef{}, {}) {}
 
   dxmt9::metal_base::MtlDeviceRef wmtDevice() override {
-    return dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE};
+    return dxmt9::metal_base::MtlDeviceRef{kNullObjHandle};
   }
   dxmt9::CommandQueue& queue() override { return queue_; }
   const BackendLimits& limits() const override { return limits_; }

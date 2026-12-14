@@ -173,7 +173,7 @@ void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
     }
   }
   const auto dumpStarted = std::chrono::steady_clock::now();
-  const auto seq = m4->commitCommandBuffer(rec, NULL_OBJECT_HANDLE, 0.0, {});
+  const auto seq = m4->commitCommandBuffer(rec, kNullObjHandle, 0.0, {});
   if (seq != 0u) {
     m4->waitForSeq(seq);
   }
@@ -596,9 +596,9 @@ Initializer::FlushResult Initializer::flushToWaitUnlocked() {
           delete st;
         };
         const std::uint64_t submitted = m4->commitCommandBuffer(
-            rec, NULL_OBJECT_HANDLE, 0.0,
+            rec, kNullObjHandle, 0.0,
             metal4::Metal4Context::CommitCompletionCallback{onFlushDone, compState},
-            event_ ? event_.handle : NULL_OBJECT_HANDLE, event_ ? value : 0u);
+            event_ ? event_.handle : kNullObjHandle, event_ ? value : 0u);
         ok = (submitted != 0u);
         if (!ok) {
           delete compState;

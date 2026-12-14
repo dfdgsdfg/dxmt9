@@ -202,26 +202,25 @@ metal_base::MtlArchiveHandle resolveArchiveForWorker(metal_base::MtlDeviceRef de
 
 metal_base::MtlRenderPipelineHandle compileRenderPipelineWithArchiveLookup(
     metal_base::MtlDeviceRef device, const metal_async::Metal4RenderStageFunctions& stages,
-    WMTRenderPipelineInfo& info, metal_base::MtlArchiveRef archive, bool& outArchiveHit,
+    metal_base::RenderPipelineDesc& info, metal_base::MtlArchiveRef archive, bool& outArchiveHit,
     const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr) {
   return metal_async::compileRenderPipelineSync(device, stages, info, archive, outArchiveHit,
                                                 vertexDescriptor);
 }
 
-void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info, const ShaderVariantKey& sourceKey,
-                                obj_handle_t vertexFunction,
+void fillDrawRenderPipelineInfo(metal_base::RenderPipelineDesc& info,
+                                const ShaderVariantKey& sourceKey, obj_handle_t vertexFunction,
                                 obj_handle_t fragmentFunction) noexcept {
-  info.max_tessellation_factor = 1;
   info.vertex_function = vertexFunction;
   info.fragment_function = fragmentFunction;
   info.raster_sample_count = std::max(1u, sourceKey.sampleCount);
   info.alpha_to_coverage_enabled = sourceKey.alphaToCoverage;
-  info.depth_pixel_format = static_cast<WMTPixelFormat>(sourceKey.depthFormat);
-  info.stencil_pixel_format = static_cast<WMTPixelFormat>(sourceKey.stencilFormat);
+  info.depth_pixel_format = static_cast<metal_base::PixelFormat>(sourceKey.depthFormat);
+  info.stencil_pixel_format = static_cast<metal_base::PixelFormat>(sourceKey.stencilFormat);
   info.rasterization_enabled = true;
   for (std::size_t i = 0; i < core::kMaxRenderTargets; ++i) {
     auto& ca = info.colors[i];
-    ca.pixel_format = static_cast<WMTPixelFormat>(sourceKey.colorFormats[i]);
+    ca.pixel_format = static_cast<metal_base::PixelFormat>(sourceKey.colorFormats[i]);
     ca.blending_enabled = sourceKey.blend[i].blendingEnabled;
     ca.rgb_blend_operation = convert::toBlendOperation(sourceKey.blend[i].rgbBlendOperation);
     ca.alpha_blend_operation = convert::toBlendOperation(sourceKey.blend[i].alphaBlendOperation);
@@ -238,7 +237,7 @@ void fillDrawRenderPipelineInfo(WMTRenderPipelineInfo& info, const ShaderVariant
     const u32 fmt = sourceKey.fusedTilePixelFormats[r];
     if (slot < 8u && fmt != 0u) {
       auto& ca = info.colors[slot];
-      ca.pixel_format = static_cast<WMTPixelFormat>(fmt);
+      ca.pixel_format = static_cast<metal_base::PixelFormat>(fmt);
       ca.blending_enabled = false;
       ca.write_mask = 0u;
     }
@@ -819,20 +818,20 @@ metal_base::MtlDepthStencilHandle Cache::depthStencilStateFor(metal_base::MtlDev
   if (auto it = depth.find(key); it != depth.end()) {
     return it->second;
   }
-  WMTDepthStencilInfo info{};
+  metal_base::DepthStencilDesc info{};
   info.depth_compare_function =
-      static_cast<WMTCompareFunction>(convert::toCompareFunction(key.depthFunc));
+      static_cast<metal_base::CompareFunction>(convert::toCompareFunction(key.depthFunc));
   info.depth_write_enabled = key.depthEnable && key.depthWrite;
-  auto applyFace = [](WMTStencilInfo& stencilInfo, const StencilFaceKey& face) {
+  auto applyFace = [](metal_base::StencilDesc& stencilInfo, const StencilFaceKey& face) {
     stencilInfo.enabled = face.enabled;
     stencilInfo.stencil_compare_function =
-        static_cast<WMTCompareFunction>(convert::toCompareFunction(face.compareFunction));
-    stencilInfo.stencil_fail_op =
-        static_cast<WMTStencilOperation>(convert::toStencilOperation(face.failureOperation));
-    stencilInfo.depth_fail_op =
-        static_cast<WMTStencilOperation>(convert::toStencilOperation(face.depthFailureOperation));
+        static_cast<metal_base::CompareFunction>(convert::toCompareFunction(face.compareFunction));
+    stencilInfo.stencil_fail_op = static_cast<metal_base::StencilOperation>(
+        convert::toStencilOperation(face.failureOperation));
+    stencilInfo.depth_fail_op = static_cast<metal_base::StencilOperation>(
+        convert::toStencilOperation(face.depthFailureOperation));
     stencilInfo.depth_stencil_pass_op =
-        static_cast<WMTStencilOperation>(convert::toStencilOperation(face.passOperation));
+        static_cast<metal_base::StencilOperation>(convert::toStencilOperation(face.passOperation));
     stencilInfo.read_mask = static_cast<uint8_t>(face.readMask);
     stencilInfo.write_mask = static_cast<uint8_t>(face.writeMask);
   };
@@ -853,46 +852,47 @@ u32 samplerStateOr(const core::FlatStateSet<core::kMaxSamplerStates>& states, u3
   return core::flatStateOr(states, state, fallback);
 }
 
-WMTSamplerAddressMode resolveSamplerAddressMode(u32 value) {
+metal_base::SamplerAddressMode resolveSamplerAddressMode(u32 value) {
   switch (value) {
     case 1u:
-      return WMTSamplerAddressModeRepeat;
+      return metal_base::SamplerAddressMode::Repeat;
     case 2u:
-      return WMTSamplerAddressModeMirrorRepeat;
+      return metal_base::SamplerAddressMode::MirrorRepeat;
     case 5u:
-      return WMTSamplerAddressModeMirrorClampToEdge;
+      return metal_base::SamplerAddressMode::MirrorClampToEdge;
     case 4u:
-      return WMTSamplerAddressModeClampToBorderColor;
+      return metal_base::SamplerAddressMode::ClampToBorderColor;
     case 3u:
     default:
-      return WMTSamplerAddressModeClampToEdge;
+      return metal_base::SamplerAddressMode::ClampToEdge;
   }
 }
 
-WMTSamplerBorderColor resolveSamplerBorderColor(u32 value) {
+metal_base::SamplerBorderColor resolveSamplerBorderColor(u32 value) {
   switch (value) {
     case 0x00000000u:
-      return WMTSamplerBorderColorTransparentBlack;
+      return metal_base::SamplerBorderColor::TransparentBlack;
     case 0xff000000u:
-      return WMTSamplerBorderColorOpaqueBlack;
+      return metal_base::SamplerBorderColor::OpaqueBlack;
     case 0xffffffffu:
-      return WMTSamplerBorderColorOpaqueWhite;
+      return metal_base::SamplerBorderColor::OpaqueWhite;
     default:
-      return (value >> 24) == 0u ? WMTSamplerBorderColorTransparentBlack
-                                 : WMTSamplerBorderColorOpaqueBlack;
+      return (value >> 24) == 0u ? metal_base::SamplerBorderColor::TransparentBlack
+                                 : metal_base::SamplerBorderColor::OpaqueBlack;
   }
 }
 
-WMTSamplerMinMagFilter resolveSamplerMinMagFilter(u32 value) {
+metal_base::SamplerMinMagFilter resolveSamplerMinMagFilter(u32 value) {
   // D3DTEXF_POINT is 1, LINEAR is 2, and ANISOTROPIC is 3. Metal controls
   // anisotropy separately through max_anisotroy, but still requires the
   // min/mag filter to be linear. Treat every supported value above POINT as
   // linear so D3DTEXF_ANISOTROPIC does not silently degrade to nearest.
-  return value > 1u ? WMTSamplerMinMagFilterLinear : WMTSamplerMinMagFilterNearest;
+  return value > 1u ? metal_base::SamplerMinMagFilter::Linear
+                    : metal_base::SamplerMinMagFilter::Nearest;
 }
 
-WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>& states,
-                               float lodMinClamp) {
+metal_base::SamplerDesc makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>& states,
+                                        float lodMinClamp) {
   const auto minFilter = samplerStateOr(states, core::SAMP_MIN_FILTER, 0u);
   const auto magFilter = samplerStateOr(states, core::SAMP_MAG_FILTER, 0u);
   const auto mipFilter = samplerStateOr(states, core::SAMP_MIP_FILTER, 0u);
@@ -902,26 +902,26 @@ WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>
   const auto borderColor = samplerStateOr(states, core::SAMP_BORDER_COLOR, 0u);
   const auto maxAnisotropy = samplerStateOr(states, core::SAMP_MAX_ANISOTROPY, 0u);
   const auto maxMipLevel = samplerStateOr(states, core::SAMP_MAX_MIP_LEVEL, 0u);
-  WMTSamplerInfo info{};
+  metal_base::SamplerDesc info{};
   info.min_filter = resolveSamplerMinMagFilter(minFilter);
   info.mag_filter = resolveSamplerMinMagFilter(magFilter);
   switch (mipFilter) {
     case 2u:
-      info.mip_filter = WMTSamplerMipFilterLinear;
+      info.mip_filter = metal_base::SamplerMipFilter::Linear;
       break;
     case 1u:
-      info.mip_filter = WMTSamplerMipFilterNearest;
+      info.mip_filter = metal_base::SamplerMipFilter::Nearest;
       break;
     default:
-      info.mip_filter = WMTSamplerMipFilterNotMipmapped;
+      info.mip_filter = metal_base::SamplerMipFilter::NotMipmapped;
       break;
   }
   info.s_address_mode = resolveSamplerAddressMode(addressU);
   info.t_address_mode = resolveSamplerAddressMode(addressV);
   info.r_address_mode = resolveSamplerAddressMode(addressW);
-  if (info.s_address_mode == WMTSamplerAddressModeClampToBorderColor ||
-      info.t_address_mode == WMTSamplerAddressModeClampToBorderColor ||
-      info.r_address_mode == WMTSamplerAddressModeClampToBorderColor) {
+  if (info.s_address_mode == metal_base::SamplerAddressMode::ClampToBorderColor ||
+      info.t_address_mode == metal_base::SamplerAddressMode::ClampToBorderColor ||
+      info.r_address_mode == metal_base::SamplerAddressMode::ClampToBorderColor) {
     info.border_color = resolveSamplerBorderColor(borderColor);
   }
   // See FlatStateSet sibling above: combine D3DSAMP_MAXMIPLEVEL with SetLOD
@@ -932,7 +932,7 @@ WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>
   // only level 0 is used" (visual.c:4795) -- and only with a real mip filter is
   // it max(MAXMIPLEVEL, SetLOD). Folding MAXMIPLEVEL in unconditionally makes
   // NONE + MAXMIPLEVEL=N sample level N where D3D9 samples level 0.
-  const bool mipFilterNone = info.mip_filter == WMTSamplerMipFilterNotMipmapped;
+  const bool mipFilterNone = info.mip_filter == metal_base::SamplerMipFilter::NotMipmapped;
   info.lod_min_clamp =
       mipFilterNone ? lodMinClamp : std::max(lodMinClamp, static_cast<float>(maxMipLevel));
   info.lod_max_clamp = 1e9f;
@@ -943,7 +943,7 @@ WMTSamplerInfo makeSamplerInfo(const core::FlatStateSet<core::kMaxSamplerStates>
   // level instead; nearest selection with min == max cannot filter between mips,
   // so both semantics hold. See specs/d3d9/gap.md 2026-08-02.
   if (mipFilterNone && info.lod_min_clamp > 0.0f) {
-    info.mip_filter = WMTSamplerMipFilterNearest;
+    info.mip_filter = metal_base::SamplerMipFilter::Nearest;
     info.lod_max_clamp = info.lod_min_clamp;
   }
   info.max_anisotroy = maxAnisotropy;
@@ -968,7 +968,7 @@ metal_base::MtlSamplerHandle Cache::samplerStateFor(
   }
   auto info = makeSamplerInfo(states, lodMinClamp);
   if (depthCompare) {
-    info.compare_function = WMTCompareFunctionLessEqual;
+    info.compare_function = metal_base::CompareFunction::LessEqual;
     info.max_anisotroy = 1;
   }
   DXMT9_ASSERT(device && "samplerStateFor called with stale/null Metal device handle");
@@ -1003,10 +1003,9 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildFillPip
     if (!vsLib || !fsLib) {
       return metal_base::MtlRenderPipelineHandle{};
     }
-    WMTRenderPipelineInfo info{};
-    info.max_tessellation_factor = 1;
-    info.colors[0].pixel_format = static_cast<WMTPixelFormat>(pixelFormat);
-    info.colors[0].write_mask = WMTColorWriteMaskAll;
+    metal_base::RenderPipelineDesc info{};
+    info.colors[0].pixel_format = static_cast<metal_base::PixelFormat>(pixelFormat);
+    info.colors[0].write_mask = std::to_underlying(metal_base::ColorWriteMask::All);
     info.rasterization_enabled = true;
     info.raster_sample_count = sampleCountVal;
     auto resolvedArchive = resolveArchiveForWorker(metal_base::MtlDeviceRef{device.handle},
@@ -1063,8 +1062,7 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDepthSt
     if (!vsLib || !fsLib) {
       return metal_base::MtlRenderPipelineHandle{};
     }
-    WMTRenderPipelineInfo info{};
-    info.max_tessellation_factor = 1;
+    metal_base::RenderPipelineDesc info{};
     info.raster_sample_count = sampleCountVal;
     info.rasterization_enabled = true;
     auto resolvedArchive = resolveArchiveForWorker(metal_base::MtlDeviceRef{device.handle},
@@ -1120,11 +1118,10 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildStretch
     auto vsLib = vsLibFut.get();
     auto fsLib = fsLibFut.get();
     if (!vsLib || !fsLib) return metal_base::MtlRenderPipelineHandle{};
-    WMTRenderPipelineInfo info{};
-    info.max_tessellation_factor = 1;
+    metal_base::RenderPipelineDesc info{};
     info.raster_sample_count = sampleCountVal;
-    info.colors[0].pixel_format = static_cast<WMTPixelFormat>(pixelFormat);
-    info.colors[0].write_mask = WMTColorWriteMaskAll;
+    info.colors[0].pixel_format = static_cast<metal_base::PixelFormat>(pixelFormat);
+    info.colors[0].write_mask = std::to_underlying(metal_base::ColorWriteMask::All);
     info.rasterization_enabled = true;
     auto resolvedArchive = resolveArchiveForWorker(metal_base::MtlDeviceRef{device.handle},
                                                    std::move(archiveSnapshot), allowPrewarmArchive);
@@ -1462,22 +1459,22 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
   shaderSource.useFunctionConstants = true;
   {
     auto isHalfSafeColorFormat = [](u32 fmt) noexcept -> bool {
-      switch (static_cast<WMTPixelFormat>(fmt)) {
-        case WMTPixelFormatBGRA8Unorm:
-        case WMTPixelFormatBGRA8Unorm_sRGB:
-        case WMTPixelFormatRGBA8Unorm:
-        case WMTPixelFormatRGBA8Unorm_sRGB:
-        case WMTPixelFormatB5G6R5Unorm:
-        case WMTPixelFormatA1BGR5Unorm:
-        case WMTPixelFormatABGR4Unorm:
-        case WMTPixelFormatBGR5A1Unorm:
-        case WMTPixelFormatR8Unorm:
-        case WMTPixelFormatR8Unorm_sRGB:
-        case WMTPixelFormatRG8Unorm:
-        case WMTPixelFormatRG8Unorm_sRGB:
-        case WMTPixelFormatR16Float:
-        case WMTPixelFormatRG16Float:
-        case WMTPixelFormatRGBA16Float:
+      switch (static_cast<metal_base::PixelFormat>(fmt)) {
+        case metal_base::PixelFormat::BGRA8Unorm:
+        case metal_base::PixelFormat::BGRA8Unorm_sRGB:
+        case metal_base::PixelFormat::RGBA8Unorm:
+        case metal_base::PixelFormat::RGBA8Unorm_sRGB:
+        case metal_base::PixelFormat::B5G6R5Unorm:
+        case metal_base::PixelFormat::A1BGR5Unorm:
+        case metal_base::PixelFormat::ABGR4Unorm:
+        case metal_base::PixelFormat::BGR5A1Unorm:
+        case metal_base::PixelFormat::R8Unorm:
+        case metal_base::PixelFormat::R8Unorm_sRGB:
+        case metal_base::PixelFormat::RG8Unorm:
+        case metal_base::PixelFormat::RG8Unorm_sRGB:
+        case metal_base::PixelFormat::R16Float:
+        case metal_base::PixelFormat::RG16Float:
+        case metal_base::PixelFormat::RGBA16Float:
           return true;
         default:
           return false;
@@ -1755,8 +1752,8 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> Cache::getOrBuildDrawPip
       }
       auto resolvedArchive = resolveArchiveForWorker(
           metal_base::MtlDeviceRef{device.handle}, std::move(archiveSnapshot), allowPrewarmArchive);
-      WMTRenderPipelineInfo info{};
-      fillDrawRenderPipelineInfo(info, sourceKey, NULL_OBJECT_HANDLE, NULL_OBJECT_HANDLE);
+      metal_base::RenderPipelineDesc info{};
+      fillDrawRenderPipelineInfo(info, sourceKey, kNullObjHandle, kNullObjHandle);
       auto stages = makeDrawStages(sourceKey, std::move(vsLib), std::move(fsLib));
       perf::countPipelineBuild(perf::PipelineKind::Draw);
       traceDrawPipelineBuild("before-render-pso", sourceKey,
@@ -1838,11 +1835,10 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> buildPresentPipeline(
         device, shaders::makeTexturedFragmentSource(
                     shaders::makeHash(opaqueAlpha ? "present-opaque" : "present"), opaqueAlpha));
     if (!vsLib || !fsLib) return metal_base::MtlRenderPipelineHandle{};
-    WMTRenderPipelineInfo info{};
-    info.max_tessellation_factor = 1;
+    metal_base::RenderPipelineDesc info{};
     info.raster_sample_count = 1;
-    info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
-    info.colors[0].write_mask = WMTColorWriteMaskAll;
+    info.colors[0].pixel_format = metal_base::PixelFormat::BGRA8Unorm;
+    info.colors[0].write_mask = std::to_underlying(metal_base::ColorWriteMask::All);
     info.rasterization_enabled = true;
     auto resolvedArchive = resolveArchiveForWorker(metal_base::MtlDeviceRef{device.handle},
                                                    std::move(archiveSnapshot), archiveEnabled);
@@ -1882,11 +1878,10 @@ std::shared_future<metal_base::MtlRenderPipelineHandle> buildGammaApplyPresentPi
                     shaders::makeHash(opaqueAlpha ? "present-gamma-opaque" : "present-gamma"),
                     opaqueAlpha));
     if (!vsLib || !fsLib) return metal_base::MtlRenderPipelineHandle{};
-    WMTRenderPipelineInfo info{};
-    info.max_tessellation_factor = 1;
+    metal_base::RenderPipelineDesc info{};
     info.raster_sample_count = 1;
-    info.colors[0].pixel_format = WMTPixelFormatBGRA8Unorm;
-    info.colors[0].write_mask = WMTColorWriteMaskAll;
+    info.colors[0].pixel_format = metal_base::PixelFormat::BGRA8Unorm;
+    info.colors[0].write_mask = std::to_underlying(metal_base::ColorWriteMask::All);
     info.rasterization_enabled = true;
     auto resolvedArchive = resolveArchiveForWorker(metal_base::MtlDeviceRef{device.handle},
                                                    std::move(archiveSnapshot), archiveEnabled);

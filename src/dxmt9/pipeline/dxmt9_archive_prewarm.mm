@@ -534,7 +534,7 @@ std::atomic<bool> archiveLoadPending{false};
 std::mutex archiveLoadCvMutex;
 std::condition_variable archiveLoadCv;
 metal_base::MtlArchiveHandle loadedArchive{};
-obj_handle_t loadedArchiveDevice = NULL_OBJECT_HANDLE;
+obj_handle_t loadedArchiveDevice = kNullObjHandle;
 std::atomic<std::uint64_t> entriesCompiledTotal{0};
 
 void finishArchiveLoadPending() noexcept {
@@ -579,7 +579,7 @@ void clearLoadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept {
     std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
     if (loadedArchiveDevice == device.handle) {
       released = std::move(loadedArchive);
-      loadedArchiveDevice = NULL_OBJECT_HANDLE;
+      loadedArchiveDevice = kNullObjHandle;
     }
   }
   if (released) {
@@ -607,7 +607,7 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
   {
     std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
     loadedArchive = {};
-    loadedArchiveDevice = NULL_OBJECT_HANDLE;
+    loadedArchiveDevice = kNullObjHandle;
     archiveLoadPending.store(true, std::memory_order_release);
   }
 
@@ -640,7 +640,7 @@ std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string arch
         {
           std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
           loadedArchive = loaded;
-          loadedArchiveDevice = loaded ? device.handle : NULL_OBJECT_HANDLE;
+          loadedArchiveDevice = loaded ? device.handle : kNullObjHandle;
         }
         if (onAttach) {
           onAttach(std::move(loaded));

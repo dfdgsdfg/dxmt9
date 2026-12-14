@@ -317,7 +317,7 @@ void countPrewarmMilestoneSave();
 // because this session's shader debug-env key was non-default.
 void countPrewarmSaveSkippedDebugEnv();
 // Render-pass load/store action histograms (R-BACK-15.10/15.11).
-// `action` is the raw WMTLoadAction / WMTStoreAction enum value. Callers
+// `action` is the raw metal_base::LoadAction / metal_base::StoreAction enum value. Callers
 // cast `static_cast<std::uint32_t>(load_action)`; we keep the API decoupled
 // from winemetal.h so dxmt9_perf_counters.hpp stays lightweight.
 void countRenderPassStoreActionColor(std::uint32_t action);

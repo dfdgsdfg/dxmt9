@@ -200,7 +200,7 @@ public:
   /// `queryCompletedSeq()` strictly follows `contiguousCompletedSeq_`.
   std::uint64_t commitCommandBuffer(Metal4ActiveRecording& rec, obj_handle_t drawable,
                                     double minPresentDuration, CommitCompletionCallback onComplete,
-                                    obj_handle_t extraSignalEvent = NULL_OBJECT_HANDLE,
+                                    obj_handle_t extraSignalEvent = kNullObjHandle,
                                     std::uint64_t extraSignalValue = 0u,
                                     bool serializeWithPrevious = true) noexcept;
 

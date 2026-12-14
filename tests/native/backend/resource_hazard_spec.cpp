@@ -69,10 +69,10 @@ struct RecordedEvent {
 
 struct RecordingDxmt9Device final : dxmt9::Device {
   RecordingDxmt9Device()
-      : limits_{}, queue_(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits_) {}
+      : limits_{}, queue_(dxmt9::metal_base::MtlDeviceRef{kNullObjHandle}, limits_) {}
 
   dxmt9::metal_base::MtlDeviceRef wmtDevice() override {
-    return dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE};
+    return dxmt9::metal_base::MtlDeviceRef{kNullObjHandle};
   }
   dxmt9::CommandQueue& queue() override { return queue_; }
   dxmt9::direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
@@ -211,7 +211,7 @@ void testResourcePoolArenaRejectsStaleHandles() {
 void testResourcePoolUsesArenaStorageOnly() {
   auto* resourcePool = new dxmt9::resources::Pool;
 
-  const auto first = resourcePool->createBuffer(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE},
+  const auto first = resourcePool->createBuffer(dxmt9::metal_base::MtlDeviceRef{kNullObjHandle},
                                                 BufferDesc{
                                                     .size = 16u,
                                                     .pool = Pool::SystemMem,
@@ -233,11 +233,11 @@ void testResourcePoolUsesArenaStorageOnly() {
   check(resourcePool->findBuffer(first.value) == nullptr,
         "resource pool rejects stale arena buffer after reclaim");
 
-  const auto second = resourcePool->createBuffer(
-      dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, BufferDesc{
-                                                               .size = 16u,
-                                                               .pool = Pool::SystemMem,
-                                                           });
+  const auto second = resourcePool->createBuffer(dxmt9::metal_base::MtlDeviceRef{kNullObjHandle},
+                                                 BufferDesc{
+                                                     .size = 16u,
+                                                     .pool = Pool::SystemMem,
+                                                 });
   check(static_cast<bool>(second), "resource pool allocates recycled arena buffer");
   check(first.value != second.value, "resource pool bumps generation for recycled buffer slot");
   check(resourcePool->findBuffer(first.value) == nullptr,
@@ -251,7 +251,7 @@ void testResourcePoolTextureAndSurfaceDestroyWaitForUseSeq() {
   BackendLimits limits{};
 
   const auto texture =
-      resourcePool->createTexture(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits,
+      resourcePool->createTexture(dxmt9::metal_base::MtlDeviceRef{kNullObjHandle}, limits,
                                   TextureDesc{
                                       .width = 8u,
                                       .height = 4u,
@@ -269,7 +269,7 @@ void testResourcePoolTextureAndSurfaceDestroyWaitForUseSeq() {
         "resource pool rejects texture handle as buffer");
 
   const auto surface =
-      resourcePool->createSurface(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits,
+      resourcePool->createSurface(dxmt9::metal_base::MtlDeviceRef{kNullObjHandle}, limits,
                                   SurfaceDesc{
                                       .width = 8u,
                                       .height = 4u,
@@ -343,7 +343,7 @@ void testEncodePresentRejectsSourceWithoutTexture() {
   BackendLimits limits{};
   dxmt9::resources::Pool resourcePool;
   const auto source =
-      resourcePool.createSurface(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits,
+      resourcePool.createSurface(dxmt9::metal_base::MtlDeviceRef{kNullObjHandle}, limits,
                                  SurfaceDesc{
                                      .width = 32u,
                                      .height = 32u,

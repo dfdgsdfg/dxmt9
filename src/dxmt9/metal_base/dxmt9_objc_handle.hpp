@@ -3,7 +3,7 @@
 // dxmt9-native opaque RAII wrappers for Objective-C / Metal objects.
 // Pure C++ header: zero Objective-C/Metal framework imports and zero legacy WMT wrappers.
 
-#include "dxmt9_metal_types.h"
+#include "dxmt9_metal_types.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -94,7 +94,7 @@ private:
 template <typename Tag>
 class ObjCRef {
 public:
-  obj_handle_t handle = NULL_OBJECT_HANDLE;
+  obj_handle_t handle = kNullObjHandle;
 
   constexpr ObjCRef() noexcept = default;
   constexpr ObjCRef(obj_handle_t h) noexcept : handle(h) {}
@@ -103,22 +103,22 @@ public:
   }
 
   void retain() const noexcept {
-    if (handle != NULL_OBJECT_HANDLE) NSObject_retain(handle);
+    if (handle != kNullObjHandle) NSObject_retain(handle);
   }
   void release() const noexcept {
-    if (handle != NULL_OBJECT_HANDLE) NSObject_release(handle);
+    if (handle != kNullObjHandle) NSObject_release(handle);
   }
 
   void* ptr() const noexcept {
     return reinterpret_cast<void*>(static_cast<std::uintptr_t>(handle));
   }
 
-  constexpr bool operator==(std::nullptr_t) const noexcept { return handle == NULL_OBJECT_HANDLE; }
-  constexpr bool operator!=(std::nullptr_t) const noexcept { return handle != NULL_OBJECT_HANDLE; }
+  constexpr bool operator==(std::nullptr_t) const noexcept { return handle == kNullObjHandle; }
+  constexpr bool operator!=(std::nullptr_t) const noexcept { return handle != kNullObjHandle; }
   constexpr bool operator==(ObjCRef other) const noexcept { return handle == other.handle; }
   constexpr bool operator!=(ObjCRef other) const noexcept { return handle != other.handle; }
 
-  constexpr explicit operator bool() const noexcept { return handle != NULL_OBJECT_HANDLE; }
+  constexpr explicit operator bool() const noexcept { return handle != kNullObjHandle; }
   constexpr operator obj_handle_t() const noexcept { return handle; }
 };
 
@@ -130,7 +130,7 @@ public:
 
   SharedObjC(const SharedObjC& copy) noexcept : ObjCRef<Tag>(copy.handle) { this->retain(); }
   SharedObjC(SharedObjC&& move) noexcept
-      : ObjCRef<Tag>(std::exchange(move.handle, NULL_OBJECT_HANDLE)) {}
+      : ObjCRef<Tag>(std::exchange(move.handle, kNullObjHandle)) {}
   SharedObjC(ObjCRef<Tag> nonRetained) noexcept : ObjCRef<Tag>(nonRetained.handle) {
     this->retain();
   }
@@ -151,21 +151,21 @@ public:
 
   SharedObjC& operator=(const SharedObjC& copy) noexcept {
     const obj_handle_t next = copy.handle;
-    if (next != NULL_OBJECT_HANDLE) NSObject_retain(next);
+    if (next != kNullObjHandle) NSObject_retain(next);
     reset(next);
     return *this;
   }
 
   SharedObjC& operator=(ObjCRef<Tag> nonRetained) noexcept {
     const obj_handle_t next = nonRetained.handle;
-    if (next != NULL_OBJECT_HANDLE) NSObject_retain(next);
+    if (next != kNullObjHandle) NSObject_retain(next);
     reset(next);
     return *this;
   }
 
   SharedObjC& operator=(SharedObjC&& move) noexcept {
     if (this != &move) {
-      reset(std::exchange(move.handle, NULL_OBJECT_HANDLE));
+      reset(std::exchange(move.handle, kNullObjHandle));
     }
     return *this;
   }
@@ -177,8 +177,8 @@ public:
 
   ~SharedObjC() noexcept { reset(); }
 
-  void reset(obj_handle_t retained = NULL_OBJECT_HANDLE) noexcept {
-    if (this->handle != NULL_OBJECT_HANDLE) {
+  void reset(obj_handle_t retained = kNullObjHandle) noexcept {
+    if (this->handle != kNullObjHandle) {
       NSObject_release(this->handle);
     }
     this->handle = retained;

@@ -25,12 +25,12 @@ void testFormatAndCaps() {
   const auto* dxt1 = findFormatInfo(Format::DXT1);
   check(dxt1 != nullptr, "DXT1 format info missing");
   checkEq(dxt1->backendFormat, BackendPixelFormat::BC1_RGBA, "DXT1 backend format");
-  checkEq(dxmt9::convert::toPixelFormat(Format::DXT1, BackendLimits{}), WMTPixelFormatBC1_RGBA,
-          "DXT1 WMT format");
-  checkEq(dxmt9::convert::toCullMode(static_cast<u32>(CullMode::Cw)), WMTCullModeFront,
-          "D3DCULL_CW culls clockwise front faces");
-  checkEq(dxmt9::convert::toCullMode(static_cast<u32>(CullMode::Ccw)), WMTCullModeBack,
-          "D3DCULL_CCW culls counter-clockwise back faces");
+  checkEq(dxmt9::convert::toPixelFormat(Format::DXT1, BackendLimits{}),
+          dxmt9::metal_base::PixelFormat::BC1_RGBA, "DXT1 WMT format");
+  checkEq(dxmt9::convert::toCullMode(static_cast<u32>(CullMode::Cw)),
+          dxmt9::metal_base::CullMode::Front, "D3DCULL_CW culls clockwise front faces");
+  checkEq(dxmt9::convert::toCullMode(static_cast<u32>(CullMode::Ccw)),
+          dxmt9::metal_base::CullMode::Back, "D3DCULL_CCW culls counter-clockwise back faces");
 
   BackendLimits limits{};
   limits.maxTextureSize = 4096;
@@ -180,23 +180,23 @@ void testSigned3DcAndUnsupportedFormatCaps() {
   checkEq(v8u8->backendFormat, BackendPixelFormat::RG8Snorm, "V8U8 backend format");
   checkEq(v8u8->support, FormatClass::Required, "V8U8 support class");
   checkEq(v8u8->bytesPerPixel, 2u, "V8U8 bytes per pixel");
-  checkEq(dxmt9::convert::toPixelFormat(Format::V8U8, limits), WMTPixelFormatRG8Snorm,
-          "V8U8 WMT signed-normal pixel format");
+  checkEq(dxmt9::convert::toPixelFormat(Format::V8U8, limits),
+          dxmt9::metal_base::PixelFormat::RG8Snorm, "V8U8 WMT signed-normal pixel format");
   checkEq(factory.checkDeviceFormat(0, Format::V8U8, UsageTexture), D3D_OK, "V8U8 texture caps");
 
   const auto* q8w8v8u8 = findFormatInfo(Format::Q8W8V8U8);
   check(q8w8v8u8 != nullptr, "Q8W8V8U8 format info missing");
   checkEq(q8w8v8u8->backendFormat, BackendPixelFormat::RGBA8Snorm, "Q8W8V8U8 backend format");
   checkEq(q8w8v8u8->bytesPerPixel, 4u, "Q8W8V8U8 bytes per pixel");
-  checkEq(dxmt9::convert::toPixelFormat(Format::Q8W8V8U8, limits), WMTPixelFormatRGBA8Snorm,
-          "Q8W8V8U8 WMT signed-normal pixel format");
+  checkEq(dxmt9::convert::toPixelFormat(Format::Q8W8V8U8, limits),
+          dxmt9::metal_base::PixelFormat::RGBA8Snorm, "Q8W8V8U8 WMT signed-normal pixel format");
 
   const auto* v16u16 = findFormatInfo(Format::V16U16);
   check(v16u16 != nullptr, "V16U16 format info missing");
   checkEq(v16u16->backendFormat, BackendPixelFormat::RG16Snorm, "V16U16 backend format");
   checkEq(v16u16->bytesPerPixel, 4u, "V16U16 bytes per pixel");
-  checkEq(dxmt9::convert::toPixelFormat(Format::V16U16, limits), WMTPixelFormatRG16Snorm,
-          "V16U16 WMT signed-normal pixel format");
+  checkEq(dxmt9::convert::toPixelFormat(Format::V16U16, limits),
+          dxmt9::metal_base::PixelFormat::RG16Snorm, "V16U16 WMT signed-normal pixel format");
 
   const auto* ati2 = findFormatInfo(Format::ATI2);
   check(ati2 != nullptr, "ATI2 format info missing");
@@ -204,8 +204,8 @@ void testSigned3DcAndUnsupportedFormatCaps() {
   checkEq(dxmt9::d3d9::devicec::fmtFromD3D(843666497u), Format::ATI2,
           "ATI2 FOURCC maps to core format");
   checkEq(dxmt9::d3d9::devicec::fmtToD3D(Format::BC5), 843666497u, "BC5 maps to ATI2 D3D FOURCC");
-  checkEq(dxmt9::convert::toPixelFormat(Format::ATI2, limits), WMTPixelFormatBC5_RGUnorm,
-          "ATI2 WMT BC5 pixel format");
+  checkEq(dxmt9::convert::toPixelFormat(Format::ATI2, limits),
+          dxmt9::metal_base::PixelFormat::BC5_RGUnorm, "ATI2 WMT BC5 pixel format");
   checkEq(formatBlockBytes(Format::ATI2), 16u, "ATI2 block bytes");
   checkEq(formatRowPitch(Format::ATI2, 5u), 32u, "ATI2 row pitch rounds to 4-wide blocks");
   checkEq(formatByteSize(Format::ATI2, 5u, 7u), std::size_t{64},
@@ -351,9 +351,9 @@ void testD32LockableAndQ16W16V16U16Formats() {
 
   // Runtime Metal pixel-format mapping.
   checkEq(dxmt9::convert::toPixelFormat(Format::D32_LOCKABLE, BackendLimits{}),
-          WMTPixelFormatDepth32Float, "D32_LOCKABLE -> Depth32Float WMT format");
+          dxmt9::metal_base::PixelFormat::Depth32Float, "D32_LOCKABLE -> Depth32Float WMT format");
   checkEq(dxmt9::convert::toPixelFormat(Format::Q16W16V16U16, BackendLimits{}),
-          WMTPixelFormatRGBA16Snorm, "Q16W16V16U16 -> RGBA16Snorm WMT format");
+          dxmt9::metal_base::PixelFormat::RGBA16Snorm, "Q16W16V16U16 -> RGBA16Snorm WMT format");
 
   // Depth aspect: D32_LOCKABLE has a depth aspect; Q16W16V16U16 does not.
   check(dxmt9::convert::formatHasDepthAspect(Format::D32_LOCKABLE),
@@ -381,27 +381,28 @@ void testD32LockableAndQ16W16V16U16Formats() {
 void testMetalDepthBiasConversion() {
   constexpr float kShadowBias = 0.00045f;
   checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::D16,
-                                                     WMTPixelFormatDepth16Unorm),
+                                                     dxmt9::metal_base::PixelFormat::Depth16Unorm),
             kShadowBias * 65536.0f, 0.001f, "D16 normalized depth bias converts to Metal units");
-  checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::D24S8,
-                                                     WMTPixelFormatDepth24Unorm_Stencil8),
+  checkNear(dxmt9::convert::toMetalDepthBiasConstant(
+                kShadowBias, Format::D24S8, dxmt9::metal_base::PixelFormat::Depth24Unorm_Stencil8),
             kShadowBias * 16777216.0f, 0.01f, "D24 normalized depth bias converts to Metal units");
-  checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::D32F_LOCKABLE,
-                                                     WMTPixelFormatDepth32Float_Stencil8),
+  checkNear(dxmt9::convert::toMetalDepthBiasConstant(
+                kShadowBias, Format::D32F_LOCKABLE,
+                dxmt9::metal_base::PixelFormat::Depth32Float_Stencil8),
             kShadowBias * 8388608.0f, 0.01f, "D32F normalized depth bias converts to Metal units");
   checkNear(dxmt9::convert::toMetalDepthBiasConstant(-kShadowBias, Format::D32F_LOCKABLE,
-                                                     WMTPixelFormatDepth32Float),
+                                                     dxmt9::metal_base::PixelFormat::Depth32Float),
             -kShadowBias * 8388608.0f, 0.01f, "negative normalized depth bias preserves its sign");
   checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::DF24,
-                                                     WMTPixelFormatDepth32Float),
+                                                     dxmt9::metal_base::PixelFormat::Depth32Float),
             kShadowBias * 16777216.0f, 0.01f,
             "DF24 keeps logical 24-bit bias units on Depth32Float backing");
   checkNear(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::D24X8,
-                                                     WMTPixelFormatDepth32Float),
+                                                     dxmt9::metal_base::PixelFormat::Depth32Float),
             kShadowBias * 16777216.0f, 0.01f,
             "D24X8 keeps logical 24-bit bias units on Depth32Float backing");
   checkEq(dxmt9::convert::toMetalDepthBiasConstant(kShadowBias, Format::A8R8G8B8,
-                                                   WMTPixelFormatBGRA8Unorm),
+                                                   dxmt9::metal_base::PixelFormat::BGRA8Unorm),
           0.0f, "non-depth formats reject depth bias conversion");
 }
 

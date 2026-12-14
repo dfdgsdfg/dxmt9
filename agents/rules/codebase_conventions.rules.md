@@ -283,10 +283,11 @@ type contracts, so the question of cost never reaches the call site.
   `src/dxmt9/metal_base/dxmt9_metal_direct.hpp`.
 - **RAII over raw `void*`:** do not add raw `void*` members owning retained
   Objective-C objects with manual destructor `release` calls; wrap new ObjC++
-  ownership in `dxmt9::metal_base::RetainedObjC<Tag>`
-  (`src/dxmt9/metal_base/dxmt9_objc_handle.hpp`). Legacy `WMT::*` handles
-  (`src/dxmt9/metal_base/dxmt9_metal_handle.hpp`) are frozen during WMT
-  decommission and must not be expanded with new Metal 4 handle types.
+  ownership in `dxmt9::metal_base::ObjCRef<Tag>` / `SharedObjC<Tag>`
+  (`src/dxmt9/metal_base/dxmt9_objc_handle.hpp`) and use `dxmt9::metal_base`
+  value types (`src/dxmt9/metal_base/dxmt9_metal_types.hpp`). Legacy `WMT::*`
+  handles and `WMT*` C types are retired and banned across `src/`,
+  `include/`, and `tests/`.
 - **Thin ObjC++ surface:** avoid defining Objective-C classes
   (`@interface`/`@implementation`) in the runtime; keep pure logic in C++
   translation units.

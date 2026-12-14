@@ -26,7 +26,7 @@ namespace dxmt9 {
 
 namespace {
 
-void setLayerPropsOnMain(obj_handle_t layer, const WMTLayerProps& props,
+void setLayerPropsOnMain(obj_handle_t layer, const metal_base::LayerProps& props,
                          uint32_t maxDrawableCount) {
   if (!layer) {
     return;
@@ -107,7 +107,7 @@ double minimumPresentDuration(core::PresentInterval interval) {
   return 0.0;
 }
 
-bool sameLayerProps(const WMTLayerProps& a, const WMTLayerProps& b) {
+bool sameLayerProps(const metal_base::LayerProps& a, const metal_base::LayerProps& b) {
   return a.device == b.device && a.contents_scale == b.contents_scale &&
          a.drawable_width == b.drawable_width && a.drawable_height == b.drawable_height &&
          a.opaque == b.opaque && a.display_sync_enabled == b.display_sync_enabled &&
@@ -329,9 +329,9 @@ metal_base::MtlRenderPipelineRef Presenter::resolvePipeline(bool opaqueAlpha, bo
 }
 
 void Presenter::configureLayer(const AcquireParams& params) {
-  WMTLayerProps props{};
+  metal_base::LayerProps props{};
   props.device = device_.handle;
-  props.pixel_format = WMTPixelFormatBGRA8Unorm;
+  props.pixel_format = metal_base::PixelFormat::BGRA8Unorm;
   props.opaque = true;
   props.framebuffer_only = layerFramebufferOnlyEnabled();
   props.drawable_width = std::max(1u, params.width);
@@ -498,15 +498,15 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
     }
 
     if (!sampler_) {
-      WMTSamplerInfo info{};
-      info.min_filter = WMTSamplerMinMagFilterLinear;
-      info.mag_filter = WMTSamplerMinMagFilterLinear;
-      info.mip_filter = WMTSamplerMipFilterNotMipmapped;
-      info.s_address_mode = WMTSamplerAddressModeClampToEdge;
-      info.t_address_mode = WMTSamplerAddressModeClampToEdge;
-      info.r_address_mode = WMTSamplerAddressModeClampToEdge;
+      metal_base::SamplerDesc info{};
+      info.min_filter = metal_base::SamplerMinMagFilter::Linear;
+      info.mag_filter = metal_base::SamplerMinMagFilter::Linear;
+      info.mip_filter = metal_base::SamplerMipFilter::NotMipmapped;
+      info.s_address_mode = metal_base::SamplerAddressMode::ClampToEdge;
+      info.t_address_mode = metal_base::SamplerAddressMode::ClampToEdge;
+      info.r_address_mode = metal_base::SamplerAddressMode::ClampToEdge;
       info.max_anisotroy = 1;
-      info.compare_function = WMTCompareFunctionNever;
+      info.compare_function = metal_base::CompareFunction::Never;
       info.lod_max_clamp = 1e9f;
       info.normalized_coords = true;
       info.support_argument_buffers = true;
@@ -658,7 +658,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
               static_cast<bool>(output_),
               output_ ? outputTarget.loadPolicy : PresentOutputLoadPolicy::DontCare);
           ca.loadAction = static_cast<MTLLoadAction>(loadAct);
-          if (loadAct == WMTLoadActionClear) {
+          if (loadAct == metal_base::LoadAction::Clear) {
             ca.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
           }
           ca.storeAction = MTLStoreActionStore;
@@ -727,7 +727,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
           mca.texture = metal_direct::mtlTexture(mirrorTarget.texture);
           const auto mirrorLoad = resolvePresentLoadAction(true, mirrorTarget.loadPolicy);
           mca.loadAction = static_cast<MTLLoadAction>(mirrorLoad);
-          if (mirrorLoad == WMTLoadActionClear) {
+          if (mirrorLoad == metal_base::LoadAction::Clear) {
             mca.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
           }
           mca.storeAction = MTLStoreActionStore;

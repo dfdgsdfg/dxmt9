@@ -35,7 +35,7 @@ std::uint32_t vsyncOffDefaultFrameLatency() noexcept {
 }
 }  // namespace
 CommandQueue::CommandQueue(core::BackendLimits limits)
-    : CommandQueue(metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits) {}
+    : CommandQueue(metal_base::MtlDeviceRef{kNullObjHandle}, limits) {}
 
 CommandQueue::CommandQueue(metal_base::MtlDeviceRef device, core::BackendLimits limits)
     : queryQueueIdentity_(nextQueueIdentity.fetch_add(1)),
