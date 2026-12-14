@@ -122,9 +122,8 @@ u16 collectLiveSamplerUsage(const IrModule& mod) noexcept {
 InputId findOrCreateInput(IrModule& mod, InputSemantic sem, u32 regIdx, u32 usage, u32 usageIndex,
                           ValueType ty) {
   for (const auto& in : mod.inputs) {
-    if (in.semantic == sem &&
-        (sem == InputSemantic::VPos || sem == InputSemantic::VFace ||
-         sem == InputSemantic::PointCoord || in.registerIndex == regIdx)) {
+    if (in.semantic == sem && (sem == InputSemantic::VPos || sem == InputSemantic::VFace ||
+                               sem == InputSemantic::PointCoord || in.registerIndex == regIdx)) {
       return in.id;
     }
   }

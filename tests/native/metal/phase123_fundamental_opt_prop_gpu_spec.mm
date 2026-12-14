@@ -537,12 +537,13 @@ void testPhase2ShaderAndAirContracts() {
     require(depthMsl.has_value() && depthMsl->find("depth2d<float>") != std::string::npos,
             "Depth+Fetch4 MSL emission must declare depth2d<float>");
     err = nil;
-    auto depthMslSrc = dxmt9::metal_direct::adoptObjC(
-        [[NSString alloc] initWithBytes:depthMsl->data()
-                                 length:depthMsl->size()
-                               encoding:NSUTF8StringEncoding]);
-    auto depthMslLib = dxmt9::metal_direct::adoptObjC(
-        [dev newLibraryWithSource:depthMslSrc.get() options:nil error:&err]);
+    auto depthMslSrc =
+        dxmt9::metal_direct::adoptObjC([[NSString alloc] initWithBytes:depthMsl->data()
+                                                                length:depthMsl->size()
+                                                              encoding:NSUTF8StringEncoding]);
+    auto depthMslLib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithSource:depthMslSrc.get()
+                                                                        options:nil
+                                                                          error:&err]);
     require(depthMslLib && !err,
             "Apple Silicon Metal must compile Depth+Fetch4 depth2d::gather MSL");
 
@@ -554,7 +555,8 @@ void testPhase2ShaderAndAirContracts() {
         dispatch_data_create(depthAir->metallibBytes.data(), depthAir->metallibBytes.size(),
                              nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     err = nil;
-    auto depthAirLib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:depthData error:&err]);
+    auto depthAirLib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:depthData
+                                                                        error:&err]);
     dispatch_release(depthData);
     require(depthAirLib && !err,
             "Apple Silicon Metal must accept AIR Depth+Fetch4 gather_depth_2d metallib");
@@ -606,12 +608,13 @@ void testPhase2ShaderAndAirContracts() {
     require(spriteMsl.has_value() && spriteMsl->find("[[point_coord]]") != std::string::npos,
             "Programmable PS point sprite MSL emission must declare [[point_coord]]");
     err = nil;
-    auto spriteMslSrc = dxmt9::metal_direct::adoptObjC(
-        [[NSString alloc] initWithBytes:spriteMsl->data()
-                                 length:spriteMsl->size()
-                               encoding:NSUTF8StringEncoding]);
-    auto spriteMslLib = dxmt9::metal_direct::adoptObjC(
-        [dev newLibraryWithSource:spriteMslSrc.get() options:nil error:&err]);
+    auto spriteMslSrc =
+        dxmt9::metal_direct::adoptObjC([[NSString alloc] initWithBytes:spriteMsl->data()
+                                                                length:spriteMsl->size()
+                                                              encoding:NSUTF8StringEncoding]);
+    auto spriteMslLib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithSource:spriteMslSrc.get()
+                                                                         options:nil
+                                                                           error:&err]);
     require(spriteMslLib && !err,
             "Apple Silicon Metal must compile programmable PS [[point_coord]] MSL");
 
@@ -625,8 +628,8 @@ void testPhase2ShaderAndAirContracts() {
         dispatch_data_create(spriteAir->metallibBytes.data(), spriteAir->metallibBytes.size(),
                              nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     err = nil;
-    auto spriteAirLib =
-        dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:spriteData error:&err]);
+    auto spriteAirLib = dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:spriteData
+                                                                         error:&err]);
     dispatch_release(spriteData);
     require(spriteAirLib && !err,
             "Apple Silicon Metal must accept AIR programmable PS air.point_coord metallib");

@@ -2374,14 +2374,13 @@ void testSampledDepthFetch4OmitsComponentAndWidening() {
   auto context = dxmt9::drawshader::makeShaderSourceContext(desc);
   context.fetch4SamplerMask = 1u;
   context.sampledDepthTextureMask = 1u;
-  const auto source = unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, context));
+  const auto source =
+      unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, context));
   checkContains(source, "depth2d<float> tex0 [[texture(0)]]",
                 "DF16/DF24/INTZ + FETCH4 stage declares typed depth2d<float>");
   checkContains(source, "tex0.gather(samp0", "DF16/DF24/INTZ + FETCH4 emits gather()");
-  checkContains(source, ", int2(0)).zxyw",
-                "depth2d<float>::gather omits component::x overload");
-  checkNotContains(source, "component::x",
-                   "depth2d<float>::gather must not pass component::x");
+  checkContains(source, ", int2(0)).zxyw", "depth2d<float>::gather omits component::x overload");
+  checkNotContains(source, "component::x", "depth2d<float>::gather must not pass component::x");
   checkNotContains(source, "float4(tex0.gather",
                    "FETCH4 depth gather returns float4 directly without float4() scalar wrap");
 }
@@ -2873,8 +2872,7 @@ void testSm30Texcoord8VaryingAndHighSamplerLodBias() {
   }
 
   ctx.vsOutLayout = liveness;
-  const auto vsSrc =
-      unwrapTranslated(dxmt9::translator::makeTranslatedVertexSource(vsShader, ctx));
+  const auto vsSrc = unwrapTranslated(dxmt9::translator::makeTranslatedVertexSource(vsShader, ctx));
   const auto psSrc =
       unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(psShader, ctx));
   checkContains(vsSrc, "float texcoord8;", "VSOut emits scalar texcoord8 for TEXCOORD8.x");
@@ -2902,8 +2900,7 @@ void testSm30Texcoord8VaryingAndHighSamplerLodBias() {
   const auto s11BiasSrc = translatePixel(psS11Words, /*samplerLodBias=*/true);
   checkContains(s11BiasSrc, "float bias[16];",
                 "SamplerLodBias uniform covers all 16 fragment samplers");
-  checkContains(s11BiasSrc, "samplerLodBias.bias[11]",
-                "s11 sample reads samplerLodBias.bias[11]");
+  checkContains(s11BiasSrc, "samplerLodBias.bias[11]", "s11 sample reads samplerLodBias.bias[11]");
 
   FlatDrawStateRecord hot{};
   DrawShaderLayoutContext layout{};

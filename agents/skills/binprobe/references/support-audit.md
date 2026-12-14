@@ -6,7 +6,7 @@ dxmt9's actual PE, DirectWire, FFP, and Direct AIR support.
 
 ## Step 1: Preflight and owning-module inventory
 
-1. Resolve the app's binaries from [`experiments/CATALOGUE.toml`](../../../experiments/CATALOGUE.toml)
+1. Resolve the app's binaries from [`experiments/CATALOGUE.toml`](../../../../experiments/CATALOGUE.toml)
    and check sibling DLLs in the install directory.
 2. Run `probe_pe_d3d9.py preflight --json` on the EXE and every renderer/engine
    DLL.
@@ -64,7 +64,7 @@ finding against a real run of the title:
   shaders, FFP keys, vertex layouts, and texture shapes actually reached)
 - `DXMT9_SHADER_BACKEND=msl` A/B (isolates Direct AIR vs shared state/encoder bugs)
 - `dxmt9-bridge-perf-opcodes` and `result.json` (`dxmt9_perf_counters`)
-- Mid-scene screenshot capture or [gputrace](../gputrace/SKILL.md)
+- Mid-scene screenshot capture or [gputrace](../../gputrace/SKILL.md)
 
 Classify each finding in the audit report into one of four buckets:
 1. **Confirmed defect** — reproduced at runtime; fix and add a focused

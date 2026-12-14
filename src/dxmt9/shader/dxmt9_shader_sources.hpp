@@ -74,8 +74,8 @@ struct ShaderPreludeOptions {
   bool centroidFogFactor = false;
   struct VSOutLayout {
     std::uint32_t texcoordMask = 0xffu;
-    std::array<std::uint8_t, kMaxVsOutTexcoords> texcoordWidth{
-        4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u};
+    std::array<std::uint8_t, kMaxVsOutTexcoords> texcoordWidth{4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u,
+                                                               4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u};
     bool color = true;
     bool secondaryColor = true;
     bool fogFactor = true;

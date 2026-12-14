@@ -712,8 +712,8 @@ int main() {
         initDf24.record(
             28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, df24SurfH})}));
         clear(initDf24, 2, 0, 0.5f);
-        initDf24.record(
-            28, state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
+        initDf24.record(28,
+                        state({}, {section(8, D9CCommandChunkWireDepthStencilBinding{1, kNull})}));
         direct.submit(initDf24);
 
         Wire fetch4Draw;
@@ -741,9 +741,9 @@ int main() {
         // topology transition pipeline dirtying. Uses vsA (oT0 = c1 = (0.5, 0.5, 0, 1)) and
         // psPointSprite (dcl t0.xyzw; mov oC0, t0; end) so point sprites output [[point_coord]]
         // (R,G gradient across the 16x16 point) while TriangleList outputs c1 (uniform 0.5,0.5,0,1).
-        const std::array<unsigned, 8> psPointSpriteCode{
-            0xffff0200, 0x0200001f, 0x80000000, 0xb00f0000,
-            0x02000001, 0x800f0800, 0xb0e40000, 0xffff};
+        const std::array<unsigned, 8> psPointSpriteCode{0xffff0200, 0x0200001f, 0x80000000,
+                                                        0xb00f0000, 0x02000001, 0x800f0800,
+                                                        0xb0e40000, 0xffff};
         auto* psPointSprite =
             dxmt9c_device_create_pixel_shader(direct.device, psPointSpriteCode.data(), nullptr);
         check(psPointSprite, "programmable PS point sprite shader");
@@ -770,9 +770,8 @@ int main() {
           h.primitiveType = 4;  // D3DPT_TRIANGLELIST
           h.primitiveCount = 1;
           h.stride = 3 * sizeof(float);
-          auto vertices =
-              arraySection(25, std::array<float, 9>{-1.0f, -1.0f, 0.5f, 3.0f, -1.0f, 0.5f, -1.0f,
-                                                    3.0f, 0.5f});
+          auto vertices = arraySection(
+              25, std::array<float, 9>{-1.0f, -1.0f, 0.5f, 3.0f, -1.0f, 0.5f, -1.0f, 3.0f, 0.5f});
           vertices.elementSize = 1;
           vertices.count = vertices.bytes.size();
           wire.record(3, state(h, {vertices}));
@@ -790,7 +789,8 @@ int main() {
         };
         const auto checkFlatHalfOrange = [&](const std::vector<unsigned char>& bytes,
                                              const char* label) {
-          for (const auto [px, py] : std::array<std::pair<unsigned, unsigned>, 2>{{{1, 1}, {14, 14}}}) {
+          for (const auto [px, py] :
+               std::array<std::pair<unsigned, unsigned>, 2>{{{1, 1}, {14, 14}}}) {
             const unsigned off = (py * kSize + px) * 4u;
             check(bytes[off + 2] >= 126 && bytes[off + 2] <= 129 && bytes[off + 1] >= 126 &&
                       bytes[off + 1] <= 129 && bytes[off + 0] == 0 && bytes[off + 3] == 255,
@@ -810,9 +810,9 @@ int main() {
                                             {{0, 1, vsAHandle, 0}, {1, 1, psSpriteHandle, 0}}}),
                            section(5, D9CCommandChunkWireVertexInput{1, 1, 0, xyzDeclHandle}),
                            arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{
-                                               {{156, 1u},          // RS_POINT_SPRITE_ENABLE
-                                                {154, pointSize16}, // RS_POINTSIZE
-                                                {174, 0u}}})}));    // RS_SCISSOR_TEST_ENABLE
+                                               {{156, 1u},           // RS_POINT_SPRITE_ENABLE
+                                                {154, pointSize16},  // RS_POINTSIZE
+                                                {174, 0u}}})}));     // RS_SCISSOR_TEST_ENABLE
         emitSinglePoint(pointSpriteDraw);
         const auto spritePixels =
             verify("programmable-ps-point-sprite-point-coord", direct, pointSpriteDraw);
@@ -840,12 +840,13 @@ int main() {
 
         Wire restore;
         restore.record(
-            28, state({}, {arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{
-                                               {{152, 0u},
-                                                {156, 0u},
-                                                {154, std::bit_cast<unsigned>(1.0f)}}}),
-                           arraySection(14, std::array<D9CDrawPacketSamplerState, 2>{
-                                                {{0, 5, 1u}, {0, 8, 0u}}})}));
+            28,
+            state({},
+                  {arraySection(1,
+                                std::array<D9CCommandChunkWireRenderState, 3>{
+                                    {{152, 0u}, {156, 0u}, {154, std::bit_cast<unsigned>(1.0f)}}}),
+                   arraySection(
+                       14, std::array<D9CDrawPacketSamplerState, 2>{{{0, 5, 1u}, {0, 8, 0u}}})}));
         bind(restore, direct);
         direct.submit(restore);
         dxmt9c_vdecl_release(xyzDecl);
@@ -2649,8 +2650,8 @@ int main() {
         h0.primitiveCount = 1;
         h0.baseVertex = 0;
         h0.numVertices = 3;
-        w.record(2, state(h0, {section(3, D9CCommandChunkWireStreamBinding{
-                                              0, 1, vbH0, 0, sizeof(Vertex), 1, 0}),
+        w.record(2, state(h0, {section(3, D9CCommandChunkWireStreamBinding{0, 1, vbH0, 0,
+                                                                           sizeof(Vertex), 1, 0}),
                                section(6, D9CCommandChunkWireIndexBinding{1, ibH0})}));
 
         w.record(28, state({}, {section(1, D9CCommandChunkWireRenderState{174, 1}),
@@ -2662,8 +2663,8 @@ int main() {
         h1.primitiveCount = 1;
         h1.baseVertex = 8;
         h1.numVertices = 3;
-        w.record(2, state(h1, {section(3, D9CCommandChunkWireStreamBinding{
-                                              0, 1, vbH1, 0, sizeof(Vertex), 1, 0}),
+        w.record(2, state(h1, {section(3, D9CCommandChunkWireStreamBinding{0, 1, vbH1, 0,
+                                                                           sizeof(Vertex), 1, 0}),
                                section(6, D9CCommandChunkWireIndexBinding{1, ibH1})}));
 
         // Trailing DISCARD in the same chunk causes both preceding NOOVERWRITE uploads

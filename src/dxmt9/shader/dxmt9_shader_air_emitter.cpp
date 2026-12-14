@@ -424,8 +424,7 @@ std::optional<std::string> AirEmitState::setupAndDeclare() {
       case InputSemantic::Other: {
         if (in.registerIndex < shaders::kMaxVsOutTexcoords &&
             (layout.texcoordMask & (1u << in.registerIndex)) != 0u) {
-          return {PsInputBindingKind::LocnFloat4,
-                  shaders::texcoordLocationIndex(in.registerIndex)};
+          return {PsInputBindingKind::LocnFloat4, shaders::texcoordLocationIndex(in.registerIndex)};
         }
         return {PsInputBindingKind::ConstTexDefault, 0u};
       }
