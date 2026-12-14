@@ -121,7 +121,8 @@ InputId findOrCreateInput(IrModule& mod, InputSemantic sem, u32 regIdx, u32 usag
                           ValueType ty) {
   for (const auto& in : mod.inputs) {
     if (in.semantic == sem &&
-        (sem == InputSemantic::VPos || sem == InputSemantic::VFace || in.registerIndex == regIdx)) {
+        (sem == InputSemantic::VPos || sem == InputSemantic::VFace ||
+         sem == InputSemantic::PointCoord || in.registerIndex == regIdx)) {
       return in.id;
     }
   }
@@ -763,6 +764,7 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
                                             ~ctx.shadowCompareMask & ~ctx.fetch4SamplerMask);
   abi.clipPlaneMask = static_cast<u8>(ctx.clipPlaneMask & 0x3fu);
   abi.isPointPrimitive = ctx.isPointPrimitive;
+  abi.pointSpriteEnable = (mod.stage == D3DShaderStage::Pixel) && ctx.pointSpriteEnable;
   abi.fragmentlessDepthOnly = ctx.fragmentlessDepthOnly;
   if (abi.fragmentlessDepthOnly && mod.stage == D3DShaderStage::Vertex) {
     abi.vsOutLayout.texcoordMask = 0u;
@@ -980,6 +982,7 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
 
   InputId fragVposIn{};
   std::optional<InputId> fragFogIn;
+  InputId fragPointCoordIn{};
   if (mod.stage == D3DShaderStage::Pixel && (abi.fogActive || abi.writesDepth)) {
     fragVposIn =
         findOrCreateInput(mod, InputSemantic::VPos, 0u, translator::detail_::kD3DDeclUsagePosition,
@@ -988,6 +991,20 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
       fragFogIn =
           findOrCreateInput(mod, InputSemantic::Fog, 3u, translator::detail_::kD3DDeclUsageFog, 0u,
                             ValueType::f32Ty(4u));
+    }
+  }
+  if (mod.stage == D3DShaderStage::Pixel && abi.pointSpriteEnable) {
+    for (const auto& inst : mod.instructions) {
+      if (inst.dead) continue;
+      if (const auto* li = std::get_if<LoadInput>(&inst.payload)) {
+        if (li->input.valid() && li->input.id < mod.inputs.size() &&
+            mod.inputs[li->input.id].semantic == InputSemantic::Texcoord) {
+          fragPointCoordIn =
+              findOrCreateInput(mod, InputSemantic::PointCoord, 0u, 0u, 0u, ValueType::f32Ty(2u));
+          abi.usesPointCoordInput = true;
+          break;
+        }
+      }
     }
   }
 
@@ -1093,6 +1110,22 @@ void lowerRuntimeAbi(IrModule& mod, const ShaderIR* decodedForLayout,
       }
 
       if (mod.stage == D3DShaderStage::Pixel) {
+        if (abi.pointSpriteEnable && fragPointCoordIn.valid()) {
+          if (const auto* li = std::get_if<LoadInput>(&inst.payload)) {
+            if (li->input.valid() && li->input.id < mod.inputs.size() &&
+                mod.inputs[li->input.id].semantic == InputSemantic::Texcoord) {
+              ValueId pc2 = builder.emit(ValueType::f32Ty(2u), LoadInput{fragPointCoordIn});
+              ValueId px = builder.emit(ValueType::f32Ty(1u), ExtractLane{pc2, 0u});
+              ValueId py = builder.emit(ValueType::f32Ty(1u), ExtractLane{pc2, 1u});
+              ValueId pc4 = builder.emit(
+                  ValueType::f32Ty(4u),
+                  ConstructVec{{px, py, builder.constF32(0.0f), builder.constF32(1.0f)}, 4u});
+              remap[idx] = pc4;
+              mod.instructions[idx].dead = true;
+              continue;
+            }
+          }
+        }
         if (const auto* u = std::get_if<UnaryOp>(&inst.payload)) {
           if (u->op == UnaryKind::Ddx || u->op == UnaryKind::Ddy) {
             const IrInstruction* srcInst = mod.getInst(u->src);

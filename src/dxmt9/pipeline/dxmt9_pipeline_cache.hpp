@@ -61,7 +61,7 @@ using u64 = std::uint64_t;
 // bit is gone.
 // Debug-env schema v3 retires four rejected translated-VS/VSOut diagnostic
 // axes; the remaining key covers only live source-affecting env surfaces.
-inline constexpr u32 kShaderEmitterVersion = 19u;
+inline constexpr u32 kShaderEmitterVersion = 20u;
 inline constexpr u32 kShaderSourceLayoutVersion = 5u;
 inline constexpr u32 kShaderDebugEnvSchemaVersion = 4u;
 
@@ -167,6 +167,9 @@ struct ShaderVariantKey {
   // single-channel format, and whose MAGFILTER is POINT. GET1 and ordinary
   // numeric LOD bias never set this mask.
   u32 fetch4SamplerMask = 0;
+  // D3DRS_POINTSPRITEENABLE active on a D3DPT_POINTLIST draw. Replaces
+  // programmable PS TEXCOORD inputs with Metal [[point_coord]].
+  bool pointSpriteActive = false;
   // Diagnostic depth-only backend-shape probe. When set, the render PSO uses
   // the ordinary vertex stage but omits the fragment function. This bit is
   // separate from source hashes so fragmentless and normal PSOs cannot alias.

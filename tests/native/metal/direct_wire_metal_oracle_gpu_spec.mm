@@ -736,13 +736,120 @@ int main() {
           check(fetch4Pixels[pOff + ch] >= 126 && fetch4Pixels[pOff + ch] <= 129,
                 "DF24 Fetch4 must gather 0.5 depth into all 4 channels including alpha");
         }
+
+        // Programmable PS D3DRS_POINTSPRITEENABLE ([[point_coord]]) + PointList <-> TriangleList
+        // topology transition pipeline dirtying. Uses vsA (oT0 = c1 = (0.5, 0.5, 0, 1)) and
+        // psPointSprite (dcl t0.xyzw; mov oC0, t0; end) so point sprites output [[point_coord]]
+        // (R,G gradient across the 16x16 point) while TriangleList outputs c1 (uniform 0.5,0.5,0,1).
+        const std::array<unsigned, 8> psPointSpriteCode{
+            0xffff0200, 0x0200001f, 0x80000000, 0xb00f0000,
+            0x02000001, 0x800f0800, 0xb0e40000, 0xffff};
+        auto* psPointSprite =
+            dxmt9c_device_create_pixel_shader(direct.device, psPointSpriteCode.data(), nullptr);
+        check(psPointSprite, "programmable PS point sprite shader");
+        const std::array<D9CVertexElement, 2> xyzDeclElems{{
+            {0, 0, 2 /*D3DDECLTYPE_FLOAT3*/, 0, 0 /*POSITION*/, 0},
+            {0xff, 0, 17 /*D3DDECLTYPE_UNUSED*/, 0, 0, 0},
+        }};
+        auto* xyzDecl =
+            dxmt9c_device_create_vertex_declaration(direct.device, xyzDeclElems.data(), nullptr);
+        check(xyzDecl, "XYZ vertex declaration");
+
+        const auto emitSinglePoint = [&](Wire& wire) {
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 1;  // D3DPT_POINTLIST
+          h.primitiveCount = 1;
+          h.stride = 3 * sizeof(float);
+          auto vertices = arraySection(25, std::array<float, 3>{0.0f, 0.0f, 0.5f});
+          vertices.elementSize = 1;
+          vertices.count = vertices.bytes.size();
+          wire.record(3, state(h, {vertices}));
+        };
+        const auto emitXyzFullscreenTri = [&](Wire& wire) {
+          D9CCommandChunkWireDrawHeader h{};
+          h.primitiveType = 4;  // D3DPT_TRIANGLELIST
+          h.primitiveCount = 1;
+          h.stride = 3 * sizeof(float);
+          auto vertices =
+              arraySection(25, std::array<float, 9>{-1.0f, -1.0f, 0.5f, 3.0f, -1.0f, 0.5f, -1.0f,
+                                                    3.0f, 0.5f});
+          vertices.elementSize = 1;
+          vertices.count = vertices.bytes.size();
+          wire.record(3, state(h, {vertices}));
+        };
+        const auto checkCornerGradient = [&](const std::vector<unsigned char>& bytes,
+                                             const char* label) {
+          const unsigned tl = (1u * kSize + 1u) * 4u;
+          const unsigned br = (14u * kSize + 14u) * 4u;
+          check(bytes[tl + 2] < 40 && bytes[tl + 1] < 40 && bytes[tl + 0] == 0 &&
+                    bytes[tl + 3] == 255,
+                label);
+          check(bytes[br + 2] > 210 && bytes[br + 1] > 210 && bytes[br + 0] == 0 &&
+                    bytes[br + 3] == 255,
+                label);
+        };
+        const auto checkFlatHalfOrange = [&](const std::vector<unsigned char>& bytes,
+                                             const char* label) {
+          for (const auto [px, py] : std::array<std::pair<unsigned, unsigned>, 2>{{{1, 1}, {14, 14}}}) {
+            const unsigned off = (py * kSize + px) * 4u;
+            check(bytes[off + 2] >= 126 && bytes[off + 2] <= 129 && bytes[off + 1] >= 126 &&
+                      bytes[off + 1] <= 129 && bytes[off + 0] == 0 && bytes[off + 3] == 255,
+                  label);
+          }
+        };
+
+        Wire pointSpriteDraw;
+        clear(pointSpriteDraw, 1, 0xff102030);
+        const auto vsAHandle = pointSpriteDraw.handle(vsA->wireIdentity);
+        const auto psSpriteHandle = pointSpriteDraw.handle(psPointSprite->wireIdentity);
+        const auto xyzDeclHandle = pointSpriteDraw.handle(xyzDecl->wireIdentity);
+        const unsigned pointSize16 = std::bit_cast<unsigned>(16.0f);
+        pointSpriteDraw.record(
+            28, state({}, {arraySection(4,
+                                        std::array<D9CCommandChunkWireShaderBinding, 2>{
+                                            {{0, 1, vsAHandle, 0}, {1, 1, psSpriteHandle, 0}}}),
+                           section(5, D9CCommandChunkWireVertexInput{1, 1, 0, xyzDeclHandle}),
+                           arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{
+                                               {{156, 1u},          // RS_POINT_SPRITE_ENABLE
+                                                {154, pointSize16}, // RS_POINTSIZE
+                                                {174, 0u}}})}));    // RS_SCISSOR_TEST_ENABLE
+        emitSinglePoint(pointSpriteDraw);
+        const auto spritePixels =
+            verify("programmable-ps-point-sprite-point-coord", direct, pointSpriteDraw);
+        checkCornerGradient(spritePixels,
+                            "programmable PS point sprite must interpolate [[point_coord]]");
+
+        // Switch PointList -> TriangleList with NO render-state or shader change.
+        Wire triAfterPoint;
+        clear(triAfterPoint, 1, 0xff102030);
+        emitXyzFullscreenTri(triAfterPoint);
+        const auto triPixels =
+            verify("point-sprite-to-triangle-topology-switch", direct, triAfterPoint);
+        checkFlatHalfOrange(triPixels,
+                            "TriangleList after PointList must restore stage-in texcoord (c1)");
+
+        // Switch TriangleList -> PointList with NO render-state or shader change.
+        Wire pointAfterTri;
+        clear(pointAfterTri, 1, 0xff102030);
+        emitSinglePoint(pointAfterTri);
+        const auto spriteAgainPixels =
+            verify("triangle-to-point-sprite-topology-switch", direct, pointAfterTri);
+        checkCornerGradient(
+            spriteAgainPixels,
+            "PointList after TriangleList must re-enable [[point_size]] and [[point_coord]]");
+
         Wire restore;
         restore.record(
-            28, state({}, {section(1, D9CCommandChunkWireRenderState{152, 0}),
+            28, state({}, {arraySection(1, std::array<D9CCommandChunkWireRenderState, 3>{
+                                               {{152, 0u},
+                                                {156, 0u},
+                                                {154, std::bit_cast<unsigned>(1.0f)}}}),
                            arraySection(14, std::array<D9CDrawPacketSamplerState, 2>{
                                                 {{0, 5, 1u}, {0, 8, 0u}}})}));
         bind(restore, direct);
         direct.submit(restore);
+        dxmt9c_vdecl_release(xyzDecl);
+        dxmt9c_shader_release(psPointSprite);
         dxmt9c_surface_release(df24Surface);
         dxmt9c_texture_release(df24Texture);
 

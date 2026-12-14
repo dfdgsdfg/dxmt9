@@ -517,6 +517,18 @@ std::expected<std::string, std::string> tryEmitRuntimeMsl(const IrModule& mod) {
     if (abi.usesVFaceInput) {
       fsParams.push_back("bool frontFacing [[front_facing]]");
     }
+    bool hasPointCoordInput = abi.usesPointCoordInput;
+    if (!hasPointCoordInput) {
+      for (const auto& in : mod.inputs) {
+        if (in.semantic == InputSemantic::PointCoord) {
+          hasPointCoordInput = true;
+          break;
+        }
+      }
+    }
+    if (hasPointCoordInput) {
+      fsParams.push_back("float2 dxmt9_pointCoord [[point_coord]]");
+    }
     auto tileInputVarName = [](u8 idx) -> std::string {
       return idx == 0u ? std::string("dxmt9_tile_color_in")
                        : ("dxmt9_tile_color_in_" + std::to_string(static_cast<u32>(idx)));

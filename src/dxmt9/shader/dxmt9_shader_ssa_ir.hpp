@@ -541,6 +541,7 @@ struct IrAbiContract {
   u16 halfSampleSafeMask = 0u;
   u8 clipPlaneMask = 0u;
   bool isPointPrimitive = false;
+  bool pointSpriteEnable = false;
   bool fragmentlessDepthOnly = false;
   bool fogActive = false;
   bool alphaTestActive = false;
@@ -568,6 +569,7 @@ struct IrAbiContract {
   u32 colorOutputCount = 1u;
   bool writesDepth = false;
   bool usesVFaceInput = false;
+  bool usesPointCoordInput = false;
   bool centroidColor = false;
   bool centroidSecondaryColor = false;
   u32 centroidTexcoordMask = 0u;

@@ -612,7 +612,8 @@ StageAirCacheKey makeStageAirCacheKey(bool isVertex, const core::ShaderRef& shad
        (ctx.samplerLodBias ? 16ull : 0ull) | (ctx.psDirectBankedFloat ? 32ull : 0ull) |
        ((ctx.sampleCount > 1u && ctx.multisampleMaskActive) ? 64ull : 0ull) |
        (ctx.forceTextureWhiteForDebug ? 128ull : 0ull) |
-       (ctx.forceSampledDepthWhiteForDebug ? 256ull : 0ull) | (specializeFc ? 512ull : 0ull)));
+       (ctx.forceSampledDepthWhiteForDebug ? 256ull : 0ull) | (specializeFc ? 512ull : 0ull) |
+       (ctx.pointSpriteEnable ? 1024ull : 0ull)));
     for (std::size_t i = 0u; i < ctx.fusedTileInputSamplers.size(); ++i) {
       m((static_cast<u64>(ctx.fusedTileInputSamplers[i]) << 8u) |
         static_cast<u64>(ctx.fusedTileLogicalSlots[i]));

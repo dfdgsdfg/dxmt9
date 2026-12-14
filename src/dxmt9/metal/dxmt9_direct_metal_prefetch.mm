@@ -1310,6 +1310,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           keyInput.psUsesTextureTypes = usesTypes;
         }
         auto key = pipeline::makeDirectShaderVariantKey(keyInput);
+        const bool isPointPrim = (drawHdr.primitiveType == 1u);
         shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
         if (shaders::vsoutTrimEnabled() &&
             drawshader::vsoutTrimAllowlistMatches(vsRef.hash, psRef.hash) &&
@@ -1317,9 +1318,14 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           resolvedVsOut = (key.fogActive && key.fogConfig == 4u && !debug::disableFog())
                               ? psUsage.psLivenessWithFog
                               : psUsage.psLivenessNoFog;
-          resolvedVsOut.pointSize = (drawHdr.primitiveType == 1u);
+          resolvedVsOut.pointSize = isPointPrim;
         }
         key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+        key.pointSpriteActive =
+            isPointPrim && (currentState.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);
+        if (key.pointSpriteActive) {
+          key.hash = mix(key.hash, 0x70737072697465ull);
+        }
         u32 fetch4Mask = 0u;
         u32 depthMask = 0u;
         u16 shadowMask = 0u;
@@ -1393,7 +1399,7 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
              activeStencilFormat() != metal_base::PixelFormat::Invalid)) {
           key.fragmentlessDepthOnly = true;
           resolvedVsOut = shaders::positionOnlyVSOutLayout();
-          resolvedVsOut.pointSize = (drawHdr.primitiveType == 1u);
+          resolvedVsOut.pointSize = isPointPrim;
           key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
         }
         const auto probeKey = pipeline::makeShaderVariantProbeKey(key);
@@ -1434,6 +1440,8 @@ void MetalDirectBackendOps::prefetchLookaheadShaders(
           }
           auto source = drawshader::makeShaderSourceContext(layout, hot);
           source.vsOutLayout = resolvedVsOut;
+          source.isPointPrimitive = isPointPrim;
+          source.pointSpriteEnable = key.pointSpriteActive;
           source.useStageInVertexFetch = key.useStageInVertexFetch;
           if (key.useStageInVertexFetch) {
             source.vertexDescriptor = prefetchStageInSpec;
