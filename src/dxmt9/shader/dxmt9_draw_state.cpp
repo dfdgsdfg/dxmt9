@@ -60,28 +60,12 @@ bool fragmentAlphaTestEnabled(const core::FlatRenderStateSet& renderStates) {
   return func != static_cast<u32>(CompareFunc::Always);
 }
 
-bool fragmentAlphaTestEnabled(const core::RenderStateSnapshot& renderStates) {
-  if (renderStates.values.valueOr(RS_ALPHA_TEST_ENABLE, 0u) == 0u) return false;
-  const u32 func =
-      renderStates.values.valueOr(RS_ALPHA_FUNC, static_cast<u32>(CompareFunc::Always));
-  return func != static_cast<u32>(CompareFunc::Always);
-}
-
 ResolvedFragmentFog resolveFragmentFog(const core::FlatRenderStateSet& renderStates) {
   return resolveFragmentFogImpl(
       [&](u32 key, u32 fallback) { return core::flatStateOr(renderStates, key, fallback); });
 }
 
-ResolvedFragmentFog resolveFragmentFog(const core::RenderStateSnapshot& renderStates) {
-  return resolveFragmentFogImpl(
-      [&](u32 key, u32 fallback) { return renderStates.values.valueOr(key, fallback); });
-}
-
 bool fragmentFogCouldApply(const core::FlatRenderStateSet& renderStates) {
-  return resolveFragmentFog(renderStates).fogMode != static_cast<u32>(FogMode::None);
-}
-
-bool fragmentFogCouldApply(const core::RenderStateSnapshot& renderStates) {
   return resolveFragmentFog(renderStates).fogMode != static_cast<u32>(FogMode::None);
 }
 

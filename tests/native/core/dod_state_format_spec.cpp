@@ -1,3 +1,4 @@
+#include "core_state_fixture.hpp"
 #include "dxmt9/core.hpp"
 #include "wire/d3d9_format_pairs.hpp"
 #include "provider/device_c_common.hpp"

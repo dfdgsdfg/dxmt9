@@ -53,8 +53,6 @@ namespace test {
 
 // Stable native-test seam for D3DBC decoding/classification without requiring
 // Metal, Wine, GPU execution, or source-string assertions.
-d3d9bc::ShaderIR decodeD3DBytecodeForTest(const core::ShaderRef& shader, bool vertex,
-                                          const core::fixture::DrawDesc& desc);
 d3d9bc::D3DRegisterRef decodeRegisterRefForTest(std::uint32_t token, d3d9bc::D3DShaderStage stage);
 std::array<std::uint8_t, 4> decodeSwizzleForTest(std::uint32_t token);
 std::uint32_t decodeSourceModifierForTest(std::uint32_t token);

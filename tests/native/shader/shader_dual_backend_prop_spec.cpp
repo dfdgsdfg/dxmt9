@@ -1,3 +1,4 @@
+#include "dxmt9_shader_test_helpers.hpp"
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
 #include "shader/dxmt9_shader_air_emitter.hpp"

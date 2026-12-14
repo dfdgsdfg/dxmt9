@@ -23,7 +23,7 @@
 #include <vector>
 
 #include "com.hpp"
-#include "core_state_fixture.hpp"
+#include "dxmt9_shader_test_helpers.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/winemetal.h"
 #include "provider/device_c_common.hpp"

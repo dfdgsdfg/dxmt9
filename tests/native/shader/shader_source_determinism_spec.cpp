@@ -48,6 +48,7 @@
 #include <utility>
 #include <vector>
 
+#include "dxmt9_shader_test_helpers.hpp"
 #include "dxmt9/core.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_ffp_shaders.hpp"

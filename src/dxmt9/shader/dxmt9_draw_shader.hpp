@@ -145,9 +145,6 @@ struct ShaderSourceContext {
 
 ShaderSourceContext makeShaderSourceContext(const core::DrawShaderLayoutContext& layout,
                                             const core::FlatDrawStateRecord& hot);
-// Fixture bridge for tests and offline compile requests that still start from
-// a DrawDesc-shaped state fixture. Hot pipeline code uses the flat overload.
-ShaderSourceContext makeShaderSourceContext(const core::fixture::DrawDesc& desc);
 
 // Fragment texture slots that the current pixel shader can actually read.
 // For programmable shaders this is the bound fragment mask; for FFP we trim

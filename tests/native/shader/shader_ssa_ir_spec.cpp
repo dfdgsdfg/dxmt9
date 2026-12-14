@@ -1,3 +1,4 @@
+#include "dxmt9_shader_test_helpers.hpp"
 #include "dxmt9/core.hpp"
 #include "shader/dxmt9_d3d9_bytecode.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
