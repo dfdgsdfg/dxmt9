@@ -926,7 +926,9 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
   const shaders::VertexDescriptorSpec& stageInSpec = cachedStageInSpec_;
   const bool useStageIn = cachedStageInUse_;
   const std::uint64_t stageInHash = cachedStageInHash_;
-  if (useStageIn != lastDrawUsedStageIn_ || (useStageIn && stageInHash != lastDrawStageInHash_)) {
+  const bool isPointPrim = (topology == PrimitiveType::PointList);
+  if (useStageIn != lastDrawUsedStageIn_ || (useStageIn && stageInHash != lastDrawStageInHash_) ||
+      isPointPrim != lastDrawWasPointPrim_) {
     dirty = dirty | DirectDirtyMask::Pipeline;
   }
 
@@ -1122,7 +1124,6 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       key = pipeline::makeDirectShaderVariantKey(keyInput);
     }
 
-    const bool isPointPrim = (topology == PrimitiveType::PointList);
     shaders::VSOutLayout resolvedVsOut = shaders::fullVSOutLayout();
     if (shaders::vsoutTrimEnabled() &&
         drawshader::vsoutTrimAllowlistMatches(vsRefPtr->hash, psRefPtr->hash)) {
@@ -1138,6 +1139,10 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       }
     }
     key.vsOutLayoutKey = shaders::vsoutLayoutKey(resolvedVsOut);
+    key.pointSpriteActive = isPointPrim && (s.renderStates[RS_POINT_SPRITE_ENABLE] != 0u);
+    if (key.pointSpriteActive) {
+      key.hash = mix(key.hash, 0x70737072697465ull);
+    }
     u32 fetch4Mask = 0u;
     u32 depthMask = 0u;
     u16 shadowMask = 0u;
@@ -1227,6 +1232,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       if (perf::psoCacheDiagnosticsEnabled())
         perf::recordPsoCacheProbeLookup(perf::PsoCacheLookupDisposition::Hit);
       perf::countPipelineCacheHit(perf::PipelineKind::Draw);
+      lastDrawWasPointPrim_ = isPointPrim;
       clean(s, DirectDirtyMask::Pipeline);
     } else {
       metal_base::MtlRenderPipelineRef pso{};
@@ -1250,6 +1256,8 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
           populateHotAndLayout(/*fullTssAndSamplers=*/true);
           auto source = drawshader::makeShaderSourceContext(*layoutStorage, *hotStorage);
           source.vsOutLayout = resolvedVsOut;
+          source.isPointPrimitive = isPointPrim;
+          source.pointSpriteEnable = key.pointSpriteActive;
           source.useStageInVertexFetch = useStageIn;
           if (useStageIn) {
             source.vertexDescriptor = stageInSpec;
@@ -1288,6 +1296,7 @@ bool MetalDirectBackendOps::flushDirtyBindingsAndDraw(
       hasLastPsoKey_ = true;
       lastDrawUsedStageIn_ = useStageIn;
       lastDrawStageInHash_ = stageInHash;
+      lastDrawWasPointPrim_ = isPointPrim;
       clean(s, DirectDirtyMask::Pipeline);
     }
   }

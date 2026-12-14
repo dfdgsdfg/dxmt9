@@ -558,6 +558,78 @@ void testPhase2ShaderAndAirContracts() {
     dispatch_release(depthData);
     require(depthAirLib && !err,
             "Apple Silicon Metal must accept AIR Depth+Fetch4 gather_depth_2d metallib");
+
+    // 6) Programmable PS point sprite (`[[point_coord]]`) compiles on Apple Silicon for BOTH
+    // Direct AIR (`air.point_coord`) and MSL (`[[point_coord]]`).
+    IrModule spriteFsMod{};
+    spriteFsMod.stage = d3d9bc::D3DShaderStage::Pixel;
+    spriteFsMod.major = 2u;
+    spriteFsMod.minor = 0u;
+    spriteFsMod.inputs.push_back(InputDecl{.id = InputId{0u},
+                                           .registerIndex = 0u,
+                                           .locationIndex = 2u,
+                                           .semantic = InputSemantic::Texcoord,
+                                           .usage = 5u,
+                                           .usageIndex = 0u,
+                                           .centroid = false,
+                                           .type = ValueType::f32Ty(4u)});
+    spriteFsMod.outputs.push_back(OutputDecl{.id = OutputId{0u},
+                                             .registerIndex = 0u,
+                                             .locationIndex = 0u,
+                                             .semantic = OutputSemantic::Color,
+                                             .usage = 0u,
+                                             .usageIndex = 0u,
+                                             .type = ValueType::f32Ty(4u)});
+    BasicBlock sbb{};
+    sbb.id = BlockId{0u};
+    sbb.label = "entry";
+    sbb.terminator = Return{};
+    spriteFsMod.blocks.push_back(sbb);
+    auto addSf = [&](ValueType ty, InstPayload payload) -> ValueId {
+      const u32 id = static_cast<u32>(spriteFsMod.instructions.size());
+      IrInstruction inst{};
+      inst.result = ty.isVoid() ? ValueId{} : ValueId{id};
+      inst.type = ty;
+      inst.payload = std::move(payload);
+      spriteFsMod.instructions.push_back(std::move(inst));
+      spriteFsMod.blocks[0].instIndices.push_back(id);
+      return ValueId{id};
+    };
+    const ValueId st0 = addSf(ValueType::f32Ty(4u), LoadInput{InputId{0u}});
+    (void)addSf(ValueType::voidTy(), StoreOutput{OutputId{0u}, st0});
+
+    drawshader::ShaderSourceContext spriteCtx{};
+    spriteCtx.pointSpriteEnable = true;
+    lowerRuntimeAbi(spriteFsMod, nullptr, spriteCtx);
+
+    const auto spriteMsl = tryEmitRuntimeMsl(spriteFsMod);
+    require(spriteMsl.has_value() && spriteMsl->find("[[point_coord]]") != std::string::npos,
+            "Programmable PS point sprite MSL emission must declare [[point_coord]]");
+    err = nil;
+    auto spriteMslSrc = dxmt9::metal_direct::adoptObjC(
+        [[NSString alloc] initWithBytes:spriteMsl->data()
+                                 length:spriteMsl->size()
+                               encoding:NSUTF8StringEncoding]);
+    auto spriteMslLib = dxmt9::metal_direct::adoptObjC(
+        [dev newLibraryWithSource:spriteMslSrc.get() options:nil error:&err]);
+    require(spriteMslLib && !err,
+            "Apple Silicon Metal must compile programmable PS [[point_coord]] MSL");
+
+    require(spriteFsMod.abiContract.has_value() && spriteFsMod.abiContract->usesPointCoordInput,
+            "lowerRuntimeAbi must mark usesPointCoordInput for programmable PS point sprites");
+    const auto spriteAir =
+        air::emitSsaIrToMetallib(spriteFsMod, {.abiMode = air::AirAbiMode::RuntimeDirect});
+    require(spriteAir.has_value() && !spriteAir->metallibBytes.empty(),
+            "AIR programmable PS point sprite emission must succeed");
+    dispatch_data_t spriteData =
+        dispatch_data_create(spriteAir->metallibBytes.data(), spriteAir->metallibBytes.size(),
+                             nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    err = nil;
+    auto spriteAirLib =
+        dxmt9::metal_direct::adoptObjC([dev newLibraryWithData:spriteData error:&err]);
+    dispatch_release(spriteData);
+    require(spriteAirLib && !err,
+            "Apple Silicon Metal must accept AIR programmable PS air.point_coord metallib");
   }
 }
 

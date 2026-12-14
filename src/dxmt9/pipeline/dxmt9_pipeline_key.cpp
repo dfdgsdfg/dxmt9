@@ -413,6 +413,7 @@ std::size_t ShaderVariantKeyHash::operator()(const ShaderVariantKey& key) const 
   // bias-on (slot-4 + bias()) and bias-off (plain sample) variants of the same
   // shader hit distinct cache slots.
   hash = mix(hash, static_cast<u64>(key.samplerLodBias));
+  hash = mix(hash, static_cast<u64>(key.pointSpriteActive));
   hash = mix(hash, static_cast<u64>(key.airBackend));
   // ATI FETCH4 changes the fragment sampling operation and must therefore be
   // part of the PSO identity even when the underlying shader bytecode is the

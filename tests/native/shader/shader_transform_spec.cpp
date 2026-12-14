@@ -2385,6 +2385,48 @@ void testSampledDepthFetch4OmitsComponentAndWidening() {
                    "FETCH4 depth gather returns float4 directly without float4() scalar wrap");
 }
 
+void testProgrammablePsPointSpriteSubstitutesPointCoord() {
+  using namespace dxmt9::d3d9bc;
+  const auto ps20Shader = makeShader(std::vector<u32>{
+      makeVersionToken(false, 2, 0),
+      makeInstructionToken(kD3DSIO_DCL, 2),
+      makeDclTextureCoordToken(0xfu),
+      makeDstToken(kD3DSPR_ADDR, 0, 0xfu),
+      makeInstructionToken(kD3DSIO_MOV, 2),
+      makeDstToken(kD3DSPR_COLOROUT, 0),
+      makeSrcToken(kD3DSPR_ADDR, 0),
+      kD3DSIO_END,
+  });
+  const auto ps30Shader = makeShader(makePs30HighTexcoordInputBytecode());
+
+  for (const auto& shader : {ps20Shader, ps30Shader}) {
+    DrawDesc desc{};
+    desc.pixelShader = shader;
+    auto spriteCtx = dxmt9::drawshader::makeShaderSourceContext(desc);
+    spriteCtx.pointSpriteEnable = true;
+    const auto spriteSrc =
+        unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, spriteCtx));
+    checkContains(spriteSrc, "float2 dxmt9_pointCoord [[point_coord]]",
+                  "programmable PS point sprite declares [[point_coord]] fragment input");
+    const auto fsPos = spriteSrc.find("fragment FSOut dxmt9_fs(");
+    check(fsPos != std::string::npos, "programmable PS point sprite defines dxmt9_fs entry");
+    const auto fsBody = spriteSrc.substr(fsPos);
+    checkContains(fsBody, "dxmt9_pointCoord",
+                  "programmable PS point sprite substitutes texcoord reads with [[point_coord]]");
+    checkNotContains(fsBody, "in.texcoord",
+                     "programmable PS point sprite must not read vertex stage-in texcoord");
+
+    auto plainCtx = dxmt9::drawshader::makeShaderSourceContext(desc);
+    plainCtx.pointSpriteEnable = false;
+    const auto plainSrc =
+        unwrapTranslated(dxmt9::translator::makeTranslatedFragmentSource(shader, plainCtx));
+    checkNotContains(plainSrc, "[[point_coord]]",
+                     "non-point-sprite programmable PS omits [[point_coord]]");
+    checkContains(plainSrc, "in.texcoord",
+                  "non-point-sprite programmable PS keeps vertex stage-in texcoord");
+  }
+}
+
 void testSampledDepthWhiteProbePreservesColorStages() {
   const auto source = translatePixelWithSampledDepth(
       makePs20TexturedPairBytecode(/*firstSampler=*/0u, /*secondSampler=*/7u), 1u << 7u,
@@ -4051,6 +4093,7 @@ int main() {
     testSampledDepthUsesTypedDirectBindingAndD3DComponents();
     testSampledDepthFailsClosedOutOfResourceArrayAbi();
     testSampledDepthFetch4OmitsComponentAndWidening();
+    testProgrammablePsPointSpriteSubstitutesPointCoord();
     testSampledDepthWhiteProbePreservesColorStages();
     testPs30Fetch4ExplicitLodIgnoresLodOperand();
     testFfpMipLodBiasEmitsShaderSideBias();
