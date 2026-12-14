@@ -439,45 +439,6 @@ std::optional<Texture::InlineUploadData> Texture::prepareInlineUpload(u32 subres
   if (storage.bytes.empty() || storage.width == 0 || storage.height == 0 || storage.pitch == 0) {
     return std::nullopt;
   }
-  if (const auto wanted = detail::textureDumpHandle(); wanted && *wanted == handle_.value) {
-    const auto dumpDir = std::filesystem::path(detail::textureDumpDir());
-    const auto path = (dumpDir / ("dxmt9_tex_" + std::to_string(handle_.value) + "_subresource_" +
-                                  std::to_string(subresource) + ".bmp"))
-                          .string();
-    if (writeBmpScreenshot(path, desc_.format, storage.width, storage.height, storage.pitch,
-                           std::span<const u8>(storage.bytes.data(), storage.bytes.size()))) {
-      detail::emitRenderTrace(
-          "texture dump handle=0x%x subresource=%u path=%s "
-          "format=%u size=%ux%u pitch=%u",
-          handle_.value, subresource, path.c_str(), static_cast<unsigned>(desc_.format),
-          storage.width, storage.height, storage.pitch);
-    } else {
-      detail::emitRenderTrace(
-          "texture dump handle=0x%x subresource=%u failed "
-          "format=%u size=%ux%u pitch=%u",
-          handle_.value, subresource, static_cast<unsigned>(desc_.format), storage.width,
-          storage.height, storage.pitch);
-    }
-    const auto rawPath =
-        dumpDir /
-        ("dxmt9_tex_" + std::to_string(handle_.value) + "_subresource_" +
-         std::to_string(subresource) + "_" + std::to_string(storage.width) + "x" +
-         std::to_string(storage.height) + "x" + std::to_string(storage.depth) + "_pitch" +
-         std::to_string(storage.pitch) + "_slice" + std::to_string(storage.slicePitch) + ".bin");
-    std::error_code ec;
-    std::filesystem::create_directories(rawPath.parent_path(), ec);
-    std::ofstream raw(rawPath, std::ios::binary | std::ios::trunc);
-    raw.write(reinterpret_cast<const char*>(storage.bytes.data()),
-              static_cast<std::streamsize>(storage.bytes.size()));
-    if (raw.good()) {
-      detail::emitRenderTrace(
-          "texture raw dump handle=0x%llx subresource=%u path=%s "
-          "format=%u size=%ux%ux%u pitch=%u slicePitch=%u bytes=%zu",
-          static_cast<unsigned long long>(handle_.value), subresource, rawPath.string().c_str(),
-          static_cast<unsigned>(desc_.format), storage.width, storage.height, storage.depth,
-          storage.pitch, storage.slicePitch, storage.bytes.size());
-    }
-  }
   return InlineUploadData{
       .width = storage.width,
       .height = storage.height,
@@ -495,8 +456,7 @@ std::optional<Texture::InlineUploadData> Texture::prepareDirectShadowInlineUploa
     return std::nullopt;
   }
   if (desc_.pool != Pool::Managed || !isManagedMirrorReleaseFormat(desc_.format) || desc_.shared ||
-      !backend_ || !handle_ || !backend_->supportsManagedTextureMirrorRelease() ||
-      detail::textureDumpHandle().has_value()) {
+      !backend_ || !handle_ || !backend_->supportsManagedTextureMirrorRelease()) {
     return std::nullopt;
   }
   auto& storage = levels_[subresource];

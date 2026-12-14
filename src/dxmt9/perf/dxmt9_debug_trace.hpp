@@ -2,13 +2,7 @@
 
 // Env-gated debug knobs shared by encoder and shader translation units.
 
-#include "dxmt9/core.hpp"
-
-#include <cstdint>
-
 namespace dxmt9::debug {
-
-using u64 = std::uint64_t;
 
 // Force blend-disable + writeMask=0xf to make all draws visible, for
 // rendering-bisect work. Env: DXMT9_DEBUG_FORCE_VISIBLE.
@@ -41,12 +35,5 @@ bool disableFog();
 
 // Force fragment texture samples to white. Env: DXMT9_FORCE_TEXTURE_WHITE.
 bool forceTextureWhite();
-
-// Force only fragment samples sourced from a typed depth texture to white.
-// Env: DXMT9_FORCE_SAMPLED_DEPTH_WHITE.
-bool forceSampledDepthWhite();
-
-// Returns true if `handle` matches DXMT9_TRACE_TEXTURE_HANDLE.
-bool shouldTraceTexture(core::Handle handle);
 
 }  // namespace dxmt9::debug

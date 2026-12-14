@@ -306,8 +306,7 @@ private:
   std::uint64_t lastPresentSteadyNs_ = 0;
 };
 
-// Orchestrates a present: resolves the source surface via `pool`, applies
-// the DXMT9_FORCE_PRESENT_TEXTURE_HANDLE override (debug-only), builds
+// Orchestrates a present: resolves the source surface via `pool`, builds
 // EncodeParams from `present`, calls Presenter::encodeCommands, and fires
 // present.notifyPresentationStatus based on the nextDrawable outcome.
 // Returns true if the presenter drew (caller may then set a

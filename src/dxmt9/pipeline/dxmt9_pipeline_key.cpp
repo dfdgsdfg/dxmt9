@@ -89,17 +89,14 @@ u64 currentShaderSourceDebugEnvKey(std::optional<bool> forceTextureWhiteOverride
     const bool disableAlphaTest = util::getenvFlag("DXMT9_DISABLE_ALPHA_TEST");
     const bool disableFog = util::getenvFlag("DXMT9_DISABLE_FOG");
     const bool forceTextureWhiteEnv = util::getenvFlag("DXMT9_FORCE_TEXTURE_WHITE");
-    const bool forceSampledDepthWhite = util::getenvFlag("DXMT9_FORCE_SAMPLED_DEPTH_WHITE");
     const bool forcePixelVFlip = util::getenvFlag("DXMT9_DEBUG_FORCE_PIXEL_V_FLIP");
-    const bool debugFfpUv = util::getenvFlag("DXMT9_DEBUG_FFP_UV");
-    const bool debugFfpTexture = util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE");
-    const bool debugFfpAlpha = util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA");
     const bool airShaderBackend = shaders::useAirShaderBackend();
     auto compute = [&](bool forceTextureWhite) noexcept {
       return makeShaderSourceDebugEnvKey(
           trimUnusedVaryings, forceFullscreenVertex, flipVertexY, forceFragmentColor,
-          disableAlphaTest, disableFog, forceTextureWhite, forceSampledDepthWhite, fragmentModeView,
-          forcePixelVFlip, debugFfpUv, debugFfpTexture, debugFfpAlpha, airShaderBackend);
+          disableAlphaTest, disableFog, forceTextureWhite, /*forceSampledDepthWhite=*/false,
+          fragmentModeView, forcePixelVFlip, /*debugFfpUv=*/false, /*debugFfpTexture=*/false,
+          /*debugFfpAlpha=*/false, airShaderBackend);
     };
     const u64 keyFalse = compute(false);
     const u64 keyTrue = compute(true);

@@ -553,10 +553,8 @@ struct AsyncLibContext {
 
 bool useDirectAsyncMetalCompile() noexcept {
   static const bool enabled =
-      !util::getenvFlag("DXMT9_SYNC_PSO_COMPILE") && !util::getenvFlag("MTL_CAPTURE_ENABLED") &&
-      !util::getenvFlag("METAL_CAPTURE_ENABLED") &&
-      !util::getenvFlag("DXMT9_TRACE_PIPELINE_BUILD") && !util::getenvFlag("DXMT9_TRACE_QUEUE") &&
-      !util::getenvFlag("DXMT9_DUMP_SHADER_DIR");
+      !util::getenvFlag("MTL_CAPTURE_ENABLED") && !util::getenvFlag("METAL_CAPTURE_ENABLED") &&
+      !util::getenvFlag("DXMT9_TRACE_QUEUE") && !util::getenvFlag("DXMT9_DUMP_SHADER_DIR");
   return enabled;
 }
 

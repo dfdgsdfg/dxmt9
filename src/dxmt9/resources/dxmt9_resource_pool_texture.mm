@@ -6,7 +6,6 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9_buffer_rename_ring.hpp"
-#include "perf/dxmt9_debug_trace.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
@@ -61,13 +60,9 @@ TextureSubresource decodeTextureSubresource(const core::TextureDesc& desc, u32 s
   return {.mipLevel = subresource, .slice = 0, .valid = true};
 }
 
-bool shouldTraceResourceHandle(core::Handle handle) {
-  return core::metalqueue::queueTraceEnabled() || dxmt9::debug::shouldTraceTexture(handle);
-}
-
 void traceTextureCreate(core::TextureHandle handle, const core::TextureDesc& desc,
                         bool hasMetalTexture, bool needsStagingBlit) {
-  if (!shouldTraceResourceHandle(handle)) {
+  if (!core::metalqueue::queueTraceEnabled()) {
     return;
   }
   std::ostringstream out;
@@ -98,7 +93,7 @@ void traceSurfaceCreate(core::SurfaceHandle handle, const core::SurfaceDesc& des
 void traceSurfaceAlias(core::SurfaceHandle handle, core::TextureHandle texture, u32 subresource,
                        TextureSubresource decoded, const core::SurfaceDesc& desc,
                        bool usedParentTexture, bool hasMetalTexture) {
-  if (!shouldTraceResourceHandle(texture)) {
+  if (!core::metalqueue::queueTraceEnabled()) {
     return;
   }
   std::ostringstream out;

@@ -142,13 +142,6 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(const core::FfpPixelKey& key,
     layout.fogFactor = true;
   }
 
-  const bool debugFfpUv = util::getenvFlag("DXMT9_DEBUG_FFP_UV");
-  const bool debugFfpTexture = util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE");
-  const bool debugFfpAlpha = util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA");
-  if (debugFfpUv) {
-    keepTexcoord(layout, 0u);
-  }
-
   for (std::size_t stage = 0; stage < core::kMaxTextureStages; ++stage) {
     const auto& stageKey = key.stages[stage];
     if (stageKey.colorOp == static_cast<u32>(TextureOp::Disable)) {
@@ -157,7 +150,7 @@ shaders::VSOutLayout ffpPixelVaryingLivenessImpl(const core::FfpPixelKey& key,
     if ((textureMask & (1u << stage)) == 0u) {
       continue;
     }
-    if (!key.pointSpriteEnable || debugFfpTexture || debugFfpAlpha ||
+    if (!key.pointSpriteEnable ||
         ((stageKey.colorOp == 22u || stageKey.colorOp == 23u) && stage > 0u)) {
       keepTexcoord(layout, static_cast<std::uint32_t>(stage));
     }

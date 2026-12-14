@@ -1168,8 +1168,6 @@ using SurfaceHandleCache = HandleEncodeCache<SurfaceRecord>;
 
 // Pool container. The typed arenas are the only production storage path.
 struct Pool {
-  std::unordered_set<u64> dumpedGpuTextures;
-
   // Apple3 GPU family capability cache. Set once at device init via
   // `setSupportsApple3` so memoryless surface eligibility can gate on a
   // single bool without re-querying Metal.

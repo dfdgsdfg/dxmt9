@@ -102,11 +102,6 @@ struct ScratchScope {
 };
 using QueryIssueBatch = std::vector<std::pair<std::shared_ptr<D9CQueryPollState>, std::uint64_t>>;
 
-bool validateInternalChunksEnabled() noexcept {
-  static const bool enabled = dxmt9::util::getenvEquals("DXMT9_VALIDATE_INTERNAL_CHUNKS", "1");
-  return enabled;
-}
-
 bool prepareInStreamUploadsForChunk(D9CDevice* device, const ImportedChunkView& view,
                                     std::span<const std::uint32_t> uploadRecordIndices,
                                     std::span<void* const> resolvedObjects,
@@ -1061,7 +1056,6 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
       device->sharedCommandIngestWaitCv.notify_all();
     }
   };
-  const bool fullValidate = validateInternalChunksEnabled();
   for (;;) {
     if (__atomic_load_n(&hdr->failStop, __ATOMIC_ACQUIRE) != 0u ||
         queue.isStoppedOrFailStoppedFast()) {
@@ -1109,24 +1103,15 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
     }
     const CommandChunkEnvelope envelope{D9C_COMMAND_CHUNK_VERSION, slotMeta.recordCount,
                                         slotMeta.handleCount, slotMeta.producerIdentity};
-    const bool isPayloadFirst = (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_PAYLOAD_FIRST) != 0u;
-    const bool hasSharedHandles =
-        (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_SHARED_HANDLES) != 0u;
     const bool hasUploadCommit =
         (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT) != 0u;
     const bool skipRecordScan =
-        !fullValidate && (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY) != 0u &&
+        (slotMeta.flags & D9C_SHARED_COMMAND_SLOT_FLAG_FAST_SUMMARY) != 0u &&
         (slotMeta.flags & (D9C_SHARED_COMMAND_SLOT_FLAG_SYNC_REQUIRED |
                            D9C_SHARED_COMMAND_SLOT_FLAG_HAS_UPLOAD_COMMIT |
                            D9C_SHARED_COMMAND_SLOT_FLAG_HAS_QUERY_ISSUE)) == 0u;
     ImportedChunkView view;
-    const bool validIngress =
-        !fullValidate
-            ? importPrevalidatedCommandChunk(blob, envelope, view)
-            : (isPayloadFirst
-                   ? validatePayloadFirstCommandChunk(blob, envelope, &view, hasSharedHandles)
-                         .valid()
-                   : validateCommandChunk(blob, envelope, &view).valid());
+    const bool validIngress = importPrevalidatedCommandChunk(blob, envelope, view);
     if (!validIngress) {
       __atomic_store_n(&hdr->failStop, 1u, __ATOMIC_RELEASE);
       queue.enterFailStop();

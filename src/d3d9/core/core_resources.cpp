@@ -55,10 +55,6 @@ private:
   dxmt9::Device* device_;
 };
 
-std::string getenvString(const char* name) {
-  return dxmt9::util::getenvString(name);
-}
-
 bool frameInList(std::span<const u32> frames, u32 frame) {
   return std::find(frames.begin(), frames.end(), frame) != frames.end();
 }
@@ -136,19 +132,6 @@ bool backendOwnsAttachmentContents(const std::shared_ptr<dxmt9::Device>& backend
 bool renderTraceEnabled() {
   static const bool enabled = [] { return dxmt9::util::getenvFlag("DXMT9_TRACE_RENDER"); }();
   return enabled;
-}
-
-std::optional<u64> textureDumpHandle() {
-  static const auto value = dxmt9::util::getenvU64Auto("DXMT9_DUMP_TEXTURE_HANDLE");
-  return value;
-}
-
-std::string textureDumpDir() {
-  static const std::string value = [] {
-    const auto env = getenvString("DXMT9_DUMP_TEXTURE_DIR");
-    return env.empty() ? std::string("/tmp") : env;
-  }();
-  return value;
 }
 
 void emitRenderTrace(const char* fmt, ...) {

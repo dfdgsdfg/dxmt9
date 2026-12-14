@@ -263,9 +263,8 @@ struct FfpIrBuilder {
 std::optional<IrModule> lowerFfpPixelToSsaIr(const core::FfpPixelKey& key,
                                              const drawshader::ShaderSourceContext& context) {
   // Fail closed to MSL when any diagnostic override is active.
-  if (::dxmt9::debug::forceFragmentShaderColor() || util::getenvFlag("DXMT9_DEBUG_FFP_UV") ||
-      util::getenvFlag("DXMT9_DEBUG_FFP_TEXTURE") || util::getenvFlag("DXMT9_DEBUG_FFP_ALPHA") ||
-      context.forceTextureWhiteForDebug || context.forceSampledDepthWhiteForDebug ||
+  if (::dxmt9::debug::forceFragmentShaderColor() || context.forceTextureWhiteForDebug ||
+      context.forceSampledDepthWhiteForDebug ||
       util::getenvOptionalString("DXMT9_DEBUG_FRAGMENT_MODE").has_value()) {
     return std::nullopt;
   }

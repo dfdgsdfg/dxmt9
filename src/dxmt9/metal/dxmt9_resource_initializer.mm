@@ -5,25 +5,18 @@
 
 #include "dxmt9/assert.hpp"
 #include "dxmt9_command_queue.hpp"
-#include "perf/dxmt9_capture.hpp"
-#include "perf/dxmt9_debug_trace.hpp"
 #include "metal_base/dxmt9_metal_direct.hpp"
-#include "perf/dxmt9_perf_counters.hpp"
 #include "dxmt9_query_policy.hpp"
-#include "perf/dxmt9_queue.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
 #include "resources/dxmt9_texture_upload_outcome.hpp"
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
-#include <iomanip>
 #include <limits>
 #include <memory>
 #include <mutex>
-#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -31,166 +24,16 @@ namespace dxmt9::resources {
 
 namespace {
 
-using core::Format;
-using core::Handle;
 using core::TextureDesc;
-using core::TextureHandle;
-
-using dxmt9::core::metalcapture::gpuDumpTextureHandle;
-using dxmt9::core::metalcapture::gpuDumpTexturePath;
-using dxmt9::core::metalcapture::writeTextureBmp;
-using dxmt9::core::metalqueue::emitTextureTraceLine;
 
 using u8 = std::uint8_t;
 using u32 = std::uint32_t;
 using u64 = std::uint64_t;
 
-bool shouldDumpGpuTexture(Handle handle) {
-  const u64 wanted = gpuDumpTextureHandle();
-  return wanted != 0ull && handle.value == wanted;
-}
-
-void emitUploadTrace(Pool& pool, TextureHandle handle, u32 level, u32 width, u32 height, u32 pitch,
-                     std::span<const u8> bytes) {
-  u32 minAlpha = 255u;
-  u32 maxAlpha = 0u;
-  u64 nonZeroAlpha = 0u;
-  u64 nonZeroRgb = 0u;
-  auto* rec = pool.findTexture(handle.value);
-  if (rec &&
-      (rec->desc.format == Format::A8R8G8B8 || rec->desc.format == Format::A8B8G8R8 ||
-       rec->desc.format == Format::X8R8G8B8 || rec->desc.format == Format::X8B8G8R8) &&
-      pitch >= width * 4u) {
-    for (u32 y = 0; y < height; ++y) {
-      const u8* row = bytes.data() + static_cast<std::size_t>(y) * pitch;
-      for (u32 x = 0; x < width; ++x) {
-        const u8 b = row[static_cast<std::size_t>(x) * 4u + 0u];
-        const u8 g = row[static_cast<std::size_t>(x) * 4u + 1u];
-        const u8 r = row[static_cast<std::size_t>(x) * 4u + 2u];
-        const u8 a = row[static_cast<std::size_t>(x) * 4u + 3u];
-        minAlpha = std::min<u32>(minAlpha, a);
-        maxAlpha = std::max<u32>(maxAlpha, a);
-        nonZeroAlpha += (a != 0u) ? 1u : 0u;
-        nonZeroRgb += (r != 0u || g != 0u || b != 0u) ? 1u : 0u;
-      }
-    }
-  }
-  std::ostringstream out;
-  out << "[dxmt9-texture] upload handle=0x" << std::hex << handle.value << std::dec
-      << " level=" << level << " size=" << width << "x" << height << " pitch=" << pitch
-      << " bytes=" << bytes.size() << " alphaMin=" << minAlpha << " alphaMax=" << maxAlpha
-      << " nonZeroAlpha=" << nonZeroAlpha << " nonZeroRgb=" << nonZeroRgb << " head=";
-  const std::size_t preview = std::min<std::size_t>(16, bytes.size());
-  for (std::size_t i = 0; i < preview; ++i) {
-    if (i) out << ',';
-    out << std::hex << std::setw(2) << std::setfill('0') << static_cast<unsigned>(bytes[i])
-        << std::dec;
-  }
-  emitTextureTraceLine(out.str());
-}
-
 bool shouldZeroInitializeTexture(const TextureDesc& desc) {
   return desc.pool == core::Pool::Default && (desc.usage & core::UsageRenderTarget) != 0u &&
          (desc.usage & core::UsageDepthStencil) == 0u && desc.type != core::TextureType::Volume &&
          core::bytesPerPixel(desc.format) != 0u;
-}
-
-void emitZeroInitTrace(TextureHandle handle, const TextureDesc& desc, u32 subresourceCount) {
-  if (!debug::shouldTraceTexture(handle)) {
-    return;
-  }
-  std::ostringstream out;
-  out << "[dxmt9-texture] zero-init handle=0x" << std::hex << handle.value << std::dec
-      << " size=" << desc.width << "x" << desc.height << "x" << desc.depth
-      << " levels=" << std::max(1u, desc.levels) << " subresources=" << subresourceCount
-      << " fmt=" << static_cast<unsigned>(desc.format) << " usage=0x" << std::hex << desc.usage
-      << std::dec;
-  emitTextureTraceLine(out.str());
-}
-
-void dumpTextureSnapshotUnlocked(CommandQueue& queue, Pool& pool,
-                                 metal_base::MtlDeviceHandle device, Handle handle,
-                                 const TextureDesc& desc, obj_handle_t sourceTextureHandle) {
-  if (!sourceTextureHandle || !shouldDumpGpuTexture(handle) ||
-      pool.dumpedGpuTextures.contains(handle.value)) {
-    return;
-  }
-  if (desc.levels == 0 || desc.width == 0 || desc.height == 0) return;
-  const char* path = gpuDumpTexturePath();
-  if (!path || path[0] == '\0') return;
-  if (desc.format != Format::A8R8G8B8 && desc.format != Format::X8R8G8B8 &&
-      desc.format != Format::A8B8G8R8 && desc.format != Format::X8B8G8R8) {
-    std::ostringstream out;
-    out << "[dxmt9-texture] gpu-dump skip handle=0x" << std::hex << handle.value << std::dec
-        << " unsupported-format=" << static_cast<unsigned>(desc.format);
-    emitTextureTraceLine(out.str());
-    pool.dumpedGpuTextures.insert(handle.value);
-    return;
-  }
-
-  metal_base::MtlTextureRef srcTex{sourceTextureHandle};
-  id<MTLTexture> srcMtlTex = metal_direct::mtlTexture(srcTex);
-  auto* m4 = queue.metal4();
-  if (!m4) return;
-  const u32 w = std::max(1u, desc.width);
-  const u32 h = std::max(1u, desc.height);
-  const u32 pitch = w * 4u;
-  std::vector<u8> bytes(static_cast<std::size_t>(pitch) * h);
-  void* readPtr = nullptr;
-  auto readBuf = metal_direct::newBufferDirect(
-      device, bytes.size(), MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
-      &readPtr);
-  if (!readBuf || !readPtr) return;
-  perf::countMetalBuffer(bytes.size());
-
-  ScopedResidencyPin pin(&queue.residencySet());
-  pin.pin(sourceTextureHandle);
-  pin.pin(readBuf.handle);
-  queue.commitResidencySetIfDirty();
-
-  auto rec = m4->beginCommandBuffer();
-  if (!rec.valid()) return;
-  if (@available(macOS 26.0, *)) {
-    @autoreleasepool {
-      id<MTL4CommandBuffer> cb4 = metal_direct::objcCast<id<MTL4CommandBuffer>>(rec.commandBuffer);
-      id<MTL4ComputeCommandEncoder> comp = cb4 ? [cb4 computeCommandEncoder] : nil;
-      if (!comp) {
-        m4->abortCommandBuffer(rec);
-        return;
-      }
-      [comp barrierAfterQueueStages:(MTLStageFragment | MTLStageBlit)
-                       beforeStages:MTLStageBlit
-                  visibilityOptions:MTL4VisibilityOptionDevice];
-      [comp copyFromTexture:srcMtlTex
-                       sourceSlice:0
-                       sourceLevel:0
-                      sourceOrigin:MTLOriginMake(0, 0, 0)
-                        sourceSize:MTLSizeMake(w, h, 1)
-                          toBuffer:metal_direct::mtlBuffer(metal_base::MtlBufferRef{readBuf.handle})
-                 destinationOffset:0
-            destinationBytesPerRow:pitch
-          destinationBytesPerImage:0];
-      [comp endEncoding];
-    }
-  }
-  const auto dumpStarted = std::chrono::steady_clock::now();
-  const auto seq = m4->commitCommandBuffer(rec, kNullObjHandle, 0.0, {});
-  if (seq != 0u) {
-    m4->waitForSeq(seq);
-  }
-  perf::countSyncWait(
-      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                     std::chrono::steady_clock::now() - dumpStarted)
-                                     .count()));
-  std::memcpy(bytes.data(), readPtr, bytes.size());
-  const bool wrote = writeTextureBmp(path, desc.format, w, h, pitch, bytes);
-  std::ostringstream out;
-  out << "[dxmt9-texture] gpu-dump handle=0x" << std::hex << handle.value << std::dec
-      << " size=" << desc.width << "x" << desc.height
-      << " format=" << static_cast<unsigned>(desc.format) << " path=" << path
-      << " wrote=" << (wrote ? 1 : 0);
-  emitTextureTraceLine(out.str());
-  pool.dumpedGpuTextures.insert(handle.value);
 }
 
 }  // namespace
@@ -211,10 +54,6 @@ void Initializer::uploadTextureLevel(core::TextureHandle handle, std::uint32_t l
                                      std::uint32_t width, std::uint32_t height, std::uint32_t depth,
                                      std::uint32_t pitch, std::uint32_t slicePitch,
                                      std::span<const std::uint8_t> bytes) {
-  if (debug::shouldTraceTexture(handle)) {
-    std::lock_guard lock(queue_->mutex_);
-    emitUploadTrace(*pool_, handle, level, width, height, pitch, bytes);
-  }
   // stageTextureUploadWithOutcome either does an immediate replaceRegion
   // (shared mode, returns nullopt staging) or allocates+populates a staging
   // texture (private mode, returns StagingCopy) without holding queue_->mutex_.
@@ -228,8 +67,7 @@ void Initializer::uploadTextureLevel(core::TextureHandle handle, std::uint32_t l
       .stagingRequired = staged.stagingRequired,
       .stagingProduced = staged.staging.has_value(),
   });
-  if (outcome != TextureUploadStageOutcome::ImmediateShared ||
-      (level == 0 && shouldDumpGpuTexture(handle))) {
+  if (outcome != TextureUploadStageOutcome::ImmediateShared) {
     std::lock_guard lock(queue_->mutex_);
     if (outcome == TextureUploadStageOutcome::Failed) {
       failTextureUploadUnlocked();
@@ -237,23 +75,6 @@ void Initializer::uploadTextureLevel(core::TextureHandle handle, std::uint32_t l
     }
     if (outcome == TextureUploadStageOutcome::DeferredStaging) {
       enqueuePendingUploadUnlocked(std::move(*staged.staging));
-    }
-
-    // gpu-dump sidechannel: only meaningful after the destination is fully
-    // populated. Flush any pending deferred work synchronously so the
-    // snapshot sees the final GPU-side texture.
-    if (level == 0 && shouldDumpGpuTexture(handle)) {
-      auto flushResult = flushToWaitUnlocked();
-      if (flushResult.event && flushResult.value > 0) {
-        // Wait synchronously (CPU-side) so the gpu-dump blit sees final data.
-        [metal_direct::mtlSharedEvent(metal_base::MtlSharedEventRef{event_.handle})
-            waitUntilSignaledValue:flushResult.value
-                         timeoutMS:1000];
-      }
-      if (auto* rec = pool_->findTexture(handle.value); rec && rec->texture) {
-        dumpTextureSnapshotUnlocked(*queue_, *pool_, device_, handle, rec->desc,
-                                    rec->texture.handle);
-      }
     }
   }
 }
@@ -273,7 +94,6 @@ void Initializer::initializeTextureZero(core::TextureHandle handle) {
   const auto& desc = record->desc;
   const u32 mipLevels = std::max(1u, record->physicalMipLevels);
   const u32 sliceCount = desc.type == core::TextureType::Cube ? 6u : 1u;
-  emitZeroInitTrace(handle, desc, sliceCount * mipLevels);
 
   id<MTLTexture> mtlTex = metal_direct::mtlTexture(record->texture);
   const bool gpuClearEligible = mtlTex != nil &&

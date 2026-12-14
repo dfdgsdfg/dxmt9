@@ -128,8 +128,7 @@ void observeFinalPsoInsertion(const ShaderVariantKey& key) noexcept {
 }
 
 bool pipelineBuildTraceEnabled() noexcept {
-  static const bool enabled =
-      util::getenvFlag("DXMT9_TRACE_PIPELINE_BUILD") || util::getenvFlag("DXMT9_TRACE_QUEUE");
+  static const bool enabled = util::getenvFlag("DXMT9_TRACE_QUEUE");
   return enabled;
 }
 
@@ -265,9 +264,8 @@ void logPipelineBuildFailureOnce(const char* stage, const ShaderVariantKey& key,
 namespace detail {
 
 bool synchronousPsoCompileEnabled() noexcept {
-  static const bool enabled = util::getenvFlag("DXMT9_SYNC_PSO_COMPILE") ||
-                              util::getenvFlag("MTL_CAPTURE_ENABLED") ||
-                              util::getenvFlag("METAL_CAPTURE_ENABLED");
+  static const bool enabled =
+      util::getenvFlag("MTL_CAPTURE_ENABLED") || util::getenvFlag("METAL_CAPTURE_ENABLED");
   return enabled;
 }
 

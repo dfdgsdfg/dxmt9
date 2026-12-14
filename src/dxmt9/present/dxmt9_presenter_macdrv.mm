@@ -53,21 +53,8 @@ T resolveMacdrvSymbol(const char* name) {
 
 constexpr uintptr_t kObjcHandleAlignmentMask = 0x7;
 
-bool bridgeVerbose() noexcept {
-  static const bool enabled = dxmt9::util::getenvFlag("DXMT9_BRIDGE_VERBOSE");
-  return enabled;
-}
-
 bool isPlausibleObjectHandle(obj_handle_t obj) noexcept {
-  if ((obj & kObjcHandleAlignmentMask) != 0) {
-    if (bridgeVerbose()) {
-      dxmt9::util::logf(dxmt9::util::LogLevel::Warn, "dxmt9-present",
-                        "rejecting misaligned handle 0x%llx (likely stale)",
-                        static_cast<unsigned long long>(obj));
-    }
-    return false;
-  }
-  return true;
+  return (obj & kObjcHandleAlignmentMask) == 0;
 }
 
 }  // namespace
