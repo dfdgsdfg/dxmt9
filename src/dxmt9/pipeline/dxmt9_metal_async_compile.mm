@@ -125,7 +125,7 @@ struct API_AVAILABLE(macos(26.0)) Metal4CompilerBundle {
   metal_direct::ScopedObjC<id<MTLLibrary>> noopFsLibrary;
   SerializerGate serializerGate;
   std::atomic<std::uint64_t> capturedPipelines{0u};
-  std::uint64_t lastFlushedCaptured{0u};
+  std::atomic<std::uint64_t> lastFlushedCaptured{0u};
 };
 
 API_AVAILABLE(macos(26.0))
@@ -309,6 +309,15 @@ bool isCompactionActiveForBase(id<MTL4Archive> base) {
     return it->second.compactionActive;
   }
   return false;
+}
+
+void clearCompactionActiveForBase(id<MTL4Archive> base) {
+  if (!base) return;
+  std::lock_guard lock(deltaArchiveMutex());
+  if (auto it = deltaArchiveMap().find(metal_direct::objcConstRawPtr(base));
+      it != deltaArchiveMap().end()) {
+    it->second.compactionActive = false;
+  }
 }
 
 MTLVertexFormat toMetalVertexFormat(shaders::VertexAttrMetalFormat fmt) noexcept {
@@ -724,6 +733,16 @@ bool isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef base) noexcept {
   return false;
 }
 
+void clearMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef base) noexcept {
+  if (!base) {
+    return;
+  }
+  if (@available(macOS 26.0, *)) {
+    id<MTL4Archive> mtlBase = metal_direct::objcCast<id<MTL4Archive>>(base.handle);
+    clearCompactionActiveForBase(mtlBase);
+  }
+}
+
 std::uint64_t metal4SerializerCapturedCount(metal_base::MtlDeviceRef device) noexcept {
   if (!device) {
     return 0u;
@@ -732,6 +751,23 @@ std::uint64_t metal4SerializerCapturedCount(metal_base::MtlDeviceRef device) noe
     id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
     auto* bundle = getOrCreateMetal4CompilerBundle(mtlDevice);
     return bundle ? bundle->capturedPipelines.load(std::memory_order_acquire) : 0u;
+  }
+  return 0u;
+}
+
+std::uint64_t metal4SerializerPendingCount(metal_base::MtlDeviceRef device) noexcept {
+  if (!device) {
+    return 0u;
+  }
+  if (@available(macOS 26.0, *)) {
+    id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
+    auto* bundle = getOrCreateMetal4CompilerBundle(mtlDevice);
+    if (!bundle) {
+      return 0u;
+    }
+    const std::uint64_t captured = bundle->capturedPipelines.load(std::memory_order_acquire);
+    const std::uint64_t flushed = bundle->lastFlushedCaptured.load(std::memory_order_acquire);
+    return captured >= flushed ? (captured - flushed) : 0u;
   }
   return 0u;
 }
@@ -804,7 +840,9 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
       {
         SerializerWriteGuard writeGuard(bundle->serializerGate);
         const std::uint64_t capturedNow = bundle->capturedPipelines.load(std::memory_order_acquire);
-        if (bundle->lastFlushedCaptured > 0u && capturedNow == bundle->lastFlushedCaptured) {
+        const std::uint64_t lastFlushed =
+            bundle->lastFlushedCaptured.load(std::memory_order_acquire);
+        if (lastFlushed > 0u && capturedNow == lastFlushed) {
           // Serializer was already flushed in this session with zero new
           // pipelines compiled since then; leave prior base/delta files intact.
           return {};
@@ -836,9 +874,8 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
                                          ? std::string(err.localizedDescription.UTF8String)
                                          : std::string("unknown error");
           (void)::unlink(tempPath.c_str());
-          if (bundle->lastFlushedCaptured > 0u &&
-              errStr.find("Nothing to serialize") != std::string::npos) {
-            bundle->lastFlushedCaptured = capturedNow;
+          if (lastFlushed > 0u && errStr.find("Nothing to serialize") != std::string::npos) {
+            bundle->lastFlushedCaptured.store(capturedNow, std::memory_order_release);
             return {};
           }
           return std::unexpected(errStr);
@@ -849,7 +886,7 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
           return std::unexpected(std::string("atomic archive rename failed: ") +
                                  std::strerror(savedErrno));
         }
-        bundle->lastFlushedCaptured = capturedNow;
+        bundle->lastFlushedCaptured.store(capturedNow, std::memory_order_release);
         if (writeDelta) {
           markSessionDeltaSlotWritten(path, chosenDeltaSlot);
         } else {

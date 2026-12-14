@@ -3031,6 +3031,72 @@ void testMetal4DeltaArchiveCompactionAndAtomicSwap(id<MTLDevice> dev) {
               std::to_string(hit5 ? 1 : 0) + " hit6=" + std::to_string(hit6 ? 1 : 0) + ")");
     dxmt9::metal_async::releaseMetal4ArchiveDeltas(cRef);
     reloadedC->reset();
+
+    // (c) Milestone compaction commit for abrupt-exit titles: once a compacting
+    //     session captures >= kDefaultCompactionMinCaptured pending PSOs and
+    //     reaches milestone quiescence, `notePresent()` promotes `base`
+    //     mid-session, unlinks `.delta.0..3`, and clears `compactionActive`.
+    const std::string mcPath = std::string(tmpDir) + "/milestone_compact.metallib-archive";
+    {
+      NSError* cpErr = nil;
+      check([[NSFileManager defaultManager]
+                copyItemAtPath:[NSString stringWithUTF8String:mPath.c_str()]
+                        toPath:[NSString stringWithUTF8String:mcPath.c_str()]
+                         error:&cpErr] == YES,
+            "failed to seed milestone-compacting Archive base");
+      for (u32 slot = 0u; slot < dxmt9::archive_prewarm::kMaxDeltaArchiveSlots; ++slot) {
+        const std::string dst = mcPath + ".delta." + std::to_string(slot);
+        check([[NSFileManager defaultManager]
+                  copyItemAtPath:[NSString stringWithUTF8String:mPath.c_str()]
+                          toPath:[NSString stringWithUTF8String:dst.c_str()]
+                           error:&cpErr] == YES,
+              "failed to populate milestone-compacting Archive delta slot");
+      }
+    }
+    auto probeStages = stages5;
+    {
+      dxmt9::shaders::Archive arc(wmtDev, mcPath);
+      const auto arcRef = arc.reference();
+      check(bool(arcRef) && dxmt9::metal_async::isMetal4ArchiveCompactionActive(arcRef),
+            "milestone-compacting Archive must activate compaction");
+      for (u32 k = 0u; k < dxmt9::archive_prewarm::kDefaultCompactionMinCaptured; ++k) {
+        auto st = stages5;
+        st.fragmentConstants.active = true;
+        st.fragmentConstants.alphaTestFunc = k % 8u;
+        st.fragmentConstants.fogConfig = (k / 8u) % 8u;
+        if (k == 0u) probeStages = st;
+        auto pso = dxmt9::metal_async::compileRenderPipelineSync(wmtDev, st, info, arcRef, hTmp);
+        check(bool(pso), "milestone compaction PSO compile failed");
+        dxmt9::archive_prewarm::noteArchiveEntryCompiled();
+      }
+      const u32 totalPresents =
+          static_cast<u32>(dxmt9::archive_prewarm::kDefaultMilestonePresents +
+                           dxmt9::archive_prewarm::kDefaultQuiescencePresents + 4u);
+      for (u32 f = 0u; f < totalPresents; ++f) {
+        arc.notePresent();
+      }
+      check(!dxmt9::metal_async::isMetal4ArchiveCompactionActive(arcRef),
+            "milestone compaction must clear compactionActive once promoted");
+      // Poison shutdown save so ~Archive() only joins saveThread_ (simulating a
+      // game that exits without calling Release() after the milestone save).
+      arc.poisonSave();
+    }
+    for (u32 slot = 0u; slot < dxmt9::archive_prewarm::kMaxDeltaArchiveSlots; ++slot) {
+      const std::string deltaPath = mcPath + ".delta." + std::to_string(slot);
+      check(::access(deltaPath.c_str(), F_OK) != 0,
+            "milestone compaction must unlink " + deltaPath);
+    }
+    auto reloadedMc = dxmt9::metal_async::loadMetal4Archive(wmtDev, mcPath);
+    check(reloadedMc.has_value() && bool(*reloadedMc), "reload milestone-compacted base failed");
+    const dxmt9::metal_base::MtlArchiveRef mcRef{reloadedMc->handle};
+    check(!dxmt9::metal_async::isMetal4ArchiveCompactionActive(mcRef),
+          "reloaded milestone-compacted base must have compaction OFF");
+    bool hitMc = false;
+    auto psoMc =
+        dxmt9::metal_async::compileRenderPipelineSync(wmtDev, probeStages, info, mcRef, hitMc);
+    check(bool(psoMc) && hitMc, "reloaded milestone-compacted base must hit directly");
+    dxmt9::metal_async::releaseMetal4ArchiveDeltas(mcRef);
+    reloadedMc->reset();
   }
 
   // Also verify with a brand-new MTL4Compiler + MTL4PipelineDataSetSerializer (simulating a

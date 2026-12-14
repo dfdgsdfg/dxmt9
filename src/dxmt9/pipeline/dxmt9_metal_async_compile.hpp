@@ -59,9 +59,18 @@ void releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef base) noexcept;
 // MTL4Compiler+lookupArchives so the serializer builds a compacted base archive.
 bool isMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef base) noexcept;
 
-// Returns the number of render PSOs captured by the device's
+// Clears the compaction-active flag on `base` once a compacted base has been
+// promoted mid-session so subsequent lookups resume direct MTL4Archive fast
+// hits and late misses append cleanly to a fresh rolling delta slot.
+void clearMetal4ArchiveCompactionActive(metal_base::MtlArchiveRef base) noexcept;
+
+// Returns the cumulative number of render PSOs captured by the device's
 // MTL4PipelineDataSetSerializer in the current process.
 std::uint64_t metal4SerializerCapturedCount(metal_base::MtlDeviceRef device) noexcept;
+
+// Returns the number of un-flushed render PSOs currently buffered in the
+// device's MTL4PipelineDataSetSerializer since the last flush.
+std::uint64_t metal4SerializerPendingCount(metal_base::MtlDeviceRef device) noexcept;
 
 metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
     metal_base::MtlDeviceRef device, const Metal4RenderStageFunctions& stages,

@@ -455,10 +455,11 @@ metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::str
   if (!classifiedFailure) {
     // We can't enumerate archive entries through the current bridge, so
     // report 1 entry-equivalent for "archive present and loaded" per
-    // the task spec. Counters expose archive bytes directly so the
-    // actual size is observable separately.
+    // the task spec. Counters expose total archive-set bytes (base +
+    // rolling .delta.0..3) so actual warm-cache size is observable.
+    const auto setBytes = totalArchiveSetBytes(archivePath);
     perf::countPrewarmEntriesLoaded(sizeBytes > 0 ? 1u : 0u);
-    perf::countArchiveBytes(sizeBytes);
+    perf::countArchiveBytes(setBytes > 0u ? setBytes : sizeBytes);
   }
 
   const auto loadEnd = std::chrono::steady_clock::now();

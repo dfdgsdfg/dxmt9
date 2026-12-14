@@ -115,7 +115,7 @@ public:
   bool savePoisoned() const noexcept { return savePoisoned_; }
 
 private:
-  void triggerSave(const char* reason);
+  void triggerSave(const char* reason, bool forceCompactedBase = false);
 
   metal_base::MtlDeviceHandle device_{};
   metal_base::MtlArchiveHandle ref_{};
