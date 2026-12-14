@@ -189,7 +189,7 @@ done_d3d9:
  * bounds check therefore rejected out-of-range draws on every device, hardware
  * VP included, as a side effect of a probe that could not apply. Hoisting the
  * applicability gate above the read (a 22.6%-of-frame win on 3DMark05 GT2,
- * docs/perfomance/state-churn-encode/state-churn-encode-append-decomposition.09)
+ * docs/performance/state-churn-encode/state-churn-encode-append-decomposition.09)
  * removed that incidental validation.
  *
  * Retail D3D9 does not validate index ranges outside the debug runtime, so

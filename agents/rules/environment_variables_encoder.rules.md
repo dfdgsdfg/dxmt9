@@ -5,7 +5,7 @@ index (force-state knobs for triaging, shader/argbuf routing, and deferred CB
 batching bounds). A flag is "set" when its value is a non-empty string that is
 not `0`, unless documented otherwise. See the index for global notes, and
 [GT1 probe workflow](../skills/gputrace/references/gt1-probes.md) for the
-probe-class → flag → `docs/perfomance/` mapping.
+probe-class → flag → `docs/performance/` mapping.
 
 ## Encoder / state debug
 

@@ -5,8 +5,8 @@ title: "Baselines — the reference captures every other experiment compares aga
 type: domain-overview
 status: current
 updated: 2026-12-12
-source: docs/perfomance/baselines/log.md; docs/perfomance/overview.md; docs/perfomance/baselines/baselines-3dmark06-wined3d.05.md; docs/perfomance/baselines/baselines-d9vk-moltenvk.06.md; docs/perfomance/baselines/baselines-sfiv-wined3d.07.md
-related: docs/perfomance/baselines/index.md; docs/perfomance/baselines/log.md
+source: docs/performance/baselines/log.md; docs/performance/overview.md; docs/performance/baselines/baselines-3dmark06-wined3d.05.md; docs/performance/baselines/baselines-d9vk-moltenvk.06.md; docs/performance/baselines/baselines-sfiv-wined3d.07.md
+related: docs/performance/baselines/index.md; docs/performance/baselines/log.md
 ---
 
 # Baselines — the reference captures every other experiment compares against - Current Overview

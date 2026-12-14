@@ -444,7 +444,7 @@ buckets (R-CORE-SHADER-5.6). Misclassification has real cost: a
 library-variant axis treated as a function constant produces wrong
 output, while a function-constant axis treated as a library variant
 inflates the archive and the cold-compile budget (`pipeline_build_*`
-counters in `docs/perfomance-bottleneck.md` §"Primary Bottleneck
+counters in `docs/performance-bottleneck.md` §"Primary Bottleneck
 Classes" / Cold PSO/archive miss).
 
 **Function-constant axes** (same MSL, runtime value supplied via
@@ -571,7 +571,7 @@ counter at the GT1 baseline scale.
 ### 8.1a Resolution Update (2026-07-29 H54/H55 and AGX Lowering)
 
 Subsequent attribution (`H54` / `H55`,
-`docs/perfomance/shader-codegen/shader-codegen-defselect.01.md` and `.02.md`,
+`docs/performance/shader-codegen/shader-codegen-defselect.01.md` and `.02.md`,
 `docs/research/apple-gpu-g13-isa.md`) resolved the owner of the `1.6 GiB`
 (GT1) / `6.95 GiB` (GT2) `VS Buffer Device Memory Bytes Written` bucket:
 

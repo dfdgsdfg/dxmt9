@@ -5,7 +5,7 @@ paths:
   - "agents/skills/gputrace/**/*"
   - "scripts/perf/*xctrace*"
   - "scripts/tracing/*xctrace*"
-  - "docs/perfomance/**/*.md"
+  - "docs/performance/**/*.md"
 globs: "agents/skills/cputrace/**/*"
 alwaysApply: false
 ---

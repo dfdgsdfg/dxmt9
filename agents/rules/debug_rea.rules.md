@@ -2,7 +2,7 @@
 description: REA setup and evidence workflow for understanding target D3D9 applications
 paths:
   - "experiments/**/*"
-  - "docs/perfomance/**/*.md"
+  - "docs/performance/**/*.md"
 globs: "experiments/**/*"
 alwaysApply: false
 ---
@@ -162,7 +162,7 @@ JSON to files and inspect bounded excerpts instead of flooding agent context.
 Preserve provider failures and `cleanup_incomplete` reports; resolve retained
 resources before retrying rather than launching duplicate analysis sessions.
 
-Place durable performance conclusions in the owning `docs/perfomance/` domain
+Place durable performance conclusions in the owning `docs/performance/` domain
 with concrete artifact links; compatibility gaps belong in the owning specs.
 Follow [documentation.rules.md](documentation.rules.md). Do not promote a
 static hypothesis to a measured result or commit target executables, provider

@@ -5,8 +5,8 @@ title: "Shader Codegen — translated-VS temp/scratch trim and offline Metal com
 type: domain-overview
 status: current
 updated: 2026-12-12
-source: docs/perfomance/shader-codegen/log.md; docs/perfomance/overview.md; agents/rules/shader_codegen.rules.md
-related: docs/perfomance/shader-codegen/index.md; docs/perfomance/shader-codegen/log.md
+source: docs/performance/shader-codegen/log.md; docs/performance/overview.md; agents/rules/shader_codegen.rules.md
+related: docs/performance/shader-codegen/index.md; docs/performance/shader-codegen/log.md
 ---
 
 # Shader Codegen — translated-VS temp/scratch trim and offline Metal compiler inspection - Current Overview

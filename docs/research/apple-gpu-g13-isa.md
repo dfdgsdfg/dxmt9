@@ -122,8 +122,8 @@ the Metal compiler lowers the array onto the `sp` stack:
     in-place `psConsts.psFloatConst` reads and hoisted `DEF` locals cut SFIV CB
     GPU p50 from `73 ms` to `2.4 ms`.
   - **3DMark05 GT1 / GT2 H54 & H55
-    ([shader-codegen-defselect.01](../perfomance/shader-codegen/shader-codegen-defselect.01.md),
-    [shader-codegen-defselect.02](../perfomance/shader-codegen/shader-codegen-defselect.02.md)):**
+    ([shader-codegen-defselect.01](../performance/shader-codegen/shader-codegen-defselect.01.md),
+    [shader-codegen-defselect.02](../performance/shader-codegen/shader-codegen-defselect.02.md)):**
     Shaders combining relative constant addressing (`c[a0.x + k]`) with a
     `DEF` literal previously copied `float4 cFloat[256]` (4,096 B/thread) to
     private stack. Replacing the copy with read-only `constant` aliases and
@@ -288,4 +288,4 @@ opcodes.
 | Asahi AGX shader research | [shader-translation-asahi-agx.md](shader-translation-asahi-agx.md) | Mesa NIR→AGX compiler pipeline, prologs/epilogs, UVS/varying layout. |
 | Shader IR and Translator Spec | [../../specs/d3d9/shader/spec.md](../../specs/d3d9/shader/spec.md) | D3D9→MSL translator contract, perf log, and verification gates. |
 | Shader codegen rules | [../../agents/rules/shader_codegen.rules.md](../../agents/rules/shader_codegen.rules.md) | Spill-prevention, Early-Z/HSR, and AGX lowering rules. |
-| DEF-overlay copy removal proof | [../perfomance/shader-codegen/shader-codegen-defselect.01.md](../perfomance/shader-codegen/shader-codegen-defselect.01.md) | GT1 `VS Buffer Device Memory Bytes Written` `1.59 GiB -> 0` stack-spill proof. |
+| DEF-overlay copy removal proof | [../performance/shader-codegen/shader-codegen-defselect.01.md](../performance/shader-codegen/shader-codegen-defselect.01.md) | GT1 `VS Buffer Device Memory Bytes Written` `1.59 GiB -> 0` stack-spill proof. |

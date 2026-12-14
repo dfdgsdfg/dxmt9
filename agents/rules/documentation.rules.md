@@ -68,29 +68,29 @@ bash scripts/check/verify_tla.sh
 ## Markdown Optimization
 
 - Link to existing docs instead of repeating them.
-- In `docs/perfomance/`, use standard Markdown links with explicit relative
+- In `docs/performance/`, use standard Markdown links with explicit relative
   `.md` targets; do not add Obsidian/wiki-style `[[...]]` cross-references.
-- In `docs/perfomance/`, use `index.md` as the root entry point, keep
+- In `docs/performance/`, use `index.md` as the root entry point, keep
   `overview.md` for the general dxmt9 performance model, and use
   the shared root `log.md` for root-document maintenance history.
-- In `docs/perfomance/`, domain pages live under
-  `docs/perfomance/<domain>/`: use `index.md` as the domain landing page,
+- In `docs/performance/`, domain pages live under
+  `docs/performance/<domain>/`: use `index.md` as the domain landing page,
   `overview.md` for the current compact conclusion, and `log.md` for older
-  rolled-up detail. Do not recreate top-level `docs/perfomance/<domain>.md`
+  rolled-up detail. Do not recreate top-level `docs/performance/<domain>.md`
   files.
 - Domain `index.md`, `overview.md`, and `log.md` files should carry YAML
   frontmatter with `domain`, `workload`, `title`, `type`, `status`, `updated`,
   `source`, and `related` keys.
-- Leaf documents under `docs/perfomance/<domain>/` may carry an optional
+- Leaf documents under `docs/performance/<domain>/` may carry an optional
   `outdated:` frontmatter key. See
-  [The `outdated:` key](#the-outdated-key-for-docsperfomance-leaves) below.
+  [The `outdated:` key](#the-outdated-key-for-docsperformance-leaves) below.
 - Use inline code for requirement IDs, commands, files, and env vars.
 - Keep Mermaid diagrams for ordering, ownership, and state machines where prose
   would hide the important dependency.
 - Avoid long code listings in rules. Link to source when exact implementation
   detail matters.
 
-## The `outdated:` Key For `docs/perfomance/` Leaves
+## The `outdated:` Key For `docs/performance/` Leaves
 
 A leaf document records an experiment. Over time the thing it measured can stop
 existing: the knob is deleted from `src/`, the run directory is cleaned up, the
@@ -182,7 +182,7 @@ you are editing that passage anyway, not as a sweep.
 | `specs/{topic}/gap.md`, `specs/gap.md` | Verified open mismatches/evidence gaps + root domain rollup | Closed-gap history, run logs, step-by-step patches, wishlists | Active |
 | `specs/{topic}/log.md`, `specs/log.md` | Accepted ADR decisions (`Context`/`Decision`/`Consequences`) | File moves, test/FPS counts, code diffs, boilerplate entries | Append-only |
 | `specs/{topic}/plan.md`, `*.plan.md` | Session execution DAG, file matrix, per-batch test gates (gitignored) | Durable architectural truth after merge | Session |
-| `docs/perfomance/` | Bottleneck model, experiments, benchmark provenance, next perf gates | General subsystem contracts (`specs/` owns those) | Active |
+| `docs/performance/` | Bottleneck model, experiments, benchmark provenance, next perf gates | General subsystem contracts (`specs/` owns those) | Active |
 
 Decision flow:
 
@@ -192,14 +192,14 @@ Decision flow:
 - Requirements, architecture, verification, or compatibility contract: update `specs/`.
 - Accepted durable architectural/contract choice meeting ADR threshold: append to `specs/<topic>/log.md`.
 - Implementation status or missing evidence: update the owning `specs/<topic>/gap.md`; update `specs/gap.md` only for root rollup or navigation changes.
-- Performance bottleneck model, 3DMark05 GT1 experiment result, Xcode/gputrace proof, no-gputrace smoke, cleanup provenance, or next performance gate: update `docs/perfomance/`.
+- Performance bottleneck model, 3DMark05 GT1 experiment result, Xcode/gputrace proof, no-gputrace smoke, cleanup provenance, or next performance gate: update `docs/performance/`.
 
 Cross-reference rules:
 
 - `agents/rules/` should not duplicate full spec content. Link to the spec.
 - Specs may link to rules for authoring conventions, but the spec remains the
   source of truth for dxmt9 behavior.
-- `docs/perfomance/` is the source of truth for performance investigation
+- `docs/performance/` is the source of truth for performance investigation
   history. New leaves should cite concrete artifacts in `experiments/output/...`,
   `traces/.../analysis`, exported Xcode counter CSVs, or generated reports in
   `source:`; do not use the deleted/retired `specs/perfomance.plan.md` journal

@@ -263,7 +263,7 @@ Commercial / 3rd-party titles (require external prefix):
     `experiments/output/app-d3d9-3dmark05-*` run directories. Use those run-id
     groups as the first manual cleanup candidates before launching Wine, after
     preserving any analysis artifacts still needed by
-    `docs/perfomance/`. They also print large ignored prefix/app/vendor
+    `docs/performance/`. They also print large ignored prefix/app/vendor
     payloads as manual-review candidates; do not delete those blindly because
     they may be the active Wine prefix or installed benchmark payload. If
     `--baseline-joined`,

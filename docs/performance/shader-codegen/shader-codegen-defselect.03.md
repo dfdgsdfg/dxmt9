@@ -8,7 +8,7 @@ date: 2026-07-29
 type: experiment-run
 status: accepted-visual-gate
 source: traces/defsel-visual-gt3/cand; traces/defsel-visual-gt3/glitch; traces/defsel-visual-sfiv/cand; experiments/output/app-d3d9-sfiv-benchmark-defsel-perf-base; experiments/output/app-d3d9-sfiv-benchmark-defsel-perf-cand; experiments/output/app-d3d9-3dmark05-defsel-gt3-cand; experiments/output/app-d3d9-sfiv-benchmark-sfiv-perfprofile-base; experiments/output/app-d3d9-sfiv-benchmark-sfiv-perfprofile-cand
-related: docs/perfomance/shader-codegen/shader-codegen-defselect.01.md; docs/perfomance/shader-codegen/shader-codegen-defselect.02.md
+related: docs/performance/shader-codegen/shader-codegen-defselect.01.md; docs/performance/shader-codegen/shader-codegen-defselect.02.md
 ---
 
 # GT3 And SFIV Visual Gates Pass; SFIV Is Unaffected
@@ -61,7 +61,7 @@ does not appear on any of them.
 
 ## Correction, 2026-07-31: the SFIV "discrepancy" was the debug profile
 
-This section originally read as an open question — `docs/perfomance/overview-sfiv.md`
+This section originally read as an open question — `docs/performance/overview-sfiv.md`
 records `45.416` sampled fps while both lanes here measured `~11.3`, and it told
 readers not to trust `45.416` without re-measuring. **That was wrong, and the
 instruction it gave was backwards.** There is no SFIV regression; the two lanes

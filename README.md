@@ -97,11 +97,11 @@ rows use Sikarugir D9VK `v1.10.3-20250511-async` and the current MoltenVK 1.4.1
 after one state-cache-building run. Additional API rows, including D3D11, can
 be added using the same convention.
 
-See the [performance overview](docs/perfomance/overview.md) for methodology and
-[baselines overview](docs/perfomance/baselines/overview.md),
-[3DMark06 WineD3D baseline](docs/perfomance/baselines/baselines-3dmark06-wined3d.05.md),
-[Sikarugir D9VK/MoltenVK baseline](docs/perfomance/baselines/baselines-d9vk-moltenvk.06.md),
-and [SFIV WineD3D baseline](docs/perfomance/baselines/baselines-sfiv-wined3d.07.md)
+See the [performance overview](docs/performance/overview.md) for methodology and
+[baselines overview](docs/performance/baselines/overview.md),
+[3DMark06 WineD3D baseline](docs/performance/baselines/baselines-3dmark06-wined3d.05.md),
+[Sikarugir D9VK/MoltenVK baseline](docs/performance/baselines/baselines-d9vk-moltenvk.06.md),
+and [SFIV WineD3D baseline](docs/performance/baselines/baselines-sfiv-wined3d.07.md)
 for the measurements and limitations.
 
 ## Requirements
@@ -197,7 +197,7 @@ source.
 
 
 Correctness and performance work is ongoing and documented as it lands;
-see [`docs/perfomance/`](docs/perfomance/) for the measurement trail.
+see [`docs/performance/`](docs/performance/) for the measurement trail.
 
 ## Building from source
 

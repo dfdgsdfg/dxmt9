@@ -463,7 +463,7 @@ class D3D9DeviceImpl final : public IDirect3DDevice9Ex {
   // Chunk-flush thresholds. The historical defaults (64 records /
   // 256 KiB, tuned around Phase 5) were promoted to 4x on 2026-08-19
   // after the measured GT2 evidence in
-  // docs/perfomance/state-churn-encode/state-churn-encode-append-decomposition.21.md:
+  // docs/performance/state-churn-encode/state-churn-encode-append-decomposition.21.md:
   // fewer, larger chunk seals return ~1.2 ms/present of game-thread
   // CPU (44 -> 8 seals/present) for a reproducible median fps win
   // (GT2 +2.0% non-overlapping, GT1 +3.5%, GT3 +2.5%, SFIV

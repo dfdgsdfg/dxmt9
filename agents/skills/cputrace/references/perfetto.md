@@ -143,7 +143,7 @@ artifact paths and hashes, collector outcomes, qualified observations, and
 remaining clock/coverage/capability limits. Use the
 [requirement evidence matrix](../../../../specs/tracing/gap.md#requirement-evidence-matrix)
 for the scope of existing qualification. Put durable findings in the owning
-`docs/perfomance/` domain with artifact links; keep bulk captures under ignored
+`docs/performance/` domain with artifact links; keep bulk captures under ignored
 experiment output directories.
 
 ## Default overview and supplemental SQLite

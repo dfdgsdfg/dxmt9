@@ -127,7 +127,7 @@ the active Wine unix `winemetal_dxmt9.so` before reading FPS or route timing.
 
 ## Experiment classes
 
-| Experiment class | Key wrapper/env flags | docs/perfomance domain |
+| Experiment class | Key wrapper/env flags | docs/performance domain |
 |---|---|---|
 | Baseline capture | `--frame 50` / `--frame 60`, `--no-gputrace`, `--encoder-breakdown-seq N` (`DXMT9_PERF_ENCODER_BREAKDOWN`) | `baselines.md` |
 | State / backend-shape classifiers | `--disable-cull`, `--disable-scissor`, `--disable-fog`, `--disable-alpha-test`, `--force-cull-mode`, `--force-texture-white`, `--probe-disable-alpha-blend[-row/-rows/-class/-classes]`, `--probe-depth-func-always[-row/-rows/-class/-classes]`, `--probe-disable-depth-write[-row/-rows/-class/-classes]`, `--force-visible`, `--force-expand-indexed` | `backend-shape-classifiers.md` |
@@ -143,6 +143,6 @@ wrapper exposes additional scoped `-row/-rows/-class/-classes` variants and
 `--require-*` proof gates (see [Xcode exports](xcode-counters.md) and the full
 `--help`).
 
-See also: `docs/perfomance/overview.md` and
+See also: `docs/performance/overview.md` and
 `agents/rules/environment_variables.rules.md` (every `DXMT*`/`DXMT9*` knob
 these flags set).

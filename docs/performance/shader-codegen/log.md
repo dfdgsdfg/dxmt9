@@ -5,8 +5,8 @@ title: "Shader Codegen — translated-VS temp/scratch trim and offline Metal com
 type: domain-log
 status: historical
 updated: 2026-12-12
-source: docs/perfomance/shader-codegen/index.md; docs/perfomance/overview.md
-related: docs/perfomance/shader-codegen/index.md; docs/perfomance/shader-codegen/overview.md
+source: docs/performance/shader-codegen/index.md; docs/performance/overview.md
+related: docs/performance/shader-codegen/index.md; docs/performance/shader-codegen/overview.md
 ---
 
 # Shader Codegen — translated-VS temp/scratch trim and offline Metal compiler inspection - Historical Log

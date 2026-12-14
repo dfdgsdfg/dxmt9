@@ -5,8 +5,8 @@ title: "DXMT9 Performance Model"
 type: root-overview
 status: current
 updated: 2026-12-12
-source: docs/perfomance/index.md; docs/perfomance/baselines/index.md; docs/perfomance/shader-codegen/index.md
-related: docs/perfomance/log.md; specs/architecture/spec.md; specs/backend/spec.md
+source: docs/performance/index.md; docs/performance/baselines/index.md; docs/performance/shader-codegen/index.md
+related: docs/performance/log.md; specs/architecture/spec.md; specs/backend/spec.md
 ---
 
 # DXMT9 Performance Model

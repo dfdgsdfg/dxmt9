@@ -32,7 +32,7 @@ path under `traces/`, since that tree is gitignored.
 | `assert_perf_counters.py` *(retired)* | 417 *(historical)* | Formerly ran a given native test executable with `DXMT9_PERF_COUNTERS=1` set, grepped its stderr for `[dxmt9-perf] `, and asserted fixed counter keys/pairs. Not a citation auditor — retired native-test output assertion wrapper. |
 | `audit_perf_counter_callsites.py` | 158 | Text-based audit: every `count*()` declared in `dxmt9_perf_counters.hpp` must have >=1 call site under `src/` outside the perf-counters translation unit itself. |
 | `audit_perf_counter_table.py` | 98 | Text-based audit: every field declared in the `Counters` struct (`dxmt9_perf_counters.cpp`) must be referenced by at least one `kCounterTable` row (`&Counters::NAME`). |
-| `audit_perf_docs_sources.py` | 107 | Audits newly added `docs/perfomance` leaf files for a frontmatter `source:` field that does not cite the retired `specs/perfomance.plan.md`. §2 gives the full checks-versus-does-not-check table. |
+| `audit_perf_docs_sources.py` | 107 | Audits newly added `docs/performance` leaf files for a frontmatter `source:` field that does not cite the retired `specs/perfomance.plan.md`. §2 gives the full checks-versus-does-not-check table. |
 | `audit_winemetal_install_names.py` | 123 | Walks every `winemetal_dxmt9.so` under top-level `build*` directories, asserts its install id is `@rpath/winemetal_dxmt9.so`, and verifies `otool -L` shows no bare `winemac.so`/`ntdll.so` dependency. |
 | `check_d3d9_conformance_manifest.sh` | 203 | Validates `tests/conformance/d3d9/MANIFEST.toml`: required fields, enum values, evidence lane/arch/status consistency against declared `lanes`/`arches`, requirement-ID pattern, license fields, and — the referent-existence case cited in requirements.md R-HARN-AUDIT-4.4 — that each evidence `source` (`path:line`) resolves to an existing file with the line in range, and that `source_file` (when set) exists and contains the named `function` text. |
 | `check_d3d9_conformance_status.py` | 315 | Reads the same manifest and renders a text/Markdown/Mermaid status report (counts by status, next actions, per-status buckets); optionally exits non-zero via `--fail-if-full-support-missing`. |
@@ -58,12 +58,12 @@ it:
 | A frontmatter `source:` line is present (`SOURCE_RE.search`, `:22,67-70`) — failure: `"missing frontmatter source"`. | Whether any path named inside the `source:` value **exists on disk**. No filesystem `exists()`/`is_file()` call appears anywhere in `audit_paths()`. |
 | The `source:` line's text does not contain the literal substring `specs/perfomance.plan.md` (`:21,71-77`) — failure names the retired path and suggests alternatives. | Whether a cited path's content matches what was recorded at citation time (no digest field exists to check against — parent spec.md §3's "second use of `inputs` digests" describes a mechanism that does not exist yet anywhere in this pipeline, this domain included). |
 | — | Whether the `source:` value is even shaped as one or more paths at all — a `source:` line containing arbitrary prose with no `specs/perfomance.plan.md` substring passes with no shape check. |
-| — | Any `docs/perfomance/*.md` file that is **not** git-new (an already-committed leaf edited in place) unless the caller passes explicit `--path` (§2's default-scope note below). |
-| — | Any `docs/perfomance/*.md` file directly under the top-level directory (`is_leaf()`, `:25-30`, requires `len(rel.parts) > 1`) — `docs/perfomance/overview.md`, `index.md`, `log.md`, and the three `overview-3dmark05-gt{1,2,3}.md`/`overview-sfiv.md` files (7 files total, verified `find docs/perfomance -maxdepth 1 -name '*.md'` on 2026-07-27) can never be selected by this script's default scope, regardless of git status. |
+| — | Any `docs/performance/*.md` file that is **not** git-new (an already-committed leaf edited in place) unless the caller passes explicit `--path` (§2's default-scope note below). |
+| — | Any `docs/performance/*.md` file directly under the top-level directory (`is_leaf()`, `:25-30`, requires `len(rel.parts) > 1`) — `docs/performance/overview.md`, `index.md`, `log.md`, and the three `overview-3dmark05-gt{1,2,3}.md`/`overview-sfiv.md` files (7 files total, verified `find docs/performance -maxdepth 1 -name '*.md'` on 2026-07-27) can never be selected by this script's default scope, regardless of git status. |
 
 **Default scope, verified.** Absent `--path`, `main()` calls
 `git_new_perf_docs()` (`:95`), which runs `git status --porcelain --
-docs/perfomance` and keeps only lines whose status is `??` (untracked)
+docs/performance` and keeps only lines whose status is `??` (untracked)
 or contains `A` (staged-added) (`:33-56`). A leaf that is already
 committed and merely edited — the overwhelmingly common case for a
 137-leaf-per-domain-sized corpus that was written months ago — is
@@ -102,7 +102,7 @@ R-HARN-AUDIT-4.2's "live-reproduced instance" requirement.
 ### 3.1 Zero-file pass on a clean tree
 
 ```sh
-$ git status --porcelain -- docs/perfomance | grep -cE '^(\?\?|A)'
+$ git status --porcelain -- docs/performance | grep -cE '^(\?\?|A)'
 0
 $ scripts/run_python.sh scripts/check/audit_perf_docs_sources.py
 audit_perf_docs_sources: OK (0 new leaf file(s) checked)
@@ -114,13 +114,13 @@ On the current tree, the registered Meson test
 `dxmt9-perf-docs-source-audit` (§5) evaluates zero files and reports
 `OK`. This is the sharpest illustration of R-HARN-AUDIT-2.3's default-
 scope requirement: the audit passing carries no information about the
-737 leaf files that actually exist under `docs/perfomance/` (`find
-docs/perfomance -mindepth 2 -name '*.md' | wc -l` → `737` on
+737 leaf files that actually exist under `docs/performance/` (`find
+docs/performance -mindepth 2 -name '*.md' | wc -l` → `737` on
 2026-07-27), because none of them is git-new right now.
 
 ### 3.2 A dangling citation passes when explicitly named
 
-A pre-existing leaf, `docs/perfomance/baselines/baselines-frame60.02.md`
+A pre-existing leaf, `docs/performance/baselines/baselines-frame60.02.md`
 (committed at `913f0eac`, 2026-07-08, 113 lines), carries a `source:`
 line whose first path segment is
 `experiments/output/app-d3d9-3dmark05-post-visualfix-frame60-baseline-r1/3dmark05-perf-summary.md`
@@ -134,7 +134,7 @@ not exist:
 $ ls traces/app-d3d9-3dmark05-post-visualfix-frame60-baseline-r1/analysis/frame60-counters-xcode.csv
 ls: ...: No such file or directory
 $ scripts/run_python.sh scripts/check/audit_perf_docs_sources.py \
-    --path docs/perfomance/baselines/baselines-frame60.02.md
+    --path docs/performance/baselines/baselines-frame60.02.md
 audit_perf_docs_sources: OK (1 new leaf file(s) checked)
 $ echo "exit=$?"
 exit=0
@@ -143,7 +143,7 @@ exit=0
 This is one concrete, live instance of the class of failure parent
 spec.md §2/§3 report from a separate 2026-07-27 disk scan — 34 of 56
 distinct `.log` paths mentioned across `docs/`, `agents/`, and
-`README.md` (55/33 restricted to `docs/perfomance/` alone); this
+`README.md` (55/33 restricted to `docs/performance/` alone); this
 document does not claim this one file is among that original 34,
 only that the same mechanism gap reproduces against the current tree
 independently of that earlier count.
@@ -276,7 +276,7 @@ local-jar override, out of scope for R-HARN-AUDIT-6.1's `DXMT9_*`/
 
 | Script | Flag | Effect | Exercised by Meson registration? |
 |---|---|---|---|
-| `audit_perf_docs_sources.py` | `--path PATH` (repeatable) | Audits exactly the given leaf path(s) instead of the git-new-only default (§2); still subject to `is_leaf()`'s "must be under a subdirectory of `docs/perfomance`" filter. | No — `dxmt9-perf-docs-source-audit` passes no arguments (§5). |
+| `audit_perf_docs_sources.py` | `--path PATH` (repeatable) | Audits exactly the given leaf path(s) instead of the git-new-only default (§2); still subject to `is_leaf()`'s "must be under a subdirectory of `docs/performance`" filter. | No — `dxmt9-perf-docs-source-audit` passes no arguments (§5). |
 | `check_d3d9_conformance_status.py` | `--manifest PATH` | Overrides the manifest path (default `tests/conformance/d3d9/MANIFEST.toml`). | No. |
 | `check_d3d9_conformance_status.py` | `--format {text,markdown,mermaid}` | Selects the rendered report shape; does not change pass/fail. | No — default `text`. |
 | `check_d3d9_conformance_status.py` | `--fail-if-full-support-missing` | Exits `1` if any case's `status != "passing"` (verified live in §3.3: exits `1` on the current manifest when passed, `0` when omitted). | No — `dxmt9-d3d9-conformance-status-report` passes no arguments (§5), so this domain's CI membership for this script proves only "the manifest parses and renders," never "every case is passing." |

@@ -7,7 +7,7 @@ paths:
   - "src/dxmt9/tracing/**/*"
   - "src/dxmt9/observations/**/*"
   - "specs/tracing/**/*.md"
-  - "docs/perfomance/**/*.md"
+  - "docs/performance/**/*.md"
   - "agents/skills/cputrace/**/*"
   - "agents/skills/gputrace/**/*"
 globs: "scripts/tracing/*"
@@ -89,7 +89,7 @@ and source-appropriate metrics. Preserve rendering qualification under
 [rendering correctness rules](rendering_correctness.rules.md).
 
 Keep bulk captures in ignored experiment output directories. Record durable
-conclusions with concrete evidence links in the owning `docs/perfomance/`
+conclusions with concrete evidence links in the owning `docs/performance/`
 domain; follow [documentation rules](documentation.rules.md).
 
 ## Shared SQL evidence

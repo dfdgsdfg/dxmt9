@@ -482,7 +482,7 @@ sequenceDiagram
 
 Date: 2026-05-07
 
-Scope: how DXMT lays out Metal `[[buffer(N)]]` slots and feeds D3D11 constant buffers / SRVs / draw arguments. Captured to inform dxmt9's DrawUniforms split (see `docs/perfomance-bottleneck.md`). DXMT targets D3D11, so it has no FFP path, but its Metal binding policy is directly applicable.
+Scope: how DXMT lays out Metal `[[buffer(N)]]` slots and feeds D3D11 constant buffers / SRVs / draw arguments. Captured to inform dxmt9's DrawUniforms split (see `docs/performance-bottleneck.md`). DXMT targets D3D11, so it has no FFP path, but its Metal binding policy is directly applicable.
 
 ### Metal Buffer Slot Map
 

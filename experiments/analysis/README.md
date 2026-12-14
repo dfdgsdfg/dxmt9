@@ -38,7 +38,7 @@ An analysis has its own manifest and must not amend a sealed source manifest.
 Keep analyses distinct from workload entries in `experiments/CATALOGUE.toml`.
 
 For a shared result, commit the reusable query/definition here and record the
-durable performance finding in the owning `docs/perfomance/` domain with links
+durable performance finding in the owning `docs/performance/` domain with links
 to retained analysis artifacts. Do not silently overwrite an earlier analysis.
 
 The [analytics contract](../../specs/experiments/harness/tracing/spec.md#optional-cross-run-analytics)

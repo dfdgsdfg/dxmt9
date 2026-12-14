@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for docs/perfomance provenance audit."""
+"""Regression tests for docs/performance provenance audit."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            path = root / "docs" / "performance" / "domain" / "leaf.md"
             path.parent.mkdir(parents=True)
             path.write_text(
                 "---\n"
@@ -49,7 +49,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            path = root / "docs" / "performance" / "domain" / "leaf.md"
             path.parent.mkdir(parents=True)
             for name in ("gt1", "gt3", "sfiv"):
                 (root / "experiments" / "output" / f"run-{name}").mkdir(
@@ -80,7 +80,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            path = root / "docs" / "performance" / "domain" / "leaf.md"
             path.parent.mkdir(parents=True)
             (root / "experiments" / "output" / "run-gt1").mkdir(parents=True)
             path.write_text(
@@ -98,7 +98,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            path = root / "docs" / "performance" / "domain" / "leaf.md"
             path.parent.mkdir(parents=True)
             path.write_text("---\nstatus: accepted\n---\n", encoding="utf-8")
 
@@ -111,7 +111,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            path = root / "docs" / "performance" / "domain" / "leaf.md"
             path.parent.mkdir(parents=True)
             path.write_text(
                 "---\n"
@@ -130,7 +130,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            path = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            path = root / "docs" / "performance" / "domain" / "leaf.md"
             path.parent.mkdir(parents=True)
             path.write_text(
                 "---\n"
@@ -150,7 +150,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            leaf = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            leaf = root / "docs" / "performance" / "domain" / "leaf.md"
             leaf.parent.mkdir(parents=True)
             source = root / "experiments" / "output" / "surviving-run"
             source.mkdir(parents=True)
@@ -167,7 +167,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            leaf = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            leaf = root / "docs" / "performance" / "domain" / "leaf.md"
             leaf.parent.mkdir(parents=True)
             leaf.write_text(
                 "---\nstatus: rejected\nsource: docs/source.md\n---\n\n"
@@ -183,7 +183,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            leaf = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            leaf = root / "docs" / "performance" / "domain" / "leaf.md"
             leaf.parent.mkdir(parents=True)
             leaf.write_text(
                 "---\nsource: src/surviving.cpp\n---\n", encoding="utf-8"
@@ -191,7 +191,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
             result = SimpleNamespace(
                 returncode=0,
                 stderr="",
-                stdout=" M docs/perfomance/domain/leaf.md\n",
+                stdout=" M docs/performance/domain/leaf.md\n",
             )
             with patch.object(module.subprocess, "run", return_value=result):
                 changed = module.git_changed_perf_docs(root)
@@ -202,7 +202,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            leaf = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            leaf = root / "docs" / "performance" / "domain" / "leaf.md"
             leaf.parent.mkdir(parents=True)
             leaf.write_text(
                 "---\nsource: traces/cold-run.csv\n---\n", encoding="utf-8"
@@ -222,7 +222,7 @@ class AuditPerfDocsSourcesTests(unittest.TestCase):
         module = load_module()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            leaf = root / "docs" / "perfomance" / "domain" / "leaf.md"
+            leaf = root / "docs" / "performance" / "domain" / "leaf.md"
             leaf.parent.mkdir(parents=True)
             cited_dir = root / "experiments" / "output" / "run"
             cited_dir.mkdir(parents=True)

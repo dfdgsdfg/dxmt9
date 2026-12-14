@@ -30,7 +30,7 @@ trust filesystem access time. Missing lifecycle/use data requires review.
 | Requests, manifests, receipts/proofs, compact summaries and retention records | Retain after bulk-data eviction/deletion; record original identities/digests, action and availability without implying that deleted data remains revalidatable. |
 
 Pins override every age threshold. References include uncommitted current
-documents, `docs/perfomance/`, specs, test evidence and other analysis manifests.
+documents, `docs/performance/`, specs, test evidence and other analysis manifests.
 An empty filename search is not proof of no references: resolve the artifact
 graph, including digest references and indirect dependencies. Unknown references
 or unreadable inputs block permanent deletion and derived pruning. Recoverable
@@ -107,7 +107,7 @@ Verification must cover pinned/referenced inputs, live owners/WAL, stale plans,
 incomplete manifests, corrupt/truncated archives, restore digest mismatch,
 expansion limits, interrupted publication/deletion and exact reader revalidation.
 Permanent deletion leaves a tombstone and updates dependent evidence claims;
-follow [documentation rules](../../../agents/rules/documentation.rules.md#the-outdated-key-for-docsperfomance-leaves)
+follow [documentation rules](../../../agents/rules/documentation.rules.md#the-outdated-key-for-docsperformance-leaves)
 when cited evidence is lost. Preserve unknown or failed outcomes explicitly.
 
 ## Archive-aware resolution and admission

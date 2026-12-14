@@ -77,4 +77,4 @@ Use [gputrace](../skills/gputrace/SKILL.md) for execution. This rule owns
   [tracing evidence matrix](../../specs/tracing/gap.md#requirement-evidence-matrix).
 - Keep original capture and counter exports after reporting. Do not delete raw
   evidence automatically or interpret capture-mode failure as a rendering
-  regression. Durable findings belong in the owning `docs/perfomance/` domain.
+  regression. Durable findings belong in the owning `docs/performance/` domain.

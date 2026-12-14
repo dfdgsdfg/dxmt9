@@ -17,7 +17,7 @@ observer gating, and evidence-aware artifact retention scripts.
   workload evidence against a separately frozen numeric budget file.
 - `observe_darwin_thread_cpu.py` — externally query the native commit-entry
   thread through `build/tools/dxmt9-thread-cpu` for calibrated CPU receipts. See
-  [native thread CPU receipts](../../docs/perfomance/present-pacing/present-pacing-pe-native-thread-cpu.268.md).
+  [native thread CPU receipts](../../docs/performance/present-pacing/present-pacing-pe-native-thread-cpu.268.md).
 - `symbolicate_xctrace_pe.py` — symbolicate xctrace PE PCs and validate
   `dxmt9-pe-module-map` / sampler coverage.
 - `retain_trace_artifacts.py` — explicit evidence-aware inventory/plan/apply/restore;
