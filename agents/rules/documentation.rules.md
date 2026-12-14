@@ -173,26 +173,26 @@ you are editing that passage anyway, not as a sweep.
 
 ## AGENTS.md vs. Rules vs. Specs
 
-| Doc | Question it answers | Lifetime | Scope |
-|-----|---------------------|----------|-------|
-| `AGENTS.md` | What local repository context should agents know before working? | Medium | Workspace or folder |
-| `agents/rules/*.rules.md` | What recurring project rule prevents future mistakes? | Long | Project-wide |
-| `specs/{area}/*.md` | What must dxmt9 do, and what design owns it? | Long | One subsystem or concern |
-| `specs/gap.md` + `specs/<topic>/gap.md` | What is not implemented, partial, or newly accepted? | Active | Root rollup + topic owner |
-| `docs/perfomance/` | What performance bottleneck, experiment, evidence, and next gate is known? | Active | Performance model and experiment graph |
+| Doc | Owns | MUST NOT own | Lifetime |
+|---|---|---|---|
+| `AGENTS.md` | Repo/folder orientation, entry points, local caveats, links | Full spec contracts, ADR history, backlog, exhaustive API/file inventories | Medium |
+| `agents/rules/*.rules.md` | Reusable project-wide patterns, invariants, constraints, pitfalls | Feature-specific narratives, routine commit history, unaccepted proposals | Long |
+| `specs/{topic}/requirements.md` | Problem, compatibility scope, normative contracts (`R-*`) | Class/file implementation layout, delivery ETAs | Long |
+| `specs/{topic}/spec.md` | Current design truth: ownership, PE/unix/Metal boundary, ordering, verification mapping | Chronological decision diary, TODO checklists, obsolete paths | Long |
+| `specs/{topic}/gap.md`, `specs/gap.md` | Verified open mismatches/evidence gaps + root domain rollup | Closed-gap history, run logs, step-by-step patches, wishlists | Active |
+| `specs/{topic}/log.md`, `specs/log.md` | Accepted ADR decisions (`Context`/`Decision`/`Consequences`) | File moves, test/FPS counts, code diffs, boilerplate entries | Append-only |
+| `specs/{topic}/plan.md`, `*.plan.md` | Session execution DAG, file matrix, per-batch test gates (gitignored) | Durable architectural truth after merge | Session |
+| `docs/perfomance/` | Bottleneck model, experiments, benchmark provenance, next perf gates | General subsystem contracts (`specs/` owns those) | Active |
 
 Decision flow:
 
 - Local implementation detail that may change with code: update `AGENTS.md`.
 - Reusable rule, pitfall, or project convention: update `agents/rules/`.
-- Requirements, architecture, verification, or compatibility contract: update
-  `specs/`.
-- Implementation status or missing evidence: update the owning
-  `specs/<topic>/gap.md`; update `specs/gap.md` only for root rollup or
-  navigation changes.
-- Performance bottleneck model, 3DMark05 GT1 experiment result, Xcode/gputrace
-  proof, no-gputrace smoke, cleanup provenance, or next performance gate:
-  update `docs/perfomance/`.
+- Code-level rationale for why a change works: put ADR bullets in commit body (`git.rules.md`).
+- Requirements, architecture, verification, or compatibility contract: update `specs/`.
+- Accepted durable architectural/contract choice meeting ADR threshold: append to `specs/<topic>/log.md`.
+- Implementation status or missing evidence: update the owning `specs/<topic>/gap.md`; update `specs/gap.md` only for root rollup or navigation changes.
+- Performance bottleneck model, 3DMark05 GT1 experiment result, Xcode/gputrace proof, no-gputrace smoke, cleanup provenance, or next performance gate: update `docs/perfomance/`.
 
 Cross-reference rules:
 
@@ -210,6 +210,12 @@ Cross-reference rules:
 ## Related
 
 - [documentation_memory.rules.md](documentation_memory.rules.md) - what to
-  capture in rules.
+  capture in rules vs. spec decision logs.
 - [documentation_spec.rules.md](documentation_spec.rules.md) - dxmt9 spec
-  authoring and traceability rules.
+  authoring router and shared contracts.
+- [documentation_spec_design.rules.md](documentation_spec_design.rules.md),
+  [documentation_spec_gap.rules.md](documentation_spec_gap.rules.md),
+  [documentation_spec_decisions.rules.md](documentation_spec_decisions.rules.md),
+  [documentation_spec_planning.rules.md](documentation_spec_planning.rules.md) -
+  artifact-scoped spec rules.
+- [git.rules.md](git.rules.md) - commit format and ADR abstraction boundary.

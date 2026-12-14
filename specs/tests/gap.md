@@ -24,13 +24,13 @@ Domain-owned implementation and evidence gap tracker. Rollup: [root gap index](.
 
 ## Unit-First Coverage & Oracle Status
 
-| Track | Status | Scope / oracle boundary |
-|---|---|---|
-| Stateless shader transforms (`shader_transform_spec`) | ✅ | D3DBC decode, semantics, no-flip contracts, flow control, modifiers, and opcode lowering verified without Wine/GPU. |
-| Stateless state-to-draw descriptors (`state_draw_transform_spec`, `direct_wire_state_spec`) | ✅ | Draw args, constants, FFP keys, initial-state matrix, transforms, bindings, and clip planes verified without Wine/GPU. |
-| Backend cache keys (`backend_key_descriptor_spec`, `backend_pipeline_key_spec`) | ✅ | Uniform/depth-stencil/sampler descriptors, blend/MRT keys, vertex-layout hashing, and sRGB mapping verified pure. |
-| DirectWire chunk replay & pass DAG (`direct_wire_*_spec`) | ✅ | V2-only wire validation, hazard extraction, barrier boundaries, and `Conservative` vs `TBDR` lowering verified; `dxmt9-verify-tla` passes. |
-| `shader_runner_dxmt9` core & `visual.c` unit suites | ✅ | Core shader-corpus suite (`26/27` pass + 8 extended probes), upstream manifest sync/drift tools, and FFP/`ps_1_x`/`vs_1_1` oracles verified. |
-| Core runtime & WSI integration (`tests/integration/wsi_present/`) | ✅ | Core resource/clip/MSAA/Ex specs and Heroic Wine 11.5 `wsi_present_x64.exe` 180-frame smoke pass. |
-| Cross-title Wine conformance manifest gate (`dxmt9-d3d9-conformance-manifest-check`) | ✅ | 248 Wine-oracle PE conformance entries tracked with lane/arch status (`x64`/`x86` PE builds clean). |
-| Wine D3D9 test inventory (`visual.c`/`device.c`/`d3d9ex.c`/`stateblock.c`) | ✅ | [Wine D3D9 test inventory](gap_d3d9_wine_test.md) maps `268/268` Wine `START_TEST` entries (`wine-11.6`) to dxmt9 PE conformance targets via `gen_wine_d3d9_test_inventory.py`. |
+| Track | Verified scope / oracle boundary |
+|---|---|
+| Stateless shader transforms (`shader_transform_spec`) | D3DBC decode, semantics, no-flip contracts, flow control, modifiers, and opcode lowering verified without Wine/GPU. |
+| Stateless state-to-draw descriptors (`state_draw_transform_spec`, `direct_wire_state_spec`) | Draw args, constants, FFP keys, initial-state matrix, transforms, bindings, and clip planes verified without Wine/GPU. |
+| Backend cache keys (`backend_key_descriptor_spec`, `backend_pipeline_key_spec`) | Uniform/depth-stencil/sampler descriptors, blend/MRT keys, vertex-layout hashing, and sRGB mapping verified pure. |
+| DirectWire chunk replay & pass DAG (`direct_wire_*_spec`) | V2-only wire validation, hazard extraction, barrier boundaries, and `Conservative` vs `TBDR` lowering verified; `dxmt9-verify-tla` passes. |
+| `shader_runner_dxmt9` core & `visual.c` unit suites | Core shader-corpus suite (`26/27` pass + 8 extended probes), upstream manifest sync/drift tools, and FFP/`ps_1_x`/`vs_1_1` oracles verified. |
+| Core runtime & WSI integration (`tests/integration/wsi_present/`) | Core resource/clip/MSAA/Ex specs and Heroic Wine 11.5 `wsi_present_x64.exe` 180-frame smoke pass. |
+| Cross-title Wine conformance manifest gate (`dxmt9-d3d9-conformance-manifest-check`) | 248 Wine-oracle PE conformance entries tracked with lane/arch status (`x64`/`x86` PE builds clean). |
+| Wine D3D9 test inventory (`visual.c`/`device.c`/`d3d9ex.c`/`stateblock.c`) | [Wine D3D9 test inventory](gap_d3d9_wine_test.md) maps `268/268` Wine `START_TEST` entries (`wine-11.6`) to dxmt9 PE conformance targets via `gen_wine_d3d9_test_inventory.py`. |
