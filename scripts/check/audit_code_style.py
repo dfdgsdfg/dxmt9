@@ -156,6 +156,10 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
             errors.append(
                 f"{rel}: uses relative '../' include (use Meson include_directories domain path)"
             )
+        if re.search(r"\bWMT::", non_comment):
+            errors.append(
+                f"{rel}: uses retired WMT:: wrapper (use dxmt9::metal_base::ObjCRef/SharedObjC)"
+            )
 
     if rel.startswith("src/d3d9/"):
         non_comment = "\n".join(line.split("//", 1)[0] for line in lines)

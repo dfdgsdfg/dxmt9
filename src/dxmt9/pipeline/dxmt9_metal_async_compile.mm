@@ -354,7 +354,8 @@ MTL4RenderPipelineDescriptor* newMetal4RenderPipelineDescriptor(
     desc.colorAttachmentMappingState = MTL4LogicalToPhysicalColorAttachmentMappingStateInherited;
   }
 
-  id<MTLLibrary> vsLib = metal_direct::mtlLibrary(WMT::Library{stages.vertexLibrary.handle});
+  id<MTLLibrary> vsLib =
+      metal_direct::mtlLibrary(metal_base::MtlLibraryRef{stages.vertexLibrary.handle});
   MTL4FunctionDescriptor* vsDesc = makeMetal4FunctionDescriptor(vsLib, stages.vertexName, nullptr);
   if (!vsDesc) {
     [desc release];
@@ -364,7 +365,8 @@ MTL4RenderPipelineDescriptor* newMetal4RenderPipelineDescriptor(
   [vsDesc release];
 
   if (stages.fragmentLibrary) {
-    id<MTLLibrary> fsLib = metal_direct::mtlLibrary(WMT::Library{stages.fragmentLibrary.handle});
+    id<MTLLibrary> fsLib =
+        metal_direct::mtlLibrary(metal_base::MtlLibraryRef{stages.fragmentLibrary.handle});
     MTL4FunctionDescriptor* fsDesc =
         makeMetal4FunctionDescriptor(fsLib, stages.fragmentName, &stages.fragmentConstants);
     if (!fsDesc) {
@@ -410,7 +412,7 @@ MTL4RenderPipelineDescriptor* newMetal4RenderPipelineDescriptor(
 }
 
 API_AVAILABLE(macos(26.0))
-id<MTLRenderPipelineState> tryLookupMetal4Archive(WMT::Archive archive,
+id<MTLRenderPipelineState> tryLookupMetal4Archive(metal_base::MtlArchiveRef archive,
                                                   MTL4RenderPipelineDescriptor* desc) {
   if (!archive || !desc) {
     return nil;
@@ -437,7 +439,7 @@ id<MTLRenderPipelineState> tryLookupMetal4Archive(WMT::Archive archive,
 }
 
 API_AVAILABLE(macos(26.0))
-MTL4CompilerTaskOptions* makeTaskOptionsForArchive(WMT::Archive archive) {
+MTL4CompilerTaskOptions* makeTaskOptionsForArchive(metal_base::MtlArchiveRef archive) {
   if (!archive) {
     return nil;
   }
@@ -462,13 +464,13 @@ MTL4CompilerTaskOptions* makeTaskOptionsForArchive(WMT::Archive archive) {
 }
 
 struct AsyncLibContext {
-  WMT::Reference<WMT::Device> device;
+  metal_base::MtlDeviceHandle device;
   NSString* nsSrc = nil;
   MTLCompileOptions* options = nil;
   void* libDesc = nil;
   void* task = nil;
   SerializerGate* serializerGate = nullptr;
-  std::function<void(WMT::Reference<WMT::Library>)> onDone;
+  std::function<void(metal_base::MtlLibraryHandle)> onDone;
 
   void releaseReadOnce() {
     if (serializerGate) {
@@ -498,7 +500,8 @@ bool useDirectAsyncMetalCompile() noexcept {
   return enabled;
 }
 
-WMT::Reference<WMT::Library> compileLibrarySync(WMT::Device device, const std::string& source) {
+metal_base::MtlLibraryHandle compileLibrarySync(metal_base::MtlDeviceRef device,
+                                                const std::string& source) {
   id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
   if (!mtlDevice || source.empty()) {
     return {};
@@ -526,21 +529,21 @@ WMT::Reference<WMT::Library> compileLibrarySync(WMT::Device device, const std::s
       [libDesc release];
       [options release];
       [nsSrc release];
-      return metal_direct::adoptNewRetained<WMT::Library>(lib);
+      return metal_direct::adoptNewRetained<metal_base::MtlLibraryHandle>(lib);
     }
   }
   return {};
 }
 
-void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
-                         std::function<void(WMT::Reference<WMT::Library>)> onDone) {
+void compileLibraryAsync(metal_base::MtlDeviceHandle device, std::string source,
+                         std::function<void(metal_base::MtlLibraryHandle)> onDone) {
   if (!device || source.empty()) {
     if (onDone) onDone({});
     return;
   }
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
-      id<MTLDevice> mtlDevice = metal_direct::mtlDevice(WMT::Device{device.handle});
+      id<MTLDevice> mtlDevice = metal_direct::mtlDevice(metal_base::MtlDeviceRef{device.handle});
       auto* bundle = getOrCreateMetal4CompilerBundle(mtlDevice);
       NSString* nsSrc = [[NSString alloc] initWithBytes:source.data()
                                                  length:source.size()
@@ -562,8 +565,9 @@ void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
           newLibraryWithDescriptor:libDesc
                  completionHandler:^(id<MTLLibrary> library, NSError* error) {
                    (void)error;
-                   WMT::Reference<WMT::Library> ref =
-                       metal_direct::adoptAutoreleasedRetained<WMT::Library>(library);
+                   metal_base::MtlLibraryHandle ref =
+                       metal_direct::adoptAutoreleasedRetained<metal_base::MtlLibraryHandle>(
+                           library);
                    ctx->releaseReadOnce();
                    if (ctx->onDone) {
                      ctx->onDone(std::move(ref));
@@ -579,8 +583,8 @@ void compileLibraryAsync(WMT::Reference<WMT::Device> device, std::string source,
   if (onDone) onDone({});
 }
 
-std::expected<WMT::Reference<WMT::Archive>, ArchiveLoadError> loadMetal4Archive(
-    WMT::Device device, const std::string& path) {
+std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
+    metal_base::MtlDeviceRef device, const std::string& path) {
   id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
   if (!mtlDevice) {
     return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::Unavailable, 0});
@@ -625,13 +629,13 @@ std::expected<WMT::Reference<WMT::Archive>, ArchiveLoadError> loadMetal4Archive(
         }
         vec = std::move(loadedDeltas);
       }
-      return metal_direct::adoptNewRetained<WMT::Archive>(base);
+      return metal_direct::adoptNewRetained<metal_base::MtlArchiveHandle>(base);
     }
   }
   return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::Unavailable, 0});
 }
 
-void releaseMetal4ArchiveDeltas(WMT::Archive base) noexcept {
+void releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef base) noexcept {
   if (!base) {
     return;
   }
@@ -653,9 +657,9 @@ void releaseMetal4ArchiveDeltas(WMT::Archive base) noexcept {
   }
 }
 
-WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
-    WMT::Device device, const Metal4RenderStageFunctions& stages, const WMTRenderPipelineInfo& info,
-    WMT::Archive archive, bool& outArchiveHit,
+metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
+    metal_base::MtlDeviceRef device, const Metal4RenderStageFunctions& stages,
+    const WMTRenderPipelineInfo& info, metal_base::MtlArchiveRef archive, bool& outArchiveHit,
     const shaders::VertexDescriptorSpec* vertexDescriptor) {
   outArchiveHit = false;
   if (!device || !stages.vertexLibrary) {
@@ -676,7 +680,7 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
         if (id<MTLRenderPipelineState> hitPso = tryLookupMetal4Archive(archive, desc)) {
           outArchiveHit = true;
           [desc release];
-          return metal_direct::adoptNewRetained<WMT::RenderPipelineState>(hitPso);
+          return metal_direct::adoptNewRetained<metal_base::MtlRenderPipelineHandle>(hitPso);
         }
       }
 
@@ -696,14 +700,14 @@ WMT::Reference<WMT::RenderPipelineState> compileRenderPipelineSync(
       }
       if (taskOpts) [taskOpts release];
       [desc release];
-      return metal_direct::adoptNewRetained<WMT::RenderPipelineState>(compiledPso);
+      return metal_direct::adoptNewRetained<metal_base::MtlRenderPipelineHandle>(compiledPso);
     }
   }
   return {};
 }
 
-std::expected<void, std::string> serializeMetal4Archive(WMT::Device device, const std::string& path,
-                                                        bool writeDelta) {
+std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef device,
+                                                        const std::string& path, bool writeDelta) {
   if (!device || path.empty()) {
     return std::unexpected(std::string("invalid device or archive path"));
   }

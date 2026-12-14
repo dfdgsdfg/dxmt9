@@ -41,13 +41,13 @@ public:
     std::uint64_t seqId = 0;
   };
   struct RetiredRingBuffer {
-    WMT::Reference<WMT::Buffer> buffer{};
+    metal_base::MtlBufferHandle buffer{};
     std::uint64_t seqId = 0;
   };
   struct SharedBumpRingState {
     const char* label = "direct_wire_const_ring";
     std::size_t initialCapacity = 2u * 1024u * 1024u;
-    WMT::Reference<WMT::Buffer> buffer{};
+    metal_base::MtlBufferHandle buffer{};
     std::byte* contents = nullptr;
     std::uint64_t gpuAddress = 0;
     std::size_t capacity = 0;
@@ -62,7 +62,7 @@ public:
     std::uint64_t lastCommittedSeq = 0;
     std::vector<RingSpan> currentCbSpans{};
     std::deque<RingSpan> inFlight{};
-    std::vector<WMT::Reference<WMT::Buffer>> currentCbRetired{};
+    std::vector<metal_base::MtlBufferHandle> currentCbRetired{};
     std::deque<RetiredRingBuffer> retired{};
 
     // Track up to 8 disjoint reused intervals (merging nearby intervals within
@@ -285,17 +285,17 @@ private:
   std::array<bool, 2> staleConstInt_{};
   std::array<bool, 2> uploadedConstIsCompactInt_{};
   // Non-owning slices: reuse only in the CB epoch that owns the reservation.
-  std::array<WMT::Buffer, 2> uploadedConstBuffer_{};
+  std::array<metal_base::MtlBufferRef, 2> uploadedConstBuffer_{};
   std::array<std::uint64_t, 2> uploadedConstOffset_{};
   std::array<std::uint64_t, 2> uploadedConstGpuAddr_{};
-  std::array<WMT::Buffer, uniform::kVsDirectBankCount> uploadedVsBankBuffer_{};
+  std::array<metal_base::MtlBufferRef, uniform::kVsDirectBankCount> uploadedVsBankBuffer_{};
   std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankOffset_{};
   std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankGpuAddr_{};
   std::array<std::size_t, uniform::kVsDirectBankCount> uploadedVsBankBytes_{};
   std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankSeq_{};
   std::array<std::uint64_t, uniform::kVsDirectBankCount> uploadedVsBankCbEpoch_{};
   static constexpr std::size_t kPsConstBankCount = 7u;
-  std::array<WMT::Buffer, kPsConstBankCount> uploadedPsBankBuffer_{};
+  std::array<metal_base::MtlBufferRef, kPsConstBankCount> uploadedPsBankBuffer_{};
   std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankOffset_{};
   std::array<std::uint64_t, kPsConstBankCount> uploadedPsBankGpuAddr_{};
   std::array<std::size_t, kPsConstBankCount> uploadedPsBankBytes_{};
@@ -336,19 +336,20 @@ private:
   void retireCbRingSpans(std::uint64_t committedSeq, bool tailCommit,
                          bool drainedCompleted) noexcept;
   bool reserveRingBump(SharedBumpRingState& ring, std::size_t bytes, std::size_t align,
-                       std::size_t validationTail, WMT::Buffer& outBuffer, std::uint64_t& outOffset,
-                       std::byte*& outContents);
+                       std::size_t validationTail, metal_base::MtlBufferRef& outBuffer,
+                       std::uint64_t& outOffset, std::byte*& outContents);
   bool reserveConstBump(std::size_t bytes, std::size_t align, std::size_t validationTail,
-                        WMT::Buffer& outBuffer, std::uint64_t& outOffset, std::byte*& outContents);
+                        metal_base::MtlBufferRef& outBuffer, std::uint64_t& outOffset,
+                        std::byte*& outContents);
 
-  bool reserveUpTransient(std::size_t bytes, std::size_t align, WMT::Buffer& outBuffer,
+  bool reserveUpTransient(std::size_t bytes, std::size_t align, metal_base::MtlBufferRef& outBuffer,
                           std::uint64_t& outOffset, std::byte*& outContents);
 
   // Shared static triangle-fan index buffer for non-indexed draws up to
   // kStaticFanMaxU16Prims primitives, eliminating per-draw transient allocations
   // and CPU index generation.
   static constexpr std::uint32_t kStaticFanMaxU16Prims = 1024u;
-  WMT::Reference<WMT::Buffer> staticFanIndexBuffer_{};
+  metal_base::MtlBufferHandle staticFanIndexBuffer_{};
   std::uint64_t staticFanIndexGpuAddr_ = 0u;
   std::uint64_t staticFanIndexBytes_ = 0u;
   std::uint32_t staticFanCapacityPrims_ = 0;
@@ -392,7 +393,7 @@ private:
   std::uint64_t cachedLastDeclLayoutHash_ = 0u;
   bool cachedLastDeclLayoutValid_ = false;
   core::IndexType cachedIbType_ = core::IndexType::UInt16;
-  WMT::Buffer cachedIbBuffer_{};
+  metal_base::MtlBufferRef cachedIbBuffer_{};
   std::uint64_t cachedIbOffset_ = 0;
   std::uint64_t cachedIbSize_ = 0;
   std::uint64_t cachedIbGpuAddr_ = 0;
@@ -427,7 +428,7 @@ private:
   std::uint32_t passDeferredTexHazardMask_ = 0u;
   bool tableTexInvalidated_ = true;
   bool tableBufInvalidated_ = true;
-  WMT::Reference<WMT::Buffer> directVsBankDummyBuffer_{};
+  metal_base::MtlBufferHandle directVsBankDummyBuffer_{};
   std::uint64_t directVsBankDummyGpuAddr_ = 0u;
   bool ensureDirectVsBankDummy();
   void resetPerPassEncoderBindings() noexcept;
@@ -455,7 +456,7 @@ private:
     }
   };
   struct DirectCachedSampler {
-    WMT::Reference<WMT::SamplerState> state{};
+    metal_base::MtlSamplerHandle state{};
     std::uint64_t gpuResourceId = 0u;
   };
   static constexpr std::size_t kFastPsoL0Slots = 64u;
@@ -464,12 +465,12 @@ private:
     obj_handle_t psoHandle = NULL_OBJECT_HANDLE;
   };
   std::array<FastPsoL0Entry, kFastPsoL0Slots> fastPsoL0_{};
-  FlatOpenHashCache<pipeline::ShaderVariantKey, WMT::Reference<WMT::RenderPipelineState>,
+  FlatOpenHashCache<pipeline::ShaderVariantKey, metal_base::MtlRenderPipelineHandle,
                     pipeline::ShaderVariantKeyHash, 16u>
       localPsoCache_{};
   FlatOpenHashCache<DirectSamplerKey, DirectCachedSampler, DirectSamplerKeyHash, 16u>
       localSamplerCache_{};
-  FlatOpenHashCache<pipeline::DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
+  FlatOpenHashCache<pipeline::DepthStencilKey, metal_base::MtlDepthStencilHandle,
                     pipeline::DepthStencilKeyHash, 16u>
       localDepthStencilCache_{};
 
@@ -505,7 +506,7 @@ private:
   bool activeStencilEagerDiscard_ = false;
   static constexpr std::size_t kVisibilitySlotsPerBuffer = 512u;
   struct VisibilityBufferSlice {
-    WMT::Reference<WMT::Buffer> buffer;
+    metal_base::MtlBufferHandle buffer;
     std::uint64_t* ptr = nullptr;
   };
   struct VisibilityBufferPool {
@@ -585,8 +586,8 @@ private:
   std::array<std::uint64_t, kMaxPhysicalColorAttachments + 1u> activeFusedHazardWrites_{};
   std::uint8_t activeFusedHazardWriteCount_ = 0u;
   std::uint64_t activeHazardDsReadId_ = 0u;
-  std::array<WMT::Reference<WMT::DepthStencilState>, 4> clearDepthStencilStates_{};
-  std::array<WMT::Reference<WMT::SamplerState>, 2> stretchSamplers_{};
+  std::array<metal_base::MtlDepthStencilHandle, 4> clearDepthStencilStates_{};
+  std::array<metal_base::MtlSamplerHandle, 2> stretchSamplers_{};
   std::array<WMTPixelFormat, 4> activeColorFormats_{};
   std::array<WMTPixelFormat, kMaxPhysicalColorAttachments> activePhysicalColorFormats_{};
   bool activeFusedSubpassActive_ = false;

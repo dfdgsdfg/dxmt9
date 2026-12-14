@@ -447,7 +447,7 @@ std::vector<std::uint8_t> runRenderAndCopyScenario(Fixture& f) {
 void testSuite2Metal4VsMetal3Oracle() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
   check(dev != nil, "Metal device");
-  const WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  const dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
   const bool supported = metal4::metal4SupportedOnDevice(wmtDev);
 
   if (!supported) {
@@ -482,7 +482,7 @@ void testSuite2Metal4VsMetal3Oracle() {
 // Suite 3: 20-CB sequential allocator recycling & single-queue sync stress.
 void testSuite3AllocatorRecyclingStress() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  const WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  const dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
     std::printf("SKIP: wave6-suite3-allocator-recycling (Metal 4 unsupported)\n");
     return;
@@ -526,7 +526,7 @@ void testSuite3AllocatorRecyclingStress() {
 // Suite 4: Offscreen Present Metal 4 path verification.
 void testSuite4OffscreenPresentMetal4() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  const WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  const dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
     std::printf("SKIP: wave6-suite4-offscreen-present-metal4 (Metal 4 unsupported)\n");
     return;
@@ -558,7 +558,7 @@ void testSuite4OffscreenPresentMetal4() {
   queue.commitResidencySetIfDirty();
 
   std::vector<std::uint32_t> srcPixels(kSize * kSize, 0xffcc8844u);  // A=ff R=cc G=88 B=44
-  [metal_direct::mtlTexture(WMT::Texture{srcTex.handle})
+  [metal_direct::mtlTexture(dxmt9::metal_base::MtlTextureRef{srcTex.handle})
       replaceRegion:MTLRegionMake2D(0, 0, kSize, kSize)
         mipmapLevel:0
               slice:0
@@ -566,14 +566,15 @@ void testSuite4OffscreenPresentMetal4() {
         bytesPerRow:kSize * 4u
       bytesPerImage:0];
 
-  auto output = std::make_shared<OffscreenPresentOutput>(WMT::Texture{dstTex.handle}, kSize, kSize);
+  auto output = std::make_shared<OffscreenPresentOutput>(
+      dxmt9::metal_base::MtlTextureRef{dstTex.handle}, kSize, kSize);
   Presenter presenter(wmtDev, output, nullptr);
 
   auto rec = queue.metal4()->beginCommandBuffer();
   check(rec.valid(), "Metal 4 recording begun");
 
   Presenter::EncodeParams ep{};
-  ep.source = WMT::Texture{srcTex.handle};
+  ep.source = dxmt9::metal_base::MtlTextureRef{srcTex.handle};
   ep.width = kSize;
   ep.height = kSize;
   ep.seqId = 1u;
@@ -596,7 +597,7 @@ void testSuite4OffscreenPresentMetal4() {
   check(completedOk.load(std::memory_order_acquire), "Metal 4 present feedback ok");
 
   std::vector<std::uint32_t> dstPixels(kSize * kSize, 0u);
-  [metal_direct::mtlTexture(WMT::Texture{dstTex.handle})
+  [metal_direct::mtlTexture(dxmt9::metal_base::MtlTextureRef{dstTex.handle})
          getBytes:dstPixels.data()
       bytesPerRow:kSize * 4u
        fromRegion:MTLRegionMake2D(0, 0, kSize, kSize)
@@ -650,7 +651,7 @@ void testSuite6AllocatorWaitNoAbBaDeadlock() {
   if (!dev) {
     return;
   }
-  WMT::Device wmtDev{
+  dxmt9::metal_base::MtlDeviceRef wmtDev{
       static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)dev))};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
     [dev release];
@@ -705,7 +706,7 @@ void testSuite7ResidencySetDeferredRetirement() {
     std::printf("SKIP: wave6-suite7 (no Metal device)\n");
     return;
   }
-  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
     [dev release];
     std::printf("SKIP: wave6-suite7 (Metal 4 unsupported)\n");
@@ -804,7 +805,7 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
     std::printf("SKIP: wave6-suite8 (no Metal device)\n");
     return;
   }
-  const WMT::Device wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  const dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
     [dev release];
     std::printf("SKIP: wave6-suite8 (Metal 4 unsupported)\n");
@@ -889,7 +890,7 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
     std::printf("SKIP: wave6-suite9 (no Metal device)\n");
     return;
   }
-  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev)};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
     [dev release];
     std::printf("SKIP: wave6-suite9 (Metal 4 unsupported)\n");
@@ -901,7 +902,7 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
     core::BackendLimits limits{};
     CommandQueue queue(wmtDev, limits);
     auto& pool = queue.pool();
-    resources::Initializer init(queue, pool, WMT::Reference<WMT::Device>(wmtDev));
+    resources::Initializer init(queue, pool, dxmt9::metal_base::MtlDeviceHandle(wmtDev));
 
     core::TextureDesc desc{};
     desc.type = core::TextureType::TwoD;
@@ -957,7 +958,8 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
                          sourceLevel:mip
                         sourceOrigin:MTLOriginMake(0, 0, 0)
                           sourceSize:MTLSizeMake(dim, dim, 1)
-                            toBuffer:metal_direct::mtlBuffer(WMT::Buffer{readBuf.handle})
+                            toBuffer:metal_direct::mtlBuffer(
+                                         dxmt9::metal_base::MtlBufferRef{readBuf.handle})
                    destinationOffset:0
               destinationBytesPerRow:dim * 4u
             destinationBytesPerImage:0];
@@ -1071,7 +1073,7 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
 void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
   check(dev != nil, "MTLCreateSystemDefaultDevice returned nil");
-  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
     [dev release];
     return;
@@ -1235,7 +1237,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     });
 
     for (std::uint32_t iter = 0u; iter < 80u; ++iter) {
-      WMT::Heap heap{};
+      dxmt9::metal_base::MtlHeapRef heap{};
       void* contents = nullptr;
       auto buf = hm.allocBuffer(resources::HeapFamily::SharedBuffer, 1024u,
                                 WMTResourceStorageModeShared, heap, &contents);
@@ -1267,7 +1269,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
 void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
   check(dev != nil, "MTLCreateSystemDefaultDevice returned nil");
-  WMT::Device wmtDev{reinterpret_cast<obj_handle_t>(dev)};
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
   if (!metal4::metal4SupportedOnDevice(wmtDev)) {
     [dev release];
     return;

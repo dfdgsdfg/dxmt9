@@ -187,7 +187,7 @@ std::string resolveCacheRoot() {
   return {};
 }
 
-std::string sanitizeGpuFamilyToken(WMT::Device device) {
+std::string sanitizeGpuFamilyToken(metal_base::MtlDeviceRef device) {
   std::string raw;
   if (id<MTLDevice> mtlDev = metal_direct::mtlDevice(device)) {
     @autoreleasepool {
@@ -242,7 +242,7 @@ std::string composeArchivePath(const std::string& cacheRoot, const std::string& 
   return joinPath(cacheRoot, filename);
 }
 
-std::string resolveArchivePath(WMT::Device device, Mode mode) {
+std::string resolveArchivePath(metal_base::MtlDeviceRef device, Mode mode) {
   if (mode == Mode::Disabled) {
     return {};
   }
@@ -343,7 +343,8 @@ FailureClass classifyArchiveError(int64_t errCode) {
 
 }  // namespace
 
-WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archivePath, Mode mode) {
+metal_base::MtlArchiveHandle run(metal_base::MtlDeviceRef device, const std::string& archivePath,
+                                 Mode mode) {
   if (mode == Mode::Disabled || archivePath.empty()) {
     return {};
   }
@@ -396,7 +397,7 @@ WMT::Reference<WMT::Archive> run(WMT::Device device, const std::string& archiveP
   // the failure table calls for — no separate reset needed. We keep the
   // probe inside the same shared-lock scope for cross-process
   // consistency.
-  WMT::Reference<WMT::Archive> archiveProbe;
+  metal_base::MtlArchiveHandle archiveProbe;
   int64_t probeErrorCode = 0;
   if (auto loaded = metal_async::loadMetal4Archive(device, archivePath)) {
     archiveProbe = std::move(*loaded);
@@ -532,7 +533,7 @@ namespace {
 std::atomic<bool> archiveLoadPending{false};
 std::mutex archiveLoadCvMutex;
 std::condition_variable archiveLoadCv;
-WMT::Reference<WMT::Archive> loadedArchive{};
+metal_base::MtlArchiveHandle loadedArchive{};
 obj_handle_t loadedArchiveDevice = NULL_OBJECT_HANDLE;
 std::atomic<std::uint64_t> entriesCompiledTotal{0};
 
@@ -558,7 +559,7 @@ void waitForInFlightLoad(std::uint32_t maxWaitMs) noexcept {
                          []() { return !archiveLoadPending.load(std::memory_order_acquire); });
 }
 
-WMT::Reference<WMT::Archive> loadedArchiveForDevice(WMT::Device device) noexcept {
+metal_base::MtlArchiveHandle loadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept {
   if (!device) {
     return {};
   }
@@ -569,11 +570,11 @@ WMT::Reference<WMT::Archive> loadedArchiveForDevice(WMT::Device device) noexcept
   return {};
 }
 
-void clearLoadedArchiveForDevice(WMT::Device device) noexcept {
+void clearLoadedArchiveForDevice(metal_base::MtlDeviceRef device) noexcept {
   if (!device) {
     return;
   }
-  WMT::Reference<WMT::Archive> released{};
+  metal_base::MtlArchiveHandle released{};
   {
     std::lock_guard<std::mutex> lock(archiveLoadCvMutex);
     if (loadedArchiveDevice == device.handle) {
@@ -582,7 +583,7 @@ void clearLoadedArchiveForDevice(WMT::Device device) noexcept {
     }
   }
   if (released) {
-    metal_async::releaseMetal4ArchiveDeltas(WMT::Archive{released.handle});
+    metal_async::releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef{released.handle});
   }
 }
 
@@ -594,8 +595,8 @@ std::uint64_t archiveEntriesCompiledTotal() noexcept {
   return entriesCompiledTotal.load(std::memory_order_relaxed);
 }
 
-std::thread beginAsyncFullLoad(WMT::Device device, std::string archivePath,
-                               std::function<void(WMT::Reference<WMT::Archive>)> onAttach) {
+std::thread beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string archivePath,
+                               std::function<void(metal_base::MtlArchiveHandle)> onAttach) {
   if (archivePath.empty()) {
     if (onAttach) {
       onAttach({});

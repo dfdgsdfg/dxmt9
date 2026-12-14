@@ -108,7 +108,7 @@ void testPoolBatchMatchesScalarAndPreservesMissingBackingLogicalMark() {
   using dxmt9::resources::BufferUseStamp;
   dxmt9::resources::Pool batchPool;
   dxmt9::resources::Pool scalarPool;
-  WMT::Device device{NULL_OBJECT_HANDLE};
+  dxmt9::metal_base::MtlDeviceRef device{NULL_OBJECT_HANDLE};
   const auto batchHandle = batchPool.createBuffer(device, dynamicBufferDesc());
   const auto scalarHandle = scalarPool.createBuffer(device, dynamicBufferDesc());
   installRing(batchPool, batchHandle, 0xa0, 0xb0);
@@ -178,7 +178,7 @@ void testPoolBatchMatchesScalarAndPreservesMissingBackingLogicalMark() {
 void testStaleGenerationIsNoOp() {
   using dxmt9::resources::BufferUseStamp;
   dxmt9::resources::Pool pool;
-  WMT::Device device{NULL_OBJECT_HANDLE};
+  dxmt9::metal_base::MtlDeviceRef device{NULL_OBJECT_HANDLE};
   const auto stale = pool.createBuffer(device, dynamicBufferDesc());
   check(pool.markBufferDestroyAndGc(stale.value, /*completedSeqId=*/0),
         "old generation is destroyed");

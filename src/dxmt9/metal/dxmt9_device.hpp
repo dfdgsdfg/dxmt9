@@ -7,7 +7,7 @@
 // hold a shared_ptr to it. The Device owns the WMT Metal device, the command
 // queue, and the backend implementation (built around WMT wrappers).
 
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 #include "dxmt9/core.hpp"
 #include "dxmt9/attachment_contents.hpp"
 #include "dxmt9_command_queue.hpp"
@@ -55,9 +55,11 @@ public:
   virtual ~Device() = default;
 
   // The retained WMT Metal device.
-  virtual WMT::Device wmtDevice() { return WMT::Device{NULL_OBJECT_HANDLE}; }
+  virtual metal_base::MtlDeviceRef wmtDevice() {
+    return metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE};
+  }
 
-  // The upper-runtime CommandQueue (owns the WMT::CommandQueue handle).
+  // The upper-runtime CommandQueue (owns the MTL4CommandQueue handle).
   // Matches dxmt::Device::queue() in public shape. Returns a null-valued
   // CommandQueue on test paths where no Metal device is available.
   virtual CommandQueue& queue() = 0;
@@ -87,7 +89,7 @@ public:
   // Shader archive accessors — borrowed pointers used by Presenter to build
   // its present pipeline with cache persistence. May return nullptr on test
   // paths (StubDxmt9Device) or when the archive was not initialized.
-  virtual WMT::Reference<WMT::Archive>* shaderArchive() { return nullptr; }
+  virtual metal_base::MtlArchiveHandle* shaderArchive() { return nullptr; }
   virtual const std::string* shaderArchivePath() { return nullptr; }
 
   // Resource pool accessor. CommandQueue reads this through the upper Device
@@ -287,8 +289,8 @@ public:
 };
 
 struct DEVICE_DESC {
-  WMT::Device device;  // Metal device chosen by the caller (typically the first
-                       // device returned by WMT::CopyAllDevices()).
+  metal_base::MtlDeviceRef device;  // Metal device chosen by the caller (typically the first
+                                    // device returned by MTLCopyAllDevices()).
   core::BackendLimits limits{};
 };
 

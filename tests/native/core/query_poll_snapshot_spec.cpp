@@ -15,9 +15,11 @@ namespace {
 class SnapshotUpper final : public dxmt9::Device {
 public:
   explicit SnapshotUpper(std::shared_ptr<BackendDevice> backend)
-      : limits_{}, backend_(std::move(backend)), queue_(WMT::Device{}, {}) {}
+      : limits_{}, backend_(std::move(backend)), queue_(dxmt9::metal_base::MtlDeviceRef{}, {}) {}
 
-  WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
+  dxmt9::metal_base::MtlDeviceRef wmtDevice() override {
+    return dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE};
+  }
   dxmt9::CommandQueue& queue() override { return queue_; }
   const BackendLimits& limits() const override { return limits_; }
 

@@ -251,8 +251,8 @@ bool Presenter::takePresentMirror(PresentOutputTarget& target,
   return true;
 }
 
-Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint64_t layerToken,
-                     WMT::Reference<WMT::Archive>* archive)
+Presenter::Presenter(metal_base::MtlDeviceRef device, uint64_t hwnd, uint32_t protocol,
+                     uint64_t layerToken, metal_base::MtlArchiveHandle* archive)
     : device_(device),
       hwnd_(hwnd),
       acquisition_(protocol == static_cast<uint32_t>(wsi::SurfaceProtocol::ExtEscapeV1)
@@ -266,8 +266,8 @@ Presenter::Presenter(WMT::Device device, uint64_t hwnd, uint32_t protocol, uint6
   if (tracing::session_configured()) tracing::register_owner(this);
 }
 
-Presenter::Presenter(WMT::Device device, std::shared_ptr<PresentOutput> output,
-                     WMT::Reference<WMT::Archive>* archive)
+Presenter::Presenter(metal_base::MtlDeviceRef device, std::shared_ptr<PresentOutput> output,
+                     metal_base::MtlArchiveHandle* archive)
     : device_(device), output_(std::move(output)), policy_(AcquirePolicy::Sync), archive_(archive) {
   if (tracing::session_configured()) tracing::register_owner(this);
 }
@@ -297,33 +297,33 @@ Presenter::~Presenter() {
     discardPrefetchedDrawable();
   }
   presentimpl::releaseLayerAcquisition(acquisition_);
-  layer_ = WMT::MetalLayer{};
+  layer_ = metal_base::MtlLayerRef{};
   tracing::unregister_owner(this);
 }
 
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>>& Presenter::pipelineFor(
-    bool opaqueAlpha, bool applyGamma) {
+std::shared_future<metal_base::MtlRenderPipelineHandle>& Presenter::pipelineFor(bool opaqueAlpha,
+                                                                                bool applyGamma) {
   auto& slot = applyGamma ? (opaqueAlpha ? pipelineGammaOpaque_ : pipelineGammaAlpha_)
                           : (opaqueAlpha ? pipelineOpaque_ : pipelineAlpha_);
   if (!slot.valid()) {
     slot = applyGamma ? pipeline::buildGammaApplyPresentPipeline(
-                            WMT::Reference<WMT::Device>{device_}, opaqueAlpha, archive_)
-                      : pipeline::buildPresentPipeline(WMT::Reference<WMT::Device>{device_},
+                            metal_base::MtlDeviceHandle{device_}, opaqueAlpha, archive_)
+                      : pipeline::buildPresentPipeline(metal_base::MtlDeviceHandle{device_},
                                                        opaqueAlpha, archive_);
   }
   return slot;
 }
 
-WMT::RenderPipelineState Presenter::resolvePipeline(bool opaqueAlpha, bool applyGamma) {
+metal_base::MtlRenderPipelineRef Presenter::resolvePipeline(bool opaqueAlpha, bool applyGamma) {
   const std::size_t idx = (applyGamma ? 2u : 0u) | (opaqueAlpha ? 1u : 0u);
   if (resolvedPipelines_[idx]) {
-    return WMT::RenderPipelineState{resolvedPipelines_[idx].handle};
+    return metal_base::MtlRenderPipelineRef{resolvedPipelines_[idx].handle};
   }
   auto& fut = pipelineFor(opaqueAlpha, applyGamma);
   auto built = fut.get();
   if (built) {
     resolvedPipelines_[idx] = std::move(built);
-    return WMT::RenderPipelineState{resolvedPipelines_[idx].handle};
+    return metal_base::MtlRenderPipelineRef{resolvedPipelines_[idx].handle};
   }
   return {};
 }
@@ -360,7 +360,7 @@ void Presenter::configureLayer(const AcquireParams& params) {
   }
 }
 
-WMT::Reference<WMT::MetalDrawable> Presenter::takeOrWaitForPrefetchedDrawable() {
+metal_base::MtlDrawableHandle Presenter::takeOrWaitForPrefetchedDrawable() {
   if (policy_ != AcquirePolicy::PreAcquire) {
     return {};
   }
@@ -377,7 +377,7 @@ WMT::Reference<WMT::MetalDrawable> Presenter::takeOrWaitForPrefetchedDrawable() 
     preAcquireCv_.wait(
         lock, [this] { return preAcquireStop_ || prefetchedDrawable_ || !preAcquireInFlight_; });
   }
-  WMT::Reference<WMT::MetalDrawable> drawable = std::move(prefetchedDrawable_);
+  metal_base::MtlDrawableHandle drawable = std::move(prefetchedDrawable_);
   return drawable;
 }
 
@@ -427,7 +427,7 @@ void Presenter::runPreAcquireLoop() {
 
     presentimpl::traceEvent("preAcquire.begin", seqId, hwnd_);
     const auto acquireStarted = std::chrono::steady_clock::now();
-    WMT::Reference<WMT::MetalDrawable> drawable{};
+    metal_base::MtlDrawableHandle drawable{};
     @autoreleasepool {
       tracing::TraceScope waitScope{};
       if (tracing::enabled()) {
@@ -437,7 +437,7 @@ void Presenter::runPreAcquireLoop() {
                                 static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd), 0u,
                                 seqId, tracing::owner_id(this));
       }
-      drawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
+      drawable = metal_direct::adoptAutoreleasedRetained<metal_base::MtlDrawableHandle>(
           [metal_direct::mtlLayer(layer_) nextDrawable]);
     }
     const auto acquireElapsed = std::chrono::steady_clock::now() - acquireStarted;
@@ -515,7 +515,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
 
     presentimpl::traceEvent("nextDrawable.begin", params.seqId, hwnd_);
     const auto acquireStarted = std::chrono::steady_clock::now();
-    WMT::MetalDrawable drawable{};
+    metal_base::MtlDrawableRef drawable{};
     PresentOutputTarget outputTarget{};
     if (output_) {
       tracing::TraceScope waitScope{};
@@ -533,14 +533,14 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       }
       result.acquired = true;
     }
-    auto prefetchedDrawable = WMT::Reference<WMT::MetalDrawable>{};
+    auto prefetchedDrawable = metal_base::MtlDrawableHandle{};
     if (!output_) {
       if (policy_ == AcquirePolicy::PreAcquire) {
         prefetchedDrawable = takeOrWaitForPrefetchedDrawable();
       }
       if (prefetchedDrawable) {
         perf::countPresentPreAcquireHit();
-        drawable = WMT::MetalDrawable{prefetchedDrawable.handle};
+        drawable = metal_base::MtlDrawableRef{prefetchedDrawable.handle};
       } else {
         if (policy_ == AcquirePolicy::PreAcquire) {
           perf::countPresentPreAcquireMiss();
@@ -554,11 +554,12 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                                     static_cast<std::uint16_t>(tracing::EventId::DrawableWaitEnd),
                                     0u, params.seqId, tracing::owner_id(this));
           }
-          prefetchedDrawable = metal_direct::adoptAutoreleasedRetained<WMT::MetalDrawable>(
-              [metal_direct::mtlLayer(layer_) nextDrawable]);
+          prefetchedDrawable =
+              metal_direct::adoptAutoreleasedRetained<metal_base::MtlDrawableHandle>(
+                  [metal_direct::mtlLayer(layer_) nextDrawable]);
         }
         if (prefetchedDrawable) {
-          drawable = WMT::MetalDrawable{prefetchedDrawable.handle};
+          drawable = metal_base::MtlDrawableRef{prefetchedDrawable.handle};
         }
       }
     }
@@ -686,11 +687,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
         [enc setLabel:@"Present4"];
         [enc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
         [enc setRenderPipelineState:metal_direct::mtlRenderPipeline(
-                                        WMT::RenderPipelineState{pipeline.handle})];
+                                        metal_base::MtlRenderPipelineRef{pipeline.handle})];
         [fsTable setTexture:[sourceMtlTex gpuResourceID] atIndex:0];
         if (sampler_) {
-          [fsTable setSamplerState:[metal_direct::mtlSampler(WMT::SamplerState{sampler_.handle})
-                                       gpuResourceID]
+          [fsTable setSamplerState:[metal_direct::mtlSampler(
+                                       metal_base::MtlSamplerRef{sampler_.handle}) gpuResourceID]
                            atIndex:0];
         }
         if (gammaGpuAddr) {
@@ -742,11 +743,11 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
                                                   static_cast<unsigned long long>(params.seqId)]];
           [mirrorEnc setArgumentTable:fsTable atStages:MTLRenderStageFragment];
           [mirrorEnc setRenderPipelineState:metal_direct::mtlRenderPipeline(
-                                                WMT::RenderPipelineState{pipeline.handle})];
+                                                metal_base::MtlRenderPipelineRef{pipeline.handle})];
           [fsTable setTexture:[sourceMtlTex gpuResourceID] atIndex:0];
           if (sampler_) {
-            [fsTable setSamplerState:[metal_direct::mtlSampler(WMT::SamplerState{sampler_.handle})
-                                         gpuResourceID]
+            [fsTable setSamplerState:[metal_direct::mtlSampler(
+                                         metal_base::MtlSamplerRef{sampler_.handle}) gpuResourceID]
                              atIndex:0];
           }
           if (gammaGpuAddr) {
@@ -770,7 +771,7 @@ Presenter::EncodeResult Presenter::encodeCommandsMetal4(metal4::Metal4ActiveReco
       if (output_) {
         output_->schedule(params.seqId);
       } else {
-        outPresent.drawable = WMT::Reference<WMT::MetalDrawable>(drawable);
+        outPresent.drawable = metal_base::MtlDrawableHandle(drawable);
         outPresent.minPresentDuration = params.minimumPresentDuration;
       }
     }
@@ -838,7 +839,7 @@ bool encodePresentMetal4(metal4::Metal4ActiveRecording& rec,
   const bool opaqueAlpha = source->desc.format == core::Format::X8R8G8B8 ||
                            source->desc.format == core::Format::X8B8G8R8;
   Presenter::EncodeParams params{};
-  params.source = WMT::Texture{sourceTextureHandle};
+  params.source = metal_base::MtlTextureRef{sourceTextureHandle};
   params.width = present.width;
   params.height = present.height;
   params.displaySyncEnabled = present.displaySyncEnabled;

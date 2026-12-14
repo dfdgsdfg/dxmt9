@@ -18,14 +18,15 @@
 
 namespace dxmt9::shaders {
 
-WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string& source) {
+metal_base::MtlLibraryHandle makeLibrary(metal_base::MtlDeviceRef& device,
+                                         const std::string& source) {
   return metal_async::compileLibrarySync(device, source);
 }
 
 // macOS 26 MTL4LibraryDescriptor accepts only MSL source strings (`source`,
 // `options`, `name`); loading precompiled binary `.metallib` bitcode (emitted
 // by the clean-room Direct AIR backend) uses MTLDevice::newLibraryWithData:.
-WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
+metal_base::MtlLibraryHandle makeLibraryFromData(metal_base::MtlDeviceRef& device,
                                                  std::span<const std::uint8_t> metallibData) {
   id<MTLDevice> mtlDev = metal_direct::mtlDevice(device);
   if (!mtlDev || metallibData.empty()) {
@@ -40,7 +41,7 @@ WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
     NSError* error = nil;
     id<MTLLibrary> lib = [mtlDev newLibraryWithData:data error:&error];
     dispatch_release(data);
-    return metal_direct::adoptNewRetained<WMT::Library>(lib);
+    return metal_direct::adoptNewRetained<metal_base::MtlLibraryHandle>(lib);
   }
 }
 
@@ -75,21 +76,23 @@ bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibDa
   }
 }
 
-WMT::Reference<WMT::Archive> initShaderArchive(WMT::Device device, const std::string& path) {
+metal_base::MtlArchiveHandle initShaderArchive(metal_base::MtlDeviceRef device,
+                                               const std::string& path) {
   if (auto loaded = metal_async::loadMetal4Archive(device, path)) {
     return std::move(*loaded);
   }
   return {};
 }
 
-void initShaderArchive(WMT::Device& device, const std::string& path,
-                       WMT::Reference<WMT::Archive>& archiveOut) {
+void initShaderArchive(metal_base::MtlDeviceRef& device, const std::string& path,
+                       metal_base::MtlArchiveHandle& archiveOut) {
   archiveOut = initShaderArchive(device, path);
 }
 
 namespace {
 
-void persistArchiveSerialized(WMT::Device device, const std::string& path, bool writeDelta) {
+void persistArchiveSerialized(metal_base::MtlDeviceRef device, const std::string& path,
+                              bool writeDelta) {
   if (!device || path.empty()) {
     return;
   }
@@ -109,7 +112,8 @@ void persistArchiveSerialized(WMT::Device device, const std::string& path, bool 
 
 }  // namespace
 
-Archive::Archive(WMT::Device device, std::string path) : device_(device), path_(std::move(path)) {
+Archive::Archive(metal_base::MtlDeviceRef device, std::string path)
+    : device_(device), path_(std::move(path)) {
   if (path_.empty()) {
     return;
   }
@@ -130,10 +134,10 @@ Archive::~Archive() {
     saveThread_.join();
   }
   if (device_) {
-    archive_prewarm::clearLoadedArchiveForDevice(WMT::Device{device_.handle});
+    archive_prewarm::clearLoadedArchiveForDevice(metal_base::MtlDeviceRef{device_.handle});
   }
   if (ref_) {
-    metal_async::releaseMetal4ArchiveDeltas(WMT::Archive{ref_.handle});
+    metal_async::releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef{ref_.handle});
   }
   if (!device_ || path_.empty()) {
     return;
@@ -152,17 +156,17 @@ Archive::~Archive() {
                       path_.c_str());
     return;
   }
-  persistArchiveSerialized(WMT::Device{device_.handle}, path_, baseExistedOnLoad_);
+  persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, baseExistedOnLoad_);
 }
 
-void Archive::beginAsyncFullLoad(WMT::Device device, std::string path) {
-  device_ = WMT::Reference<WMT::Device>(device);
+void Archive::beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string path) {
+  device_ = metal_base::MtlDeviceHandle(device);
   path_ = std::move(path);
   if (path_.empty()) {
     return;
   }
   loadThread_ = archive_prewarm::beginAsyncFullLoad(
-      device, path_, [this](WMT::Reference<WMT::Archive> loaded) {
+      device, path_, [this](metal_base::MtlArchiveHandle loaded) {
         std::lock_guard<std::mutex> lock(mutex_);
         baseExistedOnLoad_ = static_cast<bool>(loaded);
         ref_ = std::move(loaded);
@@ -216,7 +220,7 @@ void Archive::triggerSave(const char* reason) {
   }
   const bool writeDelta = baseExistedOnLoad_;
   saveThread_ = std::thread([this, writeDelta, reasonTag = std::string(reason)]() {
-    persistArchiveSerialized(WMT::Device{device_.handle}, path_, writeDelta);
+    persistArchiveSerialized(metal_base::MtlDeviceRef{device_.handle}, path_, writeDelta);
     dxmt9::util::logf(dxmt9::util::LogLevel::Info, "dxmt9-archive",
                       "mid-session save: path=\"%s\" delta=%u reason=%s", path_.c_str(),
                       writeDelta ? 1u : 0u, reasonTag.c_str());

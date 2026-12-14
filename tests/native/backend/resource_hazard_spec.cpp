@@ -68,9 +68,12 @@ struct RecordedEvent {
 };
 
 struct RecordingDxmt9Device final : dxmt9::Device {
-  RecordingDxmt9Device() : limits_{}, queue_(WMT::Device{NULL_OBJECT_HANDLE}, limits_) {}
+  RecordingDxmt9Device()
+      : limits_{}, queue_(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits_) {}
 
-  WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
+  dxmt9::metal_base::MtlDeviceRef wmtDevice() override {
+    return dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE};
+  }
   dxmt9::CommandQueue& queue() override { return queue_; }
   dxmt9::direct_wire::DirectEncodeQueue* directEncodeQueue() noexcept override {
     return &queue_.directEncodeQueue();
@@ -208,11 +211,11 @@ void testResourcePoolArenaRejectsStaleHandles() {
 void testResourcePoolUsesArenaStorageOnly() {
   auto* resourcePool = new dxmt9::resources::Pool;
 
-  const auto first =
-      resourcePool->createBuffer(WMT::Device{NULL_OBJECT_HANDLE}, BufferDesc{
-                                                                      .size = 16u,
-                                                                      .pool = Pool::SystemMem,
-                                                                  });
+  const auto first = resourcePool->createBuffer(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE},
+                                                BufferDesc{
+                                                    .size = 16u,
+                                                    .pool = Pool::SystemMem,
+                                                });
   check(static_cast<bool>(first), "resource pool allocates arena buffer handle");
   check(resourcePool->findBuffer(first.value) != nullptr, "resource pool finds arena buffer");
   check(resourcePool->findTexture(first.value) == nullptr,
@@ -230,11 +233,11 @@ void testResourcePoolUsesArenaStorageOnly() {
   check(resourcePool->findBuffer(first.value) == nullptr,
         "resource pool rejects stale arena buffer after reclaim");
 
-  const auto second =
-      resourcePool->createBuffer(WMT::Device{NULL_OBJECT_HANDLE}, BufferDesc{
-                                                                      .size = 16u,
-                                                                      .pool = Pool::SystemMem,
-                                                                  });
+  const auto second = resourcePool->createBuffer(
+      dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, BufferDesc{
+                                                               .size = 16u,
+                                                               .pool = Pool::SystemMem,
+                                                           });
   check(static_cast<bool>(second), "resource pool allocates recycled arena buffer");
   check(first.value != second.value, "resource pool bumps generation for recycled buffer slot");
   check(resourcePool->findBuffer(first.value) == nullptr,
@@ -247,32 +250,34 @@ void testResourcePoolTextureAndSurfaceDestroyWaitForUseSeq() {
   auto* resourcePool = new dxmt9::resources::Pool;
   BackendLimits limits{};
 
-  const auto texture = resourcePool->createTexture(WMT::Device{NULL_OBJECT_HANDLE}, limits,
-                                                   TextureDesc{
-                                                       .width = 8u,
-                                                       .height = 4u,
-                                                       .depth = 1u,
-                                                       .levels = 2u,
-                                                       .format = Format::A8R8G8B8,
-                                                       .type = TextureType::TwoD,
-                                                       .pool = Pool::Managed,
-                                                       .usage = UsageTexture,
-                                                   });
+  const auto texture =
+      resourcePool->createTexture(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits,
+                                  TextureDesc{
+                                      .width = 8u,
+                                      .height = 4u,
+                                      .depth = 1u,
+                                      .levels = 2u,
+                                      .format = Format::A8R8G8B8,
+                                      .type = TextureType::TwoD,
+                                      .pool = Pool::Managed,
+                                      .usage = UsageTexture,
+                                  });
   check(static_cast<bool>(texture), "resource pool allocates texture handle");
   check(resourcePool->findTexture(texture.value) != nullptr,
         "resource pool finds live texture before destroy");
   check(resourcePool->findBuffer(texture.value) == nullptr,
         "resource pool rejects texture handle as buffer");
 
-  const auto surface = resourcePool->createSurface(WMT::Device{NULL_OBJECT_HANDLE}, limits,
-                                                   SurfaceDesc{
-                                                       .width = 8u,
-                                                       .height = 4u,
-                                                       .format = Format::A8R8G8B8,
-                                                       .pool = Pool::Default,
-                                                       .usage = UsageRenderTarget,
-                                                       .renderTarget = true,
-                                                   });
+  const auto surface =
+      resourcePool->createSurface(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits,
+                                  SurfaceDesc{
+                                      .width = 8u,
+                                      .height = 4u,
+                                      .format = Format::A8R8G8B8,
+                                      .pool = Pool::Default,
+                                      .usage = UsageRenderTarget,
+                                      .renderTarget = true,
+                                  });
   check(static_cast<bool>(surface), "resource pool allocates surface handle");
   check(resourcePool->findSurface(surface.value) != nullptr,
         "resource pool finds live surface before destroy");
@@ -337,15 +342,16 @@ void testEncodePresentRejectsMissingSourceWithoutStatusCallback() {
 void testEncodePresentRejectsSourceWithoutTexture() {
   BackendLimits limits{};
   dxmt9::resources::Pool resourcePool;
-  const auto source = resourcePool.createSurface(WMT::Device{NULL_OBJECT_HANDLE}, limits,
-                                                 SurfaceDesc{
-                                                     .width = 32u,
-                                                     .height = 32u,
-                                                     .format = Format::A8R8G8B8,
-                                                     .pool = Pool::Default,
-                                                     .usage = UsageRenderTarget,
-                                                     .renderTarget = true,
-                                                 });
+  const auto source =
+      resourcePool.createSurface(dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE}, limits,
+                                 SurfaceDesc{
+                                     .width = 32u,
+                                     .height = 32u,
+                                     .format = Format::A8R8G8B8,
+                                     .pool = Pool::Default,
+                                     .usage = UsageRenderTarget,
+                                     .renderTarget = true,
+                                 });
   check(static_cast<bool>(source), "textureless source surface allocated");
   auto* sourceRecord = resourcePool.findSurface(source.value);
   check(sourceRecord != nullptr, "textureless source surface record");

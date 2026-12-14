@@ -7,7 +7,7 @@
 #include "metal/dxmt9_command_queue.hpp"
 #include "metal/dxmt9_direct_metal_encoder.hpp"
 #include "resources/dxmt9_resource_pool.hpp"
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <algorithm>
 #include <array>
@@ -357,12 +357,12 @@ void testDepthStencilAspectPreservation(dxmt9::CommandQueue& queue) {
 }  // namespace
 
 int main() {
-  auto ownedDevice = WMT::CopyDefaultDevice();
+  auto ownedDevice = dxmt9::metal_base::copyDefaultMetalDevice();
   if (!ownedDevice) {
     std::cerr << "SKIP: no Metal device\n";
     return 77;
   }
-  WMT::Device device = ownedDevice;
+  dxmt9::metal_base::MtlDeviceRef device = ownedDevice;
   BackendLimits limits{};
   // Exercise the production float32/stencil8 fallback on Apple Silicon,
   // which does not expose the desktop-only packed depth24/stencil8 format.

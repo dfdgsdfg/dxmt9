@@ -1,6 +1,6 @@
 #pragma once
 
-// Shader-cache / MTL4Archive service. Holds the WMT::Archive
+// Shader-cache / MTL4Archive service. Holds the metal_base::MtlArchiveRef
 // reference + on-disk cache path, and persists the archive on
 // destruction. Previously the persist step lived inside
 // CommandQueue::~CommandQueue — moved here so the execution service
@@ -17,7 +17,7 @@
 //     save is due.
 //   * poisonSave() — the R-BACK-3.11 diagnostic-variant pollution guard.
 //
-// Thread-safety: `mutex_` guards `ref_` (the WMT::Reference written once
+// Thread-safety: `mutex_` guards `ref_` (the MtlArchiveHandle written once
 // by the async-load completion callback), the milestone tracker, and
 // `savePoisoned_`. It does NOT guard the ~50 pre-existing call sites
 // across the codebase that read `reference()`/`&archive->reference()`
@@ -27,7 +27,7 @@
 // bounded, one-time-transition race is accepted rather than retrofitted.
 
 #include "dxmt9_archive_prewarm.hpp"
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <atomic>
 #include <functional>
@@ -38,13 +38,14 @@
 
 namespace dxmt9::shaders {
 
-// Compile a source string into a WMT::Library (Metal Shading Language).
+// Compile a source string into a metal_base::MtlLibraryRef (Metal Shading Language).
 // Returns an empty reference on failure.
-WMT::Reference<WMT::Library> makeLibrary(WMT::Device& device, const std::string& source);
+metal_base::MtlLibraryHandle makeLibrary(metal_base::MtlDeviceRef& device,
+                                         const std::string& source);
 
-// Load a prebuilt .metallib byte buffer (clean-room AIR backend) into a WMT::Library.
+// Load a prebuilt .metallib byte buffer (clean-room AIR backend) into a metal_base::MtlLibraryRef.
 // Returns an empty reference on failure.
-WMT::Reference<WMT::Library> makeLibraryFromData(WMT::Device& device,
+metal_base::MtlLibraryHandle makeLibraryFromData(metal_base::MtlDeviceRef& device,
                                                  std::span<const std::uint8_t> metallibData);
 
 // Returns true when the clean-room Direct AIR `.metallib` backend is active
@@ -57,11 +58,12 @@ bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibDa
 
 // Open the on-disk shader binary archive; archiveOut is assigned the result
 // (possibly empty on failure).
-void initShaderArchive(WMT::Device& device, const std::string& path,
-                       WMT::Reference<WMT::Archive>& archiveOut);
+void initShaderArchive(metal_base::MtlDeviceRef& device, const std::string& path,
+                       metal_base::MtlArchiveHandle& archiveOut);
 
 // Value-returning overload for in-place member initialization.
-WMT::Reference<WMT::Archive> initShaderArchive(WMT::Device device, const std::string& path);
+metal_base::MtlArchiveHandle initShaderArchive(metal_base::MtlDeviceRef device,
+                                               const std::string& path);
 
 class Archive {
 public:
@@ -71,7 +73,7 @@ public:
   // archive), remains empty — valid() returns false and persist is a
   // no-op. Synchronous — unchanged behavior, used for Mode::Lazy /
   // Mode::Disabled (R-BACK-3.9 does not change those modes).
-  Archive(WMT::Device device, std::string path);
+  Archive(metal_base::MtlDeviceRef device, std::string path);
   ~Archive();
 
   Archive(const Archive&) = delete;
@@ -84,7 +86,7 @@ public:
   Archive& operator=(Archive&&) = delete;
 
   bool valid() const noexcept { return static_cast<bool>(ref_); }
-  WMT::Reference<WMT::Archive>& reference() noexcept { return ref_; }
+  metal_base::MtlArchiveHandle& reference() noexcept { return ref_; }
   const std::string& path() const noexcept { return path_; }
 
   // R-BACK-3.9 — begin the async Full-mode load. Sets path() to `path`
@@ -94,7 +96,7 @@ public:
   // is joined in ~Archive(), which may block briefly at shutdown if the
   // load is still in flight — an accepted trade-off since R-BACK-3.9
   // only requires device-init, not shutdown, to stay off the I/O path.
-  void beginAsyncFullLoad(WMT::Device device, std::string path);
+  void beginAsyncFullLoad(metal_base::MtlDeviceRef device, std::string path);
 
   // R-BACK-3.10 — call once per Present (CommandQueue::submitPresent()).
   // Advances the milestone tracker and performs the bounded mid-session
@@ -115,8 +117,8 @@ public:
 private:
   void triggerSave(const char* reason);
 
-  WMT::Reference<WMT::Device> device_{};
-  WMT::Reference<WMT::Archive> ref_{};
+  metal_base::MtlDeviceHandle device_{};
+  metal_base::MtlArchiveHandle ref_{};
   std::string path_{};
   bool baseExistedOnLoad_ = false;
 

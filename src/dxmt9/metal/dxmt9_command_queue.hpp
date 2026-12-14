@@ -2,7 +2,7 @@
 
 // DirectWire execution service. One encode consumer owns Metal state; completion
 // callbacks advance the GPU waterline before any backing can be reclaimed.
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 #include "dxmt9_direct_encode_queue.hpp"
 #include "dxmt9_direct_encode_state.hpp"
 #include "dxmt9_direct_metal_encoder.hpp"
@@ -40,7 +40,7 @@ class Initializer;
 
 class CommandQueue {
 public:
-  CommandQueue(WMT::Device device, core::BackendLimits limits);
+  CommandQueue(metal_base::MtlDeviceRef device, core::BackendLimits limits);
   explicit CommandQueue(core::BackendLimits limits);
   ~CommandQueue();
   CommandQueue(const CommandQueue&) = delete;
@@ -118,7 +118,7 @@ public:
   void completeDirectWireChunk(std::uint64_t seq, bool present, std::uint64_t ordinal,
                                bool succeeded);
 
-  WMT::Device device() const noexcept { return device_; }
+  metal_base::MtlDeviceRef device() const noexcept { return device_; }
   resources::Pool& pool() noexcept { return pool_; }
   const resources::Pool& pool() const noexcept { return pool_; }
   pipeline::Cache& pipelineCache() noexcept { return pipelineCache_; }
@@ -130,7 +130,7 @@ public:
   const core::BackendLimits& limits() const noexcept { return limits_; }
 
   struct InitializerFlush {
-    WMT::Event event{};
+    metal_base::MtlEventRef event{};
     std::uint64_t value = 0;
     bool didFlush = false;
   };
@@ -274,7 +274,7 @@ private:
   std::uint64_t completedPresentOrdinal_ = 0;
   std::uint64_t presentCompletedSeqId_ = 0;
   const std::uint64_t queryQueueIdentity_;
-  WMT::Reference<WMT::Device> device_;
+  metal_base::MtlDeviceHandle device_;
   core::BackendLimits limits_;
   ResidencySetTracker residencySet_{};
   std::unique_ptr<metal4::Metal4Context> metal4_;

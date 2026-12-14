@@ -14,7 +14,7 @@
 
 namespace dxmt9::metal4 {
 
-bool metal4SupportedOnDevice(WMT::Device device) noexcept {
+bool metal4SupportedOnDevice(metal_base::MtlDeviceRef device) noexcept {
   if (!device) {
     return false;
   }
@@ -59,7 +59,7 @@ void Metal4Context::releaseFeedbackSlot(CommitFeedbackSlot* slot) noexcept {
   }
 }
 
-std::unique_ptr<Metal4Context> Metal4Context::create(WMT::Device device,
+std::unique_ptr<Metal4Context> Metal4Context::create(metal_base::MtlDeviceRef device,
                                                      ResidencySetTracker* residencySet) noexcept {
   if (!metal4SupportedOnDevice(device)) {
     return nullptr;
@@ -364,7 +364,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
       }
 
       id<CAMetalDrawable> mtlDrawable =
-          drawable ? metal_direct::mtlDrawable(WMT::MetalDrawable{drawable}) : nil;
+          drawable ? metal_direct::mtlDrawable(metal_base::MtlDrawableRef{drawable}) : nil;
       if (mtlDrawable) {
         [q waitForDrawable:mtlDrawable];
       }

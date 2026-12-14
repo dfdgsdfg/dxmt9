@@ -2,7 +2,7 @@
 //
 // This is a pure-CPU classification + lifetime spec for HeapManager. It
 // does NOT require a Metal device — allocBuffer/allocTexture and the
-// makeBuffer/makeTexture path live behind an unrealized WMT::Device,
+// makeBuffer/makeTexture path live behind an unrealized dxmt9::metal_base::MtlDeviceRef,
 // so the spec exercises:
 //
 //   * HeapManager::classifyTexture / classifyBuffer (R-BACK-14.1 / 14.2)
@@ -47,17 +47,17 @@ void check(bool condition, std::string_view message) {
   }
 }
 
-// A test-only shim: HeapManager::init takes a WMT::Device. We can
+// A test-only shim: HeapManager::init takes a dxmt9::metal_base::MtlDeviceRef. We can
 // fabricate one with a non-zero handle so init() flips the
 // `initialized_` flag — none of the classify*() entry points touch
 // the device past that flag. The manager is non-movable (it owns
-// WMT::Reference<Heap> instances internally) so we configure it
+// SharedObjC<Heap> instances internally) so we configure it
 // in-place.
 void initManager(dxmt9::resources::HeapManager& m, bool hasUnifiedMemory) {
-  // Synthetic device handle (1 == non-null in WMT::Object's bool conv).
+  // Synthetic device handle (1 == non-null in metal_base::ObjCRef's bool conv).
   // classify* never dereferences the handle; it only consults the
   // initialized_ flag and the cached unified-memory bit.
-  WMT::Device dev{1};
+  dxmt9::metal_base::MtlDeviceRef dev{1};
   m.init(dev, hasUnifiedMemory);
 }
 

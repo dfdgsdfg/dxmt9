@@ -63,7 +63,7 @@ HeapManager::~HeapManager() {
   sharedResidency_ = nullptr;
 }
 
-void HeapManager::init(WMT::Device device, bool hasUnifiedMemory,
+void HeapManager::init(metal_base::MtlDeviceRef device, bool hasUnifiedMemory,
                        ResidencySetTracker* sharedResidency) noexcept {
   std::lock_guard lock(mutex_);
   device_ = device;
@@ -132,7 +132,7 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
   if (!initialized_.load(std::memory_order_acquire)) {
     return nullptr;
   }
-  WMT::Reference<WMT::Heap> heap{};
+  metal_base::MtlHeapHandle heap{};
   const auto heapSize = family.nextHeapBytes;
   @autoreleasepool {
     MTLHeapDescriptor* desc = [[MTLHeapDescriptor alloc] init];
@@ -150,7 +150,7 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
                                                      static_cast<unsigned long long>(
                                                          reinterpret_cast<std::uintptr_t>(mtlHeap)),
                                                      static_cast<unsigned long long>(heapSize)]];
-        heap = metal_direct::adoptNewRetained<WMT::Heap>(mtlHeap);
+        heap = metal_direct::adoptNewRetained<metal_base::MtlHeapHandle>(mtlHeap);
       }
     }
   }
@@ -175,8 +175,9 @@ HeapManager::Instance* HeapManager::growFamily(Family& family) {
   return &family.heaps.back();
 }
 
-WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
-                                                     WMTResourceOptions options, WMT::Heap& outHeap,
+metal_base::MtlBufferHandle HeapManager::allocBuffer(HeapFamily f, u64 length,
+                                                     WMTResourceOptions options,
+                                                     metal_base::MtlHeapRef& outHeap,
                                                      void** outContents) {
   if (outContents) {
     *outContents = nullptr;
@@ -196,17 +197,17 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
     if (!instance.heap) {
       continue;
     }
-    id<MTLHeap> mtlHeap = metal_direct::mtlHeap(WMT::Heap{instance.heap.handle});
+    id<MTLHeap> mtlHeap = metal_direct::mtlHeap(metal_base::MtlHeapRef{instance.heap.handle});
     id<MTLBuffer> buf = [mtlHeap newBufferWithLength:static_cast<NSUInteger>(length)
                                              options:mtlOpts];
     if (buf) {
       ++instance.liveMembers;
-      outHeap = WMT::Heap{instance.heap.handle};
+      outHeap = metal_base::MtlHeapRef{instance.heap.handle};
       if (outContents) {
         *outContents = ([buf storageMode] == MTLStorageModePrivate) ? nullptr : [buf contents];
       }
       perf::countHeapAlloc(length);
-      return metal_direct::adoptNewRetained<WMT::Buffer>(buf);
+      return metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(buf);
     }
     const auto used = [mtlHeap usedSize];
     const auto current = [mtlHeap currentAllocatedSize];
@@ -219,7 +220,7 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
   if (!fresh) {
     return {};
   }
-  id<MTLHeap> freshHeap = metal_direct::mtlHeap(WMT::Heap{fresh->heap.handle});
+  id<MTLHeap> freshHeap = metal_direct::mtlHeap(metal_base::MtlHeapRef{fresh->heap.handle});
   id<MTLBuffer> buf = [freshHeap newBufferWithLength:static_cast<NSUInteger>(length)
                                              options:mtlOpts];
   if (!buf) {
@@ -230,16 +231,16 @@ WMT::Reference<WMT::Buffer> HeapManager::allocBuffer(HeapFamily f, u64 length,
     return {};
   }
   ++fresh->liveMembers;
-  outHeap = WMT::Heap{fresh->heap.handle};
+  outHeap = metal_base::MtlHeapRef{fresh->heap.handle};
   if (outContents) {
     *outContents = ([buf storageMode] == MTLStorageModePrivate) ? nullptr : [buf contents];
   }
   perf::countHeapAlloc(length);
-  return metal_direct::adoptNewRetained<WMT::Buffer>(buf);
+  return metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(buf);
 }
 
-WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f, WMTTextureInfo& info,
-                                                       WMT::Heap& outHeap) {
+metal_base::MtlTextureHandle HeapManager::allocTexture(HeapFamily f, WMTTextureInfo& info,
+                                                       metal_base::MtlHeapRef& outHeap) {
   std::lock_guard lock(mutex_);
   if (!initialized_.load(std::memory_order_acquire)) {
     return {};
@@ -254,14 +255,14 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f, WMTTextureI
     if (!instance.heap) {
       continue;
     }
-    id<MTLHeap> mtlHeap = metal_direct::mtlHeap(WMT::Heap{instance.heap.handle});
+    id<MTLHeap> mtlHeap = metal_direct::mtlHeap(metal_base::MtlHeapRef{instance.heap.handle});
     id<MTLTexture> tex = [mtlHeap newTextureWithDescriptor:texDesc];
     if (tex) {
       [texDesc release];
       ++instance.liveMembers;
-      outHeap = WMT::Heap{instance.heap.handle};
+      outHeap = metal_base::MtlHeapRef{instance.heap.handle};
       perf::countHeapAlloc(info.width * info.height * std::max<u64>(1u, info.depth));
-      return metal_direct::adoptNewRetained<WMT::Texture>(tex);
+      return metal_direct::adoptNewRetained<metal_base::MtlTextureHandle>(tex);
     }
     const auto used = [mtlHeap usedSize];
     const auto current = [mtlHeap currentAllocatedSize];
@@ -274,7 +275,7 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f, WMTTextureI
     [texDesc release];
     return {};
   }
-  id<MTLHeap> freshHeap = metal_direct::mtlHeap(WMT::Heap{fresh->heap.handle});
+  id<MTLHeap> freshHeap = metal_direct::mtlHeap(metal_base::MtlHeapRef{fresh->heap.handle});
   id<MTLTexture> tex = [freshHeap newTextureWithDescriptor:texDesc];
   [texDesc release];
   if (!tex) {
@@ -282,9 +283,9 @@ WMT::Reference<WMT::Texture> HeapManager::allocTexture(HeapFamily f, WMTTextureI
     return {};
   }
   ++fresh->liveMembers;
-  outHeap = WMT::Heap{fresh->heap.handle};
+  outHeap = metal_base::MtlHeapRef{fresh->heap.handle};
   perf::countHeapAlloc(info.width * info.height * std::max<u64>(1u, info.depth));
-  return metal_direct::adoptNewRetained<WMT::Texture>(tex);
+  return metal_direct::adoptNewRetained<metal_base::MtlTextureHandle>(tex);
 }
 
 HeapManager::Instance* HeapManager::findInstance(obj_handle_t heapHandle) noexcept {

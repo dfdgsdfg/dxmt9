@@ -99,7 +99,7 @@ void flattenedSubresourceBoundsStayExact() {
 void productionFailureCannotQualifyAnEmptyNontrackingPrefix() {
   for (const bool zeroInitialize : {false, true}) {
     for (const bool missingDestination : {false, true}) {
-      dxmt9::CommandQueue queue(WMT::Device{}, dxmt9::core::BackendLimits{});
+      dxmt9::CommandQueue queue(dxmt9::metal_base::MtlDeviceRef{}, dxmt9::core::BackendLimits{});
       dxmt9::resources::Pool pool;
       dxmt9::resources::Initializer initializer(queue, pool, {});
       dxmt9::SchedulingProgressTestAccess::disableQueryTracking(initializer);
@@ -111,7 +111,8 @@ void productionFailureCannotQualifyAnEmptyNontrackingPrefix() {
         desc.pool = dxmt9::core::Pool::Default;
         desc.usage = dxmt9::core::UsageRenderTarget;
         desc.format = dxmt9::core::Format::A8R8G8B8;
-        handle = pool.createTexture(WMT::Device{}, dxmt9::core::BackendLimits{}, desc);
+        handle = pool.createTexture(dxmt9::metal_base::MtlDeviceRef{}, dxmt9::core::BackendLimits{},
+                                    desc);
         const auto* record = pool.findTexture(handle.value);
         check(bool(handle) && record && !record->texture,
               "null-device production Pool creates a logical record without Metal backing");

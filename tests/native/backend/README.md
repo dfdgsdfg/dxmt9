@@ -2,7 +2,7 @@
 
 Metal 4 backend specs — DirectWire GPU oracles, TBDR pass fusion, descriptor/key
 transforms, render-pass actions, queue observer, and MTLHeap pooling. Most are
-CPU-only; a few hold `WMT::Reference<>` defaults so NSObject release symbols
+CPU-only; a few hold `SharedObjC<>` defaults so NSObject release symbols
 link against winemetal.
 
 | Spec | Covers (R-* anchor) |
@@ -29,7 +29,7 @@ meson test -C build dxmt9-wave6-metal4-backend-prop-spec
 - Spec files: `<area>_spec.cpp` (snake_case). Probe-only files use an
   `_probe` suffix.
 - Test target name: `dxmt9-<name>` (kebab).
-- Specs holding `WMT::Reference<>` instances need `dxmt9_winemetal_dep`
+- Specs holding `SharedObjC<>` instances need `dxmt9_winemetal_dep`
   added to `dependencies:` so NSObject_release links — the test never
   actually constructs a live handle (default `handle == 0`).
 - Probes that reach into bridge / commit_chunk paths from native main()

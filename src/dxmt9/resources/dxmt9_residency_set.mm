@@ -14,7 +14,7 @@ ResidencySetTracker::~ResidencySetTracker() {
   shutdown();
 }
 
-void ResidencySetTracker::init(WMT::Device device) noexcept {
+void ResidencySetTracker::init(metal_base::MtlDeviceRef device) noexcept {
   shutdown();
   if (!device) {
     return;

@@ -588,7 +588,7 @@ void testQueryFlushPresentResetSequenceBoundaries() {
 class QueryFenceDevice final : public dxmt9::Device {
 public:
   std::shared_ptr<RecordingBackend> renderer = std::make_shared<RecordingBackend>();
-  dxmt9::CommandQueue unused{WMT::Device{}, {}};
+  dxmt9::CommandQueue unused{dxmt9::metal_base::MtlDeviceRef{}, {}};
   BackendLimits caps{};
   dxmt9::query::Progress progress{41, 0, 0, false};
   u64 requests = 0;
@@ -597,7 +597,9 @@ public:
   bool rejectScope = false;
   dxmt9::query::OcclusionScopeRef scope;
   std::shared_ptr<dxmt9::query::EndMarker> deferredMarker;
-  WMT::Device wmtDevice() override { return WMT::Device{NULL_OBJECT_HANDLE}; }
+  dxmt9::metal_base::MtlDeviceRef wmtDevice() override {
+    return dxmt9::metal_base::MtlDeviceRef{NULL_OBJECT_HANDLE};
+  }
   dxmt9::CommandQueue& queue() override { return unused; }
   const BackendLimits& limits() const override { return caps; }
   bool usesAsyncQueryFences() const noexcept override { return true; }

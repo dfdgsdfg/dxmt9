@@ -441,7 +441,9 @@ bool MetalDirectBackendOps::openRenderPassImpl(const std::array<core::Handle, 4>
     formats[i] = static_cast<WMTPixelFormat>([mtlTex pixelFormat]);
     colorAttach[i].tex = mtlTex;
     colorAttach[i].resolveTex =
-        s->resolveTexture ? metal_direct::mtlTexture(WMT::Texture{s->resolveTexture.handle}) : nil;
+        s->resolveTexture
+            ? metal_direct::mtlTexture(metal_base::MtlTextureRef{s->resolveTexture.handle})
+            : nil;
     colorAttach[i].loadAction = colorLoad;
     colorAttach[i].storeAction = colorStore;
     colorAttach[i].clearing = clearing;
@@ -837,7 +839,7 @@ bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
       [visBuf release];
       return false;
     }
-    next.buffer = metal_direct::adoptNewRetained<WMT::Buffer>(visBuf);
+    next.buffer = metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(visBuf);
     queue_.residencySet().addAllocation(next.buffer.handle);
   }
   cbVisibilityBuffers_.push_back(next);
@@ -1014,7 +1016,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   // Unlike the void legacy helper, every pipeline/encoder failure propagates.
   if (!ensureActiveCommandBuffer()) return logDirectWireFailure(activeSeqId_);
   const auto color = clearColor(clear.colorARGB);
-  auto device = WMT::Reference<WMT::Device>(queue_.device());
+  auto device = metal_base::MtlDeviceHandle(queue_.device());
   auto& cache = queue_.pipelineCache();
   auto& archive = queue_.shaderArchive();
   auto drawRects = [&](auto encoder, const resources::SurfaceRecord& s) {
@@ -1070,7 +1072,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
       bool ok = false;
       if (@available(macOS 26.0, *)) {
         @autoreleasepool {
-          WMT::Buffer rgbaBuf{};
+          metal_base::MtlBufferRef rgbaBuf{};
           std::uint64_t rgbaOff = 0u;
           std::byte* rgbaPtr = nullptr;
           const float rgba[4] = {color.r, color.g, color.b, color.a};
@@ -1089,7 +1091,8 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
             ca.storeAction = static_cast<MTLStoreAction>(
                 encoders::clearColorStoreAction(bool(s->resolveTexture)));
             if (s->resolveTexture) {
-              ca.resolveTexture = metal_direct::mtlTexture(WMT::Texture{s->resolveTexture.handle});
+              ca.resolveTexture =
+                  metal_direct::mtlTexture(metal_base::MtlTextureRef{s->resolveTexture.handle});
             }
             id<MTL4CommandBuffer> cb4 =
                 metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
@@ -1167,7 +1170,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
         id<MTLDepthStencilState> dss =
             [metal_direct::mtlDevice(queue_.device()) newDepthStencilStateWithDescriptor:dsDesc];
         [dsDesc release];
-        cachedDss = metal_direct::adoptNewRetained<WMT::DepthStencilState>(dss);
+        cachedDss = metal_direct::adoptNewRetained<metal_base::MtlDepthStencilHandle>(dss);
       }
     }
     if (!cachedDss) return logDirectWireFailure(activeSeqId_);
@@ -1177,7 +1180,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
     @autoreleasepool {
       std::uint64_t depthAddr = 0u;
       if (writeDepth) {
-        WMT::Buffer depthBuf{};
+        metal_base::MtlBufferRef depthBuf{};
         std::uint64_t depthOff = 0u;
         std::byte* depthPtr = nullptr;
         if (!reserveConstBump(16u, 16u, 16u, depthBuf, depthOff, depthPtr) || !depthPtr) {
@@ -1213,7 +1216,7 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
           [encoder setArgumentTable:fsTable atStages:MTLRenderStageFragment];
           [encoder setRenderPipelineState:metal_direct::mtlRenderPipeline(pipeline)];
           [encoder setDepthStencilState:metal_direct::mtlDepthStencil(
-                                            WMT::DepthStencilState{cachedDss.handle})];
+                                            metal_base::MtlDepthStencilRef{cachedDss.handle})];
           [encoder setStencilReferenceValue:static_cast<std::uint8_t>(clear.stencil & 0xffu)];
           if (writeDepth) {
             [fsTable setAddress:depthAddr atIndex:0];

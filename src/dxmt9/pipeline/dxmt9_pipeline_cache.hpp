@@ -12,7 +12,7 @@
 
 #include "dxmt9/core.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
-#include "metal_base/dxmt9_metal_handle.hpp"
+#include "metal_base/dxmt9_objc_handle.hpp"
 
 #include <array>
 #include <atomic>
@@ -333,20 +333,19 @@ struct SamplerKeyHash {
 };
 
 struct Entry {
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> future;
+  std::shared_future<metal_base::MtlRenderPipelineHandle> future;
 };
 
 struct SourceLibraryEntry {
-  std::shared_future<WMT::Reference<WMT::Library>> future;
+  std::shared_future<metal_base::MtlLibraryHandle> future;
 };
 
 using PipelineMap = std::unordered_map<ShaderVariantKey, Entry, ShaderVariantKeyHash>;
 using DrawProbeMap = std::unordered_map<ShaderVariantKey, ShaderVariantKey, ShaderVariantKeyHash>;
 using SourceLibraryMap = std::unordered_map<u64, SourceLibraryEntry>;
-using DepthMap = std::unordered_map<DepthStencilKey, WMT::Reference<WMT::DepthStencilState>,
-                                    DepthStencilKeyHash>;
-using SamplerMap =
-    std::unordered_map<SamplerKey, WMT::Reference<WMT::SamplerState>, SamplerKeyHash>;
+using DepthMap =
+    std::unordered_map<DepthStencilKey, metal_base::MtlDepthStencilHandle, DepthStencilKeyHash>;
+using SamplerMap = std::unordered_map<SamplerKey, metal_base::MtlSamplerHandle, SamplerKeyHash>;
 
 struct StageShaderCacheStats {
   u64 irHits = 0;
@@ -373,49 +372,49 @@ public:
 
   // Look up or construct the depth/stencil state for a given D3D9 key.
   // Thread-safe; builds the WMT state object under `mutex`.
-  WMT::Reference<WMT::DepthStencilState> depthStencilStateFor(WMT::Device& device,
-                                                              const DepthStencilKey& key);
+  metal_base::MtlDepthStencilHandle depthStencilStateFor(metal_base::MtlDeviceRef& device,
+                                                         const DepthStencilKey& key);
 
   // Immutable Metal sampler states are cached by the full D3D9 sampler state
   // set plus LOD clamp and depth-compare flag (Metal 4 argument tables always
   // enable `supportArgumentBuffers = YES`).
-  WMT::Reference<WMT::SamplerState> samplerStateFor(
-      WMT::Reference<WMT::Device> device, const core::FlatStateSet<core::kMaxSamplerStates>& states,
+  metal_base::MtlSamplerHandle samplerStateFor(
+      metal_base::MtlDeviceHandle device, const core::FlatStateSet<core::kMaxSamplerStates>& states,
       float lodMinClamp, bool depthCompare = false);
 
   // Look up or build a uniform-color fill pipeline keyed by (pixelFormat, sampleCount).
   // `archive` is a borrowed pointer for cache persistence; pass nullptr to skip
   // archive lookup.
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildFillPipeline(
-      WMT::Reference<WMT::Device> device, u32 pixelFormat, WMT::Reference<WMT::Archive>* archive,
+  std::shared_future<metal_base::MtlRenderPipelineHandle> getOrBuildFillPipeline(
+      metal_base::MtlDeviceHandle device, u32 pixelFormat, metal_base::MtlArchiveHandle* archive,
       u32 sampleCount = 1u);
 
   // Build a depth/stencil-capable fullscreen clear pipeline.  The caller
   // selects depth/stencil load actions, binds the matching depth-stencil
   // state, and provides clearDepth at buffer(0) when writeDepth is true.
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildDepthStencilClearPipeline(
-      WMT::Reference<WMT::Device> device, u32 depthFormat, u32 stencilFormat, u32 sampleCount,
-      bool writeDepth, bool writeStencil, WMT::Reference<WMT::Archive>* archive);
+  std::shared_future<metal_base::MtlRenderPipelineHandle> getOrBuildDepthStencilClearPipeline(
+      metal_base::MtlDeviceHandle device, u32 depthFormat, u32 stencilFormat, u32 sampleCount,
+      bool writeDepth, bool writeStencil, metal_base::MtlArchiveHandle* archive);
 
   // Look up or build a textured-blit (stretch-rect) pipeline keyed by
   // (linear, sampleCount, pixelFormat).
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildStretchPipeline(
-      WMT::Reference<WMT::Device> device, const core::StretchRectDesc& stretch, u32 pixelFormat,
-      WMT::Reference<WMT::Archive>* archive);
+  std::shared_future<metal_base::MtlRenderPipelineHandle> getOrBuildStretchPipeline(
+      metal_base::MtlDeviceHandle device, const core::StretchRectDesc& stretch, u32 pixelFormat,
+      metal_base::MtlArchiveHandle* archive);
 
   // Look up or build a D3D9 draw pipeline keyed by the fully-resolved
   // ShaderVariantKey (caller computes color-formats, blend, depth/stencil
   // formats, etc.). The closure invokes dxmt9::drawshader::makeDrawShaderSource
   // for VS+FS source generation.
-  std::shared_future<WMT::Reference<WMT::RenderPipelineState>> getOrBuildDrawPipeline(
-      WMT::Reference<WMT::Device> device, const ShaderVariantKey& key,
-      drawshader::ShaderSourceContext shaderSource, WMT::Reference<WMT::Archive>* archive);
+  std::shared_future<metal_base::MtlRenderPipelineHandle> getOrBuildDrawPipeline(
+      metal_base::MtlDeviceHandle device, const ShaderVariantKey& key,
+      drawshader::ShaderSourceContext shaderSource, metal_base::MtlArchiveHandle* archive);
 
-  WMT::Reference<WMT::RenderPipelineState> findCachedDrawPipeline(const ShaderVariantKey& key);
+  metal_base::MtlRenderPipelineHandle findCachedDrawPipeline(const ShaderVariantKey& key);
 
-  bool prefetchDrawPipeline(WMT::Reference<WMT::Device> device, const ShaderVariantKey& key,
+  bool prefetchDrawPipeline(metal_base::MtlDeviceHandle device, const ShaderVariantKey& key,
                             drawshader::ShaderSourceContext shaderSource,
-                            WMT::Reference<WMT::Archive>* archive);
+                            metal_base::MtlArchiveHandle* archive);
 
   std::mutex mutex{};
   PipelineMap draw{};
@@ -437,16 +436,16 @@ public:
 // dxmt9::Presenter. opaqueAlpha=true forces the fragment shader to output
 // alpha=1 for X8R8G8B8 / X8B8G8R8 swap chains. `archive` is a borrowed pointer
 // to DeviceImpl-owned state (nullptr allowed = no archive lookup).
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildPresentPipeline(
-    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive);
+std::shared_future<metal_base::MtlRenderPipelineHandle> buildPresentPipeline(
+    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive);
 
 // Build the gamma-apply present pipeline variant. Same vertex shader as
 // the textured blit pipeline above; the fragment shader runs a 256-entry
 // per-channel LUT lookup against the source texture sample. Bound only
 // when SwapDesc::gammaRampIsIdentity is false — the existing
 // buildPresentPipeline variant is the identity fast-path.
-std::shared_future<WMT::Reference<WMT::RenderPipelineState>> buildGammaApplyPresentPipeline(
-    WMT::Reference<WMT::Device> device, bool opaqueAlpha, WMT::Reference<WMT::Archive>* archive);
+std::shared_future<metal_base::MtlRenderPipelineHandle> buildGammaApplyPresentPipeline(
+    metal_base::MtlDeviceHandle device, bool opaqueAlpha, metal_base::MtlArchiveHandle* archive);
 
 // Compose a ShaderVariantKey from a flat draw state view + pre-resolved attachment
 // state. The layoutHash incorporates the FFP layout hash or, if not FFP,

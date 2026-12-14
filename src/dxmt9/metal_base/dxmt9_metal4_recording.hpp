@@ -1,6 +1,6 @@
 #pragma once
 
-#include "dxmt9_metal_handle.hpp"
+#include "dxmt9_objc_handle.hpp"
 
 #include <cstddef>
 

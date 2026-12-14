@@ -298,7 +298,7 @@ int main() {
   // Null-Metal queue isolates ordinal wake policy from driver timing.
   {
     DirectWireSlabPool pool;
-    CommandQueue queue(WMT::Device{}, {});
+    CommandQueue queue(dxmt9::metal_base::MtlDeviceRef{}, {});
     ValidatedWireChunk wire;
     wire.slab = std::move(*pool.tryAcquire(8));
     wire.hasPresent = true;
