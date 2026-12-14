@@ -53,9 +53,9 @@ meson_targets = [
   "dxmt9-wave6-metal4-backend-prop-spec",
 ]
 evidence = [
-  "tests/native/metal/direct_wire_metal_oracle_spec.mm",
-  "tests/native/metal/wave5_metal_hw_opt_prop_spec.mm",
-  "tests/native/metal/wave6_metal4_backend_prop_spec.mm",
+  "tests/native/metal/direct_wire_metal_oracle_gpu_spec.mm",
+  "tests/native/metal/wave5_metal_hw_opt_prop_gpu_spec.mm",
+  "tests/native/metal/wave6_metal4_backend_prop_gpu_spec.mm",
 ]
 next = ["Maintain Metal 4 and Conservative/TBDR pass-lowering parity coverage as new backend features land."]
 
@@ -75,7 +75,7 @@ meson_targets = [
 ]
 evidence = [
   "tests/native/resources/resource_lifetime_spec.cpp",
-  "tests/native/resources/zero_copy_uma_ring_prop_spec.mm",
+  "tests/native/resources/zero_copy_uma_ring_prop_gpu_spec.mm",
   "tests/native/resources/buffer_read_proof_spec.cpp",
 ]
 next = ["Keep resource lifetime, UMA managed lock rotation, and heap pooling stress in sync with TLA+ models."]
@@ -99,7 +99,7 @@ evidence = [
   "tests/native/observability/tracing_lifecycle_spec.cpp",
   "tests/native/observability/tracing_concurrency_spec.cpp",
   "tests/native/observability/tracing_gpu_retirement_spec.cpp",
-  "tests/native/observability/tracing_production_capture_spec.mm",
+  "tests/native/observability/tracing_production_capture_gpu_spec.mm",
 ]
 next = ["Keep TLA+ session/GPU-retirement bindings locked to native transition truth-table specs."]
 

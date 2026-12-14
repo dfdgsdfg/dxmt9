@@ -129,7 +129,7 @@ test('dxmt9-inline-texture-staging-prop-spec', inline_texture_staging_prop_spec,
 
 zero_copy_uma_ring_prop_spec = executable(
   'dxmt9-zero-copy-uma-ring-prop-spec',
-  'zero_copy_uma_ring_prop_spec.mm',
+  'zero_copy_uma_ring_prop_gpu_spec.mm',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc,

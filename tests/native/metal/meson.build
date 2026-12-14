@@ -1,7 +1,7 @@
 # Metal 4 backend, DirectWire encoder/DAG, pass lowering, and GPU oracle specs.
 
 direct_wire_metal_oracle_spec = executable(
-  'dxmt9-direct-wire-metal-oracle-spec', 'direct_wire_metal_oracle_spec.mm',
+  'dxmt9-direct-wire-metal-oracle-spec', 'direct_wire_metal_oracle_gpu_spec.mm',
   include_directories: dxmt9_inc,
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
@@ -13,7 +13,7 @@ test('dxmt9-direct-wire-metal-oracle-spec', direct_wire_metal_oracle_spec,
   suite: ['metal', 'gpu'],)
 
 pass_lowering_differential_oracle_spec = executable(
-  'dxmt9-pass-lowering-differential-oracle-spec', 'pass_lowering_differential_oracle_spec.mm',
+  'dxmt9-pass-lowering-differential-oracle-spec', 'pass_lowering_differential_oracle_gpu_spec.mm',
   include_directories: dxmt9_inc,
   dependencies: [dxmt9_dep, dxmt9_frontend_dep, dxmt9_winemetal_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
@@ -25,7 +25,7 @@ test('dxmt9-pass-lowering-differential-oracle-spec', pass_lowering_differential_
   suite: ['metal', 'gpu'],)
 
 direct_wire_metal_lifecycle_spec = executable(
-  'dxmt9-direct-wire-metal-lifecycle-spec', 'direct_wire_metal_lifecycle_spec.mm',
+  'dxmt9-direct-wire-metal-lifecycle-spec', 'direct_wire_metal_lifecycle_gpu_spec.mm',
   include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_winemetal_dep,
     dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
@@ -140,7 +140,7 @@ test('dxmt9-partial-clear-spec', partial_clear_spec,
 
 sampler_implicit_lod_metal_spec = executable(
   'dxmt9-sampler-implicit-lod-metal-spec',
-  'sampler_implicit_lod_metal_spec.mm',
+  'sampler_implicit_lod_metal_gpu_spec.mm',
   include_directories: dxmt9_inc,
   dependencies: [
     dxmt9_dep,
@@ -157,7 +157,7 @@ test('dxmt9-sampler-implicit-lod-metal-spec',
 
 render_pass_roundtrip_metal_spec = executable(
   'dxmt9-render-pass-roundtrip-metal-spec',
-  'render_pass_roundtrip_metal_spec.mm',
+  'render_pass_roundtrip_metal_gpu_spec.mm',
   dependencies: [dependency('appleframeworks', modules: ['Foundation', 'Metal'])],
   objcpp_args: ['-fobjc-arc'],
 )
@@ -237,7 +237,7 @@ test('dxmt9-lock-free-handle-cache-prop-spec', lock_free_handle_cache_prop_spec,
 
 wave5_metal_hw_opt_prop_spec = executable(
   'dxmt9-wave5-metal-hw-opt-prop-spec',
-  'wave5_metal_hw_opt_prop_spec.mm',
+  'wave5_metal_hw_opt_prop_gpu_spec.mm',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc,
@@ -254,7 +254,7 @@ test('dxmt9-wave5-metal-hw-opt-prop-spec', wave5_metal_hw_opt_prop_spec,
 
 wave6_metal4_backend_prop_spec = executable(
   'dxmt9-wave6-metal4-backend-prop-spec',
-  'wave6_metal4_backend_prop_spec.mm',
+  'wave6_metal4_backend_prop_gpu_spec.mm',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc,
@@ -294,7 +294,7 @@ test('dxmt9-dense-resource-id-spsc-prop-spec', dense_resource_id_spsc_prop_spec,
 
 tier1234_structural_opt_prop_spec = executable(
   'dxmt9-tier1234-structural-opt-prop-spec',
-  'tier1234_structural_opt_prop_spec.mm',
+  'tier1234_structural_opt_prop_gpu_spec.mm',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc,
@@ -317,7 +317,7 @@ test('dxmt9-tier1234-structural-opt-prop-spec',
 
 stage123_deep_opt_prop_spec = executable(
   'dxmt9-stage123-deep-opt-prop-spec',
-  'stage123_deep_opt_prop_spec.mm',
+  'stage123_deep_opt_prop_gpu_spec.mm',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc,
@@ -340,7 +340,7 @@ test('dxmt9-stage123-deep-opt-prop-spec',
 
 phase123_fundamental_opt_prop_spec = executable(
   'dxmt9-phase123-fundamental-opt-prop-spec',
-  'phase123_fundamental_opt_prop_spec.mm',
+  'phase123_fundamental_opt_prop_gpu_spec.mm',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc,
@@ -363,7 +363,7 @@ test('dxmt9-phase123-fundamental-opt-prop-spec',
 
 stage123_v2_fundamental_opt_prop_spec = executable(
   'dxmt9-stage123-v2-fundamental-opt-prop-spec',
-  'stage123_v2_fundamental_opt_prop_spec.mm',
+  'stage123_v2_fundamental_opt_prop_gpu_spec.mm',
   include_directories: [
     dxmt9_inc,
     dxmt9_d3d9_root_inc, dxmt9_d3d9_wire_inc,
@@ -386,7 +386,7 @@ test('dxmt9-stage123-v2-fundamental-opt-prop-spec',
 
 pe_const_cut_and_uma_ring_prop_spec = executable(
   'dxmt9-pe-const-cut-and-uma-ring-prop-spec',
-  'pe_const_cut_and_uma_ring_prop_spec.mm',
+  'pe_const_cut_and_uma_ring_prop_gpu_spec.mm',
   objcpp_args: ['-fobjc-arc'],
   include_directories: [
     dxmt9_inc,
@@ -410,7 +410,7 @@ test('dxmt9-pe-const-cut-and-uma-ring-prop-spec',
 
 packed_ring_trim_upload_cursor_prop_spec = executable(
   'dxmt9-packed-ring-trim-upload-cursor-prop-spec',
-  'packed_ring_trim_upload_cursor_prop_spec.mm',
+  'packed_ring_trim_upload_cursor_prop_gpu_spec.mm',
   objcpp_args: ['-fobjc-arc'],
   include_directories: [
     dxmt9_inc,

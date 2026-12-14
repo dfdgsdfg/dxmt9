@@ -2,7 +2,7 @@
 
 metal_shader_compile_profile_spec = executable(
   'dxmt9-metal-shader-compile-profile-spec',
-  'metal_shader_compile_profile_spec.mm',
+  'metal_shader_compile_profile_gpu_spec.mm',
   objcpp_args: ['-fobjc-arc'],
   include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_winemetal_dep,

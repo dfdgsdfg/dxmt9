@@ -63,7 +63,7 @@ pre-acquire joins, drawable tokens and offscreen output acquisition. PE upload
 waits use the existing point-calibrated batch bridge. Their source QPC metadata
 and guest identities survive the `wait` category.
 
-`tracing_production_capture_spec.mm` publishes canonical shared-ring records,
+`tracing_production_capture_gpu_spec.mm` publishes canonical shared-ring records,
 calls the production doorbell and contiguous ingress, waits for actual Metal
 completion and checks the expected BGRA clear pixel. Its Python driver requires
 a connected flow chain and a paired production worker wait, then performs strict

@@ -108,6 +108,8 @@ def audit_test_boundaries(path: Path, rel: str, text: str) -> list[str]:
     dom = parts[2]
     if path.name.startswith("wmt_"):
         errors.append(f"{rel}: legacy 'wmt_' test filename prefix is retired")
+    if path.suffix == ".mm" and path.stem.endswith("_spec") and not path.stem.endswith("_gpu_spec"):
+        errors.append(f"{rel}: Metal GPU .mm spec must use *_gpu_spec.mm suffix")
     if dom in {"pe", "bridge", "core", "support"}:
         if path.suffix in {".mm", ".m"}:
             errors.append(f"{rel}: {dom} test domain must not contain Objective-C++ (.mm/.m) sources")
