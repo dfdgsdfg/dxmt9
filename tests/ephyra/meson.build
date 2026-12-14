@@ -19,7 +19,7 @@ v2_smoke = executable(
   link_with: v2_validator,
   install: false,
 )
-test('dxmt9-ephyra-v2-validator-smoke', v2_smoke)
+test('dxmt9-ephyra-v2-validator-smoke', v2_smoke, suite: ['ephyra', 'cpu'])
 
 direct_state = shared_library(
   'dxmt9_ephyra_direct_state',
@@ -36,7 +36,7 @@ direct_smoke = executable(
   link_with: direct_state,
   install: false,
 )
-test('dxmt9-ephyra-direct-state-smoke', direct_smoke)
+test('dxmt9-ephyra-direct-state-smoke', direct_smoke, suite: ['ephyra', 'cpu'])
 
 direct_encoder = shared_library(
   'dxmt9_ephyra_direct_encoder',
@@ -63,7 +63,7 @@ encoder_smoke = executable(
   link_with: direct_encoder,
   install: false,
 )
-test('dxmt9-ephyra-direct-encoder-smoke', encoder_smoke)
+test('dxmt9-ephyra-direct-encoder-smoke', encoder_smoke, suite: ['ephyra', 'cpu'])
 
 direct_binding_shadow = shared_library(
   'dxmt9_ephyra_direct_binding_shadow',
@@ -86,7 +86,7 @@ shadow_smoke = executable(
   link_with: direct_binding_shadow,
   install: false,
 )
-test('dxmt9-ephyra-direct-binding-shadow-smoke', shadow_smoke)
+test('dxmt9-ephyra-direct-binding-shadow-smoke', shadow_smoke, suite: ['ephyra', 'cpu'])
 
 buffer_rename_ring = shared_library(
   'dxmt9_ephyra_buffer_rename_ring',
@@ -109,7 +109,7 @@ rename_smoke = executable(
   link_with: buffer_rename_ring,
   install: false,
 )
-test('dxmt9-ephyra-buffer-rename-ring-smoke', rename_smoke)
+test('dxmt9-ephyra-buffer-rename-ring-smoke', rename_smoke, suite: ['ephyra', 'cpu'])
 
 pass_store_elision = shared_library(
   'dxmt9_ephyra_pass_store_elision',
@@ -133,7 +133,7 @@ elision_smoke = executable(
   link_with: pass_store_elision,
   install: false,
 )
-test('dxmt9-ephyra-pass-store-elision-smoke', elision_smoke)
+test('dxmt9-ephyra-pass-store-elision-smoke', elision_smoke, suite: ['ephyra', 'cpu'])
 
 pe_recorder_stateblock = shared_library(
   'dxmt9_ephyra_pe_recorder_stateblock',
@@ -160,7 +160,7 @@ pe_sb_smoke = executable(
   link_with: pe_recorder_stateblock,
   install: false,
 )
-test('dxmt9-ephyra-pe-recorder-stateblock-smoke', pe_sb_smoke)
+test('dxmt9-ephyra-pe-recorder-stateblock-smoke', pe_sb_smoke, suite: ['ephyra', 'cpu'])
 
 query_lifecycle = shared_library(
   'dxmt9_ephyra_query_lifecycle',
@@ -183,7 +183,7 @@ query_smoke = executable(
   link_with: query_lifecycle,
   install: false,
 )
-test('dxmt9-ephyra-query-lifecycle-smoke', query_smoke)
+test('dxmt9-ephyra-query-lifecycle-smoke', query_smoke, suite: ['ephyra', 'cpu'])
 
 d3dbc_msl_lowering = shared_library(
   'dxmt9_ephyra_d3dbc_msl_lowering',
@@ -207,7 +207,7 @@ d3dbc_smoke = executable(
   link_with: d3dbc_msl_lowering,
   install: false,
 )
-test('dxmt9-ephyra-d3dbc-msl-lowering-smoke', d3dbc_smoke)
+test('dxmt9-ephyra-d3dbc-msl-lowering-smoke', d3dbc_smoke, suite: ['ephyra', 'cpu'])
 
 resource_lifetime_reclaim = shared_library(
   'dxmt9_ephyra_resource_lifetime_reclaim',
@@ -235,7 +235,7 @@ rl_smoke = executable(
   link_with: resource_lifetime_reclaim,
   install: false,
 )
-test('dxmt9-ephyra-resource-lifetime-reclaim-smoke', rl_smoke)
+test('dxmt9-ephyra-resource-lifetime-reclaim-smoke', rl_smoke, suite: ['ephyra', 'cpu'])
 
 present_wsi_tokens = shared_library(
   'dxmt9_ephyra_present_wsi_tokens',
@@ -258,7 +258,7 @@ pwt_smoke = executable(
   link_with: present_wsi_tokens,
   install: false,
 )
-test('dxmt9-ephyra-present-wsi-tokens-smoke', pwt_smoke)
+test('dxmt9-ephyra-present-wsi-tokens-smoke', pwt_smoke, suite: ['ephyra', 'cpu'])
 
 queue_mipmap_tracing = shared_library(
   'dxmt9_ephyra_queue_mipmap_tracing',
@@ -287,4 +287,4 @@ qmt_smoke = executable(
   link_with: queue_mipmap_tracing,
   install: false,
 )
-test('dxmt9-ephyra-queue-mipmap-tracing-smoke', qmt_smoke)
+test('dxmt9-ephyra-queue-mipmap-tracing-smoke', qmt_smoke, suite: ['ephyra', 'cpu'])

@@ -330,6 +330,50 @@ type contracts, so the question of cost never reaches the call site.
 - Runtime Wine conformance and experiments are evidence layers, not substitutes
   for deterministic unit or fake-backend tests.
 
+### Test Layout, Boundaries, And Naming
+
+- **Directory topology (`tests/`):** `tests/native/` mirrors `src/` domains 1:1
+  — `pe`, `bridge`, `core`, `shader`, `resources`, `pipeline`, `present`,
+  `metal`, and `observability` (`tracing` + `observations` + `perf`), alongside
+  shared `support/` (no `main()`) and `smoke/` (`dxmt9-smoke`). Python harness
+  tests (`tests/scripts/test_*.py`) and static/manifest audits live in
+  `tests/scripts/meson.build`; root `tests/meson.build` remains a concise
+  router.
+- **Domain boundaries (enforced by `audit_code_style.py`):**
+  - Do not put `.mm`/`.m` files or Apple/Metal framework imports in
+    `tests/native/{pe,bridge,core,support}/`, or Apple/Metal framework imports in
+    any `.cpp` test.
+  - Keep `tests/native/pe/` free of `src/dxmt9/` and `src/d3d9/{core,provider}/`
+    includes, `tests/native/shader/` free of `d3d9/` and `winemetal/` includes,
+    `tests/native/{resources,pipeline,present}/` free of PE includes, and
+    `tests/native/{pipeline,present}/` (plus `.cpp` files in `observability/`)
+    free of `metal/` includes.
+  - `*_internal.hpp` headers may only be included from their matching test domain
+    (`observability/` may include `tracing/`, `observations/`, and `perf/` internal
+    headers; `support/` only `core/` and `perf/`; `bridge/` only `provider/`).
+  - Do not use relative `../` includes in Meson-built tests (define downward
+    `include_directories()` in `tests/meson.build`; the standalone
+    `tests/integration/tracing/wine_triangle.cpp` Wine fixture is the only
+    exception).
+  - Keep a single `README.md` per domain directory (no duplicate `AGENTS.md`
+    copies).
+- **Test file naming:**
+  - CPU unit/contract specs: `<topic>_spec.cpp`
+  - CPU property (PBT) specs: `<topic>_prop_spec.cpp`
+  - Metal GPU oracle/execution specs: `<topic>_gpu_spec.mm` / `<topic>_prop_gpu_spec.mm`
+  - Shared helpers/fixtures: `<domain>_fixtures.hpp` or `<topic>_helper.{hpp,cpp,mm}`
+    (never `_spec`)
+  - Python script tests: `tests/scripts/test_<subject>.py`
+  - Never introduce `wmt_*` prefixes in test filenames.
+- **Meson `suite:` 2-axis tagging & target names:** Every `test()` declares
+  `suite: ['<domain>', '<tier>']` where `<domain>` matches the domain directory
+  (`smoke`, `pe`, `bridge`, `core`, `shader`, `resources`, `pipeline`, `present`,
+  `metal`, `observability`, `ephyra`, `shader-corpus`, `scripts`, `tla`) and
+  `<tier>` is `'cpu'`, `'gpu'`, or `'audits'` (audits keep `'scripts'` as well so
+  `--suite scripts` remains comprehensive; GPU shader corpus cases keep
+  `'shader-corpus'`/`'shader-corpus-direct-wire'`). Preserve existing `dxmt9-*`
+  test target names for backwards compatibility.
+
 ## License And Reference Policy
 
 - dxmt9 project code must remain MIT-compatible.

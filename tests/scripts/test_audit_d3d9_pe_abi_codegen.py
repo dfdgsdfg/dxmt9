@@ -7,7 +7,7 @@ import importlib.util
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 AUDIT_PATH = ROOT / "scripts/check/audit_d3d9_pe_abi_codegen.py"
 SPEC = importlib.util.spec_from_file_location("pe_abi_audit", AUDIT_PATH)
 assert SPEC and SPEC.loader

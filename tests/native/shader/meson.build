@@ -8,7 +8,7 @@ shader_transform_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-shader-transform-spec', shader_transform_spec)
+test('dxmt9-shader-transform-spec', shader_transform_spec, suite: ['shader', 'cpu'])
 
 shader_opcode_audit_spec = executable(
   'dxmt9-shader-opcode-audit-spec',
@@ -18,8 +18,8 @@ shader_opcode_audit_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-shader-opcode-audit-spec', shader_opcode_audit_spec)
-test('dxmt9-opcode-audit-spec', shader_opcode_audit_spec)
+test('dxmt9-shader-opcode-audit-spec', shader_opcode_audit_spec, suite: ['shader', 'audits', 'cpu'])
+test('dxmt9-opcode-audit-spec', shader_opcode_audit_spec, suite: ['shader', 'audits', 'cpu'])
 
 shader_ir_opt_prop_spec = executable(
   'dxmt9-shader-ir-opt-prop-spec',
@@ -29,7 +29,7 @@ shader_ir_opt_prop_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-shader-ir-opt-prop-spec', shader_ir_opt_prop_spec)
+test('dxmt9-shader-ir-opt-prop-spec', shader_ir_opt_prop_spec, suite: ['shader', 'cpu'])
 
 shader_ssa_ir_spec = executable(
   'dxmt9-shader-ssa-ir-spec',
@@ -39,7 +39,7 @@ shader_ssa_ir_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-shader-ssa-ir-spec', shader_ssa_ir_spec)
+test('dxmt9-shader-ssa-ir-spec', shader_ssa_ir_spec, suite: ['shader', 'cpu'])
 
 shader_dual_backend_prop_spec = executable(
   'dxmt9-shader-dual-backend-prop-spec',
@@ -50,7 +50,7 @@ shader_dual_backend_prop_spec = executable(
   install: false,
 )
 
-test('dxmt9-shader-dual-backend-prop-spec', shader_dual_backend_prop_spec, suite: ['shader'])
+test('dxmt9-shader-dual-backend-prop-spec', shader_dual_backend_prop_spec, suite: ['shader', 'cpu'])
 
 if host_machine.system() == 'darwin' and not meson.is_cross_build()
   shader_air_smoke_spec = executable(
@@ -67,7 +67,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
     install: false,
   )
 
-  test('dxmt9-shader-air-smoke-spec', shader_air_smoke_spec, suite: ['shader'])
+  test('dxmt9-shader-air-smoke-spec', shader_air_smoke_spec, suite: ['shader', 'gpu'])
 endif
 
 if host_machine.system() == 'darwin' and not meson.is_cross_build()
@@ -103,7 +103,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
          '--meson-test',
        ],
        depends: [applegpu_extractor, agx_archive_compile, agx_case_emitter],
-       suite: ['shader', 'agx'],
+       suite: ['shader', 'agx', 'gpu'],
        is_parallel: false,
        timeout: 60)
 
@@ -129,7 +129,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
          '--disasm', join_paths(meson.project_source_root(), 'subprojects/applegpu/disassemble.py'),
        ],
        depends: [applegpu_extractor, agx_archive_compile],
-       suite: ['shader', 'agx'],
+       suite: ['shader', 'agx', 'gpu'],
        is_parallel: false,
        timeout: 120)
 
@@ -148,7 +148,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
   )
 
   test('dxmt9-shader-air-runtime-abi-spec', shader_air_runtime_abi_spec,
-       suite: ['shader'],
+       suite: ['shader', 'gpu'],
        timeout: 60)
 
   shader_air_adversarial_spec = executable(
@@ -173,7 +173,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
          '--disasm', join_paths(meson.project_source_root(), 'subprojects/applegpu/disassemble.py'),
        ],
        depends: [applegpu_extractor, agx_archive_compile],
-       suite: ['shader', 'agx'],
+       suite: ['shader', 'agx', 'gpu'],
        is_parallel: false,
        timeout: 120)
 
@@ -208,7 +208,7 @@ if host_machine.system() == 'darwin' and not meson.is_cross_build()
          '--disasm', join_paths(meson.project_source_root(), 'subprojects/applegpu/disassemble.py'),
        ],
        depends: [shader_air_batch_gate, applegpu_extractor],
-       suite: ['shader', 'agx'],
+       suite: ['shader', 'agx', 'gpu'],
        is_parallel: false,
        timeout: 120)
 endif

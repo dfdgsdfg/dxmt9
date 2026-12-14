@@ -8,7 +8,8 @@ direct_wire_routing_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-direct-wire-routing-spec', direct_wire_routing_spec,
-     env: dxmt9_native_test_env, is_parallel: false)
+     env: dxmt9_native_test_env, is_parallel: false,
+  suite: ['bridge', 'cpu'],)
 
 shader_bytecode_word_count_spec = executable(
   'dxmt9-shader-bytecode-word-count-spec',
@@ -18,7 +19,8 @@ shader_bytecode_word_count_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-shader-bytecode-word-count-spec', shader_bytecode_word_count_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['bridge', 'cpu'],)
 
 
 pe_retainer_spec = executable(
@@ -32,7 +34,7 @@ pe_retainer_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-pe-retainer-spec', pe_retainer_spec)
+test('dxmt9-pe-retainer-spec', pe_retainer_spec, suite: ['pe', 'cpu'])
 
 dxmt9_pe_producer_seam_test_lib = static_library(
   'dxmt9_pe_producer_seam_test',
@@ -63,11 +65,12 @@ pe_semantic_owner_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-pe-semantic-owner-spec', pe_semantic_owner_spec)
+test('dxmt9-pe-semantic-owner-spec', pe_semantic_owner_spec, suite: ['bridge', 'cpu'])
 foreach ledger_gate : ['0', '1']
   test('dxmt9-pe-semantic-owner-ledger-' + ledger_gate + '-spec',
        pe_semantic_owner_spec,
-       env: ['DXMT9_PERF_COPY_MATERIALIZATION_LEDGER=' + ledger_gate])
+       env: ['DXMT9_PERF_COPY_MATERIALIZATION_LEDGER=' + ledger_gate],
+    suite: ['bridge', 'cpu'],)
 endforeach
 
 # Closed constant-settlement effects: no owner mutation or callback authority.
@@ -78,7 +81,7 @@ pe_constant_settlement_spec = executable(
   dependencies: [dxmt9_util_dep],
   link_args: dxmt9_test_link_args,
 )
-test('dxmt9-pe-constant-settlement-spec', pe_constant_settlement_spec)
+test('dxmt9-pe-constant-settlement-spec', pe_constant_settlement_spec, suite: ['pe', 'cpu'])
 
 pe_append_preparation_spec = executable(
   'dxmt9-pe-append-preparation-spec',
@@ -89,7 +92,7 @@ pe_append_preparation_spec = executable(
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
   link_args: dxmt9_test_link_args,
 )
-test('dxmt9-pe-append-preparation-spec', pe_append_preparation_spec)
+test('dxmt9-pe-append-preparation-spec', pe_append_preparation_spec, suite: ['pe', 'cpu'])
 
 pe_binding_reuse_spec = executable(
   'dxmt9-pe-binding-reuse-spec',
@@ -98,7 +101,7 @@ pe_binding_reuse_spec = executable(
   dependencies: [dxmt9_util_dep],
   link_args: dxmt9_test_link_args,
 )
-test('dxmt9-pe-binding-reuse-spec', pe_binding_reuse_spec)
+test('dxmt9-pe-binding-reuse-spec', pe_binding_reuse_spec, suite: ['pe', 'cpu'])
 
 pe_aggregate_retainer_spec = executable(
   'dxmt9-pe-aggregate-retainer-spec',
@@ -109,7 +112,7 @@ pe_aggregate_retainer_spec = executable(
   cpp_args: ['-DDXMT9_PE_SHADOW_TEST_SEAM=1'],
   link_args: dxmt9_test_link_args,
 )
-test('dxmt9-pe-aggregate-retainer-spec', pe_aggregate_retainer_spec)
+test('dxmt9-pe-aggregate-retainer-spec', pe_aggregate_retainer_spec, suite: ['pe', 'cpu'])
 
 pe_stream_metadata_spec = executable(
   'dxmt9-pe-stream-metadata-spec',
@@ -117,7 +120,7 @@ pe_stream_metadata_spec = executable(
   include_directories: dxmt9_d3d9_root_inc,
   link_args: dxmt9_test_link_args,
 )
-test('dxmt9-pe-stream-metadata-spec', pe_stream_metadata_spec)
+test('dxmt9-pe-stream-metadata-spec', pe_stream_metadata_spec, suite: ['pe', 'cpu'])
 
 pe_fvf_transaction_spec = executable(
   'dxmt9-pe-fvf-transaction-spec',
@@ -126,7 +129,7 @@ pe_fvf_transaction_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-pe-fvf-transaction-spec', pe_fvf_transaction_spec)
+test('dxmt9-pe-fvf-transaction-spec', pe_fvf_transaction_spec, suite: ['pe', 'cpu'])
 
 pe_level_surface_cache_spec = executable(
   'dxmt9-pe-level-surface-cache-spec',
@@ -138,7 +141,7 @@ pe_level_surface_cache_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-pe-level-surface-cache-spec', pe_level_surface_cache_spec)
+test('dxmt9-pe-level-surface-cache-spec', pe_level_surface_cache_spec, suite: ['pe', 'cpu'])
 
 pe_buffer_lock_order_spec = executable(
   'dxmt9-pe-buffer-lock-order-spec',
@@ -152,7 +155,8 @@ pe_buffer_lock_order_spec = executable(
 
 test('dxmt9-pe-buffer-lock-order-spec',
      pe_buffer_lock_order_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 # Bounded native refinement for the PE autogen-mipmap binding mask and draw
 # settlement protocol. This target is host-only and has no Metal/GPU/Wine
@@ -167,7 +171,7 @@ pe_autogen_bound_slots_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-pe-autogen-bound-slots-spec', pe_autogen_bound_slots_spec)
+test('dxmt9-pe-autogen-bound-slots-spec', pe_autogen_bound_slots_spec, suite: ['pe', 'cpu'])
 
 pe_recorder_fault_matrix_spec = executable(
   'dxmt9-pe-recorder-fault-matrix-spec',
@@ -180,12 +184,7 @@ pe_recorder_fault_matrix_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-pe-recorder-fault-matrix-spec', pe_recorder_fault_matrix_spec)
-
-test('dxmt9-d3d9-fault-matrix-script-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                       'tests/scripts/test_d3d9_fault_matrix.py')],
-     env: dxmt9_native_test_env)
+test('dxmt9-pe-recorder-fault-matrix-spec', pe_recorder_fault_matrix_spec, suite: ['pe', 'cpu'])
 
 wsi_surface_protocol_spec = executable(
   'dxmt9-wsi-surface-protocol-spec',
@@ -194,7 +193,7 @@ wsi_surface_protocol_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-wsi-surface-protocol-spec', wsi_surface_protocol_spec)
+test('dxmt9-wsi-surface-protocol-spec', wsi_surface_protocol_spec, suite: ['bridge', 'cpu'])
 
 bridge_ops_spec = executable(
   'dxmt9-bridge-ops-spec',
@@ -208,30 +207,10 @@ bridge_ops_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-bridge-ops-spec', bridge_ops_spec)
+test('dxmt9-bridge-ops-spec', bridge_ops_spec, suite: ['bridge', 'cpu'])
 
-# Codegen-owned ABI fingerprint coverage: declaration order and pointed POD
-# record mutations must invalidate the handshake, while identical schemas stay
-# deterministic. The test uses temporary headers and never edits generated
-# build outputs.
-test('dxmt9-bridge-codegen-abi-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                       'tests/scripts/test_bridge_codegen_abi.py')],
-     env: dxmt9_native_test_env)
-
-# PE ABI/codegen source audit is deliberately source-only here. Native tests
-# must not require PE artifacts; the same script accepts a true builtin x64/x86
-# build directory in the cross verification lane.
-test('dxmt9-pe-device-abi-source-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                       'scripts/check/audit_d3d9_pe_abi_codegen.py'),
-            '--source-only'],
-     env: dxmt9_native_test_env)
-
-test('dxmt9-pe-device-abi-audit-negative-spec', python3,
-     args: [join_paths(meson.project_source_root(),
-                       'tests/native/bridge/pe_abi_codegen_audit_spec.py')],
-     env: dxmt9_native_test_env)
+# PE ABI/codegen source audit and fault-matrix / bridge-codegen Python harnesses
+# live in tests/scripts/meson.build.
 
 bridge_marshalling_value_spec = executable(
   'dxmt9-bridge-marshalling-value-spec',
@@ -245,7 +224,7 @@ bridge_marshalling_value_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-bridge-marshalling-value-spec', bridge_marshalling_value_spec)
+test('dxmt9-bridge-marshalling-value-spec', bridge_marshalling_value_spec, suite: ['bridge', 'cpu'])
 
 # Regression test for the wow64 texture-lock shadow allocation size.
 # SFIV crashed at 0x1A4B1000 because a BC3 1x1 mip's shadow was sized
@@ -262,7 +241,7 @@ texture_lock_shadow_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-texture-lock-shadow-spec', texture_lock_shadow_spec)
+test('dxmt9-texture-lock-shadow-spec', texture_lock_shadow_spec, suite: ['bridge', 'cpu'])
 
 foreach spec : [
   ['chunk-record-layout', 'chunk_record_layout_spec.cpp'],
@@ -274,7 +253,7 @@ foreach spec : [
     include_directories: dxmt9_inc,
     dependencies: [dxmt9_dep, dxmt9_frontend_dep],
     link_args: dxmt9_test_link_args)
-  test('dxmt9-' + spec[0] + '-spec', target, env: dxmt9_native_test_env)
+  test('dxmt9-' + spec[0] + '-spec', target, env: dxmt9_native_test_env, suite: ['bridge', 'cpu'])
 endforeach
 
 pe_shadow_native_spec = executable(
@@ -290,7 +269,8 @@ pe_shadow_native_spec = executable(
 )
 test('dxmt9-pe-shadow-native-spec',
      pe_shadow_native_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 pe_transition_algebra_spec = executable(
   'dxmt9-pe-transition-algebra-spec',
@@ -304,7 +284,8 @@ pe_transition_algebra_spec = executable(
 )
 test('dxmt9-pe-transition-algebra-spec',
      pe_transition_algebra_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 pe_commit_transition_spec = executable(
   'dxmt9-pe-commit-transition-spec',
@@ -320,7 +301,8 @@ pe_commit_transition_spec = executable(
 )
 test('dxmt9-pe-commit-transition-spec',
      pe_commit_transition_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 pe_typed_slot_spec = executable(
   'dxmt9-pe-typed-slot-spec',
@@ -335,7 +317,8 @@ pe_typed_slot_spec = executable(
 )
 test('dxmt9-pe-typed-slot-spec',
      pe_typed_slot_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 pe_stateblock_category_spec = executable(
   'dxmt9-pe-stateblock-category-spec',
@@ -353,7 +336,8 @@ pe_stateblock_category_spec = executable(
 )
 test('dxmt9-pe-stateblock-category-spec',
      pe_stateblock_category_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 pe_producer_views_spec = executable(
   'dxmt9-pe-producer-views-spec',
@@ -369,7 +353,8 @@ pe_producer_views_spec = executable(
 )
 test('dxmt9-pe-producer-views-spec',
      pe_producer_views_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 pe_com_membership_spec = executable(
   'dxmt9-pe-com-membership-spec',
@@ -383,7 +368,8 @@ pe_com_membership_spec = executable(
 )
 test('dxmt9-pe-com-membership-spec',
      pe_com_membership_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 pe_shadow_capability_surface_spec = executable(
   'dxmt9-pe-shadow-capability-surface-spec',
@@ -397,7 +383,8 @@ pe_shadow_capability_surface_spec = executable(
 )
 test('dxmt9-pe-shadow-capability-surface-spec',
      pe_shadow_capability_surface_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 
 pe_com_cache_spec = executable(
@@ -408,7 +395,8 @@ pe_com_cache_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-pe-com-cache-spec', pe_com_cache_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['pe', 'cpu'],)
 
 pe_public_allocation_spec = executable(
   'dxmt9-pe-public-allocation-spec',
@@ -417,7 +405,7 @@ pe_public_allocation_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-pe-public-allocation-spec', pe_public_allocation_spec)
+test('dxmt9-pe-public-allocation-spec', pe_public_allocation_spec, suite: ['pe', 'cpu'])
 
 draw_parent_completion_spec = executable(
   'dxmt9-draw-parent-completion-spec',
@@ -426,13 +414,13 @@ draw_parent_completion_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
-test('dxmt9-draw-parent-completion-spec', draw_parent_completion_spec)
+test('dxmt9-draw-parent-completion-spec', draw_parent_completion_spec, suite: ['bridge', 'cpu'])
 
 tracing_batch_spec = executable(
   'dxmt9-tracing-batch-spec', 'tracing_batch_spec.cpp',
   include_directories: [dxmt9_inc, dxmt9_d3d9_root_inc, dxmt9_util_internal_inc],
 )
-test('dxmt9-tracing-batch-spec', tracing_batch_spec)
+test('dxmt9-tracing-batch-spec', tracing_batch_spec, suite: ['observability', 'cpu'])
 
 shared_query_table_prop_spec = executable(
   'dxmt9-shared-query-table-prop-spec',
@@ -442,7 +430,8 @@ shared_query_table_prop_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-shared-query-table-prop-spec', shared_query_table_prop_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['bridge', 'cpu'],)
 
 wave4_pe_ring_warm_pin_prop_spec = executable(
   'dxmt9-wave4-pe-ring-warm-pin-prop-spec',
@@ -457,4 +446,5 @@ wave4_pe_ring_warm_pin_prop_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 test('dxmt9-wave4-pe-ring-warm-pin-prop-spec', wave4_pe_ring_warm_pin_prop_spec,
-     env: dxmt9_native_test_env)
+     env: dxmt9_native_test_env,
+  suite: ['bridge', 'cpu'],)
