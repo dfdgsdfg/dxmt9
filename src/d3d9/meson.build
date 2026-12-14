@@ -59,6 +59,7 @@ dxmt9_pe_core_srcs = files(
   'pe/d3d9_pe_device_child_misc.cpp',
   'pe/d3d9_pe_device_child_shader.cpp',
   'pe/d3d9_pe_device_child_surface.cpp',
+  'pe/d3d9_pe_device_child_texture.cpp',
 )
 
 dxmt9_frontend_export_srcs = files(
