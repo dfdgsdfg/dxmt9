@@ -14,29 +14,40 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 INSTALL_SH = REPO_ROOT / "packaging" / "install.sh"
 
 
-def make_synthetic_pe(path: Path, is_64bit: bool) -> None:
+def make_synthetic_pe(path: Path, is_64bit: bool, machine: int = 0) -> None:
     buf = bytearray(0x120)
     buf[0:2] = b"MZ"
     pe_offset = 0x80
     struct.pack_into("<I", buf, 0x3C, pe_offset)
     buf[pe_offset : pe_offset + 4] = b"PE\x00\x00"
+    struct.pack_into("<H", buf, pe_offset + 4, machine)
     magic = 0x020B if is_64bit else 0x010B
     struct.pack_into("<H", buf, pe_offset + 24, magic)
     path.write_bytes(bytes(buf))
 
 
-def build_bundle(root: Path) -> Path:
+def build_bundle(root: Path, *, include_arm64: bool = False, include_universal: bool = False) -> Path:
     bundle = root / "bundle"
-    for arch in ("x64", "x86"):
+    pe_arches = ("x64", "x86", "arm64ec", "arm64x") if include_arm64 else ("x64", "x86")
+    for arch in pe_arches:
         pe_dir = bundle / "pe" / arch
         pe_dir.mkdir(parents=True, exist_ok=True)
         (pe_dir / "d3d9.dll").write_text(f"dxmt9-d3d9-{arch}", encoding="utf-8")
         (pe_dir / "winemetal_dxmt9.dll").write_text(f"dxmt9-wm-{arch}", encoding="utf-8")
-        (pe_dir / "libc++.dll").write_text(f"dxmt9-libcxx-{arch}", encoding="utf-8")
-        (pe_dir / "libunwind.dll").write_text(f"dxmt9-unwind-{arch}", encoding="utf-8")
+        if arch != "arm64x":
+            (pe_dir / "libc++.dll").write_text(f"dxmt9-libcxx-{arch}", encoding="utf-8")
+            (pe_dir / "libunwind.dll").write_text(f"dxmt9-unwind-{arch}", encoding="utf-8")
     unix_dir = bundle / "unix" / "x86_64-unix"
     unix_dir.mkdir(parents=True, exist_ok=True)
-    (unix_dir / "winemetal_dxmt9.so").write_text("dxmt9-unix-so", encoding="utf-8")
+    (unix_dir / "winemetal_dxmt9.so").write_text("dxmt9-unix-x86_64", encoding="utf-8")
+    if include_arm64:
+        arm64_unix = bundle / "unix" / "aarch64-unix"
+        arm64_unix.mkdir(parents=True, exist_ok=True)
+        (arm64_unix / "winemetal_dxmt9.so").write_text("dxmt9-unix-aarch64", encoding="utf-8")
+    if include_universal:
+        univ_unix = bundle / "unix" / "universal"
+        univ_unix.mkdir(parents=True, exist_ok=True)
+        (univ_unix / "winemetal_dxmt9.so").write_text("dxmt9-unix-universal", encoding="utf-8")
     shutil.copy2(INSTALL_SH, bundle / "install.sh")
     return bundle
 
@@ -73,7 +84,7 @@ class InstallShTests(unittest.TestCase):
             self.assertEqual(ok_res.returncode, 0, msg=ok_res.stderr)
             self.assertEqual((game / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-x64")
             self.assertEqual((game / "d3d9.dll.dxmt9-bak").read_text(encoding="utf-8"), "existing-d3d9")
-            self.assertEqual((game / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "dxmt9-unix-so")
+            self.assertEqual((game / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "dxmt9-unix-x86_64")
 
             # --uninstall must restore backup and never touch upstream winemetal.dll/so.
             un_res = subprocess.run(
@@ -143,6 +154,66 @@ class InstallShTests(unittest.TestCase):
             self.assertFalse(a2.exists())
             self.assertTrue(keep.exists())
             self.assertIn("2 dxmt9 shader cache file(s)", res.stdout)
+
+    def test_arm64_wine_arch_and_arm64x_arm64ec_lanes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = build_bundle(root, include_arm64=True, include_universal=True)
+
+            # 1) Explicit --arch arm64x selects statically linked arm64x PE + universal .so.
+            game_arm64x = root / "GameArm64X"
+            game_arm64x.mkdir()
+            res = subprocess.run(
+                [str(bundle / "install.sh"), str(game_arm64x), "--arch", "arm64x"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual((game_arm64x / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-arm64x")
+            self.assertEqual((game_arm64x / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "dxmt9-unix-universal")
+            self.assertFalse((game_arm64x / "libc++.dll").exists())
+
+            # 2) Explicit --arch arm64ec works and uninstall removes cleanly.
+            game_ec = root / "GameEC"
+            game_ec.mkdir()
+            res = subprocess.run(
+                [str(bundle / "install.sh"), str(game_ec), "--arch", "arm64ec"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual((game_ec / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-arm64ec")
+            self.assertTrue((game_ec / "libc++.dll").exists())
+
+            # 3) x64 .exe with --wine-arch arm64 remaps to arm64x and picks universal .so.
+            game_fex = root / "GameFEX"
+            game_fex.mkdir()
+            make_synthetic_pe(game_fex / "Game64.exe", is_64bit=True, machine=0x8664)
+            res = subprocess.run(
+                [str(bundle / "install.sh"), str(game_fex), "--wine-arch", "arm64"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertEqual((game_fex / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-arm64x")
+            self.assertEqual((game_fex / "winemetal_dxmt9.so").read_text(encoding="utf-8"), "dxmt9-unix-universal")
+
+            # 4) Native ARM64 (0xAA64) and ARM64X (0xA64E) PE auto-detection without flags.
+            for idx, mach in enumerate((0xAA64, 0xA64E)):
+                native_dir = root / f"Native{idx}"
+                native_dir.mkdir()
+                make_synthetic_pe(native_dir / "Native.exe", is_64bit=True, machine=mach)
+                res = subprocess.run(
+                    [str(bundle / "install.sh"), str(native_dir)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                self.assertEqual((native_dir / "d3d9.dll").read_text(encoding="utf-8"), "dxmt9-d3d9-arm64x")
 
 
 if __name__ == "__main__":

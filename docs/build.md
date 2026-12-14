@@ -115,11 +115,12 @@ CXX=$(brew --prefix llvm)/bin/clang++ \
 meson setup build
 ```
 
-### Shared x86_64 Unix Provider
+### Shared Unix Providers (`x86_64` and `arm64`)
 
-On Apple Silicon, current macOS Wine hosts run Wine64 as x86_64 under Rosetta 2.
-That includes Heroic Wine, CrossOver, and vanilla Wine builds packaged for
-macOS. Build the unix provider against the target Wine runtime:
+On Apple Silicon, Rosetta Wine hosts run Wine64 as `x86_64`, while native ARM64
+Wine hosts (Wine 11.23+ ARM64 / ARM64EC builds) run Wine natively as `arm64`
+(`aarch64-unix`). Build the `x86_64` unix provider against the target Wine
+runtime:
 
 ```sh
 meson setup build-x86_64-builtin \
@@ -128,9 +129,25 @@ meson setup build-x86_64-builtin \
 meson compile -C build-x86_64-builtin
 ```
 
-Output:
+And build the `arm64` unix provider using either an ARM64 Wine runtime
+(`-Dwine_install_path=...`) or the bundled `@rpath/` TAPI stubs
+(`-Dwine_unix_link_stubs=true`):
+
+```sh
+meson setup build-arm64-builtin \
+  --native-file cross/arm64-macos.ini \
+  -Dbuild_tests=false \
+  -Dwine_unix_link_stubs=true
+meson compile -C build-arm64-builtin
+```
+
+Note: keep `~/llvm-mingw/bin` off `PATH` when configuring or compiling Darwin
+unix builds (`build`, `build-x86_64-builtin`, `build-arm64-builtin`).
+
+Outputs:
 
 - `build-x86_64-builtin/src/winemetal/unix/winemetal_dxmt9.so`
+- `build-arm64-builtin/src/winemetal/unix/winemetal_dxmt9.so`
 
 The link against the Wine runtime matters: `winemetal_dxmt9.so` must carry
 `@rpath/winemac.so` / `@rpath/ntdll.so` install-name dependencies for
@@ -197,10 +214,35 @@ meson setup build-win32-x86 \
 meson compile -C build-win32-x86
 ```
 
-Create a mixed x64/x86 app-local package:
+Build the ARM64EC, native ARM64, and linked ARM64X hybrid PE DLLs (for native
+ARM64 Wine):
 
 ```sh
-scripts/run_python.sh scripts/tools/package_app_local.py --clean --output-dir dist/dxmt9-app-local
+meson setup build-win32-arm64ec \
+  --cross-file cross/arm64ec-windows.ini \
+  -Dwine_builtin_dll=false
+meson compile -C build-win32-arm64ec
+
+meson setup build-win32-arm64 \
+  --cross-file cross/aarch64-windows.ini \
+  -Dwine_builtin_dll=false
+meson compile -C build-win32-arm64
+
+scripts/run_python.sh scripts/tools/link_arm64x.py
+```
+
+Create a full multi-arch app-local package (including Universal `winemetal_dxmt9.so`,
+`pe/arm64ec`, and `pe/arm64x`):
+
+```sh
+scripts/run_python.sh scripts/tools/package_app_local.py \
+  --clean \
+  --arch all \
+  --arm64-unix-build-dir build-arm64-builtin/src \
+  --arm64ec-pe-build-dir build-win32-arm64ec/src \
+  --arm64x-pe-build-dir build-win32-arm64x/src \
+  --universal-unix \
+  --output-dir dist/dxmt9-app-local
 ```
 
 Package outputs:
@@ -208,15 +250,16 @@ Package outputs:
 ```text
 dist/dxmt9-app-local/
   dxmt9-deploy.json
-  pe/x64/d3d9.dll
-  pe/x64/winemetal_dxmt9.dll
-  pe/x64/libc++.dll
-  pe/x64/libunwind.dll
-  pe/x86/d3d9.dll
-  pe/x86/winemetal_dxmt9.dll
-  pe/x86/libc++.dll
-  pe/x86/libunwind.dll
+  dxmt9.conf
+  README.txt
+  install.sh
+  pe/x64/{d3d9.dll,winemetal_dxmt9.dll,libc++.dll,libunwind.dll}
+  pe/x86/{d3d9.dll,winemetal_dxmt9.dll,libc++.dll,libunwind.dll}
+  pe/arm64ec/{d3d9.dll,winemetal_dxmt9.dll,libc++.dll,libunwind.dll}
+  pe/arm64x/{d3d9.dll,winemetal_dxmt9.dll}
   unix/x86_64-unix/winemetal_dxmt9.so
+  unix/aarch64-unix/winemetal_dxmt9.so
+  unix/universal/winemetal_dxmt9.so
 ```
 
 This is the same package the release workflow

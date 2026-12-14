@@ -27,6 +27,13 @@ option(
 )
 
 option(
+  'wine_unix_link_stubs',
+  type: 'boolean',
+  value: false,
+  description: 'Link winemetal_dxmt9.so against @rpath/winemac.so and @rpath/ntdll.so TAPI stubs without a local Wine runtime tree.',
+)
+
+option(
   'wine_builtin_dll',
   type: 'boolean',
   value: true,

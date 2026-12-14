@@ -57,6 +57,13 @@ if host_machine.system() == 'darwin'
     dxmt9_winemetal_unix_build_rpath = dxmt9_winemetal_unix_build_rpath + ':' + wine_unix_runtime_dir
     dxmt9_winemetal_unix_override_options = { 'b_asneeded' : false }
     dxmt9_winemetal_unix_needs_install_name_fixup = true
+  elif get_option('wine_unix_link_stubs')
+    wine_stub_dir = join_paths(meson.current_source_dir(), 'stubs')
+    dxmt9_winemetal_unix_common_link_args += [
+      '-Wl,-needed_library,' + join_paths(wine_stub_dir, 'winemac.tbd'),
+      '-Wl,-needed_library,' + join_paths(wine_stub_dir, 'ntdll.tbd'),
+    ]
+    dxmt9_winemetal_unix_override_options = { 'b_asneeded' : false }
   endif
 endif
 
