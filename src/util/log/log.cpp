@@ -1,5 +1,5 @@
 #include "log.hpp"
-#include "diagnostic_report.hpp"
+#include "util_diagnostic_report.hpp"
 
 #include "config/config.hpp"
 #include "util_string.hpp"

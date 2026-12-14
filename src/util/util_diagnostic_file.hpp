@@ -1,5 +1,5 @@
 #pragma once
-#include "diagnostic_report.hpp"
+#include "util_diagnostic_report.hpp"
 #include <fstream>
 #include <filesystem>
 #include <string>

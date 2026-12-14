@@ -53,7 +53,7 @@ constexpr u32 kD3DFmtNULL = 1280070990u;
 // resources and the recording backend. They cannot see the final
 // dxmt9::metal_base::TextureDesc assembled inside resources::Pool because RecordingBackend
 // captures only TextureDesc/SurfaceDesc before that Metal-side descriptor
-// seam. For those values, assert the exact WMT conversion policy from the
+// seam. For those values, assert the exact Metal conversion policy from the
 // created descriptor; a future resource-pool observer is needed to prove the
 // post-Pool Metal descriptor directly.
 //
@@ -74,7 +74,7 @@ bool hasCoreUsage(u32 usage, u32 flag) {
   return (usage & flag) != 0u;
 }
 
-bool hasWmtUsage(dxmt9::metal_base::TextureUsage usage, dxmt9::metal_base::TextureUsage flag) {
+bool hasMtlUsage(dxmt9::metal_base::TextureUsage usage, dxmt9::metal_base::TextureUsage flag) {
   return (static_cast<u32>(usage) & static_cast<u32>(flag)) != 0u;
 }
 
@@ -492,7 +492,7 @@ void testLuminanceDefaultChannelPolicy() {
     checkEq(dxmt9::convert::toPixelFormat(backendDesc.format, defaultLimits()),
             testCase.pixelFormat, testCase.label);
     check(dxmt9::convert::formatNeedsShaderReadSwizzle(backendDesc.format), testCase.label);
-    check(hasWmtUsage(dxmt9::convert::toTextureUsage(backendDesc),
+    check(hasMtlUsage(dxmt9::convert::toTextureUsage(backendDesc),
                       dxmt9::metal_base::TextureUsage::PixelFormatView),
           testCase.label);
     const bool luminance = backendDesc.format == Format::L8 || backendDesc.format == Format::L16 ||
@@ -901,17 +901,17 @@ void testSurfaceDescriptorsMultisampleDepthFallbackAndOffscreenPitch() {
   check(!rtDesc.depthStencil, "render target is not depth-stencil");
   checkEq(rtDesc.multiSampleType, MultiSampleType::Four, "render target backend multisample type");
   checkEq(renderTarget->obj->multiSampleCount(), 4u, "render target sample count");
-  check(hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc),
+  check(hasMtlUsage(dxmt9::convert::toTextureUsage(rtDesc),
                     dxmt9::metal_base::TextureUsage::RenderTarget),
-        "render target WMT usage includes render target");
-  check(!hasWmtUsage(dxmt9::convert::toTextureUsage(rtDesc),
+        "render target Metal usage includes render target");
+  check(!hasMtlUsage(dxmt9::convert::toTextureUsage(rtDesc),
                      dxmt9::metal_base::TextureUsage::ShaderRead),
         "standalone MSAA render target omits shader read to preserve Apple Silicon FBC");
   auto nonMsaaRtDesc = rtDesc;
   nonMsaaRtDesc.multiSampleType = MultiSampleType::None;
-  check(hasWmtUsage(dxmt9::convert::toTextureUsage(nonMsaaRtDesc),
+  check(hasMtlUsage(dxmt9::convert::toTextureUsage(nonMsaaRtDesc),
                     dxmt9::metal_base::TextureUsage::ShaderRead),
-        "non-MSAA render target WMT usage includes shader read");
+        "non-MSAA render target Metal usage includes shader read");
   checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits()),
           dxmt9::metal_base::PixelFormat::RGBA8Unorm, "render target Metal pixel format");
   checkEq(dxmt9::convert::toPixelFormat(rtDesc.format, defaultLimits(), true),
@@ -1047,10 +1047,10 @@ void testIntzDepthSampleableFormatMapping() {
   TextureDesc desc{};
   desc.format = Format::INTZ;
   desc.usage = UsageDepthStencil;
-  const auto wmtUsage = dxmt9::convert::toTextureUsage(desc);
-  check(hasWmtUsage(wmtUsage, dxmt9::metal_base::TextureUsage::ShaderRead),
+  const auto mtlUsage = dxmt9::convert::toTextureUsage(desc);
+  check(hasMtlUsage(mtlUsage, dxmt9::metal_base::TextureUsage::ShaderRead),
         "INTZ texture usage includes ShaderRead");
-  check(hasWmtUsage(wmtUsage, dxmt9::metal_base::TextureUsage::RenderTarget),
+  check(hasMtlUsage(mtlUsage, dxmt9::metal_base::TextureUsage::RenderTarget),
         "INTZ texture usage includes RenderTarget");
 }
 

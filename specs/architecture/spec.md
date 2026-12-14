@@ -345,7 +345,7 @@ targets, PE ABI/codegen audits (`scripts/check/audit_d3d9_pe_abi_codegen.py`),
 style audits (`scripts/check/audit_code_style.py`), and TLA+ checks stay green
 at every step (`R-ARCH-9.6`):
 
-1. Remove upward includes from `src/util/` (`unixcall_marshal.hpp` to the
+1. Remove upward includes from `src/util/` (`util_unixcall_marshal.hpp` to the
    winemetal bridge; `util_bmp.hpp` and `util_hash.cpp` decoupled from
    `include/dxmt9/core.hpp`).
 2. Extract pure-C++ shader compilation into `src/dxmt9/shader/` and isolate it

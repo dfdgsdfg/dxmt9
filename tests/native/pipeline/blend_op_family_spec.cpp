@@ -4,7 +4,7 @@
 //
 // The W site lives in `dxmt9_pipeline_cache.cpp::makeBlendAttachmentKeys`
 // (descriptor build) + `dxmt9_format_convert.cpp::toBlendOperation`
-// (D3D9 BlendOp → WMT enum). The flat blend-attachment key is hashed
+// (D3D9 BlendOp → Metal enum). The flat blend-attachment key is hashed
 // into the pipeline-cache key (see `ShaderVariantKeyHash`), so divergent
 // blend ops/factors land in distinct cache entries — the per-RT key
 // derivation covered here is what guarantees that.
@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 
+#include "core_state_fixture.hpp"
 #include "dxmt9/core.hpp"
 #include "metal_base/dxmt9_format_convert.hpp"
 #include "pipeline/dxmt9_pipeline_cache.hpp"
@@ -137,8 +138,8 @@ void testSeparateAlphaGateHonored() {
           "alpha destination factor mirrors RGB when separate gate is off");
 }
 
-void testBlendOpWmtMapping() {
-  // Every D3D9 BlendOp must round-trip to its WMT enum equivalent.
+void testBlendOpMetalMapping() {
+  // Every D3D9 BlendOp must round-trip to its Metal enum equivalent.
   // Out-of-range values fall back to Add (mirrors the existing
   // fall-through in `toBlendOperation`).
   checkEq(static_cast<int>(dxmt9::convert::toBlendOperation(static_cast<u32>(BlendOp::Add))),
@@ -210,7 +211,7 @@ int main() {
     testBlendOpSubtractAppliesToRgb();
     testSeparateAlphaLaneFullyOverrides();
     testSeparateAlphaGateHonored();
-    testBlendOpWmtMapping();
+    testBlendOpMetalMapping();
     testPipelineKeyDifferentiatesBlendOps();
     testShaderSourceDebugEnvDefaultMatchesDefaultVsOutTrim();
   } catch (const TestFailure& failure) {

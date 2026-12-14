@@ -355,7 +355,7 @@ void testEncodePresentRejectsSourceWithoutTexture() {
   check(static_cast<bool>(source), "textureless source surface allocated");
   auto* sourceRecord = resourcePool.findSurface(source.value);
   check(sourceRecord != nullptr, "textureless source surface record");
-  check(!sourceRecord->texture, "null WMT device creates no source texture");
+  check(!sourceRecord->texture, "null Metal device creates no source texture");
 
   dxmt9::metal4::Metal4ActiveRecording rec{};
   dxmt9::Presenter::Metal4PresentOutput presentOut{};

@@ -76,7 +76,6 @@ enum class ResourceOptions : std::uint64_t {
   CpuCacheModeDefaultCache = 0,
   CpuCacheModeWriteCombined = 1,
   StorageModeShared = 0,
-  StorageModeManaged = 16,
   StorageModePrivate = 32,
   StorageModeMemoryless = 48,
   HazardTrackingModeDefault = 0,
@@ -89,7 +88,6 @@ struct EnableBitmaskOperators<ResourceOptions> : std::true_type {};
 
 enum class StorageMode : std::uint32_t {
   Shared = 0,
-  Managed = 1,
   Private = 2,
   Memoryless = 3,
 };

@@ -26,6 +26,7 @@
 #include <string_view>
 #include <utility>
 
+#include "core_state_fixture.hpp"
 #include "dxmt9/core.hpp"
 #include "shader/dxmt9_draw_shader.hpp"
 #include "shader/dxmt9_ffp_ir_lower.hpp"
@@ -257,10 +258,8 @@ void testDisableColorOpTerminatesHigherStages() {
         dxmt9::drawshader::activeFragmentTextureMaskForShader(ctx.pixelShader, 0x7u);
     check(texMask == 0x1u, "activeFragmentTextureMaskForShader masks off stage 1 and 2");
 
-    const auto vsOut =
-        dxmt9::drawshader::resolveFfpPixelVaryingLiveness(key, 0x7u, false, false);
-    check(vsOut.texcoordMask == 0x1u,
-          "resolveFfpPixelVaryingLiveness keeps only stage 0 texcoord");
+    const auto vsOut = dxmt9::drawshader::resolveFfpPixelVaryingLiveness(key, 0x7u, false, false);
+    check(vsOut.texcoordMask == 0x1u, "resolveFfpPixelVaryingLiveness keeps only stage 0 texcoord");
   }
 
   // Stage 0 D3DTSS_COLOROP = D3DTOP_DISABLE disables all stages even if ALPHAOP

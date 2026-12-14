@@ -448,8 +448,8 @@ std::vector<std::uint8_t> runRenderAndCopyScenario(Fixture& f) {
 void testSuite2Metal4VsMetal3Oracle() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
   check(dev != nil, "Metal device");
-  const dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
-  const bool supported = metal4::metal4SupportedOnDevice(wmtDev);
+  const dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>(dev)};
+  const bool supported = metal4::metal4SupportedOnDevice(mtlDev);
 
   if (!supported) {
     std::printf("SKIP: wave6-suite2-metal4-oracle (MTLGPUFamilyMetal4 unsupported on host)\n");
@@ -483,8 +483,8 @@ void testSuite2Metal4VsMetal3Oracle() {
 // Suite 3: 20-CB sequential allocator recycling & single-queue sync stress.
 void testSuite3AllocatorRecyclingStress() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  const dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
-  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+  const dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>(dev)};
+  if (!metal4::metal4SupportedOnDevice(mtlDev)) {
     std::printf("SKIP: wave6-suite3-allocator-recycling (Metal 4 unsupported)\n");
     return;
   }
@@ -527,14 +527,14 @@ void testSuite3AllocatorRecyclingStress() {
 // Suite 4: Offscreen Present Metal 4 path verification.
 void testSuite4OffscreenPresentMetal4() {
   id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
-  const dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev)};
-  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+  const dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>(dev)};
+  if (!metal4::metal4SupportedOnDevice(mtlDev)) {
     std::printf("SKIP: wave6-suite4-offscreen-present-metal4 (Metal 4 unsupported)\n");
     return;
   }
 
   core::BackendLimits limits{};
-  CommandQueue queue(wmtDev, limits);
+  CommandQueue queue(mtlDev, limits);
   check(queue.started() && queue.metal4() != nullptr, "Metal 4 CommandQueue started");
 
   // Create source texture (BGRA8Unorm) and destination offscreen output texture
@@ -551,8 +551,8 @@ void testSuite4OffscreenPresentMetal4() {
       dxmt9::metal_base::TextureUsage::ShaderRead | dxmt9::metal_base::TextureUsage::RenderTarget);
   texInfo.options = dxmt9::metal_base::ResourceOptions::StorageModeShared;
 
-  auto srcTex = metal_direct::newTextureDirect(wmtDev, texInfo);
-  auto dstTex = metal_direct::newTextureDirect(wmtDev, texInfo);
+  auto srcTex = metal_direct::newTextureDirect(mtlDev, texInfo);
+  auto dstTex = metal_direct::newTextureDirect(mtlDev, texInfo);
   check(srcTex && dstTex, "present textures created");
   queue.residencySet().addAllocation(srcTex.handle);
   queue.residencySet().addAllocation(dstTex.handle);
@@ -569,7 +569,7 @@ void testSuite4OffscreenPresentMetal4() {
 
   auto output = std::make_shared<OffscreenPresentOutput>(
       dxmt9::metal_base::MtlTextureRef{dstTex.handle}, kSize, kSize);
-  Presenter presenter(wmtDev, output, nullptr);
+  Presenter presenter(mtlDev, output, nullptr);
 
   auto rec = queue.metal4()->beginCommandBuffer();
   check(rec.valid(), "Metal 4 recording begun");
@@ -652,14 +652,14 @@ void testSuite6AllocatorWaitNoAbBaDeadlock() {
   if (!dev) {
     return;
   }
-  dxmt9::metal_base::MtlDeviceRef wmtDev{
+  dxmt9::metal_base::MtlDeviceRef mtlDev{
       static_cast<obj_handle_t>(reinterpret_cast<std::uintptr_t>((__bridge void*)dev.get()))};
-  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+  if (!metal4::metal4SupportedOnDevice(mtlDev)) {
     return;
   }
   ResidencySetTracker residency;
-  residency.init(wmtDev);
-  auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+  residency.init(mtlDev);
+  auto m4 = metal4::Metal4Context::create(mtlDev, &residency);
   check(m4 != nullptr, "Metal4Context::create failed in Suite 6");
 
   // Simulate Initializer::flushToWait holding queue_->mutex_ while calling
@@ -705,15 +705,15 @@ void testSuite7ResidencySetDeferredRetirement() {
     std::printf("SKIP: wave6-suite7 (no Metal device)\n");
     return;
   }
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev.get())};
-  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev.get())};
+  if (!metal4::metal4SupportedOnDevice(mtlDev)) {
     std::printf("SKIP: wave6-suite7 (Metal 4 unsupported)\n");
     return;
   }
   if (@available(macOS 26.0, *)) {
     ResidencySetTracker residency;
-    residency.init(wmtDev);
-    auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+    residency.init(mtlDev);
+    auto m4 = metal4::Metal4Context::create(mtlDev, &residency);
     check(m4 != nullptr, "Metal4Context::create failed in Suite 7");
 
     constexpr std::size_t kBytes = 4096u;
@@ -807,9 +807,9 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
     std::printf("SKIP: wave6-suite8 (no Metal device)\n");
     return;
   }
-  const dxmt9::metal_base::MtlDeviceRef wmtDev{
+  const dxmt9::metal_base::MtlDeviceRef mtlDev{
       reinterpret_cast<obj_handle_t>((__bridge void*)dev.get())};
-  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+  if (!metal4::metal4SupportedOnDevice(mtlDev)) {
     std::printf("SKIP: wave6-suite8 (Metal 4 unsupported)\n");
     return;
   }
@@ -825,7 +825,7 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
 
   std::thread flusher([&]() {
     for (int i = 0; i < 12 && !stop.load(std::memory_order_acquire); ++i) {
-      if (metal_async::serializeMetal4Archive(wmtDev, archivePath, false)) {
+      if (metal_async::serializeMetal4Archive(mtlDev, archivePath, false)) {
         flushesOk.fetch_add(1u, std::memory_order_relaxed);
       }
     }
@@ -845,7 +845,7 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
                                 "fragment float4 dxmt9_s8_fs_" +
                                 std::to_string(id) + "() { return float4(" +
                                 std::to_string(0.001f * (id + 1)) + "f, 0.0f, 0.0f, 1.0f); }\n";
-        auto lib = metal_async::compileLibrarySync(wmtDev, src);
+        auto lib = metal_async::compileLibrarySync(mtlDev, src);
         check(static_cast<bool>(lib), "Suite 8 compileLibrarySync failed");
 
         metal_async::Metal4RenderStageFunctions stages{};
@@ -861,7 +861,7 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
         info.raster_sample_count = 1u;
 
         bool archiveHit = false;
-        auto pso = metal_async::compileRenderPipelineSync(wmtDev, stages, info, {}, archiveHit);
+        auto pso = metal_async::compileRenderPipelineSync(mtlDev, stages, info, {}, archiveHit);
         check(static_cast<bool>(pso), "Suite 8 compileRenderPipelineSync failed");
         compiledCount.fetch_add(1u, std::memory_order_relaxed);
       }
@@ -875,7 +875,7 @@ void testSuite8SerializerFlushConcurrentCompileSafety() {
   flusher.join();
 
   // Final deterministic flush after all compiles settle.
-  const auto finalRes = metal_async::serializeMetal4Archive(wmtDev, archivePath, false);
+  const auto finalRes = metal_async::serializeMetal4Archive(mtlDev, archivePath, false);
   if (!finalRes) {
     std::fprintf(stderr, "Suite 8 final serializeMetal4Archive err: %s (flushesOk=%u)\n",
                  finalRes.error().c_str(), flushesOk.load(std::memory_order_relaxed));
@@ -895,8 +895,8 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
     std::printf("SKIP: wave6-suite9 (no Metal device)\n");
     return;
   }
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev.get())};
-  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>((__bridge void*)dev.get())};
+  if (!metal4::metal4SupportedOnDevice(mtlDev)) {
     std::printf("SKIP: wave6-suite9 (Metal 4 unsupported)\n");
     return;
   }
@@ -904,9 +904,9 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
   // 1) GPU MTLLoadActionClear zero-init + Fragment->Blit ordered upload on 2-mip RT texture!
   {
     core::BackendLimits limits{};
-    CommandQueue queue(wmtDev, limits);
+    CommandQueue queue(mtlDev, limits);
     auto& pool = queue.pool();
-    resources::Initializer init(queue, pool, dxmt9::metal_base::MtlDeviceHandle(wmtDev));
+    resources::Initializer init(queue, pool, dxmt9::metal_base::MtlDeviceHandle(mtlDev));
 
     core::TextureDesc desc{};
     desc.type = core::TextureType::TwoD;
@@ -916,7 +916,7 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
     desc.pool = core::Pool::Default;
     desc.usage = core::UsageRenderTarget;
     desc.format = core::Format::A8R8G8B8;
-    const auto texH = pool.createTexture(wmtDev, limits, desc);
+    const auto texH = pool.createTexture(mtlDev, limits, desc);
     check(bool(texH), "Suite 9 createTexture failed");
     auto* rec = pool.findTexture(texH.value);
     check(rec != nullptr && bool(rec->texture), "Suite 9 texture backing missing");
@@ -943,7 +943,7 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
       std::vector<std::uint8_t> out(dim * dim * 4u, 0xffu);
       void* readPtr = nullptr;
       auto readBuf = metal_direct::newBufferDirect(
-          wmtDev, out.size(), MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+          mtlDev, out.size(), MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
           &readPtr);
       check(bool(readBuf) && readPtr != nullptr, "Suite 9 readback buffer alloc failed");
       ScopedResidencyPin pin(&queue.residencySet());
@@ -986,7 +986,7 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
   // 2) Concurrent static + transient ResidencySetTracker split-lock stress + ScopedResidencyPin >8!
   {
     ResidencySetTracker residency;
-    residency.init(wmtDev);
+    residency.init(mtlDev);
     std::vector<dxmt9::metal_direct::ScopedObjC<id<MTLBuffer>>> staticBufs;
     std::vector<dxmt9::metal_direct::ScopedObjC<id<MTLBuffer>>> transBufs;
     for (int i = 0; i < 12; ++i) {
@@ -1037,8 +1037,8 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
   // 3) 72-CB burst (>64 pooled feedback slots) POD CommitCompletionCallback stress!
   {
     ResidencySetTracker residency;
-    residency.init(wmtDev);
-    auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+    residency.init(mtlDev);
+    auto m4 = metal4::Metal4Context::create(mtlDev, &residency);
     check(m4 != nullptr, "Suite 9 Metal4Context::create failed");
     std::atomic<std::uint32_t> doneCount{0u};
     const auto onPodDone = [](void* ud, bool ok, double, double) noexcept {
@@ -1075,8 +1075,8 @@ void testSuite9GpuZeroInitClearResidencySplitAndCompletionPool() {
 void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
   auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
   check(static_cast<bool>(dev), "MTLCreateSystemDefaultDevice returned nil");
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev.get())};
-  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>(dev.get())};
+  if (!metal4::metal4SupportedOnDevice(mtlDev)) {
     return;
   }
 
@@ -1084,20 +1084,20 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
   {
     resources::Pool pool;
     ResidencySetTracker residency;
-    residency.init(wmtDev);
+    residency.init(mtlDev);
     pool.setResidencySet(&residency);
-    pool.heapManager().init(wmtDev, &residency);
+    pool.heapManager().init(mtlDev, &residency);
 
     core::BufferDesc managedDesc{};
     managedDesc.size = 24576u;  // > 16 KiB: direct 16 KiB page-aligned UMA (32 KiB)
     managedDesc.pool = core::Pool::Managed;
     managedDesc.usage = 0u;
-    const auto h = pool.createBuffer(wmtDev, managedDesc);
+    const auto h = pool.createBuffer(mtlDev, managedDesc);
     check(static_cast<bool>(h), "Suite 10 createBuffer(Managed) failed");
 
     // 1a) Idle in-place write (rotated == false, page-aligned for WoW64 remap).
     resources::DirectManagedUmaLockResult r0{};
-    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, managedDesc.size,
+    check(pool.acquireDirectManagedUmaLock(mtlDev, h.value, 0u, managedDesc.size,
                                            /*readOnly=*/false, /*completedSeqId=*/0u, r0),
           "Suite 10 idle managed UMA lock failed");
     check(r0.ok && r0.contents != nullptr && !r0.rotated,
@@ -1118,7 +1118,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     pool.markBufferSnapshotUse(h, snap0, /*seqId=*/5u);
 
     resources::DirectManagedUmaLockResult r1{};
-    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 2048u, 4096u,
+    check(pool.acquireDirectManagedUmaLock(mtlDev, h.value, 2048u, 4096u,
                                            /*readOnly=*/false, /*completedSeqId=*/2u, r1),
           "Suite 10 busy partial managed UMA lock failed");
     check(r1.ok && r1.rotated && r1.contents != nullptr && r1.metalHandle != r0.metalHandle,
@@ -1140,7 +1140,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     snap1.byteSize = managedDesc.size;
     pool.markBufferSnapshotUse(h, snap1, /*seqId=*/6u);
     resources::DirectManagedUmaLockResult rRo{};
-    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, managedDesc.size,
+    check(pool.acquireDirectManagedUmaLock(mtlDev, h.value, 0u, managedDesc.size,
                                            /*readOnly=*/true, /*completedSeqId=*/2u, rRo),
           "Suite 10 readonly managed UMA lock failed");
     check(rRo.ok && !rRo.rotated && rRo.metalHandle == r1.metalHandle,
@@ -1153,7 +1153,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     dynDesc.size = 4096u;
     dynDesc.pool = core::Pool::Default;
     dynDesc.usage = core::UsageDynamic | core::UsageWriteOnly;
-    const auto dh = pool.createBuffer(wmtDev, dynDesc);
+    const auto dh = pool.createBuffer(mtlDev, dynDesc);
     check(static_cast<bool>(dh), "Suite 10 createBuffer(Dynamic) failed");
     resources::BufferHandleCache cache{};
     auto* cachedBefore = pool.findBuffer(dh.value, cache);
@@ -1161,7 +1161,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     const std::uint64_t epochBefore = cache.observedEpoch;
     std::array<std::uint8_t, 64> patch{};
     patch.fill(0xABu);
-    check(pool.uploadBufferDataRange(wmtDev, dh.value, 128u, patch.data(), patch.size(), 0u),
+    check(pool.uploadBufferDataRange(mtlDev, dh.value, 128u, patch.data(), patch.size(), 0u),
           "Suite 10 NOOVERWRITE uploadBufferDataRange failed");
     auto* cachedAfter = pool.findBuffer(dh.value, cache);
     check(cachedAfter == cachedBefore && cache.observedEpoch == epochBefore,
@@ -1221,9 +1221,9 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
   // 3) Multi-threaded HeapManager alloc/release/retire + FlatEntryTable ResidencySetTracker stress.
   {
     ResidencySetTracker residency;
-    residency.init(wmtDev);
+    residency.init(mtlDev);
     resources::HeapManager hm;
-    hm.init(wmtDev, &residency);
+    hm.init(mtlDev, &residency);
 
     std::atomic<bool> stopRetire{false};
     std::atomic<std::uint64_t> retiredSeq{0u};
@@ -1269,16 +1269,16 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
 void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
   auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
   check(static_cast<bool>(dev), "MTLCreateSystemDefaultDevice returned nil");
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev.get())};
-  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>(dev.get())};
+  if (!metal4::metal4SupportedOnDevice(mtlDev)) {
     return;
   }
 
   // 1) 128-CB burst (> 64 pooled feedbackCommitOptions_).
   {
     ResidencySetTracker residency;
-    residency.init(wmtDev);
-    auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+    residency.init(mtlDev);
+    auto m4 = metal4::Metal4Context::create(mtlDev, &residency);
     check(m4 != nullptr, "Suite 11 Metal4Context::create failed");
     std::atomic<std::uint32_t> doneCount{0u};
     const auto onPodDone = [](void* ud, bool ok, double, double) noexcept {
@@ -1305,19 +1305,19 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
   {
     resources::Pool pool;
     ResidencySetTracker residency;
-    residency.init(wmtDev);
+    residency.init(mtlDev);
     pool.setResidencySet(&residency);
-    pool.heapManager().init(wmtDev, &residency);
+    pool.heapManager().init(mtlDev, &residency);
 
     core::BufferDesc tinyDesc{};
     tinyDesc.size = 128u;
     tinyDesc.pool = core::Pool::Managed;
     tinyDesc.usage = 0u;
-    const auto h = pool.createBuffer(wmtDev, tinyDesc);
+    const auto h = pool.createBuffer(mtlDev, tinyDesc);
     check(static_cast<bool>(h), "Suite 11 createBuffer(128B Managed) failed");
 
     resources::DirectManagedUmaLockResult r0{};
-    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, tinyDesc.size,
+    check(pool.acquireDirectManagedUmaLock(mtlDev, h.value, 0u, tinyDesc.size,
                                            /*readOnly=*/false, /*completedSeqId=*/0u, r0),
           "Suite 11 tiny managed UMA lock failed");
     check(r0.ok && r0.contents != nullptr && !r0.rotated,
@@ -1335,7 +1335,7 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
     pool.markBufferSnapshotUse(h, snap0, /*seqId=*/10u);
 
     resources::DirectManagedUmaLockResult r1{};
-    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 64u, 64u,
+    check(pool.acquireDirectManagedUmaLock(mtlDev, h.value, 64u, 64u,
                                            /*readOnly=*/false, /*completedSeqId=*/2u, r1),
           "Suite 11 busy tiny managed UMA rotate failed");
     check(r1.ok && r1.rotated && r1.metalHandle != r0.metalHandle && r1.contents != nullptr &&
@@ -1470,8 +1470,8 @@ void testSuite12TrackCMemoryAndPassClosure() {
 
   auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
   check(static_cast<bool>(dev), "MTLCreateSystemDefaultDevice returned nil");
-  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev.get())};
-  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+  dxmt9::metal_base::MtlDeviceRef mtlDev{reinterpret_cast<obj_handle_t>(dev.get())};
+  if (!metal4::metal4SupportedOnDevice(mtlDev)) {
     return;
   }
 
@@ -1481,9 +1481,9 @@ void testSuite12TrackCMemoryAndPassClosure() {
   {
     resources::Pool pool;
     ResidencySetTracker residency;
-    residency.init(wmtDev);
+    residency.init(mtlDev);
     pool.setResidencySet(&residency);
-    pool.heapManager().init(wmtDev, &residency);
+    pool.heapManager().init(mtlDev, &residency);
 
     check(pool.heapManager().earliestEmptyHeapSeqForTest() ==
               std::numeric_limits<std::uint64_t>::max(),
@@ -1493,7 +1493,7 @@ void testSuite12TrackCMemoryAndPassClosure() {
     smallManaged.size = 4096u;
     smallManaged.pool = core::Pool::Managed;
     smallManaged.usage = 0u;
-    const auto h = pool.createBuffer(wmtDev, smallManaged);
+    const auto h = pool.createBuffer(mtlDev, smallManaged);
     check(static_cast<bool>(h), "Suite 12 small MANAGED createBuffer failed");
     const auto* rec = pool.findBuffer(h.value);
     check(rec != nullptr && rec->isHeapBacked && rec->heap.handle != 0u,
@@ -1506,7 +1506,7 @@ void testSuite12TrackCMemoryAndPassClosure() {
 
     // Idle write -> zero-copy UMA directly into heap suballocation.
     resources::DirectManagedUmaLockResult r0{};
-    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, smallManaged.size, false, 0u, r0),
+    check(pool.acquireDirectManagedUmaLock(mtlDev, h.value, 0u, smallManaged.size, false, 0u, r0),
           "Suite 12 small heap MANAGED idle lock failed");
     check(r0.ok && r0.contents != nullptr && !r0.rotated && r0.allocatedBytes == 4096u,
           "Suite 12 small heap MANAGED buffer must not round up to 16 KiB");
@@ -1518,7 +1518,7 @@ void testSuite12TrackCMemoryAndPassClosure() {
     snap0.byteSize = smallManaged.size;
     pool.markBufferSnapshotUse(h, snap0, /*seqId=*/10u);
     resources::DirectManagedUmaLockResult r1{};
-    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, smallManaged.size, false, 5u, r1),
+    check(pool.acquireDirectManagedUmaLock(mtlDev, h.value, 0u, smallManaged.size, false, 5u, r1),
           "Suite 12 small heap MANAGED busy rotate failed");
     check(r1.ok && r1.rotated && r1.metalHandle != r0.metalHandle,
           "Suite 12 busy rotate must allocate distinct heap suballocation");
@@ -1552,7 +1552,7 @@ void testSuite12TrackCMemoryAndPassClosure() {
     auto destroyedFlag = std::make_shared<std::atomic<bool>>(false);
     {
       core::BackendLimits limits{};
-      CommandQueue q(metal_base::MtlDeviceHandle(wmtDev), limits);
+      CommandQueue q(metal_base::MtlDeviceHandle(mtlDev), limits);
       auto ringGuard = std::shared_ptr<void>(new int(1), [destroyedFlag](void* p) noexcept {
         delete static_cast<int*>(p);
         destroyedFlag->store(true, std::memory_order_release);
@@ -1570,16 +1570,16 @@ void testSuite12TrackCMemoryAndPassClosure() {
       d2d1.format = core::Format::A8R8G8B8;
       d2d1.pool = core::Pool::Default;
       d2d1.usage = core::UsageRenderTarget;
-      const auto h2d1 = q.pool().createTexture(wmtDev, limits, d2d1);
+      const auto h2d1 = q.pool().createTexture(mtlDev, limits, d2d1);
 
       core::TextureDesc d2d3 = d2d1;
       d2d3.levels = 3u;
-      const auto h2d3 = q.pool().createTexture(wmtDev, limits, d2d3);
+      const auto h2d3 = q.pool().createTexture(mtlDev, limits, d2d3);
 
       core::TextureDesc dCube = d2d1;
       dCube.type = core::TextureType::Cube;
       dCube.levels = 1u;
-      const auto hCube = q.pool().createTexture(wmtDev, limits, dCube);
+      const auto hCube = q.pool().createTexture(mtlDev, limits, dCube);
       check(bool(h2d1) && bool(h2d3) && bool(hCube), "Suite 12 RT texture creation failed");
 
       q.initializeTextureZero(h2d1);
@@ -1607,7 +1607,7 @@ void testSuite12TrackCMemoryAndPassClosure() {
         const std::size_t nbytes = std::size_t(dim) * dim * 4u;
         void* srcPtr = nullptr;
         auto srcBuf = metal_direct::newBufferDirect(
-            wmtDev, nbytes, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+            mtlDev, nbytes, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
             &srcPtr);
         check(bool(srcBuf) && srcPtr != nullptr, "Suite 12 seed buffer alloc failed");
         std::memset(srcPtr, fill, nbytes);
@@ -1642,7 +1642,7 @@ void testSuite12TrackCMemoryAndPassClosure() {
         std::vector<std::uint8_t> out(std::size_t(dim) * dim * 4u, 0xFFu);
         void* readPtr = nullptr;
         auto readBuf = metal_direct::newBufferDirect(
-            wmtDev, out.size(),
+            mtlDev, out.size(),
             MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &readPtr);
         check(bool(readBuf) && readPtr != nullptr, "Suite 12 readback buffer alloc failed");
         ScopedResidencyPin pin(&q.residencySet());
@@ -1860,14 +1860,14 @@ void testSuite13ManagedCoalesceBatchCommitBarriersAndTimestamps() {
   }
 
   // --- 13b & 13c & 13e: Pooled MTL4CommitOptions (128x), Multi-CB count:3, CounterHeap ---
-  id<MTLDevice> mtlDev = MTLCreateSystemDefaultDevice();
-  if (mtlDev) {
-    dxmt9::metal_base::MtlDeviceRef wmtDev =
-        dxmt9::metal_base::MtlDeviceRef::fromPtr((__bridge void*)mtlDev);
-    if (metal4::metal4SupportedOnDevice(wmtDev)) {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  if (dev) {
+    dxmt9::metal_base::MtlDeviceRef mtlDev =
+        dxmt9::metal_base::MtlDeviceRef::fromPtr((__bridge void*)dev);
+    if (metal4::metal4SupportedOnDevice(mtlDev)) {
       ResidencySetTracker residency;
-      residency.init(wmtDev);
-      auto m4 = metal4::Metal4Context::create(wmtDev, &residency);
+      residency.init(mtlDev);
+      auto m4 = metal4::Metal4Context::create(mtlDev, &residency);
       check(m4 != nullptr, "Suite 13 Metal4Context::create");
 
       // 13b: 128 commits reusing pooled MTL4CommitOptions -> exact 1:1 callback firing.
@@ -1909,13 +1909,13 @@ void testSuite13ManagedCoalesceBatchCommitBarriersAndTimestamps() {
         void* pB = nullptr;
         void* pC = nullptr;
         auto bufA = metal_direct::newBufferDirect(
-            wmtDev, kCopyBytes,
+            mtlDev, kCopyBytes,
             MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &pA);
         auto bufB = metal_direct::newBufferDirect(
-            wmtDev, kCopyBytes,
+            mtlDev, kCopyBytes,
             MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &pB);
         auto bufC = metal_direct::newBufferDirect(
-            wmtDev, kCopyBytes,
+            mtlDev, kCopyBytes,
             MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &pC);
         check(bufA && bufB && bufC && pA && pB && pC, "Suite 13c buffers");
         std::array<std::uint8_t, kCopyBytes> pattern{};
@@ -1997,17 +1997,17 @@ void testSuite13ManagedCoalesceBatchCommitBarriersAndTimestamps() {
           hDesc.get().type = MTL4CounterHeapTypeTimestamp;
           hDesc.get().count = 16u;
           NSError* err = nil;
-          auto heap = metal_direct::adoptObjC([mtlDev newCounterHeapWithDescriptor:hDesc.get()
-                                                                             error:&err]);
+          auto heap = metal_direct::adoptObjC([dev newCounterHeapWithDescriptor:hDesc.get()
+                                                                          error:&err]);
           check(heap && err == nil, "Suite 13e MTL4CounterHeap creation");
 
           void* pSrc = nullptr;
           void* pDst = nullptr;
           auto bSrc = metal_direct::newBufferDirect(
-              wmtDev, 16384u, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+              mtlDev, 16384u, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
               &pSrc);
           auto bDst = metal_direct::newBufferDirect(
-              wmtDev, 16384u, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+              mtlDev, 16384u, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
               &pDst);
           ScopedResidencyPin pin(&residency);
           pin.pin(bSrc.handle);
@@ -2101,11 +2101,11 @@ void testSuite13ManagedCoalesceBatchCommitBarriersAndTimestamps() {
 //           Initializer Flush, and TimestampResult Ring Recycling
 // ============================================================================
 void testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing() {
-  id<MTLDevice> mtlDev = MTLCreateSystemDefaultDevice();
-  if (mtlDev) {
-    dxmt9::metal_base::MtlDeviceRef wmtDev =
-        dxmt9::metal_base::MtlDeviceRef::fromPtr((__bridge void*)mtlDev);
-    if (metal4::metal4SupportedOnDevice(wmtDev)) {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  if (dev) {
+    dxmt9::metal_base::MtlDeviceRef mtlDev =
+        dxmt9::metal_base::MtlDeviceRef::fromPtr((__bridge void*)dev);
+    if (metal4::metal4SupportedOnDevice(mtlDev)) {
       Fixture fx(/*enableMetal4=*/true);
       auto& q = fx.upper()->queue();
       check(q.metal4() != nullptr, "Suite 14 Metal 4 CommandQueue");
@@ -2117,7 +2117,7 @@ void testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing() {
         bd.size = 4096u;
         bd.pool = core::Pool::Default;
         bd.usage = core::UsageDynamic | core::UsageWriteOnly;
-        const auto bh = q.pool().createBuffer(wmtDev, bd);
+        const auto bh = q.pool().createBuffer(mtlDev, bd);
         check(bool(bh), "Suite 14a dynamic buffer creation");
 
         const auto epochBefore = q.pool().bufferArenaEpoch();
@@ -2127,7 +2127,7 @@ void testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing() {
 
         std::array<std::uint8_t, 64> payload{};
         payload.fill(0x5Cu);
-        check(q.pool().uploadBufferDataRange(wmtDev, bh.value, 128u, payload.data(), payload.size(),
+        check(q.pool().uploadBufferDataRange(mtlDev, bh.value, 128u, payload.data(), payload.size(),
                                              0u),
               "Suite 14a uploadBufferDataRange");
         check(q.pool().bufferArenaEpoch() == epochBefore,
@@ -2144,7 +2144,7 @@ void testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing() {
         std::vector<direct_wire::DirectBufferUploadCopy> copies;
         std::uint64_t offloadBytes = 0u;
         check(q.pool().prepareOffloadedBufferDataRanges(
-                  wmtDev, std::span<const core::BufferRangeUploadSpec>(&spec, 1u), payload.data(),
+                  mtlDev, std::span<const core::BufferRangeUploadSpec>(&spec, 1u), payload.data(),
                   payload.size(), 0u, copies, offloadBytes, nullptr, 0u),
               "Suite 14a pure NOOVERWRITE prepareOffloadedBufferDataRanges");
         check(q.pool().bufferArenaEpoch() == epochBefore,
@@ -2157,7 +2157,7 @@ void testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing() {
         // Now verify DISCARD DOES rotate & bump bufferArenaEpoch().
         spec.flags = 1u;  // DISCARD
         check(q.pool().prepareOffloadedBufferDataRanges(
-                  wmtDev, std::span<const core::BufferRangeUploadSpec>(&spec, 1u), payload.data(),
+                  mtlDev, std::span<const core::BufferRangeUploadSpec>(&spec, 1u), payload.data(),
                   payload.size(), 0u, copies, offloadBytes, nullptr, 0u),
               "Suite 14a DISCARD prepareOffloadedBufferDataRanges");
         check(q.pool().bufferArenaEpoch() > epochBefore,
@@ -2176,7 +2176,7 @@ void testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing() {
         td.format = core::Format::A8R8G8B8;
         td.pool = core::Pool::Default;
         td.usage = core::UsageRenderTarget;
-        const auto th = q.pool().createTexture(wmtDev, q.limits(), td);
+        const auto th = q.pool().createTexture(mtlDev, q.limits(), td);
         check(bool(th), "Suite 14b private RT texture creation");
 
         std::array<std::uint8_t, 8u * 8u * 4u> srcPixels{};
@@ -2184,7 +2184,7 @@ void testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing() {
           srcPixels[i] = static_cast<std::uint8_t>((i * 19u + 7u) & 0xFFu);
         }
         const auto staged = q.pool().stageTextureUploadWithOutcome(
-            wmtDev, th, 0u, 8u, 8u, 1u, 32u, 256u, srcPixels.data(), srcPixels.size(),
+            mtlDev, th, 0u, 8u, 8u, 1u, 32u, 256u, srcPixels.data(), srcPixels.size(),
             /*forceStagingBlit=*/true);
         check(staged.staging.has_value(), "Suite 14b staged result");
         check(bool(staged.staging->stagingBuffer) && !staged.staging->stagingTexture,
@@ -2205,7 +2205,7 @@ void testSuite14NoOverwriteSharedLockUmaTexStagingAndQueryRing() {
         check(trec != nullptr && bool(trec->texture), "Suite 14b findTexture");
         void* rbPtr = nullptr;
         auto rbBuf = metal_direct::newBufferDirect(
-            wmtDev, srcPixels.size(),
+            mtlDev, srcPixels.size(),
             MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &rbPtr);
         check(bool(rbBuf) && rbPtr != nullptr, "Suite 14b readback buffer");
         ScopedResidencyPin pin(&q.residencySet());

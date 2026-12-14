@@ -71,7 +71,7 @@
 #include "d3d9_pe_recorder_fault.hpp"
 #include "d3d9_pe_semantic_recorder_state.hpp"
 #include "d3d9_pe_state_shadow.hpp"
-#include "d3d9_default_state.hpp"
+#include "d3d9_pe_default_state.hpp"
 #include "d3d9_pe_stateblock_transaction.hpp"
 #include "d3d9_pe_swvp_stream_override.hpp"
 #include "d3d9_pe_wire_handle.hpp"

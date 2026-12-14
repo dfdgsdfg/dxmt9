@@ -2,7 +2,7 @@
 
 #include "observation_metadata.hpp"
 #include "dxmt9_trace.hpp"
-#include "diagnostic_report.hpp"
+#include "util_diagnostic_report.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>

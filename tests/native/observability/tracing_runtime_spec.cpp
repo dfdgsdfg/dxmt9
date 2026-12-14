@@ -11,7 +11,7 @@
 #include "perf/dxmt9_queue.hpp"
 #include "perf/dxmt9_query_timeline_observer.hpp"
 #include "device_c_query_drain_observer.hpp"
-#include "diagnostic_file.hpp"
+#include "util_diagnostic_file.hpp"
 #include <CommonCrypto/CommonDigest.h>
 #include <mach/mach_time.h>
 

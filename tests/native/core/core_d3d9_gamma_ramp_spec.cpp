@@ -107,7 +107,7 @@ bool rampsEqual(const GammaRampMirror& a, const GammaRampMirror& b) {
 }
 
 // Pure-value mirror of core::Device::setGammaRamp identity recomputation —
-// avoids constructing a real core::Device (which would need WMT plumbing).
+// avoids constructing a real core::Device (which would need Metal plumbing).
 // The production code in src/d3d9/core/core.cpp does the same comparison.
 bool computeIdentity(const dxmt9::core::GammaRamp& r) {
   for (uint32_t i = 0; i < 256u; ++i) {

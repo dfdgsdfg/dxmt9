@@ -14,7 +14,7 @@
 #include "perf/dxmt9_queue.hpp"
 #include "dxmt9_texture_upload_outcome.hpp"
 #include "config/config.hpp"
-#include "dynamic_symbol.hpp"
+#include "util_dynamic_symbol.hpp"
 #include "log/log.hpp"
 
 #include <algorithm>
