@@ -328,6 +328,16 @@ flowchart TD
 | `src/winemetal/` & `src/winemetal/unix/` | `winemetal_dxmt9.dll` (PE) / `winemetal_dxmt9.so` (Unix) | `src/winemetal/` owns PE bridge & marshalling; `src/winemetal/unix/` owns Wine unixlib dispatch and macOS private API glue | `R-ARCH-9.1`, `R-ARCH-9.4` |
 | `src/win32/` | `d3d9.dll` (PE) | `src/d3d9/pe/`, `include/dxmt9/` | `R-ARCH-9.1` |
 
+### Non-`src/` Top-Level Directory Ownership (`R-ARCH-9.7`)
+
+| Directory | Owns | Allowed Dependencies & Constraints |
+|---|---|---|
+| `tests/` | `native/` (1:1 with `src/` domains + `smoke/`, `support/`), `ephyra/`, `shader_runner/`, `conformance/`, `integration/`, `scripts/`, `fixtures/` | Depends downward on `include/`, `src/`, `benchmarks/` (`dxmt9_benchmarks_inc`); never included by `src/` or `benchmarks/`; zero relative `../` includes; all native `*_spec` and `test_*.py` registered in `tests/**/meson.build` |
+| `benchmarks/` | `dxmt9-bench`, `seeds/`, `seed_loader.*`, `direct_wire_reference.hpp` | Depends downward on `include/`, `src/` internal headers via Meson; exports `dxmt9_benchmarks_inc` to `tests/`; zero `../tests/` reverse includes |
+| `tools/` | Standalone developer probes (`dxmt9_thread_cpu.cpp`, `dump_winemetal_shader.cpp`, `caps_dump.c`) | No test suites and no per-game compatibility shims |
+| `experiments/` | `CATALOGUE.toml`, `apps/` (incl. `tool-*` Win32 helpers), `launchers/`, `shims/`, `analysis/`, `references/` | Invokes `scripts/`; never included via relative `../../../experiments/` paths from `tests/` or `src/` |
+| `scripts/` | `codegen/`, `check/`, `build_apps/`, `run_apps/`, `run_suites/`, `perf/`, `tracing/`, `wine/`, `install/`, `tools/`, plus root `run_python.sh` & `bench_compare.sh` | No `test_*.py` files inside `scripts/` (all script tests live in `tests/scripts/`) |
+
 ### Incremental Migration Order
 
 Directory reorganization proceeds one cohesive domain at a time so Meson
@@ -359,4 +369,4 @@ at every step (`R-ARCH-9.6`):
 | `R-ARCH-5.*`–`6.*` Concurrency & pacing | `SharedCommandRing.tla`, `SharedCommandRingDoorbell.tla`, `SharedUploadRing.tla`, `SharedQueryTable.tla`, `ZeroCopyUmaRingAndRename.tla`, `DenseResourceIdAndSpscQueue.tla`, `Metal4CommandAllocatorAndSync.tla`, `DirectWireEncodeLifecycle.tla`, `ConcurrentProgressSignals.tla`, `PresentFrameLatency.tla`, `ResourceLifetime.tla` (`R-VERIF-2.26`) |
 | `R-ARCH-7.*` Minimal-copy & promotion | Boundary-isolated B1–B3 benchmarks (`docs/research/boundary-benchmarks.md`), deterministic GPU oracles, supervised wild Wine gates |
 | `R-ARCH-8.*` ARM64 / ARM64EC readiness | Cross-arch POD layout/`DXMT9_WINEMETAL_CALL_ABI_HASH` parity checks, preprocessor/intrinsic hygiene checks, TLA+ weak-ordering/doorbell verification, page-size alignment tests, and future ARM64EC + WoW64 FEX runtime smoke (tracked in [`gap.md`](gap.md)) |
-| `R-ARCH-9.*` Source tree boundary & domain layout | Narrow Meson `include_directories` / target ownership, `scripts/check/audit_code_style.py` (`dxmt9-code-style-audit`), follow-on include-graph audit, and domain migration tracking in [`gap.md`](gap.md) |
+| `R-ARCH-9.*` Source tree & non-`src/` boundaries | Narrow Meson `include_directories` / target ownership (`dxmt9_benchmarks_inc`), `scripts/check/audit_code_style.py` (`audit_file`, `audit_src_meson_files`, `audit_test_boundaries`, `audit_test_registration`), and domain migration tracking in [`gap.md`](gap.md) |

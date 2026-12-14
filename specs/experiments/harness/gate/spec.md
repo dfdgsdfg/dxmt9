@@ -41,12 +41,11 @@ instead of CSV columns.
 | `analyze_xcode_replay_variance.py` | 310 | Not a before/after comparator — reads N >= 3 raw Xcode counter exports of the *same* `.gputrace` and reports per-(encoder, metric) coefficient of variation, i.e. this domain's own noise-floor measurement tool. |
 
 `155 + 4374 + 200 + 583 + 2046 + 310 = 7668` total lines across the six
-scripts, matching the sum `wc -l` itself reports for the six paths in
-one invocation. Per R-HARN-GATE-1.1, this is exactly the six scripts
-the parent domain map's `gate` row names (`scripts/tools/compare_*`
-plus `scripts/perf/analyze_xcode_replay_variance.py`); `ls
-scripts/tools/compare_*.py` returns exactly these five `compare_*`
-paths and no others.
+scripts in one invocation. Per R-HARN-GATE-1.1, this is the six scripts
+named by the parent domain map's `gate` row (`scripts/perf/compare_*`
+plus `scripts/perf/analyze_xcode_replay_variance.py`, historically under
+`scripts/tools/`): `ls scripts/perf/compare_*.py` returns these five
+`compare_*` paths.
 
 ---
 
@@ -272,10 +271,10 @@ exists in the script at all).
 
 ### 4.4 The envelope's `validity` field is not consulted anywhere in this domain
 
-`grep -n "os.environ\|getenv" scripts/tools/compare_*.py
+`grep -n "os.environ\|getenv" scripts/perf/compare_*.py
 scripts/perf/analyze_xcode_replay_variance.py` returns no match (§7),
 and a separate check for the envelope field itself —
-`grep -n "\"validity\"\|'validity'\|envelope" scripts/tools/compare_*.py
+`grep -n "\"validity\"\|'validity'\|envelope" scripts/perf/compare_*.py
 scripts/perf/analyze_xcode_replay_variance.py` — also returns no
 match on 2026-07-27. This is consistent with, not contradictory to,
 parent spec.md §5's own statement that "No migration step has been
@@ -325,7 +324,7 @@ domain invokes `analyze_xcode_replay_variance.py`, and no script reads
 its `--summary-output` CSV or its report Markdown before computing a
 `compare_xcode_dxmt_bottlenecks.py`/`compare_3dmark05_perf_counters.py`
 verdict — verified by `grep -rl "replay_variance"
-scripts/tools/compare_*.py`, which returns no match. A human follows
+scripts/perf/compare_*.py`, which returns no match. A human follows
 `agents/rules/debug_xcode_metal.rules.md`'s documented five-step replay
 procedure and judges the CV report by eye before deciding whether to
 trust a small `compare_xcode_dxmt_bottlenecks.py` delta; nothing in

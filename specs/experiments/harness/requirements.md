@@ -28,14 +28,15 @@ should have violated loudly instead of silently.
 ## 1. Scope
 
 **R-HARN-1.1** This spec governs the harness scripts under
-`scripts/tools/`, `scripts/run_apps/`, `scripts/check/`, and
-`scripts/run_suites/` — 86 files at time of writing. The seven-domain
-grouping in `spec.md` §1 (`runner`, `probe`, `replay`, `reduce`,
+`scripts/{perf,tracing,tools}/`, `scripts/run_apps/`, `scripts/check/`, and
+`scripts/run_suites/` (historically flat in `scripts/tools/` — 86 files at
+time of writing). The domain
+grouping in `spec.md` §1 (`runner`, `probe`, `reduce`,
 `join`, `gate`, `audit`) is a **partial partition, not a complete
 one**: mechanically applying that table's own `Owns` column (its
 explicit script names plus its two wildcard rows,
-`scripts/check/*` and `scripts/tools/compare_*`) assigns exactly 41 of
-the 86 files to a domain. The remaining 45 are in scope for this
+`scripts/check/*` and `scripts/perf/compare_*`) assigns only a subset of
+those scripts to a domain. The remaining files are in scope for this
 requirement but owned by no domain today. Of those 45,
 `reduce`-domain's own `spec.md` §2.4 names 11 by name while explicitly
 declining to assign them a domain; 5 more are named individually in a

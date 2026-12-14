@@ -824,78 +824,63 @@ Target layout:
 ```text
 tests/
 ├── native/
-│   ├── smoke/
-│   │   └── smoke.cpp
-│   ├── core/
-│   │   ├── core_spec.cpp
-│   │   └── state_draw_transform_spec.cpp
-│   ├── shader/
-│   │   └── shader_transform_spec.cpp
-│   ├── backend/
-│   │   ├── backend_key_descriptor_spec.cpp
-│   │   ├── backend_pipeline_key_spec.cpp
-│   │   └── resource_hazard_spec.cpp
-│   └── bridge/
-│       ├── chunk_record_layout_spec.cpp
-│       ├── chunk_record_validation_spec.cpp
-│       └── pe_chunk_record_value_spec.cpp
+│   ├── smoke/               dxmt9-smoke bootstrap check
+│   ├── support/             Shared native test fixtures (dxmt9_native_test_support, no main())
+│   ├── pe/                  PE COM surface, recorder, StateBlock, handle/upload rings
+│   ├── bridge/              Canonical wire schema/validation/encoding + PE/unix C ABI dispatch
+│   ├── core/                D3D9 format/caps/core state snapshots
+│   ├── shader/              D3DBC decoder, IR, AIR/MSL translation, AGX audits
+│   ├── resources/           Resource pool, MTLHeap, lifetime/hazard FSM, upload rings
+│   ├── pipeline/            Pipeline keys, async MTL4Compiler, PSO archive cache
+│   ├── present/             Presenter, CAMetalLayer swapchain policy
+│   ├── metal/               Metal 4 DirectWire encoder, TBDR pass lowering, GPU readback oracles
+│   └── observability/       Perfetto tracing, query/diagnostic observers, perf counters
+├── ephyra/                  Rust/proptest + LLVM coverage ABI differential harnesses
+├── scripts/                 Python harness unit tests (test_<subject>.py) & tests/scripts/meson.build
 ├── shader_runner/
 │   ├── shader_runner_dxmt9.cpp
 │   └── corpus/
 │       ├── MANIFEST.toml
-│       ├── arithmetic/
-│       ├── comparison/
-│       ├── ffp/
-│       ├── flow_control/
-│       ├── matrix/
-│       ├── render_state/
-│       ├── source_modifiers/
-│       ├── texture/
-│       ├── transcendental/
-│       ├── vector/
-│       ├── viewport/
-│       ├── visual_c/
-│       └── vs_specific/
+│       └── <category>/
 ├── conformance/
 │   └── d3d9/
 │       ├── MANIFEST.toml
 │       ├── meson.build
-│       ├── d3d9_exports.cpp
-│       ├── d3d9_auxiliary.cpp
-│       ├── d3d9_device_lifetime.cpp
-│       ├── d3d9_conformance.c
-│       ├── d3d9_device_misc.cpp
-│       ├── d3d9_queries.cpp
-│       ├── d3d9_reset_lost.cpp
-│       ├── d3d9_resources.cpp
-│       ├── d3d9_stateblock_matrix.cpp
-│       └── d3d9_window_cursor.cpp
+│       └── d3d9_*.{c,cpp}
 ├── integration/
-│   └── wsi_present/
-│       └── main.cpp
+│   ├── wsi_present/
+│   └── tracing/
 ├── fixtures/
 │   └── corpus_sync/
-└── meson.build
+└── meson.build              Shared deps/inc setup & subdir() router (registers root shader-runner cases)
 ```
 
 Boundary ownership:
 
 | Directory | Boundary | Evidence owned |
 |---|---|---|
-| `tests/native/core/` | Native macOS, no Wine, no D3D9 PE ABI | state snapshots, draw construction, source contracts, present-without-window fallback |
-| `tests/native/shader/` | Native macOS transform tests | D3DBC decode, IR/MSL generation, source-contract regressions |
-| `tests/native/backend/` | Native macOS backend/data tests | descriptor keys, pipeline keys, resource hazard observations, DOD allocation evidence |
-| `tests/native/bridge/` | Native macOS packet/wire tests | chunk wire layout, import validation, draw-run grouping, handle/payload arena behaviour |
+| `tests/native/{pe,bridge}/` | Pure C++ host (zero Metal/Apple framework imports); `pe/` keeps `src/dxmt9/` & `src/d3d9/{core,provider}/` excluded | PE recorder/StateBlock/upload ring contracts, C ABI bridge/wire layout & validation |
+| `tests/native/core/` | Pure C++ D3D9 core/format/state (zero Apple/Metal framework imports) | device caps, format tables, state-draw transforms |
+| `tests/native/shader/` | Pure C++ D3DBC/IR/MSL transforms (`.cpp`) + Darwin GPU AIR/AGX validation (`.mm`) | D3DBC decode, IR/MSL/AIR generation, source contracts, AGX binary checks |
+| `tests/native/{resources,pipeline,present}/` | Unix domain semantics (free of PE includes); GPU specs in `.mm` | MTLHeap pooling, hazard/lifetime FSM, pipeline keys, PSO cache, WSI/present policy |
+| `tests/native/metal/` | Metal 4 backend & GPU readback specs (`.mm` for GPU or `.cpp` for CPU encoder/queue/state) | DirectWire encoder, TBDR/pass lowering, barriers, GPU readback oracles |
+| `tests/native/observability/` | Perfetto tracing, query observers, and perf counter specs | session lifecycle, GPU retirement, snapshot/diagnostic stores |
+| `tests/native/support/` & `smoke/` | Shared fixtures (no `main()`) / smoke bootstrap | reusable test helpers and `dxmt9-smoke` |
+| `tests/scripts/` | Python unit specs (`test_*.py`) + static/manifest audit wiring | runner, perf/tracing/retention analyzer, PE ABI/codegen/style audit specs |
+| `tests/ephyra/` | Seeded Rust proptest differential ABI libs (`dxmt9_benchmarks_inc`) | DirectWire/state/lifetime differential & PBT coverage |
 | `tests/shader_runner/` | Native macOS runtime readback harness | `.shader_test` corpus, dxmt9-local extended probes, framebuffer readback evidence |
 | `tests/conformance/d3d9/` | Windows PE binaries under Wine | Wine-oracle D3D9 ABI, HRESULT, COM lifetime, state-machine compatibility |
-| `tests/integration/wsi_present/` | Wine + window system + Metal presentation | full WSI smoke, HWND-to-Metal-layer resolution, visible present path |
+| `tests/integration/{wsi_present,tracing}/` | Wine + WSI / live Perfetto trace smoke (`-I` via build flags, no `../` includes) | HWND-to-Metal-layer presentation & closed-window tracing capture |
 | `tests/fixtures/` | Static test data | local fixtures only; no executable test ownership |
 
-Legacy path mapping:
+All `test()` declarations apply 2-axis `suite: ['<domain>', '<tier>']` tags (`<tier>` in `cpu`, `gpu`, `audits`, `scripts`; shader-corpus keeps `shader-corpus`/`shader-corpus-direct-wire`), and `scripts/check/audit_code_style.py` rejects relative `../` includes, domain-boundary crossings, or unregistered native `*_spec` / Python `test_*.py` files.
 
-| Current path | Target path |
+Historical migration mapping (legacy flat `tests/*` and intermediate `tests/native/backend/` dissolved into 1:1 domains above):
+
+| Legacy path | Current location |
 |---|---|
-| `tests/*_spec.cpp` | `tests/native/<owner>/*_spec.cpp` |
+| `tests/*_spec.cpp` | `tests/native/<src-domain>/*_spec.cpp` |
+| `tests/native/backend/` *(dissolved)* | Split across `tests/native/{pe,bridge,core,shader,resources,pipeline,present,metal,observability}/` |
 | `tests/smoke.cpp` | `tests/native/smoke/smoke.cpp` |
 | `tests/shader_runner_dxmt9.cpp` | `tests/shader_runner/shader_runner_dxmt9.cpp` |
 | `tests/shader_tests/` | `tests/shader_runner/corpus/` |

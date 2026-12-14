@@ -122,9 +122,9 @@ name the script, left unasserted:
 | `summarize_xcode_encoder_counters.py` | `join` (this document, §1) |
 | `analyze_indexed_probe_classes.py` | not asserted by this document (not named in any domain row) |
 | `analyze_shader_dumps.py` | not asserted by this document (not named in any domain row) |
-| `compare_3dmark05_perf_counters.py` | `gate` (parent spec.md §1: `scripts/tools/compare_*`) |
-| `compare_xcode_dxmt_bottlenecks.py` | `gate` (parent spec.md §1: `scripts/tools/compare_*`) |
-| `compare_experiment_images.py` | `gate` (parent spec.md §1: `scripts/tools/compare_*`) |
+| `compare_3dmark05_perf_counters.py` | `gate` (parent spec.md §1: `scripts/perf/compare_*`) |
+| `compare_xcode_dxmt_bottlenecks.py` | `gate` (parent spec.md §1: `scripts/perf/compare_*`) |
+| `compare_experiment_images.py` | `gate` (parent spec.md §1: `scripts/perf/compare_*`) |
 
 This is stated here, rather than left implicit, because a reader who
 opens this one 1,780-line script and sees it call `compare_*` scripts
@@ -439,9 +439,9 @@ reader does not have to take "verified" claims in this document on
 faith alone.
 
 Downstream consumers that read the joined CSV by exact path or
-dedicated flag (verified: `grep -rl` over `scripts/tools/*.py` for
+dedicated flag (verified across `scripts/perf/*.py` for
 `xcode-dxmt-joined-summary`): `compare_xcode_dxmt_bottlenecks.py`
-(`gate` domain per parent spec.md §1's `scripts/tools/compare_*` rule),
+(`gate` domain per parent spec.md §1's `scripts/perf/compare_*` rule),
 invoked inline by `finalize_3dmark05_perf_probe.sh` (§3) as positional
 `before`/`after` arguments when `--baseline-joined` is given
 (`:1418-1552` of the finalize script, `compare_xcode_dxmt_bottlenecks.py:1758-1759`

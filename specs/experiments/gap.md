@@ -39,5 +39,5 @@ exist.
 | Verified real application entries: `sample-d3d9-basic-hlsl`, `sample-d3d9-tutorial07`, `sample-d3d9-hdr-formats`, `sample-d3d9-dxut-simple`, `sample-d3d9-irrlicht-lights` | ✅ | direct capture, SSIM 1.0000 |
 | Initial catalogue from R-WILD-3.1 staged and verified | ✅ | All five required feature groups covered |
 | Reference screenshots for initial catalogue entries | ✅ | R-WILD-4.1 |
-| Harness script evidence-production contracts (`scripts/tools/`, `scripts/run_apps/`, `scripts/check/`, `scripts/run_suites/`) | ⚠️ | `specs/experiments/harness/requirements.md`, `specs/experiments/harness/spec.md` |
+| Harness script evidence-production contracts (`scripts/{perf,tracing,tools}/`, `scripts/run_apps/`, `scripts/check/`, `scripts/run_suites/`) | ⚠️ | `specs/experiments/harness/requirements.md`, `specs/experiments/harness/spec.md` |
 | S.T.A.L.K.E.R. CoP wild benchmark lane | ✅ | Supervised Day cold/warm benchmark runs (`-max-threads 2`, `DXMT9_STKCOP_SND_TARGETS=16`) with visual screenshot verification pass on Metal 4 DirectWireEncode. |

@@ -902,9 +902,8 @@ rg -n "renderState|samplerState|textureStageState" \
 rg -ln "RS_|TSS_|SAMP_|XFORM_|D3DRS_|D3DTSS_|D3DSAMP_|D3DTS_" \
   tests/native
 rg -n "RS_|TSS_|SAMP_|XFORM_" \
-  tests/native/backend/ffp_key_determinism_spec.cpp \
-  tests/native/backend/stencil_ref_spec.cpp \
-  tests/native/backend/blend_op_family_spec.cpp \
+  tests/native/pipeline/ffp_key_determinism_spec.cpp \
+  tests/native/pipeline/blend_op_family_spec.cpp \
   tests/native/core/state_draw_transform_spec.cpp \
   tests/native/core/core_ffp_state_key_spec.cpp
 

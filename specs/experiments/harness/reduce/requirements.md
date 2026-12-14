@@ -25,12 +25,12 @@ Requirement IDs in this file use the prefix `R-HARN-REDUCE-`.
 **R-HARN-REDUCE-1.1** Unlike the `runner`, `probe`, and `replay` rows
 of the parent domain map, the `reduce` row is stated as a rule with
 examples, not an exhaustive enumeration: "the
-`scripts/tools/summarize_*` that read dxmt9's own logs, including
-`summarize_3dmark05_perf.py`, `summarize_index_cache_runtime.py`,
-`summarize_framegraph_dag.py`" (parent spec.md §1, emphasis on
-"including"). This document verifies and covers exactly those three
-named scripts. It must not be read as certifying that every other
-`scripts/tools/summarize_*` script belongs to this domain, and a
+`scripts/perf/summarize_*` that read dxmt9's own logs, including
+`summarize_3dmark05_perf.py`, `summarize_index_cache_runtime.py`"
+(plus the since-retired `summarize_framegraph_dag.py` removed with the legacy
+FrameGraph stack). This document verifies those named scripts (historically under
+`scripts/tools/`). It must not be read as certifying that every other
+`scripts/perf/summarize_*` script belongs to this domain, and a
 future edit must not silently expand this document's scope to another
 `summarize_*` script without independently applying the origin test in
 §2 to it first. Instantiates R-HARN-1.1.
@@ -79,7 +79,7 @@ consumes *some* CSV without checking that CSV's own origin.
 Instantiates R-HARN-1.1.
 
 **R-HARN-REDUCE-2.3** This document does not assert a domain for any
-`scripts/tools/summarize_*` script other than the three named in
+`scripts/perf/summarize_*` script other than those named in
 R-HARN-REDUCE-1.1, including ones whose docstring suggests a
 dxmt9-produced input (for example, one that summarizes "dxmt9 color
 attachment dump sidecars"). A reader must not treat this document's

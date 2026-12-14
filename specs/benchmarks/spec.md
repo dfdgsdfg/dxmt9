@@ -112,16 +112,19 @@ stored baseline.
 
 ```
 benchmarks/
+├── dxmt9_bench.cpp               dxmt9-bench runner & BenchNullBackendOps
+├── direct_wire_reference.hpp     Shared FakeMetalBackendOps & SerialReferenceOracle (exported via dxmt9_benchmarks_inc)
+├── seed_loader.{hpp,cpp}         Strict frozen V2 seed registry loader
+├── meson.build                   Uninstrumented -O3/-DNDEBUG target & dxmt9_benchmarks_inc
+├── seeds/                        Frozen V2 stress corpus + MANIFEST.toml
 ├── baselines/
-│   ├── dxmt9.json          dxmt9 stored baseline (committed)
-│   ├── wined3d.json        wined3d reference (committed)
-│   └── d9vk_mvk.json       D9VK+MoltenVK D3D9 reference (committed)
-└── results/                Run output (gitignored)
+│   ├── dxmt9.json                dxmt9 stored baseline (committed)
+│   ├── wined3d.json              wined3d reference (committed)
+│   └── d9vk_mvk.json             D9VK+MoltenVK D3D9 reference (committed)
+└── results/                      Run output (gitignored)
     └── .gitkeep
 scripts/
-└── bench_compare.sh        Regression comparison + report
-tests/
-└── bench.cpp               dxmt9-bench source
+└── bench_compare.sh              Regression comparison + report wrapper
 ```
 
 ## 7. Actual PE Constant-Setter Economy

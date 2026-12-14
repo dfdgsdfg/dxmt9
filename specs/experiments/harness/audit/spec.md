@@ -231,16 +231,12 @@ All ten scripts named in §1 are wired into Meson somewhere in the
 | `audit_perf_counter_callsites.py` | `dxmt9-perf-counter-callsite-audit` | `tests/meson.build:147-149` | `is_parallel: false`. |
 | `audit_perf_docs_sources.py` | `dxmt9-perf-docs-source-audit` | `tests/meson.build:150-152` | `is_parallel: false`; no arguments passed, so CI always runs it in its default git-new-only scope (§2). |
 | `audit_winemetal_install_names.py` | `dxmt9-winemetal-install-name-audit` | `tests/meson.build:158-161` | `is_parallel: false`; `depends: dxmt9_winemetal_unix_install_name_fixup`. |
-| `assert_perf_counters.py` | `dxmt9-allocation-counter-spec` (as the test *executable*, not a script argument) | `tests/meson.build:38-41` (`find_program`), `tests/native/backend/meson.build:293-296` (`test(...)`) | Wired via `find_program()` in `tests/meson.build` and invoked as `test('dxmt9-allocation-counter-spec', assert_perf_counters, args: [allocation_counter_spec], env: dxmt9_native_test_env, depends: dxmt9_winemetal_unix_install_name_fixup)` — the one script in this domain not invoked as `test(name, python3/bash, args: [script_path])`. |
+| `assert_perf_counters.py` | `dxmt9-allocation-counter-spec` *(historical; `dxmt9-allocation-counter-spec` and `tests/native/backend/` were later retired)* | `tests/meson.build:50-52` (`find_program`), formerly `tests/native/backend/meson.build` (`test(...)`) | Wired via `find_program()` in `tests/meson.build` rather than `test(name, python3/bash, args: [script_path])`. |
 
-`scripts/check/README.md` states "All entries here are wired into
-Meson tests under `tests/meson.build`" (`:3-4`); checked against the
-table above this is accurate for 9 of the 10 scripts directly, and
-accurate for `assert_perf_counters.py` only in the sense that its
-`find_program()` declaration lives in `tests/meson.build` — the
-`test()` call that actually uses it lives in a file that
-`tests/meson.build` pulls in via `subdir('native/backend')`
-(`tests/meson.build:55`), not in `tests/meson.build` itself.
+`scripts/check/README.md` describes validation and audit scripts under
+`scripts/check/` (mostly wired into `tests/scripts/meson.build`); historically
+`assert_perf_counters.py`'s `find_program()` declaration lived in
+`tests/meson.build` while its consumer test sat in `tests/native/backend/meson.build`.
 
 The README's own bullet list (`:6-27`) is incomplete relative to the
 ten-script inventory in §1, in two distinct ways, counted directly

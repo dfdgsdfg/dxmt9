@@ -179,7 +179,7 @@ vars ==
    ----------------------------------------------------------------
    These two operators are the model half of the shared pure predicates in
    `src/dxmt9/resources/dxmt9_mark_reclaim_predicates.hpp`. Production code and
-   `tests/native/backend/producer_mark_reclaim_spec.cpp` call the C++ twins by
+   `tests/native/resources/producer_mark_reclaim_spec.cpp` call the C++ twins by
    the same names, so a TLC trace is mechanically translatable into a native
    step sequence.
    ================================================================ *)
