@@ -57,7 +57,7 @@ References:
 
 ### Xcode replay variance — when a delta is below the noise floor
 
-`scripts/tools/analyze_xcode_replay_variance.py` quantifies how much
+`scripts/perf/analyze_xcode_replay_variance.py` quantifies how much
 Xcode's GPU replay perturbs per-encoder counter values between
 exports of the same `.gputrace` bundle. Run it before treating a small
 or borderline delta as a real signal.
@@ -78,7 +78,7 @@ Workflow:
 5. Run:
 
    ```sh
-   scripts/run_python.sh scripts/tools/analyze_xcode_replay_variance.py \
+   scripts/run_python.sh scripts/perf/analyze_xcode_replay_variance.py \
      traces/<run>/analysis/replay-variance/run*-counters-xcode.csv \
      --output traces/<run>/analysis/replay-variance-report.md \
      --summary-output traces/<run>/analysis/replay-variance-summary.csv \
@@ -112,7 +112,7 @@ request or infer integrated trace qualification from legacy counters.
 For a GPU-time comparison across present policies, use the existing A/B harness:
 
 ```sh
-scripts/run_python.sh scripts/tools/run_dx9_present_policy_ab.py \
+scripts/run_python.sh scripts/perf/run_dx9_present_policy_ab.py \
   --mode default --mode async --runs 5 --cv-tolerance 0.02
 ```
 

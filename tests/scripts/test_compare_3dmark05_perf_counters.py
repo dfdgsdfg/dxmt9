@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "compare_3dmark05_perf_counters.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "compare_3dmark05_perf_counters.py"
 
 UNIFORM_OWNER_COMPARE_FLAGS = (
     "--require-snapshot-cache-uniform-build-cpu-per-present-decrease",

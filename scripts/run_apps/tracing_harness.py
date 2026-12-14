@@ -298,8 +298,8 @@ def artifact_graph(paths: dict[str, Path]) -> list[dict[str, Any]]:
 
 def publish_observations(paths: dict[str, Path], manifest: dict[str, Any]) -> dict[str, Any]:
     """Preserve even failed attempts in a cold-path, immutable analysis store."""
-    from scripts.tools.tracing_store import publish_store, MAX_INPUT_BYTES, safe_path
-    from scripts.tools.tracing_normalize import adapt
+    from scripts.tracing.tracing_store import publish_store, MAX_INPUT_BYTES, safe_path
+    from scripts.tracing.tracing_normalize import adapt
 
     run_id = manifest.get("run_id", paths["root"].name)
     attempt_id = manifest.get("attempt_id", run_id)

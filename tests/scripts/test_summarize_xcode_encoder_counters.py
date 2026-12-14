@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "summarize_xcode_encoder_counters.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "summarize_xcode_encoder_counters.py"
 MIB = 1024 * 1024
 
 

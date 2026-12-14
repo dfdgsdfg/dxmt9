@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "tracing_normalize", ROOT / "scripts/tools/tracing_normalize.py")
+    "tracing_normalize", ROOT / "scripts/tracing/tracing_normalize.py")
 tracing = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(tracing)
 

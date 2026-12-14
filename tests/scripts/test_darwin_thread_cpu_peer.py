@@ -12,7 +12,7 @@ import tempfile
 
 helper = Path(sys.argv[1]).resolve()
 spec = importlib.util.spec_from_file_location('observer', Path(__file__).resolve().parents[2] /
-                                            'scripts/tools/observe_darwin_thread_cpu.py')
+                                            'scripts/tracing/observe_darwin_thread_cpu.py')
 observer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(observer)
 for args in (['--self-check', '--pid', '42', '--tid', '7'],

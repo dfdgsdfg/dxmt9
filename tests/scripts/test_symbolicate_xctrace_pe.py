@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for scripts/tools/symbolicate_xctrace_pe.py.
+"""Tests for scripts/tracing/symbolicate_xctrace_pe.py.
 
 Uses small, hand-written synthetic fixtures: a time-profile XML with interned
 thread/weight/backtrace defs (mirroring what xctrace actually emits, per
-scripts/tools/summarize_xctrace_cpu_threads.py's parsing approach) and a
+scripts/perf/summarize_xctrace_cpu_threads.py's parsing approach) and a
 synthetic dxmt9-pe-module-map log line set.
 """
 
@@ -19,7 +19,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "symbolicate_xctrace_pe.py"
+SCRIPT = REPO_ROOT / "scripts" / "tracing" / "symbolicate_xctrace_pe.py"
 
 
 TIME_PROFILE_XML = textwrap.dedent(

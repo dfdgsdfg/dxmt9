@@ -46,7 +46,7 @@ flowchart LR
    `maybeDumpShaderBytecode()` in `src/d3d9/provider/device_c_shader_dump.cpp` writes raw
    binary D3DBC DWORD streams as `<label>-<hash>.bin` alongside human-readable
    hex dumps (`<label>-<hash>.txt`). Existing probe tooling
-   (`scripts/tools/run_3dmark05_perf_probe.sh`) already supports setting this
+   (`scripts/perf/run_3dmark05_perf_probe.sh`) already supports setting this
    directory during capture runs.
 2. **Local Cache Locations & Required Per-Bundle Provenance (`MANIFEST.toml`)**:
    Dumped third-party shader binaries live in gitignored local bundles:

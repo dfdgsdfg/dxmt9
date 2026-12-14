@@ -13,7 +13,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "summarize_3dmark05_cleanup_candidates.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "summarize_3dmark05_cleanup_candidates.py"
 
 
 def write_bytes(path: Path, size: int) -> None:

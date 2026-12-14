@@ -125,7 +125,7 @@ were rejected. The offline compiler analysis remains available for existing or
 new shader dumps:
 
 ```sh
-python3 scripts/tools/analyze_metal_shader_codegen.py \
+python3 scripts/perf/analyze_metal_shader_codegen.py \
   traces/<run>/analysis/frame60-shader-dump-summary.csv \
   --shader-dir traces/<run>/analysis/shaders/msl \
   --output traces/<run>/analysis/frame60-codegen.md \

@@ -16,7 +16,7 @@ from PIL import Image
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "compare_experiment_images.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "compare_experiment_images.py"
 
 
 def load_module():

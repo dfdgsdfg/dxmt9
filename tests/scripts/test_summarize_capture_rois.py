@@ -16,7 +16,7 @@ from PIL import Image
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "summarize_capture_rois.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "summarize_capture_rois.py"
 
 
 def load_module():

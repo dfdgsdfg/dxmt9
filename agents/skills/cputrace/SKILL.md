@@ -52,8 +52,8 @@ both skills apply. Cross-collector joins still need proven identities and clocks
 
 ## Existing helpers
 
-- `scripts/tools/summarize_xctrace_cpu_threads.py`: process/thread sample summaries.
-- `scripts/tools/symbolicate_xctrace_pe.py`: module-map or PE sampler evidence;
+- `scripts/perf/summarize_xctrace_cpu_threads.py`: process/thread sample summaries.
+- `scripts/tracing/symbolicate_xctrace_pe.py`: module-map or PE sampler evidence;
   see the Wine/PE limitations before interpreting it.
 - [scripts/parse_trace.py](scripts/parse_trace.py): generic exported-XML inspection,
   not a Processor Trace decoder or an attribution qualifier.

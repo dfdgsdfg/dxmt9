@@ -50,10 +50,10 @@ participates in:
 | Domain | Owns | Stages |
 |---|---|---|
 | `runner` | `scripts/run_apps/run_experiment.py`, the catalogue launchers under `experiments/launchers/`, `scripts/run_apps/*.sh`, `scripts/run_suites/*` | `build-stage`, `run-capture` |
-| `probe` | `scripts/tools/run_3dmark05_perf_probe.sh`, `scripts/tools/run_with_wine_metal_capture_layer.sh`, `scripts/tools/run_3dmark05_system_trace_sidecar.sh` | `run-capture`, `dump-extract` |
+| `probe` | `scripts/perf/run_3dmark05_perf_probe.sh`, `scripts/run_apps/run_with_wine_metal_capture_layer.sh`, `scripts/perf/run_3dmark05_system_trace_sidecar.sh` | `run-capture`, `dump-extract` |
 | `reduce` | the `scripts/tools/summarize_*` that read dxmt9's own logs, including `summarize_3dmark05_perf.py`, `summarize_index_cache_runtime.py` | `log-reduce` |
-| `join` | `scripts/tools/finalize_3dmark05_perf_probe.sh`, `scripts/tools/summarize_xcode_encoder_counters.py`, `scripts/tools/summarize_xctrace_metal_intervals.py`, `scripts/tools/summarize_xctrace_cpu_threads.py` | `external-join` |
-| `gate` | `scripts/tools/compare_*`, `scripts/tools/analyze_xcode_replay_variance.py` | `compare-gate` |
+| `join` | `scripts/perf/finalize_3dmark05_perf_probe.sh`, `scripts/perf/summarize_xcode_encoder_counters.py`, `scripts/perf/summarize_xctrace_metal_intervals.py`, `scripts/perf/summarize_xctrace_cpu_threads.py` | `external-join` |
+| `gate` | `scripts/tools/compare_*`, `scripts/perf/analyze_xcode_replay_variance.py` | `compare-gate` |
 | `audit` | `scripts/check/*` | `record` |
 
 **`reduce` versus `join`.** A summariser belongs to `reduce` when its
@@ -418,9 +418,9 @@ shapes with no shared schema:
 - **`3dmark05-trace-artifacts.json`**, a manifest of capture and
   analysis artifact paths for one probe run, in a shape unrelated to
   `result.json`'s provenance fields. Its schema is owned by the
-  `probe` domain (§1): `scripts/tools/run_3dmark05_perf_probe.sh`
+  `probe` domain (§1): `scripts/perf/run_3dmark05_perf_probe.sh`
   writes the initial manifest. The `join`-domain
-  `scripts/tools/finalize_3dmark05_perf_probe.sh` (§1) is a second,
+  `scripts/perf/finalize_3dmark05_perf_probe.sh` (§1) is a second,
   permitted writer — it updates the same file in place once Xcode
   exports exist, adding its own `external-join`-stage paths without
   changing the schema `probe` established. A shared artifact's owning

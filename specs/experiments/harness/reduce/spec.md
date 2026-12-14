@@ -15,8 +15,8 @@ log-reduce` and `log-reduce → compare-gate` boundaries in that spec's
 the parent spec rather than redefined here.
 
 Facts below were verified against
-`scripts/tools/summarize_3dmark05_perf.py` (8,757 lines),
-`scripts/tools/summarize_index_cache_runtime.py` (372 lines), and
+`scripts/perf/summarize_3dmark05_perf.py` (8,757 lines),
+`scripts/perf/summarize_index_cache_runtime.py` (372 lines), and
 `scripts/tools/summarize_framegraph_dag.py` (394 lines) at their line
 numbers on 2026-07-27, and against the real output directories
 `experiments/output/app-d3d9-3dmark05-vertexremap-enc1-r1/` and
@@ -34,8 +34,8 @@ directories.
 
 | Script | Role |
 |---|---|
-| `scripts/tools/summarize_3dmark05_perf.py` | The domain's core. Parses `result.json` and, when present, eight distinct `[dxmt9-perf*]`/`[dxmt9-bridge-perf]` stderr line families from `dxmt9.log`, and emits one Markdown summary plus seven per-family CSVs (§6). |
-| `scripts/tools/summarize_index_cache_runtime.py` | Second-order reducer: aggregates the reordered-index-cache lookup/hit/creation/rejection counters already present in `3dmark05-perf-encoders.csv` and `3dmark05-perf-indexed-probe-draws.csv` (both produced by the script above) into a per-run Markdown report plus one CSV (§6), and assigns a `verdict` string. |
+| `scripts/perf/summarize_3dmark05_perf.py` | The domain's core. Parses `result.json` and, when present, eight distinct `[dxmt9-perf*]`/`[dxmt9-bridge-perf]` stderr line families from `dxmt9.log`, and emits one Markdown summary plus seven per-family CSVs (§6). |
+| `scripts/perf/summarize_index_cache_runtime.py` | Second-order reducer: aggregates the reordered-index-cache lookup/hit/creation/rejection counters already present in `3dmark05-perf-encoders.csv` and `3dmark05-perf-indexed-probe-draws.csv` (both produced by the script above) into a per-run Markdown report plus one CSV (§6), and assigns a `verdict` string. |
 | `scripts/tools/summarize_framegraph_dag.py` | Reads `DXMT9_RENDERER_DUMP_DAG` JSON dumps (one file per chunk, `dag-frame<N>-chunk<S>-{pre-opt,post-opt}.json`) and emits a per-file summary CSV, a same-attachment-pair candidate CSV, and a Markdown report (§6). |
 
 Per R-HARN-REDUCE-1.1, this table covers exactly the three scripts the
@@ -164,7 +164,7 @@ reconciled count throughout this document:
 **`DXMT9_PERF_ARGBUF_PAYLOAD_DELTA_SOURCE` has no `probe` wrapper flag
 today.** Per R-HARN-REDUCE-6.3, this was checked rather than assumed:
 `grep -n "ARGBUF_PAYLOAD_DELTA"
-scripts/tools/run_3dmark05_perf_probe.sh` returns no match on
+scripts/perf/run_3dmark05_perf_probe.sh` returns no match on
 2026-07-27. This
 domain's `summarize_3dmark05_perf.py` can parse
 `[dxmt9-perf-argbuf-payload-delta-source]` lines and always writes
@@ -400,7 +400,7 @@ examples in §5.
 
 Per R-HARN-REDUCE-6.1, this domain sets no environment variable:
 verified
-`grep -n "os.environ\|getenv" scripts/tools/summarize_3dmark05_perf.py scripts/tools/summarize_index_cache_runtime.py scripts/tools/summarize_framegraph_dag.py`
+`grep -n "os.environ\|getenv" scripts/perf/summarize_3dmark05_perf.py scripts/perf/summarize_index_cache_runtime.py scripts/tools/summarize_framegraph_dag.py`
 returns no match across all three files on 2026-07-27. Every gating
 variable this domain's output
 depends on (§3) is set, if at all, by the `runner` domain

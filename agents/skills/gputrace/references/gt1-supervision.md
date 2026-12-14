@@ -72,7 +72,7 @@ and runs `wineserver -k` for the app prefix on exit by default
 detached final-frame 3DMark05 process running.
 
 After Xcode encoder counters are exported, run
-`scripts/tools/finalize_3dmark05_perf_probe.sh`. Besides the Xcode/dxmt joined
+`scripts/perf/finalize_3dmark05_perf_probe.sh`. Besides the Xcode/dxmt joined
 summary, the finalizer now emits
 `analysis/frame<N>-indexed-state-class-xcode-proxy.{md,csv}` whenever indexed
 probe draw telemetry exists. Read this proxy queue before opening another

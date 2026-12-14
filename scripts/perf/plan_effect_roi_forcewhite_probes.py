@@ -178,7 +178,7 @@ def suffix_for_candidate(prefix: str, rank: int, candidate: Candidate) -> str:
 
 def wrapper_args(candidate: Candidate, suffix: str, capture_range: str) -> list[str]:
     args = [
-        "scripts/tools/run_3dmark05_perf_probe.sh",
+        "scripts/perf/run_3dmark05_perf_probe.sh",
         "--suffix",
         suffix,
         "--no-gputrace",

@@ -9,8 +9,10 @@ produced from `codegen/` and consumed by Meson `custom_target`s.
 | `codegen/`    | Build-time codegen consumed by Meson `custom_target`s      | yes         |
 | `check/`      | Validation and audit scripts run as Meson tests            | yes         |
 | `build_apps/` | D3D9 sample-app build helpers                              | no          |
-| `run_apps/`   | Per-app experiment runners                                 | no          |
-| `run_suites/` | Multi-app benchmark and regression suites                  | no          |
+| `run_apps/`   | Per-app experiment runners and launch wrappers             | no          |
+| `run_suites/` | Multi-app conformance, benchmark, and regression suites    | no          |
+| `perf/`       | 3DMark05/Xcode/xctrace/shader perf probes and analyzers    | no          |
+| `tracing/`    | Perfetto normalization, qualification, and trace retention | no          |
 | `install/`    | Wine and Heroic prefix setup                               | no          |
 | `wine/`       | Wine toolchain and prefix resolution (`__init__.py`, `resolve.py`, `bootstrap_prefix.py`, `install_wine.py`) | no |
 | `tools/`      | General-purpose dev tooling (corpus, packaging, cleanup)   | partial     |

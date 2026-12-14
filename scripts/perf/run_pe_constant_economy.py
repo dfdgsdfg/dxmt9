@@ -49,7 +49,7 @@ def main() -> int:
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     command = ["bash", str(ROOT / "scripts/run_python.sh"),
-               str(ROOT / "scripts/tools/run_d3d9_conformance.py"),
+               str(ROOT / "scripts/run_suites/run_d3d9_conformance.py"),
                "--start", "0", "--end", "0", "--no-retry-timeouts", "--no-archive", "--verbose",
                "--aux-timeout", "240", "--pe-arch", args.arch, "--pe-dll-dir", str(build),
                "--exe", str(exe_dir / "dxmt9-d3d9-conformance.exe"), "--exe-dir", str(exe_dir),
@@ -72,10 +72,10 @@ def main() -> int:
                    fixture_sources={name: identity(ROOT / "tests/conformance/d3d9" / name)
                                     for name in ("d3d9_inline_constants.cpp", "d3d9_constant_economy.cpp", "d3d9_constant_economy.hpp")},
                    driver=identity(Path(__file__).resolve()),
-                   parser=identity(ROOT / "scripts/tools/summarize_pe_constant_economy.py"),
+                   parser=identity(ROOT / "scripts/perf/summarize_pe_constant_economy.py"),
                    effective_runner_environment_sha256=hashlib.sha256(
                        json.dumps(env, sort_keys=True).encode()).hexdigest(),
-                   conformance_runner=identity(ROOT / "scripts/tools/run_d3d9_conformance.py"),
+                   conformance_runner=identity(ROOT / "scripts/run_suites/run_d3d9_conformance.py"),
                    wine_manifest=identity(ROOT / "experiments/wine/manifest.toml"),
                    scope="Builtin Sikarugir actual-PE warm setter matrix only. Generic aux verdicts do not prove unselected pixel/capture/lifecycle selectors.")
     (output / "recipe.json").write_text(json.dumps(receipt, indent=2) + "\n")

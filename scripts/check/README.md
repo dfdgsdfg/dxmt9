@@ -3,8 +3,12 @@
 Validation and audit scripts. Entries are wired into Meson tests under
 `tests/meson.build` unless explicitly identified as manual integration checks.
 
-- `check_drift.sh` — invokes `tools/shader_corpus_tool.py drift` against an
+- `check_drift.sh` — invokes `scripts/tools/shader_corpus_tool.py drift` against an
   upstream vkd3d tree (test `dxmt9-drift-report`).
+- `audit_shader_agx.py` — offline Apple GPU binary shader inspection/audit
+  for `tests/native/shader/` (`dxmt9-shader-agx-audit`).
+- `audit_backend_escape_surface.py` — static/no-gputrace preflight for
+  winemetal bridge vs dxmt9 draw-route and shader-emitter support.
 - `check_manifest.sh` — verifies the shader corpus `MANIFEST.toml` matches the
   filesystem (test `dxmt9-manifest-check`).
 - `check_d3d9_conformance_manifest.sh` — validates the D3D9 conformance

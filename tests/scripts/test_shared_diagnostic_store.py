@@ -76,7 +76,7 @@ class SharedDiagnosticTests(StoreTests):
         self.assertFalse(self.output.exists())
 
     def test_typed_cpu_and_wait_preserve_zero_and_unsigned_values(self):
-        from scripts.tools.tracing_store import TYPED_FIELDS
+        from scripts.tracing.tracing_store import TYPED_FIELDS
         for schema in ('cpu-supply-row-v2', 'wait-row-v2'):
             fields = TYPED_FIELDS[schema]
             values = [0] * len(fields)
@@ -100,7 +100,7 @@ class SharedDiagnosticTests(StoreTests):
             self.assertEqual(db.execute("SELECT value_exact FROM observation_field WHERE key='source'").fetchall(), [('1',), ('4',)])
 
     def test_raw_pe_sample_keeps_original_clock_and_target_identity(self):
-        from scripts.tools.tracing_store import TYPED_FIELDS
+        from scripts.tracing.tracing_store import TYPED_FIELDS
         fields = TYPED_FIELDS['pe-pc-sample-v1']
         numbers = list(range(1, len(fields) + 1))
         numbers[fields.index('pc')] = 2**64 - 1

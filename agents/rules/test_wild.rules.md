@@ -76,10 +76,10 @@ directory named `perf` as no evidence of the profile: check
 `result.json:profile`, or for runs older than 2026-07-29, `dxmt9.log` size —
 debug is two orders of magnitude larger.
 
-Two supervised wrappers under `scripts/tools/` are **not** covered by this and
+Two supervised wrappers under `scripts/` are **not** covered by this and
 stay, because they add real supervision rather than renaming a command:
-`run_3dmark05_perf_probe.sh` (timeouts, watchdog, capture preflight, proof
-gates) and `run_app-d3d9-3dmark05-verify_direct.sh` (direct-prefix runs with a
+`scripts/perf/run_3dmark05_perf_probe.sh` (timeouts, watchdog, capture preflight, proof
+gates) and `scripts/run_apps/run_app-d3d9-3dmark05-verify_direct.sh` (direct-prefix runs with a
 process-group kill).
 
 ## How to Apply

@@ -40,10 +40,10 @@ contract is checkable.
 
 **R-HARN-JOIN-1.1** This document covers exactly the four scripts the
 parent domain map's `join` row names:
-`scripts/tools/finalize_3dmark05_perf_probe.sh`,
-`scripts/tools/summarize_xcode_encoder_counters.py`,
-`scripts/tools/summarize_xctrace_metal_intervals.py`, and
-`scripts/tools/summarize_xctrace_cpu_threads.py`. Instantiates
+`scripts/perf/finalize_3dmark05_perf_probe.sh`,
+`scripts/perf/summarize_xcode_encoder_counters.py`,
+`scripts/perf/summarize_xctrace_metal_intervals.py`, and
+`scripts/perf/summarize_xctrace_cpu_threads.py`. Instantiates
 R-HARN-1.1.
 
 **R-HARN-JOIN-1.2** Per parent spec.md §1's reduce-versus-join origin

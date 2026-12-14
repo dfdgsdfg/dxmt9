@@ -3,8 +3,8 @@ description: Xcode Metal Debugger capture, validation, resource and replay-count
 paths:
   - "agents/skills/gputrace/**/*"
   - "src/dxmt9/*capture*"
-  - "scripts/tools/*xcode*"
-  - "scripts/tools/*metal_capture*"
+  - "scripts/perf/*xcode*"
+  - "scripts/run_apps/*metal_capture*"
 globs: "agents/skills/gputrace/**/*"
 alwaysApply: false
 ---

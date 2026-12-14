@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "analyze_xcode_dxmt_encoder_attribution.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "analyze_xcode_dxmt_encoder_attribution.py"
 
 
 def write_joined(path: Path) -> None:

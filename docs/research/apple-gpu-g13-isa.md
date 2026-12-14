@@ -234,10 +234,10 @@ meson test -C build dxmt9-shader-agx-audit
 `xcrun metal-tt` is absent from current default macOS Xcode toolchains, so the
 primary M1/Metal 4 workflow compiles MSL to an `MTLBinaryArchive` via Metal API
 (`tests/native/shader/agx_archive_compile.mm`) and extracts/disassembles it via
-`scripts/tools/audit_shader_agx.py`:
+`scripts/check/audit_shader_agx.py`:
 
 ```sh
-scripts/run_python.sh scripts/tools/audit_shader_agx.py \
+scripts/run_python.sh scripts/check/audit_shader_agx.py \
   --extractor build/subprojects/applegpu/dxmt9-applegpu-archive-extractor \
   --compiler build/tests/native/shader/dxmt9-agx-archive-compile \
   --vs vs_shader.metal --fs fs_shader.metal --dump-asm

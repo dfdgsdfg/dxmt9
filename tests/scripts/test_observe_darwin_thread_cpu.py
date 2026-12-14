@@ -10,7 +10,7 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("observer", ROOT / "scripts/tools/observe_darwin_thread_cpu.py")
+SPEC = importlib.util.spec_from_file_location("observer", ROOT / "scripts/tracing/observe_darwin_thread_cpu.py")
 observer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(observer)
 

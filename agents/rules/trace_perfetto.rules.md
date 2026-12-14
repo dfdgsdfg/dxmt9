@@ -2,7 +2,7 @@
 description: Perfetto capture, provenance, and interpretation constraints for dxmt9 performance evidence
 paths:
   - "scripts/run_apps/tracing_harness.py"
-  - "scripts/tools/tracing*"
+  - "scripts/tracing/*"
   - "src/dxmt9/*trace*"
   - "src/dxmt9/tracing/**/*"
   - "src/dxmt9/observations/**/*"
@@ -10,7 +10,7 @@ paths:
   - "docs/perfomance/**/*.md"
   - "agents/skills/cputrace/**/*"
   - "agents/skills/gputrace/**/*"
-globs: "scripts/tools/tracing*"
+globs: "scripts/tracing/*"
 alwaysApply: false
 ---
 
@@ -37,7 +37,7 @@ records the qualified platform/workload scope and remaining gaps.
   times after admission closes and admitted writers/GPU work retire within
   the deadline. Serialization time and thread are not observation time and
   thread. Diagnostic retirement must not replace production lifetime authority.
-- Use the pinned [Trace Processor lock](../../scripts/tools/tracing_toolchain.lock.json).
+- Use the pinned [Trace Processor lock](../../scripts/tracing/tracing_toolchain.lock.json).
   A viewer opening a trace is not qualification. An overridden executable
   must pass the same pin checks; preserve consumer diagnostics and receipts.
 

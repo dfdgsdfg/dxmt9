@@ -57,11 +57,11 @@ but still failed file capture with `Capture layer is not inserted`. Treat that
 as a negative capture-layer result unless a future run proves that Xcode itself
 launched or attached the real Wine temp child.
 For deliberate 3DMark05 file `.gputrace` diagnostics, prefer
-`scripts/tools/run_3dmark05_perf_probe.sh --with-wine-capture-layer ...`; it
+`scripts/perf/run_3dmark05_perf_probe.sh --with-wine-capture-layer ...`; it
 uses the standard supervised probe path and wraps the launch in the Wine
 capture-layer patcher. For non-3DMark05 Wine/D3D9 capture-layer diagnostics,
 or when manually wrapping a lower-level command, the repository wrapper
-`scripts/tools/run_with_wine_metal_capture_layer.sh --wine-root <root> -- ...`
+`scripts/run_apps/run_with_wine_metal_capture_layer.sh --wine-root <root> -- ...`
 can temporarily patch `<root>/bin/wine.real` and `wine-preloader`, let Wine copy
 the patched binaries into `/var/folders/.../winetemp...`, and restore the
 originals. It produced valid `.gputrace` captures for
@@ -86,15 +86,15 @@ deliberate capture run and pair it with a no-gputrace scout for FPS claims.
 
 ```sh
 # capture (no-gputrace scout = 120s, .gputrace/Xcode candidate = 420s)
-bash scripts/tools/run_3dmark05_perf_probe.sh \
+bash scripts/perf/run_3dmark05_perf_probe.sh \
   --suffix <tag> --frame <50|60> [--no-gputrace] <probe flags> --timeout <120|420>
 # then export Encoder Counters from Xcode (see [Xcode exports](xcode-counters.md)), then:
-bash scripts/tools/finalize_3dmark05_perf_probe.sh \
+bash scripts/perf/finalize_3dmark05_perf_probe.sh \
   --suffix <tag> --frame <N> [--baseline-joined <csv> <proof gates>]
 ```
 
 When `.gputrace` replay is blocked, prefer
-`scripts/tools/run_3dmark05_system_trace_sidecar.sh -- ...` for
+`scripts/perf/run_3dmark05_system_trace_sidecar.sh -- ...` for
 normal-rendering Metal System Trace sidecars. It runs the probe wrapper dry-run
 first, refuses locked sessions before starting xctrace, can wait for unlock
 with sidecar `--wait-unlocked-sec N`, records `traces/<run>/metal-system.trace`, then exports/summarizes

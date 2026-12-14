@@ -64,3 +64,6 @@ are documented in `experiments/launchers/README.md`.
   Auto-Enter is controlled with
   `DXMT9_3DMARK05_AUTO_ENTER`, `DXMT9_3DMARK05_ENTER_DELAY_SEC`,
   `DXMT9_3DMARK05_ENTER_COUNT`, and `DXMT9_3DMARK05_ENTER_INTERVAL_SEC`.
+- `run_with_wine_metal_capture_layer.sh` — temporarily replace a Wine root's
+  `wine.real` and `wine-preloader` with atomic capture-enabled copies to
+  capture `.gputrace` files under Wine, then restore the originals cleanly.

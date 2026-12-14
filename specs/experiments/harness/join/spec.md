@@ -15,10 +15,10 @@ spec's §2. Stage names, boundary names, and envelope fields are cited
 from the parent spec rather than redefined here.
 
 Facts below were verified against
-`scripts/tools/finalize_3dmark05_perf_probe.sh` (1,780 lines, `wc -l`),
-`scripts/tools/summarize_xcode_encoder_counters.py` (2,892 lines),
-`scripts/tools/summarize_xctrace_metal_intervals.py` (742 lines), and
-`scripts/tools/summarize_xctrace_cpu_threads.py` (798 lines) at their
+`scripts/perf/finalize_3dmark05_perf_probe.sh` (1,780 lines, `wc -l`),
+`scripts/perf/summarize_xcode_encoder_counters.py` (2,892 lines),
+`scripts/perf/summarize_xctrace_metal_intervals.py` (742 lines), and
+`scripts/perf/summarize_xctrace_cpu_threads.py` (798 lines) at their
 line numbers on 2026-07-27, cross-checked against real trace
 directories that still exist on disk at that date:
 `traces/app-d3d9-3dmark05-gt2-order-store-control-phasealigned-frame255-xcode-r1-20260724/analysis/`
@@ -41,10 +41,10 @@ above — following
 
 | Script | Role |
 |---|---|
-| `scripts/tools/finalize_3dmark05_perf_probe.sh` | The domain's orchestrator. Checks that the human-exported Xcode CSV exists, regenerates `reduce`-domain summaries, invokes `summarize_xcode_encoder_counters.py` to join them, then optionally invokes `gate`-domain comparison scripts and updates a shared trace-artifacts manifest. |
-| `scripts/tools/summarize_xcode_encoder_counters.py` | Reads the human-exported Xcode "Export Encoder Counters" CSV, reduces it to `SUMMARY_FIELDS`, joins it against a `reduce`-domain dxmt encoder CSV (or dxmt9 log) by `RenderPass[seq=...,enc=...]` label, and writes a joined CSV plus a Markdown bottleneck report. |
-| `scripts/tools/summarize_xctrace_metal_intervals.py` | Sidecar/fallback for runs where Xcode `.gputrace` capture is blocked: reads an `xctrace`-exported `metal-gpu-intervals` XML table, joins it against the same dxmt encoder CSV by the same label, and writes a joined CSV plus Markdown summary. |
-| `scripts/tools/summarize_xctrace_cpu_threads.py` | Reads `xctrace`-exported `time-profile`/`time-sample` XML tables (CPU thread samples, not encoder counters) for present-pacing producer-thread attribution, and writes a CSV/Markdown/verdict-JSON summary. |
+| `scripts/perf/finalize_3dmark05_perf_probe.sh` | The domain's orchestrator. Checks that the human-exported Xcode CSV exists, regenerates `reduce`-domain summaries, invokes `summarize_xcode_encoder_counters.py` to join them, then optionally invokes `gate`-domain comparison scripts and updates a shared trace-artifacts manifest. |
+| `scripts/perf/summarize_xcode_encoder_counters.py` | Reads the human-exported Xcode "Export Encoder Counters" CSV, reduces it to `SUMMARY_FIELDS`, joins it against a `reduce`-domain dxmt encoder CSV (or dxmt9 log) by `RenderPass[seq=...,enc=...]` label, and writes a joined CSV plus a Markdown bottleneck report. |
+| `scripts/perf/summarize_xctrace_metal_intervals.py` | Sidecar/fallback for runs where Xcode `.gputrace` capture is blocked: reads an `xctrace`-exported `metal-gpu-intervals` XML table, joins it against the same dxmt encoder CSV by the same label, and writes a joined CSV plus Markdown summary. |
+| `scripts/perf/summarize_xctrace_cpu_threads.py` | Reads `xctrace`-exported `time-profile`/`time-sample` XML tables (CPU thread samples, not encoder counters) for present-pacing producer-thread attribution, and writes a CSV/Markdown/verdict-JSON summary. |
 
 Per R-HARN-JOIN-1.1, this table covers exactly the four scripts the
 parent domain map names for `join`.
@@ -139,8 +139,8 @@ Xcode performance `.gputrace`, the raw counters CSV, the reduced
 counters-summary CSV, the joined CSV, and the bottleneck report,
 plus a per-path `exists` map. Parent spec.md §5 attributes this same
 manifest file to "the `probe` domain
-(`scripts/tools/run_3dmark05_perf_probe.sh` and
-`scripts/tools/finalize_3dmark05_perf_probe.sh`)" — this document does
+(`scripts/perf/run_3dmark05_perf_probe.sh` and
+`scripts/perf/finalize_3dmark05_perf_probe.sh`)" — this document does
 not resolve that domain-attribution wording; it records, as a verified
 fact independent of that attribution, that this `join`-domain script is
 one of the two writers of that shared manifest file, each updating a
@@ -311,7 +311,7 @@ f"{matches}/{len(rows)} ({coverage:.2%}) < {args.min_dxmt_join_coverage:.2%}; "
 
 — a diagnostic that, unlike §5.1's, names the wrong-run failure mode
 explicitly ("use the same-run 3DMark05 encoder CSV"). Verified caller:
-`scripts/tools/run_3dmark05_system_trace_sidecar.sh:433-446` hardcodes
+`scripts/perf/run_3dmark05_system_trace_sidecar.sh:433-446` hardcodes
 `--require-xctrace-render-rows --min-dxmt-join-coverage 0.99
 --require-route-verdicts` on every invocation — unlike §5.1's
 opt-in-by-flag pattern, this `probe`-domain caller of a `join`-domain
@@ -466,7 +466,7 @@ all three Python scripts in this domain returns no match on
 `DXMT9_3DMARK05_*` variables (`:6-22`, `:84-128`) purely to source this
 domain's own CLI-flag defaults (frame number, output paths, gate
 thresholds, comparison labels); verified `grep -n "^export\|os.environ\["
-scripts/tools/finalize_3dmark05_perf_probe.sh` returns no match — this
+scripts/perf/finalize_3dmark05_perf_probe.sh` returns no match — this
 script never forwards a `DXMT9_*` variable into a subprocess
 it launches. None of these `DXMT9_3DMARK05_*` variables changes what a
 dxmt9-produced counter, image, or geometry payload means; per the

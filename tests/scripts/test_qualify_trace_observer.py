@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 SPEC = importlib.util.spec_from_file_location(
-    "qualify_trace_observer", ROOT / "scripts/tools/qualify_trace_observer.py"
+    "qualify_trace_observer", ROOT / "scripts/tracing/qualify_trace_observer.py"
 )
 assert SPEC and SPEC.loader
 qualifier = importlib.util.module_from_spec(SPEC)

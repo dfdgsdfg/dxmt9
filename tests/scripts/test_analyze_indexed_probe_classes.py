@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "analyze_indexed_probe_classes.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "analyze_indexed_probe_classes.py"
 
 
 def load_module():

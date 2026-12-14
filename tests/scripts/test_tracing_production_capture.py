@@ -77,7 +77,7 @@ def read_capture(binary: Path, root: Path, mode: str) -> tuple[dict, dict, list[
             f"{mode} durable completion proof exists")
     bundle = paths["root"] / "normalized-bundle.json"
     normalized = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/tools/tracing_normalize.py"), str(raw_path),
+        [sys.executable, str(ROOT / "scripts/tracing/tracing_normalize.py"), str(raw_path),
          "--output", str(bundle), "--format", "dxmt9-v1", "--run-id", run_id,
          "--require-complete"],
         cwd=ROOT,
@@ -90,7 +90,7 @@ def read_capture(binary: Path, root: Path, mode: str) -> tuple[dict, dict, list[
             f"{mode} raw production capture normalizes completely: "
             f"{normalized.stdout}\n{normalized.stderr}")
     consumed = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/tools/tracing_consumer.py"),
+        [sys.executable, str(ROOT / "scripts/tracing/tracing_consumer.py"),
          str(paths["pftrace"]), "--bundle", str(bundle), "--receipt",
          str(paths["root"] / "trace-processor-receipt.json")],
         cwd=ROOT,

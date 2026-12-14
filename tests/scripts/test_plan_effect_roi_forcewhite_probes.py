@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "scripts" / "tools" / "plan_effect_roi_forcewhite_probes.py"
+SCRIPT = REPO_ROOT / "scripts" / "perf" / "plan_effect_roi_forcewhite_probes.py"
 
 
 class PlanEffectRoiForcewhiteProbesTests(unittest.TestCase):

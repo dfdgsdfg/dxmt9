@@ -138,7 +138,7 @@ inline bool dxmt9PeRecorderChunkLogEnabled() noexcept {
 // the process's loaded-module base/size map and one validation probe address
 // so xctrace `time-profile` samples of the opaque 32-bit game thread can be
 // joined against real module ranges by
-// scripts/tools/symbolicate_xctrace_pe.py. Read once at first use; zero cost
+// scripts/tracing/symbolicate_xctrace_pe.py. Read once at first use; zero cost
 // when unset. Windows-only (Toolhelp32) — this translation unit is compiled
 // only in the win32 PE lanes (src/d3d9/meson.build), but the implementation
 // is still guarded with #ifdef _WIN32 in case this ever gets pulled into a

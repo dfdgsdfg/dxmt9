@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.tools import retain_trace_artifacts as retention
+from scripts.tracing import retain_trace_artifacts as retention
 
 ZSTD = shutil.which('zstd')
 

@@ -23,7 +23,7 @@ group is the whole run) and, when the same log also carries the module map,
 turns the self-module PC buckets into RVAs.
 
 Parsing approach for the xctrace XML mirrors
-scripts/tools/summarize_xctrace_cpu_threads.py: rows carry either an inline
+scripts/perf/summarize_xctrace_cpu_threads.py: rows carry either an inline
 element (`id="..."`) or a `ref="..."` back-reference into an interned pool of
 previously-seen elements with the same tag name, so every lookup resolves refs
 against an id->element map built once over the whole document.

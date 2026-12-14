@@ -24,7 +24,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.tools.retention_archive import (archive_verified, restore_verified,
+from scripts.tracing.retention_archive import (archive_verified, restore_verified,
                                             snapshot_tree, _safe_path, _rename_noreplace)
 
 GIB = 1024 ** 3

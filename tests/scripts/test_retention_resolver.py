@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from scripts.tools import retention_archive, retention_resolver
+from scripts.tracing import retention_archive, retention_resolver
 
 
 class RetentionResolverTests(unittest.TestCase):

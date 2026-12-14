@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "tracing_consumer", ROOT / "scripts/tools/tracing_consumer.py")
+    "tracing_consumer", ROOT / "scripts/tracing/tracing_consumer.py")
 consumer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(consumer)
 

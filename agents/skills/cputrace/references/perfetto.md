@@ -91,9 +91,9 @@ loss, open windows, and incomplete coverage never produce a qualified complete
 claim.
 
 ```sh
-scripts/run_python.sh scripts/tools/tracing_normalize.py trace.raw.jsonl \
+scripts/run_python.sh scripts/tracing/tracing_normalize.py trace.raw.jsonl \
   --output trace.normalized.json --format auto --run-id run-123
-scripts/run_python.sh scripts/tools/tracing_normalize.py wait.csv \
+scripts/run_python.sh scripts/tracing/tracing_normalize.py wait.csv \
   --output wait.normalized.json --format wait-trace-v1 --run-id run-123
 ```
 
@@ -106,7 +106,7 @@ evidence.
 
 `tracing_consumer.py` reads the engine-produced native `.pftrace` using the
 platform-specific executable and SHA-256 in
-[`tracing_toolchain.lock.json`](../../../../scripts/tools/tracing_toolchain.lock.json). The pin is
+[`tracing_toolchain.lock.json`](../../../../scripts/tracing/tracing_toolchain.lock.json). The pin is
 Perfetto v58.2, revision `add693d8b338ba9599dbcbc3e300b1ab8c000897`, under
 Apache-2.0. First use downloads the exact pinned binary into the user cache and
 checks both size and digest. An explicit `--tp` binary must match the same pin.
@@ -118,7 +118,7 @@ qualification requires a normalized bundle; its mapped timestamps, typed
 relations and source digests become the query expectations.
 
 ```sh
-scripts/run_python.sh scripts/tools/tracing_consumer.py capture.pftrace \
+scripts/run_python.sh scripts/tracing/tracing_consumer.py capture.pftrace \
   --bundle capture.normalized.json \
   --receipt capture.trace-processor.json
 ```
@@ -203,7 +203,7 @@ captures use `tracing_store.artifact_identity()`'s `tree-sha256-v1` digest.
 For offline conversion or test producers, use the same store directly:
 
 ```sh
-scripts/run_python.sh scripts/tools/tracing_store.py \
+scripts/run_python.sh scripts/tracing/tracing_store.py \
   --output observations.sqlite --run-id run-123 --attempt-id attempt-1 \
   --bundle engine=trace.normalized.json --provenance run-provenance.json
 ```
@@ -264,11 +264,11 @@ before compression or deletion. It owns default review ages and protection rules
    path-bound consumers run. CPU supply v2 and wait trace v1 readers now resolve
    qualified archives; other cited formats remain materialized.
 
-Use `scripts/tools/retain_trace_artifacts.py` for `inventory`, `plan`, `apply`
+Use `scripts/tracing/retain_trace_artifacts.py` for `inventory`, `plan`, `apply`
 and `restore`; follow the [offline retention workflow](../../../../experiments/analysis/retention.md)
 for lifecycle review records, pins and capacity overrides. Default `archive-copy`
 preserves cited sources. Permanent deletion/pruning still blocks unknown dependencies. The old
-`scripts/tools/summarize_3dmark05_cleanup_candidates.py` remains an inventory,
+`scripts/perf/summarize_3dmark05_cleanup_candidates.py` remains an inventory,
 not an eviction gate. No automatic compression/deletion is enabled.
 
 ## Optional asynchronous persistence
@@ -288,6 +288,6 @@ of treating file existence or `stop_and_finalize()` alone as completion proof.
 
 For overhead comparisons, supply matched repeated observer-off/deferred/async
 evidence and a budget frozen before collection to
-`scripts/tools/qualify_trace_observer.py`. This evaluator does not launch runs or
+`scripts/tracing/qualify_trace_observer.py`. This evaluator does not launch runs or
 collect missing metrics. Native fixture success does not establish Wine/Metal
 workload overhead; see the [transport contract](../../../../specs/tracing/collection/spec.md#bounded-trace-producers-and-asynchronous-drain).

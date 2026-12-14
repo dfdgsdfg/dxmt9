@@ -12,8 +12,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from scripts.tools.retention_archive import archive_verified, restore_verified, snapshot_tree
-import scripts.tools.retention_archive as retention_archive
+from scripts.tracing.retention_archive import archive_verified, restore_verified, snapshot_tree
+import scripts.tracing.retention_archive as retention_archive
 
 
 ZSTD = "zstd"

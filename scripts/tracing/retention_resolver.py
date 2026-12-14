@@ -23,7 +23,7 @@ HEX_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 READER_QUALIFICATION_SCHEMA = "dxmt9.retention.reader-qualification.v1"
 SUPPORTED_READER_CONTRACTS = {"cpu-supply-v2", "wait-trace-v1"}
 
-from scripts.tools import retention_archive
+from scripts.tracing import retention_archive
 
 
 def _json(path: Path) -> dict[str, Any]:

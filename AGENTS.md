@@ -144,10 +144,13 @@ Keep edits scoped to changed lines, build with `warning_level=2` and
 
 Grouped by purpose (`scripts/README.md` has the inventory): `codegen/`
 (Meson-wired bridge gen), `check/` (audits run as Meson tests), `build_apps/` /
-`run_apps/` / `run_suites/` (D3D9 sample + experiment + benchmark runners),
-`install/` (Wine/Heroic prefix setup), `tools/` (corpus, packaging, cleanup, the
-3DMark05 GT1 perf-probe toolkit). Wild-run experiment harnesses live under
-`experiments/` and read `experiments/CATALOGUE.toml`.
+`run_apps/` / `run_suites/` (D3D9 sample, conformance, experiment, and benchmark
+runners), `perf/` (3DMark05/Xcode/xctrace perf probes & analyzers), `tracing/`
+(Perfetto normalization, consumer qualification, and trace retention), `wine/`
+(Wine toolchain & prefix resolution), `install/` (Wine/Heroic prefix setup), and
+`tools/` (corpus, packaging, timeout, prefix cleanup). Wild-run experiment
+harnesses live under `experiments/` (with app compatibility shims under
+`experiments/shims/`) and read `experiments/CATALOGUE.toml`.
 
 ## Local reference checkouts
 
