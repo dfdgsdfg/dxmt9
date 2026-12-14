@@ -45,7 +45,6 @@ int main() {
   constexpr std::uint32_t kDestSize = 512u;
 
   std::vector<std::uint8_t> backingMem(sizeof(D9CSharedUploadRingHeader) + kCapacity, 0u);
-  auto ringOwner = std::make_shared<int>(1);
   auto* hdr = reinterpret_cast<D9CSharedUploadRingHeader*>(backingMem.data());
   auto* ringData = backingMem.data() + sizeof(D9CSharedUploadRingHeader);
   hdr->capacity = kCapacity;
@@ -126,7 +125,6 @@ int main() {
   auto flushStaged = [&](bool consumerCanAdvance) {
     if (staged.empty() && !(consumerCanAdvance && needsConsumerAdvance)) return;
     DirectBufferUploadTask task;
-    task.ringOwner = ringOwner;
     task.ringHeader = hdr;
     task.consumerTracker = &tracker;
     task.ringData = ringData;

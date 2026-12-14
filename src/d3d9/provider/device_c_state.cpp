@@ -17,7 +17,11 @@ D9CDevice::~D9CDevice() {
       if (auto* q = upper->directEncodeQueue()) {
         q->clearSharedCommandIngestCallback();
       }
-      upper->drainDirectEncodeQueue();
+      if (!upper->drainDirectEncodeQueue()) {
+        // Track C.4: even after fail-stop, wait for all in-flight Metal 4 CBs
+        // to retire before tearing down device-lived shared ring mappings.
+        upper->waitGpuIdleForTeardown();
+      }
       warmPinCache.drainAll();
       upper->unregisterDirectAdapters();
     }

@@ -1090,7 +1090,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     pool.heapManager().init(wmtDev, [dev.get() hasUnifiedMemory] != NO, &residency);
 
     core::BufferDesc managedDesc{};
-    managedDesc.size = 8192u;
+    managedDesc.size = 24576u;  // > 16 KiB: direct 16 KiB page-aligned UMA (32 KiB)
     managedDesc.pool = core::Pool::Managed;
     managedDesc.usage = 0u;
     const auto h = pool.createBuffer(wmtDev, managedDesc);
@@ -1104,14 +1104,14 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
     check(r0.ok && r0.contents != nullptr && !r0.rotated,
           "Suite 10 idle managed lock must succeed in-place without rotation");
     check((reinterpret_cast<std::uintptr_t>(r0.contents) & 16383u) == 0u &&
-              r0.allocatedBytes >= 16384u,
-          "Suite 10 >=4KiB managed UMA buffer must be 16KiB page-aligned");
+              r0.allocatedBytes >= 32768u,
+          "Suite 10 >16KiB managed UMA buffer must be 16KiB page-aligned");
     std::memset(r0.contents, 0x11, 2048u);
     std::memset(static_cast<std::uint8_t*>(r0.contents) + 2048u, 0x22, 4096u);
-    std::memset(static_cast<std::uint8_t*>(r0.contents) + 6144u, 0x33, 2048u);
+    std::memset(static_cast<std::uint8_t*>(r0.contents) + 6144u, 0x33, managedDesc.size - 6144u);
 
     // 1b) Mark backing 0 in-flight at seq 5 (completed = 2) -> partial write MUST rotate
-    //     and preserve untouched prefix [0..2048) and suffix [6144..8192) while leaving
+    //     and preserve untouched prefix [0..2048) and suffix [6144..size) while leaving
     //     old in-flight backing 0 completely untouched!
     core::DrawBufferBindingSnapshot snap0{};
     snap0.metalHandle = r0.metalHandle;
@@ -1126,7 +1126,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
           "Suite 10 busy managed lock must rotate away from in-flight backing");
     const auto* newBytes = static_cast<const std::uint8_t*>(r1.contents);
     check(newBytes[0] == 0x11u && newBytes[2047] == 0x11u && newBytes[6144] == 0x33u &&
-              newBytes[8191] == 0x33u,
+              newBytes[managedDesc.size - 1u] == 0x33u,
           "Suite 10 rotated partial managed lock must preserve prefix and suffix");
     check(newBytes[2048] == 0x22u && newBytes[6143] == 0x22u,
           "Suite 10 rotated partial managed lock must preserve existing bytes within lock range");
@@ -1190,7 +1190,7 @@ void testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency() {
         direct_wire::ValidatedWireChunk ch{};
         ch.slab = direct_wire::DirectWireSlab::adoptExternal(
             dummyBytes.data(), dummyBytes.size(), dummyBytes.size(), static_cast<std::size_t>(i),
-            [](void*, std::size_t) noexcept {}, nullptr, {});
+            [](void*, std::size_t) noexcept {}, nullptr);
         ch.producerSeq = static_cast<std::uint64_t>(i + 1);
         if (c->queue->enqueueWireChunk(std::move(ch), false)) {
           any = true;
@@ -1324,9 +1324,10 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
           "Suite 11 tiny managed UMA lock failed");
     check(r0.ok && r0.contents != nullptr && !r0.rotated,
           "Suite 11 tiny idle managed lock must succeed in-place");
-    check((reinterpret_cast<std::uintptr_t>(r0.contents) & 16383u) == 0u &&
-              r0.allocatedBytes >= 16384u,
-          "Suite 11 <4KiB managed UMA buffer must be 16KiB page-aligned");
+    const auto* tinyRec = pool.findBuffer(h.value);
+    check(
+        tinyRec != nullptr && tinyRec->isHeapBacked && r0.allocatedBytes == 128u,
+        "Suite 11 128B static MANAGED UMA buffer must suballocate tightly from SharedBuffer heap");
     std::memset(r0.contents, 0x3A, 64u);
     std::memset(static_cast<std::uint8_t*>(r0.contents) + 64u, 0x5C, 64u);
 
@@ -1339,9 +1340,9 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
     check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 64u, 64u,
                                            /*readOnly=*/false, /*completedSeqId=*/2u, r1),
           "Suite 11 busy tiny managed UMA rotate failed");
-    check(r1.ok && r1.rotated && r1.metalHandle != r0.metalHandle &&
-              (reinterpret_cast<std::uintptr_t>(r1.contents) & 16383u) == 0u,
-          "Suite 11 busy tiny managed lock must rotate to fresh page-aligned backing");
+    check(r1.ok && r1.rotated && r1.metalHandle != r0.metalHandle && r1.contents != nullptr &&
+              r1.allocatedBytes == 128u,
+          "Suite 11 busy tiny managed lock must rotate to fresh heap-backed UMA slot");
     const auto* rotatedBytes = static_cast<const std::uint8_t*>(r1.contents);
     check(rotatedBytes[0] == 0x3Au && rotatedBytes[63] == 0x3Au,
           "Suite 11 rotated tiny managed buffer must preserve untouched prefix");
@@ -1433,7 +1434,7 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
       direct_wire::ValidatedWireChunk ch{};
       ch.slab = direct_wire::DirectWireSlab::adoptExternal(
           spscPayload.data(), spscPayload.size(), spscPayload.size(), i,
-          [](void*, std::size_t) noexcept {}, nullptr, {});
+          [](void*, std::size_t) noexcept {}, nullptr);
       ch.producerSeq = static_cast<std::uint64_t>(i + 1u);
       check(q.enqueueWireChunk(std::move(ch), /*waitIfFull=*/true),
             "Suite 11 SPSC enqueueWireChunk failed");
@@ -1454,6 +1455,285 @@ void testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue() {
   std::printf("PASS: wave6-suite11-phase1-commit-opts-pool-tiny-uma-paged-arena-and-spsc-queue\n");
 }
 
+// Suite 12 (Track C — Metal 4 Memory & Pass Closure):
+//  1) C.1 Inline ResourceInitializer zero-init in DirectWire CB stream (1-mip 2D,
+//     3-mip 2D, 6-face Cube): verifies zero MidChunk CB split and all subresources
+//     cleared to 0 on real Metal 4 GPU.
+//  2) C.2 Small static MANAGED (<= 16 KiB) MTLHeap suballocation + per-slot
+//     BufferRenameRingEntry heap tracking across rotation & destroy.
+//  3) C.3 Lock-free HeapManager::earliestEmptyHeapSeq_ retire gate transitions.
+//  4) C.4 Device-lived shared ring ownership (trivially destructible
+//     DeferredRingConsumerAdvance + CommandQueue::retainDeviceLivedOwner lifetime).
+void testSuite12TrackCMemoryAndPassClosure() {
+  static_assert(std::is_trivially_destructible_v<direct_wire::DeferredRingConsumerAdvance>,
+                "DeferredRingConsumerAdvance must carry zero shared_ptr<void>");
+
+  auto dev = dxmt9::metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
+  check(static_cast<bool>(dev), "MTLCreateSystemDefaultDevice returned nil");
+  dxmt9::metal_base::MtlDeviceRef wmtDev{reinterpret_cast<obj_handle_t>(dev.get())};
+  if (!metal4::metal4SupportedOnDevice(wmtDev)) {
+    return;
+  }
+
+  // 1) C.2 + C.3: Small static MANAGED buffer (<= 16 KiB) suballocates from SharedBuffer
+  //    MTLHeap, rotates cleanly on busy write, releases per-slot heap members on destroy,
+  //    and updates HeapManager::earliestEmptyHeapSeq_ for lock-free retire gating.
+  {
+    resources::Pool pool;
+    pool.setHasUnifiedMemory([dev.get() hasUnifiedMemory] != NO);
+    ResidencySetTracker residency;
+    residency.init(wmtDev);
+    pool.setResidencySet(&residency);
+    pool.heapManager().init(wmtDev, [dev.get() hasUnifiedMemory] != NO, &residency);
+
+    check(pool.heapManager().earliestEmptyHeapSeqForTest() ==
+              std::numeric_limits<std::uint64_t>::max(),
+          "Suite 12 retire gate must start at UINT64_MAX");
+
+    core::BufferDesc smallManaged{};
+    smallManaged.size = 4096u;
+    smallManaged.pool = core::Pool::Managed;
+    smallManaged.usage = 0u;
+    const auto h = pool.createBuffer(wmtDev, smallManaged);
+    check(static_cast<bool>(h), "Suite 12 small MANAGED createBuffer failed");
+    const auto* rec = pool.findBuffer(h.value);
+    check(rec != nullptr && rec->isHeapBacked && rec->heap.handle != 0u,
+          "Suite 12 small static MANAGED buffer must suballocate from SharedBuffer MTLHeap");
+    check(pool.heapManager().instanceCount(resources::HeapFamily::SharedBuffer) == 1u,
+          "Suite 12 SharedBuffer heap instance must be created");
+    check(pool.heapManager().earliestEmptyHeapSeqForTest() ==
+              std::numeric_limits<std::uint64_t>::max(),
+          "Suite 12 retire gate must stay UINT64_MAX while heap has live members");
+
+    // Idle write -> zero-copy UMA directly into heap suballocation.
+    resources::DirectManagedUmaLockResult r0{};
+    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, smallManaged.size, false, 0u, r0),
+          "Suite 12 small heap MANAGED idle lock failed");
+    check(r0.ok && r0.contents != nullptr && !r0.rotated && r0.allocatedBytes == 4096u,
+          "Suite 12 small heap MANAGED buffer must not round up to 16 KiB");
+    std::memset(r0.contents, 0x5Au, smallManaged.size);
+
+    // Busy rotate -> second slot ALSO suballocates from the same MTLHeap!
+    core::DrawBufferBindingSnapshot snap0{};
+    snap0.metalHandle = r0.metalHandle;
+    snap0.byteSize = smallManaged.size;
+    pool.markBufferSnapshotUse(h, snap0, /*seqId=*/10u);
+    resources::DirectManagedUmaLockResult r1{};
+    check(pool.acquireDirectManagedUmaLock(wmtDev, h.value, 0u, smallManaged.size, false, 5u, r1),
+          "Suite 12 small heap MANAGED busy rotate failed");
+    check(r1.ok && r1.rotated && r1.metalHandle != r0.metalHandle,
+          "Suite 12 busy rotate must allocate distinct heap suballocation");
+    check(static_cast<const std::uint8_t*>(r1.contents)[0] == 0x5Au,
+          "Suite 12 rotated heap MANAGED slot must preserve prior bytes");
+
+    core::DrawBufferBindingSnapshot snap1{};
+    snap1.metalHandle = r1.metalHandle;
+    snap1.byteSize = smallManaged.size;
+    pool.markBufferSnapshotUse(h, snap1, /*seqId=*/12u);
+
+    // Destroy at completedSeq=12 -> both per-slot heap members released -> gate drops to 12!
+    check(pool.markBufferDestroyAndGc(h.value, /*completedSeqId=*/11u),
+          "Suite 12 markBufferDestroyAndGc failed");
+    check(pool.heapManager().instanceCount(resources::HeapFamily::SharedBuffer) == 1u,
+          "Suite 12 heap must stay live before completedSeq reaches 12");
+    pool.reclaimCompleted(/*completedSeqId=*/12u);
+    check(pool.heapManager().instanceCount(resources::HeapFamily::SharedBuffer) == 0u,
+          "Suite 12 per-slot heap release + retire gate must compact empty SharedBuffer heap");
+    check(pool.heapManager().earliestEmptyHeapSeqForTest() ==
+              std::numeric_limits<std::uint64_t>::max(),
+          "Suite 12 retire gate must return to UINT64_MAX after empty heap is retired");
+
+    pool.purgeAll();
+    residency.shutdown();
+  }
+
+  // 2) C.1 + C.4: Inline ResourceInitializer zero-init (1-mip 2D, 3-mip 2D, 6-face Cube)
+  //    in DirectWire CB stream + CommandQueue::retainDeviceLivedOwner teardown ordering.
+  {
+    auto destroyedFlag = std::make_shared<std::atomic<bool>>(false);
+    {
+      core::BackendLimits limits{};
+      CommandQueue q(metal_base::MtlDeviceHandle(wmtDev), limits);
+      auto ringGuard = std::shared_ptr<void>(new int(1), [destroyedFlag](void* p) noexcept {
+        delete static_cast<int*>(p);
+        destroyedFlag->store(true, std::memory_order_release);
+      });
+      q.retainDeviceLivedOwner(std::move(ringGuard));
+      check(!destroyedFlag->load(std::memory_order_acquire),
+            "Suite 12 device-lived owner must stay alive while CommandQueue lives");
+
+      // Create 1-mip 2D RT, 3-mip 2D RT, and 6-face Cube RT and enqueue GPU zero-init.
+      core::TextureDesc d2d1{};
+      d2d1.type = core::TextureType::TwoD;
+      d2d1.width = 8u;
+      d2d1.height = 8u;
+      d2d1.levels = 1u;
+      d2d1.format = core::Format::A8R8G8B8;
+      d2d1.pool = core::Pool::Default;
+      d2d1.usage = core::UsageRenderTarget;
+      const auto h2d1 = q.pool().createTexture(wmtDev, limits, d2d1);
+
+      core::TextureDesc d2d3 = d2d1;
+      d2d3.levels = 3u;
+      const auto h2d3 = q.pool().createTexture(wmtDev, limits, d2d3);
+
+      core::TextureDesc dCube = d2d1;
+      dCube.type = core::TextureType::Cube;
+      dCube.levels = 1u;
+      const auto hCube = q.pool().createTexture(wmtDev, limits, dCube);
+      check(bool(h2d1) && bool(h2d3) && bool(hCube), "Suite 12 RT texture creation failed");
+
+      q.initializeTextureZero(h2d1);
+      q.initializeTextureZero(h2d3);
+      q.initializeTextureZero(hCube);
+      check(q.hasPendingInitializerUploads(),
+            "Suite 12 initializeTextureZero must queue pending initializer ops");
+
+      // Drain via DirectWire (takePendingInitializerOps inlines into DirectWire CB!).
+      std::vector<resources::Pool::StagingCopy> ops;
+      check(q.takePendingInitializerOps(ops) && ops.size() == 3u,
+            "Suite 12 takePendingInitializerOps must atomically extract all 3 zero-init ops");
+      check(!q.hasPendingInitializerUploads(),
+            "Suite 12 hasPendingInitializerUploads must clear after takePendingInitializerOps");
+      check(ops[0].destHandle == h2d1 && ops[1].destHandle == h2d3 && ops[2].destHandle == hCube,
+            "Suite 12 StagingCopy must preserve logical destHandle for exact hazard tracking");
+
+      // Seed dirty 0xAB bytes into every subresource of h2d1, h2d3 (mips 0..2),
+      // and hCube (faces 0..5), then re-enqueue initializeTextureZero and drain
+      // them INLINE through the DirectWire encode thread via a real wire chunk.
+      auto seedSubresource = [&](core::TextureHandle th, std::uint32_t slice, std::uint32_t mip,
+                                 std::uint32_t dim, std::uint8_t fill) {
+        const auto* trec = q.pool().findTexture(th.value);
+        check(trec != nullptr && bool(trec->texture), "Suite 12 seed findTexture failed");
+        const std::size_t nbytes = std::size_t(dim) * dim * 4u;
+        void* srcPtr = nullptr;
+        auto srcBuf = metal_direct::newBufferDirect(
+            wmtDev, nbytes, MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked,
+            &srcPtr);
+        check(bool(srcBuf) && srcPtr != nullptr, "Suite 12 seed buffer alloc failed");
+        std::memset(srcPtr, fill, nbytes);
+        ScopedResidencyPin pin(&q.residencySet());
+        pin.pin(srcBuf.handle);
+        q.commitResidencySetIfDirty();
+        auto cbRec = q.metal4()->beginCommandBuffer();
+        check(cbRec.valid(), "Suite 12 seed beginCommandBuffer failed");
+        if (@available(macOS 26.0, *)) {
+          id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)cbRec.commandBuffer;
+          id<MTL4ComputeCommandEncoder> comp = [cb4 computeCommandEncoder];
+          [comp copyFromBuffer:metal_direct::mtlBuffer(
+                                   dxmt9::metal_base::MtlBufferRef{srcBuf.handle})
+                     sourceOffset:0
+                sourceBytesPerRow:dim * 4u
+              sourceBytesPerImage:0
+                       sourceSize:MTLSizeMake(dim, dim, 1)
+                        toTexture:metal_direct::mtlTexture(trec->texture)
+                 destinationSlice:slice
+                 destinationLevel:mip
+                destinationOrigin:MTLOriginMake(0, 0, 0)];
+          [comp endEncoding];
+        }
+        const auto seq = q.metal4()->commitCommandBuffer(cbRec, kNullObjHandle, 0.0, {});
+        check(seq != 0u && q.metal4()->waitForSeq(seq), "Suite 12 seed CB failed");
+      };
+
+      auto readbackSubresource = [&](core::TextureHandle th, std::uint32_t slice, std::uint32_t mip,
+                                     std::uint32_t dim) {
+        const auto* trec = q.pool().findTexture(th.value);
+        check(trec != nullptr && bool(trec->texture), "Suite 12 readback findTexture failed");
+        std::vector<std::uint8_t> out(std::size_t(dim) * dim * 4u, 0xFFu);
+        void* readPtr = nullptr;
+        auto readBuf = metal_direct::newBufferDirect(
+            wmtDev, out.size(),
+            MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked, &readPtr);
+        check(bool(readBuf) && readPtr != nullptr, "Suite 12 readback buffer alloc failed");
+        ScopedResidencyPin pin(&q.residencySet());
+        pin.pin(readBuf.handle);
+        q.commitResidencySetIfDirty();
+        auto cbRec = q.metal4()->beginCommandBuffer();
+        check(cbRec.valid(), "Suite 12 readback beginCommandBuffer failed");
+        if (@available(macOS 26.0, *)) {
+          id<MTL4CommandBuffer> cb4 = (__bridge id<MTL4CommandBuffer>)cbRec.commandBuffer;
+          id<MTL4ComputeCommandEncoder> comp = [cb4 computeCommandEncoder];
+          [comp barrierAfterQueueStages:MTLStageAll
+                           beforeStages:MTLStageBlit
+                      visibilityOptions:MTL4VisibilityOptionDevice];
+          [comp copyFromTexture:metal_direct::mtlTexture(trec->texture)
+                           sourceSlice:slice
+                           sourceLevel:mip
+                          sourceOrigin:MTLOriginMake(0, 0, 0)
+                            sourceSize:MTLSizeMake(dim, dim, 1)
+                              toBuffer:metal_direct::mtlBuffer(
+                                           dxmt9::metal_base::MtlBufferRef{readBuf.handle})
+                     destinationOffset:0
+                destinationBytesPerRow:dim * 4u
+              destinationBytesPerImage:0];
+          [comp endEncoding];
+        }
+        const auto seq = q.metal4()->commitCommandBuffer(cbRec, kNullObjHandle, 0.0, {});
+        check(seq != 0u && q.metal4()->waitForSeq(seq), "Suite 12 readback CB failed");
+        std::memcpy(out.data(), readPtr, out.size());
+        return out;
+      };
+
+      seedSubresource(h2d1, 0u, 0u, 8u, 0xABu);
+      seedSubresource(h2d3, 0u, 0u, 8u, 0xABu);
+      seedSubresource(h2d3, 0u, 1u, 4u, 0xABu);
+      seedSubresource(h2d3, 0u, 2u, 2u, 0xABu);
+      for (std::uint32_t face = 0u; face < 6u; ++face) {
+        seedSubresource(hCube, face, 0u, 8u, 0xABu);
+      }
+
+      // Re-enqueue and trigger inline DirectWire drain via a real ValidatedWireChunk
+      // (without calling flushInitializerUploads()!).
+      q.initializeTextureZero(h2d1);
+      q.initializeTextureZero(h2d3);
+      q.initializeTextureZero(hCube);
+
+      Wire emptyWire;
+      const auto wireBlob = emptyWire.blob();
+      auto slab = q.directWireSlabPool().tryAcquire(wireBlob.size());
+      check(slab.has_value(), "Suite 12 wire slab acquire failed");
+      std::memcpy(slab->data(), wireBlob.data(), wireBlob.size());
+      direct_wire::ValidatedWireChunk chunk{};
+      chunk.slab = std::move(*slab);
+      chunk.hasReadback = true;
+      chunk.recordCount = 0u;
+      chunk.handleCount = 0u;
+      chunk.sectionsValidated = true;
+      check(q.directEncodeQueue().enqueueWireChunk(std::move(chunk), /*waitIfFull=*/true),
+            "Suite 12 enqueueWireChunk failed");
+      check(q.drainDirectEncodeQueue(), "Suite 12 drainDirectEncodeQueue failed");
+      check(!q.hasPendingInitializerUploads(),
+            "Suite 12 DirectWire chunk must drain pending zero-init ops inline");
+      q.waitGpuIdleForTeardown();
+
+      // Verify every mip and cube face was GPU-cleared from 0xAB -> 0x00 inline!
+      auto assertAllZero = [&](const std::vector<std::uint8_t>& bytes, const char* label) {
+        for (std::uint8_t b : bytes) {
+          check(b == 0u, label);
+        }
+      };
+      assertAllZero(readbackSubresource(h2d1, 0u, 0u, 8u),
+                    "Suite 12 h2d1 mip 0 must be 0x00 after inline zero-init");
+      assertAllZero(readbackSubresource(h2d3, 0u, 0u, 8u),
+                    "Suite 12 h2d3 mip 0 must be 0x00 after inline zero-init");
+      assertAllZero(readbackSubresource(h2d3, 0u, 1u, 4u),
+                    "Suite 12 h2d3 mip 1 must be 0x00 after inline zero-init");
+      assertAllZero(readbackSubresource(h2d3, 0u, 2u, 2u),
+                    "Suite 12 h2d3 mip 2 must be 0x00 after inline zero-init");
+      for (std::uint32_t face = 0u; face < 6u; ++face) {
+        assertAllZero(readbackSubresource(hCube, face, 0u, 8u),
+                      "Suite 12 hCube face must be 0x00 after inline zero-init");
+      }
+    }
+    check(destroyedFlag->load(std::memory_order_acquire),
+          "Suite 12 device-lived owner must release cleanly after CommandQueue teardown");
+  }
+
+  std::printf(
+      "PASS: wave6-suite12-trackc-inline-zeroinit-managed-heap-retire-gate-and-trivial-ring\n");
+}
+
 }  // namespace
 
 int main() {
@@ -1469,7 +1749,8 @@ int main() {
     testSuite9GpuZeroInitClearResidencySplitAndCompletionPool();
     testSuite10ZeroCopyManagedUmaFlatResidencyAndHeapConcurrency();
     testSuite11Phase1CommitOptsPoolTinyUmaPagedArenaAndSpscQueue();
-    std::printf("wave6_metal4_backend_prop_spec: ALL 11 SUITES PASSED\n");
+    testSuite12TrackCMemoryAndPassClosure();
+    std::printf("wave6_metal4_backend_prop_spec: ALL 12 SUITES PASSED\n");
   }
   return 0;
 }

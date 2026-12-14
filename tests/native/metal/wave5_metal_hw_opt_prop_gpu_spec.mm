@@ -581,11 +581,25 @@ void testSuite3HeapAndUntrackedSync() {
   mngBuf.pool = core::Pool::Managed;
   auto mngH = pool.createBuffer(wmtDev, mngBuf);
   const auto* mngRec = pool.findBuffer(mngH.value);
-  check(mngRec && !mngRec->isHeapBacked && mngRec->contents != nullptr && mngRec->shadow.empty(),
-        "MANAGED buffer uses Untracked Shared backing without duplicate shadow");
+  check(mngRec && mngRec->isHeapBacked && mngRec->contents != nullptr && mngRec->shadow.empty(),
+        "small static MANAGED buffer (<= 16 KiB) suballocates Untracked Shared heap without "
+        "duplicate shadow");
   check([metal_direct::mtlBuffer(mngRec->buffer) hazardTrackingMode] ==
             MTLHazardTrackingModeUntracked,
-        "MANAGED buffer uses MTLHazardTrackingModeUntracked");
+        "small MANAGED heap buffer uses MTLHazardTrackingModeUntracked");
+
+  core::BufferDesc largeMngBuf{};
+  largeMngBuf.size = 32768;
+  largeMngBuf.pool = core::Pool::Managed;
+  auto largeMngH = pool.createBuffer(wmtDev, largeMngBuf);
+  const auto* largeMngRec = pool.findBuffer(largeMngH.value);
+  check(largeMngRec && !largeMngRec->isHeapBacked && largeMngRec->contents != nullptr &&
+            largeMngRec->shadow.empty(),
+        "large MANAGED buffer (> 16 KiB) uses standalone Untracked Shared backing without "
+        "duplicate shadow");
+  check([metal_direct::mtlBuffer(largeMngRec->buffer) hazardTrackingMode] ==
+            MTLHazardTrackingModeUntracked,
+        "large MANAGED buffer uses MTLHazardTrackingModeUntracked");
 
   core::TextureDesc texDesc{};
   texDesc.width = 32;

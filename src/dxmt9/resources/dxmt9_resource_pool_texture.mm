@@ -858,6 +858,7 @@ Pool::TextureUploadStageResult Pool::stageTextureUploadWithOutcome(
   StagingCopy out;
   out.stagingTexture = std::move(stagingTexture);
   out.destTexture = textureRef;
+  out.destHandle = handle;
   // TLA+: ResourceLifetime!StageInitializerUpload / NoUseAfterFree.
   // The initializer upload is outside the chunk seqId timeline, so its
   // retained destination is the production owner represented by

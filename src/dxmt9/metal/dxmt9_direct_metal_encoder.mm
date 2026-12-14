@@ -134,17 +134,164 @@ void MetalDirectBackendOps::beginChunk(std::uint64_t seq, bool counters, bool si
     }
   }
   if (activeMetal4_.valid() && queue_.hasPendingInitializerUploads()) {
-    if (renderPassOpen_) closeRenderPass();
-    closeComputeEncoder();
-    if (!commitSubCommandBuffer(false, seq, false, 0)) {
+    if (!drainPendingInitializerOpsInline()) {
       failed_ = true;
       return;
     }
-    const auto uploads = queue_.flushInitializerUploads();
-    if (uploads.didFlush) {
-      cbHazardTracker_.recordExternalBlit();
+  }
+}
+
+bool MetalDirectBackendOps::drainPendingInitializerOpsInline() {
+  if (!queue_.hasPendingInitializerUploads()) {
+    return true;
+  }
+  std::vector<resources::Pool::StagingCopy> ops;
+  if (!queue_.takePendingInitializerOps(ops) || ops.empty()) {
+    return true;
+  }
+  if (!activeMetal4_.valid()) {
+    auto* m4 = queue_.metal4();
+    if (!m4) {
+      failed_ = true;
+      return false;
+    }
+    activeMetal4_ = m4->beginCommandBuffer();
+    if (!activeMetal4_.valid()) {
+      failed_ = true;
+      return false;
     }
   }
+  if (renderPassOpen_) {
+    closeRenderPass();
+  }
+  auto& pool = queue_.pool();
+  bool encodeOk = true;
+  if (@available(macOS 26.0, *)) {
+    @autoreleasepool {
+      id<MTL4CommandBuffer> cb4 =
+          metal_direct::objcCast<id<MTL4CommandBuffer>>(activeMetal4_.commandBuffer);
+      if (!cb4) {
+        failed_ = true;
+        return false;
+      }
+      metal_direct::ScopedObjC<MTL4RenderPassDescriptor*> clearDesc;
+      for (auto& op : ops) {
+        if (!encodeOk) break;
+        if (!op.destTexture) {
+          continue;
+        }
+        pinInlineStagingResidency(queue_.residencySet(), op);
+        const std::uint64_t destId =
+            op.destHandle.value != 0u ? op.destHandle.value : op.destTexture.handle;
+        id<MTLTexture> destMtlTex = metal_direct::mtlTexture(op.destTexture);
+        if (!destMtlTex) {
+          encodeOk = false;
+          break;
+        }
+        if (op.isZeroInitClear) {
+          closeComputeEncoder();
+          if (!clearDesc) {
+            clearDesc.reset([[MTL4RenderPassDescriptor alloc] init]);
+            if (!clearDesc) {
+              encodeOk = false;
+              break;
+            }
+          }
+          const std::uint32_t mipCount = std::max(1u, op.mipLevel);
+          const std::uint32_t sliceCount = std::max(1u, op.slice);
+          const bool singleSubresource = (mipCount * sliceCount == 1u);
+          const auto clearPlan = cbHazardTracker_.planRenderPass(
+              std::span<const std::uint64_t>(&destId, 1u), {}, false, false);
+          for (std::uint32_t sl = 0u; sl < sliceCount && encodeOk; ++sl) {
+            for (std::uint32_t mip = 0u; mip < mipCount && encodeOk; ++mip) {
+              MTLRenderPassColorAttachmentDescriptor* ca = clearDesc.get().colorAttachments[0];
+              ca.texture = destMtlTex;
+              ca.slice = sl;
+              ca.level = mip;
+              ca.loadAction = MTLLoadActionClear;
+              ca.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+              ca.storeAction = MTLStoreActionStore;
+              clearDesc.get().renderTargetWidth = std::max(1u, op.width >> mip);
+              clearDesc.get().renderTargetHeight = std::max(1u, op.height >> mip);
+              id<MTL4RenderCommandEncoder> renc =
+                  [cb4 renderCommandEncoderWithDescriptor:clearDesc.get()];
+              if (!renc) {
+                encodeOk = false;
+                break;
+              }
+              if (sl == 0u && mip == 0u) {
+                waitMetal4RenderBarrierPlan(metal_direct::objcRawPtr(renc), clearPlan);
+              }
+              if (singleSubresource) {
+                const auto upd = cbHazardTracker_.recordRenderPass(
+                    std::span<const std::uint64_t>(&destId, 1u), {}, false, false,
+                    /*emitFence=*/true);
+                updateMetal4RenderFence(metal_direct::objcRawPtr(renc), upd);
+              }
+              [renc endEncoding];
+            }
+          }
+          if (encodeOk && !singleSubresource) {
+            // Multi-mip/cube subresource clears execute concurrently on GPU;
+            // record without a single fence so the first dependent consumer
+            // emits a stage-scoped barrierAfterQueueStages:MTLStageFragment.
+            (void)cbHazardTracker_.recordRenderPass(std::span<const std::uint64_t>(&destId, 1u), {},
+                                                    false, false, /*emitFence=*/false);
+          }
+        } else if (op.isGenerateMipmaps) {
+          const auto mipPlan = cbHazardTracker_.planBlit(destId, destId,
+                                                         /*writeEverReadByGpu=*/true);
+          void* rawComp = ensureActiveComputeEncoder(mipPlan, destId, destId);
+          id<MTL4ComputeCommandEncoder> comp =
+              metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
+          if (!comp) {
+            encodeOk = false;
+            break;
+          }
+          [comp generateMipmapsForTexture:destMtlTex];
+          cbHazardTracker_.recordActiveComputeBlit(destId, destId);
+        } else if (op.stagingTexture) {
+          id<MTLTexture> stagingMtl =
+              metal_direct::mtlTexture(metal_base::MtlTextureRef{op.stagingTexture.handle});
+          if (!stagingMtl) {
+            encodeOk = false;
+            break;
+          }
+          const auto blitPlan = cbHazardTracker_.planBlit(0u, destId,
+                                                          /*writeEverReadByGpu=*/true);
+          void* rawComp = ensureActiveComputeEncoder(blitPlan, 0u, destId);
+          id<MTL4ComputeCommandEncoder> comp =
+              metal_direct::objcCast<id<MTL4ComputeCommandEncoder>>(rawComp);
+          if (!comp) {
+            encodeOk = false;
+            break;
+          }
+          [comp copyFromTexture:stagingMtl
+                    sourceSlice:0
+                    sourceLevel:0
+                   sourceOrigin:MTLOriginMake(0, 0, 0)
+                     sourceSize:MTLSizeMake(op.width, op.height, std::max(1u, op.depth))
+                      toTexture:destMtlTex
+               destinationSlice:op.slice
+               destinationLevel:op.mipLevel
+              destinationOrigin:MTLOriginMake(0, 0, 0)];
+          cbHazardTracker_.recordActiveComputeBlit(0u, destId);
+        }
+        if (encodeOk && activeSeqId_ != 0u && op.destHandle.value != 0u) {
+          pool.markTextureUse(op.destHandle, activeSeqId_);
+        }
+        cbInlineStagingCopies_.push_back(std::move(op));
+        activeCbHasEncodedWork_ = true;
+      }
+    }
+  } else {
+    encodeOk = false;
+  }
+  if (!encodeOk) {
+    failed_ = true;
+    return false;
+  }
+  return true;
 }
 
 bool MetalDirectBackendOps::flushDeferredTail(std::uint64_t seq) {
@@ -156,6 +303,9 @@ bool MetalDirectBackendOps::flushDeferredTail(std::uint64_t seq) {
 bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
   if (failed_) return logDirectWireFailure(activeSeqId_);
   if (activeMetal4_.valid()) {
+    if (queue_.hasPendingInitializerUploads() && !drainPendingInitializerOpsInline()) {
+      return logDirectWireFailure(activeSeqId_);
+    }
     (void)ensureActiveCbTraceId();
     recordActiveCbMember(activeSeqId_);
     return true;
@@ -165,13 +315,12 @@ bool MetalDirectBackendOps::ensureActiveCommandBuffer() {
     failed_ = true;
     return logDirectWireFailure(activeSeqId_);
   }
-  const auto uploads = queue_.flushInitializerUploads();
-  if (uploads.didFlush) {
-    cbHazardTracker_.recordExternalBlit();
-  }
   activeMetal4_ = m4->beginCommandBuffer();
   if (!activeMetal4_.valid()) {
     failed_ = true;
+    return logDirectWireFailure(activeSeqId_);
+  }
+  if (queue_.hasPendingInitializerUploads() && !drainPendingInitializerOpsInline()) {
     return logDirectWireFailure(activeSeqId_);
   }
   (void)ensureActiveCbTraceId();

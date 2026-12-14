@@ -56,7 +56,7 @@ void testAdoptExternalZeroCopyAndRelease() {
     ValidatedWireChunk chunk;
     chunk.chunkSeqId = 11u;
     chunk.slab = DirectWireSlab::adoptExternal(slotPtr, 256u, mem->slotCapacity, kSlot,
-                                               &releaseRingSlot, mem.get(), mem);
+                                               &releaseRingSlot, mem.get());
     require(!chunk.slab.empty(), "adoptExternal must produce non-empty slab");
     require(chunk.slab.data() == slotPtr, "adoptExternal must be zero-copy pointer identity");
     require(chunk.slab.size() == 256u, "adoptExternal size mismatch");
@@ -89,8 +89,8 @@ void testRaiiRollbackOnRejection() {
   __atomic_store_n(&mem->header.slots[kSlot].state, 1u, __ATOMIC_RELEASE);
 
   {
-    DirectWireSlab unadmitted = DirectWireSlab::adoptExternal(
-        slotPtr, 128u, mem->slotCapacity, kSlot, &releaseRingSlot, mem.get(), mem);
+    DirectWireSlab unadmitted = DirectWireSlab::adoptExternal(slotPtr, 128u, mem->slotCapacity,
+                                                              kSlot, &releaseRingSlot, mem.get());
     require(!unadmitted.empty(), "adoptExternal failed for rollback test");
     require(__atomic_load_n(&mem->header.slots[kSlot].state, __ATOMIC_ACQUIRE) == 1u,
             "slot must stay Submitted until unadmitted slab drops");
@@ -227,7 +227,7 @@ void testSpscStressAndFallback() {
         cursor = (claimed + 1u) % D9C_SHARED_COMMAND_RING_SLOTS;
 
         chunk.slab = DirectWireSlab::adoptExternal(slotPtr, payloadLen, mem->slotCapacity, claimed,
-                                                   &releaseRingSlot, mem.get(), mem);
+                                                   &releaseRingSlot, mem.get());
         sharedUsed.fetch_add(1u, std::memory_order_relaxed);
       } else {
         while (fallbackPool.tryAcquire(payloadLen, chunk.slab) != SlabAcquireStatus::Acquired) {
@@ -353,7 +353,7 @@ void testEventlessDoorbellAndDekkerStress() {
           ctx.mem->arena.data() + static_cast<std::size_t>(idx) * ctx.mem->slotCapacity;
       ValidatedWireChunk chunk;
       chunk.slab = DirectWireSlab::adoptExternal(slotPtr, bytes, ctx.mem->slotCapacity, idx,
-                                                 &releaseRingSlotCas, ctx.mem.get(), ctx.mem);
+                                                 &releaseRingSlotCas, ctx.mem.get());
       chunk.recordCount = meta.recordCount;
       __atomic_store_n(&meta.state, 2u, __ATOMIC_RELEASE);
       if (!ctx.queue.enqueueWireChunk(std::move(chunk), waitIfFull)) {
@@ -575,7 +575,7 @@ void testZeroCrossingFlushAndCompletedPresentOrdinal() {
       __atomic_store_n(&slotMeta.state, 2u, __ATOMIC_RELEASE);
       ValidatedWireChunk chunk;
       chunk.slab = DirectWireSlab::adoptExternal(slotPtr, slotMeta.byteSize, mem->slotCapacity, idx,
-                                                 &releaseRingSlot, mem.get(), mem);
+                                                 &releaseRingSlot, mem.get());
       chunk.recordCount = 1u;
       require(queue.enqueueWireChunk(std::move(chunk), true),
               "enqueueWireChunk failed in zero-crossing flush test");

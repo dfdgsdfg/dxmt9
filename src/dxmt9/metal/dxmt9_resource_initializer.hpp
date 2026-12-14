@@ -69,6 +69,12 @@ public:
   };
   FlushResult flushToWait();
 
+  // Track C.1: extract all queued initializer ops (zero-init clears, deferred
+  // staging blits, mipgen) so the DirectWire encoder can inline them into its
+  // active Metal 4 command buffer without splitting CBs or emitting MTLStageAll.
+  // Returns true iff at least one op was moved into `out`.
+  bool takePendingOps(std::vector<Pool::StagingCopy>& out);
+
   // Caller must hold CommandQueue::mutex_. This is a queue-side boundary
   // predicate for EncodeSession append decisions; it does not flush work.
   bool hasPendingUploadsUnlocked() const noexcept;

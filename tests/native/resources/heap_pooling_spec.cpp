@@ -83,9 +83,26 @@ void testClassifyRejectsTooLargeFootprint() {
   check(bufBelow.has_value() && *bufBelow == HeapFamily::SharedBuffer,
         "classifyBuffer: small static DEFAULT buffer maps to SharedBuffer family");
 
-  const auto bufManaged = m.classifyBuffer(2048u, Pool::Managed, 0u);
-  check(!bufManaged.has_value(),
-        "classifyBuffer: MANAGED buffer uses renameRing and must stay off heaps");
+  const auto bufManagedSmall = m.classifyBuffer(2048u, Pool::Managed, 0u);
+  check(bufManagedSmall.has_value() && *bufManagedSmall == HeapFamily::SharedBuffer,
+        "classifyBuffer: small static MANAGED buffer (<= 16 KiB) on UMA maps to SharedBuffer");
+
+  const auto bufManagedAtCap = m.classifyBuffer(kManagedHeapBufferMaxBytes, Pool::Managed, 0u);
+  check(bufManagedAtCap.has_value() && *bufManagedAtCap == HeapFamily::SharedBuffer,
+        "classifyBuffer: 16 KiB static MANAGED buffer on UMA maps to SharedBuffer");
+
+  const auto bufManagedOverCap =
+      m.classifyBuffer(kManagedHeapBufferMaxBytes + 1u, Pool::Managed, 0u);
+  check(!bufManagedOverCap.has_value(),
+        "classifyBuffer: MANAGED buffer over 16 KiB stays on direct page-aligned UMA");
+
+  const auto bufManagedDyn = m.classifyBuffer(2048u, Pool::Managed, UsageDynamic);
+  check(!bufManagedDyn.has_value(), "classifyBuffer: dynamic MANAGED buffer must stay off heaps");
+
+  HeapManager discrete;
+  initManager(discrete, /*hasUnifiedMemory=*/false);
+  check(!discrete.classifyBuffer(2048u, Pool::Managed, 0u).has_value(),
+        "classifyBuffer: MANAGED buffer on non-UMA must stay off SharedBuffer heap");
 
   const auto bufRejected = m.classifyBuffer(kHeapEligibilityFootprintBytes + 1u, Pool::Default, 0u);
   check(!bufRejected.has_value(), "classifyBuffer: footprint over threshold must be rejected");
@@ -180,6 +197,18 @@ void testEligibilityThresholdConstants() {
         "kHeapMaxBytesPerFamily default must be 256 MB");
   check(kHeapMaxBytesPerFamily > kHeapInitialBytes,
         "max-per-family must exceed initial size for geometric growth");
+  check(kManagedHeapBufferMaxBytes == 16u * 1024u, "kManagedHeapBufferMaxBytes must be 16 KiB");
+}
+
+void testRetireGateStartsMaxAndSkipsLock() {
+  using namespace dxmt9::resources;
+  HeapManager m;
+  initManager(m, /*hasUnifiedMemory=*/true);
+  check(m.earliestEmptyHeapSeqForTest() == std::numeric_limits<u64>::max(),
+        "empty HeapManager retire gate must start at UINT64_MAX");
+  check(m.retireFreedHeaps(0u) == 0u, "fast-path retireFreedHeaps returns 0 when gate is MAX");
+  check(m.retireFreedHeaps(1000000u) == 0u,
+        "fast-path retireFreedHeaps returns 0 for any seq when no empty heap exists");
 }
 
 }  // namespace
@@ -193,6 +222,7 @@ int main() {
     testClassifyRejectsRenderTargetAndDepthStencil();
     testClassifyManagedDependsOnUnifiedMemory();
     testClassifyRejectsSystemMemAndScratchPools();
+    testRetireGateStartsMaxAndSkipsLock();
   } catch (const TestFailure& e) {
     std::cerr << "heap_pooling_spec failed: " << e.what() << '\n';
     return EXIT_FAILURE;

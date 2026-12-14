@@ -33,8 +33,7 @@ public:
   DirectWireSlab& operator=(DirectWireSlab&& other) noexcept;
   static DirectWireSlab adoptExternal(std::byte* data, std::size_t size, std::size_t capacity,
                                       std::size_t slotId, ExternalReleaseFn releaseFn,
-                                      void* releaseCtx,
-                                      std::shared_ptr<void> lifetimeOwner) noexcept;
+                                      void* releaseCtx) noexcept;
   std::byte* data() noexcept { return data_; }
   const std::byte* data() const noexcept { return data_; }
   std::size_t size() const noexcept { return size_; }
@@ -54,7 +53,6 @@ private:
   std::size_t size_ = 0, capacity_ = 0, id_ = 0;
   ExternalReleaseFn externalReleaseFn_ = nullptr;
   void* externalReleaseCtx_ = nullptr;
-  std::shared_ptr<void> externalOwner_{};
   bool activeReader_ = false, decodeFinished_ = false;
 };
 
@@ -123,11 +121,11 @@ struct DirectWireBufferSnapshot {
 };
 
 struct DeferredRingConsumerAdvance {
-  std::shared_ptr<void> ringOwner;
   D9CSharedUploadRingHeader* ringHeader = nullptr;
   d3d9::SharedUploadRingConsumerTracker* consumerTracker = nullptr;
   std::uint64_t advanceConsumerCursor = d3d9::kSharedUploadNoAdvance;
 };
+static_assert(std::is_trivially_destructible_v<DeferredRingConsumerAdvance>);
 
 struct DirectTextureUploadOp {
   core::TextureHandle texture{};
@@ -143,7 +141,6 @@ struct DirectTextureUploadOp {
 
 struct DirectInStreamUpload {
   std::uint32_t recordIndex = 0u;
-  std::shared_ptr<void> ringOwner;
   D9CSharedUploadRingHeader* ringHeader = nullptr;
   d3d9::SharedUploadRingConsumerTracker* consumerTracker = nullptr;
   const std::uint8_t* ringData = nullptr;

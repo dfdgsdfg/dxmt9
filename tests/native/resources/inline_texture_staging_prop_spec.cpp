@@ -255,12 +255,12 @@ void testRandomizedInlineStagingOrderingAndRelockSafety() {
       check(queue.enqueueTextureUpload(std::move(t), true), "enqueue inline upload");
     } else {
       const std::uint64_t expected = hostVer[0].load(std::memory_order_acquire);
-      auto holder = std::make_shared<std::uint64_t>(expected);
+      auto* holder = new std::uint64_t(expected);
       ValidatedWireChunk chunk{};
       chunk.recordCount = static_cast<std::uint32_t>(expected);
       chunk.slab = DirectWireSlab::adoptExternal(
-          reinterpret_cast<std::byte*>(holder.get()), sizeof(std::uint64_t), sizeof(std::uint64_t),
-          0u, [](void*, std::size_t) noexcept {}, nullptr, holder);
+          reinterpret_cast<std::byte*>(holder), sizeof(std::uint64_t), sizeof(std::uint64_t), 0u,
+          [](void* p, std::size_t) noexcept { delete static_cast<std::uint64_t*>(p); }, holder);
       if (!queue.enqueueWireChunk(std::move(chunk), true)) {
         queue.requestShutdown();
         worker.join();

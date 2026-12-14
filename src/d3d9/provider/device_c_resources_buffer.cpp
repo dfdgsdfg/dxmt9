@@ -335,6 +335,27 @@ extern "C" int32_t dxmt9c_buffer_lock(D9CBuffer* b, uint32_t offset, uint32_t si
             if (b->managedUmaRemap) {
               mappedPtr = static_cast<std::uint8_t*>(b->managedUmaRemap.ptr) + offset;
             }
+          } else {
+            // Sub-page heap-backed MANAGED buffer under 32-bit WoW64: never
+            // mach_vm_remap a shared MTLHeap page; bounce through a pooled
+            // low-4GB slice without allocating core::Buffer::storage_.
+            if (!b->wow64Lock.shadow || b->wow64Lock.shadow.size < actualSize) {
+              releaseShadowLock(b->wow64Lock);
+              b->wow64Lock.shadow = acquireLow4GB(actualSize);
+            }
+            if (b->wow64Lock.shadow) {
+              void* nativeDst = static_cast<std::uint8_t*>(umaRes.contents) + offset;
+              b->wow64Lock.nativePtr = nativeDst;
+              b->wow64Lock.rowBytes = actualSize;
+              b->wow64Lock.rows = 1u;
+              b->wow64Lock.active = true;
+              const bool unwrittenFullWrite =
+                  !isReadOnly && !b->written && offset == 0u && actualSize == desc.size;
+              if (!unwrittenFullWrite) {
+                std::memcpy(b->wow64Lock.shadow.ptr, nativeDst, actualSize);
+              }
+              mappedPtr = b->wow64Lock.shadow.ptr;
+            }
           }
         }
         if (mappedPtr != nullptr) {
@@ -470,6 +491,13 @@ extern "C" int32_t dxmt9c_buffer_unlock(D9CBuffer* b) {
       } else {
         patchOk = false;
       }
+    }
+    if (b->wow64Lock.active) {
+      if (!wasReadOnly && b->wow64Lock.nativePtr && b->wow64Lock.shadow.ptr &&
+          b->wow64Lock.rowBytes != 0u) {
+        std::memcpy(b->wow64Lock.nativePtr, b->wow64Lock.shadow.ptr, b->wow64Lock.rowBytes);
+      }
+      b->wow64Lock.active = false;
     }
     if (b->managedUmaRemap) {
       unmapLow4GBRemap(b->managedUmaRemap);
@@ -671,7 +699,6 @@ bool prepareSharedUploadRingChunkBatchForIngress(
       const auto& rec = records[ri];
       auto& up = outUploads[baseOutIdx + ri];
       up.recordIndex = rec.recordIndex;
-      up.ringOwner = ring;
       up.ringHeader = ring->header;
       up.consumerTracker = &ring->consumerTracker;
       up.ringData = ring->data;
@@ -794,7 +821,6 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
     if (newProducerCursor != dxmt9::d3d9::kSharedUploadNoAdvance) {
       if (encodeQueue && !encodeQueue->isStoppedOrFailStoppedFast()) {
         dxmt9::direct_wire::DirectBufferUploadTask task;
-        task.ringOwner = ring;
         task.ringHeader = ring->header;
         task.consumerTracker = &ring->consumerTracker;
         task.ringData = ring->data;
@@ -846,7 +872,6 @@ extern "C" int32_t dxmt9c_device_upload_shared_ring_ranges(D9CDevice* device,
   bool offloaded = false;
   if (encodeQueue && !encodeQueue->isStoppedOrFailStoppedFast()) {
     dxmt9::direct_wire::DirectBufferUploadTask task;
-    task.ringOwner = ring;
     task.ringHeader = ring->header;
     task.consumerTracker = &ring->consumerTracker;
     task.ringData = ring->data;

@@ -34,8 +34,7 @@ std::uint32_t vsyncOffDefaultFrameLatency() noexcept {
   }();
   return value;
 }
-std::string resolveInitialArchivePath(metal_base::MtlDeviceRef device,
-                                    archive_prewarm::Mode mode) {
+std::string resolveInitialArchivePath(metal_base::MtlDeviceRef device, archive_prewarm::Mode mode) {
   std::string path = archive_prewarm::resolveArchivePath(device, mode);
   if (!path.empty() && util::runtimeConfig().clearShaderCache) {
     const auto res = archive_prewarm::clearShaderArchiveCache(path);
@@ -321,6 +320,22 @@ CommandQueue::InitializerFlush CommandQueue::flushInitializerUploads() {
 
 bool CommandQueue::hasPendingInitializerUploads() const noexcept {
   return initializer_ && initializer_->hasPendingUploadsAcquire();
+}
+
+bool CommandQueue::takePendingInitializerOps(std::vector<resources::Pool::StagingCopy>& out) {
+  return initializer_ && initializer_->takePendingOps(out);
+}
+
+void CommandQueue::retainDeviceLivedOwner(std::shared_ptr<void> owner) {
+  if (!owner) return;
+  std::lock_guard lock(deviceLivedOwnersMutex_);
+  deviceLivedOwners_.push_back(std::move(owner));
+}
+
+void CommandQueue::waitGpuIdleForTeardown() noexcept {
+  if (metal4_) {
+    metal4_->waitUntilIdle();
+  }
 }
 
 namespace {
