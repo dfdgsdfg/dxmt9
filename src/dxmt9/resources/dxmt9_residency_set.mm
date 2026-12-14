@@ -25,20 +25,19 @@ void ResidencySetTracker::init(metal_base::MtlDeviceRef device) noexcept {
       if (!dev) {
         return;
       }
-      MTLResidencySetDescriptor* desc = [[MTLResidencySetDescriptor alloc] init];
+      auto desc = metal_direct::adoptObjC([[MTLResidencySetDescriptor alloc] init]);
       if (!desc) {
         return;
       }
-      desc.label = @"dxmt9.queue.static";
-      desc.initialCapacity = 256u;
+      desc.get().label = @"dxmt9.queue.static";
+      desc.get().initialCapacity = 256u;
       NSError* error = nil;
       auto staticSet = metal_direct::adoptRetainedObjC<metal_base::MtlResidencySetTag>(
-          [dev newResidencySetWithDescriptor:desc error:&error]);
-      desc.label = @"dxmt9.queue.transient";
-      desc.initialCapacity = 32u;
+          [dev newResidencySetWithDescriptor:desc.get() error:&error]);
+      desc.get().label = @"dxmt9.queue.transient";
+      desc.get().initialCapacity = 32u;
       auto transientSet = metal_direct::adoptRetainedObjC<metal_base::MtlResidencySetTag>(
-          [dev newResidencySetWithDescriptor:desc error:&error]);
-      [desc release];
+          [dev newResidencySetWithDescriptor:desc.get() error:&error]);
       if (!staticSet || !transientSet) {
         return;
       }

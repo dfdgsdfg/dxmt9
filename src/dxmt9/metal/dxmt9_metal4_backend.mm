@@ -74,14 +74,13 @@ std::unique_ptr<Metal4Context> Metal4Context::create(metal_base::MtlDeviceRef de
       ctx->device_ = metal_direct::retainObjC<metal_base::MtlDeviceTag>(mtlDev);
       ctx->residencySet_ = residencySet;
 
-      MTL4CommandQueueDescriptor* qDesc = [[MTL4CommandQueueDescriptor alloc] init];
-      qDesc.label = @"dxmt9.metal4.queue";
+      auto qDesc = metal_direct::adoptObjC([[MTL4CommandQueueDescriptor alloc] init]);
+      qDesc.get().label = @"dxmt9.metal4.queue";
       // Leave feedbackQueue nil so Metal manages its internal serial feedback
       // queue lifetime cleanly.
       NSError* err = nil;
       auto q = metal_direct::adoptRetainedObjC<metal_base::Mtl4CommandQueueTag>(
-          [mtlDev newMTL4CommandQueueWithDescriptor:qDesc error:&err]);
-      [qDesc release];
+          [mtlDev newMTL4CommandQueueWithDescriptor:qDesc.get() error:&err]);
       if (!q) {
         util::logf(util::LogLevel::Warn, "dxmt9-metal4", "Failed to create MTL4CommandQueue: %s",
                    err ? err.localizedDescription.UTF8String : "unknown");
@@ -99,30 +98,29 @@ std::unique_ptr<Metal4Context> Metal4Context::create(metal_base::MtlDeviceRef de
       compEvObj.signaledValue = 0;
       ctx->completionEvent_ = std::move(compEvent);
 
-      MTL4ArgumentTableDescriptor* tDesc = [[MTL4ArgumentTableDescriptor alloc] init];
-      tDesc.maxBufferBindCount = 31;
-      tDesc.maxTextureBindCount = 4;
-      tDesc.maxSamplerStateBindCount = 4;
-      tDesc.initializeBindings = YES;
-      tDesc.supportAttributeStrides = YES;
-      tDesc.label = @"dxmt9.metal4.vsTable";
+      auto tDesc = metal_direct::adoptObjC([[MTL4ArgumentTableDescriptor alloc] init]);
+      tDesc.get().maxBufferBindCount = 31;
+      tDesc.get().maxTextureBindCount = 4;
+      tDesc.get().maxSamplerStateBindCount = 4;
+      tDesc.get().initializeBindings = YES;
+      tDesc.get().supportAttributeStrides = YES;
+      tDesc.get().label = @"dxmt9.metal4.vsTable";
       auto vsTable = metal_direct::adoptRetainedObjC<metal_base::Mtl4ArgumentTableTag>(
-          [mtlDev newArgumentTableWithDescriptor:tDesc error:&err]);
+          [mtlDev newArgumentTableWithDescriptor:tDesc.get() error:&err]);
       // Direct fragment shaders only use slots 0..12 (13 slots).
-      tDesc.maxBufferBindCount = 13;
-      tDesc.maxTextureBindCount = 16;
-      tDesc.maxSamplerStateBindCount = 16;
-      tDesc.supportAttributeStrides = NO;
-      tDesc.label = @"dxmt9.metal4.fsTable";
+      tDesc.get().maxBufferBindCount = 13;
+      tDesc.get().maxTextureBindCount = 16;
+      tDesc.get().maxSamplerStateBindCount = 16;
+      tDesc.get().supportAttributeStrides = NO;
+      tDesc.get().label = @"dxmt9.metal4.fsTable";
       auto fsTable = metal_direct::adoptRetainedObjC<metal_base::Mtl4ArgumentTableTag>(
-          [mtlDev newArgumentTableWithDescriptor:tDesc error:&err]);
-      tDesc.maxBufferBindCount = 1;
-      tDesc.maxTextureBindCount = 1;
-      tDesc.maxSamplerStateBindCount = 1;
-      tDesc.label = @"dxmt9.metal4.auxFsTable";
+          [mtlDev newArgumentTableWithDescriptor:tDesc.get() error:&err]);
+      tDesc.get().maxBufferBindCount = 1;
+      tDesc.get().maxTextureBindCount = 1;
+      tDesc.get().maxSamplerStateBindCount = 1;
+      tDesc.get().label = @"dxmt9.metal4.auxFsTable";
       auto auxFsTable = metal_direct::adoptRetainedObjC<metal_base::Mtl4ArgumentTableTag>(
-          [mtlDev newArgumentTableWithDescriptor:tDesc error:&err]);
-      [tDesc release];
+          [mtlDev newArgumentTableWithDescriptor:tDesc.get() error:&err]);
       if (!vsTable || !fsTable || !auxFsTable) {
         return nullptr;
       }
@@ -225,15 +223,14 @@ void* Metal4Context::createArgumentTable(std::uint32_t maxBuffers, std::uint32_t
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       id<MTLDevice> dev = metal_direct::objcGet<id<MTLDevice>>(device_);
-      MTL4ArgumentTableDescriptor* tDesc = [[MTL4ArgumentTableDescriptor alloc] init];
-      tDesc.maxBufferBindCount = maxBuffers;
-      tDesc.maxTextureBindCount = maxTextures;
-      tDesc.maxSamplerStateBindCount = maxSamplers;
-      tDesc.initializeBindings = YES;
-      tDesc.supportAttributeStrides = supportAttributeStrides ? YES : NO;
+      auto tDesc = metal_direct::adoptObjC([[MTL4ArgumentTableDescriptor alloc] init]);
+      tDesc.get().maxBufferBindCount = maxBuffers;
+      tDesc.get().maxTextureBindCount = maxTextures;
+      tDesc.get().maxSamplerStateBindCount = maxSamplers;
+      tDesc.get().initializeBindings = YES;
+      tDesc.get().supportAttributeStrides = supportAttributeStrides ? YES : NO;
       NSError* err = nil;
-      id<MTL4ArgumentTable> tbl = [dev newArgumentTableWithDescriptor:tDesc error:&err];
-      [tDesc release];
+      id<MTL4ArgumentTable> tbl = [dev newArgumentTableWithDescriptor:tDesc.get() error:&err];
       return metal_direct::objcRawPtr(tbl);
     }
   }
@@ -371,7 +368,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
 
       auto* state = acquireFeedbackSlot(seq, onComplete);
 
-      MTL4CommitOptions* opts = [[MTL4CommitOptions alloc] init];
+      auto opts = metal_direct::adoptObjC([[MTL4CommitOptions alloc] init]);
       if (opts) {
         if (state->poolIndex >= 0 &&
             static_cast<std::size_t>(state->poolIndex) < kFeedbackPoolSize) {
@@ -401,9 +398,10 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
             // Retained (+1), released in ~Metal4Context().
             cachedBlock = metal_direct::adoptRetainedObjC<metal_base::ObjcBlockTag>(handler);
           }
-          [opts addFeedbackHandler:metal_direct::objcGet<MTL4CommitFeedbackHandler>(cachedBlock)];
+          [opts.get()
+              addFeedbackHandler:metal_direct::objcGet<MTL4CommitFeedbackHandler>(cachedBlock)];
         } else {
-          [opts addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
+          [opts.get() addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
             NSError* fbErr = feedback.error;
             const bool ok = (fbErr == nil);
             if (!ok) {
@@ -425,10 +423,7 @@ std::uint64_t Metal4Context::commitCommandBuffer(Metal4ActiveRecording& rec, obj
         }
       }
 
-      [q commit:&cb count:1 options:opts];
-      if (opts) {
-        [opts release];
-      }
+      [q commit:&cb count:1 options:opts.get()];
 
       if (mtlDrawable) {
         [q signalDrawable:mtlDrawable];
@@ -632,18 +627,9 @@ bool applyColorAttachmentMap(void* renderEncoder4,
           metal_direct::objcCast<id<MTL4RenderCommandEncoder>>(renderEncoder4);
       // Reuse a single retained MTLLogicalToPhysicalColorAttachmentMap per encode
       // thread to eliminate per-subpass ObjC alloc/init/autorelease churn.
-      struct ReusableAttachmentMap {
-        MTLLogicalToPhysicalColorAttachmentMap* map = nil;
-        ReusableAttachmentMap() { map = [[MTLLogicalToPhysicalColorAttachmentMap alloc] init]; }
-        ~ReusableAttachmentMap() {
-          if (map) {
-            [map release];
-            map = nil;
-          }
-        }
-      };
-      thread_local ReusableAttachmentMap tlsMap;
-      MTLLogicalToPhysicalColorAttachmentMap* map = tlsMap.map;
+      thread_local auto tlsMap =
+          metal_direct::adoptObjC([[MTLLogicalToPhysicalColorAttachmentMap alloc] init]);
+      MTLLogicalToPhysicalColorAttachmentMap* map = tlsMap.get();
       if (!map) return false;
       [map reset];
       const std::uint8_t count = std::min<std::uint8_t>(entryCount, 8u);

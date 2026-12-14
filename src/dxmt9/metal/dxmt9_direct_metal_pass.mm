@@ -829,19 +829,18 @@ bool MetalDirectBackendOps::ensureCbVisibilityBuffer() {
     }
   }
   if (!next.buffer) {
-    id<MTLBuffer> visBuf = [metal_direct::mtlDevice(queue_.device())
+    auto visBuf = metal_direct::adoptObjC([metal_direct::mtlDevice(queue_.device())
         newBufferWithLength:kVisibilitySlotsPerBuffer * sizeof(std::uint64_t)
-                    options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+                    options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked]);
     if (!visBuf) {
       return false;
     }
-    [visBuf setLabel:@"direct_wire_visibility_pool"];
-    next.ptr = static_cast<std::uint64_t*>([visBuf contents]);
+    [visBuf.get() setLabel:@"direct_wire_visibility_pool"];
+    next.ptr = static_cast<std::uint64_t*>([visBuf.get() contents]);
     if (!next.ptr) {
-      [visBuf release];
       return false;
     }
-    next.buffer = metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(visBuf);
+    next.buffer = metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(visBuf.release());
     queue_.residencySet().addAllocation(next.buffer.handle);
   }
   cbVisibilityBuffers_.push_back(next);
@@ -1158,23 +1157,21 @@ bool MetalDirectBackendOps::emitImmediateClear(const D9CCommandChunkWireClear& c
   auto& cachedDss = clearDepthStencilStates_[dssIdx];
   if (!cachedDss) {
     @autoreleasepool {
-      MTLDepthStencilDescriptor* dsDesc = [[MTLDepthStencilDescriptor alloc] init];
+      auto dsDesc = metal_direct::adoptObjC([[MTLDepthStencilDescriptor alloc] init]);
       if (dsDesc) {
-        dsDesc.depthCompareFunction = MTLCompareFunctionAlways;
-        dsDesc.depthWriteEnabled = writeDepth;
-        MTLStencilDescriptor* stencilDesc = [[MTLStencilDescriptor alloc] init];
+        dsDesc.get().depthCompareFunction = MTLCompareFunctionAlways;
+        dsDesc.get().depthWriteEnabled = writeDepth;
+        auto stencilDesc = metal_direct::adoptObjC([[MTLStencilDescriptor alloc] init]);
         if (stencilDesc) {
-          stencilDesc.stencilCompareFunction = MTLCompareFunctionAlways;
-          stencilDesc.depthStencilPassOperation = MTLStencilOperationReplace;
-          stencilDesc.writeMask = writeStencil ? 0xffu : 0u;
-          stencilDesc.readMask = writeStencil ? 0xffu : 0u;
-          dsDesc.frontFaceStencil = writeStencil ? stencilDesc : nil;
-          dsDesc.backFaceStencil = writeStencil ? stencilDesc : nil;
-          [stencilDesc release];
+          stencilDesc.get().stencilCompareFunction = MTLCompareFunctionAlways;
+          stencilDesc.get().depthStencilPassOperation = MTLStencilOperationReplace;
+          stencilDesc.get().writeMask = writeStencil ? 0xffu : 0u;
+          stencilDesc.get().readMask = writeStencil ? 0xffu : 0u;
+          dsDesc.get().frontFaceStencil = writeStencil ? stencilDesc.get() : nil;
+          dsDesc.get().backFaceStencil = writeStencil ? stencilDesc.get() : nil;
         }
-        id<MTLDepthStencilState> dss =
-            [metal_direct::mtlDevice(queue_.device()) newDepthStencilStateWithDescriptor:dsDesc];
-        [dsDesc release];
+        id<MTLDepthStencilState> dss = [metal_direct::mtlDevice(queue_.device())
+            newDepthStencilStateWithDescriptor:dsDesc.get()];
         cachedDss = metal_direct::adoptNewRetained<metal_base::MtlDepthStencilHandle>(dss);
       }
     }

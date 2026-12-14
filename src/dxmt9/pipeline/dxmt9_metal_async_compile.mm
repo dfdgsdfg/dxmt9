@@ -35,14 +35,14 @@ MTLPixelFormat toMetalPixelFormat(metal_base::PixelFormat format) noexcept {
       std::to_underlying(format & ~metal_base::PixelFormat::CustomSwizzle));
 }
 
-MTLCompileOptions* newCompileOptions() {
+metal_direct::ScopedObjC<MTLCompileOptions*> newCompileOptions() {
   constexpr auto profile = dxmt9::shader::kCompileProfile;
-  MTLCompileOptions* options = [MTLCompileOptions new];
-  options.languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
-  options.mathMode = static_cast<MTLMathMode>(profile.mathMode);
-  options.mathFloatingPointFunctions =
+  auto options = metal_direct::adoptObjC([MTLCompileOptions new]);
+  options.get().languageVersion = static_cast<MTLLanguageVersion>(profile.languageVersion);
+  options.get().mathMode = static_cast<MTLMathMode>(profile.mathMode);
+  options.get().mathFloatingPointFunctions =
       static_cast<MTLMathFloatingPointFunctions>(profile.mathFunctions);
-  options.preserveInvariance = profile.preserveInvariance;
+  options.get().preserveInvariance = profile.preserveInvariance;
   return options;
 }
 
@@ -115,16 +115,10 @@ struct SerializerWriteGuard {
 // shared trivial noop fragment library for depth-only rasterizing PSOs.
 // Retained for process lifetime alongside MTLDevice.
 struct API_AVAILABLE(macos(26.0)) Metal4CompilerBundle {
-  id<MTL4Compiler> compiler = nil;
-  id<MTL4PipelineDataSetSerializer> serializer = nil;
-  id<MTLLibrary> noopFsLibrary = nil;
+  metal_direct::ScopedObjC<id<MTL4Compiler>> compiler;
+  metal_direct::ScopedObjC<id<MTL4PipelineDataSetSerializer>> serializer;
+  metal_direct::ScopedObjC<id<MTLLibrary>> noopFsLibrary;
   SerializerGate serializerGate;
-
-  ~Metal4CompilerBundle() {
-    if (noopFsLibrary) [noopFsLibrary release];
-    if (compiler) [compiler release];
-    if (serializer) [serializer release];
-  }
 };
 
 API_AVAILABLE(macos(26.0))
@@ -141,43 +135,39 @@ Metal4CompilerBundle* getOrCreateMetal4CompilerBundle(id<MTLDevice> mtlDevice) {
       return it->second;
     }
   }
-  MTL4PipelineDataSetSerializerDescriptor* serDesc =
-      [[MTL4PipelineDataSetSerializerDescriptor alloc] init];
-  serDesc.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
-  id<MTL4PipelineDataSetSerializer> serializer =
-      [mtlDevice newPipelineDataSetSerializerWithDescriptor:serDesc];
-  [serDesc release];
+  auto serDesc = metal_direct::adoptObjC([[MTL4PipelineDataSetSerializerDescriptor alloc] init]);
+  serDesc.get().configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+  auto serializer =
+      metal_direct::adoptObjC([mtlDevice newPipelineDataSetSerializerWithDescriptor:serDesc.get()]);
 
-  MTL4CompilerDescriptor* compDesc = [[MTL4CompilerDescriptor alloc] init];
-  compDesc.label = @"dxmt9.mtl4_compiler";
-  compDesc.pipelineDataSetSerializer = serializer;
+  auto compDesc = metal_direct::adoptObjC([[MTL4CompilerDescriptor alloc] init]);
+  compDesc.get().label = @"dxmt9.mtl4_compiler";
+  compDesc.get().pipelineDataSetSerializer = serializer.get();
   NSError* err = nil;
-  id<MTL4Compiler> compiler = [mtlDevice newCompilerWithDescriptor:compDesc error:&err];
-  [compDesc release];
+  auto compiler = metal_direct::adoptObjC([mtlDevice newCompilerWithDescriptor:compDesc.get()
+                                                                         error:&err]);
   if (!compiler) {
-    if (serializer) [serializer release];
     return nullptr;
   }
 
   // Compile one shared trivial fragment function so depth-only rasterizing
   // passes satisfy Metal 4's non-nil fragmentFunctionDescriptor requirement
   // AND become 100% archive-eligible in MTL4Archive.
-  id<MTLLibrary> noopLib = nil;
+  metal_direct::ScopedObjC<id<MTLLibrary>> noopLib;
   {
-    MTLCompileOptions* opts = newCompileOptions();
-    MTL4LibraryDescriptor* libDesc = [[MTL4LibraryDescriptor alloc] init];
-    libDesc.source = @"#include <metal_stdlib>\nfragment void dxmt9_noop_fs() {}\n";
-    libDesc.options = opts;
+    auto opts = newCompileOptions();
+    auto libDesc = metal_direct::adoptObjC([[MTL4LibraryDescriptor alloc] init]);
+    libDesc.get().source = @"#include <metal_stdlib>\nfragment void dxmt9_noop_fs() {}\n";
+    libDesc.get().options = opts.get();
     NSError* noopErr = nil;
-    noopLib = [compiler newLibraryWithDescriptor:libDesc error:&noopErr];
-    [libDesc release];
-    [opts release];
+    noopLib = metal_direct::adoptObjC([compiler.get() newLibraryWithDescriptor:libDesc.get()
+                                                                         error:&noopErr]);
   }
 
   auto bundle = std::make_unique<Metal4CompilerBundle>();
-  bundle->compiler = compiler;
-  bundle->serializer = serializer;
-  bundle->noopFsLibrary = noopLib;
+  bundle->compiler = std::move(compiler);
+  bundle->serializer = std::move(serializer);
+  bundle->noopFsLibrary = std::move(noopLib);
   std::lock_guard lock(bundleMutex);
   auto [it, inserted] = bundles.emplace(key, bundle.get());
   if (!inserted) {
@@ -200,8 +190,10 @@ std::mutex& deltaArchiveMutex() {
 }
 
 API_AVAILABLE(macos(26.0))
-std::unordered_map<const void*, std::vector<id<MTL4Archive>>>& deltaArchiveMap() {
-  static std::unordered_map<const void*, std::vector<id<MTL4Archive>>> map;
+std::unordered_map<const void*, std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>>>&
+deltaArchiveMap() {
+  static std::unordered_map<const void*, std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>>>
+      map;
   return map;
 }
 
@@ -247,7 +239,12 @@ std::vector<id<MTL4Archive>> lookupDeltaArchives(id<MTL4Archive> base) {
   std::lock_guard lock(deltaArchiveMutex());
   if (auto it = deltaArchiveMap().find(metal_direct::objcConstRawPtr(base));
       it != deltaArchiveMap().end()) {
-    return it->second;
+    std::vector<id<MTL4Archive>> out;
+    out.reserve(it->second.size());
+    for (const auto& entry : it->second) {
+      out.push_back(entry.get());
+    }
+    return out;
   }
   return {};
 }
@@ -294,48 +291,46 @@ MTLVertexFormat toMetalVertexFormat(shaders::VertexAttrMetalFormat fmt) noexcept
 }
 
 API_AVAILABLE(macos(26.0))
-MTL4FunctionDescriptor* makeMetal4FunctionDescriptor(id<MTLLibrary> lib, const std::string& name,
-                                                     const Metal4FragmentConstants* fc = nullptr) {
+metal_direct::ScopedObjC<MTL4FunctionDescriptor*> makeMetal4FunctionDescriptor(
+    id<MTLLibrary> lib, const std::string& name, const Metal4FragmentConstants* fc = nullptr) {
   if (!lib || name.empty()) {
-    return nil;
+    return {};
   }
   NSString* nsName = [NSString stringWithUTF8String:name.c_str()];
   if (!nsName) {
-    return nil;
+    return {};
   }
-  MTL4LibraryFunctionDescriptor* baseDesc = [[MTL4LibraryFunctionDescriptor alloc] init];
-  baseDesc.library = lib;
-  baseDesc.name = nsName;
+  auto baseDesc = metal_direct::adoptObjC([[MTL4LibraryFunctionDescriptor alloc] init]);
+  baseDesc.get().library = lib;
+  baseDesc.get().name = nsName;
   if (!fc || !fc->active) {
-    return baseDesc;
+    return metal_direct::ScopedObjC<MTL4FunctionDescriptor*>(baseDesc.release());
   }
-  MTLFunctionConstantValues* cv = [[MTLFunctionConstantValues alloc] init];
+  auto cv = metal_direct::adoptObjC([[MTLFunctionConstantValues alloc] init]);
   const std::uint32_t alphaTest = fc->alphaTestFunc;
   const std::uint32_t fog = fc->fogConfig;
-  [cv setConstantValue:&alphaTest type:MTLDataTypeUInt atIndex:1];
-  [cv setConstantValue:&fog type:MTLDataTypeUInt atIndex:2];
-  MTL4SpecializedFunctionDescriptor* specDesc = [[MTL4SpecializedFunctionDescriptor alloc] init];
-  specDesc.functionDescriptor = baseDesc;
-  specDesc.constantValues = cv;
-  [baseDesc release];
-  [cv release];
-  return specDesc;
+  [cv.get() setConstantValue:&alphaTest type:MTLDataTypeUInt atIndex:1];
+  [cv.get() setConstantValue:&fog type:MTLDataTypeUInt atIndex:2];
+  auto specDesc = metal_direct::adoptObjC([[MTL4SpecializedFunctionDescriptor alloc] init]);
+  specDesc.get().functionDescriptor = baseDesc.get();
+  specDesc.get().constantValues = cv.get();
+  return metal_direct::ScopedObjC<MTL4FunctionDescriptor*>(specDesc.release());
 }
 
 API_AVAILABLE(macos(26.0))
-MTL4RenderPipelineDescriptor* newMetal4RenderPipelineDescriptor(
+metal_direct::ScopedObjC<MTL4RenderPipelineDescriptor*> newMetal4RenderPipelineDescriptor(
     Metal4CompilerBundle* bundle, const Metal4RenderStageFunctions& stages,
     const metal_base::RenderPipelineDesc& info,
     const shaders::VertexDescriptorSpec* vertexDescriptor = nullptr) {
   if (!bundle || !stages.vertexLibrary) {
-    return nil;
+    return {};
   }
-  MTL4RenderPipelineDescriptor* desc = [[MTL4RenderPipelineDescriptor alloc] init];
+  auto desc = metal_direct::adoptObjC([[MTL4RenderPipelineDescriptor alloc] init]);
   if (!desc) {
-    return nil;
+    return {};
   }
   for (unsigned i = 0; i < 8u; ++i) {
-    MTL4RenderPipelineColorAttachmentDescriptor* ca = desc.colorAttachments[i];
+    MTL4RenderPipelineColorAttachmentDescriptor* ca = desc.get().colorAttachments[i];
     ca.pixelFormat = toMetalPixelFormat(info.colors[i].pixel_format);
     ca.blendingState =
         info.colors[i].blending_enabled ? MTL4BlendStateEnabled : MTL4BlendStateDisabled;
@@ -348,46 +343,42 @@ MTL4RenderPipelineDescriptor* newMetal4RenderPipelineDescriptor(
     ca.destinationAlphaBlendFactor =
         static_cast<MTLBlendFactor>(info.colors[i].dst_alpha_blend_factor);
   }
-  desc.alphaToCoverageState = info.alpha_to_coverage_enabled ? MTL4AlphaToCoverageStateEnabled
-                                                             : MTL4AlphaToCoverageStateDisabled;
-  desc.rasterizationEnabled = info.rasterization_enabled ? YES : NO;
-  desc.rasterSampleCount = std::max<NSUInteger>(1u, info.raster_sample_count);
-  desc.inputPrimitiveTopology =
+  desc.get().alphaToCoverageState = info.alpha_to_coverage_enabled
+                                        ? MTL4AlphaToCoverageStateEnabled
+                                        : MTL4AlphaToCoverageStateDisabled;
+  desc.get().rasterizationEnabled = info.rasterization_enabled ? YES : NO;
+  desc.get().rasterSampleCount = std::max<NSUInteger>(1u, info.raster_sample_count);
+  desc.get().inputPrimitiveTopology =
       static_cast<MTLPrimitiveTopologyClass>(info.input_primitive_topology);
   if (stages.colorAttachmentMappingInherited) {
-    desc.colorAttachmentMappingState = MTL4LogicalToPhysicalColorAttachmentMappingStateInherited;
+    desc.get().colorAttachmentMappingState =
+        MTL4LogicalToPhysicalColorAttachmentMappingStateInherited;
   }
 
   id<MTLLibrary> vsLib =
       metal_direct::mtlLibrary(metal_base::MtlLibraryRef{stages.vertexLibrary.handle});
-  MTL4FunctionDescriptor* vsDesc = makeMetal4FunctionDescriptor(vsLib, stages.vertexName, nullptr);
+  auto vsDesc = makeMetal4FunctionDescriptor(vsLib, stages.vertexName, nullptr);
   if (!vsDesc) {
-    [desc release];
-    return nil;
+    return {};
   }
-  desc.vertexFunctionDescriptor = vsDesc;
-  [vsDesc release];
+  desc.get().vertexFunctionDescriptor = vsDesc.get();
 
   if (stages.fragmentLibrary) {
     id<MTLLibrary> fsLib =
         metal_direct::mtlLibrary(metal_base::MtlLibraryRef{stages.fragmentLibrary.handle});
-    MTL4FunctionDescriptor* fsDesc =
+    auto fsDesc =
         makeMetal4FunctionDescriptor(fsLib, stages.fragmentName, &stages.fragmentConstants);
     if (!fsDesc) {
-      [desc release];
-      return nil;
+      return {};
     }
-    desc.fragmentFunctionDescriptor = fsDesc;
-    [fsDesc release];
+    desc.get().fragmentFunctionDescriptor = fsDesc.get();
   } else if (info.rasterization_enabled && bundle->noopFsLibrary) {
-    MTL4FunctionDescriptor* noopDesc =
-        makeMetal4FunctionDescriptor(bundle->noopFsLibrary, "dxmt9_noop_fs", nullptr);
+    auto noopDesc =
+        makeMetal4FunctionDescriptor(bundle->noopFsLibrary.get(), "dxmt9_noop_fs", nullptr);
     if (!noopDesc) {
-      [desc release];
-      return nil;
+      return {};
     }
-    desc.fragmentFunctionDescriptor = noopDesc;
-    [noopDesc release];
+    desc.get().fragmentFunctionDescriptor = noopDesc.get();
   }
 
   if (vertexDescriptor && vertexDescriptor->attributeCount > 0u) {
@@ -410,7 +401,7 @@ MTL4RenderPipelineDescriptor* newMetal4RenderPipelineDescriptor(
                         ? std::max<std::uint32_t>(1u, l.stepRate)
                         : 1u;
     }
-    desc.vertexDescriptor = vd;
+    desc.get().vertexDescriptor = vd;
   }
   return desc;
 }
@@ -443,15 +434,16 @@ id<MTLRenderPipelineState> tryLookupMetal4Archive(metal_base::MtlArchiveRef arch
 }
 
 API_AVAILABLE(macos(26.0))
-MTL4CompilerTaskOptions* makeTaskOptionsForArchive(metal_base::MtlArchiveRef archive) {
+metal_direct::ScopedObjC<MTL4CompilerTaskOptions*> makeTaskOptionsForArchive(
+    metal_base::MtlArchiveRef archive) {
   if (!archive) {
-    return nil;
+    return {};
   }
   id<MTL4Archive> base = metal_direct::objcCast<id<MTL4Archive>>(archive.handle);
   if (!base) {
-    return nil;
+    return {};
   }
-  MTL4CompilerTaskOptions* opts = [[MTL4CompilerTaskOptions alloc] init];
+  auto opts = metal_direct::adoptObjC([[MTL4CompilerTaskOptions alloc] init]);
   const auto deltas = lookupDeltaArchives(base);
   if (!deltas.empty()) {
     NSMutableArray<id<MTL4Archive>>* archives =
@@ -460,19 +452,18 @@ MTL4CompilerTaskOptions* makeTaskOptionsForArchive(metal_base::MtlArchiveRef arc
     for (id<MTL4Archive> delta : deltas) {
       if (delta) [archives addObject:delta];
     }
-    opts.lookupArchives = archives;
+    opts.get().lookupArchives = archives;
   } else {
-    opts.lookupArchives = @[ base ];
+    opts.get().lookupArchives = @[ base ];
   }
   return opts;
 }
 
 struct AsyncLibContext {
   metal_base::MtlDeviceHandle device;
-  NSString* nsSrc = nil;
-  MTLCompileOptions* options = nil;
-  void* libDesc = nil;
-  void* task = nil;
+  metal_direct::ScopedObjC<NSString*> nsSrc;
+  metal_direct::ScopedObjC<MTLCompileOptions*> options;
+  metal_direct::ScopedObjC<id> libDesc;
   SerializerGate* serializerGate = nullptr;
   std::function<void(metal_base::MtlLibraryHandle)> onDone;
 
@@ -484,13 +475,7 @@ struct AsyncLibContext {
     }
   }
 
-  ~AsyncLibContext() {
-    releaseReadOnce();
-    if (task) [(id)task release];
-    if (libDesc) [(id)libDesc release];
-    if (options) [options release];
-    if (nsSrc) [nsSrc release];
-  }
+  ~AsyncLibContext() { releaseReadOnce(); }
 };
 
 }  // namespace
@@ -513,26 +498,22 @@ metal_base::MtlLibraryHandle compileLibrarySync(metal_base::MtlDeviceRef device,
   if (@available(macOS 26.0, *)) {
     @autoreleasepool {
       auto* bundle = getOrCreateMetal4CompilerBundle(mtlDevice);
-      NSString* nsSrc = [[NSString alloc] initWithBytes:source.data()
-                                                 length:source.size()
-                                               encoding:NSUTF8StringEncoding];
+      auto nsSrc = metal_direct::adoptObjC([[NSString alloc] initWithBytes:source.data()
+                                                                    length:source.size()
+                                                                  encoding:NSUTF8StringEncoding]);
       if (!bundle || !bundle->compiler || !nsSrc) {
-        if (nsSrc) [nsSrc release];
         return {};
       }
-      MTLCompileOptions* options = newCompileOptions();
-      MTL4LibraryDescriptor* libDesc = [[MTL4LibraryDescriptor alloc] init];
-      libDesc.source = nsSrc;
-      libDesc.options = options;
+      auto options = newCompileOptions();
+      auto libDesc = metal_direct::adoptObjC([[MTL4LibraryDescriptor alloc] init]);
+      libDesc.get().source = nsSrc.get();
+      libDesc.get().options = options.get();
       NSError* error = nil;
       id<MTLLibrary> lib = nil;
       {
         SerializerReadGuard readGuard(bundle->serializerGate);
-        lib = [bundle->compiler newLibraryWithDescriptor:libDesc error:&error];
+        lib = [bundle->compiler.get() newLibraryWithDescriptor:libDesc.get() error:&error];
       }
-      [libDesc release];
-      [options release];
-      [nsSrc release];
       return metal_direct::adoptNewRetained<metal_base::MtlLibraryHandle>(lib);
     }
   }
@@ -549,25 +530,26 @@ void compileLibraryAsync(metal_base::MtlDeviceHandle device, std::string source,
     @autoreleasepool {
       id<MTLDevice> mtlDevice = metal_direct::mtlDevice(metal_base::MtlDeviceRef{device.handle});
       auto* bundle = getOrCreateMetal4CompilerBundle(mtlDevice);
-      NSString* nsSrc = [[NSString alloc] initWithBytes:source.data()
-                                                 length:source.size()
-                                               encoding:NSUTF8StringEncoding];
+      auto nsSrc = metal_direct::adoptObjC([[NSString alloc] initWithBytes:source.data()
+                                                                    length:source.size()
+                                                                  encoding:NSUTF8StringEncoding]);
       if (!bundle || !bundle->compiler || !nsSrc) {
-        if (nsSrc) [nsSrc release];
         if (onDone) onDone({});
         return;
       }
-      MTLCompileOptions* options = newCompileOptions();
-      MTL4LibraryDescriptor* libDesc = [[MTL4LibraryDescriptor alloc] init];
-      libDesc.source = nsSrc;
-      libDesc.options = options;
+      auto options = newCompileOptions();
+      auto libDesc = metal_direct::adoptObjC([[MTL4LibraryDescriptor alloc] init]);
+      MTL4LibraryDescriptor* libDescPtr = libDesc.get();
+      libDescPtr.source = nsSrc.get();
+      libDescPtr.options = options.get();
       bundle->serializerGate.acquireRead();
       auto ownedCtx =
-          std::make_unique<AsyncLibContext>(std::move(device), nsSrc, options, (void*)libDesc,
-                                            nullptr, &bundle->serializerGate, std::move(onDone));
+          std::make_unique<AsyncLibContext>(std::move(device), std::move(nsSrc), std::move(options),
+                                            metal_direct::ScopedObjC<id>(libDesc.release()),
+                                            &bundle->serializerGate, std::move(onDone));
       AsyncLibContext* rawCtx = ownedCtx.release();
-      id<MTL4CompilerTask> task = [bundle->compiler
-          newLibraryWithDescriptor:libDesc
+      auto task = metal_direct::adoptObjC([bundle->compiler.get()
+          newLibraryWithDescriptor:libDescPtr
                  completionHandler:^(id<MTLLibrary> library, NSError* error) {
                    (void)error;
                    std::unique_ptr<AsyncLibContext> ctx(rawCtx);
@@ -578,10 +560,7 @@ void compileLibraryAsync(metal_base::MtlDeviceHandle device, std::string source,
                    if (ctx->onDone) {
                      ctx->onDone(std::move(ref));
                    }
-                 }];
-      if (task) {
-        [task release];
-      }
+                 }]);
     }
     return;
   }
@@ -610,16 +589,17 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
         const std::int64_t code = err ? static_cast<std::int64_t>(err.code) : 0;
         return std::unexpected(ArchiveLoadError{ArchiveLoadError::Kind::MetalError, code});
       }
-      std::vector<id<MTL4Archive>> loadedDeltas;
+      std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> loadedDeltas;
       auto tryLoadDelta = [&](const std::string& deltaPath) {
         if (!regularFileExists(deltaPath)) return;
         NSString* nsDelta = [NSString stringWithUTF8String:deltaPath.c_str()];
         NSURL* deltaUrl = nsDelta ? [NSURL fileURLWithPath:nsDelta] : nil;
         if (!deltaUrl) return;
         NSError* deltaErr = nil;
-        id<MTL4Archive> delta = [mtlDevice newArchiveWithURL:deltaUrl error:&deltaErr];
+        auto delta = metal_direct::adoptObjC([mtlDevice newArchiveWithURL:deltaUrl
+                                                                    error:&deltaErr]);
         if (delta) {
-          loadedDeltas.push_back(delta);  // ownership transferred
+          loadedDeltas.push_back(std::move(delta));
         }
       };
       // Load all multi-generation rolling delta slots.
@@ -628,11 +608,7 @@ std::expected<metal_base::MtlArchiveHandle, ArchiveLoadError> loadMetal4Archive(
       }
       if (!loadedDeltas.empty()) {
         std::lock_guard lock(deltaArchiveMutex());
-        auto& vec = deltaArchiveMap()[metal_direct::objcConstRawPtr(base)];
-        for (id<MTL4Archive> prev : vec) {
-          if (prev) [prev release];
-        }
-        vec = std::move(loadedDeltas);
+        deltaArchiveMap()[metal_direct::objcConstRawPtr(base)] = std::move(loadedDeltas);
       }
       return metal_direct::adoptNewRetained<metal_base::MtlArchiveHandle>(base);
     }
@@ -645,7 +621,7 @@ void releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef base) noexcept {
     return;
   }
   if (@available(macOS 26.0, *)) {
-    std::vector<id<MTL4Archive>> toRelease;
+    std::vector<metal_direct::ScopedObjC<id<MTL4Archive>>> toRelease;
     {
       std::lock_guard lock(deltaArchiveMutex());
       auto& map = deltaArchiveMap();
@@ -655,9 +631,6 @@ void releaseMetal4ArchiveDeltas(metal_base::MtlArchiveRef base) noexcept {
         toRelease = std::move(it->second);
         map.erase(it);
       }
-    }
-    for (id<MTL4Archive> delta : toRelease) {
-      if (delta) [delta release];
     }
   }
 }
@@ -674,37 +647,33 @@ metal_base::MtlRenderPipelineHandle compileRenderPipelineSync(
     @autoreleasepool {
       id<MTLDevice> mtlDevice = metal_direct::mtlDevice(device);
       auto* bundle = getOrCreateMetal4CompilerBundle(mtlDevice);
-      MTL4RenderPipelineDescriptor* desc =
-          newMetal4RenderPipelineDescriptor(bundle, stages, info, vertexDescriptor);
+      auto desc = newMetal4RenderPipelineDescriptor(bundle, stages, info, vertexDescriptor);
       if (!bundle || !bundle->compiler || !desc) {
-        if (desc) [desc release];
         return {};
       }
 
       if (archive) {
-        if (id<MTLRenderPipelineState> hitPso = tryLookupMetal4Archive(archive, desc)) {
+        if (id<MTLRenderPipelineState> hitPso = tryLookupMetal4Archive(archive, desc.get())) {
           outArchiveHit = true;
-          [desc release];
           return metal_direct::adoptNewRetained<metal_base::MtlRenderPipelineHandle>(hitPso);
         }
       }
 
-      MTL4CompilerTaskOptions* taskOpts = archive ? makeTaskOptionsForArchive(archive) : nil;
+      auto taskOpts = archive ? makeTaskOptionsForArchive(archive)
+                              : metal_direct::ScopedObjC<MTL4CompilerTaskOptions*>{};
       NSError* compileError = nil;
       id<MTLRenderPipelineState> compiledPso = nil;
       {
         SerializerReadGuard readGuard(bundle->serializerGate);
-        compiledPso = [bundle->compiler newRenderPipelineStateWithDescriptor:desc
-                                                         compilerTaskOptions:taskOpts
-                                                                       error:&compileError];
+        compiledPso = [bundle->compiler.get() newRenderPipelineStateWithDescriptor:desc.get()
+                                                               compilerTaskOptions:taskOpts.get()
+                                                                             error:&compileError];
       }
       if (!compiledPso && compileError) {
         NSString* errDesc = [compileError localizedDescription];
         util::logf(util::LogLevel::Error, "dxmt9-metal4-compiler", "render PSO compile failed: %s",
                    errDesc ? errDesc.UTF8String : "unknown");
       }
-      if (taskOpts) [taskOpts release];
-      [desc release];
       return metal_direct::adoptNewRetained<metal_base::MtlRenderPipelineHandle>(compiledPso);
     }
   }
@@ -733,7 +702,7 @@ std::expected<void, std::string> serializeMetal4Archive(metal_base::MtlDeviceRef
       BOOL ok = NO;
       {
         SerializerWriteGuard writeGuard(bundle->serializerGate);
-        ok = [bundle->serializer serializeAsArchiveAndFlushToURL:nsUrl error:&err];
+        ok = [bundle->serializer.get() serializeAsArchiveAndFlushToURL:nsUrl error:&err];
       }
       if (!ok) {
         return std::unexpected(err && err.localizedDescription

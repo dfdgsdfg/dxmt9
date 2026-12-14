@@ -379,17 +379,17 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
       newCap *= 2u;
     }
     id<MTLDevice> dev = metal_direct::mtlDevice(queue_.device());
-    id<MTLBuffer> newBuf = dev ? [dev newBufferWithLength:newCap
-                                                  options:MTLResourceStorageModeShared |
-                                                          MTLResourceHazardTrackingModeUntracked]
-                               : nil;
-    void* newPtr = newBuf ? [newBuf contents] : nullptr;
+    auto newBuf = metal_direct::adoptObjC(
+        dev ? [dev newBufferWithLength:newCap
+                               options:MTLResourceStorageModeShared |
+                                       MTLResourceHazardTrackingModeUntracked]
+            : nil);
+    void* newPtr = newBuf ? [newBuf.get() contents] : nullptr;
     if (!newBuf || !newPtr) {
-      if (newBuf) [newBuf release];
       return false;
     }
     @autoreleasepool {
-      [newBuf setLabel:[NSString stringWithUTF8String:ring.label]];
+      [newBuf.get() setLabel:[NSString stringWithUTF8String:ring.label]];
     }
     if (ring.buffer) {
       if (ring.cbHasSpan || ring.cbReusedSpanCount > 0u || !ring.currentCbSpans.empty()) {
@@ -406,10 +406,10 @@ bool MetalDirectBackendOps::reserveRingBump(SharedBumpRingState& ring, std::size
     }
     ring.inFlight.clear();
     ring.currentCbSpans.clear();
-    ring.buffer = metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(newBuf);
-    queue_.residencySet().addAllocation(ring.buffer.handle);
     ring.contents = static_cast<std::byte*>(newPtr);
-    ring.gpuAddress = static_cast<std::uint64_t>([newBuf gpuAddress]);
+    ring.gpuAddress = static_cast<std::uint64_t>([newBuf.get() gpuAddress]);
+    ring.buffer = metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(newBuf.release());
+    queue_.residencySet().addAllocation(ring.buffer.handle);
     ring.capacity = newCap;
     ring.cursor = 0u;
     ring.cbStart = 0u;
@@ -463,12 +463,11 @@ bool MetalDirectBackendOps::ensureStaticFanIndexBuffer(std::uint32_t primitiveCo
   if (primitiveCount == 0u || primitiveCount > kStaticFanMaxU16Prims) return false;
   if (staticFanIndexBuffer_ && staticFanCapacityPrims_ >= primitiveCount) return true;
   const std::size_t len = std::size_t{kStaticFanMaxU16Prims} * 3u * sizeof(std::uint16_t);
-  id<MTLBuffer> buf = [metal_direct::mtlDevice(queue_.device())
+  auto buf = metal_direct::adoptObjC([metal_direct::mtlDevice(queue_.device())
       newBufferWithLength:len
-                  options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
-  auto* dst = buf ? static_cast<std::uint16_t*>([buf contents]) : nullptr;
+                  options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked]);
+  auto* dst = buf ? static_cast<std::uint16_t*>([buf.get() contents]) : nullptr;
   if (!buf || !dst) {
-    if (buf) [buf release];
     staticFanIndexBuffer_ = {};
     staticFanCapacityPrims_ = 0;
     return false;
@@ -478,10 +477,11 @@ bool MetalDirectBackendOps::ensureStaticFanIndexBuffer(std::uint32_t primitiveCo
     dst[i * 3u + 1u] = static_cast<std::uint16_t>(i + 1u);
     dst[i * 3u + 2u] = static_cast<std::uint16_t>(i + 2u);
   }
-  [buf setLabel:@"direct_wire_static_fan_ib"];
-  staticFanIndexGpuAddr_ = static_cast<std::uint64_t>([buf gpuAddress]);
+  [buf.get() setLabel:@"direct_wire_static_fan_ib"];
+  staticFanIndexGpuAddr_ = static_cast<std::uint64_t>([buf.get() gpuAddress]);
   staticFanIndexBytes_ = static_cast<std::uint64_t>(len);
-  staticFanIndexBuffer_ = metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(buf);
+  staticFanIndexBuffer_ =
+      metal_direct::adoptNewRetained<metal_base::MtlBufferHandle>(buf.release());
   queue_.residencySet().addAllocation(staticFanIndexBuffer_.handle);
   staticFanCapacityPrims_ = kStaticFanMaxU16Prims;
   return true;

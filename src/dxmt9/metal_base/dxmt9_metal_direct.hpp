@@ -8,15 +8,64 @@
 #import <objc/message.h>
 
 #include "dxmt9_objc_handle.hpp"
-#include "dxmt9_objc_handle.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <dispatch/dispatch.h>
+#include <utility>
 
 namespace dxmt9::metal_direct {
+
+// RAII owner for +1 Objective-C allocations (NS/MTL descriptors, temporary buffers, async tasks).
+template <typename ObjCType>
+class ScopedObjC {
+public:
+  constexpr ScopedObjC() noexcept = default;
+  constexpr ScopedObjC(std::nullptr_t) noexcept {}
+  explicit ScopedObjC(ObjCType owned) noexcept : obj_(owned) {}
+  ScopedObjC(const ScopedObjC&) = delete;
+  ScopedObjC& operator=(const ScopedObjC&) = delete;
+  ScopedObjC(ScopedObjC&& other) noexcept : obj_(other.release()) {}
+  ScopedObjC& operator=(ScopedObjC&& other) noexcept {
+    if (this != &other) {
+      reset(other.release());
+    }
+    return *this;
+  }
+  ScopedObjC& operator=(std::nullptr_t) noexcept {
+    reset();
+    return *this;
+  }
+  ~ScopedObjC() noexcept { reset(); }
+
+  static ScopedObjC retain(ObjCType unowned) noexcept {
+    if (unowned) {
+      [(id)unowned retain];
+    }
+    return ScopedObjC(unowned);
+  }
+
+  void reset(ObjCType owned = nil) noexcept {
+    if (obj_) {
+      [(id)obj_ release];
+    }
+    obj_ = owned;
+  }
+
+  ObjCType release() noexcept { return std::exchange(obj_, nil); }
+  ObjCType get() const noexcept { return obj_; }
+  explicit operator bool() const noexcept { return obj_ != nil; }
+
+private:
+  ObjCType obj_ = nil;
+};
+
+template <typename ObjCType>
+inline ScopedObjC<ObjCType> adoptObjC(ObjCType owned) noexcept {
+  return ScopedObjC<ObjCType>(owned);
+}
 
 template <typename ObjCType>
 inline ObjCType objcCast(void* ptr) noexcept {
@@ -276,38 +325,37 @@ inline metal_base::MtlDepthStencilHandle newDepthStencilStateDirect(
   if (!device) {
     return {};
   }
-  MTLDepthStencilDescriptor* desc = [[MTLDepthStencilDescriptor alloc] init];
+  auto desc = adoptObjC([[MTLDepthStencilDescriptor alloc] init]);
   if (!desc) {
     return {};
   }
-  desc.depthCompareFunction = static_cast<MTLCompareFunction>(info.depth_compare_function);
-  desc.depthWriteEnabled = info.depth_write_enabled;
+  desc.get().depthCompareFunction = static_cast<MTLCompareFunction>(info.depth_compare_function);
+  desc.get().depthWriteEnabled = info.depth_write_enabled;
   if (info.front_stencil.enabled) {
-    desc.frontFaceStencil.depthStencilPassOperation =
+    desc.get().frontFaceStencil.depthStencilPassOperation =
         static_cast<MTLStencilOperation>(info.front_stencil.depth_stencil_pass_op);
-    desc.frontFaceStencil.depthFailureOperation =
+    desc.get().frontFaceStencil.depthFailureOperation =
         static_cast<MTLStencilOperation>(info.front_stencil.depth_fail_op);
-    desc.frontFaceStencil.stencilFailureOperation =
+    desc.get().frontFaceStencil.stencilFailureOperation =
         static_cast<MTLStencilOperation>(info.front_stencil.stencil_fail_op);
-    desc.frontFaceStencil.stencilCompareFunction =
+    desc.get().frontFaceStencil.stencilCompareFunction =
         static_cast<MTLCompareFunction>(info.front_stencil.stencil_compare_function);
-    desc.frontFaceStencil.writeMask = info.front_stencil.write_mask;
-    desc.frontFaceStencil.readMask = info.front_stencil.read_mask;
+    desc.get().frontFaceStencil.writeMask = info.front_stencil.write_mask;
+    desc.get().frontFaceStencil.readMask = info.front_stencil.read_mask;
   }
   if (info.back_stencil.enabled) {
-    desc.backFaceStencil.depthStencilPassOperation =
+    desc.get().backFaceStencil.depthStencilPassOperation =
         static_cast<MTLStencilOperation>(info.back_stencil.depth_stencil_pass_op);
-    desc.backFaceStencil.depthFailureOperation =
+    desc.get().backFaceStencil.depthFailureOperation =
         static_cast<MTLStencilOperation>(info.back_stencil.depth_fail_op);
-    desc.backFaceStencil.stencilFailureOperation =
+    desc.get().backFaceStencil.stencilFailureOperation =
         static_cast<MTLStencilOperation>(info.back_stencil.stencil_fail_op);
-    desc.backFaceStencil.stencilCompareFunction =
+    desc.get().backFaceStencil.stencilCompareFunction =
         static_cast<MTLCompareFunction>(info.back_stencil.stencil_compare_function);
-    desc.backFaceStencil.writeMask = info.back_stencil.write_mask;
-    desc.backFaceStencil.readMask = info.back_stencil.read_mask;
+    desc.get().backFaceStencil.writeMask = info.back_stencil.write_mask;
+    desc.get().backFaceStencil.readMask = info.back_stencil.read_mask;
   }
-  id<MTLDepthStencilState> ds = [mtlDevice(device) newDepthStencilStateWithDescriptor:desc];
-  [desc release];
+  id<MTLDepthStencilState> ds = [mtlDevice(device) newDepthStencilStateWithDescriptor:desc.get()];
   return adoptNewRetained<metal_base::MtlDepthStencilHandle>(ds);
 }
 

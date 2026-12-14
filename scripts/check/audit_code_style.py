@@ -30,6 +30,9 @@ RUNTIME_ASSERT_MACRO_RE = re.compile(r"\bassert\s*\(")
 SRC_RELATIVE_PARENT_INCLUDE_RE = re.compile(r'^\s*#include\s+"\.\./', re.M)
 LEGACY_WMT_TOKEN_RE = re.compile(r"\b(?:WMT::|WMT[A-Z])")
 LEGACY_DXMT_ENV_LITERAL_RE = re.compile(r'"DXMT_(?!9)[A-Z0-9_]+"')
+MANUAL_MRC_RETAIN_RELEASE_RE = re.compile(
+    r"\[\s*[A-Za-z0-9_().>-]+\s+(?:retain|release|autorelease)\s*\]"
+)
 RAW_GETENV_RE = re.compile(r"\b(?:std::)?getenv\s*\(")
 QUOTED_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
 INCLUDE_DIRS_CALL_RE = re.compile(r"\binclude_directories\s*\((.*?)\)", re.S)
@@ -200,6 +203,25 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
             errors.append(
                 f"{rel}: uses retired WMT symbol {wmt_match.group(0)} (use dxmt9::metal_base types in src/dxmt9/metal_base/)"
             )
+
+    if (
+        rel.startswith("src/dxmt9/")
+        and not rel.startswith("src/dxmt9/metal_base/")
+        and path.suffix in {".mm", ".m", ".hpp", ".h"}
+    ):
+        for lineno, line in enumerate(lines, start=1):
+            code = line.split("//", 1)[0]
+            if (
+                rel == "src/dxmt9/present/dxmt9_presenter_macdrv.mm"
+                and code.strip() in {"[(id)obj retain];", "[(id)obj release];"}
+            ):
+                continue
+            mrc_match = MANUAL_MRC_RETAIN_RELEASE_RE.search(code)
+            if mrc_match:
+                errors.append(
+                    f"{rel}:{lineno}: manual MRC '{mrc_match.group(0)}' outside metal_base/ "
+                    f"(use metal_direct::ScopedObjC / adoptObjC)"
+                )
 
     if not check_boundaries:
         return errors

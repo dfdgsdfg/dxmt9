@@ -728,22 +728,21 @@ bool MetalDirectBackendOps::emitSurfaceOp(std::uint32_t type, std::span<const st
     auto& cachedSampler = stretchSamplers_[samplerIdx];
     if (!cachedSampler) {
       @autoreleasepool {
-        MTLSamplerDescriptor* sDesc = [[MTLSamplerDescriptor alloc] init];
+        auto sDesc = metal_direct::adoptObjC([[MTLSamplerDescriptor alloc] init]);
         if (sDesc) {
           const MTLSamplerMinMagFilter f =
               stretch.linear ? MTLSamplerMinMagFilterLinear : MTLSamplerMinMagFilterNearest;
-          sDesc.minFilter = f;
-          sDesc.magFilter = f;
-          sDesc.mipFilter = MTLSamplerMipFilterNotMipmapped;
-          sDesc.maxAnisotropy = 1;
-          sDesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
-          sDesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
-          sDesc.rAddressMode = MTLSamplerAddressModeClampToEdge;
-          sDesc.normalizedCoordinates = YES;
-          sDesc.supportArgumentBuffers = YES;
+          sDesc.get().minFilter = f;
+          sDesc.get().magFilter = f;
+          sDesc.get().mipFilter = MTLSamplerMipFilterNotMipmapped;
+          sDesc.get().maxAnisotropy = 1;
+          sDesc.get().sAddressMode = MTLSamplerAddressModeClampToEdge;
+          sDesc.get().tAddressMode = MTLSamplerAddressModeClampToEdge;
+          sDesc.get().rAddressMode = MTLSamplerAddressModeClampToEdge;
+          sDesc.get().normalizedCoordinates = YES;
+          sDesc.get().supportArgumentBuffers = YES;
           id<MTLSamplerState> samp =
-              [metal_direct::mtlDevice(queue_.device()) newSamplerStateWithDescriptor:sDesc];
-          [sDesc release];
+              [metal_direct::mtlDevice(queue_.device()) newSamplerStateWithDescriptor:sDesc.get()];
           cachedSampler = metal_direct::adoptNewRetained<metal_base::MtlSamplerHandle>(samp);
         }
       }

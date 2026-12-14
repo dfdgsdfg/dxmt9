@@ -54,25 +54,19 @@ bool validateMetallibLoadOnSystemDevice(std::span<const std::uint8_t> metallibDa
     return false;
   }
   @autoreleasepool {
-    id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+    auto dev = metal_direct::adoptObjC(MTLCreateSystemDefaultDevice());
     if (!dev) {
       return false;
     }
     dispatch_data_t data = dispatch_data_create(metallibData.data(), metallibData.size(), nullptr,
                                                 DISPATCH_DATA_DESTRUCTOR_DEFAULT);
     if (!data) {
-      [dev release];
       return false;
     }
     NSError* error = nil;
-    id<MTLLibrary> lib = [dev newLibraryWithData:data error:&error];
-    const bool ok = (lib != nil);
-    if (lib) {
-      [lib release];
-    }
+    auto lib = metal_direct::adoptObjC([dev.get() newLibraryWithData:data error:&error]);
     dispatch_release(data);
-    [dev release];
-    return ok;
+    return static_cast<bool>(lib);
   }
 }
 

@@ -244,15 +244,14 @@ bool MetalDirectBackendOps::ensureCbTimestampHeap() {
     }
     if (!heap) {
       @autoreleasepool {
-        MTL4CounterHeapDescriptor* desc = [[MTL4CounterHeapDescriptor alloc] init];
+        auto desc = metal_direct::adoptObjC([[MTL4CounterHeapDescriptor alloc] init]);
         if (desc) {
-          desc.type = MTL4CounterHeapTypeTimestamp;
-          desc.count = kTimestampSlotsPerHeap;
+          desc.get().type = MTL4CounterHeapTypeTimestamp;
+          desc.get().count = kTimestampSlotsPerHeap;
           NSError* err = nil;
           heap = metal_direct::adoptRetainedObjC<metal_base::Mtl4CounterHeapTag>(
-              [metal_direct::mtlDevice(queue_.device()) newCounterHeapWithDescriptor:desc
+              [metal_direct::mtlDevice(queue_.device()) newCounterHeapWithDescriptor:desc.get()
                                                                                error:&err]);
-          [desc release];
         }
       }
     }
