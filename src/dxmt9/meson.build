@@ -71,7 +71,10 @@ dxmt9_shader_pipeline_srcs = files(
 dxmt9_runtime_srcs = files(
   'metal/dxmt9_direct_metal_encoder_core.cpp',
   'metal/dxmt9_direct_metal_pass.mm',
+  'metal/dxmt9_direct_metal_constants.cpp',
   'metal/dxmt9_direct_metal_draw.mm',
+  'metal/dxmt9_direct_metal_prefetch.mm',
+  'metal/dxmt9_direct_metal_rings.mm',
   'metal/dxmt9_direct_metal_ops.mm',
   'metal/dxmt9_direct_metal_encoder.mm',
   'metal/dxmt9_direct_encode_state.cpp',
