@@ -42,7 +42,12 @@ direct_encoder = shared_library(
   'dxmt9_ephyra_direct_encoder',
   ['direct_encoder_abi.cpp'] + dxmt9_direct_metal_encoder_core_src +
   dxmt9_direct_encode_state_src + dxmt9_direct_wire_storage_src,
-  include_directories: [dxmt9_inc, dxmt9_d3d9_wire_inc, dxmt9_runtime_root_inc],
+  include_directories: [
+    dxmt9_inc,
+    dxmt9_d3d9_wire_inc,
+    dxmt9_runtime_root_inc,
+    dxmt9_tests_native_backend_inc,
+  ],
   dependencies: dxmt9_util_dep,
   cpp_args: coverage_args,
   link_args: ['-fprofile-instr-generate'],

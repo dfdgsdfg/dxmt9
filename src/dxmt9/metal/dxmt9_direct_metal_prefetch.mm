@@ -16,7 +16,6 @@
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "d3d9_uma_const_ring.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
-#include "perf/dxmt9_perf_counters_internal.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
 
 #include <algorithm>

@@ -122,6 +122,10 @@ test('dxmt9-ephyra-manifest-check', python3,
 test('dxmt9-test-check-ephyra-manifest', python3,
      args: [join_paths(meson.project_source_root(), 'tests/scripts/test_check_ephyra_manifest.py')])
 
+dxmt9_tests_conformance_d3d9_inc = include_directories('conformance/d3d9')
+dxmt9_tests_native_core_inc = include_directories('native/core')
+dxmt9_tests_native_backend_inc = include_directories('native/backend')
+
 if get_option('dxmt9_ephyra')
   subdir('ephyra')
 endif

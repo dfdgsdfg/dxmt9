@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "direct_encoder_abi.h"
-#include "../native/backend/direct_wire_reference.hpp"
+#include "direct_wire_reference.hpp"
 
 #include <cstdlib>
 #include <new>

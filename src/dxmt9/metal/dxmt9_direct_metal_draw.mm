@@ -16,7 +16,6 @@
 #include "shader/dxmt9_vs_const_banks.hpp"
 #include "d3d9_uma_const_ring.hpp"
 #include "perf/dxmt9_perf_counters.hpp"
-#include "perf/dxmt9_perf_counters_internal.hpp"
 #include "metal_base/dxmt9_metal_labels.hpp"
 
 #include <algorithm>
@@ -31,16 +30,11 @@ namespace dxmt9::direct_wire {
 // Native oracle seam: keep the production diagnostics interfaces unchanged.
 __attribute__((visibility("default"))) std::array<std::uint64_t, 2>
 directWireUniformUploadBytesForTest() noexcept {
-  const auto& counters = perf::detail::counters();
-  return {counters.uniformVsConstsBytes.load(std::memory_order_relaxed),
-          counters.uniformPsConstsBytes.load(std::memory_order_relaxed)};
+  return perf::readUniformUploadBytes();
 }
 __attribute__((visibility("default"))) std::array<std::uint64_t, 3>
 directWireRenderPassAndGpuStatsForTest() noexcept {
-  const auto& counters = perf::detail::counters();
-  return {counters.renderPassBegin.load(std::memory_order_relaxed),
-          counters.gpuCommandBufferTimeSamples.load(std::memory_order_relaxed),
-          counters.gpuCommandBufferErrors.load(std::memory_order_relaxed)};
+  return perf::readRenderPassAndGpuStats();
 }
 __attribute__((visibility("default"))) bool directWireVerifyDirectPsoKeyParityForTest() noexcept {
   using namespace dxmt9::core;

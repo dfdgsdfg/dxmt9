@@ -376,7 +376,7 @@ test('dxmt9-range-upload-retired-selector-spec', range_upload_lock_scope_spec,
 resz_depth_resolve_spec = executable(
   'dxmt9-resz-depth-resolve-spec',
   'resz_depth_resolve_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc, dxmt9_tests_native_core_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )

@@ -15,12 +15,6 @@ SOURCE_EXTS = {".c", ".h", ".cpp", ".hpp", ".mm", ".m"}
 HEADER_EXTS = {".h", ".hpp"}
 CPP_EXTS = {".cpp", ".hpp", ".mm"}
 
-# Grandfathered existing violations; no new files may be added to these sets.
-LEGACY_TAB_FILES: set[str] = set()
-LEGACY_NO_PRAGMA_ONCE: set[str] = set()
-LEGACY_RESERVED_GUARD: set[str] = set()
-LEGACY_C_INCLUDES_HPP: set[str] = set()
-
 RESERVED_GUARD_RE = re.compile(r"^\s*#ifndef\s+(_[A-Z0-9_]+_H(?:PP)?)\b", re.M)
 USING_NS_STD_RE = re.compile(r"^\s*using\s+namespace\s+std\s*;", re.M)
 APPLE_IMPORT_RE = re.compile(
@@ -100,22 +94,22 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
     if any(line.endswith((" ", "\t")) for line in lines):
         errors.append(f"{rel}: contains trailing whitespace")
 
-    if "\t" in text and rel not in LEGACY_TAB_FILES:
+    if "\t" in text:
         errors.append(f"{rel}: contains tab characters (use 2 spaces)")
 
     skip_pragma_once = rel.startswith("tests/ephyra/") and rel.endswith("_abi.h")
     if path.suffix in HEADER_EXTS and not rel.endswith(".inc.hpp"):
         head = "\n".join(lines[:30])
-        if not skip_pragma_once and "#pragma once" not in head and rel not in LEGACY_NO_PRAGMA_ONCE:
+        if not skip_pragma_once and "#pragma once" not in head:
             errors.append(f"{rel}: header missing '#pragma once' in first 30 lines")
         guard_match = RESERVED_GUARD_RE.search(head)
-        if guard_match and rel not in LEGACY_RESERVED_GUARD:
+        if guard_match:
             guard_name = guard_match.group(1)
             if re.search(rf"^\s*#define\s+{re.escape(guard_name)}\b", head, re.M):
                 errors.append(f"{rel}: uses reserved underscore include guard '{guard_name}'")
 
     if path.suffix == ".c":
-        if C_INC_HPP_RE.search(text) and rel not in LEGACY_C_INCLUDES_HPP:
+        if C_INC_HPP_RE.search(text):
             errors.append(f"{rel}: C source includes a '.hpp' header")
 
     if path.suffix in CPP_EXTS:
@@ -184,6 +178,10 @@ def audit_file(path: Path, rel: str, check_boundaries: bool = True) -> list[str]
 
     for match in QUOTED_INCLUDE_RE.finditer(text):
         inc = match.group(1)
+        if rel.startswith("src/") and inc.endswith("_internal.hpp") and "/" in inc:
+            errors.append(
+                f"{rel}: cross-domain include of internal header '{inc}' (internal headers are domain-private)"
+            )
         if inc.startswith(("dxmt9/", "d3d9/", "util/", "winemetal/")):
             if (REPO_ROOT / "src" / inc).exists() and not (REPO_ROOT / "include" / inc).exists():
                 errors.append(
@@ -304,6 +302,14 @@ def main() -> int:
                 f"{rel}: test-only source file must live under tests/ instead of src/"
             )
         all_errors.extend(audit_file(file_path, rel, check_boundaries=check_boundaries))
+
+    for inc_path in sorted((REPO_ROOT / "src").rglob("*.inc")):
+        rel = inc_path.relative_to(REPO_ROOT).as_posix()
+        inc_text = inc_path.read_text(encoding="utf-8", errors="replace")
+        if SRC_RELATIVE_PARENT_INCLUDE_RE.search(inc_text):
+            all_errors.append(
+                f"{rel}: uses relative '../' include (use Meson include_directories domain path)"
+            )
 
     meson_errors, meson_count = audit_src_meson_files()
     all_errors.extend(meson_errors)

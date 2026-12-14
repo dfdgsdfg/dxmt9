@@ -1,4 +1,4 @@
-#include "../../conformance/d3d9/draw_parent_completion_policy.hpp"
+#include "draw_parent_completion_policy.hpp"
 
 #include <array>
 #include <cstdint>
