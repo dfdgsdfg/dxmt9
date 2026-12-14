@@ -368,7 +368,8 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
                                 DirectWireWarmPinCache* warmPinCache = nullptr,
                                 std::uint64_t completedSeqId = 0u,
                                 std::vector<std::uint32_t>* outTouchedWarmSlots = nullptr,
-                                D9CDevice* uploadDevice = nullptr, bool skipRecordScan = false) {
+                                D9CDevice* uploadDevice = nullptr, bool skipRecordScan = false,
+                                D9CDevice* readbackDevice = nullptr) {
   ValidatedWireChunk candidate;
   candidate.inStreamUploads = std::move(out.inStreamUploads);
   std::array<std::uint32_t, 32> stackQueryRecs{};
@@ -377,6 +378,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
   std::array<std::uint32_t, 32> stackUploadRecs{};
   std::vector<std::uint32_t> heapUploadRecs;
   std::size_t uploadRecCount = 0u;
+  std::vector<std::uint32_t> readbackRecs;
   if (!skipRecordScan) {
     const std::uint32_t recTotal = static_cast<std::uint32_t>(view.records.size());
     for (std::uint32_t ri = 0u; ri < recTotal; ++ri) {
@@ -386,6 +388,7 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
         candidate.hasPresent = true;
       } else if (type == D9C_COMMAND_RECORD_READBACK) {
         candidate.hasReadback = true;
+        readbackRecs.push_back(ri);
       } else if (type == D9C_COMMAND_RECORD_QUERY_ISSUE) {
         if (outQueryIssues) {
           if (queryRecCount < stackQueryRecs.size() && heapQueryRecs.empty()) {
@@ -671,6 +674,28 @@ DirectWireIngressStatus capture(const ImportedChunkView& view, const WireObjectR
       }
     }
   }
+  if (!readbackRecs.empty() && readbackDevice) {
+    std::lock_guard rbLock(readbackDevice->pendingReadbackMutex);
+    for (const std::uint32_t ri : readbackRecs) {
+      const auto& record = view.records[ri];
+      if (record.payloadSize < sizeof(D9CCommandChunkWireReadback) ||
+          record.payloadOffset > view.payloadArena.size() ||
+          record.payloadSize > view.payloadArena.size() - record.payloadOffset) {
+        return DirectWireIngressStatus::InvalidWire;
+      }
+      D9CCommandChunkWireReadback rb{};
+      std::memcpy(&rb, view.payloadArena.data() + record.payloadOffset, sizeof(rb));
+      const auto dstIdx = static_cast<std::size_t>(rb.dstHandleIndex);
+      if (dstIdx >= view.handles.size() ||
+          view.handles[dstIdx].kind != D9C_CHUNK_HANDLE_KIND_SURFACE || !objects[dstIdx]) {
+        return DirectWireIngressStatus::InvalidWire;
+      }
+      auto* dstSurf = static_cast<D9CSurface*>(objects[dstIdx]);
+      if (dstSurf && dstSurf->obj) {
+        readbackDevice->pendingReadbackDestinations.push_back(dstSurf->obj);
+      }
+    }
+  }
   if (uploadDevice && uploadRecCount != 0u) {
     const std::span<const std::uint32_t> upIndices(
         heapUploadRecs.empty() ? stackUploadRecs.data() : heapUploadRecs.data(), uploadRecCount);
@@ -851,7 +876,8 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
                             direct_wire::DirectEncodeQueue& queue, bool waitIfFull,
                             std::uint64_t* outPresentOrdinal, Prepare prepare,
                             DirectWireWarmPinCache* warmPinCache = nullptr,
-                            std::uint64_t* outPresentOrdInternal = nullptr) noexcept {
+                            std::uint64_t* outPresentOrdInternal = nullptr,
+                            std::atomic<std::uint64_t>* lastReadbackSeqOut = nullptr) noexcept {
   tracing::TraceScope replay;
   std::uint64_t traceWork = 0u;
   if (tracing::enabled()) {
@@ -913,6 +939,7 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
     for (const auto& [state, count] : queryIssues) {
       state->admittedIssueCount.fetch_add(count, std::memory_order_release);
     }
+    const bool chunkHasReadback = owned.hasReadback;
     std::uint64_t admittedOrdinal = 0;
     std::uint64_t admittedSeq = 0;
     std::uint64_t localPresentOrdinal = 0u;
@@ -923,6 +950,13 @@ std::int32_t commitPrepared(std::size_t wireBytes, direct_wire::DirectWireSlabPo
       *outPresentOrdInternal = outPresentOrdinal ? *outPresentOrdinal : localPresentOrdinal;
     }
     if (status == DirectWireIngressStatus::Accepted) {
+      if (chunkHasReadback && lastReadbackSeqOut && admittedSeq != 0u) {
+        auto cur = lastReadbackSeqOut->load(std::memory_order_relaxed);
+        while (cur < admittedSeq &&
+               !lastReadbackSeqOut->compare_exchange_weak(
+                   cur, admittedSeq, std::memory_order_release, std::memory_order_relaxed)) {
+        }
+      }
       if (tracing::enabled() && traceWork != 0u) {
         const auto owner = tracing::owner_id(&queue);
         tracing::observe(tracing::Category::Replay, tracing::EventId::ReplayPublish, owner,
@@ -977,10 +1011,11 @@ DirectWireIngressStatus captureValidatedView(
     QueryIssueBatch& queryIssues, DirectWireSlab* preAdoptedSlab = nullptr,
     DirectWireWarmPinCache* warmPinCache = nullptr, std::uint64_t completedSeqId = 0u,
     std::vector<std::uint32_t>* outTouchedWarmSlots = nullptr, D9CDevice* uploadDevice = nullptr,
-    bool skipRecordScan = false) noexcept {
+    bool skipRecordScan = false, D9CDevice* readbackDevice = nullptr) noexcept {
   try {
     return capture(view, registry, hooks, pool, out, &queryIssues, preAdoptedSlab, warmPinCache,
-                   completedSeqId, outTouchedWarmSlots, uploadDevice, skipRecordScan);
+                   completedSeqId, outTouchedWarmSlots, uploadDevice, skipRecordScan,
+                   readbackDevice);
   } catch (...) {
     return DirectWireIngressStatus::AllocationFailed;
   }
@@ -1023,9 +1058,9 @@ std::int32_t commitDirectWireChunk(D9CDevice* device, const D9CCommandChunk& chu
       [&](auto& owned, auto& queryIssues, auto& touchedSlots) {
         return captureValidatedView(view, device->wireObjects, directHooks(device), &pool, owned,
                                     queryIssues, nullptr, nullptr, queue.completedSeqIdFast(),
-                                    &touchedSlots, device);
+                                    &touchedSlots, device, false, device);
       },
-      nullptr, &observedPresentOrd);
+      nullptr, &observedPresentOrd, &device->lastAdmittedReadbackSeqId);
   return hr;
 }
 std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
@@ -1144,14 +1179,14 @@ std::int32_t ingestPendingSharedCommandSlots(D9CDevice* device, bool waitIfFull,
           const auto status = captureValidatedView(
               view, device->wireObjects, directHooks(device), nullptr, owned, queryIssues, &adopted,
               &device->warmPinCache, queue.completedSeqIdFast(), &touchedSlots,
-              hasUploadCommit ? device : nullptr, skipRecordScan);
+              hasUploadCommit ? device : nullptr, skipRecordScan, device);
           if (status != DirectWireIngressStatus::Accepted) return status;
           owned.sectionsValidated = true;
           owned.deferredValidateFn = nullptr;
           owned.producerSeq = cons + 1u;
           return status;
         },
-        &device->warmPinCache, &observedPresentOrd);
+        &device->warmPinCache, &observedPresentOrd, &device->lastAdmittedReadbackSeqId);
     if (hr != core::D3D_OK) {
       if (!waitIfFull && !queue.isStoppedOrFailStoppedFast()) {
         // Queue filled concurrently with a non-chunk upload; restore state=1 and retry later.
@@ -1300,6 +1335,47 @@ void logCommitChunkEntry(D9CDevice* device, std::uint32_t recordCount, std::uint
                     recordCount, handleCount);
 }
 
+std::int32_t waitAndMaterializePendingReadbacks(D9CDevice* d, dxmt9::Device& upper) noexcept {
+  const std::uint64_t readbackSeq = d->lastAdmittedReadbackSeqId.load(std::memory_order_acquire);
+  if (readbackSeq == 0u) {
+    return dxmt9::core::D3D_OK;
+  }
+  if (upper.queue().completedSeqIdAcquire() < readbackSeq &&
+      !upper.queue().waitDirectEncodeSeq(readbackSeq)) {
+    return dxmt9::core::D3DERR_DEVICELOST;
+  }
+  std::vector<std::shared_ptr<dxmt9::core::Surface>> destinations;
+  {
+    std::lock_guard rbLock(d->pendingReadbackMutex);
+    destinations.swap(d->pendingReadbackDestinations);
+  }
+  for (const auto& dst : destinations) {
+    if (!dst || !dst->valid()) continue;
+    const auto& desc = dst->desc();
+    dxmt9::core::ReadbackDesc backendDesc{};
+    backendDesc.source = dst->handle();
+    backendDesc.destination = dst->handle();
+    backendDesc.sourceRect = {0, 0, static_cast<std::int32_t>(desc.width),
+                              static_cast<std::int32_t>(desc.height)};
+    dxmt9::core::ReadbackPixels pixels{};
+    if (!upper.readbackSurface(backendDesc, pixels)) continue;
+    auto dstRegion = dst->lockRect(nullptr, 0u);
+    if (!dstRegion.data) continue;
+    const std::uint32_t bpp = dxmt9::core::bytesPerPixel(desc.format);
+    const std::size_t rowBytes = static_cast<std::size_t>(desc.width) * bpp;
+    if (bpp != 0u && pixels.pitch >= rowBytes &&
+        pixels.bytes.size() >= static_cast<std::size_t>(pixels.pitch) * desc.height) {
+      for (std::uint32_t y = 0u; y < desc.height; ++y) {
+        std::memcpy(static_cast<std::uint8_t*>(dstRegion.data) +
+                        static_cast<std::size_t>(y) * dstRegion.pitch,
+                    pixels.bytes.data() + static_cast<std::size_t>(y) * pixels.pitch, rowBytes);
+      }
+    }
+    dst->unlockRect();
+  }
+  return dxmt9::core::D3D_OK;
+}
+
 }  // namespace
 
 extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChunk* chunk) {
@@ -1316,6 +1392,10 @@ extern "C" int32_t dxmt9c_device_commit_chunk(D9CDevice* d, const D9CCommandChun
   const auto hr =
       dxmt9::d3d9::commitDirectWireChunk(d, *chunk, upper->queue().directWireSlabPool(),
                                          *upper->directEncodeQueue(), true, &presentOrdinal);
+  if (hr == dxmt9::core::D3D_OK) {
+    const auto rbHr = waitAndMaterializePendingReadbacks(d, *upper);
+    if (rbHr != dxmt9::core::D3D_OK) return rbHr;
+  }
   if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
     const auto& pp = d->dev().presentParameters();
     upper->waitPresentOrdinalBoundary(
@@ -1337,6 +1417,10 @@ extern "C" int32_t dxmt9c_device_ring_doorbell(D9CDevice* d, uint32_t mode) {
   std::uint64_t presentOrdinal = 0;
   const auto hr = dxmt9::d3d9::ringDirectWireSharedCommandDoorbell(
       d, mode, *upper->directEncodeQueue(), &presentOrdinal);
+  if (hr == dxmt9::core::D3D_OK && mode == D9C_SHARED_COMMAND_RING_DOORBELL_SYNC) {
+    const auto rbHr = waitAndMaterializePendingReadbacks(d, *upper);
+    if (rbHr != dxmt9::core::D3D_OK) return rbHr;
+  }
   if (hr == dxmt9::core::D3D_OK && presentOrdinal != 0) {
     const auto& pp = d->dev().presentParameters();
     upper->waitPresentOrdinalBoundary(

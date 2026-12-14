@@ -28,6 +28,17 @@ patch_status   = "applied"
 metal_surface_protocol = "legacy-macdrv-symbols:sikarugir-cx-24.0.7"
 notes          = "Sikarugir-App/Engines pre-built CrossOver-derived Wine. _macdrv_functions exposed; wow64 compatible. Verified SFIV end-to-end 2026-05-11. Default wine_id for wild experiments on this machine."
 
+[[wine]]
+id             = "sikarugir-10.0"
+source         = "sikarugir"
+variant        = "patched"
+version        = "wine-10.0 / Sikarugir 10.0 r8"
+path           = "$REPO_ROOT/experiments/wine/sikarugir-10.0"
+requires_patch = true
+patch_status   = "applied"
+metal_surface_protocol = "legacy-macdrv-symbols:sikarugir-10.0"
+notes          = "Sikarugir-App/Engines WS12WineSikarugir10.0_8 (2026-10-01) with Template-1.0.30 (2026-12-10). _macdrv_functions exported; verified conf-d3d9-triangle PASS on both x64 and x86/wow64 lanes 2026-12-14."
+
 # ─── Path B candidate: 3Shain/wine fork (upstream-DXMT author's Wine). ────
 # Downloaded from https://github.com/3Shain/wine/releases/tag/v9.9-mingw
 # (wine.tar.gz, 2024-07-31). Static audit 2026-08-26: winemac.so exports

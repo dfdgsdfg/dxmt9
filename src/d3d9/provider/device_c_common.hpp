@@ -261,6 +261,14 @@ struct D9CDevice {
   std::atomic<std::uint32_t> sharedCommandIngestWaiters{0u};
   std::mutex sharedCommandIngestWaitMutex;
   std::condition_variable sharedCommandIngestWaitCv;
+  // Highest admitted chunk sequence ID containing a synchronous Readback
+  // (`GetRenderTargetData`). `DOORBELL_SYNC` and `commit_chunk` wait until the
+  // encode worker completes this sequence and then materialize the GPU-copied
+  // destination textures into their `core::Surface` CPU backings before
+  // returning to PE.
+  std::atomic<std::uint64_t> lastAdmittedReadbackSeqId{0u};
+  std::mutex pendingReadbackMutex;
+  std::vector<std::shared_ptr<dxmt9::core::Surface>> pendingReadbackDestinations;
   // Coalesced partial Lock/Unlock dirty-range patches for GPU-busy MANAGED buffers.
   // Fast-path guarded by atomic `hasDirtyManagedPatches` (zero cost when empty).
   std::atomic<bool> hasDirtyManagedPatches{false};
