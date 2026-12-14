@@ -1,3 +1,5 @@
+# Core D3D9 frontend device, format, FFP, lifecycle, and RESZ specs.
+
 # Core device, FFP, format, shader translator, draw-state, and DOD specs.
 
 query_poll_snapshot_spec = executable(
@@ -9,22 +11,6 @@ query_poll_snapshot_spec = executable(
 test('dxmt9-query-poll-snapshot-spec', query_poll_snapshot_spec,
      env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
   suite: ['core', 'cpu'],)
-
-# R-CORE-REC-7.42–7.43/7.46: production constant writers, interval clear and
-# flush dispatch refine the six-family reference without Wine or a GPU.
-pe_const_flush_spec = executable(
-  'dxmt9-pe-const-flush-spec',
-  'pe_const_flush_spec.cpp',
-  dependencies: dxmt9_util_dep,
-  include_directories: [
-    dxmt9_inc,
-    dxmt9_d3d9_root_inc,
-  ],
-  link_args: dxmt9_test_link_args,
-)
-test('dxmt9-pe-const-flush-spec', pe_const_flush_spec,
-     env: dxmt9_native_test_env,
-  suite: ['pe', 'cpu'],)
 
 core_device_lifecycle_spec = executable(
   'dxmt9-core-device-lifecycle-spec',
@@ -159,24 +145,6 @@ test('dxmt9-core-shader-translator-spec-vertex-yflip-contract', core_shader_tran
      env: dxmt9_native_test_env_vars + ['DXMT9_CORE_SPEC_SOURCE_CONTRACT_ONLY=1', 'DXMT9_DEBUG_FLIP_VERTEX_Y=1'],
   suite: ['core', 'cpu'],)
 
-# Byte-equal determinism + sensitivity regression guard for the MSL
-# source generators (translator + FFP + dispatch wrapper). Pairs with
-# the FFP variant-key determinism spec
-# (tests/native/backend/ffp_key_determinism_spec.cpp), which covers
-# state -> key, by covering key -> source. Pure source-level value
-# comparison; no Metal device, no env-var dependencies.
-shader_source_determinism_spec = executable(
-  'dxmt9-shader-source-determinism-spec',
-  'shader_source_determinism_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-shader-source-determinism-spec', shader_source_determinism_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
-  suite: ['shader', 'cpu'],)
-
 # Decoder safe-rejection spec — defense-in-depth on malformed D3DBC
 # bytecode input (truncated / unsupported version / OOB register /
 # missing END / invalid opcode). DXMT9_PERF_COUNTERS=1 is required so
@@ -204,18 +172,6 @@ state_draw_transform_spec = executable(
 test('dxmt9-state-draw-transform-spec', state_draw_transform_spec,
      env: dxmt9_native_test_env_vars,
   suite: ['core', 'cpu'],)
-
-draw_uniforms_layout_spec = executable(
-  'dxmt9-draw-uniforms-layout-spec',
-  'draw_uniforms_layout_spec.cpp',
-  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-draw-uniforms-layout-spec', draw_uniforms_layout_spec,
-     env: dxmt9_native_test_env_vars,
-  suite: ['shader', 'cpu'],)
 
 dod_state_format_spec = executable(
   'dxmt9-dod-state-format-spec',
@@ -271,6 +227,10 @@ core_d3d9_miptree_layout_spec = executable(
   link_args: dxmt9_test_link_args,
 )
 
+test('dxmt9-core-d3d9-miptree-layout-spec', core_d3d9_miptree_layout_spec,
+     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
+  suite: ['core', 'cpu'],)
+
 # IDirect3DDevice9::Set/GetGammaRamp PE-side shadow round-trip (G2-B
 # track, Option B). Mirrors the D3DGAMMARAMP-shaped
 # { WORD red[256]; WORD green[256]; WORD blue[256]; } byte layout at
@@ -283,10 +243,6 @@ core_d3d9_gamma_ramp_spec = executable(
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
-
-test('dxmt9-core-d3d9-miptree-layout-spec', core_d3d9_miptree_layout_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
-  suite: ['core', 'cpu'],)
 
 test('dxmt9-core-d3d9-gamma-ramp-spec', core_d3d9_gamma_ramp_spec,
      env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
@@ -375,39 +331,6 @@ test('dxmt9-core-d3d9-recorder-lock-spec', core_d3d9_recorder_lock_spec,
      env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
   suite: ['core', 'cpu'],)
 
-# Pure bookkeeping pin on the wow64 low-4GB shadow-lock block pool
-# (src/d3d9/provider/device_c_low4gb_pool.hpp): bucket sizing, hit/miss/eviction
-# accounting, and the per-bucket/total-byte caps. The real OS-backed
-# allocator (allocateLow4GB/freeLow4GB in device_c_marshal.cpp) needs
-# __APPLE__/Wine symbol resolution and is not host-testable, so only this
-# policy core is pinned here.
-device_c_low4gb_pool_spec = executable(
-  'dxmt9-device-c-low4gb-pool-spec',
-  'device_c_low4gb_pool_spec.cpp',
-  include_directories: [
-    dxmt9_inc,
-    dxmt9_d3d9_root_inc,
-  ],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-device-c-low4gb-pool-spec', device_c_low4gb_pool_spec, suite: ['bridge', 'cpu'])
-
-low4gb_texture_backing_prop_spec = executable(
-  'dxmt9-low4gb-texture-backing-prop-spec',
-  'low4gb_texture_backing_prop_spec.cpp',
-  include_directories: [
-    dxmt9_inc,
-    dxmt9_d3d9_root_inc,
-  ],
-  dependencies: [dxmt9_dep, dxmt9_frontend_dep],
-  link_args: dxmt9_test_link_args,
-)
-
-test('dxmt9-low4gb-texture-backing-prop-spec', low4gb_texture_backing_prop_spec,
-     env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
-  suite: ['bridge', 'cpu'],)
-
 # Wine D3D9 behavioral oracle: shared-handle / user-memory argument
 # validation (test_shared_handle_policy / test_ex_shared_handle_policy).
 # Pure value-level pins on the PE-side validators in
@@ -430,17 +353,11 @@ test('dxmt9-core-d3d9-shared-handle-spec', core_d3d9_shared_handle_spec,
      env: dxmt9_native_test_env_vars + ['DXMT9_DEBUG_DISABLE_SHADER_ARCHIVE=1'],
   suite: ['core', 'cpu'],)
 
-# CPU-only canonical chunk-build microbenchmark (boundary B1). Times typed sparse
-# record construction, sealing, and canonical preflight without bridge/Metal/GPU. Output
-# scrape line: `[chunk_record_micro] iterations=... mean_ns=... ...`.
-chunk_record_micro_spec = executable(
-  'dxmt9-chunk-record-micro-spec',
-  'chunk_record_micro_spec.cpp',
-  include_directories: dxmt9_inc,
+resz_depth_resolve_spec = executable(
+  'dxmt9-resz-depth-resolve-spec',
+  'resz_depth_resolve_spec.cpp',
+  include_directories: [dxmt9_inc, dxmt9_runtime_root_inc],
   dependencies: [dxmt9_dep, dxmt9_frontend_dep],
   link_args: dxmt9_test_link_args,
 )
-
-test('dxmt9-chunk-record-micro-spec', chunk_record_micro_spec,
-     env: dxmt9_native_test_env_vars,
-  suite: ['bridge', 'cpu'],)
+test('dxmt9-resz-depth-resolve-spec', resz_depth_resolve_spec, suite: ['core', 'cpu'])

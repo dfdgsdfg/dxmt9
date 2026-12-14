@@ -16,8 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 TLA_DIR = ROOT / "specs/verification/tla"
 MODEL = TLA_DIR / "TracingSessionLifecycle.tla"
 PREDICATES = ROOT / "src/dxmt9/tracing/session_state.hpp"
-NATIVE_TEST = ROOT / "tests/native/backend/tracing_lifecycle_spec.cpp"
-CONCURRENCY_TEST = ROOT / "tests/native/backend/tracing_concurrency_spec.cpp"
+NATIVE_TEST = ROOT / "tests/native/observability/tracing_lifecycle_spec.cpp"
+CONCURRENCY_TEST = ROOT / "tests/native/observability/tracing_concurrency_spec.cpp"
 
 COUNTEREXAMPLES = {
     "late-admission": "AdmittedOnlyDuringCollection",
@@ -129,7 +129,7 @@ def main() -> int:
             f"lifecycle counterexample inventory drifted: {sorted(actual_files)!r}")
 
     transport = read(ROOT / "src/dxmt9/tracing/batch_transport.hpp")
-    transport_test = read(ROOT / "tests/native/backend/tracing_batch_transport_spec.cpp")
+    transport_test = read(ROOT / "tests/native/observability/tracing_batch_transport_spec.cpp")
     transport_model = read(TLA_DIR / "TracingBatchTransport.tla")
     transport_cfg = read(TLA_DIR / "TracingBatchTransport.cfg")
     for name in ("Free", "ProducerOwned", "Published", "ConsumerOwned"):
