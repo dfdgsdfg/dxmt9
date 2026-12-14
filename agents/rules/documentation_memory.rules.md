@@ -39,6 +39,19 @@ Rules capture the **non-obvious** - things code alone does not convey. Focus on:
 **Litmus test:** "If I lost all memory and saw similar code next month, would I
 make the same mistake without this rule?" If no, skip it.
 
+## Rules vs. Spec Decision Logs
+
+`agents/rules/` stores the **currently applicable project-wide rule**. A topic's `specs/<topic>/log.md` stores the **accepted ADR decision and rationale** when an architectural or contract boundary changed ([decision log rules](documentation_spec_decisions.rules.md)).
+
+| Record in | When |
+|---|---|
+| `spec.md` | Current topic-specific design truth |
+| `log.md` | Significant accepted topic ADR; immutable and superseded rather than rewritten |
+| `agents/rules/` | Decision establishes a reusable project-wide constraint or recurring pitfall |
+| Git commit body | Code-level implementation rationale, branch caveats, caller assumptions ([git rules](git.rules.md)) |
+
+When a decision becomes a project rule, write only the concise active rule in `agents/rules/` and link the qualifying `log.md` entry for rationale rather than copying history into rules.
+
 ## How to Write
 
 ### Find the Right File
